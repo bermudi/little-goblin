@@ -10,7 +10,8 @@ import { makePosts } from "../posts.ts";
 import { makeAsks } from "../asks.ts";
 import { askTool } from "../agent/tools/ask.ts";
 import { observedModel } from "../agent/providers.ts";
-import { openProjects, projectWorkdir, type ProjectStore } from "../projects.ts";
+import { conversationWorkdir } from "../conversation-workdir.ts";
+import { openProjects } from "../projects.ts";
 import { Runtime } from "../runtime.ts";
 import type { TurnToolMaker } from "../turn/tool-authority.ts";
 
@@ -105,7 +106,7 @@ export function setup(
 		...(opts.compaction !== undefined ? { compaction: opts.compaction } : {}),
 	});
 	runtime.mount({ makeTools: (conv, deliverVoice, recording, deliverFile) => {
-			opts.workdirs?.push(projectWorkdir(projects, conv));
+			opts.workdirs?.push(conversationWorkdir(store, conv));
 			const tools = opts.makeTools?.(conv, deliverVoice, recording, deliverFile) ?? {};
 			return opts.ask !== undefined && channelOf(conv.id) === "app" && conv.agentType === null
 				? { ...tools, ask: askTool({ asks, conversationId: conv.id }) }
@@ -141,7 +142,6 @@ export function setup(
 	const appDepsBase: Omit<AppChannelDeps, "live"> = {
 		store,
 		runtime,
-		projects,
 		notes,
 		posts,
 		asks,
@@ -187,7 +187,6 @@ export function setup(
 		http,
 		store,
 		runtime,
-		projects,
 		notes,
 		posts,
 		asks,

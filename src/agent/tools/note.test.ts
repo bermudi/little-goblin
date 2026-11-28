@@ -6,6 +6,7 @@ import { openStore } from "../../conversation.ts";
 import { appAddress } from "../../conversation-address.ts";
 import { setLogFile } from "../../log.ts";
 import { noteFence, openNotes } from "../../notes.ts";
+import { seedLegacyProject } from "../../testkit/legacy-project.ts";
 import { openProjects } from "../../projects.ts";
 import { policyOf } from "../tool-policy.ts";
 import { noteInputSchema, noteTool, type NoteToolDeps } from "./note.ts";
@@ -16,7 +17,7 @@ setLogFile("/dev/null");
 function setup(projectId: string | null = null): {
 	tool: ReturnType<typeof noteTool>;
 	deps: NoteToolDeps;
-	projects: ReturnType<typeof openProjects>;
+	store: ReturnType<typeof openStore>;
 } {
 	const home = useHome("goblin-notetool-");
 	mkdirSync(join(home, "state"), { recursive: true });
@@ -24,7 +25,7 @@ function setup(projectId: string | null = null): {
 	const projects = openProjects(store);
 	const notes = openNotes(store, { projects });
 	const deps: NoteToolDeps = { notes, projects, conversation: "app/c1", projectId };
-	return { tool: noteTool(deps), deps, projects };
+	return { tool: noteTool(deps), deps, store };
 }
 
 const exec = (t: ReturnType<typeof noteTool>, input: unknown) =>
@@ -128,8 +129,8 @@ describe("note tool actions", () => {
 	});
 
 	test("list scope 'here' follows the conversation's binding", async () => {
-		const { tool, deps, projects } = setup();
-		const proj = projects.create({ name: "proj one" });
+		const { tool, deps, store } = setup();
+		const proj = seedLegacyProject(store.db, { name: "proj one" });
 		const bound = noteTool({ ...deps, projectId: proj.id });
 		deps.notes.create({ title: "project note", projectId: proj.id });
 		deps.notes.create({ title: "loose note" });
@@ -156,8 +157,8 @@ describe("note tool actions", () => {
 	});
 
 	test("create 'here' lands in the conversation's project; 'loose' stays loose", async () => {
-		const { deps, projects } = setup();
-		const proj = projects.create({ name: "proj two" });
+		const { deps, store } = setup();
+		const proj = seedLegacyProject(store.db, { name: "proj two" });
 		const bound = noteTool({ ...deps, projectId: proj.id });
 		const inProj = (await exec(bound, { action: "create", title: "a" })) as {
 			note: { id: string };

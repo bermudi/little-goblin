@@ -77,7 +77,6 @@ export const paths = {
 	// on the first bump, not by ensureHomeLayout.
 	skillUsage: () => join(goblinHome(), "state", "skill-usage.json"),
 	// Lazy: created on the first project create, not by ensureHomeLayout.
-	projects: () => join(goblinHome(), "projects"),
 	// Digest-pinned auto-fetch artifacts. Cache, not state: deletable.
 	whistleCache: () => join(goblinHome(), "cache", "whistle"),
 };

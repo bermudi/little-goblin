@@ -1,3 +1,4 @@
+import { seedLegacyProject } from "../testkit/legacy-project.ts";
 import { describe, expect, test } from "bun:test";
 import { createOpenAI } from "@ai-sdk/openai";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -117,7 +118,7 @@ describe("app chat", () => {
 	});
 
 	test("the first rolling send mints its roll and pins together, refusing unpinnable notes and pins once a roll exists", async () => {
-		const { http, call, store, projects, notes } = setup({ token: APP_TOKEN_NAME });
+		const { http, call, store, notes } = setup({ token: APP_TOKEN_NAME });
 		try {
 			const send = (id: string, extra: Record<string, unknown>) =>
 				call("/api/app/chat", {
@@ -125,7 +126,7 @@ describe("app chat", () => {
 					headers: { "content-type": "application/json" },
 					body: JSON.stringify({ rolling: true, ...extra, message: { id, role: "user", parts: [{ type: "text", text: id }] } }),
 				});
-			const project = projects.create({ name: "Private project" });
+			const project = seedLegacyProject(store.db, { name: "Private project" });
 			const privateNote = notes.create({ title: "Private", projectId: project.id });
 			const archived = notes.create({ title: "Old" });
 			notes.setArchived(archived.id, true);

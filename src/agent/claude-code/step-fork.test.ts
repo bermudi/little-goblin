@@ -37,7 +37,7 @@ function rig(
 ) {
 	const home = useHome("claude-step-");
 	const store = openStore(tmpDb("claude-step-"));
-	const projects = openProjects(store, { memoryQueue: store.memoryQueue });
+	const projects = openProjects(store);
 	const notes = openNotes(store, { projects });
 	const configRef: ConfigRef = {
 		current: { providers, modelFallbacks: opts.modelFallbacks ?? ([] as string[]) } as Config,
@@ -89,7 +89,7 @@ describe("makeStepBuilder — claude-code fork", () => {
 	test("an unbound engine fails loud, not silently", async () => {
 		const home = useHome("claude-step-");
 		const store = openStore(tmpDb("claude-step-"));
-		const projects = openProjects(store, { memoryQueue: store.memoryQueue });
+		const projects = openProjects(store);
 		const notes = openNotes(store, { projects });
 		const conv = store.resolve(
 			{ kind: "app", appId: "app-step", chatId: 0, threadId: 0 },

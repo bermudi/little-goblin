@@ -7,17 +7,13 @@
 
 import { createHash } from "node:crypto";
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
-import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { paths } from "../home-layout.ts";
 import { log } from "../log.ts";
 import type { Conversation } from "../conversation-read.ts";
 import type { ConversationStore } from "../conversation.ts";
 import { channelOf } from "../conversation-address.ts";
-import { flatLine } from "../conversation-events.ts";
 import type { Bot } from "../bots.ts";
-import type { Project } from "../projects.ts";
-import { projectMoveTag } from "../tags.ts";
 import { formatSkillsSection, loadCatalog } from "./skills.ts";
 
 // "prompt source changed" separates an operator's edit (a sanctioned
@@ -46,50 +42,6 @@ function noteSource(source: string, content: string | null): void {
 	lastSeen.set(source, digest);
 	if (prev === undefined || prev === digest) return;
 	log.info("prompt source changed", { source, from: prev, to: digest });
-}
-
-export function projectSection(
-	project: Project,
-	notesIndex: { id: string; title: string }[] | undefined,
-): { lines: string[]; agents: string | null } {
-	const agents = !project.managed
-		? readCapped("project AGENTS.md", join(project.dir, "AGENTS.md"), MAX_PROMPT_FILE_CHARS)
-		: null;
-	const projectInstructions = capPromptText(
-		`project:${project.id}`,
-		project.instructions.trim(),
-		MAX_PROMPT_FILE_CHARS,
-	);
-	const lines: string[] = ["", `${PROMPT_SECTIONS.project}${project.name}`];
-	const parts: string[] = [];
-	if (projectInstructions !== "") parts.push(projectInstructions);
-	if (notesIndex !== undefined && notesIndex.length > 0) {
-		parts.push(
-			`### notes\n\n${notesIndex.map((n) => `- ${flatLine(n.title).slice(0, 200)} (id ${n.id})`).join("\n")}`,
-		);
-	}
-	if (agents !== null) {
-		parts.push(`### AGENTS.md in ${project.dir}\n\n${agents.trim()}`);
-	}
-	if (parts.length > 0) lines.push("", parts.join("\n\n"));
-	return { lines, agents };
-}
-
-export function promptHasProject(snapshot: { sources: readonly string[] }): boolean {
-	return snapshot.sources.includes("project");
-}
-
-export function projectMoveNotice(
-	project: Project,
-	notesIndex: { id: string; title: string }[] | undefined,
-	workspace: string,
-): string {
-	return [
-		`${projectMoveTag(project.name)} The operator moved this conversation into the project "${project.name}".`,
-		`- Working directory: ${project.dir} — this project's directory, the same for every chat in it. It replaces the working directory named in the system prompt.`,
-		`- SOUL.md, AGENTS.md, USER.md and the skills listed in the system prompt stay in ${workspace}: reach them by absolute path from here.`,
-		projectSection(project, notesIndex).lines.join("\n"),
-	].join("\n");
 }
 
 // Test hook — module state persists across tests; production never resets.
@@ -206,9 +158,7 @@ function readCapped(source: string, path: string, cap: number): string | null {
 	return `${head}\n\n… (${source} truncated at ${cap} chars — kept the first ${headLen} and last ${tailLen}, dropped ${dropped} from the middle — read the file for the rest) …\n${tail}`;
 }
 
-// Same ceiling as the injected files; the notice points at the project
-// page, not a path (the source is a DB field).
-function capPromptText(source: string, text: string, cap: number, page = "project page"): string {
+function capPromptText(source: string, text: string, cap: number): string {
 	if (text.length <= cap) return text;
 	const headLen = Math.floor(cap * 0.7);
 	const tailLen = Math.min(text.length - headLen, Math.floor(cap * 0.2));
@@ -220,7 +170,7 @@ function capPromptText(source: string, text: string, cap: number, page = "projec
 		dropped,
 	});
 	const tail = tailLen > 0 ? text.slice(-tailLen) : "";
-	return `${text.slice(0, headLen)}\n\n… (${source} truncated at ${cap} chars — kept the first ${headLen} and last ${tailLen}, dropped ${dropped} from the middle — the ${page} holds the rest) …\n${tail}`;
+	return `${text.slice(0, headLen)}\n\n… (${source} truncated at ${cap} chars — kept the first ${headLen} and last ${tailLen}, dropped ${dropped} from the middle — the bot page holds the rest) …\n${tail}`;
 }
 
 interface ChatPromptScope {
@@ -228,15 +178,9 @@ interface ChatPromptScope {
 	workdir: string;
 }
 
-// A bound conversation's identity and skill paths render absolute — a
-// relative edit from the project cwd would land in the project.
-// project == null produces byte-identical output to the pre-projects
-// builder: frozen snapshots of unbound conversations must not churn.
 export function buildSystemPrompt(
 	conv: Conversation,
 	tools: readonly string[],
-	project?: Project | null,
-	notesIndex?: { id: string; title: string }[] | undefined,
 	scope?: ChatPromptScope,
 ): { text: string; sources: string[] } {
 	// A guest persona reads no operator files — nothing private in,
@@ -281,40 +225,23 @@ export function buildSystemPrompt(
 	// appears next conversation; SKILL.md is read fresh on use.
 	const catalog = loadCatalog(paths.skills());
 	const proposals = loadCatalog(paths.skillsProposed());
-	// Absolute links: from a project cwd a relative skills/… resolves inside the project.
-	const workdir = project?.dir ?? scope?.workdir ?? paths.workspace();
-	const separateWorkdir = project != null || workdir !== paths.workspace();
+	const workdir = scope?.workdir ?? paths.workspace();
+	const separateWorkdir = workdir !== paths.workspace();
 	const skillsSection = formatSkillsSection(
 		catalog,
 		proposals,
 		separateWorkdir ? paths.workspace() : undefined,
 	);
-	const projectContent =
-		project === null || project === undefined
-			? null
-			: projectSection(project, notesIndex);
-	const projectAgents = projectContent?.agents ?? null;
 	const bot = scope?.bot;
 	const botInstructions = bot == null ? "" : capPromptText(
-		`bot:${bot.id}`, bot.instructions.trim(), MAX_PROMPT_FILE_CHARS, "bot page",
+		`bot:${bot.id}`, bot.instructions.trim(), MAX_PROMPT_FILE_CHARS,
 	);
 	noteSource("SOUL.md", soul);
 	noteSource("AGENTS.md", agents);
 	noteSource("USER.md", user);
 	noteSource("skills", skillsSection.join("\n"));
 	if (bot != null) noteSource(`bot:${bot.id}`, bot.instructions);
-	// Keyed per project — an unkeyed entry would log "changed" every
-	// time two projects alternate.
-	if (project !== null && project !== undefined) {
-		noteSource(`project:${project.id}`, project.instructions);
-		if (!project.managed) {
-			noteSource(`project-AGENTS.md:${project.id}`, projectAgents);
-		}
-		noteSource(`notes-index:${project.id}`, (notesIndex ?? []).map((n) => n.title).join("\n"));
-	}
 
-	// The notes index stays a pointer, never the body — current text is
-	// a `note read` away.
 	const onApp = channelOf(conv.id) === "app";
 	const channel = onApp ? "the goblin app" : "Telegram";
 	// A personal turn on a guest channel keeps the full persona — the
@@ -327,11 +254,9 @@ export function buildSystemPrompt(
 		PROMPT_SECTIONS.environment,
 		"",
 		`- You are talking to your operator via ${channel} (${conv.id}).`,
-		project != null
-			? `- Working directory: ${workdir} — this project's directory, the same for every chat in it.`
-			: separateWorkdir
-				? `- Working directory: ${workdir} — this chat's working directory.`
-				: `- Working directory: ${workdir} — fixed, same for every chat.`,
+		separateWorkdir
+			? `- Working directory: ${workdir} — this chat's working directory.`
+			: `- Working directory: ${workdir} — fixed, same for every chat.`,
 		`- Time: each user message ends with a system stamp of when it arrived and`,
 		`  on which surface, like [YYYY-MM-DD HH:MM ±HH:MM · app]. Older messages may`,
 		`  have none. Gaps between stamps tell you what may be stale. For the time`,
@@ -436,8 +361,6 @@ export function buildSystemPrompt(
 					`  operating notes; USER.md is your model of the operator. You own all`,
 				]
 			: [
-					// Absolute — a relative edit from the project cwd would land
-					// in the project, not the workspace.
 					`- SOUL.md, AGENTS.md and USER.md in ${paths.workspace()} are your`,
 					`  identity, your operating notes and your model of the operator. You own all`,
 				]),
@@ -461,7 +384,6 @@ export function buildSystemPrompt(
 		`  anything leaves it or can't be undone.`,
 		`- Irreversible or destructive actions (deleting data, force-anything)`,
 		`  need an explicit go-ahead first.`,
-		...(projectContent?.lines ?? []),
 		...(bot == null ? [] : ["", PROMPT_SECTIONS.bot, "", `This chat belongs to ${bot.name}.`, botInstructions]),
 		...(agents ? ["", PROMPT_SECTIONS.agents, "", agents.trim()] : []),
 		...(user ? ["", PROMPT_SECTIONS.user, "", user.trim()] : []),
@@ -471,12 +393,7 @@ export function buildSystemPrompt(
 
 	const sources = ["SOUL.md"];
 	if (bot != null) sources.push("bot");
-	if (project == null && separateWorkdir) sources.push(`${WORKDIR_SOURCE}${workdir}`);
-	if (project !== null && project !== undefined) {
-		sources.push("project");
-		if (projectAgents !== null) sources.push("project-AGENTS.md");
-		if (notesIndex !== undefined && notesIndex.length > 0) sources.push("notes-index");
-	}
+	if (separateWorkdir) sources.push(`${WORKDIR_SOURCE}${workdir}`);
 	if (agents) sources.push("AGENTS.md");
 	if (user) sources.push("USER.md");
 	if (catalog.entries.length > 0 || catalog.skipped.length > 0 || proposals.entries.length > 0)
@@ -493,13 +410,11 @@ export function systemPromptFor(
 	store: Pick<ConversationStore, "promptSnapshot" | "savePromptSnapshot">,
 	conv: Conversation,
 	tools: readonly string[],
-	project?: Project | null,
-	notesIndex?: { id: string; title: string }[] | undefined,
 	scope?: ChatPromptScope,
 ): { text: string; sources: string[] } {
 	const frozen = store.promptSnapshot(conv.id);
 	if (frozen !== null) return frozen;
-	const built = buildSystemPrompt(conv, tools, project, notesIndex, scope);
+	const built = buildSystemPrompt(conv, tools, scope);
 	store.savePromptSnapshot(conv.id, built.text, built.sources);
 	// The snapshot's birth is a cache write; the noteSource diffs above
 	// explain any source change since the last build.

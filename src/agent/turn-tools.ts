@@ -136,7 +136,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 		// Guests get a reduced set below; app and Telegram turns share the
 		// approval-capable operator tools through canonical targets.
 		const channel = channelOf(conv.id);
-		const workdir = conversationWorkdir(store, projects, conv, snapshot);
+		const workdir = conversationWorkdir(store, conv, snapshot);
 		const bashDescriptionCwd = bashDeclarationWorkdir(workdir, snapshot);
 		const delegate = delegateDeps(conv, workdir);
 		// A child conversation's bound desktop (computer type) — the

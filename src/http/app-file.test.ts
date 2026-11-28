@@ -77,13 +77,12 @@ describe("GET /api/app/conversations/:id/file", () => {
 			writeFileSync(join(projDir, "proj.md"), "project file");
 			mkdirSync(paths.workspace(), { recursive: true });
 			writeFileSync(join(paths.workspace(), "ws.md"), "workspace file");
-			const project = s.projects.create({ name: "P", dir: projDir });
 			await s.call("/api/app/conversations", {
 				method: "POST",
 				headers: { "content-type": "application/json" },
 				body: JSON.stringify({ id: "proj-01" }),
 			});
-			s.store.db.run("UPDATE conversations SET fixed_workdir = ? WHERE id = ?", [project.dir, "app/proj-01"]);
+			s.store.db.run("UPDATE conversations SET fixed_workdir = ? WHERE id = ?", [projDir, "app/proj-01"]);
 			const own = await get(s, "proj-01", "proj.md");
 			expect(own.status).toBe(200);
 			expect(await own.text()).toBe("project file");

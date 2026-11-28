@@ -18,7 +18,7 @@ import type { MailApproval } from "../mail-approval.ts";
 import type { ProgramApproval } from "../program-approval.ts";
 import type { NoteStore } from "../notes.ts";
 import { openPrograms, type ProgramsStore } from "../programs.ts";
-import { openProjects, type ProjectStore } from "../projects.ts";
+import type { ProjectStore } from "../projects.ts";
 import { FencedError, Runtime, userMessage } from "../runtime.ts";
 
 import { openTurnJournal } from "../turn-journal.ts";

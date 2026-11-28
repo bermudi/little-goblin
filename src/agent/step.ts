@@ -179,7 +179,6 @@ export function makeStepBuilder(
 			const carries = (mediaType: string, position: MediaPosition): boolean =>
 				carriesMedia(kind, mediaType, position, pipeBase);
 			const level = conv.thinking as ThinkingLevel;
-			const project = conv.projectId === null ? null : projects.get(conv.projectId);
 			const membership = store.bots.membership(conv.id);
 			const bot = membership === null ? null : store.bots.get(membership.botId);
 			// A native-subagent child's prompt is its agent type's body,
@@ -192,9 +191,7 @@ export function makeStepBuilder(
 							promptStore,
 							conv,
 							toolNames(tools),
-							project,
-							project === null ? undefined : notes.index(project.id),
-							{ bot, workdir: conversationWorkdir(store, projects, conv) },
+							{ bot, workdir: conversationWorkdir(store, conv) },
 						);
 			const uncapped = agentTypeUncapped(conv, paths.agentTypes());
 			log.info("model step", {

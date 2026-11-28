@@ -304,13 +304,7 @@ async function boot() {
 		outageTracker,
 	} = memory;
 
-	// The retention outbox rides along whether or not a memory client
-	// exists: pending rows can survive a disable, and project→off must
-	// still purge them like /memory off. Submission needs the client;
-	// purging does not.
-	const projects = openProjects(store, { memoryQueue: store.memoryQueue });
-
-	// One store for the tool, the app routes, and the project prompt's index.
+	const projects = openProjects(store);
 	const notes = openNotes(store, { projects });
 
 	const transcribeFile = makeTranscriber({ configRef, auth });
@@ -658,7 +652,6 @@ async function boot() {
 	const appDepsPreLive: Omit<AppChannelDeps, "live"> = {
 		store,
 		runtime,
-		projects,
 		notes,
 		posts,
 		asks,

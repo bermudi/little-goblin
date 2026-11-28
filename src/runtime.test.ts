@@ -22,7 +22,7 @@ import { noteTool } from "./agent/tools/note.ts";
 import { openProjects } from "./projects.ts";
 import { bashDeclarationWorkdir, conversationWorkdir } from "./conversation-workdir.ts";
 import { applyProjectRetirement, previewProjectRetirement } from "./project-retirement.ts";
-import { moveIntoProject } from "./conversation-move.ts";
+import { seedLegacyProject, seedLegacyProjectBinding } from "./testkit/legacy-project.ts";
 import { paths } from "./home-layout.ts";
 import { ATTACHMENT_PART } from "./agent/attachments.ts";
 import { INSERTS_PART } from "./agent/turn-inserts.ts";
@@ -215,7 +215,7 @@ test("binding a chat to a project loses a Little Goblin pin even if the note tur
 		const note = notes.create({ title: "Goblin pin" });
 		store.chatNotePins.set(conv.id, note.id, true);
 		expect(await turn("Announce pin")).toContain(note.id);
-		store.bindProject(conv.id, projects.create({ name: "Bound Project" }).id);
+		seedLegacyProjectBinding(store.db, conv.id, seedLegacyProject(store.db, { name: "Bound Project" }).id);
 		notes.batch([{ id: note.id, stateRev: notes.get(note.id)!.stateRev }], { action: "move", owner: { botId: null } });
 		expect(await turn("After bind")).toContain(`Note "${note.id}" is no longer available.`);
 		expect(store.chatNotePins.view(conv.id, null).pins).toEqual([]);
@@ -5672,36 +5672,27 @@ test("model/thinking changes do not interrupt admitted turns; next turn and manu
 	}
 });
 
-test("moving and retiring a project chat keeps its request prefix and tool definitions byte-identical", async () => {
-	const home = useHome("goblin-move-runtime-");
+test.each([{ inSnapshot: true }, { inSnapshot: false }])("project retirement preserves a Codex prefix (%p)", async ({ inSnapshot }) => {
+	const home = useHome("goblin-retire-cache-");
 	mkdirSync(join(home, "state"), { recursive: true });
 	const dbPath = join(home, "state", "goblin.sqlite");
 	const store = openStore(dbPath);
-	const projects = openProjects(store);
-	const notes = openNotes(store, { projects });
-	const workspace = join(home, "workspace");
-	const rollingConfig = parseConfig({
-		providers: { test: { kind: "codex" } },
-		model: "test/app",
-		thinking: "high",
-		operators: [7],
-		allowedUsers: [7],
-	});
-	const conv = store.resolve(appAddress("move-cache"), workspace);
-	const project = projects.create({ name: "Cache Project", instructions: "Ship the thing." });
+	const conv = store.resolve(appAddress("retire-cache"), paths.workspace());
+	const project = seedLegacyProject(store.db, { name: "Cache Project" });
+	seedLegacyProjectBinding(store.db, conv.id, project.id);
+	const text = inSnapshot
+		? `## project — Cache Project\nWorking directory: ${project.dir}\nShip the thing.`
+		: `Working directory: ${paths.workspace()}`;
+	store.savePromptSnapshot(conv.id, text, inSnapshot ? ["SOUL.md", "project"] : ["SOUL.md"]);
+	if (!inSnapshot) store.append(conv.id, [userMessage([{
+		type: "text", text: "[project: moved into Cache Project] Ship the thing.",
+	}])]);
 	const script = sdkScript();
 	script.script(
 		{ kind: "reply", parts: [{ type: "text", text: "first answer" }] },
 		{
 			kind: "reply",
-			parts: [
-				{
-					type: "tool-call",
-					toolName: "bash",
-					input: { command: "pwd" },
-					toolCallId: "project-pwd",
-				},
-			],
+			parts: [{ type: "tool-call", toolName: "bash", input: { command: "pwd" }, toolCallId: "project-pwd" }],
 		},
 		{ kind: "reply", parts: [{ type: "text", text: "second answer" }] },
 	);
@@ -5715,133 +5706,48 @@ test("moving and retiring a project chat keeps its request prefix and tool defin
 		engines: script.engines,
 		store,
 		buildStep(target, tools) {
-			const selected = target.projectId === null ? null : projects.get(target.projectId);
-			const prompt = systemPromptFor(
-				store,
-				target,
-				toolNames(tools),
-				selected,
-				selected === null ? undefined : notes.index(selected.id),
-			);
+			const prompt = systemPromptFor(store, target, toolNames(tools));
 			systemTexts.push(prompt.text);
 			return { ...script.step(), system: prompt.text };
 		},
 	});
 	runtime.mount({
 		makeTools: (target) => {
-			const cwd = conversationWorkdir(store, projects, target);
+			const cwd = target.projectId !== null ? project.dir : conversationWorkdir(store, target);
 			return { probe, bash: bashTool(cwd, bashDeclarationWorkdir(cwd, store.promptSnapshot(target.id))) };
 		},
 	});
 	try {
 		const first = new RecordingSink();
-		runtime.submit(conv, userMessage([{ type: "text", text: "first question" }]), first);
+		runtime.submit(store.get(conv.id)!, userMessage([{ type: "text", text: "first question" }]), first);
 		expect(await first.done).toEqual({ kind: "completed" });
 		await waitUntil(() => !runtime.busy(conv.id), "first turn drains");
-		const historyBeforeMove = store.history(conv.id);
-		const moved = moveIntoProject(
-			{ store, projects, notes, runtime, workspace, rollingConfig },
-			conv.id,
-			project.id,
-		);
-		expect(moved.kind).toBe("moved");
-		expect(JSON.stringify(store.history(conv.id).slice(0, historyBeforeMove.length))).toBe(
-			JSON.stringify(historyBeforeMove),
-		);
-
-		const second = new RecordingSink();
-		runtime.submit(
-			store.get(conv.id)!,
-			userMessage([{ type: "text", text: "second question" }]),
-			second,
-		);
-		expect(await second.done).toEqual({ kind: "completed" });
-		await waitUntil(() => !runtime.busy(conv.id), "second turn drains");
-
-		const firstRequest = JSON.parse(script.callOptions()[0]!) as {
-			prompt: unknown[];
-			tools: unknown[];
-		};
-		const secondRequest = JSON.parse(script.callOptions()[1]!) as {
-			prompt: unknown[];
-			tools: unknown[];
-		};
-		const toolResultRequest = JSON.parse(script.callOptions()[2]!) as { prompt: unknown[] };
-		expect(systemTexts[1]).toBe(systemTexts[0]);
-		expect(secondRequest.tools).toEqual(firstRequest.tools);
-		expect(JSON.stringify(secondRequest.prompt.slice(0, firstRequest.prompt.length))).toBe(
-			JSON.stringify(firstRequest.prompt),
-		);
-		const noticeIndex = secondRequest.prompt.findIndex((item) =>
-			JSON.stringify(item).includes("[project: moved into Cache Project]"),
-		);
-		const secondQuestionIndex = secondRequest.prompt.findIndex((item) =>
-			JSON.stringify(item).includes("second question"),
-		);
-		expect(noticeIndex).toBe(firstRequest.prompt.length + 1);
-		expect(secondQuestionIndex).toBe(noticeIndex);
-		const noticeText = JSON.stringify(secondRequest.prompt[noticeIndex]);
-		expect(noticeText.includes(project.dir)).toBe(true);
-		expect(noticeText.includes("Ship the thing.")).toBe(true);
-		expect(noticeText.indexOf("[project: moved into Cache Project]")).toBeLessThan(
-			noticeText.indexOf("second question"),
-		);
-		const storedMessages = store.history(conv.id);
-		const storedNoticeIndex = storedMessages.findIndex(
-			(message) =>
-				message.role === "user" &&
-				message.parts.some(
-					(part) => part.type === "text" && part.text.startsWith("[project: moved into"),
-				),
-		);
-		const storedQuestionIndex = storedMessages.findIndex(
-			(message) =>
-				message.role === "user" &&
-				message.parts.some(
-					(part) => part.type === "text" && part.text.includes("second question"),
-				),
-		);
-		expect(storedQuestionIndex).toBe(storedNoticeIndex + 1);
-		expect(JSON.stringify(toolResultRequest.prompt)).toContain("pwd");
-		expect(JSON.stringify(toolResultRequest.prompt)).toContain(project.dir);
-		const bashResult = store
-			.history(conv.id)
-			.flatMap((message) => message.parts)
-			.find((part) => part.type === "tool-bash" && part.toolCallId === "project-pwd");
-		expect(bashResult).toBeDefined();
-		const bashResultJson = JSON.stringify(bashResult);
-		expect(bashResultJson.includes(JSON.stringify(`${project.dir}\n`))).toBe(true);
-		expect(bashResultJson.includes('"exit_code":0')).toBe(true);
-
-		store.clearPromptSnapshot(conv.id);
-		script.script({ kind: "reply", parts: [{ type: "text", text: "third answer" }] });
-		const third = new RecordingSink();
-		runtime.submit(
-			store.get(conv.id)!,
-			userMessage([{ type: "text", text: "third question" }]),
-			third,
-		);
-		expect(await third.done).toEqual({ kind: "completed" });
-		await waitUntil(() => !runtime.busy(conv.id), "third turn drains");
-		expect(systemTexts[2]?.includes(`## project — ${project.name}`)).toBe(true);
-		expect(systemTexts[2]?.includes("Ship the thing.")).toBe(true);
 		const before = store.history(conv.id);
 		const plan = previewProjectRetirement(dbPath, [project.id]);
 		applyProjectRetirement(dbPath, [project.id], plan.approval, new Date("2026-11-28T07:00:00Z"));
 		const retired = store.get(conv.id)!;
 		expect(retired.projectId).toBeNull();
 		expect(store.history(conv.id)).toEqual(before);
-		expect(conversationWorkdir(store, projects, retired)).toBe(project.dir);
-		script.script({ kind: "reply", parts: [{ type: "text", text: "fourth answer" }] });
-		const fourth = new RecordingSink();
-		runtime.submit(retired, userMessage([{ type: "text", text: "fourth question" }]), fourth);
-		expect(await fourth.done).toEqual({ kind: "completed" });
-		await waitUntil(() => !runtime.busy(conv.id), "fourth turn drains");
-		const thirdCall = JSON.parse(script.callOptions()[3]!) as typeof firstRequest;
-		const fourthCall = JSON.parse(script.callOptions()[4]!) as typeof firstRequest;
-		expect(systemTexts[3]).toBe(systemTexts[2]);
-		expect(JSON.stringify(fourthCall.tools)).toBe(JSON.stringify(thirdCall.tools));
-		expect(JSON.stringify(fourthCall.prompt.slice(0, thirdCall.prompt.length))).toBe(JSON.stringify(thirdCall.prompt));
+		expect(conversationWorkdir(store, retired)).toBe(project.dir);
+
+		const second = new RecordingSink();
+		runtime.submit(retired, userMessage([{ type: "text", text: "second question" }]), second);
+		expect(await second.done).toEqual({ kind: "completed" });
+		await waitUntil(() => !runtime.busy(conv.id), "second turn drains");
+		const firstRequest = JSON.parse(script.callOptions()[0]!) as { prompt: unknown[]; tools: unknown[] };
+		const secondRequest = JSON.parse(script.callOptions()[1]!) as typeof firstRequest;
+		expect(systemTexts).toEqual([text, text]);
+		expect(JSON.stringify(firstRequest.tools)).toContain(inSnapshot
+			? "the project directory the environment line names"
+			: "the fixed working directory shared by every conversation");
+		expect(JSON.stringify(secondRequest.tools)).toBe(JSON.stringify(firstRequest.tools));
+		expect(JSON.stringify(secondRequest.prompt.slice(0, firstRequest.prompt.length))).toBe(
+			JSON.stringify(firstRequest.prompt),
+		);
+		const bashResult = store.history(conv.id).flatMap((message) => message.parts)
+			.find((part) => part.type === "tool-bash" && part.toolCallId === "project-pwd");
+		expect(JSON.stringify(bashResult)).toContain(JSON.stringify(`${project.dir}\n`));
+		expect(JSON.stringify(bashResult)).toContain('"exit_code":0');
 	} finally {
 		await runtime.shutdown();
 		store.close();
@@ -6137,52 +6043,6 @@ test("openai-compatible tool edits still change the head and resend the full lis
 		expect(hashes).toHaveLength(2);
 		expect(hashes[0]!.head_hash).not.toBe(hashes[1]!.head_hash);
 	} finally {
-		await runtime.shutdown();
-		store.close();
-	}
-});
-
-test("a move refused while a turn is held succeeds after that turn ends", async () => {
-	const home = useHome("goblin-move-race-");
-	mkdirSync(join(home, "state"), { recursive: true });
-	const store = openStore(join(home, "state", "goblin.sqlite"));
-	const projects = openProjects(store);
-	const notes = openNotes(store, { projects });
-	const workspace = join(home, "workspace");
-	const rollingConfig = parseConfig({
-		providers: { test: { kind: "codex" } },
-		model: "test/app",
-		thinking: "high",
-		operators: [7],
-		allowedUsers: [7],
-	});
-	const conv = store.resolve(appAddress("move-race"), workspace);
-	const project = projects.create({ name: "Race Project" });
-	const script = sdkScript();
-	const held = heldText(script, "held answer");
-	script.script({ kind: "reply", parts: [{ type: "text", text: "released answer" }] });
-	const runtime = new Runtime({
-		engines: script.engines,
-		store,
-		buildStep: () => script.step(),
-	});
-	runtime.mount({ makeTools: () => ({}) });
-	try {
-		const first = new RecordingSink();
-		runtime.submit(conv, userMessage([{ type: "text", text: "hold this turn" }]), first);
-		await first.admitted;
-		await held.entered;
-		expect(moveIntoProject({ store, projects, notes, runtime, workspace, rollingConfig }, conv.id, project.id).kind)
-			.toBe("busy");
-		expect(store.get(conv.id)?.projectId).toBeNull();
-		expect(store.history(conv.id).some((m) => JSON.stringify(m).includes("[project: moved into"))).toBe(false);
-		held.release();
-		expect(await first.done).toEqual({ kind: "completed" });
-		await waitUntil(() => !runtime.busy(conv.id), "held turn drains");
-		expect(moveIntoProject({ store, projects, notes, runtime, workspace, rollingConfig }, conv.id, project.id).kind)
-			.toBe("moved");
-	} finally {
-		held.release();
 		await runtime.shutdown();
 		store.close();
 	}

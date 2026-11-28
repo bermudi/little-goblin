@@ -202,7 +202,6 @@ export interface ConversationStore extends ConversationReads {
 			settingsHash: string;
 		}[],
 	): number;
-	bindProject(id: string, projectId: string): void;
 	// Bind a landed Telegram message id to the reply event it carries —
 	// the 🔊 button's durable handle. Recorded at turn finalize, one row
 	// per delivered chunk, all pointing at the same reply seq.
@@ -265,7 +264,6 @@ export function openStore(dbPath: string): ConversationStore {
 		qSearch,
 		qContext,
 		qListApp,
-		qProjectConvs,
 		qLastAppEvent,
 		qNewReply,
 	} = queries;
@@ -656,20 +654,6 @@ export function openStore(dbPath: string): ConversationStore {
 
 		listAppConversationIds() {
 			return queries.qListAppIds.all().map((row) => row.id);
-		},
-
-		bindProject(id, projectId) {
-			const row = qGet.get(id);
-			if (row === null) throw new Error(`conversation ${id} not found`);
-			if (bots.membership(id) !== null) throw new Error(`conversation ${id} belongs to a bot`);
-			if (row.project_id !== null && row.project_id !== projectId) {
-				throw new Error(`conversation ${id} is already bound to project ${row.project_id}`);
-			}
-			db.run("UPDATE conversations SET project_id = ? WHERE id = ?", [projectId, id]);
-		},
-
-		listProjectConversationIds(projectId) {
-			return qProjectConvs.all(projectId).map((r) => r.id);
 		},
 
 		...deletion,

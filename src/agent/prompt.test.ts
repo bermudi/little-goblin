@@ -12,11 +12,8 @@ import { openStore } from "../conversation.ts";
 import {
 	_resetPromptSourcesForTest,
 	buildSystemPrompt,
-	projectMoveNotice,
-	projectSection,
 	systemPromptFor,
 } from "./prompt.ts";
-import type { Project } from "../projects.ts";
 import { useHome } from "../testkit.ts";
 
 const conv: Conversation = {
@@ -42,19 +39,6 @@ const conv: Conversation = {
 
 // The deployment's always-on set — as index.ts builds it without TTS.
 const tools = ["read_file", "write_file", "edit_file", "bash", "program", "send_file"];
-
-const promptProject: Project = {
-	id: "p-test",
-	name: "Test Project",
-	slug: "test-project",
-	home: "/managed/test-project",
-	dir: "/workspace/test-project",
-	managed: true,
-	instructions: "Ship the thing.",
-	memory: "shared",
-	createdAt: "2026-11-21T00:00:00.000Z",
-	archivedAt: null,
-};
 
 describe("buildSystemPrompt", () => {
 	test("includes context self-management only when the agent tool is mounted", () => {
@@ -128,26 +112,6 @@ describe("buildSystemPrompt", () => {
 		} finally {
 			delete process.env.GOBLIN_HOME;
 		}
-	});
-
-	test("project section is the exact section in the bound system prompt", () => {
-		const notesIndex = [{ id: "n-1", title: "Roadmap" }];
-		const section = projectSection(promptProject, notesIndex);
-		const bound = buildSystemPrompt(
-			{ ...conv, id: "app/project-section", projectId: promptProject.id },
-			tools,
-			promptProject,
-			notesIndex,
-		);
-		expect(bound.text).toContain(section.lines.join("\n"));
-	});
-
-	test("project move notice uses the fixed message text", () => {
-		const notesIndex = [{ id: "n-1", title: "Roadmap" }];
-		const section = projectSection(promptProject, notesIndex).lines.join("\n");
-		expect(projectMoveNotice(promptProject, notesIndex, "/goblin/workspace")).toBe(
-			`[project: moved into Test Project] The operator moved this conversation into the project "Test Project".\n- Working directory: /workspace/test-project — this project's directory, the same for every chat in it. It replaces the working directory named in the system prompt.\n- SOUL.md, AGENTS.md, USER.md and the skills listed in the system prompt stay in /goblin/workspace: reach them by absolute path from here.\n${section}`,
-		);
 	});
 
 	test("missing SOUL.md falls back to the default identity — loudly", () => {
@@ -449,151 +413,27 @@ describe("workspace file injection", () => {
 	});
 });
 
-describe("project prompts", () => {
-	const project = (dir: string, over: Partial<import("../projects.ts").Project> = {}) => ({
-		id: "proj-1",
-		name: "Side Project",
-		slug: "side-project",
-		home: dir,
-		dir,
-		managed: true,
-		instructions: "",
-		memory: "shared" as const,
-		createdAt: "2026-01-01T00:00:00Z",
-		archivedAt: null,
-		...over,
-	});
-
-	test("a managed project names its dir, carries instructions, and goes absolute", () => {
-		const home = useHome("goblin-prompt-");
-		process.env.GOBLIN_HOME = home;
-		try {
-			mkdirSync(paths.workspace(), { recursive: true });
-			// A real catalog entry — the relative path must not survive a
-			// project cwd.
-			const skillDir = join(paths.skills(), "mq");
-			mkdirSync(skillDir, { recursive: true });
-			writeFileSync(
-				join(skillDir, "SKILL.md"),
-				"---\nname: mq\ndescription: jq for Markdown\n---\nbody\n",
-			);
-			const dir = join(home, "projects", "side-project");
-			const p = project(dir, { instructions: "Keep answers in metric." });
-			const { text, sources } = buildSystemPrompt(
-				{ ...conv, id: "app/chat-9", chatId: 0, projectId: p.id },
-				tools,
-				p,
-			);
-			expect(text).toContain(`Working directory: ${dir}`);
-			expect(text).toContain("this project's directory");
-			expect(text).toContain(`## project — Side Project`);
-			expect(text).toContain("Keep answers in metric.");
-			// Identity files anchor at the workspace absolutely — a
-			// relative edit from the project cwd would land in the project.
-			expect(text).toContain(`in ${paths.workspace()} are your`);
-			expect(text).toContain(`(${join(paths.workspace(), "skills", "mq", "SKILL.md")})`);
-			expect(text).not.toContain("(skills/mq/SKILL.md)");
-			// Self-authoring (2026-11-16): edits fold into installed skills
-			// absolutely; a new skill drafts into the proposed root, never
-			// straight into the catalog.
-			expect(text).toContain(
-				`edit ${join(paths.workspace(), "skills", "<name>", "SKILL.md")} directly`,
-			);
-			expect(text).toContain("Save what you learn");
-			expect(text).toContain(
-				`drafts under ${join(paths.workspace(), "skills-proposed", "<name>", "SKILL.md")}`,
-			);
-			expect(text).toContain(
-				`never straight into ${join(paths.workspace(), "skills")}/`,
-			);
-			expect(text).toContain(
-				`skills-ref validate '${join(paths.workspace(), "skills", "<name>")}'`,
-			);
-			expect(text).not.toContain("### AGENTS.md in");
-			expect(sources).toContain("project");
-			expect(sources).not.toContain("project-AGENTS.md");
-		} finally {
-			delete process.env.GOBLIN_HOME;
-		}
-	});
-
-	test("a linked dir contributes its own AGENTS.md", () => {
-		const home = useHome("goblin-prompt-");
-		process.env.GOBLIN_HOME = home;
-		try {
-			mkdirSync(paths.workspace(), { recursive: true });
-			const dir = join(home, "elsewhere", "repo");
-			mkdirSync(dir, { recursive: true });
-			writeFileSync(join(dir, "AGENTS.md"), "run bun test, not npm");
-			const p = project(dir, { managed: false });
-			const { text, sources } = buildSystemPrompt(
-				{ ...conv, id: "app/chat-9", chatId: 0, projectId: p.id },
-				tools,
-				p,
-			);
-			expect(text).toContain(`### AGENTS.md in ${dir}`);
-			expect(text).toContain("run bun test, not npm");
-			expect(sources).toContain("project");
-			expect(sources).toContain("project-AGENTS.md");
-
-			const bare = project(join(home, "elsewhere", "empty"), { managed: false });
-			mkdirSync(bare.dir, { recursive: true });
-			const second = buildSystemPrompt(
-				{ ...conv, id: "app/chat-9", chatId: 0, projectId: bare.id },
-				tools,
-				bare,
-			);
-			expect(second.text).not.toContain("### AGENTS.md in");
-			expect(second.sources).not.toContain("project-AGENTS.md");
-		} finally {
-			delete process.env.GOBLIN_HOME;
-		}
-	});
-
-	test("an empty-instructions project still names itself; no project is byte-identical", () => {
-		const home = useHome("goblin-prompt-");
-		process.env.GOBLIN_HOME = home;
-		try {
-			mkdirSync(paths.workspace(), { recursive: true });
-			const p = project(join(home, "projects", "side-project"));
-			const { text } = buildSystemPrompt(
-				{ ...conv, id: "app/chat-9", chatId: 0, projectId: p.id },
-				tools,
-				p,
-			);
-			expect(text).toContain("## project — Side Project");
-			// The unbound build at the same address: identical bytes to a
-			// build that never heard of projects.
-			const unbound = buildSystemPrompt({ ...conv, id: "app/chat-9", chatId: 0 }, tools);
-			const plain = buildSystemPrompt({ ...conv, id: "app/chat-9", chatId: 0 }, tools, null);
-			expect(unbound.text).toBe(plain.text);
-		} finally {
-			delete process.env.GOBLIN_HOME;
-		}
-	});
-
-	test("the notes index renders under the project section — pointers, not bodies", () => {
-		const home = useHome("goblin-prompt-");
-		process.env.GOBLIN_HOME = home;
-		try {
-			mkdirSync(paths.workspace(), { recursive: true });
-			const p = project(join(home, "projects", "side-project"));
-			const c = { ...conv, id: "app/chat-9", chatId: 0, projectId: p.id };
-			const { text, sources } = buildSystemPrompt(c, tools, p, [
-				{ id: "n-1", title: "reading list" },
-				{ id: "n-2", title: "ideas" },
-			]);
-			expect(text).toContain("### notes");
-			expect(text).toContain("- reading list (id n-1)");
-			expect(text).toContain("- ideas (id n-2)");
-			expect(sources).toContain("notes-index");
-			const empty = buildSystemPrompt(c, tools, p, []);
-			expect(empty.text).not.toContain("### notes");
-			expect(empty.sources).not.toContain("notes-index");
-		} finally {
-			delete process.env.GOBLIN_HOME;
-		}
-	});
+test("a bot's folder keeps workspace identity and skill links absolute", () => {
+	const home = useHome("goblin-prompt-");
+	const skillDir = join(paths.skills(), "mq");
+	mkdirSync(skillDir, { recursive: true });
+	writeFileSync(join(skillDir, "SKILL.md"), "---\nname: mq\ndescription: jq for Markdown\n---\nbody\n");
+	const workdir = join(home, "workshop");
+	const { text, sources } = buildSystemPrompt(
+		{ ...conv, id: "app/chat-9", chatId: 0 },
+		tools,
+		{ bot: { id: "bot-1", name: "Workshop", instructions: "Keep answers in metric." }, workdir },
+	);
+	expect(text).toContain(`Working directory: ${workdir} — this chat's working directory.`);
+	expect(text).toContain("## bot instructions");
+	expect(text).toContain("Keep answers in metric.");
+	expect(text).toContain(`in ${paths.workspace()} are your`);
+	expect(text).toContain(`(${join(skillDir, "SKILL.md")})`);
+	expect(text).not.toContain("(skills/mq/SKILL.md)");
+	expect(text).toContain(`edit ${join(paths.workspace(), "skills", "<name>", "SKILL.md")} directly`);
+	expect(text).toContain(`drafts under ${join(paths.skillsProposed(), "<name>", "SKILL.md")}`);
+	expect(text).toContain(`skills-ref validate '${join(paths.skills(), "<name>")}'`);
+	expect(sources).toContain(`chat-workdir:${workdir}`);
 });
 
 describe("the app fence convention", () => {

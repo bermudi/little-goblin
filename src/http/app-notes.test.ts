@@ -1,3 +1,4 @@
+import { seedLegacyProject } from "../testkit/legacy-project.ts";
 import { describe, expect, test } from "bun:test";
 import { appAddress } from "../conversation-address.ts";
 import { setLogLevel } from "../log.ts";
@@ -29,12 +30,12 @@ describe("app notes", () => {
 		postJson(call, "/api/app/notes", body);
 
 	test("chat note pins stay in their chat and survive compaction, with a fresh roll empty", async () => {
-		const { http, call, store, notes, projects, configRef } = setup({ token: APP_TOKEN_NAME });
+		const { http, call, store, notes, configRef } = setup({ token: APP_TOKEN_NAME });
 		try {
 			const roll = store.rollApp(configRef.current);
 			const pathFor = (id: string) => `/api/app/conversations/${id.slice(4)}/note-pins`;
 			const path = pathFor(roll.id);
-			const project = projects.create({ name: "Private project" });
+			const project = seedLegacyProject(store.db, { name: "Private project" });
 			const privateNote = notes.create({ title: "Reading private", projectId: project.id });
 			const note = (await (await create(call, { title: "Reading list" })).json()) as AppNote;
 			const list = async (url: string) => await (await call(url)).json() as ChatNotePinsView;
@@ -58,9 +59,9 @@ describe("app notes", () => {
 	});
 
 	test("a new chat is created with its pinned notes, refused notes create nothing, and candidates follow the scope", async () => {
-		const { http, call, store, notes, projects } = setup({ token: APP_TOKEN_NAME });
+		const { http, call, store, notes } = setup({ token: APP_TOKEN_NAME });
 		try {
-			const project = projects.create({ name: "Private project" });
+			const project = seedLegacyProject(store.db, { name: "Private project" });
 			const privateNote = notes.create({ title: "Reading private", projectId: project.id });
 			const note = (await (await create(call, { title: "Reading list" })).json()) as AppNote;
 			const archived = (await (await create(call, { title: "Reading old" })).json()) as AppNote;

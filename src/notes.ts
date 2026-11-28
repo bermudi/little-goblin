@@ -173,15 +173,12 @@ export interface NoteStore {
 		source: NoteSource,
 		opts?: NoteWriteOptions,
 	): Note;
-	// Flag/move mutations and the content write commit together — a
-	// failed body write must not strand a committed archive or move.
 	// expectedRev guards only when title/body ride the patch.
 	patch(
 		id: string,
 		next: {
 			title?: string | undefined;
 			body?: string | undefined;
-			projectId?: string | null | undefined;
 			pinned?: boolean | undefined;
 			archived?: boolean | undefined;
 		},
@@ -202,7 +199,6 @@ export interface NoteStore {
 	restore(id: string, rev: number, expectedRev: number): Note;
 	setPinned(id: string, pinned: boolean): Note;
 	setArchived(id: string, archived: boolean): Note;
-	move(id: string, projectId: string | null): Note;
 	listVersions(id: string): NoteVersionMeta[];
 	getVersion(id: string, rev: number): NoteVersion | null;
 	listEdits(id: string, before?: number): NoteEditPage;
@@ -210,7 +206,6 @@ export interface NoteStore {
 	// Archived only.
 	delete(id: string): void;
 	batch(selection: NoteSelection[], action: NoteBatchAction): void;
-	index(projectId: string, cap?: number): { id: string; title: string }[];
 	chatBot(conversation: string): string;
 	ownerName(note: Pick<Note, "projectId" | "botId">): string | null;
 }
@@ -413,11 +408,6 @@ export function openNotes(
 	const qEdit = db.query<EditRow, [string, number]>(
 		"SELECT * FROM note_edits WHERE note_id = ? AND rev = ?",
 	);
-	const qIndex = db.query<{ id: string; title: string }, [string, number]>(
-		`SELECT id, title FROM notes
-		 WHERE project_id = ? AND archived_at IS NULL
-		 ORDER BY pinned_at IS NOT NULL DESC, updated_at DESC LIMIT ?`,
-	);
 
 	function get(id: string): Note | null {
 		const row = qGet.get(id);
@@ -586,11 +576,6 @@ export function openNotes(
 		log.info("note moved", { note: id, project: projectId, bot: botId });
 	}
 
-	function moveToProject(id: string, projectId: string | null): void {
-		checkProjectId(projectId);
-		applyMove(id, projectId === null ? { botId: LITTLE_GOBLIN_NOTE_OWNER } : { projectId });
-	}
-
 	function applyPin(id: string, pinned: boolean): void {
 		db.run("UPDATE notes SET pinned_at = ?, state_rev = state_rev + 1 WHERE id = ?", [
 			pinned ? now().toISOString() : null,
@@ -718,7 +703,6 @@ export function openNotes(
 		patch(id, next, source, opts = {}) {
 			return db.transaction(() => {
 				mustGet(id);
-				if (next.projectId !== undefined) moveToProject(id, next.projectId);
 				if (next.pinned !== undefined) applyPin(id, next.pinned);
 				if (next.title !== undefined || next.body !== undefined) {
 					applyWrite(id, next, source, opts);
@@ -783,11 +767,6 @@ export function openNotes(
 		setArchived(id, archived) {
 			mustGet(id);
 			applyArchive(id, archived);
-			return mustGet(id);
-		},
-		move(id, projectId) {
-			mustGet(id);
-		moveToProject(id, projectId);
 			return mustGet(id);
 		},
 		listVersions(id) {
@@ -855,9 +834,6 @@ export function openNotes(
 				}
 			}
 		})();
-		},
-		index(projectId, cap = 50) {
-			return qIndex.all(projectId, cap);
 		},
 		chatBot,
 		ownerName,

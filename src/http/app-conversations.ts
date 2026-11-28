@@ -725,7 +725,7 @@ export async function handleConversationsRoute(
 		}
 		let workdir: string;
 		try {
-			workdir = conversationWorkdir(store, deps.projects, conv);
+			workdir = conversationWorkdir(store, conv);
 		} catch (err) {
 			return Response.json(
 				{ error: err instanceof Error ? err.message : String(err) },

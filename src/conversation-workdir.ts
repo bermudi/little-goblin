@@ -1,25 +1,22 @@
 import { statSync } from "node:fs";
-import { promptHasProject, WORKDIR_SOURCE } from "./agent/prompt.ts";
+import { WORKDIR_SOURCE } from "./agent/prompt.ts";
 import type { Conversation } from "./conversation-read.ts";
 import type { ConversationStore } from "./conversation.ts";
 import { paths } from "./home-layout.ts";
-import { projectWorkdir, type ProjectStore } from "./projects.ts";
 
 export function bashDeclarationWorkdir(
 	workdir: string,
 	snapshot: ReturnType<ConversationStore["promptSnapshot"]>,
 ): string {
-	return snapshot === null || promptHasProject(snapshot) ||
+	return snapshot === null || snapshot.sources.includes("project") ||
 		snapshot.sources.some((source) => source.startsWith(WORKDIR_SOURCE)) ? workdir : paths.workspace();
 }
 
 export function conversationWorkdir(
 	store: Pick<ConversationStore, "fixedWorkdir" | "bots" | "promptSnapshot">,
-	projects: Pick<ProjectStore, "get">,
 	conv: Conversation,
 	snapshot = store.promptSnapshot(conv.id),
 ): string {
-	if (conv.projectId !== null) return projectWorkdir(projects, conv);
 	const saved = snapshot?.sources.find((source) => source.startsWith(WORKDIR_SOURCE));
 	const membership = snapshot === null ? store.bots.membership(conv.id) : null;
 	const folder = membership === null ? null : store.bots.get(membership.botId)?.folder;

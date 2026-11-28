@@ -171,7 +171,6 @@ const FROZEN: Readonly<Record<string, number>> = {
 	"src/program-ops.ts": 1,
 	"src/program-proposals.ts": 4,
 	"src/programs.ts": 4,
-	"src/projects.ts": 2,
 	"src/reply-ratings.ts": 2,
 	"src/reviewer.ts": 3,
 	"src/rolling.ts": 5,

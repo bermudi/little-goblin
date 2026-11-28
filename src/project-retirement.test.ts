@@ -11,6 +11,7 @@ import { LITTLE_GOBLIN_NOTE_OWNER } from "./note-owner.ts";
 import { openNotes } from "./notes.ts";
 import { applyProjectRetirement, previewProjectRetirement, requireRetiredProjects } from "./project-retirement.ts";
 import { openProjects } from "./projects.ts";
+import { seedLegacyProject, seedLegacyProjectBinding } from "./testkit/legacy-project.ts";
 import { openTestStore, tmpDir } from "./testkit.ts";
 
 const now = new Date("2026-11-28T07:00:00Z");
@@ -22,18 +23,17 @@ test("a checked project retirement migrates every project, preserves history, an
 	try {
 		const projects = openProjects(store);
 		const notes = openNotes(store, { projects });
-		const botProject = projects.create({ name: "Workshop", instructions: "Keep an inventory.", memory: "off" });
-		const looseProject = projects.create({ name: "Garden", instructions: "Plants for dry shade." });
-		const archivedProject = projects.create({ name: "Old house" });
+		const botProject = seedLegacyProject(store.db, { name: "Workshop", instructions: "Keep an inventory.", memory: "off" });
+		const looseProject = seedLegacyProject(store.db, { name: "Garden", instructions: "Plants for dry shade." });
+		const archivedProject = seedLegacyProject(store.db, { name: "Old house", archived: true });
 		const botChat = store.resolve(appAddress("tools"), "old-default");
 		const littleChat = store.resolve(appAddress("garden"), "old-default");
 		const archivedChat = store.resolve(appAddress("keys"), "old-default");
-		store.bindProject(botChat.id, botProject.id);
-		store.bindProject(littleChat.id, looseProject.id);
-		store.bindProject(archivedChat.id, archivedProject.id);
+		seedLegacyProjectBinding(store.db, botChat.id, botProject.id);
+		seedLegacyProjectBinding(store.db, littleChat.id, looseProject.id);
+		seedLegacyProjectBinding(store.db, archivedChat.id, archivedProject.id);
 		store.setMeta(littleChat.id, { memoryExcluded: true, pinned: true });
 		store.setMeta(archivedChat.id, { pinned: true });
-		projects.patch(archivedProject.id, { archived: true });
 		const frozen = "## project — Workshop\nKeep an inventory.";
 		store.savePromptSnapshot(botChat.id, frozen, ["project"]);
 		store.saveLastTurnTools(botChat.id, botChat.epoch, '[{"name":"bash","description":"old declaration"}]');
@@ -92,24 +92,24 @@ test("a checked project retirement migrates every project, preserves history, an
 		expect(migrated.promptSnapshot(id)).toBeNull();
 		const main = migrated.get(id)!;
 		const bot = migrated.bots.get(botProject.id)!;
-		const workdir = conversationWorkdir(migrated, projects, main);
-		const prompt = systemPromptFor(migrated, main, ["bash"], null, undefined, { bot, workdir });
+		const workdir = conversationWorkdir(migrated, main);
+		const prompt = systemPromptFor(migrated, main, ["bash"], { bot, workdir });
 		expect(prompt.text).toContain("Keep an inventory.");
 		expect(prompt.text).toContain(`Working directory: ${botProject.dir}`);
 		migrated.bots.patch(bot.id, { instructions: "Use a new list.", folder: tmpDir() });
 		const changed = migrated.bots.get(bot.id)!;
-		expect(conversationWorkdir(migrated, projects, main)).toBe(workdir);
-		expect(systemPromptFor(migrated, main, ["bash"], null, undefined, { bot: changed, workdir: changed.folder! }).text)
+		expect(conversationWorkdir(migrated, main)).toBe(workdir);
+		expect(systemPromptFor(migrated, main, ["bash"], { bot: changed, workdir: changed.folder! }).text)
 			.toBe(prompt.text);
 		expect(migrated.bots.membership(littleChat.id)).toBeNull();
 		expect(migrated.get(littleChat.id)).toMatchObject({ projectId: null, memoryExcluded: true, pinnedAt: expect.any(String) });
 		expect(migrated.get(botChat.id)).toMatchObject({ projectId: null, memoryExcluded: true, memoryExcludedByProject: false });
 		expect(migrated.get(archivedChat.id)).toMatchObject({
-			archivedAt: projects.get(archivedProject.id)?.archivedAt, pinnedAt: null, projectId: null,
+			archivedAt: archivedProject.archivedAt, pinnedAt: null, projectId: null,
 		});
-		expect(conversationWorkdir(migrated, projects, migrated.get(botChat.id)!)).toBe(botProject.dir);
-		expect(conversationWorkdir(migrated, projects, migrated.get(littleChat.id)!)).toBe(looseProject.dir);
-		expect(conversationWorkdir(migrated, projects, migrated.get(id)!)).toBe(botProject.dir);
+		expect(conversationWorkdir(migrated, migrated.get(botChat.id)!)).toBe(botProject.dir);
+		expect(conversationWorkdir(migrated, migrated.get(littleChat.id)!)).toBe(looseProject.dir);
+		expect(conversationWorkdir(migrated, migrated.get(id)!)).toBe(botProject.dir);
 		expect(migrated.promptSnapshot(botChat.id)).toEqual(snapshot);
 		expect(migrated.lastTurnTools(botChat.id)).toEqual(tools);
 		expect(migrated.history(botChat.id)).toEqual(history);
@@ -139,8 +139,7 @@ test("an occupied fresh main chat rolls back all project work", () => {
 	const { store, dbPath } = openTestStore("project-retirement-rollback-");
 	let projectIds: string[];
 	try {
-		const projects = openProjects(store);
-		projectIds = [projects.create({ name: "One" }).id, projects.create({ name: "Two" }).id].sort();
+		projectIds = [seedLegacyProject(store.db, { name: "One" }).id, seedLegacyProject(store.db, { name: "Two" }).id].sort();
 		const second = projectIds[1]!;
 		store.resolve(appAddress(`project-${second}`), tmpDir());
 	} finally {

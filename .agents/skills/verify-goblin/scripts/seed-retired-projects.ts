@@ -7,6 +7,7 @@ import { paths } from "../../../../src/home-layout.ts";
 import { setLogStream } from "../../../../src/log.ts";
 import { openNotes } from "../../../../src/notes.ts";
 import { openProjects } from "../../../../src/projects.ts";
+import { seedLegacyProject, seedLegacyProjectBinding } from "../../../../src/testkit/legacy-project.ts";
 
 const home = process.env.GOBLIN_HOME;
 if (home === undefined || dirname(home) !== join(tmpdir(), "goblin-verify") ||
@@ -21,24 +22,23 @@ const store = openStore(paths.db());
 try {
 	const projects = openProjects(store);
 	const notes = openNotes(store, { projects });
-	const workshop = projects.create({
+	const workshop = seedLegacyProject(store.db, {
 		name: "Workshop",
 		instructions: "Check the saw inventory before ordering.",
 		memory: "off",
 	});
-	const garden = projects.create({
+	const garden = seedLegacyProject(store.db, {
 		name: "Garden",
 		instructions: "Only use plants that tolerate dry shade.",
 	});
-	const finished = projects.create({ name: "Finished renovation" });
-	projects.patch(finished.id, { archived: true });
+	const finished = seedLegacyProject(store.db, { name: "Finished renovation", archived: true });
 	for (const [project, id, title, text] of [
 		[workshop, "retired-saw", "Saw repairs", "The saw needs a new cord."],
 		[garden, "retired-seeds", "Seeds to order", "Try two bags of clover."],
 		[finished, "retired-keys", "Spare keys", "Spare keys are in the cabinet."],
 	] as const) {
 		const chat = store.resolve(appAddress(id), paths.workspace());
-		store.bindProject(chat.id, project.id);
+		seedLegacyProjectBinding(store.db, chat.id, project.id);
 		store.setMeta(chat.id, { title });
 		store.append(chat.id, [{ id: `old-${id}`, role: "user", parts: [{ type: "text", text }] }]);
 	}

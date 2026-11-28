@@ -15,7 +15,8 @@ import {
 	openNotes,
 	type NoteStore,
 } from "./notes.ts";
-import { openProjects, type ProjectStore } from "./projects.ts";
+import { seedLegacyProject } from "./testkit/legacy-project.ts";
+import { openProjects } from "./projects.ts";
 import { useHome } from "./testkit.ts";
 
 // $GOBLIN_HOME resolves per call — the domain sees the tmp layout.
@@ -23,7 +24,6 @@ setLogFile("/dev/null");
 
 function setup(): {
 	store: ConversationStore;
-	projects: ProjectStore;
 	notes: NoteStore;
 	clock: { t: Date };
 } {
@@ -33,7 +33,7 @@ function setup(): {
 	const store = openStore(join(home, "state", "goblin.sqlite"));
 	const projects = openProjects(store);
 	const notes = openNotes(store, { projects, now: () => clock.t });
-	return { store, projects, notes, clock };
+	return { store, notes, clock };
 }
 
 describe("the write path", () => {
@@ -269,8 +269,8 @@ describe("search and scope", () => {
 	});
 
 	test("project scope, loose, archived shelf, pinned-first ordering", () => {
-		const { notes, projects } = setup();
-		const p = projects.create({ name: "Trip" });
+		const { notes, store } = setup();
+		const p = seedLegacyProject(store.db, { name: "Trip" });
 		const inProject = notes.create({ title: "trip notes", projectId: p.id });
 		const loose = notes.create({ title: "loose note" });
 		const archived = notes.create({ title: "old" });
@@ -284,42 +284,28 @@ describe("search and scope", () => {
 		expect(notes.list({ archived: true }).map((s) => s.id)).toEqual([archived.id]);
 	});
 
-	test("index is non-archived for one project, pinned first, capped", () => {
-		const { notes, projects } = setup();
-		const p = projects.create({ name: "P" });
-		const a = notes.create({ title: "a", projectId: p.id });
-		const b = notes.create({ title: "b", projectId: p.id });
-		notes.create({ title: "loose" });
-		notes.setPinned(b.id, true);
-		notes.setArchived(a.id, true);
-		expect(notes.index(p.id)).toEqual([{ id: b.id, title: "b" }]);
-	});
 });
 
 describe("flags, moves, and delete", () => {
 	test("pin/archive/move never bump rev or write versions — state_rev moves", () => {
-		const { notes, projects } = setup();
-		const p = projects.create({ name: "P" });
+		const { notes } = setup();
 		const n = notes.create({ title: "t", body: "x" });
 		notes.setPinned(n.id, true);
 		notes.setArchived(n.id, true);
 		notes.setArchived(n.id, false);
-		notes.move(n.id, p.id);
+		notes.batch([notes.get(n.id)!], { action: "move", owner: { botId: null } });
 		const after = notes.get(n.id)!;
 		expect(after.rev).toBe(1);
 		expect(after.stateRev).toBe(5); // one accepted mutation each
-		expect(after.projectId).toBe(p.id);
+		expect(after.botId).toBeNull();
 		expect(notes.listVersions(n.id)).toHaveLength(0);
 	});
 
-	test("create/move validate the project; archived projects refuse", () => {
-		const { notes, projects } = setup();
-		const p = projects.create({ name: "P" });
+	test("legacy note fixtures cannot reference missing or archived projects", () => {
+		const { notes, store } = setup();
+		const p = seedLegacyProject(store.db, { name: "P", archived: true });
 		expect(() => notes.create({ title: "t", projectId: "ghost" })).toThrow(NoteInputError);
-		projects.patch(p.id, { archived: true });
 		expect(() => notes.create({ title: "t", projectId: p.id })).toThrow(NoteInputError);
-		const n = notes.create({ title: "t" });
-		expect(() => notes.move(n.id, p.id)).toThrow(NoteInputError);
 	});
 
 	test("delete only archives-first, and removes its versions", () => {
@@ -337,8 +323,7 @@ describe("flags, moves, and delete", () => {
 
 describe("the state_rev ordering token", () => {
 	test("flags advance only state_rev; content writes advance both counters", () => {
-		const { notes, projects, clock } = setup();
-		const p = projects.create({ name: "P" });
+		const { notes, clock } = setup();
 		const n = notes.create({ title: "t", body: "x" });
 		expect(n.stateRev).toBe(1);
 		// rev, updated_at, and the version list see none of the flag
@@ -346,7 +331,7 @@ describe("the state_rev ordering token", () => {
 		notes.setPinned(n.id, true);
 		notes.setArchived(n.id, true);
 		notes.setArchived(n.id, false);
-		notes.move(n.id, p.id);
+		notes.batch([notes.get(n.id)!], { action: "move", owner: { botId: null } });
 		const flagged = notes.get(n.id)!;
 		expect(flagged.rev).toBe(1);
 		expect(flagged.stateRev).toBe(5);
@@ -357,7 +342,7 @@ describe("the state_rev ordering token", () => {
 		expect(written.rev).toBe(2);
 		expect(written.stateRev).toBe(6);
 		expect(written.updatedAt).not.toBe(flagged.updatedAt);
-		expect(notes.list({ project: p.id })[0]!.stateRev).toBe(written.stateRev);
+		expect(notes.list({ owner: { botId: null } })[0]!.stateRev).toBe(written.stateRev);
 	});
 
 	test("a refused combined patch rolls the flags AND the token back", () => {

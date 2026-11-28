@@ -89,6 +89,10 @@ describe("note tool actions", () => {
 			created: true,
 			note: { rev: 1 },
 		});
+		const reasonOnly = await exec(tool, { action: "create", title: "Reason only", reason: "Keep this reference" }) as { note: { id: string } };
+		expect(await exec(tool, { action: "history", id: reasonOnly.note.id })).toMatchObject({
+			edits: [{ what: null, reason: "Keep this reference" }],
+		});
 		const shared = deps.notes.create({ title: "Reading" });
 		deps.notes.batch([shared], { action: "move", owner: { botId: null } });
 		const append = { action: "append", id: shared.id, text: "A new book" };

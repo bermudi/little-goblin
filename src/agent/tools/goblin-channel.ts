@@ -224,7 +224,10 @@ export function commandRuntime(opts: {
 						const previous = Array.isArray(args[key]) ? args[key] as unknown[] : [];
 						args[key] = Array.isArray(list) ? [...previous, ...list] : [...previous, value];
 					} else if (type === "integer" || type === "number") args[key] = Number(value);
-					else if (type === "boolean") args[key] = value === "true" ? true : value === "false" ? false : value;
+					else if (type === "boolean") {
+						const text = value.trim();
+						args[key] = text === "true" ? true : text === "false" ? false : value;
+					}
 					else args[key] = value;
 				}
 				const checked = await schema.safeParseAsync(args);

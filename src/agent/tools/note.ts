@@ -209,7 +209,10 @@ export const noteTool = (deps: NoteToolDeps) =>
 				};
 			}
 			const input = parsed.data;
-			const message = "what" in input ? { what: input.what, reason: input.reason } : {};
+			const message = {
+				...("what" in input && input.what !== undefined ? { what: input.what } : {}),
+				...("reason" in input && input.reason !== undefined ? { reason: input.reason } : {}),
+			};
 			const chatBot = deps.notes.chatBot(deps.conversation);
 			const blocked = (id: string) => {
 				const note = deps.notes.get(id);

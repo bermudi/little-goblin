@@ -266,6 +266,8 @@ describe("assembled Goblin commands at the bash boundary", () => {
 			expect(String(missingEditMessage.output)).toContain("expected string");
 			await run("goblin program update --id 3 --cron '0 9 * * 1' --max-lateness-minutes null --mail-filter from:bank");
 			expect(programInputs.at(-1)).toEqual({ action: "update", id: 3, cron: "0 9 * * 1", maxLatenessMinutes: null, mailFilter: "from:bank" });
+			await run("printf 'true\n' | goblin program create --name Hook --charter Test --hook -");
+			expect(programInputs.at(-1)).toMatchObject({ action: "create", hook: true });
 			expect(String((await run("goblin program --help")).output)).toContain("--cron <string|null>");
 			const mailHelp = String((await run("goblin mail --help")).output);
 			expect(mailHelp).toContain("Actions: send");

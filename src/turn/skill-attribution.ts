@@ -11,10 +11,9 @@ function realpathIfPresent(path: string): string {
 	}
 }
 
-export function skillUnderPath(dirs: string[], absPath: string): string | null {
-	const written = realpathIfPresent(absPath);
+function directSkill(dirs: string[], absPath: string): string | null {
 	for (const dir of dirs) {
-		const rel = relative(realpathIfPresent(dir), written);
+		const rel = relative(dir, absPath);
 		if (rel.startsWith("..") || rel === "") continue;
 		const segs = rel.split(sep);
 		if (segs.length < 2) continue;
@@ -22,4 +21,9 @@ export function skillUnderPath(dirs: string[], absPath: string): string | null {
 		return skillNameSchema.safeParse(name).success ? name : null;
 	}
 	return null;
+}
+
+export function skillUnderPath(dirs: string[], absPath: string): string | null {
+	return directSkill(dirs, absPath)
+		?? directSkill(dirs.map(realpathIfPresent), realpathIfPresent(absPath));
 }

@@ -30,3 +30,15 @@ test("skill paths resolve symlinked roots and written paths", () => {
 	symlinkSync(skills, rootAlias);
 	expect(skillUnderPath([rootAlias], target)).toBe("demo");
 });
+
+test("a symlinked skill directory still attributes writes inside it", () => {
+	const root = mkdtempSync(join(tmpdir(), "goblin-skill-attribution-"));
+	const skills = join(root, "skills");
+	const external = join(root, "external-demo");
+	mkdirSync(skills);
+	mkdirSync(external);
+	const target = join(external, "SKILL.md");
+	writeFileSync(target, "---\nname: demo\n---\n");
+	symlinkSync(external, join(skills, "demo"));
+	expect(skillUnderPath([skills], join(skills, "demo", "SKILL.md"))).toBe("demo");
+});

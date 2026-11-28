@@ -1,4 +1,4 @@
-import type { Tools } from "../../tool.ts";
+import { isDeclared, type Tools } from "../../tool.ts";
 import { MEMORY_DEFAULTS } from "../../memory/policy.ts";
 import { log } from "../../log.ts";
 import { skillUnderPath } from "../../turn/skill-attribution.ts";
@@ -75,7 +75,11 @@ export type {
 };
 
 export function toolNames(tools: Tools): string[] {
-	return Object.keys(tools);
+	return Object.keys(tools).filter((name) => isDeclared(tools[name]!));
+}
+
+export function commandToolNames(tools: Tools): string[] {
+	return Object.keys(tools).filter((name) => !isDeclared(tools[name]!));
 }
 
 export const BASH_ONLY_SOURCE = "bash-only-file-tools";
@@ -115,6 +119,7 @@ export interface MakeToolsOptions {
 	onRead?: (abs: string) => void;
 	skillWrites?: SkillWrites;
 	contextFill?: ContextFill;
+	commands?: boolean | undefined;
 }
 
 // The codex provider tool — args travel as the wire tool's
@@ -138,6 +143,7 @@ export function makeTools(options: MakeToolsOptions): Tools {
 		onRead,
 		skillWrites,
 		contextFill,
+		commands,
 		transcribe,
 		delegate,
 		mail,
@@ -172,6 +178,7 @@ export function makeTools(options: MakeToolsOptions): Tools {
 			legacyFileTools,
 			...(onRead !== undefined ? { onRead } : {}),
 			...(skillWrites !== undefined ? { skillWrites } : {}),
+			...(commands === true ? { commands: true } : {}),
 		}),
 		...(voice
 			? { speak: speakTool(cwd, voice.synthesize, voice.deliver, voice.recording, voice.voices) }

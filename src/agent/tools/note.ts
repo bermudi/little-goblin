@@ -106,7 +106,10 @@ const editMessageShape = {
 const editHistorySchema = z.discriminatedUnion("action", [
 	listSchema,
 	readSchema,
-	createSchema.extend(editMessageShape),
+	createSchema.extend({
+		what: editMessageShape.what.optional(),
+		reason: editMessageShape.reason.optional(),
+	}),
 	appendSchema.extend(editMessageShape),
 	replaceSchema.extend(editMessageShape),
 	rangeSchema.extend(editMessageShape),
@@ -144,7 +147,7 @@ const noteHistoryInputSchema = legacyInput
 	.superRefine(validateAction(editHistorySchema));
 
 export const NOTE_HISTORY_SOURCE = "note-edit-history";
-export const NOTE_HISTORY_DESCRIPTION = " For every write, provide `what` changed and the `reason` for it. Use history with id to see authors and messages; use its before cursor for earlier edits. Use diff with id and rev to read changed text, paging with nextOffset.";
+export const NOTE_HISTORY_DESCRIPTION = " For every edit, provide `what` changed and the `reason` for it. Use history with id to see authors and messages; use its before cursor for earlier edits. Use diff with id and rev to read changed text, paging with nextOffset.";
 
 export function noteHistoryAvailable(snapshot: { sources: string[] } | null, kind?: string): boolean {
 	return snapshot === null ||

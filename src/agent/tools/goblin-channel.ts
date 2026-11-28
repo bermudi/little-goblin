@@ -228,7 +228,11 @@ export function commandRuntime(opts: {
 					else args[key] = value;
 				}
 				const checked = await schema.safeParseAsync(args);
-				if (!checked.success) throw new Error(checked.error.issues[0]?.message ?? "invalid arguments");
+				if (!checked.success) {
+					const issue = checked.error.issues[0];
+					const where = issue !== undefined && issue.path.length > 0 ? `${issue.path.join(".")}: ` : "";
+					throw new Error(`invalid arguments — ${where}${issue?.message ?? "does not match any action"}`);
+				}
 				if (!alive) return respond({ stdout: "", stderr: "goblin: the bash call that owned this channel has ended\n", code: 75 });
 				dispatchSeq += 1;
 				invoked = true;

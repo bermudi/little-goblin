@@ -226,7 +226,7 @@ describe("assembled Goblin commands at the bash boundary", () => {
 				["history_search", "goblin history_search search --query handoff"],
 				["memory_search", "goblin memory_search --query preferences"],
 				["memory_reflect", "goblin memory_reflect --query patterns"],
-				["note", "goblin note create --title CLI --body from-command --what 'Create note' --reason 'command boundary test'"],
+				["note", "goblin note create --title CLI --body from-command"],
 				["watch", "goblin watch list"],
 				["mail", `goblin mail send --json ${quote(JSON.stringify({ to: ["alex@example.com"], subject: "Late", body: "I will be late." }))}`],
 				["transcribe", "goblin transcribe --path clip.wav"],
@@ -260,6 +260,10 @@ describe("assembled Goblin commands at the bash boundary", () => {
 			expect(noAction.exit_code).toBe(2);
 			expect(String(noAction.output)).toContain("mail needs an action first");
 			expect(String(noAction.output)).toContain("Actions: send");
+			const missingEditMessage = await run("goblin note append --id missing --text B");
+			expect(missingEditMessage.exit_code).toBe(2);
+			expect(String(missingEditMessage.output)).toContain("invalid arguments — what:");
+			expect(String(missingEditMessage.output)).toContain("expected string");
 			await run("goblin program update --id 3 --cron '0 9 * * 1' --max-lateness-minutes null --mail-filter from:bank");
 			expect(programInputs.at(-1)).toEqual({ action: "update", id: 3, cron: "0 9 * * 1", maxLatenessMinutes: null, mailFilter: "from:bank" });
 			expect(String((await run("goblin program --help")).output)).toContain("--cron <string|null>");
@@ -269,6 +273,10 @@ describe("assembled Goblin commands at the bash boundary", () => {
 			const created = notes.list({ project: "loose" }).find((note) => note.title === "CLI");
 			expect(created).toBeDefined();
 			expect(notes.get(created!.id)?.body).toBe("from-command");
+			const piped = await run("printf 'piped body' | goblin note create --title Piped --body -");
+			expect(piped.exit_code, String(piped.output)).toBe(0);
+			const pipedNote = notes.list({ project: "loose" }).find((note) => note.title === "Piped");
+			expect(notes.get(pipedNote!.id)?.body).toBe("piped body");
 		} finally {
 			store.db.close();
 		}

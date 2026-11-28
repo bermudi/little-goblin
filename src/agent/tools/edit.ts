@@ -38,7 +38,7 @@ export const editFileTool = (cwd: string, onWrite?: (abs: string) => void) =>
 				? text.split(old_string).join(new_string)
 				: text.replace(old_string, () => new_string);
 			durableWriteFile(file, next);
-			onWrite?.(file);
+			onWrite?.(target);
 			return { path: file, replaced: replace_all ? count : 1 };
 		},
 	});

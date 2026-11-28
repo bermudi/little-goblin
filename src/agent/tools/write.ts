@@ -23,7 +23,7 @@ export const writeFileTool = (cwd: string, onWrite?: (abs: string) => void) =>
 			if (file !== target) log.info("write_through_symlink", { requested: target, resolved: file });
 			mkdirSync(dirname(file), { recursive: true });
 			durableWriteFile(file, content);
-			onWrite?.(file);
+			onWrite?.(target);
 			return { path: file, bytes: Buffer.byteLength(content) };
 		},
 	});

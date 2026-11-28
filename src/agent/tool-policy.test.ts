@@ -19,6 +19,9 @@ test("descriptors reproduce the former name lists", () => {
 			"transcribe",
 			"sandbox",
 			"artifact",
+			"edit_file",
+			"read_file",
+			"write_file",
 		].sort(),
 	);
 	expect(names((p) => p.guestSandbox)).toEqual(["search", "web_search"]);

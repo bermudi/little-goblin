@@ -1,7 +1,17 @@
-import { relative, sep } from "node:path";
+import { realpathSync } from "node:fs";
+import { relative, resolve, sep } from "node:path";
 import { skillNameSchema } from "../skill-provenance.ts";
 
-export function skillUnderPath(dirs: string[], absPath: string): string | null {
+function realpathIfPresent(path: string): string {
+	try {
+		return realpathSync(path);
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code === "ENOENT") return resolve(path);
+		throw err;
+	}
+}
+
+function directSkill(dirs: string[], absPath: string): string | null {
 	for (const dir of dirs) {
 		const rel = relative(dir, absPath);
 		if (rel.startsWith("..") || rel === "") continue;
@@ -11,4 +21,9 @@ export function skillUnderPath(dirs: string[], absPath: string): string | null {
 		return skillNameSchema.safeParse(name).success ? name : null;
 	}
 	return null;
+}
+
+export function skillUnderPath(dirs: string[], absPath: string): string | null {
+	return directSkill(dirs, absPath)
+		?? directSkill(dirs.map(realpathIfPresent), realpathIfPresent(absPath));
 }

@@ -49,6 +49,9 @@ const BASE: ToolPolicy = {
 const P = (over: Partial<ToolPolicy>): ToolPolicy => ({ ...BASE, ...over });
 
 export const TOOL_NAMES = [
+	"read_file",
+	"write_file",
+	"edit_file",
 	"bash",
 	"speak",
 	"transcribe",
@@ -78,6 +81,9 @@ export const TOOL_NAMES = [
 export type ToolName = (typeof TOOL_NAMES)[number];
 
 export const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
+	read_file: P({ scriptable: true }),
+	write_file: P({ scriptable: true }),
+	edit_file: P({ scriptable: true }),
 	bash: P({ scriptable: true, composes: true }),
 	speak: P({ guestChannel: false, command: true }),
 	transcribe: P({ scriptable: true, command: true }),

@@ -155,7 +155,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 		sandboxes,
 		filterGuests,
 	} = deps;
-	return (conv, deliverVoice, recording, deliverFile) => {
+	return (conv, deliverVoice, recording, deliverFile, context) => {
 		const snapshot = store.promptSnapshot(conv.id);
 		const provider = conv.model === null
 			? undefined
@@ -188,6 +188,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 				: undefined,
 			cwd: workdir,
 			bashDescriptionCwd,
+			...(context !== undefined ? { contextFill: context.contextFill } : {}),
 			legacyFileTools: usesLegacyFileTools(store, conv.id, snapshot, provider?.kind),
 			...(deps.noteSkillRead !== undefined || deps.noteSkillWrite !== undefined
 				? {

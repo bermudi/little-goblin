@@ -23,7 +23,7 @@ import { type NoteToolDeps, noteTool } from "./note.ts";
 import { type ProgramToolDeps, programTool } from "./program.ts";
 import { type WatchToolDeps, watchTool } from "./watch.ts";
 import { type PostToolDeps, postTool } from "./post.ts";
-import { readFileTool } from "./read.ts";
+import { type ContextFill, readFileTool } from "./read.ts";
 import { type SandboxToolDeps, sandboxTool } from "./sandbox.ts";
 import { searchTool } from "./search.ts";
 import { type OutgoingFile, sendFileTool } from "./send.ts";
@@ -114,6 +114,7 @@ export interface MakeToolsOptions {
 	hostedSearch?: { externalWebAccess: boolean } | undefined;
 	onRead?: (abs: string) => void;
 	skillWrites?: SkillWrites;
+	contextFill?: ContextFill;
 }
 
 // The codex provider tool — args travel as the wire tool's
@@ -136,6 +137,7 @@ export function makeTools(options: MakeToolsOptions): Tools {
 		hostedSearch,
 		onRead,
 		skillWrites,
+		contextFill,
 		transcribe,
 		delegate,
 		mail,
@@ -161,7 +163,7 @@ export function makeTools(options: MakeToolsOptions): Tools {
 	return {
 		...(legacyFileTools
 			? {
-					read_file: readFileTool(cwd, vision !== undefined, onRead),
+					read_file: readFileTool(cwd, vision !== undefined, onRead, contextFill),
 					write_file: writeFileTool(cwd, onWrite),
 					edit_file: editFileTool(cwd, onWrite),
 				}

@@ -30,7 +30,6 @@ import { openTurnJournal } from "../turn-journal.ts";
 import type { Sandboxes } from "../sandboxes.ts";
 import { openWakeStore } from "../wake-store.ts";
 import { sdkScript } from "../testkit/turn-script-sdk.ts";
-import { openToolAuthority } from "../turn/tool-authority.ts";
 import { claudeScript } from "../testkit/turn-script-claude.ts";
 import type { ScriptCall } from "../testkit/turn-script.ts";
 import { deferred, HeadlessSink, openTestStore, tmpDir, useHome, waitUntil } from "../testkit.ts";
@@ -261,41 +260,46 @@ describe("hosted web_search mount", () => {
 		const workspace = paths.workspace();
 		mkdirSync(workspace, { recursive: true });
 		writeFileSync(join(workspace, "large.txt"), `${"x".repeat(19)}\n`.repeat(3000));
-		const conversation = conv("zai/glm-5.3");
-		const makeTools = rigTools(cfgFor("off"), conversation, { text: "frozen", sources: ["SOUL.md"] });
-		let used = 10_000;
-		const authorityDeps = {
-			conv: conversation,
-			convId: conversation.id,
-			epoch: 1,
-			makeTools,
-			delivery: {},
-			sourceMessageId: () => "user-1",
-			record: {
-				anchorSeq: null,
-				steerMarkSeed: 0,
-				startedAtMs: 0,
-				ownedInputSeqs: new Set<number>(),
-				admissionExchangeExcluded: false,
-				memberSeqs: [],
-				sourceInputSeq: () => null,
-				fallbackConfigured: conversation.model,
+		const { store } = openTestStore("goblin-legacy-read-context-fill-");
+		const model = "zai/glm-5.3";
+		const target = { ...store.resolve({ kind: "dm", chatId: 1 }, workspace), model };
+		store.savePromptSnapshot(target.id, "frozen", ["SOUL.md"]);
+		const config = cfgFor("off");
+		const mount = rigTools(config, target, null, undefined, {
+			store,
+			vision: { configRef: { current: config, ttsDown: false }, auth: {} as AuthStore, conversation: target.id },
+		});
+		const script = sdkScript({ label: model });
+		const runtime = new Runtime({
+			store,
+			engines: script.engines,
+			captureConversation: (c) => ({ ...c, model }),
+			buildStep: () => ({ ...script.step(), contextWindow: 128_000 }),
+		});
+		runtime.mount({ makeTools: mount });
+		script.script(
+			{
+				kind: "reply",
+				parts: [toolCall("noop", "bash", { command: "true" })],
+				usage: { input: 90_000, output: 1 },
 			},
-			journal: undefined,
-			journaled: <T>(op: () => T): T => op(),
-			journalFault: { current: undefined },
-			onJournalFault: () => {},
-			checkAuthority: () => {},
-			contextFill: () => ({ used, limit: 128_000 }),
-		};
-		const authority = openToolAuthority(authorityDeps);
-		used = 90_000;
-		const read = authority.tools.read_file;
-		if (read === undefined || isHosted(read)) throw new Error("expected legacy read_file");
-		const result: unknown = await read.execute({ path: "large.txt" }, { toolCallId: "read-large" });
-		if (typeof result !== "object" || result === null) throw new Error("expected a read_file result object");
-		expect("error" in result ? String(result.error) : "").toContain("read_file refused");
+			toolReply(toolCall("read", "read_file", { path: "large.txt" })),
+			reply("done"),
+		);
+		try {
+			const sink = new HeadlessSink();
+			runtime.submit(target, userMessage([{ type: "text", text: "read the large file" }]), sink);
+			await waitUntil(() => !runtime.busy(target.id), "large read drains");
+			const request = (index: number) =>
+				JSON.parse(script.callOptions()[index]!) as { prompt: unknown; tools: { name: string }[] };
+			expect(request(0).tools.map((tool) => tool.name)).toContain("read_file");
+			expect(JSON.stringify(request(2).prompt)).toContain("read_file refused");
+		} finally {
+			await runtime.shutdown();
+			store.close();
+		}
 	});
+
 	test("note edit history keeps the legacy declaration on frozen full-tool requests", () => {
 		const existing = { text: "frozen", sources: ["SOUL.md"] };
 		const config = cfgFor("off");

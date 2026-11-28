@@ -583,6 +583,7 @@ export class Runtime {
 							sourceMessageId: () => "",
 							sourceInputSeq: () => null,
 							inputSeqs: () => new Set(),
+							contextFill: () => null,
 						},
 					);
 					const domainTools: Tools = {};
@@ -1074,6 +1075,7 @@ export class Runtime {
 			checkAuthority: a.checkAuthority,
 			steerWaiting: () =>
 				steerGate.armed && this.lanes.claimablePending(convId, sink.delivery === "stream"),
+			contextFill: () => stepRules?.contextFill() ?? null,
 		});
 		a.progress.authority = auth;
 		const tools = auth.tools;

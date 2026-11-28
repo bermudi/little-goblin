@@ -8,6 +8,7 @@
 // resumed attempt would actually get.
 
 import type { TurnToolMaker } from "../turn/tool-authority.ts";
+import { restoreToolSet } from "../turn/ai-sdk-tools.ts";
 
 import type { ConfigRef } from "../config.ts";
 import { splitModelRef, type Config } from "../config-schema.ts";
@@ -29,16 +30,21 @@ import { targetOf } from "../targets.ts";
 import { synthesizeSpeech } from "./tts.ts";
 import type { HindsightClient } from "../memory/hindsight.ts";
 import {
+	BASH_ONLY_SOURCE,
 	type DelegateToolDeps,
 	makeTools,
 	type TranscribeToolDeps,
 	type VisionToolDeps,
 } from "./tools/mod.ts";
+import { BASH_FILE_WORK_DESCRIPTION } from "./tools/bash.ts";
+import { FETCH_BASH_PAGING } from "./tools/fetch.ts";
+import { VISION_BASH_IMAGES } from "./tools/vision.ts";
 import { withAgent } from "./tools/agent.ts";
 import { agentChildToolNames } from "./tools/computer.ts";
 import { inputModalitiesCached } from "./models-dev.ts";
 import { carriesMedia } from "./providers.ts";
 import { withScript } from "./tools/script.ts";
+import { withGoblinCommands } from "./tools/goblin-channel.ts";
 import { promptHasProject } from "./prompt.ts";
 import { noteHistoryAvailable } from "./tools/note.ts";
 import type { T3 } from "../t3.ts";
@@ -114,6 +120,30 @@ export function screenshotCapable(conv: Conversation, cfg: Config): boolean {
 	return modalities !== null && modalities.has("image");
 }
 
+function usesLegacyFileTools(
+	store: ConversationStore,
+	id: string,
+	snapshot: ReturnType<ConversationStore["promptSnapshot"]>,
+	kind: string | undefined,
+): boolean {
+	if (
+		snapshot === null ||
+		snapshot.sources.includes(BASH_ONLY_SOURCE) ||
+		kind === undefined || kind === "codex" || kind === "claude-code"
+	) return false;
+	const stored = store.lastTurnTools(id);
+	if (stored === null) return true;
+	const tools = restoreToolSet(stored.tools);
+	return !([
+		["bash", BASH_FILE_WORK_DESCRIPTION],
+		["fetch", FETCH_BASH_PAGING],
+		["vision", VISION_BASH_IMAGES],
+	] as const).some(([name, wording]) => {
+		const description = tools[name]?.description;
+		return typeof description === "string" && description.includes(wording);
+	});
+}
+
 export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 	const {
 		configRef,
@@ -168,6 +198,9 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 				: undefined,
 			cwd: workdir,
 			bashDescriptionCwd,
+			...(context !== undefined ? { contextFill: context.contextFill } : {}),
+			legacyFileTools: usesLegacyFileTools(store, conv.id, snapshot, provider?.kind),
+			commands: configRef.current.commands !== undefined,
 			...(deps.noteSkillRead !== undefined || deps.noteSkillWrite !== undefined
 				? {
 						onRead: deps.noteSkillRead,
@@ -376,7 +409,10 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 			});
 		}
 		// Guest mode: hard toolset exclusion after assembly.
-		const filtered = filterGuests(conv, surfaced);
+		const guestFiltered = filterGuests(conv, surfaced);
+		const filtered = configRef.current.commands !== undefined
+			? withGoblinCommands(guestFiltered, conv.id)
+			: guestFiltered;
 		// script composes the filtered set; refiltering keeps it out of the guest persona's allowlist.
 		const scripting = configRef.current.scripting;
 		return scripting

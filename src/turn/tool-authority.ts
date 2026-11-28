@@ -20,6 +20,7 @@ export type TurnToolMaker = (
 		sourceMessageId(): string;
 		sourceInputSeq(): number | null;
 		inputSeqs(): ReadonlySet<number>;
+		contextFill(): { used: number; limit: number } | null;
 	},
 ) => Tools;
 
@@ -50,6 +51,7 @@ export interface ToolAuthorityDeps {
 	runOwnership?: RunOwnershipHooks | undefined;
 	checkAuthority(): void;
 	steerWaiting?: (() => boolean) | undefined;
+	contextFill?(): { used: number; limit: number } | null;
 }
 
 export interface ToolAuthority {
@@ -72,6 +74,7 @@ export function openToolAuthority(deps: ToolAuthorityDeps): ToolAuthority {
 			sourceMessageId: deps.sourceMessageId,
 			sourceInputSeq: record.sourceInputSeq,
 			inputSeqs: () => record.ownedInputSeqs,
+			contextFill: deps.contextFill ?? (() => null),
 		},
 	);
 	deps.journaled(() =>

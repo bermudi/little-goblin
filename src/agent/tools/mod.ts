@@ -149,13 +149,13 @@ export function makeTools(options: MakeToolsOptions): Tools {
 		askOperator,
 		ui,
 	} = options;
-	const onWrite = skillWrites === undefined ? undefined : (abs: string, toolCallId: string) => {
+	const onWrite = skillWrites === undefined ? undefined : (abs: string) => {
 		const skill = skillUnderPath(skillWrites.dirs, abs);
 		if (skill === null) return;
 		try {
 			skillWrites.record(skill);
 		} catch (err) {
-			log.error("skill provenance record failed", err, { toolCallId, skill });
+			log.error("skill provenance record failed", err, { path: abs, skill });
 		}
 	};
 	return {

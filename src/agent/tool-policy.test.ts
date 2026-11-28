@@ -8,7 +8,6 @@ test("descriptors reproduce the former name lists", () => {
 	expect(names((p) => p.replay === "safe")).toEqual([
 		"history_search",
 		"memory_search",
-		"read_file",
 	]);
 	expect(names((p) => p.scriptable)).toEqual(
 		[

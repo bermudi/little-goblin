@@ -12,7 +12,6 @@ import type { NoteStore } from "../notes.ts";
 import type { Posts } from "../posts.ts";
 import type { AgentChildren } from "../agent-children.ts";
 import type { Asks } from "../asks.ts";
-import type { ProjectStore } from "../projects.ts";
 import type { Runtime } from "../runtime.ts";
 import type { System1Client } from "../system1.ts";
 
@@ -70,7 +69,6 @@ export function conversationFromSegment(segment: string): { id: string } | Respo
 export interface AppChannelDeps {
 	store: ConversationStore;
 	runtime: Runtime;
-	projects: ProjectStore;
 	notes: NoteStore;
 	posts: Pick<Posts, "recent">;
 	asks?: Pick<Asks, "openForAttention" | "close">;

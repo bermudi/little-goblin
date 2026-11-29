@@ -12,6 +12,7 @@ export interface Row {
 	title: string | null;
 	title_implicit: number;
 	cwd: string; // kept: column exists in existing DBs; never read into Conversation
+	fixed_workdir: string | null;
 	model: string | null;
 	thinking: string | null;
 	voice: number;
@@ -381,9 +382,6 @@ export function prepareConversationQueries(db: Database) {
 		"INSERT INTO app_rolls (n, conversation_id, created_at) VALUES (?, ?, ?)",
 	);
 	const qDeleteAppRoll = db.query("DELETE FROM app_rolls WHERE conversation_id = ?");
-	const qProjectConvs = db.query<{ id: string }, [string]>(
-		"SELECT id FROM conversations WHERE project_id = ? ORDER BY created_at, rowid",
-	);
 	// A native-subagent child (design/agents.md → agent): an app row born
 	// with its parent link, agent-type mark, and memory off — a child's
 	// exchanges are never operator exchanges. Same epoch high-water rule
@@ -499,7 +497,6 @@ export function prepareConversationQueries(db: Database) {
 		qAppRollHighwaterUpsert,
 		qInsertAppRoll,
 		qDeleteAppRoll,
-		qProjectConvs,
 		qLastAppEvent,
 		qNewReply,
 		qDeleteEvents,

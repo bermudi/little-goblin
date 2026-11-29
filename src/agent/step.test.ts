@@ -13,7 +13,6 @@ import { type Config, memoryConfigSchema } from "../config-schema.ts";
 import { captureConversationSettings } from "../conversation.ts";
 import { _resetModelsDevForTest } from "./models-dev.ts";
 import { openNotes } from "../notes.ts";
-import { openProjects } from "../projects.ts";
 import { openTestStore, useHome } from "../testkit.ts";
 import { _resetCodexModelsForTest, ensureCodexModels } from "./codex/models.ts";
 import { makeStepBuilder } from "./step.ts";
@@ -75,13 +74,11 @@ function rig(authFile: string, model: string) {
 		http: { port: 8787 },
 		logLevel: "info",
 	};
-	const projects = openProjects(store);
 	const builder = makeStepBuilder({
 		configRef: { current: cfg, ttsDown: false },
 		auth: loadAuth(),
 		store,
-		projects,
-		notes: openNotes(store, { projects }),
+		notes: openNotes(store),
 		observation: openCacheObservation(store.db),
 	});
 	const conv = captureConversationSettings(

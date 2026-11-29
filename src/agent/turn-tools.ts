@@ -20,7 +20,7 @@ import { channelOf } from "../conversation-address.ts";
 import { paths } from "../home-layout.ts";
 import type { AuthStore } from "../auth.ts";
 import type { NoteStore } from "../notes.ts";
-import { projectWorkdir, type ProjectStore } from "../projects.ts";
+import { bashDeclarationWorkdir, conversationWorkdir } from "../conversation-workdir.ts";
 import type { ProgramsStore } from "../programs.ts";
 import type { Sandboxes } from "../sandboxes.ts";
 import type { Desktops } from "../desktops.ts";
@@ -45,8 +45,7 @@ import { inputModalitiesCached } from "./models-dev.ts";
 import { carriesMedia } from "./providers.ts";
 import { withScript } from "./tools/script.ts";
 import { withGoblinCommands } from "./tools/goblin-channel.ts";
-import { promptHasProject } from "./prompt.ts";
-import { noteHistoryAvailable } from "./tools/note.ts";
+import { noteHistoryAvailable, usesLegacyNoteDeclaration } from "./tools/note.ts";
 import type { T3 } from "../t3.ts";
 import type { Watches } from "../watches.ts";
 import type { Posts } from "../posts.ts";
@@ -63,7 +62,6 @@ export interface TurnToolsDeps {
 	configRef: ConfigRef;
 	auth: AuthStore;
 	store: ConversationStore;
-	projects: ProjectStore;
 	notes: NoteStore;
 	programs: ProgramsStore;
 	// DM-per-operator send for program hooks; conv-independent by
@@ -149,7 +147,6 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 		configRef,
 		auth,
 		store,
-		projects,
 		notes,
 		programs,
 		sendPrivate,
@@ -165,8 +162,6 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 		const provider = conv.model === null
 			? undefined
 			: configRef.current.providers?.[splitModelRef(conv.model).provider];
-		const toolProjectId =
-			snapshot === null || promptHasProject(snapshot) ? conv.projectId : null;
 		const { mail, desktops, agents } = deps;
 		const tts = configRef.current.tts;
 		// Guests get a reduced set below; app and Telegram turns share the
@@ -174,8 +169,8 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 		const channel = channelOf(conv.id);
 		const handovers = channel === "app" && conv.persona === "personal" &&
 			conv.agentType === null && conv.parentId === null ? deps.handovers : undefined;
-		const workdir = projectWorkdir(projects, conv);
-		const bashDescriptionCwd = toolProjectId === null ? paths.workspace() : workdir;
+		const workdir = conversationWorkdir(store, conv, snapshot);
+		const bashDescriptionCwd = bashDeclarationWorkdir(workdir, snapshot);
 		const delegate = delegateDeps(conv, workdir);
 		// A child conversation's bound desktop (computer type) — the
 		// engine's row is the source; null for parents and other types.
@@ -297,8 +292,9 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 			},
 			// Guests are excluded by the filter below, never by dep absence.
 			note: {
-				notes, projects, conversation: conv.id, projectId: conv.projectId,
+				notes, conversation: conv.id,
 				editHistory: noteHistoryAvailable(snapshot, provider?.kind),
+				legacyDeclaration: usesLegacyNoteDeclaration(snapshot, provider?.kind),
 			},
 			// Threads are process-global; a model change drops them on the next call.
 			vision: visionDepsFor(conv),

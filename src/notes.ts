@@ -15,7 +15,6 @@ import {
 	type NoteOwner,
 	type NoteSelection,
 } from "./note-owner.ts";
-import type { ProjectStore } from "./projects.ts";
 
 export type NoteSource = "app" | "agent" | "rewrite" | "append" | "restore";
 export const NOTE_BODY_MAX = 1_000_000;
@@ -88,7 +87,6 @@ type NoteCreate = NoteEditMessage & {
 	conversation?: string | undefined;
 	title: string;
 	body?: string | undefined;
-	projectId?: string | null | undefined;
 };
 
 // Operator-facing refusals → HTTP 422; a conflict carries the current
@@ -157,9 +155,7 @@ export interface NoteStore {
 	create(input: NoteCreate, source?: "app" | "agent"): Note;
 	get(id: string): Note | null;
 	list(filter?: {
-		project?: string | "loose" | "all" | undefined;
 		owner?: NoteOwner | undefined;
-		includeGlobal?: boolean | undefined;
 		reachableBy?: string | undefined;
 		q?: string | undefined;
 		archived?: boolean | undefined;
@@ -173,15 +169,12 @@ export interface NoteStore {
 		source: NoteSource,
 		opts?: NoteWriteOptions,
 	): Note;
-	// Flag/move mutations and the content write commit together — a
-	// failed body write must not strand a committed archive or move.
 	// expectedRev guards only when title/body ride the patch.
 	patch(
 		id: string,
 		next: {
 			title?: string | undefined;
 			body?: string | undefined;
-			projectId?: string | null | undefined;
 			pinned?: boolean | undefined;
 			archived?: boolean | undefined;
 		},
@@ -202,7 +195,6 @@ export interface NoteStore {
 	restore(id: string, rev: number, expectedRev: number): Note;
 	setPinned(id: string, pinned: boolean): Note;
 	setArchived(id: string, archived: boolean): Note;
-	move(id: string, projectId: string | null): Note;
 	listVersions(id: string): NoteVersionMeta[];
 	getVersion(id: string, rev: number): NoteVersion | null;
 	listEdits(id: string, before?: number): NoteEditPage;
@@ -210,9 +202,8 @@ export interface NoteStore {
 	// Archived only.
 	delete(id: string): void;
 	batch(selection: NoteSelection[], action: NoteBatchAction): void;
-	index(projectId: string, cap?: number): { id: string; title: string }[];
 	chatBot(conversation: string): string;
-	ownerName(note: Pick<Note, "projectId" | "botId">): string | null;
+	ownerName(note: Pick<Note, "botId">): string;
 }
 
 // Driven by openStore right after ensureProjectsSchema — project_id
@@ -383,9 +374,8 @@ function toVersionMeta(r: VersionRow): NoteVersionMeta {
 export function openNotes(
 	store: ConversationStore,
 	deps: {
-		projects: Pick<ProjectStore, "get">;
 		now?: (() => Date) | undefined;
-	},
+	} = {},
 ): NoteStore {
 	const db = store.db;
 	const now = deps.now ?? (() => new Date());
@@ -413,11 +403,6 @@ export function openNotes(
 	const qEdit = db.query<EditRow, [string, number]>(
 		"SELECT * FROM note_edits WHERE note_id = ? AND rev = ?",
 	);
-	const qIndex = db.query<{ id: string; title: string }, [string, number]>(
-		`SELECT id, title FROM notes
-		 WHERE project_id = ? AND archived_at IS NULL
-		 ORDER BY pinned_at IS NOT NULL DESC, updated_at DESC LIMIT ?`,
-	);
 
 	function get(id: string): Note | null {
 		const row = qGet.get(id);
@@ -430,15 +415,6 @@ export function openNotes(
 		return note;
 	}
 
-	function checkProjectId(projectId: string | null): void {
-		if (projectId === null) return;
-		const project = deps.projects.get(projectId);
-		if (project === null) throw new NoteInputError(`no such project: ${projectId}`);
-		if (project.archivedAt !== null) {
-			throw new NoteInputError(`project is archived: ${project.name}`);
-		}
-	}
-
 	function chatBot(conversation: string): string {
 		return store.bots.membership(conversation)?.botId ?? LITTLE_GOBLIN_NOTE_OWNER;
 	}
@@ -447,8 +423,7 @@ export function openNotes(
 		return id === LITTLE_GOBLIN_NOTE_OWNER ? "Little Goblin" : (store.bots.name(id) ?? id);
 	}
 
-	function ownerName(note: Pick<Note, "projectId" | "botId">): string | null {
-		if (note.projectId !== null) return null;
+	function ownerName(note: Pick<Note, "botId">): string {
 		return note.botId === null ? "Global" : botName(note.botId);
 	}
 
@@ -577,18 +552,12 @@ export function openNotes(
 	}
 
 	function applyMove(id: string, owner: NoteOwner): void {
-		const projectId = "projectId" in owner ? owner.projectId : null;
-		const botId = "botId" in owner ? owner.botId : LITTLE_GOBLIN_NOTE_OWNER;
+		const botId = owner.botId;
 		db.run(
-			"UPDATE notes SET project_id = ?, bot_id = ?, state_rev = state_rev + 1 WHERE id = ?",
-			[projectId, botId, id],
+			"UPDATE notes SET project_id = NULL, bot_id = ?, state_rev = state_rev + 1 WHERE id = ?",
+			[botId, id],
 		);
-		log.info("note moved", { note: id, project: projectId, bot: botId });
-	}
-
-	function moveToProject(id: string, projectId: string | null): void {
-		checkProjectId(projectId);
-		applyMove(id, projectId === null ? { botId: LITTLE_GOBLIN_NOTE_OWNER } : { projectId });
+		log.info("note moved", { note: id, bot: botId });
 	}
 
 	function applyPin(id: string, pinned: boolean): void {
@@ -611,22 +580,20 @@ export function openNotes(
 		const title = input.title.trim();
 		if (title === "") throw new NoteInputError("note title is empty");
 		checkBodySize(input.body ?? "");
-		const projectId = input.projectId ?? null;
-		checkProjectId(projectId);
 		const id = randomUUID();
 		const at = now().toISOString();
 		db.run(
-			`INSERT INTO notes (id, project_id, bot_id, title, body_md, rev, state_rev, last_source, created_at, updated_at)
-			 VALUES (?, ?, COALESCE((SELECT bot_id FROM bot_chats WHERE conversation_id = ?), ?),
+			`INSERT INTO notes (id, bot_id, title, body_md, rev, state_rev, last_source, created_at, updated_at)
+			 VALUES (?, COALESCE((SELECT bot_id FROM bot_chats WHERE conversation_id = ?), ?),
 				?, ?, 1, 1, ?, ?, ?)`,
 			[
-				id, projectId, projectId === null ? input.conversation ?? null : null,
-				LITTLE_GOBLIN_NOTE_OWNER, title, input.body ?? "", source, at, at,
+				id, input.conversation ?? null, LITTLE_GOBLIN_NOTE_OWNER,
+				title, input.body ?? "", source, at, at,
 			],
 		);
 		const created = mustGet(id);
 		recordEdit({ title: "", body: "" }, created, input);
-		log.info("note created", { note: id, project: projectId, bot: created.botId, title });
+		log.info("note created", { note: id, bot: created.botId, title });
 		return created;
 	});
 
@@ -663,10 +630,7 @@ export function openNotes(
 				}
 			}
 			if (filter.owner !== undefined) {
-				if ("projectId" in filter.owner) {
-					clauses.push("n.project_id = ?");
-					params.push(filter.owner.projectId);
-				} else if (filter.owner.botId === null) {
+				if (filter.owner.botId === null) {
 					clauses.push("n.project_id IS NULL AND n.bot_id IS NULL");
 				} else {
 					clauses.push("n.project_id IS NULL AND n.bot_id = ?");
@@ -675,16 +639,6 @@ export function openNotes(
 			} else if (filter.reachableBy !== undefined) {
 				clauses.push("n.project_id IS NULL AND (n.bot_id IS NULL OR n.bot_id = ?)");
 				params.push(filter.reachableBy);
-			} else if (filter.project !== undefined && filter.project !== "all") {
-				if (filter.project === "loose") clauses.push("n.project_id IS NULL");
-				else {
-					clauses.push(
-						filter.includeGlobal
-							? "(n.project_id = ? OR (n.project_id IS NULL AND n.bot_id IS NULL))"
-							: "n.project_id = ?",
-					);
-					params.push(filter.project);
-				}
 			}
 			clauses.push(
 				filter.archived === true ? "n.archived_at IS NOT NULL" : "n.archived_at IS NULL",
@@ -718,7 +672,6 @@ export function openNotes(
 		patch(id, next, source, opts = {}) {
 			return db.transaction(() => {
 				mustGet(id);
-				if (next.projectId !== undefined) moveToProject(id, next.projectId);
 				if (next.pinned !== undefined) applyPin(id, next.pinned);
 				if (next.title !== undefined || next.body !== undefined) {
 					applyWrite(id, next, source, opts);
@@ -785,11 +738,6 @@ export function openNotes(
 			applyArchive(id, archived);
 			return mustGet(id);
 		},
-		move(id, projectId) {
-			mustGet(id);
-		moveToProject(id, projectId);
-			return mustGet(id);
-		},
 		listVersions(id) {
 			mustGet(id);
 			return qVersionMetas.all(id).map((r) => ({
@@ -828,10 +776,7 @@ export function openNotes(
 	},
 	batch(selection, batch) {
 		db.transaction(() => {
-			if (batch.action === "move") {
-				if ("projectId" in batch.owner) checkProjectId(batch.owner.projectId);
-				else checkBotOwner(batch.owner.botId);
-			}
+			if (batch.action === "move") checkBotOwner(batch.owner.botId);
 			for (const { id, stateRev } of selection) {
 				const note = get(id);
 				if (note === null || note.stateRev !== stateRev) {
@@ -855,9 +800,6 @@ export function openNotes(
 				}
 			}
 		})();
-		},
-		index(projectId, cap = 50) {
-			return qIndex.all(projectId, cap);
 		},
 		chatBot,
 		ownerName,

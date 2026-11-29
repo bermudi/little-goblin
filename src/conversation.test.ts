@@ -1192,7 +1192,7 @@ describe("forkToApp (branch)", () => {
 			 VALUES ('proj-1', 'p', 'p', '/tmp/p', '/tmp/p', '', 'shared', '2026-01-01T00:00:00Z')`,
 		);
 		const src = app(store, "branch-src");
-		store.bindProject(src.id, "proj-1");
+		store.db.run("UPDATE conversations SET project_id = ? WHERE id = ?", ["proj-1", src.id]);
 		store.append(src.id, [user("q1", "first")]);
 		const copied = store.forkToApp(src.id, "branch-4", "/w", null, undefined, {
 			throughSeq: 1,

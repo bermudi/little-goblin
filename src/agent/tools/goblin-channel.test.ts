@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { openStore } from "../../conversation.ts";
 import { setLogFile } from "../../log.ts";
 import { openNotes } from "../../notes.ts";
-import { openProjects } from "../../projects.ts";
 import { fenceTools } from "../../turn/tool-fence.ts";
 import { useHome, waitUntil } from "../../testkit.ts";
 import { noteTool } from "./note.ts";
@@ -31,9 +30,8 @@ function setup(
 	const home = useHome("goblin-command-test-");
 	mkdirSync(join(home, "state"), { recursive: true });
 	const store = openStore(join(home, "state", "goblin.sqlite"));
-	const projects = openProjects(store);
-	const notes = openNotes(store, { projects });
-	const note = noteTool({ notes, projects, conversation: "test", projectId: null });
+	const notes = openNotes(store);
+	const note = noteTool({ notes, conversation: "test" });
 	const tools = {
 		bash: bashTool("/tmp", "/tmp", { commands: true }),
 		...(allowed ? {
@@ -98,14 +96,14 @@ describe("goblin command channel at the bash boundary", () => {
 		const h = setup();
 		try {
 			const output = await run(h, "goblin note list | tr a-z A-Z; n=$(goblin note list | wc -c); echo count=$n; printf 'hello' | goblin note create --title T --body -; bun -e 'console.log(typeof process.send)'; goblin --help; goblin note --help");
-			expect(output.output).toContain("SCOPE");
+			expect(output.output).toContain("NOTES");
 			expect(output.output).toContain("count=");
 			expect(output.output).toContain('"title": "T"');
 			expect(output.output).toContain("undefined");
 			expect(output.output).toContain("note");
 			expect(output.output).toContain("--title");
 			expect(output.calls).toHaveLength(3);
-			const created = h.notes.list({ project: "loose" }).find((note) => note.title === "T");
+			const created = h.notes.list().find((note) => note.title === "T");
 			expect(created).toBeDefined();
 			expect(h.notes.get(created!.id)?.body).toBe("hello");
 		} finally {
@@ -180,7 +178,7 @@ describe("goblin command channel at the bash boundary", () => {
 		const h = setup();
 		try {
 			await run(h, "goblin note create --title RANGE --body abc");
-			const created = h.notes.list({ project: "loose" }).find((note) => note.title === "RANGE")!;
+			const created = h.notes.list().find((note) => note.title === "RANGE")!;
 			const page = await run(h, `goblin note read --id ${created.id} --offset 1`);
 			expect(page.exit_code).toBe(0);
 			expect(page.output).toContain("Showing chars 1");
@@ -218,7 +216,7 @@ describe("goblin command channel at the bash boundary", () => {
 			);
 			expect(oversizedRequest.exit_code).toBe(2);
 			expect(oversizedRequest.output).toContain("request exceeds 1 MiB");
-			expect(h.notes.list({ project: "loose" }).some((note) => note.title === "BIG")).toBe(false);
+			expect(h.notes.list().some((note) => note.title === "BIG")).toBe(false);
 		} finally {
 			h.close();
 		}
@@ -233,7 +231,7 @@ describe("goblin command channel at the bash boundary", () => {
 			await run(h, `(${waitForFile(goPath)}; goblin note create --title LATE >${resultPath} 2>&1; echo $? >${codePath}) >/dev/null 2>&1 &`);
 			writeFileSync(goPath, "");
 			await waitUntil(() => existsSync(codePath) && readFileSync(codePath, "utf8").trim() !== "", "late job finished", 10_000);
-			expect(h.notes.list({ project: "loose" }).some((note) => note.title === "LATE")).toBe(false);
+			expect(h.notes.list().some((note) => note.title === "LATE")).toBe(false);
 			expect(existsSync(resultPath)).toBe(true);
 			expect(readFileSync(resultPath, "utf8")).toContain("goblin: the bash call that owned this channel has ended");
 			expect(readFileSync(codePath, "utf8").trim()).toBe("75");
@@ -265,12 +263,12 @@ describe("goblin command channel at the bash boundary", () => {
 			await started;
 			await Bun.sleep(600);
 			expect(settled).toBe(false);
-			expect(h.notes.list({ project: "loose" })).toHaveLength(0);
+			expect(h.notes.list()).toHaveLength(0);
 			release();
 			const output = await result;
 			expect(output.exit_code).toBe(0);
 			expect((output.calls as { tool: string; ok: boolean }[]).map((call) => [call.tool, call.ok])).toEqual([["note", true]]);
-			expect(h.notes.list({ project: "loose" }).map((note) => note.title)).toEqual(["INFLIGHT"]);
+			expect(h.notes.list().map((note) => note.title)).toEqual(["INFLIGHT"]);
 		} finally {
 			h.close();
 		}
@@ -284,7 +282,7 @@ describe("goblin command channel at the bash boundary", () => {
 		try {
 			const output = await run(h, "goblin note create --title FIRST; goblin note create --title SECOND");
 			expect((output.calls as { ok: boolean }[]).map((call) => call.ok)).toEqual([true, false]);
-			expect(h.notes.list({ project: "loose" }).map((note) => note.title)).toEqual(["FIRST"]);
+			expect(h.notes.list().map((note) => note.title)).toEqual(["FIRST"]);
 			expect(output.output).toContain("authority changed");
 		} finally {
 			h.close();
@@ -319,7 +317,7 @@ describe("goblin command channel at the bash boundary", () => {
 			await waitUntil(() => existsSync(codePath) && readFileSync(codePath, "utf8").trim() !== "", "late job finished", 10_000);
 			expect(aborted).toBe(true);
 			expect(returnedAfter).toBeLessThan(5000);
-			expect(h.notes.list({ project: "loose" })).toHaveLength(0);
+			expect(h.notes.list()).toHaveLength(0);
 			expect(readFileSync(resultPath, "utf8")).toContain("goblin: the bash call that owned this channel has ended");
 			expect(readFileSync(codePath, "utf8").trim()).toBe("75");
 		} finally {
@@ -347,7 +345,7 @@ describe("goblin command channel at the bash boundary", () => {
 			expect(aborted).toBe(true);
 			expect(output.timed_out).toBe(true);
 			expect(Date.now() - startedAt).toBeLessThan(5000);
-			expect(h.notes.list({ project: "loose" })).toHaveLength(0);
+			expect(h.notes.list()).toHaveLength(0);
 		} finally {
 			h.close();
 		}
@@ -426,7 +424,7 @@ describe("goblin command channel at the bash boundary", () => {
 			) as Record<string, unknown>;
 			expect(output.timed_out).toBeUndefined();
 			expect(output.exit_code, String(output.output)).toBe(0);
-			const copy = h.notes.list({ project: "loose" }).find((entry) => entry.title === "Copy");
+			const copy = h.notes.list().find((entry) => entry.title === "Copy");
 			expect(h.notes.get(copy!.id)?.body).toContain("Source");
 		} finally {
 			h.close();
@@ -438,7 +436,7 @@ describe("goblin command channel at the bash boundary", () => {
 		try {
 			const created = await run(h, "goblin note create --title -h --body --help");
 			expect(created.exit_code).toBe(0);
-			const note = h.notes.list({ project: "loose" }).find((entry) => entry.title === "-h");
+			const note = h.notes.list().find((entry) => entry.title === "-h");
 			expect(note).toBeDefined();
 			expect(h.notes.get(note!.id)?.body).toBe("--help");
 			const help = await run(h, "goblin note create --title X --help");
@@ -454,8 +452,7 @@ describe("goblin command channel at the bash boundary", () => {
 		mkdirSync(join(home, "state"), { recursive: true });
 		const store = openStore(join(home, "state", "goblin.sqlite"));
 		try {
-			const projects = openProjects(store);
-			const note = noteTool({ notes: openNotes(store, { projects }), projects, conversation: "test", projectId: null });
+			const note = noteTool({ notes: openNotes(store), conversation: "test" });
 			expect(declarationsOf(withGoblinCommands({ note })).map((declaration) => declaration.name)).toEqual(["note"]);
 			expect(declarationsOf(withGoblinCommands({ bash: bashTool("/tmp", "/tmp", { commands: true }), note })).map((declaration) => declaration.name)).toEqual(["bash"]);
 		} finally {

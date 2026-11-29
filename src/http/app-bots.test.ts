@@ -3,6 +3,7 @@ import { noteTool } from "../agent/tools/note.ts";
 import { appAddress, appIdOf } from "../conversation-address.ts";
 import { LITTLE_GOBLIN_NOTE_OWNER } from "../note-owner.ts";
 import { deferred, waitUntil } from "../testkit.ts";
+import { seedLegacyProject, seedLegacyProjectBinding } from "../testkit/legacy-project.ts";
 import { sdkScript } from "../testkit/turn-script-sdk.ts";
 import { handleBotsRoute } from "./app-bots.ts";
 import { APP_TOKEN_NAME, setup } from "./app-testing.ts";
@@ -72,7 +73,7 @@ test("chat note pins lost on promotion stay removed after move back", async () =
 });
 
 test("converting a side chat keeps its transcript, prompt, and settings through retries", async () => {
-	const { call, store, http, projects } = setup({ token: APP_TOKEN_NAME });
+	const { call, store, http } = setup({ token: APP_TOKEN_NAME });
 	try {
 		const chat = store.resolve(appAddress("workshop"), "/workshop", { model: "zai/m", thinking: "high" });
 		store.setMeta(chat.id, { title: "Workshop", pinned: true, memoryExcluded: true });
@@ -94,6 +95,8 @@ test("converting a side chat keeps its transcript, prompt, and settings through 
 		expect(bot).toEqual({
 			id: expect.stringMatching(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/),
 			name: "Workshop",
+			instructions: "",
+			folder: null,
 			mainConversationId: chat.id,
 			sideConversationIds: [],
 			canMoveBack: true,
@@ -105,12 +108,12 @@ test("converting a side chat keeps its transcript, prompt, and settings through 
 		expect(store.promptSnapshot(chat.id)).toEqual(snapshot);
 		expect(store.get(chat.id)).toEqual(metadata);
 
-		const project = projects.create({ name: "Old project" });
+		const project = seedLegacyProject(store.db, { name: "Old project" });
 		expect((await call("/api/app/conversations/workshop", {
 			method: "PATCH",
 			headers: jsonHeaders,
 			body: JSON.stringify({ projectId: project.id }),
-		})).status).toBe(409);
+		})).status).toBe(422);
 		expect((await call("/api/app/conversations/workshop", {
 			method: "PATCH",
 			headers: jsonHeaders,
@@ -142,6 +145,36 @@ test("converting a side chat keeps its transcript, prompt, and settings through 
 		const convertedAgain = await convert("Workshop");
 		expect(convertedAgain.status).toBe(201);
 		expect(((await convertedAgain.json()) as AppBot).id).not.toBe(bot.id);
+	} finally {
+		http.stop();
+		store.close();
+	}
+});
+
+test("a bot's instructions and folder round-trip without a rename", async () => {
+	const { call, store, http } = setup({ token: APP_TOKEN_NAME });
+	try {
+		store.resolve(appAddress("bot-settings"), "/workshop");
+		const converted = await call("/api/app/conversations/bot-settings/convert-to-bot", {
+			method: "POST", headers: jsonHeaders, body: JSON.stringify({ name: "Workshop" }),
+		});
+		expect(converted.status).toBe(201);
+		const bot = (await converted.json()) as AppBot;
+		const update = (body: object) => call(`/api/app/bots/${bot.id}`, {
+			method: "PATCH", headers: jsonHeaders, body: JSON.stringify(body),
+		});
+		expect((await update({ folder: "../relative" })).status).toBe(422);
+		expect((await update({})).status).toBe(422);
+		const patch = { instructions: "  Keep the inventory.\n", folder: "/workshop/bot" };
+		const changed = await update(patch);
+		expect(changed.status).toBe(200);
+		expect(await changed.json()).toEqual({ ...bot, ...patch });
+		expect(await (await call("/api/app/conversations")).json()).toMatchObject({
+			bots: [{ ...bot, ...patch }],
+		});
+		const cleared = await update({ folder: null });
+		expect(cleared.status).toBe(200);
+		expect(await cleared.json()).toEqual({ ...bot, instructions: patch.instructions });
 	} finally {
 		http.stop();
 		store.close();
@@ -193,10 +226,10 @@ test("move back checks current ownership after reading the request", async () =>
 });
 
 test("a note created through the chat tool follows its bot and blocks move back", async () => {
-	const { call, store, notes, projects, http } = setup({ token: APP_TOKEN_NAME });
+	const { call, store, notes, http } = setup({ token: APP_TOKEN_NAME });
 	try {
 		const chat = store.resolve(appAddress("desk"), "/workshop");
-		const tool = noteTool({ notes, projects, conversation: chat.id, projectId: chat.projectId });
+		const tool = noteTool({ notes, conversation: chat.id });
 		const create = (title: string) => tool.execute({ action: "create", title }, { toolCallId: title });
 		expect(await create("Before conversion")).toMatchObject({ created: true });
 		const converted = await call("/api/app/conversations/desk/convert-to-bot", {
@@ -276,12 +309,12 @@ test("saving a note card in a bot chat uses that chat's current owner", async ()
 });
 
 test("conversion validates the source and rechecks eligibility after reading the request", async () => {
-	const { call, store, projects, configRef, appDeps, http } = setup({ token: APP_TOKEN_NAME });
+	const { call, store, configRef, appDeps, http } = setup({ token: APP_TOKEN_NAME });
 	try {
 		const chat = store.resolve(appAddress("race"), "/workshop");
 		const projectChat = store.resolve(appAddress("project-chat"), "/workshop");
-		const project = projects.create({ name: "Workshop" });
-		store.bindProject(projectChat.id, project.id);
+		const project = seedLegacyProject(store.db, { name: "Workshop" });
+		seedLegacyProjectBinding(store.db, projectChat.id, project.id);
 		const rolling = store.rollApp(configRef.current);
 		const body = JSON.stringify({ name: "Workshop" });
 		const post = (id: string, name: string = body) => call(

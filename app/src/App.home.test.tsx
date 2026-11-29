@@ -424,16 +424,17 @@ describe("home screen", () => {
 		await open("/app/b/bot-1");
 		await waitFor(() => container.querySelector(".bot-settings [role=alert]")?.textContent?.includes("invalid config") === true, "the missing model error");
 		expect(container.querySelector<HTMLSelectElement>("#bot-thinking")?.disabled).toBe(true);
-		await act(async () => {
-			const name = container.querySelector<HTMLInputElement>("#bot-name")!;
-			Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!.call(name, "New workshop");
-			name.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
-		});
-		await act(async () => {
-			const instructions = container.querySelector<HTMLTextAreaElement>("#bot-instructions")!;
-			Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")!.set!.call(instructions, "Track repairs.");
-			instructions.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
-		});
+		const typeInto = async (selector: string, prototype: object, value: string) => {
+			await act(async () => {
+				const field = container.querySelector<HTMLElement>(selector)!;
+				field.focus();
+				Object.getOwnPropertyDescriptor(prototype, "value")!.set!.call(field, value);
+				field.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+				field.dispatchEvent(new win.KeyboardEvent("keyup", { bubbles: true, key: "s" }) as unknown as Event);
+			});
+		};
+		await typeInto("#bot-name", win.HTMLInputElement.prototype, "New workshop");
+		await typeInto("#bot-instructions", win.HTMLTextAreaElement.prototype, "Track repairs.");
 		const save = ".bot-settings-fields button.addbtn";
 		expect(container.querySelector<HTMLButtonElement>(save)?.disabled).toBe(false);
 		await click(save);

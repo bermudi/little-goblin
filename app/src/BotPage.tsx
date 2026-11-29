@@ -62,8 +62,11 @@ export function BotPage({ token, bot, tab, working, onOpenMain, onChanged, onMov
 	const preview = modelPreview?.token === token && modelPreview.model === selectedModel &&
 		modelPreview.thinking === requestedThinking ? modelPreview.result : null;
 	const selectedConfig = needsPreview ? (typeof preview === "string" ? null : preview) : config;
-	const displayedThinking = draft.thinking === "" ? "" : selectedConfig?.thinkingLevels.includes(draft.thinking)
-		? draft.thinking : selectedConfig?.thinking ?? "";
+	const displayedThinking = selectedConfig !== null && draft.thinking !== "" &&
+		!selectedConfig.thinkingLevels.includes(draft.thinking) ? selectedConfig.thinking : draft.thinking;
+	const thinkingOptions = selectedConfig?.thinkingLevels ?? (displayedThinking === "" ? [] : [displayedThinking]);
+	const modelSettingsChanged = draft.model !== model || draft.thinking !== thinking;
+	const saveBlocked = pending || (modelSettingsChanged && selectedConfig === null);
 	useEffect(() => {
 		if (tab !== "memory") return;
 		let active = true;
@@ -80,12 +83,12 @@ export function BotPage({ token, bot, tab, working, onOpenMain, onChanged, onMov
 		...(config?.pickerModels ?? config?.catalog.flatMap((group) => group.models.map((entry) => `${group.provider}/${entry.id}`)) ?? []),
 	])];
 	const save = async () => {
-		if (selectedConfig === null || pending) return;
+		if (saveBlocked) return;
 		const patch: AppBotPatch = {};
 		if (draft.name !== bot.name) patch.name = draft.name;
 		if (draft.instructions !== bot.instructions) patch.instructions = draft.instructions;
 		if (draft.model !== model) patch.model = draft.model || null;
-		if ((draft.thinking !== thinking || draft.model !== model) && displayedThinking !== thinking) {
+		if (modelSettingsChanged && displayedThinking !== thinking) {
 			patch.thinking = displayedThinking || null;
 		}
 		if (Object.keys(patch).length === 0) return;
@@ -118,10 +121,10 @@ export function BotPage({ token, bot, tab, working, onOpenMain, onChanged, onMov
 				<div className="bot-settings-fields">
 					<label htmlFor="bot-name">Name</label><input id="bot-name" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
 					<label htmlFor="bot-model">Default model</label><select id="bot-model" value={draft.model} onChange={(e) => setDraft({ ...draft, model: e.target.value })}><option value="">App default ({config?.model ?? "loading"})</option>{models.map((m) => <option key={m} value={m}>{m}</option>)}</select>
-					<label htmlFor="bot-thinking">Thinking</label><select id="bot-thinking" value={displayedThinking} disabled={selectedConfig === null} onChange={(e) => setDraft({ ...draft, thinking: e.target.value })}><option value="">App default ({config?.thinking ?? "loading"})</option>{(selectedConfig?.thinkingLevels ?? []).map((level) => <option key={level} value={level}>{level}</option>)}</select>
+					<label htmlFor="bot-thinking">Thinking</label><select id="bot-thinking" value={displayedThinking} disabled={selectedConfig === null} onChange={(e) => setDraft({ ...draft, thinking: e.target.value })}><option value="">App default ({config?.thinking ?? "loading"})</option>{thinkingOptions.map((level) => <option key={level} value={level}>{level}</option>)}</select>
 					<label htmlFor="bot-instructions">Instructions</label><textarea id="bot-instructions" value={draft.instructions} onChange={(e) => setDraft({ ...draft, instructions: e.target.value })} />
 					<label>Folder</label><p>{bot.folder ?? "No folder"}</p>
-					<span /><div><button className="addbtn" disabled={pending || selectedConfig === null} onClick={() => void save()}>{pending ? "Saving…" : "Save"}</button> <span>Changes apply to fresh conversations.</span></div>
+					<span /><div><button className="addbtn" disabled={saveBlocked} onClick={() => void save()}>{pending ? "Saving…" : "Save"}</button> <span>Changes apply to fresh conversations.</span></div>
 				</div>
 				{bot.canMoveBack && <section className="card bot-settings-move"><div><p>The main chat returns to Little Goblin’s side chats with its history intact.</p><button type="button" className="danger" disabled={pending} onClick={() => void moveBack()}>Move back to Little Goblin</button></div></section>}
 			</TabsPanel>

@@ -131,6 +131,7 @@ describe("home screen", () => {
 		if (path === "/api/app/config") return Response.json(appConfig);
 		if (path === "/api/app/config/preview" && method === "POST") {
 			const body = JSON.parse(String(init?.body)) as { model: string; thinking: string };
+			if (body.model === "removed/gpt-6") return Response.json({ error: "invalid config — model: custom" }, { status: 422 });
 			const levels = body.model === "codex/gpt-6" ? ["off", "low", "medium", "high", "xhigh", "max"] : appConfig.thinkingLevels;
 			return Response.json({
 				...appConfig, model: body.model, thinking: levels.includes(body.thinking) ? body.thinking : "high", thinkingLevels: levels,
@@ -140,6 +141,8 @@ describe("home screen", () => {
 			const patch = JSON.parse(String(init?.body)) as AppBotPatch;
 			bots = [{
 				...bots[0],
+				name: patch.name ?? bots[0].name,
+				instructions: patch.instructions ?? bots[0].instructions,
 				model: patch.model === undefined ? bots[0].model : patch.model,
 				thinking: patch.thinking === undefined ? bots[0].thinking : patch.thinking,
 			}];
@@ -410,6 +413,34 @@ describe("home screen", () => {
 		expect(thinking().value).toBe("high");
 		await click(".bot-settings-fields button.addbtn");
 		expect(bots[0]).toMatchObject({ model: null, thinking: "high" });
+	});
+
+	test("a removed model provider does not block edits to a bot's name and instructions", async () => {
+		conversations = [conv("workshop")];
+		bots = [{
+			id: "bot-1", name: "Workshop", mainConversationId: "app/workshop", instructions: "",
+			folder: null, model: "removed/gpt-6", thinking: "max", sideConversationIds: [], canMoveBack: false,
+		}];
+		await open("/app/b/bot-1");
+		await waitFor(() => container.querySelector(".bot-settings [role=alert]")?.textContent?.includes("invalid config") === true, "the missing model error");
+		expect(container.querySelector<HTMLSelectElement>("#bot-thinking")?.disabled).toBe(true);
+		await act(async () => {
+			const name = container.querySelector<HTMLInputElement>("#bot-name")!;
+			Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!.call(name, "New workshop");
+			name.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+		});
+		await act(async () => {
+			const instructions = container.querySelector<HTMLTextAreaElement>("#bot-instructions")!;
+			Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")!.set!.call(instructions, "Track repairs.");
+			instructions.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+		});
+		const save = ".bot-settings-fields button.addbtn";
+		expect(container.querySelector<HTMLButtonElement>(save)?.disabled).toBe(false);
+		await click(save);
+		expect(bots[0]).toMatchObject({
+			name: "New workshop", instructions: "Track repairs.", model: "removed/gpt-6", thinking: "max",
+		});
+		expect(container.querySelector<HTMLSelectElement>("#bot-thinking")?.value).toBe("max");
 	});
 
 	test("a collapsed bot shows the side chat's unread mark after its main chat is seen", async () => {

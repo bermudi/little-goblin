@@ -19,6 +19,9 @@ test("descriptors reproduce the former name lists", () => {
 			"transcribe",
 			"sandbox",
 			"artifact",
+			"edit_file",
+			"read_file",
+			"write_file",
 		].sort(),
 	);
 	expect(names((p) => p.guestSandbox)).toEqual(["search", "web_search"]);
@@ -40,7 +43,19 @@ test("descriptors reproduce the former name lists", () => {
 		].sort(),
 	);
 	expect(names((p) => p.output === "untrusted")).toEqual(["fetch", "search", "web_search"]);
-	expect(names((p) => p.composes)).toEqual(["script"]);
+	expect(names((p) => p.composes)).toEqual(["bash", "script"]);
+	expect(names((p) => p.command)).toEqual([
+		"history_search",
+		"mail",
+		"memory_reflect",
+		"memory_search",
+		"note",
+		"post",
+		"program",
+		"speak",
+		"transcribe",
+		"watch",
+	]);
 });
 
 test("unknown (dynamic) tools get the conservative default", () => {

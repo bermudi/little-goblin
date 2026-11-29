@@ -1063,6 +1063,7 @@ export class Runtime {
 			checkAuthority: a.checkAuthority,
 			steerWaiting: () =>
 				steerGate.armed && this.lanes.claimablePending(convId, sink.delivery === "stream"),
+			contextFill: () => stepRules?.contextFill() ?? null,
 		});
 		a.progress.authority = auth;
 		const tools = auth.tools;

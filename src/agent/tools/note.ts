@@ -117,7 +117,10 @@ const editMessageShape = {
 const editHistorySchema = z.discriminatedUnion("action", [
 	listSchema,
 	readSchema,
-	createSchema.extend(editMessageShape),
+	createSchema.extend({
+		what: editMessageShape.what.optional(),
+		reason: editMessageShape.reason.optional(),
+	}),
 	appendSchema.extend(editMessageShape),
 	replaceSchema.extend(editMessageShape),
 	rangeSchema.extend(editMessageShape),
@@ -165,7 +168,7 @@ const legacyNoteHistoryInputSchema = z.object({
 
 export const NOTE_HISTORY_SOURCE = "note-edit-history";
 export const NOTE_PROJECT_RETIREMENT_SOURCE = "note-project-retirement";
-export const NOTE_HISTORY_DESCRIPTION = " For every write, provide `what` changed and the `reason` for it. Use history with id to see authors and messages; use its before cursor for earlier edits. Use diff with id and rev to read changed text, paging with nextOffset.";
+export const NOTE_HISTORY_DESCRIPTION = " For every edit, provide `what` changed and the `reason` for it. Use history with id to see authors and messages; use its before cursor for earlier edits. Use diff with id and rev to read changed text, paging with nextOffset.";
 
 export function noteHistoryAvailable(snapshot: { sources: string[] } | null, kind?: string): boolean {
 	return snapshot === null ||
@@ -236,7 +239,10 @@ export const noteTool = (deps: NoteToolDeps) =>
 				};
 			}
 			const input = parsed.data;
-			const message = "what" in input ? { what: input.what, reason: input.reason } : {};
+			const message = {
+				...("what" in input && input.what !== undefined ? { what: input.what } : {}),
+				...("reason" in input && input.reason !== undefined ? { reason: input.reason } : {}),
+			};
 			const chatBot = deps.notes.chatBot(deps.conversation);
 			const blocked = (id: string) => {
 				const note = deps.notes.get(id);

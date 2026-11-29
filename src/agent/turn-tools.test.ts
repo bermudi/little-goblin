@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentChildren } from "../agent-children.ts";
 import type { Config } from "../config-schema.ts";
@@ -9,7 +9,12 @@ import type { JSONObject, Message } from "../message.ts";
 import { declarationsOf, TOOLS_PART } from "./tool-declarations.ts";
 import { BOT_TOOL_SOURCE } from "./prompt.ts";
 import { openStore, type ConversationStore } from "../conversation.ts";
-import { NOTE_HISTORY_SOURCE, noteTool } from "./tools/note.ts";
+import { persistableToolSet } from "../turn/ai-sdk-tools.ts";
+import { readFileTool } from "./tools/read.ts";
+import { writeFileTool } from "./tools/write.ts";
+import { editFileTool } from "./tools/edit.ts";
+import type { VisionToolDeps } from "./tools/vision.ts";
+import { NOTE_HISTORY_SOURCE, NOTE_PROJECT_RETIREMENT_SOURCE, noteTool } from "./tools/note.ts";
 import type { Desktops } from "../desktops.ts";
 import type { T3, T3Thread } from "../t3.ts";
 import type { GitHub } from "../github.ts";
@@ -20,7 +25,6 @@ import type { ProgramApproval } from "../program-approval.ts";
 import type { BotProposals } from "../bot-proposals.ts";
 import type { NoteStore } from "../notes.ts";
 import { openPrograms, type ProgramsStore } from "../programs.ts";
-import { openProjects, type ProjectStore } from "../projects.ts";
 import { FencedError, Runtime, userMessage } from "../runtime.ts";
 
 import { openTurnJournal } from "../turn-journal.ts";
@@ -29,7 +33,7 @@ import { openWakeStore } from "../wake-store.ts";
 import { sdkScript } from "../testkit/turn-script-sdk.ts";
 import { claudeScript } from "../testkit/turn-script-claude.ts";
 import type { ScriptCall } from "../testkit/turn-script.ts";
-import { deferred, HeadlessSink, tmpDir, useHome, waitUntil } from "../testkit.ts";
+import { deferred, HeadlessSink, openTestStore, tmpDir, useHome, waitUntil } from "../testkit.ts";
 import { makeWakeDispatcher, type WakeDispatcher } from "../wake-dispatcher.ts";
 import { makeTurnTools, screenshotCapable } from "./turn-tools.ts";
 import type { DelegateToolDeps } from "./tools/delegate.ts";
@@ -40,6 +44,8 @@ import {
 import { policyOf } from "./tool-policy.ts";
 import { storeFence } from "../testkit/store-fence.ts";
 import { paths } from "../home-layout.ts";
+import { systemPromptFor } from "./prompt.ts";
+import { isHosted, type Tools } from "../tool.ts";
 
 setLogFile(null);
 
@@ -95,22 +101,20 @@ describe("hosted web_search mount", () => {
 		conv: Conversation,
 		snapshot: ReturnType<ConversationStore["promptSnapshot"]> = null,
 		noteSkillWrite?: (conversationId: string, skill: string) => void,
-		botProposals?: BotProposals,
+		options?: { store?: ConversationStore; vision?: VisionToolDeps; botProposals?: BotProposals },
 	) =>
 		makeTurnTools({
 			configRef: { current: config, ttsDown: false },
 			auth: {} as unknown as AuthStore,
-			store: {
+			store: options?.store ?? {
 				promptSnapshot: () => snapshot,
-				bots: {
-					membership: (id: string) =>
-						id === "app/bot-chat" ? { botId: "bot-1", mainOrdinal: 1 } : null,
-				},
+				lastTurnTools: () => null,
+				fixedWorkdir: () => null,
+				bots: { membership: (id: string) => id === "app/bot-chat" ? { botId: "bot-1", mainOrdinal: 1 } : null, get: () => null },
 			} as unknown as ConversationStore,
-			projects: { get: () => ({ dir: tmpDir("goblin-turn-tools-project-") }) } as unknown as ProjectStore,
 			notes: {} as unknown as NoteStore,
 			programs: {} as unknown as ProgramsStore,
-			...(botProposals === undefined ? {} : { botProposals }),
+			...(options?.botProposals === undefined ? {} : { botProposals: options.botProposals }),
 			memory: null,
 			transcribe: async () => null,
 			delegateDeps: () => undefined,
@@ -122,7 +126,7 @@ describe("hosted web_search mount", () => {
 			github: {} as unknown as GitHub,
 			mail: ({}) as never,
 			programApproval: ({}) as Pick<ProgramApproval, "requestApproval">,
-			visionDepsFor: () => undefined,
+			visionDepsFor: () => options?.vision,
 			sandboxes: {} as unknown as Sandboxes,
 			desktops: null,
 			agents: conv.agentType === null
@@ -135,6 +139,174 @@ describe("hosted web_search mount", () => {
 	const conv = (model: string) =>
 		({ id: "dm:1", model, projectId: null, persona: "operator", agentType: null }) as unknown as Conversation;
 
+	test("bash-only rollout keeps the full-tool request bytes until a prompt reset", async () => {
+		useHome("goblin-frozen-file-tools-");
+		const workspace = paths.workspace();
+		mkdirSync(workspace, { recursive: true });
+		const { store } = openTestStore("goblin-frozen-file-tools-");
+		const conversation = store.resolve({ kind: "dm", chatId: 1 }, workspace);
+		const model = "zai/glm-5.3";
+		const target = { ...conversation, model };
+		const config = { ...cfgFor("off"), scripting: { maxCalls: 50 } };
+		const skillWrites: [string, string][] = [];
+		const mount = rigTools(config, target, null, (id, name) => skillWrites.push([id, name]), {
+			store,
+			vision: { configRef: { current: config, ttsDown: false }, auth: {} as AuthStore, conversation: target.id },
+		});
+		const descriptions = {
+			bash: "Run a shell command in the deployment workspace — the fixed working directory shared by every conversation. Use `cd` inside the command to work elsewhere. Returns combined stdout/stderr and the exit code. For dependency health checks, run `../doctor --json`; diagnosis does not authorize repairs or restarts.",
+			fetch: "Fetch one URL and return readable text (head+tail window of ~15k chars by default; overflow is saved to disk and the footer names the read_file call to page through). Handles HTML, text-ish payloads, and PDFs — a PDF is saved and answered with its saved-file path. JavaScript-heavy sites that render nothing should go through the browser skill instead.",
+			vision: "Ask a vision model a specific question about an image file and get a text answer. This is the only way to see an image's content — read_file cannot show images. Ask targeted questions ('what error does the dialog show?', 'which element is highlighted?'), and pass followUp=true to continue the previous thread about the same image.",
+		};
+		const old: Tools = {
+			read_file: readFileTool(workspace, true),
+			write_file: writeFileTool(workspace),
+			edit_file: editFileTool(workspace),
+			...mount(target),
+		};
+		for (const [name, description] of Object.entries(descriptions)) {
+			const tool = old[name];
+			if (tool === undefined || isHosted(tool)) throw new Error(`missing ${name}`);
+			old[name] = { ...tool, description };
+		}
+		const scriptTool = old.script;
+		if (scriptTool === undefined || isHosted(scriptTool)) throw new Error("missing script");
+		scriptTool.description = scriptTool.description.replace(
+			"- Callable: tools.bash",
+			"- Callable: tools.read_file, tools.write_file, tools.edit_file, tools.bash",
+		);
+		const script = sdkScript({ label: model });
+		const runtime = new Runtime({
+			store,
+			engines: script.engines,
+			captureConversation: (c) => ({ ...c, model }),
+			buildStep: (c, tools) => ({
+				...script.step(),
+				system: systemPromptFor({
+					promptSnapshot: store.promptSnapshot,
+					savePromptSnapshot: (id, text, sources) =>
+						store.savePromptSnapshot(id, text, [...sources, NOTE_HISTORY_SOURCE, NOTE_PROJECT_RETIREMENT_SOURCE]),
+				}, c, Object.keys(tools)).text,
+			}),
+		});
+		let beforeRollout = true;
+		runtime.mount({ makeTools: (c, ...args) => beforeRollout ? old : mount(c, ...args) });
+		const send = async (text: string) => {
+			const sink = new HeadlessSink();
+			runtime.submit(target, userMessage([{ type: "text", text }]), sink);
+			await waitUntil(() => !runtime.busy(target.id), `${text} drains`);
+		};
+		const request = (index: number) =>
+			JSON.parse(script.callOptions()[index]!) as { prompt: unknown[]; tools: { name: string }[] };
+		try {
+			const path = "skills-proposed/demo/frozen.txt";
+			script.script(
+				reply("before"),
+				toolReply(toolCall("write", "write_file", { path, content: "before\n" })),
+				toolReply(toolCall("edit", "edit_file", { path, old_string: "before", new_string: "after" })),
+				toolReply(toolCall("read", "read_file", { path })),
+				reply("continued"),
+				reply("reset"),
+			);
+			await send("first turn");
+			expect(request(0).tools.slice(0, 4).map((tool) => tool.name)).toEqual([
+				"read_file", "write_file", "edit_file", "bash",
+			]);
+			beforeRollout = false;
+			await send("ordinary continuation");
+			expect(JSON.stringify(request(1).tools)).toBe(JSON.stringify(request(0).tools));
+			expect(request(1).prompt.slice(0, request(0).prompt.length)).toEqual(request(0).prompt);
+			expect(readFileSync(join(workspace, path), "utf8")).toBe("after\n");
+			expect(JSON.stringify(request(4).prompt)).toContain("1\\tafter\\n");
+			expect(skillWrites).toEqual([[target.id, "demo"], [target.id, "demo"]]);
+
+			store.clearPromptSnapshot(target.id);
+			await send("after prompt reset");
+			for (const name of ["read_file", "write_file", "edit_file"]) {
+				expect(request(5).tools.map((tool) => tool.name)).not.toContain(name);
+			}
+			expect(request(5).tools[0]?.name).toBe("bash");
+			expect(JSON.stringify(request(5).tools)).toContain("It is also the file tool");
+		} finally {
+			await runtime.shutdown();
+			store.close();
+		}
+	});
+
+	test("fresh and already bash-only full-tool conversations stay bash-only", async () => {
+		useHome("goblin-bash-only-file-tools-");
+		const { store } = openTestStore("goblin-bash-only-file-tools-");
+		try {
+			const target = {
+				...store.resolve({ kind: "dm", chatId: 1 }, paths.workspace()),
+				model: "zai/glm-5.3",
+			};
+			const config = cfgFor("off");
+			const mount = rigTools(config, target, null, undefined, {
+				store,
+				vision: { configRef: { current: config, ttsDown: false }, auth: {} as AuthStore, conversation: target.id },
+			});
+			const fresh = mount(target);
+			expect(Object.keys(fresh)[0]).toBe("bash");
+			for (const name of ["read_file", "write_file", "edit_file"]) {
+				expect(Object.keys(fresh)).not.toContain(name);
+			}
+			const persisted = await persistableToolSet(fresh);
+			if ("unpersistable" in persisted) throw new Error("expected persistable tools");
+			store.saveLastTurnTools(target.id, target.epoch, persisted.json);
+			store.savePromptSnapshot(target.id, "frozen", [NOTE_HISTORY_SOURCE, NOTE_PROJECT_RETIREMENT_SOURCE]);
+			expect(JSON.stringify(declarationsOf(mount(target)))).toBe(JSON.stringify(declarationsOf(fresh)));
+		} finally {
+			store.close();
+		}
+	});
+
+
+	test("restored legacy read_file keeps the live context-fill guard", async () => {
+		useHome("goblin-legacy-read-context-fill-");
+		const workspace = paths.workspace();
+		mkdirSync(workspace, { recursive: true });
+		writeFileSync(join(workspace, "large.txt"), `${"x".repeat(19)}\n`.repeat(3000));
+		const { store } = openTestStore("goblin-legacy-read-context-fill-");
+		const model = "zai/glm-5.3";
+		const target = { ...store.resolve({ kind: "dm", chatId: 1 }, workspace), model };
+		store.savePromptSnapshot(target.id, "frozen", ["SOUL.md"]);
+		const config = cfgFor("off");
+		const mount = rigTools(config, target, null, undefined, {
+			store,
+			vision: { configRef: { current: config, ttsDown: false }, auth: {} as AuthStore, conversation: target.id },
+		});
+		const script = sdkScript({ label: model });
+		const runtime = new Runtime({
+			store,
+			engines: script.engines,
+			captureConversation: (c) => ({ ...c, model }),
+			buildStep: () => ({ ...script.step(), contextWindow: 128_000 }),
+		});
+		runtime.mount({ makeTools: mount });
+		script.script(
+			{
+				kind: "reply",
+				parts: [toolCall("noop", "bash", { command: "true" })],
+				usage: { input: 90_000, output: 1 },
+			},
+			toolReply(toolCall("read", "read_file", { path: "large.txt" })),
+			reply("done"),
+		);
+		try {
+			const sink = new HeadlessSink();
+			runtime.submit(target, userMessage([{ type: "text", text: "read the large file" }]), sink);
+			await waitUntil(() => !runtime.busy(target.id), "large read drains");
+			const request = (index: number) =>
+				JSON.parse(script.callOptions()[index]!) as { prompt: unknown; tools: { name: string }[] };
+			expect(request(0).tools.map((tool) => tool.name)).toContain("read_file");
+			expect(JSON.stringify(request(2).prompt)).toContain("read_file refused");
+		} finally {
+			await runtime.shutdown();
+			store.close();
+		}
+	});
+
 	test("note edit history keeps the legacy declaration on frozen full-tool requests", () => {
 		const existing = { text: "frozen", sources: ["SOUL.md"] };
 		const config = cfgFor("off");
@@ -143,14 +315,16 @@ describe("hosted web_search mount", () => {
 		const declaration = (conversation: Conversation, snapshot: typeof existing | null) =>
 			declarationsOf(rigTools(config, conversation, snapshot)(conversation))
 				.find((tool) => tool.name === "note");
-		const legacy = declarationsOf({ note: noteTool({
-			notes: {} as NoteStore, projects: { get: () => null }, conversation: "dm:1", projectId: null,
-		}) })[0];
-		expect(declaration(nonAppendRoute, existing)).toEqual(legacy);
+		const legacyTool = (editHistory = false) => declarationsOf({
+			note: noteTool({ notes: {} as NoteStore, conversation: "dm:1", legacyDeclaration: true, editHistory }),
+		})[0];
+		const legacy = legacyTool();
+		expect(JSON.stringify(declaration(nonAppendRoute, existing))).toBe(JSON.stringify(legacy));
 		const current = declaration(nonAppendRoute, null);
 		expect(current).toBeDefined();
 		expect(current).not.toEqual(legacy);
-		expect(declaration(nonAppendRoute, { ...existing, sources: [NOTE_HISTORY_SOURCE] })).toEqual(current);
+		expect(JSON.stringify(declaration(nonAppendRoute, { ...existing, sources: [NOTE_HISTORY_SOURCE] }))).toBe(JSON.stringify(legacyTool(true)));
+		expect(declaration(nonAppendRoute, { ...existing, sources: [NOTE_HISTORY_SOURCE, NOTE_PROJECT_RETIREMENT_SOURCE] })).toEqual(current);
 		expect(declaration(codex, existing)).toEqual(current);
 	});
 
@@ -245,7 +419,7 @@ describe("hosted web_search mount", () => {
 		const botChat = { ...conv("zai/glm-5"), id: "app/bot-chat" } as Conversation;
 		const child = { ...app, agentType: "general" } as Conversation;
 		const telegram = conv("zai/glm-5");
-		const tools = (conversation: Conversation) => rigTools(config, conversation, null, undefined, {} as BotProposals)(conversation);
+		const tools = (conversation: Conversation) => rigTools(config, conversation, null, undefined, { botProposals: {} as BotProposals })(conversation);
 		expect("bot" in tools(app)).toBe(true);
 		expect("bot" in tools(botChat)).toBe(false);
 		expect("bot" in tools(child)).toBe(false);
@@ -259,13 +433,14 @@ describe("hosted web_search mount", () => {
 		const frozen = { text: "previously sent system text", sources: ["SOUL.md"] };
 		const proposals = {} as BotProposals;
 		const old = rigTools(config, app, frozen)(app);
-		const current = rigTools(config, app, frozen, undefined, proposals)(app);
+		const current = rigTools(config, app, frozen, undefined, { botProposals: proposals })(app);
 		const prefix = (tools: typeof old) => JSON.stringify({ system: frozen.text, tools: declarationsOf(tools) });
 		expect(prefix(current)).toBe(prefix(old));
 		expect("bot" in current).toBe(false);
-		expect("bot" in rigTools(config, app, null, undefined, proposals)(app)).toBe(true);
-		expect("bot" in rigTools(config, app, { ...frozen, sources: [BOT_TOOL_SOURCE] }, undefined, proposals)(app)).toBe(true);
+		expect("bot" in rigTools(config, app, null, undefined, { botProposals: proposals })(app)).toBe(true);
+		expect("bot" in rigTools(config, app, { ...frozen, sources: [BOT_TOOL_SOURCE] }, undefined, { botProposals: proposals })(app)).toBe(true);
 	});
+
 	test("guests keep web_search exactly like local search", () => {
 		expect(policyOf("web_search").guestSandbox).toBe(true);
 		expect(policyOf("search").guestSandbox).toBe(true);
@@ -292,8 +467,7 @@ describe("agent tool mount", () => {
 		makeTurnTools({
 			configRef: { current: {} as Config, ttsDown: false },
 			auth: {} as unknown as AuthStore,
-			store: { promptSnapshot: () => null } as unknown as ConversationStore,
-			projects: {} as unknown as ProjectStore,
+			store: { promptSnapshot: () => null, fixedWorkdir: () => null, bots: { membership: () => null } } as unknown as ConversationStore,
 			notes: {} as unknown as NoteStore,
 			programs: {} as unknown as ProgramsStore,
 			memory: null,
@@ -368,8 +542,7 @@ describe("computer child mount", () => {
 			// screenshot capability gate fails closed (issue #606).
 			configRef: { current: { providers: {} } as Config, ttsDown: false },
 			auth: {} as unknown as AuthStore,
-			store: { promptSnapshot: () => null } as unknown as ConversationStore,
-			projects: {} as unknown as ProjectStore,
+			store: { promptSnapshot: () => null, fixedWorkdir: () => null, bots: { membership: () => null } } as unknown as ConversationStore,
 			notes: {} as unknown as NoteStore,
 			programs: {} as unknown as ProgramsStore,
 			memory: null,

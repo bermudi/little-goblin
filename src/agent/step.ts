@@ -9,10 +9,10 @@ import type { AuthStore } from "../auth.ts";
 import type { CacheObservation } from "../cache-observation.ts";
 import type { Conversation } from "../conversation-read.ts";
 import type { ConversationStore } from "../conversation.ts";
+import { conversationWorkdir } from "../conversation-workdir.ts";
 import { agentChildSystemPrompt, agentTypeUncapped } from "../agent-types.ts";
 import { paths } from "../home-layout.ts";
 import type { NoteStore } from "../notes.ts";
-import type { ProjectStore } from "../projects.ts";
 import { codexContextWindow } from "./codex/models.ts";
 import { contextLimit, contextLimitDetailed, inputModalities } from "./models-dev.ts";
 import { modelCallMaxRetries } from "./onemin.ts";
@@ -20,9 +20,9 @@ import { systemPromptFor } from "./prompt.ts";
 import { cacheRouteFor, carriesMedia, observedModel, resolveModel } from "./providers.ts";
 import { codexSessionId } from "./codex/session.ts";
 import { thinkingOptions } from "./thinking.ts";
-import { NOTE_HISTORY_DESCRIPTION, NOTE_HISTORY_SOURCE, noteTool } from "./tools/note.ts";
+import { NOTE_HISTORY_DESCRIPTION, NOTE_HISTORY_SOURCE, NOTE_PROJECT_RETIREMENT_SOURCE, noteTool } from "./tools/note.ts";
 import { toToolSet } from "../turn/ai-sdk-tools.ts";
-import { toolNames } from "./tools/mod.ts";
+import { BASH_ONLY_SOURCE, commandToolNames, toolNames } from "./tools/mod.ts";
 import { log } from "../log.ts";
 import type { ClaudeEngine } from "./claude-code/mod.ts";
 import type { MediaPosition } from "./attachments.ts";
@@ -45,7 +45,6 @@ export interface StepBuilderDeps {
 	configRef: ConfigRef;
 	auth: AuthStore;
 	store: ConversationStore;
-	projects: ProjectStore;
 	notes: NoteStore;
 	observation: CacheObservation;
 	// Present iff a claude-code provider is configured (index.ts binds
@@ -56,12 +55,12 @@ export interface StepBuilderDeps {
 export function makeStepBuilder(
 	deps: StepBuilderDeps,
 ): Pick<RuntimeDeps, "buildStep" | "compaction"> {
-	const { configRef, auth, store, projects, notes, observation } = deps;
+	const { configRef, auth, store, notes, observation } = deps;
 	const promptStore = {
 		bots: store.bots,
 		promptSnapshot: (id: string) => store.promptSnapshot(id),
 		savePromptSnapshot: (id: string, text: string, sources: string[]) =>
-			store.savePromptSnapshot(id, text, [...sources, NOTE_HISTORY_SOURCE]),
+			store.savePromptSnapshot(id, text, [...sources, NOTE_HISTORY_SOURCE, NOTE_PROJECT_RETIREMENT_SOURCE, BASH_ONLY_SOURCE]),
 	};
 	// Both a turn and a cache-prefix summary use this one API-lane
 	// construction, so model setup cannot drift between their requests.
@@ -179,7 +178,8 @@ export function makeStepBuilder(
 			const carries = (mediaType: string, position: MediaPosition): boolean =>
 				carriesMedia(kind, mediaType, position, pipeBase);
 			const level = conv.thinking as ThinkingLevel;
-			const project = conv.projectId === null ? null : projects.get(conv.projectId);
+			const membership = store.bots.membership(conv.id);
+			const bot = membership === null ? null : store.bots.get(membership.botId);
 			// A native-subagent child's prompt is its agent type's body,
 			// frozen through the same snapshot seam as every conversation
 			// (agent-types.ts); everything else builds the goblin prompt.
@@ -190,8 +190,8 @@ export function makeStepBuilder(
 							promptStore,
 							conv,
 							toolNames(tools),
-							project,
-							project === null ? undefined : notes.index(project.id),
+							{ bot, workdir: conversationWorkdir(store, conv) },
+							commandToolNames(tools),
 						);
 			const uncapped = agentTypeUncapped(conv, paths.agentTypes());
 			log.info("model step", {
@@ -301,9 +301,7 @@ export function makeStepBuilder(
 				const note = toToolSet({
 					note: noteTool({
 						notes,
-						projects,
 						conversation: input.conv.id,
-						projectId: input.conv.projectId,
 						editHistory: typeof description === "string" && description.endsWith(NOTE_HISTORY_DESCRIPTION),
 					}),
 				}).note;
@@ -367,9 +365,7 @@ export function makeStepBuilder(
 						tools: {
 							note: noteTool({
 								notes,
-								projects,
 								conversation: conv.id,
-								projectId: conv.projectId,
 								editHistory: true,
 							}),
 						},

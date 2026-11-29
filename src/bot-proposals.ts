@@ -59,7 +59,7 @@ export function makeBotProposals(
 			const proposal = db.transaction(() => {
 				const source = store.get(input.conversationId);
 				if (source === null || appIdOf(source.id) === null || source.archivedAt !== null ||
-					source.persona === "guest" || source.agentType !== null || source.projectId !== null ||
+					source.persona === "guest" || source.agentType !== null ||
 					bots.membership(source.id) !== null) return null;
 				const result = insert.run(input.conversationId, input.name, input.instructions, input.model, input.thinking, now().toISOString());
 				const pending = row(Number(result.lastInsertRowid));

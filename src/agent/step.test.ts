@@ -13,10 +13,10 @@ import { type Config, memoryConfigSchema } from "../config-schema.ts";
 import { captureConversationSettings } from "../conversation.ts";
 import { _resetModelsDevForTest } from "./models-dev.ts";
 import { openNotes } from "../notes.ts";
-import { openProjects } from "../projects.ts";
 import { openTestStore, useHome } from "../testkit.ts";
 import { _resetCodexModelsForTest, ensureCodexModels } from "./codex/models.ts";
 import { makeStepBuilder } from "./step.ts";
+import { BASH_ONLY_SOURCE } from "./tools/mod.ts";
 
 function writeCodexAuth(dir: string): string {
 	mkdirSync(join(dir, "state"), { recursive: true });
@@ -73,13 +73,11 @@ function rig(authFile: string, model: string) {
 		http: { port: 8787 },
 		logLevel: "info",
 	};
-	const projects = openProjects(store);
 	const builder = makeStepBuilder({
 		configRef: { current: cfg, ttsDown: false },
 		auth: loadAuth(),
 		store,
-		projects,
-		notes: openNotes(store, { projects }),
+		notes: openNotes(store),
 		observation: openCacheObservation(store.db),
 	});
 	const conv = captureConversationSettings(
@@ -183,6 +181,7 @@ describe("step builder tool declarations", () => {
 				const step = await r.buildStep(r.conv, {});
 				expect(step.engine).toBe("ai-sdk");
 				expect("toolsInInput" in step && step.toolsInInput).toBe(true);
+				expect(r.store.promptSnapshot(r.conv.id)?.sources).toContain(BASH_ONLY_SOURCE);
 			} finally {
 				r.store.close();
 			}

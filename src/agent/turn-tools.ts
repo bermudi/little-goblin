@@ -8,6 +8,7 @@
 // resumed attempt would actually get.
 
 import type { TurnToolMaker } from "../turn/tool-authority.ts";
+import { restoreToolSet } from "../turn/ai-sdk-tools.ts";
 
 import type { ConfigRef } from "../config.ts";
 import { splitModelRef, type Config } from "../config-schema.ts";
@@ -19,9 +20,9 @@ import { channelOf } from "../conversation-address.ts";
 import { paths } from "../home-layout.ts";
 import type { AuthStore } from "../auth.ts";
 import type { NoteStore } from "../notes.ts";
-import { projectWorkdir, type ProjectStore } from "../projects.ts";
-import type { ProgramsStore } from "../programs.ts";
 import type { BotProposals } from "../bot-proposals.ts";
+import { bashDeclarationWorkdir, conversationWorkdir } from "../conversation-workdir.ts";
+import type { ProgramsStore } from "../programs.ts";
 import type { Sandboxes } from "../sandboxes.ts";
 import type { Desktops } from "../desktops.ts";
 import type { MailApproval } from "../mail-approval.ts";
@@ -30,18 +31,23 @@ import { targetOf } from "../targets.ts";
 import { synthesizeSpeech } from "./tts.ts";
 import type { HindsightClient } from "../memory/hindsight.ts";
 import {
+	BASH_ONLY_SOURCE,
 	type DelegateToolDeps,
 	makeTools,
 	type TranscribeToolDeps,
 	type VisionToolDeps,
 } from "./tools/mod.ts";
+import { BASH_FILE_WORK_DESCRIPTION } from "./tools/bash.ts";
+import { FETCH_BASH_PAGING } from "./tools/fetch.ts";
+import { VISION_BASH_IMAGES } from "./tools/vision.ts";
 import { withAgent } from "./tools/agent.ts";
 import { agentChildToolNames } from "./tools/computer.ts";
 import { inputModalitiesCached } from "./models-dev.ts";
 import { carriesMedia } from "./providers.ts";
 import { withScript } from "./tools/script.ts";
-import { BOT_TOOL_SOURCE, promptHasProject } from "./prompt.ts";
-import { noteHistoryAvailable } from "./tools/note.ts";
+import { withGoblinCommands } from "./tools/goblin-channel.ts";
+import { BOT_TOOL_SOURCE } from "./prompt.ts";
+import { noteHistoryAvailable, usesLegacyNoteDeclaration } from "./tools/note.ts";
 import type { T3 } from "../t3.ts";
 import type { Watches } from "../watches.ts";
 import type { Posts } from "../posts.ts";
@@ -55,7 +61,6 @@ export interface TurnToolsDeps {
 	configRef: ConfigRef;
 	auth: AuthStore;
 	store: ConversationStore;
-	projects: ProjectStore;
 	notes: NoteStore;
 	programs: ProgramsStore;
 	botProposals?: BotProposals;
@@ -112,12 +117,35 @@ export function screenshotCapable(conv: Conversation, cfg: Config): boolean {
 	return modalities !== null && modalities.has("image");
 }
 
+function usesLegacyFileTools(
+	store: ConversationStore,
+	id: string,
+	snapshot: ReturnType<ConversationStore["promptSnapshot"]>,
+	kind: string | undefined,
+): boolean {
+	if (
+		snapshot === null ||
+		snapshot.sources.includes(BASH_ONLY_SOURCE) ||
+		kind === undefined || kind === "codex" || kind === "claude-code"
+	) return false;
+	const stored = store.lastTurnTools(id);
+	if (stored === null) return true;
+	const tools = restoreToolSet(stored.tools);
+	return !([
+		["bash", BASH_FILE_WORK_DESCRIPTION],
+		["fetch", FETCH_BASH_PAGING],
+		["vision", VISION_BASH_IMAGES],
+	] as const).some(([name, wording]) => {
+		const description = tools[name]?.description;
+		return typeof description === "string" && description.includes(wording);
+	});
+}
+
 export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 	const {
 		configRef,
 		auth,
 		store,
-		projects,
 		notes,
 		programs,
 		botProposals,
@@ -129,20 +157,18 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 		sandboxes,
 		filterGuests,
 	} = deps;
-	return (conv, deliverVoice, recording, deliverFile) => {
+	return (conv, deliverVoice, recording, deliverFile, context) => {
 		const snapshot = store.promptSnapshot(conv.id);
 		const provider = conv.model === null
 			? undefined
 			: configRef.current.providers?.[splitModelRef(conv.model).provider];
-		const toolProjectId =
-			snapshot === null || promptHasProject(snapshot) ? conv.projectId : null;
 		const { mail, desktops, agents } = deps;
 		const tts = configRef.current.tts;
 		// Guests get a reduced set below; app and Telegram turns share the
 		// approval-capable operator tools through canonical targets.
 		const channel = channelOf(conv.id);
-		const workdir = projectWorkdir(projects, conv);
-		const bashDescriptionCwd = toolProjectId === null ? paths.workspace() : workdir;
+		const workdir = conversationWorkdir(store, conv, snapshot);
+		const bashDescriptionCwd = bashDeclarationWorkdir(workdir, snapshot);
 		const delegate = delegateDeps(conv, workdir);
 		// A child conversation's bound desktop (computer type) — the
 		// engine's row is the source; null for parents and other types.
@@ -162,6 +188,9 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 				: undefined,
 			cwd: workdir,
 			bashDescriptionCwd,
+			...(context !== undefined ? { contextFill: context.contextFill } : {}),
+			legacyFileTools: usesLegacyFileTools(store, conv.id, snapshot, provider?.kind),
+			commands: configRef.current.commands !== undefined,
 			...(deps.noteSkillRead !== undefined || deps.noteSkillWrite !== undefined
 				? {
 						onRead: deps.noteSkillRead,
@@ -207,7 +236,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 			bot:
 				botProposals !== undefined && (snapshot === null
 					? channel === "app" && conv.persona !== "guest" && conv.agentType === null &&
-						conv.projectId === null && store.bots.membership(conv.id) === null
+						store.bots.membership(conv.id) === null
 					: snapshot.sources.includes(BOT_TOOL_SOURCE))
 					? {
 							proposals: botProposals,
@@ -264,8 +293,9 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 			},
 			// Guests are excluded by the filter below, never by dep absence.
 			note: {
-				notes, projects, conversation: conv.id, projectId: conv.projectId,
+				notes, conversation: conv.id,
 				editHistory: noteHistoryAvailable(snapshot, provider?.kind),
+				legacyDeclaration: usesLegacyNoteDeclaration(snapshot, provider?.kind),
 			},
 			// Threads are process-global; a model change drops them on the next call.
 			vision: visionDepsFor(conv),
@@ -371,7 +401,10 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 			});
 		}
 		// Guest mode: hard toolset exclusion after assembly.
-		const filtered = filterGuests(conv, surfaced);
+		const guestFiltered = filterGuests(conv, surfaced);
+		const filtered = configRef.current.commands !== undefined
+			? withGoblinCommands(guestFiltered, conv.id)
+			: guestFiltered;
 		// script composes the filtered set; refiltering keeps it out of the guest persona's allowlist.
 		const scripting = configRef.current.scripting;
 		return scripting

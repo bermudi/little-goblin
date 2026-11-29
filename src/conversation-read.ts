@@ -199,8 +199,6 @@ export interface ConversationReads {
 	// The app channel's own pool, most recently active first.
 	listAppConversations(): AppConversationSummary[];
 	listAppConversationIds(): string[];
-	// Ids bound to one project — the memory-off propagation walks them.
-	listProjectConversationIds(projectId: string): string[];
 	// All guest conversations in a chat — closing guest access fences
 	// their running turns.
 	listGuestConversationIds(chatId: number): string[];

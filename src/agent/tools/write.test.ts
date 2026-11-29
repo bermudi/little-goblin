@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, lstatSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeFileTool } from "./write.ts";
 import { tmpDir } from "../../testkit.ts";
@@ -84,4 +84,18 @@ describe("write_file through leaf symlinks", () => {
 		expect(lstatSync(join(dir, "dangling.txt")).isSymbolicLink()).toBe(true);
 		expect(existsSync(join(dir, "missing.txt"))).toBe(false);
 	});
+});
+
+test("write_file reports the lexical skill symlink path for attribution", async () => {
+	const dir = tmpDir("goblin-write-");
+	mkdirSync(join(dir, "skills", "demo"), { recursive: true });
+	writeFileSync(join(dir, "external.md"), "old\n");
+	symlinkSync(join(dir, "external.md"), join(dir, "skills", "demo", "SKILL.md"));
+	const writes: string[] = [];
+	const out = (await writeFileTool(dir, (abs) => writes.push(abs)).execute!(
+		{ path: "skills/demo/SKILL.md", content: "new\n" },
+		opts,
+	)) as { error?: string };
+	expect(out.error).toBeUndefined();
+	expect(writes).toEqual([join(dir, "skills", "demo", "SKILL.md")]);
 });

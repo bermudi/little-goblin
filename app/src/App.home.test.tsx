@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import type { AppAttentionItem, AppBot, AppConversationList } from "../../src/http/app-wire.ts";
+import type { AppAttentionItem, AppBot, AppBotPatch, AppConfigView, AppConversationList } from "../../src/http/app-wire.ts";
 import { App } from "./App.tsx";
 import { LIST_ENTRY, emitLiveVersions, goblinFeedResponse, goblinLive } from "./testkit.ts";
 
@@ -31,6 +31,15 @@ const approval: AppAttentionItem = {
 	createdAt: "2026-11-01T00:00:00Z",
 	conversationId: null,
 	target: { kind: "page", page: "programs" },
+};
+
+const appConfig: AppConfigView = {
+	model: "codex/gpt-5",
+	thinking: "medium",
+	favorites: [],
+	pickerModels: ["codex/gpt-5", "codex/gpt-6"],
+	thinkingLevels: ["off", "minimal", "low", "medium", "high"],
+	catalog: [],
 };
 
 describe("home screen", () => {
@@ -118,6 +127,20 @@ describe("home screen", () => {
 			bots = [];
 			listVersion++;
 			return Response.json({ conversationId: "app/workshop" });
+		}
+		if (path === "/api/app/config") return Response.json(appConfig);
+		if (path === "/api/app/config/preview" && method === "POST") {
+			const body = JSON.parse(String(init?.body)) as { model: string; thinking: string };
+			const levels = body.model === "codex/gpt-6" ? ["off", "low", "medium", "high", "xhigh", "max"] : appConfig.thinkingLevels;
+			return Response.json({
+				...appConfig, model: body.model, thinking: levels.includes(body.thinking) ? body.thinking : "high", thinkingLevels: levels,
+			});
+		}
+		if (path === "/api/app/bots/bot-1" && method === "PATCH" && bots[0] !== undefined) {
+			const patch = JSON.parse(String(init?.body)) as AppBotPatch;
+			bots = [{ ...bots[0], ...patch }];
+			listVersion++;
+			return Response.json(bots[0]);
 		}
 		if (path === "/api/app/notes") return Response.json({ notes: [], truncated: false });
 		if (path === "/api/app/approvals")
@@ -351,6 +374,38 @@ describe("home screen", () => {
 		expect(win.location.pathname).toBe("/app/c/workshop");
 			expect(list()).toEqual(["Little Goblin", "Repair workshop", "# Bots"]);
 		expect(container.querySelector(".goblin-column")?.getAttribute("aria-label")).toBe("Little Goblin");
+	});
+
+	test("bot settings offer thinking levels for the selected draft model", async () => {
+		conversations = [conv("workshop")];
+		bots = [{
+			id: "bot-1", name: "Workshop", mainConversationId: "app/workshop", instructions: "",
+			folder: null, model: null, thinking: "minimal", sideConversationIds: [], canMoveBack: false,
+		}];
+		await open("/app/b/bot-1");
+		const thinking = () => container.querySelector<HTMLSelectElement>("#bot-thinking")!;
+		const levels = () => [...thinking().options].map((option) => option.value);
+		const select = async (selector: string, value: string) => {
+			await act(async () => {
+				const control = container.querySelector<HTMLSelectElement>(selector)!;
+				control.value = value;
+				control.dispatchEvent(new win.Event("change", { bubbles: true }) as unknown as Event);
+			});
+		};
+		expect(levels()).toContain("minimal");
+		expect(levels()).not.toContain("max");
+		await select("#bot-model", "codex/gpt-6");
+		expect(levels()).toContain("max");
+		expect(levels()).not.toContain("minimal");
+		await select("#bot-thinking", "max");
+		await click(".bot-settings-fields button.addbtn");
+		expect(bots[0]).toMatchObject({ model: "codex/gpt-6", thinking: "max" });
+		await select("#bot-model", "");
+		expect(levels()).toContain("minimal");
+		expect(levels()).not.toContain("max");
+		expect(thinking().value).toBe("high");
+		await click(".bot-settings-fields button.addbtn");
+		expect(bots[0]).toMatchObject({ model: null, thinking: "high" });
 	});
 
 	test("a collapsed bot shows the side chat's unread mark after its main chat is seen", async () => {

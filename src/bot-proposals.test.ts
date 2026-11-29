@@ -48,7 +48,7 @@ test("approval creates the bot, an empty main chat, and its folder; repeated app
 			instructions: "Track stock.",
 			model: null,
 			thinking: null,
-			folder: join(f.workspace, "bots", String(proposal.id)),
+			folder: join(f.workspace, "bots", approved.bot.id),
 			canMoveBack: false,
 		});
 		expect(f.store.bots.get(approved.bot.id)?.canMoveBack).toBe(false);

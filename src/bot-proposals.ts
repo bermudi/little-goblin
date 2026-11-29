@@ -82,10 +82,13 @@ export function makeBotProposals(
 				if (current === null) return { kind: "missing" as const };
 				if (current.state !== "pending") return { kind: "settled" as const, proposal: current };
 				const decidedAt = now();
-				const folder = join(workspace(), "bots", String(id));
-				mkdirSync(folder, { recursive: true });
+				const botId = randomUUID();
+				const parent = join(workspace(), "bots");
+				const folder = join(parent, botId);
+				mkdirSync(parent, { recursive: true });
+				mkdirSync(folder);
 				const bot = bots.create({
-					id: randomUUID(),
+					id: botId,
 					name: current.name,
 					instructions: current.instructions,
 					folder,

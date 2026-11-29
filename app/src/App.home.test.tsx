@@ -138,7 +138,11 @@ describe("home screen", () => {
 		}
 		if (path === "/api/app/bots/bot-1" && method === "PATCH" && bots[0] !== undefined) {
 			const patch = JSON.parse(String(init?.body)) as AppBotPatch;
-			bots = [{ ...bots[0], ...patch }];
+			bots = [{
+				...bots[0],
+				model: patch.model === undefined ? bots[0].model : patch.model,
+				thinking: patch.thinking === undefined ? bots[0].thinking : patch.thinking,
+			}];
 			listVersion++;
 			return Response.json(bots[0]);
 		}

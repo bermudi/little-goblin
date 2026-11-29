@@ -6,15 +6,14 @@ import { openStore } from "../../conversation.ts";
 import { appAddress } from "../../conversation-address.ts";
 import { setLogFile } from "../../log.ts";
 import { noteFence, openNotes } from "../../notes.ts";
-import { seedLegacyProject } from "../../testkit/legacy-project.ts";
-import { openProjects } from "../../projects.ts";
+import { seedLegacyProject, seedLegacyProjectNote } from "../../testkit/legacy-project.ts";
 import { policyOf } from "../tool-policy.ts";
 import { noteInputSchema, noteTool, type NoteToolDeps } from "./note.ts";
 import { useHome } from "../../testkit.ts";
 
 setLogFile("/dev/null");
 
-function setup(projectId: string | null = null): {
+function setup(): {
 	tool: ReturnType<typeof noteTool>;
 	deps: NoteToolDeps;
 	store: ReturnType<typeof openStore>;
@@ -22,9 +21,8 @@ function setup(projectId: string | null = null): {
 	const home = useHome("goblin-notetool-");
 	mkdirSync(join(home, "state"), { recursive: true });
 	const store = openStore(join(home, "state", "goblin.sqlite"));
-	const projects = openProjects(store);
-	const notes = openNotes(store, { projects });
-	const deps: NoteToolDeps = { notes, projects, conversation: "app/c1", projectId };
+	const notes = openNotes(store);
+	const deps: NoteToolDeps = { notes, conversation: "app/c1" };
 	return { tool: noteTool(deps), deps, store };
 }
 
@@ -128,46 +126,18 @@ describe("note tool actions", () => {
 		expect(versions[0]?.conversation).toBe("app/c1");
 	});
 
-	test("list scope 'here' follows the conversation's binding", async () => {
+	test("project-era scope inputs parse but cannot create or select a project scope", async () => {
 		const { tool, deps, store } = setup();
-		const proj = seedLegacyProject(store.db, { name: "proj one" });
-		const bound = noteTool({ ...deps, projectId: proj.id });
-		deps.notes.create({ title: "project note", projectId: proj.id });
+		const project = seedLegacyProject(store.db, { name: "proj one" });
+		seedLegacyProjectNote(store.db, { projectId: project.id, title: "project note" });
 		deps.notes.create({ title: "loose note" });
-		const shared = deps.notes.create({ title: "global note" });
-		deps.notes.batch([shared], { action: "move", owner: { botId: null } });
-		const here = (await exec(bound, { action: "list" })) as {
-			scope: string;
-			notes: { title: string }[];
-		};
-		expect(here.scope).toBe(proj.id);
-		expect(here.notes.map((n) => n.title).sort()).toEqual(["global note", "project note"]);
-		const all = (await exec(bound, { action: "list", scope: "all" })) as {
-			notes: { title: string }[];
-		};
-		expect(all.notes).toHaveLength(3);
-		const unbound = (await exec(tool, { action: "list" })) as {
-			scope: string;
-			notes: { title: string }[];
-		};
-		expect(unbound.scope).toBe("loose");
-		expect(unbound.notes.map((n) => n.title).sort()).toEqual(["global note", "loose note"]);
-		await exec(bound, { action: "append", id: shared.id, text: "shared update" });
-		expect(deps.notes.get(shared.id)?.body).toBe("shared update");
-	});
-
-	test("create 'here' lands in the conversation's project; 'loose' stays loose", async () => {
-		const { deps, store } = setup();
-		const proj = seedLegacyProject(store.db, { name: "proj two" });
-		const bound = noteTool({ ...deps, projectId: proj.id });
-		const inProj = (await exec(bound, { action: "create", title: "a" })) as {
+		const legacy = noteTool({ ...deps, legacyDeclaration: true });
+		const created = (await exec(legacy, { action: "create", title: "a", where: "here" })) as {
 			note: { id: string };
 		};
-		expect(deps.notes.get(inProj.note.id)?.projectId).toBe(proj.id);
-		const loose = (await exec(bound, { action: "create", title: "b", where: "loose" })) as {
-			note: { id: string };
-		};
-		expect(deps.notes.get(loose.note.id)?.projectId).toBeNull();
+		expect(deps.notes.get(created.note.id)?.projectId).toBeNull();
+		const listed = (await exec(legacy, { action: "list", scope: "here" })) as Record<string, unknown>;
+		expect(listed).not.toHaveProperty("scope");
 	});
 
 	test("a stale rev comes back as tool output, not a throw", async () => {
@@ -308,8 +278,7 @@ describe("note tool access by bot", () => {
 		const home = useHome("goblin-notetool-bots-");
 		mkdirSync(join(home, "state"), { recursive: true });
 		const store = openStore(join(home, "state", "goblin.sqlite"));
-		const projects = openProjects(store);
-		const notes = openNotes(store, { projects });
+		const notes = openNotes(store);
 		const convert = (name: string) => {
 			const chat = store.resolve(appAddress(name.toLowerCase()), "/workshop");
 			const conversion = store.bots.convertSideChat(chat.id, name, 0, () => false);
@@ -320,7 +289,7 @@ describe("note tool access by bot", () => {
 		const desk = convert("Desk");
 		const goblin = store.resolve(appAddress("goblin"), "/workshop");
 		const toolFor = (conversation: string) =>
-			noteTool({ notes, projects, conversation, projectId: null, editHistory: true });
+			noteTool({ notes, conversation, editHistory: true });
 		const tripTool = toolFor(trip.chat.id);
 		const goblinTool = toolFor(goblin.id);
 		const own = notes.create({ title: "Lisbon itinerary", conversation: trip.chat.id }, "agent");

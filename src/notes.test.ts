@@ -15,8 +15,7 @@ import {
 	openNotes,
 	type NoteStore,
 } from "./notes.ts";
-import { seedLegacyProject } from "./testkit/legacy-project.ts";
-import { openProjects } from "./projects.ts";
+import { seedLegacyProject, seedLegacyProjectNote } from "./testkit/legacy-project.ts";
 import { useHome } from "./testkit.ts";
 
 // $GOBLIN_HOME resolves per call — the domain sees the tmp layout.
@@ -31,8 +30,7 @@ function setup(): {
 	mkdirSync(join(home, "state"), { recursive: true });
 	const clock = { t: new Date("2026-10-10T12:00:00.000Z") };
 	const store = openStore(join(home, "state", "goblin.sqlite"));
-	const projects = openProjects(store);
-	const notes = openNotes(store, { projects, now: () => clock.t });
+	const notes = openNotes(store, { now: () => clock.t });
 	return { store, notes, clock };
 }
 
@@ -268,16 +266,15 @@ describe("search and scope", () => {
 		expect(found("packing")).toHaveLength(1);
 	});
 
-	test("project scope, loose, archived shelf, pinned-first ordering", () => {
+	test("legacy project rows stay readable; loose, archived shelf, pinned-first ordering", () => {
 		const { notes, store } = setup();
 		const p = seedLegacyProject(store.db, { name: "Trip" });
-		const inProject = notes.create({ title: "trip notes", projectId: p.id });
+		const inProject = seedLegacyProjectNote(store.db, { projectId: p.id, title: "trip notes" });
 		const loose = notes.create({ title: "loose note" });
 		const archived = notes.create({ title: "old" });
 		notes.setArchived(archived.id, true);
 		notes.setPinned(loose.id, true);
-		expect(notes.list({ project: p.id }).map((s) => s.id)).toEqual([inProject.id]);
-		expect(notes.list({ project: "loose" }).map((s) => s.id)).toEqual([loose.id]);
+		expect(notes.get(inProject.id)?.projectId).toBe(p.id);
 		// Pinned floats above the fresher row.
 		notes.write(inProject.id, { body: "fresher" }, "app");
 		expect(notes.list().map((s) => s.id)).toEqual([loose.id, inProject.id]);
@@ -299,13 +296,6 @@ describe("flags, moves, and delete", () => {
 		expect(after.stateRev).toBe(5); // one accepted mutation each
 		expect(after.botId).toBeNull();
 		expect(notes.listVersions(n.id)).toHaveLength(0);
-	});
-
-	test("legacy note fixtures cannot reference missing or archived projects", () => {
-		const { notes, store } = setup();
-		const p = seedLegacyProject(store.db, { name: "P", archived: true });
-		expect(() => notes.create({ title: "t", projectId: "ghost" })).toThrow(NoteInputError);
-		expect(() => notes.create({ title: "t", projectId: p.id })).toThrow(NoteInputError);
 	});
 
 	test("delete only archives-first, and removes its versions", () => {

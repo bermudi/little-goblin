@@ -10,8 +10,7 @@ import { openStore } from "./conversation.ts";
 import { LITTLE_GOBLIN_NOTE_OWNER } from "./note-owner.ts";
 import { openNotes } from "./notes.ts";
 import { applyProjectRetirement, previewProjectRetirement, requireRetiredProjects } from "./project-retirement.ts";
-import { openProjects } from "./projects.ts";
-import { seedLegacyProject, seedLegacyProjectBinding } from "./testkit/legacy-project.ts";
+import { seedLegacyProject, seedLegacyProjectBinding, seedLegacyProjectNote } from "./testkit/legacy-project.ts";
 import { openTestStore, tmpDir } from "./testkit.ts";
 
 const now = new Date("2026-11-28T07:00:00Z");
@@ -21,8 +20,6 @@ test("a checked project retirement migrates every project, preserves history, an
 	const { store, dbPath } = openTestStore("project-retirement-");
 	let fixture;
 	try {
-		const projects = openProjects(store);
-		const notes = openNotes(store, { projects });
 		const botProject = seedLegacyProject(store.db, { name: "Workshop", instructions: "Keep an inventory.", memory: "off" });
 		const looseProject = seedLegacyProject(store.db, { name: "Garden", instructions: "Plants for dry shade." });
 		const archivedProject = seedLegacyProject(store.db, { name: "Old house", archived: true });
@@ -37,8 +34,8 @@ test("a checked project retirement migrates every project, preserves history, an
 		const frozen = "## project — Workshop\nKeep an inventory.";
 		store.savePromptSnapshot(botChat.id, frozen, ["project"]);
 		store.saveLastTurnTools(botChat.id, botChat.epoch, '[{"name":"bash","description":"old declaration"}]');
-		const botNote = notes.create({ title: "Tools", body: "One saw", projectId: botProject.id });
-		const littleNote = notes.create({ title: "Seeds", body: "Two bags", projectId: looseProject.id });
+		const botNote = seedLegacyProjectNote(store.db, { projectId: botProject.id, title: "Tools", body: "One saw" });
+		const littleNote = seedLegacyProjectNote(store.db, { projectId: looseProject.id, title: "Seeds", body: "Two bags" });
 		expect(store.chatNotePins.set(botChat.id, botNote.id, true)).toBe(true);
 		expect(store.chatNotePins.set(littleChat.id, littleNote.id, true)).toBe(true);
 		store.append(botChat.id, [user("Before")]);
@@ -81,8 +78,7 @@ test("a checked project retirement migrates every project, preserves history, an
 	const migrated = openStore(dbPath);
 	try {
 		requireRetiredProjects(migrated.db);
-		const projects = openProjects(migrated);
-		const notes = openNotes(migrated, { projects });
+		const notes = openNotes(migrated);
 		const id = `app/project-${botProject.id}`;
 		expect(migrated.bots.get(botProject.id)).toEqual({
 			id: botProject.id, name: "Workshop", instructions: "Keep an inventory.",

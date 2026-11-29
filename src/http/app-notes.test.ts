@@ -1,4 +1,4 @@
-import { seedLegacyProject } from "../testkit/legacy-project.ts";
+import { seedLegacyProject, seedLegacyProjectNote } from "../testkit/legacy-project.ts";
 import { describe, expect, test } from "bun:test";
 import { appAddress } from "../conversation-address.ts";
 import { setLogLevel } from "../log.ts";
@@ -36,7 +36,7 @@ describe("app notes", () => {
 			const pathFor = (id: string) => `/api/app/conversations/${id.slice(4)}/note-pins`;
 			const path = pathFor(roll.id);
 			const project = seedLegacyProject(store.db, { name: "Private project" });
-			const privateNote = notes.create({ title: "Reading private", projectId: project.id });
+			const privateNote = seedLegacyProjectNote(store.db, { projectId: project.id, title: "Reading private" });
 			const note = (await (await create(call, { title: "Reading list" })).json()) as AppNote;
 			const list = async (url: string) => await (await call(url)).json() as ChatNotePinsView;
 			expect((await list(`${path}?q=reading`)).matches.map(({ id }) => id)).toEqual([note.id]);
@@ -62,7 +62,7 @@ describe("app notes", () => {
 		const { http, call, store, notes } = setup({ token: APP_TOKEN_NAME });
 		try {
 			const project = seedLegacyProject(store.db, { name: "Private project" });
-			const privateNote = notes.create({ title: "Reading private", projectId: project.id });
+			const privateNote = seedLegacyProjectNote(store.db, { projectId: project.id, title: "Reading private" });
 			const note = (await (await create(call, { title: "Reading list" })).json()) as AppNote;
 			const archived = (await (await create(call, { title: "Reading old" })).json()) as AppNote;
 			expect((await patchJson(call, `/api/app/notes/${archived.id}`, { archived: true })).status).toBe(200);

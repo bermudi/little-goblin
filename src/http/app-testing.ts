@@ -11,7 +11,6 @@ import { makeAsks } from "../asks.ts";
 import { askTool } from "../agent/tools/ask.ts";
 import { observedModel } from "../agent/providers.ts";
 import { conversationWorkdir } from "../conversation-workdir.ts";
-import { openProjects } from "../projects.ts";
 import { Runtime } from "../runtime.ts";
 import type { TurnToolMaker } from "../turn/tool-authority.ts";
 
@@ -58,8 +57,7 @@ export function setup(
 ) {
 	const home = useHome("goblin-app-");
 	const store = openStore(join(home, "goblin.sqlite"));
-	const projects = openProjects(store);
-	const notes = openNotes(store, { projects });
+	const notes = openNotes(store);
 	const posts = makePosts(store.db, () => new Date("2026-11-22T08:00:00.000Z"));
 	const asks = makeAsks(
 		store.db,

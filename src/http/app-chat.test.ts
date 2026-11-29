@@ -1,4 +1,4 @@
-import { seedLegacyProject } from "../testkit/legacy-project.ts";
+import { seedLegacyProject, seedLegacyProjectNote } from "../testkit/legacy-project.ts";
 import { describe, expect, test } from "bun:test";
 import { createOpenAI } from "@ai-sdk/openai";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -127,7 +127,7 @@ describe("app chat", () => {
 					body: JSON.stringify({ rolling: true, ...extra, message: { id, role: "user", parts: [{ type: "text", text: id }] } }),
 				});
 			const project = seedLegacyProject(store.db, { name: "Private project" });
-			const privateNote = notes.create({ title: "Private", projectId: project.id });
+			const privateNote = seedLegacyProjectNote(store.db, { projectId: project.id, title: "Private" });
 			const archived = notes.create({ title: "Old" });
 			notes.setArchived(archived.id, true);
 			const note = notes.create({ title: "Reading list" });

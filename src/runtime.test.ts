@@ -19,7 +19,6 @@ import { listCalls, newestTurnCall, openCacheObservation } from "./cache-observa
 import type { Config } from "./config-schema.ts";
 import { openNotes } from "./notes.ts";
 import { noteTool } from "./agent/tools/note.ts";
-import { openProjects } from "./projects.ts";
 import { bashDeclarationWorkdir, conversationWorkdir } from "./conversation-workdir.ts";
 import { applyProjectRetirement, previewProjectRetirement } from "./project-retirement.ts";
 import { seedLegacyProject, seedLegacyProjectBinding } from "./testkit/legacy-project.ts";
@@ -87,7 +86,7 @@ test("chat note pins add durable tail notices without resending the note", async
 	const script = sdkScript();
 	for (let i = 0; i < 8; i++) script.script({ kind: "reply", parts: [{ type: "text", text: "ok" }] });
 	const { store, conv, runtime } = rig({ script, addr: appAddress("note-pins") });
-	const notes = openNotes(store, { projects: openProjects(store) });
+	const notes = openNotes(store);
 	const note = notes.create({ title: "Reading list", body: "the note body marker" });
 	async function turn(text: string) {
 		const sink = new RecordingSink();
@@ -153,7 +152,7 @@ test("an unannounced chat note pin produces no edits or unpin notice", async () 
 	const script = sdkScript();
 	script.script({ kind: "reply", parts: [{ type: "text", text: "ok" }] });
 	const { store, conv, runtime } = rig({ script, addr: appAddress("pin-cancel") });
-	const notes = openNotes(store, { projects: openProjects(store) });
+	const notes = openNotes(store);
 	try {
 		const note = notes.create({ title: "Cancelled pin" });
 		store.chatNotePins.set(conv.id, note.id, true);
@@ -173,7 +172,7 @@ test("re-pinning after a restore identifies the previously announced lost note",
 	const script = sdkScript();
 	for (let i = 0; i < 3; i++) script.script({ kind: "reply", parts: [{ type: "text", text: "ok" }] });
 	const { store, conv, runtime } = rig({ script, addr: appAddress("pin-restore") });
-	const notes = openNotes(store, { projects: openProjects(store) });
+	const notes = openNotes(store);
 	async function turn(text: string) {
 		const sink = new RecordingSink();
 		runtime.submit(conv, userMessage([{ type: "text", text }]), sink);
@@ -202,8 +201,7 @@ test("binding a chat to a project loses a Little Goblin pin even if the note tur
 	const script = sdkScript();
 	for (let i = 0; i < 2; i++) script.script({ kind: "reply", parts: [{ type: "text", text: "ok" }] });
 	const { store, conv, runtime } = rig({ script, addr: appAddress("pin-bind") });
-	const projects = openProjects(store);
-	const notes = openNotes(store, { projects });
+	const notes = openNotes(store);
 	async function turn(text: string) {
 		const sink = new RecordingSink();
 		runtime.submit(conv, userMessage([{ type: "text", text }]), sink);
@@ -5202,8 +5200,7 @@ describe("prefix compaction request identity", () => {
 			http: { port: 8787 },
 			logLevel: "info",
 		};
-		const projects = openProjects(store);
-		const notes = openNotes(store, { projects });
+		const notes = openNotes(store);
 		const auth: AuthStore = {
 			resolve: async (name) => {
 				if (name !== "test-key") throw new Error(`unexpected auth name: ${name}`);
@@ -5216,7 +5213,6 @@ describe("prefix compaction request identity", () => {
 			configRef: { current: cfg, ttsDown: false },
 			auth,
 			store,
-			projects,
 			notes,
 			observation: openCacheObservation(store.db),
 		});
@@ -5244,9 +5240,7 @@ describe("prefix compaction request identity", () => {
 		const tools = {
 			note: noteTool({
 				notes,
-				projects,
 				conversation: conv.id,
-				projectId: conv.projectId,
 			}),
 			probe: defineTool({
 				description: "A no-op probe used to verify compaction only sends tool definitions.",

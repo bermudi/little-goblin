@@ -61,7 +61,6 @@ import { startProgramApproval } from "./program-approval.ts";
 import { startProgramOps } from "./program-ops.ts";
 import { openPrograms } from "./programs.ts";
 import { startAgentChildren } from "./agent-children.ts";
-import { openProjects } from "./projects.ts";
 import { requireRetiredProjects } from "./project-retirement.ts";
 import { wireReviewer } from "./reviewer-wiring.ts";
 import { Runtime } from "./runtime.ts";
@@ -304,8 +303,7 @@ async function boot() {
 		outageTracker,
 	} = memory;
 
-	const projects = openProjects(store);
-	const notes = openNotes(store, { projects });
+	const notes = openNotes(store);
 
 	const transcribeFile = makeTranscriber({ configRef, auth });
 	const visionDepsFor = makeVisionDepsFor({ configRef, auth, observation: cacheObservations });
@@ -328,7 +326,6 @@ async function boot() {
 		configRef,
 		auth,
 		store,
-		projects,
 		notes,
 		observation: cacheObservations,
 		claudeEngine,
@@ -533,7 +530,6 @@ async function boot() {
 		configRef,
 		auth,
 		store,
-		projects,
 		notes,
 		programs,
 		// The one send composed outside tg/ — same deadline as every tg/

@@ -8,7 +8,7 @@ import type { Conversation } from "../conversation-read.ts";
 import type { JSONObject, Message } from "../message.ts";
 import { declarationsOf, TOOLS_PART } from "./tool-declarations.ts";
 import { openStore, type ConversationStore } from "../conversation.ts";
-import { NOTE_HISTORY_SOURCE, noteTool } from "./tools/note.ts";
+import { NOTE_HISTORY_SOURCE, NOTE_PROJECT_RETIREMENT_SOURCE, noteTool } from "./tools/note.ts";
 import type { Desktops } from "../desktops.ts";
 import type { T3, T3Thread } from "../t3.ts";
 import type { GitHub } from "../github.ts";
@@ -18,7 +18,6 @@ import type { MailApproval } from "../mail-approval.ts";
 import type { ProgramApproval } from "../program-approval.ts";
 import type { NoteStore } from "../notes.ts";
 import { openPrograms, type ProgramsStore } from "../programs.ts";
-import type { ProjectStore } from "../projects.ts";
 import { FencedError, Runtime, userMessage } from "../runtime.ts";
 
 import { openTurnJournal } from "../turn-journal.ts";
@@ -98,7 +97,6 @@ describe("hosted web_search mount", () => {
 			configRef: { current: config, ttsDown: false },
 			auth: {} as unknown as AuthStore,
 			store: { promptSnapshot: () => snapshot, fixedWorkdir: () => null, bots: { membership: () => null } } as unknown as ConversationStore,
-			projects: { get: () => ({ dir: tmpDir("goblin-turn-tools-project-") }) } as unknown as ProjectStore,
 			notes: {} as unknown as NoteStore,
 			programs: {} as unknown as ProgramsStore,
 			memory: null,
@@ -131,14 +129,16 @@ describe("hosted web_search mount", () => {
 		const declaration = (conversation: Conversation, snapshot: typeof existing | null) =>
 			declarationsOf(rigTools(config, conversation, snapshot)(conversation))
 				.find((tool) => tool.name === "note");
-		const legacy = declarationsOf({ note: noteTool({
-			notes: {} as NoteStore, projects: { get: () => null }, conversation: "dm:1", projectId: null,
-		}) })[0];
-		expect(declaration(nonAppendRoute, existing)).toEqual(legacy);
+		const legacyTool = (editHistory = false) => declarationsOf({
+			note: noteTool({ notes: {} as NoteStore, conversation: "dm:1", legacyDeclaration: true, editHistory }),
+		})[0];
+		const legacy = legacyTool();
+		expect(JSON.stringify(declaration(nonAppendRoute, existing))).toBe(JSON.stringify(legacy));
 		const current = declaration(nonAppendRoute, null);
 		expect(current).toBeDefined();
 		expect(current).not.toEqual(legacy);
-		expect(declaration(nonAppendRoute, { ...existing, sources: [NOTE_HISTORY_SOURCE] })).toEqual(current);
+		expect(JSON.stringify(declaration(nonAppendRoute, { ...existing, sources: [NOTE_HISTORY_SOURCE] }))).toBe(JSON.stringify(legacyTool(true)));
+		expect(declaration(nonAppendRoute, { ...existing, sources: [NOTE_HISTORY_SOURCE, NOTE_PROJECT_RETIREMENT_SOURCE] })).toEqual(current);
 		expect(declaration(codex, existing)).toEqual(current);
 	});
 
@@ -254,7 +254,6 @@ describe("agent tool mount", () => {
 			configRef: { current: {} as Config, ttsDown: false },
 			auth: {} as unknown as AuthStore,
 			store: { promptSnapshot: () => null, fixedWorkdir: () => null, bots: { membership: () => null } } as unknown as ConversationStore,
-			projects: {} as unknown as ProjectStore,
 			notes: {} as unknown as NoteStore,
 			programs: {} as unknown as ProgramsStore,
 			memory: null,
@@ -330,7 +329,6 @@ describe("computer child mount", () => {
 			configRef: { current: { providers: {} } as Config, ttsDown: false },
 			auth: {} as unknown as AuthStore,
 			store: { promptSnapshot: () => null, fixedWorkdir: () => null, bots: { membership: () => null } } as unknown as ConversationStore,
-			projects: {} as unknown as ProjectStore,
 			notes: {} as unknown as NoteStore,
 			programs: {} as unknown as ProgramsStore,
 			memory: null,

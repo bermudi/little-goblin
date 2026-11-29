@@ -25,3 +25,17 @@ export function seedLegacyProject(
 export function seedLegacyProjectBinding(db: Database, conversationId: string, projectId: string): void {
 	db.run("UPDATE conversations SET project_id = ? WHERE id = ?", [projectId, conversationId]);
 }
+
+export function seedLegacyProjectNote(
+	db: Database,
+	input: { projectId: string; title: string; body?: string },
+) {
+	const id = randomUUID();
+	const at = "2026-11-21T00:00:00.000Z";
+	db.run(
+		`INSERT INTO notes (id, project_id, title, body_md, rev, state_rev, last_source, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, 1, 1, 'app', ?, ?)`,
+		[id, input.projectId, input.title, input.body ?? "", at, at],
+	);
+	return { id, projectId: input.projectId, title: input.title, rev: 1, stateRev: 1 };
+}

@@ -8,7 +8,6 @@ import type { ConfigRef } from "../../config.ts";
 import type { Config } from "../../config-schema.ts";
 import { openStore } from "../../conversation.ts";
 import { openNotes } from "../../notes.ts";
-import { openProjects } from "../../projects.ts";
 import { tmpDb, useHome } from "../../testkit.ts";
 import { makeStepBuilder } from "../step.ts";
 import { isClaudeStep } from "./mod.ts";
@@ -37,8 +36,7 @@ function rig(
 ) {
 	const home = useHome("claude-step-");
 	const store = openStore(tmpDb("claude-step-"));
-	const projects = openProjects(store);
-	const notes = openNotes(store, { projects });
+	const notes = openNotes(store);
 	const configRef: ConfigRef = {
 		current: { providers, modelFallbacks: opts.modelFallbacks ?? ([] as string[]) } as Config,
 		ttsDown: false,
@@ -53,7 +51,6 @@ function rig(
 			configRef,
 			auth: null as never,
 			store,
-			projects,
 			notes,
 			observation: null as never,
 			claudeEngine: opts.engine ?? fakeEngine,
@@ -89,8 +86,7 @@ describe("makeStepBuilder — claude-code fork", () => {
 	test("an unbound engine fails loud, not silently", async () => {
 		const home = useHome("claude-step-");
 		const store = openStore(tmpDb("claude-step-"));
-		const projects = openProjects(store);
-		const notes = openNotes(store, { projects });
+		const notes = openNotes(store);
 		const conv = store.resolve(
 			{ kind: "app", appId: "app-step", chatId: 0, threadId: 0 },
 			home,
@@ -105,7 +101,6 @@ describe("makeStepBuilder — claude-code fork", () => {
 			},
 			auth: null as never,
 			store,
-			projects,
 			notes,
 			observation: null as never,
 		});

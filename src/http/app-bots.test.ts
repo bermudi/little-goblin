@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { noteTool } from "../agent/tools/note.ts";
 import { appAddress, appIdOf } from "../conversation-address.ts";
 import { LITTLE_GOBLIN_NOTE_OWNER } from "../note-owner.ts";
-import { openProjects } from "../projects.ts";
 import { deferred, waitUntil } from "../testkit.ts";
 import { seedLegacyProject, seedLegacyProjectBinding } from "../testkit/legacy-project.ts";
 import { sdkScript } from "../testkit/turn-script-sdk.ts";
@@ -230,7 +229,7 @@ test("a note created through the chat tool follows its bot and blocks move back"
 	const { call, store, notes, http } = setup({ token: APP_TOKEN_NAME });
 	try {
 		const chat = store.resolve(appAddress("desk"), "/workshop");
-		const tool = noteTool({ notes, projects: openProjects(store), conversation: chat.id, projectId: chat.projectId });
+		const tool = noteTool({ notes, conversation: chat.id });
 		const create = (title: string) => tool.execute({ action: "create", title }, { toolCallId: title });
 		expect(await create("Before conversion")).toMatchObject({ created: true });
 		const converted = await call("/api/app/conversations/desk/convert-to-bot", {

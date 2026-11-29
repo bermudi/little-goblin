@@ -19,7 +19,6 @@ import { channelOf } from "../conversation-address.ts";
 import { paths } from "../home-layout.ts";
 import type { AuthStore } from "../auth.ts";
 import type { NoteStore } from "../notes.ts";
-import type { ProjectStore } from "../projects.ts";
 import { bashDeclarationWorkdir, conversationWorkdir } from "../conversation-workdir.ts";
 import type { ProgramsStore } from "../programs.ts";
 import type { Sandboxes } from "../sandboxes.ts";
@@ -40,7 +39,7 @@ import { agentChildToolNames } from "./tools/computer.ts";
 import { inputModalitiesCached } from "./models-dev.ts";
 import { carriesMedia } from "./providers.ts";
 import { withScript } from "./tools/script.ts";
-import { noteHistoryAvailable } from "./tools/note.ts";
+import { noteHistoryAvailable, usesLegacyNoteDeclaration } from "./tools/note.ts";
 import type { T3 } from "../t3.ts";
 import type { Watches } from "../watches.ts";
 import type { Posts } from "../posts.ts";
@@ -54,7 +53,6 @@ export interface TurnToolsDeps {
 	configRef: ConfigRef;
 	auth: AuthStore;
 	store: ConversationStore;
-	projects: ProjectStore;
 	notes: NoteStore;
 	programs: ProgramsStore;
 	// DM-per-operator send for program hooks; conv-independent by
@@ -115,7 +113,6 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 		configRef,
 		auth,
 		store,
-		projects,
 		notes,
 		programs,
 		sendPrivate,
@@ -248,8 +245,9 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 			},
 			// Guests are excluded by the filter below, never by dep absence.
 			note: {
-				notes, projects, conversation: conv.id, projectId: conv.projectId,
+				notes, conversation: conv.id,
 				editHistory: noteHistoryAvailable(snapshot, provider?.kind),
+				legacyDeclaration: usesLegacyNoteDeclaration(snapshot, provider?.kind),
 			},
 			// Threads are process-global; a model change drops them on the next call.
 			vision: visionDepsFor(conv),

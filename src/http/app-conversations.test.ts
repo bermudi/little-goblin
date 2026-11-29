@@ -1920,6 +1920,7 @@ test("context prefers the final step's input and itemizes the window", async () 
 					promptChars: {
 						identity: 100,
 						environment: 50,
+						botMemory: 100,
 						skills: 50,
 						toolDefs: 50,
 						history: 250,
@@ -1940,15 +1941,16 @@ test("context prefers the final step's input and itemizes the window", async () 
 		expect(body.cacheRead).toBe(280);
 		expect(body.cacheHitRate).toBeCloseTo(280 / 300, 5);
 		expect(body.pct).toBe(0.3);
-		// 500 chars scale to 300 tokens; toolResults is a subset, scaled
+		// 600 chars scale to 300 tokens; toolResults is a subset, scaled
 		// against the same denominator so it never double-counts.
 		expect(body.segments).toEqual([
-			{ key: "identity", tokens: 60 },
-			{ key: "environment", tokens: 30 },
-			{ key: "skills", tokens: 30 },
-			{ key: "toolDefs", tokens: 30 },
-			{ key: "history", tokens: 150 },
-			{ key: "toolResults", tokens: 60 },
+			{ key: "identity", tokens: 50 },
+			{ key: "environment", tokens: 25 },
+			{ key: "botMemory", tokens: 50 },
+			{ key: "skills", tokens: 25 },
+			{ key: "toolDefs", tokens: 25 },
+			{ key: "history", tokens: 125 },
+			{ key: "toolResults", tokens: 50 },
 		]);
 	} finally {
 		_resetModelsDevForTest();

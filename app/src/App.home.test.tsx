@@ -4,7 +4,9 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { AppAttentionItem, AppBot, AppBotPatch, AppConfigView, AppConversationList } from "../../src/http/app-wire.ts";
 import { App } from "./App.tsx";
-import { LIST_ENTRY, emitLiveVersions, goblinFeedResponse, goblinLive } from "./testkit.ts";
+import { textDraft } from "./chat/draft.ts";
+import { loadComposerDraft, saveComposerDraft } from "./composerDraft.ts";
+import { LIST_ENTRY, confirmText, emitLiveVersions, goblinFeedResponse, goblinLive } from "./testkit.ts";
 
 type Conv = AppConversationList["conversations"][number];
 
@@ -60,6 +62,8 @@ describe("home screen", () => {
 	let messageGets: string[];
 	let posts: string[];
 	let botRequests: unknown[];
+	let botRequestResponse: Promise<Response> | null;
+	let botSaveGate: Promise<void> | null;
 	let reads: { id: string; body: unknown; settle: (ok: boolean) => Promise<void> }[];
 	const realFetch = globalThis.fetch;
 
@@ -97,6 +101,7 @@ describe("home screen", () => {
 		if (path === "/api/app/activity") return Response.json({ busy: [], otherBusy, posts: [] });
 		if (path === "/api/app/chat" && method === "POST") {
 			botRequests.push(JSON.parse(String(init?.body)) as unknown);
+			if (botRequestResponse !== null) return botRequestResponse;
 			return Response.json({ error: "In Little Goblin’s main chat, choose New conversation, then send this request again." }, { status: 409 });
 		}
 		if (path === "/api/app/attention")
@@ -139,15 +144,19 @@ describe("home screen", () => {
 		}
 		if (path === "/api/app/bots/bot-1" && method === "PATCH" && bots[0] !== undefined) {
 			const patch = JSON.parse(String(init?.body)) as AppBotPatch;
-			bots = [{
-				...bots[0],
-				name: patch.name ?? bots[0].name,
-				instructions: patch.instructions ?? bots[0].instructions,
-				model: patch.model === undefined ? bots[0].model : patch.model,
-				thinking: patch.thinking === undefined ? bots[0].thinking : patch.thinking,
-			}];
-			listVersion++;
-			return Response.json(bots[0]);
+			const saved = bots[0];
+			const settle = () => {
+				bots = [{
+					...saved,
+					name: patch.name ?? saved.name,
+					instructions: patch.instructions ?? saved.instructions,
+					model: patch.model === undefined ? saved.model : patch.model,
+					thinking: patch.thinking === undefined ? saved.thinking : patch.thinking,
+				}];
+				listVersion++;
+				return Response.json(bots[0]);
+			};
+			return botSaveGate === null ? settle() : botSaveGate.then(settle);
 		}
 		if (path === "/api/app/notes") return Response.json({ notes: [], truncated: false });
 		if (path === "/api/app/approvals")
@@ -208,6 +217,8 @@ describe("home screen", () => {
 		messageGets = [];
 		posts = [];
 		botRequests = [];
+		botRequestResponse = null;
+		botSaveGate = null;
 		reads = [];
 		goblinLive.feed = null;
 		for (const [name, value] of [
@@ -321,6 +332,19 @@ describe("home screen", () => {
 		});
 		await quiet();
 	};
+	const typeInto = async (selector: string, prototype: object, value: string) => {
+		await act(async () => {
+			const field = container.querySelector<HTMLElement>(selector)!;
+			field.focus();
+			Object.getOwnPropertyDescriptor(prototype, "value")!.set!.call(field, value);
+			field.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+			field.dispatchEvent(new win.KeyboardEvent("keyup", { bubbles: true, key: "s" }) as unknown as Event);
+		});
+	};
+	const workshopBot = (extra: Partial<AppBot> = {}): AppBot => ({
+		id: "bot-1", name: "Workshop", mainConversationId: "app/workshop", instructions: "",
+		folder: null, model: null, thinking: null, sideConversationIds: [], canMoveBack: false, ...extra,
+	});
 	const markOf = (id: string) =>
 		container.querySelector(`.conv-main[href="/app/c/${id}"]`)?.closest(".conv")?.getAttribute("data-mark") ?? null;
 	const list = () => [...container.querySelectorAll(phone ? ".chatlist-screen li" : ".rail-body li")]
@@ -424,15 +448,6 @@ describe("home screen", () => {
 		await open("/app/b/bot-1");
 		await waitFor(() => container.querySelector(".bot-settings [role=alert]")?.textContent?.includes("invalid config") === true, "the missing model error");
 		expect(container.querySelector<HTMLSelectElement>("#bot-thinking")?.disabled).toBe(true);
-		const typeInto = async (selector: string, prototype: object, value: string) => {
-			await act(async () => {
-				const field = container.querySelector<HTMLElement>(selector)!;
-				field.focus();
-				Object.getOwnPropertyDescriptor(prototype, "value")!.set!.call(field, value);
-				field.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
-				field.dispatchEvent(new win.KeyboardEvent("keyup", { bubbles: true, key: "s" }) as unknown as Event);
-			});
-		};
 		await typeInto("#bot-name", win.HTMLInputElement.prototype, "New workshop");
 		await typeInto("#bot-instructions", win.HTMLTextAreaElement.prototype, "Track repairs.");
 		const save = ".bot-settings-fields button.addbtn";
@@ -442,6 +457,92 @@ describe("home screen", () => {
 			name: "New workshop", instructions: "Track repairs.", model: "removed/gpt-6", thinking: "max",
 		});
 		expect(container.querySelector<HTMLSelectElement>("#bot-thinking")?.value).toBe("max");
+	});
+
+	test("leaving bot settings asks before discarding unsaved instructions", async () => {
+		conversations = [conv("workshop")];
+		bots = [workshopBot()];
+		await open("/app/b/bot-1");
+		const unload = () => {
+			const event = new win.Event("beforeunload", { cancelable: true });
+			win.dispatchEvent(event);
+			return event.defaultPrevented;
+		};
+		expect(unload()).toBe(false);
+		await typeInto("#bot-instructions", win.HTMLTextAreaElement.prototype, "Draft instructions");
+		expect(unload()).toBe(true);
+		await click('.bot-settings [role=tab]:last-child');
+		expect(win.location.pathname).toBe("/app/b/bot-1/memory");
+		expect(confirmText(container)).toBeNull();
+		await click('.bot-settings [role=tab]:first-child');
+		await click(".bot-page-header a");
+		expect(confirmText(container)).toBe("Discard unsaved bot settings changes?");
+		await click(".confirm-cancel");
+		expect(win.location.pathname).toBe("/app/b/bot-1");
+		expect(container.querySelector<HTMLTextAreaElement>("#bot-instructions")?.value).toBe("Draft instructions");
+		await goTo("/app/c/workshop");
+		expect(confirmText(container)).toBe("Discard unsaved bot settings changes?");
+		await click(".confirm-ok");
+		expect(container.querySelector("#bot-instructions")).toBeNull();
+		expect(unload()).toBe(false);
+	});
+
+	test("bot settings cannot accept edits while the save and refresh are pending", async () => {
+		conversations = [conv("workshop")];
+		bots = [workshopBot()];
+		const gate = Promise.withResolvers<void>();
+		botSaveGate = gate.promise;
+		await open("/app/b/bot-1");
+		await typeInto("#bot-instructions", win.HTMLTextAreaElement.prototype, "Saved instructions");
+		await click(".bot-settings-fields button.addbtn");
+		const editor = () => container.querySelector<HTMLTextAreaElement>("#bot-instructions")!;
+		expect(bots[0]?.instructions).toBe("");
+		expect(editor().disabled).toBe(true);
+		expect(container.querySelector<HTMLInputElement>("#bot-name")?.disabled).toBe(true);
+		expect(container.querySelector<HTMLSelectElement>("#bot-model")?.disabled).toBe(true);
+		await act(async () => gate.resolve());
+		await waitFor(() => !editor().disabled, "editable settings after save");
+		expect(bots[0]?.instructions).toBe("Saved instructions");
+		expect(editor().value).toBe("Saved instructions");
+	});
+
+	test("a pending bot request does not close a side chat opened on the same path", async () => {
+		const accepted = Promise.withResolvers<Response>();
+		botRequestResponse = accepted.promise;
+		await open("/app/");
+		await typeInto(".bot-ask-box input", win.HTMLInputElement.prototype, "Keep stock");
+		await click(".bot-ask-box button");
+		expect(botRequests).toHaveLength(1);
+		await click('.new-side-chat button[aria-label="New side chat"]');
+		expect(win.location.pathname).toBe("/app/");
+		await act(async () => accepted.resolve(Response.json({ conversationId: "app/main" }, { status: 202 })));
+		await waitFor(() => container.querySelector<HTMLInputElement>(".bot-ask-box input")?.value === "", "the accepted request");
+		expect(win.location.pathname).toBe("/app/");
+	});
+
+	test("history navigation restores separate bot composer drafts", async () => {
+		conversations = [conv("workshop"), conv("warehouse")];
+		bots = [workshopBot(), workshopBot({ id: "bot-2", name: "Warehouse", mainConversationId: "app/warehouse" })];
+		saveComposerDraft("bot-chat:bot-1", textDraft("Workshop draft"));
+		saveComposerDraft("bot-chat:bot-2", textDraft("Warehouse draft"));
+		await open("/app/b/bot-1/new");
+		const editor = () => container.querySelector(".message-box-wrap [contenteditable=true]")?.textContent;
+		expect(editor()).toBe("Workshop draft");
+		await goTo("/app/b/bot-2/new");
+		expect(editor()).toBe("Warehouse draft");
+		expect(loadComposerDraft("bot-chat:bot-1")).toEqual(textDraft("Workshop draft"));
+		expect(loadComposerDraft("bot-chat:bot-2")).toEqual(textDraft("Warehouse draft"));
+	});
+
+	test("the open bot side chat and its descendants keep their row beyond the first page", async () => {
+		const sideChats = Array.from({ length: 6 }, (_, index) => conv(`side-${index}`));
+		conversations = [conv("workshop"), ...sideChats, conv("descendant", { parentId: "app/side-5" })];
+		bots = [workshopBot({ sideConversationIds: sideChats.map(({ id }) => id) })];
+		await open("/app/c/side-5");
+		const sideRow = () => container.querySelector('.rail-body a[href="/app/c/side-5"]');
+		expect(sideRow()).not.toBeNull();
+		await goTo("/app/c/descendant");
+		expect(sideRow()).not.toBeNull();
 	});
 
 	test("a collapsed bot shows the side chat's unread mark after its main chat is seen", async () => {

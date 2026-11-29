@@ -362,6 +362,8 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const noteDirty = useRef(false);
 	// Confirmed discards must reach the editor before its unmount drain.
 	const noteDiscard = useRef<(() => void) | null>(null);
+	const botDirty = useRef(false);
+	const onBotDirty = useCallback((dirty: boolean) => { botDirty.current = dirty; }, []);
 	const [navigationError, setNavigationError] = useState<string | null>(null);
 	const navigation = browserNavigation();
 	const position = historyPosition(window.history.state);
@@ -385,7 +387,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	// The page hears "asking" when the sheet opens and the answer when
 	// it closes. popstate uses the same pair — a traversal can't be
 	// vetoed, so it restores-or-applies around the answer instead.
-	const dirtyGuard = (): { message: string; answer: (a: LeaveAnswer) => void } | null => {
+	const dirtyGuard = (next?: Route): { message: string; answer: (a: LeaveAnswer) => void } | null => {
 		if (routeRef.current.kind === "page" && routeRef.current.page === "settings" && settingsDirty.current)
 			return {
 				message: "Discard unsaved settings changes?",
@@ -401,15 +403,17 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 					if (a === "discard") noteDiscard.current?.();
 				},
 			};
+		const current = routeRef.current;
+		if (current.kind === "bot" && botDirty.current && (next?.kind !== "bot" || next.id !== current.id))
+			return { message: "Discard unsaved bot settings changes?", answer: () => {} };
 		return null;
 	};
-	const leaveDirty = async (): Promise<boolean> => {
-		const guard = dirtyGuard();
+	const leaveDirty = async (next?: Route): Promise<boolean> => {
+		const guard = dirtyGuard(next);
 		if (guard === null) return true;
 		return (await askLeave(guard.message, guard.answer)) === true;
 	};
 	const pushRoute = (path: string) => {
-		navigationSeq.current += 1;
 		const actual = historyPosition(window.history.state);
 		// A declined legacy traversal can leave the browser at a different
 		// entry while the editor stays open. Never extend its saved indices.
@@ -431,10 +435,12 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	};
 	const navigate = async (next: Route, opts?: { skipDirtyGuard?: boolean }) => {
 		if (sameRoute(routeRef.current, next)) return;
-		if (opts?.skipDirtyGuard !== true && !(await leaveDirty())) return;
+		if (opts?.skipDirtyGuard !== true && !(await leaveDirty(next))) return;
+		if (sameRoute(routeRef.current, next)) return;
 		clearStartFailure();
 		const path = pathOfRoute(next);
 		const mountedPath = pathOfRoute(routeRef.current);
+		navigationSeq.current += 1;
 		routeRef.current = next;
 		setRoute(next);
 		if (path !== mountedPath) pushRoute(path);
@@ -542,7 +548,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 			const stillHome =
 				(route.kind === "page" && route.page === "settings" && next.kind === "page" && next.page === "settings") ||
 				(route.kind === "note" && next.kind === "note" && next.id === route.id);
-			const guard = stillHome ? null : dirtyGuard();
+			const guard = stillHome ? null : dirtyGuard(next);
 			if (guard === null) {
 				// A pending ask's target dies here: this pop applied under
 				// the open sheet, so the page it guarded no longer stands —
@@ -578,7 +584,8 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		const onUnload = (event: BeforeUnloadEvent) => {
 			const dirty =
 				(route.kind === "page" && route.page === "settings" && settingsDirty.current) ||
-				(route.kind === "note" && noteDirty.current);
+				(route.kind === "note" && noteDirty.current) ||
+				(route.kind === "bot" && botDirty.current);
 			if (!dirty) return;
 			event.preventDefault();
 			event.returnValue = "Unsaved edits";
@@ -1478,8 +1485,10 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							tab={route.kind === "bot" ? route.tab : "settings"}
 							onTab={(tab) => void navigate({ kind: "bot", id: settingsBot.id, tab })}
 							onChanged={() => acted("conversations")}
+							onDirtyChange={onBotDirty}
+							onBeforeMoveBack={leaveDirty}
 							onMovedBack={(id) => {
-								if (routeRef.current === route) openConversation(id);
+								if (routeRef.current === route) void select(id, { skipDirtyGuard: true });
 								void acted("conversations");
 							}}
 						/>
@@ -1515,7 +1524,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 								</div>
 							</div>
 							<Composer
-								key={`home-composer:${composerFocus}`}
+								key={`home-composer:${stagedChatScope}:${composerFocus}`}
 								token={token}
 											{...(stagedBotId === undefined ? {} : { placeholder: `Message ${stagedBot?.name ?? "bot"}` })}
 											draftScope={stagedBotId === undefined ? "new" : stagedChatScope}

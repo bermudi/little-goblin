@@ -6,13 +6,15 @@ import { BotAvatar } from "./BotAvatar.tsx";
 import { goblinStatusText } from "./GoblinPanel.tsx";
 import { Markdown } from "./markdown.tsx";
 
-export function BotPage({ token, bot, tab, working, onOpenMain, onChanged, onMovedBack, onTab }: {
+export function BotPage({ token, bot, tab, working, onOpenMain, onChanged, onDirtyChange, onBeforeMoveBack, onMovedBack, onTab }: {
 	token: string | null;
 	bot: AppBot;
 	tab: "settings" | "memory";
 	working: number;
 	onOpenMain: () => void;
 	onChanged: () => Promise<unknown>;
+	onDirtyChange: (dirty: boolean) => void;
+	onBeforeMoveBack: () => Promise<boolean>;
 	onMovedBack: (conversationId: string) => void;
 	onTab: (tab: "settings" | "memory") => void;
 }) {
@@ -67,6 +69,11 @@ export function BotPage({ token, bot, tab, working, onOpenMain, onChanged, onMov
 	const thinkingOptions = selectedConfig?.thinkingLevels ?? (displayedThinking === "" ? [] : [displayedThinking]);
 	const modelSettingsChanged = draft.model !== model || draft.thinking !== thinking;
 	const saveBlocked = pending || (modelSettingsChanged && selectedConfig === null);
+	const dirty = modelSettingsChanged || draft.name !== name || draft.instructions !== instructions;
+	useEffect(() => {
+		onDirtyChange(dirty);
+		return () => onDirtyChange(false);
+	}, [dirty, onDirtyChange]);
 	useEffect(() => {
 		if (tab !== "memory") return;
 		let active = true;
@@ -98,6 +105,7 @@ export function BotPage({ token, bot, tab, working, onOpenMain, onChanged, onMov
 		finally { setPending(false); }
 	};
 	const moveBack = async () => {
+		if (pending || !(await onBeforeMoveBack())) return;
 		setPending(true); setError(null);
 		try { onMovedBack((await moveBotChatBack(token, bot.id)).conversationId); }
 		catch (err) { setError(err instanceof Error ? err.message : String(err)); }
@@ -119,10 +127,10 @@ export function BotPage({ token, bot, tab, working, onOpenMain, onChanged, onMov
 			</TabsList>
 			<TabsPanel value="settings">
 				<div className="bot-settings-fields">
-					<label htmlFor="bot-name">Name</label><input id="bot-name" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
-					<label htmlFor="bot-model">Default model</label><select id="bot-model" value={draft.model} onChange={(e) => setDraft({ ...draft, model: e.target.value })}><option value="">App default ({config?.model ?? "loading"})</option>{models.map((m) => <option key={m} value={m}>{m}</option>)}</select>
-					<label htmlFor="bot-thinking">Thinking</label><select id="bot-thinking" value={displayedThinking} disabled={selectedConfig === null} onChange={(e) => setDraft({ ...draft, thinking: e.target.value })}><option value="">App default ({config?.thinking ?? "loading"})</option>{thinkingOptions.map((level) => <option key={level} value={level}>{level}</option>)}</select>
-					<label htmlFor="bot-instructions">Instructions</label><textarea id="bot-instructions" value={draft.instructions} onChange={(e) => setDraft({ ...draft, instructions: e.target.value })} />
+					<label htmlFor="bot-name">Name</label><input id="bot-name" value={draft.name} disabled={pending} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+					<label htmlFor="bot-model">Default model</label><select id="bot-model" value={draft.model} disabled={pending} onChange={(e) => setDraft({ ...draft, model: e.target.value })}><option value="">App default ({config?.model ?? "loading"})</option>{models.map((m) => <option key={m} value={m}>{m}</option>)}</select>
+					<label htmlFor="bot-thinking">Thinking</label><select id="bot-thinking" value={displayedThinking} disabled={pending || selectedConfig === null} onChange={(e) => setDraft({ ...draft, thinking: e.target.value })}><option value="">App default ({config?.thinking ?? "loading"})</option>{thinkingOptions.map((level) => <option key={level} value={level}>{level}</option>)}</select>
+					<label htmlFor="bot-instructions">Instructions</label><textarea id="bot-instructions" value={draft.instructions} disabled={pending} onChange={(e) => setDraft({ ...draft, instructions: e.target.value })} />
 					<label>Folder</label><p>{bot.folder ?? "No folder"}</p>
 					<span /><div><button className="addbtn" disabled={saveBlocked} onClick={() => void save()}>{pending ? "Saving…" : "Save"}</button> <span>Changes apply to fresh conversations.</span></div>
 				</div>

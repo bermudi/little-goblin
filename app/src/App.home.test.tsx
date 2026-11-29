@@ -328,7 +328,7 @@ describe("home screen", () => {
 		const element = container.querySelector(selector);
 		if (element === null) throw new Error(`nothing to click at ${selector}`);
 		await act(async () => {
-			element.dispatchEvent(new win.MouseEvent("click", { bubbles: true }) as unknown as Event);
+			element.dispatchEvent(new win.MouseEvent("click", { bubbles: true, cancelable: true }) as unknown as Event);
 		});
 		await quiet();
 	};

@@ -22,7 +22,6 @@ import { openStore } from "../conversation.ts";
 import { log } from "../log.ts";
 import type { Message } from "../message.ts";
 import { openNotes } from "../notes.ts";
-import { openProjects } from "../projects.ts";
 import { tmpDb, useHome } from "../testkit.ts";
 import { defineTool } from "../tool.ts";
 import { toToolSet } from "./ai-sdk-tools.ts";
@@ -89,14 +88,11 @@ test(
 			);
 			store.savePromptSnapshot(conv0.id, SYSTEM, ["live-check"]);
 			const conv = store.get(conv0.id)!;
-			const projects = openProjects(store);
-			const notes = openNotes(store, { projects });
+			const notes = openNotes(store);
 			const domainTools = {
 				note: noteTool({
 					notes,
-					projects,
 					conversation: conv.id,
-					projectId: conv.projectId,
 				}),
 				probe_echo: defineTool({
 					description: "Echoes the input text back.",
@@ -171,7 +167,6 @@ test(
 				configRef: { current: cfg, ttsDown: false },
 				auth,
 				store,
-				projects,
 				notes,
 				observation,
 			});

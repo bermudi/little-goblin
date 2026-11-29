@@ -6,7 +6,6 @@ import type { AuthStore } from "../../auth.ts";
 import type { Conversation } from "../../conversation-read.ts";
 import { openStore } from "../../conversation.ts";
 import { openNotes } from "../../notes.ts";
-import { openProjects } from "../../projects.ts";
 import type { Watches } from "../../watches.ts";
 import type { T3 } from "../../t3.ts";
 import type { GitHub } from "../../github.ts";
@@ -49,8 +48,7 @@ describe("assembled Goblin commands at the bash boundary", () => {
 		writeFileSync(join(cwd, "clip.wav"), "audio");
 		writeFileSync(join(cwd, "out.txt"), "file");
 		const store = openStore(join(state, "goblin.sqlite"));
-		const projects = openProjects(store);
-		const notes = openNotes(store, { projects });
+		const notes = openNotes(store);
 		const received: Record<string, unknown> = {};
 		const configRef = {
 			current: {
@@ -119,9 +117,6 @@ describe("assembled Goblin commands at the bash boundary", () => {
 				},
 				get: (id: string) => store.get(id),
 				bots: { membership: () => null },
-			} as never,
-			projects: {
-				get: () => ({ dir: cwd }),
 			} as never,
 			notes,
 			programs: fakePrograms,
@@ -272,12 +267,12 @@ describe("assembled Goblin commands at the bash boundary", () => {
 			const mailHelp = String((await run("goblin mail --help")).output);
 			expect(mailHelp).toContain("Actions: send");
 			expect(mailHelp).toContain("--to <string> (repeat for more)");
-			const created = notes.list({ project: "loose" }).find((note) => note.title === "CLI");
+			const created = notes.list().find((note) => note.title === "CLI");
 			expect(created).toBeDefined();
 			expect(notes.get(created!.id)?.body).toBe("from-command");
 			const piped = await run("printf 'piped body' | goblin note create --title Piped --body -");
 			expect(piped.exit_code, String(piped.output)).toBe(0);
-			const pipedNote = notes.list({ project: "loose" }).find((note) => note.title === "Piped");
+			const pipedNote = notes.list().find((note) => note.title === "Piped");
 			expect(notes.get(pipedNote!.id)?.body).toBe("piped body");
 		} finally {
 			store.db.close();

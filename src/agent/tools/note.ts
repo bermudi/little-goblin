@@ -11,20 +11,17 @@ import {
 	type NoteStore,
 } from "../../notes.ts";
 import { LITTLE_GOBLIN_NOTE_OWNER, noteAccess } from "../../note-owner.ts";
-import type { ProjectStore } from "../../projects.ts";
 
 export interface NoteToolDeps {
 	notes: NoteStore;
-	projects: Pick<ProjectStore, "get">;
 	conversation: string;
-	projectId: string | null;
 	editHistory?: boolean;
+	legacyDeclaration?: boolean;
 }
 
 const listSchema = z.object({
 	action: z.literal("list"),
 	query: z.string().optional(),
-	scope: z.enum(["here", "all"]).optional(),
 });
 const READ_CHARS = 64_000;
 const LIST_LIMIT = 200;
@@ -46,7 +43,6 @@ const createSchema = z.object({
 	action: z.literal("create"),
 	title: z.string().min(1).max(200),
 	body: z.string().max(NOTE_BODY_MAX).optional(),
-	where: z.enum(["here", "loose"]).optional(),
 });
 const appendSchema = z.object({
 	action: z.literal("append"),
@@ -85,19 +81,34 @@ const actionSchema = z.discriminatedUnion("action", [
 ]);
 
 const legacyActions = ["list", "read", "create", "append", "replace", "replace_range"] as const;
-const legacyInput = z.object({
+const inputShape = {
 	action: z.enum(legacyActions),
 	query: z.string().optional(),
-	scope: z.enum(["here", "all"]).optional(),
 	id: z.string().optional(),
 	offset: z.number().int().min(0).optional(),
 	title: z.string().optional(),
 	body: z.string().optional(),
-	where: z.enum(["here", "loose"]).optional(),
 	text: z.string().optional(),
 	rev: z.number().int().positive().optional(),
 	edits: rangeSchema.shape.edits.optional(),
-});
+};
+const projectEraInputShape = {
+	scope: z.enum(["here", "all"]).optional(),
+	where: z.enum(["here", "loose"]).optional(),
+};
+const legacyInputShape = {
+	action: inputShape.action,
+	query: inputShape.query,
+	scope: projectEraInputShape.scope,
+	id: inputShape.id,
+	offset: inputShape.offset,
+	title: inputShape.title,
+	body: inputShape.body,
+	where: projectEraInputShape.where,
+	text: inputShape.text,
+	rev: inputShape.rev,
+	edits: inputShape.edits,
+};
 
 const editMessageShape = {
 	what: z.string().trim().min(1).max(NOTE_EDIT_MESSAGE_MAX),
@@ -136,23 +147,39 @@ function validateAction(schema: typeof actionSchema | typeof editHistorySchema) 
 	};
 }
 
-export const noteInputSchema = legacyInput.superRefine(validateAction(actionSchema));
-const noteHistoryInputSchema = legacyInput
-	.extend({
-		action: z.enum([...legacyActions, "history", "diff"]),
-		before: replaceSchema.shape.rev.optional().describe("List edits with revisions below this value"),
-		what: editMessageShape.what.optional().describe("Required on edits. Summarize what changed"),
-		reason: editMessageShape.reason.optional().describe("Required on edits. Explain why"),
-	})
-	.superRefine(validateAction(editHistorySchema));
+export const noteInputSchema = z.object(inputShape).superRefine(validateAction(actionSchema));
+const legacyNoteInputSchema = z.object(legacyInputShape)
+	.superRefine(validateAction(actionSchema));
+const historyInputShape = {
+	...inputShape,
+	action: z.enum([...legacyActions, "history", "diff"]),
+	before: replaceSchema.shape.rev.optional().describe("List edits with revisions below this value"),
+	what: editMessageShape.what.optional().describe("Required on edits. Summarize what changed"),
+	reason: editMessageShape.reason.optional().describe("Required on edits. Explain why"),
+};
+const noteHistoryInputSchema = z.object(historyInputShape).superRefine(validateAction(editHistorySchema));
+const legacyNoteHistoryInputSchema = z.object({
+	...legacyInputShape,
+	action: historyInputShape.action,
+	before: historyInputShape.before,
+	what: historyInputShape.what,
+	reason: historyInputShape.reason,
+}).superRefine(validateAction(editHistorySchema));
 
 export const NOTE_HISTORY_SOURCE = "note-edit-history";
+export const NOTE_PROJECT_RETIREMENT_SOURCE = "note-project-retirement";
 export const NOTE_HISTORY_DESCRIPTION = " For every edit, provide `what` changed and the `reason` for it. Use history with id to see authors and messages; use its before cursor for earlier edits. Use diff with id and rev to read changed text, paging with nextOffset.";
 
 export function noteHistoryAvailable(snapshot: { sources: string[] } | null, kind?: string): boolean {
 	return snapshot === null ||
 		snapshot.sources.includes(NOTE_HISTORY_SOURCE) ||
 		kind === "codex" || kind === "claude-code";
+}
+
+export function usesLegacyNoteDeclaration(snapshot: { sources: string[] } | null, kind?: string): boolean {
+	return snapshot !== null &&
+		!snapshot.sources.includes(NOTE_PROJECT_RETIREMENT_SOURCE) &&
+		kind !== "codex" && kind !== "claude-code";
 }
 
 function actionable(err: unknown): { error: string; rev?: number } | null {
@@ -172,14 +199,12 @@ function actionable(err: unknown): { error: string; rev?: number } | null {
 }
 
 function ownerFields(
-	n: Pick<Note, "projectId" | "botId">,
+	n: Pick<Note, "botId">,
 	deps: NoteToolDeps,
 	chatBot: string,
 ): Record<string, unknown> {
-	const owner = deps.notes.ownerName(n);
 	return {
-		project: n.projectId === null ? null : (deps.projects.get(n.projectId)?.name ?? n.projectId),
-		...(owner === null ? {} : { owner }),
+		owner: deps.notes.ownerName(n),
 		...(noteAccess(n, chatBot) === "read" ? { readOnly: true } : {}),
 	};
 }
@@ -192,12 +217,17 @@ function unavailable(id: string): { error: string } {
 	return { error: `note ${id} belongs to another bot; this chat can't use it` };
 }
 
+const NOTE_DESCRIPTION = "Notes are the operator's own writing — persistent pages they can watch you edit. Use read before editing. Prefer append or replace_range over replace: replace_range edits by UTF-16 character offsets into the body exactly as read returned it, each guarded by the text currently there; a mismatch means the note changed — read it again. replace requires the rev read returned. read returns up to 64000 chars of body — page longer notes with offset; replace_range offsets always count into the full body. Bodies cap at 1,000,000 chars — writes past it refuse. Archived notes are read-only. List shows the notes this chat can use; create makes one owned by this chat's bot.";
+const LEGACY_NOTE_DESCRIPTION = "Notes are the operator's own writing — persistent pages they can watch you edit. Use read before editing. Prefer append or replace_range over replace: replace_range edits by UTF-16 character offsets into the body exactly as read returned it, each guarded by the text currently there; a mismatch means the note changed — read it again. replace requires the rev read returned. read returns up to 64000 chars of body — page longer notes with offset; replace_range offsets always count into the full body. Bodies cap at 1,000,000 chars — writes past it refuse. Archived notes are read-only. `where`/scope \"here\" means this conversation's project (loose notes when unbound).";
+
 export const noteTool = (deps: NoteToolDeps) =>
 	defineTool({
 		description:
-			"Notes are the operator's own writing — persistent pages they can watch you edit. Use read before editing. Prefer append or replace_range over replace: replace_range edits by UTF-16 character offsets into the body exactly as read returned it, each guarded by the text currently there; a mismatch means the note changed — read it again. replace requires the rev read returned. read returns up to 64000 chars of body — page longer notes with offset; replace_range offsets always count into the full body. Bodies cap at 1,000,000 chars — writes past it refuse. Archived notes are read-only. `where`/scope \"here\" means this conversation's project (loose notes when unbound)." +
+			(deps.legacyDeclaration ? LEGACY_NOTE_DESCRIPTION : NOTE_DESCRIPTION) +
 			(deps.editHistory ? NOTE_HISTORY_DESCRIPTION : ""),
-		input: deps.editHistory ? noteHistoryInputSchema : noteInputSchema,
+		input: deps.legacyDeclaration
+			? (deps.editHistory ? legacyNoteHistoryInputSchema : legacyNoteInputSchema)
+			: (deps.editHistory ? noteHistoryInputSchema : noteInputSchema),
 		execute: async (raw) => {
 			const parsed = (deps.editHistory ? editHistorySchema : actionSchema).safeParse(raw);
 			if (!parsed.success) {
@@ -221,16 +251,13 @@ export const noteTool = (deps: NoteToolDeps) =>
 			try {
 				switch (input.action) {
 					case "list": {
-						const project = input.scope === "all" ? "all" : (deps.projectId ?? "loose");
 						const rows = deps.notes.list({
-							...(chatBot === LITTLE_GOBLIN_NOTE_OWNER ? { project } : { reachableBy: chatBot }),
-							includeGlobal: true,
+							...(chatBot === LITTLE_GOBLIN_NOTE_OWNER ? {} : { reachableBy: chatBot }),
 							...(input.query !== undefined ? { q: input.query } : {}),
 							limit: LIST_LIMIT + 1,
 						});
 						const notes = rows.slice(0, LIST_LIMIT);
 						return {
-							scope: project,
 							...(rows.length > LIST_LIMIT ? { truncated: true } : {}),
 							notes: notes.map((s) => ({
 								id: s.id,
@@ -264,9 +291,8 @@ export const noteTool = (deps: NoteToolDeps) =>
 						};
 					}
 					case "create": {
-						const projectId = input.where === "loose" ? null : deps.projectId;
 						const note = deps.notes.create(
-							{ title: input.title, body: input.body, projectId, conversation: deps.conversation, ...message },
+							{ title: input.title, body: input.body, conversation: deps.conversation, ...message },
 							"agent",
 						);
 						return { note: noteView(note, deps, chatBot), created: true };

@@ -13,7 +13,7 @@ import { readFileTool } from "./tools/read.ts";
 import { writeFileTool } from "./tools/write.ts";
 import { editFileTool } from "./tools/edit.ts";
 import type { VisionToolDeps } from "./tools/vision.ts";
-import { NOTE_HISTORY_SOURCE, noteTool } from "./tools/note.ts";
+import { NOTE_HISTORY_SOURCE, NOTE_PROJECT_RETIREMENT_SOURCE, noteTool } from "./tools/note.ts";
 import type { Desktops } from "../desktops.ts";
 import type { T3, T3Thread } from "../t3.ts";
 import type { GitHub } from "../github.ts";
@@ -23,7 +23,6 @@ import type { MailApproval } from "../mail-approval.ts";
 import type { ProgramApproval } from "../program-approval.ts";
 import type { NoteStore } from "../notes.ts";
 import { openPrograms, type ProgramsStore } from "../programs.ts";
-import { openProjects, type ProjectStore } from "../projects.ts";
 import { FencedError, Runtime, userMessage } from "../runtime.ts";
 
 import { openTurnJournal } from "../turn-journal.ts";
@@ -105,9 +104,12 @@ describe("hosted web_search mount", () => {
 		makeTurnTools({
 			configRef: { current: config, ttsDown: false },
 			auth: {} as unknown as AuthStore,
-			store: options?.store ??
-				{ promptSnapshot: () => snapshot, lastTurnTools: () => null } as unknown as ConversationStore,
-			projects: { get: () => ({ dir: tmpDir("goblin-turn-tools-project-") }) } as unknown as ProjectStore,
+			store: options?.store ?? {
+				promptSnapshot: () => snapshot,
+				lastTurnTools: () => null,
+				fixedWorkdir: () => null,
+				bots: { membership: () => null },
+			} as unknown as ConversationStore,
 			notes: {} as unknown as NoteStore,
 			programs: {} as unknown as ProgramsStore,
 			memory: null,
@@ -178,7 +180,7 @@ describe("hosted web_search mount", () => {
 				system: systemPromptFor({
 					promptSnapshot: store.promptSnapshot,
 					savePromptSnapshot: (id, text, sources) =>
-						store.savePromptSnapshot(id, text, [...sources, NOTE_HISTORY_SOURCE]),
+						store.savePromptSnapshot(id, text, [...sources, NOTE_HISTORY_SOURCE, NOTE_PROJECT_RETIREMENT_SOURCE]),
 				}, c, Object.keys(tools)).text,
 			}),
 		});
@@ -247,7 +249,7 @@ describe("hosted web_search mount", () => {
 			const persisted = await persistableToolSet(fresh);
 			if ("unpersistable" in persisted) throw new Error("expected persistable tools");
 			store.saveLastTurnTools(target.id, target.epoch, persisted.json);
-			store.savePromptSnapshot(target.id, "frozen", [NOTE_HISTORY_SOURCE]);
+			store.savePromptSnapshot(target.id, "frozen", [NOTE_HISTORY_SOURCE, NOTE_PROJECT_RETIREMENT_SOURCE]);
 			expect(JSON.stringify(declarationsOf(mount(target)))).toBe(JSON.stringify(declarationsOf(fresh)));
 		} finally {
 			store.close();
@@ -308,14 +310,16 @@ describe("hosted web_search mount", () => {
 		const declaration = (conversation: Conversation, snapshot: typeof existing | null) =>
 			declarationsOf(rigTools(config, conversation, snapshot)(conversation))
 				.find((tool) => tool.name === "note");
-		const legacy = declarationsOf({ note: noteTool({
-			notes: {} as NoteStore, projects: { get: () => null }, conversation: "dm:1", projectId: null,
-		}) })[0];
-		expect(declaration(nonAppendRoute, existing)).toEqual(legacy);
+		const legacyTool = (editHistory = false) => declarationsOf({
+			note: noteTool({ notes: {} as NoteStore, conversation: "dm:1", legacyDeclaration: true, editHistory }),
+		})[0];
+		const legacy = legacyTool();
+		expect(JSON.stringify(declaration(nonAppendRoute, existing))).toBe(JSON.stringify(legacy));
 		const current = declaration(nonAppendRoute, null);
 		expect(current).toBeDefined();
 		expect(current).not.toEqual(legacy);
-		expect(declaration(nonAppendRoute, { ...existing, sources: [NOTE_HISTORY_SOURCE] })).toEqual(current);
+		expect(JSON.stringify(declaration(nonAppendRoute, { ...existing, sources: [NOTE_HISTORY_SOURCE] }))).toBe(JSON.stringify(legacyTool(true)));
+		expect(declaration(nonAppendRoute, { ...existing, sources: [NOTE_HISTORY_SOURCE, NOTE_PROJECT_RETIREMENT_SOURCE] })).toEqual(current);
 		expect(declaration(codex, existing)).toEqual(current);
 	});
 
@@ -430,8 +434,7 @@ describe("agent tool mount", () => {
 		makeTurnTools({
 			configRef: { current: {} as Config, ttsDown: false },
 			auth: {} as unknown as AuthStore,
-			store: { promptSnapshot: () => null } as unknown as ConversationStore,
-			projects: {} as unknown as ProjectStore,
+			store: { promptSnapshot: () => null, fixedWorkdir: () => null, bots: { membership: () => null } } as unknown as ConversationStore,
 			notes: {} as unknown as NoteStore,
 			programs: {} as unknown as ProgramsStore,
 			memory: null,
@@ -506,8 +509,7 @@ describe("computer child mount", () => {
 			// screenshot capability gate fails closed (issue #606).
 			configRef: { current: { providers: {} } as Config, ttsDown: false },
 			auth: {} as unknown as AuthStore,
-			store: { promptSnapshot: () => null } as unknown as ConversationStore,
-			projects: {} as unknown as ProjectStore,
+			store: { promptSnapshot: () => null, fixedWorkdir: () => null, bots: { membership: () => null } } as unknown as ConversationStore,
 			notes: {} as unknown as NoteStore,
 			programs: {} as unknown as ProgramsStore,
 			memory: null,

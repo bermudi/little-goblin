@@ -163,6 +163,7 @@ export interface ConversationStore extends ConversationReads {
 		createdAt: string,
 	): Conversation;
 	setMeta(id: string, patch: ConversationMetaPatch): void;
+	fixedWorkdir(id: string): string | null;
 	bumpEpoch(id: string, previousEpoch?: number): number;
 	// Stop is a quiet no-op when the conversation row has already been deleted.
 	bumpEpochIfPresent(id: string): number | null;
@@ -201,7 +202,6 @@ export interface ConversationStore extends ConversationReads {
 			settingsHash: string;
 		}[],
 	): number;
-	bindProject(id: string, projectId: string): void;
 	// Bind a landed Telegram message id to the reply event it carries —
 	// the 🔊 button's durable handle. Recorded at turn finalize, one row
 	// per delivered chunk, all pointing at the same reply seq.
@@ -232,6 +232,9 @@ export function openStore(dbPath: string): ConversationStore {
 	db.run("PRAGMA foreign_keys = ON");
 	ensureConversationSchema(db);
 	const bots = makeBotStore(db);
+	const fixedWorkdir = db.query<{ fixed_workdir: string | null }, [string]>(
+		"SELECT fixed_workdir FROM conversations WHERE id = ?",
+	);
 	const chatNotePins = openChatNotePins(db);
 	const memoryQueue = new MemoryQueue(db);
 	const memoryContexts = new MemoryContexts(db);
@@ -261,7 +264,6 @@ export function openStore(dbPath: string): ConversationStore {
 		qSearch,
 		qContext,
 		qListApp,
-		qProjectConvs,
 		qLastAppEvent,
 		qNewReply,
 	} = queries;
@@ -458,6 +460,8 @@ export function openStore(dbPath: string): ConversationStore {
 			applyPatch(id, patch);
 		},
 
+		fixedWorkdir: (id) => fixedWorkdir.get(id)?.fixed_workdir ?? null,
+
 		bumpEpoch(id, previousEpoch) {
 			return bump(id, previousEpoch);
 		},
@@ -650,20 +654,6 @@ export function openStore(dbPath: string): ConversationStore {
 
 		listAppConversationIds() {
 			return queries.qListAppIds.all().map((row) => row.id);
-		},
-
-		bindProject(id, projectId) {
-			const row = qGet.get(id);
-			if (row === null) throw new Error(`conversation ${id} not found`);
-			if (bots.membership(id) !== null) throw new Error(`conversation ${id} belongs to a bot`);
-			if (row.project_id !== null && row.project_id !== projectId) {
-				throw new Error(`conversation ${id} is already bound to project ${row.project_id}`);
-			}
-			db.run("UPDATE conversations SET project_id = ? WHERE id = ?", [projectId, id]);
-		},
-
-		listProjectConversationIds(projectId) {
-			return qProjectConvs.all(projectId).map((r) => r.id);
 		},
 
 		...deletion,

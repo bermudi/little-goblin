@@ -61,7 +61,7 @@ import { startProgramApproval } from "./program-approval.ts";
 import { startProgramOps } from "./program-ops.ts";
 import { openPrograms } from "./programs.ts";
 import { startAgentChildren } from "./agent-children.ts";
-import { openProjects } from "./projects.ts";
+import { requireRetiredProjects } from "./project-retirement.ts";
 import { wireReviewer } from "./reviewer-wiring.ts";
 import { Runtime } from "./runtime.ts";
 import { makeSandboxes, openSandboxes, warnIfStranded } from "./sandboxes.ts";
@@ -157,6 +157,7 @@ async function boot() {
 	}
 	const wallClock = (): Date => new Date();
 	const store = openStore(paths.db());
+	requireRetiredProjects(store.db);
 	const watches = makeWatches(store.db, wallClock);
 	const posts = makePosts(store.db, wallClock);
 	const asks = makeAsks(store.db, wallClock);
@@ -302,14 +303,7 @@ async function boot() {
 		outageTracker,
 	} = memory;
 
-	// The retention outbox rides along whether or not a memory client
-	// exists: pending rows can survive a disable, and project→off must
-	// still purge them like /memory off. Submission needs the client;
-	// purging does not.
-	const projects = openProjects(store, { memoryQueue: store.memoryQueue });
-
-	// One store for the tool, the app routes, and the project prompt's index.
-	const notes = openNotes(store, { projects });
+	const notes = openNotes(store);
 
 	const transcribeFile = makeTranscriber({ configRef, auth });
 	const visionDepsFor = makeVisionDepsFor({ configRef, auth, observation: cacheObservations });
@@ -332,7 +326,6 @@ async function boot() {
 		configRef,
 		auth,
 		store,
-		projects,
 		notes,
 		observation: cacheObservations,
 		claudeEngine,
@@ -537,7 +530,6 @@ async function boot() {
 		configRef,
 		auth,
 		store,
-		projects,
 		notes,
 		programs,
 		// The one send composed outside tg/ — same deadline as every tg/
@@ -656,7 +648,6 @@ async function boot() {
 	const appDepsPreLive: Omit<AppChannelDeps, "live"> = {
 		store,
 		runtime,
-		projects,
 		notes,
 		posts,
 		asks,

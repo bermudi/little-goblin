@@ -75,6 +75,7 @@ interface MarkResult {
 
 const NEEDS_KINDS = new Set([
 	"program-approval",
+	"bot-approval",
 	"mail-approval",
 	"skill-proposal",
 	"delegation-input",
@@ -106,9 +107,9 @@ export function buildHome(
 		descendantsByRow.set(row, group);
 	}
 	const openOwner = input.open === null ? undefined : owners.get(input.open);
-	const openRow = openOwner?.roll === null && openOwner.row !== null && !botByChatId.has(openOwner.row)
-		? openOwner.row : null;
-	const activeHold = prev?.id === openRow ? prev : null;
+	const openRow = openOwner?.roll === null ? openOwner.row : null;
+	const heldRow = openRow !== null && !botByChatId.has(openRow) ? openRow : null;
+	const activeHold = prev?.id === heldRow ? prev : null;
 	const attentionByConversation = groupAttention(input.attention);
 	const runningByConversation = groupRunning(input.delegations);
 	const rowById = new Map<string, ChatRow>();
@@ -198,7 +199,7 @@ export function buildHome(
 		return rollIds.has(input.open) || (owner !== undefined && owner.roll !== null) ||
 			(owner?.row != null && !botByChatId.has(owner.row));
 	})();
-	const hold = makeHold(openRow, rowById, prev);
+	const hold = makeHold(heldRow, rowById, prev);
 
 	return { list: { rolling, active, side, bots, botByChatId, openInGoblin, openRow }, hold };
 }

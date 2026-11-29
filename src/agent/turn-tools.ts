@@ -20,6 +20,7 @@ import { channelOf } from "../conversation-address.ts";
 import { paths } from "../home-layout.ts";
 import type { AuthStore } from "../auth.ts";
 import type { NoteStore } from "../notes.ts";
+import type { BotProposals } from "../bot-proposals.ts";
 import { bashDeclarationWorkdir, conversationWorkdir } from "../conversation-workdir.ts";
 import type { ProgramsStore } from "../programs.ts";
 import type { Sandboxes } from "../sandboxes.ts";
@@ -45,6 +46,7 @@ import { inputModalitiesCached } from "./models-dev.ts";
 import { carriesMedia } from "./providers.ts";
 import { withScript } from "./tools/script.ts";
 import { withGoblinCommands } from "./tools/goblin-channel.ts";
+import { BOT_TOOL_SOURCE } from "./prompt.ts";
 import { noteHistoryAvailable, usesLegacyNoteDeclaration } from "./tools/note.ts";
 import type { T3 } from "../t3.ts";
 import type { Watches } from "../watches.ts";
@@ -64,6 +66,7 @@ export interface TurnToolsDeps {
 	store: ConversationStore;
 	notes: NoteStore;
 	programs: ProgramsStore;
+	botProposals?: BotProposals;
 	// DM-per-operator send for program hooks; conv-independent by
 	// construction. Absent when Telegram is disabled.
 	sendPrivate?(text: string): Promise<void>;
@@ -149,6 +152,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 		store,
 		notes,
 		programs,
+		botProposals,
 		sendPrivate,
 		memory,
 		transcribe,
@@ -236,6 +240,17 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 							requestApproval: async (proposal, signal) => {
 								await deps.programApproval.requestApproval(proposal, signal);
 							},
+						}
+					: undefined,
+			bot:
+				botProposals !== undefined && (snapshot === null
+					? channel === "app" && conv.persona !== "guest" && conv.agentType === null &&
+						store.bots.membership(conv.id) === null
+					: snapshot.sources.includes(BOT_TOOL_SOURCE))
+					? {
+							proposals: botProposals,
+							conversationId: conv.id,
+							configRef,
 						}
 					: undefined,
 			file: deliverFile ? { deliver: deliverFile } : undefined,

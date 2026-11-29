@@ -82,7 +82,7 @@ test("a checked project retirement migrates every project, preserves history, an
 		const id = `app/project-${botProject.id}`;
 		expect(migrated.bots.get(botProject.id)).toEqual({
 			id: botProject.id, name: "Workshop", instructions: "Keep an inventory.",
-			folder: botProject.dir, mainConversationId: id, sideConversationIds: [botChat.id], canMoveBack: false,
+			folder: botProject.dir, model: null, thinking: null, mainConversationId: id, sideConversationIds: [botChat.id], canMoveBack: false,
 		});
 		expect(migrated.history(id)).toEqual([]);
 		expect(migrated.promptSnapshot(id)).toBeNull();

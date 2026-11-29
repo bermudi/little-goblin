@@ -58,6 +58,7 @@ export function makeStepBuilder(
 ): Pick<RuntimeDeps, "buildStep" | "compaction"> {
 	const { configRef, auth, store, notes, observation } = deps;
 	const promptStore = {
+		bots: store.bots,
 		promptSnapshot: (id: string) => store.promptSnapshot(id),
 		savePromptSnapshot: (id: string, text: string, sources: string[]) =>
 			store.savePromptSnapshot(id, text, [...sources, NOTE_HISTORY_SOURCE, NOTE_PROJECT_RETIREMENT_SOURCE, HANDOVER_TOOL_SOURCE, BASH_ONLY_SOURCE]),

@@ -1,8 +1,11 @@
 import { expect, test } from "bun:test";
+import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { noteTool } from "../agent/tools/note.ts";
 import { appAddress, appIdOf } from "../conversation-address.ts";
 import { LITTLE_GOBLIN_NOTE_OWNER } from "../note-owner.ts";
-import { deferred, waitUntil } from "../testkit.ts";
+import { deferred, tmpDir, waitUntil } from "../testkit.ts";
 import { seedLegacyProject, seedLegacyProjectBinding } from "../testkit/legacy-project.ts";
 import { sdkScript } from "../testkit/turn-script-sdk.ts";
 import { handleBotsRoute } from "./app-bots.ts";
@@ -97,6 +100,8 @@ test("converting a side chat keeps its transcript, prompt, and settings through 
 			name: "Workshop",
 			instructions: "",
 			folder: null,
+			model: null,
+			thinking: null,
 			mainConversationId: chat.id,
 			sideConversationIds: [],
 			canMoveBack: true,
@@ -175,6 +180,93 @@ test("a bot's instructions and folder round-trip without a rename", async () => 
 		const cleared = await update({ folder: null });
 		expect(cleared.status).toBe(200);
 		expect(await cleared.json()).toEqual({ ...bot, instructions: patch.instructions });
+	} finally {
+		http.stop();
+		store.close();
+	}
+});
+
+test("bot model and thinking settings validate, list, and clear", async () => {
+	const { call, store, http } = setup({ token: APP_TOKEN_NAME });
+	try {
+		store.resolve(appAddress("bot-model"), "/workshop");
+		const converted = await call("/api/app/conversations/bot-model/convert-to-bot", {
+			method: "POST", headers: jsonHeaders, body: JSON.stringify({ name: "Model bot" }),
+		});
+		const bot = await converted.json() as AppBot;
+		const patch = (body: object) => call(`/api/app/bots/${bot.id}`, {
+			method: "PATCH", headers: jsonHeaders, body: JSON.stringify(body),
+		});
+		expect((await patch({ model: "zai/m", thinking: "high" })).status).toBe(200);
+		expect(await (await call("/api/app/conversations")).json()).toMatchObject({
+			bots: [{ id: bot.id, model: "zai/m", thinking: "high" }],
+		});
+		expect((await patch({ model: "ghost/nope" })).status).toBe(422);
+		expect(store.bots.get(bot.id)?.model).toBe("zai/m");
+		expect((await patch({ thinking: "invalid" })).status).toBe(422);
+		expect((await patch({ model: null, thinking: null })).status).toBe(200);
+	} finally {
+		http.stop();
+		store.close();
+	}
+});
+
+test("bot memory returns null for an absent file and reads a present file", async () => {
+	const { call, store, http } = setup({ token: APP_TOKEN_NAME });
+	const root = mkdtempSync(join(tmpdir(), "goblin-bot-memory-"));
+	try {
+		store.resolve(appAddress("bot-memory"), "/workshop");
+		const converted = await call("/api/app/conversations/bot-memory/convert-to-bot", {
+			method: "POST", headers: jsonHeaders, body: JSON.stringify({ name: "Memory bot" }),
+		});
+		const bot = await converted.json() as AppBot;
+		const memory = () => call(`/api/app/bots/${bot.id}/memory`);
+		expect(await (await memory()).json()).toEqual({ path: null, text: null });
+		const update = await call(`/api/app/bots/${bot.id}`, {
+			method: "PATCH", headers: jsonHeaders, body: JSON.stringify({ folder: root }),
+		});
+		expect(update.status).toBe(200);
+		expect(await (await memory()).json()).toEqual({ path: join(root, "MEMORY.md"), text: null });
+		writeFileSync(join(root, "MEMORY.md"), "Remember the stockroom.");
+		expect(await (await memory()).json()).toEqual({
+			path: join(root, "MEMORY.md"), text: "Remember the stockroom.",
+		});
+		writeFileSync(join(root, "MEMORY.md"), "x".repeat(70 * 1024));
+		const truncated = await (await memory()).json() as { path: string; text: string };
+		expect(Buffer.byteLength(truncated.text)).toBe(64 * 1024);
+	} finally {
+		http.stop();
+		store.close();
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("bot memory refuses linked files and repository metadata", async () => {
+	const { call, store, http } = setup({ token: APP_TOKEN_NAME });
+	try {
+		store.resolve(appAddress("bot-memory"), "/workshop");
+		const response = await call("/api/app/conversations/bot-memory/convert-to-bot", {
+			method: "POST", headers: jsonHeaders, body: JSON.stringify({ name: "Memory bot" }),
+		});
+		const bot = await response.json() as AppBot;
+		const isolated = tmpDir("goblin-bot-memory-boundary-");
+		const sample = join(isolated, "sample.txt");
+		writeFileSync(sample, "Synthetic data outside bot memory");
+		const soft = join(isolated, "soft");
+		const hard = join(isolated, "hard");
+		const git = join(isolated, ".git");
+		for (const folder of [soft, hard, git]) mkdirSync(folder);
+		symlinkSync(sample, join(soft, "MEMORY.md"));
+		linkSync(sample, join(hard, "MEMORY.md"));
+		writeFileSync(join(git, "MEMORY.md"), "Synthetic repository metadata");
+		for (const folder of [soft, hard, git]) {
+			expect((await call(`/api/app/bots/${bot.id}`, {
+				method: "PATCH", headers: jsonHeaders, body: JSON.stringify({ folder }),
+			})).status).toBe(200);
+			const refused = await call(`/api/app/bots/${bot.id}/memory`);
+			expect(refused.status).toBe(403);
+			expect(await refused.json()).toEqual({ error: "Bot memory must be an ordinary MEMORY.md file." });
+		}
 	} finally {
 		http.stop();
 		store.close();

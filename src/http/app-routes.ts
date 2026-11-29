@@ -24,13 +24,14 @@ export type AppPageKey = (typeof APP_PAGES)[number];
 const ID = "[A-Za-z0-9][A-Za-z0-9_-]{0,63}";
 
 const PAGE_RE = new RegExp(`^/(app|t)/(${APP_PAGES.join("|")})/?$`);
-const ID_ROUTE_RE = new RegExp(`^/app/(c|n|b)/(${ID})(/window)?$`);
+const ID_ROUTE_RE = new RegExp(`^/app/(c|n|b)/(${ID})(/window|/memory|/new)?$`);
 
 export type AppPath =
 	| { kind: "page"; page: AppPageKey }
 	| { kind: "conversation"; id: string }
 	| { kind: "window"; id: string }
-	| { kind: "bot"; id: string }
+	| { kind: "bot"; id: string; tab: "settings" | "memory" }
+	| { kind: "bot-compose"; id: string }
 	| { kind: "note"; id: string };
 
 /** Parses a client URL path; null when it is not a page of the client. */
@@ -44,9 +45,15 @@ export function parseAppPath(pathname: string, door: "app" | "t" = "app"): AppPa
 	const m = ID_ROUTE_RE.exec(pathname);
 	if (m === null) return null;
 	const id = m[2]!;
-	const window = m[3] !== undefined;
-	if (m[1] === "c") return window ? { kind: "window", id } : { kind: "conversation", id };
-	if (window) return null;
-	if (m[1] === "b") return { kind: "bot", id };
-	return { kind: "note", id };
+	const suffix = m[3];
+	if (m[1] === "c") {
+		if (suffix === "/window") return { kind: "window", id };
+		return suffix === undefined ? { kind: "conversation", id } : null;
+	}
+	if (m[1] === "b") {
+		if (suffix === "/new") return { kind: "bot-compose", id };
+		if (suffix === "/window") return null;
+		return { kind: "bot", id, tab: suffix === "/memory" ? "memory" : "settings" };
+	}
+	return suffix === undefined ? { kind: "note", id } : null;
 }

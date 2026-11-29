@@ -22,10 +22,11 @@ import { ArchiveView } from "./ArchiveView.tsx";
 import { ActivityView } from "./ActivityView.tsx";
 import { AttentionView } from "./AttentionView.tsx";
 import { BotConversionDialog } from "./BotConversionDialog.tsx";
-import { BotSettingsView } from "./BotSettingsView.tsx";
+import { BotPage, LittleGoblinSettings } from "./BotPage.tsx";
 import {
 	ApiError,
 	clearToken,
+	requestBot,
 	createConversation,
 	deleteConversation,
 	listConversations,
@@ -273,6 +274,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	// or not (a remount sees the non-zero signal on first effect).
 	const [composerFocus, setComposerFocus] = useState(0);
 	const [starting, setStarting] = useState(false);
+	const [botRequestDraft, setBotRequestDraft] = useState("");
 	const [stagedPins, setStagedPins] = useState<Record<string, StagedPin[]>>({});
 	const [pinRefusal, setPinRefusal] = useState<string | null>(null);
 	const setStagedPinsFor = (scope: string, pins: StagedPin[]) =>
@@ -337,6 +339,9 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	useEffect(() => setHeaderRenaming(false), [current]);
 	const noteId = route.kind === "note" ? route.id : null;
 	const settingsBot = route.kind === "bot" ? bots.find((bot) => bot.id === route.id) : undefined;
+	const stagedBotId = route.kind === "home" ? route.botId : undefined;
+	const stagedBot = bots.find((bot) => bot.id === stagedBotId);
+	const stagedChatScope = stagedBotId === undefined ? "chat" : `bot-chat:${stagedBotId}`;
 	const windowConv = route.kind === "window" ? route.id : null;
 	const composeStaged = route.kind === "home" && route.composing;
 	const railCurrent = route.kind === "conversation" || route.kind === "window" ? route.id : null;
@@ -357,6 +362,8 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const noteDirty = useRef(false);
 	// Confirmed discards must reach the editor before its unmount drain.
 	const noteDiscard = useRef<(() => void) | null>(null);
+	const botDirty = useRef(false);
+	const onBotDirty = useCallback((dirty: boolean) => { botDirty.current = dirty; }, []);
 	const [navigationError, setNavigationError] = useState<string | null>(null);
 	const navigation = browserNavigation();
 	const position = historyPosition(window.history.state);
@@ -380,7 +387,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	// The page hears "asking" when the sheet opens and the answer when
 	// it closes. popstate uses the same pair — a traversal can't be
 	// vetoed, so it restores-or-applies around the answer instead.
-	const dirtyGuard = (): { message: string; answer: (a: LeaveAnswer) => void } | null => {
+	const dirtyGuard = (next?: Route): { message: string; answer: (a: LeaveAnswer) => void } | null => {
 		if (routeRef.current.kind === "page" && routeRef.current.page === "settings" && settingsDirty.current)
 			return {
 				message: "Discard unsaved settings changes?",
@@ -396,15 +403,17 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 					if (a === "discard") noteDiscard.current?.();
 				},
 			};
+		const current = routeRef.current;
+		if (current.kind === "bot" && botDirty.current && (next?.kind !== "bot" || next.id !== current.id))
+			return { message: "Discard unsaved bot settings changes?", answer: () => {} };
 		return null;
 	};
-	const leaveDirty = async (): Promise<boolean> => {
-		const guard = dirtyGuard();
+	const leaveDirty = async (next?: Route): Promise<boolean> => {
+		const guard = dirtyGuard(next);
 		if (guard === null) return true;
 		return (await askLeave(guard.message, guard.answer)) === true;
 	};
 	const pushRoute = (path: string) => {
-		navigationSeq.current += 1;
 		const actual = historyPosition(window.history.state);
 		// A declined legacy traversal can leave the browser at a different
 		// entry while the editor stays open. Never extend its saved indices.
@@ -426,10 +435,12 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	};
 	const navigate = async (next: Route, opts?: { skipDirtyGuard?: boolean }) => {
 		if (sameRoute(routeRef.current, next)) return;
-		if (opts?.skipDirtyGuard !== true && !(await leaveDirty())) return;
+		if (opts?.skipDirtyGuard !== true && !(await leaveDirty(next))) return;
+		if (sameRoute(routeRef.current, next)) return;
 		clearStartFailure();
 		const path = pathOfRoute(next);
 		const mountedPath = pathOfRoute(routeRef.current);
+		navigationSeq.current += 1;
 		routeRef.current = next;
 		setRoute(next);
 		if (path !== mountedPath) pushRoute(path);
@@ -537,7 +548,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 			const stillHome =
 				(route.kind === "page" && route.page === "settings" && next.kind === "page" && next.page === "settings") ||
 				(route.kind === "note" && next.kind === "note" && next.id === route.id);
-			const guard = stillHome ? null : dirtyGuard();
+			const guard = stillHome ? null : dirtyGuard(next);
 			if (guard === null) {
 				// A pending ask's target dies here: this pop applied under
 				// the open sheet, so the page it guarded no longer stands —
@@ -573,7 +584,8 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		const onUnload = (event: BeforeUnloadEvent) => {
 			const dirty =
 				(route.kind === "page" && route.page === "settings" && settingsDirty.current) ||
-				(route.kind === "note" && noteDirty.current);
+				(route.kind === "note" && noteDirty.current) ||
+				(route.kind === "bot" && botDirty.current);
 			if (!dirty) return;
 			event.preventDefault();
 			event.returnValue = "Unsaved edits";
@@ -589,38 +601,37 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		bots,
 		attention: goblin.attention ?? [],
 		delegations: (goblin.delegations ?? []).map(({ appConversation, status }) => ({ appConversation, status })),
-		open: railCurrent ?? settingsBot?.mainConversationId ?? null,
+		open: railCurrent ?? settingsBot?.mainConversationId ?? stagedBot?.mainConversationId ?? null,
 		seen,
 		sideChatsOpen,
 	}, expandedBotId);
-	const currentBot = settingsBot ?? (railCurrent === null ? undefined : home.list.botByChatId.get(railCurrent));
+	const currentBot = settingsBot ?? stagedBot ?? (railCurrent === null ? undefined : home.list.botByChatId.get(railCurrent));
 	const currentBotId = currentBot?.id;
 	const currentMainBot = currentBot?.mainConversationId === current ? currentBot : undefined;
 	const panelName = currentBot?.name ?? "Little Goblin";
-	const showPanel = page === "chat" || page === "rolling" || currentBot !== undefined;
+	const littleGoblinProfile = page === "status" || page === "memory" || page === "skills" || page === "log";
+	const showPanel = page === "chat" || page === "rolling" || page === "bot" || littleGoblinProfile;
 	const isBotChat = (id: string | null) => id !== null && home.list.botByChatId.get(id) === currentBot;
 	const panelConversations = currentBot === undefined
-		? [...all, ...rollingChain] : all.filter((chat) => isBotChat(chat.id));
+		? [...all.filter((chat) => isBotChat(chat.id)), ...rollingChain] : all.filter((chat) => isBotChat(chat.id));
 	const panelRolls = currentBot === undefined ? rollingChain.map((chat) => chat.id) : [];
 	const panelNotes = notes?.filter((note) => currentBot === undefined
 		? (note.botId ?? LITTLE_GOBLIN_NOTE_OWNER) === LITTLE_GOBLIN_NOTE_OWNER
 		: note.botId === currentBot.id || note.botId === null) ?? null;
-	let panelData = goblin;
-	if (currentBot !== undefined) {
-		const delegations = goblin.delegations?.filter((job) => isBotChat(job.appConversation)) ?? null;
-		const activity = goblin.activity === null ? null : {
-			busy: goblin.activity.busy.filter((chat) => isBotChat(chat.id)),
-			otherBusy: 0,
-			posts: goblin.activity.posts.filter((post) => isBotChat(post.conversation?.id ?? null)),
-		};
-		panelData = {
-			...goblin,
-			activity,
-			delegations,
-			programs: goblin.programs?.filter((program) => isBotChat(program.target)) ?? null,
-			working: workingCount(activity, delegations),
-		};
-	}
+	const panelDelegations = goblin.delegations?.filter((job) =>
+		job.appConversation === null ? currentBot === undefined : isBotChat(job.appConversation)) ?? null;
+	const panelActivity = goblin.activity === null ? null : {
+		busy: goblin.activity.busy.filter((chat) => isBotChat(chat.id)),
+		otherBusy: currentBot === undefined ? goblin.activity.otherBusy : 0,
+		posts: goblin.activity.posts.filter((post) => post.conversation === null ? currentBot === undefined : isBotChat(post.conversation.id)),
+	};
+	const panelData = {
+		...goblin,
+		activity: panelActivity,
+		delegations: panelDelegations,
+		programs: goblin.programs?.filter((program) => isBotChat(program.target)) ?? null,
+		working: workingCount(panelActivity, panelDelegations),
+	};
 	const inGoblin = page === "rolling" || home.list.openInGoblin;
 	const inBot = currentBot !== undefined;
 	useEffect(() => {
@@ -655,9 +666,8 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		);
 	};
 
-	const openPanelProfile = () => currentBot === undefined
-		? openPage("status")
-		: navigate({ kind: "bot", id: currentBot.id });
+	const openPanelProfile = () => navigate({ kind: "bot", id: currentBot?.id ?? "little-goblin", tab: "settings" });
+	const openLittleGoblinSettings = () => navigate({ kind: "bot", id: "little-goblin", tab: "settings" });
 	const openArchive = () => navigate({ kind: "page", page: "archive" });
 	const openNotesIndex = () => navigate({ kind: "page", page: "notes" });
 	const openNote = (id: string) => navigate({ kind: "note", id });
@@ -757,9 +767,9 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	// created lazily, on the first send — an untouched composer never
 	// leaves an empty row in the store. On phone widths "+" is tapped from
 	// the chats list, so staging the composer is the mobile bit.
-	const newConversation = () => {
+	const newConversation = (botId?: string) => {
 		setComposerFocus((t) => t + 1);
-		void navigate({ kind: "home", composing: true });
+		void navigate({ kind: "home", composing: true, ...(botId === undefined ? {} : { botId }) });
 	};
 
 	const openConversation = (id: string) => {
@@ -774,6 +784,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		parts: UIMessage["parts"],
 		composerScope: string,
 		initialModelSettings?: AppModelSettings,
+		botId?: string,
 	): Promise<boolean> => {
 		if (!(await leaveDirty())) return false;
 		if (startBusyRef.current) {
@@ -788,6 +799,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		const pinned = stagedPins[composerScope] ?? [];
 		try {
 			const created = await createConversation(token, {
+					...(botId === undefined ? {} : { botId }),
 				memoryExcluded: stagedMemoryExcluded,
 				...(initialModelSettings === undefined ? {} : { initialModelSettings }),
 				...(pinned.length === 0 ? {} : { pinnedNoteIds: pinned.map((pin) => pin.id) }),
@@ -918,6 +930,22 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 			return err instanceof Error ? err.message : String(err);
 		}
 	};
+	const askForBot = async (text: string): Promise<boolean> => {
+		if (!(await leaveDirty())) return false;
+		const seq = navigationSeq.current;
+		const messageId = crypto.randomUUID();
+		const result = await requestBot(token, messageId, text);
+		if (!("conversationId" in result)) throw new Error("The request has no main chat.");
+		setBotRequestDraft((draft) => draft.trim() === text ? "" : draft);
+		if (seq === navigationSeq.current) {
+			setRollingViewing(null);
+			setRollingRouted(result.conversationId);
+			setRollingFollow({ conversationId: result.conversationId, messageId });
+			void navigate({ kind: "page", page: "rolling" }, { skipDirtyGuard: true });
+		}
+		void acted("conversations");
+		return true;
+	};
 	const renderHomeList = (navRef: (node: HTMLElement | null) => void) => (
 		<HomeList
 			home={home}
@@ -927,6 +955,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 			sideChatsOpen={sideChatsOpen}
 			onToggleSideChats={() => setSideChatsOpen(!sideChatsOpen)}
 			onNewSideChat={newConversation}
+			botRequest={{ draft: botRequestDraft, setDraft: setBotRequestDraft, submit: askForBot }}
 			onOpenTarget={openAttentionTarget}
 			onOpenRolling={openRollingFromList}
 			onOpenConversation={openConversation}
@@ -1158,7 +1187,6 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 									if (value === "pin") void headerActions.togglePinned();
 									else if (value === "rename") setHeaderRenaming(true);
 									else if (value === "convert-to-bot") setConvertSource(currentConv.id);
-									else if (value === "bot-settings") void openPanelProfile();
 									else if (value === "archive" || value === "unarchive")
 										void headerActions.toggleArchived();
 									else if (value === "delete") headerActions.remove();
@@ -1174,9 +1202,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 											<MenuItem value="pin">
 												{currentConv.pinnedAt === null ? "Pin" : "Unpin"}
 											</MenuItem>
-											{currentMainBot === undefined
-												? <MenuItem value="rename">Rename</MenuItem>
-												: <MenuItem value="bot-settings">Bot settings</MenuItem>}
+											{currentMainBot === undefined && <MenuItem value="rename">Rename</MenuItem>}
 											{currentBot === undefined && currentConv.parentId === null && (
 												<MenuItem value="convert-to-bot">Convert to bot…</MenuItem>
 											)}
@@ -1213,10 +1239,13 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							↑ {flatTitle(parentConv.title) ?? "parent conversation"}
 						</a>
 					)}
+					{(page === "rolling" || page === "chat") && (
+						<button type="button" className="header-action bot-page-link" onClick={() => void openPanelProfile()}>Bot page</button>
+					)}
 					{page === "window" && <span className="header-title">Context window</span>}
 					{page === "archive" && <span className="header-title">Archive</span>}
-					{page === "rolling" && <span className="header-title main-title">Little Goblin</span>}
-					{page === "bot" && <span className="header-title">{settingsBot?.name}</span>}
+									{page === "rolling" && <span className="header-title main-title">Little Goblin</span>}
+									{page === "bot" && <span className="header-title">{panelName}</span>}
 					{page === "notes" && <span className="header-title">Notes</span>}
 					{page === "note" && <span className="header-title">Note</span>}
 					{PAGES.some((p) => p.key === page) && (
@@ -1264,7 +1293,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 								className="header-action"
 								title="New side chat"
 								aria-label="New side chat"
-								onClick={newConversation}
+								onClick={() => newConversation()}
 							>
 								<svg
 									viewBox="0 0 24 24"
@@ -1339,8 +1368,8 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 						onOpenNotes={() => void openNotesIndex()}
 					/>
 				)}
-				{(page === "status" || page === "memory" || page === "skills" || page === "log") && (
-					<GoblinProfileHeader page={page} working={goblin.working} onPage={openPage} />
+				{littleGoblinProfile && (
+					<GoblinProfileHeader page={page} working={panelData.working} onPage={openPage} onSettings={openLittleGoblinSettings} onMain={() => openPage("rolling")} />
 				)}
 				{page === "memory" && <MemoryView token={token} onConversation={openConversation} />}
 				{page === "delegations" && (
@@ -1447,16 +1476,29 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 				)}
 				{page === "bot" && (
 					settingsBot !== undefined ? (
-						<BotSettingsView
+						<BotPage
 							key={settingsBot.id}
 							token={token}
 							bot={settingsBot}
+							working={panelData.working}
+							onOpenMain={() => openConversation(settingsBot.mainConversationId)}
+							tab={route.kind === "bot" ? route.tab : "settings"}
+							onTab={(tab) => void navigate({ kind: "bot", id: settingsBot.id, tab })}
 							onChanged={() => acted("conversations")}
+							onDirtyChange={onBotDirty}
+							onBeforeMoveBack={leaveDirty}
 							onMovedBack={(id) => {
-								if (routeRef.current === route) openConversation(id);
+								if (routeRef.current === route) void select(id, { skipDirtyGuard: true });
 								void acted("conversations");
 							}}
 						/>
+					) : route.kind === "bot" && route.id === "little-goblin" ? (
+						<div className="ops">
+							<GoblinProfileHeader page={route.tab} working={panelData.working} onPage={openPage} onSettings={openLittleGoblinSettings} onMain={() => openPage("rolling")} />
+							{route.tab === "settings"
+								? <LittleGoblinSettings token={token} openSettings={() => openPage("settings")} openFiles={() => openPage("files")} />
+								: <MemoryView token={token} onConversation={openConversation} />}
+						</div>
 					) : (
 						<div className="ops">
 							{convError !== null
@@ -1482,18 +1524,20 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 								</div>
 							</div>
 							<Composer
-								key={`home-composer:${composerFocus}`}
+								key={`home-composer:${stagedChatScope}:${composerFocus}`}
 								token={token}
-								draftScope="new"
-								notes={stagedNotes("chat")}
+											{...(stagedBotId === undefined ? {} : { placeholder: `Message ${stagedBot?.name ?? "bot"}` })}
+											draftScope={stagedBotId === undefined ? "new" : stagedChatScope}
+											newBotId={stagedBotId}
+											notes={stagedBotId === undefined ? stagedNotes("chat") : undefined}
 								busy={starting}
 								stagedMemory={{ excluded: stagedMemoryExcluded, locked: false }}
 								onStagedMemoryToggle={setStagedMemoryExcluded}
 								focusSignal={composerFocus}
-								draftRestore={draftRestores.chat ?? null}
-								onDraftRestored={() => consumeRestore("chat")}
+								draftRestore={draftRestores[stagedChatScope] ?? null}
+								onDraftRestored={() => consumeRestore(stagedChatScope)}
 								onSend={(parts, _whenBusy, initialModelSettings) =>
-									startChat(parts, "chat", initialModelSettings).catch((err: unknown) => {
+													startChat(parts, stagedChatScope, initialModelSettings, stagedBotId).catch((err: unknown) => {
 										reportStartRefusal(err);
 										return false;
 									})
@@ -1659,6 +1703,9 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 					<GoblinPanel
 						variant="column"
 						botName={currentBot?.name}
+						botId={currentBot?.id}
+						token={token}
+						hasCustomBots={bots.length > 0}
 						data={panelData}
 						conversations={panelConversations}
 						openConversationId={railCurrent ?? openRoll}
@@ -1670,6 +1717,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 						onOpenPage={openPage}
 						onOpenNote={openNote}
 						onOpenProfile={() => void openPanelProfile()}
+						onOpenBotMemory={() => void navigate({ kind: "bot", id: currentBot!.id, tab: "memory" })}
 					/>
 				</aside>
 			)}
@@ -1686,6 +1734,9 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 						<GoblinPanel
 							variant="sheet"
 							botName={currentBot?.name}
+							botId={currentBot?.id}
+							token={token}
+							hasCustomBots={bots.length > 0}
 							data={panelData}
 							conversations={panelConversations}
 							openConversationId={railCurrent ?? openRoll}
@@ -1711,6 +1762,10 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							onOpenProfile={() => {
 								setGoblinSheetOpen(false);
 								void openPanelProfile();
+							}}
+							onOpenBotMemory={() => {
+								setGoblinSheetOpen(false);
+								void navigate({ kind: "bot", id: currentBot!.id, tab: "memory" });
 							}}
 						/>
 					</DrawerContent>

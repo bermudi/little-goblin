@@ -3,12 +3,14 @@
 // counter, or random value to the prompt.
 
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { paths } from "../home-layout.ts";
 import { setLogFile } from "../log.ts";
 import type { Conversation } from "../conversation-read.ts";
 import { openStore } from "../conversation.ts";
+import { appAddress } from "../conversation-address.ts";
+import { conversationWorkdir } from "../conversation-workdir.ts";
 import {
 	_resetPromptSourcesForTest,
 	buildSystemPrompt,
@@ -352,6 +354,53 @@ describe("workspace file injection", () => {
 			delete process.env.GOBLIN_HOME;
 		}
 	});
+
+	test("a bot's MEMORY.md is scoped to its own new conversations and never rewrites a sent prompt", () => {
+		const home = useHome("goblin-bot-memory-");
+		const folder = join(home, "bot");
+		mkdirSync(folder);
+		const memory = join(folder, "MEMORY.md");
+		const store = openStore(join(home, "goblin.sqlite"));
+		try {
+			const converted = store.resolve(appAddress("converted"), paths.workspace());
+			const previous = systemPromptFor(store, converted, tools);
+			const outcome = store.bots.convertSideChat(converted.id, "Desk", Date.now(), () => false);
+			if (outcome.kind !== "converted") throw new Error(`conversion returned ${outcome.kind}`);
+			store.bots.patch(outcome.bot.id, { folder });
+			const side = (id: string) => {
+				const chat = store.resolve(appAddress(id), paths.workspace());
+				store.bots.attachSideChat(chat.id, outcome.bot.id);
+				return chat;
+			};
+			writeFileSync(memory, "Desk memory first edition");
+			const first = side("first-side");
+			const scopeFor = (chat: typeof first) => ({
+				bot: store.bots.get(outcome.bot.id),
+				workdir: conversationWorkdir(store, chat),
+			});
+			const frozen = systemPromptFor(store, first, tools, scopeFor(first));
+			expect(frozen.text).toContain("Desk memory first edition");
+			expect(frozen.sources).toContain("MEMORY.md");
+			writeFileSync(memory, "Desk memory second edition");
+			expect(systemPromptFor(store, first, tools, scopeFor(first))).toEqual(frozen);
+			expect(systemPromptFor(store, converted, tools)).toEqual(previous);
+			const second = side("second-side");
+			expect(systemPromptFor(store, second, tools, scopeFor(second)).text).toContain("Desk memory second edition");
+			const other = store.resolve(appAddress("unrelated"), paths.workspace());
+			expect(systemPromptFor(store, other, tools).text).not.toContain("Desk memory");
+			const linkedFolder = join(home, "linked-memory");
+			mkdirSync(linkedFolder);
+			symlinkSync(memory, join(linkedFolder, "MEMORY.md"));
+			store.bots.patch(outcome.bot.id, { folder: linkedFolder });
+			const third = side("third-side");
+			const fresh = systemPromptFor(store, third, tools, scopeFor(third));
+			expect(fresh.text).not.toContain("Desk memory second edition");
+			expect(fresh.sources).not.toContain("MEMORY.md");
+			expect(systemPromptFor(store, first, tools, scopeFor(first))).toEqual(frozen);
+		} finally {
+			store.close();
+		}
+	});
 	test("the shell carries the memory model, verify, and act-vs-ask rules", () => {
 		const home = useHome("goblin-prompt-");
 		process.env.GOBLIN_HOME = home;
@@ -444,7 +493,7 @@ test("a bot's folder keeps workspace identity and skill links absolute", () => {
 	const { text, sources } = buildSystemPrompt(
 		{ ...conv, id: "app/chat-9", chatId: 0 },
 		tools,
-		{ bot: { id: "bot-1", name: "Workshop", instructions: "Keep answers in metric." }, workdir },
+		{ bot: { id: "bot-1", name: "Workshop", instructions: "Keep answers in metric.", folder: null }, workdir },
 	);
 	expect(text).toContain(`Working directory: ${workdir} — this chat's working directory.`);
 	expect(text).toContain("## bot instructions");

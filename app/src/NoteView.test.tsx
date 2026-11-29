@@ -808,8 +808,8 @@ describe("quiet harbor regressions", () => {
 				urls.push(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
 				return listFetch(input, init);
 			}) as typeof fetch;
-			const bot = { id: "b1", name: "Trip Planner", instructions: "", folder: null, mainConversationId: "app/trip", sideConversationIds: [], canMoveBack: false };
-			await mount(<NotesIndex token={null} bots={[bot]} onOpen={() => {}} />);
+					const bot = { id: "b1", name: "Trip Planner", instructions: "", folder: null, model: null, thinking: null, mainConversationId: "app/trip", sideConversationIds: [], canMoveBack: false };
+					await mount(<NotesIndex token={null} bots={[bot]} onOpen={() => {}} />);
 			expect([...container.querySelectorAll("td")].map((cell) => cell.textContent)).toContain("Trip Planner");
 			const filter = container.querySelector<HTMLSelectElement>('select[aria-label="Filter notes by owner"]')!;
 			expect([...filter.children].map((child) =>

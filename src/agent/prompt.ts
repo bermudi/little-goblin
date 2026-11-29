@@ -6,8 +6,9 @@
 // invalidates it.
 
 import { createHash } from "node:crypto";
-import { closeSync, fstatSync, openSync, readSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { StringDecoder } from "node:string_decoder";
+import { botMemoryPath, openBotMemory } from "../bot-memory.ts";
 import { paths } from "../home-layout.ts";
 import { log } from "../log.ts";
 import type { Conversation } from "../conversation-read.ts";
@@ -28,12 +29,14 @@ export const PROMPT_SECTIONS = {
 	environment: "## environment",
 	project: "## project — ",
 	bot: "## bot instructions",
+	botMemory: "## MEMORY.md — this bot's durable memory",
 	agents: "## AGENTS.md — your operating notes",
 	user: "## USER.md — your model of the operator",
 	skills: "## skills",
 } as const;
 
 export const WORKDIR_SOURCE = "chat-workdir:";
+export const BOT_TOOL_SOURCE = "bot-tool";
 
 function noteSource(source: string, content: string | null): void {
 	const digest =
@@ -72,16 +75,23 @@ interface PromptFile {
 	tail: string | null;
 }
 
-function readOptional(path: string, cap: number): PromptFile | null {
-	let fd: number;
+function readOptional(path: string, cap: number, opener?: typeof openBotMemory): PromptFile | null {
+	let fd: ReturnType<typeof openBotMemory>;
 	try {
-		fd = openSync(path, "r");
+		fd = opener === undefined ? openSync(path, constants.O_RDONLY | constants.O_NONBLOCK) : opener(path);
 	} catch (err) {
 		if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
 		throw err;
 	}
+	if (fd === "refused") {
+		log.warn("prompt bot memory read refused", { path });
+		return null;
+	}
+	if (fd === null) return null;
 	try {
-		const bytes = fstatSync(fd).size;
+		const file = fstatSync(fd);
+		if (!file.isFile()) throw new Error(`Read prompt file ${path}: not a regular file`);
+		const bytes = file.size;
 		const buf = Buffer.allocUnsafe(Math.min(bytes, MAX_PROMPT_FILE_BYTES));
 		let n = 0;
 		while (n < buf.length) {
@@ -120,8 +130,8 @@ function readOptional(path: string, cap: number): PromptFile | null {
 }
 
 // Truncation warns — "why does the bot ignore half my notes" must not need a REPL.
-function readCapped(source: string, path: string, cap: number): string | null {
-	const file = readOptional(path, cap);
+function readCapped(source: string, path: string, cap: number, opener?: typeof openBotMemory): string | null {
+	const file = readOptional(path, cap, opener);
 	if (file === null) return null;
 	if (!file.truncated) return file.content;
 	const headLen = Math.min(file.content.length, Math.floor(cap * 0.7));
@@ -174,7 +184,7 @@ function capPromptText(source: string, text: string, cap: number): string {
 }
 
 interface ChatPromptScope {
-	bot: Pick<Bot, "id" | "name" | "instructions"> | null;
+	bot: Pick<Bot, "id" | "name" | "instructions" | "folder"> | null;
 	workdir: string;
 }
 
@@ -239,6 +249,9 @@ export function buildSystemPrompt(
 	const botInstructions = bot == null ? "" : capPromptText(
 		`bot:${bot.id}`, bot.instructions.trim(), MAX_PROMPT_FILE_CHARS,
 	);
+	const memoryPath = botMemoryPath(bot?.folder ?? null);
+	const botMemory = memoryPath === null ? null : readCapped("MEMORY.md", memoryPath, MAX_PROMPT_FILE_CHARS, openBotMemory);
+	if (bot != null) noteSource(`bot:${bot.id}:MEMORY.md`, botMemory);
 	noteSource("SOUL.md", soul);
 	noteSource("AGENTS.md", agents);
 	noteSource("USER.md", user);
@@ -391,6 +404,12 @@ export function buildSystemPrompt(
 		`- Irreversible or destructive actions (deleting data, force-anything)`,
 		`  need an explicit go-ahead first.`,
 		...(bot == null ? [] : ["", PROMPT_SECTIONS.bot, "", `This chat belongs to ${bot.name}.`, botInstructions]),
+		...(memoryPath === null ? [] : [
+			"", PROMPT_SECTIONS.botMemory, "",
+			`Use ${JSON.stringify(memoryPath)} to keep what this bot learns across conversations.`,
+			"Update it when something should carry over. Read it fresh when you need the latest edits.",
+			...(botMemory?.trim() ? ["", botMemory.trim()] : []),
+		]),
 		...(agents ? ["", PROMPT_SECTIONS.agents, "", agents.trim()] : []),
 		...(user ? ["", PROMPT_SECTIONS.user, "", user.trim()] : []),
 		"",
@@ -399,6 +418,8 @@ export function buildSystemPrompt(
 
 	const sources = ["SOUL.md"];
 	if (bot != null) sources.push("bot");
+	if (botMemory !== null) sources.push("MEMORY.md");
+	if (tools.includes("bot")) sources.push(BOT_TOOL_SOURCE);
 	if (separateWorkdir) sources.push(`${WORKDIR_SOURCE}${workdir}`);
 	if (agents) sources.push("AGENTS.md");
 	if (user) sources.push("USER.md");

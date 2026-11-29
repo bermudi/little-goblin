@@ -63,6 +63,7 @@ import { versionedJson } from "./live-version.ts";
 const createBody = z.strictObject({
 	id: appIdSchema.optional(),
 	title: z.string().min(1).max(200).optional(),
+	botId: z.uuidv4().optional(),
 	memoryExcluded: z.boolean().optional(),
 	initialModelSettings: modelSettingsBody.optional(),
 	pinnedNoteIds: z
@@ -158,6 +159,7 @@ const SEGMENT_KEYS = [
 	"identity",
 	"environment",
 	"project",
+	"botMemory",
 	"agentsMd",
 	"userMd",
 	"skills",
@@ -404,9 +406,20 @@ export async function handleConversationsRoute(
 				);
 			}
 			const cfg = deps.configRef.current;
+			const bot = parsed.data.botId === undefined ? null : store.bots.get(parsed.data.botId);
+			if (parsed.data.botId !== undefined && bot === null) {
+				return Response.json({ error: "No such bot." }, { status: 404, headers: NO_STORE });
+			}
 			let initialSettings: ModelSettings | undefined;
 			if (parsed.data.initialModelSettings !== undefined) {
 				const resolved = resolveModelSettings(cfg, parsed.data.initialModelSettings);
+				if (resolved instanceof Response) return resolved;
+				initialSettings = resolved.settings;
+			} else if (bot !== null) {
+				const resolved = resolveModelSettings(cfg, {
+					model: bot.model ?? cfg.model,
+					thinking: clampThinkingFor(cfg.providers, bot.model ?? cfg.model, bot.thinking ?? cfg.thinking),
+				});
 				if (resolved instanceof Response) return resolved;
 				initialSettings = resolved.settings;
 			}
@@ -417,8 +430,13 @@ export async function handleConversationsRoute(
 				():
 					| { kind: "ok"; conv: NonNullable<ReturnType<typeof store.get>> }
 					| { kind: "memoryConflict" }
-					| { kind: "settingsConflict" } => {
+					| { kind: "settingsConflict" }
+					| { kind: "botConflict" } => {
 					const existing = store.get(convId);
+					const existingBot = store.bots.membership(convId);
+					if (existing !== null && (existingBot?.botId ?? null) !== (parsed.data.botId ?? null)) {
+						return { kind: "botConflict" };
+					}
 					if (existing !== null && parsed.data.memoryExcluded !== undefined &&
 						existing.memoryExcluded !== parsed.data.memoryExcluded) {
 						return { kind: "memoryConflict" };
@@ -437,6 +455,7 @@ export async function handleConversationsRoute(
 						paths.workspace(),
 						existing !== null || initialSettings === undefined ? cfg : { ...cfg, ...initialSettings },
 					);
+					if (existing === null && bot !== null) store.bots.attachSideChat(row.id, bot.id);
 					if (existing === null && parsed.data.memoryExcluded === true) {
 						store.setMeta(row.id, { memoryExcluded: true });
 					}
@@ -460,6 +479,9 @@ export async function handleConversationsRoute(
 					{ error: "Some notes can't be pinned in this chat", noteIds: err.noteIds },
 					{ status: 409, headers: NO_STORE },
 				);
+			}
+			if (outcome.kind === "botConflict") {
+				return Response.json({ error: "conversation belongs to a different bot" }, { status: 409, headers: NO_STORE });
 			}
 			if (outcome.kind === "memoryConflict") {
 				return Response.json(

@@ -272,7 +272,7 @@ test("T-B4: open Goblin context includes rolls and loose chats, not bot chats", 
 	const sideKid = conv("side-kid", { parentId: side.id });
 	const bot = conv("bot");
 	const make = (open: string | null, conversations: Conv[], chain: Conv[] = []) =>
-		chatRows(base(conversations, { open, chain, bots: [{ id: "b", name: "B", instructions: "", folder: null, mainConversationId: bot.id, sideConversationIds: [], canMoveBack: false }] })).openInGoblin;
+		chatRows(base(conversations, { open, chain, bots: [{ id: "b", name: "B", instructions: "", folder: null, model: null, thinking: null, mainConversationId: bot.id, sideConversationIds: [], canMoveBack: false }] })).openInGoblin;
 	expect(make(roll.id, [roll], [roll])).toBe(true);
 	expect(make(rollKid.id, [roll, rollKid], [roll])).toBe(true);
 	expect(make(side.id, [side])).toBe(true);

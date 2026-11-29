@@ -16,6 +16,7 @@ import { openNotes } from "../notes.ts";
 import { openTestStore, useHome } from "../testkit.ts";
 import { _resetCodexModelsForTest, ensureCodexModels } from "./codex/models.ts";
 import { makeStepBuilder } from "./step.ts";
+import { HANDOVER_TOOL_SOURCE } from "./tools/handover.ts";
 import { BASH_ONLY_SOURCE } from "./tools/mod.ts";
 
 function writeCodexAuth(dir: string): string {
@@ -181,7 +182,9 @@ describe("step builder tool declarations", () => {
 				const step = await r.buildStep(r.conv, {});
 				expect(step.engine).toBe("ai-sdk");
 				expect("toolsInInput" in step && step.toolsInInput).toBe(true);
-				expect(r.store.promptSnapshot(r.conv.id)?.sources).toContain(BASH_ONLY_SOURCE);
+				const sources = r.store.promptSnapshot(r.conv.id)?.sources;
+				expect(sources).toContain(BASH_ONLY_SOURCE);
+				expect(sources).toContain(HANDOVER_TOOL_SOURCE);
 			} finally {
 				r.store.close();
 			}

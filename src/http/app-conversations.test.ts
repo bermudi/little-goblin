@@ -1941,8 +1941,6 @@ test("context prefers the final step's input and itemizes the window", async () 
 		expect(body.cacheRead).toBe(280);
 		expect(body.cacheHitRate).toBeCloseTo(280 / 300, 5);
 		expect(body.pct).toBe(0.3);
-		// 600 chars scale to 300 tokens; toolResults is a subset, scaled
-		// against the same denominator so it never double-counts.
 		expect(body.segments).toEqual([
 			{ key: "identity", tokens: 50 },
 			{ key: "environment", tokens: 25 },

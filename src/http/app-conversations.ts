@@ -159,6 +159,7 @@ const SEGMENT_KEYS = [
 	"identity",
 	"environment",
 	"project",
+	"botMemory",
 	"agentsMd",
 	"userMd",
 	"skills",

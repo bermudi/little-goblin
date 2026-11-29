@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { noteTool } from "../agent/tools/note.ts";
 import { appAddress, appIdOf } from "../conversation-address.ts";
 import { LITTLE_GOBLIN_NOTE_OWNER } from "../note-owner.ts";
-import { deferred, waitUntil } from "../testkit.ts";
+import { deferred, tmpDir, waitUntil } from "../testkit.ts";
 import { seedLegacyProject, seedLegacyProjectBinding } from "../testkit/legacy-project.ts";
 import { sdkScript } from "../testkit/turn-script-sdk.ts";
 import { handleBotsRoute } from "./app-bots.ts";
@@ -238,6 +238,38 @@ test("bot memory returns null for an absent file and reads a present file", asyn
 		http.stop();
 		store.close();
 		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("bot memory refuses linked files and repository metadata", async () => {
+	const { call, store, http } = setup({ token: APP_TOKEN_NAME });
+	try {
+		store.resolve(appAddress("bot-memory"), "/workshop");
+		const response = await call("/api/app/conversations/bot-memory/convert-to-bot", {
+			method: "POST", headers: jsonHeaders, body: JSON.stringify({ name: "Memory bot" }),
+		});
+		const bot = await response.json() as AppBot;
+		const isolated = tmpDir("goblin-bot-memory-boundary-");
+		const sample = join(isolated, "sample.txt");
+		writeFileSync(sample, "Synthetic data outside bot memory");
+		const soft = join(isolated, "soft");
+		const hard = join(isolated, "hard");
+		const git = join(isolated, ".git");
+		for (const folder of [soft, hard, git]) mkdirSync(folder);
+		symlinkSync(sample, join(soft, "MEMORY.md"));
+		linkSync(sample, join(hard, "MEMORY.md"));
+		writeFileSync(join(git, "MEMORY.md"), "Synthetic repository metadata");
+		for (const folder of [soft, hard, git]) {
+			expect((await call(`/api/app/bots/${bot.id}`, {
+				method: "PATCH", headers: jsonHeaders, body: JSON.stringify({ folder }),
+			})).status).toBe(200);
+			const refused = await call(`/api/app/bots/${bot.id}/memory`);
+			expect(refused.status).toBe(403);
+			expect(await refused.json()).toEqual({ error: "Bot memory must be an ordinary MEMORY.md file." });
+		}
+	} finally {
+		http.stop();
+		store.close();
 	}
 });
 

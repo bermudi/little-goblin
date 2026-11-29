@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { isAbsolute } from "node:path";
-import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
+import { closeSync, fstatSync, readSync } from "node:fs";
 import { StringDecoder } from "node:string_decoder";
-import { botMemoryPath } from "../bot-memory.ts";
+import { botMemoryPath, openBotMemory } from "../bot-memory.ts";
 import { log } from "../log.ts";
 import { thinkingLevels } from "../config-schema.ts";
 import { configView, resolveModelSettings } from "./app-shared.ts";
@@ -58,29 +58,32 @@ export async function handleBotsRoute(
 		let truncated = false;
 		if (path !== null) {
 			try {
-				const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
-				try {
-					const file = fstatSync(fd);
-					if (!file.isFile()) throw new Error("not a regular file");
-					const contents = Buffer.alloc(Math.min(file.size, 64 * 1024));
-					let n = 0;
-					while (n < contents.length) {
-						const read = readSync(fd, contents, n, contents.length - n, n);
-						if (read === 0) break;
-						n += read;
+				const fd = openBotMemory(path);
+				if (fd === "refused") {
+					log.warn("app bot memory read refused", { bot: bot.id, path });
+					return Response.json({ error: "Bot memory must be an ordinary MEMORY.md file." }, { status: 403, headers: NO_STORE });
+				}
+				if (fd !== null) {
+					try {
+						const size = fstatSync(fd).size;
+						const contents = Buffer.alloc(Math.min(size, 64 * 1024));
+						let n = 0;
+						while (n < contents.length) {
+							const read = readSync(fd, contents, n, contents.length - n, n);
+							if (read === 0) break;
+							n += read;
+						}
+						const decoder = new StringDecoder("utf8");
+						text = decoder.write(contents.subarray(0, n));
+						if (n === size) text += decoder.end();
+						truncated = size > contents.length;
+					} finally {
+						closeSync(fd);
 					}
-					const decoder = new StringDecoder("utf8");
-					text = decoder.write(contents.subarray(0, n));
-					if (n === file.size) text += decoder.end();
-					truncated = file.size > contents.length;
-				} finally {
-					closeSync(fd);
 				}
 			} catch (error) {
-				if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
-					log.error("app bot memory read failed", error, { bot: bot.id, path });
-					throw new Error(`read bot memory ${path}: ${String(error)}`, { cause: error });
-				}
+				log.error("app bot memory read failed", error, { bot: bot.id, path });
+				throw new Error(`read bot memory ${path}: ${String(error)}`, { cause: error });
 			}
 		}
 		return Response.json({ path, text, ...(truncated ? { truncated: true } : {}) } satisfies AppBotMemory, { headers: NO_STORE });

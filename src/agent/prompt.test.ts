@@ -3,7 +3,7 @@
 // counter, or random value to the prompt.
 
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { paths } from "../home-layout.ts";
 import { setLogFile } from "../log.ts";
@@ -388,6 +388,15 @@ describe("workspace file injection", () => {
 			expect(systemPromptFor(store, second, tools, scopeFor(second)).text).toContain("Desk memory second edition");
 			const other = store.resolve(appAddress("unrelated"), paths.workspace());
 			expect(systemPromptFor(store, other, tools).text).not.toContain("Desk memory");
+			const linkedFolder = join(home, "linked-memory");
+			mkdirSync(linkedFolder);
+			symlinkSync(memory, join(linkedFolder, "MEMORY.md"));
+			store.bots.patch(outcome.bot.id, { folder: linkedFolder });
+			const third = side("third-side");
+			const fresh = systemPromptFor(store, third, tools, scopeFor(third));
+			expect(fresh.text).not.toContain("Desk memory second edition");
+			expect(fresh.sources).not.toContain("MEMORY.md");
+			expect(systemPromptFor(store, first, tools, scopeFor(first))).toEqual(frozen);
 		} finally {
 			store.close();
 		}

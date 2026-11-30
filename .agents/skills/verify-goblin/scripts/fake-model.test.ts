@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { request as httpRequest } from "node:http";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { tmpDir } from "../../../../src/testkit.ts";
@@ -43,6 +44,32 @@ async function modelCall(baseUrl: string, message: string) {
 		}[];
 	}>;
 }
+
+test("held stream stays open past the server idle cutoff and can be aborted", async () => {
+	await withFakeServer(async (baseUrl) => {
+		const request = httpRequest(`${baseUrl}/v1/chat/completions`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+		});
+		const ended = new Promise<string>((resolve) => {
+			request.on("error", () => resolve("ended"));
+			request.on("response", (response) => {
+				response.on("end", () => resolve("ended"));
+				response.on("error", () => resolve("ended"));
+				response.resume();
+			});
+		});
+		request.end(JSON.stringify({ stream: true, messages: [{ role: "user", content: "[hold]" }] }));
+		try {
+			const result = await Promise.race([ended, Bun.sleep(16_000).then(() => "held")]);
+			expect(result).toBe("held");
+		} finally {
+			request.destroy();
+		}
+		const normal = await modelCall(baseUrl, "hello");
+		expect(normal.choices[0]?.message.content).toContain("verify-reply: hello");
+	});
+}, 25_000);
 
 test("fake model markers call ask open and close with app time suffixes", async () => {
 	await withFakeServer(async (baseUrl) => {

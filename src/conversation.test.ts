@@ -1568,6 +1568,7 @@ describe("chat search", () => {
 		});
 		expect(hits.find((h) => h.conversationId === a.id)!.text).toContain("pineapple");
 		expect(store.searchHistory("pineapple", 1)).toHaveLength(1);
+		expect(store.searchHistory("pine", 10)).toHaveLength(0);
 		expect(store.searchHistory("weather", 10)).toHaveLength(1);
 		store.close();
 	});

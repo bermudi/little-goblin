@@ -240,6 +240,19 @@ describe("search and scope", () => {
 		const { notes } = setup();
 		const note = notes.create({ title: "Weekly groceries" });
 		expect(notes.list({ q: "groc" }).map((row) => row.id)).toEqual([note.id]);
+		expect(notes.list({ q: "week groc" }).map((row) => row.id)).toEqual([note.id]);
+		expect(notes.list({ q: '"groc"' }).map((row) => row.id)).toEqual([note.id]);
+		expect(notes.list({ q: "groc*" }).map((row) => row.id)).toEqual([note.id]);
+		expect(notes.list({ q: "oceri" })).toEqual([]);
+		expect(notes.list({ q: "+++" })).toEqual([]);
+		expect(notes.list({ q: '""' })).toEqual([]);
+		expect(notes.list({ q: "" }).map((row) => row.id)).toEqual([note.id]);
+		expect(notes.list({ q: "groc", limit: 0 })).toEqual([]);
+		expect(notes.list({ q: "groc", owner: { botId: null } })).toEqual([]);
+		expect(notes.list({ q: "groc", reachableBy: "other" })).toEqual([]);
+		notes.setArchived(note.id, true);
+		expect(notes.list({ q: "groc" })).toEqual([]);
+		expect(notes.list({ q: "groc", archived: true }).map((row) => row.id)).toEqual([note.id]);
 	});
 
 	test("FTS finds by title and body, and reflects updates and deletes", () => {

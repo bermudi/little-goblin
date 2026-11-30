@@ -29,6 +29,24 @@ describe("app notes", () => {
 	const create = (call: ReturnType<typeof setup>["call"], body: unknown) =>
 		postJson(call, "/api/app/notes", body);
 
+	test("word-start pin searches keep their result cap", async () => {
+		const { http, call, store, notes, configRef } = setup({ token: APP_TOKEN_NAME });
+		try {
+			for (let i = 0; i < 51; i++) notes.create({ title: `Groceries ${i}` });
+			const roll = store.rollApp(configRef.current);
+			for (const path of [
+				"/api/app/note-pin-candidates?q=groc",
+				`/api/app/conversations/${roll.id.slice(4)}/note-pins?q=groc`,
+			]) {
+				const result = await (await call(path)).json() as ChatNotePinCandidates;
+				expect(result.matches).toHaveLength(50);
+				expect(result.truncated).toBe(true);
+			}
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("chat note pins stay in their chat and survive compaction, with a fresh roll empty", async () => {
 		const { http, call, store, notes, configRef } = setup({ token: APP_TOKEN_NAME });
 		try {
@@ -38,8 +56,14 @@ describe("app notes", () => {
 			const project = seedLegacyProject(store.db, { name: "Private project" });
 			const privateNote = seedLegacyProjectNote(store.db, { projectId: project.id, title: "Reading private" });
 			const note = (await (await create(call, { title: "Reading list" })).json()) as AppNote;
+			const archived = (await (await create(call, { title: "Reading old" })).json()) as AppNote;
+			expect((await patchJson(call, `/api/app/notes/${archived.id}`, { archived: true })).status).toBe(200);
 			const list = async (url: string) => await (await call(url)).json() as ChatNotePinsView;
 			expect((await list(`${path}?q=reading`)).matches.map(({ id }) => id)).toEqual([note.id]);
+			expect((await list(`${path}?q=read`)).matches.map(({ id }) => id)).toEqual([note.id]);
+			expect((await list(`${path}?q=ead`)).matches).toEqual([]);
+			expect((await list(path)).matches).toEqual([]);
+			expect((await list(`${path}?q=%22%22`)).matches).toEqual([]);
 			expect((await patchJson(call, path, { noteId: privateNote.id, pinned: true })).status).toBe(404);
 			expect((await patchJson(call, path, { noteId: note.id, pinned: true })).status).toBe(200);
 			expect((await list(path)).pins).toMatchObject([{ id: note.id, rev: 1, owner: "Little Goblin" }]);
@@ -69,6 +93,11 @@ describe("app notes", () => {
 			const candidates = async (query: string) =>
 				((await (await call(`/api/app/note-pin-candidates?${query}`)).json()) as ChatNotePinCandidates).matches.map(({ id }) => id);
 			expect(await candidates("q=reading")).toEqual([note.id]);
+			expect(await candidates("q=read")).toEqual([note.id]);
+			expect(await candidates("q=read%20li")).toEqual([note.id]);
+			expect(await candidates("q=%22read%22")).toEqual([note.id]);
+			expect(await candidates("q=%2B%2B%2B")).toEqual([]);
+			expect(await candidates("q=ead")).toEqual([]);
 			expect(await candidates("q=")).toEqual([note.id]);
 
 			const created = await postJson(call, "/api/app/conversations", { id: "pinned-chat", pinnedNoteIds: [note.id] });

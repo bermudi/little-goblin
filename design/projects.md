@@ -96,6 +96,9 @@ bot are available in that bot's chats. Existing project notes keep their
 project until it retires, then follow its successor bot or Little Goblin.
 While projects exist, their existing chat and attachment rules still apply.
 Settings → Notes has one searchable list with owner and archive filters.
+Note search in that list and both chat note pickers matches the start of
+each word (operator, 2026-11-30, #1014): `groc` finds “Weekly groceries”.
+It is not substring search, and chat-history search is unchanged.
 Move, archive, restore, and delete work on the selection. A changed
 selection refuses the whole operation. Only archived notes can be deleted,
 after confirmation.

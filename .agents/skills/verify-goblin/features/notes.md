@@ -26,6 +26,8 @@ sqlite3 -readonly "$HOME_DIR/state/goblin.sqlite" 'select title from notes'
 Proof: the row has the new title and it survives a reload.
 
 Create a second note the same way. Go back to Notes, check both rows,
+search for the start of a word in its title and check it appears; a
+middle-of-word fragment must not match. Clear the search, then
 choose Move to… → Global → Move, then filter to Global. Both rows should
 show Global. Select both again and archive them. In Archived, restore
 one and confirm permanent deletion of the other. Verify that Active shows
@@ -59,7 +61,7 @@ sqlite3 -readonly "$HOME_DIR/state/goblin.sqlite" 'select rev, author_bot_id, wh
 
 Create a fake note with a distinctive title and body. Send a message to
 start a roll, open the composer's **Notes** button (beside Attach), and
-search for that note by a whole word. Pin it and check the button's count
+search for that note by the start of a word. Pin it and check the button's count
 and its hover list of pinned names. The chat header has no Notes button. Send another message and check the
 model request or its stored input for the pin notice. The title, ID, and
 revision appear there. The distinctive body is absent.
@@ -75,8 +77,9 @@ and confirm its count is empty. An ordinary chat keeps a separate pin list.
 At phone width the + button shows a dot and its menu reads
 **Notes · N pinned**, which opens a sheet.
 
-A new side chat stages pins before the first send: pin a note, send, then
-check `chat_note_pins` for the new conversation and its first input for the
+A new side chat stages pins before the first send: search by a word start
+in the staged picker, pin a note, send, then check `chat_note_pins` for the
+new conversation and its first input for the
 pin notice. Little Goblin's chat on a fresh instance (`/app/rolling`, before
 any message) stages the same way. **Chat with this note** on a note page lands on the new-chat
 composer with that note staged and creates nothing until you send.

@@ -254,14 +254,14 @@ export function openChatNotePins(db: Database) {
 					? []
 					: [{ ...n, changes: recent.all(n.id, row.pinnedRev) }];
 			});
-			const match = query === null ? null : toFtsQuery(query);
+			const match = query === null ? null : toFtsQuery(query, true);
 			const matches = query === null || (query.trim() !== "" && match === null)
 				? []
 				: search.all(conversation, match, match);
 			return { pins, matches: matches.slice(0, 50), truncated: matches.length > 50 };
 		},
 		candidates(query: string): ChatNotePinCandidates {
-			const match = toFtsQuery(query);
+			const match = toFtsQuery(query, true);
 			const found = query.trim() !== "" && match === null ? [] : candidates.all(match, match);
 			return { matches: found.slice(0, 50), truncated: found.length > 50 };
 		},

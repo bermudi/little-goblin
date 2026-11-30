@@ -618,7 +618,7 @@ export function openNotes(
 			const params: (string | number)[] = [];
 			let join = "";
 			if (filter.q !== undefined && filter.q !== "") {
-				const match = toFtsQuery(filter.q);
+				const match = toFtsQuery(filter.q, true);
 				if (match === null) {
 					// A query that strips to nothing matches nothing —
 					// never a silent unfiltered list.

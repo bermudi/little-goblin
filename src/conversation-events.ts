@@ -127,13 +127,13 @@ export function summaryMessage(compaction: Compaction, conversationId: string): 
 
 // Each term a double-quoted phrase so no FTS5 query syntax reaches MATCH.
 // Null = no searchable terms.
-export function toFtsQuery(query: string): string | null {
+export function toFtsQuery(query: string, wordStart = false): string | null {
 	const terms = query
 		.split(/\s+/)
 		.map((t) => t.replace(/"/g, "").trim())
 		.filter((t) => t !== "");
 	if (terms.length === 0) return null;
-	return terms.map((t) => `"${t}"`).join(" ");
+	return terms.map((t) => `"${t}"${wordStart ? "*" : ""}`).join(" ");
 }
 
 // Single-line labels for list titles/previews — markdown furniture comes

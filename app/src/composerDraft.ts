@@ -95,7 +95,9 @@ export function saveComposerDraft(scope: string, draft: Draft): void {
 	let pins: StagedPin[] = [];
 	try {
 		pins = loadRecord(scope)?.pins ?? [];
-	} catch {}
+	} catch (error) {
+		if (error instanceof Error && error.message.startsWith("localStorage read failed:")) throw error;
+	}
 	saveRecord(scope, draft, pins);
 }
 

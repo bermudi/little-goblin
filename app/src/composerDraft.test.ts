@@ -57,6 +57,7 @@ describe("composerDraft", () => {
 		saveStagedPins("new", pins);
 		saveComposerDraft("new", textDraft("hello"));
 		saveComposerDraft("rolling", textDraft("other"));
+		expect(storage.getItem("goblin.composer-draft.v1:new")).not.toContain('"body"');
 		expect(loadStagedPins("new")).toEqual(pins);
 		expect(loadStagedPins("rolling")).toEqual([]);
 		saveComposerDraft("new", emptyDraft());
@@ -65,6 +66,21 @@ describe("composerDraft", () => {
 		saveStagedPins("new", []);
 		expect(storage.getItem("goblin.composer-draft.v1:new")).toBeNull();
 		expect(loadComposerDraft("rolling")).toEqual(textDraft("other"));
+	});
+
+	test("a read failure cannot overwrite a saved draft and its pins", () => {
+		saveStagedPins("new", [{ id: "n", title: "T", owner: "O" }]);
+		saveComposerDraft("new", textDraft("keep me"));
+		const original = storage.getItem("goblin.composer-draft.v1:new");
+		let writes = 0;
+		Reflect.set(globalThis, "localStorage", {
+			getItem: () => { throw new Error("blocked"); },
+			setItem: () => { writes++; },
+			removeItem: () => { writes++; },
+		});
+		expect(() => saveComposerDraft("new", textDraft("replacement"))).toThrow("localStorage read failed");
+		expect(writes).toBe(0);
+		expect(storage.getItem("goblin.composer-draft.v1:new")).toBe(original);
 	});
 
 	test("staged pin records reject malformed, duplicate, and unsupported data", () => {
@@ -204,7 +220,7 @@ describe("composerDraft", () => {
 			},
 		});
 		expect(() => loadComposerDraft("new")).toThrow(/localStorage read failed: quota boom/);
-		expect(() => saveComposerDraft("new", textDraft("x"))).toThrow(/localStorage write failed: quota boom/);
-		expect(() => saveComposerDraft("new", textDraft(""))).toThrow(/localStorage delete failed: quota boom/);
+		expect(() => saveComposerDraft("new", textDraft("x"))).toThrow(/localStorage read failed: quota boom/);
+		expect(() => saveComposerDraft("new", textDraft(""))).toThrow(/localStorage read failed: quota boom/);
 	});
 });

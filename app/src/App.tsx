@@ -36,7 +36,7 @@ import {
 	setChatNotePin,
 	telegramDoor,
 } from "./api.ts";
-import { moveComposerDraft } from "./composerDraft.ts";
+import { loadStagedPins, moveComposerDraft, saveStagedPins } from "./composerDraft.ts";
 import { LiveStore } from "./live.ts";
 import { LiveProvider, useLive, useLiveStatus, useLiveStore } from "./useLive.tsx";
 import { ChatView } from "./ChatView.tsx";
@@ -273,20 +273,59 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	// Bump on "New conversation" — the composer focuses itself, mounted
 	// or not (a remount sees the non-zero signal on first effect).
 	const [composerFocus, setComposerFocus] = useState(0);
-	const [starting, setStarting] = useState(false);
 	const [botRequestDraft, setBotRequestDraft] = useState("");
-	const [stagedPins, setStagedPins] = useState<Record<string, StagedPin[]>>({});
-	const [pinRefusal, setPinRefusal] = useState<string | null>(null);
-	const setStagedPinsFor = (scope: string, pins: StagedPin[]) =>
-		setStagedPins((previous) => ({ ...previous, [scope]: pins }));
+	const [initialPins] = useState(() => {
+		const pins: Record<string, StagedPin[]> = {};
+		let error = false;
+		for (const [scope, storageScope] of [["chat", "new"], ["rolling", "rolling"]] as const) {
+			try {
+				pins[scope] = loadStagedPins(storageScope);
+			} catch {
+				pins[scope] = [];
+				error = true;
+			}
+		}
+		return { pins, error };
+	});
+	const [pinRefusal, setPinRefusal] = useState<string | null>(
+		initialPins.error ? "Saved note selections couldn't be read. Check the saved draft before replacing it." : null,
+	);
+	const [stagedPins, setStagedPins] = useState<Record<string, StagedPin[]>>(initialPins.pins);
+	const stagedPinsRef = useRef(stagedPins);
+	const lockedPinsRef = useRef(new Set<string>());
+	const [lockedPins, setLockedPins] = useState<Set<string>>(() => new Set());
+	const setPinLock = (scope: string, locked: boolean) => {
+		if (locked) lockedPinsRef.current.add(scope);
+		else lockedPinsRef.current.delete(scope);
+		setLockedPins(new Set(lockedPinsRef.current));
+	};
+	const setStagedPinsFor = (scope: string, pins: StagedPin[], force = false) => {
+		if (!force && lockedPinsRef.current.has(scope)) return false;
+		const storageScope = scope === "chat" ? "new" : scope === "rolling" ? "rolling" : null;
+		let saved = true;
+		if (storageScope !== null) {
+			try {
+				saveStagedPins(storageScope, pins);
+			} catch {
+				saved = false;
+				setPinRefusal("Couldn't save selected notes locally. Keep this page open and retry.");
+				setRowError("Couldn't save selected notes locally. Keep this page open and retry.");
+			}
+		}
+		const next = { ...stagedPinsRef.current, [scope]: pins };
+		stagedPinsRef.current = next;
+		setStagedPins(next);
+		return saved;
+	};
 	const stagedNotes = (scope: string): NotesTarget => ({
 		kind: "staged",
 		pins: stagedPins[scope] ?? [],
+		locked: lockedPins.has(scope),
 		onPinsChange: (pins) => setStagedPinsFor(scope, pins),
 	});
 	const unpinRefused = (scope: string, pinned: StagedPin[], refused: string[]) => {
 		const titles = pinned.filter((pin) => refused.includes(pin.id)).map((pin) => pin.title);
-		setStagedPinsFor(scope, pinned.filter((pin) => !refused.includes(pin.id)));
+		setStagedPinsFor(scope, pinned.filter((pin) => !refused.includes(pin.id)), true);
 		setPinRefusal(`This chat can't use ${titles.join(", ")}, so ${titles.length === 1 ? "it was" : "they were"} unpinned. Send again to start without ${titles.length === 1 ? "it" : "them"}.`);
 	};
 	const [startFailed, setStartFailed] = useState(false);
@@ -793,10 +832,11 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		}
 		startBusyRef.current = true;
 		const seq = ++startSeq.current;
-		setStarting(true);
 		setStartFailed(false);
 		setPinRefusal(null);
-		const pinned = stagedPins[composerScope] ?? [];
+		const pinned = [...(stagedPinsRef.current[composerScope] ?? [])];
+		setPinLock(composerScope, true);
+		let pinLockHeld = true;
 		try {
 			const created = await createConversation(token, {
 					...(botId === undefined ? {} : { botId }),
@@ -819,12 +859,15 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 				}
 				return false;
 			}
-			setStagedPinsFor(composerScope, []);
+			const pinsSaved = setStagedPinsFor(composerScope, [], true);
 			setSeed({ id: created.id, parts });
 			// The guard above already asked — select's own check would
 			// confirm the still-dirty page a second time.
 			void select(created.id, { skipDirtyGuard: true });
-			await acted("conversations");
+			setPinLock(composerScope, false);
+			pinLockHeld = false;
+			await acted("conversations").catch(() => setRowError("The chat started, but the conversation list couldn't refresh."));
+			if (!pinsSaved) setRowError("The chat started, but its saved note selection could not be cleared locally.");
 			return true;
 		} catch (err) {
 			if (seq !== startSeq.current) return false;
@@ -836,8 +879,8 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 			}
 			return false;
 		} finally {
+			if (pinLockHeld) setPinLock(composerScope, false);
 			startBusyRef.current = false;
-			setStarting(false);
 		}
 	};
 
@@ -1433,6 +1476,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 									token={token}
 									noteId={noteId}
 									bots={bots}
+									stagedChatLocked={lockedPins.has("chat")}
 									discardRef={noteDiscard}
 									onChanged={() => void acted("notes")}
 									onChat={(note: AppNote) => {
@@ -1446,12 +1490,13 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 											return;
 										}
 										const scope = "chat";
+										if (lockedPinsRef.current.has(scope)) return;
 										const owner = note.botId === null ? "Global" : "Little Goblin";
+										setPinRefusal(null);
 										setStagedPinsFor(scope, [
-											...(stagedPins[scope] ?? []).filter((pin) => pin.id !== note.id),
+											...(stagedPinsRef.current[scope] ?? []).filter((pin) => pin.id !== note.id),
 											{ id: note.id, title: note.title, owner },
 										]);
-										setPinRefusal(null);
 										newConversation();
 									}}
 									// A deleted note has no draft left to guard — clear
@@ -1530,7 +1575,8 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 											draftScope={stagedBotId === undefined ? "new" : stagedChatScope}
 											newBotId={stagedBotId}
 											notes={stagedBotId === undefined ? stagedNotes("chat") : undefined}
-								busy={starting}
+								onOpenNote={openNote}
+								busy={lockedPins.has(stagedChatScope)}
 								stagedMemory={{ excluded: stagedMemoryExcluded, locked: false }}
 								onStagedMemoryToggle={setStagedMemoryExcluded}
 								focusSignal={composerFocus}
@@ -1574,15 +1620,18 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							<Composer
 								token={token}
 								draftScope="rolling"
-								busy={starting}
+								busy={lockedPins.has("rolling")}
 								stagedMemory={{ excluded: false, locked: true }}
 								onStagedMemoryToggle={() => {}}
 								notes={stagedNotes("rolling")}
+								onOpenNote={openNote}
 								onSend={async (parts, _whenBusy, initialModelSettings) => {
-									setStarting(true);
+									if (lockedPinsRef.current.has("rolling")) return false;
 									setStartFailed(false);
 									setPinRefusal(null);
-									const pinned = stagedPins.rolling ?? [];
+									const pinned = [...(stagedPinsRef.current.rolling ?? [])];
+									setPinLock("rolling", true);
+									let pinLockHeld = true;
 									try {
 										const message = { id: crypto.randomUUID(), role: "user", parts };
 										const response = await fetch("/api/app/chat", {
@@ -1609,20 +1658,23 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 										const result = (await response.json()) as AppChatResponse;
 										if (!("conversationId" in result))
 											throw new Error("rolling send returned no conversation id");
-										setStagedPinsFor("rolling", []);
+										const pinsSaved = setStagedPinsFor("rolling", [], true);
 										setRollingViewing(null);
 										setRollingRouted(result.conversationId);
 										setRollingFollow({
 											conversationId: result.conversationId,
 											messageId: message.id,
 										});
-										await acted("conversations");
+										setPinLock("rolling", false);
+										pinLockHeld = false;
+										await acted("conversations").catch(() => setRowError("The chat started, but the conversation list couldn't refresh."));
+										if (!pinsSaved) setRowError("The chat started, but its saved note selection could not be cleared locally.");
 										return true;
 									} catch {
 										setStartFailed(true);
 										return false;
 									} finally {
-										setStarting(false);
+										if (pinLockHeld) setPinLock("rolling", false);
 									}
 								}}
 							/>

@@ -21,6 +21,7 @@ import type {
 } from "../../src/http/app-wire.ts";
 import type { ConfigPostBody } from "../../src/http/operator-wire.ts";
 import { App } from "./App.tsx";
+import { loadStagedPins, saveStagedPins } from "./composerDraft.ts";
 import { boxView } from "./chat/MessageBox.tsx";
 import { flatLine } from "./flatText.ts";
 import {
@@ -2458,6 +2459,7 @@ describe("app notes and chat navigation", () => {
 	let restoreChatLayout: () => void;
 	// A held conversation create answers only once this gate resolves.
 	let createHold: Promise<void> | null;
+	let rollingHold: Promise<void> | null;
 	// Same for a note PATCH — the stored row still mutates at request
 	// time (the restore ruling); only the reply is held.
 	let notePatchHold: Promise<void> | null;
@@ -2550,6 +2552,7 @@ describe("app notes and chat navigation", () => {
 		rollingEventsControllers = [];
 		restoreChatLayout = () => {};
 		createHold = null;
+		rollingHold = null;
 		notePatchHold = null;
 		noteCreateHold = null;
 		pendingGates = [];
@@ -2873,6 +2876,14 @@ describe("app notes and chat navigation", () => {
 			if (url.endsWith("/chat")) {
 				posts.push({ url, body });
 				const request = body as { rolling?: unknown; message?: UIMessage };
+				if (request.rolling === true && rollingHold !== null) {
+					const gate = rollingHold;
+					rollingHold = null;
+					return gate.then(() => {
+						if (createRefusedNotes !== null) return jsonResponse({ error: "Some notes can't be pinned in this chat", noteIds: createRefusedNotes }, 409);
+						return jsonResponse({ submitted: true, ...rollingReply }, 202);
+					});
+				}
 				if (request.rolling === true && createRefusedNotes !== null) {
 					return Promise.resolve(jsonResponse({ error: "Some notes can't be pinned in this chat", noteIds: createRefusedNotes }, 409));
 				}
@@ -3202,6 +3213,143 @@ describe("app notes and chat navigation", () => {
 		await click(document.querySelector(`button[aria-label="Pin ${title}"]`));
 		await click(document.querySelector('button[aria-label="Close Notes"]'));
 	};
+
+	for (const rolling of [false, true]) {
+		test(`${rolling ? "rolling" : "new"} staged pins survive remount and lock during a refused first send`, async () => {
+			notes = [noteRow("Shopping"), noteRow("Plans"), noteRow("Later")];
+			if (rolling) {
+				win.history.replaceState(null, "", "/app/rolling");
+				rollingReply = { conversationId: "app/roll-first", rolled: true };
+			}
+			await mount();
+			await pinStaged("Shopping");
+			await pinStaged("Plans");
+			await typeInto(container.querySelector("form.composer .message-box")!, "keep me", win.HTMLTextAreaElement.prototype);
+			await act(async () => root?.unmount());
+			root = null;
+			await mount();
+			expect(composerText()).toBe("keep me");
+			expect(notesTrigger()?.getAttribute("aria-label")).toBe("Notes, 2 pinned");
+			const gate = hold();
+			if (rolling) rollingHold = gate.promise;
+			else createHold = gate.promise;
+			createRefusedNotes = ["n-shopping"];
+			await act(async () => container.querySelector("form.composer")!.dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event));
+			await settle();
+			await click(notesTrigger());
+			await settleSlow();
+			const pin = document.querySelector<HTMLButtonElement>('button[aria-label="Pin Later"]')!;
+			expect(pin.disabled).toBe(true);
+			await click(pin);
+			expect(notesTrigger()?.getAttribute("aria-label")).toBe("Notes, 2 pinned");
+			gate.resolve();
+			await settle();
+			expect(composerText()).toBe("keep me");
+			expect(notesTrigger()?.getAttribute("aria-label")).toBe("Notes, 1 pinned");
+			expect(loadStagedPins(rolling ? "rolling" : "new").map((pin) => pin.id)).toEqual(["n-plans"]);
+			expect(document.querySelector<HTMLButtonElement>('button[aria-label="Pin Later"]')?.disabled).toBe(false);
+			const send = posts.find((p) => p.url === (rolling ? "/api/app/chat" : "/api/app/conversations"));
+			expect(send?.body).toMatchObject({ pinnedNoteIds: ["n-shopping", "n-plans"] });
+		});
+
+		test(`${rolling ? "rolling" : "new"} first send locks its pins and clears only its own selection on success`, async () => {
+			notes = [noteRow("Shopping"), noteRow("Plans")];
+			const other = rolling ? "new" : "rolling";
+			saveStagedPins(other, [{ id: "other", title: "Other", owner: "Global" }]);
+			if (rolling) {
+				win.history.replaceState(null, "", "/app/rolling");
+				rollingReply = { conversationId: "app/roll-first", rolled: true };
+			}
+			await mount();
+			await pinStaged("Shopping");
+			const gate = hold();
+			if (rolling) rollingHold = gate.promise;
+			else createHold = gate.promise;
+			await sendComposer("send these pins");
+			await click(notesTrigger());
+			await settleSlow();
+			expect(document.querySelector<HTMLButtonElement>('button[aria-label="Unpin Shopping"]')?.disabled).toBe(true);
+			expect(document.querySelector<HTMLButtonElement>('button[aria-label="Pin Plans"]')?.disabled).toBe(true);
+			expect(document.querySelector<HTMLButtonElement>('button[aria-label="Open Shopping"]')?.disabled).toBe(false);
+			expect(loadStagedPins(other)).toEqual([{ id: "other", title: "Other", owner: "Global" }]);
+			gate.resolve();
+			await settle();
+			expect(loadStagedPins(rolling ? "rolling" : "new")).toEqual([]);
+			expect(loadStagedPins(other)).toHaveLength(1);
+			const send = posts.find((p) => p.url === (rolling ? "/api/app/chat" : "/api/app/conversations"));
+			expect(send?.body).toMatchObject({ pinnedNoteIds: ["n-shopping"] });
+		});
+
+		test(`${rolling ? "rolling" : "new"} first send unlocks and retains pins on failure`, async () => {
+			notes = [noteRow("Shopping"), noteRow("Plans")];
+			if (rolling) win.history.replaceState(null, "", "/app/rolling");
+			else failCreate = true;
+			await mount();
+			await pinStaged("Shopping");
+			const gate = hold();
+			if (rolling) rollingHold = gate.promise;
+			else createHold = gate.promise;
+			await sendComposer("retry later");
+			gate.resolve();
+			await settle();
+			expect(composerText()).toBe("retry later");
+			expect(loadStagedPins(rolling ? "rolling" : "new").map((pin) => pin.id)).toEqual(["n-shopping"]);
+			await click(notesTrigger());
+			await settleSlow();
+			expect(document.querySelector<HTMLButtonElement>('button[aria-label="Pin Plans"]')?.disabled).toBe(false);
+			await click(document.querySelector('button[aria-label="Pin Plans"]'));
+			expect(notesTrigger()?.getAttribute("aria-label")).toBe("Notes, 2 pinned");
+		});
+
+		test(`${rolling ? "rolling" : "new"} pending pins do not lock the other draft`, async () => {
+			notes = [noteRow("Shopping"), noteRow("Plans")];
+			if (rolling) {
+				win.history.replaceState(null, "", "/app/rolling");
+				rollingReply = { conversationId: "app/roll-first", rolled: true };
+			}
+			await mount();
+			await pinStaged("Shopping");
+			const gate = hold();
+			if (rolling) rollingHold = gate.promise;
+			else createHold = gate.promise;
+			await sendComposer("pending elsewhere");
+			if (rolling) {
+				await click(container.querySelector('button[aria-label="New side chat"]'));
+			} else {
+				await click(container.querySelector('a[href="/app/rolling"]'));
+			}
+			await pinStaged("Plans");
+			expect(loadStagedPins(rolling ? "new" : "rolling").map((pin) => pin.id)).toEqual(["n-plans"]);
+			expect(loadStagedPins(rolling ? "rolling" : "new").map((pin) => pin.id)).toEqual(["n-shopping"]);
+			gate.resolve();
+			await settle();
+		});
+	}
+
+	test("Chat with this note cannot change a sending new draft, but another bot's note stays available", async () => {
+		notes = [noteRow("Shopping"), noteRow("Recipes", { botId: "bot-cook" })];
+		listBots = [{ id: "bot-cook", name: "Cook", instructions: "", folder: null, model: null, thinking: null, mainConversationId: "app/cook-main", sideConversationIds: [], canMoveBack: false }];
+		await mount();
+		await pinStaged("Shopping");
+		const gate = hold();
+		createHold = gate.promise;
+		await sendComposer("pending");
+		await click(notesTrigger());
+		await settleSlow();
+		await click(document.querySelector('button[aria-label="Open Shopping"]'));
+		await settle();
+		for (let i = 0; i < 20 && container.querySelector(".note-chat") === null; i++) await settle();
+		expect(container.querySelector<HTMLButtonElement>(".note-chat")?.disabled).toBe(true);
+		await act(async () => {
+			win.history.pushState(null, "", "/app/n/n-recipes");
+			win.dispatchEvent(new win.PopStateEvent("popstate"));
+		});
+		await settle();
+		expect(container.querySelector<HTMLButtonElement>(".note-chat")?.disabled).toBe(false);
+		gate.resolve();
+		await settle();
+		expect(loadStagedPins("new").map((pin) => pin.id)).toEqual(["n-shopping"]);
+	});
 
 	test("the composer offers no attach-a-note mode", async () => {
 		notes = [noteRow("Shopping")];

@@ -6,7 +6,7 @@ Send a message, stream a reply, list the conversation in the rail.
 
 ## How to get to it (user POV)
 
-The app opens in the [Rolling chat](rolling.md). Press New side chat (`+` above the list) for an ordinary chat, type in the composer and press Send.
+The app opens in the [Rolling chat](rolling.md), including at phone widths. On a phone, press **Back to chats** to see the list; select a conversation or **New side chat** to open a composer. On a desktop, **New side chat** is above the list. Type in the composer and press Send.
 
 ## Driving it with agent-browser
 
@@ -52,6 +52,8 @@ phone width. Send `[think]` and check the settled reply has no timer.
 The fake model takes the rail title from its own reply, so the title starts with `verify-reply:`. Tool calls can be exercised through the markers: `[agent <task>]`, `[delegate <harness> <cwd> <task>]`, `[post <text>]` (see [posts.md](posts.md)) — see [delegation.md](delegation.md).
 
 To test Stop or a failed turn, put `[slow]` in the message (one word every 400ms, so there's time to press Stop) or `[fail]` (a few words, then the connection breaks). The fake checks the last user-role message as goblin sends it, and an unlanded-turn record from a previous turn quotes that turn's text. So after a `[slow]` turn is stopped, a `[fail]` turn also streams slowly before it fails.
+
+To keep a turn busy until Stop, send `[hold]` and wait for **Stop** to appear. Type a draft to show the **Queue** and **Send** controls. Clear the draft to bring **Stop** back, then press it. A later message in the same chat can hold again because it quotes the stopped turn; start a new side chat for a normal reply.
 
 To watch a long reply stream after tool calls, put `[long]` in the message: two `bash` calls a second apart, then a reply several screens long, one line every 60ms. It starts with `verify-long: the head of the answer` and ends with `verify-long: the tail of the answer`.
 The live line stays under the text until the reply ends.

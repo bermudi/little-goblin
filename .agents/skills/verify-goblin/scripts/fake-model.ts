@@ -292,6 +292,7 @@ function workReply(step: number, thinkOnly: boolean): Response {
 const server = Bun.serve({
 	hostname: "127.0.0.1",
 	port: 0,
+	idleTimeout: 0,
 	async fetch(req) {
 		const { pathname } = new URL(req.url);
 		process.stdout.write(`${req.method} ${pathname}\n`);

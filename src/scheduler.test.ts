@@ -877,6 +877,29 @@ describe("scheduler", () => {
 		expect(fireLine).toMatchObject({ program: job.id, name: "x", error: "db gone" });
 	});
 
+	test("a fire-only failure escapes unchanged and advances the occurrence", () => {
+		const h = harness();
+		const fireError = new Error("db gone");
+		h.deps.store = {
+			resolve: () => {
+				throw fireError;
+			},
+		} as unknown as ConversationStore;
+		const now = new Date();
+		const job = h.deps.programs.create(
+			{ name: "x", cron: "* * * * *", charter: "p", address: { chatId: -100, threadId: 7 } },
+			new Date(now.getTime() - 5 * 60_000),
+		);
+		let thrown: unknown;
+		try {
+			fireScheduled(h.deps, job, now);
+		} catch (err) {
+			thrown = err;
+		}
+		expect(thrown).toBe(fireError);
+		expect(h.deps.programs.due(now).map((program) => program.id)).not.toContain(job.id);
+	});
+
 	test("one job's failure does not stop the scan", async () => {
 		const h = harness();
 		const past = new Date(Date.now() - 5 * 60_000);

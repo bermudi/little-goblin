@@ -10,8 +10,12 @@ The app opens in the [Rolling chat](rolling.md), including at phone widths. On a
 
 ## Driving it with agent-browser
 
+On a phone, press **Back to chats** first. Use the snapshot ref for the
+visible **New side chat** button; the CSS selector can match a hidden copy.
+
 ```sh
-ab click 'button[aria-label="New side chat"]'
+ab snapshot -i
+ab click @eN  # Replace @eN with the ref for New side chat.
 ab fill '[aria-label="Message draft"]' 'hello'
 ab click 'button[aria-label="Send"]'
 ab wait --text 'verify-reply: hello'

@@ -252,6 +252,7 @@ export function NoteView({
 	token,
 	noteId,
 	bots = [],
+	stagedChatLocked = false,
 	onChat,
 	onDeleted,
 	onDirtyChange,
@@ -261,6 +262,7 @@ export function NoteView({
 	token: string | null;
 	noteId: string;
 	bots?: AppBot[];
+	stagedChatLocked?: boolean;
 	// Starts a conversation carrying this note as an attachment —
 	onChat: (note: AppNote) => void | Promise<void | boolean>;
 	onDeleted: () => void;
@@ -791,7 +793,7 @@ export function NoteView({
 				<button
 					type="button"
 					className="ghost note-chat"
-					disabled={busy || rewriteBusy || chatBusy || archived || conflict !== null}
+					disabled={busy || rewriteBusy || chatBusy || archived || conflict !== null || (stagedChatLocked && !bots.some((bot) => bot.id === note?.botId))}
 					title={archived ? "Unarchive this note to chat with it." : undefined}
 					onClick={() => void chat()}
 				>

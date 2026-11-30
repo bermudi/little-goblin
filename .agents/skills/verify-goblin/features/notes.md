@@ -80,6 +80,19 @@ check `chat_note_pins` for the new conversation and its first input for the
 pin notice. Little Goblin's chat on a fresh instance (`/app/rolling`, before
 any message) stages the same way. **Chat with this note** on a note page lands on the new-chat
 composer with that note staged and creates nothing until you send.
+For each composer, type a draft and pin a note, then reload: both return.
+Hold the first send at the request boundary and open Notes: pin and unpin
+are disabled, but opening a note still works. Release a failed request:
+the text and pins remain and edits unlock. Release a successful request:
+only that draft's pins clear, and the new chat has the original selection.
+An invalid or archived note is refused; the draft stays and only the refused
+note is removed. Another draft's selection is unaffected.
+
+Open the same composer in two tabs. Pin or unpin in one tab and check that
+the other tab updates without a reload. Hold a send in the first tab and
+pin a second note in the other tab. The pending send still uses its original
+selection. On success the new chat has only the sent pins, and the other
+tab still has the second note selected.
 
 ## Gotchas
 

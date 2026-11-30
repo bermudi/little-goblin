@@ -23,6 +23,7 @@ export type NotesTarget =
 	| {
 		kind: "staged";
 		pins: StagedPin[];
+		locked?: boolean;
 		onPinsChange: (pins: StagedPin[]) => void;
 	};
 
@@ -36,6 +37,7 @@ export interface NotePins {
 	loadFailed: boolean;
 	error: string | null;
 	busy: boolean;
+	locked: boolean;
 	toggle: (note: StagedPin, pinned: boolean) => void;
 }
 
@@ -100,6 +102,7 @@ export function useNotePins(
 		if (target === null || busy) return;
 		setError(null);
 		if (target.kind === "staged") {
+			if (target.locked) return;
 			target.onPinsChange(pinned
 				? [...target.pins.filter((pin) => pin.id !== note.id), { id: note.id, title: note.title, owner: note.owner }]
 				: target.pins.filter((pin) => pin.id !== note.id));
@@ -125,6 +128,7 @@ export function useNotePins(
 		loadFailed,
 		error,
 		busy,
+		locked: target?.kind === "staged" && target.locked === true,
 		toggle,
 	};
 }
@@ -141,17 +145,18 @@ export function notesTooltip(pins: { title: string }[]): string {
 }
 
 function NoteRow({
-	note, pinned, detail, history, onOpenNote,
+	note, pinned, detail, history, onOpenNote, locked,
 }: {
 	note: StagedPin;
 	pinned: boolean;
 	detail: string | null;
 	history?: string | undefined;
 	onOpenNote: (id: string) => void;
+	locked: boolean;
 }) {
 	return (
 		<CommandItem value={note.id} data-value={note.id} className="notes-row">
-			<button type="button" className="notes-row-main" aria-label={`${pinned ? "Unpin" : "Pin"} ${note.title}`}>
+			<button type="button" className="notes-row-main" disabled={locked} aria-label={`${pinned ? "Unpin" : "Pin"} ${note.title}`}>
 				<span className="notes-row-text">
 					<span className="notes-row-title">{note.title}</span>
 					<span className="notes-row-meta" title={history}>{detail === null ? note.owner : `${note.owner} · ${detail}`}</span>
@@ -239,12 +244,13 @@ export function NotesPanel({
 			<CommandInput className="notes-search" placeholder="Search notes to pin" aria-label="Search notes" autoFocus maxLength={500} />
 			{notes.loadFailed && <p className="error" role="alert">Couldn't load notes for this chat.</p>}
 			{notes.error !== null && <p className="error" role="alert">{notes.error}</p>}
+			{notes.locked && <p className="notes-help" role="status">Note selection is locked while sending.</p>}
 			<CommandList className="notes-list" aria-busy={notes.busy}>
 				{notes.pins.length > 0 && (
 					<CommandGroup>
 						<CommandGroupLabel className="notes-group">Pinned</CommandGroupLabel>
 						{notes.pins.map((pin) => (
-							<NoteRow key={pin.id} note={pin} pinned detail={latestChange(pin)} history={changeHistory(pin)} onOpenNote={open} />
+							<NoteRow key={pin.id} note={pin} pinned detail={latestChange(pin)} history={changeHistory(pin)} onOpenNote={open} locked={notes.busy || notes.locked} />
 						))}
 					</CommandGroup>
 				)}
@@ -252,7 +258,7 @@ export function NotesPanel({
 					<CommandGroup>
 						<CommandGroupLabel className="notes-group">{query.trim() === "" ? "Recent notes" : "Matches"}</CommandGroupLabel>
 						{notes.matches.map((note) => (
-							<NoteRow key={note.id} note={note} pinned={false} detail={null} onOpenNote={open} />
+							<NoteRow key={note.id} note={note} pinned={false} detail={null} onOpenNote={open} locked={notes.busy || notes.locked} />
 						))}
 					</CommandGroup>
 				)}

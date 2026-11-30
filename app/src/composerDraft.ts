@@ -28,7 +28,7 @@ const LEGACY_SCHEMA = z
 	.strict();
 
 const PREFIX = "goblin.composer-draft.v1:";
-const key = (scope: string): string => `${PREFIX}${encodeURIComponent(scope)}`;
+export const composerDraftStorageKey = (scope: string): string => `${PREFIX}${encodeURIComponent(scope)}`;
 
 // Missing is null; anything stored but unreadable fails loud and is
 // left in place. Corrupt-record errors are FIXED strings — parser and
@@ -37,7 +37,7 @@ const key = (scope: string): string => `${PREFIX}${encodeURIComponent(scope)}`;
 function loadRecord(scope: string): { draft: Draft; pins: StagedPin[] } | null {
 	let raw: string | null;
 	try {
-		raw = localStorage.getItem(key(scope));
+		raw = localStorage.getItem(composerDraftStorageKey(scope));
 	} catch (e) {
 		throw new Error(`localStorage read failed: ${e instanceof Error ? e.message : String(e)}`);
 	}
@@ -72,7 +72,7 @@ export function loadStagedPins(scope: "new" | "rolling"): StagedPin[] {
 }
 
 function saveRecord(scope: string, draft: Draft, pins: StagedPin[]): void {
-	const k = key(scope);
+	const k = composerDraftStorageKey(scope);
 	if (isEmptyDraft(draft) && pins.length === 0) {
 		try {
 			localStorage.removeItem(k);
@@ -101,10 +101,17 @@ export function saveComposerDraft(scope: string, draft: Draft): void {
 	saveRecord(scope, draft, pins);
 }
 
-export function saveStagedPins(scope: "new" | "rolling", pins: StagedPin[]): void {
+export function saveStagedPins(
+	scope: "new" | "rolling",
+	change: StagedPin[] | ((stored: StagedPin[]) => StagedPin[]),
+): StagedPin[] {
 	if (scope !== "new" && scope !== "rolling") throw new Error("unsupported staged pin scope");
 	const record = loadRecord(scope);
+	const previous = record?.pins ?? [];
+	const pins = typeof change === "function" ? change(previous) : change;
+	if (pins === previous) return pins;
 	saveRecord(scope, record?.draft ?? emptyDraft(), pins);
+	return pins;
 }
 
 export function moveComposerDraft(from: string, to: string): boolean {

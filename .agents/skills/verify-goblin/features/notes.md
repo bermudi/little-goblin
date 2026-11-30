@@ -88,6 +88,12 @@ only that draft's pins clear, and the new chat has the original selection.
 An invalid or archived note is refused; the draft stays and only the refused
 note is removed. Another draft's selection is unaffected.
 
+Open the same composer in two tabs. Pin or unpin in one tab and check that
+the other tab updates without a reload. Hold a send in the first tab and
+pin a second note in the other tab. The pending send still uses its original
+selection. On success the new chat has only the sent pins, and the other
+tab still has the second note selected.
+
 ## Gotchas
 
 Saving isn't instant, so wait before reading the row.

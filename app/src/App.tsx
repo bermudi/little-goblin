@@ -36,7 +36,7 @@ import {
 	setChatNotePin,
 	telegramDoor,
 } from "./api.ts";
-import { loadStagedPins, moveComposerDraft, saveStagedPins } from "./composerDraft.ts";
+import { composerDraftStorageKey, loadStagedPins, moveComposerDraft, saveStagedPins } from "./composerDraft.ts";
 import { LiveStore } from "./live.ts";
 import { LiveProvider, useLive, useLiveStatus, useLiveStore } from "./useLive.tsx";
 import { ChatView } from "./ChatView.tsx";
@@ -96,6 +96,8 @@ export function App() {
 }
 
 const CRAMPED_COLUMN_PX = 400;
+const STORED_PIN_SCOPES = [["chat", "new"], ["rolling", "rolling"]] as const;
+const PIN_READ_ERROR = "Saved note selections couldn't be read. Check the saved draft before replacing it.";
 
 function refusedNoteIds(body: unknown): string[] | null {
 	if (typeof body !== "object" || body === null || !("noteIds" in body)) return null;
@@ -277,7 +279,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const [initialPins] = useState(() => {
 		const pins: Record<string, StagedPin[]> = {};
 		let error = false;
-		for (const [scope, storageScope] of [["chat", "new"], ["rolling", "rolling"]] as const) {
+		for (const [scope, storageScope] of STORED_PIN_SCOPES) {
 			try {
 				pins[scope] = loadStagedPins(storageScope);
 			} catch {
@@ -287,36 +289,72 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		}
 		return { pins, error };
 	});
-	const [pinRefusal, setPinRefusal] = useState<string | null>(
-		initialPins.error ? "Saved note selections couldn't be read. Check the saved draft before replacing it." : null,
-	);
+	const [pinRefusal, setPinRefusal] = useState<string | null>(initialPins.error ? PIN_READ_ERROR : null);
 	const [stagedPins, setStagedPins] = useState<Record<string, StagedPin[]>>(initialPins.pins);
 	const stagedPinsRef = useRef(stagedPins);
 	const lockedPinsRef = useRef(new Set<string>());
+	const deferredPinReads = useRef(new Set<string>());
 	const [lockedPins, setLockedPins] = useState<Set<string>>(() => new Set());
+	const cacheStagedPins = useCallback((scope: string, pins: StagedPin[]) => {
+		const previous = stagedPinsRef.current[scope] ?? [];
+		if (previous.length === pins.length && pins.every((pin, index) => {
+			const other = previous[index];
+			return pin.id === other?.id && pin.title === other.title && pin.owner === other.owner;
+		})) return;
+		const next = { ...stagedPinsRef.current, [scope]: pins };
+		stagedPinsRef.current = next;
+		setStagedPins(next);
+	}, []);
+	const refreshStagedPins = useCallback((scope: string, storageScope: "new" | "rolling") => {
+		try {
+			cacheStagedPins(scope, loadStagedPins(storageScope));
+		} catch {
+			setPinRefusal(PIN_READ_ERROR);
+		}
+	}, [cacheStagedPins]);
+	useEffect(() => {
+		const onStorage = (event: StorageEvent) => {
+			if (event.storageArea !== window.localStorage) return;
+			for (const [scope, storageScope] of STORED_PIN_SCOPES) {
+				if (event.key !== null && event.key !== composerDraftStorageKey(storageScope)) continue;
+				if (lockedPinsRef.current.has(scope)) deferredPinReads.current.add(scope);
+				else refreshStagedPins(scope, storageScope);
+			}
+		};
+		window.addEventListener("storage", onStorage);
+		for (const [scope, storageScope] of STORED_PIN_SCOPES) refreshStagedPins(scope, storageScope);
+		return () => window.removeEventListener("storage", onStorage);
+	}, [refreshStagedPins]);
 	const setPinLock = (scope: string, locked: boolean) => {
 		if (locked) lockedPinsRef.current.add(scope);
-		else lockedPinsRef.current.delete(scope);
+		else {
+			lockedPinsRef.current.delete(scope);
+			const storageScope = STORED_PIN_SCOPES.find(([appScope]) => appScope === scope)?.[1];
+			if (deferredPinReads.current.delete(scope) && storageScope !== undefined) refreshStagedPins(scope, storageScope);
+		}
 		setLockedPins(new Set(lockedPinsRef.current));
 	};
-	const setStagedPinsFor = (scope: string, pins: StagedPin[], force = false) => {
-		if (!force && lockedPinsRef.current.has(scope)) return false;
-		const storageScope = scope === "chat" ? "new" : scope === "rolling" ? "rolling" : null;
+	const setStagedPinsFor = (scope: string, change: StagedPin[] | ((stored: StagedPin[]) => StagedPin[])) => {
+		if (typeof change !== "function" && lockedPinsRef.current.has(scope)) return false;
+		const storageScope = STORED_PIN_SCOPES.find(([appScope]) => appScope === scope)?.[1];
+		let pins = typeof change === "function" ? change(stagedPinsRef.current[scope] ?? []) : change;
 		let saved = true;
-		if (storageScope !== null) {
+		if (storageScope !== undefined) {
+			deferredPinReads.current.delete(scope);
 			try {
-				saveStagedPins(storageScope, pins);
+				pins = saveStagedPins(storageScope, change);
 			} catch {
 				saved = false;
 				setPinRefusal("Couldn't save selected notes locally. Keep this page open and retry.");
 				setRowError("Couldn't save selected notes locally. Keep this page open and retry.");
 			}
 		}
-		const next = { ...stagedPinsRef.current, [scope]: pins };
-		stagedPinsRef.current = next;
-		setStagedPins(next);
+		cacheStagedPins(scope, pins);
 		return saved;
 	};
+	const removeStagedPins = (scope: string, ids: string[]) => setStagedPinsFor(scope, (stored) =>
+		stored.some((pin) => ids.includes(pin.id)) ? stored.filter((pin) => !ids.includes(pin.id)) : stored,
+	);
 	const stagedNotes = (scope: string): NotesTarget => ({
 		kind: "staged",
 		pins: stagedPins[scope] ?? [],
@@ -325,7 +363,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	});
 	const unpinRefused = (scope: string, pinned: StagedPin[], refused: string[]) => {
 		const titles = pinned.filter((pin) => refused.includes(pin.id)).map((pin) => pin.title);
-		setStagedPinsFor(scope, pinned.filter((pin) => !refused.includes(pin.id)), true);
+		removeStagedPins(scope, refused);
 		setPinRefusal(`This chat can't use ${titles.join(", ")}, so ${titles.length === 1 ? "it was" : "they were"} unpinned. Send again to start without ${titles.length === 1 ? "it" : "them"}.`);
 	};
 	const [startFailed, setStartFailed] = useState(false);
@@ -859,7 +897,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 				}
 				return false;
 			}
-			const pinsSaved = setStagedPinsFor(composerScope, [], true);
+			const pinsSaved = removeStagedPins(composerScope, pinned.map((pin) => pin.id));
 			setSeed({ id: created.id, parts });
 			// The guard above already asked — select's own check would
 			// confirm the still-dirty page a second time.
@@ -1658,7 +1696,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 										const result = (await response.json()) as AppChatResponse;
 										if (!("conversationId" in result))
 											throw new Error("rolling send returned no conversation id");
-										const pinsSaved = setStagedPinsFor("rolling", [], true);
+										const pinsSaved = removeStagedPins("rolling", pinned.map((pin) => pin.id));
 										setRollingViewing(null);
 										setRollingRouted(result.conversationId);
 										setRollingFollow({

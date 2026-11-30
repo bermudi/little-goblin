@@ -3214,7 +3214,63 @@ describe("app notes and chat navigation", () => {
 		await click(document.querySelector('button[aria-label="Close Notes"]'));
 	};
 
+	const changePinsInOtherTab = async (scope: "new" | "rolling", pins: ReturnType<typeof loadStagedPins>) => {
+		const key = `goblin.composer-draft.v1:${scope}`;
+		await act(async () => {
+			const oldValue = win.localStorage.getItem(key);
+			saveStagedPins(scope, pins);
+			const newValue = win.localStorage.getItem(key);
+			win.dispatchEvent(new win.StorageEvent("storage", {
+				key, storageArea: win.localStorage,
+				...(oldValue === null ? {} : { oldValue }),
+				...(newValue === null ? {} : { newValue }),
+			}));
+		});
+	};
+
 	for (const rolling of [false, true]) {
+		for (const result of ["success", "refusal", "failure"] as const) {
+			test(`${rolling ? "rolling" : "new"} staged pins follow other tabs without changing the pending send on ${result}`, async () => {
+				notes = [noteRow("Shopping"), noteRow("Plans"), noteRow("Later")];
+				const scope = rolling ? "rolling" : "new";
+				const shopping = { id: "n-shopping", title: "Shopping", owner: "Global" };
+				const plans = { id: "n-plans", title: "Plans", owner: "Global" };
+				const later = { id: "n-later", title: "Later", owner: "Global" };
+				if (rolling) {
+					win.history.replaceState(null, "", "/app/rolling");
+					if (result !== "failure") rollingReply = { conversationId: "app/roll-first", rolled: true };
+				} else if (result === "failure") failCreate = true;
+				await mount();
+				expect(notesTrigger()?.getAttribute("aria-label")).toBe("Notes");
+				await changePinsInOtherTab(scope, [shopping, plans]);
+				expect(notesTrigger()?.getAttribute("aria-label")).toBe("Notes, 2 pinned");
+				await changePinsInOtherTab(scope, []);
+				expect(notesTrigger()?.getAttribute("aria-label")).toBe("Notes");
+				await changePinsInOtherTab(scope, [plans]);
+				expect(notesTrigger()?.getAttribute("aria-label")).toBe("Notes, 1 pinned");
+
+				const gate = hold();
+				if (rolling) rollingHold = gate.promise;
+				else createHold = gate.promise;
+				if (result === "refusal") createRefusedNotes = ["n-plans"];
+				try {
+					await sendComposer("send the visible selection");
+					await changePinsInOtherTab(scope, [plans, later]);
+					expect(notesTrigger()?.getAttribute("aria-label")).toBe("Notes, 1 pinned");
+				} finally {
+					gate.resolve();
+					await settle();
+				}
+				const send = posts.find((p) => p.url === (rolling ? "/api/app/chat" : "/api/app/conversations"));
+				expect(send?.body).toMatchObject({ pinnedNoteIds: ["n-plans"] });
+				expect(loadStagedPins(scope)).toEqual(result === "failure" ? [plans, later] : [later]);
+				if (result !== "success") {
+					expect(composerText()).toBe("send the visible selection");
+					expect(notesTrigger()?.getAttribute("aria-label")).toBe(result === "failure" ? "Notes, 2 pinned" : "Notes, 1 pinned");
+				}
+			});
+		}
+
 		test(`${rolling ? "rolling" : "new"} staged pins survive remount and lock during a refused first send`, async () => {
 			notes = [noteRow("Shopping"), noteRow("Plans"), noteRow("Later")];
 			if (rolling) {

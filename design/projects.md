@@ -165,9 +165,11 @@ from a third party.
   own browser draft across reloads, not note bodies. The first send captures
   the selection and locks edits to that draft's pins until the request
   settles (operator, 2026-11-30, #1022). Notes remain readable, and another
-  draft's pins remain editable. On failure the selection and text remain
-  recoverable, except for refused notes as described below; on success only
-  the sent draft's selection clears. The first send creates the chat and its pins
+  draft's pins remain editable. Open tabs follow the saved selection when
+  not sending. On failure the selection and text remain recoverable, except
+  for refused notes as described below. On success only the pins sent are
+  cleared, so a send does not discard pins added from another tab after it
+  started. The first send creates the chat and its pins
   in one transaction, before the message is admitted, so the first turn
   carries the pin notice. A note the new chat could not pin refuses the
   whole create; the draft stays, and the refused notes are unpinned with a

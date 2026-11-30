@@ -29,6 +29,36 @@ afterEach(() => {
 	rmSync(home, { recursive: true, force: true });
 });
 
+function holdFileStats(file: string, count: number) {
+	const gates = Array.from({ length: count }, () => ({
+		entered: Promise.withResolvers<boolean>(),
+		release: Promise.withResolvers<void>(),
+	}));
+	let visits = 0;
+	const lstat = fs.lstat;
+	const gatedStat = async (...args: Parameters<typeof lstat>) => {
+		const [path] = args;
+		const gate = path === file ? gates[visits++] : undefined;
+		if (gate !== undefined) {
+			gate.entered.resolve(true);
+			await gate.release.promise;
+		}
+		return lstat(...args);
+	};
+	const stat = spyOn(fs, "lstat").mockImplementation(gatedStat as typeof lstat);
+	return {
+		gates,
+		async restoreAfter(running: Promise<unknown>) {
+			for (const gate of gates) gate.release.resolve();
+			try {
+				await running;
+			} finally {
+				stat.mockRestore();
+			}
+		},
+	};
+}
+
 describe("bash", () => {
 	test("advertises the read-only doctor — the workspace form keeps ../doctor, other cwds get the shim absolute", () => {
 		// The workspace form: ../doctor resolves from the deployment
@@ -170,22 +200,7 @@ describe("bash", () => {
 		const tool = bashTool(home, home, {
 			skillWrites: { dirs: [skills], conversation: "c", record: (name) => records.push(name) },
 		});
-		const gates = Array.from({ length: 2 }, () => ({
-			entered: Promise.withResolvers<boolean>(),
-			release: Promise.withResolvers<void>(),
-		}));
-		let visits = 0;
-		const lstat = fs.lstat;
-		const gatedStat = async (...args: Parameters<typeof lstat>) => {
-			const [path] = args;
-			const gate = path === file ? gates[visits++] : undefined;
-			if (gate !== undefined) {
-				gate.entered.resolve(true);
-				await gate.release.promise;
-			}
-			return lstat(...args);
-		};
-		const stat = spyOn(fs, "lstat").mockImplementation(gatedStat as typeof lstat);
+		const { gates, restoreAfter } = holdFileStats(file, 2);
 		const running = Promise.resolve(tool.execute({ command: "echo changed >> skills/demo/node_modules/file" }, opts));
 		try {
 			const finished = running.then(() => false);
@@ -198,11 +213,38 @@ describe("bash", () => {
 			expect(await running).toMatchObject({ exit_code: 0 });
 			expect(records).toEqual(["demo"]);
 		} finally {
-			for (const gate of gates) gate.release.resolve();
+			await restoreAfter(running);
+		}
+	});
+
+	test("cancelling during the first skill scan does not spawn the shell", async () => {
+		const skills = join(home, "skills");
+		const file = join(skills, "demo", "SKILL.md");
+		mkdirSync(join(skills, "demo"), { recursive: true });
+		writeFileSync(file, "original\n");
+		const records: string[] = [];
+		const tool = bashTool(home, home, {
+			skillWrites: { dirs: [skills], conversation: "c", record: (name) => records.push(name) },
+		});
+		const { gates: [gate], restoreAfter } = holdFileStats(file, 1);
+		const spawn = spyOn(Bun, "spawn");
+		const controller = new AbortController();
+		const command = "echo changed >> skills/demo/SKILL.md";
+		const running = Promise.resolve(tool.execute({ command }, { ...opts, abortSignal: controller.signal }));
+		try {
+			expect(await Promise.race([gate!.entered.promise, running.then(() => false)])).toBe(true);
+			controller.abort();
+			gate!.release.resolve();
+			const result = await running;
+			expect(spawn.mock.calls.some(([args]) => Array.isArray(args) && args[2] === command)).toBe(false);
+			expect(result).toEqual({ error: "bash cancelled before starting" });
+			expect(readFileSync(file, "utf8")).toBe("original\n");
+			expect(records).toEqual([]);
+		} finally {
 			try {
-				await running;
+				await restoreAfter(running);
 			} finally {
-				stat.mockRestore();
+				spawn.mockRestore();
 			}
 		}
 	});

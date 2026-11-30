@@ -147,11 +147,14 @@ export const bashTool = (
 			} catch (err) {
 				log.error("skill write snapshot failed", err, { tool: "bash", toolCallId, phase: "before" });
 			}
+			if (abortSignal?.aborted === true) {
+				log.info("bash cancelled before spawn", { toolCallId });
+				return { error: "bash cancelled before starting" };
+			}
 			const binding = commands ? commandBindingFor(bashToolRef) : undefined;
 			const nested = commands ? new AbortController() : undefined;
 			const forwardAbort = (): void => nested?.abort(abortSignal?.reason);
-			if (nested !== undefined && abortSignal?.aborted) forwardAbort();
-			else if (nested !== undefined) abortSignal?.addEventListener("abort", forwardAbort, { once: true });
+			if (nested !== undefined) abortSignal?.addEventListener("abort", forwardAbort, { once: true });
 			const runtime = commands
 				? commandRuntime({
 						tools: binding?.tools ?? {},

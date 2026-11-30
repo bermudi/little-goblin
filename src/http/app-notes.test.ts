@@ -61,6 +61,7 @@ describe("app notes", () => {
 			const list = async (url: string) => await (await call(url)).json() as ChatNotePinsView;
 			expect((await list(`${path}?q=reading`)).matches.map(({ id }) => id)).toEqual([note.id]);
 			expect((await list(`${path}?q=read`)).matches.map(({ id }) => id)).toEqual([note.id]);
+			expect((await list(`${path}?q=readin`)).matches.map(({ id }) => id)).toEqual([note.id]);
 			expect((await list(`${path}?q=ead`)).matches).toEqual([]);
 			expect((await list(path)).matches).toEqual([]);
 			expect((await list(`${path}?q=%22%22`)).matches).toEqual([]);
@@ -94,6 +95,7 @@ describe("app notes", () => {
 				((await (await call(`/api/app/note-pin-candidates?${query}`)).json()) as ChatNotePinCandidates).matches.map(({ id }) => id);
 			expect(await candidates("q=reading")).toEqual([note.id]);
 			expect(await candidates("q=read")).toEqual([note.id]);
+			expect(await candidates("q=readi")).toEqual([note.id]);
 			expect(await candidates("q=read%20li")).toEqual([note.id]);
 			expect(await candidates("q=%22read%22")).toEqual([note.id]);
 			expect(await candidates("q=%2B%2B%2B")).toEqual([]);

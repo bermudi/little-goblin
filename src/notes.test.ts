@@ -271,6 +271,22 @@ describe("search and scope", () => {
 		expect(found("toothbrush")).toEqual([]);
 	});
 
+	test("word-start note search follows the words as written in titles and bodies", () => {
+		const { notes, store } = setup();
+		try {
+			const row = notes.create({ title: "Reading list", body: "Running route" });
+			const hits = (q: string) => notes.list({ q }).map(({ id }) => id);
+			for (const q of ["read", "readi", "readin", "reading", "run", "runni", "running"]) {
+				expect(hits(q)).toEqual([row.id]);
+			}
+			for (const q of ["readings", "runs", "eadin", "unnin"]) {
+				expect(hits(q)).toEqual([]);
+			}
+		} finally {
+			store.close();
+		}
+	});
+
 	test("a query that strips to nothing matches nothing — never the full list", () => {
 		const { notes } = setup();
 		notes.create({ title: "packing list", body: "passport adapter" });

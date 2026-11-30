@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import * as fs from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { paths } from "../../home-layout.ts";
@@ -162,29 +163,47 @@ describe("bash", () => {
 	test("other work runs while the before and after skill scans are in progress", async () => {
 		const skills = join(home, "skills");
 		const nested = join(skills, "demo", "node_modules");
+		const file = join(nested, "file");
 		mkdirSync(nested, { recursive: true });
-		for (let i = 0; i < 2000; i++) writeFileSync(join(nested, `file-${i}`), "x");
+		writeFileSync(file, "original\n");
 		const records: string[] = [];
 		const tool = bashTool(home, home, {
 			skillWrites: { dirs: [skills], conversation: "c", record: (name) => records.push(name) },
 		});
-		let beforeTicks = 0;
-		let afterTicks = 0;
-		const timer = setInterval(() => {
-			if (existsSync(join(home, "started"))) afterTicks++;
-			else beforeTicks++;
-		}, 0);
+		const gates = Array.from({ length: 2 }, () => ({
+			entered: Promise.withResolvers<boolean>(),
+			release: Promise.withResolvers<void>(),
+		}));
+		let visits = 0;
+		const lstat = fs.lstat;
+		const gatedStat = async (...args: Parameters<typeof lstat>) => {
+			const [path] = args;
+			const gate = path === file ? gates[visits++] : undefined;
+			if (gate !== undefined) {
+				gate.entered.resolve(true);
+				await gate.release.promise;
+			}
+			return lstat(...args);
+		};
+		const stat = spyOn(fs, "lstat").mockImplementation(gatedStat as typeof lstat);
+		const running = Promise.resolve(tool.execute({ command: "echo changed >> skills/demo/node_modules/file" }, opts));
 		try {
-			const result = (await tool.execute({
-				command: "touch started; echo changed >> skills/demo/node_modules/file-0",
-			}, opts)) as BashResult;
-			expect(result.exit_code).toBe(0);
+			const finished = running.then(() => false);
+			for (const [i, gate] of gates.entries()) {
+				expect(await Promise.race([gate.entered.promise, finished])).toBe(true);
+				expect(readFileSync(file, "utf8")).toBe(i === 0 ? "original\n" : "original\nchanged\n");
+				expect(records).toEqual([]);
+				gate.release.resolve();
+			}
+			expect(await running).toMatchObject({ exit_code: 0 });
 			expect(records).toEqual(["demo"]);
-			expect(beforeTicks).toBeGreaterThan(0);
-			expect(afterTicks).toBeGreaterThan(0);
-			expect(beforeTicks + afterTicks).toBeGreaterThan(2);
 		} finally {
-			clearInterval(timer);
+			for (const gate of gates) gate.release.resolve();
+			try {
+				await running;
+			} finally {
+				stat.mockRestore();
+			}
 		}
 	});
 

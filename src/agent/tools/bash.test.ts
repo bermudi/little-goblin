@@ -159,6 +159,35 @@ describe("bash", () => {
 		}
 	});
 
+	test("other work runs while the before and after skill scans are in progress", async () => {
+		const skills = join(home, "skills");
+		const nested = join(skills, "demo", "node_modules");
+		mkdirSync(nested, { recursive: true });
+		for (let i = 0; i < 2000; i++) writeFileSync(join(nested, `file-${i}`), "x");
+		const records: string[] = [];
+		const tool = bashTool(home, home, {
+			skillWrites: { dirs: [skills], conversation: "c", record: (name) => records.push(name) },
+		});
+		let beforeTicks = 0;
+		let afterTicks = 0;
+		const timer = setInterval(() => {
+			if (existsSync(join(home, "started"))) afterTicks++;
+			else beforeTicks++;
+		}, 0);
+		try {
+			const result = await tool.execute({
+				command: "touch started; echo changed >> skills/demo/node_modules/file-0",
+			}, opts);
+			expect(result.exit_code).toBe(0);
+			expect(records).toEqual(["demo"]);
+			expect(beforeTicks).toBeGreaterThan(0);
+			expect(afterTicks).toBeGreaterThan(0);
+			expect(beforeTicks + afterTicks).toBeGreaterThan(2);
+		} finally {
+			clearInterval(timer);
+		}
+	});
+
 	test("a flooded stream is reported as truncated, not silently cut", async () => {
 		const t = bashTool("/tmp");
 		const started = Date.now();

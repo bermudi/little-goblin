@@ -1,13 +1,23 @@
 import { z } from "zod";
 import { draftSchema, emptyDraft, isEmptyDraft, sameDraft, textDraft, type Draft } from "./chat/draft.ts";
 
+const PIN_SCHEMA = z.object({
+	id: z.string().min(1).max(200),
+	title: z.string().min(1).max(200),
+	owner: z.string().min(1).max(200),
+}).strict();
+const PINS_SCHEMA = z.array(PIN_SCHEMA).refine((pins) => new Set(pins.map((pin) => pin.id)).size === pins.length);
+type StagedPin = z.infer<typeof PIN_SCHEMA>;
+
 const DRAFT_SCHEMA = z
 	.object({
 		version: z.literal(2),
 		scope: z.string().min(1),
 		draft: draftSchema,
+		pins: PINS_SCHEMA.optional(),
 	})
-	.strict();
+	.strict()
+	.refine((record) => record.pins === undefined || record.scope === "new" || record.scope === "rolling");
 
 const LEGACY_SCHEMA = z
 	.object({
@@ -24,7 +34,7 @@ const key = (scope: string): string => `${PREFIX}${encodeURIComponent(scope)}`;
 // left in place. Corrupt-record errors are FIXED strings — parser and
 // validator messages can quote the stored payload, which is draft
 // prose and never belongs in a diagnostic.
-export function loadComposerDraft(scope: string): Draft | null {
+function loadRecord(scope: string): { draft: Draft; pins: StagedPin[] } | null {
 	let raw: string | null;
 	try {
 		raw = localStorage.getItem(key(scope));
@@ -42,20 +52,28 @@ export function loadComposerDraft(scope: string): Draft | null {
 	if (res.success) {
 		if (res.data.scope !== scope)
 			throw new Error("stored composer draft belongs to a different composer");
-		return res.data.draft;
+		return { draft: res.data.draft, pins: res.data.pins ?? [] };
 	}
 	const legacy = LEGACY_SCHEMA.safeParse(parsed);
 	if (legacy.success) {
 		if (legacy.data.scope !== scope)
 			throw new Error("stored composer draft belongs to a different composer");
-		return textDraft(legacy.data.text);
+		return { draft: textDraft(legacy.data.text), pins: [] };
 	}
 	throw new Error("stored composer draft fails the record shape");
 }
 
-export function saveComposerDraft(scope: string, draft: Draft): void {
+export function loadComposerDraft(scope: string): Draft | null {
+	return loadRecord(scope)?.draft ?? null;
+}
+
+export function loadStagedPins(scope: "new" | "rolling"): StagedPin[] {
+	return loadRecord(scope)?.pins ?? [];
+}
+
+function saveRecord(scope: string, draft: Draft, pins: StagedPin[]): void {
 	const k = key(scope);
-	if (isEmptyDraft(draft)) {
+	if (isEmptyDraft(draft) && pins.length === 0) {
 		try {
 			localStorage.removeItem(k);
 		} catch (e) {
@@ -63,12 +81,28 @@ export function saveComposerDraft(scope: string, draft: Draft): void {
 		}
 		return;
 	}
-	const serialized = JSON.stringify(DRAFT_SCHEMA.parse({ version: 2, scope, draft }));
+	const serialized = JSON.stringify(DRAFT_SCHEMA.parse({
+		version: 2, scope, draft, ...(pins.length === 0 ? {} : { pins }),
+	}));
 	try {
 		localStorage.setItem(k, serialized);
 	} catch (e) {
 		throw new Error(`localStorage write failed: ${e instanceof Error ? e.message : String(e)}`);
 	}
+}
+
+export function saveComposerDraft(scope: string, draft: Draft): void {
+	let pins: StagedPin[] = [];
+	try {
+		pins = loadRecord(scope)?.pins ?? [];
+	} catch {}
+	saveRecord(scope, draft, pins);
+}
+
+export function saveStagedPins(scope: "new" | "rolling", pins: StagedPin[]): void {
+	if (scope !== "new" && scope !== "rolling") throw new Error("unsupported staged pin scope");
+	const record = loadRecord(scope);
+	saveRecord(scope, record?.draft ?? emptyDraft(), pins);
 }
 
 export function moveComposerDraft(from: string, to: string): boolean {

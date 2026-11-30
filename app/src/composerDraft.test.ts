@@ -6,7 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
-import { loadComposerDraft, moveComposerDraft, saveComposerDraft } from "./composerDraft.ts";
+import { loadComposerDraft, loadStagedPins, moveComposerDraft, saveComposerDraft, saveStagedPins } from "./composerDraft.ts";
 import { emptyDraft, textDraft, unsentRemainder, type Draft } from "./chat/draft.ts";
 
 const win = new Window();
@@ -52,6 +52,30 @@ const chipDraft: Draft = {
 };
 
 describe("composerDraft", () => {
+	test("staged pins share their draft record and survive text writes and empty text", () => {
+		const pins = [{ id: "note-1", title: "Shopping", owner: "Global" }];
+		saveStagedPins("new", pins);
+		saveComposerDraft("new", textDraft("hello"));
+		saveComposerDraft("rolling", textDraft("other"));
+		expect(loadStagedPins("new")).toEqual(pins);
+		expect(loadStagedPins("rolling")).toEqual([]);
+		saveComposerDraft("new", emptyDraft());
+		expect(loadStagedPins("new")).toEqual(pins);
+		expect(loadComposerDraft("new")).toEqual(emptyDraft());
+		saveStagedPins("new", []);
+		expect(storage.getItem("goblin.composer-draft.v1:new")).toBeNull();
+		expect(loadComposerDraft("rolling")).toEqual(textDraft("other"));
+	});
+
+	test("staged pin records reject malformed, duplicate, and unsupported data", () => {
+		const key = "goblin.composer-draft.v1:new";
+		for (const pins of [[{ id: "n", title: "T", owner: "O", body: "secret" }], [{ id: "n", title: "T", owner: "O" }, { id: "n", title: "T", owner: "O" }]]) {
+			storage.setItem(key, JSON.stringify({ version: 2, scope: "new", draft: emptyDraft(), pins }));
+			expect(() => loadStagedPins("new")).toThrow("stored composer draft fails the record shape");
+		}
+		storage.setItem("goblin.composer-draft.v1:bot-chat%3Abot-1", JSON.stringify({ version: 2, scope: "bot-chat:bot-1", draft: emptyDraft(), pins: [{ id: "n", title: "T", owner: "O" }] }));
+		expect(() => loadComposerDraft("bot-chat:bot-1")).toThrow("stored composer draft fails the record shape");
+	});
 	test("moveComposerDraft moves the record", () => {
 		const draft = textDraft("typed text");
 		saveComposerDraft("a", draft);

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { lstatSync, readdirSync } from "node:fs";
+import { lstat, readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve, relative, sep } from "node:path";
 import { defineTool } from "../../tool.ts";
@@ -31,30 +31,30 @@ type Fingerprint = string;
 
 const isMissing = (err: unknown): boolean => (err as NodeJS.ErrnoException).code === "ENOENT";
 
-function skillSnapshot(dirs: string[]): Map<string, Fingerprint> {
+async function skillSnapshot(dirs: string[]): Promise<Map<string, Fingerprint>> {
 	const snapshot = new Map<string, Fingerprint>();
-	dirs.forEach((dir, dirIndex) => {
+	for (const [dirIndex, dir] of dirs.entries()) {
 		let names: string[];
 		try {
-			names = readdirSync(dir);
+			names = await readdir(dir);
 		} catch (err) {
-			if (isMissing(err)) return;
+			if (isMissing(err)) continue;
 			throw err;
 		}
 		for (const name of names) {
 			if (!skillNameSchema.safeParse(name).success) continue;
 			const root = join(dir, name);
 			try {
-				if (!lstatSync(root).isDirectory()) continue;
+				if (!(await lstat(root)).isDirectory()) continue;
 			} catch (err) {
 				if (isMissing(err)) continue;
 				throw err;
 			}
 			const files: [string, number, number][] = [];
-			const walk = (path: string): boolean => {
+			const walk = async (path: string): Promise<boolean> => {
 				let entries: string[];
 				try {
-					entries = readdirSync(path);
+					entries = await readdir(path);
 				} catch (err) {
 					if (isMissing(err)) return false;
 					throw err;
@@ -63,23 +63,23 @@ function skillSnapshot(dirs: string[]): Map<string, Fingerprint> {
 					const abs = join(path, entry);
 					let stat;
 					try {
-						stat = lstatSync(abs);
+						stat = await lstat(abs);
 					} catch (err) {
 						if (isMissing(err)) continue;
 						throw err;
 					}
 					if (stat.isSymbolicLink()) continue;
 					const rel = relative(root, abs).split(sep).join("/");
-					if (stat.isDirectory()) walk(abs);
+					if (stat.isDirectory()) await walk(abs);
 					else if (stat.isFile()) files.push([rel, stat.size, stat.mtimeMs]);
 				}
 				return true;
 			};
-			if (!walk(root)) continue;
+			if (!(await walk(root))) continue;
 			files.sort(([a], [b]) => a.localeCompare(b));
 			snapshot.set(`${dirIndex}/${name}`, JSON.stringify(files));
 		}
-	});
+	}
 	return snapshot;
 }
 
@@ -143,7 +143,7 @@ export const bashTool = (
 			const { abortSignal, toolCallId } = options;
 			let before: Map<string, Fingerprint> | undefined;
 			try {
-				if (hooks.skillWrites !== undefined) before = skillSnapshot(hooks.skillWrites.dirs);
+				if (hooks.skillWrites !== undefined) before = await skillSnapshot(hooks.skillWrites.dirs);
 			} catch (err) {
 				log.error("skill write snapshot failed", err, { tool: "bash", toolCallId, phase: "before" });
 			}
@@ -201,7 +201,7 @@ export const bashTool = (
 				}
 				if (before !== undefined && hooks.skillWrites !== undefined) {
 					try {
-						recordSkillWrites(before, skillSnapshot(hooks.skillWrites.dirs), hooks.skillWrites, toolCallId);
+						recordSkillWrites(before, await skillSnapshot(hooks.skillWrites.dirs), hooks.skillWrites, toolCallId);
 					} catch (err) {
 						log.error("skill write snapshot or record failed", err, { tool: "bash", toolCallId, phase: "after" });
 					}

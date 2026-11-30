@@ -175,9 +175,9 @@ describe("bash", () => {
 			else beforeTicks++;
 		}, 0);
 		try {
-			const result = await tool.execute({
+			const result = (await tool.execute({
 				command: "touch started; echo changed >> skills/demo/node_modules/file-0",
-			}, opts);
+			}, opts)) as BashResult;
 			expect(result.exit_code).toBe(0);
 			expect(records).toEqual(["demo"]);
 			expect(beforeTicks).toBeGreaterThan(0);

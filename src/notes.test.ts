@@ -236,6 +236,12 @@ describe("replaceRanges", () => {
 });
 
 describe("search and scope", () => {
+	test("word-start note search finds groceries", () => {
+		const { notes } = setup();
+		const note = notes.create({ title: "Weekly groceries" });
+		expect(notes.list({ q: "groc" }).map((row) => row.id)).toEqual([note.id]);
+	});
+
 	test("FTS finds by title and body, and reflects updates and deletes", () => {
 		const { notes } = setup();
 		const n = notes.create({ title: "packing list", body: "passport adapter" });

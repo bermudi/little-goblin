@@ -1,6 +1,7 @@
 import { describe, expect, jest, test } from "bun:test";
-import { waitUntil } from "../testkit.ts";
+import { deferred, waitUntil } from "../testkit.ts";
 import { textModel } from "../testkit/fake-model.ts";
+import { sdkScript } from "../testkit/turn-script-sdk.ts";
 import { APP_TOKEN_NAME, setup } from "./app-testing.ts";
 
 interface EventReader {
@@ -119,10 +120,18 @@ describe("app conversation events", () => {
 	});
 
 	test("pending input is listed, announced, and can be removed before claim", async () => {
+		const gate = deferred<void>();
+		const entered = deferred<void>();
+		const model = sdkScript();
+		model.script({
+			kind: "hold",
+			parts: [{ type: "text", text: "first reply" }],
+			gate: gate.promise,
+			entered: () => entered.resolve(),
+		});
 		const { http, call, runtime, store } = setup({
 			token: APP_TOKEN_NAME,
-			deltas: ["one", "two", "three", "four", "five", "six"],
-			delayMs: 50,
+			scriptedModel: model,
 		});
 		try {
 			await call("/api/app/conversations", {
@@ -142,6 +151,7 @@ describe("app conversation events", () => {
 				}),
 			});
 			await waitUntil(() => runtime.conversationLive("app/pending-remove"), "first wire opens");
+			await entered.promise;
 			const submitted = await call("/api/app/chat", {
 				method: "POST",
 				headers: { "content-type": "application/json" },
@@ -172,12 +182,14 @@ describe("app conversation events", () => {
 			}>;
 			expect((await afterRemove).items).toEqual([]);
 			await reader.cancel();
+			gate.resolve();
 			await waitUntil(
 				() => store.history("app/pending-remove").some((message) => message.role === "assistant"),
 				"first reply completes",
 			);
 			expect(store.history("app/pending-remove").map((message) => message.id)).not.toContain("pending");
 		} finally {
+			gate.resolve();
 			http.stop();
 		}
 	});

@@ -185,14 +185,14 @@ export function openChatNotePins(db: Database) {
 	const search = db.query<PinNote, [string, string | null, string | null]>(`
 		SELECT ${noteSelect} FROM notes n ${ownerJoins}
 		WHERE ${available("n", "?")} AND (
-			? IS NULL OR n.rowid IN (SELECT rowid FROM notes_fts WHERE notes_fts MATCH ?)
+			? IS NULL OR n.rowid IN (SELECT rowid FROM notes_word_fts WHERE notes_word_fts MATCH ?)
 		)
 		ORDER BY n.updated_at DESC, n.id LIMIT 51
 	`);
 	const candidates = db.query<PinNote, [string | null, string | null]>(`
 		SELECT ${noteSelect} FROM notes n ${ownerJoins}
 		WHERE ${availableIn("n", "NULL", `'${LITTLE_GOBLIN_NOTE_OWNER}'`)} AND (
-			?1 IS NULL OR n.rowid IN (SELECT rowid FROM notes_fts WHERE notes_fts MATCH ?2)
+			?1 IS NULL OR n.rowid IN (SELECT rowid FROM notes_word_fts WHERE notes_word_fts MATCH ?2)
 		)
 		ORDER BY n.updated_at DESC, n.id LIMIT 51
 	`);

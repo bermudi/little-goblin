@@ -27,8 +27,9 @@ Proof: the row has the new title and it survives a reload.
 
 Create a second note the same way. Go back to Notes, check both rows,
 search for the start of a word in its title and check it appears; a
-middle-of-word fragment must not match. Clear the search, then
-choose Move to… → Global → Move, then filter to Global. Both rows should
+middle-of-word fragment must not match. Use “Reading list” to check that
+`read`, `readi`, `readin`, and `reading` all keep the note visible. Clear the
+search, then choose Move to… → Global → Move and filter to Global. Both rows should
 show Global. Select both again and archive them. In Archived, restore
 one and confirm permanent deletion of the other. Verify that Active shows
 the restored note, that neither list shows the deleted one, and check the

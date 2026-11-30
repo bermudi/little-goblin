@@ -239,20 +239,21 @@ describe("search and scope", () => {
 	test("word-start note search finds groceries", () => {
 		const { notes } = setup();
 		const note = notes.create({ title: "Weekly groceries" });
-		expect(notes.list({ q: "groc" }).map((row) => row.id)).toEqual([note.id]);
-		expect(notes.list({ q: "week groc" }).map((row) => row.id)).toEqual([note.id]);
-		expect(notes.list({ q: '"groc"' }).map((row) => row.id)).toEqual([note.id]);
-		expect(notes.list({ q: "groc*" }).map((row) => row.id)).toEqual([note.id]);
-		expect(notes.list({ q: "oceri" })).toEqual([]);
-		expect(notes.list({ q: "+++" })).toEqual([]);
-		expect(notes.list({ q: '""' })).toEqual([]);
-		expect(notes.list({ q: "" }).map((row) => row.id)).toEqual([note.id]);
-		expect(notes.list({ q: "groc", limit: 0 })).toEqual([]);
-		expect(notes.list({ q: "groc", owner: { botId: null } })).toEqual([]);
-		expect(notes.list({ q: "groc", reachableBy: "other" })).toEqual([]);
+		const list = (filter: Parameters<NoteStore["list"]>[0]) => notes.list({ ...filter, wordStart: true });
+		expect(list({ q: "groc" }).map((row) => row.id)).toEqual([note.id]);
+		expect(list({ q: "week groc" }).map((row) => row.id)).toEqual([note.id]);
+		expect(list({ q: '"groc"' }).map((row) => row.id)).toEqual([note.id]);
+		expect(list({ q: "groc*" }).map((row) => row.id)).toEqual([note.id]);
+		expect(list({ q: "oceri" })).toEqual([]);
+		expect(list({ q: "+++" })).toEqual([]);
+		expect(list({ q: '""' })).toEqual([]);
+		expect(list({ q: "" }).map((row) => row.id)).toEqual([note.id]);
+		expect(list({ q: "groc", limit: 0 })).toEqual([]);
+		expect(list({ q: "groc", owner: { botId: null } })).toEqual([]);
+		expect(list({ q: "groc", reachableBy: "other" })).toEqual([]);
 		notes.setArchived(note.id, true);
-		expect(notes.list({ q: "groc" })).toEqual([]);
-		expect(notes.list({ q: "groc", archived: true }).map((row) => row.id)).toEqual([note.id]);
+		expect(list({ q: "groc" })).toEqual([]);
+		expect(list({ q: "groc", archived: true }).map((row) => row.id)).toEqual([note.id]);
 	});
 
 	test("FTS finds by title and body, and reflects updates and deletes", () => {
@@ -275,15 +276,64 @@ describe("search and scope", () => {
 		const { notes, store } = setup();
 		try {
 			const row = notes.create({ title: "Reading list", body: "Running route" });
-			const hits = (q: string) => notes.list({ q }).map(({ id }) => id);
+			const hits = (q: string) => notes.list({ q, wordStart: true }).map(({ id }) => id);
 			for (const q of ["read", "readi", "readin", "reading", "run", "runni", "running"]) {
 				expect(hits(q)).toEqual([row.id]);
 			}
 			for (const q of ["readings", "runs", "eadin", "unnin"]) {
 				expect(hits(q)).toEqual([]);
 			}
+			expect(notes.list({ q: "runs" }).map(({ id }) => id)).toEqual([row.id]);
 		} finally {
 			store.close();
+		}
+	});
+
+	test("word-start search backfills an old database and follows later writes after reopening", () => {
+		const path = join(useHome("goblin-notes-upgrade-"), "notes.sqlite");
+		const legacy = new Database(path);
+		try {
+			legacy.exec(`
+				CREATE TABLE notes (
+					id TEXT PRIMARY KEY, project_id TEXT, title TEXT NOT NULL, body_md TEXT NOT NULL,
+					rev INTEGER NOT NULL, last_source TEXT NOT NULL, pinned_at TEXT,
+					archived_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+				);
+				CREATE VIRTUAL TABLE notes_fts USING fts5(
+					title, body_md, content='notes', content_rowid='rowid', tokenize='porter'
+				);
+				INSERT INTO notes (id, title, body_md, rev, last_source, created_at, updated_at)
+				VALUES ('existing', 'Reading list', 'Running route', 7, 'app', 'a', 'a');
+				INSERT INTO notes_fts(notes_fts) VALUES('rebuild');
+			`);
+		} finally {
+			legacy.close();
+		}
+
+		const store = openStore(path);
+		let created: string;
+		try {
+			const notes = openNotes(store);
+			expect(notes.list({ q: "readin", wordStart: true })).toMatchObject([{ id: "existing", rev: 7 }]);
+			expect(notes.list({ q: "runs" })).toMatchObject([{ id: "existing", rev: 7 }]);
+			notes.write("existing", { body: "Hiking route" }, "app");
+			expect(notes.list({ q: "runni", wordStart: true })).toEqual([]);
+			expect(notes.list({ q: "hikin", wordStart: true })).toMatchObject([{ id: "existing", rev: 8 }]);
+			notes.setArchived("existing", true);
+			notes.delete("existing");
+			created = notes.create({ title: "Reading again" }).id;
+		} finally {
+			store.close();
+		}
+
+		const reopened = openStore(path);
+		try {
+			const notes = openNotes(reopened);
+			expect(notes.list({ q: "readin", wordStart: true }).map(({ id }) => id)).toEqual([created]);
+			expect(notes.list({ q: "hikin", wordStart: true })).toEqual([]);
+			expect(notes.list({ q: "read" }).map(({ id }) => id)).toEqual([created]);
+		} finally {
+			reopened.close();
 		}
 	});
 

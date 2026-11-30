@@ -153,7 +153,7 @@ export function noteListBody(
 ): AppNoteList {
 	const rows = deps.notes.list({
 		owner: query.owner,
-		...(query.q !== null && query.q !== "" ? { q: query.q } : {}),
+		...(query.q !== null && query.q !== "" ? { q: query.q, wordStart: true } : {}),
 		...(query.archivedOnly ? { archived: true } : {}),
 		limit: NOTE_LIST_LIMIT + 1,
 	});

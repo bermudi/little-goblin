@@ -12,11 +12,47 @@ only throwaway text in the **API key** field. The field is masked. Press
 Enter in the field or click **Save to Proton Pass**. The card says
 **Saved to Proton Pass** and a new turn starts with the `pass://`
 reference only. After reload, the card still says **Saved to Proton
-Pass**. Send `[request-secret Backup service]` and select **Dismiss
-request**. It closes without a write or a continuation.
+Pass**. Save a second throwaway key and check that its `pass://` reference
+differs from the first. Open a third request and select **Dismiss request**.
+It closes without a write or a continuation.
 
 Check `state/fake-task-pass.log` in the isolated home: there is one
-`create` entry for the saved request. Check the state database and logs
-for the absence of the submitted text. In the automated app test,
-the fake model's actual request body is checked too. This proves the app
-path through a fake CLI, not live Proton Pass writes, grants or resolution.
+`create` entry per saved request. Check the state database and logs for the
+absence of the submitted text. For a manual model-context check, put a
+local logging proxy in front of the fake model and inspect the full request
+bodies. `fake-model.log` records request lines only, not bodies. Capture
+throwaway inputs only. The automated app test inspects requests directly
+at the fake model boundary.
+
+## Use a saved reference
+
+The automated app test runs the real Bash tool with two saved references.
+It checks that the child command gets the correct values and that neither
+value reaches the model, chat or logs. To check one reference manually
+from a shell, copy just the fake `pass://` reference into `REF`:
+
+```sh
+(
+  cd /tmp/goblin-verify/issue-1011/state || exit
+  env -i PATH="$PATH" PROTON_PASS_SESSION_DIR="$PWD/pass-cli-key-form" \
+    PROTON_PASS_AGENT_REASON="Verify the isolated key form" API_KEY="$REF" \
+    ../fake-task-bin/pass-cli run -- /bin/bash -c \
+    '[[ -n "$API_KEY" && "$API_KEY" != pass://* ]] && printf "Reference resolved\n"'
+)
+```
+
+This uses only the fake CLI, not live Proton Pass writes, grants or resolution.
+
+## Failure modes
+
+Write one mode into `state/fake-task-pass-mode` in the isolated home. Use a
+fresh request for each failed save. Empty the file to restore normal behavior.
+
+| Mode | Fake response | Expected app result |
+| --- | --- | --- |
+| `failed` | Create returns the throwaway value on stdout and stderr, then exits nonzero. | Save is uncertain; the value is not shown or logged. |
+| `echo` | Create exits zero but returns the throwaway value instead of an item ID. | Save is uncertain; the value is not used as a reference. |
+| `owner` | Session reports a non-Agent token. | Save is blocked before create; the request stays open. |
+| `other` | Session reports a different Agent. | Save is blocked before create; the request stays open. |
+
+Stop the isolated app with `bun run try down issue-1011`.

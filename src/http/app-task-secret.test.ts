@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { bashTool } from "../agent/tools/bash.ts";
@@ -8,7 +8,7 @@ import { appAddress } from "../conversation-address.ts";
 import { setLogFile } from "../log.ts";
 import { makeTaskPass } from "../task-pass.ts";
 import { deferred, waitUntil } from "../testkit.ts";
-import { fakeTaskRef, fakeTaskShare, prepareFakeTaskPass } from "../testkit/prepare-fake-task-pass.ts";
+import { fakeTaskShare, prepareFakeTaskPass } from "../testkit/prepare-fake-task-pass.ts";
 import { sdkScript } from "../testkit/turn-script-sdk.ts";
 import { APP_TOKEN_NAME, setup } from "./app-testing.ts";
 import type { AppAttentionResponse } from "./app-wire.ts";
@@ -18,6 +18,7 @@ const makeKey = () => randomBytes(30).toString("hex");
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 const post = (body: unknown): RequestInit => ({ method: "POST", headers, body: JSON.stringify(body) });
 const reference = new RegExp(`pass://${fakeTaskShare}/[A-Za-z0-9_-]{16,256}/api_key`, "g");
+const stubRef = `pass://${fakeTaskShare}/stub-item-1011-aa/api_key`;
 
 type SetupOptions = NonNullable<Parameters<typeof setup>[0]>;
 
@@ -101,7 +102,7 @@ test("private keys resume as distinct references and reach only the command; rea
 		expect(await (await app.call(path, data)).json()).toEqual({ state: "saved" });
 		await waitUntil(() => app.model.calls() === 3 && !app.runtime.busy(app.conv.id), "reference wakes the same chat");
 		const ref = z.string().parse(app.model.requests()[2]?.match(reference)?.at(-1));
-		expect(JSON.stringify(app.store.history(app.conv.id))).toContain(ref);
+		expect(JSON.stringify(app.store.history(app.conv.id)).includes(ref)).toBe(true);
 		expect(app.store.db.query("SELECT memory_eligible FROM events WHERE role = 'user' ORDER BY seq DESC LIMIT 1").get()).toEqual({
 			memory_eligible: 0,
 		});
@@ -113,8 +114,8 @@ test("private keys resume as distinct references and reach only the command; rea
 		expect(await (await app.call(path2, post({ action: "submit", value: key2 }))).json()).toEqual({ state: "saved" });
 		await waitUntil(() => app.model.calls() === 6 && !app.runtime.busy(app.conv.id), "second reference wakes the same chat");
 		const ref2 = z.string().parse(app.model.requests()[5]?.match(reference)?.at(-1));
-		expect(ref2).not.toBe(ref);
-		expect(JSON.stringify(app.store.history(app.conv.id))).toContain(ref2);
+		expect(ref2 === ref).toBe(false);
+		expect(JSON.stringify(app.store.history(app.conv.id)).includes(ref2)).toBe(true);
 
 		const command = `env -i PATH="$PATH" PROTON_PASS_SESSION_DIR="$PWD/pass-cli-key-form" ` +
 			`PROTON_PASS_AGENT_REASON="Test the saved API key references" FIRST_KEY='${ref}' SECOND_KEY='${ref2}' ` +
@@ -127,32 +128,43 @@ test("private keys resume as distinct references and reach only the command; rea
 		);
 		await app.chat("use-keys", "Use both saved references.");
 		await waitUntil(() => app.model.calls() === 8 && !app.runtime.busy(app.conv.id), "key consumer finishes");
-		expect(app.model.requests()[6]).toContain(ref);
-		expect(app.model.requests()[6]).toContain(ref2);
-		expect(app.model.requests()[7]).toContain("Command used both references.");
-		expect(JSON.parse(readFileSync(join(state, "consumed-hashes"), "utf8"))).toEqual([digest(key), digest(key2)]);
+		expect(app.model.requests()[6]?.includes(ref)).toBe(true);
+		expect(app.model.requests()[6]?.includes(ref2)).toBe(true);
+		expect(app.model.requests()[7]?.includes("Command used both references.")).toBe(true);
+		expect(readFileSync(join(state, "consumed-hashes"), "utf8") === JSON.stringify([digest(key), digest(key2)])).toBe(true);
 
-		const path3 = await app.request("request-3");
-		const failedKey = makeKey();
-		writeFileSync(mode, "failed");
-		const failure = await app.call(path3, post({ action: "submit", value: failedKey }));
-		const result = await failure.text();
-		expect(JSON.parse(result)).toEqual({ state: "uncertain" });
-		expect(result.includes(failedKey)).toBe(false);
-		expect(readFileSync(log, "utf8").includes(failedKey)).toBe(false);
-		expect(await (await app.call(path3, post({ action: "submit", value: failedKey }))).json()).toEqual({ state: "uncertain" });
-		expect(readFileSync(cliLog, "utf8").match(/^create Weather service /gm)).toHaveLength(3);
-		expect(app.model.calls()).toBe(10);
-
-		for (const text of [...app.model.callOptions(), JSON.stringify(app.store.history(app.conv.id)),
-			readFileSync(log, "utf8"), readFileSync(cliLog, "utf8")]) {
-			for (const value of [key, key2, failedKey]) expect(text.includes(value)).toBe(false);
+		const values = [key, key2];
+		for (const failureMode of ["failed", "echo"]) {
+			const path = await app.request(`request-${failureMode}`);
+			const value = makeKey();
+			values.push(value);
+			writeFileSync(mode, failureMode);
+			const data = post({ action: "submit", value });
+			for (let attempt = 0; attempt < 2; attempt++) {
+				const result = await (await app.call(path, data)).text();
+				expect(result.includes(value)).toBe(false);
+				expect(JSON.parse(result)).toEqual({ state: "uncertain" });
+			}
 		}
-		for (const name of ["goblin.sqlite", "goblin.sqlite-wal"]) {
-			const file = join(app.home, name);
+		expect(readFileSync(cliLog, "utf8").match(/^create Weather service /gm)).toHaveLength(4);
+		expect(app.model.calls()).toBe(12);
+
+		const chat = await app.call("/api/app/conversations/weather/messages");
+		expect(chat.status).toBe(200);
+		const chatBody = await chat.text();
+		expect(chatBody.includes("Use both saved references.")).toBe(true);
+		for (const text of [chatBody, ...app.model.callOptions(), JSON.stringify(app.store.history(app.conv.id)),
+			readFileSync(log, "utf8"), readFileSync(cliLog, "utf8")]) {
+			for (const value of values) expect(text.includes(value)).toBe(false);
+		}
+		const session = join(state, "pass-cli-key-form");
+		const items = readdirSync(session).filter((name) => name.startsWith("item-"));
+		expect(items).toHaveLength(2);
+		for (const file of [join(app.home, "goblin.sqlite"), join(app.home, "goblin.sqlite-wal"),
+			...items.map((name) => join(session, name))]) {
 			if (existsSync(file)) {
 				const bytes = readFileSync(file);
-				for (const value of [key, key2, failedKey]) expect(bytes.includes(Buffer.from(value))).toBe(false);
+				for (const value of values) expect(bytes.includes(Buffer.from(value))).toBe(false);
 			}
 		}
 	} finally {
@@ -175,7 +187,7 @@ test("dismissal and transcript rewinds revoke a key submission held in preflight
 			async prepare() {
 				given.resolve();
 				await release.promise;
-				return { create: async () => { writes++; return fakeTaskRef; } };
+				return { create: async () => { writes++; return stubRef; } };
 			},
 		}),
 	});
@@ -216,7 +228,7 @@ test("stopping a chat during a Pass write does not restart it; real Proton Pass 
 				async create() {
 					writing.resolve();
 					await release.promise;
-					return fakeTaskRef;
+					return stubRef;
 				},
 			}),
 		}),

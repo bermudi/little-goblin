@@ -42,6 +42,23 @@ arbitrary same-user code. Local snapshot reads do not create remote audit
 events. A failed sync can retain old keys; upstream rotation or revocation
 is the authority change. Grant narrowly.
 
+### Keys requested in chat (2026-11-28, #1011)
+
+Submitting the app's private key form is the operator's provisioning act.
+It creates one item in the dedicated Goblin vault in Proton Pass. The
+operator creates the vault, grants Goblin's agent editor access, and views,
+renames or deletes items in Proton Pass. The operator confirmed on
+2026-12-01 that the vault exists. Adding every item by hand in Proton Pass
+was rejected because it interrupts the task.
+
+The form sends the key directly to the authenticated app endpoint, not to
+chat. The server pipes the value to the scoped Proton Pass CLI on standard
+input. The key does not enter chat history, model context, logs, process
+arguments, or the provider credential snapshots. The requesting task
+receives only the ID-based `pass://` reference and uses it with masked
+`pass-cli run`, without inspecting the value. This path is separate from
+Settings → Accounts, and does not handle website passwords.
+
 ### ChatGPT device-code ownership
 
 Cancellation and sign-out revoke a login attempt's authority, including

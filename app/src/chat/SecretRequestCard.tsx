@@ -1,15 +1,22 @@
 import { useEffect, useRef, useState } from "react";
 import type { DynamicToolUIPart, ToolUIPart } from "ai";
-import type { AppTaskSecretResponse } from "../../../src/http/app-wire.ts";
+import type { AppTaskSecretResponse, AppTaskSecretWrongChat } from "../../../src/http/app-wire.ts";
 import { ApiError, decideTaskSecret, getTaskSecret } from "../api.ts";
 import { ToolRun } from "../tools/mod.tsx";
 import { useLive, useLiveStore } from "../useLive.tsx";
 
-type State = AppTaskSecretResponse["state"];
+type State = AppTaskSecretResponse["state"] | AppTaskSecretWrongChat["code"];
 
-export function SecretRequestCard({ part, token }: {
+function isWrongChat(error: unknown): boolean {
+	if (!(error instanceof ApiError) || error.status !== 403) return false;
+	const data = error.data;
+	return typeof data === "object" && data !== null && "code" in data && data.code === "other-chat";
+}
+
+export function SecretRequestCard({ part, token, conversationId }: {
 	part: ToolUIPart | DynamicToolUIPart;
 	token: string | null;
+	conversationId: string | null;
 }) {
 	if (part.state === "input-streaming" || part.state === "input-available") {
 		return <div className="ask-card ask-skeleton" aria-hidden="true" />;
@@ -21,24 +28,29 @@ export function SecretRequestCard({ part, token }: {
 	if (typeof input?.name !== "string" || typeof output?.id !== "string") {
 		return <ul className="ask-tool-error"><ToolRun part={part} /></ul>;
 	}
-	return <SecretForm id={output.id} name={input.name} token={token} />;
+	return <SecretForm key={`${conversationId ?? ""}:${output.id}`} id={output.id} name={input.name} token={token} conversationId={conversationId} />;
 }
 
-function SecretForm({ id, name, token }: { id: string; name: string; token: string | null }) {
+function SecretForm({ id, name, token, conversationId }: {
+	id: string;
+	name: string;
+	token: string | null;
+	conversationId: string | null;
+}) {
 	const live = useLive("attention");
 	const store = useLiveStore();
-	const attention = live.data?.items.find((item) => item.id === `task-secret:${id}`)?.detail;
+	const attention = live.data?.items.find((item) => item.id === `task-secret:${id}` && item.conversationId === conversationId)?.detail;
 	const input = useRef<HTMLInputElement>(null);
 	const inFlight = useRef(false);
-	const [state, setState] = useState<State | null>(null);
+	const [state, setState] = useState<State | null>(conversationId === null ? "dismissed" : null);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [loadFailed, setLoadFailed] = useState(false);
 	const [retry, setRetry] = useState(0);
 	useEffect(() => {
-		if (busy) return;
+		if (busy || conversationId === null) return;
 		const controller = new AbortController();
-		void getTaskSecret(token, id, controller.signal).then(
+		void getTaskSecret(token, conversationId, id, controller.signal).then(
 			(result) => {
 				if (controller.signal.aborted) return;
 				setLoadFailed(false);
@@ -46,15 +58,20 @@ function SecretForm({ id, name, token }: { id: string; name: string; token: stri
 			},
 			(err: unknown) => {
 				if (controller.signal.aborted) return;
+				if (isWrongChat(err)) {
+					setLoadFailed(false);
+					setState("other-chat");
+					return;
+				}
 				const missing = err instanceof ApiError && err.status === 404;
 				setLoadFailed(!missing);
 				setState(missing ? "dismissed" : null);
 			},
 		);
 		return () => controller.abort();
-	}, [token, id, attention, busy, retry]);
+	}, [token, id, conversationId, attention, busy, retry]);
 	const decide = async (action: "submit" | "dismiss") => {
-		if (inFlight.current) return;
+		if (inFlight.current || conversationId === null || (state !== "open" && state !== "uncertain")) return;
 		const field = input.current;
 		const value = action === "submit" ? field?.value ?? "" : "";
 		if (action === "submit" && value.trim() === "") {
@@ -66,10 +83,14 @@ function SecretForm({ id, name, token }: { id: string; name: string; token: stri
 		setBusy(true);
 		setError(null);
 		try {
-			const result = await decideTaskSecret(token, id, action === "submit" ? { action, value } : { action });
+			const result = await decideTaskSecret(token, conversationId, id, action === "submit" ? { action, value } : { action });
 			setState(result.state);
 			if (result.state === "open") setError("The key wasn't saved. Enter it again when you're ready.");
 		} catch (err) {
+			if (isWrongChat(err)) {
+				setState("other-chat");
+				return;
+			}
 			const status = err instanceof ApiError ? err.status : 0;
 			setError(status === 503
 				? "Proton Pass is unavailable. Check the Goblin agent session and vault setup."
@@ -84,7 +105,7 @@ function SecretForm({ id, name, token }: { id: string; name: string; token: stri
 		}
 	};
 	return (
-		<div className={`ask-card secret-request${state === "dismissed" || state === "saved" ? " closed" : ""}`} role="group" aria-label="Private API key request">
+		<div className={`ask-card secret-request${state === "dismissed" || state === "saved" || state === "other-chat" ? " closed" : ""}`} role="group" aria-label="Private API key request">
 			<strong>Private API key request</strong>
 			<div className="ask-question">{name}</div>
 			{state === "open" && !busy && (
@@ -107,6 +128,7 @@ function SecretForm({ id, name, token }: { id: string; name: string; token: stri
 			{(busy || state === "saving") && <div role="status">{busy ? "Working…" : "Saving to Proton Pass…"}</div>}
 			{state === "saved" && !busy && <div role="status">Saved to Proton Pass.</div>}
 			{state === "dismissed" && !busy && <div className="ask-closed">Request closed.</div>}
+			{state === "other-chat" && !busy && <div className="ask-closed" role="status">This request belongs to another chat.</div>}
 			{state === "uncertain" && !busy && <>
 				<div role="status">Couldn't confirm the save. Check Proton Pass for “{name} (Goblin {id})” before asking for another key.</div>
 				<button type="button" className="ask-dismiss" onClick={() => void decide("dismiss")}>Dismiss request</button>

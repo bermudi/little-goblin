@@ -13,6 +13,12 @@ export const taskSecretMaxLength = 4096;
 
 const requestState = z.enum(["open", "saving", "saved", "uncertain", "dismissed"]);
 export type TaskSecretState = z.infer<typeof requestState>;
+export type TaskSecretStatus = TaskSecretState | "other-chat" | null;
+
+interface RequestScope {
+	id: string;
+	conversationId: string;
+}
 
 const row = z.object({
 	id: taskSecretRequestId,
@@ -55,15 +61,17 @@ export function makeTaskSecrets({ store, pass, now, shareId, wakes, pump }: Task
 	);
 	const insert = db.query(`INSERT INTO task_secret_requests
 		(id, conversation_id, input_seq, call_key, name, state, created_at) VALUES (?, ?, ?, ?, ?, 'open', ?)`);
-	const update = db.query("UPDATE task_secret_requests SET state = ? WHERE id = ? AND state = ?");
+	const update = db.query("UPDATE task_secret_requests SET state = ? WHERE id = ? AND conversation_id = ? AND state = ?");
 	const needsInput = db.query(`SELECT r.* FROM task_secret_requests r JOIN conversations c ON c.id = r.conversation_id
 		WHERE r.state IN ('open', 'saving', 'uncertain') AND c.archived_at IS NULL ORDER BY r.created_at, r.id`);
 	const available = (conversation: Conversation | null) =>
 		conversation !== null && channelOf(conversation.id) === "app" && conversation.persona === "personal" &&
 		conversation.archivedAt === null && conversation.agentType === null && conversation.parentId === null;
-	const read = (id: string) => {
+	const read = ({ id, conversationId }: RequestScope) => {
 		const found = byId.get(id);
-		return found === null ? null : row.parse(found);
+		if (found === null) return null;
+		const request = row.parse(found);
+		return request.conversation_id === conversationId ? request : "other-chat" as const;
 	};
 	const open = db.transaction((conv: Conversation, inputSeq: number | null, callKey: string, name: string) => {
 		const current = store.get(conv.id);
@@ -80,14 +88,31 @@ export function makeTaskSecrets({ store, pass, now, shareId, wakes, pump }: Task
 		log.info("task secret requested", { request: id, conversation: conv.id });
 		return { id };
 	});
-	const finish = db.transaction((id: string, ref: string, epoch: number) => {
-		const request = read(id);
-		if (request === null || update.run("saved", id, "saving").changes !== 1) return false;
-		const current = store.get(request.conversation_id);
+	const status = (scope: RequestScope): TaskSecretStatus => {
+		const request = read(scope);
+		if (request === null || request === "other-chat") return request;
+		return available(store.get(scope.conversationId)) ? request.state : request.state === "saved" ? "saved" : "dismissed";
+	};
+	const dismiss = db.transaction((scope: RequestScope): TaskSecretStatus => {
+		const request = read(scope);
+		if (request === null || request === "other-chat") return request;
+		if (request.state !== "open" && request.state !== "uncertain") return request.state;
+		update.run("dismissed", scope.id, scope.conversationId, request.state);
+		log.info("task secret dismissed", { request: scope.id });
+		return "dismissed";
+	});
+	const start = db.transaction(({ id, conversationId }: RequestScope, epoch: number, vault: string, signal: AbortSignal) => {
+		const latest = store.get(conversationId);
+		return !signal.aborted && latest !== null && available(latest) && latest.epoch === epoch &&
+			shareId() === vault && update.run("saving", id, conversationId, "open").changes === 1;
+	});
+	const finish = db.transaction(({ id, conversationId }: RequestScope, ref: string, epoch: number) => {
+		if (update.run("saved", id, conversationId, "saving").changes !== 1) return false;
+		const current = store.get(conversationId);
 		if (current === null || !available(current) || current.epoch !== epoch) return false;
 		const wake = wakes.record({
 			sourceKey: `task-secret:${id}`,
-			conversationId: request.conversation_id,
+			conversationId,
 			kind: "task-secret",
 			text: `The operator saved the API key for request ${id} in Proton Pass. Use only this reference with masked pass-cli run: ${ref}`,
 			facts: null,
@@ -106,24 +131,16 @@ export function makeTaskSecrets({ store, pass, now, shareId, wakes, pump }: Task
 		attention() {
 			return needsInput.all().map((item) => row.parse(item));
 		},
-		status(id: string): TaskSecretState | null {
-			const request = read(id);
-			if (request === null) return null;
-			return available(store.get(request.conversation_id)) ? request.state : request.state === "saved" ? "saved" : "dismissed";
+		status,
+		dismiss(scope: RequestScope): TaskSecretStatus {
+			return dismiss.immediate(scope);
 		},
-		dismiss(id: string): TaskSecretState | null {
-			const request = read(id);
-			if (request === null) return null;
-			if (request.state !== "open" && request.state !== "uncertain") return request.state;
-			update.run("dismissed", id, request.state);
-			log.info("task secret dismissed", { request: id });
-			return "dismissed";
-		},
-		async submit(id: string, value: string, signal: AbortSignal): Promise<TaskSecretState | "unavailable" | "busy" | null> {
-			const request = read(id);
-			if (request === null) return null;
+		async submit(scope: RequestScope, value: string, signal: AbortSignal): Promise<TaskSecretStatus | "unavailable" | "busy"> {
+			const { id, conversationId } = scope;
+			const request = read(scope);
+			if (request === null || request === "other-chat") return request;
 			if (request.state !== "open") return request.state;
-			const current = store.get(request.conversation_id);
+			const current = store.get(conversationId);
 			if (current === null || !available(current)) return "dismissed";
 			const vault = shareId();
 			if (vault === undefined) return "unavailable";
@@ -136,18 +153,15 @@ export function makeTaskSecrets({ store, pass, now, shareId, wakes, pump }: Task
 					log.warn("task secret Pass session unavailable", { request: id });
 					return "unavailable";
 				}
-				const latest = store.get(request.conversation_id);
-				if (signal.aborted || latest === null || !available(latest) ||
-					latest.epoch !== current.epoch || shareId() !== vault ||
-					update.run("saving", id, "open").changes !== 1) {
+				if (!start.immediate(scope, current.epoch, vault, signal)) {
 					log.info("task secret save fenced before write", { request: id });
-					return read(id)?.state ?? null;
+					return status(scope);
 				}
 				started = true;
 				log.info("task secret Pass write started", { request: id });
 				const ref = await writer.create(`${request.name} (Goblin ${id})`, value);
 				if (ref !== null) {
-					const resumed = finish.immediate(id, ref, current.epoch);
+					const resumed = finish.immediate(scope, ref, current.epoch);
 					log.info("task secret saved", { request: id, continuationQueued: resumed });
 					if (resumed) {
 						try {
@@ -164,7 +178,7 @@ export function makeTaskSecrets({ store, pass, now, shareId, wakes, pump }: Task
 			} finally {
 				busy = false;
 			}
-			update.run("uncertain", id, "saving");
+			update.run("uncertain", id, conversationId, "saving");
 			log.warn("task secret Pass write unconfirmed", { request: id });
 			return "uncertain";
 		},

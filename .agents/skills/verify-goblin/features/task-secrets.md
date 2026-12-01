@@ -16,6 +16,10 @@ Pass**. Save a second throwaway key and check that its `pass://` reference
 differs from the first. Open a third request and select **Dismiss request**.
 It closes without a write or a continuation.
 
+To check chat ownership, branch from a reply with an open key request.
+In the branch the card says **This request belongs to another chat.**
+There is no field and no Dismiss button. The original chat's form stays open.
+
 Check `state/fake-task-pass.log` in the isolated home: there is one
 `create` entry per saved request. Check the state database and logs for the
 absence of the submitted text. For a manual model-context check, put a

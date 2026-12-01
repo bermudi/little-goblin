@@ -49,7 +49,7 @@ function rig(pass: SetupOptions["taskSecrets"], makeTools?: SetupOptions["makeTo
 			!before.items.some((existing) => existing.id === item.id));
 		expect(request?.target).toEqual({ kind: "conversation", conversationId: conv.id });
 		const id = z.uuid().parse(request?.id.slice("task-secret:".length));
-		return `/api/app/task-secrets/${id}`;
+		return `/api/app/task-secrets/${id}?conversationId=${encodeURIComponent(conv.id)}`;
 	};
 	return {
 		...app, model, conv, chat, request,
@@ -202,20 +202,21 @@ test("a branched chat cannot act on the copied key request; real Proton Pass unv
 		}),
 	});
 	try {
-		const path = await app.request("branch-source");
+		const ownerPath = await app.request("branch-source");
 		const original = app.store.history(app.conv.id);
 		const reply = original.find((message) => message.role === "assistant");
 		const branch = await app.call("/api/app/conversations/weather/branch", post({ messageId: z.string().parse(reply?.id) }));
 		expect(branch.status).toBe(201);
 		const branchId = z.object({ id: z.string() }).parse(await branch.json()).id;
+		const path = new URL(ownerPath, "http://127.0.0.1").pathname;
 		const branchPath = `${path}?conversationId=${encodeURIComponent(branchId)}`;
-		const ownerPath = `${path}?conversationId=${encodeURIComponent(app.conv.id)}`;
 		const copied = app.store.history(branchId);
 		expect(JSON.stringify(copied).includes(path.split("/").at(-1)!)).toBe(true);
 
 		app.model.script({ kind: "reply", parts: [{ type: "text", text: "Continuing with the saved reference." }] });
 		const value = makeKey();
 		for (const action of [post({ action: "submit", value }), post({ action: "dismiss" }), undefined]) {
+			expect((await app.call(path, action)).status).toBe(400);
 			const refused = await app.call(branchPath, action);
 			expect(refused.status).toBe(403);
 			expect(await refused.json()).toEqual({ code: "other-chat", error: "This request belongs to another chat." });

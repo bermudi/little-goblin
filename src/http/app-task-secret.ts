@@ -1,7 +1,8 @@
 import { z } from "zod";
-import { taskSecretMaxLength, taskSecretRequestId, type TaskSecretState } from "../task-secrets.ts";
+import { appIdOf } from "../conversation-address.ts";
+import { taskSecretMaxLength, taskSecretRequestId, type TaskSecretStatus } from "../task-secrets.ts";
 import { type AppChannelDeps, jsonBodyRefusal, NO_STORE } from "./app-shared.ts";
-import type { AppTaskSecretResponse } from "./app-wire.ts";
+import type { AppTaskSecretResponse, AppTaskSecretWrongChat } from "./app-wire.ts";
 import { readBodyCapped } from "./check.ts";
 
 const bodySchema = z.union([
@@ -17,17 +18,25 @@ export async function handleTaskSecretRoute(
 	const match = /^\/api\/app\/task-secrets\/([^/]+)$/.exec(url.pathname);
 	if (match === null) return null;
 	const fail = (status: number, error: string) => Response.json({ error }, { status, headers: NO_STORE });
-	const respond = (state: TaskSecretState | null) => state === null
-		? fail(404, "Key request not found.")
-		: Response.json({ state } satisfies AppTaskSecretResponse, { headers: NO_STORE });
+	const respond = (state: TaskSecretStatus) => {
+		if (state === null) return fail(404, "Key request not found.");
+		if (state === "other-chat") {
+			return Response.json({ code: state, error: "This request belongs to another chat." } satisfies AppTaskSecretWrongChat,
+				{ status: 403, headers: NO_STORE });
+		}
+		return Response.json({ state } satisfies AppTaskSecretResponse, { headers: NO_STORE });
+	};
 	const id = taskSecretRequestId.safeParse(match[1]);
 	if (!id.success) return fail(404, "Key request not found.");
 	if (owner === undefined) return fail(503, "Key requests are not configured.");
-	if (req.method === "GET") return respond(owner.status(id.data));
-	if (req.method !== "POST") return fail(405, "Method not allowed.");
+	if (req.method !== "GET" && req.method !== "POST") return fail(405, "Method not allowed.");
+	const conversationId = url.searchParams.get("conversationId");
+	if (conversationId === null || appIdOf(conversationId) === null) return fail(400, "A valid chat is required.");
+	const scope = { id: id.data, conversationId };
+	const state = owner.status(scope);
+	if (req.method === "GET" || state === null || state === "other-chat") return respond(state);
 	const refused = jsonBodyRefusal(req);
 	if (refused !== null) return refused;
-	if (owner.status(id.data) === null) return respond(null);
 	let input: unknown;
 	try {
 		const body = await readBodyCapped(req, 32 * 1024);
@@ -38,8 +47,8 @@ export async function handleTaskSecretRoute(
 	}
 	const body = bodySchema.safeParse(input);
 	if (!body.success) return fail(422, "Enter a non-empty API key up to 4,096 characters.");
-	if (body.data.action === "dismiss") return respond(owner.dismiss(id.data));
-	const outcome = await owner.submit(id.data, body.data.value, req.signal);
+	if (body.data.action === "dismiss") return respond(owner.dismiss(scope));
+	const outcome = await owner.submit(scope, body.data.value, req.signal);
 	if (outcome === "unavailable") return fail(503, "Proton Pass is unavailable. Check the Goblin agent session and vault setup.");
 	if (outcome === "busy") return fail(409, "Another key is being saved. Try again after it finishes.");
 	return respond(outcome);

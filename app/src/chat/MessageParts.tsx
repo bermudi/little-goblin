@@ -599,6 +599,7 @@ export function hasUiPart(parts: UIMessage["parts"]): boolean {
 function MessagePartsView({
   parts,
   token,
+  conversationId,
   onAction,
   onOpenNote,
   clipFences,
@@ -611,6 +612,7 @@ function MessagePartsView({
 }: {
   parts: UIMessage["parts"];
   token?: string | null;
+  conversationId?: string | undefined;
   // ui block actions (choices, form submits) post through the
   // caller's sendMessage; busy disables them while a turn runs.
   onAction?: ((text: string) => void) | undefined;
@@ -700,6 +702,7 @@ function MessagePartsView({
           <MessagePartsView
             parts={remaining}
             token={token ?? null}
+            conversationId={conversationId}
             onAction={onAction}
             onOpenNote={onOpenNote}
             clipFences={clipFences}
@@ -809,6 +812,7 @@ function MessagePartsView({
               key={`media:${media.id}`}
               parts={media.parts}
               token={token ?? null}
+              conversationId={conversationId}
               onOpenNote={onOpenNote}
             />,
           );
@@ -896,7 +900,7 @@ function MessagePartsView({
   for (const { part, index } of requests) {
     const key = `request:${part.toolCallId === "" ? index : part.toolCallId}`;
     if (getToolName(part) === "request_secret") {
-      out.push(<SecretRequestCard key={key} part={part} token={token ?? null} />);
+      out.push(<SecretRequestCard key={key} part={part} token={token ?? null} conversationId={conversationId ?? null} />);
       continue;
     }
     out.push(

@@ -383,20 +383,26 @@ export function closeAsk(
 	});
 }
 
+function taskSecretPath(conversationId: string, id: string): string {
+	return `/api/app/task-secrets/${encodeURIComponent(id)}?conversationId=${encodeURIComponent(conversationId)}`;
+}
+
 export function getTaskSecret(
 	token: string | null,
+	conversationId: string,
 	id: string,
 	signal: AbortSignal,
 ): Promise<AppTaskSecretResponse> {
-	return request(token, `/api/app/task-secrets/${encodeURIComponent(id)}`, { signal, cache: "no-store" });
+	return request(token, taskSecretPath(conversationId, id), { signal, cache: "no-store" });
 }
 
 export function decideTaskSecret(
 	token: string | null,
+	conversationId: string,
 	id: string,
 	body: { action: "submit"; value: string } | { action: "dismiss" },
 ): Promise<AppTaskSecretResponse> {
-	return request(token, `/api/app/task-secrets/${encodeURIComponent(id)}`, {
+	return request(token, taskSecretPath(conversationId, id), {
 		method: "POST",
 		cache: "no-store",
 		headers: { "content-type": "application/json" },

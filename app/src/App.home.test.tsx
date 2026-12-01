@@ -583,6 +583,21 @@ describe("home screen", () => {
 		expect(win.location.pathname).toBe("/app/c/workshop");
 	});
 
+	test("a bot row links to the same earlier conversation that its click opens", async () => {
+		conversations = [conv("workshop"), conv("workshop-old")];
+		bots = [workshopBot({ previousMainConversationIds: ["app/workshop-old"] })];
+		attention = [{
+			...approval,
+			conversationId: "app/workshop-old",
+			target: { kind: "conversation", conversationId: "app/workshop-old" },
+		}];
+		await open("/app/c/workshop");
+		const href = container.querySelector(".bot-row a")?.getAttribute("href");
+		await click(".bot-row a");
+		expect(win.location.pathname).toBe("/app/c/workshop-old");
+		expect(href).toBe(win.location.pathname);
+	});
+
 	test("the bot request box shows the fresh-main-chat refusal and keeps the draft", async () => {
 		await open("/app/rolling");
 		await click('.rail-bots-label [aria-label="New bot"]');

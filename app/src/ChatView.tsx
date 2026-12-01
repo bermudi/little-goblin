@@ -755,8 +755,6 @@ function Chat({
   // The outline rail is a pointer/keyboard affordance — phones don't
   // hover, so it never mounts there (the stylesheet hides it too).
   const phone = usePhoneWidth();
-  // Select-to-quote: each QuoteFab click bumps `n`; the Composer appends
-  // the text as a blockquote with the quoted speaker's annotation.
   const [quote, setQuote] = useState<{
     text: string;
     speaker: QuoteSpeaker | null;
@@ -1204,12 +1202,6 @@ function Chat({
     <DocViewerProvider token={token} conversationId={conversationId}>
       <div className="chat">
         {header}
-        <QuoteFab
-          root={scrollRef}
-          onQuote={(text, speaker, messageId) =>
-            setQuote((q) => ({ text, speaker, messageId, n: q.n + 1 }))
-          }
-        />
         {/* The outline is a hover rail — a pointer affordance, so it does
 				    not exist in a phone DOM at all. */}
         {phone ? null : (
@@ -1500,6 +1492,12 @@ function Chat({
             </div>
           )}
         </div>
+        <QuoteFab
+          root={scrollRef}
+          onQuote={(text, speaker, messageId) =>
+            setQuote((q) => ({ text, speaker, messageId, n: q.n + 1 }))
+          }
+        />
         {stopError !== null && (
           <div className="error" role="alert">
             Stop request failed — the turn keeps running server-side:{" "}

@@ -41,6 +41,22 @@ button to download the file, then reload and check the order again.
 Send the marker again in the same chat. There should now be four buttons,
 two per reply, even though the fake model reuses its tool call IDs.
 
+### Quotes
+
+Send `Quote check: the benchmark is on Friday`. Type `Before after` in the
+next draft and put the caret between the words. Drag across some of
+Goblin's reply and release. **Quote** appears below the selection; if the
+selection is near the bottom edge of the transcript, the button gets its
+own row below it. Click **Quote**: the chip goes between the two words and
+no comment field opens. Click the chip text, then **Go to message** to
+return to the source. Click the chip's **Add quote comment** pencil, type
+`Which benchmark?`, and save. Reload and verify the chip and comment are
+still there, with the comment field closed.
+
+Send. The transcript shows a normal blockquote, not a chip. The fake
+model's reply echoes `[quoting Goblin's earlier reply]`, the quote, and the
+comment, in that order between `Before` and `after`.
+
 ### Working reply
 
 Send `[work]`. The waiting card shows a timer and Thinking. The live fold

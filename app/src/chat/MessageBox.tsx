@@ -6,7 +6,7 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { Popover, PopoverContent } from "@ui-sdk/react/popover";
+import { Popover, PopoverContent, PopoverTitle } from "@ui-sdk/react/popover";
 import { Fragment, Node as PMNode, Schema, Slice, type DOMOutputSpec } from "@milkdown/kit/prose/model";
 import { EditorState, NodeSelection, TextSelection, type Transaction } from "@milkdown/kit/prose/state";
 import { EditorView } from "@milkdown/kit/prose/view";
@@ -47,6 +47,7 @@ interface PopState {
 	chip: Chip;
 	anchor: HTMLElement;
 	key: string;
+	mode: "details" | "quote-comment";
 }
 
 function chipName(chip: Chip): string {
@@ -114,8 +115,16 @@ const boxSchema = new Schema({
 						"aria-label": chipAria(chip),
 						contenteditable: "false",
 					},
-				["span", { class: "goblin-chip-icon", "aria-hidden": "true" }, chip.kind === "quote" ? "❝" : chip.kind === "skill" ? "⚡" : "•"],
+					["span", { class: "goblin-chip-icon", "aria-hidden": "true" }, chip.kind === "quote" ? "❝" : chip.kind === "skill" ? "⚡" : "•"],
 					["span", { class: "goblin-chip-name" }, chipName(chip)],
+					...(chip.kind === "quote" ? [
+						["button", {
+							class: "quote-comment-pencil",
+							type: "button",
+							"aria-label": chip.comment ? "Edit quote comment" : "Add quote comment",
+							"aria-haspopup": "dialog",
+						}, "✎"] satisfies DOMOutputSpec,
+					] : []),
 				];
 			},
 			parseDOM: [
@@ -341,7 +350,7 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 		setShelf(next);
 	};
 
-	const openPopoverAt = (view: EditorView, pos: number) => {
+	const openPopoverAt = (view: EditorView, pos: number, mode: PopState["mode"] = "details") => {
 		const node = view.state.doc.nodeAt(pos);
 		if (node === null || node.type !== boxSchema.nodes.goblinChip) return;
 		const chip = node.attrs.chip as Chip | undefined;
@@ -349,7 +358,25 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 		const dom = view.nodeDOM(pos);
 		if (!(dom instanceof HTMLElement)) return;
 		view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, pos)));
-		setPop({ chip, anchor: dom, key: chipKey(chip) });
+		setPop({ chip, anchor: dom, key: chipKey(chip), mode });
+	};
+
+	const closePopover = (current: PopState) => {
+		setPop(null);
+		const view = viewRef.current;
+		if (view === null) return;
+		if (current.mode === "quote-comment") {
+			const pos = findChipPos(view, current.key);
+			const anchor = pos === null ? null : view.nodeDOM(pos);
+			const pencil = anchor instanceof HTMLElement
+				? anchor.querySelector<HTMLButtonElement>(".quote-comment-pencil")
+				: null;
+			if (pencil !== null) {
+				pencil.focus({ preventScroll: true });
+				return;
+			}
+		}
+		view.focus();
 	};
 
 	syncRef.current = () => {
@@ -457,6 +484,10 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 				return event.key === "Enter" && (event as KeyboardEvent).isComposing === true;
 			},
 			handleDOMEvents: {
+				keydown: (_view, event) =>
+					event.target instanceof HTMLElement && event.target.matches(".quote-comment-pencil"),
+				mousedown: (_view, event) =>
+					event.target instanceof HTMLElement && event.target.matches(".quote-comment-pencil"),
 				beforeinput: (view, event) => {
 					const e = event as InputEvent;
 					const backward = e.inputType === "deleteContentBackward";
@@ -477,7 +508,7 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 					const pos = view.posAtDOM(chipEl, 0);
 					const node = view.state.doc.nodeAt(pos);
 					if (node === null || node.type !== boxSchema.nodes.goblinChip) return false;
-					openPopoverAt(view, pos);
+					openPopoverAt(view, pos, target.matches(".quote-comment-pencil") ? "quote-comment" : "details");
 					event.preventDefault();
 					return true;
 				},
@@ -675,12 +706,10 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 			</div>
 			{pop !== null && (
 				<Popover
+					key={`${pop.key}:${pop.mode}`}
 					open
 					onOpenChange={(open) => {
-						if (!open) {
-							setPop(null);
-							viewRef.current?.focus();
-						}
+						if (!open) closePopover(pop);
 					}}
 				>
 					<PopoverContent
@@ -688,45 +717,50 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 						align="start"
 						sideOffset={6}
 						className="chip-pop"
-						finalFocus={() => viewRef.current?.dom ?? null}
+						{...(pop.mode === "quote-comment" ? { initialFocus: '[aria-label="Quote comment"]' } : {})}
 					>
-						<ChipDetails
-							chip={pop.chip}
-							token={token}
-							thumbUrl={
-								pop.chip.kind === "file" && pop.chip.state === "ready"
-									? (thumbFor(pop.chip) ?? remoteThumbUrls.current.get(pop.chip.ref.path))
-									: undefined
-							}
-							onOpenNote={(id) => onOpenNoteRef.current?.(id)}
-							{...(onGoToQuoteRef.current === undefined
-								? {}
-								: {
-										onGoToQuote: (id: string) => {
-											const found = onGoToQuoteRef.current?.(id) ?? false;
-											if (found) setPop(null);
-											return found;
-										},
-									})}
-							onUpdateQuote={(comment) => {
-								const view = viewRef.current;
-								if (view === null) return;
-								const pos = findChipPos(view, pop.key);
-								if (pos === null) return;
-								const node = view.state.doc.nodeAt(pos);
-								if (node?.attrs.chip?.kind !== "quote") return;
-								const chip = { ...node.attrs.chip, ...(comment === "" ? {} : { comment }) };
-								if (comment === "") delete chip.comment;
-								view.dispatch(view.state.tr.setNodeMarkup(pos, null, { chip }));
-								syncRef.current();
-								setPop((current) => current === null ? null : { ...current, chip });
-							}}
-							onRemove={() => {
-								removeChipNodes(pop.key);
-								setPop(null);
-								viewRef.current?.focus();
-							}}
-						/>
+						{pop.mode === "quote-comment" && pop.chip.kind === "quote" ? (
+							<QuoteComment
+								initial={pop.chip.comment ?? ""}
+								onCancel={() => closePopover(pop)}
+								onSave={(comment) => {
+									const view = viewRef.current;
+									const pos = view === null ? null : findChipPos(view, pop.key);
+									const node = view === null || pos === null ? null : view.state.doc.nodeAt(pos);
+									const chip = parseChip(node?.attrs.chip);
+									if (view !== null && pos !== null && chip?.kind === "quote") {
+										if (comment === "") delete chip.comment;
+										else chip.comment = comment;
+										view.dispatch(view.state.tr.setNodeMarkup(pos, null, { chip }));
+									}
+									closePopover(pop);
+								}}
+							/>
+						) : (
+							<ChipDetails
+								chip={pop.chip}
+								token={token}
+								thumbUrl={
+									pop.chip.kind === "file" && pop.chip.state === "ready"
+										? (thumbFor(pop.chip) ?? remoteThumbUrls.current.get(pop.chip.ref.path))
+										: undefined
+								}
+								onOpenNote={(id) => onOpenNoteRef.current?.(id)}
+								{...(onGoToQuoteRef.current === undefined
+									? {}
+									: {
+											onGoToQuote: (id: string) => {
+												const found = onGoToQuoteRef.current?.(id) ?? false;
+												if (found) setPop(null);
+												return found;
+											},
+										})}
+								onRemove={() => {
+									removeChipNodes(pop.key);
+									closePopover(pop);
+								}}
+							/>
+						)}
 					</PopoverContent>
 				</Popover>
 			)}
@@ -734,6 +768,29 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 		</div>
 	);
 });
+
+function QuoteComment({ initial, onSave, onCancel }: {
+	initial: string;
+	onSave: (comment: string) => void;
+	onCancel: () => void;
+}) {
+	const [comment, setComment] = useState(initial);
+	return (
+		<div className="chip-details">
+			<PopoverTitle className="chip-details-name">Quote comment</PopoverTitle>
+			<textarea
+				autoFocus
+				aria-label="Quote comment"
+				className="quote-comment-field"
+				rows={3}
+				value={comment}
+				onInput={(event) => setComment(event.currentTarget.value)}
+			/>
+			<button type="button" onClick={() => onSave(comment.trim())}>Save</button>
+			<button type="button" onClick={onCancel}>Cancel</button>
+		</div>
+	);
+}
 
 function chipAtDeleteEdge(view: EditorView, backward: boolean): number | null {
 	const sel = view.state.selection;
@@ -829,7 +886,6 @@ export function ChipDetails({
 	thumbUrl,
 	onOpenNote,
 	onGoToQuote,
-	onUpdateQuote,
 	onRemove,
 	readOnly = false,
 }: {
@@ -838,13 +894,10 @@ export function ChipDetails({
 	thumbUrl?: string | undefined;
 	onOpenNote: (id: string) => void;
 	onGoToQuote?: (id: string) => boolean;
-	onUpdateQuote?: (comment: string) => void;
 	onRemove: () => void;
 	readOnly?: boolean | undefined;
 }) {
 	const [openError, setOpenError] = useState<string | null>(null);
-	const [editingNote, setEditingNote] = useState(false);
-	const [noteDraft, setNoteDraft] = useState(chip.kind === "quote" ? chip.comment ?? "" : "");
 	const [quoteError, setQuoteError] = useState<string | null>(null);
 	const [href, setHref] = useState<string | null>(thumbUrl ?? null);
 	const navigated = useRef(false);
@@ -927,21 +980,6 @@ export function ChipDetails({
 						<button type="button" onClick={() => {
 							if (!onGoToQuote(chip.messageId as string)) setQuoteError("That message is not on screen.");
 						}}>Go to message</button>
-					)}
-					{!readOnly && !editingNote && (
-						<button type="button" onClick={() => setEditingNote(true)}>
-							{chip.comment ? "Edit note" : "Add note"}
-						</button>
-					)}
-					{!readOnly && editingNote && (
-						<div>
-							<textarea autoFocus aria-label="Quote note" value={noteDraft} onInput={(event) => setNoteDraft(event.currentTarget.value)} onKeyDown={(event) => {
-								if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setEditingNote(false); setNoteDraft(chip.comment ?? ""); }
-								if (event.key === "Enter") event.stopPropagation();
-							}} />
-							<button type="button" onClick={() => { onUpdateQuote?.(noteDraft.trim()); setEditingNote(false); }}>Save</button>
-							<button type="button" onClick={() => { setEditingNote(false); setNoteDraft(chip.comment ?? ""); }}>Cancel</button>
-						</div>
 					)}
 					{quoteError !== null && <p role="status">{quoteError}</p>}
 				</>

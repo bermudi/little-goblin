@@ -1,8 +1,7 @@
 // Select-to-quote: the selection pill, quote-draft formatting, and
 // speaker attribution.
 
-import { useEffect, useState, type RefObject } from "react";
-
+import { useEffect, useRef, useState, type RefObject } from "react";
 
 // Who wrote a quoted selection. The annotation names the retention
 // document's speaker labels (Operator/Goblin) so both readers — Goblin
@@ -11,34 +10,38 @@ import { useEffect, useState, type RefObject } from "react";
 // (#182).
 export type QuoteSpeaker = "user" | "assistant";
 
+type QuoteButtonPlacement = { x: number; y: number | null };
+const quoteButtonSize = { width: 72, height: 32 };
+
 export function quoteButtonPosition({
 	lineRects,
 	pointer,
 	viewport,
 	bounds,
+	dockBottom = bounds.bottom,
 }: {
 	lineRects: DOMRect[];
 	pointer: { x: number; y: number } | null;
 	viewport: { width: number; height: number };
-	bounds: DOMRect;
-}): { x: number; y: number } | null {
-	if (lineRects.length === 0) return null;
-	const last = lineRects[lineRects.length - 1] as DOMRect;
-	const first = lineRects[0] as DOMRect;
-	const follows = pointer !== null && lineRects.some((r) =>
+	bounds: Pick<DOMRect, "top" | "right" | "bottom" | "left">;
+	dockBottom?: number;
+}): QuoteButtonPlacement | null {
+	const top = Math.max(bounds.top, 0);
+	const bottom = Math.min(bounds.bottom, viewport.height);
+	const visibleBottom = Math.min(Math.max(bounds.bottom, dockBottom), viewport.height);
+	const visible = lineRects.filter((rect) => rect.bottom > top && rect.top < visibleBottom);
+	const last = visible.reduce<DOMRect | undefined>((lowest, rect) =>
+		lowest === undefined || rect.bottom >= lowest.bottom ? rect : lowest, undefined);
+	if (last === undefined) return null;
+	const follows = pointer !== null && visible.some((r) =>
 		pointer.x >= r.left - 8 && pointer.x <= r.right + 8 &&
 		pointer.y >= r.top - 8 && pointer.y <= r.bottom + 8,
 	);
-	const minX = bounds.left + 8;
-	const maxX = Math.min(bounds.right, viewport.width) - 8 - 72;
-	const x = Math.min(Math.max(follows ? pointer.x : last.right, minX), maxX);
-	let y = last.bottom + 6;
-	const maxY = Math.min(bounds.bottom, viewport.height) - 8 - 32;
-	y = Math.min(Math.max(y, bounds.top + 8), maxY);
-	if (lineRects.some((r) => y < r.bottom && y + 32 > r.top)) {
-		y = first.top - 6 - 32;
-	}
-	return { x, y };
+	const minX = Math.max(bounds.left, 0) + 8;
+	const maxX = Math.min(bounds.right, viewport.width) - 8 - quoteButtonSize.width;
+	const x = Math.max(minX, Math.min(follows ? pointer.x : last.right, maxX));
+	const y = last.bottom + 6;
+	return { x, y: y + quoteButtonSize.height + 8 <= bottom ? y : null };
 }
 
 export function quoteSourceNote(speaker: QuoteSpeaker): string {
@@ -87,7 +90,8 @@ export function QuoteFab({
 	root: RefObject<HTMLElement | null>;
 	onQuote: (text: string, speaker: QuoteSpeaker | null, messageId: string | null) => void;
 }) {
-	const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+	const dockRef = useRef<HTMLDivElement>(null);
+	const [pos, setPos] = useState<QuoteButtonPlacement | null>(null);
 	useEffect(() => {
 		let pointer: { x: number; y: number } | null = null;
 		let heldMouse = false;
@@ -112,12 +116,14 @@ export function QuoteFab({
 				setPos(null);
 				return;
 			}
-			const rects = Array.from(range.getClientRects()).filter((rect) => rect.width > 0);
-			if (rects.length === 0 || rects.every((rect) => rect.bottom < 0 || rect.top > window.innerHeight)) {
-				setPos(null);
-				return;
-			}
-			const next = quoteButtonPosition({ lineRects: rects, pointer, viewport: { width: window.innerWidth, height: window.innerHeight }, bounds: el.getBoundingClientRect() });
+			const bounds = el.getBoundingClientRect();
+			const next = quoteButtonPosition({
+				lineRects: Array.from(range.getClientRects()).filter((rect) => rect.width > 0),
+				pointer,
+				viewport: { width: window.innerWidth, height: window.innerHeight },
+				bounds,
+				dockBottom: dockRef.current?.getBoundingClientRect().bottom ?? bounds.bottom,
+			});
 			if (heldMouse || hiddenByEscape) setPos(null);
 			else setPos(next);
 		};
@@ -143,7 +149,7 @@ export function QuoteFab({
 			}
 		};
 		const scroll = () => {
-			setPos(null);
+			setPos((current) => current?.y === null ? current : null);
 			if (timer !== null) clearTimeout(timer);
 			timer = setTimeout(() => update(), 150);
 		};
@@ -173,27 +179,29 @@ export function QuoteFab({
 			if (timer !== null) clearTimeout(timer);
 		};
 	}, [root]);
-	if (pos === null) return null;
 	return (
-		<button
-			type="button"
-			className="quote-fab"
-			style={{
-				left: pos.x,
-				top: pos.y,
-			}}
-			onPointerDown={(e) => e.preventDefault()}
-			onClick={() => {
-				const sel = document.getSelection();
-				const text = sel === null ? "" : sel.toString();
-				const speaker = quoteSpeaker(selectionElement(sel));
-				const messageId = selectionElement(sel)?.closest(".msg")?.getAttribute("data-message-id") ?? null;
-				sel?.removeAllRanges();
-				setPos(null);
-				if (text.trim() !== "") onQuote(text, speaker, messageId);
-			}}
-		>
-			Quote
-		</button>
+		<div className="quote-dock" ref={dockRef}>
+			{pos !== null && (
+				<button
+					type="button"
+					className="quote-fab"
+					data-docked={pos.y === null ? "" : undefined}
+					style={{ ...quoteButtonSize, ...(pos.y === null ? {} : { left: pos.x, top: pos.y }) }}
+					onPointerDown={(e) => e.preventDefault()}
+					onClick={() => {
+						const sel = document.getSelection();
+						const text = sel === null ? "" : sel.toString();
+						const element = selectionElement(sel);
+						const speaker = quoteSpeaker(element);
+						const messageId = element?.closest(".msg")?.getAttribute("data-message-id") ?? null;
+						sel?.removeAllRanges();
+						setPos(null);
+						if (text.trim() !== "") onQuote(text, speaker, messageId);
+					}}
+				>
+					Quote
+				</button>
+			)}
+		</div>
 	);
 }

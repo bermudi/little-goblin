@@ -216,9 +216,12 @@ too (below).
 
 **Chips sit in the text (ruling 2026-11-25, #942; replaces "text only" of
 2026-10-20).** A file, a note or a skill added to a message is a chip at the
-cursor, cut, pasted and deleted like one character. A quote is also a
-chip (ruling 2026-11-26, #954); on send it becomes the #182 text
-(annotation line, `>` block, then its note), so the stored message, the
+cursor, cut, pasted and deleted like one character. A [quote
+chip](../GLOSSARY.md#quote-chip) works the same way (ruling 2026-11-26,
+#954). Click its text to see the quote and go to its source. Its comment
+box starts closed and only opens from the pencil on the chip (operator,
+2026-12-01, #950). On send, the chip becomes the #182 text
+(annotation line, `>` block, then its comment), so the stored message, the
 model, memory and Telegram see exactly what they saw before. The sent
 bubble shows a normal quote.
 
@@ -284,11 +287,11 @@ above a surviving blockquote is the only layout that measured zero
 misattributions). A selection with no single bubble — spanning
 messages, in transcript chrome, a system notice — quotes unattributed,
 as before: the button records the speaker, it never guesses one. The
-Quote button appears below the selection, after the mouse is released,
-never over the selected text. It may cover a few words on the line
-below until it is clicked or dismissed, as T3 Code's does (operator,
-2026-11-26, #954; rejected: the right margin, a fixed spot above the
-message box).
+Quote button appears below the selection after the mouse is released.
+It may cover a few words on the line below (operator, 2026-11-26, #954).
+If there is no room below the selection inside the transcript, the
+button gets its own row below the transcript instead of covering the
+selected text or flipping above it (operator, 2026-12-01, #950).
 
 **Transcript rendering (ruling 2026-10-21, operator ask: tables blow out
 the column, the column wastes the desktop, machinery tags read as

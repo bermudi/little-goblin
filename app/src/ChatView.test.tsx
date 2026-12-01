@@ -5018,6 +5018,7 @@ describe("QuoteFab source id (happy-dom)", () => {
   const dom = mountDom();
   test("onQuote receives the selected bubble's message id", async () => {
     const transcript = document.createElement("div");
+    transcript.getBoundingClientRect = () => new dom.win.DOMRect(0, 0, 320, 500);
     const fabHost = document.createElement("div");
     dom.container.append(transcript, fabHost);
     const bubble = document.createElement("div");
@@ -5049,7 +5050,7 @@ describe("QuoteFab source id (happy-dom)", () => {
       const button = fabHost.querySelector(".quote-fab") as HTMLButtonElement | null;
       expect(button).not.toBeNull();
       await act(async () => { button?.click(); });
-      expect(calls[0]?.[2]).toBe("reply-7");
+      expect(calls).toEqual([["selected words", "assistant", "reply-7"]]);
     } finally {
       if (originalGetClientRects === undefined) delete (rangePrototype as unknown as { getClientRects?: unknown }).getClientRects;
       else Object.defineProperty(rangePrototype, "getClientRects", originalGetClientRects);

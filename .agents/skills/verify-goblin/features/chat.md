@@ -47,7 +47,9 @@ Send `Quote check: the benchmark is on Friday`. Type `Before after` in the
 next draft and put the caret between the words. Drag across some of
 Goblin's reply and release. **Quote** appears below the selection; if the
 selection is near the bottom edge of the transcript, the button gets its
-own row below it. Click **Quote**: the chip goes between the two words and
+own row below it. On touch, adjust a selection at the bottom edge: the
+transcript must not move to make room until the selection settles.
+Click **Quote**: the chip goes between the two words and
 no comment field opens. Click the chip text, then **Go to message** to
 return to the source. Click the chip's **Add quote comment** pencil, type
 `Which benchmark?`, and save. Reload and verify the chip and comment are
@@ -56,6 +58,10 @@ still there, with the comment field closed.
 Send. The transcript shows a normal blockquote, not a chip. The fake
 model's reply echoes `[quoting Goblin's earlier reply]`, the quote, and the
 comment, in that order between `Before` and `after`.
+
+Paste a copied quote into an edit of a sent message. Open its comment,
+press Enter to add a line, then press Escape. The comment closes but the
+message edit and its unsaved text stay open.
 
 ### Working reply
 

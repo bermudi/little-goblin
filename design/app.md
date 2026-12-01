@@ -292,6 +292,8 @@ It may cover a few words on the line below (operator, 2026-11-26, #954).
 If there is no room below the selection inside the transcript, the
 button gets its own row below the transcript instead of covering the
 selected text or flipping above it (operator, 2026-12-01, #950).
+On touch, the row waits for the drag and selection changes to settle
+before it can move the transcript.
 
 **Transcript rendering (ruling 2026-10-21, operator ask: tables blow out
 the column, the column wastes the desktop, machinery tags read as

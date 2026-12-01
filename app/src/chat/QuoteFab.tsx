@@ -12,6 +12,7 @@ export type QuoteSpeaker = "user" | "assistant";
 
 type QuoteButtonPlacement = { x: number; y: number | null };
 const quoteButtonSize = { width: 72, height: 32 };
+const touchSelectionQuietMs = 180;
 
 export function quoteButtonPosition({
 	lineRects,
@@ -103,8 +104,12 @@ export function QuoteFab({
 		let pointer: { x: number; y: number } | null = null;
 		let heldMouse = false;
 		let hiddenByEscape = false;
+		let touchSelection = window.navigator.maxTouchPoints > 0;
+		let touching = false;
+		let touchTimer: ReturnType<typeof setTimeout> | null = null;
 		let timer: ReturnType<typeof setTimeout> | null = null;
 		const update = () => {
+			if (touchSelection && (touching || touchTimer !== null)) return;
 			const sel = document.getSelection();
 			const el = root.current;
 			if (
@@ -134,9 +139,26 @@ export function QuoteFab({
 			if (heldMouse || hiddenByEscape) setPos(null);
 			else setPos(next);
 		};
+		const settleTouchSelection = () => {
+			if (touchTimer !== null) clearTimeout(touchTimer);
+			touchTimer = setTimeout(() => {
+				touchTimer = null;
+				update();
+			}, touchSelectionQuietMs);
+		};
+		const touchChange = (event: TouchEvent) => {
+			touchSelection = true;
+			pointer = null;
+			touching = event.touches.length > 0;
+			if (!touching) settleTouchSelection();
+		};
 		const pointerDown = (event: PointerEvent) => {
-			if (event.pointerType === "touch") pointer = null;
+			if (event.pointerType === "touch") {
+				touchSelection = true;
+				pointer = null;
+			}
 			if (event.pointerType === "mouse" && event.button === 0 && root.current?.contains(event.target as Node)) {
+				touchSelection = false;
 				heldMouse = true;
 				pointer = { x: event.clientX, y: event.clientY };
 				setPos(null);
@@ -151,6 +173,7 @@ export function QuoteFab({
 		const keyDown = (event: KeyboardEvent) => {
 			if (event.key === "Escape") { hiddenByEscape = true; setPos(null); }
 			else if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"].includes(event.key)) {
+				touchSelection = false;
 				pointer = null;
 				hiddenByEscape = false;
 			}
@@ -165,11 +188,15 @@ export function QuoteFab({
 		};
 		const selectionChange = () => {
 			hiddenByEscape = false;
-			update();
+			if (touchSelection) settleTouchSelection();
+			else update();
 		};
 		document.addEventListener("selectionchange", selectionChange);
 		document.addEventListener("pointerdown", pointerDown);
 		document.addEventListener("pointerup", pointerUp);
+		document.addEventListener("touchstart", touchChange, { capture: true, passive: true });
+		document.addEventListener("touchend", touchChange, { capture: true, passive: true });
+		document.addEventListener("touchcancel", touchChange, { capture: true, passive: true });
 		document.addEventListener("keydown", keyDown);
 		document.addEventListener("click", repeatedClick);
 		window.addEventListener("resize", update);
@@ -179,11 +206,15 @@ export function QuoteFab({
 			document.removeEventListener("selectionchange", selectionChange);
 			document.removeEventListener("pointerdown", pointerDown);
 			document.removeEventListener("pointerup", pointerUp);
+			document.removeEventListener("touchstart", touchChange, true);
+			document.removeEventListener("touchend", touchChange, true);
+			document.removeEventListener("touchcancel", touchChange, true);
 			document.removeEventListener("keydown", keyDown);
 			document.removeEventListener("click", repeatedClick);
 			window.removeEventListener("resize", update);
 			el?.removeEventListener("scroll", scroll);
 			if (timer !== null) clearTimeout(timer);
+			if (touchTimer !== null) clearTimeout(touchTimer);
 		};
 	}, [root]);
 	return (

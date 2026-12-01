@@ -13,6 +13,7 @@ import { sdkScript } from "../testkit/turn-script-sdk.ts";
 import { claudeScript } from "../testkit/turn-script-claude.ts";
 import { deferred, sleep, tmpDir, waitUntil } from "../testkit.ts";
 import type { AppChannelDeps } from "./app-shared.ts";
+import type { AppBot, AppRollResponse } from "./app-wire.ts";
 import { APP_TOKEN_NAME, createAndChat, setup } from "./app-testing.ts";
 
 const adapters = [sdkScript, claudeScript] as const;
@@ -425,6 +426,72 @@ describe("app chat", () => {
 			expect(model.requests()[2]).not.toContain("private first roll text");
 		} finally {
 			http.stop();
+		}
+	});
+
+	test("a bot main chat uses the shared roll rule without rewriting its previous conversation", async () => {
+		const checks: string[] = [];
+		const { http, call, store, configRef, runtime } = setup({
+			token: APP_TOKEN_NAME,
+			gate: () => ({
+				decide: async (state) => {
+					const { next } = JSON.parse(state) as { next: string };
+					checks.push(next);
+					return { answers: { follow_up: next === "new subject" ? 0.1 : 0.9 }, inputTokens: 1, cost: 0 };
+				},
+			}),
+		});
+		const json = { "content-type": "application/json" };
+		const send = (conversationId: string, text: string) => call("/api/app/chat", {
+			method: "POST", headers: json,
+			body: JSON.stringify({ conversationId, message: { id: text, role: "user", parts: [{ type: "text", text }] } }),
+		});
+		try {
+			const first = store.resolve({ kind: "app", appId: "bot-main", chatId: 0, threadId: 0 }, "/workshop", configRef.current);
+			const littleGoblin = store.rollApp(configRef.current);
+			const conversion = await call("/api/app/conversations/bot-main/convert-to-bot", {
+				method: "POST", headers: json, body: JSON.stringify({ name: "Workshop" }),
+			});
+			expect(conversion.status).toBe(201);
+			const bot = (await conversion.json()) as AppBot;
+			const settings = await call(`/api/app/bots/${bot.id}`, {
+				method: "PATCH", headers: json, body: JSON.stringify({ model: "zai/next" }),
+			});
+			expect(settings.status).toBe(200);
+			const snapshot = { text: "Frozen instructions and memory.", sources: ["bot", "MEMORY.md"] };
+			store.savePromptSnapshot(first.id, snapshot.text, snapshot.sources);
+
+			await send(first.id, "first subject");
+			await waitUntil(() => !runtime.busy(first.id) && store.history(first.id).length === 2, "first bot reply");
+			await send(first.id, "inside the gap");
+			await waitUntil(() => !runtime.busy(first.id) && store.history(first.id).length === 4, "second bot reply");
+			expect(checks).toEqual([]);
+
+			configRef.current.telegram.dmGapMinutes = 0;
+			await send(first.id, "same subject");
+			await waitUntil(() => !runtime.busy(first.id) && store.history(first.id).length === 6, "continuing bot reply");
+			const previous = store.history(first.id);
+			const response = await send(first.id, "new subject");
+			expect(response.status).toBe(202);
+			const rolled = (await response.json()) as AppRollResponse;
+			expect(rolled).toMatchObject({ rolled: true });
+			expect(rolled.conversationId).not.toBe(first.id);
+			await waitUntil(() => !runtime.busy(rolled.conversationId) && store.history(rolled.conversationId).length === 2, "fresh bot reply");
+
+			expect(checks).toEqual(["same subject", "new subject"]);
+			expect(store.history(first.id)).toEqual(previous);
+			expect(store.promptSnapshot(first.id)).toEqual(snapshot);
+			expect(store.get(first.id)?.model).toBe("zai/m");
+			expect(store.get(rolled.conversationId)?.model).toBe("zai/next");
+			expect(store.history(rolled.conversationId).filter(({ role }) => role === "user").map(({ id }) => id)).toEqual(["new subject"]);
+			expect(store.currentAppRoll()?.id).toBe(littleGoblin.id);
+			expect(await (await call("/api/app/conversations")).json()).toMatchObject({
+				bots: [{ id: bot.id, mainConversationId: rolled.conversationId, previousMainConversationIds: [first.id], sideConversationIds: [], canMoveBack: false }],
+			});
+		} finally {
+			http.stop();
+			await runtime.shutdown();
+			store.close();
 		}
 	});
 

@@ -254,7 +254,9 @@ describe("MessageBox", () => {
 		const editComment = container.querySelector<HTMLButtonElement>('button[aria-label="Edit quote comment"]');
 		expect(editComment).not.toBeNull();
 		expect(document.activeElement === editComment).toBe(true);
-		await act(async () => { editComment?.click(); });
+		await act(async () => {
+			editComment?.dispatchEvent(new win.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }) as unknown as Event);
+		});
 		expect(container.querySelector("textarea")?.value).toBe("note");
 		const cancel = Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Cancel");
 		await act(async () => { cancel?.click(); });

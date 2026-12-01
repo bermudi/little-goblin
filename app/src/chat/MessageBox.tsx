@@ -484,8 +484,15 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 				return event.key === "Enter" && (event as KeyboardEvent).isComposing === true;
 			},
 			handleDOMEvents: {
-				keydown: (_view, event) =>
-					event.target instanceof HTMLElement && event.target.matches(".quote-comment-pencil"),
+				keydown: (_view, event) => {
+					const target = event.target;
+					if (!(target instanceof HTMLElement) || !target.matches(".quote-comment-pencil")) return false;
+					if (event.key === "Enter" || event.key === " ") {
+						event.preventDefault();
+						if (!event.repeat) target.click();
+					}
+					return true;
+				},
 				mousedown: (_view, event) =>
 					event.target instanceof HTMLElement && event.target.matches(".quote-comment-pencil"),
 				beforeinput: (view, event) => {

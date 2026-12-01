@@ -1,7 +1,7 @@
 // Select-to-quote: the selection pill, quote-draft formatting, and
 // speaker attribution.
 
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 // Who wrote a quoted selection. The annotation names the retention
 // document's speaker labels (Operator/Goblin) so both readers — Goblin
@@ -59,12 +59,6 @@ export function quoteBlock(text: string, speaker?: QuoteSpeaker): string {
 	return speaker === undefined ? block : `${quoteSourceNote(speaker)}\n${block}`;
 }
 
-export function appendQuote(draft: string, text: string, speaker?: QuoteSpeaker): string {
-	const quoted = quoteBlock(text, speaker);
-	const head = draft.trimEnd();
-	return head === "" ? `${quoted}\n\n` : `${head}\n\n${quoted}\n\n`;
-}
-
 // The selection's element, or null with no selection — used both to
 // keep the pill inside the transcript and to find the quoted bubble.
 function selectionElement(sel: Selection | null): Element | null {
@@ -92,6 +86,19 @@ export function QuoteFab({
 }) {
 	const dockRef = useRef<HTMLDivElement>(null);
 	const [pos, setPos] = useState<QuoteButtonPlacement | null>(null);
+	const docked = pos?.y === null;
+	useLayoutEffect(() => {
+		if (!docked) return;
+		const el = root.current;
+		const dock = dockRef.current;
+		const selection = document.getSelection();
+		if (el === null || dock === null || !selection?.rangeCount || selection.isCollapsed) return;
+		const bottom = el.getBoundingClientRect().bottom;
+		const row = dock.getBoundingClientRect();
+		const hidden = Array.from(selection.getRangeAt(0).getClientRects()).reduce((depth, rect) =>
+			rect.width > 0 && rect.top < row.bottom ? Math.max(depth, rect.bottom - bottom) : depth, 0);
+		if (hidden > 0) el.scrollTop += Math.min(row.height, Math.ceil(hidden + 6));
+	}, [docked, root]);
 	useEffect(() => {
 		let pointer: { x: number; y: number } | null = null;
 		let heldMouse = false;
@@ -185,7 +192,7 @@ export function QuoteFab({
 				<button
 					type="button"
 					className="quote-fab"
-					data-docked={pos.y === null ? "" : undefined}
+					data-docked={docked ? "" : undefined}
 					style={{ ...quoteButtonSize, ...(pos.y === null ? {} : { left: pos.x, top: pos.y }) }}
 					onPointerDown={(e) => e.preventDefault()}
 					onClick={() => {

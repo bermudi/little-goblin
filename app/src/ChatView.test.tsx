@@ -10,7 +10,7 @@ import { clickConfirm, confirmSheet, confirmText, withLive } from "./testkit.ts"
 import { MessageParts } from "./chat/MessageParts.tsx";
 import { placeSentMedia } from "./chat/sentMedia.ts";
 import { FoldMark, messageText, unlandedMeta } from "./chat/MetaLine.tsx";
-import { appendQuote, QuoteFab, quoteSpeaker } from "./chat/QuoteFab.tsx";
+import { QuoteFab, quoteSpeaker } from "./chat/QuoteFab.tsx";
 import { ContextGauge, contextCount } from "./chat/ContextGauge.tsx";
 import { Composer } from "./chat/Composer.tsx";
 import { boxView } from "./chat/MessageBox.tsx";
@@ -4943,41 +4943,6 @@ describe("rewindTranscript", () => {
   test("an unknown message leaves the same array untouched", () => {
     const current = [msg("u1", "user"), msg("a1", "assistant")];
     expect(rewindTranscript(current, { messageId: "missing", replacedBy: "other" })).toBe(current);
-  });
-});
-
-describe("appendQuote", () => {
-  test("an empty draft becomes the blockquote plus room to reply", () => {
-    expect(appendQuote("", "AGENTS.md is capped")).toBe(
-      "> AGENTS.md is capped\n\n",
-    );
-  });
-
-  test("quotes stack with a blank line between them and the reply", () => {
-    expect(appendQuote("> first\n\nabout that", "second")).toBe(
-      "> first\n\nabout that\n\n> second\n\n",
-    );
-  });
-
-  test("multi-line selections quote every line", () => {
-    expect(appendQuote("", "line one\n\nline two")).toBe(
-      "> line one\n>\n> line two\n\n",
-    );
-  });
-
-  // The annotation line above the block is the proven #182 layout —
-  // memory extraction and Goblin in chat both read whose words the
-  // quote holds.
-  test("an assistant quote names Goblin above the block (#182)", () => {
-    expect(appendQuote("", "deploy on friday", "assistant")).toBe(
-      "[quoting Goblin's earlier reply]\n> deploy on friday\n\n",
-    );
-  });
-
-  test("an operator self-quote names the operator, not Goblin (#182)", () => {
-    expect(appendQuote("", "my earlier words", "user")).toBe(
-      "[quoting the operator's earlier message]\n> my earlier words\n\n",
-    );
   });
 });
 

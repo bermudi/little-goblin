@@ -2967,6 +2967,9 @@ button.pathchip:hover svg {
 	min-height: 4rem;
 	padding: 0.4rem;
 }
+.chip-details .quote-comment-field:focus-visible {
+	border-color: var(--app-accent);
+}
 .chip-details button {
 	display: block;
 	width: 100%;

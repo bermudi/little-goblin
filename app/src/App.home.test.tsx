@@ -568,6 +568,36 @@ describe("home screen", () => {
 		expect(container.querySelector(".bot-row .conv-preview")?.textContent).toBe(conversations[1]?.preview);
 	});
 
+	test("a bot's previous main conversation stays in its history, not its side chats", async () => {
+		conversations = [conv("workshop"), conv("workshop-old"), conv("side")];
+		bots = [workshopBot({ previousMainConversationIds: ["app/workshop-old"], sideConversationIds: ["app/side"] })];
+		await open("/app/c/workshop");
+		expect(container.querySelector('.rail-body [href="/app/c/side"]')).not.toBeNull();
+		expect(container.querySelector('.rail-body [href="/app/c/workshop-old"]')).toBeNull();
+		expect(container.querySelector(".rolling-history-bar")?.textContent).toContain("— new conversation —");
+		await click(".rolling-history-bar button");
+		expect(win.location.pathname).toBe("/app/c/workshop-old");
+		expect(container.querySelector(".rolling-history-bar")?.textContent).toContain("Earlier conversation");
+		expect(container.querySelector('.bot-row a[aria-current="page"]')?.textContent).toContain("Workshop");
+		await click(".rolling-history-bar button");
+		expect(win.location.pathname).toBe("/app/c/workshop");
+	});
+
+	test("a bot row links to the same earlier conversation that its click opens", async () => {
+		conversations = [conv("workshop"), conv("workshop-old")];
+		bots = [workshopBot({ previousMainConversationIds: ["app/workshop-old"] })];
+		attention = [{
+			...approval,
+			conversationId: "app/workshop-old",
+			target: { kind: "conversation", conversationId: "app/workshop-old" },
+		}];
+		await open("/app/c/workshop");
+		const href = container.querySelector(".bot-row a")?.getAttribute("href");
+		await click(".bot-row a");
+		expect(win.location.pathname).toBe("/app/c/workshop-old");
+		expect(href).toBe(win.location.pathname);
+	});
+
 	test("the bot request box shows the fresh-main-chat refusal and keeps the draft", async () => {
 		await open("/app/rolling");
 		await click('.rail-bots-label [aria-label="New bot"]');

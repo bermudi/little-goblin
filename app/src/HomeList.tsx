@@ -162,25 +162,27 @@ export function HomeList({
 				Bots
 				{botRequest !== undefined && <AskBotDialog {...botRequest} />}
 			</li>
-			{bots.map(({ bot, main, side }) => {
+			{bots.map(({ bot, main, markedMain, side }) => {
 				const open = bot.id === expandedBotId;
 				const markedSide = open ? undefined : mostUrgentChat(side);
 				const display = markedSide?.mark != null &&
-					(main.mark === null || rankOf(markedSide.mark) < rankOf(main.mark))
-					? markedSide : main;
-				const current = currentConversationId === main.id;
+					(markedMain.mark === null || rankOf(markedSide.mark) < rankOf(markedMain.mark))
+					? markedSide : markedMain;
+				const current = currentConversationId === main.id ||
+					(currentConversationId !== null && bot.previousMainConversationIds?.includes(currentConversationId) === true);
 				return (
 					<BotListRows
 						key={bot.id}
 						name={bot.name}
 						main={main}
+						destination={markedMain.id}
 						mark={display.mark}
 						line={display.line}
 						current={current}
 						sidePage={home.botPages.get(bot.id)!}
 						expanded={open}
 						onToggleSideChats={() => onToggleBotSideChats(bot.id)}
-						onOpen={() => onOpenConversation(main.id)}
+						onOpen={onOpenConversation}
 						onNewSideChat={() => onNewSideChat(bot.id)}
 						renderRow={renderRow}
 					/>
@@ -255,16 +257,17 @@ function MoreSideChats({ page }: { page: SideChatPage }) {
 	</li>;
 }
 
-function BotListRows({ name, main, mark, line, current, sidePage, expanded, onToggleSideChats, onOpen, onNewSideChat, renderRow }: {
+function BotListRows({ name, main, destination, mark, line, current, sidePage, expanded, onToggleSideChats, onOpen, onNewSideChat, renderRow }: {
 	name: string;
 	main: ChatRow;
+	destination: string;
 	mark: Mark | null;
 	line: string;
 	current: boolean;
 	sidePage: SideChatPage;
 	expanded: boolean;
 	onToggleSideChats: () => void;
-	onOpen: () => void;
+	onOpen: (id: string) => void;
 	onNewSideChat: () => void;
 	renderRow: RenderRow;
 }) {
@@ -275,13 +278,13 @@ function BotListRows({ name, main, mark, line, current, sidePage, expanded, onTo
 					<ConversationNavLink
 						id={main.id}
 						className="conv-main"
-						href={pathOfRoute({ kind: "conversation", id: main.id })}
+						href={pathOfRoute({ kind: "conversation", id: destination })}
 						aria-current={current ? "page" : undefined}
 						onClick={(event) => {
 							if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)
 								return;
 							event.preventDefault();
-							onOpen();
+							onOpen(destination);
 						}}
 					>
 						<BotAvatar name={name} />

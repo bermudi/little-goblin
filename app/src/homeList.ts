@@ -45,7 +45,7 @@ export interface RollingRow {
 export interface HomeList {
 	rolling: RollingRow;
 	side: ChatRow[];
-	bots: { bot: AppBot; main: ChatRow; side: ChatRow[] }[];
+	bots: { bot: AppBot; main: ChatRow; markedMain: ChatRow; side: ChatRow[] }[];
 	botByChatId: ReadonlyMap<string, AppBot>;
 	active: LooseRow[];
 	openInGoblin: boolean;
@@ -92,7 +92,7 @@ export function buildHome(
 	const owners = findOwners(conversations, chatsById, rollIds);
 	const botByChatId = new Map<string, AppBot>();
 	for (const bot of input.bots ?? []) {
-		for (const id of [bot.mainConversationId, ...bot.sideConversationIds]) {
+		for (const id of [bot.mainConversationId, ...(bot.previousMainConversationIds ?? []), ...bot.sideConversationIds]) {
 			botByChatId.set(id, bot);
 		}
 	}
@@ -172,7 +172,14 @@ export function buildHome(
 	const bots = (input.bots ?? []).flatMap((bot) => {
 		const main = rowById.get(bot.mainConversationId);
 		if (main === undefined) return [];
-		return [{ bot, main, side: loose.filter((row) => row !== main && botByChatId.get(row.id) === bot) }];
+		const earlier = bot.previousMainConversationIds ?? [];
+		const mainIds = new Set([main.id, ...earlier]);
+		const mainRows = [main, ...earlier.flatMap((id) => rowById.get(id) ?? [])];
+		return [{
+			bot, main,
+			markedMain: mostUrgentChat(mainRows) ?? main,
+			side: loose.filter((row) => !mainIds.has(row.id) && botByChatId.get(row.id) === bot),
+		}];
 	});
 
 	const rolling = makeRollingRow(

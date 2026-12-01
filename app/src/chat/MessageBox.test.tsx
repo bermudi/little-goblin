@@ -226,14 +226,20 @@ describe("MessageBox", () => {
 		});
 		const chip = container.querySelector(".goblin-chip");
 		expect(chip?.getAttribute("aria-label")).toBe("Quote from Goblin: line one line two");
+		const pencil = chip?.querySelector<HTMLButtonElement>('button[aria-label="Add quote comment"]') ?? null;
+		expect(pencil).not.toBeNull();
+		expect(container.querySelector("textarea")).toBeNull();
 		await act(async () => { chip?.dispatchEvent(new win.MouseEvent("click", { bubbles: true }) as unknown as Event); });
 		expect(container.querySelector('[role="dialog"]')?.textContent).toContain("line one\nline two");
 		expect(container.querySelector("textarea")).toBeNull();
-		const buttons = Array.from(container.querySelectorAll("button"));
-		const addNote = buttons.find((button) => button.textContent === "Add note");
-		await act(async () => { addNote?.click(); });
-		const textarea = container.querySelector("textarea") as HTMLTextAreaElement;
+		const go = Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Go to message");
+		await act(async () => { go?.click(); });
+		expect(goTo).toBe("message-1");
+		expect(container.textContent).toContain("That message is not on screen.");
+		await act(async () => { pencil?.click(); });
+		const textarea = container.querySelector<HTMLTextAreaElement>('[aria-label="Quote comment"]');
 		expect(textarea).not.toBeNull();
+		if (textarea === null) throw new Error("No quote comment box");
 		expect(document.activeElement).toBe(textarea);
 		await act(async () => {
 			const setter = Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")?.set;
@@ -243,11 +249,17 @@ describe("MessageBox", () => {
 		const save = Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Save");
 		await act(async () => { save?.click(); });
 		expect(box.getDraft().items).toEqual([{ type: "chip", chip: { ...quote, comment: "note" } }]);
+		expect(container.querySelector("textarea")).toBeNull();
 		expect(container.querySelector(".goblin-chip")?.getAttribute("aria-label")).toBe("Quote from Goblin: note");
-		const go = Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Go to message");
-		await act(async () => { go?.click(); });
-		expect(goTo).toBe("message-1");
-		expect(container.textContent).toContain("That message is not on screen.");
+		const editComment = container.querySelector<HTMLButtonElement>('button[aria-label="Edit quote comment"]');
+		expect(editComment).not.toBeNull();
+		expect(document.activeElement === editComment).toBe(true);
+		await act(async () => { editComment?.click(); });
+		expect(container.querySelector("textarea")?.value).toBe("note");
+		const cancel = Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Cancel");
+		await act(async () => { cancel?.click(); });
+		expect(container.querySelector("textarea")).toBeNull();
+		expect(box.getDraft().items).toEqual([{ type: "chip", chip: { ...quote, comment: "note" } }]);
 		await edit((view) => {
 			view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, 0)));
 		});

@@ -984,7 +984,8 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const widthChoice = !phone && !columnCramped;
 	const notesChat = page === "rolling" && rollingId === rollingCurrent?.id
 		? rollingId
-		: page === "chat" && !currentConv?.archivedAt ? current : null;
+		: page === "chat" && !currentConv?.archivedAt && (currentMainBot === undefined || current === botMainId)
+			? current : null;
 	const chatToolsId = page === "rolling" ? notesChat : page === "chat" ? current : null;
 	const chatTools = chatToolsId !== null || (page === "chat" && widthChoice);
 	const headerActions =

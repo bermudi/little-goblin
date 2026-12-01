@@ -568,6 +568,21 @@ describe("home screen", () => {
 		expect(container.querySelector(".bot-row .conv-preview")?.textContent).toBe(conversations[1]?.preview);
 	});
 
+	test("a bot's previous main conversation stays in its history, not its side chats", async () => {
+		conversations = [conv("workshop"), conv("workshop-old"), conv("side")];
+		bots = [workshopBot({ previousMainConversationIds: ["app/workshop-old"], sideConversationIds: ["app/side"] })];
+		await open("/app/c/workshop");
+		expect(container.querySelector('.rail-body [href="/app/c/side"]')).not.toBeNull();
+		expect(container.querySelector('.rail-body [href="/app/c/workshop-old"]')).toBeNull();
+		expect(container.querySelector(".rolling-history-bar")?.textContent).toContain("— new conversation —");
+		await click(".rolling-history-bar button");
+		expect(win.location.pathname).toBe("/app/c/workshop-old");
+		expect(container.querySelector(".rolling-history-bar")?.textContent).toContain("Earlier conversation");
+		expect(container.querySelector('.bot-row a[aria-current="page"]')?.textContent).toContain("Workshop");
+		await click(".rolling-history-bar button");
+		expect(win.location.pathname).toBe("/app/c/workshop");
+	});
+
 	test("the bot request box shows the fresh-main-chat refusal and keeps the draft", async () => {
 		await open("/app/rolling");
 		await click('.rail-bots-label [aria-label="New bot"]');

@@ -2,14 +2,20 @@ import type { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 
 export function makeAppRollDestination(db: Database): (conversationId: string) => string {
-	const qDestination = db.query<{ conversation_id: string }, [string, string]>(`
+	const qDestination = db.query<{ conversation_id: string }, [string]>(`
 		SELECT CASE WHEN EXISTS (
-			SELECT 1 FROM app_rolls WHERE conversation_id = ?
+			SELECT 1 FROM app_rolls WHERE conversation_id = ?1
 		) THEN (
 			SELECT conversation_id FROM app_rolls ORDER BY n DESC LIMIT 1
-		) ELSE ? END AS conversation_id
+		) ELSE COALESCE((
+			SELECT latest.conversation_id FROM bot_chats source
+			JOIN bot_chats latest ON latest.bot_id = source.bot_id
+			WHERE source.conversation_id = ?1 AND source.main_ordinal IS NOT NULL
+				AND latest.main_ordinal IS NOT NULL
+			ORDER BY latest.main_ordinal DESC LIMIT 1
+		), ?1) END AS conversation_id
 	`);
-	return (conversationId) => qDestination.get(conversationId, conversationId)!.conversation_id;
+	return (conversationId) => qDestination.get(conversationId)!.conversation_id;
 }
 
 interface AppRollQueries {

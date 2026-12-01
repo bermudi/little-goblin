@@ -5,14 +5,15 @@ import { randomUUID } from "node:crypto";
 import type { Message } from "./message.ts";
 import { openChatNotePins, type ChatNotePins } from "./chat-note-pins.ts";
 import { z } from "zod";
-import { type BotStore, makeBotStore } from "./bots.ts";
+import { type BotStore, defaultBotFolder, makeBotStore } from "./bots.ts";
 import { type Config, splitModelRef } from "./config-schema.ts";
 import { MemoryDestinations } from "./memory/destinations.ts";
 import type { MemoryDocument } from "./memory/hindsight.ts";
 import { MemoryContexts, type MemoryEligibility, messageText } from "./memory/mod.ts";
 import { MemoryQueue } from "./memory/queue.ts";
 import { appAddress, channelOf, type ConversationAddress, formatAddress } from "./conversation-address.ts";
-import { paths } from "./home-layout.ts";
+import { ensureDir, paths } from "./home-layout.ts";
+import { log } from "./log.ts";
 import { type CompactionWrite, flatLine, parseEvent } from "./conversation-events.ts";
 import {
 	type HistoryContextRow,
@@ -413,6 +414,12 @@ export function openStore(dbPath: string): ConversationStore {
 			return db.transaction(() => {
 				const bot = bots.get(botId);
 				if (bot === null) throw new Error(`no main chat for bot ${botId}`);
+				if (bot.folder === null) {
+					const folder = defaultBotFolder(paths.workspace(), botId);
+					ensureDir(folder);
+					bots.patch(botId, { folder });
+					log.info("bot folder initialized", { bot: botId, folder });
+				}
 				const conv = resolveConversation(appAddress(randomUUID()), paths.workspace(), {
 					...config,
 					model: bot.model ?? config.model,

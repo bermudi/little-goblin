@@ -381,8 +381,9 @@ export async function handleChatRoute(
 		let convId = parsed.data.conversationId ?? "";
 		let conv = convId === "" ? null : store.get(convId);
 		const membership = conv === null ? null : store.bots.membership(conv.id);
-		const botMain = membership?.mainOrdinal != null ? membership.botId : null;
-		const logTarget = rolling ? { rolling: true } : { conversation: convId, ...(botMain === null ? {} : { bot: botMain }) };
+		const mainBotId = membership?.mainOrdinal != null ? membership.botId : null;
+		const routesMain = rolling || mainBotId !== null;
+		const logTarget = rolling ? { rolling: true } : { conversation: convId, ...(mainBotId === null ? {} : { bot: mainBotId }) };
 		if (!rolling && conv === null) {
 			return Response.json({ error: "no such conversation" }, { status: 404, headers: NO_STORE });
 		}
@@ -613,7 +614,7 @@ export async function handleChatRoute(
 		}
 
 		let rolled = false;
-		if (rolling || botMain !== null) {
+		if (routesMain) {
 			let initialSettings: ModelSettings | undefined;
 			if (parsed.data.initialModelSettings !== undefined) {
 				const resolved = resolveModelSettings(deps.configRef.current, parsed.data.initialModelSettings);
@@ -633,8 +634,8 @@ export async function handleChatRoute(
 					{ status: 409, headers: NO_STORE },
 				);
 			}
-			const lane = botMain === null ? appLane(initialSettings, pinnedNoteIds) : botLane(botMain);
-			if (botMain !== null && lane.current() === null) return noBot();
+			const lane = mainBotId === null ? appLane(initialSettings, pinnedNoteIds) : botLane(mainBotId);
+			if (mainBotId !== null && lane.current() === null) return noBot();
 			const rollDeps: RollDeps = {
 				store,
 				runtime,
@@ -656,7 +657,7 @@ export async function handleChatRoute(
 				} else {
 					result = await routeLaneMessage(
 						rollDeps, lane, projectRollText(message.parts as Message["parts"]),
-						botMain === null ? undefined : () => lane.current() !== null,
+						mainBotId === null ? undefined : () => store.bots.mainId(mainBotId) !== null,
 					);
 				}
 			} catch (err) {
@@ -667,12 +668,12 @@ export async function handleChatRoute(
 					{ status: 409, headers: NO_STORE },
 				);
 			}
-			conv = botMain === null ? result.conv : lane.current();
+			conv = mainBotId === null ? result.conv : lane.current();
 			if (conv === null) return noBot();
 			convId = conv.id;
 			rolled = result.rolled && result.conv.id === convId;
 			log.info("app rolling send", {
-				...(botMain === null ? {} : { bot: botMain }),
+				...(mainBotId === null ? {} : { bot: mainBotId }),
 				conversation: convId,
 				rolled,
 				decidedBy: result.decidedBy,
@@ -728,7 +729,7 @@ export async function handleChatRoute(
 					{
 						submitted: true,
 						pendingId,
-						...(rolling || botMain !== null ? { conversationId: convId, rolled } : {}),
+						...(routesMain ? { conversationId: convId, rolled } : {}),
 					},
 					{ status: 202, headers: NO_STORE },
 				);
@@ -744,7 +745,7 @@ export async function handleChatRoute(
 		bumpSkillUsage(convId, message.parts);
 		log.info("app submitted", { conversation: convId, message: message.id });
 		return Response.json(
-			{ submitted: true, ...(rolling || botMain !== null ? { conversationId: convId, rolled } : {}) },
+			{ submitted: true, ...(routesMain ? { conversationId: convId, rolled } : {}) },
 			{ status: 202, headers: NO_STORE },
 		);
 	}

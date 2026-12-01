@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import { appIdOf } from "./conversation-address.ts";
 import { LITTLE_GOBLIN_NOTE_OWNER } from "./note-owner.ts";
 import { clampThinkingFor } from "./agent/thinking.ts";
@@ -9,6 +10,10 @@ import { paths } from "./home-layout.ts";
 
 export type BotId = string;
 export const LITTLE_GOBLIN_BOT_ID: BotId = LITTLE_GOBLIN_NOTE_OWNER;
+
+export function defaultBotFolder(workspace: string, id: BotId): string {
+	return join(workspace, "bots", id);
+}
 
 export interface Bot {
 	id: BotId;

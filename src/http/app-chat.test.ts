@@ -433,7 +433,8 @@ describe("app chat", () => {
 	test("a bot main chat uses the shared roll rule without rewriting its previous conversation", async () => {
 		const checks: string[] = [];
 		const model = sdkScript();
-		for (let i = 0; i < 5; i++) model.script({ kind: "reply", parts: [{ type: "text", text: "reply" }] });
+		const replies = ["first reply", "inside-gap reply", "same-subject reply", "fresh reply", "latest reply"] as const;
+		for (const text of replies) model.script({ kind: "reply", parts: [{ type: "text", text }] });
 		const { http, call, store, configRef, runtime } = setup({
 			token: APP_TOKEN_NAME,
 			scriptedModel: model,
@@ -451,6 +452,13 @@ describe("app chat", () => {
 			method: "POST", headers: json,
 			body: JSON.stringify({ conversationId, message: { id: text, role: "user", parts: [{ type: "text", text }] } }),
 		});
+		const expectReply = async (conversationId: string, length: number, text: string) => {
+			await waitUntil(() => !runtime.busy(conversationId) && store.history(conversationId).length === length, text);
+			expect(store.history(conversationId).at(-1)).toMatchObject({
+				role: "assistant",
+				parts: expect.arrayContaining([expect.objectContaining({ type: "text", text })]),
+			});
+		};
 		try {
 			const first = store.resolve(appAddress("bot-main"), "/workshop", configRef.current);
 			const littleGoblin = store.rollApp(configRef.current);
@@ -466,22 +474,22 @@ describe("app chat", () => {
 			const snapshot = { text: "Frozen instructions and memory.", sources: ["bot", "MEMORY.md"] };
 			store.savePromptSnapshot(first.id, snapshot.text, snapshot.sources);
 
-			await send(first.id, "first subject");
-			await waitUntil(() => !runtime.busy(first.id) && store.history(first.id).length === 2, "first bot reply");
-			await send(first.id, "inside the gap");
-			await waitUntil(() => !runtime.busy(first.id) && store.history(first.id).length === 4, "second bot reply");
+			expect((await send(first.id, "first subject")).status).toBe(202);
+			await expectReply(first.id, 2, replies[0]);
+			expect((await send(first.id, "inside the gap")).status).toBe(202);
+			await expectReply(first.id, 4, replies[1]);
 			expect(checks).toEqual([]);
 
 			configRef.current.telegram.dmGapMinutes = 0;
-			await send(first.id, "same subject");
-			await waitUntil(() => !runtime.busy(first.id) && store.history(first.id).length === 6, "continuing bot reply");
+			expect((await send(first.id, "same subject")).status).toBe(202);
+			await expectReply(first.id, 6, replies[2]);
 			const previous = store.history(first.id);
 			const response = await send(first.id, "new subject");
 			expect(response.status).toBe(202);
 			const rolled = (await response.json()) as AppRollResponse;
 			expect(rolled).toMatchObject({ rolled: true });
 			expect(rolled.conversationId).not.toBe(first.id);
-			await waitUntil(() => !runtime.busy(rolled.conversationId) && store.history(rolled.conversationId).length === 2, "fresh bot reply");
+			await expectReply(rolled.conversationId, 2, replies[3]);
 
 			expect(checks).toEqual(["same subject", "new subject"]);
 			expect(store.history(first.id)).toEqual(previous);
@@ -501,8 +509,9 @@ describe("app chat", () => {
 
 			configRef.current.telegram.dmGapMinutes = 45;
 			const fromHistory = await send(first.id, "in the latest conversation");
+			expect(fromHistory.status).toBe(202);
 			expect(await fromHistory.json()).toMatchObject({ conversationId: rolled.conversationId, rolled: false });
-			await waitUntil(() => !runtime.busy(rolled.conversationId) && store.history(rolled.conversationId).length === 4, "reply in latest conversation");
+			await expectReply(rolled.conversationId, 4, replies[4]);
 			expect(store.history(first.id)).toEqual(previous);
 		} finally {
 			http.stop();

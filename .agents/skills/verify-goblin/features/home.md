@@ -62,7 +62,7 @@ On **Bot page**, edit Instructions, then switch to Memory and back: the draft st
 
 Stage separate side chats for two bots and type a different draft in each. Use browser Back and Forward to confirm that each bot keeps its draft. Open an older unmarked bot side chat: its row stays visible even when the list has more than five rows.
 
-The **Bots** section always appears, even before the first bot. In **Ask Little Goblin for a new bot**, enter `[bot Inventory|Track the stockroom.]` and send. The fake model calls the real `bot` tool. The proposal appears in the chat as **New bot · waiting for you** and in Needs you. Approve it and check that Inventory's main chat is empty and has a folder on its **Bot page**. Submit another proposal and decline it; its bot must not appear.
+The **Bots** section always appears, even before the first bot. In the rail, click the **+** on the **Bots** label. In the **New bot** dialog, enter `[bot Inventory|Track the stockroom.]` and send. The fake model calls the real `bot` tool. The proposal appears in the chat as **New bot · waiting for you** and in Needs you. Approve it and check that Inventory's main chat is empty and has a folder on its **Bot page**. Submit another proposal and decline it; its bot must not appear.
 
 For an upgrade case, first send a normal message and wait for the reply. On this throwaway instance only, remove the `bot-tool` entry from its saved prompt sources to stand in for an older release. The box asks you to choose **New conversation** and keeps the request. Check that no message or chat was created, then choose **New conversation** from the main chat's context gauge and send the same draft again.
 

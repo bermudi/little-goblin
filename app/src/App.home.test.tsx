@@ -510,12 +510,17 @@ describe("home screen", () => {
 		const accepted = Promise.withResolvers<Response>();
 		botRequestResponse = accepted.promise;
 		await open("/app/");
+		expect(container.querySelector(".bot-ask-box")).toBeNull();
+		await click('.rail-bots-label [aria-label="New bot"]');
 		await typeInto(".bot-ask-box input", win.HTMLInputElement.prototype, "Keep stock");
-		await click(".bot-ask-box button");
+		await click('.bot-ask-box button[type="submit"]');
 		expect(botRequests).toHaveLength(1);
+		await click('.bot-ask-cancel');
+		expect(container.querySelector(".bot-ask-box")).toBeNull();
 		await click('.new-side-chat button[aria-label="New side chat"]');
 		expect(win.location.pathname).toBe("/app/");
 		await act(async () => accepted.resolve(Response.json({ conversationId: "app/main" }, { status: 202 })));
+		await click('.rail-bots-label [aria-label="New bot"]');
 		await waitFor(() => container.querySelector<HTMLInputElement>(".bot-ask-box input")?.value === "", "the accepted request");
 		expect(win.location.pathname).toBe("/app/");
 	});
@@ -565,7 +570,8 @@ describe("home screen", () => {
 
 	test("the bot request box shows the fresh-main-chat refusal and keeps the draft", async () => {
 		await open("/app/rolling");
-		const box = container.querySelector(".rail-body .bot-ask-box");
+		await click('.rail-bots-label [aria-label="New bot"]');
+		const box = container.querySelector(".bot-ask-box");
 		const input = box?.querySelector("input");
 		if (input === undefined || input === null) throw new Error("the bot request box is missing");
 		await act(async () => {

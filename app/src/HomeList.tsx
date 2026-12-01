@@ -1,4 +1,12 @@
 import { useId, useRef, useState, type ReactNode, type Ref } from "react";
+import {
+	Dialog,
+	DialogBackdrop,
+	DialogClose,
+	DialogContent,
+	DialogTitle,
+	DialogTrigger,
+} from "@ui-sdk/react/dialog";
 import type { AppAttentionTarget, AppConversationList } from "../../src/http/app-wire.ts";
 import { ChatMark } from "./ChatMark.tsx";
 import { BotAvatar } from "./BotAvatar.tsx";
@@ -150,7 +158,10 @@ export function HomeList({
 			<li className="side-chat new-side-chat">
 				<button type="button" aria-label="New side chat" onClick={() => onNewSideChat()}>New side chat</button>
 			</li>
-			<li className="rail-chats-label">Bots</li>
+			<li className="rail-chats-label rail-bots-label">
+				Bots
+				{botRequest !== undefined && <AskBotDialog {...botRequest} />}
+			</li>
 			{bots.map(({ bot, main, side }) => {
 				const open = bot.id === expandedBotId;
 				const markedSide = open ? undefined : mostUrgentChat(side);
@@ -175,14 +186,30 @@ export function HomeList({
 					/>
 				);
 			})}
-			{botRequest !== undefined && <li className="bot-ask-row"><AskBotBox {...botRequest} /></li>}
 			{active.length > 0 && <li className="rail-chats-label">Active</li>}
 			{active.map((row) => <LooseListItem key={row.id} row={row} onOpenTarget={onOpenTarget} />)}
 		</ConversationNav>
 	);
 }
 
-function AskBotBox({ draft, setDraft, submit: send }: BotRequest) {
+function AskBotDialog(request: BotRequest) {
+	const [open, setOpen] = useState(false);
+	return <Dialog open={open} onOpenChange={setOpen}>
+		<DialogTrigger className="header-action" aria-label="New bot">
+			<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" width="16" height="16">
+				<path d="M12 5v14M5 12h14" />
+			</svg>
+		</DialogTrigger>
+		<DialogBackdrop className="veil" />
+		<DialogContent className="note-batch-dialog">
+			<DialogTitle>New bot</DialogTitle>
+			<p>Describe the bot. Little Goblin proposes it, and you approve it before it starts.</p>
+			<AskBotBox {...request} onSent={() => setOpen(false)} cancel={<DialogClose className="ghost proj-btn bot-ask-cancel">Cancel</DialogClose>} />
+		</DialogContent>
+	</Dialog>;
+}
+
+function AskBotBox({ draft, setDraft, submit: send, onSent, cancel }: BotRequest & { onSent: () => void; cancel: ReactNode }) {
 	const input = useId();
 	const [error, setError] = useState<string | null>(null);
 	const submitting = useRef(false);
@@ -195,6 +222,7 @@ function AskBotBox({ draft, setDraft, submit: send }: BotRequest) {
 		setError(null);
 		try {
 			await send(value);
+			onSent();
 		} catch (cause) {
 			setError(cause instanceof Error ? cause.message : "Couldn't send. Try again.");
 		} finally {
@@ -203,10 +231,15 @@ function AskBotBox({ draft, setDraft, submit: send }: BotRequest) {
 		}
 	};
 	return <form className="bot-ask-box" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
-		<label htmlFor={input}>Ask Little Goblin for a new bot</label>
-		<input id={input} placeholder="Describe its job" value={draft} onInput={(event) => setDraft(event.currentTarget.value)} />
-		{draft.trim() !== "" && <button type="submit" disabled={pending}>{pending ? "Sending…" : "Send request"}</button>}
+		<label htmlFor={input}>Its job</label>
+		<input id={input} placeholder="Track the stockroom" value={draft} onInput={(event) => setDraft(event.currentTarget.value)} />
 		{error !== null && <span className="error" role="alert">{error}</span>}
+		<div className="confirm-actions">
+			{cancel}
+			<button type="submit" className="addbtn proj-btn" disabled={pending || draft.trim() === ""}>
+				{pending ? "Sending…" : "Send request"}
+			</button>
+		</div>
 	</form>;
 }
 

@@ -5,7 +5,6 @@ import { expect, test } from "bun:test";
 import { streamText, type ToolSet, toUIMessageStream } from "ai";
 import { z } from "zod";
 import { makeStepBuilder } from "../agent/step.ts";
-import { codexSessionId } from "../agent/codex/session.ts";
 import {
 	cacheRouteFor,
 	carriesMedia,
@@ -112,7 +111,7 @@ test(
 				skillRef: resolveSkillRef,
 			};
 			const turnModel = observedModel(
-				await resolveModel(cfg, auth, MODEL_REF, { sessionId: codexSessionId(conv.id) }),
+				await resolveModel(cfg, auth, MODEL_REF, { conversationId: conv.id }),
 				{ conversation: conv.id, observation, route: cacheRouteFor(cfg, MODEL_REF) },
 			);
 			const turn = async (askText: string): Promise<Message> => {

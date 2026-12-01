@@ -114,7 +114,8 @@ schemas; the container `sandbox`, which gets no channel.
 OpenRouter (`minimax/minimax-m3.1-flash`) with public prompts: how often
 the model finds and uses `goblin note` with the typed `note` tool hidden,
 compared with the typed tool; extra model requests per task; and input and
-cached tokens. OpenRouter runs pin a session id, because #991 is not fixed.
+cached tokens. The trial pinned OpenRouter sessions manually because
+Goblin did not send a session ID at the time (#991).
 
 **Result (2026-11-27).** Both models found and used `goblin note` in 60
 of 60 runs, and no run called an undeclared tool. With the full

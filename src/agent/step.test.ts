@@ -7,14 +7,21 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { generateText, streamText } from "ai";
+import { z } from "zod";
 import { loadAuth } from "../auth.ts";
 import { openCacheObservation } from "../cache-observation.ts";
-import { type Config, memoryConfigSchema } from "../config-schema.ts";
+import { type Config, memoryConfigSchema, splitModelRef } from "../config-schema.ts";
 import { captureConversationSettings } from "../conversation.ts";
-import { _resetModelsDevForTest } from "./models-dev.ts";
+import {
+	_primeOpenRouterCatalog,
+	_resetModelsDevForTest,
+	_resetOpenRouterForTest,
+} from "./models-dev.ts";
 import { openNotes } from "../notes.ts";
 import { openTestStore, useHome } from "../testkit.ts";
 import { _resetCodexModelsForTest, ensureCodexModels } from "./codex/models.ts";
+import { resolveModel } from "./providers.ts";
 import { makeStepBuilder } from "./step.ts";
 import { HANDOVER_TOOL_SOURCE } from "./tools/handover.ts";
 import { BASH_ONLY_SOURCE } from "./tools/mod.ts";
@@ -57,12 +64,12 @@ function fakeFetch(codexModels: unknown): { restore(): void } {
 	};
 }
 
-function rig(authFile: string, model: string) {
+function rig(model: string, provider: Config["providers"][string]) {
 	// The store lives outside GOBLIN_HOME — openTestStore's own temp dir;
 	// catalogs and auth read the home useHome() set for this test.
 	const { store } = openTestStore("goblin-step-");
 	const cfg: Config = {
-		providers: { codex: { kind: "codex", authFile, webSearch: "live" } },
+		providers: { [splitModelRef(model).provider]: provider },
 		model,
 		tts: false,
 		favorites: [],
@@ -74,9 +81,10 @@ function rig(authFile: string, model: string) {
 		http: { port: 8787 },
 		logLevel: "info",
 	};
+	const auth = loadAuth();
 	const builder = makeStepBuilder({
 		configRef: { current: cfg, ttsDown: false },
-		auth: loadAuth(),
+		auth,
 		store,
 		notes: openNotes(store),
 		observation: openCacheObservation(store.db),
@@ -86,8 +94,93 @@ function rig(authFile: string, model: string) {
 		store.resolve({ kind: "dm", chatId: 1 }, "/w"),
 		cfg,
 	);
-	return { store, cfg, ...builder, conv };
+	return { store, cfg, auth, ...builder, conv };
 }
+
+test("OpenRouter sends one session id across turns and compaction, scoped to the chat", async () => {
+	const dir = useHome();
+	const ref = "openrouter/minimax/minimax-m3.1-flash";
+	const route = { kind: "openrouter", auth: "openrouter" } as const;
+	const { store, cfg, auth, conv, buildStep, compaction } = rig(ref, route);
+	const other = captureConversationSettings(
+		store,
+		store.resolve({ kind: "dm", chatId: 2 }, "/w"),
+		cfg,
+	);
+	auth.put(route.auth, "fixture-key");
+	primeModelsDev(dir, { openrouter: { models: {} } });
+	_primeOpenRouterCatalog(new Map());
+	const wireSchema = z.object({
+		session_id: z.string().optional(),
+		messages: z.array(z.object({ role: z.string(), content: z.unknown() })),
+		stream: z.boolean().optional(),
+	});
+	const seen: z.infer<typeof wireSchema>[] = [];
+	const original = globalThis.fetch;
+	globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+		if (String(input) === "https://models.dev/api.json") throw new Error("offline");
+		expect(String(input)).toBe("https://openrouter.ai/api/v1/chat/completions");
+		const wire = wireSchema.parse(JSON.parse(String(init?.body)));
+		seen.push(wire);
+		const reply = { role: "assistant", content: "fixture reply" };
+		const base = { id: "fixture", created: 0, model: "minimax/minimax-m3.1-flash" };
+		const choice = { index: 0, finish_reason: "stop" };
+		if (wire.stream) {
+			return new Response(
+				`data: ${JSON.stringify({ ...base, choices: [{ ...choice, delta: reply }] })}\n\ndata: [DONE]\n\n`,
+				{ headers: { "content-type": "text/event-stream" } },
+			);
+		}
+		return Response.json({ ...base, choices: [{ ...choice, message: reply }] });
+	}) as unknown as typeof fetch;
+	try {
+		const turn = async (chat: typeof conv, prompt: string) => {
+			const step = await buildStep(chat, {});
+			if (step.engine !== "ai-sdk") throw new Error("expected an API turn");
+			return streamText({ model: step.model, instructions: step.system, prompt, maxRetries: 0 }).text;
+		};
+		expect(await turn(conv, "first user message")).toBe("fixture reply");
+		expect(await turn(other, "first user message")).toBe("fixture reply");
+		const prefix = await compaction!.prefixStep!(conv, ref);
+		if (prefix === null) throw new Error("expected a saved prompt");
+		const reused = await generateText({
+			model: prefix.model,
+			instructions: prefix.system,
+			prompt: "first user message",
+			maxRetries: 0,
+		});
+		expect(reused.text).toBe("fixture reply");
+		expect(await compaction!.summarize(
+			conv,
+			"summarize this",
+			"first user message",
+			new AbortController().signal,
+			ref,
+		)).toBe("fixture reply");
+		expect(await turn(conv, "compacted history")).toBe("fixture reply");
+		const auxiliary = await resolveModel(cfg, auth, ref);
+		expect((await generateText({ model: auxiliary, prompt: "title", maxRetries: 0 })).text).toBe("fixture reply");
+
+		expect(seen).toHaveLength(6);
+		const [first, separate, prefixSummary, summary, after, unscoped] = seen;
+		expect(first!.session_id).toMatch(/^[\x21-\x7e]{1,256}$/);
+		expect(first!.session_id).not.toContain(conv.id);
+		expect(separate!.messages.at(-1)).toEqual(first!.messages.at(-1));
+		expect(separate!.session_id).toMatch(/^[\x21-\x7e]{1,256}$/);
+		expect(separate!.session_id).not.toBe(first!.session_id);
+		expect(prefixSummary!.messages).toEqual(first!.messages);
+		expect(prefixSummary!.session_id).toBe(first!.session_id);
+		expect(summary!.session_id).toBe(first!.session_id);
+		expect(after!.messages).not.toEqual(first!.messages);
+		expect(after!.session_id).toBe(first!.session_id);
+		expect(unscoped!.session_id).toBeUndefined();
+	} finally {
+		globalThis.fetch = original;
+		_resetModelsDevForTest();
+		_resetOpenRouterForTest();
+		store.close();
+	}
+});
 
 describe("step builder context window — codex catalog vs models.dev", () => {
 	afterEach(() => {
@@ -114,7 +207,7 @@ describe("step builder context window — codex catalog vs models.dev", () => {
 			await ensureCodexModels(authFile);
 			// models.dev does not know the slug at all — the borrow must not fire.
 			primeModelsDev(dir, { openai: { models: {} } });
-			const r = rig(authFile, "codex/gpt-6.1-sol");
+			const r = rig("codex/gpt-6.1-sol", { kind: "codex", authFile, webSearch: "live" });
 			try {
 				const step = await r.buildStep(r.conv, {});
 				expect(step.contextWindow).toBe(500_000);
@@ -135,7 +228,7 @@ describe("step builder context window — codex catalog vs models.dev", () => {
 			primeModelsDev(dir, {
 				openai: { models: { "gpt-6.1-sol": { limit: { context: 400_000 } } } },
 			});
-			const r = rig(authFile, "codex/gpt-6.1-sol");
+			const r = rig("codex/gpt-6.1-sol", { kind: "codex", authFile, webSearch: "live" });
 			try {
 				const step = await r.buildStep(r.conv, {});
 				expect(step.contextWindow).toBe(400_000);
@@ -152,7 +245,7 @@ describe("step builder context window — codex catalog vs models.dev", () => {
 describe("compaction memory flush gate", () => {
 	test("flushes only with no memory block and a conversation that is not excluded", () => {
 		const dir = useHome();
-		const r = rig(writeCodexAuth(dir), "codex/gpt-6.1-sol");
+		const r = rig("codex/gpt-6.1-sol", { kind: "codex", authFile: writeCodexAuth(dir), webSearch: "live" });
 		try {
 			const ref = "codex/gpt-6.1-sol";
 			expect(r.compaction!.flush!(r.conv, ref)).toBeFunction();
@@ -177,7 +270,7 @@ describe("step builder tool declarations", () => {
 		const fx = fakeFetch(undefined);
 		try {
 			primeModelsDev(dir, { openai: { models: {} } });
-			const r = rig(authFile, "codex/gpt-6.1-sol");
+			const r = rig("codex/gpt-6.1-sol", { kind: "codex", authFile, webSearch: "live" });
 			try {
 				const step = await r.buildStep(r.conv, {});
 				expect(step.engine).toBe("ai-sdk");

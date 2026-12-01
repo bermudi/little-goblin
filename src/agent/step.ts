@@ -18,7 +18,6 @@ import { contextLimit, contextLimitDetailed, inputModalities } from "./models-de
 import { modelCallMaxRetries } from "./onemin.ts";
 import { systemPromptFor } from "./prompt.ts";
 import { cacheRouteFor, carriesMedia, observedModel, resolveModel } from "./providers.ts";
-import { codexSessionId } from "./codex/session.ts";
 import { thinkingOptions } from "./thinking.ts";
 import { NOTE_HISTORY_DESCRIPTION, NOTE_HISTORY_SOURCE, NOTE_PROJECT_RETIREMENT_SOURCE, noteTool } from "./tools/note.ts";
 import { HANDOVER_TOOL_SOURCE } from "./tools/handover.ts";
@@ -71,7 +70,7 @@ export function makeStepBuilder(
 		const p = cfg.providers[provider];
 		const pipeBase = p !== undefined && "baseUrl" in p ? p.baseUrl : undefined;
 		const [model, modalities] = await Promise.all([
-			resolveModel(cfg, auth, modelRef, { sessionId: codexSessionId(conv.id) }),
+			resolveModel(cfg, auth, modelRef, { conversationId: conv.id }),
 			inputModalities(provider, modelId),
 		]);
 		const providerOptions = thinkingOptions(cfg, modelRef, conv.thinking as ThinkingLevel);
@@ -97,8 +96,8 @@ export function makeStepBuilder(
 		const cfg = configRef.current;
 		const model = observedModel(
 			await resolveModel(cfg, auth, modelRef, {
-				sessionId: codexSessionId(conv.id),
-				subagent: "compact",
+				conversationId: conv.id,
+				compaction: true,
 			}),
 			{ conversation: conv.id, purpose, observation, route: cacheRouteFor(cfg, modelRef) },
 		);

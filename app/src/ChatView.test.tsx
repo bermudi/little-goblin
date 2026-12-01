@@ -3836,6 +3836,49 @@ describe("ChatView edit and branch", () => {
     expect(sends).toBe(0);
   });
 
+  test("Escape in a quote comment closes only the comment and keeps the message edit", async () => {
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages")) return jsonResponse({
+          messages: [userMsg("u-quote-edit", "original")],
+          ratings: [],
+          rateableMessageIds: [],
+        });
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        return jsonResponse(configFallback());
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    await mountChat();
+    await settle(() => dom.container.querySelector(".msg.user") !== null);
+    await act(async () => {
+      dom.container.querySelector<HTMLButtonElement>('button[aria-label="Edit message"]')?.click();
+    });
+    const editor = dom.container.querySelector<HTMLElement>('[aria-label="Edit message"]');
+    if (editor === null) throw new Error("No message editor");
+    await setText(editor, "unsaved message edit");
+    const clipboard = new dom.win.DataTransfer();
+    clipboard.setData("text/html", `<span data-goblin-chip='{"kind":"quote","id":"q1","text":"earlier reply","speaker":"assistant"}'>earlier reply</span>`);
+    await act(async () => {
+      editor.dispatchEvent(new dom.win.ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: clipboard }) as unknown as Event);
+    });
+    await act(async () => {
+      editor.querySelector<HTMLButtonElement>('[aria-label="Add quote comment"]')?.click();
+    });
+    const field = dom.win.document.querySelector('textarea[aria-label="Quote comment"]');
+    if (field === null) throw new Error("No quote comment field");
+    await act(async () => {
+      const enter = new dom.win.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+      field.dispatchEvent(enter);
+      expect(enter.defaultPrevented).toBe(false);
+      field.dispatchEvent(new dom.win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(dom.container.querySelector(".msg-edit")?.textContent ?? "").toContain("unsaved message edit");
+    expect(editor.querySelectorAll(".goblin-chip")).toHaveLength(1);
+    expect(dom.win.document.querySelector('textarea[aria-label="Quote comment"]')).toBeNull();
+  });
+
   test("edit opens the bubble editor, confirms the dropped tail, and sends the durable id", async () => {
     const chatPosts: {
       conversationId?: string;
@@ -5018,6 +5061,61 @@ describe("QuoteFab source id (happy-dom)", () => {
       expect(calls).toEqual([["selected words", "assistant", "reply-7"]]);
     } finally {
       if (originalGetClientRects === undefined) delete (rangePrototype as unknown as { getClientRects?: unknown }).getClientRects;
+      else Object.defineProperty(rangePrototype, "getClientRects", originalGetClientRects);
+    }
+  });
+
+  test("a bottom-edge touch quote waits for the gesture and selection changes to settle before docking", async () => {
+    const transcript = document.createElement("div");
+    const fabHost = document.createElement("div");
+    const isDocked = () => fabHost.querySelector("[data-docked]") !== null;
+    transcript.getBoundingClientRect = () => new dom.win.DOMRect(0, 0, 320, isDocked() ? 464 : 500);
+    const text = document.createTextNode("adjusting the selection");
+    transcript.append(text);
+    dom.container.append(transcript, fabHost);
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    const rangePrototype = dom.win.Range.prototype;
+    const originalGetClientRects = Object.getOwnPropertyDescriptor(rangePrototype, "getClientRects");
+    Object.defineProperty(rangePrototype, "getClientRects", {
+      configurable: true,
+      value: () => [new dom.win.DOMRect(10, 460, 180, 20)],
+    });
+    const touch = (type: "touchstart" | "touchend") => {
+      const event = new Event(type, { bubbles: true });
+      Object.defineProperty(event, "touches", { value: type === "touchstart" ? [{}] : [] });
+      transcript.dispatchEvent(event);
+    };
+    const ref = { current: transcript };
+    try {
+      await act(async () => {
+        dom.root = createRoot(fabHost);
+        dom.root.render(<QuoteFab root={ref} onQuote={() => {}} />);
+      });
+      const dock = fabHost.querySelector<HTMLElement>(".quote-dock");
+      if (dock === null) throw new Error("No quote dock");
+      dock.getBoundingClientRect = () => isDocked()
+        ? new dom.win.DOMRect(0, 464, 320, 36)
+        : new dom.win.DOMRect(0, 500, 320, 0);
+      await act(async () => {
+        touch("touchstart");
+        document.getSelection()?.addRange(range);
+        document.dispatchEvent(new Event("selectionchange"));
+      });
+      expect(isDocked()).toBe(false);
+      await act(async () => { await Bun.sleep(250); });
+      expect(isDocked()).toBe(false);
+      expect(transcript.scrollTop).toBe(0);
+      await act(async () => {
+        touch("touchend");
+        document.dispatchEvent(new Event("selectionchange"));
+      });
+      expect(isDocked()).toBe(false);
+      await act(async () => { await Bun.sleep(250); });
+      expect(isDocked()).toBe(true);
+      expect(transcript.scrollTop).toBe(22);
+    } finally {
+      if (originalGetClientRects === undefined) Reflect.deleteProperty(rangePrototype, "getClientRects");
       else Object.defineProperty(rangePrototype, "getClientRects", originalGetClientRects);
     }
   });

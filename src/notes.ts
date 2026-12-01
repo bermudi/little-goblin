@@ -158,6 +158,7 @@ export interface NoteStore {
 		owner?: NoteOwner | undefined;
 		reachableBy?: string | undefined;
 		q?: string | undefined;
+		wordStart?: boolean | undefined;
 		archived?: boolean | undefined;
 		limit?: number | undefined;
 	}): NoteSummary[];
@@ -264,25 +265,33 @@ export function ensureNotesSchema(db: Database): void {
 		)`);
 	// External-content FTS5: rows join on notes.rowid — the TEXT
 	// primary key isn't the rowid.
-	db.run(`
-		CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
-			title, body_md, content='notes', content_rowid='rowid', tokenize='porter'
-		)`);
-	db.run(`CREATE TRIGGER IF NOT EXISTS notes_fts_ai AFTER INSERT ON notes BEGIN
-		INSERT INTO notes_fts(rowid, title, body_md) VALUES (new.rowid, new.title, new.body_md); END`);
-	db.run(`CREATE TRIGGER IF NOT EXISTS notes_fts_ad AFTER DELETE ON notes BEGIN
-		INSERT INTO notes_fts(notes_fts, rowid, title, body_md)
-		VALUES('delete', old.rowid, old.title, old.body_md); END`);
-	db.run(`CREATE TRIGGER IF NOT EXISTS notes_fts_au AFTER UPDATE ON notes BEGIN
-		INSERT INTO notes_fts(notes_fts, rowid, title, body_md)
-		VALUES('delete', old.rowid, old.title, old.body_md);
-		INSERT INTO notes_fts(rowid, title, body_md) VALUES (new.rowid, new.title, new.body_md); END`);
 	// 'rebuild' reads the content table — no hand-rolled backfill.
-	const ftsEmpty =
-		db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM notes_fts").get()?.n === 0;
-	const notesCount = db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM notes").get()?.n;
-	if (ftsEmpty && (notesCount ?? 0) > 0) {
-		db.run("INSERT INTO notes_fts(notes_fts) VALUES('rebuild')");
+	const created = db.transaction(() => {
+		const created = [];
+		const exists = db.query("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?");
+		for (const [index, tokenizer] of [["notes_fts", "porter"], ["notes_word_fts", "unicode61"]] as const) {
+			const missing = exists.get(index) === null;
+			db.run(`CREATE VIRTUAL TABLE IF NOT EXISTS ${index} USING fts5(
+				title, body_md, content='notes', content_rowid='rowid', tokenize='${tokenizer}'
+			)`);
+			db.run(`CREATE TRIGGER IF NOT EXISTS ${index}_ai AFTER INSERT ON notes BEGIN
+				INSERT INTO ${index}(rowid, title, body_md) VALUES (new.rowid, new.title, new.body_md); END`);
+			db.run(`CREATE TRIGGER IF NOT EXISTS ${index}_ad AFTER DELETE ON notes BEGIN
+				INSERT INTO ${index}(${index}, rowid, title, body_md)
+				VALUES('delete', old.rowid, old.title, old.body_md); END`);
+			db.run(`CREATE TRIGGER IF NOT EXISTS ${index}_au AFTER UPDATE ON notes BEGIN
+				INSERT INTO ${index}(${index}, rowid, title, body_md)
+				VALUES('delete', old.rowid, old.title, old.body_md);
+				INSERT INTO ${index}(rowid, title, body_md) VALUES (new.rowid, new.title, new.body_md); END`);
+			if (missing) {
+				db.run(`INSERT INTO ${index}(${index}) VALUES('rebuild')`);
+				created.push(index);
+			}
+		}
+		return created;
+	}).immediate();
+	if (created.length > 0) {
+		log.info("note search indexes initialized", { indexes: created });
 	}
 }
 
@@ -618,14 +627,15 @@ export function openNotes(
 			const params: (string | number)[] = [];
 			let join = "";
 			if (filter.q !== undefined && filter.q !== "") {
-				const match = toFtsQuery(filter.q);
+				const match = toFtsQuery(filter.q, filter.wordStart);
 				if (match === null) {
 					// A query that strips to nothing matches nothing —
 					// never a silent unfiltered list.
 					clauses.push("1 = 0");
 				} else {
-					join = "JOIN notes_fts ON notes_fts.rowid = n.rowid";
-					clauses.push("notes_fts MATCH ?");
+					const index = filter.wordStart ? "notes_word_fts" : "notes_fts";
+					join = `JOIN ${index} ON ${index}.rowid = n.rowid`;
+					clauses.push(`${index} MATCH ?`);
 					params.push(match);
 				}
 			}

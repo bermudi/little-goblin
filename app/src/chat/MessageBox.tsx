@@ -791,6 +791,14 @@ function QuoteComment({ initial, onSave, onCancel }: {
 				rows={3}
 				value={comment}
 				onInput={(event) => setComment(event.currentTarget.value)}
+				onKeyDown={(event) => {
+					if (event.key === "Enter") event.stopPropagation();
+					if (event.key === "Escape") {
+						event.preventDefault();
+						event.stopPropagation();
+						onCancel();
+					}
+				}}
 			/>
 			<button type="button" onClick={() => onSave(comment.trim())}>Save</button>
 			<button type="button" onClick={onCancel}>Cancel</button>

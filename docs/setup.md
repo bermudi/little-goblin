@@ -158,9 +158,10 @@ edits or resolved-key rotation need an approved restart; see
 
 ### Enable API key requests in the app (operator action)
 
-Set `taskSecretVaultShareId` in `goblin.json5` to the Share ID of the
-dedicated Goblin vault, not its name. Grant the `goblin-dev` agent editor
-access to that vault only. The form uses a separately provisioned session
+Grant the `goblin-dev` agent editor access to the dedicated Goblin vault.
+Set `taskSecretVaultShareId` in `goblin.json5` to that vault's Share ID
+as seen by the agent, not the vault name or the owner's Share ID. The
+form uses a separately provisioned session
 at `$GOBLIN_HOME/state/pass-cli-key-form`. Provision it for `goblin-dev`
 with the same process-only bootstrap as the task session; the directory
 must be owned by the service user with mode `0700`. Keep the existing

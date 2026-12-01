@@ -149,6 +149,7 @@ export function setup(
 	});
 	const taskSecrets = opts.taskSecrets === undefined || wakes === null || dispatcher === null ? undefined : makeTaskSecrets({
 		store, wakes, pass: opts.taskSecrets.pass(home), shareId: () => opts.taskSecrets?.shareId,
+		now: () => new Date("2026-12-01T22:00:00.000Z"),
 		pump: () => dispatcher.pump(),
 	});
 	runtime.mount({

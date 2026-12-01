@@ -544,6 +544,7 @@ async function boot() {
 	const taskSecrets = makeTaskSecrets({
 		store,
 		pass: makeTaskPass(paths.state()),
+		now: wallClock,
 		shareId: () => configRef.current.taskSecretVaultShareId,
 		wakes: wakeStore,
 		pump: () => delivery.dispatcher.pump(),

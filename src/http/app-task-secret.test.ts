@@ -163,3 +163,35 @@ test("dismissal and transcript rewinds revoke a key submission held in preflight
 		await app.close();
 	}
 });
+
+test("stopping a chat during a Pass write does not restart it; real Proton Pass unverified", async () => {
+	const writing = deferred();
+	const release = deferred();
+	const app = rig({
+		shareId: fakeTaskShare,
+		pass: () => ({
+			prepare: async () => ({
+				async create() {
+					writing.resolve();
+					await release.promise;
+					return fakeTaskRef;
+				},
+			}),
+		}),
+	});
+	try {
+		const path = await app.request("stopped");
+		const pending = app.call(path, post({ action: "submit", value: makeKey() }));
+		await writing.promise;
+		expect(await (await app.call(path)).json()).toEqual({ state: "saving" });
+		await app.runtime.stop(app.conv.id).settled;
+		release.resolve();
+		expect(await (await pending).json()).toEqual({ state: "saved" });
+		expect(await (await app.call(path)).json()).toEqual({ state: "saved" });
+		expect(app.store.db.query("SELECT COUNT(*) AS count FROM work_events").get()).toEqual({ count: 0 });
+		expect(app.model.calls()).toBe(2);
+	} finally {
+		release.resolve();
+		await app.close();
+	}
+});

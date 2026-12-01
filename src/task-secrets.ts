@@ -25,12 +25,13 @@ const row = z.object({
 interface TaskSecretDeps {
 	store: Pick<ConversationStore, "db" | "get" | "append">;
 	pass: TaskPass;
+	now(): Date;
 	shareId(): string | undefined;
 	wakes: Pick<WakeStore, "record" | "commit">;
 	pump(): void;
 }
 
-export function makeTaskSecrets({ store, pass, shareId, wakes, pump }: TaskSecretDeps) {
+export function makeTaskSecrets({ store, pass, now, shareId, wakes, pump }: TaskSecretDeps) {
 	const { db } = store;
 	db.run(`CREATE TABLE IF NOT EXISTS task_secret_requests (
 		id TEXT PRIMARY KEY,
@@ -75,7 +76,7 @@ export function makeTaskSecrets({ store, pass, shareId, wakes, pump }: TaskSecre
 		if (existing !== null) return z.object({ id: taskSecretRequestId }).parse(existing);
 		if ((openCount.get(conv.id)?.count ?? 0) >= 10) return { error: "This chat already has 10 open key requests." };
 		const id = randomUUID();
-		insert.run(id, conv.id, inputSeq, callKey, name, new Date().toISOString());
+		insert.run(id, conv.id, inputSeq, callKey, name, now().toISOString());
 		log.info("task secret requested", { request: id, conversation: conv.id });
 		return { id };
 	});

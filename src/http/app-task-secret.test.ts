@@ -189,6 +189,53 @@ test("private keys resume as distinct references and reach only the command; rea
 	}
 });
 
+test("a branched chat cannot act on the copied key request; real Proton Pass unverified", async () => {
+	let preparations = 0;
+	let writes = 0;
+	const app = rig({
+		shareId: fakeTaskShare,
+		pass: () => ({
+			async prepare() {
+				preparations++;
+				return { create: async () => { writes++; return stubRef; } };
+			},
+		}),
+	});
+	try {
+		const path = await app.request("branch-source");
+		const original = app.store.history(app.conv.id);
+		const reply = original.find((message) => message.role === "assistant");
+		const branch = await app.call("/api/app/conversations/weather/branch", post({ messageId: z.string().parse(reply?.id) }));
+		expect(branch.status).toBe(201);
+		const branchId = z.object({ id: z.string() }).parse(await branch.json()).id;
+		const branchPath = `${path}?conversationId=${encodeURIComponent(branchId)}`;
+		const ownerPath = `${path}?conversationId=${encodeURIComponent(app.conv.id)}`;
+		const copied = app.store.history(branchId);
+		expect(JSON.stringify(copied).includes(path.split("/").at(-1)!)).toBe(true);
+
+		app.model.script({ kind: "reply", parts: [{ type: "text", text: "Continuing with the saved reference." }] });
+		const value = makeKey();
+		for (const action of [post({ action: "submit", value }), post({ action: "dismiss" }), undefined]) {
+			const refused = await app.call(branchPath, action);
+			expect(refused.status).toBe(403);
+			expect(await refused.json()).toEqual({ code: "other-chat", error: "This request belongs to another chat." });
+		}
+		expect(await (await app.call(ownerPath)).json()).toEqual({ state: "open" });
+		expect(preparations).toBe(0);
+		expect(writes).toBe(0);
+		expect(app.model.calls()).toBe(2);
+		expect(app.store.history(app.conv.id)).toEqual(original);
+		expect(app.store.history(branchId)).toEqual(copied);
+
+		expect(await (await app.call(ownerPath, post({ action: "submit", value }))).json()).toEqual({ state: "saved" });
+		await waitUntil(() => app.model.calls() === 3 && !app.runtime.busy(app.conv.id), "only the owning chat resumes");
+		expect(writes).toBe(1);
+		expect(app.store.history(branchId)).toEqual(copied);
+	} finally {
+		await app.close();
+	}
+});
+
 test("dismissal and transcript rewinds revoke a key submission held in preflight; real Proton Pass unverified", async () => {
 	let given = deferred();
 	let release = deferred();

@@ -285,8 +285,12 @@ export function conversationListBody(
 	deps: Pick<AppChannelDeps, "store" | "runtime">,
 ): AppConversationList {
 	const busy = new Set(deps.runtime.busyConversations());
+	const earlierMains = deps.store.bots.earlierMains();
 	return {
-		bots: deps.store.bots.list(),
+		bots: deps.store.bots.list().map((bot) => {
+			const earlier = earlierMains.get(bot.id);
+			return earlier === undefined ? bot : { ...bot, previousMainConversationIds: earlier.map(({ conversationId }) => conversationId) };
+		}),
 		conversations: deps.store.listAppConversations().map((conversation): AppConversationListItem => ({
 			...conversation,
 			busy: busy.has(conversation.id),

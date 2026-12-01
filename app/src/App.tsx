@@ -206,6 +206,24 @@ function LiveLost() {
 	);
 }
 
+function MainChatHistory({ onPrevious, onLatest }: {
+	onPrevious: (() => void) | undefined;
+	onLatest: (() => void) | undefined;
+}) {
+	return (
+		<div className="rolling-history-bar">
+			{onLatest !== undefined && <>
+				<span>Earlier conversation</span>
+				<button type="button" onClick={onLatest}>Back to latest</button>
+			</>}
+			{onPrevious !== undefined && <>
+				<span>— new conversation —</span>
+				<button type="button" onClick={onPrevious}>↑ Previous conversation</button>
+			</>}
+		</div>
+	);
+}
+
 function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: () => void }) {
 	const phone = usePhoneWidth();
 	const [columnCramped, setColumnCramped] = useState(false);
@@ -239,6 +257,10 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		messageId: string;
 	} | null>(null);
 	const [rollFocus, setRollFocus] = useState(0);
+	const [botRollLanding, setBotRollLanding] = useState<{
+		conversationId: string;
+		messageId?: string;
+	} | null>(null);
 	const [sourcesOpen, setSourcesOpen] = useState(false);
 	// Chat column width — a header selector on the chat page, persisted
 	// per device (chatWidth.ts).
@@ -552,6 +574,10 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	useEffect(() => {
 		if (rollFocus !== 0) setRollFocus(0);
 	}, [rollingId, rollFocus]);
+	useEffect(() => {
+		if (botRollLanding !== null && (botRollLanding.conversationId !== current || botRollLanding.messageId === undefined))
+			setBotRollLanding(null);
+	}, [current, botRollLanding]);
 
 	// A /app/c/<id> load selects that conversation once the list
 	// arrives.
@@ -684,7 +710,13 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	}, expandedBotId);
 	const currentBot = settingsBot ?? stagedBot ?? (railCurrent === null ? undefined : home.list.botByChatId.get(railCurrent));
 	const currentBotId = currentBot?.id;
-	const currentMainBot = currentBot?.mainConversationId === current ? currentBot : undefined;
+	const botMainId = currentBot?.mainConversationId;
+	const botPreviousIds = currentBot?.previousMainConversationIds ?? [];
+	const currentMainBot = current === botMainId || (current !== null && botPreviousIds.includes(current))
+		? currentBot : undefined;
+	const botMainChain = botMainId === undefined ? [] : [botMainId, ...botPreviousIds];
+	const previousBotMain = currentMainBot !== undefined && current !== null
+		? botMainChain[botMainChain.indexOf(current) + 1] : undefined;
 	const panelName = currentBot?.name ?? "Little Goblin";
 	const littleGoblinProfile = page === "status" || page === "memory" || page === "skills" || page === "log";
 	const showPanel = page === "chat" || page === "rolling" || page === "bot" || littleGoblinProfile;
@@ -992,18 +1024,23 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		setRollingRouted(null);
 		void openPage("rolling");
 	};
-	const rollChat = async (): Promise<string | null> => {
-		const from = rollingId;
+	const rollChat = async (botId?: string): Promise<string | null> => {
+		const from = botId === undefined ? rollingId : current;
 		const routeAt = routeRef.current;
 		try {
-			const result = await rollRollingChat(token);
+			const result = await rollRollingChat(token, botId);
 			if (from !== null && from !== result.conversationId)
 				moveComposerDraft(from, result.conversationId);
-			if (routeRef.current === routeAt && routeAt.kind === "page" && routeAt.page === "rolling") {
-				setRollingViewing(null);
-				setRollingRouted(result.conversationId);
-				setRollingFollow(null);
-				setRollFocus((n) => n + 1);
+			if (routeRef.current === routeAt) {
+				if (botId !== undefined && routeAt.kind === "conversation") {
+					setBotRollLanding({ conversationId: result.conversationId });
+					void select(result.conversationId, { skipDirtyGuard: true });
+				} else if (routeAt.kind === "page" && routeAt.page === "rolling") {
+					setRollingViewing(null);
+					setRollingRouted(result.conversationId);
+					setRollingFollow(null);
+					setRollFocus((n) => n + 1);
+				}
 			}
 			await acted("conversations");
 			return null;
@@ -1637,6 +1674,22 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 								seed={seed !== null && seed.id === current ? seed.parts : null}
 								onSeeded={() => setSeed(null)}
 								onSendAccepted={() => void acted("conversations")}
+								onRollingAccepted={(id, _rolled, messageId) => {
+									if (id === current || routeRef.current !== route) return;
+									setBotRollLanding({ conversationId: id, messageId });
+									void select(id, { skipDirtyGuard: true });
+								}}
+								onRoll={currentMainBot === undefined ? undefined : () => rollChat(currentMainBot.id)}
+								rollDisabled={currentMainBot !== undefined && all.some((chat) => chat.id === botMainId && chat.busy)}
+								focusSignal={botRollLanding?.conversationId === current && botRollLanding.messageId === undefined ? 1 : undefined}
+								followAfter={botRollLanding?.conversationId === current ? botRollLanding.messageId : undefined}
+								onFollowStarted={() => setBotRollLanding((landing) => landing?.conversationId === current ? null : landing)}
+								header={currentMainBot === undefined ? undefined : (
+									<MainChatHistory
+										onPrevious={previousBotMain === undefined ? undefined : () => openConversation(previousBotMain)}
+										onLatest={current === currentMainBot.mainConversationId ? undefined : () => openConversation(currentMainBot.mainConversationId)}
+									/>
+								)}
 								onOpenNote={openNote}
 								notePins={notesChat === current}
 								onBranched={(id) => {
@@ -1747,44 +1800,20 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 									current?.conversationId === rollingId ? null : current,
 								)
 							}
-							header={
-								<>
-									<div className="rolling-history-bar">
-										{rollingViewing !== null && (
-										<>
-											<span>Earlier conversation</span>
-											<button
-												type="button"
-												onClick={() => {
-													setRollingViewing(null);
-													setRollingRouted(null);
-												}}
-											>
-												Back to latest
-											</button>
-										</>
-									)}
-									{(() => {
-										const index = rollingChain.findIndex((roll) => roll.id === rollingId);
-										const previous = index >= 0 ? rollingChain[index + 1] : undefined;
-										return previous ? (
-											<>
-												<span>— new conversation —</span>
-												<button
-													type="button"
-													onClick={() => {
-														setRollingRouted(null);
-														setRollingViewing(previous.id);
-													}}
-												>
-													↑ Previous conversation
-												</button>
-											</>
-										) : null;
-									})()}
-									</div>
-								</>
-							}
+							header={(() => {
+								const index = rollingChain.findIndex((roll) => roll.id === rollingId);
+								const previous = index >= 0 ? rollingChain[index + 1] : undefined;
+								return <MainChatHistory
+									onLatest={rollingViewing === null ? undefined : () => {
+										setRollingViewing(null);
+										setRollingRouted(null);
+									}}
+									onPrevious={previous === undefined ? undefined : () => {
+										setRollingRouted(null);
+										setRollingViewing(previous.id);
+									}}
+								/>;
+							})()}
 						/>
 					))}
 			</main>

@@ -109,6 +109,7 @@ export interface ConversationStore extends ConversationReads {
 	rollDm(chatId: number, defaultCwd: string): Conversation;
 	currentAppRoll(): Conversation | null;
 	rollApp(config: Config): Conversation;
+	rollBotMain(botId: string, config: Config): Conversation;
 	appRollChain(limit: number): AppConversationSummary[];
 	isAppRoll(id: string): boolean;
 	unrollApp(id: string): boolean;
@@ -408,6 +409,19 @@ export function openStore(dbPath: string): ConversationStore {
 		...rolling,
 		...appRolling,
 		appRollDestination,
+		rollBotMain(botId, config) {
+			return db.transaction(() => {
+				const bot = bots.get(botId);
+				if (bot === null) throw new Error(`no main chat for bot ${botId}`);
+				const conv = resolveConversation(appAddress(randomUUID()), paths.workspace(), {
+					...config,
+					model: bot.model ?? config.model,
+					thinking: bot.thinking ?? config.thinking,
+				});
+				bots.attachNextMain(conv.id, botId);
+				return conv;
+			}).immediate();
+		},
 
 		lastActivityAt(id) {
 			const conv = qGet.get(id);

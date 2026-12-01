@@ -162,13 +162,14 @@ export function HomeList({
 				Bots
 				{botRequest !== undefined && <AskBotDialog {...botRequest} />}
 			</li>
-			{bots.map(({ bot, main, side }) => {
+			{bots.map(({ bot, main, markedMain, side }) => {
 				const open = bot.id === expandedBotId;
 				const markedSide = open ? undefined : mostUrgentChat(side);
 				const display = markedSide?.mark != null &&
-					(main.mark === null || rankOf(markedSide.mark) < rankOf(main.mark))
-					? markedSide : main;
-				const current = currentConversationId === main.id;
+					(markedMain.mark === null || rankOf(markedSide.mark) < rankOf(markedMain.mark))
+					? markedSide : markedMain;
+				const current = currentConversationId === main.id ||
+					(currentConversationId !== null && bot.previousMainConversationIds?.includes(currentConversationId) === true);
 				return (
 					<BotListRows
 						key={bot.id}
@@ -180,7 +181,7 @@ export function HomeList({
 						sidePage={home.botPages.get(bot.id)!}
 						expanded={open}
 						onToggleSideChats={() => onToggleBotSideChats(bot.id)}
-						onOpen={() => onOpenConversation(main.id)}
+						onOpen={() => onOpenConversation(markedMain.id)}
 						onNewSideChat={() => onNewSideChat(bot.id)}
 						renderRow={renderRow}
 					/>

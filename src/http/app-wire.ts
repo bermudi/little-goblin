@@ -17,6 +17,7 @@ export interface AppBot {
 	model: string | null;
 	thinking: string | null;
 	mainConversationId: string;
+	previousMainConversationIds?: string[];
 	sideConversationIds: string[];
 	canMoveBack: boolean;
 }

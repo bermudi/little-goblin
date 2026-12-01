@@ -890,7 +890,7 @@ function Chat({
       rolled?: unknown;
     };
     onSendAccepted?.();
-    if (rolling && typeof result.conversationId === "string" && postedMessageId !== undefined)
+    if (typeof result.conversationId === "string" && postedMessageId !== undefined)
       onRollingAccepted?.(result.conversationId, result.rolled === true, postedMessageId);
     return result;
   };

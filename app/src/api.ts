@@ -780,8 +780,9 @@ export function compactConversation(
 	});
 }
 
-export function rollRollingChat(token: string | null): Promise<AppRollResponse> {
-	return request(token, "/api/app/rolling/roll", { method: "POST" });
+export function rollRollingChat(token: string | null, botId?: string): Promise<AppRollResponse> {
+	const path = botId === undefined ? "/api/app/rolling/roll" : `/api/app/bots/${encodeURIComponent(botId)}/roll`;
+	return request(token, path, { method: "POST" });
 }
 
 // Suggest only — the caller decides whether to save via patchConversation.

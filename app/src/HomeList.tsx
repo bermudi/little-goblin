@@ -204,7 +204,7 @@ function AskBotDialog(request: BotRequest) {
 		<DialogContent className="note-batch-dialog">
 			<DialogTitle>New bot</DialogTitle>
 			<p>Describe the bot. Little Goblin proposes it, and you approve it before it starts.</p>
-			<AskBotBox {...request} onSent={() => setOpen(false)} cancel={<DialogClose className="ghost proj-btn bot-ask-cancel">Cancel</DialogClose>} />
+			<AskBotBox {...request} onSent={() => setOpen(false)} cancel={<DialogClose className="addbtn bot-ask-cancel">Cancel</DialogClose>} />
 		</DialogContent>
 	</Dialog>;
 }
@@ -236,7 +236,7 @@ function AskBotBox({ draft, setDraft, submit: send, onSent, cancel }: BotRequest
 		{error !== null && <span className="error" role="alert">{error}</span>}
 		<div className="confirm-actions">
 			{cancel}
-			<button type="submit" className="addbtn proj-btn" disabled={pending || draft.trim() === ""}>
+			<button type="submit" className="addbtn" disabled={pending || draft.trim() === ""}>
 				{pending ? "Sending…" : "Send request"}
 			</button>
 		</div>

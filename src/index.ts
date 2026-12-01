@@ -42,6 +42,8 @@ import { makeGitHub } from "./github.ts";
 import { makeWatches } from "./watches.ts";
 import { makePosts } from "./posts.ts";
 import { makeAsks } from "./asks.ts";
+import { makeTaskPass } from "./task-pass.ts";
+import { makeTaskSecrets } from "./task-secrets.ts";
 import { makeHandovers } from "./handovers.ts";
 import { makeWatchObserver } from "./watch-observer.ts";
 import { startDelegationLifecycle } from "./delegation-watcher.ts";
@@ -539,6 +541,13 @@ async function boot() {
 	// through it. The mount policy (which slots exist per
 	// channel/config/boot pin) lives in turn-tools.ts; boot binds the
 	// seams.
+	const taskSecrets = makeTaskSecrets({
+		store,
+		pass: makeTaskPass(paths.state()),
+		shareId: () => configRef.current.taskSecretVaultShareId,
+		wakes: wakeStore,
+		pump: () => delivery.dispatcher.pump(),
+	});
 	const makeTurnTools = makeTurnToolsFactory({
 		now: wallClock,
 		configRef,
@@ -560,6 +569,7 @@ async function boot() {
 		watches,
 		posts,
 		asks,
+		taskSecrets,
 		handovers: makeHandovers({
 			store,
 			wakes: wakeStore,
@@ -674,6 +684,7 @@ async function boot() {
 		notes,
 		posts,
 		asks,
+		taskSecrets,
 		agents: agentChildren,
 		auth,
 		configRef,

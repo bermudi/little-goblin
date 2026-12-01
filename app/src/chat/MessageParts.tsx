@@ -28,6 +28,7 @@ import { liveThoughtLine } from "./liveThoughtLine.ts";
 import { LiveWork } from "./LiveWork.tsx";
 import { UiPart } from "../ui/UiPart.tsx";
 import { AskCard } from "./AskCard.tsx";
+import { SecretRequestCard } from "./SecretRequestCard.tsx";
 import type { AttachmentRef } from "../../../src/agent/attachments.ts";
 import { hasInlineParts, inlineChipLabel, isInlinePart } from "../../../src/inline-parts.ts";
 import { fetchAttachmentUrl } from "./attachmentUrl.ts";
@@ -41,8 +42,11 @@ import {
 
 type ActivityPart = ToolUIPart | DynamicToolUIPart | ReasoningUIPart;
 type SentChip = Exclude<Chip, QuoteChip>;
-function isOpenAskPart(part: UIMessage["parts"][number]): boolean {
-  if (!isToolUIPart(part) || getToolName(part) !== "ask") return false;
+function isRequestPart(part: UIMessage["parts"][number]): boolean {
+  if (!isToolUIPart(part)) return false;
+  const tool = getToolName(part);
+  if (tool === "request_secret") return true;
+  if (tool !== "ask") return false;
   const input = part.input as { action?: unknown } | undefined;
   return input?.action === "open";
 }
@@ -51,7 +55,7 @@ function isOpenAskPart(part: UIMessage["parts"][number]): boolean {
 // something in it.
 function isActivityPart(p: UIMessage["parts"][number]): boolean {
   return (
-    (isToolUIPart(p) && getToolName(p) !== "ui" && !isOpenAskPart(p)) ||
+    (isToolUIPart(p) && getToolName(p) !== "ui" && !isRequestPart(p)) ||
     (p.type === "reasoning" && p.text.trim() !== "")
   );
 }
@@ -710,11 +714,11 @@ function MessagePartsView({
       </>
     );
   }
-  const openAsks = parts.flatMap((part, index) =>
-    isOpenAskPart(part) && isToolUIPart(part) ? [{ part, index }] : [],
+  const requests = parts.flatMap((part, index) =>
+    isToolUIPart(part) && isRequestPart(part) ? [{ part, index }] : [],
   );
-  if (openAsks.length > 0) {
-    parts = parts.filter((part) => !(isOpenAskPart(part) && isToolUIPart(part)));
+  if (requests.length > 0) {
+    parts = parts.filter((part) => !isRequestPart(part));
   }
   const out: ReactNode[] = [];
   let liveDrawn = false;
@@ -763,7 +767,7 @@ function MessagePartsView({
       while (j < parts.length) {
         const q = parts[j]!;
         if (isToolUIPart(q)) {
-          if (getToolName(q) === "ui" || isOpenAskPart(q)) break;
+          if (getToolName(q) === "ui" || isRequestPart(q)) break;
           run.push(q);
         } else if (q.type === "reasoning") {
           // Empty reasoning parts exist in history — providers that
@@ -889,11 +893,15 @@ function MessagePartsView({
   }
   if (working === true && !liveDrawn)
     out.push(<Activity key={`w${parts.length}`} parts={[]} live ended={ended} />);
-  for (const { part, index } of openAsks) {
-    if (!isToolUIPart(part)) continue;
+  for (const { part, index } of requests) {
+    const key = `request:${part.toolCallId === "" ? index : part.toolCallId}`;
+    if (getToolName(part) === "request_secret") {
+      out.push(<SecretRequestCard key={key} part={part} token={token ?? null} />);
+      continue;
+    }
     out.push(
       <AskCard
-        key={`ask:${part.toolCallId === "" ? index : part.toolCallId}`}
+        key={key}
         part={part}
         onAction={onAction}
         busy={busy === true}

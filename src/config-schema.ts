@@ -2,6 +2,7 @@
 // derived types. No secrets (those live in auth.jsonl).
 
 import { z } from "zod";
+import { taskVaultShareId } from "./task-pass.ts";
 import { cachePruningSchema } from "./cache-pruning-policy.ts";
 import { hindsightConnectionSchema, minScoresSchema } from "./memory/hindsight.ts";
 import { MEMORY_DEFAULTS } from "./memory/policy.ts";
@@ -724,6 +725,7 @@ export const configSchema = z
 			.object({ port: z.number().int().min(0).max(65535).default(8787) })
 			.strict()
 			.default({ port: 8787 }),
+		taskSecretVaultShareId: taskVaultShareId.optional(),
 		logLevel: z.enum(["debug", "info", "warn", "error"]).default("info"),
 		memory: z
 			.union([memoryConfigSchema, z.literal("")])

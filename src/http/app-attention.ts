@@ -43,7 +43,7 @@ export function proposedSkills(
 }
 
 export function attentionBody(
-	deps: Pick<AppChannelDeps, "approvals" | "operator" | "asks">,
+	deps: Pick<AppChannelDeps, "approvals" | "operator" | "asks" | "taskSecrets">,
 	proposed = proposedSkills(deps),
 ): AppAttentionResponse {
 	const items: AppAttentionItem[] = [];
@@ -63,6 +63,19 @@ export function attentionBody(
 				target: { kind: "conversation", conversationId: ask.conversationId },
 			});
 		}
+	}
+
+	for (const request of deps.taskSecrets?.attention() ?? []) {
+		items.push({
+			id: `task-secret:${request.id}`,
+			kind: "task-secret",
+			title: `API key: ${request.name}`,
+			detail: request.state === "saving" ? "Saving to Proton Pass" :
+				request.state === "uncertain" ? "Check Proton Pass for this item" : "Waiting for a private key submission",
+			createdAt: request.created_at,
+			conversationId: request.conversation_id,
+			target: { kind: "conversation", conversationId: request.conversation_id },
+		});
 	}
 
 	if (deps.approvals === undefined) {

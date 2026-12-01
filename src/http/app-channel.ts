@@ -13,6 +13,7 @@ import { handleNotesRoute } from "./app-notes.ts";
 import { handleProgramRoutes } from "./app-programs.ts";
 import { handleAppPushRoute } from "./app-push.ts";
 import { handleSearchRoute } from "./app-search.ts";
+import { handleTaskSecretRoute } from "./app-task-secret.ts";
 import { type AppChannelDeps, jsonBodyRefusal, NO_STORE } from "./app-shared.ts";
 import { handleTurnsRoute } from "./app-turns.ts";
 import { handleOperatorRoute } from "./operator.ts";
@@ -93,6 +94,7 @@ export async function handleAppApi(
 
 	const route =
 		(await handleLiveRoute(req, url, deps)) ??
+		(await handleTaskSecretRoute(req, url, deps.taskSecrets)) ??
 		(await handleApprovalsRoute(req, url, deps)) ??
 		(await handleProgramRoutes(req, url, deps)) ??
 		(await handleAttentionRoute(req, url, deps)) ??

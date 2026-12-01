@@ -59,6 +59,7 @@ import type {
 	AppPushUnregisterResponse,
 	AppSearchResponse,
 	AppStopResponse,
+	AppTaskSecretResponse,
 	AppTtsResponse,
 	AppWindowView,
 } from "../../src/http/app-wire.ts";
@@ -379,6 +380,27 @@ export function closeAsk(
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ by }),
+	});
+}
+
+export function getTaskSecret(
+	token: string | null,
+	id: string,
+	signal: AbortSignal,
+): Promise<AppTaskSecretResponse> {
+	return request(token, `/api/app/task-secrets/${encodeURIComponent(id)}`, { signal, cache: "no-store" });
+}
+
+export function decideTaskSecret(
+	token: string | null,
+	id: string,
+	body: { action: "submit"; value: string } | { action: "dismiss" },
+): Promise<AppTaskSecretResponse> {
+	return request(token, `/api/app/task-secrets/${encodeURIComponent(id)}`, {
+		method: "POST",
+		cache: "no-store",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(body),
 	});
 }
 

@@ -5,6 +5,7 @@ How to reach and prove each feature from the user's point of view. Every entry h
 | Feature | File |
 | --- | --- |
 | Chat: send a message, get a reply | [chat.md](chat.md) |
+| Chat: ask for an API key without putting it in chat | [task-secrets.md](task-secrets.md) |
 | Delegation on Herdr: delegate start on a throwaway herdr server, watcher settle, done notice | [delegation.md](delegation.md) |
 | Document viewer: copy published or live text | [doc-viewer.md](doc-viewer.md) |
 | Feed posts: Goblin's `post` tool and the Activity tab | [posts.md](posts.md) |

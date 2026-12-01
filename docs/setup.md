@@ -156,6 +156,27 @@ migration for an existing installation is a separate operator action. Auth
 edits or resolved-key rotation need an approved restart; see
 [Operations](operations.md#key-snapshots).
 
+### Enable API key requests in the app (operator action)
+
+Set `taskSecretVaultShareId` in `goblin.json5` to the Share ID of the
+dedicated Goblin vault, not its name. Grant the `goblin-dev` agent editor
+access to that vault only. The form uses a separately provisioned session
+at `$GOBLIN_HOME/state/pass-cli-key-form`. Provision it for `goblin-dev`
+with the same process-only bootstrap as the task session; the directory
+must be owned by the service user with mode `0700`. Keep the existing
+`state/pass-cli-task` session for using references. Do not copy an owner
+session or use an owner token. The app neither logs in nor refreshes
+these sessions.
+
+Use the app over HTTPS, or loopback for local checks. When the form is
+unavailable, check the vault ID, agent grant and key-form session without
+printing a key. If a save cannot be confirmed, check Proton Pass for the
+item shown on the card before asking for another key. A stopped or edited
+chat might not resume after a write has already started; check the vault.
+On providers that resend the tool list, an existing chat picks up the new
+tool at the next prompt reset or in a new chat. See
+[Keys requested in chat](../design/auth.md#keys-requested-in-chat-2026-11-28-1011).
+
 ## Install
 
 **Fresh targets only.** The installer must reject any existing installed

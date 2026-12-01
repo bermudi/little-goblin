@@ -23,10 +23,10 @@ const row = z.object({
 });
 
 interface TaskSecretDeps {
-	store: Pick<ConversationStore, "db" | "get">;
+	store: Pick<ConversationStore, "db" | "get" | "append">;
 	pass: TaskPass;
 	shareId(): string | undefined;
-	wakes: Pick<WakeStore, "record">;
+	wakes: Pick<WakeStore, "record" | "commit">;
 	pump(): void;
 }
 
@@ -84,7 +84,7 @@ export function makeTaskSecrets({ store, pass, shareId, wakes, pump }: TaskSecre
 		if (request === null || update.run("saved", id, "saving").changes !== 1) return false;
 		const current = store.get(request.conversation_id);
 		if (current === null || !available(current) || current.epoch !== epoch) return false;
-		wakes.record({
+		const wake = wakes.record({
 			sourceKey: `task-secret:${id}`,
 			conversationId: request.conversation_id,
 			kind: "task-secret",
@@ -92,6 +92,9 @@ export function makeTaskSecrets({ store, pass, shareId, wakes, pump }: TaskSecre
 			facts: null,
 			origin: "task-secret",
 		}, { separate: true });
+		wakes.commit(wake.wakeId, ({ id, text, conversationId }) => {
+			store.append(conversationId, [{ id, role: "user", parts: [{ type: "text", text }] }], { exclude: true });
+		});
 		return true;
 	});
 	let busy = false;
@@ -144,8 +147,14 @@ export function makeTaskSecrets({ store, pass, shareId, wakes, pump }: TaskSecre
 				const ref = await writer.create(`${request.name} (Goblin ${id})`, value);
 				if (ref !== null) {
 					const resumed = finish.immediate(id, ref, current.epoch);
-					log.info("task secret saved", { request: id, resumed });
-					if (resumed) pump();
+					log.info("task secret saved", { request: id, continuationQueued: resumed });
+					if (resumed) {
+						try {
+							pump();
+						} catch {
+							log.warn("task secret continuation waiting for dispatcher", { request: id });
+						}
+					}
 					return "saved";
 				}
 			} catch {

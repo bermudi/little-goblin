@@ -45,7 +45,7 @@ export function makeTaskPass(stateDir: string): TaskPass {
 			if (!passId.safeParse(shareId).success) return null;
 			try {
 				const session = lstatSync(sessionDir);
-				if (!session.isDirectory() || (session.mode & 0o077) !== 0) return null;
+				if (!session.isDirectory() || session.uid !== process.getuid?.() || (session.mode & 0o077) !== 0) return null;
 				const info = await run(["info", "--output", "json"]);
 				if (info === null || !agentInfo.safeParse(JSON.parse(info)).success) return null;
 			} catch {

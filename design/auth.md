@@ -56,8 +56,17 @@ chat. The server pipes the value to the scoped Proton Pass CLI on standard
 input. The key does not enter chat history, model context, logs, process
 arguments, or the provider credential snapshots. The requesting task
 receives only the ID-based `pass://` reference and uses it with masked
-`pass-cli run`, without inspecting the value. This path is separate from
-Settings → Accounts, and does not handle website passwords.
+`pass-cli run`, without inspecting the value. The continuation is not
+sent to long-term memory. A lost or failed result after a write starts is
+not safe to retry: the item may exist, so the form asks the operator to
+check Proton Pass first. A stopped or edited chat does not regain turn
+authority when a previously started write finishes.
+
+This path is separate from Settings → Accounts and does not handle
+website passwords. The app writes only to the configured Share ID, with
+its separately provisioned `goblin-dev` key-form session. It does not log
+in, refresh or fall back to any other session.
+[Operator setup](../docs/setup.md#enable-api-key-requests-in-the-app-operator-action).
 
 ### ChatGPT device-code ownership
 

@@ -33,16 +33,22 @@ function SecretForm({ id, name, token }: { id: string; name: string; token: stri
 	const [state, setState] = useState<State | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	const [loadFailed, setLoadFailed] = useState(false);
 	const [retry, setRetry] = useState(0);
 	useEffect(() => {
 		if (busy) return;
 		const controller = new AbortController();
 		void getTaskSecret(token, id, controller.signal).then(
-			(result) => { if (!controller.signal.aborted) setState(result.state); },
+			(result) => {
+				if (controller.signal.aborted) return;
+				setLoadFailed(false);
+				setState(result.state);
+			},
 			(err: unknown) => {
 				if (controller.signal.aborted) return;
-				if (err instanceof ApiError && err.status === 404) setState("dismissed");
-				else setError("Couldn't check whether this request is open.");
+				const missing = err instanceof ApiError && err.status === 404;
+				setLoadFailed(!missing);
+				setState(missing ? "dismissed" : null);
 			},
 		);
 		return () => controller.abort();
@@ -105,12 +111,15 @@ function SecretForm({ id, name, token }: { id: string; name: string; token: stri
 				<div role="status">Couldn't confirm the save. Check Proton Pass for “{name} (Goblin {id})” before asking for another key.</div>
 				<button type="button" className="ask-dismiss" onClick={() => void decide("dismiss")}>Dismiss request</button>
 			</>}
-			{state === null && !busy && error === null && <div role="status">Checking request…</div>}
-			{error !== null && !busy && <div className="ask-error" role="alert">{error}</div>}
-			{state === null && !busy && error !== null && <button type="button" className="ask-dismiss" onClick={() => {
-				setError(null);
-				setRetry((n) => n + 1);
-			}}>Check request</button>}
+			{state === null && !busy && !loadFailed && error === null && <div role="status">Checking request…</div>}
+			{error !== null && !busy && (state === "open" || state === null) && <div className="ask-error" role="alert">{error}</div>}
+			{state === null && !busy && loadFailed && <>
+				{error === null && <div className="ask-error" role="alert">Couldn't check whether this request is open.</div>}
+				<button type="button" className="ask-dismiss" onClick={() => {
+					setLoadFailed(false);
+					setRetry((n) => n + 1);
+				}}>Check request</button>
+			</>}
 		</div>
 	);
 }

@@ -11,6 +11,9 @@ import { makeAsks } from "../asks.ts";
 import { askTool } from "../agent/tools/ask.ts";
 import { handoverTool } from "../agent/tools/handover.ts";
 import { makeHandovers } from "../handovers.ts";
+import { makeTaskSecrets } from "../task-secrets.ts";
+import type { TaskPass } from "../task-pass.ts";
+import { requestSecretTool } from "../agent/tools/request-secret.ts";
 import { openWakeStore } from "../wake-store.ts";
 import { makeWakeDispatcher } from "../wake-dispatcher.ts";
 import { observedModel } from "../agent/providers.ts";
@@ -58,6 +61,7 @@ export function setup(
 		compaction?: ConstructorParameters<typeof Runtime>[0]["compaction"];
 		ask?: { now: () => Date };
 		handovers?: true;
+		taskSecrets?: { pass(home: string): TaskPass; shareId: string };
 	} = {},
 ) {
 	const home = useHome("goblin-app-");
@@ -134,14 +138,18 @@ export function setup(
 		} as Config,
 		ttsDown: false,
 	};
-	const wakes = opts.handovers === true ? openWakeStore(store.db) : null;
+	const wakes = opts.handovers === true || opts.taskSecrets !== undefined ? openWakeStore(store.db) : null;
 	const dispatcher = wakes === null ? null : makeWakeDispatcher({
 		store, journal: turnJournal, wakes, runtime, sinkFor: () => new HeadlessSink(),
 	});
-	const handovers = wakes === null || dispatcher === null ? null : makeHandovers({
+	const handovers = opts.handovers !== true || wakes === null || dispatcher === null ? null : makeHandovers({
 		store, wakes, asks, config: () => configRef.current,
 		pump: () => dispatcher.pump(),
 		changed: (id) => runtime.emitConversationHistory(id),
+	});
+	const taskSecrets = opts.taskSecrets === undefined || wakes === null || dispatcher === null ? undefined : makeTaskSecrets({
+		store, wakes, pass: opts.taskSecrets.pass(home), shareId: () => opts.taskSecrets?.shareId,
+		pump: () => dispatcher.pump(),
 	});
 	runtime.mount({
 		makeTools: (conv, deliverVoice, recording, deliverFile, context) => {
@@ -150,6 +158,7 @@ export function setup(
 			if (channelOf(conv.id) === "app" && conv.agentType === null) {
 				if (opts.ask !== undefined) tools.ask = askTool({ asks, conversationId: conv.id });
 				if (handovers !== null && context !== undefined) tools.handover = handoverTool(handovers, conv, context);
+				if (taskSecrets !== undefined && context !== undefined) tools.request_secret = requestSecretTool(taskSecrets, conv, context);
 			}
 			return tools;
 		},
@@ -164,6 +173,7 @@ export function setup(
 		notes,
 		posts,
 		asks,
+		...(taskSecrets === undefined ? {} : { taskSecrets }),
 		auth,
 		configRef,
 		...(opts.gate !== undefined ? { gate: opts.gate } : {}),

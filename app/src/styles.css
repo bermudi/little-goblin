@@ -8855,11 +8855,15 @@ button.link:hover {
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 }
+.bot-ask-row {
+	padding: 0 8px 4px;
+}
 .bot-ask-box {
 	display: grid;
+	min-width: 0;
 	gap: 0.4rem;
 	padding: 0.65rem;
-	font-size: 0.82rem;
+	font-size: 12px;
 	border: 1px dashed var(--app-border);
 	border-radius: 0.5rem;
 }
@@ -8867,8 +8871,31 @@ button.link:hover {
 	color: var(--app-fg-muted);
 }
 .bot-ask-box input {
+	font: inherit;
+	color: var(--app-fg);
+	background-color: var(--app-control-bg);
+	border: 1px solid var(--app-control-border);
+	border-radius: 8px;
+	padding: 0.35rem 0.6rem;
 	width: 100%;
 	min-width: 0;
+}
+.bot-ask-box input::placeholder {
+	color: var(--app-fg-subtle);
+}
+.bot-ask-box button {
+	justify-self: end;
+	border-radius: 8px;
+	padding: 0.4rem 0.8rem;
+	background: var(--app-hover);
+	color: var(--app-fg);
+	font-weight: 500;
+}
+.bot-ask-box button:hover {
+	background: var(--app-active);
+}
+.bot-ask-box button:disabled {
+	opacity: 0.5;
 }
 @media (max-width: 520px) {
 	.bot-settings-fields {

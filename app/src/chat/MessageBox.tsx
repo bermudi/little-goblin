@@ -485,16 +485,15 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 			},
 			handleDOMEvents: {
 				keydown: (_view, event) => {
-					const target = event.target;
-					if (!(target instanceof HTMLElement) || !target.matches(".quote-comment-pencil")) return false;
+					const target = pencilTarget(event);
+					if (target === null) return false;
 					if (event.key === "Enter" || event.key === " ") {
 						event.preventDefault();
 						if (!event.repeat) target.click();
 					}
 					return true;
 				},
-				mousedown: (_view, event) =>
-					event.target instanceof HTMLElement && event.target.matches(".quote-comment-pencil"),
+				mousedown: (_view, event) => pencilTarget(event) !== null,
 				beforeinput: (view, event) => {
 					const e = event as InputEvent;
 					const backward = e.inputType === "deleteContentBackward";
@@ -797,6 +796,12 @@ function QuoteComment({ initial, onSave, onCancel }: {
 			<button type="button" onClick={onCancel}>Cancel</button>
 		</div>
 	);
+}
+
+function pencilTarget(event: Event): HTMLButtonElement | null {
+	const target = event.target as Element | null;
+	if (target === null || typeof target.matches !== "function") return null;
+	return target.matches(".quote-comment-pencil") ? (target as HTMLButtonElement) : null;
 }
 
 function chipAtDeleteEdge(view: EditorView, backward: boolean): number | null {

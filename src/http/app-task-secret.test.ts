@@ -37,6 +37,7 @@ function rig(pass: SetupOptions["taskSecrets"], makeTools?: SetupOptions["makeTo
 		}))).status).toBe(202);
 	};
 	const request = async (messageId: string) => {
+		const before = await (await app.call("/api/app/attention")).json() as AppAttentionResponse;
 		model.script(
 			{ kind: "reply", parts: [{ type: "tool-call", toolName: "request_secret", input: { name: "Weather service" } }] },
 			{ kind: "reply", parts: [{ type: "text", text: "Waiting for the secure form." }] },
@@ -44,7 +45,8 @@ function rig(pass: SetupOptions["taskSecrets"], makeTools?: SetupOptions["makeTo
 		await chat(messageId, "Connect weather.");
 		await waitUntil(() => !app.runtime.busy(conv.id), "key request turn settles");
 		const attention = await (await app.call("/api/app/attention")).json() as AppAttentionResponse;
-		const request = attention.items.findLast((item) => item.kind === "task-secret");
+		const request = attention.items.find((item) => item.kind === "task-secret" &&
+			!before.items.some((existing) => existing.id === item.id));
 		expect(request?.target).toEqual({ kind: "conversation", conversationId: conv.id });
 		const id = z.uuid().parse(request?.id.slice("task-secret:".length));
 		return `/api/app/task-secrets/${id}`;
@@ -153,10 +155,20 @@ test("private keys resume as distinct references and reach only the command; rea
 		expect(chat.status).toBe(200);
 		const chatBody = await chat.text();
 		expect(chatBody.includes("Use both saved references.")).toBe(true);
+		const appLog = readFileSync(log, "utf8");
 		for (const text of [chatBody, ...app.model.callOptions(), JSON.stringify(app.store.history(app.conv.id)),
-			readFileSync(log, "utf8"), readFileSync(cliLog, "utf8")]) {
+			appLog, readFileSync(cliLog, "utf8")]) {
 			for (const value of values) expect(text.includes(value)).toBe(false);
 		}
+		const boundary = z.object({ operation: z.literal("create"), reason: z.string(), exitCode: z.number().optional() });
+		const writeFailures = appLog.trim().split("\n").flatMap((line) => {
+			const event = boundary.safeParse(JSON.parse(line));
+			return event.success ? [event.data] : [];
+		});
+		expect(writeFailures).toEqual([
+			{ operation: "create", reason: "nonzero-exit", exitCode: 19 },
+			{ operation: "create", reason: "invalid-item-id" },
+		]);
 		const session = join(state, "pass-cli-key-form");
 		const items = readdirSync(session).filter((name) => name.startsWith("item-"));
 		expect(items).toHaveLength(2);

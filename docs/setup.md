@@ -158,24 +158,223 @@ edits or resolved-key rotation need an approved restart; see
 
 ### Enable API key requests in the app (operator action)
 
-Grant the `goblin-dev` agent editor access to the dedicated Goblin vault.
-Set `taskSecretVaultShareId` in `goblin.json5` to that vault's Share ID
-as seen by the agent, not the vault name or the owner's Share ID. The
-form uses a separately provisioned session
-at `$GOBLIN_HOME/state/pass-cli-key-form`. Provision it for `goblin-dev`
-with the same process-only bootstrap as the task session; the directory
-must be owned by the service user with mode `0700`. Keep the existing
-`state/pass-cli-task` session for using references. Do not copy an owner
-session or use an owner token. The app neither logs in nor refreshes
-these sessions.
+**1. Grant access as the vault owner.** In your Proton Pass owner shell,
+run the command below. Use `Goblin` only if it is the unique name of your
+dedicated vault. The grant applies to every item in that vault, so do not
+use your personal vault. If vault names collide, replace `--vault-name Goblin`
+with `--share-id=OWNER_SHARE_ID` for the grant only. Leave other grants unchanged.
 
-Use the app over HTTPS, or loopback for local checks. When the form is
-unavailable, check the vault ID, agent grant and key-form session without
-printing a key. If a save cannot be confirmed, check Proton Pass for the
-item shown on the card before asking for another key. A stopped or edited
-chat might not resume after a write has already started; check the vault.
-On providers that resend the tool list, an existing chat picks up the new
-tool at the next prompt reset or in a new chat. See
+```sh
+pass-cli agent access grant goblin-dev --vault-name Goblin --role editor
+```
+
+**2. Set up two sessions as the Linux user who runs Goblin.** Do not use
+`sudo`. Use the service's `HOME`, `pass-cli` on its `PATH` (the `~/bin`
+wrapper on g7), and the unlocked Secret Service wallet with the
+`goblin-dev` bootstrap record from
+[Initialize Pass snapshots](#initialize-pass-snapshots-operator-action).
+If the wallet record is missing, have its owner provision it first.
+`pass-keys login` uses the record; it does not create it.
+
+Run the following Bash blocks in the same shell. For the first real-vault
+check, create a separate test home. Stop if `mktemp` fails.
+
+```bash
+if GOBLIN_HOME="$(mktemp -d /tmp/goblin-pass-check.XXXXXXXX)"; then
+  export GOBLIN_HOME
+  export PATH="$HOME/bin:$HOME/.local/bin:$PATH"
+fi
+```
+
+Use a build of `pass-keys` that lists `login <profile>` in `pass-keys --help`.
+`warm` with empty `refs` skips login. If your installed copy lacks `login`
+and your local `~/build/pass-keys` checkout contains commit `0beadb6`
+(the `login` implementation), you can build a separate binary without
+replacing the installed one:
+
+```bash
+build_dir=$(mktemp -d)
+(
+  set -euo pipefail
+  git -C "$HOME/build/pass-keys" archive 0beadb6 | tar -x -C "$build_dir"
+  cd "$build_dir"
+  go build -o "$build_dir/pass-keys-login" ./cmd/pass-keys
+) && export PASS_KEYS_LOGIN="$build_dir/pass-keys-login"
+```
+
+Add these two entries inside the existing `"profiles"` object in your
+pass-keys config (`$PASS_KEYS_CONFIG` if set, otherwise
+`${XDG_CONFIG_HOME:-$HOME/.config}/pass-keys/config.json`). Leave `$GOBLIN_HOME`
+literal in the JSON: `pass-keys` expands it from the shell.
+
+```jsonc
+"goblin-task": {
+  "patKey": "goblin-dev",
+  "agent": "goblin-dev",
+  "sessionDir": "$GOBLIN_HOME/state/pass-cli-task",
+  "refs": {}
+},
+"goblin-key-form": {
+  "patKey": "goblin-dev",
+  "agent": "goblin-dev",
+  "sessionDir": "$GOBLIN_HOME/state/pass-cli-key-form",
+  "refs": {}
+}
+```
+
+```bash
+(
+  set +x
+  set -euo pipefail
+  umask 077
+  : "${GOBLIN_HOME:?Set GOBLIN_HOME to the instance you intend to provision}"
+  state="$GOBLIN_HOME/state"
+  for dir in "$state/pass-cli-task" "$state/pass-cli-key-form"; do
+    if [[ -L "$dir" || "$(realpath -m -- "$dir")" != "$dir" ]]; then
+      printf 'Use a canonical home path and a real session directory: %s\n' "$dir" >&2
+      exit 1
+    fi
+    mkdir -p -- "$dir"
+    [[ -d "$dir" && -O "$dir" ]] || {
+      printf 'Session must be a directory owned by the service user: %s\n' "$dir" >&2
+      exit 1
+    }
+    chmod 0700 -- "$dir"
+    stat -c '%U %a %n' -- "$dir"
+  done
+  "${PASS_KEYS_LOGIN:-pass-keys}" login goblin-task
+  "${PASS_KEYS_LOGIN:-pass-keys}" login goblin-key-form
+)
+```
+
+Both directories must show the service user and mode `700`. The task uses
+`pass-cli-task` to read a reference; the form uses `pass-cli-key-form`
+to save a key. `pass-keys login` takes the bootstrap token from the wallet
+and passes it only to the login subprocess. It writes neither a plaintext
+token file nor a key snapshot. Do not copy the owner session, use an owner
+token, or pass a token on the command line. The app does not log in or
+refresh sessions. If one expires, run its `login` command again with the
+same service-user environment and `GOBLIN_HOME`.
+
+**3. Find the Share ID as `goblin-dev`.** Run as the service user.
+This checks both session identities and prints only the matching vault's
+Share ID from the key-form session. Replace `Goblin` in the `jq` command
+with your vault's name if different. If no vault matches, check the name
+and grant; if the grant is new, try with a freshly logged-in agent session.
+Stop if more than one vault matches.
+
+```bash
+(
+  set +x
+  set -euo pipefail
+  for name in "${!PROTON_PASS_@}"; do unset "$name"; done
+  state="${GOBLIN_HOME:?Set GOBLIN_HOME to the instance you intend to check}/state"
+  for dir in "$state/pass-cli-task" "$state/pass-cli-key-form"; do
+    [[ -d "$dir" && ! -L "$dir" && -O "$dir" && "$(stat -c %a -- "$dir")" == 700 ]]
+    [[ "$(realpath -e -- "$dir")" == "$dir" ]]
+    export PROTON_PASS_SESSION_DIR="$dir"
+    pass-cli info --output json |
+      jq -e '.personal_access_token_name == "[Agent] goblin-dev"' >/dev/null
+  done
+  PROTON_PASS_AGENT_REASON="Find the dedicated Goblin vault for the private API key form" \
+    pass-cli vault list --output json |
+    jq -er --arg vault Goblin '
+      [.vaults[] | select(.name == $vault) | .share_id]
+      | if length == 1 and (.[0] | test("^[A-Za-z0-9_-]{16,256}$"))
+        then .[0] else error("Expected one matching Goblin vault with a valid Share ID") end'
+)
+```
+
+Do not use the vault name, `vault_id`, or the owner's Share ID. From the
+Goblin checkout, create the test home's two files:
+
+```bash
+(
+  set -euC
+  : "${GOBLIN_HOME:?Set GOBLIN_HOME to the test home}"
+  umask 077
+  cat goblin.json5.example > "$GOBLIN_HOME/goblin.json5"
+  : > "$GOBLIN_HOME/auth.jsonl"
+)
+```
+
+Edit those files as in [The two files](#the-two-files), but use only an
+approved model and its auth. Put the Share ID at the top level of
+`goblin.json5`:
+
+```json5
+taskSecretVaultShareId: "PASTE_AGENT_SHARE_ID_HERE",
+```
+
+Set `telegram.enabled: false`, `operators: []`, `tts: ""`, and
+`http: { port: 0 }`. Leave other integrations off. Do not copy the live
+home. From a checkout with the app already built
+(`bun run app:build`), start the test instance in this same shell:
+
+```bash
+bun --no-env-file run src/index.ts
+```
+
+Open `http://127.0.0.1:<port>/app/` using the port in `goblin up`. Do not
+change the live config yet.
+
+**4. Check against the real vault before enabling this on the live app.**
+
+1. In a new main app chat, send: `Request a private API key named Goblin
+   vault setup check. After I save it, wait for my test command.`
+2. In the **API key** field, enter `goblin-vault-check-not-a-real-key` and
+   select **Save to Proton Pass**. Use only this throwaway text, not a
+   real credential. The card must say **Saved to Proton Pass** and the task
+   must resume with an ID-based `pass://` reference ending in `/api_key`.
+3. In that chat, ask Goblin to run the block below after the `pass-cli`
+   skill's session guard, in the same shell, using the reference it just
+   received in place of the placeholder. The guard must select
+   `state/pass-cli-task`. Keep masking on. The child checks the throwaway
+   value's hash and prints only a fixed success line.
+
+   ```bash
+   PROTON_PASS_AGENT_REASON="Check a throwaway key saved by the Goblin form" \
+     GOBLIN_VAULT_CHECK='pass://SHARE_ID/ITEM_ID/api_key' \
+     pass-cli run -- /bin/bash -c '
+       set -eu -o pipefail
+       result=$(printf "%s" "$GOBLIN_VAULT_CHECK" | sha256sum)
+       [[ ${result%% *} == 56e8b4bc01ebe3cecb019cae32b5f632e5c82c909754502a582ff31ecf52f894 ]]
+       printf "%s\n" "Goblin vault check passed"
+     ' </dev/null
+   ```
+
+4. In Proton Pass, find `Goblin vault setup check (Goblin …)` in the
+   dedicated vault and delete just the item from this run. You do not need
+   to reveal its value. If the form could not confirm the save or the chat
+   stopped, check for the item before you retry: the write may have finished.
+5. Stop the test instance with Ctrl+C. In the same shell, log out both test
+   sessions and move the test home, with its sessions and `auth.jsonl`, to
+   the trash. The check refuses any path that is not the test home:
+
+   ```bash
+   (
+     set -eu
+     test_home="${GOBLIN_HOME:?}"
+     [[ "$test_home" == /tmp/goblin-pass-check.* && ! -L "$test_home" ]] || {
+       printf 'Not the test home, nothing removed: %s\n' "$test_home" >&2
+       exit 1
+     }
+     for dir in "$test_home/state/pass-cli-task" "$test_home/state/pass-cli-key-form"; do
+       PROTON_PASS_SESSION_DIR="$dir" pass-cli logout --force
+     done
+     trash -- "$test_home"
+   )
+   ```
+
+6. Only after the save, task check and
+   cleanup succeed, set `GOBLIN_HOME` to the live home and repeat the
+   directory, login and Share ID checks there. Set `taskSecretVaultShareId`
+   in the live `goblin.json5` and apply it with an approved restart.
+   Use a new chat for the first request.
+
+If the form is unavailable, check the key-form session identity, directory
+owner and mode, and vault grant. Do not inspect session files or print a
+key. See
 [Keys requested in chat](../design/auth.md#keys-requested-in-chat-2026-11-28-1011).
 
 ## Install

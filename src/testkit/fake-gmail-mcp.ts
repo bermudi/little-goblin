@@ -37,7 +37,7 @@ export const FAKE_FORM_TITLE = "Allow Goblin to use send_message for this recipi
 export function fakeGmailMcp(opts: {
 	beforeMint?: (count: number) => Promise<void>;
 	headerMismatch?: boolean;
-	eventStream?: boolean;
+	eventStream?: boolean | "split-crlf";
 	onEvent?: (event: string) => void;
 } = {}) {
 	const calls: z.infer<typeof request>["params"][] = [];
@@ -81,6 +81,23 @@ export function fakeGmailMcp(opts: {
 			const { requestState, inputResponses, ...call } = params;
 			const rpc = (result: object) => {
 				const envelope = { jsonrpc: "2.0", id, result };
+				if (opts.eventStream === "split-crlf") {
+					const json = JSON.stringify(envelope);
+					const cut = json.indexOf(",") + 1;
+					const chunks = [
+						"id: prime\r\ndata:\r\n\r\n",
+						`data: ${json.slice(0, cut)}\r`,
+						`\ndata: ${json.slice(cut)}\r\n\r`,
+						"\n",
+					];
+					const encoder = new TextEncoder();
+					return new Response(new ReadableStream({
+						start(controller) {
+							for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+							controller.close();
+						},
+					}), { headers: { "content-type": "text/event-stream" } });
+				}
 				return opts.eventStream
 					? new Response(`data: ${JSON.stringify(envelope)}\n\n`, {
 						headers: { "content-type": "text/event-stream" },

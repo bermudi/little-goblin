@@ -232,17 +232,21 @@ async function readRpc(response: Response, id: string): Promise<unknown> {
 	if (response.body === null) throw new ProviderError("gmail-mcp", "empty event stream");
 	await using owner = ownedReader(response.body.pipeThrough(new TextDecoderStream()));
 	let buffer = "";
+	let carry = "";
 	for (;;) {
 		const chunk = await owner.reader.read();
 		if (chunk.done) throw new ProviderError("gmail-mcp", "event stream ended without a reply");
-		buffer = (buffer + chunk.value).replace(/\r\n?/g, "\n");
+		const raw = carry + chunk.value;
+		carry = raw.endsWith("\r") ? "\r" : "";
+		buffer += raw.slice(0, raw.length - carry.length).replace(/\r\n?/g, "\n");
 		if (buffer.length > MAX_EVENT_STREAM_CHARS) throw new ProviderError("gmail-mcp", "event stream too large");
 		for (let end = buffer.indexOf("\n\n"); end !== -1; end = buffer.indexOf("\n\n")) {
 			const block = buffer.slice(0, end);
 			buffer = buffer.slice(end + 2);
 			const lines = block.split("\n").filter((line) => line === "data" || line.startsWith("data:"));
-			if (lines.length === 0) continue;
-			const data: unknown = JSON.parse(lines.map((line) => line.slice(5).replace(/^ /, "")).join("\n"));
+			const text = lines.map((line) => line.slice(5).replace(/^ /, "")).join("\n");
+			if (text === "") continue;
+			const data: unknown = JSON.parse(text);
 			if (typeof data === "object" && data !== null && "id" in data && data.id === id) return data;
 		}
 	}

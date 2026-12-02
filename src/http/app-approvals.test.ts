@@ -131,7 +131,7 @@ function gmailHarness(opts?: Parameters<typeof fakeGmailMcp>[0]) {
 }
 
 describe("Gmail MCP app approvals", () => {
-	test.each([false, true])("shows the server form and only the tapped choice can send (SSE %s)", async (eventStream) => {
+	test.each([false, true, "split-crlf" as const])("shows the server form and only the tapped choice can send (SSE %s)", async (eventStream) => {
 		const h = gmailHarness({ eventStream });
 		try {
 			await h.call("/api/app/approvals");

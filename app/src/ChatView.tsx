@@ -1279,6 +1279,7 @@ function Chat({
                           <MessageParts
                             parts={m.parts}
                             token={token}
+                            conversationId={conversationId}
                             onOpenNote={onOpenNote}
                             clipFences
                           />
@@ -1302,6 +1303,7 @@ function Chat({
                       <MessageParts
                         parts={m.parts}
                         token={token}
+                        conversationId={conversationId}
                         messages={hasUiPart(m.parts) ? displayed : undefined}
                         onOpenNote={onOpenNote}
                       />
@@ -1328,6 +1330,7 @@ function Chat({
                       <MessageParts
                         parts={m.parts}
                         token={token}
+                        conversationId={conversationId}
                         messages={hasUiPart(m.parts) ? displayed : undefined}
                         onOpenNote={onOpenNote}
                       />
@@ -1341,6 +1344,7 @@ function Chat({
                           parts={unlanded.reply}
                           sentMedia={placedMedia.byReply.get(m.id)}
                           token={token}
+                          conversationId={conversationId}
                           messages={hasUiPart(unlanded.reply) ? displayed : undefined}
                           onOpenNote={onOpenNote}
                           ended
@@ -1388,6 +1392,7 @@ function Chat({
                       parts={m.parts}
                       sentMedia={placedMedia.byReply.get(m.id)}
                       token={token}
+                      conversationId={conversationId}
                       busy={busy}
                       working={m.id === liveReplyId}
                       streaming={

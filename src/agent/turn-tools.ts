@@ -46,12 +46,14 @@ import { inputModalitiesCached } from "./models-dev.ts";
 import { carriesMedia } from "./providers.ts";
 import { withScript } from "./tools/script.ts";
 import { withGoblinCommands } from "./tools/goblin-channel.ts";
-import { BOT_TOOL_SOURCE } from "./prompt.ts";
+import { BOT_TOOL_SOURCE, REQUEST_SECRET_TOOL_SOURCE } from "./prompt.ts";
+import { requestSecretTool } from "./tools/request-secret.ts";
 import { noteHistoryAvailable, usesLegacyNoteDeclaration } from "./tools/note.ts";
 import type { T3 } from "../t3.ts";
 import type { Watches } from "../watches.ts";
 import type { Posts } from "../posts.ts";
 import type { Asks } from "../asks.ts";
+import type { TaskSecrets } from "../task-secrets.ts";
 import type { Handovers } from "../handovers.ts";
 import { handoverAvailable, handoverTool } from "./tools/handover.ts";
 import { LITTLE_GOBLIN_BOT_ID } from "../bots.ts";
@@ -93,6 +95,7 @@ export interface TurnToolsDeps {
 	watches: Watches;
 	posts: Pick<Posts, "add">;
 	asks: Pick<Asks, "open" | "listOpen" | "close">;
+	taskSecrets?: Pick<TaskSecrets, "open">;
 	handovers?: Handovers;
 	github: GitHub;
 	agents: AgentChildren | null;
@@ -383,6 +386,15 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 			handovers !== undefined && context !== undefined && handoverAvailable(snapshot, provider?.kind)
 		) {
 			tools.handover = handoverTool(handovers, conv, context);
+		}
+		if (
+			deps.taskSecrets !== undefined && context !== undefined &&
+			channel === "app" && conv.persona === "personal" && conv.agentType === null && conv.parentId === null &&
+			(snapshot?.sources.includes(REQUEST_SECRET_TOOL_SOURCE) === true ||
+				(configRef.current.taskSecretVaultShareId !== undefined &&
+					(snapshot === null || provider?.kind === "codex" || provider?.kind === "claude-code")))
+		) {
+			tools.request_secret = requestSecretTool(deps.taskSecrets, conv, context);
 		}
 		// Native subagents (design/agents.md → agent). A child
 		// conversation gets its spawn-time allowlist instead of the agent

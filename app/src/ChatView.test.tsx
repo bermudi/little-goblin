@@ -5260,6 +5260,60 @@ describe("AttachmentChip audio", () => {
   });
 });
 
+describe("MessageParts private key request", () => {
+  const dom = mountDom();
+
+  test("a copied request has no form in a branch, including while its scope is checked", async () => {
+    const id = "76d21304-dcc0-41a5-a3ff-36dae1147a2c";
+    const parts: UIMessage["parts"] = [{
+      type: "tool-request_secret",
+      toolCallId: "key-call",
+      state: "output-available",
+      input: { name: "Weather service" },
+      output: { id },
+    }];
+    const branchStatus = Promise.withResolvers<Response>();
+    const calls: { conversationId: string | null; method: string; body: string }[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://127.0.0.1");
+      if (url.pathname === "/api/app/attention") return Response.json({ items: [], unavailable: [] });
+      expect(url.pathname).toBe(`/api/app/task-secrets/${id}`);
+      const conversationId = url.searchParams.get("conversationId");
+      calls.push({ conversationId, method: init?.method ?? "GET", body: String(init?.body ?? "") });
+      if (conversationId === "app/branch") return branchStatus.promise;
+      return Response.json({ state: init?.method === "POST" ? "dismissed" : "open" });
+    }) as typeof fetch;
+    dom.root = createRoot(dom.container);
+    const render = (conversationId: string) => act(async () => {
+      dom.root?.render(withLive(<MessageParts parts={parts} conversationId={conversationId} />));
+    });
+
+    await render("app/original");
+    expect(dom.container.querySelector('input[type="password"]')).not.toBeNull();
+    await render("app/branch");
+    expect(dom.container.querySelector("form, button")).toBeNull();
+    await act(async () => {
+      branchStatus.resolve(Response.json({ code: "other-chat", error: "This request belongs to another chat." }, { status: 403 }));
+    });
+    expect(dom.container.textContent).toContain("This request belongs to another chat.");
+    expect(dom.container.querySelector("form, button")).toBeNull();
+    expect(calls).toEqual([
+      { conversationId: "app/original", method: "GET", body: "" },
+      { conversationId: "app/branch", method: "GET", body: "" },
+    ]);
+
+    await render("app/original");
+    const dismiss = dom.container.querySelector(".secret-request .ask-dismiss");
+    expect(dismiss).not.toBeNull();
+    await act(async () => {
+      dismiss?.dispatchEvent(new dom.win.MouseEvent("click", { bubbles: true }) as unknown as Event);
+    });
+    expect(calls.filter((call) => call.method === "POST")).toEqual([
+      { conversationId: "app/original", method: "POST", body: '{"action":"dismiss"}' },
+    ]);
+  });
+});
+
 // The note fence's append affordance gates on the message's own
 // streaming flag, not on whether the fence closed: mid-turn the
 // unclosed fence is a prefix; once the turn settles — or the

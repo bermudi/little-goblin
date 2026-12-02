@@ -4,7 +4,7 @@ import { CONSERVATIVE_POLICY, TOOL_NAMES, TOOL_POLICY, policyOf } from "./tool-p
 const names = (pick: (p: (typeof TOOL_POLICY)[keyof typeof TOOL_POLICY]) => boolean): string[] =>
 	TOOL_NAMES.filter((n) => pick(TOOL_POLICY[n])).sort();
 
-test("descriptors reproduce the former name lists", () => {
+test("descriptors pin the tool policy lists", () => {
 	expect(names((p) => p.replay === "safe")).toEqual([
 		"history_search",
 		"memory_search",
@@ -40,6 +40,7 @@ test("descriptors reproduce the former name lists", () => {
 			"note",
 			"post",
 			"program",
+			"request_secret",
 			"send_file",
 			"speak",
 		].sort(),

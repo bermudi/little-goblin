@@ -320,6 +320,9 @@
   // only lock; NEVER put trust mode behind a public URL (funnel).
   // Boot-pinned: a mid-run change applies on restart.
   // appToken: "app",
+  // Optional: the dedicated Goblin vault Share ID for private API key forms.
+  // Requires an operator-provisioned goblin-dev session for the form.
+  // taskSecretVaultShareId: "YOUR_GOBLIN_VAULT_SHARE_ID",
 
   logLevel: "info", // debug | info | warn | error
 }

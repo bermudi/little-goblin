@@ -5676,6 +5676,32 @@ button.pathchip:hover svg {
 	opacity: 0.55;
 }
 
+.secret-request {
+	overflow-wrap: anywhere;
+}
+.secret-request-form,
+.secret-request-form label {
+	display: grid;
+	gap: 0.5rem;
+	width: min(100%, 28rem);
+}
+.secret-request-form input {
+	width: 100%;
+	min-width: 0;
+	padding: 0.45rem 0.6rem;
+	border: 1px solid var(--app-fg-muted);
+	border-radius: 6px;
+	background: var(--app-bg);
+	color: var(--app-fg);
+}
+.secret-request-form input:focus-visible {
+	outline: 2px solid var(--app-accent);
+	outline-offset: 2px;
+}
+.secret-request-help {
+	color: var(--app-fg-muted);
+}
+
 .ui-form {
 	display: flex;
 	flex-direction: column;

@@ -37,6 +37,7 @@ export const PROMPT_SECTIONS = {
 
 export const WORKDIR_SOURCE = "chat-workdir:";
 export const BOT_TOOL_SOURCE = "bot-tool";
+export const REQUEST_SECRET_TOOL_SOURCE = "request-secret-tool";
 
 function noteSource(source: string, content: string | null): void {
 	const digest =
@@ -420,6 +421,7 @@ export function buildSystemPrompt(
 	if (bot != null) sources.push("bot");
 	if (botMemory !== null) sources.push("MEMORY.md");
 	if (tools.includes("bot")) sources.push(BOT_TOOL_SOURCE);
+	if (tools.includes("request_secret")) sources.push(REQUEST_SECRET_TOOL_SOURCE);
 	if (separateWorkdir) sources.push(`${WORKDIR_SOURCE}${workdir}`);
 	if (agents) sources.push("AGENTS.md");
 	if (user) sources.push("USER.md");

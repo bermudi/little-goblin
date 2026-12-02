@@ -73,13 +73,14 @@ interface MarkResult {
 	needsItem: AppAttentionItem | null;
 }
 
-const NEEDS_KINDS = new Set([
+const NEEDS_KINDS = new Set<AppAttentionItem["kind"]>([
 	"program-approval",
 	"bot-approval",
 	"mail-approval",
 	"skill-proposal",
 	"delegation-input",
 	"ask",
+	"task-secret",
 ]);
 
 export function buildHome(

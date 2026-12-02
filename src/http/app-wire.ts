@@ -609,6 +609,8 @@ export interface AppApprovalsResponse {
 }
 
 export type AppAttentionPage = "programs" | "memory" | "skills" | "delegations";
+export type AppTaskSecretResponse = { state: import("../task-secrets.ts").TaskSecretState };
+export type AppTaskSecretWrongChat = { code: "other-chat"; error: string };
 export type AppAttentionTarget =
 	| { kind: "page"; page: AppAttentionPage }
 	| { kind: "conversation"; conversationId: string };
@@ -634,6 +636,7 @@ export interface AppAttentionItem {
 		| "memory-recall"
 		| "skill-proposal"
 		| "delegation-input"
+		| "task-secret"
 		| "ask";
 	title: string;
 	detail: string;

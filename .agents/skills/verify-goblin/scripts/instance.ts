@@ -19,6 +19,7 @@ import { join, resolve } from "node:path";
 import { z } from "zod";
 import { startupAction, withNameLock } from "./coordination.ts";
 import { hcSessionForHome, stopHcCore } from "../../../../src/hc.ts";
+import { fakeTaskShare, prepareFakeTaskPass } from "../../../../src/testkit/prepare-fake-task-pass.ts";
 
 const REPO = resolve(import.meta.dir, "../../../..");
 const SCRATCH = join(tmpdir(), "goblin-verify");
@@ -36,6 +37,7 @@ const stateSchema = z.object({
 	goblinPid: z.number().int().positive(),
 	fakePid: z.number().int().positive(),
 	hcSession: z.string().optional(),
+	fakeTaskPass: z.boolean().default(false),
 });
 type State = z.infer<typeof stateSchema>;
 
@@ -111,8 +113,9 @@ function ownsPid(pid: number, marker: string): boolean {
 }
 
 function isolatedEnv(home: string, name: string): Record<string, string> {
+	const path = process.env.PATH ?? "/usr/bin";
 	return {
-		PATH: process.env.PATH ?? "/usr/bin",
+		PATH: process.env.GOBLIN_TRY_TASK_SECRETS === "1" ? `${join(home, "fake-task-bin")}:${path}` : path,
 		HOME: join(home, "user-home"),
 		GOBLIN_HOME: home,
 		GOBLIN_VERIFY_INSTANCE: name,
@@ -177,6 +180,10 @@ function seedHome(home: string, fakePort: number): void {
 		http: { port: 0 },
 		logLevel: "info",
 	};
+	if (process.env.GOBLIN_TRY_TASK_SECRETS === "1") {
+		prepareFakeTaskPass(home);
+		config.taskSecretVaultShareId = fakeTaskShare;
+	}
 	// GOBLIN_TRY_DESKTOPS=1 seeds the desktop pool (issue #605's
 	// computer-agent verification) — the pool is lazy, nothing boots
 	// until a desktop is claimed.
@@ -324,15 +331,16 @@ function stopHc(home: string): void {
 
 async function upUnlocked(name: string, real: { conversation: string | null } | null): Promise<void> {
 	const current = checkoutIdentity();
+	const fakeTaskPass = process.env.GOBLIN_TRY_TASK_SECRETS === "1";
 	const existing = readState(name);
 	if (existing !== null) {
 		if (ownsPid(existing.goblinPid, `GOBLIN_VERIFY_INSTANCE=${name}`)) {
-			if (startupAction(existing, current) === "reuse") {
+			if (startupAction(existing, current) === "reuse" && existing.fakeTaskPass === fakeTaskPass) {
 				note(`${name} reused: same checkout, commit, and dirty state`);
 				process.stdout.write(`${existing.url}\n`);
 				return;
 			}
-			note(`${name} restarting: checkout identity changed`);
+			note(`${name} restarting: checkout identity or fake Proton Pass mode changed`);
 			stop(existing.goblinPid, `GOBLIN_VERIFY_INSTANCE=${name}`);
 			stop(existing.fakePid, `GOBLIN_VERIFY_INSTANCE=${name}`);
 			if (existing.hcSession !== undefined) stopHc(existing.home);
@@ -399,6 +407,7 @@ async function upUnlocked(name: string, real: { conversation: string | null } | 
 			url,
 			goblinPid: goblin.pid,
 			fakePid: fake.pid,
+			fakeTaskPass,
 			...(hcSession !== undefined ? { hcSession } : {}),
 		};
 		writeFileSync(stateFile(name), `${JSON.stringify(state, null, 2)}\n`);
@@ -482,6 +491,9 @@ else {
 	const positional = realAt === -1 ? args : args.slice(0, realAt);
 	const after = realAt === -1 ? undefined : args[realAt + 1];
 	const real = realAt === -1 ? null : { conversation: after ? conversationId(after) : null };
+	if (process.env.GOBLIN_TRY_TASK_SECRETS === "1" && (real !== null || process.env.GOBLIN_TRY_MODEL !== undefined)) {
+		fail("The fake Proton Pass CLI requires a fresh isolated home and the fake model.");
+	}
 	await up(checkName(positional[0] ?? "default"), real);
 	// The unref'd children must not hold the CLI open once the lock is released.
 	process.exit(0);

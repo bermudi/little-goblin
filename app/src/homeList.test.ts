@@ -75,6 +75,26 @@ test("ask attention marks a chat or its owning roll, while ui choices do not mar
 	expect(uiOnly.side.find((row) => row.id === "app/ui")?.mark).toBeNull();
 });
 
+test("a pending private key request has the needs-you rank on the owning chat", () => {
+	const chat = conv("waiting-for-key", { busy: true, newReply: 1 });
+	const newer = conv("new-reply", { newReply: 2, updatedAt: time(9) });
+	const request = {
+		...item(chat.id, "API key: Weather service", "task-secret"),
+		target: { kind: "conversation" as const, conversationId: chat.id },
+	};
+	const input = base([newer, chat], { attention: [request], sideChatsOpen: true });
+	const list = chatRows(input);
+	expect(list.side.map((row) => row.mark)).toEqual(["needs", "new"]);
+	expect(list.side[0]).toMatchObject({ id: chat.id, line: request.title, place: { rank: 0 } });
+	expect(list.active).toEqual([]);
+	expect(chatRows({ ...input, attention: [] }).side.map((row) => row.mark)).toEqual(["new", "working"]);
+
+	const roll = chatRows(base([], { chain: [newer, chat], attention: [request] }));
+	expect(roll.rolling).toMatchObject({ mark: "needs", target: chat.id, line: request.title });
+	const loose = chatRows(base([], { attention: [request] }));
+	expect(loose.active[0]).toMatchObject({ mark: "needs", item: request, place: { rank: 0 } });
+});
+
 test("T2: side chats sort by needs, new, working, then newest within each mark", () => {
 	const list = chatRows(base([
 		conv("work-old", { busy: true, updatedAt: time(2) }),

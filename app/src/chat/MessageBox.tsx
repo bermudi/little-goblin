@@ -34,6 +34,7 @@ export interface MessageBoxProps {
 	initial?: Draft | null | undefined;
 	onChange?: ((draft: Draft) => void) | undefined;
 	onEnter?: ((mode: "steer" | "followUp") => void) | undefined;
+	enterAction?: "send" | "newline" | undefined;
 	onFiles?: ((files: File[]) => void) | undefined;
 	onOpenNote?: ((id: string) => void) | undefined;
 	onGoToQuote?: ((messageId: string) => boolean) | undefined;
@@ -306,7 +307,7 @@ function sliceFromChippedHtml(html: string, text: string): Slice {
 }
 
 export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function MessageBox(
-	{ initial, onChange, onEnter, onFiles, onOpenNote, onGoToQuote, onUploadFailed, token, ariaLabel, placeholder },
+	{ initial, onChange, onEnter, enterAction, onFiles, onOpenNote, onGoToQuote, onUploadFailed, token, ariaLabel, placeholder },
 	ref,
 ) {
 	const hostRef = useRef<HTMLDivElement | null>(null);
@@ -329,6 +330,7 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 	const confirm = useConfirm();
 	const onChangeRef = useRef(onChange);
 	const onEnterRef = useRef(onEnter);
+	const enterActionRef = useRef(enterAction);
 	const onFilesRef = useRef(onFiles);
 	const onOpenNoteRef = useRef(onOpenNote);
 	const onGoToQuoteRef = useRef(onGoToQuote);
@@ -340,6 +342,7 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 
 	onChangeRef.current = onChange;
 	onEnterRef.current = onEnter;
+	enterActionRef.current = enterAction;
 	onFilesRef.current = onFiles;
 	onOpenNoteRef.current = onOpenNote;
 	onGoToQuoteRef.current = onGoToQuote;
@@ -444,14 +447,21 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 				history(),
 				keymap({ "Mod-z": undo, "Mod-y": redo, "Shift-Mod-z": redo }),
 				keymap({
-					Enter: (st, _dispatch, view) => {
+					Enter: (st, dispatch, view) => {
 						if (view === undefined) return false;
 						const sel = st.selection;
 						if (sel instanceof NodeSelection && sel.node.type === boxSchema.nodes.goblinChip) {
 							openPopoverAt(view, sel.from);
 							return true;
 						}
+						if (enterActionRef.current === "newline") return splitBlock(st, dispatch, view);
 						if (onEnterRef.current === undefined) return false;
+						onEnterRef.current("steer");
+						return true;
+					},
+					"Mod-Enter": (st, dispatch, view) => {
+						if (enterActionRef.current !== "newline") return false;
+						if (onEnterRef.current === undefined) return splitBlock(st, dispatch, view);
 						onEnterRef.current("steer");
 						return true;
 					},

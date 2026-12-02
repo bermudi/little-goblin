@@ -81,6 +81,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		? []
 		: library.filter((note) => note.title.toLowerCase().includes(q.toLowerCase())).map((note) => ({ ...note, rev: 1 }));
 	let phoneWidth = false;
+	let coarsePointer = false;
 	// Globals the React tree expects; installed per test, removed after.
 	let installed: string[] = [];
 	const realFetch = globalThis.fetch;
@@ -97,6 +98,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		container = div as unknown as HTMLElement;
 		uploads = [];
 		phoneWidth = false;
+		coarsePointer = false;
 		pinned = [];
 		pinChanges = {};
 		pinCalls = [];
@@ -130,7 +132,8 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		installGlobal("requestAnimationFrame", win.requestAnimationFrame.bind(win));
 		installGlobal("cancelAnimationFrame", win.cancelAnimationFrame.bind(win));
 		Reflect.set(win, "matchMedia", (query: string) => ({
-			matches: phoneWidth && query.includes("max-width: 720"),
+			matches: (phoneWidth && query.includes("max-width: 720"))
+				|| (coarsePointer && query.includes("pointer: coarse")),
 			media: query,
 			addEventListener() {},
 			removeEventListener() {},
@@ -362,6 +365,38 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 			element?.dispatchEvent(new win.MouseEvent("click", { bubbles: true, cancelable: true }) as unknown as Event);
 		});
 	};
+
+	const expectEnterAddsLine = async () => {
+		await type("hello");
+		await act(async () => {
+			container.querySelector(".message-box")?.dispatchEvent(
+				new win.KeyboardEvent("keydown", {
+					key: "Enter",
+					bubbles: true,
+					cancelable: true,
+				}) as unknown as Event,
+			);
+		});
+		expect(sent).toHaveLength(0);
+		const editor = boxView(container.querySelector(".message-box-wrap")!);
+		expect(editor).toBeDefined();
+		await act(async () => {
+			editor!.dispatch(editor!.state.tr.insertText("world"));
+		});
+		expect(textareaValue()).toBe("hello\nworld");
+	};
+
+	test("phone Enter adds a line and never sends", async () => {
+		phoneWidth = true;
+		await mount();
+		await expectEnterAddsLine();
+	});
+
+	test("coarse-pointer Enter adds a line and never sends", async () => {
+		coarsePointer = true;
+		await mount();
+		await expectEnterAddsLine();
+	});
 
 	test("phone composer groups its add actions in one menu", async () => {
 		phoneWidth = true;

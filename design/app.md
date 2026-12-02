@@ -578,6 +578,14 @@ a finished-looking chat whose next send steered a ghost turn (#43).
   Queue POSTs as a follow-up (Alt+Enter is the alternate action). Neither
   action stops or replaces the live transcript reader. The Stop action
   still stops the turn. An aborted reader doesn't ring the done bell.
+  On phone widths or a coarse primary pointer a bare Enter breaks a line
+  instead (ruling 2026-12-02, #1041): the on-screen keyboard has no
+  Shift+Enter chord, and Send and Queue already sit on the bar. The pointer
+  rule covers tablets and rotated phones past the width breakpoint.
+  In newline mode Ctrl+Enter (Cmd+Enter on Apple keyboards) sends or
+  steers from the editor, and Alt+Enter remains the queue shortcut for a
+  hardware keyboard; otherwise Enter sends or steers and Shift+Enter breaks
+  a line.
 
 ## Model/thinking scope (ruling 2026-10-06)
 

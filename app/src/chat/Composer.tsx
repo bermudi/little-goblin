@@ -30,6 +30,7 @@ import { useAttachments } from "./useAttachments.ts";
 import { useSkillStaging } from "./useSkillStaging.ts";
 import { useSubmit } from "./useSubmit.ts";
 import { useKeyboard } from "./useKeyboard.ts";
+import { useMediaQuery } from "../useMediaQuery.ts";
 import { usePhoneWidth } from "../usePhoneWidth.ts";
 import type {
 	AppConfigView,
@@ -106,6 +107,7 @@ export function Composer({
 	onDraftRestored?: () => void;
 }) {
 	const phoneWidth = usePhoneWidth();
+	const coarsePointer = useMediaQuery("(pointer: coarse)");
 	const [notesOpen, setNotesOpen] = useState(false);
 	const [notesQuery, setNotesQuery] = useState("");
 	const notes = useNotePins(token, notesTarget ?? null, notesOpen, notesQuery);
@@ -492,6 +494,7 @@ export function Composer({
 				initial={draft}
 				onChange={onBoxChange}
 				onEnter={(mode) => send(mode)}
+				enterAction={phoneWidth || coarsePointer ? "newline" : "send"}
 				onFiles={(files) => {
 					for (const f of files) pickFile(f);
 				}}

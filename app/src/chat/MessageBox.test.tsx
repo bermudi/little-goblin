@@ -460,7 +460,7 @@ describe("MessageBox", () => {
 		expect(docText()).toBe("hi\n");
 	});
 
-	test("newline Enter breaks a line and keeps Alt-Enter as the queue shortcut", async () => {
+	test("newline Enter breaks a line and keeps hardware-keyboard send shortcuts", async () => {
 		const modes: string[] = [];
 		await mount({ enterAction: "newline", onEnter: (mode) => modes.push(mode) });
 		await edit((v) => v.dispatch(v.state.tr.insertText("hi")));
@@ -470,9 +470,14 @@ describe("MessageBox", () => {
 		expect(modes).toEqual([]);
 		expect(docText()).toBe("hi\n");
 		await act(async () => {
+			key("Enter", { ctrlKey: true });
+		});
+		expect(modes).toEqual(["steer"]);
+		expect(docText()).toBe("hi\n");
+		await act(async () => {
 			key("Enter", { altKey: true });
 		});
-		expect(modes).toEqual(["followUp"]);
+		expect(modes).toEqual(["steer", "followUp"]);
 	});
 
 	test("without an Enter handler, Enter and Alt-Enter add lines", async () => {

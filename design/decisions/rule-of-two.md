@@ -1,6 +1,6 @@
 # Code enforces the Rule of Two
 
-**Status:** Operator direction recorded; proposed design for review. Not shipped.
+**Status:** Decided by the operator, 2026-12-01 ([rulings][rulings]). Not shipped.
 
 ## Context
 
@@ -59,10 +59,10 @@ operator's yes. Browser reads count ([#1013 ruling][browser-ruling],
 other paths open; neither is the enforcement plan.
 
 Later, put reads that cause too many taps behind a reader with no private
-context or credentials and no action authority. It brings back facts, not
-raw text. The format and validation needed to make those facts safe for
-an action-capable turn are unresolved. A free-text summary does not cross
-that wall safely just because it is short.
+context or credentials and no action authority. It hands back checked
+facts only, never prose (ruling 7). Build it when a recurring errand
+needs it. A free-text summary does not cross that wall safely just
+because it is short.
 
 ### What counts
 
@@ -95,7 +95,7 @@ for that provider, not extra strings the model drew from private context.
 A fetch read path must constrain redirects and exclude internal or
 state-changing endpoints; today's general `fetch` is not that proof.
 
-Classification below is **proposed**, not a new interpretation of today's
+Classification below is what the gate will use, not a new interpretation of today's
 `replay` or `output` flags. “Read” includes ingress only; an operation can
 also be an action, as called out below. Each link names the current owner.
 
@@ -121,10 +121,10 @@ also be an action, as called out below. Each link names the current owner.
 | [`memory_reflect`](../../src/agent/tools/memory-reflect.ts) | A synthesis and its evidence inherit their inputs' sources. | The service receives the query and current context and may invoke another model. Gate egress beyond the approved processing boundary. |
 | [`fetch`](../../src/agent/tools/fetch.ts) | Page, links, errors from the source, spills and cached PDFs count. | A constrained retrieval can be a read; arbitrary outbound URLs or private data in request fields are not exempt. A code-owned read cache is not a task write. |
 | [`search`](../../src/agent/tools/search.ts) | Provider snippets, titles and URLs count. | Only an allowed lookup can be a read; the query sent out must pass the outbound rule. |
-| Hosted [`web_search`](../../src/agent/turn-tools.ts) | Cached and live provider results count even when no local result is visible. | Query egress and provider execution cannot be checked after the fact. Do not offer it on an action-capable step unless the engine can enforce the same read boundary before execution. |
+| Hosted [`web_search`](../../src/agent/turn-tools.ts) | Cached and live provider results count even when no local result is visible. | Query egress and provider execution cannot be checked after the fact. Do not offer it on an action-capable step unless the engine can enforce the same read boundary before execution. Off until then (ruling 2). |
 | [`history_search`](../../src/agent/tools/history.ts) | Recovered chat content can include old untrusted results. | No task write. Where origin cannot be recovered, count the read as untrusted. |
 | [`note`](../../src/agent/tools/note.ts) | `list`, `read`, `history` and `diff` read stored material, with inherited provenance. | `create`, `append`, `replace` and `replace_range` write durable content. |
-| [`sandbox`](../../src/agent/tools/sandbox.ts) | `exec` may return untrusted stdout/stderr, even from an offline container with imported data. | Today's container is persistent. Treat `exec`, `import`, `export`, `network` and `reset` as actions there. A separate disposable offline scratch routine could be bounded so it cannot act outside itself. |
+| [`sandbox`](../../src/agent/tools/sandbox.ts) | `exec` may return untrusted stdout/stderr, even from an offline container with imported data. | Today's container is persistent. Treat `exec`, `import`, `export`, `network` and `reset` as actions there. The sealed scratch shell (ruling 1) is separate: disposable, offline, and unable to act outside itself. |
 | [`desktop`](../../src/agent/tools/desktop.ts) | `list` reads inventory; `shot` captures a screen and saves a reference. The frame is untrusted when seen; mark the reference at capture. | `new`, `claim`, `release`, `handoff`, `reserve`, `network`, `import`, `export` and `destroy` change state or cross a boundary. A `shot` cache is code-owned read bookkeeping. |
 | [`ui`](../../src/agent/tools/ui.ts) | Operator-entered data is distinct from outside content quoted in a form. | Treat tool-driven HTML, forms, choices and other active UI as actions. A plain private reply remains available. A model-made button is never an approval. |
 | [`ask`](../../src/agent/tools/ask.ts) | `list` reads saved questions with inherited source. | `open` and `close` change durable questions and the operator's queue. A normal answer or button label does not approve an effect. The gate can show its own approval card without `ask`. |
@@ -195,22 +195,24 @@ This is true even when the caller starts clean: a single host invocation
 can read outside data and act on it before Goblin sees any output. Do not
 let that invocation be an autonomous bypass on the first call of a turn.
 
-- **Ask per opaque host invocation.** This keeps existing utilities and
-  keys where they are. The operator sees the exact command and working
-  directory, but may not be able to review what a mutable helper or remote
+Ruling 1: after an untrusted read, shell work runs only in a sealed
+scratch shell. Refuse shell commands whose effects cannot be reviewed.
+
+- **Refuse opaque host commands.** The operator could see the exact
+  command and working directory, but not what a mutable helper or remote
   endpoint will really do. Approval for an opaque command is approval to
-  run that process, not proof of a single bounded effect. Do not ask for
-  such approval when its effects cannot be reviewed. Never give an approved
-  shell a blanket grant or treat the command's output as clean.
-- **Run local calculation in a stricter container.** The current
+  run that process, not proof of a single bounded effect. Never give an
+  approved shell a blanket grant or treat the command's output as clean.
+- **Sealed scratch shell for local processing.** The current
   [sandbox](../sandbox.md) is a persistent rootless container per
   conversation. It has no host workspace or key mounts; its network is off
   by default, but when enabled it reaches the internet, LAN and tailnet.
   [`sandbox-lifecycle.ts`](../../src/sandbox-lifecycle.ts) checks the
   actual network state. Reusing that mutable container as the boundary is
-  not sufficient. The narrower option is fresh, offline scratch with no
-  host paths, credentials, browser sockets or command callbacks, no network
-  toggle, and no silent import, export or publication. This loses keys,
+  not sufficient. The sealed scratch shell is fresh and offline, with no
+  host paths, operator files, credentials, logins, browser sockets or
+  command callbacks, no network toggle, and no silent import, export or
+  publication. This loses keys,
   signed-in sessions and host state deliberately. Do not copy keys in to
   recover a workflow. It helps parse existing data; it cannot browse or
   call Google. It still shares the host kernel.
@@ -226,7 +228,9 @@ let that invocation be an autonomous bypass on the first call of a turn.
   approve a live browser step when the adapter cannot bound its effect.
   This costs adapter work and can make some logged-in tasks manual, but
   doesn’t ask a model to parse authority out of command strings. It is one
-  enforcement rule, not a list of bypass patches.
+  enforcement rule, not a list of bypass patches. Until these entry points
+  exist, the browser skill, mail CLI and hosted web search stay off
+  (ruling 2). Browser and mail reads come back first.
 
 ### Operator approval and waiting
 
@@ -237,20 +241,21 @@ material displayed as evidence, never instructions. Telegram is
 [frozen to fixes](../telegram.md); keep existing approval flows, but add
 no new Telegram buttons. A Telegram turn with no app card it can safely
 address must stop and ask the operator to continue in the app; a chat
-“yes” cannot dispatch the effect.
+“yes” cannot dispatch the effect. Ask before copying the request from
+Telegram to the app (ruling 4).
 
-Proposed default: persist one exact request, finish the model turn with a
-short status, and release its slot; do not keep a tool, shell, browser
-operation or model stream hanging. Decline, expiry, cancellation or a
+One yes covers one exact effect (ruling 3). Persist that request, end
+the model turn with a short status, and release its slot; do not keep a
+tool, shell, browser operation or model stream hanging. Decline, expiry, cancellation or a
 changed target closes or invalidates the request. A tap starts only the
 recorded effect through its owner, outside the model turn. Re-check the
 actor, originating authority, arguments and live target at execution,
 consume the decision once, and record intent and outcome. No automatic
 retry of an uncertain effect. A follow-up can report the outcome without
 inheriting authority to act again. Use the existing mail, program, bot and
-skill approval owners when one already governs the exact effect; a
-private proposal may be staged, but any preparatory remote write is
-itself an effect.
+skill approval owners when one already governs the exact effect; an
+existing mail or payment card counts as that yes. A private proposal may
+be staged, but any preparatory remote write is itself an effect.
 
 - **Payments (#858).** The [2026-11-28 ruling][payment-ruling] keeps every
   payment behind an app tap, even on a clean turn. Use the low-limit card
@@ -292,16 +297,17 @@ check; keep scoring inside an approved data boundary or treat it as
 unavailable for that input. This does not change the existing mail read
 outage policy by itself.
 
-The operator still needs to choose what a warning does before any
-autonomous effect: require a tap on a reviewable effect, or refuse the
-automation and send the operator to the service itself. In both cases,
-the model never runs the effect on a missing check.
+When a check warns or is unavailable, show the warning on the approval
+card if the exact effect can be reviewed; otherwise stop (ruling 6).
+System One never lets an action through on its own, and the model never
+runs the effect on a missing check.
 
 ## Consequences
 
 Some read-then-act jobs now stop for a tap. Some cannot run safely until
 their connector can separate the read and the effect. The price of skipping
-shell parsing is that ordinary host conveniences can stop too. The build is
+shell parsing is that ordinary host conveniences can stop too. The browser
+skill, mail CLI and hosted web search are off in the first release. The build is
 not ready until both engines and all mounted paths show the same rule:
 parallel and nested calls, replayed input, provider search, wake/child
 outputs, and browser or CLI paths cannot act around the check. Prove the
@@ -309,56 +315,49 @@ approval races by holding an action while its target changes or the
 operator cancels. Verify that pending requests survive a restart without
 repeating claims, and that a scoring outage cannot grant authority.
 
-## Decisions for the operator
+## Rulings
 
-1. **What shell work should still run?** Allow one reviewed host command
-   at a time to keep existing workflows, at the cost of many taps and
-   hard-to-review effects; or refuse opaque host commands and keep only
-   narrow actions and fresh offline scratch, at the cost of some workflows
-   until adapters exist. **Pick:** refuse opaque commands the operator
-   cannot meaningfully review. Offer offline scratch for local processing,
-   and no pass-through of keys.
-2. **What reads do we keep in the first release?** Keep only provable reads
-   and turn off opaque browser, CLI and hosted-search paths until they are
-   controlled; or delay rollout until a browser read/action surface and
-   mail adapter are ready, preserving more workflows but leaving the
-   existing gap open longer. **Pick:** ship only with unsafe paths off;
-   make constrained browser and mail reads the first recovery work. Do not
-   call a missing browser gate a supported path. Start public lookups with
-   a request the operator actually supplied for the destination, or ask
-   before sending model-written searches that could carry private data.
-3. **What does a tap cover?** Approve one exact effect, or approve a
-   displayed, fixed batch of effects that can all be re-checked before
-   execution. A batch saves taps but complicates changed targets and
-   partial completion. A turn-wide yes is not an option. **Pick:** one
-   effect at launch; reuse an existing card when it covers that same effect.
-4. **Where do requests wait?** Finish the turn and keep a card in app chat,
-   linked from Needs you, or hold the turn open for the tap. Holding it
-   keeps the flow in place but ties up resources and leaves stale context
-   across disconnects. For Telegram, either stop and ask the operator to
-   continue in the app or make an explicit app handoff with a copy of the
-   relevant request. **Pick:** finish and persist the card; ask the
-   operator to continue in the app before copying anything from Telegram.
-5. **Can the operator add standing rules?** Start with the fixed rule and
-   existing approvals, or add structured rules that can require more
-   taps, such as every Calendar change, even on a clean turn. The latter
-   needs new settings and reliable action adapters. Never use a rule to
-   waive the baseline. **Pick:** fixed rule first; stricter settings after
-   the action boundaries work.
-6. **What happens when a check warns or is unavailable?** Leave a
-   reviewable effect waiting for an explicit tap with the warning shown,
-   or refuse the automation and ask the operator to act directly. The
-   first keeps work moving at the cost of asking the operator to judge
-   the evidence; the second costs more manual work. Both fail closed
-   for autonomous effects. **Pick:** a warning on the exact-effect card
-   where the operator can review it; refuse opaque effects.
-7. **What can the later reader return?** Use narrow typed facts with
-   sources and validation, which costs work for each fact shape, or let it
-   send prose, which is easier but still allows instructions to cross.
-   **Pick:** typed facts for the first recurring task that earns the work;
-   keep prose untrusted and defer the format until then.
+The operator ruled on 2026-12-01 ([rulings][rulings]).
+
+1. **Shell after an untrusted read:** a sealed scratch shell. Offline,
+   no keys, no logins, no operator files. Refuse shell commands whose
+   effects cannot be reviewed.
+2. **Reads that cannot enforce the rule yet** (browser skill, mail CLI,
+   hosted web search): off now. Browser and mail reads come back first.
+3. **What one yes covers:** one exact action. An existing mail or
+   payment card counts as that yes.
+4. **While waiting for a yes:** end the turn and leave an app card. From
+   Telegram, ask before copying the request to the app.
+5. **Operator rules:** the fixed rule first; operator rules later. A rule
+   may only add taps, never waive the baseline.
+6. **System One warns or is down:** show the warning on the approval card
+   when the exact action can be reviewed; otherwise stop. System One never
+   lets an action through on its own.
+7. **Walled-off reader hand-back (later):** checked facts only, built when
+   a recurring errand needs it.
+
+## Rejected alternatives
+
+1. **Ask per opaque host command.** Keeps existing utilities, keys and
+   workflows. Lost: many taps, and the operator cannot really review what
+   a mutable helper or remote endpoint does.
+2. **Delay rollout until browser and mail adapters are ready.** Keeps more
+   workflows working. Lost: leaves the existing gap open longer.
+3. **Approve a fixed batch of effects.** Saves taps. Lost: changed targets
+   and partial completion get hard to re-check. A turn-wide yes was never
+   an option.
+4. **Hold the turn open for the tap.** Keeps the flow in place. Lost: ties
+   up resources and leaves stale context across disconnects.
+5. **Structured operator rules at launch** (for example, a tap for every
+   Calendar change). Lost: needs new settings and reliable action adapters
+   first.
+6. **Always refuse the automation on a warning** and send the operator to
+   the service. Lost: more manual work even when the effect is reviewable.
+7. **Let the reader hand back prose.** Easier. Lost: instructions can
+   still cross the wall.
 
 [direction]: https://github.com/bermudi/little-goblin/issues/1012#issuecomment-7329949198
+[rulings]: https://github.com/bermudi/little-goblin/issues/1012#issuecomment-7333820536
 [browser-ruling]: https://github.com/bermudi/little-goblin/issues/1013#issuecomment-7329949667
 [payment-ruling]: https://github.com/bermudi/little-goblin/issues/858#issuecomment-7239852594
 [gmail]: https://github.com/bermudi/little-goblin/issues/1037

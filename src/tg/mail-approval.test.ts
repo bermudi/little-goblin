@@ -941,6 +941,19 @@ describe("Gmail's approval form in Telegram", () => {
 		}
 	});
 
+	test("an admin policy block keeps the draft pending and retryable", async () => {
+		const h = await gmailSetup({ adminBlock: true });
+		try {
+			await h.gate.handleTap(tap(h.row.id, "send"));
+			await h.gate.handleTap(h.formTap("allow"));
+			expect(h.google.delivered).toEqual([]);
+			expect(h.outbox.get(h.row.id)!.status).toBe("pending");
+			expect(h.calls.answers.at(-1)!.text).toBe("send failed — see the notice");
+		} finally {
+			await h.close();
+		}
+	});
+
 	test("a draft that expires while the first Send waits on OAuth says expired", async () => {
 		const h = await gmailSetup({
 			beforeMint: async () => {

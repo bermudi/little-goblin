@@ -65,7 +65,9 @@ describe("send token mint", () => {
 			sendAuth: "gmail-send",
 			oauthBase: oauth,
 		})).toBe("t");
-		expect(body).toContain(encodeURIComponent("secret:gmail-send"));
+		const form = new URLSearchParams(body);
+		expect(form.get("refresh_token")).toBe("secret:gmail-send");
+		expect(form.get("client_secret")).toBe("secret:gmail-secret");
 		expect(body).not.toContain("gmail-read");
 	});
 });

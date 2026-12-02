@@ -68,7 +68,7 @@ export interface OutboxStore {
 	 *  BEFORE the send so a crash mid-send never leaves a row the sweep
 	 *  can stamp "never sent". Only the claim holder may complete,
 	 *  release, or cancel the claim. */
-	claimSend(id: number, actor?: string, expected?: { row: OutboxEntry; now: Date }): boolean;
+	claimSend(id: number, actor?: string, expected?: { row: OutboxEntry; now: () => Date }): boolean;
 	/** Settle a claimed row as sent with Gmail's message id. */
 	completeSend(id: number, sentId: string, now?: Date, actor?: string): boolean;
 	/** Release a claim back to pending — the send provably failed, so the
@@ -227,11 +227,11 @@ export function openOutbox(dbPath: string): OutboxStore {
 		});
 		return true;
 	};
-	const claimExpected = db.transaction((id: number, actor: string | undefined, expected: { row: OutboxEntry; now: Date }) => {
+	const claimExpected = db.transaction((id: number, actor: string | undefined, expected: { row: OutboxEntry; now: () => Date }) => {
 		const fresh = qGet.get(id);
 		if (fresh === null) return false;
 		const row = rowToEntry(fresh);
-		if (!sameMailDraft(row, expected.row) || expected.now.getTime() >= Date.parse(row.expiresAt)) return false;
+		if (!sameMailDraft(row, expected.row) || expected.now().getTime() >= Date.parse(row.expiresAt)) return false;
 		return claimSend(id, actor);
 	});
 

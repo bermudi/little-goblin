@@ -213,6 +213,10 @@ export function makeGmailMcpSender(deps: MailOAuthDeps & { mcpEndpoint?: string 
 			if (failure.success) {
 				const google = failure.data._meta?.["google.com/error"];
 				const denyText = "Action canceled. The user declined the confirmation request.";
+				const blockText = "Action could not be completed. Your administrator has blocked third-party agents from performing this action.";
+				if (google?.details?.some(({ reason }) => reason === "AdminPolicyBlock") ||
+					failure.data.content.some(({ text }) => text === blockText))
+					throw new ProviderError("gmail-mcp", "blocked by your Google Workspace admin policy");
 				if (answer?.choice === "DENY_ONCE" || google?.details?.some(({ reason }) => reason === "UserDeniedAction") ||
 					failure.data.content.some(({ text }) => text === denyText))
 					return { kind: "denied" };
@@ -236,12 +240,13 @@ async function readRpc(response: Response, id: string): Promise<unknown> {
 	if (response.body === null) throw new ProviderError("gmail-mcp", "empty event stream");
 	await using owner = ownedReader(response.body.pipeThrough(new TextDecoderStream()));
 	let buffer = "";
-	let carry = "";
+	let afterCr = false;
 	for (;;) {
 		const chunk = await owner.reader.read();
-		const raw = carry + (chunk.done ? "" : chunk.value);
-		carry = !chunk.done && raw.endsWith("\r") ? "\r" : "";
-		buffer += raw.slice(0, raw.length - carry.length).replace(/\r\n?/g, "\n");
+		const value: string = chunk.done ? "" : chunk.value;
+		const raw: string = afterCr && value.startsWith("\n") ? value.slice(1) : value;
+		if (value !== "") afterCr = raw === "" ? false : raw.endsWith("\r");
+		buffer += raw.replace(/\r\n?/g, "\n");
 		if (buffer.length > MAX_EVENT_STREAM_CHARS) throw new ProviderError("gmail-mcp", "event stream too large");
 		for (let end = buffer.indexOf("\n\n"); end !== -1; end = buffer.indexOf("\n\n")) {
 			const block = buffer.slice(0, end);

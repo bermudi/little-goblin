@@ -37,9 +37,10 @@ export const FAKE_FORM_TITLE = "Allow Goblin to use send_message for this recipi
 export function fakeGmailMcp(opts: {
 	beforeMint?: (count: number) => Promise<void>;
 	headerMismatch?: boolean;
-	eventStream?: boolean | "split-crlf" | "trailing-cr";
+	eventStream?: boolean | "split-crlf" | "trailing-cr" | "open-cr";
 	onEvent?: (event: string) => void;
 	brokenDenyReply?: boolean;
+	adminBlock?: boolean;
 } = {}) {
 	const calls: z.infer<typeof request>["params"][] = [];
 	const delivered: z.infer<typeof args>[] = [];
@@ -82,6 +83,12 @@ export function fakeGmailMcp(opts: {
 			const { requestState, inputResponses, ...call } = params;
 			const rpc = (result: object) => {
 				const envelope = { jsonrpc: "2.0", id, result };
+				if (opts.eventStream === "open-cr") {
+					const line = new TextEncoder().encode(`data: ${JSON.stringify(envelope)}\r\r`);
+					return new Response(new ReadableStream({ start: (controller) => controller.enqueue(line) }), {
+						headers: { "content-type": "text/event-stream" },
+					});
+				}
 				if (opts.eventStream === "split-crlf" || opts.eventStream === "trailing-cr") {
 					const json = JSON.stringify(envelope);
 					const cut = json.indexOf(",") + 1;
@@ -153,6 +160,13 @@ export function fakeGmailMcp(opts: {
 					isError: true,
 					content: [{ type: "text", text: "Action canceled. The user declined the confirmation request." }],
 					_meta: { "google.com/error": { status: "PERMISSION_DENIED", details: [{ reason: "UserDeniedAction" }] } },
+				});
+			}
+			if (opts.adminBlock) {
+				return rpc({
+					resultType: "complete",
+					isError: true,
+					content: [{ type: "text", text: "Action could not be completed. Your administrator has blocked third-party agents from performing this action." }],
 				});
 			}
 			delivered.push(call.arguments);

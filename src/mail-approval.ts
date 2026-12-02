@@ -422,11 +422,12 @@ async function sendApproved(
 			...(threadId !== undefined ? { threadId } : {}),
 		}, () => {
 			checkSender();
-			const expected = { row, now: deps.now?.() ?? new Date() };
+			let claimAt = now;
+			const expected = { row, now: () => (claimAt = deps.now?.() ?? new Date()) };
 			if (!deps.outbox.claimSend(row.id, actor, expected)) {
 				const fresh = deps.outbox.get(row.id);
 				throw new MailSendRefused(fresh === null ? { kind: "gone" }
-					: fresh.status === "pending" && expected.now.getTime() >= new Date(fresh.expiresAt).getTime()
+					: fresh.status === "pending" && claimAt.getTime() >= new Date(fresh.expiresAt).getTime()
 						? { kind: "expired", row: fresh }
 					: fresh.status === "pending" ? { kind: "stale-form" }
 					: { kind: "conflict", row: fresh });

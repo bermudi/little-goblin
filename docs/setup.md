@@ -347,7 +347,26 @@ change the live config yet.
    dedicated vault and delete just the item from this run. You do not need
    to reveal its value. If the form could not confirm the save or the chat
    stopped, check for the item before you retry: the write may have finished.
-5. Stop the test instance with Ctrl+C. Only after the save, task check and
+5. Stop the test instance with Ctrl+C. In the same shell, log out both test
+   sessions and move the test home, with its sessions and `auth.jsonl`, to
+   the trash. The check refuses any path that is not the test home:
+
+   ```bash
+   (
+     set -eu
+     test_home="${GOBLIN_HOME:?}"
+     [[ "$test_home" == /tmp/goblin-pass-check.* && ! -L "$test_home" ]] || {
+       printf 'Not the test home, nothing removed: %s\n' "$test_home" >&2
+       exit 1
+     }
+     for dir in "$test_home/state/pass-cli-task" "$test_home/state/pass-cli-key-form"; do
+       PROTON_PASS_SESSION_DIR="$dir" pass-cli logout --force
+     done
+     trash -- "$test_home"
+   )
+   ```
+
+6. Only after the save, task check and
    cleanup succeed, set `GOBLIN_HOME` to the live home and repeat the
    directory, login and Share ID checks there. Set `taskSecretVaultShareId`
    in the live `goblin.json5` and apply it with an approved restart.

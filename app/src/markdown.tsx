@@ -686,6 +686,7 @@ export interface MarkdownNoteContext {
 
 export function Markdown({
 	text,
+	allowNoteCards = true,
 	token,
 	onOpenNote,
 	streaming,
@@ -695,6 +696,7 @@ export function Markdown({
 	chipLabels,
 }: {
 	text: string;
+	allowNoteCards?: boolean;
 	// Host opt-in: long fences clip to a preview with a show-all tail.
 	clipFences?: boolean | undefined;
 	// Host opt-in: relative-path [t](path) links become buttons that ask
@@ -741,7 +743,7 @@ export function Markdown({
 			// card — content plus the append affordance, never code. An
 			// unclosed fence mid-stream is a prefix: the card shows but
 			// its affordance waits for the stream to settle.
-			if (info === "note" || info.startsWith("note ")) {
+			if (allowNoteCards && (info === "note" || info.startsWith("note "))) {
 				const titled = /^note\s+title="([^"]*)"\s*$/.exec(info);
 				const bare = info === "note";
 				if (bare || titled !== null) {
@@ -829,6 +831,7 @@ export function Markdown({
 					{head}
 					<Markdown
 						text={body.join("\n")}
+						allowNoteCards={allowNoteCards}
 						token={token}
 						onOpenNote={onOpenNote}
 						streaming={streaming}

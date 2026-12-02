@@ -3,10 +3,12 @@
 // transports only present the draft, render controls, report notices,
 // and stamp their own UI.
 
-import { AmbiguousSendError, domainOf, type MailPoller, type MailSender } from "./mail.ts";
-import type { OutboxEntry, OutboxStore, QueueDraft } from "./mail-outbox.ts";
+import { randomUUID } from "node:crypto";
+import { AmbiguousSendError, domainOf, type MailDraft, type MailPoller, type MailSender } from "./mail.ts";
+import type { GmailMailChallenge, GmailMailChoice, GmailMailForm, GmailMcpSender } from "./mail-mcp.ts";
+import { sameMailDraft, type OutboxEntry, type OutboxStore, type QueueDraft } from "./mail-outbox.ts";
 import { log } from "./log.ts";
-import { telegramAddressOf, type ConversationTarget, type DecisionActor } from "./targets.ts";
+import { APP_ACTOR, telegramAddressOf, type ConversationTarget, type DecisionActor } from "./targets.ts";
 import { every } from "./timing.ts";
 
 const SWEEP_TICK_MS = 5 * 60_000;
@@ -78,6 +80,7 @@ export function unavailableMailLane(reason: string): MailApprovalLane {
 export interface MailApprovalDeps {
 	outbox: OutboxStore;
 	sender(): MailSender | null;
+	mcpSender(): GmailMcpSender | null;
 	reader(): MailPoller | null;
 	lanes: {
 		app: MailApprovalLane;
@@ -93,6 +96,8 @@ export type MailDecision =
 	| { kind: "expired"; row: OutboxEntry }
 	| { kind: "cancelled"; row: OutboxEntry }
 	| { kind: "sent"; row: OutboxEntry }
+	| { kind: "form"; formId: string; form: GmailMailForm }
+	| { kind: "stale-form" }
 	| { kind: "retry"; row: OutboxEntry; message: string }
 	// An ambiguous Gmail send: the POST may have landed and no other
 	// decision raced for the row — the verdict is unknown, not a conflict.
@@ -113,6 +118,10 @@ export function describeMailDecision(outcome: MailDecision): string {
 			return "cancelled";
 		case "sent":
 			return "sent";
+		case "form":
+			return "Gmail needs your approval";
+		case "stale-form":
+			return "This approval is no longer current. Tap Send to get a new one.";
 		case "retry":
 			return "send failed — see the notice";
 		case "unknown":
@@ -129,7 +138,7 @@ export interface MailApproval {
 	): Promise<{ queued: number; status: string } | { error: string }>;
 	decide(
 		id: number,
-		action: "send" | "cancel",
+		action: MailAction,
 		actor: DecisionActor,
 		opts?: { messageId?: number },
 	): Promise<MailDecision>;
@@ -138,8 +147,27 @@ export interface MailApproval {
 	stop(): Promise<void>;
 }
 
+export type MailAction = "send" | "cancel" | { formId: string; choice: GmailMailChoice };
+
+interface PendingMailForm {
+	id: string;
+	row: OutboxEntry;
+	sender: GmailMcpSender;
+	challenge: GmailMailChallenge;
+}
+
+type SettledMailDecision = Exclude<MailDecision, { kind: "form" }>;
+
+class MailSendRefused extends Error {
+	constructor(readonly outcome: SettledMailDecision) {
+		super(outcome.kind);
+	}
+}
+
 export function startMailApproval(deps: MailApprovalDeps, tickMs = SWEEP_TICK_MS): MailApproval {
 	const inFlight = new Map<number, Promise<void>>();
+	const forms = new Map<number, PendingMailForm>();
+	const clock = () => deps.now?.() ?? new Date();
 
 	const laneFor = (row: OutboxEntry): MailApprovalLane =>
 		telegramAddressOf(row.target) === null ? deps.lanes.app : deps.lanes.telegram;
@@ -185,14 +213,18 @@ export function startMailApproval(deps: MailApprovalDeps, tickMs = SWEEP_TICK_MS
 
 	const decide = async (
 		id: number,
-		action: "send" | "cancel",
+		action: MailAction,
 		actor: DecisionActor,
 		opts?: { messageId?: number },
 	): Promise<MailDecision> => {
+		if (typeof action === "object" && actor !== APP_ACTOR) return { kind: "stale-form" };
 		const row = deps.outbox.get(id);
-		if (row === null) return { kind: "gone" };
+		if (row === null) {
+			forms.delete(id);
+			return { kind: "gone" };
+		}
 		const lane = laneFor(row);
-		const now = deps.now?.() ?? new Date();
+		const now = clock();
 		if (row.status === "sending") {
 			// A claimed row: a live send in this process is busy; a claim
 			// with no live send is a crash survivor — its Gmail outcome is
@@ -218,11 +250,13 @@ export function startMailApproval(deps: MailApprovalDeps, tickMs = SWEEP_TICK_MS
 			return { kind: "busy", row };
 		}
 		if (row.status !== "pending") {
+			forms.delete(id);
 			await lane.strip(row, opts);
 			return { kind: "settled", row };
 		}
 		if (inFlight.has(id)) return { kind: "busy", row };
 		if (now.getTime() >= new Date(row.expiresAt).getTime()) {
+			forms.delete(id);
 			if (!deps.outbox.decide(id, "expired", now)) {
 				const fresh = deps.outbox.get(id);
 				return fresh === null ? { kind: "gone" } : { kind: "settled", row: fresh };
@@ -232,6 +266,7 @@ export function startMailApproval(deps: MailApprovalDeps, tickMs = SWEEP_TICK_MS
 			return { kind: "expired", row: fresh };
 		}
 		if (action === "cancel") {
+			forms.delete(id);
 			if (!deps.outbox.decide(id, "cancelled", now, undefined, actor)) {
 				const fresh = deps.outbox.get(id);
 				return fresh === null ? { kind: "gone" } : { kind: "settled", row: fresh };
@@ -241,9 +276,36 @@ export function startMailApproval(deps: MailApprovalDeps, tickMs = SWEEP_TICK_MS
 			return { kind: "cancelled", row: fresh };
 		}
 
+		const mcp = actor === APP_ACTOR ? deps.mcpSender() : null;
+		const form = typeof action === "object" ? forms.get(id) : undefined;
+		if (typeof action === "object") {
+			if (form === undefined || form.id !== action.formId) return { kind: "stale-form" };
+			forms.delete(id);
+			if (form.sender !== mcp || !sameMailDraft(row, form.row)) return { kind: "stale-form" };
+		} else {
+			forms.delete(id);
+		}
+		const answer = typeof action === "object" && form !== undefined
+			? { challenge: form.challenge, choice: action.choice }
+			: undefined;
+		const sender = actor === APP_ACTOR ? null : deps.sender();
+		const sendMessage = mcp !== null
+			? (draft: MailDraft, authorize: () => void) => mcp.sendWithApproval(draft, authorize, answer)
+			: sender === null ? null : async (draft: MailDraft, authorize: () => void) => {
+				authorize();
+				return { kind: "sent" as const, ...await sender.send(draft) };
+			};
 		const send = (async (): Promise<MailDecision> => {
 			try {
-				return await sendApproved(deps, row, lane, now, actor, opts);
+				const result = await sendApproved(deps, row, lane, now, actor, opts, sendMessage, () => {
+					if (mcp !== null && deps.mcpSender() !== mcp) throw new MailSendRefused({ kind: "stale-form" });
+				});
+				if (result.kind !== "form") return result;
+				if (mcp === null) throw new Error("only Gmail MCP can request a form");
+				const formId = randomUUID();
+				forms.set(id, { id: formId, row, sender: mcp, challenge: result.challenge });
+				log.info("mail send awaiting Gmail approval", { outbox: id });
+				return { kind: "form", formId, form: result.challenge.form };
 			} finally {
 				inFlight.delete(id);
 			}
@@ -262,7 +324,7 @@ export function startMailApproval(deps: MailApprovalDeps, tickMs = SWEEP_TICK_MS
 	};
 
 	const sweep = async (): Promise<void> => {
-		const now = deps.now?.() ?? new Date();
+		const now = clock();
 		let rows: OutboxEntry[];
 		try {
 			rows = deps.outbox.expireDue(now, (id) => inFlight.has(id));
@@ -274,6 +336,7 @@ export function startMailApproval(deps: MailApprovalDeps, tickMs = SWEEP_TICK_MS
 		// loses only the stamp, but it must surface: every error path logs.
 		await Promise.allSettled(
 			rows.map(async (row) => {
+				forms.delete(row.id);
 				try {
 					await laneFor(row).settle(row, `⌛ Draft #${row.id} expired — never sent.`);
 				} catch (err) {
@@ -303,6 +366,7 @@ export function startMailApproval(deps: MailApprovalDeps, tickMs = SWEEP_TICK_MS
 				});
 			}
 			await Promise.allSettled(waits);
+			forms.clear();
 		},
 	};
 }
@@ -313,10 +377,11 @@ async function sendApproved(
 	lane: MailApprovalLane,
 	now: Date,
 	actor: DecisionActor,
-	opts?: { messageId?: number },
-): Promise<MailDecision> {
-	const sender = deps.sender();
-	if (sender === null) {
+	opts: { messageId?: number } | undefined,
+	sendMessage: GmailMcpSender["sendWithApproval"] | null,
+	checkSender: () => void,
+): Promise<SettledMailDecision | { kind: "form"; challenge: GmailMailChallenge }> {
+	if (sendMessage === null) {
 		const message = "⚠️ mail is not configured — the draft stays queued.";
 		await lane.notice(row, message);
 		return { kind: "retry", row, message };
@@ -349,26 +414,32 @@ async function sendApproved(
 		threadId = ctx.threadId;
 		inReplyTo = ctx.messageId;
 	}
-	// Record the intent BEFORE Gmail: from here a crash leaves a claimed
-	// ("sending") row — never a pending row the sweep can stamp "never
-	// sent" over a send that may have landed. A lost claim means another
-	// decision won the row between the tap and here.
-	if (!deps.outbox.claimSend(row.id, actor)) {
-		log.warn("mail send claim lost — row already decided", { outbox: row.id });
-		const fresh = deps.outbox.get(row.id);
-		return fresh === null ? { kind: "gone" } : { kind: "conflict", row: fresh };
-	}
-	let sent: { id: string; threadId: string };
+	let claimed = false;
+	let result: Awaited<ReturnType<GmailMcpSender["sendWithApproval"]>>;
 	try {
-		sent = await sender.send({
+		result = await sendMessage({
 			to: row.to,
 			...(row.cc.length > 0 ? { cc: row.cc } : {}),
 			subject: row.subject,
 			body: row.body,
 			...(threadId !== undefined ? { threadId } : {}),
 			...(inReplyTo !== undefined ? { inReplyTo } : {}),
+		}, () => {
+			checkSender();
+			const expected = actor === APP_ACTOR ? { row, now: deps.now?.() ?? new Date() } : undefined;
+			if (!deps.outbox.claimSend(row.id, actor, expected)) {
+				const fresh = deps.outbox.get(row.id);
+				throw new MailSendRefused(fresh === null ? { kind: "gone" }
+					: fresh.status === "pending" && expected !== undefined ? { kind: "stale-form" }
+					: { kind: "conflict", row: fresh });
+			}
+			claimed = true;
 		});
 	} catch (err) {
+		if (err instanceof MailSendRefused) {
+			log.info("mail send refused at action time", { outbox: row.id, reason: err.outcome.kind });
+			return err.outcome;
+		}
 		if (err instanceof AmbiguousSendError) {
 			// The POST may have landed. Leave the row "sending" (the crash
 			// case the claim exists for): no release, no retry invitation.
@@ -384,7 +455,7 @@ async function sendApproved(
 		}
 		// Definitive failure — release the claim so the draft is
 		// pending and re-tappable, exactly as before the claim existed.
-		if (!deps.outbox.releaseSend(row.id)) {
+		if (claimed && !deps.outbox.releaseSend(row.id)) {
 			log.warn("mail send failed and its claim was already settled", { outbox: row.id });
 		}
 		log.error("mail send failed — draft stays pending for a retry", err, {
@@ -395,7 +466,21 @@ async function sendApproved(
 		await lane.notice(row, message);
 		return { kind: "retry", row, message };
 	}
-	if (!deps.outbox.completeSend(row.id, sent.id, now, actor)) {
+	if (result.kind === "form") {
+		if (deps.outbox.releaseSend(row.id)) return result;
+		const fresh = deps.outbox.get(row.id);
+		return fresh === null ? { kind: "gone" } : { kind: "conflict", row: fresh };
+	}
+	if (result.kind === "denied") {
+		if (!deps.outbox.cancelSending(row.id, now, actor)) {
+			const fresh = deps.outbox.get(row.id);
+			return fresh === null ? { kind: "gone" } : { kind: "conflict", row: fresh };
+		}
+		const fresh = deps.outbox.get(row.id)!;
+		await lane.settle(fresh, `🚫 Draft #${row.id} denied in Gmail — never sent.`, opts);
+		return { kind: "cancelled", row: fresh };
+	}
+	if (!deps.outbox.completeSend(row.id, result.id, now, actor)) {
 		log.warn("mail sent but the row was already decided — possible duplicate", { outbox: row.id });
 		const fresh = deps.outbox.get(row.id);
 		return fresh === null ? { kind: "gone" } : { kind: "conflict", row: fresh };

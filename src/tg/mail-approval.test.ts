@@ -101,7 +101,7 @@ function fakeReader(
 	};
 }
 
-interface HarnessDeps extends Omit<MailApprovalDeps, "lanes"> {
+interface HarnessDeps extends Omit<MailApprovalDeps, "lanes" | "mcpSender"> {
 	api: Api;
 }
 
@@ -138,6 +138,7 @@ function setup(
 		{
 			outbox,
 			sender: () => deps.sender(),
+			mcpSender: () => null,
 			reader: () => deps.reader(),
 			lanes: { app: appLane, telegram: makeTelegramMailLane(api) },
 			now: () => deps.now?.() ?? new Date(),
@@ -329,6 +330,7 @@ describe("draft requests", () => {
 			{
 				outbox,
 				sender: () => fakeSender(),
+				mcpSender: () => null,
 				reader: () => fakeReader(),
 				lanes: {
 					app: appLane,
@@ -371,6 +373,7 @@ describe("draft requests", () => {
 			{
 				outbox,
 				sender: () => fakeSender(),
+				mcpSender: () => null,
 				reader: () => fakeReader(),
 				lanes: { app: appLane, telegram: makeTelegramMailLane(api) },
 				now: () => NOW,
@@ -725,6 +728,7 @@ describe("the expiry sweep", () => {
 				{
 					outbox,
 					sender: () => fakeSender(),
+					mcpSender: () => null,
 					reader: () => fakeReader(),
 					lanes: { app: throwing, telegram: throwing },
 					now: () => NOW,

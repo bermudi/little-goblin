@@ -1,15 +1,18 @@
-import { type ReactNode, useCallback, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 import { cronWords, tzAbbrev } from "../../src/cron-words.ts";
 import type {
 	AppApprovalDecisionResponse,
 	AppApprovalsResponse,
 	AppMailDraft,
+	AppMailDecisionInput,
+	AppMailDecisionResponse,
 	AppProgramChange,
 	AppProgramProposal,
 	AppBotProposal,
 } from "../../src/http/app-wire.ts";
 import { decideBotApproval, decideMailApproval, decideProgramApproval } from "./api.ts";
 import { DiffView } from "./DiffView.tsx";
+import { Markdown } from "./markdown.tsx";
 import { describe } from "./opsShared.tsx";
 import { useLive, useLiveStore } from "./useLive.tsx";
 
@@ -129,27 +132,28 @@ export function ApprovalsPanel({
 	);
 }
 
-function useDecision(onDone: () => Promise<void>): {
+function useDecision<T extends AppMailDecisionResponse = AppApprovalDecisionResponse>(onDone: () => Promise<void>): {
 	busy: boolean;
-	result: AppApprovalDecisionResponse | null;
+	result: T | null;
 	err: string | null;
-	run(action: () => Promise<AppApprovalDecisionResponse>): Promise<void>;
+	run(action: () => Promise<T>): Promise<void>;
 	dismiss(): Promise<void>;
 } {
 	const [busy, setBusy] = useState(false);
-	const [result, setResult] = useState<AppApprovalDecisionResponse | null>(null);
+	const [result, setResult] = useState<T | null>(null);
 	const [err, setErr] = useState<string | null>(null);
 	const run = useCallback(
-		async (action: () => Promise<AppApprovalDecisionResponse>) => {
+		async (action: () => Promise<T>) => {
 			setBusy(true);
 			setErr(null);
+			setResult(null);
 			try {
 				const res = await action();
 				setResult(res);
 				// A granted hook URL is revealed once and never refetchable,
 				// so the refresh that drops this settled card waits for the
 				// operator to dismiss the result.
-				if (res.hookUrl === undefined) await onDone();
+				if (res.hookUrl === undefined && res.status !== "form") await onDone();
 			} catch (e) {
 				setErr(e instanceof Error ? e.message : String(e));
 			} finally {
@@ -407,8 +411,23 @@ export function MailApprovalCard({
 	layout?: "page";
 	children?: ReactNode;
 }) {
-	const decision = useDecision(onDone);
+	const decision = useDecision<AppMailDecisionResponse>(onDone);
 	const sending = draft.status === "sending";
+	const form = decision.result?.status === "form" ? decision.result : null;
+	const formTitle = useRef<HTMLHeadingElement>(null);
+	const formTitleId = useId();
+	const sendButton = useRef<HTMLButtonElement>(null);
+	const lastAction = useRef<AppMailDecisionInput["action"] | null>(null);
+	useEffect(() => {
+		if (decision.busy || sending) return;
+		if (form !== null) formTitle.current?.focus();
+		else if (lastAction.current === "answer") sendButton.current?.focus();
+	}, [decision.busy, form, sending]);
+	const act = (input: AppMailDecisionInput) => {
+		if (decision.busy) return;
+		lastAction.current = input.action;
+		void decision.run(() => decideMailApproval(token, draft.id, input));
+	};
 	const head = (
 		<div className="op-item-head">
 			<span className="op-item-title">Mail draft #{draft.id}</span>
@@ -434,23 +453,45 @@ export function MailApprovalCard({
 					cancelling or re-queueing; cancelling an abandoned send does not prove it was unsent.
 				</p>
 			)}
-			<div className="approval-actions">
-				<button
-					type="button"
-					disabled={sending || decision.busy || decision.result?.hookUrl !== undefined}
-					onClick={() => void decision.run(() => decideMailApproval(token, draft.id, "send"))}
-				>
-					Send
-				</button>
-				<button
-					type="button"
-					className="danger"
-					disabled={decision.busy || decision.result?.hookUrl !== undefined}
-					onClick={() => void decision.run(() => decideMailApproval(token, draft.id, "cancel"))}
-				>
-					Cancel
-				</button>
-			</div>
+			{form !== null && !sending ? (
+				<section aria-labelledby={formTitleId}>
+					<p className="cap">Gmail approval · send_message</p>
+					<h3 id={formTitleId} tabIndex={-1} ref={formTitle}>{form.form.title}</h3>
+					<Markdown text={form.form.message} allowNoteCards={false} />
+					<div className="approval-actions">
+						{form.form.choices.map(({ value, label }) => (
+							<button
+								key={value}
+								type="button"
+								className={value === "DENY_ONCE" ? "danger" : undefined}
+								disabled={decision.busy}
+								onClick={() => act({ action: "answer", formId: form.formId, choice: value })}
+							>
+								{label}
+							</button>
+						))}
+					</div>
+				</section>
+			) : (
+				<div className="approval-actions">
+					<button
+						ref={sendButton}
+						type="button"
+						disabled={sending || decision.busy}
+						onClick={() => act({ action: "send" })}
+					>
+						Send
+					</button>
+					<button
+						type="button"
+						className="danger"
+						disabled={decision.busy}
+						onClick={() => act({ action: "cancel" })}
+					>
+						Cancel
+					</button>
+				</div>
+			)}
 			<DecisionResult decision={decision} />
 		</>
 	);
@@ -485,7 +526,7 @@ function DecisionResult({
 }: {
 	decision: {
 		busy: boolean;
-		result: AppApprovalDecisionResponse | null;
+		result: AppMailDecisionResponse | null;
 		err: string | null;
 		dismiss(): Promise<void>;
 	};
@@ -494,7 +535,7 @@ function DecisionResult({
 		<>
 			{decision.busy && <p className="cap">Working…</p>}
 			{decision.err !== null && <p className="error">{decision.err}</p>}
-			{decision.result !== null && (
+			{decision.result !== null && decision.result.status !== "form" && (
 				<div className={`approval-result st-${decision.result.status}`}>
 					{decision.result.message}
 					{decision.result.hookUrl !== undefined && (

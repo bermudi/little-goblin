@@ -3,7 +3,7 @@
 See [Setup](../docs/setup.md) and [Operations](../docs/operations.md) for
 provisioning and use.
 
-## Email (Gmail) + Workspace via gws
+## Email (Gmail) + Workspace
 
 ### Read and send authority
 
@@ -11,7 +11,9 @@ Gmail read and send credentials are separate. Gmail's read-only scope is a
 mechanical limit on the read path, not merely a prompt rule; Drive is also
 read-only because deletes are unrecoverable. Calendar and Sheets have write
 access because they have undo history. Do not add other write scopes without
-the operator's approval.
+the operator's approval. Reads and the watcher still use `gws`. The Gmail
+MCP server has no change-feed tool for the watcher; this change does not
+settle the policy for reads or for consumer accounts.
 
 Mail reads and watcher events are fenced as untrusted and scored for prompt
 injection. Scoring fails open on outage, with the outage indicated; without
@@ -22,9 +24,45 @@ sent for scoring reaches the scoring provider; mail bodies are not logged.
 The mail tool requests a draft, never a send. Only an authorized operator's
 approval can trigger a send through the separate send credential. This
 protects against a tricked model, not hostile same-user code with full bash.
-An app password was rejected because it would combine read and send
-authority. A testing-mode Google OAuth app has seven-day refresh tokens;
-the operator's send client must be in production mode.
+An app password was rejected because it would combine read and send authority.
+
+### App send
+
+In the app, **Send** calls Google's official Gmail MCP `send_message`.
+When Google asks for approval, the card shows Google's form and the
+server's **Allow once** and **Don't allow** options. The card does not
+offer either permanent option. The next tap answers that exact form;
+Goblin will not reuse a choice for another call. A changed or expired draft,
+a superseded form, or a restart requires a new form. No response to the
+form is stored. An already-authorized Google call can complete on the
+initial **Send** tap, but no request starts without an operator tap.
+The [December 1, 2026 probe](https://github.com/bermudi/little-goblin/issues/966#issuecomment-7332203338)
+confirmed the approval flow on a personal Gmail account.
+
+Telegram's existing inline **Send** and **Cancel** buttons still use the
+Gmail REST send path. Showing Google's per-call form in Telegram would
+require a new interaction there. Use the app to send through MCP; app
+sends never fall back to REST.
+
+### Send credential setup
+
+The operator owns this setup. Keep the send credential separate from
+`gws` and never expose it to the model.
+
+1. In Google Cloud, enable the [Gmail MCP server](https://developers.google.com/workspace/gmail/mcp)
+   and create a Desktop OAuth client. Check **Use this client for an
+   AI-powered agent**.
+2. Publish the OAuth consent screen to **Production** before authorizing
+   the account. The December 1, 2026 probe measured seven-day refresh
+   tokens in Testing; Production token lifetime was not tested.
+3. Authorize the send account offline with `https://www.googleapis.com/auth/gmail.compose`
+   and `https://www.googleapis.com/auth/gmail.send`. Keep read scopes on the
+   separate `gws` credential.
+4. Set `mail.clientId` to the agent client's ID. Point
+   `mail.clientSecretAuth` and `mail.sendAuth` at the operator-managed
+   records for that client's secret and refresh token. Follow the
+   [key snapshot runbook](../docs/operations.md#key-snapshots); do not
+   paste secrets into config or chat.
 
 ### Uncertain outcomes
 

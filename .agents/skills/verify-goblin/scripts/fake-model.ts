@@ -4,8 +4,12 @@ import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
+import { fakeGmailMcp } from "../../../../src/testkit/fake-gmail-mcp.ts";
 
 const portFile = z.string().min(1).parse(process.argv[2]);
+const gmail = process.env.GOBLIN_VERIFY_MAIL === "1"
+	? fakeGmailMcp({ onEvent: (event) => process.stdout.write(`gmail-mcp ${event}\n`) })
+	: null;
 
 const requestSchema = z.object({
 	stream: z.boolean().optional(),
@@ -296,6 +300,7 @@ const server = Bun.serve({
 	async fetch(req) {
 		const { pathname } = new URL(req.url);
 		process.stdout.write(`${req.method} ${pathname}\n`);
+		if (gmail !== null && (pathname === "/token" || pathname === "/mcp/v1")) return gmail.fetch(req);
 		if (req.method === "POST" && pathname === "/api/alpha/decisions") {
 			const body = z
 				.object({
@@ -473,6 +478,13 @@ const server = Bun.serve({
 			return longReply();
 		}
 		if (!toolAfterLastUser) {
+			const mailMatch = gmail === null ? null : /\[mail ([^\]]+)\]/.exec(lastUserText);
+			if (mailMatch !== null) {
+				return toolCallResponse("mail", {
+					action: "send", to: ["recipient@example.test"], subject: mailMatch[1],
+					body: "This message uses the local Gmail fixture.",
+				}, parsed.data.stream === true);
+			}
 			const botMatch = /\[bot ([^\]|]+)\|([^\]]+)\]/.exec(lastUserText);
 			if (botMatch !== null) {
 				return toolCallResponse(

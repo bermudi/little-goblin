@@ -1,20 +1,22 @@
 import { z } from "zod";
 import { describeMailDecision } from "../mail-approval.ts";
+import { gmailMailChoice } from "../mail-mcp.ts";
 import { refusalText } from "../program-approval.ts";
 import { APP_ACTOR } from "../targets.ts";
 import { log } from "../log.ts";
 import { programChanges } from "./app-program-diff.ts";
 import { type AppChannelDeps, NO_STORE, parsedJson } from "./app-shared.ts";
-import type { AppApprovalDecisionResponse, AppApprovalsResponse } from "./app-wire.ts";
+import type { AppApprovalDecisionResponse, AppApprovalsResponse, AppMailDecisionResponse } from "./app-wire.ts";
 import { versionedJson } from "./live-version.ts";
 
 const programDecisionBody = z.object({
 	action: z.enum(["approve", "reject"]),
 });
 
-const mailDecisionBody = z.object({
-	action: z.enum(["send", "cancel"]),
-});
+const mailDecisionBody = z.discriminatedUnion("action", [
+	z.strictObject({ action: z.enum(["send", "cancel"]) }),
+	z.strictObject({ action: z.literal("answer"), formId: z.uuid(), choice: gmailMailChoice }),
+]);
 const botDecisionBody = z.strictObject({ action: z.enum(["approve", "decline"]) });
 
 const askCloseBody = z.object({ by: z.enum(["tap", "dismiss"]) }).strict();
@@ -169,13 +171,13 @@ export async function handleApprovalsRoute(
 		if (body instanceof Response) return body;
 		const outcome = await deps.approvals.mail.decide(
 			Number(mailApprovalMatch[1]),
-			body.action,
+			body.action === "answer" ? { formId: body.formId, choice: body.choice } : body.action,
 			APP_ACTOR,
 		);
-		const response: AppApprovalDecisionResponse = {
-			status: outcome.kind,
-			message: describeMailDecision(outcome),
-		};
+		const message = describeMailDecision(outcome);
+		const response: AppMailDecisionResponse = outcome.kind === "form"
+			? { status: "form", message, formId: outcome.formId, form: outcome.form }
+			: { status: outcome.kind, message };
 		return Response.json(response, { headers: NO_STORE });
 	}
 

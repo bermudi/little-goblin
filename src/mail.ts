@@ -3,12 +3,10 @@
 // a tool path or a skill; log lines carry action, counts, status, ms —
 // never tokens or bodies.
 
-import type { AuthStore } from "./auth.ts";
-import type { ConfigRef } from "./config.ts";
-import { makeGwsReader } from "./mail-gws.ts";
 import { log } from "./log.ts";
 import { z } from "zod";
-import { fetchOk, ProviderError, readJson, str } from "./agent/tools/web.ts";
+import { fetchOk, ProviderError, readJson } from "./agent/tools/web.ts";
+import { mintMailAccessToken, type MailOAuthDeps } from "./mail-oauth.ts";
 
 export interface MailHit {
 	id: string;
@@ -36,17 +34,10 @@ export interface MailDraft {
 }
 
 const GMAIL_BASE = "https://gmail.googleapis.com/gmail/v1";
-const OAUTH_BASE = "https://oauth2.googleapis.com";
 const TIMEOUT_MS = 15_000;
 
-export interface GmailSenderDeps {
-	auth: AuthStore;
-	clientId: string;
-	clientSecretAuth: string;
-	/** auth.jsonl name holding the gmail.send refresh token. */
-	sendAuth: string;
+export interface GmailSenderDeps extends MailOAuthDeps {
 	gmailBase?: string;
-	oauthBase?: string;
 }
 
 export interface MailHistory {
@@ -104,101 +95,17 @@ export class AmbiguousSendError extends Error {
 }
 
 export function makeSender(deps: GmailSenderDeps): MailSender {
-	const inner = new Gmail(deps, deps.sendAuth);
+	const inner = new Gmail(deps);
 	return {
 		send: (draft) => inner.send(draft),
 	};
 }
 
-// Split mail authority: gws polling serves the watcher, the send
-// client only approval taps — gws owns its own auth, no OAuth secret
-// here. Both return getters gating on the live mail block per call: a
-// config write mounts or unmounts them next read.
-export function wireMailAuthority(deps: { configRef: ConfigRef; auth: AuthStore }): {
-	poller(): MailPoller | null;
-	sender(): MailSender | null;
-} {
-	const { configRef, auth } = deps;
-	return {
-		poller: () => (configRef.current.mail ? makeGwsReader() : null),
-		sender: () => {
-			const m = configRef.current.mail;
-			if (!m) return null;
-			return makeSender({
-				auth,
-				clientId: m.clientId,
-				clientSecretAuth: m.clientSecretAuth,
-				sendAuth: m.sendAuth,
-			});
-		},
-	};
-}
-
-interface GmailDeps {
-	auth: AuthStore;
-	clientId: string;
-	clientSecretAuth: string;
-	gmailBase?: string;
-	oauthBase?: string;
-}
-
 class Gmail {
 	private readonly gmailBase: string;
-	private readonly oauthBase: string;
 
-	constructor(
-		private readonly deps: GmailDeps,
-		private readonly refreshAuth: string,
-	) {
+	constructor(private readonly deps: GmailSenderDeps) {
 		this.gmailBase = deps.gmailBase ?? GMAIL_BASE;
-		this.oauthBase = deps.oauthBase ?? OAUTH_BASE;
-	}
-
-	// One mint per public-method call: the token covers the method, then
-	// is dropped — never cached, never logged. Concurrent methods mint
-	// independently; correctness over call-counting.
-	private async token(): Promise<string> {
-		const [clientSecret, refreshToken] = await Promise.all([
-			this.deps.auth.resolve(this.deps.clientSecretAuth),
-			this.deps.auth.resolve(this.refreshAuth),
-		]);
-		const started = Date.now();
-		let res: Response;
-		try {
-			res = await fetch(`${this.oauthBase}/token`, {
-				method: "POST",
-				headers: { "Content-Type": "application/x-www-form-urlencoded" },
-				body: new URLSearchParams({
-					client_id: this.deps.clientId,
-					client_secret: clientSecret,
-					refresh_token: refreshToken,
-					grant_type: "refresh_token",
-				}).toString(),
-				signal: AbortSignal.timeout(TIMEOUT_MS),
-			});
-		} catch (err) {
-			throw new ProviderError("gmail-oauth", `request failed — ${(err as Error).message}`);
-		}
-		if (!res.ok) {
-			const body = (
-				await res.text().catch((err: unknown) => {
-					log.warn("gmail oauth error body read failed", err, { status: res.status });
-					return "";
-				})
-			)
-				.replace(/\s+/g, " ")
-				.trim();
-			throw new ProviderError(
-				"gmail-oauth",
-				`HTTP ${res.status}${body ? ` — ${body.slice(0, 300)}` : ""}`,
-			);
-		}
-		const { data } = await readJson("gmail-oauth", res);
-		const access = str((data as Record<string, unknown>).access_token);
-		if (access === "")
-			throw new ProviderError("gmail-oauth", "token response carried no access_token");
-		log.debug("gmail oauth mint", { ms: Date.now() - started });
-		return access;
 	}
 
 	private async call(
@@ -230,7 +137,7 @@ class Gmail {
 	}
 
 	async send(draft: MailDraft): Promise<{ id: string; threadId: string }> {
-		const token = await this.token();
+		const token = await mintMailAccessToken(this.deps);
 		const raw = buildRaw(draft);
 		const body: Record<string, unknown> = { raw };
 		if (draft.threadId !== undefined) body.threadId = draft.threadId;

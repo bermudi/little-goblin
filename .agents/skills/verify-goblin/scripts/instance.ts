@@ -36,8 +36,10 @@ const stateSchema = z.object({
 	goblinPid: z.number().int().positive(),
 	fakePid: z.number().int().positive(),
 	hcSession: z.string().optional(),
+	fakeMail: z.boolean().default(false),
 });
 type State = z.infer<typeof stateSchema>;
+const fakeMail = process.env.GOBLIN_VERIFY_MAIL === "1";
 
 function note(message: string): void {
 	process.stderr.write(`[verify-goblin] ${message}\n`);
@@ -117,6 +119,7 @@ function isolatedEnv(home: string, name: string): Record<string, string> {
 		GOBLIN_HOME: home,
 		GOBLIN_VERIFY_INSTANCE: name,
 		TMPDIR: join(home, "tmp"),
+		...(fakeMail ? { GOBLIN_VERIFY_MAIL: "1" } : {}),
 		...(process.env.GOBLIN_VERIFY_DELEGATION === "1"
 			? {
 					CODEX_HOME: join(home, "user-home", ".codex"),
@@ -176,6 +179,11 @@ function seedHome(home: string, fakePort: number): void {
 		tts: "",
 		http: { port: 0 },
 		logLevel: "info",
+		...(fakeMail ? { mail: {
+			clientId: "fixture-client",
+			clientSecretAuth: "fixture-client-secret",
+			sendAuth: "fixture-send-refresh",
+		} } : {}),
 	};
 	// GOBLIN_TRY_DESKTOPS=1 seeds the desktop pool (issue #605's
 	// computer-agent verification) — the pool is lazy, nothing boots
@@ -225,6 +233,10 @@ function seedHome(home: string, fakePort: number): void {
 	const authLines = [
 		JSON.stringify({ name: "fake", value: "not-a-secret" }),
 		JSON.stringify({ name: "fake-system1", value: "not-a-secret" }),
+		...(fakeMail ? [
+			JSON.stringify({ name: "fixture-client-secret", value: "fixture-client-secret" }),
+			JSON.stringify({ name: "fixture-send-refresh", value: "fixture-send-refresh" }),
+		] : []),
 		...(tryAuthRecord !== null ? [JSON.stringify(tryAuthRecord)] : []),
 	];
 	writeFileSync(join(home, "auth.jsonl"), `${authLines.join("\n")}\n`, {
@@ -323,11 +335,12 @@ function stopHc(home: string): void {
 }
 
 async function upUnlocked(name: string, real: { conversation: string | null } | null): Promise<void> {
+	if (fakeMail && real !== null) fail("the mail fixture cannot run with a copy of the real database");
 	const current = checkoutIdentity();
 	const existing = readState(name);
 	if (existing !== null) {
 		if (ownsPid(existing.goblinPid, `GOBLIN_VERIFY_INSTANCE=${name}`)) {
-			if (startupAction(existing, current) === "reuse") {
+			if (startupAction(existing, current) === "reuse" && existing.fakeMail === fakeMail) {
 				note(`${name} reused: same checkout, commit, and dirty state`);
 				process.stdout.write(`${existing.url}\n`);
 				return;
@@ -375,9 +388,13 @@ async function upUnlocked(name: string, real: { conversation: string | null } | 
 	if (real !== null) copyRealDb(home);
 	const hcSession = process.env.GOBLIN_VERIFY_DELEGATION === "1" ? hcSessionForHome(home) : undefined;
 	const logPath = join(home, "goblin.stdout");
-	const goblin = Bun.spawn(["bun", "--no-env-file", join(REPO, "src/index.ts")], {
+	const goblin = Bun.spawn([
+		"bun", "--no-env-file",
+		...(fakeMail ? ["--preload", join(import.meta.dir, "fake-mail-fetch.ts")] : []),
+		join(REPO, "src/index.ts"),
+	], {
 		cwd: home,
-		env,
+		env: fakeMail ? { ...env, GOBLIN_VERIFY_MAIL_ORIGIN: `http://127.0.0.1:${fakePort}` } : env,
 		stdin: "ignore",
 		stdout: Bun.file(logPath),
 		stderr: Bun.file(join(home, "goblin.stderr")),
@@ -399,6 +416,7 @@ async function upUnlocked(name: string, real: { conversation: string | null } | 
 			url,
 			goblinPid: goblin.pid,
 			fakePid: fake.pid,
+			fakeMail,
 			...(hcSession !== undefined ? { hcSession } : {}),
 		};
 		writeFileSync(stateFile(name), `${JSON.stringify(state, null, 2)}\n`);

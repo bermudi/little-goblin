@@ -166,6 +166,7 @@ describe("app live feed", () => {
 			{
 				outbox,
 				sender: () => null,
+				mcpSender: () => null,
 				reader: () => null,
 				lanes: { app: lane, telegram: lane },
 				now: () => new Date("2026-11-23T10:00:00Z"),

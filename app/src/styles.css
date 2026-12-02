@@ -5240,6 +5240,7 @@ button.pathchip:hover svg {
 }
 .approval-actions {
 	display: flex;
+	flex-wrap: wrap;
 	gap: 0.5rem;
 }
 .approval-actions button,

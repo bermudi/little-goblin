@@ -18,7 +18,7 @@ export async function mintMailAccessToken(deps: MailOAuthDeps, credentials?: rea
 		deps.auth.resolve(deps.clientSecretAuth),
 		deps.auth.resolve(deps.sendAuth),
 	] as const);
-	const started = Date.now();
+	const started = performance.now();
 	let res: Response;
 	try {
 		res = await fetch(`${deps.oauthBase ?? "https://oauth2.googleapis.com"}/token`, {
@@ -37,7 +37,7 @@ export async function mintMailAccessToken(deps: MailOAuthDeps, credentials?: rea
 		throw new ProviderError("gmail-oauth", "token request failed");
 	}
 	if (!res.ok) {
-		log.warn("gmail oauth mint rejected", { status: res.status, ms: Date.now() - started });
+		log.warn("gmail oauth mint rejected", { status: res.status, ms: Math.round(performance.now() - started) });
 		await res.body?.cancel().catch(() => {});
 		throw new ProviderError("gmail-oauth", `HTTP ${res.status}`, res.status);
 	}
@@ -50,6 +50,6 @@ export async function mintMailAccessToken(deps: MailOAuthDeps, credentials?: rea
 	const parsed = tokenResponse.safeParse(data);
 	if (!parsed.success)
 		throw new ProviderError("gmail-oauth", "token response carried no access_token");
-	log.debug("gmail oauth mint", { ms: Date.now() - started });
+	log.debug("gmail oauth mint", { ms: Math.round(performance.now() - started) });
 	return parsed.data.access_token;
 }

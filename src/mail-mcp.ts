@@ -1,7 +1,7 @@
-import { EventSourceParserStream } from "@ai-sdk/provider-utils";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { ProviderError, readJson } from "./agent/tools/web.ts";
+import { ownedReader } from "./dispose.ts";
 import { log } from "./log.ts";
 import { AmbiguousSendError, type MailDraft } from "./mail.ts";
 import { mintMailAccessToken, type MailOAuthDeps } from "./mail-oauth.ts";
@@ -10,6 +10,7 @@ const protocolVersion = "2026-07-28";
 const method = "tools/call";
 const name = "send_message";
 const endpoint = "https://gmailmcp.googleapis.com/mcp/v1";
+const MAX_EVENT_STREAM_CHARS = 8 * 1024 * 1024;
 const meta = {
 	"io.modelcontextprotocol/clientCapabilities": { elicitation: { form: {} } },
 	"io.modelcontextprotocol/protocolVersion": protocolVersion,
@@ -145,7 +146,7 @@ export function makeGmailMcpSender(deps: MailOAuthDeps & { mcpEndpoint?: string 
 			if (fingerprint(await grant()) !== credential)
 				throw new ProviderError("gmail-mcp", "send credentials changed — get a new form");
 			authorize();
-			const started = Date.now();
+			const started = performance.now();
 			let data: unknown;
 			try {
 				const res = await fetch(deps.mcpEndpoint ?? endpoint, {
@@ -165,7 +166,7 @@ export function makeGmailMcpSender(deps: MailOAuthDeps & { mcpEndpoint?: string 
 				log.info("gmail mcp call", {
 					phase: answer === undefined ? "initial" : "answer",
 					status: res.status,
-					ms: Date.now() - started,
+					ms: Math.round(performance.now() - started),
 				});
 				if (!res.ok) {
 					await res.body?.cancel().catch(() => {});
@@ -229,19 +230,21 @@ async function readRpc(response: Response, id: string): Promise<unknown> {
 	if (response.headers.get("content-type")?.split(";")[0]?.trim() !== "text/event-stream")
 		return (await readJson("gmail-mcp", response)).data;
 	if (response.body === null) throw new ProviderError("gmail-mcp", "empty event stream");
-	const reader = response.body
-		.pipeThrough(new TextDecoderStream())
-		.pipeThrough(new EventSourceParserStream({ maxBufferSize: 8 * 1024 * 1024 }))
-		.getReader();
-	try {
-		for (;;) {
-			const event = await reader.read();
-			if (event.done) throw new ProviderError("gmail-mcp", "event stream ended without a reply");
-			const data: unknown = JSON.parse(event.value.data);
+	await using owner = ownedReader(response.body.pipeThrough(new TextDecoderStream()));
+	let buffer = "";
+	for (;;) {
+		const chunk = await owner.reader.read();
+		if (chunk.done) throw new ProviderError("gmail-mcp", "event stream ended without a reply");
+		buffer = (buffer + chunk.value).replace(/\r\n?/g, "\n");
+		if (buffer.length > MAX_EVENT_STREAM_CHARS) throw new ProviderError("gmail-mcp", "event stream too large");
+		for (let end = buffer.indexOf("\n\n"); end !== -1; end = buffer.indexOf("\n\n")) {
+			const block = buffer.slice(0, end);
+			buffer = buffer.slice(end + 2);
+			const lines = block.split("\n").filter((line) => line === "data" || line.startsWith("data:"));
+			if (lines.length === 0) continue;
+			const data: unknown = JSON.parse(lines.map((line) => line.slice(5).replace(/^ /, "")).join("\n"));
 			if (typeof data === "object" && data !== null && "id" in data && data.id === id) return data;
 		}
-	} finally {
-		void reader.cancel().catch(() => {});
 	}
 }
 

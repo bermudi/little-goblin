@@ -25,6 +25,7 @@ import {
 import type { WatchToolDeps } from "./watch.ts";
 import type { PostToolDeps } from "./post.ts";
 import { handoverTool } from "./handover.ts";
+import { requestSecretTool } from "./request-secret.ts";
 
 const programs = {} as unknown as ProgramsStore;
 const memoryClient = {} as unknown as HindsightClient;
@@ -206,16 +207,21 @@ describe("toolNames ↔ makeTools", () => {
 			},
 			ui: true,
 		});
+		const conversation = { id: "app/chat" } as Conversation;
+		const context = {
+			runId: "schema-test",
+			inputSeqs: () => new Set<number>(),
+			sourceInputSeq: () => null,
+		};
 		tools.handover = handoverTool({
 			ownerOf: () => "little-goblin",
 			rootsOf: () => [],
 			list: () => [],
 			send: () => ({ status: "sent" }),
-		}, { id: "app/chat" } as Conversation, {
-			runId: "schema-test",
-			inputSeqs: () => new Set<number>(),
-			sourceInputSeq: () => null,
-		});
+		}, conversation, context);
+		tools.request_secret = requestSecretTool({
+			open: () => { throw new Error("schema test must not open a key request"); },
+		}, conversation, context);
 		// Policy exhaustiveness, both ways: a mounted tool without a
 		// TOOL_POLICY row fails here, and so does a TOOL_NAMES entry
 		// this fixture fails to mount — a mount renamed in mod.ts

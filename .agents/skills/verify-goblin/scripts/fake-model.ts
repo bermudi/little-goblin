@@ -439,6 +439,7 @@ const server = Bun.serve({
 		}
 		const askMarker = /\[ask ([^\]]+)\]/.exec(lastUserText);
 		const askCloseMarker = /\[ask-close (\d+)\]/.exec(lastUserText);
+		const secretMarker = /\[request-secret ([^\]]+)\]/.exec(lastUserText);
 		if (parsed.data.stream === true && (lastUserText.includes("[work]") || lastUserText.includes("[think]"))) {
 			const step = parsed.data.messages.slice(lastUserIndex + 1).filter((m) => m.role === "tool").length;
 			if (lastUserText.includes("[think]")) return workReply(0, true);
@@ -508,6 +509,9 @@ const server = Bun.serve({
 					parsed.data.stream === true,
 				);
 			}
+			if (secretMarker !== null) {
+				return toolCallResponse("request_secret", { name: secretMarker[1]!.trim() }, parsed.data.stream === true);
+			}
 			const postMatch = /\[post ([^\]]*)\]/.exec(lastUserText);
 			if (postMatch !== null) {
 				return toolCallResponse("post", { text: postMatch[1]! }, parsed.data.stream === true);
@@ -534,6 +538,7 @@ const server = Bun.serve({
 		}
 		if (toolAfterLastUser && askMarker !== null) reply = "Asked.";
 		if (toolAfterLastUser && askCloseMarker !== null) reply = `Closed ${askCloseMarker[1]}.`;
+		if (toolAfterLastUser && secretMarker !== null) reply = "Waiting for the private API key form.";
 		if (parsed.data.stream !== true) {
 			return Response.json({
 				id: "verify",

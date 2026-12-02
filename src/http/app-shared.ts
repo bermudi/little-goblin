@@ -12,6 +12,7 @@ import type { NoteStore } from "../notes.ts";
 import type { Posts } from "../posts.ts";
 import type { AgentChildren } from "../agent-children.ts";
 import type { Asks } from "../asks.ts";
+import type { TaskSecrets } from "../task-secrets.ts";
 import type { Runtime } from "../runtime.ts";
 import type { System1Client } from "../system1.ts";
 
@@ -73,6 +74,7 @@ export interface AppChannelDeps {
 	notes: NoteStore;
 	posts: Pick<Posts, "recent">;
 	asks?: Pick<Asks, "openForAttention" | "close">;
+	taskSecrets?: Pick<TaskSecrets, "attention" | "status" | "dismiss" | "submit">;
 	agents?: Pick<AgentChildren, "stop">;
 	auth: Pick<AuthStore, "resolve">;
 	configRef: ConfigRef;

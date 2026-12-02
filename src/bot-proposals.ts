@@ -1,8 +1,8 @@
 import type { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
-import type { Bot, BotStore } from "./bots.ts";
+import { defaultBotFolder, type Bot, type BotStore } from "./bots.ts";
 import type { ConversationStore } from "./conversation.ts";
 import { appIdOf } from "./conversation-address.ts";
 import { presentBotApproval } from "./app-approvals.ts";
@@ -83,9 +83,8 @@ export function makeBotProposals(
 				if (current.state !== "pending") return { kind: "settled" as const, proposal: current };
 				const decidedAt = now();
 				const botId = randomUUID();
-				const parent = join(workspace(), "bots");
-				const folder = join(parent, botId);
-				mkdirSync(parent, { recursive: true });
+				const folder = defaultBotFolder(workspace(), botId);
+				mkdirSync(dirname(folder), { recursive: true });
 				mkdirSync(folder);
 				const bot = bots.create({
 					id: botId,

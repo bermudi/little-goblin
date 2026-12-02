@@ -8,7 +8,7 @@ import type { Conversation } from "../conversation-read.ts";
 import { appAddress } from "../conversation-address.ts";
 import type { JSONObject, Message } from "../message.ts";
 import { declarationsOf, TOOLS_PART } from "./tool-declarations.ts";
-import { BOT_TOOL_SOURCE } from "./prompt.ts";
+import { BOT_TOOL_SOURCE, REQUEST_SECRET_TOOL_SOURCE } from "./prompt.ts";
 import { openStore, type ConversationStore } from "../conversation.ts";
 import { persistableToolSet } from "../turn/ai-sdk-tools.ts";
 import { readFileTool } from "./tools/read.ts";
@@ -48,6 +48,7 @@ import { storeFence } from "../testkit/store-fence.ts";
 import { paths } from "../home-layout.ts";
 import { systemPromptFor } from "./prompt.ts";
 import { isHosted, type Tools } from "../tool.ts";
+import type { TaskSecrets } from "../task-secrets.ts";
 
 setLogFile(null);
 
@@ -103,7 +104,7 @@ describe("hosted web_search mount", () => {
 		conv: Conversation,
 		snapshot: ReturnType<ConversationStore["promptSnapshot"]> = null,
 		noteSkillWrite?: (conversationId: string, skill: string) => void,
-		options?: { store?: ConversationStore; vision?: VisionToolDeps; botProposals?: BotProposals },
+		options?: { store?: ConversationStore; vision?: VisionToolDeps; botProposals?: BotProposals; taskSecrets?: Pick<TaskSecrets, "open"> },
 	) =>
 		makeTurnTools({
 			configRef: { current: config, ttsDown: false },
@@ -117,6 +118,7 @@ describe("hosted web_search mount", () => {
 			notes: {} as unknown as NoteStore,
 			programs: {} as unknown as ProgramsStore,
 			...(options?.botProposals === undefined ? {} : { botProposals: options.botProposals }),
+			...(options?.taskSecrets === undefined ? {} : { taskSecrets: options.taskSecrets }),
 			memory: null,
 			transcribe: async () => null,
 			delegateDeps: () => undefined,
@@ -337,6 +339,31 @@ describe("hosted web_search mount", () => {
 		expect(handoverAvailable(frozen, "claude-code")).toBe(true);
 		expect(handoverAvailable({ sources: [HANDOVER_TOOL_SOURCE] }, "openai-compatible")).toBe(true);
 		expect(handoverAvailable(null, "openai-compatible")).toBe(true);
+	});
+
+	test("request_secret is app-only and does not change an existing full-tool declaration", () => {
+		const config = { ...cfgFor("off"), taskSecretVaultShareId: "verify-share-1011" };
+		const options = { taskSecrets: { open: () => { throw new Error("not called"); } } };
+		const app = { ...conv("zai/glm-5.3"), id: "app/weather", persona: "personal", parentId: null } as const;
+		const codex = { ...app, model: "codex/gpt-6.1-sol" };
+		const telegram = { ...app, id: "dm:1" };
+		const frozen: { text: string; sources: string[] } = { text: "original", sources: [] };
+		const marked = { ...frozen, sources: [REQUEST_SECRET_TOOL_SOURCE] };
+		const context = {
+			runId: "request",
+			sourceMessageId: () => "operator",
+			sourceInputSeq: () => 1,
+			inputSeqs: () => new Set([1]),
+			contextFill: () => null,
+		};
+		const mount = (chat: Conversation, snapshot: typeof frozen | null) =>
+			rigTools(config, chat, snapshot, undefined, options)(chat, undefined, undefined, undefined, context);
+		expect(mount(app, frozen).request_secret).toBeUndefined();
+		expect(mount(app, marked).request_secret).toBeDefined();
+		expect(mount(app, null).request_secret).toBeDefined();
+		expect(mount(codex, frozen).request_secret).toBeDefined();
+		expect(mount(telegram, null).request_secret).toBeUndefined();
+		expect(policyOf("request_secret").scriptable).toBe(false);
 	});
 
 	test("codex+live/cached mounts web_search, search absent; off and non-codex keep local search", () => {

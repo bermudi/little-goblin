@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import { appIdOf } from "./conversation-address.ts";
 import { LITTLE_GOBLIN_NOTE_OWNER } from "./note-owner.ts";
 import { clampThinkingFor } from "./agent/thinking.ts";
@@ -9,6 +10,10 @@ import { paths } from "./home-layout.ts";
 
 export type BotId = string;
 export const LITTLE_GOBLIN_BOT_ID: BotId = LITTLE_GOBLIN_NOTE_OWNER;
+
+export function defaultBotFolder(workspace: string, id: BotId): string {
+	return join(workspace, "bots", id);
+}
 
 export interface Bot {
 	id: BotId;
@@ -126,6 +131,16 @@ export function makeBotStore(db: Database) {
 		)
 	`;
 	const main = db.query<BotRow, [BotId]>(`${currentBots} AND bots.id = ?`);
+	const mainId = db.query<{ conversationId: string }, [BotId]>(`
+		SELECT conversation_id AS conversationId FROM bot_chats
+		WHERE bot_id = ? AND main_ordinal IS NOT NULL ORDER BY main_ordinal DESC LIMIT 1
+	`);
+	const earlierMains = db.query<{ botId: BotId; conversationId: string }, []>(`
+		SELECT bc.bot_id AS botId, bc.conversation_id AS conversationId FROM bot_chats bc
+		WHERE bc.main_ordinal IS NOT NULL AND EXISTS (
+			SELECT 1 FROM bot_chats newer WHERE newer.bot_id = bc.bot_id AND newer.main_ordinal > bc.main_ordinal
+		) ORDER BY bc.bot_id, bc.main_ordinal DESC
+	`);
 	const list = db.query<BotRow, []>(`
 		${currentBots}
 		ORDER BY bots.created_at DESC, bots.id
@@ -141,6 +156,11 @@ export function makeBotStore(db: Database) {
 	const detach = db.query("DELETE FROM bot_chats WHERE conversation_id = ? AND bot_id = ?");
 	const attachMain = db.query(`
 		INSERT INTO bot_chats (conversation_id, bot_id, main_ordinal) VALUES (?, ?, 1)
+	`);
+	const attachNextMain = db.query(`
+		INSERT INTO bot_chats (conversation_id, bot_id, main_ordinal)
+		SELECT ?, bot_id, MAX(main_ordinal) + 1 FROM bot_chats
+		WHERE bot_id = ? AND main_ordinal IS NOT NULL GROUP BY bot_id
 	`);
 	const attachSide = db.query(`
 		INSERT INTO bot_chats (conversation_id, bot_id) VALUES (?, ?)
@@ -229,6 +249,11 @@ export function makeBotStore(db: Database) {
 			return row === null ? null : readBot(row);
 		},
 		name: (id: BotId) => names.get(id)?.name ?? null,
+		mainId: (id: BotId) => mainId.get(id)?.conversationId ?? null,
+		earlierMains: () => Map.groupBy(earlierMains.all(), ({ botId }) => botId),
+		attachNextMain: (id: string, botId: BotId) => {
+			if (attachNextMain.run(id, botId).changes !== 1) throw new Error(`no main chat for bot ${botId}`);
+		},
 		attachSideChat: (id: string, botId: BotId) => attachSide.run(id, botId),
 		list: () => list.all().map(readBot),
 		convertSideChat: convert.immediate,

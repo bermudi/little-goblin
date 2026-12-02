@@ -146,8 +146,11 @@ The right panel has Activity, Scheduled, Memory and Library. **Needs you**
 still covers all bots. A custom bot's Memory shows `MEMORY.md` in its
 folder; a new prompt snapshot takes a bounded copy, just like `USER.md`.
 Little Goblin's Memory shows recent Hindsight entries. A custom bot can
-start a side chat with its own defaults. Starting a fresh conversation in
-its main chat is tracked separately (#1006).
+start a side chat with its own defaults. Its main chat uses Little Goblin's
+quiet-gap rule and **New conversation** action (#1006). A fresh conversation
+takes the bot's current defaults, instructions and memory; earlier
+conversations keep their own history and prompt. Wakes from any of the
+bot's main conversations join its latest one, not another bot or a side chat.
 
 **Ask Little Goblin for a new bot** sends a request to its current main
 conversation. The `bot` tool records a proposal for the operator to

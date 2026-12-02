@@ -492,6 +492,7 @@ export function Composer({
 				initial={draft}
 				onChange={onBoxChange}
 				onEnter={(mode) => send(mode)}
+				enterAction={phoneWidth ? "newline" : "send"}
 				onFiles={(files) => {
 					for (const f of files) pickFile(f);
 				}}

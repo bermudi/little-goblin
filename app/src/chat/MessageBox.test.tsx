@@ -127,6 +127,7 @@ const paste = (plain: string, html?: string) => {
 interface MountOpts {
 	initial?: Draft;
 	onEnter?: (mode: "steer" | "followUp") => void;
+	enterAction?: "send" | "newline";
 	onChange?: (draft: Draft) => void;
 	onFiles?: (files: File[]) => void;
 	onUploadFailed?: (message: string) => void;
@@ -146,6 +147,7 @@ const mount = async (opts: MountOpts = {}): Promise<MessageBoxHandle> => {
 				ref={handle}
 				initial={opts.initial ?? null}
 				onEnter={opts.onEnter}
+				enterAction={opts.enterAction}
 				onChange={opts.onChange}
 				onFiles={opts.onFiles}
 				onUploadFailed={opts.onUploadFailed}
@@ -456,6 +458,21 @@ describe("MessageBox", () => {
 		});
 		expect(modes).toEqual(["steer", "followUp"]);
 		expect(docText()).toBe("hi\n");
+	});
+
+	test("newline Enter breaks a line and keeps Alt-Enter as the queue shortcut", async () => {
+		const modes: string[] = [];
+		await mount({ enterAction: "newline", onEnter: (mode) => modes.push(mode) });
+		await edit((v) => v.dispatch(v.state.tr.insertText("hi")));
+		await act(async () => {
+			key("Enter");
+		});
+		expect(modes).toEqual([]);
+		expect(docText()).toBe("hi\n");
+		await act(async () => {
+			key("Enter", { altKey: true });
+		});
+		expect(modes).toEqual(["followUp"]);
 	});
 
 	test("without an Enter handler, Enter and Alt-Enter add lines", async () => {

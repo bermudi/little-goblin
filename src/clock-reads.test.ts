@@ -160,7 +160,6 @@ const FROZEN: Readonly<Record<string, number>> = {
 	"src/mail-gws.ts": 2,
 	"src/mail-outbox.ts": 5,
 	"src/mail-watcher.ts": 1,
-	"src/mail.ts": 4,
 	"src/memory/destinations.ts": 1,
 	"src/memory/forget.ts": 5,
 	"src/memory/hindsight.ts": 3,

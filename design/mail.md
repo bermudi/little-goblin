@@ -26,23 +26,37 @@ approval can trigger a send through the separate send credential. This
 protects against a tricked model, not hostile same-user code with full bash.
 An app password was rejected because it would combine read and send authority.
 
-### App send
+### Send
 
-In the app, **Send** calls Google's official Gmail MCP `send_message`.
-When Google asks for approval, the card shows Google's form and the
-server's **Allow once** and **Don't allow** options. The card does not
-offer either permanent option. The next tap answers that exact form;
-Goblin will not reuse a choice for another call. A changed or expired draft,
-a superseded form, or a restart requires a new form. No response to the
-form is stored. An already-authorized Google call can complete on the
-initial **Send** tap, but no request starts without an operator tap.
-The [December 1, 2026 probe](https://github.com/bermudi/little-goblin/issues/966#issuecomment-7332203338)
+In the app and in Telegram, **Send** calls Google's official Gmail MCP
+`send_message`. Every send goes through it; there is no REST send path
+and no fallback to one (operator ruling, 2026-12-01: Google's rules for
+agents apply from 2027-02-01).
+
+When Google asks for approval, Goblin shows Google's form text and only
+the server's **Allow once** and **Don't allow** options. It never offers
+either permanent option. The next tap answers that exact form; Goblin will
+not reuse a choice for another call. A changed or expired draft, a
+superseded form, a different operator, or a restart requires a new form.
+No response to the form is stored. An already-authorized Google call can
+complete on the initial **Send** tap, but no request starts without an
+operator tap. The [December 1, 2026 probe](https://github.com/bermudi/little-goblin/issues/966#issuecomment-7332203338)
 confirmed the approval flow on a personal Gmail account.
 
-Telegram's existing inline **Send** and **Cancel** buttons still use the
-Gmail REST send path. Showing Google's per-call form in Telegram would
-require a new interaction there. Use the app to send through MCP; app
-sends never fall back to REST.
+- **App:** the draft card shows the form and its two choices.
+- **Telegram:** the form is posted as a new message under the draft, as
+  plain text, with one inline button per choice. Long forms are split and
+  truncated like long drafts. Answering a form removes its buttons and
+  stamps the draft. Telegram is frozen, so this is the only new
+  interaction there.
+
+Both doors use one approval owner (`src/mail-approval.ts`). It re-checks
+the draft, its expiry and the send credential at the point of action, and
+records send intent before the Gmail request.
+
+Google builds the message from structured arguments. Goblin no longer
+builds MIME, so `In-Reply-To` and `References` are Google's to set; a
+reply carries only Gmail's thread id.
 
 ### Send credential setup
 

@@ -257,8 +257,8 @@
   // design/mail.md. The client secret and the send
   // refresh token live in auth.jsonl (via pass-keys, like every other
   // key); access tokens are minted per send and never touch disk.
-  // Sending starts with an operator tap. The app uses the Gmail MCP
-  // server; Telegram's existing inline buttons still use Gmail REST.
+  // Sending starts with an operator tap. The app and Telegram both
+  // send through the Gmail MCP server and show Google's approval form.
   // mail: {
   //   clientId: "xxx.apps.googleusercontent.com",
   //   clientSecretAuth: "gmail-client-secret",

@@ -7,7 +7,7 @@ import { makeAppMailLane, presentProgramApproval } from "../app-approvals.ts";
 import { startMailApproval, type MailApproval } from "../mail-approval.ts";
 import { makeGmailMcpSender, type GmailMcpSender } from "../mail-mcp.ts";
 import { openOutbox } from "../mail-outbox.ts";
-import { AmbiguousSendError, type MailSender } from "../mail.ts";
+import { AmbiguousSendError, type MailDraft } from "../mail.ts";
 import { startProgramApproval, type ProgramApproval } from "../program-approval.ts";
 import type { ProgramDraft } from "../program-proposals.ts";
 import { openPrograms } from "../programs.ts";
@@ -39,28 +39,27 @@ const lane = {
 	strip: async () => {},
 };
 
-function harness(opts: { publicUrl?: string; sender?: MailSender; mcpSender?: GmailMcpSender } = {}) {
+type FakeSend = (draft: MailDraft) => Promise<{ id: string; threadId: string }>;
+
+function harness(opts: { publicUrl?: string; send?: FakeSend; mcpSender?: GmailMcpSender } = {}) {
 	const programsPath = tmpDb("goblin-app-approvals-");
 	const programs = openPrograms(programsPath);
 	const outboxPath = tmpDb("goblin-app-approvals-");
 	const outbox = openOutbox(outboxPath);
 	const sent: unknown[] = [];
-	const sender: MailSender = opts.sender ?? {
-		send: async (mailDraft) => {
-			sent.push(mailDraft);
-			return { id: `sent-${sent.length}`, threadId: "thread-1" };
-		},
-	};
+	const send: FakeSend = opts.send ?? (async (mailDraft) => {
+		sent.push(mailDraft);
+		return { id: `sent-${sent.length}`, threadId: "thread-1" };
+	});
 	const mcpSender: GmailMcpSender = opts.mcpSender ?? {
 		async sendWithApproval(mailDraft, authorize) {
 			authorize();
-			return { kind: "sent", ...await sender.send(mailDraft) };
+			return { kind: "sent", ...await send(mailDraft) };
 		},
 	};
 	const mail: MailApproval = startMailApproval(
 		{
 			outbox,
-			sender: () => sender,
 			mcpSender: () => mcpSender,
 			reader: () => null,
 			lanes: { app: lane, telegram: lane },
@@ -328,10 +327,8 @@ describe("app approval routes", () => {
 
 	test("an ambiguous send answers unknown — check Sent mail, not a race", async () => {
 		const h = harness({
-			sender: {
-				send: async () => {
-					throw new AmbiguousSendError("the send response was lost", new Error("gmail: HTTP 502"));
-				},
+			send: async () => {
+				throw new AmbiguousSendError("the send response was lost", new Error("gmail: HTTP 502"));
 			},
 		});
 		try {

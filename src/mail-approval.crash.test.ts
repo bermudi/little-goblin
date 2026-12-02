@@ -19,7 +19,6 @@ describe("mail approval crash recovery", () => {
 		let hold = true;
 		const deps = (mcpSender: () => GmailMcpSender) => ({
 			outbox,
-			sender: () => null,
 			mcpSender,
 			reader: () => null,
 			lanes: { app: lane, telegram: lane },

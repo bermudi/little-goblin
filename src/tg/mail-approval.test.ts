@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { join } from "node:path";
 import type { Api } from "grammy";
 import { fakeApi as fakeTelegramApi } from "../testkit/fake-api.ts";
 import { TelegramTimeoutError } from "./deadline.ts";
-import type { MailPoller, MailSender } from "../mail.ts";
-import { AmbiguousSendError, buildRaw } from "../mail.ts";
+import type { MailDraft, MailPoller } from "../mail.ts";
+import { AmbiguousSendError } from "../mail.ts";
+import { makeGmailMcpSender, type GmailMcpSender } from "../mail-mcp.ts";
+import { FAKE_FORM_TITLE, fakeGmailMcp } from "../testkit/fake-gmail-mcp.ts";
 import { openOutbox, OUTBOX_TTL_MS, type OutboxStore } from "../mail-outbox.ts";
 import {
 	startMailApproval,
@@ -45,7 +48,7 @@ interface ApiCalls {
 	answers: Array<{ id: string; text?: string }>;
 	edits: Array<{ chat: number; message: number; text: string }>;
 	markups: Array<{ chat: number; message: number }>;
-	sends: Array<{ chat: number; text: string; keyboard: boolean }>;
+	sends: Array<{ chat: number; text: string; keyboard: boolean; buttons?: Array<{ text: string; data: string }> }>;
 }
 
 function fakeApi(calls: ApiCalls, messageId = 500): Api {
@@ -63,23 +66,33 @@ function fakeApi(calls: ApiCalls, messageId = 500): Api {
 				calls.markups.push({ chat, message });
 				return { message_id: message };
 			},
-			sendMessage: async (chat: number, text: string, extra?: { reply_markup?: unknown }) => {
-				calls.sends.push({ chat, text, keyboard: extra?.reply_markup !== undefined });
+			sendMessage: async (
+				chat: number,
+				text: string,
+				extra?: { reply_markup?: { inline_keyboard: Array<Array<{ text: string; callback_data: string }>> } },
+			) => {
+				const buttons = extra?.reply_markup?.inline_keyboard.flat().map((b) => ({ text: b.text, data: b.callback_data }));
+				calls.sends.push({ chat, text, keyboard: extra?.reply_markup !== undefined, ...(buttons ? { buttons } : {}) });
 				return { message_id: messageId + calls.sends.length };
 			},
 		},
 	}).api;
 }
 
-function fakeSender(over: Partial<MailSender> = {}): MailSender & { sent: unknown[] } {
+type FakeSend = (draft: MailDraft) => Promise<{ id: string; threadId: string }>;
+
+function fakeSender(over: { send?: FakeSend } = {}): GmailMcpSender & { sent: unknown[] } {
 	const sent: unknown[] = [];
+	const send: FakeSend = over.send ?? (async (draft) => {
+		sent.push(draft);
+		return { id: "gmail-1", threadId: "thread-1" };
+	});
 	return {
 		sent,
-		send: async (draft) => {
-			sent.push(draft);
-			return { id: "gmail-1", threadId: "thread-1" };
+		async sendWithApproval(draft, authorize) {
+			authorize();
+			return { kind: "sent", ...await send(draft) };
 		},
-		...over,
 	};
 }
 
@@ -103,6 +116,7 @@ function fakeReader(
 
 interface HarnessDeps extends Omit<MailApprovalDeps, "lanes" | "mcpSender"> {
 	api: Api;
+	sender(): GmailMcpSender | null;
 }
 
 const appLane: MailApprovalLane = {
@@ -113,7 +127,7 @@ const appLane: MailApprovalLane = {
 };
 
 function setup(
-	sender: MailSender | null = fakeSender(),
+	sender: GmailMcpSender | null = fakeSender(),
 	reader: MailPoller | null = fakeReader(),
 	outbox: OutboxStore = openOutbox(tmpDb("goblin-mailtap-")),
 ): {
@@ -137,8 +151,7 @@ function setup(
 	const owner = startMailApproval(
 		{
 			outbox,
-			sender: () => deps.sender(),
-			mcpSender: () => null,
+			mcpSender: () => deps.sender(),
 			reader: () => deps.reader(),
 			lanes: { app: appLane, telegram: makeTelegramMailLane(api) },
 			now: () => deps.now?.() ?? new Date(),
@@ -329,7 +342,6 @@ describe("draft requests", () => {
 		const owner = startMailApproval(
 			{
 				outbox,
-				sender: () => fakeSender(),
 				mcpSender: () => null,
 				reader: () => fakeReader(),
 				lanes: {
@@ -372,7 +384,6 @@ describe("draft requests", () => {
 		const owner = startMailApproval(
 			{
 				outbox,
-				sender: () => fakeSender(),
 				mcpSender: () => null,
 				reader: () => fakeReader(),
 				lanes: { app: appLane, telegram: makeTelegramMailLane(api) },
@@ -436,31 +447,7 @@ describe("mail approval taps", () => {
 		);
 		await gate.handleTap(tap(row.id, "send"));
 		expect(reader.threaded).toEqual(["m9"]);
-		expect(sender.sent[0]).toMatchObject({ threadId: "thread-1", inReplyTo: "<orig@mail>" });
-		expect(outbox.get(row.id)!.status).toBe("sent");
-		outbox.close();
-	});
-
-	test("an invalid reply Message-ID still sends by threadId without In-Reply-To", async () => {
-		const mime: string[] = [];
-		const sender = fakeSender();
-		const send = sender.send;
-		sender.send = async (draft) => {
-			mime.push(Buffer.from(buildRaw(draft), "base64url").toString("utf8"));
-			return send(draft);
-		};
-		const reader = fakeReader({ threadFor: async () => ({ threadId: "thread-1", messageId: null }) });
-		const { outbox, gate } = setup(sender, reader);
-		const row = outbox.queue(
-			{ to: ["a@x.com"], subject: "re", body: "b", replyToId: "m9", address: ADDRESS },
-			NOW,
-		);
-		await gate.handleTap(tap(row.id, "send"));
 		expect(sender.sent[0]).toMatchObject({ threadId: "thread-1" });
-		expect(sender.sent[0]).toHaveProperty("inReplyTo", null);
-		expect(mime[0]).toContain("To: a@x.com");
-		expect(mime[0]).not.toContain("In-Reply-To:");
-		expect(mime[0]).not.toContain("References:");
 		expect(outbox.get(row.id)!.status).toBe("sent");
 		outbox.close();
 	});
@@ -727,8 +714,7 @@ describe("the expiry sweep", () => {
 			const gate = startMailApproval(
 				{
 					outbox,
-					sender: () => fakeSender(),
-					mcpSender: () => null,
+						mcpSender: () => null,
 					reader: () => fakeReader(),
 					lanes: { app: throwing, telegram: throwing },
 					now: () => NOW,
@@ -815,5 +801,171 @@ describe("the expiry sweep", () => {
 		await gate.handleTap(tap(pending.id, "cancel"));
 		expect(outbox.get(pending.id)!.status).toBe("cancelled");
 		outbox.close();
+	});
+});
+
+describe("Gmail's approval form in Telegram", () => {
+	async function gmailSetup(opts?: Parameters<typeof fakeGmailMcp>[0]) {
+		const google = fakeGmailMcp(opts);
+		const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: google.fetch });
+		const base = server.url.origin;
+		const dbPath = tmpDb("goblin-mailtap-");
+		const mcp = makeGmailMcpSender({
+			auth: { resolve: async (name) => name, has: () => true, names: () => [] },
+			clientId: "fixture-client",
+			clientSecretAuth: "fixture-client-secret",
+			sendAuth: "fixture-send-refresh",
+			oauthBase: base,
+			mcpEndpoint: `${base}/mcp/v1`,
+		});
+		const h = setup(mcp, fakeReader(), openOutbox(dbPath));
+		const row = queue(h.outbox, new Date(NOW.getTime() - OUTBOX_TTL_MS + 60_000));
+		h.outbox.bindDraft(row.id, 555);
+		const formTap = (verb: "allow" | "deny", userId = 1) => {
+			const form = h.calls.sends.findLast((s) => s.buttons?.some((b) => b.data.startsWith(`mail:${verb}:`)));
+			const button = form?.buttons?.find((b) => b.data.startsWith(`mail:${verb}:`));
+			if (button === undefined) throw new Error(`no ${verb} button posted`);
+			return {
+				id: `q-${verb}-${userId}`,
+				data: button.data,
+				from: { id: userId },
+				message: { message_id: 900, chat: { id: -100 } },
+			};
+		};
+		return {
+			...h, google, row, dbPath, formTap,
+			async close() {
+				h.outbox.close();
+				await server.stop(true);
+			},
+		};
+	}
+
+	test("Send posts Google's own form with only the one-time choices; Allow once sends exactly once", async () => {
+		const h = await gmailSetup();
+		try {
+			await h.gate.handleTap(tap(h.row.id, "send"));
+			expect(h.google.calls).toHaveLength(1);
+			expect(h.google.delivered).toEqual([]);
+			expect(h.outbox.get(h.row.id)!.status).toBe("pending");
+			const form = h.calls.sends.at(-1)!;
+			expect(form.text).toContain(FAKE_FORM_TITLE);
+			expect(form.text).toContain("**To:** a@x.com");
+			expect(form.text).toContain("hello");
+			expect(form.buttons!.map((b) => b.text)).toEqual(["Allow once", "Don't allow"]);
+			expect(h.calls.answers).toEqual([{ id: `q-send-${h.row.id}`, text: "Gmail needs your approval" }]);
+
+			const allow = h.formTap("allow");
+			await h.gate.handleTap(allow);
+			expect(h.google.calls.map((c) => c.inputResponses?.approval_choice.content.approval_choice)).toEqual([
+				undefined,
+				"ALLOW_ONCE",
+			]);
+			expect(h.google.delivered).toHaveLength(1);
+			expect(h.outbox.get(h.row.id)).toMatchObject({ status: "sent", sentId: "fixture-sent-1", decidedBy: "telegram:1" });
+			expect(h.calls.markups).toContainEqual({ chat: -100, message: 900 });
+			expect(h.calls.edits).toContainEqual({ chat: -100, message: 555, text: expect.stringContaining("sent to a@x.com") });
+
+			await h.gate.handleTap({ ...allow, id: "q-replay" });
+			expect(h.google.calls).toHaveLength(2);
+			expect(h.google.delivered).toHaveLength(1);
+		} finally {
+			await h.close();
+		}
+	});
+
+	test("Don't allow cancels the draft and Google delivers nothing", async () => {
+		const h = await gmailSetup();
+		try {
+			await h.gate.handleTap(tap(h.row.id, "send"));
+			await h.gate.handleTap(h.formTap("deny"));
+			expect(h.google.calls.at(-1)!.inputResponses?.approval_choice.content.approval_choice).toBe("DENY_ONCE");
+			expect(h.google.delivered).toEqual([]);
+			expect(h.outbox.get(h.row.id)!.status).toBe("cancelled");
+			expect(h.calls.edits).toContainEqual({ chat: -100, message: 555, text: expect.stringContaining("denied in Gmail") });
+		} finally {
+			await h.close();
+		}
+	});
+
+	test("a new Send asks Google again; the earlier form can't send", async () => {
+		const h = await gmailSetup();
+		try {
+			await h.gate.handleTap(tap(h.row.id, "send"));
+			const old = h.formTap("allow");
+			await h.gate.handleTap(tap(h.row.id, "send"));
+			expect(h.google.calls).toHaveLength(2);
+			await h.gate.handleTap({ ...old, id: "q-old" });
+			expect(h.calls.answers.at(-1)).toEqual({
+				id: "q-old",
+				text: "This approval is no longer current. Tap Send to get a new one.",
+			});
+			expect(h.google.calls).toHaveLength(2);
+			expect(h.google.delivered).toEqual([]);
+			await h.gate.handleTap(h.formTap("allow"));
+			expect(h.google.delivered).toHaveLength(1);
+		} finally {
+			await h.close();
+		}
+	});
+
+	test("another Telegram user can't answer the operator's form", async () => {
+		const h = await gmailSetup();
+		try {
+			await h.gate.handleTap(tap(h.row.id, "send"));
+			await h.gate.handleTap(h.formTap("allow", 2));
+			expect(h.calls.answers.at(-1)!.text).toContain("no longer current");
+			expect(h.google.calls).toHaveLength(1);
+			expect(h.google.delivered).toEqual([]);
+			expect(h.outbox.get(h.row.id)!.status).toBe("pending");
+		} finally {
+			await h.close();
+		}
+	});
+
+	test("a draft that expires before the answer is never sent", async () => {
+		const h = await gmailSetup();
+		try {
+			await h.gate.handleTap(tap(h.row.id, "send"));
+			h.deps.now = () => new Date(NOW.getTime() + 120_000);
+			await h.gate.handleTap(h.formTap("allow"));
+			expect(h.google.calls).toHaveLength(1);
+			expect(h.google.delivered).toEqual([]);
+			expect(h.outbox.get(h.row.id)!.status).toBe("expired");
+		} finally {
+			await h.close();
+		}
+	});
+
+	test("a draft edited while the answer waits on OAuth is refused before the Gmail POST", async () => {
+		let release!: () => void;
+		const held = new Promise<void>((r) => (release = r));
+		let minting!: () => void;
+		const reached = new Promise<void>((r) => (minting = r));
+		const h = await gmailSetup({
+			beforeMint: async (count) => {
+				if (count === 2) {
+					minting();
+					await held;
+				}
+			},
+		});
+		const editor = new Database(h.dbPath);
+		try {
+			await h.gate.handleTap(tap(h.row.id, "send"));
+			const answer = h.gate.handleTap(h.formTap("allow"));
+			await reached;
+			editor.run("UPDATE mail_outbox SET body = ? WHERE id = ?", ["changed while waiting", h.row.id]);
+			release();
+			await answer;
+			expect(h.calls.answers.at(-1)!.text).toContain("no longer current");
+			expect(h.google.calls).toHaveLength(1);
+			expect(h.google.delivered).toEqual([]);
+			expect(h.outbox.get(h.row.id)).toMatchObject({ status: "pending", body: "changed while waiting" });
+		} finally {
+			release();
+			editor.close();
+			await h.close();
+		}
 	});
 });

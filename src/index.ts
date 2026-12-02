@@ -249,7 +249,7 @@ async function boot() {
 	// operator decides.
 	const warnStrandedSandboxes = () => warnIfStranded(sandboxStore);
 	if (!sandboxConfigured(config)) warnStrandedSandboxes();
-	const { poller: mailPoller, sender: mailSender, mcpSender } = wireMailAuthority({ configRef, auth });
+	const { poller: mailPoller, mcpSender } = wireMailAuthority({ configRef, auth });
 	const telegramEnabled = config.telegram.enabled;
 	// The Telegram attach state machine — src/boot/telegram-attach.ts owns
 	// the channel's slots, the operator-DM lane (sendPrivate), and the
@@ -404,7 +404,6 @@ async function boot() {
 	};
 	const mailApproval = startMailApproval({
 		outbox,
-		sender: mailSender,
 		mcpSender,
 		reader: mailPoller,
 		lanes: mailLanes,

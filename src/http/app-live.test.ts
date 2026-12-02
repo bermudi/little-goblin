@@ -165,7 +165,6 @@ describe("app live feed", () => {
 		const mail = startMailApproval(
 			{
 				outbox,
-				sender: () => null,
 				mcpSender: () => null,
 				reader: () => null,
 				lanes: { app: lane, telegram: lane },

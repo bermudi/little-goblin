@@ -51,7 +51,6 @@ describe("mail approval ticker", () => {
 		const approval = startMailApproval(
 			{
 				outbox,
-				sender: () => null,
 				mcpSender: () => null,
 				reader: () => null,
 				lanes: { app: lane, telegram: lane },
@@ -86,7 +85,6 @@ describe("mail approval ticker", () => {
 		const approval = startMailApproval(
 			{
 				outbox,
-				sender: () => null,
 				mcpSender: () => null,
 				reader: () => null,
 				lanes: { app: lane, telegram: lane },
@@ -174,7 +172,6 @@ describe("send crash window", () => {
 		};
 		const approval = startMailApproval({
 			outbox,
-			sender: () => null,
 			mcpSender: () => mcp,
 			reader: () => null,
 			lanes: { app: lane, telegram: lane },

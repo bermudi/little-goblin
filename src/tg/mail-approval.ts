@@ -7,6 +7,7 @@ import type { Api } from "grammy";
 import { formatAddress } from "../conversation-address.ts";
 import {
 	describeMailDecision,
+	type MailAction,
 	type MailApproval,
 	type MailApprovalLane,
 	type MailDecision,
@@ -14,6 +15,7 @@ import {
 	type MailDraftInput,
 	type MailPresentationResult,
 } from "../mail-approval.ts";
+import type { GmailMailChoice, GmailMailForm } from "../mail-mcp.ts";
 import type { OutboxEntry } from "../mail-outbox.ts";
 import { log } from "../log.ts";
 import { telegramActor, telegramAddressOf } from "../targets.ts";
@@ -21,7 +23,9 @@ import { TelegramTimeoutError, withTimeout } from "./deadline.ts";
 
 export const MAIL_SEND_PREFIX = "mail:send:";
 export const MAIL_CANCEL_PREFIX = "mail:cancel:";
-export const MAIL_CALLBACK_RE = /^mail:(send|cancel):(\d+)$/;
+export const MAIL_CALLBACK_RE = /^mail:(?:(send|cancel):(\d+)|(allow|deny):(\d+):([0-9a-f-]{36}))$/;
+
+const FORM_VERBS = { ALLOW_ONCE: "allow", DENY_ONCE: "deny" } as const satisfies Record<GmailMailChoice, string>;
 
 const DRAFT_CHUNK = 3800;
 const MAX_DRAFT_CHUNKS = 4;
@@ -44,6 +48,7 @@ export interface MailApprovalQuery {
 	message?: {
 		message_id: number;
 		chat: { id: number };
+		message_thread_id?: number;
 	};
 }
 
@@ -89,16 +94,40 @@ export function startTelegramMailApproval(deps: {
 			await answer("unknown button");
 			return;
 		}
-		const action = match[1] === "send" ? "send" : "cancel";
-		const outboxId = Number(match[2]);
+		const formAnswer = match[3] !== undefined;
+		const action: MailAction = formAnswer
+			? { formId: match[5]!, choice: match[3] === "allow" ? "ALLOW_ONCE" : "DENY_ONCE" }
+			: match[1] === "send" ? "send" : "cancel";
+		const outboxId = Number(formAnswer ? match[4] : match[2]);
 		const outcome: MailDecision = await deps.approval.decide(
 			outboxId,
 			action,
 			telegramActor(query.from.id),
 			{
-				...(query.message?.message_id !== undefined ? { messageId: query.message.message_id } : {}),
+				...(!formAnswer && query.message?.message_id !== undefined ? { messageId: query.message.message_id } : {}),
 			},
 		);
+		if (formAnswer && query.message !== undefined) {
+			await withTimeout(
+				deps.api.editMessageReplyMarkup(query.message.chat.id, query.message.message_id, {
+					reply_markup: { inline_keyboard: [] },
+				}),
+				"editMessageReplyMarkup",
+			).catch((err: unknown) => {
+				log.debug("mail form button strip failed", { outbox: outboxId, error: String(err) });
+			});
+		}
+		if (outcome.kind === "form") {
+			const address = telegramAddressOf(outcome.row.target) ?? (query.message === undefined ? null : {
+				chatId: query.message.chat.id,
+				threadId: query.message.message_thread_id ?? null,
+			});
+			if (address === null) {
+				await answer("can't show Gmail's form here — send from the app");
+				return;
+			}
+			await postMailForm(deps.api, address, outboxId, outcome.formId, outcome.form);
+		}
 		if (outcome.kind === "sent") {
 			await answer();
 			return;
@@ -124,7 +153,10 @@ export function makeTelegramMailLane(api: Api): MailApprovalLane {
 			const address = telegramAddressOf(row.target);
 			if (address === null) throw new Error(`draft ${row.id} is not addressed to Telegram`);
 			try {
-				const messageId = await postMailDraft(api, address, row.id, draftText(row));
+				const messageId = await postMailDraft(api, address, row.id, draftText(row), [
+					{ text: "✅ Send", callback_data: `${MAIL_SEND_PREFIX}${row.id}` },
+					{ text: "🚫 Cancel", callback_data: `${MAIL_CANCEL_PREFIX}${row.id}` },
+				]);
 				return { kind: "posted", messageId, surface: "Telegram" } satisfies MailPresentationResult;
 			} catch (err) {
 				if (err instanceof MailDraftTimeoutError && !err.buttonsAttempted) {
@@ -191,6 +223,8 @@ async function postMailDraft(
 	address: { chatId: number; threadId: number | null },
 	outboxId: number,
 	text: string,
+	buttons: { text: string; callback_data: string }[],
+	kind: "draft" | "gmail form" = "draft",
 ): Promise<number> {
 	const thread = address.threadId !== null ? { message_thread_id: address.threadId } : {};
 	const chunks = chunkDraft(text);
@@ -202,16 +236,7 @@ async function postMailDraft(
 				api.sendMessage(address.chatId, chunks[i]!, {
 					...thread,
 					...(last
-						? {
-								reply_markup: {
-									inline_keyboard: [
-										[
-											{ text: "✅ Send", callback_data: `${MAIL_SEND_PREFIX}${outboxId}` },
-											{ text: "🚫 Cancel", callback_data: `${MAIL_CANCEL_PREFIX}${outboxId}` },
-										],
-									],
-								},
-							}
+						? { reply_markup: { inline_keyboard: [buttons] } }
 						: {}),
 				}),
 				"sendMessage",
@@ -232,7 +257,7 @@ async function postMailDraft(
 			throw err;
 		}
 	}
-	log.info("mail draft posted", {
+	log.info(`mail ${kind} posted`, {
 		outbox: outboxId,
 		conversation: formatAddress(
 			address.threadId === null
@@ -243,6 +268,26 @@ async function postMailDraft(
 		chunks: chunks.length,
 	});
 	return messageId;
+}
+
+async function postMailForm(
+	api: Api,
+	address: { chatId: number; threadId: number | null },
+	outboxId: number,
+	formId: string,
+	form: GmailMailForm,
+): Promise<void> {
+	await postMailDraft(
+		api,
+		address,
+		outboxId,
+		`${form.title}\n\n${form.message}`,
+		form.choices.map(({ value, label }) => ({
+			text: label,
+			callback_data: `mail:${FORM_VERBS[value]}:${outboxId}:${formId}`,
+		})),
+		"gmail form",
+	);
 }
 
 export function chunkDraft(text: string): string[] {

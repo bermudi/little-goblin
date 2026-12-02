@@ -1,13 +1,3 @@
-// Gmail send over the operator's own OAuth client. The send credential
-// is minted in-process per call, never touches disk, and never reaches
-// a tool path or a skill; log lines carry action, counts, status, ms —
-// never tokens or bodies.
-
-import { log } from "./log.ts";
-import { z } from "zod";
-import { fetchOk, ProviderError, readJson } from "./agent/tools/web.ts";
-import { mintMailAccessToken, type MailOAuthDeps } from "./mail-oauth.ts";
-
 export interface MailHit {
 	id: string;
 	threadId: string;
@@ -30,14 +20,6 @@ export interface MailDraft {
 	subject: string;
 	body: string;
 	threadId?: string;
-	inReplyTo?: string | null;
-}
-
-const GMAIL_BASE = "https://gmail.googleapis.com/gmail/v1";
-const TIMEOUT_MS = 15_000;
-
-export interface GmailSenderDeps extends MailOAuthDeps {
-	gmailBase?: string;
 }
 
 export interface MailHistory {
@@ -71,10 +53,6 @@ export interface MailPoller {
 	threadFor(replyToId: string): Promise<ThreadContext | null>;
 }
 
-export interface MailSender {
-	send(draft: MailDraft): Promise<{ id: string; threadId: string }>;
-}
-
 /** history.list 404 — the stored id expired off Google's window. The
  *  watcher catches this and re-baselines instead of firing. */
 export class HistoryExpiredError extends Error {
@@ -91,123 +69,6 @@ export class AmbiguousSendError extends Error {
 	constructor(message: string, cause: unknown) {
 		super(message, { cause });
 		this.name = "AmbiguousSendError";
-	}
-}
-
-export function makeSender(deps: GmailSenderDeps): MailSender {
-	const inner = new Gmail(deps);
-	return {
-		send: (draft) => inner.send(draft),
-	};
-}
-
-class Gmail {
-	private readonly gmailBase: string;
-
-	constructor(private readonly deps: GmailSenderDeps) {
-		this.gmailBase = deps.gmailBase ?? GMAIL_BASE;
-	}
-
-	private async call(
-		action: string,
-		path: string,
-		token: string,
-		fields: Record<string, unknown>,
-		init?: RequestInit,
-	): Promise<{ data: unknown; status: number }> {
-		const started = Date.now();
-		const res = await fetchOk(
-			"gmail",
-			`${this.gmailBase}${path}`,
-			{
-				...init,
-				headers: { Authorization: `Bearer ${token}`, ...(init?.headers ?? {}) },
-			},
-			TIMEOUT_MS,
-		);
-		const { data, bytes } = await readJson("gmail", res);
-		log.info("gmail call", {
-			action,
-			...fields,
-			status: res.status,
-			bytes,
-			ms: Date.now() - started,
-		});
-		return { data, status: res.status };
-	}
-
-	async send(draft: MailDraft): Promise<{ id: string; threadId: string }> {
-		const token = await mintMailAccessToken(this.deps);
-		const raw = buildRaw(draft);
-		const body: Record<string, unknown> = { raw };
-		if (draft.threadId !== undefined) body.threadId = draft.threadId;
-		// Failures before the POST (token mint) and definitive 4xx rejections
-		// deliver nothing. Anything after the POST left — transport loss,
-		// 5xx/408, a 2xx with an unreadable or misshapen body — may have
-		// been accepted, so it surfaces as AmbiguousSendError.
-		let data: unknown;
-		try {
-			({ data } = await this.call(
-			"send",
-			"/users/me/messages/send",
-			token,
-			{
-				to: draft.to.map(domainOf),
-				...(draft.cc?.length ? { cc: draft.cc.map(domainOf) } : {}),
-				...(draft.threadId !== undefined ? { threaded: true } : {}),
-			},
-			{
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify(body),
-			},
-			));
-		} catch (err) {
-			if (
-				err instanceof ProviderError &&
-				err.httpStatus !== undefined &&
-				err.httpStatus >= 400 &&
-				err.httpStatus < 500 &&
-				err.httpStatus !== 408
-			) {
-				throw err;
-			}
-			throw new AmbiguousSendError(
-				`send outcome unknown — ${err instanceof Error ? err.message : String(err)}`,
-				err,
-			);
-		}
-		// The wire's own contract, not a mask: a 2xx send owes an id and a
-		// threadId. Shape drift here used to collapse to `sentId: ""` via
-		// str() — a silent lie in the outbox row; now it fails loud as a
-		// ProviderError so the row stays pending and re-tappable.
-		let sent: { id: string; threadId: string };
-		try {
-			sent = parseOrThrow(
-				"send",
-				z.object({ id: z.string(), threadId: z.string() }).passthrough(),
-				data,
-			);
-		} catch (err) {
-			throw new AmbiguousSendError(
-				`send accepted but response unreadable — ${(err as Error).message}`,
-				err,
-			);
-		}
-		return { id: sent.id, threadId: sent.threadId };
-	}
-}
-
-// Parse a Gmail wire response against its schema — the boundary's
-// fail-loud seam (zod at the edge, ProviderError naming the action).
-function parseOrThrow<T>(action: string, schema: z.ZodType<T>, data: unknown): T {
-	try {
-		return schema.parse(data);
-	} catch (err) {
-		throw new ProviderError(
-			"gmail",
-			`${action} returned an unexpected shape — ${(err as Error).message.slice(0, 200)}`,
-		);
 	}
 }
 
@@ -239,39 +100,6 @@ export function decodeRfc2047(value: string): string {
 			}
 		},
 	);
-}
-
-// Minimal RFC 5322: the authenticated account is the From (Gmail fills
-// it), the body is plain UTF-8, non-ASCII subjects ride RFC 2047.
-export function buildRaw(draft: MailDraft): string {
-	const rejectLineBreak = (header: string, value: string): void => {
-		if (/[\r\n\u0085\u2028\u2029]/.test(value)) {
-			throw new Error(`mail header ${header} contains a line break`);
-		}
-	};
-	for (const to of draft.to) rejectLineBreak("To", to);
-	for (const cc of draft.cc ?? []) rejectLineBreak("Cc", cc);
-	rejectLineBreak("Subject", draft.subject);
-	if (draft.inReplyTo != null) rejectLineBreak("In-Reply-To", draft.inReplyTo);
-	const lines = [
-		`To: ${draft.to.join(", ")}`,
-		...(draft.cc?.length ? [`Cc: ${draft.cc.join(", ")}`] : []),
-		`Subject: ${encodeSubject(draft.subject)}`,
-		"MIME-Version: 1.0",
-		'Content-Type: text/plain; charset="UTF-8"',
-		"Content-Transfer-Encoding: 8bit",
-		...(draft.inReplyTo
-			? [`In-Reply-To: ${draft.inReplyTo}`, `References: ${draft.inReplyTo}`]
-			: []),
-		"",
-		draft.body,
-	];
-	return Buffer.from(lines.join("\r\n"), "utf8").toString("base64url");
-}
-
-function encodeSubject(subject: string): string {
-	if (/^[\x20-\x7E]*$/.test(subject)) return subject === "" ? "(no subject)" : subject;
-	return `=?UTF-8?B?${Buffer.from(subject, "utf8").toString("base64")}?=`;
 }
 
 // Log fields carry the recipient domain, never the address or body.

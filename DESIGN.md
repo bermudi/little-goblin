@@ -17,6 +17,9 @@ histories.
 
 ## The authority rule
 
+The operator's direction for separating untrusted reads from actions is in
+[the Rule of Two decision](design/decisions/rule-of-two.md) (#1012; not shipped).
+
 ### Epochs move only by cancellation
 
 A turn captures its conversation's epoch at admission; a later epoch fences

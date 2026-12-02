@@ -58,6 +58,7 @@
 - **Post:** a short plain-text note Goblin writes to the operator with the `post` tool. It shows in the Activity tab of the Goblin panel and links back to the chat it came from; it does not notify anyone. Example: after a nightly backup check, Goblin posts "Backup finished. All 3 disks OK." (design/posts.md).
 - **Project:** a retired feature that grouped app chats, notes and files. For example, a house-move project named for conversion now has a bot with the same instructions and folder, and its old chats are side chats of that bot (design/decisions/bots-and-side-chats.md).
 - **Proposed skill:** a complete, validated skill draft parked in `workspace/skills-proposed/`. It installs only on the operator's yes.
+- **Quote chip:** a small item in the message box that holds selected chat text and moves as a unit. It lets you put a quote where you want and add a comment without editing the quoted words. For example, select two lines from Goblin, press **Quote**, and use the pencil to add a question. The sent message names Goblin above the quote.
 - **Rail:** one way an attempt can end in failure: a journal fault, a fence, a context overflow, or a model error. Each rail decides whether the turn ends or resumes as a new attempt (`src/runtime-rails.ts`).
 - **Recall:** finding memories and adding them to the prompt before a reply.
 - **Retention:** saving an exchange to memory. Goblin queues it, then Hindsight extracts from it.

@@ -2002,19 +2002,24 @@ h6.md-h {
 	white-space: nowrap;
 }
 
-/* Select-to-quote pill — floats at the selection's rect while it's
-   live; the only element allowed a fixed overlay position (under the
-   scrim's z-9 so a drawer still covers it). */
+.quote-dock {
+	display: flex;
+	flex: none;
+	justify-content: end;
+}
 .quote-fab {
 	position: fixed;
 	z-index: 8;
 	background: var(--app-fg);
 	color: var(--app-bg);
 	border-radius: 8px;
-	padding: 0.3rem 0.75rem;
 	font-size: 12px;
 	font-weight: 500;
 	white-space: nowrap;
+}
+.quote-fab[data-docked] {
+	position: relative;
+	margin: 0 0.5rem 0.25rem;
 }
 
 .chip-details-quote {
@@ -2840,6 +2845,22 @@ button.pathchip:hover svg {
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
+.goblin-chip .quote-comment-pencil {
+	flex: none;
+	display: inline-grid;
+	place-items: center;
+	width: 1.5rem;
+	height: 1.5rem;
+	margin-inline-end: -0.3rem;
+	border-radius: 50%;
+	font-size: 14px;
+	color: var(--app-fg-muted);
+}
+.goblin-chip .quote-comment-pencil:hover,
+.goblin-chip .quote-comment-pencil:focus-visible {
+	background: var(--app-hover);
+	color: var(--app-fg);
+}
 .goblin-chip.uploading {
 	border-style: dashed;
 }
@@ -2939,6 +2960,15 @@ button.pathchip:hover svg {
 	font-size: 11px;
 	color: var(--app-fg-subtle);
 	margin: 0.15rem 0.35rem 0.3rem;
+}
+.chip-details .quote-comment-field {
+	border: 1px solid var(--app-divider);
+	border-radius: 5px;
+	min-height: 4rem;
+	padding: 0.4rem;
+}
+.chip-details .quote-comment-field:focus-visible {
+	border-color: var(--app-accent);
 }
 .chip-details button {
 	display: block;

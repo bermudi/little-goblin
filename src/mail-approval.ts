@@ -437,8 +437,7 @@ async function sendApproved(
 		if (err instanceof MailSendRefused) {
 			log.info("mail send refused at action time", { outbox: row.id, reason: err.outcome.kind });
 			if (err.outcome.kind === "expired") {
-				const at = deps.now?.() ?? new Date();
-				if (!deps.outbox.decide(row.id, "expired", at)) {
+				if (!deps.outbox.decide(row.id, "expired", now)) {
 					const fresh = deps.outbox.get(row.id);
 					return fresh === null ? { kind: "gone" } : { kind: "settled", row: fresh };
 				}

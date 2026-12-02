@@ -582,8 +582,10 @@ a finished-looking chat whose next send steered a ghost turn (#43).
   instead (ruling 2026-12-02, #1041): the on-screen keyboard has no
   Shift+Enter chord, and Send and Queue already sit on the bar. The pointer
   rule covers tablets and rotated phones past the width breakpoint.
-  Alt+Enter remains the queue shortcut for a hardware keyboard; otherwise
-  Enter sends or steers and Shift+Enter breaks a line.
+  In newline mode Ctrl+Enter (Cmd+Enter on Apple keyboards) sends or
+  steers from the editor, and Alt+Enter remains the queue shortcut for a
+  hardware keyboard; otherwise Enter sends or steers and Shift+Enter breaks
+  a line.
 
 ## Model/thinking scope (ruling 2026-10-06)
 

@@ -459,6 +459,12 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 						onEnterRef.current("steer");
 						return true;
 					},
+					"Mod-Enter": (st, dispatch, view) => {
+						if (enterActionRef.current !== "newline") return false;
+						if (onEnterRef.current === undefined) return splitBlock(st, dispatch, view);
+						onEnterRef.current("steer");
+						return true;
+					},
 					"Alt-Enter": (st, dispatch, view) => {
 						if (onEnterRef.current === undefined) return splitBlock(st, dispatch, view);
 						onEnterRef.current("followUp");

@@ -235,9 +235,8 @@ async function readRpc(response: Response, id: string): Promise<unknown> {
 	let carry = "";
 	for (;;) {
 		const chunk = await owner.reader.read();
-		if (chunk.done) throw new ProviderError("gmail-mcp", "event stream ended without a reply");
-		const raw = carry + chunk.value;
-		carry = raw.endsWith("\r") ? "\r" : "";
+		const raw = carry + (chunk.done ? "" : chunk.value);
+		carry = !chunk.done && raw.endsWith("\r") ? "\r" : "";
 		buffer += raw.slice(0, raw.length - carry.length).replace(/\r\n?/g, "\n");
 		if (buffer.length > MAX_EVENT_STREAM_CHARS) throw new ProviderError("gmail-mcp", "event stream too large");
 		for (let end = buffer.indexOf("\n\n"); end !== -1; end = buffer.indexOf("\n\n")) {
@@ -249,6 +248,7 @@ async function readRpc(response: Response, id: string): Promise<unknown> {
 			const data: unknown = JSON.parse(text);
 			if (typeof data === "object" && data !== null && "id" in data && data.id === id) return data;
 		}
+		if (chunk.done) throw new ProviderError("gmail-mcp", "event stream ended without a reply");
 	}
 }
 

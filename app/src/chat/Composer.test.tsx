@@ -363,6 +363,28 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		});
 	};
 
+	test("phone Enter adds a line and never sends", async () => {
+		phoneWidth = true;
+		await mount();
+		await type("hello");
+		await act(async () => {
+			container.querySelector(".message-box")?.dispatchEvent(
+				new win.KeyboardEvent("keydown", {
+					key: "Enter",
+					bubbles: true,
+					cancelable: true,
+				}) as unknown as Event,
+			);
+		});
+		expect(sent).toHaveLength(0);
+		const editor = boxView(container.querySelector(".message-box-wrap")!);
+		expect(editor).toBeDefined();
+		await act(async () => {
+			editor!.dispatch(editor!.state.tr.insertText("world"));
+		});
+		expect(textareaValue()).toBe("hello\nworld");
+	});
+
 	test("phone composer groups its add actions in one menu", async () => {
 		phoneWidth = true;
 		await mount();

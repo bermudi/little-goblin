@@ -107,7 +107,7 @@ export function startTelegramMailApproval(deps: {
 				...(!formAnswer && query.message?.message_id !== undefined ? { messageId: query.message.message_id } : {}),
 			},
 		);
-		if (formAnswer && query.message !== undefined) {
+		if (formAnswer && outcome.kind !== "not-yours" && query.message !== undefined) {
 			await withTimeout(
 				deps.api.editMessageReplyMarkup(query.message.chat.id, query.message.message_id, {
 					reply_markup: { inline_keyboard: [] },

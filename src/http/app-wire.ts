@@ -684,6 +684,7 @@ export interface AppApprovalDecisionResponse {
 		| "settled"
 		| "busy"
 		| "stale-form"
+		| "not-yours"
 		| "expired"
 		| "cancelled"
 		| "sent"

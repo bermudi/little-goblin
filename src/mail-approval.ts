@@ -97,6 +97,7 @@ export type MailDecision =
 	| { kind: "sent"; row: OutboxEntry }
 	| { kind: "form"; row: OutboxEntry; formId: string; form: GmailMailForm }
 	| { kind: "stale-form" }
+	| { kind: "not-yours" }
 	| { kind: "retry"; row: OutboxEntry; message: string }
 	// An ambiguous Gmail send: the POST may have landed and no other
 	// decision raced for the row — the verdict is unknown, not a conflict.
@@ -121,6 +122,8 @@ export function describeMailDecision(outcome: MailDecision): string {
 			return "Gmail needs your approval";
 		case "stale-form":
 			return "This approval is no longer current. Tap Send to get a new one.";
+		case "not-yours":
+			return "Only the person who tapped Send can answer this approval.";
 		case "retry":
 			return "send failed — see the notice";
 		case "unknown":
@@ -279,8 +282,9 @@ export function startMailApproval(deps: MailApprovalDeps, tickMs = SWEEP_TICK_MS
 		const form = typeof action === "object" ? forms.get(id) : undefined;
 		if (typeof action === "object") {
 			if (form === undefined || form.id !== action.formId) return { kind: "stale-form" };
+			if (form.actor !== actor) return { kind: "not-yours" };
 			forms.delete(id);
-			if (form.actor !== actor || form.sender !== mcp || !sameMailDraft(row, form.row)) return { kind: "stale-form" };
+			if (form.sender !== mcp || !sameMailDraft(row, form.row)) return { kind: "stale-form" };
 		} else {
 			forms.delete(id);
 		}
@@ -422,6 +426,8 @@ async function sendApproved(
 			if (!deps.outbox.claimSend(row.id, actor, expected)) {
 				const fresh = deps.outbox.get(row.id);
 				throw new MailSendRefused(fresh === null ? { kind: "gone" }
+					: fresh.status === "pending" && expected.now.getTime() >= new Date(fresh.expiresAt).getTime()
+						? { kind: "expired", row: fresh }
 					: fresh.status === "pending" ? { kind: "stale-form" }
 					: { kind: "conflict", row: fresh });
 			}
@@ -430,6 +436,16 @@ async function sendApproved(
 	} catch (err) {
 		if (err instanceof MailSendRefused) {
 			log.info("mail send refused at action time", { outbox: row.id, reason: err.outcome.kind });
+			if (err.outcome.kind === "expired") {
+				const at = deps.now?.() ?? new Date();
+				if (!deps.outbox.decide(row.id, "expired", at)) {
+					const fresh = deps.outbox.get(row.id);
+					return fresh === null ? { kind: "gone" } : { kind: "settled", row: fresh };
+				}
+				const fresh = deps.outbox.get(row.id)!;
+				await lane.settle(fresh, `⌛ Draft #${row.id} expired — never sent.`, opts);
+				return { kind: "expired", row: fresh };
+			}
 			return err.outcome;
 		}
 		if (err instanceof AmbiguousSendError) {

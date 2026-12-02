@@ -146,6 +146,11 @@ export function makeGmailMcpSender(deps: MailOAuthDeps & { mcpEndpoint?: string 
 			if (fingerprint(await grant()) !== credential)
 				throw new ProviderError("gmail-mcp", "send credentials changed — get a new form");
 			authorize();
+			const unclear = (reason: string): GmailMcpOutcome => {
+				if (answer?.choice !== "DENY_ONCE") throw new AmbiguousSendError(reason, undefined);
+				log.warn("gmail mcp denial reply unclear — a denial cannot send, treating as denied", { reason });
+				return { kind: "denied" };
+			};
 			const started = performance.now();
 			let data: unknown;
 			try {
@@ -176,17 +181,16 @@ export function makeGmailMcpSender(deps: MailOAuthDeps & { mcpEndpoint?: string 
 			} catch (err) {
 				if (err instanceof ProviderError && err.httpStatus !== undefined &&
 					err.httpStatus >= 400 && err.httpStatus < 500 && err.httpStatus !== 408) throw err;
-				throw new AmbiguousSendError("Gmail MCP response could not be read", undefined);
+				return unclear("Gmail MCP response could not be read");
 			}
 			const parsed = resultEnvelope.safeParse(data);
-			if (!parsed.success || parsed.data.id !== id)
-				throw new AmbiguousSendError("Gmail MCP returned an invalid reply", undefined);
+			if (!parsed.success || parsed.data.id !== id) return unclear("Gmail MCP returned an invalid reply");
 			const { error, result } = parsed.data;
 			if (error !== undefined) {
 				if (error.code === -32020) throw new ProviderError("gmail-mcp", "Header mismatch (-32020)");
 				if ([-32021, -32600, -32601, -32602].includes(error.code))
 					throw new ProviderError("gmail-mcp", `request refused (${error.code})`);
-				throw new AmbiguousSendError(`Gmail MCP returned RPC error ${error.code}`, undefined);
+				return unclear(`Gmail MCP returned RPC error ${error.code}`);
 			}
 			if (result.resultType === "input_required") {
 				const prompt = formResponse.safeParse(result);

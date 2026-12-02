@@ -913,11 +913,45 @@ describe("Gmail's approval form in Telegram", () => {
 		const h = await gmailSetup();
 		try {
 			await h.gate.handleTap(tap(h.row.id, "send"));
+			const markups = h.calls.markups.length;
 			await h.gate.handleTap(h.formTap("allow", 2));
-			expect(h.calls.answers.at(-1)!.text).toContain("no longer current");
+			expect(h.calls.answers.at(-1)!.text).toBe("Only the person who tapped Send can answer this approval.");
+			expect(h.calls.markups).toHaveLength(markups);
 			expect(h.google.calls).toHaveLength(1);
 			expect(h.google.delivered).toEqual([]);
 			expect(h.outbox.get(h.row.id)!.status).toBe("pending");
+			await h.gate.handleTap(h.formTap("allow"));
+			expect(h.google.delivered).toHaveLength(1);
+			expect(h.outbox.get(h.row.id)!.status).toBe("sent");
+		} finally {
+			await h.close();
+		}
+	});
+
+	test("an unreadable reply to Don't allow cancels the draft, never 'outcome unknown'", async () => {
+		const h = await gmailSetup({ brokenDenyReply: true });
+		try {
+			await h.gate.handleTap(tap(h.row.id, "send"));
+			await h.gate.handleTap(h.formTap("deny"));
+			expect(h.google.calls.at(-1)!.inputResponses?.approval_choice.content.approval_choice).toBe("DENY_ONCE");
+			expect(h.google.delivered).toEqual([]);
+			expect(h.outbox.get(h.row.id)!.status).toBe("cancelled");
+		} finally {
+			await h.close();
+		}
+	});
+
+	test("a draft that expires while the first Send waits on OAuth says expired", async () => {
+		const h = await gmailSetup({
+			beforeMint: async () => {
+				h.deps.now = () => new Date(NOW.getTime() + 120_000);
+			},
+		});
+		try {
+			await h.gate.handleTap(tap(h.row.id, "send"));
+			expect(h.google.calls).toHaveLength(0);
+			expect(h.outbox.get(h.row.id)!.status).toBe("expired");
+			expect(h.calls.answers.at(-1)!.text).toBe("draft expired");
 		} finally {
 			await h.close();
 		}

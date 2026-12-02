@@ -39,6 +39,7 @@ export function fakeGmailMcp(opts: {
 	headerMismatch?: boolean;
 	eventStream?: boolean | "split-crlf" | "trailing-cr";
 	onEvent?: (event: string) => void;
+	brokenDenyReply?: boolean;
 } = {}) {
 	const calls: z.infer<typeof request>["params"][] = [];
 	const delivered: z.infer<typeof args>[] = [];
@@ -146,6 +147,7 @@ export function fakeGmailMcp(opts: {
 			const { approval_choice: answer } = inputResponses.approval_choice.content;
 			opts.onEvent?.(`complete ${answer}`);
 			if (answer === "DENY_ONCE") {
+				if (opts.brokenDenyReply) return new Response("{not json", { headers: { "content-type": "application/json" } });
 				return rpc({
 					resultType: "complete",
 					isError: true,

@@ -10,6 +10,8 @@
 
 import type {
 	AppApprovalDecisionResponse,
+	AppMailDecisionInput,
+	AppMailDecisionResponse,
 	AppApprovalsResponse,
 	AppAttachmentResponse,
 	AppAttentionResponse,
@@ -362,12 +364,12 @@ export function decideBotApproval(token: string | null, id: number, action: "app
 export function decideMailApproval(
 	token: string | null,
 	id: number,
-	action: "send" | "cancel",
-): Promise<AppApprovalDecisionResponse> {
+	input: AppMailDecisionInput,
+): Promise<AppMailDecisionResponse> {
 	return request(token, `/api/app/approvals/mail/${id}`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
-		body: JSON.stringify({ action }),
+		body: JSON.stringify(input),
 	});
 }
 

@@ -58,6 +58,7 @@ export function presentBotApproval(
 
 export function makeAppMailLane(
 	store: Pick<ConversationStore, "append" | "get">,
+	changed?: (conversationId: string) => void,
 ): MailApprovalLane {
 	const append = (row: OutboxEntry, message: Message): void => {
 		const conversationId = appConversationOf(row.target);
@@ -65,6 +66,7 @@ export function makeAppMailLane(
 			throw new Error(`mail draft ${row.id} is not addressed to an app conversation`);
 		}
 		store.append(conversationId, [message]);
+		changed?.(conversationId);
 	};
 	return {
 		async present(row) {

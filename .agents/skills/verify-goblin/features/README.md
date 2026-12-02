@@ -12,6 +12,7 @@ How to reach and prove each feature from the user's point of view. Every entry h
 | Handovers: pass a request between two bots and stop a loop | [handovers.md](handovers.md) |
 | Home screen: marks, Active, subagent folds, Goblin's face, the start page | [home.md](home.md) |
 | Live app state: lists update on a feed announcement, reconnect line | [live.md](live.md) |
+| Mail: show Google's per-send form and allow or deny | [mail.md](mail.md) |
 | Notes: create and rename | [notes.md](notes.md) |
 | Project retirement | [project-retirement.md](project-retirement.md) |
 | Rolling chat: continue and start a new conversation | [rolling.md](rolling.md) |

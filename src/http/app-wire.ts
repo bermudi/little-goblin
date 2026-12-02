@@ -7,6 +7,7 @@ import type { AppConversationSummary } from "../conversation-read.ts";
 import type { AttachmentRef } from "../agent/attachments.ts";
 import type { DiffLine } from "../line-diff.ts";
 import type { NoteBatchAction, NoteSelection } from "../note-owner.ts";
+import type { GmailMailChoice, GmailMailForm } from "../mail-mcp.ts";
 export type { ChatNotePinCandidates, ChatNotePinsView } from "../chat-note-pins.ts";
 
 export interface AppBot {
@@ -686,6 +687,8 @@ export interface AppApprovalDecisionResponse {
 		| "gone"
 		| "settled"
 		| "busy"
+		| "stale-form"
+		| "not-yours"
 		| "expired"
 		| "cancelled"
 		| "sent"
@@ -697,6 +700,18 @@ export interface AppApprovalDecisionResponse {
 	 *  persisted or repeated by a later GET. */
 	hookUrl?: string;
 }
+
+export type AppMailDecisionInput =
+	| { action: "send" | "cancel" }
+	| { action: "answer"; formId: string; choice: GmailMailChoice };
+
+export type AppMailDecisionResponse = AppApprovalDecisionResponse | {
+	status: "form";
+	message: string;
+	formId: string;
+	form: GmailMailForm;
+	hookUrl?: never;
+};
 
 export interface AppProgramView {
 	id: number;

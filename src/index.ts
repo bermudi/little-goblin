@@ -54,7 +54,7 @@ import { openAppLive } from "./http/app-live.ts";
 import { startHttp } from "./http/mod.ts";
 import { makeOperatorSeams } from "./http/operator.ts";
 import { log, setLogFile, setLogLevel } from "./log.ts";
-import { wireMailAuthority } from "./mail.ts";
+import { wireMailAuthority } from "./mail-authority.ts";
 import { startMailApproval, unavailableMailLane } from "./mail-approval.ts";
 import { openOutbox } from "./mail-outbox.ts";
 import { makeMailNoticeRouter, startMailWatcher } from "./mail-watcher.ts";
@@ -251,9 +251,7 @@ async function boot() {
 	// operator decides.
 	const warnStrandedSandboxes = () => warnIfStranded(sandboxStore);
 	if (!sandboxConfigured(config)) warnStrandedSandboxes();
-	// Split mail authority: gws polling serves the watcher, the send client
-	// only approval taps — mail.ts owns the gate; both are live-read getters.
-	const { poller: mailPoller, sender: mailSender } = wireMailAuthority({ configRef, auth });
+	const { poller: mailPoller, mcpSender } = wireMailAuthority({ configRef, auth });
 	const telegramEnabled = config.telegram.enabled;
 	// The Telegram attach state machine — src/boot/telegram-attach.ts owns
 	// the channel's slots, the operator-DM lane (sendPrivate), and the
@@ -401,14 +399,14 @@ async function boot() {
 	// The telegram lane is replaceable: the init task swaps in the real
 	// adapter on attach, and detach restores the unavailable lane.
 	const mailLanes = {
-		app: makeAppMailLane(store),
+		app: makeAppMailLane(store, (id) => runtime.emitConversationHistory(id)),
 		telegram: unavailableMailLane(
 			telegramEnabled ? "telegram channel unavailable" : "telegram channel is disabled",
 		),
 	};
 	const mailApproval = startMailApproval({
 		outbox,
-		sender: mailSender,
+		mcpSender,
 		reader: mailPoller,
 		lanes: mailLanes,
 	});

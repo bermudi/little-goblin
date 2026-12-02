@@ -68,7 +68,7 @@ export interface OutboxStore {
 	 *  BEFORE the send so a crash mid-send never leaves a row the sweep
 	 *  can stamp "never sent". Only the claim holder may complete,
 	 *  release, or cancel the claim. */
-	claimSend(id: number, actor?: string): boolean;
+	claimSend(id: number, actor?: string, expected?: { row: OutboxEntry; now: () => Date }): boolean;
 	/** Settle a claimed row as sent with Gmail's message id. */
 	completeSend(id: number, sentId: string, now?: Date, actor?: string): boolean;
 	/** Release a claim back to pending — the send provably failed, so the
@@ -106,6 +106,13 @@ const rowSchema = z.object({
 });
 
 const addressArraySchema = z.array(z.string());
+
+export function sameMailDraft(a: OutboxEntry, b: OutboxEntry): boolean {
+	return a.id === b.id && a.target === b.target &&
+		a.createdAt === b.createdAt && a.expiresAt === b.expiresAt &&
+		a.subject === b.subject && a.body === b.body && a.replyToId === b.replyToId &&
+		JSON.stringify(a.to) === JSON.stringify(b.to) && JSON.stringify(a.cc) === JSON.stringify(b.cc);
+}
 
 // Address columns are JSON arrays — parse them against the shape so
 // corruption names itself with the row, instead of surfacing later as
@@ -209,6 +216,24 @@ export function openOutbox(dbPath: string): OutboxStore {
 	const qExpired = db.query(
 		"SELECT * FROM mail_outbox WHERE status = 'pending' AND expires_at <= ? ORDER BY id",
 	);
+	const claimSend = (id: number, actor?: string): boolean => {
+		const res = qClaim.run(id);
+		if (res.changes === 0) return false;
+		const entry = rowToEntry(qGet.get(id));
+		log.info("mail outbox sending", {
+			outbox: id,
+			to: entry.to.map(domainOf),
+			...(actor !== undefined ? { decidedBy: actor } : {}),
+		});
+		return true;
+	};
+	const claimExpected = db.transaction((id: number, actor: string | undefined, expected: { row: OutboxEntry; now: () => Date }) => {
+		const fresh = qGet.get(id);
+		if (fresh === null) return false;
+		const row = rowToEntry(fresh);
+		if (!sameMailDraft(row, expected.row) || expected.now().getTime() >= Date.parse(row.expiresAt)) return false;
+		return claimSend(id, actor);
+	});
 
 	return {
 		queue(input, now = new Date()) {
@@ -262,16 +287,8 @@ export function openOutbox(dbPath: string): OutboxStore {
 			return true;
 		},
 
-		claimSend(id, actor) {
-			const res = qClaim.run(id);
-			if (res.changes === 0) return false;
-			const entry = rowToEntry(qGet.get(id));
-			log.info("mail outbox sending", {
-				outbox: id,
-				to: entry.to.map(domainOf),
-				...(actor !== undefined ? { decidedBy: actor } : {}),
-			});
-			return true;
+		claimSend(id, actor, expected) {
+			return expected === undefined ? claimSend(id, actor) : claimExpected.immediate(id, actor, expected);
 		},
 
 		completeSend(id, sentId, now = new Date(), actor) {

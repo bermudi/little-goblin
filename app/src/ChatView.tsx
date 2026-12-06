@@ -691,9 +691,6 @@ function Chat({
   useEffect(() => {
     refreshPendingOnMount();
   }, [conversationId, token]);
-  // A failed /stop means the client dropped its stream but the turn
-  // keeps running server-side and will write the reply the operator
-  // asked to stop — that has to be visible, not swallowed.
   const [stopError, setStopError] = useState<string | null>(null);
   useEffect(() => {
     setMarks(initialCompactions);
@@ -818,6 +815,7 @@ function Chat({
         gate.serverLive = event.live;
         setEventsLive(event.live);
         if (event.live) setSubmitPending(false);
+        else setStopError(null);
         if (event.live && !activeReader) resumeFromEvents();
       } else if (event.type === "turn-start") {
         workStartKnown.current = true;
@@ -828,9 +826,11 @@ function Chat({
         gate.serverLive = true;
         setEventsLive(true);
         setSubmitPending(false);
+        setStopError(null);
         if (!activeReader) resumeFromEvents();
       } else if (event.type === "turn-end") {
         rememberFinishedWork();
+        setStopError(null);
         setSettledTailId(null);
         follow.endTurn();
         gate.serverLive = false;
@@ -1503,7 +1503,7 @@ function Chat({
             setQuote((q) => ({ text, speaker, messageId, n: q.n + 1 }))
           }
         />
-        {stopError !== null && (
+        {stopError !== null && eventsLive && (
           <div className="error" role="alert">
             Stop request failed — the turn keeps running server-side:{" "}
             {stopError}

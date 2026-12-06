@@ -1,3 +1,4 @@
+import { validateDownloadUrl } from "@ai-sdk/provider-utils";
 import { convertToModelMessages, type ToolSet } from "ai";
 import type { PromptMessage } from "../prompt-message.ts";
 import { toToolSet } from "./ai-sdk-tools.ts";
@@ -180,6 +181,15 @@ interface SkillInvocation {
 	ref: SkillRef;
 	source?: string;
 	skillBytes?: number;
+}
+
+export function fileUrlRefusal(url: string): string | null {
+	try {
+		validateDownloadUrl(url);
+		return null;
+	} catch (err) {
+		return err instanceof Error ? err.message : String(err);
+	}
 }
 
 export function incompleteToolCallIds(m: Message): string[] {

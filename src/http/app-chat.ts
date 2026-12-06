@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { buildLearnPrompt } from "../learn.ts";
 import type { Message } from "../message.ts";
 import { z } from "zod";
-import { validateDownloadUrl } from "@ai-sdk/provider-utils";
+import { fileUrlRefusal } from "../turn/view.ts";
 import { CHAT_NOTE_NOTICE_PART, NotePinsRefused } from "../chat-note-pins.ts";
 import {
 	ATTACHMENT_PART,
@@ -103,14 +103,9 @@ const chatBody = z
 									});
 									continue;
 								}
-								try {
-									validateDownloadUrl(p.url);
-								} catch (err) {
-									ctx.addIssue({
-										code: "custom",
-										path: [i, "url"],
-										message: err instanceof Error ? err.message : String(err),
-									});
+								const refusal = fileUrlRefusal(p.url);
+								if (refusal !== null) {
+									ctx.addIssue({ code: "custom", path: [i, "url"], message: refusal });
 								}
 								continue;
 							}

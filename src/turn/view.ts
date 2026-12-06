@@ -1,4 +1,4 @@
-import { validateDownloadUrl } from "@ai-sdk/provider-utils";
+import { convertBase64ToUint8Array } from "@ai-sdk/provider-utils";
 import { convertToModelMessages, type ToolSet } from "ai";
 import type { PromptMessage } from "../prompt-message.ts";
 import { toToolSet } from "./ai-sdk-tools.ts";
@@ -183,13 +183,26 @@ interface SkillInvocation {
 	skillBytes?: number;
 }
 
+const DATA_URL_MEDIA_TYPE = /^[\w.+-]+\/[\w.+-]+$/;
+
 export function fileUrlRefusal(url: string): string | null {
+	let href: string;
 	try {
-		validateDownloadUrl(url);
-		return null;
-	} catch (err) {
-		return err instanceof Error ? err.message : String(err);
+		href = new URL(url).href;
+	} catch {
+		return "file url is not a URL";
 	}
+	if (!href.startsWith("data:")) return `file url must be a data: URL, got ${new URL(href).protocol}`;
+	const pieces = href.split(",");
+	if (pieces.length !== 2) return "file data: URL must have exactly one comma before its payload";
+	const mediaType = pieces[0]!.split(";")[0]!.slice("data:".length);
+	if (!DATA_URL_MEDIA_TYPE.test(mediaType)) return "file data: URL needs a media type like image/png";
+	try {
+		convertBase64ToUint8Array(pieces[1]!);
+	} catch {
+		return "file data: URL payload is not valid base64";
+	}
+	return null;
 }
 
 export function incompleteToolCallIds(m: Message): string[] {

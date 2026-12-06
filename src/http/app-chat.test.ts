@@ -791,14 +791,25 @@ describe("app chat", () => {
 				headers: { "content-type": "application/json" },
 				body: JSON.stringify({ id: "file-url-01" }),
 			});
-			const localFile = await send("m-file-scheme", "file:///etc/hostname");
-			expect(localFile.status).toBe(422);
-			expect(((await localFile.json()) as { error: string }).error).toContain("URL scheme must be http, https, or data, got file:");
-			const localhost = await send("m-localhost", "http://localhost/x.png");
-			expect(localhost.status).toBe(422);
-			expect(((await localhost.json()) as { error: string }).error).toContain("URL with hostname localhost is not allowed");
-			const unparseable = await send("m-unparseable", "not a url");
-			expect(unparseable.status).toBe(422);
+			const refused: [string, string][] = [
+				["file:///etc/hostname", "file url must be a data: URL, got file:"],
+				["http://localhost/x.png", "file url must be a data: URL, got http:"],
+				["https://example.invalid/x.txt", "file url must be a data: URL, got https:"],
+				["not a url", "file url is not a URL"],
+				["data:", "file data: URL must have exactly one comma before its payload"],
+				["data:text/plain", "file data: URL must have exactly one comma before its payload"],
+				["data:text/plain;base64,aGVs,bG8=", "file data: URL must have exactly one comma before its payload"],
+				["data:,aGVsbG8=", "file data: URL needs a media type like image/png"],
+				["data:;base64,aGVsbG8=", "file data: URL needs a media type like image/png"],
+				["data:,hello", "file data: URL needs a media type like image/png"],
+				["data:text/plain,hello", "file data: URL payload is not valid base64"],
+				["data:text/plain,a%20b", "file data: URL payload is not valid base64"],
+			];
+			for (const [i, [url, error]] of refused.entries()) {
+				const res = await send(`m-refused-${i}`, url);
+				expect(res.status).toBe(422);
+				expect(((await res.json()) as { error: string }).error).toContain(error);
+			}
 			await sleep(300);
 			expect(store.history("app/file-url-01")).toEqual([]);
 			const next = await call("/api/app/chat", {

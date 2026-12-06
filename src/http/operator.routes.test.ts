@@ -4,6 +4,7 @@ import {
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
+	readdirSync,
 	rmSync,
 	statSync,
 	writeFileSync,
@@ -476,6 +477,38 @@ describe("skills/decide route", () => {
 			decideDeps({ action: "install", ok: true, replaced: true }),
 		);
 		expect(((await swapped.json()) as { replaced: boolean }).replaced).toBe(true);
+	});
+
+	test("a discard Goblin may not do answers 409 with a plain reason, not 500", async () => {
+		const proposed = join(home, "workspace/skills-proposed/smoke-test");
+		mkdirSync(proposed, { recursive: true });
+		writeFileSync(join(proposed, "SKILL.md"), "# smoke");
+		const d: OperatorDeps = {
+			...deps(),
+			skillDecisions: {
+				decide: (skill, action) =>
+					resolveSkillProposal(
+						{
+							workspaceDir: join(home, "workspace"),
+							skillsDir: join(home, "workspace/skills"),
+							proposedDir: join(home, "workspace/skills-proposed"),
+						},
+						skill,
+						action,
+					),
+			},
+		};
+		try {
+			chmodSync(proposed, 0o000);
+			const res = await postDecide({ name: "smoke-test", action: "discard" }, d);
+			expect(res.status).toBe(409);
+			expect(await res.json()).toEqual({
+				error: "Can't discard smoke-test: permission denied on smoke-test. Fix its permissions, then try again.",
+			});
+			expect(readdirSync(join(home, "workspace/skills-proposed"))).toEqual(["smoke-test"]);
+		} finally {
+			chmodSync(proposed, 0o755);
+		}
 	});
 
 	test("gone proposals 404; conflicts 409; the unwired seam 503s", async () => {

@@ -305,6 +305,31 @@ test("an unreadable proposal says why, offers only Discard, and the discard work
 	}
 });
 
+test("Discard on a proposal folder Goblin may not move says why, in plain words", async () => {
+	const skills = join(home, "skills");
+	const proposed = join(home, "proposed");
+	writeSkill(proposed, "weather", "New.", "updated body");
+	const folder = join(proposed, "weather");
+	const posts: { name: string; action: string }[] = [];
+	diskServer(skills, proposed, posts);
+	root = createRoot(container);
+	try {
+		chmodSync(folder, 0o000);
+		await act(async () => root?.render(withLive(<SkillsView token={null} />)));
+		const card = container.querySelector(".skill-proposal")!;
+		await act(async () => button(card, "Discard")?.click());
+		expect(posts).toEqual([{ name: "weather", action: "discard" }]);
+		expect([...card.querySelectorAll(".error")].map((e) => e.textContent)).toEqual([
+			"This proposal can't be read (permission denied on weather).",
+			"Can't discard weather: permission denied on weather. Fix its permissions, then try again.",
+		]);
+		expect(card.textContent).not.toContain("internal");
+		expect(existsSync(folder)).toBe(true);
+	} finally {
+		chmodSync(folder, 0o755);
+	}
+});
+
 test("an oversized SKILL.md in a new proposal shows the reason instead of internal", async () => {
 	const skills = join(home, "skills");
 	const proposed = join(home, "proposed");

@@ -268,7 +268,7 @@ function readSkillTree(base: string, name: string): Map<string, SkillTreeFile> |
 	return files;
 }
 
-function fileWithin(dirs: readonly string[], path: string): string | null {
+export function fileWithin(dirs: readonly string[], path: string): string | null {
 	for (const dir of dirs) {
 		const rel = relative(dir, path);
 		if (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`)) return rel;

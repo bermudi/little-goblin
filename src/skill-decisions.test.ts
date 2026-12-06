@@ -5,6 +5,7 @@
 
 import { describe, expect, test } from "bun:test";
 import {
+	chmodSync,
 	existsSync,
 	lstatSync,
 	mkdirSync,
@@ -218,6 +219,30 @@ describe("decideSkillProposal", () => {
 		expect(d).toEqual({ action: "discard", ok: false, reason: "proposal dir is a symlink" });
 		expect(existsSync(join(dirs.proposedDir, "linked"))).toBe(true);
 	});
+
+	for (const action of ["discard", "install"] as const) {
+		test(`${action} on a proposal folder Goblin may not move names the folder, then works once fixed`, () => {
+			const dirs = fixture();
+			const proposed = join(dirs.proposedDir, "smoke-test");
+			try {
+				chmodSync(proposed, 0o000);
+				const refused = decideSkillProposal(dirs, "smoke-test", action);
+				expect(refused).toEqual({
+					action,
+					ok: false,
+					reason: `Can't ${action} smoke-test: permission denied on smoke-test. Fix its permissions, then try again.`,
+				});
+				expect(readdirSync(dirs.proposedDir)).toEqual(["smoke-test"]);
+				chmodSync(proposed, 0o755);
+				expect(decideSkillProposal(dirs, "smoke-test", action)).toEqual(
+					action === "install" ? { action, ok: true, replaced: false } : { action, ok: true },
+				);
+				expect(existsSync(proposed)).toBe(false);
+			} finally {
+				if (existsSync(proposed)) chmodSync(proposed, 0o755);
+			}
+		});
+	}
 });
 
 describe("resolveSkillProposal", () => {

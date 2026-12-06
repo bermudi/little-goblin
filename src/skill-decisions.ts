@@ -5,6 +5,7 @@ import type { Message } from "./message.ts";
 import { log } from "./log.ts";
 import { stagingRoot } from "./reviewer-staging.ts";
 import type { SkillSourceRow } from "./skill-provenance.ts";
+import { fileWithin } from "./stateview.ts";
 
 export type SkillAction = "install" | "discard";
 
@@ -29,9 +30,38 @@ export interface SkillDecisionDeps {
 	store?: { append(id: string, messages: Message[]): void };
 }
 
+function permissionRefusal<T>(
+	action: SkillAction,
+	skill: string,
+	dirs: readonly string[],
+	run: () => T,
+): T | { ok: false; reason: string } {
+	try {
+		return run();
+	} catch (err) {
+		const e = err as NodeJS.ErrnoException;
+		if (e.code !== "EACCES" && e.code !== "EPERM") throw err;
+		const path = typeof e.path === "string" ? e.path : null;
+		const shown = path === null ? skill : (fileWithin(dirs, path) ?? path);
+		return {
+			ok: false,
+			reason: `Can't ${action} ${skill}: permission denied on ${shown}. Fix its permissions, then try again.`,
+		};
+	}
+}
+
+function installProposal(
+	deps: Pick<SkillDecisionDeps, "skillsDir" | "proposedDir" | "workspaceDir" | "now">,
+	skill: string,
+): { ok: true; replaced: boolean } | { ok: false; reason: string } {
+	return permissionRefusal("install", skill, [deps.proposedDir, deps.skillsDir], () =>
+		moveInstall(deps, skill),
+	);
+}
+
 // lstat, never stat: a symlink parked on either path is operator state —
 // never clobbered, never followed (same rule as the reviewer's swaps).
-function installProposal(
+function moveInstall(
 	deps: Pick<SkillDecisionDeps, "skillsDir" | "proposedDir" | "workspaceDir" | "now">,
 	skill: string,
 ): { ok: true; replaced: boolean } | { ok: false; reason: string } {
@@ -100,6 +130,13 @@ function decisionTime(deps: Pick<SkillDecisionDeps, "now">): Date {
 }
 
 function discardProposal(
+	deps: Pick<SkillDecisionDeps, "proposedDir" | "workspaceDir" | "now">,
+	skill: string,
+): { ok: true; keptAs: string } | { ok: false; reason: string } {
+	return permissionRefusal("discard", skill, [deps.proposedDir], () => moveDiscard(deps, skill));
+}
+
+function moveDiscard(
 	deps: Pick<SkillDecisionDeps, "proposedDir" | "workspaceDir" | "now">,
 	skill: string,
 ): { ok: true; keptAs: string } | { ok: false; reason: string } {

@@ -335,13 +335,14 @@ export async function routeLaneMessage(
 		return laneContinued(lane, current, "fallback", gapMinutes);
 	}
 	const probability = decision.answers["follow_up"] ?? 1;
+	const checkMs = Date.now() - started;
 	const afterCheck = vanished();
 	if (afterCheck !== null) {
 		log.info("follow-up check", {
 			...lane.logs.fields,
 			conversation: current.id,
 			probability,
-			ms: Date.now() - started,
+			ms: checkMs,
 			inputTokens: decision.inputTokens,
 			cost: decision.cost,
 			outcome: "vanished",
@@ -353,7 +354,7 @@ export async function routeLaneMessage(
 			...lane.logs.fields,
 			conversation: current.id,
 			probability,
-			ms: Date.now() - started,
+			ms: checkMs,
 			inputTokens: decision.inputTokens,
 			cost: decision.cost,
 		});
@@ -364,7 +365,7 @@ export async function routeLaneMessage(
 		...lane.logs.fields,
 		conversation: current.id,
 		probability,
-		ms: Date.now() - started,
+		ms: checkMs,
 		inputTokens: decision.inputTokens,
 		cost: decision.cost,
 		outcome: fresh ? "fresh" : "continue",

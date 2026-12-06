@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Goblin</string>
+    <string name="title_activity_main">Goblin</string>
+    <string name="package_name">io.github.bermudi.goblin</string>
+    <string name="custom_url_scheme">io.github.bermudi.goblin</string>
+    <string name="setup_title">Goblin server address</string>
+    <string name="setup_hint">The address where your Goblin answers.</string>
+    <string name="setup_address_hint">https://your-goblin-host</string>
+    <string name="setup_connect">Connect</string>
+    <string name="setup_error_not_an_address">Enter an http or https address, like https://your-goblin-host</string>
+    <string name="shortcut_change_server_address">Change server address</string>
+    <string name="action_change_server_address">io.github.bermudi.goblin.CHANGE_SERVER_ADDRESS</string>
+</resources>

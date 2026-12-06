@@ -90,6 +90,7 @@ lists only installed apps, observed 2026-09-30) — and later FCM if push is
 demanded. TWA is rejected on mechanism: assetlinks verification cannot pass
 on a tailnet-only domain. PWA and APK are one channel in two shells; the
 server can't tell which talks.
+The APK is in `apk/`; [apk/README.md](../apk/README.md) has the build and the link setup.
 
 **Offline shell (ruling 2026-11-03, operator ask).** The service worker
 precaches the app shell only — the static `/app/` file list stamped per

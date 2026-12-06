@@ -2901,6 +2901,70 @@ describe("ChatView stop returns waiting input (issue #941)", () => {
     expect(alertText()).not.toContain("Stop request failed");
   });
 
+  test("a stop that fails before the server reports the new turn shows the alert until the turn ends", async () => {
+    const encoder = new TextEncoder();
+    let send: (event: string) => void = () => {};
+    const eventsStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"type":"state","live":false}\n\n'));
+        send = (event) => controller.enqueue(encoder.encode(`data: ${event}\n\n`));
+      },
+    });
+    let chatPosts = 0;
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages"))
+          return jsonResponse({ messages: [], ratings: [], rateableMessageIds: [] });
+        if (url.endsWith("/events"))
+          return new Response(eventsStream, {
+            headers: { "content-type": "text/event-stream" },
+          });
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url.endsWith("/pending")) return jsonResponse({ items: [] });
+        if (url.endsWith("/stop")) throw new TypeError("Failed to fetch");
+        if (url === "/api/app/chat") {
+          chatPosts++;
+          return jsonResponse({ submitted: true }, 202);
+        }
+        return configResponse();
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    const alertText = () => dom.container.textContent ?? "";
+    await mountChat();
+    await waitFor(() => dom.container.querySelector(".message-box-wrap") !== null);
+    await act(async () => {
+      const el = dom.container.querySelector(".message-box-wrap");
+      const v = el === null ? undefined : boxView(el);
+      v?.focus();
+      v?.dispatch(v.state.tr.insertText("early stop"));
+    });
+    await act(async () => {
+      dom.container
+        .querySelector("form.composer")!
+        .dispatchEvent(
+          new dom.win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event,
+        );
+    });
+    await waitFor(() => chatPosts === 1 && dom.container.querySelector(".stop-btn") !== null);
+    await act(async () => {
+      (dom.container.querySelector(".stop-btn") as HTMLElement).click();
+    });
+    await waitFor(() => alertText().includes("Stop request failed"));
+    await act(async () => {
+      send('{"type":"turn-start","elapsedMs":0}');
+    });
+    expect(dom.container.querySelector(".stop-btn")).not.toBeNull();
+    expect(alertText()).toContain("Stop request failed");
+    await act(async () => {
+      send('{"type":"turn-end"}');
+    });
+    await waitFor(() => dom.container.querySelector(".stop-btn") === null);
+    expect(alertText()).not.toContain("Stop request failed");
+  });
+
   test("a failed delete after stop keeps the text in the box and the row Not sent", async () => {
     const encoder = new TextEncoder();
     const message = userMsg("m1", "kept text");

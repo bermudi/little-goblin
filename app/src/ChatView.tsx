@@ -775,7 +775,10 @@ function Chat({
   const [submitPending, setSubmitPending] = useState(false);
   const [settledTailId, setSettledTailId] = useState<string | null>(null);
   const busy = eventsLive || submitPending || status === "submitted" || status === "streaming";
+  const busyEpoch = useRef(0);
   useLayoutEffect(() => {
+    busyEpoch.current += 1;
+    setStopError(null);
     if (!busy) {
       workStartKnown.current = false;
     } else if (!workStartKnown.current) {
@@ -815,7 +818,6 @@ function Chat({
         gate.serverLive = event.live;
         setEventsLive(event.live);
         if (event.live) setSubmitPending(false);
-        else setStopError(null);
         if (event.live && !activeReader) resumeFromEvents();
       } else if (event.type === "turn-start") {
         workStartKnown.current = true;
@@ -826,11 +828,9 @@ function Chat({
         gate.serverLive = true;
         setEventsLive(true);
         setSubmitPending(false);
-        setStopError(null);
         if (!activeReader) resumeFromEvents();
       } else if (event.type === "turn-end") {
         rememberFinishedWork();
-        setStopError(null);
         setSettledTailId(null);
         follow.endTurn();
         gate.serverLive = false;
@@ -1503,7 +1503,7 @@ function Chat({
             setQuote((q) => ({ text, speaker, messageId, n: q.n + 1 }))
           }
         />
-        {stopError !== null && eventsLive && (
+        {stopError !== null && (
           <div className="error" role="alert">
             Stop request failed — the turn keeps running server-side:{" "}
             {stopError}
@@ -1549,6 +1549,7 @@ function Chat({
           }}
           onStop={() => {
             setStopError(null);
+            const epoch = busyEpoch.current;
             // The stop route settles the turn before responding — the
             // unlanded record is in history by then, so one refresh
             // swaps the local partial for the durable record.
@@ -1568,10 +1569,11 @@ function Chat({
               })
               .catch((err: unknown) => {
                 if (!alive.current) return;
+                refreshPending();
+                if (epoch !== busyEpoch.current) return;
                 setStopError(
                   err instanceof Error ? err.message : "request failed",
                 );
-                refreshPending();
               });
             void stop();
           }}

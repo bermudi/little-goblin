@@ -89,6 +89,66 @@ test("fake model markers call ask open and close with app time suffixes", async 
 	});
 });
 
+type ChatMessage = { role: string; content: unknown; tool_call_id?: string; tool_calls?: object[] };
+
+async function modelCallMessages(baseUrl: string, messages: ChatMessage[]) {
+	const response = await fetch(`${baseUrl}/v1/chat/completions`, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ stream: false, messages }),
+	});
+	return response.json() as ReturnType<typeof modelCall>;
+}
+
+test("fake model tool marker calls the named tool with the exact arguments", async () => {
+	await withFakeServer(async (baseUrl) => {
+		const suffix = "[2026-11-26 14:53 -06:00 · app]";
+		const listed = await modelCall(baseUrl, `[tool note {"action":"list"}]${suffix}`);
+		const calls = listed.choices[0]?.message.tool_calls;
+		expect(calls?.length).toBe(1);
+		expect(calls?.[0]?.function.name).toBe("note");
+		expect(JSON.parse(calls?.[0]?.function.arguments ?? "null")).toEqual({ action: "list" });
+	});
+});
+
+test("fake model tool marker accepts a closing bracket inside its JSON", async () => {
+	await withFakeServer(async (baseUrl) => {
+		const suffix = "[2026-11-26 14:53 -06:00 · app]";
+		const created = await modelCall(baseUrl, `[tool note {"action":"create","title":"a]b"}]${suffix}`);
+		const call = created.choices[0]?.message.tool_calls?.[0];
+		expect(call?.function.name).toBe("note");
+		expect(JSON.parse(call!.function.arguments)).toEqual({ action: "create", title: "a]b" });
+	});
+});
+
+test("fake model tool marker with bad JSON makes no tool call", async () => {
+	await withFakeServer(async (baseUrl) => {
+		const response = await modelCall(baseUrl, "[tool note {bad}]");
+		expect(response.choices[0]?.message.tool_calls).toBeUndefined();
+		expect(response.choices[0]?.message.content?.startsWith("verify-reply: bad [tool] marker JSON:")).toBe(true);
+	});
+});
+
+test("fake model tool marker answers with the tool result", async () => {
+	await withFakeServer(async (baseUrl) => {
+		const response = await modelCallMessages(baseUrl, [
+			{ role: "user", content: `[tool note {"action":"list"}][2026-11-26 14:53 -06:00 · app]` },
+			{
+				role: "assistant",
+				content: null,
+				tool_calls: [{
+					id: "call-verify-note",
+					type: "function",
+					function: { name: "note", arguments: '{"action":"list"}' },
+				}],
+			},
+			{ role: "tool", content: '{"notes":[]}', tool_call_id: "call-verify-note" },
+		]);
+		expect(response.choices[0]?.message.tool_calls).toBeUndefined();
+		expect(response.choices[0]?.message.content).toBe('Tool result: {"notes":[]}');
+	});
+});
+
 test("fake model does not treat an ask tap message as an open marker", async () => {
 	await withFakeServer(async (baseUrl) => {
 		const response = await modelCall(baseUrl, "[ask] Q → 9:00[2026-11-26 14:53 -06:00 · app]");

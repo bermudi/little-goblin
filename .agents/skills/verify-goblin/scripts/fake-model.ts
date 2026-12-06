@@ -522,6 +522,22 @@ const server = Bun.serve({
 					action: "create", title: noteMatch[1]!.trim(), body: "Verification note.",
 				}, parsed.data.stream === true);
 			}
+			const toolMatch = /\[tool ([a-z_]+) (\{.*\})\]/s.exec(lastUserText);
+			if (toolMatch !== null) {
+				let args: unknown;
+				try {
+					args = JSON.parse(toolMatch[2]!);
+				} catch (error) {
+					reply = `verify-reply: bad [tool] marker JSON: ${error instanceof Error ? error.message : String(error)}`;
+				}
+				if (args !== undefined) {
+					if (typeof args !== "object" || args === null || Array.isArray(args)) {
+						reply = "verify-reply: bad [tool] marker JSON: not a JSON object";
+					} else {
+						return toolCallResponse(toolMatch[1]!, args as Json, parsed.data.stream === true);
+					}
+				}
+			}
 			const delegateMatch = /\[delegate (\S+) (\S+) ([^\]]+)\]/.exec(lastUserText);
 			if (delegateMatch !== null) {
 				return toolCallResponse(
@@ -539,6 +555,10 @@ const server = Bun.serve({
 		if (toolAfterLastUser && askMarker !== null) reply = "Asked.";
 		if (toolAfterLastUser && askCloseMarker !== null) reply = `Closed ${askCloseMarker[1]}.`;
 		if (toolAfterLastUser && secretMarker !== null) reply = "Waiting for the private API key form.";
+		if (toolAfterLastUser && /\[tool [a-z_]+ \{.*\}\]/s.test(lastUserText)) {
+			const lastToolText = textOf(parsed.data.messages.findLast((message) => message.role === "tool")?.content);
+			reply = `Tool result: ${lastToolText.slice(0, 2000)}`;
+		}
 		if (parsed.data.stream !== true) {
 			return Response.json({
 				id: "verify",

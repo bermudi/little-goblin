@@ -13,11 +13,20 @@
 //   bun run try list            show every instance from this machine
 
 import { Database } from "bun:sqlite";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	renameSync,
+	statSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { z } from "zod";
-import { startupAction, withNameLock } from "./coordination.ts";
+import { nextLogName, startupAction, withNameLock } from "./coordination.ts";
 import { hcSessionForHome, stopHcCore } from "../../../../src/hc.ts";
 import { fakeTaskShare, prepareFakeTaskPass } from "../../../../src/testkit/prepare-fake-task-pass.ts";
 
@@ -114,16 +123,22 @@ function ownsPid(pid: number, marker: string): boolean {
 	}
 }
 
-function isolatedEnv(home: string, name: string): Record<string, string> {
+interface IsolationFlags {
+	fakeMail: boolean;
+	fakeTaskPass: boolean;
+	delegation: boolean;
+}
+
+function isolatedEnv(home: string, name: string, flags: IsolationFlags): Record<string, string> {
 	const path = process.env.PATH ?? "/usr/bin";
 	return {
-		PATH: process.env.GOBLIN_TRY_TASK_SECRETS === "1" ? `${join(home, "fake-task-bin")}:${path}` : path,
+		PATH: flags.fakeTaskPass ? `${join(home, "fake-task-bin")}:${path}` : path,
 		HOME: join(home, "user-home"),
 		GOBLIN_HOME: home,
 		GOBLIN_VERIFY_INSTANCE: name,
 		TMPDIR: join(home, "tmp"),
-		...(fakeMail ? { GOBLIN_VERIFY_MAIL: "1" } : {}),
-		...(process.env.GOBLIN_VERIFY_DELEGATION === "1"
+		...(flags.fakeMail ? { GOBLIN_VERIFY_MAIL: "1" } : {}),
+		...(flags.delegation
 			? {
 					CODEX_HOME: join(home, "user-home", ".codex"),
 					...(process.env.DBUS_SESSION_BUS_ADDRESS !== undefined
@@ -341,6 +356,102 @@ function stopHc(home: string): void {
 	stopHcCore(binary, hcSessionForHome(home));
 }
 
+async function startGoblin(
+	name: string,
+	home: string,
+	env: Record<string, string>,
+	mail: boolean,
+): Promise<{ pid: number; port: number; url: string }> {
+	const marker = `GOBLIN_VERIFY_INSTANCE=${name}`;
+	const logPath = join(home, "goblin.stdout");
+	const stderrPath = join(home, "goblin.stderr");
+	const goblin = Bun.spawn(
+		[
+			"bun", "--no-env-file",
+			...(mail ? ["--preload", join(import.meta.dir, "fake-mail-fetch.ts")] : []),
+			join(REPO, "src/index.ts"),
+		],
+		{
+			cwd: home,
+			env: mail ? { ...env, GOBLIN_VERIFY_MAIL_ORIGIN: `http://127.0.0.1:${Number(readFileSync(join(home, "fake-port"), "utf8"))}` } : env,
+			stdin: "ignore",
+			stdout: Bun.file(logPath),
+			stderr: Bun.file(stderrPath),
+		},
+	);
+	goblin.unref();
+
+	try {
+		const port = await waitFor("goblin to boot", () => {
+			if (goblin.exitCode !== null) throw new Error(`goblin exited with ${goblin.exitCode}`);
+			return bootedPort(logPath);
+		});
+		const url = `http://127.0.0.1:${port}/app/`;
+		await waitFor("the app to be usable", async () => ((await usable(url)) ? true : null));
+		return { pid: goblin.pid, port, url };
+	} catch (error) {
+		stop(goblin.pid, marker);
+		const stderr = readFileSync(stderrPath, "utf8").slice(-2000);
+		throw new Error(`${String(error)}\nscratch kept at ${home}\n${stderr}`);
+	}
+}
+
+async function restartUnlocked(name: string, kill: boolean): Promise<string | null> {
+	const state = readState(name);
+	if (state === null) return `no instance named ${name}`;
+	const marker = `GOBLIN_VERIFY_INSTANCE=${name}`;
+	if (!ownsPid(state.fakePid, marker)) {
+		return `${name}'s fake model is not running; start a fresh instance with: bun run try ${name}`;
+	}
+	const current = checkoutIdentity();
+	const home = state.home;
+	const wasOurs = ownsPid(state.goblinPid, marker);
+	if (wasOurs) {
+		process.kill(state.goblinPid, kill ? "SIGKILL" : "SIGTERM");
+		await waitFor(`${name} to stop`, () => (ownsPid(state.goblinPid, marker) ? null : true));
+	}
+	note(
+		`${name} ${kill ? "killed" : "stopped"}${wasOurs ? "" : " (it was already stopped)"}; home kept at ${home}`,
+	);
+	prepareCheckout();
+	const files = readdirSync(home);
+	const stdoutPath = nextLogName(files, "goblin.stdout");
+	const stderrPath = nextLogName(files, "goblin.stderr");
+	if (existsSync(join(home, "goblin.stdout"))) renameSync(join(home, "goblin.stdout"), join(home, stdoutPath));
+	if (existsSync(join(home, "goblin.stderr"))) renameSync(join(home, "goblin.stderr"), join(home, stderrPath));
+	note(`old logs kept as ${stdoutPath} and ${stderrPath}`);
+	const env = isolatedEnv(home, name, {
+		fakeMail: state.fakeMail,
+		fakeTaskPass: state.fakeTaskPass,
+		delegation: state.hcSession !== undefined,
+	});
+	let goblin: { pid: number; port: number; url: string };
+	try {
+		goblin = await startGoblin(name, home, env, state.fakeMail);
+	} catch (error) {
+		return String(error);
+	}
+	if (current.commit !== state.commit || current.dirty !== state.dirty) {
+		note(`${name} restarted on ${current.commit.slice(0, 8)} (was ${state.commit.slice(0, 8)})`);
+	}
+	const next: State = {
+		name,
+		...current,
+		home,
+		port: goblin.port,
+		url: goblin.url,
+		goblinPid: goblin.pid,
+		fakePid: state.fakePid,
+		fakeMail: state.fakeMail,
+		fakeTaskPass: state.fakeTaskPass,
+		...(state.hcSession !== undefined ? { hcSession: state.hcSession } : {}),
+	};
+	writeFileSync(stateFile(name), `${JSON.stringify(next, null, 2)}\n`);
+	note(`stop it with: bun run try down ${name}`);
+	process.stdout.write(`${goblin.url}\n`);
+	return null;
+}
+
 async function upUnlocked(name: string, real: { conversation: string | null } | null): Promise<void> {
 	if (fakeMail && real !== null) fail("the mail fixture cannot run with a copy of the real database");
 	const current = checkoutIdentity();
@@ -373,7 +484,11 @@ async function upUnlocked(name: string, real: { conversation: string | null } | 
 	const home = join(SCRATCH, name);
 	mkdirSync(home, { recursive: true });
 	mkdirSync(evidenceDir(name), { recursive: true });
-	const env = isolatedEnv(home, name);
+	const env = isolatedEnv(home, name, {
+		fakeMail,
+		fakeTaskPass,
+		delegation: process.env.GOBLIN_VERIFY_DELEGATION === "1",
+	});
 	const marker = `GOBLIN_VERIFY_INSTANCE=${name}`;
 
 	const fakePortFile = join(home, "fake-port");
@@ -396,33 +511,15 @@ async function upUnlocked(name: string, real: { conversation: string | null } | 
 	seedHome(home, fakePort);
 	if (real !== null) copyRealDb(home);
 	const hcSession = process.env.GOBLIN_VERIFY_DELEGATION === "1" ? hcSessionForHome(home) : undefined;
-	const logPath = join(home, "goblin.stdout");
-	const goblin = Bun.spawn([
-		"bun", "--no-env-file",
-		...(fakeMail ? ["--preload", join(import.meta.dir, "fake-mail-fetch.ts")] : []),
-		join(REPO, "src/index.ts"),
-	], {
-		cwd: home,
-		env: fakeMail ? { ...env, GOBLIN_VERIFY_MAIL_ORIGIN: `http://127.0.0.1:${fakePort}` } : env,
-		stdin: "ignore",
-		stdout: Bun.file(logPath),
-		stderr: Bun.file(join(home, "goblin.stderr")),
-	});
-	goblin.unref();
 
 	try {
-		const port = await waitFor("goblin to boot", () => {
-			if (goblin.exitCode !== null) throw new Error(`goblin exited with ${goblin.exitCode}`);
-			return bootedPort(logPath);
-		});
-		const url = `http://127.0.0.1:${port}/app/`;
-		await waitFor("the app to be usable", async () => ((await usable(url)) ? true : null));
+		const goblin = await startGoblin(name, home, env, fakeMail);
 		const state: State = {
 			name,
 			...current,
 			home,
-			port,
-			url,
+			port: goblin.port,
+			url: goblin.url,
 			goblinPid: goblin.pid,
 			fakePid: fake.pid,
 			fakeMail,
@@ -433,13 +530,11 @@ async function upUnlocked(name: string, real: { conversation: string | null } | 
 		note(`stop it with: bun run try down ${name}`);
 		note(`evidence goes in: ${evidenceDir(name)}`);
 		const conversation = real?.conversation;
-		process.stdout.write(`${conversation ? `${url}c/${conversation}` : url}\n`);
+		process.stdout.write(`${conversation ? `${goblin.url}c/${conversation}` : goblin.url}\n`);
 	} catch (error) {
-		stop(goblin.pid, marker);
 		stop(fake.pid, marker);
 		if (hcSession !== undefined) stopHc(home);
-		const stderr = readFileSync(join(home, "goblin.stderr"), "utf8").slice(-2000);
-		fail(`${String(error)}\nscratch kept at ${home}\n${stderr}`);
+		fail(String(error));
 	}
 }
 
@@ -452,6 +547,19 @@ async function up(name: string, real: { conversation: string | null } | null): P
 			waited = true;
 		}
 	});
+}
+
+async function restart(name: string, kill: boolean): Promise<void> {
+	mkdirSync(SCRATCH, { recursive: true });
+	let waited = false;
+	const problem = await withNameLock(lockFile(name), () => restartUnlocked(name, kill), () => {
+		if (!waited) {
+			note(`${name} waiting for another startup to finish`);
+			waited = true;
+		}
+	});
+	if (problem !== null) fail(problem);
+	process.exit(0);
 }
 
 async function status(name: string): Promise<void> {
@@ -503,6 +611,7 @@ function list(): void {
 const args = process.argv.slice(2);
 const [first, second] = args;
 if (first === "status") await status(checkName(second ?? "default"));
+else if (first === "restart") await restart(checkName(second === "--kill" ? "default" : (second ?? "default")), args.includes("--kill"));
 else if (first === "down") down(checkName(second ?? "default"));
 else if (first === "list") list();
 else {

@@ -56,6 +56,12 @@ bun run try status <name>
 
 Read-only. It checks both processes are ours, the home isn't the real one, the checkout path, commit and clean/dirty state still match, and the app and API answer. Run it first whenever something looks off. A checkout mismatch means the instance is stale; the next `try <name>` automatically restarts it.
 
+```sh
+bun run try restart <name> [--kill]
+```
+
+Stops goblin and starts it again on the same home and data; the fake model keeps running. It runs the current checkout's code, so it also tests an upgrade. `--kill` sends SIGKILL instead, to test crash recovery. The old logs stay as `goblin.stdout.<n>` and `goblin.stderr.<n>` in the home. It needs the instance's fake model to be alive: after `try down` or a dead fake model, start fresh with `bun run try <name>`.
+
 ## Drive
 
 Use `agent-browser` with a session named after the instance. It's headless and has its own profile. See the `agent-browser` skill for the full command list.
@@ -111,7 +117,7 @@ bun run try <name>
 
 The operator can open the URL directly in a browser on this machine. Tell them what to click first.
 
-Before you send a URL, put in the data the feature needs (projects, chats, notes) and screenshot that exact URL. A restart after a new commit starts with an empty home, so add the data again after every restart. A URL to an empty app is not a way to try it (2026-11-22).
+Before you send a URL, put in the data the feature needs (projects, chats, notes) and screenshot that exact URL. `try <name>` after a new commit starts with an empty home, so add the data again after it; `try restart <name>` keeps the home and the data. A URL to an empty app is not a way to try it (2026-11-22).
 
 ## Cleanup
 

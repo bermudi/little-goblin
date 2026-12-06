@@ -490,7 +490,7 @@ describe("app live feed", () => {
 		await settle();
 		bump("/api/app/skills", {
 			skills: [],
-			proposed: [{ name: "triage", files: [], diff: { kind: "new" } }],
+			proposed: [{ name: "triage", files: [], diff: { kind: "new", files: [], unchanged: [] } }],
 			usage: [],
 		});
 		await announce("/api/app/skills", "skills");

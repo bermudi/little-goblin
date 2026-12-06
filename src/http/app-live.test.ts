@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openDelegations } from "../delegations.ts";
 import { startMailApproval } from "../mail-approval.ts";
@@ -434,8 +434,9 @@ describe("app live feed", () => {
 		const { http, call, appDeps, home } = setup({ token: APP_TOKEN_NAME });
 		appDeps.operator = skillOperator(home);
 		proposeSkill(home);
-		const big = join(home, "live-skills-proposed", "live-skill", "big.bin");
-		writeFileSync(big, Buffer.alloc(2 * 1024 * 1024 + 1));
+		const locked = join(home, "live-skills-proposed", "live-skill", "locked.md");
+		writeFileSync(locked, "locked");
+		chmodSync(locked, 0o000);
 		let warnings = 0;
 		setLogFile(join(home, "live-proposal.log"));
 		setLogWriter((_path, line) => {
@@ -450,7 +451,7 @@ describe("app live feed", () => {
 			await moved(events, 1, "conversations", first.conversations, "chat announced");
 			expect(events.at(-1)!.versions.attention).toBe(first.attention);
 			expect(warnings).toBe(1);
-			writeFileSync(big, "small");
+			chmodSync(locked, 0o644);
 			await moved(events, 1, "attention", first.attention, "attention recovered");
 			expect(events.at(-1)!.versions.attention).not.toStartWith("error:");
 			await reader.cancel();

@@ -346,6 +346,14 @@ async function usable(url: string): Promise<boolean> {
 	}
 }
 
+function errorText(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
+function logTail(path: string): string {
+	return existsSync(path) ? readFileSync(path, "utf8").slice(-2000) : "";
+}
+
 function stop(pid: number, marker: string): void {
 	if (ownsPid(pid, marker)) process.kill(pid, "SIGTERM");
 }
@@ -391,8 +399,7 @@ async function startGoblin(
 		return { pid: goblin.pid, port, url };
 	} catch (error) {
 		stop(goblin.pid, marker);
-		const stderr = readFileSync(stderrPath, "utf8").slice(-2000);
-		throw new Error(`${String(error)}\nscratch kept at ${home}\n${stderr}`);
+		throw new Error(`${errorText(error)}\nscratch kept at ${home}\n${logTail(logPath)}${logTail(stderrPath)}`);
 	}
 }
 
@@ -429,7 +436,7 @@ async function restartUnlocked(name: string, kill: boolean): Promise<string | nu
 	try {
 		goblin = await startGoblin(name, home, env, state.fakeMail);
 	} catch (error) {
-		return String(error);
+		return errorText(error);
 	}
 	if (current.commit !== state.commit || current.dirty !== state.dirty) {
 		note(`${name} restarted on ${current.commit.slice(0, 8)} (was ${state.commit.slice(0, 8)})`);
@@ -477,6 +484,11 @@ async function upUnlocked(name: string, real: { conversation: string | null } | 
 			);
 		} else {
 			note(`${name} restarting: previous instance is stopped`);
+			stop(existing.fakePid, `GOBLIN_VERIFY_INSTANCE=${name}`);
+			if (existing.hcSession !== undefined) stopHc(existing.home);
+			await waitFor(`${name}'s old fake model to stop`, () =>
+				ownsPid(existing.fakePid, `GOBLIN_VERIFY_INSTANCE=${name}`) ? null : true,
+			);
 		}
 		run(["trash", join(SCRATCH, name)], SCRATCH);
 	}
@@ -534,7 +546,7 @@ async function upUnlocked(name: string, real: { conversation: string | null } | 
 	} catch (error) {
 		stop(fake.pid, marker);
 		if (hcSession !== undefined) stopHc(home);
-		fail(String(error));
+		fail(errorText(error));
 	}
 }
 

@@ -770,6 +770,85 @@ describe("app chat", () => {
 		}
 	});
 
+	test("a file part whose url the model pipeline refuses is refused at the boundary, not stored", async () => {
+		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
+		const send = (id: string, url: string) =>
+			call("/api/app/chat", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					conversationId: "app/file-url-01",
+					message: {
+						id,
+						role: "user",
+						parts: [{ type: "file", mediaType: "text/plain", url, filename: "ref.txt" }],
+					},
+				}),
+			});
+		try {
+			await call("/api/app/conversations", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ id: "file-url-01" }),
+			});
+			const localFile = await send("m-file-scheme", "file:///etc/hostname");
+			expect(localFile.status).toBe(422);
+			expect(((await localFile.json()) as { error: string }).error).toContain("URL scheme must be http, https, or data, got file:");
+			const localhost = await send("m-localhost", "http://localhost/x.png");
+			expect(localhost.status).toBe(422);
+			expect(((await localhost.json()) as { error: string }).error).toContain("URL with hostname localhost is not allowed");
+			const unparseable = await send("m-unparseable", "not a url");
+			expect(unparseable.status).toBe(422);
+			await sleep(300);
+			expect(store.history("app/file-url-01")).toEqual([]);
+			const next = await call("/api/app/chat", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					conversationId: "app/file-url-01",
+					message: { id: "m-next", role: "user", parts: [{ type: "text", text: "hi" }] },
+				}),
+			});
+			expect(next.status).toBe(202);
+			await next.text();
+			await waitUntil(() => store.history("app/file-url-01").length === 2, "next turn settles");
+			expect(store.history("app/file-url-01").map((m) => m.role)).toEqual(["user", "assistant"]);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("a file part with a data url is admitted and stored", async () => {
+		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
+		const url = "data:image/png;base64,iVBORw0KGgo=";
+		try {
+			await call("/api/app/conversations", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ id: "file-data-01" }),
+			});
+			const res = await call("/api/app/chat", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					conversationId: "app/file-data-01",
+					message: {
+						id: "m-data",
+						role: "user",
+						parts: [{ type: "file", mediaType: "image/png", url }],
+					},
+				}),
+			});
+			expect(res.status).toBe(202);
+			await res.text();
+			const stored = store.history("app/file-data-01");
+			expect(stored[0]?.role).toBe("user");
+			expect((stored[0]!.parts[0] as { url: string }).url).toBe(url);
+		} finally {
+			http.stop();
+		}
+	});
+
 	for (const make of adapters) test(`${engineName(make)}: generated files and voice notes persist durably and stream live`, async () => {
 		const work = tmpDir("goblin-app-media-");
 		writeFileSync(join(work, "note.txt"), "file-bytes");

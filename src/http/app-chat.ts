@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { buildLearnPrompt } from "../learn.ts";
 import type { Message } from "../message.ts";
 import { z } from "zod";
+import { validateDownloadUrl } from "@ai-sdk/provider-utils";
 import { CHAT_NOTE_NOTICE_PART, NotePinsRefused } from "../chat-note-pins.ts";
 import {
 	ATTACHMENT_PART,
@@ -99,6 +100,16 @@ const chatBody = z
 										code: "custom",
 										path: [i],
 										message: "a file part carries string mediaType and url",
+									});
+									continue;
+								}
+								try {
+									validateDownloadUrl(p.url);
+								} catch (err) {
+									ctx.addIssue({
+										code: "custom",
+										path: [i, "url"],
+										message: err instanceof Error ? err.message : String(err),
 									});
 								}
 								continue;

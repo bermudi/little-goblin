@@ -149,8 +149,39 @@ describe("listSkills", () => {
 		writeRel("skills-proposed/img/a.bin", "ab\0ce");
 		const [p] = listSkills(join(home, "skills"), join(home, "skills-proposed")).proposed;
 		expect(p!.diff.files).toEqual([
-			{ path: "a.bin", status: "changed", binary: true, added: 0, removed: 0, lines: [] },
+			{ path: "a.bin", status: "changed", binary: true, tooLarge: null, added: 0, removed: 0, lines: [] },
 		]);
+	});
+
+	test("an oversized file in an update is changed by size only, never unchanged", () => {
+		writeRel("skills/big/SKILL.md", "x");
+		writeRel("skills/big/big.txt", "small");
+		writeRel("skills-proposed/big/SKILL.md", "x");
+		writeFileSync(join(home, "skills-proposed/big/big.txt"), Buffer.alloc(2 * 1024 * 1024 + 1, 0x61));
+		const [p] = listSkills(join(home, "skills"), join(home, "skills-proposed")).proposed;
+		expect(p!.diff.kind).toBe("update");
+		expect(p!.diff.files.find((f) => f.path === "big.txt")).toMatchObject({
+			status: "changed",
+			tooLarge: 2 * 1024 * 1024 + 1,
+			lines: [],
+		});
+		expect(p!.diff.unchanged).not.toContain("big.txt");
+	});
+
+	test("one oversized proposal file does not hide the other proposals", () => {
+		writeRel("skills-proposed/good/SKILL.md", "---\ndescription: good\n---\nsmall");
+		mkdirSync(join(home, "skills-proposed/big"));
+		writeFileSync(join(home, "skills-proposed/big/SKILL.md"), "---\ndescription: big\n---\nsmall too");
+		writeFileSync(join(home, "skills-proposed/big/big.txt"), Buffer.alloc(2 * 1024 * 1024 + 1, 0x61));
+		const res = listSkills(join(home, "skills"), join(home, "skills-proposed"));
+		expect(res.proposed.map((p) => p.name)).toEqual(["big", "good"]);
+		const byName = new Map(res.proposed.map((p) => [p.name, p.diff]));
+		expect(byName.get("big")!.files.find((f) => f.path === "big.txt")).toMatchObject({
+			status: "added",
+			tooLarge: 2 * 1024 * 1024 + 1,
+			lines: [],
+		});
+		expect(byName.get("good")!.files.filter((f) => f.tooLarge !== null).map((f) => f.path)).toEqual([]);
 	});
 
 	test("an identical proposal is an update with no changed files", () => {

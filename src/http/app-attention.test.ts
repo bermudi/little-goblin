@@ -97,6 +97,32 @@ describe("app attention", () => {
 		store.close();
 	});
 
+	test("one oversized proposal file does not hide the other skill proposals", () => {
+		const dirs = mkdtempSync(join(tmpdir(), "goblin-attention-"));
+		mkdirSync(join(dirs, "skills-proposed", "good"), { recursive: true });
+		writeFileSync(join(dirs, "skills-proposed", "good", "SKILL.md"), "# good\n");
+		mkdirSync(join(dirs, "skills-proposed", "big"));
+		writeFileSync(join(dirs, "skills-proposed", "big", "SKILL.md"), "# big\n");
+		writeFileSync(join(dirs, "skills-proposed", "big", "big.txt"), Buffer.alloc(2 * 1024 * 1024 + 1, 0x61));
+		const body = attentionBody({
+			operator: {
+				skillSources: {
+					forConversation: () => [],
+					forgetConversation: () => 0,
+					managedNames: () => new Set(),
+					skillsDir: join(dirs, "skills"),
+					proposedDir: join(dirs, "skills-proposed"),
+					usagePath: join(dirs, "skill-usage.json"),
+					archiveDir: join(dirs, "skills-archive"),
+				},
+			},
+		});
+		expect(body.items.filter((i) => i.kind === "skill-proposal").map((i) => i.id).sort()).toEqual([
+			"skill-proposal:big",
+			"skill-proposal:good",
+		]);
+	});
+
 	test("projects the durable owners and names unwired seams", async () => {
 		const dirs = mkdtempSync(join(tmpdir(), "goblin-attention-"));
 		const proposed = join(dirs, "skills-proposed", "watcher");

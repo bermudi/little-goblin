@@ -22,7 +22,7 @@ import { join, sep } from "node:path";
 import { loadCatalog, parseSkill, readHead } from "./agent/skills.ts";
 import { LEVELS, type LogLevel, log } from "./log.ts";
 import { readSkillUsage } from "./skill-usage.ts";
-import { diffSkill, type SkillDiff } from "./skill-diff.ts";
+import { diffSkill, type SkillDiff, type SkillTreeFile } from "./skill-diff.ts";
 
 // ---------- skills ----------
 
@@ -240,7 +240,7 @@ export function listSkillDir(dir: string): OperatorSkillItem[] {
 
 // Every file of one real (non-linked) skill dir, read as bytes through
 // the same containment wall as the viewer. null: no such skill dir.
-function readSkillTree(base: string, name: string): Map<string, Buffer> | null {
+function readSkillTree(base: string, name: string): Map<string, SkillTreeFile> | null {
 	try {
 		if (!lstatSync(join(base, name)).isDirectory()) return null;
 	} catch (e) {
@@ -251,15 +251,13 @@ function readSkillTree(base: string, name: string): Map<string, Buffer> | null {
 	if (skillDir === null) return null;
 	const rels: string[] = [];
 	listFilesUnder(skillDir, "", 1, rels);
-	const files = new Map<string, Buffer>();
+	const files = new Map<string, SkillTreeFile>();
 	for (const rel of rels) {
 		const full = contained(skillDir, rel);
 		if (full === null) continue;
 		try {
 			const size = statSync(full).size;
-			if (size > TEXT_VIEW_CAP)
-				throw new Error(`file too large to diff (${size} bytes): ${name}/${rel}`);
-			files.set(rel, readFileSync(full));
+			files.set(rel, size > TEXT_VIEW_CAP ? { tooLarge: size } : readFileSync(full));
 		} catch (e) {
 			if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
 		}

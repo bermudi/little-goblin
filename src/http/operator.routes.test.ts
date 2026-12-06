@@ -96,6 +96,32 @@ describe("state viewer routes", () => {
 			expect(body.catalog[0]!.bodyBytes).toBeGreaterThan(0);
 		});
 	});
+
+	test("skills lists every proposal when one holds an oversized file", async () => {
+		mkdirSync(join(home, "workspace/skills-proposed/good"), { recursive: true });
+		writeFileSync(
+			join(home, "workspace/skills-proposed/good/SKILL.md"),
+			"---\nname: good\ndescription: fine\n---\nsmall",
+		);
+		mkdirSync(join(home, "workspace/skills-proposed/big"));
+		writeFileSync(
+			join(home, "workspace/skills-proposed/big/SKILL.md"),
+			"---\nname: big\ndescription: too big\n---\nsmall",
+		);
+		writeFileSync(
+			join(home, "workspace/skills-proposed/big/big.txt"),
+			Buffer.alloc(2 * 1024 * 1024 + 1, 0x61),
+		);
+		const r = await get("skills");
+		expect(r.status).toBe(200);
+		const body = (await r.json()) as {
+			proposed: Array<{ name: string; diff: { files: Array<{ path: string; tooLarge: number | null }> } }>;
+		};
+		expect(body.proposed.map((p) => p.name)).toEqual(["big", "good"]);
+		const big = body.proposed.find((p) => p.name === "big")!.diff.files.find((f) => f.path === "big.txt");
+		expect(big!.tooLarge).toBe(2 * 1024 * 1024 + 1);
+	});
+
 	test("skills/catalog includes manual-only entries", () => {
 		mkdirSync(join(home, "workspace/skills/secret"), { recursive: true });
 		writeFileSync(

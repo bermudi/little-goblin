@@ -222,6 +222,46 @@ test("a skill without frontmatter still lists, saying it has no description", as
 	expect(container.querySelector(".dt-row")?.textContent).toContain("No description");
 });
 
+test("an oversized file in an update says so and the proposal can still be discarded", async () => {
+	const skills = join(home, "skills");
+	const proposed = join(home, "proposed");
+	writeSkill(skills, "weather", "Old.", "live body", ["refs.md", "small"]);
+	writeSkill(proposed, "weather", "New.", "live body", ["refs.md", "small"]);
+	writeFileSync(join(proposed, "weather", "blob.txt"), Buffer.alloc(2 * 1024 * 1024 + 1, 0x61));
+	const posts: { name: string; action: string }[] = [];
+	diskServer(skills, proposed, posts);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<SkillsView token={null} />)));
+	const card = container.querySelector(".skill-proposal")!;
+	expect(card.querySelector(".op-item-title")?.textContent).toBe("weather");
+	const entry = [...card.querySelectorAll(".skill-diff-file")].find((d) =>
+		d.querySelector("summary")?.textContent?.startsWith("blob.txt"),
+	)!;
+	expect(entry.querySelector("summary")?.textContent).toBe("blob.txt — added");
+	expect(entry.textContent).toContain("too large to show (2.0 MB) — no line diff");
+	expect(entry.querySelector(".diff-line")).toBeNull();
+	const discard = button(card, "Discard update")!;
+	expect(discard.disabled).toBe(false);
+	await act(async () => discard.click());
+	expect(posts).toEqual([{ name: "weather", action: "discard" }]);
+	expect(existsSync(join(proposed, "weather"))).toBe(false);
+});
+
+test("an oversized file in a new proposal is named under the new-skill line", async () => {
+	const skills = join(home, "skills");
+	const proposed = join(home, "proposed");
+	writeSkill(proposed, "tide", "Read tide tables.", "tide body", ["blob.txt", "x"]);
+	writeFileSync(join(proposed, "tide", "blob.txt"), Buffer.alloc(2 * 1024 * 1024 + 1, 0x61));
+	diskServer(skills, proposed);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<SkillsView token={null} />)));
+	const card = container.querySelector(".skill-proposal")!;
+	expect(card.querySelector(".pill")?.textContent).toBe("new");
+	expect(card.textContent).toContain("New skill — no installed copy to compare.");
+	expect(card.textContent).toContain("blob.txt is too large to show (2.0 MB).");
+	expect(button(card, "Discard")).toBeDefined();
+});
+
 test("a slow file response never overwrites a newer selection", async () => {
 	const skills = join(home, "skills");
 	writeSkill(skills, "weather", "d", "a body", ["b.md", "b body"]);

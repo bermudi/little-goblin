@@ -136,7 +136,18 @@ function FileSource({
 // install decision needs (#162), open without a click.
 function SkillDiffPanel({ diff }: { diff: SkillDiff }) {
 	if (diff.kind === "new") {
-		return <p className="empty">New skill — no installed copy to compare. Its files are below.</p>;
+		return (
+			<>
+				<p className="empty">New skill — no installed copy to compare. Its files are below.</p>
+				{diff.files
+					.filter((f) => f.tooLarge !== null)
+					.map((f) => (
+						<p key={f.path} className="empty">
+							{f.path} is too large to show ({bytes(f.tooLarge!)}).
+						</p>
+					))}
+			</>
+		);
 	}
 	if (diff.files.length === 0) {
 		return <p className="empty">No file differs from the installed copy.</p>;
@@ -151,9 +162,11 @@ function SkillDiffPanel({ diff }: { diff: SkillDiff }) {
 				<details key={f.path} className="skill-diff-file" open>
 					<summary>
 						{f.path} — {f.status}
-						{!f.binary && ` (+${f.added} −${f.removed})`}
+						{f.tooLarge === null && !f.binary && ` (+${f.added} −${f.removed})`}
 					</summary>
-					{f.binary ? (
+					{f.tooLarge !== null ? (
+						<p className="empty">too large to show ({bytes(f.tooLarge)}) — no line diff</p>
+					) : f.binary ? (
 						<p className="empty">binary file — no line diff</p>
 					) : (
 						<DiffView lines={f.lines} />

@@ -334,9 +334,20 @@ export async function routeLaneMessage(
 		}
 		return laneContinued(lane, current, "fallback", gapMinutes);
 	}
-	const afterCheck = vanished();
-	if (afterCheck !== null) return afterCheck;
 	const probability = decision.answers["follow_up"] ?? 1;
+	const afterCheck = vanished();
+	if (afterCheck !== null) {
+		log.info("follow-up check", {
+			...lane.logs.fields,
+			conversation: current.id,
+			probability,
+			ms: Date.now() - started,
+			inputTokens: decision.inputTokens,
+			cost: decision.cost,
+			outcome: "vanished",
+		});
+		return afterCheck;
+	}
 	if (!stillRouteable()) {
 		log.info("follow-up check superseded by navigation", {
 			...lane.logs.fields,

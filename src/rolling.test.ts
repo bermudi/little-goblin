@@ -14,6 +14,7 @@ import {
 	type RollDeps,
 } from "./rolling.ts";
 import { tmpDb } from "./testkit.ts";
+import { setLogFile, setLogWriter } from "./log.ts";
 
 interface GateCall {
 	state: string;
@@ -345,6 +346,9 @@ describe("routeDmMessage", () => {
 				gate: () => gate,
 				now: anHourHence,
 			};
+			const captured: string[] = [];
+			setLogFile("roll-vanished-test.log");
+			setLogWriter((_path, line) => captured.push(line));
 			try {
 				const r = await routeDmMessage(deps, 7, "hello");
 				await deleted.promise;
@@ -353,7 +357,15 @@ describe("routeDmMessage", () => {
 				expect(r.decidedBy).toBe("first");
 				expect(r.conv.id).not.toBe(current.id);
 				expect(store.currentDm(7)?.id).toBe(r.conv.id);
+				const checks = captured
+					.map((line) => JSON.parse(line) as { msg: string; outcome?: string; kind?: string })
+					.filter((entry) => entry.msg === "follow-up check");
+				expect(checks).toHaveLength(1);
+				if (outcome === "decides") expect(checks[0]?.outcome).toBe("vanished");
+				else expect(checks[0]?.kind).toBe("timeout");
 			} finally {
+				setLogFile(null);
+				setLogWriter(null);
 				store.close();
 			}
 		});

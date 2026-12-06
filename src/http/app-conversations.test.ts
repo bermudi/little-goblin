@@ -2609,4 +2609,45 @@ describe("patches racing a delete", () => {
 			}
 		});
 	}
+
+	test("a memory flag PATCH compares against the flag saved while its body was read", async () => {
+		const { http, store, configRef, appDeps } = setup();
+		let release: () => void = () => {};
+		let entered: () => void = () => {};
+		const waiting = new Promise<void>((r) => {
+			release = r;
+		});
+		const reading = new Promise<void>((r) => {
+			entered = r;
+		});
+		class HeldRequest extends Request {
+			override json = async (): Promise<unknown> => {
+				entered();
+				await waiting;
+				return { memoryExcluded: true };
+			};
+		}
+		try {
+			const conv = store.resolve(appAddress("held"), "/work", configRef.current);
+			store.setMeta(conv.id, { memoryExcluded: true });
+			const url = new URL("http://localhost/api/app/conversations/held/memory");
+			const pending = handleAppApi(
+				new HeldRequest(url.href, { method: "PATCH", headers: { "content-type": "application/json" } }),
+				url,
+				undefined,
+				appDeps,
+			);
+			await reading;
+			store.setMeta(conv.id, { memoryExcluded: false });
+			release();
+			const res = await pending;
+			expect(res.status).toBe(200);
+			expect(((await res.json()) as { memoryExcluded: boolean }).memoryExcluded).toBe(true);
+			expect(store.get(conv.id)?.memoryExcluded).toBe(true);
+		} finally {
+			release();
+			http.stop();
+			store.close();
+		}
+	});
 });

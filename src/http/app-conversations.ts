@@ -541,7 +541,8 @@ export async function handleConversationsRoute(
 		} catch {
 			return Response.json({ error: "bad json" }, { status: 400, headers: NO_STORE });
 		}
-		if (store.get(convId.id) === null) {
+		const fresh = store.get(convId.id);
+		if (fresh === null) {
 			return Response.json({ error: "no such conversation" }, { status: 404, headers: NO_STORE });
 		}
 		const parsed = memoryBody.safeParse(json);
@@ -552,7 +553,7 @@ export async function handleConversationsRoute(
 			);
 		}
 		let cancelled = 0;
-		if (parsed.data.memoryExcluded !== conv.memoryExcluded) {
+		if (parsed.data.memoryExcluded !== fresh.memoryExcluded) {
 			// A flag write, not a settings change: no epoch bump — a running
 			// turn finishes, its retention refused at the land-time gate.
 			store.setMeta(convId.id, {

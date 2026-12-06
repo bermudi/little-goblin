@@ -250,4 +250,53 @@ describe("generic summaries", () => {
 		expect(shortJson(value)).toBe('{\n  "n": 1\n}');
 		expect(reads).toBe(1);
 	});
+
+	test("shortJson matches JSON.stringify with indent 2", () => {
+		const fixtures: unknown[] = [
+			{ a: 1 },
+			[],
+			{},
+			[1, "two", null, true, { x: [] }],
+			{
+				u: undefined,
+				f: () => 1,
+				n: NaN,
+				i: Infinity,
+				d: new Date(0),
+				nested: { deep: [1, [2, [3]]] },
+			},
+			[undefined, () => 1, Symbol("s")],
+			{ s: "é\u2028\"q\"\n" },
+			{ boxed: new Number(3), b: new Boolean(false), t: new String("x") },
+			{ k: { toJSON: (key: string) => key } },
+			[{ toJSON: (key: string) => key }],
+		];
+		for (const fixture of fixtures) {
+			expect(shortJson(fixture)).toBe(JSON.stringify(fixture, null, 2));
+		}
+	});
+
+	test("shortJson clips a long value to its first max chars (#825)", () => {
+		const v = Array.from({ length: 2000 }, (_, i) => ({ i, name: "x".repeat(10) }));
+		const full = JSON.stringify(v, null, 2);
+		expect(shortJson(v, 4000)).toBe(`${full.slice(0, 4000)}\n[… more]`);
+	});
+
+	test("shortJson on a 100,000-deep value costs memory by max, not by depth (#825)", () => {
+		const before = process.memoryUsage().rss;
+		let deep: unknown = [];
+		for (let i = 0; i < 100_000; i++) deep = [deep];
+		const out = shortJson(deep);
+		expect(out.startsWith("[\n  [\n    [")).toBe(true);
+		expect(out.endsWith("\n[… more]")).toBe(true);
+		expect(out.length).toBe(4000 + "\n[… more]".length);
+		expect(process.memoryUsage().rss - before).toBeLessThan(64 * 1024 * 1024);
+	});
+
+	test("shortJson on a huge string inside a value costs memory by max (#825)", () => {
+		const out = shortJson({ s: "a".repeat(10_000_000) });
+		expect(out.startsWith('{\n  "s": "aaaa')).toBe(true);
+		expect(out.endsWith("\n[… more]")).toBe(true);
+		expect(out.length).toBe(4000 + "\n[… more]".length);
+	});
 });

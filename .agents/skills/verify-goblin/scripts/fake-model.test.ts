@@ -149,6 +149,26 @@ test("fake model tool marker answers with the tool result", async () => {
 	});
 });
 
+test("fake model tool marker says when it cuts a long tool result", async () => {
+	await withFakeServer(async (baseUrl) => {
+		const long = "x".repeat(2500);
+		const response = await modelCallMessages(baseUrl, [
+			{ role: "user", content: `[tool note {"action":"read","id":1}]` },
+			{
+				role: "assistant",
+				content: null,
+				tool_calls: [{
+					id: "call-verify-note",
+					type: "function",
+					function: { name: "note", arguments: '{"action":"read","id":1}' },
+				}],
+			},
+			{ role: "tool", content: long, tool_call_id: "call-verify-note" },
+		]);
+		expect(response.choices[0]?.message.content).toBe(`Tool result: ${"x".repeat(2000)}\n[cut at 2000 of 2500 chars]`);
+	});
+});
+
 test("fake model does not treat an ask tap message as an open marker", async () => {
 	await withFakeServer(async (baseUrl) => {
 		const response = await modelCall(baseUrl, "[ask] Q → 9:00[2026-11-26 14:53 -06:00 · app]");

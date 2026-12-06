@@ -430,13 +430,12 @@ describe("app live feed", () => {
 		}
 	});
 
-	test("an unreadable skill proposal keeps its error through database changes and recovers", async () => {
+	test("an unreadable proposals folder keeps its error through database changes and recovers", async () => {
 		const { http, call, appDeps, home } = setup({ token: APP_TOKEN_NAME });
 		appDeps.operator = skillOperator(home);
 		proposeSkill(home);
-		const locked = join(home, "live-skills-proposed", "live-skill", "locked.md");
-		writeFileSync(locked, "locked");
-		chmodSync(locked, 0o000);
+		const proposedDir = join(home, "live-skills-proposed");
+		chmodSync(proposedDir, 0o000);
 		let warnings = 0;
 		setLogFile(join(home, "live-proposal.log"));
 		setLogWriter((_path, line) => {
@@ -451,12 +450,13 @@ describe("app live feed", () => {
 			await moved(events, 1, "conversations", first.conversations, "chat announced");
 			expect(events.at(-1)!.versions.attention).toBe(first.attention);
 			expect(warnings).toBe(1);
-			chmodSync(locked, 0o644);
+			chmodSync(proposedDir, 0o755);
 			await moved(events, 1, "attention", first.attention, "attention recovered");
 			expect(events.at(-1)!.versions.attention).not.toStartWith("error:");
 			await reader.cancel();
 			await pump;
 		} finally {
+			chmodSync(proposedDir, 0o755);
 			setLogFile(null);
 			setLogWriter(null);
 			http.stop();

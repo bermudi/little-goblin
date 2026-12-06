@@ -18,7 +18,7 @@ import {
 	type Stats,
 	statSync,
 } from "node:fs";
-import { join, sep } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 import { loadCatalog, parseSkill, readHead } from "./agent/skills.ts";
 import { LEVELS, type LogLevel, log } from "./log.ts";
 import { readSkillUsage } from "./skill-usage.ts";
@@ -40,9 +40,8 @@ export interface OperatorSkillItem {
 }
 
 /** A parked proposal plus what it changes against the installed skill. */
-export interface ProposedSkillItem extends OperatorSkillItem {
-	diff: SkillDiff;
-}
+export type ProposedSkillItem = OperatorSkillItem &
+	({ diff: SkillDiff; unreadable: null } | { diff: null; unreadable: string });
 
 export interface SkillsResponse {
 	skills: OperatorSkillItem[];
@@ -195,47 +194,51 @@ export function listSkillDir(dir: string): OperatorSkillItem[] {
 	const items: OperatorSkillItem[] = [];
 	for (const entry of entries) {
 		if (!entry.isDirectory()) continue;
-		const skillDir = join(dir, entry.name);
-		const files: string[] = [];
-		const truncated = listFilesUnder(skillDir, "", 1, files);
-		files.sort((a, b) => {
-			if (a === "SKILL.md") return -1;
-			if (b === "SKILL.md") return 1;
-			return a.localeCompare(b);
-		});
-		let sizeBytes = 0;
-		for (const f of files) {
-			try {
-				sizeBytes += statSync(join(skillDir, f)).size;
-			} catch (e) {
-				// ENOENT raced the walk; anything else is a real read
-				// failure, not an empty catalog.
-				if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-			}
-		}
-		let updatedAt: string | null = null;
-		try {
-			updatedAt = statSync(join(skillDir, "SKILL.md")).mtime.toISOString();
-		} catch (e) {
-			if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-			try {
-				updatedAt = statSync(skillDir).mtime.toISOString();
-			} catch (e2) {
-				// Dir vanished mid-walk — list it without a timestamp.
-				if ((e2 as NodeJS.ErrnoException).code !== "ENOENT") throw e2;
-			}
-		}
-		items.push({
-			name: entry.name,
-			files,
-			sizeBytes,
-			updatedAt,
-			truncated,
-			description: skillDescription(join(skillDir, "SKILL.md")),
-		});
+		items.push(skillItem(dir, entry.name));
 	}
 	items.sort((a, b) => a.name.localeCompare(b.name));
 	return items;
+}
+
+function skillItem(dir: string, name: string): OperatorSkillItem {
+	const skillDir = join(dir, name);
+	const files: string[] = [];
+	const truncated = listFilesUnder(skillDir, "", 1, files);
+	files.sort((a, b) => {
+		if (a === "SKILL.md") return -1;
+		if (b === "SKILL.md") return 1;
+		return a.localeCompare(b);
+	});
+	let sizeBytes = 0;
+	for (const f of files) {
+		try {
+			sizeBytes += statSync(join(skillDir, f)).size;
+		} catch (e) {
+			// ENOENT raced the walk; anything else is a real read
+			// failure, not an empty catalog.
+			if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+		}
+	}
+	let updatedAt: string | null = null;
+	try {
+		updatedAt = statSync(join(skillDir, "SKILL.md")).mtime.toISOString();
+	} catch (e) {
+		if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+		try {
+			updatedAt = statSync(skillDir).mtime.toISOString();
+		} catch (e2) {
+			// Dir vanished mid-walk — list it without a timestamp.
+			if ((e2 as NodeJS.ErrnoException).code !== "ENOENT") throw e2;
+		}
+	}
+	return {
+		name,
+		files,
+		sizeBytes,
+		updatedAt,
+		truncated,
+		description: skillDescription(join(skillDir, "SKILL.md")),
+	};
 }
 
 // Every file of one real (non-linked) skill dir, read as bytes through
@@ -265,15 +268,78 @@ function readSkillTree(base: string, name: string): Map<string, SkillTreeFile> |
 	return files;
 }
 
+function fileWithin(dirs: readonly string[], path: string): string | null {
+	for (const dir of dirs) {
+		const rel = relative(dir, path);
+		if (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`)) return rel;
+	}
+	return null;
+}
+
+function unreadableProposal(err: unknown, skillsDir: string, proposedDir: string): string {
+	const e = err as NodeJS.ErrnoException;
+	const what =
+		e.code === "EACCES" || e.code === "EPERM"
+			? "permission denied"
+			: typeof e.code === "string"
+				? e.code
+				: e.message;
+	const file = typeof e.path === "string" ? fileWithin([proposedDir, skillsDir], e.path) : null;
+	return file === null
+		? `This proposal can't be read (${what}).`
+		: `This proposal can't be read (${what} on ${file}).`;
+}
+
+const loggedUnreadable = new Map<string, string>();
+
 /** Parked proposals, each diffed against the installed skill of its name. */
 export function listProposedSkills(skillsDir: string, proposedDir: string): ProposedSkillItem[] {
-	const items: ProposedSkillItem[] = [];
-	for (const item of listSkillDir(proposedDir)) {
-		const proposed = readSkillTree(proposedDir, item.name);
-		// Vanished between the listing and the read — decided meanwhile.
-		if (proposed === null) continue;
-		items.push({ ...item, diff: diffSkill(readSkillTree(skillsDir, item.name), proposed) });
+	let entries: Dirent[];
+	try {
+		entries = readdirSync(proposedDir, { withFileTypes: true });
+	} catch (e) {
+		if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+		throw e;
 	}
+	const items: ProposedSkillItem[] = [];
+	const problems = new Set<string>();
+	for (const entry of entries) {
+		if (!entry.isDirectory()) continue;
+		const { name } = entry;
+		try {
+			const item = skillItem(proposedDir, name);
+			const proposed = readSkillTree(proposedDir, name);
+			// Vanished between the listing and the read — decided meanwhile.
+			if (proposed === null) continue;
+			items.push({
+				...item,
+				diff: diffSkill(readSkillTree(skillsDir, name), proposed),
+				unreadable: null,
+			});
+		} catch (err) {
+			const unreadable = unreadableProposal(err, skillsDir, proposedDir);
+			const key = `${proposedDir}\0${name}`;
+			problems.add(key);
+			if (loggedUnreadable.get(key) !== unreadable) {
+				log.warn("skill proposal unreadable", { name, reason: unreadable });
+				loggedUnreadable.set(key, unreadable);
+			}
+			items.push({
+				name,
+				files: [],
+				sizeBytes: 0,
+				updatedAt: null,
+				truncated: false,
+				description: null,
+				diff: null,
+				unreadable,
+			});
+		}
+	}
+	for (const key of loggedUnreadable.keys()) {
+		if (key.startsWith(`${proposedDir}\0`) && !problems.has(key)) loggedUnreadable.delete(key);
+	}
+	items.sort((a, b) => a.name.localeCompare(b.name));
 	return items;
 }
 
@@ -365,6 +431,17 @@ function contained(base: string, rel: string): string | null {
 	return full;
 }
 
+export class FileTooLargeError extends Error {
+	readonly rel: string;
+	readonly size: number;
+
+	constructor(rel: string, size: number) {
+		super(`file too large to view (${size} bytes): ${rel}`);
+		this.rel = rel;
+		this.size = size;
+	}
+}
+
 // Oversized files throw — surface, never silently truncate.
 export function readStateFile(base: string, rel: string): string | null {
 	const full = contained(base, rel);
@@ -378,7 +455,7 @@ export function readStateFile(base: string, rel: string): string | null {
 	}
 	if (!st.isFile()) return null;
 	if (st.size > TEXT_VIEW_CAP) {
-		throw new Error(`file too large to view (${st.size} bytes): ${rel}`);
+		throw new FileTooLargeError(rel, st.size);
 	}
 	try {
 		return readFileSync(full, "utf8");

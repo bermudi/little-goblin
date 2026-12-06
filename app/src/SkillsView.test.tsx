@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Window } from "happy-dom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { decideSkillProposal } from "../../src/skill-decisions.ts";
-import { listSkills, readSkillFile } from "../../src/stateview.ts";
+import { FileTooLargeError, listSkills, readSkillFile, type SkillFileResponse } from "../../src/stateview.ts";
 import { SkillsView } from "./SkillsView.tsx";
 import { withLive } from "./testkit.ts";
 
@@ -83,13 +83,23 @@ function diskServer(
 				const origin = url.searchParams.get("origin");
 				if (origin !== "skills" && origin !== "proposed")
 					return Response.json({ error: "bad origin" }, { status: 400 });
-				const file = readSkillFile(
-					skills,
-					proposed,
-					origin,
-					url.searchParams.get("name") ?? "",
-					url.searchParams.get("path") ?? "",
-				);
+				let file: SkillFileResponse | null;
+				try {
+					file = readSkillFile(
+						skills,
+						proposed,
+						origin,
+						url.searchParams.get("name") ?? "",
+						url.searchParams.get("path") ?? "",
+					);
+				} catch (err) {
+					if (err instanceof FileTooLargeError)
+						return Response.json(
+							{ error: `${err.rel} is too large to show (${(err.size / 1048576).toFixed(1)} MB)` },
+							{ status: 413 },
+						);
+					throw err;
+				}
 				return file === null
 					? Response.json({ error: "not found" }, { status: 404 })
 					: Response.json(file);
@@ -259,6 +269,54 @@ test("an oversized file in a new proposal is named under the new-skill line", as
 	expect(card.querySelector(".pill")?.textContent).toBe("new");
 	expect(card.textContent).toContain("New skill — no installed copy to compare.");
 	expect(card.textContent).toContain("blob.txt is too large to show (2.0 MB).");
+	expect(button(card, "Discard")).toBeDefined();
+});
+
+test("an unreadable proposal says why, offers only Discard, and the discard works", async () => {
+	const skills = join(home, "skills");
+	const proposed = join(home, "proposed");
+	writeSkill(skills, "weather", "Old.", "live body");
+	writeSkill(proposed, "weather", "New.", "updated body");
+	const notes = join(proposed, "weather", "notes.md");
+	writeFileSync(notes, "secret");
+	chmodSync(notes, 0o000);
+	const posts: { name: string; action: string }[] = [];
+	diskServer(skills, proposed, posts);
+	root = createRoot(container);
+	try {
+		await act(async () => root?.render(withLive(<SkillsView token={null} />)));
+		const card = container.querySelector(".skill-proposal")!;
+		expect(card.querySelector(".op-item-title")?.textContent).toBe("weather");
+		expect(card.querySelector(".error")?.textContent).toBe(
+			"This proposal can't be read (permission denied on weather/notes.md).",
+		);
+		expect(card.querySelector(".skill-diff")).toBeNull();
+		expect(card.querySelector(".skill-files")).toBeNull();
+		expect(card.querySelector(".pill")?.textContent ?? "").not.toContain("update");
+		expect(button(card, "Install update")).toBeUndefined();
+		expect(button(card, "Install")).toBeUndefined();
+		const discard = button(card, "Discard");
+		expect(discard).toBeDefined();
+		await act(async () => discard?.click());
+		expect(posts).toEqual([{ name: "weather", action: "discard" }]);
+		expect(existsSync(join(proposed, "weather"))).toBe(false);
+	} finally {
+		if (existsSync(notes)) chmodSync(notes, 0o644);
+	}
+});
+
+test("an oversized SKILL.md in a new proposal shows the reason instead of internal", async () => {
+	const skills = join(home, "skills");
+	const proposed = join(home, "proposed");
+	writeSkill(proposed, "tide", "Read tide tables.", "tide body");
+	writeFileSync(join(proposed, "tide", "SKILL.md"), Buffer.alloc(2 * 1024 * 1024 + 1, 0x61));
+	diskServer(skills, proposed);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<SkillsView token={null} />)));
+	const card = container.querySelector(".skill-proposal")!;
+	expect(card.querySelector(".op-item-title")?.textContent).toBe("tide");
+	expect(card.querySelector(".error")?.textContent).toBe("SKILL.md is too large to show (2.0 MB)");
+	expect(card.querySelector("pre")).toBeNull();
 	expect(button(card, "Discard")).toBeDefined();
 });
 

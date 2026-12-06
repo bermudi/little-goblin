@@ -196,8 +196,8 @@ export function ProposalCard({
 	onDecided(): void;
 	children?: ReactNode;
 }) {
-	const isUpdate = proposal.diff.kind === "update";
-	const reader = useSkillFile(token, "proposed", proposal, !isUpdate);
+	const isUpdate = proposal.diff?.kind === "update";
+	const reader = useSkillFile(token, "proposed", proposal, proposal.diff?.kind === "new");
 	const [deciding, setDeciding] = useState(false);
 	const [err, setErr] = useState<string | null>(null);
 
@@ -216,27 +216,45 @@ export function ProposalCard({
 
 	return (
 		<div className="approval-card skill-proposal">
-			<div className="op-item-head">
-				<span className="op-item-title">{proposal.name}</span>
-				<span className={isUpdate ? "pill warn" : "pill"}>{isUpdate ? "update" : "new"}</span>
-			</div>
-			<p className="skill-desc prose">
-				<Description skill={proposal} />
-			</p>
-			{proposal.truncated && <p className="empty">file list truncated — the diff is incomplete</p>}
-			<SkillDiffPanel diff={proposal.diff} />
-			<FileList files={proposal.files} current={reader.file} onOpen={reader.open} />
-			<FileSource file={reader.file} content={reader.content} err={reader.err} />
-			{children}
-			<div className="approval-actions skill-decide">
-				<button type="button" disabled={deciding} onClick={() => decide("install")}>
-					{isUpdate ? "Install update" : "Install"}
-				</button>
-				<button type="button" disabled={deciding} onClick={() => decide("discard")}>
-					{isUpdate ? "Discard update" : "Discard"}
-				</button>
-			</div>
-			{err !== null && <p className="error">{err}</p>}
+			{proposal.unreadable !== null ? (
+				<>
+					<div className="op-item-head">
+						<span className="op-item-title">{proposal.name}</span>
+					</div>
+					<p className="error">{proposal.unreadable}</p>
+					{children}
+					<div className="approval-actions skill-decide">
+						<button type="button" disabled={deciding} onClick={() => decide("discard")}>
+							Discard
+						</button>
+					</div>
+					{err !== null && <p className="error">{err}</p>}
+				</>
+			) : (
+				<>
+					<div className="op-item-head">
+						<span className="op-item-title">{proposal.name}</span>
+						<span className={isUpdate ? "pill warn" : "pill"}>{isUpdate ? "update" : "new"}</span>
+					</div>
+					<p className="skill-desc prose">
+						<Description skill={proposal} />
+					</p>
+					{proposal.truncated && <p className="empty">file list truncated — the diff is incomplete</p>}
+					<SkillDiffPanel diff={proposal.diff} />
+					<FileList files={proposal.files} current={reader.file} onOpen={reader.open} />
+					<FileSource file={reader.file} content={reader.content} err={reader.err} />
+					{children}
+					<div className="approval-actions skill-decide">
+						<button type="button" disabled={deciding} onClick={() => decide("install")}>
+							{isUpdate ? "Install update" : "Install"}
+						</button>
+						<button type="button" disabled={deciding} onClick={() => decide("discard")}>
+							{isUpdate ? "Discard update" : "Discard"}
+						</button>
+					</div>
+					{err !== null && <p className="error">{err}</p>}
+				</>
+			)}
 		</div>
 	);
 }
@@ -366,7 +384,7 @@ export function SkillsView({ token }: { token: string | null }) {
 			</>
 		);
 	}
-	const updates = d.proposed.filter((p) => p.diff.kind === "update").length;
+	const updates = d.proposed.filter((p) => p.diff?.kind === "update").length;
 	const usage = new Map((d.usage ?? []).map((u) => [u.skill, u]));
 	const stale = (d.usage ?? []).filter((u) => u.state === "stale").length;
 	return (

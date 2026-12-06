@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openStore } from "../conversation.ts";
@@ -121,6 +121,41 @@ describe("app attention", () => {
 			"skill-proposal:big",
 			"skill-proposal:good",
 		]);
+	});
+
+	test("an unreadable proposal is still an attention item, in plain words", () => {
+		const dirs = mkdtempSync(join(tmpdir(), "goblin-attention-"));
+		mkdirSync(join(dirs, "skills-proposed", "good"), { recursive: true });
+		writeFileSync(join(dirs, "skills-proposed", "good", "SKILL.md"), "# good\n");
+		mkdirSync(join(dirs, "skills-proposed", "locked"));
+		writeFileSync(join(dirs, "skills-proposed", "locked", "SKILL.md"), "# locked\n");
+		const notes = join(dirs, "skills-proposed", "locked", "notes.md");
+		writeFileSync(notes, "secret");
+		chmodSync(notes, 0o000);
+		try {
+			const body = attentionBody({
+				operator: {
+					skillSources: {
+						forConversation: () => [],
+						forgetConversation: () => 0,
+						managedNames: () => new Set(),
+						skillsDir: join(dirs, "skills"),
+						proposedDir: join(dirs, "skills-proposed"),
+						usagePath: join(dirs, "skill-usage.json"),
+						archiveDir: join(dirs, "skills-archive"),
+					},
+				},
+			});
+			const skillItems = body.items.filter((i) => i.kind === "skill-proposal");
+			expect(skillItems.map((i) => i.id).sort()).toEqual(["skill-proposal:good", "skill-proposal:locked"]);
+			expect(skillItems.find((i) => i.id === "skill-proposal:good")?.title).toBe("New skill — good");
+			const locked = skillItems.find((i) => i.id === "skill-proposal:locked");
+			expect(locked?.title).toBe("Unreadable skill proposal — locked");
+			expect(locked?.detail).toBe("This proposal can't be read (permission denied on locked/notes.md).");
+			expect(locked?.target).toEqual({ kind: "page", page: "skills" });
+		} finally {
+			chmodSync(notes, 0o644);
+		}
 	});
 
 	test("projects the durable owners and names unwired seams", async () => {

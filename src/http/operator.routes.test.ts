@@ -118,8 +118,20 @@ describe("state viewer routes", () => {
 			proposed: Array<{ name: string; diff: { files: Array<{ path: string; tooLarge: number | null }> } }>;
 		};
 		expect(body.proposed.map((p) => p.name)).toEqual(["big", "good"]);
-		const big = body.proposed.find((p) => p.name === "big")!.diff.files.find((f) => f.path === "big.txt");
-		expect(big!.tooLarge).toBe(2 * 1024 * 1024 + 1);
+		const big = body.proposed.find((p) => p.name === "big")?.diff?.files.find((f) => f.path === "big.txt");
+		expect(big?.tooLarge).toBe(2 * 1024 * 1024 + 1);
+	});
+
+	test("skills/file answers 413 in plain words for an oversized file", async () => {
+		mkdirSync(join(home, "workspace/skills-proposed/big"), { recursive: true });
+		writeFileSync(join(home, "workspace/skills-proposed/big/SKILL.md"), "---\nname: big\n---\nsmall");
+		writeFileSync(
+			join(home, "workspace/skills-proposed/big/big.txt"),
+			Buffer.alloc(2 * 1024 * 1024 + 1, 0x61),
+		);
+		const res = await getWithQuery("skills/file", "origin=proposed&name=big&path=big.txt");
+		expect(res.status).toBe(413);
+		expect(await res.json()).toEqual({ error: "big.txt is too large to show (2.0 MB)" });
 	});
 
 	test("skills/catalog includes manual-only entries", () => {

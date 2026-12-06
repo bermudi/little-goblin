@@ -551,8 +551,9 @@ const server = Bun.serve({
 		if (toolAfterLastUser && secretMarker !== null) reply = "Waiting for the private API key form.";
 		if (toolAfterLastUser && /\[tool [a-z_]+ \{.*\}\]/s.test(lastUserText)) {
 			const lastToolText = textOf(parsed.data.messages.findLast((message) => message.role === "tool")?.content);
-			reply = lastToolText.length > 2000
-				? `Tool result: ${lastToolText.slice(0, 2000)}\n[cut at 2000 of ${lastToolText.length} chars]`
+			const chars = Array.from(lastToolText);
+			reply = chars.length > 2000
+				? `Tool result: ${chars.slice(0, 2000).join("")}\n[cut at 2000 of ${chars.length} chars]`
 				: `Tool result: ${lastToolText}`;
 		}
 		if (parsed.data.stream !== true) {

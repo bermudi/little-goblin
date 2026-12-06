@@ -479,6 +479,26 @@ describe("hosted web_search mount", () => {
 		expect("bot" in rigTools(config, app, { ...frozen, sources: [BOT_TOOL_SOURCE] }, undefined, { botProposals: proposals })(app)).toBe(true);
 	});
 
+	test("a chat converted into a bot is no longer offered the bot-proposal tool", () => {
+		const home = useHome("goblin-converted-bot-tool-");
+		const store = openStore(join(home, "goblin.sqlite"));
+		try {
+			const chat = store.resolve(appAddress("workshop"), paths.workspace());
+			store.setMeta(chat.id, { persona: "personal" });
+			store.savePromptSnapshot(chat.id, "frozen", ["SOUL.md", BOT_TOOL_SOURCE]);
+			const tools = () => {
+				const current = store.get(chat.id) as Conversation;
+				return rigTools(cfgFor("off"), current, null, undefined, { store, botProposals: {} as BotProposals })(current);
+			};
+			expect("bot" in tools()).toBe(true);
+			expect(store.bots.convertSideChat(chat.id, "Workshop", Date.now(), () => false).kind).toBe("converted");
+			expect("bot" in tools()).toBe(false);
+			expect(store.promptSnapshot(chat.id)).toEqual({ text: "frozen", sources: ["SOUL.md", BOT_TOOL_SOURCE] });
+		} finally {
+			store.close();
+		}
+	});
+
 	test("guests keep web_search exactly like local search", () => {
 		expect(policyOf("web_search").guestSandbox).toBe(true);
 		expect(policyOf("search").guestSandbox).toBe(true);

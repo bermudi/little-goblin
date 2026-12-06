@@ -21,7 +21,7 @@ import { resolveSkillProposal, type SkillDecision } from "../skill-decisions.ts"
 import { SkillSources } from "../skill-provenance.ts";
 import { handleOperatorRoute } from "./operator.ts";
 import type { OperatorActor, OperatorDeps } from "./operator-deps.ts";
-import type { MemorySavesResponse, MemoryStatusResponse } from "./operator-wire.ts";
+import type { MemoryForgetThreadResponse, MemorySavesResponse, MemoryStatusResponse } from "./operator-wire.ts";
 
 const ACTOR: OperatorActor = { via: "app" };
 
@@ -1366,6 +1366,33 @@ describe("memory/status and memory/saves routes (#163)", () => {
 			store.close();
 		}
 	});
+
+	describe("memory upstream failures (#718)", () => {
+		const PERMANENT =
+			"memory failed: Hindsight auth failure (HTTP 401) — retrying won't help; check memory's key, address and log";
+		test.each([
+			[new HindsightError("auth", 401), 502, PERMANENT],
+			[new HindsightError("transport"), 503, "memory unavailable — try again later"],
+			[new HindsightError("http", 500), 503, "memory unavailable — try again later"],
+			[
+				new HindsightError("http", 404),
+				502,
+				"memory failed: Hindsight http failure (HTTP 404) — retrying won't help; check memory's key, address and log",
+			],
+		] as const)("memory/saves answers a %s failure with %i", async (err, status, error) => {
+			const { d, store } = wired();
+			try {
+				const client = d.memory?.client;
+				if (client === undefined) throw new Error("expected wired memory");
+				client.listDocuments = () => Promise.reject(err);
+				const res = await getRoute(d, "memory/saves");
+				expect(res?.status).toBe(status);
+				expect(await res?.json()).toEqual({ error });
+			} finally {
+				store.close();
+			}
+		});
+	});
 });
 
 describe("memory/forget-thread route", () => {
@@ -1379,7 +1406,7 @@ describe("memory/forget-thread route", () => {
 
 	function forgetThreadDeps(
 		items: MemoryDocSummary[],
-		failDelete?: (id: string) => boolean,
+		failDelete?: (id: string) => HindsightError | undefined,
 	): { d: OperatorDeps; store: ReturnType<typeof openStore>; deleted: string[] } {
 		const store = openStore(join(home, "goblin.sqlite"));
 		const deleted: string[] = [];
@@ -1392,7 +1419,8 @@ describe("memory/forget-thread route", () => {
 					offset: o.offset,
 				}),
 			deleteDocument: (id: string) => {
-				if (failDelete?.(id)) return Promise.reject(new HindsightError("http", 500));
+				const failure = failDelete?.(id);
+				if (failure !== undefined) return Promise.reject(failure);
 				deleted.push(id);
 				return Promise.resolve();
 			},
@@ -1484,7 +1512,7 @@ describe("memory/forget-thread route", () => {
 	test("one failed document is reported and the rest still forget", async () => {
 		const { d, store, deleted } = forgetThreadDeps(
 			[summary("exchange/app/1/1/a"), summary("exchange/app/1/2/b")],
-			(id) => id === "exchange/app/1/2/b",
+			(id) => (id === "exchange/app/1/2/b" ? new HindsightError("http", 500) : undefined),
 		);
 		try {
 			const res = await postForgetThread({ conversation: "app/1" }, d);
@@ -1496,6 +1524,25 @@ describe("memory/forget-thread route", () => {
 				remaining: 1,
 			});
 			expect(deleted).toEqual(["exchange/app/1/1/a"]);
+		} finally {
+			store.close();
+		}
+	});
+
+	test("a permanent failure names its kind; a retryable one keeps the retry hint", async () => {
+		const { d, store } = forgetThreadDeps(
+			[summary("exchange/app/1/1/a"), summary("exchange/app/1/2/b")],
+			(id) => (id === "exchange/app/1/1/a" ? new HindsightError("auth", 401) : new HindsightError("timeout")),
+		);
+		try {
+			const res = await postForgetThread({ conversation: "app/1" }, d);
+			expect(res?.status).toBe(200);
+			const body = (await res?.json()) as MemoryForgetThreadResponse;
+			expect(body.failed.map((f) => f.error)).toEqual([
+				"memory failed: Hindsight auth failure (HTTP 401) — retrying won't help; check memory's key, address and log",
+				"memory unavailable — try again later",
+			]);
+			expect(body.forgotten).toBe(0);
 		} finally {
 			store.close();
 		}

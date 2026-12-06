@@ -541,6 +541,9 @@ export async function handleConversationsRoute(
 		} catch {
 			return Response.json({ error: "bad json" }, { status: 400, headers: NO_STORE });
 		}
+		if (store.get(convId.id) === null) {
+			return Response.json({ error: "no such conversation" }, { status: 404, headers: NO_STORE });
+		}
 		const parsed = memoryBody.safeParse(json);
 		if (!parsed.success) {
 			return Response.json(
@@ -1150,6 +1153,9 @@ export async function handleConversationsRoute(
 				json = await req.json();
 			} catch {
 				return Response.json({ error: "bad json" }, { status: 400, headers: NO_STORE });
+			}
+			if (store.get(convId.id) === null) {
+				return Response.json({ error: "no such conversation" }, { status: 404, headers: NO_STORE });
 			}
 			const parsed = convPatchBody.safeParse(json);
 			if (!parsed.success) {

@@ -682,6 +682,11 @@ export async function handleChatRoute(
 		}
 		if (conv === null) throw new Error(`rolling route did not resolve a conversation`);
 
+		if (store.get(conv.id) === null) {
+			log.info("app send dropped: conversation deleted during intake", { conversation: conv.id });
+			return Response.json({ error: "no such conversation" }, { status: 404, headers: NO_STORE });
+		}
+
 		if (deps.titleFor !== undefined && conv.title === null) {
 			const parts = message.parts as Message["parts"];
 			const firstText = hasInlineParts(parts)

@@ -324,6 +324,41 @@ describe("routeDmMessage", () => {
 		store.close();
 	});
 
+	for (const outcome of ["decides", "fails"] as const) {
+		test(`a chat deleted during the check starts a fresh one when the check ${outcome}`, async () => {
+			const store = openStore(tmpDb("goblin-roll-test-"));
+			const current = store.rollDm(7, "/w");
+			store.append(current.id, [msg("user", "q"), msg("assistant", "a")]);
+			const deleted = Promise.withResolvers<void>();
+			const gate: Pick<System1Client, "decide"> = {
+				decide: async () => {
+					store.deleteConversation(current.id);
+					deleted.resolve();
+					if (outcome === "fails") throw new System1Error("timeout");
+					return { answers: { follow_up: 1 }, inputTokens: null, cost: null };
+				},
+			};
+			const deps: RollDeps = {
+				store,
+				runtime: { busy: () => false },
+				gapMinutes: () => 45,
+				gate: () => gate,
+				now: anHourHence,
+			};
+			try {
+				const r = await routeDmMessage(deps, 7, "hello");
+				await deleted.promise;
+				expect(store.get(current.id)).toBeNull();
+				expect(r.rolled).toBe(true);
+				expect(r.decidedBy).toBe("first");
+				expect(r.conv.id).not.toBe(current.id);
+				expect(store.currentDm(7)?.id).toBe(r.conv.id);
+			} finally {
+				store.close();
+			}
+		});
+	}
+
 	test("a roll during a failing check joins the new current, not the stale one", async () => {
 		const store = openStore(tmpDb("goblin-roll-test-"));
 		const racingGate: Pick<System1Client, "decide"> = {

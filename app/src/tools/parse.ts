@@ -251,15 +251,19 @@ function prettyJson(value: unknown, max: number): string {
 	const quoted = (text: string): string =>
 		JSON.stringify(text.length > max ? text.slice(0, max + 1) : text) ?? '""';
 
-	const write = (value: unknown, key: string, depth: number): void => {
-		if (stopped) return;
+	const resolve = (value: unknown, key: string): unknown => {
 		if (typeof value === "object" && value !== null) {
 			const toJSON = (value as Record<string, unknown>).toJSON;
 			if (typeof toJSON === "function") value = toJSON.call(value, key);
 		}
 		if (value instanceof Number || value instanceof String || value instanceof Boolean) {
-			value = value.valueOf();
+			return value.valueOf();
 		}
+		return value;
+	};
+
+	const write = (value: unknown, depth: number): void => {
+		if (stopped) return;
 		if (typeof value === "bigint") throw new TypeError("BigInt");
 		if (typeof value === "string") {
 			emit(quoted(value));
@@ -287,7 +291,7 @@ function prettyJson(value: unknown, max: number): string {
 		let opened = false;
 		for (let i = 0; i < count && !stopped; i++) {
 			const k = keyAt(i);
-			const v = source[k];
+			const v = resolve(source[k], k);
 			if (!array && isSkipped(v)) continue;
 			if (opened) emit(",");
 			if (!opened) {
@@ -295,14 +299,14 @@ function prettyJson(value: unknown, max: number): string {
 				opened = true;
 			}
 			emit(`\n${"  ".repeat(depth + 1)}${array ? "" : `${quoted(k)}: `}`);
-			write(v, k, depth + 1);
+			write(v, depth + 1);
 		}
 		if (!opened) emit(array ? "[]" : "{}");
 		else emit(`\n${"  ".repeat(depth)}${array ? "]" : "}"}`);
 		stack.pop();
 	};
 
-	write(value, "", 0);
+	write(resolve(value, ""), 0);
 	if (stopped) return `${parts.join("").slice(0, max)}${MORE}`;
 	return parts.join("");
 }

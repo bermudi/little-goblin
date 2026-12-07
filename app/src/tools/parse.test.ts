@@ -270,6 +270,9 @@ describe("generic summaries", () => {
 			{ boxed: new Number(3), b: new Boolean(false), t: new String("x") },
 			{ k: { toJSON: (key: string) => key } },
 			[{ toJSON: (key: string) => key }],
+			{ a: 1, k: { toJSON: () => undefined } },
+			{ f: { toJSON: () => () => 1 }, s: { toJSON: () => Symbol("s") }, b: 2 },
+			[{ toJSON: () => undefined }, { toJSON: () => () => 1 }],
 		];
 		for (const fixture of fixtures) {
 			expect(shortJson(fixture)).toBe(JSON.stringify(fixture, null, 2));

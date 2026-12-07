@@ -3,6 +3,7 @@ package io.github.bermudi.goblin;
 import android.content.ContentResolver;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.pm.ProviderInfo;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
@@ -49,7 +50,9 @@ public class MainActivity extends BridgeActivity {
         } else {
             sharePlugin = (GoblinSharePlugin) bridge.getPlugin("GoblinShare").getInstance();
             if (isShareIntent(getIntent())) {
-                handleShare(getIntent(), false);
+                if (savedInstanceState == null) {
+                    handleShare(getIntent(), false);
+                }
             } else if (!launchFromLink) {
                 handleLink(linkFrom(getIntent()));
             }
@@ -148,8 +151,7 @@ public class MainActivity extends BridgeActivity {
         }
         String authority = uri.getAuthority();
         if (authority != null) {
-            android.content.pm.ProviderInfo provider =
-                getPackageManager().resolveContentProvider(authority, 0);
+            ProviderInfo provider = getPackageManager().resolveContentProvider(authority, 0);
             if (provider != null && getPackageName().equals(provider.packageName)) {
                 throw new IOException("Shared URI belongs to this app");
             }

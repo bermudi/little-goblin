@@ -11,7 +11,7 @@ android {
     namespace = "io.github.bermudi.goblin"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "io.github.bermudi.goblin"
+        applicationId "dev.bermudi.little_goblin"
         minSdkVersion rootProject.ext.minSdkVersion
         versionCode 1
         versionName "1.0"

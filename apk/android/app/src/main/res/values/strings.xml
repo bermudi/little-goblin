@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">Goblin</string>
     <string name="title_activity_main">Goblin</string>
-    <string name="package_name">io.github.bermudi.goblin</string>
+    <string name="package_name">dev.bermudi.little_goblin</string>
     <string name="custom_url_scheme">io.github.bermudi.goblin</string>
     <string name="setup_title">Goblin server address</string>
     <string name="setup_hint">The address where your Goblin answers.</string>

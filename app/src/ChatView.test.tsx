@@ -2798,6 +2798,386 @@ describe("ChatView stop returns waiting input (issue #941)", () => {
     expect(notSentSection?.textContent).toContain("lost text");
   });
 
+  test("a failed stop alert clears when the server says the turn ended, and stays cleared", async () => {
+    const encoder = new TextEncoder();
+    let send: (event: string) => void = () => {};
+    const eventsStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"type":"state","live":true}\n\n'));
+        send = (event) => controller.enqueue(encoder.encode(`data: ${event}\n\n`));
+      },
+    });
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages"))
+          return jsonResponse({ messages: [], ratings: [], rateableMessageIds: [] });
+        if (url.endsWith("/events"))
+          return new Response(eventsStream, {
+            headers: { "content-type": "text/event-stream" },
+          });
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url.endsWith("/pending")) return jsonResponse({ items: [] });
+        if (url.endsWith("/stop"))
+          return jsonResponse({ error: "stop exploded" }, 500);
+        return configResponse();
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    const alertText = () => dom.container.textContent ?? "";
+    await mountChat();
+    await waitFor(
+      () => dom.container.querySelector(".stop-btn") !== null,
+    );
+    await act(async () => {
+      (dom.container.querySelector(".stop-btn") as HTMLElement).click();
+    });
+    await waitFor(() => alertText().includes("Stop request failed"));
+    await act(async () => {
+      send('{"type":"turn-end"}');
+    });
+    await waitFor(
+      () => dom.container.querySelector(".stop-btn") === null,
+    );
+    expect(alertText()).not.toContain("Stop request failed");
+    await act(async () => {
+      send('{"type":"turn-start","elapsedMs":0}');
+    });
+    await waitFor(
+      () => dom.container.querySelector(".stop-btn") !== null,
+    );
+    expect(alertText()).not.toContain("Stop request failed");
+  });
+
+  test("a stop answer lost after the turn ended never shows the failed stop alert", async () => {
+    const encoder = new TextEncoder();
+    let send: (event: string) => void = () => {};
+    const eventsStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"type":"state","live":true}\n\n'));
+        send = (event) => controller.enqueue(encoder.encode(`data: ${event}\n\n`));
+      },
+    });
+    let rejectStop!: (reason: unknown) => void;
+    const stopAnswer = new Promise<Response>((_, reject) => {
+      rejectStop = reject;
+    });
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages"))
+          return jsonResponse({ messages: [], ratings: [], rateableMessageIds: [] });
+        if (url.endsWith("/events"))
+          return new Response(eventsStream, {
+            headers: { "content-type": "text/event-stream" },
+          });
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url.endsWith("/pending")) return jsonResponse({ items: [] });
+        if (url.endsWith("/stop")) return stopAnswer;
+        return configResponse();
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    const alertText = () => dom.container.textContent ?? "";
+    await mountChat();
+    await waitFor(
+      () => dom.container.querySelector(".stop-btn") !== null,
+    );
+    await act(async () => {
+      (dom.container.querySelector(".stop-btn") as HTMLElement).click();
+    });
+    await act(async () => {
+      send('{"type":"turn-end"}');
+    });
+    await waitFor(
+      () => dom.container.querySelector(".stop-btn") === null,
+    );
+    await act(async () => {
+      rejectStop(new TypeError("Failed to fetch"));
+      await stopAnswer.catch(() => {});
+    });
+    expect(alertText()).not.toContain("Stop request failed");
+  });
+
+  test("a stop that fails before the server reports the new turn shows the alert until the turn ends", async () => {
+    const encoder = new TextEncoder();
+    let send: (event: string) => void = () => {};
+    const eventsStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"type":"state","live":false}\n\n'));
+        send = (event) => controller.enqueue(encoder.encode(`data: ${event}\n\n`));
+      },
+    });
+    let chatPosts = 0;
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages"))
+          return jsonResponse({ messages: [], ratings: [], rateableMessageIds: [] });
+        if (url.endsWith("/events"))
+          return new Response(eventsStream, {
+            headers: { "content-type": "text/event-stream" },
+          });
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url.endsWith("/pending")) return jsonResponse({ items: [] });
+        if (url.endsWith("/stop")) throw new TypeError("Failed to fetch");
+        if (url === "/api/app/chat") {
+          chatPosts++;
+          return jsonResponse({ submitted: true }, 202);
+        }
+        return configResponse();
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    const alertText = () => dom.container.textContent ?? "";
+    await mountChat();
+    await waitFor(() => dom.container.querySelector(".message-box-wrap") !== null);
+    await act(async () => {
+      const el = dom.container.querySelector(".message-box-wrap");
+      const v = el === null ? undefined : boxView(el);
+      v?.focus();
+      v?.dispatch(v.state.tr.insertText("early stop"));
+    });
+    await act(async () => {
+      dom.container
+        .querySelector("form.composer")!
+        .dispatchEvent(
+          new dom.win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event,
+        );
+    });
+    await waitFor(() => chatPosts === 1 && dom.container.querySelector(".stop-btn") !== null);
+    await act(async () => {
+      (dom.container.querySelector(".stop-btn") as HTMLElement).click();
+    });
+    await waitFor(() => alertText().includes("Stop request failed"));
+    await act(async () => {
+      send('{"type":"turn-start","elapsedMs":0}');
+    });
+    expect(dom.container.querySelector(".stop-btn")).not.toBeNull();
+    expect(alertText()).toContain("Stop request failed");
+    await act(async () => {
+      send('{"type":"turn-end"}');
+    });
+    await waitFor(() => dom.container.querySelector(".stop-btn") === null);
+    expect(alertText()).not.toContain("Stop request failed");
+  });
+
+  test("a stop that fails after only the resumed stream was cancelled still shows the alert", async () => {
+    const encoder = new TextEncoder();
+    const eventsStream = new ReadableStream<Uint8Array>({ start() {} });
+    let rejectStop!: (reason: unknown) => void;
+    const stopAnswer = new Promise<Response>((_, reject) => {
+      rejectStop = reject;
+    });
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages"))
+          return jsonResponse({
+            messages: [{ id: "u", role: "user", parts: [{ type: "text", text: "hello" }] }],
+            ratings: [],
+            rateableMessageIds: [],
+          });
+        if (url.endsWith("/events"))
+          return new Response(eventsStream, {
+            headers: { "content-type": "text/event-stream" },
+          });
+        if (url.endsWith("/stream"))
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start(c) {
+                c.enqueue(
+                  encoder.encode(
+                    'data: {"type":"start","messageId":"a"}\n\n' +
+                      'data: {"type":"text-start","id":"t"}\n\n' +
+                      'data: {"type":"text-delta","id":"t","delta":"working"}\n\n',
+                  ),
+                );
+              },
+            }),
+            {
+              headers: {
+                "content-type": "text/event-stream",
+                "x-vercel-ai-ui-message-stream": "v1",
+              },
+            },
+          );
+        if (url.endsWith("/pending")) return jsonResponse({ items: [] });
+        if (url.endsWith("/stop")) return stopAnswer;
+        return configResponse();
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    const alertText = () => dom.container.textContent ?? "";
+    await mountChat();
+    await waitFor(
+      () => alertText().includes("working") && dom.container.querySelector(".stop-btn") !== null,
+    );
+    await act(async () => {
+      (dom.container.querySelector(".stop-btn") as HTMLElement).click();
+    });
+    await waitFor(() => dom.container.querySelector(".stop-btn") === null);
+    await act(async () => {
+      rejectStop(new TypeError("Failed to fetch"));
+      await stopAnswer.catch(() => {});
+    });
+    await waitFor(() => alertText().includes("Stop request failed"));
+  });
+
+  for (const failFirst of [false, true]) {
+    test(`two overlapping stops where one succeeds leave no alert (${failFirst ? "failure" : "success"} lands first)`, async () => {
+      const encoder = new TextEncoder();
+      const eventsStream = new ReadableStream<Uint8Array>({ start() {} });
+      const stopAnswers: { resolve(r: Response): void; reject(e: unknown): void }[] = [];
+      globalThis.fetch = Object.assign(
+        async (input: RequestInfo | URL) => {
+          const url =
+            typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+          if (url.endsWith("/messages"))
+            return jsonResponse({
+              messages: [{ id: "u", role: "user", parts: [{ type: "text", text: "hello" }] }],
+              ratings: [],
+              rateableMessageIds: [],
+            });
+          if (url.endsWith("/events"))
+            return new Response(eventsStream, {
+              headers: { "content-type": "text/event-stream" },
+            });
+          if (url.endsWith("/stream"))
+            return new Response(
+              new ReadableStream<Uint8Array>({
+                start(c) {
+                  c.enqueue(
+                    encoder.encode(
+                      'data: {"type":"start","messageId":"a"}\n\n' +
+                        'data: {"type":"text-start","id":"t"}\n\n' +
+                        'data: {"type":"text-delta","id":"t","delta":"working"}\n\n',
+                    ),
+                  );
+                },
+              }),
+              {
+                headers: {
+                  "content-type": "text/event-stream",
+                  "x-vercel-ai-ui-message-stream": "v1",
+                },
+              },
+            );
+          if (url.endsWith("/pending")) return jsonResponse({ items: [] });
+          if (url.endsWith("/stop"))
+            return new Promise<Response>((resolve, reject) => {
+              stopAnswers.push({ resolve, reject });
+            });
+          return configResponse();
+        },
+        { preconnect: dom.realFetch.preconnect },
+      );
+      const alertText = () => dom.container.textContent ?? "";
+      await mountChat();
+      await waitFor(
+        () => alertText().includes("working") && dom.container.querySelector(".stop-btn") !== null,
+      );
+      await act(async () => {
+        const button = dom.container.querySelector(".stop-btn") as HTMLElement;
+        button.click();
+        button.click();
+      });
+      await waitFor(() => stopAnswers.length === 2);
+      const fail = async () => {
+        await act(async () => {
+          stopAnswers[0]!.reject(new TypeError("Failed to fetch"));
+        });
+      };
+      const succeed = async () => {
+        await act(async () => {
+          stopAnswers[1]!.resolve(jsonResponse({ stopped: true, settled: true, notSent: [] }));
+        });
+      };
+      if (failFirst) {
+        await fail();
+        await waitFor(() => alertText().includes("Stop request failed"));
+        await succeed();
+      } else {
+        await succeed();
+        await fail();
+      }
+      await waitFor(() => !alertText().includes("Stop request failed"));
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 50));
+      });
+      expect(alertText()).not.toContain("Stop request failed");
+    });
+  }
+
+  test("a failed stop alert ends with its turn when a queued follow-up starts at once", async () => {
+    const encoder = new TextEncoder();
+    let send: (event: string) => void = () => {};
+    const eventsStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"type":"state","live":true}\n\n'));
+        send = (event) => controller.enqueue(encoder.encode(`data: ${event}\n\n`));
+      },
+    });
+    let rejectLateStop!: (reason: unknown) => void;
+    let stops = 0;
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages"))
+          return jsonResponse({ messages: [], ratings: [], rateableMessageIds: [] });
+        if (url.endsWith("/events"))
+          return new Response(eventsStream, {
+            headers: { "content-type": "text/event-stream" },
+          });
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url.endsWith("/pending")) return jsonResponse({ items: [] });
+        if (url.endsWith("/stop")) {
+          stops++;
+          if (stops === 1) throw new TypeError("Failed to fetch");
+          return new Promise<Response>((_, reject) => {
+            rejectLateStop = reject;
+          });
+        }
+        return configResponse();
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    const alertText = () => dom.container.textContent ?? "";
+    await mountChat();
+    await waitFor(() => dom.container.querySelector(".stop-btn") !== null);
+    await act(async () => {
+      (dom.container.querySelector(".stop-btn") as HTMLElement).click();
+    });
+    await waitFor(() => alertText().includes("Stop request failed"));
+    await act(async () => {
+      send('{"type":"turn-end"}');
+      send('{"type":"turn-start","elapsedMs":0}');
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(dom.container.querySelector(".stop-btn")).not.toBeNull();
+    expect(alertText()).not.toContain("Stop request failed");
+    await act(async () => {
+      (dom.container.querySelector(".stop-btn") as HTMLElement).click();
+    });
+    await waitFor(() => stops === 2);
+    await act(async () => {
+      send('{"type":"turn-end"}');
+      send('{"type":"turn-start","elapsedMs":0}');
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    await act(async () => {
+      rejectLateStop(new TypeError("Failed to fetch"));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(dom.container.querySelector(".stop-btn")).not.toBeNull();
+    expect(alertText()).not.toContain("Stop request failed");
+  });
+
   test("a failed delete after stop keeps the text in the box and the row Not sent", async () => {
     const encoder = new TextEncoder();
     const message = userMsg("m1", "kept text");

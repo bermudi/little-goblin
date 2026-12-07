@@ -691,9 +691,6 @@ function Chat({
   useEffect(() => {
     refreshPendingOnMount();
   }, [conversationId, token]);
-  // A failed /stop means the client dropped its stream but the turn
-  // keeps running server-side and will write the reply the operator
-  // asked to stop — that has to be visible, not swallowed.
   const [stopError, setStopError] = useState<string | null>(null);
   useEffect(() => {
     setMarks(initialCompactions);
@@ -778,7 +775,13 @@ function Chat({
   const [submitPending, setSubmitPending] = useState(false);
   const [settledTailId, setSettledTailId] = useState<string | null>(null);
   const busy = eventsLive || submitPending || status === "submitted" || status === "streaming";
+  const busyEpoch = useRef(0);
+  const stopsInFlight = useRef(0);
   useLayoutEffect(() => {
+    if (busy || stopsInFlight.current === 0) {
+      busyEpoch.current += 1;
+      setStopError(null);
+    }
     if (!busy) {
       workStartKnown.current = false;
     } else if (!workStartKnown.current) {
@@ -830,6 +833,8 @@ function Chat({
         setSubmitPending(false);
         if (!activeReader) resumeFromEvents();
       } else if (event.type === "turn-end") {
+        busyEpoch.current += 1;
+        setStopError(null);
         rememberFinishedWork();
         setSettledTailId(null);
         follow.endTurn();
@@ -1549,12 +1554,21 @@ function Chat({
           }}
           onStop={() => {
             setStopError(null);
+            const epoch = busyEpoch.current;
+            stopsInFlight.current += 1;
             // The stop route settles the turn before responding — the
             // unlanded record is in history by then, so one refresh
             // swaps the local partial for the durable record.
             void stopConversation(token, conversationId)
+              .finally(() => {
+                stopsInFlight.current -= 1;
+              })
               .then((result) => {
                 if (!alive.current) return;
+                if (epoch === busyEpoch.current) {
+                  busyEpoch.current += 1;
+                  setStopError(null);
+                }
                 refreshTranscript();
                 const returned = result.notSent.filter(
                   (entry) => !takenPendingIds.current.has(entry.id),
@@ -1568,10 +1582,11 @@ function Chat({
               })
               .catch((err: unknown) => {
                 if (!alive.current) return;
+                refreshPending();
+                if (epoch !== busyEpoch.current) return;
                 setStopError(
                   err instanceof Error ? err.message : "request failed",
                 );
-                refreshPending();
               });
             void stop();
           }}

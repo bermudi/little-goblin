@@ -367,6 +367,16 @@ export function Composer({
 		onSend: sendWithModelSettings,
 		insertChips,
 	});
+	const { send, sendError, sendNote, clearSendNote, editedAfterSend } = useSubmit({
+		busy,
+		onStop,
+		configSaving,
+		draftScope,
+		boxRef,
+		setBoxDraft: (next) => runBox(() => boxRef.current?.setDraft(next)),
+		onSend: sendWithModelSettings,
+		onSent: clearUploadErrors,
+	});
 	const lastShared = useRef<number | null>(null);
 	useEffect(() => {
 		if (shared == null || shared.n === 0 || lastShared.current === shared.n) return;
@@ -387,17 +397,7 @@ export function Composer({
 		for (const file of shared.files) pickFile(file);
 		boxRef.current?.focus("end");
 		onSharedApplied?.(shared.n);
-	}, [shared, pickFile, onSharedApplied]);
-	const { send, sendError, sendNote, clearSendNote, editedAfterSend } = useSubmit({
-		busy,
-		onStop,
-		configSaving,
-		draftScope,
-		boxRef,
-		setBoxDraft: (next) => runBox(() => boxRef.current?.setDraft(next)),
-		onSend: sendWithModelSettings,
-		onSent: clearUploadErrors,
-	});
+	}, [shared, pickFile, onSharedApplied, editedAfterSend]);
 	const currentUploadState = uploadState(draft);
 	useEffect(() => {
 		if (sendNote !== null && currentUploadState !== sendNote) clearSendNote();

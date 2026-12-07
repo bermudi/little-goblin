@@ -1,5 +1,5 @@
 import type { UIMessage } from "ai";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { Drawer, DrawerBackdrop, DrawerContent, DrawerTitle } from "@ui-sdk/react/drawer";
 import {
 	Menu,
@@ -769,6 +769,53 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const desktopFlipRef = useFlip(home.orderSignature);
 	const phoneFlipRef = useFlip(home.orderSignature);
 
+	const applyShare = async (target: ShareTarget, share: PendingShare): Promise<boolean> => {
+		const next: Route = target.kind === "rolling"
+			? { kind: "page", page: "rolling" }
+			: target.kind === "conversation"
+				? { kind: "conversation", id: target.id }
+				: { kind: "home", composing: true };
+		if (!(await leaveDirty(next))) return false;
+		if (target.kind === "new") setComposerFocus((value) => value + 1);
+		await navigate(next, { skipDirtyGuard: true });
+		if (!sameRoute(routeRef.current, next)) return false;
+		const n = ++shareSequence.current;
+		setShareDraft({ share, target, n });
+		return true;
+	};
+	const pickShareTarget = async (target: ShareTarget) => {
+		if (sendToShare === null || !(await applyShare(target, sendToShare))) return;
+		setSendToShare(null);
+		pendingShare.clear();
+	};
+	const sharedFor = (target: ShareTarget) =>
+		shareDraft !== null &&
+		shareDraft.target.kind === target.kind &&
+		(target.kind !== "conversation" ||
+			(shareDraft.target.kind === "conversation" && shareDraft.target.id === target.id))
+			? {
+					text: shareDraft.share.text ?? "",
+					subject: shareDraft.share.subject,
+					files: shareDraft.share.files,
+					n: shareDraft.n,
+				}
+			: null;
+	const sharedApplied = (n: number) => {
+		setShareDraft((current) => current?.n === n ? null : current);
+	};
+	const onPendingShare = useEffectEvent((share: PendingShare) => {
+		if (loadAlwaysRollingShare() && goblinSharePlugin() !== undefined) {
+			void applyShare({ kind: "rolling" }, share).then((applied) => {
+				if (applied) pendingShare.clear();
+				else setSendToShare(share);
+			});
+		} else {
+			setSendToShare(share);
+		}
+	});
+	useEffect(() => {
+		if (pendingShare.share !== null) onPendingShare(pendingShare.share);
+	}, [pendingShare.share]);
 	// A dead token means 401s forever — offer a way back to the gate.
 	if (listError === "unauthorized") {
 		return (
@@ -901,54 +948,6 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const openConversation = (id: string) => {
 		void select(id);
 	};
-	const applyShare = async (target: ShareTarget, share: PendingShare): Promise<boolean> => {
-		const next: Route = target.kind === "rolling"
-			? { kind: "page", page: "rolling" }
-			: target.kind === "conversation"
-				? { kind: "conversation", id: target.id }
-				: { kind: "home", composing: true };
-		if (!(await leaveDirty(next))) return false;
-		if (target.kind === "new") setComposerFocus((value) => value + 1);
-		await navigate(next, { skipDirtyGuard: true });
-		if (!sameRoute(routeRef.current, next)) return false;
-		const n = ++shareSequence.current;
-		setShareDraft({ share, target, n });
-		return true;
-	};
-	const pickShareTarget = async (target: ShareTarget) => {
-		if (sendToShare === null || !(await applyShare(target, sendToShare))) return;
-		setSendToShare(null);
-		pendingShare.clear();
-	};
-	const sharedFor = (target: ShareTarget) =>
-		shareDraft !== null &&
-		shareDraft.target.kind === target.kind &&
-		(target.kind !== "conversation" ||
-			(shareDraft.target.kind === "conversation" && shareDraft.target.id === target.id))
-			? {
-					text: shareDraft.share.text ?? "",
-					subject: shareDraft.share.subject,
-					files: shareDraft.share.files,
-					n: shareDraft.n,
-				}
-			: null;
-	const sharedApplied = (n: number) => {
-		setShareDraft((current) => current?.n === n ? null : current);
-	};
-	useEffect(() => {
-		if (pendingShare.share === null) return;
-		if (
-			loadAlwaysRollingShare() &&
-			goblinSharePlugin() !== undefined
-		) {
-			void applyShare({ kind: "rolling" }, pendingShare.share).then((applied) => {
-				if (applied) pendingShare.clear();
-				else setSendToShare(pendingShare.share);
-			});
-		} else {
-			setSendToShare(pendingShare.share);
-		}
-	}, [pendingShare.share]);
 	const openAttentionTarget = (target: AppAttentionTarget) => {
 		if (target.kind === "page") void openPage(target.page);
 		else openConversation(target.conversationId);

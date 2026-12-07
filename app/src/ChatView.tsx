@@ -776,9 +776,12 @@ function Chat({
   const [settledTailId, setSettledTailId] = useState<string | null>(null);
   const busy = eventsLive || submitPending || status === "submitted" || status === "streaming";
   const busyEpoch = useRef(0);
+  const stopsInFlight = useRef(0);
   useLayoutEffect(() => {
-    busyEpoch.current += 1;
-    setStopError(null);
+    if (busy || stopsInFlight.current === 0) {
+      busyEpoch.current += 1;
+      setStopError(null);
+    }
     if (!busy) {
       workStartKnown.current = false;
     } else if (!workStartKnown.current) {
@@ -1552,10 +1555,14 @@ function Chat({
           onStop={() => {
             setStopError(null);
             const epoch = busyEpoch.current;
+            stopsInFlight.current += 1;
             // The stop route settles the turn before responding — the
             // unlanded record is in history by then, so one refresh
             // swaps the local partial for the durable record.
             void stopConversation(token, conversationId)
+              .finally(() => {
+                stopsInFlight.current -= 1;
+              })
               .then((result) => {
                 if (!alive.current) return;
                 refreshTranscript();

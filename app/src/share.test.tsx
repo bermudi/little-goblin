@@ -117,4 +117,56 @@ describe("Goblin share adapter", () => {
 		expect(observed.current?.text).toBe("hello");
 		expect(observed.current?.files[0]?.name).toBe("a.txt");
 	});
+
+	test("the native bridge's plain listener handle works: each share event takes, unmount removes it", async () => {
+		let calls = 0;
+		let removed = 0;
+		let onShare: (() => void) | null = null;
+		Reflect.set(win, "Capacitor", {
+			Plugins: {
+				GoblinShare: {
+					addListener(_event: string, callback: () => void) {
+						onShare = callback;
+						return {
+							remove: async () => {
+								removed++;
+							},
+						};
+					},
+					async take() {
+						calls++;
+						return {
+							share: { text: `share ${calls}`, subject: null, files: [] },
+						};
+					},
+				},
+			},
+		});
+		const observed: { current: PendingShare | null } = { current: null };
+		function Probe() {
+			const pending = usePendingShare();
+			useEffect(() => {
+				observed.current = pending.share;
+			}, [pending.share]);
+			return null;
+		}
+		root = createRoot(container);
+		await act(async () => {
+			root?.render(<Probe />);
+			for (let i = 0; i < 4; i++) await Promise.resolve();
+		});
+		expect(calls).toBe(1);
+		expect(observed.current?.text).toBe("share 1");
+
+		await act(async () => {
+			(onShare as (() => void) | null)?.();
+			for (let i = 0; i < 4; i++) await Promise.resolve();
+		});
+		expect(calls).toBe(2);
+		expect(observed.current?.text).toBe("share 2");
+
+		await act(async () => root?.unmount());
+		root = null;
+		expect(removed).toBe(1);
+	});
 });

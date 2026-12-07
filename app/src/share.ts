@@ -15,9 +15,13 @@ const sharedPayloadSchema = z.object({
 
 const takeResultSchema = z.object({ share: sharedPayloadSchema.nullable() });
 
+export interface ShareListener {
+	remove(): Promise<void>;
+}
+
 export interface GoblinSharePlugin {
 	take(): Promise<unknown>;
-	addListener(event: "share", listener: () => void): Promise<{ remove(): Promise<void> }>;
+	addListener(event: "share", listener: () => void): ShareListener | Promise<ShareListener>;
 }
 
 export const ALWAYS_ROLLING_SHARE_KEY = "goblin.share.always-rolling";
@@ -92,7 +96,7 @@ export function usePendingShare(): { share: PendingShare | null; clear(): void }
 		const plugin = goblinSharePlugin();
 		if (plugin === undefined) return;
 		let live = true;
-		let listener: { remove(): Promise<void> } | null = null;
+		let listener: ShareListener | null = null;
 		const take = async () => {
 			try {
 				const pending = await takePendingShare(plugin);
@@ -101,10 +105,19 @@ export function usePendingShare(): { share: PendingShare | null; clear(): void }
 				if (live) setShare(null);
 			}
 		};
-		void plugin.addListener("share", () => void take()).then((value) => {
-			listener = value;
-			void take();
-		}, () => void take());
+		void Promise.resolve()
+			.then(() => plugin.addListener("share", () => void take()))
+			.then(
+				(value) => {
+					if (!live) {
+						void value.remove();
+						return;
+					}
+					listener = value;
+					void take();
+				},
+				() => void take(),
+			);
 		return () => {
 			live = false;
 			void listener?.remove();

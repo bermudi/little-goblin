@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { accessSync, constants, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { Message } from "./message.ts";
 import { log } from "./log.ts";
 import { stagingRoot } from "./reviewer-staging.ts";
@@ -41,8 +41,8 @@ function permissionRefusal<T>(
 	} catch (err) {
 		const e = err as NodeJS.ErrnoException;
 		if (e.code !== "EACCES" && e.code !== "EPERM") throw err;
-		const path = typeof e.path === "string" ? e.path : null;
-		const shown = path === null ? skill : (fileWithin(dirs, path) ?? path);
+		const path = refusedPath(e);
+		const shown = path === null ? skill : (fileWithin(dirs.filter((dir) => dir !== path), path) ?? path);
 		return {
 			ok: false,
 			reason: `Can't ${action} ${skill}: permission denied on ${shown}. Fix its permissions, then try again.`,
@@ -50,11 +50,25 @@ function permissionRefusal<T>(
 	}
 }
 
+function refusedPath(e: NodeJS.ErrnoException): string | null {
+	if (typeof e.path !== "string") return null;
+	const dest = "dest" in e && typeof e.dest === "string" ? e.dest : null;
+	if (dest === null) return e.path;
+	for (const dir of [dirname(dest), dirname(e.path)]) {
+		try {
+			accessSync(dir, constants.W_OK | constants.X_OK);
+		} catch {
+			return dir;
+		}
+	}
+	return e.path;
+}
+
 function installProposal(
 	deps: Pick<SkillDecisionDeps, "skillsDir" | "proposedDir" | "workspaceDir" | "now">,
 	skill: string,
 ): { ok: true; replaced: boolean } | { ok: false; reason: string } {
-	return permissionRefusal("install", skill, [deps.proposedDir, deps.skillsDir], () =>
+	return permissionRefusal("install", skill, [deps.proposedDir, deps.skillsDir, deps.workspaceDir], () =>
 		moveInstall(deps, skill),
 	);
 }
@@ -77,6 +91,7 @@ function moveInstall(
 		return { ok: false, reason: "gone" };
 	}
 	if (proposedStats.isSymbolicLink()) return { ok: false, reason: "proposal dir is a symlink" };
+	proposalFingerprint(deps.proposedDir, skill);
 	let targetStats;
 	try {
 		targetStats = lstatSync(target);
@@ -133,7 +148,7 @@ function discardProposal(
 	deps: Pick<SkillDecisionDeps, "proposedDir" | "workspaceDir" | "now">,
 	skill: string,
 ): { ok: true; keptAs: string } | { ok: false; reason: string } {
-	return permissionRefusal("discard", skill, [deps.proposedDir], () => moveDiscard(deps, skill));
+	return permissionRefusal("discard", skill, [deps.proposedDir, deps.workspaceDir], () => moveDiscard(deps, skill));
 }
 
 function moveDiscard(

@@ -2162,6 +2162,127 @@ describe("browser back/forward and the unsaved settings editor", () => {
 		expect(container.querySelector(".send-to-sheet")).toBeNull();
 	});
 
+	test("an empty native take result shows no unreadable alert or share sheet", async () => {
+		installDrawerGlobals();
+		Reflect.set(win, "Capacitor", {
+			Plugins: {
+				GoblinShare: {
+					addListener() {
+						return { remove: async () => {} };
+					},
+					async take() {
+						return {};
+					},
+				},
+			},
+		});
+		await mount();
+		expect(container.querySelector(".share-error")).toBeNull();
+		expect(container.querySelector(".send-to-sheet")).toBeNull();
+	});
+
+	test("the share preview uses the subject when the share has no text", async () => {
+		installDrawerGlobals();
+		Reflect.set(win, "Capacitor", {
+			Plugins: {
+				GoblinShare: {
+					addListener() {
+						return { remove: async () => {} };
+					},
+					async take() {
+						return { share: { text: null, subject: "Subject preview", files: [] } };
+					},
+				},
+			},
+		});
+		await mount();
+		await waitFor(() => container.querySelector(".send-to-sheet") !== null, "share sheet");
+		expect(container.querySelector(".send-to-preview")?.textContent).toContain("Subject preview");
+	});
+
+	test("the share sheet refreshes the always-share setting changed in Settings", async () => {
+		installDrawerGlobals();
+		win.localStorage.setItem(ALWAYS_ROLLING_SHARE_KEY, "true");
+		let onShare: (() => void) | null = null;
+		let takeCount = 0;
+		Reflect.set(win, "Capacitor", {
+			Plugins: {
+				GoblinShare: {
+					addListener(_event: string, callback: () => void) {
+						onShare = callback;
+						return { remove: async () => {} };
+					},
+					async take() {
+						takeCount++;
+						return takeCount === 1
+							? { share: null }
+							: { share: { text: "new share", subject: null, files: [] } };
+					},
+				},
+			},
+		});
+		await mount();
+		win.localStorage.setItem(ALWAYS_ROLLING_SHARE_KEY, "false");
+		await act(async () => (onShare as (() => void) | null)?.());
+		await waitFor(() => container.querySelector(".send-to-sheet") !== null, "share sheet");
+		expect(container.querySelector('[aria-label="Always share to Little Goblin"]')?.getAttribute("aria-pressed"))
+			.toBe("false");
+	});
+
+	test("a Little Goblin share from an older rolling chat opens the latest chat", async () => {
+		installDrawerGlobals();
+		const chat = (id: string, title: string, updatedAt: string) => ({
+			id,
+			title,
+			preview: title,
+			createdAt: updatedAt,
+			updatedAt,
+			archivedAt: null,
+			pinnedAt: null,
+			projectId: null,
+			parentId: null,
+			newReply: null,
+			busy: false,
+		});
+		rollingChain = [
+			chat("app/roll-latest", "Latest", "2026-10-11T00:00:00Z"),
+			chat("app/roll-old", "Older", "2026-10-10T00:00:00Z"),
+		];
+		win.history.replaceState(null, "", "/app/rolling");
+		let onShare: (() => void) | null = null;
+		let takeCount = 0;
+		Reflect.set(win, "Capacitor", {
+			Plugins: {
+				GoblinShare: {
+					addListener(_event: string, callback: () => void) {
+						onShare = callback;
+						return { remove: async () => {} };
+					},
+					async take() {
+						takeCount++;
+						return takeCount === 1
+							? { share: null }
+							: { share: { text: "latest-bound share", subject: null, files: [] } };
+					},
+				},
+			},
+		});
+		root = createRoot(container);
+		await act(async () => root?.render(<App />));
+		await waitFor(() => container.querySelector(".rolling-history-bar") !== null, "rolling page");
+		await click([...container.querySelectorAll(".rolling-history-bar button")].find((button) =>
+			button.textContent?.includes("Previous conversation"),
+		));
+		expect(container.querySelector(".rolling-history-bar")?.textContent).toContain("Back to latest");
+		await act(async () => (onShare as (() => void) | null)?.());
+		await waitFor(() => container.querySelector(".send-to-sheet") !== null, "share sheet");
+		await click([...container.querySelectorAll(".send-to-actions button")].find((button) =>
+			button.textContent === "Little Goblin",
+		));
+		await waitFor(() => composerText() === "latest-bound share", "share in latest rolling chat");
+		expect(container.querySelector(".rolling-history-bar")?.textContent).not.toContain("Back to latest");
+	});
+
 	for (const [name, take] of [
 		["a malformed share", async () => ({ share: { text: 4, files: [] } })],
 		["a share with bad file data", async () => ({

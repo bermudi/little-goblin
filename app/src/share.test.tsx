@@ -89,6 +89,38 @@ describe("Goblin share adapter", () => {
 		expect(observed.current).toBeNull();
 	});
 
+	test("an empty take result means no pending share, not an unreadable share", async () => {
+		let unreadable = true;
+		const observed: { current: PendingShare | null } = { current: null };
+		Reflect.set(win, "Capacitor", {
+			Plugins: {
+				GoblinShare: {
+					addListener() {
+						return { async remove() {} };
+					},
+					async take() {
+						return {};
+					},
+				},
+			},
+		});
+		function Probe() {
+			const pending = usePendingShare();
+			useEffect(() => {
+				observed.current = pending.share;
+				unreadable = pending.unreadable;
+			}, [pending.share, pending.unreadable]);
+			return null;
+		}
+		root = createRoot(container);
+		await act(async () => {
+			root?.render(<Probe />);
+			for (let i = 0; i < 4; i++) await Promise.resolve();
+		});
+		expect(observed.current).toBeNull();
+		expect(unreadable).toBe(false);
+	});
+
 	test("takes a native share once after registering its event listener", async () => {
 		let calls = 0;
 		const sharePayload = {

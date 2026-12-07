@@ -938,6 +938,7 @@ describe("browser back/forward and the unsaved settings editor", () => {
 	let installed: string[] = [];
 	let conversations: AppConversationList["conversations"] = [];
 	let bots: AppConversationList["bots"] = [];
+	let rollingChain: AppConversationList["rolling"]["chain"] = [];
 	let settings: typeof SETTINGS;
 	let savedBodies: ConfigPostBody[] = [];
 	// When set, POST /api/app/conversations waits on it — the create is
@@ -984,6 +985,7 @@ describe("browser back/forward and the unsaved settings editor", () => {
 		installed = [];
 		conversations = [];
 		bots = [];
+		rollingChain = [];
 		settings = SETTINGS;
 		savedBodies = [];
 		createGate = null;
@@ -1033,9 +1035,9 @@ describe("browser back/forward and the unsaved settings editor", () => {
 				const gate = conversationListGate;
 				if (gate !== null) {
 					conversationListGate = null;
-					return gate.then(() => jsonResponse({ conversations: snapshot, rolling: { chain: [] }, bots }));
+					return gate.then(() => jsonResponse({ conversations: snapshot, rolling: { chain: rollingChain }, bots }));
 				}
-				return Promise.resolve(jsonResponse({ conversations: snapshot, rolling: { chain: [] }, bots }));
+				return Promise.resolve(jsonResponse({ conversations: snapshot, rolling: { chain: rollingChain }, bots }));
 			}
 			if (url === "/api/app/notes")
 				return Promise.resolve(jsonResponse({ notes: [], truncated: false }));
@@ -2226,6 +2228,46 @@ describe("browser back/forward and the unsaved settings editor", () => {
 		expect(win.location.pathname).toBe("/app/rolling");
 		expect(container.querySelector(".send-to-sheet")).toBeNull();
 	});
+
+	for (const start of ["/app/settings", "/app/c/side"]) {
+		test(`the always-rolling setting puts the share in an existing Little Goblin chat (from ${start})`, async () => {
+			installDrawerGlobals();
+			const chat = (id: string, title: string) => ({
+				id,
+				title,
+				preview: title,
+				createdAt: "2026-10-10T00:00:00Z",
+				updatedAt: "2026-10-10T00:00:00Z",
+				archivedAt: null,
+				pinnedAt: null,
+				projectId: null,
+				parentId: null,
+				newReply: null,
+				busy: false,
+			});
+			conversations = [chat("app/side", "Groceries")];
+			rollingChain = [chat("app/roll", "Little Goblin")];
+			win.history.replaceState(null, "", start);
+			win.localStorage.setItem(ALWAYS_ROLLING_SHARE_KEY, "true");
+			Reflect.set(win, "Capacitor", {
+				Plugins: {
+					GoblinShare: {
+						addListener() {
+							return { async remove() {} };
+						},
+						async take() {
+							return { share: { text: "automatic share", files: [] } };
+						},
+					},
+				},
+			});
+			root = createRoot(container);
+			await act(async () => root?.render(<App />));
+			await waitFor(() => win.location.pathname === "/app/rolling", "rolling route");
+			await waitFor(() => composerText() === "automatic share", "automatic share draft");
+			expect(container.querySelector(".send-to-sheet")).toBeNull();
+		});
+	}
 
 	test("the settings page shows the local always-share switch only with the native plugin", async () => {
 		Reflect.set(win, "Capacitor", {

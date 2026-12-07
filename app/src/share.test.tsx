@@ -56,6 +56,18 @@ describe("Goblin share adapter", () => {
 		expect([...new Uint8Array(await share.files[0]!.arrayBuffer())]).toEqual([1, 2, 3]);
 	});
 
+	test("the bridge leaves out a missing subject or text, and the share still parses", () => {
+		const text = parseSharedPayload({ share: { text: "warmtext1", files: [] } });
+		expect(text.text).toBe("warmtext1");
+		expect(text.subject).toBeNull();
+		const photo = parseSharedPayload({
+			share: { files: [{ name: "small-red.png", mediaType: "image/png", base64: "AQID" }] },
+		});
+		expect(photo.text).toBeNull();
+		expect(photo.subject).toBeNull();
+		expect(photo.files[0]?.name).toBe("small-red.png");
+	});
+
 	test("invalid payloads are refused with an Error", () => {
 		expect(() => parseSharedPayload({ share: { text: 4, subject: null, files: [] } })).toThrow(Error);
 		expect(() => parseSharedPayload({

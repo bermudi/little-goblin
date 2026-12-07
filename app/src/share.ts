@@ -8,8 +8,8 @@ const sharedFileSchema = z.object({
 });
 
 const sharedPayloadSchema = z.object({
-	text: z.string().nullable(),
-	subject: z.string().nullable(),
+	text: z.string().nullable().default(null),
+	subject: z.string().nullable().default(null),
 	files: z.array(sharedFileSchema),
 });
 

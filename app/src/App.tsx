@@ -776,6 +776,10 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 				? { kind: "conversation", id: target.id }
 				: { kind: "home", composing: true };
 		if (!(await leaveDirty(next))) return false;
+		if (target.kind === "rolling") {
+			setRollingViewing(null);
+			setRollingRouted(null);
+		}
 		if (target.kind === "new") setComposerFocus((value) => value + 1);
 		await navigate(next, { skipDirtyGuard: true });
 		if (!sameRoute(routeRef.current, next)) return false;
@@ -804,6 +808,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		setShareDraft((current) => current?.n === n ? null : current);
 	};
 	const onPendingShare = useEffectEvent((share: PendingShare) => {
+		setAlwaysRollingShare(loadAlwaysRollingShare());
 		if (loadAlwaysRollingShare() && goblinSharePlugin() !== undefined) {
 			void applyShare({ kind: "rolling" }, share).then((applied) => {
 				if (applied) pendingShare.clear();

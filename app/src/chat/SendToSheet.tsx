@@ -66,6 +66,8 @@ export function SendToSheet({
 							</div>
 						) : share.text !== null && share.text !== "" ? (
 							<p>{share.text.split("\n").slice(0, 4).join("\n")}</p>
+						) : share.subject !== null && share.subject !== "" ? (
+							<p>{share.subject}</p>
 						) : (
 							<p>{itemCount === 1 ? "1 photo" : `${itemCount} photos`}</p>
 						)}

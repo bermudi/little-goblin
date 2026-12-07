@@ -13,7 +13,7 @@ const sharedPayloadSchema = z.object({
 	files: z.array(sharedFileSchema),
 });
 
-const takeResultSchema = z.object({ share: sharedPayloadSchema.nullable() });
+const takeResultSchema = z.object({ share: sharedPayloadSchema.nullable().default(null) });
 
 export interface ShareListener {
 	remove(): Promise<void>;

@@ -36,7 +36,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(GoblinSharePlugin.class);
         super.onCreate(savedInstanceState);
         if (launchUrl == null) {
-            if (isShareIntent(getIntent())) {
+            if (savedInstanceState == null && isShareIntent(getIntent())) {
                 Toast.makeText(this, "Set the server address, then share again", Toast.LENGTH_LONG).show();
                 Log.i(TAG, "Share dropped: no server address saved");
             }
@@ -121,7 +121,7 @@ public class MainActivity extends BridgeActivity {
                 files.put(item);
                 accepted++;
                 totalBytes += file.bytes.length;
-            } catch (IOException ex) {
+            } catch (IOException | SecurityException ex) {
                 Log.w(TAG, "Share file dropped: could not read shared content", ex);
             }
         }
@@ -143,6 +143,17 @@ public class MainActivity extends BridgeActivity {
     }
 
     private SharedFile readSharedFile(Uri uri) throws IOException {
+        if (!"content".equals(uri.getScheme())) {
+            throw new IOException("Shared URI is not content-backed");
+        }
+        String authority = uri.getAuthority();
+        if (authority != null) {
+            android.content.pm.ProviderInfo provider =
+                getPackageManager().resolveContentProvider(authority, 0);
+            if (provider != null && getPackageName().equals(provider.packageName)) {
+                throw new IOException("Shared URI belongs to this app");
+            }
+        }
         ContentResolver resolver = getContentResolver();
         byte[] bytes;
         try (InputStream input = resolver.openInputStream(uri)) {

@@ -8,7 +8,7 @@
         android:shortcutLongLabel="@string/shortcut_change_server_address">
         <intent
             android:action="@string/action_change_server_address"
-            android:targetPackage="io.github.bermudi.goblin"
+            android:targetPackage="dev.bermudi.little_goblin"
             android:targetClass="io.github.bermudi.goblin.SetupActivity" />
     </shortcut>
 </shortcuts>

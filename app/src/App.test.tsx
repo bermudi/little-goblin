@@ -2162,6 +2162,65 @@ describe("browser back/forward and the unsaved settings editor", () => {
 		expect(container.querySelector(".send-to-sheet")).toBeNull();
 	});
 
+	for (const [name, take] of [
+		["a malformed share", async () => ({ share: { text: 4, files: [] } })],
+		["a share with bad file data", async () => ({
+			share: { files: [{ name: "x.png", mediaType: "image/png", base64: "???" }] },
+		})],
+		["a failed take", async () => {
+			throw new Error("bridge down");
+		}],
+	] as const) {
+		test(`${name} shows an error the operator can dismiss`, async () => {
+			installDrawerGlobals();
+			Reflect.set(win, "Capacitor", {
+				Plugins: {
+					GoblinShare: {
+						async addListener() {
+							return { async remove() {} };
+						},
+						take,
+					},
+				},
+			});
+			await mount();
+			await waitFor(() => container.querySelector(".share-error") !== null, "share error");
+			const alert = container.querySelector(".share-error");
+			expect(alert?.getAttribute("role")).toBe("alert");
+			expect(alert?.textContent).toContain("Couldn't read the shared item. Share it again.");
+			expect(container.querySelector(".send-to-sheet")).toBeNull();
+			await click(alert?.querySelector("button[aria-label='Dismiss']") ?? null);
+			expect(container.querySelector(".share-error")).toBeNull();
+		});
+	}
+
+	test("a readable share after an unreadable one clears the error", async () => {
+		installDrawerGlobals();
+		let takes = 0;
+		let onShare: (() => void) | null = null;
+		Reflect.set(win, "Capacitor", {
+			Plugins: {
+				GoblinShare: {
+					addListener(_event: string, callback: () => void) {
+						onShare = callback;
+						return { async remove() {} };
+					},
+					async take() {
+						takes++;
+						return takes === 1
+							? { share: { text: 4, files: [] } }
+							: { share: { text: "second try", files: [] } };
+					},
+				},
+			},
+		});
+		await mount();
+		await waitFor(() => container.querySelector(".share-error") !== null, "share error");
+		await act(async () => (onShare as (() => void) | null)?.());
+		await waitFor(() => container.querySelector(".send-to-sheet") !== null, "share sheet");
+		expect(container.querySelector(".share-error")).toBeNull();
+	});
+
 	test("the share sheet lists side chats, not bot chats", async () => {
 		installDrawerGlobals();
 		const chat = (id: string, title: string) => ({

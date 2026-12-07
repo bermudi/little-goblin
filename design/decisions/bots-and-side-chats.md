@@ -90,7 +90,9 @@ main bot, bots with one job each, and no projects.
 
 Operator rulings, 2026-11-27 (#983). An active Little Goblin side chat
 becomes a bot's main chat. Conversion keeps the conversation ID, history,
-model settings, working directory and system prompt snapshot. Use the chat
+model settings, working directory and system prompt snapshot. It drops the
+bot-proposal tool, since only Little Goblin may propose a bot: one cold reply
+on routes that resend the tool list (operator, 2026-12-06, #1059). Use the chat
 title as the suggested bot name. When the bot starts a fresh conversation,
 it uses the app's model and thinking defaults unless overridden, a dedicated
 bot folder, and the bot's instructions, initially blank. Later changes to

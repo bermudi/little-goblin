@@ -35,7 +35,6 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(GoblinSharePlugin.class);
         super.onCreate(savedInstanceState);
-        sharePlugin = (GoblinSharePlugin) bridge.getPlugin("GoblinShare").getInstance();
         if (launchUrl == null) {
             if (isShareIntent(getIntent())) {
                 Toast.makeText(this, "Set the server address, then share again", Toast.LENGTH_LONG).show();
@@ -47,10 +46,13 @@ public class MainActivity extends BridgeActivity {
                     .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
             );
             finish();
-        } else if (isShareIntent(getIntent())) {
-            handleShare(getIntent(), false);
-        } else if (!launchFromLink) {
-            handleLink(linkFrom(getIntent()));
+        } else {
+            sharePlugin = (GoblinSharePlugin) bridge.getPlugin("GoblinShare").getInstance();
+            if (isShareIntent(getIntent())) {
+                handleShare(getIntent(), false);
+            } else if (!launchFromLink) {
+                handleLink(linkFrom(getIntent()));
+            }
         }
         launching = false;
     }

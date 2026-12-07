@@ -48,6 +48,8 @@ const stateSchema = z.object({
 	hcSession: z.string().optional(),
 	fakeMail: z.boolean().default(false),
 	fakeTaskPass: z.boolean().default(false),
+	desktops: z.boolean().default(false),
+	realModel: z.boolean().default(false),
 });
 type State = z.infer<typeof stateSchema>;
 const fakeMail = process.env.GOBLIN_VERIFY_MAIL === "1";
@@ -78,7 +80,7 @@ function readState(name: string): State | null {
 function run(argv: string[], cwd = REPO): string {
 	const result = Bun.spawnSync(argv, { cwd, stdout: "pipe", stderr: "pipe" });
 	if (result.exitCode !== 0) {
-		fail(`${argv.join(" ")} failed: ${result.stderr.toString().slice(0, 2000)}`);
+		throw new Error(`${argv.join(" ")} failed: ${result.stderr.toString().slice(0, 2000)}`);
 	}
 	return result.stdout.toString().trim();
 }
@@ -127,6 +129,8 @@ interface IsolationFlags {
 	fakeMail: boolean;
 	fakeTaskPass: boolean;
 	delegation: boolean;
+	desktops: boolean;
+	realModel: boolean;
 }
 
 function isolatedEnv(home: string, name: string, flags: IsolationFlags): Record<string, string> {
@@ -153,14 +157,11 @@ function isolatedEnv(home: string, name: string, flags: IsolationFlags): Record<
 		// throwaway HOME would hide the desktop image. Only the
 		// desktops flag needs the real store; containers it creates are
 		// still named goblin-desk-* and cleaned up by hand.
-		...(process.env.GOBLIN_TRY_DESKTOPS === "1" &&
-		process.env.XDG_DATA_HOME === undefined
-			? { XDG_DATA_HOME: join(homedir(), ".local/share") }
-			: {}),
+		...(flags.desktops ? { XDG_DATA_HOME: process.env.XDG_DATA_HOME ?? join(homedir(), ".local/share") } : {}),
 		// GOBLIN_TRY_MODEL's auth records resolve through pass-keys →
 		// secret-tool, which needs the session bus. These are session
 		// addresses, not secrets.
-		...(process.env.GOBLIN_TRY_MODEL !== undefined
+		...(flags.realModel
 			? {
 					...(process.env.DBUS_SESSION_BUS_ADDRESS !== undefined
 						? { DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS }
@@ -410,7 +411,13 @@ async function restartUnlocked(name: string, kill: boolean): Promise<string | nu
 	if (!ownsPid(state.fakePid, marker)) {
 		return `${name}'s fake model is not running; start a fresh instance with: bun run try ${name}`;
 	}
-	const current = checkoutIdentity();
+	let current: ReturnType<typeof checkoutIdentity>;
+	try {
+		current = checkoutIdentity();
+		prepareCheckout();
+	} catch (error) {
+		return `${name} left running: ${errorText(error)}`;
+	}
 	const home = state.home;
 	const wasOurs = ownsPid(state.goblinPid, marker);
 	if (wasOurs) {
@@ -420,7 +427,6 @@ async function restartUnlocked(name: string, kill: boolean): Promise<string | nu
 	note(
 		`${name} ${kill ? "killed" : "stopped"}${wasOurs ? "" : " (it was already stopped)"}; home kept at ${home}`,
 	);
-	prepareCheckout();
 	const files = readdirSync(home);
 	const stdoutPath = nextLogName(files, "goblin.stdout");
 	const stderrPath = nextLogName(files, "goblin.stderr");
@@ -431,6 +437,8 @@ async function restartUnlocked(name: string, kill: boolean): Promise<string | nu
 		fakeMail: state.fakeMail,
 		fakeTaskPass: state.fakeTaskPass,
 		delegation: state.hcSession !== undefined,
+		desktops: state.desktops,
+		realModel: state.realModel,
 	});
 	let goblin: { pid: number; port: number; url: string };
 	try {
@@ -451,6 +459,8 @@ async function restartUnlocked(name: string, kill: boolean): Promise<string | nu
 		fakePid: state.fakePid,
 		fakeMail: state.fakeMail,
 		fakeTaskPass: state.fakeTaskPass,
+		desktops: state.desktops,
+		realModel: state.realModel,
 		...(state.hcSession !== undefined ? { hcSession: state.hcSession } : {}),
 	};
 	writeFileSync(stateFile(name), `${JSON.stringify(next, null, 2)}\n`);
@@ -463,16 +473,18 @@ async function upUnlocked(name: string, real: { conversation: string | null } | 
 	if (fakeMail && real !== null) fail("the mail fixture cannot run with a copy of the real database");
 	const current = checkoutIdentity();
 	const fakeTaskPass = process.env.GOBLIN_TRY_TASK_SECRETS === "1";
+	const desktops = process.env.GOBLIN_TRY_DESKTOPS === "1";
+	const realModel = process.env.GOBLIN_TRY_MODEL !== undefined;
 	const existing = readState(name);
 	if (existing !== null) {
 		if (ownsPid(existing.goblinPid, `GOBLIN_VERIFY_INSTANCE=${name}`)) {
 			if (startupAction(existing, current) === "reuse" && existing.fakeMail === fakeMail &&
-				existing.fakeTaskPass === fakeTaskPass) {
+				existing.fakeTaskPass === fakeTaskPass && existing.desktops === desktops && existing.realModel === realModel) {
 				note(`${name} reused: same checkout, commit, and dirty state`);
 				process.stdout.write(`${existing.url}\n`);
 				return;
 			}
-			note(`${name} restarting: checkout identity or fake Proton Pass mode changed`);
+			note(`${name} restarting: checkout identity or an instance mode changed`);
 			stop(existing.goblinPid, `GOBLIN_VERIFY_INSTANCE=${name}`);
 			stop(existing.fakePid, `GOBLIN_VERIFY_INSTANCE=${name}`);
 			if (existing.hcSession !== undefined) stopHc(existing.home);
@@ -500,6 +512,8 @@ async function upUnlocked(name: string, real: { conversation: string | null } | 
 		fakeMail,
 		fakeTaskPass,
 		delegation: process.env.GOBLIN_VERIFY_DELEGATION === "1",
+		desktops,
+		realModel,
 	});
 	const marker = `GOBLIN_VERIFY_INSTANCE=${name}`;
 
@@ -536,6 +550,8 @@ async function upUnlocked(name: string, real: { conversation: string | null } | 
 			fakePid: fake.pid,
 			fakeMail,
 			fakeTaskPass,
+			desktops,
+			realModel,
 			...(hcSession !== undefined ? { hcSession } : {}),
 		};
 		writeFileSync(stateFile(name), `${JSON.stringify(state, null, 2)}\n`);
@@ -620,21 +636,25 @@ function list(): void {
 	}
 }
 
-const args = process.argv.slice(2);
-const [first, second] = args;
-if (first === "status") await status(checkName(second ?? "default"));
-else if (first === "restart") await restart(checkName(second === "--kill" ? "default" : (second ?? "default")), args.includes("--kill"));
-else if (first === "down") down(checkName(second ?? "default"));
-else if (first === "list") list();
-else {
-	const realAt = args.indexOf("--real");
-	const positional = realAt === -1 ? args : args.slice(0, realAt);
-	const after = realAt === -1 ? undefined : args[realAt + 1];
-	const real = realAt === -1 ? null : { conversation: after ? conversationId(after) : null };
-	if (process.env.GOBLIN_TRY_TASK_SECRETS === "1" && (real !== null || process.env.GOBLIN_TRY_MODEL !== undefined)) {
-		fail("The fake Proton Pass CLI requires a fresh isolated home and the fake model.");
+try {
+	const args = process.argv.slice(2);
+	const [first, second] = args;
+	if (first === "status") await status(checkName(second ?? "default"));
+	else if (first === "restart") await restart(checkName(second === "--kill" ? "default" : (second ?? "default")), args.includes("--kill"));
+	else if (first === "down") down(checkName(second ?? "default"));
+	else if (first === "list") list();
+	else {
+		const realAt = args.indexOf("--real");
+		const positional = realAt === -1 ? args : args.slice(0, realAt);
+		const after = realAt === -1 ? undefined : args[realAt + 1];
+		const real = realAt === -1 ? null : { conversation: after ? conversationId(after) : null };
+		if (process.env.GOBLIN_TRY_TASK_SECRETS === "1" && (real !== null || process.env.GOBLIN_TRY_MODEL !== undefined)) {
+			fail("The fake Proton Pass CLI requires a fresh isolated home and the fake model.");
+		}
+		await up(checkName(positional[0] ?? "default"), real);
+		// The unref'd children must not hold the CLI open once the lock is released.
+		process.exit(0);
 	}
-	await up(checkName(positional[0] ?? "default"), real);
-	// The unref'd children must not hold the CLI open once the lock is released.
-	process.exit(0);
+} catch (error) {
+	fail(errorText(error));
 }

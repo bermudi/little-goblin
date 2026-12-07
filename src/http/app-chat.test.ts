@@ -814,6 +814,12 @@ describe("app chat", () => {
 					);
 				}
 			}
+			const steering = { type: "steering-message", id: "s-1", parts: [filePart("data:text/plain;base64,aGVsbG8=")] };
+			for (const rolling of [false, true]) {
+				const res = await send(`m-steering-${rolling}`, steering, rolling);
+				expect(res.status).toBe(422);
+				expect(((await res.json()) as { error: string }).error).toContain("steering-message parts are not accepted");
+			}
 			await sleep(300);
 			expect(store.history("app/file-url-01")).toEqual([]);
 			expect(store.appRollChain(50).map((chat) => chat.id)).toEqual(rolls);
@@ -878,6 +884,25 @@ describe("app chat", () => {
 			expect(edited.id).toBe("m-new");
 			expect(edited.parts[1]).toEqual({ type: "file", mediaType: "text/plain", url, filename: "old.txt" });
 			const before = store.history("app/file-edit-01");
+			const twice = await call("/api/app/chat", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					conversationId: "app/file-edit-01",
+					editMessageId: "m-new",
+					message: {
+						id: "m-twice",
+						role: "user",
+						parts: [
+							{ type: "text", text: "twice" },
+							{ type: "file", mediaType: "text/plain", url },
+							{ type: "file", mediaType: "text/plain", url },
+						],
+					},
+				}),
+			});
+			expect(twice.status).toBe(422);
+			expect(((await twice.json()) as { error: string }).error).toContain("file parts are not accepted");
 			for (const part of [
 				{ type: "file", mediaType: "text/plain", url: "data:text/plain;base64,aGk=" },
 				{ type: "file", mediaType: "application/json", url },

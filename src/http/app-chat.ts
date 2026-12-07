@@ -86,6 +86,14 @@ const chatBody = z
 								});
 								continue;
 							}
+							if (p.type === "steering-message") {
+								ctx.addIssue({
+									code: "custom",
+									path: [i, "type"],
+									message: "steering-message parts are not accepted: they come from the model stream, not the client",
+								});
+								continue;
+							}
 							if (p.type === "text") {
 								if (typeof p.text !== "string") {
 									ctx.addIssue({
@@ -513,16 +521,19 @@ export async function handleChatRoute(
 			}
 			if (message.parts.some((part) => part.type === "file")) {
 				const storedParts = store.history(convId).find((m) => m.id === editId)?.parts ?? [];
+				const used = new Set<number>();
 				for (const [i, part] of message.parts.entries()) {
 					if (part.type !== "file") continue;
-					const kept = storedParts.find(
-						(stored) => stored.type === "file" && stored.url === part.url && stored.mediaType === part.mediaType,
+					const at = storedParts.findIndex(
+						(stored, j) =>
+							!used.has(j) && stored.type === "file" && stored.url === part.url && stored.mediaType === part.mediaType,
 					);
-					if (kept === undefined) {
+					if (at === -1) {
 						log.warn("app edit refused a new file part", { conversation: convId, message: editId });
 						return Response.json({ error: FILE_PART_REFUSAL }, { status: 422, headers: NO_STORE });
 					}
-					message.parts[i] = { ...kept };
+					used.add(at);
+					message.parts[i] = { ...storedParts[at]! };
 				}
 			}
 		}

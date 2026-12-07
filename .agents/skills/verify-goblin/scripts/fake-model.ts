@@ -338,13 +338,15 @@ const server = Bun.serve({
 			return Response.json({ error: { message: "bad request" } }, { status: 400 });
 		const last = parsed.data.messages.filter((message) => message.role === "user").at(-1);
 		let reply = `verify-reply: ${textOf(last?.content)}`;
+		const toolMarker = /\[tool ([a-z_]+) (\{.*\})\]/s.exec(textOf(last?.content));
+		const markerReply = toolMarker === null ? reply : reply.replace(toolMarker[0], "");
 		// "[agent <task>]" (issue #604's verification): the FIRST call of
 		// a turn — no tool results yet — answers with one `agent` tool
 		// call that spawns a foreground child on the task. The child's
 		// own turn then lands here with the task as its last user
 		// message and gets the plain echo, so the parent receives
 		// "verify-reply: <task>" as the child's claim.
-		const agentMarker = /\[agent ([^\]]+)\]/.exec(reply);
+		const agentMarker = /\[agent ([^\]]+)\]/.exec(markerReply);
 		const seenToolResult = parsed.data.messages.some((message) => message.role === "tool");
 		if (agentMarker !== null && !seenToolResult) {
 			return toolCallResponse(
@@ -357,7 +359,7 @@ const server = Bun.serve({
 		// allocated before spawn can claim it, so the first call runs the
 		// `desktop` tool's new action; the next call (its result in
 		// history) emits the foreground computer spawn.
-		const computerMarker = /\[computer ([a-z0-9][a-z0-9-]{0,30}) ([^\]]+)\]/.exec(reply);
+		const computerMarker = /\[computer ([a-z0-9][a-z0-9-]{0,30}) ([^\]]+)\]/.exec(markerReply);
 		if (computerMarker !== null && !computerSpawned) {
 			computerDesktop = computerMarker[1]!;
 			if (!seenToolResult) {
@@ -412,8 +414,9 @@ const server = Bun.serve({
 			.slice(lastUserIndex + 1)
 			.some((message) => message.role === "tool");
 		const lastUserText = textOf(parsed.data.messages[lastUserIndex]?.content);
-		const sendHandover = /\[handover ([^|\]]+)\|([^\]]+)\]/.exec(lastUserText);
-		const loopHandover = lastUserText.includes("[handover-loop]");
+		const markerText = toolMarker === null ? lastUserText : lastUserText.replace(toolMarker[0], "");
+		const sendHandover = /\[handover ([^|\]]+)\|([^\]]+)\]/.exec(markerText);
+		const loopHandover = markerText.includes("[handover-loop]");
 		if (sendHandover !== null || loopHandover) {
 			const results = parsed.data.messages.slice(lastUserIndex + 1).filter((message) => message.role === "tool");
 			if (results.length === 0) {
@@ -434,19 +437,19 @@ const server = Bun.serve({
 		} else if (lastUserText.startsWith("<bot_handover>")) {
 			reply = "Received the handover.";
 		}
-		if (lastUserText.includes("[note-card]")) {
+		if (markerText.includes("[note-card]")) {
 			reply = "```note title=\"Parts list\"\nVerification note.\n```";
 		}
-		const askMarker = /\[ask ([^\]]+)\]/.exec(lastUserText);
-		const askCloseMarker = /\[ask-close (\d+)\]/.exec(lastUserText);
-		const secretMarker = /\[request-secret ([^\]]+)\]/.exec(lastUserText);
-		if (parsed.data.stream === true && (lastUserText.includes("[work]") || lastUserText.includes("[think]"))) {
+		const askMarker = /\[ask ([^\]]+)\]/.exec(markerText);
+		const askCloseMarker = /\[ask-close (\d+)\]/.exec(markerText);
+		const secretMarker = /\[request-secret ([^\]]+)\]/.exec(markerText);
+		if (parsed.data.stream === true && (markerText.includes("[work]") || markerText.includes("[think]"))) {
 			const step = parsed.data.messages.slice(lastUserIndex + 1).filter((m) => m.role === "tool").length;
-			if (lastUserText.includes("[think]")) return workReply(0, true);
+			if (markerText.includes("[think]")) return workReply(0, true);
 			if (step < 2) return workReply(step, false);
 			reply = "verify-work: done";
 		}
-		if (lastUserText.includes("[sent-media]") && parsed.data.stream === true) {
+		if (markerText.includes("[sent-media]") && parsed.data.stream === true) {
 			const step = parsed.data.messages.slice(lastUserIndex + 1).filter((m) => m.role === "tool").length;
 			const path = "verify-sent-media.txt";
 			if (step === 0) {
@@ -463,7 +466,7 @@ const server = Bun.serve({
 			}
 			reply = "verify-sent-media: sent both copies";
 		}
-		if (lastUserText.includes("[long]") && parsed.data.stream === true) {
+		if (markerText.includes("[long]") && parsed.data.stream === true) {
 			const toolsSinceUser = parsed.data.messages
 				.slice(lastUserIndex + 1)
 				.filter((message) => message.role === "tool").length;
@@ -479,14 +482,14 @@ const server = Bun.serve({
 			return longReply();
 		}
 		if (!toolAfterLastUser) {
-			const mailMatch = gmail === null ? null : /\[mail ([^\]]+)\]/.exec(lastUserText);
+			const mailMatch = gmail === null ? null : /\[mail ([^\]]+)\]/.exec(markerText);
 			if (mailMatch !== null) {
 				return toolCallResponse("mail", {
 					action: "send", to: ["recipient@example.test"], subject: mailMatch[1],
 					body: "This message uses the local Gmail fixture.",
 				}, parsed.data.stream === true);
 			}
-			const botMatch = /\[bot ([^\]|]+)\|([^\]]+)\]/.exec(lastUserText);
+			const botMatch = /\[bot ([^\]|]+)\|([^\]]+)\]/.exec(markerText);
 			if (botMatch !== null) {
 				return toolCallResponse(
 					"bot",
@@ -512,17 +515,17 @@ const server = Bun.serve({
 			if (secretMarker !== null) {
 				return toolCallResponse("request_secret", { name: secretMarker[1]!.trim() }, parsed.data.stream === true);
 			}
-			const postMatch = /\[post ([^\]]*)\]/.exec(lastUserText);
+			const postMatch = /\[post ([^\]]*)\]/.exec(markerText);
 			if (postMatch !== null) {
 				return toolCallResponse("post", { text: postMatch[1]! }, parsed.data.stream === true);
 			}
-			const noteMatch = /\[note ([^\]]+)\]/.exec(lastUserText);
+			const noteMatch = /\[note ([^\]]+)\]/.exec(markerText);
 			if (noteMatch !== null) {
 				return toolCallResponse("note", {
 					action: "create", title: noteMatch[1]!.trim(), body: "Verification note.",
 				}, parsed.data.stream === true);
 			}
-			const toolMatch = /\[tool ([a-z_]+) (\{.*\})\]/s.exec(lastUserText);
+			const toolMatch = toolMarker;
 			if (toolMatch !== null) {
 				let args: Json | undefined;
 				try {
@@ -532,7 +535,7 @@ const server = Bun.serve({
 				}
 				if (args !== undefined) return toolCallResponse(toolMatch[1]!, args, parsed.data.stream === true);
 			}
-			const delegateMatch = /\[delegate (\S+) (\S+) ([^\]]+)\]/.exec(lastUserText);
+			const delegateMatch = /\[delegate (\S+) (\S+) ([^\]]+)\]/.exec(markerText);
 			if (delegateMatch !== null) {
 				return toolCallResponse(
 					"delegate",
@@ -549,7 +552,7 @@ const server = Bun.serve({
 		if (toolAfterLastUser && askMarker !== null) reply = "Asked.";
 		if (toolAfterLastUser && askCloseMarker !== null) reply = `Closed ${askCloseMarker[1]}.`;
 		if (toolAfterLastUser && secretMarker !== null) reply = "Waiting for the private API key form.";
-		if (toolAfterLastUser && /\[tool [a-z_]+ \{.*\}\]/s.test(lastUserText)) {
+		if (toolAfterLastUser && toolMarker !== null) {
 			const lastToolText = textOf(parsed.data.messages.findLast((message) => message.role === "tool")?.content);
 			const chars = Array.from(lastToolText);
 			reply = chars.length > 2000
@@ -569,9 +572,10 @@ const server = Bun.serve({
 			});
 		}
 		const headers = { "content-type": "text/event-stream" };
-		const slow = reply.includes("[slow]");
-		const fail = reply.includes("[fail]");
-		const hold = reply.includes("[hold]");
+		const controls = toolAfterLastUser && toolMarker !== null ? markerText : reply;
+		const slow = controls.includes("[slow]");
+		const fail = controls.includes("[fail]");
+		const hold = controls.includes("[hold]");
 		if (hold) {
 			// Headers sent, wire open, nothing ever comes — the request stays
 			// pending until the client gives up (Stop) or the process dies.

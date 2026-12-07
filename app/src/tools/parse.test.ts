@@ -293,6 +293,25 @@ describe("generic summaries", () => {
 		expect(process.memoryUsage().rss - before).toBeLessThan(64 * 1024 * 1024);
 	});
 
+	test("shortJson on a 100,000-key object reads only the values that fit (#825)", () => {
+		let reads = 0;
+		const wide: Record<string, unknown> = {};
+		for (let i = 0; i < 100_000; i++) {
+			Object.defineProperty(wide, `k${i}`, {
+				enumerable: true,
+				get: () => {
+					reads++;
+					return i;
+				},
+			});
+		}
+		const out = shortJson(wide);
+		expect(reads).toBeLessThan(1000);
+		expect(out.startsWith('{\n  "k0": 0,\n  "k1": 1,')).toBe(true);
+		expect(out.endsWith("\n[… more]")).toBe(true);
+		expect(out.length).toBe(4000 + "\n[… more]".length);
+	});
+
 	test("shortJson on a huge string inside a value costs memory by max (#825)", () => {
 		const out = shortJson({ s: "a".repeat(10_000_000) });
 		expect(out.startsWith('{\n  "s": "aaaa')).toBe(true);

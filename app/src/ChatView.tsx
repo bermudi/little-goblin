@@ -303,6 +303,8 @@ function EditMessageBox({
 export function ChatView({
   token,
   conversationId,
+  shared,
+  onSharedApplied,
   title,
   seed,
   followAfter,
@@ -322,6 +324,8 @@ export function ChatView({
 }: {
   token: string | null;
   conversationId: string;
+  shared?: { text: string; subject: string | null; files: File[]; n: number } | null | undefined;
+  onSharedApplied?: ((n: number) => void) | undefined;
   title: string | null;
   // The message an empty-state send parked while its conversation was
   // being created — delivered once, on mount.
@@ -396,6 +400,8 @@ export function ChatView({
         initialRateableIds={initial.rateableMessageIds}
         initialCompactions={initial.compactions}
         seed={seed}
+        shared={shared}
+        onSharedApplied={onSharedApplied}
         followAfter={followAfter}
         onSeeded={onSeeded}
         onSendAccepted={onSendAccepted}
@@ -418,6 +424,8 @@ export function ChatView({
 function Chat({
   token,
   conversationId,
+  shared,
+  onSharedApplied,
   title,
   initial,
   initialStart,
@@ -443,6 +451,8 @@ function Chat({
 }: {
   token: string | null;
   conversationId: string;
+  shared?: { text: string; subject: string | null; files: File[]; n: number } | null | undefined;
+  onSharedApplied?: ((n: number) => void) | undefined;
   title: string | null;
   initial: UIMessage[];
   // Absolute causal index of initial[0] — fold-mark indexes and the
@@ -1548,6 +1558,8 @@ function Chat({
         <Composer
           token={token}
           conversationId={conversationId}
+          shared={shared}
+          onSharedApplied={onSharedApplied}
           draftScope={conversationId}
           busy={busy}
           liveCtx={liveCtx}

@@ -16,10 +16,11 @@ interface AndroidPushBridge {
 }
 
 declare global {
+	interface GoblinCapacitorPlugins {
+		GoblinPush?: AndroidPushBridge;
+	}
 	interface Window {
-		Capacitor?: {
-			Plugins?: { GoblinPush?: AndroidPushBridge };
-		};
+		Capacitor?: { Plugins?: GoblinCapacitorPlugins };
 	}
 }
 

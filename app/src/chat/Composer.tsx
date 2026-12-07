@@ -16,6 +16,8 @@ import {
 	draftFromMessages,
 	emptyDraft,
 	isEmptyDraft,
+	joinDrafts,
+	textDraft,
 	uploadState,
 	type Chip,
 	type Draft,
@@ -61,6 +63,8 @@ export function Composer({
 	notes: notesTarget,
 	onGoToQuote,
 	quote,
+	shared,
+	onSharedApplied,
 	focusSignal,
 	stealFocus,
 	draftRestore,
@@ -95,6 +99,8 @@ export function Composer({
 	notes?: NotesTarget | undefined;
 	onGoToQuote?: ((messageId: string) => boolean) | undefined;
 	quote?: { text: string; speaker: QuoteSpeaker | null; messageId?: string | null; n: number } | null;
+	shared?: { text: string; subject: string | null; files: File[]; n: number } | null | undefined;
+	onSharedApplied?: ((n: number) => void) | undefined;
 	// Bumped by the caller when the composer should grab focus (the
 	// "New conversation" click) — covers the already-mounted case that
 	// an autoFocus attribute can't.
@@ -371,6 +377,27 @@ export function Composer({
 		onSend: sendWithModelSettings,
 		onSent: clearUploadErrors,
 	});
+	const lastShared = useRef<number | null>(null);
+	useEffect(() => {
+		if (shared == null || shared.n === 0 || lastShared.current === shared.n) return;
+		lastShared.current = shared.n;
+		editedAfterSend.current = true;
+		const text =
+			shared.text !== "" && shared.subject !== null && shared.subject !== "" && shared.subject !== shared.text
+				? `${shared.subject}\n${shared.text}`
+				: shared.text || shared.subject || "";
+		if (text !== "") {
+			const current = boxRef.current?.getDraft();
+			if (current !== undefined) {
+				runBox(() => boxRef.current?.setDraft(joinDrafts(current, textDraft(text))));
+			} else {
+				runBox(() => boxRef.current?.appendText(text));
+			}
+		}
+		for (const file of shared.files) pickFile(file);
+		boxRef.current?.focus("end");
+		onSharedApplied?.(shared.n);
+	}, [shared, pickFile, onSharedApplied, editedAfterSend]);
 	const currentUploadState = uploadState(draft);
 	useEffect(() => {
 		if (sendNote !== null && currentUploadState !== sendNote) clearSendNote();

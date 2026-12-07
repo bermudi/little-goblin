@@ -105,11 +105,13 @@ public class MainActivity extends BridgeActivity {
         JSArray files = new JSArray();
         long totalBytes = 0;
         int accepted = 0;
+        int tooLarge = 0;
         for (Uri uri : uris) {
             try {
                 SharedFile file = readSharedFile(uri);
                 if (file == null) {
                     Toast.makeText(this, "Photo too large to share (over 32 MB)", Toast.LENGTH_LONG).show();
+                    tooLarge++;
                     continue;
                 }
                 JSObject item = new JSObject();
@@ -131,6 +133,9 @@ public class MainActivity extends BridgeActivity {
         Log.i(TAG, "Share received: kind=" + kind + ", files=" + accepted + ", bytes=" + totalBytes);
         if ((text == null || text.trim().isEmpty()) && (subject == null || subject.trim().isEmpty()) && accepted == 0) {
             Log.i(TAG, "Share dropped: no text or readable files");
+            if (tooLarge == 0) {
+                Toast.makeText(this, "Couldn't read the shared item. Share it again.", Toast.LENGTH_LONG).show();
+            }
             return;
         }
         sharePlugin.store(share, notifyPage);

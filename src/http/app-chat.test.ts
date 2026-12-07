@@ -2000,3 +2000,104 @@ describe("app chat edit (rewind)", () => {
 		}
 	});
 });
+
+describe("sends racing a delete", () => {
+	const json = (body: unknown) => ({
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(body),
+	});
+
+	test("a send held in transcription is refused, not submitted, when its chat is deleted meanwhile", async () => {
+		const entered = deferred<void>();
+		const release = deferred<void>();
+		const { http, call, store, runtime } = setup({
+			token: APP_TOKEN_NAME,
+			transcribe: async () => {
+				entered.resolve();
+				await release.promise;
+				return "spoken words here";
+			},
+		});
+		try {
+			await call("/api/app/conversations", json({ id: "chat-01" }));
+			const form = new FormData();
+			form.append("file", new Blob([new Uint8Array([1, 2, 3])], { type: "audio/ogg" }), "note.ogg");
+			const { ref } = (await (await call("/api/app/attachments", { method: "POST", body: form })).json()) as {
+				ref: Record<string, unknown>;
+			};
+			const send = call("/api/app/chat", json({
+				conversationId: "app/chat-01",
+				message: { id: "m1", role: "user", parts: [{ type: "data-attachment", data: { ...ref, speech: true } }] },
+			}));
+			await entered.promise;
+			const del = await call("/api/app/conversations/chat-01", { method: "DELETE" });
+			expect(del.status).toBe(200);
+			release.resolve();
+			const res = await send;
+			const body = (await res.json()) as Record<string, unknown>;
+			await sleep(300);
+			expect({ status: res.status, body, row: store.get("app/chat-01"), busy: runtime.busy("app/chat-01") }).toEqual({
+				status: 404,
+				body: { error: "no such conversation" },
+				row: null,
+				busy: false,
+			});
+		} finally {
+			release.resolve();
+			http.stop();
+		}
+	});
+
+	test("a rolling send held at the follow-up check still lands when its chat is deleted meanwhile", async () => {
+		const entered = deferred<void>();
+		const release = deferred<void>();
+		const { http, call, store, runtime, configRef } = setup({
+			token: APP_TOKEN_NAME,
+			gate: () => ({
+				decide: async () => {
+					entered.resolve();
+					await release.promise;
+					return { answers: { follow_up: 1 }, inputTokens: null, cost: null };
+				},
+			}) as never,
+		});
+		try {
+			configRef.current.telegram.dmGapMinutes = 0;
+			const first = await call("/api/app/chat", json({
+				rolling: true,
+				message: { id: "m1", role: "user", parts: [{ type: "text", text: "hi" }] },
+			}));
+			expect(first.status).toBe(202);
+			await sleep(500);
+			const current = store.currentAppRoll()!.id;
+
+			const send = call("/api/app/chat", json({
+				rolling: true,
+				message: { id: "m2", role: "user", parts: [{ type: "text", text: "again" }] },
+			}));
+			await entered.promise;
+			expect((await call(`/api/app/conversations/${current.slice(4)}`, { method: "DELETE" })).status).toBe(200);
+			release.resolve();
+			const res = await send;
+			const body = (await res.json()) as Record<string, unknown>;
+			await sleep(500);
+			const landed = store.currentAppRoll()?.id;
+			expect({
+				status: res.status,
+				body,
+				landedIn: landed ?? null,
+				busy: runtime.busyConversations(),
+			}).toEqual({
+				status: 202,
+				body: { submitted: true, conversationId: landed ?? null, rolled: true },
+				landedIn: landed ?? null,
+				busy: [],
+			});
+			expect(landed === undefined ? [] : store.history(landed).map((m) => m.role)).toEqual(["user", "assistant"]);
+		} finally {
+			release.resolve();
+			http.stop();
+		}
+	});
+});

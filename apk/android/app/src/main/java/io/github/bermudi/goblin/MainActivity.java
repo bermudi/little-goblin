@@ -1,31 +1,54 @@
 package io.github.bermudi.goblin;
 
+import android.content.ContentResolver;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.database.Cursor;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.provider.OpenableColumns;
 import android.util.Log;
+import android.util.Base64;
+import android.widget.Toast;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.CapConfig;
+import com.getcapacitor.JSArray;
+import com.getcapacitor.JSObject;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.List;
 
 public class MainActivity extends BridgeActivity {
 
     private static final String TAG = "Goblin";
+    private static final int MAX_SHARED_IMAGE_BYTES = 32 * 1024 * 1024;
 
     private String launchUrl;
     private boolean launching = true;
     private boolean launchFromLink = false;
+    private GoblinSharePlugin sharePlugin;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        registerPlugin(GoblinSharePlugin.class);
         super.onCreate(savedInstanceState);
+        sharePlugin = (GoblinSharePlugin) bridge.getPlugin("GoblinShare").getInstance();
         if (launchUrl == null) {
+            if (isShareIntent(getIntent())) {
+                Toast.makeText(this, "Set the server address, then share again", Toast.LENGTH_LONG).show();
+                Log.i(TAG, "Share dropped: no server address saved");
+            }
             startActivity(
                 new Intent(this, SetupActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
             );
             finish();
+        } else if (isShareIntent(getIntent())) {
+            handleShare(getIntent(), false);
         } else if (!launchFromLink) {
             handleLink(linkFrom(getIntent()));
         }
@@ -58,7 +81,146 @@ public class MainActivity extends BridgeActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         if (!launching) {
-            handleLink(linkFrom(intent));
+            if (isShareIntent(intent)) {
+                handleShare(intent, true);
+            } else {
+                handleLink(linkFrom(intent));
+            }
+        }
+    }
+
+    private void handleShare(Intent intent, boolean notifyPage) {
+        if (launchUrl == null) {
+            Toast.makeText(this, "Set the server address, then share again", Toast.LENGTH_LONG).show();
+            Log.i(TAG, "Share dropped: no server address saved");
+            return;
+        }
+        CharSequence sharedText = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+        CharSequence sharedSubject = intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT);
+        String text = sharedText == null ? null : sharedText.toString();
+        String subject = sharedSubject == null ? null : sharedSubject.toString();
+        List<Uri> uris = sharedUris(intent);
+        JSArray files = new JSArray();
+        long totalBytes = 0;
+        int accepted = 0;
+        for (Uri uri : uris) {
+            try {
+                SharedFile file = readSharedFile(uri);
+                if (file == null) {
+                    Toast.makeText(this, "Photo too large to share (over 32 MB)", Toast.LENGTH_LONG).show();
+                    continue;
+                }
+                JSObject item = new JSObject();
+                item.put("name", file.name);
+                item.put("mediaType", file.mediaType);
+                item.put("base64", Base64.encodeToString(file.bytes, Base64.NO_WRAP));
+                files.put(item);
+                accepted++;
+                totalBytes += file.bytes.length;
+            } catch (IOException ex) {
+                Log.w(TAG, "Share file dropped: could not read shared content", ex);
+            }
+        }
+        JSObject share = new JSObject();
+        share.put("text", text);
+        share.put("subject", subject);
+        share.put("files", files);
+        String kind = uris.isEmpty() ? "text" : (text == null ? "photo" : "text and photo");
+        Log.i(TAG, "Share received: kind=" + kind + ", files=" + accepted + ", bytes=" + totalBytes);
+        if ((text == null || text.isBlank()) && (subject == null || subject.isBlank()) && accepted == 0) {
+            Log.i(TAG, "Share dropped: no text or readable files");
+            return;
+        }
+        sharePlugin.store(share, notifyPage);
+        sharePlugin.handedToPage(accepted, totalBytes);
+    }
+
+    private SharedFile readSharedFile(Uri uri) throws IOException {
+        ContentResolver resolver = getContentResolver();
+        byte[] bytes;
+        try (InputStream input = resolver.openInputStream(uri)) {
+            if (input == null) {
+                throw new IOException("No input stream for shared URI");
+            }
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            int count;
+            while ((count = input.read(buffer)) != -1) {
+                if (output.size() + count > MAX_SHARED_IMAGE_BYTES) {
+                    return null;
+                }
+                output.write(buffer, 0, count);
+            }
+            bytes = output.toByteArray();
+        }
+        String name = displayName(uri);
+        String mediaType = resolver.getType(uri);
+        if (mediaType == null) {
+            mediaType = "application/octet-stream";
+        }
+        return new SharedFile(name, mediaType, bytes);
+    }
+
+    private String displayName(Uri uri) {
+        try (Cursor cursor = getContentResolver().query(uri, null, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (index >= 0) {
+                    String name = cursor.getString(index);
+                    if (name != null && !name.isBlank()) {
+                        return name;
+                    }
+                }
+            }
+        } catch (RuntimeException ex) {
+            Log.w(TAG, "Could not read shared file name", ex);
+        }
+        String type = getContentResolver().getType(uri);
+        String ext = type != null && type.startsWith("image/") ? type.substring(6) : "bin";
+        return "shared." + ext.replaceAll("[^A-Za-z0-9]", "");
+    }
+
+    private static List<Uri> sharedUris(Intent intent) {
+        ArrayList<Uri> uris = new ArrayList<>();
+        if (Intent.ACTION_SEND.equals(intent.getAction())) {
+            Uri uri;
+            if (Build.VERSION.SDK_INT >= 33) {
+                uri = intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class);
+            } else {
+                Object stream = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+                uri = stream instanceof Uri ? (Uri) stream : null;
+            }
+            if (uri != null) {
+                uris.add(uri);
+            }
+        } else if (Intent.ACTION_SEND_MULTIPLE.equals(intent.getAction())) {
+            ArrayList<Uri> values;
+            if (Build.VERSION.SDK_INT >= 33) {
+                values = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri.class);
+            } else {
+                values = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            }
+            if (values != null) {
+                uris.addAll(values);
+            }
+        }
+        return uris;
+    }
+
+    private static boolean isShareIntent(Intent intent) {
+        return intent != null &&
+            (Intent.ACTION_SEND.equals(intent.getAction()) || Intent.ACTION_SEND_MULTIPLE.equals(intent.getAction()));
+    }
+
+    private static final class SharedFile {
+        final String name;
+        final String mediaType;
+        final byte[] bytes;
+
+        SharedFile(String name, String mediaType, byte[] bytes) {
+            this.name = name;
+            this.mediaType = mediaType;
+            this.bytes = bytes;
         }
     }
 

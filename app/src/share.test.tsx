@@ -1,0 +1,120 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { act, useEffect } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { Window } from "happy-dom";
+import { parseSharedPayload, usePendingShare, type PendingShare } from "./share.ts";
+
+describe("Goblin share adapter", () => {
+	let win: Window;
+	let container: HTMLElement;
+	let root: Root | null = null;
+	const globals = new Map<string, PropertyDescriptor | undefined>();
+
+	beforeEach(() => {
+		win = new Window();
+		const div = win.document.createElement("div");
+		win.document.body.appendChild(div);
+		container = div as unknown as HTMLElement;
+		for (const [name, value] of [
+			["window", win],
+			["document", win.document],
+			["navigator", win.navigator],
+			["localStorage", win.localStorage],
+			["IS_REACT_ACT_ENVIRONMENT", true],
+		] as const) {
+			globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+			Reflect.set(globalThis, name, value);
+		}
+	});
+
+	afterEach(async () => {
+		if (root !== null) {
+			await act(async () => root?.unmount());
+			root = null;
+		}
+		await win.happyDOM.close();
+		for (const [name, descriptor] of globals) {
+			if (descriptor === undefined) Reflect.deleteProperty(globalThis, name);
+			else Object.defineProperty(globalThis, name, descriptor);
+		}
+		globals.clear();
+	});
+
+	test("valid shared files become Files with their names, media types and bytes", async () => {
+		const share = parseSharedPayload({
+			share: {
+				text: "See this",
+				subject: "A photo",
+				files: [{ name: "image.png", mediaType: "image/png", base64: "AQID" }],
+			},
+		});
+		expect(share.text).toBe("See this");
+		expect(share.subject).toBe("A photo");
+		expect(share.files).toHaveLength(1);
+		expect(share.files[0]?.name).toBe("image.png");
+		expect(share.files[0]?.type).toBe("image/png");
+		expect([...new Uint8Array(await share.files[0]!.arrayBuffer())]).toEqual([1, 2, 3]);
+	});
+
+	test("invalid payloads are refused with an Error", () => {
+		expect(() => parseSharedPayload({ share: { text: 4, subject: null, files: [] } })).toThrow(Error);
+		expect(() => parseSharedPayload({
+			share: { text: null, subject: null, files: [{ name: "x", mediaType: "x/y", base64: "???" }] },
+		})).toThrow(Error);
+	});
+
+	test("missing native plugin leaves the hook empty", async () => {
+		const observed: { current: PendingShare | null } = { current: null };
+		function Probe() {
+			const pending = usePendingShare();
+			useEffect(() => {
+				observed.current = pending.share;
+			}, [pending.share]);
+			return null;
+		}
+		root = createRoot(container);
+		await act(async () => root?.render(<Probe />));
+		expect(observed.current).toBeNull();
+	});
+
+	test("takes a native share once after registering its event listener", async () => {
+		let calls = 0;
+		const sharePayload = {
+			share: {
+				text: "hello",
+				subject: null,
+				files: [{ name: "a.txt", mediaType: "text/plain", base64: "YQ==" }],
+			},
+		};
+		Reflect.set(win, "Capacitor", {
+			Plugins: {
+				GoblinShare: {
+					async addListener() {
+						return { async remove() {} };
+					},
+					async take() {
+						calls++;
+						return sharePayload;
+					},
+				},
+			},
+		});
+		const observed: { current: PendingShare | null } = { current: null };
+		function Probe() {
+			const pending = usePendingShare();
+			useEffect(() => {
+				observed.current = pending.share;
+			}, [pending.share]);
+			return null;
+		}
+		root = createRoot(container);
+		await act(async () => {
+			root?.render(<Probe />);
+			await Promise.resolve();
+			await Promise.resolve();
+		});
+		expect(calls).toBe(1);
+		expect(observed.current?.text).toBe("hello");
+		expect(observed.current?.files[0]?.name).toBe("a.txt");
+	});
+});

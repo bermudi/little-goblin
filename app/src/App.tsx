@@ -89,6 +89,14 @@ import { type LeaveAnswer, useLeaveAsk } from "./leaveAsk.ts";
 import { usePhoneWidth } from "./usePhoneWidth.ts";
 import { useConversationSearch } from "./useConversationSearch.ts";
 import { WindowView } from "./WindowView.tsx";
+import { SendToSheet, type ShareTarget } from "./chat/SendToSheet.tsx";
+import {
+	goblinSharePlugin,
+	loadAlwaysRollingShare,
+	saveAlwaysRollingShare,
+	usePendingShare,
+	type PendingShare,
+} from "./share.ts";
 // One bundle, two doors: /t/ the Telegram mini app, everything else the
 // PWA's app channel.
 export function App() {
@@ -225,6 +233,7 @@ function MainChatHistory({ onPrevious, onLatest }: {
 }
 
 function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: () => void }) {
+	const pendingShare = usePendingShare();
 	const phone = usePhoneWidth();
 	const [columnCramped, setColumnCramped] = useState(false);
 	const observeMain = useCallback(
@@ -235,6 +244,14 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const liveStatus = useLiveStatus();
 	const goblin = useGoblinActivity();
 	const [panelOpen, setPanelOpen] = useState(loadPanelOpen);
+	const [sendToShare, setSendToShare] = useState<PendingShare | null>(null);
+	const [alwaysRollingShare, setAlwaysRollingShare] = useState(loadAlwaysRollingShare);
+	const [shareDraft, setShareDraft] = useState<{
+		share: PendingShare;
+		target: ShareTarget;
+		n: number;
+	} | null>(null);
+	const shareSequence = useRef(0);
 	const conversationsLive = useLive("conversations");
 	const notesLive = useLive("notes");
 	const conversations = conversationsLive.data?.conversations ?? null;
@@ -884,6 +901,54 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const openConversation = (id: string) => {
 		void select(id);
 	};
+	const applyShare = async (target: ShareTarget, share: PendingShare): Promise<boolean> => {
+		const next: Route = target.kind === "rolling"
+			? { kind: "page", page: "rolling" }
+			: target.kind === "conversation"
+				? { kind: "conversation", id: target.id }
+				: { kind: "home", composing: true };
+		if (!(await leaveDirty(next))) return false;
+		if (target.kind === "new") setComposerFocus((value) => value + 1);
+		await navigate(next, { skipDirtyGuard: true });
+		if (!sameRoute(routeRef.current, next)) return false;
+		const n = ++shareSequence.current;
+		setShareDraft({ share, target, n });
+		return true;
+	};
+	const pickShareTarget = async (target: ShareTarget) => {
+		if (sendToShare === null || !(await applyShare(target, sendToShare))) return;
+		setSendToShare(null);
+		pendingShare.clear();
+	};
+	const sharedFor = (target: ShareTarget) =>
+		shareDraft !== null &&
+		shareDraft.target.kind === target.kind &&
+		(target.kind !== "conversation" ||
+			(shareDraft.target.kind === "conversation" && shareDraft.target.id === target.id))
+			? {
+					text: shareDraft.share.text ?? "",
+					subject: shareDraft.share.subject,
+					files: shareDraft.share.files,
+					n: shareDraft.n,
+				}
+			: null;
+	const sharedApplied = (n: number) => {
+		setShareDraft((current) => current?.n === n ? null : current);
+	};
+	useEffect(() => {
+		if (pendingShare.share === null) return;
+		if (
+			loadAlwaysRollingShare() &&
+			goblinSharePlugin() !== undefined
+		) {
+			void applyShare({ kind: "rolling" }, pendingShare.share).then((applied) => {
+				if (applied) pendingShare.clear();
+				else setSendToShare(pendingShare.share);
+			});
+		} else {
+			setSendToShare(pendingShare.share);
+		}
+	}, [pendingShare.share]);
 	const openAttentionTarget = (target: AppAttentionTarget) => {
 		if (target.kind === "page") void openPage(target.page);
 		else openConversation(target.conversationId);
@@ -1647,6 +1712,8 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							<Composer
 								key={`home-composer:${stagedChatScope}:${composerFocus}`}
 								token={token}
+								shared={sharedFor({ kind: "new" })}
+								onSharedApplied={sharedApplied}
 											{...(stagedBotId === undefined ? {} : { placeholder: `Message ${stagedBot?.name ?? "bot"}` })}
 											draftScope={stagedBotId === undefined ? "new" : stagedChatScope}
 											newBotId={stagedBotId}
@@ -1667,10 +1734,12 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							/>
 						</div>
 					) : (
-							<ChatView
-								key={current}
+								<ChatView
+									key={current}
 								token={token}
-								conversationId={current}
+									conversationId={current}
+									shared={sharedFor({ kind: "conversation", id: current })}
+									onSharedApplied={sharedApplied}
 								title={flatTitle(currentTitle)}
 								seed={seed !== null && seed.id === current ? seed.parts : null}
 								onSeeded={() => setSeed(null)}
@@ -1711,6 +1780,8 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							</div>
 							<Composer
 								token={token}
+								shared={sharedFor({ kind: "rolling" })}
+								onSharedApplied={sharedApplied}
 								draftScope="rolling"
 								busy={lockedPins.has("rolling")}
 								stagedMemory={{ excluded: false, locked: true }}
@@ -1776,6 +1847,8 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							key={`rolling:${rollingId}`}
 							token={token}
 							conversationId={rollingId}
+							shared={sharedFor({ kind: "rolling" })}
+							onSharedApplied={sharedApplied}
 							title="Little Goblin"
 							seed={null}
 							rolling
@@ -1890,6 +1963,22 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 						/>
 					</DrawerContent>
 				</Drawer>
+			)}
+			{sendToShare !== null && goblinSharePlugin() !== undefined && (
+				<SendToSheet
+					share={sendToShare}
+					conversations={all}
+					alwaysRolling={alwaysRollingShare}
+					onAlwaysRollingChange={(value) => {
+						setAlwaysRollingShare(value);
+						saveAlwaysRollingShare(value);
+					}}
+					onPick={(target) => void pickShareTarget(target)}
+					onClose={() => {
+						setSendToShare(null);
+						pendingShare.clear();
+					}}
+				/>
 			)}
 			{sourcesOpen && chatToolsId !== null && (
 				<ThreadSourcesSheet

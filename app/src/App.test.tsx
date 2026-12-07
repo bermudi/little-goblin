@@ -24,6 +24,7 @@ import { App } from "./App.tsx";
 import { loadStagedPins, saveStagedPins } from "./composerDraft.ts";
 import { boxView } from "./chat/MessageBox.tsx";
 import { flatLine } from "./flatText.ts";
+import { ALWAYS_ROLLING_SHARE_KEY } from "./share.ts";
 import {
 	clickConfirm,
 	confirmSheet,
@@ -115,7 +116,6 @@ describe("App empty-state send keeps unfinished uploads (issue #118)", () => {
 		Reflect.set(globalThis, name, value);
 		installed.push(name);
 	};
-
 	beforeEach(() => {
 		win = new Window();
 		win.history.replaceState(LIST_ENTRY, "");
@@ -952,6 +952,17 @@ describe("browser back/forward and the unsaved settings editor", () => {
 	const installGlobal = (name: string, value: unknown) => {
 		Reflect.set(globalThis, name, value);
 		installed.push(name);
+	};
+	const installDrawerGlobals = () => {
+		for (const [name, value] of [
+			["HTMLElement", win.HTMLElement],
+			["Element", win.Element],
+			["Node", win.Node],
+			["ShadowRoot", win.ShadowRoot],
+			["ResizeObserver", win.ResizeObserver],
+			["requestAnimationFrame", win.requestAnimationFrame.bind(win)],
+			["cancelAnimationFrame", win.cancelAnimationFrame.bind(win)],
+		] as const) installGlobal(name, value);
 	};
 
 	const SETTINGS = parseConfig({
@@ -2120,6 +2131,78 @@ describe("browser back/forward and the unsaved settings editor", () => {
 		await browserGoesTo("/app/memory");
 		expect(confirmSheet(container)).toBeNull();
 		expect(container.querySelector(".settings")).toBeNull();
+	});
+
+	test("a shared item opens Little Goblin with a draft after the operator picks it", async () => {
+		installDrawerGlobals();
+		Reflect.set(win, "Capacitor", {
+			Plugins: {
+				GoblinShare: {
+					async addListener() {
+						return { async remove() {} };
+					},
+					async take() {
+						return { share: { text: "shared text", subject: null, files: [] } };
+					},
+				},
+			},
+		});
+		await mount();
+		await waitFor(() => container.querySelector(".send-to-sheet") !== null, "share sheet");
+		expect(container.querySelector(".send-to-sheet")?.textContent).toContain("shared text");
+		await click([...container.querySelectorAll(".send-to-actions button")].find((button) =>
+			button.textContent === "Little Goblin",
+		));
+		await waitFor(() => composerText() === "shared text", "shared composer draft");
+		expect(win.location.pathname).toBe("/app/rolling");
+		expect(container.querySelector(".send-to-sheet")).toBeNull();
+	});
+
+	test("the always-rolling setting skips the sheet and opens Little Goblin with the draft", async () => {
+		installDrawerGlobals();
+		win.localStorage.setItem(ALWAYS_ROLLING_SHARE_KEY, "true");
+		Reflect.set(win, "Capacitor", {
+			Plugins: {
+				GoblinShare: {
+					async addListener() {
+						return { async remove() {} };
+					},
+					async take() {
+						return { share: { text: "automatic share", subject: null, files: [] } };
+					},
+				},
+			},
+		});
+		root = createRoot(container);
+		await act(async () => root?.render(<App />));
+		await waitFor(() => composerText() === "automatic share", "automatic share draft");
+		expect(win.location.pathname).toBe("/app/rolling");
+		expect(container.querySelector(".send-to-sheet")).toBeNull();
+	});
+
+	test("the settings page shows the local always-share switch only with the native plugin", async () => {
+		Reflect.set(win, "Capacitor", {
+			Plugins: {
+				GoblinShare: {
+					async addListener() {
+						return { async remove() {} };
+					},
+					async take() {
+						return { share: null };
+					},
+				},
+			},
+		});
+		await mount();
+		await click([...container.querySelectorAll("button.idx")].find((button) =>
+			button.textContent?.includes("System"),
+		));
+		const toggle = container.querySelector<HTMLButtonElement>(
+			'[aria-label="Always share to Little Goblin"]',
+		);
+		expect(toggle).not.toBeNull();
+		await click(toggle);
+		expect(win.localStorage.getItem(ALWAYS_ROLLING_SHARE_KEY)).toBe("true");
 	});
 });
 

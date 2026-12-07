@@ -89,6 +89,187 @@ test("fake model markers call ask open and close with app time suffixes", async 
 	});
 });
 
+type ChatMessage = { role: string; content: unknown; tool_call_id?: string; tool_calls?: object[] };
+
+async function modelCallMessages(baseUrl: string, messages: ChatMessage[]) {
+	const response = await fetch(`${baseUrl}/v1/chat/completions`, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ stream: false, messages }),
+	});
+	return response.json() as ReturnType<typeof modelCall>;
+}
+
+test("fake model tool marker calls the named tool with the exact arguments", async () => {
+	await withFakeServer(async (baseUrl) => {
+		const suffix = "[2026-11-26 14:53 -06:00 · app]";
+		const listed = await modelCall(baseUrl, `[tool note {"action":"list"}]${suffix}`);
+		const calls = listed.choices[0]?.message.tool_calls;
+		expect(calls?.length).toBe(1);
+		expect(calls?.[0]?.function.name).toBe("note");
+		expect(JSON.parse(calls?.[0]?.function.arguments ?? "null")).toEqual({ action: "list" });
+	});
+});
+
+test("fake model tool marker accepts a closing bracket inside its JSON", async () => {
+	await withFakeServer(async (baseUrl) => {
+		const suffix = "[2026-11-26 14:53 -06:00 · app]";
+		const created = await modelCall(baseUrl, `[tool note {"action":"create","title":"a]b"}]${suffix}`);
+		const call = created.choices[0]?.message.tool_calls?.[0];
+		expect(call?.function.name).toBe("note");
+		expect(JSON.parse(call!.function.arguments)).toEqual({ action: "create", title: "a]b" });
+	});
+});
+
+test("fake model tool marker with bad JSON makes no tool call", async () => {
+	await withFakeServer(async (baseUrl) => {
+		const response = await modelCall(baseUrl, "[tool note {bad}]");
+		expect(response.choices[0]?.message.tool_calls).toBeUndefined();
+		expect(response.choices[0]?.message.content?.startsWith("verify-reply: bad [tool] marker JSON:")).toBe(true);
+	});
+});
+
+test("fake model tool marker answers with the tool result", async () => {
+	await withFakeServer(async (baseUrl) => {
+		const response = await modelCallMessages(baseUrl, [
+			{ role: "user", content: `[tool note {"action":"list"}][2026-11-26 14:53 -06:00 · app]` },
+			{
+				role: "assistant",
+				content: null,
+				tool_calls: [{
+					id: "call-verify-note",
+					type: "function",
+					function: { name: "note", arguments: '{"action":"list"}' },
+				}],
+			},
+			{ role: "tool", content: '{"notes":[]}', tool_call_id: "call-verify-note" },
+		]);
+		expect(response.choices[0]?.message.tool_calls).toBeUndefined();
+		expect(response.choices[0]?.message.content).toBe('Tool result: {"notes":[]}');
+	});
+});
+
+test("fake model tool marker says when it cuts a long tool result", async () => {
+	await withFakeServer(async (baseUrl) => {
+		const long = "x".repeat(2500);
+		const response = await modelCallMessages(baseUrl, [
+			{ role: "user", content: `[tool note {"action":"read","id":1}]` },
+			{
+				role: "assistant",
+				content: null,
+				tool_calls: [{
+					id: "call-verify-note",
+					type: "function",
+					function: { name: "note", arguments: '{"action":"read","id":1}' },
+				}],
+			},
+			{ role: "tool", content: long, tool_call_id: "call-verify-note" },
+		]);
+		expect(response.choices[0]?.message.content).toBe(`Tool result: ${"x".repeat(2000)}\n[cut at 2000 of 2500 chars]`);
+	});
+});
+
+test("fake model tool marker cuts a long tool result between whole characters", async () => {
+	await withFakeServer(async (baseUrl) => {
+		const long = `x${"😀".repeat(2100)}`;
+		const response = await modelCallMessages(baseUrl, [
+			{ role: "user", content: `[tool note {"action":"read","id":1}]` },
+			{
+				role: "assistant",
+				content: null,
+				tool_calls: [{
+					id: "call-verify-note",
+					type: "function",
+					function: { name: "note", arguments: '{"action":"read","id":1}' },
+				}],
+			},
+			{ role: "tool", content: long, tool_call_id: "call-verify-note" },
+		]);
+		expect(response.choices[0]?.message.content).toBe(`Tool result: x${"😀".repeat(1999)}\n[cut at 2000 of 2101 chars]`);
+	});
+});
+
+for (const marker of ["[ask When?|Now]", "[post hi]", "[note Groceries]", "[agent look]", "[delegate codex /tmp go]"]) {
+	test(`fake model tool marker passes ${marker} inside its JSON to the named tool`, async () => {
+		await withFakeServer(async (baseUrl) => {
+			const args = { action: "create", title: marker, body: "x" };
+			const response = await modelCall(baseUrl, `[tool note ${JSON.stringify(args)}]`);
+			const call = response.choices[0]?.message.tool_calls?.[0];
+			expect(call?.function.name).toBe("note");
+			expect(JSON.parse(call!.function.arguments)).toEqual(args);
+		});
+	});
+}
+
+for (const control of ["[hold]", "[slow]", "[fail]"]) {
+	test(`fake model tool marker streams a tool result holding ${control} as plain text`, async () => {
+		await withFakeServer(async (baseUrl) => {
+			const response = await fetch(`${baseUrl}/v1/chat/completions`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				signal: AbortSignal.timeout(3000),
+				body: JSON.stringify({
+					stream: true,
+					messages: [
+						{ role: "user", content: `[tool note {"action":"read","id":1}]` },
+						{
+							role: "assistant",
+							content: null,
+							tool_calls: [{
+								id: "call-verify-note",
+								type: "function",
+								function: { name: "note", arguments: '{"action":"read","id":1}' },
+							}],
+						},
+						{ role: "tool", content: `body ${control}`, tool_call_id: "call-verify-note" },
+					],
+				}),
+			});
+			const text = await response.text();
+			expect(text).toContain(JSON.stringify(`Tool result: body ${control}`));
+			expect(text).toContain("data: [DONE]");
+		});
+	});
+}
+
+test("fake model tool marker keeps a control written outside its JSON", async () => {
+	await withFakeServer(async (baseUrl) => {
+		const request = httpRequest(`${baseUrl}/v1/chat/completions`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+		});
+		const ended = new Promise<string>((resolve) => {
+			request.on("error", () => resolve("ended"));
+			request.on("response", (response) => {
+				response.on("end", () => resolve("ended"));
+				response.on("error", () => resolve("ended"));
+				response.resume();
+			});
+		});
+		request.end(JSON.stringify({
+			stream: true,
+			messages: [
+				{ role: "user", content: `[tool note {"action":"read","id":1}] [hold]` },
+				{
+					role: "assistant",
+					content: null,
+					tool_calls: [{
+						id: "call-verify-note",
+						type: "function",
+						function: { name: "note", arguments: '{"action":"read","id":1}' },
+					}],
+				},
+				{ role: "tool", content: "body", tool_call_id: "call-verify-note" },
+			],
+		}));
+		try {
+			expect(await Promise.race([ended, Bun.sleep(1000).then(() => "held")])).toBe("held");
+		} finally {
+			request.destroy();
+		}
+	});
+});
+
 test("fake model does not treat an ask tap message as an open marker", async () => {
 	await withFakeServer(async (baseUrl) => {
 		const response = await modelCall(baseUrl, "[ask] Q → 9:00[2026-11-26 14:53 -06:00 · app]");

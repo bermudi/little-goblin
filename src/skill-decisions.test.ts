@@ -316,6 +316,25 @@ describe("decideSkillProposal", () => {
 		});
 	}
 
+	for (const mode of [0o000, 0o444]) {
+		for (const action of ["install", "discard"] as const) {
+			test(`${action} with the workspace at mode ${mode.toString(8)} names the workspace`, () => {
+				const dirs = fixture();
+				try {
+					chmodSync(dirs.workspaceDir, mode);
+					expect(decideSkillProposal(dirs, "smoke-test", action)).toEqual({
+						action,
+						ok: false,
+						reason: `Can't ${action} smoke-test: permission denied on ${dirs.workspaceDir}. Fix its permissions, then try again.`,
+					});
+				} finally {
+					chmodSync(dirs.workspaceDir, 0o755);
+				}
+				expect(readdirSync(dirs.proposedDir)).toEqual(["smoke-test"]);
+			});
+		}
+	}
+
 	test("install of a proposal with an unreadable subfolder is refused and moves nothing", () => {
 		const dirs = fixture();
 		const notes = join(dirs.proposedDir, "smoke-test", "notes");

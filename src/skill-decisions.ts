@@ -61,10 +61,25 @@ function refusedPath(e: NodeJS.ErrnoException): string | null {
 		try {
 			accessSync(dir, need);
 		} catch {
-			return dir;
+			return highestBlocked(dir);
 		}
 	}
 	return e.path;
+}
+
+function searchable(dir: string): boolean {
+	try {
+		accessSync(dir, constants.X_OK);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+function highestBlocked(dir: string): string {
+	let blocked = dir;
+	while (dirname(blocked) !== blocked && !searchable(dirname(blocked))) blocked = dirname(blocked);
+	return blocked;
 }
 
 function installProposal(

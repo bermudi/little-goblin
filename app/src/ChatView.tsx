@@ -1565,6 +1565,10 @@ function Chat({
               })
               .then((result) => {
                 if (!alive.current) return;
+                if (epoch === busyEpoch.current) {
+                  busyEpoch.current += 1;
+                  setStopError(null);
+                }
                 refreshTranscript();
                 const returned = result.notSent.filter(
                   (entry) => !takenPendingIds.current.has(entry.id),

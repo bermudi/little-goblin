@@ -3028,6 +3028,91 @@ describe("ChatView stop returns waiting input (issue #941)", () => {
     await waitFor(() => alertText().includes("Stop request failed"));
   });
 
+  for (const failFirst of [false, true]) {
+    test(`two overlapping stops where one succeeds leave no alert (${failFirst ? "failure" : "success"} lands first)`, async () => {
+      const encoder = new TextEncoder();
+      const eventsStream = new ReadableStream<Uint8Array>({ start() {} });
+      const stopAnswers: { resolve(r: Response): void; reject(e: unknown): void }[] = [];
+      globalThis.fetch = Object.assign(
+        async (input: RequestInfo | URL) => {
+          const url =
+            typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+          if (url.endsWith("/messages"))
+            return jsonResponse({
+              messages: [{ id: "u", role: "user", parts: [{ type: "text", text: "hello" }] }],
+              ratings: [],
+              rateableMessageIds: [],
+            });
+          if (url.endsWith("/events"))
+            return new Response(eventsStream, {
+              headers: { "content-type": "text/event-stream" },
+            });
+          if (url.endsWith("/stream"))
+            return new Response(
+              new ReadableStream<Uint8Array>({
+                start(c) {
+                  c.enqueue(
+                    encoder.encode(
+                      'data: {"type":"start","messageId":"a"}\n\n' +
+                        'data: {"type":"text-start","id":"t"}\n\n' +
+                        'data: {"type":"text-delta","id":"t","delta":"working"}\n\n',
+                    ),
+                  );
+                },
+              }),
+              {
+                headers: {
+                  "content-type": "text/event-stream",
+                  "x-vercel-ai-ui-message-stream": "v1",
+                },
+              },
+            );
+          if (url.endsWith("/pending")) return jsonResponse({ items: [] });
+          if (url.endsWith("/stop"))
+            return new Promise<Response>((resolve, reject) => {
+              stopAnswers.push({ resolve, reject });
+            });
+          return configResponse();
+        },
+        { preconnect: dom.realFetch.preconnect },
+      );
+      const alertText = () => dom.container.textContent ?? "";
+      await mountChat();
+      await waitFor(
+        () => alertText().includes("working") && dom.container.querySelector(".stop-btn") !== null,
+      );
+      await act(async () => {
+        const button = dom.container.querySelector(".stop-btn") as HTMLElement;
+        button.click();
+        button.click();
+      });
+      await waitFor(() => stopAnswers.length === 2);
+      const fail = async () => {
+        await act(async () => {
+          stopAnswers[0]!.reject(new TypeError("Failed to fetch"));
+        });
+      };
+      const succeed = async () => {
+        await act(async () => {
+          stopAnswers[1]!.resolve(jsonResponse({ stopped: true, settled: true, notSent: [] }));
+        });
+      };
+      if (failFirst) {
+        await fail();
+        await waitFor(() => alertText().includes("Stop request failed"));
+        await succeed();
+      } else {
+        await succeed();
+        await fail();
+      }
+      await waitFor(() => !alertText().includes("Stop request failed"));
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 50));
+      });
+      expect(alertText()).not.toContain("Stop request failed");
+    });
+  }
+
   test("a failed stop alert ends with its turn when a queued follow-up starts at once", async () => {
     const encoder = new TextEncoder();
     let send: (event: string) => void = () => {};

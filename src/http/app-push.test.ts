@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { APP_PUSH_VAPID, openAppPush } from "../app-push.ts";
+import type { FcmMessage, FcmSender } from "../fcm.ts";
+import { deferred, waitUntil } from "../testkit.ts";
 import type { AppPushStatus } from "./app-wire.ts";
 import { APP_TOKEN_NAME, setup } from "./app-testing.ts";
 
@@ -9,7 +11,17 @@ const SUBSCRIPTION = {
 	keys: { p256dh: "device-p256dh", auth: "device-auth" },
 };
 
-function wired() {
+const installationId = "ba504e15-bf81-4eb5-8a43-6ac4671cb1e2";
+const androidPath = "/api/app/push/android";
+const androidStatusPath = `${androidPath}?installationId=${installationId}`;
+const androidRegistration = { installationId, token: "fixture:android_1" };
+const mutate = (method: "POST" | "DELETE", body: unknown) => ({
+	method,
+	headers: { "content-type": "application/json" },
+	body: JSON.stringify(body),
+});
+
+function wired(android?: FcmSender, web?: Record<string, unknown>[]) {
 	const authValues = new Map<string, string>();
 	const auth = {
 		has: (name: string) => authValues.has(name),
@@ -27,8 +39,15 @@ function wired() {
 		store,
 		subject: () => "mailto:goblin@example.test",
 		generateKeys: () => ({ publicKey: "public-vapid", privateKey: "private-vapid" }),
+		...(android === undefined ? {} : { android }),
+		...(web === undefined ? {} : {
+			send: (_sub, body) => {
+				web.push(JSON.parse(body) as Record<string, unknown>);
+				return Promise.resolve({ statusCode: 201, body: "", headers: {} });
+			},
+		}),
 	});
-	return { http, call, authValues };
+	return { http, call, authValues, appDeps };
 }
 
 describe("app push routes", () => {
@@ -118,6 +137,143 @@ describe("app push routes", () => {
 			const res = await call("/api/app/push");
 			expect(res.status).toBe(503);
 		} finally {
+			http.stop();
+		}
+	});
+
+	test("Android registration is authenticated, validated, and never returned in status", async () => {
+		const { http, call } = wired({ configured: () => true, send: () => Promise.resolve("sent") });
+		try {
+			expect((await call(androidPath, mutate("POST", androidRegistration), null)).status).toBe(401);
+			expect((await call(androidPath, mutate("DELETE", { installationId }), null)).status).toBe(401);
+			expect((await call(androidPath, {}, null)).status).toBe(401);
+			expect((await call(androidPath, mutate("POST", { ...androidRegistration, token: "bad token" }))).status).toBe(400);
+			expect((await call(androidPath, mutate("POST", { ...androidRegistration, installationId: "invalid" }))).status).toBe(400);
+			expect((await call(androidPath, { method: "POST", headers: { "content-type": "application/json" }, body: "{" })).status).toBe(400);
+			expect(await (await call(androidStatusPath)).json()).toEqual({ configured: true, registered: false });
+			expect((await call(androidPath, mutate("POST", androidRegistration))).ok).toBe(true);
+			const status = await call(androidStatusPath);
+			expect(status.headers.get("cache-control")).toBe("no-store");
+			expect(await status.json()).toEqual({ configured: true, registered: true });
+			expect(await (await call("/api/app/push")).json()).toEqual({ configured: false, subscriptions: [] });
+			expect(await (await call(androidPath, mutate("DELETE", { installationId }))).json()).toEqual({ removed: true });
+			expect(await (await call(androidStatusPath)).json()).toEqual({ configured: true, registered: false });
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("Android push without a server key is off while Web Push remains available", async () => {
+		const { http, call } = wired();
+		try {
+			expect(await (await call(androidPath)).json()).toEqual({ configured: false, registered: false });
+			expect((await call(androidPath, mutate("POST", androidRegistration))).status).toBe(503);
+			expect((await call("/api/app/push/subscription", mutate("POST", SUBSCRIPTION))).ok).toBe(true);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("an unwatched app reply sends identical generic alerts to Android and the PWA", async () => {
+		const native: FcmMessage[] = [];
+		const web: Record<string, unknown>[] = [];
+		const { http, call } = wired({
+			configured: () => true,
+			send(currentToken, message) {
+				expect(currentToken()).toBe(androidRegistration.token);
+				native.push(message);
+				return Promise.resolve("sent");
+			},
+		}, web);
+		try {
+			expect((await call(androidPath, mutate("POST", androidRegistration))).ok).toBe(true);
+			expect((await call("/api/app/push/subscription", mutate("POST", SUBSCRIPTION))).ok).toBe(true);
+			expect((await call("/api/app/conversations", mutate("POST", { id: "android-chat" }))).ok).toBe(true);
+			const accepted = await call("/api/app/chat", mutate("POST", {
+				conversationId: "app/android-chat",
+				message: { id: "a", role: "user", parts: [{ type: "text", text: "private text" }] },
+			}));
+			expect(accepted.status).toBe(202);
+			await accepted.json();
+			await waitUntil(() => native.length === 1 && web.length === 1, "one alert on each transport");
+			const expected = {
+				body: "Your reply is ready",
+				title: "goblin",
+				url: "/app/c/android-chat",
+				tag: expect.any(String),
+			};
+			expect(web[0]).toEqual(expected);
+			expect(native[0]).toEqual({ ...expected, installationId });
+			expect(native[0]?.tag).toBe(web[0]?.tag as string);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("Android-only sends retain retryable tokens, mark delivery once, and prune gone tokens", async () => {
+		const attempts: string[] = [];
+		let result: "retry" | "gone" | "sent" = "retry";
+		const { http, call, appDeps } = wired({
+			configured: () => true,
+			send(currentToken, message) {
+				expect(currentToken()).toBe(androidRegistration.token);
+				attempts.push(message.tag);
+				return Promise.resolve(result);
+			},
+		});
+		try {
+			expect((await call(androidPath, mutate("POST", androidRegistration))).ok).toBe(true);
+			const conv = appDeps.store.resolve({ kind: "app", appId: "android-only", chatId: 0, threadId: 0 }, "/w");
+			const push = appDeps.push!;
+			const done = { kind: "completed" } as const;
+			await push.notifyDone(conv, done);
+			expect(await (await call(androidStatusPath)).json()).toMatchObject({ registered: true });
+			result = "sent";
+			await Promise.all([push.notifyDone(conv, done), push.notifyDone(conv, done)]);
+			await push.notifyDone(conv, done);
+			expect(attempts).toHaveLength(2);
+			expect(attempts[0]).toBe(attempts[1]);
+			result = "gone";
+			await push.notifyDone(conv, { kind: "error", message: "private error" });
+			expect(attempts).toHaveLength(3);
+			expect(await (await call(androidStatusPath)).json()).toMatchObject({ registered: false });
+			await push.notifyDone(conv, { kind: "error", message: "still no device" });
+			expect(attempts).toHaveLength(3);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("pruning an in-flight old Android token preserves its replacement", async () => {
+		const attempted: (string | null)[] = [];
+		const started = deferred<void>();
+		const release = deferred<void>();
+		const { http, call, appDeps } = wired({
+			configured: () => true,
+			async send(currentToken) {
+				attempted.push(currentToken());
+				if (attempted.length !== 1) return "sent";
+				started.resolve();
+				await release.promise;
+				return "gone";
+			},
+		});
+		try {
+			expect((await call(androidPath, mutate("POST", androidRegistration))).ok).toBe(true);
+			const conv = appDeps.store.resolve({ kind: "app", appId: "android-rotation", chatId: 0, threadId: 0 }, "/w");
+			const push = appDeps.push!;
+			const done = { kind: "completed" } as const;
+			const delivery = push.notifyDone(conv, done);
+			await started.promise;
+			const rotated = { ...androidRegistration, token: "fixture:android_2" };
+			expect((await call(androidPath, mutate("POST", rotated))).ok).toBe(true);
+			release.resolve();
+			await delivery;
+			expect(await (await call(androidStatusPath)).json()).toMatchObject({ registered: true });
+			await push.notifyDone(conv, done);
+			expect(attempted).toEqual([androidRegistration.token, rotated.token]);
+		} finally {
+			release.resolve();
 			http.stop();
 		}
 	});

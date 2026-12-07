@@ -325,6 +325,17 @@ export function ensureConversationSchema(db: Database): void {
 				sent_at TEXT NOT NULL,
 				PRIMARY KEY (notification_key, endpoint_hash)
 			)`);
+	db.run(`
+			CREATE TABLE IF NOT EXISTS app_android_push_devices (
+				installation_id TEXT PRIMARY KEY,
+				token TEXT NOT NULL UNIQUE
+			)`);
+	db.run(`
+			CREATE TABLE IF NOT EXISTS app_android_push_deliveries (
+				notification_key TEXT NOT NULL,
+				installation_id TEXT NOT NULL REFERENCES app_android_push_devices(installation_id) ON DELETE CASCADE,
+				PRIMARY KEY (notification_key, installation_id)
+			)`);
 	// One delivered Telegram bubble → the reply event it renders. The
 	// 🔊 button resolves the full reply text by chat+message id across
 	// restarts; every chunk of a split reply maps to the same seq.

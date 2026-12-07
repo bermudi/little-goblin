@@ -5,6 +5,7 @@
 
 import { describe, expect, test } from "bun:test";
 import {
+	chmodSync,
 	existsSync,
 	lstatSync,
 	mkdirSync,
@@ -217,6 +218,140 @@ describe("decideSkillProposal", () => {
 		const d = decideSkillProposal(dirs, "linked", "discard");
 		expect(d).toEqual({ action: "discard", ok: false, reason: "proposal dir is a symlink" });
 		expect(existsSync(join(dirs.proposedDir, "linked"))).toBe(true);
+	});
+
+	for (const action of ["discard", "install"] as const) {
+		test(`${action} on a proposal folder Goblin may not move names the folder, then works once fixed`, () => {
+			const dirs = fixture();
+			const proposed = join(dirs.proposedDir, "smoke-test");
+			try {
+				chmodSync(proposed, 0o000);
+				const refused = decideSkillProposal(dirs, "smoke-test", action);
+				expect(refused).toEqual({
+					action,
+					ok: false,
+					reason: `Can't ${action} smoke-test: permission denied on smoke-test. Fix its permissions, then try again.`,
+				});
+				expect(readdirSync(dirs.proposedDir)).toEqual(["smoke-test"]);
+				chmodSync(proposed, 0o755);
+				expect(decideSkillProposal(dirs, "smoke-test", action)).toEqual(
+					action === "install" ? { action, ok: true, replaced: false } : { action, ok: true },
+				);
+				expect(existsSync(proposed)).toBe(false);
+			} finally {
+				if (existsSync(proposed)) chmodSync(proposed, 0o755);
+			}
+		});
+	}
+
+	for (const [action, folder, label] of [
+		["install", "skills", "a read-only skills folder"],
+		["discard", "skills-discarded", "a read-only skills-discarded folder"],
+	] as const) {
+		test(`${action} into ${label} names that folder, not the proposal`, () => {
+			const dirs = fixture();
+			const locked = join(dirs.workspaceDir, folder);
+			mkdirSync(locked, { recursive: true });
+			try {
+				chmodSync(locked, 0o555);
+				expect(decideSkillProposal(dirs, "smoke-test", action)).toEqual({
+					action,
+					ok: false,
+					reason: `Can't ${action} smoke-test: permission denied on ${folder}. Fix its permissions, then try again.`,
+				});
+				expect(readdirSync(dirs.proposedDir)).toEqual(["smoke-test"]);
+			} finally {
+				chmodSync(locked, 0o755);
+			}
+		});
+	}
+
+	for (const mode of [0o000, 0o444]) {
+		for (const [action, folder, live] of [
+			["install", "skills", false],
+			["install", "skills", true],
+			["install", "skills-proposed", false],
+			["discard", "skills-proposed", false],
+			["discard", "skills-discarded", false],
+			["install", ".reviewer-staging", true],
+		] as const) {
+			test(`${action}${live ? " over a live copy" : ""} with ${folder} at mode ${mode.toString(8)} names ${folder}`, () => {
+				const dirs = fixture();
+				if (live) {
+					mkdirSync(join(dirs.skillsDir, "smoke-test"), { recursive: true });
+					writeFileSync(join(dirs.skillsDir, "smoke-test", "SKILL.md"), "# live");
+				}
+				const locked = join(dirs.workspaceDir, folder);
+				mkdirSync(locked, { recursive: true });
+				try {
+					chmodSync(locked, mode);
+					expect(decideSkillProposal(dirs, "smoke-test", action)).toEqual({
+						action,
+						ok: false,
+						reason: `Can't ${action} smoke-test: permission denied on ${folder}. Fix its permissions, then try again.`,
+					});
+				} finally {
+					chmodSync(locked, 0o755);
+				}
+				expect(readdirSync(dirs.proposedDir)).toEqual(["smoke-test"]);
+				if (live) expect(readFileSync(join(dirs.skillsDir, "smoke-test", "SKILL.md"), "utf8")).toBe("# live");
+			});
+		}
+	}
+
+	for (const action of ["install", "discard"] as const) {
+		test(`${action} that must create its folder in a read-only workspace names the workspace`, () => {
+			const dirs = fixture();
+			try {
+				chmodSync(dirs.workspaceDir, 0o555);
+				expect(decideSkillProposal(dirs, "smoke-test", action)).toEqual({
+					action,
+					ok: false,
+					reason: `Can't ${action} smoke-test: permission denied on ${dirs.workspaceDir}. Fix its permissions, then try again.`,
+				});
+			} finally {
+				chmodSync(dirs.workspaceDir, 0o755);
+			}
+			expect(readdirSync(dirs.proposedDir)).toEqual(["smoke-test"]);
+		});
+	}
+
+	for (const mode of [0o000, 0o444]) {
+		for (const action of ["install", "discard"] as const) {
+			test(`${action} with the workspace at mode ${mode.toString(8)} names the workspace`, () => {
+				const dirs = fixture();
+				try {
+					chmodSync(dirs.workspaceDir, mode);
+					expect(decideSkillProposal(dirs, "smoke-test", action)).toEqual({
+						action,
+						ok: false,
+						reason: `Can't ${action} smoke-test: permission denied on ${dirs.workspaceDir}. Fix its permissions, then try again.`,
+					});
+				} finally {
+					chmodSync(dirs.workspaceDir, 0o755);
+				}
+				expect(readdirSync(dirs.proposedDir)).toEqual(["smoke-test"]);
+			});
+		}
+	}
+
+	test("install of a proposal with an unreadable subfolder is refused and moves nothing", () => {
+		const dirs = fixture();
+		const notes = join(dirs.proposedDir, "smoke-test", "notes");
+		mkdirSync(notes);
+		writeFileSync(join(notes, "a.md"), "a");
+		try {
+			chmodSync(notes, 0o000);
+			expect(decideSkillProposal(dirs, "smoke-test", "install")).toEqual({
+				action: "install",
+				ok: false,
+				reason: "Can't install smoke-test: permission denied on smoke-test/notes. Fix its permissions, then try again.",
+			});
+			expect(existsSync(join(dirs.skillsDir, "smoke-test"))).toBe(false);
+			expect(readdirSync(dirs.proposedDir)).toEqual(["smoke-test"]);
+		} finally {
+			chmodSync(notes, 0o755);
+		}
 	});
 });
 

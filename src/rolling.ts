@@ -299,6 +299,10 @@ export async function routeLaneMessage(
 		return laneContinued(lane, current, "fallback", gapMinutes);
 	}
 	const started = Date.now();
+	const vanished = (): RollResult | null =>
+		deps.store.get(current.id) === null && lane.current() === null
+			? laneRoll(lane, null, "first", null)
+			: null;
 	let decision: System1Decision;
 	try {
 		decision = await withDeadline(
@@ -315,6 +319,8 @@ export async function routeLaneMessage(
 			ms: Date.now() - started,
 			kind: err instanceof System1Error ? err.kind : "deadline",
 		});
+		const afterFailedCheck = vanished();
+		if (afterFailedCheck !== null) return afterFailedCheck;
 		if (!stillRouteable()) {
 			// Navigation may have moved the pin while the check ran.
 			const pinned = lane.current();
@@ -329,12 +335,26 @@ export async function routeLaneMessage(
 		return laneContinued(lane, current, "fallback", gapMinutes);
 	}
 	const probability = decision.answers["follow_up"] ?? 1;
+	const checkMs = Date.now() - started;
+	const afterCheck = vanished();
+	if (afterCheck !== null) {
+		log.info("follow-up check", {
+			...lane.logs.fields,
+			conversation: current.id,
+			probability,
+			ms: checkMs,
+			inputTokens: decision.inputTokens,
+			cost: decision.cost,
+			outcome: "vanished",
+		});
+		return afterCheck;
+	}
 	if (!stillRouteable()) {
 		log.info("follow-up check superseded by navigation", {
 			...lane.logs.fields,
 			conversation: current.id,
 			probability,
-			ms: Date.now() - started,
+			ms: checkMs,
 			inputTokens: decision.inputTokens,
 			cost: decision.cost,
 		});
@@ -345,7 +365,7 @@ export async function routeLaneMessage(
 		...lane.logs.fields,
 		conversation: current.id,
 		probability,
-		ms: Date.now() - started,
+		ms: checkMs,
 		inputTokens: decision.inputTokens,
 		cost: decision.cost,
 		outcome: fresh ? "fresh" : "continue",

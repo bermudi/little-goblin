@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { accessSync, constants, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { Message } from "./message.ts";
 import { log } from "./log.ts";
 import { stagingRoot } from "./reviewer-staging.ts";
 import type { SkillSourceRow } from "./skill-provenance.ts";
+import { fileWithin } from "./stateview.ts";
 
 export type SkillAction = "install" | "discard";
 
@@ -29,9 +30,70 @@ export interface SkillDecisionDeps {
 	store?: { append(id: string, messages: Message[]): void };
 }
 
+function permissionRefusal<T>(
+	action: SkillAction,
+	skill: string,
+	dirs: readonly string[],
+	run: () => T,
+): T | { ok: false; reason: string } {
+	try {
+		return run();
+	} catch (err) {
+		const e = err as NodeJS.ErrnoException;
+		if (e.code !== "EACCES" && e.code !== "EPERM") throw err;
+		const path = refusedPath(e);
+		const shown = path === null ? skill : (fileWithin(dirs.filter((dir) => dir !== path), path) ?? path);
+		return {
+			ok: false,
+			reason: `Can't ${action} ${skill}: permission denied on ${shown}. Fix its permissions, then try again.`,
+		};
+	}
+}
+
+const PARENT_WRITES = new Set(["mkdir", "rm", "rmdir", "unlink"]);
+
+function refusedPath(e: NodeJS.ErrnoException): string | null {
+	if (typeof e.path !== "string") return null;
+	const dest = "dest" in e && typeof e.dest === "string" ? e.dest : null;
+	const need =
+		dest !== null || PARENT_WRITES.has(e.syscall ?? "") ? constants.W_OK | constants.X_OK : constants.X_OK;
+	for (const dir of dest === null ? [dirname(e.path)] : [dirname(dest), dirname(e.path)]) {
+		try {
+			accessSync(dir, need);
+		} catch {
+			return highestBlocked(dir);
+		}
+	}
+	return e.path;
+}
+
+function searchable(dir: string): boolean {
+	try {
+		accessSync(dir, constants.X_OK);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+function highestBlocked(dir: string): string {
+	let blocked = dir;
+	while (dirname(blocked) !== blocked && !searchable(dirname(blocked))) blocked = dirname(blocked);
+	return blocked;
+}
+
+function installProposal(
+	deps: Pick<SkillDecisionDeps, "skillsDir" | "proposedDir" | "workspaceDir" | "now">,
+	skill: string,
+): { ok: true; replaced: boolean } | { ok: false; reason: string } {
+	return permissionRefusal("install", skill, [deps.proposedDir, deps.skillsDir, deps.workspaceDir], () =>
+		moveInstall(deps, skill),
+	);
+}
+
 // lstat, never stat: a symlink parked on either path is operator state —
 // never clobbered, never followed (same rule as the reviewer's swaps).
-function installProposal(
+function moveInstall(
 	deps: Pick<SkillDecisionDeps, "skillsDir" | "proposedDir" | "workspaceDir" | "now">,
 	skill: string,
 ): { ok: true; replaced: boolean } | { ok: false; reason: string } {
@@ -47,6 +109,7 @@ function installProposal(
 		return { ok: false, reason: "gone" };
 	}
 	if (proposedStats.isSymbolicLink()) return { ok: false, reason: "proposal dir is a symlink" };
+	proposalFingerprint(deps.proposedDir, skill);
 	let targetStats;
 	try {
 		targetStats = lstatSync(target);
@@ -100,6 +163,13 @@ function decisionTime(deps: Pick<SkillDecisionDeps, "now">): Date {
 }
 
 function discardProposal(
+	deps: Pick<SkillDecisionDeps, "proposedDir" | "workspaceDir" | "now">,
+	skill: string,
+): { ok: true; keptAs: string } | { ok: false; reason: string } {
+	return permissionRefusal("discard", skill, [deps.proposedDir, deps.workspaceDir], () => moveDiscard(deps, skill));
+}
+
+function moveDiscard(
 	deps: Pick<SkillDecisionDeps, "proposedDir" | "workspaceDir" | "now">,
 	skill: string,
 ): { ok: true; keptAs: string } | { ok: false; reason: string } {

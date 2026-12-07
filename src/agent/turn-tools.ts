@@ -246,9 +246,8 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 						}
 					: undefined,
 			bot:
-				botProposals !== undefined && (snapshot === null
-					? channel === "app" && conv.persona !== "guest" && conv.agentType === null &&
-						store.bots.membership(conv.id) === null
+				botProposals !== undefined && store.bots.membership(conv.id) === null && (snapshot === null
+					? channel === "app" && conv.persona !== "guest" && conv.agentType === null
 					: snapshot.sources.includes(BOT_TOOL_SOURCE))
 					? {
 							proposals: botProposals,

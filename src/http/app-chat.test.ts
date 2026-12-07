@@ -770,6 +770,153 @@ describe("app chat", () => {
 		}
 	});
 
+	test("a client file part is refused at the boundary, not stored", async () => {
+		const { http, call, store, configRef } = setup({ token: APP_TOKEN_NAME });
+		const filePart = (url: string, extra: Record<string, unknown> = {}) => ({
+			type: "file",
+			mediaType: "text/plain",
+			url,
+			filename: "ref.txt",
+			...extra,
+		});
+		const send = (id: string, part: Record<string, unknown>, rolling = false) =>
+			call("/api/app/chat", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					...(rolling ? { rolling: true } : { conversationId: "app/file-url-01" }),
+					message: { id, role: "user", parts: [{ type: "text", text: "see" }, part] },
+				}),
+			});
+		try {
+			await call("/api/app/conversations", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ id: "file-url-01" }),
+			});
+			store.rollApp(configRef.current);
+			const rolls = store.appRollChain(50).map((chat) => chat.id);
+			const refused = [
+				filePart("https://example.invalid/x.txt"),
+				filePart("file:///etc/hostname"),
+				filePart("data:text/plain;base64,aGVsbG8="),
+				filePart("data:application/json;base64,aGVsbG8="),
+				filePart("data:text/plain;base64,aaaaaa aaaaaaa aaaaaa aaa"),
+				filePart("data:text/plain;base64,aGVsbG8=", { providerReference: { nope: { fileId: "x" } } }),
+				{ type: "file", mediaType: "image/png", url: "data:image/png;base64,iVBORw0KGgo=" },
+			];
+			for (const [i, part] of refused.entries()) {
+				for (const rolling of [false, true]) {
+					const res = await send(`m-refused-${i}-${rolling}`, part, rolling);
+					expect(res.status).toBe(422);
+					expect(((await res.json()) as { error: string }).error).toContain(
+						"file parts are not accepted: upload the file with POST /api/app/attachments",
+					);
+				}
+			}
+			const steering = { type: "steering-message", id: "s-1", parts: [filePart("data:text/plain;base64,aGVsbG8=")] };
+			for (const rolling of [false, true]) {
+				const res = await send(`m-steering-${rolling}`, steering, rolling);
+				expect(res.status).toBe(422);
+				expect(((await res.json()) as { error: string }).error).toContain("steering-message parts are not accepted");
+			}
+			await sleep(300);
+			expect(store.history("app/file-url-01")).toEqual([]);
+			expect(store.appRollChain(50).map((chat) => chat.id)).toEqual(rolls);
+			expect(store.history(rolls[0]!)).toEqual([]);
+			const next = await call("/api/app/chat", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					conversationId: "app/file-url-01",
+					message: { id: "m-next", role: "user", parts: [{ type: "text", text: "hi" }] },
+				}),
+			});
+			expect(next.status).toBe(202);
+			await next.text();
+			await waitUntil(() => store.history("app/file-url-01").length === 2, "next turn settles");
+			expect(store.history("app/file-url-01").map((m) => m.role)).toEqual(["user", "assistant"]);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("an edit keeps a file part the edited message already has, and refuses a new one", async () => {
+		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
+		const url = "data:text/plain;base64,aGVsbG8=";
+		const edit = (editMessageId: string, id: string, part: Record<string, unknown>) =>
+			call("/api/app/chat", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					conversationId: "app/file-edit-01",
+					editMessageId,
+					message: { id, role: "user", parts: [{ type: "text", text: "read it again" }, part] },
+				}),
+			});
+		try {
+			await call("/api/app/conversations", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ id: "file-edit-01" }),
+			});
+			store.append("app/file-edit-01", [
+				{
+					id: "m-old",
+					role: "user",
+					parts: [
+						{ type: "text", text: "read this" },
+						{ type: "file", mediaType: "text/plain", url, filename: "old.txt" },
+					],
+				},
+			]);
+			const kept = await edit("m-old", "m-new", {
+				type: "file",
+				mediaType: "text/plain",
+				url,
+				filename: "renamed.txt",
+				providerReference: { nope: { fileId: "x" } },
+			});
+			expect(kept.status).toBe(202);
+			await kept.text();
+			await waitUntil(() => store.history("app/file-edit-01").length === 2, "edited turn settles");
+			const edited = store.history("app/file-edit-01")[0]!;
+			expect(edited.id).toBe("m-new");
+			expect(edited.parts[1]).toEqual({ type: "file", mediaType: "text/plain", url, filename: "old.txt" });
+			const before = store.history("app/file-edit-01");
+			const twice = await call("/api/app/chat", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					conversationId: "app/file-edit-01",
+					editMessageId: "m-new",
+					message: {
+						id: "m-twice",
+						role: "user",
+						parts: [
+							{ type: "text", text: "twice" },
+							{ type: "file", mediaType: "text/plain", url },
+							{ type: "file", mediaType: "text/plain", url },
+						],
+					},
+				}),
+			});
+			expect(twice.status).toBe(422);
+			expect(((await twice.json()) as { error: string }).error).toContain("file parts are not accepted");
+			for (const part of [
+				{ type: "file", mediaType: "text/plain", url: "data:text/plain;base64,aGk=" },
+				{ type: "file", mediaType: "application/json", url },
+			]) {
+				const res = await edit("m-new", "m-newer", part);
+				expect(res.status).toBe(422);
+				expect(((await res.json()) as { error: string }).error).toContain("file parts are not accepted");
+			}
+			expect(store.history("app/file-edit-01")).toEqual(before);
+		} finally {
+			http.stop();
+		}
+	});
+
 	for (const make of adapters) test(`${engineName(make)}: generated files and voice notes persist durably and stream live`, async () => {
 		const work = tmpDir("goblin-app-media-");
 		writeFileSync(join(work, "note.txt"), "file-bytes");
@@ -1996,6 +2143,107 @@ describe("app chat edit (rewind)", () => {
 			await both.text();
 			unsubscribe();
 		} finally {
+			http.stop();
+		}
+	});
+});
+
+describe("sends racing a delete", () => {
+	const json = (body: unknown) => ({
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(body),
+	});
+
+	test("a send held in transcription is refused, not submitted, when its chat is deleted meanwhile", async () => {
+		const entered = deferred<void>();
+		const release = deferred<void>();
+		const { http, call, store, runtime } = setup({
+			token: APP_TOKEN_NAME,
+			transcribe: async () => {
+				entered.resolve();
+				await release.promise;
+				return "spoken words here";
+			},
+		});
+		try {
+			await call("/api/app/conversations", json({ id: "chat-01" }));
+			const form = new FormData();
+			form.append("file", new Blob([new Uint8Array([1, 2, 3])], { type: "audio/ogg" }), "note.ogg");
+			const { ref } = (await (await call("/api/app/attachments", { method: "POST", body: form })).json()) as {
+				ref: Record<string, unknown>;
+			};
+			const send = call("/api/app/chat", json({
+				conversationId: "app/chat-01",
+				message: { id: "m1", role: "user", parts: [{ type: "data-attachment", data: { ...ref, speech: true } }] },
+			}));
+			await entered.promise;
+			const del = await call("/api/app/conversations/chat-01", { method: "DELETE" });
+			expect(del.status).toBe(200);
+			release.resolve();
+			const res = await send;
+			const body = (await res.json()) as Record<string, unknown>;
+			await sleep(300);
+			expect({ status: res.status, body, row: store.get("app/chat-01"), busy: runtime.busy("app/chat-01") }).toEqual({
+				status: 404,
+				body: { error: "no such conversation" },
+				row: null,
+				busy: false,
+			});
+		} finally {
+			release.resolve();
+			http.stop();
+		}
+	});
+
+	test("a rolling send held at the follow-up check still lands when its chat is deleted meanwhile", async () => {
+		const entered = deferred<void>();
+		const release = deferred<void>();
+		const { http, call, store, runtime, configRef } = setup({
+			token: APP_TOKEN_NAME,
+			gate: () => ({
+				decide: async () => {
+					entered.resolve();
+					await release.promise;
+					return { answers: { follow_up: 1 }, inputTokens: null, cost: null };
+				},
+			}) as never,
+		});
+		try {
+			configRef.current.telegram.dmGapMinutes = 0;
+			const first = await call("/api/app/chat", json({
+				rolling: true,
+				message: { id: "m1", role: "user", parts: [{ type: "text", text: "hi" }] },
+			}));
+			expect(first.status).toBe(202);
+			await sleep(500);
+			const current = store.currentAppRoll()!.id;
+
+			const send = call("/api/app/chat", json({
+				rolling: true,
+				message: { id: "m2", role: "user", parts: [{ type: "text", text: "again" }] },
+			}));
+			await entered.promise;
+			expect((await call(`/api/app/conversations/${current.slice(4)}`, { method: "DELETE" })).status).toBe(200);
+			release.resolve();
+			const res = await send;
+			const body = (await res.json()) as Record<string, unknown>;
+			await sleep(500);
+			const landed = store.currentAppRoll()?.id;
+			expect({
+				status: res.status,
+				body,
+				landedIn: landed ?? null,
+				busy: runtime.busyConversations(),
+			}).toEqual({
+				status: 202,
+				body: { submitted: true, conversationId: landed ?? null, rolled: true },
+				landedIn: landed ?? null,
+				busy: [],
+			});
+			expect(landed === undefined ? [] : store.history(landed).map((m) => m.role)).toEqual(["user", "assistant"]);
+		} finally {
+			release.resolve();
 			http.stop();
 		}
 	});

@@ -27,7 +27,7 @@ Each instance gets:
 
 - Its own `GOBLIN_HOME` and `HOME` under `/tmp/goblin-verify/<name>`, created empty.
 - A free loopback port.
-- A scripted fake model that replies `verify-reply: <last user message>`. A marker in the message makes it do more, with the real tools: `[agent <task>]` starts a subagent, `[delegate <harness> <cwd> <task>]` a delegation, `[post <text>]` a post, `[ask <question>|<option>|<option>]` opens a question (omit options for a free-text answer), `[ask-close <id>]` closes a question, `[slow]` a 16 s reply, and `[hold]` keeps a turn busy until Stop. Read `scripts/fake-model.ts` for all of them before you say that something cannot be driven.
+- A scripted fake model that replies `verify-reply: <last user message>`. A marker in the message makes it do more, with the real tools: `[agent <task>]` starts a subagent, `[delegate <harness> <cwd> <task>]` a delegation, `[post <text>]` a post, `[ask <question>|<option>|<option>]` opens a question (omit options for a free-text answer), `[ask-close <id>]` closes a question, `[slow]` a 16 s reply, `[hold]` keeps a turn busy until Stop, and `[tool <name> <json>]` calls any tool with those exact arguments and replies with its result, cut at 2000 characters. Read `scripts/fake-model.ts` for all of them before you say that something cannot be driven.
 - A minimal environment. The checkout's `.env` is not loaded.
 - Telegram, TTS, memory, delegation and mail off.
 
@@ -55,6 +55,12 @@ bun run try status <name>
 ```
 
 Read-only. It checks both processes are ours, the home isn't the real one, the checkout path, commit and clean/dirty state still match, and the app and API answer. Run it first whenever something looks off. A checkout mismatch means the instance is stale; the next `try <name>` automatically restarts it.
+
+```sh
+bun run try restart <name> [--kill]
+```
+
+Stops goblin and starts it again on the same home and data; the fake model keeps running. It runs the current checkout's code, so it also tests an upgrade. `--kill` sends SIGKILL instead, to test crash recovery. The old logs stay as `goblin.stdout.<n>` and `goblin.stderr.<n>` in the home. It needs the instance's fake model to be alive: after `try down` or a dead fake model, start fresh with `bun run try <name>`.
 
 ## Drive
 
@@ -111,7 +117,7 @@ bun run try <name>
 
 The operator can open the URL directly in a browser on this machine. Tell them what to click first.
 
-Before you send a URL, put in the data the feature needs (projects, chats, notes) and screenshot that exact URL. A restart after a new commit starts with an empty home, so add the data again after every restart. A URL to an empty app is not a way to try it (2026-11-22).
+Before you send a URL, put in the data the feature needs (projects, chats, notes) and screenshot that exact URL. `try <name>` after a new commit starts with an empty home, so add the data again after it; `try restart <name>` keeps the home and the data. A URL to an empty app is not a way to try it (2026-11-22).
 
 ## Cleanup
 

@@ -2563,3 +2563,91 @@ describe("app conversation branch", () => {
 		}
 	});
 });
+
+describe("patches racing a delete", () => {
+	for (const [label, path, body] of [
+		["rename", "/api/app/conversations/held", { title: "new name" }],
+		["memory flag", "/api/app/conversations/held/memory", { memoryExcluded: true }],
+	] as const) {
+		test(`a ${label} PATCH that lands after the chat is deleted answers 404, not 200`, async () => {
+			const { http, store, configRef, appDeps } = setup();
+			let release: () => void = () => {};
+			let entered: () => void = () => {};
+			const waiting = new Promise<void>((r) => {
+				release = r;
+			});
+			const reading = new Promise<void>((r) => {
+				entered = r;
+			});
+			class HeldRequest extends Request {
+				override json = async (): Promise<unknown> => {
+					entered();
+					await waiting;
+					return body;
+				};
+			}
+			try {
+				store.resolve(appAddress("held"), "/work", configRef.current);
+				const url = new URL(`http://localhost${path}`);
+				const pending = handleAppApi(
+					new HeldRequest(url.href, {
+						method: "PATCH",
+						headers: { "content-type": "application/json" },
+					}),
+					url,
+					undefined,
+					appDeps,
+				);
+				await reading;
+				store.deleteConversation("app/held");
+				release();
+				expect((await pending).status).toBe(404);
+			} finally {
+				release();
+				http.stop();
+				store.close();
+			}
+		});
+	}
+
+	test("a memory flag PATCH compares against the flag saved while its body was read", async () => {
+		const { http, store, configRef, appDeps } = setup();
+		let release: () => void = () => {};
+		let entered: () => void = () => {};
+		const waiting = new Promise<void>((r) => {
+			release = r;
+		});
+		const reading = new Promise<void>((r) => {
+			entered = r;
+		});
+		class HeldRequest extends Request {
+			override json = async (): Promise<unknown> => {
+				entered();
+				await waiting;
+				return { memoryExcluded: true };
+			};
+		}
+		try {
+			const conv = store.resolve(appAddress("held"), "/work", configRef.current);
+			store.setMeta(conv.id, { memoryExcluded: true });
+			const url = new URL("http://localhost/api/app/conversations/held/memory");
+			const pending = handleAppApi(
+				new HeldRequest(url.href, { method: "PATCH", headers: { "content-type": "application/json" } }),
+				url,
+				undefined,
+				appDeps,
+			);
+			await reading;
+			store.setMeta(conv.id, { memoryExcluded: false });
+			release();
+			const res = await pending;
+			expect(res.status).toBe(200);
+			expect(((await res.json()) as { memoryExcluded: boolean }).memoryExcluded).toBe(true);
+			expect(store.get(conv.id)?.memoryExcluded).toBe(true);
+		} finally {
+			release();
+			http.stop();
+			store.close();
+		}
+	});
+});

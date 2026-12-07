@@ -5,7 +5,14 @@ import { paths } from "../home-layout.ts";
 import { checkInjection } from "../injection.ts";
 import { log } from "../log.ts";
 import { liveStateOf, skillDiskPresence, skillNameSchema } from "../skill-provenance.ts";
-import { listSkills, listSkillsWithUsage, readSkillFile, type SkillsResponse } from "../stateview.ts";
+import {
+	FileTooLargeError,
+	listSkills,
+	listSkillsWithUsage,
+	readSkillFile,
+	type SkillFileResponse,
+	type SkillsResponse,
+} from "../stateview.ts";
 import type { OperatorDeps, OperatorRequest } from "./operator-deps.ts";
 import { fail, json, methodNotAllowed, readBody, SEGMENT_SCHEMA } from "./operator-http.ts";
 import { versionedJson } from "./live-version.ts";
@@ -106,13 +113,20 @@ export async function skillsRoute(r: OperatorRequest): Promise<Response | null> 
 		if (!name.success) return fail("bad name", 400);
 		const rel = REL_PATH_SCHEMA.safeParse(url.searchParams.get("path") ?? "SKILL.md");
 		if (!rel.success) return fail("bad path", 400);
-		const file = readSkillFile(
-			paths.skills(),
-			paths.skillsProposed(),
-			origin.data,
-			name.data,
-			rel.data,
-		);
+		let file: SkillFileResponse | null;
+		try {
+			file = readSkillFile(
+				paths.skills(),
+				paths.skillsProposed(),
+				origin.data,
+				name.data,
+				rel.data,
+			);
+		} catch (err) {
+			if (err instanceof FileTooLargeError)
+				return fail(`${err.rel} is too large to show (${(err.size / 1048576).toFixed(1)} MB)`, 413);
+			throw err;
+		}
 		if (file === null) return fail("not found", 404);
 		return json(file);
 	}

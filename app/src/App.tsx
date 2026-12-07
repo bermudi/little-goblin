@@ -1979,6 +1979,19 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 					}}
 				/>
 			)}
+			{pendingShare.unreadable && goblinSharePlugin() !== undefined && (
+				<div className="undo-toast share-error" role="alert">
+					<span className="undo-message">Couldn't read the shared item. Share it again.</span>
+					<button
+						type="button"
+						className="undo-close"
+						onClick={pendingShare.dismissUnreadable}
+						aria-label="Dismiss"
+					>
+						×
+					</button>
+				</div>
+			)}
 			{sourcesOpen && chatToolsId !== null && (
 				<ThreadSourcesSheet
 					key={chatToolsId}

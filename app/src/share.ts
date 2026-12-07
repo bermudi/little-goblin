@@ -89,9 +89,16 @@ async function takePendingShare(plugin: GoblinSharePlugin): Promise<PendingShare
 	return parsed.share === null ? null : parseSharedPayload(result);
 }
 
-export function usePendingShare(): { share: PendingShare | null; clear(): void } {
+export function usePendingShare(): {
+	share: PendingShare | null;
+	unreadable: boolean;
+	clear(): void;
+	dismissUnreadable(): void;
+} {
 	const [share, setShare] = useState<PendingShare | null>(null);
+	const [unreadable, setUnreadable] = useState(false);
 	const clear = useCallback(() => setShare(null), []);
+	const dismissUnreadable = useCallback(() => setUnreadable(false), []);
 	useEffect(() => {
 		const plugin = goblinSharePlugin();
 		if (plugin === undefined) return;
@@ -100,9 +107,16 @@ export function usePendingShare(): { share: PendingShare | null; clear(): void }
 		const take = async () => {
 			try {
 				const pending = await takePendingShare(plugin);
-				if (live && pending !== null) setShare(pending);
-			} catch {
-				if (live) setShare(null);
+				if (live && pending !== null) {
+					setUnreadable(false);
+					setShare(pending);
+				}
+			} catch (error) {
+				console.warn("Shared item dropped: unreadable", error);
+				if (live) {
+					setShare(null);
+					setUnreadable(true);
+				}
 			}
 		};
 		void Promise.resolve()
@@ -123,5 +137,5 @@ export function usePendingShare(): { share: PendingShare | null; clear(): void }
 			void listener?.remove();
 		};
 	}, []);
-	return { share, clear };
+	return { share, unreadable, clear, dismissUnreadable };
 }

@@ -1,7 +1,7 @@
 import { importPKCS8, SignJWT } from "jose";
 import { z } from "zod";
 import type { AuthStore } from "./auth.ts";
-import { log } from "./log.ts";
+import { errorKind, log } from "./log.ts";
 
 export const FCM_SERVICE_ACCOUNT = "goblin-fcm-service-account";
 const PROJECT = "little-goblin";
@@ -58,9 +58,19 @@ export function createFcmSender(
 
 	async function exchange(): Promise<string | null> {
 		let assertion: string;
+		let stage = "resolve";
 		try {
-			const raw: unknown = JSON.parse(await auth.resolve(FCM_SERVICE_ACCOUNT));
-			const credentials = serviceAccount.parse(raw);
+			const secret = await auth.resolve(FCM_SERVICE_ACCOUNT);
+			stage = "parse";
+			const parsed = serviceAccount.safeParse(JSON.parse(secret));
+			if (!parsed.success) {
+				log.warn("FCM send skipped — service account is invalid", {
+					fields: [...new Set(parsed.error.issues.map((issue) => issue.path.join(".")))],
+				});
+				return null;
+			}
+			const credentials = parsed.data;
+			stage = "sign";
 			const issued = Math.floor(now() / 1000);
 			assertion = await new SignJWT({ scope: "https://www.googleapis.com/auth/firebase.messaging" })
 				.setProtectedHeader({
@@ -73,8 +83,11 @@ export function createFcmSender(
 				.setIssuedAt(issued)
 				.setExpirationTime(issued + 3600)
 				.sign(await importPKCS8(credentials.private_key, "RS256"));
-		} catch {
-			log.warn("FCM send skipped — service account could not be resolved or used");
+		} catch (err) {
+			log.warn("FCM send skipped — service account could not be resolved or used", {
+				stage,
+				...errorKind(err),
+			});
 			return null;
 		}
 		try {
@@ -95,8 +108,8 @@ export function createFcmSender(
 			const data = oauthResponse.parse(await res.json());
 			cached = { token: data.access_token, expires: now() + data.expires_in * 1000 };
 			return cached.token;
-		} catch {
-			log.warn("FCM OAuth exchange failed");
+		} catch (err) {
+			log.warn("FCM OAuth exchange failed", errorKind(err));
 			return null;
 		}
 	}
@@ -151,8 +164,8 @@ export function createFcmSender(
 				if (res.status === 401 && cached?.token === bearer) cached = undefined;
 				log.warn("FCM send rejected", { status: res.status });
 				return "retry";
-			} catch {
-				log.warn("FCM send request failed");
+			} catch (err) {
+				log.warn("FCM send request failed", errorKind(err));
 				return "retry";
 			}
 		},

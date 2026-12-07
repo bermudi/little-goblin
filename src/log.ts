@@ -103,6 +103,14 @@ function writeFile(line: string): void {
 
 type Fields = Record<string, unknown>;
 
+export function errorKind(err: unknown): Record<string, string> {
+	if (!(err instanceof Error)) return { error: typeof err };
+	const code = (err as { code?: unknown }).code;
+	return typeof code === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(code)
+		? { error: err.name, code }
+		: { error: err.name };
+}
+
 function emit(level: LogLevel, msg: string, fields?: Fields, startup = false): void {
 	if (!startup && LEVELS[level] < threshold) return;
 	const line =

@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { exportPKCS8, generateKeyPair, jwtVerify } from "jose";
+import { PassThrough } from "node:stream";
+import { setLogStream } from "./log.ts";
 import { deferred } from "./testkit.ts";
 
 const OAUTH = "https://oauth2.googleapis.com/token";
@@ -32,6 +34,23 @@ function auth() {
 			});
 		},
 	};
+}
+
+async function captureLogs(run: () => Promise<void>): Promise<Record<string, unknown>[]> {
+	const stream = new PassThrough();
+	let output = "";
+	stream.on("data", (chunk: Buffer) => (output += chunk.toString()));
+	setLogStream(stream as unknown as NodeJS.WriteStream);
+	try {
+		await run();
+	} finally {
+		setLogStream(null);
+		stream.end();
+	}
+	return output
+		.split("\n")
+		.filter((line) => line !== "")
+		.map((line) => JSON.parse(line) as Record<string, unknown>);
 }
 
 function fakeFetch(handler: (url: string, init?: RequestInit) => Response | Promise<Response>): typeof fetch {
@@ -140,5 +159,48 @@ describe("FCM HTTP adapter", () => {
 		release.resolve();
 		expect(await sending).toBe("skipped");
 		expect(requests).toEqual([OAUTH]);
+	});
+
+	test("failure logs name the failing step and error kind without secret text", async () => {
+		const { createFcmSender } = await import("./fcm.ts");
+		const marker = "SECRET-MARKER";
+		const credential = async (value: string | Error) => ({
+			has: () => true,
+			resolve: () => (value instanceof Error ? Promise.reject(value) : Promise.resolve(value)),
+		});
+		const valid = JSON.parse(await auth().resolve(AUTH_RECORD)) as Record<string, unknown>;
+		const unreachable = fakeFetch(() => {
+			throw Object.assign(new Error(`connect ${marker}`), { code: "ConnectionRefused" });
+		});
+		const lines = await captureLogs(async () => {
+			const cases: (string | Error)[] = [
+				Object.assign(new Error(`resolver said ${marker}`), { name: "AuthError" }),
+				`{"private_key": "${marker}`,
+				JSON.stringify({ ...valid, project_id: marker }),
+				JSON.stringify({ ...valid, private_key: `-----BEGIN PRIVATE KEY-----\n${marker}\n-----END PRIVATE KEY-----` }),
+			];
+			for (const value of cases) {
+				expect(await createFcmSender(await credential(value), unreachable).send(() => "fixture:registration", message, 60)).toBe("retry");
+			}
+			expect(await createFcmSender(auth(), unreachable).send(() => "fixture:registration", message, 60)).toBe("retry");
+			let calls = 0;
+			const sendFails = fakeFetch((url) => {
+				calls += 1;
+				if (url === OAUTH) return Response.json({ access_token: "fixture-oauth", expires_in: 3600 });
+				throw new DOMException(`timed out ${marker}`, "TimeoutError");
+			});
+			expect(await createFcmSender(auth(), sendFails).send(() => "fixture:registration", message, 60)).toBe("retry");
+			expect(calls).toBe(2);
+		});
+		const warns = lines.filter((line) => line.level === "warn");
+		expect(warns.map(({ msg, stage, error, code, fields }) => ({ msg, stage, error, code, fields }))).toEqual([
+			{ msg: "FCM send skipped — service account could not be resolved or used", stage: "resolve", error: "AuthError", code: undefined, fields: undefined },
+			{ msg: "FCM send skipped — service account could not be resolved or used", stage: "parse", error: "SyntaxError", code: undefined, fields: undefined },
+			{ msg: "FCM send skipped — service account is invalid", stage: undefined, error: undefined, code: undefined, fields: ["project_id"] },
+			{ msg: "FCM send skipped — service account could not be resolved or used", stage: "sign", error: expect.any(String), code: undefined, fields: undefined },
+			{ msg: "FCM OAuth exchange failed", stage: undefined, error: "Error", code: "ConnectionRefused", fields: undefined },
+			{ msg: "FCM send request failed", stage: undefined, error: "TimeoutError", code: undefined, fields: undefined },
+		]);
+		expect(JSON.stringify(lines)).not.toContain(marker);
 	});
 });

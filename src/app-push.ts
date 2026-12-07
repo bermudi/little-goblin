@@ -310,7 +310,7 @@ export function openAppPush(db: Database, deps: AppPushDeps): AppPush {
 		const key = message.tag;
 		const subscriptions = qList.all();
 		if (subscriptions.length === 0) {
-			log.info("app push skipped — no device subscribed", { key, ...opts.fields });
+			log.info("app push skipped — no Web Push subscription", { key, ...opts.fields });
 			return;
 		}
 		const pending = subscriptions.filter((row) => qDelivered.get(key, row.endpoint_hash)?.n === 0);

@@ -8,7 +8,7 @@ import {
 	pushSubscriptionSchema,
 	type AppPush,
 } from "../app-push.ts";
-import { log } from "../log.ts";
+import { errorKind, log } from "../log.ts";
 import { jsonBodyRefusal, NO_STORE, type AppChannelDeps } from "./app-shared.ts";
 
 const unregisterBody = z.object({ endpoint: pushSubscriptionSchema.shape.endpoint });
@@ -112,7 +112,7 @@ export async function handleAppPushRoute(
 		return Response.json({ error: "not found" }, { status: 404, headers: NO_STORE });
 	} catch (err) {
 		if (url.pathname === "/api/app/push/android") {
-			log.warn("app Android push route failed", { method: req.method });
+			log.warn("app Android push route failed", { method: req.method, ...errorKind(err) });
 			return Response.json(
 				{ error: "Android push request failed" },
 				{ status: 500, headers: NO_STORE },

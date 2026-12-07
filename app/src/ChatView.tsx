@@ -830,6 +830,8 @@ function Chat({
         setSubmitPending(false);
         if (!activeReader) resumeFromEvents();
       } else if (event.type === "turn-end") {
+        busyEpoch.current += 1;
+        setStopError(null);
         rememberFinishedWork();
         setSettledTailId(null);
         follow.endTurn();

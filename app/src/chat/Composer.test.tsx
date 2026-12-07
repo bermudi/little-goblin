@@ -221,6 +221,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		busy = false,
 		onStop,
 		quote,
+		shared,
 		notes,
 		onOpenNote,
 	}: {
@@ -234,6 +235,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		busy?: boolean;
 		onStop?: () => void;
 		quote?: { text: string; speaker: null; messageId?: string | null; n: number } | null;
+		shared?: { text: string; subject: string | null; files: File[]; n: number } | null;
 		notes?: NotesTarget;
 		onOpenNote?: (id: string) => void;
 	}) {
@@ -245,6 +247,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 				{...(onOpenNote === undefined ? {} : { onOpenNote })}
 				busy={busy}
 				{...(quote === undefined ? {} : { quote })}
+				{...(shared === undefined ? {} : { shared })}
 				{...(onStop === undefined ? {} : { onStop })}
 				onSend={onSend}
 				draftRestore={draftRestore}
@@ -694,6 +697,40 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 			{ type: "data-attachment", data: { ...refFor("attachments/test"), inline: true } },
 		]]);
 		expect(container.querySelector(".stop-btn")).not.toBeNull();
+	});
+
+	test("a shared item appends to a draft on each counter change without sending", async () => {
+		root = createRoot(container);
+		await act(async () => root?.render(<ComposerHarness onSend={(parts) => { sent.push(parts); }} />));
+		await type("existing");
+		const share = { text: "shared text", subject: "Subject", files: [], n: 1 };
+		await act(async () => root?.render(<ComposerHarness shared={share} onSend={(parts) => { sent.push(parts); }} />));
+		expect(textareaValue()).toBe("existing\n\nSubject\nshared text");
+		expect(sent).toEqual([]);
+		await act(async () => root?.render(<ComposerHarness shared={{ ...share, n: 2 }} onSend={(parts) => { sent.push(parts); }} />));
+		expect(textareaValue()).toBe("existing\n\nSubject\nshared text\n\nSubject\nshared text");
+		expect(sent).toEqual([]);
+	});
+
+	test("shared files start uploads and remain composer chips until sent", async () => {
+		root = createRoot(container);
+		await act(async () => root?.render(
+			<ComposerHarness
+				shared={{
+					text: "",
+					subject: null,
+					files: [new File(["photo"], "shared.png", { type: "image/png" })],
+					n: 1,
+				}}
+				onSend={(parts) => { sent.push(parts); }}
+			/>,
+		));
+		expect(uploads).toHaveLength(1);
+		expect(container.textContent).toContain("shared.png");
+		expect(sent).toEqual([]);
+		await act(async () => uploads[0]?.settle.ok(refFor("attachments/shared")));
+		expect(container.querySelector<HTMLButtonElement>(".send-btn")?.disabled).toBe(false);
+		expect(sent).toEqual([]);
 	});
 
 	test.each([false, true])(

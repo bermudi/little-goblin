@@ -1,10 +1,13 @@
 // System — version, uptime, log level, and the read-only doors. The
 // restart banner lives in the shell so it shows on every section.
 
-import { Row, SectionHead, Seg, type SettingsCtx } from "./settingsKit.tsx";
+import { Row, SectionHead, Seg, Switch, type SettingsCtx } from "./settingsKit.tsx";
+import { useState } from "react";
+import { goblinSharePlugin, loadAlwaysRollingShare, saveAlwaysRollingShare } from "./share.ts";
 
 export function SettingsSystem({ ctx }: { ctx: SettingsCtx }) {
 	const { draft, patchDraft, status } = ctx;
+	const [alwaysRolling, setAlwaysRolling] = useState(loadAlwaysRollingShare);
 	const started = status === null ? null : new Date(status.startedAt);
 	return (
 		<>
@@ -44,6 +47,18 @@ export function SettingsSystem({ ctx }: { ctx: SettingsCtx }) {
 						{ctx.hasAppToken ? "Bearer token required" : "Trust mode — tailnet only"}
 					</span>
 				</Row>
+				{goblinSharePlugin() !== undefined && (
+					<Row label="Always share to Little Goblin">
+						<Switch
+							on={alwaysRolling}
+							ariaLabel="Always share to Little Goblin"
+							onChange={(next) => {
+								setAlwaysRolling(next);
+								saveAlwaysRollingShare(next);
+							}}
+						/>
+					</Row>
+				)}
 				<div className="cap ops-cap">Advanced: edit goblin.json5 in goblin's home.</div>
 			</div>
 		</>

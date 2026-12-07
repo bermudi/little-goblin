@@ -9005,6 +9005,95 @@ button.link:hover {
 	overflow: hidden;
 	clip-path: inset(50%);
 }
+.send-to-sheet {
+	display: flex;
+	flex-direction: column;
+	gap: 0.75rem;
+	padding: 1rem;
+	padding-bottom: max(1rem, env(safe-area-inset-bottom));
+}
+.send-to-content {
+	display: flex;
+	flex-direction: column;
+	gap: 0.75rem;
+	min-height: 0;
+	overflow-y: auto;
+}
+.send-to-preview {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 0.75rem;
+	padding: 0.75rem;
+	border-radius: 0.8rem;
+	background: var(--app-control-bg);
+}
+.send-to-preview p {
+	margin: 0;
+	overflow: hidden;
+	white-space: pre-wrap;
+	text-overflow: ellipsis;
+}
+.send-to-preview > span {
+	flex: none;
+	color: var(--app-fg-muted);
+	font-size: 0.8rem;
+}
+.send-to-photos {
+	display: flex;
+	gap: 0.4rem;
+	overflow-x: auto;
+}
+.send-to-photos img {
+	width: 4.5rem;
+	height: 4.5rem;
+	object-fit: cover;
+	border-radius: 0.45rem;
+}
+.send-to-search input {
+	width: 100%;
+	min-height: 2.75rem;
+	padding: 0.5rem 0.7rem;
+	border: 1px solid var(--app-control-border);
+	border-radius: 0.6rem;
+	background: var(--app-bg);
+	color: var(--app-fg);
+	font: inherit;
+}
+.send-to-actions,
+.send-to-recent {
+	display: flex;
+	flex-direction: column;
+	gap: 0.35rem;
+}
+.send-to-actions button,
+.send-to-recent button {
+	min-height: 2.75rem;
+	padding: 0.55rem 0.7rem;
+	border: 1px solid var(--app-divider);
+	border-radius: 0.6rem;
+	background: transparent;
+	color: var(--app-fg);
+	font: inherit;
+	text-align: left;
+}
+.send-to-actions button:hover,
+.send-to-recent button:hover {
+	background: var(--app-hover);
+}
+.send-to-switch {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 1rem;
+	padding: 0.55rem 0.7rem;
+}
+.send-to-recent h3 {
+	margin: 0.2rem 0;
+	color: var(--app-fg-muted);
+	font-size: 0.85rem;
+	font-weight: 500;
+}
 .goblin-panel-header {
 	display: flex;
 	flex-direction: column;

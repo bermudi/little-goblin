@@ -207,9 +207,9 @@ export function attentionBody(
 		unavailable.push("skills");
 	} else {
 		for (const skill of proposed) {
-			const { diff } = skill;
+			const diff = skill.diff;
 			const counts = (["changed", "added", "removed"] as const)
-				.map((status) => [status, diff.files.filter((f) => f.status === status).length] as const)
+				.map((status) => [status, (diff?.files ?? []).filter((f) => f.status === status).length] as const)
 				.filter(([, n]) => n > 0)
 				.map(([status, n]) => `${n} ${status}`);
 			items.push(
@@ -217,11 +217,17 @@ export function attentionBody(
 					id: `skill-proposal:${skill.name}`,
 					kind: "skill-proposal",
 					title:
-						diff.kind === "update" ? `Skill update — ${skill.name}` : `New skill — ${skill.name}`,
+						diff === null
+							? `Unreadable skill proposal — ${skill.name}`
+							: diff.kind === "update"
+								? `Skill update — ${skill.name}`
+								: `New skill — ${skill.name}`,
 					detail:
-						diff.kind === "update"
-							? `${counts.length === 0 ? "no file differs from the installed copy" : counts.join(", ")} — review the diff, then install or discard`
-							: `${skill.files.length} ${skill.files.length === 1 ? "file" : "files"} — review, then install or discard`,
+						diff === null
+							? skill.unreadable
+							: diff.kind === "update"
+								? `${counts.length === 0 ? "no file differs from the installed copy" : counts.join(", ")} — review the diff, then install or discard`
+								: `${skill.files.length} ${skill.files.length === 1 ? "file" : "files"} — review, then install or discard`,
 					createdAt: skill.updatedAt,
 					conversationId: null,
 					page: "skills",

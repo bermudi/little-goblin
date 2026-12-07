@@ -4,6 +4,7 @@ import {
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
+	readdirSync,
 	rmSync,
 	statSync,
 	writeFileSync,
@@ -96,6 +97,44 @@ describe("state viewer routes", () => {
 			expect(body.catalog[0]!.bodyBytes).toBeGreaterThan(0);
 		});
 	});
+
+	test("skills lists every proposal when one holds an oversized file", async () => {
+		mkdirSync(join(home, "workspace/skills-proposed/good"), { recursive: true });
+		writeFileSync(
+			join(home, "workspace/skills-proposed/good/SKILL.md"),
+			"---\nname: good\ndescription: fine\n---\nsmall",
+		);
+		mkdirSync(join(home, "workspace/skills-proposed/big"));
+		writeFileSync(
+			join(home, "workspace/skills-proposed/big/SKILL.md"),
+			"---\nname: big\ndescription: too big\n---\nsmall",
+		);
+		writeFileSync(
+			join(home, "workspace/skills-proposed/big/big.txt"),
+			Buffer.alloc(2 * 1024 * 1024 + 1, 0x61),
+		);
+		const r = await get("skills");
+		expect(r.status).toBe(200);
+		const body = (await r.json()) as {
+			proposed: Array<{ name: string; diff: { files: Array<{ path: string; tooLarge: number | null }> } }>;
+		};
+		expect(body.proposed.map((p) => p.name)).toEqual(["big", "good"]);
+		const big = body.proposed.find((p) => p.name === "big")?.diff?.files.find((f) => f.path === "big.txt");
+		expect(big?.tooLarge).toBe(2 * 1024 * 1024 + 1);
+	});
+
+	test("skills/file answers 413 in plain words for an oversized file", async () => {
+		mkdirSync(join(home, "workspace/skills-proposed/big"), { recursive: true });
+		writeFileSync(join(home, "workspace/skills-proposed/big/SKILL.md"), "---\nname: big\n---\nsmall");
+		writeFileSync(
+			join(home, "workspace/skills-proposed/big/big.txt"),
+			Buffer.alloc(2 * 1024 * 1024 + 1, 0x61),
+		);
+		const res = await getWithQuery("skills/file", "origin=proposed&name=big&path=big.txt");
+		expect(res.status).toBe(413);
+		expect(await res.json()).toEqual({ error: "big.txt is too large to show (2.0 MB)" });
+	});
+
 	test("skills/catalog includes manual-only entries", () => {
 		mkdirSync(join(home, "workspace/skills/secret"), { recursive: true });
 		writeFileSync(
@@ -438,6 +477,38 @@ describe("skills/decide route", () => {
 			decideDeps({ action: "install", ok: true, replaced: true }),
 		);
 		expect(((await swapped.json()) as { replaced: boolean }).replaced).toBe(true);
+	});
+
+	test("a discard Goblin may not do answers 409 with a plain reason, not 500", async () => {
+		const proposed = join(home, "workspace/skills-proposed/smoke-test");
+		mkdirSync(proposed, { recursive: true });
+		writeFileSync(join(proposed, "SKILL.md"), "# smoke");
+		const d: OperatorDeps = {
+			...deps(),
+			skillDecisions: {
+				decide: (skill, action) =>
+					resolveSkillProposal(
+						{
+							workspaceDir: join(home, "workspace"),
+							skillsDir: join(home, "workspace/skills"),
+							proposedDir: join(home, "workspace/skills-proposed"),
+						},
+						skill,
+						action,
+					),
+			},
+		};
+		try {
+			chmodSync(proposed, 0o000);
+			const res = await postDecide({ name: "smoke-test", action: "discard" }, d);
+			expect(res.status).toBe(409);
+			expect(await res.json()).toEqual({
+				error: "Can't discard smoke-test: permission denied on smoke-test. Fix its permissions, then try again.",
+			});
+			expect(readdirSync(join(home, "workspace/skills-proposed"))).toEqual(["smoke-test"]);
+		} finally {
+			chmodSync(proposed, 0o755);
+		}
 	});
 
 	test("gone proposals 404; conflicts 409; the unwired seam 503s", async () => {

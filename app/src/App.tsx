@@ -1779,7 +1779,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							</div>
 							<Composer
 								token={token}
-								shared={sharedFor({ kind: "rolling" })}
+								shared={conversations === null ? null : sharedFor({ kind: "rolling" })}
 								onSharedApplied={sharedApplied}
 								draftScope="rolling"
 								busy={lockedPins.has("rolling")}

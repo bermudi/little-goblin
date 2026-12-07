@@ -2269,6 +2269,67 @@ describe("browser back/forward and the unsaved settings editor", () => {
 		});
 	}
 
+	test("a share taken before the chat list loads lands in the existing Little Goblin chat", async () => {
+		installDrawerGlobals();
+		const chat = (id: string, title: string) => ({
+			id,
+			title,
+			preview: title,
+			createdAt: "2026-10-10T00:00:00Z",
+			updatedAt: "2026-10-10T00:00:00Z",
+			archivedAt: null,
+			pinnedAt: null,
+			projectId: null,
+			parentId: null,
+			newReply: null,
+			busy: false,
+		});
+		conversations = [chat("app/side", "Groceries")];
+		rollingChain = [chat("app/roll", "Little Goblin")];
+		win.history.replaceState(null, "", "/app/");
+		win.localStorage.setItem(ALWAYS_ROLLING_SHARE_KEY, "true");
+		let releaseList: () => void = () => {};
+		const listHeld = new Promise<void>((resolve) => {
+			releaseList = resolve;
+		});
+		const baseFetch = globalThis.fetch;
+		let listCalls = 0;
+		globalThis.fetch = Object.assign(
+			(input: RequestInfo | URL, init?: RequestInit) => {
+				const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+				if (url === "/api/app/conversations" && init?.method !== "POST" && ++listCalls >= 2)
+					return listHeld.then(() => baseFetch(input, init));
+				return baseFetch(input, init);
+			},
+			{ preconnect: baseFetch.preconnect },
+		);
+		let takes = 0;
+		Reflect.set(win, "Capacitor", {
+			Plugins: {
+				GoblinShare: {
+					addListener() {
+						return { async remove() {} };
+					},
+					async take() {
+						takes++;
+						return takes === 1
+							? { share: { text: "cold share", subject: "cold subject", files: [] } }
+							: { share: null };
+					},
+				},
+			},
+		});
+		root = createRoot(container);
+		await act(async () => root?.render(<App />));
+		await waitFor(() => takes >= 1 && win.location.pathname === "/app/rolling", "share taken before the list");
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 50));
+		});
+		await act(async () => releaseList());
+		await waitFor(() => composerText() === "cold subject\ncold share", "share in the Little Goblin chat");
+		expect(win.localStorage.getItem("goblin.composer-draft.v1:rolling")).toBeNull();
+	});
+
 	test("the settings page shows the local always-share switch only with the native plugin", async () => {
 		Reflect.set(win, "Capacitor", {
 			Plugins: {

@@ -50,13 +50,16 @@ function permissionRefusal<T>(
 	}
 }
 
+const PARENT_WRITES = new Set(["mkdir", "rm", "rmdir", "unlink"]);
+
 function refusedPath(e: NodeJS.ErrnoException): string | null {
 	if (typeof e.path !== "string") return null;
 	const dest = "dest" in e && typeof e.dest === "string" ? e.dest : null;
-	if (dest === null) return e.path;
-	for (const dir of [dirname(dest), dirname(e.path)]) {
+	const need =
+		dest !== null || PARENT_WRITES.has(e.syscall ?? "") ? constants.W_OK | constants.X_OK : constants.X_OK;
+	for (const dir of dest === null ? [dirname(e.path)] : [dirname(dest), dirname(e.path)]) {
 		try {
-			accessSync(dir, constants.W_OK | constants.X_OK);
+			accessSync(dir, need);
 		} catch {
 			return dir;
 		}

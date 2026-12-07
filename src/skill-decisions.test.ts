@@ -266,6 +266,56 @@ describe("decideSkillProposal", () => {
 		});
 	}
 
+	for (const mode of [0o000, 0o444]) {
+		for (const [action, folder, live] of [
+			["install", "skills", false],
+			["install", "skills", true],
+			["install", "skills-proposed", false],
+			["discard", "skills-proposed", false],
+			["discard", "skills-discarded", false],
+			["install", ".reviewer-staging", true],
+		] as const) {
+			test(`${action}${live ? " over a live copy" : ""} with ${folder} at mode ${mode.toString(8)} names ${folder}`, () => {
+				const dirs = fixture();
+				if (live) {
+					mkdirSync(join(dirs.skillsDir, "smoke-test"), { recursive: true });
+					writeFileSync(join(dirs.skillsDir, "smoke-test", "SKILL.md"), "# live");
+				}
+				const locked = join(dirs.workspaceDir, folder);
+				mkdirSync(locked, { recursive: true });
+				try {
+					chmodSync(locked, mode);
+					expect(decideSkillProposal(dirs, "smoke-test", action)).toEqual({
+						action,
+						ok: false,
+						reason: `Can't ${action} smoke-test: permission denied on ${folder}. Fix its permissions, then try again.`,
+					});
+				} finally {
+					chmodSync(locked, 0o755);
+				}
+				expect(readdirSync(dirs.proposedDir)).toEqual(["smoke-test"]);
+				if (live) expect(readFileSync(join(dirs.skillsDir, "smoke-test", "SKILL.md"), "utf8")).toBe("# live");
+			});
+		}
+	}
+
+	for (const action of ["install", "discard"] as const) {
+		test(`${action} that must create its folder in a read-only workspace names the workspace`, () => {
+			const dirs = fixture();
+			try {
+				chmodSync(dirs.workspaceDir, 0o555);
+				expect(decideSkillProposal(dirs, "smoke-test", action)).toEqual({
+					action,
+					ok: false,
+					reason: `Can't ${action} smoke-test: permission denied on ${dirs.workspaceDir}. Fix its permissions, then try again.`,
+				});
+			} finally {
+				chmodSync(dirs.workspaceDir, 0o755);
+			}
+			expect(readdirSync(dirs.proposedDir)).toEqual(["smoke-test"]);
+		});
+	}
+
 	test("install of a proposal with an unreadable subfolder is refused and moves nothing", () => {
 		const dirs = fixture();
 		const notes = join(dirs.proposedDir, "smoke-test", "notes");

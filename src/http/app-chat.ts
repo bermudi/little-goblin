@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import { buildLearnPrompt } from "../learn.ts";
 import type { Message } from "../message.ts";
 import { z } from "zod";
-import { fileUrlRefusal } from "../turn/view.ts";
 import { CHAT_NOTE_NOTICE_PART, NotePinsRefused } from "../chat-note-pins.ts";
 import {
 	ATTACHMENT_PART,
@@ -39,6 +38,9 @@ import { HANDOVER_OPERATOR_PART, HANDOVER_PART, HANDOVER_STOP_PART, HANDOVER_WOR
 const conversationIdSchema = z
 	.string()
 	.refine((id): boolean => appIdOf(id) !== null, "expected an app/<id> conversation id");
+
+const FILE_PART_REFUSAL =
+	"file parts are not accepted: upload the file with POST /api/app/attachments and send its data-attachment part";
 
 const chatBody = z
 	.object({
@@ -101,11 +103,6 @@ const chatBody = z
 										path: [i],
 										message: "a file part carries string mediaType and url",
 									});
-									continue;
-								}
-								const refusal = fileUrlRefusal(p.url);
-								if (refusal !== null) {
-									ctx.addIssue({ code: "custom", path: [i, "url"], message: refusal });
 								}
 								continue;
 							}
@@ -158,6 +155,13 @@ const chatBody = z
 			.optional(),
 	})
 	.superRefine((d, ctx) => {
+		if (d.editMessageId === undefined) {
+			for (const [i, p] of (d.message?.parts ?? []).entries()) {
+				if (p.type === "file") {
+					ctx.addIssue({ code: "custom", path: ["message", "parts", i, "type"], message: FILE_PART_REFUSAL });
+				}
+			}
+		}
 		if (d.rolling === true) {
 			if (d.conversationId !== undefined) {
 				ctx.addIssue({ code: "custom", path: ["conversationId"], message: "rolling takes no conversationId" });
@@ -506,6 +510,20 @@ export async function handleChatRoute(
 					{ error: "only a user message can be edited" },
 					{ status: 422, headers: NO_STORE },
 				);
+			}
+			if (message.parts.some((part) => part.type === "file")) {
+				const storedParts = store.history(convId).find((m) => m.id === editId)?.parts ?? [];
+				for (const [i, part] of message.parts.entries()) {
+					if (part.type !== "file") continue;
+					const kept = storedParts.find(
+						(stored) => stored.type === "file" && stored.url === part.url && stored.mediaType === part.mediaType,
+					);
+					if (kept === undefined) {
+						log.warn("app edit refused a new file part", { conversation: convId, message: editId });
+						return Response.json({ error: FILE_PART_REFUSAL }, { status: 422, headers: NO_STORE });
+					}
+					message.parts[i] = { ...kept };
+				}
 			}
 		}
 

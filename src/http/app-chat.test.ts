@@ -770,19 +770,22 @@ describe("app chat", () => {
 		}
 	});
 
-	test("a file part whose url the model pipeline refuses is refused at the boundary, not stored", async () => {
-		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
-		const send = (id: string, url: string) =>
+	test("a client file part is refused at the boundary, not stored", async () => {
+		const { http, call, store, configRef } = setup({ token: APP_TOKEN_NAME });
+		const filePart = (url: string, extra: Record<string, unknown> = {}) => ({
+			type: "file",
+			mediaType: "text/plain",
+			url,
+			filename: "ref.txt",
+			...extra,
+		});
+		const send = (id: string, part: Record<string, unknown>, rolling = false) =>
 			call("/api/app/chat", {
 				method: "POST",
 				headers: { "content-type": "application/json" },
 				body: JSON.stringify({
-					conversationId: "app/file-url-01",
-					message: {
-						id,
-						role: "user",
-						parts: [{ type: "file", mediaType: "text/plain", url, filename: "ref.txt" }],
-					},
+					...(rolling ? { rolling: true } : { conversationId: "app/file-url-01" }),
+					message: { id, role: "user", parts: [{ type: "text", text: "see" }, part] },
 				}),
 			});
 		try {
@@ -791,27 +794,30 @@ describe("app chat", () => {
 				headers: { "content-type": "application/json" },
 				body: JSON.stringify({ id: "file-url-01" }),
 			});
-			const refused: [string, string][] = [
-				["file:///etc/hostname", "file url must be a data: URL, got file:"],
-				["http://localhost/x.png", "file url must be a data: URL, got http:"],
-				["https://example.invalid/x.txt", "file url must be a data: URL, got https:"],
-				["not a url", "file url is not a URL"],
-				["data:", "file data: URL must have exactly one comma before its payload"],
-				["data:text/plain", "file data: URL must have exactly one comma before its payload"],
-				["data:text/plain;base64,aGVs,bG8=", "file data: URL must have exactly one comma before its payload"],
-				["data:,aGVsbG8=", "file data: URL needs a media type like image/png"],
-				["data:;base64,aGVsbG8=", "file data: URL needs a media type like image/png"],
-				["data:,hello", "file data: URL needs a media type like image/png"],
-				["data:text/plain,hello", "file data: URL payload is not valid base64"],
-				["data:text/plain,a%20b", "file data: URL payload is not valid base64"],
+			store.rollApp(configRef.current);
+			const rolls = store.appRollChain(50).map((chat) => chat.id);
+			const refused = [
+				filePart("https://example.invalid/x.txt"),
+				filePart("file:///etc/hostname"),
+				filePart("data:text/plain;base64,aGVsbG8="),
+				filePart("data:application/json;base64,aGVsbG8="),
+				filePart("data:text/plain;base64,aaaaaa aaaaaaa aaaaaa aaa"),
+				filePart("data:text/plain;base64,aGVsbG8=", { providerReference: { nope: { fileId: "x" } } }),
+				{ type: "file", mediaType: "image/png", url: "data:image/png;base64,iVBORw0KGgo=" },
 			];
-			for (const [i, [url, error]] of refused.entries()) {
-				const res = await send(`m-refused-${i}`, url);
-				expect(res.status).toBe(422);
-				expect(((await res.json()) as { error: string }).error).toContain(error);
+			for (const [i, part] of refused.entries()) {
+				for (const rolling of [false, true]) {
+					const res = await send(`m-refused-${i}-${rolling}`, part, rolling);
+					expect(res.status).toBe(422);
+					expect(((await res.json()) as { error: string }).error).toContain(
+						"file parts are not accepted: upload the file with POST /api/app/attachments",
+					);
+				}
 			}
 			await sleep(300);
 			expect(store.history("app/file-url-01")).toEqual([]);
+			expect(store.appRollChain(50).map((chat) => chat.id)).toEqual(rolls);
+			expect(store.history(rolls[0]!)).toEqual([]);
 			const next = await call("/api/app/chat", {
 				method: "POST",
 				headers: { "content-type": "application/json" },
@@ -829,32 +835,58 @@ describe("app chat", () => {
 		}
 	});
 
-	test("a file part with a data url is admitted and stored", async () => {
+	test("an edit keeps a file part the edited message already has, and refuses a new one", async () => {
 		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
-		const url = "data:image/png;base64,iVBORw0KGgo=";
+		const url = "data:text/plain;base64,aGVsbG8=";
+		const edit = (editMessageId: string, id: string, part: Record<string, unknown>) =>
+			call("/api/app/chat", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					conversationId: "app/file-edit-01",
+					editMessageId,
+					message: { id, role: "user", parts: [{ type: "text", text: "read it again" }, part] },
+				}),
+			});
 		try {
 			await call("/api/app/conversations", {
 				method: "POST",
 				headers: { "content-type": "application/json" },
-				body: JSON.stringify({ id: "file-data-01" }),
+				body: JSON.stringify({ id: "file-edit-01" }),
 			});
-			const res = await call("/api/app/chat", {
-				method: "POST",
-				headers: { "content-type": "application/json" },
-				body: JSON.stringify({
-					conversationId: "app/file-data-01",
-					message: {
-						id: "m-data",
-						role: "user",
-						parts: [{ type: "file", mediaType: "image/png", url }],
-					},
-				}),
+			store.append("app/file-edit-01", [
+				{
+					id: "m-old",
+					role: "user",
+					parts: [
+						{ type: "text", text: "read this" },
+						{ type: "file", mediaType: "text/plain", url, filename: "old.txt" },
+					],
+				},
+			]);
+			const kept = await edit("m-old", "m-new", {
+				type: "file",
+				mediaType: "text/plain",
+				url,
+				filename: "renamed.txt",
+				providerReference: { nope: { fileId: "x" } },
 			});
-			expect(res.status).toBe(202);
-			await res.text();
-			const stored = store.history("app/file-data-01");
-			expect(stored[0]?.role).toBe("user");
-			expect((stored[0]!.parts[0] as { url: string }).url).toBe(url);
+			expect(kept.status).toBe(202);
+			await kept.text();
+			await waitUntil(() => store.history("app/file-edit-01").length === 2, "edited turn settles");
+			const edited = store.history("app/file-edit-01")[0]!;
+			expect(edited.id).toBe("m-new");
+			expect(edited.parts[1]).toEqual({ type: "file", mediaType: "text/plain", url, filename: "old.txt" });
+			const before = store.history("app/file-edit-01");
+			for (const part of [
+				{ type: "file", mediaType: "text/plain", url: "data:text/plain;base64,aGk=" },
+				{ type: "file", mediaType: "application/json", url },
+			]) {
+				const res = await edit("m-new", "m-newer", part);
+				expect(res.status).toBe(422);
+				expect(((await res.json()) as { error: string }).error).toContain("file parts are not accepted");
+			}
+			expect(store.history("app/file-edit-01")).toEqual(before);
 		} finally {
 			http.stop();
 		}

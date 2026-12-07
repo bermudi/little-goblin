@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.text.TextUtils;
 import android.util.Log;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.CapConfig;
@@ -46,10 +47,24 @@ public class MainActivity extends BridgeActivity {
             return;
         }
         Log.i(TAG, "Loading " + url);
+        Uri target = Uri.parse(url);
+        String origin = target.getScheme() + "://" + target.getEncodedAuthority();
+        String startPath = target.getEncodedPath();
+        if (TextUtils.isEmpty(startPath)) {
+            startPath = "/";
+        }
+        if (target.getEncodedQuery() != null) {
+            startPath += "?" + target.getEncodedQuery();
+        }
+        if (target.getEncodedFragment() != null) {
+            startPath += "#" + target.getEncodedFragment();
+        }
+        registerPlugin(GoblinPushPlugin.class);
         this.config =
             new CapConfig.Builder(this)
-                .setServerUrl(url)
-                .setAllowNavigation(new String[] { ServerAddress.originOf(url) })
+                .setServerUrl(origin)
+                .setStartPath(startPath)
+                .setLoggingEnabled(false)
                 .create();
         super.load();
     }
@@ -84,7 +99,10 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    private static String linkFrom(Intent intent) {
+    private String linkFrom(Intent intent) {
+        if (intent != null && GoblinMessagingService.ACTION_OPEN.equals(intent.getAction())) {
+            return GoblinMessagingService.tapLink(this, intent);
+        }
         if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction()) || intent.getData() == null) {
             return null;
         }

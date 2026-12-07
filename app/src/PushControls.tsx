@@ -1,10 +1,17 @@
 import { useState } from "react";
 import {
+	getAndroidPushStatus,
 	getPushPublicKey,
 	getPushStatus,
 	registerPushSubscription,
 	unregisterPushSubscription,
 } from "./api.ts";
+import {
+	androidPushBridge,
+	androidPushState,
+	disableAndroidPush,
+	enableAndroidPush,
+} from "./androidPush.ts";
 import { describe, useLoad } from "./opsShared.tsx";
 import type { AppPushStatus, AppPushSubscriptionRequest } from "../../src/http/app-wire.ts";
 
@@ -81,6 +88,74 @@ async function loadPushState(token: string | null): Promise<PushState> {
 }
 
 export function PushControls({ token }: { token: string | null }) {
+	const bridge = androidPushBridge();
+	return bridge === undefined ? (
+		<WebPushControls token={token} />
+	) : (
+		<AndroidPushControls token={token} bridge={bridge} />
+	);
+}
+
+function AndroidPushControls({
+	token,
+	bridge,
+}: {
+	token: string | null;
+	bridge: NonNullable<ReturnType<typeof androidPushBridge>>;
+}) {
+	const { data, err, reload } = useLoad(async () => {
+		const local = await androidPushState(bridge);
+		const status = local.available
+			? await getAndroidPushStatus(token, local.installationId ?? null)
+			: null;
+		return { local, status };
+	});
+	const [busy, setBusy] = useState(false);
+	const [actErr, setActErr] = useState<string | null>(null);
+
+	if (err !== null) return <p className="error">{err}</p>;
+	if (data === null) return null;
+	const { local, status } = data;
+	const enabled = local.installationId != null;
+	const state = !local.available
+		? "unsupported"
+		: status?.configured !== true
+			? "off · server has no Android push key"
+			: enabled && !local.allowed
+				? "blocked"
+				: enabled
+					? status.registered
+						? "on this device"
+						: "waiting to register"
+					: "off";
+
+	const toggle = async () => {
+		setBusy(true);
+		setActErr(null);
+		try {
+			await (enabled ? disableAndroidPush(bridge, token) : enableAndroidPush(bridge, token));
+		} catch (e) {
+			setActErr(describe(e));
+		} finally {
+			setBusy(false);
+			reload();
+		}
+	};
+
+	return (
+		<div className="attn-footer">
+			<span className="attn-footer-text">Notifications: {state}</span>
+			{local.available && (status?.configured === true || enabled) && (
+				<button type="button" className="ghost" disabled={busy} onClick={() => void toggle()}>
+					{enabled ? "Disable on this device" : "Enable on this device"}
+				</button>
+			)}
+			{actErr !== null && <div className="error">{actErr}</div>}
+		</div>
+	);
+}
+
+function WebPushControls({ token }: { token: string | null }) {
 	const { data, err, reload } = useLoad(() => loadPushState(token));
 	const [busy, setBusy] = useState(false);
 	const [actErr, setActErr] = useState<string | null>(null);

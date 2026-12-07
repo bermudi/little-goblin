@@ -19,6 +19,7 @@ import type {
 } from "../../src/http/app-wire.ts";
 import { LITTLE_GOBLIN_NOTE_OWNER } from "../../src/note-owner.ts";
 import { ArchiveView } from "./ArchiveView.tsx";
+import { startAndroidPushSync } from "./androidPush.ts";
 import { ActivityView } from "./ActivityView.tsx";
 import { AttentionView } from "./AttentionView.tsx";
 import { BotConversionDialog } from "./BotConversionDialog.tsx";
@@ -134,6 +135,10 @@ function AppShell() {
 		if (gate !== "passed") return;
 		return store.start();
 	}, [store, gate]);
+	useEffect(() => {
+		if (gate !== "passed") return;
+		return startAndroidPushSync(token);
+	}, [gate, token]);
 	useEffect(() => {
 		if (gate !== "probing") return;
 		let live = true;

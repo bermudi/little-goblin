@@ -200,6 +200,23 @@ editing `deploy/` alone does not alter installed units. The pass-cli task
 skill is seeded write-if-absent, so an existing workspace copy needs a
 separately reviewed operator update; it is not overwritten by deployment.
 
+### Android notifications
+
+The `little-goblin` Firebase project must allow the service account to
+send messages through FCM HTTP v1. The operator stores its service-account
+JSON in the `goblin-dev` Pass snapshot and adds this command record to
+`auth.jsonl` (replace `FCM_ITEM_NAME` with the actual item name):
+
+```json
+{"name":"goblin-fcm-service-account","value":"!pass-keys get goblin-dev FCM_ITEM_NAME"}
+```
+
+The auth record name stays fixed; the Pass item name can be different.
+Goblin resolves the record on the first send. With no record it logs
+that Android sending is off and leaves Web Push and Telegram alone.
+The APK uses a separate file; see
+[Android notifications](../apk/README.md#android-notifications).
+
 ## Deploying
 
 Prod is g7: `goblin.service` runs from `~/goblin-releases/live`, a symlink to

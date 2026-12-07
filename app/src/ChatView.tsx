@@ -67,6 +67,7 @@ import { ResumeGate } from "./chat/resumeGate.ts";
 import { makeSseParser } from "./sse.ts";
 import { useLiveStoreOrNull } from "./useLive.tsx";
 import { useReplyRatings } from "./chat/useReplyRatings.ts";
+import { androidPushBridge } from "./androidPush.ts";
 import { WorkHeader } from "./chat/WorkHeader.tsx";
 import { LiveWork } from "./chat/LiveWork.tsx";
 import { HandoverCard } from "./chat/HandoverCard.tsx";
@@ -78,6 +79,7 @@ import { HANDOVER_OPERATOR_PART, HANDOVER_STOP_PART, HANDOVER_WORK_PART, isHando
 // the notification carries the answer's first line. Permission is
 // requested once, from the send path's user gesture.
 function notifyDone(title: string, text: string) {
+  if (androidPushBridge() !== undefined) return;
   if (document.visibilityState !== "hidden") return;
   if (
     typeof Notification === "undefined" ||
@@ -92,6 +94,7 @@ function notifyDone(title: string, text: string) {
   }
 }
 function askNotifyPermission() {
+  if (androidPushBridge() !== undefined) return;
   if (
     typeof Notification === "undefined" ||
     Notification.permission !== "default"
@@ -549,10 +552,22 @@ function Chat({
   // navigation. Errors stay on the reply's action row.
   const [branchPending, setBranchPending] = useState<string | null>(null);
   const [branchErrors, setBranchErrors] = useState<Record<string, string>>({});
+  const nativePush = androidPushBridge() !== undefined;
+  const streamScope = useRef(new AbortController());
+  const eventsScope = useRef<AbortController | null>(null);
   const transport = useMemo<ChatTransport<UIMessage>>(() => {
     const base = new DefaultChatTransport({
       api: "/api/app/chat",
       headers: token === null ? {} : { authorization: `Bearer ${token}` },
+      ...(nativePush
+        ? {
+            fetch: ((input: RequestInfo | URL, init?: RequestInit) => {
+              const signals = [streamScope.current.signal];
+              if (init?.signal != null) signals.push(init.signal);
+              return fetch(input, { ...init, signal: AbortSignal.any(signals) });
+            }) as typeof fetch,
+          }
+        : {}),
       // Resumable streams: on mount, useChat(resume) asks the
       // transport to reconnect to a live turn — the GET returns the
       // wire's replay + tail, or 204 when nothing is running and
@@ -566,6 +581,7 @@ function Chat({
     return {
       sendMessages: (options) => base.sendMessages(options),
       reconnectToStream: async (options) => {
+        if (nativePush && document.visibilityState === "hidden") return null;
         const { skipNetwork } = gate.beginReconnect();
         try {
           // The seeded first reconnect answers "nothing live" without a
@@ -584,7 +600,7 @@ function Chat({
         }
       },
     };
-  }, [token, gate]);
+  }, [token, gate, nativePush]);
   // The running turn's window occupancy — each model step pushes it over
   // the wire as a transient data-context part (never persisted). The
   // gauge shows it while busy; cleared when a new turn starts so a fresh
@@ -698,7 +714,16 @@ function Chat({
 
   const [resumed, setResumed] = useState(0);
   const onResume = useEffectEvent(() => {
-    if (document.visibilityState !== "visible") return;
+    if (document.visibilityState !== "visible") {
+      if (nativePush) {
+        eventsScope.current?.abort();
+        streamScope.current.abort();
+      }
+      return;
+    }
+    if (nativePush && streamScope.current.signal.aborted) {
+      streamScope.current = new AbortController();
+    }
     setResumed((n) => n + 1);
     refreshTranscript();
     refreshPending();
@@ -710,7 +735,9 @@ function Chat({
   }, []);
 
   useEffect(() => {
+    if (nativePush && document.visibilityState === "hidden") return;
     const controller = new AbortController();
+    eventsScope.current = controller;
     let retry = 250;
     let firstState = true;
     const run = async () => {
@@ -745,8 +772,11 @@ function Chat({
       }
     };
     void run();
-    return () => controller.abort();
-  }, [token, conversationId, resumed]);
+    return () => {
+      controller.abort();
+      eventsScope.current = null;
+    };
+  }, [token, conversationId, resumed, nativePush]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   // The outline rail is a pointer/keyboard affordance — phones don't
@@ -791,6 +821,7 @@ function Chat({
   }, [busy]);
   const [sendFailure, setSendFailure] = useState<string | null>(null);
   const resumeFromEvents = () => {
+    if (nativePush && document.visibilityState === "hidden") return;
     if (gate.requestResume())
       void resumeStream().catch((err: unknown) =>
         console.error("Couldn't resume stream", err),

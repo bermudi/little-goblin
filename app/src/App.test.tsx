@@ -4723,6 +4723,42 @@ describe("app notes and chat navigation", () => {
 		expect(rollingEventsControllers.length).toBe(opened + 1);
 	});
 
+	test("a backgrounded Android chat releases both readers so the reply can ring", async () => {
+		let visibility: DocumentVisibilityState = "visible";
+		Object.defineProperty(win.document, "visibilityState", { get: () => visibility });
+		Reflect.set(win, "Capacitor", { Plugins: { GoblinPush: {
+			registration: () => Promise.resolve(null),
+		} } });
+		rollingRows = [convRow("roll one", { id: "app/roll-1" })];
+		stored = [textMessage("u1", "user", "first message")];
+		const appFetch = globalThis.fetch;
+		const events: AbortSignal[] = [];
+		const streams: AbortSignal[] = [];
+		globalThis.fetch = ((input, init) => {
+			const path = String(input);
+			if (path === "/api/app/conversations/roll-1/events" && init?.signal != null)
+				events.push(init.signal);
+			if (path === "/api/app/conversations/roll-1/stream" && init?.signal != null)
+				streams.push(init.signal);
+			return appFetch(input, init);
+		}) as typeof fetch;
+		win.history.replaceState(null, "", "/app/rolling");
+		await mount();
+		expect(events.length).toBeGreaterThan(0);
+
+		visibility = "hidden";
+		await act(async () => { win.document.dispatchEvent(new win.Event("visibilitychange")); });
+		expect(events.every((signal) => signal.aborted)).toBe(true);
+		expect(streams.length).toBeGreaterThan(0);
+		expect(streams.every((signal) => signal.aborted)).toBe(true);
+
+		const opened = events.length;
+		visibility = "visible";
+		await resume();
+		expect(events.length).toBeGreaterThan(opened);
+		expect(events.at(-1)?.aborted).toBe(false);
+	});
+
 	test("an idle mounted short reply resolves its rolling follow before a remote turn", async () => {
 		await startRolledView("complete");
 		await addRemoteLongTurn();

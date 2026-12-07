@@ -127,7 +127,7 @@ public class MainActivity extends BridgeActivity {
         share.put("files", files);
         String kind = uris.isEmpty() ? "text" : (text == null ? "photo" : "text and photo");
         Log.i(TAG, "Share received: kind=" + kind + ", files=" + accepted + ", bytes=" + totalBytes);
-        if ((text == null || text.isBlank()) && (subject == null || subject.isBlank()) && accepted == 0) {
+        if ((text == null || text.trim().isEmpty()) && (subject == null || subject.trim().isEmpty()) && accepted == 0) {
             Log.i(TAG, "Share dropped: no text or readable files");
             return;
         }
@@ -167,7 +167,7 @@ public class MainActivity extends BridgeActivity {
                 int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
                 if (index >= 0) {
                     String name = cursor.getString(index);
-                    if (name != null && !name.isBlank()) {
+                    if (name != null && !name.trim().isEmpty()) {
                         return name;
                     }
                 }

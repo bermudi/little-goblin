@@ -1734,12 +1734,12 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							/>
 						</div>
 					) : (
-								<ChatView
-									key={current}
+							<ChatView
+								key={current}
 								token={token}
-									conversationId={current}
-									shared={sharedFor({ kind: "conversation", id: current })}
-									onSharedApplied={sharedApplied}
+								conversationId={current}
+								shared={sharedFor({ kind: "conversation", id: current })}
+								onSharedApplied={sharedApplied}
 								title={flatTitle(currentTitle)}
 								seed={seed !== null && seed.id === current ? seed.parts : null}
 								onSeeded={() => setSeed(null)}
@@ -1967,7 +1967,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 			{sendToShare !== null && goblinSharePlugin() !== undefined && (
 				<SendToSheet
 					share={sendToShare}
-					conversations={all}
+					conversations={all.filter((chat) => !home.list.botByChatId.has(chat.id))}
 					alwaysRolling={alwaysRollingShare}
 					onAlwaysRollingChange={(value) => {
 						setAlwaysRollingShare(value);

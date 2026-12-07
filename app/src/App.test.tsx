@@ -937,6 +937,7 @@ describe("browser back/forward and the unsaved settings editor", () => {
 	let root: Root | null = null;
 	let installed: string[] = [];
 	let conversations: AppConversationList["conversations"] = [];
+	let bots: AppConversationList["bots"] = [];
 	let settings: typeof SETTINGS;
 	let savedBodies: ConfigPostBody[] = [];
 	// When set, POST /api/app/conversations waits on it — the create is
@@ -982,6 +983,7 @@ describe("browser back/forward and the unsaved settings editor", () => {
 		container = div as unknown as HTMLElement;
 		installed = [];
 		conversations = [];
+		bots = [];
 		settings = SETTINGS;
 		savedBodies = [];
 		createGate = null;
@@ -1031,9 +1033,9 @@ describe("browser back/forward and the unsaved settings editor", () => {
 				const gate = conversationListGate;
 				if (gate !== null) {
 					conversationListGate = null;
-					return gate.then(() => jsonResponse({ conversations: snapshot, rolling: { chain: [] } }));
+					return gate.then(() => jsonResponse({ conversations: snapshot, rolling: { chain: [] }, bots }));
 				}
-				return Promise.resolve(jsonResponse({ conversations: snapshot, rolling: { chain: [] } }));
+				return Promise.resolve(jsonResponse({ conversations: snapshot, rolling: { chain: [] }, bots }));
 			}
 			if (url === "/api/app/notes")
 				return Promise.resolve(jsonResponse({ notes: [], truncated: false }));
@@ -2156,6 +2158,51 @@ describe("browser back/forward and the unsaved settings editor", () => {
 		await waitFor(() => composerText() === "shared text", "shared composer draft");
 		expect(win.location.pathname).toBe("/app/rolling");
 		expect(container.querySelector(".send-to-sheet")).toBeNull();
+	});
+
+	test("the share sheet lists side chats, not bot chats", async () => {
+		installDrawerGlobals();
+		const chat = (id: string, title: string) => ({
+			id,
+			title,
+			preview: title,
+			createdAt: "2026-10-10T00:00:00Z",
+			updatedAt: "2026-10-10T00:00:00Z",
+			archivedAt: null,
+			pinnedAt: null,
+			projectId: null,
+			parentId: null,
+			newReply: null,
+			busy: false,
+		});
+		conversations = [chat("app/side", "Groceries"), chat("app/bot-main", "Helper main")];
+		bots = [{
+			id: "helper",
+			name: "Helper",
+			instructions: "",
+			folder: null,
+			model: null,
+			thinking: null,
+			mainConversationId: "app/bot-main",
+			sideConversationIds: [],
+			canMoveBack: false,
+		}];
+		Reflect.set(win, "Capacitor", {
+			Plugins: {
+				GoblinShare: {
+					async addListener() {
+						return { async remove() {} };
+					},
+					async take() {
+						return { share: { text: "shared text", subject: null, files: [] } };
+					},
+				},
+			},
+		});
+		await mount();
+		await waitFor(() => container.querySelector(".send-to-recent button") !== null, "recent side chats");
+		const listed = [...container.querySelectorAll(".send-to-recent button")].map((button) => button.textContent);
+		expect(listed).toEqual(["Groceries"]);
 	});
 
 	test("the always-rolling setting skips the sheet and opens Little Goblin with the draft", async () => {

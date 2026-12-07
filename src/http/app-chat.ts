@@ -39,6 +39,9 @@ const conversationIdSchema = z
 	.string()
 	.refine((id): boolean => appIdOf(id) !== null, "expected an app/<id> conversation id");
 
+const FILE_PART_REFUSAL =
+	"file parts are not accepted: upload the file with POST /api/app/attachments and send its data-attachment part";
+
 const chatBody = z
 	.object({
 		conversationId: conversationIdSchema.optional(),
@@ -80,6 +83,14 @@ const chatBody = z
 									code: "custom",
 									path: [i, "type"],
 									message: "this data part is written by goblin, not the client",
+								});
+								continue;
+							}
+							if (p.type === "steering-message") {
+								ctx.addIssue({
+									code: "custom",
+									path: [i, "type"],
+									message: "steering-message parts are not accepted: they come from the model stream, not the client",
 								});
 								continue;
 							}
@@ -152,6 +163,13 @@ const chatBody = z
 			.optional(),
 	})
 	.superRefine((d, ctx) => {
+		if (d.editMessageId === undefined) {
+			for (const [i, p] of (d.message?.parts ?? []).entries()) {
+				if (p.type === "file") {
+					ctx.addIssue({ code: "custom", path: ["message", "parts", i, "type"], message: FILE_PART_REFUSAL });
+				}
+			}
+		}
 		if (d.rolling === true) {
 			if (d.conversationId !== undefined) {
 				ctx.addIssue({ code: "custom", path: ["conversationId"], message: "rolling takes no conversationId" });
@@ -500,6 +518,23 @@ export async function handleChatRoute(
 					{ error: "only a user message can be edited" },
 					{ status: 422, headers: NO_STORE },
 				);
+			}
+			if (message.parts.some((part) => part.type === "file")) {
+				const storedParts = store.history(convId).find((m) => m.id === editId)?.parts ?? [];
+				const used = new Set<number>();
+				for (const [i, part] of message.parts.entries()) {
+					if (part.type !== "file") continue;
+					const at = storedParts.findIndex(
+						(stored, j) =>
+							!used.has(j) && stored.type === "file" && stored.url === part.url && stored.mediaType === part.mediaType,
+					);
+					if (at === -1) {
+						log.warn("app edit refused a new file part", { conversation: convId, message: editId });
+						return Response.json({ error: FILE_PART_REFUSAL }, { status: 422, headers: NO_STORE });
+					}
+					used.add(at);
+					message.parts[i] = { ...storedParts[at]! };
+				}
 			}
 		}
 

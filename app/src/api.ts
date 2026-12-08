@@ -9,6 +9,10 @@
 // silently.
 
 import type {
+	AppDesktopControlRequest,
+	AppDesktopTicket,
+	AppDesktopTicketRequest,
+	AppDesktopView,
 	AppApprovalDecisionResponse,
 	AppMailDecisionInput,
 	AppMailDecisionResponse,
@@ -656,6 +660,35 @@ export function rateReply(
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ messageId, rating }),
+	});
+}
+
+export function getDesktop(token: string | null, name: string, child: string | null): Promise<AppDesktopView> {
+	const query = child === null ? "" : `?${new URLSearchParams({ child })}`;
+	return request(token, `/api/app/desktops/${encodeURIComponent(name)}${query}`);
+}
+
+export function controlDesktop(
+	token: string | null,
+	name: string,
+	body: AppDesktopControlRequest,
+): Promise<AppDesktopView> {
+	return request(token, `/api/app/desktops/${encodeURIComponent(name)}/control`, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(body),
+	});
+}
+
+export function desktopTicket(
+	token: string | null,
+	name: string,
+	mode: AppDesktopTicketRequest["mode"],
+): Promise<AppDesktopTicket> {
+	return request(token, `/api/app/desktops/${encodeURIComponent(name)}/ticket`, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ mode } satisfies AppDesktopTicketRequest),
 	});
 }
 

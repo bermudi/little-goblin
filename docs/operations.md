@@ -574,13 +574,13 @@ sqlite3 ~/goblin/state/goblin.sqlite \
 ## Desktop image
 
 The desktop pool (design/agents.md → The desktop pool) runs
-`goblin-desk-*` containers from `localhost/goblin-desktop:1`, enabled by
+`goblin-desk-*` containers from `localhost/goblin-desktop:2`, enabled by
 a top-level `desktops` config block. Goblin
 never builds or pulls images — a missing image errors with the build
 line. Build from the repo root:
 
 ```sh
-podman build -t localhost/goblin-desktop:1 deploy/desktop
+podman build -t localhost/goblin-desktop:2 deploy/desktop
 ```
 
 The image pins the cua-driver release by sha256; bump `CUA_VERSION`

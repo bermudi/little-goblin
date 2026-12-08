@@ -3,7 +3,7 @@
 # goblin never builds or pulls this image (the desktops module errors
 # with the build line instead). Build from the repo root:
 #
-#   podman build -t localhost/goblin-desktop:1 deploy/desktop
+#   podman build -t localhost/goblin-desktop:2 deploy/desktop
 #
 FROM docker.io/library/debian:trixie-slim
 
@@ -13,12 +13,16 @@ ENV DEBIAN_FRONTEND=noninteractive
 # template, Apache-2.0): Xvfb display, an XFCE session so apps get a
 # normal environment, xdotool+scrot as the coordinate/screenshot
 # fallback, dbus + at-spi2 for the accessibility tree cua-driver reads.
+# x11vnc + socat serve the app's live view: one x11vnc -inetd per
+# viewer, started by podman exec, on a socketpair socat provides (x11vnc
+# refuses a plain pipe). No port listens (design/agents.md → Live view).
 RUN apt-get update && apt-get install -y --no-install-recommends \
 		xvfb xauth x11-utils \
 		xfce4-session xfwm4 xfce4-panel xfdesktop4 \
 		dbus-x11 at-spi2-core \
 		chromium \
 		xdotool scrot \
+		x11vnc socat \
 		fonts-dejavu \
 		procps util-linux ca-certificates curl \
 	&& rm -rf /var/lib/apt/lists/*

@@ -1,0 +1,356 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import type { Server } from "bun";
+import type { AgentChild } from "../agent-children.ts";
+import { DesktopLeaseError, type Desktops } from "../desktops.ts";
+import { LEASE_TTL_MS, leaseHeldBy, type DesktopRow, type LeaseHolder } from "../desktops-store.ts";
+import type { LiveViewMode } from "../desktops-cua.ts";
+import type { PodmanStream } from "../podman.ts";
+import type { DevelopmentInput } from "../wake-store.ts";
+import { handleDesktopsRoute } from "./app-desktops.ts";
+import type { AppDesktopsDeps } from "./app-shared.ts";
+import { makeDesktopStreams, type DesktopStreams, type StreamData } from "./desktop-streams.ts";
+import { DESKTOP_STREAM_CLOSE, type AppDesktopTicket, type AppDesktopView } from "./app-wire.ts";
+
+const NOW = new Date("2026-12-08T12:00:00Z");
+const OPERATOR: LeaseHolder = { kind: "operator" };
+const CHILD_ID = "app/child-1";
+const PARENT_ID = "app/parent-1";
+
+function row(over: Partial<DesktopRow> = {}): DesktopRow {
+	return {
+		name: "d1",
+		container: "goblin-desk-d1",
+		image: "localhost/goblin-desktop:2",
+		network: false,
+		reserved: false,
+		leaseKind: "conversation",
+		leaseId: CHILD_ID,
+		leaseExpiresAt: NOW.getTime() + LEASE_TTL_MS,
+		lastObsId: null,
+		lastObsUsed: false,
+		lastObsHash: null,
+		lastActSig: null,
+		lastActFrameHash: null,
+		shotSeq: 0,
+		createdAt: 1,
+		lastUsedAt: 1,
+		...over,
+	};
+}
+
+function child(over: Partial<AgentChild> = {}): AgentChild {
+	return {
+		conversationId: CHILD_ID,
+		parentConversationId: PARENT_ID,
+		type: "computer",
+		status: "needs-input",
+		task: "sign in",
+		tools: [],
+		settlements: 1,
+		createdAt: NOW.toISOString(),
+		startedAt: NOW.toISOString(),
+		settledAt: null,
+		desktop: "d1",
+		...over,
+	};
+}
+
+interface EchoStream {
+	stream: PodmanStream;
+	written: Uint8Array[];
+	killed: () => boolean;
+}
+
+function echoStream(greeting: string): EchoStream {
+	const written: Uint8Array[] = [];
+	let killed = false;
+	let controller: ReadableStreamDefaultController<Uint8Array> | null = null;
+	const exit = Promise.withResolvers<{ exitCode: number | null; stderr: string }>();
+	const stream: PodmanStream = {
+		stdout: new ReadableStream<Uint8Array>({
+			start(c) {
+				controller = c;
+				c.enqueue(new TextEncoder().encode(greeting));
+			},
+		}),
+		write(chunk) {
+			if (killed) return false;
+			written.push(chunk);
+			controller?.enqueue(chunk);
+			return true;
+		},
+		kill() {
+			if (killed) return;
+			killed = true;
+			controller?.close();
+			exit.resolve({ exitCode: null, stderr: "" });
+		},
+		exited: exit.promise,
+	};
+	return { stream, written, killed: () => killed };
+}
+
+function rig(initial: DesktopRow | null = row(), kids: AgentChild[] = [child()]) {
+	let current = initial;
+	const opened: { mode: LiveViewMode; echo: EchoStream }[] = [];
+	const records: DevelopmentInput[] = [];
+	const refuse = (): never => {
+		throw new Error("not in this rig");
+	};
+	const pool: Desktops = {
+		allocate: refuse,
+		list: () => (current === null ? [] : [current]),
+		get: (name) => (current !== null && current.name === name ? { ...current } : null),
+		claim: async (_name, holder) => {
+			if (current === null) throw new DesktopLeaseError("no desktop");
+			if (!leaseHeldBy(current, holder, NOW.getTime())) throw new DesktopLeaseError("controlled by someone else");
+			return { ...current };
+		},
+		release: async (_name, holder) => {
+			if (current === null || !leaseHeldBy(current, holder, NOW.getTime())) {
+				throw new DesktopLeaseError("only the holder can release");
+			}
+			current = { ...current, leaseKind: null, leaseId: null, leaseExpiresAt: null };
+		},
+		handoff: refuse,
+		takeControl: async () => {
+			if (current === null) throw new DesktopLeaseError("no desktop");
+			current = {
+				...current,
+				leaseKind: "operator",
+				leaseId: null,
+				leaseExpiresAt: NOW.getTime() + LEASE_TTL_MS,
+				lastObsUsed: true,
+			};
+			return { ...current };
+		},
+		openLiveView: async (_name, mode) => {
+			if (current === null) throw new DesktopLeaseError("no desktop");
+			if (mode === "control" && !leaseHeldBy(current, OPERATOR, NOW.getTime())) {
+				throw new DesktopLeaseError("the operator does not control desktop d1 — take control first");
+			}
+			const echo = echoStream("RFB 003.008\n");
+			opened.push({ mode, echo });
+			return echo.stream;
+		},
+		reserve: refuse,
+		setNetwork: refuse,
+		destroy: refuse,
+		screenshot: refuse,
+		inspect: refuse,
+		act: refuse,
+		cpIn: refuse,
+		catFile: refuse,
+	};
+	const streams = makeDesktopStreams({ pool, now: () => NOW });
+	const deps: AppDesktopsDeps = {
+		pool,
+		children: { get: (id) => kids.find((k) => k.conversationId === id) ?? null },
+		record: (input) => {
+			records.push(input);
+			return null;
+		},
+		streams,
+		now: () => NOW,
+	};
+	return { deps, streams, opened, records, current: () => current };
+}
+
+async function call(
+	deps: AppDesktopsDeps | undefined,
+	method: string,
+	path: string,
+	body?: unknown,
+): Promise<Response> {
+	const url = new URL(`http://goblin.test${path}`);
+	const init: RequestInit =
+		body === undefined
+			? { method }
+			: { method, body: JSON.stringify(body), headers: { "content-type": "application/json" } };
+	const req = new Request(url.toString(), init);
+	const res = await handleDesktopsRoute(req, url, deps);
+	if (res === null) throw new Error(`no route for ${path}`);
+	return res;
+}
+
+const servers: Server<StreamData>[] = [];
+afterEach(() => {
+	for (const server of servers.splice(0)) void server.stop(true);
+});
+
+function serve(streams: DesktopStreams): string {
+	const server = Bun.serve<StreamData>({
+		hostname: "127.0.0.1",
+		port: 0,
+		websocket: streams.websocket,
+		fetch(req, srv) {
+			const url = new URL(req.url);
+			if (streams.isStreamPath(url.pathname)) return streams.upgrade(req, url, srv);
+			return new Response("not found", { status: 404 });
+		},
+	});
+	servers.push(server);
+	return `ws://127.0.0.1:${server.port}`;
+}
+
+async function ticket(deps: AppDesktopsDeps, mode: LiveViewMode): Promise<string> {
+	const res = await call(deps, "POST", "/api/app/desktops/d1/ticket", { mode });
+	expect(res.status).toBe(200);
+	return ((await res.json()) as AppDesktopTicket).ticket;
+}
+
+interface Socket {
+	ws: WebSocket;
+	frames: string[];
+	closed: Promise<{ code: number; reason: string }>;
+	opened: Promise<void>;
+}
+
+function connect(base: string, path: string): Socket {
+	const ws = new WebSocket(`${base}${path}`);
+	ws.binaryType = "arraybuffer";
+	const frames: string[] = [];
+	const opened = Promise.withResolvers<void>();
+	const closed = Promise.withResolvers<{ code: number; reason: string }>();
+	ws.onopen = () => opened.resolve();
+	ws.onmessage = (event: MessageEvent) => {
+		frames.push(new TextDecoder().decode(new Uint8Array(event.data as ArrayBuffer)));
+	};
+	ws.onclose = (event: CloseEvent) => {
+		opened.reject(new Error(`closed before open: ${event.code}`));
+		closed.resolve({ code: event.code, reason: event.reason });
+	};
+	opened.promise.catch(() => undefined);
+	return { ws, frames, closed: closed.promise, opened: opened.promise };
+}
+
+async function until(what: string, pred: () => boolean): Promise<void> {
+	const deadline = Date.now() + 2000;
+	while (Date.now() < deadline) {
+		if (pred()) return;
+		await Bun.sleep(5);
+	}
+	throw new Error(`timed out waiting for ${what}`);
+}
+
+describe("desktop routes", () => {
+	test("the view names who controls the desktop and the card's child status", async () => {
+		const { deps } = rig();
+		const res = await call(deps, "GET", `/api/app/desktops/d1?child=${encodeURIComponent(CHILD_ID)}`);
+		expect(res.status).toBe(200);
+		expect((await res.json()) as AppDesktopView).toEqual({
+			name: "d1",
+			controller: "agent",
+			child: { id: CHILD_ID, status: "needs-input" },
+		});
+	});
+
+	test("an unknown desktop is a 404 and an unwired pool is a 503", async () => {
+		const { deps } = rig(null);
+		expect((await call(deps, "GET", "/api/app/desktops/d1")).status).toBe(404);
+		expect((await call(deps, "GET", "/api/app/desktops/BAD!")).status).toBe(404);
+		expect((await call(undefined, "GET", "/api/app/desktops/d1")).status).toBe(503);
+	});
+
+	test("taking control makes the operator the controller", async () => {
+		const { deps, current } = rig();
+		const res = await call(deps, "POST", "/api/app/desktops/d1/control", { action: "take" });
+		expect(res.status).toBe(200);
+		expect(((await res.json()) as AppDesktopView).controller).toBe("operator");
+		expect(current()!.leaseKind).toBe("operator");
+	});
+
+	test("a control ticket needs the operator's lease; a view ticket does not", async () => {
+		const { deps } = rig();
+		const refused = await call(deps, "POST", "/api/app/desktops/d1/ticket", { mode: "control" });
+		expect(refused.status).toBe(409);
+		expect(await ticket(deps, "view")).toMatch(/^[A-Za-z0-9_-]{32}$/);
+	});
+
+	test("handing back releases the lease and tells the conversation that started the child", async () => {
+		const { deps, current, records } = rig();
+		await call(deps, "POST", "/api/app/desktops/d1/control", { action: "take" });
+		const res = await call(deps, "POST", "/api/app/desktops/d1/control", { action: "return", child: CHILD_ID });
+		expect(res.status).toBe(200);
+		expect(((await res.json()) as AppDesktopView).controller).toBeNull();
+		expect(current()!.leaseKind).toBeNull();
+		expect(records).toHaveLength(1);
+		expect(records[0]!.conversationId).toBe(PARENT_ID);
+		expect(records[0]!.kind).toBe("desktop");
+		expect(records[0]!.text).toContain("handed it back");
+		expect(records[0]!.text).toContain(`send verb (id ${CHILD_ID})`);
+	});
+
+	test("handing back without having control changes nothing and tells no one", async () => {
+		const { deps, current, records } = rig();
+		const res = await call(deps, "POST", "/api/app/desktops/d1/control", { action: "return", child: CHILD_ID });
+		expect(res.status).toBe(200);
+		expect(current()!.leaseKind).toBe("conversation");
+		expect(records).toHaveLength(0);
+	});
+});
+
+describe("desktop live view stream", () => {
+	test("a view ticket opens one stream that carries bytes both ways, and only once", async () => {
+		const { deps, streams, opened } = rig();
+		const base = serve(streams);
+		const path = `/api/app/desktops/d1/stream?ticket=${await ticket(deps, "view")}`;
+		const socket = connect(base, path);
+		await socket.opened;
+		await until("the server greeting", () => socket.frames.join("") === "RFB 003.008\n");
+		socket.ws.send(new TextEncoder().encode("RFB 003.008\n"));
+		await until("the echo", () => socket.frames.length === 2);
+		expect(opened.map((o) => o.mode)).toEqual(["view"]);
+		expect(new TextDecoder().decode(opened[0]!.echo.written[0]!)).toBe("RFB 003.008\n");
+
+		const reused = await fetch(`${base.replace("ws:", "http:")}${path}`, { headers: { upgrade: "websocket" } });
+		expect(reused.status).toBe(401);
+
+		socket.ws.close();
+		await socket.closed;
+		await until("the stream killed", () => opened[0]!.echo.killed());
+	});
+
+	test("a stream with no ticket is refused", async () => {
+		const { streams } = rig();
+		const base = serve(streams);
+		const res = await fetch(`${base.replace("ws:", "http:")}/api/app/desktops/d1/stream?ticket=nope`);
+		expect(res.status).toBe(401);
+	});
+
+	test("handing back closes the operator's control stream at once", async () => {
+		const { deps, streams, opened } = rig();
+		const base = serve(streams);
+		await call(deps, "POST", "/api/app/desktops/d1/control", { action: "take" });
+		const control = connect(base, `/api/app/desktops/d1/stream?ticket=${await ticket(deps, "control")}`);
+		const view = connect(base, `/api/app/desktops/d1/stream?ticket=${await ticket(deps, "view")}`);
+		await control.opened;
+		await view.opened;
+		await until("both streams attached", () => opened.length === 2);
+		const controlEcho = opened.find((o) => o.mode === "control")!.echo;
+		const viewEcho = opened.find((o) => o.mode === "view")!.echo;
+
+		await call(deps, "POST", "/api/app/desktops/d1/control", { action: "return", child: CHILD_ID });
+
+		expect(controlEcho.killed()).toBe(true);
+		expect(controlEcho.stream.write(new Uint8Array([5, 0, 0, 1, 0, 1]))).toBe(false);
+		expect((await control.closed).code).toBe(DESKTOP_STREAM_CLOSE.controlEnded);
+		expect(viewEcho.killed()).toBe(false);
+		view.ws.close();
+		await view.closed;
+	});
+
+	test("a control ticket minted before the hand-back cannot open a control stream after it", async () => {
+		const { deps, streams, opened } = rig();
+		const base = serve(streams);
+		await call(deps, "POST", "/api/app/desktops/d1/control", { action: "take" });
+		const minted = await ticket(deps, "control");
+		await call(deps, "POST", "/api/app/desktops/d1/control", { action: "return" });
+
+		const late = connect(base, `/api/app/desktops/d1/stream?ticket=${minted}`);
+		const closed = await late.closed;
+		expect(closed.code).toBe(DESKTOP_STREAM_CLOSE.refused);
+		expect(closed.reason).toContain("take control first");
+		expect(opened).toHaveLength(0);
+	});
+});

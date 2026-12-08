@@ -5,7 +5,7 @@ import { desktopsConfigSchema, imageRefSchema, type DesktopsConfig } from "./con
 import { paths, ensureDir } from "./home-layout.ts";
 import { durableWriteBytes } from "./durable.ts";
 import { log } from "./log.ts";
-import type { Podman } from "./podman.ts";
+import type { Podman, PodmanStream } from "./podman.ts";
 import {
 	LEASE_TTL_MS,
 	holderId,
@@ -26,7 +26,9 @@ import {
 	SESSION_SOCKET,
 	launchUrlOk,
 	listWindowsSchema,
+	liveViewArgv,
 	type DesktopAction,
+	type LiveViewMode,
 } from "./desktops-cua.ts";
 import { makeReaper } from "./desktops-reap.ts";
 import { makeReconciler } from "./desktops-reconcile.ts";
@@ -47,6 +49,7 @@ export class DesktopLeaseError extends Error {
 }
 
 const DEFAULT_CONFIG = desktopsConfigSchema.parse({});
+const OPERATOR: LeaseHolder = { kind: "operator" };
 const NAME_RE = /^[a-z0-9][a-z0-9-]{0,30}$/;
 
 // Root-owned 0755 stage dir — desk reads/traverses but cannot write,
@@ -118,6 +121,8 @@ export interface Desktops {
 	claim(name: string, holder: LeaseHolder): Promise<DesktopRow & { note?: string }>;
 	release(name: string, holder: LeaseHolder): Promise<void>;
 	handoff(name: string, from: LeaseHolder, to: LeaseHolder): Promise<void>;
+	takeControl(name: string, now?: number): Promise<DesktopRow & { note?: string }>;
+	openLiveView(name: string, mode: LiveViewMode, now?: number): Promise<PodmanStream>;
 	reserve(name: string, reserved: boolean): Promise<void>;
 	setNetwork(name: string, enabled: boolean, opts?: DesktopOpOpts): Promise<void>;
 	destroy(name: string, by: LeaseHolder, opts?: DesktopOpOpts): Promise<void>;
@@ -405,6 +410,51 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 					from: holderLabel(from),
 					to: holderLabel(to),
 				});
+			});
+		},
+
+		async takeControl(name, now = Date.now()) {
+			sweepOnce(name, "take-control");
+			return await lane(name, async () => {
+				const ready = await ensureLocked(name);
+				const row = ready.row;
+				const from = leaseLive(row, now) ? rowHolderLabel(row) : null;
+				row.leaseKind = "operator";
+				row.leaseId = holderId(OPERATOR);
+				row.leaseExpiresAt = now + LEASE_TTL_MS;
+				row.lastObsUsed = true;
+				row.lastUsedAt = now;
+				store.put(row);
+				log.info("desktop lease", {
+					desktop: name,
+					holder: holderLabel(OPERATOR),
+					transition: from === null ? "claim" : from === holderLabel(OPERATOR) ? "renew" : "takeover",
+					...(from !== null && from !== holderLabel(OPERATOR) ? { from } : {}),
+					observation: "invalidated",
+				});
+				return { ...row, ...(ready.note !== undefined ? { note: ready.note } : {}) };
+			});
+		},
+
+		async openLiveView(name, mode, now = Date.now()) {
+			sweepOnce(name, "live-view");
+			return await lane(name, async () => {
+				const ready = await ensureLocked(name);
+				if (mode === "control" && !leaseHeldBy(ready.row, OPERATOR, now)) {
+					throw refuse(
+						name,
+						"live-view",
+						`the operator does not control desktop ${name} — take control first`,
+						OPERATOR,
+					);
+				}
+				const stream = podman.execStream(ready.container, liveViewArgv(mode), {
+					user: DESKTOP_USER,
+					env: SESSION_ENV,
+					workdir: "/run/desk",
+				});
+				log.info("desktop live view opened", { desktop: name, mode });
+				return stream;
 			});
 		},
 

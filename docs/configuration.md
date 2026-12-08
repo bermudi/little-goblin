@@ -403,7 +403,7 @@ approved restart. Hand-edited only — Settings does not expose it.
 
 ```json5
 desktops: {
-  image: "localhost/goblin-desktop:1",
+  image: "localhost/goblin-desktop:2",
   max: 3, idleHours: 24, memory: "3g", cpus: 2, pids: 1024,
 },
 ```

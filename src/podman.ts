@@ -64,6 +64,69 @@ const defaultExecRunner: PodmanExecRunner = (args, opts) =>
 const defaultExecBytesRunner: PodmanExecBytesRunner = (args, opts) =>
 	boundedRunBinary(spawnProc(["podman", ...args]), opts);
 
+export interface PodmanStreamExit {
+	exitCode: number | null;
+	stderr: string;
+}
+
+export interface PodmanStream {
+	readonly stdout: ReadableStream<Uint8Array>;
+	write(chunk: Uint8Array): boolean;
+	kill(): void;
+	readonly exited: Promise<PodmanStreamExit>;
+}
+
+export type PodmanStreamOpts = Pick<PodmanExecOpts, "user" | "env" | "workdir">;
+export type PodmanStreamRunner = (args: string[]) => PodmanStream;
+
+const STREAM_STDERR_CAP = 4096;
+
+const defaultStreamRunner: PodmanStreamRunner = (args) => {
+	const proc = Bun.spawn(["podman", ...args], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+	let stderr = "";
+	const drainStderr = (async () => {
+		const decoder = new TextDecoder();
+		for await (const chunk of proc.stderr) {
+			if (stderr.length < STREAM_STDERR_CAP) stderr += decoder.decode(chunk, { stream: true });
+		}
+	})().catch(() => undefined);
+	let open = true;
+	const closeStdin = (err: unknown): void => {
+		if (open) log.debug("podman stream stdin closed", { error: err instanceof Error ? err.message : String(err) });
+		open = false;
+	};
+	return {
+		stdout: proc.stdout,
+		write(chunk) {
+			if (!open) return false;
+			try {
+				proc.stdin.write(chunk);
+				Promise.resolve(proc.stdin.flush()).catch(closeStdin);
+				return true;
+			} catch (err) {
+				closeStdin(err);
+				return false;
+			}
+		},
+		kill() {
+			if (open) {
+				open = false;
+				try {
+					Promise.resolve(proc.stdin.end()).catch(closeStdin);
+				} catch (err) {
+					closeStdin(err);
+				}
+			}
+			if (proc.exitCode === null && proc.signalCode === null) proc.kill("SIGTERM");
+		},
+		exited: proc.exited.then(async (code) => {
+			open = false;
+			await drainStderr;
+			return { exitCode: proc.signalCode === null ? code : null, stderr: stderr.slice(0, STREAM_STDERR_CAP) };
+		}),
+	};
+};
+
 function podmanKind(code: number, message: string): BoundaryKind {
 	if (/no such (?:container|object|network)/i.test(message)) return "missing";
 	if (/cannot connect to podman|connection refused|resource temporarily unavailable|database is locked|timed out/i.test(message)) return "transient";
@@ -165,6 +228,7 @@ export interface Podman {
 		opts: PodmanExecOpts,
 		conv?: string,
 	): Promise<BoundedProcBytes>;
+	execStream(name: string, argv: string[], opts: PodmanStreamOpts, conv?: string): PodmanStream;
 	cp(name: string, hostPath: string, containerPath: string, conv?: string): Promise<void>;
 	networkConnect(network: string, name: string, conv?: string): Promise<void>;
 	networkDisconnect(network: string, name: string, conv?: string): Promise<void>;
@@ -177,10 +241,12 @@ export function makePodman(deps?: {
 	runner?: PodmanRunner;
 	execRunner?: PodmanExecRunner;
 	execBytesRunner?: PodmanExecBytesRunner;
+	streamRunner?: PodmanStreamRunner;
 }): Podman {
 	const runner = deps?.runner ?? defaultRunner;
 	const execRunner = deps?.execRunner ?? defaultExecRunner;
 	const execBytesRunner = deps?.execBytesRunner ?? defaultExecBytesRunner;
+	const streamRunner = deps?.streamRunner ?? defaultStreamRunner;
 
 	// Log the outcome here; the op interprets the exit code —
 	// missing-vs-error is per-op.
@@ -218,9 +284,10 @@ export function makePodman(deps?: {
 		return error;
 	}
 
-	function execArgs(name: string, argv: string[], opts: PodmanExecOpts): string[] {
+	function execArgs(name: string, argv: string[], opts: PodmanStreamOpts, interactive = false): string[] {
 		return [
 			"exec",
+			...(interactive ? ["-i"] : []),
 			"-w",
 			opts.workdir ?? SANDBOX_WORKDIR,
 			...(opts.user === undefined ? [] : ["-u", opts.user]),
@@ -423,6 +490,29 @@ export function makePodman(deps?: {
 				ms: performance.now() - t0,
 			});
 			return r;
+		},
+
+		execStream(name, argv, opts, conv) {
+			const t0 = performance.now();
+			let stream: PodmanStream;
+			try {
+				stream = streamRunner(execArgs(name, argv, opts, true));
+			} catch (err) {
+				log.error("podman execStream runner failed", err, { op: "execStream", container: name, conversation: conv });
+				throw new BoundaryError("podman", "transient", "podman execStream runner failed", { cause: err });
+			}
+			log.info("podman stream opened", { op: "execStream", container: name, conversation: conv });
+			void stream.exited.then((exit) => {
+				log.info("podman stream closed", {
+					op: "execStream",
+					container: name,
+					conversation: conv,
+					status: exit.exitCode,
+					...(exit.exitCode !== 0 && exit.stderr.trim() !== "" ? { stderr: exit.stderr.trim().slice(0, 300) } : {}),
+					ms: performance.now() - t0,
+				});
+			});
+			return stream;
 		},
 
 		async cp(name, hostPath, containerPath, conv) {

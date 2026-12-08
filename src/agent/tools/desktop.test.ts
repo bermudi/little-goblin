@@ -68,6 +68,10 @@ function rig(over: Partial<Desktops>, workspace = mkdtempSync(join(tmpdir(), "go
 		claim: rec("claim", async () => fakeRow({ leaseKind: "conversation", leaseId: CONV })),
 		release: rec("release", async () => {}),
 		handoff: rec("handoff", async () => {}),
+		takeControl: rec("takeControl", async () => fakeRow({ leaseKind: "operator" })),
+		openLiveView: rec("openLiveView", async () => {
+			throw new Error("no live view in this rig");
+		}),
 		reserve: rec("reserve", async () => {}),
 		setNetwork: rec("setNetwork", async () => {}),
 		destroy: rec("destroy", async () => {}),

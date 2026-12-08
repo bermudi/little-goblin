@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { Window } from "happy-dom";
 import type { UIMessage } from "ai";
 import type { AppDesktopView } from "../../../src/http/app-wire.ts";
-import { DesktopPane, DesktopPaneProvider, type PaneTarget } from "../DesktopPane.tsx";
+import { DesktopPane, DesktopPaneProvider, useDesktopPaneState, type PaneTarget } from "../DesktopPane.tsx";
 import { desktopNeedsPolling } from "../desktopLive.ts";
 import { LiveStore } from "../live.ts";
 import { LiveProvider } from "../useLive.tsx";
@@ -345,4 +345,32 @@ test("a finished card refetches when Goblin's activity moves, so a resumed child
 	} finally {
 		stop();
 	}
+});
+
+test("leaving the view hands the shown desktop back, like Done", async () => {
+	const calls = serve(() => Response.json(view({})));
+	const handle: { show: ((next: PaneTarget | null) => void) | null; revision: number } = { show: null, revision: 0 };
+	function Host() {
+		const { control, show } = useDesktopPaneState(null);
+		handle.show = show;
+		handle.revision = control.revision;
+		return null;
+	}
+	await mount(<Host />);
+	const returns = () =>
+		calls.filter((call) => call.url.endsWith("/control")).map((call) => `${call.url.split("/")[4]} ${call.body}`);
+
+	await act(async () => handle.show!({ origin: "a", desktop: "shop", child: CHILD }));
+	await act(async () => handle.show!({ origin: "b", desktop: "shop", child: null }));
+	expect(returns()).toEqual([]);
+
+	await act(async () => handle.show!({ origin: "c", desktop: "lab", child: null }));
+	await act(async () => handle.show!(null));
+	await settle(() => handle.revision >= 2);
+	expect(returns()).toEqual(['shop {"action":"return"}', 'lab {"action":"return"}']);
+
+	await act(async () => handle.show!({ origin: "a", desktop: "shop", child: CHILD }));
+	await act(async () => handle.show!(null));
+	await settle(() => returns().length === 3);
+	expect(returns().at(-1)).toBe(`shop {"action":"return","child":"${CHILD}"}`);
 });

@@ -1,4 +1,4 @@
-import { createContext, useContext, useState } from "react";
+import { createContext, useCallback, useContext, useMemo, useRef, useState } from "react";
 import { Hand, Square, X } from "lucide-react";
 import { controlDesktop, stopConversation } from "./api.ts";
 import {
@@ -26,6 +26,34 @@ export const DesktopPaneProvider = DesktopPaneContext.Provider;
 
 export function useDesktopPane(): DesktopPaneControl | null {
 	return useContext(DesktopPaneContext);
+}
+
+export function useDesktopPaneState(token: string | null): {
+	control: DesktopPaneControl;
+	show(next: PaneTarget | null): void;
+} {
+	const [current, setCurrent] = useState<PaneTarget | null>(null);
+	const [revision, setRevision] = useState(0);
+	const shown = useRef<PaneTarget | null>(null);
+	const changed = useCallback(() => setRevision((n) => n + 1), []);
+	const show = useCallback(
+		(next: PaneTarget | null) => {
+			const prev = shown.current;
+			shown.current = next;
+			setCurrent(next);
+			if (prev === null || prev.desktop === next?.desktop) return;
+			void controlDesktop(token, prev.desktop, {
+				action: "return",
+				...(prev.child === null ? {} : { child: prev.child }),
+			}).then(changed, changed);
+		},
+		[token, changed],
+	);
+	const control = useMemo<DesktopPaneControl>(
+		() => ({ current, revision, open: show, changed }),
+		[current, revision, show, changed],
+	);
+	return { control, show };
 }
 
 export function LiveScreen({

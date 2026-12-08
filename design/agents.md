@@ -382,8 +382,12 @@ The app shows a desktop live and lets the operator drive it.
 - **Hand back.** Done closes control streams first, then releases the
   lease, then records a notice to the child's parent: the operator
   handed the desktop back, the child's status, and the `send` verb to
-  continue it. The operator's typing goes to the desktop only, never to
-  a model.
+  continue it. Closing the app's desktop view or leaving the chat hands
+  back the same way (design/app.md → Desktops in a chat). The operator's
+  typing goes to the desktop only, never to a model.
+- **Renewal never takes a lease.** The minute renewal extends only a
+  lease the operator still holds (`renewControl`); a renewal racing a
+  hand back cannot claim the freed desktop.
 - **Stop** stops the child's conversation; the child settles `stopped`
   and releases its lease.
 

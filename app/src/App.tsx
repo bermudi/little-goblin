@@ -10,7 +10,7 @@ import {
 	MenuTrigger,
 } from "@ui-sdk/react/menu";
 import type { AppPageKey } from "../../src/http/app-routes.ts";
-import { DesktopPane, DesktopPaneProvider, type DesktopPaneControl, type PaneTarget } from "./DesktopPane.tsx";
+import { DesktopPane, DesktopPaneProvider, useDesktopPaneState } from "./DesktopPane.tsx";
 import type {
 	AppConversationList,
 	AppChatResponse,
@@ -251,17 +251,8 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const liveStatus = useLiveStatus();
 	const goblin = useGoblinActivity();
 	const [panelOpen, setPanelOpen] = useState(loadPanelOpen);
-	const [desktopView, setDesktopView] = useState<PaneTarget | null>(null);
-	const [desktopRevision, setDesktopRevision] = useState(0);
-	const desktopPane = useMemo<DesktopPaneControl>(
-		() => ({
-			current: desktopView,
-			revision: desktopRevision,
-			open: setDesktopView,
-			changed: () => setDesktopRevision((n) => n + 1),
-		}),
-		[desktopView, desktopRevision],
-	);
+	const { control: desktopPane, show: showDesktop } = useDesktopPaneState(token);
+	const desktopView = desktopPane.current;
 	const [sendToShare, setSendToShare] = useState<PendingShare | null>(null);
 	const [alwaysRollingShare, setAlwaysRollingShare] = useState(loadAlwaysRollingShare);
 	const [shareDraft, setShareDraft] = useState<{
@@ -482,7 +473,6 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const openRoll = route.kind === "page" && route.page === "rolling" ? rollingId : null;
 	const seen = useMarkRead(token, current ?? openRoll);
 	const desktopScope = current ?? openRoll;
-	useEffect(() => setDesktopView(null), [desktopScope]);
 	const page: Page = route.kind === "home" || route.kind === "conversation"
 		? "chat"
 		: route.kind === "page" ? route.page : route.kind;
@@ -757,7 +747,9 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const panelName = currentBot?.name ?? "Little Goblin";
 	const littleGoblinProfile = page === "status" || page === "memory" || page === "skills" || page === "log";
 	const showPanel = page === "chat" || page === "rolling" || page === "bot" || littleGoblinProfile;
-	const shownDesktop = page === "chat" || page === "rolling" || page === "bot" ? desktopView : null;
+	const desktopAllowed = page === "chat" || page === "rolling" || page === "bot";
+	const shownDesktop = desktopAllowed ? desktopView : null;
+	useEffect(() => showDesktop(null), [desktopScope, desktopAllowed, showDesktop]);
 	const isBotChat = (id: string | null) => id !== null && home.list.botByChatId.get(id) === currentBot;
 	const panelConversations = currentBot === undefined
 		? [...all.filter((chat) => isBotChat(chat.id)), ...rollingChain] : all.filter((chat) => isBotChat(chat.id));
@@ -1924,13 +1916,13 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 						target={shownDesktop}
 						token={token}
 						variant="column"
-						onClose={() => setDesktopView(null)}
+						onClose={() => showDesktop(null)}
 					/>
 				</aside>
 			)}
 			{phone && shownDesktop !== null && (
 				<Dialog open onOpenChange={(open) => {
-					if (!open) setDesktopView(null);
+					if (!open) showDesktop(null);
 				}}>
 					<DialogContent className="desktop-sheet">
 						<DialogTitle className="goblin-sheet-title">Desktop {shownDesktop.desktop}</DialogTitle>
@@ -1939,7 +1931,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							target={shownDesktop}
 							token={token}
 							variant="sheet"
-							onClose={() => setDesktopView(null)}
+							onClose={() => showDesktop(null)}
 						/>
 					</DialogContent>
 				</Dialog>

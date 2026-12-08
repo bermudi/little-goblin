@@ -927,8 +927,13 @@ picture while the child is active. Open preview shows that desktop in a
 pane beside the chat, where the Goblin panel was; on a phone it fills the
 screen. The pane has Stop (while the child runs), Take control of the
 browser, Done, hand back (while the operator has control) and close. It
-closes when the operator opens another chat. While the pane shows a
-desktop, its card drops its own live picture. The transport, the lease
+closes when the operator opens another chat. Closing the pane, leaving
+the chat, or showing another desktop in it hands control back, exactly
+like Done (operator, 2026-12-08, #863): a held lease would pause the
+child for up to 10 minutes and then lapse without telling Goblin. If the
+tab dies or the phone sleeps, control stays until the lease runs out,
+with no notice (accepted). While the pane shows a desktop, its card drops
+its own live picture. The transport, the lease
 rules and the hand-back notice are in
 [agents](agents.md#live-view-and-operator-control-operator-2026-12-08-863).
 

@@ -253,9 +253,15 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const goblin = useGoblinActivity();
 	const [panelOpen, setPanelOpen] = useState(loadPanelOpen);
 	const [desktopView, setDesktopView] = useState<DesktopTarget | null>(null);
+	const [desktopRevision, setDesktopRevision] = useState(0);
 	const desktopPane = useMemo<DesktopPaneControl>(
-		() => ({ current: desktopView, open: setDesktopView }),
-		[desktopView],
+		() => ({
+			current: desktopView,
+			revision: desktopRevision,
+			open: setDesktopView,
+			changed: () => setDesktopRevision((n) => n + 1),
+		}),
+		[desktopView, desktopRevision],
 	);
 	const [sendToShare, setSendToShare] = useState<PendingShare | null>(null);
 	const [alwaysRollingShare, setAlwaysRollingShare] = useState(loadAlwaysRollingShare);

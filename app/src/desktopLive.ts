@@ -29,6 +29,10 @@ export function desktopActive(view: AppDesktopView): boolean {
 	return status === "queued" || status === "running" || status === "needs-input";
 }
 
+export function desktopNeedsPolling(view: AppDesktopView): boolean {
+	return desktopActive(view) || view.controller === "operator";
+}
+
 export function desktopStatus(view: AppDesktopView | null): DesktopStatus {
 	if (view === null) return { title: "Browser", short: "Loading…", line: "Loading", tone: "ended" };
 	if (view.controller === "operator") {
@@ -57,6 +61,7 @@ export function desktopStatus(view: AppDesktopView | null): DesktopStatus {
 export function useDesktopStatus(
 	token: string | null,
 	target: DesktopTarget,
+	revision = 0,
 ): { view: AppDesktopView | null; error: string | null; refresh: () => void } {
 	const [view, setView] = useState<AppDesktopView | null>(null);
 	const [error, setError] = useState<string | null>(null);
@@ -71,7 +76,7 @@ export function useDesktopStatus(
 					if (cancelled) return;
 					setView(next);
 					setError(null);
-					if (desktopActive(next)) timer = setTimeout(load, POLL_MS);
+					if (desktopNeedsPolling(next)) timer = setTimeout(load, POLL_MS);
 				},
 				(err: unknown) => {
 					if (cancelled) return;
@@ -85,7 +90,7 @@ export function useDesktopStatus(
 			cancelled = true;
 			if (timer !== null) clearTimeout(timer);
 		};
-	}, [token, target.desktop, target.child, nonce]);
+	}, [token, target.desktop, target.child, nonce, revision]);
 	return { view, error, refresh };
 }
 

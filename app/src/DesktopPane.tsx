@@ -11,7 +11,9 @@ import {
 
 export interface DesktopPaneControl {
 	current: DesktopTarget | null;
+	revision: number;
 	open(target: DesktopTarget): void;
+	changed(): void;
 }
 
 const DesktopPaneContext = createContext<DesktopPaneControl | null>(null);
@@ -63,6 +65,7 @@ export function DesktopPane({
 	variant: "column" | "sheet";
 	onClose(): void;
 }) {
+	const pane = useDesktopPane();
 	const { view, error, refresh } = useDesktopStatus(token, target);
 	const [busy, setBusy] = useState(false);
 	const [actionError, setActionError] = useState<string | null>(null);
@@ -81,6 +84,7 @@ export function DesktopPane({
 		} finally {
 			setBusy(false);
 			refresh();
+			pane?.changed();
 		}
 	};
 

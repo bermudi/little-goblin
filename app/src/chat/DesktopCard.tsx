@@ -20,7 +20,7 @@ export function computerSpawnOf(input: unknown, output: unknown): DesktopTarget 
 
 export function DesktopCard({ token, desktop, child }: { token: string | null } & DesktopTarget) {
 	const pane = useDesktopPane();
-	const { view } = useDesktopStatus(token, { desktop, child });
+	const { view } = useDesktopStatus(token, { desktop, child }, pane?.revision ?? 0);
 	const status = desktopStatus(view);
 	const inPane = pane?.current?.desktop === desktop;
 	const live = view !== null && desktopActive(view) && !inPane;

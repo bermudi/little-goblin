@@ -21,7 +21,7 @@ import { SKILL_PART, skillPartDataSchema } from "../skill-part.ts";
 import { noteSkillUse } from "../skill-usage.ts";
 import { paths } from "../home-layout.ts";
 import { projectRollText, rollLaneNow, routeLane, routeLaneMessage, type RollLane, type RollDeps } from "../rolling.ts";
-import { BOT_TOOL_SOURCE } from "../agent/prompt.ts";
+import { frozenToolsFor } from "../agent/frozen-tools.ts";
 import {
 	type AppChannelDeps,
 	jsonBodyRefusal,
@@ -681,8 +681,7 @@ export async function handleChatRoute(
 			try {
 				if (parsed.data.requireBotTool === true) {
 					const current = lane.current();
-					const snapshot = current === null ? null : store.promptSnapshot(current.id);
-					if (snapshot !== null && !snapshot.sources.includes(BOT_TOOL_SOURCE)) {
+					if (current !== null && frozenToolsFor(store, current, deps.configRef.current).bot === "withheld") {
 						log.info("app bot request needs a fresh chat", { conversation: current?.id });
 						return Response.json({ error: "In Little Goblin’s main chat, choose New conversation, then send this request again." }, {
 							status: 409, headers: NO_STORE,

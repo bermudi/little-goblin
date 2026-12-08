@@ -19,10 +19,10 @@ import { modelCallMaxRetries } from "./onemin.ts";
 import { systemPromptFor } from "./prompt.ts";
 import { cacheRouteFor, carriesMedia, observedModel, resolveModel } from "./providers.ts";
 import { thinkingOptions } from "./thinking.ts";
-import { NOTE_HISTORY_DESCRIPTION, NOTE_HISTORY_SOURCE, NOTE_PROJECT_RETIREMENT_SOURCE, noteTool } from "./tools/note.ts";
-import { HANDOVER_TOOL_SOURCE } from "./tools/handover.ts";
+import { noteTool } from "./tools/note.ts";
+import { declaresNoteHistory, stampFrozenTools } from "./frozen-tools.ts";
 import { toToolSet } from "../turn/ai-sdk-tools.ts";
-import { BASH_ONLY_SOURCE, commandToolNames, toolNames } from "./tools/mod.ts";
+import { commandToolNames, toolNames } from "./tools/mod.ts";
 import { log } from "../log.ts";
 import type { ClaudeEngine } from "./claude-code/mod.ts";
 import type { MediaPosition } from "./attachments.ts";
@@ -56,12 +56,6 @@ export function makeStepBuilder(
 	deps: StepBuilderDeps,
 ): Pick<RuntimeDeps, "buildStep" | "compaction"> {
 	const { configRef, auth, store, notes, observation } = deps;
-	const promptStore = {
-		bots: store.bots,
-		promptSnapshot: (id: string) => store.promptSnapshot(id),
-		savePromptSnapshot: (id: string, text: string, sources: string[]) =>
-			store.savePromptSnapshot(id, text, [...sources, NOTE_HISTORY_SOURCE, NOTE_PROJECT_RETIREMENT_SOURCE, HANDOVER_TOOL_SOURCE, BASH_ONLY_SOURCE]),
-	};
 	// Both a turn and a cache-prefix summary use this one API-lane
 	// construction, so model setup cannot drift between their requests.
 	const apiLane = async (conv: Conversation, modelRef: string) => {
@@ -147,6 +141,12 @@ export function makeStepBuilder(
 	};
 	return {
 		async buildStep(conv, tools) {
+			const promptStore = {
+				bots: store.bots,
+				promptSnapshot: (id: string) => store.promptSnapshot(id),
+				savePromptSnapshot: (id: string, text: string, sources: string[]) =>
+					store.savePromptSnapshot(id, text, [...sources, ...stampFrozenTools(toolNames(tools))]),
+			};
 			const cfg = configRef.current;
 			const modelRef = conv.model!;
 			const { provider, modelId } = splitModelRef(modelRef);
@@ -297,12 +297,11 @@ export function makeStepBuilder(
 				};
 			},
 			prefixFlush: (input) => {
-				const description = input.tools.note?.description;
 				const note = toToolSet({
 					note: noteTool({
 						notes,
 						conversation: input.conv.id,
-						editHistory: typeof description === "string" && description.endsWith(NOTE_HISTORY_DESCRIPTION),
+						editHistory: declaresNoteHistory(input.tools.note?.description),
 					}),
 				}).note;
 				if (note === undefined || !("execute" in note) || typeof note.execute !== "function") return null;

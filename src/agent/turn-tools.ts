@@ -8,8 +8,6 @@
 // resumed attempt would actually get.
 
 import type { TurnToolMaker } from "../turn/tool-authority.ts";
-import { restoreToolSet } from "../turn/ai-sdk-tools.ts";
-
 import type { ConfigRef } from "../config.ts";
 import { splitModelRef, type Config } from "../config-schema.ts";
 import type { AgentChildren } from "../agent-children.ts";
@@ -31,31 +29,26 @@ import { targetOf } from "../targets.ts";
 import { synthesizeSpeech } from "./tts.ts";
 import type { HindsightClient } from "../memory/hindsight.ts";
 import {
-	BASH_ONLY_SOURCE,
 	type DelegateToolDeps,
 	makeTools,
 	type TranscribeToolDeps,
 	type VisionToolDeps,
 } from "./tools/mod.ts";
-import { BASH_FILE_WORK_DESCRIPTION } from "./tools/bash.ts";
-import { FETCH_BASH_PAGING } from "./tools/fetch.ts";
-import { VISION_BASH_IMAGES } from "./tools/vision.ts";
 import { withAgent } from "./tools/agent.ts";
 import { agentChildToolNames } from "./tools/computer.ts";
 import { inputModalitiesCached } from "./models-dev.ts";
 import { carriesMedia } from "./providers.ts";
 import { withScript } from "./tools/script.ts";
 import { withGoblinCommands } from "./tools/goblin-channel.ts";
-import { BOT_TOOL_SOURCE, REQUEST_SECRET_TOOL_SOURCE } from "./prompt.ts";
 import { requestSecretTool } from "./tools/request-secret.ts";
-import { noteHistoryAvailable, usesLegacyNoteDeclaration } from "./tools/note.ts";
+import { frozenToolsFor } from "./frozen-tools.ts";
 import type { T3 } from "../t3.ts";
 import type { Watches } from "../watches.ts";
 import type { Posts } from "../posts.ts";
 import type { Asks } from "../asks.ts";
 import type { TaskSecrets } from "../task-secrets.ts";
 import type { Handovers } from "../handovers.ts";
-import { handoverAvailable, handoverTool } from "./tools/handover.ts";
+import { handoverTool } from "./tools/handover.ts";
 import { LITTLE_GOBLIN_BOT_ID } from "../bots.ts";
 import type { GitHub } from "../github.ts";
 
@@ -124,30 +117,6 @@ export function screenshotCapable(conv: Conversation, cfg: Config): boolean {
 	return modalities !== null && modalities.has("image");
 }
 
-function usesLegacyFileTools(
-	store: ConversationStore,
-	id: string,
-	snapshot: ReturnType<ConversationStore["promptSnapshot"]>,
-	kind: string | undefined,
-): boolean {
-	if (
-		snapshot === null ||
-		snapshot.sources.includes(BASH_ONLY_SOURCE) ||
-		kind === undefined || kind === "codex" || kind === "claude-code"
-	) return false;
-	const stored = store.lastTurnTools(id);
-	if (stored === null) return true;
-	const tools = restoreToolSet(stored.tools);
-	return !([
-		["bash", BASH_FILE_WORK_DESCRIPTION],
-		["fetch", FETCH_BASH_PAGING],
-		["vision", VISION_BASH_IMAGES],
-	] as const).some(([name, wording]) => {
-		const description = tools[name]?.description;
-		return typeof description === "string" && description.includes(wording);
-	});
-}
-
 export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 	const {
 		configRef,
@@ -165,6 +134,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 		filterGuests,
 	} = deps;
 	return (conv, deliverVoice, recording, deliverFile, context) => {
+		const frozen = frozenToolsFor(store, conv, configRef.current);
 		const snapshot = store.promptSnapshot(conv.id);
 		const provider = conv.model === null
 			? undefined
@@ -201,7 +171,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 			cwd: workdir,
 			bashDescriptionCwd,
 			...(context !== undefined ? { contextFill: context.contextFill } : {}),
-			legacyFileTools: usesLegacyFileTools(store, conv.id, snapshot, provider?.kind),
+			legacyFileTools: frozen.fileToolsLegacy,
 			commands: configRef.current.commands !== undefined,
 			...(deps.noteSkillRead !== undefined || deps.noteSkillWrite !== undefined
 				? {
@@ -246,9 +216,8 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 						}
 					: undefined,
 			bot:
-				botProposals !== undefined && store.bots.membership(conv.id) === null && (snapshot === null
-					? channel === "app" && conv.persona !== "guest" && conv.agentType === null
-					: snapshot.sources.includes(BOT_TOOL_SOURCE))
+				botProposals !== undefined && store.bots.membership(conv.id) === null &&
+				(frozen.bot === "kept" || (frozen.bot === "open" && channel === "app" && conv.persona !== "guest" && conv.agentType === null))
 					? {
 							proposals: botProposals,
 							conversationId: conv.id,
@@ -310,8 +279,8 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 			// Guests are excluded by the filter below, never by dep absence.
 			note: {
 				notes, conversation: conv.id,
-				editHistory: noteHistoryAvailable(snapshot, provider?.kind),
-				legacyDeclaration: usesLegacyNoteDeclaration(snapshot, provider?.kind),
+				editHistory: frozen.noteHistory,
+				legacyDeclaration: frozen.noteLegacy,
 			},
 			// Threads are process-global; a model change drops them on the next call.
 			vision: visionDepsFor(conv),
@@ -382,16 +351,15 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 			ui: channel === "app",
 		});
 		if (
-			handovers !== undefined && context !== undefined && handoverAvailable(snapshot, provider?.kind)
+			handovers !== undefined && context !== undefined && frozen.handover
 		) {
 			tools.handover = handoverTool(handovers, conv, context);
 		}
 		if (
 			deps.taskSecrets !== undefined && context !== undefined &&
 			channel === "app" && conv.persona === "personal" && conv.agentType === null && conv.parentId === null &&
-			(snapshot?.sources.includes(REQUEST_SECRET_TOOL_SOURCE) === true ||
-				(configRef.current.taskSecretVaultShareId !== undefined &&
-					(snapshot === null || provider?.kind === "codex" || provider?.kind === "claude-code")))
+			(frozen.requestSecret === "kept" ||
+				(frozen.requestSecret === "open" && configRef.current.taskSecretVaultShareId !== undefined))
 		) {
 			tools.request_secret = requestSecretTool(deps.taskSecrets, conv, context);
 		}

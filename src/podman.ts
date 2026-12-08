@@ -100,7 +100,7 @@ const defaultStreamRunner: PodmanStreamRunner = (args) => {
 		write(chunk) {
 			if (!open) return false;
 			try {
-				proc.stdin.write(chunk);
+				Promise.resolve(proc.stdin.write(chunk)).catch(closeStdin);
 				Promise.resolve(proc.stdin.flush()).catch(closeStdin);
 				return true;
 			} catch (err) {

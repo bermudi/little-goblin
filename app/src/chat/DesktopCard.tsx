@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { Globe } from "lucide-react";
 import { z } from "zod";
 import { LiveScreen, useDesktopPane } from "../DesktopPane.tsx";
@@ -18,11 +19,20 @@ export function computerSpawnOf(input: unknown, output: unknown): DesktopTarget 
 	return result.success ? { desktop: spawn.data.desktop, child: result.data.id } : null;
 }
 
-export function DesktopCard({ token, desktop, child }: { token: string | null } & DesktopTarget) {
+export function DesktopCard({
+	token,
+	origin,
+	desktop,
+	child,
+}: { token: string | null; origin: string } & DesktopTarget) {
 	const pane = useDesktopPane();
 	const { view } = useDesktopStatus(token, { desktop, child }, pane?.revision ?? 0);
 	const status = desktopStatus(view);
 	const inPane = pane?.current?.desktop === desktop;
+	const shown = pane?.current?.origin === origin ? pane.current : null;
+	useEffect(() => {
+		if (shown !== null && shown.child !== child) pane?.open({ origin, desktop, child });
+	}, [pane, shown, origin, desktop, child]);
 	const live = view !== null && desktopActive(view) && !inPane;
 	return (
 		<section className="desktop-card" aria-label={`Browser on desktop ${desktop}`} data-tone={status.tone}>
@@ -49,7 +59,7 @@ export function DesktopCard({ token, desktop, child }: { token: string | null } 
 				type="button"
 				className="desktop-card-open"
 				disabled={pane === null}
-				onClick={() => pane?.open({ desktop, child })}
+				onClick={() => pane?.open({ origin, desktop, child })}
 			>
 				Open preview
 			</button>

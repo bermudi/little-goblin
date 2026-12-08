@@ -69,6 +69,7 @@ function rig(over: Partial<Desktops>, workspace = mkdtempSync(join(tmpdir(), "go
 		release: rec("release", async () => {}),
 		handoff: rec("handoff", async () => {}),
 		takeControl: rec("takeControl", async () => fakeRow({ leaseKind: "operator" })),
+		renewControl: rec("renewControl", async () => {}),
 		openLiveView: rec("openLiveView", async () => {
 			throw new Error("no live view in this rig");
 		}),

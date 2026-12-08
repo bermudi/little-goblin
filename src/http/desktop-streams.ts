@@ -3,13 +3,11 @@ import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
 import { DesktopLeaseError, type Desktops } from "../desktops.ts";
 import { ownedReader } from "../dispose.ts";
 import type { LiveViewMode } from "../desktops-cua.ts";
-import type { LeaseHolder } from "../desktops-store.ts";
 import { log } from "../log.ts";
 import type { PodmanStream } from "../podman.ts";
 import { every, type Timer } from "../timing.ts";
 import { DESKTOP_STREAM_CLOSE } from "./app-wire.ts";
 
-const OPERATOR: LeaseHolder = { kind: "operator" };
 const NAME_RE = /^[a-z0-9][a-z0-9-]{0,30}$/;
 const STREAM_RE = /^\/api\/app\/desktops\/([^/]+)\/stream$/;
 const TICKET_TTL_MS = 30_000;
@@ -109,8 +107,9 @@ export function makeDesktopStreams(deps: DesktopStreamsDeps): DesktopStreams {
 			return;
 		}
 		for (const desktop of desktops) {
+			if (!controlDesktops().includes(desktop)) continue;
 			try {
-				await deps.pool.claim(desktop, OPERATOR);
+				await deps.pool.renewControl(desktop, nowMs());
 			} catch (err) {
 				log.warn("desktop control renewal failed — closing control streams", err, { desktop });
 				closeControl(desktop, "You no longer control this desktop.");

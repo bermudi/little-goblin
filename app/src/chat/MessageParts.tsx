@@ -824,6 +824,7 @@ function MessagePartsView({
             out.push(
               <DesktopCard
                 key={`d:${q.toolCallId}`}
+                origin={q.toolCallId}
                 token={token ?? null}
                 desktop={spawn.desktop}
                 child={spawn.child}

@@ -1914,6 +1914,24 @@ describe("operator control and the live view", () => {
 		expect(await stream.exited).toEqual({ exitCode: null, stderr: "" });
 	});
 
+	test("renewing control extends only a lease the operator still holds", async () => {
+		const engine = fakeEngine();
+		const { desktops, store, name } = await fresh(engine);
+		const start = Date.now();
+		await desktops.takeControl(name, start);
+
+		await desktops.renewControl(name, start + 60_000);
+		expect(store.get(name)!.leaseExpiresAt).toBe(start + 60_000 + 10 * 60_000);
+
+		await desktops.release(name, OPERATOR);
+		await expect(desktops.renewControl(name, start + 120_000)).rejects.toThrow(DesktopLeaseError);
+		expect(store.get(name)!.leaseKind).toBeNull();
+
+		await desktops.claim(name, CHILD);
+		await expect(desktops.renewControl(name)).rejects.toThrow(/no longer controls/);
+		expect(store.get(name)!.leaseKind).toBe("conversation");
+	});
+
 	test("a control stream needs the operator's live lease", async () => {
 		const engine = fakeEngine();
 		const { desktops, name } = await fresh(engine);

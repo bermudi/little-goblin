@@ -10,8 +10,7 @@ import {
 	MenuTrigger,
 } from "@ui-sdk/react/menu";
 import type { AppPageKey } from "../../src/http/app-routes.ts";
-import { DesktopPane, DesktopPaneProvider, type DesktopPaneControl } from "./DesktopPane.tsx";
-import type { DesktopTarget } from "./desktopLive.ts";
+import { DesktopPane, DesktopPaneProvider, type DesktopPaneControl, type PaneTarget } from "./DesktopPane.tsx";
 import type {
 	AppConversationList,
 	AppChatResponse,
@@ -252,7 +251,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const liveStatus = useLiveStatus();
 	const goblin = useGoblinActivity();
 	const [panelOpen, setPanelOpen] = useState(loadPanelOpen);
-	const [desktopView, setDesktopView] = useState<DesktopTarget | null>(null);
+	const [desktopView, setDesktopView] = useState<PaneTarget | null>(null);
 	const [desktopRevision, setDesktopRevision] = useState(0);
 	const desktopPane = useMemo<DesktopPaneControl>(
 		() => ({

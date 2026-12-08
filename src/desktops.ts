@@ -122,6 +122,7 @@ export interface Desktops {
 	release(name: string, holder: LeaseHolder): Promise<void>;
 	handoff(name: string, from: LeaseHolder, to: LeaseHolder): Promise<void>;
 	takeControl(name: string, now?: number): Promise<DesktopRow & { note?: string }>;
+	renewControl(name: string, now?: number): Promise<void>;
 	openLiveView(name: string, mode: LiveViewMode, now?: number): Promise<PodmanStream>;
 	reserve(name: string, reserved: boolean): Promise<void>;
 	setNetwork(name: string, enabled: boolean, opts?: DesktopOpOpts): Promise<void>;
@@ -433,6 +434,19 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 					observation: "invalidated",
 				});
 				return { ...row, ...(ready.note !== undefined ? { note: ready.note } : {}) };
+			});
+		},
+
+		async renewControl(name, now = Date.now()) {
+			await lane(name, async () => {
+				const row = store.get(name);
+				if (row === null || !leaseHeldBy(row, OPERATOR, now)) {
+					throw refuse(name, "renew-control", `the operator no longer controls desktop ${name}`, OPERATOR);
+				}
+				row.leaseExpiresAt = now + LEASE_TTL_MS;
+				row.lastUsedAt = now;
+				store.put(row);
+				log.debug("desktop lease", { desktop: name, holder: holderLabel(OPERATOR), transition: "renew" });
 			});
 		},
 

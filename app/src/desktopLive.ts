@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { DESKTOP_STREAM_CLOSE, type AppDesktopView } from "../../src/http/app-wire.ts";
 import { desktopTicket, getDesktop } from "./api.ts";
+import { useLiveVersion } from "./useLive.tsx";
 
 export interface DesktopTarget {
 	desktop: string;
@@ -67,6 +68,7 @@ export function useDesktopStatus(
 	const [error, setError] = useState<string | null>(null);
 	const [nonce, setNonce] = useState(0);
 	const refresh = useCallback(() => setNonce((n) => n + 1), []);
+	const activity = useLiveVersion("activity");
 	useEffect(() => {
 		let cancelled = false;
 		let timer: ReturnType<typeof setTimeout> | null = null;
@@ -90,7 +92,7 @@ export function useDesktopStatus(
 			cancelled = true;
 			if (timer !== null) clearTimeout(timer);
 		};
-	}, [token, target.desktop, target.child, nonce, revision]);
+	}, [token, target.desktop, target.child, nonce, revision, activity]);
 	return { view, error, refresh };
 }
 

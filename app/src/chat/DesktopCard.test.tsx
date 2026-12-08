@@ -4,8 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { Window } from "happy-dom";
 import type { UIMessage } from "ai";
 import type { AppDesktopView } from "../../../src/http/app-wire.ts";
-import { DesktopPane, DesktopPaneProvider } from "../DesktopPane.tsx";
-import { desktopNeedsPolling, type DesktopTarget } from "../desktopLive.ts";
+import { DesktopPane, DesktopPaneProvider, type PaneTarget } from "../DesktopPane.tsx";
+import { desktopNeedsPolling } from "../desktopLive.ts";
 import { LiveStore } from "../live.ts";
 import { LiveProvider } from "../useLive.tsx";
 import { computerSpawnOf } from "./DesktopCard.tsx";
@@ -27,7 +27,7 @@ function spawnPart(
 	return {
 		type: "tool-agent",
 		toolCallId: callId,
-		state: "output-available",
+		state: output === undefined ? "input-available" : "output-available",
 		input: { action: "spawn", task: "Buy the shoes", ...input },
 		output,
 	} as unknown as UIMessage["parts"][number];
@@ -54,7 +54,7 @@ function serve(handler: (call: Call) => Response): Call[] {
 	return calls;
 }
 
-async function mount(node: ReactNode) {
+async function mount(node: ReactNode, store = new LiveStore(null)) {
 	win = new Window({ url: "http://goblin.test/app/" });
 	win.document.body.innerHTML = '<div id="root"></div>';
 	container = win.document.querySelector("#root") as unknown as HTMLElement;
@@ -65,7 +65,7 @@ async function mount(node: ReactNode) {
 	}
 	Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 	root = createRoot(container);
-	await act(async () => root?.render(<LiveProvider store={new LiveStore(null)}>{node}</LiveProvider>));
+	await act(async () => root?.render(<LiveProvider store={store}>{node}</LiveProvider>));
 }
 
 async function settle(until: () => boolean) {
@@ -106,7 +106,7 @@ test("only a computer spawn that did not fail names a desktop", () => {
 
 test("a finished computer child shows a Browser card outside the fold, and Open preview opens the pane", async () => {
 	const calls = serve(() => Response.json(view({})));
-	const opened: DesktopTarget[] = [];
+	const opened: PaneTarget[] = [];
 	await mount(
 		<DesktopPaneProvider value={{ current: null, revision: 0, changed: () => {}, open: (target) => opened.push(target) }}>
 			<MessageParts parts={[spawnPart({ type: "computer", desktop: "shop" }, { id: CHILD })]} onAction={() => {}} busy={false} />
@@ -121,7 +121,7 @@ test("a finished computer child shows a Browser card outside the fold, and Open 
 	expect(container.querySelector(".desktop-card-screen")).toBeNull();
 	expect(calls.map((call) => call.url)).toContain(`/api/app/desktops/shop?child=${encodeURIComponent(CHILD)}`);
 	await act(async () => container.querySelector<HTMLButtonElement>(".desktop-card-open")!.click());
-	expect(opened).toEqual([{ desktop: "shop", child: CHILD }]);
+	expect(opened).toEqual([{ origin: "spawn-call", desktop: "shop", child: CHILD }]);
 });
 
 test("a general spawn and a failed computer spawn get no card", async () => {
@@ -162,7 +162,7 @@ test("a waiting child shows Waiting for you with a live picture, and a refused t
 test("the card leaves the live picture to the pane while the pane shows its desktop", async () => {
 	serve(() => Response.json(view({ child: { id: CHILD, status: "running" } })));
 	await mount(
-		<DesktopPaneProvider value={{ current: { desktop: "shop", child: CHILD }, revision: 0, changed: () => {}, open: () => {} }}>
+		<DesktopPaneProvider value={{ current: { origin: "spawn-call", desktop: "shop", child: CHILD }, revision: 0, changed: () => {}, open: () => {} }}>
 			<MessageParts parts={[spawnPart({ type: "computer", desktop: "shop" }, { id: CHILD })]} onAction={() => {}} busy={false} />
 		</DesktopPaneProvider>,
 	);
@@ -260,4 +260,89 @@ test("handing back from the pane moves a finished child's card off You have cont
 	await act(async () => back.click());
 	await settle(() => card().includes("Finished"));
 	expect(card()).toContain("Finished");
+});
+
+function OpenPaneHarness({ children, seen }: { children: ReactNode; seen: (target: PaneTarget | null) => void }) {
+	const [current, setCurrent] = useState<PaneTarget | null>(null);
+	seen(current);
+	return (
+		<DesktopPaneProvider value={{ current, revision: 0, open: setCurrent, changed: () => {} }}>
+			{children}
+		</DesktopPaneProvider>
+	);
+}
+
+test("a pane opened while the spawn was pending picks up the child once the spawn returns", async () => {
+	serve(() => Response.json(view({ controller: "agent", child: null })));
+	const pane: { current: PaneTarget | null } = { current: null };
+	const seen = (target: PaneTarget | null) => {
+		pane.current = target;
+	};
+	const older = spawnPart({ type: "computer", desktop: "shop" }, { id: "app/agent-old" }, "older-call");
+	const chat = (pending: boolean) => (
+		<OpenPaneHarness seen={seen}>
+			<MessageParts
+				parts={[older, spawnPart({ type: "computer", desktop: "shop" }, pending ? undefined : { id: CHILD })]}
+				onAction={() => {}}
+				busy={false}
+			/>
+		</OpenPaneHarness>
+	);
+	await mount(chat(true));
+	const opens = container.querySelectorAll<HTMLButtonElement>(".desktop-card-open");
+	expect(opens).toHaveLength(2);
+	await act(async () => opens[1]!.click());
+	expect(pane.current).toEqual({ origin: "spawn-call", desktop: "shop", child: null });
+
+	await act(async () => root?.render(<LiveProvider store={new LiveStore(null)}>{chat(false)}</LiveProvider>));
+	await settle(() => pane.current?.child === CHILD);
+	expect(pane.current).toEqual({ origin: "spawn-call", desktop: "shop", child: CHILD });
+});
+
+test("a finished card refetches when Goblin's activity moves, so a resumed child shows as working", async () => {
+	let status: "done" | "running" = "done";
+	let feed: ReadableStreamDefaultController<Uint8Array> | null = null;
+	const encoder = new TextEncoder();
+	const calls = serve((call) => {
+		if (call.url.includes("/api/app/live")) {
+			return new Response(
+				new ReadableStream<Uint8Array>({
+					start(controller) {
+						feed = controller;
+					},
+				}),
+				{ headers: { "content-type": "text/event-stream" } },
+			);
+		}
+		if (call.url.endsWith("/ticket")) return Response.json({ error: "no live view" }, { status: 503 });
+		if (call.url.includes("/api/app/desktops/")) return Response.json(view({ child: { id: CHILD, status } }));
+		return Response.json({});
+	});
+	const announce = async (version: string) => {
+		await settle(() => feed !== null);
+		await act(async () => {
+			feed!.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "versions", versions: { activity: version } })}\n\n`));
+		});
+	};
+	const store = new LiveStore(null);
+	await mount(
+		<DesktopPaneProvider value={{ current: null, revision: 0, open: () => {}, changed: () => {} }}>
+			<MessageParts parts={[spawnPart({ type: "computer", desktop: "shop" }, { id: CHILD })]} onAction={() => {}} busy={false} />
+		</DesktopPaneProvider>,
+		store,
+	);
+	const stop = store.start();
+	try {
+		await announce("a1");
+		await settle(() => container.querySelector(".desktop-card")?.textContent?.includes("Finished") === true);
+		const before = calls.filter((call) => call.url.includes("/api/app/desktops/shop?")).length;
+
+		status = "running";
+		await announce("a2");
+		await settle(() => container.querySelector(".desktop-card")?.textContent?.includes("Working") === true);
+		expect(container.querySelector(".desktop-card")?.textContent).toContain("Working");
+		expect(calls.filter((call) => call.url.includes("/api/app/desktops/shop?")).length).toBeGreaterThan(before);
+	} finally {
+		stop();
+	}
 });

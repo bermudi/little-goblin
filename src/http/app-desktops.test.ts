@@ -124,6 +124,12 @@ function rig(initial: DesktopRow | null = row(), kids: AgentChild[] = [child()])
 			};
 			return { ...current };
 		},
+		renewControl: async () => {
+			if (current === null || !leaseHeldBy(current, OPERATOR, NOW.getTime())) {
+				throw new DesktopLeaseError("the operator no longer controls desktop d1");
+			}
+			current = { ...current, leaseExpiresAt: NOW.getTime() + LEASE_TTL_MS };
+		},
 		openLiveView: async (_name, mode) => {
 			if (current === null) throw new DesktopLeaseError("no desktop");
 			if (mode === "control" && !leaseHeldBy(current, OPERATOR, NOW.getTime())) {

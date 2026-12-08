@@ -9,10 +9,14 @@ import {
 	type LiveViewMode,
 } from "./desktopLive.ts";
 
+export interface PaneTarget extends DesktopTarget {
+	origin: string;
+}
+
 export interface DesktopPaneControl {
-	current: DesktopTarget | null;
+	current: PaneTarget | null;
 	revision: number;
-	open(target: DesktopTarget): void;
+	open(target: PaneTarget): void;
 	changed(): void;
 }
 

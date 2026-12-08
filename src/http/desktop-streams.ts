@@ -1,10 +1,12 @@
 import { randomBytes } from "node:crypto";
 import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
 import { DesktopLeaseError, type Desktops } from "../desktops.ts";
+import { ownedReader } from "../dispose.ts";
 import type { LiveViewMode } from "../desktops-cua.ts";
 import type { LeaseHolder } from "../desktops-store.ts";
 import { log } from "../log.ts";
 import type { PodmanStream } from "../podman.ts";
+import { every, type Timer } from "../timing.ts";
 import { DESKTOP_STREAM_CLOSE } from "./app-wire.ts";
 
 const OPERATOR: LeaseHolder = { kind: "operator" };
@@ -68,7 +70,7 @@ function closeReason(text: string): string {
 export function makeDesktopStreams(deps: DesktopStreamsDeps): DesktopStreams {
 	const tickets = new Map<string, { desktop: string; mode: LiveViewMode; expiresAt: number }>();
 	const sockets = new Map<string, Set<ServerWebSocket<StreamData>>>();
-	let renewTimer: ReturnType<typeof setInterval> | null = null;
+	let renewTimer: Timer | null = null;
 	let nextId = 0;
 
 	const nowMs = (): number => deps.now().getTime();
@@ -102,7 +104,7 @@ export function makeDesktopStreams(deps: DesktopStreamsDeps): DesktopStreams {
 	async function renewAll(): Promise<void> {
 		const desktops = controlDesktops();
 		if (desktops.length === 0) {
-			if (renewTimer !== null) clearInterval(renewTimer);
+			renewTimer?.cancel();
 			renewTimer = null;
 			return;
 		}
@@ -118,8 +120,7 @@ export function makeDesktopStreams(deps: DesktopStreamsDeps): DesktopStreams {
 
 	function ensureRenewal(): void {
 		if (renewTimer !== null) return;
-		renewTimer = setInterval(() => void renewAll(), RENEW_EVERY_MS);
-		renewTimer.unref?.();
+		renewTimer = every(RENEW_EVERY_MS, "desktop control renewal", renewAll, { unref: true });
 	}
 
 	async function attach(ws: ServerWebSocket<StreamData>): Promise<void> {
@@ -143,10 +144,10 @@ export function makeDesktopStreams(deps: DesktopStreamsDeps): DesktopStreams {
 		data.stream = stream;
 		for (const chunk of data.pending) stream.write(chunk);
 		data.pending = [];
-		const reader = stream.stdout.getReader();
 		try {
+			await using owner = ownedReader(stream.stdout);
 			for (;;) {
-				const { value, done } = await reader.read();
+				const { value, done } = await owner.reader.read();
 				if (done || data.closed) break;
 				data.bytesOut += value.byteLength;
 				const sent = ws.send(value);
@@ -277,7 +278,7 @@ export function makeDesktopStreams(deps: DesktopStreamsDeps): DesktopStreams {
 		closeControl,
 
 		stop() {
-			if (renewTimer !== null) clearInterval(renewTimer);
+			renewTimer?.cancel();
 			renewTimer = null;
 			for (const set of sockets.values()) {
 				for (const ws of set) {

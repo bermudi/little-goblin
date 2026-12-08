@@ -27,6 +27,9 @@ final class ServerAddress {
 
     static void save(Context context, String url) {
         SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        if (!url.equals(saved(context))) {
+            GoblinPushPlugin.clearBinding(context);
+        }
         prefs.edit().putString(KEY_SERVER_URL, url).commit();
     }
 

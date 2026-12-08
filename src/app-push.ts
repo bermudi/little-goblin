@@ -16,6 +16,8 @@ import type { AuthStore } from "./auth.ts";
 import type { Conversation } from "./conversation-read.ts";
 import type { ConversationStore } from "./conversation.ts";
 import { appIdOf } from "./conversation-address.ts";
+import type { FcmMessage, FcmSender } from "./fcm.ts";
+import type { AppAndroidPushRegistration, AppAndroidPushStatus } from "./http/app-wire.ts";
 import { log } from "./log.ts";
 import type { TurnDone, TurnSink } from "./turn/sink.ts";
 
@@ -48,6 +50,11 @@ export const pushSubscriptionSchema = z.object({
 });
 
 export type AppPushSubscriptionInput = z.infer<typeof pushSubscriptionSchema>;
+
+export const androidInstallationSchema = z.object({ installationId: z.uuidv4() });
+export const androidRegistrationSchema = androidInstallationSchema.extend({
+	token: z.string().min(1).max(4096).regex(/^[A-Za-z0-9:_-]+$/),
+});
 
 export interface AppPushSubscriptionView {
 	endpointHash: string;
@@ -84,6 +91,7 @@ interface AppPushDeps {
 		options: RequestOptions,
 	) => Promise<SendResult>;
 	generateKeys?: () => VapidKeys;
+	android?: FcmSender;
 }
 
 export interface AppPush {
@@ -94,6 +102,9 @@ export interface AppPush {
 		userAgent: string | null,
 	): Promise<{ endpointHash: string }>;
 	unregister(endpoint: string): boolean;
+	androidStatus(installationId: string | null): AppAndroidPushStatus;
+	registerAndroid(registration: AppAndroidPushRegistration): void;
+	unregisterAndroid(installationId: string): boolean;
 	notifyDone(
 		conv: Conversation,
 		done: TurnDone,
@@ -152,6 +163,39 @@ export function openAppPush(db: Database, deps: AppPushDeps): AppPush {
 	const qMarkDelivered = db.query(
 		"INSERT OR IGNORE INTO app_push_deliveries (notification_key, endpoint_hash, sent_at) VALUES (?, ?, ?)",
 	);
+	const qAndroidGet = db.query<{ token: string }, [string]>(
+		"SELECT token FROM app_android_push_devices WHERE installation_id = ?",
+	);
+	const qAndroidUnregistered = db.query(
+		"DELETE FROM app_android_push_devices WHERE installation_id = ?",
+	);
+	const qAndroidPrune = db.query(
+		"DELETE FROM app_android_push_devices WHERE installation_id = ? AND token = ?",
+	);
+	const qAndroidRegister = db.query(
+		`INSERT INTO app_android_push_devices (installation_id, token) VALUES (?, ?)
+		 ON CONFLICT(installation_id) DO UPDATE SET token = excluded.token
+		 WHERE token <> excluded.token`,
+	);
+	const qAndroidPreviousId = db.query(
+		"DELETE FROM app_android_push_devices WHERE token = ? AND installation_id <> ?",
+	);
+	const qAndroidPending = db.query<{ installationId: string; token: string }, [string]>(
+		`SELECT installation_id AS installationId, token FROM app_android_push_devices AS device
+		 WHERE NOT EXISTS (SELECT 1 FROM app_android_push_deliveries
+		   WHERE notification_key = ? AND installation_id = device.installation_id)`,
+	);
+	const qAndroidDelivered = db.query(
+		`INSERT OR IGNORE INTO app_android_push_deliveries (notification_key, installation_id)
+		 SELECT ?, installation_id FROM app_android_push_devices WHERE installation_id = ?`,
+	);
+	const registerAndroid = db.transaction((registration: AppAndroidPushRegistration) => {
+		const { installationId, token } = registration;
+		qAndroidPreviousId.run(token, installationId);
+		if (qAndroidRegister.run(installationId, token).changes !== 0) {
+			log.info("app Android push registered", { tokenHash: endpointHash(token).slice(0, 12) });
+		}
+	});
 
 	const send = deps.send ?? sendNotification;
 	const doneKeys = new WeakMap<TurnDone, string | null>();
@@ -218,80 +262,100 @@ export function openAppPush(db: Database, deps: AppPushDeps): AppPush {
 				: done.kind === "completed"
 					? "A background turn finished"
 					: "A background turn failed";
-		await ring(
-			key,
-			{
-				title: "goblin",
-				body,
-				url: `/app/c/${appId}`,
-			},
-			{ ttl: 3600, fields: { conversation: conv.id, outcome: done.kind } },
-		);
-	}
-
-	async function ring(
-		key: string,
-		message: { title: string; body: string; url: string },
-		opts: { ttl: number; fields: Record<string, string> },
-	): Promise<void> {
-		const subscriptions = qList.all();
-		if (subscriptions.length === 0) {
-			log.info("app push skipped — no device subscribed", { key, ...opts.fields });
-			return;
-		}
-		const pending = subscriptions.filter((row) => qDelivered.get(key, row.endpoint_hash)?.n === 0);
-		if (pending.length === 0) return;
-
+		const message = { title: "goblin", body, url: `/app/c/${appId}`, tag: key };
+		const opts = { ttl: 3600, fields: { conversation: conv.id, outcome: done.kind } };
 		const prior = inFlight.get(key);
 		if (prior !== undefined) return prior;
-		const task = (async () => {
-			let pair: VapidKeys;
-			try {
-				pair = (await vapid(true))!;
-			} catch (err) {
-				log.error("app push send skipped — VAPID unavailable", err, opts.fields);
-				return;
-			}
-			const payload = JSON.stringify({ ...message, tag: key });
-			for (const row of pending) {
-				try {
-					await send(subscriptionFor(row), payload, {
-						vapidDetails: {
-							subject: deps.subject(),
-							publicKey: pair.publicKey,
-							privateKey: pair.privateKey,
-						},
-						TTL: opts.ttl,
-						timeout: 10_000,
-						urgency: "normal",
-						topic: createHash("sha256").update(key).digest("base64url").slice(0, 32),
-					});
-					qMarkDelivered.run(key, row.endpoint_hash, new Date().toISOString());
-					log.info("app push sent", { ...opts.fields, endpointHash: row.endpoint_hash });
-				} catch (err) {
-					const status = statusCodeOf(err);
-					if (status === 404 || status === 410) {
-						qDelete.run(row.endpoint_hash);
-						log.info("app push subscription pruned — endpoint gone", {
-							...opts.fields,
-							endpointHash: row.endpoint_hash,
-							status,
-						});
-						continue;
-					}
-					log.warn("app push send failed — subscription retained for retry", {
-						...opts.fields,
-						endpointHash: row.endpoint_hash,
-						status: status ?? null,
-					});
-				}
-			}
-		})();
+		const task = Promise.all([ringWeb(message, opts), ringAndroid(message, opts)]).then(
+			() => undefined,
+		);
 		inFlight.set(key, task);
 		try {
 			await task;
 		} finally {
 			inFlight.delete(key);
+		}
+	}
+
+	async function ringAndroid(
+		message: Omit<FcmMessage, "installationId">,
+		opts: { ttl: number; fields: Record<string, string> },
+	): Promise<void> {
+		const android = deps.android;
+		if (!android?.configured()) return;
+		for (const { installationId, token } of qAndroidPending.all(message.tag)) {
+			const fields = { ...opts.fields, tokenHash: endpointHash(token).slice(0, 12) };
+			const result = await android.send(
+				() => (qAndroidGet.get(installationId)?.token === token ? token : null),
+				{ ...message, installationId },
+				opts.ttl,
+			);
+			if (result === "sent") {
+				qAndroidDelivered.run(message.tag, installationId);
+				log.info("app Android push sent", fields);
+			} else if (result === "gone") {
+				if (qAndroidPrune.run(installationId, token).changes !== 0) {
+					log.info("app Android push pruned — token gone", fields);
+				}
+			} else if (result === "retry") {
+				log.warn("app Android push send failed — token retained for retry", fields);
+			}
+		}
+	}
+
+	async function ringWeb(
+		message: Omit<FcmMessage, "installationId">,
+		opts: { ttl: number; fields: Record<string, string> },
+	): Promise<void> {
+		const key = message.tag;
+		const subscriptions = qList.all();
+		if (subscriptions.length === 0) {
+			log.info("app push skipped — no Web Push subscription", { key, ...opts.fields });
+			return;
+		}
+		const pending = subscriptions.filter((row) => qDelivered.get(key, row.endpoint_hash)?.n === 0);
+		if (pending.length === 0) return;
+
+		let pair: VapidKeys;
+		try {
+			pair = (await vapid(true))!;
+		} catch (err) {
+			log.error("app push send skipped — VAPID unavailable", err, opts.fields);
+			return;
+		}
+		const payload = JSON.stringify(message);
+		for (const row of pending) {
+			try {
+				await send(subscriptionFor(row), payload, {
+					vapidDetails: {
+						subject: deps.subject(),
+						publicKey: pair.publicKey,
+						privateKey: pair.privateKey,
+					},
+					TTL: opts.ttl,
+					timeout: 10_000,
+					urgency: "normal",
+					topic: createHash("sha256").update(key).digest("base64url").slice(0, 32),
+				});
+				qMarkDelivered.run(key, row.endpoint_hash, new Date().toISOString());
+				log.info("app push sent", { ...opts.fields, endpointHash: row.endpoint_hash });
+			} catch (err) {
+				const status = statusCodeOf(err);
+				if (status === 404 || status === 410) {
+					qDelete.run(row.endpoint_hash);
+					log.info("app push subscription pruned — endpoint gone", {
+						...opts.fields,
+						endpointHash: row.endpoint_hash,
+						status,
+					});
+					continue;
+				}
+				log.warn("app push send failed — subscription retained for retry", {
+					...opts.fields,
+					endpointHash: row.endpoint_hash,
+					status: status ?? null,
+				});
+			}
 		}
 	}
 
@@ -332,6 +396,18 @@ export function openAppPush(db: Database, deps: AppPushDeps): AppPush {
 			const hash = endpointHash(parsed.data);
 			const removed = qDelete.run(hash).changes > 0;
 			if (removed) log.info("app push subscription removed", { endpointHash: hash });
+			return removed;
+		},
+		androidStatus(installationId) {
+			return {
+				configured: deps.android?.configured() ?? false,
+				registered: installationId !== null && qAndroidGet.get(installationId) !== null,
+			};
+		},
+		registerAndroid,
+		unregisterAndroid(installationId) {
+			const removed = qAndroidUnregistered.run(installationId).changes > 0;
+			if (removed) log.info("app Android push unregistered");
 			return removed;
 		},
 		notifyDone,

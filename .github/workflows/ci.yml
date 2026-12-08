@@ -38,7 +38,7 @@ jobs:
           java-version: '21'
       - name: Install Android SDK packages
         run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-37.0" "build-tools;37.0.0"
-      - run: bash apk/build.sh
+      - run: bash apk/test-build.sh
 
   # Each shard runs its files across the runner's cores (--parallel).
   # test-timings.json balances shards by measured time; each shard

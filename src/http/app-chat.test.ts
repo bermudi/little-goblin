@@ -1838,6 +1838,9 @@ describe("app chat", () => {
 			ensurePublicKey: () => Promise.resolve("public"),
 			register: () => Promise.resolve({ endpointHash: "hash" }),
 			unregister: () => true,
+			androidStatus: () => ({ configured: false, registered: false }),
+			registerAndroid: () => {},
+			unregisterAndroid: () => false,
 			notifyDone: (conv, done) => {
 				pushed.push({ conversation: conv.id, done });
 				return Promise.resolve();
@@ -1877,6 +1880,9 @@ describe("app chat", () => {
 			ensurePublicKey: () => Promise.resolve("public"),
 			register: () => Promise.resolve({ endpointHash: "hash" }),
 			unregister: () => true,
+			androidStatus: () => ({ configured: false, registered: false }),
+			registerAndroid: () => {},
+			unregisterAndroid: () => false,
 			notifyDone: (conv) => {
 				pushed.push(conv.id);
 				return Promise.resolve();

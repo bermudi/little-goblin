@@ -102,7 +102,7 @@ export interface AppChannelDeps {
 		bot?: Pick<BotProposals, "approve" | "decline" | "pending">;
 	};
 	programOps?: ProgramOps;
-	push?: Pick<AppPush, "status" | "ensurePublicKey" | "register" | "unregister" | "notifyDone">;
+	push?: AppPush;
 }
 
 export const configPatchBody = z

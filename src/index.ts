@@ -17,6 +17,7 @@ import { makeVisionDepsFor } from "./agent/vision.ts";
 import { makeAppMailLane, presentProgramApproval } from "./app-approvals.ts";
 import { makeBotProposals } from "./bot-proposals.ts";
 import { openAppPush } from "./app-push.ts";
+import { createFcmSender } from "./fcm.ts";
 import { appendAuthRecord, loadAuth } from "./auth.ts";
 import { wireDelivery } from "./boot/delivery.ts";
 import { openTelegramAttach } from "./boot/telegram-attach.ts";
@@ -169,6 +170,7 @@ async function boot() {
 	// auth record generated on first enable, not operator config.
 	const appPush = openAppPush(store.db, {
 		auth,
+		android: createFcmSender(auth),
 		storeSecret: (name, value) => {
 			appendAuthRecord(paths.auth(), name, value);
 			auth.put(name, value);

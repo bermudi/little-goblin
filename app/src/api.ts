@@ -55,6 +55,8 @@ import type {
 	AppReplyRating,
 	AppReplyRatingResponse,
 	AppPushPublicKeyResponse,
+	AppAndroidPushRegistration,
+	AppAndroidPushStatus,
 	AppPushRegisterResponse,
 	AppPushStatus,
 	AppPushSubscriptionRequest,
@@ -338,6 +340,32 @@ export function unregisterPushSubscription(
 		method: "DELETE",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ endpoint }),
+	});
+}
+
+const ANDROID_PUSH_PATH = "/api/app/push/android";
+
+export function getAndroidPushStatus(
+	token: string | null,
+	installationId: string | null,
+): Promise<AppAndroidPushStatus> {
+	return request(
+		token,
+		installationId === null
+			? ANDROID_PUSH_PATH
+			: `${ANDROID_PUSH_PATH}?${new URLSearchParams({ installationId })}`,
+	);
+}
+
+export function writeAndroidPush(
+	token: string | null,
+	registration: AppAndroidPushRegistration | Pick<AppAndroidPushRegistration, "installationId">,
+): Promise<unknown> {
+	return request(token, ANDROID_PUSH_PATH, {
+		method: "token" in registration ? "POST" : "DELETE",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(registration),
+		redirect: "error",
 	});
 }
 

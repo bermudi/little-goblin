@@ -86,10 +86,9 @@ the matching call, keep the file visible in its original place.
 (installable, ~1s open; zero APK churn — the operator evaluated twenty-APK
 development and declined). APK via Capacitor when stable: the same build wrapped, plus
 the Android share-target intent — what PWAs cannot do (the share sheet
-lists only installed apps, observed 2026-09-30) — and later FCM if push is
-demanded. TWA is rejected on mechanism: assetlinks verification cannot pass
-on a tailnet-only domain. PWA and APK are one channel in two shells; the
-server can't tell which talks.
+lists only installed apps, observed 2026-09-30). TWA is rejected on mechanism:
+assetlinks verification cannot pass on a tailnet-only domain. PWA and APK
+are one channel in two shells with separate notification registrations.
 The APK is in `apk/`; [apk/README.md](../apk/README.md) has the build and the link setup.
 
 **Offline shell (ruling 2026-11-03, operator ask).** The service worker
@@ -124,6 +123,23 @@ still waiting on the operator also rings, with Telegram as the fallback
 prune an endpoint; transient send failures keep it retryable. Telegram
 stays the bell for its own conversations and still rings app turns as the
 companion channel; Web Push is the app-owned path, not a replacement.
+
+**Android alerts (ruling 2026-12-06, #1045).** The APK uses Firebase Cloud
+Messaging (FCM), not the browser's Push API. It opts in on the same
+Attention page. The server uses the same eligible terminal turns and
+generic payload for both types of device. Firebase also receives an
+opaque installation ID so Android can ignore late alerts for a
+registration that was disabled or belonged to a previous server. Android
+shows the alert outside the WebView and accepts a tap only for the saved
+server and a single `/app/c/<id>` path. When the APK goes into the
+background it releases the open conversation's readers; those readers
+would otherwise suppress the server's alert. Reopening or returning online
+refreshes the registered token. Gone or invalid tokens are pruned;
+temporary failures do not remove registrations. No Firebase configuration
+in the APK, or no FCM sending key on the server, leaves the rest of the
+app available. A separate background connection was rejected because
+Android can stop it; a separate notifier app was rejected to keep alerts
+in the APK itself.
 
 **Out, explicitly:** mirroring or cross-channel reading of any kind (revisit
 needs a ruling here — Spin-off is the one ruled crossing: a copy plus a

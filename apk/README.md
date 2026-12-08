@@ -46,6 +46,23 @@ not, the screen shows the reason. The app keeps the address that passes.
 The debug APK can open `http://` addresses. A release APK can open `https://`
 only.
 
+## Android notifications
+
+Build with the Android configuration from the `little-goblin` Firebase
+project for `dev.bermudi.little_goblin`. Keep the file outside the checkout:
+
+```sh
+GOBLIN_ANDROID_GOOGLE_SERVICES_FILE=/absolute/path/to/google-services.json bash apk/build.sh
+```
+
+Without that variable, the APK builds and works without notifications.
+With it, connect to a Goblin server that has
+[the FCM sending key](../docs/operations.md#android-notifications), open
+**Attention**, and tap **Enable on this device**. Allow Android to show
+notifications. Tap a turn alert to open its conversation. If you change
+the server address, enable alerts again on the new server. Installed web
+apps still use the browser's separate notification controls.
+
 ## Change the server address
 
 Touch and hold the Goblin icon. Tap **Change server address**.

@@ -771,3 +771,13 @@ export interface AppPushRegisterResponse {
 export interface AppPushUnregisterResponse {
 	removed: boolean;
 }
+
+export interface AppAndroidPushStatus {
+	configured: boolean;
+	registered: boolean;
+}
+
+export interface AppAndroidPushRegistration {
+	installationId: string;
+	token: string;
+}

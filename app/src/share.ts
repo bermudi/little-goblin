@@ -47,12 +47,11 @@ export function saveAlwaysRollingShare(value: boolean): void {
 }
 
 declare global {
+	interface GoblinCapacitorPlugins {
+		GoblinShare?: GoblinSharePlugin;
+	}
 	interface Window {
-		Capacitor?: {
-			Plugins?: {
-				GoblinShare?: GoblinSharePlugin;
-			};
-		};
+		Capacitor?: { Plugins?: GoblinCapacitorPlugins };
 	}
 }
 

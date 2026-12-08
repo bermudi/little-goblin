@@ -894,7 +894,7 @@ app's tag.
 - Right: the [Goblin panel](../GLOSSARY.md#goblin-panel), beside chat pages
   only. Non-chat pages keep the full pane width (#168). The panel can be
   hidden; open or hidden is a per-device preference in localStorage, like
-  the chat width.
+  the chat width. An open desktop pane (below) takes its place.
 
 **The Goblin panel**, top to bottom:
 - Goblin's avatar, name and status. "Working · N jobs" puts a spinning ring
@@ -918,7 +918,19 @@ app's tag.
   sits at the right. A program row opens Programs.
 - The avatar opens [Goblin's profile](../GLOSSARY.md#goblins-profile): the
   Status, Memory, Skills and Log pages under one header that links them.
-- No Computer tab until the app can show desktops (#863).
+- No Computer tab: a desktop shows from its Browser card instead (#863).
+
+**Desktops in a chat (operator, 2026-12-08, #863).** A computer child's
+spawn shows a Browser card under the fold: its status ("Working",
+"Waiting for you", "You have control", "Finished") and a small live
+picture while the child is active. Open preview shows that desktop in a
+pane beside the chat, where the Goblin panel was; on a phone it fills the
+screen. The pane has Stop (while the child runs), Take control of the
+browser, Done, hand back (while the operator has control) and close. It
+closes when the operator opens another chat. While the pane shows a
+desktop, its card drops its own live picture. The transport, the lease
+rules and the hand-back notice are in
+[agents](agents.md#live-view-and-operator-control-operator-2026-12-08-863).
 
 **Phone.** No tab bar and no More sheet. The chats screen is one back step
 from every page, the Rolling chat included. Goblin's avatar, in the chats bar

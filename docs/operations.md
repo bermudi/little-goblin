@@ -586,6 +586,14 @@ podman build -t localhost/goblin-desktop:2 deploy/desktop
 The image pins the cua-driver release by sha256; bump `CUA_VERSION`
 and `CUA_SHA256` in the Containerfile together.
 
+Tag `:2` adds `x11vnc` and `socat` for the app's live view
+(design/agents.md → Live view and operator control). Before deploying
+a release with the `:2` default, build `:2`, or new desktops fail with
+the build line. A desktop keeps the image it was created from: a
+desktop made from `:1` still works for the agent, but its live view
+closes with "This desktop's image has no live view". Destroy it and create it
+again to move it to `:2`; its screen contents and logins are lost.
+
 Desktop containers carry one capability the sandboxes do not:
 `CAP_SYS_CHROOT` on top of the five wall caps, so Chromium can run
 its own layer-1 sandbox as the `desk` user (operator ruling —

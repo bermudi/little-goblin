@@ -88,7 +88,7 @@ describe("codex model catalog", () => {
 		}
 	});
 
-	test("the disk cache serves a cold read without a fetch", async () => {
+	test("the disk cache serves a cold read while an offline refresh fails", async () => {
 		const dir = useHome();
 		writeAuth(dir);
 		const fx = fakeFetch();
@@ -96,13 +96,52 @@ describe("codex model catalog", () => {
 			await ensureCodexModels();
 			_resetCodexModelsForTest();
 			fx.calls.length = 0;
-			globalThis.fetch = (() => {
-				throw new Error("offline — memory cleared, disk must serve");
-			}) as unknown as typeof fetch;
-			// readDisk answers the cold read; no ensure is kicked, so the
-			// throwing fetch must never fire at all.
+			globalThis.fetch = (() => Promise.reject(new Error("offline — memory cleared, disk must serve"))) as unknown as typeof fetch;
 			const options = codexModelOptions();
 			expect(options.map((o) => o.id)).toEqual(["gpt-6.1-sol", "gpt-6-astra", "gpt-5.6-luna"]);
+			expect(await ensureCodexModels()).toEqual([
+				{ id: "gpt-6.1-sol", name: "GPT-6.1-Sol", priority: 1, contextWindow: 500000 },
+				{ id: "gpt-6-astra", name: "GPT-6 Astra", priority: 2, contextWindow: null },
+				{ id: "gpt-5.6-luna", name: null, priority: 9, contextWindow: null },
+			]);
+		} finally {
+			fx.restore();
+		}
+	});
+
+	test("a disk list refreshes after the boot fetch fails", async () => {
+		const dir = useHome();
+		writeAuth(dir);
+		const fx = fakeFetch();
+		try {
+			await ensureCodexModels();
+			_resetCodexModelsForTest();
+
+			globalThis.fetch = (() => Promise.reject(new Error("boot fetch failed"))) as unknown as typeof fetch;
+			expect(await ensureCodexModels()).toEqual([
+				{ id: "gpt-6.1-sol", name: "GPT-6.1-Sol", priority: 1, contextWindow: 500000 },
+				{ id: "gpt-6-astra", name: "GPT-6 Astra", priority: 2, contextWindow: null },
+				{ id: "gpt-5.6-luna", name: null, priority: 9, contextWindow: null },
+			]);
+
+			_resetCodexModelsForTest();
+			const updatedWire = {
+				models: [
+					...WIRE.models,
+					{ slug: "gpt-6.2-sol", display_name: "GPT-6.2-Sol", priority: 0, visibility: "list", supported_in_api: true },
+				],
+			};
+			let refreshes = 0;
+			globalThis.fetch = (() => {
+				refreshes += 1;
+				return Promise.resolve(new Response(JSON.stringify(updatedWire)));
+			}) as unknown as typeof fetch;
+
+			expect(codexModelOptions().some((option) => option.id === "gpt-6.2-sol")).toBe(false);
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			expect(refreshes).toBe(1);
+			await ensureCodexModels();
+			expect(codexModelOptions().some((option) => option.id === "gpt-6.2-sol")).toBe(true);
 		} finally {
 			fx.restore();
 		}
@@ -141,7 +180,7 @@ describe("codex model catalog", () => {
 		}
 	});
 
-	test("codexContextWindow serves the disk cache without a fetch", async () => {
+	test("codexContextWindow serves the disk cache while refreshing", async () => {
 		const dir = useHome();
 		writeAuth(dir);
 		const fx = fakeFetch();
@@ -149,12 +188,20 @@ describe("codex model catalog", () => {
 			await ensureCodexModels();
 			_resetCodexModelsForTest();
 			fx.calls.length = 0;
+			let refreshes = 0;
 			globalThis.fetch = (() => {
-				throw new Error("offline — memory cleared, disk must serve");
+				refreshes += 1;
+				return Promise.resolve(new Response(JSON.stringify({
+					models: [
+						{ slug: "gpt-6.1-sol", display_name: "GPT-6.1-Sol", priority: 1, visibility: "list", supported_in_api: true, context_window: 600000 },
+					],
+				})));
 			}) as unknown as typeof fetch;
-			// readDisk answers the cold read; no ensure is kicked, so the
-			// throwing fetch must never fire at all.
 			expect(codexContextWindow("gpt-6.1-sol")).toBe(500_000);
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			expect(refreshes).toBe(1);
+			await ensureCodexModels();
+			expect(codexContextWindow("gpt-6.1-sol")).toBe(600_000);
 		} finally {
 			fx.restore();
 		}

@@ -15,7 +15,8 @@ ENV DEBIAN_FRONTEND=noninteractive
 # fallback, dbus + at-spi2 for the accessibility tree cua-driver reads.
 # x11vnc + socat serve the app's live view: one x11vnc -inetd per
 # viewer, started by podman exec, on a socketpair socat provides (x11vnc
-# refuses a plain pipe). No port listens (design/agents.md → Live view).
+# refuses a plain pipe), under setpriv --pdeathsig KILL so it dies with
+# socat. No port listens (design/agents.md → Live view).
 RUN apt-get update && apt-get install -y --no-install-recommends \
 		xvfb xauth x11-utils \
 		xfce4-session xfwm4 xfce4-panel xfdesktop4 \

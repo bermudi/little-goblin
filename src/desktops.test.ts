@@ -1909,7 +1909,7 @@ describe("operator control and the live view", () => {
 		expect(args).toContain("desk");
 		expect(args).toContain("DISPLAY=:99");
 		expect(args).toContain(containerNameForDesktop(name));
-		expect(args.slice(-3)).toEqual(["socat", "STDIO", "EXEC:x11vnc -inetd -nopw -q -viewonly -nosel"]);
+		expect(args.slice(-3)).toEqual(["socat", "STDIO", "EXEC:setpriv --pdeathsig KILL x11vnc -inetd -nopw -q -viewonly -nosel"]);
 		stream.kill();
 		expect(await stream.exited).toEqual({ exitCode: null, stderr: "" });
 	});
@@ -1924,7 +1924,7 @@ describe("operator control and the live view", () => {
 
 		await desktops.takeControl(name);
 		const stream = await desktops.openLiveView(name, "control");
-		expect(engine.streamCalls.at(-1)!.at(-1)).toBe("EXEC:x11vnc -inetd -nopw -q");
+		expect(engine.streamCalls.at(-1)!.at(-1)).toBe("EXEC:setpriv --pdeathsig KILL x11vnc -inetd -nopw -q");
 		stream.kill();
 
 		await desktops.release(name, OPERATOR);

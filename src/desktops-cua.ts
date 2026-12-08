@@ -66,7 +66,7 @@ export type LiveViewMode = "view" | "control";
 
 export function liveViewArgv(mode: LiveViewMode): string[] {
 	const flags = ["-inetd", "-nopw", "-q", ...(mode === "view" ? ["-viewonly", "-nosel"] : [])];
-	return ["socat", "STDIO", `EXEC:x11vnc ${flags.join(" ")}`];
+	return ["socat", "STDIO", `EXEC:setpriv --pdeathsig KILL x11vnc ${flags.join(" ")}`];
 }
 
 // Chromium refuses background-injected input when its renderer isn't

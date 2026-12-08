@@ -360,6 +360,11 @@ The app shows a desktop live and lets the operator drive it.
   socat gives it a socketpair). Goblin pipes that exec to a WebSocket at
   `/api/app/desktops/<name>/stream`. No port listens in the container or
   on the host. The browser draws it with noVNC.
+- **Viewer cleanup.** x11vnc runs under `setpriv --pdeathsig KILL`, so
+  it dies when socat does. Measured on the verify image: when its client
+  is gone, x11vnc hangs in its own SIGTERM handler (SIGTERM stays
+  blocked), and socat passes no signal on when it exits on EOF. Without
+  the KILL, every closed viewer could leave an x11vnc behind.
 - **Auth.** A browser cannot put a bearer token on a WebSocket. The app
   posts to `…/ticket` with its normal auth and gets a one-use ticket that
   lives 30 s. At most 4 streams per desktop.

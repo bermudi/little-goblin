@@ -3,6 +3,8 @@ import { z } from "zod";
 import { handoverWorkSchema } from "./handover-message.ts";
 import type { WakeStore } from "./wake-store.ts";
 import { log } from "./log.ts";
+import { mailboxFilterSchema, mailboxPositionSchema, type MailboxFilter, type MailboxPosition } from "./mailbox.ts";
+import { reserveSiblingRowId } from "./sqlite.ts";
 
 export const prSnapshotSchema = z.object({
 	state: z.enum(["OPEN", "CLOSED", "MERGED"]),
@@ -21,10 +23,13 @@ export const threadCursorSchema = z.object({
 });
 export type ThreadCursor = z.infer<typeof threadCursorSchema>;
 
+export type MailWatchTarget = { kind: "mailbox"; mailbox: string; mailboxId: string; filter: MailboxFilter };
+
 export type WatchTarget =
 	| { kind: "thread"; thread: string }
 	| { kind: "pr"; repository: string; number: number }
-	| { kind: "time"; at: string };
+	| { kind: "time"; at: string }
+	| MailWatchTarget;
 export type WatchState = "active" | "fired" | "cancelled";
 interface WatchBase {
 	id: number;
@@ -38,12 +43,14 @@ interface WatchBase {
 export type Watch =
 	| (WatchBase & { target: { kind: "thread"; thread: string }; baseline: ThreadCursor })
 	| (WatchBase & { target: { kind: "pr"; repository: string; number: number }; baseline: PrSnapshot })
-	| (WatchBase & { target: { kind: "time"; at: string }; baseline: { at: string } });
+	| (WatchBase & { target: { kind: "time"; at: string }; baseline: { at: string } })
+	| (WatchBase & { target: MailWatchTarget; baseline: MailboxPosition | null });
 
 const targetSchema = z.discriminatedUnion("kind", [
 	z.object({ kind: z.literal("thread"), thread: z.string() }),
 	z.object({ kind: z.literal("pr"), repository: z.string(), number: z.number() }),
 	z.object({ kind: z.literal("time"), at: z.string() }),
+	z.object({ kind: z.literal("mailbox"), mailbox: z.email(), mailboxId: z.string(), filter: mailboxFilterSchema }),
 ]);
 const rowSchema = z.object({
 	id: z.number(),
@@ -79,27 +86,46 @@ function parseWatch(row: unknown): Watch {
 			return { ...base, target, baseline: prSnapshotSchema.parse(baseline) };
 		case "time":
 			return { ...base, target, baseline: z.object({ at: z.string() }).parse(baseline) };
+		case "mailbox":
+			return { ...base, target, baseline: mailboxPositionSchema.nullable().parse(baseline) };
 	}
 }
 
+const watchFields = `id, conversation_id, target_json, reason, baseline_json, state,
+	created_at, fired_at, cancelled_at, handover_roots_json`;
+
 export function ensureWatchesSchema(db: Database): void {
-	db.run(`CREATE TABLE IF NOT EXISTS watches (
-		id INTEGER PRIMARY KEY AUTOINCREMENT,
-		conversation_id TEXT NOT NULL REFERENCES conversations(id),
-		target_json TEXT NOT NULL,
-		reason TEXT NOT NULL,
-		baseline_json TEXT NOT NULL,
-		state TEXT NOT NULL CHECK (state IN ('active','fired','cancelled')),
-		created_at TEXT NOT NULL,
-		fired_at TEXT,
-		cancelled_at TEXT,
-		handover_roots_json TEXT
-	)`);
-	if (!db.query<{ name: string }, []>("PRAGMA table_info(watches)").all().some(({ name }) => name === "handover_roots_json")) {
-		db.run("ALTER TABLE watches ADD COLUMN handover_roots_json TEXT");
-	}
-	db.run("CREATE INDEX IF NOT EXISTS watches_state_id ON watches(state, id)");
-	db.run("CREATE INDEX IF NOT EXISTS watches_conversation_state ON watches(conversation_id, state, id)");
+	db.transaction(() => {
+		const needsMigration = db.query("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'mailbox_watches'").get() === null;
+		for (const table of ["watches", "mailbox_watches"] as const) {
+			const legacy = table === "watches";
+			db.run(`CREATE TABLE IF NOT EXISTS ${table} (
+				id INTEGER PRIMARY KEY ${legacy ? "AUTOINCREMENT" : ""},
+				conversation_id TEXT NOT NULL REFERENCES conversations(id) ${legacy ? "" : "ON DELETE CASCADE"},
+				target_json TEXT NOT NULL,
+				reason TEXT NOT NULL,
+				baseline_json TEXT NOT NULL,
+				state TEXT NOT NULL CHECK (state IN ('active','fired','cancelled')),
+				created_at TEXT NOT NULL,
+				fired_at TEXT,
+				cancelled_at TEXT,
+				handover_roots_json TEXT
+			)`);
+			db.run(`CREATE INDEX IF NOT EXISTS ${table}_state_id ON ${table}(state, id)`);
+			db.run(`CREATE INDEX IF NOT EXISTS ${table}_conversation_state ON ${table}(conversation_id, state, id)`);
+		}
+		if (!db.query<{ name: string }, []>("PRAGMA table_info(watches)").all().some(({ name }) => name === "handover_roots_json")) {
+			db.run("ALTER TABLE watches ADD COLUMN handover_roots_json TEXT");
+		}
+		if (needsMigration) {
+			const where = "CASE WHEN json_valid(target_json) THEN json_extract(target_json, '$.kind') END = 'mailbox'";
+			const moved = db.run(`INSERT INTO mailbox_watches (${watchFields}) SELECT ${watchFields} FROM watches WHERE ${where}`).changes;
+			if (moved > 0) {
+				db.run(`DELETE FROM watches WHERE ${where}`);
+				log.info("mailbox watches moved out of legacy watches", { count: moved });
+			}
+		}
+	}).immediate();
 }
 
 export interface Watches {
@@ -114,36 +140,44 @@ export interface Watches {
 }
 
 export function makeWatches(db: Database, now: () => Date): Watches {
-	const select = db.query<Row, [number]>("SELECT * FROM watches WHERE id = ?");
+	const all = `(SELECT ${watchFields} FROM watches UNION ALL SELECT ${watchFields} FROM mailbox_watches)`;
+	const select = db.query<Row, [number]>(`SELECT * FROM ${all} WHERE id = ?`);
 	function add(input: Parameters<Watches["add"]>[0]): Watch {
 		const result = db.transaction(() => {
 			const n = db.query<{ n: number }, [string]>(
-				"SELECT COUNT(*) AS n FROM watches WHERE conversation_id = ? AND state = 'active'",
+				`SELECT COUNT(*) AS n FROM ${all} WHERE conversation_id = ? AND state = 'active'`,
 			).get(input.conversationId)?.n ?? 0;
 			if (n >= 32) throw new Error("a conversation can have at most 32 active watches");
 			const createdAt = now().toISOString();
-			const inserted = db.query<{ id: number }, [string, string, string, string, string, string | null]>(
-				"INSERT INTO watches (conversation_id,target_json,reason,baseline_json,state,created_at,handover_roots_json) VALUES (?,?,?,?,'active',?,?) RETURNING id",
-			).get(input.conversationId, JSON.stringify(input.target), input.reason, JSON.stringify(input.baseline), createdAt,
+			const mailbox = input.target.kind === "mailbox";
+			const table = mailbox ? "mailbox_watches" : "watches";
+			const id = mailbox ? reserveSiblingRowId(db, "watches") : null;
+			const inserted = db.query<Row, [number | null, string, string, string, string, string, string | null]>(
+				`INSERT INTO ${table} (id,conversation_id,target_json,reason,baseline_json,state,created_at,handover_roots_json)
+				 VALUES (?,?,?,?,?,'active',?,?) RETURNING *`,
+			).get(id, input.conversationId, JSON.stringify(input.target), input.reason, JSON.stringify(input.baseline), createdAt,
 				input.handoverRoots?.length ? JSON.stringify(input.handoverRoots) : null);
 			if (inserted === null) throw new Error("watch insert returned no row");
 			log.info("watch added", { watch: inserted.id, conversation: input.conversationId, target: input.target.kind });
-			return parseWatch(select.get(inserted.id));
-		})();
+			return parseWatch(inserted);
+		}).immediate();
 		return result;
 	}
+	const cancelIn = (table: "watches" | "mailbox_watches", id: number, conversationId: string, at: string) =>
+		db.query(`UPDATE ${table} SET state='cancelled', cancelled_at=? WHERE id=? AND conversation_id=? AND state='active'`)
+			.run(at, id, conversationId).changes > 0;
 	return {
 		add,
 		get(id) { const row = select.get(id); return row === null ? null : parseWatch(row); },
 		active() {
-			return db.query<Row, []>("SELECT * FROM watches WHERE state = 'active' ORDER BY id").all().map(parseWatch);
+			return db.query<Row, []>(`SELECT * FROM ${all} WHERE state = 'active' ORDER BY id`).all().map(parseWatch);
 		},
 		forConversation(id) {
-			return db.query<Row, [string]>("SELECT * FROM watches WHERE conversation_id = ? AND state = 'active' ORDER BY id").all(id).map(parseWatch);
+			return db.query<Row, [string]>(`SELECT * FROM ${all} WHERE conversation_id = ? AND state = 'active' ORDER BY id`).all(id).map(parseWatch);
 		},
 		cancel(id, conversationId) {
-			const changed = db.query("UPDATE watches SET state='cancelled', cancelled_at=? WHERE id=? AND conversation_id=? AND state='active'")
-				.run(now().toISOString(), id, conversationId).changes > 0;
+			const at = now().toISOString();
+			const changed = cancelIn("watches", id, conversationId, at) || cancelIn("mailbox_watches", id, conversationId, at);
 			if (changed) log.info("watch cancelled", { watch: id, conversation: conversationId });
 			return changed;
 		},
@@ -152,7 +186,8 @@ export function makeWatches(db: Database, now: () => Date): Watches {
 				const row = select.get(id);
 				if (row === null || row.state !== "active") return false;
 				const watch = parseWatch(row);
-				const changed = db.query("UPDATE watches SET state='fired', fired_at=? WHERE id=? AND state='active'")
+				const table = watch.target.kind === "mailbox" ? "mailbox_watches" : "watches";
+				const changed = db.query(`UPDATE ${table} SET state='fired', fired_at=? WHERE id=? AND state='active'`)
 					.run(now().toISOString(), id).changes > 0;
 				if (!changed) return false;
 				wakes.record({

@@ -241,6 +241,7 @@ export function authReferences(config: Config): Set<string> {
 		refs.add(config.mail.clientSecretAuth);
 		refs.add(config.mail.sendAuth);
 	}
+	if (config.mailbox) refs.add(config.mailbox.passwordAuth);
 	return refs;
 }
 

@@ -35,6 +35,7 @@ test("descriptors pin the tool policy lists", () => {
 			"handover",
 			"history_search",
 			"mail",
+			"mailbox",
 			"memory_reflect",
 			"memory_search",
 			"note",
@@ -45,7 +46,7 @@ test("descriptors pin the tool policy lists", () => {
 			"speak",
 		].sort(),
 	);
-	expect(names((p) => p.output === "untrusted")).toEqual(["fetch", "search", "web_search"]);
+	expect(names((p) => p.output === "untrusted")).toEqual(["fetch", "mailbox", "search", "web_search"]);
 	expect(names((p) => p.composes)).toEqual(["bash", "script"]);
 	expect(names((p) => p.command)).toEqual([
 		"history_search",

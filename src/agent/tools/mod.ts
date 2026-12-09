@@ -17,6 +17,7 @@ import { type HistorySearchDeps, historySearchTool } from "./history.ts";
 import { type ImageToolDeps, imageTool } from "./image.ts";
 import type { MailToolDeps } from "./mail.ts";
 import { mailTool } from "./mail.ts";
+import { mailboxTool, type MailboxToolDeps } from "./mailbox.ts";
 import type { MemorySearchDeps } from "./memory.ts";
 import { memorySearchTool } from "./memory.ts";
 import { memoryReflectTool } from "./memory-reflect.ts";
@@ -100,6 +101,7 @@ export interface MakeToolsOptions {
 	transcribe?: TranscribeToolDeps | undefined;
 	delegate?: DelegateToolDeps | undefined;
 	mail?: MailToolDeps | undefined;
+	mailbox?: MailboxToolDeps | undefined;
 	history?: HistorySearchDeps | undefined;
 	note?: NoteToolDeps | undefined;
 	vision?: VisionToolDeps | undefined;
@@ -148,6 +150,7 @@ export function makeTools(options: MakeToolsOptions): Tools {
 		transcribe,
 		delegate,
 		mail,
+		mailbox,
 		history,
 		note,
 		vision,
@@ -194,6 +197,7 @@ export function makeTools(options: MakeToolsOptions): Tools {
 		...(ask ? { ask: askTool(ask) } : {}),
 		...(delegate ? { delegate: delegateTool(delegate) } : {}),
 		...(mail ? { mail: mailTool(mail) } : {}),
+		...(mailbox ? { mailbox: mailboxTool(mailbox) } : {}),
 		...(file ? { send_file: sendFileTool(cwd, file.deliver) } : {}),
 		...(artifact ? { artifact: artifactTool(artifact) } : {}),
 		...(memory

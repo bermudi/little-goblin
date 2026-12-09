@@ -18,6 +18,7 @@ const row: OutboxEntry = {
 	cc: [],
 	subject: "hi",
 	body: "hello",
+	sender: null,
 	replyToId: null,
 	target: "app:app-1",
 	chatId: 0,

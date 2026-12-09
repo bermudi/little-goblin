@@ -438,6 +438,7 @@ export function MailApprovalCard({
 	);
 	const facts = (
 		<div className="approval-facts">
+			<span>From: {draft.from ?? "Gmail"}</span>
 			<span>To: {draft.to.join(", ")}</span>
 			{draft.cc.length > 0 && <span>Cc: {draft.cc.join(", ")}</span>}
 			<span>Subject: {draft.subject || "(no subject)"}</span>
@@ -449,8 +450,9 @@ export function MailApprovalCard({
 		<>
 			{sending && (
 				<p role="alert">
-					This send may still be in progress or may have completed. Check Gmail Sent before
-					cancelling or re-queueing; cancelling an abandoned send does not prove it was unsent.
+					This send may still be in progress or may have completed; {draft.sendCheck
+						?? "verify delivery before cancelling or re-queuing"}.
+					Cancelling an abandoned send does not prove it was unsent.
 				</p>
 			)}
 			{form !== null && !sending ? (
@@ -478,7 +480,10 @@ export function MailApprovalCard({
 						ref={sendButton}
 						type="button"
 						disabled={sending || decision.busy}
-						onClick={() => act({ action: "send" })}
+						onClick={() => act({
+							action: "send",
+							...(draft.draftVersion === undefined ? {} : { draftVersion: draft.draftVersion }),
+						})}
 					>
 						Send
 					</button>

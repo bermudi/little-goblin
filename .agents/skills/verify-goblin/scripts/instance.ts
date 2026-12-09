@@ -29,6 +29,7 @@ import { z } from "zod";
 import { nextLogName, startupAction, withNameLock } from "./coordination.ts";
 import { hcSessionForHome, stopHcCore } from "../../../../src/hc.ts";
 import { fakeTaskShare, prepareFakeTaskPass } from "../../../../src/testkit/prepare-fake-task-pass.ts";
+import { fakeMailboxAddress, fixtureCa, fixturePorts, fixturePortsSchema, prepareFakeMailbox } from "./fake-mailbox.ts";
 
 const REPO = resolve(import.meta.dir, "../../../..");
 const SCRATCH = join(tmpdir(), "goblin-verify");
@@ -47,12 +48,14 @@ const stateSchema = z.object({
 	fakePid: z.number().int().positive(),
 	hcSession: z.string().optional(),
 	fakeMail: z.boolean().default(false),
+	fakeMailbox: z.boolean().default(false),
 	fakeTaskPass: z.boolean().default(false),
 	desktops: z.boolean().default(false),
 	realModel: z.boolean().default(false),
 });
 type State = z.infer<typeof stateSchema>;
 const fakeMail = process.env.GOBLIN_VERIFY_MAIL === "1";
+const fakeMailbox = process.env.GOBLIN_VERIFY_MAILBOX === "1";
 
 function note(message: string): void {
 	process.stderr.write(`[verify-goblin] ${message}\n`);
@@ -127,6 +130,7 @@ function ownsPid(pid: number, marker: string): boolean {
 
 interface IsolationFlags {
 	fakeMail: boolean;
+	fakeMailbox: boolean;
 	fakeTaskPass: boolean;
 	delegation: boolean;
 	desktops: boolean;
@@ -142,6 +146,7 @@ function isolatedEnv(home: string, name: string, flags: IsolationFlags): Record<
 		GOBLIN_VERIFY_INSTANCE: name,
 		TMPDIR: join(home, "tmp"),
 		...(flags.fakeMail ? { GOBLIN_VERIFY_MAIL: "1" } : {}),
+		...(flags.fakeMailbox ? { GOBLIN_VERIFY_MAILBOX: "1", NODE_EXTRA_CA_CERTS: fixtureCa(home) } : {}),
 		...(flags.delegation
 			? {
 					CODEX_HOME: join(home, "user-home", ".codex"),
@@ -204,6 +209,16 @@ function seedHome(home: string, fakePort: number): void {
 			sendAuth: "fixture-send-refresh",
 		} } : {}),
 	};
+	if (fakeMailbox) {
+		const ports = fixturePortsSchema.parse(JSON.parse(readFileSync(fixturePorts(home), "utf8")));
+		config.mailbox = {
+			address: fakeMailboxAddress,
+			login: fakeMailboxAddress,
+			passwordAuth: "fixture-mailbox-password",
+			imap: { host: "localhost", port: ports.imap, encryption: "tls" },
+			smtp: { host: "localhost", port: ports.smtp, encryption: "tls" },
+		};
+	}
 	if (process.env.GOBLIN_TRY_TASK_SECRETS === "1") {
 		prepareFakeTaskPass(home);
 		config.taskSecretVaultShareId = fakeTaskShare;
@@ -260,6 +275,7 @@ function seedHome(home: string, fakePort: number): void {
 			JSON.stringify({ name: "fixture-client-secret", value: "fixture-client-secret" }),
 			JSON.stringify({ name: "fixture-send-refresh", value: "fixture-send-refresh" }),
 		] : []),
+		...(fakeMailbox ? [JSON.stringify({ name: "fixture-mailbox-password", value: `!${join(home, "pass-keys")} get fake-mailbox PASSWORD` })] : []),
 		...(tryAuthRecord !== null ? [JSON.stringify(tryAuthRecord)] : []),
 	];
 	writeFileSync(join(home, "auth.jsonl"), `${authLines.join("\n")}\n`, {
@@ -303,8 +319,10 @@ function copyRealDb(home: string): void {
 	try {
 		copy.run("PRAGMA foreign_keys = ON");
 		for (const sql of SCRUB) copy.run(sql);
-		if (copy.query("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'app_android_push_devices'").get()) {
-			copy.run("DELETE FROM app_android_push_devices");
+		for (const table of ["app_android_push_devices", "smtp_outbox"] as const) {
+			if (copy.query("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(table)) {
+				copy.run(`DELETE FROM ${table}`);
+			}
 		}
 	} finally {
 		copy.close();
@@ -438,6 +456,7 @@ async function restartUnlocked(name: string, kill: boolean): Promise<string | nu
 	note(`old logs kept as ${stdoutPath} and ${stderrPath}`);
 	const env = isolatedEnv(home, name, {
 		fakeMail: state.fakeMail,
+		fakeMailbox: state.fakeMailbox,
 		fakeTaskPass: state.fakeTaskPass,
 		delegation: state.hcSession !== undefined,
 		desktops: state.desktops,
@@ -461,6 +480,7 @@ async function restartUnlocked(name: string, kill: boolean): Promise<string | nu
 		goblinPid: goblin.pid,
 		fakePid: state.fakePid,
 		fakeMail: state.fakeMail,
+		fakeMailbox: state.fakeMailbox,
 		fakeTaskPass: state.fakeTaskPass,
 		desktops: state.desktops,
 		realModel: state.realModel,
@@ -473,7 +493,8 @@ async function restartUnlocked(name: string, kill: boolean): Promise<string | nu
 }
 
 async function upUnlocked(name: string, real: { conversation: string | null } | null): Promise<void> {
-	if (fakeMail && real !== null) fail("the mail fixture cannot run with a copy of the real database");
+	if ((fakeMail || fakeMailbox) && real !== null) fail("mail fixtures cannot run with a copy of the real database");
+	if (fakeMailbox && process.env.GOBLIN_TRY_MODEL !== undefined) fail("the mailbox fixture requires the fake model");
 	const current = checkoutIdentity();
 	const fakeTaskPass = process.env.GOBLIN_TRY_TASK_SECRETS === "1";
 	const desktops = process.env.GOBLIN_TRY_DESKTOPS === "1";
@@ -482,6 +503,7 @@ async function upUnlocked(name: string, real: { conversation: string | null } | 
 	if (existing !== null) {
 		if (ownsPid(existing.goblinPid, `GOBLIN_VERIFY_INSTANCE=${name}`)) {
 			if (startupAction(existing, current) === "reuse" && existing.fakeMail === fakeMail &&
+				existing.fakeMailbox === fakeMailbox &&
 				existing.fakeTaskPass === fakeTaskPass && existing.desktops === desktops && existing.realModel === realModel) {
 				note(`${name} reused: same checkout, commit, and dirty state`);
 				process.stdout.write(`${existing.url}\n`);
@@ -510,9 +532,11 @@ async function upUnlocked(name: string, real: { conversation: string | null } | 
 	prepareCheckout();
 	const home = join(SCRATCH, name);
 	mkdirSync(home, { recursive: true });
+	if (fakeMailbox) prepareFakeMailbox(home);
 	mkdirSync(evidenceDir(name), { recursive: true });
 	const env = isolatedEnv(home, name, {
 		fakeMail,
+		fakeMailbox,
 		fakeTaskPass,
 		delegation: process.env.GOBLIN_VERIFY_DELEGATION === "1",
 		desktops,
@@ -552,6 +576,7 @@ async function upUnlocked(name: string, real: { conversation: string | null } | 
 			goblinPid: goblin.pid,
 			fakePid: fake.pid,
 			fakeMail,
+			fakeMailbox,
 			fakeTaskPass,
 			desktops,
 			realModel,

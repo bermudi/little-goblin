@@ -277,6 +277,21 @@ export const mailConfigSchema = z
 	.strict();
 export type MailConfig = z.infer<typeof mailConfigSchema>;
 
+const mailboxServerSchema = z.strictObject({
+	host: z.hostname(),
+	port: z.number().int().min(1).max(65535),
+	encryption: z.enum(["tls", "starttls"]),
+});
+
+export const mailboxConfigSchema = z.strictObject({
+	address: z.email().max(320),
+	login: z.string().min(1).max(320).regex(/^[^\r\n\0]+$/),
+	passwordAuth: z.string().min(1),
+	imap: mailboxServerSchema,
+	smtp: mailboxServerSchema,
+});
+export type MailboxConfig = z.infer<typeof mailboxConfigSchema>;
+
 // Guest answering in third-party chats — absent = intake off entirely; hand-edited only.
 export const guestConfigSchema = z
 	.object({
@@ -738,6 +753,7 @@ export const configSchema = z
 			.optional(),
 		// Hand-edited only, like delegation.
 		mail: mailConfigSchema.optional(),
+		mailbox: mailboxConfigSchema.optional(),
 		// Sandboxed execution — hand-edited only; live-read per turn so a
 		// save mounts/unmounts the tool on the next turn.
 		sandbox: z

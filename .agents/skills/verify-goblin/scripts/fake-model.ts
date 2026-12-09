@@ -5,10 +5,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { fakeGmailMcp } from "../../../../src/testkit/fake-gmail-mcp.ts";
+import { makeFakeMailbox } from "./fake-mailbox.ts";
 
 const portFile = z.string().min(1).parse(process.argv[2]);
 const gmail = process.env.GOBLIN_VERIFY_MAIL === "1"
 	? fakeGmailMcp({ onEvent: (event) => process.stdout.write(`gmail-mcp ${event}\n`) })
+	: null;
+const mailbox = process.env.GOBLIN_VERIFY_MAILBOX === "1"
+	? await makeFakeMailbox(z.string().min(1).parse(process.env.GOBLIN_HOME))
 	: null;
 
 const requestSchema = z.object({
@@ -301,6 +305,7 @@ const server = Bun.serve({
 		const { pathname } = new URL(req.url);
 		process.stdout.write(`${req.method} ${pathname}\n`);
 		if (gmail !== null && (pathname === "/token" || pathname === "/mcp/v1")) return gmail.fetch(req);
+		if (mailbox !== null && pathname === "/fixture-mailbox") return mailbox.fetch(req);
 		if (req.method === "POST" && pathname === "/api/alpha/decisions") {
 			const body = z
 				.object({
@@ -317,6 +322,11 @@ const server = Bun.serve({
 				})
 				.safeParse(await req.json().catch(() => null));
 			if (!body.success) return Response.json({ error: "bad request" }, { status: 400 });
+			if (mailbox !== null && body.data.questions["injection"] !== undefined) {
+				return Response.json({
+					answers: { injection: { type: "noul", noul: 0.02 }, severity: { type: "noul", noul: 0.01 } },
+				});
+			}
 			let next: string;
 			try {
 				const state = z.object({ next: z.string() }).parse(JSON.parse(body.data.state));

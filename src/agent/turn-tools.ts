@@ -24,6 +24,7 @@ import type { ProgramsStore } from "../programs.ts";
 import type { Sandboxes } from "../sandboxes.ts";
 import type { Desktops } from "../desktops.ts";
 import type { MailApproval } from "../mail-approval.ts";
+import type { MailboxToolDeps } from "./tools/mailbox.ts";
 import type { ProgramApproval } from "../program-approval.ts";
 import { targetOf } from "../targets.ts";
 import { synthesizeSpeech } from "./tts.ts";
@@ -80,6 +81,7 @@ export interface TurnToolsDeps {
 	// Only the approval gate's request closure — the send credential
 	// lives behind the taps.
 	mail: Pick<MailApproval, "requestDraft">;
+	mailbox?: Omit<MailboxToolDeps, "conversationId" | "requestDraft" | "handoverRoots">;
 	programApproval: Pick<ProgramApproval, "requestApproval">;
 	visionDepsFor(conv: Conversation): VisionToolDeps | undefined;
 	sandboxes: Sandboxes;
@@ -146,6 +148,9 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 		const channel = channelOf(conv.id);
 		const handovers = channel === "app" && conv.persona === "personal" &&
 			conv.agentType === null && conv.parentId === null ? deps.handovers : undefined;
+		const watchHandover = handovers !== undefined && context !== undefined
+			? { handoverRoots: () => handovers.rootsOf({ source: conv, ...context }) }
+			: {};
 		const workdir = conversationWorkdir(store, conv, snapshot);
 		const bashDescriptionCwd = bashDeclarationWorkdir(workdir, snapshot);
 		const delegate = delegateDeps(conv, workdir);
@@ -160,9 +165,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 				showThread: (thread, messages) => deps.t3.showThread(thread, messages),
 				readPr: (repository, number) => deps.github.readPr(repository, number),
 				now: deps.now,
-				...(handovers !== undefined && context !== undefined
-					? { handoverRoots: () => handovers.rootsOf({ source: conv, ...context }) }
-					: {}),
+				...watchHandover,
 			},
 			post: { posts: deps.posts, conversationId: conv.id },
 			ask: channel === "app" && conv.agentType === null
@@ -265,6 +268,11 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 							},
 						}
 					: undefined,
+			mailbox: channel === "app" && conv.persona === "personal" && conv.agentType === null &&
+				deps.mailbox !== undefined &&
+				(frozen.mailbox === "kept" || (frozen.mailbox === "open" && deps.mailbox.reader() !== null))
+				? { ...deps.mailbox, conversationId: conv.id, requestDraft: mail.requestDraft, ...watchHandover }
+				: undefined,
 			history: {
 				store,
 				conversationId: conv.id,

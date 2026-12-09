@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { describeMailDecision } from "../mail-approval.ts";
+import { describeMailDecision, sendCheck } from "../mail-approval.ts";
+import { mailDraftVersion } from "../mail-outbox.ts";
 import { gmailMailChoice } from "../mail-mcp.ts";
 import { refusalText } from "../program-approval.ts";
 import { APP_ACTOR } from "../targets.ts";
@@ -14,7 +15,8 @@ const programDecisionBody = z.object({
 });
 
 const mailDecisionBody = z.discriminatedUnion("action", [
-	z.strictObject({ action: z.enum(["send", "cancel"]) }),
+	z.strictObject({ action: z.literal("send"), draftVersion: z.string().regex(/^[a-f0-9]{64}$/).optional() }),
+	z.strictObject({ action: z.literal("cancel") }),
 	z.strictObject({ action: z.literal("answer"), formId: z.uuid(), choice: gmailMailChoice }),
 ]);
 const botDecisionBody = z.strictObject({ action: z.enum(["approve", "decline"]) });
@@ -53,6 +55,8 @@ export function approvalsBody(
 		}),
 		mail: deps.approvals.mail.pending().map((row) => ({
 			id: row.id,
+			...(row.sender === null ? {} : { from: row.sender.address, draftVersion: mailDraftVersion(row) }),
+			...(row.status === "sending" ? { sendCheck: sendCheck(row, "unresolved") } : {}),
 			to: row.to,
 			cc: row.cc,
 			subject: row.subject,
@@ -173,6 +177,7 @@ export async function handleApprovalsRoute(
 			Number(mailApprovalMatch[1]),
 			body.action === "answer" ? { formId: body.formId, choice: body.choice } : body.action,
 			APP_ACTOR,
+			body.action === "send" && body.draftVersion !== undefined ? { draftVersion: body.draftVersion } : undefined,
 		);
 		const message = describeMailDecision(outcome);
 		const response: AppMailDecisionResponse = outcome.kind === "form"

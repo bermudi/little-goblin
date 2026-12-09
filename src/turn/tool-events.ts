@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { policyOf } from "../agent/tool-policy.ts";
+import { policyOf, toolLogArgument } from "../agent/tool-policy.ts";
 import { log } from "../log.ts";
 import { summarize, toolOk, type EvidenceLimits, type ToolCallDigest } from "../reviewer-evidence.ts";
 
@@ -60,7 +60,7 @@ export function noteToolInput(
 	log.info("tool call", {
 		conversation: deps.convId,
 		tool: toolName,
-		arg: JSON.stringify(input).slice(0, 200),
+		arg: toolLogArgument(toolName, input),
 	});
 }
 
@@ -73,7 +73,7 @@ export function noteToolInputRejected(
 	log.warn("tool call rejected", {
 		conversation: deps.convId,
 		tool: toolName,
-		arg: JSON.stringify(input ?? null).slice(0, 200),
+		arg: toolLogArgument(toolName, input),
 		error: errorText.slice(0, 300),
 	});
 	deps.onCompleted(toolName, input, errorText, true);

@@ -182,6 +182,7 @@ describe("toolNames ↔ makeTools", () => {
 				workspaceDir: "/tmp",
 			} as unknown as DelegateToolDeps,
 			mail: {} as unknown as MailToolDeps,
+			mailbox: {} as never,
 			history: {} as unknown as HistorySearchDeps,
 			// Mounted so the wire-schema invariant covers vision too.
 			vision: {} as unknown as VisionToolDeps,

@@ -16,6 +16,49 @@ function store(): OutboxStore {
 }
 
 describe("mail outbox", () => {
+	test("a rolled-back outbox can list and claim Gmail drafts but cannot see SMTP drafts", () => {
+		const path = tmpDb("goblin-outbox-rollback-");
+		const draft = { to: ["a@example.test"], subject: "fixture", body: "body", address: ADDRESS };
+		const sender = { address: "goblin@example.test", id: "a".repeat(64) };
+		const newer = openOutbox(path);
+		const smtp = newer.queue({ ...draft, sender }, NOW);
+		const gmail = newer.queue(draft, NOW);
+		const uncertain = newer.queue({ ...draft, sender }, NOW);
+		expect(newer.claimSend(uncertain.id)).toBe(true);
+		newer.close();
+
+		const older = new Database(path);
+		let afterRollback: number;
+		try {
+			const pending = older.query<{ id: number }, []>("SELECT * FROM mail_outbox WHERE status IN ('pending', 'sending') ORDER BY id");
+			const get = older.query("SELECT * FROM mail_outbox WHERE id = ?");
+			const claim = older.query("UPDATE mail_outbox SET status = 'sending' WHERE id = ? AND status = 'pending'");
+			expect(pending.all().map(({ id }) => id)).toEqual([gmail.id]);
+			expect(get.get(smtp.id)).toBeNull();
+			expect(get.get(uncertain.id)).toBeNull();
+			expect(claim.run(smtp.id).changes).toBe(0);
+			expect(claim.run(gmail.id).changes).toBe(1);
+			afterRollback = Number(older.query(`INSERT INTO mail_outbox
+				(to_json, subject, body, target, status, created_at, expires_at)
+				VALUES ('["a@example.test"]','fixture','body','app/chat-1','pending',?,?)`)
+				.run(NOW.toISOString(), gmail.expiresAt).lastInsertRowid);
+			expect(afterRollback).toBeGreaterThan(uncertain.id);
+		} finally {
+			older.close();
+		}
+		const upgraded = openOutbox(path);
+		try {
+			expect(upgraded.pending().map(({ id, status, sender }) => [id, status, sender?.address])).toEqual([
+				[smtp.id, "pending", sender.address], [gmail.id, "sending", undefined],
+				[uncertain.id, "sending", sender.address], [afterRollback, "pending", undefined],
+			]);
+			expect(upgraded.completeSend(uncertain.id, "smtp-fixture", NOW)).toBe(true);
+			expect(upgraded.get(uncertain.id)?.sentId).toBe("smtp-fixture");
+		} finally {
+			upgraded.close();
+		}
+	});
+
 	test("queue writes a pending row with a 24h fuse", () => {
 		const s = store();
 		const row = s.queue({ to: ["a@x.com"], subject: "hi", body: "hello", address: ADDRESS }, NOW);

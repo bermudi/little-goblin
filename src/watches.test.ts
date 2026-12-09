@@ -1,5 +1,8 @@
+import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
+import { z } from "zod";
 import { openStore } from "./conversation.ts";
+import { tmpDb } from "./testkit.ts";
 import { openWakeStore } from "./wake-store.ts";
 import { makeWatches } from "./watches.ts";
 import type { Config } from "./config-schema.ts";
@@ -19,6 +22,57 @@ const appConfig = {
 } as unknown as Config;
 
 describe("watches store", () => {
+	test("rolled-back watch readers still load thread, PR and time watches and cannot see mailbox watches", () => {
+		const path = tmpDb("goblin-watches-rollback-");
+		const store = openStore(path);
+		const conv = store.resolve({ kind: "dm", chatId: 15 }, "/tmp");
+		const at = "2026-11-22T00:00:00.000Z";
+		const now = () => new Date(at);
+		const watches = makeWatches(store.db, now);
+		const options = { conversationId: conv.id, reason: "rollback test" };
+		const other = [
+			watches.add({ ...options, target: { kind: "thread", thread: "fixture" }, baseline: { status: "idle", latestRunId: null, itemCount: 2 } }),
+			watches.add({ ...options, target: { kind: "pr", repository: "test/fixture", number: 1 }, baseline: { state: "OPEN", headSha: "fixture", checks: [] } }),
+			watches.add({ ...options, target: { kind: "time", at }, baseline: { at } }),
+		];
+		const mailbox = watches.add({
+			...options, target: { kind: "mailbox", mailbox: "goblin@example.test", mailboxId: "fixture", filter: {} },
+			baseline: { validity: "101", uidNext: 2 },
+		});
+		store.close();
+
+		const legacyTarget = z.discriminatedUnion("kind", [
+			z.object({ kind: z.literal("thread"), thread: z.string() }),
+			z.object({ kind: z.literal("pr"), repository: z.string(), number: z.number() }),
+			z.object({ kind: z.literal("time"), at: z.string() }),
+		]);
+		const parse = ({ target_json }: { target_json: string }) => legacyTarget.parse(JSON.parse(target_json));
+		const older = new Database(path);
+		let afterRollback: number;
+		try {
+			const active = older.query<{ target_json: string }, []>("SELECT * FROM watches WHERE state = 'active' ORDER BY id");
+			const forConversation = older.query<{ target_json: string }, [string]>("SELECT * FROM watches WHERE conversation_id = ? AND state = 'active' ORDER BY id");
+			expect(active.all().map(parse)).toEqual(other.map(({ target }) => target));
+			expect(forConversation.all(conv.id).map(parse)).toEqual(other.map(({ target }) => target));
+			expect(older.query("SELECT * FROM watches WHERE id = ?").get(mailbox.id)).toBeNull();
+			afterRollback = Number(older.query(`INSERT INTO watches
+				(conversation_id,target_json,reason,baseline_json,state,created_at) VALUES (?,?,?,?,'active',?)`)
+				.run(conv.id, JSON.stringify({ kind: "time", at }), "added after rollback", JSON.stringify({ at }), at).lastInsertRowid);
+			expect(afterRollback).toBeGreaterThan(mailbox.id);
+		} finally {
+			older.close();
+		}
+		const upgraded = openStore(path);
+		try {
+			const current = makeWatches(upgraded.db, now);
+			expect(current.forConversation(conv.id).map(({ id }) => id)).toEqual([...other.map(({ id }) => id), mailbox.id, afterRollback]);
+			upgraded.deleteConversation(conv.id);
+			expect(current.get(mailbox.id)).toBeNull();
+		} finally {
+			upgraded.close();
+		}
+	});
+
 	test("adds, lists and cancels only within the conversation; caps active rows", () => {
 		const store = openStore(":memory:");
 		try {

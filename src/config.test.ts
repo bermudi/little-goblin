@@ -940,7 +940,7 @@ describe("goblin.json5", () => {
 		const base = `{providers:{zai:{kind:"openai-compatible",baseUrl:"https://api.z.ai/v4",auth:"zai"}},model:"zai/glm-4.6",operators:[7]`;
 		writeFileSync(join(dir, "goblin.json5"), `${base},desktops:{max:5}}`);
 		expect(loadConfig()!.desktops).toEqual({
-			image: "localhost/goblin-desktop:1",
+			image: "localhost/goblin-desktop:2",
 			max: 5,
 			idleHours: 24,
 			memory: "3g",

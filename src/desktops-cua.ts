@@ -62,6 +62,13 @@ export const SESSION_ENV = {
 } as const;
 export const EXEC_OPTS = { timeoutMs: 60_000, maxOutput: 4 * 1024 * 1024 } as const;
 
+export type LiveViewMode = "view" | "control";
+
+export function liveViewArgv(mode: LiveViewMode): string[] {
+	const flags = ["-inetd", "-nopw", "-q", ...(mode === "view" ? ["-viewonly", "-nosel"] : [])];
+	return ["socat", "STDIO", `EXEC:setpriv --pdeathsig KILL x11vnc ${flags.join(" ")}`];
+}
+
 // Chromium refuses background-injected input when its renderer isn't
 // the focused surface. AT-SPI tools (invoke_menu, set_window_frame,
 // bring_to_front) take no delivery_mode; set_value is AT-SPI

@@ -1,3 +1,4 @@
+import type { Server, WebSocketHandler } from "bun";
 import type { Program, ProgramsStore } from "../programs.ts";
 import type { System1Client } from "../system1.ts";
 import type { DelegationsStore } from "../delegations.ts";
@@ -9,7 +10,14 @@ import { validateInitData, type InitDataResult } from "./auth.ts";
 import type { OperatorDeps } from "./operator-deps.ts";
 import { handleOperatorRoute } from "./operator.ts";
 
-export interface HttpDeps extends OperatorDeps {
+export interface HttpStreams<T> {
+	isStreamPath(pathname: string): boolean;
+	upgrade(req: Request, url: URL, server: Server<T>): Response | undefined;
+	websocket: WebSocketHandler<T>;
+	stop(): void;
+}
+
+export interface HttpDeps<T = undefined> extends OperatorDeps {
 	/** Absent when Telegram is disabled: /app stays live, while the
 	 * Telegram mini-app door and its /api tails answer an explicit 503. */
 	botToken?: string | undefined;
@@ -25,6 +33,7 @@ export interface HttpDeps extends OperatorDeps {
 	};
 	checkInjection?: { gate: Pick<System1Client, "decide"> };
 	appApi?: (req: Request, url: URL) => Promise<Response>;
+	streams?: HttpStreams<T>;
 	appDistDir?: string;
 }
 
@@ -69,7 +78,7 @@ const OPERATOR_TAILS: Record<string, string> = {
 const HOOK_BODY_CAP = 32 * 1024;
 const HOOK_THROTTLE_MS = 60_000;
 
-export function startHttp(deps: HttpDeps): { port: number; stop(): void } {
+export function startHttp<T = undefined>(deps: HttpDeps<T>): { port: number; stop(): void } {
 	const hookLastFired = new Map<number, number>();
 	const serveClient = (req: Request, rel: string) =>
 		serveAppDist(rel, deps.appDistDir, req.headers.get("accept-encoding"));
@@ -136,15 +145,20 @@ export function startHttp(deps: HttpDeps): { port: number; stop(): void } {
 		return validateInitData(initData, deps.botToken, allowed);
 	}
 
-	const server = Bun.serve({
+	const streams = deps.streams;
+	const server = Bun.serve<T>({
 		hostname: "127.0.0.1",
 		port: deps.configRef.current.http.port,
 		idleTimeout: 255,
+		websocket: streams?.websocket ?? { message: () => undefined },
 		// Bun.serve's onError never fires for handler throws in this Bun
 		// (verified sync and async) — hence the wrapping try/catch.
-		async fetch(req) {
+		async fetch(req, srv) {
 			const url = new URL(req.url);
 			try {
+				if (streams !== undefined && deps.appApi !== undefined && streams.isStreamPath(url.pathname)) {
+					return streams.upgrade(req, url, srv);
+				}
 				return await dispatch(req, url);
 			} catch (err) {
 				log.error("http request failed", err, {
@@ -254,5 +268,11 @@ export function startHttp(deps: HttpDeps): { port: number; stop(): void } {
 
 	const port = server.port ?? deps.configRef.current.http.port;
 	log.info("http listening", { port });
-	return { port, stop: () => server.stop() };
+	return {
+		port,
+		stop: () => {
+			streams?.stop();
+			void server.stop();
+		},
+	};
 }

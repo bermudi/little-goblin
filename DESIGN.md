@@ -70,6 +70,11 @@ Goblin records mid-turn inserts on the landed reply and replays them at the
 same step in the next view; history saved before this change keeps its old
 rendering (#968, #969).
 
+[Frozen tools](GLOSSARY.md#frozen-tools) are owned by
+[`frozen-tools.ts`](src/agent/frozen-tools.ts): it stamps a chat's first
+prompt and answers, each turn, which tools and wording that chat keeps
+(#1072).
+
 On Codex, Goblin saves function declarations as `additional_tools` input items
 ([`tool-declarations.ts`](src/agent/tool-declarations.ts)). A tool change
 appends a new item and leaves earlier input unchanged; removals are announced

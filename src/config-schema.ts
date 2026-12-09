@@ -244,7 +244,7 @@ export type SandboxConfig = z.infer<typeof sandboxConfigSchema>;
 // idleHours 0 = never reap (like sandboxes).
 export const desktopsConfigSchema = z
 	.object({
-		image: imageRefSchema.default("localhost/goblin-desktop:1"),
+		image: imageRefSchema.default("localhost/goblin-desktop:2"),
 		max: z.number().int().min(1).default(3),
 		idleHours: z.number().int().min(0).default(24),
 		memory: z.string().min(1).default("3g"),

@@ -24,6 +24,9 @@ import type { AppPush } from "../app-push.ts";
 import type { AppConfigPatchResponse, AppConfigView, AppNoteRewriteRequest } from "./app-wire.ts";
 import type { AppLive } from "./live-version.ts";
 import type { OperatorDeps } from "./operator-deps.ts";
+import type { Desktops } from "../desktops.ts";
+import type { DevelopmentInput } from "../wake-store.ts";
+import type { DesktopStreams } from "./desktop-streams.ts";
 
 export const NO_STORE = { "cache-control": "no-store" };
 
@@ -68,6 +71,14 @@ export function conversationFromSegment(segment: string): { id: string } | Respo
 	return { id: `app/${parsed.data}` };
 }
 
+export interface AppDesktopsDeps {
+	pool: Desktops;
+	children: Pick<AgentChildren, "get">;
+	record(input: DevelopmentInput): unknown;
+	streams: DesktopStreams;
+	now(): Date;
+}
+
 export interface AppChannelDeps {
 	store: ConversationStore;
 	runtime: Runtime;
@@ -103,6 +114,7 @@ export interface AppChannelDeps {
 	};
 	programOps?: ProgramOps;
 	push?: AppPush;
+	desktops?: AppDesktopsDeps;
 }
 
 export const configPatchBody = z

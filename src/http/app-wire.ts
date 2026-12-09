@@ -786,3 +786,34 @@ export interface AppAndroidPushRegistration {
 	installationId: string;
 	token: string;
 }
+
+export const DESKTOP_STREAM_CLOSE = {
+	controlEnded: 4001,
+	noLiveView: 4002,
+	refused: 4003,
+} as const;
+
+export type AppDesktopController = "agent" | "operator" | null;
+
+export interface AppDesktopChild {
+	id: string;
+	status: "queued" | "running" | "done" | "needs-input" | "failed" | "stopped";
+}
+
+export interface AppDesktopView {
+	name: string;
+	controller: AppDesktopController;
+	child: AppDesktopChild | null;
+}
+
+export type AppDesktopControlRequest =
+	| { action: "take" }
+	| { action: "return"; child?: string };
+
+export interface AppDesktopTicketRequest {
+	mode: "view" | "control";
+}
+
+export interface AppDesktopTicket {
+	ticket: string;
+}

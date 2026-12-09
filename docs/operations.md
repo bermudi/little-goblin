@@ -574,17 +574,25 @@ sqlite3 ~/goblin/state/goblin.sqlite \
 ## Desktop image
 
 The desktop pool (design/agents.md → The desktop pool) runs
-`goblin-desk-*` containers from `localhost/goblin-desktop:1`, enabled by
+`goblin-desk-*` containers from `localhost/goblin-desktop:2`, enabled by
 a top-level `desktops` config block. Goblin
 never builds or pulls images — a missing image errors with the build
 line. Build from the repo root:
 
 ```sh
-podman build -t localhost/goblin-desktop:1 deploy/desktop
+podman build -t localhost/goblin-desktop:2 deploy/desktop
 ```
 
 The image pins the cua-driver release by sha256; bump `CUA_VERSION`
 and `CUA_SHA256` in the Containerfile together.
+
+Tag `:2` adds `x11vnc` and `socat` for the app's live view
+(design/agents.md → Live view and operator control). Before deploying
+a release with the `:2` default, build `:2`, or new desktops fail with
+the build line. A desktop keeps the image it was created from: a
+desktop made from `:1` still works for the agent, but its live view
+closes with "This desktop's image has no live view". Destroy it and create it
+again to move it to `:2`; its screen contents and logins are lost.
 
 Desktop containers carry one capability the sandboxes do not:
 `CAP_SYS_CHROOT` on top of the five wall caps, so Chromium can run

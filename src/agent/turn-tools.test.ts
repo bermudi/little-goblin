@@ -8,15 +8,14 @@ import type { Conversation } from "../conversation-read.ts";
 import { appAddress } from "../conversation-address.ts";
 import type { JSONObject, Message } from "../message.ts";
 import { declarationsOf, TOOLS_PART } from "./tool-declarations.ts";
-import { BOT_TOOL_SOURCE, REQUEST_SECRET_TOOL_SOURCE } from "./prompt.ts";
+import { BOT_TOOL_SOURCE, HANDOVER_TOOL_SOURCE, NOTE_HISTORY_SOURCE, NOTE_PROJECT_RETIREMENT_SOURCE, REQUEST_SECRET_TOOL_SOURCE } from "./frozen-tools.ts";
 import { openStore, type ConversationStore } from "../conversation.ts";
 import { persistableToolSet } from "../turn/ai-sdk-tools.ts";
 import { readFileTool } from "./tools/read.ts";
 import { writeFileTool } from "./tools/write.ts";
 import { editFileTool } from "./tools/edit.ts";
 import type { VisionToolDeps } from "./tools/vision.ts";
-import { NOTE_HISTORY_SOURCE, NOTE_PROJECT_RETIREMENT_SOURCE, noteTool } from "./tools/note.ts";
-import { HANDOVER_TOOL_SOURCE, handoverAvailable } from "./tools/handover.ts";
+import { noteTool } from "./tools/note.ts";
 import type { Desktops } from "../desktops.ts";
 import type { T3, T3Thread } from "../t3.ts";
 import type { GitHub } from "../github.ts";
@@ -330,15 +329,6 @@ describe("hosted web_search mount", () => {
 		expect(JSON.stringify(declaration(nonAppendRoute, { ...existing, sources: [NOTE_HISTORY_SOURCE] }))).toBe(JSON.stringify(legacyTool(true)));
 		expect(declaration(nonAppendRoute, { ...existing, sources: [NOTE_HISTORY_SOURCE, NOTE_PROJECT_RETIREMENT_SOURCE] })).toEqual(current);
 		expect(declaration(codex, existing)).toEqual(current);
-	});
-
-	test("handover waits for a snapshot rebuild on full-tool routes only", () => {
-		const frozen = { sources: [] };
-		expect(handoverAvailable(frozen, "openai-compatible")).toBe(false);
-		expect(handoverAvailable(frozen, "codex")).toBe(true);
-		expect(handoverAvailable(frozen, "claude-code")).toBe(true);
-		expect(handoverAvailable({ sources: [HANDOVER_TOOL_SOURCE] }, "openai-compatible")).toBe(true);
-		expect(handoverAvailable(null, "openai-compatible")).toBe(true);
 	});
 
 	test("request_secret is app-only and does not change an existing full-tool declaration", () => {

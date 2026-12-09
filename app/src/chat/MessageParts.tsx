@@ -28,6 +28,7 @@ import { liveThoughtLine } from "./liveThoughtLine.ts";
 import { LiveWork } from "./LiveWork.tsx";
 import { UiPart } from "../ui/UiPart.tsx";
 import { AskCard } from "./AskCard.tsx";
+import { computerSpawnOf, DesktopCard } from "./DesktopCard.tsx";
 import { SecretRequestCard } from "./SecretRequestCard.tsx";
 import type { AttachmentRef } from "../../../src/agent/attachments.ts";
 import { hasInlineParts, inlineChipLabel, isInlinePart } from "../../../src/inline-parts.ts";
@@ -816,6 +817,20 @@ function MessagePartsView({
               onOpenNote={onOpenNote}
             />,
           );
+        }
+        if (getToolName(q) === "agent" && q.state !== "output-error") {
+          const spawn = computerSpawnOf(q.input, q.state === "output-available" ? q.output : undefined);
+          if (spawn !== null) {
+            out.push(
+              <DesktopCard
+                key={`d:${q.toolCallId}`}
+                origin={q.toolCallId}
+                token={token ?? null}
+                desktop={spawn.desktop}
+                child={spawn.child}
+              />,
+            );
+          }
         }
         if (q.state !== "output-available") continue;
         // Published artifacts hoist out of the fold into cards — the

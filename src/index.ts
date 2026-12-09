@@ -53,6 +53,7 @@ import { openDesktops } from "./desktops-store.ts";
 import { type AppChannelDeps, handleAppApi, resolveAppAuth } from "./http/app-channel.ts";
 import { openAppLive } from "./http/app-live.ts";
 import { startHttp } from "./http/mod.ts";
+import { makeDesktopStreams } from "./http/desktop-streams.ts";
 import { makeOperatorSeams } from "./http/operator.ts";
 import { log, setLogFile, setLogLevel } from "./log.ts";
 import { wireMailAuthority } from "./mail-authority.ts";
@@ -756,6 +757,16 @@ async function boot() {
 				{ noteId, selection: input.selection, instruction: input.instruction, signal },
 			),
 	};
+	const desktopStreams = desktops === null ? null : makeDesktopStreams({ pool: desktops, now: wallClock });
+	if (desktops !== null && desktopStreams !== null) {
+		appDepsPreLive.desktops = {
+			pool: desktops,
+			children: agentChildren,
+			record: (input) => delivery.dispatcher.record(input),
+			streams: desktopStreams,
+			now: wallClock,
+		};
+	}
 	const appDeps: AppChannelDeps = { ...appDepsPreLive, live: openAppLive(appDepsPreLive) };
 	// The telegram config-disable latch is registered inside
 	// openTelegramAttach — at open, still before HTTP can accept a save,
@@ -784,6 +795,7 @@ async function boot() {
 		// runtime/AI-SDK graph, which must not enter http/mod.ts's DOM-lib
 		// typecheck program.
 		appApi: (req, url) => handleAppApi(req, url, appTokenName, appDeps),
+		...(desktopStreams === null ? {} : { streams: desktopStreams }),
 		onConfigWritten,
 	});
 

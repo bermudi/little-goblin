@@ -70,6 +70,12 @@ function findHandover(text: string, tool: RegExpExecArray | null) {
 				break;
 			}
 		}
+		const plain = /\[handover ([^|\]]+)\|([^\]]+)\]/y;
+		plain.lastIndex = start.index;
+		const match = plain.exec(text);
+		if (match !== null) {
+			return { name: match[1]!.trim(), body: match[2]!.trim(), start: start.index, end: start.index + match[0].length };
+		}
 	}
 	return null;
 }

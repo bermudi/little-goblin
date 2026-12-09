@@ -127,6 +127,24 @@ test("fake model hands over a nested tool marker intact for the receiving bot", 
 	});
 });
 
+for (const body of ['use {"x', "see [a"]) {
+	test(`fake model hands over unbalanced free text ${JSON.stringify(body)} as before`, async () => {
+		await withFakeServer(async (baseUrl) => {
+			const user = { role: "user", content: `[handover Drafts|${body}]` };
+			const listed = await modelCallMessages(baseUrl, [user]);
+			const listCall = listed.choices[0]?.message.tool_calls?.[0];
+			expect(listCall?.function.name).toBe("handover");
+			const sent = await modelCallMessages(baseUrl, [
+				user,
+				{ role: "assistant", content: null, tool_calls: [listCall!] },
+				{ role: "tool", content: '{"bots":[{"id":"drafts-id","name":"Drafts"}]}' },
+			]);
+			const sendCall = sent.choices[0]?.message.tool_calls?.[0];
+			expect(JSON.parse(sendCall!.function.arguments)).toEqual({ action: "send", to: "drafts-id", request: body });
+		});
+	});
+}
+
 test("fake model tool marker calls the named tool with the exact arguments", async () => {
 	await withFakeServer(async (baseUrl) => {
 		const suffix = "[2026-11-26 14:53 -06:00 · app]";

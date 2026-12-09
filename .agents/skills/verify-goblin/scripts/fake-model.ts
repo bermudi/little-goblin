@@ -42,39 +42,46 @@ function textOf(content: unknown): string {
 
 const toolMarkerPattern = /\[tool ([a-z_]+) (\{.*\})\]/s;
 
+function nestedToolEnd(text: string, from: number): number | null {
+	const head = /\[tool [a-z_]+ \{/y;
+	head.lastIndex = from;
+	if (head.exec(text) === null) return null;
+	let braces = 1;
+	let inString = false;
+	for (let i = head.lastIndex; i < text.length; i += 1) {
+		const char = text[i];
+		if (inString) {
+			if (char === "\\") i += 1;
+			else if (char === '"') inString = false;
+		} else if (char === '"') {
+			inString = true;
+		} else if (char === "{") {
+			braces += 1;
+		} else if (char === "}" && --braces === 0) {
+			return text[i + 1] === "]" ? i + 2 : null;
+		}
+	}
+	return null;
+}
+
 function findHandover(text: string, tool: RegExpExecArray | null) {
 	for (const start of text.matchAll(/\[handover ([^|\]]+)\|/g)) {
 		if (tool !== null && start.index >= tool.index && start.index < tool.index + tool[0].length) continue;
 		const bodyStart = start.index + start[0].length;
-		let brackets = 1;
-		let braces = 0;
-		let inString = false;
-		for (let i = bodyStart; i < text.length; i += 1) {
-			const char = text[i];
-			if (inString) {
-				if (char === "\\") i += 1;
-				else if (char === '"') inString = false;
-			} else if (char === '"' && braces > 0) {
-				inString = true;
-			} else if (char === "{") {
-				braces += 1;
-			} else if (char === "}" && braces > 0) {
-				braces -= 1;
-			} else if (char === "[") {
-				brackets += 1;
-			} else if (char === "]" && --brackets === 0) {
+		let i = bodyStart;
+		while (i < text.length) {
+			const skip = text[i] === "[" ? nestedToolEnd(text, i) : null;
+			if (skip !== null) {
+				i = skip;
+			} else if (text[i] === "]") {
 				const body = text.slice(bodyStart, i);
 				if (body.length > 0) {
 					return { name: start[1]!.trim(), body: body.trim(), start: start.index, end: i + 1 };
 				}
 				break;
+			} else {
+				i += 1;
 			}
-		}
-		const plain = /\[handover ([^|\]]+)\|([^\]]+)\]/y;
-		plain.lastIndex = start.index;
-		const match = plain.exec(text);
-		if (match !== null) {
-			return { name: match[1]!.trim(), body: match[2]!.trim(), start: start.index, end: start.index + match[0].length };
 		}
 	}
 	return null;

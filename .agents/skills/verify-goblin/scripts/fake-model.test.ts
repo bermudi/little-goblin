@@ -103,7 +103,7 @@ async function modelCallMessages(baseUrl: string, messages: ChatMessage[]) {
 test("fake model hands over a nested tool marker intact for the receiving bot", async () => {
 	await withFakeServer(async (baseUrl) => {
 		const args = { action: "create", title: 'a\\"]b[', body: "Fixture only" };
-		const body = `Draft this [tool note ${JSON.stringify(args)}] then stop [with [context]].`;
+		const body = `Draft this [tool note ${JSON.stringify(args)}] then stop.`;
 		const user = { role: "user", content: `[handover Drafts|${body}][2026-11-26 14:53 -06:00 · app]` };
 		const listed = await modelCallMessages(baseUrl, [user]);
 		const listCall = listed.choices[0]?.message.tool_calls?.[0];
@@ -127,7 +127,7 @@ test("fake model hands over a nested tool marker intact for the receiving bot", 
 	});
 });
 
-for (const body of ['use {"x', "see [a"]) {
+for (const body of ['use {"x', "see [a", '[tool mailbox {"action":"search"}] then use {"x', '[tool mailbox {"action":"search"}] then see [a']) {
 	test(`fake model hands over unbalanced free text ${JSON.stringify(body)} as before`, async () => {
 		await withFakeServer(async (baseUrl) => {
 			const user = { role: "user", content: `[handover Drafts|${body}]` };

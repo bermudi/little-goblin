@@ -7608,19 +7608,31 @@ button.link:hover {
 	height: 85dvh;
 	max-height: 85dvh;
 }
+.doc-full {
+	max-width: none;
+	width: 100vw;
+	height: 100dvh;
+	max-height: 100dvh;
+	border-radius: 0;
+	border: none;
+}
 .doc-head {
 	flex: none;
 }
 .doc-back {
 	font-size: 15px !important;
 }
-.msheet-head .doc-copy {
+.msheet-head .doc-copy,
+.msheet-head .doc-tab,
+.msheet-head .doc-expand {
 	font-size: 11px;
 	padding: 0.15rem 0.45rem;
 	margin-right: 0.3rem;
 	border-radius: 6px;
 }
-.msheet-head .doc-copy:hover {
+.msheet-head .doc-copy:hover,
+.msheet-head .doc-tab:hover,
+.msheet-head .doc-expand:hover {
 	background: var(--app-hover);
 	color: var(--app-fg);
 }

@@ -167,7 +167,7 @@ describe("markdown relative links", () => {
 // Mounted rig — one happy-dom window per test, fetch faked at
 // globalThis. The real journey: chip click → route fetch → modal;
 // the static-markup tests above can't see any of that.
-function mountDom(url?: string) {
+function mountDom() {
 	const dom = {
 		win: undefined as unknown as Window,
 		container: undefined as unknown as HTMLElement,
@@ -182,7 +182,7 @@ function mountDom(url?: string) {
 
 	beforeEach(() => {
 		dom.realFetch = globalThis.fetch;
-		dom.win = url === undefined ? new Window() : new Window({ url });
+		dom.win = new Window();
 		const div = dom.win.document.createElement("div");
 		dom.win.document.body.appendChild(div);
 		dom.container = div as unknown as HTMLElement;
@@ -779,21 +779,6 @@ describe("doc viewer journey (happy-dom)", () => {
 			expect(dom.container.querySelector(".doc-expand")).not.toBeNull();
 		});
 	}
-});
-
-describe("doc viewer on the telegram door (happy-dom)", () => {
-	const dom = mountDom("http://localhost/t/");
-
-	test("the telegram door keeps expand but drops open-in-tab", async () => {
-		globalThis.fetch = (async (_input: RequestInfo | URL) =>
-			new Response("<h1>hi</h1>", {
-				status: 200,
-				headers: { "content-type": "text/html" },
-			})) as typeof fetch;
-		await openDoc(dom, "page.html");
-		expect(dom.container.querySelector(".doc-tab")).toBeNull();
-		expect(dom.container.querySelector(".doc-expand")).not.toBeNull();
-	});
 });
 
 describe("tabPage", () => {

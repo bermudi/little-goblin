@@ -13,7 +13,7 @@
 
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Artifact } from "../../src/agent/tools/artifact-schema.ts";
-import { fetchAttachment, fetchConversationFile, telegramDoor } from "./api.ts";
+import { fetchAttachment, fetchConversationFile } from "./api.ts";
 import { Markdown } from "./markdown.tsx";
 import { bytes } from "./opsShared.tsx";
 import { srcdoc } from "./ui/HtmlFrame.tsx";
@@ -301,7 +301,7 @@ function DocModal({
 					>
 						{expanded ? "⤡" : "⤢"}
 					</button>
-					{tab !== null && !telegramDoor() && (
+					{tab !== null && (
 						<button
 							type="button"
 							className="doc-tab"

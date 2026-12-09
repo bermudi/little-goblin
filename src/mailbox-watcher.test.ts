@@ -23,8 +23,9 @@ function fixture(pollMs = 60_000, gate?: Parameters<typeof startMailboxWatcher>[
 	let messages: MailboxMessage[] = [];
 	let active: { close(): void; arrival?: () => void } | null = null;
 	let offline = false;
-	let holdSnapshot: (() => Promise<void>) | undefined;
+	let configured = true;
 	let holdCatchUp: (() => Promise<void>) | undefined;
+	let holdWatchScan: (() => Promise<void>) | undefined;
 	const scans: number[] = [];
 	const notices: string[] = [];
 	const reader: MailboxReader = {
@@ -39,7 +40,11 @@ function fixture(pollMs = 60_000, gate?: Parameters<typeof startMailboxWatcher>[
 				uidNext: Math.max(0, ...generation.map((item) => item.uid)) + 1,
 				closed,
 				close() { resolve(); if (active === connection) active = null; },
-				async uids({ after = 0 }) { scans.push(after); return generation.filter((m) => m.uid > after).map((m) => m.uid); },
+				async uids({ after = 0 }) {
+					scans.push(after);
+					if (arrival !== undefined) await holdWatchScan?.();
+					return generation.filter((m) => m.uid > after).map((m) => m.uid);
+				},
 				async headers(uids) {
 					if (arrival === undefined) await holdCatchUp?.();
 					return generation.filter((m) => uids.includes(m.uid));
@@ -47,18 +52,17 @@ function fixture(pollMs = 60_000, gate?: Parameters<typeof startMailboxWatcher>[
 				async read() { return null; },
 			};
 			const connection = { close: inbox.close, ...(arrival ? { arrival } : {}) };
-			if (arrival === undefined) await holdSnapshot?.();
-			else active = connection;
+			if (arrival !== undefined) active = connection;
 			return inbox;
 		},
 	};
 	const start = () => startMailboxWatcher({
-		reader: () => reader, stateDir, watches, wakes, pump() {}, now: () => now,
+		reader: () => configured ? reader : null, stateDir, watches, wakes, pump() {}, now: () => now,
 		notice: (text) => notices.push(text), ...(gate ? { gate } : {}),
 	}, { pollMs, retryMs: 5, maxRetryMs: 10 });
 	const register = async (owner: ReturnType<typeof start>, subject: string, abortSignal?: AbortSignal) => {
 		const tool = mailboxTool({
-			reader: () => reader, conversationId: conv.id, addWatch: owner.addWatch,
+			reader: () => configured ? reader : null, conversationId: conv.id, addWatch: owner.addWatch,
 			async requestDraft() { throw new Error("unexpected draft"); },
 		});
 		return tool.execute({ action: "watch", filter: { subject }, reason: "notify me" },
@@ -82,8 +86,9 @@ function fixture(pollMs = 60_000, gate?: Parameters<typeof startMailboxWatcher>[
 	const seen = () => openMailboxSeen(`${stateDir}/mailbox-${reader.id}`, () => now);
 	return {
 		start, watch, add, seen, notices, scans, watches, wakes, store, register,
-		holdSnapshot(hold: () => Promise<void>) { holdSnapshot = hold; },
+		disable() { configured = false; },
 		holdCatchUp(hold: () => Promise<void>) { holdCatchUp = hold; },
+		holdWatchScan(hold: () => Promise<void>) { holdWatchScan = hold; },
 		advance(elapsedMs: number) { now += elapsedMs; },
 		reset(next: string) { validity = next; messages = []; active?.close(); },
 		online(value: boolean) { offline = !value; if (!value) active?.close(); },
@@ -111,16 +116,18 @@ test("a new mailbox watch skips unscanned mail and fires for new mail in the sam
 test("mail that lands during watch catch-up survives a reset before the next scan", async () => {
 	const catchingUp = deferred<void>();
 	const release = deferred<void>();
+	const resumeWatchScan = deferred<void>();
 	const f = fixture();
 	f.holdCatchUp(() => { catchingUp.resolve(); return release.promise; });
 	const owner = f.start();
 	try {
 		await waitUntil(() => f.scans.length > 0, "initial scan");
+		f.holdWatchScan(() => resumeWatchScan.promise);
 		const second = "2026-12-09T01:00:00.000Z";
 		f.add(1, "report", "existing", false, second, 100);
 		const registration = f.register(owner, "report");
 		await Promise.race([catchingUp.promise, registration.then(() => { throw new Error("watch saved before catch-up"); })]);
-		f.add(2, "report", "after snapshot", false, second, 100);
+		f.add(2, "report", "after snapshot", true, second, 100);
 		f.advance(1000);
 		expect(f.watches.active()).toEqual([]);
 		release.resolve();
@@ -128,10 +135,12 @@ test("mail that lands during watch catch-up survives a reset before the next sca
 		f.reset("102");
 		f.add(1, "report", "existing", false, second);
 		f.add(2, "report", "after snapshot", false, second);
+		resumeWatchScan.resolve();
 		await waitUntil(() => f.seen().cursor()?.validity === "102" && f.seen().cursor()?.uid === 2, "reset scanned");
 		expect(f.wakes.pending().map((wake) => wake.text)).toEqual([expect.stringContaining('"id": "102:2"')]);
 	} finally {
 		release.resolve();
+		resumeWatchScan.resolve();
 		await owner.stop();
 		f.store.close();
 	}
@@ -150,22 +159,48 @@ test("a watch is not created while the inbox is unavailable", async () => {
 	}
 });
 
-test("aborting while the mailbox position is read leaves no watch behind", async () => {
-	const snapshot = deferred<void>();
+test.each(["account change", "caller abort"] as const)("%s during catch-up leaves no watch behind", async (cause) => {
+	const catchingUp = deferred<void>();
 	const release = deferred<void>();
 	const f = fixture();
-	f.holdSnapshot(() => { snapshot.resolve(); return release.promise; });
+	f.holdCatchUp(() => { catchingUp.resolve(); return release.promise; });
 	const owner = f.start();
 	try {
+		await waitUntil(() => f.scans.length > 0, "initial scan");
+		f.add(1, "report", "existing", false);
 		const controller = new AbortController();
 		const registration = f.register(owner, "report", controller.signal);
-		await snapshot.promise;
-		controller.abort();
+		await Promise.race([catchingUp.promise, registration.then(() => { throw new Error("watch saved before catch-up"); })]);
+		if (cause === "account change") {
+			f.disable();
+			owner.refresh();
+		} else {
+			controller.abort();
+		}
 		release.resolve();
 		expect(await registration).toEqual({ error: "mailbox watch was cancelled or the account changed" });
 		expect(f.watches.active()).toEqual([]);
+		if (cause === "account change") expect(f.seen().has(mailboxHash("existing"))).toBe(false);
 	} finally {
 		release.resolve();
+		await owner.stop();
+		f.store.close();
+	}
+});
+
+test("catch-up for a new watch delivers mail already owed to an older watch", async () => {
+	const f = fixture();
+	const owner = f.start();
+	try {
+		const older = await f.register(owner, "report");
+		if (!("id" in older)) throw new Error("expected older watch");
+		f.add(1, "report", "arrived between watches", false);
+		const newer = await f.register(owner, "report");
+		if (!("id" in newer)) throw new Error("expected newer watch");
+		expect(f.watches.get(older.id)?.state).toBe("fired");
+		expect(f.watches.get(newer.id)?.state).toBe("active");
+		expect(f.wakes.pending().map((wake) => wake.text)).toEqual([expect.stringContaining('"id": "101:1"')]);
+	} finally {
 		await owner.stop();
 		f.store.close();
 	}

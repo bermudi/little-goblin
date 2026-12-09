@@ -8,7 +8,12 @@ import type { MailDraft } from "./mail.ts";
 
 export const uidSchema = z.number().int().min(1).max(0xffffffff);
 export const validitySchema = z.string().regex(/^[1-9]\d{0,9}$/);
-export const mailboxPositionSchema = z.object({ validity: validitySchema, uidNext: uidSchema });
+export const mailboxPositionSchema = z.object({
+	validity: validitySchema,
+	uidNext: uidSchema,
+	snapshotStartedAt: z.number().int().nonnegative().optional(),
+});
+export type MailboxPosition = z.infer<typeof mailboxPositionSchema>;
 export const mailboxMessageIdSchema = z.string().regex(/^[1-9]\d{0,9}:[1-9]\d{0,9}$/);
 export const mailboxFilterSchema = z.strictObject({
 	from: z.string().trim().min(1).max(320).regex(/^[^\r\n\0]+$/).optional(),

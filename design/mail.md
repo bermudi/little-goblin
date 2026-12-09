@@ -172,18 +172,24 @@ Goblin tells the operator in the [Rolling chat](../GLOSSARY.md#rolling-chat),
 rescans the whole inbox and skips seen identities.
 
 A mailbox [watch](../GLOSSARY.md#watch) is one-shot. A read-only inbox
-open at creation records the generation and the next unique message ID
-(UIDNEXT). In that generation, only messages at or above that ID
-can fire the watch. This skips existing mail even when the scanner
-has not reached it and includes new mail in the same second. The
-scanner waits for a pending registration before handling unseen mail,
-so it cannot consume mail between the server snapshot and the save.
+open at creation takes the generation and the next unique message ID
+(UIDNEXT) as the start of the watch. Before saving the watch, Goblin
+catches the seen record up to that position, processing older active
+watches as usual. Creation and regular scans run one at a time. The
+creation scan stops below UIDNEXT, so mail arriving during catch-up can
+still fire the new watch. If Goblin cannot reach the inbox or finish
+catch-up, it creates no watch and reports that setup must be retried.
+It cannot tell existing mail from new mail without that snapshot.
 
-After a generation reset, or when no position was saved, the scanner
-uses the server's arrival time. Only mail from a later whole second
-can fire the watch. This keeps old restored mail quiet even if it is
-not in the seen record. In this fallback, mail from the creation second
-is ambiguous and does not fire, even if it arrived after creation.
+In the same generation, only messages at or above the saved UIDNEXT
+can fire the watch. After a reset, a message absent from the seen
+record can fire it, including mail from the same whole second. The
+arrival-time check excludes only mail from a whole second strictly
+before the snapshot started, to keep old restored mail quiet even
+after its identity falls out of the seen record. The cutoff does not
+move if catch-up takes longer than a second. Test watches saved by
+older builds without the catch-up snapshot keep the stricter
+later-second check after reset.
 
 The watch and its [wake](../GLOSSARY.md#wake) commit
 together before the scanner records that the mail was handled. A crash

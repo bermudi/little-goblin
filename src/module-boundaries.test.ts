@@ -311,6 +311,7 @@ const TEST_SUPPORT = /^(?:testkit|test-helpers)\//;
 // hc's JSON-RPC socket contract has one owner; domain modules use its
 // adapter, never their own socket client.
 const HC_SOCKET_IMPORT = /from\s+["']node:net["']/;
+const NON_HC_SOCKET_SERVERS = new Set([".agents/skills/verify-goblin/scripts/fake-mailbox.ts"]);
 
 describe("module boundaries", () => {
 	test("neutral turn engine imports no agent modules or AI SDK step", () => {
@@ -414,7 +415,7 @@ describe("module boundaries", () => {
 		const offenders = walk(ROOT)
 			.filter((file) => !file.split(sep).includes("node_modules"))
 			.map(repoPath)
-			.filter((name) => !name.endsWith(".test.ts"))
+			.filter((name) => !name.endsWith(".test.ts") && !NON_HC_SOCKET_SERVERS.has(name))
 			.filter((name) => HC_SOCKET_IMPORT.test(readFileSync(join(ROOT, name), "utf8")));
 		expect(offenders).toEqual(["src/hc.ts"]);
 	});

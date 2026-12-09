@@ -169,6 +169,8 @@ const escText = (s: string) =>
 	s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const escAttr = (s: string) => escText(s).replace(/"/g, "&quot;");
 
+const tabUrls = new WeakMap<Blob, string>();
+
 export function tabPage(title: string, doc: string): string {
 	return `<!doctype html><meta charset="utf-8"><title>${escText(title)}</title><style>html,body{margin:0;height:100%;background:#fff}iframe{display:block;border:0;width:100%;height:100%}</style><iframe sandbox="allow-scripts" srcdoc="${escAttr(doc)}"></iframe>`;
 }
@@ -267,7 +269,11 @@ function DocModal({
 	const { copied, failed, copy } = useCopy();
 	const openTab = () => {
 		if (tab === null) return;
-		const url = URL.createObjectURL(tab);
+		let url = tabUrls.get(tab);
+		if (url === undefined) {
+			url = URL.createObjectURL(tab);
+			tabUrls.set(tab, url);
+		}
 		window.open(url, "_blank", "noopener");
 	};
 	useEffect(() => {

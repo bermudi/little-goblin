@@ -719,7 +719,13 @@ describe("doc viewer journey (happy-dom)", () => {
 			await act(async () => {
 				click(dom, button!);
 			});
-			expect(opened).toEqual([["blob:doc", "_blank", "noopener"]]);
+			await act(async () => {
+				click(dom, button!);
+			});
+			expect(opened).toEqual([
+				["blob:doc", "_blank", "noopener"],
+				["blob:doc", "_blank", "noopener"],
+			]);
 			expect(created.length).toBe(1);
 			const page = created[0]!;
 			expect(page.type.split(";")[0]).toBe("text/html");

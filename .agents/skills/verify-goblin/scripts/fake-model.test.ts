@@ -39,7 +39,7 @@ async function modelCall(baseUrl: string, message: string) {
 		choices: {
 			message: {
 				content?: string | null;
-				tool_calls?: { function: { name: string; arguments: string } }[];
+				tool_calls?: { id: string; function: { name: string; arguments: string } }[];
 			};
 		}[];
 	}>;
@@ -99,6 +99,33 @@ async function modelCallMessages(baseUrl: string, messages: ChatMessage[]) {
 	});
 	return response.json() as ReturnType<typeof modelCall>;
 }
+
+test("fake model hands over a nested tool marker intact for the receiving bot", async () => {
+	await withFakeServer(async (baseUrl) => {
+		const args = { action: "create", title: 'a\\"]b[', body: "Fixture only" };
+		const body = `Draft this [tool note ${JSON.stringify(args)}] then stop [with [context]].`;
+		const user = { role: "user", content: `[handover Drafts|${body}][2026-11-26 14:53 -06:00 · app]` };
+		const listed = await modelCallMessages(baseUrl, [user]);
+		const listCall = listed.choices[0]?.message.tool_calls?.[0];
+		expect(listCall?.function.name).toBe("handover");
+		expect(JSON.parse(listCall!.function.arguments)).toEqual({ action: "list" });
+
+		const sent = await modelCallMessages(baseUrl, [
+			user,
+			{ role: "assistant", content: null, tool_calls: [listCall!] },
+			{ role: "tool", content: '{"bots":[{"id":"drafts-id","name":"Drafts"}]}' },
+		]);
+		const sendCall = sent.choices[0]?.message.tool_calls?.[0];
+		expect(sendCall?.function.name).toBe("handover");
+		const handover = JSON.parse(sendCall!.function.arguments);
+		expect(handover).toEqual({ action: "send", to: "drafts-id", request: body });
+
+		const draft = await modelCall(baseUrl, `<bot_handover>\n${handover.request}\n</bot_handover>`);
+		const draftCall = draft.choices[0]?.message.tool_calls?.[0];
+		expect(draftCall?.function.name).toBe("note");
+		expect(JSON.parse(draftCall!.function.arguments)).toEqual(args);
+	});
+});
 
 test("fake model tool marker calls the named tool with the exact arguments", async () => {
 	await withFakeServer(async (baseUrl) => {
@@ -189,7 +216,7 @@ test("fake model tool marker cuts a long tool result between whole characters", 
 	});
 });
 
-for (const marker of ["[ask When?|Now]", "[post hi]", "[note Groceries]", "[agent look]", "[delegate codex /tmp go]"]) {
+for (const marker of ["[ask When?|Now]", "[post hi]", "[note Groceries]", "[agent look]", "[delegate codex /tmp go]", "[handover Drafts|Hi]"]) {
 	test(`fake model tool marker passes ${marker} inside its JSON to the named tool`, async () => {
 		await withFakeServer(async (baseUrl) => {
 			const args = { action: "create", title: marker, body: "x" };

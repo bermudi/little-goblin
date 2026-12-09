@@ -137,8 +137,10 @@ interface IsolationFlags {
 	realModel: boolean;
 }
 
-function isolatedEnv(home: string, name: string, flags: IsolationFlags): Record<string, string> {
-	const path = process.env.PATH ?? "/usr/bin";
+export function isolatedEnv(
+	home: string, name: string, flags: IsolationFlags, source: NodeJS.ProcessEnv = process.env,
+): Record<string, string> {
+	const path = source.PATH ?? "/usr/bin";
 	return {
 		PATH: flags.fakeTaskPass ? `${join(home, "fake-task-bin")}:${path}` : path,
 		HOME: join(home, "user-home"),
@@ -150,11 +152,11 @@ function isolatedEnv(home: string, name: string, flags: IsolationFlags): Record<
 		...(flags.delegation
 			? {
 					CODEX_HOME: join(home, "user-home", ".codex"),
-					...(process.env.DBUS_SESSION_BUS_ADDRESS !== undefined
-						? { DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS }
+					...(source.DBUS_SESSION_BUS_ADDRESS !== undefined
+						? { DBUS_SESSION_BUS_ADDRESS: source.DBUS_SESSION_BUS_ADDRESS }
 						: {}),
-					...(process.env.XDG_RUNTIME_DIR !== undefined
-						? { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR }
+					...(source.XDG_RUNTIME_DIR !== undefined
+						? { XDG_RUNTIME_DIR: source.XDG_RUNTIME_DIR }
 						: {}),
 				}
 			: {}),
@@ -162,17 +164,17 @@ function isolatedEnv(home: string, name: string, flags: IsolationFlags): Record<
 		// throwaway HOME would hide the desktop image. Only the
 		// desktops flag needs the real store; containers it creates are
 		// still named goblin-desk-* and cleaned up by hand.
-		...(flags.desktops ? { XDG_DATA_HOME: process.env.XDG_DATA_HOME ?? join(homedir(), ".local/share") } : {}),
+		...(flags.desktops ? { XDG_DATA_HOME: source.XDG_DATA_HOME ?? join(homedir(), ".local/share") } : {}),
 		// GOBLIN_TRY_MODEL's auth records resolve through pass-keys →
 		// secret-tool, which needs the session bus. These are session
 		// addresses, not secrets.
 		...(flags.realModel
 			? {
-					...(process.env.DBUS_SESSION_BUS_ADDRESS !== undefined
-						? { DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS }
+					...(source.DBUS_SESSION_BUS_ADDRESS !== undefined
+						? { DBUS_SESSION_BUS_ADDRESS: source.DBUS_SESSION_BUS_ADDRESS }
 						: {}),
-					...(process.env.XDG_RUNTIME_DIR !== undefined
-						? { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR }
+					...(source.XDG_RUNTIME_DIR !== undefined
+						? { XDG_RUNTIME_DIR: source.XDG_RUNTIME_DIR }
 						: {}),
 				}
 			: {}),
@@ -664,7 +666,7 @@ function list(): void {
 	}
 }
 
-try {
+async function main(): Promise<void> {
 	const args = process.argv.slice(2);
 	const [first, second] = args;
 	if (first === "status") await status(checkName(second ?? "default"));
@@ -683,6 +685,6 @@ try {
 		// The unref'd children must not hold the CLI open once the lock is released.
 		process.exit(0);
 	}
-} catch (error) {
-	fail(errorText(error));
 }
+
+if (import.meta.main) await main().catch((error: unknown) => fail(errorText(error)));

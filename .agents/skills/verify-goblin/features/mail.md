@@ -33,7 +33,8 @@ IMAP and SMTP to loopback, makes a throwaway certificate and provides a
 synthetic local key. It refuses a real database copy or model.
 
 1. Send `[tool mailbox {"action":"search"}]`, then
-   `[tool mailbox {"action":"read","id":"101:1"}]`. Look for the fixture's
+   `[tool mailbox {"action":"read","id":"<exact id from search>"}]`. Save
+   the ID for the transport check below. Look for the fixture's
    inline text and the prompt-injection verdict. In `mailbox-wire.log`,
    look for `EXAMINE` and `text part requested`, with no raw or attachment
    fetches or mailbox edits.
@@ -44,7 +45,7 @@ synthetic local key. It refuses a real database copy or model.
 3. Send `[tool mailbox {"action":"draft","to":["recipient@example.test"],"subject":"Fixture check","body":"One tap sends this text."}]`.
    The card should show `From: goblin@example.test` and that exact draft.
    `mailbox-delivery.jsonl` must not exist yet. Tap **Send** once. Check
-   the settled card, the `sent` outbox row, and one matching entry in the
+   the settled card, the `sent` row in `smtp_outbox`, and one matching entry in the
    delivery file.
 4. Stage another draft with the exact subject `Fixture unknown result`.
    Tap **Send**. The fixture accepts the mail but drops the receipt.
@@ -62,7 +63,7 @@ and brings back the existing messages with the same identities:
 ```sh
 H=/tmp/goblin-verify/mailbox-1075
 STAMP=$(sqlite3 -readonly "$H/state/goblin.sqlite" \
-  "SELECT created_at FROM watches WHERE state='active' AND json_extract(target_json,'$.filter.subject')='Reset fixture' ORDER BY id DESC LIMIT 1")
+  "SELECT created_at FROM mailbox_watches WHERE state='active' AND json_extract(target_json,'$.filter.subject')='Reset fixture' ORDER BY id DESC LIMIT 1")
 test -n "$STAMP" && curl -fsS -X POST \
   "http://127.0.0.1:$(cat "$H/fake-port")/fixture-mailbox?reset=1&arrivedAt=$STAMP"
 ```
@@ -70,6 +71,28 @@ test -n "$STAMP" && curl -fsS -X POST \
 The IMAP fixture reports that timestamp at whole-second precision. After
 reconnect, the chat should show an inbox-reset notice and exactly one wake
 for `Reset fixture`. The `Mailbox fixture` watch should stay active.
+
+### Change TLS modes without changing accounts
+
+On the same loopback instance, search again after the reset and copy a
+fresh message ID. Register a watch for `Long fixture tail`. In the
+fixture's `goblin.json5` change the IMAP and SMTP `port` to the
+`imapStarttls` and `smtpStarttls` ports from `mailbox-ports.json`.
+Set both `encryption` values to `"starttls"`; leave the address, login
+and hosts the same. Run `bun run try restart mailbox-1075`.
+
+- Read the copied ID. It still opens the same message.
+- Post to `/fixture-mailbox?long=1` on the fixture HTTP port. The existing
+  watch fires even though the summary only shows the first 500 subject
+  characters, before `Long fixture tail`.
+- Stage a fresh draft and tap **Send**. In `mailbox-wire.log`,
+  `SMTP STARTTLS` must precede `SMTP AUTH over TLS` and `SMTP accepted DATA`.
+
+Then change only the fixture mailbox's configured `address` to
+`replacement@example.test` and restart again. **Do not send a draft**
+from that address. The **Mailbox fixture** watch is cancelled with a
+notice in the main chat. Reading the old ID must say to search again,
+even though the fixture still serves the same generation and UIDs.
 
 The fixture only checks the local app and protocol adapters. It does
 not check the cPanel host or provision its mailbox. Stop everything with

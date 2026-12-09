@@ -8,7 +8,7 @@ import { z } from "zod";
 import { mailboxHash } from "./mailbox.ts";
 import { domainOf } from "./mail.ts";
 import { log } from "./log.ts";
-import { SQLITE_BUSY_TIMEOUT_MS } from "./sqlite.ts";
+import { reserveSiblingRowId, SQLITE_BUSY_TIMEOUT_MS } from "./sqlite.ts";
 import {
 	telegramAddressOf,
 	telegramTarget,
@@ -106,8 +106,8 @@ const rowSchema = z.object({
 	decided_at: z.string().nullable(),
 	sent_id: z.string().nullable(),
 	decided_by: z.string().nullable(),
-	smtp_address: z.email().nullable(),
-	smtp_sender_id: z.string().regex(/^[0-9a-f]{64}$/).nullable(),
+	smtp_address: z.email().nullable().default(null),
+	smtp_sender_id: z.string().regex(/^[0-9a-f]{64}$/).nullable().default(null),
 });
 
 const addressArraySchema = z.array(z.string());
@@ -167,12 +167,9 @@ function rowToEntry(row: unknown): OutboxEntry {
 	};
 }
 
-export function openOutbox(dbPath: string): OutboxStore {
-	const db = new Database(dbPath);
-	db.exec(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS}`);
-	db.exec("PRAGMA journal_mode = WAL");
-	db.exec(`CREATE TABLE IF NOT EXISTS mail_outbox (
-		id INTEGER PRIMARY KEY AUTOINCREMENT,
+const createOutboxTable = (table: "mail_outbox" | "smtp_outbox") =>
+	`CREATE TABLE IF NOT EXISTS ${table} (
+		id INTEGER PRIMARY KEY ${table === "mail_outbox" ? "AUTOINCREMENT" : ""},
 		to_json TEXT NOT NULL,
 		cc_json TEXT,
 		subject TEXT NOT NULL,
@@ -187,15 +184,34 @@ export function openOutbox(dbPath: string): OutboxStore {
 		expires_at TEXT NOT NULL,
 		decided_at TEXT,
 		sent_id TEXT,
-		decided_by TEXT,
-		smtp_address TEXT,
-		smtp_sender_id TEXT
-	)`);
+		decided_by TEXT
+		${table === "smtp_outbox" ? ", smtp_address TEXT NOT NULL, smtp_sender_id TEXT NOT NULL" : ""}
+	)`;
+
+function outboxStatements(db: Database, table: "mail_outbox" | "smtp_outbox") {
+	const smtp = table === "smtp_outbox";
+	return {
+		get: db.query(`SELECT * FROM ${table} WHERE id = ?`),
+		insert: db.query(`INSERT INTO ${table}
+			(id, to_json, cc_json, subject, body, reply_to_id, target, chat_id, thread_id,
+			 status, created_at, expires_at${smtp ? ", smtp_address, smtp_sender_id" : ""})
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?${smtp ? ", ?, ?" : ""}) RETURNING *`),
+		bind: db.query(`UPDATE ${table} SET draft_message_id = ? WHERE id = ?`),
+		decide: db.query(`UPDATE ${table} SET status = ?, decided_at = ?, sent_id = ?, decided_by = ? WHERE id = ? AND status = 'pending'`),
+		claim: db.query(`UPDATE ${table} SET status = 'sending' WHERE id = ? AND status = 'pending'`),
+		complete: db.query(`UPDATE ${table} SET status = 'sent', decided_at = ?, sent_id = ?, decided_by = ? WHERE id = ? AND status = 'sending'`),
+		release: db.query(`UPDATE ${table} SET status = 'pending' WHERE id = ? AND status = 'sending'`),
+		cancelSending: db.query(`UPDATE ${table} SET status = 'cancelled', decided_at = ?, decided_by = ? WHERE id = ? AND status = 'sending'`),
+		pending: db.query(`SELECT * FROM ${table} WHERE status IN ('pending', 'sending')`),
+		expired: db.query(`SELECT * FROM ${table} WHERE status = 'pending' AND expires_at <= ?`),
+	};
+}
+
+function ensureOutboxSchema(db: Database) {
+	db.exec(createOutboxTable("mail_outbox"));
+	db.exec(createOutboxTable("smtp_outbox"));
 	const cols = new Set(
-		db
-			.query<{ name: string }, []>("PRAGMA table_info(mail_outbox)")
-			.all()
-			.map((c) => c.name),
+		db.query<{ name: string }, []>("PRAGMA table_info(mail_outbox)").all().map((c) => c.name),
 	);
 	if (!cols.has("target")) {
 		db.exec("ALTER TABLE mail_outbox ADD COLUMN target TEXT");
@@ -207,40 +223,34 @@ export function openOutbox(dbPath: string): OutboxStore {
 	if (!cols.has("decided_by")) {
 		db.exec("ALTER TABLE mail_outbox ADD COLUMN decided_by TEXT");
 	}
-	if (!cols.has("smtp_address")) db.exec("ALTER TABLE mail_outbox ADD COLUMN smtp_address TEXT");
-	if (!cols.has("smtp_sender_id")) db.exec("ALTER TABLE mail_outbox ADD COLUMN smtp_sender_id TEXT");
+	if (cols.has("smtp_address") && cols.has("smtp_sender_id")) {
+		const fields = `id, to_json, cc_json, subject, body, reply_to_id, target, chat_id, thread_id,
+			draft_message_id, status, created_at, expires_at, decided_at, sent_id, decided_by, smtp_address, smtp_sender_id`;
+		const where = "smtp_address IS NOT NULL OR smtp_sender_id IS NOT NULL";
+		const moved = db.run(`INSERT INTO smtp_outbox (${fields}) SELECT ${fields} FROM mail_outbox WHERE ${where}`).changes;
+		if (moved > 0) {
+			db.run(`DELETE FROM mail_outbox WHERE ${where}`);
+			log.info("SMTP drafts moved out of Gmail outbox", { count: moved });
+		}
+	}
+}
 
-	const qGet = db.query("SELECT * FROM mail_outbox WHERE id = ?");
-	const qInsert = db.query(`INSERT INTO mail_outbox
-		(to_json, cc_json, subject, body, reply_to_id, target, chat_id, thread_id,
-		 draft_message_id, status, created_at, expires_at, decided_at, sent_id, decided_by, smtp_address, smtp_sender_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 'pending', ?, ?, NULL, NULL, NULL, ?, ?)`);
-	const qBind = db.query("UPDATE mail_outbox SET draft_message_id = ? WHERE id = ?");
-	const qDecide = db.query(
-		"UPDATE mail_outbox SET status = ?, decided_at = ?, sent_id = ?, decided_by = ? WHERE id = ? AND status = 'pending'",
-	);
-	const qClaim = db.query(
-		"UPDATE mail_outbox SET status = 'sending' WHERE id = ? AND status = 'pending'",
-	);
-	const qComplete = db.query(
-		"UPDATE mail_outbox SET status = 'sent', decided_at = ?, sent_id = ?, decided_by = ? WHERE id = ? AND status = 'sending'",
-	);
-	const qRelease = db.query(
-		"UPDATE mail_outbox SET status = 'pending' WHERE id = ? AND status = 'sending'",
-	);
-	const qCancelSending = db.query(
-		"UPDATE mail_outbox SET status = 'cancelled', decided_at = ?, decided_by = ? WHERE id = ? AND status = 'sending'",
-	);
-	const qPending = db.query(
-		"SELECT * FROM mail_outbox WHERE status IN ('pending', 'sending') ORDER BY id",
-	);
-	const qExpired = db.query(
-		"SELECT * FROM mail_outbox WHERE status = 'pending' AND expires_at <= ? ORDER BY id",
-	);
+export function openOutbox(dbPath: string): OutboxStore {
+	const db = new Database(dbPath);
+	db.exec(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS}`);
+	db.exec("PRAGMA journal_mode = WAL");
+	db.transaction(() => ensureOutboxSchema(db)).immediate();
+
+	const gmail = outboxStatements(db, "mail_outbox");
+	const smtp = outboxStatements(db, "smtp_outbox");
+	const smtpExists = db.query("SELECT 1 FROM smtp_outbox WHERE id = ?");
+	const tableFor = (id: number) => smtpExists.get(id) !== null ? smtp : gmail;
+	const ordered = (rows: unknown[]) => rows.map(rowToEntry).sort((a, b) => a.id - b.id);
 	const claimSend = (id: number, actor?: string): boolean => {
-		const res = qClaim.run(id);
+		const table = tableFor(id);
+		const res = table.claim.run(id);
 		if (res.changes === 0) return false;
-		const entry = rowToEntry(qGet.get(id));
+		const entry = rowToEntry(table.get.get(id));
 		log.info("mail outbox sending", {
 			outbox: id,
 			to: entry.to.map(domainOf),
@@ -249,7 +259,7 @@ export function openOutbox(dbPath: string): OutboxStore {
 		return true;
 	};
 	const claimExpected = db.transaction((id: number, actor: string | undefined, expected: { row: OutboxEntry; now: () => Date }) => {
-		const fresh = qGet.get(id);
+		const fresh = tableFor(id).get.get(id);
 		if (fresh === null) return false;
 		const row = rowToEntry(fresh);
 		if (!sameMailDraft(row, expected.row) || expected.now().getTime() >= Date.parse(row.expiresAt)) return false;
@@ -265,7 +275,7 @@ export function openOutbox(dbPath: string): OutboxStore {
 					: telegramTarget(input.address.chatId, input.address.threadId);
 			if (!validTarget(target)) throw new Error(`invalid outbox destination "${target}"`);
 			const telegram = telegramAddressOf(target);
-			const res = qInsert.run(
+			const fields = [
 				JSON.stringify(input.to),
 				input.cc?.length ? JSON.stringify(input.cc) : null,
 				input.subject,
@@ -276,32 +286,34 @@ export function openOutbox(dbPath: string): OutboxStore {
 				telegram?.threadId ?? null,
 				created,
 				new Date(now.getTime() + OUTBOX_TTL_MS).toISOString(),
-				input.sender?.address ?? null,
-				input.sender?.id ?? null,
-			);
-			const id = Number(res.lastInsertRowid);
+			];
+			const sender = input.sender;
+			const entry = rowToEntry(sender === undefined
+				? gmail.insert.get(null, ...fields)
+				: db.transaction(() => smtp.insert.get(reserveSiblingRowId(db, "mail_outbox"), ...fields, sender.address, sender.id)).immediate());
 			log.info("mail outbox queued", {
-				outbox: id,
+				outbox: entry.id,
 				to: input.to.map(domainOf),
 				...(input.cc?.length ? { cc: input.cc.map(domainOf) } : {}),
 				...(input.replyToId ? { reply: true } : {}),
 			});
-			return rowToEntry(qGet.get(id));
+			return entry;
 		},
 
 		bindDraft(id, messageId) {
-			qBind.run(messageId, id);
+			tableFor(id).bind.run(messageId, id);
 		},
 
 		get(id) {
-			const row = qGet.get(id);
+			const row = tableFor(id).get.get(id);
 			return row === null ? null : rowToEntry(row);
 		},
 
 		decide(id, to, now = new Date(), sentId?: string, actor?: string) {
-			const res = qDecide.run(to, now.toISOString(), sentId ?? null, actor ?? null, id);
+			const table = tableFor(id);
+			const res = table.decide.run(to, now.toISOString(), sentId ?? null, actor ?? null, id);
 			if (res.changes === 0) return false;
-			const entry = rowToEntry(qGet.get(id));
+			const entry = rowToEntry(table.get.get(id));
 			log.info(`mail outbox ${to}`, {
 				outbox: id,
 				to: entry.to.map(domainOf),
@@ -315,9 +327,10 @@ export function openOutbox(dbPath: string): OutboxStore {
 		},
 
 		completeSend(id, sentId, now = new Date(), actor) {
-			const res = qComplete.run(now.toISOString(), sentId, actor ?? null, id);
+			const table = tableFor(id);
+			const res = table.complete.run(now.toISOString(), sentId, actor ?? null, id);
 			if (res.changes === 0) return false;
-			const entry = rowToEntry(qGet.get(id));
+			const entry = rowToEntry(table.get.get(id));
 			log.info("mail outbox sent", {
 				outbox: id,
 				to: entry.to.map(domainOf),
@@ -327,16 +340,17 @@ export function openOutbox(dbPath: string): OutboxStore {
 		},
 
 		releaseSend(id) {
-			const res = qRelease.run(id);
+			const res = tableFor(id).release.run(id);
 			if (res.changes === 0) return false;
 			log.info("mail outbox send claim released — draft pending again", { outbox: id });
 			return true;
 		},
 
 		cancelSending(id, now = new Date(), actor) {
-			const res = qCancelSending.run(now.toISOString(), actor ?? null, id);
+			const table = tableFor(id);
+			const res = table.cancelSending.run(now.toISOString(), actor ?? null, id);
 			if (res.changes === 0) return false;
-			const entry = rowToEntry(qGet.get(id));
+			const entry = rowToEntry(table.get.get(id));
 			log.info("mail outbox cancelled", {
 				outbox: id,
 				to: entry.to.map(domainOf),
@@ -346,13 +360,12 @@ export function openOutbox(dbPath: string): OutboxStore {
 		},
 
 		pending() {
-			return qPending.all().map(rowToEntry);
+			return ordered([...gmail.pending.all(), ...smtp.pending.all()]);
 		},
 
 		expireDue(now = new Date(), exclude?: (id: number) => boolean) {
-			const due = qExpired
-				.all(now.toISOString())
-				.map(rowToEntry)
+			const at = now.toISOString();
+			const due = ordered([...gmail.expired.all(at), ...smtp.expired.all(at)])
 				.filter((row) => !exclude?.(row.id));
 			// The returned set is exactly the rows THIS sweep decided:
 			// decide() re-checks pending and a racing tap wins its CAS, so

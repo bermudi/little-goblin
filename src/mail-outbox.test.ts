@@ -59,6 +59,31 @@ describe("mail outbox", () => {
 		}
 	});
 
+	test("moving an SMTP draft from the preview outbox preserves the delivery claim", () => {
+		const path = tmpDb("goblin-outbox-preview-");
+		const preview = openOutbox(path);
+		const row = preview.queue({ to: ["a@example.test"], subject: "fixture", body: "body", address: ADDRESS }, NOW);
+		expect(preview.claimSend(row.id)).toBe(true);
+		preview.close();
+		const db = new Database(path);
+		try {
+			db.run("ALTER TABLE mail_outbox ADD COLUMN smtp_address TEXT");
+			db.run("ALTER TABLE mail_outbox ADD COLUMN smtp_sender_id TEXT");
+			db.run("UPDATE mail_outbox SET smtp_address = ?, smtp_sender_id = ? WHERE id = ?",
+				["goblin@example.test", "a".repeat(64), row.id]);
+			const upgraded = openOutbox(path);
+			try {
+				expect(db.query("SELECT * FROM mail_outbox WHERE id = ?").get(row.id)).toBeNull();
+				expect(upgraded.pending()).toMatchObject([{ id: row.id, status: "sending", sender: { address: "goblin@example.test" } }]);
+				expect(upgraded.claimSend(row.id)).toBe(false);
+			} finally {
+				upgraded.close();
+			}
+		} finally {
+			db.close();
+		}
+	});
+
 	test("queue writes a pending row with a 24h fuse", () => {
 		const s = store();
 		const row = s.queue({ to: ["a@x.com"], subject: "hi", body: "hello", address: ADDRESS }, NOW);

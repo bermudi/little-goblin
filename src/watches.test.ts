@@ -4,7 +4,7 @@ import { z } from "zod";
 import { openStore } from "./conversation.ts";
 import { tmpDb } from "./testkit.ts";
 import { openWakeStore } from "./wake-store.ts";
-import { makeWatches } from "./watches.ts";
+import { ensureWatchesSchema, makeWatches } from "./watches.ts";
 import type { Config } from "./config-schema.ts";
 
 const appConfig = {
@@ -52,8 +52,9 @@ describe("watches store", () => {
 		try {
 			const active = older.query<{ target_json: string }, []>("SELECT * FROM watches WHERE state = 'active' ORDER BY id");
 			const forConversation = older.query<{ target_json: string }, [string]>("SELECT * FROM watches WHERE conversation_id = ? AND state = 'active' ORDER BY id");
-			expect(active.all().map(parse)).toEqual(other.map(({ target }) => target));
-			expect(forConversation.all(conv.id).map(parse)).toEqual(other.map(({ target }) => target));
+			const expected = other.map(({ target }) => legacyTarget.parse(target));
+			expect(active.all().map(parse)).toEqual(expected);
+			expect(forConversation.all(conv.id).map(parse)).toEqual(expected);
 			expect(older.query("SELECT * FROM watches WHERE id = ?").get(mailbox.id)).toBeNull();
 			afterRollback = Number(older.query(`INSERT INTO watches
 				(conversation_id,target_json,reason,baseline_json,state,created_at) VALUES (?,?,?,?,'active',?)`)
@@ -71,6 +72,28 @@ describe("watches store", () => {
 		} finally {
 			upgraded.close();
 		}
+	});
+
+	test("moving a mailbox watch from the preview table preserves its ID and baseline", () => {
+		using db = new Database(":memory:");
+		db.run("CREATE TABLE conversations (id TEXT PRIMARY KEY)");
+		db.run("INSERT INTO conversations VALUES ('app/fixture')");
+		db.run("PRAGMA foreign_keys = ON");
+		db.run(`CREATE TABLE watches (
+			id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id TEXT NOT NULL REFERENCES conversations(id),
+			target_json TEXT NOT NULL, reason TEXT NOT NULL, baseline_json TEXT NOT NULL,
+			state TEXT NOT NULL, created_at TEXT NOT NULL, fired_at TEXT, cancelled_at TEXT, handover_roots_json TEXT
+		)`);
+		const at = "2026-11-22T00:00:00.000Z";
+		const baseline = { validity: "202", uidNext: 10 };
+		const target = { kind: "mailbox", mailbox: "goblin@example.test", mailboxId: "preview-inbox", filter: { subject: "report" } };
+		db.run(`INSERT INTO watches (id,conversation_id,target_json,reason,baseline_json,state,created_at)
+			VALUES (12,'app/fixture',?,'preview watch',?,'active',?)`, [JSON.stringify(target), JSON.stringify(baseline), at]);
+		ensureWatchesSchema(db);
+		const watches = makeWatches(db, () => new Date(at));
+		expect(db.query("SELECT * FROM watches WHERE id = 12").get()).toBeNull();
+		expect(watches.get(12)).toMatchObject({ target, baseline, state: "active" });
+		expect(watches.add({ conversationId: "app/fixture", target: { kind: "time", at }, baseline: { at }, reason: "new" }).id).toBe(13);
 	});
 
 	test("adds, lists and cancels only within the conversation; caps active rows", () => {

@@ -319,8 +319,10 @@ function copyRealDb(home: string): void {
 	try {
 		copy.run("PRAGMA foreign_keys = ON");
 		for (const sql of SCRUB) copy.run(sql);
-		if (copy.query("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'app_android_push_devices'").get()) {
-			copy.run("DELETE FROM app_android_push_devices");
+		for (const table of ["app_android_push_devices", "smtp_outbox"] as const) {
+			if (copy.query("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(table)) {
+				copy.run(`DELETE FROM ${table}`);
+			}
 		}
 	} finally {
 		copy.close();

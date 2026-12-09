@@ -155,6 +155,18 @@ draft. There is no IMAP Sent copy to check: confirm with the host or
 recipients before staging another draft. The host applies its own outbound
 limit (300 messages per hour per address on the planned host).
 
+### Roll back without crossing mail accounts
+
+Release rollback restores the old code and its config but keeps the
+database. Store dedicated SMTP drafts and mailbox watches in separate
+tables (`smtp_outbox` and `mailbox_watches`). Never put these rows where
+an older release reads Gmail drafts or thread, PR and time watches.
+The older release must see no dedicated draft even when it looks up that
+draft's exact ID. Each new row reserves its number in the corresponding
+older table's SQLite ID sequence in the same transaction, so an older
+release cannot reuse that number. Rolling forward restores visibility
+without changing the rows, expiry times or known delivery outcomes.
+
 ### Catch missed inbox mail without re-firing
 
 IMAP IDLE wakes a scan on new arrivals. A five-minute poll catches missed
@@ -201,3 +213,16 @@ injection scorer as Gmail, with a warning if scoring is unavailable.
 Search and watches expose headers only; read adds bounded inline text,
 not attachments. The scorer sees the text, but the application log
 contains only the verdict and connection or delivery status.
+
+Watches match complete decoded From and Subject headers before limiting
+the text shown to the operator or scorer. A message reference from search
+or a watch includes the inbox account, generation and UID. After a
+change of account or generation, search again; never resolve an old
+reference against a different inbox.
+
+The address, login and IMAP host identify the inbox account. A change
+to the port, TLS mode or local password record does not reset watches,
+message references or the seen record. Removing the mailbox config
+pauses its watches. If a different account is configured, Goblin tells the
+operator in the [Rolling chat](../GLOSSARY.md#rolling-chat) and cancels
+watches from the old account instead of applying them to the new inbox.

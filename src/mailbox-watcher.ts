@@ -86,7 +86,7 @@ export function startMailboxWatcher(
 
 	async function addWatch(
 		source: MailboxReader,
-		input: { conversationId: string; filter: MailboxFilter; reason: string },
+		input: { conversationId: string; filter: MailboxFilter; reason: string; handoverRoots?: readonly string[] },
 		callerSignal?: AbortSignal,
 	) {
 		const signal = callerSignal === undefined ? shutdown.signal : AbortSignal.any([shutdown.signal, callerSignal]);
@@ -122,10 +122,11 @@ export function startMailboxWatcher(
 					inbox?.close();
 				}
 				if (!isCurrent(source, signal)) return { error: cancelled };
-				const { conversationId, filter, reason } = input;
+				const { conversationId, filter, reason, handoverRoots } = input;
 				const watch = deps.watches.add({
 					conversationId, reason, baseline,
 					target: { kind: "mailbox", mailbox: source.address, mailboxId: source.id, filter },
+					...(handoverRoots === undefined ? {} : { handoverRoots }),
 				});
 				return { id: watch.id, mailbox: source.address, state: watch.state };
 			});

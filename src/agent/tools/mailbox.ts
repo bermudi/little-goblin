@@ -26,6 +26,7 @@ export interface MailboxToolDeps {
 	requestDraft: MailApproval["requestDraft"];
 	addWatch: ReturnType<typeof startMailboxWatcher>["addWatch"];
 	gate?: Pick<System1Client, "decide">;
+	handoverRoots?(): readonly string[];
 }
 
 export function mailboxTool(deps: MailboxToolDeps) {
@@ -54,6 +55,7 @@ export function mailboxTool(deps: MailboxToolDeps) {
 					conversationId: deps.conversationId,
 					filter: input.filter ?? {},
 					reason: input.reason,
+					...(deps.handoverRoots === undefined ? {} : { handoverRoots: deps.handoverRoots() }),
 				}, abortSignal);
 			}
 			const ref = input.action === "read" ? input.id?.split(":") : undefined;

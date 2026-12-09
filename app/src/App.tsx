@@ -1,6 +1,7 @@
 import type { UIMessage } from "ai";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { Drawer, DrawerBackdrop, DrawerContent, DrawerTitle } from "@ui-sdk/react/drawer";
+import { Dialog, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
 import {
 	Menu,
 	MenuContent,
@@ -9,6 +10,7 @@ import {
 	MenuTrigger,
 } from "@ui-sdk/react/menu";
 import type { AppPageKey } from "../../src/http/app-routes.ts";
+import { DesktopPane, DesktopPaneProvider, useDesktopPaneState } from "./DesktopPane.tsx";
 import type {
 	AppConversationList,
 	AppChatResponse,
@@ -249,6 +251,8 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const liveStatus = useLiveStatus();
 	const goblin = useGoblinActivity();
 	const [panelOpen, setPanelOpen] = useState(loadPanelOpen);
+	const { control: desktopPane, show: showDesktop } = useDesktopPaneState(token);
+	const desktopView = desktopPane.current;
 	const [sendToShare, setSendToShare] = useState<PendingShare | null>(null);
 	const [alwaysRollingShare, setAlwaysRollingShare] = useState(loadAlwaysRollingShare);
 	const [shareDraft, setShareDraft] = useState<{
@@ -468,6 +472,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const railCurrent = route.kind === "conversation" || route.kind === "window" ? route.id : null;
 	const openRoll = route.kind === "page" && route.page === "rolling" ? rollingId : null;
 	const seen = useMarkRead(token, current ?? openRoll);
+	const desktopScope = current ?? openRoll;
 	const page: Page = route.kind === "home" || route.kind === "conversation"
 		? "chat"
 		: route.kind === "page" ? route.page : route.kind;
@@ -742,6 +747,9 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const panelName = currentBot?.name ?? "Little Goblin";
 	const littleGoblinProfile = page === "status" || page === "memory" || page === "skills" || page === "log";
 	const showPanel = page === "chat" || page === "rolling" || page === "bot" || littleGoblinProfile;
+	const desktopAllowed = page === "chat" || page === "rolling" || page === "bot";
+	const shownDesktop = desktopAllowed ? desktopView : null;
+	useEffect(() => showDesktop(null), [desktopScope, desktopAllowed, showDesktop]);
 	const isBotChat = (id: string | null) => id !== null && home.list.botByChatId.get(id) === currentBot;
 	const panelConversations = currentBot === undefined
 		? [...all.filter((chat) => isBotChat(chat.id)), ...rollingChain] : all.filter((chat) => isBotChat(chat.id));
@@ -1260,6 +1268,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	);
 
 	return (
+		<DesktopPaneProvider value={desktopPane}>
 		<div className="shell" data-live={liveStatus === "lost" ? "lost" : undefined}>
 			{!railHidden && (
 				<nav className="rail app-rail" aria-label="Sidebar">
@@ -1900,7 +1909,34 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 						/>
 					))}
 			</main>
-			{!phone && showPanel && panelOpen && (
+			{!phone && shownDesktop !== null && (
+				<aside className="desktop-column" aria-label={`Desktop ${shownDesktop.desktop}`}>
+					<DesktopPane
+						key={shownDesktop.desktop}
+						target={shownDesktop}
+						token={token}
+						variant="column"
+						onClose={() => showDesktop(null)}
+					/>
+				</aside>
+			)}
+			{phone && shownDesktop !== null && (
+				<Dialog open onOpenChange={(open) => {
+					if (!open) showDesktop(null);
+				}}>
+					<DialogContent className="desktop-sheet">
+						<DialogTitle className="goblin-sheet-title">Desktop {shownDesktop.desktop}</DialogTitle>
+						<DesktopPane
+							key={shownDesktop.desktop}
+							target={shownDesktop}
+							token={token}
+							variant="sheet"
+							onClose={() => showDesktop(null)}
+						/>
+					</DialogContent>
+				</Dialog>
+			)}
+			{!phone && showPanel && panelOpen && shownDesktop === null && (
 				<aside className="goblin-column" aria-label={panelName}>
 					<GoblinPanel
 						variant="column"
@@ -2027,5 +2063,6 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 				/>
 			)}
 		</div>
+		</DesktopPaneProvider>
 	);
 }

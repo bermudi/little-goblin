@@ -12,6 +12,7 @@ import { handleLiveRoute } from "./app-live.ts";
 import { handleNotesRoute } from "./app-notes.ts";
 import { handleProgramRoutes } from "./app-programs.ts";
 import { handleAppPushRoute } from "./app-push.ts";
+import { handleDesktopsRoute } from "./app-desktops.ts";
 import { handleSearchRoute } from "./app-search.ts";
 import { handleTaskSecretRoute } from "./app-task-secret.ts";
 import { type AppChannelDeps, jsonBodyRefusal, NO_STORE } from "./app-shared.ts";
@@ -100,6 +101,7 @@ export async function handleAppApi(
 		(await handleAttentionRoute(req, url, deps)) ??
 		(await handleActivityRoute(req, url, deps)) ??
 		(await handleAppPushRoute(req, url, deps)) ??
+		(await handleDesktopsRoute(req, url, deps.desktops)) ??
 		(await handleBotsRoute(req, url, deps)) ??
 		(await handleConversationsRoute(req, url, deps)) ??
 		(await handleTurnsRoute(req, url, deps)) ??

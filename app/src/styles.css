@@ -9470,3 +9470,217 @@ button.goblin-panel-row:hover {
 	color: var(--app-fg-muted);
 	font-size: 12px;
 }
+
+.desktop-column {
+	flex: 1.15 1 0;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	border-left: 1px solid var(--app-divider);
+	background: var(--app-bg);
+}
+.desktop-pane {
+	flex: 1;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 0.6rem;
+	padding: 0.75rem 1rem 1rem;
+}
+.desktop-pane-head {
+	display: flex;
+	align-items: center;
+	gap: 0.75rem;
+	flex-wrap: wrap;
+}
+.desktop-pane-title {
+	flex: 1;
+	min-width: 10rem;
+}
+.desktop-pane-title h2 {
+	margin: 0;
+	font-size: 15px;
+	font-weight: 600;
+}
+.desktop-pane-title p {
+	margin: 0.1rem 0 0;
+	font-size: 13px;
+	color: var(--app-fg-muted);
+}
+.desktop-pane[data-tone="waiting"] .desktop-pane-title h2 {
+	color: var(--app-accent);
+}
+.desktop-pane-actions {
+	display: flex;
+	align-items: center;
+	gap: 0.4rem;
+}
+.desktop-stop,
+.desktop-primary {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.35rem;
+	border-radius: 999px;
+	padding: 0.35rem 0.9rem;
+	font-size: 13px;
+	white-space: nowrap;
+}
+.desktop-stop {
+	border: 1px solid var(--app-control-border);
+	background: var(--app-control-bg);
+	color: var(--app-fg);
+}
+.desktop-stop:hover:not(:disabled) {
+	border-color: var(--app-danger);
+	color: var(--app-danger);
+}
+.desktop-primary {
+	border: 1px solid var(--app-accent);
+	background: var(--app-accent);
+	color: var(--app-bg);
+	font-weight: 600;
+}
+.desktop-primary:hover:not(:disabled) {
+	background: color-mix(in oklab, var(--app-accent) 85%, var(--app-fg));
+}
+.desktop-stop:disabled,
+.desktop-primary:disabled {
+	opacity: 0.55;
+}
+.desktop-close {
+	display: inline-grid;
+	place-items: center;
+	width: 2rem;
+	height: 2rem;
+	border: none;
+	border-radius: 8px;
+	background: none;
+	color: var(--app-fg-muted);
+}
+.desktop-close:hover {
+	background: var(--app-hover);
+	color: var(--app-fg);
+}
+.desktop-pane-error {
+	margin: 0;
+}
+.desktop-pane-hint {
+	margin: 0;
+	padding: 0.45rem 0.7rem;
+	border-radius: 8px;
+	font-size: 13px;
+	background: color-mix(in oklab, var(--app-accent) 10%, var(--app-bg));
+	color: var(--app-fg);
+}
+.desktop-pane-screen,
+.desktop-card-screen {
+	position: relative;
+	overflow: hidden;
+	border: 1px solid var(--app-border);
+	border-radius: 10px;
+	background: var(--app-gray-900);
+}
+.desktop-pane-screen {
+	flex: 1;
+	min-height: 12rem;
+}
+.desktop-pane-screen[data-mode="control"] {
+	border-color: var(--app-accent);
+	box-shadow: 0 0 0 1px var(--app-accent);
+}
+.desktop-screen {
+	position: absolute;
+	inset: 0;
+}
+.desktop-screen-note {
+	position: absolute;
+	inset: 0;
+	margin: 0;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 0.6rem;
+	padding: 1rem;
+	text-align: center;
+	font-size: 13px;
+	color: var(--app-gray-100);
+}
+.desktop-screen-note p {
+	margin: 0;
+}
+.desktop-card {
+	display: flex;
+	flex-direction: column;
+	gap: 0.6rem;
+	width: 100%;
+	max-width: 34rem;
+	margin: 0.4rem 0;
+	padding: 0.7rem 0.8rem;
+	border: 1px solid var(--app-border);
+	border-radius: 12px;
+}
+.desktop-card[data-tone="waiting"] {
+	border-color: color-mix(in oklab, var(--app-accent) 45%, var(--app-divider));
+	background: color-mix(in oklab, var(--app-accent) 7%, var(--app-bg));
+}
+.desktop-card-head {
+	display: flex;
+	align-items: center;
+	gap: 0.6rem;
+}
+.desktop-card-glyph {
+	display: inline-grid;
+	place-items: center;
+	width: 2.1rem;
+	height: 2.1rem;
+	border-radius: 999px;
+	background: var(--app-hover);
+	color: var(--app-fg-muted);
+}
+.desktop-card-text {
+	display: flex;
+	flex-direction: column;
+	font-size: 13px;
+}
+.desktop-card-text span {
+	color: var(--app-fg-muted);
+}
+.desktop-card[data-tone="waiting"] .desktop-card-text span {
+	color: var(--app-accent);
+	font-weight: 600;
+}
+.desktop-card-screen {
+	aspect-ratio: 16 / 10;
+}
+.desktop-card-note {
+	margin: 0;
+	font-size: 12px;
+	color: var(--app-fg-muted);
+}
+.desktop-card-open {
+	align-self: flex-start;
+	border: 1px solid var(--app-control-border);
+	background: var(--app-control-bg);
+	color: var(--app-fg);
+	border-radius: 999px;
+	padding: 0.3rem 0.9rem;
+	font-size: 13px;
+}
+.desktop-card-open:hover:not(:disabled) {
+	border-color: var(--app-control-border-hover);
+	background: var(--app-hover);
+}
+.desktop-sheet {
+	position: fixed;
+	inset: 0;
+	z-index: 31;
+	display: flex;
+	flex-direction: column;
+	background: var(--app-bg);
+	padding-top: env(safe-area-inset-top);
+	padding-bottom: env(safe-area-inset-bottom);
+}
+.desktop-pane-sheet .desktop-pane-actions {
+	flex-wrap: wrap;
+}

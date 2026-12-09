@@ -56,7 +56,14 @@ export function mailboxTool(deps: MailboxToolDeps) {
 					reason: input.reason,
 				}, abortSignal);
 			}
-			if (input.action === "read" && input.id === undefined) return { error: "read needs a message id from search" };
+			const ref = input.action === "read" ? input.id?.split(":") : undefined;
+			const [account, validity, rawUid] = ref ?? [];
+			const uid = uidSchema.safeParse(Number(rawUid));
+			const stale = { error: "message id is stale or invalid; search again" };
+			if (input.action === "read") {
+				if (ref === undefined) return { error: "read needs a message id from search" };
+				if (account !== reader.id || !uid.success) return stale;
+			}
 			let inbox: Inbox | undefined;
 			let payload: string;
 			try {
@@ -65,14 +72,12 @@ export function mailboxTool(deps: MailboxToolDeps) {
 					const uids = await inbox.uids(input.filter ?? {});
 					const headers = await inbox.headers(uids.slice(-(input.limit ?? 10)));
 					headers.sort((a, b) => b.uid - a.uid);
-					payload = JSON.stringify(headers.map((item) => mailboxSummary(inbox!.validity, item)), null, 2);
+					payload = JSON.stringify(headers.map((item) => mailboxSummary(reader.id, inbox!.validity, item)), null, 2);
 				} else {
-					const [validity, rawUid] = input.id!.split(":");
-					const uid = uidSchema.safeParse(Number(rawUid));
-					if (validity !== inbox.validity || !uid.success) return { error: "message id is stale or invalid; search again" };
+					if (validity !== inbox.validity || !uid.success) return stale;
 					const result = await inbox.read(uid.data);
 					if (result === null) return { error: "message not found in INBOX" };
-					payload = `${JSON.stringify(mailboxSummary(inbox.validity, result.headers), null, 2)}\n\n${result.text}`;
+					payload = `${JSON.stringify(mailboxSummary(reader.id, inbox.validity, result.headers), null, 2)}\n\n${result.text}`;
 				}
 			} catch {
 				log.warn("dedicated mailbox tool could not read INBOX", { action: input.action });

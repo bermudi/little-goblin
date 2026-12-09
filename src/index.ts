@@ -265,7 +265,7 @@ async function boot() {
 			imap = null;
 			return null;
 		}
-		const key = `${inboxIdentity(cfg)}:${cfg.passwordAuth}`;
+		const key = JSON.stringify([inboxIdentity(cfg), cfg.imap, cfg.passwordAuth]);
 		if (imap?.key !== key) imap = { key, reader: makeImapMailbox(cfg, () => auth.resolveSnapshot(cfg.passwordAuth)) };
 		return imap.reader;
 	};

@@ -53,6 +53,19 @@ export function startMailboxWatcher(
 	const isCurrent = (source: MailboxReader, signal: AbortSignal) =>
 		!stopped && !signal.aborted && deps.reader() === source;
 
+	function cancelOldAccountWatches(source: MailboxReader) {
+		const stale = deps.watches.active().flatMap((watch) =>
+			watch.target.kind === "mailbox" && watch.target.mailboxId !== source.id
+				? [{ id: watch.id, conversationId: watch.conversationId, address: watch.target.mailbox }]
+				: [],
+		);
+		if (stale.length === 0) return;
+		const ids = stale.map(({ id }) => `#${id}`).join(", ");
+		const addresses = [...new Set(stale.map(({ address }) => address))].join(", ");
+		deps.notice(`Goblin is cancelling mailbox watches ${ids} for ${addresses} because the configured inbox changed to ${source.address}. Set them again if needed.`);
+		for (const { id, conversationId } of stale) deps.watches.cancel(id, conversationId);
+	}
+
 	function seenFor(source: MailboxReader) {
 		if (journal?.mailboxId !== source.id) {
 			journal = { mailboxId: source.id, seen: openMailboxSeen(join(deps.stateDir, `mailbox-${source.id}`), now) };
@@ -85,6 +98,7 @@ export function startMailboxWatcher(
 				let inbox: Inbox | undefined;
 				let baseline: MailboxPosition;
 				try {
+					cancelOldAccountWatches(source);
 					inbox = await source.open(signal);
 					let disconnected = false;
 					void inbox.closed.then(() => { disconnected = true; });
@@ -133,7 +147,7 @@ export function startMailboxWatcher(
 			return isNew && matchesMailboxFilter(target.filter, headers);
 		});
 		if (watches.length === 0) return;
-		const mail = mailboxSummary(inbox.validity, headers);
+		const mail = mailboxSummary(source.id, inbox.validity, headers);
 		const text = await fenceMailbox(JSON.stringify(mail, null, 2), deps.gate);
 		check();
 		let fired = false;
@@ -184,6 +198,7 @@ export function startMailboxWatcher(
 		const { signal } = controller;
 		const inbox = await serial(async () => {
 			if (!isCurrent(source, signal)) return null;
+			cancelOldAccountWatches(source);
 			const selected = await source.open(signal, poke);
 			try {
 				if (!isCurrent(source, signal)) {

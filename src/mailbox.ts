@@ -14,7 +14,7 @@ export const mailboxPositionSchema = z.object({
 	snapshotStartedAt: z.number().int().nonnegative().optional(),
 });
 export type MailboxPosition = z.infer<typeof mailboxPositionSchema>;
-export const mailboxMessageIdSchema = z.string().regex(/^[1-9]\d{0,9}:[1-9]\d{0,9}$/);
+export const mailboxMessageIdSchema = z.string().regex(/^(?:[a-f0-9]{64}:)?[1-9]\d{0,9}:[1-9]\d{0,9}$/);
 export const mailboxFilterSchema = z.strictObject({
 	from: z.string().trim().min(1).max(320).regex(/^[^\r\n\0]+$/).optional(),
 	subject: z.string().trim().min(1).max(320).regex(/^[^\r\n\0]+$/).optional(),
@@ -58,7 +58,7 @@ export function mailboxHash(value: unknown): string {
 }
 
 export function inboxIdentity(config: MailboxConfig): string {
-	return mailboxHash([config.address, config.login, config.imap]);
+	return mailboxHash([config.address, config.login, config.imap.host.toLowerCase()]);
 }
 
 export function senderIdentity(config: MailboxConfig): string {
@@ -70,9 +70,9 @@ export function matchesMailboxFilter(filter: MailboxFilter, headers: MailboxMess
 		&& (filter.subject === undefined || headers.subject.toLowerCase().includes(filter.subject.toLowerCase()));
 }
 
-export function mailboxSummary(validity: string, headers: MailboxMessage) {
+export function mailboxSummary(mailboxId: string, validity: string, headers: MailboxMessage) {
 	return {
-		id: `${validity}:${headers.uid}`,
+		id: `${mailboxId}:${validity}:${headers.uid}`,
 		arrivedAt: headers.arrivedAt,
 		from: headers.from.slice(0, 500),
 		to: headers.to.slice(0, 500),

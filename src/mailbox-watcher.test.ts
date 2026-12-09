@@ -107,7 +107,7 @@ test("a new mailbox watch skips unscanned mail and fires for new mail in the sam
 		expect(watch).toMatchObject({ state: "active" });
 		f.add(4, "report", "after", true, second, 100);
 		await waitUntil(() => f.seen().cursor()?.uid === 4, "mail scanned");
-		expect(f.wakes.pending().map((wake) => wake.text)).toEqual([expect.stringContaining('"id": "101:4"')]);
+		expect(f.wakes.pending().map((wake) => wake.text)).toEqual([expect.stringContaining(`"id": "${mailboxHash("test-inbox")}:101:4"`)]);
 	} finally {
 		await owner.stop();
 		f.store.close();
@@ -138,7 +138,7 @@ test("mail that lands during watch catch-up survives a reset before the next sca
 		f.add(2, "report", "after snapshot", false, second);
 		resumeWatchScan.resolve();
 		await waitUntil(() => f.seen().cursor()?.validity === "102" && f.seen().cursor()?.uid === 2, "reset scanned");
-		expect(f.wakes.pending().map((wake) => wake.text)).toEqual([expect.stringContaining('"id": "102:2"')]);
+		expect(f.wakes.pending().map((wake) => wake.text)).toEqual([expect.stringContaining(`"id": "${mailboxHash("test-inbox")}:102:2"`)]);
 	} finally {
 		release.resolve();
 		resumeWatchScan.resolve();
@@ -228,7 +228,7 @@ test("catch-up for a new watch delivers mail already owed to an older watch", as
 		if (!("id" in newer)) throw new Error("expected newer watch");
 		expect(f.watches.get(older.id)?.state).toBe("fired");
 		expect(f.watches.get(newer.id)?.state).toBe("active");
-		expect(f.wakes.pending().map((wake) => wake.text)).toEqual([expect.stringContaining('"id": "101:1"')]);
+		expect(f.wakes.pending().map((wake) => wake.text)).toEqual([expect.stringContaining(`"id": "${mailboxHash("test-inbox")}:101:1"`)]);
 	} finally {
 		await owner.stop();
 		f.store.close();

@@ -46,6 +46,10 @@ synthetic local key. It refuses a real database copy or model.
    `mailbox-delivery.jsonl` must not exist yet. Tap **Send** once. Check
    the settled card, the `sent` outbox row, and one matching entry in the
    delivery file.
+4. Stage another draft with the exact subject `Fixture unknown result`.
+   Tap **Send**. The fixture accepts the mail but drops the receipt.
+   Both the draft card and the **Needs you** list should tell you to
+   verify delivery with the recipient or mail host, not check Gmail Sent.
 
 The fixture only checks the local app and protocol adapters. It does
 not check the cPanel host or provision its mailbox. Stop everything with

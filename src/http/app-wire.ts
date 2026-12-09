@@ -589,6 +589,7 @@ export interface AppMailDraft {
 	id: number;
 	from?: string;
 	draftVersion?: string;
+	sendCheck?: string;
 	to: string[];
 	cc: string[];
 	subject: string;

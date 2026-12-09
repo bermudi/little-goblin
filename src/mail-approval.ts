@@ -173,8 +173,11 @@ class MailSendRefused extends Error {
 	}
 }
 
-function sendCheck(row: OutboxEntry): string {
-	return row.sender === null ? "check Sent mail before re-queuing" : "verify delivery with the recipient or mail host before re-queuing";
+export function sendCheck(row: OutboxEntry, context: "unknown" | "cancelled" | "unresolved" = "unknown"): string {
+	const check = row.sender === null
+		? (context === "unknown" ? "check Sent mail" : "check Gmail Sent")
+		: "verify delivery with the recipient or mail host";
+	return `${check} before ${context === "unresolved" ? "cancelling or re-queuing" : "re-queuing"}`;
 }
 
 export function startMailApproval(deps: MailApprovalDeps, tickMs = SWEEP_TICK_MS): MailApproval {
@@ -265,7 +268,7 @@ export function startMailApproval(deps: MailApprovalDeps, tickMs = SWEEP_TICK_MS
 				const fresh = deps.outbox.get(id)!;
 				await lane.settle(
 					fresh,
-					`🚫 Draft #${id} cancelled — the send outcome is unknown; ${row.sender === null ? "check Gmail Sent before re-queueing" : sendCheck(row)}.`,
+					`🚫 Draft #${id} cancelled — the send outcome is unknown; ${sendCheck(row, "cancelled")}.`,
 					opts,
 				);
 				return { kind: "cancelled", row: fresh };

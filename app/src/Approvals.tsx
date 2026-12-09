@@ -450,9 +450,9 @@ export function MailApprovalCard({
 		<>
 			{sending && (
 				<p role="alert">
-					This send may still be in progress or may have completed. {draft.from === undefined
-						? "Check Gmail Sent" : "Verify delivery with the recipient or mail host"} before
-					cancelling or re-queueing; cancelling an abandoned send does not prove it was unsent.
+					This send may still be in progress or may have completed; {draft.sendCheck
+						?? "verify delivery before cancelling or re-queuing"}.
+					Cancelling an abandoned send does not prove it was unsent.
 				</p>
 			)}
 			{form !== null && !sending ? (

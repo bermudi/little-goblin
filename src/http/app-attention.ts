@@ -1,6 +1,7 @@
 // Read-only attention projection over the durable owners. Items point at
 // the surface that can resolve them; this module records no second state.
 
+import { sendCheck } from "../mail-approval.ts";
 import { listProposedSkills, type ProposedSkillItem } from "../stateview.ts";
 import { appConversationOf } from "../targets.ts";
 import { conversationName } from "./operator-memory.ts";
@@ -123,7 +124,7 @@ export function attentionBody(
 					title: draft.subject === "" ? `Mail draft #${draft.id}` : draft.subject,
 					detail:
 						draft.status === "sending"
-							? `send outcome unresolved — check Gmail Sent — to ${draft.to.join(", ")}`
+							? `send outcome unresolved — ${sendCheck(draft, "unresolved")} — to ${draft.to.join(", ")}`
 							: `send approval — to ${draft.to.join(", ")}`,
 					createdAt: draft.createdAt,
 					conversationId: appConversationOf(draft.target),

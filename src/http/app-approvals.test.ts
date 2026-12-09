@@ -343,6 +343,14 @@ describe("app approval routes", () => {
 			expect(detail(gmail.id)).toContain("check Gmail Sent");
 			expect(detail(mailbox.id)).toContain("verify delivery with the recipient or mail host");
 			expect(detail(mailbox.id)).not.toContain("Gmail");
+			const cards = await h.call("/api/app/approvals");
+			expect(cards.status).toBe(200);
+			const { mail } = await cards.json() as AppApprovalsResponse;
+			for (const id of [gmail.id, mailbox.id]) {
+				const check = mail.find((row) => row.id === id)?.sendCheck;
+				expect(check).toBeDefined();
+				expect(detail(id)).toContain(check!);
+			}
 		} finally {
 			await cleanup(h);
 		}

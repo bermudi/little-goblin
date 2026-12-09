@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { describeMailDecision } from "../mail-approval.ts";
+import { describeMailDecision, sendCheck } from "../mail-approval.ts";
 import { mailDraftVersion } from "../mail-outbox.ts";
 import { gmailMailChoice } from "../mail-mcp.ts";
 import { refusalText } from "../program-approval.ts";
@@ -56,6 +56,7 @@ export function approvalsBody(
 		mail: deps.approvals.mail.pending().map((row) => ({
 			id: row.id,
 			...(row.sender === null ? {} : { from: row.sender.address, draftVersion: mailDraftVersion(row) }),
+			...(row.status === "sending" ? { sendCheck: sendCheck(row, "unresolved") } : {}),
 			to: row.to,
 			cc: row.cc,
 			subject: row.subject,

@@ -171,11 +171,21 @@ stores hashes and local handling times only. If the generation changes,
 Goblin tells the operator in the [Rolling chat](../GLOSSARY.md#rolling-chat),
 rescans the whole inbox and skips seen identities.
 
-A mailbox [watch](../GLOSSARY.md#watch) is one-shot. It only fires for a
-message the server says arrived strictly after the watch was created.
-That keeps old restored messages quiet even if they are no longer in
-the seen record. Mail with an arrival time equal to the watch time is
-not considered new. The watch and its [wake](../GLOSSARY.md#wake) commit
+A mailbox [watch](../GLOSSARY.md#watch) is one-shot. A read-only inbox
+open at creation records the generation and the next unique message ID
+(UIDNEXT). In that generation, only messages at or above that ID
+can fire the watch. This skips existing mail even when the scanner
+has not reached it and includes new mail in the same second. The
+scanner waits for a pending registration before handling unseen mail,
+so it cannot consume mail between the server snapshot and the save.
+
+After a generation reset, or when no position was saved, the scanner
+uses the server's arrival time. Only mail from a later whole second
+can fire the watch. This keeps old restored mail quiet even if it is
+not in the seen record. In this fallback, mail from the creation second
+is ambiguous and does not fire, even if it arrived after creation.
+
+The watch and its [wake](../GLOSSARY.md#wake) commit
 together before the scanner records that the mail was handled. A crash
 between them can repeat the scan but not the wake. Preserve the mailbox
 journal and cursor alongside the database if moving a running setup.

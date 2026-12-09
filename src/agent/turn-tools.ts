@@ -88,7 +88,7 @@ export interface TurnToolsDeps {
 	// Only the approval gate's request closure — the send credential
 	// lives behind the taps.
 	mail: Pick<MailApproval, "requestDraft">;
-	mailbox?: Omit<MailboxToolDeps, "conversationId" | "watches" | "requestDraft">;
+	mailbox?: Omit<MailboxToolDeps, "conversationId" | "requestDraft">;
 	programApproval: Pick<ProgramApproval, "requestApproval">;
 	visionDepsFor(conv: Conversation): VisionToolDeps | undefined;
 	sandboxes: Sandboxes;
@@ -300,7 +300,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 					: undefined,
 			mailbox: channel === "app" && conv.persona === "personal" && conv.agentType === null &&
 				deps.mailbox?.reader() != null
-				? { ...deps.mailbox, watches: deps.watches, conversationId: conv.id, requestDraft: mail.requestDraft }
+				? { ...deps.mailbox, conversationId: conv.id, requestDraft: mail.requestDraft }
 				: undefined,
 			history: {
 				store,

@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { log } from "./log.ts";
-import { fenceMailbox, mailboxSummary, matchesMailboxFilter, type Inbox, type MailboxMessage, type MailboxReader } from "./mailbox.ts";
+import { fenceMailbox, mailboxSummary, matchesMailboxFilter, type Inbox, type MailboxFilter, type MailboxMessage, type MailboxReader } from "./mailbox.ts";
 import { openMailboxSeen } from "./mailbox-seen.ts";
 import type { System1Client } from "./system1.ts";
 import { every, sleep } from "./timing.ts";
@@ -29,6 +29,7 @@ export function startMailboxWatcher(
 	let awake = Promise.withResolvers<void>();
 	let outage: string | null = null;
 	let backoff = retryMs;
+	const registering = new Set<Promise<void>>();
 	const now = deps.now ?? Date.now;
 	const poke = () => {
 		signalled = true;
@@ -41,11 +42,47 @@ export function startMailboxWatcher(
 	};
 	const ticker = every(pollMs, "IMAP catch-up poll", poke);
 
+	async function addWatch(
+		source: MailboxReader,
+		input: { conversationId: string; filter: MailboxFilter; reason: string },
+		signal?: AbortSignal,
+	) {
+		const { promise, resolve } = Promise.withResolvers<void>();
+		registering.add(promise);
+		try {
+			let baseline = null;
+			try {
+				const inbox = await source.open(signal);
+				inbox.close();
+				if (inbox.uidNext !== null) baseline = { validity: inbox.validity, uidNext: inbox.uidNext };
+			} catch {
+				if (!signal?.aborted) log.warn("could not open IMAP INBOX for the watch baseline", { mailbox: source.address });
+			}
+			if (stopped || signal?.aborted || deps.reader() !== source) {
+				return { error: "mailbox watch was cancelled or the account changed" };
+			}
+			const { conversationId, filter, reason } = input;
+			const watch = deps.watches.add({
+				conversationId, reason, baseline,
+				target: { kind: "mailbox", mailbox: source.address, mailboxId: source.id, filter },
+			});
+			return { id: watch.id, mailbox: source.address, state: watch.state };
+		} finally {
+			registering.delete(promise);
+			resolve();
+		}
+	}
+
 	async function deliver(inbox: Inbox, source: MailboxReader, signal: AbortSignal, headers: MailboxMessage) {
-		const watches = deps.watches.active().filter((watch) => watch.target.kind === "mailbox"
-			&& watch.target.mailboxId === source.id
-			&& Date.parse(headers.arrivedAt) > Date.parse(watch.createdAt)
-			&& matchesMailboxFilter(watch.target.filter, headers));
+		while (registering.size > 0 && !signal.aborted) await Promise.all(registering);
+		if (signal.aborted || deps.reader() !== source) return;
+		const watches = deps.watches.active().filter(({ target, baseline, createdAt }) => {
+			if (target.kind !== "mailbox" || target.mailboxId !== source.id) return false;
+			const isNew = baseline !== null && "uidNext" in baseline && baseline.validity === inbox.validity
+				? headers.uid >= baseline.uidNext
+				: Math.floor(Date.parse(headers.arrivedAt) / 1000) > Math.floor(Date.parse(createdAt) / 1000);
+			return isNew && matchesMailboxFilter(target.filter, headers);
+		});
 		if (watches.length === 0) return;
 		const mail = mailboxSummary(inbox.validity, headers);
 		const text = await fenceMailbox(JSON.stringify(mail, null, 2), deps.gate);
@@ -144,6 +181,7 @@ export function startMailboxWatcher(
 		}
 	})();
 	return {
+		addWatch,
 		refresh,
 		async stop() {
 			stopped = true;

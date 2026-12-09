@@ -7,7 +7,7 @@ import { mailboxHash, type Inbox, type MailboxMessage, type MailboxReader } from
 import { openMailboxSeen } from "./mailbox-seen.ts";
 import { startMailboxWatcher } from "./mailbox-watcher.ts";
 import { System1Error } from "./system1.ts";
-import { tmpDb, waitUntil } from "./testkit.ts";
+import { deferred, tmpDb, waitUntil } from "./testkit.ts";
 import { openWakeStore } from "./wake-store.ts";
 import { makeWatches } from "./watches.ts";
 
@@ -23,6 +23,8 @@ function fixture(pollMs = 60_000, gate?: Parameters<typeof startMailboxWatcher>[
 	let messages: MailboxMessage[] = [];
 	let active: { close(): void; arrival?: () => void } | null = null;
 	let offline = false;
+	let holdSnapshot: (() => Promise<void>) | undefined;
+	let fetchedUid = 0;
 	const scans: number[] = [];
 	const notices: string[] = [];
 	const reader: MailboxReader = {
@@ -31,17 +33,21 @@ function fixture(pollMs = 60_000, gate?: Parameters<typeof startMailboxWatcher>[
 		async open(_signal, arrival) {
 			if (offline) throw new Error("IMAP connection refused");
 			const { promise: closed, resolve } = Promise.withResolvers<void>();
-			const inbox: Inbox & { uidNext: number } = {
+			const inbox: Inbox = {
 				validity,
 				uidNext: Math.max(0, ...messages.map((item) => item.uid)) + 1,
 				closed,
 				close() { resolve(); if (active === connection) active = null; },
 				async uids({ after = 0 }) { scans.push(after); return messages.filter((m) => m.uid > after).map((m) => m.uid); },
-				async headers(uids) { return messages.filter((m) => uids.includes(m.uid)); },
+				async headers(uids) {
+					fetchedUid = uids.at(-1) ?? 0;
+					return messages.filter((m) => uids.includes(m.uid));
+				},
 				async read() { return null; },
 			};
 			const connection = { close: inbox.close, ...(arrival ? { arrival } : {}) };
-			active = connection;
+			if (arrival === undefined) await holdSnapshot?.();
+			else active = connection;
 			return inbox;
 		},
 	};
@@ -49,10 +55,14 @@ function fixture(pollMs = 60_000, gate?: Parameters<typeof startMailboxWatcher>[
 		reader: () => reader, stateDir, watches, wakes, pump() {}, now: () => now,
 		notice: (text) => notices.push(text), ...(gate ? { gate } : {}),
 	}, { pollMs, retryMs: 5, maxRetryMs: 10 });
-	const tool = mailboxTool({
-		reader: () => reader, conversationId: conv.id, watches,
-		async requestDraft() { throw new Error("unexpected draft"); },
-	});
+	const register = async (owner: ReturnType<typeof start>, subject: string, abortSignal?: AbortSignal) => {
+		const tool = mailboxTool({
+			reader: () => reader, conversationId: conv.id, addWatch: owner.addWatch,
+			async requestDraft() { throw new Error("unexpected draft"); },
+		});
+		return tool.execute({ action: "watch", filter: { subject }, reason: "notify me" },
+			{ toolCallId: "watch", ...(abortSignal === undefined ? {} : { abortSignal }) });
+	};
 	const watch = (subject: string) => watches.add({
 		conversationId: conv.id,
 		target: { kind: "mailbox", mailbox: reader.address, mailboxId: reader.id, filter: { subject } },
@@ -70,7 +80,9 @@ function fixture(pollMs = 60_000, gate?: Parameters<typeof startMailboxWatcher>[
 	};
 	const seen = () => openMailboxSeen(`${stateDir}/mailbox-${reader.id}`, () => now);
 	return {
-		start, watch, add, seen, notices, scans, watches, wakes, store, tool,
+		start, watch, add, seen, notices, scans, watches, wakes, store, register,
+		holdSnapshot(hold: () => Promise<void>) { holdSnapshot = hold; },
+		fetchedUid: () => fetchedUid,
 		reset(next: string) { validity = next; messages = []; active?.close(); },
 		online(value: boolean) { offline = !value; if (!value) active?.close(); },
 	};
@@ -83,12 +95,57 @@ test("a new mailbox watch skips unscanned mail and fires for new mail in the sam
 		await waitUntil(() => f.scans.length > 0, "initial scan");
 		const second = "2026-12-09T01:00:00.000Z";
 		f.add(3, "report", "before", false, second, 100);
-		const watch = await f.tool.execute({ action: "watch", filter: { subject: "report" }, reason: "notify me" }, { toolCallId: "watch" });
+		const watch = await f.register(owner, "report");
 		expect(watch).toMatchObject({ state: "active" });
 		f.add(4, "report", "after", true, second, 100);
 		await waitUntil(() => f.seen().cursor()?.uid === 4, "mail scanned");
-		expect(f.wakes.pending().map((wake) => wake.facts)).toEqual([{ mailbox: "goblin@example.test", id: "101:4" }]);
+		expect(f.wakes.pending().map((wake) => wake.text)).toEqual([expect.stringContaining('"id": "101:4"')]);
 	} finally {
+		await owner.stop();
+		f.store.close();
+	}
+});
+
+test("mail after the snapshot still fires if the scan reaches it before the watch is saved", async () => {
+	const snapshot = deferred<void>();
+	const release = deferred<void>();
+	const f = fixture();
+	f.holdSnapshot(() => { snapshot.resolve(); return release.promise; });
+	const owner = f.start();
+	try {
+		await waitUntil(() => f.scans.length > 0, "initial scan");
+		const registration = f.register(owner, "report");
+		await snapshot.promise;
+		f.add(1, "report", "after snapshot");
+		await waitUntil(() => f.fetchedUid() === 1, "scanner reached the new mail");
+		expect(f.seen().cursor()?.uid).toBe(0);
+		release.resolve();
+		expect(await registration).toMatchObject({ state: "active" });
+		await waitUntil(() => f.seen().cursor()?.uid === 1, "mail scanned");
+		expect(f.wakes.pending().map((wake) => wake.text)).toEqual([expect.stringContaining('"id": "101:1"')]);
+	} finally {
+		release.resolve();
+		await owner.stop();
+		f.store.close();
+	}
+});
+
+test("aborting while the mailbox position is read leaves no watch behind", async () => {
+	const snapshot = deferred<void>();
+	const release = deferred<void>();
+	const f = fixture();
+	f.holdSnapshot(() => { snapshot.resolve(); return release.promise; });
+	const owner = f.start();
+	try {
+		const controller = new AbortController();
+		const registration = f.register(owner, "report", controller.signal);
+		await snapshot.promise;
+		controller.abort();
+		release.resolve();
+		expect(await registration).toEqual({ error: "mailbox watch was cancelled or the account changed" });
+		expect(f.watches.active()).toEqual([]);
+	} finally {
+		release.resolve();
 		await owner.stop();
 		f.store.close();
 	}
@@ -135,25 +192,27 @@ test("UIDVALIDITY reset fires for gap mail, skips prior identities and old resto
 	try {
 		await waitUntil(() => f.seen().cursor()?.uid === 20, "initial history recorded with no watches");
 		expect(f.seen().has(mailboxHash("previous"))).toBe(true);
-		const duplicate = f.watch("duplicate");
-		const restored = f.watch("restored");
-		const gap = f.watch("gap");
+		const duplicate = await f.register(owner, "duplicate");
+		const restored = await f.register(owner, "restored");
+		const gap = await f.register(owner, "gap");
+		if (!("id" in duplicate && "id" in restored && "id" in gap)) throw new Error("expected watches");
 		f.reset("102");
 		f.add(1, "duplicate", "previous");
 		f.add(2, "restored", "old-unknown", false, "2025-01-01T00:00:00Z");
-		f.add(3, "gap", "new");
-		await waitUntil(() => f.seen().cursor()?.uid === 3, "UID reset rescan");
+		f.add(3, "restored", "ambiguous-time", false, "2026-12-09T01:00:01Z");
+		f.add(4, "gap", "new");
+		await waitUntil(() => f.seen().cursor()?.uid === 4, "UID reset rescan");
 		expect(f.scans).toContain(0);
 		expect(f.notices.filter((text) => text.includes("reset"))).toHaveLength(1);
-		expect(f.watches.get(duplicate)?.state).toBe("active");
-		expect(f.watches.get(restored)?.state).toBe("active");
-		expect(f.watches.get(gap)?.state).toBe("fired");
+		expect(f.watches.get(duplicate.id)?.state).toBe("active");
+		expect(f.watches.get(restored.id)?.state).toBe("active");
+		expect(f.watches.get(gap.id)?.state).toBe("fired");
 		const next = f.watch("gap");
-		f.add(4, "gap", "new");
-		await waitUntil(() => f.seen().cursor()?.uid === 4, "duplicate handled");
+		f.add(5, "gap", "new");
+		await waitUntil(() => f.seen().cursor()?.uid === 5, "duplicate handled");
 		expect(f.watches.get(next)?.state).toBe("active");
 		expect(f.wakes.pending().length).toBe(1);
-		f.add(5, "gap", "different");
+		f.add(6, "gap", "different");
 		await waitUntil(() => f.watches.get(next)?.state === "fired", "distinct mail fires");
 	} finally {
 		await owner.stop();

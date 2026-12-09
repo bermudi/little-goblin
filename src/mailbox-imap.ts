@@ -112,8 +112,10 @@ export function makeImapMailbox(config: MailboxConfig, password: () => Promise<s
 				}
 				const mailbox = await attempt("EXAMINE INBOX", () => client.mailboxOpen("INBOX", { readOnly: true }));
 				const validity = validitySchema.parse(mailbox.uidValidity?.toString());
+				const uidNext = uidSchema.safeParse(mailbox.uidNext).data ?? null;
 				const inbox: Inbox = {
 					validity,
+					uidNext,
 					closed,
 					close,
 					uids: ({ after, from, subject }) => attempt("UID search", async () => {
@@ -143,7 +145,7 @@ export function makeImapMailbox(config: MailboxConfig, password: () => Promise<s
 						return { headers, text: text + (Buffer.byteLength(body) >= MAX_TEXT_BYTES ? "\n[body truncated]" : "") };
 					}),
 				};
-				log.info("IMAP INBOX opened read-only", { idle: onArrival !== undefined, validity });
+				log.info("IMAP INBOX opened read-only", { idle: onArrival !== undefined, validity, uidNext });
 				return inbox;
 			} catch (err) {
 				close();

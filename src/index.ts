@@ -510,6 +510,19 @@ async function boot() {
 		gate: system1Gate,
 		programs,
 	});
+	const mailboxWatcher = startMailboxWatcher({
+		reader: mailboxReader,
+		stateDir: paths.state(),
+		watches,
+		wakes: wakeStore,
+		pump: () => delivery.dispatcher.pump(),
+		notice: (text) => {
+			const conversation = store.currentAppRoll() ?? store.rollApp(configRef.current);
+			store.append(conversation.id, [noticeMessage(text)]);
+			runtime.emitConversationHistory(conversation.id);
+		},
+		...(system1Gate === null ? {} : { gate: system1Gate }),
+	});
 
 	// The desktop pool constructs empty-handed: no allocation or
 	// reaping happens at boot, rows reconcile on use. It exists before
@@ -604,7 +617,7 @@ async function boot() {
 		}),
 		github,
 		mail: mailApproval,
-		mailbox: { reader: mailboxReader, ...(system1Gate === null ? {} : { gate: system1Gate }) },
+		mailbox: { reader: mailboxReader, addWatch: mailboxWatcher.addWatch, ...(system1Gate === null ? {} : { gate: system1Gate }) },
 		programApproval,
 		visionDepsFor,
 		sandboxes,
@@ -636,19 +649,6 @@ async function boot() {
 	const watchTicker = every(OBSERVE_MS, "watch observe", () => watchObserver.observe(), { unref: true });
 	const stopWatchTicker = () => watchTicker.cancel();
 	const stopWakeTicker = delivery.dispatcher.start();
-	const mailboxWatcher = startMailboxWatcher({
-		reader: mailboxReader,
-		stateDir: paths.state(),
-		watches,
-		wakes: wakeStore,
-		pump: () => delivery.dispatcher.pump(),
-		notice: (text) => {
-			const conversation = store.currentAppRoll() ?? store.rollApp(configRef.current);
-			store.append(conversation.id, [noticeMessage(text)]);
-			runtime.emitConversationHistory(conversation.id);
-		},
-		...(system1Gate === null ? {} : { gate: system1Gate }),
-	});
 
 	// App auth mode resolves once at boot: appToken set → bearer, unset →
 	// trust (the tailnet is the lock); a mid-run flip needs a restart.

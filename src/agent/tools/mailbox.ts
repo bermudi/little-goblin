@@ -4,9 +4,9 @@ import type { MailApproval } from "../../mail-approval.ts";
 import {
 	fenceMailbox, mailboxFilterSchema, mailboxMessageIdSchema, mailboxSummary, uidSchema, type Inbox, type MailboxReader,
 } from "../../mailbox.ts";
+import type { startMailboxWatcher } from "../../mailbox-watcher.ts";
 import type { System1Client } from "../../system1.ts";
 import { defineTool } from "../../tool.ts";
-import type { Watches } from "../../watches.ts";
 
 const schema = z.strictObject({
 	action: z.enum(["search", "read", "watch", "draft"]),
@@ -24,7 +24,7 @@ export interface MailboxToolDeps {
 	reader(): MailboxReader | null;
 	conversationId: string;
 	requestDraft: MailApproval["requestDraft"];
-	watches: Watches;
+	addWatch: ReturnType<typeof startMailboxWatcher>["addWatch"];
 	gate?: Pick<System1Client, "decide">;
 }
 
@@ -50,13 +50,11 @@ export function mailboxTool(deps: MailboxToolDeps) {
 			}
 			if (input.action === "watch") {
 				if (input.reason === undefined) return { error: "watch needs a reason" };
-				const watch = deps.watches.add({
+				return deps.addWatch(reader, {
 					conversationId: deps.conversationId,
-					target: { kind: "mailbox", mailbox: reader.address, mailboxId: reader.id, filter: input.filter ?? {} },
+					filter: input.filter ?? {},
 					reason: input.reason,
-					baseline: null,
-				});
-				return { id: watch.id, mailbox: reader.address, state: watch.state };
+				}, abortSignal);
 			}
 			if (input.action === "read" && input.id === undefined) return { error: "read needs a message id from search" };
 			let inbox: Inbox | undefined;

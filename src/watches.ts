@@ -3,7 +3,7 @@ import { z } from "zod";
 import { handoverWorkSchema } from "./handover-message.ts";
 import type { WakeStore } from "./wake-store.ts";
 import { log } from "./log.ts";
-import { mailboxFilterSchema, type MailboxFilter } from "./mailbox.ts";
+import { mailboxFilterSchema, mailboxPositionSchema, type MailboxFilter } from "./mailbox.ts";
 
 export const prSnapshotSchema = z.object({
 	state: z.enum(["OPEN", "CLOSED", "MERGED"]),
@@ -43,7 +43,7 @@ export type Watch =
 	| (WatchBase & { target: { kind: "thread"; thread: string }; baseline: ThreadCursor })
 	| (WatchBase & { target: { kind: "pr"; repository: string; number: number }; baseline: PrSnapshot })
 	| (WatchBase & { target: { kind: "time"; at: string }; baseline: { at: string } })
-	| (WatchBase & { target: MailWatchTarget; baseline: null });
+	| (WatchBase & { target: MailWatchTarget; baseline: z.infer<typeof mailboxPositionSchema> | null });
 
 const targetSchema = z.discriminatedUnion("kind", [
 	z.object({ kind: z.literal("thread"), thread: z.string() }),
@@ -86,7 +86,7 @@ function parseWatch(row: unknown): Watch {
 		case "time":
 			return { ...base, target, baseline: z.object({ at: z.string() }).parse(baseline) };
 		case "mailbox":
-			return { ...base, target, baseline: z.null().parse(baseline) };
+			return { ...base, target, baseline: mailboxPositionSchema.nullable().parse(baseline) };
 	}
 }
 

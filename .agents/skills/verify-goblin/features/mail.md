@@ -25,3 +25,28 @@ sqlite3 -readonly /tmp/goblin-verify/gmail-mcp/state/goblin.sqlite \
 
 Stop the instance with `bun run try down gmail-mcp`. The fake checks the
 wire shape and decision flow, not Google OAuth provisioning or delivery.
+
+## Goblin's own address
+
+Run `GOBLIN_VERIFY_MAILBOX=1 bun run try mailbox-1075`. The fixture binds
+IMAP and SMTP to loopback, makes a throwaway certificate and provides a
+synthetic local key. It refuses a real database copy or model.
+
+1. Send `[tool mailbox {"action":"search"}]`, then
+   `[tool mailbox {"action":"read","id":"101:1"}]`. Look for the fixture's
+   inline text and the prompt-injection verdict. In `mailbox-wire.log`,
+   look for `EXAMINE` and `text part requested`, with no raw or attachment
+   fetches or mailbox edits.
+2. Send `[tool mailbox {"action":"watch","filter":{"subject":"Pushed fixture"},"reason":"Tell me when the fixture arrives"}]`.
+   When the watch is active, add a new message to the loopback fixture:
+   `curl -fsS -X POST "http://127.0.0.1:$(cat /tmp/goblin-verify/mailbox-1075/fake-port)/fixture-mailbox"`.
+   The chat should wake without waiting for the five-minute poll.
+3. Send `[tool mailbox {"action":"draft","to":["recipient@example.test"],"subject":"Fixture check","body":"One tap sends this text."}]`.
+   The card should show `From: goblin@example.test` and that exact draft.
+   `mailbox-delivery.jsonl` must not exist yet. Tap **Send** once. Check
+   the settled card, the `sent` outbox row, and one matching entry in the
+   delivery file.
+
+The fixture only checks the local app and protocol adapters. It does
+not check the cPanel host or provision its mailbox. Stop everything with
+`bun run try down mailbox-1075`.

@@ -265,6 +265,15 @@
   //   sendAuth: "gmail-send",
   // },
 
+  // --- Goblin's own mailbox (optional, separate from Gmail) ---
+  // mailbox: {
+  //   address: "goblin@example.test",
+  //   login: "goblin@example.test",
+  //   passwordAuth: "goblin-mailbox-password",
+  //   imap: { host: "mail.example.test", port: 993, encryption: "tls" },
+  //   smtp: { host: "mail.example.test", port: 465, encryption: "tls" },
+  // },
+
   // --- Long-term memory (Hindsight) ---
   // Unset = no retention and no recall — nothing is remembered between
   // conversations. The service runs separately (docs/memory.md,

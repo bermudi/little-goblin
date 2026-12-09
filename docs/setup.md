@@ -56,10 +56,32 @@ they do not retain facts in a memory bank.
 | Pass command refs | `pass-keys` (and its sync dependencies), scoped agent/grants, profiles, explicit initial sync and an available unlocked persistent Secret Service/KWallet. Service PATH must find the commands. See the snapshot steps below. |
 | MCP | Frozen dependencies supply Goblin's pinned mcporter; configure its own `mcporter.json` with `imports: []` and placeholders only. Provision `goblin-mcp-dev` and any server executables/OAuth separately. A seed with no servers is intentionally empty. |
 | Browser | Install `agent-browser` and Chromium separately; the browser skill alone does not install them. |
-| Mail / Workspace | Install `gws`, perform its scoped login, and provision configured send/[System One](../design/system1.md) auth refs. See [Mail design](../design/mail.md). |
+| Gmail / Workspace | Install `gws`, perform its scoped login, and provision configured send/[System One](../design/system1.md) auth refs. See [Mail design](../design/mail.md). |
+| Goblin's own mailbox | Set the `mailbox` block and provision its local key reference. See [Dedicated mailbox](#dedicated-mailbox). |
 | Delegation | Install T3 Code (`t3`) and the configured harness providers on this machine, with their own logins. Diagnostics do not start threads or launch agents. |
 | Long-term memory | Hindsight is a separate service, not Goblin's SQLite store. Choose an existing endpoint or follow the separately approved [memory setup](memory.md). A local stack needs rootless Podman/user units and subuid/subgid; local embeddings additionally need configured Ollama/model/relay access. No automatic memory deployment or embedding-model change. |
 | Remote app / Settings access | Configure a reverse proxy or tailnet HTTPS door and `publicUrl`. Loopback acceptance does not verify the public route. Public exposure requires app bearer auth (`appToken`); trust mode is only appropriate for a trusted private door. |
+
+### Dedicated mailbox
+
+Use an account created for Goblin, not a personal account and not the
+Gmail credential. Set `mailbox.address` to the From address and
+`mailbox.login` to the mailbox username. Set the host, port and encryption
+for `mailbox.imap` and `mailbox.smtp` from your mail host's instructions.
+Use `"tls"` for a port that starts encrypted, or `"starttls"` for a port
+that upgrades before login. Servers must present a trusted certificate.
+See `goblin.json5.example` for the config shape.
+
+The operator creates the password item, grants it to the dedicated
+agent and warms the [local key snapshot](operations.md#key-snapshots).
+Set `mailbox.passwordAuth` to a name in `auth.jsonl`; that record must
+have the form `!pass-keys get <profile> <key>`. Never put the password in
+`goblin.json5`, the shell environment, chat, or a literal `auth.jsonl`
+value. The live host and its credentials require their own setup and check.
+
+In the app, ask Goblin to search, read, or watch its own inbox, or draft a
+message from its address. Check the From address and the message on the
+approval card, then tap **Send**. Existing Gmail stays separate.
 
 ## The two files
 

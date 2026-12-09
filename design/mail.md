@@ -125,3 +125,63 @@ is still reached at about 16 programs.
 
 Push watch was rejected because Pub/Sub resources and recurring watch
 renewals introduce a second system to operate.
+
+## Goblin's dedicated mailbox
+
+**Operator ruling, December 8, 2026 ([#1075](https://github.com/bermudi/little-goblin/issues/1075)).**
+Goblin can have its own address on a standard mail host. This is separate
+from Gmail and does not change Gmail's decision against an app password.
+One local-snapshot password for the dedicated account is allowed because
+the host does not offer separate read and send credentials. Code opens
+only `INBOX` with IMAP `EXAMINE` and only the app approval owner can submit
+SMTP mail. This protects against untrusted mail and a tricked model, not
+hostile code with the same host access: anyone who obtains the password can
+read and send. Both connections require verified TLS, including when the
+host uses STARTTLS. There is no plaintext fallback.
+
+### Submit only the approved draft
+
+The `mailbox` tool stages a draft with Goblin's sending address. It shows
+the sender, recipients, subject and exact text on the app card. One Send
+tap submits that draft only; the approval owner checks the card's version,
+the configured sender and the pending row again before SMTP starts the
+message transaction. The existing `mail` tool and old drafts still use
+Gmail. No Telegram path, automated reply, attachment, or IMAP write is
+added.
+
+Goblin keeps the send result locally. A lost SMTP receipt or only partial
+acceptance leaves the outcome unresolved and cannot be retried on that
+draft. There is no IMAP Sent copy to check: confirm with the host or
+recipients before staging another draft. The host applies its own outbound
+limit (300 messages per hour per address on the planned host).
+
+### Catch missed inbox mail without re-firing
+
+IMAP IDLE wakes a scan on new arrivals. A five-minute poll catches missed
+signals; reconnects back off after failure and catch up after every
+reconnect, including boot. The client renews IDLE within 25 minutes. If
+the host does not offer IDLE, polling still works.
+
+The server's mailbox generation (UIDVALIDITY) and last scanned UID are
+the fast path. The per-mailbox [seen record](../GLOSSARY.md#seen-record)
+tracks handled identities for about 90 days. It uses `Message-ID` with a
+hash of From, Date, Subject and size so the scanner can identify mail
+without an ID and distinguish different messages with the same ID. It
+stores hashes and local handling times only. If the generation changes,
+Goblin tells the operator in the [Rolling chat](../GLOSSARY.md#rolling-chat),
+rescans the whole inbox and skips seen identities.
+
+A mailbox [watch](../GLOSSARY.md#watch) is one-shot. It only fires for a
+message the server says arrived strictly after the watch was created.
+That keeps old restored messages quiet even if they are no longer in
+the seen record. Mail with an arrival time equal to the watch time is
+not considered new. The watch and its [wake](../GLOSSARY.md#wake) commit
+together before the scanner records that the mail was handled. A crash
+between them can repeat the scan but not the wake. Preserve the mailbox
+journal and cursor alongside the database if moving a running setup.
+
+Read/search results and watch events are fenced and use the same prompt
+injection scorer as Gmail, with a warning if scoring is unavailable.
+Search and watches expose headers only; read adds bounded inline text,
+not attachments. The scorer sees the text, but the application log
+contains only the verdict and connection or delivery status.

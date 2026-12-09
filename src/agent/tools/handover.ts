@@ -3,14 +3,6 @@ import type { Conversation } from "../../conversation-read.ts";
 import type { Handovers } from "../../handovers.ts";
 import { defineTool } from "../../tool.ts";
 
-export const HANDOVER_TOOL_SOURCE = "handover-tool";
-
-export function handoverAvailable(snapshot: { sources: string[] } | null, kind?: string): boolean {
-	return snapshot === null ||
-		snapshot.sources.includes(HANDOVER_TOOL_SOURCE) ||
-		kind === "codex" || kind === "claude-code";
-}
-
 const inputSchema = z.strictObject({
 	action: z.enum(["list", "send"]),
 	to: z.string().trim().min(1).max(200).optional(),

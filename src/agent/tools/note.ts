@@ -166,21 +166,7 @@ const legacyNoteHistoryInputSchema = z.object({
 	reason: historyInputShape.reason,
 }).superRefine(validateAction(editHistorySchema));
 
-export const NOTE_HISTORY_SOURCE = "note-edit-history";
-export const NOTE_PROJECT_RETIREMENT_SOURCE = "note-project-retirement";
 export const NOTE_HISTORY_DESCRIPTION = " For every edit, provide `what` changed and the `reason` for it. Use history with id to see authors and messages; use its before cursor for earlier edits. Use diff with id and rev to read changed text, paging with nextOffset.";
-
-export function noteHistoryAvailable(snapshot: { sources: string[] } | null, kind?: string): boolean {
-	return snapshot === null ||
-		snapshot.sources.includes(NOTE_HISTORY_SOURCE) ||
-		kind === "codex" || kind === "claude-code";
-}
-
-export function usesLegacyNoteDeclaration(snapshot: { sources: string[] } | null, kind?: string): boolean {
-	return snapshot !== null &&
-		!snapshot.sources.includes(NOTE_PROJECT_RETIREMENT_SOURCE) &&
-		kind !== "codex" && kind !== "claude-code";
-}
 
 function actionable(err: unknown): { error: string; rev?: number } | null {
 	if (err instanceof NoteConflictError) {

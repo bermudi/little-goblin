@@ -83,8 +83,6 @@ export function commandToolNames(tools: Tools): string[] {
 	return Object.keys(tools).filter((name) => !isDeclared(tools[name]!));
 }
 
-export const BASH_ONLY_SOURCE = "bash-only-file-tools";
-
 export interface MakeToolsOptions {
 	cwd: string;
 	bashDescriptionCwd?: string;

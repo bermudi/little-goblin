@@ -23,8 +23,7 @@ import { openTestStore, useHome } from "../testkit.ts";
 import { _resetCodexModelsForTest, ensureCodexModels } from "./codex/models.ts";
 import { resolveModel } from "./providers.ts";
 import { makeStepBuilder } from "./step.ts";
-import { HANDOVER_TOOL_SOURCE } from "./tools/handover.ts";
-import { BASH_ONLY_SOURCE } from "./tools/mod.ts";
+import { BASH_ONLY_SOURCE, HANDOVER_TOOL_SOURCE } from "./frozen-tools.ts";
 
 function writeCodexAuth(dir: string): string {
 	mkdirSync(join(dir, "state"), { recursive: true });

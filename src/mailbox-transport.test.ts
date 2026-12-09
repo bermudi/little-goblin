@@ -90,6 +90,51 @@ test("an IMAP watch matches the full decoded subject but displays only a bounded
 	})()]);
 }));
 
+test("switching the same IMAP account to STARTTLS keeps its watch and message refs", () => withMailbox(async (fixture, home) => {
+	const watching = runWithFixtureCa(home, `
+		import { writeFileSync } from "node:fs";
+		import { join } from "node:path";
+		import { mailboxTool } from "./src/agent/tools/mailbox.ts";
+		import { makeImapMailbox } from "./src/mailbox-imap.ts";
+		import { openStore } from "./src/conversation.ts";
+		import { appAddress } from "./src/conversation-address.ts";
+		import { openWakeStore } from "./src/wake-store.ts";
+		import { makeWatches } from "./src/watches.ts";
+		import { startMailboxWatcher } from "./src/mailbox-watcher.ts";
+		const store = openStore(":memory:");
+		const readConfig = { ...config, imap: { ...config.imap, port: ports.imapStarttls, encryption: "starttls" } };
+		let reader = makeImapMailbox(config, password);
+		const watches = makeWatches(store.db, () => new Date());
+		const wakes = openWakeStore(store.db);
+		const conv = store.resolve(appAddress("mail-test"), home);
+		const notices = [];
+		const owner = startMailboxWatcher({ reader: () => reader, stateDir: home, watches, wakes, pump() {}, notice: (text) => notices.push(text) }, { pollMs: 30 });
+		const tool = mailboxTool({ reader: () => reader, conversationId: conv.id, addWatch: owner.addWatch, requestDraft() { throw new Error("unexpected draft"); } });
+		try {
+			const result = await owner.addWatch(reader, { conversationId: conv.id, filter: { subject: "Pushed fixture" }, reason: "notify me" });
+			assert.equal(result.state, "active");
+			const search = await tool.execute({ action: "search" }, { toolCallId: "search" });
+			const ref = /"id": "([^"]+)"/.exec(search.text)[1];
+			reader = makeImapMailbox(readConfig, password);
+			owner.refresh();
+			const read = await tool.execute({ action: "read", id: ref }, { toolCallId: "read" });
+			assert.match(read.text, /This is fixture inline text/);
+			writeFileSync(join(home, "watch-ready"), "");
+			for (let i = 0; i < 100 && wakes.pending().length === 0; i++) await Bun.sleep(20);
+			assert.equal(watches.get(result.id).state, "fired");
+			assert.deepEqual(notices, []);
+		} finally {
+			await owner.stop();
+			store.close();
+		}
+	`);
+	await Promise.all([watching, (async () => {
+		await waitUntil(() => existsSync(join(home, "watch-ready")), "fixture watch ready over STARTTLS");
+		await fixture.fetch(new Request("http://localhost/fixture-mailbox", { method: "POST" })).text();
+	})()]);
+	expect(readFileSync(join(home, "mailbox-wire.log"), "utf8")).toContain("IMAP STARTTLS\n");
+}));
+
 test("both mail transports refuse plaintext before authentication or SMTP authorization", async () => {
 	const imapCommands: string[] = [];
 	const smtpCommands: string[] = [];

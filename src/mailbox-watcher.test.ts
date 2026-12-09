@@ -28,9 +28,9 @@ function fixture(pollMs = 60_000, gate?: Parameters<typeof startMailboxWatcher>[
 	let holdWatchScan: (() => Promise<void>) | undefined;
 	const scans: number[] = [];
 	const notices: string[] = [];
-	const reader: MailboxReader = {
+	let reader: MailboxReader = {
 		address: "goblin@example.test",
-		id: "test-inbox",
+		id: mailboxHash("test-inbox"),
 		async open(_signal, arrival) {
 			if (offline) throw new Error("IMAP connection refused");
 			const { promise: closed, resolve } = Promise.withResolvers<void>();
@@ -86,6 +86,7 @@ function fixture(pollMs = 60_000, gate?: Parameters<typeof startMailboxWatcher>[
 	const seen = () => openMailboxSeen(`${stateDir}/mailbox-${reader.id}`, () => now);
 	return {
 		start, watch, add, seen, notices, scans, watches, wakes, store, register,
+		changeAccount() { reader = { ...reader, address: "replacement@example.test", id: mailboxHash("replacement") }; },
 		disable() { configured = false; },
 		holdCatchUp(hold: () => Promise<void>) { holdCatchUp = hold; },
 		holdWatchScan(hold: () => Promise<void>) { holdWatchScan = hold; },
@@ -153,6 +154,34 @@ test("a watch is not created while the inbox is unavailable", async () => {
 	try {
 		expect(await f.register(owner, "report")).toMatchObject({ error: expect.stringContaining("retry") });
 		expect(f.watches.active()).toEqual([]);
+	} finally {
+		await owner.stop();
+		f.store.close();
+	}
+});
+
+test.each(["at boot", "on refresh"] as const)("a different account %s cancels old mailbox watches with a notice", async (when) => {
+	const f = fixture();
+	const watch = f.watch("report");
+	const old = f.watches.get(watch)!;
+	const timer = f.watches.add({
+		conversationId: old.conversationId, target: { kind: "time", at: old.createdAt },
+		reason: "unrelated", baseline: { at: old.createdAt },
+	});
+	if (when === "at boot") f.changeAccount();
+	const owner = f.start();
+	try {
+		if (when === "on refresh") {
+			await waitUntil(() => f.scans.length > 0, "old inbox scanned");
+			f.changeAccount();
+			owner.refresh();
+		}
+		f.add(1, "report", "from the other account");
+		await waitUntil(() => f.seen().cursor()?.uid === 1, "different inbox scanned");
+		expect(f.watches.get(watch)?.state).toBe("cancelled");
+		expect(f.watches.active().map(({ id }) => id)).toEqual([timer.id]);
+		expect(f.notices).toEqual([expect.stringMatching(/cancel.*goblin@example\.test.*replacement@example\.test/i)]);
+		expect(f.wakes.pending()).toEqual([]);
 	} finally {
 		await owner.stop();
 		f.store.close();

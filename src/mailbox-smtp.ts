@@ -70,7 +70,7 @@ export function makeSmtpMailbox(config: MailboxConfig, password: () => Promise<s
 			try {
 				try {
 					await step<void>((resolve, reject) => smtp.connect((err) => err ? reject(err) : resolve()));
-					if (!smtp.secureConnection) throw new Error("TLS is required");
+					if (!smtp.secure) throw new Error("TLS is required");
 					await step<void>((resolve, reject) => smtp.login({ user: config.login, pass }, (err) => err ? reject(err) : resolve()));
 					if (!smtp.authenticated) throw new Error("SMTP authentication is required");
 				} catch {

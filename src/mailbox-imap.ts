@@ -38,11 +38,11 @@ function metadata(message: FetchMessageObject): MailboxMessage {
 		uid: fields.uid,
 		identity,
 		arrivedAt,
-		from: from.slice(0, 500),
-		to: addresses(envelope.to).slice(0, 500),
-		cc: addresses(envelope.cc).slice(0, 500),
-		subject: subject.slice(0, 500),
-		date: date.slice(0, 120),
+		from,
+		to: addresses(envelope.to),
+		cc: addresses(envelope.cc),
+		subject,
+		date,
 	};
 }
 

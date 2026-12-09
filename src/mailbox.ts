@@ -71,8 +71,15 @@ export function matchesMailboxFilter(filter: MailboxFilter, headers: MailboxMess
 }
 
 export function mailboxSummary(validity: string, headers: MailboxMessage) {
-	const { uid, identity: _identity, ...rest } = headers;
-	return { id: `${validity}:${uid}`, ...rest };
+	return {
+		id: `${validity}:${headers.uid}`,
+		arrivedAt: headers.arrivedAt,
+		from: headers.from.slice(0, 500),
+		to: headers.to.slice(0, 500),
+		cc: headers.cc.slice(0, 500),
+		subject: headers.subject.slice(0, 500),
+		date: headers.date.slice(0, 120),
+	};
 }
 
 export async function fenceMailbox(

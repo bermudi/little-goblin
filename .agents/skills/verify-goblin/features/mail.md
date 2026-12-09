@@ -51,6 +51,26 @@ synthetic local key. It refuses a real database copy or model.
    Both the draft card and the **Needs you** list should tell you to
    verify delivery with the recipient or mail host, not check Gmail Sent.
 
+### Reset the inbox in the watch's creation second
+
+On the same loopback instance, create one mailbox watch for `Mailbox fixture`
+and then one for `Reset fixture`. Wait for both to report active. Post a new
+message **after** that save, but give it the same IMAP arrival second as the
+last watch. The fixture drops its IMAP connections, increments UIDVALIDITY,
+and brings back the existing messages with the same identities:
+
+```sh
+H=/tmp/goblin-verify/mailbox-1075
+STAMP=$(sqlite3 -readonly "$H/state/goblin.sqlite" \
+  "SELECT created_at FROM watches WHERE state='active' AND json_extract(target_json,'$.filter.subject')='Reset fixture' ORDER BY id DESC LIMIT 1")
+test -n "$STAMP" && curl -fsS -X POST \
+  "http://127.0.0.1:$(cat "$H/fake-port")/fixture-mailbox?reset=1&arrivedAt=$STAMP"
+```
+
+The IMAP fixture reports that timestamp at whole-second precision. After
+reconnect, the chat should show an inbox-reset notice and exactly one wake
+for `Reset fixture`. The `Mailbox fixture` watch should stay active.
+
 The fixture only checks the local app and protocol adapters. It does
 not check the cPanel host or provision its mailbox. Stop everything with
 `bun run try down mailbox-1075`.

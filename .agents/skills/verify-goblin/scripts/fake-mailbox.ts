@@ -63,7 +63,9 @@ export async function makeFakeMailbox(home: string) {
 	const options = { key: readFileSync(join(home, privateKey)), cert: readFileSync(fixtureCa(home)) };
 	const event = (label: string) => appendFileSync(join(home, "mailbox-wire.log"), `${label}\n`);
 	const clients = new Map<TLSSocket, { exists(): void }>();
-	const messages = [{ uid: 1, subject: "Mailbox fixture", date: new Date("2026-01-01T12:00:00Z") }];
+	const messages = [{ uid: 1, identity: 1, subject: "Mailbox fixture", date: new Date("2026-01-01T12:00:00Z") }];
+	let identity = 1;
+	let validity = 101;
 	let deliveries = 0;
 	const imap = createServer(options, (socket) => {
 		const send = (line: string) => socket.write(`${line}\r\n`);
@@ -110,7 +112,7 @@ export async function makeFakeMailbox(home: string) {
 				selected = true;
 				send("* FLAGS (\\Seen)");
 				send(`* ${messages.length} EXISTS`);
-				send("* OK [UIDVALIDITY 101] Fixture generation");
+				send(`* OK [UIDVALIDITY ${validity}] Fixture generation`);
 				send(`* OK [UIDNEXT ${messages.length + 1}] Fixture cursor`);
 				send(`${tag} OK [READ-ONLY] INBOX examined`);
 				return;
@@ -139,7 +141,7 @@ export async function makeFakeMailbox(home: string) {
 					if (request.includes("INTERNALDATE")) attributes.push(`INTERNALDATE "${imapDate(m.date)}"`);
 					if (request.includes("ENVELOPE")) {
 						const from = '(("Sender" NIL "sender" "example.test"))';
-						attributes.push(`ENVELOPE ("${m.date.toUTCString()}" "${m.subject}" ${from} ${from} ${from} (("Goblin" NIL "goblin" "example.test")) NIL NIL NIL "<fixture-${m.uid}@example.test>")`);
+						attributes.push(`ENVELOPE ("${m.date.toUTCString()}" "${m.subject}" ${from} ${from} ${from} (("Goblin" NIL "goblin" "example.test")) NIL NIL NIL "<fixture-${m.identity}@example.test>")`);
 					}
 					if (request.includes("BODYSTRUCTURE")) {
 						attributes.push(`BODYSTRUCTURE (("TEXT" "PLAIN" ("CHARSET" "UTF-8") NIL NIL "7BIT" ${body.length} 1 NIL ("INLINE" NIL)) ("TEXT" "PLAIN" ("NAME" "private.txt") NIL NIL "7BIT" 60 1 NIL ("ATTACHMENT" ("FILENAME" "private.txt"))) "MIXED" ("BOUNDARY" "fixture") NIL)`);
@@ -198,14 +200,25 @@ export async function makeFakeMailbox(home: string) {
 	writeFileSync(fixturePorts(home), JSON.stringify(ports));
 	return {
 		fetch(req: Request): Response {
-			if (req.method === "GET") return Response.json({ deliveries, messages: messages.length });
+			if (req.method === "GET") return Response.json({ deliveries, messages: messages.length, validity });
 			if (req.method !== "POST") return new Response("method", { status: 405 });
-			const gap = new URL(req.url).searchParams.get("gap") === "1";
-			if (gap) for (const socket of clients.keys()) socket.destroy();
+			const query = new URL(req.url).searchParams;
+			const gap = query.get("gap") === "1";
+			const reset = query.get("reset") === "1";
+			const arrivedAt = z.iso.datetime().nullable().safeParse(query.get("arrivedAt"));
+			if (!arrivedAt.success) return new Response("expected arrivedAt in UTC ISO format", { status: 400 });
+			if (reset) {
+				validity++;
+				messages.reverse().forEach((message, index) => { message.uid = index + 1; });
+			}
+			if (gap || reset) for (const socket of clients.keys()) socket.destroy();
 			const uid = messages.length + 1;
-			messages.push({ uid, subject: gap ? "Gap fixture" : "Pushed fixture", date: new Date() });
-			if (!gap) for (const client of clients.values()) client.exists();
-			return Response.json({ uid });
+			messages.push({
+				uid, identity: ++identity, subject: reset ? "Reset fixture" : gap ? "Gap fixture" : "Pushed fixture",
+				date: arrivedAt.data === null ? new Date() : new Date(arrivedAt.data),
+			});
+			if (!gap && !reset) for (const client of clients.values()) client.exists();
+			return Response.json(reset ? { uid, validity } : { uid });
 		},
 	};
 }

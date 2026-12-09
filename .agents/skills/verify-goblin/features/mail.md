@@ -31,6 +31,8 @@ wire shape and decision flow, not Google OAuth provisioning or delivery.
 Run `GOBLIN_VERIFY_MAILBOX=1 bun run try mailbox-1075`. The fixture binds
 IMAP and SMTP to loopback, makes a throwaway certificate and provides a
 synthetic local key. It refuses a real database copy or model.
+Use the fixture unless the operator explicitly approves a
+[live mailbox check](../SKILL.md#mailbox-checks).
 
 1. Send `[tool mailbox {"action":"search"}]`, then
    `[tool mailbox {"action":"read","id":"<exact id from search>"}]`. Save

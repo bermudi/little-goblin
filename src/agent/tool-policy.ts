@@ -63,6 +63,7 @@ export const TOOL_NAMES = [
 	"post",
 	"delegate",
 	"mail",
+	"mailbox",
 	"send_file",
 	"artifact",
 	"memory_search",
@@ -98,6 +99,7 @@ export const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
 	post: P({ guestChannel: false, command: true }),
 	delegate: P({ guestChannel: false }),
 	mail: P({ guestChannel: false, command: true }),
+	mailbox: P({ guestChannel: false, output: "untrusted" }),
 	send_file: P({ guestChannel: false }),
 	artifact: P({ scriptable: true }),
 	memory_search: P({ replay: "safe", scriptable: true, guestChannel: false, command: true }),
@@ -120,4 +122,8 @@ export const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
 
 export function policyOf(name: string): ToolPolicy {
 	return Object.hasOwn(TOOL_POLICY, name) ? TOOL_POLICY[name as ToolName] : CONSERVATIVE_POLICY;
+}
+
+export function toolLogArgument(name: string, input: unknown): string {
+	return name === "mailbox" ? "[omitted]" : JSON.stringify(input ?? null).slice(0, 200);
 }

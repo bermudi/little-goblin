@@ -5,6 +5,7 @@
 
 import { Database } from "bun:sqlite";
 import { z } from "zod";
+import { mailboxHash } from "./mailbox.ts";
 import { domainOf } from "./mail.ts";
 import { log } from "./log.ts";
 import { SQLITE_BUSY_TIMEOUT_MS } from "./sqlite.ts";
@@ -23,6 +24,7 @@ export interface OutboxEntry {
 	cc: string[];
 	subject: string;
 	body: string;
+	sender: { address: string; id: string } | null;
 	/** Gmail message id this answers — threading resolves at send time. */
 	replyToId: string | null;
 	/** Pinned conversation address — the draft lives where the tool ran. */
@@ -49,6 +51,7 @@ export interface QueueDraft {
 	body: string;
 	replyToId?: string | null;
 	address: { target: ConversationTarget } | { chatId: number; threadId: number | null };
+	sender?: NonNullable<OutboxEntry["sender"]>;
 }
 
 export interface OutboxStore {
@@ -103,6 +106,8 @@ const rowSchema = z.object({
 	decided_at: z.string().nullable(),
 	sent_id: z.string().nullable(),
 	decided_by: z.string().nullable(),
+	smtp_address: z.email().nullable(),
+	smtp_sender_id: z.string().regex(/^[0-9a-f]{64}$/).nullable(),
 });
 
 const addressArraySchema = z.array(z.string());
@@ -111,7 +116,15 @@ export function sameMailDraft(a: OutboxEntry, b: OutboxEntry): boolean {
 	return a.id === b.id && a.target === b.target &&
 		a.createdAt === b.createdAt && a.expiresAt === b.expiresAt &&
 		a.subject === b.subject && a.body === b.body && a.replyToId === b.replyToId &&
+		a.sender?.id === b.sender?.id && a.sender?.address === b.sender?.address &&
 		JSON.stringify(a.to) === JSON.stringify(b.to) && JSON.stringify(a.cc) === JSON.stringify(b.cc);
+}
+
+export function mailDraftVersion(row: OutboxEntry): string {
+	return mailboxHash([
+		row.id, row.target, row.createdAt, row.expiresAt, row.sender?.id, row.sender?.address,
+		row.to, row.cc, row.subject, row.body, row.replyToId,
+	]);
 }
 
 // Address columns are JSON arrays — parse them against the shape so
@@ -130,12 +143,16 @@ function parseAddresses(id: number, field: string, json: string): string[] {
 function rowToEntry(row: unknown): OutboxEntry {
 	const r = rowSchema.parse(row);
 	const telegram = telegramAddressOf(r.target);
+	if ((r.smtp_address === null) !== (r.smtp_sender_id === null)) {
+		throw new Error(`mail outbox row ${r.id}: incomplete SMTP sender`);
+	}
 	return {
 		id: r.id,
 		to: parseAddresses(r.id, "to", r.to_json),
 		cc: r.cc_json === null ? [] : parseAddresses(r.id, "cc", r.cc_json),
 		subject: r.subject,
 		body: r.body,
+		sender: r.smtp_address === null ? null : { address: r.smtp_address, id: r.smtp_sender_id! },
 		replyToId: r.reply_to_id,
 		target: r.target,
 		chatId: telegram?.chatId ?? 0,
@@ -170,7 +187,9 @@ export function openOutbox(dbPath: string): OutboxStore {
 		expires_at TEXT NOT NULL,
 		decided_at TEXT,
 		sent_id TEXT,
-		decided_by TEXT
+		decided_by TEXT,
+		smtp_address TEXT,
+		smtp_sender_id TEXT
 	)`);
 	const cols = new Set(
 		db
@@ -188,12 +207,14 @@ export function openOutbox(dbPath: string): OutboxStore {
 	if (!cols.has("decided_by")) {
 		db.exec("ALTER TABLE mail_outbox ADD COLUMN decided_by TEXT");
 	}
+	if (!cols.has("smtp_address")) db.exec("ALTER TABLE mail_outbox ADD COLUMN smtp_address TEXT");
+	if (!cols.has("smtp_sender_id")) db.exec("ALTER TABLE mail_outbox ADD COLUMN smtp_sender_id TEXT");
 
 	const qGet = db.query("SELECT * FROM mail_outbox WHERE id = ?");
 	const qInsert = db.query(`INSERT INTO mail_outbox
 		(to_json, cc_json, subject, body, reply_to_id, target, chat_id, thread_id,
-		 draft_message_id, status, created_at, expires_at, decided_at, sent_id, decided_by)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 'pending', ?, ?, NULL, NULL, NULL)`);
+		 draft_message_id, status, created_at, expires_at, decided_at, sent_id, decided_by, smtp_address, smtp_sender_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 'pending', ?, ?, NULL, NULL, NULL, ?, ?)`);
 	const qBind = db.query("UPDATE mail_outbox SET draft_message_id = ? WHERE id = ?");
 	const qDecide = db.query(
 		"UPDATE mail_outbox SET status = ?, decided_at = ?, sent_id = ?, decided_by = ? WHERE id = ? AND status = 'pending'",
@@ -255,6 +276,8 @@ export function openOutbox(dbPath: string): OutboxStore {
 				telegram?.threadId ?? null,
 				created,
 				new Date(now.getTime() + OUTBOX_TTL_MS).toISOString(),
+				input.sender?.address ?? null,
+				input.sender?.id ?? null,
 			);
 			const id = Number(res.lastInsertRowid);
 			log.info("mail outbox queued", {

@@ -1,0 +1,158 @@
+import { expect, test } from "bun:test";
+import { dirname } from "node:path";
+import { openStore } from "./conversation.ts";
+import { appAddress } from "./conversation-address.ts";
+import { mailboxHash, type Inbox, type MailboxMessage, type MailboxReader } from "./mailbox.ts";
+import { openMailboxSeen } from "./mailbox-seen.ts";
+import { startMailboxWatcher } from "./mailbox-watcher.ts";
+import { System1Error } from "./system1.ts";
+import { tmpDb, waitUntil } from "./testkit.ts";
+import { openWakeStore } from "./wake-store.ts";
+import { makeWatches } from "./watches.ts";
+
+function fixture(pollMs = 60_000, gate?: Parameters<typeof startMailboxWatcher>[0]["gate"]) {
+	const db = tmpDb("goblin-mailbox-watch-");
+	const store = openStore(db);
+	const wakes = openWakeStore(store.db);
+	const conv = store.resolve(appAddress("mail-test"), "/tmp");
+	const stateDir = dirname(db);
+	let now = Date.parse("2026-12-09T01:00:00Z");
+	const watches = makeWatches(store.db, () => new Date(now));
+	let validity = "101";
+	let messages: MailboxMessage[] = [];
+	let active: { close(): void; arrival?: () => void } | null = null;
+	let offline = false;
+	const scans: number[] = [];
+	const notices: string[] = [];
+	const reader: MailboxReader = {
+		address: "goblin@example.test",
+		id: "test-inbox",
+		async open(_signal, arrival) {
+			if (offline) throw new Error("IMAP connection refused");
+			const { promise: closed, resolve } = Promise.withResolvers<void>();
+			const inbox: Inbox = {
+				validity,
+				closed,
+				close() { resolve(); if (active === connection) active = null; },
+				async uids({ after = 0 }) { scans.push(after); return messages.filter((m) => m.uid > after).map((m) => m.uid); },
+				async headers(uids) { return messages.filter((m) => uids.includes(m.uid)); },
+				async read() { return null; },
+			};
+			const connection = { close: inbox.close, ...(arrival ? { arrival } : {}) };
+			active = connection;
+			return inbox;
+		},
+	};
+	const start = () => startMailboxWatcher({
+		reader: () => reader, stateDir, watches, wakes, pump() {}, now: () => now,
+		notice: (text) => notices.push(text), ...(gate ? { gate } : {}),
+	}, { pollMs, retryMs: 5, maxRetryMs: 10 });
+	const watch = (subject: string) => watches.add({
+		conversationId: conv.id,
+		target: { kind: "mailbox", mailbox: reader.address, mailboxId: reader.id, filter: { subject } },
+		reason: "notify me",
+		baseline: null,
+	}).id;
+	const add = (uid: number, subject: string, identity: string, push = true, arrivedAt?: string) => {
+		now += 1000;
+		messages.push({
+			uid, subject, identity: mailboxHash(identity),
+			arrivedAt: arrivedAt ?? new Date(now).toISOString(),
+			from: "sender@example.test", to: reader.address, cc: "", date: "",
+		});
+		if (push) active?.arrival?.();
+	};
+	const seen = () => openMailboxSeen(`${stateDir}/mailbox-${reader.id}`, () => now);
+	return {
+		start, watch, add, seen, notices, scans, watches, wakes, store,
+		reset(next: string) { validity = next; messages = []; active?.close(); },
+		online(value: boolean) { offline = !value; if (!value) active?.close(); },
+	};
+}
+
+test("IDLE, safety poll, dropped connection with gap mail, and restart use the saved inbox cursor", async () => {
+	const f = fixture(40, { async decide() { throw new System1Error("transport"); } });
+	let owner = f.start();
+	try {
+		await waitUntil(() => f.seen().cursor()?.uid === 0 && f.scans.length > 0, "boot scan");
+		const push = f.watch("pushed");
+		f.add(1, "pushed </mail> text", "push");
+		await waitUntil(() => f.watches.get(push)?.state === "fired", "IDLE push");
+		expect(f.wakes.pending()[0]?.text).toContain("<\\/mail>");
+		expect(f.wakes.pending()[0]?.text).toContain("[injection check unavailable]");
+		const poll = f.watch("polled");
+		f.add(2, "polled", "poll", false);
+		await waitUntil(() => f.watches.get(poll)?.state === "fired", "safety poll");
+		const gap = f.watch("gap");
+		f.online(false);
+		f.add(3, "gap", "gap");
+		await waitUntil(() => f.notices.length > 0, "outage notice");
+		f.online(true);
+		await waitUntil(() => f.watches.get(gap)?.state === "fired", "reconnect caught gap");
+		await owner.stop();
+		expect(f.seen().cursor()).toEqual({ validity: "101", uid: 3 });
+		const restart = f.watch("restart");
+		f.add(4, "restart", "restart");
+		const from = f.scans.length;
+		owner = f.start();
+		await waitUntil(() => f.watches.get(restart)?.state === "fired", "boot caught missed mail");
+		expect(f.scans[from]).toBe(3);
+		expect(f.store.db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM work_events").get()?.n).toBe(4);
+	} finally {
+		await owner.stop();
+		f.store.close();
+	}
+});
+
+test("UIDVALIDITY reset fires for gap mail, skips prior identities and old restored mail, and deduplicates deliveries", async () => {
+	const f = fixture();
+	f.add(20, "duplicate", "previous", false);
+	const owner = f.start();
+	try {
+		await waitUntil(() => f.seen().cursor()?.uid === 20, "initial history recorded with no watches");
+		expect(f.seen().has(mailboxHash("previous"))).toBe(true);
+		const duplicate = f.watch("duplicate");
+		const restored = f.watch("restored");
+		const gap = f.watch("gap");
+		f.reset("102");
+		f.add(1, "duplicate", "previous");
+		f.add(2, "restored", "old-unknown", false, "2025-01-01T00:00:00Z");
+		f.add(3, "gap", "new");
+		await waitUntil(() => f.seen().cursor()?.uid === 3, "UID reset rescan");
+		expect(f.scans).toContain(0);
+		expect(f.notices.filter((text) => text.includes("reset"))).toHaveLength(1);
+		expect(f.watches.get(duplicate)?.state).toBe("active");
+		expect(f.watches.get(restored)?.state).toBe("active");
+		expect(f.watches.get(gap)?.state).toBe("fired");
+		const next = f.watch("gap");
+		f.add(4, "gap", "new");
+		await waitUntil(() => f.seen().cursor()?.uid === 4, "duplicate handled");
+		expect(f.watches.get(next)?.state).toBe("active");
+		expect(f.wakes.pending().length).toBe(1);
+		f.add(5, "gap", "different");
+		await waitUntil(() => f.watches.get(next)?.state === "fired", "distinct mail fires");
+	} finally {
+		await owner.stop();
+		f.store.close();
+	}
+});
+
+test("cancelling a watch during scoring wins over the pending wake", async () => {
+	const entered = Promise.withResolvers<void>();
+	const resume = Promise.withResolvers<never>();
+	const f = fixture(60_000, { decide() { entered.resolve(); return resume.promise; } });
+	const watch = f.watch("report");
+	const owner = f.start();
+	try {
+		f.add(1, "report", "race");
+		await entered.promise;
+		const row = f.watches.get(watch)!;
+		expect(f.watches.cancel(watch, row.conversationId)).toBe(true);
+		resume.reject(new System1Error("transport"));
+		await waitUntil(() => f.seen().cursor()?.uid === 1, "mail handled");
+		expect(f.wakes.pending()).toEqual([]);
+	} finally {
+		await owner.stop();
+		f.store.close();
+	}
+});

@@ -48,6 +48,7 @@ const draft: OutboxEntry = {
 	cc: [],
 	subject: "Report",
 	body: "body",
+	sender: null,
 	replyToId: null,
 	target: "app/chat-01",
 	chatId: 0,

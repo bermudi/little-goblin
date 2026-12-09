@@ -587,6 +587,8 @@ export interface AppProgramProposal {
 
 export interface AppMailDraft {
 	id: number;
+	from?: string;
+	draftVersion?: string;
 	to: string[];
 	cc: string[];
 	subject: string;
@@ -688,6 +690,7 @@ export interface AppApprovalDecisionResponse {
 		| "settled"
 		| "busy"
 		| "stale-form"
+		| "stale-draft"
 		| "not-yours"
 		| "expired"
 		| "cancelled"
@@ -702,7 +705,8 @@ export interface AppApprovalDecisionResponse {
 }
 
 export type AppMailDecisionInput =
-	| { action: "send" | "cancel" }
+	| { action: "send"; draftVersion?: string }
+	| { action: "cancel" }
 	| { action: "answer"; formId: string; choice: GmailMailChoice };
 
 export type AppMailDecisionResponse = AppApprovalDecisionResponse | {

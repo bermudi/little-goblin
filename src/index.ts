@@ -14,7 +14,7 @@ import { checkBootMedia, makeTranscriber } from "./agent/transcribe.ts";
 import { makeSpeaker } from "./agent/tts.ts";
 import { makeTurnTools as makeTurnToolsFactory } from "./agent/turn-tools.ts";
 import { makeVisionDepsFor } from "./agent/vision.ts";
-import { makeAppMailLane, presentProgramApproval } from "./app-approvals.ts";
+import { makeAppMailLane, noticeMessage, presentProgramApproval } from "./app-approvals.ts";
 import { makeBotProposals } from "./bot-proposals.ts";
 import { openAppPush } from "./app-push.ts";
 import { createFcmSender } from "./fcm.ts";
@@ -59,6 +59,10 @@ import { wireMailAuthority } from "./mail-authority.ts";
 import { startMailApproval, unavailableMailLane } from "./mail-approval.ts";
 import { openOutbox } from "./mail-outbox.ts";
 import { makeMailNoticeRouter, startMailWatcher } from "./mail-watcher.ts";
+import { inboxIdentity, senderIdentity, type MailboxReader, type MailboxSender } from "./mailbox.ts";
+import { makeImapMailbox } from "./mailbox-imap.ts";
+import { makeSmtpMailbox } from "./mailbox-smtp.ts";
+import { startMailboxWatcher } from "./mailbox-watcher.ts";
 import { wireMemory } from "./memory/mod.ts";
 import { openNotes } from "./notes.ts";
 import { makePodman } from "./podman.ts";
@@ -254,6 +258,24 @@ async function boot() {
 	const warnStrandedSandboxes = () => warnIfStranded(sandboxStore);
 	if (!sandboxConfigured(config)) warnStrandedSandboxes();
 	const { poller: mailPoller, mcpSender } = wireMailAuthority({ configRef, auth });
+	let imap: { key: string; reader: MailboxReader } | null = null;
+	const mailboxReader = () => {
+		const cfg = configRef.current.mailbox;
+		if (cfg === undefined) {
+			imap = null;
+			return null;
+		}
+		const key = `${inboxIdentity(cfg)}:${cfg.passwordAuth}`;
+		if (imap?.key !== key) imap = { key, reader: makeImapMailbox(cfg, () => auth.resolveSnapshot(cfg.passwordAuth)) };
+		return imap.reader;
+	};
+	let smtp: MailboxSender | null = null;
+	const smtpSender = () => {
+		const cfg = configRef.current.mailbox;
+		if (cfg === undefined) return smtp = null;
+		if (smtp?.id !== senderIdentity(cfg)) smtp = makeSmtpMailbox(cfg, () => auth.resolveSnapshot(cfg.passwordAuth));
+		return smtp;
+	};
 	const telegramEnabled = config.telegram.enabled;
 	// The Telegram attach state machine — src/boot/telegram-attach.ts owns
 	// the channel's slots, the operator-DM lane (sendPrivate), and the
@@ -410,6 +432,7 @@ async function boot() {
 		outbox,
 		mcpSender,
 		reader: mailPoller,
+		smtpSender,
 		lanes: mailLanes,
 	});
 
@@ -581,6 +604,7 @@ async function boot() {
 		}),
 		github,
 		mail: mailApproval,
+		mailbox: { reader: mailboxReader, ...(system1Gate === null ? {} : { gate: system1Gate }) },
 		programApproval,
 		visionDepsFor,
 		sandboxes,
@@ -612,6 +636,19 @@ async function boot() {
 	const watchTicker = every(OBSERVE_MS, "watch observe", () => watchObserver.observe(), { unref: true });
 	const stopWatchTicker = () => watchTicker.cancel();
 	const stopWakeTicker = delivery.dispatcher.start();
+	const mailboxWatcher = startMailboxWatcher({
+		reader: mailboxReader,
+		stateDir: paths.state(),
+		watches,
+		wakes: wakeStore,
+		pump: () => delivery.dispatcher.pump(),
+		notice: (text) => {
+			const conversation = store.currentAppRoll() ?? store.rollApp(configRef.current);
+			store.append(conversation.id, [noticeMessage(text)]);
+			runtime.emitConversationHistory(conversation.id);
+		},
+		...(system1Gate === null ? {} : { gate: system1Gate }),
+	});
 
 	// App auth mode resolves once at boot: appToken set → bearer, unset →
 	// trust (the tailnet is the lock); a mid-run flip needs a restart.
@@ -634,7 +671,7 @@ async function boot() {
 	// One post-write path for every config door: hot-apply what's live,
 	// flip-log what joins/leaves the tool set, warn on what's boot-pinned —
 	// config-pins.ts owns the reconcile.
-	const { onConfigWritten, restartHints } = wireConfigWrite({
+	const configWrite = wireConfigWrite({
 		configRef,
 		boot: config,
 		pins: bootPins,
@@ -646,6 +683,11 @@ async function boot() {
 		},
 		warnStrandedSandboxes,
 	});
+	const onConfigWritten = () => {
+		mailboxWatcher.refresh();
+		configWrite.onConfigWritten();
+	};
+	const { restartHints } = configWrite;
 	// The operator surface (settings, memory, programs, delegations,
 	// status) is one bundle mounted at both doors — the mini app's
 	// /api/* (initData) and the app channel's /api/app/* (bearer/trust).
@@ -823,6 +865,7 @@ async function boot() {
 		scheduler,
 		delegationLifecycle,
 		mailWatcher,
+		mailboxWatcher,
 		mailApproval,
 		programApproval,
 		stopTelegramProgramApproval: attach.stopProgramApproval,
@@ -853,6 +896,7 @@ const {
 	scheduler,
 	delegationLifecycle,
 	mailWatcher,
+	mailboxWatcher,
 	mailApproval,
 	programApproval,
 	stopTelegramProgramApproval,
@@ -880,6 +924,7 @@ async function shutdown(signal: string): Promise<void> {
 	// The mail watcher stops polling and joins an in-flight scan — a late
 	// fire must not land in a closed runtime; cursors and drafts persist.
 	const mailScan = mailWatcher.stop();
+	const mailboxScan = mailboxWatcher.stop();
 	// The approval gate stops sweeping AND joins an in-flight Gmail send
 	// bounded by the drain budget below.
 	const mailSends = mailApproval.stop();
@@ -906,6 +951,7 @@ async function shutdown(signal: string): Promise<void> {
 		drained,
 		delegationScan,
 		mailScan,
+		mailboxScan,
 		mailSends,
 		programJoins,
 		telegramProgramJoins,

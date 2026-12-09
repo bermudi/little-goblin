@@ -3,6 +3,7 @@ import { z } from "zod";
 import { handoverWorkSchema } from "./handover-message.ts";
 import type { WakeStore } from "./wake-store.ts";
 import { log } from "./log.ts";
+import { mailboxFilterSchema, type MailboxFilter } from "./mailbox.ts";
 
 export const prSnapshotSchema = z.object({
 	state: z.enum(["OPEN", "CLOSED", "MERGED"]),
@@ -21,10 +22,13 @@ export const threadCursorSchema = z.object({
 });
 export type ThreadCursor = z.infer<typeof threadCursorSchema>;
 
+export type MailWatchTarget = { kind: "mailbox"; mailbox: string; mailboxId: string; filter: MailboxFilter };
+
 export type WatchTarget =
 	| { kind: "thread"; thread: string }
 	| { kind: "pr"; repository: string; number: number }
-	| { kind: "time"; at: string };
+	| { kind: "time"; at: string }
+	| MailWatchTarget;
 export type WatchState = "active" | "fired" | "cancelled";
 interface WatchBase {
 	id: number;
@@ -38,12 +42,14 @@ interface WatchBase {
 export type Watch =
 	| (WatchBase & { target: { kind: "thread"; thread: string }; baseline: ThreadCursor })
 	| (WatchBase & { target: { kind: "pr"; repository: string; number: number }; baseline: PrSnapshot })
-	| (WatchBase & { target: { kind: "time"; at: string }; baseline: { at: string } });
+	| (WatchBase & { target: { kind: "time"; at: string }; baseline: { at: string } })
+	| (WatchBase & { target: MailWatchTarget; baseline: null });
 
 const targetSchema = z.discriminatedUnion("kind", [
 	z.object({ kind: z.literal("thread"), thread: z.string() }),
 	z.object({ kind: z.literal("pr"), repository: z.string(), number: z.number() }),
 	z.object({ kind: z.literal("time"), at: z.string() }),
+	z.object({ kind: z.literal("mailbox"), mailbox: z.email(), mailboxId: z.string(), filter: mailboxFilterSchema }),
 ]);
 const rowSchema = z.object({
 	id: z.number(),
@@ -79,6 +85,8 @@ function parseWatch(row: unknown): Watch {
 			return { ...base, target, baseline: prSnapshotSchema.parse(baseline) };
 		case "time":
 			return { ...base, target, baseline: z.object({ at: z.string() }).parse(baseline) };
+		case "mailbox":
+			return { ...base, target, baseline: z.null().parse(baseline) };
 	}
 }
 

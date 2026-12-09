@@ -13,6 +13,7 @@ import { z } from "zod";
 import { log } from "../../log.ts";
 import { stableStringify } from "../../loop-detect.ts";
 import { inputJsonSchema, isDeclared, isHosted, type Tools, type ToolOutput } from "../../tool.ts";
+import { toolLogArgument } from "../tool-policy.ts";
 
 export const MCP_SERVER_NAME = "goblin";
 
@@ -213,7 +214,7 @@ export function createToolBridge(deps: ToolBridgeDeps): ToolBridge {
 				log.warn("tool call rejected", {
 					conversation: convId,
 					tool: name,
-					arg: JSON.stringify(input ?? null).slice(0, 200),
+					arg: toolLogArgument(name, input),
 					error: errorText.slice(0, 300),
 				});
 				record.error = errorText;

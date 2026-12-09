@@ -26,6 +26,7 @@ import type { ProgramsStore } from "../programs.ts";
 import type { Sandboxes } from "../sandboxes.ts";
 import type { Desktops } from "../desktops.ts";
 import type { MailApproval } from "../mail-approval.ts";
+import type { MailboxToolDeps } from "./tools/mailbox.ts";
 import type { ProgramApproval } from "../program-approval.ts";
 import { targetOf } from "../targets.ts";
 import { synthesizeSpeech } from "./tts.ts";
@@ -87,6 +88,7 @@ export interface TurnToolsDeps {
 	// Only the approval gate's request closure — the send credential
 	// lives behind the taps.
 	mail: Pick<MailApproval, "requestDraft">;
+	mailbox?: Omit<MailboxToolDeps, "conversationId" | "watches" | "requestDraft">;
 	programApproval: Pick<ProgramApproval, "requestApproval">;
 	visionDepsFor(conv: Conversation): VisionToolDeps | undefined;
 	sandboxes: Sandboxes;
@@ -296,6 +298,10 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 							},
 						}
 					: undefined,
+			mailbox: channel === "app" && conv.persona === "personal" && conv.agentType === null &&
+				deps.mailbox?.reader() != null
+				? { ...deps.mailbox, watches: deps.watches, conversationId: conv.id, requestDraft: mail.requestDraft }
+				: undefined,
 			history: {
 				store,
 				conversationId: conv.id,

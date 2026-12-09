@@ -8,7 +8,7 @@ import { Window } from "happy-dom";
 import type { UIMessage } from "ai";
 import type { Artifact } from "../../src/agent/tools/artifact-schema.ts";
 import { MessageParts } from "./chat/MessageParts.tsx";
-import { ArtifactCard, DocViewerProvider } from "./docview.tsx";
+import { ArtifactCard, DocViewerProvider, tabPage } from "./docview.tsx";
 import { Markdown, inline } from "./markdown.tsx";
 import { PathChip } from "./tools/bits.tsx";
 
@@ -167,7 +167,7 @@ describe("markdown relative links", () => {
 // Mounted rig — one happy-dom window per test, fetch faked at
 // globalThis. The real journey: chip click → route fetch → modal;
 // the static-markup tests above can't see any of that.
-function mountDom() {
+function mountDom(url?: string) {
 	const dom = {
 		win: undefined as unknown as Window,
 		container: undefined as unknown as HTMLElement,
@@ -182,7 +182,7 @@ function mountDom() {
 
 	beforeEach(() => {
 		dom.realFetch = globalThis.fetch;
-		dom.win = new Window();
+		dom.win = url === undefined ? new Window() : new Window({ url });
 		const div = dom.win.document.createElement("div");
 		dom.win.document.body.appendChild(div);
 		dom.container = div as unknown as HTMLElement;
@@ -220,6 +220,23 @@ const settle = () =>
 	act(async () => {
 		await new Promise((r) => setTimeout(r, 20));
 	});
+const openDoc = async (
+	dom: { win: Window; root: Root | null; container: HTMLElement },
+	path: string,
+) => {
+	dom.root = createRoot(dom.container);
+	await act(async () => {
+		dom.root?.render(
+			<DocViewerProvider token={null} conversationId="app/x">
+				<PathChip path={path} />
+			</DocViewerProvider>,
+		);
+	});
+	await act(async () => {
+		click(dom, dom.container.querySelector("button.pathchip-link")!);
+	});
+	await settle();
+};
 
 describe("doc viewer journey (happy-dom)", () => {
 	const dom = mountDom();
@@ -650,5 +667,148 @@ describe("doc viewer journey (happy-dom)", () => {
 		});
 		expect(attempts).toBe(2);
 		expect(dom.container.querySelector(".doc-copy")?.getAttribute("aria-label")).toBe("Copied");
+	});
+
+	test("the expand toggle fills the window and restores the sheet", async () => {
+		globalThis.fetch = (async (_input: RequestInfo | URL) =>
+			new Response("# Notes\n\nbody", {
+				status: 200,
+				headers: { "content-type": "text/markdown" },
+			})) as typeof fetch;
+		await openDoc(dom, "notes.md");
+		const dialog = () => dom.container.querySelector(".msheet.doc");
+		expect(dialog()?.classList.contains("doc-full")).toBe(false);
+		const expand = () => dom.container.querySelector(".doc-expand");
+		expect(expand()?.getAttribute("aria-label")).toBe("Expand");
+		expect(expand()?.getAttribute("aria-pressed")).toBe("false");
+		await act(async () => {
+			click(dom, expand()!);
+		});
+		expect(dialog()?.classList.contains("doc-full")).toBe(true);
+		expect(expand()?.getAttribute("aria-label")).toBe("Restore size");
+		expect(expand()?.getAttribute("aria-pressed")).toBe("true");
+		await act(async () => {
+			click(dom, expand()!);
+		});
+		expect(dialog()?.classList.contains("doc-full")).toBe(false);
+	});
+
+	test("an html doc opens in a new tab behind a sandboxed iframe", async () => {
+		globalThis.fetch = (async (_input: RequestInfo | URL) =>
+			new Response("<h1>hi</h1><script>1</script>", {
+				status: 200,
+				headers: { "content-type": "text/html" },
+			})) as typeof fetch;
+		const opened: unknown[][] = [];
+		const created: Blob[] = [];
+		const realCreate = URL.createObjectURL;
+		const realOpen = dom.win.open;
+		Reflect.set(dom.win, "open", (...args: unknown[]) => {
+			opened.push(args);
+			return null;
+		});
+		URL.createObjectURL = (b: Blob) => {
+			created.push(b);
+			return "blob:doc";
+		};
+		try {
+			await openDoc(dom, "page.html");
+			const button = dom.container.querySelector(".doc-tab");
+			expect(button?.getAttribute("aria-label")).toBe("Open in new tab");
+			expect(button?.getAttribute("title")).toBe("Open in new tab");
+			await act(async () => {
+				click(dom, button!);
+			});
+			expect(opened).toEqual([["blob:doc", "_blank", "noopener"]]);
+			expect(created.length).toBe(1);
+			const page = created[0]!;
+			expect(page.type.split(";")[0]).toBe("text/html");
+			const text = await page.text();
+			expect(text).toContain('<iframe sandbox="allow-scripts" srcdoc="');
+			expect(text).toContain("&lt;h1&gt;hi&lt;/h1&gt;");
+			expect(text).not.toContain("allow-same-origin");
+			expect(text.replace(/srcdoc="[^"]*"/, "")).not.toContain("<script");
+		} finally {
+			URL.createObjectURL = realCreate;
+			Reflect.set(dom.win, "open", realOpen);
+		}
+	});
+
+	test("an image doc opens in a new tab as the same media type", async () => {
+		globalThis.fetch = (async (_input: RequestInfo | URL) =>
+			new Response(new Uint8Array([137, 80, 78, 71]), {
+				status: 200,
+				headers: { "content-type": "image/png" },
+			})) as typeof fetch;
+		const created: Blob[] = [];
+		const realCreate = URL.createObjectURL;
+		const realOpen = dom.win.open;
+		Reflect.set(dom.win, "open", () => null);
+		URL.createObjectURL = (b: Blob) => {
+			created.push(b);
+			return "blob:doc";
+		};
+		try {
+			await openDoc(dom, "pic.png");
+			const button = dom.container.querySelector(".doc-tab");
+			expect(button).not.toBeNull();
+			const before = created.length;
+			await act(async () => {
+				click(dom, button!);
+			});
+			expect(created.length).toBe(before + 1);
+			expect(created.at(-1)!.type).toBe("image/png");
+		} finally {
+			URL.createObjectURL = realCreate;
+			Reflect.set(dom.win, "open", realOpen);
+		}
+	});
+
+	for (const [path, type, body] of [
+		["notes.md", "text/markdown", "# Notes"],
+		["run.log", "text/plain", "line one\nline two"],
+	] as const) {
+		test(`a ${type} doc offers no open-in-tab button`, async () => {
+			globalThis.fetch = (async (_input: RequestInfo | URL) =>
+				new Response(body, {
+					status: 200,
+					headers: { "content-type": type },
+				})) as typeof fetch;
+			await openDoc(dom, path);
+			expect(dom.container.querySelector(".doc-tab")).toBeNull();
+			expect(dom.container.querySelector(".doc-expand")).not.toBeNull();
+		});
+	}
+});
+
+describe("doc viewer on the telegram door (happy-dom)", () => {
+	const dom = mountDom("http://localhost/t/");
+
+	test("the telegram door keeps expand but drops open-in-tab", async () => {
+		globalThis.fetch = (async (_input: RequestInfo | URL) =>
+			new Response("<h1>hi</h1>", {
+				status: 200,
+				headers: { "content-type": "text/html" },
+			})) as typeof fetch;
+		await openDoc(dom, "page.html");
+		expect(dom.container.querySelector(".doc-tab")).toBeNull();
+		expect(dom.container.querySelector(".doc-expand")).not.toBeNull();
+	});
+});
+
+describe("tabPage", () => {
+	test("escapes the title and round-trips the srcdoc attribute", async () => {
+		const doc = `<p title="a&b">x</p>`;
+		const out = tabPage(`A <&"B`, doc);
+		const win = new Window();
+		try {
+			const parsed = new win.DOMParser().parseFromString(out, "text/html");
+			expect(parsed.title).toBe(`A <&"B`);
+			const frame = parsed.querySelector("iframe");
+			expect(frame?.getAttribute("srcdoc")).toBe(doc);
+			expect(frame?.getAttribute("sandbox")).toBe("allow-scripts");
+		} finally {
+			await win.happyDOM.close();
+		}
 	});
 });

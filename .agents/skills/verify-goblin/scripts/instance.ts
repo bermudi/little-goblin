@@ -52,6 +52,7 @@ const stateSchema = z.object({
 	fakeTaskPass: z.boolean().default(false),
 	desktops: z.boolean().default(false),
 	realModel: z.boolean().default(false),
+	realMailbox: z.boolean().default(false),
 });
 type State = z.infer<typeof stateSchema>;
 const fakeMail = process.env.GOBLIN_VERIFY_MAIL === "1";
@@ -135,6 +136,7 @@ interface IsolationFlags {
 	delegation: boolean;
 	desktops: boolean;
 	realModel: boolean;
+	realMailbox: boolean;
 }
 
 export function isolatedEnv(
@@ -150,25 +152,14 @@ export function isolatedEnv(
 		...(flags.fakeMail ? { GOBLIN_VERIFY_MAIL: "1" } : {}),
 		...(flags.fakeMailbox ? { GOBLIN_VERIFY_MAILBOX: "1", NODE_EXTRA_CA_CERTS: fixtureCa(home) } : {}),
 		...(flags.delegation
-			? {
-					CODEX_HOME: join(home, "user-home", ".codex"),
-					...(source.DBUS_SESSION_BUS_ADDRESS !== undefined
-						? { DBUS_SESSION_BUS_ADDRESS: source.DBUS_SESSION_BUS_ADDRESS }
-						: {}),
-					...(source.XDG_RUNTIME_DIR !== undefined
-						? { XDG_RUNTIME_DIR: source.XDG_RUNTIME_DIR }
-						: {}),
-				}
+			? { CODEX_HOME: join(home, "user-home", ".codex") }
 			: {}),
 		// Rootless podman keys its store on XDG_DATA_HOME/HOME — the
 		// throwaway HOME would hide the desktop image. Only the
 		// desktops flag needs the real store; containers it creates are
 		// still named goblin-desk-* and cleaned up by hand.
 		...(flags.desktops ? { XDG_DATA_HOME: source.XDG_DATA_HOME ?? join(homedir(), ".local/share") } : {}),
-		// GOBLIN_TRY_MODEL's auth records resolve through pass-keys →
-		// secret-tool, which needs the session bus. These are session
-		// addresses, not secrets.
-		...(flags.realModel
+		...(flags.delegation || flags.realModel || flags.realMailbox
 			? {
 					...(source.DBUS_SESSION_BUS_ADDRESS !== undefined
 						? { DBUS_SESSION_BUS_ADDRESS: source.DBUS_SESSION_BUS_ADDRESS }
@@ -181,7 +172,7 @@ export function isolatedEnv(
 	};
 }
 
-function seedHome(home: string, fakePort: number): void {
+function seedHome(home: string, fakePort: number, realMailbox: boolean): void {
 	for (const dir of ["user-home", "tmp", "workspace", "state"]) {
 		mkdirSync(join(home, dir), { recursive: true });
 	}
@@ -258,6 +249,8 @@ function seedHome(home: string, fakePort: number): void {
 			fail(`GOBLIN_TRY_MODEL supports openrouter/… and codex/… — got ${tryModel}`);
 		}
 		config.model = tryModel;
+	}
+	if (tryModel !== undefined || realMailbox) {
 		// pass-keys resolves profiles from ~/.config/pass-keys/config.json
 		// — profile metadata only (snapshots live in the OS store). Seed
 		// it so `!pass-keys get` auth records resolve under the
@@ -463,6 +456,7 @@ async function restartUnlocked(name: string, kill: boolean): Promise<string | nu
 		delegation: state.hcSession !== undefined,
 		desktops: state.desktops,
 		realModel: state.realModel,
+		realMailbox: state.realMailbox,
 	});
 	let goblin: { pid: number; port: number; url: string };
 	try {
@@ -486,6 +480,7 @@ async function restartUnlocked(name: string, kill: boolean): Promise<string | nu
 		fakeTaskPass: state.fakeTaskPass,
 		desktops: state.desktops,
 		realModel: state.realModel,
+		realMailbox: state.realMailbox,
 		...(state.hcSession !== undefined ? { hcSession: state.hcSession } : {}),
 	};
 	writeFileSync(stateFile(name), `${JSON.stringify(next, null, 2)}\n`);
@@ -497,16 +492,21 @@ async function restartUnlocked(name: string, kill: boolean): Promise<string | nu
 async function upUnlocked(name: string, real: { conversation: string | null } | null): Promise<void> {
 	if ((fakeMail || fakeMailbox) && real !== null) fail("mail fixtures cannot run with a copy of the real database");
 	if (fakeMailbox && process.env.GOBLIN_TRY_MODEL !== undefined) fail("the mailbox fixture requires the fake model");
-	const current = checkoutIdentity();
 	const fakeTaskPass = process.env.GOBLIN_TRY_TASK_SECRETS === "1";
 	const desktops = process.env.GOBLIN_TRY_DESKTOPS === "1";
 	const realModel = process.env.GOBLIN_TRY_MODEL !== undefined;
+	const realMailbox = process.env.GOBLIN_TRY_MAILBOX === "1";
+	if (realMailbox && (fakeMail || fakeMailbox || fakeTaskPass)) {
+		fail("the real mailbox opt-in cannot run with mail or task secret fixtures");
+	}
+	const current = checkoutIdentity();
 	const existing = readState(name);
 	if (existing !== null) {
 		if (ownsPid(existing.goblinPid, `GOBLIN_VERIFY_INSTANCE=${name}`)) {
 			if (startupAction(existing, current) === "reuse" && existing.fakeMail === fakeMail &&
 				existing.fakeMailbox === fakeMailbox &&
-				existing.fakeTaskPass === fakeTaskPass && existing.desktops === desktops && existing.realModel === realModel) {
+				existing.fakeTaskPass === fakeTaskPass && existing.desktops === desktops &&
+				existing.realModel === realModel && existing.realMailbox === realMailbox) {
 				note(`${name} reused: same checkout, commit, and dirty state`);
 				process.stdout.write(`${existing.url}\n`);
 				return;
@@ -543,6 +543,7 @@ async function upUnlocked(name: string, real: { conversation: string | null } | 
 		delegation: process.env.GOBLIN_VERIFY_DELEGATION === "1",
 		desktops,
 		realModel,
+		realMailbox,
 	});
 	const marker = `GOBLIN_VERIFY_INSTANCE=${name}`;
 
@@ -563,7 +564,7 @@ async function upUnlocked(name: string, real: { conversation: string | null } | 
 		existsSync(fakePortFile) ? Number(readFileSync(fakePortFile, "utf8")) : null,
 	);
 
-	seedHome(home, fakePort);
+	seedHome(home, fakePort, realMailbox);
 	if (real !== null) copyRealDb(home);
 	const hcSession = process.env.GOBLIN_VERIFY_DELEGATION === "1" ? hcSessionForHome(home) : undefined;
 
@@ -582,6 +583,7 @@ async function upUnlocked(name: string, real: { conversation: string | null } | 
 			fakeTaskPass,
 			desktops,
 			realModel,
+			realMailbox,
 			...(hcSession !== undefined ? { hcSession } : {}),
 		};
 		writeFileSync(stateFile(name), `${JSON.stringify(state, null, 2)}\n`);

@@ -40,6 +40,40 @@ function textOf(content: unknown): string {
 	return parts.success ? parts.data.map((part) => part.text ?? "").join("") : "";
 }
 
+const toolMarkerPattern = /\[tool ([a-z_]+) (\{.*\})\]/s;
+
+function findHandover(text: string, tool: RegExpExecArray | null) {
+	for (const start of text.matchAll(/\[handover ([^|\]]+)\|/g)) {
+		if (tool !== null && start.index >= tool.index && start.index < tool.index + tool[0].length) continue;
+		const bodyStart = start.index + start[0].length;
+		let brackets = 1;
+		let braces = 0;
+		let inString = false;
+		for (let i = bodyStart; i < text.length; i += 1) {
+			const char = text[i];
+			if (inString) {
+				if (char === "\\") i += 1;
+				else if (char === '"') inString = false;
+			} else if (char === '"' && braces > 0) {
+				inString = true;
+			} else if (char === "{") {
+				braces += 1;
+			} else if (char === "}" && braces > 0) {
+				braces -= 1;
+			} else if (char === "[") {
+				brackets += 1;
+			} else if (char === "]" && --brackets === 0) {
+				const body = text.slice(bodyStart, i);
+				if (body.length > 0) {
+					return { name: start[1]!.trim(), body: body.trim(), start: start.index, end: i + 1 };
+				}
+				break;
+			}
+		}
+	}
+	return null;
+}
+
 function chunk(delta: object, finish: string | null): string {
 	const body = {
 		id: "verify",
@@ -346,17 +380,23 @@ const server = Bun.serve({
 		const parsed = requestSchema.safeParse(await req.json());
 		if (!parsed.success)
 			return Response.json({ error: { message: "bad request" } }, { status: 400 });
-		const last = parsed.data.messages.filter((message) => message.role === "user").at(-1);
-		let reply = `verify-reply: ${textOf(last?.content)}`;
-		const toolMarker = /\[tool ([a-z_]+) (\{.*\})\]/s.exec(textOf(last?.content));
-		const markerReply = toolMarker === null ? reply : reply.replace(toolMarker[0], "");
+		const lastUserIndex = parsed.data.messages.findLastIndex((message) => message.role === "user");
+		const lastUserText = textOf(parsed.data.messages[lastUserIndex]?.content);
+		const rawToolMarker = toolMarkerPattern.exec(lastUserText);
+		const sendHandover = findHandover(lastUserText, rawToolMarker);
+		const outsideHandover = sendHandover === null
+			? lastUserText
+			: lastUserText.slice(0, sendHandover.start) + lastUserText.slice(sendHandover.end);
+		const toolMarker = sendHandover === null ? rawToolMarker : toolMarkerPattern.exec(outsideHandover);
+		const markerText = toolMarker === null ? outsideHandover : outsideHandover.replace(toolMarker[0], "");
+		let reply = `verify-reply: ${lastUserText}`;
 		// "[agent <task>]" (issue #604's verification): the FIRST call of
 		// a turn — no tool results yet — answers with one `agent` tool
 		// call that spawns a foreground child on the task. The child's
 		// own turn then lands here with the task as its last user
 		// message and gets the plain echo, so the parent receives
 		// "verify-reply: <task>" as the child's claim.
-		const agentMarker = /\[agent ([^\]]+)\]/.exec(markerReply);
+		const agentMarker = /\[agent ([^\]]+)\]/.exec(markerText);
 		const seenToolResult = parsed.data.messages.some((message) => message.role === "tool");
 		if (agentMarker !== null && !seenToolResult) {
 			return toolCallResponse(
@@ -369,7 +409,7 @@ const server = Bun.serve({
 		// allocated before spawn can claim it, so the first call runs the
 		// `desktop` tool's new action; the next call (its result in
 		// history) emits the foreground computer spawn.
-		const computerMarker = /\[computer ([a-z0-9][a-z0-9-]{0,30}) ([^\]]+)\]/.exec(markerReply);
+		const computerMarker = /\[computer ([a-z0-9][a-z0-9-]{0,30}) ([^\]]+)\]/.exec(markerText);
 		if (computerMarker !== null && !computerSpawned) {
 			computerDesktop = computerMarker[1]!;
 			if (!seenToolResult) {
@@ -419,13 +459,9 @@ const server = Bun.serve({
 			}
 			reply = step.text;
 		}
-		const lastUserIndex = parsed.data.messages.findLastIndex((message) => message.role === "user");
 		const toolAfterLastUser = parsed.data.messages
 			.slice(lastUserIndex + 1)
 			.some((message) => message.role === "tool");
-		const lastUserText = textOf(parsed.data.messages[lastUserIndex]?.content);
-		const markerText = toolMarker === null ? lastUserText : lastUserText.replace(toolMarker[0], "");
-		const sendHandover = /\[handover ([^|\]]+)\|([^\]]+)\]/.exec(markerText);
 		const loopHandover = markerText.includes("[handover-loop]");
 		if (sendHandover !== null || loopHandover) {
 			const results = parsed.data.messages.slice(lastUserIndex + 1).filter((message) => message.role === "tool");
@@ -435,10 +471,10 @@ const server = Bun.serve({
 			if (results.length === 1) {
 				const list = z.array(z.object({ id: z.string(), name: z.string() }))
 					.safeParse(toolJson(results[0]?.content)?.bots);
-				const to = list.data?.find((bot) => sendHandover === null || bot.name === sendHandover[1]?.trim());
+				const to = list.data?.find((bot) => sendHandover === null || bot.name === sendHandover.name);
 				if (to !== undefined) {
 					return toolCallResponse("handover", {
-						action: "send", to: to.id, request: sendHandover?.[2]?.trim() ?? "Pass this along. [handover-loop]",
+						action: "send", to: to.id, request: sendHandover?.body ?? "Pass this along. [handover-loop]",
 					}, parsed.data.stream === true, "verify-handover-send");
 				}
 			}

@@ -22,3 +22,12 @@ The read-only database check after these steps:
 with one send, and one chain with five. `SELECT count(*) FROM wake_deliveries
 WHERE state = 'settled';` gives seven. There is one `asks` row with
 `operator_only = 1`. No mail or payment service is connected to the instance.
+
+## Pass a tool marker to a bot
+
+Start a separate fixture instance with `GOBLIN_VERIFY_MAILBOX=1 bun run try handover-mailbox`.
+Create `Drafts` as above. In Little Goblin, send
+`[handover Drafts|[tool mailbox {"action":"search"}]]`. The handover card
+shows the complete request. Open Drafts and look for `Tool result:` with
+the fixture message. The mailbox search runs in Drafts, not Little Goblin.
+Stop the instance with `bun run try down handover-mailbox`.

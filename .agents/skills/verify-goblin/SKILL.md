@@ -27,13 +27,36 @@ Each instance gets:
 
 - Its own `GOBLIN_HOME` and `HOME` under `/tmp/goblin-verify/<name>`, created empty.
 - A free loopback port.
-- A scripted fake model that replies `verify-reply: <last user message>`. A marker in the message makes it do more, with the real tools: `[agent <task>]` starts a subagent, `[delegate <harness> <cwd> <task>]` a delegation, `[post <text>]` a post, `[ask <question>|<option>|<option>]` opens a question (omit options for a free-text answer), `[ask-close <id>]` closes a question, `[slow]` a 16 s reply, `[hold]` keeps a turn busy until Stop, and `[tool <name> <json>]` calls any tool with those exact arguments and replies with its result, cut at 2000 characters. Read `scripts/fake-model.ts` for all of them before you say that something cannot be driven.
+- A scripted fake model that replies `verify-reply: <last user message>`. A marker in the message makes it do more, with the real tools: `[agent <task>]` starts a subagent, `[delegate <harness> <cwd> <task>]` a delegation, `[post <text>]` a post, `[ask <question>|<option>|<option>]` opens a question (omit options for a free-text answer), `[ask-close <id>]` closes a question, `[slow]` a 16 s reply, `[hold]` keeps a turn busy until Stop, and `[tool <name> <json>]` calls any tool with those exact arguments and replies with its result, cut at 2000 characters. `[handover <bot>|<body>]` sends the body to the named bot. The body can contain balanced markers such as `[tool <name> <json>]` for the receiving bot to run. Brackets in JSON strings do not close the handover. Read `scripts/fake-model.ts` for all of them before you say that something cannot be driven.
 - A minimal environment. The checkout's `.env` is not loaded.
 - Telegram, TTS, memory, delegation and mail off.
 
 Several instances can run side by side. It does still fetch public model catalogs at boot.
 
 A real model turn needs a real key. Add it under Settings → Accounts & keys in the throwaway instance. Only the operator does this, and only if the change depends on it. Never copy keys or `auth.jsonl` from the real home.
+
+## Mailbox checks
+
+Use `GOBLIN_VERIFY_MAILBOX=1 bun run try <name>` for the
+[loopback IMAP and SMTP fixture](features/mail.md#goblins-own-address).
+Without a fixture or operator configuration, mail is off. The fixture
+needs no real mail host or session bus.
+
+Only for an operator-approved live check of Goblin's dedicated mailbox:
+
+```sh
+GOBLIN_TRY_MAILBOX=1 bun run try <name>
+```
+
+This opt-in passes the session bus addresses and copies only the `pass-keys`
+profile metadata into the throwaway `HOME`. It does not configure a mailbox,
+copy credentials, or contact the mail host by itself. The operator adds the
+dedicated mailbox settings to the throwaway `goblin.json5` and the
+`!pass-keys get goblin-dev GOBLIN_MAILBOX_PASSWORD` command reference to the
+throwaway `auth.jsonl`, then runs `bun run try restart <name>`. Never copy the
+real `auth.jsonl` or a password. Restart keeps the opt-in for that instance;
+`bun run try down <name>` ends the check. Do not combine the opt-in with the
+mail fixtures.
 
 ## Real state
 

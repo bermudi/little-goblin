@@ -1,7 +1,94 @@
 import { expect, test } from "bun:test";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fakeMailboxAddress, fixtureCa, fixturePassword, fixturePorts, fixturePortsSchema, makeFakeMailbox, prepareFakeMailbox } from "../.agents/skills/verify-goblin/scripts/fake-mailbox.ts";
 import type { MailboxConfig } from "./config-schema.ts";
 import { makeImapMailbox } from "./mailbox-imap.ts";
 import { makeSmtpMailbox } from "./mailbox-smtp.ts";
+import { tmpDir, waitUntil } from "./testkit.ts";
+
+async function withMailbox(run: (fixture: Awaited<ReturnType<typeof makeFakeMailbox>>, home: string) => Promise<void>) {
+	const home = tmpDir("goblin-mailbox-transport-");
+	prepareFakeMailbox(home);
+	const fixture = await makeFakeMailbox(home);
+	try {
+		await run(fixture, home);
+	} finally {
+		fixture.close();
+	}
+}
+
+async function runWithFixtureCa(home: string, script: string) {
+	const ports = fixturePortsSchema.parse(JSON.parse(readFileSync(fixturePorts(home), "utf8")));
+	const config: MailboxConfig = {
+		address: fakeMailboxAddress, login: fakeMailboxAddress, passwordAuth: "fixture",
+		imap: { host: "localhost", port: ports.imap, encryption: "tls" },
+		smtp: { host: "localhost", port: ports.smtp, encryption: "tls" },
+	};
+	const proc = Bun.spawn([process.execPath, "--no-env-file", "-e", `
+		import assert from "node:assert/strict";
+		const config = ${JSON.stringify(config)};
+		const ports = ${JSON.stringify(ports)};
+		const home = ${JSON.stringify(home)};
+		const password = async () => ${JSON.stringify(fixturePassword)};
+		${script}
+	`], { env: { NODE_EXTRA_CA_CERTS: fixtureCa(home) }, stdout: "pipe", stderr: "pipe", timeout: 4_000 });
+	const [code, stdout, stderr] = await Promise.all([proc.exited, proc.stdout.text(), proc.stderr.text()]);
+	if (code !== 0) throw new Error(`mailbox fixture probe exited ${code}\n${stdout}${stderr}`);
+}
+
+test("SMTP submits over implicit TLS and authenticates only after mandatory STARTTLS", () => withMailbox(async (_fixture, home) => {
+	await runWithFixtureCa(home, `
+		import { makeSmtpMailbox } from "./src/mailbox-smtp.ts";
+		const draft = { to: ["recipient@example.test"], subject: "Transport fixture", body: "Fixture message" };
+		let authorized = 0;
+		for (const smtp of [config.smtp, { ...config.smtp, port: ports.smtpStarttls, encryption: "starttls" }]) {
+			const result = await makeSmtpMailbox({ ...config, smtp }, password).send(draft, () => authorized++);
+			assert.equal(result.kind, "sent");
+		}
+		assert.equal(authorized, 2);
+	`);
+	expect(readFileSync(join(home, "mailbox-wire.log"), "utf8").trim().split("\n")).toEqual([
+		"SMTP AUTH over TLS", "SMTP accepted DATA",
+		"SMTP STARTTLS", "SMTP AUTH over TLS", "SMTP accepted DATA",
+	]);
+}));
+
+test("an IMAP watch matches the full decoded subject but displays only a bounded header", () => withMailbox(async (fixture, home) => {
+	const watching = runWithFixtureCa(home, `
+		import { writeFileSync } from "node:fs";
+		import { join } from "node:path";
+		import { makeImapMailbox } from "./src/mailbox-imap.ts";
+		import { openStore } from "./src/conversation.ts";
+		import { appAddress } from "./src/conversation-address.ts";
+		import { openWakeStore } from "./src/wake-store.ts";
+		import { makeWatches } from "./src/watches.ts";
+		import { startMailboxWatcher } from "./src/mailbox-watcher.ts";
+		const store = openStore(":memory:");
+		const reader = makeImapMailbox(config, password);
+		const watches = makeWatches(store.db, () => new Date());
+		const wakes = openWakeStore(store.db);
+		const conv = store.resolve(appAddress("mail-test"), home);
+		const owner = startMailboxWatcher({ reader: () => reader, stateDir: home, watches, wakes, pump() {}, notice() {} }, { pollMs: 30 });
+		try {
+			const result = await owner.addWatch(reader, { conversationId: conv.id, filter: { subject: "Long fixture tail" }, reason: "notify me" });
+			assert.equal(result.state, "active");
+			writeFileSync(join(home, "watch-ready"), "");
+			for (let i = 0; i < 100 && wakes.pending().length === 0; i++) await Bun.sleep(20);
+			assert.equal(watches.get(result.id).state, "fired");
+			const text = wakes.pending()[0].text;
+			assert.ok(text.includes(JSON.stringify("x".repeat(500))));
+			assert.ok(!text.includes("Long fixture tail"));
+		} finally {
+			await owner.stop();
+			store.close();
+		}
+	`);
+	await Promise.all([watching, (async () => {
+		await waitUntil(() => existsSync(join(home, "watch-ready")), "fixture watch registered");
+		await fixture.fetch(new Request("http://localhost/fixture-mailbox?long=1", { method: "POST" })).text();
+	})()]);
+}));
 
 test("both mail transports refuse plaintext before authentication or SMTP authorization", async () => {
 	const imapCommands: string[] = [];

@@ -24,7 +24,7 @@ function fixture(pollMs = 60_000, gate?: Parameters<typeof startMailboxWatcher>[
 	let active: { close(): void; arrival?: () => void } | null = null;
 	let offline = false;
 	let holdSnapshot: (() => Promise<void>) | undefined;
-	let fetchedUid = 0;
+	let holdCatchUp: (() => Promise<void>) | undefined;
 	const scans: number[] = [];
 	const notices: string[] = [];
 	const reader: MailboxReader = {
@@ -33,15 +33,16 @@ function fixture(pollMs = 60_000, gate?: Parameters<typeof startMailboxWatcher>[
 		async open(_signal, arrival) {
 			if (offline) throw new Error("IMAP connection refused");
 			const { promise: closed, resolve } = Promise.withResolvers<void>();
+			const generation = messages;
 			const inbox: Inbox = {
 				validity,
-				uidNext: Math.max(0, ...messages.map((item) => item.uid)) + 1,
+				uidNext: Math.max(0, ...generation.map((item) => item.uid)) + 1,
 				closed,
 				close() { resolve(); if (active === connection) active = null; },
-				async uids({ after = 0 }) { scans.push(after); return messages.filter((m) => m.uid > after).map((m) => m.uid); },
+				async uids({ after = 0 }) { scans.push(after); return generation.filter((m) => m.uid > after).map((m) => m.uid); },
 				async headers(uids) {
-					fetchedUid = uids.at(-1) ?? 0;
-					return messages.filter((m) => uids.includes(m.uid));
+					if (arrival === undefined) await holdCatchUp?.();
+					return generation.filter((m) => uids.includes(m.uid));
 				},
 				async read() { return null; },
 			};
@@ -82,7 +83,8 @@ function fixture(pollMs = 60_000, gate?: Parameters<typeof startMailboxWatcher>[
 	return {
 		start, watch, add, seen, notices, scans, watches, wakes, store, register,
 		holdSnapshot(hold: () => Promise<void>) { holdSnapshot = hold; },
-		fetchedUid: () => fetchedUid,
+		holdCatchUp(hold: () => Promise<void>) { holdCatchUp = hold; },
+		advance(elapsedMs: number) { now += elapsedMs; },
 		reset(next: string) { validity = next; messages = []; active?.close(); },
 		online(value: boolean) { offline = !value; if (!value) active?.close(); },
 	};
@@ -106,25 +108,43 @@ test("a new mailbox watch skips unscanned mail and fires for new mail in the sam
 	}
 });
 
-test("mail after the snapshot still fires if the scan reaches it before the watch is saved", async () => {
-	const snapshot = deferred<void>();
+test("mail that lands during watch catch-up survives a reset before the next scan", async () => {
+	const catchingUp = deferred<void>();
 	const release = deferred<void>();
 	const f = fixture();
-	f.holdSnapshot(() => { snapshot.resolve(); return release.promise; });
+	f.holdCatchUp(() => { catchingUp.resolve(); return release.promise; });
 	const owner = f.start();
 	try {
 		await waitUntil(() => f.scans.length > 0, "initial scan");
+		const second = "2026-12-09T01:00:00.000Z";
+		f.add(1, "report", "existing", false, second, 100);
 		const registration = f.register(owner, "report");
-		await snapshot.promise;
-		f.add(1, "report", "after snapshot");
-		await waitUntil(() => f.fetchedUid() === 1, "scanner reached the new mail");
-		expect(f.seen().cursor()?.uid).toBe(0);
+		await Promise.race([catchingUp.promise, registration.then(() => { throw new Error("watch saved before catch-up"); })]);
+		f.add(2, "report", "after snapshot", false, second, 100);
+		f.advance(1000);
+		expect(f.watches.active()).toEqual([]);
 		release.resolve();
 		expect(await registration).toMatchObject({ state: "active" });
-		await waitUntil(() => f.seen().cursor()?.uid === 1, "mail scanned");
-		expect(f.wakes.pending().map((wake) => wake.text)).toEqual([expect.stringContaining('"id": "101:1"')]);
+		f.reset("102");
+		f.add(1, "report", "existing", false, second);
+		f.add(2, "report", "after snapshot", false, second);
+		await waitUntil(() => f.seen().cursor()?.validity === "102" && f.seen().cursor()?.uid === 2, "reset scanned");
+		expect(f.wakes.pending().map((wake) => wake.text)).toEqual([expect.stringContaining('"id": "102:2"')]);
 	} finally {
 		release.resolve();
+		await owner.stop();
+		f.store.close();
+	}
+});
+
+test("a watch is not created while the inbox is unavailable", async () => {
+	const f = fixture();
+	f.online(false);
+	const owner = f.start();
+	try {
+		expect(await f.register(owner, "report")).toMatchObject({ error: expect.stringContaining("retry") });
+		expect(f.watches.active()).toEqual([]);
+	} finally {
 		await owner.stop();
 		f.store.close();
 	}
@@ -185,7 +205,7 @@ test("IDLE, safety poll, dropped connection with gap mail, and restart use the s
 	}
 });
 
-test("UIDVALIDITY reset fires for gap mail, skips prior identities and old restored mail, and deduplicates deliveries", async () => {
+test("UIDVALIDITY reset fires for creation-second gap mail once and skips pre-existing and old restored mail", async () => {
 	const f = fixture();
 	f.add(20, "duplicate", "previous", false);
 	const owner = f.start();
@@ -193,15 +213,17 @@ test("UIDVALIDITY reset fires for gap mail, skips prior identities and old resto
 		await waitUntil(() => f.seen().cursor()?.uid === 20, "initial history recorded with no watches");
 		expect(f.seen().has(mailboxHash("previous"))).toBe(true);
 		const duplicate = await f.register(owner, "duplicate");
+		const second = "2026-12-09T01:00:01Z";
+		f.add(21, "restored", "unscanned", false, second, 100);
 		const restored = await f.register(owner, "restored");
 		const gap = await f.register(owner, "gap");
 		if (!("id" in duplicate && "id" in restored && "id" in gap)) throw new Error("expected watches");
 		f.reset("102");
 		f.add(1, "duplicate", "previous");
 		f.add(2, "restored", "old-unknown", false, "2025-01-01T00:00:00Z");
-		f.add(3, "restored", "ambiguous-time", false, "2026-12-09T01:00:01Z");
-		f.add(4, "gap", "new");
-		await waitUntil(() => f.seen().cursor()?.uid === 4, "UID reset rescan");
+		f.add(3, "restored", "unscanned", false, second, 100);
+		f.add(4, "gap", "new", true, second, 100);
+		await waitUntil(() => f.seen().cursor()?.validity === "102" && f.seen().cursor()?.uid === 4, "UID reset rescan");
 		expect(f.scans).toContain(0);
 		expect(f.notices.filter((text) => text.includes("reset"))).toHaveLength(1);
 		expect(f.watches.get(duplicate.id)?.state).toBe("active");

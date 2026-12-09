@@ -17,7 +17,7 @@ import { fakeApi } from "../testkit/fake-api.ts";
 import { FAKE_FORM_TITLE, fakeGmailMcp } from "../testkit/fake-gmail-mcp.ts";
 import { startTelegramMailApproval } from "../tg/mail-approval.ts";
 import { startTelegramProgramApproval } from "../tg/program-approval.ts";
-import type { AppApprovalDecisionResponse, AppApprovalsResponse, AppMailDecisionResponse } from "./app-wire.ts";
+import type { AppApprovalDecisionResponse, AppApprovalsResponse, AppAttentionResponse, AppMailDecisionResponse } from "./app-wire.ts";
 import { APP_TOKEN_NAME, setup } from "./app-testing.ts";
 
 const NOW = new Date("2026-10-21T10:00:00Z");
@@ -320,6 +320,29 @@ describe("app approval routes", () => {
 			expect(
 				((await (await h.call("/api/app/approvals")).json()) as AppApprovalsResponse).mail,
 			).toEqual([]);
+		} finally {
+			await cleanup(h);
+		}
+	});
+
+	test("Needs-you names the right delivery check for an unresolved send", async () => {
+		const h = harness();
+		try {
+			const queue = (subject: string, sender?: { address: string; id: string }) => h.outbox.queue({
+				to: ["recipient@example.test"], subject, body: "hello", address: { target: "app/chat-01" },
+				...(sender === undefined ? {} : { sender }),
+			}, NOW);
+			const gmail = queue("Gmail report");
+			const mailbox = queue("Mailbox report", { address: "goblin@example.test", id: "a".repeat(64) });
+			expect(h.outbox.claimSend(gmail.id)).toBe(true);
+			expect(h.outbox.claimSend(mailbox.id)).toBe(true);
+			const response = await h.call("/api/app/attention");
+			expect(response.status).toBe(200);
+			const body = await response.json() as AppAttentionResponse;
+			const detail = (id: number) => body.items.find((item) => item.id === `mail-approval:${id}`)?.detail;
+			expect(detail(gmail.id)).toContain("check Gmail Sent");
+			expect(detail(mailbox.id)).toContain("verify delivery with the recipient or mail host");
+			expect(detail(mailbox.id)).not.toContain("Gmail");
 		} finally {
 			await cleanup(h);
 		}

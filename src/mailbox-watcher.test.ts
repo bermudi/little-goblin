@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { dirname } from "node:path";
+import { mailboxTool } from "./agent/tools/mailbox.ts";
 import { openStore } from "./conversation.ts";
 import { appAddress } from "./conversation-address.ts";
 import { mailboxHash, type Inbox, type MailboxMessage, type MailboxReader } from "./mailbox.ts";
@@ -30,8 +31,9 @@ function fixture(pollMs = 60_000, gate?: Parameters<typeof startMailboxWatcher>[
 		async open(_signal, arrival) {
 			if (offline) throw new Error("IMAP connection refused");
 			const { promise: closed, resolve } = Promise.withResolvers<void>();
-			const inbox: Inbox = {
+			const inbox: Inbox & { uidNext: number } = {
 				validity,
+				uidNext: Math.max(0, ...messages.map((item) => item.uid)) + 1,
 				closed,
 				close() { resolve(); if (active === connection) active = null; },
 				async uids({ after = 0 }) { scans.push(after); return messages.filter((m) => m.uid > after).map((m) => m.uid); },
@@ -47,14 +49,18 @@ function fixture(pollMs = 60_000, gate?: Parameters<typeof startMailboxWatcher>[
 		reader: () => reader, stateDir, watches, wakes, pump() {}, now: () => now,
 		notice: (text) => notices.push(text), ...(gate ? { gate } : {}),
 	}, { pollMs, retryMs: 5, maxRetryMs: 10 });
+	const tool = mailboxTool({
+		reader: () => reader, conversationId: conv.id, watches,
+		async requestDraft() { throw new Error("unexpected draft"); },
+	});
 	const watch = (subject: string) => watches.add({
 		conversationId: conv.id,
 		target: { kind: "mailbox", mailbox: reader.address, mailboxId: reader.id, filter: { subject } },
 		reason: "notify me",
 		baseline: null,
 	}).id;
-	const add = (uid: number, subject: string, identity: string, push = true, arrivedAt?: string) => {
-		now += 1000;
+	const add = (uid: number, subject: string, identity: string, push = true, arrivedAt?: string, elapsedMs = 1000) => {
+		now += elapsedMs;
 		messages.push({
 			uid, subject, identity: mailboxHash(identity),
 			arrivedAt: arrivedAt ?? new Date(now).toISOString(),
@@ -64,11 +70,29 @@ function fixture(pollMs = 60_000, gate?: Parameters<typeof startMailboxWatcher>[
 	};
 	const seen = () => openMailboxSeen(`${stateDir}/mailbox-${reader.id}`, () => now);
 	return {
-		start, watch, add, seen, notices, scans, watches, wakes, store,
+		start, watch, add, seen, notices, scans, watches, wakes, store, tool,
 		reset(next: string) { validity = next; messages = []; active?.close(); },
 		online(value: boolean) { offline = !value; if (!value) active?.close(); },
 	};
 }
+
+test("a new mailbox watch skips unscanned mail and fires for new mail in the same second", async () => {
+	const f = fixture();
+	const owner = f.start();
+	try {
+		await waitUntil(() => f.scans.length > 0, "initial scan");
+		const second = "2026-12-09T01:00:00.000Z";
+		f.add(3, "report", "before", false, second, 100);
+		const watch = await f.tool.execute({ action: "watch", filter: { subject: "report" }, reason: "notify me" }, { toolCallId: "watch" });
+		expect(watch).toMatchObject({ state: "active" });
+		f.add(4, "report", "after", true, second, 100);
+		await waitUntil(() => f.seen().cursor()?.uid === 4, "mail scanned");
+		expect(f.wakes.pending().map((wake) => wake.facts)).toEqual([{ mailbox: "goblin@example.test", id: "101:4" }]);
+	} finally {
+		await owner.stop();
+		f.store.close();
+	}
+});
 
 test("IDLE, safety poll, dropped connection with gap mail, and restart use the saved inbox cursor", async () => {
 	const f = fixture(40, { async decide() { throw new System1Error("transport"); } });

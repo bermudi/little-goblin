@@ -22,6 +22,7 @@ import type { GitHub } from "../github.ts";
 import type { Watches } from "../watches.ts";
 import { log, setLogFile, setLogWriter } from "../log.ts";
 import type { MailApproval } from "../mail-approval.ts";
+import type { MailboxReader } from "../mailbox.ts";
 import type { ProgramApproval } from "../program-approval.ts";
 import type { BotProposals } from "../bot-proposals.ts";
 import type { NoteStore } from "../notes.ts";
@@ -36,7 +37,7 @@ import { claudeScript } from "../testkit/turn-script-claude.ts";
 import type { ScriptCall } from "../testkit/turn-script.ts";
 import { deferred, HeadlessSink, openTestStore, tmpDir, useHome, waitUntil } from "../testkit.ts";
 import { makeWakeDispatcher, type WakeDispatcher } from "../wake-dispatcher.ts";
-import { makeTurnTools, screenshotCapable } from "./turn-tools.ts";
+import { makeTurnTools, screenshotCapable, type TurnToolsDeps } from "./turn-tools.ts";
 import type { DelegateToolDeps } from "./tools/delegate.ts";
 import {
 	_primeModelsDevForTest,
@@ -103,7 +104,13 @@ describe("hosted web_search mount", () => {
 		conv: Conversation,
 		snapshot: ReturnType<ConversationStore["promptSnapshot"]> = null,
 		noteSkillWrite?: (conversationId: string, skill: string) => void,
-		options?: { store?: ConversationStore; vision?: VisionToolDeps; botProposals?: BotProposals; taskSecrets?: Pick<TaskSecrets, "open"> },
+		options?: {
+			store?: ConversationStore;
+			vision?: VisionToolDeps;
+			botProposals?: BotProposals;
+			taskSecrets?: Pick<TaskSecrets, "open">;
+			mailbox?: TurnToolsDeps["mailbox"];
+		},
 	) =>
 		makeTurnTools({
 			configRef: { current: config, ttsDown: false },
@@ -128,6 +135,7 @@ describe("hosted web_search mount", () => {
 			asks: { open: () => ({ error: "unused" }), listOpen: () => [], close: () => "missing" },
 			github: {} as unknown as GitHub,
 			mail: ({}) as never,
+			...(options?.mailbox === undefined ? {} : { mailbox: options.mailbox }),
 			programApproval: ({}) as Pick<ProgramApproval, "requestApproval">,
 			visionDepsFor: () => options?.vision,
 			sandboxes: {} as unknown as Sandboxes,
@@ -354,6 +362,54 @@ describe("hosted web_search mount", () => {
 		expect(mount(codex, frozen).request_secret).toBeDefined();
 		expect(mount(telegram, null).request_secret).toBeUndefined();
 		expect(policyOf("request_secret").scriptable).toBe(false);
+	});
+
+	test("adding mailbox config leaves existing full-tool declarations unchanged", () => {
+		const app = { ...conv("zai/glm-5.3"), id: "app/inbox", persona: "personal", parentId: null } as const;
+		const snapshot = { text: "original", sources: ["SOUL.md"] };
+		const mailbox = {
+			reader: (): MailboxReader | null => reader,
+			addWatch: async () => { throw new Error("unexpected watch"); },
+		};
+		let reader: MailboxReader | null = null;
+		const mount = rigTools(cfgFor("off"), app, snapshot, undefined, { mailbox });
+		const before = declarationsOf(mount(app));
+		expect(before.map((tool) => tool.name)).not.toContain("mailbox");
+		reader = {
+			id: "fixture",
+			address: "mail@example.test",
+			open: async () => { throw new Error("unexpected connection"); },
+		};
+		expect(declarationsOf(mount(app))).toEqual(before);
+	});
+
+	test("mailbox mounts on new chats, append routes, and chats that declared it", async () => {
+		const app = { ...conv("zai/glm-5.3"), id: "app/inbox", persona: "personal", parentId: null } as const;
+		const frozen = { text: "original", sources: ["SOUL.md"] };
+		const marked = { ...frozen, sources: [...frozen.sources, "mailbox-tool"] };
+		let reader: MailboxReader | null = {
+			id: "fixture",
+			address: "mail@example.test",
+			open: async () => { throw new Error("unexpected connection"); },
+		};
+		const mailbox = {
+			reader: () => reader,
+			addWatch: async () => { throw new Error("unexpected watch"); },
+		};
+		const mount = (chat: Conversation, snapshot: typeof frozen | null) =>
+			rigTools(cfgFor("off"), chat, snapshot, undefined, { mailbox })(chat);
+		expect(mount(app, null).mailbox).toBeDefined();
+		expect(mount({ ...app, model: "codex/gpt-6.1-sol" }, frozen).mailbox).toBeDefined();
+		const before = declarationsOf(mount(app, marked));
+		expect(before.map((tool) => tool.name)).toContain("mailbox");
+		reader = null;
+		const kept = mount(app, marked);
+		expect(declarationsOf(kept)).toEqual(before);
+		const tool = kept.mailbox;
+		if (tool === undefined || isHosted(tool) || tool.execute === undefined) throw new Error("missing mailbox tool");
+		expect(await tool.execute({ action: "search" }, { toolCallId: "search" }))
+			.toEqual({ error: "the dedicated mailbox is not configured" });
+		expect(mount(app, null).mailbox).toBeUndefined();
 	});
 
 	test("codex+live/cached mounts web_search, search absent; off and non-codex keep local search", () => {

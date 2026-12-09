@@ -162,9 +162,10 @@ describe("frozenTools", () => {
 			"handover-tool",
 			"bash-only-file-tools",
 		]);
-		expect(stampFrozenTools(["bash", "request_secret", "bot"])).toEqual([
+		expect(stampFrozenTools(["bash", "mailbox", "request_secret", "bot"])).toEqual([
 			"bot-tool",
 			"request-secret-tool",
+			"mailbox-tool",
 			"note-edit-history",
 			"note-project-retirement",
 			"handover-tool",

@@ -19,10 +19,14 @@ import { noteTool } from "./tools/note.ts";
 import type { Desktops } from "../desktops.ts";
 import type { T3, T3Thread } from "../t3.ts";
 import type { GitHub } from "../github.ts";
-import type { Watches } from "../watches.ts";
+import { makeWatches, type Watches } from "../watches.ts";
 import { log, setLogFile, setLogWriter } from "../log.ts";
 import type { MailApproval } from "../mail-approval.ts";
-import type { MailboxReader } from "../mailbox.ts";
+import { mailboxHash, type MailboxMessage, type MailboxReader } from "../mailbox.ts";
+import { startMailboxWatcher } from "../mailbox-watcher.ts";
+import { makeAsks } from "../asks.ts";
+import { HANDOVER_OPERATOR_PART, HANDOVER_PART } from "../handover-message.ts";
+import { makeHandovers } from "../handovers.ts";
 import type { ProgramApproval } from "../program-approval.ts";
 import type { BotProposals } from "../bot-proposals.ts";
 import type { NoteStore } from "../notes.ts";
@@ -110,6 +114,7 @@ describe("hosted web_search mount", () => {
 			botProposals?: BotProposals;
 			taskSecrets?: Pick<TaskSecrets, "open">;
 			mailbox?: TurnToolsDeps["mailbox"];
+			handovers?: TurnToolsDeps["handovers"];
 		},
 	) =>
 		makeTurnTools({
@@ -136,6 +141,7 @@ describe("hosted web_search mount", () => {
 			github: {} as unknown as GitHub,
 			mail: ({}) as never,
 			...(options?.mailbox === undefined ? {} : { mailbox: options.mailbox }),
+			...(options?.handovers === undefined ? {} : { handovers: options.handovers }),
 			programApproval: ({}) as Pick<ProgramApproval, "requestApproval">,
 			visionDepsFor: () => options?.vision,
 			sandboxes: {} as unknown as Sandboxes,
@@ -410,6 +416,75 @@ describe("hosted web_search mount", () => {
 		expect(await tool.execute({ action: "search" }, { toolCallId: "search" }))
 			.toEqual({ error: "the dedicated mailbox is not configured" });
 		expect(mount(app, null).mailbox).toBeUndefined();
+	});
+
+	test.each([
+		{ outcome: "keeps the handover roots from registration", roots: ["jobs:report", "jobs:review"] },
+		{ outcome: "starts a fresh root when registered without roots", roots: undefined },
+	])("a fired mailbox watch $outcome", async ({ roots }) => {
+		const { store, dir } = openTestStore("goblin-mailbox-roots-");
+		const app = store.resolve(appAddress("mail-roots"), dir);
+		const config = cfgFor("off");
+		const wakes = openWakeStore(store.db);
+		const watches = makeWatches(store.db, () => new Date());
+		const asks = makeAsks(store.db, () => new Date());
+		const handovers = makeHandovers({ store, wakes, asks, config: () => config, pump() {}, changed() {} });
+		const received = roots === undefined ? undefined : store.append(app.id, [{
+			id: "incoming-job", role: "user", parts: [{
+				type: HANDOVER_PART,
+				data: { direction: "received", from: "Reports", to: "Little Goblin", request: "Watch for the report.", chains: roots },
+			}],
+		}])[0]!;
+		const context = received === undefined ? undefined : {
+			runId: "mail-roots",
+			sourceMessageId: () => "incoming-job",
+			sourceInputSeq: () => received,
+			inputSeqs: () => new Set([received]),
+			contextFill: () => null,
+		};
+		const connected = deferred<() => void>();
+		let message: MailboxMessage | undefined;
+		const reader: MailboxReader = {
+			id: mailboxHash("mail-roots"),
+			address: "mail@example.test",
+			async open(_signal, arrival) {
+				const closed = deferred<void>();
+				if (arrival !== undefined) connected.resolve(arrival);
+				return {
+					validity: "101", uidNext: message === undefined ? 1 : 2, closed: closed.promise, close: closed.resolve,
+					async uids({ after = 0 }) { return message !== undefined && message.uid > after ? [message.uid] : []; },
+					async headers(uids) { return message !== undefined && uids.includes(message.uid) ? [message] : []; },
+					async read() { return null; },
+				};
+			},
+		};
+		const mailbox = { reader: () => reader };
+		const owner = startMailboxWatcher({ ...mailbox, stateDir: dir, watches, wakes, pump() {}, notice() {} });
+		try {
+			const makeTools = rigTools(config, app, null, undefined, {
+				store, mailbox: { ...mailbox, addWatch: owner.addWatch }, handovers,
+			});
+			const tool = makeTools(app, undefined, undefined, undefined, context).mailbox;
+			if (tool === undefined || isHosted(tool)) throw new Error("missing mailbox tool");
+			expect(await tool.execute({ action: "watch", reason: "Notify me about the report." }, { toolCallId: "watch" }))
+				.toMatchObject({ state: "active" });
+			store.append(app.id, [{
+				id: "next-job", role: "user", parts: [{ type: HANDOVER_OPERATOR_PART, data: "jobs:next" }],
+			}]);
+			message = {
+				uid: 1, identity: mailboxHash("report"), arrivedAt: new Date().toISOString(),
+				from: "sender@example.test", to: reader.address, cc: "", subject: "Report", date: "",
+			};
+			(await connected.promise)();
+			await waitUntil(() => wakes.pending(app.id).length === 1, "mail watch fired");
+			const wake = wakes.pending(app.id)[0]!;
+			expect(wake.events).toHaveLength(1);
+			const expected = roots === undefined ? [`watch:${wake.events[0]!.eventId}`] : [...roots];
+			expect(wake.watchHandoverRoots).toEqual(expected);
+		} finally {
+			await owner.stop();
+			store.close();
+		}
 	});
 
 	test("codex+live/cached mounts web_search, search absent; off and non-codex keep local search", () => {

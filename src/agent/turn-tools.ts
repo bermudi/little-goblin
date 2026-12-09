@@ -268,7 +268,8 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 						}
 					: undefined,
 			mailbox: channel === "app" && conv.persona === "personal" && conv.agentType === null &&
-				deps.mailbox?.reader() != null
+				deps.mailbox !== undefined &&
+				(frozen.mailbox === "kept" || (frozen.mailbox === "open" && deps.mailbox.reader() !== null))
 				? { ...deps.mailbox, conversationId: conv.id, requestDraft: mail.requestDraft }
 				: undefined,
 			history: {

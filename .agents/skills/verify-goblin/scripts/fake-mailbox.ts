@@ -1,7 +1,6 @@
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createServer, type Server, type TLSSocket } from "node:tls";
-import type { AddressInfo } from "node:net";
 import { z } from "zod";
 
 export const fakeMailboxAddress = "goblin@example.test";
@@ -43,7 +42,11 @@ function receiveLines(socket: TLSSocket, handler: (line: string) => void) {
 async function bind(server: Server): Promise<number> {
 	return new Promise((resolve, reject) => {
 		server.once("error", reject);
-		server.listen(0, "127.0.0.1", () => resolve((server.address() as AddressInfo).port));
+		server.listen(0, "127.0.0.1", () => {
+			const address = server.address();
+			if (address === null || typeof address === "string") reject(new Error("expected a loopback TCP address"));
+			else resolve(address.port);
+		});
 	});
 }
 
@@ -197,9 +200,11 @@ export async function makeFakeMailbox(home: string) {
 		fetch(req: Request): Response {
 			if (req.method === "GET") return Response.json({ deliveries, messages: messages.length });
 			if (req.method !== "POST") return new Response("method", { status: 405 });
+			const gap = new URL(req.url).searchParams.get("gap") === "1";
+			if (gap) for (const socket of clients.keys()) socket.destroy();
 			const uid = messages.length + 1;
-			messages.push({ uid, subject: "Pushed fixture", date: new Date() });
-			for (const client of clients.values()) client.exists();
+			messages.push({ uid, subject: gap ? "Gap fixture" : "Pushed fixture", date: new Date() });
+			if (!gap) for (const client of clients.values()) client.exists();
 			return Response.json({ uid });
 		},
 	};

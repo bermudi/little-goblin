@@ -70,9 +70,21 @@ authority when a previously started write finishes.
 
 This path is separate from Settings → Accounts and does not handle
 website passwords. The app writes only to the configured Share ID, with
-its separately provisioned `goblin-dev` key-form session. It does not log
-in, refresh or fall back to any other session.
+the task session it shares with the pass-cli skill in Goblin's shell.
+Goblin renews the ended session itself with `pass-keys login goblin-task`
+and never falls back to another session.
 [Operator setup](../docs/setup.md#enable-api-key-requests-in-the-app-operator-action).
+
+### One Pass session (operator, 2026-12-10, #1016)
+
+The key form and the pass-cli skill in Goblin's shell share one task
+session in `state/pass-cli-task`, and `src/task-pass.ts` is the only
+Goblin code that calls `pass-cli`. Both users are the same `goblin-dev`
+agent with the same grants, and `pass-cli` locks its session file across
+processes, so a second session added no protection. When the session has
+ended, Goblin renews it itself with `pass-keys login goblin-task` before
+the next Pass call. Rejected: keeping a separate key-form session with
+shared code: one more login for the operator and no extra protection.
 
 ### ChatGPT device-code ownership
 

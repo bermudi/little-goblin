@@ -171,21 +171,6 @@ installer renders one warm line per profile) plus the MCP lane's profile;
 twice daily; Goblin does not wait for remote warm. A failed sync preserves
 last-good snapshots; age is information, not expiry.
 
-The task session gets its own profile in the pass-keys config:
-
-```jsonc
-"goblin-task": {
-  "patKey": "goblin-dev",
-  "agent": "goblin-dev",
-  "sessionDir": "~/goblin/state/pass-cli-task",
-  "refs": {}
-}
-```
-
-The profile has no keys: it exists only so Goblin can renew its task
-session, and it needs the pass-keys build with `login`. Check it with
-`pass-keys login goblin-task`.
-
 Missing snapshots/keys or a locked/unavailable wallet fail loud. Persistent
 snapshots survive reboot only with an available, unlocked wallet. Linger is
 not wallet unlock, and PAM auto-unlock is unverified. Bootstrap/profile/auth
@@ -205,7 +190,7 @@ with `--share-id=OWNER_SHARE_ID` for the grant only. Leave other grants unchange
 pass-cli agent access grant goblin-dev --vault-name Goblin --role editor
 ```
 
-**2. Set up two sessions as the Linux user who runs Goblin.** Do not use
+**2. Set up the task session as the Linux user who runs Goblin.** Do not use
 `sudo`. Use the service's `HOME`, `pass-cli` on its `PATH` (the `~/bin`
 wrapper on g7), and the unlocked Secret Service wallet with the
 `goblin-dev` bootstrap record from
@@ -239,8 +224,9 @@ build_dir=$(mktemp -d)
 ) && export PASS_KEYS_LOGIN="$build_dir/pass-keys-login"
 ```
 
-Add these two entries inside the existing `"profiles"` object in your
-pass-keys config (`$PASS_KEYS_CONFIG` if set, otherwise
+The profile has no keys: it exists only so Goblin can renew the task
+session that the key form and the pass-cli skill share. Add it
+inside the existing `"profiles"` object in your pass-keys config (`$PASS_KEYS_CONFIG` if set, otherwise
 `${XDG_CONFIG_HOME:-$HOME/.config}/pass-keys/config.json`). Leave `$GOBLIN_HOME`
 literal in the JSON: `pass-keys` expands it from the shell.
 
@@ -249,12 +235,6 @@ literal in the JSON: `pass-keys` expands it from the shell.
   "patKey": "goblin-dev",
   "agent": "goblin-dev",
   "sessionDir": "$GOBLIN_HOME/state/pass-cli-task",
-  "refs": {}
-},
-"goblin-key-form": {
-  "patKey": "goblin-dev",
-  "agent": "goblin-dev",
-  "sessionDir": "$GOBLIN_HOME/state/pass-cli-key-form",
   "refs": {}
 }
 ```
@@ -266,7 +246,7 @@ literal in the JSON: `pass-keys` expands it from the shell.
   umask 077
   : "${GOBLIN_HOME:?Set GOBLIN_HOME to the instance you intend to provision}"
   state="$GOBLIN_HOME/state"
-  for dir in "$state/pass-cli-task" "$state/pass-cli-key-form"; do
+  for dir in "$state/pass-cli-task"; do
     if [[ -L "$dir" || "$(realpath -m -- "$dir")" != "$dir" ]]; then
       printf 'Use a canonical home path and a real session directory: %s\n' "$dir" >&2
       exit 1
@@ -280,22 +260,29 @@ literal in the JSON: `pass-keys` expands it from the shell.
     stat -c '%U %a %n' -- "$dir"
   done
   "${PASS_KEYS_LOGIN:-pass-keys}" login goblin-task
-  "${PASS_KEYS_LOGIN:-pass-keys}" login goblin-key-form
 )
 ```
 
-Both directories must show the service user and mode `700`. The task uses
-`pass-cli-task` to read a reference; the form uses `pass-cli-key-form`
-to save a key. `pass-keys login` takes the bootstrap token from the wallet
-and passes it only to the login subprocess. It writes neither a plaintext
-token file nor a key snapshot. Do not copy the owner session, use an owner
-token, or pass a token on the command line. The app does not log in or
-refresh sessions. If one expires, run its `login` command again with the
-same service-user environment and `GOBLIN_HOME`.
+The directory must show the service user and mode `700`. The pass-cli skill
+and the key form share `pass-cli-task`. `pass-keys login` takes the
+bootstrap token from the wallet and passes it only to the login subprocess.
+It writes neither a plaintext token file nor a key snapshot. Do not copy
+the owner session, use an owner token, or pass a token on the command line.
+Goblin renews the session itself with `pass-keys login goblin-task` when it
+has ended. If that fails, the key form says so; run the same command with
+the same service-user environment and `GOBLIN_HOME` to see the error.
+
+Already set up the key-form session? Log it out, trash its folder and
+delete the `goblin-key-form` entry from the pass-keys config:
+
+```bash
+PROTON_PASS_SESSION_DIR="$GOBLIN_HOME/state/pass-cli-key-form" pass-cli logout --force
+trash "$GOBLIN_HOME/state/pass-cli-key-form"
+```
 
 **3. Find the Share ID as `goblin-dev`.** Run as the service user.
-This checks both session identities and prints only the matching vault's
-Share ID from the key-form session. Replace `Goblin` in the `jq` command
+This checks the session identity and prints only the matching vault's
+Share ID. Replace `Goblin` in the `jq` command
 with your vault's name if different. If no vault matches, check the name
 and grant; if the grant is new, try with a freshly logged-in agent session.
 Stop if more than one vault matches.
@@ -306,7 +293,7 @@ Stop if more than one vault matches.
   set -euo pipefail
   for name in "${!PROTON_PASS_@}"; do unset "$name"; done
   state="${GOBLIN_HOME:?Set GOBLIN_HOME to the instance you intend to check}/state"
-  for dir in "$state/pass-cli-task" "$state/pass-cli-key-form"; do
+  for dir in "$state/pass-cli-task"; do
     [[ -d "$dir" && ! -L "$dir" && -O "$dir" && "$(stat -c %a -- "$dir")" == 700 ]]
     [[ "$(realpath -e -- "$dir")" == "$dir" ]]
     export PROTON_PASS_SESSION_DIR="$dir"
@@ -396,7 +383,7 @@ change the live config yet.
        printf 'Not the test home, nothing removed: %s\n' "$test_home" >&2
        exit 1
      }
-     for dir in "$test_home/state/pass-cli-task" "$test_home/state/pass-cli-key-form"; do
+     for dir in "$test_home/state/pass-cli-task"; do
        PROTON_PASS_SESSION_DIR="$dir" pass-cli logout --force
      done
      trash -- "$test_home"
@@ -409,7 +396,7 @@ change the live config yet.
    in the live `goblin.json5` and apply it with an approved restart.
    Use a new chat for the first request.
 
-If the form is unavailable, check the key-form session identity, directory
+If the form is unavailable, check the task session identity, directory
 owner and mode, and vault grant. Do not inspect session files or print a
 key. See
 [Keys requested in chat](../design/auth.md#keys-requested-in-chat-2026-11-28-1011).

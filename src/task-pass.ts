@@ -2,6 +2,7 @@ import { lstatSync, type Stats } from "node:fs";
 import { constants } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
+import { goblinHome } from "./goblin-home.ts";
 import { log } from "./log.ts";
 import { deadline } from "./timing.ts";
 
@@ -13,7 +14,8 @@ const agentInfo = z.object({ personal_access_token_name: z.literal("[Agent] gobl
 type Failure =
 	| "invalid-share-id" | "session-stat-failed" | "session-not-directory" | "session-owner-mismatch" | "session-not-private"
 	| "spawn-failed" | "timed-out" | "nonzero-exit" | "read-or-wait-failed"
-	| "invalid-json" | "wrong-agent" | "invalid-item-id";
+	| "invalid-json" | "wrong-agent" | "invalid-item-id"
+	| "login-spawn-failed" | "login-timed-out" | "login-failed";
 
 function errnoCode(error: unknown): string | undefined {
 	if (!(error instanceof Error) || !("code" in error) || typeof error.code !== "string") return undefined;
@@ -21,7 +23,7 @@ function errnoCode(error: unknown): string | undefined {
 }
 
 function failed(
-	operation: "prepare" | "info" | "create",
+	operation: "prepare" | "info" | "create" | "login",
 	reason: Failure,
 	detail?: { code?: string | undefined; exitCode?: number },
 ): null {
@@ -36,14 +38,23 @@ export interface TaskPass {
 }
 
 export function makeTaskPass(stateDir: string): TaskPass {
-	const sessionDir = join(stateDir, "pass-cli-key-form");
-	async function run(operation: "info" | "create", args: string[], stdin?: string): Promise<string | null> {
-		const env: Record<string, string> = { PROTON_PASS_SESSION_DIR: sessionDir };
-		for (const key of ["HOME", "PATH", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "XDG_DATA_HOME"]) {
+	const sessionDir = join(stateDir, "pass-cli-task");
+	let loginFlight: Promise<boolean> | null = null;
+	function childEnv(fixed: Record<string, string>, pass: string[] = []): Record<string, string> {
+		const env: Record<string, string> = { ...fixed };
+		for (const key of ["HOME", "PATH", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "XDG_DATA_HOME", ...pass]) {
 			const value = process.env[key];
 			if (value !== undefined) env[key] = value;
 		}
+		return env;
+	}
+	async function run(operation: "info" | "create", args: string[], stdin?: string): Promise<{ output: string } | { failure: Failure }> {
+		const env = childEnv({ PROTON_PASS_SESSION_DIR: sessionDir });
 		if (stdin !== undefined) env.PROTON_PASS_AGENT_REASON = "Save an API key submitted by the operator in the Goblin app";
+		const fail = (reason: Failure, detail?: { code?: string | undefined; exitCode?: number }): { failure: Failure } => {
+			failed(operation, reason, detail);
+			return { failure: reason };
+		};
 		using limit = deadline(20_000);
 		let child: Bun.Subprocess<"ignore" | Blob, "pipe", "ignore">;
 		try {
@@ -57,17 +68,72 @@ export function makeTaskPass(stateDir: string): TaskPass {
 				killSignal: "SIGKILL",
 			});
 		} catch (error) {
-			return failed(operation, "spawn-failed", { code: errnoCode(error) });
+			return fail("spawn-failed", { code: errnoCode(error) });
 		}
 		try {
 			const [output, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
-			if (limit.expired()) return failed(operation, "timed-out");
-			if (code !== 0) return failed(operation, "nonzero-exit", { exitCode: code });
-			return output;
+			if (limit.expired()) return fail("timed-out");
+			if (code !== 0) return fail("nonzero-exit", { exitCode: code });
+			return { output };
 		} catch (error) {
-			return limit.expired() ? failed(operation, "timed-out")
-				: failed(operation, "read-or-wait-failed", { code: errnoCode(error) });
+			return limit.expired() ? fail("timed-out") : fail("read-or-wait-failed", { code: errnoCode(error) });
 		}
+	}
+	async function login(): Promise<boolean> {
+		const env = childEnv({ GOBLIN_HOME: goblinHome() }, ["XDG_CONFIG_HOME", "PASS_KEYS_CONFIG"]);
+		using limit = deadline(60_000);
+		let child: Bun.Subprocess;
+		try {
+			child = Bun.spawn(["pass-keys", "login", "goblin-task"], {
+				cwd: stateDir, env, stdin: "ignore", stdout: "ignore", stderr: "ignore",
+				signal: limit.signal, killSignal: "SIGKILL",
+			});
+		} catch (error) {
+			failed("login", "login-spawn-failed", { code: errnoCode(error) });
+			return false;
+		}
+		try {
+			const code = await child.exited;
+			if (limit.expired()) {
+				failed("login", "login-timed-out");
+				return false;
+			}
+			if (code !== 0) {
+				failed("login", "login-failed", { exitCode: code ?? 0 });
+				return false;
+			}
+			log.info("task Pass session renewed");
+			return true;
+		} catch (error) {
+			failed("login", limit.expired() ? "login-timed-out" : "login-failed", { code: errnoCode(error) });
+			return false;
+		}
+	}
+	async function renew(): Promise<boolean> {
+		if (loginFlight === null) {
+			const flight = login();
+			loginFlight = flight;
+			void flight.finally(() => {
+				if (loginFlight === flight) loginFlight = null;
+			});
+		}
+		return loginFlight;
+	}
+	async function infoCheck(): Promise<"ok" | "renew" | "fail"> {
+		const result = await run("info", ["info", "--output", "json"]);
+		if ("failure" in result) return result.failure === "nonzero-exit" ? "renew" : "fail";
+		let info: unknown;
+		try {
+			info = JSON.parse(result.output);
+		} catch {
+			failed("info", "invalid-json");
+			return "fail";
+		}
+		if (!agentInfo.safeParse(info).success) {
+			failed("info", "wrong-agent");
+			return "renew";
+		}
+		return "ok";
 	}
 	return {
 		async prepare(shareId) {
@@ -81,15 +147,12 @@ export function makeTaskPass(stateDir: string): TaskPass {
 			if (!session.isDirectory()) return failed("prepare", "session-not-directory");
 			if (session.uid !== process.getuid?.()) return failed("prepare", "session-owner-mismatch");
 			if ((session.mode & 0o077) !== 0) return failed("prepare", "session-not-private");
-			const output = await run("info", ["info", "--output", "json"]);
-			if (output === null) return null;
-			let info: unknown;
-			try {
-				info = JSON.parse(output);
-			} catch {
-				return failed("info", "invalid-json");
+			const check = await infoCheck();
+			if (check === "fail") return null;
+			if (check === "renew") {
+				if (!(await renew())) return null;
+				if ((await infoCheck()) !== "ok") return null;
 			}
-			if (!agentInfo.safeParse(info).success) return failed("info", "wrong-agent");
 			return {
 				async create(title, value) {
 					const result = await run(
@@ -97,8 +160,8 @@ export function makeTaskPass(stateDir: string): TaskPass {
 						["item", "create", "custom", "--share-id", shareId, "--from-template", "-"],
 						JSON.stringify({ title, extra_fields: [{ kind: "hidden", title: "api_key", value }] }),
 					);
-					if (result === null) return null;
-					const item = passId.safeParse(result.trim());
+					if ("failure" in result) return null;
+					const item = passId.safeParse(result.output.trim());
 					if (!item.success || item.data === value.trim()) return failed("create", "invalid-item-id");
 					return `pass://${shareId}/${item.data}/api_key`;
 				},

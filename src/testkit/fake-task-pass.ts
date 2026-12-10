@@ -6,7 +6,7 @@ import { z } from "zod";
 import { fakeTaskShare, fakeTaskWrapKey } from "./prepare-fake-task-pass.ts";
 
 const state = process.cwd();
-const session = join(state, "pass-cli-key-form");
+const session = join(state, "pass-cli-task");
 const log = join(state, "fake-task-pass.log");
 const modePath = join(state, "fake-task-pass-mode");
 const mode = existsSync(modePath) ? readFileSync(modePath, "utf8").trim() : "";
@@ -53,6 +53,7 @@ async function main(): Promise<number> {
 		key !== "PROTON_PASS_SESSION_DIR" && key !== "PROTON_PASS_AGENT_REASON")) return 16;
 	if (args.join(" ") === "info --output json") {
 		appendFileSync(log, "info\n");
+		if (existsSync(join(session, ".ended"))) return 14;
 		process.stdout.write(JSON.stringify({
 			personal_access_token_name: mode === "owner" ? "goblin-dev" :
 				mode === "other" ? "[Agent] another-agent" : "[Agent] goblin-dev",

@@ -8,7 +8,7 @@ import { fakeTaskShare } from "./testkit/prepare-fake-task-pass.ts";
 
 function rig() {
 	const state = useHome("goblin-task-pass-");
-	const session = join(state, "pass-cli-key-form");
+	const session = join(state, "pass-cli-task");
 	const ledger = join(state, "pass-test.log");
 	const bin = join(state, "bin");
 	mkdirSync(bin);
@@ -20,6 +20,13 @@ function rig() {
 		pass: makeTaskPass(state),
 		cli(script: string) {
 			writeFileSync(join(bin, "pass-cli"), `#!/bin/sh\n${script}\n`, { mode: 0o700 });
+		},
+		keysLog: join(state, "pass-keys-ledger.log"),
+		keys(script: string) {
+			writeFileSync(join(bin, "pass-keys"), `#!/bin/sh\n${script}\n`, { mode: 0o700 });
+		},
+		end() {
+			writeFileSync(join(session, ".ended"), "");
 		},
 		logs() {
 			return existsSync(ledger) ? readFileSync(ledger, "utf8").trim().split("\n").map((line): unknown => JSON.parse(line)) : [];
@@ -39,7 +46,7 @@ test("logs only fixed reasons for Pass preflight failures; real Proton Pass unve
 	writeFileSync(env.session, "");
 	expect(await env.pass.prepare(fakeTaskShare)).toBeNull();
 	const state = useHome("goblin-task-pass-permissions-");
-	const session = join(state, "pass-cli-key-form");
+	const session = join(state, "pass-cli-task");
 	const pass = makeTaskPass(state);
 	mkdirSync(session);
 	chmodSync(session, 0o755);
@@ -58,6 +65,7 @@ test("logs only fixed reasons for Pass preflight failures; real Proton Pass unve
 		expect.objectContaining({ operation: "info", reason: "spawn-failed", code: "ENOENT" }),
 		expect.objectContaining({ operation: "info", reason: "invalid-json" }),
 		expect.objectContaining({ operation: "info", reason: "wrong-agent" }),
+		expect.objectContaining({ operation: "login", reason: "login-spawn-failed", code: "ENOENT" }),
 	]);
 });
 
@@ -71,6 +79,93 @@ test("logs the deadline rather than an exit failure for a timed-out Pass subproc
 		jest.advanceTimersByTime(20_000);
 		expect(await pending).toBeNull();
 		expect(env.logs()).toEqual([expect.objectContaining({ operation: "info", reason: "timed-out" })]);
+		expect(existsSync(env.keysLog)).toBe(false);
+	} finally {
+		jest.useRealTimers();
+	}
+});
+
+test("renews an ended task session once for concurrent prepares; real Proton Pass unverified", async () => {
+	using env = rig();
+	mkdirSync(env.session, { mode: 0o700 });
+	env.end();
+	env.cli(`PATH=/usr/bin:/bin\nif [ -f "${env.session}/.ended" ]; then exit 14; fi
+case "$1" in
+	info) printf '%s' '{"personal_access_token_name":"[Agent] goblin-dev"}';;
+	item) cat >/dev/null; printf 'verifyshare1011abcd\n';;
+esac`);
+	env.keys(`PATH=/usr/bin:/bin\necho "argv:$*" >> "${env.keysLog}"
+echo "goblin-home:\${GOBLIN_HOME:+set}" >> "${env.keysLog}"
+if env | grep -q '^PROTON_PASS_'; then echo "proton:yes" >> "${env.keysLog}"; else echo "proton:no" >> "${env.keysLog}"; fi
+rm -f "${env.session}/.ended"
+exit 0`);
+	const [a, b] = await Promise.all([env.pass.prepare(fakeTaskShare), env.pass.prepare(fakeTaskShare)]);
+	expect(a).not.toBeNull();
+	expect(b).not.toBeNull();
+	const ledger = readFileSync(env.keysLog, "utf8");
+	expect(ledger.match(/^argv:login goblin-task$/gm)).toHaveLength(1);
+	expect(ledger).toContain("goblin-home:set");
+	expect(ledger).toContain("proton:no");
+	expect(await a?.create("Weather", "FAKE-value-1")).toBe(`pass://${fakeTaskShare}/verifyshare1011abcd/api_key`);
+});
+
+test("does not renew a live task session; real Proton Pass unverified", async () => {
+	using env = rig();
+	mkdirSync(env.session, { mode: 0o700 });
+	env.cli(`printf '%s' '{"personal_access_token_name":"[Agent] goblin-dev"}'`);
+	expect(await env.pass.prepare(fakeTaskShare)).not.toBeNull();
+	expect(existsSync(env.keysLog)).toBe(false);
+});
+
+test("prepare fails when login fails or the session stays ended; real Proton Pass unverified", async () => {
+	using env = rig();
+	mkdirSync(env.session, { mode: 0o700 });
+	env.end();
+	env.cli(`PATH=/usr/bin:/bin\nif [ -f "${env.session}/.ended" ]; then exit 14; fi
+printf '%s' '{"personal_access_token_name":"[Agent] goblin-dev"}'`);
+	env.keys("exit 3");
+	expect(await env.pass.prepare(fakeTaskShare)).toBeNull();
+	expect(env.logs()).toEqual([
+		expect.objectContaining({ operation: "info", reason: "nonzero-exit", exitCode: 14 }),
+		expect.objectContaining({ operation: "login", reason: "login-failed", exitCode: 3 }),
+	]);
+	env.keys(`PATH=/usr/bin:/bin\necho "argv:$*" >> "${env.keysLog}"\nexit 0`);
+	expect(await env.pass.prepare(fakeTaskShare)).toBeNull();
+	expect(env.logs().at(-1)).toEqual(
+		expect.objectContaining({ operation: "info", reason: "nonzero-exit", exitCode: 14 }));
+});
+
+test("renews after a wrong-agent report, then fails if the agent is still wrong; real Proton Pass unverified", async () => {
+	using env = rig();
+	mkdirSync(env.session, { mode: 0o700 });
+	env.cli(`printf '%s' '{"personal_access_token_name":"[Agent] other-agent"}'`);
+	env.keys(`PATH=/usr/bin:/bin\necho "argv:$*" >> "${env.keysLog}"\nexit 0`);
+	expect(await env.pass.prepare(fakeTaskShare)).toBeNull();
+	expect(readFileSync(env.keysLog, "utf8")).toContain("argv:login goblin-task");
+	expect(env.logs()).toEqual([
+		expect.objectContaining({ operation: "info", reason: "wrong-agent" }),
+		expect.objectContaining({ msg: "task Pass session renewed" }),
+		expect.objectContaining({ operation: "info", reason: "wrong-agent" }),
+	]);
+});
+
+test("logs the deadline for a hung pass-keys login; real Proton Pass unverified", async () => {
+	using env = rig();
+	mkdirSync(env.session, { mode: 0o700 });
+	env.end();
+	env.cli("exit 14");
+	env.keys(`printf 'spawned\n' >> "${env.keysLog}"
+exec /bin/sleep 90`);
+	jest.useFakeTimers();
+	try {
+		const pending = env.pass.prepare(fakeTaskShare);
+		for (let i = 0; i < 2_000 && !existsSync(env.keysLog); i++) await Bun.file("/dev/null").text();
+		jest.advanceTimersByTime(60_000);
+		expect(await pending).toBeNull();
+		expect(env.logs()).toEqual([
+			expect.objectContaining({ operation: "info", reason: "nonzero-exit", exitCode: 14 }),
+			expect.objectContaining({ operation: "login", reason: "login-timed-out" }),
+		]);
 	} finally {
 		jest.useRealTimers();
 	}

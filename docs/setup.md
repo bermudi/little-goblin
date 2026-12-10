@@ -268,8 +268,8 @@ and the key form share `pass-cli-task`. `pass-keys login` takes the
 bootstrap token from the wallet and passes it only to the login subprocess.
 It writes neither a plaintext token file nor a key snapshot. Do not copy
 the owner session, use an owner token, or pass a token on the command line.
-Goblin renews the session itself with `pass-keys login goblin-task` when it
-has ended. If that fails, the key form says so; run the same command with
+Goblin renews the session itself with `pass-keys login goblin-task` when it is
+missing or has ended. If that fails, the key form says so; run the same command with
 the same service-user environment and `GOBLIN_HOME` to see the error.
 
 Already set up the key-form session? Log it out, trash its folder and

@@ -71,7 +71,7 @@ authority when a previously started write finishes.
 This path is separate from Settings → Accounts and does not handle
 website passwords. The app writes only to the configured Share ID, with
 the task session it shares with the pass-cli skill in Goblin's shell.
-Goblin renews the ended session itself with `pass-keys login goblin-task`
+Goblin renews the missing or ended session itself with `pass-keys login goblin-task`
 and never falls back to another session.
 [Operator setup](../docs/setup.md#enable-api-key-requests-in-the-app-operator-action).
 

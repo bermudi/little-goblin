@@ -53,7 +53,7 @@ async function main(): Promise<number> {
 		key !== "PROTON_PASS_SESSION_DIR" && key !== "PROTON_PASS_AGENT_REASON")) return 16;
 	if (args.join(" ") === "info --output json") {
 		appendFileSync(log, "info\n");
-		if (existsSync(join(session, ".ended"))) return 14;
+		if (existsSync(join(session, ".ended")) || !existsSync(join(session, fakeTaskWrapKey))) return 14;
 		process.stdout.write(JSON.stringify({
 			personal_access_token_name: mode === "owner" ? "goblin-dev" :
 				mode === "other" ? "[Agent] another-agent" : "[Agent] goblin-dev",

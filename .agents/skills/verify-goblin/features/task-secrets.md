@@ -55,6 +55,12 @@ once (see `state/fake-pass-keys-ledger.log`: one `login goblin-task` argv,
 `goblinHome: true`, `protonPass: false`), clears the marker and still
 saves.
 
+A missing session works the same way: rename `state/pass-cli-task` inside
+the isolated home, then save again. The next save recreates the folder
+with mode `700`, runs the fake `pass-keys login goblin-task` once (same
+ledger line) and still saves. Items saved before the move no longer
+resolve — the fake keeps them in the session folder.
+
 ## Failure modes
 
 Write one mode into `state/fake-task-pass-mode` in the isolated home. Use a

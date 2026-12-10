@@ -193,7 +193,7 @@ OS-store encryption protects secrets at rest, **not against arbitrary
 same-user code accessing an unlocked wallet**. Bootstrap handling must
 remain process-only: no printed values, argv secrets or model context.
 Task retrieval still uses a separately guarded agent session, never the
-owner; the operator provisions the bootstrap record, and Goblin renews the
+owner; the operator provisions the bootstrap record, and Goblin renews the missing or
 ended session through `pass-keys login`.
 Auth command edits and successfully rotated keys require an approved
 Goblin restart: auth is loaded at boot and successful values are memoized.

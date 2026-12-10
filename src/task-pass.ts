@@ -1,4 +1,4 @@
-import { lstatSync, type Stats } from "node:fs";
+import { lstatSync, mkdirSync, type Stats } from "node:fs";
 import { constants } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
@@ -12,7 +12,7 @@ export const taskVaultShareId = passId;
 const agentInfo = z.object({ personal_access_token_name: z.literal("[Agent] goblin-dev") });
 
 type Failure =
-	| "invalid-share-id" | "session-stat-failed" | "session-not-directory" | "session-owner-mismatch" | "session-not-private"
+	| "invalid-share-id" | "session-stat-failed" | "session-create-failed" | "session-not-directory" | "session-owner-mismatch" | "session-not-private"
 	| "spawn-failed" | "timed-out" | "nonzero-exit" | "read-or-wait-failed"
 	| "invalid-json" | "wrong-agent" | "invalid-item-id"
 	| "login-spawn-failed" | "login-timed-out" | "login-failed";
@@ -119,6 +119,19 @@ export function makeTaskPass(stateDir: string): TaskPass {
 		}
 		return loginFlight;
 	}
+	function sessionStat(): Stats | null {
+		try {
+			return lstatSync(sessionDir);
+		} catch (error) {
+			if (errnoCode(error) !== "ENOENT") return failed("prepare", "session-stat-failed", { code: errnoCode(error) });
+		}
+		try {
+			mkdirSync(sessionDir, { recursive: true, mode: 0o700 });
+			return lstatSync(sessionDir);
+		} catch (error) {
+			return failed("prepare", "session-create-failed", { code: errnoCode(error) });
+		}
+	}
 	async function infoCheck(): Promise<"ok" | "renew" | "fail"> {
 		const result = await run("info", ["info", "--output", "json"]);
 		if ("failure" in result) return result.failure === "nonzero-exit" ? "renew" : "fail";
@@ -138,12 +151,8 @@ export function makeTaskPass(stateDir: string): TaskPass {
 	return {
 		async prepare(shareId) {
 			if (!passId.safeParse(shareId).success) return failed("prepare", "invalid-share-id");
-			let session: Stats;
-			try {
-				session = lstatSync(sessionDir);
-			} catch (error) {
-				return failed("prepare", "session-stat-failed", { code: errnoCode(error) });
-			}
+			const session = sessionStat();
+			if (session === null) return null;
 			if (!session.isDirectory()) return failed("prepare", "session-not-directory");
 			if (session.uid !== process.getuid?.()) return failed("prepare", "session-owner-mismatch");
 			if ((session.mode & 0o077) !== 0) return failed("prepare", "session-not-private");

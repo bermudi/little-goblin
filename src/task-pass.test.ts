@@ -1,5 +1,5 @@
 import { expect, jest, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setLogFile } from "./log.ts";
 import { makeTaskPass } from "./task-pass.ts";
@@ -42,7 +42,6 @@ function rig() {
 test("logs only fixed reasons for Pass preflight failures; real Proton Pass unverified", async () => {
 	using env = rig();
 	expect(await env.pass.prepare("invalid")).toBeNull();
-	expect(await env.pass.prepare(fakeTaskShare)).toBeNull();
 	writeFileSync(env.session, "");
 	expect(await env.pass.prepare(fakeTaskShare)).toBeNull();
 	const state = useHome("goblin-task-pass-permissions-");
@@ -59,7 +58,6 @@ test("logs only fixed reasons for Pass preflight failures; real Proton Pass unve
 	expect(await pass.prepare(fakeTaskShare)).toBeNull();
 	expect(env.logs()).toEqual([
 		expect.objectContaining({ operation: "prepare", reason: "invalid-share-id" }),
-		expect.objectContaining({ operation: "prepare", reason: "session-stat-failed", code: "ENOENT" }),
 		expect.objectContaining({ operation: "prepare", reason: "session-not-directory" }),
 		expect.objectContaining({ operation: "prepare", reason: "session-not-private" }),
 		expect.objectContaining({ operation: "info", reason: "spawn-failed", code: "ENOENT" }),
@@ -115,6 +113,20 @@ test("does not renew a live task session; real Proton Pass unverified", async ()
 	env.cli(`printf '%s' '{"personal_access_token_name":"[Agent] goblin-dev"}'`);
 	expect(await env.pass.prepare(fakeTaskShare)).not.toBeNull();
 	expect(existsSync(env.keysLog)).toBe(false);
+});
+
+test("creates a missing task session directory privately, then renews it; real Proton Pass unverified", async () => {
+	using env = rig();
+	env.cli(`PATH=/usr/bin:/bin
+if [ ! -f "${env.session}/.live" ]; then exit 14; fi
+printf '%s' '{"personal_access_token_name":"[Agent] goblin-dev"}'`);
+	env.keys(`PATH=/usr/bin:/bin
+echo "argv:$*" >> "${env.keysLog}"
+: > "${env.session}/.live"
+exit 0`);
+	expect(await env.pass.prepare(fakeTaskShare)).not.toBeNull();
+	expect(statSync(env.session).mode & 0o777).toBe(0o700);
+	expect(readFileSync(env.keysLog, "utf8").match(/^argv:login goblin-task$/gm)).toHaveLength(1);
 });
 
 test("prepare fails when login fails or the session stays ended; real Proton Pass unverified", async () => {

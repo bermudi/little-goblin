@@ -1,10 +1,13 @@
-import type { Tools } from "../../tool.ts";
+import { isDeclared, type Tools } from "../../tool.ts";
 import { MEMORY_DEFAULTS } from "../../memory/policy.ts";
+import { log } from "../../log.ts";
+import { skillUnderPath } from "../../turn/skill-attribution.ts";
 import type { SpeechFile } from "../transcribe.ts";
 import { type ArtifactToolDeps, artifactTool } from "./artifact.ts";
 import { type AskToolDeps, askTool } from "./ask.ts";
 import { type AskOperatorToolDeps, askOperatorTool } from "./ask-operator.ts";
-import { bashTool } from "./bash.ts";
+import { type BotToolDeps, botTool } from "./bot.ts";
+import { bashTool, type SkillWrites } from "./bash.ts";
 import { type ComputerToolDeps, computerTools } from "./computer.ts";
 import { type DelegateToolDeps, delegateTool } from "./delegate.ts";
 import { type DesktopToolDeps, desktopTool } from "./desktop.ts";
@@ -14,6 +17,7 @@ import { type HistorySearchDeps, historySearchTool } from "./history.ts";
 import { type ImageToolDeps, imageTool } from "./image.ts";
 import type { MailToolDeps } from "./mail.ts";
 import { mailTool } from "./mail.ts";
+import { mailboxTool, type MailboxToolDeps } from "./mailbox.ts";
 import type { MemorySearchDeps } from "./memory.ts";
 import { memorySearchTool } from "./memory.ts";
 import { memoryReflectTool } from "./memory-reflect.ts";
@@ -21,8 +25,7 @@ import { type NoteToolDeps, noteTool } from "./note.ts";
 import { type ProgramToolDeps, programTool } from "./program.ts";
 import { type WatchToolDeps, watchTool } from "./watch.ts";
 import { type PostToolDeps, postTool } from "./post.ts";
-import { readFileTool } from "./read.ts";
-import type { ContextFill } from "./read.ts";
+import { type ContextFill, readFileTool } from "./read.ts";
 import { type SandboxToolDeps, sandboxTool } from "./sandbox.ts";
 import { searchTool } from "./search.ts";
 import { type OutgoingFile, sendFileTool } from "./send.ts";
@@ -74,14 +77,20 @@ export type {
 };
 
 export function toolNames(tools: Tools): string[] {
-	return Object.keys(tools);
+	return Object.keys(tools).filter((name) => isDeclared(tools[name]!));
+}
+
+export function commandToolNames(tools: Tools): string[] {
+	return Object.keys(tools).filter((name) => !isDeclared(tools[name]!));
 }
 
 export interface MakeToolsOptions {
 	cwd: string;
 	bashDescriptionCwd?: string;
+	legacyFileTools?: boolean;
 	voice?: VoiceToolDeps | undefined;
 	program?: ProgramToolDeps | undefined;
+	bot?: BotToolDeps | undefined;
 	watch?: WatchToolDeps | undefined;
 	post?: PostToolDeps | undefined;
 	ask?: AskToolDeps | undefined;
@@ -92,6 +101,7 @@ export interface MakeToolsOptions {
 	transcribe?: TranscribeToolDeps | undefined;
 	delegate?: DelegateToolDeps | undefined;
 	mail?: MailToolDeps | undefined;
+	mailbox?: MailboxToolDeps | undefined;
 	history?: HistorySearchDeps | undefined;
 	note?: NoteToolDeps | undefined;
 	vision?: VisionToolDeps | undefined;
@@ -108,11 +118,10 @@ export interface MakeToolsOptions {
 	// Codex conversations mount the backend's hosted web_search instead of
 	// the local search tool — the mode only decides external_web_access.
 	hostedSearch?: { externalWebAccess: boolean } | undefined;
-	/** Fires with the resolved absolute path on every successful
-	 *  read_file — the skill-usage watch (read_file of a catalog SKILL.md
-	 *  is a use; design/skills.md → Self-authoring, /learn, curator). */
 	onRead?: (abs: string) => void;
+	skillWrites?: SkillWrites;
 	contextFill?: ContextFill;
+	commands?: boolean | undefined;
 }
 
 // The codex provider tool — args travel as the wire tool's
@@ -122,8 +131,10 @@ export function makeTools(options: MakeToolsOptions): Tools {
 	const {
 		cwd,
 		bashDescriptionCwd = cwd,
+		legacyFileTools = false,
 		voice,
 		program,
+		bot,
 		watch,
 		post,
 		ask,
@@ -132,9 +143,14 @@ export function makeTools(options: MakeToolsOptions): Tools {
 		memory,
 		web,
 		hostedSearch,
+		onRead,
+		skillWrites,
+		contextFill,
+		commands,
 		transcribe,
 		delegate,
 		mail,
+		mailbox,
 		history,
 		note,
 		vision,
@@ -144,26 +160,44 @@ export function makeTools(options: MakeToolsOptions): Tools {
 		computer,
 		askOperator,
 		ui,
-		onRead,
-		contextFill,
 	} = options;
+	const onWrite = skillWrites === undefined ? undefined : (abs: string) => {
+		const skill = skillUnderPath(skillWrites.dirs, abs);
+		if (skill === null) return;
+		try {
+			skillWrites.record(skill);
+		} catch (err) {
+			log.error("skill provenance record failed", err, { path: abs, skill });
+		}
+	};
 	return {
-		read_file: readFileTool(cwd, vision !== undefined, onRead, contextFill),
-		write_file: writeFileTool(cwd),
-		edit_file: editFileTool(cwd),
-		bash: bashTool(cwd, bashDescriptionCwd),
+		...(legacyFileTools
+			? {
+					read_file: readFileTool(cwd, vision !== undefined, onRead, contextFill),
+					write_file: writeFileTool(cwd, onWrite),
+					edit_file: editFileTool(cwd, onWrite),
+				}
+			: {}),
+		bash: bashTool(cwd, bashDescriptionCwd, {
+			legacyFileTools,
+			...(onRead !== undefined ? { onRead } : {}),
+			...(skillWrites !== undefined ? { skillWrites } : {}),
+			...(commands === true ? { commands: true } : {}),
+		}),
 		...(voice
 			? { speak: speakTool(cwd, voice.synthesize, voice.deliver, voice.recording, voice.voices) }
 			: {}),
 		...(transcribe ? { transcribe: transcribeTool(cwd, transcribe.transcribe) } : {}),
-		...(vision ? { vision: visionTool(cwd, vision) } : {}),
+		...(vision ? { vision: visionTool(cwd, vision, legacyFileTools) } : {}),
 		...(image ? { generate_image: imageTool(image) } : {}),
 		...(program ? { program: programTool(program) } : {}),
+		...(bot ? { bot: botTool(bot) } : {}),
 		...(watch ? { watch: watchTool(watch) } : {}),
 		...(post ? { post: postTool(post) } : {}),
 		...(ask ? { ask: askTool(ask) } : {}),
 		...(delegate ? { delegate: delegateTool(delegate) } : {}),
 		...(mail ? { mail: mailTool(mail) } : {}),
+		...(mailbox ? { mailbox: mailboxTool(mailbox) } : {}),
 		...(file ? { send_file: sendFileTool(cwd, file.deliver) } : {}),
 		...(artifact ? { artifact: artifactTool(artifact) } : {}),
 		...(memory
@@ -180,7 +214,7 @@ export function makeTools(options: MakeToolsOptions): Tools {
 					}),
 				}
 			: {}),
-		...(web ? { fetch: fetchTool(web) } : {}),
+		...(web ? { fetch: fetchTool(web, legacyFileTools) } : {}),
 		...(hostedSearch !== undefined
 			? {
 					web_search: {

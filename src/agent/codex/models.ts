@@ -24,7 +24,7 @@ const MODELS_URL = "https://chatgpt.com/backend-api/codex/models";
 // The codex-CLI compatibility level this adapter's wire shape was
 // written against — the backend gates models on it. Bump deliberately,
 // with the live check, never to silence an empty list.
-export const CODEX_CLIENT_VERSION = "0.163.0";
+export const CODEX_CLIENT_VERSION = "0.172.0";
 
 export interface CodexModel {
 	id: string;
@@ -127,14 +127,10 @@ export function ensureCodexModels(authFile?: string): Promise<CodexModel[] | nul
 	return catalogFor(resolveCodexAuthFile(authFile).path).ensure();
 }
 
-// Settings-picker options for a codex provider — the cached account
-// list, never awaited on the operator surface. A cold read kicks the
-// fetch so the next view sees the real list (the openrouterRoute
-// pattern); a missing login degrades to the typed-ref fallback.
 export function codexModelOptions(authFile?: string): ModelOption[] {
 	const cat = catalogFor(resolveCodexAuthFile(authFile).path);
 	const models = cat.current() ?? cat.readDisk();
-	if (models === null && !cat.backoffArmed()) void cat.ensure();
+	if (!cat.backoffArmed()) void cat.ensure();
 	return (models ?? []).map((m) => ({ id: m.id, name: m.name, releaseDate: null }));
 }
 
@@ -145,17 +141,10 @@ export function codexModelsCached(authFile?: string): CodexModel[] | null {
 	return cat.current() ?? cat.readDisk();
 }
 
-// The account's own context window for a codex slug — the step
-// builder's replacement for the models.dev borrow (models.dev has no
-// codex key; a borrowed window guesses from another provider's row).
-// Sync read like the picker: memory, else one disk-cache parse; a miss
-// kicks the fetch so the next turn sees the real number. null means
-// unknown — an unlisted slug or a row without a context_window — never
-// "unlimited".
 export function codexContextWindow(slug: string, authFile?: string): number | null {
 	const cat = catalogFor(resolveCodexAuthFile(authFile).path);
 	const models = cat.current() ?? cat.readDisk();
-	if (models === null && !cat.backoffArmed()) void cat.ensure();
+	if (!cat.backoffArmed()) void cat.ensure();
 	return models?.find((m) => m.id === slug)?.contextWindow ?? null;
 }
 

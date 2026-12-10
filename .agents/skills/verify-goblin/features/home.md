@@ -52,13 +52,21 @@ Questions: send `[ask When should the nudge fire?|9:00|11:00]` in an ordinary ch
 
 An older roll: make a second roll ([rolling.md](rolling.md)), open an ordinary chat, then set the first roll's `read_seq` to 0. The Little Goblin row gets the dot and opens that roll.
 
-Project chat: give a chat a `project_id` and `read_seq = 0`. Its row in Active ends with "in <project>", also when its last line is long.
-
 Phone: `ab set viewport 390 844`. A fresh `$URL` shows Little Goblin's main chat, Back shows the list, and a reload there stays on the list.
 
-Side chats: every chat outside a project shows under the Little Goblin row as a `.side-chat` row. The `Side chats` chevron (`button[aria-label="Side chats"]`, `aria-expanded`) folds and opens them; on a phone it is the only way to reach them from the list. Opening Little Goblin's main chat or a side chat opens them; opening a project chat or project page folds them. While folded, the Little Goblin row carries the most urgent side-chat mark, with a line such as `New reply in alpha` or `Working in gamma`.
+Side chats: chats that are not part of another bot show under Little Goblin. The `Side chats` chevron (`button[aria-label="Side chats"]`, `aria-expanded`) folds and opens them. Opening Little Goblin's main chat or a side chat opens them; opening another bot folds them. While folded, the Little Goblin row carries the most urgent side-chat mark, with a line such as `New reply in alpha` or `Working in gamma`.
 
-Convert a side chat: open it, open the menu in its title, choose **Convert to bot…**, enter a name, and confirm. Its row moves to **Bots**. Click the row to open the same conversation and see the bot in the right panel. Open **Bot settings** from the title menu or select the avatar in the panel. After renaming, the row and panel use the new name. **Move back to Little Goblin** returns the chat to Little Goblin’s side chats with the same URL and transcript. Branching from the bot chat adds a bot side chat and hides **Move back to Little Goblin**. Check active bots with `sqlite3 -readonly "$DB" 'SELECT name, conversation_id FROM bots JOIN bot_chats ON bots.id = bot_chats.bot_id'`.
+Convert a side chat: open it, open the menu in its title, choose **Convert to bot…**, enter a name, and confirm. Its row moves to **Bots**. Click the row to open the same conversation and see the bot in the right panel. The chat header and panel both have **Bot page**. Open `/app/b/<bot-id>` for Settings or `/app/b/<bot-id>/memory` for Memory. Settings saves the bot name, default model, thinking level and instructions; changes apply to fresh conversations. **Move back to Little Goblin** returns the chat to Little Goblin’s side chats with the same URL and transcript. Branching from the bot chat adds a bot side chat and hides **Move back to Little Goblin**. Expand a bot row and choose **New side chat** to stage a bot chat; its first send creates the chat under that bot.
+
+On **Bot page**, edit Instructions, then switch to Memory and back: the draft stays. Choose **Open main chat** or use browser Back to leave: the app asks before discarding the edit. Keep it once and discard it once. While Save is in progress, the fields do not accept more edits.
+
+Stage separate side chats for two bots and type a different draft in each. Use browser Back and Forward to confirm that each bot keeps its draft. Open an older unmarked bot side chat: its row stays visible even when the list has more than five rows.
+
+The **Bots** section always appears, even before the first bot. In the rail, click the **+** on the **Bots** label. In the **New bot** dialog, enter `[bot Inventory|Track the stockroom.]` and send. The fake model calls the real `bot` tool. The proposal appears in the chat as **New bot · waiting for you** and in Needs you. Approve it and check that Inventory's main chat is empty and has a folder on its **Bot page**. Submit another proposal and decline it; its bot must not appear.
+
+For an upgrade case, first send a normal message and wait for the reply. On this throwaway instance only, remove the `bot-tool` entry from its saved prompt sources to stand in for an older release. The box asks you to choose **New conversation** and keeps the request. Check that no message or chat was created, then choose **New conversation** from the main chat's context gauge and send the same draft again.
+
+Little Goblin's bot page is `/app/b/little-goblin`; its Settings, Status, Memory, Skills and Log tabs link to the app defaults, operator files and existing profile pages.
 
 Lost line: see [live.md](live.md). The marks turn grey.
 

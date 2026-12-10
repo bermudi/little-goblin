@@ -8,7 +8,6 @@
 // resumed attempt would actually get.
 
 import type { TurnToolMaker } from "../turn/tool-authority.ts";
-
 import type { ConfigRef } from "../config.ts";
 import { splitModelRef, type Config } from "../config-schema.ts";
 import type { AgentChildren } from "../agent-children.ts";
@@ -19,11 +18,13 @@ import { channelOf } from "../conversation-address.ts";
 import { paths } from "../home-layout.ts";
 import type { AuthStore } from "../auth.ts";
 import type { NoteStore } from "../notes.ts";
-import { projectWorkdir, type ProjectStore } from "../projects.ts";
+import type { BotProposals } from "../bot-proposals.ts";
+import { bashDeclarationWorkdir, conversationWorkdir } from "../conversation-workdir.ts";
 import type { ProgramsStore } from "../programs.ts";
 import type { Sandboxes } from "../sandboxes.ts";
 import type { Desktops } from "../desktops.ts";
 import type { MailApproval } from "../mail-approval.ts";
+import type { MailboxToolDeps } from "./tools/mailbox.ts";
 import type { ProgramApproval } from "../program-approval.ts";
 import { targetOf } from "../targets.ts";
 import { synthesizeSpeech } from "./tts.ts";
@@ -39,12 +40,17 @@ import { agentChildToolNames } from "./tools/computer.ts";
 import { inputModalitiesCached } from "./models-dev.ts";
 import { carriesMedia } from "./providers.ts";
 import { withScript } from "./tools/script.ts";
-import { promptHasProject } from "./prompt.ts";
-import { noteHistoryAvailable } from "./tools/note.ts";
+import { withGoblinCommands } from "./tools/goblin-channel.ts";
+import { requestSecretTool } from "./tools/request-secret.ts";
+import { frozenToolsFor } from "./frozen-tools.ts";
 import type { T3 } from "../t3.ts";
 import type { Watches } from "../watches.ts";
 import type { Posts } from "../posts.ts";
 import type { Asks } from "../asks.ts";
+import type { TaskSecrets } from "../task-secrets.ts";
+import type { Handovers } from "../handovers.ts";
+import { handoverTool } from "./tools/handover.ts";
+import { LITTLE_GOBLIN_BOT_ID } from "../bots.ts";
 import type { GitHub } from "../github.ts";
 
 // Anything deciding "does this tool slot exist" is a dep here; the
@@ -54,9 +60,9 @@ export interface TurnToolsDeps {
 	configRef: ConfigRef;
 	auth: AuthStore;
 	store: ConversationStore;
-	projects: ProjectStore;
 	notes: NoteStore;
 	programs: ProgramsStore;
+	botProposals?: BotProposals;
 	// DM-per-operator send for program hooks; conv-independent by
 	// construction. Absent when Telegram is disabled.
 	sendPrivate?(text: string): Promise<void>;
@@ -75,6 +81,7 @@ export interface TurnToolsDeps {
 	// Only the approval gate's request closure — the send credential
 	// lives behind the taps.
 	mail: Pick<MailApproval, "requestDraft">;
+	mailbox?: Omit<MailboxToolDeps, "conversationId" | "requestDraft" | "handoverRoots">;
 	programApproval: Pick<ProgramApproval, "requestApproval">;
 	visionDepsFor(conv: Conversation): VisionToolDeps | undefined;
 	sandboxes: Sandboxes;
@@ -83,15 +90,15 @@ export interface TurnToolsDeps {
 	watches: Watches;
 	posts: Pick<Posts, "add">;
 	asks: Pick<Asks, "open" | "listOpen" | "close">;
+	taskSecrets?: Pick<TaskSecrets, "open">;
+	handovers?: Handovers;
 	github: GitHub;
 	agents: AgentChildren | null;
 	// tg/guest.ts owns the exclusion policy — injected so tools never
 	// imports back into tg/.
 	filterGuests<T extends Record<string, unknown>>(conv: Conversation, tools: T): T;
-	/** Successful read_file resolved paths — the skill-usage watch
-	 *  (design/skills.md → Self-authoring, /learn, curator). Absent in
-	 *  tests. */
 	noteSkillRead?(abs: string): void;
+	noteSkillWrite?(conversationId: string, skill: string): void;
 }
 
 // The screenshot tool mounts only when BOTH gates pass (issue #606):
@@ -117,9 +124,9 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 		configRef,
 		auth,
 		store,
-		projects,
 		notes,
 		programs,
+		botProposals,
 		sendPrivate,
 		memory,
 		transcribe,
@@ -129,22 +136,23 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 		filterGuests,
 	} = deps;
 	return (conv, deliverVoice, recording, deliverFile, context) => {
+		const frozen = frozenToolsFor(store, conv, configRef.current);
 		const snapshot = store.promptSnapshot(conv.id);
 		const provider = conv.model === null
 			? undefined
 			: configRef.current.providers?.[splitModelRef(conv.model).provider];
-		const toolProjectId =
-			snapshot === null || promptHasProject(snapshot) ? conv.projectId : null;
 		const { mail, desktops, agents } = deps;
 		const tts = configRef.current.tts;
 		// Guests get a reduced set below; app and Telegram turns share the
 		// approval-capable operator tools through canonical targets.
 		const channel = channelOf(conv.id);
-		// One resolution feeds bash/fetch/read_file's cwd, the sandbox's
-		// relative-path anchor, and delegation's workspaceDir — a
-		// vanished dir throws here and the turn fails at admission.
-		const workdir = projectWorkdir(projects, conv);
-		const bashDescriptionCwd = toolProjectId === null ? paths.workspace() : workdir;
+		const handovers = channel === "app" && conv.persona === "personal" &&
+			conv.agentType === null && conv.parentId === null ? deps.handovers : undefined;
+		const watchHandover = handovers !== undefined && context !== undefined
+			? { handoverRoots: () => handovers.rootsOf({ source: conv, ...context }) }
+			: {};
+		const workdir = conversationWorkdir(store, conv, snapshot);
+		const bashDescriptionCwd = bashDeclarationWorkdir(workdir, snapshot);
 		const delegate = delegateDeps(conv, workdir);
 		// A child conversation's bound desktop (computer type) — the
 		// engine's row is the source; null for parents and other types.
@@ -157,6 +165,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 				showThread: (thread, messages) => deps.t3.showThread(thread, messages),
 				readPr: (repository, number) => deps.github.readPr(repository, number),
 				now: deps.now,
+				...watchHandover,
 			},
 			post: { posts: deps.posts, conversationId: conv.id },
 			ask: channel === "app" && conv.agentType === null
@@ -165,7 +174,18 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 			cwd: workdir,
 			bashDescriptionCwd,
 			...(context !== undefined ? { contextFill: context.contextFill } : {}),
-			...(deps.noteSkillRead !== undefined ? { onRead: deps.noteSkillRead } : {}),
+			legacyFileTools: frozen.fileToolsLegacy,
+			commands: configRef.current.commands !== undefined,
+			...(deps.noteSkillRead !== undefined || deps.noteSkillWrite !== undefined
+				? {
+						onRead: deps.noteSkillRead,
+						skillWrites: {
+							dirs: [paths.skills(), paths.skillsProposed()],
+							conversation: conv.id,
+							record: (skill: string) => deps.noteSkillWrite?.(conv.id, skill),
+						},
+					}
+				: {}),
 			voice:
 				tts && !configRef.ttsDown && deliverVoice
 					? {
@@ -196,6 +216,15 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 							requestApproval: async (proposal, signal) => {
 								await deps.programApproval.requestApproval(proposal, signal);
 							},
+						}
+					: undefined,
+			bot:
+				botProposals !== undefined && store.bots.membership(conv.id) === null &&
+				(frozen.bot === "kept" || (frozen.bot === "open" && channel === "app" && conv.persona !== "guest" && conv.agentType === null))
+					? {
+							proposals: botProposals,
+							conversationId: conv.id,
+							configRef,
 						}
 					: undefined,
 			file: deliverFile ? { deliver: deliverFile } : undefined,
@@ -239,16 +268,27 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 							},
 						}
 					: undefined,
+			mailbox: channel === "app" && conv.persona === "personal" && conv.agentType === null &&
+				deps.mailbox !== undefined &&
+				(frozen.mailbox === "kept" || (frozen.mailbox === "open" && deps.mailbox.reader() !== null))
+				? { ...deps.mailbox, conversationId: conv.id, requestDraft: mail.requestDraft, ...watchHandover }
+				: undefined,
 			history: {
 				store,
 				conversationId: conv.id,
 				isExcluded: () => store.get(conv.id)?.memoryExcluded ?? conv.memoryExcluded,
-				botIdFor: (id) => store.bots.membership(id)?.botId ?? null,
+				botIdFor: (id) => {
+					const direct = store.bots.membership(id);
+					const parent = direct === null ? store.get(id)?.parentId ?? null : null;
+					const owner = direct?.botId ?? (parent === null ? null : store.bots.membership(parent)?.botId ?? null);
+					return owner === LITTLE_GOBLIN_BOT_ID ? null : owner;
+				},
 			},
 			// Guests are excluded by the filter below, never by dep absence.
 			note: {
-				notes, projects, conversation: conv.id, projectId: conv.projectId,
-				editHistory: noteHistoryAvailable(snapshot, provider?.kind),
+				notes, conversation: conv.id,
+				editHistory: frozen.noteHistory,
+				legacyDeclaration: frozen.noteLegacy,
 			},
 			// Threads are process-global; a model change drops them on the next call.
 			vision: visionDepsFor(conv),
@@ -318,6 +358,19 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 			// App turns only — Telegram and guests render plain text.
 			ui: channel === "app",
 		});
+		if (
+			handovers !== undefined && context !== undefined && frozen.handover
+		) {
+			tools.handover = handoverTool(handovers, conv, context);
+		}
+		if (
+			deps.taskSecrets !== undefined && context !== undefined &&
+			channel === "app" && conv.persona === "personal" && conv.agentType === null && conv.parentId === null &&
+			(frozen.requestSecret === "kept" ||
+				(frozen.requestSecret === "open" && configRef.current.taskSecretVaultShareId !== undefined))
+		) {
+			tools.request_secret = requestSecretTool(deps.taskSecrets, conv, context);
+		}
 		// Native subagents (design/agents.md → agent). A child
 		// conversation gets its spawn-time allowlist instead of the agent
 		// tool — depth is 1. A parent gets the tool with the types read
@@ -354,7 +407,10 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 			});
 		}
 		// Guest mode: hard toolset exclusion after assembly.
-		const filtered = filterGuests(conv, surfaced);
+		const guestFiltered = filterGuests(conv, surfaced);
+		const filtered = configRef.current.commands !== undefined
+			? withGoblinCommands(guestFiltered, conv.id)
+			: guestFiltered;
 		// script composes the filtered set; refiltering keeps it out of the guest persona's allowlist.
 		const scripting = configRef.current.scripting;
 		return scripting

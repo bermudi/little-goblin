@@ -15,7 +15,7 @@ import {
 	openNotes,
 	type NoteStore,
 } from "./notes.ts";
-import { openProjects, type ProjectStore } from "./projects.ts";
+import { seedLegacyProject, seedLegacyProjectNote } from "./testkit/legacy-project.ts";
 import { useHome } from "./testkit.ts";
 
 // $GOBLIN_HOME resolves per call — the domain sees the tmp layout.
@@ -23,7 +23,6 @@ setLogFile("/dev/null");
 
 function setup(): {
 	store: ConversationStore;
-	projects: ProjectStore;
 	notes: NoteStore;
 	clock: { t: Date };
 } {
@@ -31,9 +30,8 @@ function setup(): {
 	mkdirSync(join(home, "state"), { recursive: true });
 	const clock = { t: new Date("2026-10-10T12:00:00.000Z") };
 	const store = openStore(join(home, "state", "goblin.sqlite"));
-	const projects = openProjects(store);
-	const notes = openNotes(store, { projects, now: () => clock.t });
-	return { store, projects, notes, clock };
+	const notes = openNotes(store, { now: () => clock.t });
+	return { store, notes, clock };
 }
 
 describe("the write path", () => {
@@ -238,6 +236,26 @@ describe("replaceRanges", () => {
 });
 
 describe("search and scope", () => {
+	test("word-start note search finds groceries", () => {
+		const { notes } = setup();
+		const note = notes.create({ title: "Weekly groceries" });
+		const list = (filter: Parameters<NoteStore["list"]>[0]) => notes.list({ ...filter, wordStart: true });
+		expect(list({ q: "groc" }).map((row) => row.id)).toEqual([note.id]);
+		expect(list({ q: "week groc" }).map((row) => row.id)).toEqual([note.id]);
+		expect(list({ q: '"groc"' }).map((row) => row.id)).toEqual([note.id]);
+		expect(list({ q: "groc*" }).map((row) => row.id)).toEqual([note.id]);
+		expect(list({ q: "oceri" })).toEqual([]);
+		expect(list({ q: "+++" })).toEqual([]);
+		expect(list({ q: '""' })).toEqual([]);
+		expect(list({ q: "" }).map((row) => row.id)).toEqual([note.id]);
+		expect(list({ q: "groc", limit: 0 })).toEqual([]);
+		expect(list({ q: "groc", owner: { botId: null } })).toEqual([]);
+		expect(list({ q: "groc", reachableBy: "other" })).toEqual([]);
+		notes.setArchived(note.id, true);
+		expect(list({ q: "groc" })).toEqual([]);
+		expect(list({ q: "groc", archived: true }).map((row) => row.id)).toEqual([note.id]);
+	});
+
 	test("FTS finds by title and body, and reflects updates and deletes", () => {
 		const { notes } = setup();
 		const n = notes.create({ title: "packing list", body: "passport adapter" });
@@ -254,6 +272,71 @@ describe("search and scope", () => {
 		expect(found("toothbrush")).toEqual([]);
 	});
 
+	test("word-start note search follows the words as written in titles and bodies", () => {
+		const { notes, store } = setup();
+		try {
+			const row = notes.create({ title: "Reading list", body: "Running route" });
+			const hits = (q: string) => notes.list({ q, wordStart: true }).map(({ id }) => id);
+			for (const q of ["read", "readi", "readin", "reading", "run", "runni", "running"]) {
+				expect(hits(q)).toEqual([row.id]);
+			}
+			for (const q of ["readings", "runs", "eadin", "unnin"]) {
+				expect(hits(q)).toEqual([]);
+			}
+			expect(notes.list({ q: "runs" }).map(({ id }) => id)).toEqual([row.id]);
+		} finally {
+			store.close();
+		}
+	});
+
+	test("word-start search backfills an old database and follows later writes after reopening", () => {
+		const path = join(useHome("goblin-notes-upgrade-"), "notes.sqlite");
+		const legacy = new Database(path);
+		try {
+			legacy.exec(`
+				CREATE TABLE notes (
+					id TEXT PRIMARY KEY, project_id TEXT, title TEXT NOT NULL, body_md TEXT NOT NULL,
+					rev INTEGER NOT NULL, last_source TEXT NOT NULL, pinned_at TEXT,
+					archived_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+				);
+				CREATE VIRTUAL TABLE notes_fts USING fts5(
+					title, body_md, content='notes', content_rowid='rowid', tokenize='porter'
+				);
+				INSERT INTO notes (id, title, body_md, rev, last_source, created_at, updated_at)
+				VALUES ('existing', 'Reading list', 'Running route', 7, 'app', 'a', 'a');
+				INSERT INTO notes_fts(notes_fts) VALUES('rebuild');
+			`);
+		} finally {
+			legacy.close();
+		}
+
+		const store = openStore(path);
+		let created: string;
+		try {
+			const notes = openNotes(store);
+			expect(notes.list({ q: "readin", wordStart: true })).toMatchObject([{ id: "existing", rev: 7 }]);
+			expect(notes.list({ q: "runs" })).toMatchObject([{ id: "existing", rev: 7 }]);
+			notes.write("existing", { body: "Hiking route" }, "app");
+			expect(notes.list({ q: "runni", wordStart: true })).toEqual([]);
+			expect(notes.list({ q: "hikin", wordStart: true })).toMatchObject([{ id: "existing", rev: 8 }]);
+			notes.setArchived("existing", true);
+			notes.delete("existing");
+			created = notes.create({ title: "Reading again" }).id;
+		} finally {
+			store.close();
+		}
+
+		const reopened = openStore(path);
+		try {
+			const notes = openNotes(reopened);
+			expect(notes.list({ q: "readin", wordStart: true }).map(({ id }) => id)).toEqual([created]);
+			expect(notes.list({ q: "hikin", wordStart: true })).toEqual([]);
+			expect(notes.list({ q: "read" }).map(({ id }) => id)).toEqual([created]);
+		} finally {
+			reopened.close();
+		}
+	});
+
 	test("a query that strips to nothing matches nothing — never the full list", () => {
 		const { notes } = setup();
 		notes.create({ title: "packing list", body: "passport adapter" });
@@ -268,58 +351,36 @@ describe("search and scope", () => {
 		expect(found("packing")).toHaveLength(1);
 	});
 
-	test("project scope, loose, archived shelf, pinned-first ordering", () => {
-		const { notes, projects } = setup();
-		const p = projects.create({ name: "Trip" });
-		const inProject = notes.create({ title: "trip notes", projectId: p.id });
+	test("legacy project rows stay readable; loose, archived shelf, pinned-first ordering", () => {
+		const { notes, store } = setup();
+		const p = seedLegacyProject(store.db, { name: "Trip" });
+		const inProject = seedLegacyProjectNote(store.db, { projectId: p.id, title: "trip notes" });
 		const loose = notes.create({ title: "loose note" });
 		const archived = notes.create({ title: "old" });
 		notes.setArchived(archived.id, true);
 		notes.setPinned(loose.id, true);
-		expect(notes.list({ project: p.id }).map((s) => s.id)).toEqual([inProject.id]);
-		expect(notes.list({ project: "loose" }).map((s) => s.id)).toEqual([loose.id]);
+		expect(notes.get(inProject.id)?.projectId).toBe(p.id);
 		// Pinned floats above the fresher row.
 		notes.write(inProject.id, { body: "fresher" }, "app");
 		expect(notes.list().map((s) => s.id)).toEqual([loose.id, inProject.id]);
 		expect(notes.list({ archived: true }).map((s) => s.id)).toEqual([archived.id]);
 	});
 
-	test("index is non-archived for one project, pinned first, capped", () => {
-		const { notes, projects } = setup();
-		const p = projects.create({ name: "P" });
-		const a = notes.create({ title: "a", projectId: p.id });
-		const b = notes.create({ title: "b", projectId: p.id });
-		notes.create({ title: "loose" });
-		notes.setPinned(b.id, true);
-		notes.setArchived(a.id, true);
-		expect(notes.index(p.id)).toEqual([{ id: b.id, title: "b" }]);
-	});
 });
 
 describe("flags, moves, and delete", () => {
 	test("pin/archive/move never bump rev or write versions — state_rev moves", () => {
-		const { notes, projects } = setup();
-		const p = projects.create({ name: "P" });
+		const { notes } = setup();
 		const n = notes.create({ title: "t", body: "x" });
 		notes.setPinned(n.id, true);
 		notes.setArchived(n.id, true);
 		notes.setArchived(n.id, false);
-		notes.move(n.id, p.id);
+		notes.batch([notes.get(n.id)!], { action: "move", owner: { botId: null } });
 		const after = notes.get(n.id)!;
 		expect(after.rev).toBe(1);
 		expect(after.stateRev).toBe(5); // one accepted mutation each
-		expect(after.projectId).toBe(p.id);
+		expect(after.botId).toBeNull();
 		expect(notes.listVersions(n.id)).toHaveLength(0);
-	});
-
-	test("create/move validate the project; archived projects refuse", () => {
-		const { notes, projects } = setup();
-		const p = projects.create({ name: "P" });
-		expect(() => notes.create({ title: "t", projectId: "ghost" })).toThrow(NoteInputError);
-		projects.patch(p.id, { archived: true });
-		expect(() => notes.create({ title: "t", projectId: p.id })).toThrow(NoteInputError);
-		const n = notes.create({ title: "t" });
-		expect(() => notes.move(n.id, p.id)).toThrow(NoteInputError);
 	});
 
 	test("delete only archives-first, and removes its versions", () => {
@@ -337,8 +398,7 @@ describe("flags, moves, and delete", () => {
 
 describe("the state_rev ordering token", () => {
 	test("flags advance only state_rev; content writes advance both counters", () => {
-		const { notes, projects, clock } = setup();
-		const p = projects.create({ name: "P" });
+		const { notes, clock } = setup();
 		const n = notes.create({ title: "t", body: "x" });
 		expect(n.stateRev).toBe(1);
 		// rev, updated_at, and the version list see none of the flag
@@ -346,7 +406,7 @@ describe("the state_rev ordering token", () => {
 		notes.setPinned(n.id, true);
 		notes.setArchived(n.id, true);
 		notes.setArchived(n.id, false);
-		notes.move(n.id, p.id);
+		notes.batch([notes.get(n.id)!], { action: "move", owner: { botId: null } });
 		const flagged = notes.get(n.id)!;
 		expect(flagged.rev).toBe(1);
 		expect(flagged.stateRev).toBe(5);
@@ -357,7 +417,7 @@ describe("the state_rev ordering token", () => {
 		expect(written.rev).toBe(2);
 		expect(written.stateRev).toBe(6);
 		expect(written.updatedAt).not.toBe(flagged.updatedAt);
-		expect(notes.list({ project: p.id })[0]!.stateRev).toBe(written.stateRev);
+		expect(notes.list({ owner: { botId: null } })[0]!.stateRev).toBe(written.stateRev);
 	});
 
 	test("a refused combined patch rolls the flags AND the token back", () => {

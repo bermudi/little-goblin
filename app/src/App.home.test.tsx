@@ -2,9 +2,11 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import type { AppAttentionItem, AppBot, AppConversationList } from "../../src/http/app-wire.ts";
+import type { AppAttentionItem, AppBot, AppBotPatch, AppConfigView, AppConversationList } from "../../src/http/app-wire.ts";
 import { App } from "./App.tsx";
-import { LIST_ENTRY, emitLiveVersions, goblinFeedResponse, goblinLive } from "./testkit.ts";
+import { textDraft } from "./chat/draft.ts";
+import { loadComposerDraft, saveComposerDraft } from "./composerDraft.ts";
+import { LIST_ENTRY, confirmText, emitLiveVersions, goblinFeedResponse, goblinLive } from "./testkit.ts";
 
 type Conv = AppConversationList["conversations"][number];
 
@@ -33,6 +35,15 @@ const approval: AppAttentionItem = {
 	target: { kind: "page", page: "programs" },
 };
 
+const appConfig: AppConfigView = {
+	model: "codex/gpt-5",
+	thinking: "medium",
+	favorites: [],
+	pickerModels: ["codex/gpt-5", "codex/gpt-6"],
+	thinkingLevels: ["off", "minimal", "low", "medium", "high"],
+	catalog: [],
+};
+
 describe("home screen", () => {
 	let win: Window;
 	let container: HTMLElement;
@@ -44,12 +55,16 @@ describe("home screen", () => {
 	let bots: AppBot[];
 	let chain: Conv[];
 	let attention: AppAttentionItem[];
+	let skillsProposed: Record<string, unknown>[];
 	let otherBusy: number;
 	let listVersion: number;
 	let listGets: number;
 	let tokenDead: boolean;
 	let messageGets: string[];
 	let posts: string[];
+	let botRequests: unknown[];
+	let botRequestResponse: Promise<Response> | null;
+	let botSaveGate: Promise<void> | null;
 	let reads: { id: string; body: unknown; settle: (ok: boolean) => Promise<void> }[];
 	const realFetch = globalThis.fetch;
 
@@ -85,6 +100,11 @@ describe("home screen", () => {
 			});
 		}
 		if (path === "/api/app/activity") return Response.json({ busy: [], otherBusy, posts: [] });
+		if (path === "/api/app/chat" && method === "POST") {
+			botRequests.push(JSON.parse(String(init?.body)) as unknown);
+			if (botRequestResponse !== null) return botRequestResponse;
+			return Response.json({ error: "In Little Goblin’s main chat, choose New conversation, then send this request again." }, { status: 409 });
+		}
 		if (path === "/api/app/attention")
 			return Response.json({ items: attention, unavailable: [] });
 		const feed = goblinFeedResponse(path);
@@ -101,6 +121,8 @@ describe("home screen", () => {
 			const body = JSON.parse(String(init?.body)) as { name: string };
 			const bot: AppBot = {
 				id: "bot-1", name: body.name, mainConversationId: "app/workshop",
+				instructions: "", folder: null,
+				model: null, thinking: null,
 				sideConversationIds: [], canMoveBack: true,
 			};
 			bots = [bot];
@@ -112,12 +134,38 @@ describe("home screen", () => {
 			listVersion++;
 			return Response.json({ conversationId: "app/workshop" });
 		}
-		if (path === "/api/app/projects") return Response.json({ projects: [] });
+		if (path === "/api/app/config") return Response.json(appConfig);
+		if (path === "/api/app/config/preview" && method === "POST") {
+			const body = JSON.parse(String(init?.body)) as { model: string; thinking: string };
+			if (body.model === "removed/gpt-6") return Response.json({ error: "invalid config — model: custom" }, { status: 422 });
+			const levels = body.model === "codex/gpt-6" ? ["off", "low", "medium", "high", "xhigh", "max"] : appConfig.thinkingLevels;
+			return Response.json({
+				...appConfig, model: body.model, thinking: levels.includes(body.thinking) ? body.thinking : "high", thinkingLevels: levels,
+			});
+		}
+		if (path === "/api/app/bots/bot-1" && method === "PATCH" && bots[0] !== undefined) {
+			const patch = JSON.parse(String(init?.body)) as AppBotPatch;
+			const saved = bots[0];
+			const settle = () => {
+				bots = [{
+					...saved,
+					name: patch.name ?? saved.name,
+					instructions: patch.instructions ?? saved.instructions,
+					model: patch.model === undefined ? saved.model : patch.model,
+					thinking: patch.thinking === undefined ? saved.thinking : patch.thinking,
+				}];
+				listVersion++;
+				return Response.json(bots[0]);
+			};
+			return botSaveGate === null ? settle() : botSaveGate.then(settle);
+		}
 		if (path === "/api/app/notes") return Response.json({ notes: [], truncated: false });
 		if (path === "/api/app/approvals")
 			return Response.json({ programs: [], mail: [], serverTimeZone: "UTC" });
 		if (path === "/api/app/skills")
-			return Response.json({ skills: [], proposed: [], usage: [] });
+			return Response.json({ skills: [], proposed: skillsProposed, usage: [] });
+		if (path === "/api/app/skills/file")
+			return Response.json({ path: "x/SKILL.md", content: "body" });
 		if (path === "/api/app/settings")
 			return Response.json({
 				config: {},
@@ -165,12 +213,16 @@ describe("home screen", () => {
 		bots = [];
 		chain = [];
 		attention = [];
+		skillsProposed = [];
 		otherBusy = 0;
 		listVersion = 1;
 		listGets = 0;
 		tokenDead = false;
 		messageGets = [];
 		posts = [];
+		botRequests = [];
+		botRequestResponse = null;
+		botSaveGate = null;
 		reads = [];
 		goblinLive.feed = null;
 		for (const [name, value] of [
@@ -280,15 +332,28 @@ describe("home screen", () => {
 		const element = container.querySelector(selector);
 		if (element === null) throw new Error(`nothing to click at ${selector}`);
 		await act(async () => {
-			element.dispatchEvent(new win.MouseEvent("click", { bubbles: true }) as unknown as Event);
+			element.dispatchEvent(new win.MouseEvent("click", { bubbles: true, cancelable: true }) as unknown as Event);
 		});
 		await quiet();
 	};
+	const typeInto = async (selector: string, prototype: object, value: string) => {
+		await act(async () => {
+			const field = container.querySelector<HTMLElement>(selector)!;
+			field.focus();
+			Object.getOwnPropertyDescriptor(prototype, "value")!.set!.call(field, value);
+			field.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+			field.dispatchEvent(new win.KeyboardEvent("keyup", { bubbles: true, key: "s" }) as unknown as Event);
+		});
+	};
+	const workshopBot = (extra: Partial<AppBot> = {}): AppBot => ({
+		id: "bot-1", name: "Workshop", mainConversationId: "app/workshop", instructions: "",
+		folder: null, model: null, thinking: null, sideConversationIds: [], canMoveBack: false, ...extra,
+	});
 	const markOf = (id: string) =>
 		container.querySelector(`.conv-main[href="/app/c/${id}"]`)?.closest(".conv")?.getAttribute("data-mark") ?? null;
 	const list = () => [...container.querySelectorAll(phone ? ".chatlist-screen li" : ".rail-body li")]
 		.map((item) => {
-			if (item.matches(".rail-chats-label, .rail-project-head")) return `# ${item.textContent}`;
+			if (item.matches(".rail-chats-label")) return `# ${item.textContent}`;
 			return item.querySelector(":scope > .conv .conv-title")?.textContent ?? null;
 		})
 		.filter((label) => label !== null);
@@ -329,29 +394,172 @@ describe("home screen", () => {
 		const settings = [...container.querySelectorAll('[role="menuitem"]')].find(
 			(item) => item.textContent === "Bot settings",
 		);
-		expect(list()).toEqual(["Little Goblin", "# Bots", "Repair workshop", "# Projects"]);
+		expect(list()).toEqual(["Little Goblin", "# Bots", "Repair workshop"]);
 		expect(container.querySelector(".goblin-column")?.getAttribute("aria-label")).toBe("Repair workshop");
-		expect(settings).toBeDefined();
-		await act(async () => {
-			settings?.dispatchEvent(new win.MouseEvent("click", { bubbles: true }) as unknown as Event);
-		});
+		expect(settings).toBeUndefined();
+		await click(".bot-page-link");
 		await waitFor(() => win.location.pathname === "/app/b/bot-1", "bot settings route");
-		expect(container.querySelector<HTMLInputElement>(".bot-settings input")?.value).toBe("Repair workshop");
+		expect(container.querySelector<HTMLInputElement>("#bot-name")?.value).toBe("Repair workshop");
 		await click(".rail-body .bot-row a");
 		expect(win.location.pathname).toBe("/app/c/workshop");
-		await click('.goblin-profile-button[aria-label="Settings for Repair workshop"]');
+		await click('.goblin-profile-button[aria-label="Bot page"]');
 		expect(win.location.pathname).toBe("/app/b/bot-1");
 		await click(".bot-settings .danger");
 		await waitFor(() => container.querySelector(".bot-row") === null, "the bot row to disappear");
 		expect(win.location.pathname).toBe("/app/c/workshop");
-		expect(list()).toEqual(["Little Goblin", "Repair workshop", "# Projects"]);
+			expect(list()).toEqual(["Little Goblin", "Repair workshop", "# Bots"]);
 		expect(container.querySelector(".goblin-column")?.getAttribute("aria-label")).toBe("Little Goblin");
+	});
+
+	test("bot settings offer thinking levels for the selected draft model", async () => {
+		conversations = [conv("workshop")];
+		bots = [{
+			id: "bot-1", name: "Workshop", mainConversationId: "app/workshop", instructions: "",
+			folder: null, model: null, thinking: "minimal", sideConversationIds: [], canMoveBack: false,
+		}];
+		await open("/app/b/bot-1");
+		const thinking = () => container.querySelector<HTMLSelectElement>("#bot-thinking")!;
+		const levels = () => [...thinking().options].map((option) => option.value);
+		const select = async (selector: string, value: string) => {
+			await act(async () => {
+				const control = container.querySelector<HTMLSelectElement>(selector)!;
+				control.value = value;
+				control.dispatchEvent(new win.Event("change", { bubbles: true }) as unknown as Event);
+			});
+		};
+		expect(levels()).toContain("minimal");
+		expect(levels()).not.toContain("max");
+		await select("#bot-model", "codex/gpt-6");
+		expect(levels()).toContain("max");
+		expect(levels()).not.toContain("minimal");
+		await select("#bot-thinking", "max");
+		await click(".bot-settings-fields button.addbtn");
+		expect(bots[0]).toMatchObject({ model: "codex/gpt-6", thinking: "max" });
+		await select("#bot-model", "");
+		expect(levels()).toContain("minimal");
+		expect(levels()).not.toContain("max");
+		expect(thinking().value).toBe("high");
+		await click(".bot-settings-fields button.addbtn");
+		expect(bots[0]).toMatchObject({ model: null, thinking: "high" });
+	});
+
+	test("a removed model provider does not block edits to a bot's name and instructions", async () => {
+		conversations = [conv("workshop")];
+		bots = [{
+			id: "bot-1", name: "Workshop", mainConversationId: "app/workshop", instructions: "",
+			folder: null, model: "removed/gpt-6", thinking: "max", sideConversationIds: [], canMoveBack: false,
+		}];
+		await open("/app/b/bot-1");
+		await waitFor(() => container.querySelector(".bot-settings [role=alert]")?.textContent?.includes("invalid config") === true, "the missing model error");
+		expect(container.querySelector<HTMLSelectElement>("#bot-thinking")?.disabled).toBe(true);
+		await typeInto("#bot-name", win.HTMLInputElement.prototype, "New workshop");
+		await typeInto("#bot-instructions", win.HTMLTextAreaElement.prototype, "Track repairs.");
+		const save = ".bot-settings-fields button.addbtn";
+		expect(container.querySelector<HTMLButtonElement>(save)?.disabled).toBe(false);
+		await click(save);
+		expect(bots[0]).toMatchObject({
+			name: "New workshop", instructions: "Track repairs.", model: "removed/gpt-6", thinking: "max",
+		});
+		expect(container.querySelector<HTMLSelectElement>("#bot-thinking")?.value).toBe("max");
+	});
+
+	test("leaving bot settings asks before discarding unsaved instructions", async () => {
+		conversations = [conv("workshop")];
+		bots = [workshopBot()];
+		await open("/app/b/bot-1");
+		const unload = () => {
+			const event = new win.Event("beforeunload", { cancelable: true });
+			win.dispatchEvent(event);
+			return event.defaultPrevented;
+		};
+		expect(unload()).toBe(false);
+		await typeInto("#bot-instructions", win.HTMLTextAreaElement.prototype, "Draft instructions");
+		expect(unload()).toBe(true);
+		await click('.bot-settings [role=tab]:last-child');
+		expect(win.location.pathname).toBe("/app/b/bot-1/memory");
+		expect(confirmText(container)).toBeNull();
+		await click('.bot-settings [role=tab]:first-child');
+		await click(".bot-page-header a");
+		expect(confirmText(container)).toBe("Discard unsaved bot settings changes?");
+		await click(".confirm-cancel");
+		expect(win.location.pathname).toBe("/app/b/bot-1");
+		expect(container.querySelector<HTMLTextAreaElement>("#bot-instructions")?.value).toBe("Draft instructions");
+		await goTo("/app/c/workshop");
+		expect(confirmText(container)).toBe("Discard unsaved bot settings changes?");
+		await click(".confirm-ok");
+		expect(container.querySelector("#bot-instructions")).toBeNull();
+		expect(unload()).toBe(false);
+	});
+
+	test("bot settings cannot accept edits while the save and refresh are pending", async () => {
+		conversations = [conv("workshop")];
+		bots = [workshopBot()];
+		const gate = Promise.withResolvers<void>();
+		botSaveGate = gate.promise;
+		await open("/app/b/bot-1");
+		await typeInto("#bot-instructions", win.HTMLTextAreaElement.prototype, "Saved instructions");
+		await click(".bot-settings-fields button.addbtn");
+		const editor = () => container.querySelector<HTMLTextAreaElement>("#bot-instructions")!;
+		expect(bots[0]?.instructions).toBe("");
+		expect(editor().disabled).toBe(true);
+		expect(container.querySelector<HTMLInputElement>("#bot-name")?.disabled).toBe(true);
+		expect(container.querySelector<HTMLSelectElement>("#bot-model")?.disabled).toBe(true);
+		await act(async () => gate.resolve());
+		await waitFor(() => !editor().disabled, "editable settings after save");
+		expect(bots[0]?.instructions).toBe("Saved instructions");
+		expect(editor().value).toBe("Saved instructions");
+	});
+
+	test("a pending bot request does not close a side chat opened on the same path", async () => {
+		const accepted = Promise.withResolvers<Response>();
+		botRequestResponse = accepted.promise;
+		await open("/app/");
+		expect(container.querySelector(".bot-ask-box")).toBeNull();
+		await click('.rail-bots-label [aria-label="New bot"]');
+		await typeInto(".bot-ask-box input", win.HTMLInputElement.prototype, "Keep stock");
+		await click('.bot-ask-box button[type="submit"]');
+		expect(botRequests).toHaveLength(1);
+		await click('.bot-ask-cancel');
+		expect(container.querySelector(".bot-ask-box")).toBeNull();
+		await click('.new-side-chat button[aria-label="New side chat"]');
+		expect(win.location.pathname).toBe("/app/");
+		await act(async () => accepted.resolve(Response.json({ conversationId: "app/main" }, { status: 202 })));
+		await click('.rail-bots-label [aria-label="New bot"]');
+		await waitFor(() => container.querySelector<HTMLInputElement>(".bot-ask-box input")?.value === "", "the accepted request");
+		expect(win.location.pathname).toBe("/app/");
+	});
+
+	test("history navigation restores separate bot composer drafts", async () => {
+		conversations = [conv("workshop"), conv("warehouse")];
+		bots = [workshopBot(), workshopBot({ id: "bot-2", name: "Warehouse", mainConversationId: "app/warehouse" })];
+		saveComposerDraft("bot-chat:bot-1", textDraft("Workshop draft"));
+		saveComposerDraft("bot-chat:bot-2", textDraft("Warehouse draft"));
+		await open("/app/b/bot-1/new");
+		const editor = () => container.querySelector(".message-box-wrap [contenteditable=true]")?.textContent;
+		expect(editor()).toBe("Workshop draft");
+		await goTo("/app/b/bot-2/new");
+		expect(editor()).toBe("Warehouse draft");
+		expect(loadComposerDraft("bot-chat:bot-1")).toEqual(textDraft("Workshop draft"));
+		expect(loadComposerDraft("bot-chat:bot-2")).toEqual(textDraft("Warehouse draft"));
+	});
+
+	test("the open bot side chat and its descendants keep their row beyond the first page", async () => {
+		const sideChats = Array.from({ length: 6 }, (_, index) => conv(`side-${index}`));
+		conversations = [conv("workshop"), ...sideChats, conv("descendant", { parentId: "app/side-5" })];
+		bots = [workshopBot({ sideConversationIds: sideChats.map(({ id }) => id) })];
+		await open("/app/c/side-5");
+		const sideRow = () => container.querySelector('.rail-body a[href="/app/c/side-5"]');
+		expect(sideRow()).not.toBeNull();
+		await goTo("/app/c/descendant");
+		expect(sideRow()).not.toBeNull();
 	});
 
 	test("a collapsed bot shows the side chat's unread mark after its main chat is seen", async () => {
 		conversations = [conv("main", { newReply: 2 }), conv("branch", { newReply: 3 })];
 		bots = [{
 			id: "bot-1", name: "Workshop", mainConversationId: "app/main",
+			instructions: "", folder: null,
+			model: null, thinking: null,
 			sideConversationIds: ["app/branch"], canMoveBack: false,
 		}];
 		await open("/app/c/main");
@@ -364,12 +572,67 @@ describe("home screen", () => {
 		expect(container.querySelector(".bot-row .conv-preview")?.textContent).toBe(conversations[1]?.preview);
 	});
 
+	test("a bot's previous main conversation stays in its history, not its side chats", async () => {
+		conversations = [conv("workshop"), conv("workshop-old"), conv("side")];
+		bots = [workshopBot({ previousMainConversationIds: ["app/workshop-old"], sideConversationIds: ["app/side"] })];
+		await open("/app/c/workshop");
+		expect(container.querySelector('.rail-body [href="/app/c/side"]')).not.toBeNull();
+		expect(container.querySelector('.rail-body [href="/app/c/workshop-old"]')).toBeNull();
+		expect(container.querySelector(".rolling-history-bar")?.textContent).toContain("— new conversation —");
+		await click(".rolling-history-bar button");
+		expect(win.location.pathname).toBe("/app/c/workshop-old");
+		expect(container.querySelector(".rolling-history-bar")?.textContent).toContain("Earlier conversation");
+		expect(container.querySelector('.bot-row a[aria-current="page"]')?.textContent).toContain("Workshop");
+		await click(".rolling-history-bar button");
+		expect(win.location.pathname).toBe("/app/c/workshop");
+	});
+
+	test("a bot row links to the same earlier conversation that its click opens", async () => {
+		conversations = [conv("workshop"), conv("workshop-old")];
+		bots = [workshopBot({ previousMainConversationIds: ["app/workshop-old"] })];
+		attention = [{
+			...approval,
+			conversationId: "app/workshop-old",
+			target: { kind: "conversation", conversationId: "app/workshop-old" },
+		}];
+		await open("/app/c/workshop");
+		const href = container.querySelector(".bot-row a")?.getAttribute("href");
+		await click(".bot-row a");
+		expect(win.location.pathname).toBe("/app/c/workshop-old");
+		expect(href).toBe(win.location.pathname);
+	});
+
+	test("the bot request box shows the fresh-main-chat refusal and keeps the draft", async () => {
+		await open("/app/rolling");
+		await click('.rail-bots-label [aria-label="New bot"]');
+		const box = container.querySelector(".bot-ask-box");
+		const input = box?.querySelector("input");
+		if (input === undefined || input === null) throw new Error("the bot request box is missing");
+		await act(async () => {
+			Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!.call(input, "  Keep stock  ");
+			input.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+		});
+		await act(async () => {
+			box?.dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event);
+		});
+		expect(botRequests).toEqual([{
+			rolling: true,
+			requireBotTool: true,
+			message: { id: expect.any(String), role: "user", parts: [{ type: "text", text: "New bot: Keep stock" }] },
+		}]);
+		expect(box?.querySelector("[role=alert]")?.textContent).toContain("choose New conversation");
+		expect(input.value).toBe("  Keep stock  ");
+		expect(win.location.pathname).toBe("/app/rolling");
+	});
+
 	test("the phone list is empty only before its first bot appears", async () => {
 		phone = true;
 		await open("/app/");
 		expect(container.querySelector(".chatlist-screen .empty")?.textContent).toContain("Nothing here yet");
 		bots = [{
 			id: "bot-1", name: "Workshop", mainConversationId: "app/main",
+			instructions: "", folder: null,
+			model: null, thinking: null,
 			sideConversationIds: [], canMoveBack: true,
 		}];
 		await publish({ conversations: [conv("main")] });
@@ -491,13 +754,12 @@ describe("home screen", () => {
 	});
 
 	for (const width of ["desktop", "phone"] as const) {
-		test(`T20: ${width} order is Little Goblin, Active and Projects`, async () => {
+		test(`T20: ${width} order is Little Goblin then Active`, async () => {
 			phone = width === "phone";
 			chain = [conv("newest", { preview: "**bold** words" })];
 			conversations = [
 				conv("plain"),
 				conv("kid", { parentId: "app/plain" }),
-				conv("fresh", { projectId: "project", newReply: 2 }),
 				conv("pinned", { pinnedAt: "2026-11-02T00:00:00Z" }),
 			];
 			attention = [approval];
@@ -506,10 +768,9 @@ describe("home screen", () => {
 			expect(container.querySelector('[aria-label="New side chat"]')).not.toBeNull();
 			expect(list()).toEqual([
 				"Little Goblin",
+				"# Bots",
 				"# Active",
 				"Review program",
-				"fresh",
-				"# Projects",
 			]);
 			const rolling = container.querySelector(".rolling-row")!;
 			expect(rolling.querySelector(".rolling-avatar img")).not.toBeNull();
@@ -555,8 +816,9 @@ describe("home screen", () => {
 		expect(container.querySelector('[aria-label="Side chats"]')?.getAttribute("aria-expanded")).toBe("true");
 	});
 
-	test("T-D2: a project chat folds the side chats, and the next side chat opens them", async () => {
-		conversations = [conv("side"), conv("other"), conv("work", { projectId: "project" })];
+	test("T-D2: a bot chat folds the side chats, and the next side chat opens them", async () => {
+		conversations = [conv("side"), conv("other"), conv("work")];
+		bots = [{ id: "work-bot", name: "Work", instructions: "", folder: null, model: null, thinking: null, mainConversationId: "app/work", sideConversationIds: [], canMoveBack: false }];
 		await open("/app/c/side");
 		const expanded = () => container.querySelector('[aria-label="Side chats"]')?.getAttribute("aria-expanded");
 		expect(expanded()).toBe("true");
@@ -649,6 +911,66 @@ describe("home screen", () => {
 		expect(win.location.pathname).toBe("/app/rolling");
 		expect(container.querySelector("main")?.textContent).toContain("your chat with Little Goblin starts here");
 		expect(container.querySelector("main")?.textContent).not.toContain("Rolling chat");
+	});
+
+	test("T33: the second sidebar proposal opens the Skills page scrolled to that proposal", async () => {
+		const skillItem = (name: string, createdAt: string): AppAttentionItem => ({
+			id: `skill-proposal:${name}`,
+			kind: "skill-proposal",
+			title: `New skill — ${name}`,
+			detail: "1 file — review, then install or discard",
+			createdAt,
+			conversationId: null,
+			target: { kind: "page", page: "skills", skill: name },
+		});
+		attention = [skillItem("alpha", "2026-11-01T00:00:00Z"), skillItem("beta", "2026-11-02T00:00:00Z")];
+		const proposalFor = (name: string) => ({
+			name,
+			files: ["SKILL.md"],
+			sizeBytes: 10,
+			updatedAt: "2026-11-01T00:00:00Z",
+			truncated: false,
+			description: `${name} description`,
+			diff: { kind: "new", files: [], unchanged: [] },
+			unreadable: null,
+		});
+		skillsProposed = [proposalFor("alpha"), proposalFor("beta")];
+		const scrolled: Element[] = [];
+		const proto = win.HTMLElement.prototype as unknown as { scrollIntoView?: (options?: unknown) => void };
+		const originalScroll = Object.getOwnPropertyDescriptor(proto, "scrollIntoView");
+		proto.scrollIntoView = function (this: Element) {
+			scrolled.push(this);
+		};
+		try {
+			await open("/app/");
+			const rows = [...container.querySelectorAll('.rail-body a[href="/app/skills"]')];
+			expect(rows.map((r) => r.textContent)).toEqual([
+				expect.stringContaining("beta"),
+				expect.stringContaining("alpha"),
+			]);
+			scrolled.length = 0;
+			await act(async () => {
+				rows[1]!.dispatchEvent(new win.MouseEvent("click", { bubbles: true, cancelable: true }) as unknown as Event);
+			});
+			await waitFor(() => win.location.pathname === "/app/skills" && container.querySelector(".skill-proposal") !== null, "the Skills page");
+			await quiet();
+			const alphaCard = [...container.querySelectorAll(".skill-proposal")].find(
+				(c) => c.querySelector(".op-item-title")?.textContent === "alpha",
+			)!;
+			expect(alphaCard).toBeDefined();
+			expect(scrolled).toContain(alphaCard);
+			expect(scrolled.at(-1)).toBe(alphaCard);
+
+			await goTo("/app/");
+			scrolled.length = 0;
+			await goTo("/app/skills");
+			expect(win.location.pathname).toBe("/app/skills");
+			expect(container.querySelector(".skill-proposal")).not.toBeNull();
+			expect(scrolled).toEqual([]);
+		} finally {
+			if (originalScroll === undefined) Reflect.deleteProperty(proto, "scrollIntoView");
+			else Object.defineProperty(proto, "scrollIntoView", originalScroll);
+		}
 	});
 
 	test("T31: a link to a chat opens that chat, and a reload of the list stays on the list", async () => {

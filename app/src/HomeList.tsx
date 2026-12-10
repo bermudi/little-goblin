@@ -1,4 +1,12 @@
-import { useState, type ReactNode, type Ref } from "react";
+import { useId, useRef, useState, type ReactNode, type Ref } from "react";
+import {
+	Dialog,
+	DialogBackdrop,
+	DialogClose,
+	DialogContent,
+	DialogTitle,
+	DialogTrigger,
+} from "@ui-sdk/react/dialog";
 import type { AppAttentionTarget, AppConversationList } from "../../src/http/app-wire.ts";
 import { ChatMark } from "./ChatMark.tsx";
 import { BotAvatar } from "./BotAvatar.tsx";
@@ -14,13 +22,11 @@ import {
 	type Mark,
 } from "./homeList.ts";
 import { flatLine, flatTitle } from "./flatText.ts";
-import { NewProjectGlyph } from "./glyphs.tsx";
 import { pathOfRoute } from "./routing.ts";
 
 export interface RowOptions {
 	mark?: Mark | null;
 	line?: string;
-	projectName?: string;
 }
 
 export type RenderRow = (
@@ -36,40 +42,45 @@ interface SideChatPage {
 	showMore: () => void;
 }
 
+interface BotRequest {
+	draft: string;
+	setDraft(text: string): void;
+	submit(text: string): Promise<boolean>;
+}
+
 export interface Home {
 	list: HomeListModel;
 	orderSignature: string;
 	sidePage: SideChatPage;
-}
-
-interface ProjectLink {
-	id: string;
-	name: string;
+	botPages: ReadonlyMap<string, SideChatPage>;
 }
 
 export function useHomeList(
 	input: HomeInput,
-	projects: readonly ProjectLink[],
-	projectsOpen: boolean,
 	expandedBotId: string | null,
 ): Home {
 	const [hold, setHold] = useState<Hold | null>(null);
 	const [revealedHiddenRows, setRevealedHiddenRows] = useState(0);
+	const [revealedByBot, setRevealedByBot] = useState<Record<string, number>>({});
 	const built = buildHome(input, hold);
 	if (built.hold !== hold) setHold(built.hold);
 
 	const { active, side, bots } = built.list;
 	const pagedSide = pageSideChats(side, revealedHiddenRows, built.list.openRow);
+	const botPages = new Map(bots.map(({ bot, side }) => [bot.id, {
+		...pageSideChats(side, revealedByBot[bot.id] ?? 0, built.list.openRow),
+		showMore: () => setRevealedByBot((prev) => ({ ...prev, [bot.id]: (prev[bot.id] ?? 0) + SIDE_CHAT_PAGE_ROWS })),
+	}]));
 	const orderSignature = JSON.stringify([
 		active.map((row) => row.id),
-		projectsOpen ? projects.map((project) => project.id) : [],
 		input.sideChatsOpen ? pagedSide.rows.map((row) => row.id) : [],
-		bots.map(({ bot, side }) => [bot.id, ...(bot.id === expandedBotId ? side.map((row) => row.id) : [])]),
+		bots.map(({ bot }) => [bot.id, ...(bot.id === expandedBotId ? botPages.get(bot.id)!.rows.map((row) => row.id) : [])]),
 	]);
 
 	return {
 		list: built.list,
 		orderSignature,
+		botPages,
 		sidePage: {
 			...pagedSide,
 			showMore: () => setRevealedHiddenRows((count) => count + SIDE_CHAT_PAGE_ROWS),
@@ -96,18 +107,13 @@ function pageSideChats(
 
 export function HomeList({
 	home,
-	projects,
-	projectsOpen,
-	currentFolderId,
 	currentConversationId,
 	expandedBotId,
 	rollingCurrent,
 	sideChatsOpen,
-	onToggleProjects,
 	onToggleSideChats,
 	onNewSideChat,
-	onNewProject,
-	onOpenProject,
+	botRequest,
 	onOpenTarget,
 	onOpenRolling,
 	onOpenConversation,
@@ -116,18 +122,13 @@ export function HomeList({
 	navRef,
 }: {
 	home: Home;
-	projects: readonly ProjectLink[];
-	projectsOpen: boolean;
-	currentFolderId: string | null;
 	currentConversationId: string | null;
 	expandedBotId: string | null;
 	rollingCurrent: boolean;
 	sideChatsOpen: boolean;
-	onToggleProjects: () => void;
 	onToggleSideChats: () => void;
-	onNewSideChat: () => void;
-	onNewProject: () => void;
-	onOpenProject: (id: string) => void;
+	onNewSideChat: (botId?: string) => void;
+	botRequest?: BotRequest;
 	onOpenTarget: (target: AppAttentionTarget) => void;
 	onOpenRolling: () => void;
 	onOpenConversation: (id: string) => void;
@@ -153,110 +154,121 @@ export function HomeList({
 					{renderRow(row.conv, { mark: row.mark, line: row.line })}
 				</li>
 			))}
-			{sideChatsOpen && sidePage.hidden > 0 && (
-				<li className="side-chat side-chat-more">
-					<button type="button" onClick={(event) => {
-						sidePage.showMore();
-						if (sidePage.hidden <= SIDE_CHAT_PAGE_ROWS) {
-							event.currentTarget.closest("ul")?.querySelector<HTMLButtonElement>(".new-side-chat button")?.focus();
-						}
-					}}>Show more ({sidePage.hidden} left)</button>
-				</li>
-			)}
+			{sideChatsOpen && <MoreSideChats page={sidePage} />}
 			<li className="side-chat new-side-chat">
-				<button type="button" aria-label="New side chat" onClick={onNewSideChat}>New side chat</button>
+				<button type="button" aria-label="New side chat" onClick={() => onNewSideChat()}>New side chat</button>
 			</li>
-			{bots.length > 0 && <li className="rail-chats-label">Bots</li>}
-			{bots.map(({ bot, main, side }) => {
+			<li className="rail-chats-label rail-bots-label">
+				Bots
+				{botRequest !== undefined && <AskBotDialog {...botRequest} />}
+			</li>
+			{bots.map(({ bot, main, markedMain, side }) => {
 				const open = bot.id === expandedBotId;
 				const markedSide = open ? undefined : mostUrgentChat(side);
 				const display = markedSide?.mark != null &&
-					(main.mark === null || rankOf(markedSide.mark) < rankOf(main.mark))
-					? markedSide : main;
-				const current = currentConversationId === main.id;
+					(markedMain.mark === null || rankOf(markedSide.mark) < rankOf(markedMain.mark))
+					? markedSide : markedMain;
+				const current = currentConversationId === main.id ||
+					(currentConversationId !== null && bot.previousMainConversationIds?.includes(currentConversationId) === true);
 				return (
 					<BotListRows
 						key={bot.id}
 						name={bot.name}
 						main={main}
+						destination={markedMain.id}
 						mark={display.mark}
 						line={display.line}
 						current={current}
-						side={side}
+						sidePage={home.botPages.get(bot.id)!}
 						expanded={open}
 						onToggleSideChats={() => onToggleBotSideChats(bot.id)}
-						onOpen={() => onOpenConversation(main.id)}
+						onOpen={onOpenConversation}
+						onNewSideChat={() => onNewSideChat(bot.id)}
 						renderRow={renderRow}
 					/>
 				);
 			})}
 			{active.length > 0 && <li className="rail-chats-label">Active</li>}
-			{active.map((row) => row.kind === "chat"
-				? <ChatListItem key={row.id} row={row} renderRow={renderRow} />
-				: <LooseListItem key={row.id} row={row} onOpenTarget={onOpenTarget} />)}
-			<li className="rail-project-head">
-				<button
-					type="button"
-					className="rail-section-toggle"
-					aria-expanded={projectsOpen}
-					onClick={onToggleProjects}
-				>
-					<ChevronGlyph />
-					Projects
-				</button>
-				<button
-					type="button"
-					aria-label="New project"
-					onClick={onNewProject}
-				>
-					<NewProjectGlyph />
-				</button>
-			</li>
-			{projectsOpen && projects.map((project) => (
-				<li
-					key={project.id}
-					data-flip={`project:${project.id}`}
-					className={`conv rail-project${currentFolderId === project.id ? " current" : ""}`}
-				>
-					<a
-						className="conv-main rail-project-main"
-						href={`/app/p/${project.id}`}
-						aria-current={currentFolderId === project.id ? "page" : undefined}
-						onClick={(event) => {
-							if (
-								event.metaKey ||
-								event.ctrlKey ||
-								event.shiftKey ||
-								event.altKey ||
-								event.button !== 0
-							) return;
-							event.preventDefault();
-							onOpenProject(project.id);
-						}}
-					>
-						<span className="conv-gutter"><ChevronGlyph /></span>
-						<span className="conv-copy">
-							<span className="conv-head">
-								<span className="conv-title">{project.name}</span>
-							</span>
-						</span>
-					</a>
-				</li>
-			))}
+			{active.map((row) => <LooseListItem key={row.id} row={row} onOpenTarget={onOpenTarget} />)}
 		</ConversationNav>
 	);
 }
 
-function BotListRows({ name, main, mark, line, current, side, expanded, onToggleSideChats, onOpen, renderRow }: {
+function AskBotDialog(request: BotRequest) {
+	const [open, setOpen] = useState(false);
+	return <Dialog open={open} onOpenChange={setOpen}>
+		<DialogTrigger className="header-action" aria-label="New bot">
+			<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" width="16" height="16">
+				<path d="M12 5v14M5 12h14" />
+			</svg>
+		</DialogTrigger>
+		<DialogBackdrop className="veil" />
+		<DialogContent className="note-batch-dialog">
+			<DialogTitle>New bot</DialogTitle>
+			<p>Describe the bot. Little Goblin proposes it, and you approve it before it starts.</p>
+			<AskBotBox {...request} onSent={() => setOpen(false)} cancel={<DialogClose className="addbtn bot-ask-cancel">Cancel</DialogClose>} />
+		</DialogContent>
+	</Dialog>;
+}
+
+function AskBotBox({ draft, setDraft, submit: send, onSent, cancel }: BotRequest & { onSent: () => void; cancel: ReactNode }) {
+	const input = useId();
+	const [error, setError] = useState<string | null>(null);
+	const submitting = useRef(false);
+	const [pending, setPending] = useState(false);
+	const submit = async () => {
+		const value = draft.trim();
+		if (value === "" || submitting.current) return;
+		submitting.current = true;
+		setPending(true);
+		setError(null);
+		try {
+			await send(value);
+			onSent();
+		} catch (cause) {
+			setError(cause instanceof Error ? cause.message : "Couldn't send. Try again.");
+		} finally {
+			submitting.current = false;
+			setPending(false);
+		}
+	};
+	return <form className="bot-ask-box" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+		<label htmlFor={input}>Its job</label>
+		<input id={input} placeholder="Track the stockroom" value={draft} onInput={(event) => setDraft(event.currentTarget.value)} />
+		{error !== null && <span className="error" role="alert">{error}</span>}
+		<div className="confirm-actions">
+			{cancel}
+			<button type="submit" className="addbtn" disabled={pending || draft.trim() === ""}>
+				{pending ? "Sending…" : "Send request"}
+			</button>
+		</div>
+	</form>;
+}
+
+function MoreSideChats({ page }: { page: SideChatPage }) {
+	if (page.hidden === 0) return null;
+	return <li className="side-chat side-chat-more">
+		<button type="button" onClick={(event) => {
+			page.showMore();
+			if (page.hidden <= SIDE_CHAT_PAGE_ROWS) {
+				event.currentTarget.closest("li")?.nextElementSibling?.querySelector<HTMLButtonElement>("button")?.focus();
+			}
+		}}>Show more ({page.hidden} left)</button>
+	</li>;
+}
+
+function BotListRows({ name, main, destination, mark, line, current, sidePage, expanded, onToggleSideChats, onOpen, onNewSideChat, renderRow }: {
 	name: string;
 	main: ChatRow;
+	destination: string;
 	mark: Mark | null;
 	line: string;
 	current: boolean;
-	side: ChatRow[];
+	sidePage: SideChatPage;
 	expanded: boolean;
 	onToggleSideChats: () => void;
-	onOpen: () => void;
+	onOpen: (id: string) => void;
+	onNewSideChat: () => void;
 	renderRow: RenderRow;
 }) {
 	return (
@@ -266,13 +278,13 @@ function BotListRows({ name, main, mark, line, current, side, expanded, onToggle
 					<ConversationNavLink
 						id={main.id}
 						className="conv-main"
-						href={pathOfRoute({ kind: "conversation", id: main.id })}
+						href={pathOfRoute({ kind: "conversation", id: destination })}
 						aria-current={current ? "page" : undefined}
 						onClick={(event) => {
 							if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)
 								return;
 							event.preventDefault();
-							onOpen();
+							onOpen(destination);
 						}}
 					>
 						<BotAvatar name={name} />
@@ -285,8 +297,7 @@ function BotListRows({ name, main, mark, line, current, side, expanded, onToggle
 							{line !== "" && <span className="conv-preview">{flatLine(line)}</span>}
 						</span>
 					</ConversationNavLink>
-					{side.length > 0 && (
-						<button
+					<button
 							type="button"
 							className={`rolling-disclosure${expanded ? " open" : ""}`}
 							aria-expanded={expanded}
@@ -294,34 +305,17 @@ function BotListRows({ name, main, mark, line, current, side, expanded, onToggle
 							onClick={onToggleSideChats}
 						>
 							<ChevronGlyph />
-						</button>
-					)}
+					</button>
 				</div>
 			</li>
-			{expanded && side.map((row) => (
+			{expanded && sidePage.rows.map((row) => (
 				<li key={row.id} data-flip={row.id} className="side-chat">
 					{renderRow(row.conv, { mark: row.mark, line: row.line })}
 				</li>
 			))}
+			{expanded && <MoreSideChats page={sidePage} />}
+			{expanded && <li className="side-chat new-side-chat"><button type="button" aria-label={`New side chat for ${name}`} onClick={onNewSideChat}>New side chat</button></li>}
 		</>
-	);
-}
-
-function ChatListItem({
-	row,
-	renderRow,
-}: {
-	row: ChatRow;
-	renderRow: RenderRow;
-}) {
-	return (
-		<li data-flip={row.id}>
-			{renderRow(row.conv, {
-				mark: row.mark,
-				line: row.line,
-				...(row.projectName === undefined ? {} : { projectName: row.projectName }),
-			})}
-		</li>
 	);
 }
 

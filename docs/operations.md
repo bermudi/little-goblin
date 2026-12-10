@@ -89,7 +89,7 @@ happened, so check current state before asking for the same action again;
 a repeated effectful call collides with the recorded execution only inside
 a continuation (overflow/fallback), where the recovery guard refuses it
 with a labeled `[turn-journal conflict]` naming the historical call ids.
-Safe reads (`read_file`, `history_search`, `memory_search`) just observe
+Safe reads (`history_search`, `memory_search`) just observe
 fresh state.
 
 ## Diagnostics and first-start acceptance
@@ -203,6 +203,23 @@ The task session renews itself through `pass-keys login goblin-task`; a
 failed renewal means a dead token or a locked wallet — read the pass-keys
 error.
 
+### Android notifications
+
+The `little-goblin` Firebase project must allow the service account to
+send messages through FCM HTTP v1. The operator stores its service-account
+JSON in the `goblin-dev` Pass snapshot and adds this command record to
+`auth.jsonl` (replace `FCM_ITEM_NAME` with the actual item name):
+
+```json
+{"name":"goblin-fcm-service-account","value":"!pass-keys get goblin-dev FCM_ITEM_NAME"}
+```
+
+The auth record name stays fixed; the Pass item name can be different.
+Goblin resolves the record on the first send. With no record it logs
+that Android sending is off and leaves Web Push and Telegram alone.
+The APK uses a separate file; see
+[Android notifications](../apk/README.md#android-notifications).
+
 ## Deploying
 
 Prod is g7: `goblin.service` runs from `~/goblin-releases/live`, a symlink to
@@ -254,6 +271,35 @@ deployed rev` only once acceptance, the journal scan and the memory probe
 have all passed — so a deploy-initiated restart is distinguishable from a
 spontaneous one, and a rollout that started but never finished is visible as
 a `restarting` line with no `accepted` after it.
+
+### Retiring projects
+
+Before rolling out the first release without Projects, run the read-only
+preview from that release. Pass `--to-bot` once for each project ID named
+by the operator; every other project goes to Little Goblin:
+
+```sh
+bun scripts/retire-projects.ts --database "$DB" --to-bot "$PROJECT_ID" --dry-run
+```
+
+Review the entire output with the operator, by ID. It says which bot will
+own each project, which chat and note IDs move, what is archived or kept out
+of memory, the working directory, and where instructions go. The output can
+contain private names and paths: do not put it in GitHub.
+
+Only after approval of the mapping and the maintenance window, drain and stop
+the old service. Leave it stopped during the migration. Use the same arguments
+with `--apply "$APPROVAL"` in place of `--dry-run`; `APPROVAL` is the hash from
+the reviewed output. If the plan changed, get a fresh preview and approval.
+The command takes and checks a SQLite backup in a private directory beside
+the database before it changes rows, then prints the backup path. It commits
+all changes together. A successful repeat changes nothing. The new release
+refuses to boot with unretired projects.
+
+Keep the backup until the operator accepts the rollout. A code rollback alone
+does not restore projects or their bindings. With the service stopped, preserve
+the migrated database and its sidecars and ask the operator before restoring
+the backup, since restoring it drops writes made after retirement.
 
 ### Post-deploy proof (new surfaces)
 
@@ -531,17 +577,25 @@ sqlite3 ~/goblin/state/goblin.sqlite \
 ## Desktop image
 
 The desktop pool (design/agents.md → The desktop pool) runs
-`goblin-desk-*` containers from `localhost/goblin-desktop:1`, enabled by
+`goblin-desk-*` containers from `localhost/goblin-desktop:2`, enabled by
 a top-level `desktops` config block. Goblin
 never builds or pulls images — a missing image errors with the build
 line. Build from the repo root:
 
 ```sh
-podman build -t localhost/goblin-desktop:1 deploy/desktop
+podman build -t localhost/goblin-desktop:2 deploy/desktop
 ```
 
 The image pins the cua-driver release by sha256; bump `CUA_VERSION`
 and `CUA_SHA256` in the Containerfile together.
+
+Tag `:2` adds `x11vnc` and `socat` for the app's live view
+(design/agents.md → Live view and operator control). Before deploying
+a release with the `:2` default, build `:2`, or new desktops fail with
+the build line. A desktop keeps the image it was created from: a
+desktop made from `:1` still works for the agent, but its live view
+closes with "This desktop's image has no live view". Destroy it and create it
+again to move it to `:2`; its screen contents and logins are lost.
 
 Desktop containers carry one capability the sandboxes do not:
 `CAP_SYS_CHROOT` on top of the five wall caps, so Chromium can run

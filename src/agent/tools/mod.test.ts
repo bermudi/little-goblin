@@ -4,6 +4,7 @@ import { z } from "zod";
 import { inputJsonSchema, isHosted } from "../../tool.ts";
 import type { AuthStore } from "../../auth.ts";
 import type { Config } from "../../config-schema.ts";
+import type { Conversation } from "../../conversation-read.ts";
 import { TOOL_NAMES } from "../tool-policy.ts";
 import { withScript } from "./script.ts";
 import { HindsightClient } from "../../memory/hindsight.ts";
@@ -23,6 +24,8 @@ import {
 } from "./mod.ts";
 import type { WatchToolDeps } from "./watch.ts";
 import type { PostToolDeps } from "./post.ts";
+import { handoverTool } from "./handover.ts";
+import { requestSecretTool } from "./request-secret.ts";
 
 const programs = {} as unknown as ProgramsStore;
 const memoryClient = {} as unknown as HindsightClient;
@@ -121,9 +124,6 @@ describe("toolNames ↔ makeTools", () => {
 										image: image ? ({} as ImageToolDeps) : undefined,
 									});
 									expect(toolNames(tools)).toEqual([
-										"read_file",
-										"write_file",
-										"edit_file",
 										"bash",
 										...(voice ? ["speak"] : []),
 										...(transcribe ? ["transcribe"] : []),
@@ -182,6 +182,7 @@ describe("toolNames ↔ makeTools", () => {
 				workspaceDir: "/tmp",
 			} as unknown as DelegateToolDeps,
 			mail: {} as unknown as MailToolDeps,
+			mailbox: {} as never,
 			history: {} as unknown as HistorySearchDeps,
 			// Mounted so the wire-schema invariant covers vision too.
 			vision: {} as unknown as VisionToolDeps,
@@ -200,8 +201,28 @@ describe("toolNames ↔ makeTools", () => {
 			watch: {} as unknown as WatchToolDeps,
 			post: {} as unknown as PostToolDeps,
 			ask: { asks: {} as never, conversationId: "c" },
+			bot: {
+				proposals: {} as never,
+				conversationId: "c",
+				configRef: {} as never,
+			},
 			ui: true,
 		});
+		const conversation = { id: "app/chat" } as Conversation;
+		const context = {
+			runId: "schema-test",
+			inputSeqs: () => new Set<number>(),
+			sourceInputSeq: () => null,
+		};
+		tools.handover = handoverTool({
+			ownerOf: () => "little-goblin",
+			rootsOf: () => [],
+			list: () => [],
+			send: () => ({ status: "sent" }),
+		}, conversation, context);
+		tools.request_secret = requestSecretTool({
+			open: () => { throw new Error("schema test must not open a key request"); },
+		}, conversation, context);
 		// Policy exhaustiveness, both ways: a mounted tool without a
 		// TOOL_POLICY row fails here, and so does a TOOL_NAMES entry
 		// this fixture fails to mount — a mount renamed in mod.ts
@@ -220,6 +241,7 @@ describe("toolNames ↔ makeTools", () => {
 		expect(hosted).toContain("web_search");
 		expect(hosted).not.toContain("search");
 		mounted.push("web_search");
+		mounted.push(...Object.keys(makeTools({ cwd: "/tmp", legacyFileTools: true })));
 		for (const name of mounted) {
 			expect(TOOL_NAMES as readonly string[], `${name} needs a TOOL_POLICY row`).toContain(name);
 		}

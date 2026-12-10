@@ -6,12 +6,16 @@ Send a message, stream a reply, list the conversation in the rail.
 
 ## How to get to it (user POV)
 
-The app opens in the [Rolling chat](rolling.md). Press New side chat (`+` above the list) for an ordinary chat, type in the composer and press Send.
+The app opens in the [Rolling chat](rolling.md), including at phone widths. On a phone, press **Back to chats** to see the list; select a conversation or **New side chat** to open a composer. On a desktop, **New side chat** is above the list. Type in the composer and press Send.
 
 ## Driving it with agent-browser
 
+On a phone, press **Back to chats** first. Use the snapshot ref for the
+visible **New side chat** button; the CSS selector can match a hidden copy.
+
 ```sh
-ab click 'button[aria-label="New side chat"]'
+ab snapshot -i
+ab click @eN  # Replace @eN with the ref for New side chat.
 ab fill '[aria-label="Message draft"]' 'hello'
 ab click 'button[aria-label="Send"]'
 ab wait --text 'verify-reply: hello'
@@ -37,6 +41,28 @@ button to download the file, then reload and check the order again.
 Send the marker again in the same chat. There should now be four buttons,
 two per reply, even though the fake model reuses its tool call IDs.
 
+### Quotes
+
+Send `Quote check: the benchmark is on Friday`. Type `Before after` in the
+next draft and put the caret between the words. Drag across some of
+Goblin's reply and release. **Quote** appears below the selection; if the
+selection is near the bottom edge of the transcript, the button gets its
+own row below it. On touch, adjust a selection at the bottom edge: the
+transcript must not move to make room until the selection settles.
+Click **Quote**: the chip goes between the two words and
+no comment field opens. Click the chip text, then **Go to message** to
+return to the source. Click the chip's **Add quote comment** pencil, type
+`Which benchmark?`, and save. Reload and verify the chip and comment are
+still there, with the comment field closed.
+
+Send. The transcript shows a normal blockquote, not a chip. The fake
+model's reply echoes `[quoting Goblin's earlier reply]`, the quote, and the
+comment, in that order between `Before` and `after`.
+
+Paste a copied quote into an edit of a sent message. Open its comment,
+press Enter to add a line, then press Escape. The comment closes but the
+message edit and its unsaved text stay open.
+
 ### Working reply
 
 Send `[work]`. The waiting card shows a timer and Thinking. The live fold
@@ -53,7 +79,9 @@ The fake model takes the rail title from its own reply, so the title starts with
 
 To test Stop or a failed turn, put `[slow]` in the message (one word every 400ms, so there's time to press Stop) or `[fail]` (a few words, then the connection breaks). The fake checks the last user-role message as goblin sends it, and an unlanded-turn record from a previous turn quotes that turn's text. So after a `[slow]` turn is stopped, a `[fail]` turn also streams slowly before it fails.
 
-To watch a long reply stream after tool calls, put `[long]` in the message: two `read_file` calls a second apart, then a reply several screens long, one line every 60ms. It starts with `verify-long: the head of the answer` and ends with `verify-long: the tail of the answer`.
+To keep a turn busy until Stop, send `[hold]` and wait for **Stop** to appear. Type a draft to show the **Queue** and **Send** controls. Clear the draft to bring **Stop** back, then press it. A later message in the same chat can hold again because it quotes the stopped turn; start a new side chat for a normal reply.
+
+To watch a long reply stream after tool calls, put `[long]` in the message: two `bash` calls a second apart, then a reply several screens long, one line every 60ms. It starts with `verify-long: the head of the answer` and ends with `verify-long: the tail of the answer`.
 The live line stays under the text until the reply ends.
 
 `agent-browser fill` on the composer (`[aria-label="Message draft"]`) puts its text in front of the draft that is already there; it does not replace the draft (2026-11-26). Send from an empty composer, or read the composer's text before you rely on it.

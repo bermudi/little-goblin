@@ -136,7 +136,18 @@ function FileSource({
 // install decision needs (#162), open without a click.
 function SkillDiffPanel({ diff }: { diff: SkillDiff }) {
 	if (diff.kind === "new") {
-		return <p className="empty">New skill — no installed copy to compare. Its files are below.</p>;
+		return (
+			<>
+				<p className="empty">New skill — no installed copy to compare. Its files are below.</p>
+				{diff.files
+					.filter((f) => f.tooLarge !== null)
+					.map((f) => (
+						<p key={f.path} className="empty">
+							{f.path} is too large to show ({bytes(f.tooLarge!)}).
+						</p>
+					))}
+			</>
+		);
 	}
 	if (diff.files.length === 0) {
 		return <p className="empty">No file differs from the installed copy.</p>;
@@ -151,9 +162,11 @@ function SkillDiffPanel({ diff }: { diff: SkillDiff }) {
 				<details key={f.path} className="skill-diff-file" open>
 					<summary>
 						{f.path} — {f.status}
-						{!f.binary && ` (+${f.added} −${f.removed})`}
+						{f.tooLarge === null && !f.binary && ` (+${f.added} −${f.removed})`}
 					</summary>
-					{f.binary ? (
+					{f.tooLarge !== null ? (
+						<p className="empty">too large to show ({bytes(f.tooLarge)}) — no line diff</p>
+					) : f.binary ? (
 						<p className="empty">binary file — no line diff</p>
 					) : (
 						<DiffView lines={f.lines} />
@@ -177,14 +190,18 @@ export function ProposalCard({
 	token,
 	onDecided,
 	children,
+	cardRef,
+	focusable,
 }: {
 	proposal: ProposedSkillItem;
 	token: string | null;
 	onDecided(): void;
 	children?: ReactNode;
+	cardRef?: (node: HTMLDivElement | null) => void;
+	focusable?: boolean;
 }) {
-	const isUpdate = proposal.diff.kind === "update";
-	const reader = useSkillFile(token, "proposed", proposal, !isUpdate);
+	const isUpdate = proposal.diff?.kind === "update";
+	const reader = useSkillFile(token, "proposed", proposal, proposal.diff?.kind === "new");
 	const [deciding, setDeciding] = useState(false);
 	const [err, setErr] = useState<string | null>(null);
 
@@ -202,28 +219,46 @@ export function ProposalCard({
 	};
 
 	return (
-		<div className="approval-card skill-proposal">
-			<div className="op-item-head">
-				<span className="op-item-title">{proposal.name}</span>
-				<span className={isUpdate ? "pill warn" : "pill"}>{isUpdate ? "update" : "new"}</span>
-			</div>
-			<p className="skill-desc prose">
-				<Description skill={proposal} />
-			</p>
-			{proposal.truncated && <p className="empty">file list truncated — the diff is incomplete</p>}
-			<SkillDiffPanel diff={proposal.diff} />
-			<FileList files={proposal.files} current={reader.file} onOpen={reader.open} />
-			<FileSource file={reader.file} content={reader.content} err={reader.err} />
-			{children}
-			<div className="approval-actions skill-decide">
-				<button type="button" disabled={deciding} onClick={() => decide("install")}>
-					{isUpdate ? "Install update" : "Install"}
-				</button>
-				<button type="button" disabled={deciding} onClick={() => decide("discard")}>
-					{isUpdate ? "Discard update" : "Discard"}
-				</button>
-			</div>
-			{err !== null && <p className="error">{err}</p>}
+		<div ref={cardRef} tabIndex={focusable ? -1 : undefined} className="approval-card skill-proposal">
+			{proposal.unreadable !== null ? (
+				<>
+					<div className="op-item-head">
+						<span className="op-item-title">{proposal.name}</span>
+					</div>
+					<p className="error">{proposal.unreadable}</p>
+					{children}
+					<div className="approval-actions skill-decide">
+						<button type="button" disabled={deciding} onClick={() => decide("discard")}>
+							Discard
+						</button>
+					</div>
+					{err !== null && <p className="error">{err}</p>}
+				</>
+			) : (
+				<>
+					<div className="op-item-head">
+						<span className="op-item-title">{proposal.name}</span>
+						<span className={isUpdate ? "pill warn" : "pill"}>{isUpdate ? "update" : "new"}</span>
+					</div>
+					<p className="skill-desc prose">
+						<Description skill={proposal} />
+					</p>
+					{proposal.truncated && <p className="empty">file list truncated — the diff is incomplete</p>}
+					<SkillDiffPanel diff={proposal.diff} />
+					<FileList files={proposal.files} current={reader.file} onOpen={reader.open} />
+					<FileSource file={reader.file} content={reader.content} err={reader.err} />
+					{children}
+					<div className="approval-actions skill-decide">
+						<button type="button" disabled={deciding} onClick={() => decide("install")}>
+							{isUpdate ? "Install update" : "Install"}
+						</button>
+						<button type="button" disabled={deciding} onClick={() => decide("discard")}>
+							{isUpdate ? "Discard update" : "Discard"}
+						</button>
+					</div>
+					{err !== null && <p className="error">{err}</p>}
+				</>
+			)}
 		</div>
 	);
 }
@@ -329,10 +364,84 @@ function SkillDetail({
 	);
 }
 
-export function SkillsView({ token }: { token: string | null }) {
+const interactionEvents = ["wheel", "touchmove", "pointerdown", "keydown"] as const;
+
+export function SkillsView({
+	token,
+	focus,
+}: {
+	token: string | null;
+	focus?: { name: string } | null;
+}) {
 	const store = useLiveStore();
 	const { data, error } = useLive("skills");
 	const [openName, setOpenName] = useState<string | null>(null);
+	const cardRefs = useRef(new Map<string, HTMLDivElement>());
+	const handledFocus = useRef<{ name: string } | null>(null);
+	const stopTracking = useRef<(() => void) | null>(null);
+	const listRef = useRef<HTMLDivElement | null>(null);
+	useEffect(() => () => stopTracking.current?.(), []);
+	useEffect(() => {
+		if (focus == null) {
+			handledFocus.current = null;
+			stopTracking.current?.();
+			return;
+		}
+		const proposed = data?.proposed ?? null;
+		if (handledFocus.current === focus) {
+			if (
+				proposed !== null &&
+				!proposed.some((p) => p.name === focus.name)
+			)
+				stopTracking.current?.();
+			return;
+		}
+		stopTracking.current?.();
+		if (openName !== null) {
+			setOpenName(null);
+			return;
+		}
+		const card = cardRefs.current.get(focus.name) ?? null;
+		if (card === null) {
+			const drop = () => {
+				handledFocus.current = focus;
+			};
+			for (const eventName of interactionEvents)
+				window.addEventListener(eventName, drop, { passive: true });
+			return () => {
+				for (const eventName of interactionEvents)
+					window.removeEventListener(eventName, drop);
+			};
+		}
+		handledFocus.current = focus;
+		let stopped = false;
+		let observer: ResizeObserver | null = null;
+		const stop = () => {
+			if (stopped) return;
+			stopped = true;
+			observer?.disconnect();
+			for (const eventName of interactionEvents)
+				window.removeEventListener(eventName, stop);
+			if (stopTracking.current === stop) stopTracking.current = null;
+		};
+		stopTracking.current = stop;
+		card.scrollIntoView?.({ block: "start" });
+		card.focus({ preventScroll: true });
+		for (const eventName of interactionEvents)
+			window.addEventListener(eventName, stop, { passive: true });
+		const list = listRef.current;
+		if (list !== null && typeof window.ResizeObserver === "function") {
+			observer = new window.ResizeObserver(() => {
+				if (stopped) return;
+				if ((cardRefs.current.get(focus.name) ?? null) !== card) {
+					stop();
+					return;
+				}
+				card.scrollIntoView?.({ block: "start" });
+			});
+			observer.observe(list);
+		}
+	}, [focus, data, openName]);
 	if (data === null)
 		return (
 			<div className="ops">
@@ -353,7 +462,7 @@ export function SkillsView({ token }: { token: string | null }) {
 			</>
 		);
 	}
-	const updates = d.proposed.filter((p) => p.diff.kind === "update").length;
+	const updates = d.proposed.filter((p) => p.diff?.kind === "update").length;
 	const usage = new Map((d.usage ?? []).map((u) => [u.skill, u]));
 	const stale = (d.usage ?? []).filter((u) => u.state === "stale").length;
 	return (
@@ -369,12 +478,17 @@ export function SkillsView({ token }: { token: string | null }) {
 			{d.proposed.length === 0 ? (
 				<p className="empty">Nothing waiting for a decision.</p>
 			) : (
-				<div className="skill-proposals">
+				<div className="skill-proposals" ref={listRef}>
 					{d.proposed.map((p) => (
 						<ProposalCard
 							key={p.name}
 							proposal={p}
 							token={token}
+							focusable
+							cardRef={(node) => {
+								if (node === null) cardRefs.current.delete(p.name);
+								else cardRefs.current.set(p.name, node);
+							}}
 							onDecided={() => void store.refresh("skills", "attention")}
 						/>
 					))}

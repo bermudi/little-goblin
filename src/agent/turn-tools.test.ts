@@ -1,24 +1,36 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentChildren } from "../agent-children.ts";
 import type { Config } from "../config-schema.ts";
 import type { AuthStore } from "../auth.ts";
 import type { Conversation } from "../conversation-read.ts";
+import { appAddress } from "../conversation-address.ts";
 import type { JSONObject, Message } from "../message.ts";
 import { declarationsOf, TOOLS_PART } from "./tool-declarations.ts";
+import { BOT_TOOL_SOURCE, HANDOVER_TOOL_SOURCE, NOTE_HISTORY_SOURCE, NOTE_PROJECT_RETIREMENT_SOURCE, REQUEST_SECRET_TOOL_SOURCE } from "./frozen-tools.ts";
 import { openStore, type ConversationStore } from "../conversation.ts";
-import { NOTE_HISTORY_SOURCE, noteTool } from "./tools/note.ts";
+import { persistableToolSet } from "../turn/ai-sdk-tools.ts";
+import { readFileTool } from "./tools/read.ts";
+import { writeFileTool } from "./tools/write.ts";
+import { editFileTool } from "./tools/edit.ts";
+import type { VisionToolDeps } from "./tools/vision.ts";
+import { noteTool } from "./tools/note.ts";
 import type { Desktops } from "../desktops.ts";
 import type { T3, T3Thread } from "../t3.ts";
 import type { GitHub } from "../github.ts";
-import type { Watches } from "../watches.ts";
+import { makeWatches, type Watches } from "../watches.ts";
 import { log, setLogFile, setLogWriter } from "../log.ts";
 import type { MailApproval } from "../mail-approval.ts";
+import { mailboxHash, type MailboxMessage, type MailboxReader } from "../mailbox.ts";
+import { startMailboxWatcher } from "../mailbox-watcher.ts";
+import { makeAsks } from "../asks.ts";
+import { HANDOVER_OPERATOR_PART, HANDOVER_PART } from "../handover-message.ts";
+import { makeHandovers } from "../handovers.ts";
 import type { ProgramApproval } from "../program-approval.ts";
+import type { BotProposals } from "../bot-proposals.ts";
 import type { NoteStore } from "../notes.ts";
 import { openPrograms, type ProgramsStore } from "../programs.ts";
-import { openProjects, type ProjectStore } from "../projects.ts";
 import { FencedError, Runtime, userMessage } from "../runtime.ts";
 
 import { openTurnJournal } from "../turn-journal.ts";
@@ -27,9 +39,9 @@ import { openWakeStore } from "../wake-store.ts";
 import { sdkScript } from "../testkit/turn-script-sdk.ts";
 import { claudeScript } from "../testkit/turn-script-claude.ts";
 import type { ScriptCall } from "../testkit/turn-script.ts";
-import { deferred, HeadlessSink, tmpDir, useHome, waitUntil } from "../testkit.ts";
+import { deferred, HeadlessSink, openTestStore, tmpDir, useHome, waitUntil } from "../testkit.ts";
 import { makeWakeDispatcher, type WakeDispatcher } from "../wake-dispatcher.ts";
-import { makeTurnTools, screenshotCapable } from "./turn-tools.ts";
+import { makeTurnTools, screenshotCapable, type TurnToolsDeps } from "./turn-tools.ts";
 import type { DelegateToolDeps } from "./tools/delegate.ts";
 import {
 	_primeModelsDevForTest,
@@ -37,6 +49,10 @@ import {
 } from "./models-dev.ts";
 import { policyOf } from "./tool-policy.ts";
 import { storeFence } from "../testkit/store-fence.ts";
+import { paths } from "../home-layout.ts";
+import { systemPromptFor } from "./prompt.ts";
+import { isHosted, type Tools } from "../tool.ts";
+import type { TaskSecrets } from "../task-secrets.ts";
 
 setLogFile(null);
 
@@ -87,14 +103,33 @@ describe("hosted web_search mount", () => {
 			search: [{ kind: "ddg" }],
 		}) as unknown as Config;
 
-	const rigTools = (config: Config, conv: Conversation, snapshot: ReturnType<ConversationStore["promptSnapshot"]> = null) =>
+	const rigTools = (
+		config: Config,
+		conv: Conversation,
+		snapshot: ReturnType<ConversationStore["promptSnapshot"]> = null,
+		noteSkillWrite?: (conversationId: string, skill: string) => void,
+		options?: {
+			store?: ConversationStore;
+			vision?: VisionToolDeps;
+			botProposals?: BotProposals;
+			taskSecrets?: Pick<TaskSecrets, "open">;
+			mailbox?: TurnToolsDeps["mailbox"];
+			handovers?: TurnToolsDeps["handovers"];
+		},
+	) =>
 		makeTurnTools({
 			configRef: { current: config, ttsDown: false },
 			auth: {} as unknown as AuthStore,
-			store: { promptSnapshot: () => snapshot } as unknown as ConversationStore,
-			projects: { get: () => ({ dir: tmpDir("goblin-turn-tools-project-") }) } as unknown as ProjectStore,
+			store: options?.store ?? {
+				promptSnapshot: () => snapshot,
+				lastTurnTools: () => null,
+				fixedWorkdir: () => null,
+				bots: { membership: (id: string) => id === "app/bot-chat" ? { botId: "bot-1", mainOrdinal: 1 } : null, get: () => null },
+			} as unknown as ConversationStore,
 			notes: {} as unknown as NoteStore,
 			programs: {} as unknown as ProgramsStore,
+			...(options?.botProposals === undefined ? {} : { botProposals: options.botProposals }),
+			...(options?.taskSecrets === undefined ? {} : { taskSecrets: options.taskSecrets }),
 			memory: null,
 			transcribe: async () => null,
 			delegateDeps: () => undefined,
@@ -105,16 +140,189 @@ describe("hosted web_search mount", () => {
 			asks: { open: () => ({ error: "unused" }), listOpen: () => [], close: () => "missing" },
 			github: {} as unknown as GitHub,
 			mail: ({}) as never,
+			...(options?.mailbox === undefined ? {} : { mailbox: options.mailbox }),
+			...(options?.handovers === undefined ? {} : { handovers: options.handovers }),
 			programApproval: ({}) as Pick<ProgramApproval, "requestApproval">,
-			visionDepsFor: () => undefined,
+			visionDepsFor: () => options?.vision,
 			sandboxes: {} as unknown as Sandboxes,
 			desktops: null,
-			agents: null,
+			agents: conv.agentType === null
+				? null
+				: { allowlistFor: () => [], desktopFor: () => null } as unknown as AgentChildren,
 			filterGuests: (_c, t) => t,
+			...(noteSkillWrite !== undefined ? { noteSkillWrite } : {}),
 		});
 
 	const conv = (model: string) =>
 		({ id: "dm:1", model, projectId: null, persona: "operator", agentType: null }) as unknown as Conversation;
+
+	test("bash-only rollout keeps the full-tool request bytes until a prompt reset", async () => {
+		useHome("goblin-frozen-file-tools-");
+		const workspace = paths.workspace();
+		mkdirSync(workspace, { recursive: true });
+		const { store } = openTestStore("goblin-frozen-file-tools-");
+		const conversation = store.resolve({ kind: "dm", chatId: 1 }, workspace);
+		const model = "zai/glm-5.3";
+		const target = { ...conversation, model };
+		const config = { ...cfgFor("off"), scripting: { maxCalls: 50 } };
+		const skillWrites: [string, string][] = [];
+		const mount = rigTools(config, target, null, (id, name) => skillWrites.push([id, name]), {
+			store,
+			vision: { configRef: { current: config, ttsDown: false }, auth: {} as AuthStore, conversation: target.id },
+		});
+		const descriptions = {
+			bash: "Run a shell command in the deployment workspace — the fixed working directory shared by every conversation. Use `cd` inside the command to work elsewhere. Returns combined stdout/stderr and the exit code. For dependency health checks, run `../doctor --json`; diagnosis does not authorize repairs or restarts.",
+			fetch: "Fetch one URL and return readable text (head+tail window of ~15k chars by default; overflow is saved to disk and the footer names the read_file call to page through). Handles HTML, text-ish payloads, and PDFs — a PDF is saved and answered with its saved-file path. JavaScript-heavy sites that render nothing should go through the browser skill instead.",
+			vision: "Ask a vision model a specific question about an image file and get a text answer. This is the only way to see an image's content — read_file cannot show images. Ask targeted questions ('what error does the dialog show?', 'which element is highlighted?'), and pass followUp=true to continue the previous thread about the same image.",
+		};
+		const old: Tools = {
+			read_file: readFileTool(workspace, true),
+			write_file: writeFileTool(workspace),
+			edit_file: editFileTool(workspace),
+			...mount(target),
+		};
+		for (const [name, description] of Object.entries(descriptions)) {
+			const tool = old[name];
+			if (tool === undefined || isHosted(tool)) throw new Error(`missing ${name}`);
+			old[name] = { ...tool, description };
+		}
+		const scriptTool = old.script;
+		if (scriptTool === undefined || isHosted(scriptTool)) throw new Error("missing script");
+		scriptTool.description = scriptTool.description.replace(
+			"- Callable: tools.bash",
+			"- Callable: tools.read_file, tools.write_file, tools.edit_file, tools.bash",
+		);
+		const script = sdkScript({ label: model });
+		const runtime = new Runtime({
+			store,
+			engines: script.engines,
+			captureConversation: (c) => ({ ...c, model }),
+			buildStep: (c, tools) => ({
+				...script.step(),
+				system: systemPromptFor({
+					promptSnapshot: store.promptSnapshot,
+					savePromptSnapshot: (id, text, sources) =>
+						store.savePromptSnapshot(id, text, [...sources, NOTE_HISTORY_SOURCE, NOTE_PROJECT_RETIREMENT_SOURCE]),
+				}, c, Object.keys(tools)).text,
+			}),
+		});
+		let beforeRollout = true;
+		runtime.mount({ makeTools: (c, ...args) => beforeRollout ? old : mount(c, ...args) });
+		const send = async (text: string) => {
+			const sink = new HeadlessSink();
+			runtime.submit(target, userMessage([{ type: "text", text }]), sink);
+			await waitUntil(() => !runtime.busy(target.id), `${text} drains`);
+		};
+		const request = (index: number) =>
+			JSON.parse(script.callOptions()[index]!) as { prompt: unknown[]; tools: { name: string }[] };
+		try {
+			const path = "skills-proposed/demo/frozen.txt";
+			script.script(
+				reply("before"),
+				toolReply(toolCall("write", "write_file", { path, content: "before\n" })),
+				toolReply(toolCall("edit", "edit_file", { path, old_string: "before", new_string: "after" })),
+				toolReply(toolCall("read", "read_file", { path })),
+				reply("continued"),
+				reply("reset"),
+			);
+			await send("first turn");
+			expect(request(0).tools.slice(0, 4).map((tool) => tool.name)).toEqual([
+				"read_file", "write_file", "edit_file", "bash",
+			]);
+			beforeRollout = false;
+			await send("ordinary continuation");
+			expect(JSON.stringify(request(1).tools)).toBe(JSON.stringify(request(0).tools));
+			expect(request(1).prompt.slice(0, request(0).prompt.length)).toEqual(request(0).prompt);
+			expect(readFileSync(join(workspace, path), "utf8")).toBe("after\n");
+			expect(JSON.stringify(request(4).prompt)).toContain("1\\tafter\\n");
+			expect(skillWrites).toEqual([[target.id, "demo"], [target.id, "demo"]]);
+
+			store.clearPromptSnapshot(target.id);
+			await send("after prompt reset");
+			for (const name of ["read_file", "write_file", "edit_file"]) {
+				expect(request(5).tools.map((tool) => tool.name)).not.toContain(name);
+			}
+			expect(request(5).tools[0]?.name).toBe("bash");
+			expect(JSON.stringify(request(5).tools)).toContain("It is also the file tool");
+		} finally {
+			await runtime.shutdown();
+			store.close();
+		}
+	});
+
+	test("fresh and already bash-only full-tool conversations stay bash-only", async () => {
+		useHome("goblin-bash-only-file-tools-");
+		const { store } = openTestStore("goblin-bash-only-file-tools-");
+		try {
+			const target = {
+				...store.resolve({ kind: "dm", chatId: 1 }, paths.workspace()),
+				model: "zai/glm-5.3",
+			};
+			const config = cfgFor("off");
+			const mount = rigTools(config, target, null, undefined, {
+				store,
+				vision: { configRef: { current: config, ttsDown: false }, auth: {} as AuthStore, conversation: target.id },
+			});
+			const fresh = mount(target);
+			expect(Object.keys(fresh)[0]).toBe("bash");
+			for (const name of ["read_file", "write_file", "edit_file"]) {
+				expect(Object.keys(fresh)).not.toContain(name);
+			}
+			const persisted = await persistableToolSet(fresh);
+			if ("unpersistable" in persisted) throw new Error("expected persistable tools");
+			store.saveLastTurnTools(target.id, target.epoch, persisted.json);
+			store.savePromptSnapshot(target.id, "frozen", [NOTE_HISTORY_SOURCE, NOTE_PROJECT_RETIREMENT_SOURCE]);
+			expect(JSON.stringify(declarationsOf(mount(target)))).toBe(JSON.stringify(declarationsOf(fresh)));
+		} finally {
+			store.close();
+		}
+	});
+
+
+	test("restored legacy read_file keeps the live context-fill guard", async () => {
+		useHome("goblin-legacy-read-context-fill-");
+		const workspace = paths.workspace();
+		mkdirSync(workspace, { recursive: true });
+		writeFileSync(join(workspace, "large.txt"), `${"x".repeat(19)}\n`.repeat(3000));
+		const { store } = openTestStore("goblin-legacy-read-context-fill-");
+		const model = "zai/glm-5.3";
+		const target = { ...store.resolve({ kind: "dm", chatId: 1 }, workspace), model };
+		store.savePromptSnapshot(target.id, "frozen", ["SOUL.md"]);
+		const config = cfgFor("off");
+		const mount = rigTools(config, target, null, undefined, {
+			store,
+			vision: { configRef: { current: config, ttsDown: false }, auth: {} as AuthStore, conversation: target.id },
+		});
+		const script = sdkScript({ label: model });
+		const runtime = new Runtime({
+			store,
+			engines: script.engines,
+			captureConversation: (c) => ({ ...c, model }),
+			buildStep: () => ({ ...script.step(), contextWindow: 128_000 }),
+		});
+		runtime.mount({ makeTools: mount });
+		script.script(
+			{
+				kind: "reply",
+				parts: [toolCall("noop", "bash", { command: "true" })],
+				usage: { input: 90_000, output: 1 },
+			},
+			toolReply(toolCall("read", "read_file", { path: "large.txt" })),
+			reply("done"),
+		);
+		try {
+			const sink = new HeadlessSink();
+			runtime.submit(target, userMessage([{ type: "text", text: "read the large file" }]), sink);
+			await waitUntil(() => !runtime.busy(target.id), "large read drains");
+			const request = (index: number) =>
+				JSON.parse(script.callOptions()[index]!) as { prompt: unknown; tools: { name: string }[] };
+			expect(request(0).tools.map((tool) => tool.name)).toContain("read_file");
+			expect(JSON.stringify(request(2).prompt)).toContain("read_file refused");
+		} finally {
+			await runtime.shutdown();
+			store.close();
+		}
+	});
 
 	test("note edit history keeps the legacy declaration on frozen full-tool requests", () => {
 		const existing = { text: "frozen", sources: ["SOUL.md"] };
@@ -124,15 +332,159 @@ describe("hosted web_search mount", () => {
 		const declaration = (conversation: Conversation, snapshot: typeof existing | null) =>
 			declarationsOf(rigTools(config, conversation, snapshot)(conversation))
 				.find((tool) => tool.name === "note");
-		const legacy = declarationsOf({ note: noteTool({
-			notes: {} as NoteStore, projects: { get: () => null }, conversation: "dm:1", projectId: null,
-		}) })[0];
-		expect(declaration(nonAppendRoute, existing)).toEqual(legacy);
+		const legacyTool = (editHistory = false) => declarationsOf({
+			note: noteTool({ notes: {} as NoteStore, conversation: "dm:1", legacyDeclaration: true, editHistory }),
+		})[0];
+		const legacy = legacyTool();
+		expect(JSON.stringify(declaration(nonAppendRoute, existing))).toBe(JSON.stringify(legacy));
 		const current = declaration(nonAppendRoute, null);
 		expect(current).toBeDefined();
 		expect(current).not.toEqual(legacy);
-		expect(declaration(nonAppendRoute, { ...existing, sources: [NOTE_HISTORY_SOURCE] })).toEqual(current);
+		expect(JSON.stringify(declaration(nonAppendRoute, { ...existing, sources: [NOTE_HISTORY_SOURCE] }))).toBe(JSON.stringify(legacyTool(true)));
+		expect(declaration(nonAppendRoute, { ...existing, sources: [NOTE_HISTORY_SOURCE, NOTE_PROJECT_RETIREMENT_SOURCE] })).toEqual(current);
 		expect(declaration(codex, existing)).toEqual(current);
+	});
+
+	test("request_secret is app-only and does not change an existing full-tool declaration", () => {
+		const config = { ...cfgFor("off"), taskSecretVaultShareId: "verify-share-1011" };
+		const options = { taskSecrets: { open: () => { throw new Error("not called"); } } };
+		const app = { ...conv("zai/glm-5.3"), id: "app/weather", persona: "personal", parentId: null } as const;
+		const codex = { ...app, model: "codex/gpt-6.1-sol" };
+		const telegram = { ...app, id: "dm:1" };
+		const frozen: { text: string; sources: string[] } = { text: "original", sources: [] };
+		const marked = { ...frozen, sources: [REQUEST_SECRET_TOOL_SOURCE] };
+		const context = {
+			runId: "request",
+			sourceMessageId: () => "operator",
+			sourceInputSeq: () => 1,
+			inputSeqs: () => new Set([1]),
+			contextFill: () => null,
+		};
+		const mount = (chat: Conversation, snapshot: typeof frozen | null) =>
+			rigTools(config, chat, snapshot, undefined, options)(chat, undefined, undefined, undefined, context);
+		expect(mount(app, frozen).request_secret).toBeUndefined();
+		expect(mount(app, marked).request_secret).toBeDefined();
+		expect(mount(app, null).request_secret).toBeDefined();
+		expect(mount(codex, frozen).request_secret).toBeDefined();
+		expect(mount(telegram, null).request_secret).toBeUndefined();
+		expect(policyOf("request_secret").scriptable).toBe(false);
+	});
+
+	test("adding mailbox config leaves existing full-tool declarations unchanged", () => {
+		const app = { ...conv("zai/glm-5.3"), id: "app/inbox", persona: "personal", parentId: null } as const;
+		const snapshot = { text: "original", sources: ["SOUL.md"] };
+		const mailbox = {
+			reader: (): MailboxReader | null => reader,
+			addWatch: async () => { throw new Error("unexpected watch"); },
+		};
+		let reader: MailboxReader | null = null;
+		const mount = rigTools(cfgFor("off"), app, snapshot, undefined, { mailbox });
+		const before = declarationsOf(mount(app));
+		expect(before.map((tool) => tool.name)).not.toContain("mailbox");
+		reader = {
+			id: "fixture",
+			address: "mail@example.test",
+			open: async () => { throw new Error("unexpected connection"); },
+		};
+		expect(declarationsOf(mount(app))).toEqual(before);
+	});
+
+	test("mailbox mounts on new chats, append routes, and chats that declared it", async () => {
+		const app = { ...conv("zai/glm-5.3"), id: "app/inbox", persona: "personal", parentId: null } as const;
+		const frozen = { text: "original", sources: ["SOUL.md"] };
+		const marked = { ...frozen, sources: [...frozen.sources, "mailbox-tool"] };
+		let reader: MailboxReader | null = {
+			id: "fixture",
+			address: "mail@example.test",
+			open: async () => { throw new Error("unexpected connection"); },
+		};
+		const mailbox = {
+			reader: () => reader,
+			addWatch: async () => { throw new Error("unexpected watch"); },
+		};
+		const mount = (chat: Conversation, snapshot: typeof frozen | null) =>
+			rigTools(cfgFor("off"), chat, snapshot, undefined, { mailbox })(chat);
+		expect(mount(app, null).mailbox).toBeDefined();
+		expect(mount({ ...app, model: "codex/gpt-6.1-sol" }, frozen).mailbox).toBeDefined();
+		const before = declarationsOf(mount(app, marked));
+		expect(before.map((tool) => tool.name)).toContain("mailbox");
+		reader = null;
+		const kept = mount(app, marked);
+		expect(declarationsOf(kept)).toEqual(before);
+		const tool = kept.mailbox;
+		if (tool === undefined || isHosted(tool) || tool.execute === undefined) throw new Error("missing mailbox tool");
+		expect(await tool.execute({ action: "search" }, { toolCallId: "search" }))
+			.toEqual({ error: "the dedicated mailbox is not configured" });
+		expect(mount(app, null).mailbox).toBeUndefined();
+	});
+
+	test.each([
+		{ outcome: "keeps the handover roots from registration", roots: ["jobs:report", "jobs:review"] },
+		{ outcome: "starts a fresh root when registered without roots", roots: undefined },
+	])("a fired mailbox watch $outcome", async ({ roots }) => {
+		const { store, dir } = openTestStore("goblin-mailbox-roots-");
+		const app = store.resolve(appAddress("mail-roots"), dir);
+		const config = cfgFor("off");
+		const wakes = openWakeStore(store.db);
+		const watches = makeWatches(store.db, () => new Date());
+		const asks = makeAsks(store.db, () => new Date());
+		const handovers = makeHandovers({ store, wakes, asks, config: () => config, pump() {}, changed() {} });
+		const received = roots === undefined ? undefined : store.append(app.id, [{
+			id: "incoming-job", role: "user", parts: [{
+				type: HANDOVER_PART,
+				data: { direction: "received", from: "Reports", to: "Little Goblin", request: "Watch for the report.", chains: roots },
+			}],
+		}])[0]!;
+		const context = received === undefined ? undefined : {
+			runId: "mail-roots",
+			sourceMessageId: () => "incoming-job",
+			sourceInputSeq: () => received,
+			inputSeqs: () => new Set([received]),
+			contextFill: () => null,
+		};
+		const connected = deferred<() => void>();
+		let message: MailboxMessage | undefined;
+		const reader: MailboxReader = {
+			id: mailboxHash("mail-roots"),
+			address: "mail@example.test",
+			async open(_signal, arrival) {
+				const closed = deferred<void>();
+				if (arrival !== undefined) connected.resolve(arrival);
+				return {
+					validity: "101", uidNext: message === undefined ? 1 : 2, closed: closed.promise, close: closed.resolve,
+					async uids({ after = 0 }) { return message !== undefined && message.uid > after ? [message.uid] : []; },
+					async headers(uids) { return message !== undefined && uids.includes(message.uid) ? [message] : []; },
+					async read() { return null; },
+				};
+			},
+		};
+		const mailbox = { reader: () => reader };
+		const owner = startMailboxWatcher({ ...mailbox, stateDir: dir, watches, wakes, pump() {}, notice() {} });
+		try {
+			const makeTools = rigTools(config, app, null, undefined, {
+				store, mailbox: { ...mailbox, addWatch: owner.addWatch }, handovers,
+			});
+			const tool = makeTools(app, undefined, undefined, undefined, context).mailbox;
+			if (tool === undefined || isHosted(tool)) throw new Error("missing mailbox tool");
+			expect(await tool.execute({ action: "watch", reason: "Notify me about the report." }, { toolCallId: "watch" }))
+				.toMatchObject({ state: "active" });
+			store.append(app.id, [{
+				id: "next-job", role: "user", parts: [{ type: HANDOVER_OPERATOR_PART, data: "jobs:next" }],
+			}]);
+			message = {
+				uid: 1, identity: mailboxHash("report"), arrivedAt: new Date().toISOString(),
+				from: "sender@example.test", to: reader.address, cc: "", subject: "Report", date: "",
+			};
+			(await connected.promise)();
+			await waitUntil(() => wakes.pending(app.id).length === 1, "mail watch fired");
+			const wake = wakes.pending(app.id)[0]!;
+			expect(wake.events).toHaveLength(1);
+			const expected = roots === undefined ? [`watch:${wake.events[0]!.eventId}`] : [...roots];
+			expect(wake.watchHandoverRoots).toEqual(expected);
+		} finally {
+			await owner.stop();
+			store.close();
+		}
 	});
 
 	test("codex+live/cached mounts web_search, search absent; off and non-codex keep local search", () => {
@@ -147,6 +499,24 @@ describe("hosted web_search mount", () => {
 		const other = rigTools(cfgFor("live"), conv("zai/glm-5.3"))(conv("zai/glm-5.3"));
 		expect("web_search" in other).toBe(false);
 		expect("search" in other).toBe(true);
+	});
+
+	test("bash skill writes retain the conversation id", async () => {
+		useHome("goblin-skill-write-");
+		const writes: [string, string][] = [];
+		mkdirSync(join(paths.skills(), "demo"), { recursive: true });
+		writeFileSync(join(paths.skills(), "demo", "SKILL.md"), "x\n");
+		const convValue = conv("codex/gpt-6.1-sol");
+		const tools = rigTools(cfgFor("off"), convValue, null, (conversationId, skill) =>
+			writes.push([conversationId, skill]),
+		)(convValue);
+		const bash = tools.bash;
+		if (bash === undefined || !("execute" in bash)) throw new Error("Expected bash");
+		await bash.execute(
+			{ command: `echo y >> ${paths.skills()}/demo/SKILL.md && mkdir -p ${paths.skillsProposed()}/draft && echo d > ${paths.skillsProposed()}/draft/SKILL.md` },
+			{ toolCallId: "skill-write" },
+		);
+		expect(writes).toEqual([[convValue.id, "demo"], [convValue.id, "draft"]]);
 	});
 
 	test("default Codex declarations fit in a stored part and test conversation", () => {
@@ -202,6 +572,54 @@ describe("hosted web_search mount", () => {
 		expect(policyOf("ask")).toMatchObject({ guestChannel: false });
 	});
 
+	test("bot proposal mounts only on Little Goblin app chats", () => {
+		const config = cfgFor("off");
+		const app = { ...conv("zai/glm-5"), id: "app/parent" } as Conversation;
+		const botChat = { ...conv("zai/glm-5"), id: "app/bot-chat" } as Conversation;
+		const child = { ...app, agentType: "general" } as Conversation;
+		const telegram = conv("zai/glm-5");
+		const tools = (conversation: Conversation) => rigTools(config, conversation, null, undefined, { botProposals: {} as BotProposals })(conversation);
+		expect("bot" in tools(app)).toBe(true);
+		expect("bot" in tools(botChat)).toBe(false);
+		expect("bot" in tools(child)).toBe(false);
+		expect("bot" in tools(telegram)).toBe(false);
+		expect(policyOf("bot").guestChannel).toBe(false);
+	});
+
+	test("bot proposals leave the frozen non-incremental request prefix byte-identical", () => {
+		const config = cfgFor("off");
+		const app = { ...conv("zai/glm-5.3"), id: "app/main" } as Conversation;
+		const frozen = { text: "previously sent system text", sources: ["SOUL.md"] };
+		const proposals = {} as BotProposals;
+		const old = rigTools(config, app, frozen)(app);
+		const current = rigTools(config, app, frozen, undefined, { botProposals: proposals })(app);
+		const prefix = (tools: typeof old) => JSON.stringify({ system: frozen.text, tools: declarationsOf(tools) });
+		expect(prefix(current)).toBe(prefix(old));
+		expect("bot" in current).toBe(false);
+		expect("bot" in rigTools(config, app, null, undefined, { botProposals: proposals })(app)).toBe(true);
+		expect("bot" in rigTools(config, app, { ...frozen, sources: [BOT_TOOL_SOURCE] }, undefined, { botProposals: proposals })(app)).toBe(true);
+	});
+
+	test("a chat converted into a bot is no longer offered the bot-proposal tool", () => {
+		const home = useHome("goblin-converted-bot-tool-");
+		const store = openStore(join(home, "goblin.sqlite"));
+		try {
+			const chat = store.resolve(appAddress("workshop"), paths.workspace());
+			store.setMeta(chat.id, { persona: "personal" });
+			store.savePromptSnapshot(chat.id, "frozen", ["SOUL.md", BOT_TOOL_SOURCE]);
+			const tools = () => {
+				const current = store.get(chat.id) as Conversation;
+				return rigTools(cfgFor("off"), current, null, undefined, { store, botProposals: {} as BotProposals })(current);
+			};
+			expect("bot" in tools()).toBe(true);
+			expect(store.bots.convertSideChat(chat.id, "Workshop", Date.now(), () => false).kind).toBe("converted");
+			expect("bot" in tools()).toBe(false);
+			expect(store.promptSnapshot(chat.id)).toEqual({ text: "frozen", sources: ["SOUL.md", BOT_TOOL_SOURCE] });
+		} finally {
+			store.close();
+		}
+	});
+
 	test("guests keep web_search exactly like local search", () => {
 		expect(policyOf("web_search").guestSandbox).toBe(true);
 		expect(policyOf("search").guestSandbox).toBe(true);
@@ -224,12 +642,16 @@ describe("agent tool mount", () => {
 		agentType: "general",
 	} as unknown as Conversation;
 
-	const rigTools = (engine: AgentChildren | null) =>
+	const rigTools = (engine: AgentChildren | null, store = {
+		promptSnapshot: () => null,
+		lastTurnTools: () => null,
+		fixedWorkdir: () => null,
+		bots: { membership: () => null },
+	} as unknown as ConversationStore) =>
 		makeTurnTools({
 			configRef: { current: {} as Config, ttsDown: false },
 			auth: {} as unknown as AuthStore,
-			store: { promptSnapshot: () => null } as unknown as ConversationStore,
-			projects: {} as unknown as ProjectStore,
+			store,
 			notes: {} as unknown as NoteStore,
 			programs: {} as unknown as ProgramsStore,
 			memory: null,
@@ -268,10 +690,34 @@ describe("agent tool mount", () => {
 		} as unknown as AgentChildren;
 		const tools = rigTools(engine)(childConv);
 		const names = Object.keys(tools);
-		expect(names).toContain("read_file");
+		expect(names).not.toContain("read_file");
 		expect(names).toContain("bash");
 		for (const banned of ["agent", "delegate", "speak", "memory_search", "note", "ui", "ask"]) {
 			expect(names).not.toContain(banned);
+		}
+	});
+
+	test("a child working for a bot cannot read another bot through history_search", async () => {
+		const home = useHome("goblin-turn-bot-history-");
+		const store = openStore(join(home, "goblin.sqlite"));
+		try {
+			const own = store.resolve(appAddress("drafts"), home);
+			const other = store.resolve(appAddress("archive"), home);
+			store.bots.convertSideChat(own.id, "Drafts", 0, () => false);
+			store.bots.convertSideChat(other.id, "Archive", 0, () => false);
+			const ownSeq = store.append(own.id, [userMessage([{ type: "text", text: "Own invoice" }])])[0]!;
+			const otherSeq = store.append(other.id, [userMessage([{ type: "text", text: "Private invoice" }])])[0]!;
+			const child = store.resolveAgentChild(own, "general", "Look up an invoice", { model: "fake/model", thinking: "medium" }, new Date().toISOString());
+			store.setMeta(child.id, { memoryExcluded: false });
+			const engine = { allowlistFor: () => ["history_search"], desktopFor: () => null } as unknown as AgentChildren;
+			const tools = rigTools(engine, store)({ ...child, model: null });
+			const history = tools.history_search;
+			if (history === undefined || isHosted(history)) throw new Error("history_search not mounted");
+			expect(await history.execute({ action: "context", conversation: own.id, seq: ownSeq }, { toolCallId: "own" })).toContain("Own invoice");
+			expect(await history.execute({ action: "context", conversation: other.id, seq: otherSeq }, { toolCallId: "other" }))
+				.toEqual({ error: "Only this bot's conversations are in scope." });
+		} finally {
+			store.close();
 		}
 	});
 
@@ -304,8 +750,12 @@ describe("computer child mount", () => {
 			// screenshot capability gate fails closed (issue #606).
 			configRef: { current: { providers: {} } as Config, ttsDown: false },
 			auth: {} as unknown as AuthStore,
-			store: { promptSnapshot: () => null } as unknown as ConversationStore,
-			projects: {} as unknown as ProjectStore,
+			store: {
+				promptSnapshot: () => null,
+				lastTurnTools: () => null,
+				fixedWorkdir: () => null,
+				bots: { membership: () => null },
+			} as unknown as ConversationStore,
 			notes: {} as unknown as NoteStore,
 			programs: {} as unknown as ProgramsStore,
 			memory: null,

@@ -488,6 +488,18 @@ describe("main branch regressions", () => {
 	});
 
 	test("a committed rename writes itself and the guard clears only after the ack", async () => {
+		settings = parseConfig({
+			providers: {
+				main: { kind: "openai-compatible", baseUrl: "https://api.example.test", auth: "fixture" },
+			},
+			model: "main/test",
+			favorites: ["main/x"],
+			pickerModels: ["main/test", "main/x"],
+			customModels: ["main/custom"],
+			operators: [111],
+			allowedUsers: [111],
+			telegram: { model: "main/test", thinking: "medium" },
+		});
 		await mount();
 		await openAccounts();
 		await openEdit();
@@ -505,6 +517,11 @@ describe("main branch regressions", () => {
 			auth: "fixture",
 		});
 		expect(savedBodies.at(-1)?.providers["main"]).toBeUndefined();
+		expect(savedBodies.at(-1)?.model).toBe("primary/test");
+		expect(savedBodies.at(-1)?.telegram.model).toBe("primary/test");
+		expect(savedBodies.at(-1)?.favorites).toEqual(["primary/x"]);
+		expect(savedBodies.at(-1)?.pickerModels).toEqual(["primary/test", "primary/x"]);
+		expect(savedBodies.at(-1)?.customModels).toEqual(["primary/custom"]);
 		// The write is still in flight — the guard stays armed until the
 		// ack lands the new baseline.
 		expect(lastDirty()).toBe(true);
@@ -513,6 +530,104 @@ describe("main branch regressions", () => {
 		});
 		await waitFor(() => lastDirty() === false, "the guard to clear after the ack");
 		expect(container.textContent).not.toContain("unsaved");
+	});
+
+	test("a rename re-points the already-loaded catalog in the picker", async () => {
+		modelCatalog = [
+			{
+				provider: "main",
+				models: [
+					{ id: "test", name: "Test Model", releaseDate: "2026-01-01" },
+					{ id: "other", name: "Other Model", releaseDate: "2026-01-01" },
+				],
+			},
+		];
+		await mount();
+		await openAccounts();
+		await openEdit();
+		await typeInto(nameInput(), "primary");
+		await blur(nameInput());
+		await waitFor(() => savedBodies.length > 0, "the rename save");
+		await click(
+			[...container.querySelectorAll("button.snav")].find((b) => b.textContent?.includes("Models")),
+		);
+		await click(container.querySelector('[aria-labelledby="appModelLabel"]'));
+		const sheet = container.querySelector(".msheet")!;
+		const rows = [...sheet.querySelectorAll("button.mrow")];
+		expect(rows.some((b) => b.textContent?.includes("primary/other"))).toBe(true);
+		expect(rows.some((b) => b.textContent?.includes("main/other"))).toBe(false);
+	});
+
+	test("removing a provider stops the picker offering its catalog models", async () => {
+		settings = parseConfig({
+			providers: {
+				main: { kind: "openai-compatible", baseUrl: "https://api.example.test", auth: "fixture" },
+				alt: { kind: "openai-compatible", baseUrl: "https://alt.example.test", auth: "fixture" },
+			},
+			model: "main/test",
+			operators: [111],
+			allowedUsers: [111],
+			telegram: { model: "main/test", thinking: "medium" },
+		});
+		modelCatalog = [
+			{
+				provider: "main",
+				models: [
+					{ id: "test", name: "Test Model", releaseDate: "2026-01-01" },
+					{ id: "other", name: "Other Model", releaseDate: "2026-01-01" },
+				],
+			},
+			{
+				provider: "alt",
+				models: [{ id: "test", name: "Alt Test", releaseDate: "2026-01-01" }],
+			},
+		];
+		await mount();
+		await openAccounts();
+		await click(container.querySelector('[aria-label="remove main"]'));
+		await click(
+			[...container.querySelectorAll("button.snav")].find((b) => b.textContent?.includes("Models")),
+		);
+		await click(container.querySelector('[aria-labelledby="appModelLabel"]'));
+		const sheet = container.querySelector(".msheet")!;
+		const rows = [...sheet.querySelectorAll("button.mrow")];
+		expect(rows.some((b) => b.textContent?.includes("alt/test"))).toBe(true);
+		expect(rows.some((b) => b.textContent?.includes("main/other"))).toBe(false);
+	});
+
+	test("removing a provider deletes its models from favorites, the chat list and custom models", async () => {
+		settings = parseConfig({
+			providers: {
+				main: { kind: "openai-compatible", baseUrl: "https://api.example.test", auth: "fixture" },
+				alt: { kind: "openai-compatible", baseUrl: "https://alt.example.test", auth: "fixture" },
+			},
+			model: "alt/test",
+			favorites: ["main/x", "alt/y"],
+			pickerModels: ["main/test", "alt/test"],
+			customModels: ["main/custom"],
+			operators: [111],
+			allowedUsers: [111],
+			telegram: { model: "alt/test", thinking: "medium" },
+		});
+		await mount();
+		await openAccounts();
+		await click(container.querySelector('[aria-label="remove main"]'));
+		await waitFor(() => savedBodies.length > 0, "the removal save");
+		expect(savedBodies.at(-1)?.providers["main"]).toBeUndefined();
+		expect(savedBodies.at(-1)?.favorites).toEqual(["alt/y"]);
+		expect(savedBodies.at(-1)?.pickerModels).toEqual(["alt/test"]);
+		expect(savedBodies.at(-1)?.customModels).toEqual([]);
+	});
+
+	test("a rename to a name with a slash is refused and saves nothing", async () => {
+		await mount();
+		await openAccounts();
+		await openEdit();
+		await typeInto(nameInput(), "alt/custom");
+		await blur(nameInput());
+		expect(container.textContent).toContain("Service names can't contain a slash.");
+		await new Promise((resolve) => setTimeout(resolve, 900));
+		expect(savedBodies).toEqual([]);
 	});
 
 	test("an invalid or unchanged commit restores the name and disarms", async () => {
@@ -538,6 +653,17 @@ describe("main branch regressions", () => {
 	});
 
 	test("removing the provider clears its pending flag — serialized dirty is all that remains", async () => {
+		settings = parseConfig({
+			providers: {
+				main: { kind: "openai-compatible", baseUrl: "https://api.example.test", auth: "fixture" },
+				alt: { kind: "openai-compatible", baseUrl: "https://alt.example.test", auth: "fixture" },
+			},
+			model: "main/test",
+			operators: [111],
+			allowedUsers: [111],
+			telegram: { model: "main/test", thinking: "medium" },
+		});
+		modelCatalog = [{ provider: "alt", models: [{ id: "test", name: "Alt Test", releaseDate: "2026-01-01" }] }];
 		await mount();
 		await openAccounts();
 		await openEdit();
@@ -546,12 +672,42 @@ describe("main branch regressions", () => {
 		await click(container.querySelector('[aria-label="remove main"]'));
 		// The card is gone and its flag cleared — a stuck pending flag would
 		// gate the autosave forever; the removal write itself is the proof.
-		expect(container.querySelector(".chain-card")).toBeNull();
-		expect(container.textContent).toContain("Removed — still referenced");
+		expect(container.querySelector('[aria-label="remove main"]')).toBeNull();
+		expect(container.textContent).not.toContain("Removed — still referenced");
 		expect(container.textContent).not.toContain("still editing");
+		expect(container.textContent).toContain(
+			'App default model and Telegram model still use "main", which is no longer a model service — pick new models.',
+		);
+		await settle(900);
+		expect(savedBodies).toHaveLength(0);
+		await click(
+			[...container.querySelectorAll("button.snav")].find((b) => b.textContent?.includes("Models")),
+		);
+		await click(container.querySelector('[aria-labelledby="appModelLabel"]'));
+		const appSheet = container.querySelector(".msheet");
+		await click(
+			[...appSheet!.querySelectorAll("button.mrow")].find((b) =>
+				b.textContent?.includes("alt/test"),
+			),
+		);
+		expect(container.textContent).toContain(
+			'Telegram model still uses "main", which is no longer a model service — pick a new model.',
+		);
+		await settle(900);
+		expect(savedBodies).toHaveLength(0);
+		await click(container.querySelector('[aria-labelledby="tgModelLabel"]'));
+		const tgSheet = container.querySelector(".msheet");
+		await click(
+			[...tgSheet!.querySelectorAll("button.mrow")].find((b) =>
+				b.textContent?.includes("alt/test"),
+			),
+		);
+		expect(container.textContent).not.toContain("no longer a model service");
 		await waitFor(() => savedBodies.length > 0, "the removal save");
 		await waitFor(() => lastDirty() === false, "the guard to clear after the ack");
-		expect(savedBodies.at(-1)?.providers).toEqual({});
+		expect(savedBodies.at(-1)?.providers["main"]).toBeUndefined();
+		expect(savedBodies.at(-1)?.model).toBe("alt/test");
+		expect(savedBodies.at(-1)?.telegram.model).toBe("alt/test");
 	});
 
 	test("the model sheet searches the catalog by name and picks without typing an id", async () => {
@@ -764,13 +920,12 @@ describe("main branch regressions", () => {
 		);
 		expect(savedBodies.at(-1)?.customModels).toEqual(["main/custom-x"]);
 		expect(card?.querySelector('[aria-label="show main/custom-x in the picker"]')).not.toBeNull();
-		// × is the one exit that forgets — an empty inventory is omitted
-		// from the body entirely.
 		await click(card?.querySelector('[aria-label="remove main/custom-x"]'));
 		await waitFor(
-			() => "customModels" in (savedBodies.at(-1) ?? {}) === false,
+			() => savedBodies.at(-1)?.customModels?.length === 0,
 			"the removal save",
 		);
+		expect(savedBodies.at(-1)?.customModels).toEqual([]);
 		expect(savedBodies.at(-1)?.pickerModels).toEqual([]);
 	});
 
@@ -841,13 +996,10 @@ describe("quiet harbor regressions", () => {
 	// etag) refuses retry — only reload helps; and a failed signature is
 	// never re-fired by the debounce.
 
-	// GET /api/app/settings payload — no providers keeps the thinking-level
-	// lookups away (a "p/m" model with no matching provider resolves to the
-	// full ladder without a fetch).
 	const SETTINGS_BODY = {
 		config: {
 			providers: {},
-			model: "p/m",
+			model: "m",
 			titleModel: "",
 			favorites: [],
 			thinking: "medium",
@@ -855,7 +1007,7 @@ describe("quiet harbor regressions", () => {
 			operators: [1],
 			allowedUsers: [1],
 			telegram: {
-				model: "p/m",
+				model: "m",
 				thinking: "medium",
 				apiRoot: "",
 				dmGapMinutes: 45,

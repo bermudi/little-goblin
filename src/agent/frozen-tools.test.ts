@@ -1,0 +1,215 @@
+import { describe, expect, test } from "bun:test";
+import { tmpdir } from "node:os";
+import type { Config } from "../config-schema.ts";
+import { appAddress } from "../conversation-address.ts";
+import { openTestStore } from "../testkit.ts";
+import { BASH_FILE_WORK_DESCRIPTION } from "./tools/bash.ts";
+import { FETCH_BASH_PAGING } from "./tools/fetch.ts";
+import { NOTE_HISTORY_DESCRIPTION } from "./tools/note.ts";
+import { VISION_BASH_IMAGES } from "./tools/vision.ts";
+import {
+	BASH_ONLY_SOURCE,
+	BOT_TOOL_SOURCE,
+	HANDOVER_TOOL_SOURCE,
+	NOTE_HISTORY_SOURCE,
+	NOTE_PROJECT_RETIREMENT_SOURCE,
+	REQUEST_SECRET_TOOL_SOURCE,
+	declaresNoteHistory,
+	frozenTools,
+	frozenToolsFor,
+	stampFrozenTools,
+} from "./frozen-tools.ts";
+
+const spy = (result: Readonly<Record<string, { description?: unknown } | undefined>> | null) => {
+	let calls = 0;
+	return { lastTurn: () => { calls++; return result; }, calls: () => calls };
+};
+
+describe("frozenTools", () => {
+	test("table", () => {
+		const rows = [
+			{
+				name: "zai without snapshot",
+				engine: "zai",
+				saved: null,
+				last: null,
+				expected: { bot: "open", requestSecret: "open", handover: true, noteHistory: true, noteLegacy: false, fileToolsLegacy: false },
+				calls: 0,
+			},
+			{
+				name: "codex without snapshot",
+				engine: "codex",
+				saved: null,
+				last: null,
+				expected: { bot: "open", requestSecret: "open", handover: true, noteHistory: true, noteLegacy: false, fileToolsLegacy: false },
+				calls: 0,
+			},
+			{
+				name: "zai old snapshot without saved tool wording",
+				engine: "zai",
+				saved: ["SOUL.md"],
+				last: null,
+				expected: { bot: "withheld", requestSecret: "withheld", handover: false, noteHistory: false, noteLegacy: true, fileToolsLegacy: true },
+				calls: 1,
+			},
+			{
+				name: "openai-compatible old snapshot without saved tool wording",
+				engine: "openai-compatible",
+				saved: ["SOUL.md"],
+				last: null,
+				expected: { bot: "withheld", requestSecret: "withheld", handover: false, noteHistory: false, noteLegacy: true, fileToolsLegacy: true },
+				calls: 1,
+			},
+			{
+				name: "codex keeps its append-compatible tools",
+				engine: "codex",
+				saved: ["SOUL.md"],
+				last: null,
+				expected: { bot: "withheld", requestSecret: "open", handover: true, noteHistory: true, noteLegacy: false, fileToolsLegacy: false },
+				calls: 0,
+			},
+			{
+				name: "claude-code keeps its append-compatible tools",
+				engine: "claude-code",
+				saved: ["SOUL.md"],
+				last: null,
+				expected: { bot: "withheld", requestSecret: "open", handover: true, noteHistory: true, noteLegacy: false, fileToolsLegacy: false },
+				calls: 0,
+			},
+			{
+				name: "missing engine preserves legacy declaration but not file wording",
+				engine: undefined,
+				saved: ["SOUL.md"],
+				last: null,
+				expected: { bot: "withheld", requestSecret: "withheld", handover: false, noteHistory: false, noteLegacy: true, fileToolsLegacy: false },
+				calls: 0,
+			},
+			{
+				name: "all frozen markers",
+				engine: "zai",
+				saved: [BOT_TOOL_SOURCE, REQUEST_SECRET_TOOL_SOURCE, NOTE_HISTORY_SOURCE, NOTE_PROJECT_RETIREMENT_SOURCE, HANDOVER_TOOL_SOURCE, BASH_ONLY_SOURCE],
+				last: null,
+				expected: { bot: "kept", requestSecret: "kept", handover: true, noteHistory: true, noteLegacy: false, fileToolsLegacy: false },
+				calls: 0,
+			},
+			{
+				name: "codex bot marker",
+				engine: "codex",
+				saved: [BOT_TOOL_SOURCE],
+				last: null,
+				expected: { bot: "kept", requestSecret: "open", handover: true, noteHistory: true, noteLegacy: false, fileToolsLegacy: false },
+				calls: 0,
+			},
+			{
+				name: "codex request-secret marker",
+				engine: "codex",
+				saved: [REQUEST_SECRET_TOOL_SOURCE],
+				last: null,
+				expected: { bot: "withheld", requestSecret: "kept", handover: true, noteHistory: true, noteLegacy: false, fileToolsLegacy: false },
+				calls: 0,
+			},
+		] as const;
+		for (const row of rows) {
+			const last = spy(row.last);
+			const resolved = frozenTools({ saved: row.saved, engine: row.engine, lastTurn: last.lastTurn });
+			expect({
+				bot: resolved.bot,
+				requestSecret: resolved.requestSecret,
+				handover: resolved.handover,
+				noteHistory: resolved.noteHistory,
+				noteLegacy: resolved.noteLegacy,
+				fileToolsLegacy: resolved.fileToolsLegacy,
+			}, row.name).toEqual(row.expected);
+			expect(last.calls(), row.name).toBe(row.calls);
+		}
+	});
+
+	test("file wording from the last turn suppresses legacy file tools", () => {
+		for (const last of [
+			{ bash: { description: `x${BASH_FILE_WORK_DESCRIPTION}` } },
+			{ fetch: { description: `... ${FETCH_BASH_PAGING} ...` } },
+			{ vision: { description: VISION_BASH_IMAGES } },
+		]) {
+			expect(frozenTools({ saved: ["SOUL.md"], engine: "zai", lastTurn: () => last }).fileToolsLegacy).toBe(false);
+		}
+		expect(frozenTools({
+			saved: ["SOUL.md"],
+			engine: "zai",
+			lastTurn: () => ({ bash: { description: "old wording" }, fetch: { description: 1 } }),
+		}).fileToolsLegacy).toBe(true);
+	});
+
+	test("note markers preserve the two independent note rules", () => {
+		expect(frozenTools({ saved: [NOTE_HISTORY_SOURCE], engine: "zai", lastTurn: () => null }))
+			.toMatchObject({ noteHistory: true, noteLegacy: true });
+		expect(frozenTools({
+			saved: [NOTE_HISTORY_SOURCE, NOTE_PROJECT_RETIREMENT_SOURCE],
+			engine: "zai",
+			lastTurn: () => null,
+		})).toMatchObject({ noteHistory: true, noteLegacy: false });
+	});
+
+	test("reading only bot does not read saved turn wording", () => {
+		const last = spy(null);
+		expect(frozenTools({ saved: ["SOUL.md"], engine: "zai", lastTurn: last.lastTurn }).bot).toBe("withheld");
+		expect(last.calls()).toBe(0);
+	});
+
+	test("stamps the fixed marker order", () => {
+		expect(stampFrozenTools([])).toEqual([
+			"note-edit-history",
+			"note-project-retirement",
+			"handover-tool",
+			"bash-only-file-tools",
+		]);
+		expect(stampFrozenTools(["bash", "mailbox", "request_secret", "bot"])).toEqual([
+			"bot-tool",
+			"request-secret-tool",
+			"mailbox-tool",
+			"note-edit-history",
+			"note-project-retirement",
+			"handover-tool",
+			"bash-only-file-tools",
+		]);
+	});
+
+	test("stamps round-trip through the policy", () => {
+		const tools = frozenTools({ saved: stampFrozenTools(["bot"]), engine: "zai", lastTurn: () => null });
+		expect({
+			bot: tools.bot,
+			requestSecret: tools.requestSecret,
+			handover: tools.handover,
+			noteHistory: tools.noteHistory,
+			noteLegacy: tools.noteLegacy,
+			fileToolsLegacy: tools.fileToolsLegacy,
+		}).toEqual({
+			bot: "kept",
+			requestSecret: "withheld",
+			handover: true,
+			noteHistory: true,
+			noteLegacy: false,
+			fileToolsLegacy: false,
+		});
+	});
+
+	test("detects the frozen note-history wording", () => {
+		expect(declaresNoteHistory(undefined)).toBe(false);
+		expect(declaresNoteHistory(42)).toBe(false);
+		expect(declaresNoteHistory(`x${NOTE_HISTORY_DESCRIPTION}`)).toBe(true);
+		expect(declaresNoteHistory(`${NOTE_HISTORY_DESCRIPTION}x`)).toBe(false);
+	});
+
+	test("reads policy through a real store", () => {
+		const { store } = openTestStore("frozen-tools-");
+		try {
+			const conv = store.resolve(appAddress("frozen-tools"), tmpdir(), { model: "zai/test-model", thinking: "off" });
+			const config = { providers: { zai: { kind: "zai" } } } as unknown as Pick<Config, "providers">;
+			store.savePromptSnapshot(conv.id, "frozen", ["SOUL.md"]);
+			expect(frozenToolsFor(store, conv, config)).toMatchObject({ bot: "withheld", fileToolsLegacy: true });
+			store.clearPromptSnapshot(conv.id);
+			expect(frozenToolsFor(store, conv, config).bot).toBe("open");
+		} finally {
+			store.close();
+		}
+	});
+});

@@ -10,7 +10,7 @@ import { clickConfirm, confirmSheet, confirmText, withLive } from "./testkit.ts"
 import { MessageParts } from "./chat/MessageParts.tsx";
 import { placeSentMedia } from "./chat/sentMedia.ts";
 import { FoldMark, messageText, unlandedMeta } from "./chat/MetaLine.tsx";
-import { appendQuote, QuoteFab, quoteSpeaker } from "./chat/QuoteFab.tsx";
+import { QuoteFab, quoteSpeaker } from "./chat/QuoteFab.tsx";
 import { ContextGauge, contextCount } from "./chat/ContextGauge.tsx";
 import { Composer } from "./chat/Composer.tsx";
 import { boxView } from "./chat/MessageBox.tsx";
@@ -2798,6 +2798,386 @@ describe("ChatView stop returns waiting input (issue #941)", () => {
     expect(notSentSection?.textContent).toContain("lost text");
   });
 
+  test("a failed stop alert clears when the server says the turn ended, and stays cleared", async () => {
+    const encoder = new TextEncoder();
+    let send: (event: string) => void = () => {};
+    const eventsStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"type":"state","live":true}\n\n'));
+        send = (event) => controller.enqueue(encoder.encode(`data: ${event}\n\n`));
+      },
+    });
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages"))
+          return jsonResponse({ messages: [], ratings: [], rateableMessageIds: [] });
+        if (url.endsWith("/events"))
+          return new Response(eventsStream, {
+            headers: { "content-type": "text/event-stream" },
+          });
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url.endsWith("/pending")) return jsonResponse({ items: [] });
+        if (url.endsWith("/stop"))
+          return jsonResponse({ error: "stop exploded" }, 500);
+        return configResponse();
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    const alertText = () => dom.container.textContent ?? "";
+    await mountChat();
+    await waitFor(
+      () => dom.container.querySelector(".stop-btn") !== null,
+    );
+    await act(async () => {
+      (dom.container.querySelector(".stop-btn") as HTMLElement).click();
+    });
+    await waitFor(() => alertText().includes("Stop request failed"));
+    await act(async () => {
+      send('{"type":"turn-end"}');
+    });
+    await waitFor(
+      () => dom.container.querySelector(".stop-btn") === null,
+    );
+    expect(alertText()).not.toContain("Stop request failed");
+    await act(async () => {
+      send('{"type":"turn-start","elapsedMs":0}');
+    });
+    await waitFor(
+      () => dom.container.querySelector(".stop-btn") !== null,
+    );
+    expect(alertText()).not.toContain("Stop request failed");
+  });
+
+  test("a stop answer lost after the turn ended never shows the failed stop alert", async () => {
+    const encoder = new TextEncoder();
+    let send: (event: string) => void = () => {};
+    const eventsStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"type":"state","live":true}\n\n'));
+        send = (event) => controller.enqueue(encoder.encode(`data: ${event}\n\n`));
+      },
+    });
+    let rejectStop!: (reason: unknown) => void;
+    const stopAnswer = new Promise<Response>((_, reject) => {
+      rejectStop = reject;
+    });
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages"))
+          return jsonResponse({ messages: [], ratings: [], rateableMessageIds: [] });
+        if (url.endsWith("/events"))
+          return new Response(eventsStream, {
+            headers: { "content-type": "text/event-stream" },
+          });
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url.endsWith("/pending")) return jsonResponse({ items: [] });
+        if (url.endsWith("/stop")) return stopAnswer;
+        return configResponse();
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    const alertText = () => dom.container.textContent ?? "";
+    await mountChat();
+    await waitFor(
+      () => dom.container.querySelector(".stop-btn") !== null,
+    );
+    await act(async () => {
+      (dom.container.querySelector(".stop-btn") as HTMLElement).click();
+    });
+    await act(async () => {
+      send('{"type":"turn-end"}');
+    });
+    await waitFor(
+      () => dom.container.querySelector(".stop-btn") === null,
+    );
+    await act(async () => {
+      rejectStop(new TypeError("Failed to fetch"));
+      await stopAnswer.catch(() => {});
+    });
+    expect(alertText()).not.toContain("Stop request failed");
+  });
+
+  test("a stop that fails before the server reports the new turn shows the alert until the turn ends", async () => {
+    const encoder = new TextEncoder();
+    let send: (event: string) => void = () => {};
+    const eventsStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"type":"state","live":false}\n\n'));
+        send = (event) => controller.enqueue(encoder.encode(`data: ${event}\n\n`));
+      },
+    });
+    let chatPosts = 0;
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages"))
+          return jsonResponse({ messages: [], ratings: [], rateableMessageIds: [] });
+        if (url.endsWith("/events"))
+          return new Response(eventsStream, {
+            headers: { "content-type": "text/event-stream" },
+          });
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url.endsWith("/pending")) return jsonResponse({ items: [] });
+        if (url.endsWith("/stop")) throw new TypeError("Failed to fetch");
+        if (url === "/api/app/chat") {
+          chatPosts++;
+          return jsonResponse({ submitted: true }, 202);
+        }
+        return configResponse();
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    const alertText = () => dom.container.textContent ?? "";
+    await mountChat();
+    await waitFor(() => dom.container.querySelector(".message-box-wrap") !== null);
+    await act(async () => {
+      const el = dom.container.querySelector(".message-box-wrap");
+      const v = el === null ? undefined : boxView(el);
+      v?.focus();
+      v?.dispatch(v.state.tr.insertText("early stop"));
+    });
+    await act(async () => {
+      dom.container
+        .querySelector("form.composer")!
+        .dispatchEvent(
+          new dom.win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event,
+        );
+    });
+    await waitFor(() => chatPosts === 1 && dom.container.querySelector(".stop-btn") !== null);
+    await act(async () => {
+      (dom.container.querySelector(".stop-btn") as HTMLElement).click();
+    });
+    await waitFor(() => alertText().includes("Stop request failed"));
+    await act(async () => {
+      send('{"type":"turn-start","elapsedMs":0}');
+    });
+    expect(dom.container.querySelector(".stop-btn")).not.toBeNull();
+    expect(alertText()).toContain("Stop request failed");
+    await act(async () => {
+      send('{"type":"turn-end"}');
+    });
+    await waitFor(() => dom.container.querySelector(".stop-btn") === null);
+    expect(alertText()).not.toContain("Stop request failed");
+  });
+
+  test("a stop that fails after only the resumed stream was cancelled still shows the alert", async () => {
+    const encoder = new TextEncoder();
+    const eventsStream = new ReadableStream<Uint8Array>({ start() {} });
+    let rejectStop!: (reason: unknown) => void;
+    const stopAnswer = new Promise<Response>((_, reject) => {
+      rejectStop = reject;
+    });
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages"))
+          return jsonResponse({
+            messages: [{ id: "u", role: "user", parts: [{ type: "text", text: "hello" }] }],
+            ratings: [],
+            rateableMessageIds: [],
+          });
+        if (url.endsWith("/events"))
+          return new Response(eventsStream, {
+            headers: { "content-type": "text/event-stream" },
+          });
+        if (url.endsWith("/stream"))
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start(c) {
+                c.enqueue(
+                  encoder.encode(
+                    'data: {"type":"start","messageId":"a"}\n\n' +
+                      'data: {"type":"text-start","id":"t"}\n\n' +
+                      'data: {"type":"text-delta","id":"t","delta":"working"}\n\n',
+                  ),
+                );
+              },
+            }),
+            {
+              headers: {
+                "content-type": "text/event-stream",
+                "x-vercel-ai-ui-message-stream": "v1",
+              },
+            },
+          );
+        if (url.endsWith("/pending")) return jsonResponse({ items: [] });
+        if (url.endsWith("/stop")) return stopAnswer;
+        return configResponse();
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    const alertText = () => dom.container.textContent ?? "";
+    await mountChat();
+    await waitFor(
+      () => alertText().includes("working") && dom.container.querySelector(".stop-btn") !== null,
+    );
+    await act(async () => {
+      (dom.container.querySelector(".stop-btn") as HTMLElement).click();
+    });
+    await waitFor(() => dom.container.querySelector(".stop-btn") === null);
+    await act(async () => {
+      rejectStop(new TypeError("Failed to fetch"));
+      await stopAnswer.catch(() => {});
+    });
+    await waitFor(() => alertText().includes("Stop request failed"));
+  });
+
+  for (const failFirst of [false, true]) {
+    test(`two overlapping stops where one succeeds leave no alert (${failFirst ? "failure" : "success"} lands first)`, async () => {
+      const encoder = new TextEncoder();
+      const eventsStream = new ReadableStream<Uint8Array>({ start() {} });
+      const stopAnswers: { resolve(r: Response): void; reject(e: unknown): void }[] = [];
+      globalThis.fetch = Object.assign(
+        async (input: RequestInfo | URL) => {
+          const url =
+            typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+          if (url.endsWith("/messages"))
+            return jsonResponse({
+              messages: [{ id: "u", role: "user", parts: [{ type: "text", text: "hello" }] }],
+              ratings: [],
+              rateableMessageIds: [],
+            });
+          if (url.endsWith("/events"))
+            return new Response(eventsStream, {
+              headers: { "content-type": "text/event-stream" },
+            });
+          if (url.endsWith("/stream"))
+            return new Response(
+              new ReadableStream<Uint8Array>({
+                start(c) {
+                  c.enqueue(
+                    encoder.encode(
+                      'data: {"type":"start","messageId":"a"}\n\n' +
+                        'data: {"type":"text-start","id":"t"}\n\n' +
+                        'data: {"type":"text-delta","id":"t","delta":"working"}\n\n',
+                    ),
+                  );
+                },
+              }),
+              {
+                headers: {
+                  "content-type": "text/event-stream",
+                  "x-vercel-ai-ui-message-stream": "v1",
+                },
+              },
+            );
+          if (url.endsWith("/pending")) return jsonResponse({ items: [] });
+          if (url.endsWith("/stop"))
+            return new Promise<Response>((resolve, reject) => {
+              stopAnswers.push({ resolve, reject });
+            });
+          return configResponse();
+        },
+        { preconnect: dom.realFetch.preconnect },
+      );
+      const alertText = () => dom.container.textContent ?? "";
+      await mountChat();
+      await waitFor(
+        () => alertText().includes("working") && dom.container.querySelector(".stop-btn") !== null,
+      );
+      await act(async () => {
+        const button = dom.container.querySelector(".stop-btn") as HTMLElement;
+        button.click();
+        button.click();
+      });
+      await waitFor(() => stopAnswers.length === 2);
+      const fail = async () => {
+        await act(async () => {
+          stopAnswers[0]!.reject(new TypeError("Failed to fetch"));
+        });
+      };
+      const succeed = async () => {
+        await act(async () => {
+          stopAnswers[1]!.resolve(jsonResponse({ stopped: true, settled: true, notSent: [] }));
+        });
+      };
+      if (failFirst) {
+        await fail();
+        await waitFor(() => alertText().includes("Stop request failed"));
+        await succeed();
+      } else {
+        await succeed();
+        await fail();
+      }
+      await waitFor(() => !alertText().includes("Stop request failed"));
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 50));
+      });
+      expect(alertText()).not.toContain("Stop request failed");
+    });
+  }
+
+  test("a failed stop alert ends with its turn when a queued follow-up starts at once", async () => {
+    const encoder = new TextEncoder();
+    let send: (event: string) => void = () => {};
+    const eventsStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"type":"state","live":true}\n\n'));
+        send = (event) => controller.enqueue(encoder.encode(`data: ${event}\n\n`));
+      },
+    });
+    let rejectLateStop!: (reason: unknown) => void;
+    let stops = 0;
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages"))
+          return jsonResponse({ messages: [], ratings: [], rateableMessageIds: [] });
+        if (url.endsWith("/events"))
+          return new Response(eventsStream, {
+            headers: { "content-type": "text/event-stream" },
+          });
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url.endsWith("/pending")) return jsonResponse({ items: [] });
+        if (url.endsWith("/stop")) {
+          stops++;
+          if (stops === 1) throw new TypeError("Failed to fetch");
+          return new Promise<Response>((_, reject) => {
+            rejectLateStop = reject;
+          });
+        }
+        return configResponse();
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    const alertText = () => dom.container.textContent ?? "";
+    await mountChat();
+    await waitFor(() => dom.container.querySelector(".stop-btn") !== null);
+    await act(async () => {
+      (dom.container.querySelector(".stop-btn") as HTMLElement).click();
+    });
+    await waitFor(() => alertText().includes("Stop request failed"));
+    await act(async () => {
+      send('{"type":"turn-end"}');
+      send('{"type":"turn-start","elapsedMs":0}');
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(dom.container.querySelector(".stop-btn")).not.toBeNull();
+    expect(alertText()).not.toContain("Stop request failed");
+    await act(async () => {
+      (dom.container.querySelector(".stop-btn") as HTMLElement).click();
+    });
+    await waitFor(() => stops === 2);
+    await act(async () => {
+      send('{"type":"turn-end"}');
+      send('{"type":"turn-start","elapsedMs":0}');
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    await act(async () => {
+      rejectLateStop(new TypeError("Failed to fetch"));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(dom.container.querySelector(".stop-btn")).not.toBeNull();
+    expect(alertText()).not.toContain("Stop request failed");
+  });
+
   test("a failed delete after stop keeps the text in the box and the row Not sent", async () => {
     const encoder = new TextEncoder();
     const message = userMsg("m1", "kept text");
@@ -3589,7 +3969,7 @@ describe("ChatView edit and branch", () => {
     });
   };
 
-  test("edit moves, adds and removes chips while preserving kept parts", async () => {
+  test("edit moves and removes chips while preserving kept parts, with no note picker", async () => {
     const chatPosts: { editMessageId?: string; message: UIMessage }[] = [];
     const original: UIMessage = {
       id: "u-inline-edit",
@@ -3624,24 +4004,6 @@ describe("ChatView edit and branch", () => {
           });
         }
         if (url.endsWith("/stream")) return new Response(null, { status: 204 });
-        if (url.startsWith("/api/app/notes")) {
-          return jsonResponse({
-            notes: [
-              {
-                id: "n-added",
-                projectId: null,
-                title: "Added",
-                rev: 1,
-                stateRev: 1,
-                pinnedAt: null,
-                archivedAt: null,
-                updatedAt: "2026-01-01T00:00:00Z",
-                preview: "",
-              },
-            ],
-            truncated: false,
-          });
-        }
         if (url === "/api/app/chat") {
           const body = JSON.parse(String(init?.body)) as {
             editMessageId?: string;
@@ -3699,13 +4061,7 @@ describe("ChatView edit and branch", () => {
     );
     expect(remove).not.toBeNull();
     await act(async () => (remove as unknown as { click(): void } | undefined)?.click());
-    await act(async () => {
-      dom.container.querySelector<HTMLButtonElement>('.msg-edit button[aria-label="Attach a note"]')?.click();
-    });
-    await settle(() => dom.container.querySelector('.note-pick-list [data-value="n-added"]') !== null);
-    await act(async () => {
-      dom.container.querySelector<HTMLButtonElement>('.note-pick-list [data-value="n-added"] button')?.click();
-    });
+    expect(dom.container.querySelector('.msg-edit button[aria-label="Attach a note"]')).toBeNull();
     await act(async () => {
       dom.container.querySelector<HTMLButtonElement>(".msg-edit-actions .primary")?.click();
     });
@@ -3713,9 +4069,7 @@ describe("ChatView edit and branch", () => {
     expect(chatPosts).toHaveLength(1);
     expect(chatPosts[0]?.editMessageId).toBe("u-inline-edit");
     expect(chatPosts[0]?.message.parts).toEqual([
-      { type: "text", text: "Look  at " },
-      { type: "data-note", data: { id: "n-added", title: "Added", inline: true } },
-      { type: "text", text: " please" },
+      { type: "text", text: "Look  at  please" },
       { type: "data-note", data: { id: "n-old", title: "Budget", inline: true } },
       { type: "data-context", data: { id: "ctx-1", keep: true } },
     ]);
@@ -3860,6 +4214,49 @@ describe("ChatView edit and branch", () => {
     expect(dom.container.querySelector(".msg.user")?.textContent).toContain("original");
     expect(dom.container.querySelector(".msg.user")?.textContent).not.toContain("changed draft");
     expect(sends).toBe(0);
+  });
+
+  test("Escape in a quote comment closes only the comment and keeps the message edit", async () => {
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages")) return jsonResponse({
+          messages: [userMsg("u-quote-edit", "original")],
+          ratings: [],
+          rateableMessageIds: [],
+        });
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        return jsonResponse(configFallback());
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    await mountChat();
+    await settle(() => dom.container.querySelector(".msg.user") !== null);
+    await act(async () => {
+      dom.container.querySelector<HTMLButtonElement>('button[aria-label="Edit message"]')?.click();
+    });
+    const editor = dom.container.querySelector<HTMLElement>('[aria-label="Edit message"]');
+    if (editor === null) throw new Error("No message editor");
+    await setText(editor, "unsaved message edit");
+    const clipboard = new dom.win.DataTransfer();
+    clipboard.setData("text/html", `<span data-goblin-chip='{"kind":"quote","id":"q1","text":"earlier reply","speaker":"assistant"}'>earlier reply</span>`);
+    await act(async () => {
+      editor.dispatchEvent(new dom.win.ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: clipboard }) as unknown as Event);
+    });
+    await act(async () => {
+      editor.querySelector<HTMLButtonElement>('[aria-label="Add quote comment"]')?.click();
+    });
+    const field = dom.win.document.querySelector('textarea[aria-label="Quote comment"]');
+    if (field === null) throw new Error("No quote comment field");
+    await act(async () => {
+      const enter = new dom.win.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+      field.dispatchEvent(enter);
+      expect(enter.defaultPrevented).toBe(false);
+      field.dispatchEvent(new dom.win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(dom.container.querySelector(".msg-edit")?.textContent ?? "").toContain("unsaved message edit");
+    expect(editor.querySelectorAll(".goblin-chip")).toHaveLength(1);
+    expect(dom.win.document.querySelector('textarea[aria-label="Quote comment"]')).toBeNull();
   });
 
   test("edit opens the bubble editor, confirms the dropped tail, and sends the durable id", async () => {
@@ -4862,110 +5259,6 @@ describe("FoldMark", () => {
   });
 });
 
-// The note picker is a floating panel — an outside press or Escape
-// puts it away; a press on the panel or its opener does not (the
-// opener's own click does the toggling).
-describe("NotePicker dismissal", () => {
-  const dom = mountDom();
-
-  const jsonResponse = (body: unknown, status = 200): Response =>
-    new Response(JSON.stringify(body), {
-      status,
-      headers: { "content-type": "application/json" },
-    });
-
-  test("an outside press closes it; the panel and its opener are exempt", async () => {
-    globalThis.fetch = Object.assign(
-      async (input: RequestInfo | URL) => {
-        const url =
-          typeof input === "string"
-            ? input
-            : input instanceof URL
-              ? input.href
-              : input.url;
-        if (url.startsWith("/api/app/notes"))
-          return jsonResponse({ notes: [], truncated: false });
-        if (url.endsWith("/messages"))
-          return jsonResponse({
-            messages: [],
-            ratings: [],
-            rateableMessageIds: [],
-          });
-        return new Response(JSON.stringify({ error: "unexpected" }), {
-          status: 404,
-        });
-      },
-      { preconnect: dom.realFetch.preconnect },
-    );
-    dom.root = createRoot(dom.container);
-    await act(async () =>
-      dom.root?.render(
-        <ChatView
-          token={null}
-          conversationId="app/chat-01"
-          title={null}
-          seed={null}
-          onSeeded={() => {}}
-        />,
-      ),
-    );
-    const opener = () =>
-      dom.container.querySelector(
-        "button[aria-label='Attach a note']",
-      ) as HTMLButtonElement | null;
-    for (let i = 0; i < 100 && opener() === null; i++) {
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 15));
-      });
-    }
-    const pick = () => dom.container.querySelector(".note-pick");
-
-    await act(async () => {
-      opener()!.click();
-    });
-    expect(pick()).not.toBeNull();
-
-    // Inside the panel is not outside.
-    await act(() =>
-      pick()!
-        .querySelector("input")!
-        .dispatchEvent(
-          new dom.win.Event("pointerdown", {
-            bubbles: true,
-          }) as unknown as Event,
-        ),
-    );
-    expect(pick()).not.toBeNull();
-
-    // The opener's press is exempt — its click does the toggling.
-    await act(() =>
-      opener()!.dispatchEvent(
-        new dom.win.Event("pointerdown", { bubbles: true }) as unknown as Event,
-      ),
-    );
-    expect(pick()).not.toBeNull();
-
-    await act(() =>
-      dom.win.document.body.dispatchEvent(
-        new dom.win.Event("pointerdown", { bubbles: true }),
-      ),
-    );
-    expect(pick()).toBeNull();
-
-    // Escape puts it away too.
-    await act(async () => {
-      opener()!.click();
-    });
-    expect(pick()).not.toBeNull();
-    await act(() =>
-      dom.win.document.dispatchEvent(
-        new dom.win.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
-      ),
-    );
-    expect(pick()).toBeNull();
-  });
-});
-
 // The reconcile merge — union by id, nothing dropped: store arrivals
 // land, a live local tail survives.
 describe("mergeTranscript", () => {
@@ -5076,41 +5369,6 @@ describe("rewindTranscript", () => {
   });
 });
 
-describe("appendQuote", () => {
-  test("an empty draft becomes the blockquote plus room to reply", () => {
-    expect(appendQuote("", "AGENTS.md is capped")).toBe(
-      "> AGENTS.md is capped\n\n",
-    );
-  });
-
-  test("quotes stack with a blank line between them and the reply", () => {
-    expect(appendQuote("> first\n\nabout that", "second")).toBe(
-      "> first\n\nabout that\n\n> second\n\n",
-    );
-  });
-
-  test("multi-line selections quote every line", () => {
-    expect(appendQuote("", "line one\n\nline two")).toBe(
-      "> line one\n>\n> line two\n\n",
-    );
-  });
-
-  // The annotation line above the block is the proven #182 layout —
-  // memory extraction and Goblin in chat both read whose words the
-  // quote holds.
-  test("an assistant quote names Goblin above the block (#182)", () => {
-    expect(appendQuote("", "deploy on friday", "assistant")).toBe(
-      "[quoting Goblin's earlier reply]\n> deploy on friday\n\n",
-    );
-  });
-
-  test("an operator self-quote names the operator, not Goblin (#182)", () => {
-    expect(appendQuote("", "my earlier words", "user")).toBe(
-      "[quoting the operator's earlier message]\n> my earlier words\n\n",
-    );
-  });
-});
-
 // Speaker attribution rides on the message bubble's class — the QuoteFab
 // resolves it from the selection's position in the transcript DOM (#182).
 describe("quoteSpeaker (happy-dom)", () => {
@@ -5148,6 +5406,7 @@ describe("QuoteFab source id (happy-dom)", () => {
   const dom = mountDom();
   test("onQuote receives the selected bubble's message id", async () => {
     const transcript = document.createElement("div");
+    transcript.getBoundingClientRect = () => new dom.win.DOMRect(0, 0, 320, 500);
     const fabHost = document.createElement("div");
     dom.container.append(transcript, fabHost);
     const bubble = document.createElement("div");
@@ -5179,9 +5438,64 @@ describe("QuoteFab source id (happy-dom)", () => {
       const button = fabHost.querySelector(".quote-fab") as HTMLButtonElement | null;
       expect(button).not.toBeNull();
       await act(async () => { button?.click(); });
-      expect(calls[0]?.[2]).toBe("reply-7");
+      expect(calls).toEqual([["selected words", "assistant", "reply-7"]]);
     } finally {
       if (originalGetClientRects === undefined) delete (rangePrototype as unknown as { getClientRects?: unknown }).getClientRects;
+      else Object.defineProperty(rangePrototype, "getClientRects", originalGetClientRects);
+    }
+  });
+
+  test("a bottom-edge touch quote waits for the gesture and selection changes to settle before docking", async () => {
+    const transcript = document.createElement("div");
+    const fabHost = document.createElement("div");
+    const isDocked = () => fabHost.querySelector("[data-docked]") !== null;
+    transcript.getBoundingClientRect = () => new dom.win.DOMRect(0, 0, 320, isDocked() ? 464 : 500);
+    const text = document.createTextNode("adjusting the selection");
+    transcript.append(text);
+    dom.container.append(transcript, fabHost);
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    const rangePrototype = dom.win.Range.prototype;
+    const originalGetClientRects = Object.getOwnPropertyDescriptor(rangePrototype, "getClientRects");
+    Object.defineProperty(rangePrototype, "getClientRects", {
+      configurable: true,
+      value: () => [new dom.win.DOMRect(10, 460, 180, 20)],
+    });
+    const touch = (type: "touchstart" | "touchend") => {
+      const event = new Event(type, { bubbles: true });
+      Object.defineProperty(event, "touches", { value: type === "touchstart" ? [{}] : [] });
+      transcript.dispatchEvent(event);
+    };
+    const ref = { current: transcript };
+    try {
+      await act(async () => {
+        dom.root = createRoot(fabHost);
+        dom.root.render(<QuoteFab root={ref} onQuote={() => {}} />);
+      });
+      const dock = fabHost.querySelector<HTMLElement>(".quote-dock");
+      if (dock === null) throw new Error("No quote dock");
+      dock.getBoundingClientRect = () => isDocked()
+        ? new dom.win.DOMRect(0, 464, 320, 36)
+        : new dom.win.DOMRect(0, 500, 320, 0);
+      await act(async () => {
+        touch("touchstart");
+        document.getSelection()?.addRange(range);
+        document.dispatchEvent(new Event("selectionchange"));
+      });
+      expect(isDocked()).toBe(false);
+      await act(async () => { await Bun.sleep(250); });
+      expect(isDocked()).toBe(false);
+      expect(transcript.scrollTop).toBe(0);
+      await act(async () => {
+        touch("touchend");
+        document.dispatchEvent(new Event("selectionchange"));
+      });
+      expect(isDocked()).toBe(false);
+      await act(async () => { await Bun.sleep(250); });
+      expect(isDocked()).toBe(true);
+      expect(transcript.scrollTop).toBe(22);
+    } finally {
+      if (originalGetClientRects === undefined) Reflect.deleteProperty(rangePrototype, "getClientRects");
       else Object.defineProperty(rangePrototype, "getClientRects", originalGetClientRects);
     }
   });
@@ -5323,6 +5637,60 @@ describe("AttachmentChip audio", () => {
     expect(player?.getAttribute("controls")).not.toBeNull();
     expect(player?.getAttribute("src")).toContain("blob:");
     expect(seen[0]).toContain("/api/app/attachments/voice-1-voice-note.ogg");
+  });
+});
+
+describe("MessageParts private key request", () => {
+  const dom = mountDom();
+
+  test("a copied request has no form in a branch, including while its scope is checked", async () => {
+    const id = "76d21304-dcc0-41a5-a3ff-36dae1147a2c";
+    const parts: UIMessage["parts"] = [{
+      type: "tool-request_secret",
+      toolCallId: "key-call",
+      state: "output-available",
+      input: { name: "Weather service" },
+      output: { id },
+    }];
+    const branchStatus = Promise.withResolvers<Response>();
+    const calls: { conversationId: string | null; method: string; body: string }[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://127.0.0.1");
+      if (url.pathname === "/api/app/attention") return Response.json({ items: [], unavailable: [] });
+      expect(url.pathname).toBe(`/api/app/task-secrets/${id}`);
+      const conversationId = url.searchParams.get("conversationId");
+      calls.push({ conversationId, method: init?.method ?? "GET", body: String(init?.body ?? "") });
+      if (conversationId === "app/branch") return branchStatus.promise;
+      return Response.json({ state: init?.method === "POST" ? "dismissed" : "open" });
+    }) as typeof fetch;
+    dom.root = createRoot(dom.container);
+    const render = (conversationId: string) => act(async () => {
+      dom.root?.render(withLive(<MessageParts parts={parts} conversationId={conversationId} />));
+    });
+
+    await render("app/original");
+    expect(dom.container.querySelector('input[type="password"]')).not.toBeNull();
+    await render("app/branch");
+    expect(dom.container.querySelector("form, button")).toBeNull();
+    await act(async () => {
+      branchStatus.resolve(Response.json({ code: "other-chat", error: "This request belongs to another chat." }, { status: 403 }));
+    });
+    expect(dom.container.textContent).toContain("This request belongs to another chat.");
+    expect(dom.container.querySelector("form, button")).toBeNull();
+    expect(calls).toEqual([
+      { conversationId: "app/original", method: "GET", body: "" },
+      { conversationId: "app/branch", method: "GET", body: "" },
+    ]);
+
+    await render("app/original");
+    const dismiss = dom.container.querySelector(".secret-request .ask-dismiss");
+    expect(dismiss).not.toBeNull();
+    await act(async () => {
+      dismiss?.dispatchEvent(new dom.win.MouseEvent("click", { bubbles: true }) as unknown as Event);
+    });
+    expect(calls.filter((call) => call.method === "POST")).toEqual([
+      { conversationId: "app/original", method: "POST", body: '{"action":"dismiss"}' },
+    ]);
   });
 });
 
@@ -6258,10 +6626,10 @@ describe("composer staged memory toggle (happy-dom)", () => {
     expect(toggled()).toBe(true);
   });
 
-  test("a memory-off project locks the toggle excluded and disabled", async () => {
-    const toggled = await mount({ excluded: true, locked: true });
-    expect(knob()?.textContent).toBe("memory off");
-    expect(knob()?.getAttribute("title")).toBe("This project's memory is off");
+  test("the waiting composer cannot change memory before the chat starts", async () => {
+    const toggled = await mount({ excluded: false, locked: true });
+    expect(knob()?.textContent).toBe("memory on");
+    expect(knob()?.getAttribute("title")).toBe("Memory settings are available after the chat starts");
     expect((knob() as HTMLButtonElement | null)?.disabled).toBe(true);
     await click(knob());
     expect(toggled()).toBeNull();

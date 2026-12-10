@@ -331,7 +331,14 @@ describe("quote chips", () => {
 		]);
 	});
 
-	test("notes follow quotes and adjacent quotes have one blank line", () => {
+	test("a self-quote keeps the operator annotation and puts the comment outside the quote", () => {
+		const quote: Chip = { kind: "quote", id: "q1", text: "line one\n\nline two", speaker: "user", comment: "still true" };
+		expect(draftToParts(draft([chip(quote)]))).toEqual([
+			{ type: "text", text: "[quoting the operator's earlier message]\n> line one\n>\n> line two\n\nstill true" },
+		]);
+	});
+
+	test("comments follow quotes and adjacent quotes have one blank line", () => {
 		const a: Chip = { kind: "quote", id: "q1", text: "x", speaker: null, comment: "too slow" };
 		const b: Chip = { kind: "quote", id: "q2", text: "y", speaker: null };
 		expect(draftToParts(draft([chip(a)]))).toEqual([{ type: "text", text: "> x\n\ntoo slow" }]);

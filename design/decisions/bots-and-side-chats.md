@@ -46,6 +46,25 @@ main bot, bots with one job each, and no projects.
   3. After 5 handovers in a row without the operator, the chain stops and
      asks the operator.
   4. Every handover shows in the chats of both bots.
+- **Handover delivery and stops (operator, 2026-11-28, #1004).** The
+  `handover` tool lists bot names and IDs, and sends a work request to a
+  bot's main chat. Little Goblin receives it in its current main-chat
+  conversation. The sender's card stays in the chat that sent it. The
+  receiving chat appends the request as bot text, not operator authority;
+  it does not rewrite earlier model input or ring the operator for each
+  background reply. The sixth attempted handover
+  opens one question in the sending chat and marks it Needs you. The
+  intended receiver gets no card or turn. The operator can start a
+  fresh chain by replying; the refused request never sends on its own.
+  Editing or retrying text does not undo a handover or remove its card.
+  On model routes that resend every tool declaration, an older chat can
+  receive requests immediately but gets the send tool at its next prompt
+  snapshot rebuild. Codex and Claude Code can add the tool without that wait.
+- A chain counts all accepted handovers from the same work, including ones
+  sent in parallel or from different bots. The check and both chat records
+  commit together, before the receiving bot runs. Independent scheduled
+  runs and watches start their own chains. A watch set during a turn keeps
+  the chain of the work that set it, even if it fires after other work.
 - **Group chats stay out.**
 - **[Goals](../../GLOSSARY.md#goal) come after the first bot.** Bots are
   designed so they can update a goal's status line.
@@ -53,8 +72,11 @@ main bot, bots with one job each, and no projects.
   Goblin. Project chats become ordinary chats, so they also become side
   chats of Little Goblin, and the Archive page needs no change. A project
   the operator names becomes a bot instead, and its chats become that bot's
-  side chats. A project's instructions become the instructions of the bot
-  it turns into; when it turns into side chats, they are kept as a note.
+  side chats. The bot starts with a fresh, empty main chat (operator,
+  2026-11-28, #1003). A project's instructions become the instructions of
+  the bot it turns into; otherwise they are kept as a Little Goblin note.
+  Project notes move to the same owner as the chats. Pins stay if the chat
+  can still reach the note, and otherwise show one loss notice.
   A moved chat keeps what its project gave it:
   - **Memory.** A chat that the project kept out of memory stays out. The
     operator can turn memory on for each chat later.
@@ -68,7 +90,9 @@ main bot, bots with one job each, and no projects.
 
 Operator rulings, 2026-11-27 (#983). An active Little Goblin side chat
 becomes a bot's main chat. Conversion keeps the conversation ID, history,
-model settings, working directory and system prompt snapshot. Use the chat
+model settings, working directory and system prompt snapshot. It drops the
+bot-proposal tool, since only Little Goblin may propose a bot: one cold reply
+on routes that resend the tool list (operator, 2026-12-06, #1059). Use the chat
 title as the suggested bot name. When the bot starts a fresh conversation,
 it uses the app's model and thinking defaults unless overridden, a dedicated
 bot folder, and the bot's instructions, initially blank. Later changes to
@@ -110,5 +134,29 @@ Goblin and retires the bot ID. Converting the chat again creates a new bot ID.
   wall needs a sandbox (same as one-assistant).
 - A closed bot hides its side chats. The mark on its row is what keeps their
   work visible, so a missing mark is a bug, not a style issue.
-- Goblin's profile pages (Status, Memory, Skills, Log) need a place on
-  Little Goblin's bot page. Not designed yet.
+
+### Bot pages and new bots
+
+Operator rulings, 2026-11-28 (#1005). The chat header and right panel link
+to **Bot page**. A custom bot's page has Settings and Memory; its settings
+hold the display name, default model and thinking, instructions, and the
+folder path. A converted chat can move back while eligible. Little Goblin
+shows the app defaults and links to its operator files, and has the
+existing Status, Memory, Skills and Log pages under the same header.
+
+The right panel has Activity, Scheduled, Memory and Library. **Needs you**
+still covers all bots. A custom bot's Memory shows `MEMORY.md` in its
+folder; a new prompt snapshot takes a bounded copy, just like `USER.md`.
+Little Goblin's Memory shows recent Hindsight entries. A custom bot can
+start a side chat with its own defaults. Its main chat uses Little Goblin's
+quiet-gap rule and **New conversation** action (#1006). A fresh conversation
+takes the bot's current defaults, instructions and memory; earlier
+conversations keep their own history and prompt. Wakes from any of the
+bot's main conversations join its latest one, not another bot or a side chat.
+
+**Ask Little Goblin for a new bot** sends a request to its current main
+conversation. The `bot` tool records a proposal for the operator to
+approve or decline; it does not create a bot. Approval creates its folder
+and empty main chat. A conversation whose prompt was frozen before the
+tool became available keeps its original declaration. The app asks the
+operator to start a fresh main conversation instead of doing it for them.

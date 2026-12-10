@@ -17,6 +17,7 @@ import {
 } from "../agent/tool-declarations.ts";
 import { INSERTS_PART } from "../agent/turn-inserts.ts";
 import { setLogFile } from "../log.ts";
+import { HANDOVER_PART, HANDOVER_STOP_PART, HANDOVER_OPERATOR_PART } from "../handover-message.ts";
 import type { RecallContext } from "../memory/mod.ts";
 import {
 	buildModelView,
@@ -88,6 +89,29 @@ const build = async (
 	});
 
 describe("the model view", () => {
+	test("an arriving handover appends instead of merging with the previous user input", async () => {
+		const first = user("operator", "A request from the operator");
+		const tagged = { ...first, parts: [...first.parts, { type: HANDOVER_OPERATOR_PART, data: "root" } as const] };
+		const receipt: Message = {
+			id: "received", role: "user",
+			parts: [
+				{ type: HANDOVER_PART, data: { direction: "received", from: "One", to: "Two", request: "Draft", chains: ["root"] } },
+				{ type: "text", text: "A request from a bot, not the operator" },
+			],
+		};
+		const sent: Message = { id: "sent", role: "system", parts: [{ type: HANDOVER_PART, data: {} }] };
+		const paused: Message = {
+			id: "paused", role: "system",
+			parts: [{ type: HANDOVER_STOP_PART, data: { askId: 1, question: "What's next?" } }],
+		};
+		const prefix = await build(entries([first]));
+		expect(await build(entries([tagged]))).toEqual(prefix);
+		const view = await build(entries([tagged, sent, paused, receipt, user("next", "Next input")]));
+		expect(view.slice(0, prefix.length)).toEqual(prefix);
+		expect(view).toHaveLength(prefix.length + 2);
+		expect(texts(view.slice(prefix.length))).toEqual(["A request from a bot, not the operator", "Next input"]);
+	});
+
 	test("splitting a two-step assistant reply preserves conversion and drops its data-only head", async () => {
 		const reply = {
 			id: "a-split",
@@ -741,7 +765,7 @@ describe("the steer variant", () => {
 		const view = await convertSteeredMessage(ctx, message);
 		expect(view).toHaveLength(1);
 		expect(texts(view)).toEqual([
-			"[attachment: /w/attachments/a.png — image/png, 9 bytes. Read it with read_file or bash tools.]",
+			"[attachment: /w/attachments/a.png — image/png, 9 bytes. Read it with bash.]",
 			"what is this",
 		]);
 	});
@@ -852,9 +876,9 @@ describe("inline chips in the model view", () => {
 		expect(texts(view)).toEqual([
 			"look at [image 1: a.png] and [file 1: report.pdf] and [note: Budget (id note-1)] plus [skill: deploy] and [skill: deploy] please",
 			"[image 1: a.png]",
-			"[attachment: /w/attachments/a.png — image/png, 9 bytes. Read it with read_file or bash tools.]",
+			"[attachment: /w/attachments/a.png — image/png, 9 bytes. Read it with bash.]",
 			"[file 1: report.pdf]",
-			"[attachment: /w/attachments/report.pdf — application/pdf, 99 bytes. Read it with read_file or bash tools.]",
+			"[attachment: /w/attachments/report.pdf — application/pdf, 99 bytes. Read it with bash.]",
 			'Attached note "Budget" (id note-1, rev 3 as of this message):\n<note id="note-1" rev="3" title="Budget">\nthe note body\n</note>',
 			"[skill: deploy]",
 		]);
@@ -912,7 +936,7 @@ describe("inline chips in the model view", () => {
 		});
 		expect(texts(view)).toEqual([
 			"see this",
-			"[attachment: /w/attachments/a.png — image/png, 9 bytes. Read it with read_file or bash tools.]",
+			"[attachment: /w/attachments/a.png — image/png, 9 bytes. Read it with bash.]",
 			'Attached note "Budget" (id note-1, rev 3 as of this message):\n<note id="note-1" rev="3" title="Budget">\nthe note body\n</note>',
 			"[skill: deploy]",
 		]);
@@ -959,7 +983,7 @@ describe("inline chips in the model view", () => {
 		expect(texts(view)).toEqual([
 			"a [image 1: a.png] twice [image 1: a.png]ok",
 			"[image 1: a.png]",
-			"[attachment: /w/attachments/a.png — image/png, 9 bytes. Read it with read_file or bash tools.]",
+			"[attachment: /w/attachments/a.png — image/png, 9 bytes. Read it with bash.]",
 		]);
 	});
 
@@ -1003,9 +1027,9 @@ describe("inline chips in the model view", () => {
 		expect(texts(view)).toEqual([
 			"compare [image 1: a.png] with [image 2: b.jpg]",
 			"[image 1: a.png]",
-			"[attachment: /w/attachments/a.png — image/png, 3 bytes. Read it with read_file or bash tools.]",
+			"[attachment: /w/attachments/a.png — image/png, 3 bytes. Read it with bash.]",
 			"[image 2: b.jpg]",
-			"[attachment: /w/attachments/b.jpg — image/jpeg, 4 bytes. Read it with read_file or bash tools.]",
+			"[attachment: /w/attachments/b.jpg — image/jpeg, 4 bytes. Read it with bash.]",
 		]);
 	});
 
@@ -1048,7 +1072,7 @@ describe("inline chips in the model view", () => {
 		expect(texts(view)).toEqual([
 			"[image 1: a.png][note: Budget (id note-1)]",
 			"[image 1: a.png]",
-			"[attachment: /w/attachments/a.png — image/png, 9 bytes. Read it with read_file or bash tools.]",
+			"[attachment: /w/attachments/a.png — image/png, 9 bytes. Read it with bash.]",
 			'Attached note "Budget" (id note-1, rev 3 as of this message):\n<note id="note-1" rev="3" title="Budget">\nthe note body\n</note>',
 		]);
 	});
@@ -1094,7 +1118,7 @@ describe("inline chips in the model view", () => {
 		expect(texts(view)).toEqual([
 			"check [image 1: a.png] now",
 			"[image 1: a.png]",
-			"[attachment: /w/attachments/a.png — image/png, 9 bytes. Read it with read_file or bash tools.]",
+			"[attachment: /w/attachments/a.png — image/png, 9 bytes. Read it with bash.]",
 		]);
 	});
 
@@ -1134,8 +1158,8 @@ describe("inline chips in the model view", () => {
 		expect(texts(view)).toEqual([
 			"this [image 1: a.png] plus a loose one",
 			"[image 1: a.png]",
-			"[attachment: /w/attachments/a.png — image/png, 9 bytes. Read it with read_file or bash tools.]",
-			"[attachment: /w/attachments/b.png — image/png, 8 bytes. Read it with read_file or bash tools.]",
+			"[attachment: /w/attachments/a.png — image/png, 9 bytes. Read it with bash.]",
+			"[attachment: /w/attachments/b.png — image/png, 8 bytes. Read it with bash.]",
 		]);
 	});
 });

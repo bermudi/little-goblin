@@ -1,20 +1,18 @@
 import { type AppPageKey, parseAppPath } from "../../src/http/app-routes.ts";
 
-// `project` and `note` carry ids parsed separately (/app/p/<id>,
-// /app/n/<id>) — the union holds the page key only.
 // Every page key is also a server shell path (src/http/app-routes.ts).
-export type Page = "chat" | "project" | "bot" | "note" | "window" | AppPageKey;
+export type Page = "chat" | "bot" | "note" | "window" | AppPageKey;
 export type Route =
 	| {
 			kind: "home";
 			// On phones, "+" stages the empty-state composer from the chats
 			// list. Desktop /app is always the composer and ignores this flag.
 			composing: boolean;
+			botId?: string;
 		}
 	| { kind: "conversation"; id: string }
 	| { kind: "window"; id: string }
-	| { kind: "project"; id: string }
-	| { kind: "bot"; id: string }
+	| { kind: "bot"; id: string; tab: "settings" | "memory" }
 	| { kind: "note"; id: string }
 	| { kind: "page"; page: AppPageKey };
 
@@ -25,7 +23,8 @@ export function routeFromPath(pathname: string): Route {
 		case "conversation":
 		case "window":
 			return { kind: parsed.kind, id: `app/${parsed.id}` };
-		case "project":
+		case "bot-compose":
+			return { kind: "home", composing: true, botId: parsed.id };
 		case "bot":
 		case "note":
 			return parsed;
@@ -37,7 +36,7 @@ export function routeFromPath(pathname: string): Route {
 export function openingRoute(pathname: string, historyState: unknown): Route {
 	const route = routeFromPath(pathname);
 	if (route.kind === "conversation") return { kind: "home", composing: false };
-	if (route.kind === "home" && historyPosition(historyState) === null)
+	if (route.kind === "home" && !route.composing && historyPosition(historyState) === null)
 		return { kind: "page", page: "rolling" };
 	return route;
 }
@@ -45,15 +44,13 @@ export function openingRoute(pathname: string, historyState: unknown): Route {
 export function pathOfRoute(route: Route): string {
 	switch (route.kind) {
 		case "home":
-			return "/app/";
+			return route.botId === undefined ? "/app/" : `/app/b/${route.botId}/new`;
 		case "conversation":
 			return `/app/c/${route.id.slice("app/".length)}`;
 		case "window":
 			return `/app/c/${route.id.slice("app/".length)}/window`;
-		case "project":
-			return `/app/p/${route.id}`;
 		case "bot":
-			return `/app/b/${route.id}`;
+			return `/app/b/${route.id}${route.tab === "memory" ? "/memory" : ""}`;
 		case "note":
 			return `/app/n/${route.id}`;
 		case "page":
@@ -65,15 +62,15 @@ export function sameRoute(a: Route, b: Route): boolean {
 	if (a.kind !== b.kind) return false;
 	switch (a.kind) {
 		case "home":
-			return b.kind === "home" && a.composing === b.composing;
+			return b.kind === "home" && a.composing === b.composing && a.botId === b.botId;
 		case "page":
 			return b.kind === "page" && a.page === b.page;
 		case "conversation":
 		case "window":
-		case "project":
-		case "bot":
 		case "note":
 			return b.kind === a.kind && a.id === b.id;
+		case "bot":
+			return b.kind === "bot" && a.id === b.id && a.tab === b.tab;
 	}
 }
 
@@ -99,8 +96,6 @@ export function pageFromPath(pathname: string): Page | null {
 	return route?.kind === "page" ? route.page : null;
 }
 
-// /app/p/<projectId> — project ids are server-minted randomUUIDs, the
-// same url-safe shape the /app/c/ link checks.
 export function historyPosition(state: unknown): { index: number; segment: string } | null {
 	if (
 		typeof state !== "object" ||

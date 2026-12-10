@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openStore } from "../conversation.ts";
+import { appAddress } from "../conversation-address.ts";
+import { makeBotProposals } from "../bot-proposals.ts";
 import { HindsightClient } from "../memory/hindsight.ts";
 import { OutageTracker } from "../memory/outage.ts";
 import type { OutboxEntry } from "../mail-outbox.ts";
@@ -46,6 +48,7 @@ const draft: OutboxEntry = {
 	cc: [],
 	subject: "Report",
 	body: "body",
+	sender: null,
 	replyToId: null,
 	target: "app/chat-01",
 	chatId: 0,
@@ -95,6 +98,67 @@ describe("app attention", () => {
 		store.close();
 	});
 
+	test("one oversized proposal file does not hide the other skill proposals", () => {
+		const dirs = mkdtempSync(join(tmpdir(), "goblin-attention-"));
+		mkdirSync(join(dirs, "skills-proposed", "good"), { recursive: true });
+		writeFileSync(join(dirs, "skills-proposed", "good", "SKILL.md"), "# good\n");
+		mkdirSync(join(dirs, "skills-proposed", "big"));
+		writeFileSync(join(dirs, "skills-proposed", "big", "SKILL.md"), "# big\n");
+		writeFileSync(join(dirs, "skills-proposed", "big", "big.txt"), Buffer.alloc(2 * 1024 * 1024 + 1, 0x61));
+		const body = attentionBody({
+			operator: {
+				skillSources: {
+					forConversation: () => [],
+					forgetConversation: () => 0,
+					managedNames: () => new Set(),
+					skillsDir: join(dirs, "skills"),
+					proposedDir: join(dirs, "skills-proposed"),
+					usagePath: join(dirs, "skill-usage.json"),
+					archiveDir: join(dirs, "skills-archive"),
+				},
+			},
+		});
+		expect(body.items.filter((i) => i.kind === "skill-proposal").map((i) => i.id).sort()).toEqual([
+			"skill-proposal:big",
+			"skill-proposal:good",
+		]);
+	});
+
+	test("an unreadable proposal is still an attention item, in plain words", () => {
+		const dirs = mkdtempSync(join(tmpdir(), "goblin-attention-"));
+		mkdirSync(join(dirs, "skills-proposed", "good"), { recursive: true });
+		writeFileSync(join(dirs, "skills-proposed", "good", "SKILL.md"), "# good\n");
+		mkdirSync(join(dirs, "skills-proposed", "locked"));
+		writeFileSync(join(dirs, "skills-proposed", "locked", "SKILL.md"), "# locked\n");
+		const notes = join(dirs, "skills-proposed", "locked", "notes.md");
+		writeFileSync(notes, "secret");
+		chmodSync(notes, 0o000);
+		try {
+			const body = attentionBody({
+				operator: {
+					skillSources: {
+						forConversation: () => [],
+						forgetConversation: () => 0,
+						managedNames: () => new Set(),
+						skillsDir: join(dirs, "skills"),
+						proposedDir: join(dirs, "skills-proposed"),
+						usagePath: join(dirs, "skill-usage.json"),
+						archiveDir: join(dirs, "skills-archive"),
+					},
+				},
+			});
+			const skillItems = body.items.filter((i) => i.kind === "skill-proposal");
+			expect(skillItems.map((i) => i.id).sort()).toEqual(["skill-proposal:good", "skill-proposal:locked"]);
+			expect(skillItems.find((i) => i.id === "skill-proposal:good")?.title).toBe("New skill — good");
+			const locked = skillItems.find((i) => i.id === "skill-proposal:locked");
+			expect(locked?.title).toBe("Unreadable skill proposal — locked");
+			expect(locked?.detail).toBe("This proposal can't be read (permission denied on locked/notes.md).");
+			expect(locked?.target).toEqual({ kind: "page", page: "skills", skill: "locked" });
+		} finally {
+			chmodSync(notes, 0o644);
+		}
+	});
+
 	test("projects the durable owners and names unwired seams", async () => {
 		const dirs = mkdtempSync(join(tmpdir(), "goblin-attention-"));
 		const proposed = join(dirs, "skills-proposed", "watcher");
@@ -128,6 +192,23 @@ describe("app attention", () => {
 		block("exchange/app/chat-01/2/a", "app/chat-01", "HTTP 401", "2026-10-02T00:00:00.000Z");
 		block("exchange/app/gone/1/a", "app/gone", "HTTP 401", "2026-10-03T00:00:00.000Z");
 		block("exchange/app/chat-01/3/a", "app/chat-01", "HTTP 500", "2026-10-04T00:00:00.000Z");
+		memStore.resolve(appAddress("chat-01"), "/tmp");
+		const botProposals = makeBotProposals(
+			memStore.db,
+			memStore.bots,
+			memStore,
+			() => dirs,
+			() => ({ model: "zai/m", thinking: "medium" }),
+			() => new Date("2026-11-28T01:02:03Z"),
+		);
+		const botProposal = botProposals.propose({
+			conversationId: "app/chat-01",
+			name: "Research",
+			instructions: "Keep sources.",
+			model: null,
+			thinking: null,
+		});
+		if (botProposal === null) throw new Error("expected a proposal");
 		const { http, call } = setup({
 			token: APP_TOKEN_NAME,
 			approvals: {
@@ -141,6 +222,7 @@ describe("app attention", () => {
 					pending: () => [draft, { ...draft, id: 10, target: "topic:-100:3" }],
 					decide: async () => ({ kind: "gone" }),
 				},
+				bot: botProposals,
 			},
 			operator: {
 				memory: {
@@ -251,20 +333,25 @@ describe("app attention", () => {
 					["program-approval:8", { kind: "page", page: "programs" }],
 					["mail-approval:9", { kind: "page", page: "programs" }],
 					["mail-approval:10", { kind: "page", page: "programs" }],
+					[`bot-approval:${botProposal.id}`, { kind: "conversation", conversationId: "app/chat-01" }],
 					["memory-blocked:HTTP 401", { kind: "page", page: "memory" }],
 					["memory-blocked:HTTP 500", { kind: "page", page: "memory" }],
-					["skill-proposal:radar", { kind: "page", page: "skills" }],
-					["skill-proposal:watcher", { kind: "page", page: "skills" }],
+					["skill-proposal:radar", { kind: "page", page: "skills", skill: "radar" }],
+					["skill-proposal:watcher", { kind: "page", page: "skills", skill: "watcher" }],
 					["delegation-input:3", { kind: "conversation", conversationId: "app/chat-01" }],
 					["delegation-input:4", { kind: "page", page: "delegations" }],
 				]),
 			);
+			const programItem = body.items.find((i) => i.id === "program-approval:7")!;
+			expect(programItem.target).toEqual({ kind: "page", page: "programs" });
+			expect("skill" in programItem.target).toBe(false);
 			expect(new Map(body.items.map((i) => [i.id, i.conversationId]))).toEqual(
 				new Map([
 					["program-approval:7", "app/chat-01"],
 					["program-approval:8", null],
 					["mail-approval:9", "app/chat-01"],
 					["mail-approval:10", null],
+					[`bot-approval:${botProposal.id}`, "app/chat-01"],
 					["memory-blocked:HTTP 401", null],
 					["memory-blocked:HTTP 500", null],
 					["skill-proposal:radar", null],

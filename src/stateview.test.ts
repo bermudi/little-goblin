@@ -72,6 +72,29 @@ describe("listSkills", () => {
 		expect(res.proposed.map((s) => s.name)).toEqual(["talk-first"]);
 	});
 
+	test("proposals sort newest first, ties by name, unreadable last", () => {
+		const skills = join(home, "skills");
+		const proposed = join(home, "skills-proposed");
+		writeRel("skills-proposed/alpha/SKILL.md", "a", new Date("2026-01-01T00:00:00Z"));
+		writeRel("skills-proposed/beta/SKILL.md", "b", new Date("2026-01-03T00:00:00Z"));
+		writeRel("skills-proposed/gamma/SKILL.md", "g", new Date("2026-01-02T00:00:00Z"));
+		writeRel("skills-proposed/delta/SKILL.md", "d", new Date("2026-01-02T12:00:00Z"));
+		writeRel("skills-proposed/echo/SKILL.md", "e", new Date("2026-01-02T12:00:00Z"));
+		const notes = join(home, "skills-proposed/locked/notes.md");
+		writeRel("skills-proposed/locked/SKILL.md", "x", new Date("2026-01-04T00:00:00Z"));
+		writeFileSync(notes, "secret");
+		try {
+			chmodSync(notes, 0o000);
+			const res = listSkills(skills, proposed);
+			expect(res.proposed.map((p) => p.name)).toEqual(["beta", "delta", "echo", "gamma", "alpha", "locked"]);
+			const locked = res.proposed.find((p) => p.name === "locked")!;
+			expect(locked.updatedAt).toBeNull();
+			expect(locked.diff).toBeNull();
+		} finally {
+			chmodSync(notes, 0o644);
+		}
+	});
+
 	test("nested files are listed within the depth/file bounds", () => {
 		writeRel("skills/deep/a/b/c.md", "nested");
 		const res = listSkills(join(home, "skills"), join(home, "skills-proposed"));
@@ -148,9 +171,146 @@ describe("listSkills", () => {
 		writeRel("skills-proposed/img/SKILL.md", "x");
 		writeRel("skills-proposed/img/a.bin", "ab\0ce");
 		const [p] = listSkills(join(home, "skills"), join(home, "skills-proposed")).proposed;
-		expect(p!.diff.files).toEqual([
-			{ path: "a.bin", status: "changed", binary: true, added: 0, removed: 0, lines: [] },
-		]);
+		expect(p!.diff).toMatchObject({
+			files: [{ path: "a.bin", status: "changed", binary: true, tooLarge: null, added: 0, removed: 0, lines: [] }],
+		});
+	});
+
+	test("an oversized file in an update is changed by size only, never unchanged", () => {
+		writeRel("skills/big/SKILL.md", "x");
+		writeRel("skills/big/big.txt", "small");
+		writeRel("skills-proposed/big/SKILL.md", "x");
+		writeFileSync(join(home, "skills-proposed/big/big.txt"), Buffer.alloc(2 * 1024 * 1024 + 1, 0x61));
+		const [p] = listSkills(join(home, "skills"), join(home, "skills-proposed")).proposed;
+		expect(p!.diff).toMatchObject({
+			kind: "update",
+			files: [{ path: "big.txt", status: "changed", tooLarge: 2 * 1024 * 1024 + 1, lines: [] }],
+		});
+		expect(p!.diff?.unchanged ?? []).not.toContain("big.txt");
+	});
+
+	test("one oversized proposal file does not hide the other proposals", () => {
+		writeRel("skills-proposed/good/SKILL.md", "---\ndescription: good\n---\nsmall");
+		mkdirSync(join(home, "skills-proposed/big"));
+		writeFileSync(join(home, "skills-proposed/big/SKILL.md"), "---\ndescription: big\n---\nsmall too");
+		writeFileSync(join(home, "skills-proposed/big/big.txt"), Buffer.alloc(2 * 1024 * 1024 + 1, 0x61));
+		const res = listSkills(join(home, "skills"), join(home, "skills-proposed"));
+		expect(res.proposed.map((p) => p.name)).toEqual(["big", "good"]);
+		const byName = new Map(res.proposed.map((p) => [p.name, p.diff]));
+		expect(byName.get("big")!.files.find((f) => f.path === "big.txt")).toMatchObject({
+			status: "added",
+			tooLarge: 2 * 1024 * 1024 + 1,
+			lines: [],
+		});
+		expect(byName.get("good")!.files.filter((f) => f.tooLarge !== null).map((f) => f.path)).toEqual([]);
+	});
+
+	const UNREADABLE = "This proposal can't be read (permission denied on locked/notes.md).";
+
+	test("an unreadable proposal lists with the reason and hides no other", () => {
+		const skills = join(home, "skills");
+		const proposed = join(home, "skills-proposed");
+		writeRel("skills-proposed/good/SKILL.md", "---\ndescription: good\n---\nsmall");
+		const notes = join(home, "skills-proposed/locked/notes.md");
+		try {
+			writeRel("skills-proposed/locked/SKILL.md", "---\ndescription: locked\n---\nx");
+			writeFileSync(notes, "secret");
+			chmodSync(notes, 0o000);
+			const res = listSkills(skills, proposed);
+			expect(res.proposed.map((p) => p.name)).toEqual(["good", "locked"]);
+			const byName = new Map(res.proposed.map((p) => [p.name, p]));
+			expect(byName.get("locked")).toMatchObject({
+				name: "locked",
+				diff: null,
+				unreadable: UNREADABLE,
+			});
+			const good = byName.get("good")!;
+			expect(good.unreadable).toBeNull();
+			expect(good.diff?.kind).toBe("new");
+		} finally {
+			chmodSync(notes, 0o644);
+		}
+	});
+
+	test("a proposal whose SKILL.md cannot be read hides no other proposal", () => {
+		const skills = join(home, "skills");
+		const proposed = join(home, "skills-proposed");
+		writeRel("skills-proposed/good/SKILL.md", "---\nname: good\ndescription: good\n---\nsmall");
+		const locked = writeRel("skills-proposed/locked/SKILL.md", "---\ndescription: locked\n---\nx");
+		try {
+			chmodSync(locked, 0o000);
+			const res = listSkills(skills, proposed);
+			expect(res.proposed.map((p) => p.name)).toEqual(["good", "locked"]);
+			const byName = new Map(res.proposed.map((p) => [p.name, p]));
+			expect(byName.get("locked")).toMatchObject({
+				diff: null,
+				unreadable: "This proposal can't be read (permission denied on locked/SKILL.md).",
+			});
+			const good = byName.get("good")!;
+			expect(good.unreadable).toBeNull();
+			expect(good.diff?.kind).toBe("new");
+			expect(good.description).toBe("good");
+		} finally {
+			chmodSync(locked, 0o644);
+		}
+	});
+
+	test("a proposal with a folder that cannot be opened hides no other proposal", () => {
+		const skills = join(home, "skills");
+		const proposed = join(home, "skills-proposed");
+		writeRel("skills-proposed/good/SKILL.md", "---\ndescription: good\n---\nsmall");
+		writeRel("skills-proposed/locked/SKILL.md", "---\ndescription: locked\n---\nx");
+		const refs = join(home, "skills-proposed/locked/refs");
+		try {
+			mkdirSync(refs);
+			writeFileSync(join(refs, "a.md"), "x");
+			chmodSync(refs, 0o000);
+			const res = listSkills(skills, proposed);
+			expect(res.proposed.map((p) => p.name)).toEqual(["good", "locked"]);
+			const locked = res.proposed.find((p) => p.name === "locked");
+			expect(locked).toMatchObject({
+				diff: null,
+				unreadable: "This proposal can't be read (permission denied on locked/refs).",
+			});
+			expect(res.proposed.find((p) => p.name === "good")?.unreadable).toBeNull();
+		} finally {
+			chmodSync(refs, 0o755);
+		}
+	});
+
+	test("an unreadable proposal logs once per problem, not per read", () => {
+		const skills = join(home, "skills");
+		const proposed = join(home, "skills-proposed");
+		writeRel("skills-proposed/good/SKILL.md", "---\ndescription: good\n---\nsmall");
+		const notes = join(home, "skills-proposed/locked/notes.md");
+		mkdirSync(join(proposed, "locked"));
+		writeFileSync(join(proposed, "locked/SKILL.md"), "---\ndescription: locked\n---\nx");
+		writeFileSync(notes, "secret");
+		const lines: { level: string; msg: string; name?: string; reason?: string }[] = [];
+		setLogFile(join(home, "test.log"));
+		setLogWriter((_path, line) => lines.push(JSON.parse(line) as (typeof lines)[number]));
+		const said = () =>
+			lines
+				.filter((l) => l.msg === "skill proposal unreadable")
+				.map((l) => `${l.level} ${l.name}: ${l.reason}`);
+		try {
+			chmodSync(notes, 0o000);
+			listSkills(skills, proposed);
+			listSkills(skills, proposed);
+			listSkills(skills, proposed);
+			expect(said()).toEqual([`warn locked: ${UNREADABLE}`]);
+			lines.splice(0);
+			chmodSync(notes, 0o644);
+			listSkills(skills, proposed);
+			expect(lines.map((l) => l.msg)).not.toContain("skill proposal unreadable");
+			chmodSync(notes, 0o000);
+			listSkills(skills, proposed);
+			expect(said()).toEqual([`warn locked: ${UNREADABLE}`]);
+		} finally {
+			chmodSync(notes, 0o644);
+			setLogFile(null);
+			setLogWriter(null);
+		}
 	});
 
 	test("an identical proposal is an update with no changed files", () => {

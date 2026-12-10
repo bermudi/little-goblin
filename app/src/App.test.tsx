@@ -11,18 +11,20 @@ import {
 } from "../../src/config-schema.ts";
 import type {
 	AppAttentionItem,
+	AppBot,
 	AppConversationList,
 	AppNote,
 	AppNoteSummary,
 	AppNoteVersion,
 	AppNoteVersionMeta,
-	AppProject,
 	AppSearchHit,
 } from "../../src/http/app-wire.ts";
 import type { ConfigPostBody } from "../../src/http/operator-wire.ts";
 import { App } from "./App.tsx";
+import { loadStagedPins, saveStagedPins } from "./composerDraft.ts";
 import { boxView } from "./chat/MessageBox.tsx";
 import { flatLine } from "./flatText.ts";
+import { ALWAYS_ROLLING_SHARE_KEY } from "./share.ts";
 import {
 	clickConfirm,
 	confirmSheet,
@@ -114,7 +116,6 @@ describe("App empty-state send keeps unfinished uploads (issue #118)", () => {
 		Reflect.set(globalThis, name, value);
 		installed.push(name);
 	};
-
 	beforeEach(() => {
 		win = new Window();
 		win.history.replaceState(LIST_ENTRY, "");
@@ -150,9 +151,6 @@ describe("App empty-state send keeps unfinished uploads (issue #118)", () => {
 				const d = deferredUpload();
 				uploads.push(d);
 				return d.promise;
-			}
-			if (url === "/api/app/projects") {
-				return Promise.resolve(jsonResponse({ projects: [] }));
 			}
 			if (url === "/api/app/notes")
 				return Promise.resolve(jsonResponse({ notes: [], truncated: false }));
@@ -230,6 +228,8 @@ describe("App empty-state send keeps unfinished uploads (issue #118)", () => {
 
 		const input = container.querySelector('input[type="file"]');
 		expect(input).not.toBeNull();
+		const composer = input?.closest("form");
+		if (composer == null) throw new Error("file input is not in the chat composer");
 		Object.defineProperty(input, "files", {
 			value: [
 				new File(["a"], "ready.jpg", { type: "image/jpeg" }),
@@ -252,11 +252,9 @@ describe("App empty-state send keeps unfinished uploads (issue #118)", () => {
 		expect(container.textContent).toContain("pending.jpg");
 
 		await act(async () => {
-			container
-				.querySelector("form")
-				?.dispatchEvent(
-					new win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event,
-				);
+			composer.dispatchEvent(
+				new win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event,
+			);
 		});
 		expect(created).toBe(false);
 
@@ -269,11 +267,9 @@ describe("App empty-state send keeps unfinished uploads (issue #118)", () => {
 			});
 		});
 		await act(async () => {
-			container
-				.querySelector("form")
-				?.dispatchEvent(
-					new win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event,
-				);
+			composer.dispatchEvent(
+				new win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event,
+			);
 			await new Promise((r) => setTimeout(r, 30));
 		});
 		expect(created).toBe(true);
@@ -355,9 +351,6 @@ describe("rail row actions and the pinned pool", () => {
 			const feed = goblinFeedResponse(url);
 			if (feed !== null) return Promise.resolve(feed);
 			const method = init?.method ?? (input instanceof Request ? input.method : "GET");
-			if (url === "/api/app/projects") {
-				return Promise.resolve(jsonResponse({ projects: [] }));
-			}
 			if (url === "/api/app/notes")
 				return Promise.resolve(jsonResponse({ notes: [], truncated: false }));
 			if (url === "/api/app/attention")
@@ -706,7 +699,6 @@ describe("rename editor with the AI button", () => {
 			const feed = goblinFeedResponse(url);
 			if (feed !== null) return Promise.resolve(feed);
 			const method = init?.method ?? (input instanceof Request ? input.method : "GET");
-			if (url === "/api/app/projects") return Promise.resolve(jsonResponse({ projects: [] }));
 			if (url === "/api/app/notes")
 				return Promise.resolve(jsonResponse({ notes: [], truncated: false }));
 			if (url === "/api/app/attention")
@@ -945,6 +937,8 @@ describe("browser back/forward and the unsaved settings editor", () => {
 	let root: Root | null = null;
 	let installed: string[] = [];
 	let conversations: AppConversationList["conversations"] = [];
+	let bots: AppConversationList["bots"] = [];
+	let rollingChain: AppConversationList["rolling"]["chain"] = [];
 	let settings: typeof SETTINGS;
 	let savedBodies: ConfigPostBody[] = [];
 	// When set, POST /api/app/conversations waits on it — the create is
@@ -960,6 +954,17 @@ describe("browser back/forward and the unsaved settings editor", () => {
 	const installGlobal = (name: string, value: unknown) => {
 		Reflect.set(globalThis, name, value);
 		installed.push(name);
+	};
+	const installDrawerGlobals = () => {
+		for (const [name, value] of [
+			["HTMLElement", win.HTMLElement],
+			["Element", win.Element],
+			["Node", win.Node],
+			["ShadowRoot", win.ShadowRoot],
+			["ResizeObserver", win.ResizeObserver],
+			["requestAnimationFrame", win.requestAnimationFrame.bind(win)],
+			["cancelAnimationFrame", win.cancelAnimationFrame.bind(win)],
+		] as const) installGlobal(name, value);
 	};
 
 	const SETTINGS = parseConfig({
@@ -979,6 +984,8 @@ describe("browser back/forward and the unsaved settings editor", () => {
 		container = div as unknown as HTMLElement;
 		installed = [];
 		conversations = [];
+		bots = [];
+		rollingChain = [];
 		settings = SETTINGS;
 		savedBodies = [];
 		createGate = null;
@@ -1028,11 +1035,10 @@ describe("browser back/forward and the unsaved settings editor", () => {
 				const gate = conversationListGate;
 				if (gate !== null) {
 					conversationListGate = null;
-					return gate.then(() => jsonResponse({ conversations: snapshot, rolling: { chain: [] } }));
+					return gate.then(() => jsonResponse({ conversations: snapshot, rolling: { chain: rollingChain }, bots }));
 				}
-				return Promise.resolve(jsonResponse({ conversations: snapshot, rolling: { chain: [] } }));
+				return Promise.resolve(jsonResponse({ conversations: snapshot, rolling: { chain: rollingChain }, bots }));
 			}
-			if (url === "/api/app/projects") return Promise.resolve(jsonResponse({ projects: [] }));
 			if (url === "/api/app/notes")
 				return Promise.resolve(jsonResponse({ notes: [], truncated: false }));
 			if (url === "/api/app/attention")
@@ -1755,6 +1761,8 @@ describe("browser back/forward and the unsaved settings editor", () => {
 			auth: "fixture",
 		});
 		expect(savedBodies.at(-1)?.providers["main"]).toBeUndefined();
+		expect(savedBodies.at(-1)?.model).toBe("primary/test");
+		expect(savedBodies.at(-1)?.telegram.model).toBe("primary/test");
 		// A custom endpoint added without a key materializes its own name.
 		await click(
 			[...container.querySelectorAll("button")].find(
@@ -2130,6 +2138,404 @@ describe("browser back/forward and the unsaved settings editor", () => {
 		expect(confirmSheet(container)).toBeNull();
 		expect(container.querySelector(".settings")).toBeNull();
 	});
+
+	test("a shared item opens Little Goblin with a draft after the operator picks it", async () => {
+		installDrawerGlobals();
+		Reflect.set(win, "Capacitor", {
+			Plugins: {
+				GoblinShare: {
+					async addListener() {
+						return { async remove() {} };
+					},
+					async take() {
+						return { share: { text: "shared text", subject: null, files: [] } };
+					},
+				},
+			},
+		});
+		await mount();
+		await waitFor(() => container.querySelector(".send-to-sheet") !== null, "share sheet");
+		expect(container.querySelector(".send-to-sheet")?.textContent).toContain("shared text");
+		await click([...container.querySelectorAll(".send-to-actions button")].find((button) =>
+			button.textContent === "Little Goblin",
+		));
+		await waitFor(() => composerText() === "shared text", "shared composer draft");
+		expect(win.location.pathname).toBe("/app/rolling");
+		expect(container.querySelector(".send-to-sheet")).toBeNull();
+	});
+
+	test("an empty native take result shows no unreadable alert or share sheet", async () => {
+		installDrawerGlobals();
+		Reflect.set(win, "Capacitor", {
+			Plugins: {
+				GoblinShare: {
+					addListener() {
+						return { remove: async () => {} };
+					},
+					async take() {
+						return {};
+					},
+				},
+			},
+		});
+		await mount();
+		expect(container.querySelector(".share-error")).toBeNull();
+		expect(container.querySelector(".send-to-sheet")).toBeNull();
+	});
+
+	test("the share preview uses the subject when the share has no text", async () => {
+		installDrawerGlobals();
+		Reflect.set(win, "Capacitor", {
+			Plugins: {
+				GoblinShare: {
+					addListener() {
+						return { remove: async () => {} };
+					},
+					async take() {
+						return { share: { text: null, subject: "Subject preview", files: [] } };
+					},
+				},
+			},
+		});
+		await mount();
+		await waitFor(() => container.querySelector(".send-to-sheet") !== null, "share sheet");
+		expect(container.querySelector(".send-to-preview")?.textContent).toContain("Subject preview");
+	});
+
+	test("the share sheet refreshes the always-share setting changed in Settings", async () => {
+		installDrawerGlobals();
+		win.localStorage.setItem(ALWAYS_ROLLING_SHARE_KEY, "true");
+		let onShare: (() => void) | null = null;
+		let takeCount = 0;
+		Reflect.set(win, "Capacitor", {
+			Plugins: {
+				GoblinShare: {
+					addListener(_event: string, callback: () => void) {
+						onShare = callback;
+						return { remove: async () => {} };
+					},
+					async take() {
+						takeCount++;
+						return takeCount === 1
+							? { share: null }
+							: { share: { text: "new share", subject: null, files: [] } };
+					},
+				},
+			},
+		});
+		await mount();
+		win.localStorage.setItem(ALWAYS_ROLLING_SHARE_KEY, "false");
+		await act(async () => (onShare as (() => void) | null)?.());
+		await waitFor(() => container.querySelector(".send-to-sheet") !== null, "share sheet");
+		expect(container.querySelector('[aria-label="Always share to Little Goblin"]')?.getAttribute("aria-pressed"))
+			.toBe("false");
+	});
+
+	test("a Little Goblin share from an older rolling chat opens the latest chat", async () => {
+		installDrawerGlobals();
+		const chat = (id: string, title: string, updatedAt: string) => ({
+			id,
+			title,
+			preview: title,
+			createdAt: updatedAt,
+			updatedAt,
+			archivedAt: null,
+			pinnedAt: null,
+			projectId: null,
+			parentId: null,
+			newReply: null,
+			busy: false,
+		});
+		rollingChain = [
+			chat("app/roll-latest", "Latest", "2026-10-11T00:00:00Z"),
+			chat("app/roll-old", "Older", "2026-10-10T00:00:00Z"),
+		];
+		win.history.replaceState(null, "", "/app/rolling");
+		let onShare: (() => void) | null = null;
+		let takeCount = 0;
+		Reflect.set(win, "Capacitor", {
+			Plugins: {
+				GoblinShare: {
+					addListener(_event: string, callback: () => void) {
+						onShare = callback;
+						return { remove: async () => {} };
+					},
+					async take() {
+						takeCount++;
+						return takeCount === 1
+							? { share: null }
+							: { share: { text: "latest-bound share", subject: null, files: [] } };
+					},
+				},
+			},
+		});
+		root = createRoot(container);
+		await act(async () => root?.render(<App />));
+		await waitFor(() => container.querySelector(".rolling-history-bar") !== null, "rolling page");
+		await click([...container.querySelectorAll(".rolling-history-bar button")].find((button) =>
+			button.textContent?.includes("Previous conversation"),
+		));
+		expect(container.querySelector(".rolling-history-bar")?.textContent).toContain("Back to latest");
+		await act(async () => (onShare as (() => void) | null)?.());
+		await waitFor(() => container.querySelector(".send-to-sheet") !== null, "share sheet");
+		await click([...container.querySelectorAll(".send-to-actions button")].find((button) =>
+			button.textContent === "Little Goblin",
+		));
+		await waitFor(() => composerText() === "latest-bound share", "share in latest rolling chat");
+		expect(container.querySelector(".rolling-history-bar")?.textContent).not.toContain("Back to latest");
+	});
+
+	for (const [name, take] of [
+		["a malformed share", async () => ({ share: { text: 4, files: [] } })],
+		["a share with bad file data", async () => ({
+			share: { files: [{ name: "x.png", mediaType: "image/png", base64: "???" }] },
+		})],
+		["a failed take", async () => {
+			throw new Error("bridge down");
+		}],
+	] as const) {
+		test(`${name} shows an error the operator can dismiss`, async () => {
+			installDrawerGlobals();
+			Reflect.set(win, "Capacitor", {
+				Plugins: {
+					GoblinShare: {
+						async addListener() {
+							return { async remove() {} };
+						},
+						take,
+					},
+				},
+			});
+			await mount();
+			await waitFor(() => container.querySelector(".share-error") !== null, "share error");
+			const alert = container.querySelector(".share-error");
+			expect(alert?.getAttribute("role")).toBe("alert");
+			expect(alert?.textContent).toContain("Couldn't read the shared item. Share it again.");
+			expect(container.querySelector(".send-to-sheet")).toBeNull();
+			await click(alert?.querySelector("button[aria-label='Dismiss']") ?? null);
+			expect(container.querySelector(".share-error")).toBeNull();
+		});
+	}
+
+	test("a readable share after an unreadable one clears the error", async () => {
+		installDrawerGlobals();
+		let takes = 0;
+		let onShare: (() => void) | null = null;
+		Reflect.set(win, "Capacitor", {
+			Plugins: {
+				GoblinShare: {
+					addListener(_event: string, callback: () => void) {
+						onShare = callback;
+						return { async remove() {} };
+					},
+					async take() {
+						takes++;
+						return takes === 1
+							? { share: { text: 4, files: [] } }
+							: { share: { text: "second try", files: [] } };
+					},
+				},
+			},
+		});
+		await mount();
+		await waitFor(() => container.querySelector(".share-error") !== null, "share error");
+		await act(async () => (onShare as (() => void) | null)?.());
+		await waitFor(() => container.querySelector(".send-to-sheet") !== null, "share sheet");
+		expect(container.querySelector(".share-error")).toBeNull();
+	});
+
+	test("the share sheet lists side chats, not bot chats", async () => {
+		installDrawerGlobals();
+		const chat = (id: string, title: string) => ({
+			id,
+			title,
+			preview: title,
+			createdAt: "2026-10-10T00:00:00Z",
+			updatedAt: "2026-10-10T00:00:00Z",
+			archivedAt: null,
+			pinnedAt: null,
+			projectId: null,
+			parentId: null,
+			newReply: null,
+			busy: false,
+		});
+		conversations = [chat("app/side", "Groceries"), chat("app/bot-main", "Helper main")];
+		bots = [{
+			id: "helper",
+			name: "Helper",
+			instructions: "",
+			folder: null,
+			model: null,
+			thinking: null,
+			mainConversationId: "app/bot-main",
+			sideConversationIds: [],
+			canMoveBack: false,
+		}];
+		Reflect.set(win, "Capacitor", {
+			Plugins: {
+				GoblinShare: {
+					async addListener() {
+						return { async remove() {} };
+					},
+					async take() {
+						return { share: { text: "shared text", subject: null, files: [] } };
+					},
+				},
+			},
+		});
+		await mount();
+		await waitFor(() => container.querySelector(".send-to-recent button") !== null, "recent side chats");
+		const listed = [...container.querySelectorAll(".send-to-recent button")].map((button) => button.textContent);
+		expect(listed).toEqual(["Groceries"]);
+	});
+
+	test("the always-rolling setting skips the sheet and opens Little Goblin with the draft", async () => {
+		installDrawerGlobals();
+		win.localStorage.setItem(ALWAYS_ROLLING_SHARE_KEY, "true");
+		Reflect.set(win, "Capacitor", {
+			Plugins: {
+				GoblinShare: {
+					async addListener() {
+						return { async remove() {} };
+					},
+					async take() {
+						return { share: { text: "automatic share", subject: null, files: [] } };
+					},
+				},
+			},
+		});
+		root = createRoot(container);
+		await act(async () => root?.render(<App />));
+		await waitFor(() => composerText() === "automatic share", "automatic share draft");
+		expect(win.location.pathname).toBe("/app/rolling");
+		expect(container.querySelector(".send-to-sheet")).toBeNull();
+	});
+
+	for (const start of ["/app/settings", "/app/c/side"]) {
+		test(`the always-rolling setting puts the share in an existing Little Goblin chat (from ${start})`, async () => {
+			installDrawerGlobals();
+			const chat = (id: string, title: string) => ({
+				id,
+				title,
+				preview: title,
+				createdAt: "2026-10-10T00:00:00Z",
+				updatedAt: "2026-10-10T00:00:00Z",
+				archivedAt: null,
+				pinnedAt: null,
+				projectId: null,
+				parentId: null,
+				newReply: null,
+				busy: false,
+			});
+			conversations = [chat("app/side", "Groceries")];
+			rollingChain = [chat("app/roll", "Little Goblin")];
+			win.history.replaceState(null, "", start);
+			win.localStorage.setItem(ALWAYS_ROLLING_SHARE_KEY, "true");
+			Reflect.set(win, "Capacitor", {
+				Plugins: {
+					GoblinShare: {
+						addListener() {
+							return { async remove() {} };
+						},
+						async take() {
+							return { share: { text: "automatic share", files: [] } };
+						},
+					},
+				},
+			});
+			root = createRoot(container);
+			await act(async () => root?.render(<App />));
+			await waitFor(() => win.location.pathname === "/app/rolling", "rolling route");
+			await waitFor(() => composerText() === "automatic share", "automatic share draft");
+			expect(container.querySelector(".send-to-sheet")).toBeNull();
+		});
+	}
+
+	test("a share taken before the chat list loads lands in the existing Little Goblin chat", async () => {
+		installDrawerGlobals();
+		const chat = (id: string, title: string) => ({
+			id,
+			title,
+			preview: title,
+			createdAt: "2026-10-10T00:00:00Z",
+			updatedAt: "2026-10-10T00:00:00Z",
+			archivedAt: null,
+			pinnedAt: null,
+			projectId: null,
+			parentId: null,
+			newReply: null,
+			busy: false,
+		});
+		conversations = [chat("app/side", "Groceries")];
+		rollingChain = [chat("app/roll", "Little Goblin")];
+		win.history.replaceState(null, "", "/app/");
+		win.localStorage.setItem(ALWAYS_ROLLING_SHARE_KEY, "true");
+		let releaseList: () => void = () => {};
+		const listHeld = new Promise<void>((resolve) => {
+			releaseList = resolve;
+		});
+		const baseFetch = globalThis.fetch;
+		let listCalls = 0;
+		globalThis.fetch = Object.assign(
+			(input: RequestInfo | URL, init?: RequestInit) => {
+				const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+				if (url === "/api/app/conversations" && init?.method !== "POST" && ++listCalls >= 2)
+					return listHeld.then(() => baseFetch(input, init));
+				return baseFetch(input, init);
+			},
+			{ preconnect: baseFetch.preconnect },
+		);
+		let takes = 0;
+		Reflect.set(win, "Capacitor", {
+			Plugins: {
+				GoblinShare: {
+					addListener() {
+						return { async remove() {} };
+					},
+					async take() {
+						takes++;
+						return takes === 1
+							? { share: { text: "cold share", subject: "cold subject", files: [] } }
+							: { share: null };
+					},
+				},
+			},
+		});
+		root = createRoot(container);
+		await act(async () => root?.render(<App />));
+		await waitFor(() => takes >= 1 && win.location.pathname === "/app/rolling", "share taken before the list");
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 50));
+		});
+		await act(async () => releaseList());
+		await waitFor(() => composerText() === "cold subject\ncold share", "share in the Little Goblin chat");
+		expect(win.localStorage.getItem("goblin.composer-draft.v1:rolling")).toBeNull();
+	});
+
+	test("the settings page shows the local always-share switch only with the native plugin", async () => {
+		Reflect.set(win, "Capacitor", {
+			Plugins: {
+				GoblinShare: {
+					async addListener() {
+						return { async remove() {} };
+					},
+					async take() {
+						return { share: null };
+					},
+				},
+			},
+		});
+		await mount();
+		await click([...container.querySelectorAll("button.idx")].find((button) =>
+			button.textContent?.includes("System"),
+		));
+		const toggle = container.querySelector<HTMLButtonElement>(
+			'[aria-label="Always share to Little Goblin"]',
+		);
+		expect(toggle).not.toBeNull();
+		await click(toggle);
+		expect(win.localStorage.getItem(ALWAYS_ROLLING_SHARE_KEY)).toBe("true");
+	});
 });
 
 // The Telegram mini app door: /t/ renders the operator surface only,
@@ -2420,15 +2826,13 @@ describe("App telegram door", () => {
 	});
 });
 
-// Projects: same happy-dom mount + fetch-at-the-edge fake as above.
-describe("app projects surface", () => {
+describe("app notes and chat navigation", () => {
 	let win: Window;
 	let container: HTMLElement;
 	let root: Root | null = null;
 	let installed: string[] = [];
 	let convs: AppConversationList["conversations"];
 	let rollingRows: AppConversationList["rolling"]["chain"];
-	let projs: AppProject[];
 	let notes: AppNoteSummary[];
 	let notesTruncated: boolean;
 	let attentionItems: AppAttentionItem[];
@@ -2436,6 +2840,8 @@ describe("app projects surface", () => {
 	let conflictPatch: boolean;
 	// Conversation creation control: POST /api/app/conversations 500s.
 	let failCreate: boolean;
+	let createRefusedNotes: string[] | null;
+	let listBots: AppBot[];
 	let movePatchFail: boolean;
 	let liveN = 0;
 	// Focus-refresh controls: the note GET fails, or answers with a
@@ -2444,11 +2850,7 @@ describe("app projects surface", () => {
 	let noteGetOverride: AppNote | null;
 	// PATCH attempts — a blur during conflict must not even try.
 	let patchCalls: number;
-	// Recorded PATCHes: note writes carry their If-Match rev, project
-	// writes their id — a draft stranded on the previous page must
-	// never reach the wire under the next page's identity.
 	let notePatches: { id: string; ifMatch: string | null; body: unknown }[];
-	let projectPatches: { id: string; body: unknown }[];
 	// Per-note bodies for the GET — the summary rows carry none.
 	let noteBodies: Record<string, string>;
 	let versionRows: AppNoteVersionMeta[];
@@ -2472,6 +2874,7 @@ describe("app projects surface", () => {
 	let restoreChatLayout: () => void;
 	// A held conversation create answers only once this gate resolves.
 	let createHold: Promise<void> | null;
+	let rollingHold: Promise<void> | null;
 	// Same for a note PATCH — the stored row still mutates at request
 	// time (the restore ruling); only the reply is held.
 	let notePatchHold: Promise<void> | null;
@@ -2504,18 +2907,6 @@ describe("app projects surface", () => {
 		...over,
 	});
 
-	const projRow = (name: string, over: Partial<AppProject> = {}): AppProject => ({
-		id: `p-${name.split(" ")[0]!.toLowerCase()}`,
-		name,
-		slug: name.toLowerCase().replaceAll(" ", "-"),
-		dir: `/tmp/${name}`,
-		managed: true,
-		instructions: "",
-		memory: "shared",
-		createdAt: "2026-10-08T00:00:00.000Z",
-		archivedAt: null,
-		...over,
-	});
 
 	const noteRow = (title: string, over: Partial<AppNoteSummary> = {}): AppNoteSummary => ({
 		id: `n-${title.split(" ")[0]!.toLowerCase()}`,
@@ -2546,19 +2937,19 @@ describe("app projects surface", () => {
 		installed = [];
 		convs = [];
 		rollingRows = [];
-		projs = [];
 		notes = [];
 		notesTruncated = false;
 		attentionItems = [];
 		stored = [];
 		conflictPatch = false;
 		failCreate = false;
+		createRefusedNotes = null;
+		listBots = [];
 		movePatchFail = false;
 		noteGetFail = false;
 		noteGetOverride = null;
 		patchCalls = 0;
 		notePatches = [];
-		projectPatches = [];
 		noteBodies = {};
 		versionRows = [];
 		versionPreview = null;
@@ -2576,6 +2967,7 @@ describe("app projects surface", () => {
 		rollingEventsControllers = [];
 		restoreChatLayout = () => {};
 		createHold = null;
+		rollingHold = null;
 		notePatchHold = null;
 		noteCreateHold = null;
 		pendingGates = [];
@@ -2630,7 +3022,9 @@ describe("app projects surface", () => {
 					const reply = () =>
 						failCreate
 							? Promise.resolve(jsonResponse({ error: "mint down" }, 500))
-							: Promise.resolve(
+							: createRefusedNotes !== null
+								? Promise.resolve(jsonResponse({ error: "Some notes can't be pinned in this chat", noteIds: createRefusedNotes }, 409))
+								: Promise.resolve(
 									jsonResponse(
 										{ id: "app/minted", title: null, createdAt: "2026-10-10T00:00:00Z" },
 										201,
@@ -2638,7 +3032,22 @@ describe("app projects surface", () => {
 								);
 					return createHold === null ? reply() : createHold.then(reply);
 				}
-				return Promise.resolve(jsonResponse({ conversations: convs, rolling: { chain: rollingRows } }));
+				return Promise.resolve(jsonResponse({ conversations: convs, rolling: { chain: rollingRows }, bots: listBots }));
+			}
+			if (url.endsWith("/note-pins") && method === "PATCH") {
+				posts.push({ url, body });
+				return Promise.resolve(jsonResponse({ pins: [], matches: [], truncated: false }));
+			}
+			if (url.startsWith("/api/app/note-pin-candidates")) {
+				const u = new URL(url, "http://localhost");
+				const scope = u.searchParams.get("projectId");
+				const q = (u.searchParams.get("q") ?? "").toLowerCase();
+				return Promise.resolve(jsonResponse({
+					matches: notes
+						.filter((n) => n.archivedAt === null && n.projectId === scope && n.title.toLowerCase().includes(q))
+						.map((n) => ({ id: n.id, title: n.title, rev: n.rev, owner: "Global" })),
+					truncated: false,
+				}));
 			}
 			if (url.startsWith("/api/app/search")) {
 				const q = new URL(url, "http://localhost").searchParams.get("q") ?? "";
@@ -2650,20 +3059,9 @@ describe("app projects surface", () => {
 						: Promise.resolve(jsonResponse({ hits: script?.hits ?? [] }));
 				return script?.hold !== undefined ? script.hold.then(reply) : reply();
 			}
-			if (url === "/api/app/projects") {
-				if (method === "POST") {
-					posts.push({ url, body });
-					const req = body as { name: string };
-					const project = projRow(req.name, { id: "p-new" });
-					projs.push(project);
-					return Promise.resolve(jsonResponse(project, 201));
-				}
-				return Promise.resolve(jsonResponse({ projects: projs }));
-			}
 			const conversationPatch = /^\/api\/app\/conversations\/([^/]+)$/.exec(url);
 			if (conversationPatch !== null && method === "PATCH") {
 				posts.push({ url, body });
-				if (movePatchFail) return Promise.resolve(jsonResponse({ error: "move refused" }, 409));
 				const id = `app/${decodeURIComponent(conversationPatch[1]!)}`;
 				let conversation = convs.find((item) => item.id === id);
 				if (conversation === undefined && rollingRows[0]?.id === id) {
@@ -2673,8 +3071,7 @@ describe("app projects surface", () => {
 				}
 				if (conversation === undefined)
 					return Promise.resolve(jsonResponse({ error: "no such conversation" }, 404));
-				const request = body as { projectId?: string; pinned?: boolean };
-				if (request.projectId !== undefined) conversation.projectId = request.projectId;
+				const request = body as { pinned?: boolean };
 				if (request.pinned !== undefined)
 					conversation.pinnedAt = request.pinned ? "2026-10-10T00:00:00.000Z" : null;
 				return Promise.resolve(jsonResponse({}));
@@ -2683,25 +3080,6 @@ describe("app projects surface", () => {
 				return Promise.resolve(jsonResponse({ items: attentionItems, unavailable: [] }));
 			if (url === "/api/app/push")
 				return Promise.resolve(jsonResponse({ configured: false, subscriptions: [] }));
-			const projPatchMatch = /^\/api\/app\/projects\/([^/]+)$/.exec(url);
-			if (projPatchMatch !== null && method === "PATCH") {
-				const id = decodeURIComponent(projPatchMatch[1]!);
-				projectPatches.push({ id, body });
-				const p = projs.find((x) => x.id === id);
-				if (p === undefined) return Promise.resolve(jsonResponse({ error: "not found" }, 404));
-				const req = body as {
-					name?: string;
-					instructions?: string;
-					memory?: "shared" | "off";
-					archived?: boolean;
-				};
-				if (req.name !== undefined) p.name = req.name;
-				if (req.instructions !== undefined) p.instructions = req.instructions;
-				if (req.memory !== undefined) p.memory = req.memory;
-				if (req.archived !== undefined)
-					p.archivedAt = req.archived ? "2026-10-11T00:00:00.000Z" : null;
-				return Promise.resolve(jsonResponse(p));
-			}
 			if (url.startsWith("/api/app/notes/")) {
 				const id = decodeURIComponent(url.slice("/api/app/notes/".length).split("/")[0]!);
 				if (url.endsWith("/rewrite") && method === "POST") {
@@ -2913,6 +3291,17 @@ describe("app projects surface", () => {
 			if (url.endsWith("/chat")) {
 				posts.push({ url, body });
 				const request = body as { rolling?: unknown; message?: UIMessage };
+				if (request.rolling === true && rollingHold !== null) {
+					const gate = rollingHold;
+					rollingHold = null;
+					return gate.then(() => {
+						if (createRefusedNotes !== null) return jsonResponse({ error: "Some notes can't be pinned in this chat", noteIds: createRefusedNotes }, 409);
+						return jsonResponse({ submitted: true, ...rollingReply }, 202);
+					});
+				}
+				if (request.rolling === true && createRefusedNotes !== null) {
+					return Promise.resolve(jsonResponse({ error: "Some notes can't be pinned in this chat", noteIds: createRefusedNotes }, 409));
+				}
 				if (request.rolling === true && request.message !== undefined) {
 					const shortReply: UIMessage = {
 						id: "a-rolled",
@@ -3100,22 +3489,12 @@ describe("app projects surface", () => {
 		expect(rail.querySelector('input[aria-label="Search history"]')).not.toBeNull();
 		expect(rail.querySelector('button[aria-label="New side chat"]')).not.toBeNull();
 		expect(rail.querySelector('button[aria-label="You"]')).not.toBeNull();
-		expect(rail.textContent).toContain("Projects");
+		expect(rail.textContent).not.toContain("Projects");
 		const rolling = rail.querySelector('a[href="/app/rolling"]')!;
 		expect(rolling.querySelector(".conv-title")?.textContent).toBe("Little Goblin");
 		expect(rolling.querySelector("img")).not.toBeNull();
 		await click(rolling);
 		expect(win.location.pathname).toBe("/app/rolling");
-	});
-
-	test("T3: You → Projects opens the index and New project opens its dialog", async () => {
-		await mount();
-		await click(container.querySelector('button[aria-label="You"]'));
-		await click([...container.querySelectorAll('[role="menuitem"]')]
-			.find((item) => item.textContent === "Projects"));
-		expect(win.location.pathname).toBe("/app/projects");
-		await click(container.querySelector('button[aria-label="New project"]'));
-		expect(container.querySelector(".msheet form")).not.toBeNull();
 	});
 
 	for (const [item, path] of [["Settings", "/app/settings"], ["Archive", "/app/archive"]] as const) {
@@ -3157,363 +3536,10 @@ describe("app projects surface", () => {
 		await mount();
 		const profile = container.querySelector('nav[aria-label="Little Goblin\'s profile"]')!;
 		expect([...profile.querySelectorAll("a")].map((link) => link.textContent))
-			.toEqual(["Status", "Memory", "Skills", "Log"]);
+			.toEqual(["Settings", "Status", "Memory", "Skills", "Log"]);
 		expect(profile.querySelector('a[href="/app/memory"]')?.getAttribute("aria-current")).toBe("page");
 		await click(profile.querySelector('a[href="/app/log"]'));
 		expect(win.location.pathname).toBe("/app/log");
-	});
-
-	test("the chats pane lists active project links before loose chats", async () => {
-		projs = [
-			projRow("Goblin Work"),
-			projRow("Old Stuff", { archivedAt: "2026-10-09T00:00:00.000Z" }),
-		];
-		convs = [convRow("loose chat"), convRow("inside chat", { projectId: "p-goblin" })];
-		await mount();
-		const section = container.querySelector(".rail-section-toggle")!;
-		expect(section.getAttribute("aria-expanded")).toBe("false");
-		expect(container.querySelector(".rail-project")).toBeNull();
-		await click(section);
-		expect(win.location.pathname).toBe("/app/");
-
-		const railTitles = [...container.querySelectorAll(".rail .conv-title")].map(
-			(t) => t.textContent,
-		);
-		expect(railTitles).toContain("loose chat");
-		const projectLink = container.querySelector<HTMLAnchorElement>('.rail-project a[href="/app/p/p-goblin"]')!;
-		expect(projectLink.textContent).toContain("Goblin Work");
-		expect(container.querySelector(".rail")!.textContent).not.toContain("Old Stuff");
-		expect(container.querySelector(".rail")!.textContent).not.toContain("inside chat");
-		expect(container.querySelector(".rail")!.textContent!.indexOf("Goblin Work")).toBeGreaterThan(
-			container.querySelector(".rail")!.textContent!.indexOf("loose chat"),
-		);
-		expect(projectLink.getAttribute("href")).toBe("/app/p/p-goblin");
-
-		await openPage("Projects");
-		expect(win.location.pathname).toBe("/app/projects");
-		expect(container.querySelector(".rail-project")).not.toBeNull();
-		expect(container.querySelector("main .tuning")?.textContent).toContain("Archived projects (1)");
-		const details = container.querySelector("main .tuning");
-		expect(details).not.toBeNull();
-		expect(details!.textContent).toContain("Archived projects (1)");
-		expect((details as HTMLDetailsElement).open).toBe(false);
-		expect(details!.textContent).toContain("Old Stuff");
-	});
-
-	test("the projects section open state survives an App remount in localStorage", async () => {
-		projs = [projRow("Goblin Work")];
-		await mount();
-		await click(container.querySelector(".rail-section-toggle"));
-		expect(container.querySelector(".rail-section-toggle")?.getAttribute("aria-expanded")).toBe("true");
-		await act(async () => {
-			root?.unmount();
-		});
-		root = null;
-		await mount();
-		expect(container.querySelector(".rail-section-toggle")?.getAttribute("aria-expanded")).toBe("true");
-	});
-
-	test("project and project-chat routes mark the project link current; loose chats do not", async () => {
-		projs = [projRow("Goblin Work")];
-		convs = [convRow("inside chat", { id: "app/inside", projectId: "p-goblin" })];
-		win.history.replaceState(null, "", "/app/c/inside");
-		await mount();
-		const projectLink = () => container.querySelector<HTMLAnchorElement>(".rail-project-main");
-		expect(container.querySelector(".rail-section-toggle")?.getAttribute("aria-expanded")).toBe("true");
-		expect(projectLink()?.getAttribute("aria-current")).toBe("page");
-		expect(container.querySelector(".rail")?.textContent).not.toContain("inside chat");
-		await click(projectLink());
-		expect(win.location.pathname).toBe("/app/p/p-goblin");
-		expect(projectLink()?.getAttribute("aria-current")).toBe("page");
-		win.history.replaceState(null, "", "/app/c/loose");
-		convs = [convRow("loose chat", { id: "app/loose" })];
-		await mount();
-		expect(projectLink()?.getAttribute("aria-current")).toBeNull();
-	});
-
-	test("the projects section starts collapsed and folds back up", async () => {
-		projs = [projRow("Goblin Work")];
-		await mount();
-		const section = container.querySelector(".rail-section-toggle")!;
-		expect(section.getAttribute("aria-expanded")).toBe("false");
-		expect(container.querySelector(".rail-project")).toBeNull();
-		await click(section);
-		expect(section.getAttribute("aria-expanded")).toBe("true");
-		expect(container.querySelector(".rail-project")?.textContent).toContain("Goblin Work");
-		await click(section);
-		expect(section.getAttribute("aria-expanded")).toBe("false");
-		expect(container.querySelector(".rail-project")).toBeNull();
-		expect(win.location.pathname).toBe("/app/");
-	});
-
-	test("the project link opens that project's page", async () => {
-		projs = [projRow("Goblin Work")];
-		await mount();
-		await click(container.querySelector(".rail-section-toggle"));
-		await click(container.querySelector('.rail-project-main[href="/app/p/p-goblin"]'));
-		expect(win.location.pathname).toBe("/app/p/p-goblin");
-	});
-
-	test("unmarked pinned project chats stay out of the rail while loose chats stay under Little Goblin", async () => {
-		projs = [
-			projRow("Goblin Work"),
-			projRow("Old Project", { archivedAt: "2026-10-09T00:00:00.000Z" }),
-		];
-		convs = [
-			convRow("pinned project", {
-				id: "app/project-pinned",
-				projectId: "p-goblin",
-				pinnedAt: "2026-10-09T00:00:00.000Z",
-			}),
-			convRow("pinned loose", {
-				id: "app/loose-pinned",
-				pinnedAt: "2026-10-09T00:00:00.000Z",
-			}),
-			convRow("unpinned project", { id: "app/project-unpinned", projectId: "p-goblin" }),
-			convRow("archived project pin", {
-				id: "app/archived-project-pinned",
-				projectId: "p-old",
-				pinnedAt: "2026-10-09T00:00:00.000Z",
-			}),
-			convRow("loose chat", { id: "app/loose" }),
-		];
-		await mount();
-
-		const rail = container.querySelector(".rail")!;
-		const titles = [...rail.querySelectorAll(".conv:not(.rolling-row) .conv-title")]
-			.map((title) => title.textContent);
-		expect(titles).toEqual(["pinned loose", "loose chat"]);
-		expect(rail.textContent).not.toContain("pinned project");
-		expect(rail.textContent).not.toContain("unpinned project");
-		expect(rail.textContent).not.toContain("archived project pin");
-
-	});
-
-	test("pinning an unmarked project chat does not add it to the rail", async () => {
-		projs = [projRow("Goblin Work")];
-		convs = [
-			convRow("project chat", { id: "app/project-chat", projectId: "p-goblin" }),
-		];
-		win.history.replaceState(null, "", "/app/c/project-chat");
-		await mount();
-
-		await click(container.querySelector("button.title-trigger"));
-		await click([...container.querySelectorAll('[role="menuitem"]')]
-			.find((item) => item.textContent === "Pin"));
-		expect(posts).toContainEqual({
-			url: "/api/app/conversations/project-chat",
-			body: { pinned: true },
-		});
-		const pinnedProject = [...container.querySelectorAll(".rail .conv")].find(
-			(row) => row.querySelector(".conv-title")?.textContent === "project chat",
-		);
-		expect(pinnedProject).toBeUndefined();
-	});
-
-	test("only a loose parent conversation offers the move action", async () => {
-		convs = [
-			convRow("loose chat", { id: "app/loose" }),
-			convRow("bound chat", { id: "app/bound", projectId: "p-goblin" }),
-			convRow("child chat", { id: "app/child", parentId: "app/loose" }),
-			convRow("archived chat", { id: "app/archived", archivedAt: "2026-10-24T00:00:00Z" }),
-		];
-		projs = [projRow("Goblin Work", { id: "p-goblin" })];
-		await mount();
-		const hasMoveItem = () =>
-			[...container.querySelectorAll('[role="menuitem"]')].some(
-				(item) => item.textContent === "Move to project",
-			);
-		await click(container.querySelector('.conv-main[href="/app/c/loose"]'));
-		await click(container.querySelector(".title-trigger"));
-		expect(container.querySelector('[role="menuitem"]')?.textContent).toBeTruthy();
-		expect(hasMoveItem()).toBe(true);
-
-		await click(container.querySelector(".title-trigger"));
-		win.history.replaceState(null, "", "/app/c/child");
-		await act(async () => {
-			win.dispatchEvent(new win.PopStateEvent("popstate"));
-		});
-		await settle();
-		expect(hasMoveItem()).toBe(false);
-
-		win.history.replaceState(null, "", "/app/c/bound");
-		await act(async () => {
-			win.dispatchEvent(new win.PopStateEvent("popstate"));
-		});
-		await settle();
-		expect(hasMoveItem()).toBe(false);
-
-		win.history.replaceState(null, "", "/app/c/archived");
-		await act(async () => {
-			win.dispatchEvent(new win.PopStateEvent("popstate"));
-		});
-		await settle();
-		await click(container.querySelector(".title-trigger"));
-		expect(hasMoveItem()).toBe(false);
-	});
-
-	test("move into an existing project patches the same chat and refreshes its crumb", async () => {
-		convs = [convRow("loose chat", { id: "app/loose" })];
-		projs = [projRow("Goblin Work", { id: "p-goblin" })];
-		await mount();
-		await click(container.querySelector('.conv-main[href="/app/c/loose"]'));
-		await click(container.querySelector(".title-trigger"));
-		await click(
-			[...container.querySelectorAll('[role="menuitem"]')].find(
-				(item) => item.textContent === "Move to project",
-			),
-		);
-		await click(
-			[...container.querySelectorAll('[role="menuitem"]')].find(
-				(item) => item.textContent === "Goblin Work",
-			),
-		);
-		expect(posts).toContainEqual({
-			url: "/api/app/conversations/loose",
-			body: { projectId: "p-goblin" },
-		});
-		expect(win.location.pathname).toBe("/app/c/loose");
-		expect(container.querySelector(".crumb")?.textContent).toBe("Goblin Work");
-	});
-
-	test("the Move to project menu has its own popover class", async () => {
-		convs = [convRow("loose chat", { id: "app/loose" })];
-		projs = [projRow("Goblin Work", { id: "p-goblin" })];
-		await mount();
-		await click(container.querySelector('.conv-main[href="/app/c/loose"]'));
-		await click(container.querySelector(".title-trigger"));
-		await click(
-			[...container.querySelectorAll('[role="menuitem"]')].find(
-				(item) => item.textContent === "Move to project",
-			),
-		);
-		expect(container.querySelector('[role="menu"].move-menu')).not.toBeNull();
-		expect(container.querySelector('[aria-label="Move to project"]:not([role="menuitem"])')).toBeNull();
-	});
-
-	test("creating a project from the move menu moves the chat and stays on its route", async () => {
-		convs = [convRow("loose chat", { id: "app/loose" })];
-		await mount();
-		await click(container.querySelector('.conv-main[href="/app/c/loose"]'));
-		await click(container.querySelector(".title-trigger"));
-		await click(
-			[...container.querySelectorAll('[role="menuitem"]')].find(
-				(item) => item.textContent === "Move to project",
-			),
-		);
-		await click(
-			[...container.querySelectorAll('[role="menuitem"]')].find(
-				(item) => item.textContent === "New project…",
-			),
-		);
-		const form = container.querySelector<HTMLFormElement>(".msheet form");
-		expect(form).not.toBeNull();
-		await typeInto(
-			form!.querySelector("input")!,
-			"Side Hustle",
-			win.HTMLInputElement.prototype,
-		);
-		await act(async () => {
-			form!.dispatchEvent(
-				new win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event,
-			);
-		});
-		await settle();
-		expect(posts.findIndex((post) => post.url === "/api/app/projects")).toBeLessThan(
-			posts.findIndex((post) => post.url === "/api/app/conversations/loose"),
-		);
-		expect(posts).toContainEqual({
-			url: "/api/app/conversations/loose",
-			body: { projectId: "p-new" },
-		});
-		expect(win.location.pathname).toBe("/app/c/loose");
-		expect(container.querySelector(".crumb")?.textContent).toBe("Side Hustle");
-	});
-
-	test("a refused move displays the server error in the header alert", async () => {
-		convs = [convRow("loose chat", { id: "app/loose" })];
-		projs = [projRow("Goblin Work", { id: "p-goblin" })];
-		movePatchFail = true;
-		await mount();
-		await click(container.querySelector('.conv-main[href="/app/c/loose"]'));
-		await click(container.querySelector(".title-trigger"));
-		await click(
-			[...container.querySelectorAll('[role="menuitem"]')].find(
-				(item) => item.textContent === "Move to project",
-			),
-		);
-		await click(
-			[...container.querySelectorAll('[role="menuitem"]')].find(
-				(item) => item.textContent === "Goblin Work",
-			),
-		);
-		expect(container.querySelector('[role="alert"]')?.textContent).toBe("move refused");
-	});
-
-	test("the create dialog posts its fields and lands on the new project's page", async () => {
-		await mount();
-		const newProject = container.querySelector('.rail-project-head button[aria-label="New project"]');
-		expect(newProject?.querySelector('svg path[d^="M3 7"]')).not.toBeNull();
-		await click(newProject);
-		const sheet = container.querySelector(".msheet form");
-		expect(sheet).not.toBeNull();
-		const nameInput = sheet!.querySelector("input")!;
-		await typeInto(nameInput, "Side Hustle", win.HTMLInputElement.prototype);
-		expect((nameInput as HTMLInputElement).value).toBe("Side Hustle");
-		await typeInto(
-			sheet!.querySelector("textarea")!,
-			"Ship the thing.",
-			win.HTMLTextAreaElement.prototype,
-		);
-		await act(async () => {
-			sheet!.dispatchEvent(
-				new win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event,
-			);
-		});
-		await settle();
-		expect(posts).toHaveLength(1);
-		// Managed home and shared memory are the defaults — they ride
-		// only when the operator asks for something else.
-		expect(posts[0]).toEqual({
-			url: "/api/app/projects",
-			body: { name: "Side Hustle", instructions: "Ship the thing." },
-		});
-		expect(win.location.pathname).toBe("/app/p/p-new");
-		expect(container.querySelector("main")!.textContent).toContain("Side Hustle");
-	});
-
-	test("the project page composer binds the new conversation at creation", async () => {
-		projs = [projRow("Goblin Work")];
-		win.history.replaceState(null, "", "/app/p/p-goblin");
-		await mount();
-		expect(win.location.pathname).toBe("/app/p/p-goblin");
-
-		const composer = container.querySelector("form.composer");
-		expect(composer).not.toBeNull();
-		await typeInto(
-			composer!.querySelector(".message-box")!,
-			"hello project",
-			win.HTMLTextAreaElement.prototype,
-		);
-		await act(async () => {
-			composer!.dispatchEvent(
-				new win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event,
-			);
-		});
-		await settle();
-		const created = posts.find((p) => p.url === "/api/app/conversations");
-		expect(created?.body).toEqual({ projectId: "p-goblin", memoryExcluded: false });
-	});
-
-	test("an archived project shows a note instead of the composer", async () => {
-		projs = [projRow("Goblin Work", { archivedAt: "2026-10-10T00:00:00.000Z" })];
-		win.history.replaceState(null, "", "/app/p/p-goblin");
-		await mount();
-
-		expect(container.querySelector("form.composer")).toBeNull();
-		expect(container.querySelector("main")!.textContent).toContain(
-			"This project is archived — unarchive it to start new chats here.",
-		);
 	});
 
 	const newNoteOnIndex = async () =>
@@ -3595,160 +3621,281 @@ describe("app projects surface", () => {
 		});
 	};
 
-	test("the composer's note picker stages a chip that sends as data-note", async () => {
-		notes = [noteRow("Shopping")];
-		await mount();
-
-		await click(container.querySelector('button[aria-label="Attach a note"]'));
+	const notesTrigger = () => container.querySelector<HTMLButtonElement>("form.composer .notes-trigger");
+	const pinStaged = async (title: string) => {
+		await click(notesTrigger());
 		await settleSlow();
-		const pick = container.querySelector(".composer-pick");
-		expect(pick).not.toBeNull();
-		await click(
-			[...pick!.querySelectorAll("[role=option] button")].find((b) => b.textContent === "Shopping"),
-		);
-		expect(container.querySelector(".goblin-chip")!.textContent).toContain("Shopping");
+		await click(document.querySelector(`button[aria-label="Pin ${title}"]`));
+		await click(document.querySelector('button[aria-label="Close Notes"]'));
+	};
 
-		const form = container.querySelector("form.composer")!;
+	const changePinsInOtherTab = async (scope: "new" | "rolling", pins: ReturnType<typeof loadStagedPins>) => {
+		const key = `goblin.composer-draft.v1:${scope}`;
 		await act(async () => {
-			form.dispatchEvent(
-				new win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event,
-			);
+			const oldValue = win.localStorage.getItem(key);
+			saveStagedPins(scope, pins);
+			const newValue = win.localStorage.getItem(key);
+			win.dispatchEvent(new win.StorageEvent("storage", {
+				key, storageArea: win.localStorage,
+				...(oldValue === null ? {} : { oldValue }),
+				...(newValue === null ? {} : { newValue }),
+			}));
+		});
+	};
+
+	for (const rolling of [false, true]) {
+		for (const result of ["success", "refusal", "failure"] as const) {
+			test(`${rolling ? "rolling" : "new"} staged pins follow other tabs without changing the pending send on ${result}`, async () => {
+				notes = [noteRow("Shopping"), noteRow("Plans"), noteRow("Later")];
+				const scope = rolling ? "rolling" : "new";
+				const shopping = { id: "n-shopping", title: "Shopping", owner: "Global" };
+				const plans = { id: "n-plans", title: "Plans", owner: "Global" };
+				const later = { id: "n-later", title: "Later", owner: "Global" };
+				if (rolling) {
+					win.history.replaceState(null, "", "/app/rolling");
+					if (result !== "failure") rollingReply = { conversationId: "app/roll-first", rolled: true };
+				} else if (result === "failure") failCreate = true;
+				await mount();
+				expect(notesTrigger()?.getAttribute("aria-label")).toBe("Notes");
+				await changePinsInOtherTab(scope, [shopping, plans]);
+				expect(notesTrigger()?.getAttribute("aria-label")).toBe("Notes, 2 pinned");
+				await changePinsInOtherTab(scope, []);
+				expect(notesTrigger()?.getAttribute("aria-label")).toBe("Notes");
+				await changePinsInOtherTab(scope, [plans]);
+				expect(notesTrigger()?.getAttribute("aria-label")).toBe("Notes, 1 pinned");
+
+				const gate = hold();
+				if (rolling) rollingHold = gate.promise;
+				else createHold = gate.promise;
+				if (result === "refusal") createRefusedNotes = ["n-plans"];
+				try {
+					await sendComposer("send the visible selection");
+					await changePinsInOtherTab(scope, [plans, later]);
+					expect(notesTrigger()?.getAttribute("aria-label")).toBe("Notes, 1 pinned");
+				} finally {
+					gate.resolve();
+					await settle();
+				}
+				const send = posts.find((p) => p.url === (rolling ? "/api/app/chat" : "/api/app/conversations"));
+				expect(send?.body).toMatchObject({ pinnedNoteIds: ["n-plans"] });
+				expect(loadStagedPins(scope)).toEqual(result === "failure" ? [plans, later] : [later]);
+				if (result !== "success") {
+					expect(composerText()).toBe("send the visible selection");
+					expect(notesTrigger()?.getAttribute("aria-label")).toBe(result === "failure" ? "Notes, 2 pinned" : "Notes, 1 pinned");
+				}
+			});
+		}
+
+		test(`${rolling ? "rolling" : "new"} staged pins survive remount and lock during a refused first send`, async () => {
+			notes = [noteRow("Shopping"), noteRow("Plans"), noteRow("Later")];
+			if (rolling) {
+				win.history.replaceState(null, "", "/app/rolling");
+				rollingReply = { conversationId: "app/roll-first", rolled: true };
+			}
+			await mount();
+			await pinStaged("Shopping");
+			await pinStaged("Plans");
+			await typeInto(container.querySelector("form.composer .message-box")!, "keep me", win.HTMLTextAreaElement.prototype);
+			await act(async () => root?.unmount());
+			root = null;
+			await mount();
+			expect(composerText()).toBe("keep me");
+			expect(notesTrigger()?.getAttribute("aria-label")).toBe("Notes, 2 pinned");
+			const gate = hold();
+			if (rolling) rollingHold = gate.promise;
+			else createHold = gate.promise;
+			createRefusedNotes = ["n-shopping"];
+			await act(async () => container.querySelector("form.composer")!.dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event));
+			await settle();
+			await click(notesTrigger());
+			await settleSlow();
+			const pin = document.querySelector<HTMLButtonElement>('button[aria-label="Pin Later"]')!;
+			expect(pin.disabled).toBe(true);
+			await click(pin);
+			expect(notesTrigger()?.getAttribute("aria-label")).toBe("Notes, 2 pinned");
+			gate.resolve();
+			await settle();
+			expect(composerText()).toBe("keep me");
+			expect(notesTrigger()?.getAttribute("aria-label")).toBe("Notes, 1 pinned");
+			expect(loadStagedPins(rolling ? "rolling" : "new").map((pin) => pin.id)).toEqual(["n-plans"]);
+			expect(document.querySelector<HTMLButtonElement>('button[aria-label="Pin Later"]')?.disabled).toBe(false);
+			const send = posts.find((p) => p.url === (rolling ? "/api/app/chat" : "/api/app/conversations"));
+			expect(send?.body).toMatchObject({ pinnedNoteIds: ["n-shopping", "n-plans"] });
+		});
+
+		test(`${rolling ? "rolling" : "new"} first send locks its pins and clears only its own selection on success`, async () => {
+			notes = [noteRow("Shopping"), noteRow("Plans")];
+			const other = rolling ? "new" : "rolling";
+			saveStagedPins(other, [{ id: "other", title: "Other", owner: "Global" }]);
+			if (rolling) {
+				win.history.replaceState(null, "", "/app/rolling");
+				rollingReply = { conversationId: "app/roll-first", rolled: true };
+			}
+			await mount();
+			await pinStaged("Shopping");
+			const gate = hold();
+			if (rolling) rollingHold = gate.promise;
+			else createHold = gate.promise;
+			await sendComposer("send these pins");
+			await click(notesTrigger());
+			await settleSlow();
+			expect(document.querySelector<HTMLButtonElement>('button[aria-label="Unpin Shopping"]')?.disabled).toBe(true);
+			expect(document.querySelector<HTMLButtonElement>('button[aria-label="Pin Plans"]')?.disabled).toBe(true);
+			expect(document.querySelector<HTMLButtonElement>('button[aria-label="Open Shopping"]')?.disabled).toBe(false);
+			expect(loadStagedPins(other)).toEqual([{ id: "other", title: "Other", owner: "Global" }]);
+			gate.resolve();
+			await settle();
+			expect(loadStagedPins(rolling ? "rolling" : "new")).toEqual([]);
+			expect(loadStagedPins(other)).toHaveLength(1);
+			const send = posts.find((p) => p.url === (rolling ? "/api/app/chat" : "/api/app/conversations"));
+			expect(send?.body).toMatchObject({ pinnedNoteIds: ["n-shopping"] });
+		});
+
+		test(`${rolling ? "rolling" : "new"} first send unlocks and retains pins on failure`, async () => {
+			notes = [noteRow("Shopping"), noteRow("Plans")];
+			if (rolling) win.history.replaceState(null, "", "/app/rolling");
+			else failCreate = true;
+			await mount();
+			await pinStaged("Shopping");
+			const gate = hold();
+			if (rolling) rollingHold = gate.promise;
+			else createHold = gate.promise;
+			await sendComposer("retry later");
+			gate.resolve();
+			await settle();
+			expect(composerText()).toBe("retry later");
+			expect(loadStagedPins(rolling ? "rolling" : "new").map((pin) => pin.id)).toEqual(["n-shopping"]);
+			await click(notesTrigger());
+			await settleSlow();
+			expect(document.querySelector<HTMLButtonElement>('button[aria-label="Pin Plans"]')?.disabled).toBe(false);
+			await click(document.querySelector('button[aria-label="Pin Plans"]'));
+			expect(notesTrigger()?.getAttribute("aria-label")).toBe("Notes, 2 pinned");
+		});
+
+		test(`${rolling ? "rolling" : "new"} pending pins do not lock the other draft`, async () => {
+			notes = [noteRow("Shopping"), noteRow("Plans")];
+			if (rolling) {
+				win.history.replaceState(null, "", "/app/rolling");
+				rollingReply = { conversationId: "app/roll-first", rolled: true };
+			}
+			await mount();
+			await pinStaged("Shopping");
+			const gate = hold();
+			if (rolling) rollingHold = gate.promise;
+			else createHold = gate.promise;
+			await sendComposer("pending elsewhere");
+			if (rolling) {
+				await click(container.querySelector('button[aria-label="New side chat"]'));
+			} else {
+				await click(container.querySelector('a[href="/app/rolling"]'));
+			}
+			await pinStaged("Plans");
+			expect(loadStagedPins(rolling ? "new" : "rolling").map((pin) => pin.id)).toEqual(["n-plans"]);
+			expect(loadStagedPins(rolling ? "rolling" : "new").map((pin) => pin.id)).toEqual(["n-shopping"]);
+			gate.resolve();
+			await settle();
+		});
+	}
+
+	test("Chat with this note cannot change a sending new draft, but another bot's note stays available", async () => {
+		notes = [noteRow("Shopping"), noteRow("Recipes", { botId: "bot-cook" })];
+		listBots = [{ id: "bot-cook", name: "Cook", instructions: "", folder: null, model: null, thinking: null, mainConversationId: "app/cook-main", sideConversationIds: [], canMoveBack: false }];
+		await mount();
+		await pinStaged("Shopping");
+		const gate = hold();
+		createHold = gate.promise;
+		await sendComposer("pending");
+		await click(notesTrigger());
+		await settleSlow();
+		await click(document.querySelector('button[aria-label="Open Shopping"]'));
+		await settle();
+		for (let i = 0; i < 20 && container.querySelector(".note-chat") === null; i++) await settle();
+		expect(container.querySelector<HTMLButtonElement>(".note-chat")?.disabled).toBe(true);
+		await act(async () => {
+			win.history.pushState(null, "", "/app/n/n-recipes");
+			win.dispatchEvent(new win.PopStateEvent("popstate"));
 		});
 		await settle();
-		const chat = posts.find((p) => p.url === "/api/app/chat");
-		expect(chat).toBeTruthy();
-		const msg = (chat!.body as { message: { parts: { type: string; data?: unknown }[] } }).message;
-		// The display title rides along for the optimistic chip; the
-		// server still expands the stored note authoritatively.
-		expect(msg.parts).toContainEqual({
-			type: "data-note",
-			data: { id: "n-shopping", title: "Shopping", inline: true },
-		});
-		// The live transcript labels the just-sent chip before any
-		// history reload — and the chip still navigates.
-		const chips = container.querySelectorAll(".msg.user .goblin-chip");
-		expect(chips).toHaveLength(1);
-		expect(chips[0]!.getAttribute("aria-label")).toBe("Note Shopping");
-		await click(chips[0]);
-		const details = container.querySelector('[role="dialog"] button');
-		expect(details).not.toBeNull();
-		await click(details);
-		expect(win.location.pathname).toBe("/app/n/n-shopping");
+		expect(container.querySelector<HTMLButtonElement>(".note-chat")?.disabled).toBe(false);
+		gate.resolve();
+		await settle();
+		expect(loadStagedPins("new").map((pin) => pin.id)).toEqual(["n-shopping"]);
 	});
 
-	test("a refused lazy create keeps the compose and note chip ready for one retry", async () => {
+	test("the composer offers no attach-a-note mode", async () => {
 		notes = [noteRow("Shopping")];
-		failCreate = true;
 		await mount();
-		await click(container.querySelector('button[aria-label="Attach a note"]'));
-		await settleSlow();
-		await click(
-			[...container.querySelectorAll(".composer-pick [role=option] button")].find(
-				(b) => b.textContent === "Shopping",
-			),
+		expect(container.querySelector('button[aria-label="Attach a note"]')).toBeNull();
+		expect(notesTrigger()).not.toBeNull();
+	});
+
+	test("a new chat stages a pinned note and creates the chat with it", async () => {
+		notes = [noteRow("Shopping")];
+		await mount();
+		await pinStaged("Shopping");
+		expect(notesTrigger()?.getAttribute("aria-label")).toBe("Notes, 1 pinned");
+		await sendComposer("plan the week");
+		const creates = posts.filter((p) => p.url === "/api/app/conversations");
+		expect(creates).toHaveLength(1);
+		expect((creates[0]!.body as { pinnedNoteIds?: string[] }).pinnedNoteIds).toEqual(["n-shopping"]);
+		const chat = posts.find((p) => p.url === "/api/app/chat");
+		const parts = (chat!.body as { message: { parts: { type: string }[] } }).message.parts;
+		expect(parts.some((part) => part.type === "data-note")).toBe(false);
+	});
+
+	test("the first Little Goblin chat stages pins and sends them with its first message", async () => {
+		notes = [noteRow("Shopping")];
+		rollingRows = [];
+		rollingReply = { conversationId: "app/roll-first", rolled: true };
+		createRefusedNotes = ["n-shopping"];
+		win.history.replaceState(null, "", "/app/rolling");
+		await mount();
+		expect(container.textContent).toContain("your chat with Little Goblin starts here");
+		await pinStaged("Shopping");
+		expect(notesTrigger()?.getAttribute("aria-label")).toBe("Notes, 1 pinned");
+		await sendComposer("first words");
+		expect(composerText()).toBe("first words");
+		expect(container.querySelector('p.error[role="alert"]')?.textContent).toBe(
+			"This chat can't use Shopping, so it was unpinned. Send again to start without it.",
 		);
-		await sendComposer("keep this compose");
-		expect(composerText()).toBe(" keep this compose");
-		expect(container.querySelectorAll("form.composer .goblin-chip")).toHaveLength(1);
-		expect(posts.filter((p) => p.url === "/api/app/conversations")).toHaveLength(1);
-		failCreate = false;
+		expect(notesTrigger()?.getAttribute("aria-label")).toBe("Notes");
+		createRefusedNotes = null;
+		await pinStaged("Shopping");
 		await act(async () =>
 			container
 				.querySelector("form.composer")!
-				.dispatchEvent(
-					new win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event,
-				),
+				.dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event),
 		);
 		await settle();
-		expect(posts.filter((p) => p.url === "/api/app/conversations")).toHaveLength(2);
-		const chats = posts.filter((p) => p.url === "/api/app/chat");
-		expect(chats).toHaveLength(1);
-		expect((chats[0]!.body as { message: { parts: unknown[] } }).message.parts).toEqual([
-			{ type: "data-note", data: { id: "n-shopping", title: "Shopping", inline: true } },
-			{ type: "text", text: " keep this compose" },
-		]);
-		expect(container.querySelector("form.composer .goblin-chip")).toBeNull();
+		const sends = posts.filter((p) => p.url === "/api/app/chat");
+		expect(sends).toHaveLength(2);
+		expect((sends[0]!.body as { pinnedNoteIds?: string[] }).pinnedNoteIds).toEqual(["n-shopping"]);
+		expect((sends[1]!.body as { rolling?: boolean; pinnedNoteIds?: string[] })).toMatchObject({ rolling: true, pinnedNoteIds: ["n-shopping"] });
+		expect(container.textContent).not.toContain("your chat with Little Goblin starts here");
 	});
 
-	test("a fenced lazy create restores text without duplicating the still-staged note chip", async () => {
+	test("a create that refuses a staged note unpins it and keeps the draft", async () => {
 		notes = [noteRow("Shopping")];
-		projs = [projRow("Goblin")];
+		createRefusedNotes = ["n-shopping"];
 		await mount();
-		await click(container.querySelector('button[aria-label="Attach a note"]'));
-		await settleSlow();
-		await click(
-			[...container.querySelectorAll(".composer-pick [role=option] button")].find(
-				(b) => b.textContent === "Shopping",
-			),
-		);
-		const gate = hold();
-		createHold = gate.promise;
-		await sendComposer("come back to this");
-		await click(container.querySelector(".rail-section-toggle"));
-		await click(container.querySelector('.rail-project-main[href="/app/p/p-goblin"]'));
-		gate.resolve();
-		await settle();
-		await click(container.querySelector('nav[aria-label="Sidebar"] button[aria-label="New side chat"]'));
-		await settle();
-		expect(composerText()).toBe(" come back to this");
-		expect(container.querySelectorAll("form.composer .goblin-chip")).toHaveLength(1);
+		await pinStaged("Shopping");
+		await sendComposer("keep this compose");
 		expect(posts.filter((p) => p.url === "/api/app/chat")).toHaveLength(0);
-	});
-
-	test("the note picker's Enter and Escape stay picker-local — no send, draft kept", async () => {
-		notes = [noteRow("Shopping")];
-		await mount();
-		const draft = container.querySelector("form.composer .message-box")! as HTMLElement;
-		await typeInto(draft, "keep me", win.HTMLTextAreaElement.prototype);
-
-		await click(container.querySelector('button[aria-label="Attach a note"]'));
-		const picker = container.querySelector(".composer-pick input")!;
-		expect(picker).not.toBeNull();
-
-		// Enter inside a form input would implicitly submit — the picker
-		// cancels and contains it, so no chat POST and the draft stands.
-		const enter = new win.KeyboardEvent("keydown", {
-			bubbles: true,
-			cancelable: true,
-			key: "Enter",
-		});
-		await act(async () => {
-			picker.dispatchEvent(enter as unknown as Event);
-		});
-		expect(enter.defaultPrevented).toBe(true);
-		expect(posts.some((p) => p.url === "/api/app/chat")).toBe(false);
-		expect(composerText()).toBe("keep me");
-		expect(container.querySelector(".composer-pick")).not.toBeNull();
-
-		// Escape must not touch the draft.
-		const escape = new win.KeyboardEvent("keydown", {
-			bubbles: true,
-			cancelable: true,
-			key: "Escape",
-		});
-		await act(async () => {
-			picker.dispatchEvent(escape as unknown as Event);
-		});
-		expect(escape.defaultPrevented).toBe(true);
-		expect(container.querySelector(".composer-pick")).toBeNull();
-		expect(composerText()).toBe("keep me");
-	});
-
-	test("the attachment note picker discloses truncation until a complete search returns", async () => {
-		notes = [noteRow("Shopping")];
-		notesTruncated = true;
-		await mount();
-		await click(container.querySelector('button[aria-label="Attach a note"]'));
-		await settleSlow();
-		const picker = container.querySelector(".composer-pick")!;
-		expect(picker.querySelector('[role="status"]')?.textContent).toContain(
-			"Showing the first 1 matching notes",
+		expect(composerText()).toBe("keep this compose");
+		expect(container.querySelector('main p.error[role="alert"]')?.textContent).toBe(
+			"This chat can't use Shopping, so it was unpinned. Send again to start without it.",
 		);
-		notesTruncated = false;
-		await typeInto(picker.querySelector("input")!, "Shopping", win.HTMLInputElement.prototype);
-		await settleSlow();
-		expect(picker.querySelector('[role="status"]')).toBeNull();
-		expect(picker.textContent).toContain("Shopping");
+		expect(notesTrigger()?.getAttribute("aria-label")).toBe("Notes");
+		createRefusedNotes = null;
+		await act(async () =>
+			container
+				.querySelector("form.composer")!
+				.dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event),
+		);
+		await settle();
+		const creates = posts.filter((p) => p.url === "/api/app/conversations");
+		expect(creates).toHaveLength(2);
+		expect((creates[1]!.body as { pinnedNoteIds?: string[] }).pinnedNoteIds).toBeUndefined();
 	});
 
 	test("a stored data-note part renders as a chip that opens the note", async () => {
@@ -3818,42 +3965,6 @@ describe("app projects surface", () => {
 		expect(status).not.toContain("Created");
 	});
 
-	test("the append card's New note binds to the conversation's project", async () => {
-		projs = [projRow("goblin")];
-		notes = [noteRow("Shopping")];
-		convs = [convRow("inside chat", { projectId: "p-goblin" })];
-		stored = [
-			{
-				id: "m1",
-				role: "assistant",
-				parts: [{ type: "text", text: '````note title="Ideas"\nbread\n````' }],
-			},
-		];
-		// Bound chats live on their project page, not the rail — deep-link.
-		win.history.replaceState(null, "", "/app/c/inside");
-		await mount();
-		const card = container.querySelector(".note-card");
-		expect(card).not.toBeNull();
-		await click(
-			[...card!.querySelectorAll("button")].find((b) => b.textContent === "Append to note…"),
-		);
-		await settleSlow();
-		await click(
-			[...card!.querySelectorAll(".note-pick [role=option] button")].find(
-				(b) => b.textContent === "New note “Ideas”",
-			),
-		);
-		await settle();
-		const created = posts.find((p) => p.url === "/api/app/notes");
-		expect((created!.body as { projectId?: string }).projectId).toBe("p-goblin");
-		expect(await libraryRows()).toContain("Ideas");
-		const status = card!.querySelector(".note-card-status")!;
-		expect(status.textContent).toContain("Created");
-		expect(status.textContent).not.toContain("Appended to");
-		await click(status.querySelector("button.link"));
-		expect(win.location.pathname).toBe("/app/n/n-new");
-	});
-
 	test("the append note picker discloses truncation until a complete search returns", async () => {
 		notes = [noteRow("Shopping")];
 		notesTruncated = true;
@@ -3917,14 +4028,14 @@ describe("app projects surface", () => {
 			pm!.querySelector("p")!.firstChild!.textContent = "paragraph to discard";
 			await new Promise((resolve) => setTimeout(resolve, 280));
 		});
-		await openPage("Projects");
+		await openPage("Archive");
 		expect(confirmText(container)).toBe("Discard unsaved note edits and any conflict?");
 		await answerConfirm(false);
 		expect(win.location.pathname).toBe("/app/n/n-shopping");
 		expect(container.querySelector(".ProseMirror")?.textContent).toContain("paragraph to discard");
-		await openPage("Projects");
+		await openPage("Archive");
 		await answerConfirm(true);
-		expect(win.location.pathname).toBe("/app/projects");
+		expect(win.location.pathname).toBe("/app/archive");
 		await settleSlow();
 		expect(patchCalls).toBe(0);
 	});
@@ -4674,14 +4785,12 @@ describe("app projects surface", () => {
 		}
 		expect(pm).not.toBeNull();
 		const title = container.querySelector("input.note-title")! as HTMLInputElement;
-		const flagsSelect = container.querySelector(".note-flags select")! as HTMLSelectElement;
 		const flagButton = (label: string) =>
 			[...container.querySelectorAll(".note-flags button")].find(
 				(b) => b.textContent === label,
 			) as HTMLButtonElement;
 		const chat = flagButton("Chat with this note");
 		expect(title.disabled).toBe(false);
-		expect(flagsSelect.disabled).toBe(false);
 		expect(chat.disabled).toBe(false);
 
 		// A real DOM selection inside the doc — ProseMirror maps it to a
@@ -4708,7 +4817,6 @@ describe("app projects surface", () => {
 		await settle();
 		expect(container.querySelector(".note-rewrite")).not.toBeNull();
 		expect(title.disabled).toBe(true);
-		expect(flagsSelect.disabled).toBe(true);
 		expect(flagButton("Pin").disabled).toBe(true);
 		expect(flagButton("Archive").disabled).toBe(true);
 		expect(chat.disabled).toBe(true);
@@ -4734,56 +4842,63 @@ describe("app projects surface", () => {
 		expect(chat.disabled).toBe(false);
 	});
 
-	for (const [variant, projectId] of [
-		["loose", null],
-		["project", "p-goblin"],
-	] as const) {
-		test(`a failed chat mint on a ${variant} note page stays put and shows the alert`, async () => {
-			if (projectId !== null) projs = [projRow("Goblin")];
-			notes = [noteRow("Shopping", { projectId })];
-			failCreate = true;
-			win.history.replaceState(null, "", "/app/n/n-shopping");
-			await mount();
-			// The lazy editor mounts async — the page must survive the
-			// failure, so wait for its DOM first.
-			let pm: Element | null = null;
-			for (let i = 0; i < 20 && pm === null; i++) {
-				pm = container.querySelector(".ProseMirror");
-				if (pm === null) await settle();
-			}
-			expect(pm).not.toBeNull();
+	test("Chat with this note stages a Little Goblin note and sends nothing", async () => {
+		notes = [noteRow("Shopping")];
+		win.history.replaceState(null, "", "/app/n/n-shopping");
+		await mount();
+		let pm: Element | null = null;
+		for (let i = 0; i < 20 && pm === null; i++) {
+			pm = container.querySelector(".ProseMirror");
+			if (pm === null) await settle();
+		}
+		expect(pm).not.toBeNull();
 
-			await click(
-				[...container.querySelectorAll("button")].find(
-					(b) => b.textContent === "Chat with this note",
-				),
-			);
-			expect(win.location.pathname).toBe("/app/n/n-shopping");
-			expect(container.querySelector(".note-editor")).not.toBeNull();
-			const alert = container.querySelector('p.error[role="alert"]');
-			expect(alert).not.toBeNull();
-			expect(alert!.textContent).toBe(
-				"Couldn't start a conversation — check the tailnet, then resend.",
-			);
+		await click(
+			[...container.querySelectorAll("button")].find(
+				(b) => b.textContent === "Chat with this note",
+			),
+		);
+		await settle();
+		expect(win.location.pathname).toBe("/app/");
+		expect(posts.some((p) => p.url === "/api/app/conversations" || p.url === "/api/app/chat")).toBe(false);
+		expect(notesTrigger()?.getAttribute("aria-label")).toBe("Notes, 1 pinned");
+		expect(notesTrigger()?.getAttribute("title")).toBe("Pinned notes\n• Shopping");
 
-			// A retry after the mint recovers navigates and clears.
-			failCreate = false;
-			await click(
-				[...container.querySelectorAll("button")].find(
-					(b) => b.textContent === "Chat with this note",
-				),
-			);
-			expect(win.location.pathname).toBe("/app/c/minted");
-			expect(container.querySelector('p.error[role="alert"]')).toBeNull();
+		await sendComposer("what is left?");
+		const create = posts.find((p) => p.url === "/api/app/conversations");
+		expect(create?.body).toMatchObject({
+			pinnedNoteIds: ["n-shopping"],
 		});
-	}
+	});
+
+	test("Chat with this note on a bot's note pins it to that bot's chat and creates nothing", async () => {
+			listBots = [{ id: "bot-cook", name: "Cook", instructions: "", folder: null, model: null, thinking: null, mainConversationId: "app/cook-main", sideConversationIds: [], canMoveBack: false }];
+		convs = [convRow("Cook", { id: "app/cook-main" })];
+		notes = [noteRow("Recipes", { botId: "bot-cook" })];
+		win.history.replaceState(null, "", "/app/n/n-recipes");
+		await mount();
+		let pm: Element | null = null;
+		for (let i = 0; i < 20 && pm === null; i++) {
+			pm = container.querySelector(".ProseMirror");
+			if (pm === null) await settle();
+		}
+		await click(
+			[...container.querySelectorAll("button")].find((b) => b.textContent === "Chat with this note"),
+		);
+		await settle();
+		expect(posts.filter((p) => p.url.endsWith("/note-pins"))).toEqual([
+			{ url: "/api/app/conversations/cook-main/note-pins", body: { noteId: "n-recipes", pinned: true } },
+		]);
+		expect(posts.some((p) => p.url === "/api/app/conversations" || p.url === "/api/app/chat")).toBe(false);
+		expect(win.location.pathname).toBe("/app/c/cook-main");
+	});
 
 	const chatButton = () =>
 		[...container.querySelectorAll(".note-flags button")].find(
 			(b) => b.textContent === "Chat with this note",
 		) as HTMLButtonElement;
 
-	test("chat flushes the pending edit before minting — held PATCH, no early navigation", async () => {
+	test("chat flushes the pending edit before staging — held PATCH, no early navigation", async () => {
 		notes = [noteRow("Shopping")];
 		noteBodies = { "n-shopping": "milk" };
 		await notePage("/app/n/n-shopping");
@@ -4801,15 +4916,9 @@ describe("app projects surface", () => {
 		gate.resolve();
 		await settle();
 		await settleSlow();
-		expect(posts.filter((p) => p.url === "/api/app/conversations")).toHaveLength(1);
-		expect(win.location.pathname).toBe("/app/c/minted");
-		const chatPost = posts.find((p) => p.url === "/api/app/chat");
-		expect(chatPost).toBeTruthy();
-		const parts = (chatPost!.body as { message: { parts: unknown[] } }).message.parts;
-		expect(parts).toContainEqual({
-			type: "data-note",
-			data: { id: "n-shopping", title: "Shopping" },
-		});
+		expect(posts.some((p) => p.url === "/api/app/conversations")).toBe(false);
+		expect(win.location.pathname).toBe("/app/");
+		expect(notesTrigger()?.getAttribute("aria-label")).toBe("Notes, 1 pinned");
 	});
 
 	test("chat joins an in-flight title PATCH — the flush rides the landed rev", async () => {
@@ -4843,15 +4952,9 @@ describe("app projects surface", () => {
 		expect(notePatches[0]!.ifMatch).toBe('"1"');
 		expect((notePatches[1]!.body as { body?: string }).body).toContain("milkx");
 		expect(notePatches[1]!.ifMatch).toBe('"2"');
-		expect(posts.filter((p) => p.url === "/api/app/conversations")).toHaveLength(1);
-		expect(win.location.pathname).toBe("/app/c/minted");
-		const chatPost = posts.find((p) => p.url === "/api/app/chat");
-		expect(chatPost).toBeTruthy();
-		const parts = (chatPost!.body as { message: { parts: unknown[] } }).message.parts;
-		expect(parts).toContainEqual({
-			type: "data-note",
-			data: { id: "n-shopping", title: "Shopping 2" },
-		});
+		expect(posts.some((p) => p.url === "/api/app/conversations")).toBe(false);
+		expect(win.location.pathname).toBe("/app/");
+		expect(notesTrigger()?.getAttribute("title")).toBe("Pinned notes\n• Shopping 2");
 	});
 
 	test("a refused flush save blocks the mint — buffer stays, error shows", async () => {
@@ -5006,78 +5109,6 @@ describe("app projects surface", () => {
 		await settle();
 	};
 
-	test("the current rolling chat moves to a project and opens its project conversation", async () => {
-		rollingRows = [convRow("roll one", { id: "app/roll-1" })];
-		projs = [projRow("Goblin Work", { id: "p-goblin" })];
-		win.history.replaceState(null, "", "/app/rolling");
-		await mount();
-		await click(container.querySelector(".title-trigger"));
-		await click(
-			[...container.querySelectorAll('[role="menuitem"]')].find(
-				(item) => item.textContent === "Move to project",
-			),
-		);
-		await click(
-			[...container.querySelectorAll('[role="menuitem"]')].find(
-				(item) => item.textContent === "Goblin Work",
-			),
-		);
-		expect(posts).toContainEqual({
-			url: "/api/app/conversations/roll-1",
-			body: { projectId: "p-goblin" },
-		});
-		expect(win.location.pathname).toBe("/app/c/roll-1");
-		expect(container.querySelector(".crumb")?.textContent).toBe("Goblin Work");
-	});
-
-	test("creating a project from the rolling chat moves the current roll into it", async () => {
-		rollingRows = [convRow("roll one", { id: "app/roll-1" })];
-		win.history.replaceState(null, "", "/app/rolling");
-		await mount();
-		await click(container.querySelector(".title-trigger"));
-		await click(
-			[...container.querySelectorAll('[role="menuitem"]')].find(
-				(item) => item.textContent === "Move to project",
-			),
-		);
-		await click(
-			[...container.querySelectorAll('[role="menuitem"]')].find(
-				(item) => item.textContent === "New project…",
-			),
-		);
-		const form = container.querySelector<HTMLFormElement>(".msheet form");
-		expect(form).not.toBeNull();
-		await typeInto(form!.querySelector("input")!, "Lasting Work", win.HTMLInputElement.prototype);
-		await act(async () => {
-			form!.dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event);
-		});
-		await settle();
-		expect(posts.findIndex((post) => post.url === "/api/app/projects")).toBeLessThan(
-			posts.findIndex((post) => post.url === "/api/app/conversations/roll-1"),
-		);
-		expect(posts).toContainEqual({
-			url: "/api/app/conversations/roll-1",
-			body: { projectId: "p-new" },
-		});
-		expect(win.location.pathname).toBe("/app/c/roll-1");
-		expect(container.querySelector(".crumb")?.textContent).toBe("Lasting Work");
-	});
-
-	test("an earlier rolling conversation has no project move menu", async () => {
-		rollingRows = [
-			convRow("roll two", { id: "app/roll-2" }),
-			convRow("roll one", { id: "app/roll-1" }),
-		];
-		projs = [projRow("Goblin Work", { id: "p-goblin" })];
-		win.history.replaceState(null, "", "/app/rolling");
-		await mount();
-		await click([...container.querySelectorAll(".rolling-history-bar button")].find((button) =>
-			button.textContent?.includes("Previous conversation"),
-		));
-		expect(container.querySelector(".title-trigger")).toBeNull();
-		expect(container.textContent).toContain("Earlier conversation");
-	});
-
 	test("returning to the app shows a roll that began while it was hidden", async () => {
 		rollingRows = [convRow("roll one", { id: "app/roll-1" })];
 		stored = [textMessage("old-u", "user", "old roll message")];
@@ -5105,6 +5136,42 @@ describe("app projects surface", () => {
 		await resume();
 		expect(container.querySelector(".transcript")?.textContent).toContain("reply sent while hidden");
 		expect(rollingEventsControllers.length).toBe(opened + 1);
+	});
+
+	test("a backgrounded Android chat releases both readers so the reply can ring", async () => {
+		let visibility: DocumentVisibilityState = "visible";
+		Object.defineProperty(win.document, "visibilityState", { get: () => visibility });
+		Reflect.set(win, "Capacitor", { Plugins: { GoblinPush: {
+			registration: () => Promise.resolve(null),
+		} } });
+		rollingRows = [convRow("roll one", { id: "app/roll-1" })];
+		stored = [textMessage("u1", "user", "first message")];
+		const appFetch = globalThis.fetch;
+		const events: AbortSignal[] = [];
+		const streams: AbortSignal[] = [];
+		globalThis.fetch = ((input, init) => {
+			const path = String(input);
+			if (path === "/api/app/conversations/roll-1/events" && init?.signal != null)
+				events.push(init.signal);
+			if (path === "/api/app/conversations/roll-1/stream" && init?.signal != null)
+				streams.push(init.signal);
+			return appFetch(input, init);
+		}) as typeof fetch;
+		win.history.replaceState(null, "", "/app/rolling");
+		await mount();
+		expect(events.length).toBeGreaterThan(0);
+
+		visibility = "hidden";
+		await act(async () => { win.document.dispatchEvent(new win.Event("visibilitychange")); });
+		expect(events.every((signal) => signal.aborted)).toBe(true);
+		expect(streams.length).toBeGreaterThan(0);
+		expect(streams.every((signal) => signal.aborted)).toBe(true);
+
+		const opened = events.length;
+		visibility = "visible";
+		await resume();
+		expect(events.length).toBeGreaterThan(opened);
+		expect(events.at(-1)?.aborted).toBe(false);
 	});
 
 	test("an idle mounted short reply resolves its rolling follow before a remote turn", async () => {
@@ -5297,67 +5364,16 @@ describe("app projects surface", () => {
 		});
 	}
 
-	test("a start failure clears when navigating from the empty state to a project", async () => {
-		projs = [projRow("Goblin")];
-		failCreate = true;
-		await mount();
-		await sendComposer("hi");
-		expect(startAlert()).toContain("Couldn't start a conversation");
-
-		await click(container.querySelector(".rail-section-toggle"));
-		await click(container.querySelector('.rail-project-main[href="/app/p/p-goblin"]'));
-		expect(win.location.pathname).toBe("/app/p/p-goblin");
-		expect(startAlert()).toBeNull();
-	});
-
-	test("a start failure on a project page clears on opening one of its notes", async () => {
-		projs = [projRow("Goblin")];
-		notes = [noteRow("Spec", { projectId: "p-goblin" })];
-		failCreate = true;
-		win.history.replaceState(null, "", "/app/p/p-goblin");
-		await mount();
-		await sendComposer("hi");
-		expect(startAlert()).toContain("Couldn't start a conversation");
-
-		await click(
-			[...container.querySelectorAll("button.dt-row")].find((b) =>
-				b.textContent?.startsWith("Spec"),
-			),
-		);
-		expect(win.location.pathname).toBe("/app/n/n-spec");
-		expect(startAlert()).toBeNull();
-	});
-
-	test("a start failure on a note page clears on New conversation", async () => {
-		notes = [noteRow("Shopping")];
-		failCreate = true;
-		await notePage("/app/n/n-shopping");
-		await click(
-			[...container.querySelectorAll("button")].find(
-				(b) => b.textContent === "Chat with this note",
-			),
-		);
-		expect(startAlert()).toContain("Couldn't start a conversation");
-
-		await click(container.querySelector('nav[aria-label="Sidebar"] button[aria-label="New side chat"]'));
-		expect(win.location.pathname).toBe("/app/");
-		expect(startAlert()).toBeNull();
-	});
-
 	test("a cleared start failure stays gone through index and operator pages, and reopening the source", async () => {
 		notes = [noteRow("Shopping")];
-		projs = [projRow("Goblin")];
 		failCreate = true;
-		await notePage("/app/n/n-shopping");
-		await click(
-			[...container.querySelectorAll("button")].find(
-				(b) => b.textContent === "Chat with this note",
-			),
-		);
+		await mount();
+		await openNewChat();
+		await sendComposer("hi");
 		expect(startAlert()).toContain("Couldn't start a conversation");
 
-		await openPage("Projects");
-		expect(win.location.pathname).toBe("/app/projects");
+		await openPage("Archive");
+		expect(win.location.pathname).toBe("/app/archive");
 		expect(startAlert()).toBeNull();
 		await openPage("Settings");
 		expect(win.location.pathname).toBe("/app/settings");
@@ -5382,89 +5398,37 @@ describe("app projects surface", () => {
 	test("an accepted back/forward traversal clears a stale start failure", async () => {
 		notes = [noteRow("Shopping")];
 		failCreate = true;
-		await notePage("/app/n/n-shopping");
-		await click(
-			[...container.querySelectorAll("button")].find(
-				(b) => b.textContent === "Chat with this note",
-			),
-		);
+		await mount();
+		await openNewChat();
+		await sendComposer("hi");
 		expect(startAlert()).toContain("Couldn't start a conversation");
 
 		await act(async () => {
-			win.history.replaceState(null, "", "/app/");
+			win.history.replaceState(null, "", "/app/notes");
 			win.dispatchEvent(new win.PopStateEvent("popstate"));
 		});
 		await settle();
-		expect(win.location.pathname).toBe("/app/");
+		expect(win.location.pathname).toBe("/app/notes");
 		expect(startAlert()).toBeNull();
 	});
 
 	test("a create that fails after navigating away can't post its alert on the destination", async () => {
-		projs = [projRow("Goblin")];
 		notes = [noteRow("Shopping")];
-		await notePage("/app/n/n-shopping");
+		await mount();
+		await openNewChat();
 		const gate = hold();
 		createHold = gate.promise;
-		await click(
-			[...container.querySelectorAll("button")].find(
-				(b) => b.textContent === "Chat with this note",
-			),
-		);
+		await sendComposer("hi");
 		expect(posts.some((p) => p.url === "/api/app/conversations")).toBe(true);
 		expect(startAlert()).toBeNull();
 
-		await click(container.querySelector(".rail-section-toggle"));
-		await click(container.querySelector('.rail-project-main[href="/app/p/p-goblin"]'));
-		expect(win.location.pathname).toBe("/app/p/p-goblin");
+		await openDesktopPage(container, click, "Archive");
+		expect(win.location.pathname).toBe("/app/archive");
 		failCreate = true;
 		gate.resolve();
 		await settle();
-		expect(win.location.pathname).toBe("/app/p/p-goblin");
+		expect(win.location.pathname).toBe("/app/archive");
 		expect(startAlert()).toBeNull();
-	});
-
-	// The keyed remounts in App.tsx (`key={noteId}` on NoteView,
-	// `key={currentProject.id}` on ProjectView) are load-bearing:
-	// without them the previous page's component instance is reused
-	// and its dirty state lands on the next page — a draft written
-	// under the wrong id or If-Match rev. Drop a key and these fail.
-	test("navigating between projects remounts the view — A's drafts never reach B", async () => {
-		projs = [
-			projRow("Alpha", { instructions: "inst A" }),
-			projRow("Beta", { instructions: "inst B" }),
-		];
-		win.history.replaceState(null, "", "/app/p/p-alpha");
-		await mount();
-		const instr = () => container.querySelector<HTMLTextAreaElement>(".projfields textarea")!;
-		const saveBtn = () =>
-			[...container.querySelectorAll<HTMLButtonElement>(".projfields button")].find(
-				(b) => b.textContent === "Save",
-			)!;
-		expect(instr().value).toBe("inst A");
-
-		// Leave A dirty on purpose: an unsaved instructions draft and
-		// the rename box open with an uncommitted draft.
-		await typeInto(instr(), "A DRAFT", win.HTMLTextAreaElement.prototype);
-		await click(container.querySelector('button[aria-label="Rename project"]'));
-		await typeInto(
-			container.querySelector<HTMLInputElement>(".proj-rename input")!,
-			"Alpha renamed",
-			win.HTMLInputElement.prototype,
-		);
-
-		await click(container.querySelector('.rail-project-main[href="/app/p/p-beta"]'));
-		expect(win.location.pathname).toBe("/app/p/p-beta");
-		// B's own fresh state — and nothing of A's on the wire.
-		expect(instr().value).toBe("inst B");
-		expect(container.querySelector(".proj-rename")).toBeNull();
-		expect(container.querySelector(".proj-name")!.textContent).toBe("Beta");
-		expect(saveBtn().disabled).toBe(true);
-		expect(projectPatches).toEqual([]);
-
-		// B's save lands at B's id with B's draft.
-		await typeInto(instr(), "inst B v2", win.HTMLTextAreaElement.prototype);
-		await click(saveBtn());
-		expect(projectPatches).toEqual([{ id: "p-beta", body: { instructions: "inst B v2" } }]);
 	});
 
 	test("navigating between notes remounts the editor — the autosave writes B at B's rev", async () => {
@@ -5602,7 +5566,6 @@ describe("a stale refresh failure does not clobber a newer refresh", () => {
 				gets.push(g);
 				return g.promise;
 			}
-			if (url === "/api/app/projects") return Promise.resolve(jsonResponse({ projects: [] }));
 			if (url === "/api/app/notes")
 				return Promise.resolve(jsonResponse({ notes: [], truncated: false }));
 			if (url === "/api/app/attention")
@@ -5816,9 +5779,6 @@ describe("notes and attention load failures surface (issue #213)", () => {
 			const feed = goblinFeedResponse(url);
 			if (feed !== null) return Promise.resolve(feed);
 			const method = init?.method ?? (input instanceof Request ? input.method : "GET");
-			if (url === "/api/app/projects") {
-				return Promise.resolve(jsonResponse({ projects: [] }));
-			}
 			if (url === "/api/app/notes") {
 				if (notesFail) return Promise.resolve(jsonResponse({ error: "notes endpoint down" }, 500));
 				return Promise.resolve(jsonResponse({ notes: notesRows, truncated: false }));
@@ -6028,7 +5988,6 @@ describe("chat width selector", () => {
 			const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
 			const feed = goblinFeedResponse(url);
 			if (feed !== null) return Promise.resolve(feed);
-			if (url === "/api/app/projects") return Promise.resolve(jsonResponse({ projects: [] }));
 			if (url === "/api/app/notes")
 				return Promise.resolve(jsonResponse({ notes: [], truncated: false }));
 			if (url === "/api/app/attention")
@@ -6099,7 +6058,7 @@ describe("chat width selector", () => {
 	const wideItem = () =>
 		[...container.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find((item) => item.textContent?.includes("Wide column"));
 
-	test("chat note pins use the header panel and update its count", async () => {
+	test("chat note pins live in the composer, not the header", async () => {
 		const fallback = globalThis.fetch;
 		const note = { id: "reading", title: "Reading list", rev: 2, owner: "Little Goblin" };
 		const writes: { noteId: string; pinned: boolean }[] = [];
@@ -6118,17 +6077,18 @@ describe("chat width selector", () => {
 			}));
 		}) as typeof fetch;
 		await mount();
-		const button = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
-		const trigger = button("Notes");
-		expect(trigger?.nextElementSibling).toBe(button("Chat tools"));
+		const button = (label: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+		expect(container.querySelector('main > header button[aria-label^="Notes"]')).toBeNull();
+		const trigger = container.querySelector<HTMLButtonElement>("form.composer .notes-trigger");
+		expect(trigger?.getAttribute("aria-label")).toBe("Notes");
 		await act(async () => trigger?.click());
 		await settle();
 		await act(async () => button("Pin Reading list")?.click());
 		await settle();
-		expect(button("Notes, 1 pinned")).not.toBeNull();
+		expect(trigger?.getAttribute("aria-label")).toBe("Notes, 1 pinned");
 		await act(async () => button("Unpin Reading list")?.click());
 		await settle();
-		expect(button("Notes")).not.toBeNull();
+		expect(trigger?.getAttribute("aria-label")).toBe("Notes");
 		expect(writes).toEqual([{ noteId: "reading", pinned: true }, { noteId: "reading", pinned: false }]);
 	});
 

@@ -17,10 +17,10 @@ import type { ConversationStore } from "../conversation.ts";
 import { appAddress, appIdSchema } from "../conversation-address.ts";
 import { flatLine } from "../conversation-events.ts";
 import type { ModelSettings } from "../conversation-settings.ts";
+import { NotePinsRefused } from "../chat-note-pins.ts";
 import { log } from "../log.ts";
 import { projectRollText } from "../rolling.ts";
-import { type Project, projectWorkdir } from "../projects.ts";
-import { moveIntoProject } from "../conversation-move.ts";
+import { conversationWorkdir } from "../conversation-workdir.ts";
 import { openRatings } from "../reply-ratings.ts";
 import { compactTriggerTokens } from "../turn/compact-trigger.ts";
 import {
@@ -44,6 +44,7 @@ import type {
 	AppQuotaWindow,
 	AppConversationBranch,
 	AppConversationCreate,
+	AppConversationCreateRequest,
 	AppConversationList,
 	AppConversationListItem,
 	AppConversationReadRequest,
@@ -59,13 +60,18 @@ import type {
 } from "./app-wire.ts";
 import { versionedJson } from "./live-version.ts";
 
-const createBody = z.object({
+const createBody = z.strictObject({
 	id: appIdSchema.optional(),
 	title: z.string().min(1).max(200).optional(),
-	projectId: z.string().min(1).optional(),
+	botId: z.uuidv4().optional(),
 	memoryExcluded: z.boolean().optional(),
 	initialModelSettings: modelSettingsBody.optional(),
-});
+	pinnedNoteIds: z
+		.array(z.string().min(1).max(200))
+		.max(50)
+		.refine((ids) => new Set(ids).size === ids.length, "pinnedNoteIds must be unique")
+		.optional(),
+}) satisfies z.ZodType<AppConversationCreateRequest>;
 
 const branchBody = z.object({ messageId: z.string().min(1).max(200) });
 
@@ -74,14 +80,10 @@ const convPatchBody = z
 		title: z.string().min(1).max(200).optional(),
 		archived: z.boolean().optional(),
 		pinned: z.boolean().optional(),
-		projectId: z.string().min(1).optional(),
 	})
 	.strict()
 	.refine(
-		(p) =>
-			p.projectId !== undefined
-				? p.title === undefined && p.archived === undefined && p.pinned === undefined
-				: p.title !== undefined || p.archived !== undefined || p.pinned !== undefined,
+		(p) => p.title !== undefined || p.archived !== undefined || p.pinned !== undefined,
 		{
 		message: "nothing to write",
 		},
@@ -157,6 +159,7 @@ const SEGMENT_KEYS = [
 	"identity",
 	"environment",
 	"project",
+	"botMemory",
 	"agentsMd",
 	"userMd",
 	"skills",
@@ -282,8 +285,12 @@ export function conversationListBody(
 	deps: Pick<AppChannelDeps, "store" | "runtime">,
 ): AppConversationList {
 	const busy = new Set(deps.runtime.busyConversations());
+	const earlierMains = deps.store.bots.earlierMains();
 	return {
-		bots: deps.store.bots.list(),
+		bots: deps.store.bots.list().map((bot) => {
+			const earlier = earlierMains.get(bot.id);
+			return earlier === undefined ? bot : { ...bot, previousMainConversationIds: earlier.map(({ conversationId }) => conversationId) };
+		}),
 		conversations: deps.store.listAppConversations().map((conversation): AppConversationListItem => ({
 			...conversation,
 			busy: busy.has(conversation.id),
@@ -304,6 +311,17 @@ export async function handleConversationsRoute(
 	now: () => number = Date.now,
 ): Promise<Response | null> {
 	const path = url.pathname;
+	if (path === "/api/app/note-pin-candidates") {
+		if (req.method !== "GET") return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
+		const input = z.string().max(500).safeParse(url.searchParams.get("q") ?? "");
+		if (!input.success) {
+			return Response.json({ error: z.prettifyError(input.error) }, { status: 422, headers: NO_STORE });
+		}
+		return Response.json(
+			deps.store.chatNotePins.candidates(input.data),
+			{ headers: NO_STORE },
+		);
+	}
 	const pins = path.match(/^\/api\/app\/conversations\/([^/]+)\/note-pins$/);
 	if (pins !== null && (req.method === "GET" || req.method === "PATCH")) {
 		const address = conversationFromSegment(pins[1]!);
@@ -316,7 +334,7 @@ export async function handleConversationsRoute(
 		const active = () => {
 			const conv = deps.store.get(id);
 			return conv !== null && conv.archivedAt === null &&
-				(!deps.store.isAppRoll(id) || deps.store.currentAppRoll()?.id === id);
+				deps.store.appRollDestination(id) === id;
 		};
 		if (req.method === "PATCH") {
 			const input = await parsedJson(req, z.strictObject({ noteId: z.string().min(1).max(200), pinned: z.boolean() }));
@@ -392,41 +410,40 @@ export async function handleConversationsRoute(
 				);
 			}
 			const cfg = deps.configRef.current;
+			const bot = parsed.data.botId === undefined ? null : store.bots.get(parsed.data.botId);
+			if (parsed.data.botId !== undefined && bot === null) {
+				return Response.json({ error: "No such bot." }, { status: 404, headers: NO_STORE });
+			}
 			let initialSettings: ModelSettings | undefined;
 			if (parsed.data.initialModelSettings !== undefined) {
 				const resolved = resolveModelSettings(cfg, parsed.data.initialModelSettings);
 				if (resolved instanceof Response) return resolved;
 				initialSettings = resolved.settings;
+			} else if (bot !== null) {
+				const resolved = resolveModelSettings(cfg, {
+					model: bot.model ?? cfg.model,
+					thinking: clampThinkingFor(cfg.providers, bot.model ?? cfg.model, bot.thinking ?? cfg.thinking),
+				});
+				if (resolved instanceof Response) return resolved;
+				initialSettings = resolved.settings;
 			}
 			const appId = parsed.data.id ?? randomUUID();
 			const convId = `app/${appId}`;
-			const outcome = store.db.transaction(
+			const pinnedNoteIds = parsed.data.pinnedNoteIds ?? [];
+			const create = store.db.transaction(
 				():
 					| { kind: "ok"; conv: NonNullable<ReturnType<typeof store.get>> }
-					| { kind: "conflict"; bound: string | null }
 					| { kind: "memoryConflict" }
 					| { kind: "settingsConflict" }
-					| { kind: "noProject" }
-					| { kind: "archived" } => {
+					| { kind: "botConflict" } => {
 					const existing = store.get(convId);
-					if (existing !== null && existing.projectId !== (parsed.data.projectId ?? null)) {
-						return { kind: "conflict", bound: existing.projectId };
+					const existingBot = store.bots.membership(convId);
+					if (existing !== null && (existingBot?.botId ?? null) !== (parsed.data.botId ?? null)) {
+						return { kind: "botConflict" };
 					}
-					// An explicit memory setting is a create-time assertion —
-					// silently dropping it on an existing row would let a
-					// caller believe a live conversation is excluded when it
-					// is not. Match the effective flag (project-off counts as
-					// excluded) or refuse.
-					if (existing !== null && parsed.data.memoryExcluded !== undefined) {
-						const projectMemory =
-							existing.projectId === null
-								? null
-								: (deps.projects.get(existing.projectId)?.memory ?? null);
-						const effectiveExcluded =
-							existing.memoryExcluded || projectMemory === "off";
-						if (effectiveExcluded !== parsed.data.memoryExcluded) {
-							return { kind: "memoryConflict" };
-						}
+					if (existing !== null && parsed.data.memoryExcluded !== undefined &&
+						existing.memoryExcluded !== parsed.data.memoryExcluded) {
+						return { kind: "memoryConflict" };
 					}
 					if (existing !== null && initialSettings !== undefined) {
 						const stored = store.readAppSettings(existing.id, cfg);
@@ -437,42 +454,38 @@ export async function handleConversationsRoute(
 							return { kind: "settingsConflict" };
 						}
 					}
-					let project: Project | null = null;
-					if (existing === null && parsed.data.projectId !== undefined) {
-						project = deps.projects.get(parsed.data.projectId);
-						if (project === null) return { kind: "noProject" };
-						if (project.archivedAt !== null) return { kind: "archived" };
-					}
 					const row = store.resolve(
 						appAddress(appId),
 						paths.workspace(),
 						existing !== null || initialSettings === undefined ? cfg : { ...cfg, ...initialSettings },
 					);
-					if (existing === null && project !== null) {
-						store.bindProject(row.id, project.id);
-					}
-					if (existing === null && project?.memory === "off") {
-						// The gate's stamp, marked so a re-open recomputes it.
-						store.setMeta(row.id, { memoryExcluded: true, memoryExcludedByProject: true });
-					} else if (existing === null && parsed.data.memoryExcluded === true) {
+					if (existing === null && bot !== null) store.bots.attachSideChat(row.id, bot.id);
+					if (existing === null && parsed.data.memoryExcluded === true) {
 						store.setMeta(row.id, { memoryExcluded: true });
 					}
 					if (parsed.data.title !== undefined) {
 						store.setMeta(row.id, { title: parsed.data.title, titleImplicit: false });
 					}
+					if (existing === null) store.chatNotePins.pinAll(row.id, pinnedNoteIds);
 					return { kind: "ok", conv: store.get(row.id)! };
 				},
-			)();
-			if (outcome.kind === "conflict") {
+			);
+			let outcome: ReturnType<typeof create>;
+			try {
+				outcome = create();
+			} catch (err) {
+				if (!(err instanceof NotePinsRefused)) throw err;
+				log.warn("app conversation create refused: notes not pinnable", {
+					conversation: convId,
+					notes: err.noteIds,
+				});
 				return Response.json(
-					{
-						error:
-							outcome.bound === null
-								? `conversation ${convId} has no project; use PATCH to move it into one`
-								: `conversation ${convId} is already in project ${outcome.bound}`,
-					},
+					{ error: "Some notes can't be pinned in this chat", noteIds: err.noteIds },
 					{ status: 409, headers: NO_STORE },
 				);
+			}
+			if (outcome.kind === "botConflict") {
+				return Response.json({ error: "conversation belongs to a different bot" }, { status: 409, headers: NO_STORE });
 			}
 			if (outcome.kind === "memoryConflict") {
 				return Response.json(
@@ -488,19 +501,10 @@ export async function handleConversationsRoute(
 					{ status: 409, headers: NO_STORE },
 				);
 			}
-			if (outcome.kind === "noProject") {
-				return Response.json({ error: "no such project" }, { status: 404, headers: NO_STORE });
-			}
-			if (outcome.kind === "archived") {
-				return Response.json(
-					{ error: "project is archived — unarchive it to open chats there" },
-					{ status: 422, headers: NO_STORE },
-				);
-			}
 			const conv = outcome.conv;
 			log.info("app conversation opened", {
 				conversation: conv.id,
-				...(conv.projectId !== null ? { project: conv.projectId } : {}),
+				...(pinnedNoteIds.length > 0 ? { pinnedNotes: pinnedNoteIds.length } : {}),
 			});
 			const body: AppConversationCreate = {
 				id: conv.id,
@@ -520,12 +524,9 @@ export async function handleConversationsRoute(
 		if (conv === null) {
 			return Response.json({ error: "no such conversation" }, { status: 404, headers: NO_STORE });
 		}
-		const projectMemory =
-			conv.projectId === null ? null : (deps.projects.get(conv.projectId)?.memory ?? null);
 		if (req.method === "GET") {
 			const body: AppConversationMemoryView = {
 				memoryExcluded: conv.memoryExcluded,
-				projectMemory,
 			};
 			return Response.json(body, { headers: NO_STORE });
 		}
@@ -540,6 +541,10 @@ export async function handleConversationsRoute(
 		} catch {
 			return Response.json({ error: "bad json" }, { status: 400, headers: NO_STORE });
 		}
+		const fresh = store.get(convId.id);
+		if (fresh === null) {
+			return Response.json({ error: "no such conversation" }, { status: 404, headers: NO_STORE });
+		}
 		const parsed = memoryBody.safeParse(json);
 		if (!parsed.success) {
 			return Response.json(
@@ -547,24 +552,12 @@ export async function handleConversationsRoute(
 				{ status: 422, headers: NO_STORE },
 			);
 		}
-		if (parsed.data.memoryExcluded === false && projectMemory === "off") {
-			return Response.json(
-				{ error: "project memory is off — switch the project to shared memory first" },
-				{ status: 409, headers: NO_STORE },
-			);
-		}
 		let cancelled = 0;
-		if (
-			parsed.data.memoryExcluded !== conv.memoryExcluded ||
-			(parsed.data.memoryExcluded && conv.memoryExcludedByProject)
-		) {
+		if (parsed.data.memoryExcluded !== fresh.memoryExcluded) {
 			// A flag write, not a settings change: no epoch bump — a running
 			// turn finishes, its retention refused at the land-time gate.
-			// An operator decision also retires any project-gate stamp —
-			// confirming an already-stamped exclusion adopts it as theirs.
 			store.setMeta(convId.id, {
 				memoryExcluded: parsed.data.memoryExcluded,
-				memoryExcludedByProject: false,
 			});
 			if (parsed.data.memoryExcluded) {
 				cancelled = store.memoryQueue.cancelConversation(convId.id);
@@ -578,7 +571,6 @@ export async function handleConversationsRoute(
 		}
 		const body: AppConversationMemoryResponse = {
 			memoryExcluded: parsed.data.memoryExcluded,
-			projectMemory,
 			cancelled,
 		};
 		return Response.json(body, { headers: NO_STORE });
@@ -763,10 +755,8 @@ export async function handleConversationsRoute(
 		}
 		let workdir: string;
 		try {
-			workdir = projectWorkdir(deps.projects, conv);
+			workdir = conversationWorkdir(store, conv);
 		} catch (err) {
-			// A vanished project dir is a server-side environment failure,
-			// not something the request got wrong.
 			return Response.json(
 				{ error: err instanceof Error ? err.message : String(err) },
 				{ status: 500, headers: NO_STORE },
@@ -1073,22 +1063,6 @@ export async function handleConversationsRoute(
 		if (target === null) {
 			return Response.json({ error: "no such message" }, { status: 404, headers: NO_STORE });
 		}
-		let project: Project | null = null;
-		if (conv.projectId !== null) {
-			project = deps.projects.get(conv.projectId);
-			if (project === null) {
-				return Response.json(
-					{ error: "the conversation's project no longer exists" },
-					{ status: 409, headers: NO_STORE },
-				);
-			}
-			if (project.archivedAt !== null) {
-				return Response.json(
-					{ error: "project is archived — unarchive it to branch into it" },
-					{ status: 422, headers: NO_STORE },
-				);
-			}
-		}
 		const title = conv.title === null ? null : `${conv.title} (branch)`.slice(0, 200);
 		const forked = store.forkToApp(
 			convId.id,
@@ -1098,13 +1072,9 @@ export async function handleConversationsRoute(
 			store.readAppSettings(convId.id, deps.configRef.current),
 			{
 				throughSeq: target.seq,
-				projectId: conv.projectId,
 				titleImplicit: false,
 			},
 		);
-		if (project?.memory === "off" && !forked.memoryExcluded) {
-			store.setMeta(forked.id, { memoryExcluded: true });
-		}
 		log.info("app conversation branched", {
 			conversation: forked.id,
 			from: convId.id,
@@ -1185,70 +1155,15 @@ export async function handleConversationsRoute(
 			} catch {
 				return Response.json({ error: "bad json" }, { status: 400, headers: NO_STORE });
 			}
+			if (store.get(convId.id) === null) {
+				return Response.json({ error: "no such conversation" }, { status: 404, headers: NO_STORE });
+			}
 			const parsed = convPatchBody.safeParse(json);
 			if (!parsed.success) {
 				return Response.json(
 					{ error: z.prettifyError(parsed.error) },
 					{ status: 422, headers: NO_STORE },
 				);
-			}
-			if (parsed.data.projectId !== undefined) {
-				const outcome = moveIntoProject(
-					{
-						store,
-						projects: deps.projects,
-						runtime: deps.runtime,
-						notes: deps.notes,
-						workspace: paths.workspace(),
-						rollingConfig: deps.configRef.current,
-					},
-					convId.id,
-					parsed.data.projectId,
-				);
-				switch (outcome.kind) {
-					case "moved":
-					case "unchanged":
-						return Response.json({}, { headers: NO_STORE });
-					case "botChat":
-						return Response.json(
-							{ error: "This conversation belongs to a bot." },
-							{ status: 409, headers: NO_STORE },
-						);
-					case "notFound":
-						return Response.json({ error: "no such conversation" }, { status: 404, headers: NO_STORE });
-					case "noProject":
-						return Response.json({ error: "no such project" }, { status: 404, headers: NO_STORE });
-					case "projectArchived":
-						return Response.json(
-							{ error: "cannot move a conversation into an archived project" },
-							{ status: 409, headers: NO_STORE },
-						);
-					case "alreadyBound":
-						return Response.json(
-							{ error: `conversation is already in project ${outcome.projectId}` },
-							{ status: 409, headers: NO_STORE },
-						);
-					case "busy":
-						return Response.json(
-							{ error: "cannot move a conversation while its turn is running" },
-							{ status: 409, headers: NO_STORE },
-						);
-					case "notApp":
-						return Response.json(
-							{ error: "only app conversations can move into a project" },
-							{ status: 422, headers: NO_STORE },
-						);
-					case "child":
-						return Response.json(
-							{ error: "child conversations cannot move into a project" },
-							{ status: 422, headers: NO_STORE },
-						);
-					case "rolling":
-						return Response.json(
-							{ error: "only the current rolling chat conversation can move into a project" },
-							{ status: 422, headers: NO_STORE },
-						);
-				}
 			}
 			if (parsed.data.archived === true) {
 				const membership = store.bots.membership(convId.id);

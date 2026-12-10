@@ -25,8 +25,14 @@ describe("quoteButtonPosition", () => {
 		expect(position([rect(100, 100, 220, 120)])).toEqual({ x: 220, y: 126 });
 	});
 
-	test("moves above a selection when bottom clamping would overlap it", () => {
-		expect(position([rect(100, 460, 220, 480)], null, rect(0, 0, 700, 500))).toEqual({ x: 220, y: 422 });
+	test("docks below the transcript instead of covering the line above a bottom-edge selection", () => {
+		expect(position([rect(100, 460, 220, 480)], null, rect(0, 0, 700, 500))).toEqual({ x: 220, y: null });
+	});
+
+	test("ignores selected lines scrolled out of the transcript", () => {
+		const box = rect(0, 50, 700, 500);
+		expect(position([rect(100, 100, 220, 120), rect(100, 530, 220, 550)], null, box)).toEqual({ x: 220, y: 126 });
+		expect(position([rect(100, 20, 220, 40)], null, box)).toBeNull();
 	});
 
 	test("clamps the button inside the right edge", () => {

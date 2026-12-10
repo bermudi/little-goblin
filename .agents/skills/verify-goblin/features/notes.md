@@ -26,7 +26,10 @@ sqlite3 -readonly "$HOME_DIR/state/goblin.sqlite" 'select title from notes'
 Proof: the row has the new title and it survives a reload.
 
 Create a second note the same way. Go back to Notes, check both rows,
-choose Move to… → Global → Move, then filter to Global. Both rows should
+search for the start of a word in its title and check it appears; a
+middle-of-word fragment must not match. Use “Reading list” to check that
+`read`, `readi`, `readin`, and `reading` all keep the note visible. Clear the
+search, then choose Move to… → Global → Move and filter to Global. Both rows should
 show Global. Select both again and archive them. In Archived, restore
 one and confirm permanent deletion of the other. Verify that Active shows
 the restored note, that neither list shows the deleted one, and check the
@@ -58,20 +61,42 @@ sqlite3 -readonly "$HOME_DIR/state/goblin.sqlite" 'select rev, author_bot_id, wh
 ## Chat pins
 
 Create a fake note with a distinctive title and body. Send a message to
-start a roll, open **Notes** in the chat header, and search for that note.
-Pin it and check the header count. Send another message and check the
+start a roll, open the composer's **Notes** button (beside Attach), and
+search for that note by the start of a word. Pin it and check the button's count
+and its hover list of pinned names. The chat header has no Notes button. Send another message and check the
 model request or its stored input for the pin notice. The title, ID, and
 revision appear there. The distinctive body is absent.
 
-Edit the note with a reason and return to the chat. Under **Notes**, expand
-the note's update details. Send a message, then send another without editing.
+Edit the note with a reason and return to the chat. Under **Notes**, the
+pinned row says who edited it; hover that line for the change and reason. Send a message, then send another without editing.
 The first new input has the actor, change, and reason. The second has no new
 notice. Previous input retains its prior notices. Unpin from the panel and
 check that the next input reports it once. Pin again, then archive the note
 and check for the unavailable notice and the cleared count. Restore the note
 and pin it again. Use the [rolling journey](rolling.md) to start another roll
 and confirm its count is empty. An ordinary chat keeps a separate pin list.
-At phone width **Notes** opens a sheet.
+At phone width the + button shows a dot and its menu reads
+**Notes · N pinned**, which opens a sheet.
+
+A new side chat stages pins before the first send: search by a word start
+in the staged picker, pin a note, send, then check `chat_note_pins` for the
+new conversation and its first input for the
+pin notice. Little Goblin's chat on a fresh instance (`/app/rolling`, before
+any message) stages the same way. **Chat with this note** on a note page lands on the new-chat
+composer with that note staged and creates nothing until you send.
+For each composer, type a draft and pin a note, then reload: both return.
+Hold the first send at the request boundary and open Notes: pin and unpin
+are disabled, but opening a note still works. Release a failed request:
+the text and pins remain and edits unlock. Release a successful request:
+only that draft's pins clear, and the new chat has the original selection.
+An invalid or archived note is refused; the draft stays and only the refused
+note is removed. Another draft's selection is unaffected.
+
+Open the same composer in two tabs. Pin or unpin in one tab and check that
+the other tab updates without a reload. Hold a send in the first tab and
+pin a second note in the other tab. The pending send still uses its original
+selection. On success the new chat has only the sent pins, and the other
+tab still has the second note selected.
 
 ## Gotchas
 

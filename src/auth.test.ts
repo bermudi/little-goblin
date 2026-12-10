@@ -150,6 +150,27 @@ describe("pass-cli poison (DESIGN.md: Proton Pass)", () => {
 		}
 	});
 
+	test("a snapshot-only key never executes a literal, shell expression or sync command", async () => {
+		const dir = useHome("goblin-auth-snapshot-");
+		const executable = join(dir, "pass-keys");
+		const marker = join(dir, "spawned");
+		writeFileSync(executable, "#!/bin/sh\n[ \"$*\" = 'get test-profile TEST_KEY' ] || exit 1\nprintf 'fixture-value\\n'\n", { mode: 0o700 });
+		writeAuth(dir, [
+			{ name: "mailbox", value: `!${executable} get test-profile TEST_KEY` },
+			{ name: "shell", value: `!${executable} get test-profile TEST_KEY; touch ${marker}` },
+			{ name: "literal", value: "fixture-value" },
+			{ name: "warm", value: `!${executable} warm test-profile` },
+		].map((item) => JSON.stringify(item)).join("\n"));
+		const auth = loadAuth();
+		for (const name of ["shell", "literal", "warm"]) {
+			await expect(auth.resolveSnapshot(name)).rejects.toThrow("local pass-keys get");
+		}
+		expect(existsSync(marker)).toBe(false);
+		expect(await auth.resolveSnapshot("mailbox")).toBe("fixture-value");
+		auth.put("mailbox", "fixture-value");
+		await expect(auth.resolveSnapshot("mailbox")).rejects.toThrow("local pass-keys get");
+	});
+
 	test("a clean duplicate overrides the poison — last wins", async () => {
 		const dir = useHome("goblin-auth-");
 		writeAuth(

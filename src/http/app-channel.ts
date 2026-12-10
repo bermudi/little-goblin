@@ -11,9 +11,10 @@ import { handleConversationsRoute } from "./app-conversations.ts";
 import { handleLiveRoute } from "./app-live.ts";
 import { handleNotesRoute } from "./app-notes.ts";
 import { handleProgramRoutes } from "./app-programs.ts";
-import { handleProjectsRoute } from "./app-projects.ts";
 import { handleAppPushRoute } from "./app-push.ts";
+import { handleDesktopsRoute } from "./app-desktops.ts";
 import { handleSearchRoute } from "./app-search.ts";
+import { handleTaskSecretRoute } from "./app-task-secret.ts";
 import { type AppChannelDeps, jsonBodyRefusal, NO_STORE } from "./app-shared.ts";
 import { handleTurnsRoute } from "./app-turns.ts";
 import { handleOperatorRoute } from "./operator.ts";
@@ -94,15 +95,16 @@ export async function handleAppApi(
 
 	const route =
 		(await handleLiveRoute(req, url, deps)) ??
+		(await handleTaskSecretRoute(req, url, deps.taskSecrets)) ??
 		(await handleApprovalsRoute(req, url, deps)) ??
 		(await handleProgramRoutes(req, url, deps)) ??
 		(await handleAttentionRoute(req, url, deps)) ??
 		(await handleActivityRoute(req, url, deps)) ??
 		(await handleAppPushRoute(req, url, deps)) ??
+		(await handleDesktopsRoute(req, url, deps.desktops)) ??
 		(await handleBotsRoute(req, url, deps)) ??
 		(await handleConversationsRoute(req, url, deps)) ??
 		(await handleTurnsRoute(req, url, deps)) ??
-		(await handleProjectsRoute(req, url, deps)) ??
 		(await handleNotesRoute(req, url, deps)) ??
 		(await handleConfigRoute(req, url, deps)) ??
 		(await handleChatRoute(req, url, deps)) ??

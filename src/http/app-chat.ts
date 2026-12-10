@@ -1,8 +1,9 @@
 import { join } from "node:path";
+import { randomUUID } from "node:crypto";
 import { buildLearnPrompt } from "../learn.ts";
 import type { Message } from "../message.ts";
 import { z } from "zod";
-import { CHAT_NOTE_NOTICE_PART } from "../chat-note-pins.ts";
+import { CHAT_NOTE_NOTICE_PART, NotePinsRefused } from "../chat-note-pins.ts";
 import {
 	ATTACHMENT_PART,
 	attachmentRefSchema,
@@ -19,7 +20,8 @@ import type { TurnDone } from "../turn/sink.ts";
 import { SKILL_PART, skillPartDataSchema } from "../skill-part.ts";
 import { noteSkillUse } from "../skill-usage.ts";
 import { paths } from "../home-layout.ts";
-import { projectRollText, rollLaneNow, routeLaneMessage, type RollLane, type RollDeps } from "../rolling.ts";
+import { projectRollText, rollLaneNow, routeLane, routeLaneMessage, type RollLane, type RollDeps } from "../rolling.ts";
+import { frozenToolsFor } from "../agent/frozen-tools.ts";
 import {
 	type AppChannelDeps,
 	jsonBodyRefusal,
@@ -31,16 +33,26 @@ import { appConversationSink } from "./app-sse.ts";
 import type { AppRollResponse, AppTtsResponse } from "./app-wire.ts";
 import { TOOLS_PART } from "../agent/tool-declarations.ts";
 import { INSERTS_PART } from "../agent/turn-inserts.ts";
+import { HANDOVER_OPERATOR_PART, HANDOVER_PART, HANDOVER_STOP_PART, HANDOVER_WORK_PART, isHandoverCard } from "../handover-message.ts";
 
 const conversationIdSchema = z
 	.string()
 	.refine((id): boolean => appIdOf(id) !== null, "expected an app/<id> conversation id");
 
+const FILE_PART_REFUSAL =
+	"file parts are not accepted: upload the file with POST /api/app/attachments and send its data-attachment part";
+
 const chatBody = z
 	.object({
 		conversationId: conversationIdSchema.optional(),
 		rolling: z.literal(true).optional(),
+		requireBotTool: z.literal(true).optional(),
 		initialModelSettings: modelSettingsBody.optional(),
+		pinnedNoteIds: z
+			.array(z.string().min(1).max(200))
+			.max(50)
+			.refine((ids) => new Set(ids).size === ids.length, "pinnedNoteIds must be unique")
+			.optional(),
 		whenBusy: z.enum(["steer", "followUp"]).optional(),
 		retry: z.literal(true).optional(),
 		// Edit-in-place: the durable user event this message replaces. The
@@ -62,11 +74,23 @@ const chatBody = z
 							// is persisted, then fails every later turn at
 							// standardizePrompt — the poison-pill shape the
 							// boundary must refuse before persistence.
-							if (p.type === TOOLS_PART || p.type === INSERTS_PART || p.type === CHAT_NOTE_NOTICE_PART) {
+							if (
+								p.type === TOOLS_PART || p.type === INSERTS_PART || p.type === CHAT_NOTE_NOTICE_PART ||
+								p.type === HANDOVER_PART || p.type === HANDOVER_STOP_PART ||
+								p.type === HANDOVER_OPERATOR_PART || p.type === HANDOVER_WORK_PART
+							) {
 								ctx.addIssue({
 									code: "custom",
 									path: [i, "type"],
 									message: "this data part is written by goblin, not the client",
+								});
+								continue;
+							}
+							if (p.type === "steering-message") {
+								ctx.addIssue({
+									code: "custom",
+									path: [i, "type"],
+									message: "steering-message parts are not accepted: they come from the model stream, not the client",
 								});
 								continue;
 							}
@@ -139,6 +163,13 @@ const chatBody = z
 			.optional(),
 	})
 	.superRefine((d, ctx) => {
+		if (d.editMessageId === undefined) {
+			for (const [i, p] of (d.message?.parts ?? []).entries()) {
+				if (p.type === "file") {
+					ctx.addIssue({ code: "custom", path: ["message", "parts", i, "type"], message: FILE_PART_REFUSAL });
+				}
+			}
+		}
 		if (d.rolling === true) {
 			if (d.conversationId !== undefined) {
 				ctx.addIssue({ code: "custom", path: ["conversationId"], message: "rolling takes no conversationId" });
@@ -153,6 +184,16 @@ const chatBody = z
 				ctx.addIssue({ code: "custom", path: ["message"], message: "rolling requires a message" });
 			}
 			return;
+		}
+		if (d.pinnedNoteIds !== undefined) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["pinnedNoteIds"],
+				message: "pinnedNoteIds is only valid for a rolling send",
+			});
+		}
+		if (d.requireBotTool === true) {
+			ctx.addIssue({ code: "custom", path: ["requireBotTool"], message: "requireBotTool is only valid for a rolling send" });
 		}
 		if (d.initialModelSettings !== undefined) {
 			ctx.addIssue({
@@ -205,14 +246,18 @@ export async function handleChatRoute(
 ): Promise<Response | null> {
 	const path = url.pathname;
 	const { store, runtime } = deps;
-	const appLane = (initialSettings?: ModelSettings): RollLane => ({
+	const appLane = (initialSettings?: ModelSettings, pinnedNoteIds: string[] = []): RollLane => ({
 		current: () => store.currentAppRoll(),
 		mint: () =>
-			store.rollApp(
-				initialSettings === undefined
-					? deps.configRef.current
-					: { ...deps.configRef.current, ...initialSettings },
-			),
+			store.db.transaction(() => {
+				const conv = store.rollApp(
+					initialSettings === undefined
+						? deps.configRef.current
+						: { ...deps.configRef.current, ...initialSettings },
+				);
+				store.chatNotePins.pinAll(conv.id, pinnedNoteIds);
+				return conv;
+			})(),
 		logs: {
 			rolled: "app lane rolled",
 			continued: "app lane continued past gap",
@@ -220,6 +265,20 @@ export async function handleChatRoute(
 			rolledFields: {},
 		},
 	});
+	const botLane = (botId: string): RollLane => ({
+		current: () => {
+			const id = store.bots.mainId(botId);
+			return id === null ? null : store.get(id);
+		},
+		mint: () => store.rollBotMain(botId, deps.configRef.current),
+		logs: {
+			rolled: "bot main chat rolled",
+			continued: "bot main chat continued past gap",
+			fields: { bot: botId },
+			rolledFields: { bot: botId },
+		},
+	});
+	const noBot = () => Response.json({ error: "No such bot." }, { status: 404, headers: NO_STORE });
 
 	if (path === "/api/app/tts") {
 		if (req.method !== "POST") {
@@ -281,11 +340,14 @@ export async function handleChatRoute(
 		}
 	}
 
-	if (path === "/api/app/rolling/roll") {
+	const botRoll = path.match(/^\/api\/app\/bots\/([^/]+)\/roll$/);
+	if (path === "/api/app/rolling/roll" || botRoll !== null) {
 		if (req.method !== "POST") {
 			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
 		}
-		const outcome = rollLaneNow(deps, appLane());
+		const lane = botRoll === null ? appLane() : botLane(botRoll[1]!);
+		if (botRoll !== null && lane.current() === null) return noBot();
+		const outcome = rollLaneNow(deps, lane);
 		if (outcome.kind === "busy") {
 			log.info("app rolling roll refused", { conversation: outcome.conv.id, reason: "busy" });
 			return Response.json(
@@ -336,7 +398,10 @@ export async function handleChatRoute(
 		const rolling = parsed.data.rolling === true;
 		let convId = parsed.data.conversationId ?? "";
 		let conv = convId === "" ? null : store.get(convId);
-		const logTarget = rolling ? { rolling: true } : { conversation: convId };
+		const membership = conv === null ? null : store.bots.membership(conv.id);
+		const mainBotId = membership?.mainOrdinal != null ? membership.botId : null;
+		const routesMain = rolling || mainBotId !== null;
+		const logTarget = rolling ? { rolling: true } : { conversation: convId, ...(mainBotId === null ? {} : { bot: mainBotId }) };
 		if (!rolling && conv === null) {
 			return Response.json({ error: "no such conversation" }, { status: 404, headers: NO_STORE });
 		}
@@ -370,6 +435,9 @@ export async function handleChatRoute(
 				);
 			}
 			const lastUser = store.lastEntry(convId, "user") ?? undefined;
+			if (lastUser !== undefined && isHandoverCard(lastUser.message.parts)) {
+				return Response.json({ error: "A bot's handover cannot be retried as an operator message." }, { status: 409, headers: NO_STORE });
+			}
 			if (lastUser === undefined) {
 				return Response.json({ error: "nothing to retry" }, { status: 409, headers: NO_STORE });
 			}
@@ -407,6 +475,7 @@ export async function handleChatRoute(
 		}
 
 		const message = parsed.data.message!;
+		message.parts.push({ type: HANDOVER_OPERATOR_PART, data: randomUUID() });
 
 		// /learn, the app door: a leading "/learn" text part rewrites to
 		// the builder output — the same prompt the Telegram command
@@ -449,6 +518,23 @@ export async function handleChatRoute(
 					{ error: "only a user message can be edited" },
 					{ status: 422, headers: NO_STORE },
 				);
+			}
+			if (message.parts.some((part) => part.type === "file")) {
+				const storedParts = store.history(convId).find((m) => m.id === editId)?.parts ?? [];
+				const used = new Set<number>();
+				for (const [i, part] of message.parts.entries()) {
+					if (part.type !== "file") continue;
+					const at = storedParts.findIndex(
+						(stored, j) =>
+							!used.has(j) && stored.type === "file" && stored.url === part.url && stored.mediaType === part.mediaType,
+					);
+					if (at === -1) {
+						log.warn("app edit refused a new file part", { conversation: convId, message: editId });
+						return Response.json({ error: FILE_PART_REFUSAL }, { status: 422, headers: NO_STORE });
+					}
+					used.add(at);
+					message.parts[i] = { ...storedParts[at]! };
+				}
 			}
 		}
 
@@ -563,7 +649,7 @@ export async function handleChatRoute(
 		}
 
 		let rolled = false;
-		if (rolling) {
+		if (routesMain) {
 			let initialSettings: ModelSettings | undefined;
 			if (parsed.data.initialModelSettings !== undefined) {
 				const resolved = resolveModelSettings(deps.configRef.current, parsed.data.initialModelSettings);
@@ -576,28 +662,64 @@ export async function handleChatRoute(
 					);
 				}
 			}
-			const lane = appLane(initialSettings);
+			const pinnedNoteIds = parsed.data.pinnedNoteIds ?? [];
+			if (pinnedNoteIds.length > 0 && store.currentAppRoll() !== null) {
+				return Response.json(
+					{ error: "Little Goblin's chat already exists — pin notes from its composer" },
+					{ status: 409, headers: NO_STORE },
+				);
+			}
+			const lane = mainBotId === null ? appLane(initialSettings, pinnedNoteIds) : botLane(mainBotId);
+			if (mainBotId !== null && lane.current() === null) return noBot();
 			const rollDeps: RollDeps = {
 				store,
 				runtime,
 				gapMinutes: () => deps.configRef.current.telegram.dmGapMinutes,
 				...(deps.gate !== undefined ? { gate: deps.gate } : {}),
 			};
-			const result = await routeLaneMessage(
-				rollDeps,
-				lane,
-				projectRollText(message.parts as Message["parts"]),
-			);
-			convId = result.conv.id;
-			conv = result.conv;
-			rolled = result.rolled;
+			let result: Awaited<ReturnType<typeof routeLaneMessage>>;
+			try {
+				if (parsed.data.requireBotTool === true) {
+					const current = lane.current();
+					if (current !== null && frozenToolsFor(store, current, deps.configRef.current).bot === "withheld") {
+						log.info("app bot request needs a fresh chat", { conversation: current?.id });
+						return Response.json({ error: "In Little Goblin’s main chat, choose New conversation, then send this request again." }, {
+							status: 409, headers: NO_STORE,
+						});
+					}
+					result = routeLane(rollDeps, lane, "current");
+				} else {
+					result = await routeLaneMessage(
+						rollDeps, lane, projectRollText(message.parts as Message["parts"]),
+						mainBotId === null ? undefined : () => store.bots.mainId(mainBotId) !== null,
+					);
+				}
+			} catch (err) {
+				if (!(err instanceof NotePinsRefused)) throw err;
+				log.warn("app rolling send refused: notes not pinnable", { refused: err.noteIds });
+				return Response.json(
+					{ error: "Some notes can't be pinned in this chat", noteIds: err.noteIds },
+					{ status: 409, headers: NO_STORE },
+				);
+			}
+			conv = mainBotId === null ? result.conv : lane.current();
+			if (conv === null) return noBot();
+			convId = conv.id;
+			rolled = result.rolled && result.conv.id === convId;
 			log.info("app rolling send", {
+				...(mainBotId === null ? {} : { bot: mainBotId }),
 				conversation: convId,
 				rolled,
 				decidedBy: result.decidedBy,
+				pinnedNotes: pinnedNoteIds.length,
 			});
 		}
 		if (conv === null) throw new Error(`rolling route did not resolve a conversation`);
+
+		if (store.get(conv.id) === null) {
+			log.info("app send dropped: conversation deleted during intake", { conversation: conv.id });
+			return Response.json({ error: "no such conversation" }, { status: 404, headers: NO_STORE });
+		}
 
 		if (deps.titleFor !== undefined && conv.title === null) {
 			const parts = message.parts as Message["parts"];
@@ -646,7 +768,7 @@ export async function handleChatRoute(
 					{
 						submitted: true,
 						pendingId,
-						...(rolling ? { conversationId: convId, rolled } : {}),
+						...(routesMain ? { conversationId: convId, rolled } : {}),
 					},
 					{ status: 202, headers: NO_STORE },
 				);
@@ -662,7 +784,7 @@ export async function handleChatRoute(
 		bumpSkillUsage(convId, message.parts);
 		log.info("app submitted", { conversation: convId, message: message.id });
 		return Response.json(
-			{ submitted: true, ...(rolling ? { conversationId: convId, rolled } : {}) },
+			{ submitted: true, ...(routesMain ? { conversationId: convId, rolled } : {}) },
 			{ status: 202, headers: NO_STORE },
 		);
 	}

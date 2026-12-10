@@ -29,7 +29,6 @@ import { placeSentMedia } from "./chat/sentMedia.ts";
 import { useTranscriptFollow } from "./chat/useTranscriptFollow.ts";
 import { QuoteFab, type QuoteSpeaker } from "./chat/QuoteFab.tsx";
 import { Composer } from "./chat/Composer.tsx";
-import { NotePicker } from "./chat/NotePicker.tsx";
 import { SkillPickerSheet } from "./SkillPickerSheet.tsx";
 import {
   draftFromMessages,
@@ -41,7 +40,7 @@ import {
 } from "./chat/draft.ts";
 import { MessageBox, type MessageBoxHandle } from "./chat/MessageBox.tsx";
 import { useAttachments } from "./chat/useAttachments.ts";
-import { useSkillNoteStaging } from "./chat/useSkillNoteStaging.ts";
+import { useSkillStaging } from "./chat/useSkillStaging.ts";
 import {
   ActionBar,
   FoldMark,
@@ -68,8 +67,11 @@ import { ResumeGate } from "./chat/resumeGate.ts";
 import { makeSseParser } from "./sse.ts";
 import { useLiveStoreOrNull } from "./useLive.tsx";
 import { useReplyRatings } from "./chat/useReplyRatings.ts";
+import { androidPushBridge } from "./androidPush.ts";
 import { WorkHeader } from "./chat/WorkHeader.tsx";
 import { LiveWork } from "./chat/LiveWork.tsx";
+import { HandoverCard } from "./chat/HandoverCard.tsx";
+import { HANDOVER_OPERATOR_PART, HANDOVER_STOP_PART, HANDOVER_WORK_PART, isHandoverCard } from "../../src/handover-message.ts";
 
 // ---------- the chat ----------
 
@@ -77,6 +79,7 @@ import { LiveWork } from "./chat/LiveWork.tsx";
 // the notification carries the answer's first line. Permission is
 // requested once, from the send path's user gesture.
 function notifyDone(title: string, text: string) {
+  if (androidPushBridge() !== undefined) return;
   if (document.visibilityState !== "hidden") return;
   if (
     typeof Notification === "undefined" ||
@@ -91,6 +94,7 @@ function notifyDone(title: string, text: string) {
   }
 }
 function askNotifyPermission() {
+  if (androidPushBridge() !== undefined) return;
   if (
     typeof Notification === "undefined" ||
     Notification.permission !== "default"
@@ -217,16 +221,7 @@ function EditMessageBox({
     insertChips,
     dropTarget,
   });
-  const {
-    notePickerOpen,
-    setNotePickerOpen,
-    skillPickerOpen,
-    setSkillPickerOpen,
-    notePickRef,
-    noteBtnRef,
-    pickNote,
-    stageSkill,
-  } = useSkillNoteStaging({ insertChips });
+  const { skillPickerOpen, setSkillPickerOpen, stageSkill } = useSkillStaging({ insertChips });
   const currentUploadState = uploadState(editing.draft);
   return (
     <div
@@ -265,14 +260,6 @@ function EditMessageBox({
         <button type="button" aria-label="Attach a file" onClick={() => fileInput.current?.click()}>
           file
         </button>
-        <button
-          ref={noteBtnRef}
-          type="button"
-          aria-label="Attach a note"
-          onClick={() => setNotePickerOpen((open) => !open)}
-        >
-          note
-        </button>
         <button type="button" aria-label="Add a skill" onClick={() => setSkillPickerOpen(true)}>
           skill
         </button>
@@ -302,14 +289,6 @@ function EditMessageBox({
           save &amp; resend
         </button>
       </div>
-      {notePickerOpen && (
-        <NotePicker
-          pickRef={notePickRef}
-          token={token}
-          onPick={pickNote}
-          onClose={() => setNotePickerOpen(false)}
-        />
-      )}
       {skillPickerOpen && (
         <SkillPickerSheet
           token={token}
@@ -324,10 +303,11 @@ function EditMessageBox({
 export function ChatView({
   token,
   conversationId,
+  shared,
+  onSharedApplied,
   title,
   seed,
   followAfter,
-  noteProjectId,
   onSeeded,
   onSendAccepted,
   onOpenNote,
@@ -336,6 +316,7 @@ export function ChatView({
   focusSignal,
   rollDisabled,
   rolling = false,
+  notePins = false,
   onRollingAccepted,
   onFollowStarted,
   header,
@@ -343,13 +324,13 @@ export function ChatView({
 }: {
   token: string | null;
   conversationId: string;
+  shared?: { text: string; subject: string | null; files: File[]; n: number } | null | undefined;
+  onSharedApplied?: ((n: number) => void) | undefined;
   title: string | null;
   // The message an empty-state send parked while its conversation was
   // being created — delivered once, on mount.
   seed: UIMessage["parts"] | null;
   followAfter?: string | undefined;
-  // The conversation's project — a note-card "New note" binds to it.
-  noteProjectId?: string | null | undefined;
   onSeeded: () => void;
   onSendAccepted?: (() => void) | undefined;
   // Note chips + fenced note cards navigate to the note page in-app.
@@ -360,6 +341,7 @@ export function ChatView({
   focusSignal?: number | undefined;
   rollDisabled?: boolean | undefined;
   rolling?: boolean;
+  notePins?: boolean;
   onRollingAccepted?: ((id: string, rolled: boolean, messageId: string) => void) | undefined;
   onFollowStarted?: (() => void) | undefined;
   header?: ReactNode;
@@ -418,8 +400,9 @@ export function ChatView({
         initialRateableIds={initial.rateableMessageIds}
         initialCompactions={initial.compactions}
         seed={seed}
+        shared={shared}
+        onSharedApplied={onSharedApplied}
         followAfter={followAfter}
-        noteProjectId={noteProjectId}
         onSeeded={onSeeded}
         onSendAccepted={onSendAccepted}
         onOpenNote={onOpenNote}
@@ -428,6 +411,7 @@ export function ChatView({
         focusSignal={focusOnce}
         rollDisabled={rollDisabled}
         rolling={rolling}
+        notePins={notePins}
         onRollingAccepted={onRollingAccepted}
         onFollowStarted={onFollowStarted}
         header={header}
@@ -440,6 +424,8 @@ export function ChatView({
 function Chat({
   token,
   conversationId,
+  shared,
+  onSharedApplied,
   title,
   initial,
   initialStart,
@@ -449,7 +435,6 @@ function Chat({
   initialCompactions,
   seed,
   followAfter,
-  noteProjectId,
   onSeeded,
   onSendAccepted,
   onOpenNote,
@@ -458,6 +443,7 @@ function Chat({
   focusSignal,
   rollDisabled,
   rolling = false,
+  notePins = false,
   onRollingAccepted,
   onFollowStarted,
   header,
@@ -465,6 +451,8 @@ function Chat({
 }: {
   token: string | null;
   conversationId: string;
+  shared?: { text: string; subject: string | null; files: File[]; n: number } | null | undefined;
+  onSharedApplied?: ((n: number) => void) | undefined;
   title: string | null;
   initial: UIMessage[];
   // Absolute causal index of initial[0] — fold-mark indexes and the
@@ -477,7 +465,6 @@ function Chat({
   initialCompactions: AppCompactionMark[];
   seed: UIMessage["parts"] | null;
   followAfter?: string | undefined;
-  noteProjectId?: string | null | undefined;
   onSeeded: () => void;
   onSendAccepted?: (() => void) | undefined;
   onOpenNote?: ((id: string) => void) | undefined;
@@ -487,6 +474,7 @@ function Chat({
   focusSignal?: number | undefined;
   rollDisabled?: boolean | undefined;
   rolling?: boolean;
+  notePins?: boolean;
   onRollingAccepted?: ((id: string, rolled: boolean, messageId: string) => void) | undefined;
   onFollowStarted?: (() => void) | undefined;
   header?: ReactNode;
@@ -574,10 +562,22 @@ function Chat({
   // navigation. Errors stay on the reply's action row.
   const [branchPending, setBranchPending] = useState<string | null>(null);
   const [branchErrors, setBranchErrors] = useState<Record<string, string>>({});
+  const nativePush = androidPushBridge() !== undefined;
+  const streamScope = useRef(new AbortController());
+  const eventsScope = useRef<AbortController | null>(null);
   const transport = useMemo<ChatTransport<UIMessage>>(() => {
     const base = new DefaultChatTransport({
       api: "/api/app/chat",
       headers: token === null ? {} : { authorization: `Bearer ${token}` },
+      ...(nativePush
+        ? {
+            fetch: ((input: RequestInfo | URL, init?: RequestInit) => {
+              const signals = [streamScope.current.signal];
+              if (init?.signal != null) signals.push(init.signal);
+              return fetch(input, { ...init, signal: AbortSignal.any(signals) });
+            }) as typeof fetch,
+          }
+        : {}),
       // Resumable streams: on mount, useChat(resume) asks the
       // transport to reconnect to a live turn — the GET returns the
       // wire's replay + tail, or 204 when nothing is running and
@@ -591,6 +591,7 @@ function Chat({
     return {
       sendMessages: (options) => base.sendMessages(options),
       reconnectToStream: async (options) => {
+        if (nativePush && document.visibilityState === "hidden") return null;
         const { skipNetwork } = gate.beginReconnect();
         try {
           // The seeded first reconnect answers "nothing live" without a
@@ -609,7 +610,7 @@ function Chat({
         }
       },
     };
-  }, [token, gate]);
+  }, [token, gate, nativePush]);
   // The running turn's window occupancy — each model step pushes it over
   // the wire as a transient data-context part (never persisted). The
   // gauge shows it while busy; cleared when a new turn starts so a fresh
@@ -716,9 +717,6 @@ function Chat({
   useEffect(() => {
     refreshPendingOnMount();
   }, [conversationId, token]);
-  // A failed /stop means the client dropped its stream but the turn
-  // keeps running server-side and will write the reply the operator
-  // asked to stop — that has to be visible, not swallowed.
   const [stopError, setStopError] = useState<string | null>(null);
   useEffect(() => {
     setMarks(initialCompactions);
@@ -726,7 +724,16 @@ function Chat({
 
   const [resumed, setResumed] = useState(0);
   const onResume = useEffectEvent(() => {
-    if (document.visibilityState !== "visible") return;
+    if (document.visibilityState !== "visible") {
+      if (nativePush) {
+        eventsScope.current?.abort();
+        streamScope.current.abort();
+      }
+      return;
+    }
+    if (nativePush && streamScope.current.signal.aborted) {
+      streamScope.current = new AbortController();
+    }
     setResumed((n) => n + 1);
     refreshTranscript();
     refreshPending();
@@ -738,7 +745,9 @@ function Chat({
   }, []);
 
   useEffect(() => {
+    if (nativePush && document.visibilityState === "hidden") return;
     const controller = new AbortController();
+    eventsScope.current = controller;
     let retry = 250;
     let firstState = true;
     const run = async () => {
@@ -773,15 +782,16 @@ function Chat({
       }
     };
     void run();
-    return () => controller.abort();
-  }, [token, conversationId, resumed]);
+    return () => {
+      controller.abort();
+      eventsScope.current = null;
+    };
+  }, [token, conversationId, resumed, nativePush]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   // The outline rail is a pointer/keyboard affordance — phones don't
   // hover, so it never mounts there (the stylesheet hides it too).
   const phone = usePhoneWidth();
-  // Select-to-quote: each QuoteFab click bumps `n`; the Composer appends
-  // the text as a blockquote with the quoted speaker's annotation.
   const [quote, setQuote] = useState<{
     text: string;
     speaker: QuoteSpeaker | null;
@@ -805,7 +815,13 @@ function Chat({
   const [submitPending, setSubmitPending] = useState(false);
   const [settledTailId, setSettledTailId] = useState<string | null>(null);
   const busy = eventsLive || submitPending || status === "submitted" || status === "streaming";
+  const busyEpoch = useRef(0);
+  const stopsInFlight = useRef(0);
   useLayoutEffect(() => {
+    if (busy || stopsInFlight.current === 0) {
+      busyEpoch.current += 1;
+      setStopError(null);
+    }
     if (!busy) {
       workStartKnown.current = false;
     } else if (!workStartKnown.current) {
@@ -815,6 +831,7 @@ function Chat({
   }, [busy]);
   const [sendFailure, setSendFailure] = useState<string | null>(null);
   const resumeFromEvents = () => {
+    if (nativePush && document.visibilityState === "hidden") return;
     if (gate.requestResume())
       void resumeStream().catch((err: unknown) =>
         console.error("Couldn't resume stream", err),
@@ -857,6 +874,8 @@ function Chat({
         setSubmitPending(false);
         if (!activeReader) resumeFromEvents();
       } else if (event.type === "turn-end") {
+        busyEpoch.current += 1;
+        setStopError(null);
         rememberFinishedWork();
         setSettledTailId(null);
         follow.endTurn();
@@ -868,6 +887,8 @@ function Chat({
         if (live !== null && live.status() !== "live") void live.refresh("conversations");
       } else if (event.type === "rewound") {
         setMessages((current) => rewindTranscript(current, event));
+        refreshTranscript();
+      } else if (event.type === "history") {
         refreshTranscript();
       } else if (event.type === "pending") {
         setSubmitPending(false);
@@ -913,7 +934,7 @@ function Chat({
       rolled?: unknown;
     };
     onSendAccepted?.();
-    if (rolling && typeof result.conversationId === "string" && postedMessageId !== undefined)
+    if (typeof result.conversationId === "string" && postedMessageId !== undefined)
       onRollingAccepted?.(result.conversationId, result.rolled === true, postedMessageId);
     return result;
   };
@@ -1115,7 +1136,12 @@ function Chat({
     setEditing({
       id: m.id,
       draft: draftFromMessages([editable]),
-      kept: m.parts.filter((part) => part.type !== "data-chat-note-notices" && !editable.includes(part)),
+      kept: m.parts.filter((part) =>
+        part.type !== "data-chat-note-notices" &&
+        part.type !== HANDOVER_OPERATOR_PART &&
+        part.type !== HANDOVER_WORK_PART &&
+        !editable.includes(part)
+      ),
     });
   };
   const cancelEdit = () => setEditing(null);
@@ -1126,7 +1152,9 @@ function Chat({
     if (uploadState(editing.draft) !== "ready") return;
     if (isEmptyDraft(editing.draft) && editing.kept.length === 0) return;
     const parts = [...draftToParts(editing.draft), ...editing.kept];
-    const tail = messages.length - index - 1;
+    const tail = messages.slice(index + 1).filter((row) =>
+      !isHandoverCard(row.parts) && !row.parts.some((part) => part.type === HANDOVER_STOP_PART)
+    ).length;
     // A rewind is destructive by design. Say so when it is about to
     // drop real messages; the branch action is the way to keep them.
     if (
@@ -1220,12 +1248,6 @@ function Chat({
     <DocViewerProvider token={token} conversationId={conversationId}>
       <div className="chat">
         {header}
-        <QuoteFab
-          root={scrollRef}
-          onQuote={(text, speaker, messageId) =>
-            setQuote((q) => ({ text, speaker, messageId, n: q.n + 1 }))
-          }
-        />
         {/* The outline is a hover rail — a pointer affordance, so it does
 				    not exist in a phone DOM at all. */}
         {phone ? null : (
@@ -1264,6 +1286,12 @@ function Chat({
                 m.parts.every((p) => p.type === "step-start");
               if (placedMedia.hidden.has(m) || placeholder) {
                 if (!marksByIndex.has(i)) return null;
+              } else if (isHandoverCard(m.parts) || m.parts.some((part) => part.type === HANDOVER_STOP_PART)) {
+                el = (
+                  <div data-outline-anchor={m.role === "user" ? m.id : undefined}>
+                    <HandoverCard parts={m.parts} token={token} />
+                  </div>
+                );
               } else if (m.role === "user") {
                 const isEditing = editing !== null && editing.id === m.id;
                 const prevUser = displayed[i - 1]?.role === "user";
@@ -1297,7 +1325,7 @@ function Chat({
                           <MessageParts
                             parts={m.parts}
                             token={token}
-                            noteProjectId={noteProjectId}
+                            conversationId={conversationId}
                             onOpenNote={onOpenNote}
                             clipFences
                           />
@@ -1321,7 +1349,7 @@ function Chat({
                       <MessageParts
                         parts={m.parts}
                         token={token}
-                        noteProjectId={noteProjectId}
+                        conversationId={conversationId}
                         messages={hasUiPart(m.parts) ? displayed : undefined}
                         onOpenNote={onOpenNote}
                       />
@@ -1348,7 +1376,7 @@ function Chat({
                       <MessageParts
                         parts={m.parts}
                         token={token}
-                        noteProjectId={noteProjectId}
+                        conversationId={conversationId}
                         messages={hasUiPart(m.parts) ? displayed : undefined}
                         onOpenNote={onOpenNote}
                       />
@@ -1362,7 +1390,7 @@ function Chat({
                           parts={unlanded.reply}
                           sentMedia={placedMedia.byReply.get(m.id)}
                           token={token}
-                          noteProjectId={noteProjectId}
+                          conversationId={conversationId}
                           messages={hasUiPart(unlanded.reply) ? displayed : undefined}
                           onOpenNote={onOpenNote}
                           ended
@@ -1410,7 +1438,7 @@ function Chat({
                       parts={m.parts}
                       sentMedia={placedMedia.byReply.get(m.id)}
                       token={token}
-                      noteProjectId={noteProjectId}
+                      conversationId={conversationId}
                       busy={busy}
                       working={m.id === liveReplyId}
                       streaming={
@@ -1422,7 +1450,8 @@ function Chat({
                     />
                     <ActionBar
                       message={m}
-                      isLastAssistant={m.id === lastAssistantId}
+                      isLastAssistant={m.id === lastAssistantId &&
+                        !isHandoverCard(displayed.findLast((message) => message.role === "user")?.parts ?? [])}
                       busy={busy}
                       onRetry={() => {
                         setSettledTailId(null);
@@ -1514,6 +1543,12 @@ function Chat({
             </div>
           )}
         </div>
+        <QuoteFab
+          root={scrollRef}
+          onQuote={(text, speaker, messageId) =>
+            setQuote((q) => ({ text, speaker, messageId, n: q.n + 1 }))
+          }
+        />
         {stopError !== null && (
           <div className="error" role="alert">
             Stop request failed — the turn keeps running server-side:{" "}
@@ -1523,10 +1558,13 @@ function Chat({
         <Composer
           token={token}
           conversationId={conversationId}
+          shared={shared}
+          onSharedApplied={onSharedApplied}
           draftScope={conversationId}
           busy={busy}
           liveCtx={liveCtx}
           onOpenNote={onOpenNote}
+          notes={notePins ? { kind: "chat", conversationId, rolling } : undefined}
           onGoToQuote={(messageId) => {
             const source = scrollRef.current?.querySelector(`[data-message-id="${CSS.escape(messageId)}"]`);
             if (!(source instanceof HTMLElement)) return false;
@@ -1559,12 +1597,21 @@ function Chat({
           }}
           onStop={() => {
             setStopError(null);
+            const epoch = busyEpoch.current;
+            stopsInFlight.current += 1;
             // The stop route settles the turn before responding — the
             // unlanded record is in history by then, so one refresh
             // swaps the local partial for the durable record.
             void stopConversation(token, conversationId)
+              .finally(() => {
+                stopsInFlight.current -= 1;
+              })
               .then((result) => {
                 if (!alive.current) return;
+                if (epoch === busyEpoch.current) {
+                  busyEpoch.current += 1;
+                  setStopError(null);
+                }
                 refreshTranscript();
                 const returned = result.notSent.filter(
                   (entry) => !takenPendingIds.current.has(entry.id),
@@ -1578,10 +1625,11 @@ function Chat({
               })
               .catch((err: unknown) => {
                 if (!alive.current) return;
+                refreshPending();
+                if (epoch !== busyEpoch.current) return;
                 setStopError(
                   err instanceof Error ? err.message : "request failed",
                 );
-                refreshPending();
               });
             void stop();
           }}

@@ -165,6 +165,16 @@ function resolveRelative(base: string, rel: string): string {
 	return parts.join("/");
 }
 
+const escText = (s: string) =>
+	s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const escAttr = (s: string) => escText(s).replace(/"/g, "&quot;");
+
+const tabUrls = new WeakMap<Blob, string>();
+
+export function tabPage(title: string, doc: string): string {
+	return `<!doctype html><meta charset="utf-8"><title>${escText(title)}</title><style>html,body{margin:0;height:100%;background:#fff}iframe{display:block;border:0;width:100%;height:100%}</style><iframe sandbox="allow-scripts" srcdoc="${escAttr(doc)}"></iframe>`;
+}
+
 type DocRender = "markdown" | "html" | "image" | "audio" | "video" | "pdf" | "text" | "download";
 
 const INLINE_IMAGE = /^image\/(png|jpe?g|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon)$/;
@@ -249,11 +259,23 @@ function DocModal({
 	const title =
 		top.kind === "file" ? basenameOf(top.path) : (top.artifact.title ?? top.artifact.name);
 	const base = baseOf(top);
+	const [ready, setReady] = useState<{ text: string | null; tab: Blob | null } | null>(null);
 	// The decoded text of the doc on top, or null while loading and for
 	// kinds with no text to copy (media, pdf, download, the decode cap).
 	// Html copies its source, not the rendered page.
-	const [text, setText] = useState<string | null>(null);
+	const text = ready?.text ?? null;
+	const tab = ready?.tab ?? null;
+	const [expanded, setExpanded] = useState(false);
 	const { copied, failed, copy } = useCopy();
+	const openTab = () => {
+		if (tab === null) return;
+		let url = tabUrls.get(tab);
+		if (url === undefined) {
+			url = URL.createObjectURL(tab);
+			tabUrls.set(tab, url);
+		}
+		window.open(url, "_blank", "noopener");
+	};
 	useEffect(() => {
 		const onKey = (e: KeyboardEvent) => {
 			if (e.key === "Escape") onClose();
@@ -264,7 +286,7 @@ function DocModal({
 	return (
 		<div className="veil doc-veil" onClick={onClose}>
 			<div
-				className="msheet doc"
+				className={expanded ? "msheet doc doc-full" : "msheet doc"}
 				role="dialog"
 				aria-label={title}
 				onClick={(e) => e.stopPropagation()}
@@ -276,6 +298,26 @@ function DocModal({
 						</button>
 					)}
 					<h3>{title}</h3>
+					<button
+						type="button"
+						className="doc-expand"
+						aria-label={expanded ? "Restore size" : "Expand"}
+						aria-pressed={expanded}
+						onClick={() => setExpanded((e) => !e)}
+					>
+						{expanded ? "⤡" : "⤢"}
+					</button>
+					{tab !== null && (
+						<button
+							type="button"
+							className="doc-tab"
+							aria-label="Open in new tab"
+							title="Open in new tab"
+							onClick={openTab}
+						>
+							↗
+						</button>
+					)}
 					{text !== null && (
 						<button
 							type="button"
@@ -294,9 +336,10 @@ function DocModal({
 				<div className="doc-body">
 					<DocBody
 						doc={top}
+						title={title}
 						fetchDoc={fetchDoc}
 						onFileLink={base === null ? undefined : onNavigate}
-						onText={setText}
+						onReady={setReady}
 					/>
 				</div>
 			</div>
@@ -311,14 +354,16 @@ type BodyState =
 
 function DocBody({
 	doc,
+	title,
 	fetchDoc,
 	onFileLink,
-	onText,
+	onReady,
 }: {
 	doc: DocRef;
+	title: string;
 	fetchDoc: (ref: DocRef) => Promise<Response | Blob>;
 	onFileLink: ((path: string) => void) | undefined;
-	onText: (text: string | null) => void;
+	onReady: (ready: { text: string | null; tab: Blob | null } | null) => void;
 }) {
 	const [state, setState] = useState<BodyState>({ phase: "loading" });
 	const name = doc.kind === "file" ? basenameOf(doc.path) : doc.artifact.name;
@@ -328,7 +373,7 @@ function DocBody({
 		let live = true;
 		let objectUrl: string | null = null;
 		setState({ phase: "loading" });
-		onText(null);
+		onReady(null);
 		fetchDoc(doc)
 			.then(async (res) => {
 				const blob = res instanceof Blob ? res : await res.blob();
@@ -353,8 +398,15 @@ function DocBody({
 					url = URL.createObjectURL(blob);
 					objectUrl = url;
 				}
+				let tab: Blob | null = null;
+				if (render === "html")
+					tab = new Blob([tabPage(title, srcdoc(text ?? ""))], { type: "text/html" });
+				else if (render === "image" || render === "audio" || render === "video")
+					tab = new Blob([blob], {
+						type: (mediaType || blob.type).split(";")[0]!.trim().toLowerCase(),
+					});
 				setState({ phase: "ready", blob, url, text, render });
-				onText(text);
+				onReady({ text, tab });
 			})
 			.catch((err) => {
 				if (!live) return;
@@ -367,7 +419,7 @@ function DocBody({
 			live = false;
 			if (objectUrl !== null) URL.revokeObjectURL(objectUrl);
 		};
-	}, [doc, fetchDoc, name, declaredType, onText]);
+	}, [doc, fetchDoc, name, declaredType, onReady, title]);
 
 	if (state.phase === "loading") return <div className="doc-note">loading…</div>;
 	if (state.phase === "error") return <div className="doc-err">{state.error}</div>;

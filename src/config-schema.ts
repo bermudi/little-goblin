@@ -2,6 +2,7 @@
 // derived types. No secrets (those live in auth.jsonl).
 
 import { z } from "zod";
+import { taskVaultShareId } from "./task-pass.ts";
 import { cachePruningSchema } from "./cache-pruning-policy.ts";
 import { hindsightConnectionSchema, minScoresSchema } from "./memory/hindsight.ts";
 import { MEMORY_DEFAULTS } from "./memory/policy.ts";
@@ -168,6 +169,9 @@ export const scriptingConfigSchema = z
 	.strict();
 export type ScriptingConfig = z.infer<typeof scriptingConfigSchema>;
 
+export const commandsConfigSchema = z.object({}).strict();
+export type CommandsConfig = z.infer<typeof commandsConfigSchema>;
+
 // Edge read-aloud: no auth, unofficial, can break — ffmpeg is the only dependency.
 export const DEFAULT_TTS_VOICE = "en-US-AriaNeural";
 
@@ -240,7 +244,7 @@ export type SandboxConfig = z.infer<typeof sandboxConfigSchema>;
 // idleHours 0 = never reap (like sandboxes).
 export const desktopsConfigSchema = z
 	.object({
-		image: imageRefSchema.default("localhost/goblin-desktop:1"),
+		image: imageRefSchema.default("localhost/goblin-desktop:2"),
 		max: z.number().int().min(1).default(3),
 		idleHours: z.number().int().min(0).default(24),
 		memory: z.string().min(1).default("3g"),
@@ -272,6 +276,21 @@ export const mailConfigSchema = z
 	})
 	.strict();
 export type MailConfig = z.infer<typeof mailConfigSchema>;
+
+const mailboxServerSchema = z.strictObject({
+	host: z.hostname(),
+	port: z.number().int().min(1).max(65535),
+	encryption: z.enum(["tls", "starttls"]),
+});
+
+export const mailboxConfigSchema = z.strictObject({
+	address: z.email().max(320),
+	login: z.string().min(1).max(320).regex(/^[^\r\n\0]+$/),
+	passwordAuth: z.string().min(1),
+	imap: mailboxServerSchema,
+	smtp: mailboxServerSchema,
+});
+export type MailboxConfig = z.infer<typeof mailboxConfigSchema>;
 
 // Guest answering in third-party chats — absent = intake off entirely; hand-edited only.
 export const guestConfigSchema = z
@@ -721,6 +740,7 @@ export const configSchema = z
 			.object({ port: z.number().int().min(0).max(65535).default(8787) })
 			.strict()
 			.default({ port: 8787 }),
+		taskSecretVaultShareId: taskVaultShareId.optional(),
 		logLevel: z.enum(["debug", "info", "warn", "error"]).default("info"),
 		memory: z
 			.union([memoryConfigSchema, z.literal("")])
@@ -733,6 +753,7 @@ export const configSchema = z
 			.optional(),
 		// Hand-edited only, like delegation.
 		mail: mailConfigSchema.optional(),
+		mailbox: mailboxConfigSchema.optional(),
 		// Sandboxed execution — hand-edited only; live-read per turn so a
 		// save mounts/unmounts the tool on the next turn.
 		sandbox: z
@@ -761,6 +782,10 @@ export const configSchema = z
 			.union([scriptingConfigSchema, z.literal("")])
 			.transform((v) => (v === "" ? undefined : v))
 			.optional(),
+		commands: z
+			.union([commandsConfigSchema, z.literal("")])
+			.transform((v) => (v === "" ? undefined : v))
+			.optional(),
 		// auth.jsonl record NAME — the token value never sits in this
 		// file. Absent = trust mode: /api/app/* unauthenticated, the
 		// tailnet is the only lock. Boot-pinned; a flip needs a restart.
@@ -776,6 +801,7 @@ export const configSchema = z
 				image: imageConfigSchema.optional(),
 				sandbox: sandboxConfigSchema.optional(),
 				scripting: scriptingConfigSchema.optional(),
+				commands: commandsConfigSchema.optional(),
 				delegation: delegationConfigSchema.optional(),
 				guest: guestConfigSchema.optional(),
 				reviewer: reviewerConfigSchema.optional(),
@@ -799,6 +825,7 @@ export const configSchema = z
 				code: "custom",
 				path: ["operators"],
 				message: "at least one Telegram operator id is required while telegram is enabled",
+				params: { public: true },
 			});
 		}
 		for (const [path, ref] of [
@@ -819,6 +846,7 @@ export const configSchema = z
 					code: "custom",
 					path: path.split("."),
 					message: 'model ref must be "<provider>/<model-id>"',
+					params: { public: true },
 				});
 				continue;
 			}
@@ -830,6 +858,7 @@ export const configSchema = z
 					code: "custom",
 					path: path.split("."),
 					message: "model names a provider which is not in providers",
+					params: { public: true },
 				});
 			}
 		}
@@ -849,6 +878,7 @@ export const configSchema = z
 					code: "custom",
 					path: ["image", "model"],
 					message: `provider "${provider}" has no baseUrl — image calls need openai-compatible or responses`,
+					params: { public: true },
 				});
 			}
 		}
@@ -866,6 +896,7 @@ export const capabilityNames = [
 	"image",
 	"sandbox",
 	"scripting",
+	"commands",
 	"delegation",
 	"guest",
 	"reviewer",

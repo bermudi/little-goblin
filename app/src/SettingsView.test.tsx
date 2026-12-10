@@ -619,6 +619,17 @@ describe("main branch regressions", () => {
 		expect(savedBodies.at(-1)?.customModels).toEqual([]);
 	});
 
+	test("a rename to a name with a slash is refused and saves nothing", async () => {
+		await mount();
+		await openAccounts();
+		await openEdit();
+		await typeInto(nameInput(), "alt/custom");
+		await blur(nameInput());
+		expect(container.textContent).toContain("Service names can't contain a slash.");
+		await new Promise((resolve) => setTimeout(resolve, 900));
+		expect(savedBodies).toEqual([]);
+	});
+
 	test("an invalid or unchanged commit restores the name and disarms", async () => {
 		await mount();
 		await openAccounts();

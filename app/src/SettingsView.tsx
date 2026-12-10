@@ -342,6 +342,7 @@ export function SettingsView({
 
 	const renameProvider = (id: number, v: string): string | null => {
 		if (v === "") return "Every provider needs a name.";
+		if (v.includes("/")) return "Service names can't contain a slash.";
 		if (provs.some((q) => q.id !== id && q.name === v)) return `Duplicate provider name: ${v}`;
 		const oldName = provs.find((q) => q.id === id)?.name ?? "";
 		setProvs((ps) => ps.map((q) => (q.id === id ? { ...q, name: v } : q)));

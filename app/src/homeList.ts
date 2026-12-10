@@ -421,7 +421,7 @@ export function rankOf(mark: Mark): number {
 	return 2;
 }
 
-function timestamp(value: string | null): number {
+export function timestamp(value: string | null): number {
 	if (value === null) return 0;
 	const parsed = Date.parse(value);
 	return Number.isNaN(parsed) ? 0 : parsed;

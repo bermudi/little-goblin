@@ -11,6 +11,7 @@ import { ts } from "./opsShared.tsx";
 import { triggerWords } from "./ProgramsView.tsx";
 import type { useGoblinActivity } from "./useGoblinActivity.ts";
 import { flatLine, flatTitle } from "./flatText.ts";
+import { timestamp } from "./homeList.ts";
 import { getBotMemory, getMemoryDocument, listMemoryDocuments } from "./api.ts";
 
 export type ActivityData = ReturnType<typeof useGoblinActivity>;
@@ -518,7 +519,9 @@ export function GoblinPanel(props: GoblinPanelProps) {
 		)
 		.slice(0, LIBRARY_ROWS);
 
-	const attention = data.attention ?? [];
+	const attention = [...(data.attention ?? [])].sort(
+		(a, b) => timestamp(b.createdAt) - timestamp(a.createdAt),
+	);
 	const showNeeds = attention.length > 0 || data.attentionError;
 	const name = props.botName ?? "Little Goblin";
 

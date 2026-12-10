@@ -80,6 +80,25 @@ test("needs-you opens its evidence target and makes no request", async () => {
 	globalThis.fetch = original;
 });
 
+test("needs-you lists the newest first and undated items last", async () => {
+	const dated = (id: string, createdAt: string | null): AppAttentionItem => ({ ...item, id, title: id, createdAt });
+	await mount(0, [
+		dated("undated", null),
+		dated("oldest", "2026-11-01T00:00:00Z"),
+		dated("middle", "2026-11-02T00:00:00Z"),
+	]);
+	const titles = () => [...container.querySelectorAll(".goblin-need-row strong")].map((row) => row.textContent);
+	expect(titles()).toEqual(["middle", "oldest", "undated"]);
+	await act(async () => root?.unmount());
+	await mount(0, [
+		dated("a", "2026-11-01T00:00:00Z"),
+		dated("b", "2026-11-02T00:00:00Z"),
+		dated("c", "2026-11-03T00:00:00Z"),
+		dated("d", "2026-11-04T00:00:00Z"),
+	]);
+	expect(titles()).toEqual(["d", "c", "b"]);
+});
+
 test("tabs are Activity, Scheduled, Memory and Library; avatar and Bot page open profile", async () => {
 	let profile = 0;
 	await mount(0, [], { onOpenProfile: () => { profile += 1; } });

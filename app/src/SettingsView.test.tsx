@@ -892,9 +892,6 @@ describe("quiet harbor regressions", () => {
 	// etag) refuses retry — only reload helps; and a failed signature is
 	// never re-fired by the debounce.
 
-	// GET /api/app/settings payload — no providers keeps the thinking-level
-	// lookups away (a "p/m" model with no matching provider resolves to the
-	// full ladder without a fetch).
 	const SETTINGS_BODY = {
 		config: {
 			providers: {},

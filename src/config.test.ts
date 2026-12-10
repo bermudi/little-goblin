@@ -200,7 +200,6 @@ test("a disabled telegram pin keeps a stale provider ref; enabled stays strict",
 	expect(parseConfig({ ...stale, telegram: { enabled: false } }).telegram.model).toBe("test/m");
 });
 
-
 test("a non-custom issue still reports field: code", () => {
 	expect(() => parseConfig({ ...objBase, model: 42 })).toThrow(/model: invalid_type/);
 });

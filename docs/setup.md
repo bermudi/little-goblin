@@ -209,10 +209,13 @@ fi
 ```
 
 Use a build of `pass-keys` that lists `login <profile>` in `pass-keys --help`.
-`warm` with empty `refs` skips login. If your installed copy lacks `login`
-and your local `~/build/pass-keys` checkout contains commit `0beadb6`
-(the `login` implementation), you can build a separate binary without
-replacing the installed one:
+`warm` with empty `refs` skips login. Goblin renews its session with the
+`pass-keys` on the service's `PATH`, so that installed copy must list
+`login` before you deploy. To try the login on this test home first, if your
+installed copy lacks `login` and your local `~/build/pass-keys` checkout
+contains commit `0beadb6` (the `login` implementation), you can build a
+separate binary without replacing the installed one. Renewal stays broken
+until the installed copy has `login`:
 
 ```bash
 build_dir=$(mktemp -d)

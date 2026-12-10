@@ -54,7 +54,7 @@ shell as the command:
 set +x
 for name in "${!PROTON_PASS_@}"; do unset "$name" || exit 1; done
 export PATH="$HOME/bin:$HOME/.local/bin:$PATH"
-GOBLIN_HOME="${GOBLIN_HOME:-$HOME/goblin}"
+export GOBLIN_HOME="${GOBLIN_HOME:-$HOME/goblin}"
 export PROTON_PASS_SESSION_DIR="$GOBLIN_HOME/state/pass-cli-task"
 # Tripwire: a symlink alias is still the owner's session directory.
 [ "$(realpath -m "$PROTON_PASS_SESSION_DIR")" != "$(realpath -m "$HOME/.local/share/proton-pass-cli")" ] || {

@@ -825,6 +825,7 @@ export const configSchema = z
 				code: "custom",
 				path: ["operators"],
 				message: "at least one Telegram operator id is required while telegram is enabled",
+				params: { public: true },
 			});
 		}
 		for (const [path, ref] of [
@@ -845,6 +846,7 @@ export const configSchema = z
 					code: "custom",
 					path: path.split("."),
 					message: 'model ref must be "<provider>/<model-id>"',
+					params: { public: true },
 				});
 				continue;
 			}
@@ -856,6 +858,7 @@ export const configSchema = z
 					code: "custom",
 					path: path.split("."),
 					message: "model names a provider which is not in providers",
+					params: { public: true },
 				});
 			}
 		}
@@ -875,6 +878,7 @@ export const configSchema = z
 					code: "custom",
 					path: ["image", "model"],
 					message: `provider "${provider}" has no baseUrl — image calls need openai-compatible or responses`,
+					params: { public: true },
 				});
 			}
 		}

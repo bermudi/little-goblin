@@ -488,6 +488,16 @@ describe("main branch regressions", () => {
 	});
 
 	test("a committed rename writes itself and the guard clears only after the ack", async () => {
+		settings = parseConfig({
+			providers: {
+				main: { kind: "openai-compatible", baseUrl: "https://api.example.test", auth: "fixture" },
+				alt: { kind: "openai-compatible", baseUrl: "https://alt.example.test", auth: "fixture" },
+			},
+			model: "alt/test",
+			operators: [111],
+			allowedUsers: [111],
+			telegram: { model: "alt/test", thinking: "medium" },
+		});
 		await mount();
 		await openAccounts();
 		await openEdit();
@@ -538,6 +548,17 @@ describe("main branch regressions", () => {
 	});
 
 	test("removing the provider clears its pending flag — serialized dirty is all that remains", async () => {
+		settings = parseConfig({
+			providers: {
+				main: { kind: "openai-compatible", baseUrl: "https://api.example.test", auth: "fixture" },
+				alt: { kind: "openai-compatible", baseUrl: "https://alt.example.test", auth: "fixture" },
+			},
+			model: "main/test",
+			operators: [111],
+			allowedUsers: [111],
+			telegram: { model: "main/test", thinking: "medium" },
+		});
+		modelCatalog = [{ provider: "alt", models: [{ id: "test", name: "Alt Test", releaseDate: "2026-01-01" }] }];
 		await mount();
 		await openAccounts();
 		await openEdit();
@@ -546,12 +567,42 @@ describe("main branch regressions", () => {
 		await click(container.querySelector('[aria-label="remove main"]'));
 		// The card is gone and its flag cleared — a stuck pending flag would
 		// gate the autosave forever; the removal write itself is the proof.
-		expect(container.querySelector(".chain-card")).toBeNull();
-		expect(container.textContent).toContain("Removed — still referenced");
+		expect(container.querySelector('[aria-label="remove main"]')).toBeNull();
+		expect(container.textContent).not.toContain("Removed — still referenced");
 		expect(container.textContent).not.toContain("still editing");
+		expect(container.textContent).toContain(
+			'App default model and Telegram model still use "main", which is no longer a model service — pick new models.',
+		);
+		await settle(900);
+		expect(savedBodies).toHaveLength(0);
+		await click(
+			[...container.querySelectorAll("button.snav")].find((b) => b.textContent?.includes("Models")),
+		);
+		await click(container.querySelector('[aria-labelledby="appModelLabel"]'));
+		const appSheet = container.querySelector(".msheet");
+		await click(
+			[...appSheet!.querySelectorAll("button.mrow")].find((b) =>
+				b.textContent?.includes("alt/test"),
+			),
+		);
+		expect(container.textContent).toContain(
+			'Telegram model still uses "main", which is no longer a model service — pick a new model.',
+		);
+		await settle(900);
+		expect(savedBodies).toHaveLength(0);
+		await click(container.querySelector('[aria-labelledby="tgModelLabel"]'));
+		const tgSheet = container.querySelector(".msheet");
+		await click(
+			[...tgSheet!.querySelectorAll("button.mrow")].find((b) =>
+				b.textContent?.includes("alt/test"),
+			),
+		);
+		expect(container.textContent).not.toContain("no longer a model service");
 		await waitFor(() => savedBodies.length > 0, "the removal save");
 		await waitFor(() => lastDirty() === false, "the guard to clear after the ack");
-		expect(savedBodies.at(-1)?.providers).toEqual({});
+		expect(savedBodies.at(-1)?.providers["main"]).toBeUndefined();
+		expect(savedBodies.at(-1)?.model).toBe("alt/test");
+		expect(savedBodies.at(-1)?.telegram.model).toBe("alt/test");
 	});
 
 	test("the model sheet searches the catalog by name and picks without typing an id", async () => {
@@ -847,7 +898,7 @@ describe("quiet harbor regressions", () => {
 	const SETTINGS_BODY = {
 		config: {
 			providers: {},
-			model: "p/m",
+			model: "m",
 			titleModel: "",
 			favorites: [],
 			thinking: "medium",
@@ -855,7 +906,7 @@ describe("quiet harbor regressions", () => {
 			operators: [1],
 			allowedUsers: [1],
 			telegram: {
-				model: "p/m",
+				model: "m",
 				thinking: "medium",
 				apiRoot: "",
 				dmGapMinutes: 45,

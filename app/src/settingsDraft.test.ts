@@ -143,13 +143,13 @@ describe("draftFromConfig", () => {
 	});
 
 	test("delegation validation catches unnamed, duplicate and dangling entries", () => {
-		const { draft: d } = draftFromConfig(baseConfig());
+		const { draft: d, providers } = draftFromConfig(baseConfig());
 		d.delegation = {
 			harnesses: [{ name: "pi", kind: "pi", args: "", askFirst: false }],
 		};
-		expect(validateDraft(d, [prov()])).toBeNull();
+		expect(validateDraft(d, providers)).toBeNull();
 		d.delegation.harnesses = [{ name: "Pi", kind: "pi", args: "", askFirst: false }];
-		expect(validateDraft(d, [prov()])).toContain("lowercase letters");
+		expect(validateDraft(d, providers)).toContain("lowercase letters");
 	});
 
 
@@ -303,6 +303,39 @@ describe("validateDraft", () => {
 	test("both models are required", () => {
 		expect(validateDraft(draft({ model: "" }), [prov()])).toMatch(/app default/);
 		expect(validateDraft(draft({ telegramModel: "" }), [prov()])).toMatch(/Telegram/);
+	});
+
+	test("a removed provider still named by telegram and vision blocks with both fields named", () => {
+		expect(
+			validateDraft(
+				draft({
+					telegramEnabled: true,
+					telegramModel: "zai/x",
+					vision: { model: "zai/y", maxTokens: "2000", mode: "auto" },
+				}),
+				[prov()],
+			),
+		).toBe(
+			'Telegram model and vision still use "zai", which is no longer a model service — pick new models.',
+		);
+	});
+
+	test("a single dangling field uses the singular form", () => {
+		expect(
+			validateDraft(
+				draft({ vision: { model: "zai/y", maxTokens: "2000", mode: "auto" } }),
+				[prov()],
+			),
+		).toBe('Vision still uses "zai", which is no longer a model service — pick a new model.');
+	});
+
+	test("a disabled telegram pin and a dangling favorite do not block", () => {
+		expect(
+			validateDraft(
+				draft({ telegramEnabled: false, telegramModel: "zai/x", favorites: ["zai/fav"] }),
+				[prov()],
+			),
+		).toBeNull();
 	});
 
 	test("a disabled Telegram channel allows no model and no operators, and serializes its switch", () => {

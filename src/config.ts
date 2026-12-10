@@ -170,6 +170,9 @@ export function parseConfig(raw: unknown, sourceText?: string): Config {
 					return `${safeField}: unrecognized_keys at ${lines.length === 1 ? "line" : "lines"} ${lines.join(", ")}`;
 				}
 			}
+			if (issue.code === "custom" && issue.params?.public === true) {
+				return `${issue.path.join(".")}: ${issue.message}`;
+			}
 			return `${safeField}: ${issue.code}`;
 		});
 		throw new ConfigValidationError(`${paths.config()}: invalid config — ${details.join("; ")}`);

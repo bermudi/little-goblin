@@ -363,7 +363,6 @@ export function SettingsView({
 	};
 
 	const removeProvider = (p: ProvDraft) => {
-		const refs = p.name !== "" ? providerRefs(p.name) : [];
 		setProvs((ps) => ps.filter((q) => q.id !== p.id));
 		setPendingNames((s) => {
 			if (!s.has(p.id)) return s;
@@ -371,12 +370,6 @@ export function SettingsView({
 			next.delete(p.id);
 			return next;
 		});
-		if (refs.length > 0) {
-			setNotice({
-				text: `Removed — still referenced by ${refs.join(", ")}. Fix before saving.`,
-				kind: "err",
-			});
-		}
 	};
 
 	const addProv = (p: Omit<ProvDraft, "id">) =>

@@ -1994,7 +1994,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							notesError={notesError}
 							onOpenTarget={(target) => {
 								setGoblinSheetOpen(false);
-								openAttentionTarget(target);
+								void openAttentionTarget(target);
 							}}
 							onOpenConversation={(id) => {
 								setGoblinSheetOpen(false);

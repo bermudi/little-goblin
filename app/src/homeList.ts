@@ -425,10 +425,12 @@ export function rankOf(mark: Mark): number {
 	return 2;
 }
 
+const UNDATED = Number.MIN_SAFE_INTEGER;
+
 function timestamp(value: string | null): number {
-	if (value === null) return 0;
+	if (value === null) return UNDATED;
 	const parsed = Date.parse(value);
-	return Number.isNaN(parsed) ? 0 : parsed;
+	return Number.isNaN(parsed) ? UNDATED : parsed;
 }
 
 function makeHold(

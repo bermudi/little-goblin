@@ -147,6 +147,7 @@ test("each section lists the newest first and undated items last", async () => {
 			items: [
 				...kinds.flatMap((kind) => [
 					dated(kind, "undated", null),
+					dated(kind, "ancient", "1960-01-01T00:00:00Z"),
 					dated(kind, "oldest", "2026-11-01T00:00:00Z"),
 					dated(kind, "newest", "2026-11-03T00:00:00Z"),
 					dated(kind, "middle", "2026-11-02T00:00:00Z"),
@@ -162,8 +163,8 @@ test("each section lists the newest first and undated items last", async () => {
 	await mount();
 	const texts = (section: string, selector: string) =>
 		[...container.querySelectorAll(`section[aria-label="${section}"] ${selector}`)].map((el) => el.textContent);
-	expect(texts("Your decisions", "h3")).toEqual(["newest", "middle", "oldest", "undated"]);
-	expect(texts("Needs you", "h3")).toEqual(["newest", "middle", "oldest", "undated"]);
+	expect(texts("Your decisions", "h3")).toEqual(["newest", "middle", "oldest", "ancient", "undated"]);
+	expect(texts("Needs you", "h3")).toEqual(["newest", "middle", "oldest", "ancient", "undated"]);
 	expect(texts("Broken", ".attn-error")).toEqual(["newer cause", "older cause"]);
 });
 

@@ -339,7 +339,12 @@ export function listProposedSkills(skillsDir: string, proposedDir: string): Prop
 	for (const key of loggedUnreadable.keys()) {
 		if (key.startsWith(`${proposedDir}\0`) && !problems.has(key)) loggedUnreadable.delete(key);
 	}
-	items.sort((a, b) => a.name.localeCompare(b.name));
+	items.sort((a, b) => {
+		const at = a.updatedAt === null ? 0 : Date.parse(a.updatedAt);
+		const bt = b.updatedAt === null ? 0 : Date.parse(b.updatedAt);
+		const diff = (Number.isNaN(bt) ? 0 : bt) - (Number.isNaN(at) ? 0 : at);
+		return diff !== 0 ? diff : a.name.localeCompare(b.name);
+	});
 	return items;
 }
 

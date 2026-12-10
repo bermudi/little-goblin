@@ -444,6 +444,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	// The deep link applies once — after the first list load — so an
 	// operator's own navigation is never overridden later.
 	const deepApplied = useRef(false);
+	const [skillFocus, setSkillFocus] = useState<{ name: string } | null>(null);
 	const [route, setRoute] = useState<Route>(() =>
 		openingRoute(window.location.pathname, window.history.state)
 	);
@@ -460,6 +461,9 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 			setRollingRouted(null);
 			setRollingFollow(null);
 		}
+	}, [route]);
+	useEffect(() => {
+		if (!(route.kind === "page" && route.page === "skills")) setSkillFocus(null);
 	}, [route]);
 	useEffect(() => setHeaderRenaming(false), [current]);
 	const noteId = route.kind === "note" ? route.id : null;
@@ -966,9 +970,16 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const openConversation = (id: string) => {
 		void select(id);
 	};
-	const openAttentionTarget = (target: AppAttentionTarget) => {
-		if (target.kind === "page") void openPage(target.page);
-		else openConversation(target.conversationId);
+	const openAttentionTarget = async (target: AppAttentionTarget) => {
+		if (target.kind === "page") {
+			await openPage(target.page);
+			if (
+				target.skill !== undefined &&
+				routeRef.current.kind === "page" &&
+				routeRef.current.page === "skills"
+			)
+				setSkillFocus({ name: target.skill });
+		} else openConversation(target.conversationId);
 	};
 
 	const startChat = async (
@@ -1579,7 +1590,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 				)}
 				{page === "programs" && <ProgramsView token={token} />}
 				{page === "status" && <StatusView token={token} onPage={openPage} />}
-				{page === "skills" && <SkillsView token={token} />}
+				{page === "skills" && <SkillsView token={token} focus={skillFocus} />}
 				{page === "files" && <FilesView token={token} />}
 				{page === "log" && <LogView token={token} />}
 				{page === "window" && windowConv !== null && (

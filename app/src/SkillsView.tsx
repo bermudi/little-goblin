@@ -190,11 +190,15 @@ export function ProposalCard({
 	token,
 	onDecided,
 	children,
+	cardRef,
+	focusable,
 }: {
 	proposal: ProposedSkillItem;
 	token: string | null;
 	onDecided(): void;
 	children?: ReactNode;
+	cardRef?: (node: HTMLDivElement | null) => void;
+	focusable?: boolean;
 }) {
 	const isUpdate = proposal.diff?.kind === "update";
 	const reader = useSkillFile(token, "proposed", proposal, proposal.diff?.kind === "new");
@@ -215,7 +219,7 @@ export function ProposalCard({
 	};
 
 	return (
-		<div className="approval-card skill-proposal">
+		<div ref={cardRef} tabIndex={focusable ? -1 : undefined} className="approval-card skill-proposal">
 			{proposal.unreadable !== null ? (
 				<>
 					<div className="op-item-head">
@@ -360,10 +364,84 @@ function SkillDetail({
 	);
 }
 
-export function SkillsView({ token }: { token: string | null }) {
+const interactionEvents = ["wheel", "touchmove", "pointerdown", "keydown"] as const;
+
+export function SkillsView({
+	token,
+	focus,
+}: {
+	token: string | null;
+	focus?: { name: string } | null;
+}) {
 	const store = useLiveStore();
 	const { data, error } = useLive("skills");
 	const [openName, setOpenName] = useState<string | null>(null);
+	const cardRefs = useRef(new Map<string, HTMLDivElement>());
+	const handledFocus = useRef<{ name: string } | null>(null);
+	const stopTracking = useRef<(() => void) | null>(null);
+	const listRef = useRef<HTMLDivElement | null>(null);
+	useEffect(() => () => stopTracking.current?.(), []);
+	useEffect(() => {
+		if (focus == null) {
+			handledFocus.current = null;
+			stopTracking.current?.();
+			return;
+		}
+		const proposed = data?.proposed ?? null;
+		if (handledFocus.current === focus) {
+			if (
+				proposed !== null &&
+				!proposed.some((p) => p.name === focus.name)
+			)
+				stopTracking.current?.();
+			return;
+		}
+		stopTracking.current?.();
+		if (openName !== null) {
+			setOpenName(null);
+			return;
+		}
+		const card = cardRefs.current.get(focus.name) ?? null;
+		if (card === null) {
+			const drop = () => {
+				handledFocus.current = focus;
+			};
+			for (const eventName of interactionEvents)
+				window.addEventListener(eventName, drop, { passive: true });
+			return () => {
+				for (const eventName of interactionEvents)
+					window.removeEventListener(eventName, drop);
+			};
+		}
+		handledFocus.current = focus;
+		let stopped = false;
+		let observer: ResizeObserver | null = null;
+		const stop = () => {
+			if (stopped) return;
+			stopped = true;
+			observer?.disconnect();
+			for (const eventName of interactionEvents)
+				window.removeEventListener(eventName, stop);
+			if (stopTracking.current === stop) stopTracking.current = null;
+		};
+		stopTracking.current = stop;
+		card.scrollIntoView?.({ block: "start" });
+		card.focus({ preventScroll: true });
+		for (const eventName of interactionEvents)
+			window.addEventListener(eventName, stop, { passive: true });
+		const list = listRef.current;
+		if (list !== null && typeof window.ResizeObserver === "function") {
+			observer = new window.ResizeObserver(() => {
+				if (stopped) return;
+				if ((cardRefs.current.get(focus.name) ?? null) !== card) {
+					stop();
+					return;
+				}
+				card.scrollIntoView?.({ block: "start" });
+			});
+			observer.observe(list);
+		}
+	}, [focus, data, openName]);
 	if (data === null)
 		return (
 			<div className="ops">
@@ -400,12 +478,17 @@ export function SkillsView({ token }: { token: string | null }) {
 			{d.proposed.length === 0 ? (
 				<p className="empty">Nothing waiting for a decision.</p>
 			) : (
-				<div className="skill-proposals">
+				<div className="skill-proposals" ref={listRef}>
 					{d.proposed.map((p) => (
 						<ProposalCard
 							key={p.name}
 							proposal={p}
 							token={token}
+							focusable
+							cardRef={(node) => {
+								if (node === null) cardRefs.current.delete(p.name);
+								else cardRefs.current.set(p.name, node);
+							}}
 							onDecided={() => void store.refresh("skills", "attention")}
 						/>
 					))}

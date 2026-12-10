@@ -360,7 +360,22 @@ export function SettingsView({
 				image: d.image ? { ...d.image, model: rewrite(d.image.model) } : d.image,
 				modelFallbacks: d.modelFallbacks.map(rewrite),
 				favorites: d.favorites.map(rewrite),
+				pickerModels: d.pickerModels === null ? null : d.pickerModels.map(rewrite),
+				customModels: d.customModels.map(rewrite),
 			}));
+			if (last.current.vision)
+				last.current.vision = {
+					...last.current.vision,
+					model: rewrite(last.current.vision.model),
+				};
+			if (last.current.image)
+				last.current.image = {
+					...last.current.image,
+					model: rewrite(last.current.image.model),
+				};
+			setModelCatalog((cs) =>
+				cs.map((g) => (g.provider === oldName ? { ...g, provider: v } : g)),
+			);
 		}
 		return null;
 	};
@@ -382,6 +397,7 @@ export function SettingsView({
 
 	const removeProvider = (p: ProvDraft) => {
 		setProvs((ps) => ps.filter((q) => q.id !== p.id));
+		setModelCatalog((cs) => cs.filter((g) => g.provider !== p.name));
 		setPendingNames((s) => {
 			if (!s.has(p.id)) return s;
 			const next = new Set(s);

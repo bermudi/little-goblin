@@ -494,6 +494,8 @@ describe("main branch regressions", () => {
 			},
 			model: "main/test",
 			favorites: ["main/x"],
+			pickerModels: ["main/test", "main/x"],
+			customModels: ["main/custom"],
 			operators: [111],
 			allowedUsers: [111],
 			telegram: { model: "main/test", thinking: "medium" },
@@ -518,6 +520,8 @@ describe("main branch regressions", () => {
 		expect(savedBodies.at(-1)?.model).toBe("primary/test");
 		expect(savedBodies.at(-1)?.telegram.model).toBe("primary/test");
 		expect(savedBodies.at(-1)?.favorites).toEqual(["primary/x"]);
+		expect(savedBodies.at(-1)?.pickerModels).toEqual(["primary/test", "primary/x"]);
+		expect(savedBodies.at(-1)?.customModels).toEqual(["primary/custom"]);
 		// The write is still in flight — the guard stays armed until the
 		// ack lands the new baseline.
 		expect(lastDirty()).toBe(true);
@@ -526,6 +530,105 @@ describe("main branch regressions", () => {
 		});
 		await waitFor(() => lastDirty() === false, "the guard to clear after the ack");
 		expect(container.textContent).not.toContain("unsaved");
+	});
+
+	test("a rename re-points the already-loaded catalog in the picker", async () => {
+		modelCatalog = [
+			{
+				provider: "main",
+				models: [
+					{ id: "test", name: "Test Model", releaseDate: "2026-01-01" },
+					{ id: "other", name: "Other Model", releaseDate: "2026-01-01" },
+				],
+			},
+		];
+		await mount();
+		await openAccounts();
+		await openEdit();
+		await typeInto(nameInput(), "primary");
+		await blur(nameInput());
+		await waitFor(() => savedBodies.length > 0, "the rename save");
+		await click(
+			[...container.querySelectorAll("button.snav")].find((b) => b.textContent?.includes("Models")),
+		);
+		await click(container.querySelector('[aria-labelledby="appModelLabel"]'));
+		const sheet = container.querySelector(".msheet")!;
+		const rows = [...sheet.querySelectorAll("button.mrow")];
+		expect(rows.some((b) => b.textContent?.includes("primary/other"))).toBe(true);
+		expect(rows.some((b) => b.textContent?.includes("main/other"))).toBe(false);
+	});
+
+	test("removing a provider stops the picker offering its catalog models", async () => {
+		settings = parseConfig({
+			providers: {
+				main: { kind: "openai-compatible", baseUrl: "https://api.example.test", auth: "fixture" },
+				alt: { kind: "openai-compatible", baseUrl: "https://alt.example.test", auth: "fixture" },
+			},
+			model: "main/test",
+			operators: [111],
+			allowedUsers: [111],
+			telegram: { model: "main/test", thinking: "medium" },
+		});
+		modelCatalog = [
+			{
+				provider: "main",
+				models: [
+					{ id: "test", name: "Test Model", releaseDate: "2026-01-01" },
+					{ id: "other", name: "Other Model", releaseDate: "2026-01-01" },
+				],
+			},
+			{
+				provider: "alt",
+				models: [{ id: "test", name: "Alt Test", releaseDate: "2026-01-01" }],
+			},
+		];
+		await mount();
+		await openAccounts();
+		await click(container.querySelector('[aria-label="remove main"]'));
+		await click(
+			[...container.querySelectorAll("button.snav")].find((b) => b.textContent?.includes("Models")),
+		);
+		await click(container.querySelector('[aria-labelledby="appModelLabel"]'));
+		const sheet = container.querySelector(".msheet")!;
+		const rows = [...sheet.querySelectorAll("button.mrow")];
+		expect(rows.some((b) => b.textContent?.includes("alt/test"))).toBe(true);
+		expect(rows.some((b) => b.textContent?.includes("main/other"))).toBe(false);
+	});
+
+	test("parked vision follows a rename when vision is turned on", async () => {
+		settings = parseConfig({
+			...SETTINGS,
+			parked: { vision: { model: "main/v", maxTokens: 4321, mode: "always" } },
+		});
+		modelCatalog = [
+			{
+				provider: "main",
+				models: [{ id: "v", name: "Vision Model", releaseDate: "2026-01-01" }],
+			},
+		];
+		await mount();
+		await openAccounts();
+		await openEdit();
+		await typeInto(nameInput(), "primary");
+		await blur(nameInput());
+		await waitFor(() => savedBodies.length > 0, "the rename save");
+		await click(
+			[...container.querySelectorAll("button.snav")].find((b) => b.textContent?.includes("Models")),
+		);
+		await click(container.querySelector('[aria-labelledby="visionLabel"]'));
+		const sheet = container.querySelector(".msheet")!;
+		await click(
+			[...sheet.querySelectorAll("button.mrow")].find((b) => b.textContent?.includes("primary/v")),
+		);
+		await waitFor(
+			() => savedBodies.some((body) => body.vision !== undefined && body.vision !== ""),
+			"the vision save",
+		);
+		expect(savedBodies.at(-1)?.vision).toEqual({
+			model: "primary/v",
+			maxTokens: 4321,
+			mode: "always",
+		});
 	});
 
 	test("an invalid or unchanged commit restores the name and disarms", async () => {

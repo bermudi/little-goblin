@@ -199,9 +199,13 @@ unit sources must also be installed/reloaded separately with approval;
 editing `deploy/` alone does not alter installed units. The pass-cli task
 skill is seeded write-if-absent, so an existing workspace copy needs a
 separately reviewed operator update; it is not overwritten by deployment.
-The task session renews itself through `pass-keys login goblin-task`; a
-failed renewal means a dead token or a locked wallet — read the pass-keys
-error.
+The task session renews itself through `pass-keys login goblin-task`.
+The key form discards pass-keys output, so Goblin's log shows a failed
+renewal only as `login-failed` (with its exit code), `login-spawn-failed`
+or `login-timed-out`. The cause can be a missing or old `pass-keys`, its
+config, a dead token or a locked wallet: rerun the login as in
+[setup](setup.md#enable-api-key-requests-in-the-app-operator-action) to
+see the error.
 
 ### Android notifications
 

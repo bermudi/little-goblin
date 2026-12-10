@@ -1,6 +1,6 @@
 import { expect, jest, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setLogFile } from "./log.ts";
 import { makeTaskPass } from "./task-pass.ts";
 import { useHome } from "./testkit.ts";
@@ -87,6 +87,7 @@ test("renews an ended task session once for concurrent prepares; real Proton Pas
 	using env = rig();
 	mkdirSync(env.session, { mode: 0o700 });
 	env.end();
+	const release = join(dirname(env.session), "release");
 	env.cli(`PATH=/usr/bin:/bin\nif [ -f "${env.session}/.ended" ]; then exit 14; fi
 case "$1" in
 	info) printf '%s' '{"personal_access_token_name":"[Agent] goblin-dev"}';;
@@ -95,9 +96,22 @@ esac`);
 	env.keys(`PATH=/usr/bin:/bin\necho "argv:$*" >> "${env.keysLog}"
 echo "goblin-home:\${GOBLIN_HOME:+set}" >> "${env.keysLog}"
 if env | grep -q '^PROTON_PASS_'; then echo "proton:yes" >> "${env.keysLog}"; else echo "proton:no" >> "${env.keysLog}"; fi
+for i in $(seq 200); do [ -f "${release}" ] && break; sleep 0.05; done
+[ -f "${release}" ] || exit 9
 rm -f "${env.session}/.ended"
 exit 0`);
-	const [a, b] = await Promise.all([env.pass.prepare(fakeTaskShare), env.pass.prepare(fakeTaskShare)]);
+	const pending = Promise.all([env.pass.prepare(fakeTaskShare), env.pass.prepare(fakeTaskShare)]);
+	let both = false;
+	for (let i = 0; i < 500 && !both; i++) {
+		await Bun.sleep(10);
+		both = env.logs().filter((line) => {
+			const entry = line as { operation?: string; reason?: string };
+			return entry.operation === "info" && entry.reason === "nonzero-exit";
+		}).length === 2;
+	}
+	expect(both).toBe(true);
+	writeFileSync(release, "");
+	const [a, b] = await pending;
 	expect(a).not.toBeNull();
 	expect(b).not.toBeNull();
 	const ledger = readFileSync(env.keysLog, "utf8");

@@ -391,7 +391,6 @@ export function SettingsView({
 	const removeProvider = (p: ProvDraft) => {
 		setProvs((ps) => ps.filter((q) => q.id !== p.id));
 		setModelCatalog((cs) => cs.filter((g) => g.provider !== p.name));
-		savedNames.current.delete(p.id);
 		if (p.name !== "") {
 			const keep = (ref: string): boolean => {
 				const slash = ref.indexOf("/");
@@ -413,7 +412,7 @@ export function SettingsView({
 	};
 
 	const addProv = (p: Omit<ProvDraft, "id">) =>
-		setProvs((ps) => [...ps, { id: Math.max(0, ...ps.map((q) => q.id)) + 1, ...p }]);
+		setProvs((ps) => [...ps, { id: Math.max(0, ...ps.map((q) => q.id), ...savedNames.current.keys()) + 1, ...p }]);
 
 	const pickModel = (ref: string) => {
 		if (sheet === "title") {

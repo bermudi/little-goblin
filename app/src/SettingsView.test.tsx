@@ -681,6 +681,52 @@ describe("main branch regressions", () => {
 		expect(savedBodies.at(-1)?.renamedProviders).toBeUndefined();
 	});
 
+	test("remove then add while a save is in flight posts no renamedProviders", async () => {
+		settings = parseConfig({
+			providers: {
+				alt: { kind: "openai-compatible", baseUrl: "https://alt.example.test", auth: "fixture" },
+				main: { kind: "openai-compatible", baseUrl: "https://api.example.test", auth: "fixture" },
+			},
+			model: "alt/test",
+			favorites: ["main/x", "alt/y"],
+			operators: [111],
+			allowedUsers: [111],
+			telegram: { model: "alt/test", thinking: "medium" },
+		});
+		await mount();
+		const gate = Promise.withResolvers<void>();
+		settingsGate = gate.promise;
+		await click(
+			[...container.querySelectorAll("button.snav")].find((b) => b.textContent?.includes("System")),
+		);
+		await click(
+			[...container.querySelectorAll('[aria-label="Log level"] button')].find(
+				(b) => b.textContent === "debug",
+			),
+		);
+		await waitFor(() => savedBodies.length > 0, "the held save");
+		await click(
+			[...container.querySelectorAll("button.snav")].find((b) => b.textContent?.includes("Accounts")),
+		);
+		await click(container.querySelector('[aria-label="remove main"]'));
+		await act(async () => gate.resolve());
+		await click(
+			[...container.querySelectorAll("button")].find((b) => b.textContent === "+ Add model service"),
+		);
+		await act(async () => {
+			const sel = container.querySelector('select[aria-label="add a service"]') as HTMLSelectElement;
+			sel.value = "zai";
+			sel.dispatchEvent(new win.Event("change", { bubbles: true }) as unknown as Event);
+		});
+		await waitFor(
+			() => savedBodies.at(-1)?.providers["zai"] !== undefined,
+			"the add save",
+		);
+		expect(savedBodies.at(-1)?.providers["main"]).toBeUndefined();
+		expect(savedBodies.at(-1)?.providers["zai"]).toBeDefined();
+		expect(savedBodies.every((b) => b.renamedProviders === undefined)).toBe(true);
+	});
+
 	test("a refused rename save posts renamedProviders again on retry", async () => {
 		await mount();
 		await openAccounts();

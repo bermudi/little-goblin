@@ -59,7 +59,8 @@ Changes affect the next turn, **not** an answer already running; no need to
 stop it. Compaction follows the same channel/conversation selection.
 Removing a provider moves every app chat still using it, archived chats
 included, to the app default model. Renaming a provider carries its chats
-along to the new name.
+along to the new name. Either one ends an answer already running on that
+provider.
 
 ### Providers
 

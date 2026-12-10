@@ -622,7 +622,7 @@ per-conversation. Removing a provider moves every app chat still using it —
 archived chats and agent chats included — to the app default model. Messages
 stay; the old model choice is lost. Renaming a provider carries its chats
 along to the new name. A running turn keeps its captured model, but its next
-model step fails if that provider was removed. (ruling 2026-12-09, #1082,
+model step fails if that provider was removed or renamed. (ruling 2026-12-09, #1082,
 #1085) App-default edits change only future
 conversations (the Telegram mini app can edit both scopes; whole-file writes
 preserve both).

@@ -491,12 +491,12 @@ describe("main branch regressions", () => {
 		settings = parseConfig({
 			providers: {
 				main: { kind: "openai-compatible", baseUrl: "https://api.example.test", auth: "fixture" },
-				alt: { kind: "openai-compatible", baseUrl: "https://alt.example.test", auth: "fixture" },
 			},
-			model: "alt/test",
+			model: "main/test",
+			favorites: ["main/x"],
 			operators: [111],
 			allowedUsers: [111],
-			telegram: { model: "alt/test", thinking: "medium" },
+			telegram: { model: "main/test", thinking: "medium" },
 		});
 		await mount();
 		await openAccounts();
@@ -515,6 +515,9 @@ describe("main branch regressions", () => {
 			auth: "fixture",
 		});
 		expect(savedBodies.at(-1)?.providers["main"]).toBeUndefined();
+		expect(savedBodies.at(-1)?.model).toBe("primary/test");
+		expect(savedBodies.at(-1)?.telegram.model).toBe("primary/test");
+		expect(savedBodies.at(-1)?.favorites).toEqual(["primary/x"]);
 		// The write is still in flight — the guard stays armed until the
 		// ack lands the new baseline.
 		expect(lastDirty()).toBe(true);

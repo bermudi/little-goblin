@@ -1761,6 +1761,8 @@ describe("browser back/forward and the unsaved settings editor", () => {
 			auth: "fixture",
 		});
 		expect(savedBodies.at(-1)?.providers["main"]).toBeUndefined();
+		expect(savedBodies.at(-1)?.model).toBe("primary/test");
+		expect(savedBodies.at(-1)?.telegram.model).toBe("primary/test");
 		// A custom endpoint added without a key materializes its own name.
 		await click(
 			[...container.querySelectorAll("button")].find(

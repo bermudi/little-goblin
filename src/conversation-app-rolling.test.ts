@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Config } from "./config-schema.ts";
 import { appAddress } from "./conversation-address.ts";
-import { openStore, prepareAppSettingsForConfig } from "./conversation.ts";
+import { commitConfigWithAppSettings, openStore } from "./conversation.ts";
 import { paths } from "./home-layout.ts";
 import { tmpDb } from "./testkit.ts";
 
@@ -63,7 +63,7 @@ describe("app rolling store", () => {
 		store.close();
 	});
 
-	test("provider removal refuses a rolling conversation's selected model", () => {
+	test("provider removal moves a rolling conversation to the new app model", () => {
 		const store = storeFixture();
 		const rolling = store.rollApp(config);
 		store.setMeta(rolling.id, { model: "zai/rolling", thinking: "medium" });
@@ -74,7 +74,152 @@ describe("app rolling store", () => {
 			},
 			model: "replacement/chat",
 		} as unknown as Config;
-		expect(() => prepareAppSettingsForConfig(store, config, next)).toThrow();
+		let wrote = false;
+		commitConfigWithAppSettings(store, config, next, {}, () => {
+			wrote = true;
+		});
+		expect(wrote).toBe(true);
+		expect(store.get(rolling.id)).toMatchObject({ model: "replacement/chat", thinking: "medium" });
+		store.close();
+	});
+
+	test("a rename carries the model id and thinking along", () => {
+		const store = storeFixture();
+		const chat = store.resolve(appAddress("rename-carry"), paths.workspace(), config);
+		store.setMeta(chat.id, { model: "zai/a/b", thinking: "high" });
+		const next = {
+			...config,
+			providers: {
+				primary: { kind: "openai-compatible", baseUrl: "https://example.com", auth: "new" },
+			},
+			model: "primary/chat",
+		} as unknown as Config;
+		commitConfigWithAppSettings(store, config, next, { zai: "primary" }, () => {});
+		expect(store.get(chat.id)).toMatchObject({ model: "primary/a/b", thinking: "high" });
+		store.close();
+	});
+
+	test("chained renames resolve against the previous names", () => {
+		const store = storeFixture();
+		const prov = (auth: string) => ({
+			kind: "openai-compatible",
+			baseUrl: "https://example.com",
+			auth,
+		});
+		const prev = {
+			...config,
+			providers: { a: prov("a"), b: prov("b") },
+			model: "a/chat",
+		} as unknown as Config;
+		const onA = store.resolve(appAddress("chain-a"), paths.workspace(), prev);
+		store.setMeta(onA.id, { model: "a/x", thinking: "low" });
+		const onB = store.resolve(appAddress("chain-b"), paths.workspace(), prev);
+		store.setMeta(onB.id, { model: "b/y", thinking: "low" });
+		const next = {
+			...config,
+			providers: { c: prov("a"), a: prov("b") },
+			model: "c/chat",
+		} as unknown as Config;
+		commitConfigWithAppSettings(store, prev, next, { a: "c", b: "a" }, () => {});
+		expect(store.get(onA.id)?.model).toBe("c/x");
+		expect(store.get(onB.id)?.model).toBe("a/y");
+		store.close();
+	});
+
+	test("removal plus name reuse moves the removed service's chats to the default", () => {
+		const store = storeFixture();
+		const prov = (auth: string) => ({
+			kind: "openai-compatible",
+			baseUrl: "https://example.com",
+			auth,
+		});
+		const prev = {
+			...config,
+			providers: { a: prov("a"), b: prov("b") },
+			model: "a/chat",
+		} as unknown as Config;
+		const onA = store.resolve(appAddress("reuse-a"), paths.workspace(), prev);
+		store.setMeta(onA.id, { model: "a/x", thinking: "low" });
+		const onB = store.resolve(appAddress("reuse-b"), paths.workspace(), prev);
+		store.setMeta(onB.id, { model: "b/y", thinking: "low" });
+		const next = {
+			...config,
+			providers: { a: prov("b") },
+			model: "a/default",
+		} as unknown as Config;
+		commitConfigWithAppSettings(store, prev, next, { b: "a" }, () => {});
+		expect(store.get(onA.id)?.model).toBe("a/default");
+		expect(store.get(onB.id)?.model).toBe("a/y");
+		store.close();
+	});
+
+	const makeBot = (
+		store: ReturnType<typeof storeFixture>,
+		slug: string,
+		model: string | null,
+	) => {
+		const chat = store.resolve(appAddress(slug), paths.workspace(), config);
+		const converted = store.bots.convertSideChat(chat.id, slug, 1, () => false);
+		if (!("bot" in converted)) throw new Error(`bot setup refused: ${converted.kind}`);
+		if (model !== null) store.bots.patch(converted.bot.id, { model });
+		return converted.bot.id;
+	};
+
+	test("bots follow a rename, null out on removal, and null stays null", () => {
+		const store = storeFixture();
+		const prov = (auth: string) => ({
+			kind: "openai-compatible",
+			baseUrl: "https://example.com",
+			auth,
+		});
+		const prev = {
+			...config,
+			providers: { zai: prov("zai"), gone: prov("gone") },
+			model: "zai/chat",
+		} as unknown as Config;
+		const renamedBot = makeBot(store, "bot-renamed", "zai/bot-r");
+		const removedBot = makeBot(store, "bot-removed", "gone/bot-x");
+		const nullBot = makeBot(store, "bot-null", null);
+		const next = {
+			...config,
+			providers: { primary: prov("zai") },
+			model: "primary/chat",
+		} as unknown as Config;
+		commitConfigWithAppSettings(store, prev, next, { zai: "primary" }, () => {});
+		const byId = new Map(store.bots.list().map((b) => [b.id, b.model]));
+		expect(byId.get(renamedBot)).toBe("primary/bot-r");
+		expect(byId.get(removedBot)).toBeNull();
+		expect(byId.get(nullBot)).toBeNull();
+		store.close();
+	});
+
+	test("a failed write rolls chats and bots back", () => {
+		const store = storeFixture();
+		const prov = (auth: string) => ({
+			kind: "openai-compatible",
+			baseUrl: "https://example.com",
+			auth,
+		});
+		const prev = {
+			...config,
+			providers: { zai: prov("zai"), gone: prov("gone") },
+			model: "zai/chat",
+		} as unknown as Config;
+		const chat = store.resolve(appAddress("rollback-chat"), paths.workspace(), prev);
+		store.setMeta(chat.id, { model: "gone/chat", thinking: "low" });
+		const botId = makeBot(store, "bot-rollback", "gone/bot-x");
+		const next = {
+			...config,
+			providers: { primary: prov("zai") },
+			model: "primary/chat",
+		} as unknown as Config;
+		expect(() =>
+			commitConfigWithAppSettings(store, prev, next, { zai: "primary" }, () => {
+				throw new Error("disk full");
+			}),
+		).toThrow("disk full");
+		expect(store.get(chat.id)).toMatchObject({ model: "gone/chat", thinking: "low" });
+		expect(store.bots.list().find((b) => b.id === botId)?.model).toBe("gone/bot-x");
 		store.close();
 	});
 

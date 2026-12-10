@@ -134,6 +134,7 @@ export function SettingsView({
 	const [etag, setEtag] = useState("");
 	const [draft, setDraft] = useState<SettingsDraft>(EMPTY_DRAFT);
 	const [provs, setProvs] = useState<ProvDraft[]>([]);
+	const savedNames = useRef(new Map<number, string>());
 	const [baseline, setBaseline] = useState<string | null>(null);
 	const [section, setSection] = useState<Section | null>(null);
 	const [sheet, setSheet] = useState<SheetMode | null>(null);
@@ -253,6 +254,7 @@ export function SettingsView({
 				setHasAppToken(data.config.appToken !== undefined);
 				setDraft(d);
 				setProvs(providers);
+				savedNames.current = new Map(providers.map((p) => [p.id, p.name]));
 				setPendingNames(new Set());
 				setBaseline(serialize(d, providers));
 				setEtag(tag ?? "");
@@ -389,6 +391,7 @@ export function SettingsView({
 	const removeProvider = (p: ProvDraft) => {
 		setProvs((ps) => ps.filter((q) => q.id !== p.id));
 		setModelCatalog((cs) => cs.filter((g) => g.provider !== p.name));
+		savedNames.current.delete(p.id);
 		if (p.name !== "") {
 			const keep = (ref: string): boolean => {
 				const slash = ref.indexOf("/");
@@ -505,6 +508,12 @@ export function SettingsView({
 				? undefined
 				: capabilityFlags(CAPABILITY_NAMES.filter((k) => capStates[k]?.state === "on"));
 		const body = bodyFromDraft(draft, provs, kinds.authDefaults, loadedCaps);
+		const renames: Record<string, string> = {};
+		for (const p of provs) {
+			const was = savedNames.current.get(p.id);
+			if (was !== undefined && was !== p.name.trim()) renames[was] = p.name.trim();
+		}
+		if (Object.keys(renames).length > 0) body.renamedProviders = renames;
 		const submittedProvs = provs;
 		try {
 			const res = await saveOperatorConfig(token, body, etag);
@@ -516,6 +525,7 @@ export function SettingsView({
 				return { ...p, auth: w.auth ?? w.authFile ?? p.auth };
 			});
 			setBaseline(serialize(draft, ackProvs));
+			savedNames.current = new Map(submittedProvs.map((p) => [p.id, p.name.trim()]));
 			setProvs((cur) =>
 				cur.map((c) => {
 					const sub = submittedProvs.find((s) => s.id === c.id);

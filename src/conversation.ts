@@ -6,7 +6,8 @@ import type { Message } from "./message.ts";
 import { openChatNotePins, type ChatNotePins } from "./chat-note-pins.ts";
 import { z } from "zod";
 import { type BotStore, defaultBotFolder, makeBotStore } from "./bots.ts";
-import { type Config, splitModelRef } from "./config-schema.ts";
+import { clampThinkingFor } from "./agent/thinking.ts";
+import { type Config, splitModelRef, type ThinkingLevel } from "./config-schema.ts";
 import { MemoryDestinations } from "./memory/destinations.ts";
 import type { MemoryDocument } from "./memory/hindsight.ts";
 import { MemoryContexts, type MemoryEligibility, messageText } from "./memory/mod.ts";
@@ -55,34 +56,52 @@ export function captureConversationSettings(
 	return { ...conv, ...settings };
 }
 
-// A refused config edit must leave disk untouched — persisted app
-// selections can't be stranded by a provider removal.
-export function prepareAppSettingsForConfig(
+export function commitConfigWithAppSettings(
 	store: ConversationStore,
 	previous: Config,
 	next: Config,
+	renames: Record<string, string>,
+	write: () => void,
 ): void {
-	const rows = store.listAppConversationIds().map((id) => ({
-		id,
-		model: store.get(id)!.model ?? previous.model,
-	}));
-	z.array(z.object({ id: z.string(), model: z.string() }))
-		.superRefine((selections, ctx) => {
-			for (const row of selections) {
-				const { provider } = splitModelRef(row.model);
-				if (!(provider in next.providers)) {
-					ctx.addIssue({
-						code: "custom",
-						path: [row.id],
-						message: `provider "${provider}" is still selected by ${row.id}; change that conversation's model before removing it`,
-					});
-				}
-			}
-		})
-		.parse(rows);
+	const targets = new Set(Object.values(renames));
+	const removed = (provider: string): boolean =>
+		!Object.hasOwn(next.providers, provider) ||
+		(targets.has(provider) && Object.hasOwn(previous.providers, provider));
+	let moved = 0;
+	let renamed = 0;
 	store.db.transaction(() => {
-		for (const row of rows) store.initializeAppSettings(row.id, previous);
+		for (const id of store.listAppConversationIds()) {
+			const row = store.get(id)!;
+			const ref = row.model ?? previous.model;
+			const thinking = (row.thinking ?? previous.thinking) as ThinkingLevel;
+			const { provider, modelId } = splitModelRef(ref);
+			if (Object.hasOwn(renames, provider)) {
+				store.setMeta(id, { model: `${renames[provider]}/${modelId}` });
+				renamed++;
+			} else if (removed(provider)) {
+				store.setMeta(id, {
+					model: next.model,
+					thinking: clampThinkingFor(next.providers, next.model, thinking),
+				});
+				moved++;
+			} else {
+				store.initializeAppSettings(id, previous);
+			}
+		}
+		for (const bot of store.bots.list()) {
+			if (bot.model === null) continue;
+			const { provider, modelId } = splitModelRef(bot.model);
+			if (Object.hasOwn(renames, provider)) {
+				store.bots.patch(bot.id, { model: `${renames[provider]}/${modelId}` });
+			} else if (removed(provider)) {
+				store.bots.patch(bot.id, { model: null });
+			}
+		}
+		write();
 	})();
+	if (moved > 0 || renamed > 0) {
+		log.info("app chats followed a model service change", { moved, renamed });
+	}
 }
 
 // The write side plus the shared handles. Every read lives on

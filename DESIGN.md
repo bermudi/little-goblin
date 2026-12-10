@@ -17,6 +17,9 @@ histories.
 
 ## The authority rule
 
+The operator's direction for separating untrusted reads from actions is in
+[the Rule of Two decision](design/decisions/rule-of-two.md) (#1012; not shipped).
+
 ### Epochs move only by cancellation
 
 A turn captures its conversation's epoch at admission; a later epoch fences
@@ -55,8 +58,9 @@ live in [`attachments.test.ts`](src/agent/attachments.test.ts),
 Intentional rewrites are limited to context resets (such as compaction,
 forgetting or a persona change), changes to model or attachment modality,
 rebuilding an unanswered exchange, editing or retrying an exchange from its
-user message, a corrupt-row repair, collapsing one-use skill text, and the
-opt-in projection of old tool results. Changing how a compaction marker
+user message, a corrupt-row repair, collapsing one-use skill text, the
+opt-in projection of old tool results, and converting a side chat into a bot,
+which drops the bot-proposal tool from that chat (operator, 2026-12-06, #1059). Changing how a compaction marker
 renders is also a one-time rewrite. Do not extend this set as a side effect
 of unrelated work. A prefix hash change measures a request change, not what
 the provider actually cached; see
@@ -65,6 +69,11 @@ the provider actually cached; see
 Goblin records mid-turn inserts on the landed reply and replays them at the
 same step in the next view; history saved before this change keeps its old
 rendering (#968, #969).
+
+[Frozen tools](GLOSSARY.md#frozen-tools) are owned by
+[`frozen-tools.ts`](src/agent/frozen-tools.ts): it stamps a chat's first
+prompt and answers, each turn, which tools and wording that chat keeps
+(#1072).
 
 On Codex, Goblin saves function declarations as `additional_tools` input items
 ([`tool-declarations.ts`](src/agent/tool-declarations.ts)). A tool change

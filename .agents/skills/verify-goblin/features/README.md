@@ -5,14 +5,18 @@ How to reach and prove each feature from the user's point of view. Every entry h
 | Feature | File |
 | --- | --- |
 | Chat: send a message, get a reply | [chat.md](chat.md) |
+| Chat: ask for an API key without putting it in chat | [task-secrets.md](task-secrets.md) |
 | Delegation on Herdr: delegate start on a throwaway herdr server, watcher settle, done notice | [delegation.md](delegation.md) |
+| Desktops: live Browser card, side pane, take control and hand back | [desktops.md](desktops.md) |
 | Document viewer: copy published or live text | [doc-viewer.md](doc-viewer.md) |
 | Feed posts: Goblin's `post` tool and the Activity tab | [posts.md](posts.md) |
+| Handovers: pass a request between two bots and stop a loop | [handovers.md](handovers.md) |
 | Home screen: marks, Active, subagent folds, Goblin's face, the start page | [home.md](home.md) |
 | Live app state: lists update on a feed announcement, reconnect line | [live.md](live.md) |
+| Mail: approve a Gmail form or send from Goblin's own address, search/read/watch its inbox | [mail.md](mail.md) |
 | Notes: create and rename | [notes.md](notes.md) |
 | pass_fill: fill a page field from a Pass item, value never in chat | [pass-fill.md](pass-fill.md) |
-| Projects: create one | [projects.md](projects.md) |
+| Project retirement | [project-retirement.md](project-retirement.md) |
 | Rolling chat: continue and start a new conversation | [rolling.md](rolling.md) |
 | Settings: model services | [settings-accounts.md](settings-accounts.md) |
 | Settings: delegation agents | [settings-delegation.md](settings-delegation.md) |

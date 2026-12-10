@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join, posix } from "node:path";
 import { desktopsConfigSchema, type DesktopsConfig } from "./config-schema.ts";
-import { makePodman, type PodmanExecOpts } from "./podman.ts";
+import { makePodman, type PodmanExecOpts, type PodmanStream } from "./podman.ts";
 import type { BoundedProc, BoundedProcBytes } from "./proc.ts";
 import {
 	DesktopError,
@@ -373,12 +373,33 @@ function fakeEngine(opts?: {
 		};
 	};
 
+	const streamCalls: string[][] = [];
+	const streamRunner = (args: string[]): PodmanStream => {
+		streamCalls.push([...args]);
+		const exit = Promise.withResolvers<{ exitCode: number | null; stderr: string }>();
+		let controller: ReadableStreamDefaultController<Uint8Array> | null = null;
+		return {
+			stdout: new ReadableStream<Uint8Array>({
+				start(c) {
+					controller = c;
+				},
+			}),
+			write: () => true,
+			kill() {
+				controller?.close();
+				exit.resolve({ exitCode: null, stderr: "" });
+			},
+			exited: exit.promise,
+		};
+	};
+
 	return {
-		podman: makePodman({ runner, execRunner, execBytesRunner }),
+		podman: makePodman({ runner, execRunner, execBytesRunner, streamRunner }),
 		containers,
 		networks,
 		calls,
 		execCalls,
+		streamCalls,
 		flags,
 	};
 }
@@ -1822,5 +1843,109 @@ describe("desktops store contention", () => {
 		store.put(row);
 		expect(store.get("d1")!.createdAt).toBe(1);
 		store.close();
+	});
+});
+
+describe("operator control and the live view", () => {
+	const CHILD: LeaseHolder = { kind: "conversation", id: "app/child" };
+	const OPERATOR: LeaseHolder = { kind: "operator" };
+
+	test("taking control moves a child's lease to the operator and burns its observation", async () => {
+		const engine = fakeEngine({ varyFrames: true });
+		const { desktops, store, name } = await fresh(engine);
+		await desktops.claim(name, CHILD);
+		const shot = await desktops.screenshot(name);
+
+		const row = await desktops.takeControl(name);
+
+		expect(row.leaseKind).toBe("operator");
+		expect(store.get(name)!.lastObsUsed).toBe(true);
+		await expect(desktops.claim(name, CHILD)).rejects.toThrow(/controlled by operator/);
+		await expect(desktops.act(name, CHILD, shot.id, CLICK)).rejects.toThrow(/controlled by operator/);
+
+		await desktops.release(name, OPERATOR);
+		await desktops.claim(name, CHILD);
+		await expect(desktops.act(name, CHILD, shot.id, CLICK)).rejects.toThrow(/stale/);
+		const fresher = await desktops.screenshot(name);
+		await desktops.act(name, CHILD, fresher.id, CLICK);
+	});
+
+	test("an act already dispatched finishes before the takeover lands, and the next one is refused", async () => {
+		const gate = Promise.withResolvers<void>();
+		const engine = fakeEngine({ execGate: gate.promise, varyFrames: true });
+		const { desktops, store, name } = await fresh(engine);
+		await desktops.claim(name, CHILD);
+		const shot = await desktops.screenshot(name);
+		const acting = desktops.act(name, CHILD, shot.id, CLICK);
+		await waitFor("the child's act parked at the cua exec", () =>
+			engine.execCalls.some((c) => c.includes("cua-driver") && c.includes("click")),
+		);
+
+		let taken = false;
+		const taking = desktops.takeControl(name).then(() => {
+			taken = true;
+		});
+		await Bun.sleep(30);
+		expect(taken).toBe(false);
+		expect(store.get(name)!.leaseKind).toBe("conversation");
+
+		gate.resolve();
+		await acting;
+		await taking;
+		expect(store.get(name)!.leaseKind).toBe("operator");
+		await expect(desktops.screenshot(name).then((next) => desktops.act(name, CHILD, next.id, CLICK))).rejects.toThrow(
+			/controlled by operator/,
+		);
+	});
+
+	test("a view stream runs view-only x11vnc as the desk user on the session display", async () => {
+		const engine = fakeEngine();
+		const { desktops, name } = await fresh(engine);
+
+		const stream = await desktops.openLiveView(name, "view");
+
+		const args = engine.streamCalls.at(-1)!;
+		expect(args.slice(0, 2)).toEqual(["exec", "-i"]);
+		expect(args).toContain("desk");
+		expect(args).toContain("DISPLAY=:99");
+		expect(args).toContain(containerNameForDesktop(name));
+		expect(args.slice(-3)).toEqual(["socat", "STDIO", "EXEC:setpriv --pdeathsig KILL x11vnc -inetd -nopw -q -viewonly -nosel"]);
+		stream.kill();
+		expect(await stream.exited).toEqual({ exitCode: null, stderr: "" });
+	});
+
+	test("renewing control extends only a lease the operator still holds", async () => {
+		const engine = fakeEngine();
+		const { desktops, store, name } = await fresh(engine);
+		const start = Date.now();
+		await desktops.takeControl(name, start);
+
+		await desktops.renewControl(name, start + 60_000);
+		expect(store.get(name)!.leaseExpiresAt).toBe(start + 60_000 + 10 * 60_000);
+
+		await desktops.release(name, OPERATOR);
+		await expect(desktops.renewControl(name, start + 120_000)).rejects.toThrow(DesktopLeaseError);
+		expect(store.get(name)!.leaseKind).toBeNull();
+
+		await desktops.claim(name, CHILD);
+		await expect(desktops.renewControl(name)).rejects.toThrow(/no longer controls/);
+		expect(store.get(name)!.leaseKind).toBe("conversation");
+	});
+
+	test("a control stream needs the operator's live lease", async () => {
+		const engine = fakeEngine();
+		const { desktops, name } = await fresh(engine);
+		await desktops.claim(name, CHILD);
+
+		await expect(desktops.openLiveView(name, "control")).rejects.toThrow(DesktopLeaseError);
+		expect(engine.streamCalls).toHaveLength(0);
+
+		await desktops.takeControl(name);
+		const stream = await desktops.openLiveView(name, "control");
+		expect(engine.streamCalls.at(-1)!.at(-1)).toBe("EXEC:setpriv --pdeathsig KILL x11vnc -inetd -nopw -q");
+		stream.kill();
+
+		await desktops.release(name, OPERATOR);
+		await expect(desktops.openLiveView(name, "control")).rejects.toThrow(/take control first/);
 	});
 });

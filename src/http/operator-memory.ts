@@ -270,8 +270,9 @@ export async function memoryRoute(r: OperatorRequest): Promise<Response | null> 
 							document: id,
 							kind: err.kind,
 							status: err.status,
+							retryable: err.retryable,
 						});
-						failed.push({ id, error: UNAVAILABLE });
+						failed.push({ id, error: err.retryable ? UNAVAILABLE : permanentFailure(err) });
 					} else {
 						log.error("memory forget failed", err, { ...who, document: id });
 						failed.push({ id, error: REQUEST_FAILED });
@@ -302,6 +303,10 @@ export async function memoryRoute(r: OperatorRequest): Promise<Response | null> 
 
 const UNAVAILABLE = "memory unavailable — try again later";
 const REQUEST_FAILED = "memory request failed — check the service log";
+
+function permanentFailure(err: HindsightError): string {
+	return `memory failed: ${err.message} — retrying won't help; check memory's key, address and log`;
+}
 
 type ForgetResult = Awaited<ReturnType<typeof forgetDocument>>;
 
@@ -417,8 +422,8 @@ function forgetGate(
 
 function memoryUpstreamError(err: unknown, what: string): Response {
 	if (err instanceof HindsightError) {
-		log.warn(what, { kind: err.kind, status: err.status });
-		return fail(UNAVAILABLE, 503);
+		log.warn(what, { kind: err.kind, status: err.status, retryable: err.retryable });
+		return err.retryable ? fail(UNAVAILABLE, 503) : fail(permanentFailure(err), 502);
 	}
 	log.error(what, err);
 	return fail(REQUEST_FAILED, 500);

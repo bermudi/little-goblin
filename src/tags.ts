@@ -35,10 +35,6 @@ export function agentNoticeTag(type: string, status: string): string {
 	return `[agent: ${type} · ${status}]`;
 }
 
-export function projectMoveTag(name: string): string {
-	return `[project: moved into ${name}]`;
-}
-
 // Whether a user-role text is machinery speech, not operator memory.
 // "[subagent: " stays for history: rows written by the removed Pi
 // Durable runtime still sit in old conversations.

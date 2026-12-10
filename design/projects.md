@@ -1,12 +1,9 @@
 # Projects & Notes — goblin design
 
-> **Amended (operator, 2026-11-24, not built):** projects become
-> [bots](../GLOSSARY.md#bot) after a first new bot works. Notes stay
-> ([decision](decisions/one-assistant.md)).
->
-> **Amended (operator, 2026-11-27, not built):** the projects feature goes
-> completely: no Projects section, no New project, no project page. Project
-> chats become side chats ([decision](decisions/bots-and-side-chats.md)).
+> Projects are retired. The project passages below describe legacy data,
+> not a current feature. For where conversations, notes and files go, see
+> the [decision](decisions/bots-and-side-chats.md#decision) and the
+> [project retirement runbook](../docs/operations.md#retiring-projects).
 
 ## Projects & Notes (ruling 2026-10-10)
 
@@ -99,6 +96,12 @@ bot are available in that bot's chats. Existing project notes keep their
 project until it retires, then follow its successor bot or Little Goblin.
 While projects exist, their existing chat and attachment rules still apply.
 Settings → Notes has one searchable list with owner and archive filters.
+Note search in that list and both chat note pickers matches the start of
+each word (operator, 2026-11-30, #1014): `groc` finds “Weekly groceries”.
+Search follows the word as written: `read`, `readi`, and `readin` all find
+“Reading list.” The app builds a separate search index from existing notes
+on first boot with this change, without rewriting notes. It is not substring
+search, and chat-history search and the `note` tool's search are unchanged.
 Move, archive, restore, and delete work on the selection. A changed
 selection refuses the whole operation. Only archived notes can be deleted,
 after confirmation.
@@ -129,7 +132,7 @@ and diff.
 notes it can access. A new roll clears pins and compaction keeps
 them. On its next turn, the model receives a short notice for new pins and
 changes at the tail of the conversation. It reads bodies and diffs on
-demand. The Notes button shows changes in the app.
+demand. The composer's Notes button shows pins and changes in the app.
 
 **Editor: Milkdown** — chosen over Tiptap for being markdown-native (remark
 parse/serialize), so `body_md` stays the only format. The editor saves only
@@ -145,18 +148,48 @@ from a third party.
 
 - **Project conversations** get a notes index in the frozen `## project`
   section; current text is a `note read` away.
-- **Attach.** The composer's attach picker adds notes. The client sends a
-  reference and may add a display title for the chip — labels only; the
-  server ignores it. Intake resolves the id and stores the expanded part —
-  id, title, rev, and the body as of send — so history holds what the
-  server read, never client-supplied content. The model view renders it
-  fenced; the stored part is a frozen snapshot, and a later edit shows
-  through `note read`, never by rewriting the old message.
-- "Chat with a note" is a new conversation with that note attached to its
-  first message. No separate mechanism.
-- **Pin to a chat** (operator, 2026-11-27, #982). Notes in the chat header
-  opens a desktop panel or phone sheet. Search active notes in the chat's
-  scope, see pinned notes and recent edits, and unpin from the same place.
+- **One mode: pin (operator, 2026-11-28, #1002).** Picking a note pins it
+  to the chat; there is no separate attach. The operator: "any time you pin
+  a note, the model is probably going to read it … two modes make no
+  sense." Rejected: attach as a second mode. It froze a copy of the body
+  into one message, so after an edit the model held a stale copy plus a
+  change line, and a long note stayed in context for the rest of the chat.
+  Accepted cost: the model spends one `note read` before it uses a note.
+- **Old attached notes.** Messages sent before #1002 keep their expanded
+  `data-note` part: id, title, rev and the body as of send. Intake still
+  resolves a `data-note` reference (an edited old message keeps its chip),
+  stores what the server read, never client-supplied content, and the model
+  view renders it fenced. The app no longer offers a way to add one.
+- **Chat with this note** opens a new chat with that note staged as pinned
+  and the cursor in the composer. Nothing is sent until the operator types.
+  A note owned by another bot cannot be pinned in Little Goblin's chats, so
+  the button pins it to that bot's main chat and opens it instead.
+- **Staged pins.** A chat that does not exist yet (the ordinary new-chat
+  composer and Little Goblin's chat before its first message) holds picked
+  notes locally. Bot side-chat composers do not offer staged notes; projects
+  are retired. The selected note IDs and display metadata stay with their
+  own browser draft across reloads, not note bodies. The first send captures
+  the selection and locks edits to that draft's pins until the request
+  settles (operator, 2026-11-30, #1022). Notes remain readable, and another
+  draft's pins remain editable. Open tabs follow the saved selection when
+  not sending. On failure the selection and text remain recoverable, except
+  for refused notes as described below. On success only the pins sent are
+  cleared, so a send does not discard pins added from another tab after it
+  started. The first send creates the chat and its pins
+  in one transaction, before the message is admitted, so the first turn
+  carries the pin notice. A note the new chat could not pin refuses the
+  whole create; the draft stays, and the refused notes are unpinned with a
+  line that names them. For Little Goblin's first message the new roll and
+  its pins commit in one transaction, so a refusal leaves no roll behind;
+  once a roll exists, staged pins are refused and pins go through its
+  composer. Candidates use the same access rule as an existing chat's pins.
+- **Pin to a chat** (operator, 2026-11-27, #982; moved to the composer
+  2026-11-28, #1002). The composer's Notes button opens a panel anchored to
+  it on desktop, or a bottom sheet from the + menu on a phone. Search active
+  notes in the chat's scope, see pinned notes and recent edits, and unpin
+  from the same place. The button shows whether notes are pinned, with a
+  count; hovering it lists the pinned names. A phone has no hover, so the
+  operator opens the sheet to see names. The chat header has no Notes button.
   A new roll starts with no pins. Compaction keeps the existing pins.
   On the next turn, a pin notice names the note, ID, and revision. One line
   per edit names the actor, change, and any reason. Unpinning or losing

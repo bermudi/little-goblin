@@ -346,7 +346,7 @@ describe("history payload envelope", () => {
 		// wraps it.
 		store.db.run("UPDATE events SET data = json_extract(data, '$.message')");
 		expect(store.history(c.id).map((m) => (m.parts[0] as { text: string }).text)).toEqual([
-			"[unreadable history row seq 1 — stored message failed validation. Any attachment it carried may still be readable with read_file or bash tools.]",
+			"[unreadable history row seq 1 — stored message failed validation. Any attachment it carried may still be readable with bash.]",
 		]);
 		store.close();
 		// Migration at open: wrap, and never re-wrap (idempotent).
@@ -1192,7 +1192,7 @@ describe("forkToApp (branch)", () => {
 			 VALUES ('proj-1', 'p', 'p', '/tmp/p', '/tmp/p', '', 'shared', '2026-01-01T00:00:00Z')`,
 		);
 		const src = app(store, "branch-src");
-		store.bindProject(src.id, "proj-1");
+		store.db.run("UPDATE conversations SET project_id = ? WHERE id = ?", ["proj-1", src.id]);
 		store.append(src.id, [user("q1", "first")]);
 		const copied = store.forkToApp(src.id, "branch-4", "/w", null, undefined, {
 			throughSeq: 1,
@@ -1568,6 +1568,7 @@ describe("chat search", () => {
 		});
 		expect(hits.find((h) => h.conversationId === a.id)!.text).toContain("pineapple");
 		expect(store.searchHistory("pineapple", 1)).toHaveLength(1);
+		expect(store.searchHistory("pine", 10)).toHaveLength(0);
 		expect(store.searchHistory("weather", 10)).toHaveLength(1);
 		store.close();
 	});

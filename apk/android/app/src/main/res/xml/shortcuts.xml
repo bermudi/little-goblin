@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="change-server-address"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_change_server_address"
+        android:shortcutLongLabel="@string/shortcut_change_server_address">
+        <intent
+            android:action="@string/action_change_server_address"
+            android:targetPackage="dev.bermudi.little_goblin"
+            android:targetClass="io.github.bermudi.goblin.SetupActivity" />
+    </shortcut>
+</shortcuts>

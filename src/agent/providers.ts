@@ -22,7 +22,8 @@ import { log } from "../log.ts";
 import { RETRY_INITIAL_DELAY_MS } from "../retry-delay.ts";
 import { sleep } from "../timing.ts";
 import type { MediaPosition } from "./attachments.ts";
-import { codexModel, RESPONSES_URL, type CodexModelOptions } from "./codex/model.ts";
+import { codexModel, RESPONSES_URL } from "./codex/model.ts";
+import { codexSessionId } from "./codex/session.ts";
 import { isOneMinHost, modelCallMaxRetries } from "./onemin.ts";
 import { isTransientTurnFailure, quotaExhausted } from "./provider-errors.ts";
 import { fromSdkError } from "./sdk-errors.ts";
@@ -30,6 +31,11 @@ import { thinkingOptions as thinkingOptionsFor } from "./thinking.ts";
 import { fromV4Usage } from "./v4-usage.ts";
 import { isZaiHost, zaiReasoningFetch, zaiStatelessReplay } from "./zai-responses.ts";
 import { isInInputSystem } from "./tool-declarations.ts";
+
+interface ModelRequestContext {
+	conversationId: string;
+	compaction?: true;
+}
 
 // Every chat-turn, compaction, title and reviewer model comes through
 // here, so the quota filter lives here once. The SDK retries only
@@ -40,10 +46,9 @@ export async function resolveModel(
 	config: Config,
 	auth: AuthStore,
 	modelRef: string,
-	// Codex-only request identity — non-codex kinds ignore it.
-	opts: CodexModelOptions = {},
+	context?: ModelRequestContext,
 ): Promise<LanguageModel> {
-	const model = await resolveProviderModel(config, auth, modelRef, opts);
+	const model = await resolveProviderModel(config, auth, modelRef, context);
 	return wrapLanguageModel({
 		model: wrapLanguageModel({ model, middleware: transportRetry(modelRef, config) }),
 		middleware: quotaNoRetry(modelRef),
@@ -145,7 +150,7 @@ async function resolveProviderModel(
 	config: Config,
 	auth: AuthStore,
 	modelRef: string,
-	opts: CodexModelOptions,
+	context: ModelRequestContext | undefined,
 ): Promise<Exclude<LanguageModel, string>> {
 	const { provider, modelId } = splitModelRef(modelRef);
 	const p = config.providers[provider];
@@ -182,12 +187,31 @@ async function resolveProviderModel(
 		}
 		case "openrouter": {
 			const apiKey = await auth.resolve(p.auth);
+			const sessionId =
+				context === undefined
+					? undefined
+					: createHash("sha256")
+							.update(`goblin-openrouter-session:${context.conversationId}`)
+							.digest("hex");
 			// Provider metadata types lag exactOptionalPropertyTypes; the runtime
 			// value still has the LanguageModel shape.
-			return createOpenRouter({ apiKey }).chat(modelId) as unknown as Exclude<LanguageModel, string>;
+			return createOpenRouter({
+				apiKey,
+				...(sessionId === undefined ? {} : { extraBody: { session_id: sessionId } }),
+			}).chat(modelId) as unknown as Exclude<LanguageModel, string>;
 		}
 		case "codex":
-			return codexModel(modelId, p.authFile, fetch, opts);
+			return codexModel(
+				modelId,
+				p.authFile,
+				fetch,
+				context === undefined
+					? {}
+					: {
+							sessionId: codexSessionId(context.conversationId),
+							...(context.compaction ? { subagent: "compact" } : {}),
+						},
+			);
 		case "claude-code":
 			// Engine-driven: the subscription path has no LanguageModel —
 			// buildStep routes claude-code conversations to the parallel

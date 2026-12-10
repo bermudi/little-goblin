@@ -14,6 +14,7 @@ import {
 	type RollDeps,
 } from "./rolling.ts";
 import { tmpDb } from "./testkit.ts";
+import { setLogFile, setLogWriter } from "./log.ts";
 
 interface GateCall {
 	state: string;
@@ -323,6 +324,52 @@ describe("routeDmMessage", () => {
 		expect(store.currentDm(7)?.id).toBe("dm:7:2");
 		store.close();
 	});
+
+	for (const outcome of ["decides", "fails"] as const) {
+		test(`a chat deleted during the check starts a fresh one when the check ${outcome}`, async () => {
+			const store = openStore(tmpDb("goblin-roll-test-"));
+			const current = store.rollDm(7, "/w");
+			store.append(current.id, [msg("user", "q"), msg("assistant", "a")]);
+			const deleted = Promise.withResolvers<void>();
+			const gate: Pick<System1Client, "decide"> = {
+				decide: async () => {
+					store.deleteConversation(current.id);
+					deleted.resolve();
+					if (outcome === "fails") throw new System1Error("timeout");
+					return { answers: { follow_up: 1 }, inputTokens: null, cost: null };
+				},
+			};
+			const deps: RollDeps = {
+				store,
+				runtime: { busy: () => false },
+				gapMinutes: () => 45,
+				gate: () => gate,
+				now: anHourHence,
+			};
+			const captured: string[] = [];
+			setLogFile("roll-vanished-test.log");
+			setLogWriter((_path, line) => captured.push(line));
+			try {
+				const r = await routeDmMessage(deps, 7, "hello");
+				await deleted.promise;
+				expect(store.get(current.id)).toBeNull();
+				expect(r.rolled).toBe(true);
+				expect(r.decidedBy).toBe("first");
+				expect(r.conv.id).not.toBe(current.id);
+				expect(store.currentDm(7)?.id).toBe(r.conv.id);
+				const checks = captured
+					.map((line) => JSON.parse(line) as { msg: string; outcome?: string; kind?: string })
+					.filter((entry) => entry.msg === "follow-up check");
+				expect(checks).toHaveLength(1);
+				if (outcome === "decides") expect(checks[0]?.outcome).toBe("vanished");
+				else expect(checks[0]?.kind).toBe("timeout");
+			} finally {
+				setLogFile(null);
+				setLogWriter(null);
+				store.close();
+			}
+		});
+	}
 
 	test("a roll during a failing check joins the new current, not the stale one", async () => {
 		const store = openStore(tmpDb("goblin-roll-test-"));

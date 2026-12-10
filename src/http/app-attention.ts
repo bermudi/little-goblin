@@ -1,6 +1,7 @@
 // Read-only attention projection over the durable owners. Items point at
 // the surface that can resolve them; this module records no second state.
 
+import { sendCheck } from "../mail-approval.ts";
 import { listProposedSkills, type ProposedSkillItem } from "../stateview.ts";
 import { appConversationOf } from "../targets.ts";
 import { conversationName } from "./operator-memory.ts";
@@ -43,7 +44,7 @@ export function proposedSkills(
 }
 
 export function attentionBody(
-	deps: Pick<AppChannelDeps, "approvals" | "operator" | "asks">,
+	deps: Pick<AppChannelDeps, "approvals" | "operator" | "asks" | "taskSecrets">,
 	proposed = proposedSkills(deps),
 ): AppAttentionResponse {
 	const items: AppAttentionItem[] = [];
@@ -65,9 +66,33 @@ export function attentionBody(
 		}
 	}
 
+	for (const request of deps.taskSecrets?.attention() ?? []) {
+		items.push({
+			id: `task-secret:${request.id}`,
+			kind: "task-secret",
+			title: `API key: ${request.name}`,
+			detail: request.state === "saving" ? "Saving to Proton Pass" :
+				request.state === "uncertain" ? "Check Proton Pass for this item" : "Waiting for a private key submission",
+			createdAt: request.created_at,
+			conversationId: request.conversation_id,
+			target: { kind: "conversation", conversationId: request.conversation_id },
+		});
+	}
+
 	if (deps.approvals === undefined) {
 		unavailable.push("approvals");
 	} else {
+		for (const proposal of deps.approvals.bot?.pending() ?? []) {
+			items.push({
+				id: `bot-approval:${proposal.id}`,
+				kind: "bot-approval",
+				title: `New bot — ${proposal.name}`,
+				detail: "needs approval",
+				createdAt: proposal.createdAt,
+				conversationId: proposal.conversationId,
+				target: { kind: "conversation", conversationId: proposal.conversationId },
+			});
+		}
 		for (const proposal of deps.approvals.program.pending()) {
 			const candidate = deps.approvals.program.candidate(proposal);
 			const base = deps.approvals.program.base(proposal);
@@ -99,7 +124,7 @@ export function attentionBody(
 					title: draft.subject === "" ? `Mail draft #${draft.id}` : draft.subject,
 					detail:
 						draft.status === "sending"
-							? `send outcome unresolved — check Gmail Sent — to ${draft.to.join(", ")}`
+							? `send outcome unresolved — ${sendCheck(draft, "unresolved")} — to ${draft.to.join(", ")}`
 							: `send approval — to ${draft.to.join(", ")}`,
 					createdAt: draft.createdAt,
 					conversationId: appConversationOf(draft.target),
@@ -183,9 +208,9 @@ export function attentionBody(
 		unavailable.push("skills");
 	} else {
 		for (const skill of proposed) {
-			const { diff } = skill;
+			const diff = skill.diff;
 			const counts = (["changed", "added", "removed"] as const)
-				.map((status) => [status, diff.files.filter((f) => f.status === status).length] as const)
+				.map((status) => [status, (diff?.files ?? []).filter((f) => f.status === status).length] as const)
 				.filter(([, n]) => n > 0)
 				.map(([status, n]) => `${n} ${status}`);
 			items.push(
@@ -193,11 +218,17 @@ export function attentionBody(
 					id: `skill-proposal:${skill.name}`,
 					kind: "skill-proposal",
 					title:
-						diff.kind === "update" ? `Skill update — ${skill.name}` : `New skill — ${skill.name}`,
+						diff === null
+							? `Unreadable skill proposal — ${skill.name}`
+							: diff.kind === "update"
+								? `Skill update — ${skill.name}`
+								: `New skill — ${skill.name}`,
 					detail:
-						diff.kind === "update"
-							? `${counts.length === 0 ? "no file differs from the installed copy" : counts.join(", ")} — review the diff, then install or discard`
-							: `${skill.files.length} ${skill.files.length === 1 ? "file" : "files"} — review, then install or discard`,
+						diff === null
+							? skill.unreadable
+							: diff.kind === "update"
+								? `${counts.length === 0 ? "no file differs from the installed copy" : counts.join(", ")} — review the diff, then install or discard`
+								: `${skill.files.length} ${skill.files.length === 1 ? "file" : "files"} — review, then install or discard`,
 					createdAt: skill.updatedAt,
 					conversationId: null,
 					page: "skills",

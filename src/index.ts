@@ -14,8 +14,10 @@ import { checkBootMedia, makeTranscriber } from "./agent/transcribe.ts";
 import { makeSpeaker } from "./agent/tts.ts";
 import { makeTurnTools as makeTurnToolsFactory } from "./agent/turn-tools.ts";
 import { makeVisionDepsFor } from "./agent/vision.ts";
-import { makeAppMailLane, presentProgramApproval } from "./app-approvals.ts";
+import { makeAppMailLane, noticeMessage, presentProgramApproval } from "./app-approvals.ts";
+import { makeBotProposals } from "./bot-proposals.ts";
 import { openAppPush } from "./app-push.ts";
+import { createFcmSender } from "./fcm.ts";
 import { appendAuthRecord, loadAuth } from "./auth.ts";
 import { wireDelivery } from "./boot/delivery.ts";
 import { openTelegramAttach } from "./boot/telegram-attach.ts";
@@ -41,6 +43,9 @@ import { makeGitHub } from "./github.ts";
 import { makeWatches } from "./watches.ts";
 import { makePosts } from "./posts.ts";
 import { makeAsks } from "./asks.ts";
+import { makeTaskPass } from "./task-pass.ts";
+import { makeTaskSecrets } from "./task-secrets.ts";
+import { makeHandovers } from "./handovers.ts";
 import { makeWatchObserver } from "./watch-observer.ts";
 import { startDelegationLifecycle } from "./delegation-watcher.ts";
 import { makeDesktops } from "./desktops.ts";
@@ -48,12 +53,17 @@ import { openDesktops } from "./desktops-store.ts";
 import { type AppChannelDeps, handleAppApi, resolveAppAuth } from "./http/app-channel.ts";
 import { openAppLive } from "./http/app-live.ts";
 import { startHttp } from "./http/mod.ts";
+import { makeDesktopStreams } from "./http/desktop-streams.ts";
 import { makeOperatorSeams } from "./http/operator.ts";
 import { log, setLogFile, setLogLevel } from "./log.ts";
-import { wireMailAuthority } from "./mail.ts";
+import { wireMailAuthority } from "./mail-authority.ts";
 import { startMailApproval, unavailableMailLane } from "./mail-approval.ts";
 import { openOutbox } from "./mail-outbox.ts";
 import { makeMailNoticeRouter, startMailWatcher } from "./mail-watcher.ts";
+import { inboxIdentity, senderIdentity, type MailboxReader, type MailboxSender } from "./mailbox.ts";
+import { makeImapMailbox } from "./mailbox-imap.ts";
+import { makeSmtpMailbox } from "./mailbox-smtp.ts";
+import { startMailboxWatcher } from "./mailbox-watcher.ts";
 import { wireMemory } from "./memory/mod.ts";
 import { openNotes } from "./notes.ts";
 import { makePodman } from "./podman.ts";
@@ -61,7 +71,7 @@ import { startProgramApproval } from "./program-approval.ts";
 import { startProgramOps } from "./program-ops.ts";
 import { openPrograms } from "./programs.ts";
 import { startAgentChildren } from "./agent-children.ts";
-import { openProjects } from "./projects.ts";
+import { requireRetiredProjects } from "./project-retirement.ts";
 import { wireReviewer } from "./reviewer-wiring.ts";
 import { Runtime } from "./runtime.ts";
 import { makeSandboxes, openSandboxes, warnIfStranded } from "./sandboxes.ts";
@@ -157,6 +167,7 @@ async function boot() {
 	}
 	const wallClock = (): Date => new Date();
 	const store = openStore(paths.db());
+	requireRetiredProjects(store.db);
 	const watches = makeWatches(store.db, wallClock);
 	const posts = makePosts(store.db, wallClock);
 	const asks = makeAsks(store.db, wallClock);
@@ -164,6 +175,7 @@ async function boot() {
 	// auth record generated on first enable, not operator config.
 	const appPush = openAppPush(store.db, {
 		auth,
+		android: createFcmSender(auth),
 		storeSecret: (name, value) => {
 			appendAuthRecord(paths.auth(), name, value);
 			auth.put(name, value);
@@ -246,9 +258,25 @@ async function boot() {
 	// operator decides.
 	const warnStrandedSandboxes = () => warnIfStranded(sandboxStore);
 	if (!sandboxConfigured(config)) warnStrandedSandboxes();
-	// Split mail authority: gws polling serves the watcher, the send client
-	// only approval taps — mail.ts owns the gate; both are live-read getters.
-	const { poller: mailPoller, sender: mailSender } = wireMailAuthority({ configRef, auth });
+	const { poller: mailPoller, mcpSender } = wireMailAuthority({ configRef, auth });
+	let imap: { key: string; reader: MailboxReader } | null = null;
+	const mailboxReader = () => {
+		const cfg = configRef.current.mailbox;
+		if (cfg === undefined) {
+			imap = null;
+			return null;
+		}
+		const key = JSON.stringify([inboxIdentity(cfg), cfg.imap, cfg.passwordAuth]);
+		if (imap?.key !== key) imap = { key, reader: makeImapMailbox(cfg, () => auth.resolveSnapshot(cfg.passwordAuth)) };
+		return imap.reader;
+	};
+	let smtp: MailboxSender | null = null;
+	const smtpSender = () => {
+		const cfg = configRef.current.mailbox;
+		if (cfg === undefined) return smtp = null;
+		if (smtp?.id !== senderIdentity(cfg)) smtp = makeSmtpMailbox(cfg, () => auth.resolveSnapshot(cfg.passwordAuth));
+		return smtp;
+	};
 	const telegramEnabled = config.telegram.enabled;
 	// The Telegram attach state machine — src/boot/telegram-attach.ts owns
 	// the channel's slots, the operator-DM lane (sendPrivate), and the
@@ -302,14 +330,7 @@ async function boot() {
 		outageTracker,
 	} = memory;
 
-	// The retention outbox rides along whether or not a memory client
-	// exists: pending rows can survive a disable, and project→off must
-	// still purge them like /memory off. Submission needs the client;
-	// purging does not.
-	const projects = openProjects(store, { memoryQueue: store.memoryQueue });
-
-	// One store for the tool, the app routes, and the project prompt's index.
-	const notes = openNotes(store, { projects });
+	const notes = openNotes(store);
 
 	const transcribeFile = makeTranscriber({ configRef, auth });
 	const visionDepsFor = makeVisionDepsFor({ configRef, auth, observation: cacheObservations });
@@ -332,7 +353,6 @@ async function boot() {
 		configRef,
 		auth,
 		store,
-		projects,
 		notes,
 		observation: cacheObservations,
 		claudeEngine,
@@ -392,19 +412,6 @@ async function boot() {
 		appDefaults: () => configRef.current,
 	};
 
-	// Turn-write attribution is independent of the reviewer — a manual
-	// skill authored mid-thread is provenance even when reviews are off.
-	// The same seam bumps the usage sidecar's patch counter (a draft
-	// write counts too — the name's engagement is real either way).
-	runtime.setSkillWatch({
-		skillsDir: paths.skills(),
-		proposedDir: paths.skillsProposed(),
-		record: (conversationId, skill) => {
-			skillSources.record(conversationId, skill, "turn");
-			noteSkillPatch(paths.skillUsage(), skill, new Date());
-		},
-	});
-
 	// The bot attaches in the init task kicked after HTTP and the
 	// scheduler stand — everything below boots on tg === null and binds
 	// to the live seams when getMe lands.
@@ -417,15 +424,16 @@ async function boot() {
 	// The telegram lane is replaceable: the init task swaps in the real
 	// adapter on attach, and detach restores the unavailable lane.
 	const mailLanes = {
-		app: makeAppMailLane(store),
+		app: makeAppMailLane(store, (id) => runtime.emitConversationHistory(id)),
 		telegram: unavailableMailLane(
 			telegramEnabled ? "telegram channel unavailable" : "telegram channel is disabled",
 		),
 	};
 	const mailApproval = startMailApproval({
 		outbox,
-		sender: mailSender,
+		mcpSender,
 		reader: mailPoller,
+		smtpSender,
 		lanes: mailLanes,
 	});
 
@@ -452,6 +460,18 @@ async function boot() {
 		publicUrl: () => configRef.current.publicUrl || undefined,
 		requestApproval: (proposal, signal) => programApproval.requestApproval(proposal, signal),
 	});
+	const botProposals = makeBotProposals(
+		store.db,
+		store.bots,
+		store,
+		paths.workspace,
+		() => ({
+			model: configRef.current.model,
+			thinking: configRef.current.thinking,
+			providers: configRef.current.providers,
+		}),
+		wallClock,
+	);
 
 	// Save notices read the live api at call time — absent while detached.
 	const { gate: system1Gate, reviewer: skillReviewer } = wireReviewer({
@@ -490,6 +510,19 @@ async function boot() {
 		push: appPush,
 		gate: system1Gate,
 		programs,
+	});
+	const mailboxWatcher = startMailboxWatcher({
+		reader: mailboxReader,
+		stateDir: paths.state(),
+		watches,
+		wakes: wakeStore,
+		pump: () => delivery.dispatcher.pump(),
+		notice: (text) => {
+			const conversation = store.currentAppRoll() ?? store.rollApp(configRef.current);
+			store.append(conversation.id, [noticeMessage(text)]);
+			runtime.emitConversationHistory(conversation.id);
+		},
+		...(system1Gate === null ? {} : { gate: system1Gate }),
 	});
 
 	// The desktop pool constructs empty-handed: no allocation or
@@ -545,14 +578,22 @@ async function boot() {
 	// through it. The mount policy (which slots exist per
 	// channel/config/boot pin) lives in turn-tools.ts; boot binds the
 	// seams.
+	const taskSecrets = makeTaskSecrets({
+		store,
+		pass: makeTaskPass(paths.state()),
+		now: wallClock,
+		shareId: () => configRef.current.taskSecretVaultShareId,
+		wakes: wakeStore,
+		pump: () => delivery.dispatcher.pump(),
+	});
 	const makeTurnTools = makeTurnToolsFactory({
 		now: wallClock,
 		configRef,
 		auth,
 		store,
-		projects,
 		notes,
 		programs,
+		botProposals,
 		// The one send composed outside tg/ — same deadline as every tg/
 		// sender, or a wedged API stalls the program turn's tool call.
 		...(sendPrivate === undefined ? {} : { sendPrivate }),
@@ -566,21 +607,32 @@ async function boot() {
 		watches,
 		posts,
 		asks,
+		taskSecrets,
+		handovers: makeHandovers({
+			store,
+			wakes: wakeStore,
+			asks,
+			config: () => configRef.current,
+			pump: () => delivery.dispatcher.pump(),
+			changed: (conversationId) => runtime.emitConversationHistory(conversationId),
+		}),
 		github,
 		mail: mailApproval,
+		mailbox: { reader: mailboxReader, addWatch: mailboxWatcher.addWatch, ...(system1Gate === null ? {} : { gate: system1Gate }) },
 		programApproval,
 		visionDepsFor,
 		sandboxes,
 		desktops,
 		agents: agentChildren,
 		filterGuests: filterGuestTools,
-		// read_file of a catalog SKILL.md is a use — the curator's clock
-		// (design/skills.md → Self-authoring, /learn, curator). Only the
-		// SKILL.md itself counts: support files ride the body's use.
 		noteSkillRead: (abs) => {
 			const name = skillUnderPath([paths.skills()], abs);
 			if (name === null || abs !== join(paths.skills(), name, "SKILL.md")) return;
 			noteSkillUse(paths.skillUsage(), name, new Date());
+		},
+		noteSkillWrite: (conversationId, skill) => {
+			skillSources.record(conversationId, skill, "turn");
+			noteSkillPatch(paths.skillUsage(), skill, new Date());
 		},
 	});
 	// Every tool owner exists past here; the runtime refuses turns before this.
@@ -620,7 +672,7 @@ async function boot() {
 	// One post-write path for every config door: hot-apply what's live,
 	// flip-log what joins/leaves the tool set, warn on what's boot-pinned —
 	// config-pins.ts owns the reconcile.
-	const { onConfigWritten, restartHints } = wireConfigWrite({
+	const configWrite = wireConfigWrite({
 		configRef,
 		boot: config,
 		pins: bootPins,
@@ -632,6 +684,11 @@ async function boot() {
 		},
 		warnStrandedSandboxes,
 	});
+	const onConfigWritten = () => {
+		mailboxWatcher.refresh();
+		configWrite.onConfigWritten();
+	};
+	const { restartHints } = configWrite;
 	// The operator surface (settings, memory, programs, delegations,
 	// status) is one bundle mounted at both doors — the mini app's
 	// /api/* (initData) and the app channel's /api/app/* (bearer/trust).
@@ -668,10 +725,10 @@ async function boot() {
 	const appDepsPreLive: Omit<AppChannelDeps, "live"> = {
 		store,
 		runtime,
-		projects,
 		notes,
 		posts,
 		asks,
+		taskSecrets,
 		agents: agentChildren,
 		auth,
 		configRef,
@@ -682,7 +739,7 @@ async function boot() {
 		operator: operatorSeams,
 		// Both doors reach the same durable CAS owners; this route
 		// supplies the authenticated app actor, never transport authority.
-		approvals: { program: programApproval, mail: mailApproval },
+		approvals: { program: programApproval, mail: mailApproval, bot: botProposals },
 		programOps,
 		push: appPush,
 		// Same intake seam as the tg lane — speech uploads transcribe before submit.
@@ -700,6 +757,16 @@ async function boot() {
 				{ noteId, selection: input.selection, instruction: input.instruction, signal },
 			),
 	};
+	const desktopStreams = desktops === null ? null : makeDesktopStreams({ pool: desktops, now: wallClock });
+	if (desktops !== null && desktopStreams !== null) {
+		appDepsPreLive.desktops = {
+			pool: desktops,
+			children: agentChildren,
+			record: (input) => delivery.dispatcher.record(input),
+			streams: desktopStreams,
+			now: wallClock,
+		};
+	}
 	const appDeps: AppChannelDeps = { ...appDepsPreLive, live: openAppLive(appDepsPreLive) };
 	// The telegram config-disable latch is registered inside
 	// openTelegramAttach — at open, still before HTTP can accept a save,
@@ -728,6 +795,7 @@ async function boot() {
 		// runtime/AI-SDK graph, which must not enter http/mod.ts's DOM-lib
 		// typecheck program.
 		appApi: (req, url) => handleAppApi(req, url, appTokenName, appDeps),
+		...(desktopStreams === null ? {} : { streams: desktopStreams }),
 		onConfigWritten,
 	});
 
@@ -809,6 +877,7 @@ async function boot() {
 		scheduler,
 		delegationLifecycle,
 		mailWatcher,
+		mailboxWatcher,
 		mailApproval,
 		programApproval,
 		stopTelegramProgramApproval: attach.stopProgramApproval,
@@ -839,6 +908,7 @@ const {
 	scheduler,
 	delegationLifecycle,
 	mailWatcher,
+	mailboxWatcher,
 	mailApproval,
 	programApproval,
 	stopTelegramProgramApproval,
@@ -866,6 +936,7 @@ async function shutdown(signal: string): Promise<void> {
 	// The mail watcher stops polling and joins an in-flight scan — a late
 	// fire must not land in a closed runtime; cursors and drafts persist.
 	const mailScan = mailWatcher.stop();
+	const mailboxScan = mailboxWatcher.stop();
 	// The approval gate stops sweeping AND joins an in-flight Gmail send
 	// bounded by the drain budget below.
 	const mailSends = mailApproval.stop();
@@ -892,6 +963,7 @@ async function shutdown(signal: string): Promise<void> {
 		drained,
 		delegationScan,
 		mailScan,
+		mailboxScan,
 		mailSends,
 		programJoins,
 		telegramProgramJoins,

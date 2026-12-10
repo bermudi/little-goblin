@@ -127,6 +127,7 @@ const paste = (plain: string, html?: string) => {
 interface MountOpts {
 	initial?: Draft;
 	onEnter?: (mode: "steer" | "followUp") => void;
+	enterAction?: "send" | "newline";
 	onChange?: (draft: Draft) => void;
 	onFiles?: (files: File[]) => void;
 	onUploadFailed?: (message: string) => void;
@@ -146,6 +147,7 @@ const mount = async (opts: MountOpts = {}): Promise<MessageBoxHandle> => {
 				ref={handle}
 				initial={opts.initial ?? null}
 				onEnter={opts.onEnter}
+				enterAction={opts.enterAction}
 				onChange={opts.onChange}
 				onFiles={opts.onFiles}
 				onUploadFailed={opts.onUploadFailed}
@@ -226,14 +228,20 @@ describe("MessageBox", () => {
 		});
 		const chip = container.querySelector(".goblin-chip");
 		expect(chip?.getAttribute("aria-label")).toBe("Quote from Goblin: line one line two");
+		const pencil = chip?.querySelector<HTMLButtonElement>('button[aria-label="Add quote comment"]') ?? null;
+		expect(pencil).not.toBeNull();
+		expect(container.querySelector("textarea")).toBeNull();
 		await act(async () => { chip?.dispatchEvent(new win.MouseEvent("click", { bubbles: true }) as unknown as Event); });
 		expect(container.querySelector('[role="dialog"]')?.textContent).toContain("line one\nline two");
 		expect(container.querySelector("textarea")).toBeNull();
-		const buttons = Array.from(container.querySelectorAll("button"));
-		const addNote = buttons.find((button) => button.textContent === "Add note");
-		await act(async () => { addNote?.click(); });
-		const textarea = container.querySelector("textarea") as HTMLTextAreaElement;
+		const go = Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Go to message");
+		await act(async () => { go?.click(); });
+		expect(goTo).toBe("message-1");
+		expect(container.textContent).toContain("That message is not on screen.");
+		await act(async () => { pencil?.click(); });
+		const textarea = container.querySelector<HTMLTextAreaElement>('[aria-label="Quote comment"]');
 		expect(textarea).not.toBeNull();
+		if (textarea === null) throw new Error("No quote comment box");
 		expect(document.activeElement).toBe(textarea);
 		await act(async () => {
 			const setter = Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")?.set;
@@ -243,11 +251,19 @@ describe("MessageBox", () => {
 		const save = Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Save");
 		await act(async () => { save?.click(); });
 		expect(box.getDraft().items).toEqual([{ type: "chip", chip: { ...quote, comment: "note" } }]);
+		expect(container.querySelector("textarea")).toBeNull();
 		expect(container.querySelector(".goblin-chip")?.getAttribute("aria-label")).toBe("Quote from Goblin: note");
-		const go = Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Go to message");
-		await act(async () => { go?.click(); });
-		expect(goTo).toBe("message-1");
-		expect(container.textContent).toContain("That message is not on screen.");
+		const editComment = container.querySelector<HTMLButtonElement>('button[aria-label="Edit quote comment"]');
+		expect(editComment).not.toBeNull();
+		expect(document.activeElement === editComment).toBe(true);
+		await act(async () => {
+			editComment?.dispatchEvent(new win.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }) as unknown as Event);
+		});
+		expect(container.querySelector("textarea")?.value).toBe("note");
+		const cancel = Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Cancel");
+		await act(async () => { cancel?.click(); });
+		expect(container.querySelector("textarea")).toBeNull();
+		expect(box.getDraft().items).toEqual([{ type: "chip", chip: { ...quote, comment: "note" } }]);
 		await edit((view) => {
 			view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, 0)));
 		});
@@ -442,6 +458,26 @@ describe("MessageBox", () => {
 		});
 		expect(modes).toEqual(["steer", "followUp"]);
 		expect(docText()).toBe("hi\n");
+	});
+
+	test("newline Enter breaks a line and keeps hardware-keyboard send shortcuts", async () => {
+		const modes: string[] = [];
+		await mount({ enterAction: "newline", onEnter: (mode) => modes.push(mode) });
+		await edit((v) => v.dispatch(v.state.tr.insertText("hi")));
+		await act(async () => {
+			key("Enter");
+		});
+		expect(modes).toEqual([]);
+		expect(docText()).toBe("hi\n");
+		await act(async () => {
+			key("Enter", { ctrlKey: true });
+		});
+		expect(modes).toEqual(["steer"]);
+		expect(docText()).toBe("hi\n");
+		await act(async () => {
+			key("Enter", { altKey: true });
+		});
+		expect(modes).toEqual(["steer", "followUp"]);
 	});
 
 	test("without an Enter handler, Enter and Alt-Enter add lines", async () => {

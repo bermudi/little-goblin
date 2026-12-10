@@ -5,14 +5,15 @@ import { randomUUID } from "node:crypto";
 import type { Message } from "./message.ts";
 import { openChatNotePins, type ChatNotePins } from "./chat-note-pins.ts";
 import { z } from "zod";
-import { type BotStore, makeBotStore } from "./bots.ts";
+import { type BotStore, defaultBotFolder, makeBotStore } from "./bots.ts";
 import { type Config, splitModelRef } from "./config-schema.ts";
 import { MemoryDestinations } from "./memory/destinations.ts";
 import type { MemoryDocument } from "./memory/hindsight.ts";
 import { MemoryContexts, type MemoryEligibility, messageText } from "./memory/mod.ts";
 import { MemoryQueue } from "./memory/queue.ts";
 import { appAddress, channelOf, type ConversationAddress, formatAddress } from "./conversation-address.ts";
-import { paths } from "./home-layout.ts";
+import { ensureDir, paths } from "./home-layout.ts";
+import { log } from "./log.ts";
 import { type CompactionWrite, flatLine, parseEvent } from "./conversation-events.ts";
 import {
 	type HistoryContextRow,
@@ -109,6 +110,7 @@ export interface ConversationStore extends ConversationReads {
 	rollDm(chatId: number, defaultCwd: string): Conversation;
 	currentAppRoll(): Conversation | null;
 	rollApp(config: Config): Conversation;
+	rollBotMain(botId: string, config: Config): Conversation;
 	appRollChain(limit: number): AppConversationSummary[];
 	isAppRoll(id: string): boolean;
 	unrollApp(id: string): boolean;
@@ -163,6 +165,7 @@ export interface ConversationStore extends ConversationReads {
 		createdAt: string,
 	): Conversation;
 	setMeta(id: string, patch: ConversationMetaPatch): void;
+	fixedWorkdir(id: string): string | null;
 	bumpEpoch(id: string, previousEpoch?: number): number;
 	// Stop is a quiet no-op when the conversation row has already been deleted.
 	bumpEpochIfPresent(id: string): number | null;
@@ -201,7 +204,6 @@ export interface ConversationStore extends ConversationReads {
 			settingsHash: string;
 		}[],
 	): number;
-	bindProject(id: string, projectId: string): void;
 	// Bind a landed Telegram message id to the reply event it carries —
 	// the 🔊 button's durable handle. Recorded at turn finalize, one row
 	// per delivered chunk, all pointing at the same reply seq.
@@ -232,6 +234,9 @@ export function openStore(dbPath: string): ConversationStore {
 	db.run("PRAGMA foreign_keys = ON");
 	ensureConversationSchema(db);
 	const bots = makeBotStore(db);
+	const fixedWorkdir = db.query<{ fixed_workdir: string | null }, [string]>(
+		"SELECT fixed_workdir FROM conversations WHERE id = ?",
+	);
 	const chatNotePins = openChatNotePins(db);
 	const memoryQueue = new MemoryQueue(db);
 	const memoryContexts = new MemoryContexts(db);
@@ -261,7 +266,6 @@ export function openStore(dbPath: string): ConversationStore {
 		qSearch,
 		qContext,
 		qListApp,
-		qProjectConvs,
 		qLastAppEvent,
 		qNewReply,
 	} = queries;
@@ -406,6 +410,25 @@ export function openStore(dbPath: string): ConversationStore {
 		...rolling,
 		...appRolling,
 		appRollDestination,
+		rollBotMain(botId, config) {
+			return db.transaction(() => {
+				const bot = bots.get(botId);
+				if (bot === null) throw new Error(`no main chat for bot ${botId}`);
+				if (bot.folder === null) {
+					const folder = defaultBotFolder(paths.workspace(), botId);
+					ensureDir(folder);
+					bots.patch(botId, { folder });
+					log.info("bot folder initialized", { bot: botId, folder });
+				}
+				const conv = resolveConversation(appAddress(randomUUID()), paths.workspace(), {
+					...config,
+					model: bot.model ?? config.model,
+					thinking: bot.thinking ?? config.thinking,
+				});
+				bots.attachNextMain(conv.id, botId);
+				return conv;
+			}).immediate();
+		},
 
 		lastActivityAt(id) {
 			const conv = qGet.get(id);
@@ -457,6 +480,8 @@ export function openStore(dbPath: string): ConversationStore {
 		setMeta(id, patch) {
 			applyPatch(id, patch);
 		},
+
+		fixedWorkdir: (id) => fixedWorkdir.get(id)?.fixed_workdir ?? null,
 
 		bumpEpoch(id, previousEpoch) {
 			return bump(id, previousEpoch);
@@ -650,20 +675,6 @@ export function openStore(dbPath: string): ConversationStore {
 
 		listAppConversationIds() {
 			return queries.qListAppIds.all().map((row) => row.id);
-		},
-
-		bindProject(id, projectId) {
-			const row = qGet.get(id);
-			if (row === null) throw new Error(`conversation ${id} not found`);
-			if (bots.membership(id) !== null) throw new Error(`conversation ${id} belongs to a bot`);
-			if (row.project_id !== null && row.project_id !== projectId) {
-				throw new Error(`conversation ${id} is already bound to project ${row.project_id}`);
-			}
-			db.run("UPDATE conversations SET project_id = ? WHERE id = ?", [projectId, id]);
-		},
-
-		listProjectConversationIds(projectId) {
-			return qProjectConvs.all(projectId).map((r) => r.id);
 		},
 
 		...deletion,

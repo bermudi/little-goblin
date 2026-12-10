@@ -95,6 +95,9 @@ export function ensureConversationSchema(db: Database): void {
 	if (!convCols.has("project_id")) {
 		db.run("ALTER TABLE conversations ADD COLUMN project_id TEXT REFERENCES projects(id)");
 	}
+	if (!convCols.has("fixed_workdir")) {
+		db.run("ALTER TABLE conversations ADD COLUMN fixed_workdir TEXT");
+	}
 	// Native subagents (design/agents.md → agent): a child conversation
 	// names its origin. SET NULL — a child outlives its parent's delete
 	// (its history stays readable; settlement then just has nowhere to
@@ -322,6 +325,17 @@ export function ensureConversationSchema(db: Database): void {
 				sent_at TEXT NOT NULL,
 				PRIMARY KEY (notification_key, endpoint_hash)
 			)`);
+	db.run(`
+			CREATE TABLE IF NOT EXISTS app_android_push_devices (
+				installation_id TEXT PRIMARY KEY,
+				token TEXT NOT NULL UNIQUE
+			)`);
+	db.run(`
+			CREATE TABLE IF NOT EXISTS app_android_push_deliveries (
+				notification_key TEXT NOT NULL,
+				installation_id TEXT NOT NULL REFERENCES app_android_push_devices(installation_id) ON DELETE CASCADE,
+				PRIMARY KEY (notification_key, installation_id)
+			)`);
 	// One delivered Telegram bubble → the reply event it renders. The
 	// 🔊 button resolves the full reply text by chat+message id across
 	// restarts; every chunk of a split reply maps to the same seq.
@@ -371,9 +385,14 @@ export function ensureConversationSchema(db: Database): void {
 				question TEXT NOT NULL,
 				options TEXT NOT NULL,
 				created_at TEXT NOT NULL,
+				operator_only INTEGER NOT NULL DEFAULT 0,
 				closed_at TEXT,
 				closed_by TEXT CHECK (closed_by IN ('goblin','tap','dismiss'))
 			)`);
+	const askCols = db.query<{ name: string }, []>("PRAGMA table_info(asks)").all();
+	if (!askCols.some((column) => column.name === "operator_only")) {
+		db.run("ALTER TABLE asks ADD COLUMN operator_only INTEGER NOT NULL DEFAULT 0");
+	}
 	db.run("CREATE INDEX IF NOT EXISTS asks_conversation_closed ON asks(conversation_id, closed_at)");
 	// Manual DM navigation is additive. The presence of the link column
 	// is the one-time migration marker: never rebuild links on later boots,

@@ -9,14 +9,21 @@ import { openNotes } from "../notes.ts";
 import { makePosts } from "../posts.ts";
 import { makeAsks } from "../asks.ts";
 import { askTool } from "../agent/tools/ask.ts";
+import { handoverTool } from "../agent/tools/handover.ts";
+import { makeHandovers } from "../handovers.ts";
+import { makeTaskSecrets } from "../task-secrets.ts";
+import type { TaskPass } from "../task-pass.ts";
+import { requestSecretTool } from "../agent/tools/request-secret.ts";
+import { openWakeStore } from "../wake-store.ts";
+import { makeWakeDispatcher } from "../wake-dispatcher.ts";
 import { observedModel } from "../agent/providers.ts";
-import { openProjects, projectWorkdir, type ProjectStore } from "../projects.ts";
+import { conversationWorkdir } from "../conversation-workdir.ts";
 import { Runtime } from "../runtime.ts";
 import type { TurnToolMaker } from "../turn/tool-authority.ts";
 
 import { aiSdkEngine } from "../turn/ai-sdk-engine.ts";
 import { textModel } from "../testkit/fake-model.ts";
-import { useHome } from "../testkit.ts";
+import { HeadlessSink, useHome } from "../testkit.ts";
 import { openTurnJournal } from "../turn-journal.ts";
 import { openWindowCapture } from "../window-capture.ts";
 import { sleep } from "../timing.ts";
@@ -53,12 +60,13 @@ export function setup(
 		makeTools?: TurnToolMaker;
 		compaction?: ConstructorParameters<typeof Runtime>[0]["compaction"];
 		ask?: { now: () => Date };
+		handovers?: true;
+		taskSecrets?: { pass(home: string): TaskPass; shareId: string };
 	} = {},
 ) {
 	const home = useHome("goblin-app-");
 	const store = openStore(join(home, "goblin.sqlite"));
-	const projects = openProjects(store);
-	const notes = openNotes(store, { projects });
+	const notes = openNotes(store);
 	const posts = makePosts(store.db, () => new Date("2026-11-22T08:00:00.000Z"));
 	const asks = makeAsks(
 		store.db,
@@ -104,13 +112,7 @@ export function setup(
 		},
 		...(opts.compaction !== undefined ? { compaction: opts.compaction } : {}),
 	});
-	runtime.mount({ makeTools: (conv, deliverVoice, recording, deliverFile) => {
-			opts.workdirs?.push(projectWorkdir(projects, conv));
-			const tools = opts.makeTools?.(conv, deliverVoice, recording, deliverFile) ?? {};
-			return opts.ask !== undefined && channelOf(conv.id) === "app" && conv.agentType === null
-				? { ...tools, ask: askTool({ asks, conversationId: conv.id }) }
-				: tools;
-		} });
+
 	const auth: Pick<AuthStore, "resolve"> = {
 		resolve: (name) =>
 			name === APP_TOKEN_NAME
@@ -136,15 +138,43 @@ export function setup(
 		} as Config,
 		ttsDown: false,
 	};
+	const wakes = opts.handovers === true || opts.taskSecrets !== undefined ? openWakeStore(store.db) : null;
+	const dispatcher = wakes === null ? null : makeWakeDispatcher({
+		store, journal: turnJournal, wakes, runtime, sinkFor: () => new HeadlessSink(),
+	});
+	const handovers = opts.handovers !== true || wakes === null || dispatcher === null ? null : makeHandovers({
+		store, wakes, asks, config: () => configRef.current,
+		pump: () => dispatcher.pump(),
+		changed: (id) => runtime.emitConversationHistory(id),
+	});
+	const taskSecrets = opts.taskSecrets === undefined || wakes === null || dispatcher === null ? undefined : makeTaskSecrets({
+		store, wakes, pass: opts.taskSecrets.pass(home), shareId: () => opts.taskSecrets?.shareId,
+		now: () => new Date("2026-12-01T22:00:00.000Z"),
+		pump: () => dispatcher.pump(),
+	});
+	runtime.mount({
+		makeTools: (conv, deliverVoice, recording, deliverFile, context) => {
+			opts.workdirs?.push(conversationWorkdir(store, conv));
+			const tools = opts.makeTools?.(conv, deliverVoice, recording, deliverFile, context) ?? {};
+			if (channelOf(conv.id) === "app" && conv.agentType === null) {
+				if (opts.ask !== undefined) tools.ask = askTool({ asks, conversationId: conv.id });
+				if (handovers !== null && context !== undefined) tools.handover = handoverTool(handovers, conv, context);
+				if (taskSecrets !== undefined && context !== undefined) tools.request_secret = requestSecretTool(taskSecrets, conv, context);
+			}
+			return tools;
+		},
+		...(dispatcher === null ? {} : { runOwnership: dispatcher.hooks }),
+	});
+	const stopWakes = dispatcher?.start();
 	const configWrites = { count: 0 };
 	const appTokenName = resolveAppAuth(opts.token);
 	const appDepsBase: Omit<AppChannelDeps, "live"> = {
 		store,
 		runtime,
-		projects,
 		notes,
 		posts,
 		asks,
+		...(taskSecrets === undefined ? {} : { taskSecrets }),
 		auth,
 		configRef,
 		...(opts.gate !== undefined ? { gate: opts.gate } : {}),
@@ -187,10 +217,12 @@ export function setup(
 		http,
 		store,
 		runtime,
-		projects,
 		notes,
 		posts,
 		asks,
+		dispatcher,
+		handovers,
+		stopWakes,
 		configRef,
 		configWrites,
 		call,

@@ -3,6 +3,7 @@
 // shape lives here; the store owns what they mean.
 
 import type { Database } from "bun:sqlite";
+import { HANDOVER_PART, HANDOVER_STOP_PART } from "./handover-message.ts";
 
 export interface Row {
 	id: string;
@@ -11,6 +12,7 @@ export interface Row {
 	title: string | null;
 	title_implicit: number;
 	cwd: string; // kept: column exists in existing DBs; never read into Conversation
+	fixed_workdir: string | null;
 	model: string | null;
 	thinking: string | null;
 	voice: number;
@@ -67,7 +69,10 @@ export const PROJECTIONS_THROUGH_SQL = `SELECT seq, tool_call_id, replacement, r
 // An edit's causal cut: the events the cut drops, and the projections
 // keyed on that same event set — the sweep order lives with the queries.
 export const REWIND_EVENTS_SQL = `DELETE FROM events WHERE conversation_id = ?1
-				 AND ${CAUSAL_KEY_SQL} >= ?2`;
+				AND ${CAUSAL_KEY_SQL} >= ?2
+				AND COALESCE(json_extract(
+					CASE WHEN json_valid(data) THEN data ELSE '{}' END, '$.message.parts[0].type'
+				), '') NOT IN ('${HANDOVER_PART}', '${HANDOVER_STOP_PART}')`;
 export const REWIND_PROJECTIONS_SQL = `DELETE FROM event_projections WHERE conversation_id = ?1
 				 AND seq IN (SELECT seq FROM events WHERE conversation_id = ?1
 				  AND ${CAUSAL_KEY_SQL} >= ?2)`;
@@ -377,9 +382,6 @@ export function prepareConversationQueries(db: Database) {
 		"INSERT INTO app_rolls (n, conversation_id, created_at) VALUES (?, ?, ?)",
 	);
 	const qDeleteAppRoll = db.query("DELETE FROM app_rolls WHERE conversation_id = ?");
-	const qProjectConvs = db.query<{ id: string }, [string]>(
-		"SELECT id FROM conversations WHERE project_id = ? ORDER BY created_at, rowid",
-	);
 	// A native-subagent child (design/agents.md → agent): an app row born
 	// with its parent link, agent-type mark, and memory off — a child's
 	// exchanges are never operator exchanges. Same epoch high-water rule
@@ -495,7 +497,6 @@ export function prepareConversationQueries(db: Database) {
 		qAppRollHighwaterUpsert,
 		qInsertAppRoll,
 		qDeleteAppRoll,
-		qProjectConvs,
 		qLastAppEvent,
 		qNewReply,
 		qDeleteEvents,

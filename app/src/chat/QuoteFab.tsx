@@ -1,8 +1,7 @@
 // Select-to-quote: the selection pill, quote-draft formatting, and
 // speaker attribution.
 
-import { useEffect, useState, type RefObject } from "react";
-
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 // Who wrote a quoted selection. The annotation names the retention
 // document's speaker labels (Operator/Goblin) so both readers — Goblin
@@ -11,34 +10,39 @@ import { useEffect, useState, type RefObject } from "react";
 // (#182).
 export type QuoteSpeaker = "user" | "assistant";
 
+type QuoteButtonPlacement = { x: number; y: number | null };
+const quoteButtonSize = { width: 72, height: 32 };
+const touchSelectionQuietMs = 180;
+
 export function quoteButtonPosition({
 	lineRects,
 	pointer,
 	viewport,
 	bounds,
+	dockBottom = bounds.bottom,
 }: {
 	lineRects: DOMRect[];
 	pointer: { x: number; y: number } | null;
 	viewport: { width: number; height: number };
-	bounds: DOMRect;
-}): { x: number; y: number } | null {
-	if (lineRects.length === 0) return null;
-	const last = lineRects[lineRects.length - 1] as DOMRect;
-	const first = lineRects[0] as DOMRect;
-	const follows = pointer !== null && lineRects.some((r) =>
+	bounds: Pick<DOMRect, "top" | "right" | "bottom" | "left">;
+	dockBottom?: number;
+}): QuoteButtonPlacement | null {
+	const top = Math.max(bounds.top, 0);
+	const bottom = Math.min(bounds.bottom, viewport.height);
+	const visibleBottom = Math.min(Math.max(bounds.bottom, dockBottom), viewport.height);
+	const visible = lineRects.filter((rect) => rect.bottom > top && rect.top < visibleBottom);
+	const last = visible.reduce<DOMRect | undefined>((lowest, rect) =>
+		lowest === undefined || rect.bottom >= lowest.bottom ? rect : lowest, undefined);
+	if (last === undefined) return null;
+	const follows = pointer !== null && visible.some((r) =>
 		pointer.x >= r.left - 8 && pointer.x <= r.right + 8 &&
 		pointer.y >= r.top - 8 && pointer.y <= r.bottom + 8,
 	);
-	const minX = bounds.left + 8;
-	const maxX = Math.min(bounds.right, viewport.width) - 8 - 72;
-	const x = Math.min(Math.max(follows ? pointer.x : last.right, minX), maxX);
-	let y = last.bottom + 6;
-	const maxY = Math.min(bounds.bottom, viewport.height) - 8 - 32;
-	y = Math.min(Math.max(y, bounds.top + 8), maxY);
-	if (lineRects.some((r) => y < r.bottom && y + 32 > r.top)) {
-		y = first.top - 6 - 32;
-	}
-	return { x, y };
+	const minX = Math.max(bounds.left, 0) + 8;
+	const maxX = Math.min(bounds.right, viewport.width) - 8 - quoteButtonSize.width;
+	const x = Math.max(minX, Math.min(follows ? pointer.x : last.right, maxX));
+	const y = last.bottom + 6;
+	return { x, y: y + quoteButtonSize.height + 8 <= bottom ? y : null };
 }
 
 export function quoteSourceNote(speaker: QuoteSpeaker): string {
@@ -54,12 +58,6 @@ export function quoteBlock(text: string, speaker?: QuoteSpeaker): string {
 		.map((l) => (l.trim() === "" ? ">" : `> ${l}`))
 		.join("\n");
 	return speaker === undefined ? block : `${quoteSourceNote(speaker)}\n${block}`;
-}
-
-export function appendQuote(draft: string, text: string, speaker?: QuoteSpeaker): string {
-	const quoted = quoteBlock(text, speaker);
-	const head = draft.trimEnd();
-	return head === "" ? `${quoted}\n\n` : `${head}\n\n${quoted}\n\n`;
 }
 
 // The selection's element, or null with no selection — used both to
@@ -87,13 +85,31 @@ export function QuoteFab({
 	root: RefObject<HTMLElement | null>;
 	onQuote: (text: string, speaker: QuoteSpeaker | null, messageId: string | null) => void;
 }) {
-	const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+	const dockRef = useRef<HTMLDivElement>(null);
+	const [pos, setPos] = useState<QuoteButtonPlacement | null>(null);
+	const docked = pos?.y === null;
+	useLayoutEffect(() => {
+		if (!docked) return;
+		const el = root.current;
+		const dock = dockRef.current;
+		const selection = document.getSelection();
+		if (el === null || dock === null || !selection?.rangeCount || selection.isCollapsed) return;
+		const bottom = el.getBoundingClientRect().bottom;
+		const row = dock.getBoundingClientRect();
+		const hidden = Array.from(selection.getRangeAt(0).getClientRects()).reduce((depth, rect) =>
+			rect.width > 0 && rect.top < row.bottom ? Math.max(depth, rect.bottom - bottom) : depth, 0);
+		if (hidden > 0) el.scrollTop += Math.min(row.height, Math.ceil(hidden + 6));
+	}, [docked, root]);
 	useEffect(() => {
 		let pointer: { x: number; y: number } | null = null;
 		let heldMouse = false;
 		let hiddenByEscape = false;
+		let touchSelection = window.navigator.maxTouchPoints > 0;
+		let touching = false;
+		let touchTimer: ReturnType<typeof setTimeout> | null = null;
 		let timer: ReturnType<typeof setTimeout> | null = null;
 		const update = () => {
+			if (touchSelection && (touching || touchTimer !== null)) return;
 			const sel = document.getSelection();
 			const el = root.current;
 			if (
@@ -112,18 +128,37 @@ export function QuoteFab({
 				setPos(null);
 				return;
 			}
-			const rects = Array.from(range.getClientRects()).filter((rect) => rect.width > 0);
-			if (rects.length === 0 || rects.every((rect) => rect.bottom < 0 || rect.top > window.innerHeight)) {
-				setPos(null);
-				return;
-			}
-			const next = quoteButtonPosition({ lineRects: rects, pointer, viewport: { width: window.innerWidth, height: window.innerHeight }, bounds: el.getBoundingClientRect() });
+			const bounds = el.getBoundingClientRect();
+			const next = quoteButtonPosition({
+				lineRects: Array.from(range.getClientRects()).filter((rect) => rect.width > 0),
+				pointer,
+				viewport: { width: window.innerWidth, height: window.innerHeight },
+				bounds,
+				dockBottom: dockRef.current?.getBoundingClientRect().bottom ?? bounds.bottom,
+			});
 			if (heldMouse || hiddenByEscape) setPos(null);
 			else setPos(next);
 		};
+		const settleTouchSelection = () => {
+			if (touchTimer !== null) clearTimeout(touchTimer);
+			touchTimer = setTimeout(() => {
+				touchTimer = null;
+				update();
+			}, touchSelectionQuietMs);
+		};
+		const touchChange = (event: TouchEvent) => {
+			touchSelection = true;
+			pointer = null;
+			touching = event.touches.length > 0;
+			if (!touching) settleTouchSelection();
+		};
 		const pointerDown = (event: PointerEvent) => {
-			if (event.pointerType === "touch") pointer = null;
+			if (event.pointerType === "touch") {
+				touchSelection = true;
+				pointer = null;
+			}
 			if (event.pointerType === "mouse" && event.button === 0 && root.current?.contains(event.target as Node)) {
+				touchSelection = false;
 				heldMouse = true;
 				pointer = { x: event.clientX, y: event.clientY };
 				setPos(null);
@@ -138,12 +173,13 @@ export function QuoteFab({
 		const keyDown = (event: KeyboardEvent) => {
 			if (event.key === "Escape") { hiddenByEscape = true; setPos(null); }
 			else if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"].includes(event.key)) {
+				touchSelection = false;
 				pointer = null;
 				hiddenByEscape = false;
 			}
 		};
 		const scroll = () => {
-			setPos(null);
+			setPos((current) => current?.y === null ? current : null);
 			if (timer !== null) clearTimeout(timer);
 			timer = setTimeout(() => update(), 150);
 		};
@@ -152,11 +188,15 @@ export function QuoteFab({
 		};
 		const selectionChange = () => {
 			hiddenByEscape = false;
-			update();
+			if (touchSelection) settleTouchSelection();
+			else update();
 		};
 		document.addEventListener("selectionchange", selectionChange);
 		document.addEventListener("pointerdown", pointerDown);
 		document.addEventListener("pointerup", pointerUp);
+		document.addEventListener("touchstart", touchChange, { capture: true, passive: true });
+		document.addEventListener("touchend", touchChange, { capture: true, passive: true });
+		document.addEventListener("touchcancel", touchChange, { capture: true, passive: true });
 		document.addEventListener("keydown", keyDown);
 		document.addEventListener("click", repeatedClick);
 		window.addEventListener("resize", update);
@@ -166,34 +206,40 @@ export function QuoteFab({
 			document.removeEventListener("selectionchange", selectionChange);
 			document.removeEventListener("pointerdown", pointerDown);
 			document.removeEventListener("pointerup", pointerUp);
+			document.removeEventListener("touchstart", touchChange, true);
+			document.removeEventListener("touchend", touchChange, true);
+			document.removeEventListener("touchcancel", touchChange, true);
 			document.removeEventListener("keydown", keyDown);
 			document.removeEventListener("click", repeatedClick);
 			window.removeEventListener("resize", update);
 			el?.removeEventListener("scroll", scroll);
 			if (timer !== null) clearTimeout(timer);
+			if (touchTimer !== null) clearTimeout(touchTimer);
 		};
 	}, [root]);
-	if (pos === null) return null;
 	return (
-		<button
-			type="button"
-			className="quote-fab"
-			style={{
-				left: pos.x,
-				top: pos.y,
-			}}
-			onPointerDown={(e) => e.preventDefault()}
-			onClick={() => {
-				const sel = document.getSelection();
-				const text = sel === null ? "" : sel.toString();
-				const speaker = quoteSpeaker(selectionElement(sel));
-				const messageId = selectionElement(sel)?.closest(".msg")?.getAttribute("data-message-id") ?? null;
-				sel?.removeAllRanges();
-				setPos(null);
-				if (text.trim() !== "") onQuote(text, speaker, messageId);
-			}}
-		>
-			Quote
-		</button>
+		<div className="quote-dock" ref={dockRef}>
+			{pos !== null && (
+				<button
+					type="button"
+					className="quote-fab"
+					data-docked={docked ? "" : undefined}
+					style={{ ...quoteButtonSize, ...(pos.y === null ? {} : { left: pos.x, top: pos.y }) }}
+					onPointerDown={(e) => e.preventDefault()}
+					onClick={() => {
+						const sel = document.getSelection();
+						const text = sel === null ? "" : sel.toString();
+						const element = selectionElement(sel);
+						const speaker = quoteSpeaker(element);
+						const messageId = element?.closest(".msg")?.getAttribute("data-message-id") ?? null;
+						sel?.removeAllRanges();
+						setPos(null);
+						if (text.trim() !== "") onQuote(text, speaker, messageId);
+					}}
+				>
+					Quote
+				</button>
+			)}
+		</div>
 	);
 }

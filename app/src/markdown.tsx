@@ -503,7 +503,6 @@ function NoteAppendCard({
 	title,
 	body,
 	token,
-	noteProjectId,
 	onOpenNote,
 	unfinished,
 	streaming,
@@ -512,8 +511,6 @@ function NoteAppendCard({
 	title: string | null;
 	body: string;
 	token: string | null;
-	// A project-bound conversation files new notes in its project.
-	noteProjectId?: string | null | undefined;
 	onOpenNote?: ((id: string) => void) | undefined;
 	// The fence never closed — the body may be a prefix. It only
 	// withholds the append affordance while the message is still
@@ -542,7 +539,7 @@ function NoteAppendCard({
 		if (!open) return;
 		const seq = ++searchSeq.current;
 		const t = setTimeout(() => {
-			void listNotes(token, { project: "all", q: query }).then(
+			void listNotes(token, { q: query }).then(
 				(r) => {
 					if (seq !== searchSeq.current) return;
 					setNotes(r.notes);
@@ -580,8 +577,7 @@ function NoteAppendCard({
 		void createNote(token, {
 			title: title ?? "untitled",
 			body,
-			...(noteProjectId != null ? { projectId: noteProjectId } : {}),
-			...(noteProjectId == null && conversation !== null ? { conversation } : {}),
+			...(conversation !== null ? { conversation } : {}),
 		}).then(
 			(n) => {
 				setStatus("done");
@@ -604,7 +600,6 @@ function NoteAppendCard({
 				<Markdown
 					text={body}
 					token={token}
-					noteProjectId={noteProjectId}
 					onOpenNote={onOpenNote}
 					streaming={streaming}
 					clipFences={clipFences}
@@ -681,20 +676,18 @@ function NoteAppendCard({
 }
 
 // What a `note` fence card needs from its host: the caller's auth, the
-// conversation's project (a card-created note binds to it), and note
 // navigation — threaded through every markdown-rendering container.
 export interface MarkdownNoteContext {
 	// An unfinished note fence cannot append until its stream settles.
 	streaming?: boolean | undefined;
 	token?: string | null | undefined;
-	noteProjectId?: string | null | undefined;
 	onOpenNote?: ((id: string) => void) | undefined;
 }
 
 export function Markdown({
 	text,
+	allowNoteCards = true,
 	token,
-	noteProjectId,
 	onOpenNote,
 	streaming,
 	clipFences,
@@ -703,6 +696,7 @@ export function Markdown({
 	chipLabels,
 }: {
 	text: string;
+	allowNoteCards?: boolean;
 	// Host opt-in: long fences clip to a preview with a show-all tail.
 	clipFences?: boolean | undefined;
 	// Host opt-in: relative-path [t](path) links become buttons that ask
@@ -749,7 +743,7 @@ export function Markdown({
 			// card — content plus the append affordance, never code. An
 			// unclosed fence mid-stream is a prefix: the card shows but
 			// its affordance waits for the stream to settle.
-			if (info === "note" || info.startsWith("note ")) {
+			if (allowNoteCards && (info === "note" || info.startsWith("note "))) {
 				const titled = /^note\s+title="([^"]*)"\s*$/.exec(info);
 				const bare = info === "note";
 				if (bare || titled !== null) {
@@ -759,7 +753,6 @@ export function Markdown({
 							title={titled?.[1] ?? null}
 							body={body}
 							token={token ?? null}
-							noteProjectId={noteProjectId}
 							onOpenNote={onOpenNote}
 							unfinished={!closed}
 							streaming={streaming}
@@ -838,8 +831,8 @@ export function Markdown({
 					{head}
 					<Markdown
 						text={body.join("\n")}
+						allowNoteCards={allowNoteCards}
 						token={token}
-						noteProjectId={noteProjectId}
 						onOpenNote={onOpenNote}
 						streaming={streaming}
 						clipFences={clipFences}

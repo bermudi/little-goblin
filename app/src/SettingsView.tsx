@@ -342,8 +342,32 @@ export function SettingsView({
 
 	const renameProvider = (id: number, v: string): string | null => {
 		if (v === "") return "Every provider needs a name.";
+		if (v.includes("/")) return "Service names can't contain a slash.";
 		if (provs.some((q) => q.id !== id && q.name === v)) return `Duplicate provider name: ${v}`;
+		const oldName = provs.find((q) => q.id === id)?.name ?? "";
 		setProvs((ps) => ps.map((q) => (q.id === id ? { ...q, name: v } : q)));
+		if (oldName !== "" && oldName !== v) {
+			const rewrite = (ref: string): string => {
+				const slash = ref.indexOf("/");
+				if (slash < 0 || ref.slice(0, slash) !== oldName) return ref;
+				return `${v}/${ref.slice(slash + 1)}`;
+			};
+			setDraft((d) => ({
+				...d,
+				model: rewrite(d.model),
+				telegramModel: rewrite(d.telegramModel),
+				titleModel: rewrite(d.titleModel),
+				vision: d.vision ? { ...d.vision, model: rewrite(d.vision.model) } : d.vision,
+				image: d.image ? { ...d.image, model: rewrite(d.image.model) } : d.image,
+				modelFallbacks: d.modelFallbacks.map(rewrite),
+				favorites: d.favorites.map(rewrite),
+				pickerModels: d.pickerModels === null ? null : d.pickerModels.map(rewrite),
+				customModels: d.customModels.map(rewrite),
+			}));
+			setModelCatalog((cs) =>
+				cs.map((g) => (g.provider === oldName ? { ...g, provider: v } : g)),
+			);
+		}
 		return null;
 	};
 
@@ -363,20 +387,26 @@ export function SettingsView({
 	};
 
 	const removeProvider = (p: ProvDraft) => {
-		const refs = p.name !== "" ? providerRefs(p.name) : [];
 		setProvs((ps) => ps.filter((q) => q.id !== p.id));
+		setModelCatalog((cs) => cs.filter((g) => g.provider !== p.name));
+		if (p.name !== "") {
+			const keep = (ref: string): boolean => {
+				const slash = ref.indexOf("/");
+				return slash < 0 || ref.slice(0, slash) !== p.name;
+			};
+			setDraft((d) => ({
+				...d,
+				favorites: d.favorites.filter(keep),
+				pickerModels: d.pickerModels === null ? null : d.pickerModels.filter(keep),
+				customModels: d.customModels.filter(keep),
+			}));
+		}
 		setPendingNames((s) => {
 			if (!s.has(p.id)) return s;
 			const next = new Set(s);
 			next.delete(p.id);
 			return next;
 		});
-		if (refs.length > 0) {
-			setNotice({
-				text: `Removed — still referenced by ${refs.join(", ")}. Fix before saving.`,
-				kind: "err",
-			});
-		}
 	};
 
 	const addProv = (p: Omit<ProvDraft, "id">) =>

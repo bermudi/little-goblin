@@ -15,13 +15,11 @@ export interface ToolPolicy {
 	replay: "safe" | "unsafe";
 	// "untrusted": output carries remote content (taints a script's output).
 	output: "trusted" | "untrusted";
-	// Can write files, directly or (script) through composed calls — its
-	// output is scanned for skill-provenance attribution.
-	writesFiles: boolean;
 	// Composes other tools; its output carries nested call records.
 	composes: boolean;
 	// Callable from inside a `script`.
 	scriptable: boolean;
+	command: boolean;
 	// Mounted for the sandboxed guest persona (the sandbox ruling: search only).
 	guestSandbox: boolean;
 	// Mounted on guest-channel turns for a non-sandbox persona.
@@ -31,9 +29,9 @@ export interface ToolPolicy {
 export const CONSERVATIVE_POLICY: ToolPolicy = {
 	replay: "unsafe",
 	output: "untrusted",
-	writesFiles: false,
 	composes: false,
 	scriptable: false,
+	command: false,
 	guestSandbox: false,
 	guestChannel: false,
 };
@@ -41,9 +39,9 @@ export const CONSERVATIVE_POLICY: ToolPolicy = {
 const BASE: ToolPolicy = {
 	replay: "unsafe",
 	output: "trusted",
-	writesFiles: false,
 	composes: false,
 	scriptable: false,
+	command: false,
 	guestSandbox: false,
 	guestChannel: true,
 };
@@ -60,10 +58,12 @@ export const TOOL_NAMES = [
 	"vision",
 	"generate_image",
 	"program",
+	"bot",
 	"watch",
 	"post",
 	"delegate",
 	"mail",
+	"mailbox",
 	"send_file",
 	"artifact",
 	"memory_search",
@@ -77,6 +77,8 @@ export const TOOL_NAMES = [
 	"desktop",
 	"ui",
 	"ask",
+	"request_secret",
+	"handover",
 	"script",
 	"pass_fill",
 ] as const;
@@ -84,38 +86,46 @@ export const TOOL_NAMES = [
 export type ToolName = (typeof TOOL_NAMES)[number];
 
 export const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
-	read_file: P({ replay: "safe", scriptable: true }),
-	write_file: P({ writesFiles: true, scriptable: true }),
-	edit_file: P({ writesFiles: true, scriptable: true }),
-	bash: P({ scriptable: true }),
-	speak: P({ guestChannel: false }),
-	transcribe: P({ scriptable: true }),
+	read_file: P({ scriptable: true }),
+	write_file: P({ scriptable: true }),
+	edit_file: P({ scriptable: true }),
+	bash: P({ scriptable: true, composes: true }),
+	speak: P({ guestChannel: false, command: true }),
+	transcribe: P({ scriptable: true, command: true }),
 	vision: P({}),
 	generate_image: P({ guestChannel: false }),
-	program: P({ guestChannel: false }),
-	watch: P({}),
-	post: P({ guestChannel: false }),
+	program: P({ guestChannel: false, command: true }),
+	bot: P({ guestChannel: false }),
+	watch: P({ command: true }),
+	post: P({ guestChannel: false, command: true }),
 	delegate: P({ guestChannel: false }),
-	mail: P({ guestChannel: false }),
+	mail: P({ guestChannel: false, command: true }),
+	mailbox: P({ guestChannel: false, output: "untrusted" }),
 	send_file: P({ guestChannel: false }),
 	artifact: P({ scriptable: true }),
-	memory_search: P({ replay: "safe", scriptable: true, guestChannel: false }),
-	memory_reflect: P({ guestChannel: false }),
+	memory_search: P({ replay: "safe", scriptable: true, guestChannel: false, command: true }),
+	memory_reflect: P({ guestChannel: false, command: true }),
 	fetch: P({ output: "untrusted", scriptable: true }),
 	search: P({ output: "untrusted", scriptable: true, guestSandbox: true }),
 	// Provider-executed (codex hosted search): the model runs it, so a script
 	// cannot call it; guests keep it exactly like local search.
 	web_search: P({ output: "untrusted", guestSandbox: true }),
-	history_search: P({ replay: "safe", scriptable: true, guestChannel: false }),
-	note: P({ guestChannel: false }),
+	history_search: P({ replay: "safe", scriptable: true, guestChannel: false, command: true }),
+	note: P({ guestChannel: false, command: true }),
 	sandbox: P({ scriptable: true }),
 	desktop: P({ guestChannel: false }),
 	ui: P({}),
 	ask: P({ guestChannel: false }),
-	script: P({ writesFiles: true, composes: true }),
+	request_secret: P({ guestChannel: false }),
+	handover: P({ guestChannel: false }),
+	script: P({ composes: true }),
 	pass_fill: P({ guestChannel: false }),
 };
 
 export function policyOf(name: string): ToolPolicy {
 	return Object.hasOwn(TOOL_POLICY, name) ? TOOL_POLICY[name as ToolName] : CONSERVATIVE_POLICY;
+}
+
+export function toolLogArgument(name: string, input: unknown): string {
+	return name === "mailbox" ? "[omitted]" : JSON.stringify(input ?? null).slice(0, 200);
 }

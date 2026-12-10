@@ -22,7 +22,6 @@ export interface ChatRow {
 	conv: Conv;
 	mark: Mark | null;
 	line: string;
-	projectName?: string;
 	place: Place;
 }
 
@@ -46,9 +45,9 @@ export interface RollingRow {
 export interface HomeList {
 	rolling: RollingRow;
 	side: ChatRow[];
-	bots: { bot: AppBot; main: ChatRow; side: ChatRow[] }[];
+	bots: { bot: AppBot; main: ChatRow; markedMain: ChatRow; side: ChatRow[] }[];
 	botByChatId: ReadonlyMap<string, AppBot>;
-	active: (ChatRow | LooseRow)[];
+	active: LooseRow[];
 	openInGoblin: boolean;
 	openRow: string | null;
 }
@@ -57,7 +56,6 @@ export interface HomeInput {
 	conversations: readonly Conv[];
 	chain: readonly Conv[];
 	bots?: readonly AppBot[];
-	projects: readonly { id: string; name: string; archivedAt: string | null }[];
 	attention: readonly AppAttentionItem[];
 	delegations: readonly { appConversation: string | null; status: string }[];
 	open: string | null;
@@ -75,12 +73,14 @@ interface MarkResult {
 	needsItem: AppAttentionItem | null;
 }
 
-const NEEDS_KINDS = new Set([
+const NEEDS_KINDS = new Set<AppAttentionItem["kind"]>([
 	"program-approval",
+	"bot-approval",
 	"mail-approval",
 	"skill-proposal",
 	"delegation-input",
 	"ask",
+	"task-secret",
 ]);
 
 export function buildHome(
@@ -93,7 +93,7 @@ export function buildHome(
 	const owners = findOwners(conversations, chatsById, rollIds);
 	const botByChatId = new Map<string, AppBot>();
 	for (const bot of input.bots ?? []) {
-		for (const id of [bot.mainConversationId, ...bot.sideConversationIds]) {
+		for (const id of [bot.mainConversationId, ...(bot.previousMainConversationIds ?? []), ...bot.sideConversationIds]) {
 			botByChatId.set(id, bot);
 		}
 	}
@@ -108,12 +108,11 @@ export function buildHome(
 		descendantsByRow.set(row, group);
 	}
 	const openOwner = input.open === null ? undefined : owners.get(input.open);
-	const openRow = openOwner?.roll === null && openOwner.row !== null && !botByChatId.has(openOwner.row)
-		? openOwner.row : null;
-	const activeHold = prev?.id === openRow ? prev : null;
+	const openRow = openOwner?.roll === null ? openOwner.row : null;
+	const heldRow = openRow !== null && !botByChatId.has(openRow) ? openRow : null;
+	const activeHold = prev?.id === heldRow ? prev : null;
 	const attentionByConversation = groupAttention(input.attention);
 	const runningByConversation = groupRunning(input.delegations);
-	const projects = new Map(input.projects.map((project) => [project.id, project.name]));
 	const rowById = new Map<string, ChatRow>();
 
 	for (const conv of chatsById.values()) {
@@ -138,12 +137,13 @@ export function buildHome(
 			runningByConversation,
 			input.seen,
 		);
-		const rawPlace = getRawPlace(conv, rawResult.mark);
-		const place = getPlacedPlace(conv, rawPlace, activeHold);
-		if (!place) continue;
+		const place: Place = activeHold?.id === conv.id ? activeHold.place : {
+			section: "side",
+			rank: rawResult.mark === null ? UNMARKED_RANK : rankOf(rawResult.mark),
+			at: timestamp(conv.updatedAt),
+		};
 
 		const line = getChatLine(conv, visibleResult);
-		const projectName = conv.projectId == null ? undefined : projects.get(conv.projectId);
 
 		rowById.set(conv.id, {
 			kind: "chat",
@@ -151,20 +151,16 @@ export function buildHome(
 			conv,
 			mark: visibleResult.mark,
 			line,
-			...(projectName === undefined ? {} : { projectName }),
 			place,
 		});
 	}
 
-	const active: (ChatRow | LooseRow)[] = [...rowById.values()]
-		.filter((row) => row.place.section === "active" && row.conv.projectId != null);
-	active.push(...makeLooseRows(input, owners, rollIds));
+	const active = makeLooseRows(input, owners, rollIds);
 	active.sort((left, right) =>
 		left.place.rank - right.place.rank || right.place.at - left.place.at
 	);
 
 	const loose = [...rowById.values()]
-		.filter((row) => row.conv.projectId == null)
 		.sort((left, right) => {
 			const rankOrder = left.place.rank - right.place.rank;
 			if (rankOrder !== 0) return rankOrder;
@@ -177,7 +173,14 @@ export function buildHome(
 	const bots = (input.bots ?? []).flatMap((bot) => {
 		const main = rowById.get(bot.mainConversationId);
 		if (main === undefined) return [];
-		return [{ bot, main, side: loose.filter((row) => row !== main && botByChatId.get(row.id) === bot) }];
+		const earlier = bot.previousMainConversationIds ?? [];
+		const mainIds = new Set([main.id, ...earlier]);
+		const mainRows = [main, ...earlier.flatMap((id) => rowById.get(id) ?? [])];
+		return [{
+			bot, main,
+			markedMain: mostUrgentChat(mainRows) ?? main,
+			side: loose.filter((row) => !mainIds.has(row.id) && botByChatId.get(row.id) === bot),
+		}];
 	});
 
 	const rolling = makeRollingRow(
@@ -202,10 +205,9 @@ export function buildHome(
 	const openInGoblin = input.open !== null && (() => {
 		const owner = owners.get(input.open);
 		return rollIds.has(input.open) || (owner !== undefined && owner.roll !== null) ||
-			(owner?.row != null && chatsById.get(owner.row)?.projectId == null &&
-				!botByChatId.has(owner.row));
+			(owner?.row != null && !botByChatId.has(owner.row));
 	})();
-	const hold = makeHold(openRow, rowById, prev);
+	const hold = makeHold(heldRow, rowById, prev);
 
 	return { list: { rolling, active, side, bots, botByChatId, openInGoblin, openRow }, hold };
 }
@@ -333,33 +335,6 @@ function newestAttention(
 		}
 	}
 	return newest;
-}
-
-function getRawPlace(
-	conv: Conv,
-	mark: Mark | null,
-): Place | null {
-	if (conv.projectId == null) {
-		return {
-			section: "side",
-			rank: mark === null ? UNMARKED_RANK : rankOf(mark),
-			at: timestamp(conv.updatedAt),
-		};
-	}
-	if (mark !== null) {
-		return { section: "active", rank: rankOf(mark), at: timestamp(conv.updatedAt) };
-	}
-	return null;
-}
-
-function getPlacedPlace(
-	conv: Conv,
-	raw: Place | null,
-	prev: Hold | null,
-): Place | null {
-	if (prev?.id !== conv.id) return raw;
-	if (prev.place.section === "side" && conv.projectId != null) return raw;
-	return prev.place;
 }
 
 function getChatLine(conv: Conv, result: MarkResult): string {

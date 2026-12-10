@@ -1,19 +1,23 @@
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { appAddress } from "../conversation-address.ts";
+import { makeBotProposals } from "../bot-proposals.ts";
+import { paths } from "../home-layout.ts";
 import { makeAppMailLane, presentProgramApproval } from "../app-approvals.ts";
 import { startMailApproval, type MailApproval } from "../mail-approval.ts";
+import { makeGmailMcpSender, type GmailMcpSender } from "../mail-mcp.ts";
 import { openOutbox } from "../mail-outbox.ts";
-import { AmbiguousSendError, type MailSender } from "../mail.ts";
+import { AmbiguousSendError, type MailDraft } from "../mail.ts";
 import { startProgramApproval, type ProgramApproval } from "../program-approval.ts";
 import type { ProgramDraft } from "../program-proposals.ts";
 import { openPrograms } from "../programs.ts";
 import { APP_ACTOR, telegramActor, telegramTarget } from "../targets.ts";
-import { tmpDb } from "../testkit.ts";
+import { deferred, tmpDb } from "../testkit.ts";
 import { fakeApi } from "../testkit/fake-api.ts";
+import { FAKE_FORM_TITLE, fakeGmailMcp } from "../testkit/fake-gmail-mcp.ts";
 import { startTelegramMailApproval } from "../tg/mail-approval.ts";
 import { startTelegramProgramApproval } from "../tg/program-approval.ts";
-import type { AppApprovalDecisionResponse, AppApprovalsResponse } from "./app-wire.ts";
+import type { AppApprovalDecisionResponse, AppApprovalsResponse, AppAttentionResponse, AppMailDecisionResponse } from "./app-wire.ts";
 import { APP_TOKEN_NAME, setup } from "./app-testing.ts";
 
 const NOW = new Date("2026-10-21T10:00:00Z");
@@ -35,21 +39,28 @@ const lane = {
 	strip: async () => {},
 };
 
-function harness(opts: { publicUrl?: string; sender?: MailSender } = {}) {
+type FakeSend = (draft: MailDraft) => Promise<{ id: string; threadId: string }>;
+
+function harness(opts: { publicUrl?: string; send?: FakeSend; mcpSender?: GmailMcpSender } = {}) {
 	const programsPath = tmpDb("goblin-app-approvals-");
 	const programs = openPrograms(programsPath);
-	const outbox = openOutbox(tmpDb("goblin-app-approvals-"));
+	const outboxPath = tmpDb("goblin-app-approvals-");
+	const outbox = openOutbox(outboxPath);
 	const sent: unknown[] = [];
+	const send: FakeSend = opts.send ?? (async (mailDraft) => {
+		sent.push(mailDraft);
+		return { id: `sent-${sent.length}`, threadId: "thread-1" };
+	});
+	const mcpSender: GmailMcpSender = opts.mcpSender ?? {
+		async sendWithApproval(mailDraft, authorize) {
+			authorize();
+			return { kind: "sent", ...await send(mailDraft) };
+		},
+	};
 	const mail: MailApproval = startMailApproval(
 		{
 			outbox,
-			sender: () =>
-				opts.sender ?? {
-					send: async (mailDraft) => {
-						sent.push(mailDraft);
-						return { id: `sent-${sent.length}`, threadId: "thread-1" };
-					},
-				},
+			mcpSender: () => mcpSender,
 			reader: () => null,
 			lanes: { app: lane, telegram: lane },
 			now: () => NOW,
@@ -65,7 +76,16 @@ function harness(opts: { publicUrl?: string; sender?: MailSender } = {}) {
 		token: APP_TOKEN_NAME,
 		approvals: { program, mail },
 	});
-	return { ...app, programs, programsPath, outbox, program, mail, sent };
+	const bot = makeBotProposals(
+		app.store.db,
+		app.store.bots,
+		app.store,
+		paths.workspace,
+		() => ({ model: app.configRef.current.model, thinking: app.configRef.current.thinking, providers: app.configRef.current.providers }),
+		() => new Date("2026-11-28T01:02:03Z"),
+	);
+	app.appDeps.approvals = { program, mail, bot };
+	return { ...app, programs, programsPath, outbox, outboxPath, program, mail, sent, botProposals: bot };
 }
 
 async function cleanup(h: ReturnType<typeof harness>): Promise<void> {
@@ -75,7 +95,181 @@ async function cleanup(h: ReturnType<typeof harness>): Promise<void> {
 	h.outbox.close();
 }
 
+function gmailHarness(opts?: Parameters<typeof fakeGmailMcp>[0]) {
+	const google = fakeGmailMcp(opts);
+	const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: google.fetch });
+	const base = server.url.origin;
+	const app = harness({ mcpSender: makeGmailMcpSender({
+		auth: { resolve: async (name) => name, has: () => true, names: () => [] },
+		clientId: "fixture-client",
+		clientSecretAuth: "fixture-client-secret",
+		sendAuth: "fixture-send-refresh",
+		oauthBase: base,
+		mcpEndpoint: `${base}/mcp/v1`,
+	}) });
+	const row = app.outbox.queue({
+		to: ["a@example.com"], cc: ["b@example.com"], subject: "Test subject", body: "Test body",
+		address: { target: "app/chat-01" },
+	}, NOW);
+	const post = (body: object) => app.call(`/api/app/approvals/mail/${row.id}`, {
+		method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+	});
+	const start = async () => {
+		const first = await post({ action: "send" });
+		expect(first.headers.get("cache-control")).toBe("no-store");
+		const result = await first.json() as AppMailDecisionResponse;
+		if (result.status !== "form") throw new Error(JSON.stringify(result));
+		return result;
+	};
+	return {
+		...app, google, row, post, start,
+		async close() {
+			await cleanup(app);
+			await server.stop(true);
+		},
+	};
+}
+
+describe("Gmail MCP app approvals", () => {
+	test.each([false, true, "split-crlf" as const, "trailing-cr" as const, "open-cr" as const])("shows the server form and only the tapped choice can send (SSE %s)", async (eventStream) => {
+		const h = gmailHarness({ eventStream });
+		try {
+			await h.call("/api/app/approvals");
+			expect(h.google.calls).toHaveLength(0);
+			const form = await h.start();
+			expect(form).toMatchObject({
+				form: {
+					title: FAKE_FORM_TITLE,
+					message: "**To:** a@example.com\n\n**Subject:** Test subject\n\n**Body:**\n\nTest body",
+					choices: [
+						{ label: "Allow once", value: "ALLOW_ONCE" },
+						{ label: "Don't allow", value: "DENY_ONCE" },
+					],
+				},
+			});
+			expect(JSON.stringify(form)).not.toContain("fake-request-state");
+			expect(h.outbox.get(h.row.id)?.status).toBe("pending");
+			expect(h.google.delivered).toEqual([]);
+			const answer = { action: "answer", formId: form.formId, choice: "ALLOW_ONCE" };
+			expect((await h.post({ ...answer, choice: "ALLOW_TOOL_ALWAYS" })).status).toBe(422);
+			expect(await (await h.post(answer)).json()).toMatchObject({ status: "sent" });
+			expect(await (await h.post(answer)).json()).toMatchObject({ status: "settled" });
+			expect(h.google.calls).toHaveLength(2);
+			expect(h.google.calls[1]).toMatchObject({
+				...h.google.calls[0],
+				requestState: "fake-request-state-1",
+				inputResponses: { approval_choice: { action: "accept", content: { approval_choice: "ALLOW_ONCE" } } },
+			});
+			expect(h.google.delivered).toEqual([{
+				to: ["a@example.com"], cc: ["b@example.com"], subject: "Test subject", body: "Test body",
+			}]);
+			expect(h.outbox.get(h.row.id)).toMatchObject({ status: "sent", sentId: "fixture-sent-1", decidedBy: APP_ACTOR });
+			expect(h.sent).toEqual([]);
+		} finally {
+			await h.close();
+		}
+	});
+
+	test("denies the current form and never reuses a superseded form", async () => {
+		const h = gmailHarness();
+		try {
+			const old = await h.start();
+			const current = await h.start();
+			expect(old.formId).not.toBe(current.formId);
+			expect(await (await h.post({ action: "answer", formId: old.formId, choice: "ALLOW_ONCE" })).json())
+				.toMatchObject({ status: "stale-form" });
+			expect(await (await h.post({ action: "answer", formId: current.formId, choice: "DENY_ONCE" })).json())
+				.toMatchObject({ status: "cancelled" });
+			expect(h.google.calls[2]?.inputResponses?.approval_choice.content.approval_choice).toBe("DENY_ONCE");
+			expect(h.google.delivered).toEqual([]);
+			expect(h.outbox.get(h.row.id)).toMatchObject({ status: "cancelled", decidedBy: APP_ACTOR });
+		} finally {
+			await h.close();
+		}
+	});
+
+	test("a JSON-RPC header mismatch keeps the draft pending, without a REST fallback", async () => {
+		const h = gmailHarness({ headerMismatch: true });
+		try {
+			expect(await (await h.post({ action: "send" })).json()).toMatchObject({ status: "retry" });
+			expect(h.outbox.get(h.row.id)?.status).toBe("pending");
+			expect(h.google.mints).toBe(1);
+			expect(h.google.delivered).toEqual([]);
+			expect(h.sent).toEqual([]);
+		} finally {
+			await h.close();
+		}
+	});
+
+	test("editing the draft while the retry waits for OAuth prevents the next Gmail POST", async () => {
+		const minting = deferred();
+		const release = deferred();
+		const h = gmailHarness({
+			beforeMint: async (count) => {
+				if (count === 2) {
+					minting.resolve();
+					await release.promise;
+				}
+			},
+		});
+		const editor = new Database(h.outboxPath);
+		try {
+			const form = await h.start();
+			const answer = h.post({ action: "answer", formId: form.formId, choice: "ALLOW_ONCE" });
+			await minting.promise;
+			editor.run("UPDATE mail_outbox SET body = ? WHERE id = ?", ["changed while waiting", h.row.id]);
+			release.resolve();
+			expect(await (await answer).json()).toMatchObject({ status: "stale-form" });
+			expect(h.google.calls).toHaveLength(1);
+			expect(h.google.delivered).toEqual([]);
+			expect(h.outbox.get(h.row.id)).toMatchObject({ status: "pending", body: "changed while waiting" });
+			const fresh = await h.start();
+			expect(fresh.form.message).toContain("changed while waiting");
+		} finally {
+			release.resolve();
+			editor.close();
+			await h.close();
+		}
+	});
+});
+
 describe("app approval routes", () => {
+	test("bot proposals appear in approvals and resolve as approve, decline, settled, or gone", async () => {
+		const h = harness();
+		try {
+			const chat = h.store.resolve(appAddress("bot-approval-source"), paths.workspace());
+			const proposal = h.botProposals.propose({
+				conversationId: chat.id,
+				name: "Research",
+				instructions: "Keep research notes.",
+				model: null,
+				thinking: null,
+			});
+			if (proposal === null) throw new Error("expected a proposal");
+			const body = await (await h.call("/api/app/approvals")).json() as AppApprovalsResponse;
+			expect(body.bots.map(({ id }) => id)).toContain(proposal.id);
+			const post = (id: number, action: "approve" | "decline") => h.call(`/api/app/approvals/bot/${id}`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ action }),
+			});
+			expect(await (await post(proposal.id, "approve")).json()).toMatchObject({ status: "activated" });
+			expect(await (await post(proposal.id, "decline")).json()).toMatchObject({ status: "settled" });
+			const declined = h.botProposals.propose({
+				conversationId: chat.id,
+				name: "Later",
+				instructions: "Keep later notes.",
+				model: null,
+				thinking: null,
+			});
+			if (declined === null) throw new Error("expected a proposal");
+			expect(await (await post(declined.id, "decline")).json()).toMatchObject({ status: "rejected" });
+			expect(await (await post(999999, "approve")).json()).toMatchObject({ status: "gone" });
+		} finally {
+			await cleanup(h);
+		}
+	});
+
 	test("corrupt pending proposals fail the approval and attention requests rather than disappear", async () => {
 		const h = harness();
 		try {
@@ -131,12 +325,41 @@ describe("app approval routes", () => {
 		}
 	});
 
+	test("Needs-you names the right delivery check for an unresolved send", async () => {
+		const h = harness();
+		try {
+			const queue = (subject: string, sender?: { address: string; id: string }) => h.outbox.queue({
+				to: ["recipient@example.test"], subject, body: "hello", address: { target: "app/chat-01" },
+				...(sender === undefined ? {} : { sender }),
+			}, NOW);
+			const gmail = queue("Gmail report");
+			const mailbox = queue("Mailbox report", { address: "goblin@example.test", id: "a".repeat(64) });
+			expect(h.outbox.claimSend(gmail.id)).toBe(true);
+			expect(h.outbox.claimSend(mailbox.id)).toBe(true);
+			const response = await h.call("/api/app/attention");
+			expect(response.status).toBe(200);
+			const body = await response.json() as AppAttentionResponse;
+			const detail = (id: number) => body.items.find((item) => item.id === `mail-approval:${id}`)?.detail;
+			expect(detail(gmail.id)).toContain("check Gmail Sent");
+			expect(detail(mailbox.id)).toContain("verify delivery with the recipient or mail host");
+			expect(detail(mailbox.id)).not.toContain("Gmail");
+			const cards = await h.call("/api/app/approvals");
+			expect(cards.status).toBe(200);
+			const { mail } = await cards.json() as AppApprovalsResponse;
+			for (const id of [gmail.id, mailbox.id]) {
+				const check = mail.find((row) => row.id === id)?.sendCheck;
+				expect(check).toBeDefined();
+				expect(detail(id)).toContain(check!);
+			}
+		} finally {
+			await cleanup(h);
+		}
+	});
+
 	test("an ambiguous send answers unknown — check Sent mail, not a race", async () => {
 		const h = harness({
-			sender: {
-				send: async () => {
-					throw new AmbiguousSendError("the send response was lost", new Error("gmail: HTTP 502"));
-				},
+			send: async () => {
+				throw new AmbiguousSendError("the send response was lost", new Error("gmail: HTTP 502"));
 			},
 		});
 		try {

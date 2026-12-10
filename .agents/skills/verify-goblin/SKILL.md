@@ -27,13 +27,36 @@ Each instance gets:
 
 - Its own `GOBLIN_HOME` and `HOME` under `/tmp/goblin-verify/<name>`, created empty.
 - A free loopback port.
-- A scripted fake model that replies `verify-reply: <last user message>`. A marker in the message makes it do more, with the real tools: `[agent <task>]` starts a subagent, `[delegate <harness> <cwd> <task>]` a delegation, `[post <text>]` a post, `[ask <question>|<option>|<option>]` opens a question (omit options for a free-text answer), `[ask-close <id>]` closes a question, `[pass_fill <ref> <target> [session]]` calls the pass_fill tool then replies with its result, `[slow]` a 16 s reply. Read `scripts/fake-model.ts` for all of them before you say that something cannot be driven.
+- A scripted fake model that replies `verify-reply: <last user message>`. A marker in the message makes it do more, with the real tools: `[agent <task>]` starts a subagent, `[delegate <harness> <cwd> <task>]` a delegation, `[post <text>]` a post, `[ask <question>|<option>|<option>]` opens a question (omit options for a free-text answer), `[ask-close <id>]` closes a question, `[pass_fill <ref> <target> [session]]` calls the pass_fill tool then replies with its result, `[slow]` a 16 s reply, `[hold]` keeps a turn busy until Stop, and `[tool <name> <json>]` calls any tool with those exact arguments and replies with its result, cut at 2000 characters. `[handover <bot>|<body>]` sends the body to the named bot. The body can contain complete `[tool <name> <json>]` markers for the receiving bot to run; each one is read whole, so brackets in its JSON do not close the handover. Anywhere else in the body, the first `]` closes it. Read `scripts/fake-model.ts` for all of them before you say that something cannot be driven.
 - A minimal environment. The checkout's `.env` is not loaded.
 - Telegram, TTS, memory, delegation and mail off.
 
 Several instances can run side by side. It does still fetch public model catalogs at boot.
 
 A real model turn needs a real key. Add it under Settings → Accounts & keys in the throwaway instance. Only the operator does this, and only if the change depends on it. Never copy keys or `auth.jsonl` from the real home.
+
+## Mailbox checks
+
+Use `GOBLIN_VERIFY_MAILBOX=1 bun run try <name>` for the
+[loopback IMAP and SMTP fixture](features/mail.md#goblins-own-address).
+Without a fixture or operator configuration, mail is off. The fixture
+needs no real mail host or session bus.
+
+Only for an operator-approved live check of Goblin's dedicated mailbox:
+
+```sh
+GOBLIN_TRY_MAILBOX=1 bun run try <name>
+```
+
+This opt-in passes the session bus addresses and copies only the `pass-keys`
+profile metadata into the throwaway `HOME`. It does not configure a mailbox,
+copy credentials, or contact the mail host by itself. The operator adds the
+dedicated mailbox settings to the throwaway `goblin.json5` and the
+`!pass-keys get goblin-dev GOBLIN_MAILBOX_PASSWORD` command reference to the
+throwaway `auth.jsonl`, then runs `bun run try restart <name>`. Never copy the
+real `auth.jsonl` or a password. Restart keeps the opt-in for that instance;
+`bun run try down <name>` ends the check. Do not combine the opt-in with the
+mail fixtures.
 
 ## Real state
 
@@ -55,6 +78,12 @@ bun run try status <name>
 ```
 
 Read-only. It checks both processes are ours, the home isn't the real one, the checkout path, commit and clean/dirty state still match, and the app and API answer. Run it first whenever something looks off. A checkout mismatch means the instance is stale; the next `try <name>` automatically restarts it.
+
+```sh
+bun run try restart <name> [--kill]
+```
+
+Stops goblin and starts it again on the same home and data; the fake model keeps running. It runs the current checkout's code, so it also tests an upgrade. `--kill` sends SIGKILL instead, to test crash recovery. The old logs stay as `goblin.stdout.<n>` and `goblin.stderr.<n>` in the home. It needs the instance's fake model to be alive: after `try down` or a dead fake model, start fresh with `bun run try <name>`.
 
 ## Drive
 
@@ -111,7 +140,7 @@ bun run try <name>
 
 The operator can open the URL directly in a browser on this machine. Tell them what to click first.
 
-Before you send a URL, put in the data the feature needs (projects, chats, notes) and screenshot that exact URL. A restart after a new commit starts with an empty home, so add the data again after every restart. A URL to an empty app is not a way to try it (2026-11-22).
+Before you send a URL, put in the data the feature needs (projects, chats, notes) and screenshot that exact URL. `try <name>` after a new commit starts with an empty home, so add the data again after it; `try restart <name>` keeps the home and the data. A URL to an empty app is not a way to try it (2026-11-22).
 
 ## Cleanup
 

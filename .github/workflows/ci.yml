@@ -27,6 +27,19 @@ jobs:
       - run: bun run lint
       - run: python3 -m unittest discover -s deploy/memory -t deploy/memory
 
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install Android SDK packages
+        run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-37.0" "build-tools;37.0.0"
+      - run: bash apk/test-build.sh
+
   # Each shard runs its files across the runner's cores (--parallel).
   # test-timings.json balances shards by measured time; each shard
   # uploads its fresh timings; scripts/refresh-test-timings.sh merges

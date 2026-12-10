@@ -301,6 +301,18 @@ describe("http door", () => {
 		}
 	});
 
+	test("a settings save with customModels: [] clears the stored custom models", async () => {
+		const { http, post, configRef } = setup();
+		try {
+			configRef.current = { ...baseConfig, customModels: ["zai/custom"] };
+			const res = await post({ customModels: [] });
+			expect(res.status).toBe(200);
+			expect(configRef.current.customModels ?? []).toEqual([]);
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("a post-write apply failure reports that the settings were saved, not invalid", async () => {
 		useHome("goblin-http-");
 		const configRef = { current: { ...baseConfig } };
@@ -1477,7 +1489,7 @@ describe("app deep links (Notes)", () => {
 				const idPaths = [
 					"/app/c/spun-1_valid",
 					"/app/c/spun-1_valid/window",
-					`/app/p/${crypto.randomUUID()}`,
+					`/app/b/${crypto.randomUUID()}`,
 					`/app/n/${crypto.randomUUID()}`,
 				];
 				for (const path of [...pagePaths, ...idPaths]) {
@@ -1494,6 +1506,8 @@ describe("app deep links (Notes)", () => {
 					"/app/c/valid/extra",
 					"/app/c/valid/window/",
 					"/app/p/valid/window",
+					"/app/p/valid",
+					"/app/projects",
 					"/app/n/valid/window",
 					"/app/c//window",
 				]) {

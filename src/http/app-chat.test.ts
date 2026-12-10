@@ -1,3 +1,4 @@
+import { seedLegacyProject, seedLegacyProjectNote } from "../testkit/legacy-project.ts";
 import { describe, expect, test } from "bun:test";
 import { createOpenAI } from "@ai-sdk/openai";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -6,12 +7,14 @@ import type { Message } from "../message.ts";
 import { sendFileTool } from "../agent/tools/send.ts";
 import { speakTool } from "../agent/tools/speak.ts";
 import { CHAT_NOTE_NOTICE_PART } from "../chat-note-pins.ts";
+import { appAddress } from "../conversation-address.ts";
 import { setLogFile } from "../log.ts";
 import type { TurnDone } from "../turn/sink.ts";
 import { sdkScript } from "../testkit/turn-script-sdk.ts";
 import { claudeScript } from "../testkit/turn-script-claude.ts";
 import { deferred, sleep, tmpDir, waitUntil } from "../testkit.ts";
 import type { AppChannelDeps } from "./app-shared.ts";
+import type { AppBot, AppRollResponse } from "./app-wire.ts";
 import { APP_TOKEN_NAME, createAndChat, setup } from "./app-testing.ts";
 
 const adapters = [sdkScript, claudeScript] as const;
@@ -19,6 +22,41 @@ const engineName = (make: (typeof adapters)[number]) =>
 	make === sdkScript ? "ai-sdk" : "claude-code";
 
 describe("app chat", () => {
+	test("asking for a bot preserves the frozen main chat and sends only after an explicit fresh start", async () => {
+		const { http, call, store, configRef, runtime } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const first = store.rollApp(configRef.current);
+			store.append(first.id, [{ id: "existing", role: "user", parts: [{ type: "text", text: "existing chat" }] }]);
+			const text = "unchanged sent prompt";
+			store.savePromptSnapshot(first.id, text, ["SOUL.md"]);
+			const ask = () => call("/api/app/chat", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					rolling: true,
+					requireBotTool: true,
+					message: { id: "request-bot", role: "user", parts: [{ type: "text", text: "New bot: Keep a log" }] },
+				}),
+			});
+			const refused = await ask();
+			expect(refused.status).toBe(409);
+			expect(await refused.json()).toMatchObject({ error: expect.stringContaining("choose New conversation") });
+			expect(store.appRollChain(50).map((chat) => chat.id)).toEqual([first.id]);
+			expect(store.history(first.id).map((message) => message.id)).toEqual(["existing"]);
+			expect(store.promptSnapshot(first.id)?.text).toBe(text);
+			const manual = await call("/api/app/rolling/roll", { method: "POST" });
+			expect(manual.ok).toBe(true);
+			const second = store.currentAppRoll()!;
+			expect(second.id).not.toBe(first.id);
+			const accepted = await ask();
+			expect(accepted.status).toBe(202);
+			expect(await accepted.json()).toMatchObject({ conversationId: second.id, rolled: false });
+		} finally {
+			http.stop();
+			await runtime.shutdown();
+			store.close();
+		}
+	});
 	test("rolling roll is refused while the latest roll's turn runs", async () => {
 		const entered = deferred<void>();
 		const gate = deferred<void>();
@@ -111,6 +149,56 @@ describe("app chat", () => {
 			expect(get.status).toBe(405);
 			expect(await get.json()).toEqual({ error: "method" });
 			expect((await call("/api/app/rolling/roll", { method: "POST" }, null)).status).toBe(401);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("the first rolling send mints its roll and pins together, refusing unpinnable notes and pins once a roll exists", async () => {
+		const { http, call, store, notes } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const send = (id: string, extra: Record<string, unknown>) =>
+				call("/api/app/chat", {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ rolling: true, ...extra, message: { id, role: "user", parts: [{ type: "text", text: id }] } }),
+				});
+			const project = seedLegacyProject(store.db, { name: "Private project" });
+			const privateNote = seedLegacyProjectNote(store.db, { projectId: project.id, title: "Private" });
+			const archived = notes.create({ title: "Old" });
+			notes.setArchived(archived.id, true);
+			const note = notes.create({ title: "Reading list" });
+
+			const refused = await send("refused", { pinnedNoteIds: [note.id, privateNote.id, archived.id] });
+			expect(refused.status).toBe(409);
+			expect(await refused.json()).toMatchObject({ noteIds: [privateNote.id, archived.id] });
+			expect(store.currentAppRoll()).toBeNull();
+
+			expect((await send("dupes", { pinnedNoteIds: [note.id, note.id] })).status).toBe(422);
+			expect((await send("first", { pinnedNoteIds: [note.id] })).status).toBe(202);
+			const roll = store.currentAppRoll();
+			expect(roll).not.toBeNull();
+			await waitUntil(() => store.history(roll!.id).length === 2, "first rolling reply");
+			const notice = store.history(roll!.id)[0]?.parts.find((part) => part.type === CHAT_NOTE_NOTICE_PART);
+			expect(JSON.stringify(notice)).toContain(note.id);
+			const pins = (await (await call(`/api/app/conversations/${roll!.id.slice(4)}/note-pins`)).json()) as { pins: { id: string }[] };
+			expect(pins.pins.map(({ id }) => id)).toEqual([note.id]);
+
+			const lateStage = await send("late", { pinnedNoteIds: [note.id] });
+			expect(lateStage.status).toBe(409);
+			expect(store.currentAppRoll()?.id).toBe(roll!.id);
+			expect(store.history(roll!.id)).toHaveLength(2);
+
+			const notRolling = await call("/api/app/chat", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					conversationId: roll!.id,
+					pinnedNoteIds: [note.id],
+					message: { id: "later", role: "user", parts: [{ type: "text", text: "later" }] },
+				}),
+			});
+			expect(notRolling.status).toBe(422);
 		} finally {
 			http.stop();
 		}
@@ -342,6 +430,170 @@ describe("app chat", () => {
 		}
 	});
 
+	test("a bot main chat uses the shared roll rule without rewriting its previous conversation", async () => {
+		const checks: string[] = [];
+		const model = sdkScript();
+		const replies = ["first reply", "inside-gap reply", "same-subject reply", "fresh reply", "latest reply"] as const;
+		for (const text of replies) model.script({ kind: "reply", parts: [{ type: "text", text }] });
+		const { http, call, store, configRef, runtime } = setup({
+			token: APP_TOKEN_NAME,
+			scriptedModel: model,
+			gate: () => ({
+				decide: async (state) => {
+					if (typeof state !== "string") throw new Error("expected a serialized follow-up state");
+					const { next } = JSON.parse(state) as { next: string };
+					checks.push(next);
+					return { answers: { follow_up: next === "new subject" ? 0.1 : 0.9 }, inputTokens: 1, cost: 0 };
+				},
+			}),
+		});
+		const json = { "content-type": "application/json" };
+		const send = (conversationId: string, text: string) => call("/api/app/chat", {
+			method: "POST", headers: json,
+			body: JSON.stringify({ conversationId, message: { id: text, role: "user", parts: [{ type: "text", text }] } }),
+		});
+		const expectReply = async (conversationId: string, length: number, text: string) => {
+			await waitUntil(() => !runtime.busy(conversationId) && store.history(conversationId).length === length, text);
+			expect(store.history(conversationId).at(-1)).toMatchObject({
+				role: "assistant",
+				parts: expect.arrayContaining([expect.objectContaining({ type: "text", text })]),
+			});
+		};
+		try {
+			const first = store.resolve(appAddress("bot-main"), "/workshop", configRef.current);
+			const littleGoblin = store.rollApp(configRef.current);
+			const conversion = await call("/api/app/conversations/bot-main/convert-to-bot", {
+				method: "POST", headers: json, body: JSON.stringify({ name: "Workshop" }),
+			});
+			expect(conversion.status).toBe(201);
+			const bot = (await conversion.json()) as AppBot;
+			const settings = await call(`/api/app/bots/${bot.id}`, {
+				method: "PATCH", headers: json, body: JSON.stringify({ model: "zai/next" }),
+			});
+			expect(settings.status).toBe(200);
+			const snapshot = { text: "Frozen instructions and memory.", sources: ["bot", "MEMORY.md"] };
+			store.savePromptSnapshot(first.id, snapshot.text, snapshot.sources);
+
+			expect((await send(first.id, "first subject")).status).toBe(202);
+			await expectReply(first.id, 2, replies[0]);
+			expect((await send(first.id, "inside the gap")).status).toBe(202);
+			await expectReply(first.id, 4, replies[1]);
+			expect(checks).toEqual([]);
+
+			configRef.current.telegram.dmGapMinutes = 0;
+			expect((await send(first.id, "same subject")).status).toBe(202);
+			await expectReply(first.id, 6, replies[2]);
+			const previous = store.history(first.id);
+			const response = await send(first.id, "new subject");
+			expect(response.status).toBe(202);
+			const rolled = (await response.json()) as AppRollResponse;
+			expect(rolled).toMatchObject({ rolled: true });
+			expect(rolled.conversationId).not.toBe(first.id);
+			await expectReply(rolled.conversationId, 2, replies[3]);
+
+			expect(checks).toEqual(["same subject", "new subject"]);
+			expect(store.history(first.id)).toEqual(previous);
+			expect(store.promptSnapshot(first.id)).toEqual(snapshot);
+			expect(store.get(first.id)?.model).toBe("zai/m");
+			expect(store.get(rolled.conversationId)?.model).toBe("zai/next");
+			expect(store.history(rolled.conversationId).filter(({ role }) => role === "user").map(({ id }) => id)).toEqual(["new subject"]);
+			const prompts = model.requests().map((prompt) => JSON.parse(prompt) as unknown[]);
+			expect(prompts[2]?.slice(0, prompts[1]?.length)).toEqual(prompts[1]);
+			expect(model.requests()[3]).not.toContain("first subject");
+			expect(store.currentAppRoll()?.id).toBe(littleGoblin.id);
+			expect(await (await call("/api/app/conversations")).json()).toMatchObject({
+				bots: [{ id: bot.id, folder: expect.stringContaining(`/bots/${bot.id}`), mainConversationId: rolled.conversationId, previousMainConversationIds: [first.id], sideConversationIds: [], canMoveBack: false }],
+			});
+			expect((await call("/api/app/conversations/bot-main/note-pins")).status).toBe(404);
+			expect((await call(`/api/app/conversations/${rolled.conversationId.slice(4)}/note-pins`)).status).toBe(200);
+
+			configRef.current.telegram.dmGapMinutes = 45;
+			const fromHistory = await send(first.id, "in the latest conversation");
+			expect(fromHistory.status).toBe(202);
+			expect(await fromHistory.json()).toMatchObject({ conversationId: rolled.conversationId, rolled: false });
+			await expectReply(rolled.conversationId, 4, replies[4]);
+			expect(store.history(first.id)).toEqual(previous);
+		} finally {
+			http.stop();
+			await runtime.shutdown();
+			store.close();
+		}
+	});
+
+	for (const competingAction of ["roll", "move-back"] as const) {
+		test(`bot main routing rechecks ownership and destination after a concurrent ${competingAction}`, async () => {
+			const checking = deferred();
+			const checked = deferred();
+			const running = deferred();
+			const finish = deferred();
+			const model = sdkScript();
+			model.script({ kind: "hold", parts: [], entered: () => running.resolve(), gate: finish.promise });
+			const { http, call, store, configRef, runtime } = setup({
+				token: APP_TOKEN_NAME,
+				scriptedModel: model,
+				gate: () => ({
+					decide: async () => {
+						checking.resolve();
+						await checked.promise;
+						return { answers: { follow_up: 0.1 }, inputTokens: 1, cost: 0 };
+					},
+				}),
+			});
+			try {
+				const first = store.resolve(appAddress("bot-race"), "/workshop", configRef.current);
+				store.append(first.id, [
+					{ id: "u1", role: "user", parts: [{ type: "text", text: "old subject" }] },
+					{ id: "a1", role: "assistant", parts: [{ type: "text", text: "old reply" }] },
+				]);
+				const before = store.history(first.id);
+				const headers = { "content-type": "application/json" };
+				const conversion = await call("/api/app/conversations/bot-race/convert-to-bot", {
+					method: "POST", headers, body: JSON.stringify({ name: "Workshop" }),
+				});
+				expect(conversion.status).toBe(201);
+				const bot = (await conversion.json()) as AppBot;
+				configRef.current.telegram.dmGapMinutes = 0;
+				const sending = call("/api/app/chat", {
+					method: "POST", headers, body: JSON.stringify({
+						conversationId: first.id,
+						message: { id: "u2", role: "user", parts: [{ type: "text", text: "new subject" }] },
+					}),
+				});
+				await checking.promise;
+				const path = `/api/app/bots/${bot.id}/${competingAction}`;
+				const action = () => call(path, { method: "POST", headers, body: "{}" });
+				const competed = await action();
+				expect(competed.status).toBe(200);
+				if (competingAction === "roll") {
+					const rolled = (await competed.json()) as AppRollResponse;
+					expect(rolled.rolled).toBe(true);
+					expect(rolled.conversationId).not.toBe(first.id);
+					expect(await (await action()).json()).toEqual({ conversationId: rolled.conversationId, rolled: false });
+					checked.resolve();
+					const sent = await sending;
+					expect(sent.status).toBe(202);
+					expect(await sent.json()).toMatchObject({ conversationId: rolled.conversationId, rolled: false });
+					await running.promise;
+					expect((await action()).status).toBe(409);
+					expect(await (await call("/api/app/conversations")).json()).toMatchObject({
+						bots: [{ id: bot.id, mainConversationId: rolled.conversationId, previousMainConversationIds: [first.id] }],
+					});
+				} else {
+					checked.resolve();
+					expect((await sending).status).toBe(404);
+					expect(model.calls()).toBe(0);
+				}
+				expect(store.history(first.id)).toEqual(before);
+			} finally {
+				checked.resolve();
+				finish.resolve();
+				http.stop();
+				await runtime.shutdown();
+				store.close();
+			}
+		});
+	}
+
 	test("rolling chat refuses a conversation id, retry, edit, or missing message", async () => {
 		const { http, call } = setup({ token: APP_TOKEN_NAME });
 		const message = { id: "invalid-roll", role: "user", parts: [{ type: "text", text: "hi" }] };
@@ -513,6 +765,153 @@ describe("app chat", () => {
 			await good.text();
 			await waitUntil(() => store.history("app/poison-01").length === 2, "good turn settles");
 			expect(store.history("app/poison-01").map((m) => m.role)).toEqual(["user", "assistant"]);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("a client file part is refused at the boundary, not stored", async () => {
+		const { http, call, store, configRef } = setup({ token: APP_TOKEN_NAME });
+		const filePart = (url: string, extra: Record<string, unknown> = {}) => ({
+			type: "file",
+			mediaType: "text/plain",
+			url,
+			filename: "ref.txt",
+			...extra,
+		});
+		const send = (id: string, part: Record<string, unknown>, rolling = false) =>
+			call("/api/app/chat", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					...(rolling ? { rolling: true } : { conversationId: "app/file-url-01" }),
+					message: { id, role: "user", parts: [{ type: "text", text: "see" }, part] },
+				}),
+			});
+		try {
+			await call("/api/app/conversations", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ id: "file-url-01" }),
+			});
+			store.rollApp(configRef.current);
+			const rolls = store.appRollChain(50).map((chat) => chat.id);
+			const refused = [
+				filePart("https://example.invalid/x.txt"),
+				filePart("file:///etc/hostname"),
+				filePart("data:text/plain;base64,aGVsbG8="),
+				filePart("data:application/json;base64,aGVsbG8="),
+				filePart("data:text/plain;base64,aaaaaa aaaaaaa aaaaaa aaa"),
+				filePart("data:text/plain;base64,aGVsbG8=", { providerReference: { nope: { fileId: "x" } } }),
+				{ type: "file", mediaType: "image/png", url: "data:image/png;base64,iVBORw0KGgo=" },
+			];
+			for (const [i, part] of refused.entries()) {
+				for (const rolling of [false, true]) {
+					const res = await send(`m-refused-${i}-${rolling}`, part, rolling);
+					expect(res.status).toBe(422);
+					expect(((await res.json()) as { error: string }).error).toContain(
+						"file parts are not accepted: upload the file with POST /api/app/attachments",
+					);
+				}
+			}
+			const steering = { type: "steering-message", id: "s-1", parts: [filePart("data:text/plain;base64,aGVsbG8=")] };
+			for (const rolling of [false, true]) {
+				const res = await send(`m-steering-${rolling}`, steering, rolling);
+				expect(res.status).toBe(422);
+				expect(((await res.json()) as { error: string }).error).toContain("steering-message parts are not accepted");
+			}
+			await sleep(300);
+			expect(store.history("app/file-url-01")).toEqual([]);
+			expect(store.appRollChain(50).map((chat) => chat.id)).toEqual(rolls);
+			expect(store.history(rolls[0]!)).toEqual([]);
+			const next = await call("/api/app/chat", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					conversationId: "app/file-url-01",
+					message: { id: "m-next", role: "user", parts: [{ type: "text", text: "hi" }] },
+				}),
+			});
+			expect(next.status).toBe(202);
+			await next.text();
+			await waitUntil(() => store.history("app/file-url-01").length === 2, "next turn settles");
+			expect(store.history("app/file-url-01").map((m) => m.role)).toEqual(["user", "assistant"]);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("an edit keeps a file part the edited message already has, and refuses a new one", async () => {
+		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
+		const url = "data:text/plain;base64,aGVsbG8=";
+		const edit = (editMessageId: string, id: string, part: Record<string, unknown>) =>
+			call("/api/app/chat", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					conversationId: "app/file-edit-01",
+					editMessageId,
+					message: { id, role: "user", parts: [{ type: "text", text: "read it again" }, part] },
+				}),
+			});
+		try {
+			await call("/api/app/conversations", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ id: "file-edit-01" }),
+			});
+			store.append("app/file-edit-01", [
+				{
+					id: "m-old",
+					role: "user",
+					parts: [
+						{ type: "text", text: "read this" },
+						{ type: "file", mediaType: "text/plain", url, filename: "old.txt" },
+					],
+				},
+			]);
+			const kept = await edit("m-old", "m-new", {
+				type: "file",
+				mediaType: "text/plain",
+				url,
+				filename: "renamed.txt",
+				providerReference: { nope: { fileId: "x" } },
+			});
+			expect(kept.status).toBe(202);
+			await kept.text();
+			await waitUntil(() => store.history("app/file-edit-01").length === 2, "edited turn settles");
+			const edited = store.history("app/file-edit-01")[0]!;
+			expect(edited.id).toBe("m-new");
+			expect(edited.parts[1]).toEqual({ type: "file", mediaType: "text/plain", url, filename: "old.txt" });
+			const before = store.history("app/file-edit-01");
+			const twice = await call("/api/app/chat", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					conversationId: "app/file-edit-01",
+					editMessageId: "m-new",
+					message: {
+						id: "m-twice",
+						role: "user",
+						parts: [
+							{ type: "text", text: "twice" },
+							{ type: "file", mediaType: "text/plain", url },
+							{ type: "file", mediaType: "text/plain", url },
+						],
+					},
+				}),
+			});
+			expect(twice.status).toBe(422);
+			expect(((await twice.json()) as { error: string }).error).toContain("file parts are not accepted");
+			for (const part of [
+				{ type: "file", mediaType: "text/plain", url: "data:text/plain;base64,aGk=" },
+				{ type: "file", mediaType: "application/json", url },
+			]) {
+				const res = await edit("m-new", "m-newer", part);
+				expect(res.status).toBe(422);
+				expect(((await res.json()) as { error: string }).error).toContain("file parts are not accepted");
+			}
+			expect(store.history("app/file-edit-01")).toEqual(before);
 		} finally {
 			http.stop();
 		}
@@ -1439,6 +1838,9 @@ describe("app chat", () => {
 			ensurePublicKey: () => Promise.resolve("public"),
 			register: () => Promise.resolve({ endpointHash: "hash" }),
 			unregister: () => true,
+			androidStatus: () => ({ configured: false, registered: false }),
+			registerAndroid: () => {},
+			unregisterAndroid: () => false,
 			notifyDone: (conv, done) => {
 				pushed.push({ conversation: conv.id, done });
 				return Promise.resolve();
@@ -1478,6 +1880,9 @@ describe("app chat", () => {
 			ensurePublicKey: () => Promise.resolve("public"),
 			register: () => Promise.resolve({ endpointHash: "hash" }),
 			unregister: () => true,
+			androidStatus: () => ({ configured: false, registered: false }),
+			registerAndroid: () => {},
+			unregisterAndroid: () => false,
 			notifyDone: (conv) => {
 				pushed.push(conv.id);
 				return Promise.resolve();
@@ -1744,6 +2149,107 @@ describe("app chat edit (rewind)", () => {
 			await both.text();
 			unsubscribe();
 		} finally {
+			http.stop();
+		}
+	});
+});
+
+describe("sends racing a delete", () => {
+	const json = (body: unknown) => ({
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(body),
+	});
+
+	test("a send held in transcription is refused, not submitted, when its chat is deleted meanwhile", async () => {
+		const entered = deferred<void>();
+		const release = deferred<void>();
+		const { http, call, store, runtime } = setup({
+			token: APP_TOKEN_NAME,
+			transcribe: async () => {
+				entered.resolve();
+				await release.promise;
+				return "spoken words here";
+			},
+		});
+		try {
+			await call("/api/app/conversations", json({ id: "chat-01" }));
+			const form = new FormData();
+			form.append("file", new Blob([new Uint8Array([1, 2, 3])], { type: "audio/ogg" }), "note.ogg");
+			const { ref } = (await (await call("/api/app/attachments", { method: "POST", body: form })).json()) as {
+				ref: Record<string, unknown>;
+			};
+			const send = call("/api/app/chat", json({
+				conversationId: "app/chat-01",
+				message: { id: "m1", role: "user", parts: [{ type: "data-attachment", data: { ...ref, speech: true } }] },
+			}));
+			await entered.promise;
+			const del = await call("/api/app/conversations/chat-01", { method: "DELETE" });
+			expect(del.status).toBe(200);
+			release.resolve();
+			const res = await send;
+			const body = (await res.json()) as Record<string, unknown>;
+			await sleep(300);
+			expect({ status: res.status, body, row: store.get("app/chat-01"), busy: runtime.busy("app/chat-01") }).toEqual({
+				status: 404,
+				body: { error: "no such conversation" },
+				row: null,
+				busy: false,
+			});
+		} finally {
+			release.resolve();
+			http.stop();
+		}
+	});
+
+	test("a rolling send held at the follow-up check still lands when its chat is deleted meanwhile", async () => {
+		const entered = deferred<void>();
+		const release = deferred<void>();
+		const { http, call, store, runtime, configRef } = setup({
+			token: APP_TOKEN_NAME,
+			gate: () => ({
+				decide: async () => {
+					entered.resolve();
+					await release.promise;
+					return { answers: { follow_up: 1 }, inputTokens: null, cost: null };
+				},
+			}) as never,
+		});
+		try {
+			configRef.current.telegram.dmGapMinutes = 0;
+			const first = await call("/api/app/chat", json({
+				rolling: true,
+				message: { id: "m1", role: "user", parts: [{ type: "text", text: "hi" }] },
+			}));
+			expect(first.status).toBe(202);
+			await sleep(500);
+			const current = store.currentAppRoll()!.id;
+
+			const send = call("/api/app/chat", json({
+				rolling: true,
+				message: { id: "m2", role: "user", parts: [{ type: "text", text: "again" }] },
+			}));
+			await entered.promise;
+			expect((await call(`/api/app/conversations/${current.slice(4)}`, { method: "DELETE" })).status).toBe(200);
+			release.resolve();
+			const res = await send;
+			const body = (await res.json()) as Record<string, unknown>;
+			await sleep(500);
+			const landed = store.currentAppRoll()?.id;
+			expect({
+				status: res.status,
+				body,
+				landedIn: landed ?? null,
+				busy: runtime.busyConversations(),
+			}).toEqual({
+				status: 202,
+				body: { submitted: true, conversationId: landed ?? null, rolled: true },
+				landedIn: landed ?? null,
+				busy: [],
+			});
+			expect(landed === undefined ? [] : store.history(landed).map((m) => m.role)).toEqual(["user", "assistant"]);
+		} finally {
+			release.resolve();
 			http.stop();
 		}
 	});

@@ -230,27 +230,95 @@ export function outputSummary(output: unknown): string | null {
 	return null;
 }
 
-function cycleGuard(): (this: unknown, key: string, value: unknown) => unknown {
-	const path: unknown[] = [];
-	const onPath = new Set<unknown>();
-	return function (this: unknown, _key: string, value: unknown): unknown {
-		while (path.length > 0 && path.at(-1) !== this) onPath.delete(path.pop());
+const MORE = "\n[… more]";
+
+const isSkipped = (value: unknown): boolean =>
+	value === undefined || typeof value === "function" || typeof value === "symbol";
+
+function prettyJson(value: unknown, max: number): string {
+	const parts: string[] = [];
+	const stack: unknown[] = [];
+	let length = 0;
+	let stopped = false;
+
+	const emit = (text: string): void => {
+		if (stopped) return;
+		parts.push(text);
+		length += text.length;
+		if (length > max) stopped = true;
+	};
+
+	const quoted = (text: string): string =>
+		JSON.stringify(text.length > max ? text.slice(0, max + 1) : text) ?? '""';
+
+	const resolve = (value: unknown, key: string): unknown => {
 		if (typeof value === "object" && value !== null) {
-			if (onPath.has(value)) throw new TypeError("cyclic value");
-			path.push(value);
-			onPath.add(value);
+			const toJSON = (value as Record<string, unknown>).toJSON;
+			if (typeof toJSON === "function") value = toJSON.call(value, key);
+		}
+		if (value instanceof Number || value instanceof String || value instanceof Boolean) {
+			return value.valueOf();
 		}
 		return value;
 	};
+
+	const write = (value: unknown, depth: number): void => {
+		if (stopped) return;
+		if (typeof value === "bigint") throw new TypeError("BigInt");
+		if (typeof value === "string") {
+			emit(quoted(value));
+			return;
+		}
+		if (typeof value === "number") {
+			emit(Number.isFinite(value) ? String(value) : "null");
+			return;
+		}
+		if (isSkipped(value)) {
+			emit(depth === 0 ? "" : "null");
+			return;
+		}
+		if (typeof value !== "object" || value === null) {
+			emit(String(value));
+			return;
+		}
+		if (stack.includes(value)) throw new TypeError("cyclic value");
+		const array = Array.isArray(value);
+		const source = value as Record<string, unknown>;
+		const keys = array ? null : Object.keys(source);
+		const count = keys === null ? (value as unknown[]).length : keys.length;
+		const keyAt = (i: number): string => keys === null ? String(i) : (keys[i] ?? "");
+		stack.push(value);
+		let opened = false;
+		for (let i = 0; i < count && !stopped; i++) {
+			const k = keyAt(i);
+			const v = resolve(source[k], k);
+			if (!array && isSkipped(v)) continue;
+			if (opened) emit(",");
+			if (!opened) {
+				emit(array ? "[" : "{");
+				opened = true;
+			}
+			emit(`\n${"  ".repeat(depth + 1)}${array ? "" : `${quoted(k)}: `}`);
+			write(v, depth + 1);
+		}
+		if (!opened) emit(array ? "[]" : "{}");
+		else emit(`\n${"  ".repeat(depth)}${array ? "]" : "}"}`);
+		stack.pop();
+	};
+
+	write(resolve(value, ""), 0);
+	if (stopped) return `${parts.join("").slice(0, max)}${MORE}`;
+	return parts.join("");
 }
 
 /** Compact JSON for the generic detail panes — capped, never throwing. */
 export function shortJson(value: unknown, max = 4000): string {
+	if (typeof value === "string") return clipHead(value === "" ? "(empty)" : value, max);
 	let s: string;
 	try {
-		s = typeof value === "string" ? value : (JSON.stringify(value, cycleGuard(), 2) ?? "");
+		s = prettyJson(value, max);
 	} catch {
 		s = "(unprintable)";
 	}
-	return clipHead(s === "" ? "(empty)" : s, max);
+	return s === "" ? "(empty)" : s;
 }

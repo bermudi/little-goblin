@@ -28,6 +28,8 @@ import { liveThoughtLine } from "./liveThoughtLine.ts";
 import { LiveWork } from "./LiveWork.tsx";
 import { UiPart } from "../ui/UiPart.tsx";
 import { AskCard } from "./AskCard.tsx";
+import { computerSpawnOf, DesktopCard } from "./DesktopCard.tsx";
+import { SecretRequestCard } from "./SecretRequestCard.tsx";
 import type { AttachmentRef } from "../../../src/agent/attachments.ts";
 import { hasInlineParts, inlineChipLabel, isInlinePart } from "../../../src/inline-parts.ts";
 import { fetchAttachmentUrl } from "./attachmentUrl.ts";
@@ -41,8 +43,11 @@ import {
 
 type ActivityPart = ToolUIPart | DynamicToolUIPart | ReasoningUIPart;
 type SentChip = Exclude<Chip, QuoteChip>;
-function isOpenAskPart(part: UIMessage["parts"][number]): boolean {
-  if (!isToolUIPart(part) || getToolName(part) !== "ask") return false;
+function isRequestPart(part: UIMessage["parts"][number]): boolean {
+  if (!isToolUIPart(part)) return false;
+  const tool = getToolName(part);
+  if (tool === "request_secret") return true;
+  if (tool !== "ask") return false;
   const input = part.input as { action?: unknown } | undefined;
   return input?.action === "open";
 }
@@ -51,7 +56,7 @@ function isOpenAskPart(part: UIMessage["parts"][number]): boolean {
 // something in it.
 function isActivityPart(p: UIMessage["parts"][number]): boolean {
   return (
-    (isToolUIPart(p) && getToolName(p) !== "ui" && !isOpenAskPart(p)) ||
+    (isToolUIPart(p) && getToolName(p) !== "ui" && !isRequestPart(p)) ||
     (p.type === "reasoning" && p.text.trim() !== "")
   );
 }
@@ -595,7 +600,7 @@ export function hasUiPart(parts: UIMessage["parts"]): boolean {
 function MessagePartsView({
   parts,
   token,
-  noteProjectId,
+  conversationId,
   onAction,
   onOpenNote,
   clipFences,
@@ -608,8 +613,7 @@ function MessagePartsView({
 }: {
   parts: UIMessage["parts"];
   token?: string | null;
-  // The conversation's project — a note-card "New note" binds to it.
-  noteProjectId?: string | null | undefined;
+  conversationId?: string | undefined;
   // ui block actions (choices, form submits) post through the
   // caller's sendMessage; busy disables them while a turn runs.
   onAction?: ((text: string) => void) | undefined;
@@ -684,7 +688,6 @@ function MessagePartsView({
           chips={chipNodes}
           chipLabels={chipLabels}
           token={token}
-          noteProjectId={noteProjectId}
           onOpenNote={onOpenNote}
           streaming={streaming}
           clipFences={clipFences}
@@ -700,7 +703,7 @@ function MessagePartsView({
           <MessagePartsView
             parts={remaining}
             token={token ?? null}
-            noteProjectId={noteProjectId}
+            conversationId={conversationId}
             onAction={onAction}
             onOpenNote={onOpenNote}
             clipFences={clipFences}
@@ -715,11 +718,11 @@ function MessagePartsView({
       </>
     );
   }
-  const openAsks = parts.flatMap((part, index) =>
-    isOpenAskPart(part) && isToolUIPart(part) ? [{ part, index }] : [],
+  const requests = parts.flatMap((part, index) =>
+    isToolUIPart(part) && isRequestPart(part) ? [{ part, index }] : [],
   );
-  if (openAsks.length > 0) {
-    parts = parts.filter((part) => !(isOpenAskPart(part) && isToolUIPart(part)));
+  if (requests.length > 0) {
+    parts = parts.filter((part) => !isRequestPart(part));
   }
   const out: ReactNode[] = [];
   let liveDrawn = false;
@@ -735,7 +738,6 @@ function MessagePartsView({
           onAction={onAction}
           busy={busy}
           token={token}
-          noteProjectId={noteProjectId}
           onOpenNote={onOpenNote}
           messages={messages}
           streaming={streaming}
@@ -749,7 +751,7 @@ function MessagePartsView({
           ? (p.data as { kind?: unknown; id?: unknown })
           : null;
       if (
-        (data?.kind === "program" || data?.kind === "mail") &&
+        (data?.kind === "program" || data?.kind === "mail" || data?.kind === "bot") &&
         typeof data.id === "number"
       ) {
         out.push(
@@ -769,7 +771,7 @@ function MessagePartsView({
       while (j < parts.length) {
         const q = parts[j]!;
         if (isToolUIPart(q)) {
-          if (getToolName(q) === "ui" || isOpenAskPart(q)) break;
+          if (getToolName(q) === "ui" || isRequestPart(q)) break;
           run.push(q);
         } else if (q.type === "reasoning") {
           // Empty reasoning parts exist in history — providers that
@@ -811,10 +813,24 @@ function MessagePartsView({
               key={`media:${media.id}`}
               parts={media.parts}
               token={token ?? null}
-              noteProjectId={noteProjectId}
+              conversationId={conversationId}
               onOpenNote={onOpenNote}
             />,
           );
+        }
+        if (getToolName(q) === "agent" && q.state !== "output-error") {
+          const spawn = computerSpawnOf(q.input, q.state === "output-available" ? q.output : undefined);
+          if (spawn !== null) {
+            out.push(
+              <DesktopCard
+                key={`d:${q.toolCallId}`}
+                origin={q.toolCallId}
+                token={token ?? null}
+                desktop={spawn.desktop}
+                child={spawn.child}
+              />,
+            );
+          }
         }
         if (q.state !== "output-available") continue;
         // Published artifacts hoist out of the fold into cards — the
@@ -841,7 +857,6 @@ function MessagePartsView({
           key={i}
           text={p.text}
           token={token}
-          noteProjectId={noteProjectId}
           onOpenNote={onOpenNote}
           streaming={streaming}
           clipFences={clipFences}
@@ -897,11 +912,15 @@ function MessagePartsView({
   }
   if (working === true && !liveDrawn)
     out.push(<Activity key={`w${parts.length}`} parts={[]} live ended={ended} />);
-  for (const { part, index } of openAsks) {
-    if (!isToolUIPart(part)) continue;
+  for (const { part, index } of requests) {
+    const key = `request:${part.toolCallId === "" ? index : part.toolCallId}`;
+    if (getToolName(part) === "request_secret") {
+      out.push(<SecretRequestCard key={key} part={part} token={token ?? null} conversationId={conversationId ?? null} />);
+      continue;
+    }
     out.push(
       <AskCard
-        key={`ask:${part.toolCallId === "" ? index : part.toolCallId}`}
+        key={key}
         part={part}
         onAction={onAction}
         busy={busy === true}

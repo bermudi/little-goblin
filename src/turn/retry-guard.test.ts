@@ -66,7 +66,7 @@ describe("classifyRetry", () => {
 	});
 
 	test("an explicit legacy skip refuses even for a safe read", () => {
-		const v = classifyRetry("read_file", [
+		const v = classifyRetry("history_search", [
 			entry("resolved-skip", { toolCallId: "s1", resolutionNote: "do not rerun" }),
 		]);
 		expect(v.kind).toBe("refuse");
@@ -83,10 +83,17 @@ describe("classifyRetry", () => {
 	});
 
 	test("a matching safe read executes afresh while every other tool name conflicts", () => {
-		for (const name of ["read_file", "history_search", "memory_search"]) {
+		for (const name of ["history_search", "memory_search"]) {
 			expect(classifyRetry(name, [entry("completed")])).toEqual({ kind: "execute" });
 		}
 		for (const name of ["bash", "script", "fetch", "web_fetch", "unknown_tool"]) {
+			expect(classifyRetry(name, [entry("completed")]).kind).toBe("refuse");
+		}
+	});
+
+	test("mounted legacy file tools allow a first call but refuse a recorded repeat", () => {
+		for (const name of ["read_file", "write_file", "edit_file"]) {
+			expect(classifyRetry(name, undefined)).toEqual({ kind: "execute" });
 			expect(classifyRetry(name, [entry("completed")]).kind).toBe("refuse");
 		}
 	});

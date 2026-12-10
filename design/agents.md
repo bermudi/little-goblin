@@ -255,8 +255,8 @@ release.**
   on one screen act on frames the other just invalidated. Every input
   action renews the lease; an expired lease is claimable, so a dead
   holder can't pin a desktop.
-- **Share** — anyone may observe (screenshots now, a live view later);
-  only the lease holder sends input.
+- **Share** — anyone may observe (screenshots, and the app's live view
+  below); only the lease holder sends input.
 - **Reserve** — pinned against idle reaping (a desktop already logged
   into something).
 - **Release / hand off** — e.g. child → operator for a CAPTCHA → child.
@@ -346,10 +346,58 @@ reason. A screenshot of a weird result plus goblin.log must say which
 desktop, which lease holder, which frame the action was bound to, and
 what the driver claimed happened.
 
+### Live view and operator control (operator, 2026-12-08, #863)
+
+The app shows a desktop live and lets the operator drive it.
+
+- **Where.** A computer child's spawn shows a Browser card in the chat:
+  its status and a small live picture. Open preview puts the desktop in
+  a pane beside the chat (full screen on a phone), with Stop, Take
+  control of the browser, and close.
+- **Transport: real-time, no port.** Each viewer gets its own
+  `x11vnc -inetd` inside the desktop, started by `podman exec -i` as
+  `desk` through `socat STDIO EXEC:…` (x11vnc refuses a plain pipe;
+  socat gives it a socketpair). Goblin pipes that exec to a WebSocket at
+  `/api/app/desktops/<name>/stream`. No port listens in the container or
+  on the host. The browser draws it with noVNC.
+- **Viewer cleanup.** x11vnc runs under `setpriv --pdeathsig KILL`, so
+  it dies when socat does. Measured on the verify image: when its client
+  is gone, x11vnc hangs in its own SIGTERM handler (SIGTERM stays
+  blocked), and socat passes no signal on when it exits on EOF. Without
+  the KILL, every closed viewer could leave an x11vnc behind.
+- **Auth.** A browser cannot put a bearer token on a WebSocket. The app
+  posts to `…/ticket` with its normal auth and gets a one-use ticket that
+  lives 30 s. At most 4 streams per desktop.
+- **View is read-only in the desktop.** A view stream runs
+  `x11vnc -viewonly -nosel`: input and clipboard are dropped at the
+  source, not in the browser.
+- **Take control: the agent pauses, the operator hands back.** Take
+  control moves the lease to the operator (`LeaseHolder` kind
+  `operator`), so the child's next desktop call is refused, and it marks
+  the newest observation used, so the child must observe fresh. A
+  control stream (x11vnc without `-viewonly`) opens only while the
+  operator holds the lease, checked in the desktop's lane. While a control
+  stream is open, goblin renews the lease every minute; a lost lease
+  closes the stream.
+- **Hand back.** Done closes control streams first, then releases the
+  lease, then records a notice to the child's parent: the operator
+  handed the desktop back, the child's status, and the `send` verb to
+  continue it. Closing the app's desktop view or leaving the chat hands
+  back the same way (design/app.md → Desktops in a chat). The operator's
+  typing goes to the desktop only, never to a model.
+- **Renewal never takes a lease.** The minute renewal extends only a
+  lease the operator still holds (`renewControl`); a renewal racing a
+  hand back cannot claim the freed desktop.
+- **Stop** stops the child's conversation; the child settles `stopped`
+  and releases its lease.
+
+The image carries `x11vnc` and `socat` from tag `:2`. Building it and
+recreating desktops on the new image are operator acts.
+
 **Out, explicitly.** Controlling the operator's own KDE Wayland session
-(a separate design: portal RemoteDesktop/libei, per-session consent), a
-live view in the app, logged-in tasks before login handoff exists, Cua
-Spaces/SDK, E2B's runtime, Agent Zero's platform, Open Interface and LCU.
+(a separate design: portal RemoteDesktop/libei, per-session consent),
+logged-in tasks before login handoff exists, Cua Spaces/SDK, E2B's
+runtime, Agent Zero's platform, Open Interface and LCU.
 
 ## Machine targets: dropped (2026-11-17, kept 2026-11-18)
 

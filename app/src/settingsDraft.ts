@@ -556,6 +556,38 @@ export function validateDraft(draft: SettingsDraft, provs: ProvDraft[]): string 
 	// secret means the kind's default record — the server fills it.
 	if (draft.vision && !draft.vision.model.trim()) return "Vision is on — pick a model.";
 	if (draft.image && !draft.image.model.trim()) return "Image generation is on — pick a model.";
+	{
+		const known = new Set(names);
+		const byProvider = new Map<string, string[]>();
+		const checkRef = (ref: string, label: string) => {
+			const trimmed = ref.trim();
+			const slash = trimmed.indexOf("/");
+			if (slash < 0) return;
+			const provider = trimmed.slice(0, slash);
+			if (known.has(provider)) return;
+			const labels = byProvider.get(provider) ?? [];
+			if (!labels.includes(label)) labels.push(label);
+			byProvider.set(provider, labels);
+		};
+		checkRef(draft.model, "app default model");
+		if (draft.telegramEnabled) checkRef(draft.telegramModel, "Telegram model");
+		if (draft.titleModel.trim()) checkRef(draft.titleModel, "topic titles");
+		if (draft.vision && draft.vision.model.trim()) checkRef(draft.vision.model, "vision");
+		if (draft.image && draft.image.model.trim()) checkRef(draft.image.model, "image generation");
+		for (const ref of draft.modelFallbacks) checkRef(ref, "model fallbacks");
+		const first = byProvider.entries().next();
+		if (!first.done) {
+			const [provider, labels] = first.value;
+			const joined =
+				labels.length === 1
+					? labels[0]!
+					: `${labels.slice(0, -1).join(", ")} and ${labels.at(-1)!}`;
+			const subject = joined.charAt(0).toUpperCase() + joined.slice(1);
+			return labels.length === 1
+				? `${subject} still uses "${provider}", which is no longer a model service — pick a new model.`
+				: `${subject} still use "${provider}", which is no longer a model service — pick new models.`;
+		}
+	}
 	if (draft.search && !draft.search.length)
 		return "Search is on — add at least one provider, or switch it off.";
 	if (draft.fetch && !draft.fetch.length)
@@ -664,9 +696,7 @@ export function bodyFromDraft(
 		// Omitted while never curated — the saved file keeps "absent" (the
 		// whole catalog offered) until a toggle materializes the list.
 		...(draft.pickerModels !== null ? { pickerModels: [...draft.pickerModels] } : {}),
-		// Same omit-when-empty: the inventory only exists once a custom
-		// ref was added; [] and absent are the same state.
-		...(draft.customModels.length > 0 ? { customModels: [...draft.customModels] } : {}),
+		customModels: [...draft.customModels],
 		modelFallbacks: draft.modelFallbacks.map((r) => r.trim()).filter((r) => r !== ""),
 		thinking: draft.thinking,
 		tts:

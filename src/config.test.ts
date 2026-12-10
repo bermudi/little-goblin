@@ -155,7 +155,7 @@ test("modelFallbacks: absent is [], order is kept, each ref needs a configured p
 		"test/a",
 	]);
 	expect(() => parseConfig({ ...two, modelFallbacks: ["oc/b", "gone/m"] })).toThrow(
-		/modelFallbacks: custom/,
+		/modelFallbacks.1: model names a provider which is not in providers/,
 	);
 	expect(() => parseConfig({ ...two, modelFallbacks: ["notaref"] })).toThrow(/modelFallbacks/);
 });
@@ -175,7 +175,7 @@ test("a disabled telegram pin keeps a stale provider ref; enabled stays strict",
 	// Enabled mode is unchanged: a missing provider rejects.
 	expect(() =>
 		parseConfig({ ...stale, operators: [7], telegram: { enabled: true, model: "gone/m" } }),
-	).toThrow(/telegram: custom/);
+	).toThrow(/telegram\.model: model names a provider which is not in providers/);
 	// Restoring the provider re-enables the same pin without edits.
 	const restored = parseConfig({
 		providers: {
@@ -191,13 +191,17 @@ test("a disabled telegram pin keeps a stale provider ref; enabled stays strict",
 	// The exemption is telegram.model only — the live app model and
 	// titleModel still demand a real provider while telegram is off.
 	expect(() => parseConfig({ ...stale, telegram: { enabled: false }, model: "gone/m" })).toThrow(
-		/model: custom/,
+		/model: model names a provider which is not in providers/,
 	);
 	expect(() =>
 		parseConfig({ ...stale, telegram: { enabled: false }, titleModel: "gone/m" }),
-	).toThrow(/titleModel: custom/);
+	).toThrow(/titleModel: model names a provider which is not in providers/);
 	// An unpinned disabled block still inherits the app model.
 	expect(parseConfig({ ...stale, telegram: { enabled: false } }).telegram.model).toBe("test/m");
+});
+
+test("a non-custom issue still reports field: code", () => {
+	expect(() => parseConfig({ ...objBase, model: 42 })).toThrow(/model: invalid_type/);
 });
 
 const valid: Config = {
@@ -321,7 +325,7 @@ describe("goblin.json5", () => {
 		['"" clears to unset', `,titleModel:""`, undefined],
 	]);
 	throwRows("titleModel", P_BOTH, [
-		["is provider-validated like model", `,titleModel:"other/x"`, "titleModel: custom"],
+		["is provider-validated like model", `,titleModel:"other/x"`, "titleModel: model names a provider which is not in providers"],
 	]);
 
 	valueRows("vision", P_BOTH, (c) => c.vision, [
@@ -339,7 +343,7 @@ describe("goblin.json5", () => {
 		['"" clears to unset', `,vision:""`, undefined],
 	]);
 	throwRows("vision", P_BOTH, [
-		["model is provider-validated", `,vision:{model:"other/x"}`, "vision: custom"],
+		["model is provider-validated", `,vision:{model:"other/x"}`, "vision.model: model names a provider which is not in providers"],
 		["maxTokens must be positive", `,vision:{model:"zai/glm-4.6",maxTokens:0}`],
 		["mode is an enum", `,vision:{model:"zai/glm-4.6",mode:"sometimes"}`],
 	]);
@@ -355,9 +359,9 @@ describe("goblin.json5", () => {
 		['"" clears to unset', `,image:""`, undefined],
 	]);
 	throwRows("image", P_BOTH, [
-		["model is provider-validated", `,image:{model:"other/x"}`, "image: custom"],
+		["model is provider-validated", `,image:{model:"other/x"}`, "image.model: model names a provider which is not in providers"],
 		// The provider must exist AND carry a baseUrl — the images POST needs one.
-		["provider must carry a baseUrl", `,image:{model:"openrouter/flux-2-dev"}`, "image: custom"],
+		["provider must carry a baseUrl", `,image:{model:"openrouter/flux-2-dev"}`, 'image.model: provider "openrouter" has no baseUrl — image calls need openai-compatible or responses'],
 		["size is a WxH shape", `,image:{model:"zai/flux-2-dev",size:"big"}`],
 	]);
 
@@ -390,7 +394,7 @@ describe("goblin.json5", () => {
 		[
 			"model is provider-validated",
 			`,reviewer:{auth:"openrouter",model:"other/x"}`,
-			"reviewer: custom",
+			"reviewer.model: model names a provider which is not in providers",
 		],
 		["auth is required", `,reviewer:{threshold:0.5}`],
 	]);
@@ -699,12 +703,12 @@ describe("goblin.json5", () => {
 		[
 			"a model naming a missing provider is rejected",
 			`{providers:{zai:{kind:"openai-compatible",baseUrl:"https://api.z.ai/v4",auth:"zai"}},model:"other/glm-4.6",operators:[7]}`,
-			"model: custom",
+			"model: model names a provider which is not in providers",
 		],
 		[
 			"a malformed model ref is rejected",
 			`{providers:{zai:{kind:"openai-compatible",baseUrl:"https://api.z.ai/v4",auth:"zai"}},model:"glm-4.6",operators:[7]}`,
-			"model: custom",
+			'model: model ref must be "<provider>/<model-id>"',
 		],
 		// Issue #728: a harness entry missing its kind still fails loud —
 		// the union (block | "") reports the miss as invalid_union.
@@ -1365,10 +1369,10 @@ test("legacy Telegram selection pins independently from app-default patches and 
 	expect(loadConfig()!.telegram).toMatchObject({ model: "test/old", thinking: "high" });
 	expect(loadConfig()!.model).toBe("test/new");
 	expect(() => parseConfig({ ...changed, telegram: { model: "missing/x" } })).toThrow(
-		"telegram: custom",
+		"telegram.model: model names a provider which is not in providers",
 	);
 	expect(() => parseConfig({ ...changed, telegram: { model: "bare" } })).toThrow(
-		"telegram: custom",
+		'telegram.model: model ref must be "<provider>/<model-id>"',
 	);
 	expect(() => parseConfig({ ...changed, telegram: { thinking: "invalid" } })).toThrow();
 });

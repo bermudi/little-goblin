@@ -55,6 +55,7 @@ describe("home screen", () => {
 	let bots: AppBot[];
 	let chain: Conv[];
 	let attention: AppAttentionItem[];
+	let skillsProposed: Record<string, unknown>[];
 	let otherBusy: number;
 	let listVersion: number;
 	let listGets: number;
@@ -162,7 +163,9 @@ describe("home screen", () => {
 		if (path === "/api/app/approvals")
 			return Response.json({ programs: [], mail: [], serverTimeZone: "UTC" });
 		if (path === "/api/app/skills")
-			return Response.json({ skills: [], proposed: [], usage: [] });
+			return Response.json({ skills: [], proposed: skillsProposed, usage: [] });
+		if (path === "/api/app/skills/file")
+			return Response.json({ path: "x/SKILL.md", content: "body" });
 		if (path === "/api/app/settings")
 			return Response.json({
 				config: {},
@@ -210,6 +213,7 @@ describe("home screen", () => {
 		bots = [];
 		chain = [];
 		attention = [];
+		skillsProposed = [];
 		otherBusy = 0;
 		listVersion = 1;
 		listGets = 0;
@@ -907,6 +911,66 @@ describe("home screen", () => {
 		expect(win.location.pathname).toBe("/app/rolling");
 		expect(container.querySelector("main")?.textContent).toContain("your chat with Little Goblin starts here");
 		expect(container.querySelector("main")?.textContent).not.toContain("Rolling chat");
+	});
+
+	test("T33: the second sidebar proposal opens the Skills page scrolled to that proposal", async () => {
+		const skillItem = (name: string, createdAt: string): AppAttentionItem => ({
+			id: `skill-proposal:${name}`,
+			kind: "skill-proposal",
+			title: `New skill — ${name}`,
+			detail: "1 file — review, then install or discard",
+			createdAt,
+			conversationId: null,
+			target: { kind: "page", page: "skills", skill: name },
+		});
+		attention = [skillItem("alpha", "2026-11-01T00:00:00Z"), skillItem("beta", "2026-11-02T00:00:00Z")];
+		const proposalFor = (name: string) => ({
+			name,
+			files: ["SKILL.md"],
+			sizeBytes: 10,
+			updatedAt: "2026-11-01T00:00:00Z",
+			truncated: false,
+			description: `${name} description`,
+			diff: { kind: "new", files: [], unchanged: [] },
+			unreadable: null,
+		});
+		skillsProposed = [proposalFor("alpha"), proposalFor("beta")];
+		const scrolled: Element[] = [];
+		const proto = win.HTMLElement.prototype as unknown as { scrollIntoView?: (options?: unknown) => void };
+		const originalScroll = Object.getOwnPropertyDescriptor(proto, "scrollIntoView");
+		proto.scrollIntoView = function (this: Element) {
+			scrolled.push(this);
+		};
+		try {
+			await open("/app/");
+			const rows = [...container.querySelectorAll('.rail-body a[href="/app/skills"]')];
+			expect(rows.map((r) => r.textContent)).toEqual([
+				expect.stringContaining("beta"),
+				expect.stringContaining("alpha"),
+			]);
+			scrolled.length = 0;
+			await act(async () => {
+				rows[1]!.dispatchEvent(new win.MouseEvent("click", { bubbles: true, cancelable: true }) as unknown as Event);
+			});
+			await waitFor(() => win.location.pathname === "/app/skills" && container.querySelector(".skill-proposal") !== null, "the Skills page");
+			await quiet();
+			const alphaCard = [...container.querySelectorAll(".skill-proposal")].find(
+				(c) => c.querySelector(".op-item-title")?.textContent === "alpha",
+			)!;
+			expect(alphaCard).toBeDefined();
+			expect(scrolled).toContain(alphaCard);
+			expect(scrolled.at(-1)).toBe(alphaCard);
+
+			await goTo("/app/");
+			scrolled.length = 0;
+			await goTo("/app/skills");
+			expect(win.location.pathname).toBe("/app/skills");
+			expect(container.querySelector(".skill-proposal")).not.toBeNull();
+			expect(scrolled).toEqual([]);
+		} finally {
+			if (originalScroll === undefined) Reflect.deleteProperty(proto, "scrollIntoView");
+			else Object.defineProperty(proto, "scrollIntoView", originalScroll);
+		}
 	});
 
 	test("T31: a link to a chat opens that chat, and a reload of the list stays on the list", async () => {

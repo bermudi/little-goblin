@@ -153,7 +153,7 @@ describe("app attention", () => {
 			const locked = skillItems.find((i) => i.id === "skill-proposal:locked");
 			expect(locked?.title).toBe("Unreadable skill proposal — locked");
 			expect(locked?.detail).toBe("This proposal can't be read (permission denied on locked/notes.md).");
-			expect(locked?.target).toEqual({ kind: "page", page: "skills" });
+			expect(locked?.target).toEqual({ kind: "page", page: "skills", skill: "locked" });
 		} finally {
 			chmodSync(notes, 0o644);
 		}
@@ -336,12 +336,15 @@ describe("app attention", () => {
 					[`bot-approval:${botProposal.id}`, { kind: "conversation", conversationId: "app/chat-01" }],
 					["memory-blocked:HTTP 401", { kind: "page", page: "memory" }],
 					["memory-blocked:HTTP 500", { kind: "page", page: "memory" }],
-					["skill-proposal:radar", { kind: "page", page: "skills" }],
-					["skill-proposal:watcher", { kind: "page", page: "skills" }],
+					["skill-proposal:radar", { kind: "page", page: "skills", skill: "radar" }],
+					["skill-proposal:watcher", { kind: "page", page: "skills", skill: "watcher" }],
 					["delegation-input:3", { kind: "conversation", conversationId: "app/chat-01" }],
 					["delegation-input:4", { kind: "page", page: "delegations" }],
 				]),
 			);
+			const programItem = body.items.find((i) => i.id === "program-approval:7")!;
+			expect(programItem.target).toEqual({ kind: "page", page: "programs" });
+			expect("skill" in programItem.target).toBe(false);
 			expect(new Map(body.items.map((i) => [i.id, i.conversationId]))).toEqual(
 				new Map([
 					["program-approval:7", "app/chat-01"],

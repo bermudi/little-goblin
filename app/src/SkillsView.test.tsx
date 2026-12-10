@@ -8,6 +8,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { decideSkillProposal } from "../../src/skill-decisions.ts";
 import { FileTooLargeError, listSkills, readSkillFile, type SkillFileResponse } from "../../src/stateview.ts";
 import { SkillsView } from "./SkillsView.tsx";
+import { LiveStore } from "./live.ts";
 import { withLive } from "./testkit.ts";
 
 let home: string;
@@ -371,4 +372,173 @@ test("a slow file response never overwrites a newer selection", async () => {
 	await act(async () => pending.get("SKILL.md")!(Response.json({ content: "aye" })));
 	expect(container.querySelector("pre")?.textContent).toBe("bee");
 	expect(container.querySelector(".error")).toBeNull();
+});
+
+function installScrollSpy() {
+	const calls: Element[] = [];
+	const proto = win.HTMLElement.prototype as unknown as {
+		scrollIntoView?: (options?: unknown) => void;
+	};
+	const original = Object.getOwnPropertyDescriptor(proto, "scrollIntoView");
+	proto.scrollIntoView = function (this: Element) {
+		calls.push(this);
+	};
+	return {
+		calls,
+		restore() {
+			if (original === undefined) Reflect.deleteProperty(proto, "scrollIntoView");
+			else Object.defineProperty(proto, "scrollIntoView", original);
+		},
+	};
+}
+
+const cardFor = (name: string) =>
+	[...container.querySelectorAll(".skill-proposal")].find(
+		(c) => c.querySelector(".op-item-title")?.textContent === name,
+	);
+
+test("focus scrolls the named proposal once per focus object; an unknown name scrolls nothing", async () => {
+	const skills = join(home, "skills");
+	const proposed = join(home, "proposed");
+	writeSkill(skills, "weather", "Old.", "live body");
+	writeSkill(proposed, "weather", "New.", "updated body");
+	writeSkill(proposed, "tide", "Read tide tables.", "tide body");
+	diskServer(skills, proposed);
+	const spy = installScrollSpy();
+	const store = new LiveStore(null);
+	try {
+		root = createRoot(container);
+		await act(async () => root?.render(withLive(<SkillsView token={null} />, store)));
+		const tideCard = cardFor("tide")!;
+		expect(tideCard).toBeDefined();
+		expect(spy.calls).toEqual([]);
+
+		const focus = { name: "tide" };
+		await act(async () => root?.render(withLive(<SkillsView token={null} focus={focus} />, store)));
+		expect(spy.calls).toHaveLength(1);
+		expect(spy.calls[0]).toBe(tideCard);
+		expect(tideCard.getAttribute("tabindex")).toBe("-1");
+
+		await act(async () => root?.render(withLive(<SkillsView token={null} focus={focus} />, store)));
+		expect(spy.calls).toHaveLength(1);
+
+		await act(async () =>
+			root?.render(withLive(<SkillsView token={null} focus={{ name: "tide" }} />, store)),
+		);
+		expect(spy.calls).toHaveLength(2);
+		expect(spy.calls[1]).toBe(tideCard);
+
+		await act(async () =>
+			root?.render(withLive(<SkillsView token={null} focus={{ name: "nope" }} />, store)),
+		);
+		expect(spy.calls).toHaveLength(2);
+	} finally {
+		spy.restore();
+	}
+});
+
+test("focus while an installed skill's detail is open returns to the list and scrolls", async () => {
+	const skills = join(home, "skills");
+	const proposed = join(home, "proposed");
+	writeSkill(skills, "weather", "Old.", "live body");
+	writeSkill(proposed, "weather", "New.", "updated body");
+	diskServer(skills, proposed);
+	const spy = installScrollSpy();
+	const store = new LiveStore(null);
+	try {
+		root = createRoot(container);
+		await act(async () => root?.render(withLive(<SkillsView token={null} />, store)));
+		await act(async () => (container.querySelector(".dt-row") as HTMLElement).click());
+		expect(container.querySelector(".skill-proposal")).toBeNull();
+		await act(async () =>
+			root?.render(withLive(<SkillsView token={null} focus={{ name: "weather" }} />, store)),
+		);
+		const card = cardFor("weather")!;
+		expect(card).toBeDefined();
+		expect(container.querySelector(".dtable")).not.toBeNull();
+		expect(spy.calls).toHaveLength(1);
+		expect(spy.calls[0]).toBe(card);
+	} finally {
+		spy.restore();
+	}
+});
+
+test("a resize of the proposals list re-scrolls until the operator interacts", async () => {
+	const skills = join(home, "skills");
+	const proposed = join(home, "proposed");
+	writeSkill(proposed, "alpha", "First.", "alpha body");
+	writeSkill(proposed, "tide", "Read tide tables.", "tide body");
+	diskServer(skills, proposed);
+	const callbacks: Array<() => void> = [];
+	const observed: Element[] = [];
+	class RecordingObserver {
+		constructor(callback: () => void) {
+			callbacks.push(callback);
+		}
+		observe(target: Element) {
+			observed.push(target);
+		}
+		unobserve() {}
+		disconnect() {}
+	}
+	Reflect.set(win, "ResizeObserver", RecordingObserver);
+	const spy = installScrollSpy();
+	try {
+		root = createRoot(container);
+		await act(async () =>
+			root?.render(withLive(<SkillsView token={null} focus={{ name: "tide" }} />, new LiveStore(null))),
+		);
+		const tideCard = cardFor("tide")!;
+		expect(spy.calls).toHaveLength(1);
+		expect(spy.calls[0]).toBe(tideCard);
+		const list = container.querySelector(".skill-proposals")!;
+		expect(observed.some((el) => el === list)).toBe(true);
+		expect(list === container.querySelector(".skill-proposals")).toBe(true);
+
+		const fireResize = callbacks.at(-1)!;
+		await act(async () => fireResize());
+		expect(spy.calls).toHaveLength(2);
+		expect(spy.calls[1]).toBe(tideCard);
+
+		await act(async () => {
+			win.dispatchEvent(new win.Event("wheel"));
+		});
+		await act(async () => fireResize());
+		expect(spy.calls).toHaveLength(2);
+	} finally {
+		spy.restore();
+	}
+});
+
+test("a proposal missing from the cached list is scrolled to when it loads, unless the operator interacted", async () => {
+	const skills = join(home, "skills");
+	const proposed = join(home, "proposed");
+	writeSkill(proposed, "alpha", "First.", "alpha body");
+	diskServer(skills, proposed);
+	const spy = installScrollSpy();
+	const store = new LiveStore(null);
+	try {
+		root = createRoot(container);
+		await act(async () =>
+			root?.render(withLive(<SkillsView token={null} focus={{ name: "tide" }} />, store)),
+		);
+		expect(spy.calls).toHaveLength(0);
+		writeSkill(proposed, "tide", "Read tide tables.", "tide body");
+		await act(async () => store.refresh("skills"));
+		expect(spy.calls).toHaveLength(1);
+		expect(spy.calls[0] === cardFor("tide")).toBe(true);
+
+		await act(async () =>
+			root?.render(withLive(<SkillsView token={null} focus={{ name: "wave" }} />, store)),
+		);
+		await act(async () => {
+			win.dispatchEvent(new win.Event("wheel"));
+		});
+		writeSkill(proposed, "wave", "Read waves.", "wave body");
+		await act(async () => store.refresh("skills"));
+		expect(cardFor("wave")).toBeDefined();
+		expect(spy.calls).toHaveLength(1);
+	} finally {
+		spy.restore();
+	}
 });

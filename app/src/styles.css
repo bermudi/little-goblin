@@ -8398,6 +8398,12 @@ button.link:hover {
 	flex-direction: column;
 	gap: 0.75rem;
 }
+.skill-proposal {
+	scroll-margin-top: 0.75rem;
+}
+.skill-proposal:focus {
+	outline: none;
+}
 .skill-proposal .skill-desc {
 	margin: 0;
 	color: var(--app-fg);

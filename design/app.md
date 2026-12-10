@@ -971,6 +971,8 @@ is now the home screen, and the avatar means only the agent.
   approval or delegation question without a chat is a row of its own and opens
   its target. A memory problem is not a row: it has no answer to give, it
   counts in the avatar's number and shows in the Goblin panel.
+  A skill proposal's row scrolls the Skills page to that proposal, and both
+  lists show the newest first (operator, 2026-12-10, #1086).
 - **New reply** (accent dot, bold title). `read_seq` on the conversation is
   the newest event the operator has seen; a newer assistant event is new. The
   app marks it when the chat is on screen in a visible tab and no reply runs,

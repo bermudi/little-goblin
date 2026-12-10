@@ -28,10 +28,10 @@ function memoryFix(error: string | null): string {
 }
 
 function pageItem(
-	item: Omit<AppAttentionItem, "target"> & { page: AppAttentionPage },
+	item: Omit<AppAttentionItem, "target"> & { page: AppAttentionPage; skill?: string },
 ): AppAttentionItem {
-	const { page, ...rest } = item;
-	return { ...rest, target: { kind: "page", page } };
+	const { page, skill, ...rest } = item;
+	return { ...rest, target: skill === undefined ? { kind: "page", page } : { kind: "page", page, skill } };
 }
 
 export function proposedSkills(
@@ -232,6 +232,7 @@ export function attentionBody(
 					createdAt: skill.updatedAt,
 					conversationId: null,
 					page: "skills",
+					skill: skill.name,
 				}),
 			);
 		}

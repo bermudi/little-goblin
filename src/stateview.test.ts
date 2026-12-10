@@ -72,6 +72,29 @@ describe("listSkills", () => {
 		expect(res.proposed.map((s) => s.name)).toEqual(["talk-first"]);
 	});
 
+	test("proposals sort newest first, ties by name, unreadable last", () => {
+		const skills = join(home, "skills");
+		const proposed = join(home, "skills-proposed");
+		writeRel("skills-proposed/alpha/SKILL.md", "a", new Date("2026-01-01T00:00:00Z"));
+		writeRel("skills-proposed/beta/SKILL.md", "b", new Date("2026-01-03T00:00:00Z"));
+		writeRel("skills-proposed/gamma/SKILL.md", "g", new Date("2026-01-02T00:00:00Z"));
+		writeRel("skills-proposed/delta/SKILL.md", "d", new Date("2026-01-02T12:00:00Z"));
+		writeRel("skills-proposed/echo/SKILL.md", "e", new Date("2026-01-02T12:00:00Z"));
+		const notes = join(home, "skills-proposed/locked/notes.md");
+		writeRel("skills-proposed/locked/SKILL.md", "x", new Date("2026-01-04T00:00:00Z"));
+		writeFileSync(notes, "secret");
+		try {
+			chmodSync(notes, 0o000);
+			const res = listSkills(skills, proposed);
+			expect(res.proposed.map((p) => p.name)).toEqual(["beta", "delta", "echo", "gamma", "alpha", "locked"]);
+			const locked = res.proposed.find((p) => p.name === "locked")!;
+			expect(locked.updatedAt).toBeNull();
+			expect(locked.diff).toBeNull();
+		} finally {
+			chmodSync(notes, 0o644);
+		}
+	});
+
 	test("nested files are listed within the depth/file bounds", () => {
 		writeRel("skills/deep/a/b/c.md", "nested");
 		const res = listSkills(join(home, "skills"), join(home, "skills-proposed"));

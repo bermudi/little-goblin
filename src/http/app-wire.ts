@@ -616,7 +616,7 @@ export type AppAttentionPage = "programs" | "memory" | "skills" | "delegations";
 export type AppTaskSecretResponse = { state: import("../task-secrets.ts").TaskSecretState };
 export type AppTaskSecretWrongChat = { code: "other-chat"; error: string };
 export type AppAttentionTarget =
-	| { kind: "page"; page: AppAttentionPage }
+	| { kind: "page"; page: AppAttentionPage; skill?: string }
 	| { kind: "conversation"; conversationId: string };
 
 /** One cause of blocked memory saves, with what the operator needs to decide. */

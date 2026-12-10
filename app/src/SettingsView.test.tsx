@@ -595,6 +595,30 @@ describe("main branch regressions", () => {
 		expect(rows.some((b) => b.textContent?.includes("main/other"))).toBe(false);
 	});
 
+	test("removing a provider deletes its models from favorites, the chat list and custom models", async () => {
+		settings = parseConfig({
+			providers: {
+				main: { kind: "openai-compatible", baseUrl: "https://api.example.test", auth: "fixture" },
+				alt: { kind: "openai-compatible", baseUrl: "https://alt.example.test", auth: "fixture" },
+			},
+			model: "alt/test",
+			favorites: ["main/x", "alt/y"],
+			pickerModels: ["main/test", "alt/test"],
+			customModels: ["main/custom"],
+			operators: [111],
+			allowedUsers: [111],
+			telegram: { model: "alt/test", thinking: "medium" },
+		});
+		await mount();
+		await openAccounts();
+		await click(container.querySelector('[aria-label="remove main"]'));
+		await waitFor(() => savedBodies.length > 0, "the removal save");
+		expect(savedBodies.at(-1)?.providers["main"]).toBeUndefined();
+		expect(savedBodies.at(-1)?.favorites).toEqual(["alt/y"]);
+		expect(savedBodies.at(-1)?.pickerModels).toEqual(["alt/test"]);
+		expect(savedBodies.at(-1)?.customModels).toEqual([]);
+	});
+
 	test("an invalid or unchanged commit restores the name and disarms", async () => {
 		await mount();
 		await openAccounts();
@@ -885,13 +909,12 @@ describe("main branch regressions", () => {
 		);
 		expect(savedBodies.at(-1)?.customModels).toEqual(["main/custom-x"]);
 		expect(card?.querySelector('[aria-label="show main/custom-x in the picker"]')).not.toBeNull();
-		// × is the one exit that forgets — an empty inventory is omitted
-		// from the body entirely.
 		await click(card?.querySelector('[aria-label="remove main/custom-x"]'));
 		await waitFor(
-			() => "customModels" in (savedBodies.at(-1) ?? {}) === false,
+			() => savedBodies.at(-1)?.customModels?.length === 0,
 			"the removal save",
 		);
+		expect(savedBodies.at(-1)?.customModels).toEqual([]);
 		expect(savedBodies.at(-1)?.pickerModels).toEqual([]);
 	});
 

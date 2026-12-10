@@ -388,6 +388,18 @@ export function SettingsView({
 	const removeProvider = (p: ProvDraft) => {
 		setProvs((ps) => ps.filter((q) => q.id !== p.id));
 		setModelCatalog((cs) => cs.filter((g) => g.provider !== p.name));
+		if (p.name !== "") {
+			const keep = (ref: string): boolean => {
+				const slash = ref.indexOf("/");
+				return slash < 0 || ref.slice(0, slash) !== p.name;
+			};
+			setDraft((d) => ({
+				...d,
+				favorites: d.favorites.filter(keep),
+				pickerModels: d.pickerModels === null ? null : d.pickerModels.filter(keep),
+				customModels: d.customModels.filter(keep),
+			}));
+		}
 		setPendingNames((s) => {
 			if (!s.has(p.id)) return s;
 			const next = new Set(s);

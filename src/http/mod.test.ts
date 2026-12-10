@@ -301,6 +301,18 @@ describe("http door", () => {
 		}
 	});
 
+	test("a settings save with customModels: [] clears the stored custom models", async () => {
+		const { http, post, configRef } = setup();
+		try {
+			configRef.current = { ...baseConfig, customModels: ["zai/custom"] };
+			const res = await post({ customModels: [] });
+			expect(res.status).toBe(200);
+			expect(configRef.current.customModels ?? []).toEqual([]);
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("a post-write apply failure reports that the settings were saved, not invalid", async () => {
 		useHome("goblin-http-");
 		const configRef = { current: { ...baseConfig } };

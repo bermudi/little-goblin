@@ -696,9 +696,7 @@ export function bodyFromDraft(
 		// Omitted while never curated — the saved file keeps "absent" (the
 		// whole catalog offered) until a toggle materializes the list.
 		...(draft.pickerModels !== null ? { pickerModels: [...draft.pickerModels] } : {}),
-		// Same omit-when-empty: the inventory only exists once a custom
-		// ref was added; [] and absent are the same state.
-		...(draft.customModels.length > 0 ? { customModels: [...draft.customModels] } : {}),
+		customModels: [...draft.customModels],
 		modelFallbacks: draft.modelFallbacks.map((r) => r.trim()).filter((r) => r !== ""),
 		thinking: draft.thinking,
 		tts:

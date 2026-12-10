@@ -380,9 +380,9 @@ describe("bodyFromDraft", () => {
 		expect(curated.pickerModels).toEqual(["main/gpt-5", "main/custom-x"]);
 	});
 
-	test("customModels: omit-when-empty, populated inventories ride the body", () => {
+	test("customModels: always sent, populated inventories ride the body", () => {
 		const empty = bodyFromDraft(draft(), [prov()], authDefaults);
-		expect("customModels" in empty).toBe(false);
+		expect(empty.customModels).toEqual([]);
 		const populated = bodyFromDraft(
 			draft({ customModels: ["main/custom-x"] }),
 			[prov()],

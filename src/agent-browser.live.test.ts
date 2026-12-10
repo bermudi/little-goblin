@@ -1,14 +1,3 @@
-// Live wire check: pins the real agent-browser CLI's contract for the two
-// calls the adapter makes — `mcp call agent_browser_eval` returning
-// location.href of the frame element commands run in, and
-// `mcp call agent_browser_fill` taking {"selector","text"} on stdin so the
-// value never sits in argv.
-//     GOBLIN_AB_LIVE=1 bun test src/agent-browser.live.test.ts
-// Run it after an agent-browser upgrade; red means the interface moved:
-// re-pin the shapes, then fix src/agent-browser.ts.
-// Everything runs in a throwaway `--session` against a Bun.serve loopback
-// page with a FAKE value; the session is closed when the run ends.
-
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { execSync } from "node:child_process";
 import { makeAgentBrowser } from "./agent-browser.ts";
@@ -33,8 +22,6 @@ describe.skipIf(!LIVE)("agent-browser live wire", () => {
 	const browser = makeAgentBrowser();
 
 	beforeAll(async () => {
-		// The page is served from a child process: execSync'd CLI calls block
-		// this process's loop, so an in-process Bun.serve could never answer.
 		server = Bun.spawn(["bun", "-e", SERVER_JS], { stdout: "pipe", stderr: "inherit" });
 		const reader = (server.stdout as ReadableStream<Uint8Array>).getReader();
 		const decoder = new TextDecoder();

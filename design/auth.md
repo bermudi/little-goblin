@@ -59,6 +59,9 @@ Goblin's shell can still read its granted items. Rejected: shell commands
 the operator typing it (needs #863).
 An expired task session is renewed with `pass-keys login` before the read
 (#1016); `pass.loginProfile` names the profile.
+After an agent-browser upgrade, run `GOBLIN_AB_LIVE=1 bun test
+src/agent-browser.live.test.ts`; red means the CLI's eval/fill contract
+moved.
 
 ### Keys requested in chat (2026-11-28, #1011)
 

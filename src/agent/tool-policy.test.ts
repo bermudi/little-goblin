@@ -39,6 +39,7 @@ test("descriptors pin the tool policy lists", () => {
 			"memory_reflect",
 			"memory_search",
 			"note",
+			"pass_fill",
 			"post",
 			"program",
 			"request_secret",

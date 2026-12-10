@@ -902,7 +902,9 @@ app's tag.
   (a running turn, queued input or a compaction: `runtime.busyConversations()`)
   plus delegations that are starting, running or need input. Under
   `prefers-reduced-motion` the ring stands still.
-- [Needs you](../GLOSSARY.md#needs-you): the Attention items. Each opens its
+- [Needs you](../GLOSSARY.md#needs-you): the Attention items, newest first like
+  the sidebar (operator, 2026-12-10, #1089). "See all" opens the Attention
+  page, newest first inside each of its sections. Each item opens its
   target, where its evidence already shows. The panel never decides an
   approval: an approval shows its diff before the decision (#168).
 - Three tabs. Activity: busy conversations, delegations, program runs and

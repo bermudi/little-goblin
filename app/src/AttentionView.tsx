@@ -8,6 +8,7 @@ import type {
 import type { MemoryStatusResponse } from "../../src/http/operator-wire.ts";
 import { BotApprovalCard, MailApprovalCard, ProgramApprovalCard, useApprovals } from "./Approvals.tsx";
 import { decideBlockedMemory, getMemoryStatus } from "./api.ts";
+import { newestFirst } from "./homeList.ts";
 import { RetryCard } from "./MemoryView.tsx";
 import { describe } from "./opsShared.tsx";
 import { PushControls } from "./PushControls.tsx";
@@ -262,7 +263,8 @@ export function AttentionView({
 				)}
 			</div>
 		);
-	const { items, unavailable } = attention.data;
+	const { unavailable } = attention.data;
+	const items = newestFirst(attention.data.items);
 
 	const open = (target: AppAttentionTarget) => {
 		if (target.kind === "page") onPage(target.page);

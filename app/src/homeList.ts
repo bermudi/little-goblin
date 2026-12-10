@@ -415,13 +415,17 @@ export function mostUrgentChat(rows: readonly ChatRow[]): ChatRow | undefined {
 		rows.find((row) => row.mark === "working");
 }
 
+export function newestFirst<T extends { createdAt: string | null }>(items: readonly T[]): T[] {
+	return [...items].sort((a, b) => timestamp(b.createdAt) - timestamp(a.createdAt));
+}
+
 export function rankOf(mark: Mark): number {
 	if (mark === "needs") return 0;
 	if (mark === "new") return 1;
 	return 2;
 }
 
-export function timestamp(value: string | null): number {
+function timestamp(value: string | null): number {
 	if (value === null) return 0;
 	const parsed = Date.parse(value);
 	return Number.isNaN(parsed) ? 0 : parsed;

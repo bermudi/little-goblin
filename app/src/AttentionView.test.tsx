@@ -130,6 +130,43 @@ test("each memory cause is one card with the real error, conversations by name a
 	expect(text).not.toContain("Nothing needs you.");
 });
 
+test("each section lists the newest first and undated items last", async () => {
+	type Item = AppAttentionResponse["items"][number];
+	const dated = (kind: Item["kind"], title: string, createdAt: string | null): Item => ({
+		id: `${kind}:${title}`,
+		kind,
+		title,
+		detail: title,
+		createdAt,
+		conversationId: null,
+		target: { kind: "page", page: "skills" },
+	});
+	const kinds = ["skill-proposal", "ask"] as const;
+	stubFetch({
+		"/api/app/attention": {
+			items: [
+				...kinds.flatMap((kind) => [
+					dated(kind, "undated", null),
+					dated(kind, "oldest", "2026-11-01T00:00:00Z"),
+					dated(kind, "newest", "2026-11-03T00:00:00Z"),
+					dated(kind, "middle", "2026-11-02T00:00:00Z"),
+				]),
+				{ ...memoryItem("older cause", 1), createdAt: "2026-11-01T00:00:00Z" },
+				{ ...memoryItem("newer cause", 1), createdAt: "2026-11-02T00:00:00Z" },
+			],
+			unavailable: [],
+		} satisfies AppAttentionResponse,
+		"/api/app/skills": noSkills,
+		"/api/app/approvals": noApprovals,
+	});
+	await mount();
+	const texts = (section: string, selector: string) =>
+		[...container.querySelectorAll(`section[aria-label="${section}"] ${selector}`)].map((el) => el.textContent);
+	expect(texts("Your decisions", "h3")).toEqual(["newest", "middle", "oldest", "undated"]);
+	expect(texts("Needs you", "h3")).toEqual(["newest", "middle", "oldest", "undated"]);
+	expect(texts("Broken", ".attn-error")).toEqual(["newer cause", "older cause"]);
+});
+
 test("Try again retries only that cause; Drop them asks first", async () => {
 	const seen = stubFetch({
 		"/api/app/attention": {

@@ -363,16 +363,6 @@ export function SettingsView({
 				pickerModels: d.pickerModels === null ? null : d.pickerModels.map(rewrite),
 				customModels: d.customModels.map(rewrite),
 			}));
-			if (last.current.vision)
-				last.current.vision = {
-					...last.current.vision,
-					model: rewrite(last.current.vision.model),
-				};
-			if (last.current.image)
-				last.current.image = {
-					...last.current.image,
-					model: rewrite(last.current.image.model),
-				};
 			setModelCatalog((cs) =>
 				cs.map((g) => (g.provider === oldName ? { ...g, provider: v } : g)),
 			);

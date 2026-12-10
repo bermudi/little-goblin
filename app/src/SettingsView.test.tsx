@@ -595,42 +595,6 @@ describe("main branch regressions", () => {
 		expect(rows.some((b) => b.textContent?.includes("main/other"))).toBe(false);
 	});
 
-	test("parked vision follows a rename when vision is turned on", async () => {
-		settings = parseConfig({
-			...SETTINGS,
-			parked: { vision: { model: "main/v", maxTokens: 4321, mode: "always" } },
-		});
-		modelCatalog = [
-			{
-				provider: "main",
-				models: [{ id: "v", name: "Vision Model", releaseDate: "2026-01-01" }],
-			},
-		];
-		await mount();
-		await openAccounts();
-		await openEdit();
-		await typeInto(nameInput(), "primary");
-		await blur(nameInput());
-		await waitFor(() => savedBodies.length > 0, "the rename save");
-		await click(
-			[...container.querySelectorAll("button.snav")].find((b) => b.textContent?.includes("Models")),
-		);
-		await click(container.querySelector('[aria-labelledby="visionLabel"]'));
-		const sheet = container.querySelector(".msheet")!;
-		await click(
-			[...sheet.querySelectorAll("button.mrow")].find((b) => b.textContent?.includes("primary/v")),
-		);
-		await waitFor(
-			() => savedBodies.some((body) => body.vision !== undefined && body.vision !== ""),
-			"the vision save",
-		);
-		expect(savedBodies.at(-1)?.vision).toEqual({
-			model: "primary/v",
-			maxTokens: 4321,
-			mode: "always",
-		});
-	});
-
 	test("an invalid or unchanged commit restores the name and disarms", async () => {
 		await mount();
 		await openAccounts();

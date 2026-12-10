@@ -361,9 +361,16 @@ async function saveConfig(
 		) {
 			return fail("renamedProviders: values must be providers in the saved config", 422);
 		}
-		const renamedRef = (ref: string): string => {
+		const reused = new Set(
+			Object.values(renames).filter(
+				(name) => Object.hasOwn(normalized.providers, name) && !Object.hasOwn(renames, name),
+			),
+		);
+		const stranded: string[] = [];
+		const renamedRef = (ref: string, label: string): string => {
 			try {
 				const { provider, modelId } = splitModelRef(ref);
+				if (reused.has(provider)) stranded.push(`${label} still uses the removed service "${provider}"`);
 				const to = renames[provider];
 				return to === undefined ? ref : `${to}/${modelId}`;
 			} catch {
@@ -373,7 +380,7 @@ async function saveConfig(
 		if ((body as { reviewer?: unknown }).reviewer === undefined) {
 			const reviewer = candidate.reviewer as { model?: unknown } | undefined;
 			if (reviewer !== undefined && typeof reviewer === "object" && typeof reviewer.model === "string") {
-				candidate.reviewer = { ...reviewer, model: renamedRef(reviewer.model) };
+				candidate.reviewer = { ...reviewer, model: renamedRef(reviewer.model, "reviewer.model") };
 			}
 		}
 		const parkedBlocks = candidate.parked as Record<string, unknown> | undefined;
@@ -387,10 +394,13 @@ async function saveConfig(
 				) {
 					parkedBlocks[k] = {
 						...(block as Record<string, unknown>),
-						model: renamedRef((block as { model: string }).model),
+						model: renamedRef((block as { model: string }).model, `parked.${k}.model`),
 					};
 				}
 			}
+		}
+		if (stranded.length > 0) {
+			return fail(`that service name can't be reused yet: ${stranded.join("; ")} — pick another name`, 422);
 		}
 		const merged = parseConfig(candidate);
 		// A stored level the model can't express is a lie — write the

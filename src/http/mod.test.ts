@@ -1632,6 +1632,17 @@ test("renamedProviders validation refuses bad maps without touching config or ch
 		expect(await duplicated.text()).toContain("renamedProviders:");
 		expect(store.get(pinned.id)?.model).toBe("zai/personal");
 		expect(configRef.current.model).toBe("zai/m");
+		const reused = await post({
+			providers: { zai: prov("other") },
+			model: "zai/chat",
+			telegram: { model: "zai/chat" },
+			renamedProviders: { other: "zai" },
+		});
+		expect(reused.status).toBe(422);
+		const reusedText = await reused.text();
+		expect(reusedText).toContain("reviewer.model still uses the removed service");
+		expect(reusedText).toContain("parked.vision.model still uses the removed service");
+		expect(loadConfig()).toBeNull();
 		const good = await post({
 			providers: renamed,
 			model: "primary/chat",

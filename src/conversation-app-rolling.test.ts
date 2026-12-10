@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Config } from "./config-schema.ts";
+import { loadConfig, parseConfig, writeConfig } from "./config.ts";
 import { appAddress } from "./conversation-address.ts";
 import { commitConfigWithAppSettings, openStore } from "./conversation.ts";
 import { paths } from "./home-layout.ts";
@@ -190,6 +191,22 @@ describe("app rolling store", () => {
 		expect(byId.get(renamedBot)).toBe("primary/bot-r");
 		expect(byId.get(removedBot)).toBeNull();
 		expect(byId.get(nullBot)).toBeNull();
+		store.close();
+	});
+
+	test("a write that fails after replacing the file keeps the moved chats", () => {
+		const store = storeFixture();
+		const prov = (auth: string) =>
+			({ kind: "openai-compatible", baseUrl: "https://example.com", auth }) as const;
+		const prev = parseConfig({ providers: { zai: prov("zai") }, model: "zai/chat", operators: [1] });
+		const next = parseConfig({ providers: { primary: prov("zai") }, model: "primary/chat", operators: [1] });
+		const chat = store.resolve(appAddress("landed-chat"), paths.workspace(), prev);
+		commitConfigWithAppSettings(store, prev, next, { zai: "primary" }, () => {
+			writeConfig(next);
+			throw new Error("EIO: directory sync");
+		});
+		expect(loadConfig()?.model).toBe("primary/chat");
+		expect(store.get(chat.id)?.model).toBe("primary/chat");
 		store.close();
 	});
 

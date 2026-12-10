@@ -7,6 +7,7 @@ import { openChatNotePins, type ChatNotePins } from "./chat-note-pins.ts";
 import { z } from "zod";
 import { type BotStore, defaultBotFolder, makeBotStore } from "./bots.ts";
 import { clampThinkingFor } from "./agent/thinking.ts";
+import { loadConfig } from "./config.ts";
 import { type Config, splitModelRef, type ThinkingLevel } from "./config-schema.ts";
 import { MemoryDestinations } from "./memory/destinations.ts";
 import type { MemoryDocument } from "./memory/hindsight.ts";
@@ -56,6 +57,14 @@ export function captureConversationSettings(
 	return { ...conv, ...settings };
 }
 
+function configLanded(next: Config): boolean {
+	try {
+		return Bun.deepEquals(loadConfig(), next);
+	} catch {
+		return false;
+	}
+}
+
 export function commitConfigWithAppSettings(
 	store: ConversationStore,
 	previous: Config,
@@ -97,7 +106,12 @@ export function commitConfigWithAppSettings(
 				store.bots.patch(bot.id, { model: null });
 			}
 		}
-		write();
+		try {
+			write();
+		} catch (err) {
+			if (!configLanded(next)) throw err;
+			log.error("config replaced, but the write reported a failure", err);
+		}
 	})();
 	if (moved > 0 || renamed > 0) {
 		log.info("app chats followed a model service change", { moved, renamed });

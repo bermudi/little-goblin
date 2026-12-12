@@ -38,7 +38,7 @@ from a shell, copy just the fake `pass://` reference into `REF`:
 ```sh
 (
   cd /tmp/goblin-verify/issue-1011/state || exit
-  env -i PATH="$PATH" PROTON_PASS_SESSION_DIR="$PWD/pass-cli-key-form" \
+  env -i PATH="$PATH" PROTON_PASS_SESSION_DIR="$PWD/pass-cli-task" \
     PROTON_PASS_AGENT_REASON="Verify the isolated key form" API_KEY="$REF" \
     ../fake-task-bin/pass-cli run -- /bin/bash -c \
     '[[ -n "$API_KEY" && "$API_KEY" != pass://* ]] && printf "Reference resolved\n"'
@@ -46,6 +46,20 @@ from a shell, copy just the fake `pass://` reference into `REF`:
 ```
 
 This uses only the fake CLI, not live Proton Pass writes, grants or resolution.
+
+## Ended session
+
+Write `state/pass-cli-task/.ended` inside the isolated home to make the
+fake `info` fail. The next save runs the fake `pass-keys login goblin-task`
+once (see `state/fake-pass-keys-ledger.log`: one `login goblin-task` argv,
+`goblinHome: true`, `protonPass: false`), clears the marker and still
+saves.
+
+A missing session works the same way: rename `state/pass-cli-task` inside
+the isolated home, then save again. The next save recreates the folder
+with mode `700`, runs the fake `pass-keys login goblin-task` once (same
+ledger line) and still saves. Items saved before the move no longer
+resolve — the fake keeps them in the session folder.
 
 ## Failure modes
 

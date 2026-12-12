@@ -1,6 +1,6 @@
 # Bots and side chats replace projects and loose chats
 
-Operator rulings, 2026-11-27 (#976, #926). Not built. This record amends
+Operator rulings, 2026-11-27 (#976, #926). Built, except goals. This record amends
 [one assistant](one-assistant.md). The [loop rule](../../AGENTS.md#goblin-is-a-loop-with-tools-and-connectors-thats-it)
 still outranks it: code gives bots chats, pages, messages and limits;
 skills and instructions say how a bot does its work.

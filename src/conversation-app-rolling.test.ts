@@ -29,6 +29,17 @@ describe("app rolling store", () => {
 		store.close();
 	});
 
+	test("a later roll keeps the model and thinking picked on the roll before it", () => {
+		const store = storeFixture();
+		const first = store.rollApp(config);
+		expect(store.readAppSettings(first.id, config)).toEqual({ model: "zai/m", thinking: "medium" });
+		store.setMeta(first.id, { model: "zai/other", thinking: "low" });
+		const second = store.rollApp(config);
+		expect(store.readAppSettings(second.id, config)).toEqual({ model: "zai/other", thinking: "low" });
+		expect(store.readAppSettings(first.id, config)).toEqual({ model: "zai/other", thinking: "low" });
+		store.close();
+	});
+
 	test("app roll destination resolves only rolls to the newest extant roll", () => {
 		const store = storeFixture();
 		const first = store.rollApp(config);

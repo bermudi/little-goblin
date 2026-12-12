@@ -481,7 +481,8 @@ and the phone-width guard does not cover that path. The draft of the
 conversation that was on screen moves to the roll the operator lands in, and
 it never replaces a draft already there; a draft in another roll stays there.
 The earlier roll keeps its history, its pending input and its settings. The new
-roll takes the app's model settings, like any roll, and wakes follow the rule
+roll keeps the model and thinking level of the roll before it, like any
+roll, and wakes follow the rule
 above.
 
 **Custom bots (#1006).** Each bot's main chat uses the same quiet-gap rule
@@ -613,8 +614,10 @@ choice before the first send (ruling 2026-11-23, #911) stays in that composer:
 preview validates and clamps it without writing defaults, then creation
 receives the pair before the first turn. The first rolling send can carry the
 same choice. If another tab has already started the first roll, the send
-refuses the draft choice rather than changing that roll. Later automatic
-rolls use app defaults. Telegram spin-offs also use app defaults; Spin-off
+refuses the draft choice rather than changing that roll. Each later roll,
+automatic or manual, keeps the model and thinking level of the roll before
+it, and app defaults cover standalone chats and the first roll (ruling
+2026-12-12, #1097). Telegram spin-offs also use app defaults; Spin-off
 copies history and memory policy, not model settings. Patches never
 create rows or expose Telegram settings and precede any snapshot/config
 mutation; favorites and the provider registry stay shared, not

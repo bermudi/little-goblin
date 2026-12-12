@@ -50,7 +50,7 @@ export function makeConversationAppRolling<
 	db: Database,
 	queries: AppRollQueries,
 	getConversation: (id: string) => TConversation | null,
-	resolveApp: (id: string, config: TConfig) => TConversation,
+	resolveApp: (id: string, config: TConfig, previousId: string | null) => TConversation,
 	summarize: (id: string) => TSummary | null,
 ) {
 	function currentAppRoll(): TConversation | null {
@@ -62,10 +62,11 @@ export function makeConversationAppRolling<
 	function rollApp(config: TConfig): TConversation {
 		return db.transaction(() => {
 			const last = queries.qAppRollHighwater.get()?.n ?? 0;
-			const current = queries.qAppRollCurrent.get()?.n ?? 0;
+			const currentRow = queries.qAppRollCurrent.get();
+			const current = currentRow?.n ?? 0;
 			const n = Math.max(last, current) + 1;
 			const id = randomUUID();
-			const conv = resolveApp(id, config);
+			const conv = resolveApp(id, config, currentRow?.conversation_id ?? null);
 			queries.qInsertAppRoll.run(n, conv.id, conv.createdAt);
 			queries.qAppRollHighwaterUpsert.run(n);
 			return conv;

@@ -465,7 +465,7 @@ describe("app operator surface", () => {
 	test("settings GET carries config + kind lists + etag; POST honors If-Match end to end", async () => {
 		const { http, call, configRef, configWrites } = setup({
 			token: APP_TOKEN_NAME,
-			operator: { beforeConfigWritten: () => {} },
+			operator: { commitConfig: (_previous, _next, _renames, write) => write() },
 		});
 		try {
 			_primeModelsDevForTest({
@@ -533,7 +533,7 @@ describe("app operator surface", () => {
 	test("the app settings door can disable Telegram and save an empty operator list", async () => {
 		const { http, call, configRef } = setup({
 			token: APP_TOKEN_NAME,
-			operator: { beforeConfigWritten: () => {} },
+			operator: { commitConfig: (_previous, _next, _renames, write) => write() },
 		});
 		try {
 			configRef.current = {
@@ -565,7 +565,7 @@ describe("app operator surface", () => {
 	test("a settings save clears the bot API root with '' and keeps it when the key is absent", async () => {
 		const { http, call, configRef } = setup({
 			token: APP_TOKEN_NAME,
-			operator: { beforeConfigWritten: () => {} },
+			operator: { commitConfig: (_previous, _next, _renames, write) => write() },
 		});
 		try {
 			configRef.current.telegram.apiRoot = "http://127.0.0.1:8081";
@@ -1085,7 +1085,7 @@ describe("app operator surface", () => {
 
 	test("trust mode still refuses foreign-origin mutations on the operator routes", async () => {
 		const { http } = setup({
-			operator: { beforeConfigWritten: () => {} },
+			operator: { commitConfig: (_previous, _next, _renames, write) => write() },
 		});
 		try {
 			const res = await fetch(`http://127.0.0.1:${http.port}/api/app/settings`, {
@@ -1130,7 +1130,7 @@ describe("app operator surface — capability parking", () => {
 	test("GET reports capability states and hints; POST parks/restores whole blocks", async () => {
 		const { http, call, configRef } = setup({
 			token: APP_TOKEN_NAME,
-			operator: { beforeConfigWritten: () => {} },
+			operator: { commitConfig: (_previous, _next, _renames, write) => write() },
 		});
 		try {
 			configRef.current = capFixture();

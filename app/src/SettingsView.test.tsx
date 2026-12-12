@@ -25,6 +25,7 @@ describe("main branch regressions", () => {
 	let savedBodies: ConfigPostBody[] = [];
 	let dirtyLog: boolean[] = [];
 	let settingsGate: Promise<void> | null = null;
+	let saveStatus = 200;
 	let settings: typeof SETTINGS;
 	let modelCatalog: ProviderModelCatalog[];
 	let secretGate: ReturnType<typeof Promise.withResolvers<void>>;
@@ -65,6 +66,7 @@ describe("main branch regressions", () => {
 		savedBodies = [];
 		dirtyLog = [];
 		settingsGate = null;
+		saveStatus = 200;
 		settings = SETTINGS;
 		modelCatalog = [];
 		secretGate = Promise.withResolvers<void>();
@@ -96,6 +98,13 @@ describe("main branch regressions", () => {
 			}
 			if (url === "/api/app/settings" && init?.method === "POST") {
 				savedBodies.push(JSON.parse(String(init.body)) as ConfigPostBody);
+				if (saveStatus !== 200)
+					return Promise.resolve(
+						new Response(JSON.stringify({ error: "refused" }), {
+							status: saveStatus,
+							headers: { "content-type": "application/json" },
+						}),
+					);
 				return (settingsGate ?? Promise.resolve()).then(
 					() =>
 						new Response(JSON.stringify({ ok: true }), {
@@ -522,6 +531,7 @@ describe("main branch regressions", () => {
 		expect(savedBodies.at(-1)?.favorites).toEqual(["primary/x"]);
 		expect(savedBodies.at(-1)?.pickerModels).toEqual(["primary/test", "primary/x"]);
 		expect(savedBodies.at(-1)?.customModels).toEqual(["primary/custom"]);
+		expect(savedBodies.at(-1)?.renamedProviders).toEqual({ main: "primary" });
 		// The write is still in flight — the guard stays armed until the
 		// ack lands the new baseline.
 		expect(lastDirty()).toBe(true);
@@ -530,6 +540,16 @@ describe("main branch regressions", () => {
 		});
 		await waitFor(() => lastDirty() === false, "the guard to clear after the ack");
 		expect(container.textContent).not.toContain("unsaved");
+		await click(
+			[...container.querySelectorAll("button.snav")].find((b) => b.textContent?.includes("System")),
+		);
+		await click(
+			[...container.querySelectorAll('[aria-label="Log level"] button')].find(
+				(b) => b.textContent === "debug",
+			),
+		);
+		await waitFor(() => savedBodies.length > 1, "the follow-up save");
+		expect(savedBodies.at(-1)?.renamedProviders).toBeUndefined();
 	});
 
 	test("a rename re-points the already-loaded catalog in the picker", async () => {
@@ -628,6 +648,103 @@ describe("main branch regressions", () => {
 		expect(container.textContent).toContain("Service names can't contain a slash.");
 		await new Promise((resolve) => setTimeout(resolve, 900));
 		expect(savedBodies).toEqual([]);
+	});
+
+	test("remove then add reusing the id posts no renamedProviders", async () => {
+		settings = parseConfig({
+			providers: {
+				alt: { kind: "openai-compatible", baseUrl: "https://alt.example.test", auth: "fixture" },
+				main: { kind: "openai-compatible", baseUrl: "https://api.example.test", auth: "fixture" },
+			},
+			model: "alt/test",
+			favorites: ["main/x", "alt/y"],
+			operators: [111],
+			allowedUsers: [111],
+			telegram: { model: "alt/test", thinking: "medium" },
+		});
+		await mount();
+		await openAccounts();
+		await click(container.querySelector('[aria-label="remove main"]'));
+		await waitFor(() => savedBodies.length > 0, "the removal save");
+		expect(savedBodies.at(-1)?.renamedProviders).toBeUndefined();
+		await click(
+			[...container.querySelectorAll("button")].find((b) => b.textContent === "+ Add model service"),
+		);
+		await act(async () => {
+			const sel = container.querySelector('select[aria-label="add a service"]') as HTMLSelectElement;
+			sel.value = "zai";
+			sel.dispatchEvent(new win.Event("change", { bubbles: true }) as unknown as Event);
+		});
+		await settle();
+		await waitFor(() => savedBodies.length > 1, "the add save");
+		expect(savedBodies.at(-1)?.providers["zai"]).toBeDefined();
+		expect(savedBodies.at(-1)?.renamedProviders).toBeUndefined();
+	});
+
+	test("remove then add while a save is in flight posts no renamedProviders", async () => {
+		settings = parseConfig({
+			providers: {
+				alt: { kind: "openai-compatible", baseUrl: "https://alt.example.test", auth: "fixture" },
+				main: { kind: "openai-compatible", baseUrl: "https://api.example.test", auth: "fixture" },
+			},
+			model: "alt/test",
+			favorites: ["main/x", "alt/y"],
+			operators: [111],
+			allowedUsers: [111],
+			telegram: { model: "alt/test", thinking: "medium" },
+		});
+		await mount();
+		const gate = Promise.withResolvers<void>();
+		settingsGate = gate.promise;
+		await click(
+			[...container.querySelectorAll("button.snav")].find((b) => b.textContent?.includes("System")),
+		);
+		await click(
+			[...container.querySelectorAll('[aria-label="Log level"] button')].find(
+				(b) => b.textContent === "debug",
+			),
+		);
+		await waitFor(() => savedBodies.length > 0, "the held save");
+		await click(
+			[...container.querySelectorAll("button.snav")].find((b) => b.textContent?.includes("Accounts")),
+		);
+		await click(container.querySelector('[aria-label="remove main"]'));
+		await act(async () => gate.resolve());
+		await click(
+			[...container.querySelectorAll("button")].find((b) => b.textContent === "+ Add model service"),
+		);
+		await act(async () => {
+			const sel = container.querySelector('select[aria-label="add a service"]') as HTMLSelectElement;
+			sel.value = "zai";
+			sel.dispatchEvent(new win.Event("change", { bubbles: true }) as unknown as Event);
+		});
+		await waitFor(
+			() => savedBodies.at(-1)?.providers["zai"] !== undefined,
+			"the add save",
+		);
+		expect(savedBodies.at(-1)?.providers["main"]).toBeUndefined();
+		expect(savedBodies.at(-1)?.providers["zai"]).toBeDefined();
+		expect(savedBodies.every((b) => b.renamedProviders === undefined)).toBe(true);
+	});
+
+	test("a refused rename save posts renamedProviders again on retry", async () => {
+		await mount();
+		await openAccounts();
+		await openEdit();
+		await typeInto(nameInput(), "primary");
+		saveStatus = 422;
+		await blur(nameInput());
+		await waitFor(() => savedBodies.length > 0, "the refused rename save");
+		expect(savedBodies.at(-1)?.renamedProviders).toEqual({ main: "primary" });
+		await waitFor(
+			() => [...container.querySelectorAll("button")].some((b) => b.textContent === "retry"),
+			"the retry button",
+		);
+		saveStatus = 200;
+		await click([...container.querySelectorAll("button")].find((b) => b.textContent === "retry"));
+		await waitFor(() => savedBodies.length > 1, "the retry save");
+		expect(savedBodies.at(-1)?.renamedProviders).toEqual({ main: "primary" });
+		await waitFor(() => lastDirty() === false, "the guard to clear after the ack");
 	});
 
 	test("an invalid or unchanged commit restores the name and disarms", async () => {

@@ -618,8 +618,12 @@ rolls use app defaults. Telegram spin-offs also use app defaults; Spin-off
 copies history and memory policy, not model settings. Patches never
 create rows or expose Telegram settings and precede any snapshot/config
 mutation; favorites and the provider registry stay shared, not
-per-conversation. Removing a provider still selected is refused, naming the
-affected ids — change those first. App-default edits change only future
+per-conversation. Removing a provider moves every app chat still using it —
+archived chats and agent chats included — to the app default model. Messages
+stay; the old model choice is lost. Renaming a provider carries its chats
+along to the new name. A running turn keeps its captured model, but its next
+model step fails if that provider was removed or renamed. (ruling 2026-12-09, #1082,
+#1085) App-default edits change only future
 conversations (the Telegram mini app can edit both scopes; whole-file writes
 preserve both).
 

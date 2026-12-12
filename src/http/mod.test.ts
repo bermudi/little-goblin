@@ -6,7 +6,7 @@ import { hookTokenHash } from "../program-hook.ts";
 import type { Config, MemoryConfig } from "../config-schema.ts";
 import { loadConfig } from "../config.ts";
 import { memoryConfigSchema } from "../config-schema.ts";
-import { openStore, prepareAppSettingsForConfig } from "../conversation.ts";
+import { commitConfigWithAppSettings, openStore } from "../conversation.ts";
 import { appAddress } from "../conversation-address.ts";
 import { setLogFile } from "../log.ts";
 import { openPrograms, type ProgramsStore } from "../programs.ts";
@@ -48,7 +48,7 @@ const baseConfig: Config = {
 
 function setup(
 	memory?: HttpDeps["memory"],
-	beforeConfigWritten?: HttpDeps["beforeConfigWritten"],
+	commitConfig?: HttpDeps["commitConfig"],
 	authNames?: () => string[],
 	appDistDir?: string,
 ) {
@@ -64,7 +64,7 @@ function setup(
 		botToken: TOKEN,
 		onConfigWritten: () => {},
 		...(memory ? { memory } : {}),
-		...(beforeConfigWritten ? { beforeConfigWritten } : {}),
+		...(commitConfig ? { commitConfig } : {}),
 		...(authNames ? { authNames } : {}),
 		...(appDistDir !== undefined ? { appDistDir } : {}),
 	});
@@ -1528,8 +1528,9 @@ describe("app deep links (Notes)", () => {
 test("settings saves freeze untouched legacy app settings before updating defaults", async () => {
 	const store = openStore(":memory:");
 	const legacy = store.resolve(appAddress("untouched"), "/work");
-	const { http, post, configRef } = setup(undefined, (previous) => {
+	const { http, post, configRef } = setup(undefined, (previous, _next, _renames, write) => {
 		for (const id of store.listAppConversationIds()) store.initializeAppSettings(id, previous);
+		write();
 	});
 	try {
 		expect((await post({ model: "zai/future", thinking: "low", publicUrl: "" })).status).toBe(200);
@@ -1542,15 +1543,32 @@ test("settings saves freeze untouched legacy app settings before updating defaul
 	}
 });
 
-test("provider removal refuses to strand app selections, lists affected ids, and writes nothing", async () => {
+test("provider removal moves app selections to the new app model and saves", async () => {
 	const store = openStore(":memory:");
 	const legacy = store.resolve(appAddress("legacy-provider"), "/work");
 	const pinned = store.resolve(appAddress("pinned-provider"), "/work", {
 		model: "zai/personal",
 		thinking: "high",
 	});
-	const { http, post, configRef } = setup(undefined, (previous, next) =>
-		prepareAppSettingsForConfig(store, previous, next),
+	const archived = store.resolve(appAddress("archived-provider"), "/work", {
+		model: "zai/old",
+		thinking: "low",
+	});
+	store.setMeta(archived.id, { archived: true });
+	const child = store.resolve(appAddress("agent-child"), "/work", {
+		model: "zai/child",
+		thinking: "medium",
+	});
+	store.db.run("UPDATE conversations SET parent_conversation_id = ? WHERE id = ?", [
+		legacy.id,
+		child.id,
+	]);
+	const staying = store.resolve(appAddress("staying-provider"), "/work", {
+		model: "replacement/keep",
+		thinking: "xhigh",
+	});
+	const { http, post, configRef } = setup(undefined, (previous, next, renames, write) =>
+		commitConfigWithAppSettings(store, previous, next, renames, write),
 	);
 	try {
 		const proposed = {
@@ -1558,17 +1576,85 @@ test("provider removal refuses to strand app selections, lists affected ids, and
 			model: "replacement/chat",
 			telegram: { model: "replacement/chat" },
 		};
-		const refused = await post(proposed);
-		expect(refused.status).toBe(422);
-		const detail = await refused.text();
-		expect(detail).toContain(legacy.id);
-		expect(detail).toContain(pinned.id);
-		expect(loadConfig()).toBeNull();
-		expect(store.get(legacy.id)!.model).toBeNull();
-		expect(configRef.current.model).toBe("zai/m");
-		store.setMeta(legacy.id, { model: "replacement/chat", thinking: "low" });
-		store.setMeta(pinned.id, { model: "replacement/chat", thinking: "high" });
 		expect((await post(proposed)).status).toBe(200);
+		expect(store.get(legacy.id)?.model).toBe("replacement/chat");
+		expect(store.get(pinned.id)?.model).toBe("replacement/chat");
+		expect(store.get(archived.id)?.model).toBe("replacement/chat");
+		expect(store.get(child.id)?.model).toBe("replacement/chat");
+		expect(store.get(staying.id)).toMatchObject({ model: "replacement/keep", thinking: "xhigh" });
+		expect(configRef.current.model).toBe("replacement/chat");
+		expect(loadConfig()?.model).toBe("replacement/chat");
+	} finally {
+		http.stop();
+		store.close();
+	}
+});
+
+test("renamedProviders validation refuses bad maps without touching config or chats; a good one renames chats, reviewer and parked blocks", async () => {
+	const store = openStore(":memory:");
+	const pinned = store.resolve(appAddress("rename-pinned"), "/work", {
+		model: "zai/personal",
+		thinking: "high",
+	});
+	const prov = (auth: string) =>
+		({ kind: "openai-compatible", baseUrl: "https://example.com", auth }) as const;
+	const { http, post, configRef } = setup(undefined, (previous, next, renames, write) =>
+		commitConfigWithAppSettings(store, previous, next, renames, write),
+	);
+	try {
+		configRef.current = {
+			...baseConfig,
+			providers: { zai: prov("zai"), other: prov("other") },
+			reviewer: { auth: "zai", model: "zai/r", threshold: 0.8, queueCap: 3, evidence: { calls: 8, argChars: 300, outChars: 300 } },
+			parked: { vision: { model: "zai/v", maxTokens: 2000, mode: "auto" as const } },
+		};
+		const renamed = { primary: prov("zai") };
+		const badKey = await post({
+			providers: renamed,
+			model: "primary/chat",
+			renamedProviders: { nope: "primary" },
+		});
+		expect(badKey.status).toBe(422);
+		expect(await badKey.text()).toContain("renamedProviders:");
+		const badValue = await post({
+			providers: renamed,
+			model: "primary/chat",
+			renamedProviders: { zai: "nope" },
+		});
+		expect(badValue.status).toBe(422);
+		expect(await badValue.text()).toContain("renamedProviders:");
+		const duplicated = await post({
+			providers: renamed,
+			model: "primary/chat",
+			renamedProviders: { zai: "primary", other: "primary" },
+		});
+		expect(duplicated.status).toBe(422);
+		expect(await duplicated.text()).toContain("renamedProviders:");
+		expect(store.get(pinned.id)?.model).toBe("zai/personal");
+		expect(configRef.current.model).toBe("zai/m");
+		const reused = await post({
+			providers: { zai: prov("other") },
+			model: "zai/chat",
+			telegram: { model: "zai/chat" },
+			renamedProviders: { other: "zai" },
+		});
+		expect(reused.status).toBe(422);
+		const reusedText = await reused.text();
+		expect(reusedText).toContain("reviewer.model still uses the removed service");
+		expect(reusedText).toContain("parked.vision.model still uses the removed service");
+		expect(loadConfig()).toBeNull();
+		const good = await post({
+			providers: renamed,
+			model: "primary/chat",
+			telegram: { model: "primary/chat" },
+			renamedProviders: { zai: "primary" },
+		});
+		expect(good.status).toBe(200);
+		expect(store.get(pinned.id)).toMatchObject({ model: "primary/personal", thinking: "high" });
+		const saved = loadConfig()!;
+		expect(saved.reviewer?.model).toBe("primary/r");
+		expect(saved.parked?.vision?.model).toBe("primary/v");
+		expect(Object.hasOwn(saved, "renamedProviders")).toBe(false);
 	} finally {
 		http.stop();
 		store.close();

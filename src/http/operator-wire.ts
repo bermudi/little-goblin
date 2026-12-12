@@ -142,6 +142,7 @@ export interface ConfigPostBody {
 	/** On/off flips for the parkable blocks — applied to the normalized
 	 *  disk config before the rest of the body merges. */
 	capabilities?: Partial<Record<CapabilityName, boolean>>;
+	renamedProviders?: Record<string, string> | undefined;
 }
 
 export interface ThinkingLevelsResponse {

@@ -915,6 +915,7 @@ export async function driveClaude<M extends WireMember>(
 						}
 						break;
 					case "api_retry":
+					case "compact_boundary":
 						break;
 					case "result":
 						// The result frame is the turn-complete signal — stop

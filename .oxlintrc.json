@@ -23,7 +23,10 @@
 		"typescript/no-unsafe-member-access": "off", // #1100: temporarily off
 		"typescript/no-unsafe-return": "off", // #1100: temporarily off
 		"typescript/no-unsafe-type-assertion": "off", // #1100: temporarily off
-		"typescript/switch-exhaustiveness-check": "off", // #1100: temporarily off
+		"typescript/switch-exhaustiveness-check": [
+			"error",
+			{ "allowDefaultCaseForExhaustiveSwitch": true, "considerDefaultExhaustiveForUnions": true }
+		],
 		"typescript/no-misused-promises": "off", // #1100: temporarily off
 		"no-promise-executor-return": "off", // #1100: temporarily off
 		"typescript/use-unknown-in-catch-callback-variable": "off", // #1100: temporarily off

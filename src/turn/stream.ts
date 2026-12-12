@@ -719,6 +719,28 @@ export async function driveStream<M extends WireMember>(
 					recorder.dropCall();
 					attempt.streamError = chunk.errorText;
 					break;
+				case "abort":
+				case "custom":
+				case "file":
+				case "finish":
+				case "finish-step":
+				case "message-metadata":
+				case "reasoning-end":
+				case "reasoning-file":
+				case "reasoning-start":
+				case "reset-step":
+				case "source-document":
+				case "source-url":
+				case "start":
+				case "steering-message":
+				case "text-end":
+				case "text-start":
+				case "tool-approval-request":
+				case "tool-approval-response":
+				case "tool-input-delta":
+				case "tool-input-start":
+				case "tool-output-denied":
+					break;
 			}
 		}
 	} catch (err) {

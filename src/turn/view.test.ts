@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync as mkd, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync as mkd, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { convertToModelMessages } from "ai";
@@ -1161,6 +1161,77 @@ describe("inline chips in the model view", () => {
 			"[attachment: /w/attachments/a.png — image/png, 9 bytes. Read it with bash.]",
 			"[attachment: /w/attachments/b.png — image/png, 8 bytes. Read it with bash.]",
 		]);
+	});
+
+	test("an inline image reaches the Claude prompt as an image block (#1095)", async () => {
+		const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0]);
+		home = mkdtempSync(join(tmpdir(), "goblin-view-attach-"));
+		const path = join(home, "a.png");
+		writeFileSync(path, bytes);
+		const message: Message = {
+			id: "u1095",
+			role: "user",
+			parts: [
+				{ type: "text", text: "look" },
+				attachmentPart({
+					path,
+					mediaType: "image/png",
+					filename: "a.png",
+					size: bytes.byteLength,
+					inline: true,
+				}),
+			],
+		};
+		const view = await buildModelView(
+			{ ...skillCtx, modalities: new Set(["text", "image"]), carries: () => true },
+			{
+				entries: entries([message]),
+				prior: [],
+				current: null,
+				partial: null,
+				summarySeq: null,
+				assertAuthority: () => {},
+			},
+		);
+		const prompt = serializePrompt(view);
+		const images = prompt.blocks.filter((b) => b.kind === "image");
+		expect(images).toEqual([
+			{ kind: "image", mediaType: "image/png", data: Buffer.from(bytes).toString("base64") },
+		]);
+		expect(promptText(prompt)).not.toContain("[attachment: a.png]");
+	});
+
+	test("serializePrompt decodes tagged file data and never fetches remote urls (#1095)", () => {
+		const tagged: PromptMessage = {
+			role: "user",
+			content: [
+				{ type: "text", text: "look" },
+				{
+					type: "file",
+					mediaType: "image/png",
+					filename: "a.png",
+					data: { type: "data", data: new Uint8Array([1, 2, 3]) },
+				},
+			],
+		};
+		const taggedPrompt = serializePrompt([tagged]);
+		expect(taggedPrompt.blocks.filter((b) => b.kind === "image")).toEqual([
+			{ kind: "image", mediaType: "image/png", data: "AQID" },
+		]);
+		const remote: PromptMessage = {
+			role: "user",
+			content: [
+				{
+					type: "file",
+					mediaType: "image/png",
+					filename: "a.png",
+					data: { type: "url", url: new URL("https://example.com/a.png") },
+				},
+			],
+		};
+		const remotePrompt = serializePrompt([remote]);
+		expect(remotePrompt.blocks.filter((b) => b.kind === "image")).toEqual([]);
+		expect(promptText(remotePrompt)).toContain("[attachment: a.png]");
 	});
 });
 

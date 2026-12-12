@@ -93,11 +93,12 @@ test("private keys resume as distinct references and reach only the command; rea
 		writeFileSync(mode, "owner");
 		expect((await app.call(path, data)).status).toBe(503);
 		expect(await (await app.call(path)).json()).toEqual({ state: "open" });
-		expect(readFileSync(cliLog, "utf8")).toBe("info\n");
+		expect(readFileSync(cliLog, "utf8")).toBe("info\ninfo\n");
 		writeFileSync(mode, "other");
 		expect((await app.call(path, data)).status).toBe(503);
-		expect(readFileSync(cliLog, "utf8")).toBe("info\ninfo\n");
+		expect(readFileSync(cliLog, "utf8")).toBe("info\ninfo\ninfo\ninfo\n");
 		writeFileSync(mode, "");
+		writeFileSync(join(state, "pass-cli-task", ".ended"), "");
 		app.model.script({ kind: "reply", parts: [{ type: "text", text: "Continuing with the reference." }] });
 		expect((await app.call(path, data)).status).toBe(200);
 		expect(await (await app.call(path)).json()).toEqual({ state: "saved" });
@@ -109,6 +110,9 @@ test("private keys resume as distinct references and reach only the command; rea
 			memory_eligible: 0,
 		});
 		expect(readFileSync(cliLog, "utf8").match(/^create Weather service /gm)).toHaveLength(1);
+		const ledger = readFileSync(join(state, "fake-pass-keys-ledger.log"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+		const entry = { argv: ["login", "goblin-task"], goblinHome: true, protonPass: false };
+		expect(ledger).toEqual([entry, entry, entry]);
 
 		const path2 = await app.request("request-2");
 		const key2 = makeKey();
@@ -119,7 +123,7 @@ test("private keys resume as distinct references and reach only the command; rea
 		expect(ref2 === ref).toBe(false);
 		expect(JSON.stringify(app.store.history(app.conv.id)).includes(ref2)).toBe(true);
 
-		const command = `env -i PATH="$PATH" PROTON_PASS_SESSION_DIR="$PWD/pass-cli-key-form" ` +
+		const command = `env -i PATH="$PATH" PROTON_PASS_SESSION_DIR="$PWD/pass-cli-task" ` +
 			`PROTON_PASS_AGENT_REASON="Test the saved API key references" FIRST_KEY='${ref}' SECOND_KEY='${ref2}' ` +
 			`../fake-task-bin/pass-cli run -- bun -e '` +
 			`const hashes = ["FIRST_KEY", "SECOND_KEY"].map(name => new Bun.CryptoHasher("sha256").update(process.env[name] ?? "").digest("hex")); ` +
@@ -169,7 +173,7 @@ test("private keys resume as distinct references and reach only the command; rea
 			{ operation: "create", reason: "nonzero-exit", exitCode: 19 },
 			{ operation: "create", reason: "invalid-item-id" },
 		]);
-		const session = join(state, "pass-cli-key-form");
+		const session = join(state, "pass-cli-task");
 		const items = readdirSync(session).filter((name) => name.startsWith("item-"));
 		expect(items).toHaveLength(2);
 		for (const file of [join(app.home, "goblin.sqlite"), join(app.home, "goblin.sqlite-wal"),

@@ -34,6 +34,16 @@ function toBase64(data: unknown): string | null {
 	if (data instanceof ArrayBuffer) {
 		return Buffer.from(data).toString("base64");
 	}
+	if (typeof data === "object" && data !== null && "type" in data) {
+		const tagged = data as { type?: unknown; data?: unknown; url?: unknown };
+		if (tagged.type === "data") return toBase64(tagged.data);
+		if (tagged.type === "url" && (typeof tagged.url === "string" || tagged.url instanceof URL)) {
+			const text = String(tagged.url);
+			if (!text.startsWith("data:")) return null;
+			const comma = text.indexOf(",");
+			return comma < 0 ? null : text.slice(comma + 1);
+		}
+	}
 	return null;
 }
 

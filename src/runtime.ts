@@ -1,5 +1,6 @@
 
 import { randomUUID } from "node:crypto";
+import { isHandoverCard } from "./handover-message.ts";
 import type { Tools } from "./tool.ts";
 import type { Message, MessageChunk } from "./message.ts";
 import { isClaudeStep, type ClaudeEngine, type ClaudeStep } from "./agent/claude-code/mod.ts";
@@ -10,7 +11,16 @@ import { resolveSkillRef } from "./agent/skill-inject.ts";
 import { lastInputTokensOf, type Conversation } from "./conversation-read.ts";
 import type { ConversationStore } from "./conversation.ts";
 import type { OutgoingFile } from "./agent/tools/send.ts";
-import { PendingInputs, type PendingInputMode } from "./pending-input.ts";
+import {
+	TOOLS_PART,
+	declarationsOf,
+	diffDeclarations,
+	foldDeclarations,
+	storedToolChanges,
+	type ToolChange,
+} from "./agent/tool-declarations.ts";
+import { INSERTS_PART } from "./agent/turn-inserts.ts";
+import { PendingInputs, type PendingInput, type PendingInputMode } from "./pending-input.ts";
 import { type Bump, runFence } from "./fence.ts";
 import { log } from "./log.ts";
 import {
@@ -65,7 +75,6 @@ import {
 import type { RunOwnershipHooks } from "./turn/run-ownership.ts";
 import { openRunRecord } from "./turn/run-record.ts";
 import type { TurnDone, TurnSink } from "./turn/sink.ts";
-import type { SkillWatch } from "./turn/skill-attribution.ts";
 import { TurnState } from "./turn/state.ts";
 import { openStepRules, type PreemptArm, type StepRules } from "./turn/step-rules.ts";
 import {
@@ -142,6 +151,7 @@ export interface Cancellation {
 	settled: Promise<void>;
 	reviewsCancelled: number;
 	active: Promise<void>;
+	notSent: { id: string; message: Message }[];
 }
 
 export class FencedError extends Error {
@@ -176,6 +186,8 @@ interface AttemptView {
 	claudeRec: ClaudeSessionRecord | null;
 	sentSeqMax: number | null;
 	foldedSeqs: Set<number>;
+	pendingToolChange: ToolChange | null;
+	toolStamp: ToolChange | null;
 }
 
 type CompletedStream = Extract<StreamOutcome, { kind: "ok" }>;
@@ -191,7 +203,6 @@ export class Runtime {
 	private closed = false;
 	private mounted: RuntimeMount | null = null;
 	private reviewer: Reviewer | undefined;
-	private skillWatch: SkillWatch | undefined;
 	private loopWatchdog: { decide: System1Client["decide"]; every: number } | null = null;
 	private turnCounter = 0;
 	private lastTurns = new Map<string, PriorTurnContext>();
@@ -214,9 +225,6 @@ export class Runtime {
 		this.reviewer = reviewer;
 	}
 
-	setSkillWatch(watch: SkillWatch | null): void {
-		this.skillWatch = watch ?? undefined;
-	}
 
 	setLoopWatchdog(watchdog: { decide: System1Client["decide"]; every?: number } | null): void {
 		this.loopWatchdog =
@@ -262,30 +270,50 @@ export class Runtime {
 		return row.id;
 	}
 
-	listPending(convId: string): ReturnType<PendingInputs["list"]> {
-		return this.pendingInputs.list(convId);
+	listPending(convId: string): (PendingInput & { status: "waiting" | "notSent" })[] {
+		const waiting = this.lanes.pendingIds(convId);
+		return this.pendingInputs.list(convId).map((row) => ({
+			...row,
+			status: waiting.has(row.id) ? ("waiting" as const) : ("notSent" as const),
+		}));
 	}
 
 	dequeuePending(convId: string, pendingId: string): Message | null {
 		const removed = this.lanes.removePending(convId, pendingId);
 		if (removed === null) {
-			log.info("app pending input dequeue refused", {
+			const notSent = this.deps.store.db.transaction(() =>
+				this.pendingInputs.take(convId, pendingId),
+			)();
+			if (notSent === null) {
+				log.info("app pending input dequeue refused", {
+					conversation: convId,
+					pendingId,
+					reason: "already-taken",
+				});
+				return null;
+			}
+			this.lanes.emitConversation(convId, { type: "pending" });
+			log.info("app pending input dequeued", {
 				conversation: convId,
 				pendingId,
-				reason: "already-taken",
+				status: "notSent",
 			});
-			return null;
+			return notSent.message;
 		}
 		let input: ReturnType<PendingInputs["take"]>;
 		try {
-			input = this.deps.store.db.transaction(() => this.pendingInputs.take(pendingId))();
+			input = this.deps.store.db.transaction(() => this.pendingInputs.take(convId, pendingId))();
 			if (input === null) throw new Error(`pending input row ${pendingId} missing during dequeue`);
 		} catch (err) {
 			this.lanes.restorePending(convId, removed.turn, removed.index);
 			throw err;
 		}
 		this.lanes.emitConversation(convId, { type: "pending" });
-		log.info("app pending input dequeued", { conversation: convId, pendingId });
+		log.info("app pending input dequeued", {
+			conversation: convId,
+			pendingId,
+			status: "waiting",
+		});
 		return input.message;
 	}
 
@@ -298,7 +326,7 @@ export class Runtime {
 			void this.notifyDone({ seq, message, sink, doneSent: false }, { kind: "fenced" });
 			return false;
 		}
-		this.lanes.enqueue(conv.id, { seq, message, sink, doneSent: false });
+		this.lanes.enqueue(conv.id, { seq, message, sink, doneSent: false, isolated: isHandoverCard(message.parts) });
 		this.lanes.startDraining(conv.id, () => this.drain(conv.id));
 		return true;
 	}
@@ -324,6 +352,10 @@ export class Runtime {
 
 	emitConversationRewound(convId: string, messageId: string, replacedBy: string): void {
 		this.lanes.emitConversation(convId, { type: "rewound", messageId, replacedBy });
+	}
+
+	emitConversationHistory(convId: string): void {
+		this.lanes.emitConversation(convId, { type: "history" });
 	}
 
 	conversationLive(convId: string): boolean {
@@ -389,6 +421,7 @@ export class Runtime {
 				settled: Promise.resolve(),
 				reviewsCancelled: 0,
 				active: Promise.resolve(),
+				notSent: [],
 			};
 		}
 		return this.cancelFenced(convId, epoch);
@@ -415,8 +448,17 @@ export class Runtime {
 			);
 		}
 		const dropped = this.lanes.dropAll(convId);
-		this.movePendingToHistory(dropped.turns, "stop-move");
-		if (dropped.turns.some((turn) => turn.pending !== undefined)) {
+		const notSent = dropped.turns
+			.filter((turn) => turn.pending !== undefined)
+			.map((turn) => ({ id: turn.pending!.id, message: turn.message }));
+		for (const item of notSent) {
+			log.info("app pending input not sent", {
+				conversation: convId,
+				pendingId: item.id,
+				shutdown: this.closed,
+			});
+		}
+		if (notSent.length > 0) {
 			this.lanes.emitConversation(convId, { type: "pending" });
 		}
 		const notifies: Promise<void>[] = [];
@@ -437,6 +479,7 @@ export class Runtime {
 			settled: Promise.all(notifies).then(() => undefined),
 			reviewsCancelled,
 			active: this.lanes.activeTurn(convId) ?? Promise.resolve(),
+			notSent,
 		};
 	}
 
@@ -446,8 +489,8 @@ export class Runtime {
 		const claimed = this.deps.store.db.transaction(() =>
 			pending.map((turn) => {
 				const meta = turn.pending!;
-				const row = this.pendingInputs.take(meta.id);
-				if (row === null || row.conversation !== convId) {
+				const row = this.pendingInputs.take(convId, meta.id);
+				if (row === null) {
 					throw new Error(`pending input ${meta.id} missing from ${convId} during claim`);
 				}
 				const seq = this.deps.store.append(convId, [row.message])[0]!;
@@ -464,29 +507,6 @@ export class Runtime {
 			});
 		}
 		this.lanes.emitConversation(convId, { type: "pending" });
-	}
-
-	private movePendingToHistory(turns: QueuedTurn[], reason: "stop-move"): void {
-		const pending = turns.filter((turn) => turn.pending !== undefined);
-		if (pending.length === 0) return;
-		const moved = this.deps.store.db.transaction(() =>
-			pending.map((turn) => {
-				const meta = turn.pending!;
-				const row = this.pendingInputs.take(meta.id);
-				if (row === null) throw new Error(`pending input row ${meta.id} missing during ${reason}`);
-				const seq = this.deps.store.append(row.conversation, [row.message])[0]!;
-				return { turn, row, seq };
-			}),
-		)();
-		for (const { turn, row, seq } of moved) {
-			turn.seq = seq;
-			delete turn.pending;
-			log.info(`app pending input ${reason}`, {
-				conversation: row.conversation,
-				pendingId: row.id,
-				seq,
-			});
-		}
 	}
 
 	compact(conv: Conversation, focus?: string): Promise<CompactionOutcome> {
@@ -562,6 +582,7 @@ export class Runtime {
 							runId: "compaction-summary",
 							sourceMessageId: () => "",
 							sourceInputSeq: () => null,
+							inputSeqs: () => new Set(),
 							contextFill: () => null,
 						},
 					);
@@ -705,6 +726,7 @@ export class Runtime {
 			memory: this.deps.memory,
 			assertAuthority: () => this.checkAuthority(conv.id, epoch),
 			isExcluded: () => this.deps.store.get(conv.id)?.memoryExcluded ?? conv.memoryExcluded,
+			recallNew: this.deps.store.bots.membership(conv.id) === null,
 		});
 	}
 
@@ -864,6 +886,13 @@ export class Runtime {
 					? undefined
 					: { conversation: recovery.conversation, startedAt: recovery.startedAt },
 			);
+			if (admitted.kind === "admitted" && recovery === undefined) {
+				const { anchorSeq, entries, ownedInputSeqs } = admitted.snapshot;
+				if (anchorSeq !== null && ownedInputSeqs.includes(anchorSeq)) {
+					const anchor = entries.findLast((entry) => entry.seq === anchorSeq && entry.message.role === "user");
+					if (anchor !== undefined) anchor.message = store.chatNotePins.capture(convId, anchor.seq, anchor.message);
+				}
+			}
 		} catch (err) {
 			announcePreRunFailure(err);
 			throw err;
@@ -1146,8 +1175,13 @@ export class Runtime {
 			modalities: step.inputModalities,
 			carries: step.carries ?? (() => true),
 			keepProviderExecuted: !isClaudeStep(step) && step.keepProviderExecuted === true,
+			toolsInInput: !isClaudeStep(step) && step.toolsInInput === true,
 			skillRef: resolveSkillRef,
 		};
+		const toolHistory = this.deps.store.toolHistoryEntries(convId);
+		const changes = storedToolChanges(toolHistory, convId).map(({ change }) => change);
+		const pendingToolChange = diffDeclarations(foldDeclarations(changes), declarationsOf(tools));
+		ctx.pendingToolChange = pendingToolChange;
 		const claudeRec =
 			isClaudeStep(step) && this.deps.claudeSessions !== undefined
 				? this.deps.claudeSessions.get(convId, step.label)
@@ -1160,6 +1194,7 @@ export class Runtime {
 			viewEntries.length === 0 ? null : Math.max(...viewEntries.map((e) => e.seq));
 		const options: ViewOptions = {
 			entries: viewEntries,
+			toolHistory,
 			prior: a.progress.memory.prior,
 			current: a.progress.memory.current,
 			partial: a.recovery?.partial ?? null,
@@ -1168,7 +1203,16 @@ export class Runtime {
 			assertAuthority: a.checkAuthority,
 		};
 		const messages = await buildModelView(ctx, options);
-		return { ctx, options, messages, claudeRec, sentSeqMax, foldedSeqs: new Set<number>() };
+		return {
+			ctx,
+			options,
+			messages,
+			claudeRec,
+			sentSeqMax,
+			foldedSeqs: new Set<number>(),
+			pendingToolChange,
+			toolStamp: pendingToolChange ?? (changes.length === 0 ? { added: [], removed: [] } : null),
+		};
 	}
 
 	private claudeSessionPlan(a: Attempt, step: TurnStep, view: AttemptView) {
@@ -1250,7 +1294,6 @@ export class Runtime {
 			overflowRecoverable: seams.overflowRecoverable,
 			rules,
 			evidence: this.reviewer?.evidence,
-			skillWatch: this.skillWatch,
 			turnStartMs: snapshot.turnStartMs,
 			signal: a.controller.signal,
 			holdZeroEffectError:
@@ -1307,7 +1350,25 @@ export class Runtime {
 			steerMark: outcome.steerMark,
 			ownedInputSeqs: a.ownedInputSeqs,
 			admissionExchangeExcluded: a.admissionExchangeExcluded,
-			responseMessage: outcome.responseMessage,
+			responseMessage:
+				outcome.responseMessage !== null &&
+				(view.toolStamp !== null || outcome.inserts.length > 0)
+					? {
+							...outcome.responseMessage,
+							parts: [
+								...(view.toolStamp !== null
+									? [{ type: TOOLS_PART, data: view.toolStamp } as Message["parts"][number]]
+									: []),
+								...(outcome.inserts.length > 0
+									? [{
+										type: INSERTS_PART,
+										data: { inserts: outcome.inserts },
+									} as Message["parts"][number]]
+									: []),
+								...outcome.responseMessage.parts,
+							],
+						}
+					: outcome.responseMessage,
 			finishReason: outcome.finishReason,
 			usage: outcome.usage,
 			lastStepInputTokens: outcome.lastStepInputTokens,

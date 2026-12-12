@@ -17,7 +17,7 @@ export const cacheContractSources = {
 	openrouter: {
 		url: "https://openrouter.ai/docs/guides/best-practices/prompt-caching.md",
 		fragments: [
-			"Sticky sessions expire after **10 minutes** of inactivity",
+			"Sticky sessions expire after **60 minutes** of inactivity",
 			"By default, the cache expires after 5 minutes",
 			"extend this to 1 hour",
 		],
@@ -87,7 +87,7 @@ const contracts: Readonly<Record<CacheContractId, CacheContract>> = {
 		idleExpiryMs: 5 * 60 * 1_000,
 		requiresExplicitControls: true,
 		detail:
-			"Anthropic cache controls use a rolling 5-minute default or explicit 1-hour TTL. OpenRouter's 10-minute routing affinity is separate.",
+			"Anthropic cache controls use a rolling 5-minute default or explicit 1-hour TTL. OpenRouter's 60-minute routing affinity is separate.",
 	},
 	openrouter: {
 		id: "openrouter",

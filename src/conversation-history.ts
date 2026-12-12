@@ -50,6 +50,7 @@ export function makeConversationHistory(
 	queries: Pick<
 		ConversationQueries,
 		| "qHistory"
+		| "qToolHistory"
 		| "qHistoryCausal"
 		| "qEventBySeq"
 		| "qHistorySlim"
@@ -65,6 +66,7 @@ export function makeConversationHistory(
 ) {
 	const {
 		qHistory,
+		qToolHistory,
 		qHistoryCausal,
 		qEventBySeq,
 		qHistorySlim,
@@ -99,11 +101,11 @@ export function makeConversationHistory(
 		return found === null ? null : { seq: found.seq, role: found.role };
 	}
 
-	function searchHistory(query: string, limit: number, channelPrefix?: string) {
+	function searchHistory(query: string, limit: number, channelPrefix?: string, botId?: string) {
 		const match = toFtsQuery(query);
 		if (match === null) return [];
 		const hits: HistoryHit[] = [];
-		for (const r of qSearch.all(match, channelPrefix ?? null, Math.max(1, Math.min(limit, 50)))) {
+		for (const r of qSearch.all(match, channelPrefix ?? null, Math.max(1, Math.min(limit, 50)), botId ?? null)) {
 			const message = parseEvent(r.cid, r.seq, r.role, r.data);
 			if (message === null) continue;
 			hits.push({
@@ -140,6 +142,10 @@ export function makeConversationHistory(
 
 	function historyEntries(id: string) {
 		return historyDetail(id).map((e) => ({ seq: e.seq, message: e.message }));
+	}
+
+	function toolHistoryEntries(id: string) {
+		return detailFromRows(id, qToolHistory.all(id)).map((e) => ({ seq: e.seq, message: e.message }));
 	}
 
 	type RawRow = {
@@ -334,6 +340,7 @@ export function makeConversationHistory(
 		eventContext,
 		history,
 		historyEntries,
+		toolHistoryEntries,
 		historyDetail,
 		historySlim,
 		historyData,

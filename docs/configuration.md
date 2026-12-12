@@ -36,7 +36,9 @@ Annotated example ships as `goblin.json5.example`. Every knob, in one place:
 
 ### Independent channel settings
 
-Root `model` and `thinking` are **app defaults for future conversations**.
+Root `model` and `thinking` are **app defaults for future standalone
+conversations and the first Rolling chat roll**; each later roll keeps the
+model and thinking level of the roll before it.
 The copied example also sets `telegram.model` explicitly: changing only root
 `model` does not change Telegram's answering model. Configure both selections
 when setting up a provider; onboarding does not choose either for you.
@@ -57,8 +59,10 @@ root values; a save writes them explicitly, so later app-default edits do
 not change Telegram. Existing app chats initialize once at startup.
 Changes affect the next turn, **not** an answer already running; no need to
 stop it. Compaction follows the same channel/conversation selection.
-Removing a provider still selected in an app chat is refused with the
-affected chat ids; switch those chats to another provider first.
+Removing a provider moves every app chat still using it, archived chats
+included, to the app default model. Renaming a provider carries its chats
+along to the new name. Either one ends an answer already running on that
+provider.
 
 ### Providers
 
@@ -188,7 +192,11 @@ Stars float to the top only within that list, so a favorite left out of
 `pickerModels` doesn't show in the pickers. `customModels` remembers the
 catalog-unknown refs added through the settings card, so hiding one keeps
 it listed; only removing it there forgets the ref. Manage all three in
-Settings → Models → Chat picker.
+Settings → Models → Chat picker. Removing a service deletes its models from
+all three lists. Renaming a service carries every ref along to the new name.
+A save is blocked while a model field — the app default, Telegram, topic
+titles, vision, image generation or the fallbacks — still names a removed
+service.
 
 ```json5
 modelFallbacks: ["codex/gpt-6.1-terra", "zai/glm-5.3"],
@@ -403,7 +411,7 @@ approved restart. Hand-edited only — Settings does not expose it.
 
 ```json5
 desktops: {
-  image: "localhost/goblin-desktop:1",
+  image: "localhost/goblin-desktop:2",
   max: 3, idleHours: 24, memory: "3g", cpus: 2, pids: 1024,
 },
 ```

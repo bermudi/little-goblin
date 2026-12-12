@@ -20,7 +20,8 @@ longer than "where you asked", the thinking is the bug.
 **Protocol.** Keep a shared storage and stream shape so a parallel
 translation layer cannot drift. Stop means stop server-side work, not just
 disconnect the browser. Manual compaction belongs in the gauge rather than
-a chat command grammar (2026-10-16).
+a chat command grammar (2026-10-16), and so does starting a new
+conversation by hand (2026-11-26, #957): the app has no `/new` command.
 
 **The context gauge measures occupancy, not cost.** Counting all billed
 steps once showed 223k tokens in a 37k window. Only the last call measures
@@ -85,10 +86,10 @@ the matching call, keep the file visible in its original place.
 (installable, ~1s open; zero APK churn — the operator evaluated twenty-APK
 development and declined). APK via Capacitor when stable: the same build wrapped, plus
 the Android share-target intent — what PWAs cannot do (the share sheet
-lists only installed apps, observed 2026-09-30) — and later FCM if push is
-demanded. TWA is rejected on mechanism: assetlinks verification cannot pass
-on a tailnet-only domain. PWA and APK are one channel in two shells; the
-server can't tell which talks.
+lists only installed apps, observed 2026-09-30). TWA is rejected on mechanism:
+assetlinks verification cannot pass on a tailnet-only domain. PWA and APK
+are one channel in two shells with separate notification registrations.
+The APK is in `apk/`; [apk/README.md](../apk/README.md) has the build and the link setup.
 
 **Offline shell (ruling 2026-11-03, operator ask).** The service worker
 precaches the app shell only — the static `/app/` file list stamped per
@@ -98,7 +99,12 @@ network response wins, errors included; only a rejection or a stall
 serves the cached `/app/index.html`. Data is never cached — `/api/` sits
 outside the worker's `/app/` scope. Accepted residual: on a bad link a
 cached older shell can open against a newer backend until the next
-successful navigation updates the worker.
+successful navigation updates the worker. A page already controlled by a
+worker reloads when a replacement worker takes control after a deploy;
+the first worker to control a page does not cause that reload. While the
+page is open, it asks the browser to check for that replacement every five
+seconds. This keeps an online SPA from running an old client against the
+new backend.
 
 **App-native Web Push (ruling 2026-10-22, operator ask: closed-app app
 turns must ring without Telegram).** Enablement is explicit per browser on
@@ -117,6 +123,23 @@ still waiting on the operator also rings, with Telegram as the fallback
 prune an endpoint; transient send failures keep it retryable. Telegram
 stays the bell for its own conversations and still rings app turns as the
 companion channel; Web Push is the app-owned path, not a replacement.
+
+**Android alerts (ruling 2026-12-06, #1045).** The APK uses Firebase Cloud
+Messaging (FCM), not the browser's Push API. It opts in on the same
+Attention page. The server uses the same eligible terminal turns and
+generic payload for both types of device. Firebase also receives an
+opaque installation ID so Android can ignore late alerts for a
+registration that was disabled or belonged to a previous server. Android
+shows the alert outside the WebView and accepts a tap only for the saved
+server and a single `/app/c/<id>` path. When the APK goes into the
+background it releases the open conversation's readers; those readers
+would otherwise suppress the server's alert. Reopening or returning online
+refreshes the registered token. Gone or invalid tokens are pruned;
+temporary failures do not remove registrations. No Firebase configuration
+in the APK, or no FCM sending key on the server, leaves the rest of the
+app available. A separate background connection was rejected because
+Android can stop it; a separate notifier app was rejected to keep alerts
+in the APK itself.
 
 **Out, explicitly:** mirroring or cross-channel reading of any kind (revisit
 needs a ruling here — Spin-off is the one ruled crossing: a copy plus a
@@ -194,8 +217,8 @@ newer text; memory pagination belongs to the loaded filter.
 
 **Composer drafts are durable (ruling 2026-10-20, operator ask: the
 Ctrl+W emacs habit closes the tab mid-composition).** The composer's
-text persists per scope — the conversation, the project page, the
-empty start state — in same-origin localStorage beside the note draft:
+text persists per scope — the conversation or the empty start state —
+in same-origin localStorage beside the note draft:
 restored on mount, stored on every change (no debounce — a close at
 any instant has the last keystroke), removed by an accepted send; a
 declined or fenced send keeps it, so it survives navigation and
@@ -205,8 +228,47 @@ beforeunload prompts exist precisely because those edits have no such
 persistence. Storage always holds the latest local draft, so a restore
 can never land over newer text; the one-shot restore rulings stand
 unchanged beside it. An unreadable record stays in place behind an
-error line until the first write replaces it. Text only — staged
-chips are uploads, not prose.
+error line until the first write replaces it. The draft holds its chips
+too (below).
+
+**Chips sit in the text (ruling 2026-11-25, #942; replaces "text only" of
+2026-10-20).** A file, a note or a skill added to a message is a chip at the
+cursor, cut, pasted and deleted like one character. A [quote
+chip](../GLOSSARY.md#quote-chip) works the same way (ruling 2026-11-26,
+#954). Click its text to see the quote and go to its source. Its comment
+box starts closed and only opens from the pencil on the chip (operator,
+2026-12-01, #950). On send, the chip becomes the #182 text
+(annotation line, `>` block, then its comment), so the stored message, the
+model, memory and Telegram see exactly what they saw before. The sent
+bubble shows a normal quote.
+
+- *The box* is one small ProseMirror editor: paragraphs, text and one chip
+  node, no marks. ProseMirror is already in the client for notes. A
+  textarea cannot hold a chip; markers inside a textarea were rejected
+  because an edit can break a marker in half.
+- *The draft owns its chips.* They stay with their own chat and survive a
+  reload. Rejected: the old lists shared by every composer, where a file
+  staged in one chat went out with the next one.
+- *A failed upload is an error, not a chip* (operator, 2026-11-26). Its
+  chip and thumbnail go, and an error line above the box names the file
+  and the reason. An upload cut off by a reload fails the same way: the
+  bytes are gone, so the line says to attach the file again. A send waits
+  for running uploads.
+- *Images keep a thumbnail above the text.* Deleting an image's chip leaves
+  the thumbnail, and the image still goes with the message. Removing the
+  thumbnail asks first if the text still mentions the image.
+- *Stored shape:* the same part as before with `inline: true` in its data,
+  at its place between text parts. A part without the flag means what it
+  always meant, so old messages keep their bytes for the model and their
+  look in the transcript.
+- *Model view:* only for a flagged message, one text part with a label at
+  each chip's place (`[image 1: a.png]`), then each item once, files behind
+  the same label (`src/inline-parts.ts`). Part order alone was rejected:
+  the Claude prompt adapter sends images ahead of the text.
+- *Plain readings* (title, search, memory, copy) show a chip as its name in
+  brackets.
+- *A message given back* (Stop, Not sent, a cancelled send) puts its chips
+  back in their places.
 
 **The thread view's composer steals focus when it can (ruling
 2026-11-07, operator ask).** It claims keyboard focus at the moments
@@ -223,8 +285,10 @@ the latter matched by its `.composer-pick` class since its state lives
 in the gauge — while any dialog is open, and on phone widths,
 where focus() pops the on-screen keyboard over a thread the operator
 just opened to read. The conversation-less composers keep their
-explicit paths (the "New conversation" focusSignal) — stealing is a
-thread-view property, opt-in per mount.
+explicit paths (the focusSignal of the sidebar's "New chat"), and the
+Rolling chat's "New conversation" takes that path once for the roll it
+lands in (below) — stealing is a thread-view property, opt-in per
+mount.
 
 **A quote records its speaker (ruling 2026-11-08, #182).** The Quote
 button knows which message bubble the selection lives in, so the quote
@@ -239,7 +303,14 @@ statement (design/memory.md → quoted-speech ruling; the annotation
 above a surviving blockquote is the only layout that measured zero
 misattributions). A selection with no single bubble — spanning
 messages, in transcript chrome, a system notice — quotes unattributed,
-as before: the button records the speaker, it never guesses one.
+as before: the button records the speaker, it never guesses one. The
+Quote button appears below the selection after the mouse is released.
+It may cover a few words on the line below (operator, 2026-11-26, #954).
+If there is no room below the selection inside the transcript, the
+button gets its own row below the transcript instead of covering the
+selected text or flipping above it (operator, 2026-12-01, #950).
+On touch, the row waits for the drag and selection changes to settle
+before it can move the transcript.
 
 **Transcript rendering (ruling 2026-10-21, operator ask: tables blow out
 the column, the column wastes the desktop, machinery tags read as
@@ -250,22 +321,22 @@ code) shrinks the table's min-content and fits, and a genuinely wide
 table scrolls instead of pushing the transcript column past its width —
 the ui tool's tables already had the wrapper. The chat column width is
 a selector, not a fixed cap: narrow (46rem, the default) and wide
-(72rem) in the chat header, persisted per device in localStorage — a
+(72rem) in the chat header's Chat tools menu, persisted per device in localStorage — a
 phone and the desktop PWA legitimately want different columns; the mini
-app door honors the stored choice read-only and the selector hides on
-phone widths. A machinery tag line (`[delegation: …]`, `[program: …]`,
+app door honors the stored choice read-only and the menu has no width item
+on phone widths. A machinery tag line (`[delegation: …]`, `[program: …]`,
 spellings owned by src/tags.ts) at a block start renders fenced as
 `status`, not as a transcript paragraph — it is the event envelope, and
 the prose after it in the same paragraph continues as text.
 
 **A cramped column drops the width selector (ruling 2026-11-22, #891).**
 The chat header never wraps. When the chat column is too narrow for it,
-the narrow/wide selector hides; the stored choice is kept. "Too narrow"
+the Chat tools menu drops its Wide column item; the stored choice is kept. "Too narrow"
 is the column's measured width, not the window's: the list and the
 Goblin panel can each be open or hidden, so one window width gives
 several column widths. A ResizeObserver on `main` sets `data-cramped`
-below 400px (`CRAMPED_COLUMN_PX` in App.tsx); the stylesheet hides the
-selector there. 400px keeps about 6rem for the chat title beside the
+below 400px (`CRAMPED_COLUMN_PX` in App.tsx) and the app leaves the item
+out there. 400px keeps about 6rem for the chat title beside the
 header's other controls; the header overflowed at about 290px.
 Below 400px the column is far narrower than the 46rem narrow width, so
 the selector changes nothing there anyway. The desktop composer bar
@@ -279,8 +350,17 @@ chat's own name matters more than its parent's. Accepted limit: at
 721–790px with a chat and both side panes open, the title gets 0–60px;
 hiding a pane gives it room, and rename stays available from the list.
 
+**Chat header (ruling 2026-11-27, #984).** The chat title is on the left;
+on chat pages it is the heading, and the word "goblin" stays only for
+screen readers. Every tool is in one group on the right: a ⋯ Chat tools
+menu (Context window, From this thread, Wide column), a divider, then
+Goblin's avatar. Before this, each icon pushed itself right on its own, and
+the controls spread across the whole bar. Not chosen: the tools as separate
+icons beside the avatar. The operator tried both on a throwaway instance and
+picked the menu. Accepted cost: the tools take two clicks.
+
 **The phone bar folds three tools into a + menu (ruling 2026-11-22,
-#897).** On phone widths, Attach a file, Attach a note and Invoke a
+#897).** On phone widths, Attach a file, Notes and Invoke a
 skill sit behind one **Add** (+) button; Mic stays on the bar, since
 voice notes are a main phone action. The tools are gated in JSX on
 `usePhoneWidth`, not hidden by CSS. Send, Stop and Queue never shrink;
@@ -346,7 +426,7 @@ See [`useTranscriptFollow.ts`](../app/src/chat/useTranscriptFollow.ts).
 One assistant card per reply: the waiting card shows only until the
 reply has a part to draw (#415).
 
-## Chat rail rows and project links (ruling 2026-11-21, #838; #894)
+## Chat rail rows (ruling 2026-11-21, #838; #894)
 
 Conversation rows are thread links with icon buttons on hover or keyboard
 focus: Pin or Unpin, Rename, Archive; archived rows show Rename, Unarchive,
@@ -357,33 +437,15 @@ Pressing and holding a row opens a sheet with those actions through ui-sdk
 title is a menu with the same actions, which is also the path without
 gestures. Swipe actions were considered and not taken. The list stays a
 list, not a listbox, and Rename stays inline.
-Move to project (ruling 2026-11-21, #859) sits in the hold sheet and the
-title menu, for loose, unarchived, non-child chats only: the sheet switches
-in place to the active projects and New project…, with Back; the title menu
-opens them as a sub-menu. Hover buttons have no Move. A move from the list
-stays on the list and reveals the Projects section. The current roll can
-move from the Rolling chat header (ruling 2026-11-25, #938); an older roll
-cannot, and the server refuses it.
-
-Each active project is one link row above the loose chats. It opens that
-project's page and is marked current on that page and in its chats. A project
-chat appears on the project page. It is in the sidebar only while it is
-pinned (ruling 2026-11-22, #894) or has a mark (ruling 2026-11-23, #919, see
-[Home screen](#home-screen-rulings-2026-11-23-919)). The Projects button controls whether the project links are shown; it
-starts closed when no preference is stored, and its open or closed state is
-kept per device in localStorage (ruling 2026-11-22, #889). The all-projects
-page is in the You menu, between Settings and Archive.
-A pinned project chat without a mark is at the top of Chats, with its
-project's name on the second line (ruling 2026-11-22, #894).
-Landing in a project or one of its chats, or successfully moving a chat into
-a project, reveals the section. There is no
-Projects pane: the You menu opens the all-projects page. Beside the Projects
-button, New project uses a folder-plus glyph so it never
-reads as New conversation (#862).
-These per-device preferences are like the chat width: when storage is
-unavailable the rail only forgets them.
+Projects no longer exist in the app. Old chats keep their links and now
+show as side chats or on Archive. See the
+[retirement decision](decisions/bots-and-side-chats.md).
 
 ## [Rolling chat](../GLOSSARY.md#rolling-chat) (ruling 2026-11-21, #840)
+
+> **Amended (operator, 2026-11-27; built in #978):** the Rolling chat becomes
+> [Little Goblin](../GLOSSARY.md#little-goblin)'s main chat, and loose chats
+> become its side chats ([decision](decisions/bots-and-side-chats.md)).
 
 The chat list keeps all existing chats and adds one Rolling chat entry. The
 DM's quiet-gap routing rule is shared in `src/rolling.ts` (`routeLane`). Each
@@ -395,29 +457,47 @@ one roll at a time with a link to the previous one. Stitched scrolling across
 rolls is a follow-up, not part of this work. The Telegram DM and the app
 Rolling chat never share a current-conversation pointer.
 
-**Moving the current roll to a project (2026-11-25, #938).** The move is in
-place: the same conversation keeps its id, history, read state and settings,
-leaves `app_rolls`, and joins the project; one fresh roll is minted in the
-same transaction so the Rolling chat never lacks a current session. Because
-the moved conversation is no longer a roll, later wakes for work started
-there stay with it instead of retargeting to the newest roll. The operator
-lands in the moved project conversation. The move is refused while a turn
-runs, and only the current roll can move — an earlier roll is already part
-of the lane's history.
-
 **Wakes (2026-11-24, #923).** Work started in a roll wakes the newest roll
 while its source remains a roll: programs, delegation notices, subagent
 results and watches. A wake joins the newest roll and never starts one. The
 destination is read when the wake is delivered, not when the work starts. A
 durable wake moves in the transaction that appends its trigger; after that it
-stays where its trigger is, so a later roll cannot run it twice. A source
-moved to a project is no longer a roll, so its later wakes stay with it
-(#938). Mail and program approval notices stay beside their card, because
+stays where its trigger is, so a later roll cannot run it twice. Mail and
+program approval notices stay beside their card, because
 they start no turn. Ordinary app chats keep their own wakes.
 
-**Client.** The PWA keeps all ordinary chat rows and adds a
-Rolling chat row at the top of the chat list, with its own loop icon and no
-avatar (#919; until then it was named Goblin, #862). `/app/rolling` shows one roll
+**Starting a new conversation by hand (2026-11-26, #957).** `/new` and
+`/back` are Telegram commands; the app's send path parses none. The Rolling
+chat's context gauge offers "New conversation" beside "Compact now" on the
+popover's last row. It starts a new roll at once,
+after the latest roll, also while an earlier roll is open; the quiet gap and
+the new-subject check do not apply. It is off while a turn runs in the
+conversation on screen or in the latest roll; the server refuses it while a
+turn runs in the latest roll. It starts nothing when the latest roll is still
+empty: the operator then lands in that empty roll. Either way the landing
+puts focus in the composer, on every width: it takes the explicit focus path
+above once — opening that roll again later does not take it a second time —
+and the phone-width guard does not cover that path. The draft of the
+conversation that was on screen moves to the roll the operator lands in, and
+it never replaces a draft already there; a draft in another roll stays there.
+The earlier roll keeps its history, its pending input and its settings. The new
+roll keeps the model and thinking level of the roll before it, like any
+roll, and wakes follow the rule
+above.
+
+**Custom bots (#1006).** Each bot's main chat uses the same quiet-gap rule
+and manual action, and keeps its own chain. Its newest conversation uses the
+bot's model and thinking defaults (or the app defaults); the first turn
+builds the prompt with the bot's current instructions and `MEMORY.md`.
+Earlier conversations keep their settings and prompt snapshots. Open them
+with **Previous conversation**, or use **Back to latest** to return. Their
+links still identify the same conversation. A plain send targets the latest
+conversation even while reading an earlier one; retry and edit still target
+the conversation on screen. Wakes follow the newest conversation in the same
+main chat. Side chats do not roll.
+
+**Client.** The PWA shows loose chats as side chats under the Little Goblin
+row, which uses Goblin's avatar. `/app/rolling` shows one roll
 at a time; when a newer roll begins, its transcript starts with
 "— new conversation —" and a link to the previous conversation. Older rolls
 show an "Earlier conversation" bar with "Back to latest". A `/app/c/<id>` link
@@ -431,6 +511,13 @@ background), the live store reconnects its feed and re-reads every list
 topic whose announced version moved, and the open chat re-reads its
 transcript and reopens the conversation's event stream, so a roll or reply
 that landed while it was hidden shows without a force close.
+
+**Side-chat page size (ruling 2026-11-27, #1000).** Little Goblin's open
+side-chat list starts with five conversation rows. Marked, pinned, and
+currently open rows stay visible even when they fall outside that first page.
+"Show more" adds five rows at a time and counts the rows still hidden. The cap
+is a sidebar presentation rule: it archives or deletes nothing, older chats
+remain searchable, and a reload starts at five again.
 
 ## Streaming members & resumable streams (ruling 2026-10-04)
 
@@ -488,17 +575,35 @@ a finished-looking chat whose next send steered a ghost turn (#43).
   lane claim; a delete after claim returns 409. The claim splice and
   pending-row deletion plus history append run synchronously in one SQLite
   transaction. A steer may fold into the running turn; follow-up does not
-  fold and runs as the next turn. `/stop` and boot recovery move unclaimed
-  input to history without running it, preserving the existing stranded
-  input recovery behavior. Telegram is unchanged: its message enters
+  fold and runs as the next turn. Telegram is unchanged: its message enters
   history at intake. Mechanism sources: Pi
   `packages/durable/src/harness/submissions.ts:148-161,253-300` and
   `inbox.ts:73-96`, with app transcript subscription from
   `apps/p2/plugins/chat/web.tsx`.
+- **Stop gives waiting input back (ruling 2026-11-25, #941).** Stop used to
+  move unclaimed input to history without running it: it looked sent, and
+  nothing answered it. Now Stop, shutdown and a crash all leave the row
+  where it is. A row with no turn in the lane is **Not sent**. The status
+  is derived, never stored, so no restart can make it wrong, and no later
+  turn claims it. The client that pressed Stop puts every returned message
+  in its input box, in send order and ahead of newer text, and deletes the
+  rows only after the box holds them: a lost response can leave a
+  duplicate, never a loss. When no box can take it, the row waits under
+  the chat on every device until the operator taps it back or removes it.
+  A steer the running turn already claimed stays in history; the model may
+  have read it. A Not sent row stays with the roll it was typed in.
 - **The composer (#678 PR1/PR2).** Send during a turn POSTs as a steer;
   Queue POSTs as a follow-up (Alt+Enter is the alternate action). Neither
   action stops or replaces the live transcript reader. The Stop action
   still stops the turn. An aborted reader doesn't ring the done bell.
+  On phone widths or a coarse primary pointer a bare Enter breaks a line
+  instead (ruling 2026-12-02, #1041): the on-screen keyboard has no
+  Shift+Enter chord, and Send and Queue already sit on the bar. The pointer
+  rule covers tablets and rotated phones past the width breakpoint.
+  In newline mode Ctrl+Enter (Cmd+Enter on Apple keyboards) sends or
+  steers from the editor, and Alt+Enter remains the queue shortcut for a
+  hardware keyboard; otherwise Enter sends or steers and Shift+Enter breaks
+  a line.
 
 ## Model/thinking scope (ruling 2026-10-06)
 
@@ -509,13 +614,19 @@ choice before the first send (ruling 2026-11-23, #911) stays in that composer:
 preview validates and clamps it without writing defaults, then creation
 receives the pair before the first turn. The first rolling send can carry the
 same choice. If another tab has already started the first roll, the send
-refuses the draft choice rather than changing that roll. Later automatic
-rolls use app defaults. Telegram spin-offs also use app defaults; Spin-off
+refuses the draft choice rather than changing that roll. Each later roll,
+automatic or manual, keeps the model and thinking level of the roll before
+it, and app defaults cover standalone chats and the first roll (ruling
+2026-12-12, #1097). Telegram spin-offs also use app defaults; Spin-off
 copies history and memory policy, not model settings. Patches never
 create rows or expose Telegram settings and precede any snapshot/config
 mutation; favorites and the provider registry stay shared, not
-per-conversation. Removing a provider still selected is refused, naming the
-affected ids — change those first. App-default edits change only future
+per-conversation. Removing a provider moves every app chat still using it —
+archived chats and agent chats included — to the app default model. Messages
+stay; the old model choice is lost. Renaming a provider carries its chats
+along to the new name. A running turn keeps its captured model, but its next
+model step fails if that provider was removed or renamed. (ruling 2026-12-09, #1082,
+#1085) App-default edits change only future
 conversations (the Telegram mini app can edit both scopes; whole-file writes
 preserve both).
 
@@ -534,13 +645,11 @@ one-line note — the same fields on the app-defaults PATCH carry the clamp.
 write, never an epoch bump — a running turn finishes and
 its retention is refused at the live gates (design/memory.md → exclusion).
 The composer's toggle also shows before the conversation exists — the
-new-chat and project composers stage the choice locally and it rides into
+new-chat composer stages the choice locally and it rides into
 `POST /api/app/conversations` as `memoryExcluded`, so the flag is decided
 before the first message, not retroactively after it. The field is a
 create-time assertion: on an existing id a conflicting value is a 409,
-never a silent drop — matching the effective flag (project-off counts as
-excluded) reopens plainly. A memory-off project locks the staged toggle
-excluded, the same read the created row enforces.
+never a silent drop. A matching flag reopens plainly.
 
 **Model picker (ruling 2026-10-21).** The settings sheet lists the
 models.dev catalog for every configured provider — matched by exact
@@ -705,8 +814,9 @@ fresh turn in the same chat, and the same assistant lane answers. A tail the
 edit will drop is confirmed client-side first — `branch` is the
 non-destructive path, so the prompt names it. Nothing keeps the old tail:
 that is the point, and it is why the write is one transaction. Rendering is
-the bubble's own inline textarea; non-text parts (attachments, note and
-skill chips) ride into the replacement, only text is rewritten.
+the message box inside the bubble, so chips can be moved, added and removed
+(ruling 2026-11-25, #942; replaces "only text is rewritten"). Parts that the
+box cannot show ride into the replacement unchanged.
 
 Retry is an edit with the same text: the same rewind, so the reply it
 replaces is deleted, not kept above the new one (operator, 2026-11-21).
@@ -741,8 +851,8 @@ and silently re-bind stale rating and journal rows to new events.
 /api/app/conversations/:id/branch` with `{messageId}` creates a new app
 conversation holding the source's causal prefix through the selected event,
 then returns 201 and the client opens it. The source is never modified. A
-branch copies the source's project binding when the branch is created and
-also copies its memory exclusion, its settings, its contexts
+branch copies the source's bot ownership, working directory, memory
+exclusion, settings, contexts
 anchored at or below the cut, and the projections of the events it copies,
 and its compaction only when
 `boundary_seq < throughSeq` — a summary reaching past the cut describes
@@ -755,12 +865,18 @@ would race the lane's tail, and a branch would copy a half-written exchange
 or an answer still owed to an interrupted run. Editing also abandons
 interrupted runs whose anchor the cut drops before the store write, and
 refuses 409 if one cannot be abandoned; runs anchored before the cut
-survive. A project-bound source refuses to branch into an archived project
-(422) rather than creating a chat the project page would hide. Telegram is
+survive. Telegram is
 not in scope: `editMessageId` names a durable event, which only the app
 channel addresses.
 
 ## App navigation (ruling 2026-11-21, #862, operator pick)
+
+> **Amended (operator, 2026-11-27):** the left list holds only
+> Little Goblin and the bots, with side chats under the open bot. Projects
+> and the Chats section go. The right panel shows the open bot
+> ([decision](decisions/bots-and-side-chats.md)). Built so far (#978): the
+> Chats section is gone and loose chats show under Little Goblin. Bots, the
+> per-bot right panel and the removal of Projects are not built.
 
 Goblin is someone you message. The chat is the main surface, and one panel
 shows Goblin itself. This replaces the glyph gutter and thumb bar of
@@ -776,20 +892,16 @@ chats screen or of New chat stays there: its history entry already carries the
 app's tag.
 
 **Desktop.** No glyph gutter. Three columns:
-- Left list: a search field and New chat on top; then the Rolling chat,
-  [Active](../GLOSSARY.md#active), Projects and Chats (see [Home
-  screen](#home-screen-rulings-2026-11-23-919)). The collapsible Projects
-  section has project link rows that open their project pages and are marked
-  current on those pages and in their chats. Its Projects button folds the
-  section. New project
-  remains beside the Projects button. A **You** control at the bottom opens a
-  menu with Settings, Projects and Archive. The sidebar toggle still hides
-  the whole list.
+- Left list: search and New side chat on top; then Little Goblin,
+  [Active](../GLOSSARY.md#active) and Bots (see [Home
+  screen](#home-screen-rulings-2026-11-23-919)). A **You** control at the
+  bottom opens a menu with Settings and Archive. The sidebar toggle still
+  hides the whole list.
 - Centre: the chat, unchanged.
 - Right: the [Goblin panel](../GLOSSARY.md#goblin-panel), beside chat pages
   only. Non-chat pages keep the full pane width (#168). The panel can be
   hidden; open or hidden is a per-device preference in localStorage, like
-  the chat width.
+  the chat width. An open desktop pane (below) takes its place.
 
 **The Goblin panel**, top to bottom:
 - Goblin's avatar, name and status. "Working · N jobs" puts a spinning ring
@@ -797,7 +909,9 @@ app's tag.
   (a running turn, queued input or a compaction: `runtime.busyConversations()`)
   plus delegations that are starting, running or need input. Under
   `prefers-reduced-motion` the ring stands still.
-- [Needs you](../GLOSSARY.md#needs-you): the Attention items. Each opens its
+- [Needs you](../GLOSSARY.md#needs-you): the Attention items, newest first like
+  the sidebar (operator, 2026-12-10, #1089). "See all" opens the Attention
+  page, newest first inside each of its sections. Each item opens its
   target, where its evidence already shows. The panel never decides an
   approval: an approval shows its diff before the decision (#168).
 - Three tabs. Activity: busy conversations, delegations, program runs and
@@ -813,7 +927,24 @@ app's tag.
   sits at the right. A program row opens Programs.
 - The avatar opens [Goblin's profile](../GLOSSARY.md#goblins-profile): the
   Status, Memory, Skills and Log pages under one header that links them.
-- No Computer tab until the app can show desktops (#863).
+- No Computer tab: a desktop shows from its Browser card instead (#863).
+
+**Desktops in a chat (operator, 2026-12-08, #863).** A computer child's
+spawn shows a Browser card under the fold: its status ("Working",
+"Waiting for you", "You have control", "Finished") and a small live
+picture while the child is active. Open preview shows that desktop in a
+pane beside the chat, where the Goblin panel was; on a phone it fills the
+screen. The pane has Stop (while the child runs), Take control of the
+browser, Done, hand back (while the operator has control) and close. It
+closes when the operator opens another chat. Closing the pane, leaving
+the chat, or showing another desktop in it hands control back, exactly
+like Done (operator, 2026-12-08, #863): a held lease would pause the
+child for up to 10 minutes and then lapse without telling Goblin. If the
+tab dies or the phone sleeps, control stays until the lease runs out,
+with no notice (accepted). While the pane shows a desktop, its card drops
+its own live picture. The transport, the lease
+rules and the hand-back notice are in
+[agents](agents.md#live-view-and-operator-control-operator-2026-12-08-863).
 
 **Phone.** No tab bar and no More sheet. The chats screen is one back step
 from every page, the Rolling chat included. Goblin's avatar, in the chats bar
@@ -826,6 +957,13 @@ moved (see "Live state" below). The activity route lists busy app
 conversations and counts busy conversations on other channels, so a
 Telegram turn still counts as work.
 
+**Subagents (operator, 2026-11-26, #961).** A subagent is never its own row.
+Running, it nests under its parent's row, which stays in Running while any
+subagent runs ("Waiting on 2 subagents"). The chevron opens and closes the
+nest; it starts open. When the open chat has subagents, a This chat group
+lists all of them, finished ones too, so the panel is the way into a finished
+subagent.
+
 ### Home screen (rulings 2026-11-23, #919)
 
 The list could not say which chat was busy, waiting or unread, and Goblin's
@@ -833,18 +971,17 @@ avatar stood for both the agent and the Rolling chat: its ring meant "busy
 anywhere", so a tap on it opened a chat that was not the busy one. The list
 is now the home screen, and the avatar means only the agent.
 
-- **Order.** The Rolling chat (always first, never moves), Active, Projects,
-  Chats with pinned chats first.
-- **[Active](../GLOSSARY.md#active)** holds every chat with a mark, and shows
-  only when there is one: needs you, then [new
-  reply](../GLOSSARY.md#new-reply), then working, newest first inside each. A
-  chat shows once: a pinned chat with a mark is only in Active, a project chat
-  with a mark is in Active with its project's name.
+- **Order.** The Little Goblin row (always first), its side chats when open,
+  Active, Bots.
+- **[Active](../GLOSSARY.md#active)** holds items that need the operator
+  and do not belong to a listed chat. It shows only when there is an item.
 - **[Needs you](../GLOSSARY.md#needs-you)** (amber `!`). The second line is
   what waits. It stays until answered; opening the chat does not clear it. An
   approval or delegation question without a chat is a row of its own and opens
   its target. A memory problem is not a row: it has no answer to give, it
   counts in the avatar's number and shows in the Goblin panel.
+  A skill proposal's row scrolls the Skills page to that proposal, and both
+  lists show the newest first (operator, 2026-12-10, #1086).
 - **New reply** (accent dot, bold title). `read_seq` on the conversation is
   the newest event the operator has seen; a newer assistant event is new. The
   app marks it when the chat is on screen in a visible tab and no reply runs,
@@ -860,15 +997,38 @@ is now the home screen, and the avatar means only the agent.
 - **The list item carries `busy` and `newReply` together**, from one read, so
   a chat does not fall out of Active between "working" and "new reply".
 - **A row you open stays where it is until you leave it.** The client holds
-  the place the row had when it was opened. Pinning, archiving and moving to a
-  project still act at once.
-- **Subagents** fold under their parent as "N subagents", closed. The fold
-  shows while one runs or asks, or the parent or one of them is open. A pinned
-  subagent, and one whose parent is archived, is its own row with the
-  "subagent" label. The Rolling chat row folds the subagents of its rolls the
-  same way.
-- **The Rolling chat row** shows the mark of any of its rolls (the newest 50)
+  the place the row had when it was opened. Pinning and archiving still
+  act at once.
+- **Subagents** never show in the chat list, pinned or not (operator,
+  2026-11-26, #961). A running subagent still marks its parent working, and
+  its question marks the parent needs you. The Goblin panel shows subagents
+  under their parent chat. The Archive page skips them too. Deleting a chat
+  deletes its subagents with it, after the same Undo window (operator,
+  2026-11-26): a subagent has no place without its parent.
+- **The Little Goblin row** shows the mark of any of its rolls (the newest 50)
   and opens the roll that has it, otherwise the newest.
+- **[Side chats](../GLOSSARY.md#side-chat) (2026-11-27, #978).** Every chat
+  outside the main chat and other bots is a side chat of Little Goblin.
+  Side chats show under their bot's row only while the row is open. Marked side chats come first, by mark and
+  then newest; then pinned chats; then the rest, newest first.
+  - **Open and fold.** A chevron on the row opens and folds the side chats by
+    hand, so a phone can reach them (lead's pick, 2026-11-27). Opening
+    a bot's main chat or a side chat opens that bot's row and folds the
+    others. A fold by hand stays until the operator goes to another chat.
+    The device remembers the last state for Little Goblin.
+  - **Folded row.** The row carries the most urgent mark of its rolls and
+    side chats. Its line names the side chat: "New reply in …" or
+    "Working in …", or the question that waits. A click opens that side
+    chat; a mark from a roll opens that roll, as before.
+  - Search still finds side chats.
+- **Row layout (operator, 2026-11-27, #984).** A row's mark, or its pin
+  when it has no mark, sits between the title and the time, in every list:
+  side chats, Active and the phone chats screen. Rows have no empty
+  mark column on the left. The Little Goblin row always shows the avatar
+  (28px), with its mark beside the time. Side chats have no indent; a thin
+  line under the avatar joins them to the Little Goblin row. Project rows
+  keep their chevron on the left. Search hits are matching messages, not
+  chat rows, and carry no mark, as before.
 - **Goblin's avatar** is in the chat header, and on a phone also in the chats
   bar. It opens the Goblin panel. Ring: busy anywhere, Telegram included.
   Number: the Attention items; `?` when they cannot be loaded.
@@ -877,9 +1037,49 @@ is now the home screen, and the avatar means only the agent.
   readers. Moves animate, except under `prefers-reduced-motion`.
 
 Not chosen: the same marks with rows that stay in place; today's layout with
-correct marks. Accepted limits: a finished subagent of an unpinned project
-chat has no row, because its parent has none; another device can show a new
-reply for a moment before the open one marks it read.
+correct marks. Accepted limits: another device can show a new reply for a
+moment before the open one marks it read.
+
+### Questions (rulings 2026-11-24 and 2026-11-26, #930)
+
+A chat whose last reply asked the operator something looked like any other
+new reply, and opening it cleared the mark. Goblin now asks with the `ask`
+tool, and an [open question](../GLOSSARY.md#open-question) marks its chat
+as [needs you](../GLOSSARY.md#needs-you) until it is closed.
+
+- **The model decides.** Code shows, keeps and closes questions. When a
+  question is worth asking this way is Goblin's call, tuned by the operator
+  through memory or AGENTS.md. The tool description says what the tool
+  does, not when to use it, as for `post`.
+- **The tool.** `ask` has three actions. `open {question, options?}` adds a
+  question to this chat, with up to four buttons. `list` shows the open
+  questions of this chat; in a [roll](../GLOSSARY.md#roll), those of every
+  roll. `close {id}` closes one from the same set. App turns only, never a
+  subagent, never a guest.
+- **The card.** The question shows at the end of the reply that asked it,
+  after all its text and above the reply actions, outside the Worked fold
+  (operator, 2026-11-27, #984). It used to show where the call happened,
+  so the question came before the reply that explains it. A button sends `[ask] <question> → <label>` as
+  the operator's message, then closes the question. "No answer needed"
+  closes it without a message. Buttons are off while a reply runs; "No
+  answer needed" is not. A closed card says "Closed".
+- **Closing.** A question stays open until a tap, "No answer needed", or
+  Goblin's `close`. A message about something else does not close it. In
+  the Rolling chat a plain send goes to the newest roll, so a question
+  asked in an older roll is closed from the newest one.
+- **The mark.** Each open question is a Needs you item, `Asks: <question>`,
+  that opens its chat. Archiving hides it; unarchiving brings it back.
+  Deleting the chat deletes it. Editing or retrying drops the questions that
+  the dropped replies asked.
+- **Not chosen:** marking `ui` buttons and forms (Goblin rarely uses them,
+  and three of four sets were menus where nothing waits); marking replies
+  that end in `?` (half are offers such as "Want me to…?"); the operator's
+  next message closing every question (in the Rolling chat it is often
+  about something else); the AI SDK's client tool without `execute`, which
+  holds the call open until the answer. `ui` buttons stay as they were.
+- **Accepted limit:** a question asked by a reply that never landed (a
+  crash mid-turn) marks its chat with no card to answer it. Goblin can
+  still close it.
 
 ### Live state (ruling 2026-11-23, #918)
 
@@ -948,8 +1148,11 @@ feed and one copy of each list. It starts after the auth gate passes.
   Settings load as before. The Attention page still polls memory status
   while it watches a retry.
 
-**Avatar.** `app/public/goblin-avatar.webp` is the operator's pixel-art
-goblin. The PWA icons use the same picture.
+**Avatar.** The profile uses the operator's transparent pixel art: the
+goblin sits 3 px left of its original position at panel size. The fixed
+circular crop shapes the shoulders but leaves the ears and hair intact.
+A thin solid gray ring follows the crop, with no fill behind the goblin.
+The navigation avatar and installed app icons keep the original art.
 
 ## The app wire must never idle — SSE heartbeat
 
@@ -996,6 +1199,86 @@ reliably here, and an in-flight capture must not restore it. A newly minted
 conversation must not inherit the deleted one's capture. See
 [`window-capture.test.ts`](../src/window-capture.test.ts) and
 [`WindowView.test.tsx`](../app/src/WindowView.test.tsx).
+
+### Trajectory tab (ruling 2026-11-25, operator, #951)
+
+The view has two tabs. **Window** is the capture and its raw parts.
+**Trajectory** draws each run as one row on its own time axis: a block per
+model call, colored by prefix relation, and under it a thin bar per tool.
+Width is time and empty space is waiting. The Model calls table lives in
+this tab. The number tiles sit above the tabs, while "What takes the space"
+belongs to Window and spans its width, so the chart starts right under the
+tiles. Until a prompt is captured, the view opens on this tab, so the calls
+stay reachable while the first turn runs. Tools that overlap in time sit on
+separate lines, so two tools that run at the same time are both visible.
+
+Each row is one picture for assistive technology: it names the turn and
+the counts. The tools are also written as hidden text beside the picture,
+so a screen reader can read each tool's name, state, duration and the
+call that asked for it.
+
+**Stamp.** When a tool is dispatched, the journal writes on the tool row
+the id of the model call that asked for it (`model_call_id` on
+`turn_tool_calls`, [`turn-journal.ts`](../src/turn-journal.ts)). It is a
+pointer: nothing is added to the call record. At dispatch, the newest turn
+call for the conversation is the one that emitted the tool, because the
+next call cannot start before the tool's result is back. Only the turn's
+own calls are recorded with a null purpose, so the lookup skips title,
+vision, review and compaction calls. The lookup runs at every dispatch,
+so it reads through an index on conversation and purpose. Without that
+index SQLite sorted every call of the conversation each time: 2.2 ms per
+dispatch at 20,000 calls. With it, 12 µs. The lookup never fails a
+dispatch: on error the row is written without a stamp.
+
+Matching by time alone was rejected. Both stores read the wall clock and
+share no id. On a scripted turn with the call clock shifted 5 s either way,
+a time rule put every tool on the wrong call. The stamp stayed right, on
+both engines ([`runtime.test.ts`](../src/runtime.test.ts)).
+
+What the first version accepts:
+
+- **Which row a call sits in** is still placed by the run's start and end
+  times. A call that began after every run ended goes to the "No run" row.
+  A tool never leaves its call.
+- **The time before the first tool starts** is plain. The journal does not
+  say what a wait was, so the view cannot say "waiting on you".
+- **One row per run.** A resumed turn is its own row, numbered with its
+  predecessor's turn. Calls that match no run share one row, "No run",
+  placed by the start of its first call.
+- **A tool row without a stamp** (written before this change) falls back
+  to the last call of its run that finished before it began. A tool that
+  finds none is not drawn.
+- **A replayed or skipped tool** has no start time and is not drawn.
+- **A very short bar is a thin line.** A bar is as wide as its time, down
+  to 2 px. The space around a label sits on the label, not on the bar, so
+  it cannot make the bar wider. With that space on the bar, no bar drew
+  under 0.7rem: a fast tool looked slow, and two short calls close
+  together overlapped. The operator chose the true width over that
+  minimum (2026-11-26). A bar under 0.7rem is then hard to point at for
+  its tooltip.
+- **The read trusts the stamp first.** The view lists the newest 200
+  model calls. A tool row stamped to a listed call is read whatever its
+  start time says, and the run of every listed tool row is read with it.
+  The time bound applies only to rows without a stamp. More than 2000
+  tool rows can qualify. The newest are kept. When a list is cut, the tab
+  says so in one line above the chart: how many of how many it shows. The
+  operator chose that note over a silent cut (2026-11-26).
+- **Refresh is manual.** The tab reads once per visit and when the
+  operator presses Refresh. It does not follow a running turn by itself.
+  The read carries the whole captured prompt, so following a turn needs a
+  lighter read first. Whether the tab should follow a turn is an open
+  question.
+
+A call or a tool with no end is drawn as running only while its run is
+still open. When the process dies it leaves rows open forever, so in an
+ended run the same rows draw dashed grey as unfinished. An unfinished
+call shows no duration, because none was recorded.
+
+An open run's axis ends at the moment the view was read, not at its last
+event. A running tool has no end yet, so with the shorter axis it shrank
+to a sliver at the right edge while the turn was still going. The server
+sends its clock with the view (`nowMs`), so a client with a wrong clock
+cannot stretch or squeeze the row.
 
 ## Reply ratings (ruling 2026-10-22)
 
@@ -1088,13 +1371,12 @@ The archive grows without bound, so it is a page, not a rail section.
 The rail (and the phone chats list) shows one `Archived N` link, shown
 only when something is archived; it opens `/app/archive` (an app page key
 in `app-routes.ts`, so it reloads). The page is a `.dtable` of every
-archived unbound chat, newest-archived first, grouped by archive month,
+archived non-child chat, newest-archived first, grouped by archive month,
 with a client-side filter over title and preview and 100 rows per slice
 ("Show more"). Each row: title (the open link) · archived · last active ·
 Unarchive · Delete. Rename is not offered there — open the chat to rename.
-Project-bound archived chats stay off the Chats pane; active project chats
-appear on their project pages, not in the sidebar. The rail's archived list, its disclosure
-state and the chevron are gone.
+Chats from archived projects also appear here. The rail's archived list,
+its disclosure state and the chevron are gone.
 Options not taken: a capped rail list with "Show all", and search-only
 (no browse).
 
@@ -1157,7 +1439,7 @@ nothing more.
 
 On a conversation: everything that conversation produced, visible in place,
 not by digging through global tabs. The chat header gains its first action
-opening a sheet with two sections:
+(now a Chat tools menu item, #984) opening a sheet with two sections:
 
 - **Retained exchanges** (filter ruling: design/memory.md → Memories
   browser) — the Memories tab's rows and detail/facts/forget affordances,
@@ -1305,14 +1587,14 @@ summary. Two doc kinds ride one modal:
   still message-scoped (a card in history), and no separate registry was
   built.
 - **A file read is live and mutable.** Clicking a path chip opens the file
-  as it is *now* — same semantics as `read_file`, deliberately not the
+  as it is *now* — same semantics as reading it with `bash`, deliberately not the
   immutable kind. `GET /api/app/conversations/:id/file?path=` resolves
-  inside that conversation's workdir (the workspace, or the bound
-  project's dir via `projectWorkdir`) with the box-files realpath
+  inside that conversation's workdir (the workspace, the bot's folder,
+  or a directory kept from a retired project) with the box-files realpath
   containment: `..`, absolute escapes, symlink escapes, directories and
   over-cap reads all refuse. On top of the import boundary the reader
   refuses `auth.jsonl` anywhere (the State viewer ruling applies — a
-  linked project dir can sit outside `$GOBLIN_HOME`, so the deny rides on
+  working directory can sit outside `$GOBLIN_HOME`, so the deny rides on
   the resolved path, not the home) and anything inside `.git` (remote URLs
   carry credentials). The reader cap is the app byte budget (32 MiB), not
   the 100 MiB transfer bound. Served `content-disposition: attachment` +
@@ -1354,20 +1636,18 @@ manual-only included, description + body size) and a from-link field.
 A link runs the fetch pipeline server-side
 (`POST /api/app/skills/preview`) and renders a preview card — name,
 description, body size, source repo, System One injection verdict —
-where yes stages the chip and no drops it; nothing is fetched into a
-send the card didn't approve. The staged chip rides the composer's
-existing staged-chip rows; send appends the `data-skill` part
-(ruling: design/skills.md → Skill invocation), and the transcript
-renders it as a chip on the user message, like attachments and notes.
-Drafts stay text-only — staged skills are references, not prose
-(Composer drafts, above). The listing endpoint's response gains the
+where yes inserts the chip and no drops it; nothing is fetched into a
+send the card didn't approve. The chip lands at the cursor and its
+`data-skill` part (ruling: design/skills.md → Skill invocation) is stored
+at that place; the transcript renders it there, like files and notes
+(Chips sit in the text, above). The listing endpoint's response gains the
 picker's catalog view; the operator Skills page is unchanged.
 
 **Picker presentation (ruling 2026-11-16).** A picker takes one of two
 shapes, chosen by size and steps, never by taste:
 
 - Small quick pick anchored to its trigger → `.composer-pick`
-  popover floating over the composer (note picker, model quick
+  popover floating over the composer (Notes panel, model quick
   menu). The thread stays visible and nothing reflows.
 - Big or multi-step task → `.veil > .msheet` bottom sheet over the
   whole app — dim veil, tap-outside closes, centered card above

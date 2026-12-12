@@ -271,7 +271,11 @@ export function fireScheduled(
 					program: program.id,
 					name: program.name,
 				});
-				throw err;
+				throw new AggregateError(
+					[fireErr, err],
+					`program fire failed: ${String(fireErr)}; run-mark write failed: ${String(err)}`,
+					{ cause: fireErr },
+				);
 			}
 		}
 	}

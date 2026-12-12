@@ -3,14 +3,19 @@
 import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import type { Message } from "./message.ts";
+import { openChatNotePins, type ChatNotePins } from "./chat-note-pins.ts";
 import { z } from "zod";
-import { type Config, splitModelRef } from "./config-schema.ts";
+import { type BotStore, defaultBotFolder, makeBotStore } from "./bots.ts";
+import { clampThinkingFor } from "./agent/thinking.ts";
+import { loadConfig } from "./config.ts";
+import { type Config, splitModelRef, type ThinkingLevel } from "./config-schema.ts";
 import { MemoryDestinations } from "./memory/destinations.ts";
 import type { MemoryDocument } from "./memory/hindsight.ts";
 import { MemoryContexts, type MemoryEligibility, messageText } from "./memory/mod.ts";
 import { MemoryQueue } from "./memory/queue.ts";
 import { appAddress, channelOf, type ConversationAddress, formatAddress } from "./conversation-address.ts";
-import { paths } from "./home-layout.ts";
+import { ensureDir, paths } from "./home-layout.ts";
+import { log } from "./log.ts";
 import { type CompactionWrite, flatLine, parseEvent } from "./conversation-events.ts";
 import {
 	type HistoryContextRow,
@@ -52,34 +57,65 @@ export function captureConversationSettings(
 	return { ...conv, ...settings };
 }
 
-// A refused config edit must leave disk untouched — persisted app
-// selections can't be stranded by a provider removal.
-export function prepareAppSettingsForConfig(
+function configLanded(next: Config): boolean {
+	try {
+		return Bun.deepEquals(loadConfig(), next);
+	} catch {
+		return false;
+	}
+}
+
+export function commitConfigWithAppSettings(
 	store: ConversationStore,
 	previous: Config,
 	next: Config,
+	renames: Record<string, string>,
+	write: () => void,
 ): void {
-	const rows = store.listAppConversationIds().map((id) => ({
-		id,
-		model: store.get(id)!.model ?? previous.model,
-	}));
-	z.array(z.object({ id: z.string(), model: z.string() }))
-		.superRefine((selections, ctx) => {
-			for (const row of selections) {
-				const { provider } = splitModelRef(row.model);
-				if (!(provider in next.providers)) {
-					ctx.addIssue({
-						code: "custom",
-						path: [row.id],
-						message: `provider "${provider}" is still selected by ${row.id}; change that conversation's model before removing it`,
-					});
-				}
-			}
-		})
-		.parse(rows);
+	const targets = new Set(Object.values(renames));
+	const removed = (provider: string): boolean =>
+		!Object.hasOwn(next.providers, provider) ||
+		(targets.has(provider) && Object.hasOwn(previous.providers, provider));
+	let moved = 0;
+	let renamed = 0;
 	store.db.transaction(() => {
-		for (const row of rows) store.initializeAppSettings(row.id, previous);
+		for (const id of store.listAppConversationIds()) {
+			const row = store.get(id)!;
+			const ref = row.model ?? previous.model;
+			const thinking = (row.thinking ?? previous.thinking) as ThinkingLevel;
+			const { provider, modelId } = splitModelRef(ref);
+			if (Object.hasOwn(renames, provider)) {
+				store.setMeta(id, { model: `${renames[provider]}/${modelId}` });
+				renamed++;
+			} else if (removed(provider)) {
+				store.setMeta(id, {
+					model: next.model,
+					thinking: clampThinkingFor(next.providers, next.model, thinking),
+				});
+				moved++;
+			} else {
+				store.initializeAppSettings(id, previous);
+			}
+		}
+		for (const bot of store.bots.list()) {
+			if (bot.model === null) continue;
+			const { provider, modelId } = splitModelRef(bot.model);
+			if (Object.hasOwn(renames, provider)) {
+				store.bots.patch(bot.id, { model: `${renames[provider]}/${modelId}` });
+			} else if (removed(provider)) {
+				store.bots.patch(bot.id, { model: null });
+			}
+		}
+		try {
+			write();
+		} catch (err) {
+			if (!configLanded(next)) throw err;
+			log.error("config replaced, but the write reported a failure", err);
+		}
 	})();
+	if (moved > 0 || renamed > 0) {
+		log.info("app chats followed a model service change", { moved, renamed });
+	}
 }
 
 // The write side plus the shared handles. Every read lives on
@@ -88,6 +124,8 @@ export function prepareAppSettingsForConfig(
 export interface ConversationStore extends ConversationReads {
 	// Shared handle — the memory/outage modules each own tables in this file.
 	readonly db: Database;
+	readonly bots: BotStore;
+	readonly chatNotePins: ChatNotePins;
 	readonly memoryQueue: MemoryQueue;
 	readonly memoryContexts: MemoryContexts;
 	// Boot records the live endpoint+bank so forget can reconstruct a
@@ -105,6 +143,7 @@ export interface ConversationStore extends ConversationReads {
 	rollDm(chatId: number, defaultCwd: string): Conversation;
 	currentAppRoll(): Conversation | null;
 	rollApp(config: Config): Conversation;
+	rollBotMain(botId: string, config: Config): Conversation;
 	appRollChain(limit: number): AppConversationSummary[];
 	isAppRoll(id: string): boolean;
 	unrollApp(id: string): boolean;
@@ -154,10 +193,12 @@ export interface ConversationStore extends ConversationReads {
 	resolveAgentChild(
 		parent: Conversation,
 		agentType: string,
+		task: string,
 		defaults: ModelSettings,
 		createdAt: string,
 	): Conversation;
 	setMeta(id: string, patch: ConversationMetaPatch): void;
+	fixedWorkdir(id: string): string | null;
 	bumpEpoch(id: string, previousEpoch?: number): number;
 	// Stop is a quiet no-op when the conversation row has already been deleted.
 	bumpEpochIfPresent(id: string): number | null;
@@ -196,13 +237,14 @@ export interface ConversationStore extends ConversationReads {
 			settingsHash: string;
 		}[],
 	): number;
-	bindProject(id: string, projectId: string): void;
 	// Bind a landed Telegram message id to the reply event it carries —
 	// the 🔊 button's durable handle. Recorded at turn finalize, one row
 	// per delivered chunk, all pointing at the same reply seq.
 	recordDelivery(id: string, messageId: number, seq: number): void;
 	deleteRefusal(id: string): string | null;
 	deleteConversation(id: string): void;
+	deleteConversationTree(id: string): string[];
+	subagentIds(id: string): string[];
 	close(): void;
 }
 
@@ -224,6 +266,11 @@ export function openStore(dbPath: string): ConversationStore {
 	db.run("PRAGMA journal_mode = WAL");
 	db.run("PRAGMA foreign_keys = ON");
 	ensureConversationSchema(db);
+	const bots = makeBotStore(db);
+	const fixedWorkdir = db.query<{ fixed_workdir: string | null }, [string]>(
+		"SELECT fixed_workdir FROM conversations WHERE id = ?",
+	);
+	const chatNotePins = openChatNotePins(db);
 	const memoryQueue = new MemoryQueue(db);
 	const memoryContexts = new MemoryContexts(db);
 	const memoryDestinations = new MemoryDestinations(db);
@@ -235,6 +282,7 @@ export function openStore(dbPath: string): ConversationStore {
 		qDmRoll,
 		qLastActivity,
 		qHistory,
+		qToolHistory,
 		qHistoryCausal,
 		qEventBySeq,
 		qHistorySlim,
@@ -251,7 +299,6 @@ export function openStore(dbPath: string): ConversationStore {
 		qSearch,
 		qContext,
 		qListApp,
-		qProjectConvs,
 		qLastAppEvent,
 		qNewReply,
 	} = queries;
@@ -268,12 +315,13 @@ export function openStore(dbPath: string): ConversationStore {
 
 	const compaction = makeConversationCompaction(queries);
 
-	const fork = makeConversationFork(db, queries, applyPatch, toConversation);
+	const fork = makeConversationFork(db, queries, applyPatch, toConversation, bots);
 
 	const historyView = makeConversationHistory(
 		db,
 		{
 			qHistory,
+			qToolHistory,
 			qHistoryCausal,
 			qEventBySeq,
 			qHistorySlim,
@@ -290,11 +338,13 @@ export function openStore(dbPath: string): ConversationStore {
 
 	const transcript = makeConversationTranscript(db, queries, {
 		memoryQueue,
+		bots,
+		chatNotePins,
 		bump,
 		messageEvent: historyView.messageEvent,
 	});
 
-	const deletion = makeConversationDelete(db, queries, memoryQueue);
+	const deletion = makeConversationDelete(db, queries, memoryQueue, bots);
 
 	function resolveConversation(
 		addr: ConversationAddress,
@@ -349,7 +399,17 @@ export function openStore(dbPath: string): ConversationStore {
 			const row = qGet.get(id);
 			return row ? toConversation(row) : null;
 		},
-		(id, config) => resolveConversation(appAddress(id), paths.workspace(), config),
+		(id, config, previousId) => {
+			if (previousId === null) {
+				return resolveConversation(appAddress(id), paths.workspace(), config);
+			}
+			const carried = readSettings(previousId, config);
+			return resolveConversation(appAddress(id), paths.workspace(), {
+				...config,
+				model: carried.model,
+				thinking: carried.thinking,
+			});
+		},
 		summarizeAppConversation,
 	);
 	const appRollDestination = makeAppRollDestination(db);
@@ -361,6 +421,8 @@ export function openStore(dbPath: string): ConversationStore {
 
 	return {
 		db,
+		bots,
+		chatNotePins,
 		memoryQueue,
 		memoryContexts,
 		memoryDestinations,
@@ -391,6 +453,25 @@ export function openStore(dbPath: string): ConversationStore {
 		...rolling,
 		...appRolling,
 		appRollDestination,
+		rollBotMain(botId, config) {
+			return db.transaction(() => {
+				const bot = bots.get(botId);
+				if (bot === null) throw new Error(`no main chat for bot ${botId}`);
+				if (bot.folder === null) {
+					const folder = defaultBotFolder(paths.workspace(), botId);
+					ensureDir(folder);
+					bots.patch(botId, { folder });
+					log.info("bot folder initialized", { bot: botId, folder });
+				}
+				const conv = resolveConversation(appAddress(randomUUID()), paths.workspace(), {
+					...config,
+					model: bot.model ?? config.model,
+					thinking: bot.thinking ?? config.thinking,
+				});
+				bots.attachNextMain(conv.id, botId);
+				return conv;
+			}).immediate();
+		},
 
 		lastActivityAt(id) {
 			const conv = qGet.get(id);
@@ -412,11 +493,18 @@ export function openStore(dbPath: string): ConversationStore {
 			return db.transaction(() => initializeSettings(id, defaults))();
 		},
 
-		resolveAgentChild(parent, agentType, defaults, createdAt) {
+		resolveAgentChild(parent, agentType, task, defaults, createdAt) {
 			return db.transaction(() => {
 				const appId = `agent-${randomUUID()}`;
 				const id = formatAddress({ kind: "app", appId, chatId: 0, threadId: 0 });
-				qInsertAgentConv.run(id, paths.workspace(), createdAt, parent.id, agentType);
+				const titleLine = task.split(/\r?\n/).map((line) => line.trim()).find((line) => line !== "");
+				const normalizedTitle = titleLine?.replace(/\s+/g, " ");
+				const title = normalizedTitle === undefined
+					? null
+					: [...normalizedTitle].length > 60
+					? `${[...normalizedTitle].slice(0, 59).join("")}…`
+					: normalizedTitle;
+				qInsertAgentConv.run(id, title, paths.workspace(), createdAt, parent.id, agentType);
 				initializeSettings(id, defaults);
 				const created = qGet.get(id);
 				if (!created) throw new Error(`agent child ${id} insert failed`);
@@ -435,6 +523,8 @@ export function openStore(dbPath: string): ConversationStore {
 		setMeta(id, patch) {
 			applyPatch(id, patch);
 		},
+
+		fixedWorkdir: (id) => fixedWorkdir.get(id)?.fixed_workdir ?? null,
 
 		bumpEpoch(id, previousEpoch) {
 			return bump(id, previousEpoch);
@@ -628,19 +718,6 @@ export function openStore(dbPath: string): ConversationStore {
 
 		listAppConversationIds() {
 			return queries.qListAppIds.all().map((row) => row.id);
-		},
-
-		bindProject(id, projectId) {
-			const row = qGet.get(id);
-			if (row === null) throw new Error(`conversation ${id} not found`);
-			if (row.project_id !== null && row.project_id !== projectId) {
-				throw new Error(`conversation ${id} is already bound to project ${row.project_id}`);
-			}
-			db.run("UPDATE conversations SET project_id = ? WHERE id = ?", [projectId, id]);
-		},
-
-		listProjectConversationIds(projectId) {
-			return qProjectConvs.all(projectId).map((r) => r.id);
 		},
 
 		...deletion,

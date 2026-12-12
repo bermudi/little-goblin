@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
 import type { Message } from "./message.ts";
+import { appAddress } from "./conversation-address.ts";
 import { openStore, type ConversationStore } from "./conversation.ts";
 import { setLogFile, setLogWriter } from "./log.ts";
 import type { JournalStatus } from "./turn-journal.ts";
@@ -58,6 +59,38 @@ function appendInto(store: ConversationStore, conversationId: string) {
 }
 
 describe("wake store", () => {
+	test("a pending bot main wake follows only that bot's latest conversation", () => {
+		const { dir, store, wakes } = setup();
+		try {
+			const first = store.resolve(appAddress("first"), dir);
+			const side = store.resolve(appAddress("side"), dir);
+			const converted = store.bots.convertSideChat(first.id, "Workshop", 1, () => false);
+			if (!("bot" in converted)) throw new Error(`bot setup refused: ${converted.kind}`);
+			store.bots.patch(converted.bot.id, { folder: dir });
+			store.bots.attachSideChat(side.id, converted.bot.id);
+			const record = (id: string) => wakes.record({
+				sourceKey: `wake-${id}`, conversationId: id, kind: "done", text: "finished", facts: {}, origin: "test",
+			});
+			const mainWake = record(first.id);
+			const sideWake = record(side.id);
+			const next = store.rollBotMain(converted.bot.id, rollConfig);
+			const littleGoblin = store.rollApp(rollConfig);
+			const commit = (wakeId: number) => wakes.commit(wakeId, ({ conversationId, id, text }) => {
+				store.append(conversationId, [trigger(id, text)]);
+			});
+			const mainClaim = commit(mainWake.wakeId);
+			const sideClaim = commit(sideWake.wakeId);
+			expect(mainClaim.conversationId).toBe(next.id);
+			expect(sideClaim.conversationId).toBe(side.id);
+			expect(store.history(next.id).map(({ id }) => id)).toEqual([mainClaim.messageId]);
+			expect(store.history(side.id).map(({ id }) => id)).toEqual([sideClaim.messageId]);
+			expect(store.history(first.id)).toEqual([]);
+			expect(store.history(littleGoblin.id)).toEqual([]);
+		} finally {
+			store.close();
+		}
+	});
+
 	test("pending roll wake moves its event, trigger and claim authority to newest at commit", () => {
 		const { store, wakes } = setup();
 		const a = store.rollApp(rollConfig);

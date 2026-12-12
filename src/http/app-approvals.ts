@@ -1,19 +1,27 @@
 import { z } from "zod";
-import { describeMailDecision } from "../mail-approval.ts";
+import { describeMailDecision, sendCheck } from "../mail-approval.ts";
+import { mailDraftVersion } from "../mail-outbox.ts";
+import { gmailMailChoice } from "../mail-mcp.ts";
 import { refusalText } from "../program-approval.ts";
 import { APP_ACTOR } from "../targets.ts";
+import { log } from "../log.ts";
 import { programChanges } from "./app-program-diff.ts";
 import { type AppChannelDeps, NO_STORE, parsedJson } from "./app-shared.ts";
-import type { AppApprovalDecisionResponse, AppApprovalsResponse } from "./app-wire.ts";
+import type { AppApprovalDecisionResponse, AppApprovalsResponse, AppMailDecisionResponse } from "./app-wire.ts";
 import { versionedJson } from "./live-version.ts";
 
 const programDecisionBody = z.object({
 	action: z.enum(["approve", "reject"]),
 });
 
-const mailDecisionBody = z.object({
-	action: z.enum(["send", "cancel"]),
-});
+const mailDecisionBody = z.discriminatedUnion("action", [
+	z.strictObject({ action: z.literal("send"), draftVersion: z.string().regex(/^[a-f0-9]{64}$/).optional() }),
+	z.strictObject({ action: z.literal("cancel") }),
+	z.strictObject({ action: z.literal("answer"), formId: z.uuid(), choice: gmailMailChoice }),
+]);
+const botDecisionBody = z.strictObject({ action: z.enum(["approve", "decline"]) });
+
+const askCloseBody = z.object({ by: z.enum(["tap", "dismiss"]) }).strict();
 
 function approvalUnavailable(): Response {
 	return Response.json(
@@ -47,6 +55,8 @@ export function approvalsBody(
 		}),
 		mail: deps.approvals.mail.pending().map((row) => ({
 			id: row.id,
+			...(row.sender === null ? {} : { from: row.sender.address, draftVersion: mailDraftVersion(row) }),
+			...(row.status === "sending" ? { sendCheck: sendCheck(row, "unresolved") } : {}),
 			to: row.to,
 			cc: row.cc,
 			subject: row.subject,
@@ -60,6 +70,7 @@ export function approvalsBody(
 			decidedBy: row.decidedBy,
 			sentId: row.sentId,
 		})),
+		bots: deps.approvals.bot?.pending() ?? [],
 		serverTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
 	};
 }
@@ -78,6 +89,42 @@ export async function handleApprovalsRoute(
 		const body = approvalsBody(deps);
 		if (body === null) return approvalUnavailable();
 		return versionedJson(body);
+	}
+
+	const askCloseMatch = path.match(/^\/api\/app\/asks\/([^/]+)\/close$/);
+	if (askCloseMatch !== null) {
+		if (req.method !== "POST") {
+			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
+		}
+		if (deps.asks === undefined) {
+			return Response.json({ error: "asks are not configured" }, { status: 503, headers: NO_STORE });
+		}
+		const idText = askCloseMatch[1]!;
+		if (!/^\d+$/.test(idText) || !Number.isSafeInteger(Number(idText)) || Number(idText) < 1) {
+			return Response.json({ error: "bad id" }, { status: 400, headers: NO_STORE });
+		}
+		const mediaType = (req.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase();
+		if (mediaType !== "application/json") {
+			return Response.json({ error: "expected application/json" }, { status: 415, headers: NO_STORE });
+		}
+		let input: unknown;
+		try {
+			input = await req.json();
+		} catch {
+			return Response.json({ error: "bad json" }, { status: 400, headers: NO_STORE });
+		}
+		const parsed = askCloseBody.safeParse(input);
+		if (!parsed.success) return Response.json({ error: "bad body" }, { status: 400, headers: NO_STORE });
+		const id = Number(idText);
+		const outcome = deps.asks.close(id, parsed.data.by);
+		if (outcome === "missing") {
+			return Response.json({ error: "question not found" }, { status: 404, headers: NO_STORE });
+		}
+		if (outcome === "out-of-scope") {
+			return Response.json({ error: "question is outside this chat" }, { status: 404, headers: NO_STORE });
+		}
+		log.info("ask closed from app card", { ask: id, by: parsed.data.by, outcome });
+		return Response.json({ ok: true, closed: outcome === "closed" }, { headers: NO_STORE });
 	}
 
 	const programApprovalMatch = path.match(/^\/api\/app\/approvals\/program\/(\d+)$/);
@@ -128,13 +175,38 @@ export async function handleApprovalsRoute(
 		if (body instanceof Response) return body;
 		const outcome = await deps.approvals.mail.decide(
 			Number(mailApprovalMatch[1]),
-			body.action,
+			body.action === "answer" ? { formId: body.formId, choice: body.choice } : body.action,
 			APP_ACTOR,
+			body.action === "send" && body.draftVersion !== undefined ? { draftVersion: body.draftVersion } : undefined,
 		);
-		const response: AppApprovalDecisionResponse = {
-			status: outcome.kind,
-			message: describeMailDecision(outcome),
-		};
+		const message = describeMailDecision(outcome);
+		const response: AppMailDecisionResponse = outcome.kind === "form"
+			? { status: "form", message, formId: outcome.formId, form: outcome.form }
+			: { status: outcome.kind, message };
+		return Response.json(response, { headers: NO_STORE });
+	}
+
+	const botApprovalMatch = path.match(/^\/api\/app\/approvals\/bot\/(\d+)$/);
+	if (botApprovalMatch !== null) {
+		if (req.method !== "POST") {
+			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
+		}
+		if (deps.approvals?.bot === undefined) return approvalUnavailable();
+		const body = await parsedJson(req, botDecisionBody);
+		if (body instanceof Response) return body;
+		const id = Number(botApprovalMatch[1]);
+		const outcome = body.action === "approve"
+			? deps.approvals.bot.approve(id)
+			: deps.approvals.bot.decline(id);
+		log.info("app bot proposal decision", { proposal: id, action: body.action, outcome: outcome.kind });
+		const response: AppApprovalDecisionResponse =
+			outcome.kind === "approved"
+				? { status: "activated", message: `Bot "${outcome.proposal.name}" was created.` }
+				: outcome.kind === "declined"
+					? { status: "rejected", message: `Bot proposal "${outcome.proposal.name}" was declined.` }
+					: outcome.kind === "settled"
+						? { status: "settled", message: `Bot proposal "${outcome.proposal.name}" was already decided.` }
+						: { status: "gone", message: "Bot proposal not found." };
 		return Response.json(response, { headers: NO_STORE });
 	}
 

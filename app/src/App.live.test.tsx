@@ -5,6 +5,8 @@ import { createRoot, type Root } from "react-dom/client";
 import type { AppConversationList } from "../../src/http/app-wire.ts";
 import type { AppConversationSummary } from "../../src/conversation-read.ts";
 import { App } from "./App.tsx";
+import { boxView } from "./chat/MessageBox.tsx";
+import { saveSideChatsOpen } from "./railFolders.ts";
 import { LIST_ENTRY, openDesktopPage } from "./testkit.ts";
 
 const conv = (
@@ -28,22 +30,9 @@ const conv = (
 const convList = (rows: AppConversationSummary[]): AppConversationList => ({
 	conversations: rows.map((row) => ({ ...row, busy: false })),
 	rolling: { chain: [] },
+	bots: [],
 });
 
-const projectFixture = (name: string) => {
-	const id = `p-${name.toLowerCase().replace(/ /g, "-")}`;
-	return {
-		id,
-		name,
-		slug: id,
-		dir: `/p/${id}`,
-		managed: true,
-		instructions: "",
-		memory: "shared",
-		createdAt: "2026-11-01T00:00:00Z",
-		archivedAt: null,
-	};
-};
 
 const emptyMessages = {
 	messages: [],
@@ -99,7 +88,6 @@ describe("app live feed", () => {
 
 	const topicPaths: [string, string, unknown][] = [
 		["/api/app/conversations", "conversations", convList([conv("one", "first chat")])],
-		["/api/app/projects", "projects", { projects: [] }],
 		["/api/app/notes", "notes", { notes: [], truncated: false }],
 		["/api/app/attention", "attention", { items: [], unavailable: [] }],
 		[
@@ -134,6 +122,7 @@ describe("app live feed", () => {
 		installGlobal("document", win.document);
 		installGlobal("navigator", win.navigator);
 		installGlobal("localStorage", win.localStorage);
+		saveSideChatsOpen(true);
 		installGlobal("sessionStorage", win.sessionStorage);
 		installGlobal("Event", win.Event);
 		installGlobal("MouseEvent", win.MouseEvent);
@@ -142,6 +131,7 @@ describe("app live feed", () => {
 		installGlobal("getComputedStyle", win.getComputedStyle);
 		installGlobal("HTMLElement", win.HTMLElement);
 		installGlobal("HTMLFieldSetElement", win.HTMLFieldSetElement);
+	installGlobal("HTMLButtonElement", win.HTMLButtonElement);
 		installGlobal("HTMLInputElement", win.HTMLInputElement);
 		installGlobal("HTMLSelectElement", win.HTMLSelectElement);
 		installGlobal("HTMLTextAreaElement", win.HTMLTextAreaElement);
@@ -221,10 +211,6 @@ describe("app live feed", () => {
 			}
 			if (path === "/api/app/chat" && method === "POST")
 				return Promise.resolve(Response.json({ submitted: true }, { status: 202 }));
-			if (path === "/api/app/projects" && method === "POST") {
-				const body = JSON.parse(String(init?.body ?? "{}")) as { name: string };
-				return Promise.resolve(Response.json(projectFixture(body.name)));
-			}
 			if (path === "/api/app/conversations" && method === "POST")
 				return Promise.resolve(
 					Response.json({
@@ -292,17 +278,18 @@ describe("app live feed", () => {
 		await waitFor(() => rowErrorText().includes("Couldn't archive"), "the row error");
 	};
 	const send = async (text: string) => {
-		const box = container.querySelector<HTMLTextAreaElement>("form.composer textarea")!;
+		const box = container.querySelector<HTMLElement>("form.composer .message-box")!;
 		await act(async () => {
-			box.focus();
-			Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")!.set!.call(
-				box,
-				text,
-			);
-			box.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
-			box.dispatchEvent(
-				new win.KeyboardEvent("keyup", { bubbles: true, key: "o" }) as unknown as Event,
-			);
+			const editor = boxView(box);
+			editor?.focus();
+			if (editor !== undefined)
+				editor.dispatch(
+					editor.state.tr.replaceWith(
+						1,
+						editor.state.doc.content.size - 1,
+						text === "" ? [] : editor.state.schema.text(text),
+					),
+				);
 		});
 		await act(async () => {
 			container.querySelector("form.composer")!.dispatchEvent(
@@ -363,7 +350,7 @@ describe("app live feed", () => {
 		);
 	});
 
-	test("C2: a child chat appears while the parent's turn still runs", async () => {
+	test("C2: a child stays out of the list while its parent turn still runs", async () => {
 		parentRunning = true;
 		await mount();
 		await emit({ conversations: "v1" });
@@ -381,15 +368,14 @@ describe("app live feed", () => {
 			]),
 		);
 		await announce("/api/app/conversations", "conversations");
-		await waitFor(() => container.querySelector(".home-kids button") !== null, "the folded child count");
-		await click(container.querySelector(".home-kids button[aria-expanded='false']"));
-		await waitFor(() => rowText().includes("child worker"), "the expanded child row");
+		expect(container.querySelector(".home-kids")).toBeNull();
+		expect(rowText()).not.toContain("child worker");
 		expect(container.querySelector('button[aria-label="Stop"]')).not.toBeNull();
 	});
 
 	test("C3: operator pages move on an announcement; an open detail stays; the notes filter survives", async () => {
 		await mount();
-		await emit({ conversations: "v1", projects: "v1", notes: "v1" });
+		await emit({ conversations: "v1", notes: "v1" });
 		await openDesktopPage(container, click, "Programs");
 		await settle();
 		expect(container.textContent).not.toContain("nightly");
@@ -462,12 +448,12 @@ describe("app live feed", () => {
 		await click(rows().find((r) => r.getAttribute("href") === "/app/c/one"));
 		await openDesktopPage(container, click, "Notes");
 		const select = container.querySelector<HTMLSelectElement>(
-			'select[aria-label="Filter notes by project"]',
+			'select[aria-label="Filter notes by owner"]',
 		)!;
 		await act(async () => {
 			Object.getOwnPropertyDescriptor(win.HTMLSelectElement.prototype, "value")!.set!.call(
 				select,
-				"loose",
+				"little-goblin",
 			);
 			select.dispatchEvent(new win.Event("change", { bubbles: true }) as unknown as Event);
 		});
@@ -493,9 +479,9 @@ describe("app live feed", () => {
 		await waitFor(() => requestsTo("/api/app/notes") > notesGets, "the notes refetch");
 		await waitFor(() => container.textContent!.includes("kept filter"), "the new note row");
 		expect(
-			container.querySelector<HTMLSelectElement>('select[aria-label="Filter notes by project"]')
+			container.querySelector<HTMLSelectElement>('select[aria-label="Filter notes by owner"]')
 				?.value,
-		).toBe("loose");
+		).toBe("little-goblin");
 
 		win.history.replaceState(null, "", "/app/skills");
 		await act(async () => {
@@ -504,7 +490,7 @@ describe("app live feed", () => {
 		await settle();
 		bump("/api/app/skills", {
 			skills: [],
-			proposed: [{ name: "triage", files: [], diff: { kind: "new" } }],
+			proposed: [{ name: "triage", files: [], diff: { kind: "new", files: [], unchanged: [] } }],
 			usage: [],
 		});
 		await announce("/api/app/skills", "skills");
@@ -673,7 +659,6 @@ describe("app live feed", () => {
 		await waitFor(() => feeds.length > 0, "the feed after the gate");
 		expect(feeds).toHaveLength(1);
 		const retained = [
-			"/api/app/projects",
 			"/api/app/notes",
 			"/api/app/attention",
 			"/api/app/activity",
@@ -740,59 +725,6 @@ describe("app live feed", () => {
 			"the three cards",
 		);
 		expect(requestsTo("/api/app/approvals")).toBe(1);
-	});
-
-	test("C9a: a row error clears when a move from the chat header lands", async () => {
-		bump("/api/app/projects", { projects: [projectFixture("Goblin Work")] });
-		await mount();
-		await emit({ conversations: "v1", projects: "v2" });
-		await click(rows().find((r) => r.getAttribute("href") === "/app/c/one"));
-		await waitFor(() => win.location.pathname === "/app/c/one", "the chat open");
-		await archiveFails();
-		const before = requestsTo("/api/app/conversations");
-		await click(container.querySelector(".title-trigger"));
-		await click(
-			[...container.querySelectorAll('[role="menuitem"]')].find(
-				(item) => item.textContent === "Move to project",
-			),
-		);
-		await click(
-			[...container.querySelectorAll('[role="menuitem"]')].find(
-				(item) => item.textContent === "Goblin Work",
-			),
-		);
-		await waitFor(() => requestsTo("/api/app/conversations") > before, "the move refresh");
-		expect(rowErrorText()).not.toContain("Couldn't archive");
-	});
-
-	test("C9b: a row error clears when a new project lands", async () => {
-		await mount();
-		await emit({ conversations: "v1" });
-		await click(rows().find((r) => r.getAttribute("href") === "/app/c/one"));
-		await waitFor(() => win.location.pathname === "/app/c/one", "the chat open");
-		await archiveFails();
-		const before = requestsTo("/api/app/projects");
-		await click(container.querySelector('button[aria-label="New project"]'));
-		const name = container.querySelector<HTMLInputElement>(".msheet input")!;
-		await act(async () => {
-			name.focus();
-			Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!.call(
-				name,
-				"Beta",
-			);
-			name.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
-			name.dispatchEvent(
-				new win.KeyboardEvent("keyup", { bubbles: true, key: "e" }) as unknown as Event,
-			);
-		});
-		await settle();
-		await act(async () => {
-			container.querySelector(".msheet form")!.dispatchEvent(
-				new win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event,
-			);
-		});
-		await waitFor(() => requestsTo("/api/app/projects") > before, "the projects refetch");
-		expect(rowErrorText()).not.toContain("Couldn't archive");
 	});
 
 	test("C9c: a row error clears when a branch lands", async () => {

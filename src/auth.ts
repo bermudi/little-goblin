@@ -18,7 +18,7 @@ import {
 	statSync,
 	writeSync,
 } from "node:fs";
-import { invokesPassCliDirectly, parseAuthRecords, type AuthRecord } from "./auth-parse.ts";
+import { invokesPassCliDirectly, parseAuthRecords, parsePassKeysGet, type AuthRecord } from "./auth-parse.ts";
 import { paths } from "./home-layout.ts";
 import { log } from "./log.ts";
 import { boundedRun, spawnProc } from "./proc.ts";
@@ -51,6 +51,7 @@ export interface AuthStore {
 // Write face for the composition root and the secrets route —
 // AuthStore-typed consumers can read but never mutate.
 export interface WritableAuthStore extends AuthStore {
+	resolveSnapshot(name: string): Promise<string>;
 	// Callers write the file FIRST — a put without the append vanishes
 	// at restart. Drops the resolve cache so a rotation takes effect
 	// on the next call.
@@ -156,17 +157,29 @@ function makeStore(entries: Map<string, string>, poisoned: Set<string>): Writabl
 	// `!command` execution, and a rejection evicts itself so a transient
 	// failure can be retried.
 	const cache = new Map<string, Promise<string>>();
+	const snapshots = new Map<string, Promise<string>>();
 	return {
 		has: (name) => entries.has(name),
 		names: () => [...entries.keys()],
 		put(name, value) {
 			entries.set(name, value);
 			cache.delete(name);
+			snapshots.delete(name);
 			// A literal put can only un-poison — command records never
 			// enter through this path (the writer takes literals only).
 			poisoned.delete(name);
 		},
 		isCommand: (name) => entries.get(name)?.startsWith("!") ?? false,
+		resolveSnapshot(name) {
+			const ref = parsePassKeysGet(entries.get(name) ?? "");
+			if (ref === null) return Promise.reject(new Error("mailbox requires a local pass-keys get record"));
+			const cached = snapshots.get(name);
+			if (cached !== undefined) return cached;
+			const resolved = resolveCommand([ref.executable, "get", ref.profile, ref.key], name, true);
+			snapshots.set(name, resolved);
+			void resolved.catch(() => snapshots.delete(name));
+			return resolved;
+		},
 		resolve(name) {
 			const cached = cache.get(name);
 			if (cached !== undefined) return cached;
@@ -182,7 +195,7 @@ function makeStore(entries: Map<string, string>, poisoned: Set<string>): Writabl
 						),
 					)
 				: value.startsWith("!")
-					? resolveCommand(value.slice(1), name)
+					? resolveCommand(["/bin/sh", "-c", value.slice(1)], name)
 					: Promise.resolve(value);
 			cache.set(name, resolved);
 			resolved.catch(() => cache.delete(name));
@@ -198,10 +211,10 @@ const MAX_OUTPUT = 64 * 1024;
 
 // An unbounded resolve would hang buildStep and wedge the conversation
 // lane — /stop can't reach it.
-async function resolveCommand(command: string, name: string): Promise<string> {
+async function resolveCommand(argv: string[], name: string, snapshot = false): Promise<string> {
 	let proc: Bun.ReadableSubprocess;
 	try {
-		proc = spawnProc(["/bin/sh", "-c", command]);
+		proc = spawnProc(argv);
 	} catch (err) {
 		throw new Error(
 			`auth.jsonl: command for "${name}" failed to spawn — ${(err as Error).message}`,
@@ -225,9 +238,10 @@ async function resolveCommand(command: string, name: string): Promise<string> {
 		// model context.
 		throw new Error(`auth.jsonl: command for "${name}" exited ${result.exitCode}`);
 	}
-	const out = result.stdout.trim();
+	const out = snapshot ? result.stdout.replace(/\r?\n$/, "") : result.stdout.trim();
 	if (out === "") {
 		throw new Error(`auth.jsonl: command for "${name}" produced no output`);
 	}
+	if (snapshot && /[\r\n\0]/.test(out)) throw new Error("mailbox key must be one line");
 	return out;
 }

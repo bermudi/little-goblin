@@ -3,13 +3,13 @@
 // extracted, no step budget) and routes compaction to the engine —
 // an unbound engine fails loud, never silently degrades.
 
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { ConfigRef } from "../../config.ts";
 import type { Config } from "../../config-schema.ts";
 import { openStore } from "../../conversation.ts";
 import { openNotes } from "../../notes.ts";
-import { openProjects } from "../../projects.ts";
 import { tmpDb, useHome } from "../../testkit.ts";
+import { _primeModelsDevForTest, _resetModelsDevForTest } from "../models-dev.ts";
 import { makeStepBuilder } from "../step.ts";
 import { isClaudeStep } from "./mod.ts";
 import type { ClaudeEngine } from "./mod.ts";
@@ -37,8 +37,7 @@ function rig(
 ) {
 	const home = useHome("claude-step-");
 	const store = openStore(tmpDb("claude-step-"));
-	const projects = openProjects(store, { memoryQueue: store.memoryQueue });
-	const notes = openNotes(store, { projects });
+	const notes = openNotes(store);
 	const configRef: ConfigRef = {
 		current: { providers, modelFallbacks: opts.modelFallbacks ?? ([] as string[]) } as Config,
 		ttsDown: false,
@@ -53,7 +52,6 @@ function rig(
 			configRef,
 			auth: null as never,
 			store,
-			projects,
 			notes,
 			observation: null as never,
 			claudeEngine: opts.engine ?? fakeEngine,
@@ -64,6 +62,35 @@ function rig(
 }
 
 describe("makeStepBuilder — claude-code fork", () => {
+	let originalFetch: typeof fetch;
+	let fetches: string[] = [];
+
+	beforeEach(() => {
+		originalFetch = globalThis.fetch;
+		_resetModelsDevForTest();
+		_primeModelsDevForTest({
+			claude: {
+				models: {
+					"claude-sonnet-4-5": {
+						modalities: { input: ["text", "image"] },
+						limit: { context: 123456 },
+					},
+				},
+			},
+		});
+		fetches = [];
+		globalThis.fetch = ((input: string | URL | Request) => {
+			fetches.push(String(input));
+			return Promise.reject(new Error("unexpected external fetch"));
+		}) as typeof fetch;
+	});
+
+	afterEach(() => {
+		globalThis.fetch = originalFetch;
+		_resetModelsDevForTest();
+		expect(fetches).toEqual([]);
+	});
+
 	test("a claude-code provider builds a ClaudeStep with the auth record riding it", async () => {
 		const { builder, conv } = rig({ claude: { kind: "claude-code", auth: "cc-token" } });
 		const step = await builder.buildStep(conv, {});
@@ -76,6 +103,8 @@ describe("makeStepBuilder — claude-code fork", () => {
 		});
 		expect("model" in step).toBe(false);
 		expect("maxTurns" in step).toBe(false);
+		expect(step.inputModalities).toEqual(new Set(["text", "image"]));
+		expect(step.contextWindow).toBe(123456);
 	});
 
 	test("the parsed default auth record (filled at config parse) rides the step verbatim", async () => {
@@ -89,8 +118,7 @@ describe("makeStepBuilder — claude-code fork", () => {
 	test("an unbound engine fails loud, not silently", async () => {
 		const home = useHome("claude-step-");
 		const store = openStore(tmpDb("claude-step-"));
-		const projects = openProjects(store, { memoryQueue: store.memoryQueue });
-		const notes = openNotes(store, { projects });
+		const notes = openNotes(store);
 		const conv = store.resolve(
 			{ kind: "app", appId: "app-step", chatId: 0, threadId: 0 },
 			home,
@@ -105,7 +133,6 @@ describe("makeStepBuilder — claude-code fork", () => {
 			},
 			auth: null as never,
 			store,
-			projects,
 			notes,
 			observation: null as never,
 		});

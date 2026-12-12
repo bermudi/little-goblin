@@ -22,12 +22,11 @@ const conv = (id: string, fields: Partial<Conv> = {}): Conv => ({
 const base = (conversations: Conv[], extra: Partial<HomeInput> = {}): HomeInput => ({
 	conversations,
 	chain: [],
-	projects: [],
 	attention: [],
 	delegations: [],
 	open: null,
-	openRoll: null,
 	seen: null,
+	sideChatsOpen: false,
 	...extra,
 });
 const item = (
@@ -46,27 +45,57 @@ const item = (
 });
 const chatRows = (input: HomeInput) => buildHome(input, null).list;
 
-test("T1: sections stay ordered, pinned chats lead, archived and unpinned project chats stay out", () => {
+test("T1: sections stay ordered, pinned chats lead, archived chats stay out", () => {
 	const list = chatRows(base([
 		conv("server-first"),
 		conv("pinned", { pinnedAt: time(1) }),
-		conv("project-hidden", { projectId: "garden" }),
 		conv("archived", { archivedAt: time(2) }),
 		conv("server-last"),
-	], {
-		projects: [{ id: "garden", name: "Garden", archivedAt: null }],
-	}));
+	]));
 
 	expect(list.active).toEqual([]);
-	expect(list.chats.map((row) => row.id)).toEqual([
+	expect(list.side.map((row) => row.id)).toEqual([
 		"app/pinned",
 		"app/server-first",
 		"app/server-last",
 	]);
-	expect(list.chats[1]?.conv.id).toBe("app/server-first");
+	expect(list.side[1]?.conv.id).toBe("app/server-first");
 });
 
-test("T2: Active sorts by needs, new, working, then newest within each mark", () => {
+test("ask attention marks a chat or its owning roll, while ui choices do not mark it", () => {
+	const ask = { ...item("app/chat", "Asks: q", "ask"), detail: "Waiting for your answer", target: { kind: "conversation" as const, conversationId: "app/chat" } };
+	const chat = chatRows(base([conv("chat")], { attention: [ask] }));
+	expect(chat.side.find((row) => row.id === "app/chat")).toMatchObject({ mark: "needs", line: "Asks: q" });
+	const oldRoll = conv("roll-old");
+	const newRoll = conv("roll-new");
+	const rolledAsk = { ...ask, conversationId: oldRoll.id, target: { kind: "conversation" as const, conversationId: oldRoll.id } };
+	const roll = chatRows(base([], { chain: [newRoll, oldRoll], attention: [rolledAsk] }));
+	expect(roll.rolling).toMatchObject({ mark: "needs", line: "Asks: q", target: oldRoll.id });
+	const uiOnly = chatRows(base([conv("ui", { newReply: null })]));
+	expect(uiOnly.side.find((row) => row.id === "app/ui")?.mark).toBeNull();
+});
+
+test("a pending private key request has the needs-you rank on the owning chat", () => {
+	const chat = conv("waiting-for-key", { busy: true, newReply: 1 });
+	const newer = conv("new-reply", { newReply: 2, updatedAt: time(9) });
+	const request = {
+		...item(chat.id, "API key: Weather service", "task-secret"),
+		target: { kind: "conversation" as const, conversationId: chat.id },
+	};
+	const input = base([newer, chat], { attention: [request], sideChatsOpen: true });
+	const list = chatRows(input);
+	expect(list.side.map((row) => row.mark)).toEqual(["needs", "new"]);
+	expect(list.side[0]).toMatchObject({ id: chat.id, line: request.title, place: { rank: 0 } });
+	expect(list.active).toEqual([]);
+	expect(chatRows({ ...input, attention: [] }).side.map((row) => row.mark)).toEqual(["new", "working"]);
+
+	const roll = chatRows(base([], { chain: [newer, chat], attention: [request] }));
+	expect(roll.rolling).toMatchObject({ mark: "needs", target: chat.id, line: request.title });
+	const loose = chatRows(base([], { attention: [request] }));
+	expect(loose.active[0]).toMatchObject({ mark: "needs", item: request, place: { rank: 0 } });
+});
+
+test("T2: side chats sort by needs, new, working, then newest within each mark", () => {
 	const list = chatRows(base([
 		conv("work-old", { busy: true, updatedAt: time(2) }),
 		conv("new-old", { newReply: 4, updatedAt: time(2) }),
@@ -78,7 +107,7 @@ test("T2: Active sorts by needs, new, working, then newest within each mark", ()
 		attention: [item("app/need-old", "old need"), item("app/need-new", "new need")],
 	}));
 
-	expect(list.active.map((row) => row.id)).toEqual([
+	expect(list.side.map((row) => row.id)).toEqual([
 		"app/need-new",
 		"app/need-old",
 		"app/new-new",
@@ -88,48 +117,22 @@ test("T2: Active sorts by needs, new, working, then newest within each mark", ()
 	]);
 });
 
-test("T3: the last mark going away returns the chat to Chats", () => {
+test("T3: a side chat stays a side chat with or without a mark", () => {
 	const active = chatRows(base([conv("one", { newReply: 1 })]));
 	const chats = chatRows(base([conv("one")]));
 
-	expect(active.active.map((row) => row.id)).toEqual(["app/one"]);
+	expect(active.active).toEqual([]);
 	expect(chats.active).toEqual([]);
-	expect(chats.chats.map((row) => row.id)).toEqual(["app/one"]);
+	expect(chats.side.map((row) => row.id)).toEqual(["app/one"]);
 });
 
-test("T4: a pinned chat with a mark appears once in Active and returns to pinned Chats", () => {
+test("T4: a pinned side chat appears once, marked or not, and never in Active", () => {
 	const marked = chatRows(base([conv("one", { pinnedAt: time(1), newReply: 3 })]));
 	const clear = chatRows(base([conv("one", { pinnedAt: time(1) })]));
 
-	expect(marked.active.map((row) => row.id)).toEqual(["app/one"]);
-	expect(marked.chats).toEqual([]);
-	expect(clear.chats.map((row) => row.id)).toEqual(["app/one"]);
-});
-
-test("T5: project placement, names, pins, and archived-project eligibility stay distinct", () => {
-	const conversations = [
-		conv("marked", { projectId: "active", newReply: 1 }),
-		conv("hidden", { projectId: "active" }),
-		conv("pinned", { projectId: "active", pinnedAt: time(1) }),
-		conv("archived-project-pin", { projectId: "archived", pinnedAt: time(1) }),
-	];
-	const projects = [
-		{ id: "active", name: "Garden", archivedAt: null },
-		{ id: "archived", name: "Old Garden", archivedAt: time(8) },
-	];
-	const list = chatRows(base(conversations, { projects }));
-
-	expect(list.active.map((row) => row.id)).toEqual(["app/marked"]);
-	expect(list.active[0]?.kind === "chat" && list.active[0].projectName).toBe("Garden");
-	expect(list.chats.map((row) => row.id)).toEqual(["app/pinned"]);
-	expect(list.chats[0]?.projectName).toBe("Garden");
-	expect(list.chats.some((row) => row.id === "app/archived-project-pin")).toBe(false);
-
-	const archivedProjectMarked = chatRows(base([
-		conv("archived-project-pin", { projectId: "archived", pinnedAt: time(1), newReply: 5 }),
-	], { projects }));
-	expect(archivedProjectMarked.active[0]?.kind === "chat" &&
-		archivedProjectMarked.active[0].projectName).toBe("Old Garden");
+	expect(marked.active).toEqual([]);
+	expect(marked.side.map((row) => row.id)).toEqual(["app/one"]);
+	expect(clear.side.map((row) => row.id)).toEqual(["app/one"]);
 });
 
 test("T6: needs wins over busy and new, stays open, and uses the newest item title", () => {
@@ -141,7 +144,7 @@ test("T6: needs wins over busy and new, stays open, and uses the newest item tit
 			item("app/one", "Newest", "delegation-input", time(7)),
 		],
 	}));
-	const row = list.active[0];
+	const row = list.side[0];
 
 	expect(row?.kind).toBe("chat");
 	expect(row?.mark).toBe("needs");
@@ -196,20 +199,20 @@ test("T8: own work, descendant work, delegation states, and reply precedence are
 			{ appConversation: "app/needs-input", status: "needs_input" },
 		],
 	}));
-	const byId = new Map(list.active.map((row) => [row.id, row]));
+	const byId = new Map(list.side.map((row) => [row.id, row]));
 
 	expect(byId.get("app/own")?.mark).toBe("working");
 	expect(byId.get("app/kid-root")?.mark).toBe("working");
 	expect(byId.get("app/grand-root")?.mark).toBe("working");
 	expect(byId.get("app/delegated")?.mark).toBe("working");
 	expect(byId.get("app/delegated-kid-root")?.mark).toBe("working");
-	expect(byId.get("app/settled")).toBeUndefined();
-	expect(byId.get("app/needs-input")).toBeUndefined();
+	expect(byId.get("app/settled")?.mark).toBeNull();
+	expect(byId.get("app/needs-input")?.mark).toBeNull();
 	expect(byId.get("app/new-over-kid")?.mark).toBe("new");
 	expect(byId.get("app/working-over-new")?.mark).toBe("working");
 });
 
-test("T9: an open, seen new reply keeps its raw Active place until the operator leaves", () => {
+test("T9: an open, seen new reply keeps its raw side place until the operator leaves", () => {
 	const openAndSeen = { open: "app/one", seen: "app/one" };
 	const first = buildHome(base([conv("one", { newReply: 3 })], openAndSeen), null);
 	const afterRead = buildHome(base([
@@ -218,56 +221,18 @@ test("T9: an open, seen new reply keeps its raw Active place until the operator 
 	], openAndSeen), first.hold);
 	const left = buildHome(base([conv("one")]), afterRead.hold);
 
-	expect(first.list.active[0]?.id).toBe("app/one");
-	expect(first.list.active[0]?.mark).toBeNull();
-	expect(first.hold?.place.section).toBe("active");
+	expect(first.list.side[0]?.id).toBe("app/one");
+	expect(first.list.side[0]?.mark).toBeNull();
+	expect(first.hold?.place.section).toBe("side");
 	expect(afterRead.hold).toBe(first.hold);
-	expect(afterRead.list.active.map((row) => row.id)).toContain("app/one");
+	expect(afterRead.list.side.map((row) => row.id)).toContain("app/one");
 	expect(left.hold).toBeNull();
-	expect(left.list.chats.map((row) => row.id)).toContain("app/one");
+	expect(left.list.side.map((row) => row.id)).toContain("app/one");
 });
 
-test("T10: an open chat holds Chats, while an unplaced project chat takes its first mark", () => {
-	const chats = [conv("plain")];
-	const first = buildHome(base(chats, { open: "app/plain", seen: "app/plain" }), null);
-	const marked = buildHome(base([conv("plain", { newReply: 1 })], {
-		open: "app/plain",
-		seen: "app/plain",
-	}), first.hold);
-	const projectFirst = buildHome(base([conv("project", { projectId: "p" })], {
-		projects: [{ id: "p", name: "P", archivedAt: null }],
-		open: "app/project",
-		seen: "app/project",
-	}), null);
-	const projectMarked = buildHome(base([conv("project", { projectId: "p", newReply: 2 })], {
-		projects: [{ id: "p", name: "P", archivedAt: null }],
-		open: "app/project",
-		seen: "app/project",
-	}), projectFirst.hold);
-	const moved = buildHome(base([
-		conv("project", { projectId: "p", newReply: 2 }),
-		conv("other"),
-	], {
-		projects: [{ id: "p", name: "P", archivedAt: null }],
-		open: "app/other",
-		seen: "app/other",
-	}), projectMarked.hold);
-
-	expect(marked.list.chats.map((row) => row.id)).toContain("app/plain");
-	expect(projectFirst.hold).toBeNull();
-	expect(projectMarked.hold?.place.section).toBe("active");
-	expect(projectMarked.list.active.map((row) => row.id)).toContain("app/project");
-	expect(moved.hold?.id).toBe("app/other");
-});
-
-test("T11: pin and project changes invalidate a Chats hold; archived chats disappear; kid holds parent", () => {
+test("T11: pin changes invalidate a side hold; archived chats disappear; kid holds parent", () => {
 	const start = buildHome(base([conv("one")], { open: "app/one", seen: "app/one" }), null);
 	const pinned = buildHome(base([conv("one", { pinnedAt: time(2) })], {
-		open: "app/one",
-		seen: "app/one",
-	}), start.hold);
-	const movedToProject = buildHome(base([conv("one", { projectId: "p" })], {
-		projects: [{ id: "p", name: "P", archivedAt: null }],
 		open: "app/one",
 		seen: "app/one",
 	}), start.hold);
@@ -281,105 +246,102 @@ test("T11: pin and project changes invalidate a Chats hold; archived chats disap
 	], { open: "app/kid", seen: "app/kid" }), null);
 	const stable = buildHome(base([conv("one")], { open: "app/one", seen: "app/one" }), start.hold);
 
-	expect(pinned.list.chats[0]?.conv.pinnedAt).not.toBeNull();
-	expect(movedToProject.list.chats).toEqual([]);
+	expect(pinned.list.side[0]?.conv.pinnedAt).not.toBeNull();
 	expect(archived.list.active).toEqual([]);
 	expect(parent.hold?.id).toBe("app/parent");
 	expect(stable.hold).toBe(start.hold);
 });
 
-test("T12: kids flatten in spawn order and folds show for each reason", () => {
+test("T-B1: side chats stay out of Active and sort marks before pinned and unmarked rows", () => {
 	const list = chatRows(base([
-		conv("root"),
-		conv("later", { parentId: "app/root", createdAt: time(4) }),
-		conv("first", { parentId: "app/root", createdAt: time(2) }),
-		conv("grand", { parentId: "app/later", createdAt: time(3) }),
-	]));
-	const root = list.chats.find((row) => row.id === "app/root");
-	expect(root?.kids.map((kid) => kid.id)).toEqual(["app/first", "app/grand", "app/later"]);
-	expect(root?.showKids).toBe(false);
-
-	for (const [reason, changes] of [
-		["kid works", { kid: { busy: true } }],
-		["kid needs", { attention: [item("app/first", "Need")] }],
-		["parent open", { open: "app/root" }],
-		["kid open", { open: "app/first" }],
-	] as const) {
-		const current = chatRows(base([
-			conv("root"),
-			conv("first", { parentId: "app/root", ...changes.kid }),
-		], changes.attention ? { attention: changes.attention } : { open: changes.open ?? null }));
-		const row = [...current.active, ...current.chats].find((entry) => entry.id === "app/root");
-		expect(row?.kind === "chat" && row.showKids, reason).toBe(true);
-	}
+		conv("plain-old", { updatedAt: time(1) }),
+		conv("pinned", { pinnedAt: time(1), updatedAt: time(1) }),
+		conv("new-old", { newReply: 1, updatedAt: time(2) }),
+		conv("new-latest", { newReply: 2, updatedAt: time(9) }),
+		conv("needs", { updatedAt: time(1) }),
+		conv("working", { busy: true }),
+	], { attention: [item("app/needs", "Needs input")] }));
+	expect(list.active).toEqual([]);
+	expect(list.side.map((row) => row.id)).toEqual([
+		"app/needs", "app/new-latest", "app/new-old", "app/working",
+		"app/pinned", "app/plain-old",
+	]);
 });
 
-test("T12: pinned kids, orphans, archived parents, and cycles keep every chat", () => {
+test("T-B3: closed Little Goblin folds urgent side marks; open keeps roll mark only", () => {
+	const sideNeeds = conv("needs", { title: "Need chat" });
+	const sideNew = conv("new", { title: "Reply chat", newReply: 2 });
+	const roll = conv("roll", { newReply: 1 });
+	const attention = [item(sideNeeds.id, "Approve this")];
+	const closed = chatRows(base([sideNeeds, sideNew], {
+		chain: [roll], attention,
+	}));
+	expect(closed.rolling).toMatchObject({ mark: "needs", line: "Approve this", sideTarget: sideNeeds.id });
+	const newClosed = chatRows(base([sideNew], { chain: [conv("roll")] }));
+	expect(newClosed.rolling).toMatchObject({ mark: "new", line: "New reply in Reply chat", sideTarget: sideNew.id });
+	const open = chatRows(base([sideNeeds, sideNew], {
+		chain: [roll], attention, sideChatsOpen: true,
+	}));
+	expect(open.rolling).toMatchObject({ mark: "new", line: "roll reply", sideTarget: null });
+});
+
+test("T-B4: open Goblin context includes rolls and loose chats, not bot chats", () => {
+	const roll = conv("roll");
+	const rollKid = conv("roll-kid", { parentId: roll.id });
+	const side = conv("side");
+	const sideKid = conv("side-kid", { parentId: side.id });
+	const bot = conv("bot");
+	const make = (open: string | null, conversations: Conv[], chain: Conv[] = []) =>
+		chatRows(base(conversations, { open, chain, bots: [{ id: "b", name: "B", instructions: "", folder: null, model: null, thinking: null, mainConversationId: bot.id, sideConversationIds: [], canMoveBack: false }] })).openInGoblin;
+	expect(make(roll.id, [roll], [roll])).toBe(true);
+	expect(make(rollKid.id, [roll, rollKid], [roll])).toBe(true);
+	expect(make(side.id, [side])).toBe(true);
+	expect(make(sideKid.id, [side, sideKid])).toBe(true);
+	expect(make(bot.id, [bot])).toBe(false);
+	expect(make(null, [])).toBe(false);
+});
+
+test("subagents never have rows, including pinned, orphaned, and archived-parent children", () => {
 	const list = chatRows(base([
 		conv("root"),
+		conv("child", { parentId: "app/root" }),
 		conv("pinned", { parentId: "app/root", pinnedAt: time(1) }),
 		conv("orphan", { parentId: "app/missing" }),
-		conv("orphan-child", { parentId: "app/orphan" }),
 		conv("archived-parent", { archivedAt: time(9) }),
-		conv("archived-orphan", { parentId: "app/archived-parent" }),
-		conv("cycle-a", { parentId: "app/cycle-b" }),
-		conv("cycle-b", { parentId: "app/cycle-a" }),
+		conv("archived-child", { parentId: "app/archived-parent" }),
 	]));
-
-	expect(list.chats.map((row) => row.id)).toContain("app/pinned");
-	expect(list.chats.find((row) => row.id === "app/pinned")?.subagent).toBe(true);
-	expect(list.chats.find((row) => row.id === "app/orphan")?.subagent).toBe(true);
-	expect(list.chats.find((row) => row.id === "app/archived-orphan")?.subagent).toBe(true);
-	expect(list.chats.find((row) => row.id === "app/orphan")?.kids.map((kid) => kid.id))
-		.toContain("app/orphan-child");
-	expect(list.chats.map((row) => row.id)).toContain("app/cycle-a");
-	expect(list.chats.map((row) => row.id)).toContain("app/cycle-b");
-	expect(list.chats.map((row) => row.id)).not.toContain("app/archived-parent");
+	const rows = [...list.active, ...list.side];
+	expect(rows.map((row) => row.id)).toEqual(["app/root"]);
+	expect(rows.find((row) => row.id === "app/root")).not.toHaveProperty("kids");
 });
 
-test("T13: rolling owns deep kids and needs, work, open-roll, ties, and empty chains", () => {
-	const rollNew = conv("roll-new", { updatedAt: time(1) });
-	const rollOld = conv("roll-old", { updatedAt: time(9) });
-	const input = base([
-		conv("first", { parentId: rollOld.id }),
-		conv("grand", { parentId: "app/first" }),
-		conv("second", { parentId: rollNew.id, busy: true }),
-		conv("third", { parentId: rollOld.id }),
-	], {
-		chain: [rollNew, rollOld],
-		attention: [item("app/grand", "Kid question")],
-	});
-	const list = chatRows(input);
-	const open = chatRows({ ...input, openRoll: rollOld.id });
-	const empty = chatRows(base([]));
-	const ties = chatRows(base([], {
-		chain: [
-			conv("newest", { newReply: 1, updatedAt: time(1) }),
-			conv("older", { newReply: 2, updatedAt: time(9) }),
-		],
-	}));
+test("a busy subagent marks its parent working without getting a row", () => {
+	const list = chatRows(base([
+		conv("parent"),
+		conv("child", { parentId: "app/parent", busy: true }),
+	]));
+	expect(list.side.map((row) => [row.id, row.mark]))
+		.toEqual([["app/parent", "working"]]);
+});
 
+test("a subagent question marks the parent needs", () => {
+	const list = chatRows(base([
+		conv("parent"),
+		conv("child", { parentId: "app/parent" }),
+	], { attention: [item("app/child", "Child question")] }));
+	expect(list.side.map((row) => [row.id, row.mark]))
+		.toEqual([["app/parent", "needs"]]);
+});
+
+test("subagents of a roll never show in the Rolling row; busy still marks Rolling working", () => {
+	const rollNew = conv("roll-new", { updatedAt: time(1) });
+	const list = chatRows(base([
+		conv("child", { parentId: rollNew.id, busy: true }),
+	], { chain: [rollNew] }));
 	expect(list.active).toEqual([]);
-	expect(list.chats).toEqual([]);
-	expect(list.rolling.mark).toBe("needs");
-	expect(list.rolling.line).toBe("Kid question");
-	expect(list.rolling.target).toBe(rollOld.id);
-	expect(list.rolling.kids.map((kid) => kid.id)).toEqual([
-		"app/second",
-		"app/first",
-		"app/grand",
-		"app/third",
-	]);
-	expect(list.rolling.kids.find((kid) => kid.id === "app/grand")?.mark).toBe("needs");
-	expect(open.rolling.kids.map((kid) => kid.id)).toEqual([
-		"app/second",
-		"app/first",
-		"app/grand",
-		"app/third",
-	]);
-	expect(ties.rolling.target).toBe("app/newest");
-	expect(empty.rolling.target).toBeNull();
-	expect(empty.rolling.line).toBe("");
+	expect(list.side).toEqual([]);
+	expect(list.rolling.mark).toBe("working");
+	expect(list.rolling).not.toHaveProperty("kids");
 });
 
 test("T13: needs outranks work and unread reply; running and needs-input delegations differ", () => {
@@ -398,9 +360,6 @@ test("T13: needs outranks work and unread reply; running and needs-input delegat
 	}));
 
 	expect(list.rolling.mark).toBe("needs");
-	expect(list.rolling.kids.find((kid) => kid.id === "app/needs-kid")?.mark).toBe("needs");
-	expect(list.rolling.kids.find((kid) => kid.id === "app/delegated-kid")?.mark).toBe("working");
-	expect(list.rolling.kids.find((kid) => kid.id === "app/input-kid")?.mark).toBeNull();
 });
 
 test("T13: the rolling line is the question, then Working, then the newest roll's preview", () => {

@@ -176,6 +176,7 @@ test("an unresolved send warns and allows cancel but never offers a resend", asy
 									replyToId: null,
 									target: "app/chat-01",
 									status: "sending",
+									sendCheck: "check Gmail Sent before cancelling or re-queuing",
 									createdAt: "2026-10-21",
 									expiresAt: "2026-10-22",
 									decidedAt: null,
@@ -195,7 +196,7 @@ test("an unresolved send warns and allows cancel but never offers a resend", asy
 	);
 	root = createRoot(container);
 	await act(async () => root?.render(withLive(<Page />)));
-	expect(container.textContent).toContain("Check Gmail Sent");
+	expect(container.textContent).toContain("check Gmail Sent");
 	expect(container.textContent).toContain("send outcome unresolved");
 	expect(cardButton("Send")?.disabled).toBe(true);
 	expect(cardButton("Cancel")?.disabled).toBe(false);
@@ -240,4 +241,3 @@ test("an update card shows old → new per changed field and a line diff for ins
 	expect(container.querySelector(".diff .diff-line.add")?.textContent).toBe("+c");
 	expect(container.querySelector(".approval-full")).not.toBeNull();
 });
-

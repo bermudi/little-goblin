@@ -1,7 +1,12 @@
+import { seedLegacyProject, seedLegacyProjectNote } from "../testkit/legacy-project.ts";
 import { describe, expect, test } from "bun:test";
+import { appAddress } from "../conversation-address.ts";
 import { setLogLevel } from "../log.ts";
+import { LITTLE_GOBLIN_NOTE_OWNER } from "../note-owner.ts";
 import { NOTE_BODY_MAX } from "../notes.ts";
+import type { NoteEdit, NoteEditPage } from "../note-edit.ts";
 import { APP_TOKEN_NAME, setup } from "./app-testing.ts";
+import type { AppNote, AppNoteBatch, AppNoteList, ChatNotePinCandidates, ChatNotePinsView } from "./app-wire.ts";
 
 describe("app notes", () => {
 	const postJson = (call: ReturnType<typeof setup>["call"], path: string, body: unknown) =>
@@ -24,16 +29,212 @@ describe("app notes", () => {
 	const create = (call: ReturnType<typeof setup>["call"], body: unknown) =>
 		postJson(call, "/api/app/notes", body);
 
-	test("create, get with etag, list with project/q/archived filters", async () => {
-		const { http, call, projects } = setup({ token: APP_TOKEN_NAME });
+	test("word-start pin searches keep their result cap", async () => {
+		const { http, call, store, notes, configRef } = setup({ token: APP_TOKEN_NAME });
 		try {
-			const proj = projects.create({ name: "p" });
-			const inProject = await create(call, {
-				title: "project note",
-				body: "pancakes",
-				projectId: proj.id,
+			for (let i = 0; i < 51; i++) notes.create({ title: `Groceries ${i}` });
+			const roll = store.rollApp(configRef.current);
+			for (const path of [
+				"/api/app/note-pin-candidates?q=groc",
+				`/api/app/conversations/${roll.id.slice(4)}/note-pins?q=groc`,
+			]) {
+				const result = await (await call(path)).json() as ChatNotePinCandidates;
+				expect(result.matches).toHaveLength(50);
+				expect(result.truncated).toBe(true);
+			}
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("chat note pins stay in their chat and survive compaction, with a fresh roll empty", async () => {
+		const { http, call, store, notes, configRef } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const roll = store.rollApp(configRef.current);
+			const pathFor = (id: string) => `/api/app/conversations/${id.slice(4)}/note-pins`;
+			const path = pathFor(roll.id);
+			const project = seedLegacyProject(store.db, { name: "Private project" });
+			const privateNote = seedLegacyProjectNote(store.db, { projectId: project.id, title: "Reading private" });
+			const note = (await (await create(call, { title: "Reading list" })).json()) as AppNote;
+			const archived = (await (await create(call, { title: "Reading old" })).json()) as AppNote;
+			expect((await patchJson(call, `/api/app/notes/${archived.id}`, { archived: true })).status).toBe(200);
+			const list = async (url: string) => await (await call(url)).json() as ChatNotePinsView;
+			expect((await list(`${path}?q=reading`)).matches.map(({ id }) => id)).toEqual([note.id]);
+			expect((await list(`${path}?q=read`)).matches.map(({ id }) => id)).toEqual([note.id]);
+			expect((await list(`${path}?q=readin`)).matches.map(({ id }) => id)).toEqual([note.id]);
+			expect((await list(`${path}?q=ead`)).matches).toEqual([]);
+			expect((await list(path)).matches).toEqual([]);
+			expect((await list(`${path}?q=%22%22`)).matches).toEqual([]);
+			expect((await patchJson(call, path, { noteId: privateNote.id, pinned: true })).status).toBe(404);
+			expect((await patchJson(call, path, { noteId: note.id, pinned: true })).status).toBe(200);
+			expect((await list(path)).pins).toMatchObject([{ id: note.id, rev: 1, owner: "Little Goblin" }]);
+
+			const [seq] = store.append(roll.id, [{ id: "before-fold", role: "user", parts: [{ type: "text", text: "Hello" }] }]);
+			store.setCompaction(roll.id, { boundarySeq: seq!, summary: "Summary", tokensBefore: 10, model: "test/fake", createdAt: new Date().toISOString() });
+			expect((await list(path)).pins.map(({ id }) => id)).toEqual([note.id]);
+			const next = store.rollApp(configRef.current);
+			expect((await list(pathFor(next.id))).pins).toEqual([]);
+			expect((await patchJson(call, path, { noteId: note.id, pinned: true })).status).toBe(404);
+			expect((await patchJson(call, pathFor(next.id), { noteId: note.id, pinned: true })).status).toBe(200);
+			expect((await patchJson(call, pathFor(next.id), { noteId: note.id, pinned: false })).status).toBe(200);
+			expect((await list(pathFor(next.id))).pins).toEqual([]);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("a new chat is created with its pinned notes, refused notes create nothing, and candidates follow the scope", async () => {
+		const { http, call, store, notes } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const project = seedLegacyProject(store.db, { name: "Private project" });
+			const privateNote = seedLegacyProjectNote(store.db, { projectId: project.id, title: "Reading private" });
+			const note = (await (await create(call, { title: "Reading list" })).json()) as AppNote;
+			const archived = (await (await create(call, { title: "Reading old" })).json()) as AppNote;
+			expect((await patchJson(call, `/api/app/notes/${archived.id}`, { archived: true })).status).toBe(200);
+			const candidates = async (query: string) =>
+				((await (await call(`/api/app/note-pin-candidates?${query}`)).json()) as ChatNotePinCandidates).matches.map(({ id }) => id);
+			expect(await candidates("q=reading")).toEqual([note.id]);
+			expect(await candidates("q=read")).toEqual([note.id]);
+			expect(await candidates("q=readi")).toEqual([note.id]);
+			expect(await candidates("q=read%20li")).toEqual([note.id]);
+			expect(await candidates("q=%22read%22")).toEqual([note.id]);
+			expect(await candidates("q=%2B%2B%2B")).toEqual([]);
+			expect(await candidates("q=ead")).toEqual([]);
+			expect(await candidates("q=")).toEqual([note.id]);
+
+			const created = await postJson(call, "/api/app/conversations", { id: "pinned-chat", pinnedNoteIds: [note.id] });
+			expect(created.status).toBe(201);
+			const pins = (await (await call("/api/app/conversations/pinned-chat/note-pins")).json()) as ChatNotePinsView;
+			expect(pins.pins.map(({ id }) => id)).toEqual([note.id]);
+
+			const refused = await postJson(call, "/api/app/conversations", {
+				id: "refused-chat",
+				pinnedNoteIds: [note.id, privateNote.id, archived.id],
 			});
-			expect(inProject.status).toBe(201);
+			expect(refused.status).toBe(409);
+			expect(await refused.json()).toMatchObject({ noteIds: [privateNote.id, archived.id] });
+			expect(store.get("app/refused-chat")).toBeNull();
+			expect(store.get("app/pinned-chat")).not.toBeNull();
+
+			expect((await postJson(call, "/api/app/conversations", { pinnedNoteIds: [note.id, note.id] })).status).toBe(422);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("edit history records every content autosave while restore versions stay grouped", async () => {
+		const { http, call } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const note = (await (await create(call, { title: "Reading", body: "a😀z" })).json()) as AppNote;
+			const path = `/api/app/notes/${note.id}`;
+			const change = (rev: number, patch: unknown) => patchJson(call, path, patch, { "if-match": `"${rev}"` });
+			expect((await change(1, { body: "a😁z", reason: " Corrected reaction " })).status).toBe(200);
+			expect((await change(2, { title: "Reading list" })).status).toBe(200);
+			expect((await change(2, { title: "Stale" })).status).toBe(409);
+			expect((await change(3, { title: "Reading list", reason: "No change" })).status).toBe(200);
+			expect((await patchJson(call, path, { pinned: true })).status).toBe(200);
+			const edits = (await (await call(`${path}/edits`)).json()) as NoteEditPage;
+			expect(edits.edits.map(({ rev, author, reason }) => [rev, author, reason])).toEqual([
+				[3, "operator", null], [2, "operator", "Corrected reaction"], [1, "operator", null],
+			]);
+			expect(edits.edits[1]).not.toHaveProperty("body");
+			const edit = (await (await call(`${path}/edits/2`)).json()) as NoteEdit;
+			expect(edit.body).toEqual({ offset: 1, before: "😀", after: "😁" });
+			expect(edit.title).toBeNull();
+			expect(await (await call(`${path}/versions`)).json()).toMatchObject({ versions: [{ rev: 1 }] });
+			const restore = await call(`${path}/versions/1/restore`, { method: "POST", headers: { "if-match": '"3"' } });
+			expect(restore.status).toBe(200);
+			expect(await (await call(`${path}/edits/4`)).json()).toMatchObject({
+				author: "operator", what: "Restored revision 1", body: { before: "😁", after: "😀" },
+			});
+			expect((await patchJson(call, path, { archived: true })).status).toBe(200);
+			expect((await call(path, { method: "DELETE" })).status).toBe(200);
+			expect((await call(`${path}/edits/4`)).status).toBe(404);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("batch management moves, archives, restores and deletes only the reviewed selection", async () => {
+		const { http, call } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const seed = async (title: string) => (await (await create(call, { title })).json()) as AppNote;
+			const first = await seed("reading list");
+			const second = await seed("packing list");
+			expect(first.botId).toBe(LITTLE_GOBLIN_NOTE_OWNER);
+			const readList = async (query: string) =>
+				((await (await call(`/api/app/notes?${query}`)).json()) as AppNoteList).notes;
+			const batch = (selection: AppNoteBatch["selection"], change: AppNoteBatch["change"]) =>
+				postJson(call, "/api/app/notes/batch", { selection, change });
+			const active = await readList("owner=little-goblin");
+			const selected = active.map(({ id, stateRev }) => ({ id, stateRev }));
+			expect((await batch(selected, { action: "move", owner: { botId: null } })).status).toBe(200);
+			expect((await readList("owner=global&q=reading")).map((note) => note.id)).toEqual([first.id]);
+			expect(await readList("owner=little-goblin")).toEqual([]);
+
+			expect((await batch(selected, { action: "archive" })).status).toBe(409);
+			const shared = await readList("owner=global");
+			expect(shared).toHaveLength(2);
+			const sharedRevs = shared.map(({ id, stateRev }) => ({ id, stateRev }));
+			expect((await batch(sharedRevs, { action: "delete" })).status).toBe(422);
+			expect((await batch(sharedRevs, { action: "archive" })).status).toBe(200);
+			expect(await readList("owner=global")).toEqual([]);
+
+			const archived = await readList("owner=global&archived=1");
+			const restored = archived.find((note) => note.id === second.id)!;
+			expect((await batch([restored], { action: "restore" })).status).toBe(200);
+			const staleDelete = [...archived].sort((a) => a.id === first.id ? -1 : 1);
+			expect((await batch(staleDelete, { action: "delete" })).status).toBe(409);
+			const stillArchived = await readList("owner=global&archived=1");
+			expect(stillArchived.map((note) => note.id)).toEqual([first.id]);
+			expect((await batch(stillArchived, { action: "delete" })).status).toBe(200);
+			expect((await call(`/api/app/notes/${first.id}`)).status).toBe(404);
+			expect((await readList("owner=global")).map((note) => note.id)).toEqual([second.id]);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("a bot is a note owner filter and move target, and an unknown or retired bot is refused", async () => {
+		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const chat = store.resolve(appAddress("trip"), "/workshop");
+			const conversion = store.bots.convertSideChat(chat.id, "Trip Planner", 0, () => false);
+			if (conversion.kind !== "converted") throw new Error(`conversion ${conversion.kind}`);
+			const bot = conversion.bot;
+			const note = (await (await create(call, { title: "Lisbon itinerary" })).json()) as AppNote;
+			const readList = async (query: string) =>
+				((await (await call(`/api/app/notes?${query}`)).json()) as AppNoteList).notes;
+			const move = (target: AppNote | AppNoteList["notes"][number], botId: string) =>
+				postJson(call, "/api/app/notes/batch", {
+					selection: [{ id: target.id, stateRev: target.stateRev }],
+					change: { action: "move", owner: { botId } },
+				});
+			expect(await readList(`owner=${bot.id}`)).toEqual([]);
+			expect((await call("/api/app/notes?owner=no-such-bot")).status).toBe(422);
+			expect((await move(note, "no-such-bot")).status).toBe(422);
+			expect((await move(note, bot.id)).status).toBe(200);
+			const owned = await readList(`owner=${bot.id}`);
+			expect(owned.map(({ id, botId }) => ({ id, botId }))).toEqual([{ id: note.id, botId: bot.id }]);
+			expect(store.bots.get(bot.id)?.canMoveBack).toBe(false);
+
+			const back = await move(owned[0]!, LITTLE_GOBLIN_NOTE_OWNER);
+			expect(back.status).toBe(200);
+			expect(store.bots.moveBack(bot.id, () => false).kind).toBe("moved");
+			const [loose] = await readList(`owner=${LITTLE_GOBLIN_NOTE_OWNER}`);
+			expect((await move(loose!, bot.id)).status).toBe(422);
+			expect((await call(`/api/app/notes?owner=${bot.id}`)).status).toBe(422);
+			expect((await readList(`owner=${LITTLE_GOBLIN_NOTE_OWNER}`)).map(({ id }) => id)).toEqual([note.id]);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("create, get with etag, list with owner/q filters", async () => {
+		const { http, call, notes } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const global = notes.create({ title: "global note", body: "pancakes" });
+			notes.batch([{ id: global.id, stateRev: global.stateRev }], { action: "move", owner: { botId: null } });
 			const loose = await create(call, { title: "loose note", body: "waffles" });
 			expect(loose.status).toBe(201);
 			const looseNote = (await loose.json()) as { id: string; rev: number; body: string };
@@ -50,18 +251,18 @@ describe("app notes", () => {
 				notes: { title: string }[];
 			};
 			expect(all.notes).toHaveLength(2);
-			const looseOnly = (await (await call("/api/app/notes?project=loose")).json()) as {
+			const looseOnly = (await (await call("/api/app/notes?owner=little-goblin")).json()) as {
 				notes: { title: string; projectId: string | null }[];
 			};
 			expect(looseOnly.notes.map((n) => n.title)).toEqual(["loose note"]);
-			const projOnly = (await (await call(`/api/app/notes?project=${proj.id}`)).json()) as {
+			const projOnly = (await (await call("/api/app/notes?owner=global")).json()) as {
 				notes: { title: string }[];
 			};
-			expect(projOnly.notes.map((n) => n.title)).toEqual(["project note"]);
+			expect(projOnly.notes.map((n) => n.title)).toEqual(["global note"]);
 			const found = (await (await call("/api/app/notes?q=pancake")).json()) as {
 				notes: { title: string }[];
 			};
-			expect(found.notes.map((n) => n.title)).toEqual(["project note"]);
+			expect(found.notes.map((n) => n.title)).toEqual(["global note"]);
 		} finally {
 			http.stop();
 		}
@@ -472,24 +673,13 @@ describe("app notes", () => {
 		}
 	});
 
-	test("delete is archived-only and removes versions; move re-scopes", async () => {
-		const { http, call, projects } = setup({ token: APP_TOKEN_NAME });
+	test("delete is archived-only and removes versions", async () => {
+		const { http, call } = setup({ token: APP_TOKEN_NAME });
 		try {
-			const proj = projects.create({ name: "p" });
 			const created = await create(call, { title: "t" });
 			const note = (await created.json()) as { id: string };
 			await postJson(call, `/api/app/notes/${note.id}/append`, { text: "x" });
 			expect((await call(`/api/app/notes/${note.id}`, { method: "DELETE" })).status).toBe(422);
-			const moved = await patchJson(call, `/api/app/notes/${note.id}`, {
-				projectId: proj.id,
-			});
-			expect(moved.status).toBe(200);
-			expect(((await moved.json()) as { projectId: string | null }).projectId).toBe(proj.id);
-			const unbound = await patchJson(call, `/api/app/notes/${note.id}`, {
-				projectId: null,
-			});
-			expect(((await unbound.json()) as { projectId: string | null }).projectId).toBeNull();
-
 			await patchJson(call, `/api/app/notes/${note.id}`, { archived: true });
 			expect((await call(`/api/app/notes/${note.id}`, { method: "DELETE" })).status).toBe(200);
 			expect((await call(`/api/app/notes/${note.id}`)).status).toBe(404);

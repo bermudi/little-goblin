@@ -386,11 +386,17 @@
   is the most expensive way to not listen to it. Only disk failure (file
   gone) degrades an item that would have inlined, with a warn.
 - **Cache stability** — moved to the core: DESIGN.md → Cache stability.
+- **OpenRouter routing.** Chat turns and compaction send a `session_id`
+  derived from the conversation ID, not its opening messages. OpenRouter
+  can prefer the same upstream from the first successful request even
+  after compaction changes the prompt. This is a routing hint, not a cache
+  hit guarantee. Calls without a conversation context do not send it
+  ([OpenRouter prompt caching](https://openrouter.ai/docs/guides/best-practices/prompt-caching), #991).
 - **Cache contracts.** Each provider kind/base-URL family maps to a reviewed
   contract — cache mode, lifetime class, public sources — with its review
   date; doctor surfaces the mapping; the bounded re-check is manual, public
   docs only, never edits policy. The gaps are admitted: z.ai publishes no
-  retention, OpenRouter's 10-minute routing affinity is not cache expiry,
+  retention, OpenRouter's 60-minute routing affinity is not cache expiry,
   the Codex backend's retention is unverified, an OpenAI-compatible relay
   establishes nothing about its upstream. Contracts plus cache-call
   telemetry feed drift diagnosis and the opt-in pruning gate (DESIGN.md →

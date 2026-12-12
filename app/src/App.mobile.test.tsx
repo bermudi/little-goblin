@@ -14,9 +14,10 @@ import type {
 	AppAttentionItem,
 	AppConversationList,
 	AppMessageList,
-	AppProject,
 } from "../../src/http/app-wire.ts";
 import { App } from "./App.tsx";
+import { loadComposerDraft } from "./composerDraft.ts";
+import { boxView } from "./chat/MessageBox.tsx";
 import { LIST_ENTRY, clickConfirm, confirmSheet, confirmText, goblinFeedResponse } from "./testkit.ts";
 
 const json = (body: unknown, status = 200) =>
@@ -46,17 +47,6 @@ const SETTINGS = parseConfig({
 	telegram: { model: "main/test", thinking: "medium" },
 });
 
-const projRow = (name: string): AppProject => ({
-	id: `p-${name.split(" ")[0]!.toLowerCase()}`,
-	name,
-	slug: name.toLowerCase().replaceAll(" ", "-"),
-	dir: `/tmp/${name}`,
-	managed: true,
-	instructions: "",
-	memory: "shared",
-	createdAt: "2026-10-08T00:00:00.000Z",
-	archivedAt: null,
-});
 
 describe("mobile: chats screen and navigation", () => {
 	let win: Window;
@@ -65,15 +55,15 @@ describe("mobile: chats screen and navigation", () => {
 	let installed: string[] = [];
 	let phone: boolean;
 	let conversations: AppConversationList["conversations"];
-	let projects: AppProject[];
 	let patches: { id: string; body: Record<string, unknown> }[];
-	let projectMoveRequests: string[];
-	let movePatchFail: boolean;
 	let threadMessages: AppMessageList["messages"];
 	let rollingChain: AppConversationList["rolling"]["chain"];
 	let rollingHistories: Map<string, AppMessageList["messages"]>;
 	let rollingRequests: { body: { rolling?: boolean; conversationId?: unknown; message?: { parts?: { text?: string }[] } } }[];
 	let rollingReply: { status: number; conversationId: string; rolled: boolean; chain: AppConversationList["rolling"]["chain"] } | null;
+	let rollingRollRequests: { method: string; url: string }[];
+	let rollingRollReply: { status: number; body: { conversationId?: string; rolled?: boolean; error?: string }; chain?: AppConversationList["rolling"]["chain"] } | null;
+	let contextTurns: number;
 	let holdRollingList = false;
 	let rollingListResolvers: Array<() => void> = [];
 	let settings: typeof SETTINGS;
@@ -95,15 +85,15 @@ describe("mobile: chats screen and navigation", () => {
 		container = div as unknown as HTMLElement;
 		installed = [];
 		phone = true;
-		projects = [];
 		patches = [];
-		projectMoveRequests = [];
-		movePatchFail = false;
 		threadMessages = [];
 		rollingChain = [];
 		rollingHistories = new Map();
 		rollingRequests = [];
 		rollingReply = null;
+		rollingRollRequests = [];
+		rollingRollReply = null;
+		contextTurns = 0;
 		holdRollingList = false;
 		rollingListResolvers = [];
 		settings = SETTINGS;
@@ -142,6 +132,7 @@ describe("mobile: chats screen and navigation", () => {
 		installGlobal("document", win.document);
 		installGlobal("navigator", win.navigator);
 		installGlobal("localStorage", win.localStorage);
+		win.localStorage.setItem("goblin.rail-side-chats-open.v1", "true");
 		installGlobal("sessionStorage", win.sessionStorage);
 		installGlobal("Event", win.Event);
 		installGlobal("MouseEvent", win.MouseEvent);
@@ -185,13 +176,16 @@ describe("mobile: chats screen and navigation", () => {
 			const feed = goblinFeedResponse(url);
 			if (feed !== null) return Promise.resolve(feed);
 			const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+			if (url === "/api/app/rolling/roll") {
+				rollingRollRequests.push({ method, url });
+				const reply = rollingRollReply ?? { status: 200, body: { conversationId: "app/fresh", rolled: true } };
+				if (reply.chain !== undefined) rollingChain = reply.chain;
+				return Promise.resolve(json(reply.body, reply.status));
+			}
 			const patchMatch = /^\/api\/app\/conversations\/([^/]+)$/.exec(url);
 			if (patchMatch !== null && method === "PATCH") {
 				const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
 				patches.push({ id: patchMatch[1]!, body });
-				if (body.projectId !== undefined) projectMoveRequests.push(`PATCH:${String(body.projectId)}`);
-				if (movePatchFail && body.projectId !== undefined)
-					return Promise.resolve(json({ error: "move refused" }, 409));
 				const conversation = conversations.find((item) => item.id === `app/${patchMatch[1]}`);
 				if (conversation !== undefined) {
 					if (body.archived === true) conversation.archivedAt = "2026-10-24T00:00:00Z";
@@ -199,7 +193,6 @@ describe("mobile: chats screen and navigation", () => {
 					if (body.pinned === true) conversation.pinnedAt = "2026-10-24T00:00:00Z";
 					if (body.pinned === false) conversation.pinnedAt = null;
 					if (typeof body.title === "string") conversation.title = body.title;
-					if (typeof body.projectId === "string") conversation.projectId = body.projectId;
 				}
 				return Promise.resolve(json(body));
 			}
@@ -213,14 +206,6 @@ describe("mobile: chats screen and navigation", () => {
 					return new Promise<Response>((resolve) => rollingListResolvers.push(() => resolve(response())));
 				return Promise.resolve(response());
 			}
-			if (url === "/api/app/projects" && method === "POST") {
-				const body = JSON.parse(String(init?.body)) as { name: string };
-				projectMoveRequests.push("POST");
-				const created = projRow(body.name);
-				projects.push(created);
-				return Promise.resolve(json(created, 201));
-			}
-			if (url === "/api/app/projects") return Promise.resolve(json({ projects }));
 			if (url === "/api/app/notes")
 				return Promise.resolve(json({ notes: [], truncated: false }));
 			if (url.startsWith("/api/app/notes")) return Promise.resolve(json({ notes: [] }));
@@ -277,7 +262,7 @@ describe("mobile: chats screen and navigation", () => {
 						limit: null,
 						pct: null,
 						modelLimit: null,
-						turns: 0,
+						turns: contextTurns,
 						segments: null,
 					}),
 				);
@@ -305,6 +290,9 @@ describe("mobile: chats screen and navigation", () => {
 						tools: [],
 						messages: [],
 						calls: [],
+						toolRuns: [],
+						runs: [],
+						nowMs: Date.parse("2026-10-22T10:00:00.000Z"),
 					}),
 				);
 			if (url === "/api/app/status")
@@ -443,17 +431,33 @@ describe("mobile: chats screen and navigation", () => {
 		await settle();
 	};
 	const typeDraft = async (value: string) => {
-		const el = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message draft"]');
+		const el = container.querySelector<HTMLElement>('.message-box[aria-label="Message draft"]');
 		expect(el).toBeTruthy();
 		await act(async () => {
-			el!.focus();
-			Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")!.set!.call(el, value);
-			el!.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
-			el!.dispatchEvent(
-				new win.KeyboardEvent("keyup", { bubbles: true, key: "e" }) as unknown as Event,
+			const editor = boxView(el);
+			expect(editor).toBeDefined();
+			editor!.focus();
+			editor!.dispatch(
+				editor!.state.tr.replaceWith(
+					1,
+					editor!.state.doc.content.size - 1,
+					value === "" ? [] : editor!.state.schema.text(value),
+				),
 			);
 		});
 		await settle();
+	};
+	const draftText = () => {
+		const editor = boxView(container.querySelector(".message-box"));
+		if (editor === undefined) return "";
+		let text = "";
+		editor.state.doc.forEach((paragraph, index) => {
+			if (index > 0) text += "\n";
+			paragraph.forEach((node) => {
+				if (node.isText) text += node.text ?? "";
+			});
+		});
+		return text;
 	};
 	// The leave ask is a sheet in the app chrome — answering is a click
 	// on its buttons, like the operator.
@@ -482,6 +486,47 @@ describe("mobile: chats screen and navigation", () => {
 		});
 		await settle();
 	};
+	const rollByHand = async () => {
+		rollingChain = [roll("current")];
+		rollingHistories.set("app/current", [{
+			id: "earlier",
+			role: "user",
+			parts: [{ type: "text", text: "earlier message" }],
+		} as AppMessageList["messages"][number]]);
+		rollingHistories.set("app/fresh", []);
+		contextTurns = 1;
+		if (phone) await openRolling();
+		else {
+			root = createRoot(container);
+			await act(async () => {
+				root?.render(<App />);
+			});
+			await waitFor(
+				() => container.querySelector('.rolling-row a[href="/app/rolling"]') !== null,
+				"desktop list",
+			);
+			await click(container.querySelector('.rolling-row a[href="/app/rolling"]'));
+			await waitFor(() => win.location.pathname === "/app/rolling", "Rolling chat route");
+		}
+		await waitFor(
+			() => container.querySelector(".transcript")?.textContent?.includes("earlier message") === true,
+			"prior transcript",
+		);
+		await typeDraft("typed before the roll");
+		rollingRollReply = {
+			status: 200,
+			body: { conversationId: "app/fresh", rolled: true },
+			chain: [roll("fresh"), roll("current")],
+		};
+		act(() => (container.querySelector(".ctx-gauge > .ctx-btn") as HTMLButtonElement).click());
+		await click(buttonText(".ctx-act", "New conversation"));
+		await waitFor(() => rollingRollRequests.length === 1, "manual rolling request");
+		expect(rollingRollRequests).toEqual([{ method: "POST", url: "/api/app/rolling/roll" }]);
+		await waitFor(
+			() => container.querySelector(".transcript")?.textContent?.includes("earlier message") === false,
+			"fresh transcript",
+		);
+	};
 	const buttonText = (selector: string, text: string) =>
 		[...container.querySelectorAll(selector)].find((b) => b.textContent?.trim() === text);
 	const openYou = async (label: string) => {
@@ -499,10 +544,10 @@ describe("mobile: chats screen and navigation", () => {
 	});
 
 	test.each([
-		{ count: 2, fail: false, expected: "Goblin, 2 need you" },
-		{ count: 1, fail: false, expected: "Goblin, 1 needs you" },
-		{ count: 0, fail: false, expected: "Goblin, idle" },
-		{ count: 0, fail: true, expected: "Goblin, idle, couldn't load what needs you" },
+		{ count: 2, fail: false, expected: "Little Goblin, 2 need you" },
+		{ count: 1, fail: false, expected: "Little Goblin, 1 needs you" },
+		{ count: 0, fail: false, expected: "Little Goblin, idle" },
+		{ count: 0, fail: true, expected: "Little Goblin, idle, couldn't load what needs you" },
 	])("phone: Goblin face shows attention count=$count failure=$fail", async ({ count, fail, expected }) => {
 		attention = Array.from({ length: count }, (_, i) => attentionItem(String(i)));
 		attentionFail = fail;
@@ -519,7 +564,7 @@ describe("mobile: chats screen and navigation", () => {
 		const dialog = container.querySelector('[role="dialog"]');
 		expect(dialog).toBeTruthy();
 		const title = dialog?.getAttribute("aria-labelledby");
-		expect(win.document.getElementById(title!)?.textContent).toBe("Goblin");
+		expect(win.document.getElementById(title!)?.textContent).toBe("Little Goblin");
 		await click(buttonText(".goblin-need-row", "Review oneEvidence"));
 		await waitFor(() => win.location.pathname === "/app/programs", "programs");
 		expect(container.querySelector('[role="dialog"]')).toBeNull();
@@ -537,6 +582,16 @@ describe("mobile: chats screen and navigation", () => {
 		expect(container.querySelector('[role="dialog"]')).toBeNull();
 	});
 
+	test("phone: the chat tools menu has no width choice", async () => {
+		await mount();
+		await click(container.querySelector('.chatlist-screen .conv-main[href="/app/c/fixture"]'));
+		const tools = container.querySelector("main > header .header-tools");
+		expect(tools?.querySelector(".goblin-panel-toggle")).toBeTruthy();
+		await click(tools?.querySelector('[aria-label="Chat tools"]'));
+		const items = [...container.querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"]')].map((item) => item.textContent);
+		expect(items).toEqual(["Context window", "From this thread"]);
+	});
+
 	test.each([
 		"settings",
 		"memory",
@@ -548,7 +603,6 @@ describe("mobile: chats screen and navigation", () => {
 		"log",
 		"attention",
 		"notes",
-		"projects",
 		"archive",
 	])(
 		"phone: %s has one back control to chats",
@@ -600,7 +654,7 @@ describe("mobile: chats screen and navigation", () => {
 		const rows = [...container.querySelectorAll(".chatlist-screen .conv-title")].map(
 			(el) => el.textContent,
 		);
-		expect(rows).toEqual(["Rolling chat", "fixture chat", "second chat"]);
+		expect(rows).toEqual(["Little Goblin", "fixture chat", "second chat"]);
 		expect(container.querySelector(".tabbar")).toBeNull();
 		expect(container.textContent).not.toContain("More");
 		// The list screen replaces the composer as the chat surface — the
@@ -608,11 +662,11 @@ describe("mobile: chats screen and navigation", () => {
 		expect(container.querySelector(".chatlist-screen .composer")).toBeNull();
 	});
 
-	test("Rolling chat is first, opens its page, and has no hold actions", async () => {
+	test("Little Goblin is first, opens its page, and has no hold actions", async () => {
 		await mount();
 		const row = container.querySelector(".chatlist-screen .rolling-row");
-		expect(row?.querySelector(".conv-title")?.textContent).toBe("Rolling chat");
-		expect(row?.querySelectorAll("button")).toHaveLength(0);
+		expect(row?.querySelector(".conv-title")?.textContent).toBe("Little Goblin");
+		expect(row?.querySelectorAll("button")).toHaveLength(1);
 		await hold(row!.querySelector("a")!, "touch");
 		expect(container.querySelector('[role="dialog"]')).toBeNull();
 		await click(row!.querySelector("a"));
@@ -624,17 +678,17 @@ describe("mobile: chats screen and navigation", () => {
 		await mount();
 		const rows = [...container.querySelectorAll(".chatlist-screen .conv")];
 		expect(rows.map((row) => row.querySelector(".conv-title")?.textContent)).toEqual([
-			"Rolling chat",
+			"Little Goblin",
 			"fixture chat",
 			"second chat",
 		]);
 		expect(rows[0]?.textContent).toContain("latest rolling preview");
-		expect(rows[0]?.querySelectorAll("button")).toHaveLength(0);
+		expect(rows[0]?.querySelectorAll("button")).toHaveLength(1);
 	});
 
 	test("T3: empty-chain send routes through rolling and loads the new conversation", async () => {
 		await openRolling();
-		expect(container.querySelector('textarea[aria-label="Message draft"]')).toBeTruthy();
+		expect(container.querySelector('.message-box[aria-label="Message draft"]')).toBeTruthy();
 		holdRollingList = true;
 		let sawEarlier = false;
 		const observer = new win.MutationObserver(() => {
@@ -642,7 +696,7 @@ describe("mobile: chats screen and navigation", () => {
 		});
 		observer.observe(win.document.body, { childList: true, subtree: true, characterData: true });
 		await typeDraft("first rolling message");
-		expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message draft"]')?.value).toBe("first rolling message");
+		expect(draftText()).toBe("first rolling message");
 		await click(container.querySelector('button[aria-label="Send"]'));
 		expect(rollingRequests).toHaveLength(1);
 		await waitFor(() => rollingListResolvers.length > 0, "held list refresh");
@@ -677,6 +731,121 @@ describe("mobile: chats screen and navigation", () => {
 		expect(container.querySelector(".transcript")).toBe(transcript);
 		expect([...container.querySelectorAll(".transcript p")].filter((p) => p.textContent === "same conversation")).toHaveLength(1);
 		expect(container.textContent).not.toContain("Earlier conversation");
+	});
+
+	test("New conversation starts a fresh roll, lands in it, and brings the draft", async () => {
+		await rollByHand();
+		expect(draftText()).toBe("typed before the roll");
+		expect(loadComposerDraft("app/current")).toBeNull();
+		expect(container.textContent).toContain("— new conversation —");
+		expect(container.textContent).toContain("↑ Previous conversation");
+	});
+
+	test("New conversation leaves the composer focused on a desktop width", async () => {
+		phone = false;
+		await rollByHand();
+		expect(draftText()).toBe("typed before the roll");
+		const editor = container.querySelector('.message-box[aria-label="Message draft"]');
+		expect((win.document.activeElement as unknown) === (editor as unknown)).toBe(true);
+	});
+
+	test("New conversation leaves the composer focused on a phone width, once", async () => {
+		await rollByHand();
+		expect(draftText()).toBe("typed before the roll");
+		const editor = container.querySelector('.message-box[aria-label="Message draft"]');
+		expect((win.document.activeElement as unknown) === (editor as unknown)).toBe(true);
+		await click(buttonText("button", "↑ Previous conversation"));
+		await waitFor(() => container.textContent?.includes("Back to latest") === true, "earlier roll");
+		const earlier = container.querySelector('.message-box[aria-label="Message draft"]');
+		expect((win.document.activeElement as unknown) === (earlier as unknown)).toBe(false);
+		await click(buttonText("button", "Back to latest"));
+		await waitFor(() => draftText() === "typed before the roll", "back in the new roll");
+		const again = container.querySelector('.message-box[aria-label="Message draft"]');
+		expect((win.document.activeElement as unknown) === (again as unknown)).toBe(false);
+	});
+
+	test("New conversation is off while the latest roll works and an earlier roll is open", async () => {
+		rollingChain = [{ ...roll("latest"), busy: true }, roll("earlier")];
+		rollingHistories.set("app/latest", [{
+			id: "latest-message",
+			role: "user",
+			parts: [{ type: "text", text: "latest message" }],
+		} as AppMessageList["messages"][number]]);
+		rollingHistories.set("app/earlier", [{
+			id: "earlier-message",
+			role: "user",
+			parts: [{ type: "text", text: "earlier message" }],
+		} as AppMessageList["messages"][number]]);
+		contextTurns = 1;
+		await openRolling();
+		await click(buttonText("button", "↑ Previous conversation"));
+		await waitFor(() => container.textContent?.includes("Back to latest") === true, "earlier roll");
+		act(() => (container.querySelector(".ctx-gauge > .ctx-btn") as HTMLButtonElement).click());
+		expect(
+			[...container.querySelectorAll(".ctx-act")].map((button) => [
+				button.textContent,
+				(button as HTMLButtonElement).disabled,
+			]),
+		).toEqual([
+			["Compact now", false],
+			["New conversation", true],
+		]);
+	});
+
+	test("New conversation refused keeps the conversation and the draft", async () => {
+		rollingChain = [roll("current")];
+		rollingHistories.set("app/current", [{
+			id: "earlier",
+			role: "user",
+			parts: [{ type: "text", text: "earlier message" }],
+		} as AppMessageList["messages"][number]]);
+		contextTurns = 1;
+		await openRolling();
+		await waitFor(() => container.querySelector(".transcript")?.textContent?.includes("earlier message") === true, "prior transcript");
+		await typeDraft("typed before the roll");
+		rollingRollReply = {
+			status: 409,
+			body: { error: "a turn is still running in the latest conversation" },
+		};
+		act(() => (container.querySelector(".ctx-gauge > .ctx-btn") as HTMLButtonElement).click());
+		await click(buttonText(".ctx-act", "New conversation"));
+		await waitFor(() => container.querySelector(".ctx-outcome") !== null, "roll refusal");
+		expect(container.querySelector(".transcript")?.textContent).toContain("earlier message");
+		expect(draftText()).toBe("typed before the roll");
+		expect(container.querySelector(".ctx-outcome")?.textContent).toBe(
+			"couldn't start a new conversation: a turn is still running in the latest conversation",
+		);
+		expect(rollingChain.map((item) => item.id)).toEqual(["app/current"]);
+	});
+
+	test("New conversation into an empty latest roll keeps both drafts", async () => {
+		await rollByHand();
+		await click(buttonText("button", "↑ Previous conversation"));
+		await waitFor(() => container.textContent?.includes("Back to latest") === true, "earlier roll");
+		await typeDraft("typed in the earlier roll");
+		rollingRollRequests.length = 0;
+		rollingRollReply = {
+			status: 200,
+			body: { conversationId: "app/fresh", rolled: false },
+			chain: [roll("fresh"), roll("current")],
+		};
+		act(() => (container.querySelector(".ctx-gauge > .ctx-btn") as HTMLButtonElement).click());
+		await click(buttonText(".ctx-act", "New conversation"));
+		await waitFor(() => rollingRollRequests.length === 1, "second manual request");
+		await waitFor(() => container.textContent?.includes("Back to latest") === false, "back in the empty roll");
+		await waitFor(() => container.querySelector('.message-box[aria-label="Message draft"]') !== null, "composer");
+		await settle();
+		expect(draftText()).toBe("typed before the roll");
+		await click(buttonText("button", "↑ Previous conversation"));
+		await waitFor(() => draftText() === "typed in the earlier roll", "draft of the earlier roll kept");
+	});
+
+	test("New conversation is not offered on an ordinary chat", async () => {
+		await mount();
+		await click(container.querySelector('.chatlist-screen .conv-main[href="/app/c/fixture"]'));
+		await waitFor(() => container.querySelector(".transcript") !== null, "ordinary chat");
+		act(() => (container.querySelector(".ctx-gauge > .ctx-btn") as HTMLButtonElement).click());
+		expect([...container.querySelectorAll(".ctx-act")].map((button) => button.textContent)).toEqual(["Compact now"]);
 	});
 
 	test("T4: a new routed roll switches once without an earlier bar flash", async () => {
@@ -742,16 +911,12 @@ describe("mobile: chats screen and navigation", () => {
 		expect(container.textContent).not.toContain("Previous conversation");
 	});
 
-	test("T6: the lane header offers the project move and no conversation actions", async () => {
+	test("T6: the lane header has no conversation actions", async () => {
 		rollingChain = [roll("current")];
 		rollingHistories.set("app/current", []);
 		await openRolling();
-		expect(container.querySelector("main > header .header-title")?.textContent).toBe("Rolling chat");
-		await click(container.querySelector("main > header .title-trigger"));
-		expect([...container.querySelectorAll('[role="menuitem"]')].some((item) =>
-			item.textContent === "Move to project",
-		)).toBe(true);
-		await click(container.querySelector("main > header .title-trigger"));
+		expect(container.querySelector("main > header .header-title")?.textContent).toBe("Little Goblin");
+		expect(container.querySelector("main > header .title-trigger")).toBeNull();
 		await click(container.querySelector("main > header .goblin-panel-toggle"));
 		expect(container.querySelector('[role="dialog"]')).not.toBeNull();
 		expect(container.querySelector("main > header [aria-label='Archive']")).toBeNull();
@@ -791,7 +956,7 @@ describe("mobile: chats screen and navigation", () => {
 		await typeDraft("keep empty draft");
 		await click(container.querySelector('button[aria-label="Send"]'));
 		await waitFor(() => container.querySelector(".chat .error") !== null, "empty send error");
-		expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message draft"]')?.value).toBe("keep empty draft");
+		expect(draftText()).toBe("keep empty draft");
 
 		rollingChain = [roll("current")];
 		rollingHistories.set("app/current", []);
@@ -805,7 +970,7 @@ describe("mobile: chats screen and navigation", () => {
 		await typeDraft("keep open draft");
 		await click(container.querySelector('button[aria-label="Send"]'));
 		await waitFor(() => container.querySelector(".chat .error") !== null, "open send error");
-		expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message draft"]')?.value).toBe("keep open draft");
+		expect(draftText()).toBe("keep open draft");
 	});
 
 	test("touch hold opens row actions without opening the chat; mouse hold does not", async () => {
@@ -832,146 +997,11 @@ describe("mobile: chats screen and navigation", () => {
 		expect(container.querySelector(".row-sheet")).toBeNull();
 	});
 
-	test("the hold sheet switches to project choices and moves in place", async () => {
-		projects = [projRow("Goblin Work")];
-		await mount();
-		const sectionToggle = container.querySelector(".rail-section-toggle");
-		expect(sectionToggle?.getAttribute("aria-expanded")).toBe("false");
-		expect(container.querySelector(".rail-project")).toBeNull();
-		await hold(
-			container.querySelector('.chatlist-screen .conv-main[href="/app/c/fixture"]')!,
-			"touch",
-		);
-		const dialog = container.querySelector('[role="dialog"]');
-		await click(
-			[...container.querySelectorAll(".row-sheet-action")].find((button) =>
-				button.textContent?.includes("Move to project"),
-			),
-		);
-		expect(container.querySelector('[role="dialog"]')).toBe(dialog);
-		expect([...container.querySelectorAll(".row-sheet-action")].map((button) => button.textContent)).toEqual([
-			"Back",
-			"Goblin Work",
-			"New project…",
-		]);
-		await click(
-			[...container.querySelectorAll(".row-sheet-action")].find(
-				(button) => button.textContent === "Goblin Work",
-			),
-		);
-		await waitFor(() => patches.some((patch) => patch.body.projectId === "p-goblin"), "move PATCH");
-		expect(patches).toContainEqual({ id: "fixture", body: { projectId: "p-goblin" } });
-		expect(win.location.pathname).toBe("/app/");
-		expect(sectionToggle?.getAttribute("aria-expanded")).toBe("true");
-		expect(container.querySelector(".rail-project-main")?.textContent).toContain("Goblin Work");
-		expect(container.querySelector(".rail-project-main")?.getAttribute("href")).toBe("/app/p/p-goblin");
-		const movedPinned = container.querySelector('.chatlist-screen .conv-main[href="/app/c/fixture"]');
-		expect(movedPinned?.querySelector(".conv-project")?.textContent).toBe(" in Goblin Work");
-		expect(movedPinned?.querySelector(".conv-pin")).not.toBeNull();
-	});
-
-	test("Back returns to row actions without moving the chat", async () => {
-		projects = [projRow("Goblin Work")];
-		await mount();
-		await hold(
-			container.querySelector('.chatlist-screen .conv-main[href="/app/c/fixture"]')!,
-			"touch",
-		);
-		await click(
-			[...container.querySelectorAll(".row-sheet-action")].find((button) =>
-				button.textContent?.includes("Move to project"),
-			),
-		);
-		await click(
-			[...container.querySelectorAll(".row-sheet-action")].find(
-				(button) => button.textContent === "Back",
-			),
-		);
-		expect([...container.querySelectorAll(".row-sheet-action")].map((button) => button.textContent)).toEqual([
-			"Unpin",
-			"Rename",
-			"Move to project",
-			"Archive",
-		]);
-		expect(patches.filter((patch) => patch.body.projectId !== undefined)).toEqual([]);
-	});
-
-	test("the hold sheet can create a project, then move the chat without leaving the list", async () => {
-		await mount();
-		await hold(
-			container.querySelector('.chatlist-screen .conv-main[href="/app/c/fixture"]')!,
-			"touch",
-		);
-		await click(
-			[...container.querySelectorAll(".row-sheet-action")].find((button) =>
-				button.textContent?.includes("Move to project"),
-			),
-		);
-		await click(
-			[...container.querySelectorAll(".row-sheet-action")].find(
-				(button) => button.textContent === "New project…",
-			),
-		);
-		const form = container.querySelector<HTMLFormElement>(".msheet form");
-		expect(form).toBeTruthy();
-		await typeInto(form!.querySelector("input")!, "Side Hustle");
-		await act(async () => {
-			form!.dispatchEvent(
-				new win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event,
-			);
-		});
-		await waitFor(
-			() => patches.some((patch) => patch.body.projectId === "p-side"),
-			"move after project create",
-		);
-		expect(projectMoveRequests).toEqual(["POST", "PATCH:p-side"]);
-		expect(win.location.pathname).toBe("/app/");
-	});
-
-	test("a refused move from the hold sheet shows the list alert", async () => {
-		projects = [projRow("Goblin Work")];
-		movePatchFail = true;
-		await mount();
-		await hold(
-			container.querySelector('.chatlist-screen .conv-main[href="/app/c/fixture"]')!,
-			"touch",
-		);
-		await click(
-			[...container.querySelectorAll(".row-sheet-action")].find((button) =>
-				button.textContent?.includes("Move to project"),
-			),
-		);
-		await click(
-			[...container.querySelectorAll(".row-sheet-action")].find(
-				(button) => button.textContent === "Goblin Work",
-			),
-		);
-		await waitFor(
-			() => container.querySelector('[role="alert"]')?.textContent === "move refused",
-			"list move error",
-		);
-		expect(win.location.pathname).toBe("/app/");
-	});
-
-	test("unpinned project chats stay off the chat list", async () => {
-		projects = [projRow("Goblin Work")];
-		conversations[0]!.projectId = "p-goblin";
-		conversations[0]!.pinnedAt = null;
-		await mount();
-		await click(container.querySelector(".rail-section-toggle"));
-		expect(container.querySelector(".rail-project-main")?.textContent).toContain("Goblin Work");
-		expect(container.querySelector('.chatlist-screen .conv-main[href="/app/c/fixture"]')).toBeNull();
-	});
-
-	test("the hold sheet hides Move for child chats", async () => {
+	test("a child chat has no row on the chats screen", async () => {
 		conversations[0]!.parentId = "app/second";
 		await mount();
-		await hold(container.querySelector('.chatlist-screen .conv-main[href="/app/c/fixture"]')!, "touch");
-		expect(
-			[...container.querySelectorAll(".row-sheet-action")].some((button) =>
-				button.textContent?.includes("Move to project"),
-			),
-		).toBe(false);
+		expect(container.querySelector('.chatlist-screen .conv-main[href="/app/c/second"]')).not.toBeNull();
+		expect(container.querySelector('.chatlist-screen .conv-main[href="/app/c/fixture"]')).toBeNull();
 	});
 
 	test("a row can open its action sheet again after Rename remounts its link", async () => {
@@ -1007,7 +1037,6 @@ describe("mobile: chats screen and navigation", () => {
 	}, 15_000);
 
 	test("the row sheet archives, pins, renames, and offers archived actions", async () => {
-		projects = [projRow("Goblin Work")];
 		await mount();
 		await hold(
 			container.querySelector('.chatlist-screen .conv-main[href="/app/c/second"]')!,
@@ -1051,40 +1080,6 @@ describe("mobile: chats screen and navigation", () => {
 		expect(container.querySelector(".undo-toast")?.textContent).toContain('Archived "fixture chat"');
 
 	}, 15_000);
-
-	test("an archived project chat offers rename, unarchive, and delete on hold", async () => {
-		projects = [projRow("Goblin Work")];
-		conversations[0]!.archivedAt = "2026-10-24T00:00:00Z";
-		conversations[0]!.projectId = "p-goblin";
-		await mount();
-		await openYou("Projects");
-		await waitFor(
-			() => container.querySelector(".ops .ops-h2")?.textContent === "Projects",
-			"projects index",
-		);
-		await click(
-			[...container.querySelectorAll("button.dt-row")].find((button) =>
-				button.textContent?.includes("Goblin Work"),
-			),
-		);
-		await waitFor(() => container.querySelector(".ops.projfields") !== null, "project page");
-		await click(container.querySelector(".ops.projfields details summary"));
-		const archived = container.querySelector(".ops.projfields details .conv-main");
-		expect(archived).toBeTruthy();
-		await hold(archived!, "touch");
-		expect([...container.querySelectorAll(".row-sheet-action")].map((item) => item.textContent)).toEqual([
-			"Rename",
-			"Unarchive",
-			"Delete",
-		]);
-		expect(container.querySelector(".row-sheet")?.textContent).not.toContain("Move to project");
-	});
-
-	test("phone: New project uses the folder-plus glyph, not the new-chat plus", async () => {
-		await mount();
-		const newProject = container.querySelector('.rail-project-head [aria-label="New project"]');
-		expect(newProject?.querySelector('svg path[d^="M3 7"]')).not.toBeNull();
-	});
 
 	test("phone: back from a conversation returns to the list", async () => {
 		await mount();
@@ -1133,7 +1128,7 @@ describe("mobile: chats screen and navigation", () => {
 	test("phone: + stages the composer; back returns to the list", async () => {
 		await mount();
 
-		await click(container.querySelector('.chatlist-bar [aria-label="New chat"]'));
+		await click(container.querySelector('.chatlist-bar [aria-label="New side chat"]'));
 		await waitFor(
 			() => container.querySelector(".chat .composer") !== null,
 			"staged composer",
@@ -1147,40 +1142,6 @@ describe("mobile: chats screen and navigation", () => {
 			() => container.querySelector(".chatlist-screen") !== null,
 			"chats screen to return",
 		);
-	});
-
-	test("phone: a project page returns to the projects index", async () => {
-		projects = [projRow("Goblin Work")];
-		await mount();
-
-		await openYou("Projects");
-		await waitFor(
-			() =>
-				[...container.querySelectorAll("button.dt-row")].some((b) =>
-					b.textContent?.includes("Goblin Work"),
-				),
-			"projects index",
-		);
-		await click(
-			[...container.querySelectorAll("button.dt-row")].find((b) =>
-				b.textContent?.includes("Goblin Work"),
-			),
-		);
-		await waitFor(
-			() => container.querySelector(".ops.projfields") !== null,
-			"project page",
-		);
-		expect(container.querySelector(".chat form.composer")).toBeTruthy();
-		const back = container.querySelector(".mobile-back");
-		expect(container.querySelectorAll(".mobile-back")).toHaveLength(1);
-		expect(back?.getAttribute("aria-label")).toBe("Back to projects");
-
-		await click(back);
-		await waitFor(
-			() => win.location.pathname === "/app/projects",
-			"projects index",
-		);
-		expect(win.location.pathname).toBe("/app/projects");
 	});
 
 	test("phone: Back to chats asks once about a dirty settings editor", async () => {
@@ -1256,11 +1217,11 @@ describe("mobile: chats screen and navigation", () => {
 	});
 
 	test.each([
-		[193, "none"],
-		[399, "none"],
-		[400, "inline-flex"],
-		[752, "inline-flex"],
-	])("desktop: a %ipx column shows the chat width selector as %s; the composer bar wraps", async (width, display) => {
+		[193, false],
+		[399, false],
+		[400, true],
+		[752, true],
+	])("desktop: a %ipx column offers the width choice: %s; the composer bar wraps", async (width, offered) => {
 		phone = false;
 		win.happyDOM.setWindowSize({ width: 721, height: 800 });
 		const style = win.document.createElement("style");
@@ -1292,9 +1253,8 @@ describe("mobile: chats screen and navigation", () => {
 		await act(async () => {
 			for (const o of observers) if (o.target === column) o.report(width);
 		});
-		const selector = container.querySelector('main > header [aria-label="Chat width"]');
-		expect(selector).not.toBeNull();
-		expect(getComputedStyle(selector!).display).toBe(display);
+		await click(container.querySelector('main > header [aria-label="Chat tools"]'));
+		expect(container.querySelector('[role="menuitemcheckbox"]') !== null).toBe(offered);
 		expect(getComputedStyle(container.querySelector(".chat .composer-bar")!).flexWrap).toBe("wrap");
 	});
 });

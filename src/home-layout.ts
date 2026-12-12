@@ -77,7 +77,6 @@ export const paths = {
 	// on the first bump, not by ensureHomeLayout.
 	skillUsage: () => join(goblinHome(), "state", "skill-usage.json"),
 	// Lazy: created on the first project create, not by ensureHomeLayout.
-	projects: () => join(goblinHome(), "projects"),
 	// Digest-pinned auto-fetch artifacts. Cache, not state: deletable.
 	whistleCache: () => join(goblinHome(), "cache", "whistle"),
 };
@@ -155,7 +154,7 @@ export function ensureHomeLayout(): void {
 		].join("\n"),
 	);
 	// Repo-shipped skills: a rebuilt box regains the capability without prompting.
-	for (const skill of ["browser", "pass-cli", "mcp", "gws"]) {
+	for (const skill of ["browser", "pass-cli", "mcp", "gws", "bots"]) {
 		mkdirSync(join(paths.skills(), skill), { recursive: true });
 		const template = readFileSync(
 			join(import.meta.dir, "..", "deploy", "skills", skill, "SKILL.md"),

@@ -7,7 +7,14 @@ import { z } from "zod";
 import type { ConversationStore } from "./conversation.ts";
 import { flatLine, toFtsQuery } from "./conversation-events.ts";
 import { log } from "./log.ts";
-import type { ProjectStore } from "./projects.ts";
+import { noteBodyChange, type NoteEdit, type NoteEditMessage, type NoteEditMeta, type NoteEditPage } from "./note-edit.ts";
+import {
+	LITTLE_GOBLIN_NOTE_OWNER,
+	noteAccess,
+	type NoteBatchAction,
+	type NoteOwner,
+	type NoteSelection,
+} from "./note-owner.ts";
 
 export type NoteSource = "app" | "agent" | "rewrite" | "append" | "restore";
 export const NOTE_BODY_MAX = 1_000_000;
@@ -30,6 +37,7 @@ export interface Note {
 	// null = loose. No prompt cache — frozen indexes show the stale
 	// scope until their next build.
 	projectId: string | null;
+	botId: string | null;
 	title: string;
 	body: string;
 	// `rev` orders content only (the If-Match etag); `stateRev` orders
@@ -47,6 +55,7 @@ export interface Note {
 export interface NoteSummary {
 	id: string;
 	projectId: string | null;
+	botId: string | null;
 	title: string;
 	rev: number;
 	stateRev: number;
@@ -68,6 +77,17 @@ export interface NoteVersion extends NoteVersionMeta {
 	title: string;
 	body: string;
 }
+
+type NoteWriteOptions = NoteEditMessage & {
+	conversation?: string | undefined;
+	expectedRev?: number | undefined;
+};
+
+type NoteCreate = NoteEditMessage & {
+	conversation?: string | undefined;
+	title: string;
+	body?: string | undefined;
+};
 
 // Operator-facing refusals → HTTP 422; a conflict carries the current
 // note so the 409 body can hand it back whole.
@@ -95,6 +115,7 @@ export const notePartDataSchema = z.object({
 	rev: z.number().int().positive(),
 	body: z.string(),
 	projectId: z.string().nullable(),
+	inline: z.literal(true).optional(),
 });
 export type NotePartData = z.infer<typeof notePartDataSchema>;
 
@@ -128,16 +149,16 @@ const VERSION_CAP = 100;
 const LIST_PREVIEW_SOURCE_CHARS = 4096;
 const LIST_DEFAULT_LIMIT = 200;
 
+export class NoteSelectionError extends Error {}
+
 export interface NoteStore {
-	create(input: {
-		title: string;
-		body?: string | undefined;
-		projectId?: string | null | undefined;
-	}): Note;
+	create(input: NoteCreate, source?: "app" | "agent"): Note;
 	get(id: string): Note | null;
 	list(filter?: {
-		project?: string | "loose" | "all" | undefined;
+		owner?: NoteOwner | undefined;
+		reachableBy?: string | undefined;
 		q?: string | undefined;
+		wordStart?: boolean | undefined;
 		archived?: boolean | undefined;
 		limit?: number | undefined;
 	}): NoteSummary[];
@@ -147,42 +168,43 @@ export interface NoteStore {
 		id: string,
 		next: { title?: string | undefined; body?: string | undefined },
 		source: NoteSource,
-		opts?: { conversation?: string | undefined; expectedRev?: number | undefined },
+		opts?: NoteWriteOptions,
 	): Note;
-	// Flag/move mutations and the content write commit together — a
-	// failed body write must not strand a committed archive or move.
 	// expectedRev guards only when title/body ride the patch.
 	patch(
 		id: string,
 		next: {
 			title?: string | undefined;
 			body?: string | undefined;
-			projectId?: string | null | undefined;
 			pinned?: boolean | undefined;
 			archived?: boolean | undefined;
 		},
 		source: NoteSource,
-		opts?: { expectedRev?: number | undefined },
+		opts?: NoteWriteOptions,
 	): Note;
-	append(id: string, text: string, source: NoteSource, conversation?: string): Note;
+	append(id: string, text: string, source: NoteSource, conversation?: string, message?: NoteEditMessage): Note;
 	// UTF-16 offsets into body_md, each guarded by expected text — a
 	// mismatch or overlap refuses the whole call with nothing written.
 	replaceRanges(
 		id: string,
 		edits: { start: number; end: number; expected: string; text: string }[],
 		conversation?: string,
+		message?: NoteEditMessage,
 	): Note;
 	// A restore IS a content write — expectedRev guards the live rev,
 	// or a stale panel rolls newer work back silently.
 	restore(id: string, rev: number, expectedRev: number): Note;
 	setPinned(id: string, pinned: boolean): Note;
 	setArchived(id: string, archived: boolean): Note;
-	move(id: string, projectId: string | null): Note;
 	listVersions(id: string): NoteVersionMeta[];
 	getVersion(id: string, rev: number): NoteVersion | null;
+	listEdits(id: string, before?: number): NoteEditPage;
+	getEdit(id: string, rev: number): NoteEdit | null;
 	// Archived only.
 	delete(id: string): void;
-	index(projectId: string, cap?: number): { id: string; title: string }[];
+	batch(selection: NoteSelection[], action: NoteBatchAction): void;
+	chatBot(conversation: string): string;
+	ownerName(note: Pick<Note, "botId">): string;
 }
 
 // Driven by openStore right after ensureProjectsSchema — project_id
@@ -200,7 +222,8 @@ export function ensureNotesSchema(db: Database): void {
 			archived_at TEXT,
 			created_at TEXT NOT NULL,
 			updated_at TEXT NOT NULL,
-			state_rev INTEGER NOT NULL DEFAULT 1
+			state_rev INTEGER NOT NULL DEFAULT 1,
+			bot_id TEXT DEFAULT '${LITTLE_GOBLIN_NOTE_OWNER}'
 		)`);
 	// Existing rows initialize to 1 — strictly below anything minted
 	// after the upgrade.
@@ -211,6 +234,9 @@ export function ensureNotesSchema(db: Database): void {
 			.every((c) => c.name !== "state_rev")
 	) {
 		db.run("ALTER TABLE notes ADD COLUMN state_rev INTEGER NOT NULL DEFAULT 1");
+	}
+	if (db.query("SELECT 1 FROM pragma_table_info('notes') WHERE name = 'bot_id'").get() === null) {
+		db.run(`ALTER TABLE notes ADD COLUMN bot_id TEXT DEFAULT '${LITTLE_GOBLIN_NOTE_OWNER}'`);
 	}
 	// Full pre-write copies — `source` names the write that superseded
 	// this state.
@@ -225,33 +251,54 @@ export function ensureNotesSchema(db: Database): void {
 			at TEXT NOT NULL,
 			PRIMARY KEY (note_id, rev)
 		)`);
+	db.run(`
+		CREATE TABLE IF NOT EXISTS note_edits (
+			note_id TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+			rev INTEGER NOT NULL,
+			at TEXT NOT NULL,
+			author_bot_id TEXT,
+			what TEXT,
+			reason TEXT,
+			title_change TEXT,
+			body_change TEXT,
+			PRIMARY KEY (note_id, rev)
+		)`);
 	// External-content FTS5: rows join on notes.rowid — the TEXT
 	// primary key isn't the rowid.
-	db.run(`
-		CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
-			title, body_md, content='notes', content_rowid='rowid', tokenize='porter'
-		)`);
-	db.run(`CREATE TRIGGER IF NOT EXISTS notes_fts_ai AFTER INSERT ON notes BEGIN
-		INSERT INTO notes_fts(rowid, title, body_md) VALUES (new.rowid, new.title, new.body_md); END`);
-	db.run(`CREATE TRIGGER IF NOT EXISTS notes_fts_ad AFTER DELETE ON notes BEGIN
-		INSERT INTO notes_fts(notes_fts, rowid, title, body_md)
-		VALUES('delete', old.rowid, old.title, old.body_md); END`);
-	db.run(`CREATE TRIGGER IF NOT EXISTS notes_fts_au AFTER UPDATE ON notes BEGIN
-		INSERT INTO notes_fts(notes_fts, rowid, title, body_md)
-		VALUES('delete', old.rowid, old.title, old.body_md);
-		INSERT INTO notes_fts(rowid, title, body_md) VALUES (new.rowid, new.title, new.body_md); END`);
 	// 'rebuild' reads the content table — no hand-rolled backfill.
-	const ftsEmpty =
-		db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM notes_fts").get()?.n === 0;
-	const notesCount = db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM notes").get()?.n;
-	if (ftsEmpty && (notesCount ?? 0) > 0) {
-		db.run("INSERT INTO notes_fts(notes_fts) VALUES('rebuild')");
+	const created = db.transaction(() => {
+		const created = [];
+		const exists = db.query("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?");
+		for (const [index, tokenizer] of [["notes_fts", "porter"], ["notes_word_fts", "unicode61"]] as const) {
+			const missing = exists.get(index) === null;
+			db.run(`CREATE VIRTUAL TABLE IF NOT EXISTS ${index} USING fts5(
+				title, body_md, content='notes', content_rowid='rowid', tokenize='${tokenizer}'
+			)`);
+			db.run(`CREATE TRIGGER IF NOT EXISTS ${index}_ai AFTER INSERT ON notes BEGIN
+				INSERT INTO ${index}(rowid, title, body_md) VALUES (new.rowid, new.title, new.body_md); END`);
+			db.run(`CREATE TRIGGER IF NOT EXISTS ${index}_ad AFTER DELETE ON notes BEGIN
+				INSERT INTO ${index}(${index}, rowid, title, body_md)
+				VALUES('delete', old.rowid, old.title, old.body_md); END`);
+			db.run(`CREATE TRIGGER IF NOT EXISTS ${index}_au AFTER UPDATE ON notes BEGIN
+				INSERT INTO ${index}(${index}, rowid, title, body_md)
+				VALUES('delete', old.rowid, old.title, old.body_md);
+				INSERT INTO ${index}(rowid, title, body_md) VALUES (new.rowid, new.title, new.body_md); END`);
+			if (missing) {
+				db.run(`INSERT INTO ${index}(${index}) VALUES('rebuild')`);
+				created.push(index);
+			}
+		}
+		return created;
+	}).immediate();
+	if (created.length > 0) {
+		log.info("note search indexes initialized", { indexes: created });
 	}
 }
 
 interface NoteRow {
 	id: string;
 	project_id: string | null;
+	bot_id: string | null;
 	title: string;
 	body_md: string;
 	rev: number;
@@ -267,6 +314,7 @@ type NoteListRow = Pick<
 	NoteRow,
 	| "id"
 	| "project_id"
+	| "bot_id"
 	| "title"
 	| "rev"
 	| "state_rev"
@@ -285,10 +333,31 @@ interface VersionRow {
 	at: string;
 }
 
+interface EditMetaRow {
+	rev: number;
+	at: string;
+	author_bot_id: string | null;
+	what: string | null;
+	reason: string | null;
+}
+
+type EditRow = EditMetaRow & { title_change: string | null; body_change: string | null };
+
+function toEditMeta(row: EditMetaRow, botName: (id: string) => string): NoteEditMeta {
+	return {
+		rev: row.rev,
+		at: row.at,
+		author: row.author_bot_id === null ? "operator" : { botId: row.author_bot_id, name: botName(row.author_bot_id) },
+		what: row.what,
+		reason: row.reason,
+	};
+}
+
 function toNote(r: NoteRow): Note {
 	return {
 		id: r.id,
 		projectId: r.project_id,
+		botId: r.bot_id,
 		title: r.title,
 		body: r.body_md,
 		rev: r.rev,
@@ -314,13 +383,13 @@ function toVersionMeta(r: VersionRow): NoteVersionMeta {
 export function openNotes(
 	store: ConversationStore,
 	deps: {
-		projects: Pick<ProjectStore, "get">;
 		now?: (() => Date) | undefined;
-	},
+	} = {},
 ): NoteStore {
 	const db = store.db;
 	const now = deps.now ?? (() => new Date());
 	const qGet = db.query<NoteRow, [string]>("SELECT * FROM notes WHERE id = ?");
+	const qExists = db.query<{ ok: number }, [string]>("SELECT 1 AS ok FROM notes WHERE id = ?");
 	const qNewestVersion = db.query<{ at: string }, [string]>(
 		"SELECT at FROM note_versions WHERE note_id = ? ORDER BY rev DESC LIMIT 1",
 	);
@@ -336,10 +405,12 @@ export function openNotes(
 	const qVersion = db.query<VersionRow, [string, number]>(
 		"SELECT * FROM note_versions WHERE note_id = ? AND rev = ?",
 	);
-	const qIndex = db.query<{ id: string; title: string }, [string, number]>(
-		`SELECT id, title FROM notes
-		 WHERE project_id = ? AND archived_at IS NULL
-		 ORDER BY pinned_at IS NOT NULL DESC, updated_at DESC LIMIT ?`,
+	const qEditMetas = db.query<EditMetaRow, [string, number, number]>(
+		`SELECT rev, at, author_bot_id, what, reason FROM note_edits
+		 WHERE note_id = ? AND rev < ? ORDER BY rev DESC LIMIT ?`,
+	);
+	const qEdit = db.query<EditRow, [string, number]>(
+		"SELECT * FROM note_edits WHERE note_id = ? AND rev = ?",
 	);
 
 	function get(id: string): Note | null {
@@ -353,13 +424,56 @@ export function openNotes(
 		return note;
 	}
 
-	function checkProjectId(projectId: string | null): void {
-		if (projectId === null) return;
-		const project = deps.projects.get(projectId);
-		if (project === null) throw new NoteInputError(`no such project: ${projectId}`);
-		if (project.archivedAt !== null) {
-			throw new NoteInputError(`project is archived: ${project.name}`);
-		}
+	function chatBot(conversation: string): string {
+		return store.bots.membership(conversation)?.botId ?? LITTLE_GOBLIN_NOTE_OWNER;
+	}
+
+	function botName(id: string): string {
+		return id === LITTLE_GOBLIN_NOTE_OWNER ? "Little Goblin" : (store.bots.name(id) ?? id);
+	}
+
+	function ownerName(note: Pick<Note, "botId">): string {
+		return note.botId === null ? "Global" : botName(note.botId);
+	}
+
+	function checkAgentWrite(note: Note, conversation: string): void {
+		const access = noteAccess(note, chatBot(conversation));
+		if (access === "write") return;
+		log.info("note write refused", { note: note.id, conversation, access });
+		throw new NoteInputError(
+			access === "read"
+				? `note ${note.id} belongs to ${ownerName(note)}; this chat can read it but not edit it`
+				: `note ${note.id} belongs to another bot; this chat can't use it`,
+		);
+	}
+
+	function checkBotOwner(botId: string | null): void {
+		if (botId === null || botId === LITTLE_GOBLIN_NOTE_OWNER) return;
+		if (store.bots.get(botId) === null) throw new NoteInputError(`no such bot: ${botId}`);
+	}
+
+	function recordEdit(previous: Pick<Note, "title" | "body">, next: Note, message: NoteWriteOptions) {
+		const title = previous.title === next.title ? null : { before: previous.title, after: next.title };
+		const body = noteBodyChange(previous.body, next.body);
+		const membership = next.lastSource === "agent" && message.conversation !== undefined
+			? store.bots.membership(message.conversation)
+			: null;
+		const authorBotId = next.lastSource === "agent" ? membership?.botId ?? LITTLE_GOBLIN_NOTE_OWNER : null;
+		db.run(
+			`INSERT INTO note_edits
+			 (note_id, rev, at, author_bot_id, what, reason, title_change, body_change)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			[
+				next.id,
+				next.rev,
+				next.updatedAt,
+				authorBotId,
+				message.what?.trim() || null,
+				message.reason?.trim() || null,
+				title === null ? null : JSON.stringify(title),
+				body === null ? null : JSON.stringify(body),
+			],
+		);
 	}
 
 	// Runs inside the caller's transaction — bun:sqlite nesting isn't
@@ -368,9 +482,12 @@ export function openNotes(
 		id: string,
 		next: { title?: string | undefined; body?: string | undefined },
 		source: NoteSource,
-		opts: { conversation?: string | undefined; expectedRev?: number | undefined },
+		opts: NoteWriteOptions,
 	): Note {
 		const current = mustGet(id);
+		if (source === "agent" && opts.conversation !== undefined) {
+			checkAgentWrite(current, opts.conversation);
+		}
 		if (current.archivedAt !== null) {
 			throw new NoteInputError("note is archived");
 		}
@@ -421,6 +538,7 @@ export function openNotes(
 			[title, body, source, updatedAt, id],
 		);
 		const updated = mustGet(id);
+		recordEdit(current, updated, opts);
 		log.info("note write", {
 			note: id,
 			rev: updated.rev,
@@ -437,18 +555,18 @@ export function openNotes(
 		id: string,
 		next: { title?: string | undefined; body?: string | undefined },
 		source: NoteSource,
-		opts: { conversation?: string | undefined; expectedRev?: number | undefined } = {},
+		opts: NoteWriteOptions = {},
 	): Note {
 		return db.transaction(() => applyWrite(id, next, source, opts))();
 	}
 
-	function applyMove(id: string, projectId: string | null): void {
-		checkProjectId(projectId);
-		db.run("UPDATE notes SET project_id = ?, state_rev = state_rev + 1 WHERE id = ?", [
-			projectId,
-			id,
-		]);
-		log.info("note moved", { note: id, project: projectId });
+	function applyMove(id: string, owner: NoteOwner): void {
+		const botId = owner.botId;
+		db.run(
+			"UPDATE notes SET project_id = NULL, bot_id = ?, state_rev = state_rev + 1 WHERE id = ?",
+			[botId, id],
+		);
+		log.info("note moved", { note: id, bot: botId });
 	}
 
 	function applyPin(id: string, pinned: boolean): void {
@@ -467,24 +585,38 @@ export function openNotes(
 		log.info("note archived", { note: id, archived });
 	}
 
-	function create(input: {
-		title: string;
-		body?: string | undefined;
-		projectId?: string | null | undefined;
-	}): Note {
+	const create = db.transaction((input: NoteCreate, source: "app" | "agent" = "app"): Note => {
 		const title = input.title.trim();
 		if (title === "") throw new NoteInputError("note title is empty");
 		checkBodySize(input.body ?? "");
-		checkProjectId(input.projectId ?? null);
 		const id = randomUUID();
 		const at = now().toISOString();
 		db.run(
-			`INSERT INTO notes (id, project_id, title, body_md, rev, state_rev, last_source, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, 1, 1, 'app', ?, ?)`,
-			[id, input.projectId ?? null, title, input.body ?? "", at, at],
+			`INSERT INTO notes (id, bot_id, title, body_md, rev, state_rev, last_source, created_at, updated_at)
+			 VALUES (?, COALESCE((SELECT bot_id FROM bot_chats WHERE conversation_id = ?), ?),
+				?, ?, 1, 1, ?, ?, ?)`,
+			[
+				id, input.conversation ?? null, LITTLE_GOBLIN_NOTE_OWNER,
+				title, input.body ?? "", source, at, at,
+			],
 		);
-		log.info("note created", { note: id, project: input.projectId ?? null, title });
-		return mustGet(id);
+		const created = mustGet(id);
+		recordEdit({ title: "", body: "" }, created, input);
+		log.info("note created", { note: id, bot: created.botId, title });
+		return created;
+	});
+
+	function applyDelete(id: string): void {
+		db.run("DELETE FROM note_edits WHERE note_id = ?", [id]);
+		db.run("DELETE FROM note_versions WHERE note_id = ?", [id]);
+		db.run("DELETE FROM notes WHERE id = ?", [id]);
+		log.info("note deleted", { note: id });
+	}
+
+	function requireArchived(note: Note): void {
+		if (note.archivedAt === null) {
+			throw new NoteInputError("only an archived note can be deleted — archive it first");
+		}
 	}
 
 	return {
@@ -495,23 +627,28 @@ export function openNotes(
 			const params: (string | number)[] = [];
 			let join = "";
 			if (filter.q !== undefined && filter.q !== "") {
-				const match = toFtsQuery(filter.q);
+				const match = toFtsQuery(filter.q, filter.wordStart);
 				if (match === null) {
 					// A query that strips to nothing matches nothing —
 					// never a silent unfiltered list.
 					clauses.push("1 = 0");
 				} else {
-					join = "JOIN notes_fts ON notes_fts.rowid = n.rowid";
-					clauses.push("notes_fts MATCH ?");
+					const index = filter.wordStart ? "notes_word_fts" : "notes_fts";
+					join = `JOIN ${index} ON ${index}.rowid = n.rowid`;
+					clauses.push(`${index} MATCH ?`);
 					params.push(match);
 				}
 			}
-			if (filter.project !== undefined && filter.project !== "all") {
-				if (filter.project === "loose") clauses.push("n.project_id IS NULL");
-				else {
-					clauses.push("n.project_id = ?");
-					params.push(filter.project);
+			if (filter.owner !== undefined) {
+				if (filter.owner.botId === null) {
+					clauses.push("n.project_id IS NULL AND n.bot_id IS NULL");
+				} else {
+					clauses.push("n.project_id IS NULL AND n.bot_id = ?");
+					params.push(filter.owner.botId);
 				}
+			} else if (filter.reachableBy !== undefined) {
+				clauses.push("n.project_id IS NULL AND (n.bot_id IS NULL OR n.bot_id = ?)");
+				params.push(filter.reachableBy);
 			}
 			clauses.push(
 				filter.archived === true ? "n.archived_at IS NOT NULL" : "n.archived_at IS NULL",
@@ -519,7 +656,7 @@ export function openNotes(
 			params.push(filter.limit ?? LIST_DEFAULT_LIMIT);
 			const rows = db
 				.query<NoteListRow, (string | number)[]>(
-					`SELECT n.id, n.project_id, n.title, n.rev, n.state_rev, n.pinned_at,
+					`SELECT n.id, n.project_id, n.bot_id, n.title, n.rev, n.state_rev, n.pinned_at,
 						n.archived_at, n.updated_at,
 						substr(n.body_md, 1, ${LIST_PREVIEW_SOURCE_CHARS}) AS body_md
 					 FROM notes n ${join}
@@ -531,6 +668,7 @@ export function openNotes(
 			return rows.map((r) => ({
 				id: r.id,
 				projectId: r.project_id,
+				botId: r.bot_id,
 				title: r.title,
 				rev: r.rev,
 				stateRev: r.state_rev,
@@ -544,7 +682,6 @@ export function openNotes(
 		patch(id, next, source, opts = {}) {
 			return db.transaction(() => {
 				mustGet(id);
-				if (next.projectId !== undefined) applyMove(id, next.projectId);
 				if (next.pinned !== undefined) applyPin(id, next.pinned);
 				if (next.title !== undefined || next.body !== undefined) {
 					applyWrite(id, next, source, opts);
@@ -553,13 +690,14 @@ export function openNotes(
 				return mustGet(id);
 			})();
 		},
-		append(id, text, source, conversation) {
+		append(id, text, source, conversation, message) {
 			const current = mustGet(id);
 			const body = current.body === "" ? text : `${current.body.replace(/\n+$/, "")}\n\n${text}`;
-			return write(id, { body }, source, { conversation });
+			return write(id, { body }, source, { ...message, conversation, expectedRev: current.rev });
 		},
-		replaceRanges(id, edits, conversation) {
+		replaceRanges(id, edits, conversation, message) {
 			const current = mustGet(id);
+			if (conversation !== undefined) checkAgentWrite(current, conversation);
 			const sorted = [...edits].sort((a, b) => a.start - b.start);
 			const refuse = (reason: string): never => {
 				log.info("note range refused", { note: id, conversation: conversation ?? null, reason });
@@ -581,7 +719,7 @@ export function openNotes(
 			for (const e of [...sorted].reverse()) {
 				body = body.slice(0, e.start) + e.text + body.slice(e.end);
 			}
-			return write(id, { body }, "agent", { conversation });
+			return write(id, { body }, "agent", { ...message, conversation, expectedRev: current.rev });
 		},
 		restore(id, rev, expectedRev) {
 			// One transaction: the version read and the guarded write must
@@ -594,7 +732,7 @@ export function openNotes(
 					id,
 					{ title: version.title, body: version.body_md },
 					"restore",
-					{ expectedRev },
+					{ expectedRev, what: `Restored revision ${rev}` },
 				);
 				log.info("note restored", { note: id, fromRev: rev, newRev: restored.rev });
 				return restored;
@@ -608,11 +746,6 @@ export function openNotes(
 		setArchived(id, archived) {
 			mustGet(id);
 			applyArchive(id, archived);
-			return mustGet(id);
-		},
-		move(id, projectId) {
-			mustGet(id);
-			applyMove(id, projectId);
 			return mustGet(id);
 		},
 		listVersions(id) {
@@ -630,21 +763,55 @@ export function openNotes(
 			const row = qVersion.get(id, rev);
 			return row === null ? null : { ...toVersionMeta(row), title: row.title, body: row.body_md };
 		},
+		listEdits(id, before = Number.MAX_SAFE_INTEGER) {
+			if (qExists.get(id) === null) throw new NoteInputError(`no such note: ${id}`);
+			const limit = 50;
+			const rows = qEditMetas.all(id, before, limit + 1);
+			const edits = rows.slice(0, limit).map((row) => toEditMeta(row, botName));
+			return { edits, before: rows.length > limit ? edits.at(-1)!.rev : null };
+		},
+		getEdit(id, rev) {
+			const row = qEdit.get(id, rev);
+			return row === null ? null : {
+				...toEditMeta(row, botName),
+				title: row.title_change === null ? null : JSON.parse(row.title_change) as NoteEdit["title"],
+				body: row.body_change === null ? null : JSON.parse(row.body_change) as NoteEdit["body"],
+			};
+		},
 		delete(id) {
-			const note = mustGet(id);
-			if (note.archivedAt === null) {
-				throw new NoteInputError("only an archived note can be deleted — archive it first");
-			}
 			db.transaction(() => {
-				// foreign_keys ON makes the CASCADE redundant — a
-				// pragma-off reopen must not leak rows.
-				db.run("DELETE FROM note_versions WHERE note_id = ?", [id]);
-				db.run("DELETE FROM notes WHERE id = ?", [id]);
+			requireArchived(mustGet(id));
+			applyDelete(id);
 			})();
-			log.info("note deleted", { note: id });
+	},
+	batch(selection, batch) {
+		db.transaction(() => {
+			if (batch.action === "move") checkBotOwner(batch.owner.botId);
+			for (const { id, stateRev } of selection) {
+				const note = get(id);
+				if (note === null || note.stateRev !== stateRev) {
+					log.info("note batch selection changed", { note: id, expected: stateRev, action: batch.action });
+					throw new NoteSelectionError("A selected note changed. Review the list and select it again.");
+				}
+				if (batch.action === "delete") requireArchived(note);
+			}
+			for (const { id } of selection) {
+				switch (batch.action) {
+					case "move":
+						applyMove(id, batch.owner);
+						break;
+					case "archive":
+					case "restore":
+						applyArchive(id, batch.action === "archive");
+						break;
+					case "delete":
+						applyDelete(id);
+						break;
+				}
+			}
+		})();
 		},
-		index(projectId, cap = 50) {
-			return qIndex.all(projectId, cap);
-		},
+		chatBot,
+		ownerName,
 	};
 }

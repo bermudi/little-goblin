@@ -113,3 +113,12 @@ export async function withNameLock<T>(
 		}
 	}
 }
+export function nextLogName(existing: readonly string[], base: string): string {
+	let next = 1;
+	for (const name of existing) {
+		if (!name.startsWith(`${base}.`)) continue;
+		const taken = Number(name.slice(base.length + 1));
+		if (Number.isSafeInteger(taken) && taken >= next) next = taken + 1;
+	}
+	return `${base}.${next}`;
+}

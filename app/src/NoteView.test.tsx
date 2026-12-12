@@ -4,10 +4,12 @@ import { createRoot, type Root } from "react-dom/client";
 import { Window } from "happy-dom";
 import { Editor } from "@milkdown/kit/core";
 import { replaceAll } from "@milkdown/kit/utils";
-import { NoteView, NotesIndex } from "./NoteView.tsx";
+import { NoteView } from "./NoteView.tsx";
+import { LiveStore } from "./live.ts";
+import { NotesIndex } from "./NotesIndex.tsx";
 import { rawNoteDraft, writeNoteDraft } from "./noteDraft.ts";
 import type { AppNote, AppNoteSummary } from "../../src/http/app-wire.ts";
-import { withLive } from "./testkit.ts";
+import { emitLiveVersions, goblinFeedResponse, goblinLive, withLive } from "./testkit.ts";
 
 describe("main branch regressions", () => {
 	const note: AppNote = {
@@ -145,7 +147,6 @@ describe("main branch regressions", () => {
 					<NoteView
 						token={null}
 						noteId={note.id}
-						projects={[]}
 						onChat={onChat}
 						onDeleted={() => {}}
 						discardRef={discardRef}
@@ -416,6 +417,8 @@ describe("quiet harbor regressions", () => {
 						}),
 					);
 				}
+				if (url === `/api/app/notes/${note.id}/edits`)
+					return Promise.resolve(jsonResponse({ edits: [], before: null }));
 				if (url === `/api/app/notes/${note.id}/versions`)
 					return Promise.resolve(
 						jsonResponse({
@@ -477,7 +480,6 @@ describe("quiet harbor regressions", () => {
 				<NoteView
 					token={null}
 					noteId="n1"
-					projects={[]}
 					onChat={() => {
 						chatted = true;
 					}}
@@ -500,7 +502,7 @@ describe("quiet harbor regressions", () => {
 
 		test("the versions list shows a readable time, not the stored ISO stamp", async () => {
 			await mount(
-				<NoteView token={null} noteId="n1" projects={[]} onChat={() => {}} onDeleted={() => {}} />,
+				<NoteView token={null} noteId="n1" onChat={() => {}} onDeleted={() => {}} />,
 			);
 			const toggle = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
 				(b) => b.textContent === "Versions",
@@ -513,9 +515,50 @@ describe("quiet harbor regressions", () => {
 			expect(row).toMatch(/^[A-Z][a-z]{2} \d{1,2}, \d{2}:\d{2} · 12 B$/);
 		});
 
+	test("earlier edits arriving late do not replace refreshed history", async () => {
+		const refresh = Promise.withResolvers<Response>();
+		const earlier = Promise.withResolvers<Response>();
+		const listEdits = `/api/app/notes/${note.id}/edits`;
+		const requests: string[] = [];
+		const editPage = (rev: number, before: number | null) => jsonResponse({
+			edits: [{ rev, author: "operator", at: note.updatedAt, what: null, reason: null }], before,
+		});
+		const stubbed = globalThis.fetch;
+		globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+			if (!url.startsWith(listEdits)) return stubbed(input, init);
+			requests.push(url);
+			if (url === `${listEdits}?before=3`) return earlier.promise;
+			if (url === `${listEdits}?before=4`) return Promise.resolve(editPage(3, 3));
+			return requests.length === 1 ? Promise.resolve(editPage(3, 3)) : refresh.promise;
+		}) as typeof fetch;
+		const button = (label: string) => [...container.querySelectorAll("button")].find(
+			(el) => el.textContent === label,
+		);
+		await mount(
+			<NoteView token={null} noteId="n1" onChat={() => {}} onDeleted={() => {}} />,
+		);
+		await act(async () => button("Versions")!.click());
+		await waitFor(() => button("View diff · rev 3") !== undefined, "revision 3");
+		note = { ...note, rev: 4, stateRev: note.stateRev + 1 };
+		await act(async () => win.dispatchEvent(new win.Event("focus")));
+		await waitFor(() => requests.length === 2, "the history refresh request");
+		await act(async () => button("Earlier edits")!.click());
+		expect(requests[2]).toBe(`${listEdits}?before=3`);
+		await act(async () => refresh.resolve(editPage(4, 4)));
+		await waitFor(() => button("View diff · rev 4") !== undefined, "revision 4");
+		await act(async () => earlier.resolve(editPage(2, null)));
+		expect(button("View diff · rev 4")).toBeDefined();
+		expect(button("View diff · rev 2")).toBeUndefined();
+		await act(async () => button("Earlier edits")!.click());
+		expect(requests[3]).toBe(`${listEdits}?before=4`);
+		await waitFor(() => button("View diff · rev 3") !== undefined, "the earlier revision");
+		expect(button("View diff · rev 4")).toBeDefined();
+	});
+
 		test("the versions popover sits in the Versions button's wrapper and closes on outside press or Escape", async () => {
 			await mount(
-				<NoteView token={null} noteId="n1" projects={[]} onChat={() => {}} onDeleted={() => {}} />,
+				<NoteView token={null} noteId="n1" onChat={() => {}} onDeleted={() => {}} />,
 			);
 			const toggle = () =>
 				[...container.querySelectorAll<HTMLButtonElement>("button")].find(
@@ -562,7 +605,6 @@ describe("quiet harbor regressions", () => {
 				<NoteView
 					token={null}
 					noteId="n1"
-					projects={[]}
 					onChat={() => {}}
 					onDeleted={() => {}}
 					onDirtyChange={(d) => reports.push(d)}
@@ -612,7 +654,6 @@ describe("quiet harbor regressions", () => {
 				<NoteView
 					token={null}
 					noteId="n1"
-					projects={[]}
 					onChat={() => {}}
 					onDeleted={() => {}}
 					discardRef={discard}
@@ -694,6 +735,10 @@ describe("quiet harbor regressions", () => {
 				["Node", win.Node],
 				["HTMLElement", win.HTMLElement],
 				["HTMLFieldSetElement", win.HTMLFieldSetElement],
+				["HTMLTextAreaElement", win.HTMLTextAreaElement],
+				["HTMLSelectElement", win.HTMLSelectElement],
+				["HTMLInputElement", win.HTMLInputElement],
+				["HTMLButtonElement", win.HTMLButtonElement],
 				["HTMLUnknownElement", win.HTMLUnknownElement],
 				["requestAnimationFrame", win.requestAnimationFrame],
 				["cancelAnimationFrame", win.cancelAnimationFrame],
@@ -752,8 +797,33 @@ describe("quiet harbor regressions", () => {
 			});
 			// The list's own fetch is debounced — a rendered row is the
 			// loaded marker, not the filters that paint immediately.
-			await waitFor(() => container.querySelector(".dt-row") !== null, "a rendered note row");
+			await waitFor(() => container.querySelector(".note-list-title") !== null, "a rendered note row");
 		};
+
+		test("a bot's note names its bot, and bots appear in the owner filter", async () => {
+			listBodies.active = { notes: [{ ...SUMMARY, title: "Lisbon itinerary", botId: "b1" }], truncated: false };
+			const urls: string[] = [];
+			const listFetch = globalThis.fetch;
+			globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+				urls.push(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+				return listFetch(input, init);
+			}) as typeof fetch;
+					const bot = { id: "b1", name: "Trip Planner", instructions: "", folder: null, model: null, thinking: null, mainConversationId: "app/trip", sideConversationIds: [], canMoveBack: false };
+					await mount(<NotesIndex token={null} bots={[bot]} onOpen={() => {}} />);
+			expect([...container.querySelectorAll("td")].map((cell) => cell.textContent)).toContain("Trip Planner");
+			const filter = container.querySelector<HTMLSelectElement>('select[aria-label="Filter notes by owner"]')!;
+			expect([...filter.children].map((child) =>
+				child.tagName === "OPTGROUP"
+					? `${child.getAttribute("label")}: ${[...child.children].map((option) => option.textContent).join(", ")}`
+					: child.textContent,
+			)).toEqual(["All owners", "Global", "Little Goblin", "Bots: Trip Planner"]);
+			await act(async () => {
+				filter.value = "b1";
+				filter.dispatchEvent(new win.Event("change", { bubbles: true }) as unknown as Event);
+			});
+			await waitFor(() => urls.some((url) => url.includes("owner=b1")), "a bot owner list request");
+			expect(urls.some((url) => url.includes("project=b1"))).toBe(false);
+		});
 
 		test("a capped list says so — active and archived carry their own notice", async () => {
 			listBodies = {
@@ -763,18 +833,53 @@ describe("quiet harbor regressions", () => {
 					truncated: true,
 				},
 			};
-			await mount(<NotesIndex token={null} projects={[]} onOpen={() => {}} />);
-			expect(container.textContent).toContain(
-				"Showing the first 1 matching notes — narrow the search or pick a project",
-			);
-			expect(container.textContent).toContain(
-				"Showing the first 1 archived notes — narrow the search or pick a project",
-			);
-			// The collapsed shelf flags it in the count too.
-			expect(container.querySelector("summary")?.textContent).toBe("Archived notes (1+)");
+			await mount(<NotesIndex token={null} onOpen={() => {}} />);
+			expect(container.textContent).toContain("Showing the first 1 matching notes");
+			expect(container.textContent).not.toContain("gone");
+			const status = container.querySelector<HTMLSelectElement>('select[aria-label="Filter notes by status"]')!;
+			await act(async () => {
+				status.value = "archived";
+				status.dispatchEvent(new win.Event("change", { bubbles: true }) as unknown as Event);
+			});
+			await waitFor(() => container.querySelector(".note-list-title")?.textContent === "gone", "an archived note row");
+			expect(container.textContent).toContain("Showing the first 1 matching notes");
 		});
 
-		test("a complete list carries no notice and a plain archived count", async () => {
+		test("a successful reload clears an earlier list error", async () => {
+			let failList = true;
+			const stubbed = globalThis.fetch;
+			globalThis.fetch = ((input: RequestInfo | URL) => {
+				const url =
+					typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+				const feed = goblinFeedResponse(url);
+				if (feed !== null) return Promise.resolve(feed);
+				if (failList && url.startsWith("/api/app/notes")) {
+					return Promise.resolve(jsonResponse({ error: "list down" }, 500));
+				}
+				return stubbed(input);
+			}) as typeof fetch;
+			const store = new LiveStore(null);
+			root = createRoot(container);
+			await act(async () => {
+				root?.render(withLive(<NotesIndex token={null} onOpen={() => {}} />, store));
+			});
+			await waitFor(() => container.querySelector('[role="alert"]') !== null, "the list error");
+			expect(container.querySelector('[role="alert"]')?.textContent).toContain("Couldn't list notes");
+
+			failList = false;
+			goblinLive.feed = null;
+			const stop = store.start();
+			try {
+				await waitFor(() => goblinLive.feed !== null, "the live feed");
+				await act(async () => emitLiveVersions({ notes: "n-reload" }));
+				await waitFor(() => container.querySelector(".note-list-title") !== null, "a reloaded note row");
+				expect(container.querySelector('[role="alert"]')).toBeNull();
+			} finally {
+				stop();
+			}
+		});
+
+		test("a complete list carries no truncation notice", async () => {
 			listBodies = {
 				active: { notes: [SUMMARY], truncated: false },
 				archived: {
@@ -782,9 +887,9 @@ describe("quiet harbor regressions", () => {
 					truncated: false,
 				},
 			};
-			await mount(<NotesIndex token={null} projects={[]} onOpen={() => {}} />);
+			await mount(<NotesIndex token={null} onOpen={() => {}} />);
 			expect(container.textContent).not.toContain("Showing the first");
-			expect(container.querySelector("summary")?.textContent).toBe("Archived notes (1)");
+			expect(container.textContent).not.toContain("gone");
 		});
 	});
 });

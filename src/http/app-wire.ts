@@ -6,10 +6,63 @@ import type { Message } from "../message.ts";
 import type { AppConversationSummary } from "../conversation-read.ts";
 import type { AttachmentRef } from "../agent/attachments.ts";
 import type { DiffLine } from "../line-diff.ts";
+import type { NoteBatchAction, NoteSelection } from "../note-owner.ts";
+import type { GmailMailChoice, GmailMailForm } from "../mail-mcp.ts";
+export type { ChatNotePinCandidates, ChatNotePinsView } from "../chat-note-pins.ts";
+
+export interface AppBot {
+	id: string;
+	name: string;
+	instructions: string;
+	folder: string | null;
+	model: string | null;
+	thinking: string | null;
+	mainConversationId: string;
+	previousMainConversationIds?: string[];
+	sideConversationIds: string[];
+	canMoveBack: boolean;
+}
+
+export interface AppBotName {
+	name: string;
+}
+
+export type AppBotPatch = {
+	[K in "name" | "instructions" | "folder" | "model" | "thinking"]?: AppBot[K] | undefined;
+};
+
+export interface AppBotMemory {
+	path: string | null;
+	text: string | null;
+	truncated?: true;
+}
+
+export interface AppBotProposal {
+	id: number;
+	conversationId: string;
+	name: string;
+	instructions: string;
+	model: string | null;
+	thinking: string | null;
+	state: "pending" | "approved" | "declined";
+	createdAt: string;
+	decidedAt: string | null;
+	botId: string | null;
+}
+
+export interface AppBotMoveBack {
+	conversationId: string;
+}
 
 export interface AppConversationList {
 	conversations: AppConversationListItem[];
 	rolling: { chain: AppConversationListItem[] };
+	bots: AppBot[];
+}
+
+export interface AppRollResponse {
+	conversationId: string;
+	rolled: boolean;
 }
 
 export interface AppConversationListItem extends AppConversationSummary {
@@ -24,6 +77,15 @@ export interface AppConversationReadResponse {
 	ok: true;
 }
 
+export interface AppConversationCreateRequest {
+	id?: string | undefined;
+	title?: string | undefined;
+	botId?: string | undefined;
+	memoryExcluded?: boolean | undefined;
+	initialModelSettings?: AppModelSettings | undefined;
+	pinnedNoteIds?: string[] | undefined;
+}
+
 export interface AppConversationCreate {
 	id: string;
 	title: string | null;
@@ -35,23 +97,14 @@ export interface AppConversationCreate {
 // one code path.
 export type AppConversationBranch = AppConversationCreate;
 
-export interface AppProject {
-	id: string;
-	name: string;
-	slug: string;
-	dir: string;
-	managed: boolean;
-	instructions: string;
-	memory: "shared" | "off";
-	createdAt: string;
-	archivedAt: string | null;
-}
-
-export interface AppProjectList {
-	projects: AppProject[];
+export interface AppNoteCreate {
+	title: string;
+	body?: string | undefined;
+	conversation?: string | undefined;
 }
 
 export interface AppNote {
+	botId?: string | null;
 	id: string;
 	projectId: string | null;
 	title: string;
@@ -66,6 +119,7 @@ export interface AppNote {
 }
 
 export interface AppNoteSummary {
+	botId?: string | null;
 	id: string;
 	projectId: string | null;
 	title: string;
@@ -79,6 +133,10 @@ export interface AppNoteSummary {
 export interface AppNoteList {
 	notes: AppNoteSummary[];
 	truncated: boolean;
+}
+export interface AppNoteBatch {
+	selection: NoteSelection[];
+	change: NoteBatchAction;
 }
 
 export interface AppNoteVersionMeta {
@@ -188,6 +246,7 @@ export interface AppStopResponse {
 	 *  sink notifications) had settled before this response was sent —
 	 *  false only when the settle wait timed out. */
 	settled: boolean;
+	notSent: { id: string; message: Message }[];
 }
 
 export interface AppPendingInput {
@@ -195,6 +254,7 @@ export interface AppPendingInput {
 	mode: "steer" | "followUp";
 	message: Message;
 	createdAt: string;
+	status: "waiting" | "notSent";
 }
 
 export interface SentMediaMetadata {
@@ -206,6 +266,7 @@ export type AppConversationEvent =
 	| { type: "state"; live: true; elapsedMs: number }
 	| { type: "turn-start"; elapsedMs: number }
 	| { type: "turn-end" }
+	| { type: "history" }
 	| { type: "pending" }
 	| { type: "rewound"; messageId: string; replacedBy: string };
 
@@ -237,7 +298,6 @@ export interface AppConversationPatch {
 	title?: string;
 	archived?: boolean;
 	pinned?: boolean;
-	projectId?: string;
 }
 
 export interface AppSearchHit {
@@ -308,7 +368,6 @@ export interface AppConfigPatchResponse extends AppConfigView {
 
 export interface AppConversationMemoryView {
 	memoryExcluded: boolean;
-	projectMemory: "shared" | "off" | null;
 }
 
 export interface AppConversationMemoryResponse extends AppConversationMemoryView {
@@ -451,6 +510,7 @@ export interface AppWindowView {
 		identity: number;
 		environment: number;
 		project: number;
+		botMemory?: number;
 		agentsMd: number;
 		userMd: number;
 		skills: number;
@@ -465,6 +525,29 @@ export interface AppWindowView {
 	 *  typed loose: a stub is deliberately not a DataContent. */
 	messages: unknown[] | null;
 	calls: AppWindowCall[];
+	toolRuns: AppWindowToolRun[];
+	runs: AppWindowRun[];
+	callCount: number;
+	toolRunCount: number;
+	nowMs: number;
+}
+
+export interface AppWindowToolRun {
+	toolCallId: string;
+	runId: string;
+	name: string;
+	state: string;
+	beganMs: number;
+	settledMs: number | null;
+	modelCallId: string | null;
+}
+
+export interface AppWindowRun {
+	runId: string;
+	startedMs: number;
+	finishedMs: number | null;
+	status: string;
+	resumedFrom: string | null;
 }
 
 export interface AppProgramCandidate {
@@ -504,6 +587,9 @@ export interface AppProgramProposal {
 
 export interface AppMailDraft {
 	id: number;
+	from?: string;
+	draftVersion?: string;
+	sendCheck?: string;
 	to: string[];
 	cc: string[];
 	subject: string;
@@ -521,13 +607,16 @@ export interface AppMailDraft {
 export interface AppApprovalsResponse {
 	programs: AppProgramProposal[];
 	mail: AppMailDraft[];
+	bots: AppBotProposal[];
 	/** IANA zone the scheduler evaluates crons in — cards show it. */
 	serverTimeZone: string;
 }
 
 export type AppAttentionPage = "programs" | "memory" | "skills" | "delegations";
+export type AppTaskSecretResponse = { state: import("../task-secrets.ts").TaskSecretState };
+export type AppTaskSecretWrongChat = { code: "other-chat"; error: string };
 export type AppAttentionTarget =
-	| { kind: "page"; page: AppAttentionPage }
+	| { kind: "page"; page: AppAttentionPage; skill?: string }
 	| { kind: "conversation"; conversationId: string };
 
 /** One cause of blocked memory saves, with what the operator needs to decide. */
@@ -544,12 +633,15 @@ export interface AppAttentionItem {
 	id: string;
 	kind:
 		| "program-approval"
+		| "bot-approval"
 		| "mail-approval"
 		| "memory-blocked"
 		| "memory-outage"
 		| "memory-recall"
 		| "skill-proposal"
-		| "delegation-input";
+		| "delegation-input"
+		| "task-secret"
+		| "ask";
 	title: string;
 	detail: string;
 	createdAt: string | null;
@@ -598,6 +690,9 @@ export interface AppApprovalDecisionResponse {
 		| "gone"
 		| "settled"
 		| "busy"
+		| "stale-form"
+		| "stale-draft"
+		| "not-yours"
 		| "expired"
 		| "cancelled"
 		| "sent"
@@ -609,6 +704,19 @@ export interface AppApprovalDecisionResponse {
 	 *  persisted or repeated by a later GET. */
 	hookUrl?: string;
 }
+
+export type AppMailDecisionInput =
+	| { action: "send"; draftVersion?: string }
+	| { action: "cancel" }
+	| { action: "answer"; formId: string; choice: GmailMailChoice };
+
+export type AppMailDecisionResponse = AppApprovalDecisionResponse | {
+	status: "form";
+	message: string;
+	formId: string;
+	form: GmailMailForm;
+	hookUrl?: never;
+};
 
 export interface AppProgramView {
 	id: number;
@@ -667,4 +775,45 @@ export interface AppPushRegisterResponse {
 
 export interface AppPushUnregisterResponse {
 	removed: boolean;
+}
+
+export interface AppAndroidPushStatus {
+	configured: boolean;
+	registered: boolean;
+}
+
+export interface AppAndroidPushRegistration {
+	installationId: string;
+	token: string;
+}
+
+export const DESKTOP_STREAM_CLOSE = {
+	controlEnded: 4001,
+	noLiveView: 4002,
+	refused: 4003,
+} as const;
+
+export type AppDesktopController = "agent" | "operator" | null;
+
+export interface AppDesktopChild {
+	id: string;
+	status: "queued" | "running" | "done" | "needs-input" | "failed" | "stopped";
+}
+
+export interface AppDesktopView {
+	name: string;
+	controller: AppDesktopController;
+	child: AppDesktopChild | null;
+}
+
+export type AppDesktopControlRequest =
+	| { action: "take" }
+	| { action: "return"; child?: string };
+
+export interface AppDesktopTicketRequest {
+	mode: "view" | "control";
+}
+
+export interface AppDesktopTicket {
+	ticket: string;
 }

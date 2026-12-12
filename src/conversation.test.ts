@@ -24,6 +24,7 @@ import { openRatings } from "./reply-ratings.ts";
 import { tmpDb } from "./testkit.ts";
 import { openWakeStore } from "./wake-store.ts";
 import { openWindowCapture } from "./window-capture.ts";
+import { makeAsks } from "./asks.ts";
 
 const msg = (text: string): Message => ({
 	id: "m1",
@@ -205,6 +206,37 @@ describe("conversation store", () => {
 		reopened.close();
 	});
 
+	test("deleting a conversation removes its asks in the same transaction", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conversation = store.resolve(appAddress("delete-asks"), "/w");
+		const asks = makeAsks(store.db, () => new Date("2026-11-22T08:00:00.000Z"));
+		const result = asks.open({ conversationId: conversation.id, question: "Delete me?" });
+		if ("error" in result) throw new Error(result.error);
+		store.deleteConversation(conversation.id);
+		expect(store.db.query<{ id: number }, [number]>("SELECT id FROM asks WHERE id = ?").get(result.id)).toBeNull();
+		store.close();
+	});
+
+	test("editing a user message removes only asks created after the surviving transcript", async () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conversation = store.resolve(appAddress("edit-asks"), "/w");
+		const asks = makeAsks(store.db, () => new Date());
+		store.append(conversation.id, [{ id: "u1", role: "user", parts: [{ type: "text", text: "first" }] }]);
+		const old = asks.open({ conversationId: conversation.id, question: "Keep?" });
+		await Bun.sleep(2);
+		store.append(conversation.id, [{ id: "a1", role: "assistant", parts: [{ type: "text", text: "first answer" }] }]);
+		await Bun.sleep(2);
+		store.append(conversation.id, [{ id: "u2", role: "user", parts: [{ type: "text", text: "second" }] }]);
+		const tail = asks.open({ conversationId: conversation.id, question: "Drop?" });
+		if ("error" in old || "error" in tail) throw new Error("failed to seed test asks");
+		await Bun.sleep(2);
+		store.append(conversation.id, [{ id: "a2", role: "assistant", parts: [{ type: "text", text: "second answer" }] }]);
+		store.editUserMessage(conversation.id, "u2", { id: "u2b", role: "user", parts: [{ type: "text", text: "edited" }] });
+		expect(store.db.query("SELECT id FROM asks WHERE id = ?").get(old.id)).not.toBeNull();
+		expect(store.db.query("SELECT id FROM asks WHERE id = ?").get(tail.id)).toBeNull();
+		store.close();
+	});
+
 	test("history degrades a corrupt row to a placeholder instead of failing", () => {
 		const path = tmpDb("goblin-test-");
 		const store = openStore(path);
@@ -314,7 +346,7 @@ describe("history payload envelope", () => {
 		// wraps it.
 		store.db.run("UPDATE events SET data = json_extract(data, '$.message')");
 		expect(store.history(c.id).map((m) => (m.parts[0] as { text: string }).text)).toEqual([
-			"[unreadable history row seq 1 — stored message failed validation. Any attachment it carried may still be readable with read_file or bash tools.]",
+			"[unreadable history row seq 1 — stored message failed validation. Any attachment it carried may still be readable with bash.]",
 		]);
 		store.close();
 		// Migration at open: wrap, and never re-wrap (idempotent).
@@ -751,6 +783,19 @@ describe("compaction pointers", () => {
 		expect(store.modelEntries(c.id)).toEqual(store.historyEntries(c.id));
 		store.close();
 	});
+
+	test("toolHistoryEntries reads only assistant replies that carry a tool stamp", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const c = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+		const stamp = { type: "data-tools", data: { added: [], removed: ["old"] } };
+		store.append(c.id, [
+			{ id: "u1", role: "user", parts: [{ type: "text", text: '{"type":"data-tools"}' }] },
+			{ id: "a1", role: "assistant", parts: [{ type: "text", text: "plain" }] },
+			{ id: "a2", role: "assistant", parts: [stamp, { type: "text", text: "stamped" }] },
+		] as unknown as Message[]);
+		expect(store.toolHistoryEntries(c.id).map((entry) => entry.message.id)).toEqual(["a2"]);
+		store.close();
+	});
 });
 
 // Spin-off: the fork copies the DM's model view — events verbatim, only
@@ -1147,7 +1192,7 @@ describe("forkToApp (branch)", () => {
 			 VALUES ('proj-1', 'p', 'p', '/tmp/p', '/tmp/p', '', 'shared', '2026-01-01T00:00:00Z')`,
 		);
 		const src = app(store, "branch-src");
-		store.bindProject(src.id, "proj-1");
+		store.db.run("UPDATE conversations SET project_id = ? WHERE id = ?", ["proj-1", src.id]);
 		store.append(src.id, [user("q1", "first")]);
 		const copied = store.forkToApp(src.id, "branch-4", "/w", null, undefined, {
 			throughSeq: 1,
@@ -1249,6 +1294,7 @@ describe("editUserMessage (rewind)", () => {
 			contexts: 1,
 			projections: 1,
 			ratings: 1,
+			asks: 0,
 		});
 		expect(store.historyDetail(c.id).map((e) => [e.seq, e.message.id, e.anchorSeq])).toEqual([
 			[1, "q1", null],
@@ -1522,6 +1568,7 @@ describe("chat search", () => {
 		});
 		expect(hits.find((h) => h.conversationId === a.id)!.text).toContain("pineapple");
 		expect(store.searchHistory("pineapple", 1)).toHaveLength(1);
+		expect(store.searchHistory("pine", 10)).toHaveLength(0);
 		expect(store.searchHistory("weather", 10)).toHaveLength(1);
 		store.close();
 	});

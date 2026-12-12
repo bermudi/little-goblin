@@ -29,18 +29,62 @@ owner-session fallback. Failed refresh preserves the last good snapshot;
 age alone does not expire it. Missing keys, inaccessible snapshots and locked
 wallets fail loud. Linger does not unlock a wallet, and PAM auto-unlock is
 not assumed. Successful resolutions are memoized until an approved restart.
-Provisioning and refreshing credentials are operator actions, not diagnostic
-side effects. See [Setup](../docs/setup.md) and
+Provisioning credentials and refreshing snapshots are operator actions,
+not diagnostic side effects. See [Setup](../docs/setup.md) and
 [Configuration](../docs/configuration.md).
 
 Task secret access uses a separate scoped agent session; expired task auth
-does not fall back to the owner or expose the bootstrap token.
+does not fall back to the owner or expose the bootstrap token. Goblin
+renews an expired task session itself with `pass-keys login` (operator,
+2026-11-28, #1016). The bootstrap token stays inside pass-keys; Goblin and
+its shell only learn whether the login worked. Accepted: Goblin can use its
+granted items whenever its token is valid, not only after an operator
+refresh. Rejected: manual refresh, which made every scheduled job that
+needs a secret fail.
 
 The boundary is not same-user isolation: Goblin has full bash access as the
 same user, and OS-store encryption cannot protect an unlocked wallet from
 arbitrary same-user code. Local snapshot reads do not create remote audit
 events. A failed sync can retain old keys; upstream rotation or revocation
 is the authority change. Grant narrowly.
+
+### Keys requested in chat (2026-11-28, #1011)
+
+Submitting the app's private key form is the operator's provisioning act.
+It creates one item in the dedicated Goblin vault in Proton Pass. The
+operator creates the vault, grants Goblin's agent editor access, and views,
+renames or deletes items in Proton Pass. The operator confirmed on
+2026-12-01 that the vault exists. Adding every item by hand in Proton Pass
+was rejected because it interrupts the task.
+
+The form sends the key directly to the authenticated app endpoint, not to
+chat. The server pipes the value to the scoped Proton Pass CLI on standard
+input. The key does not enter chat history, model context, logs, process
+arguments, or the provider credential snapshots. The requesting task
+receives only the ID-based `pass://` reference and uses it with masked
+`pass-cli run`, without inspecting the value. The continuation is not
+sent to long-term memory. A lost or failed result after a write starts is
+not safe to retry: the item may exist, so the form asks the operator to
+check Proton Pass first. A stopped or edited chat does not regain turn
+authority when a previously started write finishes.
+
+This path is separate from Settings → Accounts and does not handle
+website passwords. The app writes only to the configured Share ID, with
+the task session it shares with the pass-cli skill in Goblin's shell.
+Goblin renews the missing or ended session itself with `pass-keys login goblin-task`
+and never falls back to another session.
+[Operator setup](../docs/setup.md#enable-api-key-requests-in-the-app-operator-action).
+
+### One Pass session (operator, 2026-12-10, #1016)
+
+The key form and the pass-cli skill in Goblin's shell share one task
+session in `state/pass-cli-task`, and `src/task-pass.ts` is the only
+Goblin code that calls `pass-cli`. Both users are the same `goblin-dev`
+agent with the same grants, and `pass-cli` locks its session file across
+processes, so a second session added no protection. When the session has
+ended, Goblin renews it itself with `pass-keys login goblin-task` before
+the next Pass call. Rejected: keeping a separate key-form session with
+shared code: one more login for the operator and no extra protection.
 
 ### ChatGPT device-code ownership
 

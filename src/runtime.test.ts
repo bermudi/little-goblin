@@ -15,15 +15,16 @@ import { defineTool, type Tools } from "./tool.ts";
 import type { Message, MessageChunk } from "./message.ts";
 import { z } from "zod";
 import type { AuthStore } from "./auth.ts";
-import { openCacheObservation } from "./cache-observation.ts";
+import { listCalls, newestTurnCall, openCacheObservation } from "./cache-observation.ts";
 import type { Config } from "./config-schema.ts";
 import { openNotes } from "./notes.ts";
 import { noteTool } from "./agent/tools/note.ts";
-import { openProjects } from "./projects.ts";
-import { projectWorkdir } from "./projects.ts";
-import { moveIntoProject } from "./conversation-move.ts";
+import { bashDeclarationWorkdir, conversationWorkdir } from "./conversation-workdir.ts";
+import { applyProjectRetirement, previewProjectRetirement } from "./project-retirement.ts";
+import { seedLegacyProject, seedLegacyProjectBinding } from "./testkit/legacy-project.ts";
 import { paths } from "./home-layout.ts";
 import { ATTACHMENT_PART } from "./agent/attachments.ts";
+import { INSERTS_PART } from "./agent/turn-inserts.ts";
 import { systemPromptFor } from "./agent/prompt.ts";
 import { toolNames } from "./agent/tools/mod.ts";
 import { bashTool } from "./agent/tools/bash.ts";
@@ -42,6 +43,8 @@ import { compactionBudgets, Runtime, type RuntimeDeps, userMessage } from "./run
 import type { System1Client } from "./system1.ts";
 import {
 	finishPart,
+	generateModel,
+	textResult,
 	type StreamAttempt,
 	scriptedModel as scriptedEdge,
 	textParts,
@@ -66,6 +69,10 @@ import type { TurnDone, TurnSink } from "./turn/sink.ts";
 import { openTurnJournal, type TurnJournal } from "./turn-journal.ts";
 import { openWindowCapture } from "./window-capture.ts";
 import { makeStepBuilder } from "./agent/step.ts";
+import { loadAgentTypes } from "./agent-types.ts";
+import { withAgent } from "./agent/tools/agent.ts";
+import type { AgentChildren } from "./agent-children.ts";
+import { observedModel } from "./agent/providers.ts";
 import { _resetModelsDevForTest } from "./agent/models-dev.ts";
 import { prefixInstruction } from "./agent/compaction.ts";
 import { sdkScript } from "./testkit/turn-script-sdk.ts";
@@ -74,6 +81,147 @@ import type { ScriptCall, ScriptedModel } from "./testkit/turn-script.ts";
 
 const engines = [sdkScript, claudeScript] as const;
 const engineName = (make: (typeof engines)[number]) => make === sdkScript ? "ai-sdk" : "claude-code";
+
+test("chat note pins add durable tail notices without resending the note", async () => {
+	const script = sdkScript();
+	for (let i = 0; i < 8; i++) script.script({ kind: "reply", parts: [{ type: "text", text: "ok" }] });
+	const { store, conv, runtime } = rig({ script, addr: appAddress("note-pins") });
+	const notes = openNotes(store);
+	const note = notes.create({ title: "Reading list", body: "the note body marker" });
+	async function turn(text: string) {
+		const sink = new RecordingSink();
+		runtime.submit(conv, userMessage([{ type: "text", text }]), sink);
+		expect((await sink.done).kind).toBe("completed");
+		return script.requests().at(-1)!;
+	}
+	try {
+		const first = await turn("Before pinning");
+		const prior = store.lastEntry(conv.id, "user")!;
+		expect(store.chatNotePins.set(conv.id, note.id, true)).toBe(true);
+		const pinned = await turn("What is pinned?");
+		expect(pinned.startsWith(first.slice(0, -1))).toBe(true);
+		expect(pinned).toContain("Note pinned.");
+		expect(pinned).toContain(note.id);
+		expect(pinned).toContain("revision 1");
+		expect(pinned).not.toContain("the note body marker");
+		expect(store.lastEntry(conv.id, "user")?.seq).not.toBe(prior.seq);
+		expect(store.historyEntries(conv.id).find(({ seq }) => seq === prior.seq)?.message).toEqual(prior.message);
+
+		notes.write(note.id, { body: "updated note body marker" }, "app", { reason: "Finished the book" });
+		notes.write(note.id, { title: "Books" }, "app");
+		notes.write(note.id, { body: "another note body marker" }, "agent", {
+			conversation: conv.id, what: "Added a recommendation", reason: "For the next meeting",
+		});
+		const edited = await turn("Show the changes");
+		expect(edited.startsWith(pinned.slice(0, -1))).toBe(true);
+		expect(edited).toContain("revision 2");
+		expect(edited).toContain("Finished the book");
+		expect(edited).toContain("revision 3");
+		expect(edited).toContain("Edited the title");
+		expect(edited).toContain("Little Goblin");
+		expect(edited).toContain("Added a recommendation");
+		expect(edited).toContain("For the next meeting");
+		expect(edited).not.toContain("updated note body marker");
+		const quiet = await turn("Carry on");
+		expect(quiet.split("Chat note updates")).toHaveLength(3);
+		notes.write(note.id, { body: "body marker before unpin" }, "app", { reason: "Before unpinning" });
+		expect(store.chatNotePins.set(conv.id, note.id, false)).toBe(true);
+		notes.write(note.id, { body: "body marker after unpin" }, "app", { reason: "While not pinned" });
+		const unpinned = await turn("After unpinning");
+		expect(unpinned).toContain("Note unpinned.");
+		expect(unpinned).toContain("Before unpinning");
+		expect(unpinned).not.toContain("While not pinned");
+		expect(store.chatNotePins.set(conv.id, note.id, true)).toBe(true);
+		const repinned = await turn("Pinned again");
+		expect(repinned.split("Note pinned.")).toHaveLength(3);
+
+		notes.setArchived(note.id, true);
+		notes.setArchived(note.id, false);
+		const lost = await turn("After the restore");
+		expect(lost).toContain("is no longer available");
+		expect(store.chatNotePins.view(conv.id, null).pins).toEqual([]);
+		const after = await turn("Carry on again");
+		expect(after.split("is no longer available")).toHaveLength(2);
+	} finally {
+		await runtime.shutdown();
+		store.close();
+	}
+});
+
+test("an unannounced chat note pin produces no edits or unpin notice", async () => {
+	const script = sdkScript();
+	script.script({ kind: "reply", parts: [{ type: "text", text: "ok" }] });
+	const { store, conv, runtime } = rig({ script, addr: appAddress("pin-cancel") });
+	const notes = openNotes(store);
+	try {
+		const note = notes.create({ title: "Cancelled pin" });
+		store.chatNotePins.set(conv.id, note.id, true);
+		notes.write(note.id, { body: "Changed between pin and unpin" }, "app", { reason: "While pinned briefly" });
+		store.chatNotePins.set(conv.id, note.id, false);
+		const sink = new RecordingSink();
+		runtime.submit(conv, userMessage([{ type: "text", text: "Continue" }]), sink);
+		expect((await sink.done).kind).toBe("completed");
+		expect(script.requests().at(-1)).not.toContain("Chat note updates");
+	} finally {
+		await runtime.shutdown();
+		store.close();
+	}
+});
+
+test("re-pinning after a restore identifies the previously announced lost note", async () => {
+	const script = sdkScript();
+	for (let i = 0; i < 3; i++) script.script({ kind: "reply", parts: [{ type: "text", text: "ok" }] });
+	const { store, conv, runtime } = rig({ script, addr: appAddress("pin-restore") });
+	const notes = openNotes(store);
+	async function turn(text: string) {
+		const sink = new RecordingSink();
+		runtime.submit(conv, userMessage([{ type: "text", text }]), sink);
+		expect((await sink.done).kind).toBe("completed");
+		const notice = store.lastEntry(conv.id, "user")?.message.parts.find((part) => part.type === "data-chat-note-notices");
+		return notice && "data" in notice ? notice.data : undefined;
+	}
+	try {
+		const note = notes.create({ title: "Restored pin" });
+		store.chatNotePins.set(conv.id, note.id, true);
+		expect(await turn("Announce pin")).toContain(note.id);
+		notes.setArchived(note.id, true);
+		notes.setArchived(note.id, false);
+		store.chatNotePins.set(conv.id, note.id, true);
+		const notices = await turn("After re-pin");
+		expect(notices).toContain(`Note "${note.id}" is no longer available.`);
+		expect(notices).toContain(`Note pinned. "Restored pin" (${note.id})`);
+		expect(await turn("Continue")).toBeUndefined();
+	} finally {
+		await runtime.shutdown();
+		store.close();
+	}
+});
+
+test("binding a chat to a project loses a Little Goblin pin even if the note turns Global", async () => {
+	const script = sdkScript();
+	for (let i = 0; i < 2; i++) script.script({ kind: "reply", parts: [{ type: "text", text: "ok" }] });
+	const { store, conv, runtime } = rig({ script, addr: appAddress("pin-bind") });
+	const notes = openNotes(store);
+	async function turn(text: string) {
+		const sink = new RecordingSink();
+		runtime.submit(conv, userMessage([{ type: "text", text }]), sink);
+		expect((await sink.done).kind).toBe("completed");
+		const notice = store.lastEntry(conv.id, "user")?.message.parts.find((part) => part.type === "data-chat-note-notices");
+		return notice && "data" in notice ? notice.data : undefined;
+	}
+	try {
+		const note = notes.create({ title: "Goblin pin" });
+		store.chatNotePins.set(conv.id, note.id, true);
+		expect(await turn("Announce pin")).toContain(note.id);
+		seedLegacyProjectBinding(store.db, conv.id, seedLegacyProject(store.db, { name: "Bound Project" }).id);
+		notes.batch([{ id: note.id, stateRev: notes.get(note.id)!.stateRev }], { action: "move", owner: { botId: null } });
+		expect(await turn("After bind")).toContain(`Note "${note.id}" is no longer available.`);
+		expect(store.chatNotePins.view(conv.id, null).pins).toEqual([]);
+	} finally {
+		await runtime.shutdown();
+		store.close();
+	}
+});
 
 type Store = ReturnType<typeof openStore>;
 type Conv = ReturnType<Store["resolve"]>;
@@ -498,6 +646,460 @@ describe("context note across turns", () => {
 			await drain(r);
 			expect(script.requests()[1]).toContain("[context: 60k of 240k tokens used (25%)]");
 		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+});
+
+describe("compacted turn inserts", () => {
+	type CapturedMessage = { role: string; content?: unknown };
+	const capturedPrompt = (script: ScriptedModel, index: number): CapturedMessage[] => {
+		return JSON.parse(scriptedPrompt(script, index)) as CapturedMessage[];
+	};
+	const messageTexts = (message: CapturedMessage): string[] =>
+		typeof message.content === "string"
+			? [message.content]
+			: Array.isArray(message.content)
+				? message.content.flatMap((part) => {
+						if (typeof part !== "object" || part === null || !("text" in part)) return [];
+						const text = (part as { text?: unknown }).text;
+						return typeof text === "string" ? [text] : [];
+					})
+				: [];
+	const promptTexts = (prompt: CapturedMessage[]): string[] => prompt.flatMap(messageTexts);
+
+	test("a dangling steer does not move the compaction summary and the prompt stays prefix-stable", async () => {
+		const script = sdkScript();
+		const gate = deferred<void>();
+		const started = deferred<void>();
+		script.script(
+			{
+				kind: "reply",
+				parts: [{ type: "tool-call", toolName: "probe", input: { n: 1 }, toolCallId: "c1" }],
+			},
+			{
+				kind: "reply",
+				parts: [{ type: "tool-call", toolName: "probe", input: { n: 2 }, toolCallId: "c2" }],
+			},
+			{ kind: "reply", parts: [{ type: "text", text: `final ${"f".repeat(300)}` }] },
+			{ kind: "reply", parts: [{ type: "text", text: `later ${"l".repeat(500)}` }] },
+			{ kind: "reply", parts: [{ type: "text", text: "after compaction reply" }] },
+			{ kind: "reply", parts: [{ type: "text", text: "next after compaction reply" }] },
+		);
+		const r = rig({
+			script,
+			deps: {
+				compaction: {
+					modelRef: () => "m",
+					contextWindow: () => 2000,
+					summarize: async (_conv, _system, prompt) => foldSummary("folded past", prompt),
+				},
+			},
+			tools: {
+				probe: defineTool({
+					description: "probe",
+					input: z.object({ n: z.number() }),
+					execute: async ({ n }) => {
+						if (n === 1) {
+							started.resolve();
+							await gate.promise;
+						}
+						return { n };
+					},
+				}),
+			},
+		});
+		const logFile = join(tmpDir("goblin-rt-dangling-insert-"), "goblin.log");
+		setLogFile(logFile);
+		try {
+			const first = submit(r, `head ${"h".repeat(1000)}`);
+			await started.promise;
+			const steerA = submit(r, `pivotA ${"a".repeat(1000)}`);
+			const steerB = submit(r, "pivotB");
+			gate.resolve();
+			expect(await first.done).toEqual({ kind: "completed" });
+			expect(await steerA.done).toEqual({ kind: "completed" });
+			expect(await steerB.done).toEqual({ kind: "completed" });
+			await drain(r);
+			const later = submit(r, `later question ${"q".repeat(500)}`);
+			expect(await later.done).toEqual({ kind: "completed" });
+			await drain(r);
+			expect((await r.runtime.compact(r.conv)).kind).toBe("compacted");
+			expect(r.store.getCompaction(r.conv.id)).toMatchObject({ boundarySeq: 2, split: null });
+
+			const postOne = submit(r, "after compaction");
+			expect(await postOne.done).toEqual({ kind: "completed" });
+			await drain(r);
+			const firstViewWarnings = readFileSync(logFile, "utf8")
+				.trim()
+				.split("\n")
+				.map((line) => JSON.parse(line) as Record<string, unknown>)
+				.filter((line) => line.msg === "steer insert target missing from model view");
+			expect(firstViewWarnings).toHaveLength(1);
+			expect(firstViewWarnings[0]).toMatchObject({ seq: 2 });
+			const postTwo = submit(r, "after compaction again");
+			expect(await postTwo.done).toEqual({ kind: "completed" });
+			await drain(r);
+
+			const postOnePrompt = capturedPrompt(script, 4);
+			const postTwoPrompt = capturedPrompt(script, 5);
+			expect(postOnePrompt[1]!.role).toBe("user");
+			expect(messageTexts(postOnePrompt[1]!).join("\n")).toContain("history compacted");
+			expect(messageTexts(postOnePrompt[1]!).join("\n")).toContain("folded past");
+			expect(promptTexts(postOnePrompt).filter((text) => text === "pivotB")).toHaveLength(1);
+			expect(promptTexts(postOnePrompt)).not.toContain("head " + "h".repeat(1000));
+			expect(promptTexts(postOnePrompt)).not.toContain("pivotA " + "a".repeat(1000));
+			expect(postOnePrompt.map((message) => message.role)).toEqual([
+				"system",
+				"user",
+				"assistant",
+				"tool",
+				"user",
+				"assistant",
+				"tool",
+				"assistant",
+				"user",
+				"assistant",
+				"user",
+			]);
+			expect(messageTexts(postOnePrompt[4]!).filter((text) => text === "pivotB")).toHaveLength(1);
+			const toolCallIds = postOnePrompt.flatMap((message) =>
+				Array.isArray(message.content)
+					? message.content.flatMap((part) => {
+							if (typeof part !== "object" || part === null || !("type" in part)) return [];
+							const record = part as { type?: unknown; toolCallId?: unknown };
+							return record.type === "tool-call" && typeof record.toolCallId === "string"
+								? [record.toolCallId]
+								: [];
+						})
+					: [],
+			);
+			expect(toolCallIds).toEqual(["c1", "c2"]);
+			expect(JSON.stringify(postTwoPrompt.slice(0, postOnePrompt.length))).toBe(
+				JSON.stringify(postOnePrompt),
+			);
+		} finally {
+			setLogFile(null);
+			gate.resolve();
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
+	test("a split compaction keeps two later requests prefix-stable without replaying a steer", async () => {
+		const script = sdkScript();
+		const gate = deferred<void>();
+		const started = deferred<void>();
+		script.script(
+			{
+				kind: "reply",
+				parts: [{ type: "tool-call", toolName: "probe", input: { n: 1 }, toolCallId: "c1" }],
+			},
+			{
+				kind: "reply",
+				parts: [{ type: "tool-call", toolName: "probe", input: { n: 2 }, toolCallId: "c2" }],
+			},
+			{ kind: "reply", parts: [{ type: "text", text: "steered final" }] },
+			{ kind: "reply", parts: [{ type: "text", text: "after compaction reply" }] },
+			{ kind: "reply", parts: [{ type: "text", text: "second after reply" }] },
+		);
+		const r = rig({
+			script,
+			deps: {
+				compaction: {
+					modelRef: () => "m",
+					contextWindow: () => 1000,
+					summarize: async (_conv, _system, prompt) => foldSummary("folded past", prompt),
+				},
+			},
+			tools: {
+				probe: defineTool({
+					description: "probe",
+					input: z.object({ n: z.number() }),
+					execute: async ({ n }) => {
+						if (n === 1) {
+							started.resolve();
+							await gate.promise;
+						}
+						return {
+							n,
+							...(n === 1 ? { big: "x".repeat(4000) } : { small: "kept suffix tool" }),
+						};
+					},
+				}),
+			},
+		});
+		try {
+			const first = submit(r, "head");
+			await started.promise;
+			const steer = submit(r, "pivot");
+			gate.resolve();
+			expect(await first.done).toEqual({ kind: "completed" });
+			expect(await steer.done).toEqual({ kind: "completed" });
+			await drain(r);
+			expect((await r.runtime.compact(r.conv)).kind).toBe("compacted");
+			expect(r.store.getCompaction(r.conv.id)).toMatchObject({
+				boundarySeq: 2,
+				split: { seq: 3, part: 4 },
+			});
+			const postOne = submit(r, "after compaction");
+			expect(await postOne.done).toEqual({ kind: "completed" });
+			await drain(r);
+			const postTwo = submit(r, "after compaction again");
+			expect(await postTwo.done).toEqual({ kind: "completed" });
+			await drain(r);
+			const postOnePrompt = capturedPrompt(script, 3);
+			const postTwoPrompt = capturedPrompt(script, 4);
+			expect(JSON.stringify(postTwoPrompt.slice(0, postOnePrompt.length))).toBe(
+				JSON.stringify(postOnePrompt),
+			);
+			expect(promptTexts(postOnePrompt)).not.toContain("pivot");
+			expect(promptTexts(postTwoPrompt)).not.toContain("pivot");
+		} finally {
+			gate.resolve();
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
+	test("a split prefix summary keeps the pre-cut request and excludes post-cut inserts", async () => {
+		const script = sdkScript();
+		const buildStarted = deferred<void>();
+		const buildGate = deferred<void>();
+		const secondToolStarted = deferred<void>();
+		const secondToolGate = deferred<void>();
+		let builds = 0;
+		const summary =
+			"## Decisions\n## Open TODOs\n## Constraints/Rules\n## Pending user asks\nhead; pivot-before\n## Exact identifiers";
+		const prefixModel = generateModel(() => textResult(summary));
+		script.script(
+			{
+				kind: "reply",
+				parts: [{ type: "tool-call", toolName: "probe", input: { n: 1 }, toolCallId: "cut-tool" }],
+			},
+			{
+				kind: "reply",
+				parts: [{ type: "tool-call", toolName: "probe", input: { n: 2 }, toolCallId: "after-cut-tool" }],
+			},
+			{ kind: "reply", parts: [{ type: "text", text: "finished" }] },
+		);
+		const r = rig({
+			script,
+			buildStep: async () => {
+				if (builds++ === 0) {
+					buildStarted.resolve();
+					await buildGate.promise;
+				}
+				return { ...script.step(), contextWindow: 256_000 };
+			},
+			deps: {
+				compaction: {
+					modelRef: () => "fake/fake-1",
+					contextWindow: () => 1000,
+					summarize: async () => summary,
+					prefixStep: async () => ({
+						modelRef: "fake/fake-1",
+						model: prefixModel.model,
+						system: script.step().system,
+						inputModalities: undefined,
+						carries: () => false,
+						keepProviderExecuted: false,
+					}),
+				},
+			},
+			tools: {
+				probe: defineTool({
+					description: "probe",
+					input: z.object({ n: z.number() }),
+					execute: async ({ n }) => {
+						if (n === 1) return "x".repeat(4000);
+						secondToolStarted.resolve();
+						await secondToolGate.promise;
+						return "small";
+					},
+				}),
+			},
+		});
+		try {
+			const first = submit(r, "head");
+			await buildStarted.promise;
+			const beforeCut = submit(r, "pivot-before");
+			buildGate.resolve();
+			await first.firstToolCall;
+			await secondToolStarted.promise;
+			const afterCut = submit(r, "pivot-after");
+			secondToolGate.resolve();
+			expect(await first.done).toEqual({ kind: "completed" });
+			expect(await beforeCut.done).toEqual({ kind: "completed" });
+			expect(await afterCut.done).toEqual({ kind: "completed" });
+			await drain(r);
+
+			const detail = r.store.historyDetail(r.conv.id);
+			const afterCutSeq = detail.find(
+				(entry) =>
+					entry.message.role === "user" &&
+					entry.message.parts.some((part) =>
+						part.type === "text" &&
+						"pivot-after" === (part as { text?: unknown }).text,
+					),
+			)!.seq;
+			const replyEntry = detail.find((entry) => entry.message.role === "assistant")!;
+			const reply = replyEntry.message;
+			const insertPart = reply.parts.find((part) => part.type === INSERTS_PART);
+			expect(insertPart).toBeDefined();
+			const recordedInserts = (
+				insertPart as unknown as {
+					data: {
+						inserts: {
+							step: number;
+							items: { kind: string; seq?: number; text?: string }[];
+						}[];
+					};
+				}
+			)
+				.data.inserts;
+			expect(afterCutSeq).toBe(3);
+			expect(replyEntry.seq).toBe(4);
+			expect(replyEntry.seq).toBeGreaterThan(afterCutSeq);
+			expect(recordedInserts).toMatchObject([
+				{
+					step: 0,
+					items: [
+						{ kind: "steer", seq: 2 },
+						{ kind: "text" },
+					],
+				},
+				{
+					step: 2,
+					items: [{ kind: "steer", seq: afterCutSeq }],
+				},
+			]);
+
+			expect((await r.runtime.compact(r.conv)).kind).toBe("compacted");
+			const compaction = r.store.getCompaction(r.conv.id);
+			expect(compaction).toMatchObject({
+				boundarySeq: 3,
+				split: { seq: 4, part: 4 },
+			});
+			const prefixCalls = prefixModel.generateCalls;
+			const splitPrefix = prefixCalls.find((call) =>
+				JSON.stringify(call.prompt).includes("one long turn that compaction split"),
+			);
+			expect(splitPrefix).toBeDefined();
+			const preCutRequest = JSON.parse(script.callOptions()[0]!) as { prompt: unknown[] };
+			const splitPrefixRequest = splitPrefix!.prompt;
+			expect(
+				JSON.stringify(splitPrefixRequest.slice(0, preCutRequest.prompt.length)),
+			).toBe(
+				JSON.stringify(preCutRequest.prompt),
+			);
+			expect(JSON.stringify(preCutRequest.prompt)).toContain("pivot-before");
+			expect(JSON.stringify(preCutRequest.prompt)).toContain("[context:");
+			expect(JSON.stringify(splitPrefixRequest)).not.toContain("pivot-after");
+			expect(JSON.stringify(splitPrefixRequest).split("pivot-before")).toHaveLength(2);
+		} finally {
+			buildGate.resolve();
+			secondToolGate.resolve();
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
+	test("a split prefix cut at step-start keeps that step's inserts", async () => {
+		const script = sdkScript();
+		const buildStarted = deferred<void>();
+		const buildGate = deferred<void>();
+		const firstToolStarted = deferred<void>();
+		const firstToolGate = deferred<void>();
+		const secondToolStarted = deferred<void>();
+		const secondToolGate = deferred<void>();
+		let builds = 0;
+		const summary =
+			"## Decisions\n## Open TODOs\n## Constraints/Rules\n## Pending user asks\nhead; pivot-at-cut\n## Exact identifiers";
+		const prefixModel = generateModel(() => textResult(summary));
+		script.script(
+			{
+				kind: "reply",
+				parts: [{ type: "tool-call", toolName: "probe", input: { n: 1 }, toolCallId: "cut-tool" }],
+			},
+			{
+				kind: "reply",
+				parts: [{ type: "tool-call", toolName: "probe", input: { n: 2 }, toolCallId: "after-cut-tool" }],
+			},
+			{ kind: "reply", parts: [{ type: "text", text: "finished" }] },
+		);
+		const r = rig({
+			script,
+			buildStep: async () => {
+				if (builds++ === 0) {
+					buildStarted.resolve();
+					await buildGate.promise;
+				}
+				return { ...script.step(), contextWindow: 256_000 };
+			},
+			deps: {
+				compaction: {
+					modelRef: () => "fake/fake-1",
+					contextWindow: () => 1000,
+					summarize: async () => summary,
+					prefixStep: async () => ({
+						modelRef: "fake/fake-1",
+						model: prefixModel.model,
+						system: script.step().system,
+						inputModalities: undefined,
+						carries: () => false,
+						keepProviderExecuted: false,
+					}),
+				},
+			},
+			tools: {
+				probe: defineTool({
+					description: "probe",
+					input: z.object({ n: z.number() }),
+					execute: async ({ n }) => {
+						if (n === 1) {
+							firstToolStarted.resolve();
+							await firstToolGate.promise;
+							return "x".repeat(4000);
+						}
+						secondToolStarted.resolve();
+						await secondToolGate.promise;
+						return "small";
+					},
+				}),
+			},
+		});
+		try {
+			const first = submit(r, "head");
+			await buildStarted.promise;
+			buildGate.resolve();
+			await firstToolStarted.promise;
+			const atCut = submit(r, "pivot-at-cut");
+			firstToolGate.resolve();
+			await secondToolStarted.promise;
+			const afterCut = submit(r, "pivot-after");
+			secondToolGate.resolve();
+			expect(await first.done).toEqual({ kind: "completed" });
+			expect(await atCut.done).toEqual({ kind: "completed" });
+			expect(await afterCut.done).toEqual({ kind: "completed" });
+			await drain(r);
+			expect((await r.runtime.compact(r.conv)).kind).toBe("compacted");
+
+			const splitPrefix = prefixModel.generateCalls.find((call) =>
+				JSON.stringify(call.prompt).includes("one long turn that compaction split"),
+			);
+			expect(splitPrefix).toBeDefined();
+			const cutStepRequest = JSON.parse(script.callOptions()[1]!) as { prompt: unknown[] };
+			expect(JSON.stringify(cutStepRequest.prompt)).toContain("pivot-at-cut");
+			expect(JSON.stringify(splitPrefix!.prompt.slice(0, cutStepRequest.prompt.length))).toBe(
+				JSON.stringify(cutStepRequest.prompt),
+			);
+			expect(JSON.stringify(splitPrefix!.prompt)).not.toContain("pivot-after");
+		} finally {
+			buildGate.resolve();
+			firstToolGate.resolve();
+			secondToolGate.resolve();
 			await r.runtime.shutdown();
 			r.store.close();
 		}
@@ -3363,10 +3965,186 @@ describe("steering", () => {
 					.map((c) => c.text!),
 			);
 		expect(texts).toEqual(["start this", "actually pivot"]);
+		const third = submit(r, "continue");
+		expect(await third.done).toEqual({ kind: "completed" });
+		await drain(r);
+		const [lastRequest, nextRequest] = (s as ReturnType<typeof sdkScript>)
+			.callOptions()
+			.slice(1)
+			.map((options) => JSON.parse(options) as { prompt: unknown[] });
+		expect(JSON.stringify(nextRequest!.prompt.slice(0, lastRequest!.prompt.length))).toBe(
+			JSON.stringify(lastRequest!.prompt),
+		);
 		const detail = r.store.historyDetail(r.conv.id);
-		expect(detail.map((d) => d.message.role)).toEqual(["user", "user", "assistant"]);
+		expect(detail.map((d) => d.message.role)).toEqual([
+			"user",
+			"user",
+			"assistant",
+			"user",
+			"assistant",
+		]);
+		expect(detail[2]!.message.parts.filter((part) => part.type === "step-start")).toHaveLength(2);
 		expect(detail[2]!.anchorSeq).toBe(detail[1]!.seq);
 		r.store.close();
+	});
+
+	test("toolsInInput steer replay keeps the old request prefix across a tool-description edit", async () => {
+		const gate = deferred<void>();
+		const script = sdkScript();
+		script.script(
+			{ kind: "reply", parts: [{ type: "tool-call", toolName: "probe", input: {} }] },
+			{ kind: "reply", parts: [{ type: "text", text: "adjusted" }] },
+			{ kind: "reply", parts: [{ type: "text", text: "continued" }] },
+		);
+		let description = "probe v1";
+		const r = rig({
+			script,
+			step: { toolsInInput: true },
+			makeTools: () => ({
+				probe: defineTool({
+					description,
+					input: z.object({}),
+					execute: async () => {
+						await gate.promise;
+						return "ok";
+					},
+				}),
+			}),
+		});
+		try {
+			const first = submit(r, "start");
+			await first.firstToolCall;
+			const steer = submit(r, "pivot");
+			gate.resolve();
+			expect(await first.done).toEqual({ kind: "completed" });
+			expect(await steer.done).toEqual({ kind: "completed" });
+			description = "probe v2";
+			const next = submit(r, "continue");
+			expect(await next.done).toEqual({ kind: "completed" });
+			await drain(r);
+			const prompts = script.callOptions().map(
+				(options) => (JSON.parse(options) as { prompt: unknown[] }).prompt,
+			);
+			expect(JSON.stringify(prompts[2]!.slice(0, prompts[1]!.length))).toBe(
+				JSON.stringify(prompts[1]),
+			);
+		} finally {
+			gate.resolve();
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
+	test("a context note keeps the previous turn's last request as the next prefix", async () => {
+		const script = sdkScript();
+		script.script(
+			{ kind: "reply", parts: [{ type: "tool-call", toolName: "probe", input: {} }] },
+			{ kind: "reply", parts: [{ type: "text", text: "done" }] },
+			{ kind: "reply", parts: [{ type: "text", text: "next" }] },
+		);
+		const r = rig({
+			script,
+			step: { contextWindow: 256_000 },
+			tools: {
+				probe: defineTool({
+					description: "probe",
+					input: z.object({}),
+					execute: async () => "ok",
+				}),
+			},
+		});
+		try {
+			const first = submit(r, "start");
+			expect(await first.done).toEqual({ kind: "completed" });
+			await drain(r);
+			const next = submit(r, "continue");
+			expect(await next.done).toEqual({ kind: "completed" });
+			await drain(r);
+			const requests = script.callOptions().map(
+				(options) => JSON.parse(options) as { prompt: unknown[] },
+			);
+			const last = requests[1]!.prompt;
+			expect(JSON.stringify(requests[2]!.prompt.slice(0, last.length))).toBe(JSON.stringify(last));
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
+	test("a loop warning keeps the previous turn's last request as the next prefix", async () => {
+		const script = sdkScript();
+		script.script(
+			...Array.from({ length: 10 }, () => ({
+				kind: "reply" as const,
+				parts: [{ type: "tool-call" as const, toolName: "probe", input: {} }],
+			})),
+			{ kind: "reply", parts: [{ type: "text", text: "done" }] },
+			{ kind: "reply", parts: [{ type: "text", text: "next" }] },
+		);
+		const r = rig({
+			script,
+			tools: {
+				probe: defineTool({
+					description: "probe",
+					input: z.object({}),
+					execute: async () => "same result",
+				}),
+			},
+		});
+		try {
+			const first = submit(r, "spin");
+			expect(await first.done).toEqual({ kind: "completed" });
+			await drain(r);
+			const next = submit(r, "continue");
+			expect(await next.done).toEqual({ kind: "completed" });
+			await drain(r);
+			const requests = script.callOptions().map(
+				(options) => JSON.parse(options) as { prompt: unknown[] },
+			);
+			const last = requests[10]!.prompt;
+			expect(JSON.stringify(requests[11]!.prompt.slice(0, last.length))).toBe(JSON.stringify(last));
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
+	test("a loop cut nudge keeps the previous turn's last request as the next prefix", async () => {
+		const script = sdkScript();
+		script.script(
+			...Array.from({ length: 20 }, () => ({
+				kind: "reply" as const,
+				parts: [{ type: "tool-call" as const, toolName: "probe", input: {} }],
+			})),
+			{ kind: "reply", parts: [{ type: "text", text: "done" }] },
+			{ kind: "reply", parts: [{ type: "text", text: "next" }] },
+		);
+		const r = rig({
+			script,
+			tools: {
+				probe: defineTool({
+					description: "probe",
+					input: z.object({}),
+					execute: async () => "same result",
+				}),
+			},
+		});
+		try {
+			const first = submit(r, "spin");
+			expect(await first.done).toEqual({ kind: "completed", forced: "repeat" });
+			await drain(r);
+			const next = submit(r, "continue");
+			expect(await next.done).toEqual({ kind: "completed" });
+			await drain(r);
+			const requests = script.callOptions().map(
+				(options) => JSON.parse(options) as { prompt: unknown[] },
+			);
+			const last = requests[20]!.prompt;
+			expect(JSON.stringify(requests[21]!.prompt.slice(0, last.length))).toBe(JSON.stringify(last));
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
 	});
 
 	test("a steer parked mid-step skips unlaunched tool calls — the next model call sees it", async () => {
@@ -3634,6 +4412,129 @@ describe("steering", () => {
 		expect(s.requests().every((p) => !p.includes("photo.png"))).toBe(true);
 		await sleep(20);
 		r.store.close();
+	});
+
+	test("a steer already claimed into the running turn stays in history on stop; notSent is empty", async () => {
+		const toolGate = deferred<void>();
+		const secondCall = deferred<void>();
+		const s = sdkScript();
+		s.script(
+			{ kind: "reply", parts: [{ type: "tool-call", toolName: "probe", input: {}, toolCallId: "c1" }] },
+			{ kind: "hold", parts: [{ type: "text", text: "steered" }], gate: secondCall.promise },
+			{ kind: "reply", parts: [{ type: "text", text: "after" }] },
+		);
+		const r = steeringSetup(s, toolGate.promise);
+		try {
+			const first = submit(r, "start this");
+			await first.firstToolCall;
+			r.runtime.submitPending(
+				r.conv,
+				userMessage([{ type: "text", text: "already claimed" }]),
+				"steer",
+				new RecordingSink(),
+			);
+			toolGate.resolve();
+			await waitUntil(
+				() => r.runtime.listPending(r.conv.id).length === 0 && s.requests().length >= 2,
+				"steer claimed into the running turn",
+			);
+			expect(
+				r.store.history(r.conv.id).some((message) =>
+					message.parts.some((p) => p.type === "text" && p.text === "already claimed"),
+				),
+			).toBe(true);
+			const cancellation = stop(r);
+			expect(cancellation.notSent).toEqual([]);
+			expect(
+				r.store.history(r.conv.id).some((message) =>
+					message.parts.some((p) => p.type === "text" && p.text === "already claimed"),
+				),
+			).toBe(true);
+			secondCall.resolve();
+			expect(await first.done).toEqual({ kind: "fenced" });
+		} finally {
+			toolGate.resolve();
+			secondCall.resolve();
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
+	test("shutdown leaves a waiting row as Not sent for the next runtime", async () => {
+		const gate = deferred<void>();
+		const script = sdkScript();
+		script.script({ kind: "hold", parts: [{ type: "text", text: "held" }], gate: gate.promise });
+		const r = rig({ script });
+		try {
+			const first = submit(r, "one");
+			await waitUntil(() => script.calls() >= 1, "model call starts");
+			const rowId = r.runtime.submitPending(
+				r.conv,
+				userMessage([{ type: "text", text: "waiting on shutdown" }]),
+				"followUp",
+				new RecordingSink(),
+			);
+			const shuttingDown = r.runtime.shutdown();
+			gate.resolve();
+			await shuttingDown;
+			expect(await first.done).toEqual({ kind: "fenced", shutdown: true });
+			expect(r.runtime.listPending(r.conv.id).map((row) => row.status)).toEqual(["notSent"]);
+			const nextScript = sdkScript();
+			const next = new Runtime({
+				engines: nextScript.engines,
+				store: r.store,
+				buildStep: () => nextScript.step(),
+			});
+			next.mount({ makeTools: () => ({}) });
+			expect(next.listPending(r.conv.id).map((row) => [row.id, row.status])).toEqual([
+				[rowId, "notSent"],
+			]);
+			expect(
+				r.store.history(r.conv.id).some((message) =>
+					message.parts.some((p) => p.type === "text" && p.text === "waiting on shutdown"),
+				),
+			).toBe(false);
+		} finally {
+			gate.resolve();
+			r.store.close();
+		}
+	});
+
+	test("a failing row delete on a Not sent dequeue throws and the row stays listed", async () => {
+		const gate = deferred<void>();
+		const s = gatedToolModel("adjusted");
+		const r = steeringSetup(s, gate.promise);
+		try {
+			const first = submit(r, "start this");
+			await first.firstToolCall;
+			const rowId = r.runtime.submitPending(
+				r.conv,
+				userMessage([{ type: "text", text: "never sent" }]),
+				"followUp",
+				new RecordingSink(),
+			);
+			const cancellation = stop(r);
+			expect(cancellation.notSent.map((entry) => entry.id)).toEqual([rowId]);
+			expect(r.runtime.listPending(r.conv.id).map((row) => row.status)).toEqual(["notSent"]);
+			r.store.db.run(`
+				CREATE TRIGGER fail_not_sent_delete
+				BEFORE DELETE ON app_pending_input
+				WHEN OLD.id = '${rowId}'
+				BEGIN SELECT RAISE(ABORT, 'injected not sent delete failure'); END
+			`);
+			expect(() => r.runtime.dequeuePending(r.conv.id, rowId)).toThrow(
+				"injected not sent delete failure",
+			);
+			expect(r.runtime.listPending(r.conv.id).map((row) => [row.id, row.status])).toEqual([
+				[rowId, "notSent"],
+			]);
+			gate.resolve();
+			expect(await first.done).toEqual({ kind: "fenced" });
+		} finally {
+			gate.resolve();
+			await r.runtime.shutdown();
+			r.store.close();
+		}
 	});
 });
 
@@ -4156,7 +5057,7 @@ describe("prefix compaction request identity", () => {
 		let executions = 0;
 		let providerCalls = 0;
 		const validSummary =
-			"## Decisions\n## Open TODOs\n## Constraints/Rules\n## Pending user asks\nfirst request; restart prior; second request\n## Exact identifiers";
+			"## Decisions\n## Open TODOs\n## Constraints/Rules\n## Pending user asks\nfirst request; restart prior; second request; restart large seed\n## Exact identifiers";
 		const encoder = new TextEncoder();
 		globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
 			const url = String(input);
@@ -4202,7 +5103,7 @@ describe("prefix compaction request identity", () => {
 			const content =
 				providerCalls === 1
 					? "first assistant reply ".repeat(6_500)
-					: providerCalls === 11
+					: providerCalls === 12
 						? "epoch mismatch seed reply ".repeat(6_500)
 					: providerCalls === 7
 						? "restart prior assistant reply ".repeat(1_000)
@@ -4299,8 +5200,7 @@ describe("prefix compaction request identity", () => {
 			http: { port: 8787 },
 			logLevel: "info",
 		};
-		const projects = openProjects(store);
-		const notes = openNotes(store, { projects });
+		const notes = openNotes(store);
 		const auth: AuthStore = {
 			resolve: async (name) => {
 				if (name !== "test-key") throw new Error(`unexpected auth name: ${name}`);
@@ -4313,7 +5213,6 @@ describe("prefix compaction request identity", () => {
 			configRef: { current: cfg, ttsDown: false },
 			auth,
 			store,
-			projects,
 			notes,
 			observation: openCacheObservation(store.db),
 		});
@@ -4341,9 +5240,7 @@ describe("prefix compaction request identity", () => {
 		const tools = {
 			note: noteTool({
 				notes,
-				projects,
 				conversation: conv.id,
-				projectId: conv.projectId,
 			}),
 			probe: defineTool({
 				description: "A no-op probe used to verify compaction only sends tool definitions.",
@@ -4409,16 +5306,7 @@ describe("prefix compaction request identity", () => {
 			if (!Array.isArray(turnMessages) || !Array.isArray(flushMessages) || !Array.isArray(compactMessages)) {
 				throw new Error("fake provider captured malformed messages");
 			}
-			const persistedTurnMessages = turnMessages.filter(
-				(message) =>
-					!(
-						typeof message === "object" &&
-						message !== null &&
-						(message as { role?: unknown }).role === "user" &&
-						typeof (message as { content?: unknown }).content === "string" &&
-						/^\[context: .*]$/.test((message as { content: string }).content)
-					),
-			);
+			const persistedTurnMessages = turnMessages;
 			expect(flushMessages.slice(0, persistedTurnMessages.length)).toEqual(persistedTurnMessages);
 			const flushAppended = flushMessages.slice(persistedTurnMessages.length);
 			expect(flushAppended).toHaveLength(2);
@@ -4492,7 +5380,7 @@ describe("prefix compaction request identity", () => {
 			} finally {
 				setLogFile(null);
 			}
-			expect(providerCalls).toBe(10);
+			expect(providerCalls).toBe(11);
 			const hydratedLog = readFileSync(join(home, "state/goblin.log"), "utf8");
 			expect(hydratedLog).toContain('"msg":"last-turn tools hydrated"');
 			expect(hydratedLog).toContain('"mode":"prefix","reason":null');
@@ -4507,16 +5395,7 @@ describe("prefix compaction request identity", () => {
 			if (!Array.isArray(restartTurnMessages) || !Array.isArray(restartSummaryMessages)) {
 				throw new Error("fake provider captured malformed restart messages");
 			}
-			const persistedRestartTurnMessages = restartTurnMessages.filter(
-				(message) =>
-					!(
-						typeof message === "object" &&
-						message !== null &&
-						(message as { role?: unknown }).role === "user" &&
-						typeof (message as { content?: unknown }).content === "string" &&
-						/^\[context: .*]$/.test((message as { content: string }).content)
-					),
-			);
+			const persistedRestartTurnMessages = restartTurnMessages;
 			expect(restartSummaryMessages.slice(0, persistedRestartTurnMessages.length)).toEqual(
 				persistedRestartTurnMessages,
 			);
@@ -4787,35 +5666,27 @@ test("model/thinking changes do not interrupt admitted turns; next turn and manu
 	}
 });
 
-test("moving an app chat keeps its request prefix and tool definitions byte-identical", async () => {
-	const home = useHome("goblin-move-runtime-");
+test.each([{ inSnapshot: true }, { inSnapshot: false }])("project retirement preserves a Codex prefix (%p)", async ({ inSnapshot }) => {
+	const home = useHome("goblin-retire-cache-");
 	mkdirSync(join(home, "state"), { recursive: true });
-	const store = openStore(join(home, "state", "goblin.sqlite"));
-	const projects = openProjects(store);
-	const notes = openNotes(store, { projects });
-	const workspace = join(home, "workspace");
-	const rollingConfig = parseConfig({
-		providers: { test: { kind: "codex" } },
-		model: "test/app",
-		thinking: "high",
-		operators: [7],
-		allowedUsers: [7],
-	});
-	const conv = store.resolve(appAddress("move-cache"), workspace);
-	const project = projects.create({ name: "Cache Project", instructions: "Ship the thing." });
+	const dbPath = join(home, "state", "goblin.sqlite");
+	const store = openStore(dbPath);
+	const conv = store.resolve(appAddress("retire-cache"), paths.workspace());
+	const project = seedLegacyProject(store.db, { name: "Cache Project" });
+	seedLegacyProjectBinding(store.db, conv.id, project.id);
+	const text = inSnapshot
+		? `## project — Cache Project\nWorking directory: ${project.dir}\nShip the thing.`
+		: `Working directory: ${paths.workspace()}`;
+	store.savePromptSnapshot(conv.id, text, inSnapshot ? ["SOUL.md", "project"] : ["SOUL.md"]);
+	if (!inSnapshot) store.append(conv.id, [userMessage([{
+		type: "text", text: "[project: moved into Cache Project] Ship the thing.",
+	}])]);
 	const script = sdkScript();
 	script.script(
 		{ kind: "reply", parts: [{ type: "text", text: "first answer" }] },
 		{
 			kind: "reply",
-			parts: [
-				{
-					type: "tool-call",
-					toolName: "bash",
-					input: { command: "pwd" },
-					toolCallId: "project-pwd",
-				},
-			],
+			parts: [{ type: "tool-call", toolName: "bash", input: { command: "pwd" }, toolCallId: "project-pwd" }],
 		},
 		{ kind: "reply", parts: [{ type: "text", text: "second answer" }] },
 	);
@@ -4829,163 +5700,343 @@ test("moving an app chat keeps its request prefix and tool definitions byte-iden
 		engines: script.engines,
 		store,
 		buildStep(target, tools) {
-			const selected = target.projectId === null ? null : projects.get(target.projectId);
-			const prompt = systemPromptFor(
-				store,
-				target,
-				toolNames(tools),
-				selected,
-				selected === null ? undefined : notes.index(selected.id),
-			);
+			const prompt = systemPromptFor(store, target, toolNames(tools));
 			systemTexts.push(prompt.text);
 			return { ...script.step(), system: prompt.text };
 		},
 	});
 	runtime.mount({
-		makeTools: (target) => ({
-			probe,
-			bash: bashTool(projectWorkdir(projects, target), paths.workspace()),
-		}),
+		makeTools: (target) => {
+			const cwd = target.projectId !== null ? project.dir : conversationWorkdir(store, target);
+			return { probe, bash: bashTool(cwd, bashDeclarationWorkdir(cwd, store.promptSnapshot(target.id))) };
+		},
 	});
 	try {
 		const first = new RecordingSink();
-		runtime.submit(conv, userMessage([{ type: "text", text: "first question" }]), first);
+		runtime.submit(store.get(conv.id)!, userMessage([{ type: "text", text: "first question" }]), first);
 		expect(await first.done).toEqual({ kind: "completed" });
 		await waitUntil(() => !runtime.busy(conv.id), "first turn drains");
-		const historyBeforeMove = store.history(conv.id);
-		const moved = moveIntoProject(
-			{ store, projects, notes, runtime, workspace, rollingConfig },
-			conv.id,
-			project.id,
-		);
-		expect(moved.kind).toBe("moved");
-		expect(JSON.stringify(store.history(conv.id).slice(0, historyBeforeMove.length))).toBe(
-			JSON.stringify(historyBeforeMove),
-		);
+		const before = store.history(conv.id);
+		const plan = previewProjectRetirement(dbPath, [project.id]);
+		applyProjectRetirement(dbPath, [project.id], plan.approval, new Date("2026-11-28T07:00:00Z"));
+		const retired = store.get(conv.id)!;
+		expect(retired.projectId).toBeNull();
+		expect(store.history(conv.id)).toEqual(before);
+		expect(conversationWorkdir(store, retired)).toBe(project.dir);
 
 		const second = new RecordingSink();
-		runtime.submit(
-			store.get(conv.id)!,
-			userMessage([{ type: "text", text: "second question" }]),
-			second,
-		);
+		runtime.submit(retired, userMessage([{ type: "text", text: "second question" }]), second);
 		expect(await second.done).toEqual({ kind: "completed" });
 		await waitUntil(() => !runtime.busy(conv.id), "second turn drains");
-
-		const firstRequest = JSON.parse(script.callOptions()[0]!) as {
-			prompt: unknown[];
-			tools: unknown[];
-		};
-		const secondRequest = JSON.parse(script.callOptions()[1]!) as {
-			prompt: unknown[];
-			tools: unknown[];
-		};
-		const toolResultRequest = JSON.parse(script.callOptions()[2]!) as { prompt: unknown[] };
-		expect(systemTexts[1]).toBe(systemTexts[0]);
-		expect(secondRequest.tools).toEqual(firstRequest.tools);
+		const firstRequest = JSON.parse(script.callOptions()[0]!) as { prompt: unknown[]; tools: unknown[] };
+		const secondRequest = JSON.parse(script.callOptions()[1]!) as typeof firstRequest;
+		expect(systemTexts).toEqual([text, text]);
+		expect(JSON.stringify(firstRequest.tools)).toContain(inSnapshot
+			? "the project directory the environment line names"
+			: "the fixed working directory shared by every conversation");
+		expect(JSON.stringify(secondRequest.tools)).toBe(JSON.stringify(firstRequest.tools));
 		expect(JSON.stringify(secondRequest.prompt.slice(0, firstRequest.prompt.length))).toBe(
 			JSON.stringify(firstRequest.prompt),
 		);
-		const noticeIndex = secondRequest.prompt.findIndex((item) =>
-			JSON.stringify(item).includes("[project: moved into Cache Project]"),
-		);
-		const secondQuestionIndex = secondRequest.prompt.findIndex((item) =>
-			JSON.stringify(item).includes("second question"),
-		);
-		expect(noticeIndex).toBe(firstRequest.prompt.length + 1);
-		expect(secondQuestionIndex).toBe(noticeIndex);
-		const noticeText = JSON.stringify(secondRequest.prompt[noticeIndex]);
-		expect(noticeText.includes(project.dir)).toBe(true);
-		expect(noticeText.includes("Ship the thing.")).toBe(true);
-		expect(noticeText.indexOf("[project: moved into Cache Project]")).toBeLessThan(
-			noticeText.indexOf("second question"),
-		);
-		const storedMessages = store.history(conv.id);
-		const storedNoticeIndex = storedMessages.findIndex(
-			(message) =>
-				message.role === "user" &&
-				message.parts.some(
-					(part) => part.type === "text" && part.text.startsWith("[project: moved into"),
-				),
-		);
-		const storedQuestionIndex = storedMessages.findIndex(
-			(message) =>
-				message.role === "user" &&
-				message.parts.some(
-					(part) => part.type === "text" && part.text.includes("second question"),
-				),
-		);
-		expect(storedQuestionIndex).toBe(storedNoticeIndex + 1);
-		expect(JSON.stringify(toolResultRequest.prompt)).toContain("pwd");
-		expect(JSON.stringify(toolResultRequest.prompt)).toContain(project.dir);
-		const bashResult = store
-			.history(conv.id)
-			.flatMap((message) => message.parts)
+		const bashResult = store.history(conv.id).flatMap((message) => message.parts)
 			.find((part) => part.type === "tool-bash" && part.toolCallId === "project-pwd");
-		expect(bashResult).toBeDefined();
-		const bashResultJson = JSON.stringify(bashResult);
-		expect(bashResultJson.includes(JSON.stringify(`${project.dir}\n`))).toBe(true);
-		expect(bashResultJson.includes('"exit_code":0')).toBe(true);
-
-		store.clearPromptSnapshot(conv.id);
-		script.script({ kind: "reply", parts: [{ type: "text", text: "third answer" }] });
-		const third = new RecordingSink();
-		runtime.submit(
-			store.get(conv.id)!,
-			userMessage([{ type: "text", text: "third question" }]),
-			third,
-		);
-		expect(await third.done).toEqual({ kind: "completed" });
-		await waitUntil(() => !runtime.busy(conv.id), "third turn drains");
-		expect(systemTexts[2]?.includes(`## project — ${project.name}`)).toBe(true);
-		expect(systemTexts[2]?.includes("Ship the thing.")).toBe(true);
+		expect(JSON.stringify(bashResult)).toContain(JSON.stringify(`${project.dir}\n`));
+		expect(JSON.stringify(bashResult)).toContain('"exit_code":0');
 	} finally {
 		await runtime.shutdown();
 		store.close();
 	}
 });
 
-test("a move refused while a turn is held succeeds after that turn ends", async () => {
-	const home = useHome("goblin-move-race-");
-	mkdirSync(join(home, "state"), { recursive: true });
-	const store = openStore(join(home, "state", "goblin.sqlite"));
-	const projects = openProjects(store);
-	const notes = openNotes(store, { projects });
-	const workspace = join(home, "workspace");
-	const rollingConfig = parseConfig({
-		providers: { test: { kind: "codex" } },
-		model: "test/app",
-		thinking: "high",
-		operators: [7],
-		allowedUsers: [7],
-	});
-	const conv = store.resolve(appAddress("move-race"), workspace);
-	const project = projects.create({ name: "Race Project" });
+test("Codex tool-set changes append after the cached conversation input", async () => {
+	useHome("goblin-codex-tool-change-");
+	const typeDir = paths.agentTypes();
+	mkdirSync(typeDir, { recursive: true });
+	const typeFile = join(typeDir, "researcher.md");
+	writeFileSync(typeFile, "---\ndescription: Original researcher.\n---\nResearch.");
+	const store = openStore(tmpDb("goblin-codex-tool-change-"));
+	const conv = store.resolve({ kind: "dm", chatId: 1 }, "/w");
 	const script = sdkScript();
-	const held = heldText(script, "held answer");
-	script.script({ kind: "reply", parts: [{ type: "text", text: "released answer" }] });
+	script.script(
+		{ kind: "reply", parts: [{ type: "text", text: "first reply" }] },
+		{ kind: "reply", parts: [{ type: "text", text: "second reply" }] },
+	);
+	const observation = openCacheObservation(store.db);
+	const base = script.step();
+	if (base.engine !== "ai-sdk") throw new Error("expected ai-sdk step");
+	const model = observedModel(base.model, { conversation: conv.id, observation });
 	const runtime = new Runtime({
 		engines: script.engines,
 		store,
-		buildStep: () => script.step(),
+		buildStep: () => ({ ...base, model, toolsInInput: true }),
 	});
-	runtime.mount({ makeTools: () => ({}) });
+	runtime.mount({
+		makeTools: (target) =>
+			withAgent(
+				{},
+				{
+					engine: {} as AgentChildren,
+					types: loadAgentTypes(typeDir),
+					conversation: target,
+					intrinsicTools: [],
+				},
+			),
+	});
 	try {
-		const first = new RecordingSink();
-		runtime.submit(conv, userMessage([{ type: "text", text: "hold this turn" }]), first);
-		await first.admitted;
-		await held.entered;
-		expect(moveIntoProject({ store, projects, notes, runtime, workspace, rollingConfig }, conv.id, project.id).kind)
-			.toBe("busy");
-		expect(store.get(conv.id)?.projectId).toBeNull();
-		expect(store.history(conv.id).some((m) => JSON.stringify(m).includes("[project: moved into"))).toBe(false);
-		held.release();
+		const first = submit({ store, conv, runtime }, "first question");
 		expect(await first.done).toEqual({ kind: "completed" });
-		await waitUntil(() => !runtime.busy(conv.id), "held turn drains");
-		expect(moveIntoProject({ store, projects, notes, runtime, workspace, rollingConfig }, conv.id, project.id).kind)
-			.toBe("moved");
+		await waitUntil(() => !runtime.busy(conv.id), "first Codex tool-change turn drains");
+		const firstRequest = JSON.parse(script.callOptions()[0]!) as {
+			prompt: Array<{ role: string; content: unknown; providerOptions?: unknown }>;
+			tools: Array<{
+				name: string;
+				description?: string;
+				providerOptions?: { openai?: { omitFromRequestTools?: boolean } };
+			}>;
+		};
+		expect(JSON.stringify(firstRequest.prompt)).toContain("GOBLIN_ADDITIONAL_TOOLS:");
+		writeFileSync(typeFile, "---\ndescription: Updated researcher with new scope.\n---\nResearch.");
+		const second = submit({ store, conv, runtime }, "second question");
+		expect(await second.done).toEqual({ kind: "completed" });
+		await waitUntil(() => !runtime.busy(conv.id), "second Codex tool-change turn drains");
+		const secondRequest = JSON.parse(script.callOptions()[1]!) as {
+			prompt: Array<{ role: string; content: unknown; providerOptions?: unknown }>;
+			tools: Array<{
+				name: string;
+				description?: string;
+				providerOptions?: { openai?: { omitFromRequestTools?: boolean } };
+			}>;
+		};
+		expect(JSON.stringify(secondRequest.prompt.slice(0, firstRequest.prompt.length))).toBe(
+			JSON.stringify(firstRequest.prompt),
+		);
+		expect(JSON.stringify(secondRequest.prompt.slice(firstRequest.prompt.length))).toContain("first reply");
+		const appended = JSON.stringify(secondRequest.prompt.slice(firstRequest.prompt.length));
+		expect(appended).toContain("This is an incremental tools update.");
+		expect(appended).toContain("Updated researcher with new scope.");
+		expect(secondRequest.tools.find((tool) => tool.name === "agent")?.providerOptions?.openai?.omitFromRequestTools).toBe(true);
+		const calls = store.db
+			.query<{ head_hash: string; prefix_relation: string | null }, []>(
+				"SELECT head_hash, prefix_relation FROM model_cache_calls ORDER BY started_ms, rowid",
+			)
+			.all();
+		expect(calls).toHaveLength(2);
+		expect(calls[1]!.head_hash).toBe(calls[0]!.head_hash);
+		expect(calls[1]!.prefix_relation).toBe("append");
 	} finally {
-		held.release();
+		await runtime.shutdown();
+		store.close();
+	}
+});
+
+test("Codex tool removal plus addition appends notices without rewriting old input", async () => {
+	const store = openStore(tmpDb("goblin-codex-removal-addition-"));
+	const conv = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+	const script = sdkScript();
+	script.script(
+		{ kind: "reply", parts: [{ type: "text", text: "first reply" }] },
+		{ kind: "reply", parts: [{ type: "text", text: "second reply" }] },
+	);
+	const previousTools: Tools = {
+		old_tool: defineTool({ description: "old tool", input: z.object({}), execute: () => "old" }),
+	};
+	const nextTools: Tools = {
+		new_tool: defineTool({ description: "new tool", input: z.object({}), execute: () => "new" }),
+	};
+	let mountedTools = previousTools;
+	const observation = openCacheObservation(store.db);
+	const base = script.step();
+	if (base.engine !== "ai-sdk") throw new Error("expected ai-sdk step");
+	const runtime = new Runtime({
+		engines: script.engines,
+		store,
+		buildStep: () => ({
+			...base,
+			model: observedModel(base.model, { conversation: conv.id, observation }),
+			toolsInInput: true,
+		}),
+	});
+	runtime.mount({ makeTools: () => mountedTools });
+	try {
+		const first = submit({ store, conv, runtime }, "first question");
+		expect(await first.done).toEqual({ kind: "completed" });
+		await waitUntil(() => !runtime.busy(conv.id), "first removal/addition turn drains");
+		const firstPrompt = (JSON.parse(script.callOptions()[0]!) as { prompt: Array<{ role?: string; content?: unknown }> }).prompt;
+		mountedTools = nextTools;
+		const second = submit({ store, conv, runtime }, "second question");
+		expect(await second.done).toEqual({ kind: "completed" });
+		await waitUntil(() => !runtime.busy(conv.id), "second removal/addition turn drains");
+		const secondRequest = JSON.parse(script.callOptions()[1]!) as {
+			prompt: Array<{ role?: string; content?: unknown }>;
+			tools: Array<{ name: string; providerOptions?: { openai?: { omitFromRequestTools?: boolean } } }>;
+		};
+		expect(JSON.stringify(secondRequest.prompt.slice(0, firstPrompt.length))).toBe(JSON.stringify(firstPrompt));
+		const tail = secondRequest.prompt.slice(firstPrompt.length);
+		expect(JSON.stringify(tail)).toContain("The following tools are no longer available. Do not call them:\\n- old_tool");
+		const addedMarker = tail.find((message) =>
+			typeof message.content === "string" && message.content.includes("GOBLIN_ADDITIONAL_TOOLS:"),
+		);
+		expect(addedMarker?.content).toContain('"name":"new_tool"');
+		expect(secondRequest.tools.find((tool) => tool.name === "new_tool")?.providerOptions?.openai?.omitFromRequestTools).toBe(true);
+	} finally {
+		await runtime.shutdown();
+		store.close();
+	}
+});
+
+test("a Codex chat that starts with no function tools appends its first tool", async () => {
+	const store = openStore(tmpDb("goblin-codex-empty-baseline-"));
+	const conv = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+	const script = sdkScript();
+	script.script(
+		{ kind: "reply", parts: [{ type: "text", text: "first reply" }] },
+		{ kind: "reply", parts: [{ type: "text", text: "second reply" }] },
+		{ kind: "reply", parts: [{ type: "text", text: "third reply" }] },
+	);
+	const searchTools: Tools = {
+		search: defineTool({ description: "local search", input: z.object({ q: z.string() }), execute: () => "hit" }),
+	};
+	let mountedTools: Tools = {};
+	const base = script.step();
+	if (base.engine !== "ai-sdk") throw new Error("expected ai-sdk step");
+	const runtime = new Runtime({
+		engines: script.engines,
+		store,
+		buildStep: () => ({ ...base, toolsInInput: true }),
+	});
+	runtime.mount({ makeTools: () => mountedTools });
+	const promptOf = (index: number) =>
+		(JSON.parse(script.callOptions()[index]!) as { prompt: Array<{ role?: string; content?: unknown }> }).prompt;
+	try {
+		for (const [index, question] of ["first question", "second question"].entries()) {
+			const turn = submit({ store, conv, runtime }, question);
+			expect(await turn.done).toEqual({ kind: "completed" });
+			await waitUntil(() => !runtime.busy(conv.id), `empty-baseline turn ${index + 1} drains`);
+		}
+		const secondPrompt = promptOf(1);
+		expect(JSON.stringify(secondPrompt.slice(0, promptOf(0).length))).toBe(JSON.stringify(promptOf(0)));
+		mountedTools = searchTools;
+		const third = submit({ store, conv, runtime }, "third question");
+		expect(await third.done).toEqual({ kind: "completed" });
+		await waitUntil(() => !runtime.busy(conv.id), "empty-baseline turn 3 drains");
+		const thirdPrompt = promptOf(2);
+		expect(JSON.stringify(thirdPrompt.slice(0, secondPrompt.length))).toBe(JSON.stringify(secondPrompt));
+		expect(JSON.stringify(thirdPrompt.slice(secondPrompt.length))).toContain('\\"name\\":\\"search\\"');
+	} finally {
+		await runtime.shutdown();
+		store.close();
+	}
+});
+
+test("Codex adoption declares stored tools at the head and the next call appends", async () => {
+	const store = openStore(tmpDb("goblin-codex-adoption-"));
+	const conv = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+	store.append(conv.id, [
+		userMessage([{ type: "text", text: "old question" }]),
+		{ id: "old-answer", role: "assistant", parts: [{ type: "text", text: "old answer" }] },
+	]);
+	const script = sdkScript();
+	script.script(
+		{ kind: "reply", parts: [{ type: "text", text: "first reply" }] },
+		{ kind: "reply", parts: [{ type: "text", text: "second reply" }] },
+	);
+	const toolSet: Tools = {
+		probe: defineTool({ description: "stable probe", input: z.object({}), execute: () => "ok" }),
+	};
+	const base = script.step();
+	const runtime = new Runtime({
+		engines: script.engines,
+		store,
+		buildStep: () => ({ ...base, toolsInInput: true }),
+	});
+	runtime.mount({ makeTools: () => toolSet });
+	try {
+		const first = submit({ store, conv, runtime }, "adopted conversation question");
+		expect(await first.done).toEqual({ kind: "completed" });
+		await waitUntil(() => !runtime.busy(conv.id), "adoption turn drains");
+		const firstPrompt = (JSON.parse(script.callOptions()[0]!) as { prompt: Array<{ role: string; content: unknown }> }).prompt;
+		const headMarker = firstPrompt.find((message) =>
+			typeof message.content === "string" && message.content.includes("GOBLIN_ADDITIONAL_TOOLS:"),
+		);
+		expect(headMarker?.content).toContain("GOBLIN_ADDITIONAL_TOOLS:");
+		expect(headMarker?.content).toContain('"name":"probe"');
+		const second = submit({ store, conv, runtime }, "next question");
+		expect(await second.done).toEqual({ kind: "completed" });
+		await waitUntil(() => !runtime.busy(conv.id), "post-adoption turn drains");
+		const secondPrompt = (JSON.parse(script.callOptions()[1]!) as { prompt: unknown[] }).prompt;
+		expect(JSON.stringify(secondPrompt.slice(0, firstPrompt.length))).toBe(JSON.stringify(firstPrompt));
+		expect(JSON.stringify(secondPrompt.slice(firstPrompt.length))).toContain("first reply");
+	} finally {
+		await runtime.shutdown();
+		store.close();
+	}
+});
+
+test("openai-compatible tool edits still change the head and resend the full list", async () => {
+	useHome("goblin-compatible-tool-change-");
+	const typeDir = paths.agentTypes();
+	mkdirSync(typeDir, { recursive: true });
+	const typeFile = join(typeDir, "researcher.md");
+	writeFileSync(typeFile, "---\ndescription: Original researcher.\n---\nResearch.");
+	const store = openStore(tmpDb("goblin-compatible-tool-change-"));
+	const conv = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+	const script = sdkScript();
+	script.script(
+		{ kind: "reply", parts: [{ type: "text", text: "first reply" }] },
+		{ kind: "reply", parts: [{ type: "text", text: "second reply" }] },
+	);
+	const observation = openCacheObservation(store.db);
+	const base = script.step();
+	if (base.engine !== "ai-sdk") throw new Error("expected ai-sdk step");
+	const runtime = new Runtime({
+		engines: script.engines,
+		store,
+		buildStep: () => ({
+			...base,
+			model: observedModel(base.model, { conversation: conv.id, observation }),
+			toolsInInput: false,
+		}),
+	});
+	runtime.mount({
+		makeTools: (target) =>
+			withAgent(
+				{},
+				{
+					engine: {} as AgentChildren,
+					types: loadAgentTypes(typeDir),
+					conversation: target,
+					intrinsicTools: [],
+				},
+			),
+	});
+	try {
+		const first = submit({ store, conv, runtime }, "first question");
+		expect(await first.done).toEqual({ kind: "completed" });
+		await waitUntil(() => !runtime.busy(conv.id), "first compatible turn drains");
+		writeFileSync(typeFile, "---\ndescription: Updated researcher.\n---\nResearch.");
+		const second = submit({ store, conv, runtime }, "second question");
+		expect(await second.done).toEqual({ kind: "completed" });
+		await waitUntil(() => !runtime.busy(conv.id), "second compatible turn drains");
+		const firstRequest = JSON.parse(script.callOptions()[0]!) as {
+			prompt: Array<{ content: unknown }>;
+			tools: Array<{ name: string; description?: string }>;
+		};
+		const secondRequest = JSON.parse(script.callOptions()[1]!) as {
+			prompt: Array<{ content: unknown }>;
+			tools: Array<{ name: string; description?: string }>;
+		};
+		expect(JSON.stringify(secondRequest.prompt)).not.toContain("GOBLIN_ADDITIONAL_TOOLS:");
+		expect(firstRequest.tools.find((tool) => tool.name === "agent")?.description).not.toBe(
+			secondRequest.tools.find((tool) => tool.name === "agent")?.description,
+		);
+		const hashes = store.db
+			.query<{ head_hash: string }, []>(
+				"SELECT head_hash FROM model_cache_calls ORDER BY started_ms, rowid",
+			)
+			.all();
+		expect(hashes).toHaveLength(2);
+		expect(hashes[0]!.head_hash).not.toBe(hashes[1]!.head_hash);
+	} finally {
 		await runtime.shutdown();
 		store.close();
 	}
@@ -5092,6 +6143,80 @@ test("invalid durable app settings report admission error exactly once without s
 });
 
 describe("turn journal", () => {
+	for (const [make, callCount, emitting] of [
+		[sdkScript, 3, [0, 0, 1]],
+		[claudeScript, 4, [0, 1, 2]],
+	] as const) {
+		test(`${engineName(make)}: dispatch stamp names the emitting call, whatever the clock does`, async () => {
+			for (const offset of [0, 5000, -5000]) {
+				const store = openStore(tmpDb("goblin-rt-stamp-"));
+				const observation = openCacheObservation(store.db, { now: () => Date.now() + offset });
+				const journal = openTurnJournal(store.db, {
+					modelCallId: (id) => newestTurnCall(store.db, id),
+				});
+				const script = make === sdkScript ? sdkScript() : claudeScript({ observation });
+				script.script(
+					{
+						kind: "reply",
+						parts: [
+							{ type: "tool-call", toolName: "slow", input: {}, toolCallId: "a" },
+							{ type: "tool-call", toolName: "fast", input: {}, toolCallId: "b" },
+						],
+					},
+					{ kind: "reply", parts: [{ type: "tool-call", toolName: "slow", input: {}, toolCallId: "c" }] },
+					{ kind: "reply", parts: [{ type: "text", text: "done" }] },
+				);
+				const runtimeRig = rig({
+					script,
+					store,
+					deps: { turnJournal: journal },
+					buildStep: (conv) => {
+						const step = script.step();
+						return "model" in step
+							? {
+									...step,
+									model: observedModel(step.model, { conversation: conv.id, observation }),
+								}
+							: step;
+					},
+					tools: {
+						slow: defineTool({
+							description: "slow",
+							input: z.object({}),
+							execute: async () => {
+								await Bun.sleep(40);
+								return "done";
+							},
+						}),
+						fast: defineTool({
+							description: "fast",
+							input: z.object({}),
+							execute: async () => {
+								await Bun.sleep(20);
+								return "done";
+							},
+						}),
+					},
+				});
+				try {
+					const sink = submit(runtimeRig, "go");
+					expect(await sink.done).toEqual({ kind: "completed" });
+					await drain(runtimeRig);
+					const runId = store.db.query<{ run_id: string }, []>("SELECT run_id FROM turn_runs").get()!.run_id;
+					const calls = listCalls(store.db, runtimeRig.conv.id).sort((a, b) => a.startedMs - b.startedMs);
+					const stamps = [...journal.callsFor(runId)]
+						.sort((x, y) => (x.beganMs ?? 0) - (y.beganMs ?? 0))
+						.map((entry) => entry.modelCallId);
+					expect(calls.length).toBe(callCount);
+					expect(stamps).toEqual(emitting.map((index) => calls[index]!.callId));
+				} finally {
+					await runtimeRig.runtime.shutdown();
+					store.close();
+				}
+			}
+		});
+	}
+
 	test("a completed tool loop leaves a completed run with settled call rows", async () => {
 		const store = openStore(tmpDb("goblin-rt-"));
 		const conv = store.resolve({ kind: "dm", chatId: 1 }, "/w");

@@ -205,6 +205,34 @@ const scenarios: Array<{ name: string; run(rig: EngineRig): Promise<void> }> = [
 		},
 	},
 	{
+		name: "the turn after /stop mid-tool does not rerun the stopped tool",
+		async run(rig) {
+			const hold = held();
+			let waitRuns = 0;
+			rig.toolHold.current = {
+				...hold,
+				enter: () => {
+					waitRuns += 1;
+					hold.enter();
+				},
+			};
+			rig.model.script({ kind: "reply", parts: [{ type: "tool-call", toolName: "wait", input: {} }] });
+			const first = submit(rig, "hold still");
+			await hold.entered;
+			await waitForWireContent(first);
+			rig.runtime.stop(rig.conv.id);
+			hold.release();
+			expect(await first.done).toEqual({ kind: "fenced" });
+			await drain(rig);
+			rig.model.script(text("moving on"));
+			const next = submit(rig, "next turn");
+			expect(await next.done).toEqual({ kind: "completed" });
+			await drain(rig);
+			expect(waitRuns).toBe(1);
+			expect(rig.model.calls()).toBe(2);
+		},
+	},
+	{
 		name: "/stop after completed steps leaves them in history as ended-aborted (#195)",
 		async run(rig) {
 			const hold = held();

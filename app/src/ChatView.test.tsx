@@ -1,17 +1,19 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import type { UIMessage } from "ai";
+import { NodeSelection, TextSelection } from "@milkdown/kit/prose/state";
 import { Window } from "happy-dom";
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { AppCompactionMark } from "../../src/http/app-wire.ts";
 import { clickConfirm, confirmSheet, confirmText, withLive } from "./testkit.ts";
 import { MessageParts } from "./chat/MessageParts.tsx";
 import { placeSentMedia } from "./chat/sentMedia.ts";
-import { editedParts, FoldMark, unlandedMeta } from "./chat/MetaLine.tsx";
-import { appendQuote, quoteSpeaker } from "./chat/QuoteFab.tsx";
+import { FoldMark, messageText, unlandedMeta } from "./chat/MetaLine.tsx";
+import { QuoteFab, quoteSpeaker } from "./chat/QuoteFab.tsx";
 import { ContextGauge, contextCount } from "./chat/ContextGauge.tsx";
 import { Composer } from "./chat/Composer.tsx";
+import { boxView } from "./chat/MessageBox.tsx";
 import { ChatView, mergeTranscript, replyStarted, rewindTranscript } from "./ChatView.tsx";
 
 // Static markup — guards the render contract, not React behavior.
@@ -25,6 +27,106 @@ const toolPart = {
 } as unknown as UIMessage["parts"][number];
 
 describe("MessageParts", () => {
+  test("flagged prose renders its text and chips in order in one paragraph", async () => {
+    const html = renderToStaticMarkup(
+      <MessageParts
+        parts={[
+          { type: "text", text: "compare " },
+          {
+            type: "data-attachment",
+            data: {
+              path: "attachments/a.png",
+              mediaType: "image/png",
+              filename: "a.png",
+              size: 3,
+              inline: true,
+            },
+          },
+          { type: "text", text: " with " },
+          { type: "data-note", data: { id: "n-1", title: "Budget", inline: true } },
+          { type: "text", text: " please" },
+        ]}
+      />,
+    );
+    const window = new Window();
+    const container = window.document.createElement("div");
+    container.innerHTML = html;
+    const paragraphs = container.querySelectorAll("p");
+    expect(paragraphs).toHaveLength(1);
+    expect([...paragraphs[0]!.querySelectorAll(".goblin-chip")].map((el) => [
+      el.getAttribute("aria-label"),
+      JSON.parse(el.getAttribute("data-goblin-chip") ?? "{}"),
+    ])).toEqual([
+      [
+        "File a.png",
+        {
+          kind: "file",
+          state: "ready",
+          ref: {
+            path: "attachments/a.png",
+            mediaType: "image/png",
+            filename: "a.png",
+            size: 3,
+          },
+        },
+      ],
+      ["Note Budget", { kind: "note", id: "n-1", title: "Budget" }],
+    ]);
+    expect(paragraphs[0]?.textContent).toContain("compare");
+    expect(paragraphs[0]?.textContent).toContain("please");
+    expect(paragraphs[0]?.querySelector(".goblin-chip")).not.toBeNull();
+    await window.happyDOM.close();
+  });
+
+  test("a chip in inline code renders as its label text", () => {
+    const html = renderToStaticMarkup(
+      <MessageParts
+        parts={[
+          { type: "text", text: "use `" },
+          { type: "data-note", data: { id: "n-1", title: "Budget", inline: true } },
+          { type: "text", text: "` here" },
+        ]}
+      />,
+    );
+    expect(html).toContain("<code>[Budget]</code>");
+    expect(html).not.toContain("<code><span");
+  });
+
+  test("unflagged text, image, note and skill keep the old DOM structure", async () => {
+    const html = renderToStaticMarkup(
+      <MessageParts
+        parts={[
+          { type: "text", text: "look " },
+          {
+            type: "data-attachment",
+            data: {
+              path: "attachments/a.png",
+              mediaType: "image/png",
+              filename: "a.png",
+              size: 3,
+            },
+          },
+          { type: "data-note", data: { id: "n-1", title: "Budget" } },
+          { type: "data-skill", data: { name: "deploy" } },
+        ]}
+      />,
+    );
+    const window = new Window();
+    const container = window.document.createElement("div");
+    container.innerHTML = html;
+    expect([...container.children].map((el) => [el.tagName, el.className])).toEqual([
+      ["P", ""],
+      ["SPAN", "attachment"],
+      ["A", "attachment note-chip"],
+      ["SPAN", "attachment note-chip"],
+    ]);
+    expect(container.querySelector("p")?.textContent).toBe("look");
+    expect(container.querySelector(".attachment button")?.textContent).toBe("a.png");
+    expect(container.querySelector(".note-chip .attachment-name")?.textContent).toBe("Note · Budget");
+    expect(container.lastElementChild?.textContent).toContain("Skill · deploy");
+    await window.happyDOM.close();
+  });
+
   test("sent media appears after its Worked fold and before the answer", () => {
     const media: UIMessage = {
       id: "media",
@@ -332,8 +434,16 @@ function mountDom() {
     install("localStorage", dom.win.localStorage);
     install("Event", dom.win.Event);
     install("CustomEvent", dom.win.CustomEvent);
+    install("Element", (dom.win as unknown as { Element: unknown }).Element);
+    install("HTMLElement", (dom.win as unknown as { HTMLElement: unknown }).HTMLElement);
+    install("MutationObserver", (dom.win as unknown as { MutationObserver: unknown }).MutationObserver);
+    install("Node", (dom.win as unknown as { Node: unknown }).Node);
+    install("File", (dom.win as unknown as { File: unknown }).File);
+    install("FormData", (dom.win as unknown as { FormData: unknown }).FormData);
+    install("DOMParser", (dom.win as unknown as { DOMParser: unknown }).DOMParser);
     install("getComputedStyle", dom.win.getComputedStyle);
     install("requestAnimationFrame", dom.win.requestAnimationFrame.bind(dom.win));
+    install("cancelAnimationFrame", dom.win.cancelAnimationFrame.bind(dom.win));
     Reflect.set(dom.win, "matchMedia", (query: string) => ({
       matches: false,
       media: query,
@@ -361,6 +471,147 @@ function mountDom() {
   });
   return dom;
 }
+
+describe("sent inline chip details", () => {
+  const dom = mountDom();
+  const settle = async (check: () => boolean) => {
+    for (let i = 0; i < 100 && !check(); i++) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      });
+    }
+  };
+
+  test("click and Enter open the note details; Open note works and Escape restores focus", async () => {
+    const opened: string[] = [];
+    dom.root = createRoot(dom.container);
+    await act(async () => {
+      dom.root?.render(
+        <MessageParts
+          parts={[
+            { type: "text", text: "see " },
+            { type: "data-note", data: { id: "n-1", title: "Budget", inline: true } },
+          ]}
+          onOpenNote={(id) => opened.push(id)}
+        />,
+      );
+    });
+    const chip = dom.container.querySelector<HTMLElement>(".goblin-chip");
+    expect(chip).not.toBeNull();
+    await act(async () => {
+      chip?.dispatchEvent(new dom.win.MouseEvent("click", { bubbles: true }) as unknown as Event);
+    });
+    let dialog = dom.win.document.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    await act(async () => {
+      dialog?.querySelector("button")?.dispatchEvent(new dom.win.Event("click", { bubbles: true }));
+    });
+    expect(opened).toEqual(["n-1"]);
+    await act(async () => {
+      chip?.focus();
+      chip?.dispatchEvent(
+        new dom.win.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }) as unknown as Event,
+      );
+    });
+    dialog = dom.win.document.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    await act(async () => {
+      dialog?.dispatchEvent(
+        new dom.win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+    });
+    expect(dom.win.document.querySelector('[role="dialog"]')).toBeNull();
+    expect(dom.win.document.activeElement as unknown).toBe(chip);
+  });
+
+  test("copying a sent selection keeps its chip when pasted into the composer", async () => {
+    const jsonResponse = (body: unknown) =>
+      new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+    const noteMessage: UIMessage = {
+      id: "u-copy",
+      role: "user",
+      parts: [
+        { type: "text", text: "see " },
+        { type: "data-note", data: { id: "n-1", title: "Budget", inline: true } },
+      ],
+    };
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith("/messages")) {
+        return jsonResponse({ messages: [noteMessage], ratings: [], rateableMessageIds: [] });
+      }
+      if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+      return jsonResponse({
+        model: "prov/model",
+        thinking: "off",
+        favorites: [],
+        catalog: [],
+        thinkingLevels: ["off"],
+      });
+    }) as typeof fetch;
+    const copied: string[] = [];
+    Object.defineProperty(globalThis.navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (value: string) => { copied.push(value); } },
+    });
+    dom.root = createRoot(dom.container);
+    await act(async () => {
+      dom.root?.render(
+        <ChatView
+          token={null}
+          conversationId="app/copy"
+          title={null}
+          seed={null}
+          onSeeded={() => {}}
+        />,
+      );
+    });
+    await settle(() => dom.container.querySelector(".msg.user p .goblin-chip") !== null);
+    const bubble = dom.container.querySelector<HTMLElement>(".msg.user");
+    const paragraph = bubble?.querySelector("p");
+    expect(bubble).not.toBeNull();
+    expect(paragraph).not.toBeNull();
+    const range = dom.win.document.createRange();
+    range.selectNodeContents(paragraph! as unknown as Parameters<typeof range.selectNodeContents>[0]);
+    const selection = dom.win.document.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const DT = (dom.win as unknown as { DataTransfer: typeof DataTransfer }).DataTransfer;
+    const CE = (dom.win as unknown as { ClipboardEvent: typeof ClipboardEvent }).ClipboardEvent;
+    const clipboard = new DT();
+    await act(async () => {
+      bubble!.dispatchEvent(
+        new CE("copy", { bubbles: true, cancelable: true, clipboardData: clipboard }) as unknown as Event,
+      );
+    });
+    expect(clipboard.getData("text/plain")).toBe("see [Budget]");
+    expect(clipboard.getData("text/html")).toContain("data-goblin-chip");
+    const copyButton = dom.container.querySelector<HTMLButtonElement>(
+      ".msg.user .user-actions button[aria-label='Copy message']",
+    );
+    expect(copyButton).not.toBeNull();
+    expect(copyButton?.disabled).toBe(false);
+    await act(async () => {
+      copyButton?.click();
+    });
+    await act(async () => Promise.resolve());
+    expect(copied).toEqual(["see [Budget]"]);
+    const composer = dom.container.querySelector(".composer .message-box");
+    expect(composer).not.toBeNull();
+    await act(async () => {
+      composer!.dispatchEvent(
+        new CE("paste", { bubbles: true, cancelable: true, clipboardData: clipboard }) as unknown as Event,
+      );
+    });
+    const pasted = dom.container.querySelector<HTMLElement>(".composer .goblin-chip");
+    expect(pasted).not.toBeNull();
+    expect(JSON.parse(pasted!.dataset.goblinChip ?? "{}")).toEqual({
+      kind: "note",
+      id: "n-1",
+      title: "Budget",
+    });
+  });
+});
 
 describe("replyStarted (issue #415)", () => {
   const msg = (role: UIMessage["role"], parts: unknown[]) =>
@@ -429,9 +680,7 @@ describe("reply work header", () => {
     dom.root = createRoot(dom.container);
     await act(async () => dom.root?.render(
       <ChatView
-        token={null} conversationId="app/work-test" title={null} seed={null}
-        staged={[]} setStaged={() => {}} stagedNotes={[]} setStagedNotes={() => {}}
-        stagedSkills={[]} setStagedSkills={() => {}} onSeeded={() => {}}
+        token={null} conversationId="app/work-test" title={null} seed={null} onSeeded={() => {}}
       />,
     ));
   };
@@ -638,12 +887,6 @@ describe("reply work header", () => {
         conversationId="app/work-test"
         title={null}
         seed={[{ type: "text", text: "hello" }]}
-        staged={[]}
-        setStaged={() => {}}
-        stagedNotes={[]}
-        setStagedNotes={() => {}}
-        stagedSkills={[]}
-        setStagedSkills={() => {}}
         onSeeded={() => {}}
       />,
     ));
@@ -840,6 +1083,21 @@ describe("unlanded turn records (issue #408)", () => {
     });
   });
 
+  describe("messageText with inline chips", () => {
+    test("the visible text keeps each chip label at its place", () => {
+      const message = asMsg({
+        id: "u-inline",
+        role: "user",
+        parts: [
+          { type: "text", text: "look at " },
+          { type: "data-note", data: { id: "n-1", title: "Budget", inline: true } },
+          { type: "text", text: " please" },
+        ],
+      });
+      expect(messageText(message)).toBe("look at [Budget] please");
+    });
+  });
+
   describe("render", () => {
     const dom = mountDom();
 
@@ -881,12 +1139,6 @@ describe("unlanded turn records (issue #408)", () => {
             conversationId="app/unlanded-01"
             title={null}
             seed={null}
-            staged={[]}
-            setStaged={() => {}}
-            stagedNotes={[]}
-            setStagedSkills={() => {}}
-            stagedSkills={[]}
-            setStagedNotes={() => {}}
             onSeeded={() => {}}
           />,
         );
@@ -1138,12 +1390,6 @@ describe("turn metadata usage", () => {
           conversationId="app/meta-01"
           title={null}
           seed={null}
-          staged={[]}
-          setStaged={() => {}}
-          stagedNotes={[]}
-          setStagedNotes={() => {}}
-          stagedSkills={[]}
-          setStagedSkills={() => {}}
           onSeeded={() => {}}
         />,
       );
@@ -1210,12 +1456,6 @@ describe("turn metadata usage", () => {
           conversationId="app/meta-ttft"
           title={null}
           seed={null}
-          staged={[]}
-          setStaged={() => {}}
-          stagedNotes={[]}
-          setStagedNotes={() => {}}
-          stagedSkills={[]}
-          setStagedSkills={() => {}}
           onSeeded={() => {}}
         />,
       );
@@ -1329,12 +1569,6 @@ describe("reply ratings", () => {
           conversationId="app/chat-01"
           title={null}
           seed={null}
-          staged={[]}
-          setStaged={() => {}}
-          stagedNotes={[]}
-          setStagedNotes={() => {}}
-          stagedSkills={[]}
-          setStagedSkills={() => {}}
           onSeeded={() => {}}
         />,
       ),
@@ -1456,12 +1690,6 @@ describe("ChatView reload window (issue #79)", () => {
           conversationId="app/chat-01"
           title={null}
           seed={null}
-          staged={[]}
-          setStaged={() => {}}
-          stagedNotes={[]}
-          setStagedNotes={() => {}}
-          stagedSkills={[]}
-          setStagedSkills={() => {}}
           onSeeded={() => {}}
         />,
       ),
@@ -1548,12 +1776,6 @@ describe("ChatView reload window (issue #79)", () => {
           conversationId="app/chat-01"
           title={null}
           seed={null}
-          staged={[]}
-          setStaged={() => {}}
-          stagedNotes={[]}
-          setStagedNotes={() => {}}
-          stagedSkills={[]}
-          setStagedSkills={() => {}}
           onSeeded={() => {}}
         />,
       );
@@ -1636,12 +1858,6 @@ describe("ChatView reload window (issue #79)", () => {
           conversationId="app/chat-01"
           title={null}
           seed={null}
-          staged={[]}
-          setStaged={() => {}}
-          stagedNotes={[]}
-          setStagedNotes={() => {}}
-          stagedSkills={[]}
-          setStagedSkills={() => {}}
           onSeeded={() => {}}
         />,
       ),
@@ -1729,12 +1945,6 @@ describe("ChatView reload window (issue #79)", () => {
           conversationId="app/chat-01"
           title={null}
           seed={null}
-          staged={[]}
-          setStaged={() => {}}
-          stagedNotes={[]}
-          setStagedNotes={() => {}}
-          stagedSkills={[]}
-          setStagedSkills={() => {}}
           onSeeded={() => {}}
         />,
       ),
@@ -1838,12 +2048,6 @@ describe("ChatView reload window (issue #79)", () => {
           conversationId="app/chat-01"
           title={null}
           seed={null}
-          staged={[]}
-          setStaged={() => {}}
-          stagedNotes={[]}
-          setStagedNotes={() => {}}
-          stagedSkills={[]}
-          setStagedSkills={() => {}}
           onSeeded={() => {}}
         />,
       ),
@@ -1933,12 +2137,6 @@ describe("ChatView reload window (issue #79)", () => {
           conversationId="app/chat-01"
           title={null}
           seed={[{ type: "text", text: "seed input" }]}
-          staged={[]}
-          setStaged={() => {}}
-          stagedNotes={[]}
-          setStagedNotes={() => {}}
-          stagedSkills={[]}
-          setStagedSkills={() => {}}
           onSeeded={() => {}}
         />,
       ),
@@ -1960,6 +2158,22 @@ describe("ChatView reload window (issue #79)", () => {
 // Sends and the conversation reader are independent.
 describe("ChatView mid-turn steer", () => {
   const dom = mountDom();
+  const boxViewOf = () => {
+    const el = dom.container.querySelector(".message-box-wrap");
+    return el === null ? undefined : boxView(el);
+  };
+  const boxText = () => {
+    const v = boxViewOf();
+    if (v === undefined) return "";
+    let out = "";
+    v.state.doc.forEach((para, i) => {
+      if (i > 0) out += "\n";
+      para.forEach((node) => {
+        out += node.isText ? (node.text ?? "") : "☒";
+      });
+    });
+    return out;
+  };
 
   const jsonResponse = (body: unknown, status = 200): Response =>
     new Response(JSON.stringify(body), {
@@ -2040,7 +2254,7 @@ describe("ChatView mid-turn steer", () => {
         }
         if (url.endsWith("/stop")) {
           stopPosts++;
-          return jsonResponse({ stopped: true, settled: true });
+          return jsonResponse({ stopped: true, settled: true, notSent: [] });
         }
         if (url === "/api/app/chat") {
           const body = JSON.parse(String(init?.body)) as {
@@ -2082,12 +2296,6 @@ describe("ChatView mid-turn steer", () => {
           conversationId="app/chat-01"
           title={null}
           seed={null}
-          staged={[]}
-          setStaged={() => {}}
-          stagedNotes={[]}
-          setStagedNotes={() => {}}
-          stagedSkills={[]}
-          setStagedSkills={() => {}}
           onSeeded={() => {}}
         />,
       ),
@@ -2107,26 +2315,14 @@ describe("ChatView mid-turn steer", () => {
       .toMatch(/^Working for (2[89]|3\d)s$/);
     expect(dom.container.querySelector(".stop-btn")).not.toBeNull();
     expect(dom.container.querySelector(".send-btn")).toBeNull();
-    const ta = dom.container.querySelector<HTMLTextAreaElement>(
-      "form.composer textarea",
-    )!;
+    const boxViewOf = () => {
+      const el = dom.container.querySelector(".message-box-wrap");
+      return el === null ? undefined : boxView(el);
+    };
     await act(async () => {
-      // Focus + keyup too — React's text-input fallback needs it in
-      // this environment.
-      (ta as HTMLElement).focus();
-      Object.getOwnPropertyDescriptor(
-        dom.win.HTMLTextAreaElement.prototype,
-        "value",
-      )!.set!.call(ta, "steer it");
-      ta.dispatchEvent(
-        new dom.win.Event("input", { bubbles: true }) as unknown as Event,
-      );
-      ta.dispatchEvent(
-        new dom.win.KeyboardEvent("keyup", {
-          bubbles: true,
-          key: "e",
-        }) as unknown as Event,
-      );
+      const v = boxViewOf();
+      v?.focus();
+      v?.dispatch(v.state.tr.insertText("steer it"));
     });
     expect(dom.container.querySelector(".stop-btn")).toBeNull();
     expect(dom.container.querySelector<HTMLButtonElement>(".send-btn")?.disabled).toBe(false);
@@ -2155,10 +2351,10 @@ describe("ChatView mid-turn steer", () => {
     expect(dom.container.textContent).toContain("steer it");
     expect(dom.container.querySelector(".msg.user")?.textContent).not.toContain("steer it");
     expect(stopPosts).toBe(0);
-    for (let i = 0; i < 100 && ta.value !== ""; i++) {
+    for (let i = 0; i < 100 && boxText() !== ""; i++) {
       await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
     }
-    expect(ta.value).toBe("");
+    expect(boxText()).toBe("");
     await act(async () => {
       dom.container
         .querySelector<HTMLButtonElement>(".pending-input-edit")!
@@ -2168,7 +2364,7 @@ describe("ChatView mid-turn steer", () => {
       await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
     }
     expect(pendingDeletes).toBe(1);
-    expect(ta.value).toBe("steer it");
+    expect(boxText()).toBe("steer it");
     expect(dom.container.querySelector(".pending-inputs")).toBeNull();
     await act(async () => {
       live.enqueue(
@@ -2193,18 +2389,17 @@ describe("ChatView mid-turn steer", () => {
     expect(stopPosts).toBe(0);
 
     await act(async () => {
-      (ta as HTMLElement).focus();
-      Object.getOwnPropertyDescriptor(
-        dom.win.HTMLTextAreaElement.prototype,
-        "value",
-      )!.set!.call(ta, "queue this");
-      ta.dispatchEvent(new dom.win.Event("input", { bubbles: true }) as unknown as Event);
-      ta.dispatchEvent(
-        new dom.win.KeyboardEvent("keyup", { bubbles: true, key: "e" }) as unknown as Event,
+      const v = boxViewOf();
+      v?.focus();
+      v?.dispatch(
+        v.state.tr.insertText("queue this", 0, v.state.doc.content.size),
       );
-      ta.dispatchEvent(
+    });
+    await act(async () => {
+      boxViewOf()?.dom.dispatchEvent(
         new dom.win.KeyboardEvent("keydown", {
           bubbles: true,
+          cancelable: true,
           key: "Enter",
           altKey: true,
         }) as unknown as Event,
@@ -2269,12 +2464,6 @@ describe("ChatView mid-turn steer", () => {
           conversationId="app/chat-01"
           title={null}
           seed={null}
-          staged={[]}
-          setStaged={() => {}}
-          stagedNotes={[]}
-          setStagedNotes={() => {}}
-          stagedSkills={[]}
-          setStagedSkills={() => {}}
           onSeeded={() => {}}
         />,
       ),
@@ -2282,17 +2471,10 @@ describe("ChatView mid-turn steer", () => {
     for (let i = 0; i < 100 && !dom.container.textContent?.includes("restore this text"); i++) {
       await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
     }
-    const textarea = dom.container.querySelector<HTMLTextAreaElement>("textarea")!;
     await act(async () => {
-      (textarea as HTMLElement).focus();
-      Object.getOwnPropertyDescriptor(
-        dom.win.HTMLTextAreaElement.prototype,
-        "value",
-      )!.set!.call(textarea, "keep this draft");
-      textarea.dispatchEvent(new dom.win.Event("input", { bubbles: true }) as unknown as Event);
-      textarea.dispatchEvent(
-        new dom.win.KeyboardEvent("keyup", { bubbles: true, key: "t" }) as unknown as Event,
-      );
+      const v = boxViewOf();
+      v?.focus();
+      v?.dispatch(v.state.tr.insertText("keep this draft"));
     });
     await act(async () => {
       dom.container.querySelector<HTMLButtonElement>(".pending-input-edit")!.click();
@@ -2301,7 +2483,7 @@ describe("ChatView mid-turn steer", () => {
       await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
     }
     expect(removed).toBe(1);
-    expect(textarea.value).toBe("restore this text\n\nkeep this draft");
+    expect(boxText()).toBe("restore this text\n\nkeep this draft");
     expect(dom.container.querySelector(".pending-inputs")).toBeNull();
 
     const removedItem = {
@@ -2357,6 +2539,1056 @@ describe("ChatView mid-turn steer", () => {
   });
 });
 
+describe("ChatView stop returns waiting input (issue #941)", () => {
+  const dom = mountDom();
+
+  const jsonResponse = (body: unknown, status = 200): Response =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
+  const userMsg = (id: string, text: string): UIMessage => ({
+    id,
+    role: "user",
+    parts: [{ type: "text", text }],
+  });
+  const configResponse = () =>
+    jsonResponse({
+      model: "prov/model",
+      thinking: "off",
+      favorites: [],
+      catalog: [],
+      thinkingLevels: ["off"],
+    });
+  const deferredResponse = () => {
+    let resolve!: (response: Response) => void;
+    const promise = new Promise<Response>((r) => {
+      resolve = r;
+    });
+    return { promise, resolve };
+  };
+  const boxViewOf = () => {
+    const el = dom.container.querySelector(".message-box-wrap");
+    return el === null ? undefined : boxView(el);
+  };
+  const boxText = () => {
+    const v = boxViewOf();
+    if (v === undefined) return "";
+    let out = "";
+    v.state.doc.forEach((para, i) => {
+      if (i > 0) out += "\n";
+      para.forEach((node) => {
+        out += node.isText ? (node.text ?? "") : "☒";
+      });
+    });
+    return out;
+  };
+  const typeInto = async (text: string) => {
+    const v = boxViewOf();
+    await act(async () => {
+      v?.focus();
+      v?.dispatch(v.state.tr.insertText(text));
+    });
+    return v;
+  };
+  const waitFor = async (condition: () => boolean) => {
+    for (let i = 0; i < 100 && !condition(); i++) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+    }
+    expect(condition()).toBeTrue();
+  };
+
+  function ChatHost() {
+    return (
+      <ChatView
+        token={null}
+        conversationId="app/chat-01"
+        title={null}
+        seed={null}
+        onSeeded={() => {}}
+      />
+    );
+  }
+
+  const mountChat = async () => {
+    dom.root = createRoot(dom.container);
+    await act(async () => {
+      dom.root?.render(<ChatHost />);
+    });
+  };
+
+  test("stop puts the waiting rows back in the box before deleting them", async () => {
+    const encoder = new TextEncoder();
+    const firstMessage: UIMessage = {
+      id: "m1",
+      role: "user",
+      parts: [
+        { type: "text", text: "first " },
+        {
+          type: "data-attachment",
+          data: {
+            path: "/box/files/one.png",
+            mediaType: "image/png",
+            filename: "one.png",
+            size: 3,
+            inline: true,
+          },
+        },
+        { type: "text", text: " message" },
+      ],
+    } as unknown as UIMessage;
+    const secondMessage = userMsg("m2", "second");
+    let pendingRows: {
+      id: string;
+      mode: "steer" | "followUp";
+      message: UIMessage;
+      createdAt: string;
+      status: "waiting" | "notSent";
+    }[] = [
+      {
+        id: "p1",
+        mode: "steer",
+        message: firstMessage,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        status: "waiting",
+      },
+      {
+        id: "p2",
+        mode: "followUp",
+        message: secondMessage,
+        createdAt: "2026-01-01T00:00:01.000Z",
+        status: "waiting",
+      },
+    ];
+    const stopAnswer = deferredResponse();
+    const deletes: { id: string; box: string }[] = [];
+    const eventsStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"type":"state","live":true}\n\n'));
+      },
+    });
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages"))
+          return jsonResponse({ messages: [], ratings: [], rateableMessageIds: [] });
+        if (url.endsWith("/events"))
+          return new Response(eventsStream, {
+            headers: { "content-type": "text/event-stream" },
+          });
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url.endsWith("/pending")) return jsonResponse({ items: pendingRows });
+        if (url.includes("/pending/") && init?.method === "DELETE") {
+          const id = decodeURIComponent(url.split("/").at(-1)!);
+          const box = boxText();
+          deletes.push({ id, box });
+          const message = pendingRows.find((row) => row.id === id)?.message;
+          pendingRows = pendingRows.filter((row) => row.id !== id);
+          return jsonResponse({ message });
+        }
+        if (url.endsWith("/stop")) {
+          pendingRows = pendingRows.map((row) => ({ ...row, status: "notSent" as const }));
+          return stopAnswer.promise;
+        }
+        return configResponse();
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    await mountChat();
+    await waitFor(
+      () => dom.container.textContent?.includes("Pending input") ?? false,
+    );
+    expect(dom.container.textContent).toContain("first");
+    expect(dom.container.querySelector(".stop-btn")).not.toBeNull();
+    await act(async () => {
+      (dom.container.querySelector(".stop-btn") as HTMLElement).click();
+    });
+    const ta = await typeInto("typed");
+    expect(deletes).toEqual([]);
+    await act(async () => {
+      stopAnswer.resolve(
+        jsonResponse({
+          stopped: true,
+          settled: true,
+          notSent: [
+            { id: "p1", message: firstMessage },
+            { id: "p2", message: secondMessage },
+          ],
+        }),
+      );
+    });
+    await waitFor(() => boxText() === "first ☒ message\n\nsecond\n\ntyped");
+    expect(
+      dom.container.querySelector('.box-shelf button[aria-label="Remove one.png"]'),
+    ).not.toBeNull();
+    await waitFor(() => deletes.length >= 2);
+    expect(deletes.map((entry) => entry.id).sort()).toEqual(["p1", "p2"]);
+    for (const entry of deletes) expect(entry.box).toBe("first ☒ message\n\nsecond\n\ntyped");
+    await waitFor(
+      () => dom.container.querySelector(".pending-inputs") === null,
+    );
+  });
+
+  test("a failed stop keeps the box and deletes nothing; the row lists as Not sent", async () => {
+    const encoder = new TextEncoder();
+    const message = userMsg("m1", "lost text");
+    let pendingRows: {
+      id: string;
+      mode: "steer" | "followUp";
+      message: UIMessage;
+      createdAt: string;
+      status: "waiting" | "notSent";
+    }[] = [
+      {
+        id: "p1",
+        mode: "followUp",
+        message,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        status: "waiting",
+      },
+    ];
+    const deletes: string[] = [];
+    const eventsStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"type":"state","live":true}\n\n'));
+      },
+    });
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages"))
+          return jsonResponse({ messages: [], ratings: [], rateableMessageIds: [] });
+        if (url.endsWith("/events"))
+          return new Response(eventsStream, {
+            headers: { "content-type": "text/event-stream" },
+          });
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url.endsWith("/pending")) return jsonResponse({ items: pendingRows });
+        if (url.includes("/pending/") && init?.method === "DELETE") {
+          deletes.push(decodeURIComponent(url.split("/").at(-1)!));
+          return jsonResponse({ message });
+        }
+        if (url.endsWith("/stop")) {
+          pendingRows = pendingRows.map((row) => ({ ...row, status: "notSent" as const }));
+          return jsonResponse({ error: "stop exploded" }, 500);
+        }
+        return configResponse();
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    await mountChat();
+    await waitFor(
+      () => dom.container.querySelector(".stop-btn") !== null,
+    );
+    await act(async () => {
+      (dom.container.querySelector(".stop-btn") as HTMLElement).click();
+    });
+    await waitFor(
+      () => dom.container.textContent?.includes("Stop request failed") ?? false,
+    );
+    expect(dom.container.textContent).toContain("stop exploded");
+    expect(boxText()).toBe("");
+    expect(deletes).toEqual([]);
+    const notSentSection = dom.container.querySelector('section[aria-label="Not sent"]');
+    expect(notSentSection).not.toBeNull();
+    expect(notSentSection?.textContent).toContain("lost text");
+  });
+
+  test("a failed stop alert clears when the server says the turn ended, and stays cleared", async () => {
+    const encoder = new TextEncoder();
+    let send: (event: string) => void = () => {};
+    const eventsStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"type":"state","live":true}\n\n'));
+        send = (event) => controller.enqueue(encoder.encode(`data: ${event}\n\n`));
+      },
+    });
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages"))
+          return jsonResponse({ messages: [], ratings: [], rateableMessageIds: [] });
+        if (url.endsWith("/events"))
+          return new Response(eventsStream, {
+            headers: { "content-type": "text/event-stream" },
+          });
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url.endsWith("/pending")) return jsonResponse({ items: [] });
+        if (url.endsWith("/stop"))
+          return jsonResponse({ error: "stop exploded" }, 500);
+        return configResponse();
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    const alertText = () => dom.container.textContent ?? "";
+    await mountChat();
+    await waitFor(
+      () => dom.container.querySelector(".stop-btn") !== null,
+    );
+    await act(async () => {
+      (dom.container.querySelector(".stop-btn") as HTMLElement).click();
+    });
+    await waitFor(() => alertText().includes("Stop request failed"));
+    await act(async () => {
+      send('{"type":"turn-end"}');
+    });
+    await waitFor(
+      () => dom.container.querySelector(".stop-btn") === null,
+    );
+    expect(alertText()).not.toContain("Stop request failed");
+    await act(async () => {
+      send('{"type":"turn-start","elapsedMs":0}');
+    });
+    await waitFor(
+      () => dom.container.querySelector(".stop-btn") !== null,
+    );
+    expect(alertText()).not.toContain("Stop request failed");
+  });
+
+  test("a stop answer lost after the turn ended never shows the failed stop alert", async () => {
+    const encoder = new TextEncoder();
+    let send: (event: string) => void = () => {};
+    const eventsStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"type":"state","live":true}\n\n'));
+        send = (event) => controller.enqueue(encoder.encode(`data: ${event}\n\n`));
+      },
+    });
+    let rejectStop!: (reason: unknown) => void;
+    const stopAnswer = new Promise<Response>((_, reject) => {
+      rejectStop = reject;
+    });
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages"))
+          return jsonResponse({ messages: [], ratings: [], rateableMessageIds: [] });
+        if (url.endsWith("/events"))
+          return new Response(eventsStream, {
+            headers: { "content-type": "text/event-stream" },
+          });
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url.endsWith("/pending")) return jsonResponse({ items: [] });
+        if (url.endsWith("/stop")) return stopAnswer;
+        return configResponse();
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    const alertText = () => dom.container.textContent ?? "";
+    await mountChat();
+    await waitFor(
+      () => dom.container.querySelector(".stop-btn") !== null,
+    );
+    await act(async () => {
+      (dom.container.querySelector(".stop-btn") as HTMLElement).click();
+    });
+    await act(async () => {
+      send('{"type":"turn-end"}');
+    });
+    await waitFor(
+      () => dom.container.querySelector(".stop-btn") === null,
+    );
+    await act(async () => {
+      rejectStop(new TypeError("Failed to fetch"));
+      await stopAnswer.catch(() => {});
+    });
+    expect(alertText()).not.toContain("Stop request failed");
+  });
+
+  test("a stop that fails before the server reports the new turn shows the alert until the turn ends", async () => {
+    const encoder = new TextEncoder();
+    let send: (event: string) => void = () => {};
+    const eventsStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"type":"state","live":false}\n\n'));
+        send = (event) => controller.enqueue(encoder.encode(`data: ${event}\n\n`));
+      },
+    });
+    let chatPosts = 0;
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages"))
+          return jsonResponse({ messages: [], ratings: [], rateableMessageIds: [] });
+        if (url.endsWith("/events"))
+          return new Response(eventsStream, {
+            headers: { "content-type": "text/event-stream" },
+          });
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url.endsWith("/pending")) return jsonResponse({ items: [] });
+        if (url.endsWith("/stop")) throw new TypeError("Failed to fetch");
+        if (url === "/api/app/chat") {
+          chatPosts++;
+          return jsonResponse({ submitted: true }, 202);
+        }
+        return configResponse();
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    const alertText = () => dom.container.textContent ?? "";
+    await mountChat();
+    await waitFor(() => dom.container.querySelector(".message-box-wrap") !== null);
+    await act(async () => {
+      const el = dom.container.querySelector(".message-box-wrap");
+      const v = el === null ? undefined : boxView(el);
+      v?.focus();
+      v?.dispatch(v.state.tr.insertText("early stop"));
+    });
+    await act(async () => {
+      dom.container
+        .querySelector("form.composer")!
+        .dispatchEvent(
+          new dom.win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event,
+        );
+    });
+    await waitFor(() => chatPosts === 1 && dom.container.querySelector(".stop-btn") !== null);
+    await act(async () => {
+      (dom.container.querySelector(".stop-btn") as HTMLElement).click();
+    });
+    await waitFor(() => alertText().includes("Stop request failed"));
+    await act(async () => {
+      send('{"type":"turn-start","elapsedMs":0}');
+    });
+    expect(dom.container.querySelector(".stop-btn")).not.toBeNull();
+    expect(alertText()).toContain("Stop request failed");
+    await act(async () => {
+      send('{"type":"turn-end"}');
+    });
+    await waitFor(() => dom.container.querySelector(".stop-btn") === null);
+    expect(alertText()).not.toContain("Stop request failed");
+  });
+
+  test("a stop that fails after only the resumed stream was cancelled still shows the alert", async () => {
+    const encoder = new TextEncoder();
+    const eventsStream = new ReadableStream<Uint8Array>({ start() {} });
+    let rejectStop!: (reason: unknown) => void;
+    const stopAnswer = new Promise<Response>((_, reject) => {
+      rejectStop = reject;
+    });
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages"))
+          return jsonResponse({
+            messages: [{ id: "u", role: "user", parts: [{ type: "text", text: "hello" }] }],
+            ratings: [],
+            rateableMessageIds: [],
+          });
+        if (url.endsWith("/events"))
+          return new Response(eventsStream, {
+            headers: { "content-type": "text/event-stream" },
+          });
+        if (url.endsWith("/stream"))
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start(c) {
+                c.enqueue(
+                  encoder.encode(
+                    'data: {"type":"start","messageId":"a"}\n\n' +
+                      'data: {"type":"text-start","id":"t"}\n\n' +
+                      'data: {"type":"text-delta","id":"t","delta":"working"}\n\n',
+                  ),
+                );
+              },
+            }),
+            {
+              headers: {
+                "content-type": "text/event-stream",
+                "x-vercel-ai-ui-message-stream": "v1",
+              },
+            },
+          );
+        if (url.endsWith("/pending")) return jsonResponse({ items: [] });
+        if (url.endsWith("/stop")) return stopAnswer;
+        return configResponse();
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    const alertText = () => dom.container.textContent ?? "";
+    await mountChat();
+    await waitFor(
+      () => alertText().includes("working") && dom.container.querySelector(".stop-btn") !== null,
+    );
+    await act(async () => {
+      (dom.container.querySelector(".stop-btn") as HTMLElement).click();
+    });
+    await waitFor(() => dom.container.querySelector(".stop-btn") === null);
+    await act(async () => {
+      rejectStop(new TypeError("Failed to fetch"));
+      await stopAnswer.catch(() => {});
+    });
+    await waitFor(() => alertText().includes("Stop request failed"));
+  });
+
+  for (const failFirst of [false, true]) {
+    test(`two overlapping stops where one succeeds leave no alert (${failFirst ? "failure" : "success"} lands first)`, async () => {
+      const encoder = new TextEncoder();
+      const eventsStream = new ReadableStream<Uint8Array>({ start() {} });
+      const stopAnswers: { resolve(r: Response): void; reject(e: unknown): void }[] = [];
+      globalThis.fetch = Object.assign(
+        async (input: RequestInfo | URL) => {
+          const url =
+            typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+          if (url.endsWith("/messages"))
+            return jsonResponse({
+              messages: [{ id: "u", role: "user", parts: [{ type: "text", text: "hello" }] }],
+              ratings: [],
+              rateableMessageIds: [],
+            });
+          if (url.endsWith("/events"))
+            return new Response(eventsStream, {
+              headers: { "content-type": "text/event-stream" },
+            });
+          if (url.endsWith("/stream"))
+            return new Response(
+              new ReadableStream<Uint8Array>({
+                start(c) {
+                  c.enqueue(
+                    encoder.encode(
+                      'data: {"type":"start","messageId":"a"}\n\n' +
+                        'data: {"type":"text-start","id":"t"}\n\n' +
+                        'data: {"type":"text-delta","id":"t","delta":"working"}\n\n',
+                    ),
+                  );
+                },
+              }),
+              {
+                headers: {
+                  "content-type": "text/event-stream",
+                  "x-vercel-ai-ui-message-stream": "v1",
+                },
+              },
+            );
+          if (url.endsWith("/pending")) return jsonResponse({ items: [] });
+          if (url.endsWith("/stop"))
+            return new Promise<Response>((resolve, reject) => {
+              stopAnswers.push({ resolve, reject });
+            });
+          return configResponse();
+        },
+        { preconnect: dom.realFetch.preconnect },
+      );
+      const alertText = () => dom.container.textContent ?? "";
+      await mountChat();
+      await waitFor(
+        () => alertText().includes("working") && dom.container.querySelector(".stop-btn") !== null,
+      );
+      await act(async () => {
+        const button = dom.container.querySelector(".stop-btn") as HTMLElement;
+        button.click();
+        button.click();
+      });
+      await waitFor(() => stopAnswers.length === 2);
+      const fail = async () => {
+        await act(async () => {
+          stopAnswers[0]!.reject(new TypeError("Failed to fetch"));
+        });
+      };
+      const succeed = async () => {
+        await act(async () => {
+          stopAnswers[1]!.resolve(jsonResponse({ stopped: true, settled: true, notSent: [] }));
+        });
+      };
+      if (failFirst) {
+        await fail();
+        await waitFor(() => alertText().includes("Stop request failed"));
+        await succeed();
+      } else {
+        await succeed();
+        await fail();
+      }
+      await waitFor(() => !alertText().includes("Stop request failed"));
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 50));
+      });
+      expect(alertText()).not.toContain("Stop request failed");
+    });
+  }
+
+  test("a failed stop alert ends with its turn when a queued follow-up starts at once", async () => {
+    const encoder = new TextEncoder();
+    let send: (event: string) => void = () => {};
+    const eventsStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"type":"state","live":true}\n\n'));
+        send = (event) => controller.enqueue(encoder.encode(`data: ${event}\n\n`));
+      },
+    });
+    let rejectLateStop!: (reason: unknown) => void;
+    let stops = 0;
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages"))
+          return jsonResponse({ messages: [], ratings: [], rateableMessageIds: [] });
+        if (url.endsWith("/events"))
+          return new Response(eventsStream, {
+            headers: { "content-type": "text/event-stream" },
+          });
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url.endsWith("/pending")) return jsonResponse({ items: [] });
+        if (url.endsWith("/stop")) {
+          stops++;
+          if (stops === 1) throw new TypeError("Failed to fetch");
+          return new Promise<Response>((_, reject) => {
+            rejectLateStop = reject;
+          });
+        }
+        return configResponse();
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    const alertText = () => dom.container.textContent ?? "";
+    await mountChat();
+    await waitFor(() => dom.container.querySelector(".stop-btn") !== null);
+    await act(async () => {
+      (dom.container.querySelector(".stop-btn") as HTMLElement).click();
+    });
+    await waitFor(() => alertText().includes("Stop request failed"));
+    await act(async () => {
+      send('{"type":"turn-end"}');
+      send('{"type":"turn-start","elapsedMs":0}');
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(dom.container.querySelector(".stop-btn")).not.toBeNull();
+    expect(alertText()).not.toContain("Stop request failed");
+    await act(async () => {
+      (dom.container.querySelector(".stop-btn") as HTMLElement).click();
+    });
+    await waitFor(() => stops === 2);
+    await act(async () => {
+      send('{"type":"turn-end"}');
+      send('{"type":"turn-start","elapsedMs":0}');
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    await act(async () => {
+      rejectLateStop(new TypeError("Failed to fetch"));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(dom.container.querySelector(".stop-btn")).not.toBeNull();
+    expect(alertText()).not.toContain("Stop request failed");
+  });
+
+  test("a failed delete after stop keeps the text in the box and the row Not sent", async () => {
+    const encoder = new TextEncoder();
+    const message = userMsg("m1", "kept text");
+    let pendingRows: {
+      id: string;
+      mode: "steer" | "followUp";
+      message: UIMessage;
+      createdAt: string;
+      status: "waiting" | "notSent";
+    }[] = [
+      {
+        id: "p1",
+        mode: "steer",
+        message,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        status: "waiting",
+      },
+    ];
+    const deletes: string[] = [];
+    const eventsStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"type":"state","live":true}\n\n'));
+      },
+    });
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages"))
+          return jsonResponse({ messages: [], ratings: [], rateableMessageIds: [] });
+        if (url.endsWith("/events"))
+          return new Response(eventsStream, {
+            headers: { "content-type": "text/event-stream" },
+          });
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url.endsWith("/pending")) return jsonResponse({ items: pendingRows });
+        if (url.includes("/pending/") && init?.method === "DELETE") {
+          deletes.push(decodeURIComponent(url.split("/").at(-1)!));
+          return jsonResponse({ error: "delete failed" }, 500);
+        }
+        if (url.endsWith("/stop")) {
+          pendingRows = pendingRows.map((row) => ({ ...row, status: "notSent" as const }));
+          return jsonResponse({
+            stopped: true,
+            settled: true,
+            notSent: [{ id: "p1", message }],
+          });
+        }
+        return configResponse();
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    await mountChat();
+    await waitFor(
+      () => dom.container.querySelector(".stop-btn") !== null,
+    );
+    await act(async () => {
+      (dom.container.querySelector(".stop-btn") as HTMLElement).click();
+    });
+    await waitFor(() => boxText() === "kept text");
+    await waitFor(() => deletes.length === 1);
+    const notSentSection = dom.container.querySelector('section[aria-label="Not sent"]');
+    expect(notSentSection).not.toBeNull();
+    expect(notSentSection?.textContent).toContain("kept text");
+    expect(dom.container.querySelector('section[aria-label="Pending input"]')).toBeNull();
+  });
+
+  test("unmounting before stop answers sends no delete", async () => {
+    const encoder = new TextEncoder();
+    const message = userMsg("m1", "gone with the view");
+    const stopAnswer = deferredResponse();
+    const deletes: string[] = [];
+    const eventsStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"type":"state","live":true}\n\n'));
+      },
+    });
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages"))
+          return jsonResponse({ messages: [], ratings: [], rateableMessageIds: [] });
+        if (url.endsWith("/events"))
+          return new Response(eventsStream, {
+            headers: { "content-type": "text/event-stream" },
+          });
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url.endsWith("/pending"))
+          return jsonResponse({
+            items: [
+              {
+                id: "p1",
+                mode: "steer",
+                message,
+                createdAt: "2026-01-01T00:00:00.000Z",
+                status: "waiting",
+              },
+            ],
+          });
+        if (url.includes("/pending/") && init?.method === "DELETE") {
+          deletes.push(decodeURIComponent(url.split("/").at(-1)!));
+          return jsonResponse({ message });
+        }
+        if (url.endsWith("/stop")) return stopAnswer.promise;
+        return configResponse();
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    await mountChat();
+    await waitFor(
+      () => dom.container.querySelector(".stop-btn") !== null,
+    );
+    await act(async () => {
+      (dom.container.querySelector(".stop-btn") as HTMLElement).click();
+    });
+    await act(async () => {
+      dom.root?.unmount();
+    });
+    dom.root = null;
+    stopAnswer.resolve(
+      jsonResponse({
+        stopped: true,
+        settled: true,
+        notSent: [{ id: "p1", message }],
+      }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(deletes).toEqual([]);
+  });
+
+  test("a row removed with × while stop answers does not come back", async () => {
+    const encoder = new TextEncoder();
+    const firstMessage = userMsg("m1", "first");
+    const secondMessage = userMsg("m2", "second");
+    let pendingRows: {
+      id: string;
+      mode: "steer" | "followUp";
+      message: UIMessage;
+      createdAt: string;
+      status: "waiting" | "notSent";
+    }[] = [
+      {
+        id: "p1",
+        mode: "steer",
+        message: firstMessage,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        status: "waiting",
+      },
+      {
+        id: "p2",
+        mode: "steer",
+        message: secondMessage,
+        createdAt: "2026-01-01T00:00:01.000Z",
+        status: "waiting",
+      },
+    ];
+    const stopAnswer = deferredResponse();
+    const removeDelete = deferredResponse();
+    const deletes: { id: string; box: string }[] = [];
+    const eventsStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"type":"state","live":true}\n\n'));
+      },
+    });
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages"))
+          return jsonResponse({ messages: [], ratings: [], rateableMessageIds: [] });
+        if (url.endsWith("/events"))
+          return new Response(eventsStream, {
+            headers: { "content-type": "text/event-stream" },
+          });
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url.endsWith("/pending")) return jsonResponse({ items: pendingRows });
+        if (url.includes("/pending/") && init?.method === "DELETE") {
+          const id = decodeURIComponent(url.split("/").at(-1)!);
+          const box = boxText();
+          deletes.push({ id, box });
+          if (id === "p1") return removeDelete.promise;
+          const message = pendingRows.find((row) => row.id === id)?.message;
+          pendingRows = pendingRows.filter((row) => row.id !== id);
+          return jsonResponse({ message });
+        }
+        if (url.endsWith("/stop")) {
+          pendingRows = pendingRows.map((row) => ({ ...row, status: "notSent" as const }));
+          return stopAnswer.promise;
+        }
+        return configResponse();
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    await mountChat();
+    await waitFor(
+      () => dom.container.querySelector(".stop-btn") !== null,
+    );
+    await act(async () => {
+      (dom.container.querySelector('.pending-input-remove[aria-label="Remove pending input"]') as HTMLElement).click();
+    });
+    await act(async () => {
+      (dom.container.querySelector(".stop-btn") as HTMLElement).click();
+    });
+    await act(async () => {
+      stopAnswer.resolve(
+        jsonResponse({
+          stopped: true,
+          settled: true,
+          notSent: [
+            { id: "p1", message: firstMessage },
+            { id: "p2", message: secondMessage },
+          ],
+        }),
+      );
+    });
+    await waitFor(() => boxText() === "second");
+    await waitFor(
+      () => deletes.some((entry) => entry.id === "p2"),
+    );
+    expect(deletes.map((entry) => entry.id)).toEqual(["p1", "p2"]);
+    expect(deletes.find((entry) => entry.id === "p2")?.box).toBe("second");
+    await act(async () => {
+      pendingRows = pendingRows.filter((row) => row.id !== "p1");
+      removeDelete.resolve(jsonResponse({ message: firstMessage }));
+    });
+    await waitFor(
+      () => dom.container.querySelector(".pending-inputs") === null,
+    );
+  });
+
+  test("a tapped row and a stop answer landing together both reach the box", async () => {
+    const encoder = new TextEncoder();
+    const rows = ["first", "second"].map((text, i) => ({
+      id: `p${i + 1}`,
+      mode: "steer" as const,
+      message: userMsg(`m${i + 1}`, text),
+      createdAt: `2026-01-01T00:00:0${i}.000Z`,
+      status: "waiting" as "waiting" | "notSent",
+    }));
+    let pendingRows = rows;
+    const stopAnswer = deferredResponse();
+    const tapDelete = deferredResponse();
+    const eventsStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"type":"state","live":true}\n\n'));
+      },
+    });
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages"))
+          return jsonResponse({ messages: [], ratings: [], rateableMessageIds: [] });
+        if (url.endsWith("/events"))
+          return new Response(eventsStream, {
+            headers: { "content-type": "text/event-stream" },
+          });
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url.endsWith("/pending")) return jsonResponse({ items: pendingRows });
+        if (url.includes("/pending/") && init?.method === "DELETE") {
+          const id = decodeURIComponent(url.split("/").at(-1)!);
+          pendingRows = pendingRows.filter((row) => row.id !== id);
+          if (id === "p1") return tapDelete.promise;
+          return jsonResponse({ message: rows[1]!.message });
+        }
+        if (url.endsWith("/stop")) return stopAnswer.promise;
+        return configResponse();
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    await mountChat();
+    await waitFor(() => dom.container.querySelector(".pending-input-edit") !== null);
+    await waitFor(() => dom.container.querySelector(".stop-btn") !== null);
+    await act(async () => {
+      (dom.container.querySelector(".pending-input-edit") as HTMLElement).click();
+    });
+    await act(async () => {
+      (dom.container.querySelector(".stop-btn") as HTMLElement).click();
+    });
+    await act(async () => {
+      stopAnswer.resolve(
+        jsonResponse({
+          stopped: true,
+          settled: true,
+          notSent: [{ id: "p2", message: rows[1]!.message }],
+        }),
+      );
+      tapDelete.resolve(jsonResponse({ message: rows[0]!.message }));
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+    await waitFor(() => pendingRows.length === 0);
+    expect(boxText().split("\n\n").sort()).toEqual(["first", "second"]);
+  });
+
+  test("Not sent rows load beside waiting rows and act the same on tap and ×", async () => {
+    const encoder = new TextEncoder();
+    const waitingRow = {
+      id: "w1",
+      mode: "followUp" as const,
+      message: {
+        id: "m1",
+        role: "user",
+        parts: [
+          { type: "text", text: "queued " },
+          {
+            type: "data-note",
+            data: { id: "note-1", title: "Budget", inline: true },
+          },
+          { type: "text", text: " text" },
+        ],
+      } as unknown as UIMessage,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      status: "waiting" as const,
+    };
+    const notSentOne = {
+      id: "n1",
+      mode: "steer" as const,
+      message: {
+        id: "m2",
+        role: "user",
+        parts: [
+          { type: "text", text: "lost " },
+          {
+            type: "data-attachment",
+            data: {
+              path: "/box/files/steer.png",
+              mediaType: "image/png",
+              filename: "steer.png",
+              size: 3,
+              inline: true,
+            },
+          },
+          { type: "text", text: " one" },
+        ],
+      } as unknown as UIMessage,
+      createdAt: "2026-01-01T00:00:01.000Z",
+      status: "notSent" as const,
+    };
+    const notSentTwo = {
+      id: "n2",
+      mode: "followUp" as const,
+      message: userMsg("m3", "lost two"),
+      createdAt: "2026-01-01T00:00:02.000Z",
+      status: "notSent" as const,
+    };
+    let pendingRows = [waitingRow, notSentOne, notSentTwo];
+    const deletes: string[] = [];
+    const eventsStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"type":"state","live":false}\n\n'));
+      },
+    });
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages"))
+          return jsonResponse({ messages: [], ratings: [], rateableMessageIds: [] });
+        if (url.endsWith("/events"))
+          return new Response(eventsStream, {
+            headers: { "content-type": "text/event-stream" },
+          });
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url.endsWith("/pending")) return jsonResponse({ items: pendingRows });
+        if (url.includes("/pending/") && init?.method === "DELETE") {
+          const id = decodeURIComponent(url.split("/").at(-1)!);
+          const message = pendingRows.find((row) => row.id === id)?.message;
+          pendingRows = pendingRows.filter((row) => row.id !== id);
+          deletes.push(id);
+          return jsonResponse({ message });
+        }
+        return configResponse();
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    await mountChat();
+    await waitFor(
+      () => dom.container.querySelectorAll("section.pending-inputs").length === 2,
+    );
+    const sections = dom.container.querySelectorAll("section.pending-inputs");
+    const waiting = sections[0]!;
+    const notSent = sections[1]!;
+    expect(waiting.getAttribute("aria-label")).toBe("Pending input");
+    expect(waiting.querySelector("h3")?.textContent).toBe("Pending input");
+    expect(waiting.textContent).toContain("queued [Budget] text");
+    expect(waiting.querySelector(".pending-input-mode")?.textContent).toBe("Queued");
+    expect(waiting.querySelector(".pending-input-edit")?.getAttribute("aria-label")).toBe(
+      "Edit queued input",
+    );
+    expect(notSent.getAttribute("aria-label")).toBe("Not sent");
+    expect(notSent.querySelector("h3")?.textContent).toBe("Not sent");
+    expect(notSent.textContent).toContain("lost [steer.png] one");
+    expect(notSent.querySelector(".pending-input-mode")).toBeNull();
+    expect(notSent.querySelector('.pending-input-edit[aria-label="Edit not sent message"]')).not.toBeNull();
+    expect(notSent.querySelector('.pending-input-remove[aria-label="Remove not sent message"]')).not.toBeNull();
+    await act(async () => {
+      (notSent.querySelector('.pending-input-edit[aria-label="Edit not sent message"]') as HTMLElement).click();
+    });
+    await waitFor(() => boxText() === "lost ☒ one");
+    await act(async () => {
+      (dom.container.querySelector('.pending-input-remove[aria-label="Remove not sent message"]') as HTMLElement).click();
+    });
+    await waitFor(() => deletes.includes("n2"));
+    expect(boxText()).toBe("lost ☒ one");
+    expect(
+      dom.container.querySelector('section[aria-label="Pending input"]')?.textContent,
+    ).toContain("queued [Budget] text");
+  });
+});
+
 
 describe("ChatView seed send (issue #412)", () => {
   const dom = mountDom();
@@ -2401,7 +3633,7 @@ describe("ChatView seed send (issue #412)", () => {
         }
         if (url.endsWith("/stop")) {
           stopCalls.push(`${init?.method ?? "GET"} ${url}`);
-          return jsonResponse({ stopped: true, settled: true });
+          return jsonResponse({ stopped: true, settled: true, notSent: [] });
         }
         return jsonResponse({
           model: "prov/model",
@@ -2421,12 +3653,6 @@ describe("ChatView seed send (issue #412)", () => {
           conversationId="app/chat-03"
           title={null}
           seed={[{ type: "text", text: "first!" }]}
-          staged={[]}
-          setStaged={() => {}}
-          stagedNotes={[]}
-          setStagedNotes={() => {}}
-          stagedSkills={[]}
-          setStagedSkills={() => {}}
           onSeeded={() => {}}
         />,
       ),
@@ -2505,12 +3731,6 @@ describe("ChatView seed send (issue #412)", () => {
           conversationId="app/chat-03"
           title={null}
           seed={[{ type: "text", text: "first!" }]}
-          staged={[]}
-          setStaged={() => {}}
-          stagedNotes={[]}
-          setStagedNotes={() => {}}
-          stagedSkills={[]}
-          setStagedSkills={() => {}}
           onSeeded={() => {}}
         />,
       ),
@@ -2575,12 +3795,6 @@ describe("ChatView seed send (issue #412)", () => {
           conversationId="app/chat-04"
           title={null}
           seed={[{ type: "text", text: "first!" }]}
-          staged={[]}
-          setStaged={() => {}}
-          stagedNotes={[]}
-          setStagedNotes={() => {}}
-          stagedSkills={[]}
-          setStagedSkills={() => {}}
           onSeeded={() => {}}
         />,
       ),
@@ -2633,12 +3847,6 @@ describe("ChatView seed send (issue #412)", () => {
           conversationId="app/chat-05"
           title={null}
           seed={null}
-          staged={[]}
-          setStaged={() => {}}
-          stagedNotes={[]}
-          setStagedNotes={() => {}}
-          stagedSkills={[]}
-          setStagedSkills={() => {}}
           onSeeded={() => {}}
         />,
       ),
@@ -2703,21 +3911,17 @@ describe("ChatView edit and branch", () => {
       });
     }
   };
-  const setText = async (ta: HTMLTextAreaElement, text: string) => {
+  const setText = async (target: HTMLElement, text: string) => {
+    const editor = boxView(target);
+    expect(editor).toBeDefined();
     await act(async () => {
-      ta.focus();
-      Object.getOwnPropertyDescriptor(
-        dom.win.HTMLTextAreaElement.prototype,
-        "value",
-      )!.set!.call(ta, text);
-      ta.dispatchEvent(
-        new dom.win.Event("input", { bubbles: true }) as unknown as Event,
-      );
-      ta.dispatchEvent(
-        new dom.win.KeyboardEvent("keyup", {
-          bubbles: true,
-          key: "e",
-        }) as unknown as Event,
+      editor!.focus();
+      editor!.dispatch(
+        editor!.state.tr.replaceWith(
+          1,
+          editor!.state.doc.content.size - 1,
+          text === "" ? [] : editor!.state.schema.text(text),
+        ),
       );
     });
   };
@@ -2737,12 +3941,6 @@ describe("ChatView edit and branch", () => {
           conversationId="app/meta-01"
           title={null}
           seed={null}
-          staged={[]}
-          setStaged={() => {}}
-          stagedNotes={[]}
-          setStagedNotes={() => {}}
-          stagedSkills={[]}
-          setStagedSkills={() => {}}
           onSeeded={() => {}}
         />,
       ),
@@ -2757,8 +3955,8 @@ describe("ChatView edit and branch", () => {
         new dom.win.Event("click", { bubbles: true }) as unknown as Event,
       );
     });
-    const ta = dom.container.querySelector<HTMLTextAreaElement>(
-      'textarea[aria-label="Edit message"]',
+    const ta = dom.container.querySelector<HTMLElement>(
+      '.message-box[aria-label="Edit message"]',
     )!;
     await setText(ta, text);
     const save = [...dom.container.querySelectorAll("button")].find((b) =>
@@ -2770,6 +3968,296 @@ describe("ChatView edit and branch", () => {
       );
     });
   };
+
+  test("edit moves and removes chips while preserving kept parts, with no note picker", async () => {
+    const chatPosts: { editMessageId?: string; message: UIMessage }[] = [];
+    const original: UIMessage = {
+      id: "u-inline-edit",
+      role: "user",
+      parts: [
+        { type: "text", text: "Look " },
+        { type: "data-note", data: { id: "n-old", title: "Budget", inline: true } },
+        { type: "text", text: " at " },
+        {
+          type: "data-attachment",
+          data: {
+            path: "attachments/report.pdf",
+            mediaType: "application/pdf",
+            filename: "report.pdf",
+            size: 3,
+            inline: true,
+          },
+        },
+        { type: "text", text: " please" },
+        { type: "data-context", data: { id: "ctx-1", keep: true } },
+        { type: "data-chat-note-notices", data: "Note pinned. Reading list." },
+      ],
+    };
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages")) {
+          return jsonResponse({
+            messages: [original],
+            ratings: [],
+            rateableMessageIds: [],
+          });
+        }
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url === "/api/app/chat") {
+          const body = JSON.parse(String(init?.body)) as {
+            editMessageId?: string;
+            message: UIMessage;
+          };
+          chatPosts.push(body);
+          return jsonResponse({ submitted: true });
+        }
+        return jsonResponse(configFallback());
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    await mountChat();
+    await settle(() => dom.container.querySelector(".msg.user .goblin-chip") !== null);
+    await act(async () => {
+      dom.container.querySelector<HTMLButtonElement>('button[aria-label="Edit message"]')?.click();
+    });
+    const editBox = dom.container.querySelector<HTMLElement>(".msg-edit .message-box");
+    const view = boxView(editBox);
+    expect(editBox).not.toBeNull();
+    expect(view).toBeDefined();
+    expect(editBox?.querySelectorAll(".goblin-chip")).toHaveLength(2);
+    let notePos: number | null = null;
+    view!.state.doc.descendants((node, pos) => {
+      if (node.type.name !== "goblinChip") return;
+      const chip = node.attrs.chip as { kind?: string; id?: string };
+      if (chip.kind === "note" && chip.id === "n-old") notePos = pos;
+    });
+    expect(notePos).not.toBeNull();
+    view!.dispatch(view!.state.tr.setSelection(NodeSelection.create(view!.state.doc, notePos!)));
+    const DT = (dom.win as unknown as { DataTransfer: typeof DataTransfer }).DataTransfer;
+    const CE = (dom.win as unknown as { ClipboardEvent: typeof ClipboardEvent }).ClipboardEvent;
+    const clipboard = new DT();
+    await act(async () => {
+      editBox!.dispatchEvent(
+        new CE("cut", { bubbles: true, cancelable: true, clipboardData: clipboard }) as unknown as Event,
+      );
+    });
+    expect(clipboard.getData("text/html")).toContain("data-goblin-chip");
+    view!.dispatch(view!.state.tr.setSelection(TextSelection.atEnd(view!.state.doc)));
+    await act(async () => {
+      editBox!.dispatchEvent(
+        new CE("paste", { bubbles: true, cancelable: true, clipboardData: clipboard }) as unknown as Event,
+      );
+    });
+    const fileChip = [...dom.container.querySelectorAll<HTMLElement>(".msg-edit .goblin-chip")].find(
+      (chip) => JSON.parse(chip.dataset.goblinChip ?? "{}").kind === "file",
+    );
+    expect(fileChip).not.toBeNull();
+    await act(async () => {
+      fileChip?.dispatchEvent(new dom.win.MouseEvent("click", { bubbles: true }) as unknown as Event);
+    });
+    const remove = [...dom.win.document.querySelectorAll('[role="dialog"] button')].find(
+      (button) => button.textContent === "Remove",
+    );
+    expect(remove).not.toBeNull();
+    await act(async () => (remove as unknown as { click(): void } | undefined)?.click());
+    expect(dom.container.querySelector('.msg-edit button[aria-label="Attach a note"]')).toBeNull();
+    await act(async () => {
+      dom.container.querySelector<HTMLButtonElement>(".msg-edit-actions .primary")?.click();
+    });
+    await settle(() => chatPosts.length > 0);
+    expect(chatPosts).toHaveLength(1);
+    expect(chatPosts[0]?.editMessageId).toBe("u-inline-edit");
+    expect(chatPosts[0]?.message.parts).toEqual([
+      { type: "text", text: "Look  at  please" },
+      { type: "data-note", data: { id: "n-old", title: "Budget", inline: true } },
+      { type: "data-context", data: { id: "ctx-1", keep: true } },
+    ]);
+  });
+
+  test("edit Save stays blocked during upload and reports its state", async () => {
+    let finishUpload!: (response: Response) => void;
+    const uploadPending = new Promise<Response>((resolve) => {
+      finishUpload = resolve;
+    });
+    let sends = 0;
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages")) {
+          return jsonResponse({
+            messages: [userMsg("u-upload", "original")],
+            ratings: [],
+            rateableMessageIds: [],
+          });
+        }
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url === "/api/app/attachments") return uploadPending;
+        if (url === "/api/app/chat") {
+          sends++;
+          return jsonResponse({ submitted: true });
+        }
+        return jsonResponse(configFallback());
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    await mountChat();
+    await settle(() => dom.container.querySelector(".msg.user") !== null);
+    await act(async () => {
+      dom.container.querySelector<HTMLButtonElement>('button[aria-label="Edit message"]')?.click();
+    });
+    const input = dom.container.querySelector<HTMLInputElement>('.msg-edit input[type="file"]');
+    expect(input).not.toBeNull();
+    Object.defineProperty(input!, "files", {
+      configurable: true,
+      value: [new dom.win.File(["file"], "new.pdf", { type: "application/pdf" })],
+    });
+    await act(async () => {
+      input!.dispatchEvent(new dom.win.Event("change", { bubbles: true }) as unknown as Event);
+    });
+    await settle(() => dom.container.querySelector(".msg-edit .goblin-chip.uploading") !== null);
+    expect(dom.container.querySelector('[role="status"]')?.textContent).toContain(
+      "Upload still running. Save when it finishes.",
+    );
+    expect(dom.container.querySelector<HTMLButtonElement>(".msg-edit-actions .primary")?.disabled).toBe(true);
+    expect(sends).toBe(0);
+    await act(async () => {
+      finishUpload(
+        jsonResponse({
+          ref: {
+            path: "attachments/new.pdf",
+            mediaType: "application/pdf",
+            filename: "new.pdf",
+            size: 4,
+          },
+        }),
+      );
+      await uploadPending;
+    });
+    await settle(() => dom.container.querySelector('[role="status"]') === null);
+    expect(sends).toBe(0);
+  });
+
+  test("Enter adds a line in the edit box and does not save", async () => {
+    let sends = 0;
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages")) {
+          return jsonResponse({
+            messages: [userMsg("u-enter-edit", "line one")],
+            ratings: [],
+            rateableMessageIds: [],
+          });
+        }
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url === "/api/app/chat") {
+          sends++;
+          return jsonResponse({ submitted: true });
+        }
+        return jsonResponse(configFallback());
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    await mountChat();
+    await settle(() => dom.container.querySelector(".msg.user") !== null);
+    await act(async () => {
+      dom.container.querySelector<HTMLButtonElement>('button[aria-label="Edit message"]')?.click();
+    });
+    const editBox = dom.container.querySelector<HTMLElement>(".msg-edit .message-box");
+    const view = boxView(editBox);
+    expect(view).toBeDefined();
+    await act(async () => {
+      editBox?.dispatchEvent(
+        new dom.win.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }) as unknown as Event,
+      );
+    });
+    expect(view?.state.doc.childCount).toBe(2);
+    expect(view?.state.doc.textContent).toBe("line one");
+    expect(sends).toBe(0);
+  });
+
+  test("Escape cancels edit without changing the sent message", async () => {
+    let sends = 0;
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages")) {
+          return jsonResponse({
+            messages: [userMsg("u-escape", "original")],
+            ratings: [],
+            rateableMessageIds: [],
+          });
+        }
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url === "/api/app/chat") {
+          sends++;
+          return jsonResponse({ submitted: true });
+        }
+        return jsonResponse(configFallback());
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    await mountChat();
+    await settle(() => dom.container.querySelector(".msg.user") !== null);
+    await act(async () => {
+      dom.container.querySelector<HTMLButtonElement>('button[aria-label="Edit message"]')?.click();
+    });
+    const editor = dom.container.querySelector(".msg-edit .message-box")!;
+    await setText(editor as HTMLElement, "changed draft");
+    await act(async () => {
+      editor.dispatchEvent(
+        new dom.win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }) as unknown as Event,
+      );
+    });
+    expect(dom.container.querySelector(".msg-edit")).toBeNull();
+    expect(dom.container.querySelector(".msg.user")?.textContent).toContain("original");
+    expect(dom.container.querySelector(".msg.user")?.textContent).not.toContain("changed draft");
+    expect(sends).toBe(0);
+  });
+
+  test("Escape in a quote comment closes only the comment and keeps the message edit", async () => {
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages")) return jsonResponse({
+          messages: [userMsg("u-quote-edit", "original")],
+          ratings: [],
+          rateableMessageIds: [],
+        });
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        return jsonResponse(configFallback());
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    await mountChat();
+    await settle(() => dom.container.querySelector(".msg.user") !== null);
+    await act(async () => {
+      dom.container.querySelector<HTMLButtonElement>('button[aria-label="Edit message"]')?.click();
+    });
+    const editor = dom.container.querySelector<HTMLElement>('[aria-label="Edit message"]');
+    if (editor === null) throw new Error("No message editor");
+    await setText(editor, "unsaved message edit");
+    const clipboard = new dom.win.DataTransfer();
+    clipboard.setData("text/html", `<span data-goblin-chip='{"kind":"quote","id":"q1","text":"earlier reply","speaker":"assistant"}'>earlier reply</span>`);
+    await act(async () => {
+      editor.dispatchEvent(new dom.win.ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: clipboard }) as unknown as Event);
+    });
+    await act(async () => {
+      editor.querySelector<HTMLButtonElement>('[aria-label="Add quote comment"]')?.click();
+    });
+    const field = dom.win.document.querySelector('textarea[aria-label="Quote comment"]');
+    if (field === null) throw new Error("No quote comment field");
+    await act(async () => {
+      const enter = new dom.win.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+      field.dispatchEvent(enter);
+      expect(enter.defaultPrevented).toBe(false);
+      field.dispatchEvent(new dom.win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(dom.container.querySelector(".msg-edit")?.textContent ?? "").toContain("unsaved message edit");
+    expect(editor.querySelectorAll(".goblin-chip")).toHaveLength(1);
+    expect(dom.win.document.querySelector('textarea[aria-label="Quote comment"]')).toBeNull();
+  });
 
   test("edit opens the bubble editor, confirms the dropped tail, and sends the durable id", async () => {
     const chatPosts: {
@@ -2838,12 +4326,6 @@ describe("ChatView edit and branch", () => {
           conversationId="app/meta-01"
           title={null}
           seed={null}
-          staged={[]}
-          setStaged={() => {}}
-          stagedNotes={[]}
-          setStagedNotes={() => {}}
-          stagedSkills={[]}
-          setStagedSkills={() => {}}
           onSeeded={() => {}}
         />,
       ),
@@ -2861,10 +4343,10 @@ describe("ChatView edit and branch", () => {
         new dom.win.Event("click", { bubbles: true }) as unknown as Event,
       );
     });
-    const ta = dom.container.querySelector<HTMLTextAreaElement>(
-      'textarea[aria-label="Edit message"]',
+    const ta = dom.container.querySelector<HTMLElement>(
+      '.message-box[aria-label="Edit message"]',
     )!;
-    expect(ta.value).toBe("hello");
+    expect(ta.textContent).toBe("hello");
     await setText(ta, "hello, edited");
     const save = [...dom.container.querySelectorAll("button")].find((b) =>
       b.textContent?.includes("save & resend"),
@@ -3179,12 +4661,6 @@ describe("ChatView edit and branch", () => {
           conversationId="app/meta-01"
           title={null}
           seed={null}
-          staged={[]}
-          setStaged={() => {}}
-          stagedNotes={[]}
-          setStagedNotes={() => {}}
-          stagedSkills={[]}
-          setStagedSkills={() => {}}
           onSeeded={() => {}}
         />,
       ),
@@ -3199,8 +4675,8 @@ describe("ChatView edit and branch", () => {
           new dom.win.Event("click", { bubbles: true }) as unknown as Event,
         );
     });
-    const ta = dom.container.querySelector<HTMLTextAreaElement>(
-      'textarea[aria-label="Edit message"]',
+    const ta = dom.container.querySelector<HTMLElement>(
+      '.message-box[aria-label="Edit message"]',
     )!;
     await setText(ta, "only message, edited");
     const save = [...dom.container.querySelectorAll("button")].find((b) =>
@@ -3258,12 +4734,6 @@ describe("ChatView edit and branch", () => {
           conversationId="app/meta-01"
           title={null}
           seed={null}
-          staged={[]}
-          setStaged={() => {}}
-          stagedNotes={[]}
-          setStagedNotes={() => {}}
-          stagedSkills={[]}
-          setStagedSkills={() => {}}
           onSeeded={() => {}}
           onBranched={(id) => opened.push(id)}
         />,
@@ -3322,12 +4792,6 @@ describe("ChatView edit and branch", () => {
           conversationId="app/meta-01"
           title={null}
           seed={null}
-          staged={[]}
-          setStaged={() => {}}
-          stagedNotes={[]}
-          setStagedNotes={() => {}}
-          stagedSkills={[]}
-          setStagedSkills={() => {}}
           onSeeded={() => {}}
           onBranched={() => {
             opened += 1;
@@ -3395,12 +4859,6 @@ describe("ChatView paged history", () => {
           conversationId="app/paged-01"
           title={null}
           seed={null}
-          staged={[]}
-          setStaged={() => {}}
-          stagedNotes={[]}
-          setStagedNotes={() => {}}
-          stagedSkills={[]}
-          setStagedSkills={() => {}}
           onSeeded={() => {}}
         />,
       ),
@@ -3521,37 +4979,6 @@ describe("ChatView paged history", () => {
     await mountChat();
     await settle(() => msgTexts().join(" ").includes("only question"));
     expect(dom.container.querySelector(".load-older")).toBeNull();
-  });
-});
-
-describe("editedParts", () => {
-  test("replaces the text and keeps every non-text part", () => {
-    const message: UIMessage = {
-      id: "u1",
-      role: "user",
-      parts: [
-        { type: "text", text: "old" },
-        { type: "data-note", data: { id: "n1" } },
-        { type: "text", text: "second paragraph" },
-      ],
-    };
-    const parts = editedParts(message, "new words");
-    expect(parts).toEqual([
-      { type: "text", text: "new words" },
-      { type: "data-note", data: { id: "n1" } },
-    ]);
-  });
-
-  test("inserts the text when the message carried none", () => {
-    const message = {
-      id: "u1",
-      role: "user",
-      parts: [{ type: "data-note", data: { id: "n1" } }],
-    } as unknown as UIMessage;
-    expect(editedParts(message, "typed")[0]).toEqual({
-      type: "text",
-      text: "typed",
-    });
   });
 });
 
@@ -3801,12 +5228,6 @@ describe("FoldMark", () => {
           conversationId="app/chat-01"
           title={null}
           seed={null}
-          staged={[]}
-          setStaged={() => {}}
-          stagedNotes={[]}
-          setStagedNotes={() => {}}
-          stagedSkills={[]}
-          setStagedSkills={() => {}}
           onSeeded={() => {}}
         />,
       ),
@@ -3835,116 +5256,6 @@ describe("FoldMark", () => {
     expect(foldAt).toBeGreaterThan(0);
     expect(order[foldAt - 1]).toContain("earliest answer");
     expect(order[foldAt + 1]).toContain("fresh question");
-  });
-});
-
-// The note picker is a floating panel — an outside press or Escape
-// puts it away; a press on the panel or its opener does not (the
-// opener's own click does the toggling).
-describe("NotePicker dismissal", () => {
-  const dom = mountDom();
-
-  const jsonResponse = (body: unknown, status = 200): Response =>
-    new Response(JSON.stringify(body), {
-      status,
-      headers: { "content-type": "application/json" },
-    });
-
-  test("an outside press closes it; the panel and its opener are exempt", async () => {
-    globalThis.fetch = Object.assign(
-      async (input: RequestInfo | URL) => {
-        const url =
-          typeof input === "string"
-            ? input
-            : input instanceof URL
-              ? input.href
-              : input.url;
-        if (url.startsWith("/api/app/notes"))
-          return jsonResponse({ notes: [], truncated: false });
-        if (url.endsWith("/messages"))
-          return jsonResponse({
-            messages: [],
-            ratings: [],
-            rateableMessageIds: [],
-          });
-        return new Response(JSON.stringify({ error: "unexpected" }), {
-          status: 404,
-        });
-      },
-      { preconnect: dom.realFetch.preconnect },
-    );
-    dom.root = createRoot(dom.container);
-    await act(async () =>
-      dom.root?.render(
-        <ChatView
-          token={null}
-          conversationId="app/chat-01"
-          title={null}
-          seed={null}
-          staged={[]}
-          setStaged={() => {}}
-          stagedNotes={[]}
-          setStagedNotes={() => {}}
-          stagedSkills={[]}
-          setStagedSkills={() => {}}
-          onSeeded={() => {}}
-        />,
-      ),
-    );
-    const opener = () =>
-      dom.container.querySelector(
-        "button[aria-label='Attach a note']",
-      ) as HTMLButtonElement | null;
-    for (let i = 0; i < 100 && opener() === null; i++) {
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 15));
-      });
-    }
-    const pick = () => dom.container.querySelector(".note-pick");
-
-    await act(async () => {
-      opener()!.click();
-    });
-    expect(pick()).not.toBeNull();
-
-    // Inside the panel is not outside.
-    await act(() =>
-      pick()!
-        .querySelector("input")!
-        .dispatchEvent(
-          new dom.win.Event("pointerdown", {
-            bubbles: true,
-          }) as unknown as Event,
-        ),
-    );
-    expect(pick()).not.toBeNull();
-
-    // The opener's press is exempt — its click does the toggling.
-    await act(() =>
-      opener()!.dispatchEvent(
-        new dom.win.Event("pointerdown", { bubbles: true }) as unknown as Event,
-      ),
-    );
-    expect(pick()).not.toBeNull();
-
-    await act(() =>
-      dom.win.document.body.dispatchEvent(
-        new dom.win.Event("pointerdown", { bubbles: true }),
-      ),
-    );
-    expect(pick()).toBeNull();
-
-    // Escape puts it away too.
-    await act(async () => {
-      opener()!.click();
-    });
-    expect(pick()).not.toBeNull();
-    await act(() =>
-      dom.win.document.dispatchEvent(
-        new dom.win.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
-      ),
-    );
-    expect(pick()).toBeNull();
   });
 });
 
@@ -4058,41 +5369,6 @@ describe("rewindTranscript", () => {
   });
 });
 
-describe("appendQuote", () => {
-  test("an empty draft becomes the blockquote plus room to reply", () => {
-    expect(appendQuote("", "AGENTS.md is capped")).toBe(
-      "> AGENTS.md is capped\n\n",
-    );
-  });
-
-  test("quotes stack with a blank line between them and the reply", () => {
-    expect(appendQuote("> first\n\nabout that", "second")).toBe(
-      "> first\n\nabout that\n\n> second\n\n",
-    );
-  });
-
-  test("multi-line selections quote every line", () => {
-    expect(appendQuote("", "line one\n\nline two")).toBe(
-      "> line one\n>\n> line two\n\n",
-    );
-  });
-
-  // The annotation line above the block is the proven #182 layout —
-  // memory extraction and Goblin in chat both read whose words the
-  // quote holds.
-  test("an assistant quote names Goblin above the block (#182)", () => {
-    expect(appendQuote("", "deploy on friday", "assistant")).toBe(
-      "[quoting Goblin's earlier reply]\n> deploy on friday\n\n",
-    );
-  });
-
-  test("an operator self-quote names the operator, not Goblin (#182)", () => {
-    expect(appendQuote("", "my earlier words", "user")).toBe(
-      "[quoting the operator's earlier message]\n> my earlier words\n\n",
-    );
-  });
-});
-
 // Speaker attribution rides on the message bubble's class — the QuoteFab
 // resolves it from the selection's position in the transcript DOM (#182).
 describe("quoteSpeaker (happy-dom)", () => {
@@ -4123,6 +5399,105 @@ describe("quoteSpeaker (happy-dom)", () => {
     dom.container.appendChild(bare);
     expect(quoteSpeaker(bare)).toBeNull();
     expect(quoteSpeaker(null)).toBeNull();
+  });
+});
+
+describe("QuoteFab source id (happy-dom)", () => {
+  const dom = mountDom();
+  test("onQuote receives the selected bubble's message id", async () => {
+    const transcript = document.createElement("div");
+    transcript.getBoundingClientRect = () => new dom.win.DOMRect(0, 0, 320, 500);
+    const fabHost = document.createElement("div");
+    dom.container.append(transcript, fabHost);
+    const bubble = document.createElement("div");
+    bubble.className = "msg assistant";
+    bubble.setAttribute("data-message-id", "reply-7");
+    const text = document.createTextNode("selected words");
+    bubble.appendChild(text);
+    transcript.appendChild(bubble);
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    const rangePrototype = dom.win.Range.prototype;
+    const originalGetClientRects = Object.getOwnPropertyDescriptor(rangePrototype, "getClientRects");
+    Object.defineProperty(rangePrototype, "getClientRects", {
+      configurable: true,
+      value: () => [{ left: 10, right: 90, top: 10, bottom: 30, width: 80, height: 20 }],
+    });
+    document.getSelection()?.removeAllRanges();
+    document.getSelection()?.addRange(range);
+    const calls: unknown[][] = [];
+    const ref = { current: transcript };
+    try {
+      await act(async () => {
+        dom.root = createRoot(fabHost);
+        dom.root.render(<QuoteFab root={ref} onQuote={(...args) => calls.push(args)} />);
+      });
+      await act(async () => {
+        document.dispatchEvent(new Event("selectionchange"));
+      });
+      const button = fabHost.querySelector(".quote-fab") as HTMLButtonElement | null;
+      expect(button).not.toBeNull();
+      await act(async () => { button?.click(); });
+      expect(calls).toEqual([["selected words", "assistant", "reply-7"]]);
+    } finally {
+      if (originalGetClientRects === undefined) delete (rangePrototype as unknown as { getClientRects?: unknown }).getClientRects;
+      else Object.defineProperty(rangePrototype, "getClientRects", originalGetClientRects);
+    }
+  });
+
+  test("a bottom-edge touch quote waits for the gesture and selection changes to settle before docking", async () => {
+    const transcript = document.createElement("div");
+    const fabHost = document.createElement("div");
+    const isDocked = () => fabHost.querySelector("[data-docked]") !== null;
+    transcript.getBoundingClientRect = () => new dom.win.DOMRect(0, 0, 320, isDocked() ? 464 : 500);
+    const text = document.createTextNode("adjusting the selection");
+    transcript.append(text);
+    dom.container.append(transcript, fabHost);
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    const rangePrototype = dom.win.Range.prototype;
+    const originalGetClientRects = Object.getOwnPropertyDescriptor(rangePrototype, "getClientRects");
+    Object.defineProperty(rangePrototype, "getClientRects", {
+      configurable: true,
+      value: () => [new dom.win.DOMRect(10, 460, 180, 20)],
+    });
+    const touch = (type: "touchstart" | "touchend") => {
+      const event = new Event(type, { bubbles: true });
+      Object.defineProperty(event, "touches", { value: type === "touchstart" ? [{}] : [] });
+      transcript.dispatchEvent(event);
+    };
+    const ref = { current: transcript };
+    try {
+      await act(async () => {
+        dom.root = createRoot(fabHost);
+        dom.root.render(<QuoteFab root={ref} onQuote={() => {}} />);
+      });
+      const dock = fabHost.querySelector<HTMLElement>(".quote-dock");
+      if (dock === null) throw new Error("No quote dock");
+      dock.getBoundingClientRect = () => isDocked()
+        ? new dom.win.DOMRect(0, 464, 320, 36)
+        : new dom.win.DOMRect(0, 500, 320, 0);
+      await act(async () => {
+        touch("touchstart");
+        document.getSelection()?.addRange(range);
+        document.dispatchEvent(new Event("selectionchange"));
+      });
+      expect(isDocked()).toBe(false);
+      await act(async () => { await Bun.sleep(250); });
+      expect(isDocked()).toBe(false);
+      expect(transcript.scrollTop).toBe(0);
+      await act(async () => {
+        touch("touchend");
+        document.dispatchEvent(new Event("selectionchange"));
+      });
+      expect(isDocked()).toBe(false);
+      await act(async () => { await Bun.sleep(250); });
+      expect(isDocked()).toBe(true);
+      expect(transcript.scrollTop).toBe(22);
+    } finally {
+      if (originalGetClientRects === undefined) Reflect.deleteProperty(rangePrototype, "getClientRects");
+      else Object.defineProperty(rangePrototype, "getClientRects", originalGetClientRects);
+    }
   });
 });
 
@@ -4178,6 +5553,46 @@ describe("AttachmentChip download failure", () => {
 describe("AttachmentChip audio", () => {
   const dom = mountDom();
 
+  test("a repeated inline image keeps one thumbnail below the prose", async () => {
+    const seen: string[] = [];
+    globalThis.fetch = ((input: RequestInfo | URL) => {
+      seen.push(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+      return Promise.resolve(
+        new Response(new Blob([new Uint8Array([1, 2, 3])], { type: "image/png" }), {
+          headers: { "content-type": "image/png" },
+        }),
+      );
+    }) as typeof fetch;
+    const attachment = {
+      type: "data-attachment",
+      data: {
+        path: "attachments/a.png",
+        mediaType: "image/png",
+        filename: "a.png",
+        size: 3,
+        inline: true,
+      },
+    };
+    dom.root = createRoot(dom.container);
+    await act(async () => {
+      dom.root?.render(
+        <MessageParts
+          parts={[
+            { type: "text", text: "see " },
+            attachment,
+            { type: "text", text: " and " },
+            attachment,
+          ] as UIMessage["parts"]}
+          token={null}
+        />,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(dom.container.querySelectorAll("p .goblin-chip")).toHaveLength(2);
+    expect(dom.container.querySelectorAll(".attachment img")).toHaveLength(1);
+    expect(seen).toEqual(["/api/app/attachments/a.png"]);
+  });
+
   test("a stored voice note renders an inline player", async () => {
     const seen: string[] = [];
     globalThis.fetch = ((input: RequestInfo | URL) => {
@@ -4222,6 +5637,60 @@ describe("AttachmentChip audio", () => {
     expect(player?.getAttribute("controls")).not.toBeNull();
     expect(player?.getAttribute("src")).toContain("blob:");
     expect(seen[0]).toContain("/api/app/attachments/voice-1-voice-note.ogg");
+  });
+});
+
+describe("MessageParts private key request", () => {
+  const dom = mountDom();
+
+  test("a copied request has no form in a branch, including while its scope is checked", async () => {
+    const id = "76d21304-dcc0-41a5-a3ff-36dae1147a2c";
+    const parts: UIMessage["parts"] = [{
+      type: "tool-request_secret",
+      toolCallId: "key-call",
+      state: "output-available",
+      input: { name: "Weather service" },
+      output: { id },
+    }];
+    const branchStatus = Promise.withResolvers<Response>();
+    const calls: { conversationId: string | null; method: string; body: string }[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://127.0.0.1");
+      if (url.pathname === "/api/app/attention") return Response.json({ items: [], unavailable: [] });
+      expect(url.pathname).toBe(`/api/app/task-secrets/${id}`);
+      const conversationId = url.searchParams.get("conversationId");
+      calls.push({ conversationId, method: init?.method ?? "GET", body: String(init?.body ?? "") });
+      if (conversationId === "app/branch") return branchStatus.promise;
+      return Response.json({ state: init?.method === "POST" ? "dismissed" : "open" });
+    }) as typeof fetch;
+    dom.root = createRoot(dom.container);
+    const render = (conversationId: string) => act(async () => {
+      dom.root?.render(withLive(<MessageParts parts={parts} conversationId={conversationId} />));
+    });
+
+    await render("app/original");
+    expect(dom.container.querySelector('input[type="password"]')).not.toBeNull();
+    await render("app/branch");
+    expect(dom.container.querySelector("form, button")).toBeNull();
+    await act(async () => {
+      branchStatus.resolve(Response.json({ code: "other-chat", error: "This request belongs to another chat." }, { status: 403 }));
+    });
+    expect(dom.container.textContent).toContain("This request belongs to another chat.");
+    expect(dom.container.querySelector("form, button")).toBeNull();
+    expect(calls).toEqual([
+      { conversationId: "app/original", method: "GET", body: "" },
+      { conversationId: "app/branch", method: "GET", body: "" },
+    ]);
+
+    await render("app/original");
+    const dismiss = dom.container.querySelector(".secret-request .ask-dismiss");
+    expect(dismiss).not.toBeNull();
+    await act(async () => {
+      dismiss?.dispatchEvent(new dom.win.MouseEvent("click", { bubbles: true }) as unknown as Event);
+    });
+    expect(calls.filter((call) => call.method === "POST")).toEqual([
+      { conversationId: "app/original", method: "POST", body: '{"action":"dismiss"}' },
+    ]);
   });
 });
 
@@ -4897,12 +6366,6 @@ describe("composer model knob (happy-dom)", () => {
           conversationId="app/chat-01"
           title={null}
           seed={null}
-          staged={[]}
-          setStaged={() => {}}
-          stagedNotes={[]}
-          setStagedNotes={() => {}}
-          stagedSkills={[]}
-          setStagedSkills={() => {}}
           onSeeded={() => {}}
         />,
       ),
@@ -5128,12 +6591,6 @@ describe("composer staged memory toggle (happy-dom)", () => {
           token={null}
           draftScope="new"
           busy={false}
-          staged={[]}
-          setStaged={() => {}}
-          stagedNotes={[]}
-          setStagedNotes={() => {}}
-          stagedSkills={[]}
-          setStagedSkills={() => {}}
           stagedMemory={stagedMemory}
           onStagedMemoryToggle={(v) => {
             toggled = v;
@@ -5169,10 +6626,10 @@ describe("composer staged memory toggle (happy-dom)", () => {
     expect(toggled()).toBe(true);
   });
 
-  test("a memory-off project locks the toggle excluded and disabled", async () => {
-    const toggled = await mount({ excluded: true, locked: true });
-    expect(knob()?.textContent).toBe("memory off");
-    expect(knob()?.getAttribute("title")).toBe("This project's memory is off");
+  test("the waiting composer cannot change memory before the chat starts", async () => {
+    const toggled = await mount({ excluded: false, locked: true });
+    expect(knob()?.textContent).toBe("memory on");
+    expect(knob()?.getAttribute("title")).toBe("Memory settings are available after the chat starts");
     expect((knob() as HTMLButtonElement | null)?.disabled).toBe(true);
     await click(knob());
     expect(toggled()).toBeNull();
@@ -5186,6 +6643,17 @@ describe("composer staged memory toggle (happy-dom)", () => {
 // it is.
 describe("composer focus stealing", () => {
   const dom = mountDom();
+  const boxViewOf = () => {
+    const el = dom.container.querySelector(".message-box-wrap");
+    return el === null ? undefined : boxView(el);
+  };
+  const typeInto = async (text: string) => {
+    const v = boxViewOf();
+    await act(async () => {
+      v?.focus();
+      v?.dispatch(v.state.tr.insertText(text));
+    });
+  };
 
   const jsonResponse = (body: unknown, status = 200): Response =>
     new Response(JSON.stringify(body), {
@@ -5300,12 +6768,6 @@ describe("composer focus stealing", () => {
           conversationId="app/focus-01"
           title={null}
           seed={null}
-          staged={[]}
-          setStaged={() => {}}
-          stagedNotes={[]}
-          setStagedNotes={() => {}}
-          stagedSkills={[]}
-          setStagedSkills={() => {}}
           onSeeded={() => {}}
         />,
       ),
@@ -5314,26 +6776,9 @@ describe("composer focus stealing", () => {
       () => dom.container.textContent?.includes("done once") ?? false,
     );
   };
-  const composerTa = () =>
-    dom.container.querySelector<HTMLTextAreaElement>("form.composer textarea");
+  const composerTa = () => boxViewOf()?.dom;
   const typeAgain = async () => {
-    const ta = composerTa()!;
-    await act(async () => {
-      ta.focus();
-      Object.getOwnPropertyDescriptor(
-        dom.win.HTMLTextAreaElement.prototype,
-        "value",
-      )!.set!.call(ta, "again");
-      ta.dispatchEvent(
-        new dom.win.Event("input", { bubbles: true }) as unknown as Event,
-      );
-      ta.dispatchEvent(
-        new dom.win.KeyboardEvent("keyup", {
-          bubbles: true,
-          key: "e",
-        }) as unknown as Event,
-      );
-    });
+    await typeInto("again");
   };
   const submitAgain = async () => {
     await act(async () => {
@@ -5356,7 +6801,7 @@ describe("composer focus stealing", () => {
     installFetch();
     await mountThread();
     expect(composerTa()).toBeTruthy();
-    expect(document.activeElement).toBe(composerTa());
+    expect(document.activeElement).toBe(composerTa() ?? null);
   });
 
   test("a settled turn re-claims focus after it drifted to a control", async () => {
@@ -5379,7 +6824,7 @@ describe("composer focus stealing", () => {
     await settle(
       () => dom.container.textContent?.includes("done twice") ?? false,
     );
-    expect(document.activeElement).toBe(composerTa());
+    expect(document.activeElement).toBe(composerTa() ?? null);
   });
 
   test("a foreign text entry keeps its focus — the steal never fights typing", async () => {
@@ -5420,7 +6865,7 @@ describe("composer focus stealing", () => {
     await act(async () => {
       window.dispatchEvent(new dom.win.Event("focus") as unknown as Event);
     });
-    expect(document.activeElement).toBe(composerTa());
+    expect(document.activeElement).toBe(composerTa() ?? null);
   });
 
   test("a foreign text entry survives the foreground return", async () => {
@@ -5503,7 +6948,7 @@ describe("composer focus stealing", () => {
     veil.setAttribute("role", "dialog");
     document.body.appendChild(veil);
     await mountThread();
-    expect(document.activeElement).not.toBe(composerTa());
+    expect(document.activeElement).not.toBe(composerTa() ?? null);
   });
 
   test("phone widths never steal — the keyboard stays closed", async () => {
@@ -5516,7 +6961,7 @@ describe("composer focus stealing", () => {
     installFetch();
     await mountThread();
     expect(composerTa()).toBeTruthy();
-    expect(document.activeElement).not.toBe(composerTa());
+    expect(document.activeElement).not.toBe(composerTa() ?? null);
   });
 });
 
@@ -5571,12 +7016,6 @@ describe("user message runs", () => {
           conversationId="app/runs-01"
           title={null}
           seed={null}
-          staged={[]}
-          setStaged={() => {}}
-          stagedNotes={[]}
-          setStagedNotes={() => {}}
-          stagedSkills={[]}
-          setStagedSkills={() => {}}
           onSeeded={() => {}}
         />,
       );

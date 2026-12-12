@@ -7,9 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
-  type Dispatch,
   type ReactNode,
-  type SetStateAction,
 } from "react";
 import { useChat } from "@ai-sdk/react";
 import {
@@ -25,15 +23,26 @@ import { useConfirm } from "./confirm.tsx";
 import { Outline } from "./Outline.tsx";
 import { usePhoneWidth } from "./usePhoneWidth.ts";
 import { DocViewerProvider } from "./docview.tsx";
-import { hasUiPart, MessageParts } from "./chat/MessageParts.tsx";
+import { NoteConversationContext } from "./markdown.tsx";
+import { copyInlineSelection, hasUiPart, MessageParts } from "./chat/MessageParts.tsx";
 import { placeSentMedia } from "./chat/sentMedia.ts";
 import { useTranscriptFollow } from "./chat/useTranscriptFollow.ts";
 import { QuoteFab, type QuoteSpeaker } from "./chat/QuoteFab.tsx";
 import { Composer } from "./chat/Composer.tsx";
-import type { StagedNote, StagedSkill, StagedUpload } from "./chat/staged.ts";
+import { SkillPickerSheet } from "./SkillPickerSheet.tsx";
+import {
+  draftFromMessages,
+  draftToParts,
+  isEmptyDraft,
+  uploadState,
+  type Chip,
+  type Draft,
+} from "./chat/draft.ts";
+import { MessageBox, type MessageBoxHandle } from "./chat/MessageBox.tsx";
+import { useAttachments } from "./chat/useAttachments.ts";
+import { useSkillStaging } from "./chat/useSkillStaging.ts";
 import {
   ActionBar,
-  editedParts,
   FoldMark,
   foldStartExcerpt,
   MetaLine,
@@ -58,8 +67,11 @@ import { ResumeGate } from "./chat/resumeGate.ts";
 import { makeSseParser } from "./sse.ts";
 import { useLiveStoreOrNull } from "./useLive.tsx";
 import { useReplyRatings } from "./chat/useReplyRatings.ts";
+import { androidPushBridge } from "./androidPush.ts";
 import { WorkHeader } from "./chat/WorkHeader.tsx";
 import { LiveWork } from "./chat/LiveWork.tsx";
+import { HandoverCard } from "./chat/HandoverCard.tsx";
+import { HANDOVER_OPERATOR_PART, HANDOVER_STOP_PART, HANDOVER_WORK_PART, isHandoverCard } from "../../src/handover-message.ts";
 
 // ---------- the chat ----------
 
@@ -67,6 +79,7 @@ import { LiveWork } from "./chat/LiveWork.tsx";
 // the notification carries the answer's first line. Permission is
 // requested once, from the send path's user gesture.
 function notifyDone(title: string, text: string) {
+  if (androidPushBridge() !== undefined) return;
   if (document.visibilityState !== "hidden") return;
   if (
     typeof Notification === "undefined" ||
@@ -81,6 +94,7 @@ function notifyDone(title: string, text: string) {
   }
 }
 function askNotifyPermission() {
+  if (androidPushBridge() !== undefined) return;
   if (
     typeof Notification === "undefined" ||
     Notification.permission !== "default"
@@ -165,24 +179,144 @@ export function rewindTranscript(
   return messages.slice(0, index + (event.replacedBy === event.messageId ? 1 : 0));
 }
 
+interface EditingMessage {
+  id: string;
+  draft: Draft;
+  kept: UIMessage["parts"];
+}
+
+function EditMessageBox({
+  editing,
+  token,
+  busy,
+  onDraftChange,
+  onSave,
+  onCancel,
+  onOpenNote,
+}: {
+  editing: EditingMessage;
+  token: string | null;
+  busy: boolean;
+  onDraftChange: (draft: Draft) => void;
+  onSave: () => void;
+  onCancel: () => void;
+  onOpenNote?: ((id: string) => void) | undefined;
+}) {
+  const editRef = useRef<HTMLDivElement | null>(null);
+  const boxRef = useRef<MessageBoxHandle | null>(null);
+  useEffect(() => {
+    boxRef.current?.focus("end");
+  }, []);
+  const insertChips = useCallback((chips: Chip[]) => {
+    boxRef.current?.insertChips(chips);
+  }, []);
+  const dropTarget = useCallback((target: EventTarget | null) => {
+    const root = editRef.current;
+    return root !== null && target !== null && root.contains(target as Node);
+  }, []);
+  const { fileInput, pickFile, uploadErrors, noteUploadError } = useAttachments({
+    token,
+    busy: false,
+    onSend: () => false,
+    insertChips,
+    dropTarget,
+  });
+  const { skillPickerOpen, setSkillPickerOpen, stageSkill } = useSkillStaging({ insertChips });
+  const currentUploadState = uploadState(editing.draft);
+  return (
+    <div
+      className="msg-edit"
+      data-message-edit
+      ref={editRef}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          onCancel();
+        }
+      }}
+    >
+      <input
+        ref={fileInput}
+        type="file"
+        hidden
+        multiple
+        onChange={(event) => {
+          for (const file of Array.from(event.target.files ?? [])) void pickFile(file);
+          event.target.value = "";
+        }}
+      />
+      <MessageBox
+        ref={boxRef}
+        initial={editing.draft}
+        onChange={onDraftChange}
+        onFiles={(files) => files.forEach((file) => void pickFile(file))}
+        onOpenNote={onOpenNote}
+        onUploadFailed={noteUploadError}
+        token={token}
+        ariaLabel="Edit message"
+        placeholder="Edit message"
+      />
+      <div className="msg-edit-tools">
+        <button type="button" aria-label="Attach a file" onClick={() => fileInput.current?.click()}>
+          file
+        </button>
+        <button type="button" aria-label="Add a skill" onClick={() => setSkillPickerOpen(true)}>
+          skill
+        </button>
+      </div>
+      {uploadErrors.map((message) => (
+        <div key={message} className="error" role="alert">
+          {message}
+        </div>
+      ))}
+      {currentUploadState !== "ready" && (
+        <div className="composer-note" role="status">
+          Upload still running. Save when it finishes.
+        </div>
+      )}
+      <div className="msg-edit-actions">
+        <button type="button" onClick={onCancel}>cancel</button>
+        <button
+          type="button"
+          className="primary"
+          onClick={onSave}
+          disabled={
+            busy ||
+            (isEmptyDraft(editing.draft) && editing.kept.length === 0) ||
+            currentUploadState !== "ready"
+          }
+        >
+          save &amp; resend
+        </button>
+      </div>
+      {skillPickerOpen && (
+        <SkillPickerSheet
+          token={token}
+          onClose={() => setSkillPickerOpen(false)}
+          onStage={stageSkill}
+        />
+      )}
+    </div>
+  );
+}
+
 export function ChatView({
   token,
   conversationId,
+  shared,
+  onSharedApplied,
   title,
   seed,
   followAfter,
-  staged,
-  setStaged,
-  stagedNotes,
-  setStagedNotes,
-  stagedSkills,
-  setStagedSkills,
-  noteProjectId,
   onSeeded,
   onSendAccepted,
   onOpenNote,
   onBranched,
+  onRoll,
+  focusSignal,
+  rollDisabled,
   rolling = false,
+  notePins = false,
   onRollingAccepted,
   onFollowStarted,
   header,
@@ -190,31 +324,24 @@ export function ChatView({
 }: {
   token: string | null;
   conversationId: string;
+  shared?: { text: string; subject: string | null; files: File[]; n: number } | null | undefined;
+  onSharedApplied?: ((n: number) => void) | undefined;
   title: string | null;
   // The message an empty-state send parked while its conversation was
   // being created — delivered once, on mount.
   seed: UIMessage["parts"] | null;
   followAfter?: string | undefined;
-  // The staged-upload list App owns — carried in so the conversation's
-  // composer renders the same entries the empty state's did.
-  staged: StagedUpload[];
-  setStaged: Dispatch<SetStateAction<StagedUpload[]>>;
-  // Same lift as staged — note chips picked before the first send
-  // carry into the new conversation's composer.
-  stagedNotes: StagedNote[];
-  setStagedNotes: Dispatch<SetStateAction<StagedNote[]>>;
-  // Skill invocations staged before the first send carry the same way.
-  stagedSkills: StagedSkill[];
-  setStagedSkills: Dispatch<SetStateAction<StagedSkill[]>>;
-  // The conversation's project — a note-card "New note" binds to it.
-  noteProjectId?: string | null | undefined;
   onSeeded: () => void;
   onSendAccepted?: (() => void) | undefined;
   // Note chips + fenced note cards navigate to the note page in-app.
   onOpenNote?: ((id: string) => void) | undefined;
   // A branch opened a new conversation — the host refreshes and opens it.
   onBranched?: ((id: string) => void) | undefined;
+  onRoll?: (() => Promise<string | null>) | undefined;
+  focusSignal?: number | undefined;
+  rollDisabled?: boolean | undefined;
   rolling?: boolean;
+  notePins?: boolean;
   onRollingAccepted?: ((id: string, rolled: boolean, messageId: string) => void) | undefined;
   onFollowStarted?: (() => void) | undefined;
   header?: ReactNode;
@@ -229,6 +356,10 @@ export function ChatView({
     compactions: AppCompactionMark[];
   } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [focusOnce, setFocusOnce] = useState(focusSignal ?? 0);
+  useEffect(() => {
+    if (initial !== null && focusOnce !== 0) setFocusOnce(0);
+  }, [initial, focusOnce]);
   useEffect(() => {
     let live = true;
     getMessages(token, conversationId).then(
@@ -257,41 +388,44 @@ export function ChatView({
     return <div className="error">History failed to load: {loadError}</div>;
   if (initial === null) return <div className="loading">…</div>;
   return (
-    <Chat
-      conversationId={conversationId}
-      title={title}
-      token={token}
-      initial={initial.messages}
-      initialStart={initial.start}
-      initialOlderCursor={initial.olderCursor}
-      initialRatings={initial.ratings}
-      initialRateableIds={initial.rateableMessageIds}
-      initialCompactions={initial.compactions}
-      seed={seed}
-      followAfter={followAfter}
-      staged={staged}
-      setStaged={setStaged}
-      stagedNotes={stagedNotes}
-      setStagedNotes={setStagedNotes}
-      stagedSkills={stagedSkills}
-      setStagedSkills={setStagedSkills}
-      noteProjectId={noteProjectId}
-      onSeeded={onSeeded}
-      onSendAccepted={onSendAccepted}
-      onOpenNote={onOpenNote}
-      onBranched={onBranched}
-      rolling={rolling}
-      onRollingAccepted={onRollingAccepted}
-      onFollowStarted={onFollowStarted}
-      header={header}
-      now={now}
-    />
+    <NoteConversationContext value={conversationId}>
+      <Chat
+        conversationId={conversationId}
+        title={title}
+        token={token}
+        initial={initial.messages}
+        initialStart={initial.start}
+        initialOlderCursor={initial.olderCursor}
+        initialRatings={initial.ratings}
+        initialRateableIds={initial.rateableMessageIds}
+        initialCompactions={initial.compactions}
+        seed={seed}
+        shared={shared}
+        onSharedApplied={onSharedApplied}
+        followAfter={followAfter}
+        onSeeded={onSeeded}
+        onSendAccepted={onSendAccepted}
+        onOpenNote={onOpenNote}
+        onBranched={onBranched}
+        onRoll={onRoll}
+        focusSignal={focusOnce}
+        rollDisabled={rollDisabled}
+        rolling={rolling}
+        notePins={notePins}
+        onRollingAccepted={onRollingAccepted}
+        onFollowStarted={onFollowStarted}
+        header={header}
+        now={now}
+      />
+    </NoteConversationContext>
   );
 }
 
 function Chat({
   token,
   conversationId,
+  shared,
+  onSharedApplied,
   title,
   initial,
   initialStart,
@@ -301,18 +435,15 @@ function Chat({
   initialCompactions,
   seed,
   followAfter,
-  staged,
-  setStaged,
-  stagedNotes,
-  setStagedNotes,
-  stagedSkills,
-  setStagedSkills,
-  noteProjectId,
   onSeeded,
   onSendAccepted,
   onOpenNote,
   onBranched,
+  onRoll,
+  focusSignal,
+  rollDisabled,
   rolling = false,
+  notePins = false,
   onRollingAccepted,
   onFollowStarted,
   header,
@@ -320,6 +451,8 @@ function Chat({
 }: {
   token: string | null;
   conversationId: string;
+  shared?: { text: string; subject: string | null; files: File[]; n: number } | null | undefined;
+  onSharedApplied?: ((n: number) => void) | undefined;
   title: string | null;
   initial: UIMessage[];
   // Absolute causal index of initial[0] — fold-mark indexes and the
@@ -332,19 +465,16 @@ function Chat({
   initialCompactions: AppCompactionMark[];
   seed: UIMessage["parts"] | null;
   followAfter?: string | undefined;
-  staged: StagedUpload[];
-  setStaged: Dispatch<SetStateAction<StagedUpload[]>>;
-  stagedNotes: StagedNote[];
-  setStagedNotes: Dispatch<SetStateAction<StagedNote[]>>;
-  stagedSkills: StagedSkill[];
-  setStagedSkills: Dispatch<SetStateAction<StagedSkill[]>>;
-  noteProjectId?: string | null | undefined;
   onSeeded: () => void;
   onSendAccepted?: (() => void) | undefined;
   onOpenNote?: ((id: string) => void) | undefined;
   // A branch exists now — the host refreshes the rail and opens it.
   onBranched?: ((id: string) => void) | undefined;
+  onRoll?: (() => Promise<string | null>) | undefined;
+  focusSignal?: number | undefined;
+  rollDisabled?: boolean | undefined;
   rolling?: boolean;
+  notePins?: boolean;
   onRollingAccepted?: ((id: string, rolled: boolean, messageId: string) => void) | undefined;
   onFollowStarted?: (() => void) | undefined;
   header?: ReactNode;
@@ -423,7 +553,7 @@ function Chat({
   // turn. The backup exists only for an edit that fails while the
   // transcript refresh cannot reach the server; in every other failure
   // the durable history reconciles the view.
-  const [editing, setEditing] = useState<{ id: string; draft: string } | null>(
+  const [editing, setEditing] = useState<EditingMessage | null>(
     null,
   );
   const editBackup = useRef<UIMessage[] | null>(null);
@@ -432,10 +562,22 @@ function Chat({
   // navigation. Errors stay on the reply's action row.
   const [branchPending, setBranchPending] = useState<string | null>(null);
   const [branchErrors, setBranchErrors] = useState<Record<string, string>>({});
+  const nativePush = androidPushBridge() !== undefined;
+  const streamScope = useRef(new AbortController());
+  const eventsScope = useRef<AbortController | null>(null);
   const transport = useMemo<ChatTransport<UIMessage>>(() => {
     const base = new DefaultChatTransport({
       api: "/api/app/chat",
       headers: token === null ? {} : { authorization: `Bearer ${token}` },
+      ...(nativePush
+        ? {
+            fetch: ((input: RequestInfo | URL, init?: RequestInit) => {
+              const signals = [streamScope.current.signal];
+              if (init?.signal != null) signals.push(init.signal);
+              return fetch(input, { ...init, signal: AbortSignal.any(signals) });
+            }) as typeof fetch,
+          }
+        : {}),
       // Resumable streams: on mount, useChat(resume) asks the
       // transport to reconnect to a live turn — the GET returns the
       // wire's replay + tail, or 204 when nothing is running and
@@ -449,6 +591,7 @@ function Chat({
     return {
       sendMessages: (options) => base.sendMessages(options),
       reconnectToStream: async (options) => {
+        if (nativePush && document.visibilityState === "hidden") return null;
         const { skipNetwork } = gate.beginReconnect();
         try {
           // The seeded first reconnect answers "nothing live" without a
@@ -467,7 +610,7 @@ function Chat({
         }
       },
     };
-  }, [token, gate]);
+  }, [token, gate, nativePush]);
   // The running turn's window occupancy — each model step pushes it over
   // the wire as a transient data-context part (never persisted). The
   // gauge shows it while busy; cleared when a new turn starts so a fresh
@@ -545,9 +688,18 @@ function Chat({
   const refreshTranscript = () => reloadTranscript("merge");
   const [pendingItems, setPendingItems] = useState<AppPendingInput[]>([]);
   const [draftRestore, setDraftRestore] = useState<{
-    parts: UIMessage["parts"];
+    messages: UIMessage["parts"][];
     source?: "pending-edit";
+    ids?: string[];
   } | null>(null);
+  const takenPendingIds = useRef(new Set<string>());
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
   const refreshPending = () => {
     void fetch(
       `/api/app/conversations/${encodeURIComponent(conversationId.slice(4))}/pending`,
@@ -565,9 +717,6 @@ function Chat({
   useEffect(() => {
     refreshPendingOnMount();
   }, [conversationId, token]);
-  // A failed /stop means the client dropped its stream but the turn
-  // keeps running server-side and will write the reply the operator
-  // asked to stop — that has to be visible, not swallowed.
   const [stopError, setStopError] = useState<string | null>(null);
   useEffect(() => {
     setMarks(initialCompactions);
@@ -575,7 +724,16 @@ function Chat({
 
   const [resumed, setResumed] = useState(0);
   const onResume = useEffectEvent(() => {
-    if (document.visibilityState !== "visible") return;
+    if (document.visibilityState !== "visible") {
+      if (nativePush) {
+        eventsScope.current?.abort();
+        streamScope.current.abort();
+      }
+      return;
+    }
+    if (nativePush && streamScope.current.signal.aborted) {
+      streamScope.current = new AbortController();
+    }
     setResumed((n) => n + 1);
     refreshTranscript();
     refreshPending();
@@ -587,7 +745,9 @@ function Chat({
   }, []);
 
   useEffect(() => {
+    if (nativePush && document.visibilityState === "hidden") return;
     const controller = new AbortController();
+    eventsScope.current = controller;
     let retry = 250;
     let firstState = true;
     const run = async () => {
@@ -622,22 +782,25 @@ function Chat({
       }
     };
     void run();
-    return () => controller.abort();
-  }, [token, conversationId, resumed]);
+    return () => {
+      controller.abort();
+      eventsScope.current = null;
+    };
+  }, [token, conversationId, resumed, nativePush]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   // The outline rail is a pointer/keyboard affordance — phones don't
   // hover, so it never mounts there (the stylesheet hides it too).
   const phone = usePhoneWidth();
-  // Select-to-quote: each QuoteFab click bumps `n`; the Composer appends
-  // the text as a blockquote with the quoted speaker's annotation.
   const [quote, setQuote] = useState<{
     text: string;
     speaker: QuoteSpeaker | null;
+    messageId: string | null;
     n: number;
   }>({
     text: "",
     speaker: null,
+    messageId: null,
     n: 0,
   });
   const contentRef = useRef<HTMLDivElement>(null);
@@ -652,7 +815,13 @@ function Chat({
   const [submitPending, setSubmitPending] = useState(false);
   const [settledTailId, setSettledTailId] = useState<string | null>(null);
   const busy = eventsLive || submitPending || status === "submitted" || status === "streaming";
+  const busyEpoch = useRef(0);
+  const stopsInFlight = useRef(0);
   useLayoutEffect(() => {
+    if (busy || stopsInFlight.current === 0) {
+      busyEpoch.current += 1;
+      setStopError(null);
+    }
     if (!busy) {
       workStartKnown.current = false;
     } else if (!workStartKnown.current) {
@@ -662,6 +831,7 @@ function Chat({
   }, [busy]);
   const [sendFailure, setSendFailure] = useState<string | null>(null);
   const resumeFromEvents = () => {
+    if (nativePush && document.visibilityState === "hidden") return;
     if (gate.requestResume())
       void resumeStream().catch((err: unknown) =>
         console.error("Couldn't resume stream", err),
@@ -704,6 +874,8 @@ function Chat({
         setSubmitPending(false);
         if (!activeReader) resumeFromEvents();
       } else if (event.type === "turn-end") {
+        busyEpoch.current += 1;
+        setStopError(null);
         rememberFinishedWork();
         setSettledTailId(null);
         follow.endTurn();
@@ -715,6 +887,8 @@ function Chat({
         if (live !== null && live.status() !== "live") void live.refresh("conversations");
       } else if (event.type === "rewound") {
         setMessages((current) => rewindTranscript(current, event));
+        refreshTranscript();
+      } else if (event.type === "history") {
         refreshTranscript();
       } else if (event.type === "pending") {
         setSubmitPending(false);
@@ -760,7 +934,7 @@ function Chat({
       rolled?: unknown;
     };
     onSendAccepted?.();
-    if (rolling && typeof result.conversationId === "string" && postedMessageId !== undefined)
+    if (typeof result.conversationId === "string" && postedMessageId !== undefined)
       onRollingAccepted?.(result.conversationId, result.rolled === true, postedMessageId);
     return result;
   };
@@ -793,6 +967,7 @@ function Chat({
           mode: whenBusy,
           message: optimistic as unknown as AppPendingInput["message"],
           createdAt: new Date(now).toISOString(),
+          status: "waiting",
         },
       ]);
     } else {
@@ -825,7 +1000,16 @@ function Chat({
   });
   const onUiAction = useCallback((text: string) => void submitLatest.current({ text }), []);
 
+  const mergeDraftRestore = (parts: UIMessage["parts"], ids: string[]) => {
+    setDraftRestore((current) => ({
+      messages: [...(current?.messages ?? []), parts],
+      source: "pending-edit",
+      ids: [...(current?.ids ?? []), ...ids],
+    }));
+  };
+
   const dequeuePending = async (item: AppPendingInput, edit: boolean) => {
+    takenPendingIds.current.add(item.id);
     try {
       const response = await fetch(
         `/api/app/conversations/${encodeURIComponent(conversationId.slice(4))}/pending/${encodeURIComponent(item.id)}`,
@@ -843,13 +1027,27 @@ function Chat({
       const body = (await response.json()) as { message: AppPendingInput["message"] };
       setPendingItems((current) => current.filter((row) => row.id !== item.id));
       if (edit)
-        setDraftRestore({
-          parts: body.message.parts as UIMessage["parts"],
-          source: "pending-edit",
-        });
+        mergeDraftRestore(body.message.parts as UIMessage["parts"], []);
       refreshPending();
     } catch (err) {
+      takenPendingIds.current.delete(item.id);
       setSendFailure(err instanceof Error ? err.message : "pending input action failed");
+    }
+  };
+
+  const returnPendingRow = async (id: string): Promise<void> => {
+    try {
+      const response = await fetch(
+        `/api/app/conversations/${encodeURIComponent(conversationId.slice(4))}/pending/${encodeURIComponent(id)}`,
+        {
+          method: "DELETE",
+          headers: token === null ? {} : { authorization: `Bearer ${token}` },
+        },
+      );
+      if (response.status === 409) return;
+      if (!response.ok) console.warn(`pending input return failed (${response.status})`);
+    } catch (err) {
+      console.warn("pending input return failed", err);
     }
   };
 
@@ -928,16 +1126,35 @@ function Chat({
 
   const beginEdit = (m: UIMessage) => {
     if (busy) return;
-    setEditing({ id: m.id, draft: messageText(m) });
+    const editable = m.parts.filter(
+      (part) =>
+        part.type === "text" ||
+        part.type === "data-attachment" ||
+        part.type === "data-note" ||
+        part.type === "data-skill",
+    );
+    setEditing({
+      id: m.id,
+      draft: draftFromMessages([editable]),
+      kept: m.parts.filter((part) =>
+        part.type !== "data-chat-note-notices" &&
+        part.type !== HANDOVER_OPERATOR_PART &&
+        part.type !== HANDOVER_WORK_PART &&
+        !editable.includes(part)
+      ),
+    });
   };
   const cancelEdit = () => setEditing(null);
   const saveEdit = async (m: UIMessage) => {
     if (busy || editing === null || editing.id !== m.id) return;
     const index = messages.findIndex((x) => x.id === m.id);
     if (index === -1) return;
-    const draft = editing.draft;
-    const parts = editedParts(m, draft);
-    const tail = messages.length - index - 1;
+    if (uploadState(editing.draft) !== "ready") return;
+    if (isEmptyDraft(editing.draft) && editing.kept.length === 0) return;
+    const parts = [...draftToParts(editing.draft), ...editing.kept];
+    const tail = messages.slice(index + 1).filter((row) =>
+      !isHandoverCard(row.parts) && !row.parts.some((part) => part.type === HANDOVER_STOP_PART)
+    ).length;
     // A rewind is destructive by design. Say so when it is about to
     // drop real messages; the branch action is the way to keep them.
     if (
@@ -993,16 +1210,44 @@ function Chat({
       .finally(() => setBranchPending(null));
   };
 
+  const waitingItems = pendingItems.filter((item) => item.status !== "notSent");
+  const notSentItems = pendingItems.filter((item) => item.status === "notSent");
+  const pendingRow = (item: AppPendingInput) => (
+    <div className="pending-input" key={item.id}>
+      <button
+        type="button"
+        className="pending-input-edit"
+        aria-label={
+          item.status === "notSent"
+            ? "Edit not sent message"
+            : `Edit ${item.mode === "followUp" ? "queued" : "steer"} input`
+        }
+        onClick={() => void dequeuePending(item, true)}
+      >
+        {item.status === "notSent" ? null : (
+          <span className="pending-input-mode">
+            {item.mode === "followUp" ? "Queued" : "Steer"}
+          </span>
+        )}
+        <span>{messageText(item.message as unknown as UIMessage)}</span>
+      </button>
+      <button
+        type="button"
+        className="pending-input-remove"
+        aria-label={
+          item.status === "notSent" ? "Remove not sent message" : "Remove pending input"
+        }
+        onClick={() => void dequeuePending(item, false)}
+      >
+        ×
+      </button>
+    </div>
+  );
+
   return (
     <DocViewerProvider token={token} conversationId={conversationId}>
       <div className="chat">
         {header}
-        <QuoteFab
-          root={scrollRef}
-          onQuote={(text, speaker) =>
-            setQuote((q) => ({ text, speaker, n: q.n + 1 }))
-          }
-        />
         {/* The outline is a hover rail — a pointer affordance, so it does
 				    not exist in a phone DOM at all. */}
         {phone ? null : (
@@ -1041,6 +1286,12 @@ function Chat({
                 m.parts.every((p) => p.type === "step-start");
               if (placedMedia.hidden.has(m) || placeholder) {
                 if (!marksByIndex.has(i)) return null;
+              } else if (isHandoverCard(m.parts) || m.parts.some((part) => part.type === HANDOVER_STOP_PART)) {
+                el = (
+                  <div data-outline-anchor={m.role === "user" ? m.id : undefined}>
+                    <HandoverCard parts={m.parts} token={token} />
+                  </div>
+                );
               } else if (m.role === "user") {
                 const isEditing = editing !== null && editing.id === m.id;
                 const prevUser = displayed[i - 1]?.role === "user";
@@ -1049,46 +1300,32 @@ function Chat({
                   <div
                     className={`msg user${prevUser ? " after-user" : ""}${nextUser ? " before-user" : ""}`}
                     data-outline-anchor={m.id}
+                    data-message-id={m.id}
+                    onCopy={copyInlineSelection}
                   >
                     {isEditing ? (
-                      <div className="msg-edit">
-                        <textarea
-                          value={editing.draft}
-                          rows={Math.min(
-                            10,
-                            Math.max(2, editing.draft.split("\n").length),
-                          )}
-                          onChange={(e) =>
-                            setEditing({ id: m.id, draft: e.target.value })
-                          }
-                          aria-label="Edit message"
-                          // autofocus is intended: opening the editor is the user's request
-                          autoFocus
-                        />
-                        <div className="msg-edit-actions">
-                          <button type="button" onClick={cancelEdit}>
-                            cancel
-                          </button>
-                          <button
-                            type="button"
-                            className="primary"
-                            onClick={() => void saveEdit(m)}
-                            disabled={
-                              editing.draft.trim() === "" &&
-                              !m.parts.some((p) => p.type !== "text")
-                            }
-                          >
-                            save &amp; resend
-                          </button>
-                        </div>
-                      </div>
+                      <EditMessageBox
+                        editing={editing}
+                        token={token}
+                        busy={busy}
+                        onDraftChange={(draft) =>
+                          setEditing((current) =>
+                            current !== null && current.id === m.id
+                              ? { ...current, draft }
+                              : current,
+                          )
+                        }
+                        onSave={() => void saveEdit(m)}
+                        onCancel={cancelEdit}
+                        onOpenNote={onOpenNote}
+                      />
                     ) : (
                       <>
                         <UserFold>
                           <MessageParts
                             parts={m.parts}
                             token={token}
-                            noteProjectId={noteProjectId}
+                            conversationId={conversationId}
                             onOpenNote={onOpenNote}
                             clipFences
                           />
@@ -1112,7 +1349,7 @@ function Chat({
                       <MessageParts
                         parts={m.parts}
                         token={token}
-                        noteProjectId={noteProjectId}
+                        conversationId={conversationId}
                         messages={hasUiPart(m.parts) ? displayed : undefined}
                         onOpenNote={onOpenNote}
                       />
@@ -1139,7 +1376,7 @@ function Chat({
                       <MessageParts
                         parts={m.parts}
                         token={token}
-                        noteProjectId={noteProjectId}
+                        conversationId={conversationId}
                         messages={hasUiPart(m.parts) ? displayed : undefined}
                         onOpenNote={onOpenNote}
                       />
@@ -1153,7 +1390,7 @@ function Chat({
                           parts={unlanded.reply}
                           sentMedia={placedMedia.byReply.get(m.id)}
                           token={token}
-                          noteProjectId={noteProjectId}
+                          conversationId={conversationId}
                           messages={hasUiPart(unlanded.reply) ? displayed : undefined}
                           onOpenNote={onOpenNote}
                           ended
@@ -1194,13 +1431,14 @@ function Chat({
                         ? "msg assistant streaming"
                         : "msg assistant"
                     }
+                    data-message-id={m.id}
                   >
                     {header}
                     <MessageParts
                       parts={m.parts}
                       sentMedia={placedMedia.byReply.get(m.id)}
                       token={token}
-                      noteProjectId={noteProjectId}
+                      conversationId={conversationId}
                       busy={busy}
                       working={m.id === liveReplyId}
                       streaming={
@@ -1212,7 +1450,8 @@ function Chat({
                     />
                     <ActionBar
                       message={m}
-                      isLastAssistant={m.id === lastAssistantId}
+                      isLastAssistant={m.id === lastAssistantId &&
+                        !isHandoverCard(displayed.findLast((message) => message.role === "user")?.parts ?? [])}
                       busy={busy}
                       onRetry={() => {
                         setSettledTailId(null);
@@ -1272,32 +1511,16 @@ function Chat({
                 </div>
               </div>
             )}
-            {pendingItems.length > 0 && (
+            {waitingItems.length > 0 && (
               <section className="pending-inputs" aria-label="Pending input">
                 <h3>Pending input</h3>
-                {pendingItems.map((item) => (
-                  <div className="pending-input" key={item.id}>
-                    <button
-                      type="button"
-                      className="pending-input-edit"
-                      aria-label={`Edit ${item.mode === "followUp" ? "queued" : "steer"} input`}
-                      onClick={() => void dequeuePending(item, true)}
-                    >
-                      <span className="pending-input-mode">
-                        {item.mode === "followUp" ? "Queued" : "Steer"}
-                      </span>
-                      <span>{messageText(item.message as unknown as UIMessage)}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="pending-input-remove"
-                      aria-label="Remove pending input"
-                      onClick={() => void dequeuePending(item, false)}
-                    >
-                      ×
-                    </button>
-                  </div>
-                ))}
+                {waitingItems.map(pendingRow)}
+              </section>
+            )}
+            {notSentItems.length > 0 && (
+              <section className="pending-inputs" aria-label="Not sent">
+                <h3>Not sent</h3>
+                {notSentItems.map(pendingRow)}
               </section>
             )}
           {error !== undefined && (
@@ -1320,6 +1543,12 @@ function Chat({
             </div>
           )}
         </div>
+        <QuoteFab
+          root={scrollRef}
+          onQuote={(text, speaker, messageId) =>
+            setQuote((q) => ({ text, speaker, messageId, n: q.n + 1 }))
+          }
+        />
         {stopError !== null && (
           <div className="error" role="alert">
             Stop request failed — the turn keeps running server-side:{" "}
@@ -1329,36 +1558,79 @@ function Chat({
         <Composer
           token={token}
           conversationId={conversationId}
+          shared={shared}
+          onSharedApplied={onSharedApplied}
           draftScope={conversationId}
           busy={busy}
           liveCtx={liveCtx}
-          staged={staged}
-          setStaged={setStaged}
-          stagedNotes={stagedNotes}
-          setStagedNotes={setStagedNotes}
-          stagedSkills={stagedSkills}
-          setStagedSkills={setStagedSkills}
+          onOpenNote={onOpenNote}
+          notes={notePins ? { kind: "chat", conversationId, rolling } : undefined}
+          onGoToQuote={(messageId) => {
+            const source = scrollRef.current?.querySelector(`[data-message-id="${CSS.escape(messageId)}"]`);
+            if (!(source instanceof HTMLElement)) return false;
+            source.scrollIntoView({ block: "center" });
+            source.classList.add("quote-source-flash");
+            setTimeout(() => source.classList.remove("quote-source-flash"), 1200);
+            follow.gesture("up");
+            return true;
+          }}
           quote={quote}
           draftRestore={draftRestore}
-          onDraftRestored={() => setDraftRestore(null)}
+          onDraftRestored={() => {
+            const ids = draftRestore?.ids ?? [];
+            setDraftRestore(null);
+            if (ids.length === 0) return;
+            setTimeout(() => {
+              void Promise.allSettled(ids.map((id) => returnPendingRow(id))).then(() => {
+                if (alive.current) refreshPending();
+              });
+            }, 0);
+          }}
           stealFocus
           onCompacted={refreshTranscript}
+          onRoll={onRoll}
+          focusSignal={focusSignal ?? 0}
+          rollDisabled={displayed.length === 0 || rollDisabled === true}
           onSend={(parts, whenBusy) => {
             askNotifyPermission();
             return submit({ parts }, whenBusy);
           }}
           onStop={() => {
             setStopError(null);
+            const epoch = busyEpoch.current;
+            stopsInFlight.current += 1;
             // The stop route settles the turn before responding — the
             // unlanded record is in history by then, so one refresh
             // swaps the local partial for the durable record.
             void stopConversation(token, conversationId)
-              .then(() => refreshTranscript())
-              .catch((err: unknown) =>
+              .finally(() => {
+                stopsInFlight.current -= 1;
+              })
+              .then((result) => {
+                if (!alive.current) return;
+                if (epoch === busyEpoch.current) {
+                  busyEpoch.current += 1;
+                  setStopError(null);
+                }
+                refreshTranscript();
+                const returned = result.notSent.filter(
+                  (entry) => !takenPendingIds.current.has(entry.id),
+                );
+                if (returned.length === 0) return;
+                for (const entry of returned)
+                  mergeDraftRestore(
+                    entry.message.parts as UIMessage["parts"],
+                    [entry.id],
+                  );
+              })
+              .catch((err: unknown) => {
+                if (!alive.current) return;
+                refreshPending();
+                if (epoch !== busyEpoch.current) return;
                 setStopError(
                   err instanceof Error ? err.message : "request failed",
-                ),
-              );
+                );
+              });
             void stop();
           }}
         />

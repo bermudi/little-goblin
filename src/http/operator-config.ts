@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { modelCatalogFor } from "../agent/models-dev.ts";
 import { clampThinkingFor, thinkingLevelsFor } from "../agent/thinking.ts";
-import { authDefaults, type CapabilityName, type Config, capabilityNames, fetchKinds, providerKinds, searchKinds, transcriptionDefaults, transcriptionKinds, ttsCloudDefaults } from "../config-schema.ts";
+import { authDefaults, type CapabilityName, type Config, capabilityNames, fetchKinds, providerKinds, searchKinds, splitModelRef, transcriptionDefaults, transcriptionKinds, ttsCloudDefaults } from "../config-schema.ts";
 import { ConfigValidationError, loadConfig, parseConfig, writeConfig } from "../config.ts";
 import { log } from "../log.ts";
 import { capabilityDefaults, capabilityHints, providerPresets, serviceNames } from "../services.ts";
@@ -180,6 +180,7 @@ const CONFIG_POST_KEYS = {
 	memory: true,
 	logLevel: true,
 	capabilities: true,
+	renamedProviders: true,
 } as const satisfies Record<keyof ConfigPostBody, true>;
 
 const CONFIG_POST_TELEGRAM_KEYS = {
@@ -264,6 +265,19 @@ async function saveConfig(
 			return fail("settings changed since this page loaded — reopen settings before saving", 409);
 		}
 		const normalized = parseConfig(base);
+		const renamesParsed = z
+			.record(z.string(), z.string().min(1))
+			.safeParse((body as { renamedProviders?: unknown }).renamedProviders ?? {});
+		if (!renamesParsed.success) {
+			return fail("renamedProviders: must map each old provider name to a new one", 422);
+		}
+		const renames = renamesParsed.data;
+		if (
+			new Set(Object.values(renames)).size !== Object.values(renames).length ||
+			Object.keys(renames).some((k) => !Object.hasOwn(normalized.providers, k))
+		) {
+			return fail("renamedProviders: keys must be current providers and values unique", 422);
+		}
 		// Capability flips apply to the normalized disk config BEFORE the
 		// body merge — a body block for the same key then still wins.
 		const parked: Partial<Record<CapabilityName, unknown>> = {
@@ -305,7 +319,7 @@ async function saveConfig(
 			return fail(`cannot enable ${k}: ${capabilityHints[k]}`, 422);
 		}
 		for (const [k, v] of Object.entries(body)) {
-			if (k === "capabilities") continue;
+			if (k === "capabilities" || k === "renamedProviders") continue;
 			const isBlock = typeof v === "object" && v !== null && !Array.isArray(v);
 			if (k === "telegram" && isBlock) {
 				candidate.telegram = { ...normalized.telegram, ...v };
@@ -336,6 +350,58 @@ async function saveConfig(
 			if (isCapability(k)) delete parked[k];
 		}
 		candidate.parked = Object.keys(parked).length > 0 ? parked : undefined;
+		const candidateProviders = candidate.providers;
+		if (
+			Object.values(renames).some(
+				(v) =>
+					typeof candidateProviders !== "object" ||
+					candidateProviders === null ||
+					!Object.hasOwn(candidateProviders, v)
+			)
+		) {
+			return fail("renamedProviders: values must be providers in the saved config", 422);
+		}
+		const reused = new Set(
+			Object.values(renames).filter(
+				(name) => Object.hasOwn(normalized.providers, name) && !Object.hasOwn(renames, name),
+			),
+		);
+		const stranded: string[] = [];
+		const renamedRef = (ref: string, label: string): string => {
+			try {
+				const { provider, modelId } = splitModelRef(ref);
+				if (reused.has(provider)) stranded.push(`${label} still uses the removed service "${provider}"`);
+				const to = renames[provider];
+				return to === undefined ? ref : `${to}/${modelId}`;
+			} catch {
+				return ref;
+			}
+		};
+		if ((body as { reviewer?: unknown }).reviewer === undefined) {
+			const reviewer = candidate.reviewer as { model?: unknown } | undefined;
+			if (reviewer !== undefined && typeof reviewer === "object" && typeof reviewer.model === "string") {
+				candidate.reviewer = { ...reviewer, model: renamedRef(reviewer.model, "reviewer.model") };
+			}
+		}
+		const parkedBlocks = candidate.parked as Record<string, unknown> | undefined;
+		if (parkedBlocks !== undefined) {
+			for (const k of ["vision", "image", "reviewer"] as const) {
+				const block = parkedBlocks[k];
+				if (
+					block !== null &&
+					typeof block === "object" &&
+					typeof (block as { model?: unknown }).model === "string"
+				) {
+					parkedBlocks[k] = {
+						...(block as Record<string, unknown>),
+						model: renamedRef((block as { model: string }).model, `parked.${k}.model`),
+					};
+				}
+			}
+		}
+		if (stranded.length > 0) {
+			return fail(`that service name can't be reused yet: ${stranded.join("; ")} — pick another name`, 422);
+		}
 		const merged = parseConfig(candidate);
 		// A stored level the model can't express is a lie — write the
 		// rung the wire clamp would land on, on both channels.
@@ -352,8 +418,11 @@ async function saveConfig(
 		if (actor.via === "mini-app" && !merged.operators.includes(actor.userId)) {
 			return fail(`config would remove your own telegram user id (${actor.userId})`, 422);
 		}
-		deps.beforeConfigWritten?.(normalized, merged);
-		writeConfig(merged);
+		if (deps.commitConfig) {
+			deps.commitConfig(normalized, merged, renames, () => writeConfig(merged));
+		} else {
+			writeConfig(merged);
+		}
 		wrote = true;
 		const fresh = loadConfig();
 		if (fresh) deps.configRef.current = fresh;

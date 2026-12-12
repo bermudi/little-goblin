@@ -105,10 +105,12 @@ export function SettingsView({
 	token,
 	onDirtyChange,
 	leaveRef,
+	onOpenNotes,
 }: {
 	token: string | null;
 	onDirtyChange?: (dirty: boolean) => void;
 	leaveRef?: RefObject<((answer: LeaveAnswer) => void) | null>;
+	onOpenNotes?: () => void;
 }) {
 	const [kinds, setKinds] = useState<SettingsCtx["kinds"] | null>(null);
 	const [authNames, setAuthNames] = useState<string[]>([]);
@@ -132,6 +134,7 @@ export function SettingsView({
 	const [etag, setEtag] = useState("");
 	const [draft, setDraft] = useState<SettingsDraft>(EMPTY_DRAFT);
 	const [provs, setProvs] = useState<ProvDraft[]>([]);
+	const savedNames = useRef(new Map<number, string>());
 	const [baseline, setBaseline] = useState<string | null>(null);
 	const [section, setSection] = useState<Section | null>(null);
 	const [sheet, setSheet] = useState<SheetMode | null>(null);
@@ -251,6 +254,7 @@ export function SettingsView({
 				setHasAppToken(data.config.appToken !== undefined);
 				setDraft(d);
 				setProvs(providers);
+				savedNames.current = new Map(providers.map((p) => [p.id, p.name]));
 				setPendingNames(new Set());
 				setBaseline(serialize(d, providers));
 				setEtag(tag ?? "");
@@ -340,8 +344,32 @@ export function SettingsView({
 
 	const renameProvider = (id: number, v: string): string | null => {
 		if (v === "") return "Every provider needs a name.";
+		if (v.includes("/")) return "Service names can't contain a slash.";
 		if (provs.some((q) => q.id !== id && q.name === v)) return `Duplicate provider name: ${v}`;
+		const oldName = provs.find((q) => q.id === id)?.name ?? "";
 		setProvs((ps) => ps.map((q) => (q.id === id ? { ...q, name: v } : q)));
+		if (oldName !== "" && oldName !== v) {
+			const rewrite = (ref: string): string => {
+				const slash = ref.indexOf("/");
+				if (slash < 0 || ref.slice(0, slash) !== oldName) return ref;
+				return `${v}/${ref.slice(slash + 1)}`;
+			};
+			setDraft((d) => ({
+				...d,
+				model: rewrite(d.model),
+				telegramModel: rewrite(d.telegramModel),
+				titleModel: rewrite(d.titleModel),
+				vision: d.vision ? { ...d.vision, model: rewrite(d.vision.model) } : d.vision,
+				image: d.image ? { ...d.image, model: rewrite(d.image.model) } : d.image,
+				modelFallbacks: d.modelFallbacks.map(rewrite),
+				favorites: d.favorites.map(rewrite),
+				pickerModels: d.pickerModels === null ? null : d.pickerModels.map(rewrite),
+				customModels: d.customModels.map(rewrite),
+			}));
+			setModelCatalog((cs) =>
+				cs.map((g) => (g.provider === oldName ? { ...g, provider: v } : g)),
+			);
+		}
 		return null;
 	};
 
@@ -361,24 +389,30 @@ export function SettingsView({
 	};
 
 	const removeProvider = (p: ProvDraft) => {
-		const refs = p.name !== "" ? providerRefs(p.name) : [];
 		setProvs((ps) => ps.filter((q) => q.id !== p.id));
+		setModelCatalog((cs) => cs.filter((g) => g.provider !== p.name));
+		if (p.name !== "") {
+			const keep = (ref: string): boolean => {
+				const slash = ref.indexOf("/");
+				return slash < 0 || ref.slice(0, slash) !== p.name;
+			};
+			setDraft((d) => ({
+				...d,
+				favorites: d.favorites.filter(keep),
+				pickerModels: d.pickerModels === null ? null : d.pickerModels.filter(keep),
+				customModels: d.customModels.filter(keep),
+			}));
+		}
 		setPendingNames((s) => {
 			if (!s.has(p.id)) return s;
 			const next = new Set(s);
 			next.delete(p.id);
 			return next;
 		});
-		if (refs.length > 0) {
-			setNotice({
-				text: `Removed — still referenced by ${refs.join(", ")}. Fix before saving.`,
-				kind: "err",
-			});
-		}
 	};
 
 	const addProv = (p: Omit<ProvDraft, "id">) =>
-		setProvs((ps) => [...ps, { id: Math.max(0, ...ps.map((q) => q.id)) + 1, ...p }]);
+		setProvs((ps) => [...ps, { id: Math.max(0, ...ps.map((q) => q.id), ...savedNames.current.keys()) + 1, ...p }]);
 
 	const pickModel = (ref: string) => {
 		if (sheet === "title") {
@@ -473,6 +507,12 @@ export function SettingsView({
 				? undefined
 				: capabilityFlags(CAPABILITY_NAMES.filter((k) => capStates[k]?.state === "on"));
 		const body = bodyFromDraft(draft, provs, kinds.authDefaults, loadedCaps);
+		const renames: Record<string, string> = {};
+		for (const p of provs) {
+			const was = savedNames.current.get(p.id);
+			if (was !== undefined && was !== p.name.trim()) renames[was] = p.name.trim();
+		}
+		if (Object.keys(renames).length > 0) body.renamedProviders = renames;
 		const submittedProvs = provs;
 		try {
 			const res = await saveOperatorConfig(token, body, etag);
@@ -484,6 +524,7 @@ export function SettingsView({
 				return { ...p, auth: w.auth ?? w.authFile ?? p.auth };
 			});
 			setBaseline(serialize(draft, ackProvs));
+			savedNames.current = new Map(submittedProvs.map((p) => [p.id, p.name.trim()]));
 			setProvs((cur) =>
 				cur.map((c) => {
 					const sub = submittedProvs.find((s) => s.id === c.id);
@@ -682,6 +723,13 @@ export function SettingsView({
 	);
 
 	const restartHints = status?.restartHints ?? [];
+	const entries = onOpenNotes === undefined
+		? SECTIONS
+		: [...SECTIONS, { key: "notes" as const, label: "Notes", sub: "Move, archive, and restore notes" }];
+	const openSection = (key: Section | "notes") => {
+		if (key === "notes") onOpenNotes?.();
+		else setSection(key);
+	};
 
 	return (
 		<div className={`ops settings${section === null ? " at-index" : ""}`}>
@@ -689,12 +737,12 @@ export function SettingsView({
 				<h2 className="ops-h2 settings-h2">
 					Settings {departureDirty && <span className="dirty-pill">unsaved</span>}
 				</h2>
-				{SECTIONS.map((s) => (
+				{entries.map((s) => (
 					<button
 						key={s.key}
 						type="button"
 						className={eff === s.key ? "snav on" : "snav"}
-						onClick={() => setSection(s.key)}
+						onClick={() => openSection(s.key)}
 					>
 						<span className="ilabel">
 							{s.label}
@@ -709,8 +757,8 @@ export function SettingsView({
 						Settings {departureDirty && <span className="dirty-pill">unsaved</span>}
 					</h2>
 					<div className="card">
-						{SECTIONS.map((s) => (
-							<button key={s.key} type="button" className="idx" onClick={() => setSection(s.key)}>
+						{entries.map((s) => (
+							<button key={s.key} type="button" className="idx" onClick={() => openSection(s.key)}>
 								<span className="ilabel">
 									{s.label}
 									<small>{s.sub}</small>

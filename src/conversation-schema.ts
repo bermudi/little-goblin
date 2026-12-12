@@ -1,9 +1,11 @@
 import type { Database } from "bun:sqlite";
+import { ensureBotsSchema } from "./bots.ts";
 import { isPrivateChatId, rollingDmOrdinal } from "./conversation-address.ts";
 import { CAUSAL_KEY_SQL, type Row } from "./conversation-queries.ts";
 import { ensureClaudeSessionsSchema } from "./claude-sessions.ts";
 import { log } from "./log.ts";
 import { ensureNotesSchema } from "./notes.ts";
+import { ensureChatNotePinsSchema } from "./chat-note-pins.ts";
 import { ensureProjectsSchema } from "./projects.ts";
 import { ensureRatingsSchema } from "./reply-ratings.ts";
 import { ensureWakeSchema } from "./wake-store.ts";
@@ -40,6 +42,7 @@ export function ensureConversationSchema(db: Database): void {
 	// Must precede the column migrations — project_id below REFERENCES
 	// this table.
 	ensureProjectsSchema(db);
+	ensureBotsSchema(db);
 	ensureNotesSchema(db);
 	// Companion schemas whose rows reference conversations: ensured here
 	// so deleteConversation's anchor check and wake sweep always find
@@ -92,6 +95,9 @@ export function ensureConversationSchema(db: Database): void {
 	if (!convCols.has("project_id")) {
 		db.run("ALTER TABLE conversations ADD COLUMN project_id TEXT REFERENCES projects(id)");
 	}
+	if (!convCols.has("fixed_workdir")) {
+		db.run("ALTER TABLE conversations ADD COLUMN fixed_workdir TEXT");
+	}
 	// Native subagents (design/agents.md → agent): a child conversation
 	// names its origin. SET NULL — a child outlives its parent's delete
 	// (its history stays readable; settlement then just has nowhere to
@@ -125,6 +131,7 @@ export function ensureConversationSchema(db: Database): void {
 				memory_eligible INTEGER NOT NULL DEFAULT 0,
 				UNIQUE(conversation_id, seq)
 			)`);
+	ensureChatNotePinsSchema(db);
 	if (!convCols.has("read_seq")) {
 		db.transaction(() => {
 			db.run("ALTER TABLE conversations ADD COLUMN read_seq INTEGER NOT NULL DEFAULT 0");
@@ -318,6 +325,17 @@ export function ensureConversationSchema(db: Database): void {
 				sent_at TEXT NOT NULL,
 				PRIMARY KEY (notification_key, endpoint_hash)
 			)`);
+	db.run(`
+			CREATE TABLE IF NOT EXISTS app_android_push_devices (
+				installation_id TEXT PRIMARY KEY,
+				token TEXT NOT NULL UNIQUE
+			)`);
+	db.run(`
+			CREATE TABLE IF NOT EXISTS app_android_push_deliveries (
+				notification_key TEXT NOT NULL,
+				installation_id TEXT NOT NULL REFERENCES app_android_push_devices(installation_id) ON DELETE CASCADE,
+				PRIMARY KEY (notification_key, installation_id)
+			)`);
 	// One delivered Telegram bubble → the reply event it renders. The
 	// 🔊 button resolves the full reply text by chat+message id across
 	// restarts; every chunk of a split reply maps to the same seq.
@@ -360,6 +378,22 @@ export function ensureConversationSchema(db: Database): void {
 				id INTEGER PRIMARY KEY CHECK (id = 1),
 				n INTEGER NOT NULL
 			)`);
+	db.run(`
+			CREATE TABLE IF NOT EXISTS asks (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				conversation_id TEXT NOT NULL,
+				question TEXT NOT NULL,
+				options TEXT NOT NULL,
+				created_at TEXT NOT NULL,
+				operator_only INTEGER NOT NULL DEFAULT 0,
+				closed_at TEXT,
+				closed_by TEXT CHECK (closed_by IN ('goblin','tap','dismiss'))
+			)`);
+	const askCols = db.query<{ name: string }, []>("PRAGMA table_info(asks)").all();
+	if (!askCols.some((column) => column.name === "operator_only")) {
+		db.run("ALTER TABLE asks ADD COLUMN operator_only INTEGER NOT NULL DEFAULT 0");
+	}
+	db.run("CREATE INDEX IF NOT EXISTS asks_conversation_closed ON asks(conversation_id, closed_at)");
 	// Manual DM navigation is additive. The presence of the link column
 	// is the one-time migration marker: never rebuild links on later boots,
 	// or a /back → /new branch would silently become chronological again.

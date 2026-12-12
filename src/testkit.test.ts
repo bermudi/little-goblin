@@ -135,17 +135,17 @@ describe("multi-file fixture cleanup", () => {
 		const realHome = join(stage, "operator-home");
 		mkdirSync(realHome);
 		const victim = join(stage, "home-guard.test.ts");
-		const projects = join(import.meta.dir, "projects.ts");
+		const projects = join(import.meta.dir, "testkit/legacy-project.ts");
 		const conversation = join(import.meta.dir, "conversation.ts");
 		writeFileSync(
 			victim,
 			[
 				'import { test } from "bun:test";',
-				`import { openProjects } from ${JSON.stringify(projects)};`,
+				`import { seedLegacyProject } from ${JSON.stringify(projects)};`,
 				`import { openStore } from ${JSON.stringify(conversation)};`,
 				'test("project without useHome", () => {',
 				'  const store = openStore(":memory:");',
-				'  openProjects(store).create({ name: "rig" });',
+				'  seedLegacyProject(store.db, { name: "rig" });',
 				"  store.close();",
 				"});",
 			].join("\n"),

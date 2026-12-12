@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openDelegations } from "../delegations.ts";
 import { startMailApproval } from "../mail-approval.ts";
@@ -130,6 +130,26 @@ const writeSkill = (home: string, name = "live-skill", base = "live-skills") => 
 const proposeSkill = (home: string) => writeSkill(home, "live-skill", "live-skills-proposed");
 
 describe("app live feed", () => {
+	test("opening an ask changes the attention version", async () => {
+		const { http, call, asks, store } = setup({ token: APP_TOKEN_NAME, liveTickMs: 10, liveSweepMs: 20 });
+		try {
+			const response = await call("/api/app/live");
+			const events: AppLiveEvent[] = [];
+			const reader = response.body!.getReader() as EventReader;
+			const pump = pumpLive(reader, events);
+			await waitUntil(() => events.length > 0, "initial live versions");
+			const baseline = events[0]!.versions.attention;
+			const chat = store.resolve(appAddress("ask-live"), "/tmp");
+			const result = asks.open({ conversationId: chat.id, question: "Changed?" });
+			if ("error" in result) throw new Error(result.error);
+			await moved(events, 1, "attention", baseline, "ask changed attention");
+			await reader.cancel();
+			await pump;
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("announces a complete version map matching every wired GET's version header", async () => {
 		const { http, call, home, appDeps } = setup({ token: APP_TOKEN_NAME, liveSweepMs: 60_000 });
 		const dbPath = join(home, "goblin.sqlite");
@@ -145,7 +165,7 @@ describe("app live feed", () => {
 		const mail = startMailApproval(
 			{
 				outbox,
-				sender: () => null,
+				mcpSender: () => null,
 				reader: () => null,
 				lanes: { app: lane, telegram: lane },
 				now: () => new Date("2026-11-23T10:00:00Z"),
@@ -185,7 +205,7 @@ describe("app live feed", () => {
 				expect(got.status, topic).toBe(200);
 				expect(got.headers.get(APP_LIVE_VERSION_HEADER), topic).toBe(first.versions[topic]);
 			}
-			expect(await header("/api/app/notes?project=loose")).toBeNull();
+			expect(await header("/api/app/notes?owner=little-goblin")).toBeNull();
 			expect(await header("/api/app/notes?archived=1")).toBeNull();
 
 			const seen = events.length;
@@ -280,23 +300,6 @@ describe("app live feed", () => {
 				"conversations",
 				() => call("/api/app/conversations/live-t2", { method: "DELETE" }),
 				"/api/app/conversations",
-			);
-
-			const fromProject = events.length;
-			const project = (await (
-				await postJson(call, "/api/app/projects", { name: "live project" })
-			).json()) as { id: string };
-			await moved(events, fromProject, "projects", prev.projects, "create project announced");
-			const afterProject = events.at(-1)!.versions;
-			expect(
-				(await call("/api/app/projects")).headers.get(APP_LIVE_VERSION_HEADER),
-			).toBe(afterProject.projects);
-			prev = afterProject;
-			await step(
-				"rename project",
-				"projects",
-				() => patchJson(`/api/app/projects/${project.id}`, { name: "live project 2" }),
-				"/api/app/projects",
 			);
 
 			const fromNote = events.length;
@@ -427,12 +430,12 @@ describe("app live feed", () => {
 		}
 	});
 
-	test("an unreadable skill proposal keeps its error through database changes and recovers", async () => {
+	test("an unreadable proposals folder keeps its error through database changes and recovers", async () => {
 		const { http, call, appDeps, home } = setup({ token: APP_TOKEN_NAME });
 		appDeps.operator = skillOperator(home);
 		proposeSkill(home);
-		const big = join(home, "live-skills-proposed", "live-skill", "big.bin");
-		writeFileSync(big, Buffer.alloc(2 * 1024 * 1024 + 1));
+		const proposedDir = join(home, "live-skills-proposed");
+		chmodSync(proposedDir, 0o000);
 		let warnings = 0;
 		setLogFile(join(home, "live-proposal.log"));
 		setLogWriter((_path, line) => {
@@ -447,12 +450,13 @@ describe("app live feed", () => {
 			await moved(events, 1, "conversations", first.conversations, "chat announced");
 			expect(events.at(-1)!.versions.attention).toBe(first.attention);
 			expect(warnings).toBe(1);
-			writeFileSync(big, "small");
+			chmodSync(proposedDir, 0o755);
 			await moved(events, 1, "attention", first.attention, "attention recovered");
 			expect(events.at(-1)!.versions.attention).not.toStartWith("error:");
 			await reader.cancel();
 			await pump;
 		} finally {
+			chmodSync(proposedDir, 0o755);
 			setLogFile(null);
 			setLogWriter(null);
 			http.stop();
@@ -599,6 +603,7 @@ describe("app live feed", () => {
 			store.resolveAgentChild(
 				parent!,
 				"general",
+				"task",
 				{ model: "zai/m", thinking: "medium" },
 				new Date().toISOString(),
 			);

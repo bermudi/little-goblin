@@ -7,7 +7,7 @@ import {
 	type MailApprovalLane,
 	type MailDecision,
 } from "./mail-approval.ts";
-import { AmbiguousSendError } from "./mail.ts";
+import { AmbiguousSendError, type MailDraft } from "./mail.ts";
 import { openOutbox, OUTBOX_TTL_MS, type OutboxEntry, type OutboxStore } from "./mail-outbox.ts";
 import { APP_ACTOR } from "./targets.ts";
 import { sleep, tmpDb, waitUntil } from "./testkit.ts";
@@ -18,6 +18,7 @@ const row: OutboxEntry = {
 	cc: [],
 	subject: "hi",
 	body: "hello",
+	sender: null,
 	replyToId: null,
 	target: "app:app-1",
 	chatId: 0,
@@ -51,7 +52,7 @@ describe("mail approval ticker", () => {
 		const approval = startMailApproval(
 			{
 				outbox,
-				sender: () => null,
+				mcpSender: () => null,
 				reader: () => null,
 				lanes: { app: lane, telegram: lane },
 			},
@@ -85,7 +86,7 @@ describe("mail approval ticker", () => {
 		const approval = startMailApproval(
 			{
 				outbox,
-				sender: () => null,
+				mcpSender: () => null,
 				reader: () => null,
 				lanes: { app: lane, telegram: lane },
 				now: () => {
@@ -155,29 +156,28 @@ describe("send crash window", () => {
 			},
 			strip: async () => {},
 		};
-		const approval = startMailApproval(
-			{
-				outbox,
-				sender: () => ({
-					send: async () => {
-						delivered++;
-						if (ambiguous) {
-							// Gmail accepted the POST but the response was lost —
-							// the dangerous case: a resend would be a duplicate.
-							throw new AmbiguousSendError(
-								"the send response was lost",
-								new Error("gmail: HTTP 502"),
-							);
-						}
-						return { id: "gmail-1", threadId: "t-1" };
-					},
-				}),
-				reader: () => null,
-				lanes: { app: lane, telegram: lane },
-				now: () => now,
+		const mcp = {
+			sendWithApproval: async (_draft: MailDraft, authorize: () => void) => {
+				authorize();
+				delivered++;
+				if (ambiguous) {
+					// Gmail accepted the POST but the response was lost —
+					// the dangerous case: a resend would be a duplicate.
+					throw new AmbiguousSendError(
+						"the send response was lost",
+						new Error("gmail: HTTP 502"),
+					);
+				}
+				return { kind: "sent" as const, id: "gmail-1", threadId: "t-1" };
 			},
-			60_000,
-		);
+		};
+		const approval = startMailApproval({
+			outbox,
+			mcpSender: () => mcp,
+			reader: () => null,
+			lanes: { app: lane, telegram: lane },
+			now: () => now,
+		}, 60_000);
 		return {
 			outbox,
 			approval,

@@ -37,7 +37,7 @@ const CONTAINER = containerNameForDesktop(DESKTOP);
 const NETWORK = "goblin-drift-desk-net";
 // The config default image; goblin never builds or pulls, so a missing
 // image is a red check.
-const IMAGE = "localhost/goblin-desktop:1";
+const IMAGE = "localhost/goblin-desktop:2";
 // CHOWN(0) | DAC_OVERRIDE(1) | FOWNER(3) | SETGID(6) | SETUID(7)
 // | SYS_CHROOT(18) — desktops carry the extra cap for Chromium's
 // own sandbox (operator-approved, desktops only).

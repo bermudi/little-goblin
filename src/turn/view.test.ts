@@ -1,13 +1,23 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync as mkd, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { convertToModelMessages } from "ai";
 import type { PromptMessage } from "../prompt-message.ts";
 import type { Message } from "../message.ts";
 import { attachmentPart } from "../agent/attachments.ts";
+import { promptText, serializePrompt } from "../agent/claude-code/prompt.ts";
 import { summaryMessage } from "../conversation-events.ts";
+import {
+	ADDITIONAL_TOOLS_PREFIX,
+	INCREMENTAL_TOOLS_NOTICE,
+	TOOLS_PART,
+	type ToolChange,
+	type ToolDeclaration,
+} from "../agent/tool-declarations.ts";
+import { INSERTS_PART } from "../agent/turn-inserts.ts";
 import { setLogFile } from "../log.ts";
+import { HANDOVER_PART, HANDOVER_STOP_PART, HANDOVER_OPERATOR_PART } from "../handover-message.ts";
 import type { RecallContext } from "../memory/mod.ts";
 import {
 	buildModelView,
@@ -26,6 +36,15 @@ const asst = (id: string, text: string): Message => ({
 	role: "assistant",
 	parts: [{ type: "text", text }],
 });
+const declaration = (name: string, description = name): ToolDeclaration => ({
+	type: "function",
+	name,
+	description,
+	parameters: { type: "object" },
+	strict: false,
+});
+const toolStamp = (change: ToolChange): Message["parts"][number] =>
+	({ type: TOOLS_PART, data: change }) as Message["parts"][number];
 const entries = (msgs: Message[]) => msgs.map((m, i) => ({ seq: i + 1, message: m }));
 const recall = (anchorSeq: number, content: string): RecallContext => ({
 	anchorSeq,
@@ -56,9 +75,12 @@ const build = async (
 	current: RecallContext | null = null,
 	partial: Message | null = null,
 	summarySeq: number | null = null,
+	context: Partial<ViewContext> = {},
+	toolHistory?: { seq: number; message: Message }[],
 ): Promise<PromptMessage[]> =>
-	buildModelView(ctx, {
+	buildModelView({ ...ctx, ...context }, {
 		entries: entriesList,
+		...(toolHistory !== undefined ? { toolHistory } : {}),
 		prior,
 		current,
 		partial,
@@ -67,6 +89,181 @@ const build = async (
 	});
 
 describe("the model view", () => {
+	test("an arriving handover appends instead of merging with the previous user input", async () => {
+		const first = user("operator", "A request from the operator");
+		const tagged = { ...first, parts: [...first.parts, { type: HANDOVER_OPERATOR_PART, data: "root" } as const] };
+		const receipt: Message = {
+			id: "received", role: "user",
+			parts: [
+				{ type: HANDOVER_PART, data: { direction: "received", from: "One", to: "Two", request: "Draft", chains: ["root"] } },
+				{ type: "text", text: "A request from a bot, not the operator" },
+			],
+		};
+		const sent: Message = { id: "sent", role: "system", parts: [{ type: HANDOVER_PART, data: {} }] };
+		const paused: Message = {
+			id: "paused", role: "system",
+			parts: [{ type: HANDOVER_STOP_PART, data: { askId: 1, question: "What's next?" } }],
+		};
+		const prefix = await build(entries([first]));
+		expect(await build(entries([tagged]))).toEqual(prefix);
+		const view = await build(entries([tagged, sent, paused, receipt, user("next", "Next input")]));
+		expect(view.slice(0, prefix.length)).toEqual(prefix);
+		expect(view).toHaveLength(prefix.length + 2);
+		expect(texts(view.slice(prefix.length))).toEqual(["A request from a bot, not the operator", "Next input"]);
+	});
+
+	test("splitting a two-step assistant reply preserves conversion and drops its data-only head", async () => {
+		const reply = {
+			id: "a-split",
+			role: "assistant",
+			parts: [
+				{ type: "step-start" },
+				{ type: "text", text: "first step" },
+				{ type: "step-start" },
+				{ type: "text", text: "second step" },
+			],
+		} as unknown as Message;
+		const expected = await convertToModelMessages([reply], {
+			tools: {},
+			ignoreIncompleteToolCalls: true,
+		});
+		expect(await build(entries([reply]))).toEqual(expected);
+
+		const changedReply = {
+			...reply,
+			parts: [
+				{
+					type: TOOLS_PART,
+					data: { added: [declaration("new-tool")], removed: [] },
+				},
+				{
+					type: INSERTS_PART,
+					data: {
+						inserts: [{
+							step: 1,
+							items: [{ kind: "text", text: "[context: 20k token limit]" }],
+						}],
+					},
+				},
+				...reply.parts,
+			],
+		} as unknown as Message;
+		const changed = await build(
+			entries([user("u1", "start"), changedReply]),
+			[],
+			null,
+			null,
+			null,
+			{ toolsInInput: true },
+		);
+		expect(changed.filter(
+			(message) =>
+				message.role === "system" &&
+				typeof message.content === "string" &&
+				message.content.includes(INCREMENTAL_TOOLS_NOTICE),
+		)).toHaveLength(0);
+		expect(changed.map((message) => message.role)).toEqual([
+			"system",
+			"user",
+			"assistant",
+			"user",
+			"assistant",
+		]);
+		expect(texts(changed)).toContain("[context: 20k token limit]");
+		expect(texts(changed).filter((text) => text.startsWith(ADDITIONAL_TOOLS_PREFIX))).toHaveLength(1);
+	});
+
+	test("a split reply applies its stored incremental tool change once", async () => {
+		const initialChange = { added: [declaration("old-tool")], removed: [] };
+		const nextChange = { added: [declaration("new-tool")], removed: [] };
+		const reply = {
+			id: "a2",
+			role: "assistant",
+			parts: [
+				{ type: TOOLS_PART, data: nextChange },
+				{
+					type: INSERTS_PART,
+					data: {
+						inserts: [{
+							step: 1,
+							items: [{ kind: "text", text: "[context: 10k token limit]" }],
+						}],
+					},
+				},
+				{ type: "step-start" },
+				{ type: "text", text: "first" },
+				{ type: "step-start" },
+				{ type: "text", text: "second" },
+			],
+		} as unknown as Message;
+		const view = await build(
+			entries([
+				user("u1", "start"),
+				{ id: "a1", role: "assistant", parts: [toolStamp(initialChange), { type: "text", text: "old reply" }] } as Message,
+				user("u2", "next"),
+				reply,
+			]),
+			[],
+			null,
+			null,
+			null,
+			{ toolsInInput: true },
+		);
+		expect(view.filter(
+			(message) =>
+				message.role === "system" &&
+				typeof message.content === "string" &&
+				message.content === INCREMENTAL_TOOLS_NOTICE,
+		)).toHaveLength(1);
+	});
+
+	test("replays recorded mid-turn inserts at their step boundary without merging", async () => {
+		const reply = {
+			id: "a1",
+			role: "assistant",
+			parts: [
+				{ type: "text", text: "before" },
+				{ type: "step-start" },
+				{ type: "text", text: "between" },
+				{ type: "step-start" },
+				{ type: "text", text: "after" },
+				{
+					type: INSERTS_PART,
+					data: {
+						inserts: [{
+							step: 1,
+							items: [
+								{ kind: "text", text: "[context: 100k token limit]" },
+								{ kind: "steer", seq: 3 },
+							],
+						}],
+					},
+				},
+			],
+		} as unknown as Message;
+		const view = await build([
+			{ seq: 1, message: user("u1", "start") },
+			{ seq: 2, message: reply },
+			{ seq: 3, message: user("u2", "steer") },
+		]);
+		expect(view.map((message) => message.role)).toEqual([
+			"user",
+			"assistant",
+			"assistant",
+			"user",
+			"user",
+			"assistant",
+		]);
+		expect(texts(view)).toEqual([
+			"start",
+			"before",
+			"between",
+			"[context: 100k token limit]",
+			"steer",
+			"after",
+		]);
+	});
+
 	test("recall blocks interleave before their anchored user and fuse with it", async () => {
 		const view = await build(
 			entries([user("u1", "i like quiet"), asst("a1", "noted"), user("u2", "and dark mode")]),
@@ -89,6 +286,18 @@ describe("the model view", () => {
 		);
 		expect(view.map((m) => m.role)).toEqual(["user", "assistant", "user"]);
 		expect(texts(view)).toEqual(["2+2?", "answer", "2+5?"]);
+	});
+
+	test("old history without insert records keeps its exact model prompt", async () => {
+		expect(await build(entries([
+			user("u1", "old question"),
+			asst("a1", "old answer"),
+			user("u2", "next"),
+		]))).toEqual([
+			{ role: "user", content: [{ type: "text", text: "old question" }] },
+			{ role: "assistant", content: [{ type: "text", text: "old answer" }] },
+			{ role: "user", content: [{ type: "text", text: "next" }] },
+		]);
 	});
 
 	test("a resume's partial rides last, as the in-progress assistant message", async () => {
@@ -139,6 +348,136 @@ describe("the model view", () => {
 		]);
 		const view2 = await build(turn2, [recall(1, "prefers quiet")], recall(3, "prefers dark"));
 		expect(JSON.stringify(view2.slice(0, view1.length))).toBe(JSON.stringify(view1));
+	});
+
+	test("Codex adoption declares the full current tool set at the head", async () => {
+		const current = declaration("agent", "current agent tools");
+		const view = await build(
+			entries([user("u1", "question")]),
+			[],
+			null,
+			null,
+			null,
+			{ toolsInInput: true, pendingToolChange: { added: [current], removed: [] } },
+		);
+		expect(view[0]).toMatchObject({
+			role: "system",
+			content: `${ADDITIONAL_TOOLS_PREFIX}${JSON.stringify([current])}`,
+			providerOptions: { codex: { inInput: true } },
+		});
+		expect(view.map((message) => message.role)).toEqual(["system", "user"]);
+	});
+
+	test("Codex change notices and additions stay before their stored event", async () => {
+		const oldTool = declaration("old");
+		const newTool = declaration("new");
+		const laterTool = declaration("later");
+		const view = await build(
+			entries([
+				user("u1", "first"),
+				{ ...asst("a1", "answer"), parts: [toolStamp({ added: [oldTool], removed: [] }), { type: "text", text: "answer" }] },
+				user("u2", "second"),
+				{ ...asst("a2", "answer two"), parts: [toolStamp({ added: [newTool], removed: ["old"] }), { type: "text", text: "answer two" }] },
+				user("u3", "third"),
+				{ ...asst("a3", "answer three"), parts: [toolStamp({ added: [laterTool], removed: [] }), { type: "text", text: "answer three" }] },
+			]),
+			[],
+			null,
+			null,
+			null,
+			{ toolsInInput: true },
+		);
+		const systems = view.filter((message) => message.role === "system");
+		expect(systems.map((message) => message.content)).toEqual([
+			`${ADDITIONAL_TOOLS_PREFIX}${JSON.stringify([oldTool])}`,
+			"This is an incremental tools update. Previously declared tools remain available unless explicitly marked unavailable. A tool declared again here is available again, and its latest definition replaces the earlier one.",
+			`${ADDITIONAL_TOOLS_PREFIX}${JSON.stringify([newTool])}`,
+			"The following tools are no longer available. Do not call them:\n- old",
+			"This is an incremental tools update. Previously declared tools remain available unless explicitly marked unavailable. A tool declared again here is available again, and its latest definition replaces the earlier one.\nStill unavailable: old.",
+			`${ADDITIONAL_TOOLS_PREFIX}${JSON.stringify([laterTool])}`,
+		]);
+		expect(systems.every((message) => message.providerOptions?.codex?.inInput === true)).toBe(true);
+		expect(view.some((message) => JSON.stringify(message).includes(TOOLS_PART))).toBe(false);
+	});
+
+	test("the Codex head fold includes declarations stored before a compaction summary", async () => {
+		const before = declaration("before");
+		const after = declaration("after");
+		const summary = summaryMessage(
+			{
+				boundarySeq: 2,
+				summary: "folded history",
+				summaryEligible: true,
+				split: null,
+				tokensBefore: 10,
+				model: "m",
+				createdAt: "",
+				tailEvents: null,
+			},
+			"dm:1",
+		);
+		const fullHistory = [
+			{ seq: 1, message: { ...asst("old", "old reply"), parts: [toolStamp({ added: [before], removed: [] }), { type: "text" as const, text: "old reply" }] } },
+			{ seq: 2, message: summary },
+			{ seq: 3, message: user("u3", "fresh question") },
+			{ seq: 4, message: { ...asst("new", "new reply"), parts: [toolStamp({ added: [after], removed: [] }), { type: "text" as const, text: "new reply" }] } },
+		];
+		const modelWindow = [fullHistory[1]!, fullHistory[2]!, fullHistory[3]!];
+		const view = await build(
+			modelWindow,
+			[],
+			null,
+			null,
+			2,
+			{ toolsInInput: true },
+			fullHistory,
+		);
+		const systems = view.filter((message) => message.role === "system").map((message) => message.content);
+		expect(systems).toEqual([
+			`${ADDITIONAL_TOOLS_PREFIX}${JSON.stringify([before])}`,
+			"This is an incremental tools update. Previously declared tools remain available unless explicitly marked unavailable. A tool declared again here is available again, and its latest definition replaces the earlier one.",
+			`${ADDITIONAL_TOOLS_PREFIX}${JSON.stringify([after])}`,
+		]);
+	});
+
+	test("a Codex tool edit after a compaction appends and keeps the compacted head", async () => {
+		const before = declaration("before");
+		const edited = declaration("before", "edited description");
+		const summary = summaryMessage(
+			{
+				boundarySeq: 2,
+				summary: "folded history",
+				summaryEligible: true,
+				split: null,
+				tokensBefore: 10,
+				model: "m",
+				createdAt: "",
+				tailEvents: null,
+			},
+			"dm:1",
+		);
+		const fullHistory = [
+			{ seq: 1, message: { ...asst("old", "old reply"), parts: [toolStamp({ added: [before], removed: [] }), { type: "text" as const, text: "old reply" }] } },
+			{ seq: 2, message: summary },
+			{ seq: 3, message: user("u3", "fresh question") },
+			{ seq: 4, message: asst("a3", "unchanged reply") },
+		];
+		const unchanged = await build(fullHistory.slice(1), [], null, null, 2, { toolsInInput: true }, fullHistory);
+		const withNext = [...fullHistory, { seq: 5, message: user("u4", "next question") }];
+		const changed = await build(
+			withNext.slice(1),
+			[],
+			null,
+			null,
+			2,
+			{ toolsInInput: true, pendingToolChange: { added: [edited], removed: [] } },
+			withNext,
+		);
+		expect(JSON.stringify(changed.slice(0, unchanged.length))).toBe(JSON.stringify(unchanged));
+		expect(changed.at(-1)).toMatchObject({
+			role: "system",
+			content: `${ADDITIONAL_TOOLS_PREFIX}${JSON.stringify([edited])}`,
+		});
 	});
 
 	test("a history system event renders as a bracketed user note in position", async () => {
@@ -325,6 +664,63 @@ describe("reasoning origin (#417)", () => {
 		expect(JSON.stringify(view)).toContain("partial thinking");
 	});
 
+	test("a mid-step partial excludes inserts at its step-start count", async () => {
+		const partial = {
+			id: "p-inserts",
+			role: "assistant",
+			parts: [
+				{ type: "step-start" },
+				{ type: "text", text: "first partial step" },
+				{ type: "step-start" },
+				{ type: "text", text: "second partial step" },
+				{
+					type: INSERTS_PART,
+					data: {
+						inserts: [
+							{ step: 1, items: [{ kind: "text", text: "insert before cut" }] },
+							{ step: 2, items: [{ kind: "text", text: "insert at cut" }] },
+						],
+					},
+				},
+			],
+		} as unknown as Message;
+		const view = await build(entries([user("u1", "question")]), [], null, partial);
+		expect(texts(view)).toContain("insert before cut");
+		expect(texts(view)).not.toContain("insert at cut");
+	});
+
+	test("a split foreign-model partial keeps reasoning in both slices", async () => {
+		const partial = {
+			id: "p-foreign-inserts",
+			role: "assistant",
+			metadata: { model: "other/model-2" },
+			parts: [
+				{ type: "step-start" },
+				{ type: "reasoning", text: "first partial reasoning" },
+				{ type: "text", text: "first partial answer" },
+				{ type: "step-start" },
+				{ type: "reasoning", text: "second partial reasoning" },
+				{ type: "text", text: "second partial answer" },
+				{
+					type: INSERTS_PART,
+					data: {
+						inserts: [{ step: 1, items: [{ kind: "text", text: "[context: partial insert]" }] }],
+					},
+				},
+			],
+		} as unknown as Message;
+		const view = await build(entries([user("u1", "question")]), [], null, partial);
+		expect(view.map((message) => message.role)).toEqual(["user", "assistant", "user", "assistant"]);
+		expect(texts(view)).toEqual([
+			"question",
+			"first partial reasoning",
+			"first partial answer",
+			"[context: partial insert]",
+			"second partial reasoning",
+			"second partial answer",
+		]);
+	});
+
 	test("a history message sharing the partial's id is still filtered", async () => {
 		const history = asstReasoning("p", "other/model-2", "foreign thinking");
 		const partial = asstReasoning("p", undefined, "partial thinking");
@@ -369,7 +765,7 @@ describe("the steer variant", () => {
 		const view = await convertSteeredMessage(ctx, message);
 		expect(view).toHaveLength(1);
 		expect(texts(view)).toEqual([
-			"[attachment: /w/attachments/a.png — image/png, 9 bytes. Read it with read_file or bash tools.]",
+			"[attachment: /w/attachments/a.png — image/png, 9 bytes. Read it with bash.]",
 			"what is this",
 		]);
 	});
@@ -401,6 +797,441 @@ describe("the steer variant", () => {
 			],
 		} as unknown as Message;
 		await expect(convertSteeredMessage(ctx, poison)).rejects.toThrow("Invalid URL");
+	});
+});
+
+describe("inline chips in the model view", () => {
+	let home: string | null = null;
+	afterEach(() => {
+		if (home !== null) rmSync(home, { recursive: true, force: true });
+		home = null;
+		delete process.env.GOBLIN_HOME;
+	});
+	const skillCtx: ViewContext = {
+		convId: "dm:1",
+		modelRef: "test/model-1",
+		tools: {},
+		modalities: undefined,
+		carries: () => false,
+		skillRef: (ref) =>
+			"name" in ref
+				? { name: ref.name, body: `SKILL BODY ${ref.name}` }
+				: { name: "fetch", body: "TEMP BODY" },
+	};
+	const inlineMsg = {
+		id: "u1",
+		role: "user",
+		parts: [
+			{ type: "text", text: "look at " },
+			{
+				type: "data-attachment",
+				data: {
+					path: "/w/attachments/a.png",
+					mediaType: "image/png",
+					filename: "a.png",
+					size: 9,
+					inline: true,
+				},
+			},
+			{ type: "text", text: " and " },
+			{
+				type: "data-attachment",
+				data: {
+					path: "/w/attachments/report.pdf",
+					mediaType: "application/pdf",
+					filename: "report.pdf",
+					size: 99,
+					inline: true,
+				},
+			},
+			{ type: "text", text: " and " },
+			{
+				type: "data-note",
+				data: {
+					id: "note-1",
+					title: "Budget",
+					rev: 3,
+					body: "the note body",
+					projectId: null,
+					inline: true,
+				},
+			},
+			{ type: "text", text: " plus " },
+			{ type: "data-skill", data: { name: "deploy", inline: true } },
+			{ type: "text", text: " and " },
+			{ type: "data-skill", data: { name: "deploy", inline: true } },
+			{ type: "text", text: " please" },
+		],
+	} as unknown as Message;
+
+	test("a flagged message folds to a text part, then the mentioned items in first-mention order (S2)", async () => {
+		const view = await buildModelView(skillCtx, {
+			entries: entries([inlineMsg]),
+			prior: [],
+			current: null,
+			partial: null,
+			summarySeq: null,
+			assertAuthority: () => {},
+		});
+		expect(texts(view)).toEqual([
+			"look at [image 1: a.png] and [file 1: report.pdf] and [note: Budget (id note-1)] plus [skill: deploy] and [skill: deploy] please",
+			"[image 1: a.png]",
+			"[attachment: /w/attachments/a.png — image/png, 9 bytes. Read it with bash.]",
+			"[file 1: report.pdf]",
+			"[attachment: /w/attachments/report.pdf — application/pdf, 99 bytes. Read it with bash.]",
+			'Attached note "Budget" (id note-1, rev 3 as of this message):\n<note id="note-1" rev="3" title="Budget">\nthe note body\n</note>',
+			"[skill: deploy]",
+		]);
+	});
+
+	test("the Claude prompt adapter renders the same order (S2)", async () => {
+		const view = await buildModelView(skillCtx, {
+			entries: entries([inlineMsg]),
+			prior: [],
+			current: null,
+			partial: null,
+			summarySeq: null,
+			assertAuthority: () => {},
+		});
+		const prompt = promptText(serializePrompt(view));
+		expect(prompt).toContain(
+			"look at [image 1: a.png] and [file 1: report.pdf] and [note: Budget (id note-1)] plus [skill: deploy] and [skill: deploy] please",
+		);
+		const firstImage = prompt.indexOf("[image 1: a.png]");
+		const fileLabel = prompt.indexOf("[file 1: report.pdf]");
+		const noteFence = prompt.indexOf("Attached note");
+		const skillMarker = prompt.lastIndexOf("[skill: deploy]");
+		expect([firstImage, fileLabel, noteFence, skillMarker].every((i) => i >= 0)).toBe(true);
+		expect(firstImage).toBeLessThan(fileLabel);
+		expect(fileLabel).toBeLessThan(noteFence);
+		expect(noteFence).toBeLessThan(skillMarker);
+	});
+
+	test("an unflagged [text, image, note, skill] message renders exactly as before (S2)", async () => {
+		const unflagged = {
+			id: "u1",
+			role: "user",
+			parts: [
+				{ type: "text", text: "see this" },
+				attachmentPart({
+					path: "/w/attachments/a.png",
+					mediaType: "image/png",
+					filename: "a.png",
+					size: 9,
+				}),
+				{
+					type: "data-note",
+					data: { id: "note-1", title: "Budget", rev: 3, body: "the note body", projectId: null },
+				},
+				{ type: "data-skill", data: { name: "deploy" } },
+			],
+		} as unknown as Message;
+		const view = await buildModelView(skillCtx, {
+			entries: entries([unflagged]),
+			prior: [],
+			current: null,
+			partial: null,
+			summarySeq: null,
+			assertAuthority: () => {},
+		});
+		expect(texts(view)).toEqual([
+			"see this",
+			"[attachment: /w/attachments/a.png — image/png, 9 bytes. Read it with bash.]",
+			'Attached note "Budget" (id note-1, rev 3 as of this message):\n<note id="note-1" rev="3" title="Budget">\nthe note body\n</note>',
+			"[skill: deploy]",
+		]);
+	});
+
+	test("a repeated mention reuses its number and one attachment part rides per item (S2)", async () => {
+		const repeated = {
+			id: "u2",
+			role: "user",
+			parts: [
+				{ type: "text", text: "a " },
+				{
+					type: "data-attachment",
+					data: {
+						path: "/w/attachments/a.png",
+						mediaType: "image/png",
+						filename: "a.png",
+						size: 9,
+						inline: true,
+					},
+				},
+				{ type: "text", text: " twice " },
+				{
+					type: "data-attachment",
+					data: {
+						path: "/w/attachments/a.png",
+						mediaType: "image/png",
+						filename: "a.png",
+						size: 9,
+						inline: true,
+					},
+				},
+				{ type: "text", text: "ok" },
+			],
+		} as unknown as Message;
+		const view = await buildModelView(skillCtx, {
+			entries: entries([repeated]),
+			prior: [],
+			current: null,
+			partial: null,
+			summarySeq: null,
+			assertAuthority: () => {},
+		});
+		expect(texts(view)).toEqual([
+			"a [image 1: a.png] twice [image 1: a.png]ok",
+			"[image 1: a.png]",
+			"[attachment: /w/attachments/a.png — image/png, 9 bytes. Read it with bash.]",
+		]);
+	});
+
+	test("two inline images keep first-mention numbering and materialized order (S2)", async () => {
+		const twoImages = {
+			id: "u-image-order",
+			role: "user",
+			parts: [
+				{ type: "text", text: "compare " },
+				{
+					type: "data-attachment",
+					data: {
+						path: "/w/attachments/a.png",
+						mediaType: "image/png",
+						filename: "a.png",
+						size: 3,
+						inline: true,
+					},
+				},
+				{ type: "text", text: " with " },
+				{
+					type: "data-attachment",
+					data: {
+						path: "/w/attachments/b.jpg",
+						mediaType: "image/jpeg",
+						filename: "b.jpg",
+						size: 4,
+						inline: true,
+					},
+				},
+			],
+		} as unknown as Message;
+		const view = await buildModelView(skillCtx, {
+			entries: entries([twoImages]),
+			prior: [],
+			current: null,
+			partial: null,
+			summarySeq: null,
+			assertAuthority: () => {},
+		});
+		expect(texts(view)).toEqual([
+			"compare [image 1: a.png] with [image 2: b.jpg]",
+			"[image 1: a.png]",
+			"[attachment: /w/attachments/a.png — image/png, 3 bytes. Read it with bash.]",
+			"[image 2: b.jpg]",
+			"[attachment: /w/attachments/b.jpg — image/jpeg, 4 bytes. Read it with bash.]",
+		]);
+	});
+
+	test("a flagged message with only chips renders one fused text (S2)", async () => {
+		const chipsOnly = {
+			id: "u3",
+			role: "user",
+			parts: [
+				{
+					type: "data-attachment",
+					data: {
+						path: "/w/attachments/a.png",
+						mediaType: "image/png",
+						filename: "a.png",
+						size: 9,
+						inline: true,
+					},
+				},
+				{
+					type: "data-note",
+					data: {
+						id: "note-1",
+						title: "Budget",
+						rev: 3,
+						body: "the note body",
+						projectId: null,
+						inline: true,
+					},
+				},
+			],
+		} as unknown as Message;
+		const view = await buildModelView(skillCtx, {
+			entries: entries([chipsOnly]),
+			prior: [],
+			current: null,
+			partial: null,
+			summarySeq: null,
+			assertAuthority: () => {},
+		});
+		expect(texts(view)).toEqual([
+			"[image 1: a.png][note: Budget (id note-1)]",
+			"[image 1: a.png]",
+			"[attachment: /w/attachments/a.png — image/png, 9 bytes. Read it with bash.]",
+			'Attached note "Budget" (id note-1, rev 3 as of this message):\n<note id="note-1" rev="3" title="Budget">\nthe note body\n</note>',
+		]);
+	});
+
+	test("a skill mentioned twice injects one body through the steer variant (S3)", async () => {
+		const message = {
+			id: "s9",
+			role: "user",
+			parts: [
+				{ type: "text", text: "run " },
+				{ type: "data-skill", data: { name: "deploy", inline: true } },
+				{ type: "text", text: " then " },
+				{ type: "data-skill", data: { name: "deploy", inline: true } },
+				{ type: "text", text: " again" },
+			],
+		} as unknown as Message;
+		const view = await convertSteeredMessage(skillCtx, message);
+		const joined = texts(view).join("\n");
+		expect(joined).toContain("run [skill: deploy] then [skill: deploy] again");
+		expect(joined.split("SKILL BODY deploy").length - 1).toBe(1);
+	});
+
+	test("a steered flagged message mentions inline with the same labels (S3)", async () => {
+		const message = {
+			id: "s8",
+			role: "user",
+			parts: [
+				{ type: "text", text: "check " },
+				{
+					type: "data-attachment",
+					data: {
+						path: "/w/attachments/a.png",
+						mediaType: "image/png",
+						filename: "a.png",
+						size: 9,
+						inline: true,
+					},
+				},
+				{ type: "text", text: " now" },
+			],
+		} as unknown as Message;
+		const view = await convertSteeredMessage(skillCtx, message);
+		expect(texts(view)).toEqual([
+			"check [image 1: a.png] now",
+			"[image 1: a.png]",
+			"[attachment: /w/attachments/a.png — image/png, 9 bytes. Read it with bash.]",
+		]);
+	});
+
+	test("a loose unflagged image after inline chips rides last (S2)", async () => {
+		const mixed = {
+			id: "u4",
+			role: "user",
+			parts: [
+				{ type: "text", text: "this " },
+				{
+					type: "data-attachment",
+					data: {
+						path: "/w/attachments/a.png",
+						mediaType: "image/png",
+						filename: "a.png",
+						size: 9,
+						inline: true,
+					},
+				},
+				{ type: "text", text: " plus a loose one" },
+				attachmentPart({
+					path: "/w/attachments/b.png",
+					mediaType: "image/png",
+					filename: "b.png",
+					size: 8,
+				}),
+			],
+		} as unknown as Message;
+		const view = await buildModelView(skillCtx, {
+			entries: entries([mixed]),
+			prior: [],
+			current: null,
+			partial: null,
+			summarySeq: null,
+			assertAuthority: () => {},
+		});
+		expect(texts(view)).toEqual([
+			"this [image 1: a.png] plus a loose one",
+			"[image 1: a.png]",
+			"[attachment: /w/attachments/a.png — image/png, 9 bytes. Read it with bash.]",
+			"[attachment: /w/attachments/b.png — image/png, 8 bytes. Read it with bash.]",
+		]);
+	});
+
+	test("an inline image reaches the Claude prompt as an image block (#1095)", async () => {
+		const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0]);
+		home = mkdtempSync(join(tmpdir(), "goblin-view-attach-"));
+		const path = join(home, "a.png");
+		writeFileSync(path, bytes);
+		const message: Message = {
+			id: "u1095",
+			role: "user",
+			parts: [
+				{ type: "text", text: "look" },
+				attachmentPart({
+					path,
+					mediaType: "image/png",
+					filename: "a.png",
+					size: bytes.byteLength,
+					inline: true,
+				}),
+			],
+		};
+		const view = await buildModelView(
+			{ ...skillCtx, modalities: new Set(["text", "image"]), carries: () => true },
+			{
+				entries: entries([message]),
+				prior: [],
+				current: null,
+				partial: null,
+				summarySeq: null,
+				assertAuthority: () => {},
+			},
+		);
+		const prompt = serializePrompt(view);
+		const images = prompt.blocks.filter((b) => b.kind === "image");
+		expect(images).toEqual([
+			{ kind: "image", mediaType: "image/png", data: Buffer.from(bytes).toString("base64") },
+		]);
+		expect(promptText(prompt)).not.toContain("[attachment: a.png]");
+	});
+
+	test("serializePrompt decodes tagged file data and never fetches remote urls (#1095)", () => {
+		const tagged: PromptMessage = {
+			role: "user",
+			content: [
+				{ type: "text", text: "look" },
+				{
+					type: "file",
+					mediaType: "image/png",
+					filename: "a.png",
+					data: { type: "data", data: new Uint8Array([1, 2, 3]) },
+				},
+			],
+		};
+		const taggedPrompt = serializePrompt([tagged]);
+		expect(taggedPrompt.blocks.filter((b) => b.kind === "image")).toEqual([
+			{ kind: "image", mediaType: "image/png", data: "AQID" },
+		]);
+		const remote: PromptMessage = {
+			role: "user",
+			content: [
+				{
+					type: "file",
+					mediaType: "image/png",
+					filename: "a.png",
+					data: { type: "url", url: new URL("https://example.com/a.png") },
+				},
+			],
+		};
+		const remotePrompt = serializePrompt([remote]);
+		expect(remotePrompt.blocks.filter((b) => b.kind === "image")).toEqual([]);
+		expect(promptText(remotePrompt)).toContain("[attachment: a.png]");
 	});
 });
 

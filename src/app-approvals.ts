@@ -12,7 +12,7 @@ import type { ProgramProposal } from "./program-proposals.ts";
 import { appConversationOf } from "./targets.ts";
 
 export const APPROVAL_PART = "data-approval";
-export type ApprovalPartKind = "program" | "mail";
+export type ApprovalPartKind = "program" | "mail" | "bot";
 
 export interface ApprovalPartData {
 	kind: ApprovalPartKind;
@@ -27,7 +27,7 @@ function approvalMessage(kind: ApprovalPartKind, id: number): Message {
 	} as Message;
 }
 
-function noticeMessage(text: string): Message {
+export function noticeMessage(text: string): Message {
 	return {
 		id: randomUUID(),
 		role: "system",
@@ -46,8 +46,19 @@ export function presentProgramApproval(
 	store.append(conversationId, [approvalMessage("program", proposal.id)]);
 }
 
+export function presentBotApproval(
+	store: Pick<ConversationStore, "append" | "get">,
+	proposal: { id: number; conversationId: string },
+): void {
+	if (store.get(proposal.conversationId) === null) {
+		throw new Error(`bot proposal ${proposal.id} is addressed to a missing conversation`);
+	}
+	store.append(proposal.conversationId, [approvalMessage("bot", proposal.id)]);
+}
+
 export function makeAppMailLane(
 	store: Pick<ConversationStore, "append" | "get">,
+	changed?: (conversationId: string) => void,
 ): MailApprovalLane {
 	const append = (row: OutboxEntry, message: Message): void => {
 		const conversationId = appConversationOf(row.target);
@@ -55,6 +66,7 @@ export function makeAppMailLane(
 			throw new Error(`mail draft ${row.id} is not addressed to an app conversation`);
 		}
 		store.append(conversationId, [message]);
+		changed?.(conversationId);
 	};
 	return {
 		async present(row) {

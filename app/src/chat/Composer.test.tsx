@@ -8,12 +8,16 @@
 // lands nowhere.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { act, useState } from "react";
+import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Window } from "happy-dom";
 import type { UIMessage } from "ai";
+import { useState } from "react";
 import { Composer } from "./Composer.tsx";
-import type { StagedNote, StagedSkill, StagedUpload } from "./staged.ts";
+import type { NotesTarget, StagedPin } from "./ComposerNotes.tsx";
+import { boxView } from "./MessageBox.tsx";
+import { draftText } from "./draft.ts";
+import { saveComposerDraft } from "../composerDraft.ts";
 
 // The server's side of the contract: each upload lands on its own
 // UUID-stemmed path (persistAttachment), so distinct uploads NEVER share
@@ -64,7 +68,20 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 	const sent: UIMessage["parts"][] = [];
 	let sentModelSettings: { model: string; thinking: string } | undefined;
 	const configCalls: { url: string; method: string }[] = [];
+	const library: StagedPin[] = [
+		{ id: "n1", title: "Budget", owner: "Global" },
+		{ id: "n2", title: "Trip plan", owner: "Global" },
+		{ id: "n3", title: "Recipes", owner: "Global" },
+	];
+	let pinned: string[] = [];
+	let pinChanges: Record<string, { rev: number; actor: string; what: string; reason: string | null }[]> = {};
+	let pinCalls: { noteId: string; pinned: boolean }[] = [];
+	let candidateUrls: string[] = [];
+	const noteMatches = (q: string | null) => q === null
+		? []
+		: library.filter((note) => note.title.toLowerCase().includes(q.toLowerCase())).map((note) => ({ ...note, rev: 1 }));
 	let phoneWidth = false;
+	let coarsePointer = false;
 	// Globals the React tree expects; installed per test, removed after.
 	let installed: string[] = [];
 	const realFetch = globalThis.fetch;
@@ -81,6 +98,11 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		container = div as unknown as HTMLElement;
 		uploads = [];
 		phoneWidth = false;
+		coarsePointer = false;
+		pinned = [];
+		pinChanges = {};
+		pinCalls = [];
+		candidateUrls = [];
 		sent.length = 0;
 		sentModelSettings = undefined;
 		configCalls.length = 0;
@@ -110,7 +132,8 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		installGlobal("requestAnimationFrame", win.requestAnimationFrame.bind(win));
 		installGlobal("cancelAnimationFrame", win.cancelAnimationFrame.bind(win));
 		Reflect.set(win, "matchMedia", (query: string) => ({
-			matches: phoneWidth && query.includes("max-width: 720"),
+			matches: (phoneWidth && query.includes("max-width: 720"))
+				|| (coarsePointer && query.includes("pointer: coarse")),
 			media: query,
 			addEventListener() {},
 			removeEventListener() {},
@@ -126,6 +149,26 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 			}
 			// The mount-time config load answers immediately; uploads queue
 			// and settle only when the test says so — that is the overlap.
+			if (url.startsWith("/api/app/conversations/c1/note-pins")) {
+				if (init?.method === "PATCH") {
+					const change = JSON.parse(String(init.body)) as { noteId: string; pinned: boolean };
+					pinCalls.push(change);
+					pinned = change.pinned
+						? [...pinned.filter((id) => id !== change.noteId), change.noteId]
+						: pinned.filter((id) => id !== change.noteId);
+				}
+				const q = new URL(url, "http://goblin.test").searchParams.get("q");
+				return Promise.resolve(jsonResponse({
+					pins: pinned.map((id) => ({ ...library.find((note) => note.id === id)!, rev: 1, changes: pinChanges[id] ?? [] })),
+					matches: noteMatches(q),
+					truncated: false,
+				}));
+			}
+			if (url.startsWith("/api/app/note-pin-candidates")) {
+				candidateUrls.push(url);
+				const q = new URL(url, "http://goblin.test").searchParams.get("q");
+				return Promise.resolve(jsonResponse({ matches: noteMatches(q), truncated: false }));
+			}
 			if (url === "/api/app/attachments") {
 				const d = deferredUpload();
 				uploads.push(d);
@@ -171,47 +214,51 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		installed = [];
 	});
 
-	// The staged list is owned above the composer (#118); for direct
-	// mounts this harness is that owner.
 	function ComposerHarness({
 		onSend,
 		draftRestore = null,
 		draftScope = "test",
 		busy = false,
 		onStop,
+		quote,
+		shared,
+		notes,
+		onOpenNote,
 	}: {
 		onSend: (
 			parts: UIMessage["parts"],
 			whenBusy?: "steer" | "followUp",
 			initialModelSettings?: { model: string; thinking: string },
 		) => void | boolean | Promise<boolean>;
-		draftRestore?: { parts: UIMessage["parts"] } | null;
+		draftRestore?: { messages: UIMessage["parts"][] } | null;
 		draftScope?: string;
 		busy?: boolean;
 		onStop?: () => void;
+		quote?: { text: string; speaker: null; messageId?: string | null; n: number } | null;
+		shared?: { text: string; subject: string | null; files: File[]; n: number } | null;
+		notes?: NotesTarget;
+		onOpenNote?: (id: string) => void;
 	}) {
-		const [staged, setStaged] = useState<StagedUpload[]>([]);
-		const [stagedNotes, setStagedNotes] = useState<StagedNote[]>([]);
-		const [stagedSkills, setStagedSkills] = useState<StagedSkill[]>([]);
 		return (
 			<Composer
 				token={null}
 				draftScope={draftScope}
+				{...(notes === undefined ? {} : { notes })}
+				{...(onOpenNote === undefined ? {} : { onOpenNote })}
 				busy={busy}
+				{...(quote === undefined ? {} : { quote })}
+				{...(shared === undefined ? {} : { shared })}
 				{...(onStop === undefined ? {} : { onStop })}
-				staged={staged}
-				setStaged={setStaged}
-				stagedNotes={stagedNotes}
-				setStagedNotes={setStagedNotes}
-				stagedSkills={stagedSkills}
-				setStagedSkills={setStagedSkills}
 				onSend={onSend}
 				draftRestore={draftRestore}
 			/>
 		);
 	}
 
-	const mount = async (draftRestore: { parts: UIMessage["parts"] } | null = null) => {
+	const mount = async (
+		draftRestore: { messages: UIMessage["parts"][] } | null = null,
+		extra: { notes?: NotesTarget; onOpenNote?: (id: string) => void } = {},
+	) => {
 		root = createRoot(container);
 		await act(async () => {
 			root?.render(
@@ -221,6 +268,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 						sentModelSettings = settings;
 					}}
 					draftRestore={draftRestore}
+					{...extra}
 				/>,
 			);
 			await Promise.resolve();
@@ -250,7 +298,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 	};
 
 	test("draft model selection is staged for this chat without writing defaults", async () => {
-		await mount({ parts: [{ type: "text", text: "hello" }] });
+		await mount({ messages: [[{ type: "text", text: "hello" }]] });
 		const model = container.querySelector<HTMLButtonElement>('button[aria-label="Model for this chat"]');
 		expect(model).not.toBeNull();
 		await act(async () => model!.click());
@@ -276,33 +324,43 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 	});
 
 	test("untouched draft model settings do not override the defaults at creation", async () => {
-		await mount({ parts: [{ type: "text", text: "hello" }] });
+		await mount({ messages: [[{ type: "text", text: "hello" }]] });
 		await submit();
 		expect(sent).toHaveLength(1);
 		expect(sentModelSettings).toBeUndefined();
 	});
 
-	// Type through the real textarea — native value setter + input +
-	// keyup, React's text-input fallback included (same as ChatView's
-	// steering test).
 	const type = async (text: string) => {
-		const ta = container.querySelector("form.composer textarea");
-		expect(ta).not.toBeNull();
+		const editor = boxView(container.querySelector(".message-box-wrap")!);
+		expect(editor).toBeDefined();
 		await act(async () => {
-			const el = ta as HTMLElement;
-			el.focus();
-			Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")!.set!.call(
-				el,
-				text,
-			);
-			el.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
-			el.dispatchEvent(
-				new win.KeyboardEvent("keyup", { bubbles: true, key: "e" }) as unknown as Event,
+			const v = editor!;
+			v.focus();
+			v.dispatch(
+				v.state.tr.replaceWith(
+					1,
+					v.state.doc.content.size - 1,
+					text === "" ? [] : v.state.schema.text(text),
+				),
 			);
 		});
 	};
-	const textareaValue = () =>
-		container.querySelector<HTMLTextAreaElement>("form.composer textarea")?.value ?? null;
+	const textareaValue = () => {
+		const editor = boxView(container.querySelector(".message-box-wrap")!);
+		return editor === undefined ? null : draftText({
+			items: (() => {
+				const items: Array<{ type: "text"; text: string }> = [];
+				editor.state.doc.forEach((paragraph, index) => {
+					if (index > 0) items.push({ type: "text", text: "\n" });
+					paragraph.forEach((node) => {
+						if (node.isText) items.push({ type: "text", text: node.text ?? "" });
+					});
+				});
+				return items;
+			})(),
+			shelf: [],
+		});
+	};
 
 	const click = async (element: Element | null) => {
 		expect(element).not.toBeNull();
@@ -310,6 +368,38 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 			element?.dispatchEvent(new win.MouseEvent("click", { bubbles: true, cancelable: true }) as unknown as Event);
 		});
 	};
+
+	const expectEnterAddsLine = async () => {
+		await type("hello");
+		await act(async () => {
+			container.querySelector(".message-box")?.dispatchEvent(
+				new win.KeyboardEvent("keydown", {
+					key: "Enter",
+					bubbles: true,
+					cancelable: true,
+				}) as unknown as Event,
+			);
+		});
+		expect(sent).toHaveLength(0);
+		const editor = boxView(container.querySelector(".message-box-wrap")!);
+		expect(editor).toBeDefined();
+		await act(async () => {
+			editor!.dispatch(editor!.state.tr.insertText("world"));
+		});
+		expect(textareaValue()).toBe("hello\nworld");
+	};
+
+	test("phone Enter adds a line and never sends", async () => {
+		phoneWidth = true;
+		await mount();
+		await expectEnterAddsLine();
+	});
+
+	test("coarse-pointer Enter adds a line and never sends", async () => {
+		coarsePointer = true;
+		await mount();
+		await expectEnterAddsLine();
+	});
 
 	test("phone composer groups its add actions in one menu", async () => {
 		phoneWidth = true;
@@ -321,10 +411,10 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		await click(bar?.querySelector('button[aria-label="Add"]') ?? null);
 		expect(
 			[...win.document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent?.trim()),
-		).toEqual(["Attach a file", "Attach a note", "Invoke a skill"]);
+		).toEqual(["Attach a file", "Invoke a skill"]);
 	});
 
-	test("phone add menu opens note and skill pickers and clicks the file input", async () => {
+	test("phone add menu opens the skill picker and clicks the file input", async () => {
 		phoneWidth = true;
 		await mount();
 		const fileInput = container.querySelector('input[type="file"]');
@@ -338,14 +428,172 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 			);
 			await click(item === undefined ? null : (item as unknown as Element));
 		};
-		await choose("Attach a note");
-		expect(container.querySelector(".note-pick")).not.toBeNull();
-		expect(win.document.querySelector('[role="menuitem"]')).toBeNull();
 		await choose("Invoke a skill");
 		expect(container.querySelector('[role="dialog"]')).not.toBeNull();
 		await click(container.querySelector('button[aria-label="Close"]'));
 		await choose("Attach a file");
 		expect(fileClicks).toBe(1);
+	});
+
+	const chatNotes: NotesTarget = { kind: "chat", conversationId: "app/c1", rolling: false };
+	const settle = async (ms = 0) => {
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, ms));
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		});
+	};
+	const notesButton = () => container.querySelector<HTMLButtonElement>(".composer-bar .notes-trigger");
+	const inDocument = (selector: string) => win.document.querySelector(selector) as unknown as HTMLElement | null;
+	const searchNotes = async (text: string) => {
+		const input = win.document.querySelector('input[aria-label="Search notes"]') as unknown as HTMLInputElement;
+		expect(input).not.toBeNull();
+		await act(async () => {
+			input.focus();
+			Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!.call(input, text);
+			input.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+			input.dispatchEvent(new win.KeyboardEvent("keyup", { bubbles: true, key: "e" }) as unknown as Event);
+		});
+		await settle(220);
+	};
+	const keyOnSearch = async (key: string) => {
+		const input = win.document.querySelector('input[aria-label="Search notes"]') as unknown as HTMLElement | null;
+		await act(async () => {
+			input?.dispatchEvent(new win.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }) as unknown as Event);
+		});
+		await settle();
+	};
+
+	test("desktop notes button shows the pinned count and lists the names on hover", async () => {
+		pinned = ["n1", "n2"];
+		await mount(null, { notes: chatNotes });
+		await settle();
+		expect(notesButton()?.getAttribute("aria-label")).toBe("Notes, 2 pinned");
+		expect(notesButton()?.querySelector(".notes-count")?.textContent).toBe("2");
+		expect(notesButton()?.getAttribute("title")).toBe("Pinned notes\n• Budget\n• Trip plan");
+	});
+
+	test("with nothing pinned the notes button invites a pin", async () => {
+		await mount(null, { notes: chatNotes });
+		await settle();
+		expect(notesButton()?.getAttribute("aria-label")).toBe("Notes");
+		expect(notesButton()?.getAttribute("title")).toBe("Pin a note");
+		expect(notesButton()?.querySelector(".notes-count")).toBeNull();
+	});
+
+	test("the notes panel pins and unpins without touching the draft", async () => {
+		pinned = ["n1"];
+		await mount(null, { notes: chatNotes });
+		await settle();
+		await type("hello");
+		await click(notesButton());
+		await settle();
+		const labels = [...win.document.querySelectorAll(".notes-group")].map((label) => label.textContent);
+		expect(labels).toEqual(["Pinned", "Recent notes"]);
+		await click(inDocument('button[aria-label="Pin Trip plan"]'));
+		await settle();
+		expect(pinCalls).toEqual([{ noteId: "n2", pinned: true }]);
+		expect(notesButton()?.getAttribute("aria-label")).toBe("Notes, 2 pinned");
+		await click(inDocument('button[aria-label="Unpin Budget"]'));
+		await settle();
+		expect(pinCalls.at(-1)).toEqual({ noteId: "n1", pinned: false });
+		expect(notesButton()?.getAttribute("aria-label")).toBe("Notes, 1 pinned");
+		expect(sent).toHaveLength(0);
+		expect(textareaValue()).toBe("hello");
+	});
+
+	test("Enter in the notes search pins the top match and never sends the draft", async () => {
+		await mount(null, { notes: chatNotes });
+		await settle();
+		await type("hello");
+		await click(notesButton());
+		await settle();
+		await searchNotes("recip");
+		await keyOnSearch("Enter");
+		expect(pinCalls).toEqual([{ noteId: "n3", pinned: true }]);
+		expect(sent).toHaveLength(0);
+		await keyOnSearch("Escape");
+		expect(inDocument(".notes-pop")).toBeNull();
+		expect(textareaValue()).toBe("hello");
+	});
+
+	test("a pinned row says who edited it and lists each change on hover", async () => {
+		pinned = ["n1"];
+		pinChanges = { n1: [
+			{ rev: 2, actor: "Operator", what: "Edited the body", reason: "fix typo" },
+			{ rev: 3, actor: "Scout", what: "Edited the title", reason: null },
+		] };
+		await mount(null, { notes: chatNotes });
+		await settle();
+		await click(notesButton());
+		await settle();
+		const meta = inDocument('[data-value="n1"] .notes-row-meta');
+		expect(meta?.textContent).toBe("Global · edited by Scout");
+		expect(meta?.getAttribute("title")).toBe("Operator · Edited the body (fix typo)\nScout · Edited the title");
+	});
+
+	test("Enter with an empty notes search changes nothing", async () => {
+		pinned = ["n1"];
+		await mount(null, { notes: chatNotes });
+		await settle();
+		await click(notesButton());
+		await settle();
+		await keyOnSearch("Enter");
+		expect(pinCalls).toEqual([]);
+		expect(sent).toHaveLength(0);
+	});
+
+	test("opening a note from the panel leaves its pin alone", async () => {
+		pinned = ["n1"];
+		const opened: string[] = [];
+		await mount(null, { notes: chatNotes, onOpenNote: (id) => opened.push(id) });
+		await settle();
+		await click(notesButton());
+		await settle();
+		await click(inDocument('button[aria-label="Open Budget"]'));
+		expect(opened).toEqual(["n1"]);
+		expect(pinCalls).toEqual([]);
+		expect(inDocument(".notes-pop")).toBeNull();
+	});
+
+	test("phone opens the notes sheet from the add menu, with the count on the menu", async () => {
+		phoneWidth = true;
+		pinned = ["n1", "n2"];
+		await mount(null, { notes: chatNotes });
+		await settle();
+		const add = container.querySelector('.composer-bar button[title="Add"]');
+		expect(add?.getAttribute("aria-label")).toBe("Add, 2 notes pinned");
+		await click(add);
+		const items = [...win.document.querySelectorAll('[role="menuitem"]')];
+		expect(items.map((item) => item.textContent?.trim())).toEqual(["Attach a file", "Notes · 2 pinned", "Invoke a skill"]);
+		await click(items[1] as unknown as Element);
+		await settle();
+		const sheet = inDocument(".notes-sheet");
+		expect(sheet?.textContent).toContain("Budget");
+		expect(sheet?.textContent).toContain("Trip plan");
+	});
+
+	test("a chat that does not exist yet stages pins locally from candidates", async () => {
+		const changes: StagedPin[][] = [];
+		function Staged() {
+			const [pins, setPins] = useState<StagedPin[]>([]);
+			return (
+				<ComposerHarness
+					onSend={(parts) => { sent.push(parts); }}
+					notes={{ kind: "staged", pins, onPinsChange: (next) => { changes.push(next); setPins(next); } }}
+				/>
+			);
+		}
+		root = createRoot(container);
+		await act(async () => root?.render(<Staged />));
+		await settle();
+		expect(candidateUrls).toEqual([]);
+		await click(notesButton());
+		await settle();
+		expect(candidateUrls[0]).toContain("/api/app/note-pin-candidates?q=");
+		await click(inDocument('button[aria-label="Pin Budget"]'));
+		expect(changes).toEqual([[{ id: "n1", title: "Budget", owner: "Global" }]]);
+		expect(pinCalls).toEqual([]);
+		expect(notesButton()?.getAttribute("aria-label")).toBe("Notes, 1 pinned");
 	});
 
 	test("phone keeps the supported voice-note button in the composer bar", async () => {
@@ -360,11 +608,12 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		expect(mic?.closest(".composer-bar")).not.toBeNull();
 	});
 
-	test("desktop keeps the three separate add buttons", async () => {
+	test("desktop keeps separate add buttons and has no attach-a-note mode", async () => {
 		await mount();
 		const bar = container.querySelector(".composer-bar");
 		expect(bar?.querySelector('button[aria-label="Attach"]')).not.toBeNull();
-		expect(bar?.querySelector('button[aria-label="Attach a note"]')).not.toBeNull();
+		expect(bar?.querySelector('button[aria-label="Attach a note"]')).toBeNull();
+		expect(bar?.querySelector(".notes-trigger")).toBeNull();
 		expect(bar?.querySelector('button[aria-label="Invoke a skill"]')).not.toBeNull();
 		expect(bar?.querySelector('button[aria-label="Add"]')).toBeNull();
 	});
@@ -428,15 +677,64 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		await stage(["image"]);
 		expect(container.querySelector(".stop-btn")).toBeNull();
 		expect(container.querySelector<HTMLButtonElement>(".send-btn")?.disabled).toBe(true);
+		await act(async () => {
+			container.querySelector(".message-box")?.dispatchEvent(
+				new win.KeyboardEvent("keydown", {
+					key: "Enter",
+					bubbles: true,
+					cancelable: true,
+				}) as unknown as Event,
+			);
+		});
+		expect(container.querySelector('[role="status"]')?.textContent).toContain(
+			"Upload still running. Send when it finishes.",
+		);
 		await act(async () => uploads[0]?.settle.ok(refFor("attachments/test")));
+		expect(container.querySelector('[role="status"]')).toBeNull();
 		expect(container.querySelector<HTMLButtonElement>(".send-btn")?.disabled).toBe(false);
 		await submit();
-		expect(sent).toEqual([[{ type: "data-attachment", data: refFor("attachments/test") }]]);
+		expect(sent).toEqual([[
+			{ type: "data-attachment", data: { ...refFor("attachments/test"), inline: true } },
+		]]);
 		expect(container.querySelector(".stop-btn")).not.toBeNull();
 	});
 
+	test("a shared item appends to a draft on each counter change without sending", async () => {
+		root = createRoot(container);
+		await act(async () => root?.render(<ComposerHarness onSend={(parts) => { sent.push(parts); }} />));
+		await type("existing");
+		const share = { text: "shared text", subject: "Subject", files: [], n: 1 };
+		await act(async () => root?.render(<ComposerHarness shared={share} onSend={(parts) => { sent.push(parts); }} />));
+		expect(textareaValue()).toBe("existing\n\nSubject\nshared text");
+		expect(sent).toEqual([]);
+		await act(async () => root?.render(<ComposerHarness shared={{ ...share, n: 2 }} onSend={(parts) => { sent.push(parts); }} />));
+		expect(textareaValue()).toBe("existing\n\nSubject\nshared text\n\nSubject\nshared text");
+		expect(sent).toEqual([]);
+	});
+
+	test("shared files start uploads and remain composer chips until sent", async () => {
+		root = createRoot(container);
+		await act(async () => root?.render(
+			<ComposerHarness
+				shared={{
+					text: "",
+					subject: null,
+					files: [new File(["photo"], "shared.png", { type: "image/png" })],
+					n: 1,
+				}}
+				onSend={(parts) => { sent.push(parts); }}
+			/>,
+		));
+		expect(uploads).toHaveLength(1);
+		expect(container.textContent).toContain("shared.png");
+		expect(sent).toEqual([]);
+		await act(async () => uploads[0]?.settle.ok(refFor("attachments/shared")));
+		expect(container.querySelector<HTMLButtonElement>(".send-btn")?.disabled).toBe(false);
+		expect(sent).toEqual([]);
+	});
+
 	test.each([false, true])(
-		"a declined voice send stages one resendable chip (restored while pending: %s)",
+		"a declined voice send inserts one resendable chip (restored while pending: %s)",
 		async (restoreWhilePending) => {
 			class FakeMediaRecorder {
 				static isTypeSupported() {
@@ -492,16 +790,16 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 				// Lazy-create cancellation restores the scoped draft before its
 				// cleanup request finishes and onSend resolves false.
 				await act(async () => {
-					root?.render(<ComposerHarness onSend={onSend} draftRestore={{ parts: sent[0]! }} />);
+					root?.render(<ComposerHarness onSend={onSend} draftRestore={{ messages: [sent[0]!] }} />);
 				});
-				expect(container.querySelectorAll(".attachment").length).toBe(1);
+				expect(container.querySelectorAll(".goblin-chip").length).toBe(1);
 			}
 			await act(async () => decline(false));
-			expect(container.querySelectorAll(".attachment").length).toBe(1);
+			expect(container.querySelectorAll(".goblin-chip").length).toBe(1);
 			await submit();
 			expect(sent.length).toBe(2);
-			expect(sent[1]).toEqual([{ type: "data-attachment", data: { ...ref, speech: true } }]);
-			expect(container.querySelectorAll(".attachment").length).toBe(0);
+			expect(sent[1]).toEqual([{ type: "data-attachment", data: { ...ref, speech: true, inline: true } }]);
+			expect(container.querySelectorAll(".goblin-chip").length).toBe(0);
 		},
 	);
 
@@ -645,11 +943,20 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		await act(async () => {
 			uploads[1]?.settle.ok(refFor("attachments/two"));
 		});
-		await submit();
+		await act(async () => {
+			container.querySelector(".message-box")?.dispatchEvent(
+				new win.KeyboardEvent("keydown", {
+					key: "Enter",
+					bubbles: true,
+					cancelable: true,
+				}) as unknown as Event,
+			);
+		});
 		expect(sent.length).toBe(1);
 		expect(sent[0]).toEqual([
-			{ type: "data-attachment", data: refFor("attachments/one") },
-			{ type: "data-attachment", data: refFor("attachments/two") },
+			{ type: "data-attachment", data: { ...refFor("attachments/one"), inline: true } },
+			{ type: "text", text: " " },
+			{ type: "data-attachment", data: { ...refFor("attachments/two"), inline: true } },
 		]);
 	});
 
@@ -666,12 +973,13 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		await submit();
 		expect(sent.length).toBe(1);
 		expect(sent[0]).toEqual([
-			{ type: "data-attachment", data: refFor("attachments/one") },
-			{ type: "data-attachment", data: refFor("attachments/two") },
+			{ type: "data-attachment", data: { ...refFor("attachments/one"), inline: true } },
+			{ type: "text", text: " " },
+			{ type: "data-attachment", data: { ...refFor("attachments/two"), inline: true } },
 		]);
 	});
 
-	test("a failed same-name upload marks only its own entry; the other sends", async () => {
+	test("a failed same-name upload leaves its chip out, says why, and its sibling still sends", async () => {
 		await mount();
 		await stage(["ONE", "TWO"]);
 		expect(uploads.length).toBe(2);
@@ -681,12 +989,20 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		await act(async () => {
 			uploads[1]?.settle.ok(refFor("attachments/two"));
 		});
+		expect(container.querySelectorAll(".goblin-chip").length).toBe(1);
+		expect(container.querySelectorAll(".box-shelf-thumb").length).toBe(1);
+		const alerts = [...container.querySelectorAll('[role="alert"]')].map((el) => el.textContent ?? "");
+		expect(alerts.filter((text) => text.startsWith("image.jpg failed to upload"))).toHaveLength(1);
 		await submit();
-		expect(sent.length).toBe(1);
-		expect(sent[0]).toEqual([{ type: "data-attachment", data: refFor("attachments/two") }]);
-		// The failed row stays staged as its own chip — the operator can
-		// remove it; it must not have swallowed the sibling.
-		expect(container.querySelectorAll(".attachment.failed").length).toBe(1);
+		expect(sent).toHaveLength(1);
+		expect(sent[0]).toEqual([
+			{ type: "data-attachment", data: { ...refFor("attachments/two"), inline: true } },
+		]);
+		expect(
+			[...container.querySelectorAll('[role="alert"]')].some((el) =>
+				(el.textContent ?? "").startsWith("image.jpg failed to upload"),
+			),
+		).toBe(false);
 	});
 
 	test("typing persists the draft per scope; a fresh mount restores it", async () => {
@@ -727,6 +1043,140 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 			);
 		});
 		expect(textareaValue()).toBe("");
+	});
+
+	test("a draft chip survives a composer remount and stays in its saved scope", async () => {
+		await mount();
+		const editor = boxView(container.querySelector(".message-box-wrap")!);
+		expect(editor).toBeDefined();
+		await act(async () => {
+			const chip = editor!.state.schema.nodes.goblinChip!.create({
+				chip: { kind: "note", id: "n-1", title: "Budget" },
+			});
+			editor!.dispatch(editor!.state.tr.insert(1, chip));
+		});
+		await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+		expect(win.localStorage.getItem("goblin.composer-draft.v1:test")).toContain('"title":"Budget"');
+		await act(async () => root?.unmount());
+		root = createRoot(container);
+		await act(async () => {
+			root?.render(
+				<ComposerHarness
+					onSend={(parts) => {
+						sent.push(parts);
+					}}
+				/>,
+			);
+		});
+		expect(container.querySelector('.goblin-chip[aria-label="Note Budget"]')).not.toBeNull();
+		await act(async () => root?.unmount());
+		root = createRoot(container);
+		await act(async () => {
+			root?.render(
+				<ComposerHarness
+					draftScope="other"
+					onSend={(parts) => {
+						sent.push(parts);
+					}}
+				/>,
+			);
+		});
+		expect(container.querySelector(".goblin-chip")).toBeNull();
+	});
+
+	test("an upload that settles after the composer leaves is ready when its scope returns", async () => {
+		await mount();
+		await stage(["IMAGE"]);
+		expect(uploads).toHaveLength(1);
+		await act(async () => {
+			root?.unmount();
+			root = null;
+		});
+		uploads[0]?.settle.ok(refFor("attachments/late"));
+		await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+		root = createRoot(container);
+		await act(async () => {
+			root?.render(
+				<ComposerHarness
+					onSend={(parts) => {
+						sent.push(parts);
+					}}
+				/>,
+			);
+		});
+		const chip = container.querySelector<HTMLElement>(".goblin-chip");
+		expect(chip).not.toBeNull();
+		expect(JSON.parse(chip!.dataset.goblinChip ?? "{}")).toMatchObject({
+			kind: "file",
+			state: "ready",
+			ref: { path: "attachments/late" },
+		});
+		expect(container.querySelector<HTMLButtonElement>(".send-btn")?.disabled).toBe(false);
+	});
+
+	test("send preserves an image and note at their exact places in the prose", async () => {
+		await mount();
+		const editor = boxView(container.querySelector(".message-box-wrap")!);
+		expect(editor).toBeDefined();
+		await act(async () => {
+			let tr = editor!.state.tr.insertText("look at ", 1);
+			const image = editor!.state.schema.nodes.goblinChip!.create({
+				chip: {
+					kind: "file",
+					state: "ready",
+					ref: {
+						path: "attachments/a.png",
+						mediaType: "image/png",
+						filename: "a.png",
+						size: 3,
+					},
+				},
+			});
+			tr = tr.insert(9, image).insertText(" and ", 10);
+			const note = editor!.state.schema.nodes.goblinChip!.create({
+				chip: { kind: "note", id: "n-1", title: "Budget" },
+			});
+			tr = tr.insert(15, note).insertText(" please", 16);
+			editor!.dispatch(tr);
+		});
+		await submit();
+		expect(sent[0]).toEqual([
+			{ type: "text", text: "look at " },
+			{
+				type: "data-attachment",
+				data: {
+					path: "attachments/a.png",
+					mediaType: "image/png",
+					filename: "a.png",
+					size: 3,
+					inline: true,
+				},
+			},
+			{ type: "text", text: " and " },
+			{ type: "data-note", data: { id: "n-1", title: "Budget", inline: true } },
+			{ type: "text", text: " please" },
+		]);
+	});
+
+	test("inserting a quote keeps chips already in the draft", async () => {
+		saveComposerDraft("test", {
+			items: [{ type: "chip", chip: { kind: "note", id: "n-1", title: "Budget" } }],
+			shelf: [],
+		});
+		root = createRoot(container);
+		await act(async () => {
+			root?.render(
+				<ComposerHarness
+					quote={{ text: "quoted words", speaker: null, n: 1 }}
+					onSend={() => {}}
+				/>,
+			);
+		});
+		await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+		expect(container.querySelector('.goblin-chip[aria-label="Note Budget"]')).not.toBeNull();
+		expect(container.querySelector('.goblin-chip[aria-label="Quote: quoted words"]')).not.toBeNull();
+		expect(win.localStorage.getItem("goblin.composer-draft.v1:test")).toContain('"kind":"quote"');
+		expect(win.localStorage.getItem("goblin.composer-draft.v1:test")).not.toContain("> quoted words");
 	});
 
 	test("an accepted send clears the stored draft; a declined one keeps it", async () => {

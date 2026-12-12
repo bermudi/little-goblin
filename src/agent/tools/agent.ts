@@ -23,13 +23,16 @@ export const CHILD_EXCLUDED_TOOLS: ReadonlySet<string> = new Set([
 	"speak",
 	"send_file",
 	"ui",
+	"ask",
 	"mail",
 	"artifact",
 	"memory_search",
 	"memory_reflect",
 	"note",
 	"program",
+	"bot",
 	"desktop",
+	"handover",
 ]);
 
 /** The child's effective tools: the parent turn's mounted set, minus

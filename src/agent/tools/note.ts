@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { defineTool } from "../../tool.ts";
+import { NOTE_EDIT_MESSAGE_MAX } from "../../note-edit.ts";
 import {
 	NOTE_BODY_MAX,
 	NoteConflictError,
@@ -9,22 +10,30 @@ import {
 	noteFence,
 	type NoteStore,
 } from "../../notes.ts";
-import type { ProjectStore } from "../../projects.ts";
+import { LITTLE_GOBLIN_NOTE_OWNER, noteAccess } from "../../note-owner.ts";
 
 export interface NoteToolDeps {
 	notes: NoteStore;
-	projects: Pick<ProjectStore, "get">;
 	conversation: string;
-	projectId: string | null;
+	editHistory?: boolean;
+	legacyDeclaration?: boolean;
 }
 
 const listSchema = z.object({
 	action: z.literal("list"),
 	query: z.string().optional(),
-	scope: z.enum(["here", "all"]).optional(),
 });
 const READ_CHARS = 64_000;
 const LIST_LIMIT = 200;
+
+function diffPageBoundary(text: string, offset: number): number {
+	if (offset >= text.length) return text.length;
+	const previous = text.charCodeAt(offset - 1);
+	const next = text.charCodeAt(offset);
+	const splitPair = previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff;
+	return splitPair ? offset - 1 : offset;
+}
+
 const readSchema = z.object({
 	action: z.literal("read"),
 	id: z.string().min(1),
@@ -34,7 +43,6 @@ const createSchema = z.object({
 	action: z.literal("create"),
 	title: z.string().min(1).max(200),
 	body: z.string().max(NOTE_BODY_MAX).optional(),
-	where: z.enum(["here", "loose"]).optional(),
 });
 const appendSchema = z.object({
 	action: z.literal("append"),
@@ -72,27 +80,93 @@ const actionSchema = z.discriminatedUnion("action", [
 	rangeSchema,
 ]);
 
-export const noteInputSchema = z
-	.object({
-		action: z.enum(["list", "read", "create", "append", "replace", "replace_range"]),
-		query: z.string().optional(),
-		scope: z.enum(["here", "all"]).optional(),
-		id: z.string().optional(),
-		offset: z.number().int().min(0).optional(),
-		title: z.string().optional(),
-		body: z.string().optional(),
-		where: z.enum(["here", "loose"]).optional(),
-		text: z.string().optional(),
-		rev: z.number().int().positive().optional(),
-		edits: rangeSchema.shape.edits.optional(),
-	})
-	.superRefine((value, ctx) => {
-		const result = actionSchema.safeParse(value);
+const legacyActions = ["list", "read", "create", "append", "replace", "replace_range"] as const;
+const inputShape = {
+	action: z.enum(legacyActions),
+	query: z.string().optional(),
+	id: z.string().optional(),
+	offset: z.number().int().min(0).optional(),
+	title: z.string().optional(),
+	body: z.string().optional(),
+	text: z.string().optional(),
+	rev: z.number().int().positive().optional(),
+	edits: rangeSchema.shape.edits.optional(),
+};
+const projectEraInputShape = {
+	scope: z.enum(["here", "all"]).optional(),
+	where: z.enum(["here", "loose"]).optional(),
+};
+const legacyInputShape = {
+	action: inputShape.action,
+	query: inputShape.query,
+	scope: projectEraInputShape.scope,
+	id: inputShape.id,
+	offset: inputShape.offset,
+	title: inputShape.title,
+	body: inputShape.body,
+	where: projectEraInputShape.where,
+	text: inputShape.text,
+	rev: inputShape.rev,
+	edits: inputShape.edits,
+};
+
+const editMessageShape = {
+	what: z.string().trim().min(1).max(NOTE_EDIT_MESSAGE_MAX),
+	reason: z.string().trim().min(1).max(NOTE_EDIT_MESSAGE_MAX),
+};
+const editHistorySchema = z.discriminatedUnion("action", [
+	listSchema,
+	readSchema,
+	createSchema.extend({
+		what: editMessageShape.what.optional(),
+		reason: editMessageShape.reason.optional(),
+	}),
+	appendSchema.extend(editMessageShape),
+	replaceSchema.extend(editMessageShape),
+	rangeSchema.extend(editMessageShape),
+	z.object({
+		action: z.literal("history"),
+		id: readSchema.shape.id,
+		before: replaceSchema.shape.rev.optional(),
+	}),
+	z.object({
+		action: z.literal("diff"),
+		id: readSchema.shape.id,
+		rev: replaceSchema.shape.rev,
+		offset: readSchema.shape.offset,
+	}),
+]);
+
+function validateAction(schema: typeof actionSchema | typeof editHistorySchema) {
+	return (value: unknown, ctx: z.RefinementCtx) => {
+		const result = schema.safeParse(value);
 		if (!result.success)
 			for (const issue of result.error.issues) {
 				ctx.addIssue({ code: "custom", path: issue.path, message: issue.message });
 			}
-	});
+	};
+}
+
+export const noteInputSchema = z.object(inputShape).superRefine(validateAction(actionSchema));
+const legacyNoteInputSchema = z.object(legacyInputShape)
+	.superRefine(validateAction(actionSchema));
+const historyInputShape = {
+	...inputShape,
+	action: z.enum([...legacyActions, "history", "diff"]),
+	before: replaceSchema.shape.rev.optional().describe("List edits with revisions below this value"),
+	what: editMessageShape.what.optional().describe("Required on edits. Summarize what changed"),
+	reason: editMessageShape.reason.optional().describe("Required on edits. Explain why"),
+};
+const noteHistoryInputSchema = z.object(historyInputShape).superRefine(validateAction(editHistorySchema));
+const legacyNoteHistoryInputSchema = z.object({
+	...legacyInputShape,
+	action: historyInputShape.action,
+	before: historyInputShape.before,
+	what: historyInputShape.what,
+	reason: historyInputShape.reason,
+}).superRefine(validateAction(editHistorySchema));
+
+export const NOTE_HISTORY_DESCRIPTION = " For every edit, provide `what` changed and the `reason` for it. Use history with id to see authors and messages; use its before cursor for earlier edits. Use diff with id and rev to read changed text, paging with nextOffset.";
 
 function actionable(err: unknown): { error: string; rev?: number } | null {
 	if (err instanceof NoteConflictError) {
@@ -110,23 +184,38 @@ function actionable(err: unknown): { error: string; rev?: number } | null {
 	return null;
 }
 
-function noteView(n: Note, projects: Pick<ProjectStore, "get">): Record<string, unknown> {
+function ownerFields(
+	n: Pick<Note, "botId">,
+	deps: NoteToolDeps,
+	chatBot: string,
+): Record<string, unknown> {
 	return {
-		id: n.id,
-		title: n.title,
-		rev: n.rev,
-		project: n.projectId === null ? null : (projects.get(n.projectId)?.name ?? n.projectId),
-		updated: n.updatedAt,
+		owner: deps.notes.ownerName(n),
+		...(noteAccess(n, chatBot) === "read" ? { readOnly: true } : {}),
 	};
 }
+
+function noteView(n: Note, deps: NoteToolDeps, chatBot: string): Record<string, unknown> {
+	return { id: n.id, title: n.title, rev: n.rev, ...ownerFields(n, deps, chatBot), updated: n.updatedAt };
+}
+
+function unavailable(id: string): { error: string } {
+	return { error: `note ${id} belongs to another bot; this chat can't use it` };
+}
+
+const NOTE_DESCRIPTION = "Notes are the operator's own writing — persistent pages they can watch you edit. Use read before editing. Prefer append or replace_range over replace: replace_range edits by UTF-16 character offsets into the body exactly as read returned it, each guarded by the text currently there; a mismatch means the note changed — read it again. replace requires the rev read returned. read returns up to 64000 chars of body — page longer notes with offset; replace_range offsets always count into the full body. Bodies cap at 1,000,000 chars — writes past it refuse. Archived notes are read-only. List shows the notes this chat can use; create makes one owned by this chat's bot.";
+const LEGACY_NOTE_DESCRIPTION = "Notes are the operator's own writing — persistent pages they can watch you edit. Use read before editing. Prefer append or replace_range over replace: replace_range edits by UTF-16 character offsets into the body exactly as read returned it, each guarded by the text currently there; a mismatch means the note changed — read it again. replace requires the rev read returned. read returns up to 64000 chars of body — page longer notes with offset; replace_range offsets always count into the full body. Bodies cap at 1,000,000 chars — writes past it refuse. Archived notes are read-only. `where`/scope \"here\" means this conversation's project (loose notes when unbound).";
 
 export const noteTool = (deps: NoteToolDeps) =>
 	defineTool({
 		description:
-			"Notes are the operator's own writing — persistent pages they can watch you edit. Use read before editing. Prefer append or replace_range over replace: replace_range edits by UTF-16 character offsets into the body exactly as read returned it, each guarded by the text currently there; a mismatch means the note changed — read it again. replace requires the rev read returned. read returns up to 64000 chars of body — page longer notes with offset; replace_range offsets always count into the full body. Bodies cap at 1,000,000 chars — writes past it refuse. Archived notes are read-only. `where`/scope \"here\" means this conversation's project (loose notes when unbound).",
-		input: noteInputSchema,
+			(deps.legacyDeclaration ? LEGACY_NOTE_DESCRIPTION : NOTE_DESCRIPTION) +
+			(deps.editHistory ? NOTE_HISTORY_DESCRIPTION : ""),
+		input: deps.legacyDeclaration
+			? (deps.editHistory ? legacyNoteHistoryInputSchema : legacyNoteInputSchema)
+			: (deps.editHistory ? noteHistoryInputSchema : noteInputSchema),
 		execute: async (raw) => {
-			const parsed = actionSchema.safeParse(raw);
+			const parsed = (deps.editHistory ? editHistorySchema : actionSchema).safeParse(raw);
 			if (!parsed.success) {
 				const issue = parsed.error.issues[0];
 				const where =
@@ -136,27 +225,31 @@ export const noteTool = (deps: NoteToolDeps) =>
 				};
 			}
 			const input = parsed.data;
+			const message = {
+				...("what" in input && input.what !== undefined ? { what: input.what } : {}),
+				...("reason" in input && input.reason !== undefined ? { reason: input.reason } : {}),
+			};
+			const chatBot = deps.notes.chatBot(deps.conversation);
+			const blocked = (id: string) => {
+				const note = deps.notes.get(id);
+				return note !== null && noteAccess(note, chatBot) === "none";
+			};
 			try {
 				switch (input.action) {
 					case "list": {
-						const project = input.scope === "all" ? "all" : (deps.projectId ?? "loose");
 						const rows = deps.notes.list({
-							project,
+							...(chatBot === LITTLE_GOBLIN_NOTE_OWNER ? {} : { reachableBy: chatBot }),
 							...(input.query !== undefined ? { q: input.query } : {}),
 							limit: LIST_LIMIT + 1,
 						});
 						const notes = rows.slice(0, LIST_LIMIT);
 						return {
-							scope: project,
 							...(rows.length > LIST_LIMIT ? { truncated: true } : {}),
 							notes: notes.map((s) => ({
 								id: s.id,
 								title: s.title,
 								rev: s.rev,
-								project:
-									s.projectId === null
-										? null
-										: (deps.projects.get(s.projectId)?.name ?? s.projectId),
+								...ownerFields(s, deps, chatBot),
 								updated: s.updatedAt,
 								preview: s.preview,
 							})),
@@ -165,6 +258,7 @@ export const noteTool = (deps: NoteToolDeps) =>
 					case "read": {
 						const note = deps.notes.get(input.id);
 						if (note === null) return { error: `no such note: ${input.id}` };
+						if (noteAccess(note, chatBot) === "none") return unavailable(input.id);
 						const offset = input.offset ?? 0;
 						if (offset > note.body.length) {
 							return {
@@ -178,22 +272,20 @@ export const noteTool = (deps: NoteToolDeps) =>
 							(end < note.body.length ? ` Read again with offset=${end} to continue.` : "") +
 							` replace_range start/end are absolute character offsets into the full body — a character at position p in this window sits at offset ${offset} + p.]`;
 						return {
-							note: noteView(note, deps.projects),
+							note: noteView(note, deps, chatBot),
 							content: noteFence({ ...note, body: window }) + footer,
 						};
 					}
 					case "create": {
-						const projectId = input.where === "loose" ? null : deps.projectId;
-						const note = deps.notes.create({
-							title: input.title,
-							...(input.body !== undefined ? { body: input.body } : {}),
-							projectId,
-						});
-						return { note: noteView(note, deps.projects), created: true };
+						const note = deps.notes.create(
+							{ title: input.title, body: input.body, conversation: deps.conversation, ...message },
+							"agent",
+						);
+						return { note: noteView(note, deps, chatBot), created: true };
 					}
 					case "append": {
-						const note = deps.notes.append(input.id, input.text, "agent", deps.conversation);
-						return { note: noteView(note, deps.projects) };
+						const note = deps.notes.append(input.id, input.text, "agent", deps.conversation, message);
+						return { note: noteView(note, deps, chatBot) };
 					}
 					case "replace": {
 						const note = deps.notes.write(
@@ -204,15 +296,44 @@ export const noteTool = (deps: NoteToolDeps) =>
 							},
 							"agent",
 							{
+								...message,
 								conversation: deps.conversation,
 								expectedRev: input.rev,
 							},
 						);
-						return { note: noteView(note, deps.projects) };
+						return { note: noteView(note, deps, chatBot) };
 					}
 					case "replace_range": {
-						const note = deps.notes.replaceRanges(input.id, input.edits, deps.conversation);
-						return { note: noteView(note, deps.projects) };
+						const note = deps.notes.replaceRanges(input.id, input.edits, deps.conversation, message);
+						return { note: noteView(note, deps, chatBot) };
+					}
+					case "history":
+						if (blocked(input.id)) return unavailable(input.id);
+						return deps.notes.listEdits(input.id, input.before);
+					case "diff": {
+						if (blocked(input.id)) return unavailable(input.id);
+						const edit = deps.notes.getEdit(input.id, input.rev);
+						if (edit === null) return { error: `no recorded edit at rev ${input.rev}` };
+						if (edit.body === null) return edit;
+						const offset = input.offset ?? 0;
+						const length = Math.max(edit.body.before.length, edit.body.after.length);
+						if (offset > length) return { error: `offset exceeds diff length (${length} chars)` };
+						const end = offset + READ_CHARS / 2;
+						const { before, after } = edit.body;
+						const beforeOffset = diffPageBoundary(before, offset);
+						const afterOffset = diffPageBoundary(after, offset);
+						return {
+							...edit,
+							body: {
+								offset: edit.body.offset,
+								before: before.slice(beforeOffset, diffPageBoundary(before, end)),
+								after: after.slice(afterOffset, diffPageBoundary(after, end)),
+							},
+							pageOffset: offset,
+							beforeOffset,
+							afterOffset,
+							nextOffset: end < length ? end : null,
+						};
 					}
 				}
 			} catch (err) {

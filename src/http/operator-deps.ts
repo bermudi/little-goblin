@@ -14,7 +14,7 @@ import type { ChatGptStatus } from "./operator-wire.ts";
 export interface OperatorDeps {
 	configRef: { current: Config };
 	onConfigWritten(): void;
-	beforeConfigWritten?(previous: Config, next: Config): void;
+	commitConfig?(previous: Config, next: Config, renames: Record<string, string>, write: () => void): void;
 	memory?: {
 		target?: { baseUrl: string; bankId: string };
 		counts(): MemoryQueueCounts;

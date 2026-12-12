@@ -1,13 +1,14 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Window } from "happy-dom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { decideSkillProposal } from "../../src/skill-decisions.ts";
-import { listSkills, readSkillFile } from "../../src/stateview.ts";
+import { FileTooLargeError, listSkills, readSkillFile, type SkillFileResponse } from "../../src/stateview.ts";
 import { SkillsView } from "./SkillsView.tsx";
+import { LiveStore } from "./live.ts";
 import { withLive } from "./testkit.ts";
 
 let home: string;
@@ -83,13 +84,23 @@ function diskServer(
 				const origin = url.searchParams.get("origin");
 				if (origin !== "skills" && origin !== "proposed")
 					return Response.json({ error: "bad origin" }, { status: 400 });
-				const file = readSkillFile(
-					skills,
-					proposed,
-					origin,
-					url.searchParams.get("name") ?? "",
-					url.searchParams.get("path") ?? "",
-				);
+				let file: SkillFileResponse | null;
+				try {
+					file = readSkillFile(
+						skills,
+						proposed,
+						origin,
+						url.searchParams.get("name") ?? "",
+						url.searchParams.get("path") ?? "",
+					);
+				} catch (err) {
+					if (err instanceof FileTooLargeError)
+						return Response.json(
+							{ error: `${err.rel} is too large to show (${(err.size / 1048576).toFixed(1)} MB)` },
+							{ status: 413 },
+						);
+					throw err;
+				}
 				return file === null
 					? Response.json({ error: "not found" }, { status: 404 })
 					: Response.json(file);
@@ -222,6 +233,119 @@ test("a skill without frontmatter still lists, saying it has no description", as
 	expect(container.querySelector(".dt-row")?.textContent).toContain("No description");
 });
 
+test("an oversized file in an update says so and the proposal can still be discarded", async () => {
+	const skills = join(home, "skills");
+	const proposed = join(home, "proposed");
+	writeSkill(skills, "weather", "Old.", "live body", ["refs.md", "small"]);
+	writeSkill(proposed, "weather", "New.", "live body", ["refs.md", "small"]);
+	writeFileSync(join(proposed, "weather", "blob.txt"), Buffer.alloc(2 * 1024 * 1024 + 1, 0x61));
+	const posts: { name: string; action: string }[] = [];
+	diskServer(skills, proposed, posts);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<SkillsView token={null} />)));
+	const card = container.querySelector(".skill-proposal")!;
+	expect(card.querySelector(".op-item-title")?.textContent).toBe("weather");
+	const entry = [...card.querySelectorAll(".skill-diff-file")].find((d) =>
+		d.querySelector("summary")?.textContent?.startsWith("blob.txt"),
+	)!;
+	expect(entry.querySelector("summary")?.textContent).toBe("blob.txt — added");
+	expect(entry.textContent).toContain("too large to show (2.0 MB) — no line diff");
+	expect(entry.querySelector(".diff-line")).toBeNull();
+	const discard = button(card, "Discard update")!;
+	expect(discard.disabled).toBe(false);
+	await act(async () => discard.click());
+	expect(posts).toEqual([{ name: "weather", action: "discard" }]);
+	expect(existsSync(join(proposed, "weather"))).toBe(false);
+});
+
+test("an oversized file in a new proposal is named under the new-skill line", async () => {
+	const skills = join(home, "skills");
+	const proposed = join(home, "proposed");
+	writeSkill(proposed, "tide", "Read tide tables.", "tide body", ["blob.txt", "x"]);
+	writeFileSync(join(proposed, "tide", "blob.txt"), Buffer.alloc(2 * 1024 * 1024 + 1, 0x61));
+	diskServer(skills, proposed);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<SkillsView token={null} />)));
+	const card = container.querySelector(".skill-proposal")!;
+	expect(card.querySelector(".pill")?.textContent).toBe("new");
+	expect(card.textContent).toContain("New skill — no installed copy to compare.");
+	expect(card.textContent).toContain("blob.txt is too large to show (2.0 MB).");
+	expect(button(card, "Discard")).toBeDefined();
+});
+
+test("an unreadable proposal says why, offers only Discard, and the discard works", async () => {
+	const skills = join(home, "skills");
+	const proposed = join(home, "proposed");
+	writeSkill(skills, "weather", "Old.", "live body");
+	writeSkill(proposed, "weather", "New.", "updated body");
+	const notes = join(proposed, "weather", "notes.md");
+	writeFileSync(notes, "secret");
+	chmodSync(notes, 0o000);
+	const posts: { name: string; action: string }[] = [];
+	diskServer(skills, proposed, posts);
+	root = createRoot(container);
+	try {
+		await act(async () => root?.render(withLive(<SkillsView token={null} />)));
+		const card = container.querySelector(".skill-proposal")!;
+		expect(card.querySelector(".op-item-title")?.textContent).toBe("weather");
+		expect(card.querySelector(".error")?.textContent).toBe(
+			"This proposal can't be read (permission denied on weather/notes.md).",
+		);
+		expect(card.querySelector(".skill-diff")).toBeNull();
+		expect(card.querySelector(".skill-files")).toBeNull();
+		expect(card.querySelector(".pill")?.textContent ?? "").not.toContain("update");
+		expect(button(card, "Install update")).toBeUndefined();
+		expect(button(card, "Install")).toBeUndefined();
+		const discard = button(card, "Discard");
+		expect(discard).toBeDefined();
+		await act(async () => discard?.click());
+		expect(posts).toEqual([{ name: "weather", action: "discard" }]);
+		expect(existsSync(join(proposed, "weather"))).toBe(false);
+	} finally {
+		if (existsSync(notes)) chmodSync(notes, 0o644);
+	}
+});
+
+test("Discard on a proposal folder Goblin may not move says why, in plain words", async () => {
+	const skills = join(home, "skills");
+	const proposed = join(home, "proposed");
+	writeSkill(proposed, "weather", "New.", "updated body");
+	const folder = join(proposed, "weather");
+	const posts: { name: string; action: string }[] = [];
+	diskServer(skills, proposed, posts);
+	root = createRoot(container);
+	try {
+		chmodSync(folder, 0o000);
+		await act(async () => root?.render(withLive(<SkillsView token={null} />)));
+		const card = container.querySelector(".skill-proposal")!;
+		await act(async () => button(card, "Discard")?.click());
+		expect(posts).toEqual([{ name: "weather", action: "discard" }]);
+		expect([...card.querySelectorAll(".error")].map((e) => e.textContent)).toEqual([
+			"This proposal can't be read (permission denied on weather).",
+			"Can't discard weather: permission denied on weather. Fix its permissions, then try again.",
+		]);
+		expect(card.textContent).not.toContain("internal");
+		expect(existsSync(folder)).toBe(true);
+	} finally {
+		chmodSync(folder, 0o755);
+	}
+});
+
+test("an oversized SKILL.md in a new proposal shows the reason instead of internal", async () => {
+	const skills = join(home, "skills");
+	const proposed = join(home, "proposed");
+	writeSkill(proposed, "tide", "Read tide tables.", "tide body");
+	writeFileSync(join(proposed, "tide", "SKILL.md"), Buffer.alloc(2 * 1024 * 1024 + 1, 0x61));
+	diskServer(skills, proposed);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<SkillsView token={null} />)));
+	const card = container.querySelector(".skill-proposal")!;
+	expect(card.querySelector(".op-item-title")?.textContent).toBe("tide");
+	expect(card.querySelector(".error")?.textContent).toBe("SKILL.md is too large to show (2.0 MB)");
+	expect(card.querySelector("pre")).toBeNull();
+	expect(button(card, "Discard")).toBeDefined();
+});
+
 test("a slow file response never overwrites a newer selection", async () => {
 	const skills = join(home, "skills");
 	writeSkill(skills, "weather", "d", "a body", ["b.md", "b body"]);
@@ -248,4 +372,173 @@ test("a slow file response never overwrites a newer selection", async () => {
 	await act(async () => pending.get("SKILL.md")!(Response.json({ content: "aye" })));
 	expect(container.querySelector("pre")?.textContent).toBe("bee");
 	expect(container.querySelector(".error")).toBeNull();
+});
+
+function installScrollSpy() {
+	const calls: Element[] = [];
+	const proto = win.HTMLElement.prototype as unknown as {
+		scrollIntoView?: (options?: unknown) => void;
+	};
+	const original = Object.getOwnPropertyDescriptor(proto, "scrollIntoView");
+	proto.scrollIntoView = function (this: Element) {
+		calls.push(this);
+	};
+	return {
+		calls,
+		restore() {
+			if (original === undefined) Reflect.deleteProperty(proto, "scrollIntoView");
+			else Object.defineProperty(proto, "scrollIntoView", original);
+		},
+	};
+}
+
+const cardFor = (name: string) =>
+	[...container.querySelectorAll(".skill-proposal")].find(
+		(c) => c.querySelector(".op-item-title")?.textContent === name,
+	);
+
+test("focus scrolls the named proposal once per focus object; an unknown name scrolls nothing", async () => {
+	const skills = join(home, "skills");
+	const proposed = join(home, "proposed");
+	writeSkill(skills, "weather", "Old.", "live body");
+	writeSkill(proposed, "weather", "New.", "updated body");
+	writeSkill(proposed, "tide", "Read tide tables.", "tide body");
+	diskServer(skills, proposed);
+	const spy = installScrollSpy();
+	const store = new LiveStore(null);
+	try {
+		root = createRoot(container);
+		await act(async () => root?.render(withLive(<SkillsView token={null} />, store)));
+		const tideCard = cardFor("tide")!;
+		expect(tideCard).toBeDefined();
+		expect(spy.calls).toEqual([]);
+
+		const focus = { name: "tide" };
+		await act(async () => root?.render(withLive(<SkillsView token={null} focus={focus} />, store)));
+		expect(spy.calls).toHaveLength(1);
+		expect(spy.calls[0]).toBe(tideCard);
+		expect(tideCard.getAttribute("tabindex")).toBe("-1");
+
+		await act(async () => root?.render(withLive(<SkillsView token={null} focus={focus} />, store)));
+		expect(spy.calls).toHaveLength(1);
+
+		await act(async () =>
+			root?.render(withLive(<SkillsView token={null} focus={{ name: "tide" }} />, store)),
+		);
+		expect(spy.calls).toHaveLength(2);
+		expect(spy.calls[1]).toBe(tideCard);
+
+		await act(async () =>
+			root?.render(withLive(<SkillsView token={null} focus={{ name: "nope" }} />, store)),
+		);
+		expect(spy.calls).toHaveLength(2);
+	} finally {
+		spy.restore();
+	}
+});
+
+test("focus while an installed skill's detail is open returns to the list and scrolls", async () => {
+	const skills = join(home, "skills");
+	const proposed = join(home, "proposed");
+	writeSkill(skills, "weather", "Old.", "live body");
+	writeSkill(proposed, "weather", "New.", "updated body");
+	diskServer(skills, proposed);
+	const spy = installScrollSpy();
+	const store = new LiveStore(null);
+	try {
+		root = createRoot(container);
+		await act(async () => root?.render(withLive(<SkillsView token={null} />, store)));
+		await act(async () => (container.querySelector(".dt-row") as HTMLElement).click());
+		expect(container.querySelector(".skill-proposal")).toBeNull();
+		await act(async () =>
+			root?.render(withLive(<SkillsView token={null} focus={{ name: "weather" }} />, store)),
+		);
+		const card = cardFor("weather")!;
+		expect(card).toBeDefined();
+		expect(container.querySelector(".dtable")).not.toBeNull();
+		expect(spy.calls).toHaveLength(1);
+		expect(spy.calls[0]).toBe(card);
+	} finally {
+		spy.restore();
+	}
+});
+
+test("a resize of the proposals list re-scrolls until the operator interacts", async () => {
+	const skills = join(home, "skills");
+	const proposed = join(home, "proposed");
+	writeSkill(proposed, "alpha", "First.", "alpha body");
+	writeSkill(proposed, "tide", "Read tide tables.", "tide body");
+	diskServer(skills, proposed);
+	const callbacks: Array<() => void> = [];
+	const observed: Element[] = [];
+	class RecordingObserver {
+		constructor(callback: () => void) {
+			callbacks.push(callback);
+		}
+		observe(target: Element) {
+			observed.push(target);
+		}
+		unobserve() {}
+		disconnect() {}
+	}
+	Reflect.set(win, "ResizeObserver", RecordingObserver);
+	const spy = installScrollSpy();
+	try {
+		root = createRoot(container);
+		await act(async () =>
+			root?.render(withLive(<SkillsView token={null} focus={{ name: "tide" }} />, new LiveStore(null))),
+		);
+		const tideCard = cardFor("tide")!;
+		expect(spy.calls).toHaveLength(1);
+		expect(spy.calls[0]).toBe(tideCard);
+		const list = container.querySelector(".skill-proposals")!;
+		expect(observed.some((el) => el === list)).toBe(true);
+		expect(list === container.querySelector(".skill-proposals")).toBe(true);
+
+		const fireResize = callbacks.at(-1)!;
+		await act(async () => fireResize());
+		expect(spy.calls).toHaveLength(2);
+		expect(spy.calls[1]).toBe(tideCard);
+
+		await act(async () => {
+			win.dispatchEvent(new win.Event("wheel"));
+		});
+		await act(async () => fireResize());
+		expect(spy.calls).toHaveLength(2);
+	} finally {
+		spy.restore();
+	}
+});
+
+test("a proposal missing from the cached list is scrolled to when it loads, unless the operator interacted", async () => {
+	const skills = join(home, "skills");
+	const proposed = join(home, "proposed");
+	writeSkill(proposed, "alpha", "First.", "alpha body");
+	diskServer(skills, proposed);
+	const spy = installScrollSpy();
+	const store = new LiveStore(null);
+	try {
+		root = createRoot(container);
+		await act(async () =>
+			root?.render(withLive(<SkillsView token={null} focus={{ name: "tide" }} />, store)),
+		);
+		expect(spy.calls).toHaveLength(0);
+		writeSkill(proposed, "tide", "Read tide tables.", "tide body");
+		await act(async () => store.refresh("skills"));
+		expect(spy.calls).toHaveLength(1);
+		expect(spy.calls[0] === cardFor("tide")).toBe(true);
+
+		await act(async () =>
+			root?.render(withLive(<SkillsView token={null} focus={{ name: "wave" }} />, store)),
+		);
+		await act(async () => {
+			win.dispatchEvent(new win.Event("wheel"));
+		});
+		writeSkill(proposed, "wave", "Read waves.", "wave body");
+		await act(async () => store.refresh("skills"));
+		expect(cardFor("wave")).toBeDefined();
+		expect(spy.calls).toHaveLength(1);
+	} finally {
+		spy.restore();
+	}
 });

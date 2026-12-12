@@ -9,17 +9,35 @@ import {
 	materializeAttachments,
 } from "../agent/attachments.ts";
 import { log } from "../log.ts";
+import { inlineMentions, skillMarkerText, tempSkillMarkerText } from "../inline-parts.ts";
 import { messageText, type RecallContext, withMemoryBlocks } from "../memory/mod.ts";
 import { CONTEXT_PART, contextPartDataSchema, contextText } from "../message-context.ts";
 import { NOTE_PART, noteFence, notePartDataSchema } from "../notes.ts";
+import { CHAT_NOTE_NOTICE_PART } from "../chat-note-pins.ts";
 import {
 	SKILL_PART,
 	isTempSkillRef,
-	skillMarkerText,
 	skillPartDataSchema,
-	tempSkillMarkerText,
 	type SkillRef,
 } from "../skill-part.ts";
+import {
+	ADDITIONAL_TOOLS_PREFIX,
+	INCREMENTAL_TOOLS_NOTICE,
+	TOOLS_PART,
+	foldDeclarations,
+	storedToolChanges,
+	toolRemovalNotice,
+	type ToolChange,
+	type ToolDeclaration,
+} from "../agent/tool-declarations.ts";
+import {
+	INSERTS_PART,
+	storedTurnInserts,
+	type TurnInsert,
+	type TurnInsertItem,
+} from "../agent/turn-inserts.ts";
+import { compactionSummaryId } from "../tags.ts";
+import { HANDOVER_STOP_PART, isHandoverCard } from "../handover-message.ts";
 
 export interface ViewContext {
 	convId: string;
@@ -29,6 +47,8 @@ export interface ViewContext {
 	modalities: Set<string> | undefined;
 	carries: (mediaType: string, position: MediaPosition) => boolean;
 	keepProviderExecuted?: boolean;
+	toolsInInput?: boolean;
+	pendingToolChange?: ToolChange | null;
 	skillRef: (
 		ref: SkillRef,
 		includeBody: boolean,
@@ -42,7 +62,7 @@ function unconvertiblePlaceholder(m: Message): Message {
 		parts: [
 			{
 				type: "text",
-				text: `[this message could not be prepared for the model (${m.role} role) — it is kept in history; any attachment it carried may still be readable with read_file or bash tools]`,
+				text: `[this message could not be prepared for the model (${m.role} role) — it is kept in history; any attachment it carried may still be readable with bash]`,
 			},
 		],
 	};
@@ -74,10 +94,13 @@ function contextPartAsText(ctx: ViewContext, m: Message): Message {
 }
 
 function notePartsAsText(ctx: ViewContext, m: Message): Message {
-	if (!m.parts.some((p) => p.type === NOTE_PART)) return m;
+	if (!m.parts.some((p) => p.type === NOTE_PART || p.type === CHAT_NOTE_NOTICE_PART)) return m;
 	return {
 		...m,
 		parts: m.parts.map((p) => {
+			if (p.type === CHAT_NOTE_NOTICE_PART && typeof p.data === "string") {
+				return { type: "text" as const, text: p.data };
+			}
 			if (p.type !== NOTE_PART) return p;
 			const parsed = notePartDataSchema.safeParse((p as { data?: unknown }).data);
 			if (!parsed.success) {
@@ -178,37 +201,210 @@ export async function buildModelView(
 	ctx: ViewContext,
 	options: {
 		entries: { seq: number; message: Message }[];
+		toolHistory?: { seq: number; message: Message }[];
 		prior: RecallContext[];
 		current: RecallContext | null;
 		partial: Message | null;
+		partialInsertLimit?: number;
 		summarySeq: number | null;
 		ownedSeqs?: readonly number[] | ReadonlySet<number>;
 		assertAuthority(): void;
 	},
 ): Promise<PromptMessage[]> {
 	const sdkTools = ctx.sdkTools ?? toToolSet(ctx.tools);
-	const view = withMemoryBlocks(
+	const baseView = withMemoryBlocks(
 		options.entries,
 		options.prior,
 		options.current,
 		options.summarySeq,
 	);
-	if (options.partial !== null) view.push(options.partial);
+	if (options.partial !== null) baseView.push(options.partial);
+	const storedChanges = storedToolChanges(options.toolHistory ?? options.entries, ctx.convId);
+	const owned = new Set(options.ownedSeqs ?? []);
+	const seqByMessage = new Map(options.entries.map((e) => [e.message, e.seq]));
+	const partialStepCount =
+		options.partial?.parts.filter((part) => part.type === "step-start").length ?? 0;
+	const partialInsertLimit = options.partialInsertLimit ?? partialStepCount;
+	const allPartialInsertRecords =
+		options.partial === null
+			? []
+			: storedTurnInserts([{ message: options.partial }], ctx.convId);
+	const partialInsertRecords = allPartialInsertRecords.flatMap(({ messageId, inserts }) => {
+		const eligible = inserts.filter((insert) => insert.step < partialInsertLimit);
+		return eligible.length > 0 ? [{ messageId, inserts: eligible }] : [];
+	});
+	const suppressedSteerSeqs = new Set(
+		allPartialInsertRecords.flatMap(({ inserts }) =>
+			inserts
+				.filter((insert) => insert.step >= partialInsertLimit)
+				.flatMap((insert) =>
+					insert.items.flatMap((item) => item.kind === "steer" ? [item.seq] : []),
+				),
+		),
+	);
+	const insertRecords = [
+		...storedTurnInserts(options.entries, ctx.convId),
+		...partialInsertRecords,
+	];
+	const insertsByMessage = new Map<string, TurnInsert[]>();
+	for (const { messageId, inserts } of insertRecords) {
+		insertsByMessage.set(messageId, [...(insertsByMessage.get(messageId) ?? []), ...inserts]);
+	}
+	const replayedSeqs = new Set(insertRecords.flatMap(({ inserts }) =>
+		inserts.flatMap((insert) =>
+			insert.items.flatMap((item) => item.kind === "steer" ? [item.seq] : []),
+		),
+	));
+	const isSummary = (message: Message, seq: number | null): boolean =>
+		seq !== null &&
+		seq === options.summarySeq &&
+		message.id === compactionSummaryId(seq);
+	const visibleBySeq = new Map(
+		baseView.flatMap((message) => {
+			const seq = seqByMessage.get(message) ?? null;
+			return seq === null || isSummary(message, seq) || message.role !== "user"
+				? []
+				: [[seq, message] as const];
+		}),
+	);
+	const slots: {
+		message: Message;
+		seq: number | null;
+		replayed: boolean;
+		partial?: boolean;
+		directText?: string;
+		dataOnly?: boolean;
+	}[] = [];
+	for (const message of baseView) {
+		const seq = seqByMessage.get(message) ?? null;
+		const isPartial = message === options.partial;
+		if (
+			seq !== null &&
+			(replayedSeqs.has(seq) || suppressedSteerSeqs.has(seq)) &&
+			!isSummary(message, seq) &&
+			message.role === "user"
+		)
+			continue;
+		if (message.role !== "assistant" || !insertsByMessage.has(message.id)) {
+			slots.push({ message, seq, replayed: false, partial: isPartial });
+			continue;
+		}
+		const inserts = insertsByMessage.get(message.id)!;
+		const byPosition = new Map<number, TurnInsertItem[]>();
+		for (const insert of inserts) {
+			byPosition.set(insert.step, [...(byPosition.get(insert.step) ?? []), ...insert.items]);
+		}
+		let start = 0;
+		let position = 0;
+		const emitAt = (at: number): void => {
+			for (const item of byPosition.get(at) ?? []) {
+				if (item.kind === "text") {
+					slots.push({
+						message: { id: `${message.id}:insert:${at}:${slots.length}`, role: "user", parts: [{ type: "text", text: item.text }] },
+						seq: null,
+						replayed: true,
+						directText: item.text,
+					});
+					continue;
+				}
+				const steered = visibleBySeq.get(item.seq);
+				if (steered === undefined) {
+					log.warn("steer insert target missing from model view", {
+						conversation: ctx.convId,
+						message: message.id,
+						seq: item.seq,
+					});
+					continue;
+				}
+				slots.push({ message: steered, seq: item.seq, replayed: true });
+			}
+		};
+		for (let i = 0; i < message.parts.length; i++) {
+			if (message.parts[i]?.type !== "step-start") continue;
+			const parts = message.parts.slice(start, i);
+			const modelParts = parts.filter(
+				(part) => part.type !== TOOLS_PART && part.type !== INSERTS_PART,
+			);
+			if (modelParts.length > 0) {
+				slots.push({ message: { ...message, parts }, seq, replayed: false, partial: isPartial });
+			} else if (parts.length > 0) {
+				slots.push({
+					message: { ...message, parts: [] },
+					seq,
+					replayed: false,
+					partial: isPartial,
+					dataOnly: true,
+				});
+			}
+			emitAt(position++);
+			start = i;
+		}
+		const tail = message.parts.slice(start);
+		if (tail.length > 0) {
+			slots.push({ message: { ...message, parts: tail }, seq, replayed: false, partial: isPartial });
+		}
+		emitAt(position);
+	}
+	const view = slots.map(({ message }) => message);
+	const seqByIndex = slots.map(({ seq }) => seq);
 	const prepared = await materializeAttachments(
-		view,
+		view.map((m) => inlineMentions(m)),
 		ctx.modalities,
 		INLINE_ITEM_MAX_BYTES,
 		ctx.carries,
 	);
 	options.assertAuthority();
-	const owned = new Set(options.ownedSeqs ?? []);
-	const seqByMessage = new Map(options.entries.map((e) => [e.message, e.seq]));
-	const seqByIndex = view.map((m) => seqByMessage.get(m) ?? null);
 	const messages: PromptMessage[] = [];
+	const unmergeable = new Set<PromptMessage>();
+	const seenStoredChanges = new Set<string>();
+	const isToolsInput = ctx.toolsInInput === true;
+	const changesByMessage = new Map(storedChanges.map(({ messageId, change }) => [messageId, change]));
+	const visibleStoredChanges = prepared.flatMap((message) => {
+		const change = changesByMessage.get(message.id);
+		return change === undefined ? [] : [change];
+	});
+	const firstVisibleChange = visibleStoredChanges[0];
+	const firstVisibleIndex =
+		firstVisibleChange === undefined
+			? storedChanges.length
+			: storedChanges.findIndex(({ change }) => change === firstVisibleChange);
+	const hiddenChanges = storedChanges.slice(0, firstVisibleIndex).map(({ change }) => change);
+	const headChange =
+		hiddenChanges.length === 0 && firstVisibleChange !== undefined ? firstVisibleChange : undefined;
+	let folded = new Map<string, ToolDeclaration>();
+	const unavailable = new Set<string>();
+	let pendingRenderedAtHead = false;
+	if (isToolsInput) {
+		const headChanges = headChange === undefined ? hiddenChanges : [headChange];
+		folded = foldDeclarations(headChanges);
+		for (const change of headChanges) foldUnavailable(change, unavailable);
+		if (headChanges.length === 0 && ctx.pendingToolChange !== undefined && ctx.pendingToolChange !== null) {
+			for (const name of ctx.pendingToolChange.removed) folded.delete(name);
+			for (const declaration of ctx.pendingToolChange.added) folded.set(declaration.name, declaration);
+			pendingRenderedAtHead = true;
+		}
+		if (folded.size > 0) messages.push(toolMarker([...folded.values()]));
+	}
 	const partialId = options.partial?.id ?? null;
 	let foreignReasoningMessages = 0;
 	let foreignReasoningParts = 0;
 	for (const [i, m] of prepared.entries()) {
+		const renderedStart = messages.length;
+		if (slots[i]?.directText !== undefined) {
+			const direct: PromptMessage = { role: "user", content: slots[i]!.directText! };
+			messages.push(direct);
+			unmergeable.add(direct);
+			continue;
+		}
+		const storedChange =
+			isToolsInput && !seenStoredChanges.has(m.id) ? changesByMessage.get(m.id) : undefined;
+		if (storedChange !== undefined && storedChange !== headChange) {
+			seenStoredChanges.add(m.id);
+			messages.push(...toolChangeMessages(storedChange, folded, unavailable));
+		}
+		if (slots[i]?.dataOnly) continue;
+		const handover = isHandoverCard(m.parts);
+		if (m.role === "system" && (handover || m.parts.some((part) => part.type === HANDOVER_STOP_PART))) continue;
 		const entrySeq = seqByIndex[i] ?? null;
 		const includeBody = entrySeq !== null && m.role === "user" && owned.has(entrySeq);
 		const { message: skillMarked, invocations } = skillPartsAsText(
@@ -217,10 +413,13 @@ export async function buildModelView(
 			includeBody,
 		);
 		const rendered = contextPartAsText(ctx, notePartsAsText(ctx, skillMarked));
+		rendered.parts = rendered.parts.filter(
+			(part) => part.type !== TOOLS_PART && part.type !== INSERTS_PART,
+		);
 		const { message: originScoped, dropped: foreignReasoning } = dropForeignReasoning(
 			ctx,
 			rendered,
-			options.partial !== null && i === prepared.length - 1,
+			slots[i]?.partial === true,
 		);
 		if (foreignReasoning > 0) {
 			foreignReasoningMessages += 1;
@@ -263,6 +462,17 @@ export async function buildModelView(
 		if (includeBody) {
 			messages.push(...injectedBodies(ctx, invocations));
 		}
+		if (slots[i]?.replayed || handover) {
+			for (const message of messages.slice(renderedStart)) unmergeable.add(message);
+		}
+	}
+	if (
+		isToolsInput &&
+		!pendingRenderedAtHead &&
+		ctx.pendingToolChange !== undefined &&
+		ctx.pendingToolChange !== null
+	) {
+		messages.push(...toolChangeMessages(ctx.pendingToolChange, folded, unavailable));
 	}
 	if (foreignReasoningParts > 0) {
 		log.info("foreign reasoning dropped from the model view", {
@@ -273,13 +483,65 @@ export async function buildModelView(
 		});
 	}
 	const scoped = ctx.keepProviderExecuted === true ? messages : dropProviderExecuted(ctx, messages);
-	const merged = mergeConsecutiveUserModels(scoped);
+	const merged = mergeConsecutiveUserModels(scoped, unmergeable);
 
 	log.info("model request", {
 		conversation: ctx.convId,
 		messages: merged.length,
 	});
 	return merged;
+}
+
+function toolMarker(declarations: ToolDeclaration[]): PromptMessage {
+	return {
+		role: "system",
+		content: `${ADDITIONAL_TOOLS_PREFIX}${JSON.stringify(declarations)}`,
+		providerOptions: { codex: { inInput: true } },
+	};
+}
+
+function toolChangeMessages(
+	change: ToolChange,
+	folded: Map<string, ToolDeclaration>,
+	unavailable: Set<string>,
+): PromptMessage[] {
+	const out: PromptMessage[] = [];
+	for (const declaration of change.added) unavailable.delete(declaration.name);
+	const unavailableNames = [...unavailable];
+	const notice =
+		unavailableNames.length > 0
+			? `${INCREMENTAL_TOOLS_NOTICE}\nStill unavailable: ${unavailableNames.join(", ")}.`
+			: INCREMENTAL_TOOLS_NOTICE;
+	out.push({
+		role: "system",
+		content: notice,
+		providerOptions: { codex: { inInput: true } },
+	});
+	if (change.added.length > 0) out.push(toolMarker(change.added));
+	const added = new Set(change.added.map((declaration) => declaration.name));
+	const removed = change.removed.filter((name) => !added.has(name));
+	if (removed.length > 0) {
+		out.push({
+			role: "system",
+			content: toolRemovalNotice(removed),
+			providerOptions: { codex: { inInput: true } },
+		});
+	}
+	for (const name of removed) {
+		unavailable.add(name);
+		folded.delete(name);
+	}
+	for (const name of change.removed) folded.delete(name);
+	for (const declaration of change.added) folded.set(declaration.name, declaration);
+	return out;
+}
+
+function foldUnavailable(change: ToolChange, unavailable: Set<string>): void {
+	for (const declaration of change.added) unavailable.delete(declaration.name);
+	const added = new Set(change.added.map((declaration) => declaration.name));
+	for (const name of change.removed) {
+		if (!added.has(name)) unavailable.add(name);
+	}
 }
 
 function dropProviderExecuted(ctx: ViewContext, messages: PromptMessage[]): PromptMessage[] {
@@ -339,7 +601,7 @@ export async function convertSteeredMessage(
 	sdkTools: ToolSet = ctx.sdkTools ?? toToolSet(ctx.tools),
 ): Promise<PromptMessage[]> {
 	const materialized = await materializeAttachments(
-		[message],
+		[inlineMentions(message)],
 		ctx.modalities,
 		INLINE_ITEM_MAX_BYTES,
 		ctx.carries,
@@ -361,11 +623,19 @@ export async function convertSteeredMessage(
 	return out;
 }
 
-function mergeConsecutiveUserModels(messages: PromptMessage[]): PromptMessage[] {
+function mergeConsecutiveUserModels(
+	messages: PromptMessage[],
+	unmergeable: ReadonlySet<PromptMessage> = new Set(),
+): PromptMessage[] {
 	const out: PromptMessage[] = [];
 	for (const m of messages) {
 		const prev = out[out.length - 1];
-		if (m.role === "user" && prev?.role === "user") {
+		if (
+			m.role === "user" &&
+			prev?.role === "user" &&
+			!unmergeable.has(m) &&
+			!unmergeable.has(prev)
+		) {
 			const prevContent =
 				typeof prev.content === "string"
 					? [{ type: "text" as const, text: prev.content }]

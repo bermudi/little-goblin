@@ -141,6 +141,7 @@ export interface ConversationReads {
 	// append stamps (the app's fold-mark placement).
 	history(id: string): Message[];
 	historyEntries(id: string): { seq: number; message: Message }[];
+	toolHistoryEntries(id: string): { seq: number; message: Message }[];
 	historyDetail(id: string): {
 		seq: number;
 		anchorSeq: number | null;
@@ -191,15 +192,13 @@ export interface ConversationReads {
 	// conversations filter at query time against the live flag —
 	// retroactive, unlike the event stamps. channelPrefix is a LIKE
 	// pattern ("app/%").
-	searchHistory(query: string, limit: number, channelPrefix?: string): HistoryHit[];
+	searchHistory(query: string, limit: number, channelPrefix?: string, botId?: string): HistoryHit[];
 	// Arrival-ordered window around one event. No exclusion check here —
 	// the tool owns exclusion (with its own-conversation exception).
 	eventContext(id: string, seq: number, window: number): HistoryContextRow[];
 	// The app channel's own pool, most recently active first.
 	listAppConversations(): AppConversationSummary[];
 	listAppConversationIds(): string[];
-	// Ids bound to one project — the memory-off propagation walks them.
-	listProjectConversationIds(projectId: string): string[];
 	// All guest conversations in a chat — closing guest access fences
 	// their running turns.
 	listGuestConversationIds(chatId: number): string[];

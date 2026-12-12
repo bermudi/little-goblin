@@ -1,0 +1,119 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { Window } from "happy-dom";
+import type { AppConversationList } from "../../../src/http/app-wire.ts";
+import { SendToSheet, type ShareTarget } from "./SendToSheet.tsx";
+
+describe("SendToSheet", () => {
+	let win: Window;
+	let container: HTMLElement;
+	let root: Root | null = null;
+	const globals = new Map<string, PropertyDescriptor | undefined>();
+	const conversations: AppConversationList["conversations"] = [
+		{
+			id: "app/older", title: "Older chat", createdAt: "2026-01-01T00:00:00Z",
+			updatedAt: "2026-01-01T00:00:00Z", preview: "", archivedAt: null,
+			pinnedAt: null, projectId: null, parentId: null, newReply: null, busy: false,
+		},
+		{
+			id: "app/newer", title: "Newest chat", createdAt: "2026-02-01T00:00:00Z",
+			updatedAt: "2026-02-01T00:00:00Z", preview: "", archivedAt: null,
+			pinnedAt: null, projectId: null, parentId: null, newReply: null, busy: false,
+		},
+	];
+
+	beforeEach(() => {
+		win = new Window();
+		const div = win.document.createElement("div");
+		win.document.body.appendChild(div);
+		container = div as unknown as HTMLElement;
+		for (const [name, value] of [
+			["window", win],
+			["document", win.document],
+			["navigator", win.navigator],
+			["Event", win.Event],
+			["MouseEvent", win.MouseEvent],
+			["HTMLElement", win.HTMLElement],
+			["Element", win.Element],
+			["Node", win.Node],
+			["ShadowRoot", win.ShadowRoot],
+			["ResizeObserver", win.ResizeObserver],
+			["MutationObserver", win.MutationObserver],
+			["getComputedStyle", win.getComputedStyle],
+			["requestAnimationFrame", win.requestAnimationFrame.bind(win)],
+			["cancelAnimationFrame", win.cancelAnimationFrame.bind(win)],
+			["IS_REACT_ACT_ENVIRONMENT", true],
+		] as const) {
+			globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+			Reflect.set(globalThis, name, value);
+		}
+	});
+
+	afterEach(async () => {
+		if (root !== null) {
+			await act(async () => root?.unmount());
+			root = null;
+		}
+		await win.happyDOM.close();
+		for (const [name, descriptor] of globals) {
+			if (descriptor === undefined) Reflect.deleteProperty(globalThis, name);
+			else Object.defineProperty(globalThis, name, descriptor);
+		}
+		globals.clear();
+	});
+
+	const mount = async (picked: ShareTarget[], alwaysChanged: boolean[]) => {
+		root = createRoot(container);
+		await act(async () => root?.render(
+			<SendToSheet
+				share={{ text: "shared note", subject: null, files: [] }}
+				conversations={conversations}
+				alwaysRolling={false}
+				onAlwaysRollingChange={(value) => alwaysChanged.push(value)}
+				onPick={(target) => picked.push(target)}
+				onClose={() => {}}
+			/>,
+		));
+	};
+
+	test("shows the shared item, rolling and new chat, switch, then newest side chats", async () => {
+		await mount([], []);
+		expect(container.querySelector(".send-to-preview")?.textContent).toContain("shared note");
+		const actions = [...container.querySelectorAll(".send-to-actions button")].map((button) => button.textContent);
+		expect(actions).toEqual(["Little Goblin", "New side chat"]);
+		expect(container.querySelector('[aria-label="Always share to Little Goblin"]')).not.toBeNull();
+		expect([...container.querySelectorAll(".send-to-recent button")].map((button) => button.textContent))
+			.toEqual(["Newest chat", "Older chat"]);
+	});
+
+	test("search filters side chats by title and picks the matching target", async () => {
+		const picked: ShareTarget[] = [];
+		await mount(picked, []);
+		const search = container.querySelector<HTMLInputElement>('input[aria-label="Search chats"]');
+		expect(search).not.toBeNull();
+		await act(async () => {
+			search!.focus();
+			Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!.call(search, "older");
+			search!.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+			search!.dispatchEvent(new win.KeyboardEvent("keyup", { bubbles: true, key: "r" }) as unknown as Event);
+		});
+		expect([...container.querySelectorAll(".send-to-recent button")].map((button) => button.textContent))
+			.toEqual(["Older chat"]);
+		await act(async () => {
+			container.querySelector(".send-to-recent button")?.dispatchEvent(
+				new win.MouseEvent("click", { bubbles: true }) as unknown as Event,
+			);
+		});
+		expect(picked).toEqual([{ kind: "conversation", id: "app/older" }]);
+	});
+
+	test("switch requests changes to the always-share preference", async () => {
+		const changed: boolean[] = [];
+		await mount([], changed);
+		const toggle = container.querySelector<HTMLButtonElement>('[aria-label="Always share to Little Goblin"]');
+		expect(toggle).not.toBeNull();
+		await act(async () => toggle!.click());
+		expect(changed).toEqual([true]);
+	});
+});

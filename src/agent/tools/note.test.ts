@@ -3,27 +3,27 @@ import { mkdirSync, mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { openStore } from "../../conversation.ts";
+import { appAddress } from "../../conversation-address.ts";
 import { setLogFile } from "../../log.ts";
 import { noteFence, openNotes } from "../../notes.ts";
-import { openProjects } from "../../projects.ts";
+import { seedLegacyProject, seedLegacyProjectNote } from "../../testkit/legacy-project.ts";
 import { policyOf } from "../tool-policy.ts";
 import { noteInputSchema, noteTool, type NoteToolDeps } from "./note.ts";
 import { useHome } from "../../testkit.ts";
 
 setLogFile("/dev/null");
 
-function setup(projectId: string | null = null): {
+function setup(): {
 	tool: ReturnType<typeof noteTool>;
 	deps: NoteToolDeps;
-	projects: ReturnType<typeof openProjects>;
+	store: ReturnType<typeof openStore>;
 } {
 	const home = useHome("goblin-notetool-");
 	mkdirSync(join(home, "state"), { recursive: true });
 	const store = openStore(join(home, "state", "goblin.sqlite"));
-	const projects = openProjects(store);
-	const notes = openNotes(store, { projects });
-	const deps: NoteToolDeps = { notes, projects, conversation: "app/c1", projectId };
-	return { tool: noteTool(deps), deps, projects };
+	const notes = openNotes(store);
+	const deps: NoteToolDeps = { notes, conversation: "app/c1" };
+	return { tool: noteTool(deps), deps, store };
 }
 
 const exec = (t: ReturnType<typeof noteTool>, input: unknown) =>
@@ -55,6 +55,60 @@ describe("note tool input schema", () => {
 });
 
 describe("note tool actions", () => {
+	test("diff pages keep both sides Unicode-safe even when surrogate pairs are staggered", async () => {
+		const { deps } = setup();
+		const tool = noteTool({ ...deps, editHistory: true });
+		const before = "a" + "😀".repeat(20_000);
+		const after = "😎".repeat(20_001);
+		const note = deps.notes.create({ title: "Emoji", body: before });
+		deps.notes.write(note.id, { body: after }, "app");
+		const query = { action: "diff", id: note.id, rev: 2 };
+		type DiffPage = {
+			body: { before: string; after: string };
+			beforeOffset: number;
+			afterOffset: number;
+			nextOffset: number | null;
+		};
+		const first = await exec(tool, query) as DiffPage;
+		expect(first.body.before).toBe(before.slice(0, 31_999));
+		expect(first.body.after).toBe(after.slice(0, 32_000));
+		expect(first.nextOffset).toBe(32_000);
+		const second = await exec(tool, { ...query, offset: first.nextOffset }) as DiffPage;
+		expect(second.beforeOffset).toBe(31_999);
+		expect(second.afterOffset).toBe(32_000);
+		expect(first.body.before + second.body.before).toBe(before);
+		expect(first.body.after + second.body.after).toBe(after);
+		expect(second.nextOffset).toBeNull();
+	});
+
+	test("bot edit history requires a message and returns attribution and diffs on demand", async () => {
+		const { deps } = setup();
+		const tool = noteTool({ ...deps, editHistory: true });
+		expect(await exec(tool, { action: "create", title: "Fresh", body: "start" })).toMatchObject({
+			created: true,
+			note: { rev: 1 },
+		});
+		const reasonOnly = await exec(tool, { action: "create", title: "Reason only", reason: "Keep this reference" }) as { note: { id: string } };
+		expect(await exec(tool, { action: "history", id: reasonOnly.note.id })).toMatchObject({
+			edits: [{ what: null, reason: "Keep this reference" }],
+		});
+		const shared = deps.notes.create({ title: "Reading" });
+		deps.notes.batch([shared], { action: "move", owner: { botId: null } });
+		const append = { action: "append", id: shared.id, text: "A new book" };
+		expect(await exec(tool, { ...append, what: "Added a book" })).toMatchObject({ error: expect.stringContaining("reason") });
+		expect(deps.notes.get(shared.id)?.rev).toBe(1);
+		expect(await exec(tool, { ...append, what: "Added a book", reason: "The operator asked" })).toMatchObject({ note: { rev: 2 } });
+		const history = await exec(tool, { action: "history", id: shared.id });
+		expect(history).toMatchObject({ edits: [
+			{ rev: 2, what: "Added a book", reason: "The operator asked", author: { botId: "little-goblin" } },
+			{ rev: 1, author: "operator" },
+		] });
+		expect(JSON.stringify(history)).not.toContain("A new book");
+		expect(await exec(tool, { action: "history", id: shared.id, before: 2 })).toMatchObject({ edits: [{ rev: 1 }] });
+		expect(await exec(tool, { action: "diff", id: shared.id, rev: 2 })).toMatchObject({
+			body: { offset: 0, before: "", after: "A new book" },
+		});
+	});
 	test("create/read/append round-trip through the store", async () => {
 		const { tool, deps } = setup();
 		const created = (await exec(tool, {
@@ -80,42 +134,18 @@ describe("note tool actions", () => {
 		expect(versions[0]?.conversation).toBe("app/c1");
 	});
 
-	test("list scope 'here' follows the conversation's binding", async () => {
-		const { tool, deps, projects } = setup();
-		const proj = projects.create({ name: "proj one" });
-		const bound = noteTool({ ...deps, projectId: proj.id });
-		deps.notes.create({ title: "project note", projectId: proj.id });
+	test("project-era scope inputs parse but cannot create or select a project scope", async () => {
+		const { tool, deps, store } = setup();
+		const project = seedLegacyProject(store.db, { name: "proj one" });
+		seedLegacyProjectNote(store.db, { projectId: project.id, title: "project note" });
 		deps.notes.create({ title: "loose note" });
-		const here = (await exec(bound, { action: "list" })) as {
-			scope: string;
-			notes: { title: string }[];
-		};
-		expect(here.scope).toBe(proj.id);
-		expect(here.notes.map((n) => n.title)).toEqual(["project note"]);
-		const all = (await exec(bound, { action: "list", scope: "all" })) as {
-			notes: { title: string }[];
-		};
-		expect(all.notes).toHaveLength(2);
-		const unbound = (await exec(tool, { action: "list" })) as {
-			scope: string;
-			notes: { title: string }[];
-		};
-		expect(unbound.scope).toBe("loose");
-		expect(unbound.notes.map((n) => n.title)).toEqual(["loose note"]);
-	});
-
-	test("create 'here' lands in the conversation's project; 'loose' stays loose", async () => {
-		const { deps, projects } = setup();
-		const proj = projects.create({ name: "proj two" });
-		const bound = noteTool({ ...deps, projectId: proj.id });
-		const inProj = (await exec(bound, { action: "create", title: "a" })) as {
+		const legacy = noteTool({ ...deps, legacyDeclaration: true });
+		const created = (await exec(legacy, { action: "create", title: "a", where: "here" })) as {
 			note: { id: string };
 		};
-		expect(deps.notes.get(inProj.note.id)?.projectId).toBe(proj.id);
-		const loose = (await exec(bound, { action: "create", title: "b", where: "loose" })) as {
-			note: { id: string };
-		};
-		expect(deps.notes.get(loose.note.id)?.projectId).toBeNull();
+		expect(deps.notes.get(created.note.id)?.projectId).toBeNull();
+		const listed = (await exec(legacy, { action: "list", scope: "here" })) as Record<string, unknown>;
+		expect(listed).not.toHaveProperty("scope");
 	});
 
 	test("a stale rev comes back as tool output, not a throw", async () => {
@@ -248,5 +278,80 @@ describe("guest exclusion", () => {
 	test("note is never mounted on a guest turn", () => {
 		expect(policyOf("note").guestChannel).toBe(false);
 		expect(policyOf("note").guestSandbox).toBe(false);
+	});
+});
+
+describe("note tool access by bot", () => {
+	test("a bot reaches its own and Global notes; Little Goblin reads bot notes but never edits them", async () => {
+		const home = useHome("goblin-notetool-bots-");
+		mkdirSync(join(home, "state"), { recursive: true });
+		const store = openStore(join(home, "state", "goblin.sqlite"));
+		const notes = openNotes(store);
+		const convert = (name: string) => {
+			const chat = store.resolve(appAddress(name.toLowerCase()), "/workshop");
+			const conversion = store.bots.convertSideChat(chat.id, name, 0, () => false);
+			if (conversion.kind !== "converted") throw new Error(`conversion ${conversion.kind}`);
+			return { chat, bot: conversion.bot };
+		};
+		const trip = convert("Trip");
+		const desk = convert("Desk");
+		const goblin = store.resolve(appAddress("goblin"), "/workshop");
+		const toolFor = (conversation: string) =>
+			noteTool({ notes, conversation, editHistory: true });
+		const tripTool = toolFor(trip.chat.id);
+		const goblinTool = toolFor(goblin.id);
+		const own = notes.create({ title: "Lisbon itinerary", conversation: trip.chat.id }, "agent");
+		const other = notes.create({ title: "Desk inbox", body: "secret desk plan", conversation: desk.chat.id }, "agent");
+		const local = notes.create({ title: "Reading list", body: "secret reading list" });
+		const shared = notes.create({ title: "House rules" });
+		notes.batch([{ id: shared.id, stateRev: shared.stateRev }], { action: "move", owner: { botId: null } });
+		try {
+			for (const scope of ["here", "all"] as const) {
+				const listed = await exec(tripTool, { action: "list", scope }) as { notes: Record<string, unknown>[] };
+				expect(listed.notes.map(({ title, owner }) => ({ title, owner })).sort((a, b) => String(a.title).localeCompare(String(b.title))))
+					.toEqual([{ title: "House rules", owner: "Global" }, { title: "Lisbon itinerary", owner: "Trip" }]);
+			}
+			const blocked = (id: string) => ({ error: `note ${id} belongs to another bot; this chat can't use it` });
+			for (const note of [other, local]) {
+				expect(await exec(tripTool, { action: "read", id: note.id })).toEqual(blocked(note.id));
+				expect(await exec(tripTool, { action: "history", id: note.id })).toEqual(blocked(note.id));
+				expect(await exec(tripTool, { action: "diff", id: note.id, rev: 1 })).toEqual(blocked(note.id));
+				expect(await exec(tripTool, { action: "append", id: note.id, text: "x", what: "Added x", reason: "Test" }))
+					.toEqual(blocked(note.id));
+				for (const edit of [
+					{ start: 0, end: 1, expected: "x", text: "y" },
+					{ start: 0, end: 1, expected: note.body.slice(0, 1), text: "y" },
+					{ start: 0, end: 10_000, expected: "x", text: "y" },
+				]) {
+					expect(await exec(tripTool, { action: "replace_range", id: note.id, edits: [edit], what: "Probe", reason: "Test" }))
+						.toEqual(blocked(note.id));
+				}
+			}
+			expect(await exec(tripTool, { action: "append", id: own.id, text: "Day one", what: "Added day one", reason: "Plan" }))
+				.toMatchObject({ note: { rev: 2, owner: "Trip" } });
+			expect(await exec(tripTool, { action: "append", id: shared.id, text: "No shoes", what: "Added a rule", reason: "Asked" }))
+				.toMatchObject({ note: { rev: 2, owner: "Global" } });
+
+			const all = await exec(goblinTool, { action: "list", scope: "all" }) as { notes: Record<string, unknown>[] };
+			expect(all.notes.find(({ id }) => id === other.id)).toMatchObject({ owner: "Desk", readOnly: true });
+			expect(all.notes.find(({ id }) => id === local.id)).toMatchObject({ owner: "Little Goblin" });
+			expect(all.notes.find(({ id }) => id === local.id)).not.toHaveProperty("readOnly");
+			expect(await exec(goblinTool, { action: "read", id: other.id })).toMatchObject({ note: { owner: "Desk", readOnly: true } });
+			expect(await exec(goblinTool, { action: "history", id: own.id })).toMatchObject({
+				edits: [{ rev: 2, author: { botId: trip.bot.id, name: "Trip" } }, { rev: 1 }],
+			});
+			expect(await exec(goblinTool, { action: "append", id: other.id, text: "x", what: "Added x", reason: "Test" }))
+				.toEqual({ error: `note ${other.id} belongs to Desk; this chat can read it but not edit it` });
+			expect(await exec(goblinTool, { action: "append", id: local.id, text: "Dune", what: "Added a book", reason: "Asked" }))
+				.toMatchObject({ note: { rev: 2 } });
+
+			notes.batch([{ id: local.id, stateRev: notes.get(local.id)!.stateRev }], { action: "move", owner: { botId: desk.bot.id } });
+			expect(await exec(goblinTool, { action: "append", id: local.id, text: "Emma", what: "Added a book", reason: "Asked" }))
+				.toEqual({ error: `note ${local.id} belongs to Desk; this chat can read it but not edit it` });
+			expect(notes.get(local.id)?.rev).toBe(2);
+			expect(notes.get(other.id)?.rev).toBe(1);
+		} finally {
+			store.close();
+		}
 	});
 });

@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmdirSync, unlinkSync, utimesSync, writeFile
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
-import { startupAction, withNameLock, type CheckoutIdentity } from "./coordination.ts";
+import { nextLogName, startupAction, withNameLock, type CheckoutIdentity } from "./coordination.ts";
 
 describe("throwaway instance startup coordination", () => {
 	test("a different recorded commit requires restart", () => {
@@ -98,5 +98,25 @@ describe("throwaway instance startup coordination", () => {
 		expect(entered).toBe(true);
 		expect(() => readFileSync(lockPath)).toThrow();
 		rmdirSync(dir);
+	});
+});
+
+describe("rotated log names", () => {
+	test("the first rotation is .1", () => {
+		expect(nextLogName(["goblin.stdout", "instance.json"], "goblin.stdout")).toBe("goblin.stdout.1");
+	});
+
+	test("the next rotation follows the highest number", () => {
+		expect(nextLogName(["goblin.stdout.1", "goblin.stdout.2"], "goblin.stdout")).toBe("goblin.stdout.3");
+	});
+
+	test("a gap is not filled", () => {
+		expect(nextLogName(["goblin.stdout.1", "goblin.stdout.3"], "goblin.stdout")).toBe("goblin.stdout.4");
+	});
+
+	test("other files and other bases do not count", () => {
+		expect(
+			nextLogName(["goblin.stderr.5", "goblin.stdout.old", "goblin.stdout.7.bak"], "goblin.stdout"),
+		).toBe("goblin.stdout.1");
 	});
 });

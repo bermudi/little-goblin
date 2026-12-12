@@ -1,6 +1,6 @@
 import { appendAuthRecord, type WritableAuthStore } from "../auth.ts";
 import type { Config } from "../config-schema.ts";
-import { type ConversationStore, prepareAppSettingsForConfig } from "../conversation.ts";
+import { type ConversationStore, commitConfigWithAppSettings } from "../conversation.ts";
 import { flatLine } from "../conversation-events.ts";
 import type { DelegationsStore } from "../delegations.ts";
 import type { MemoryWiring } from "../memory/mod.ts";
@@ -47,8 +47,8 @@ export function makeOperatorSeams(
 	const surfaces = memory.surfaces;
 	const bootConfig = memory.config;
 	return {
-		beforeConfigWritten: (previous: Config, next: Config) =>
-			prepareAppSettingsForConfig(store, previous, next),
+		commitConfig: (previous: Config, next: Config, renames, write) =>
+			commitConfigWithAppSettings(store, previous, next, renames, write),
 		...(surfaces
 			? {
 					memory: {

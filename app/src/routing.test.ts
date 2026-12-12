@@ -6,8 +6,10 @@ describe("route conversion", () => {
 		"/app/",
 		"/app/c/abc",
 		"/app/c/abc/window",
-		"/app/p/abc",
+		"/app/b/abc",
 		"/app/n/abc",
+		"/app/b/abc",
+		"/app/b/abc/memory",
 		"/app/settings",
 		"/app/archive",
 		"/app/rolling",
@@ -15,7 +17,7 @@ describe("route conversion", () => {
 		expect(pathOfRoute(routeFromPath(path))).toBe(path);
 	});
 
-	test.each(["/app/nope", "/app/c/abc/extra"])("normalizes invalid path %s", (path) => {
+	test.each(["/app/nope", "/app/c/abc/extra", "/app/p/abc", "/app/projects"])("normalizes invalid path %s", (path) => {
 		expect(routeFromPath(path)).toEqual({ kind: "home", composing: false });
 	});
 
@@ -41,6 +43,11 @@ describe("route conversion", () => {
 	test("conversation and window ids include their channel prefix", () => {
 		expect(routeFromPath("/app/c/abc")).toEqual({ kind: "conversation", id: "app/abc" });
 		expect(routeFromPath("/app/c/abc/window")).toEqual({ kind: "window", id: "app/abc" });
+	});
+
+	test("bot memory tab survives a direct URL and reload path", () => {
+		expect(routeFromPath("/app/b/abc/memory")).toEqual({ kind: "bot", id: "abc", tab: "memory" });
+		expect(pathOfRoute(routeFromPath("/app/b/abc/memory"))).toBe("/app/b/abc/memory");
 	});
 
 	test("home equality includes staged composer state", () => {

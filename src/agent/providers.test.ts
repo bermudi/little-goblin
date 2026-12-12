@@ -19,11 +19,45 @@ import { generateModel, scriptedModel, textParts } from "../testkit/fake-model.t
 import { tmpDir } from "../testkit.ts";
 import {
 	cacheRouteFor,
+	callHashes,
 	carriesMedia,
 	observedModel,
 	resolveModel,
 	transportRetry,
 } from "./providers.ts";
+
+test("callHashes ignores Codex input markers and omitted function tools in the head", () => {
+	const base = callHashes(
+		[{ role: "system", content: "stable" }, { role: "user", content: "first" }],
+		[{ type: "provider", name: "web_search" }],
+	);
+	const appended = callHashes(
+		[
+			{ role: "system", content: "stable" },
+			{
+				role: "system",
+				content: "GOBLIN_ADDITIONAL_TOOLS:[]",
+				providerOptions: { codex: { inInput: true } },
+			},
+			{
+				role: "system",
+				content: "This is an incremental tools update.",
+				providerOptions: { codex: { inInput: true } },
+			},
+			{ role: "user", content: "first" },
+			{ role: "user", content: "second" },
+		],
+		[
+			{ type: "function", name: "echo", providerOptions: { openai: { omitFromRequestTools: true } } },
+			{ type: "provider", name: "web_search" },
+		],
+	);
+	expect(appended.headHash).toBe(base.headHash);
+	expect(appended.requestHash).not.toBe(base.requestHash);
+	expect(
+		callHashes([{ role: "system", content: "GOBLIN_ADDITIONAL_TOOLS:[]" }], []).headHash,
+	).not.toBe(callHashes([], []).headHash);
+});
 
 // resolveModel resolves auth through a literal-key fixture — no records,
 // no commands, nothing secret.
@@ -950,8 +984,8 @@ describe("transportRetry — raw transport failures retry before the call is los
 	});
 });
 
-describe("resolveModel — codex session opts", () => {
-	test("session/subagent land on the codex model; other kinds ignore them", async () => {
+describe("resolveModel — conversation context", () => {
+	test("Codex keeps its session and compaction marker; direct compatible routes send neither", async () => {
 		const dir = tmpDir();
 		const authFile = join(dir, "auth.json");
 		writeFileSync(authFile, JSON.stringify({ tokens: { access_token: "t" } }));
@@ -962,31 +996,35 @@ describe("resolveModel — codex session opts", () => {
 				zai: { kind: "openai-compatible", baseUrl: "https://api.z.ai/api/paas/v4", auth: "zai" },
 			},
 		};
-		// Fake at the HTTP edge: the wrapped codex model sends the request.
 		const original = globalThis.fetch;
-		const seen: Headers[] = [];
+		const seen: { headers: Headers; body: unknown }[] = [];
 		globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
-			seen.push(new Headers(init?.headers));
+			seen.push({ headers: new Headers(init?.headers), body: JSON.parse(String(init?.body)) });
 			return new Response("{}", { status: 400, headers: { "content-type": "application/json" } });
 		}) as unknown as typeof fetch;
 		try {
-			const codex = await resolveModel(c, fixtureAuth("fixture-key"), "codex/gpt-6.1-sol", {
-				sessionId: "s-1",
-				subagent: "compact",
-			});
-			await generateText({ model: codex, prompt: "hi", maxRetries: 0 }).catch(() => undefined);
+			for (const ref of ["codex/gpt-6.1-sol", "zai/glm-5.3"]) {
+				const model = await resolveModel(c, fixtureAuth("fixture-key"), ref, {
+					conversationId: "dm:1",
+					compaction: true,
+				});
+				await expect(generateText({ model, prompt: "hi", maxRetries: 0 })).rejects.toThrow(APICallError);
+			}
 		} finally {
 			globalThis.fetch = original;
 		}
-		expect(seen).toHaveLength(1);
-		expect(seen[0]!.get("session-id")).toBe("s-1");
-		expect(seen[0]!.get("thread-id")).toBe("s-1");
-		expect(seen[0]!.get("x-openai-subagent")).toBe("compact");
-		// Non-codex kinds accept and ignore the same opts.
-		const other = await resolveModel(c, fixtureAuth("fixture-key"), "zai/glm-5.3", {
-			sessionId: "s-1",
-		});
-		expect(typeof other).not.toBe("string");
+		expect(seen).toHaveLength(2);
+		const [codex, other] = seen;
+		const priorId = "dfbbc1ff-54c4-0cde-e65c-acf724c4ed97";
+		expect(codex!.headers.get("session-id")).toBe(priorId);
+		expect(codex!.headers.get("thread-id")).toBe(priorId);
+		expect(codex!.headers.get("x-openai-subagent")).toBe("compact");
+		expect(codex!.body).toHaveProperty("prompt_cache_key", priorId);
+		expect(other!.headers.get("session-id")).toBeNull();
+		expect(other!.headers.get("thread-id")).toBeNull();
+		expect(other!.headers.get("x-openai-subagent")).toBeNull();
+		expect(other!.body).not.toHaveProperty("session_id");
+		expect(other!.body).not.toHaveProperty("prompt_cache_key");
 	});
 });
 

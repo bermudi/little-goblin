@@ -838,11 +838,13 @@ describe("scheduler", () => {
 		expect(h.deps.programs.due(new Date()).map((j) => j.id)).not.toContain(job.id);
 	});
 
-	test("a double fault surfaces the cursor error but logs the fire's error first", () => {
+	test("a double fault preserves both errors with the fire failure primary", () => {
 		const h = harness();
+		const fireError = new Error("db gone");
+		const cursorError = new Error("disk full");
 		h.deps.store = {
 			resolve: () => {
-				throw new Error("db gone");
+				throw fireError;
 			},
 		} as unknown as ConversationStore;
 		const job = h.deps.programs.create(
@@ -852,7 +854,7 @@ describe("scheduler", () => {
 		h.deps.programs = {
 			...h.deps.programs,
 			markRan: () => {
-				throw new Error("disk full");
+				throw cursorError;
 			},
 		};
 		const captured: string[] = [];
@@ -867,12 +869,35 @@ describe("scheduler", () => {
 			setLogFile(null);
 			setLogWriter(null);
 		}
-		// The cursor error wins the throw (the scan's log line carries
-		// it), but the fire's error got its own line before masking.
-		expect((thrown as Error).message).toBe("disk full");
+		expect(thrown).toBeInstanceOf(AggregateError);
+		expect((thrown as AggregateError).cause).toBe(fireError);
+		expect((thrown as AggregateError).errors).toEqual([fireError, cursorError]);
 		const lines = captured.map((line) => JSON.parse(line) as Record<string, unknown>);
 		const fireLine = lines.find((line) => line.msg === "program fire failed");
 		expect(fireLine).toMatchObject({ program: job.id, name: "x", error: "db gone" });
+	});
+
+	test("a fire-only failure escapes unchanged and advances the occurrence", () => {
+		const h = harness();
+		const fireError = new Error("db gone");
+		h.deps.store = {
+			resolve: () => {
+				throw fireError;
+			},
+		} as unknown as ConversationStore;
+		const now = new Date();
+		const job = h.deps.programs.create(
+			{ name: "x", cron: "* * * * *", charter: "p", address: { chatId: -100, threadId: 7 } },
+			new Date(now.getTime() - 5 * 60_000),
+		);
+		let thrown: unknown;
+		try {
+			fireScheduled(h.deps, job, now);
+		} catch (err) {
+			thrown = err;
+		}
+		expect(thrown).toBe(fireError);
+		expect(h.deps.programs.due(now).map((program) => program.id)).not.toContain(job.id);
 	});
 
 	test("one job's failure does not stop the scan", async () => {

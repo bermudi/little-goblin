@@ -1,16 +1,21 @@
 import { z } from "zod";
+import { appIdOf } from "../conversation-address.ts";
 import { log } from "../log.ts";
+import { NOTE_EDIT_MESSAGE_MAX } from "../note-edit.ts";
+import { LITTLE_GOBLIN_NOTE_OWNER, type NoteOwner } from "../note-owner.ts";
 import {
 	NOTE_BODY_MAX,
 	type Note,
 	NoteConflictError,
 	NoteInputError,
 	NoteRangeError,
+	NoteSelectionError,
 	type NoteStore,
 } from "../notes.ts";
 import { type AppChannelDeps, jsonBodyRefusal, NO_STORE } from "./app-shared.ts";
 import type {
 	AppNote,
+	AppNoteCreate,
 	AppNoteList,
 	AppNoteRewriteResponse,
 	AppNoteSummary,
@@ -19,27 +24,26 @@ import type {
 } from "./app-wire.ts";
 import { versionedJson } from "./live-version.ts";
 
-const noteCreateBody = z.object({
+const noteCreateBody: z.ZodType<AppNoteCreate> = z.strictObject({
 	title: z.string().trim().min(1).max(200),
 	body: z.string().max(NOTE_BODY_MAX).optional(),
-	projectId: z.string().min(1).nullish(),
+	conversation: z.string().refine((id) => appIdOf(id) !== null, "expected an app conversation id").optional(),
 });
 
 const notePatchBody = z
 	.object({
 		title: z.string().trim().min(1).max(200).optional(),
 		body: z.string().optional(),
-		projectId: z.string().min(1).nullable().optional(),
 		pinned: z.boolean().optional(),
 		archived: z.boolean().optional(),
 		source: z.enum(["app", "rewrite"]).optional(),
+		reason: z.string().trim().max(NOTE_EDIT_MESSAGE_MAX).optional(),
 	})
 	.strict()
 	.refine(
 		(p) =>
 			p.title !== undefined ||
 			p.body !== undefined ||
-			p.projectId !== undefined ||
 			p.pinned !== undefined ||
 			p.archived !== undefined,
 		{ message: "nothing to write" },
@@ -48,6 +52,19 @@ const notePatchBody = z
 const noteAppendBody = z.object({ text: z.string().min(1).max(NOTE_BODY_MAX) });
 
 const NOTE_LIST_LIMIT = 1000;
+
+const noteOwner = z.strictObject({ botId: z.string().min(1).max(200).nullable() });
+
+const noteBatch = z.object({
+	selection: z.array(z.object({ id: z.string().min(1).max(200), stateRev: z.number().int().positive() }))
+		.min(1)
+		.max(NOTE_LIST_LIMIT)
+		.refine((rows) => new Set(rows.map((row) => row.id)).size === rows.length, "Duplicate note"),
+	change: z.discriminatedUnion("action", [
+		z.object({ action: z.literal("move"), owner: noteOwner }),
+		z.object({ action: z.enum(["archive", "restore", "delete"]) }),
+	]),
+});
 
 const noteRewriteBody = z
 	.object({
@@ -64,6 +81,7 @@ function appNote(n: Note): AppNote {
 	return {
 		id: n.id,
 		projectId: n.projectId,
+		botId: n.botId,
 		title: n.title,
 		body: n.body,
 		rev: n.rev,
@@ -80,6 +98,7 @@ function appNoteSummary(s: ReturnType<NoteStore["list"]>[number]): AppNoteSummar
 	return {
 		id: s.id,
 		projectId: s.projectId,
+		botId: s.botId,
 		title: s.title,
 		rev: s.rev,
 		stateRev: s.stateRev,
@@ -104,6 +123,9 @@ function noteError(err: unknown): Response | null {
 			{ status: 409, headers: { ...NO_STORE, etag: `"${err.note.rev}"` } },
 		);
 	}
+	if (err instanceof NoteSelectionError) {
+		return Response.json({ error: err.message }, { status: 409, headers: NO_STORE });
+	}
 	if (err instanceof NoteInputError || err instanceof NoteRangeError) {
 		return Response.json({ error: err.message }, { status: 422, headers: NO_STORE });
 	}
@@ -120,7 +142,7 @@ function ifMatchRev(req: Request): number | null {
 }
 
 export interface NoteListQuery {
-	project: string;
+	owner?: NoteOwner | undefined;
 	q: string | null;
 	archivedOnly: boolean;
 }
@@ -130,8 +152,8 @@ export function noteListBody(
 	query: NoteListQuery,
 ): AppNoteList {
 	const rows = deps.notes.list({
-		project: query.project,
-		...(query.q !== null && query.q !== "" ? { q: query.q } : {}),
+		owner: query.owner,
+		...(query.q !== null && query.q !== "" ? { q: query.q, wordStart: true } : {}),
 		...(query.archivedOnly ? { archived: true } : {}),
 		limit: NOTE_LIST_LIMIT + 1,
 	});
@@ -143,8 +165,8 @@ export function noteListBody(
 
 export function noteListVersioned(deps: Pick<AppChannelDeps, "notes">): unknown {
 	return {
-		active: noteListBody(deps, { project: "all", q: null, archivedOnly: false }),
-		archived: noteListBody(deps, { project: "all", q: null, archivedOnly: true }),
+		active: noteListBody(deps, { q: null, archivedOnly: false }),
+		archived: noteListBody(deps, { q: null, archivedOnly: true }),
 	};
 }
 
@@ -157,24 +179,26 @@ export async function handleNotesRoute(
 
 	if (path === "/api/app/notes") {
 		if (req.method === "GET") {
-			const projectParam = url.searchParams.get("project");
-			const project =
-				projectParam === null || projectParam === "all"
-					? "all"
-					: projectParam === "loose"
-						? "loose"
-						: projectParam;
 			const q = url.searchParams.get("q");
 			const archivedOnly = url.searchParams.get("archived") === "1";
-			const body = noteListBody(deps, { project, q, archivedOnly });
+			const ownerParam = url.searchParams.get("owner");
+			const owner = ownerParam === "global"
+				? { botId: null }
+				: ownerParam === LITTLE_GOBLIN_NOTE_OWNER
+						|| (ownerParam !== null && deps.store.bots.get(ownerParam) !== null)
+					? { botId: ownerParam }
+					: undefined;
+			if (ownerParam !== null && owner === undefined) {
+				return Response.json({ error: "invalid note owner" }, { status: 422, headers: NO_STORE });
+			}
+			const body = noteListBody(deps, { owner, q, archivedOnly });
 			if (body.truncated) {
 				log.warn("app note list truncated", {
-					project,
 					q: q ?? null,
 					archived: archivedOnly,
 				});
 			}
-			return project === "all" && q === null && archivedOnly === false
+			return owner === undefined && q === null && archivedOnly === false
 				? versionedJson(body, noteListVersioned(deps))
 				: Response.json(body, { headers: NO_STORE });
 		}
@@ -195,6 +219,10 @@ export async function handleNotesRoute(
 				);
 			}
 			try {
+				const conversation = parsed.data.conversation;
+				if (conversation !== undefined && deps.store.get(conversation) === null) {
+					return Response.json({ error: "no such conversation" }, { status: 404, headers: NO_STORE });
+				}
 				const note = deps.notes.create(parsed.data);
 				return noteResponse(note, 201);
 			} catch (err) {
@@ -204,6 +232,32 @@ export async function handleNotesRoute(
 			}
 		}
 		return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
+	}
+
+	if (path === "/api/app/notes/batch") {
+		if (req.method !== "POST") {
+			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
+		}
+		const refusedJson = jsonBodyRefusal(req);
+		if (refusedJson !== null) return refusedJson;
+		let json: unknown;
+		try {
+			json = await req.json();
+		} catch {
+			return Response.json({ error: "bad json" }, { status: 400, headers: NO_STORE });
+		}
+		const parsed = noteBatch.safeParse(json);
+		if (!parsed.success) {
+			return Response.json({ error: z.prettifyError(parsed.error) }, { status: 422, headers: NO_STORE });
+		}
+		try {
+			deps.notes.batch(parsed.data.selection, parsed.data.change);
+			return Response.json({ ok: true }, { headers: NO_STORE });
+		} catch (err) {
+			const res = noteError(err);
+			if (res !== null) return res;
+			throw err;
+		}
 	}
 
 	const noteRewriteMatch = path.match(/^\/api\/app\/notes\/([^/]+)\/rewrite$/);
@@ -261,6 +315,33 @@ export async function handleNotesRoute(
 				expectedRev,
 			);
 			return noteResponse(note);
+		} catch (err) {
+			const res = noteError(err);
+			if (res !== null) return res;
+			throw err;
+		}
+	}
+
+	const noteEditsMatch = path.match(/^\/api\/app\/notes\/([^/]+)\/edits(?:\/(\d+))?$/);
+	if (noteEditsMatch) {
+		if (req.method !== "GET") {
+			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
+		}
+		const [, id, revision] = noteEditsMatch;
+		const before = url.searchParams.get("before");
+		const parsed = z.coerce.number().int().positive().optional().safeParse(revision ?? before ?? undefined);
+		if (!parsed.success) {
+			return Response.json({ error: "invalid note revision" }, { status: 422, headers: NO_STORE });
+		}
+		if (revision !== undefined) {
+			const edit = deps.notes.getEdit(id!, parsed.data!);
+			if (edit === null) {
+				return Response.json({ error: "no recorded edit" }, { status: 404, headers: NO_STORE });
+			}
+			return Response.json(edit, { headers: NO_STORE });
+		}
+		try {
+			return Response.json(deps.notes.listEdits(id!, parsed.data), { headers: NO_STORE });
 		} catch (err) {
 			const res = noteError(err);
 			if (res !== null) return res;
@@ -401,6 +482,7 @@ export async function handleNotesRoute(
 		try {
 			const updated = deps.notes.patch(noteId, parsed.data, parsed.data.source ?? "app", {
 				expectedRev,
+				reason: parsed.data.reason,
 			});
 			return noteResponse(updated);
 		} catch (err) {

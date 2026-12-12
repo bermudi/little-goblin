@@ -4,13 +4,16 @@
 // the history view and the epoch bump arrive as deps.
 
 import type { Database } from "bun:sqlite";
+import type { BotStore } from "./bots.ts";
+import type { ChatNotePins } from "./chat-note-pins.ts";
 import { parseEvent } from "./conversation-events.ts";
+import { isHandoverCard } from "./handover-message.ts";
 import type { Message } from "./message.ts";
 import { log } from "./log.ts";
 import { stampArrival } from "./message-context.ts";
 import type { MemoryDocument } from "./memory/hindsight.ts";
 import type { MemoryQueue } from "./memory/queue.ts";
-import type { ConversationQueries } from "./conversation-queries.ts";
+import { CAUSAL_KEY_SQL, type ConversationQueries } from "./conversation-queries.ts";
 
 // The observable shape of an edit's sweep: the cut is the edited event's
 // seq, seq is the new event's (never-reused) position, and the counts
@@ -23,6 +26,7 @@ export interface MessageEdit {
 	contexts: number;
 	projections: number;
 	ratings: number;
+	asks: number;
 }
 
 export function makeConversationTranscript(
@@ -44,6 +48,8 @@ export function makeConversationTranscript(
 	>,
 	deps: {
 		memoryQueue: MemoryQueue;
+		bots: Pick<BotStore, "membership">;
+		chatNotePins: Pick<ChatNotePins, "reanchorRetry">;
 		bump: (id: string, previousEpoch?: number) => number;
 		// The history view's message-id seam: resolve a durable event by
 		// its client message id before the rewind decides its fate.
@@ -64,7 +70,7 @@ export function makeConversationTranscript(
 		qDeleteWindows,
 		qDeleteClaudeSessions,
 	} = queries;
-	const { memoryQueue, bump, messageEvent } = deps;
+	const { memoryQueue, bots, chatNotePins, bump, messageEvent } = deps;
 
 	function editUserMessage(id: string, messageId: string, message: Message): MessageEdit | null {
 		let unarchived = false;
@@ -76,6 +82,7 @@ export function makeConversationTranscript(
 				originalRow === null
 					? null
 					: parseEvent(id, found.seq, originalRow.role, originalRow.data);
+			if (original !== null && isHandoverCard(original.parts)) return null;
 			const conv = qGet.get(id);
 			if (!conv) throw new Error(`conversation ${id} not found`);
 			const cut = found.seq;
@@ -83,15 +90,22 @@ export function makeConversationTranscript(
 			// delete: a rating or journal row addressed past the cut must
 			// never re-bind to the event the edit appends.
 			qRaiseSeqHighwater.run(id);
+			const seq = (qNextSeq.get(id)?.n ?? 0) + 1;
+			const sameInput = original !== null && JSON.stringify(original) === JSON.stringify(message);
+			if (sameInput) chatNotePins.reanchorRetry(id, cut, seq);
 			// The projection sweep reads the events it matches — it runs
 			// before the event delete empties them.
 			const projections = Number(qRewindProjections.run(id, cut).changes);
 			const events = Number(qRewindEvents.run(id, cut).changes);
+			const asks = Number(db.run(
+				`DELETE FROM asks WHERE conversation_id = ?1 AND operator_only = 0 AND created_at >
+				 COALESCE((SELECT MAX(created_at) FROM events WHERE conversation_id = ?1 AND ${CAUSAL_KEY_SQL} < ?2), '')`,
+				[id, cut],
+			).changes);
 			const compactions = Number(qRewindCompactions.run(id, cut, cut).changes);
 			const contexts = Number(qRewindContexts.run(id, cut).changes);
 			const ratings = Number(qRewindRatings.run(id, cut).changes);
-			const seq = (qNextSeq.get(id)?.n ?? 0) + 1;
-			if (original === null || JSON.stringify(original) !== JSON.stringify(message)) {
+			if (!sameInput) {
 				stampArrival(id, message, new Date());
 			}
 			qInsertEvent.run(
@@ -101,7 +115,7 @@ export function makeConversationTranscript(
 				JSON.stringify({ v: 1, message }),
 				null,
 				new Date().toISOString(),
-				conv.memory_excluded === 0 ? 1 : 0,
+				conv.memory_excluded === 0 && bots.membership(id) === null ? 1 : 0,
 			);
 			// The rewind retires every pre-edit admission's authority: a
 			// claimed-but-unlinked wake (crash/backoff window) carries a
@@ -126,7 +140,7 @@ export function makeConversationTranscript(
 			) {
 				unarchived = true;
 			}
-			return { seq, cutSeq: cut, events, compactions, contexts, projections, ratings };
+			return { seq, cutSeq: cut, events, compactions, contexts, projections, ratings, asks };
 		})();
 		if (edit === null) return null;
 		// Queued retention follows the events out. The purge waits for
@@ -172,7 +186,9 @@ export function makeConversationTranscript(
 			// flag: history is not rewritten and exclusion is not retroactive.
 			const conv = qGet.get(id);
 			if (!conv) throw new Error(`conversation ${id} not found`);
-			const eligible = conv.memory_excluded === 0 && opts?.exclude !== true ? 1 : 0;
+			const eligible = conv.memory_excluded === 0 && opts?.exclude !== true && bots.membership(id) === null
+				? 1
+				: 0;
 			// Activity resurrects an archived app conversation — an
 			// event (delegation notice, operator send) returns it to the
 			// rail rather than accumulating replies unseen.

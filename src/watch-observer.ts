@@ -44,6 +44,7 @@ export function makeWatchObserver(deps: {
 	async function pass(): Promise<void> {
 		let fired = false;
 		for (const watch of deps.watches.active()) {
+			if (watch.target.kind === "mailbox") continue;
 			try {
 				let after: unknown;
 				if (watch.target.kind === "time") {

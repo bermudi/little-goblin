@@ -2,17 +2,20 @@
 
 ## Sub-features
 
-Create a note, edit its title, list it.
+Create and edit a note. Filter the Notes manager and move, archive, restore,
+or delete a selection.
 
 ## How to get to it (user POV)
 
-Goblin panel → Library → All notes → New note. On a phone, the avatar (`Goblin`) in the chats bar or in a chat's header opens the panel.
+You → Settings → Notes. Little Goblin's Library → All notes also opens
+the manager.
 
 ## Driving it with agent-browser
 
 ```sh
-ab find role tab click --name 'Library'
-ab find role button click --name 'All notes'
+ab find role button click --name 'You'
+ab find role menuitem click --name 'Settings'
+ab find role button click --name 'Notes Move, archive, and restore notes'
 ab find role button click --name 'New note'
 ab fill '[aria-label="Note title"]' 'verify note'
 ab press Tab
@@ -22,12 +25,85 @@ sqlite3 -readonly "$HOME_DIR/state/goblin.sqlite" 'select title from notes'
 
 Proof: the row has the new title and it survives a reload.
 
+Create a second note the same way. Go back to Notes, check both rows,
+search for the start of a word in its title and check it appears; a
+middle-of-word fragment must not match. Use “Reading list” to check that
+`read`, `readi`, `readin`, and `reading` all keep the note visible. Clear the
+search, then choose Move to… → Global → Move and filter to Global. Both rows should
+show Global. Select both again and archive them. In Archived, restore
+one and confirm permanent deletion of the other. Verify that Active shows
+the restored note, that neither list shows the deleted one, and check the
+database:
+
+```sh
+sqlite3 -readonly "$HOME_DIR/state/goblin.sqlite" 'select title, bot_id, archived_at from notes'
+```
+
+A Global row has a null `bot_id`. Little Goblin's rows use `little-goblin`.
+
+On a note, fill **Reason for next edit (optional)** and leave the field or
+press Enter to finish the reason. Change its title or body and wait for Saved.
+Edit it again with the reason field empty.
+Open **Versions** and check that Edit history shows two distinct Operator
+revisions and that only the first edit shows the reason you entered. Open
+both diffs to check the changed text. Restore a snapshot and verify that
+the restore appears as another Operator edit.
+
+Change the body, start typing a reason, then switch tabs while the reason
+field still has focus. The body saves, and that history row has no reason.
+On return, check that the partial reason is still in the field. Finish it,
+then change the note again and check that the next history row has that reason.
+
+```sh
+sqlite3 -readonly "$HOME_DIR/state/goblin.sqlite" 'select rev, author_bot_id, what, reason from note_edits order by note_id, rev'
+```
+
+## Chat pins
+
+Create a fake note with a distinctive title and body. Send a message to
+start a roll, open the composer's **Notes** button (beside Attach), and
+search for that note by the start of a word. Pin it and check the button's count
+and its hover list of pinned names. The chat header has no Notes button. Send another message and check the
+model request or its stored input for the pin notice. The title, ID, and
+revision appear there. The distinctive body is absent.
+
+Edit the note with a reason and return to the chat. Under **Notes**, the
+pinned row says who edited it; hover that line for the change and reason. Send a message, then send another without editing.
+The first new input has the actor, change, and reason. The second has no new
+notice. Previous input retains its prior notices. Unpin from the panel and
+check that the next input reports it once. Pin again, then archive the note
+and check for the unavailable notice and the cleared count. Restore the note
+and pin it again. Use the [rolling journey](rolling.md) to start another roll
+and confirm its count is empty. An ordinary chat keeps a separate pin list.
+At phone width the + button shows a dot and its menu reads
+**Notes · N pinned**, which opens a sheet.
+
+A new side chat stages pins before the first send: search by a word start
+in the staged picker, pin a note, send, then check `chat_note_pins` for the
+new conversation and its first input for the
+pin notice. Little Goblin's chat on a fresh instance (`/app/rolling`, before
+any message) stages the same way. **Chat with this note** on a note page lands on the new-chat
+composer with that note staged and creates nothing until you send.
+For each composer, type a draft and pin a note, then reload: both return.
+Hold the first send at the request boundary and open Notes: pin and unpin
+are disabled, but opening a note still works. Release a failed request:
+the text and pins remain and edits unlock. Release a successful request:
+only that draft's pins clear, and the new chat has the original selection.
+An invalid or archived note is refused; the draft stays and only the refused
+note is removed. Another draft's selection is unaffected.
+
+Open the same composer in two tabs. Pin or unpin in one tab and check that
+the other tab updates without a reload. Hold a send in the first tab and
+pin a second note in the other tab. The pending send still uses its original
+selection. On success the new chat has only the sent pins, and the other
+tab still has the second note selected.
+
 ## Gotchas
 
 Saving isn't instant, so wait before reading the row.
 
-The app only writes a version every 10 minutes (`APP_VERSION_GAP_MS`), so
-several quick edits give one version. To see a full Versions list, insert
+The app groups restore snapshots for quick edits. Each content revision still
+has its own history entry. To seed more restore snapshots, insert
 extra rows into `note_versions` in the throwaway database (fiction, label it).
 Give them revs below the note's own `rev`: the server snapshots the current rev
 on the next save, so a row at the current rev makes every save fail with a

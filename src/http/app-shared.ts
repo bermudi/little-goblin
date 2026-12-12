@@ -10,17 +10,23 @@ import type { ConversationStore } from "../conversation.ts";
 import { type ModelSettings, modelSettingsSchema } from "../conversation-settings.ts";
 import type { NoteStore } from "../notes.ts";
 import type { Posts } from "../posts.ts";
-import type { ProjectStore } from "../projects.ts";
+import type { AgentChildren } from "../agent-children.ts";
+import type { Asks } from "../asks.ts";
+import type { TaskSecrets } from "../task-secrets.ts";
 import type { Runtime } from "../runtime.ts";
 import type { System1Client } from "../system1.ts";
 
 import type { MailApproval } from "../mail-approval.ts";
+import type { BotProposals } from "../bot-proposals.ts";
 import type { ProgramApproval } from "../program-approval.ts";
 import type { ProgramOps } from "../program-ops.ts";
 import type { AppPush } from "../app-push.ts";
 import type { AppConfigPatchResponse, AppConfigView, AppNoteRewriteRequest } from "./app-wire.ts";
 import type { AppLive } from "./live-version.ts";
 import type { OperatorDeps } from "./operator-deps.ts";
+import type { Desktops } from "../desktops.ts";
+import type { DevelopmentInput } from "../wake-store.ts";
+import type { DesktopStreams } from "./desktop-streams.ts";
 
 export const NO_STORE = { "cache-control": "no-store" };
 
@@ -65,12 +71,22 @@ export function conversationFromSegment(segment: string): { id: string } | Respo
 	return { id: `app/${parsed.data}` };
 }
 
+export interface AppDesktopsDeps {
+	pool: Desktops;
+	children: Pick<AgentChildren, "get">;
+	record(input: DevelopmentInput): unknown;
+	streams: DesktopStreams;
+	now(): Date;
+}
+
 export interface AppChannelDeps {
 	store: ConversationStore;
 	runtime: Runtime;
-	projects: ProjectStore;
 	notes: NoteStore;
 	posts: Pick<Posts, "recent">;
+	asks?: Pick<Asks, "openForAttention" | "close">;
+	taskSecrets?: Pick<TaskSecrets, "attention" | "status" | "dismiss" | "submit">;
+	agents?: Pick<AgentChildren, "stop">;
 	auth: Pick<AuthStore, "resolve">;
 	configRef: ConfigRef;
 	gate?: () => Pick<System1Client, "decide"> | undefined;
@@ -94,9 +110,11 @@ export interface AppChannelDeps {
 	approvals?: {
 		program: Pick<ProgramApproval, "base" | "candidate" | "decide" | "pending">;
 		mail: Pick<MailApproval, "decide" | "pending">;
+		bot?: Pick<BotProposals, "approve" | "decline" | "pending">;
 	};
 	programOps?: ProgramOps;
-	push?: Pick<AppPush, "status" | "ensurePublicKey" | "register" | "unregister" | "notifyDone">;
+	push?: AppPush;
+	desktops?: AppDesktopsDeps;
 }
 
 export const configPatchBody = z

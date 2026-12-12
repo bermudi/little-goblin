@@ -14,7 +14,8 @@ import type {
 } from "../message.ts";
 import type { PromptMessage, ToolContent } from "../prompt-message.ts";
 import { quotaFromMetadata } from "../agent/codex/receipts.ts";
-import { toToolSet, ToolExecuteError } from "./ai-sdk-tools.ts";
+import type { TurnInsert } from "../agent/turn-inserts.ts";
+import { omitFunctionToolsFromRequest, toToolSet, ToolExecuteError } from "./ai-sdk-tools.ts";
 import { filterErrorStream, streamSurfaceErrors } from "../agent/filter-stream.ts";
 import { isContentFilter, isContextOverflow } from "../agent/provider-errors.ts";
 import { fromSdkError } from "../agent/sdk-errors.ts";
@@ -29,7 +30,6 @@ import { measurePrompt, type PromptSegments } from "./itemize.ts";
 import { stepModelRef } from "./model-ref.ts";
 import { compactTriggerTokens } from "./compact-trigger.ts";
 import { PreemptSignal, transportFailureText } from "./overflow.ts";
-import type { SkillWatch } from "./skill-attribution.ts";
 import type { StepRules } from "./step-rules.ts";
 import { type ForcedKind, type TurnState } from "./state.ts";
 import { convertSteeredMessage, type ViewContext } from "./view.ts";
@@ -361,6 +361,7 @@ export interface StreamStep {
 	contextWindow?: number;
 	uncapped?: boolean;
 	maxRetries?: number;
+	toolsInInput?: boolean;
 }
 
 export interface StreamDeps<M extends WireMember> {
@@ -391,7 +392,6 @@ export interface StreamDeps<M extends WireMember> {
 	overflowRecoverable: boolean;
 	rules: StepRules;
 	evidence: EvidenceLimits | undefined;
-	skillWatch?: SkillWatch | undefined;
 	journal?: TurnJournal | undefined;
 	runId: string;
 	saveStep(patch: TurnCheckpointPatch): void;
@@ -405,7 +405,9 @@ export async function driveStream<M extends WireMember>(
 	deps: StreamDeps<M>,
 ): Promise<StreamOutcome> {
 	const { convId, head, members, live, state } = deps;
-	const sdkTools = toToolSet(deps.tools);
+	const baseTools = toToolSet(deps.tools);
+	const sdkTools =
+		deps.step.toolsInInput === true ? omitFunctionToolsFromRequest(baseTools) : baseTools;
 	const modelLabel = stepModelRef(deps.step);
 	const recorder = openAttemptRecorder(deps, modelLabel, (chunk) =>
 		emitChunk(convId, members, live, chunk),
@@ -421,9 +423,29 @@ export async function driveStream<M extends WireMember>(
 		errorHeld: false,
 		partialResponse: null as Message | null,
 		responseMessage: null as Message | null,
+		inserts: [] as TurnInsert[],
 	};
 	const rules = deps.rules;
 	const steers = recorder.steers;
+	const noteInserts = (
+		stepNumber: number,
+		warnMsgs: PromptMessage[],
+		members: M[],
+		contextNote: PromptMessage[],
+		nudge: PromptMessage[],
+	): void => {
+		const items: TurnInsert["items"] = [
+			...warnMsgs.map((message) => ({ kind: "text" as const, text: message.content as string })),
+			...members.flatMap((member) =>
+				member.seq === null ? [] : [{ kind: "steer" as const, seq: member.seq }],
+			),
+			...contextNote.map((message) => ({ kind: "text" as const, text: message.content as string })),
+			...nudge.map((message) => ({ kind: "text" as const, text: message.content as string })),
+		];
+		if (items.length === 0) return;
+		const priorStarts = deps.partial?.parts.filter((part) => part.type === "step-start").length ?? 0;
+		attempt.inserts.push({ step: priorStarts + stepNumber, items });
+	};
 	const notePrompt = (messages: readonly PromptMessage[], stepNumber: number) => {
 		const segments = measurePrompt(deps.step.system, deps.tools, messages);
 		attempt.lastPromptChars = segments;
@@ -433,6 +455,7 @@ export async function driveStream<M extends WireMember>(
 		if (arm !== null) throw new PreemptSignal(arm, stepNumber);
 	};
 	const result = streamText({
+		allowSystemInMessages: deps.step.toolsInInput === true,
 		tools: sdkTools,
 		model: filterErrorStream(deps.step.model, convId),
 		instructions: deps.step.system,
@@ -504,6 +527,7 @@ export async function driveStream<M extends WireMember>(
 					forced || warnMsgs.length > 0 || contextNote.length > 0
 						? [...base, ...warnMsgs, ...contextNote, ...nudge]
 						: base;
+				noteInserts(stepNumber, warnMsgs, [], contextNote, nudge);
 				notePrompt(outbound, stepNumber);
 				return { messages: outbound, ...(forced ? { toolChoice: "none" as const } : {}) };
 			}
@@ -512,6 +536,7 @@ export async function driveStream<M extends WireMember>(
 			if (injected.length === 0) {
 				if (forced || warnMsgs.length > 0 || contextNote.length > 0 || base !== stepMessages) {
 					const outbound = [...base, ...warnMsgs, ...contextNote, ...nudge];
+					noteInserts(stepNumber, warnMsgs, [], contextNote, nudge);
 					notePrompt(outbound, stepNumber);
 					return { messages: outbound, ...(forced ? { toolChoice: "none" as const } : {}) };
 				}
@@ -519,6 +544,7 @@ export async function driveStream<M extends WireMember>(
 				return undefined;
 			}
 			const outbound = [...base, ...warnMsgs, ...injected, ...contextNote, ...nudge];
+			noteInserts(stepNumber, warnMsgs, batch.members, contextNote, nudge);
 			notePrompt(outbound, stepNumber);
 			return {
 				messages: outbound,
@@ -745,5 +771,6 @@ export async function driveStream<M extends WireMember>(
 		usage,
 		finishReason,
 		window: windowCapture(),
+		inserts: attempt.inserts,
 	});
 }

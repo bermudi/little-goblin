@@ -9,13 +9,26 @@
 // silently.
 
 import type {
+	AppDesktopControlRequest,
+	AppDesktopTicket,
+	AppDesktopTicketRequest,
+	AppDesktopView,
 	AppApprovalDecisionResponse,
+	AppMailDecisionInput,
+	AppMailDecisionResponse,
 	AppApprovalsResponse,
 	AppAttachmentResponse,
 	AppAttentionResponse,
 	AppActivityResponse,
 	AppPostsResponse,
+	AppBot,
+	AppBotPatch,
+	AppBotMemory,
+	AppBotMoveBack,
+	AppBotName,
+	AppChatResponse,
 	AppCompactResponse,
+	AppRollResponse,
 	AppSuggestTitleResponse,
 	AppConfigPatch,
 	AppConfigPatchResponse,
@@ -24,6 +37,7 @@ import type {
 	AppContextView,
 	AppConversationBranch,
 	AppConversationCreate,
+	AppConversationCreateRequest,
 	AppConversationList,
 	AppConversationMemoryResponse,
 	AppConversationMemoryView,
@@ -32,26 +46,32 @@ import type {
 	AppFavoritesResponse,
 	AppMessageList,
 	AppNote,
+	AppNoteBatch,
+	AppNoteCreate,
 	AppNoteList,
 	AppNoteRewriteRequest,
 	AppNoteRewriteResponse,
 	AppNoteVersion,
 	AppNoteVersionList,
+	ChatNotePinCandidates,
+	ChatNotePinsView,
 	AppProgramMutationResponse,
-	AppProject,
 	AppReplyRating,
 	AppReplyRatingResponse,
-	AppProjectList,
 	AppPushPublicKeyResponse,
+	AppAndroidPushRegistration,
+	AppAndroidPushStatus,
 	AppPushRegisterResponse,
 	AppPushStatus,
 	AppPushSubscriptionRequest,
 	AppPushUnregisterResponse,
 	AppSearchResponse,
 	AppStopResponse,
+	AppTaskSecretResponse,
 	AppTtsResponse,
 	AppWindowView,
 } from "../../src/http/app-wire.ts";
+import type { NoteEdit, NoteEditPage } from "../../src/note-edit.ts";
 import type {
 	AttachmentsResponse,
 	ConfigPostBody,
@@ -204,6 +224,58 @@ export function listConversations(token: string | null): Promise<AppConversation
 	return request(token, "/api/app/conversations");
 }
 
+export function requestBot(token: string | null, id: string, text: string): Promise<AppChatResponse> {
+	return request(token, "/api/app/chat", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({
+			rolling: true,
+			requireBotTool: true,
+			message: { id, role: "user", parts: [{ type: "text", text: `New bot: ${text}` }] },
+		}),
+	});
+}
+
+export function getBotConfig(token: string | null, id: string): Promise<AppConfigView> {
+	return request(token, `/api/app/bots/${encodeURIComponent(id)}/config`);
+}
+
+export function convertSideChat(token: string | null, id: string, body: AppBotName): Promise<AppBot> {
+	return request(token, `/api/app/conversations/${seg(id)}/convert-to-bot`, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(body),
+	});
+}
+
+export function renameBot(token: string | null, id: string, body: AppBotName): Promise<AppBot> {
+	return request(token, `/api/app/bots/${encodeURIComponent(id)}`, {
+		method: "PATCH",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(body),
+	});
+}
+
+export function patchBot(token: string | null, id: string, body: AppBotPatch): Promise<AppBot> {
+	return request(token, `/api/app/bots/${encodeURIComponent(id)}`, {
+		method: "PATCH",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(body),
+	});
+}
+
+export function getBotMemory(token: string | null, id: string): Promise<AppBotMemory> {
+	return request(token, `/api/app/bots/${encodeURIComponent(id)}/memory`);
+}
+
+export function moveBotChatBack(token: string | null, id: string): Promise<AppBotMoveBack> {
+	return request(token, `/api/app/bots/${encodeURIComponent(id)}/move-back`, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: "{}",
+	});
+}
+
 export function markConversationRead(token: string | null, id: string, seq: number): Promise<{ ok: true }> {
 	return request(token, `/api/app/conversations/${seg(id)}/read`, {
 		method: "POST",
@@ -228,12 +300,7 @@ export function branchConversation(
 
 export function createConversation(
 	token: string | null,
-	opts?: {
-		title?: string;
-		projectId?: string;
-		memoryExcluded?: boolean;
-		initialModelSettings?: AppModelSettings;
-	},
+	opts?: AppConversationCreateRequest,
 ): Promise<AppConversationCreate> {
 	return request(token, "/api/app/conversations", {
 		method: "POST",
@@ -280,6 +347,32 @@ export function unregisterPushSubscription(
 	});
 }
 
+const ANDROID_PUSH_PATH = "/api/app/push/android";
+
+export function getAndroidPushStatus(
+	token: string | null,
+	installationId: string | null,
+): Promise<AppAndroidPushStatus> {
+	return request(
+		token,
+		installationId === null
+			? ANDROID_PUSH_PATH
+			: `${ANDROID_PUSH_PATH}?${new URLSearchParams({ installationId })}`,
+	);
+}
+
+export function writeAndroidPush(
+	token: string | null,
+	registration: AppAndroidPushRegistration | Pick<AppAndroidPushRegistration, "installationId">,
+): Promise<unknown> {
+	return request(token, ANDROID_PUSH_PATH, {
+		method: "token" in registration ? "POST" : "DELETE",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(registration),
+		redirect: "error",
+	});
+}
+
 export function decideProgramApproval(
 	token: string | null,
 	id: number,
@@ -292,51 +385,62 @@ export function decideProgramApproval(
 	});
 }
 
-export function decideMailApproval(
-	token: string | null,
-	id: number,
-	action: "send" | "cancel",
-): Promise<AppApprovalDecisionResponse> {
-	return request(token, `/api/app/approvals/mail/${id}`, {
+export function decideBotApproval(token: string | null, id: number, action: "approve" | "decline"): Promise<AppApprovalDecisionResponse> {
+	return request(token, `/api/app/approvals/bot/${id}`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ action }),
 	});
 }
 
-export function listProjects(token: string | null): Promise<AppProjectList> {
-	return request(token, "/api/app/projects");
-}
-
-export function createProject(
+export function decideMailApproval(
 	token: string | null,
-	body: { name: string; instructions?: string; memory?: "shared" | "off"; dir?: string },
-): Promise<AppProject> {
-	return request(token, "/api/app/projects", {
+	id: number,
+	input: AppMailDecisionInput,
+): Promise<AppMailDecisionResponse> {
+	return request(token, `/api/app/approvals/mail/${id}`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
-		body: JSON.stringify(body),
+		body: JSON.stringify(input),
 	});
 }
 
-export function getProject(token: string | null, id: string): Promise<AppProject> {
-	return request(token, `/api/app/projects/${encodeURIComponent(id)}`);
+export function closeAsk(
+	token: string | null,
+	id: number,
+	by: "tap" | "dismiss",
+): Promise<{ ok: true; closed: boolean }> {
+	return request(token, `/api/app/asks/${id}/close`, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ by }),
+	});
 }
 
-export function patchProject(
+function taskSecretPath(conversationId: string, id: string): string {
+	return `/api/app/task-secrets/${encodeURIComponent(id)}?conversationId=${encodeURIComponent(conversationId)}`;
+}
+
+export function getTaskSecret(
 	token: string | null,
+	conversationId: string,
 	id: string,
-	patch: {
-		name?: string;
-		instructions?: string;
-		memory?: "shared" | "off";
-		archived?: boolean;
-	},
-): Promise<AppProject> {
-	return request(token, `/api/app/projects/${encodeURIComponent(id)}`, {
-		method: "PATCH",
+	signal: AbortSignal,
+): Promise<AppTaskSecretResponse> {
+	return request(token, taskSecretPath(conversationId, id), { signal, cache: "no-store" });
+}
+
+export function decideTaskSecret(
+	token: string | null,
+	conversationId: string,
+	id: string,
+	body: { action: "submit"; value: string } | { action: "dismiss" },
+): Promise<AppTaskSecretResponse> {
+	return request(token, taskSecretPath(conversationId, id), {
+		method: "POST",
+		cache: "no-store",
 		headers: { "content-type": "application/json" },
-		body: JSON.stringify(patch),
+		body: JSON.stringify(body),
 	});
 }
 
@@ -352,19 +456,27 @@ export class NoteConflictError extends ApiError {
 
 export function listNotes(
 	token: string | null,
-	filter: { project?: string; q?: string; archived?: boolean } = {},
+	filter: { owner?: string; q?: string; archived?: boolean } = {},
 ): Promise<AppNoteList> {
 	const params = new URLSearchParams();
-	if (filter.project !== undefined && filter.project !== "") params.set("project", filter.project);
+	if (filter.owner !== undefined) params.set("owner", filter.owner);
 	if (filter.q !== undefined && filter.q !== "") params.set("q", filter.q);
 	if (filter.archived === true) params.set("archived", "1");
 	const q = params.toString();
 	return request(token, `/api/app/notes${q === "" ? "" : `?${q}`}`);
 }
 
+export function batchNotes(token: string | null, body: AppNoteBatch): Promise<{ ok: true }> {
+	return request(token, "/api/app/notes/batch", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(body),
+	});
+}
+
 export function createNote(
 	token: string | null,
-	body: { title: string; body?: string; projectId?: string | null },
+	body: AppNoteCreate,
 ): Promise<AppNote> {
 	return request(token, "/api/app/notes", {
 		method: "POST",
@@ -386,11 +498,11 @@ export async function patchNote(
 	patch: {
 		title?: string;
 		body?: string;
-		projectId?: string | null;
 		pinned?: boolean;
 		archived?: boolean;
 		// 'rewrite' marks the accepted proposal so the version names it.
 		source?: "app" | "rewrite";
+		reason?: string;
 	},
 	// keepalive: the pagehide flush — best effort that the request
 	// outlives the page, never a guarantee. Browsers cap keepalive
@@ -464,6 +576,14 @@ export function deleteNote(token: string | null, id: string): Promise<{ ok: true
 
 export function listNoteVersions(token: string | null, id: string): Promise<AppNoteVersionList> {
 	return request(token, `/api/app/notes/${encodeURIComponent(id)}/versions`);
+}
+
+export function listNoteEdits(token: string | null, id: string, before?: number): Promise<NoteEditPage> {
+	return request(token, `/api/app/notes/${encodeURIComponent(id)}/edits${before === undefined ? "" : `?before=${before}`}`);
+}
+
+export function getNoteEdit(token: string | null, id: string, rev: number): Promise<NoteEdit> {
+	return request(token, `/api/app/notes/${encodeURIComponent(id)}/edits/${rev}`);
 }
 
 export function getNoteVersion(
@@ -543,6 +663,35 @@ export function rateReply(
 	});
 }
 
+export function getDesktop(token: string | null, name: string, child: string | null): Promise<AppDesktopView> {
+	const query = child === null ? "" : `?${new URLSearchParams({ child })}`;
+	return request(token, `/api/app/desktops/${encodeURIComponent(name)}${query}`);
+}
+
+export function controlDesktop(
+	token: string | null,
+	name: string,
+	body: AppDesktopControlRequest,
+): Promise<AppDesktopView> {
+	return request(token, `/api/app/desktops/${encodeURIComponent(name)}/control`, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(body),
+	});
+}
+
+export function desktopTicket(
+	token: string | null,
+	name: string,
+	mode: AppDesktopTicketRequest["mode"],
+): Promise<AppDesktopTicket> {
+	return request(token, `/api/app/desktops/${encodeURIComponent(name)}/ticket`, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ mode } satisfies AppDesktopTicketRequest),
+	});
+}
+
 // /stop rides the runtime's own stop — abort the turn server-side, not
 // just this client's stream (history keeps whatever the turn wrote).
 export function stopConversation(token: string | null, id: string): Promise<AppStopResponse> {
@@ -567,6 +716,36 @@ export async function uploadAttachment(
 // The app conversation ids are full "app/<id>" addresses — path segments
 // carry the bare id only.
 const seg = (id: string) => encodeURIComponent(id.slice("app/".length));
+
+export function listChatNotePins(
+	token: string | null,
+	id: string,
+	query: string | null,
+): Promise<ChatNotePinsView> {
+	const suffix = query === null ? "" : `?${new URLSearchParams({ q: query })}`;
+	return request(token, `/api/app/conversations/${seg(id)}/note-pins${suffix}`);
+}
+
+export function listNotePinCandidates(
+	token: string | null,
+	query: string,
+): Promise<ChatNotePinCandidates> {
+	const params = new URLSearchParams({ q: query });
+	return request(token, `/api/app/note-pin-candidates?${params}`);
+}
+
+export function setChatNotePin(
+	token: string | null,
+	id: string,
+	noteId: string,
+	pinned: boolean,
+): Promise<ChatNotePinsView> {
+	return request(token, `/api/app/conversations/${seg(id)}/note-pins`, {
+		method: "PATCH",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ noteId, pinned }),
+	});
+}
 
 export function patchConversation(
 	token: string | null,
@@ -690,6 +869,11 @@ export function compactConversation(
 			? { headers: { "content-type": "application/json" }, body: JSON.stringify({ focus }) }
 			: {}),
 	});
+}
+
+export function rollRollingChat(token: string | null, botId?: string): Promise<AppRollResponse> {
+	const path = botId === undefined ? "/api/app/rolling/roll" : `/api/app/bots/${encodeURIComponent(botId)}/roll`;
+	return request(token, path, { method: "POST" });
 }
 
 // Suggest only — the caller decides whether to save via patchConversation.

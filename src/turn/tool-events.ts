@@ -1,8 +1,7 @@
 import { z } from "zod";
-import { policyOf } from "../agent/tool-policy.ts";
+import { policyOf, toolLogArgument } from "../agent/tool-policy.ts";
 import { log } from "../log.ts";
 import { summarize, toolOk, type EvidenceLimits, type ToolCallDigest } from "../reviewer-evidence.ts";
-import { attributedSkills, type SkillWatch } from "./skill-attribution.ts";
 
 const scriptOutputSchema = z.object({
 	calls: z.array(
@@ -12,7 +11,7 @@ const scriptOutputSchema = z.object({
 			ok: z.boolean(),
 			result: z.string(),
 		}),
-	),
+	).optional(),
 });
 
 export interface ToolEventState {
@@ -61,7 +60,7 @@ export function noteToolInput(
 	log.info("tool call", {
 		conversation: deps.convId,
 		tool: toolName,
-		arg: JSON.stringify(input).slice(0, 200),
+		arg: toolLogArgument(toolName, input),
 	});
 }
 
@@ -74,7 +73,7 @@ export function noteToolInputRejected(
 	log.warn("tool call rejected", {
 		conversation: deps.convId,
 		tool: toolName,
-		arg: JSON.stringify(input ?? null).slice(0, 200),
+		arg: toolLogArgument(toolName, input),
 		error: errorText.slice(0, 300),
 	});
 	deps.onCompleted(toolName, input, errorText, true);
@@ -83,7 +82,6 @@ export function noteToolInputRejected(
 export interface ToolOutputDeps {
 	convId: string;
 	evidence: EvidenceLimits | undefined;
-	skillWatch: SkillWatch | undefined;
 	onCompleted(tool: string, input: unknown, result: unknown, failed: boolean): void;
 }
 
@@ -100,16 +98,16 @@ export function noteToolOutput(
 			ring.ok = toolOk(output);
 		});
 	}
-	if (policyOf(call?.tool ?? "").composes) {
+	if (policyOf(call?.tool ?? "").composes && typeof output === "object" && output !== null && "calls" in output) {
 		const parsed = scriptOutputSchema.safeParse(output);
-		if (parsed.success) {
+		if (parsed.success && parsed.data.calls !== undefined) {
 			for (const [i, nested] of parsed.data.calls.entries()) {
-				state.toolCalls.push(`script.${nested.tool}`);
+				state.toolCalls.push(`${call?.tool}.${nested.tool}`);
 				if (deps.evidence !== undefined) {
 					state.digestRing.push({
 						id: `${toolCallId}/${i + 1}`,
 						entry: {
-							tool: `script.${nested.tool}`,
+							tool: `${call?.tool}.${nested.tool}`,
 							args: summarize(nested.args, deps.evidence.argChars),
 							result: summarize(nested.result, deps.evidence.outChars),
 							ok: nested.ok,
@@ -123,23 +121,6 @@ export function noteToolOutput(
 				conversation: deps.convId,
 				toolCallId,
 			});
-		}
-	}
-	if (deps.skillWatch !== undefined) {
-		const tool = call?.tool ?? "";
-		if (policyOf(tool).writesFiles) {
-			for (const skill of attributedSkills(deps.skillWatch, tool, output)) {
-				try {
-					deps.skillWatch.record(deps.convId, skill);
-					log.info("skill write attributed", { conversation: deps.convId, tool, skill });
-				} catch (err) {
-					log.error("skill provenance record failed — turn continues", err, {
-						conversation: deps.convId,
-						tool,
-						skill,
-					});
-				}
-			}
 		}
 	}
 	deps.onCompleted(call?.tool ?? toolCallId, call?.input, output, false);

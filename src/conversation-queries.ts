@@ -3,6 +3,7 @@
 // shape lives here; the store owns what they mean.
 
 import type { Database } from "bun:sqlite";
+import { HANDOVER_PART, HANDOVER_STOP_PART } from "./handover-message.ts";
 
 export interface Row {
 	id: string;
@@ -11,6 +12,7 @@ export interface Row {
 	title: string | null;
 	title_implicit: number;
 	cwd: string; // kept: column exists in existing DBs; never read into Conversation
+	fixed_workdir: string | null;
 	model: string | null;
 	thinking: string | null;
 	voice: number;
@@ -67,7 +69,10 @@ export const PROJECTIONS_THROUGH_SQL = `SELECT seq, tool_call_id, replacement, r
 // An edit's causal cut: the events the cut drops, and the projections
 // keyed on that same event set — the sweep order lives with the queries.
 export const REWIND_EVENTS_SQL = `DELETE FROM events WHERE conversation_id = ?1
-				 AND ${CAUSAL_KEY_SQL} >= ?2`;
+				AND ${CAUSAL_KEY_SQL} >= ?2
+				AND COALESCE(json_extract(
+					CASE WHEN json_valid(data) THEN data ELSE '{}' END, '$.message.parts[0].type'
+				), '') NOT IN ('${HANDOVER_PART}', '${HANDOVER_STOP_PART}')`;
 export const REWIND_PROJECTIONS_SQL = `DELETE FROM event_projections WHERE conversation_id = ?1
 				 AND seq IN (SELECT seq FROM events WHERE conversation_id = ?1
 				  AND ${CAUSAL_KEY_SQL} >= ?2)`;
@@ -148,6 +153,12 @@ export function prepareConversationQueries(db: Database) {
 		[string]
 	>(
 		"SELECT seq, anchor_seq, role, data, created_at FROM events WHERE conversation_id = ? ORDER BY seq",
+	);
+	const qToolHistory = db.query<
+		{ seq: number; anchor_seq: number | null; role: string; data: string; created_at: string },
+		[string]
+	>(
+		"SELECT seq, anchor_seq, role, data, created_at FROM events WHERE conversation_id = ? AND role = 'assistant' AND instr(data, '\"type\":\"data-tools\"') > 0 ORDER BY seq",
 	);
 	const qHistoryCausal = db.query<
 		{ seq: number; anchor_seq: number | null; role: string; data: string; created_at: string },
@@ -305,7 +316,7 @@ export function prepareConversationQueries(db: Database) {
 			created_at: string;
 			title: string | null;
 		},
-		[string, string | null, number]
+		[string, string | null, number, string | null]
 	>(
 		`SELECT e.conversation_id AS cid, e.seq AS seq, e.role AS role,
 				e.data AS data, e.created_at AS created_at, c.title AS title
@@ -314,6 +325,9 @@ export function prepareConversationQueries(db: Database) {
 			JOIN conversations c ON c.id = e.conversation_id
 			WHERE events_fts MATCH ?1 AND c.memory_excluded = 0
 			  AND (?2 IS NULL OR e.conversation_id LIKE ?2)
+			  AND (?4 IS NULL OR EXISTS (
+				SELECT 1 FROM bot_chats WHERE conversation_id = c.id AND bot_id = ?4
+			  ))
 			ORDER BY rank LIMIT ?3`,
 	);
 	const qContext = db.query<
@@ -368,17 +382,14 @@ export function prepareConversationQueries(db: Database) {
 		"INSERT INTO app_rolls (n, conversation_id, created_at) VALUES (?, ?, ?)",
 	);
 	const qDeleteAppRoll = db.query("DELETE FROM app_rolls WHERE conversation_id = ?");
-	const qProjectConvs = db.query<{ id: string }, [string]>(
-		"SELECT id FROM conversations WHERE project_id = ? ORDER BY created_at, rowid",
-	);
 	// A native-subagent child (design/agents.md → agent): an app row born
 	// with its parent link, agent-type mark, and memory off — a child's
 	// exchanges are never operator exchanges. Same epoch high-water rule
 	// as qInsertConv.
 	const qInsertAgentConv = db.query(
-		`INSERT INTO conversations (id, chat_id, thread_id, title, cwd, created_at, epoch,
+		`INSERT INTO conversations (id, chat_id, thread_id, title, title_implicit, cwd, created_at, epoch,
 			 parent_conversation_id, agent_type, memory_excluded)
-			VALUES (?, 0, NULL, NULL, ?, ?,
+			VALUES (?, 0, NULL, ?, 1, ?, ?,
 				COALESCE((SELECT epoch + 1 FROM conversation_epoch_hwm WHERE conversation_id = ?1), 0),
 				?, ?, 1)`,
 	);
@@ -451,6 +462,7 @@ export function prepareConversationQueries(db: Database) {
 		qSelectPrevious,
 		qLastActivity,
 		qHistory,
+		qToolHistory,
 		qHistoryCausal,
 		qEventBySeq,
 		qHistorySlim,
@@ -485,7 +497,6 @@ export function prepareConversationQueries(db: Database) {
 		qAppRollHighwaterUpsert,
 		qInsertAppRoll,
 		qDeleteAppRoll,
-		qProjectConvs,
 		qLastAppEvent,
 		qNewReply,
 		qDeleteEvents,

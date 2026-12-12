@@ -1,12 +1,14 @@
 import { foldSummary } from "../testkit/fake-summary.ts";
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import { z } from "zod";
 import {
 	_primeModelsDevForTest,
 	_primeOpenRouterCatalog,
 	_resetModelsDevForTest,
 } from "../agent/models-dev.ts";
 import { openStore } from "../conversation.ts";
+import { defineTool } from "../tool.ts";
 import { appAddress } from "../conversation-address.ts";
 
 import { deferred, sleep, waitUntil } from "../testkit.ts";
@@ -30,8 +32,81 @@ function streamedText(body: string): string {
 }
 
 describe("app conversations", () => {
+	test("bot side chats inherit bot defaults and reject conflicting memberships", async () => {
+		const { http, call, store, configRef } = setup({ token: APP_TOKEN_NAME });
+		try {
+			store.resolve(appAddress("bot-side-main"), "/w");
+			const promoted = await call("/api/app/conversations/bot-side-main/convert-to-bot", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ name: "Side bot" }),
+			});
+			const bot = await promoted.json() as { id: string };
+			const patch = await call(`/api/app/bots/${bot.id}`, {
+				method: "PATCH",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ model: "zai/m2", thinking: "high" }),
+			});
+			expect(patch.status).toBe(200);
+			const created = await call("/api/app/conversations", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ id: "bot-side-chat", botId: bot.id }),
+			});
+			expect(created.status).toBe(201);
+			expect(store.bots.get(bot.id)?.sideConversationIds).toContain("app/bot-side-chat");
+			expect(store.readAppSettings("app/bot-side-chat", configRef.current)).toEqual({
+				model: "zai/m2",
+				thinking: "high",
+			});
+			store.resolve(appAddress("bot-side-other"), "/w");
+			const otherPromoted = await call("/api/app/conversations/bot-side-other/convert-to-bot", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ name: "Other bot" }),
+			});
+			const otherBot = await otherPromoted.json() as { id: string };
+			expect((await call("/api/app/conversations", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ id: "bot-side-chat", botId: otherBot.id }),
+			})).status).toBe(409);
+
+			store.bots.patch(bot.id, { model: null, thinking: "high" });
+			const nullModel = await call("/api/app/conversations", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ id: "bot-side-null-model", botId: bot.id }),
+			});
+			expect(nullModel.status).toBe(201);
+			expect(store.readAppSettings("app/bot-side-null-model", configRef.current)).toEqual({
+				model: configRef.current.model,
+				thinking: "high",
+			});
+			store.bots.patch(bot.id, { model: null, thinking: null });
+			const defaults = await call("/api/app/conversations", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ id: "bot-side-defaults-2", botId: bot.id }),
+			});
+			expect(defaults.status).toBe(201);
+			expect(store.readAppSettings("app/bot-side-defaults-2", configRef.current)).toEqual({
+				model: configRef.current.model,
+				thinking: configRef.current.thinking,
+			});
+			expect((await call("/api/app/conversations", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ id: "missing-bot-chat", botId: "00000000-0000-4000-8000-000000000000" }),
+			})).status).toBe(404);
+		} finally {
+			http.stop();
+			store.close();
+		}
+	});
+
 	test("draft model choice is captured before the first turn and never changes defaults", async () => {
-		const { http, call, store, projects, configRef, configWrites } = setup({ token: APP_TOKEN_NAME });
+		const { http, call, store, configRef, configWrites } = setup({ token: APP_TOKEN_NAME });
 		try {
 			const created = await call("/api/app/conversations", {
 				method: "POST",
@@ -77,21 +152,6 @@ describe("app conversations", () => {
 			expect(store.readAppSettings("app/default-draft-model", configRef.current)).toEqual({
 				model: "zai/m",
 				thinking: "medium",
-			});
-			const project = projects.create({ name: "draft-model-project" });
-			const projectChat = await call("/api/app/conversations", {
-				method: "POST",
-				headers: { "content-type": "application/json" },
-				body: JSON.stringify({
-					id: "project-draft-model",
-					projectId: project.id,
-					initialModelSettings: { model: "zai/m2", thinking: "high" },
-				}),
-			});
-			expect(projectChat.status).toBe(201);
-			expect(store.readAppSettings("app/project-draft-model", configRef.current)).toEqual({
-				model: "zai/m2",
-				thinking: "high",
 			});
 		} finally {
 			http.stop();
@@ -206,6 +266,7 @@ describe("app conversations", () => {
 			const response = await call("/api/app/conversations");
 			expect(response.status).toBe(200);
 			expect(await response.json()).toEqual({
+				bots: [],
 				conversations: [expect.objectContaining({ id: ordinary.id })],
 				rolling: {
 					chain: [
@@ -525,7 +586,6 @@ describe("app conversations", () => {
 			expect(off.status).toBe(200);
 			expect(await off.json()).toEqual({
 				memoryExcluded: true,
-				projectMemory: null,
 				cancelled: 1,
 			});
 			const excluded = store.get("app/chat-01")!;
@@ -542,7 +602,6 @@ describe("app conversations", () => {
 			expect(on.status).toBe(200);
 			expect(await on.json()).toEqual({
 				memoryExcluded: false,
-				projectMemory: null,
 				cancelled: 0,
 			});
 			expect(store.get("app/chat-01")!.memoryExcluded).toBe(false);
@@ -552,7 +611,7 @@ describe("app conversations", () => {
 	});
 
 	test("create accepts memoryExcluded — the toggle exists before the first message", async () => {
-		const { http, call, store, projects } = setup({ token: APP_TOKEN_NAME });
+		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
 		try {
 			const off = await call("/api/app/conversations", {
 				method: "POST",
@@ -570,23 +629,13 @@ describe("app conversations", () => {
 			expect(on.status).toBe(201);
 			expect(store.get("app/pre-on")!.memoryExcluded).toBe(false);
 
-			// A memory-off project wins over an explicit include — same rule
-			// as the PATCH refusal, decided at creation.
-			const project = projects.create({ name: "vault", memory: "off" });
-			const bound = await call("/api/app/conversations", {
-				method: "POST",
-				headers: { "content-type": "application/json" },
-				body: JSON.stringify({ id: "pre-bound", projectId: project.id, memoryExcluded: false }),
-			});
-			expect(bound.status).toBe(201);
-			expect(store.get("app/pre-bound")!.memoryExcluded).toBe(true);
 		} finally {
 			http.stop();
 		}
 	});
 
 	test("create on an existing id refuses a conflicting memory setting", async () => {
-		const { http, call, store, projects } = setup({ token: APP_TOKEN_NAME });
+		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
 		try {
 			await call("/api/app/conversations", {
 				method: "POST",
@@ -613,58 +662,6 @@ describe("app conversations", () => {
 			});
 			expect(same.status).toBe(201);
 
-			const moveTarget = projects.create({ name: "move-target" });
-			const binding = await call("/api/app/conversations", {
-				method: "POST",
-				headers: { "content-type": "application/json" },
-				body: JSON.stringify({ id: "chat-01", projectId: moveTarget.id }),
-			});
-			expect(binding.status).toBe(409);
-			expect(await binding.json()).toEqual({
-				error: "conversation app/chat-01 has no project; use PATCH to move it into one",
-			});
-			expect(store.get("app/chat-01")?.projectId).toBeNull();
-
-			// Project-off counts as excluded: an include assertion on a
-			// bound row conflicts even when its own flag was never set.
-			const project = projects.create({ name: "vault", memory: "off" });
-			await call("/api/app/conversations", {
-				method: "POST",
-				headers: { "content-type": "application/json" },
-				body: JSON.stringify({ id: "chat-02", projectId: project.id }),
-			});
-			const include = await call("/api/app/conversations", {
-				method: "POST",
-				headers: { "content-type": "application/json" },
-				body: JSON.stringify({
-					id: "chat-02",
-					projectId: project.id,
-					memoryExcluded: false,
-				}),
-			});
-			expect(include.status).toBe(409);
-		} finally {
-			http.stop();
-		}
-	});
-
-	test("project memory off stays a hard boundary", async () => {
-		const { http, call, store, projects } = setup({ token: APP_TOKEN_NAME });
-		try {
-			const project = projects.create({ name: "vault", memory: "off" });
-			await call("/api/app/conversations", {
-				method: "POST",
-				headers: { "content-type": "application/json" },
-				body: JSON.stringify({ id: "chat-01", projectId: project.id }),
-			});
-			expect(store.get("app/chat-01")!.memoryExcluded).toBe(true);
-			const res = await call("/api/app/conversations/chat-01/memory", {
-				method: "PATCH",
-				headers: { "content-type": "application/json" },
-				body: JSON.stringify({ memoryExcluded: false }),
-			});
-			expect(res.status).toBe(409);
-			expect(store.get("app/chat-01")!.memoryExcluded).toBe(true);
 		} finally {
 			http.stop();
 		}
@@ -695,9 +692,10 @@ describe("app conversations", () => {
 			expect(stop.status).toBe(200);
 			// `settled` says the stop waited for the turn's record: the
 			// unlanded event is durable history before this response lands.
-			expect((await stop.json()) as { stopped: boolean; settled: boolean }).toEqual({
+			expect(await stop.json()).toEqual({
 				stopped: true,
 				settled: true,
+				notSent: [],
 			});
 			const record = store
 				.history("app/chat-01")
@@ -742,9 +740,10 @@ describe("app conversations", () => {
 			await sleep(50);
 			const stop = await call("/api/app/conversations/chat-01/stop", { method: "POST" });
 			expect(stop.status).toBe(200);
-			expect((await stop.json()) as { stopped: boolean; settled: boolean }).toEqual({
+			expect(await stop.json()).toEqual({
 				stopped: true,
 				settled: true,
+				notSent: [],
 			});
 			gate.resolve();
 			// The durable record is in history — and served — before reload.
@@ -830,9 +829,10 @@ describe("app conversations", () => {
 			});
 			const idle = await call("/api/app/conversations/chat-01/stop", { method: "POST" });
 			expect(idle.status).toBe(200);
-			expect((await idle.json()) as { stopped: boolean; settled: boolean }).toEqual({
+			expect(await idle.json()).toEqual({
 				stopped: false,
 				settled: true,
+				notSent: [],
 			});
 			expect((await call("/api/app/conversations/ghost/stop", { method: "POST" })).status).toBe(
 				404,
@@ -1319,150 +1319,18 @@ describe("app conversations", () => {
 		}
 	});
 
-	test("PATCH moves a loose chat in place and returns mapped move refusals", async () => {
-		const { http, call, store, projects, configRef } = setup({ token: APP_TOKEN_NAME });
-		const patch = (id: string, body: unknown) =>
-			call(`/api/app/conversations/${id}`, {
-				method: "PATCH",
-				headers: { "content-type": "application/json" },
-				body: JSON.stringify(body),
-			});
+	test("retired project routes and chat binding writes are refused", async () => {
+		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
+		const request = (path: string, method: string, body: unknown) =>
+			call(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 		try {
+			expect((await call("/api/app/projects")).status).toBe(404);
+			expect((await request("/api/app/conversations", "POST", { id: "new-chat", projectId: "retired" })).status).toBe(422);
+			expect(store.get("app/new-chat")).toBeNull();
 			await createAndChat(call);
-			const project = projects.create({ name: "Move Target", instructions: "Ship the thing." });
-			const moved = await patch("chat-01", { projectId: project.id });
-			expect(moved.status).toBe(200);
-			expect(await moved.json()).toEqual({});
-			expect(store.get("app/chat-01")?.projectId).toBe(project.id);
-			expect(store.history("app/chat-01").at(-1)?.parts[0]).toMatchObject({
-				type: "text",
-				text: expect.stringContaining("[project: moved into Move Target]"),
-			});
-			expect((await patch("chat-01", { projectId: project.id })).status).toBe(200);
-			expect(store.history("app/chat-01")).toHaveLength(3);
-
-			expect((await patch("chat-01", { projectId: project.id, title: "not allowed" })).status).toBe(
-				422,
-			);
-			expect((await patch("chat-01", { projectId: "no-such-project" })).status).toBe(404);
-			const archived = projects.create({ name: "Archived Target" });
-			projects.patch(archived.id, { archived: true });
-			expect((await patch("chat-01", { projectId: archived.id })).status).toBe(409);
-			const other = projects.create({ name: "Other Target" });
-			expect((await patch("chat-01", { projectId: other.id })).status).toBe(409);
-			expect(
-				(
-					await call("/api/app/conversations/missing", {
-						method: "PATCH",
-						headers: { "content-type": "application/json" },
-						body: JSON.stringify({ projectId: project.id }),
-					})
-				).status,
-			).toBe(404);
-			const child = store.resolve(appAddress("move-child"), "/w");
-			store.db.run("UPDATE conversations SET parent_conversation_id = ? WHERE id = ?", [
-				"app/chat-01",
-				child.id,
-			]);
-			expect((await patch("move-child", { projectId: project.id })).status).toBe(422);
-			const olderRoll = store.rollApp(configRef.current);
-			store.rollApp(configRef.current);
-			const refusedRoll = await patch(olderRoll.id.slice("app/".length), { projectId: project.id });
-			expect(refusedRoll.status).toBe(422);
-			expect(await refusedRoll.json()).toEqual({
-				error: "only the current rolling chat conversation can move into a project",
-			});
-			expect(store.get(olderRoll.id)?.projectId).toBeNull();
-		} finally {
-			http.stop();
-		}
-	});
-
-	test("PATCH moves the current rolling conversation and mints a fresh roll", async () => {
-		const { http, call, store, projects, configRef } = setup({ token: APP_TOKEN_NAME });
-		try {
-			const roll = store.rollApp(configRef.current);
-			store.append(roll.id, [
-				{ id: "roll-message", role: "user", parts: [{ type: "text", text: "lasting work" }] },
-			]);
-			const project = projects.create({ name: "Rolling Target" });
-			const response = await call(`/api/app/conversations/${roll.id.slice("app/".length)}`, {
-				method: "PATCH",
-				headers: { "content-type": "application/json" },
-				body: JSON.stringify({ projectId: project.id }),
-			});
-			expect(response.status).toBe(200);
-			expect(await response.json()).toEqual({});
-
-			expect(store.get(roll.id)?.projectId).toBe(project.id);
-			expect(store.isAppRoll(roll.id)).toBe(false);
-			const fresh = store.currentAppRoll();
-			expect(fresh).not.toBeNull();
-			expect(fresh!.id).not.toBe(roll.id);
-			expect(store.history(roll.id).map((m) => m.id)).toEqual(["roll-message", expect.any(String)]);
-
-			const listResponse = await call("/api/app/conversations");
-			expect(listResponse.status).toBe(200);
-			const list = (await listResponse.json()) as {
-				conversations: { id: string; projectId: string | null }[];
-				rolling: { chain: { id: string }[] };
-			};
-			expect(list.rolling.chain.map((row) => row.id)).toEqual([fresh!.id]);
-			expect(list.conversations.find((row) => row.id === roll.id)?.projectId).toBe(project.id);
-		} finally {
-			http.stop();
-		}
-	});
-
-	test("PATCH refuses a move while the app turn is running", async () => {
-		const entered = deferred<void>();
-		const gate = deferred<void>();
-		const model = sdkScript();
-		model.script({
-			kind: "hold",
-			parts: [],
-			gate: gate.promise,
-			entered: () => entered.resolve(),
-		});
-		const { http, call, store, projects, runtime } = setup({
-			token: APP_TOKEN_NAME,
-			scriptedModel: model,
-		});
-		try {
-			await call("/api/app/conversations", {
-				method: "POST",
-				headers: { "content-type": "application/json" },
-				body: JSON.stringify({ id: "chat-01" }),
-			});
-			const project = projects.create({ name: "Busy Target" });
-			const chat = await call("/api/app/chat", {
-				method: "POST",
-				headers: { "content-type": "application/json" },
-				body: JSON.stringify({
-					conversationId: "app/chat-01",
-					message: { id: "busy-message", role: "user", parts: [{ type: "text", text: "hold" }] },
-				}),
-			});
-			expect(chat.status).toBe(202);
-			await entered.promise;
-			const refused = await call("/api/app/conversations/chat-01", {
-				method: "PATCH",
-				headers: { "content-type": "application/json" },
-				body: JSON.stringify({ projectId: project.id }),
-			});
-			expect(refused.status).toBe(409);
+			expect((await request("/api/app/conversations/chat-01", "PATCH", { projectId: "retired" })).status).toBe(422);
 			expect(store.get("app/chat-01")?.projectId).toBeNull();
-			expect(
-				store.history("app/chat-01").some((message) =>
-					message.parts.some(
-						(part) => part.type === "text" && part.text.startsWith("[project: moved into"),
-					),
-				),
-			).toBe(false);
-			gate.resolve();
-			await waitUntil(() => !runtime.busy("app/chat-01"), "held turn drains");
 		} finally {
-			gate.resolve();
 			http.stop();
 		}
 	});
@@ -1605,6 +1473,43 @@ describe("app conversations", () => {
 			// The fence aborted generation — the durable transcript has no
 			// completed assistant reply.
 			expect(store.history("app/chat-01").some((message) => message.role === "assistant")).toBe(false);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("delete takes the conversation's subagents with it and leaves other chats", async () => {
+		const stopped: string[] = [];
+		const { http, call, store } = setup({
+			token: APP_TOKEN_NAME,
+			agents: {
+				stop: (id) => {
+					stopped.push(id);
+					return { error: `no agent child ${id}` };
+				},
+			},
+		});
+		try {
+			for (const id of ["chat-01", "chat-02"]) {
+				await call("/api/app/conversations", {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ id }),
+				});
+			}
+			const defaults = { model: "a/b", thinking: "low" as const };
+			const child = store.resolveAgentChild(store.get("app/chat-01")!, "general", "child task", defaults, "2026-11-26T00:00:00.000Z");
+			const grandchild = store.resolveAgentChild(child, "general", "grandchild task", defaults, "2026-11-26T00:01:00.000Z");
+			const other = store.resolveAgentChild(store.get("app/chat-02")!, "general", "other task", defaults, "2026-11-26T00:02:00.000Z");
+
+			const res = await call("/api/app/conversations/chat-01", { method: "DELETE" });
+			expect(res.status).toBe(200);
+			expect(store.get("app/chat-01")).toBeNull();
+			expect(store.get(child.id)).toBeNull();
+			expect(store.get(grandchild.id)).toBeNull();
+			expect(store.get("app/chat-02")).not.toBeNull();
+			expect(store.get(other.id)?.parentId).toBe("app/chat-02");
+			expect(stopped.sort()).toEqual([child.id, grandchild.id].sort());
 		} finally {
 			http.stop();
 		}
@@ -2015,6 +1920,7 @@ test("context prefers the final step's input and itemizes the window", async () 
 					promptChars: {
 						identity: 100,
 						environment: 50,
+						botMemory: 100,
 						skills: 50,
 						toolDefs: 50,
 						history: 250,
@@ -2035,15 +1941,14 @@ test("context prefers the final step's input and itemizes the window", async () 
 		expect(body.cacheRead).toBe(280);
 		expect(body.cacheHitRate).toBeCloseTo(280 / 300, 5);
 		expect(body.pct).toBe(0.3);
-		// 500 chars scale to 300 tokens; toolResults is a subset, scaled
-		// against the same denominator so it never double-counts.
 		expect(body.segments).toEqual([
-			{ key: "identity", tokens: 60 },
-			{ key: "environment", tokens: 30 },
-			{ key: "skills", tokens: 30 },
-			{ key: "toolDefs", tokens: 30 },
-			{ key: "history", tokens: 150 },
-			{ key: "toolResults", tokens: 60 },
+			{ key: "identity", tokens: 50 },
+			{ key: "environment", tokens: 25 },
+			{ key: "botMemory", tokens: 50 },
+			{ key: "skills", tokens: 25 },
+			{ key: "toolDefs", tokens: 25 },
+			{ key: "history", tokens: 125 },
+			{ key: "toolResults", tokens: 50 },
 		]);
 	} finally {
 		_resetModelsDevForTest();
@@ -2076,10 +1981,14 @@ test("the context window view serves the captured prompt and the call lineage", 
 			capturedAt: string | null;
 			messages: unknown[] | null;
 			calls: unknown[];
+			toolRuns: unknown[];
+			runs: unknown[];
 		};
 		expect(empty.capturedAt).toBeNull();
 		expect(empty.messages).toBeNull();
 		expect(empty.calls).toEqual([]);
+		expect(empty.toolRuns).toEqual([]);
+		expect(empty.runs).toEqual([]);
 
 		// A real turn: the runtime recorded its final step's prompt, and
 		// the observation logged the call.
@@ -2127,6 +2036,234 @@ test("the context window view serves the captured prompt and the call lineage", 
 		expect(body.calls[0]!.inputTokens).toBeGreaterThan(0);
 	} finally {
 		_resetModelsDevForTest();
+		http.stop();
+	}
+});
+
+test("the window endpoint returns tool stamps and overlapping run rows", async () => {
+	const model = sdkScript();
+	model.script(
+		{ kind: "reply", parts: [{ type: "tool-call", toolName: "probe", input: {}, toolCallId: "tool-1" }] },
+		{ kind: "reply", parts: [{ type: "text", text: "done" }] },
+	);
+	const { http, call } = setup({
+		scriptedModel: model,
+		makeTools: () => ({
+			probe: defineTool({
+				description: "test probe",
+				input: z.object({}),
+				execute: async () => ({ ok: true }),
+			}),
+		}),
+	});
+	try {
+		await createAndChat(call, "use tool", "window-tool");
+			const body = (await (await call("/api/app/conversations/window-tool/window")).json()) as {
+				calls: { callId: string; startedMs: number }[];
+				toolRuns: { modelCallId: string | null; runId: string; toolCallId: string }[];
+				runs: { runId: string; startedMs: number }[];
+				nowMs: number;
+			};
+			expect(body.toolRuns).toHaveLength(1);
+			const stamp = body.toolRuns[0]!.modelCallId;
+			expect(stamp).not.toBeNull();
+			expect(body.calls.some((entry) => entry.callId === stamp)).toBe(true);
+			expect(body.runs.some((entry) => entry.runId === body.toolRuns[0]!.runId && entry.startedMs <= body.calls[0]!.startedMs)).toBe(true);
+			expect(body.nowMs).toBeGreaterThanOrEqual(body.runs[0]!.startedMs);
+	} finally {
+		http.stop();
+	}
+});
+
+test.each([
+	{ label: "ahead", delta: 3_600_000 },
+	{ label: "behind", delta: -3_600_000 },
+])("the window read keeps a stamped tool and its run when the call clock moved $label", async ({ label, delta }) => {
+	const id = `window-clock-${label}`;
+	const model = sdkScript();
+	model.script(
+		{ kind: "reply", parts: [{ type: "tool-call", toolName: "probe", input: {}, toolCallId: "tool-1" }] },
+		{ kind: "reply", parts: [{ type: "text", text: "done" }] },
+	);
+	const { http, call, store } = setup({
+		scriptedModel: model,
+		makeTools: () => ({
+			probe: defineTool({
+				description: "test probe",
+				input: z.object({}),
+				execute: async () => ({ ok: true }),
+			}),
+		}),
+	});
+	try {
+		await createAndChat(call, "use tool", id);
+		const conversation = store.get(`app/${id}`)!;
+		store.db.run(
+			"UPDATE model_cache_calls SET started_ms = started_ms + ?, finished_ms = finished_ms + ? WHERE conversation_id = ?",
+			[delta, delta, conversation.id],
+		);
+		const body = (await (await call(`/api/app/conversations/${id}/window`)).json()) as {
+			calls: { callId: string }[];
+			toolRuns: { modelCallId: string | null; runId: string }[];
+			runs: { runId: string }[];
+		};
+		expect(body.toolRuns).toHaveLength(1);
+		expect(body.calls.some((entry) => entry.callId === body.toolRuns[0]!.modelCallId)).toBe(true);
+		expect(body.runs.some((entry) => entry.runId === body.toolRuns[0]!.runId)).toBe(true);
+	} finally {
+		http.stop();
+	}
+});
+
+test("the window read leaves out a stamped tool whose call fell off the list when the call clock moved behind", async () => {
+	const id = "window-clock-list";
+	const model = sdkScript();
+	model.script(
+		{ kind: "reply", parts: [{ type: "tool-call", toolName: "probe", input: {}, toolCallId: "tool-1" }] },
+		{ kind: "reply", parts: [{ type: "text", text: "done" }] },
+	);
+	const { http, call, store } = setup({
+		scriptedModel: model,
+		makeTools: () => ({
+			probe: defineTool({
+				description: "test probe",
+				input: z.object({}),
+				execute: async () => ({ ok: true }),
+			}),
+		}),
+	});
+	try {
+		await createAndChat(call, "use tool", id);
+		const conversation = store.get(`app/${id}`)!;
+		const turnCalls = store.db
+			.query(
+				"SELECT call_id FROM model_cache_calls WHERE conversation_id = ? AND purpose IS NULL ORDER BY started_ms, rowid",
+			)
+			.all(conversation.id) as { call_id: string }[];
+		expect(turnCalls).toHaveLength(2);
+		const first = turnCalls[0]!.call_id;
+		const second = turnCalls[1]!.call_id;
+		store.db.run(
+			"UPDATE model_cache_calls SET started_ms = started_ms - 3600000, finished_ms = finished_ms - 3600000 WHERE conversation_id = ?",
+			[conversation.id],
+		);
+		const kept = 200;
+		const existing = (
+			store.db
+				.query("SELECT COUNT(*) AS count FROM model_cache_calls WHERE conversation_id = ?")
+				.get(conversation.id) as { count: number }
+		).count;
+		const later = store.db.query(
+			`INSERT INTO model_cache_calls (call_id, conversation_id, purpose, route_key, model, started_ms,
+				finished_ms, head_hash, request_hash, settings_hash, prompt_hashes, status, input_tokens,
+				cache_read, cache_write, output_tokens, idle_ms, prefix_relation, shared_messages, cache_ttl_ms)
+			SELECT ?, conversation_id, purpose, route_key, model, ?, ?, head_hash, request_hash, settings_hash,
+				prompt_hashes, status, input_tokens, cache_read, cache_write, output_tokens, idle_ms,
+				prefix_relation, shared_messages, cache_ttl_ms
+			FROM model_cache_calls WHERE call_id = ?`,
+		);
+		for (let index = 0; index < kept - existing + 1; index++) {
+			later.run(`later-${index}`, Date.now() + index, Date.now() + index + 10, second);
+		}
+		const body = (await (await call(`/api/app/conversations/${id}/window`)).json()) as {
+			calls: { callId: string }[];
+			toolRuns: { modelCallId: string | null }[];
+		};
+		expect(body.calls).toHaveLength(kept);
+		expect(body.calls.map((entry) => entry.callId)).toContain(second);
+		expect(body.calls.map((entry) => entry.callId)).not.toContain(first);
+		expect(body.toolRuns).toHaveLength(0);
+	} finally {
+		http.stop();
+	}
+});
+
+test("the window read sends how many model calls and tool rows exist", async () => {
+	const id = "window-trajectory-counts";
+	const model = sdkScript();
+	model.script(
+		{ kind: "reply", parts: [{ type: "tool-call", toolName: "probe", input: {}, toolCallId: "tool-1" }] },
+		{ kind: "reply", parts: [{ type: "text", text: "done" }] },
+	);
+	const { http, call, store } = setup({
+		scriptedModel: model,
+		makeTools: () => ({
+			probe: defineTool({
+				description: "test probe",
+				input: z.object({}),
+				execute: async () => ({ ok: true }),
+			}),
+		}),
+	});
+	try {
+		await createAndChat(call, "use tool", id);
+		const conversation = store.get(`app/${id}`)!;
+		const turnCalls = store.db
+			.query(
+				"SELECT call_id, started_ms FROM model_cache_calls WHERE conversation_id = ? AND purpose IS NULL ORDER BY started_ms, rowid",
+			)
+			.all(conversation.id) as { call_id: string; started_ms: number }[];
+		expect(turnCalls).toHaveLength(2);
+		const second = turnCalls[1]!.call_id;
+		const initial = (await (await call(`/api/app/conversations/${id}/window`)).json()) as {
+			callCount: number;
+			toolRunCount: number;
+		};
+		expect(initial.callCount).toBe(2);
+		expect(initial.toolRunCount).toBe(1);
+		const later = store.db.query(
+			`INSERT INTO model_cache_calls (call_id, conversation_id, purpose, route_key, model, started_ms,
+				finished_ms, head_hash, request_hash, settings_hash, prompt_hashes, status, input_tokens,
+				cache_read, cache_write, output_tokens, idle_ms, prefix_relation, shared_messages, cache_ttl_ms)
+			SELECT ?, conversation_id, purpose, route_key, model, ?, ?, head_hash, request_hash, settings_hash,
+				prompt_hashes, status, input_tokens, cache_read, cache_write, output_tokens, idle_ms,
+				prefix_relation, shared_messages, cache_ttl_ms
+			FROM model_cache_calls WHERE call_id = ?`,
+		);
+		for (let index = 0; index < 199; index++) {
+			const startedMs = turnCalls[0]!.started_ms - 199 + index;
+			later.run(`later-${index}`, startedMs, startedMs + 10, second);
+		}
+		const tool = store.db
+			.query(
+				"SELECT run_id, tool_call_id, name, args, args_hash, state, began_ms FROM turn_tool_calls WHERE tool_call_id = 'tool-1'",
+			)
+			.get() as {
+			run_id: string;
+			tool_call_id: string;
+			name: string;
+			args: string;
+			args_hash: string;
+			state: string;
+			began_ms: number | null;
+		};
+		const copyTool = store.db.query(
+			`INSERT INTO turn_tool_calls (run_id, tool_call_id, name, args, args_hash, state, began_ms, model_call_id)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		);
+		for (let index = 0; index < 2000; index++) {
+			copyTool.run(
+				tool.run_id,
+				`tool-copy-${index}`,
+				tool.name,
+				tool.args,
+				tool.args_hash,
+				tool.state,
+				tool.began_ms,
+				second,
+			);
+		}
+		const body = (await (await call(`/api/app/conversations/${id}/window`)).json()) as {
+			calls: unknown[];
+			callCount: number;
+			toolRuns: unknown[];
+			toolRunCount: number;
+		};
+		expect(body.calls).toHaveLength(200);
+		expect(body.callCount).toBe(201);
+		expect(body.toolRuns).toHaveLength(2000);
+		expect(body.toolRunCount).toBe(2001);
+	} finally {
 		http.stop();
 	}
 });
@@ -2307,42 +2444,6 @@ describe("app conversation branch", () => {
 		}
 	});
 
-	test("a branch keeps the source's project binding; an archived project refuses", async () => {
-		const { http, call } = setup({ token: APP_TOKEN_NAME });
-		try {
-			const project = (await (
-				await postJson(call, "/api/app/projects", { name: "Work" })
-			).json()) as { id: string };
-			await createConv(call, { id: "chat-01", projectId: project.id });
-			await createAndChat(call, "hi");
-			const messages = await history(call, "chat-01");
-			const reply = messages.messages.find((m) => m.role === "assistant")!;
-
-			const res = await postJson(call, "/api/app/conversations/chat-01/branch", {
-				messageId: reply.id,
-			});
-			expect(res.status).toBe(201);
-			const branch = (await res.json()) as { id: string };
-			const list = (await (await call("/api/app/conversations")).json()) as {
-				conversations: { id: string; projectId: string | null }[];
-			};
-			expect(list.conversations.find((c) => c.id === branch.id)?.projectId).toBe(project.id);
-
-			await call(`/api/app/projects/${project.id}`, {
-				method: "PATCH",
-				headers: { "content-type": "application/json" },
-				body: JSON.stringify({ archived: true }),
-			});
-			const refused = await postJson(call, "/api/app/conversations/chat-01/branch", {
-				messageId: reply.id,
-			});
-			expect(refused.status).toBe(422);
-			expect(((await refused.json()) as { error: string }).error).toContain("archived");
-		} finally {
-			http.stop();
-		}
-	});
-
 	test("a branch is refused while a turn is running", async () => {
 		const { http, call, runtime } = setup({
 			token: APP_TOKEN_NAME,
@@ -2459,6 +2560,94 @@ describe("app conversation branch", () => {
 			expect((await call(url, { method: "GET" })).status).toBe(405);
 		} finally {
 			http.stop();
+		}
+	});
+});
+
+describe("patches racing a delete", () => {
+	for (const [label, path, body] of [
+		["rename", "/api/app/conversations/held", { title: "new name" }],
+		["memory flag", "/api/app/conversations/held/memory", { memoryExcluded: true }],
+	] as const) {
+		test(`a ${label} PATCH that lands after the chat is deleted answers 404, not 200`, async () => {
+			const { http, store, configRef, appDeps } = setup();
+			let release: () => void = () => {};
+			let entered: () => void = () => {};
+			const waiting = new Promise<void>((r) => {
+				release = r;
+			});
+			const reading = new Promise<void>((r) => {
+				entered = r;
+			});
+			class HeldRequest extends Request {
+				override json = async (): Promise<unknown> => {
+					entered();
+					await waiting;
+					return body;
+				};
+			}
+			try {
+				store.resolve(appAddress("held"), "/work", configRef.current);
+				const url = new URL(`http://localhost${path}`);
+				const pending = handleAppApi(
+					new HeldRequest(url.href, {
+						method: "PATCH",
+						headers: { "content-type": "application/json" },
+					}),
+					url,
+					undefined,
+					appDeps,
+				);
+				await reading;
+				store.deleteConversation("app/held");
+				release();
+				expect((await pending).status).toBe(404);
+			} finally {
+				release();
+				http.stop();
+				store.close();
+			}
+		});
+	}
+
+	test("a memory flag PATCH compares against the flag saved while its body was read", async () => {
+		const { http, store, configRef, appDeps } = setup();
+		let release: () => void = () => {};
+		let entered: () => void = () => {};
+		const waiting = new Promise<void>((r) => {
+			release = r;
+		});
+		const reading = new Promise<void>((r) => {
+			entered = r;
+		});
+		class HeldRequest extends Request {
+			override json = async (): Promise<unknown> => {
+				entered();
+				await waiting;
+				return { memoryExcluded: true };
+			};
+		}
+		try {
+			const conv = store.resolve(appAddress("held"), "/work", configRef.current);
+			store.setMeta(conv.id, { memoryExcluded: true });
+			const url = new URL("http://localhost/api/app/conversations/held/memory");
+			const pending = handleAppApi(
+				new HeldRequest(url.href, { method: "PATCH", headers: { "content-type": "application/json" } }),
+				url,
+				undefined,
+				appDeps,
+			);
+			await reading;
+			store.setMeta(conv.id, { memoryExcluded: false });
+			release();
+			const res = await pending;
+			expect(res.status).toBe(200);
+			expect(((await res.json()) as { memoryExcluded: boolean }).memoryExcluded).toBe(true);
+			expect(store.get(conv.id)?.memoryExcluded).toBe(true);
+		} finally {
+			release();
+			http.stop();
+			store.close();
 		}
 	});
 });

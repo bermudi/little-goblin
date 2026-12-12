@@ -5,11 +5,14 @@
 
 import { type DiffLine, diffLines } from "./line-diff.ts";
 
+export type SkillTreeFile = Buffer | { tooLarge: number };
+
 export interface SkillFileDiff {
 	path: string;
 	status: "added" | "removed" | "changed";
 	/** A NUL byte: no line diff exists, only the status. */
 	binary: boolean;
+	tooLarge: number | null;
 	/** Lines added / removed; 0 for binary files. */
 	added: number;
 	removed: number;
@@ -29,16 +32,39 @@ function isBinary(bytes: Buffer): boolean {
 	return bytes.includes(0);
 }
 
-function fileDiff(path: string, before: Buffer | null, after: Buffer | null): SkillFileDiff {
+function isBuffer(f: SkillTreeFile | null): f is Buffer {
+	return f !== null && Buffer.isBuffer(f);
+}
+
+function fileDiff(
+	path: string,
+	before: SkillTreeFile | null,
+	after: SkillTreeFile | null,
+): SkillFileDiff {
 	const status = before === null ? "added" : after === null ? "removed" : "changed";
-	if ((before !== null && isBinary(before)) || (after !== null && isBinary(after))) {
-		return { path, status, binary: true, added: 0, removed: 0, lines: [] };
+	const sizes = [before, after].map((f) => (isBuffer(f) ? 0 : f?.tooLarge ?? 0));
+	if (sizes[0]! > 0 || sizes[1]! > 0) {
+		return {
+			path,
+			status,
+			binary: false,
+			tooLarge: Math.max(sizes[0]!, sizes[1]!),
+			added: 0,
+			removed: 0,
+			lines: [],
+		};
 	}
-	const lines = diffLines(before?.toString("utf8") ?? "", after?.toString("utf8") ?? "");
+	const beforeBuf = isBuffer(before) ? before : null;
+	const afterBuf = isBuffer(after) ? after : null;
+	if ((beforeBuf !== null && isBinary(beforeBuf)) || (afterBuf !== null && isBinary(afterBuf))) {
+		return { path, status, binary: true, tooLarge: null, added: 0, removed: 0, lines: [] };
+	}
+	const lines = diffLines(beforeBuf?.toString("utf8") ?? "", afterBuf?.toString("utf8") ?? "");
 	return {
 		path,
 		status,
 		binary: false,
+		tooLarge: null,
 		added: lines.filter((l) => l.op === "add").length,
 		removed: lines.filter((l) => l.op === "del").length,
 		lines,
@@ -53,16 +79,23 @@ function skillFirst(a: string, b: string): number {
 
 /** `installed` is null when no skill of this name is installed. */
 export function diffSkill(
-	installed: ReadonlyMap<string, Buffer> | null,
-	proposed: ReadonlyMap<string, Buffer>,
+	installed: ReadonlyMap<string, SkillTreeFile> | null,
+	proposed: ReadonlyMap<string, SkillTreeFile>,
 ): SkillDiff {
-	const old = installed ?? new Map<string, Buffer>();
+	const old = installed ?? new Map<string, SkillTreeFile>();
 	const files: SkillFileDiff[] = [];
 	const unchanged: string[] = [];
 	for (const path of new Set([...old.keys(), ...proposed.keys()])) {
 		const before = old.get(path) ?? null;
 		const after = proposed.get(path) ?? null;
-		if (before !== null && after !== null && before.equals(after)) unchanged.push(path);
+		if (
+			before !== null &&
+			after !== null &&
+			isBuffer(before) &&
+			isBuffer(after) &&
+			before.equals(after)
+		)
+			unchanged.push(path);
 		else files.push(fileDiff(path, before, after));
 	}
 	files.sort((a, b) => skillFirst(a.path, b.path));

@@ -4,6 +4,7 @@ import {
 	existsSync,
 	ftruncateSync,
 	lstatSync,
+	mkdirSync,
 	openSync,
 	readFileSync,
 	symlinkSync,
@@ -138,4 +139,18 @@ describe("edit_file through leaf symlinks", () => {
 		expect(lstatSync(join(dir, "dangling.txt")).isSymbolicLink()).toBe(true);
 		expect(existsSync(join(dir, "missing.txt"))).toBe(false);
 	});
+});
+
+test("edit_file reports the lexical skill symlink path for attribution", async () => {
+	const dir = tmpDir("goblin-edit-");
+	mkdirSync(join(dir, "skills", "demo"), { recursive: true });
+	writeFileSync(join(dir, "external.md"), "old\n");
+	symlinkSync(join(dir, "external.md"), join(dir, "skills", "demo", "SKILL.md"));
+	const writes: string[] = [];
+	const out = (await editFileTool(dir, (abs) => writes.push(abs)).execute!(
+		{ path: "skills/demo/SKILL.md", old_string: "old", new_string: "new" },
+		opts,
+	)) as { error?: string };
+	expect(out.error).toBeUndefined();
+	expect(writes).toEqual([join(dir, "skills", "demo", "SKILL.md")]);
 });

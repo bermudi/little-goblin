@@ -4,6 +4,7 @@ import {
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
+	readdirSync,
 	rmSync,
 	statSync,
 	writeFileSync,
@@ -21,7 +22,7 @@ import { resolveSkillProposal, type SkillDecision } from "../skill-decisions.ts"
 import { SkillSources } from "../skill-provenance.ts";
 import { handleOperatorRoute } from "./operator.ts";
 import type { OperatorActor, OperatorDeps } from "./operator-deps.ts";
-import type { MemorySavesResponse, MemoryStatusResponse } from "./operator-wire.ts";
+import type { MemoryForgetThreadResponse, MemorySavesResponse, MemoryStatusResponse } from "./operator-wire.ts";
 
 const ACTOR: OperatorActor = { via: "app" };
 
@@ -96,6 +97,44 @@ describe("state viewer routes", () => {
 			expect(body.catalog[0]!.bodyBytes).toBeGreaterThan(0);
 		});
 	});
+
+	test("skills lists every proposal when one holds an oversized file", async () => {
+		mkdirSync(join(home, "workspace/skills-proposed/good"), { recursive: true });
+		writeFileSync(
+			join(home, "workspace/skills-proposed/good/SKILL.md"),
+			"---\nname: good\ndescription: fine\n---\nsmall",
+		);
+		mkdirSync(join(home, "workspace/skills-proposed/big"));
+		writeFileSync(
+			join(home, "workspace/skills-proposed/big/SKILL.md"),
+			"---\nname: big\ndescription: too big\n---\nsmall",
+		);
+		writeFileSync(
+			join(home, "workspace/skills-proposed/big/big.txt"),
+			Buffer.alloc(2 * 1024 * 1024 + 1, 0x61),
+		);
+		const r = await get("skills");
+		expect(r.status).toBe(200);
+		const body = (await r.json()) as {
+			proposed: Array<{ name: string; diff: { files: Array<{ path: string; tooLarge: number | null }> } }>;
+		};
+		expect(body.proposed.map((p) => p.name)).toEqual(["big", "good"]);
+		const big = body.proposed.find((p) => p.name === "big")?.diff?.files.find((f) => f.path === "big.txt");
+		expect(big?.tooLarge).toBe(2 * 1024 * 1024 + 1);
+	});
+
+	test("skills/file answers 413 in plain words for an oversized file", async () => {
+		mkdirSync(join(home, "workspace/skills-proposed/big"), { recursive: true });
+		writeFileSync(join(home, "workspace/skills-proposed/big/SKILL.md"), "---\nname: big\n---\nsmall");
+		writeFileSync(
+			join(home, "workspace/skills-proposed/big/big.txt"),
+			Buffer.alloc(2 * 1024 * 1024 + 1, 0x61),
+		);
+		const res = await getWithQuery("skills/file", "origin=proposed&name=big&path=big.txt");
+		expect(res.status).toBe(413);
+		expect(await res.json()).toEqual({ error: "big.txt is too large to show (2.0 MB)" });
+	});
+
 	test("skills/catalog includes manual-only entries", () => {
 		mkdirSync(join(home, "workspace/skills/secret"), { recursive: true });
 		writeFileSync(
@@ -438,6 +477,38 @@ describe("skills/decide route", () => {
 			decideDeps({ action: "install", ok: true, replaced: true }),
 		);
 		expect(((await swapped.json()) as { replaced: boolean }).replaced).toBe(true);
+	});
+
+	test("a discard Goblin may not do answers 409 with a plain reason, not 500", async () => {
+		const proposed = join(home, "workspace/skills-proposed/smoke-test");
+		mkdirSync(proposed, { recursive: true });
+		writeFileSync(join(proposed, "SKILL.md"), "# smoke");
+		const d: OperatorDeps = {
+			...deps(),
+			skillDecisions: {
+				decide: (skill, action) =>
+					resolveSkillProposal(
+						{
+							workspaceDir: join(home, "workspace"),
+							skillsDir: join(home, "workspace/skills"),
+							proposedDir: join(home, "workspace/skills-proposed"),
+						},
+						skill,
+						action,
+					),
+			},
+		};
+		try {
+			chmodSync(proposed, 0o000);
+			const res = await postDecide({ name: "smoke-test", action: "discard" }, d);
+			expect(res.status).toBe(409);
+			expect(await res.json()).toEqual({
+				error: "Can't discard smoke-test: permission denied on smoke-test. Fix its permissions, then try again.",
+			});
+			expect(readdirSync(join(home, "workspace/skills-proposed"))).toEqual(["smoke-test"]);
+		} finally {
+			chmodSync(proposed, 0o755);
+		}
 	});
 
 	test("gone proposals 404; conflicts 409; the unwired seam 503s", async () => {
@@ -1366,6 +1437,33 @@ describe("memory/status and memory/saves routes (#163)", () => {
 			store.close();
 		}
 	});
+
+	describe("memory upstream failures (#718)", () => {
+		const PERMANENT =
+			"memory failed: Hindsight auth failure (HTTP 401) — retrying won't help; check memory's key, address and log";
+		test.each([
+			[new HindsightError("auth", 401), 502, PERMANENT],
+			[new HindsightError("transport"), 503, "memory unavailable — try again later"],
+			[new HindsightError("http", 500), 503, "memory unavailable — try again later"],
+			[
+				new HindsightError("http", 404),
+				502,
+				"memory failed: Hindsight http failure (HTTP 404) — retrying won't help; check memory's key, address and log",
+			],
+		] as const)("memory/saves answers a %s failure with %i", async (err, status, error) => {
+			const { d, store } = wired();
+			try {
+				const client = d.memory?.client;
+				if (client === undefined) throw new Error("expected wired memory");
+				client.listDocuments = () => Promise.reject(err);
+				const res = await getRoute(d, "memory/saves");
+				expect(res?.status).toBe(status);
+				expect(await res?.json()).toEqual({ error });
+			} finally {
+				store.close();
+			}
+		});
+	});
 });
 
 describe("memory/forget-thread route", () => {
@@ -1379,7 +1477,7 @@ describe("memory/forget-thread route", () => {
 
 	function forgetThreadDeps(
 		items: MemoryDocSummary[],
-		failDelete?: (id: string) => boolean,
+		failDelete?: (id: string) => HindsightError | undefined,
 	): { d: OperatorDeps; store: ReturnType<typeof openStore>; deleted: string[] } {
 		const store = openStore(join(home, "goblin.sqlite"));
 		const deleted: string[] = [];
@@ -1392,7 +1490,8 @@ describe("memory/forget-thread route", () => {
 					offset: o.offset,
 				}),
 			deleteDocument: (id: string) => {
-				if (failDelete?.(id)) return Promise.reject(new HindsightError("http", 500));
+				const failure = failDelete?.(id);
+				if (failure !== undefined) return Promise.reject(failure);
 				deleted.push(id);
 				return Promise.resolve();
 			},
@@ -1484,7 +1583,7 @@ describe("memory/forget-thread route", () => {
 	test("one failed document is reported and the rest still forget", async () => {
 		const { d, store, deleted } = forgetThreadDeps(
 			[summary("exchange/app/1/1/a"), summary("exchange/app/1/2/b")],
-			(id) => id === "exchange/app/1/2/b",
+			(id) => (id === "exchange/app/1/2/b" ? new HindsightError("http", 500) : undefined),
 		);
 		try {
 			const res = await postForgetThread({ conversation: "app/1" }, d);
@@ -1496,6 +1595,25 @@ describe("memory/forget-thread route", () => {
 				remaining: 1,
 			});
 			expect(deleted).toEqual(["exchange/app/1/1/a"]);
+		} finally {
+			store.close();
+		}
+	});
+
+	test("a permanent failure names its kind; a retryable one keeps the retry hint", async () => {
+		const { d, store } = forgetThreadDeps(
+			[summary("exchange/app/1/1/a"), summary("exchange/app/1/2/b")],
+			(id) => (id === "exchange/app/1/1/a" ? new HindsightError("auth", 401) : new HindsightError("timeout")),
+		);
+		try {
+			const res = await postForgetThread({ conversation: "app/1" }, d);
+			expect(res?.status).toBe(200);
+			const body = (await res?.json()) as MemoryForgetThreadResponse;
+			expect(body.failed.map((f) => f.error)).toEqual([
+				"memory failed: Hindsight auth failure (HTTP 401) — retrying won't help; check memory's key, address and log",
+				"memory unavailable — try again later",
+			]);
+			expect(body.forgotten).toBe(0);
 		} finally {
 			store.close();
 		}

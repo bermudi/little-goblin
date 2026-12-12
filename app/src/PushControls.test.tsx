@@ -231,4 +231,97 @@ describe("PushControls", () => {
 		expect(browser.unsubscribed).toBe(true);
 		expect(container.textContent).toContain("off");
 	});
+
+	test("Android uses the native permission and registration controls instead of Web Push", async () => {
+		const installationId = "ba504e15-bf81-4eb5-8a43-6ac4671cb1e2";
+		const token = "fixture:android";
+		let localId: string | null = null;
+		let registered = false;
+		const operations: unknown[] = [];
+		Reflect.set(win, "Capacitor", { Plugins: { GoblinPush: {
+			status: () => Promise.resolve({ available: true, allowed: true, installationId: localId }),
+			enable: () => {
+				localId = installationId;
+				operations.push("native permission");
+				return Promise.resolve({ installationId, token });
+			},
+			disable: () => {
+				localId = null;
+				operations.push("native disabled");
+				return Promise.resolve();
+			},
+		} } });
+		globalThis.fetch = ((input, init) => {
+			const url = new URL(String(input), "http://localhost");
+			expect(url.pathname).toBe("/api/app/push/android");
+			if (init?.method === undefined) {
+				expect(url.searchParams.get("installationId")).toBe(localId);
+				return Promise.resolve(json({ configured: true, registered }));
+			}
+			const body: unknown = JSON.parse(String(init.body));
+			operations.push([init.method, body]);
+			registered = init.method === "POST";
+			return Promise.resolve(json({ registered }));
+		}) as typeof fetch;
+		mount();
+		await flush();
+		expect(container.textContent).toContain("Notifications: off");
+		await click(container.querySelector("button"));
+		await flush();
+		expect(container.textContent).toContain("on this device");
+		expect(container.querySelector("button")?.textContent).toBe("Disable on this device");
+		await click(container.querySelector("button"));
+		await flush();
+		expect(container.textContent).toContain("Notifications: off");
+		expect(operations).toEqual([
+			"native permission",
+			["POST", { installationId, token }],
+			["DELETE", { installationId }],
+			"native disabled",
+		]);
+	});
+
+	test("an APK built without Firebase can still open the Attention page", async () => {
+		Reflect.set(win, "Capacitor", { Plugins: { GoblinPush: {
+			status: () => Promise.resolve({ available: false, allowed: false }),
+		} } });
+		let requests = 0;
+		globalThis.fetch = (() => {
+			requests += 1;
+			return Promise.resolve(json({ error: "no push routes expected" }, 404));
+		}) as unknown as typeof fetch;
+		mount();
+		await flush();
+		expect(container.textContent).toContain("Notifications: unsupported");
+		expect(container.querySelector("button")).toBeNull();
+		expect(requests).toBe(0);
+	});
+
+	test("reopening or coming online refreshes only an opted-in device with the current token", async () => {
+		const { startAndroidPushSync } = await import("./androidPush.ts");
+		const installationId = "ba504e15-bf81-4eb5-8a43-6ac4671cb1e2";
+		let registration: unknown = null;
+		const requests: unknown[] = [];
+		Reflect.set(win, "Capacitor", { Plugins: { GoblinPush: {
+			registration: () => Promise.resolve(registration),
+		} } });
+		globalThis.fetch = ((input, init) => {
+			expect(input).toBe("/api/app/push/android");
+			expect(new Headers(init?.headers).get("authorization")).toBe("Bearer fixture-app-auth");
+			requests.push(JSON.parse(String(init?.body)) as unknown);
+			return Promise.resolve(json({ registered: true }));
+		}) as typeof fetch;
+		const stop = startAndroidPushSync("fixture-app-auth");
+		try {
+			await flush();
+			expect(requests).toEqual([]);
+			registration = { installationId, token: "fixture:rotated" };
+			await act(async () => { win.dispatchEvent(new win.Event("online")); });
+			expect(requests).toEqual([registration]);
+		} finally {
+			stop?.();
+		}
+		await act(async () => { win.dispatchEvent(new win.Event("online")); });
+		expect(requests).toHaveLength(1);
+	});
 });

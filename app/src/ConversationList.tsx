@@ -16,8 +16,6 @@ import { conversationActions } from "./conversationActions.ts";
 import { flatLine, flatTitle } from "./flatText.ts";
 import {
 	ArchiveGlyph,
-	LoopGlyph,
-	MoveToProjectGlyph,
 	PencilGlyph,
 	PinActionGlyph,
 	PinGlyph,
@@ -27,6 +25,7 @@ import {
 } from "./glyphs.tsx";
 import { conversationNavigationPrimitive } from "./conversationNavigation.ts";
 import { ChatMark } from "./ChatMark.tsx";
+import { GoblinAvatar } from "./GoblinAvatar.tsx";
 import type { Mark } from "./homeList.ts";
 
 const navigationParts = createParts(conversationNavigationPrimitive, { root: "ul", link: "a" });
@@ -38,12 +37,16 @@ export function RollingRow({
 	line,
 	updatedAt,
 	mark,
+	sideChatsOpen,
+	onToggleSideChats,
 	onOpen,
 }: {
 	current: boolean;
 	line: string;
 	updatedAt: string | null;
 	mark: Mark | null;
+	sideChatsOpen: boolean;
+	onToggleSideChats: () => void;
 	onOpen: () => void;
 }) {
 	return (
@@ -63,12 +66,11 @@ export function RollingRow({
 						onOpen();
 					}}
 				>
-					<span className="conv-gutter">
-						{mark ? <ChatMark mark={mark} /> : <LoopGlyph />}
-					</span>
+					<span className="rolling-avatar"><GoblinAvatar size="sm" working={false} /></span>
 					<span className="conv-copy">
 						<span className="conv-head">
-							<span className="conv-title">Rolling chat</span>
+							<span className="conv-title">Little Goblin</span>
+							{mark !== null && <span className="conv-mark"><ChatMark mark={mark} /></span>}
 							{updatedAt !== null && (
 								<span className="conv-time">{relTime(updatedAt)}</span>
 							)}
@@ -76,6 +78,17 @@ export function RollingRow({
 						<span className="conv-preview">{flatLine(line) || "Always here"}</span>
 					</span>
 				</a>
+				<button
+					type="button"
+					className={`rolling-disclosure${sideChatsOpen ? " open" : ""}`}
+					aria-expanded={sideChatsOpen}
+					aria-label="Side chats"
+					onClick={onToggleSideChats}
+				>
+					<svg className="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" width="12" height="12" aria-hidden="true">
+						<path d="M9 6l6 6-6 6" />
+					</svg>
+				</button>
 			</div>
 		</li>
 	);
@@ -111,15 +124,9 @@ export function ConversationRow({
 	onTogglePinned,
 	onDelete,
 	onError,
-	moveTargets,
-	onMove,
-	onMoveToNewProject,
 	token,
 	mark = null,
 	line,
-	projectName,
-	subagent = false,
-	compact = false,
 }: {
 	conv: AppConversationList["conversations"][number];
 	current: string | null;
@@ -129,15 +136,9 @@ export function ConversationRow({
 	onTogglePinned: (id: string, pinned: boolean) => void;
 	onDelete: (conv: AppConversationList["conversations"][number]) => void;
 	onError: (message: string) => void;
-	moveTargets: { id: string; name: string }[];
-	onMove: (conversationId: string, projectId: string) => void;
-	onMoveToNewProject: (conversationId: string) => void;
 	token: string | null;
 	mark?: Mark | null;
 	line?: string;
-	projectName?: string;
-	subagent?: boolean;
-	compact?: boolean;
 }) {
 	const title = flatTitle(conv.title);
 	const preview = flatLine(conv.preview);
@@ -148,29 +149,18 @@ export function ConversationRow({
 	const pinned = conv.pinnedAt !== null;
 	const [editing, setEditing] = useState(false);
 	const [sheetOpen, setSheetOpen] = useState(false);
-	const [sheetStep, setSheetStep] = useState<"actions" | "move">("actions");
 	const firstSheetActionRef = useRef<HTMLButtonElement>(null);
-	const moveActionRef = useRef<HTMLButtonElement>(null);
-	const returningFromMove = useRef(false);
-	const canMove = conv.projectId === null && conv.parentId === null && !archived;
 	const linkRef = useRef<HTMLAnchorElement>(null);
 	useEffect(() => {
-		if (sheetOpen) {
-			(returningFromMove.current ? moveActionRef.current : firstSheetActionRef.current)?.focus();
-			returningFromMove.current = false;
-		}
-	}, [sheetOpen, sheetStep]);
+		if (sheetOpen) firstSheetActionRef.current?.focus();
+	}, [sheetOpen]);
 	useEffect(() => {
 		const link = linkRef.current;
 		if (link === null) return;
 		return bindHold(link, {
 			keys: [],
 			onPress: ({ input }) => input === "touch",
-			onHold: () => {
-				returningFromMove.current = false;
-				setSheetStep("actions");
-				setSheetOpen(true);
-			},
+			onHold: () => setSheetOpen(true),
 		});
 	}, [editing]);
 	const actions = conversationActions(conv, {
@@ -211,10 +201,9 @@ export function ConversationRow({
 				{ label: "Rename", icon: <PencilGlyph />, run: startRename },
 				{ label: "Archive", icon: <ArchiveGlyph />, run: () => void actions.toggleArchived() },
 			];
-	const hasLine = !compact && (displayLine !== "" || projectName !== undefined);
+	const hasLine = displayLine !== "";
 	const rowClass = [
 		"conv",
-		compact ? "compact" : null,
 		conv.id === current ? "current" : null,
 		hasLine ? null : "bare",
 	]
@@ -233,30 +222,16 @@ export function ConversationRow({
 					onOpen(conv.id);
 				}}
 			>
-				<span className="conv-gutter">
-					{mark !== null || compact
-						? <ChatMark mark={mark ?? "done"} />
-						: pinned ? <PinGlyph /> : null}
-				</span>
 				<span className="conv-copy">
 					<span className="conv-head">
 						<span className="conv-title">
 							{title ?? (preview === "" ? "new conversation" : preview)}
 						</span>
-						{subagent && <span className="conv-subagent-label">subagent</span>}
-						{!compact && <span className="conv-time">{relTime(conv.updatedAt)}</span>}
+						{(mark !== null || pinned) && <span className="conv-mark">{mark !== null ? <ChatMark mark={mark} /> : <PinGlyph />}</span>}
+						<span className="conv-time">{relTime(conv.updatedAt)}</span>
 					</span>
 					{hasLine && (
-						<span className="conv-preview">
-							{projectName === undefined
-								? displayLine
-								: displayLine !== "" && <span className="conv-line">{displayLine}</span>}
-							{projectName !== undefined && (
-								<span className="conv-project">
-									{displayLine === "" ? `In ${projectName}` : ` in ${projectName}`}
-								</span>
-							)}
-						</span>
+						<span className="conv-preview">{displayLine}</span>
 					)}
 				</span>
 			</ConversationNavLink>
@@ -278,85 +253,20 @@ export function ConversationRow({
 					<DrawerContent className="row-sheet">
 						<div className="row-sheet-grip" aria-hidden="true" />
 						<DrawerTitle className="row-sheet-title">{name}</DrawerTitle>
-						{sheetStep === "actions" ? (
-							<>
-								{items.slice(0, 2).map((item, index) => (
-									<button
-										key={item.label}
-										ref={index === 0 ? firstSheetActionRef : undefined}
-										type="button"
-										className="row-sheet-action"
-										onClick={() => {
-											setSheetOpen(false);
-											item.run();
-										}}
-									>
-										{item.icon}<span>{item.label}</span>
-									</button>
-								))}
-								{canMove && (
-									<button
-										ref={moveActionRef}
-										type="button"
-										className="row-sheet-action"
-										onClick={() => setSheetStep("move")}
-									>
-										<MoveToProjectGlyph />
-										<span>Move to project</span>
-									</button>
-								)}
-								{items.slice(2).map((item) => (
-									<button
-										key={item.label}
-										type="button"
-										className="row-sheet-action"
-										onClick={() => {
-											setSheetOpen(false);
-											item.run();
-										}}
-									>
-										{item.icon}<span>{item.label}</span>
-									</button>
-								))}
-							</>
-						) : (
-							<>
-								<button
-									ref={firstSheetActionRef}
-									type="button"
-									className="row-sheet-action"
-									onClick={() => {
-										returningFromMove.current = true;
-										setSheetStep("actions");
-									}}
-								>
-									<span>Back</span>
-								</button>
-								{moveTargets.map((project) => (
-									<button
-										key={project.id}
-										type="button"
-										className="row-sheet-action"
-										onClick={() => {
-											setSheetOpen(false);
-											onMove(conv.id, project.id);
-										}}
-									>
-										<span>{project.name}</span>
-									</button>
-								))}
-								<button
-									type="button"
-									className="row-sheet-action"
-									onClick={() => {
-										setSheetOpen(false);
-										onMoveToNewProject(conv.id);
-									}}
-								>
-									<span>New project…</span>
-								</button>
-							</>
-						)}
+						{items.map((item, index) => (
+							<button
+								key={item.label}
+								ref={index === 0 ? firstSheetActionRef : undefined}
+								type="button"
+								className="row-sheet-action"
+								onClick={() => {
+									setSheetOpen(false);
+									item.run();
+								}}
+							>
+								{item.icon}<span>{item.label}</span>
+							</button>
+						))}
 					</DrawerContent>
 				</Drawer>
 			)}

@@ -399,7 +399,17 @@ export function openStore(dbPath: string): ConversationStore {
 			const row = qGet.get(id);
 			return row ? toConversation(row) : null;
 		},
-		(id, config) => resolveConversation(appAddress(id), paths.workspace(), config),
+		(id, config, previousId) => {
+			if (previousId === null) {
+				return resolveConversation(appAddress(id), paths.workspace(), config);
+			}
+			const carried = readSettings(previousId, config);
+			return resolveConversation(appAddress(id), paths.workspace(), {
+				...config,
+				model: carried.model,
+				thinking: carried.thinking,
+			});
+		},
 		summarizeAppConversation,
 	);
 	const appRollDestination = makeAppRollDestination(db);

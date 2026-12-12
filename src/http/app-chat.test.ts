@@ -114,6 +114,30 @@ describe("app chat", () => {
 		}
 	});
 
+	test("manual roll keeps the model picked on the current roll", async () => {
+		const { http, call, store, configRef } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const first = store.rollApp(configRef.current);
+			store.append(first.id, [{ id: "m1", role: "user", parts: [{ type: "text", text: "topic one" }] }]);
+			const segment = first.id.slice("app/".length);
+			const patch = await call(`/api/app/conversations/${segment}/config`, {
+				method: "PATCH",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ model: "zai/other" }),
+			});
+			expect(patch.status).toBe(200);
+			const response = await call("/api/app/rolling/roll", { method: "POST" });
+			const body = await response.json() as { conversationId: string; rolled: boolean };
+			expect(response.status).toBe(200);
+			expect(body.rolled).toBe(true);
+			const newSegment = body.conversationId.slice("app/".length);
+			const view = await (await call(`/api/app/conversations/${newSegment}/config`)).json();
+			expect(view).toMatchObject({ model: "zai/other" });
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("rolling roll starts nothing when the latest roll is empty", async () => {
 		const { http, call, store, configRef } = setup({ token: APP_TOKEN_NAME });
 		try {

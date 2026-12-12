@@ -80,6 +80,7 @@ export const TOOL_NAMES = [
 	"request_secret",
 	"handover",
 	"script",
+	"pass_fill",
 ] as const;
 
 export type ToolName = (typeof TOOL_NAMES)[number];
@@ -118,6 +119,7 @@ export const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
 	request_secret: P({ guestChannel: false }),
 	handover: P({ guestChannel: false }),
 	script: P({ composes: true }),
+	pass_fill: P({ guestChannel: false }),
 };
 
 export function policyOf(name: string): ToolPolicy {

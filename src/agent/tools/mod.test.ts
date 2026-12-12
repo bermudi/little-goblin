@@ -207,6 +207,13 @@ describe("toolNames ↔ makeTools", () => {
 				configRef: {} as never,
 			},
 			ui: true,
+			passFill: {
+				lane: { readField: async () => "" },
+				browser: {
+					pageUrl: async () => "https://example.test",
+					fill: async () => ({ ok: true as const }),
+				},
+			},
 		});
 		const conversation = { id: "app/chat" } as Conversation;
 		const context = {

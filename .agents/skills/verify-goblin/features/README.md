@@ -15,6 +15,7 @@ How to reach and prove each feature from the user's point of view. Every entry h
 | Live app state: lists update on a feed announcement, reconnect line | [live.md](live.md) |
 | Mail: approve a Gmail form or send from Goblin's own address, search/read/watch its inbox | [mail.md](mail.md) |
 | Notes: create and rename | [notes.md](notes.md) |
+| pass_fill: fill a page field from a Pass item, value never in chat | [pass-fill.md](pass-fill.md) |
 | Project retirement | [project-retirement.md](project-retirement.md) |
 | Rolling chat: continue and start a new conversation | [rolling.md](rolling.md) |
 | Settings: model services | [settings-accounts.md](settings-accounts.md) |

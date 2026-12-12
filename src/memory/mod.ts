@@ -778,7 +778,7 @@ export function startMemoryWorker(
 						if (blocked && queue.noteBlocked(outcome.documentId)) {
 							void blocked
 								.notify(outcome.conversationId, outcome.error, outcome.attempts)
-								.catch((err) => {
+								.catch((err: unknown) => {
 									log.error(
 										"memory blocked notice failed — /memory status remains the surface",
 										err,
@@ -799,7 +799,7 @@ export function startMemoryWorker(
 					void outage
 						.notify(notice.conversation, notice.sinceMs, counts.pending + counts.submitted)
 						.then(() => outage.tracker.markNotified(notice.episode))
-						.catch((err) => {
+						.catch((err: unknown) => {
 							log.error("memory outage notice failed — retries on next failure", err, {
 								conversation: notice.conversation,
 							});

@@ -60,7 +60,7 @@ export function useLoad<T>(load: () => Promise<T>) {
 				setData(d);
 				setErr(null);
 			},
-			(e) => live && setErr(describe(e)),
+			(e: unknown) => live && setErr(describe(e)),
 		);
 		return () => {
 			live = false;

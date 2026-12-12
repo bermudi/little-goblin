@@ -775,13 +775,13 @@ export async function driveStream<M extends WireMember>(
 			window: windowCapture(),
 		});
 	}
-	const usage = await Promise.resolve(result.usage).catch((err) => {
+	const usage = await Promise.resolve(result.usage).catch((err: unknown) => {
 		log.warn("turn usage unavailable — totals skipped", err, {
 			conversation: convId,
 		});
 		return null;
 	});
-	const finishReason = await Promise.resolve(result.finishReason).catch((err) => {
+	const finishReason = await Promise.resolve(result.finishReason).catch((err: unknown) => {
 		log.warn("turn finish reason unavailable", err, {
 			conversation: convId,
 		});

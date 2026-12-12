@@ -90,7 +90,7 @@ function AttachmentDetail({ file, token }: { file: OperatorAttachmentItem; token
 				setBusy(false);
 				setUrl(u);
 			},
-			(e) => {
+			(e: unknown) => {
 				fetching.current = false;
 				if (!live.current || seq.current !== id) return;
 				setBusy(false);

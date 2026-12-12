@@ -995,7 +995,7 @@ async function shutdown(signal: string): Promise<void> {
 }
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
 	process.on(sig, () => {
-		void shutdown(sig).catch((err) => {
+		void shutdown(sig).catch((err: unknown) => {
 			log.error("shutdown failed", err);
 			process.exit(1);
 		});

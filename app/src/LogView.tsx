@@ -237,7 +237,7 @@ export function LogView({ token }: { token: string | null }) {
 				setData(d);
 				setOpen(new Set());
 			},
-			(e) => {
+			(e: unknown) => {
 				if (seq !== tailSeq.current) return;
 				setErr(describe(e));
 			},

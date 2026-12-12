@@ -92,7 +92,7 @@ export function useMemoryDocSheet(
 				if (seq !== detailSeq.current) return;
 				setDetail(d);
 			},
-			(err) => {
+			(err: unknown) => {
 				if (seq !== detailSeq.current) return;
 				setDetailErr(describe(err));
 			},
@@ -132,7 +132,7 @@ export function useMemoryDocSheet(
 				}
 				onForgotten(id);
 			},
-			(err) => {
+			(err: unknown) => {
 				setForgetting(false);
 				setDetailErr(describe(err));
 			},

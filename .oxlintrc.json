@@ -29,7 +29,7 @@
 		],
 		"typescript/no-misused-promises": "error",
 		"no-promise-executor-return": "off", // #1100: temporarily off
-		"typescript/use-unknown-in-catch-callback-variable": "off", // #1100: temporarily off
+		"typescript/use-unknown-in-catch-callback-variable": "error",
 		"unicorn/prefer-set-has": "off" // #1100: temporarily off
 	},
 	"overrides": [

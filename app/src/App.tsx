@@ -154,7 +154,7 @@ function AppShell() {
 		let live = true;
 		listConversations(null).then(
 			() => live && setGate("passed"),
-			(err) => {
+			(err: unknown) => {
 				if (!live) return;
 				if (!(err instanceof ApiError) || err.status !== 401) {
 					setProbeHint(

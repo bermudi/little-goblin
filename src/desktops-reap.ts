@@ -112,7 +112,7 @@ export function makeReaper(ctx: ReaperCtx): {
 				}
 			}
 		});
-		run.catch((err) => {
+		run.catch((err: unknown) => {
 			log.warn("desktop reap chain failed", err, { desktop: name });
 		});
 		reapTail = run.then(

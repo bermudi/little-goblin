@@ -77,14 +77,14 @@ function VersionsPanel({
 	useEffect(() => {
 		void listNoteVersions(token, note.id).then(
 			(v) => setVersions(v.versions),
-			(err) =>
+			(err: unknown) =>
 				setError(`Couldn't list versions: ${err instanceof Error ? err.message : String(err)}`),
 		);
 	}, [token, note.id, note.rev]);
 	const openVersion = (rev: number) => {
 		void getNoteVersion(token, note.id, rev).then(
 			(v) => setPreview(v),
-			(err) =>
+			(err: unknown) =>
 				setError(`Couldn't load the version: ${err instanceof Error ? err.message : String(err)}`),
 		);
 	};
@@ -99,7 +99,7 @@ function VersionsPanel({
 				setPreview(null);
 				onRestored(n);
 			},
-			(err) => {
+			(err: unknown) => {
 				setRestoring(false);
 				if (err instanceof NoteConflictError) {
 					onConflict(err.note);
@@ -451,7 +451,7 @@ export function NoteView({
 				if (!live) return;
 				adoptRemote(data);
 			},
-			(err) => {
+			(err: unknown) => {
 				if (!live) return;
 				setLoadError(
 					err instanceof ApiError && err.status === 404
@@ -478,7 +478,7 @@ export function NoteView({
 					if (!live) return;
 					adoptRemote(data);
 				},
-				(err) => {
+				(err: unknown) => {
 					if (!live) return;
 					setOpError(`Couldn't refresh: ${err instanceof Error ? err.message : String(err)}`);
 				},
@@ -526,7 +526,7 @@ export function NoteView({
 				adoptRemote(data);
 				onChanged?.();
 			},
-			(err) => {
+			(err: unknown) => {
 				setBusy(false);
 				setOpError(`Couldn't ${verb}: ${err instanceof Error ? err.message : String(err)}`);
 			},
@@ -596,7 +596,7 @@ export function NoteView({
 				onChanged?.();
 				onDeleted();
 			},
-			(err) => setOpError(`Couldn't delete: ${err instanceof Error ? err.message : String(err)}`),
+			(err: unknown) => setOpError(`Couldn't delete: ${err instanceof Error ? err.message : String(err)}`),
 		);
 	};
 

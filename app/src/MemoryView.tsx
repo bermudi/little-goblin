@@ -268,7 +268,7 @@ export function MemoryView({
 		const tick = () => {
 			void getMemoryStatus(token).then(
 				(s) => live && (setStatus(s), setStatusErr(null)),
-				(err) => live && setStatusErr(describe(err)),
+				(err: unknown) => live && setStatusErr(describe(err)),
 			);
 		};
 		tick();
@@ -317,7 +317,7 @@ export function MemoryView({
 				setListLoading(false);
 				setListErr(null);
 			},
-			(err) => {
+			(err: unknown) => {
 				if (seq !== listSeq.current) return;
 				setListLoading(false);
 				setListErr(describe(err));
@@ -392,7 +392,7 @@ export function MemoryView({
 						setStatus(s);
 						setStatusErr(null);
 					},
-					(err) => setStatusErr(describe(err)),
+					(err: unknown) => setStatusErr(describe(err)),
 				);
 			},
 			(err: unknown) => {

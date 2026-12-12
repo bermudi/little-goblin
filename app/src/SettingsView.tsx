@@ -273,7 +273,7 @@ export function SettingsView({
 				setProviderPresets(data.providerPresets ?? []);
 				setModelCatalog(data.modelCatalog);
 			},
-			(err) => {
+			(err: unknown) => {
 				if (live)
 					setLoadErr(
 						err instanceof ApiError && err.status === 0

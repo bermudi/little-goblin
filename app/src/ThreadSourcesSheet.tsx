@@ -40,7 +40,7 @@ function SkillRow({
 		setErr(null);
 		decideSkill(token, skill.skill, action).then(
 			() => onDecided(),
-			(e) => {
+			(e: unknown) => {
 				setBusy(false);
 				setErr(describe(e));
 			},
@@ -113,7 +113,7 @@ export function ThreadSourcesSheet({
 				setSkills(r.items);
 				setSkillsErr(null);
 			},
-			(err) => {
+			(err: unknown) => {
 				if (seq !== skillSeq.current) return;
 				setSkillsErr(describe(err));
 			},
@@ -131,7 +131,7 @@ export function ThreadSourcesSheet({
 				setListLoading(false);
 				setListErr(null);
 			},
-			(err) => {
+			(err: unknown) => {
 				if (seq !== listSeq.current) return;
 				setListLoading(false);
 				setListErr(describe(err));
@@ -180,7 +180,7 @@ export function ThreadSourcesSheet({
 				if (r.failed.length > 0)
 					setForgetErr(`Forgot ${r.forgotten}; ${r.failed.length} failed — try again for the rest`);
 			},
-			(e) => {
+			(e: unknown) => {
 				setForgetting(null);
 				setForgetErr(describe(e));
 			},
@@ -205,7 +205,7 @@ export function ThreadSourcesSheet({
 				setForgetting(null);
 				loadSkills();
 			},
-			(e) => {
+			(e: unknown) => {
 				setForgetting(null);
 				setForgetErr(describe(e));
 			},
@@ -237,13 +237,13 @@ export function ThreadSourcesSheet({
 						loadDocs(0, false);
 						loadSkills();
 					},
-					(e) => {
+					(e: unknown) => {
 						setForgetting(null);
 						setForgetErr(describe(e));
 					},
 				);
 			},
-			(e) => {
+			(e: unknown) => {
 				// The memories half failed outright — stop the pair there;
 				// retrying is the operator's call.
 				setForgetting(null);

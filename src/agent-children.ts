@@ -347,7 +347,7 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 			if (!leaseHeldBy(row, holder, now)) continue;
 			desktops
 				.release(row.name, holder)
-				.catch((err) =>
+				.catch((err: unknown) =>
 					log.warn("desktop release on agent child settle failed", err, {
 						child: child.conversationId,
 						desktop: row.name,
@@ -636,7 +636,7 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 			const stopped = get(conversationId)!;
 			log.info("agent child stopped", { child: conversationId, parent: stopped.parentConversationId });
 			const { settled } = runtime.stop(conversationId);
-			settled.catch((err) =>
+			settled.catch((err: unknown) =>
 				log.error("agent child stop settle failed", err, { child: conversationId }),
 			);
 			resolveWaiters(stopped, null);

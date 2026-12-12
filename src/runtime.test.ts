@@ -3405,6 +3405,7 @@ describe("cache stability", () => {
 		});
 		const sink = new RecordingSink();
 		const delivered = sink.onDone.bind(sink);
+		// oxlint-disable-next-line typescript/no-misused-promises -- runtime.ts awaits sink.onDone; holding delivery open is what this test checks
 		sink.onDone = async (done) => {
 			await pendingDelivery.promise;
 			delivered(done);

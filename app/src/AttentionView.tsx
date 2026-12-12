@@ -322,7 +322,9 @@ export function AttentionView({
 				<p className="empty">Loading…</p>
 			) : null;
 		return (
-			<ProposalCard proposal={proposal} token={token} onDecided={reloadAll}>
+			<ProposalCard proposal={proposal} token={token} onDecided={() => {
+				void reloadAll().catch((err: unknown) => console.error("reload attention failed", err));
+			}}>
 				<IfYouWait>Goblin keeps working with the skills it has.</IfYouWait>
 			</ProposalCard>
 		);

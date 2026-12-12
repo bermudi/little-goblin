@@ -497,7 +497,9 @@ export function MemoryView({
 												doc={d}
 												panel={panel}
 												forgetting={forgetting === d.id}
-												onForget={forget}
+												onForget={(id) => {
+													void forget(id).catch((err: unknown) => console.error("forget memory document failed", err));
+												}}
 												onConversation={onConversation}
 											/>
 										)}

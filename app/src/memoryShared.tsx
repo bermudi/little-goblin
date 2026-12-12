@@ -139,7 +139,17 @@ export function useMemoryDocSheet(
 		);
 	};
 
-	return { detail, detailErr, forgetting, open, close, forget, view: confirm.view };
+	return {
+		detail,
+		detailErr,
+		forgetting,
+		open,
+		close,
+		forget: (id: string) => {
+			void forget(id).catch((err: unknown) => console.error("forget memory document failed", err));
+		},
+		view: confirm.view,
+	};
 }
 
 // The detail view: exchange card + facts + forget. The parent owns the

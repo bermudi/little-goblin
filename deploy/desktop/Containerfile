@@ -5,6 +5,16 @@
 #
 #   podman build -t localhost/goblin-desktop:2 deploy/desktop
 #
+FROM docker.io/library/golang:1.26.12-bookworm@sha256:e3f6547f673c938b5f12db74f18a76c619f4c424cdd2939a56fd8b49d18e169c AS cdp
+WORKDIR /src
+COPY cdp-launcher/ ./
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /goblin-cdp-launcher .
+
+FROM docker.io/library/golang:1.24.12-bookworm@sha256:8972893fa12177951b8bd4118470f338eaecea133c323be84066cd64f844fc03 AS cdp
+WORKDIR /src
+COPY cdp-launcher/ ./
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /goblin-cdp-launcher .
+
 FROM docker.io/library/debian:trixie-slim
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -44,3 +54,7 @@ RUN useradd -m -u 1000 desk
 
 COPY goblin-desktop-session goblin-launch /usr/local/bin/
 RUN chmod 755 /usr/local/bin/goblin-desktop-session /usr/local/bin/goblin-launch
+COPY --from=cdp /goblin-cdp-launcher /usr/local/bin/goblin-cdp-launcher
+RUN chmod 755 /usr/local/bin/goblin-cdp-launcher
+COPY --from=cdp /goblin-cdp-launcher /usr/local/bin/goblin-cdp-launcher
+RUN chmod 755 /usr/local/bin/goblin-cdp-launcher

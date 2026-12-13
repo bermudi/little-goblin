@@ -378,13 +378,32 @@ function fakeEngine(opts?: {
 		streamCalls.push([...args]);
 		const exit = Promise.withResolvers<{ exitCode: number | null; stderr: string }>();
 		let controller: ReadableStreamDefaultController<Uint8Array> | null = null;
+		let input = "";
+		const finish = () => {
+			const failed = opts?.failCua === true || opts?.failCuaStdout !== undefined;
+			controller?.enqueue(new TextEncoder().encode(failed ? (opts?.failCuaStdout ?? "") : JSON.stringify({ status: "done", effect: "unverifiable" })));
+			controller?.close();
+			exit.resolve({ exitCode: failed ? 1 : 0, stderr: opts?.failCuaStdout !== undefined ? "" : failed ? "driver exploded" : "" });
+		};
 		return {
 			stdout: new ReadableStream<Uint8Array>({
 				start(c) {
 					controller = c;
 				},
 			}),
-			write: () => true,
+			write(chunk) {
+				input += new TextDecoder().decode(chunk);
+				return true;
+			},
+			endInput() {
+				expect(JSON.parse(input)).toHaveProperty("session");
+				if (opts?.failCuaTimeout) {
+					controller?.close();
+					exit.resolve({ exitCode: null, stderr: "" });
+				} else if (opts?.execGate) {
+					void opts.execGate.then(finish);
+				} else finish();
+			},
 			kill() {
 				controller?.close();
 				exit.resolve({ exitCode: null, stderr: "" });
@@ -1138,7 +1157,7 @@ describe("desktops pool", () => {
 		store.put(rowB);
 		const actingB = desktops.act("b", RUN_B, shotB.id, CLICK);
 		await waitFor("b's act parked at the cua exec", () =>
-			engine.execCalls.some((c) => c.includes("cua-driver") && c.includes("click")),
+			engine.streamCalls.some((c) => c.includes("cua-driver") && c.includes("click")),
 		);
 		// The sweep's reap of b queues behind b's parked lane — this
 		// claim must still land.
@@ -1878,7 +1897,7 @@ describe("operator control and the live view", () => {
 		const shot = await desktops.screenshot(name);
 		const acting = desktops.act(name, CHILD, shot.id, CLICK);
 		await waitFor("the child's act parked at the cua exec", () =>
-			engine.execCalls.some((c) => c.includes("cua-driver") && c.includes("click")),
+			engine.streamCalls.some((c) => c.includes("cua-driver") && c.includes("click")),
 		);
 
 		let taken = false;

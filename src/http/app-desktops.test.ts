@@ -79,6 +79,7 @@ function echoStream(greeting: string): EchoStream {
 			controller?.enqueue(chunk);
 			return true;
 		},
+		endInput() {},
 		kill() {
 			if (killed) return;
 			killed = true;

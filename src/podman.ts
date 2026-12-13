@@ -68,6 +68,7 @@ export interface PodmanStreamExit {
 export interface PodmanStream {
 	readonly stdout: ReadableStream<Uint8Array>;
 	write(chunk: Uint8Array): boolean;
+	endInput(): void;
 	kill(): void;
 	readonly exited: Promise<PodmanStreamExit>;
 }
@@ -102,6 +103,15 @@ const defaultStreamRunner: PodmanStreamRunner = (args) => {
 			} catch (err) {
 				closeStdin(err);
 				return false;
+			}
+		},
+		endInput() {
+			if (!open) return;
+			open = false;
+			try {
+				Promise.resolve(proc.stdin.end()).catch(closeStdin);
+			} catch (err) {
+				closeStdin(err);
 			}
 		},
 		kill() {

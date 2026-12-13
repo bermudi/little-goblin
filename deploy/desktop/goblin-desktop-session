@@ -18,6 +18,7 @@ if [ "$(id -u)" = "0" ] && [ "${DESK_USER}" != "root" ]; then
 	chown "${DESK_USER}:${DESK_USER}" /run/desk
 	chown -R "${DESK_USER}:${DESK_USER}" "${DESK_HOME}/.runtime"
 	chmod 700 "${DESK_HOME}/.runtime"
+	/usr/local/bin/goblin-cdp-launcher &
 	exec setpriv --reuid="${DESK_USER}" --regid="${DESK_USER}" --clear-groups \
 		--reset-env \
 		env HOME="${DESK_HOME}" XDG_RUNTIME_DIR="${DESK_HOME}/.runtime" \
@@ -55,6 +56,4 @@ xfce4-session &
 sleep 1
 /usr/libexec/at-spi2-registryd &
 
-# Eyes and hands: the daemon stays in the foreground so its logs are
-# the container's logs and its death takes the container down.
 exec /usr/local/bin/cua-driver serve --socket /run/desk/cua.sock

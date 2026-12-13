@@ -198,26 +198,47 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 		name: string,
 	): Promise<unknown> {
 		const payload = { ...args, session: name };
-		const r = await podman.exec(
+		const stream = podman.execStream(
 			container,
-			["cua-driver", "call", tool, JSON.stringify(payload), "--socket", SESSION_SOCKET],
+			["cua-driver", "call", tool, "--socket", SESSION_SOCKET],
 			{ ...EXEC_OPTS, user: DESKTOP_USER, env: SESSION_ENV, workdir: "/run/desk" },
 		);
-		if (r.timedOut || r.exitCode !== 0) {
+		if (!stream.write(new TextEncoder().encode(JSON.stringify(payload)))) {
+			stream.kill();
+			throw new DesktopError(`cua-driver ${tool} stdin closed on desktop ${name}`);
+		}
+		stream.endInput();
+		const chunks: Uint8Array[] = [];
+		const timeout = setTimeout(() => stream.kill(), EXEC_OPTS.timeoutMs);
+		try {
+			for await (const chunk of stream.stdout) chunks.push(chunk);
+		} finally {
+			clearTimeout(timeout);
+		}
+		const output = new TextDecoder().decode(Buffer.concat(chunks));
+		const exit = await stream.exited;
+		if (exit.exitCode === null) {
+			throw new DesktopError(
+				`cua-driver ${tool} timed out on desktop ${name}`,
+				undefined,
+				"transient",
+			);
+		}
+		if (exit.exitCode !== 0) {
 			// Driver failures can report on stdout — take whichever
 			// channel carries the diagnostic.
-			const diag = (r.stderr.trim() || r.stdout.trim()).slice(0, 300);
+			const diag = (exit.stderr.trim() || output.trim()).slice(0, 300);
 			throw new DesktopError(
-				`cua-driver ${tool} failed on desktop ${name} (${r.timedOut ? "timeout" : `exit ${r.exitCode}`}): ${diag}`,
+				`cua-driver ${tool} failed on desktop ${name} (exit ${exit.exitCode}): ${diag}`,
 				undefined,
-				r.timedOut ? "transient" : "fatal",
+				"fatal",
 			);
 		}
 		try {
-			return JSON.parse(r.stdout);
+			return JSON.parse(output);
 		} catch {
 			throw new DesktopError(
-				`cua-driver ${tool} returned unparseable output on desktop ${name}: ${r.stdout.slice(0, 300)}`,
+				`cua-driver ${tool} returned unparseable output on desktop ${name}: ${output.slice(0, 300)}`,
 			);
 		}
 	}

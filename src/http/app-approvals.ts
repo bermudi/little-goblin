@@ -224,13 +224,28 @@ export async function handleApprovalsRoute(
 
 	const actionApprovalMatch = path.match(/^\/api\/app\/approvals\/action\/([^/]+)$/);
 	if (actionApprovalMatch !== null) {
-		if (req.method !== "POST") {
+		if (req.method !== "POST" && req.method !== "GET") {
 			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
 		}
 		if (deps.approvals?.action === undefined) return approvalUnavailable();
 		const idText = actionApprovalMatch[1] ?? "";
 		if (!/^\d+$/.test(idText) || !Number.isSafeInteger(Number(idText)) || Number(idText) < 1) {
 			return Response.json({ error: "bad id" }, { status: 400, headers: NO_STORE });
+		}
+		const id = Number(idText);
+		if (req.method === "GET") {
+			const request = deps.approvals.action.get(id);
+			if (request === null) return Response.json({ error: "action request not found" }, { status: 404, headers: NO_STORE });
+			return Response.json({
+				id: request.id,
+				tool: request.tool,
+				args: request.args,
+				target: request.target,
+				origins: request.origins,
+				state: request.state,
+				createdAt: request.createdAt,
+				...(request.outcome === null ? {} : { outcome: request.outcome }),
+			}, { headers: NO_STORE });
 		}
 		const mediaType = (req.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase();
 		if (mediaType !== "application/json") {
@@ -244,7 +259,6 @@ export async function handleApprovalsRoute(
 		}
 		const parsed = actionDecisionBody.safeParse(input);
 		if (!parsed.success) return Response.json({ error: "bad body" }, { status: 400, headers: NO_STORE });
-		const id = Number(idText);
 		if (parsed.data.action === "decline") {
 			if (deps.approvals.action.get(id) === null) {
 				return Response.json({ status: "gone" }, { headers: NO_STORE });
@@ -256,7 +270,13 @@ export async function handleApprovalsRoute(
 			return Response.json({ status: "declined" }, { headers: NO_STORE });
 		}
 		const status = await deps.runtime.runActionRequest(id, APP_ACTOR);
-		return Response.json({ status }, { headers: NO_STORE });
+		const request = deps.approvals.action.get(id);
+		return Response.json({
+			status,
+			...(status === "done" && request !== null && request.outcome !== null
+				? { outcome: request.outcome }
+				: {}),
+		}, { headers: NO_STORE });
 	}
 
 	return null;

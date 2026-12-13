@@ -230,7 +230,7 @@ export const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
 			network: action, import: action, export: action, destroy: action,
 		}),
 	}),
-	ui: P({ rule: fixedRule(action) }),
+	ui: P({ approvable: false, rule: fixedRule(action) }),
 	ask: P({
 		guestChannel: false, approvable: false,
 		rule: actionRule({ open: action, list: untrustedRead, close: action }),
@@ -251,10 +251,10 @@ const agentRule = actionRule({
 });
 
 export const EXTRA_POLICY: Record<string, ToolPolicy> = {
-	agent: P({ guestChannel: false, rule: agentRule }),
+	agent: P({ guestChannel: false, approvable: false, rule: agentRule }),
 	inspect: P({ rule: fixedRule(untrustedRead) }),
-	act: P({ rule: fixedRule(action) }),
-	launch: P({ rule: fixedRule(action) }),
+	act: P({ approvable: false, rule: fixedRule(action) }),
+	launch: P({ approvable: false, rule: fixedRule(action) }),
 	screenshot: P({ rule: fixedRule(untrustedRead) }),
 	ask_operator: P({ rule: fixedRule(NONE) }),
 };

@@ -105,6 +105,7 @@ import type { openActionRequests } from "./action-requests.ts";
 import { channelOf } from "./conversation-address.ts";
 import { presentActionRequest } from "./app-approvals.ts";
 import { noticeMessage } from "./app-approvals.ts";
+import { artifactOf } from "./agent/tools/artifact-schema.ts";
 import type { ToolPolicy } from "./agent/tool-policy.ts";
 
 export type TurnStep = ModelStep | ClaudeStep;
@@ -300,11 +301,14 @@ export class Runtime {
 			const failed = outcome !== null && typeof outcome === "object" && "error" in outcome;
 			const state = failed ? "failed" : "done";
 			requests.finish(id, state, outcome);
+			const artifact = request.tool === "artifact" ? artifactOf(outcome) : null;
 			const rendered = JSON.stringify(outcome).slice(0, 2_000);
 			this.deps.store.append(request.conversationId, [
 				noticeMessage(failed
 					? `Approved action ${id} (${request.tool}) failed: ${String((outcome as { error: unknown }).error)}`
-					: `Approved action ${id} (${request.tool}) ran.\n${rendered}`),
+					: artifact !== null
+						? `Approved action ${id} (artifact) ran: ${artifact.title ?? artifact.name}.`
+						: `Approved action ${id} (${request.tool}) ran.\n${rendered}`),
 			]);
 			log.info("action request state changed", { request: id, conversation: request.conversationId, tool: request.tool, state });
 			return state;

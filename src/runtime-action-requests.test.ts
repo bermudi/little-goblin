@@ -93,6 +93,26 @@ function requestFor(r: ReturnType<typeof rig>, tool: string, args: unknown, targ
 }
 
 describe("runtime action requests", () => {
+	test("a marked chat refuses ui without filing a request", async () => {
+		const r = rig({
+			toolMaker: () => ({
+				ui: defineTool({
+					description: "show ui",
+					input: z.unknown(),
+					execute: async () => "shown",
+				}),
+			}),
+		});
+		try {
+			await submitTool(r, { root: "pick", elements: { pick: { type: "choices", props: { options: ["x"] } } } }, "ui-call", "ui");
+			expect(pending(r)).toHaveLength(0);
+			expect(JSON.stringify(r.store.history(r.conv.id))).toContain("needs the operator's approval");
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
 	test("a marked app chat files once, does not write, marks a card, and lands tools-off", async () => {
 		const r = rig();
 		const path = join(tmpDir("goblin-action-target-"), "not-written.txt");

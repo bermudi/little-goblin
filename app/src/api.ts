@@ -13,6 +13,7 @@ import type {
 	AppDesktopTicket,
 	AppDesktopTicketRequest,
 	AppDesktopView,
+	AppActionRequest,
 	AppApprovalDecisionResponse,
 	AppMailDecisionInput,
 	AppMailDecisionResponse,
@@ -399,6 +400,10 @@ export function decideActionApproval(token: string | null, id: number, action: "
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ action }),
 	});
+}
+
+export function getActionApproval(token: string | null, id: number): Promise<AppActionRequest> {
+	return request(token, `/api/app/approvals/action/${id}`);
 }
 
 export function decideMailApproval(

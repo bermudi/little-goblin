@@ -706,6 +706,7 @@ export interface AppApprovalDecisionResponse {
 		| "unknown"
 		| "conflict";
 	message: string;
+	outcome?: unknown;
 	/** One authenticated reveal for a newly granted webhook URL. Never
 	 *  persisted or repeated by a later GET. */
 	hookUrl?: string;
@@ -832,4 +833,5 @@ export interface AppActionRequest {
 	origins: string[];
 	state: string;
 	createdAt: string;
+	outcome?: unknown;
 }

@@ -13,6 +13,7 @@ import { tzAbbrev } from "../../src/cron-words.ts";
 import type { AppProgramProposal } from "../../src/http/app-wire.ts";
 import type { AppActionRequest } from "../../src/http/app-wire.ts";
 import { ApprovalCard, ApprovalsPanel, useApprovals } from "./Approvals.tsx";
+import { DocViewerProvider } from "./docview.tsx";
 
 let win: Window;
 let container: HTMLElement;
@@ -164,6 +165,87 @@ test("an action card shows exact arguments and posts one approval decision", asy
 	expect(posted).toEqual({ action: "approve" });
 	expect(container.textContent).toContain("done");
 	expect(cardButton("Approve")).toBeUndefined();
+});
+
+test("an approved artifact action renders the published artifact card", async () => {
+	const artifactRequest: AppActionRequest = {
+		...ACTION,
+		tool: "artifact",
+		args: { source: { target: "workspace", path: "report.pdf" } },
+	};
+	const artifact = {
+		path: "/attachments/abc123",
+		name: "report.pdf",
+		title: "Weekly report",
+		mediaType: "application/pdf",
+		size: 12,
+		source: { target: "workspace", path: "report.pdf" },
+	};
+	globalThis.fetch = Object.assign(
+		async (input: string | URL | Request, init?: RequestInit) => {
+			const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
+			if (url.pathname === "/api/app/approvals") {
+				return Response.json({ programs: [], bots: [], mail: [], actions: [artifactRequest], serverTimeZone: "UTC" });
+			}
+			if (url.pathname === "/api/app/approvals/action/12" && init?.method === "POST") {
+				return Response.json({ status: "done", outcome: { artifact } });
+			}
+			if (url.pathname === "/api/app/attachments/file") {
+				return new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "application/pdf" } });
+			}
+			throw new Error(`unexpected request: ${url.pathname}`);
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(
+		<DocViewerProvider token={null} conversationId="app/action-requests"><Page /></DocViewerProvider>,
+	)));
+	await act(async () => cardButton("Approve")?.click());
+	const card = container.querySelector<HTMLButtonElement>(".doccard");
+	expect(card).not.toBeNull();
+	expect(card?.getAttribute("title")).toBe("report.pdf");
+	expect(card?.textContent).toContain("Weekly report");
+	await act(async () => card?.click());
+	expect(container.textContent).toContain("Weekly report");
+	expect(container.textContent).not.toContain('"/attachments/abc123"');
+});
+
+test("a settled action marker reloads its artifact card", async () => {
+	const artifact = {
+		path: "/attachments/abc123",
+		name: "report.pdf",
+		title: "Weekly report",
+		mediaType: "application/pdf",
+		size: 12,
+		source: { target: "workspace", path: "report.pdf" },
+	};
+	globalThis.fetch = Object.assign(
+		async (input: string | URL | Request) => {
+			const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
+			if (url.pathname === "/api/app/approvals") {
+				return Response.json({ programs: [], bots: [], mail: [], actions: [], serverTimeZone: "UTC" });
+			}
+			if (url.pathname === "/api/app/approvals/action/12") {
+				return Response.json({
+					id: 12,
+					tool: "artifact",
+					args: {},
+					target: null,
+					origins: [],
+					state: "done",
+					createdAt: ACTION.createdAt,
+					outcome: { artifact },
+				});
+			}
+			throw new Error(`unexpected request: ${url.pathname}`);
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<ApprovalCard token={null} kind="action" id={12} />)));
+	expect(container.querySelector(".doccard")?.getAttribute("title")).toBe("report.pdf");
+	expect(container.textContent).toContain("Weekly report");
 });
 
 test("an action card posts a decline and settles without running the action", async () => {

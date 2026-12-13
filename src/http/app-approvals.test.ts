@@ -120,7 +120,9 @@ test("approvals lists exact pending action requests and the action route validat
 		expect((await h.call(`/api/app/approvals/action/${request.id}`, {
 			method: "POST", headers: { "content-type": "application/json" }, body: '{"action":"approve","extra":true}',
 		})).status).toBe(400);
-		expect((await h.call(`/api/app/approvals/action/${request.id}`, { method: "GET" })).status).toBe(405);
+		const detail = await h.call(`/api/app/approvals/action/${request.id}`, { method: "GET" });
+		expect(detail.status).toBe(200);
+		expect(await detail.json()).toMatchObject({ id: request.id, tool: "write_file", state: "pending" });
 		const declined = await h.call(`/api/app/approvals/action/${request.id}`, {
 			method: "POST", headers: { "content-type": "application/json" }, body: '{"action":"decline"}',
 		});

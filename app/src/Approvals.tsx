@@ -12,8 +12,9 @@ import type {
 	AppBotProposal,
 	AppActionRequest,
 } from "../../src/http/app-wire.ts";
-import { decideActionApproval, decideBotApproval, decideMailApproval, decideProgramApproval } from "./api.ts";
+import { decideActionApproval, getActionApproval, decideBotApproval, decideMailApproval, decideProgramApproval } from "./api.ts";
 import { DiffView } from "./DiffView.tsx";
+import { ArtifactCard, artifactOf } from "./docview.tsx";
 import { Markdown } from "./markdown.tsx";
 import { describe } from "./opsShared.tsx";
 import { useLive, useLiveStore } from "./useLive.tsx";
@@ -55,6 +56,7 @@ export function ApprovalCard({
 		: kind === "bot" ? approvals.data?.bots.find((p) => p.id === id)
 				: approvals.data?.mail.find((m) => m.id === id);
 	if (item === undefined) {
+		if (kind === "action") return <SettledActionApprovalCard token={token} id={id} />;
 		return <div className="approval-card settled">Approval #{id} is no longer pending.</div>;
 	}
 	if (kind === "action") return <ActionApprovalCard token={token} request={item as AppActionRequest} onDone={approvals.refresh} />;
@@ -71,6 +73,20 @@ export function ApprovalCard({
 	);
 }
 
+function SettledActionApprovalCard({ token, id }: { token: string | null; id: number }) {
+	const [request, setRequest] = useState<AppActionRequest | null | undefined>(undefined);
+	useEffect(() => {
+		let live = true;
+		getActionApproval(token, id)
+			.then((value) => { if (live) setRequest(value); })
+			.catch(() => { if (live) setRequest(null); });
+		return () => { live = false; };
+	}, [id, token]);
+	if (request === undefined) return <div className="approval-card empty">Loading action result…</div>;
+	if (request === null) return <div className="approval-card settled">Approval #{id} is no longer available.</div>;
+	return <ActionApprovalCard token={token} request={request} onDone={async () => {}} />;
+}
+
 export function ActionApprovalCard({ token, request, onDone }: {
 	token: string | null;
 	request: AppActionRequest;
@@ -79,6 +95,9 @@ export function ActionApprovalCard({ token, request, onDone }: {
 	const [busy, setBusy] = useState(false);
 	const [settled, setSettled] = useState(request.state !== "pending");
 	const [outcome, setOutcome] = useState<string | null>(request.state === "pending" ? null : request.state);
+	const [artifact, setArtifact] = useState(() =>
+		request.state === "done" && request.tool === "artifact" ? artifactOf(request.outcome) : null,
+	);
 	const [error, setError] = useState<string | null>(null);
 	const decide = async (action: "approve" | "decline") => {
 		if (busy || settled) return;
@@ -88,6 +107,7 @@ export function ActionApprovalCard({ token, request, onDone }: {
 			const result = await decideActionApproval(token, request.id, action);
 			setSettled(true);
 			setOutcome(result.status);
+			setArtifact(result.status === "done" && request.tool === "artifact" ? artifactOf(result.outcome) : null);
 		} catch (err) {
 			setError(err instanceof Error ? err.message : String(err));
 		} finally {
@@ -99,6 +119,7 @@ export function ActionApprovalCard({ token, request, onDone }: {
 		<pre>{JSON.stringify(request.args, null, 2)}</pre>
 		<p>This chat read outside content: {request.origins.join(", ") || "none recorded"}</p>
 		<p>Approve runs this exact action once.</p>
+		{artifact !== null && <ArtifactCard artifact={artifact} />}
 		{!settled && <div className="approval-actions">
 			<button type="button" disabled={busy} onClick={() => void decide("approve")}>Approve</button>
 			<button type="button" className="danger" disabled={busy} onClick={() => void decide("decline")}>Decline</button>

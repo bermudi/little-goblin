@@ -137,8 +137,8 @@ export class LaneRegistry {
 	}
 
 	endDrain(convId: string): void {
-		const lane = this.lanes.get(convId);
-		if (lane === undefined) return;
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- beginDrain creates the lane via lane() before every endDrain call, and only endDrain deletes lanes
+		const lane = this.lanes.get(convId)!;
 		lane.running = false;
 		lane.controller = null;
 		lane.draining = null;

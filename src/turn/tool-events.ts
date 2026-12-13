@@ -156,9 +156,10 @@ function settleDigest(
 	apply: (entry: ToolCallDigest) => void,
 ): void {
 	for (let i = ring.length - 1; i >= 0; i--) {
-		const item = ring[i];
-		if (item === undefined || item.id !== toolCallId) continue;
-		apply(item.entry);
+		/* oxlint-disable typescript/no-non-null-assertion -- i counts down from ring.length - 1 to 0 */
+		if (ring[i]!.id !== toolCallId) continue;
+		apply(ring[i]!.entry);
+		/* oxlint-enable typescript/no-non-null-assertion */
 		break;
 	}
 }

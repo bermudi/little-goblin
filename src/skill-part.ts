@@ -26,15 +26,15 @@ const DIGEST_RE = /^[0-9a-f]{64}$/;
 export function isCachedSkillPath(path: string): boolean {
 	const rel = relative(resolve(paths.skillcache()), resolve(path));
 	const segs = rel.split(sep);
-	const [digest, name, file] = segs;
 	return (
 		segs.length === 3 &&
-		digest !== undefined &&
-		name !== undefined &&
-		DIGEST_RE.test(digest) &&
-		SKILL_NAME_RE.test(name) &&
-		name.length <= 64 &&
-		file === "SKILL.md"
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- segs.length === 3 just above bounds index 0
+		DIGEST_RE.test(segs[0]!) &&
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- segs.length === 3 above bounds index 1
+		SKILL_NAME_RE.test(segs[1]!) &&
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- segs.length === 3 above bounds index 1
+		segs[1]!.length <= 64 &&
+		segs[2] === "SKILL.md"
 	);
 }
 

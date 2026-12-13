@@ -212,9 +212,8 @@ export function submitCommandTurn(
 	logFields: Record<string, unknown> = {},
 ): boolean {
 	const message = userMessage(parts);
-	const seqs = deps.store.append(target.id, [message]);
-	const seq = seqs[0];
-	if (seq === undefined) throw new Error(`append for conversation ${target.id} returned no seq`);
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- append returns one seq per message (see the store contract), and one message was appended
+	const seq = deps.store.append(target.id, [message])[0]!;
 	const sink = deps.delivery(target);
 	try {
 		if (!deps.runtime.submitPersisted(target, message, sink, seq)) {

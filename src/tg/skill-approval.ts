@@ -130,10 +130,9 @@ export function startSkillApproval(deps: SkillApprovalDeps): SkillApproval {
 		const { op, conversationId, skill } = parsed;
 		const stamp = async (text: string) => {
 			if (query === null) return;
-			const message = query.message;
-			if (message === undefined) return;
 			await withTimeout(
-				deps.api.editMessageText(message.chat.id, message.message_id, text, {
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- the caller only passes a query whose message is present (see runDecision call site)
+				deps.api.editMessageText(query.message!.chat.id, query.message!.message_id, text, {
 					reply_markup: { inline_keyboard: [] },
 				}),
 				"editMessageText",

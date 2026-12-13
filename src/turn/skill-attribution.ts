@@ -17,8 +17,8 @@ function directSkill(dirs: string[], absPath: string): string | null {
 		if (rel.startsWith("..") || rel === "") continue;
 		const segs = rel.split(sep);
 		if (segs.length < 2) continue;
-		const [name] = segs;
-		if (name === undefined) continue;
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- segs.length >= 2 was just checked above
+		const name = segs[0]!;
 		return skillNameSchema.safeParse(name).success ? name : null;
 	}
 	return null;

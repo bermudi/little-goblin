@@ -235,10 +235,9 @@ export async function postProgramApproval(
 			);
 		}
 		const last = i === chunks.length - 1;
-		const chunk = chunks[i];
-		if (chunk === undefined) continue;
 		await withTimeout(
-			api.sendMessage(address.chatId, chunk, {
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- i < chunks.length bounds the index
+			api.sendMessage(address.chatId, chunks[i]!, {
 				...(address.threadId !== null ? { message_thread_id: address.threadId } : {}),
 				...(last
 					? {

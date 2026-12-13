@@ -147,8 +147,8 @@ export function makeFileDelivery(
 			}
 			const group = sendable.slice(at, at + 10);
 			if (group.length === 1) {
-				const only = group[0];
-				if (only === undefined) continue;
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- group.length === 1 just above bounds index 0
+				const only = group[0]!;
 				try {
 					await sendPhotoSolo(only, thread);
 					delivered.add(only);

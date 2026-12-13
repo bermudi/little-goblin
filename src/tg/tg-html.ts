@@ -40,8 +40,8 @@ function escapeAttr(text: string): string {
 function findClosing(s: string, delim: string, from: number): number {
 	let at = s.indexOf(delim, from);
 	while (at !== -1) {
-		const before = s[at - 1];
-		if (at > from && before !== undefined && !/\s/.test(before)) return at;
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- at > from >= 0 in the same condition bounds at - 1
+		if (at > from && !/\s/.test(s[at - 1]!)) return at;
 		at = s.indexOf(delim, at + 1);
 	}
 	return -1;
@@ -52,8 +52,8 @@ function findClosing(s: string, delim: string, from: number): number {
 function findClosingSingle(s: string, ch: string, from: number): number {
 	let at = s.indexOf(ch, from);
 	while (at !== -1) {
-		const before = s[at - 1];
-		if (at > from && before !== undefined && before !== ch && s[at + 1] !== ch && !/\s/.test(before)) return at;
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- at > from >= 0 in the same condition bounds at - 1
+		if (at > from && s[at - 1] !== ch && s[at + 1] !== ch && !/\s/.test(s[at - 1]!)) return at;
 		at = s.indexOf(ch, at + 1);
 	}
 	return -1;
@@ -79,8 +79,8 @@ function renderInline(s: string): string {
 	let out = "";
 	let i = 0;
 	while (i < s.length) {
-		const c = s[i];
-		if (c === undefined) break;
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- i < s.length bounds the index
+		const c = s[i]!;
 		if (c === "`") {
 			let run = 1;
 			while (s[i + run] === "`") run++;
@@ -238,8 +238,9 @@ export function renderTelegramHtml(src: string): string {
 			// opener's length, no info — anything else is code content.
 			if (open !== null && open.info === "" && open.marker.startsWith(fence.marker)) {
 				closePre();
-			} else if (pre !== null) {
-				pre.push(escapeHtml(line));
+			} else {
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- fence and pre are always set together below (and cleared together in closePre)
+				pre!.push(escapeHtml(line));
 			}
 			continue;
 		}

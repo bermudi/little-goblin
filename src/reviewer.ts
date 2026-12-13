@@ -339,8 +339,8 @@ export class Reviewer {
 
 	private drainQueue(): void {
 		if (this.cancellingAll || this.inFlight !== null || this.reviewQueue.length === 0) return;
-		const entry = this.reviewQueue[0];
-		if (entry === undefined) return;
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- reviewQueue.length === 0 returned just above
+		const entry = this.reviewQueue[0]!;
 		// A later gate cannot overtake an earlier completion, including a
 		// no-review decision that has not arrived yet.
 		if ([...this.pendingGates].some((g) => g.seq < entry.seq)) return;

@@ -43,12 +43,13 @@ function fileDiff(
 ): SkillFileDiff {
 	const status = before === null ? "added" : after === null ? "removed" : "changed";
 	const sizes = [before, after].map((f) => (isBuffer(f) ? 0 : f?.tooLarge ?? 0));
-	if (sizes[0]! > 0 || sizes[1]! > 0) {
+	const [beforeSize = 0, afterSize = 0] = sizes;
+	if (beforeSize > 0 || afterSize > 0) {
 		return {
 			path,
 			status,
 			binary: false,
-			tooLarge: Math.max(sizes[0]!, sizes[1]!),
+			tooLarge: Math.max(beforeSize, afterSize),
 			added: 0,
 			removed: 0,
 			lines: [],

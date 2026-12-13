@@ -578,10 +578,10 @@ export function validateDraft(draft: SettingsDraft, provs: ProvDraft[]): string 
 		const first = byProvider.entries().next();
 		if (!first.done) {
 			const [provider, labels] = first.value;
+			const [onlyLabel = ""] = labels;
+			const lastLabel = labels.at(-1) ?? "";
 			const joined =
-				labels.length === 1
-					? labels[0]!
-					: `${labels.slice(0, -1).join(", ")} and ${labels.at(-1)!}`;
+				labels.length === 1 ? onlyLabel : `${labels.slice(0, -1).join(", ")} and ${lastLabel}`;
 			const subject = joined.charAt(0).toUpperCase() + joined.slice(1);
 			return labels.length === 1
 				? `${subject} still uses "${provider}", which is no longer a model service — pick a new model.`
@@ -687,6 +687,7 @@ export function bodyFromDraft(
 						(k) => [k, draft.capabilities[k]],
 					),
 				) as Partial<Record<CapabilityName, boolean>>);
+	const onlyFetch = draft.fetch?.[0];
 	return {
 		providers,
 		model: draft.model,
@@ -735,8 +736,9 @@ export function bodyFromDraft(
 			draft.fetch === null ||
 			draft.fetch.length === 0 ||
 			(draft.fetch.length === 1 &&
-				draft.fetch[0]!.kind === "local" &&
-				draft.fetch[0]!.auth.trim() === "")
+				onlyFetch !== undefined &&
+				onlyFetch.kind === "local" &&
+				onlyFetch.auth.trim() === "")
 				? ""
 				: chainOut(draft.fetch, FETCH_META),
 		operators: [...draft.operators],

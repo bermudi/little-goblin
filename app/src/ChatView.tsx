@@ -130,14 +130,16 @@ export function mergeTranscript(
     const sameOrder =
       current.length === history.length &&
       current.every(
-        (m, i) => m.id === history[i]!.id && m.role === history[i]!.role,
+        (m, i) => {
+          const h = history[i];
+          return h !== undefined && m.id === h.id && m.role === h.role;
+        },
       );
     if (!sameOrder) return history;
-    const merged = current.map((message, i) =>
-      JSON.stringify(message) === JSON.stringify(history[i])
-        ? message
-        : history[i]!,
-    );
+    const merged = current.map((message, i) => {
+      const h = history[i];
+      return h === undefined || JSON.stringify(message) === JSON.stringify(h) ? message : h;
+    });
     return merged.every((message, i) => message === current[i])
       ? current
       : merged;
@@ -1391,7 +1393,9 @@ function Chat({
                         setSendFailure(null);
                         const lastUserIndex = messages.map((item) => item.role).lastIndexOf("user");
                         if (lastUserIndex < 0) return;
-                        follow.followReply(messages[lastUserIndex]!.id);
+                        const lastUser = messages[lastUserIndex];
+                        if (lastUser === undefined) return;
+                        follow.followReply(lastUser.id);
                         setMessages(messages.slice(0, lastUserIndex + 1));
                         turnStore.dispatch({ type: "send" });
                         void postChat({ retry: true }).catch((err: unknown) => {

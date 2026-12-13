@@ -92,7 +92,8 @@ function openrouterProfile(route: OpenRouterRoute | null): ReasoningProfile {
 		// truth — "off" stays the route's default rather than a guess.
 		return { levels: [...RUNGS], off: "default", knob: "effort" };
 	}
-	if (r.supported_efforts === undefined || r.supported_efforts === null) {
+	const efforts = r.supported_efforts;
+	if (efforts === undefined || efforts === null) {
 		// Reasoning without effort selection: one state (on, at the
 		// model's own default) and the toggle that turns it off.
 		return {
@@ -101,7 +102,7 @@ function openrouterProfile(route: OpenRouterRoute | null): ReasoningProfile {
 			knob: "toggle",
 		};
 	}
-	const levels = RUNGS.filter((rung) => r.supported_efforts!.includes(rung));
+	const levels = RUNGS.filter((rung) => efforts.includes(rung));
 	if (levels.length === 0) {
 		// A published effort set goblin cannot express — keep the model
 		// usable and let the endpoint judge the value.
@@ -229,7 +230,8 @@ function glmEffort(levels: readonly ThinkingLevel[], level: ThinkingLevel): Thin
 	if (levels.length === 0) return "low";
 	const idx = thinkingLevels.indexOf(level);
 	const atOrAbove = levels.find((l) => thinkingLevels.indexOf(l) >= idx);
-	return atOrAbove ?? levels[levels.length - 1]!;
+	const lastLevel = levels.at(-1);
+	return atOrAbove ?? lastLevel ?? "low";
 }
 
 function openaiCompatibleThinking(
@@ -239,7 +241,8 @@ function openaiCompatibleThinking(
 	baseUrl?: string,
 ): ProviderOptions | undefined {
 	// Options use the first dot-separated provider segment ("z.ai" → "z").
-	const key = provider.split(".")[0]!.trim();
+	const [providerHead = ""] = provider.split(".");
+	const key = providerHead.trim();
 	if (isOneMinHost(baseUrl)) return oneMinOptions(key, modelId, level);
 	if (modelId.startsWith("glm-")) {
 		const profile = glmProfile(modelId, baseUrl);
@@ -393,7 +396,8 @@ export function thinkingOptions(
 			return openaiCompatibleThinking(provider, bare, level, p.baseUrl);
 		case "responses": {
 			// Responses GLM uses a forced-thinking effort ladder; "off" is the floor.
-			const key = provider.split(".")[0]!.trim();
+			const [providerHead = ""] = provider.split(".");
+			const key = providerHead.trim();
 			if (bare.startsWith("glm-")) {
 				const profile = glmProfile(bare, p.baseUrl);
 				if (level === "off") {

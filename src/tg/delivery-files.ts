@@ -147,16 +147,18 @@ export function makeFileDelivery(
 			}
 			const group = sendable.slice(at, at + 10);
 			if (group.length === 1) {
+				const only = group[0];
+				if (only === undefined) continue;
 				try {
-					await sendPhotoSolo(group[0]!, thread);
-					delivered.add(group[0]!);
+					await sendPhotoSolo(only, thread);
+					delivered.add(only);
 				} catch (err) {
 					if (err instanceof DeliveryUncertainError) {
 						for (const q of sendable) if (!delivered.has(q)) q.error = err;
 						return;
 					}
-					group[0]!.error = err;
-					delivered.add(group[0]!);
+					only.error = err;
+					delivered.add(only);
 				}
 				continue;
 			}

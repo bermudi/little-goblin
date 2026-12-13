@@ -446,9 +446,13 @@ export function SettingsVoice({ ctx }: { ctx: SettingsCtx }) {
 											onClick={() => {
 												const j = i - 1;
 												const next = tr.fallbacks.slice();
-												next[i] = next[j]!;
-												next[j] = tr.fallbacks[i]!;
+												const atI = tr.fallbacks[i];
+												const atJ = tr.fallbacks[j];
+												if (atI !== undefined && atJ !== undefined) {
+													next[i] = atJ;
+													next[j] = atI;
 												patchTranscription({ fallbacks: next });
+												}
 											}}
 										>
 											↑
@@ -460,9 +464,13 @@ export function SettingsVoice({ ctx }: { ctx: SettingsCtx }) {
 											onClick={() => {
 												const j = i + 1;
 												const next = tr.fallbacks.slice();
-												next[i] = next[j]!;
-												next[j] = tr.fallbacks[i]!;
+												const atI = tr.fallbacks[i];
+												const atJ = tr.fallbacks[j];
+												if (atI !== undefined && atJ !== undefined) {
+													next[i] = atJ;
+													next[j] = atI;
 												patchTranscription({ fallbacks: next });
+												}
 											}}
 										>
 											↓

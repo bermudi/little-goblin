@@ -32,9 +32,9 @@ export type TurnEvent =
   | { type: "stop-failed"; stopId: number; message: string };
 
 export interface TurnStore {
-  get(): TurnView;
+  get: () => TurnView;
   dispatch(e: TurnEvent, now?: number): void;
-  subscribe(fn: () => void): () => void;
+  subscribe: (fn: () => void) => () => void;
 }
 
 export function initialTurnView(now: number): TurnView {

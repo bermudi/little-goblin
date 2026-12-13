@@ -161,6 +161,7 @@ export function refuseToolExecutors(tools: Tools): Tools {
 		refused[name] =
 			"hosted" in definition
 				? definition
+				// oxlint-disable-next-line typescript/unbound-method -- destructured only to drop toModelOutput; the binding is never called
 				: (({ toModelOutput: _dropped, ...rest }) => ({
 						...rest,
 						execute: async () => "refused: tools do not execute during a compaction summary",

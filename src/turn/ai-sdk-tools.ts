@@ -126,7 +126,6 @@ function toSdkToolOutput(output: ToolOutput): ToolResultOutput {
 }
 
 function toSdkTool(definition: Exclude<Tool, { hosted: string }>) {
-	const toModelOutput = definition.toModelOutput;
 	const inputSchema =
 		definition.jsonSchema === undefined
 			? definition.input
@@ -151,10 +150,10 @@ function toSdkTool(definition: Exclude<Tool, { hosted: string }>) {
 				throw new ToolExecuteError(err instanceof Error ? err.message : String(err), err);
 			}
 		},
-		...(toModelOutput !== undefined
+		...(definition.toModelOutput !== undefined
 			? {
 					toModelOutput: async (options) =>
-						toSdkToolOutput(await toModelOutput(options)),
+						toSdkToolOutput(await definition.toModelOutput!(options)),
 				}
 			: {}),
 	});

@@ -94,7 +94,7 @@ export interface AppChannelDeps {
 	auth: Pick<AuthStore, "resolve">;
 	configRef: ConfigRef;
 	gate?: () => Pick<System1Client, "decide"> | undefined;
-	onConfigWritten(): void;
+	onConfigWritten: () => void;
 	transcribe?: (file: SpeechFile) => Promise<string | null>;
 	speak?: (text: string) => Promise<Uint8Array[] | null>;
 	// The context-window view's read handle (window-capture.ts); absent

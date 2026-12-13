@@ -20,9 +20,9 @@ export interface ReaperCtx {
 }
 
 export function makeReaper(ctx: ReaperCtx): {
-	pruneShots(name: string): void;
-	reapLocked(name: string, cutoff: number): Promise<void>;
-	sweepOnce(name: string, op: string): void;
+	pruneShots: (name: string) => void;
+	reapLocked: (name: string, cutoff: number) => Promise<void>;
+	sweepOnce: (name: string, op: string) => void;
 } {
 	const { store, podman, shotsRoot } = ctx;
 	const SHOTS_RETENTION = 200;

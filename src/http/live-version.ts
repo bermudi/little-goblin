@@ -26,6 +26,6 @@ export function versionedJson(body: unknown, versioned: unknown = body): Respons
 export interface AppLive {
 	subscribe(listener: (versions: AppLiveVersions) => void): {
 		versions: AppLiveVersions;
-		unsubscribe(): void;
+		unsubscribe: () => void;
 	};
 }

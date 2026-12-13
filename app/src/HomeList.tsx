@@ -37,8 +37,8 @@ interface SideChatPage {
 
 interface BotRequest {
 	draft: string;
-	setDraft(text: string): void;
-	submit(text: string): Promise<boolean>;
+	setDraft: (text: string) => void;
+	submit: (text: string) => Promise<boolean>;
 }
 
 export interface Home {

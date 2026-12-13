@@ -22,8 +22,8 @@ export function ActivityView({ token, data, conversations, rollingConversationId
 	data: ActivityData;
 	conversations: readonly AppConversationListItem[];
 	rollingConversationIds: readonly string[];
-	onOpenConversation(id: string): void;
-	onOpenPage(page: AppPageKey): void;
+	onOpenConversation: (id: string) => void;
+	onOpenPage: (page: AppPageKey) => void;
 }) {
 	const [paged, setPaged] = useState<Paged | null>(null);
 	const [loading, setLoading] = useState(false);

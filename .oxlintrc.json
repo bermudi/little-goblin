@@ -11,7 +11,7 @@
 		"eqeqeq": "off", // #1100: stays off. It bans `x == null`, our check for null or undefined
 		"import/no-self-import": "error",
 		"no-eval": "error",
-		"typescript/unbound-method": "off", // #1100: temporarily off
+		"typescript/unbound-method": "error",
 		"import/consistent-type-specifier-style": "error",
 		"typescript/consistent-type-imports": "error",
 		"typescript/no-confusing-non-null-assertion": "error",
@@ -142,6 +142,7 @@
 				"src/wake.ts"
 			],
 			"rules": {
+				"typescript/unbound-method": "off",
 				"typescript/only-throw-error": "off",
 				"typescript/consistent-type-imports": "off",
 				"import/consistent-type-specifier-style": "off",

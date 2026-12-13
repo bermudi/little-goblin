@@ -64,6 +64,7 @@ import type {
   AppRatedReply,
 } from "../../src/http/app-wire.ts";
 import { ResumeGate } from "./chat/resumeGate.ts";
+import { createTurnStore, isBusy, replyStarted, useTurnView } from "./chat/turnView.ts";
 import { makeSseParser } from "./sse.ts";
 import { useLiveStoreOrNull } from "./useLive.tsx";
 import { useReplyRatings } from "./chat/useReplyRatings.ts";
@@ -101,24 +102,6 @@ function askNotifyPermission() {
   )
     return;
   void Notification.requestPermission().catch(() => {});
-}
-
-function nowMinus(ms: number | undefined, now = Date.now()): number {
-  return now - (ms ?? 0);
-}
-
-export function replyStarted(
-  messages: readonly UIMessage[],
-  settledTailId?: string,
-): boolean {
-  const hidden = placeSentMedia(messages).hidden;
-  const visible = messages.filter((message) => !hidden.has(message));
-  const lastUser = visible.findLastIndex((message) => message.role === "user");
-  const lastAssistant = visible.findLastIndex((message) => message.role === "assistant");
-  if (lastAssistant < lastUser || lastAssistant < 0) return false;
-  const last = visible[lastAssistant];
-  return last?.role === "assistant" && last.id !== settledTailId &&
-    last.parts.some((p) => p.type !== "step-start");
 }
 
 // Union of the view and durable history by message id — the reconcile
@@ -717,7 +700,6 @@ function Chat({
   useEffect(() => {
     refreshPendingOnMount();
   }, [conversationId, token]);
-  const [stopError, setStopError] = useState<string | null>(null);
   useEffect(() => {
     setMarks(initialCompactions);
   }, [initialCompactions]);
@@ -805,30 +787,13 @@ function Chat({
   });
   const contentRef = useRef<HTMLDivElement>(null);
   const follow = useTranscriptFollow(scrollRef, contentRef, followAfter);
-  const [eventsLive, setEventsLive] = useState(false);
-  const [workStartedAt, setWorkStartedAt] = useState(() => nowMinus(0));
-  const workStartKnown = useRef(false);
-  const [finishedWork, setFinishedWork] = useState<{
-    id: string;
-    durationMs: number;
-  } | null>(null);
-  const [submitPending, setSubmitPending] = useState(false);
-  const [settledTailId, setSettledTailId] = useState<string | null>(null);
-  const busy = eventsLive || submitPending || status === "submitted" || status === "streaming";
-  const busyEpoch = useRef(0);
-  const stopsInFlight = useRef(0);
+  const [turnStore] = useState(() => createTurnStore());
+  const turn = useTurnView(turnStore);
+  const busy = isBusy(turn);
+  const stopCounter = useRef(0);
   useLayoutEffect(() => {
-    if (busy || stopsInFlight.current === 0) {
-      busyEpoch.current += 1;
-      setStopError(null);
-    }
-    if (!busy) {
-      workStartKnown.current = false;
-    } else if (!workStartKnown.current) {
-      workStartKnown.current = true;
-      setWorkStartedAt(nowMinus(0));
-    }
-  }, [busy]);
+    turnStore.dispatch({ type: "stream", status });
+  }, [status, turnStore]);
   const [sendFailure, setSendFailure] = useState<string | null>(null);
   const resumeFromEvents = () => {
     if (nativePush && document.visibilityState === "hidden") return;
@@ -841,47 +806,25 @@ function Chat({
   const onConversationEvent = useEffectEvent(
     (event: AppConversationEvent, firstState: boolean) => {
       const activeReader = gate.readerAttached;
-      const rememberFinishedWork = () => {
-        if (!replyStarted(displayed, settledTailId ?? undefined)) return;
-        const hidden = placeSentMedia(displayed).hidden;
-        const reply = displayed.findLast(
-          (message) => message.role === "assistant" && !hidden.has(message),
-        );
-        if (reply?.parts.some((part) => isToolUIPart(part) && getToolName(part) !== "ui")) {
-          setFinishedWork({ id: reply.id, durationMs: Math.max(0, nowMinus(workStartedAt)) });
-        }
-      };
       if (event.type === "state") {
-        if (event.live) {
-          workStartKnown.current = true;
-          setWorkStartedAt(nowMinus(event.elapsedMs));
-        } else if (gate.serverLive) {
-          rememberFinishedWork();
-        }
+        turnStore.dispatch({
+          type: "server-state",
+          live: event.live,
+          ...(event.live ? { elapsedMs: event.elapsedMs } : {}),
+          messages: displayed,
+        });
         if (!firstState) refreshTranscript();
-        gate.serverLive = event.live;
-        setEventsLive(event.live);
-        if (event.live) setSubmitPending(false);
         if (event.live && !activeReader) resumeFromEvents();
       } else if (event.type === "turn-start") {
-        workStartKnown.current = true;
-        setFinishedWork(null);
-        setWorkStartedAt(nowMinus(event.elapsedMs));
-        const tail = displayed.at(-1);
-        if (tail?.role === "assistant") setSettledTailId(tail.id);
-        gate.serverLive = true;
-        setEventsLive(true);
-        setSubmitPending(false);
+        turnStore.dispatch({
+          type: "turn-start",
+          elapsedMs: event.elapsedMs,
+          messages: displayed,
+        });
         if (!activeReader) resumeFromEvents();
       } else if (event.type === "turn-end") {
-        busyEpoch.current += 1;
-        setStopError(null);
-        rememberFinishedWork();
-        setSettledTailId(null);
+        turnStore.dispatch({ type: "turn-end", messages: displayed });
         follow.endTurn();
-        gate.serverLive = false;
-        setEventsLive(false);
-        setSubmitPending(false);
         refreshTranscript();
         refreshPending();
         if (live !== null && live.status() !== "live") void live.refresh("conversations");
@@ -891,7 +834,7 @@ function Chat({
       } else if (event.type === "history") {
         refreshTranscript();
       } else if (event.type === "pending") {
-        setSubmitPending(false);
+        turnStore.dispatch({ type: "pending" });
         refreshPending();
       }
     },
@@ -904,7 +847,7 @@ function Chat({
   // dropped). A failed re-read leaves the snapshot standing.
   const onIdle = useEffectEvent(() => reloadTranscript("merge"));
   const onSettled = useEffectEvent(() => {
-    if (gate.serverLive && !gate.readerAttached) resumeFromEvents();
+    if (turnStore.get().serverLive && !gate.readerAttached) resumeFromEvents();
   });
   useEffect(
     () => gate.subscribe({ idle: onIdle, settled: onSettled }),
@@ -942,7 +885,6 @@ function Chat({
     message: { parts?: UIMessage["parts"]; text?: string },
     whenBusy: "steer" | "followUp" = "steer",
   ): Promise<boolean> => {
-    setSettledTailId(null);
     setLiveCtx(null);
     setSendFailure(null);
     const optimistic: UIMessage = {
@@ -951,11 +893,6 @@ function Chat({
       parts: message.parts ?? [{ type: "text", text: message.text ?? "" }],
     };
     const wasBusy = busy;
-    if (!wasBusy) {
-      workStartKnown.current = true;
-      setWorkStartedAt(nowMinus(0));
-      setFinishedWork(null);
-    }
     if (wasBusy) follow.jumpToEnd();
     else follow.followReply(optimistic.id);
     const optimisticPendingId = `optimistic-${optimistic.id}`;
@@ -973,7 +910,7 @@ function Chat({
     } else {
       setMessages((current) => [...current, optimistic]);
     }
-    setSubmitPending(true);
+    turnStore.dispatch({ type: "send" });
     try {
       const result = await postChat({ message: optimistic, whenBusy }, rolling, optimistic.id);
       if (typeof result.pendingId === "string") {
@@ -989,7 +926,7 @@ function Chat({
     } catch (err) {
       setMessages((current) => current.filter((item) => item.id !== optimistic.id));
       setPendingItems((current) => current.filter((item) => item.id !== optimisticPendingId));
-      setSubmitPending(false);
+      turnStore.dispatch({ type: "send-failed" });
       setSendFailure(err instanceof Error ? err.message : "send failed");
       return false;
     }
@@ -1086,11 +1023,11 @@ function Chat({
   const lastAssistantId = messages.findLast(
     (m) => m.role === "assistant" && !placedMedia.hidden.has(m),
   )?.id;
-  const liveReplyId = busy && replyStarted(displayed, settledTailId ?? undefined)
+  const liveReplyId = busy && replyStarted(displayed, turn.settledTailId ?? undefined)
     ? lastAssistantId
     : undefined;
   const idleWithReply =
-    !eventsLive && !submitPending && displayed.at(-1)?.role === "assistant";
+    !turn.eventsLive && !turn.submitPending && displayed.at(-1)?.role === "assistant";
   useEffect(() => {
     if (idleWithReply) follow.endTurn();
   }, [idleWithReply, follow]);
@@ -1169,10 +1106,6 @@ function Chat({
     }
     editBackup.current = messages;
     setEditing(null);
-    workStartKnown.current = true;
-    setWorkStartedAt(nowMinus(0));
-    setFinishedWork(null);
-    setSettledTailId(null);
     setLiveCtx(null);
     setMessages(messages.slice(0, index));
     const optimistic: UIMessage = {
@@ -1182,11 +1115,11 @@ function Chat({
     };
     follow.followReply(optimistic.id);
     setMessages([...messages.slice(0, index), optimistic]);
-    setSubmitPending(true);
+    turnStore.dispatch({ type: "send" });
     void postChat({ message: optimistic, editMessageId: m.id }).catch((err: unknown) => {
       editBackup.current = null;
       reloadTranscript("replace", messages);
-      setSubmitPending(false);
+      turnStore.dispatch({ type: "send-failed" });
       setSendFailure(err instanceof Error ? err.message : "edit failed");
     });
   };
@@ -1282,7 +1215,7 @@ function Chat({
             {displayed.map((m, i) => {
               let el: ReactNode = null;
               const placeholder = busy && m.role === "assistant" &&
-                m.id === lastAssistantId && m.id !== settledTailId &&
+                m.id === lastAssistantId && m.id !== turn.settledTailId &&
                 m.parts.every((p) => p.type === "step-start");
               if (placedMedia.hidden.has(m) || placeholder) {
                 if (!marksByIndex.has(i)) return null;
@@ -1418,11 +1351,11 @@ function Chat({
                 );
                 let header: ReactNode = null;
                 if (m.id === liveReplyId) {
-                  header = <WorkHeader startedAt={workStartedAt} />;
+                  header = <WorkHeader startedAt={turn.workStartedAt} />;
                 } else if (hasTools && meta !== null) {
                   header = <WorkHeader durationMs={meta.durationMs} />;
-                } else if (hasTools && finishedWork?.id === m.id) {
-                  header = <WorkHeader durationMs={finishedWork.durationMs} />;
+                } else if (hasTools && turn.finishedWork?.id === m.id) {
+                  header = <WorkHeader durationMs={turn.finishedWork.durationMs} />;
                 }
                 el = (
                   <div
@@ -1454,20 +1387,16 @@ function Chat({
                         !isHandoverCard(displayed.findLast((message) => message.role === "user")?.parts ?? [])}
                       busy={busy}
                       onRetry={() => {
-                        setSettledTailId(null);
-                        workStartKnown.current = true;
-                        setWorkStartedAt(nowMinus(0));
-                        setFinishedWork(null);
                         setLiveCtx(null);
                         setSendFailure(null);
                         const lastUserIndex = messages.map((item) => item.role).lastIndexOf("user");
                         if (lastUserIndex < 0) return;
                         follow.followReply(messages[lastUserIndex]!.id);
                         setMessages(messages.slice(0, lastUserIndex + 1));
-                        setSubmitPending(true);
+                        turnStore.dispatch({ type: "send" });
                         void postChat({ retry: true }).catch((err: unknown) => {
                           refreshTranscript();
-                          setSubmitPending(false);
+                          turnStore.dispatch({ type: "send-failed" });
                           setSendFailure(err instanceof Error ? err.message : "retry failed");
                         });
                       }}
@@ -1500,9 +1429,9 @@ function Chat({
                 </Fragment>
               );
             })}
-            {busy && !replyStarted(displayed, settledTailId ?? undefined) && (
+            {busy && !replyStarted(displayed, turn.settledTailId ?? undefined) && (
               <div className="msg assistant pending">
-                <WorkHeader startedAt={workStartedAt} />
+                <WorkHeader startedAt={turn.workStartedAt} />
                 <details className="worked live">
                   <summary><LiveWork /></summary>
                 </details>
@@ -1549,10 +1478,10 @@ function Chat({
             setQuote((q) => ({ text, speaker, messageId, n: q.n + 1 }))
           }
         />
-        {stopError !== null && (
+        {turn.stopError !== null && (
           <div className="error" role="alert">
             Stop request failed — the turn keeps running server-side:{" "}
-            {stopError}
+            {turn.stopError}
           </div>
         )}
         <Composer
@@ -1596,22 +1525,15 @@ function Chat({
             return submit({ parts }, whenBusy);
           }}
           onStop={() => {
-            setStopError(null);
-            const epoch = busyEpoch.current;
-            stopsInFlight.current += 1;
+            const stopId = ++stopCounter.current;
+            turnStore.dispatch({ type: "stop-sent", stopId });
             // The stop route settles the turn before responding — the
             // unlanded record is in history by then, so one refresh
             // swaps the local partial for the durable record.
             void stopConversation(token, conversationId)
-              .finally(() => {
-                stopsInFlight.current -= 1;
-              })
               .then((result) => {
+                turnStore.dispatch({ type: "stop-ok", stopId });
                 if (!alive.current) return;
-                if (epoch === busyEpoch.current) {
-                  busyEpoch.current += 1;
-                  setStopError(null);
-                }
                 refreshTranscript();
                 const returned = result.notSent.filter(
                   (entry) => !takenPendingIds.current.has(entry.id),
@@ -1624,12 +1546,12 @@ function Chat({
                   );
               })
               .catch((err: unknown) => {
-                if (!alive.current) return;
-                refreshPending();
-                if (epoch !== busyEpoch.current) return;
-                setStopError(
-                  err instanceof Error ? err.message : "request failed",
-                );
+                if (alive.current) refreshPending();
+                turnStore.dispatch({
+                  type: "stop-failed",
+                  stopId,
+                  message: err instanceof Error ? err.message : "request failed",
+                });
               });
             void stop();
           }}

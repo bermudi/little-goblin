@@ -12,7 +12,6 @@ export class ResumeGate {
   private seededSkipUsed = false;
   private events: ResumeGateEvents | null = null;
   private cooldown = false;
-  serverLive = false;
   readerAttached = false;
 
   constructor(

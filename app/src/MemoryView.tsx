@@ -560,10 +560,11 @@ function DocPanelView({
 	const { detail } = panel;
 	const shown = detail.facts.slice(0, FACTS_SHOWN);
 	// Only app conversations open in the app; Telegram ones live there.
+	const conversationId = doc.conversationId;
 	const canOpen =
 		onConversation !== undefined &&
-		doc.conversationId !== null &&
-		doc.conversationId.startsWith("app/");
+		conversationId !== null &&
+		conversationId.startsWith("app/");
 	return (
 		<div className="mem-expand">
 			{detail.facts.length === 0 ? (
@@ -590,11 +591,11 @@ function DocPanelView({
 				</details>
 			)}
 			<div className="mem-actions">
-				{canOpen && doc.conversationId !== null && (
+				{canOpen && conversationId !== null && (
 					<button
 						type="button"
 						className="ghost"
-						onClick={() => onConversation(doc.conversationId!)}
+						onClick={() => onConversation(conversationId)}
 					>
 						Open conversation
 					</button>

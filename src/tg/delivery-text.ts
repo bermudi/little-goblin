@@ -7,6 +7,7 @@
 import { fallbackNotice } from "../agent/model-fallback.ts";
 import { parseAddress } from "../conversation-address.ts";
 import type { TurnDone } from "../turn/sink.ts";
+import { matchGroup } from "../match-group.ts";
 
 export const CHUNK_LIMIT = 3800;
 export const TG_MESSAGE_LIMIT = 4096;
@@ -80,8 +81,8 @@ const FENCE_LINE = /^[ \t]*(`{3,}|~{3,})(.*)$/;
 export function fenceOpen(line: string): FenceState | null {
 	const m = FENCE_LINE.exec(line);
 	if (m === null) return null;
-	const marker = m[1]!;
-	const info = m[2]!.trim();
+	const marker = matchGroup(m, 1);
+	const info = matchGroup(m, 2).trim();
 	if (marker.startsWith("`") && info.includes("`")) return null;
 	return { marker, info };
 }

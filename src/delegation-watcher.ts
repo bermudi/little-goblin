@@ -263,6 +263,7 @@ function reportEndsInQuestion(deps: DelegationLifecycleDeps, d: Delegation): boo
 		const got = readSync(fd, tail, 0, tail.length, Math.max(0, size - tail.length));
 		const lines = tail.subarray(0, got).toString("utf8").split("\n");
 		for (let i = lines.length - 1; i >= 0; i--) {
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- i counts down from lines.length - 1 to 0
 			const line = lines[i]!.trim();
 			if (line.length > 0) return line.endsWith("?");
 		}

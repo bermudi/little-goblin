@@ -45,6 +45,7 @@ export function sniffImageBytes(bytes: Uint8Array): SniffedImage | null {
 				i++;
 				continue;
 			}
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- i + 9 < b.length bounds i + 1
 			const marker = b[i + 1]!;
 			// SOF0..SOF15, excluding DAC (C4), JPG (C8), RST segments.
 			if (

@@ -9,6 +9,7 @@ import {
 } from "../skill-decisions.ts";
 import { sleep } from "../timing.ts";
 import { withTimeout } from "./deadline.ts";
+import { matchGroup } from "../match-group.ts";
 
 // Long enough to span the reviewer's two-rename same-name swap (reviewer.ts
 // proposeSkill moves the incumbent out before the restage lands), short
@@ -50,8 +51,8 @@ export function parseSkillCallback(data: string): {
 	const m = SKILL_CALLBACK_RE.exec(data);
 	if (m === null) return null;
 	const op = m[1] as "install" | "discard";
-	const conversationId = m[2]!;
-	const skill = m[3]!;
+	const conversationId = matchGroup(m, 2);
+	const skill = matchGroup(m, 3);
 	if (!NAME_RE.test(skill)) return null;
 	return { op, conversationId, skill, fingerprint: m[4] ?? null };
 }
@@ -130,6 +131,7 @@ export function startSkillApproval(deps: SkillApprovalDeps): SkillApproval {
 		const stamp = async (text: string) => {
 			if (query === null) return;
 			await withTimeout(
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- the caller only passes a query whose message is present (see runDecision call site)
 				deps.api.editMessageText(query.message!.chat.id, query.message!.message_id, text, {
 					reply_markup: { inline_keyboard: [] },
 				}),

@@ -200,6 +200,7 @@ export function openCachePruning(deps: CachePruningDeps): {
 		let cutoff = 0;
 		let seen = 0;
 		for (let i = detail.length - 1; i >= 0; i--) {
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- i counts down from detail.length - 1 to 0
 			if (detail[i]!.message.role === "user" && ++seen === policy.keepRecentExchanges) {
 				cutoff = i;
 				break;
@@ -221,6 +222,7 @@ export function openCachePruning(deps: CachePruningDeps): {
 		let charsBefore = 0;
 		let charsAfter = 0;
 		for (let i = 0; i < cutoff; i++) {
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- i < cutoff and cutoff is an index into detail
 			const entry = detail[i]!;
 			if (boundary !== null && (entry.anchorSeq ?? entry.seq) <= boundary) continue;
 			for (const part of entry.message.parts) {

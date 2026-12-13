@@ -3,6 +3,7 @@ import type { InlineKeyboardButton, InlineKeyboardMarkup } from "grammy/types";
 import { log } from "../log.ts";
 import { TelegramTimeoutError, withTimeout } from "./deadline.ts";
 import type { ReplyRating, ReplyRatings } from "../reply-ratings.ts";
+import { matchGroup } from "../match-group.ts";
 
 export const RATE_CALLBACK_RE = /^rate:/;
 // Callback queries expire quickly; don't wait for the normal 30s API deadline.
@@ -27,7 +28,7 @@ function parseRateCallback(data: string): {
 	const rating: ReplyRating = m[1] === "up" ? "up" : "down";
 	return {
 		rating,
-		conversationId: m[2]!,
+		conversationId: matchGroup(m, 2),
 		anchorSeq: m[3] === "x" ? null : Number(m[3]),
 	};
 }

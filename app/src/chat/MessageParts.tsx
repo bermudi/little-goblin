@@ -402,6 +402,7 @@ function NoteChip({
     rev?: number;
   };
   if (typeof d.id !== "string") return null;
+  const noteId = d.id;
   // An optimistic part (or older history) may carry only the id — it
   // labels itself rather than dropping the chip. A rev only displays
   // when the server's expansion actually stamped one.
@@ -412,7 +413,7 @@ function NoteChip({
     return (
       <a
         className="attachment note-chip"
-        href={`/app/n/${encodeURIComponent(d.id)}`}
+        href={`/app/n/${encodeURIComponent(noteId)}`}
       >
         <FileIcon />
         <span className="attachment-name">{label}</span>
@@ -425,7 +426,7 @@ function NoteChip({
       <button
         type="button"
         className="attachment-name link"
-        onClick={() => onOpenNote(d.id!)}
+        onClick={() => onOpenNote(noteId)}
       >
         {label}
       </button>
@@ -720,6 +721,7 @@ function MessagePartsView({
   const out: ReactNode[] = [];
   let liveDrawn = false;
   for (let i = 0; i < parts.length; i++) {
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- i < parts.length bounds the index
     const p = parts[i]!;
     if (isToolUIPart(p) && getToolName(p) === "ui") {
       // ui parts render inline as the interface itself — they never
@@ -762,6 +764,7 @@ function MessagePartsView({
       const run: ActivityPart[] = [];
       let j = i;
       while (j < parts.length) {
+        // oxlint-disable-next-line typescript/no-non-null-assertion -- j < parts.length bounds the index
         const q = parts[j]!;
         if (isToolUIPart(q)) {
           if (getToolName(q) === "ui" || isRequestPart(q)) break;
@@ -873,6 +876,7 @@ function MessagePartsView({
       // the run into one compact row of links.
       const row: { url: string; title?: string }[] = [];
       let j = i;
+      // oxlint-disable-next-line typescript/no-non-null-assertion -- j < parts.length bounds the index
       while (j < parts.length && parts[j]!.type === "source-url") {
         const q = parts[j] as {
           type: "source-url";

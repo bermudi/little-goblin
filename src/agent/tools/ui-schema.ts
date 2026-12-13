@@ -89,6 +89,7 @@ const chartProps = z
 	.refine((c) => c.series.every((s) => s.values.length === c.x.length), {
 		message: "every series must have exactly one value per x label",
 	})
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- series is validated min(1) in this same schema above
 	.refine((c) => c.kind !== "pie" || c.series[0]!.values.every((v) => v >= 0), {
 		message: "pie slices need non-negative values",
 	});
@@ -335,6 +336,7 @@ export const uiInputSchema = z
 			const seen = new Set<string>([id]);
 			let cur = id;
 			while (parentOf.has(cur)) {
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- the while condition just checked parentOf.has(cur)
 				cur = parentOf.get(cur)!;
 				if (seen.has(cur)) {
 					ctx.addIssue({
@@ -487,6 +489,7 @@ function inferType(
 	const min = Math.min(...qualifying.map((q) => q.c.keys.length));
 	const best = qualifying.filter((q) => q.c.keys.length === min);
 	if (best.length !== 1) return null;
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- best.length !== 1 returned just above, so best has exactly one entry
 	return { type: best[0]!.c.type, props: best[0]!.prepared };
 }
 
@@ -595,7 +598,10 @@ export function normalizeUiInput(
 
 		elements[id] = el;
 	};
-	for (let i = 0; i < queue.length; i++) process(queue[i]!);
+	for (let i = 0; i < queue.length; i++) {
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- i < queue.length bounds the index
+		process(queue[i]!);
+	}
 
 	// A root-shaped "root" entry inside the map is the misplaced root
 	// pointer — a string or string array can never be an element.
@@ -622,7 +628,9 @@ export function normalizeUiInput(
 		}
 		const orphans = Object.keys(elements).filter((id) => !referenced.has(id));
 		if (orphans.length === 1) {
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- orphans.length === 1 bounds index 0
 			out.root = orphans[0]!;
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- orphans.length === 1 bounds index 0
 			report.inferredRoot = orphans[0]!;
 		}
 	}
@@ -632,6 +640,7 @@ export function normalizeUiInput(
 		const reach = new Set<string>();
 		const todo = typeof out.root === "string" ? [out.root] : [...out.root];
 		while (todo.length > 0) {
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- todo.length > 0 was checked in the while condition, so pop returns an element
 			const id = todo.pop()!;
 			if (reach.has(id)) continue;
 			reach.add(id);

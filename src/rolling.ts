@@ -214,6 +214,7 @@ export function checkState(history: Message[], gapMinutes: number, burstText: st
 	let user = "";
 	let assistant = "";
 	for (let i = history.length - 1; i >= 0 && (user === "" || assistant === ""); i--) {
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- i counts down from history.length - 1 to 0
 		const m = history[i]!;
 		if (m.role === "user" && user === "") user = projectRollText(m.parts);
 		if (m.role === "assistant" && assistant === "") assistant = projectRollText(m.parts);

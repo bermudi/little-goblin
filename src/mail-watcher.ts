@@ -150,22 +150,29 @@ async function planPolls(
 	}
 	ordered.sort((a, b) => compareHistoryIds(a.cursor, b.cursor));
 	for (let i = 0; i < ordered.length; ) {
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- i < ordered.length bounds the index
 		const { cursor } = ordered[i]!;
 		let end = i + 1;
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- end < ordered.length bounds the index
 		while (end < ordered.length && compareHistoryIds(ordered[end]!.cursor, cursor) === 0) end++;
 		try {
 			const history = await gmail.history(cursor);
 			for (let j = i; j < ordered.length; j++) {
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- j < ordered.length bounds the index
 				polls.set(ordered[j]!.program, { kind: "history", history });
 			}
 			break;
 		} catch (err) {
 			const poll: Poll =
 				err instanceof HistoryExpiredError ? { kind: "expired" } : { kind: "failed", error: err };
-			for (let j = i; j < end; j++) polls.set(ordered[j]!.program, poll);
+			for (let j = i; j < end; j++) {
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- j < end and end <= ordered.length bounds the index
+				polls.set(ordered[j]!.program, poll);
+			}
 		}
 		i = end;
 	}
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- every program gets a poll set above (baseline/failed, or in the ordered loop)
 	return programs.map((program) => ({ program, poll: polls.get(program)! }));
 }
 
@@ -177,6 +184,7 @@ async function check(
 	poll: Poll,
 	now: Date,
 ): Promise<void> {
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- check only runs on withMailFilter() programs, whose query requires mail_filter IS NOT NULL
 	const filter = program.mailFilter!;
 	try {
 		if (poll.kind === "baseline") {
@@ -217,6 +225,7 @@ async function check(
 			await failed(deps, failing, program, poll.error);
 			return;
 		}
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- a history poll is only planned when mailHistoryId is a valid numeric cursor (planPolls)
 		const { hits, historyId } = await gmail.matches(poll.history, filter, program.mailHistoryId!);
 		// The row can change while the poll is in flight — a disable,
 		// delete, or filter edit that landed mid-poll wins over this

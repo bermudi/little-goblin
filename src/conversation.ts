@@ -78,6 +78,7 @@ export function commitConfigWithAppSettings(
 	let renamed = 0;
 	store.db.transaction(() => {
 		for (const id of store.listAppConversationIds()) {
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- id was just listed from this store inside the same synchronous transaction
 			const row = store.get(id)!;
 			const ref = row.model ?? previous.model;
 			const thinking = (row.thinking ?? previous.thinking) as ThinkingLevel;
@@ -354,6 +355,7 @@ export function openStore(dbPath: string): ConversationStore {
 			const existing = qGet.get(id);
 			if (existing) {
 				if (addr.kind === "app" && defaults) initializeSettings(id, defaults);
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- existing was just fetched by this id above and nothing deletes it in between
 				return toConversation(qGet.get(id)!);
 			}
 			// Fillers — channelOf routes on the prefix, never these columns.
@@ -482,6 +484,7 @@ export function openStore(dbPath: string): ConversationStore {
 			const event = qLastActivity.get(id);
 			const roll = qDmRoll.get(conv.chat_id);
 			const selectedAt = roll?.current_id === id ? roll.selected_at : null;
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- the array just above has three elements, so at(-1) is present
 			return [conv.created_at, event?.created_at ?? "", selectedAt ?? ""].sort().at(-1)!;
 		},
 

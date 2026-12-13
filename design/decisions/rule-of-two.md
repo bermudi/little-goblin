@@ -1,6 +1,6 @@
 # Code enforces the Rule of Two
 
-**Status:** Decided by the operator, 2026-12-01 ([rulings][rulings]); build rulings 2026-12-02 and 2026-12-12 ([build rulings][build-rulings]). Not shipped.
+**Status:** Decided by the operator, 2026-12-01 ([rulings][rulings]); build rulings 2026-12-02, 2026-12-12 and 2026-12-13 ([build rulings][build-rulings], [sign-off][signoff]). Not shipped.
 
 ## Context
 
@@ -354,12 +354,13 @@ the conversation and time that wrote it.
   a bot its instructions and, only when the bot has a folder, its
   `MEMORY.md`. An untrusted or unknown input marks the new chat before
   its first model call. Under "unknown = untrusted" every chat starts
-  marked until those inputs have trusted records. An operator-only
-  review screen that trusts the exact reviewed version (bound to its
-  hash) is a proposal waiting on product sign-off. Trusting prompt
-  inputs does not clear other untrusted inputs or an existing chat's
-  mark. Until this is settled, the gate ships only with the approval
-  card, and nothing deploys.
+  marked until those inputs have trusted records. The only way to make
+  one trusted is an operator-only review screen in the app (ruling 14):
+  it shows the exact current version of each prompt input, and a trust
+  tap binds a trusted record to that version's hash. A changed version
+  has a new hash and is untrusted again. Nothing is trusted at launch,
+  and an approved write never adds trust. Trusting prompt inputs does
+  not clear other untrusted inputs or an existing chat's mark.
 
 ### Action requests
 
@@ -398,21 +399,16 @@ the rule, and code classifies each `act` and `launch` before dispatch.
 
 - **Runs on its own:** only what code can prove is a read, with the data
   it sends and any redirect bounded: `inspect`, `screenshot`, and inputs
-  with no page effect.
-- **Needs a request:** everything else, when the exact action can be
-  shown for review: the operation, the element's role and name, the page
-  host and a fresh frame. If it cannot be shown exactly, the child stops
-  and the operator takes control (#863).
-- **Allowed site:** after a sign-in, the host of the Pass login that was
-  used, and its subdomains.
-
-Open, waiting on the operator (2026-12-12): which navigation counts as a
-proven read on the allowed site after sign-in (the ruling allows
-navigating and reading there), and what the child may do before sign-in.
-Proposals on the table: one proven-read rule before and after sign-in,
-with no blanket exemption for same-site links, clicks or scrolling. A link
-follow is a proven read only if code bounds its target, the data it
-carries and its redirects.
+  with no page effect. A link on the same site is not proof by itself.
+- **Needs a request:** sending data or changing state, when the exact
+  action can be shown for review: the operation, the element's role and
+  name, the page host and a fresh frame.
+- **Stops for takeover:** an action whose effect code cannot bound. The
+  child stops, and the operator takes control (#863).
+- **Same rule everywhere** (ruling 13): before sign-in, after sign-in and
+  on sites with no sign-in. After a sign-in, the allowed site also limits
+  where the browser may go: the host of the Pass login that was used, and
+  its subdomains.
 
 ### Sign-in card
 
@@ -480,8 +476,8 @@ The operator ruled on 2026-12-01 ([rulings][rulings]).
 7. **Walled-off reader hand-back (later):** checked facts only, built when
    a recurring errand needs it.
 
-Build rulings, 2026-12-02 and 2026-12-12 ([build rulings][build-rulings],
-[sign-in][signin-rulings]):
+Build rulings, 2026-12-02 to 2026-12-13 ([build rulings][build-rulings],
+[sign-in][signin-rulings], [sign-off][signoff]):
 
 8. **Order:** the gate first, then the approval card. Nothing deploys
    until both have merged.
@@ -497,6 +493,13 @@ Build rulings, 2026-12-02 and 2026-12-12 ([build rulings][build-rulings],
     2FA codes get a second card. After sign-in the browser navigates and
     reads the approved site on its own; actions that change account
     state, send data or create commitments ask. Code enforces it.
+13. **Browser safety rule** is the same before sign-in, after sign-in and
+    with no sign-in: automatic only where code proves a bounded read;
+    ask before sending data or changing state; stop for takeover when
+    the effect cannot be bounded. Same site is not proof.
+14. **Prompt-input review screen** (operator-only, in the app): trust
+    binds to the exact reviewed version. No trust at launch, none carried
+    to changed versions, none from approving a write.
 
 ## Rejected alternatives
 
@@ -525,3 +528,4 @@ Build rulings, 2026-12-02 and 2026-12-12 ([build rulings][build-rulings],
 [gmail]: https://github.com/bermudi/little-goblin/issues/1037
 [build-rulings]: https://github.com/bermudi/little-goblin/issues/1012#issuecomment-7663716356
 [signin-rulings]: https://github.com/bermudi/little-goblin/issues/1017#issuecomment-7663716682
+[signoff]: https://github.com/bermudi/little-goblin/issues/1012#issuecomment-7663851958

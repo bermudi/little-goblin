@@ -30,26 +30,26 @@ function rig(pass: SetupOptions["taskSecrets"], makeTools?: SetupOptions["makeTo
 		...(makeTools === undefined ? {} : { makeTools }),
 	});
 	const conv = app.store.resolve(appAddress("weather"), "/");
-	const chat = async (id: string, text: string) => {
+	const chat = async (id: string, text: string, target = conv) => {
 		expect((await app.call("/api/app/chat", post({
-			conversationId: conv.id,
+			conversationId: target.id,
 			message: { id, role: "user", parts: [{ type: "text", text }] },
 		}))).status).toBe(202);
 	};
-	const request = async (messageId: string) => {
+	const request = async (messageId: string, target = conv) => {
 		const before = await (await app.call("/api/app/attention")).json() as AppAttentionResponse;
 		model.script(
 			{ kind: "reply", parts: [{ type: "tool-call", toolName: "request_secret", input: { name: "Weather service" } }] },
 			{ kind: "reply", parts: [{ type: "text", text: "Waiting for the secure form." }] },
 		);
-		await chat(messageId, "Connect weather.");
-		await waitUntil(() => !app.runtime.busy(conv.id), "key request turn settles");
+		await chat(messageId, "Connect weather.", target);
+		await waitUntil(() => !app.runtime.busy(target.id), "key request turn settles");
 		const attention = await (await app.call("/api/app/attention")).json() as AppAttentionResponse;
 		const request = attention.items.find((item) => item.kind === "task-secret" &&
 			!before.items.some((existing) => existing.id === item.id));
-		expect(request?.target).toEqual({ kind: "conversation", conversationId: conv.id });
+		expect(request?.target).toEqual({ kind: "conversation", conversationId: target.id });
 		const id = z.uuid().parse(request?.id.slice("task-secret:".length));
-		return `/api/app/task-secrets/${id}?conversationId=${encodeURIComponent(conv.id)}`;
+		return `/api/app/task-secrets/${id}?conversationId=${encodeURIComponent(target.id)}`;
 	};
 	return {
 		...app, model, conv, chat, request,
@@ -114,14 +114,15 @@ test("private keys resume as distinct references and reach only the command; rea
 		const entry = { argv: ["login", "goblin-task"], goblinHome: true, protonPass: false };
 		expect(ledger).toEqual([entry, entry, entry]);
 
-		const path2 = await app.request("request-2");
+		const followupConv = app.store.resolve(appAddress("weather-followup"), "/");
+		const path2 = await app.request("request-2", followupConv);
 		const key2 = makeKey();
 		app.model.script({ kind: "reply", parts: [{ type: "text", text: "The second reference is ready." }] });
 		expect(await (await app.call(path2, post({ action: "submit", value: key2 }))).json()).toEqual({ state: "saved" });
-		await waitUntil(() => app.model.calls() === 6 && !app.runtime.busy(app.conv.id), "second reference wakes the same chat");
+		await waitUntil(() => app.model.calls() === 6 && !app.runtime.busy(followupConv.id), "second reference wakes the follow-up chat");
 		const ref2 = z.string().parse(app.model.requests()[5]?.match(reference)?.at(-1));
 		expect(ref2 === ref).toBe(false);
-		expect(JSON.stringify(app.store.history(app.conv.id)).includes(ref2)).toBe(true);
+		expect(JSON.stringify(app.store.history(followupConv.id)).includes(ref2)).toBe(true);
 
 		const command = `env -i PATH="$PATH" PROTON_PASS_SESSION_DIR="$PWD/pass-cli-task" ` +
 			`PROTON_PASS_AGENT_REASON="Test the saved API key references" FIRST_KEY='${ref}' SECOND_KEY='${ref2}' ` +
@@ -132,16 +133,17 @@ test("private keys resume as distinct references and reach only the command; rea
 			{ kind: "reply", parts: [{ type: "tool-call", toolName: "bash", input: { command } }] },
 			{ kind: "reply", parts: [{ type: "text", text: "Done." }] },
 		);
-		await app.chat("use-keys", "Use both saved references.");
-		await waitUntil(() => app.model.calls() === 8 && !app.runtime.busy(app.conv.id), "key consumer finishes");
-		expect(app.model.requests()[6]?.includes(ref)).toBe(true);
-		expect(app.model.requests()[6]?.includes(ref2)).toBe(true);
-		expect(app.model.requests()[7]?.includes("Command used both references.")).toBe(true);
+		const commandConv = app.store.resolve(appAddress("weather-command"), "/");
+		await app.chat("use-keys", "Use both saved references.", commandConv);
+		await waitUntil(() => app.model.calls() === 8 && !app.runtime.busy(commandConv.id), "key consumer finishes");
+		expect(app.model.requests().some((request) => request.includes(ref) && request.includes(ref2))).toBe(true);
+		expect(app.model.requests().some((request) => request.includes("Command used both references."))).toBe(true);
 		expect(readFileSync(join(state, "consumed-hashes"), "utf8") === JSON.stringify([digest(key), digest(key2)])).toBe(true);
 
 		const values = [key, key2];
 		for (const failureMode of ["failed", "echo"]) {
-			const path = await app.request(`request-${failureMode}`);
+			const failureConv = app.store.resolve(appAddress(`weather-${failureMode}`), "/");
+			const path = await app.request(`request-${failureMode}`, failureConv);
 			const value = makeKey();
 			values.push(value);
 			writeFileSync(mode, failureMode);
@@ -155,12 +157,12 @@ test("private keys resume as distinct references and reach only the command; rea
 		expect(readFileSync(cliLog, "utf8").match(/^create Weather service /gm)).toHaveLength(4);
 		expect(app.model.calls()).toBe(12);
 
-		const chat = await app.call("/api/app/conversations/weather/messages");
+		const chat = await app.call("/api/app/conversations/weather-command/messages");
 		expect(chat.status).toBe(200);
 		const chatBody = await chat.text();
 		expect(chatBody.includes("Use both saved references.")).toBe(true);
 		const appLog = readFileSync(log, "utf8");
-		for (const text of [chatBody, ...app.model.callOptions(), JSON.stringify(app.store.history(app.conv.id)),
+		for (const text of [chatBody, ...app.model.callOptions(), JSON.stringify(app.store.history(commandConv.id)),
 			appLog, readFileSync(cliLog, "utf8")]) {
 			for (const value of values) expect(text.includes(value)).toBe(false);
 		}

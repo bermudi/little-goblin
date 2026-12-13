@@ -9,7 +9,7 @@ import { Runtime, userMessage } from "../runtime.ts";
 import { claudeScript } from "../testkit/turn-script-claude.ts";
 import { sdkScript } from "../testkit/turn-script-sdk.ts";
 import type { ScriptCall, ScriptedModel } from "../testkit/turn-script.ts";
-import { deferred, RecordingSink, tmpDb, useHome, waitUntil } from "../testkit.ts";
+import { deferred, policyForTestTools, RecordingSink, tmpDb, useHome, waitUntil } from "../testkit.ts";
 import { openTurnJournal, type TurnJournal } from "../turn-journal.ts";
 import { appendInterruptedProgress } from "./unlanded-progress.ts";
 import { aiSdkEngine } from "./ai-sdk-engine.ts";
@@ -121,6 +121,7 @@ function engineRig(model: ScriptedModel): EngineRig {
 		store,
 		buildStep: () => model.step(),
 		turnJournal: journal,
+		policyOf: policyForTestTools(["echo", "whoami", "wait"]),
 	});
 	const toolHold: EngineRig["toolHold"] = { current: null };
 	runtime.mount({ makeTools: () => rigTools(toolHold) });

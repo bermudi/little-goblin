@@ -74,7 +74,7 @@ export const sandboxTool = (deps: SandboxToolDeps) =>
 		description:
 			"Run things in a disposable Linux sandbox — one container per conversation, kept until reset or idle. This is NOT the host: nothing here touches the operator's machine, files, or services, and no host filesystem is shared — files cross only via import/export. You are root inside. The default image is alpine (apk add to install). Network is OFF until enabled; when on, the sandbox reaches the internet AND the operator's LAN/tailnet — the pattern for untrusted code is: enable → download → disable → run it. exec runs /bin/sh -c; state (installed packages, files under /work and everywhere) persists between calls until reset or the idle reap.",
 		input: sandboxInputSchema,
-		execute: async (raw, { abortSignal }) => {
+		execute: async (raw, context) => {
 			const parsed = actionSchema.safeParse(raw);
 			if (!parsed.success) {
 				const issue = parsed.error.issues[0];
@@ -85,16 +85,21 @@ export const sandboxTool = (deps: SandboxToolDeps) =>
 				};
 			}
 			const input = parsed.data;
-			abortSignal?.throwIfAborted();
+			context.abortSignal?.throwIfAborted();
 			const conv = deps.conversation;
 			try {
 				switch (input.action) {
 					case "exec": {
-						const { result, note } = await deps.sandboxes.exec(conv, input.command, {
+						const exec = deps.sandboxes.execNetworkOff;
+						if (exec === undefined) {
+							return { error: "this call's effects can't be bounded; the operator must do it" };
+						}
+						const { result, note } = await exec.call(deps.sandboxes, conv, input.command, {
 							timeoutMs: Math.min(input.timeout_ms ?? DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS),
 							maxOutput: MAX_OUTPUT,
-							...(abortSignal ? { abortSignal } : {}),
+							...(context.abortSignal ? { abortSignal: context.abortSignal } : {}),
 						});
+						context?.noteRead?.({ trust: "untrusted", origins: ["sandbox"] });
 						const combined = result.stdout + result.stderr;
 						const tail = truncateTail(combined, MAX_OUTPUT);
 						const truncated = result.truncated || tail.truncated;
@@ -109,13 +114,13 @@ export const sandboxTool = (deps: SandboxToolDeps) =>
 					case "import": {
 						const stage = await mkdtemp(join(tmpdir(), "goblin-sbx-imp-"));
 						try {
-							abortSignal?.throwIfAborted();
+							context.abortSignal?.throwIfAborted();
 							const source = readImport(deps.workspace, input.from);
 							if ("error" in source) return { error: `import ${source.error}` };
 							const staged = join(stage, basename(source.path));
 							await writeFile(staged, source.data);
 							const { note } = await deps.sandboxes.cpIn(conv, staged, input.to, {
-								...(abortSignal ? { abortSignal } : {}),
+								...(context.abortSignal ? { abortSignal: context.abortSignal } : {}),
 							});
 							return { imported: input.to, ...(note !== undefined ? { note } : {}) };
 						} finally {
@@ -127,9 +132,9 @@ export const sandboxTool = (deps: SandboxToolDeps) =>
 						const early = resolveExport(deps.workspace, rel);
 						if ("error" in early) return { error: early.error };
 						const { data, note } = await deps.sandboxes.catFile(conv, input.from, {
-							...(abortSignal ? { abortSignal } : {}),
+							...(context.abortSignal ? { abortSignal: context.abortSignal } : {}),
 						});
-						abortSignal?.throwIfAborted();
+						context.abortSignal?.throwIfAborted();
 						const written = writeExportBytes(deps.workspace, rel, data);
 						if ("error" in written) return { error: written.error };
 						return {
@@ -140,7 +145,7 @@ export const sandboxTool = (deps: SandboxToolDeps) =>
 					}
 					case "network": {
 						const { note } = await deps.sandboxes.setNetwork(conv, input.enabled, {
-							...(abortSignal ? { abortSignal } : {}),
+							...(context.abortSignal ? { abortSignal: context.abortSignal } : {}),
 						});
 						return {
 							enabled: input.enabled,
@@ -155,7 +160,7 @@ export const sandboxTool = (deps: SandboxToolDeps) =>
 					}
 					case "reset": {
 						const { note } = await deps.sandboxes.reset(conv, input.image, {
-							...(abortSignal ? { abortSignal } : {}),
+							...(context.abortSignal ? { abortSignal: context.abortSignal } : {}),
 						});
 						return { reset: true, ...(note !== undefined ? { note } : {}) };
 					}

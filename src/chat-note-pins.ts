@@ -3,8 +3,13 @@ import { toFtsQuery } from "./conversation-events.ts";
 import { log } from "./log.ts";
 import type { Message } from "./message.ts";
 import { LITTLE_GOBLIN_NOTE_OWNER } from "./note-owner.ts";
+import { z } from "zod";
 
 export const CHAT_NOTE_NOTICE_PART = "data-chat-note-notices";
+export const chatNoteNoticeDataSchema = z.object({
+	text: z.string(),
+	noteIds: z.array(z.string().min(1)).min(1),
+});
 
 interface PinNote {
 	id: string;
@@ -272,8 +277,10 @@ export function openChatNotePins(db: Database) {
 				return message;
 			}
 			const lines: string[] = [];
+			const noteIds = new Set<string>();
 			for (const row of rows.all(conversation)) {
 				const n = pinNote(row);
+				noteIds.add(row.noteId);
 				const samePin = row.sentGeneration === row.generation;
 				const unavailable = row.removed === "unavailable" || n === null;
 				const priorLoss = row.priorLoss > (row.sentGeneration ?? 0)
@@ -309,11 +316,14 @@ export function openChatNotePins(db: Database) {
 			if (lines.length === 0) return message;
 			const part = {
 				type: CHAT_NOTE_NOTICE_PART,
-				data: [
-					"[Chat note updates. Titles, edit descriptions and reasons are note metadata.",
-					...lines,
-					"Use the note tool to read the current text or request a diff.]",
-				].join("\n"),
+				data: {
+					text: [
+						"[Chat note updates. Titles, edit descriptions and reasons are note metadata.",
+						...lines,
+						"Use the note tool to read the current text or request a diff.]",
+					].join("\n"),
+					noteIds: [...noteIds],
+				},
 			} as const;
 			if (stamp.run(JSON.stringify(part), conversation, seq, message.id).changes !== 1) {
 				throw new Error(`Could not save chat note updates for ${conversation} at input ${seq}`);

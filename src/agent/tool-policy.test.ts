@@ -66,3 +66,172 @@ test("unknown (dynamic) tools get the conservative default", () => {
 	expect(policyOf("mcp__x")).toEqual(CONSERVATIVE_POLICY);
 	expect(policyOf("toString")).toEqual(CONSERVATIVE_POLICY);
 });
+
+test("Rule of Two classifications distinguish reads, lookups, actions, and invalid input", () => {
+	expect(policyOf("fetch").rule({ url: "https://example.test" })).toEqual({
+		read: "untrusted",
+		acts: true,
+	});
+	expect(policyOf("search").rule({ query: "x" })).toEqual({
+		read: "untrusted",
+		acts: true,
+	});
+	expect(policyOf("memory_search").rule({}, { destination: "local" })).toEqual({
+		read: "lookup",
+		acts: false,
+	});
+	expect(policyOf("memory_search").rule({}, { destination: "remote" })).toEqual({
+		read: "untrusted",
+		acts: true,
+	});
+	expect(policyOf("memory_reflect").rule({}, { destination: "local" })).toEqual({
+		read: "untrusted",
+		acts: false,
+	});
+	expect(policyOf("memory_reflect").rule({}, { destination: "remote" })).toEqual({
+		read: "untrusted",
+		acts: true,
+	});
+	expect(policyOf("write_file").rule({ path: "x", content: "y" })).toEqual({
+		read: "none",
+		acts: true,
+	});
+	expect(policyOf("note").rule({ action: "read", id: "n1" })).toEqual({
+		read: "lookup",
+		acts: false,
+	});
+	expect(policyOf("note").rule({ action: "replace", id: "n1", body: "x" })).toEqual({
+		read: "none",
+		acts: true,
+	});
+	expect(policyOf("note").rule({ action: "unknown" })).toEqual({
+		read: "untrusted",
+		acts: true,
+	});
+	expect(policyOf("mcp__x").rule({})).toEqual({
+		read: "untrusted",
+		acts: true,
+	});
+	expect(policyOf("vision").rule({}, { destination: "local" })).toEqual({
+		read: "untrusted",
+		acts: false,
+	});
+	expect(policyOf("vision").rule({}, { destination: "remote" })).toEqual({
+		read: "untrusted",
+		acts: true,
+	});
+	expect(policyOf("transcribe").rule({}, { destination: "remote" })).toEqual({
+		read: "untrusted",
+		acts: true,
+	});
+	expect(policyOf("sandbox").rule({ action: "exec" })).toEqual({
+		read: "untrusted",
+		acts: true,
+	});
+	expect(policyOf("sandbox").rule({ action: "import" })).toEqual({
+		read: "none",
+		acts: true,
+	});
+	expect(policyOf("watch").rule({ action: "add", at: "2026-12-13T00:00:00Z" })).toEqual({
+		read: "none",
+		acts: true,
+	});
+	expect(policyOf("watch").rule({ action: "add", pr: { repository: "org/repo", number: 1 } })).toEqual({
+		read: "untrusted",
+		acts: true,
+	});
+	expect(policyOf("delegate").rule({ action: "read" })).toEqual({
+		read: "untrusted",
+		acts: false,
+	});
+	expect(policyOf("delegate").rule({ action: "list" })).toEqual({
+		read: "untrusted",
+		acts: false,
+	});
+	expect(policyOf("agent").rule({ action: "list" })).toEqual({
+		read: "untrusted",
+		acts: false,
+	});
+	expect(policyOf("handover").rule({ action: "list" })).toEqual({
+		read: "none",
+		acts: false,
+	});
+	expect(policyOf("desktop").rule({ action: "list" })).toEqual({
+		read: "none",
+		acts: false,
+	});
+	expect(policyOf("watch").rule({ action: "add", at: "2026-12-12T20:00:00Z" })).toEqual({
+		read: "none",
+		acts: true,
+	});
+	expect(policyOf("watch").rule({ action: "add", pr: { repository: "a/b", number: 1 } })).toEqual({
+		read: "untrusted",
+		acts: true,
+	});
+	expect(policyOf("inspect").rule({})).toEqual({ read: "untrusted", acts: false });
+	expect(policyOf("act").rule({})).toEqual({ read: "none", acts: true });
+	expect(policyOf("launch").rule({})).toEqual({ read: "none", acts: true });
+	expect(policyOf("screenshot").rule({})).toEqual({ read: "untrusted", acts: false });
+	expect(policyOf("ask_operator").rule({})).toEqual({ read: "none", acts: false });
+	expect(policyOf("agent").rule({ action: "read" })).toEqual({ read: "untrusted", acts: false });
+	expect(policyOf("mail").rule({ action: "send" })).toEqual({ read: "none", acts: false });
+	expect(policyOf("mailbox").rule({ action: "search" })).toEqual({
+		read: "untrusted",
+		acts: false,
+	});
+	expect(policyOf("mailbox").rule({ action: "read" })).toEqual({
+		read: "untrusted",
+		acts: false,
+	});
+	expect(policyOf("mailbox").rule({ action: "watch" })).toEqual({ read: "none", acts: true });
+	expect(policyOf("mailbox").rule({ action: "draft" })).toEqual({ read: "none", acts: false });
+	expect(policyOf("bot").rule({ action: "propose" })).toEqual({ read: "none", acts: false });
+	expect(policyOf("program").rule({ action: "create" }, { approvalOnly: true })).toEqual({
+		read: "none",
+		acts: false,
+	});
+	expect(policyOf("program").rule({ action: "update" }, { approvalOnly: true })).toEqual({
+		read: "none",
+		acts: false,
+	});
+	expect(policyOf("program").rule({ action: "hook" }, { approvalOnly: true })).toEqual({
+		read: "none",
+		acts: true,
+	});
+});
+
+test("every action value in each multi-action policy has a bounded classification", () => {
+	const cases: Array<{ tool: string; actions: string[] }> = [
+		{ tool: "agent", actions: ["spawn", "list", "read", "send", "stop"] },
+		{ tool: "ask", actions: ["open", "list", "close"] },
+		{ tool: "bot", actions: ["propose"] },
+		{ tool: "delegate", actions: ["start", "list", "read", "send", "answer", "stop"] },
+		{ tool: "desktop", actions: ["new", "list", "shot", "claim", "release", "handoff", "reserve", "network", "import", "export", "destroy"] },
+		{ tool: "handover", actions: ["list", "send"] },
+		{ tool: "history_search", actions: ["search", "context"] },
+		{ tool: "mail", actions: ["send"] },
+		{ tool: "mailbox", actions: ["search", "read", "watch", "draft"] },
+		{ tool: "note", actions: ["list", "read", "create", "append", "replace", "replace_range", "history", "diff"] },
+		{ tool: "program", actions: ["list", "create", "update", "delete", "toggle", "hook", "review"] },
+		{ tool: "sandbox", actions: ["exec", "import", "export", "network", "reset"] },
+		{ tool: "watch", actions: ["add", "list", "cancel"] },
+	];
+
+	for (const { tool, actions } of cases) {
+		for (const action of actions) {
+			const input = { action };
+			const rule = policyOf(tool).rule(input);
+			const shouldBeMixed =
+				(tool === "watch" && action === "add") ||
+				(tool === "sandbox" && action === "exec");
+			expect(rule.read === "untrusted" && rule.acts, `${tool}.${action} classification`)
+				.toBe(shouldBeMixed);
+		}
+	}
+	for (const action of ["start", "send", "answer", "stop"]) {
+		expect(policyOf("delegate").rule({ action })).toEqual({ read: "none", acts: true });
+	}
+	for (const action of ["open", "close"]) {
+		expect(policyOf("ask").rule({ action })).toEqual({ read: "none", acts: true });
+	}
+});

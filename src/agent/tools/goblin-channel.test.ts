@@ -5,11 +5,13 @@ import { openStore } from "../../conversation.ts";
 import { setLogFile } from "../../log.ts";
 import { openNotes } from "../../notes.ts";
 import { fenceTools } from "../../turn/tool-fence.ts";
+import { openSources } from "../../sources.ts";
 import { useHome, waitUntil } from "../../testkit.ts";
 import { noteTool } from "./note.ts";
 import { bashTool } from "./bash.ts";
 import { withGoblinCommands } from "./goblin-channel.ts";
 import { declarationsOf } from "../tool-declarations.ts";
+import { policyOf as realPolicyOf } from "../tool-policy.ts";
 
 setLogFile("/dev/null");
 
@@ -30,8 +32,9 @@ function setup(
 	const home = useHome("goblin-command-test-");
 	mkdirSync(join(home, "state"), { recursive: true });
 	const store = openStore(join(home, "state", "goblin.sqlite"));
+	const conversation = store.resolve({ kind: "dm", chatId: 1234 }, "/tmp");
 	const notes = openNotes(store);
-	const note = noteTool({ notes, conversation: "test" });
+	const note = noteTool({ notes, conversation: conversation.id });
 	const tools = {
 		bash: bashTool("/tmp", "/tmp", { commands: true }),
 		...(allowed ? {
@@ -67,10 +70,15 @@ function setup(
 	withGoblinCommands(tools);
 	const fenced = fenceTools({
 		tools,
-		convId: "test",
+		convId: conversation.id,
 		epoch: 1,
 		journal: undefined,
 		checkAuthority,
+		sources: openSources(store.db),
+		policyOf: (name) => ({
+			...realPolicyOf(name),
+			rule: () => ({ read: "none", acts: false }),
+		}),
 	});
 	return {
 		bash: fenced.bash as { execute(input: unknown, context: never): Promise<unknown> },

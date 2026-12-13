@@ -26,6 +26,7 @@ describe("boot delivery", () => {
 		const runtime = {
 			accepting: () => true,
 			isAdmitted: () => false,
+			markOutside: () => {},
 			submitPersisted: (conversation: { id: string }) => {
 				submitted.push(conversation.id);
 				return true;

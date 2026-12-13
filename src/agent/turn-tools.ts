@@ -52,6 +52,8 @@ import type { Handovers } from "../handovers.ts";
 import { handoverTool } from "./tools/handover.ts";
 import { LITTLE_GOBLIN_BOT_ID } from "../bots.ts";
 import type { GitHub } from "../github.ts";
+import type { SourceStore } from "../sources.ts";
+import { transcriptionChainIsLocal } from "./transcribe.ts";
 
 // Anything deciding "does this tool slot exist" is a dep here; the
 // decision itself lives in makeTurnTools, not boot().
@@ -60,6 +62,7 @@ export interface TurnToolsDeps {
 	configRef: ConfigRef;
 	auth: AuthStore;
 	store: ConversationStore;
+	sources: SourceStore;
 	notes: NoteStore;
 	programs: ProgramsStore;
 	botProposals?: BotProposals;
@@ -124,6 +127,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 		configRef,
 		auth,
 		store,
+		sources,
 		notes,
 		programs,
 		botProposals,
@@ -174,6 +178,8 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 			cwd: workdir,
 			bashDescriptionCwd,
 			...(context !== undefined ? { contextFill: context.contextFill } : {}),
+			sources,
+			conversationId: conv.id,
 			legacyFileTools: frozen.fileToolsLegacy,
 			commands: configRef.current.commands !== undefined,
 			...(deps.noteSkillRead !== undefined || deps.noteSkillWrite !== undefined
@@ -241,6 +247,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 							budget: memory.config.reflectBudget,
 							timeoutMs: memory.config.reflectTimeoutMs,
 						},
+						sources,
 						// Live flag: a mid-turn exclusion stops the next
 						// memory call without fencing the running turn.
 						isExcluded: () =>
@@ -251,12 +258,12 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 				: undefined,
 			// fetch is local (always on), search behind its config block.
 			web: { configRef, auth },
-			// Codex conversations swap local search for the hosted
-			// web_search unless the provider parks it off.
-			hostedSearch: provider?.kind === "codex" && provider.webSearch !== "off"
-				? { externalWebAccess: provider.webSearch === "live" }
+			transcribe: configRef.current.transcription !== undefined
+				? {
+						transcribe,
+						isLocal: () => transcriptionChainIsLocal(configRef.current.transcription),
+					}
 				: undefined,
-			transcribe: configRef.current.transcription !== undefined ? { transcribe } : undefined,
 			// Boot fixtures under a live gate.
 			delegate,
 			// Only the approval gate's request closure — the send credential lives behind the taps.
@@ -276,6 +283,8 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 			history: {
 				store,
 				conversationId: conv.id,
+				historyTrusted: (conversationId, seq) =>
+					sources.historyTrusted(conversationId, seq),
 				isExcluded: () => store.get(conv.id)?.memoryExcluded ?? conv.memoryExcluded,
 				botIdFor: (id) => {
 					const direct = store.bots.membership(id);
@@ -289,6 +298,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 				notes, conversation: conv.id,
 				editHistory: frozen.noteHistory,
 				legacyDeclaration: frozen.noteLegacy,
+				sources,
 			},
 			// Threads are process-global; a model change drops them on the next call.
 			vision: visionDepsFor(conv),

@@ -8,6 +8,9 @@
 // Unknown names (dynamic/foreign tools; none exist today) get CONSERVATIVE:
 // replay-unsafe, untrusted, not scriptable, not offered to any guest.
 
+import { z } from "zod";
+import type { ToolPolicyContext } from "../tool.ts";
+
 export interface ToolPolicy {
 	// "safe": a re-asked call after a crash/resume may simply execute again
 	// (the observed value is only meaningful fresh). "unsafe": potentially
@@ -24,7 +27,30 @@ export interface ToolPolicy {
 	guestSandbox: boolean;
 	// Mounted on guest-channel turns for a non-sandbox persona.
 	guestChannel: boolean;
+	rule(input: unknown, context?: ToolPolicyContext): ToolRule;
 }
+
+export interface ToolRule {
+	read: "none" | "untrusted" | "lookup";
+	acts: boolean;
+}
+
+const NONE: ToolRule = { read: "none", acts: false };
+const FAIL_CLOSED: ToolRule = { read: "untrusted", acts: true };
+const actionInput = z.object({ action: z.string().min(1) }).passthrough();
+
+const fixedRule = (rule: ToolRule) => (_input: unknown): ToolRule => rule;
+const actionRule = (
+	actions: Record<string, ToolRule>,
+	fallback: ToolRule = FAIL_CLOSED,
+) => (input: unknown): ToolRule => {
+	const parsed = actionInput.safeParse(input);
+	return parsed.success ? (actions[parsed.data.action] ?? fallback) : FAIL_CLOSED;
+};
+const sourceLookup: ToolRule = { read: "lookup", acts: false };
+const untrustedRead: ToolRule = { read: "untrusted", acts: false };
+const action: ToolRule = { read: "none", acts: true };
+const boundedOutsideAction: ToolRule = { read: "untrusted", acts: true };
 
 export const CONSERVATIVE_POLICY: ToolPolicy = {
 	replay: "unsafe",
@@ -34,6 +60,7 @@ export const CONSERVATIVE_POLICY: ToolPolicy = {
 	command: false,
 	guestSandbox: false,
 	guestChannel: false,
+	rule: () => FAIL_CLOSED,
 };
 
 const BASE: ToolPolicy = {
@@ -44,6 +71,7 @@ const BASE: ToolPolicy = {
 	command: false,
 	guestSandbox: false,
 	guestChannel: true,
+	rule: () => FAIL_CLOSED,
 };
 
 const P = (over: Partial<ToolPolicy>): ToolPolicy => ({ ...BASE, ...over });
@@ -85,43 +113,154 @@ export const TOOL_NAMES = [
 export type ToolName = (typeof TOOL_NAMES)[number];
 
 export const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
-	read_file: P({ scriptable: true }),
-	write_file: P({ scriptable: true }),
-	edit_file: P({ scriptable: true }),
-	bash: P({ scriptable: true, composes: true }),
-	speak: P({ guestChannel: false, command: true }),
-	transcribe: P({ scriptable: true, command: true }),
-	vision: P({}),
-	generate_image: P({ guestChannel: false }),
-	program: P({ guestChannel: false, command: true }),
-	bot: P({ guestChannel: false }),
-	watch: P({ command: true }),
-	post: P({ guestChannel: false, command: true }),
-	delegate: P({ guestChannel: false }),
-	mail: P({ guestChannel: false, command: true }),
-	mailbox: P({ guestChannel: false, output: "untrusted" }),
-	send_file: P({ guestChannel: false }),
-	artifact: P({ scriptable: true }),
-	memory_search: P({ replay: "safe", scriptable: true, guestChannel: false, command: true }),
-	memory_reflect: P({ guestChannel: false, command: true }),
-	fetch: P({ output: "untrusted", scriptable: true }),
-	search: P({ output: "untrusted", scriptable: true, guestSandbox: true }),
+	read_file: P({ scriptable: true, rule: fixedRule(sourceLookup) }),
+	write_file: P({ scriptable: true, rule: fixedRule(action) }),
+	edit_file: P({ scriptable: true, rule: fixedRule(action) }),
+	bash: P({
+		scriptable: true, composes: true,
+		rule: fixedRule(boundedOutsideAction),
+	}),
+	speak: P({ guestChannel: false, command: true, rule: fixedRule(action) }),
+	transcribe: P({
+		scriptable: true, command: true,
+		rule: (_input, context) => ({ read: "untrusted", acts: context?.destination !== "local" }),
+	}),
+	vision: P({
+		rule: (_input, context) => ({ read: "untrusted", acts: context?.destination !== "local" }),
+	}),
+	generate_image: P({ guestChannel: false, rule: fixedRule(action) }),
+	program: P({
+		guestChannel: false, command: true,
+		rule: (input, context) => {
+			const parsed = z.object({
+				action: z.enum(["list", "create", "update", "delete", "toggle", "hook", "review"]),
+			}).passthrough().safeParse(input);
+			if (!parsed.success) return FAIL_CLOSED;
+			if (parsed.data.action === "list") return untrustedRead;
+			if (
+				(parsed.data.action === "create" || parsed.data.action === "update") &&
+				context?.approvalOnly === true
+			) return NONE;
+			return action;
+		},
+	}),
+	bot: P({ guestChannel: false, rule: actionRule({ propose: NONE }) }),
+	watch: P({
+		command: true,
+		rule: (input) => {
+			const parsed = actionInput.safeParse(input);
+			if (!parsed.success) return FAIL_CLOSED;
+			if (parsed.data.action === "list") return untrustedRead;
+			if (parsed.data.action === "cancel") return action;
+			if (parsed.data.action === "add") {
+				const details = z.object({ at: z.string().optional() }).passthrough().safeParse(input);
+				return details.success && details.data.at !== undefined ? action : boundedOutsideAction;
+			}
+			return FAIL_CLOSED;
+		},
+	}),
+	post: P({ guestChannel: false, command: true, rule: fixedRule(action) }),
+	delegate: P({
+		guestChannel: false,
+		rule: actionRule({
+			start: action,
+			list: untrustedRead,
+			read: untrustedRead,
+			send: action,
+			answer: action,
+			stop: action,
+		}),
+	}),
+	mail: P({ guestChannel: false, command: true, rule: actionRule({ send: NONE }) }),
+	mailbox: P({
+		guestChannel: false, output: "untrusted",
+		rule: actionRule({
+			search: untrustedRead,
+			read: untrustedRead,
+			watch: action,
+			draft: NONE,
+		}),
+	}),
+	send_file: P({ guestChannel: false, rule: fixedRule(action) }),
+	artifact: P({ scriptable: true, rule: fixedRule(action) }),
+	memory_search: P({
+		replay: "safe", scriptable: true, guestChannel: false, command: true,
+		rule: (_input, context) => context?.destination === "local"
+			? sourceLookup
+			: { read: "untrusted", acts: true },
+	}),
+	memory_reflect: P({
+		guestChannel: false, command: true,
+		rule: (_input, context) => context?.destination === "local"
+			? untrustedRead
+			: { read: "untrusted", acts: true },
+	}),
+	fetch: P({ output: "untrusted", scriptable: true, rule: fixedRule(boundedOutsideAction) }),
+	search: P({ output: "untrusted", scriptable: true, guestSandbox: true, rule: fixedRule(boundedOutsideAction) }),
 	// Provider-executed (codex hosted search): the model runs it, so a script
 	// cannot call it; guests keep it exactly like local search.
-	web_search: P({ output: "untrusted", guestSandbox: true }),
-	history_search: P({ replay: "safe", scriptable: true, guestChannel: false, command: true }),
-	note: P({ guestChannel: false, command: true }),
-	sandbox: P({ scriptable: true }),
-	desktop: P({ guestChannel: false }),
-	ui: P({}),
-	ask: P({ guestChannel: false }),
-	request_secret: P({ guestChannel: false }),
-	handover: P({ guestChannel: false }),
-	script: P({ composes: true }),
+	web_search: P({ output: "untrusted", guestSandbox: true, rule: fixedRule(untrustedRead) }),
+	history_search: P({
+		replay: "safe", scriptable: true, guestChannel: false, command: true,
+		rule: actionRule({ search: sourceLookup, context: sourceLookup }),
+	}),
+	note: P({
+		guestChannel: false, command: true,
+		rule: actionRule({
+			list: sourceLookup, read: sourceLookup, history: sourceLookup, diff: sourceLookup,
+			create: action, append: action, replace: action, replace_range: action,
+		}),
+	}),
+	sandbox: P({
+		scriptable: true,
+		rule: actionRule({
+			exec: boundedOutsideAction,
+			import: action,
+			export: action,
+			network: action,
+			reset: action,
+		}),
+	}),
+	desktop: P({
+		guestChannel: false,
+		rule: actionRule({
+			list: NONE, shot: untrustedRead,
+			new: action, claim: action, release: action, handoff: action, reserve: action,
+			network: action, import: action, export: action, destroy: action,
+		}),
+	}),
+	ui: P({ rule: fixedRule(action) }),
+	ask: P({
+		guestChannel: false,
+		rule: actionRule({ open: action, list: untrustedRead, close: action }),
+	}),
+	request_secret: P({ guestChannel: false, rule: fixedRule(action) }),
+	handover: P({
+		guestChannel: false, rule: actionRule({ list: NONE, send: action }),
+	}),
+	script: P({ composes: true, rule: fixedRule(NONE) }),
+};
+
+const agentRule = actionRule({
+	list: untrustedRead,
+	read: untrustedRead,
+	spawn: action,
+	send: action,
+	stop: action,
+});
+
+export const EXTRA_POLICY: Record<string, ToolPolicy> = {
+	agent: P({ guestChannel: false, rule: agentRule }),
+	inspect: P({ rule: fixedRule(untrustedRead) }),
+	act: P({ rule: fixedRule(action) }),
+	launch: P({ rule: fixedRule(action) }),
+	screenshot: P({ rule: fixedRule(untrustedRead) }),
+	ask_operator: P({ rule: fixedRule(NONE) }),
 };
 
 export function policyOf(name: string): ToolPolicy {
-	return Object.hasOwn(TOOL_POLICY, name) ? TOOL_POLICY[name as ToolName] : CONSERVATIVE_POLICY;
+	if (Object.hasOwn(TOOL_POLICY, name)) return TOOL_POLICY[name as ToolName];
+	return Object.hasOwn(EXTRA_POLICY, name) ? EXTRA_POLICY[name]! : CONSERVATIVE_POLICY;
 }
 
 export function toolLogArgument(name: string, input: unknown): string {

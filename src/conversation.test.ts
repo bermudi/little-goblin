@@ -25,6 +25,7 @@ import { tmpDb } from "./testkit.ts";
 import { openWakeStore } from "./wake-store.ts";
 import { openWindowCapture } from "./window-capture.ts";
 import { makeAsks } from "./asks.ts";
+import { openSources } from "./sources.ts";
 
 const msg = (text: string): Message => ({
 	id: "m1",
@@ -989,6 +990,23 @@ describe("forkToApp (Spin-off)", () => {
 });
 
 describe("forkToApp (branch)", () => {
+	test("a branch copies the source mark and origins", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		try {
+			const src = app(store, "marked-branch-source");
+			store.append(src.id, [msg("outside content")]);
+			const sources = openSources(store.db);
+			sources.markConversation(src.id, ["fetch"]);
+			const branch = store.forkToApp(src.id, "marked-branch-copy", "/w", null, undefined, {
+				throughSeq: 1,
+			});
+			expect(sources.isMarked(branch.id)).toBe(true);
+			expect(sources.originsOf(branch.id)).toEqual(["fetch"]);
+		} finally {
+			store.close();
+		}
+	});
+
 	const user = (id: string, text: string): Message => ({
 		id,
 		role: "user",

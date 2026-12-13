@@ -58,6 +58,7 @@ export function setup(
 		model?: LanguageModel;
 		scriptedModel?: ScriptedModel;
 		makeTools?: TurnToolMaker;
+		policyOf?: ConstructorParameters<typeof Runtime>[0]["policyOf"];
 		compaction?: ConstructorParameters<typeof Runtime>[0]["compaction"];
 		ask?: { now: () => Date };
 		handovers?: true;
@@ -85,6 +86,7 @@ export function setup(
 		engines: opts.scriptedModel?.engines ?? [aiSdkEngine],
 		store,
 		turnJournal,
+		...(opts.policyOf === undefined ? {} : { policyOf: opts.policyOf }),
 		recordWindow: (conversationId, input) => {
 			windowCapture.record(conversationId, input);
 		},

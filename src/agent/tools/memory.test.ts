@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { HindsightClient } from "../../memory/hindsight.ts";
 import { memorySearchTool } from "./memory.ts";
+import { Database } from "bun:sqlite";
+import { openSources } from "../../sources.ts";
+import { fenceTools } from "../../turn/tool-fence.ts";
 
 const servers: ReturnType<typeof Bun.serve>[] = [];
 afterEach(async () => {
@@ -33,6 +36,62 @@ const deps = (client: HindsightClient, excluded = false) => ({
 });
 
 describe("memory_search tool", () => {
+	test("unknown memory evidence marks; a trusted document record does not", async () => {
+		const db = new Database(":memory:");
+		db.run(`
+			CREATE TABLE conversations (
+				id TEXT PRIMARY KEY,
+				outside_mark_seq INTEGER,
+				outside_mark_origins TEXT,
+				sources_tracked INTEGER NOT NULL DEFAULT 1
+			)
+		`);
+		db.run("CREATE TABLE events (conversation_id TEXT, seq INTEGER)");
+		db.run("INSERT INTO conversations(id) VALUES ('unknown'), ('trusted'), ('writer')");
+		const sources = openSources(db);
+		const server = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			fetch: () => Response.json({
+				results: [{
+					id: "fact-1",
+					text: "A preference.",
+					document_id: "doc-1",
+				}],
+			}),
+		});
+		try {
+			const client = new HindsightClient({
+				baseUrl: `http://127.0.0.1:${server.port}`,
+				bankId: "g",
+			});
+			const tool = memorySearchTool({ ...deps(client), sources });
+			const run = async (conversation: string) => {
+				const tools = fenceTools({
+					tools: { memory_search: tool },
+					convId: conversation,
+					epoch: 1,
+					journal: undefined,
+					checkAuthority: () => {},
+					sources,
+				});
+				const search = tools.memory_search!;
+				if (!("execute" in search)) throw new Error("memory_search is not executable");
+				return search.execute(
+					{ query: "preference" },
+					{ toolCallId: `memory:${conversation}` },
+				);
+			};
+			await run("unknown");
+			expect(sources.isMarked("unknown")).toBe(true);
+			sources.recordReviewed("memory", "doc-1", "evidence");
+			await run("trusted");
+			expect(sources.isMarked("trusted")).toBe(false);
+		} finally {
+			await server.stop(true);
+			db.close();
+		}
+	});
 	test("deliberate search does not inherit the automatic-recall timeout", async () => {
 		const client = served(async () => {
 			await Bun.sleep(30);

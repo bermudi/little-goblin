@@ -399,6 +399,13 @@ export function makeTranscriber(deps: {
 	};
 }
 
+export function transcriptionChainIsLocal(
+	transcription: Config["transcription"],
+): boolean {
+	return transcription === undefined ||
+		[transcription, ...(transcription.fallbacks ?? [])].every((engine) => engine.kind === "whistle");
+}
+
 // Voice replies need ffmpeg. Keep-profile transcription needs ffprobe on
 // every file and ffmpeg only for segmentation; wav-profile engines
 // (whistle's ogg→wav decode, mimo's wav-only input, onemin's qwen3

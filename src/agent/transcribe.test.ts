@@ -6,10 +6,24 @@ import {
 	transcribeAudio,
 	transcribeChain,
 	transcribeSegmented,
+	transcriptionChainIsLocal,
 	type EngineTranscript,
 	type SpeechEngine,
 } from "./transcribe.ts";
 import { tmpDir } from "../testkit.ts";
+import { transcriptionSchema } from "../config-schema.ts";
+
+test("transcription chain is local only when every configured engine is Whistle", () => {
+	const local = transcriptionSchema.parse({ kind: "whistle" });
+	const remote = transcriptionSchema.parse({ kind: "openai" });
+	const localThenRemote = transcriptionSchema.parse({
+		kind: "whistle",
+		fallbacks: [{ kind: "openai" }],
+	});
+	expect(transcriptionChainIsLocal(local)).toBe(true);
+	expect(transcriptionChainIsLocal(remote)).toBe(false);
+	expect(transcriptionChainIsLocal(localThenRemote)).toBe(false);
+});
 
 const fakeEngine = (
 	text: string,

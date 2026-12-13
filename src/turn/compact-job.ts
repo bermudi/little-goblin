@@ -6,6 +6,7 @@ import { log } from "../log.ts";
 import type { makePrefixFlush, PrefixStep } from "./prefix-summary.ts";
 import type { ClaudeStep } from "../agent/claude-code/mod.ts";
 import type { MemoryTurnDeps } from "../memory/mod.ts";
+import type { SourceStore } from "../sources.ts";
 
 export interface CompactionSeam {
 	modelRef(conv: Conversation): string;
@@ -17,13 +18,14 @@ export interface CompactionSeam {
 		signal: AbortSignal,
 		modelRef: string,
 	): Promise<string>;
-	flush?(conv: Conversation, modelRef: string): Flush | null;
+	flush?(conv: Conversation, modelRef: string, assertAuthority: () => void): Flush | null;
 	prefixFlush?(
 		input: {
 			conv: Conversation;
 			modelRef: string;
 			step: PrefixStep;
 			tools: Parameters<typeof makePrefixFlush>[0]["tools"];
+			sources: SourceStore;
 			hydratedModelOutputTools?: readonly string[];
 			memory?: MemoryTurnDeps;
 			foldCeiling(): number | null;
@@ -76,7 +78,11 @@ export async function runCompactJob(
 		const flush =
 			reason === "overflow"
 				? null
-				: (compaction.flush?.(deps.store.get(conv.id) ?? conv, modelRef) ?? null);
+				: (compaction.flush?.(
+						deps.store.get(conv.id) ?? conv,
+						modelRef,
+						() => deps.checkAuthority(conv.id, epoch),
+					) ?? null);
 		log.info("compaction window", {
 			conversation: conv.id,
 			model: modelRef,

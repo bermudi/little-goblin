@@ -8,6 +8,11 @@ import type { DelegationLifecycle } from "../../delegation-lifecycle.ts";
 import { HcError, type HcRunInfo, type HcDelegation } from "../../hc-delegation.ts";
 import { z } from "zod";
 import { delegateInputSchema, delegateTool, type DelegateToolDeps } from "./delegate.ts";
+import { openStore } from "../../conversation.ts";
+import { openSources } from "../../sources.ts";
+import { fenceTools } from "../../turn/tool-fence.ts";
+import { defineTool } from "../../tool.ts";
+import { tmpDb } from "../../testkit.ts";
 
 
 let dirs: string[] = [];
@@ -126,6 +131,55 @@ const exec = (t: ReturnType<typeof delegateTool>, input: unknown) =>
 	(t as unknown as { execute: (i: unknown) => Promise<unknown> }).execute(input);
 
 describe("delegate tool", () => {
+	test("listing task text marks the chat before a later action", async () => {
+		const h = harness();
+		const convStore = openStore(tmpDb("goblin-delegate-list-"));
+		try {
+			const conversation = convStore.resolve({ kind: "dm", chatId: 82 }, "/w");
+			const sources = openSources(convStore.db);
+			await exec(h.tool, {
+				action: "start",
+				harness: "codex",
+				task: "unknown delegation-authored task instructions",
+			});
+			await h.lifecycle.stopTicker();
+			let writes = 0;
+			const tools = fenceTools({
+				tools: {
+					delegate: h.tool,
+					write_file: defineTool({
+						description: "write",
+						input: z.object({}),
+						execute: () => {
+							writes++;
+							return { ok: true };
+						},
+					}),
+				},
+				convId: conversation.id,
+				epoch: conversation.epoch,
+				journal: undefined,
+				checkAuthority: () => {},
+				sources,
+			});
+			const call = async (name: string, input: unknown) => {
+				const tool = tools[name];
+				if (tool === undefined || !("execute" in tool)) throw new Error(`${name} is not executable`);
+				return tool.execute(input, { toolCallId: name } as never);
+			};
+			const listed = await call("delegate", { action: "list" });
+			expect(JSON.stringify(listed)).toContain("unknown delegation-authored task instruc");
+			expect(sources.isMarked(conversation.id)).toBe(true);
+			expect(await call("write_file", {})).toMatchObject({
+				error: expect.stringContaining("needs the operator's approval"),
+			});
+			expect(writes).toBe(0);
+		} finally {
+			await h.lifecycle.stopTicker();
+			convStore.close();
+		}
+	});
+
 	test("provider sees an object schema; missing action arguments still fail validation", () => {
 		const wire = z.toJSONSchema(delegateInputSchema);
 		expect(wire.type).toBe("object");

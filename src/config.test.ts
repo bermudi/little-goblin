@@ -1080,13 +1080,10 @@ describe("ensureHomeLayout", () => {
 		const mcporter = readFileSync(join(dir, "mcporter.json"), "utf8");
 		expect(mcporter).toContain('"mcpServers": {}');
 		expect(mcporter).toContain('"imports": []');
-		// The gws skill seeds the same way — the Workspace capability
-		// (mail reads through the goblin-mail wrapper, drive/calendar/
-		// sheets discovery) survives a rebuild without operator memory.
 		const gws = readFileSync(join(dir, "workspace", "skills", "gws", "SKILL.md"), "utf8");
 		expect(gws).toContain("name: gws");
 		expect(gws).toContain("compatibility:");
-		expect(gws).toContain("goblin-mail");
+		expect(gws).not.toContain("goblin-mail");
 	});
 
 	test("an operator's mcporter.json is never clobbered by the seed", () => {

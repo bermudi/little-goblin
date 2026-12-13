@@ -258,6 +258,7 @@ const scriptTool = (tools: Tools, callable: string[], deps: ScriptDeps, ref: Dis
 						result = await dispatch(name, checked.data, {
 							...parentOptions,
 							toolCallId: `${parentId}/${callNo}`,
+							viaScript: parentId,
 							abortSignal: AbortSignal.any(
 								parentOptions.abortSignal === undefined
 									? [vmSignal]

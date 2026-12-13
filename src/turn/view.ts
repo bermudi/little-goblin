@@ -10,10 +10,15 @@ import {
 } from "../agent/attachments.ts";
 import { log } from "../log.ts";
 import { inlineMentions, skillMarkerText, tempSkillMarkerText } from "../inline-parts.ts";
-import { messageText, type RecallContext, withMemoryBlocks } from "../memory/mod.ts";
+import {
+	messageText,
+	MISSING_MEMORY_SOURCE_ID,
+	type RecallContext,
+	withMemoryBlocks,
+} from "../memory/mod.ts";
 import { CONTEXT_PART, contextPartDataSchema, contextText } from "../message-context.ts";
-import { NOTE_PART, noteFence, notePartDataSchema } from "../notes.ts";
-import { CHAT_NOTE_NOTICE_PART } from "../chat-note-pins.ts";
+import { NOTE_PART, noteFence, notePartDataSchema, noteSourceBytes } from "../notes.ts";
+import { CHAT_NOTE_NOTICE_PART, chatNoteNoticeDataSchema } from "../chat-note-pins.ts";
 import {
 	SKILL_PART,
 	isTempSkillRef,
@@ -37,7 +42,13 @@ import {
 	type TurnInsertItem,
 } from "../agent/turn-inserts.ts";
 import { compactionSummaryId } from "../tags.ts";
-import { HANDOVER_STOP_PART, isHandoverCard } from "../handover-message.ts";
+import {
+	HANDOVER_PART,
+	HANDOVER_STOP_PART,
+	HANDOVER_WORK_PART,
+	isHandoverCard,
+} from "../handover-message.ts";
+import type { SourceKind } from "../sources.ts";
 
 export interface ViewContext {
 	convId: string;
@@ -52,7 +63,76 @@ export interface ViewContext {
 	skillRef: (
 		ref: SkillRef,
 		includeBody: boolean,
-	) => { name: string; body: string | null; source?: string; skillBytes?: number };
+	) => {
+		name: string;
+		body: string | null;
+		source?: string;
+		skillBytes?: number;
+		sourceKey?: string;
+		sourceBytes?: string;
+	};
+	onSource?: (kind: SourceKind, key: string, bytes: string) => void;
+	onSourceKey?: (kind: SourceKind, key: string) => void;
+	markUntrustedInput?: (origins: string[]) => void;
+	historyTrusted?: (conversationId: string, seq: number) => boolean;
+	summarySource?: { id: string; key: string; bytes: string };
+}
+
+function admitModelInput(ctx: ViewContext, message: Message): void {
+	if (ctx.summarySource?.id === message.id) {
+		ctx.onSource?.("prompt", ctx.summarySource.key, ctx.summarySource.bytes);
+	}
+	for (const part of message.parts) {
+		if (part.type === "text" || part.type === "reasoning" || part.type === "step-start") continue;
+		if (part.type.startsWith("tool-")) {
+			const name = part.type.slice("tool-".length);
+			if (ctx.tools[name] !== undefined || ctx.sdkTools?.[name] !== undefined) continue;
+			ctx.markUntrustedInput?.([`unknown-tool-part:${name}`]);
+			continue;
+		}
+		if (part.type === "dynamic-tool") {
+			const name = "toolName" in part && typeof part.toolName === "string" ? part.toolName : "";
+			if (ctx.tools[name] !== undefined || ctx.sdkTools?.[name] !== undefined) continue;
+			ctx.markUntrustedInput?.([`unknown-tool-part:${name || "unknown"}`]);
+			continue;
+		}
+		if (part.type === "data-context" || part.type === TOOLS_PART || part.type === INSERTS_PART ||
+			part.type === "data-approval" || part.type === HANDOVER_STOP_PART || part.type === "data-handover-operator") continue;
+		if (part.type === "data-note") {
+			const parsed = notePartDataSchema.safeParse((part as { data?: unknown }).data);
+			if (parsed.success) ctx.onSource?.("note", parsed.data.id, noteSourceBytes(parsed.data));
+			else ctx.markUntrustedInput?.(["note:unknown"]);
+			continue;
+		}
+		if (part.type === CHAT_NOTE_NOTICE_PART) {
+			const parsed = chatNoteNoticeDataSchema.safeParse((part as { data?: unknown }).data);
+			if (!parsed.success) {
+				ctx.markUntrustedInput?.(["note:unknown"]);
+				continue;
+			}
+			ctx.markUntrustedInput?.(["note-notice:unknown"]);
+			continue;
+		}
+		if (part.type === "data-skill") continue;
+		if (part.type === "data-attachment") {
+			ctx.markUntrustedInput?.(["attachment"]);
+			continue;
+		}
+		if (part.type === HANDOVER_PART || part.type === HANDOVER_WORK_PART) {
+			ctx.markUntrustedInput?.(["handover"]);
+			continue;
+		}
+		if (
+			part.type === "file" ||
+			part.type === "reasoning-file" ||
+			part.type === "source-url" ||
+			part.type === "source-document"
+		) {
+			ctx.markUntrustedInput?.([part.type]);
+			continue;
+		}
+		ctx.markUntrustedInput?.([`unknown-part:${part.type}`]);
+	}
 }
 
 function unconvertiblePlaceholder(m: Message): Message {
@@ -98,8 +178,11 @@ function notePartsAsText(ctx: ViewContext, m: Message): Message {
 	return {
 		...m,
 		parts: m.parts.map((p) => {
-			if (p.type === CHAT_NOTE_NOTICE_PART && typeof p.data === "string") {
-				return { type: "text" as const, text: p.data };
+			if (p.type === CHAT_NOTE_NOTICE_PART) {
+				const parsed = chatNoteNoticeDataSchema.safeParse(p.data);
+				if (parsed.success) return { type: "text" as const, text: parsed.data.text };
+				if (typeof p.data === "string") return { type: "text" as const, text: p.data };
+				return { type: "text" as const, text: "[chat note update could not be rendered]" };
 			}
 			if (p.type !== NOTE_PART) return p;
 			const parsed = notePartDataSchema.safeParse((p as { data?: unknown }).data);
@@ -180,6 +263,8 @@ interface SkillInvocation {
 	ref: SkillRef;
 	source?: string;
 	skillBytes?: number;
+	sourceKey?: string;
+	sourceBytes?: string;
 }
 
 export function incompleteToolCallIds(m: Message): string[] {
@@ -212,6 +297,23 @@ export async function buildModelView(
 	},
 ): Promise<PromptMessage[]> {
 	const sdkTools = ctx.sdkTools ?? toToolSet(ctx.tools);
+	for (const entry of options.entries) {
+		if (ctx.historyTrusted?.(ctx.convId, entry.seq) === false) {
+			ctx.markUntrustedInput?.(["history:unknown"]);
+		}
+	}
+	for (const recall of [...options.prior, ...(options.current === null ? [] : [options.current])]) {
+		if (recall.content.trim() === "") continue;
+		if (
+			recall.sourceIds.length === 0 ||
+			recall.sourceIds.includes(MISSING_MEMORY_SOURCE_ID)
+		) {
+			ctx.markUntrustedInput?.(["memory:unknown"]);
+		}
+		for (const sourceId of recall.sourceIds) {
+			if (sourceId !== MISSING_MEMORY_SOURCE_ID) ctx.onSourceKey?.("memory", sourceId);
+		}
+	}
 	const baseView = withMemoryBlocks(
 		options.entries,
 		options.prior,
@@ -346,6 +448,7 @@ export async function buildModelView(
 		emitAt(position);
 	}
 	const view = slots.map(({ message }) => message);
+	for (const message of view) admitModelInput(ctx, message);
 	const seqByIndex = slots.map(({ seq }) => seq);
 	const prepared = await materializeAttachments(
 		view.map((m) => inlineMentions(m)),
@@ -584,6 +687,9 @@ function injectedBodies(ctx: ViewContext, invocations: SkillInvocation[]): Promp
 	const bodies: PromptMessage[] = [];
 	for (const inv of invocations) {
 		if (inv.body === null) continue;
+		if (inv.sourceKey !== undefined && inv.sourceBytes !== undefined) {
+			ctx.onSource?.("prompt", inv.sourceKey, inv.sourceBytes);
+		}
 		log.info("skill invoked", {
 			conversation: ctx.convId,
 			skill: inv.name,
@@ -600,6 +706,7 @@ export async function convertSteeredMessage(
 	message: Message,
 	sdkTools: ToolSet = ctx.sdkTools ?? toToolSet(ctx.tools),
 ): Promise<PromptMessage[]> {
+	admitModelInput(ctx, message);
 	const materialized = await materializeAttachments(
 		[inlineMentions(message)],
 		ctx.modalities,

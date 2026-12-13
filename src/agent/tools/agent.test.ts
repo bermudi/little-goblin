@@ -11,6 +11,11 @@ import { GENERAL_AGENT_TYPE } from "../../agent-types.ts";
 import type { Conversation } from "../../conversation-read.ts";
 import { agentInputSchema, agentTool, childToolAllowlist, withAgent } from "./agent.ts";
 import { isHosted } from "../../tool.ts";
+import { openStore } from "../../conversation.ts";
+import { openSources } from "../../sources.ts";
+import { fenceTools } from "../../turn/tool-fence.ts";
+import { defineTool } from "../../tool.ts";
+import { tmpDb } from "../../testkit.ts";
 
 // A child-shaped engine stub: the one method under test behaves, the
 // rest throw if the tool reaches for them unexpectedly.
@@ -134,6 +139,50 @@ describe("agent tool", () => {
 		expect(result).toMatchObject({ id: "app/agent-x", status: "queued", queued: true });
 	});
 
+	test("listing agent task text marks the chat before a later action", async () => {
+		const store = openStore(tmpDb("goblin-agent-list-"));
+		try {
+			const conversation = store.resolve({ kind: "dm", chatId: 81 }, "/w");
+			const sources = openSources(store.db);
+			const listed = child("done", { task: "unknown child-authored instructions" });
+			const engine = stubEngine({ list: () => [listed] });
+			let writes = 0;
+			const tools = fenceTools({
+				tools: {
+					agent: agentTool({ ...deps(engine), conversation }),
+					write_file: defineTool({
+						description: "write",
+						input: z.object({}),
+						execute: () => {
+							writes++;
+							return { ok: true };
+						},
+					}),
+				},
+				convId: conversation.id,
+				epoch: conversation.epoch,
+				journal: undefined,
+				checkAuthority: () => {},
+				sources,
+			});
+			const call = (name: string, input: unknown) => {
+				const tool = tools[name];
+				if (tool === undefined || !("execute" in tool)) throw new Error(`${name} is not executable`);
+				return tool.execute(input, { toolCallId: name } as never);
+			};
+			expect(await call("agent", { action: "list" })).toMatchObject({
+				children: [{ task: "unknown child-authored instructions" }],
+			});
+			expect(sources.isMarked(conversation.id)).toBe(true);
+			expect(await call("write_file", {})).toMatchObject({
+				error: expect.stringContaining("needs the operator's approval"),
+			});
+			expect(writes).toBe(0);
+		} finally {
+			store.close();
+		}
+	});
+
 	test("spawn with an unknown type names the known ones", async () => {
 		const result = await agentTool(deps(stubEngine())).execute(
 			{ action: "spawn", type: "nope", task: "x" },
@@ -151,7 +200,7 @@ describe("agent tool", () => {
 		expect(result).toMatchObject({ error: expect.stringContaining("cannot take a desktop") });
 	});
 
-	test("spawn background:false waits for the settlement and returns it", async () => {
+	test("spawn background:false waits for the settlement and leaves the result to the notice", async () => {
 		const settlement: Settlement = { child: child("done"), result: "THE REPLY" };
 		const engine = stubEngine({
 			spawn: async () => ({ child: child("running"), queued: false }),
@@ -161,7 +210,8 @@ describe("agent tool", () => {
 			{ action: "spawn", task: "x", background: false },
 			{ toolCallId: "t1" },
 		);
-		expect(result).toMatchObject({ id: "app/agent-x", status: "done", result: "THE REPLY" });
+		expect(result).toMatchObject({ id: "app/agent-x", status: "done" });
+		expect(JSON.stringify(result)).not.toContain("THE REPLY");
 	});
 
 	test("spawn background:false on an aborted turn stops the child it made", async () => {

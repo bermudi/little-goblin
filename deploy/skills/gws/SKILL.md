@@ -47,15 +47,13 @@ gws drive files list --params '{"pageSize": 10}'
 ```
 
 Write helpers (`+insert`, `+append`, `+upload`) exist but need write
-scopes — don't reach for them unprompted. Raw `users messages get`
-and friends are the escape hatch when a helper can't express the
-call; `gws ... --dry-run` shows the request without auth.
+scopes — don't reach for them unprompted. Raw resources are the
+escape hatch when a helper can't express the call;
+`gws ... --dry-run` shows the request without auth.
 
 ## If the entry point complains
 
 `gws is not in PATH` means the capability is down, not gone — install
 gws v0.22.5+ and re-login. An exit-2 auth error surfaces gws's own
 stderr (missing/invalid credentials): re-run `gws auth login` with
-the scopes above. `injection check unavailable` means goblin's HTTP
-server is down or unconfigured — the mail is still readable, just
-unscored; say so.
+the scopes above.

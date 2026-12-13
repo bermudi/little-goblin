@@ -80,7 +80,8 @@ export function commitConfigWithAppSettings(
 	let renamed = 0;
 	store.db.transaction(() => {
 		for (const id of store.listAppConversationIds()) {
-			const row = store.get(id)!;
+			const row = store.get(id);
+			if (row === undefined) throw new Error(`conversation ${id} not found in provider migration`);
 			const ref = row.model ?? previous.model;
 			const thinking = (row.thinking ?? previous.thinking) as ThinkingLevel;
 			const { provider, modelId } = splitModelRef(ref);
@@ -356,7 +357,9 @@ export function openStore(dbPath: string): ConversationStore {
 			const existing = qGet.get(id);
 			if (existing) {
 				if (addr.kind === "app" && defaults) initializeSettings(id, defaults);
-				return toConversation(qGet.get(id)!);
+				const fresh = qGet.get(id);
+				if (fresh === undefined) throw new Error(`conversation ${id} not found`);
+				return toConversation(fresh);
 			}
 			// Fillers — channelOf routes on the prefix, never these columns.
 			qInsertConv.run(
@@ -479,7 +482,8 @@ export function openStore(dbPath: string): ConversationStore {
 			const event = qLastActivity.get(id);
 			const roll = qDmRoll.get(conv.chat_id);
 			const selectedAt = roll?.current_id === id ? roll.selected_at : null;
-			return [conv.created_at, event?.created_at ?? "", selectedAt ?? ""].sort().at(-1)!;
+			const stamps = [conv.created_at, event?.created_at ?? "", selectedAt ?? ""].sort();
+			return stamps.at(-1) ?? stamps[0] ?? conv.created_at;
 		},
 
 		lastSeq(id) {

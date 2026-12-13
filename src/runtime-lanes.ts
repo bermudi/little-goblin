@@ -89,9 +89,10 @@ export class LaneRegistry {
 			this.subscribers.set(convId, listeners);
 		}
 		listeners.add(listener);
+		const captured = listeners;
 		return () => {
-			listeners!.delete(listener);
-			if (listeners!.size === 0) this.subscribers.delete(convId);
+			captured.delete(listener);
+			if (captured.size === 0) this.subscribers.delete(convId);
 		};
 	}
 
@@ -136,7 +137,8 @@ export class LaneRegistry {
 	}
 
 	endDrain(convId: string): void {
-		const lane = this.lanes.get(convId)!;
+		const lane = this.lanes.get(convId);
+		if (lane === undefined) return;
 		lane.running = false;
 		lane.controller = null;
 		lane.draining = null;

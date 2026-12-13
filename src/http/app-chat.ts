@@ -412,13 +412,14 @@ export async function handleChatRoute(
 				{ status: 503, headers: { ...NO_STORE, "retry-after": "30" } },
 			);
 		}
+		const push = deps.push;
 		const notifyUnwatched =
-			deps.push === undefined
+			push === undefined
 				? undefined
 				: async (done: TurnDone) => {
 						if (!runtime.turnHadWatchersAtEnd(convId)) {
 							if (conv === null) throw new Error(`conversation ${convId} disappeared`);
-							await deps.push!.notifyDone(conv, done, "foreground");
+							await push.notifyDone(conv, done, "foreground");
 						}
 					};
 		const media = {
@@ -475,7 +476,10 @@ export async function handleChatRoute(
 			return Response.json({ submitted: true }, { status: 202, headers: NO_STORE });
 		}
 
-		const message = parsed.data.message!;
+		const message = parsed.data.message;
+		if (message === undefined) {
+			return Response.json({ error: "message is required" }, { status: 422, headers: NO_STORE });
+		}
 		message.parts.push({ type: HANDOVER_OPERATOR_PART, data: randomUUID() });
 
 		// /learn, the app door: a leading "/learn" text part rewrites to
@@ -534,7 +538,8 @@ export async function handleChatRoute(
 						return Response.json({ error: FILE_PART_REFUSAL }, { status: 422, headers: NO_STORE });
 					}
 					used.add(at);
-					message.parts[i] = { ...storedParts[at]! };
+					const stored = storedParts[at];
+					if (stored !== undefined) message.parts[i] = { ...stored };
 				}
 			}
 		}

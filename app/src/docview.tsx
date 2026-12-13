@@ -109,16 +109,19 @@ export function DocViewerProvider({
 				<DocModal
 					key={`${stack.length}:${top.kind}:${top.kind === "file" ? top.path : top.artifact.path}`}
 					stack={stack}
+					top={top}
 					fetchDoc={fetchDoc}
 					onClose={() => setStack([])}
 					onBack={() => setStack((s) => s.slice(0, -1))}
 					onNavigate={(path) =>
-						setStack((s) => [
-							...s,
-							// A doc without a resolvable base never gets clickable
-							// links — the ?? "" only keeps the narrowing honest.
-							{ kind: "file" as const, path: resolveRelative(baseOf(s.at(-1)!) ?? "", path) },
-						])
+						setStack((s) => {
+							const current = s.at(-1);
+							if (current === undefined) return s;
+							return [
+								...s,
+								{ kind: "file" as const, path: resolveRelative(baseOf(current) ?? "", path) },
+							];
+						})
 					}
 				/>
 			)}
@@ -225,7 +228,8 @@ function extOf(name: string): string {
 }
 
 function renderKind(mediaType: string, name: string): DocRender {
-	const t = mediaType.split(";")[0]!.trim().toLowerCase();
+	const [mediaHead = ""] = mediaType.split(";");
+	const t = mediaHead.trim().toLowerCase();
 	const ext = extOf(name);
 	if (t === "text/markdown" || ext === "md" || ext === "markdown") return "markdown";
 	if (t === "text/html" || ext === "html" || ext === "htm") return "html";
@@ -244,6 +248,7 @@ const TEXT_DECODE_MAX = 4 * 1024 * 1024;
 
 function DocModal({
 	stack,
+	top,
 	fetchDoc,
 	onClose,
 	onBack,
@@ -254,8 +259,8 @@ function DocModal({
 	onClose: () => void;
 	onBack: () => void;
 	onNavigate: (path: string) => void;
+	top: DocRef;
 }) {
-	const top = stack.at(-1)!;
 	const title =
 		top.kind === "file" ? basenameOf(top.path) : (top.artifact.title ?? top.artifact.name);
 	const base = baseOf(top);
@@ -378,9 +383,9 @@ function DocBody({
 			.then(async (res) => {
 				const blob = res instanceof Blob ? res : await res.blob();
 				if (!live) return;
-				const mediaType =
-					declaredType ??
-					(res instanceof Blob ? "" : (res.headers.get("content-type") ?? "").split(";")[0]!);
+				const headerType = res instanceof Blob ? "" : (res.headers.get("content-type") ?? "");
+				const [headType = ""] = headerType.split(";");
+				const mediaType = declaredType ?? (res instanceof Blob ? "" : headType);
 				let render = renderKind(mediaType || blob.type, name);
 				if (
 					(render === "markdown" || render === "html" || render === "text") &&
@@ -401,10 +406,10 @@ function DocBody({
 				let tab: Blob | null = null;
 				if (render === "html")
 					tab = new Blob([tabPage(title, srcdoc(text ?? ""))], { type: "text/html" });
-				else if (render === "image" || render === "audio" || render === "video")
-					tab = new Blob([blob], {
-						type: (mediaType || blob.type).split(";")[0]!.trim().toLowerCase(),
-					});
+				else if (render === "image" || render === "audio" || render === "video") {
+					const [blobType = ""] = (mediaType || blob.type).split(";");
+					tab = new Blob([blob], { type: blobType.trim().toLowerCase() });
+				}
 				setState({ phase: "ready", blob, url, text, render });
 				onReady({ text, tab });
 			})

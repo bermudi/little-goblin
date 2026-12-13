@@ -40,10 +40,11 @@ export function SettingsModels({ ctx }: { ctx: SettingsCtx }) {
 	const baseList = () =>
 		draft.pickerModels ??
 		withDupe([...draft.favorites, ...catalogRefs.filter((r) => !isFav(r))]);
+	const pickerModels = draft.pickerModels;
 	const ordered = withDupe(
-		draft.pickerModels === null
+		pickerModels === null
 			? baseList()
-			: [...draft.favorites.filter((f) => draft.pickerModels!.some((r) => sameRef(r, f))), ...draft.pickerModels],
+			: [...draft.favorites.filter((f) => pickerModels.some((r) => sameRef(r, f))), ...pickerModels],
 	);
 	// Everything the operator could re-enable: catalog, stars, the
 	// curated list, and the custom-ref inventory (hiding a custom model
@@ -90,7 +91,9 @@ export function SettingsModels({ ctx }: { ctx: SettingsCtx }) {
 		const j = i + d;
 		if (i < 0 || j < 0 || j >= disp.length) return;
 		const next = disp.slice();
-		next[i] = next[j]!;
+		const swapped = next[j];
+		if (swapped === undefined) return;
+		next[i] = swapped;
 		next[j] = ref;
 		const queue = [...next];
 		patchDraft({
@@ -105,7 +108,8 @@ export function SettingsModels({ ctx }: { ctx: SettingsCtx }) {
 		// Segment edge: favorites reorder favorites; the rest reorders the
 		// rest. Crossing the boundary would silently restar/reorder.
 		if (Math.min(i, j) < favCount !== Math.max(i, j) < favCount) return;
-		const ref = ordered[i]!;
+		const ref = ordered[i];
+		if (ref === undefined) return;
 		if (isFav(ref)) {
 			moveFav(ref, d);
 			return;
@@ -113,8 +117,10 @@ export function SettingsModels({ ctx }: { ctx: SettingsCtx }) {
 		const favs = ordered.slice(0, favCount);
 		const rest = ordered.slice(favCount);
 		const k = i - favCount;
-		const swap = rest[k]!;
-		rest[k] = rest[k + d]!;
+		const swap = rest[k];
+		const shifted = rest[k + d];
+		if (swap === undefined || shifted === undefined) return;
+		rest[k] = shifted;
 		rest[k + d] = swap;
 		setPicker([...favs, ...rest]);
 	};
@@ -381,7 +387,9 @@ export function SettingsModels({ ctx }: { ctx: SettingsCtx }) {
 						const j = i + d;
 						if (j < 0 || j >= draft.modelFallbacks.length) return;
 						const next = draft.modelFallbacks.slice();
-						next[i] = next[j]!;
+						const swapped = next[j];
+						if (swapped === undefined) return;
+						next[i] = swapped;
 						next[j] = f;
 						patchDraft({ modelFallbacks: next });
 					};

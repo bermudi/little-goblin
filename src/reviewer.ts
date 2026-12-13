@@ -191,12 +191,12 @@ export class Reviewer {
 				cost: decision.cost,
 				ms: Date.now() - started,
 			});
-			if (review && !pending.cancelled)
+			if (reviewId !== null && !pending.cancelled)
 				return this.enqueueReview(
 					turn,
 					trigger === "correction" ? priorTurn : undefined,
 					trigger,
-					reviewId!,
+					reviewId,
 				);
 		} catch (err) {
 			// Only the gate's own failures fall back — anything else is a
@@ -226,8 +226,8 @@ export class Reviewer {
 				cost: null,
 				ms: Date.now() - started,
 			});
-			if (review && !pending.cancelled)
-				return this.enqueueReview(turn, undefined, trigger, reviewId!);
+			if (reviewId !== null && !pending.cancelled)
+				return this.enqueueReview(turn, undefined, trigger, reviewId);
 		} finally {
 			this.pendingGates.delete(pending);
 			if (pending.cancelled)
@@ -339,7 +339,8 @@ export class Reviewer {
 
 	private drainQueue(): void {
 		if (this.cancellingAll || this.inFlight !== null || this.reviewQueue.length === 0) return;
-		const entry = this.reviewQueue[0]!;
+		const entry = this.reviewQueue[0];
+		if (entry === undefined) return;
 		// A later gate cannot overtake an earlier completion, including a
 		// no-review decision that has not arrived yet.
 		if ([...this.pendingGates].some((g) => g.seq < entry.seq)) return;
@@ -646,8 +647,12 @@ async function runStagedReview(
 		}
 		// Every top-level dir among the review's changed paths is a skill
 		// to validate — against the staged copy, before anything lands.
-		const touched = [...new Set(changed.map((rel) => rel.split("/")[0]!))].sort();
-		const known = new Set([...manifest.keys()].map((rel) => rel.split("/")[0]!));
+		const topOf = (rel: string): string => {
+			const [top = ""] = rel.split("/");
+			return top;
+		};
+		const touched = [...new Set(changed.map(topOf))].sort();
+		const known = new Set([...manifest.keys()].map(topOf));
 		const fresh = touched.filter((skill) => !known.has(skill));
 		const held = fresh.length > 0 && (await holdNewSkills(entry, fresh));
 		if (entry.cancelled) {

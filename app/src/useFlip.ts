@@ -28,10 +28,9 @@ export function useFlip(signature: string): (node: HTMLElement | null) => void {
 
 		const previous = state.current;
 		const signatureChanged = previous.signature !== null && previous.signature !== signature;
-		const animate = view.Element.prototype.animate;
 		const reduced = typeof view.matchMedia === "function" &&
 			view.matchMedia("(prefers-reduced-motion: reduce)").matches;
-		if (signatureChanged && typeof animate === "function" && !reduced && previous.positions) {
+		if (signatureChanged && typeof element.animate === "function" && !reduced && previous.positions) {
 			animateRows(nodes, positions, previous.positions);
 		}
 

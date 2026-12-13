@@ -30,7 +30,7 @@ export function useDesktopPane(): DesktopPaneControl | null {
 
 export function useDesktopPaneState(token: string | null): {
 	control: DesktopPaneControl;
-	show(next: PaneTarget | null): void;
+	show: (next: PaneTarget | null) => void;
 } {
 	const [current, setCurrent] = useState<PaneTarget | null>(null);
 	const [revision, setRevision] = useState(0);
@@ -95,7 +95,7 @@ export function DesktopPane({
 	target: DesktopTarget;
 	token: string | null;
 	variant: "column" | "sheet";
-	onClose(): void;
+	onClose: () => void;
 }) {
 	const pane = useDesktopPane();
 	const { view, error, refresh } = useDesktopStatus(token, target);

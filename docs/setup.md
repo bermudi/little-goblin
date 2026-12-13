@@ -104,8 +104,9 @@ Edit the copy:
   app-only install.
 - `providers`: the registry has **four** kinds, including `responses`; see
   [Configuration](configuration.md#providers).
-- Root `model`/`thinking`: app defaults for **new** standalone conversations
-  and the first Rolling chat roll; later rolls keep the previous roll's pair.
+- Root `model`/`thinking`: app defaults for **new** standalone conversations,
+  the first Rolling chat roll, and a bot's first main conversation; later
+  rolls and later bot main conversations keep the previous pair.
 - `telegram.model`/`telegram.thinking`: the independent shared Telegram
   selection. The shipped example sets these explicitly; editing only root
   `model` does **not** change which model answers Telegram.

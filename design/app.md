@@ -486,8 +486,11 @@ roll, and wakes follow the rule
 above.
 
 **Custom bots (#1006).** Each bot's main chat uses the same quiet-gap rule
-and manual action, and keeps its own chain. Its newest conversation uses the
-bot's model and thinking defaults (or the app defaults); the first turn
+and manual action, and keeps its own chain. Each new conversation keeps the
+model and thinking level of the one before it. Saving a model or thinking
+level on the bot page also sets the latest conversation, so it carries
+forward. The bot's defaults (or the app defaults) seed only the first
+conversation (ruling 2026-12-13, #1098). The first turn
 builds the prompt with the bot's current instructions and `MEMORY.md`.
 Earlier conversations keep their settings and prompt snapshots. Open them
 with **Previous conversation**, or use **Back to latest** to return. Their
@@ -617,7 +620,10 @@ same choice. If another tab has already started the first roll, the send
 refuses the draft choice rather than changing that roll. Each later roll,
 automatic or manual, keeps the model and thinking level of the roll before
 it, and app defaults cover standalone chats and the first roll (ruling
-2026-12-12, #1097). Telegram spin-offs also use app defaults; Spin-off
+2026-12-12, #1097). A bot's main-chat conversations follow the same carry
+rule; saving on the bot page also sets the latest main conversation, and
+bot or app defaults seed only its first conversation (ruling 2026-12-13,
+#1098). Telegram spin-offs also use app defaults; Spin-off
 copies history and memory policy, not model settings. Patches never
 create rows or expose Telegram settings and precede any snapshot/config
 mutation; favorites and the provider registry stay shared, not

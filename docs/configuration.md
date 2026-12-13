@@ -37,8 +37,10 @@ Annotated example ships as `goblin.json5.example`. Every knob, in one place:
 ### Independent channel settings
 
 Root `model` and `thinking` are **app defaults for future standalone
-conversations and the first Rolling chat roll**; each later roll keeps the
-model and thinking level of the roll before it.
+conversations, the first Rolling chat roll, and a bot's first main
+conversation when the bot sets no default**; each later roll and each later
+bot main conversation keeps the model and thinking level of the one before
+it.
 The copied example also sets `telegram.model` explicitly: changing only root
 `model` does not change Telegram's answering model. Configure both selections
 when setting up a provider; onboarding does not choose either for you.

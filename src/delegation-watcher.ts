@@ -263,7 +263,9 @@ function reportEndsInQuestion(deps: DelegationLifecycleDeps, d: Delegation): boo
 		const got = readSync(fd, tail, 0, tail.length, Math.max(0, size - tail.length));
 		const lines = tail.subarray(0, got).toString("utf8").split("\n");
 		for (let i = lines.length - 1; i >= 0; i--) {
-			const line = lines[i]!.trim();
+			const raw = lines[i];
+			if (raw === undefined) continue;
+			const line = raw.trim();
 			if (line.length > 0) return line.endsWith("?");
 		}
 		return false;

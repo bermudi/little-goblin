@@ -17,7 +17,8 @@ function directSkill(dirs: string[], absPath: string): string | null {
 		if (rel.startsWith("..") || rel === "") continue;
 		const segs = rel.split(sep);
 		if (segs.length < 2) continue;
-		const name = segs[0]!;
+		const [name] = segs;
+		if (name === undefined) continue;
 		return skillNameSchema.safeParse(name).success ? name : null;
 	}
 	return null;

@@ -95,7 +95,10 @@ export function makeConversationDelete(
 	function deleteConversationTree(id: string): string[] {
 		const ids = [...subagentIds(id), id];
 		const swept = db.transaction(() => ids.map((each) => sweep(each)))();
-		ids.forEach((each, index) => afterSweep(each, swept[index]!));
+		ids.forEach((each, index) => {
+			const result = swept[index];
+			if (result !== undefined) afterSweep(each, result);
+		});
 		return ids;
 	}
 

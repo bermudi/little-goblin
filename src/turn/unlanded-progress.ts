@@ -137,7 +137,7 @@ export function renderUnlandedTurnProgress(
 	];
 	if (kept.length > 0) {
 		const lines = kept.map(
-			(r, i) => `${i + 1}. ${renderCallHead(input.calls[r.index]!)} — ${r.call.line}`,
+			(r, i) => `${i + 1}. ${renderCallHead(input.calls[r.index] ?? r.call)} — ${r.call.line}`,
 		);
 		blocks.push(
 			`Tool calls:\n${dropped > 0 ? `(${dropped} earlier calls omitted)\n` : ""}${lines.join("\n")}`,

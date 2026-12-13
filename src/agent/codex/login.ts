@@ -91,8 +91,10 @@ const tokenResponseSchema = z.object({
 function jwtPayload(token: string): Record<string, unknown> | null {
 	const parts = token.split(".");
 	if (parts.length !== 3) return null;
+	const payloadPart = parts[1];
+	if (payloadPart === undefined) return null;
 	try {
-		const parsed: unknown = JSON.parse(Buffer.from(parts[1]!, "base64url").toString("utf8"));
+		const parsed: unknown = JSON.parse(Buffer.from(payloadPart, "base64url").toString("utf8"));
 		return typeof parsed === "object" && parsed !== null
 			? (parsed as Record<string, unknown>)
 			: null;

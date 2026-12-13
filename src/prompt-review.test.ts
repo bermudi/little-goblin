@@ -174,6 +174,29 @@ test("a linked skill whose SKILL.md resolves to another file name is refused", (
 	}
 });
 
+test("a skipped skill read through a refused link shows none of that file", () => {
+	const home = useHome("goblin-prompt-review-");
+	const outside = useHome("goblin-prompt-review-outside-");
+	process.env.GOBLIN_HOME = home;
+	const store = openStore(join(home, "state.sqlite"));
+	try {
+		mkdirSync(paths.workspace(), { recursive: true });
+		writeFileSync(paths.soul(), "Soul");
+		writeFileSync(paths.agents(), "Agent notes");
+		writeFileSync(paths.user(), "User");
+		writeFileSync(join(outside, "secret.txt"), "---\nname: SENTINELNAME\ndescription: d\n---\n");
+		mkdirSync(join(paths.skills(), "leak"), { recursive: true });
+		symlinkSync(join(outside, "secret.txt"), join(paths.skills(), "leak", "SKILL.md"));
+		const rows = listPromptInputs({ bots: [], sources: openSources(store.db) });
+		const row = rows.find((input) => input.key === join(paths.skills(), "leak", "SKILL.md"));
+		expect(row).toMatchObject({ text: null, sha256: null, trust: "untrusted" });
+		expect(JSON.stringify(rows)).not.toContain("SENTINELNAME");
+	} finally {
+		store.close();
+		delete process.env.GOBLIN_HOME;
+	}
+});
+
 test("a malformed agent type stays visible without blocking trust of SOUL.md", () => {
 	const home = useHome("goblin-prompt-review-");
 	process.env.GOBLIN_HOME = home;

@@ -118,7 +118,10 @@ export function listPromptInputs(deps: PromptReviewDeps): PromptReviewInput[] {
 		if (seen.has(source.key)) return;
 		seen.add(source.key);
 		const allowed = filePathAllowed(source.key, source.realPath, deps.bots);
-		if (source.rendered !== true && allowed !== null && !allowed) {
+		const refused = source.rendered === true
+			? source.realPath !== undefined && allowed === false
+			: allowed === false;
+		if (refused) {
 			log.warn("prompt input review refused", { key: source.key, reason: "outside allowed folder" });
 			rows.push({
 				key: source.key,

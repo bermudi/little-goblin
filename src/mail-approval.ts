@@ -4,12 +4,15 @@
 // and stamp their own UI.
 
 import { randomUUID } from "node:crypto";
-import { AmbiguousSendError, domainOf, type MailDraft, type MailPoller } from "./mail.ts";
+import { AmbiguousSendError, domainOf } from './mail.ts';
+import type { MailDraft, MailPoller } from './mail.ts';
 import type { MailboxSender } from "./mailbox.ts";
 import type { GmailMailChallenge, GmailMailChoice, GmailMailForm, GmailMcpSender } from "./mail-mcp.ts";
-import { mailDraftVersion, sameMailDraft, type OutboxEntry, type OutboxStore, type QueueDraft } from "./mail-outbox.ts";
+import { mailDraftVersion, sameMailDraft } from './mail-outbox.ts';
+import type { OutboxEntry, OutboxStore, QueueDraft } from './mail-outbox.ts';
 import { log } from "./log.ts";
-import { APP_ACTOR, appConversationOf, telegramAddressOf, type ConversationTarget, type DecisionActor } from "./targets.ts";
+import { APP_ACTOR, appConversationOf, telegramAddressOf } from './targets.ts';
+import type { ConversationTarget, DecisionActor } from './targets.ts';
 import { every } from "./timing.ts";
 
 const SWEEP_TICK_MS = 5 * 60_000;

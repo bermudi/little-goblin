@@ -5,7 +5,8 @@ import { z } from "zod";
 import type { MailboxConfig } from "./config-schema.ts";
 import { log } from "./log.ts";
 import { AmbiguousSendError } from "./mail.ts";
-import { senderIdentity, type MailboxSender } from "./mailbox.ts";
+import { senderIdentity } from './mailbox.ts';
+import type { MailboxSender } from './mailbox.ts';
 import { after } from "./timing.ts";
 
 const rejection = z.object({

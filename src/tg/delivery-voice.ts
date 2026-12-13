@@ -1,9 +1,11 @@
-import { InputFile, type Api } from "grammy";
+import { InputFile } from 'grammy';
+import type { Api } from 'grammy';
 import type { Conversation } from "../conversation-read.ts";
 import type { TurnDone } from "../turn/sink.ts";
 import { speechContent } from "../agent/tts.ts";
 import { log } from "../log.ts";
-import { every, type Timer } from "../timing.ts";
+import { every } from '../timing.ts';
+import type { Timer } from '../timing.ts';
 import { isParseEntitiesError } from "./delivery-errors.ts";
 import {
 	chunkWindows,
@@ -218,7 +220,7 @@ export function makeVoiceDelivery(ctx: VoiceDeliveryCtx): {
 				conversation: conv.id,
 			});
 			const fallback = ctx.text() || "speech synthesis failed";
-			let failed: unknown;
+			let failed: Error | undefined;
 			for (const w of chunkWindows(fallback).map(renderWindow)) {
 				const md = w.markdown;
 				const formatted = w.html !== "" && w.html.length <= TG_MESSAGE_LIMIT;
@@ -246,7 +248,8 @@ export function makeVoiceDelivery(ctx: VoiceDeliveryCtx): {
 					} catch (error) {
 						if (error instanceof TelegramTimeoutError)
 							ctx.markUncertain(error, "sendMessage fallback");
-						failed = error;
+						failed =
+							error instanceof Error ? error : new Error(String(error), { cause: error });
 						throw error;
 					}
 				});

@@ -1,13 +1,7 @@
 import { BoundaryError } from "./boundary-error.ts";
 import { log } from "./log.ts";
-import {
-	prSnapshotSchema,
-	threadCursorSchema,
-	type PrSnapshot,
-	type ThreadCursor,
-	type Watch,
-	type Watches,
-} from "./watches.ts";
+import { prSnapshotSchema, threadCursorSchema } from './watches.ts';
+import type { PrSnapshot, ThreadCursor, Watch, Watches } from './watches.ts';
 import type { WakeStore } from "./wake-store.ts";
 import type { T3ShowResult } from "./t3.ts";
 import { t3Working } from "./t3.ts";

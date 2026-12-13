@@ -1,6 +1,7 @@
 
 import { policyOf } from "../agent/tool-policy.ts";
-import { RESOLVED_SKIP_NOTE, type ToolCallState, type TurnToolCall } from "../turn-journal.ts";
+import { RESOLVED_SKIP_NOTE } from '../turn-journal.ts';
+import type { ToolCallState, TurnToolCall } from '../turn-journal.ts';
 
 const EXECUTION_STATES: ReadonlySet<ToolCallState> = new Set([
 	"completed",

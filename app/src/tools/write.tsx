@@ -3,7 +3,8 @@
 // lines on the wire, so only the add chip shows.
 
 import { FilePlus } from "lucide-react";
-import { Clip, DiffStat, ErrBox, PathChip, type ToolView } from "./bits.tsx";
+import { Clip, DiffStat, ErrBox, PathChip } from './bits.tsx';
+import type { ToolView } from './bits.tsx';
 import { writeInputSchema, writeOutputSchema } from "./schemas.ts";
 import {
   clipHead,

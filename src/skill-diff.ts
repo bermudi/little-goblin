@@ -3,7 +3,8 @@
 // file contents — the directory reads and their containment wall live in
 // stateview.ts.
 
-import { type DiffLine, diffLines } from "./line-diff.ts";
+import { diffLines } from './line-diff.ts';
+import type { DiffLine } from './line-diff.ts';
 
 export type SkillTreeFile = Buffer | { tooLarge: number };
 

@@ -2,7 +2,8 @@ import { useEffect } from "react";
 import { Globe } from "lucide-react";
 import { z } from "zod";
 import { LiveScreen, useDesktopPane } from "../DesktopPane.tsx";
-import { desktopActive, desktopStatus, useDesktopStatus, type DesktopTarget } from "../desktopLive.ts";
+import { desktopActive, desktopStatus, useDesktopStatus } from '../desktopLive.ts';
+import type { DesktopTarget } from '../desktopLive.ts';
 
 const spawnInputSchema = z.object({
 	action: z.literal("spawn"),

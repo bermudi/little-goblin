@@ -1,4 +1,5 @@
-import { APP_LIVE_VERSION_HEADER, type AppLiveVersions } from "./app-live-topics.ts";
+import { APP_LIVE_VERSION_HEADER } from './app-live-topics.ts';
+import type { AppLiveVersions } from './app-live-topics.ts';
 
 function hashText(text: string): string {
 	const hasher = new Bun.CryptoHasher("sha256");
@@ -25,6 +26,6 @@ export function versionedJson(body: unknown, versioned: unknown = body): Respons
 export interface AppLive {
 	subscribe(listener: (versions: AppLiveVersions) => void): {
 		versions: AppLiveVersions;
-		unsubscribe(): void;
+		unsubscribe: () => void;
 	};
 }

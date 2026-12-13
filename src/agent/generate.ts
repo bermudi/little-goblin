@@ -1,6 +1,7 @@
 // One-shot model calls outside the turn; the only place side jobs reach the model layer.
 
-import { generateText, isStepCount, type LanguageModel } from "ai";
+import { generateText, isStepCount } from 'ai';
+import type { LanguageModel } from 'ai';
 import type { ProviderOptions } from "@ai-sdk/provider-utils";
 import type { FinishReason, Usage } from "../message.ts";
 import type { Tools } from "../tool.ts";

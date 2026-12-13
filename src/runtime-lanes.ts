@@ -3,7 +3,8 @@ import type { CompactionOutcome } from "./agent/compaction.ts";
 import type { Conversation } from "./conversation-read.ts";
 import { log } from "./log.ts";
 import type { TurnSink } from "./turn/sink.ts";
-import { endLive, type LiveChunks } from "./turn/stream.ts";
+import { endLive } from './turn/stream.ts';
+import type { LiveChunks } from './turn/stream.ts';
 
 export interface QueuedTurn {
 	seq: number | null;
@@ -90,8 +91,8 @@ export class LaneRegistry {
 		}
 		listeners.add(listener);
 		return () => {
-			listeners!.delete(listener);
-			if (listeners!.size === 0) this.subscribers.delete(convId);
+			listeners.delete(listener);
+			if (listeners.size === 0) this.subscribers.delete(convId);
 		};
 	}
 
@@ -217,7 +218,7 @@ export class LaneRegistry {
 			throw err;
 		}
 		if (onClaim === undefined) return turns;
-		return turns as ClaimedTurn[];
+		return turns;
 	}
 
 	removePending(convId: string, id: string): { turn: QueuedTurn; index: number } | null {

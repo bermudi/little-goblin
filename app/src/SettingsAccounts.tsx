@@ -6,15 +6,10 @@
 import { useState } from "react";
 import type { ConfigResponse, ProviderPreset } from "../../src/http/operator-wire.ts";
 import { ChatGptAccount } from "./ChatGptAccount.tsx";
-import {
-	type ChainEntry,
-	FETCH_META,
-	type KindMeta,
-	type ProvDraft,
-	SEARCH_META,
-	switchProviderKind,
-} from "./settingsDraft.ts";
-import { authDefault, displayName, KeyStatus, SectionHead, type SettingsCtx } from "./settingsKit.tsx";
+import { FETCH_META, SEARCH_META, switchProviderKind } from './settingsDraft.ts';
+import type { ChainEntry, KindMeta, ProvDraft } from './settingsDraft.ts';
+import { authDefault, displayName, KeyStatus, SectionHead } from './settingsKit.tsx';
+import type { SettingsCtx } from './settingsKit.tsx';
 
 // The provider's effective key record — explicit auth, else the
 // materialized name (the kind's default; otherwise its own).

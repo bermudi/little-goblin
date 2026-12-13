@@ -6,7 +6,7 @@ import { defineTool } from "../../tool.ts";
 import { exportBytes, readImport } from "../../box-files.ts";
 import { imageRefSchema } from "../../config-schema.ts";
 import type { Desktops } from "../../desktops.ts";
-import { type DesktopRow, type LeaseHolder } from "../../desktops-store.ts";
+import type { DesktopRow, LeaseHolder } from '../../desktops-store.ts';
 import { BoundaryError } from "../../boundary-error.ts";
 import { DesktopLeaseError } from "../../desktops.ts";
 

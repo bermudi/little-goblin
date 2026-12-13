@@ -1,4 +1,5 @@
-import { parentPort, workerData, type MessagePort } from "node:worker_threads";
+import { parentPort, workerData } from 'node:worker_threads';
+import type { MessagePort } from 'node:worker_threads';
 import { z } from "zod";
 
 export const SCRIPT_WORKER_URL = new URL(import.meta.url);

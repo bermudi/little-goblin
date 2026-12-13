@@ -2,7 +2,8 @@
 // numbered content the model received.
 
 import { FileText } from "lucide-react";
-import { Clip, ErrBox, PathChip, type ToolView } from "./bits.tsx";
+import { Clip, ErrBox, PathChip } from './bits.tsx';
+import type { ToolView } from './bits.tsx';
 import { readInputSchema, readOutputSchema } from "./schemas.ts";
 import {
   byteLen,

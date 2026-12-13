@@ -9,7 +9,8 @@ import { thinkingOptions } from "./agent/thinking.ts";
 import type { AuthStore } from "./auth.ts";
 import type { CacheObservation } from "./cache-observation.ts";
 import type { ConfigRef } from "./config.ts";
-import { captureConversationSettings, type ConversationStore } from "./conversation.ts";
+import { captureConversationSettings } from './conversation.ts';
+import type { ConversationStore } from './conversation.ts';
 import { Reviewer } from "./reviewer.ts";
 import { DEFAULT_REUSE_THRESHOLD } from "./reviewer-gate.ts";
 import { cleanupStaging } from "./reviewer-staging.ts";
@@ -24,8 +25,8 @@ export interface ReviewerWiringDeps {
 	store: ConversationStore;
 	observation: CacheObservation;
 	paths: { workspace(): string; skills(): string; skillsProposed(): string };
-	notify(conversationId: string, skills: string[]): Promise<void>;
-	recordSources(conversationId: string, reviewId: string, skills: string[]): void;
+	notify: (conversationId: string, skills: string[]) => Promise<void>;
+	recordSources: (conversationId: string, reviewId: string, skills: string[]) => void;
 }
 
 export interface ReviewerWiring {

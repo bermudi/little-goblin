@@ -1,4 +1,5 @@
-import { useId, useRef, useState, type ReactNode, type Ref } from "react";
+import { useId, useRef, useState } from 'react';
+import type { ReactNode, Ref } from 'react';
 import {
 	Dialog,
 	DialogBackdrop,
@@ -11,16 +12,8 @@ import type { AppAttentionTarget, AppConversationList } from "../../src/http/app
 import { ChatMark } from "./ChatMark.tsx";
 import { BotAvatar } from "./BotAvatar.tsx";
 import { ConversationNav, ConversationNavLink, relTime, RollingRow } from "./ConversationList.tsx";
-import {
-	buildHome,
-	mostUrgentChat,
-	rankOf,
-	type ChatRow,
-	type HomeInput,
-	type HomeList as HomeListModel,
-	type Hold,
-	type Mark,
-} from "./homeList.ts";
+import { buildHome, mostUrgentChat, rankOf } from './homeList.ts';
+import type { ChatRow, HomeInput, HomeList as HomeListModel, Hold, Mark } from './homeList.ts';
 import { flatLine, flatTitle } from "./flatText.ts";
 import { pathOfRoute } from "./routing.ts";
 
@@ -44,8 +37,8 @@ interface SideChatPage {
 
 interface BotRequest {
 	draft: string;
-	setDraft(text: string): void;
-	submit(text: string): Promise<boolean>;
+	setDraft: (text: string) => void;
+	submit: (text: string) => Promise<boolean>;
 }
 
 export interface Home {

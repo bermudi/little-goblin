@@ -24,7 +24,7 @@ function approvalMessage(kind: ApprovalPartKind, id: number): Message {
 		id: randomUUID(),
 		role: "system",
 		parts: [{ type: APPROVAL_PART, data: { kind, id } }],
-	} as Message;
+	};
 }
 
 export function noticeMessage(text: string): Message {

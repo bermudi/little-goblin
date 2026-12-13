@@ -3,7 +3,8 @@
 // provenance only: the source chip, target and stored meta.
 
 import { FileOutput } from "lucide-react";
-import { ErrBox, PathChip, type ToolView } from "./bits.tsx";
+import { ErrBox, PathChip } from './bits.tsx';
+import type { ToolView } from './bits.tsx';
 import { artifactInputSchema, artifactOutputSchema } from "./schemas.ts";
 import { firstLine, fmtBytes, joinSummary } from "./parse.ts";
 

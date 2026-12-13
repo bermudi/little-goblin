@@ -11,7 +11,8 @@
 // prompt, tool schemas, every message part — is verbatim.
 
 import type { Database } from "bun:sqlite";
-import { inputJsonSchema, isDeclared, isHosted, type Tools } from "./tool.ts";
+import { inputJsonSchema, isDeclared, isHosted } from './tool.ts';
+import type { Tools } from './tool.ts';
 import { z } from "zod";
 import { log } from "./log.ts";
 import type { PromptSegments } from "./turn/itemize.ts";

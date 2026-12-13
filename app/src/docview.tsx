@@ -11,7 +11,8 @@
 // All fetching goes through the conversation-scoped reader route —
 // containment, caps and refusals live server-side.
 
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import type { ReactNode } from 'react';
 import type { Artifact } from "../../src/agent/tools/artifact-schema.ts";
 import { fetchAttachment, fetchConversationFile } from "./api.ts";
 import { Markdown } from "./markdown.tsx";

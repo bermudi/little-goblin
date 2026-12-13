@@ -4,7 +4,8 @@
 // (ChatView hoists them) — here only the count names them.
 
 import { Code } from "lucide-react";
-import { Clip, type ToolView } from "./bits.tsx";
+import { Clip } from './bits.tsx';
+import type { ToolView } from './bits.tsx';
 import { clipHead, firstLine, joinSummary } from "./parse.ts";
 import { scriptInputSchema, scriptOutputSchema } from "./schemas.ts";
 

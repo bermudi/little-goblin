@@ -27,18 +27,16 @@ import type {
 	SharedV4ProviderOptions,
 	SharedV4Warning,
 } from "@ai-sdk/provider";
-import { wrapLanguageModel, type LanguageModelMiddleware } from "ai";
+import { wrapLanguageModel } from 'ai';
+import type { LanguageModelMiddleware } from 'ai';
 import { z } from "zod";
 import { log } from "../../log.ts";
 import { ownedReader } from "../../dispose.ts";
-import {
-	codexCredentials,
-	resolveCodexAuthFile,
-	type CodexAuthFile,
-	type FetchLike,
-} from "./auth.ts";
+import { codexCredentials, resolveCodexAuthFile } from './auth.ts';
+import type { CodexAuthFile, FetchLike } from './auth.ts';
 import type { AppQuotaWindow } from "../../http/app-wire.ts";
-import { quotaFromHeaders, type CodexQuota } from "./receipts.ts";
+import { quotaFromHeaders } from './receipts.ts';
+import type { CodexQuota } from './receipts.ts';
 import {
 	ADDITIONAL_TOOLS_PREFIX,
 	isInInputSystem,
@@ -284,7 +282,7 @@ function scopedPrompt(prompt: LanguageModelV4Prompt, scope: string, drops: Drops
 				continue;
 			}
 			const { providerOptions: _old, ...bare } = part;
-			content.push((options === undefined ? bare : { ...bare, providerOptions: options }) as Part);
+			content.push((options === undefined ? bare : { ...bare, providerOptions: options }));
 		}
 		if (content.length === 0 && msg.role === "assistant") continue;
 		out.push({ ...msg, content } as NonSystem);

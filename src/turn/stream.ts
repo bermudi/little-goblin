@@ -1,13 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { ProviderOptions } from "@ai-sdk/provider-utils";
-import {
-	type CallWarning,
-	isLoopFinished,
-	type LanguageModel,
-	streamText,
-	type ToolSet,
-	toUIMessageStream,
-} from "ai";
+import { isLoopFinished, streamText, toUIMessageStream } from 'ai';
+import type { CallWarning, LanguageModel, ToolSet } from 'ai';
 import type {
 	Message,
 	MessageChunk,
@@ -24,21 +18,20 @@ import { log } from "../log.ts";
 import type { EvidenceLimits, ToolCallDigest } from "../reviewer-evidence.ts";
 import type { Tools } from "../tool.ts";
 import type { TurnCheckpointPatch, TurnJournal } from "../turn-journal.ts";
-import { serializeToolDefs, type WindowCapture } from "../window-capture.ts";
+import { serializeToolDefs } from '../window-capture.ts';
+import type { WindowCapture } from '../window-capture.ts';
 import type { AdmittedMember, LiveWire } from "./admission.ts";
-import { measurePrompt, type PromptSegments } from "./itemize.ts";
+import { measurePrompt } from './itemize.ts';
+import type { PromptSegments } from './itemize.ts';
 import { stepModelRef } from "./model-ref.ts";
 import { compactTriggerTokens } from "./compact-trigger.ts";
 import { PreemptSignal, transportFailureText } from "./overflow.ts";
 import type { StepRules } from "./step-rules.ts";
-import { type ForcedKind, type TurnState } from "./state.ts";
-import { convertSteeredMessage, type ViewContext } from "./view.ts";
-import {
-	openAttemptRecorder,
-	type DisplaySink,
-	type SteerLedger,
-	type StreamOutcome,
-} from "./attempt-recorder.ts";
+import type { ForcedKind, TurnState } from './state.ts';
+import { convertSteeredMessage } from './view.ts';
+import type { ViewContext } from './view.ts';
+import { openAttemptRecorder } from './attempt-recorder.ts';
+import type { DisplaySink, SteerLedger, StreamOutcome } from './attempt-recorder.ts';
 
 const REPEAT_CUT =
 	"Loop check: the same tool call kept returning the same result. Tools are disabled for this final step. Write your answer to the operator now from what you have, and say plainly what is unverified and what was blocking you.";

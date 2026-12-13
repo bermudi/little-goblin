@@ -4,18 +4,12 @@
 // staging module's sha256 (shared manifest hashing); reviewer.ts is the
 // only caller.
 
-import {
-	lstatSync,
-	mkdirSync,
-	readdirSync,
-	readFileSync,
-	renameSync,
-	rmSync,
-	type Stats,
-} from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import type { Stats } from 'node:fs';
 import { join } from "node:path";
 import { log } from "./log.ts";
-import { sha256, type DraftManifest } from "./reviewer-staging.ts";
+import { sha256 } from './reviewer-staging.ts';
+import type { DraftManifest } from './reviewer-staging.ts';
 
 export type ProposeOutcome =
 	| { proposed: true }

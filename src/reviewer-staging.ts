@@ -6,22 +6,12 @@
 // copy/validate seams (skill-decisions.ts reads stagingRoot for the
 // swap-trash rule).
 
-import {
-	chmodSync,
-	existsSync,
-	lstatSync,
-	mkdirSync,
-	readdirSync,
-	readFileSync,
-	realpathSync,
-	rmSync,
-	statSync,
-	type Stats,
-	writeFileSync,
-} from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import type { Stats } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { createHash } from "node:crypto";
-import { isHosted, type ToolCallContext, type Tools } from "./tool.ts";
+import { isHosted } from './tool.ts';
+import type { ToolCallContext, Tools } from './tool.ts';
 import { editFileTool } from "./agent/tools/edit.ts";
 import { readFileTool } from "./agent/tools/read.ts";
 import { writeFileTool } from "./agent/tools/write.ts";
@@ -86,7 +76,7 @@ export function confineTools(tools: Tools, root: string): Tools {
 				const shown = typeof path === "string" ? path.slice(0, 200) : "(missing)";
 				return Promise.resolve({ error: `path escapes the skills directory: ${shown}` } as never);
 			}
-			return execute(input as never, options);
+			return execute(input, options);
 		};
 	}
 	return tools;
@@ -141,7 +131,7 @@ export function reviewTools(skillsDir: string, written?: Set<string>): Tools {
 		const execute = t.execute?.bind(t);
 		if (execute === undefined) continue;
 		t.execute = async (input: unknown, options: ToolCallContext) => {
-			const result = await execute(input as never, options);
+			const result = await execute(input, options);
 			const path = (result as { path?: unknown } | null | undefined)?.path;
 			if (typeof path === "string") {
 				const abs = resolve(path);

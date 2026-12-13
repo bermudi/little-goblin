@@ -6,6 +6,7 @@ import { openStore } from "../../conversation.ts";
 import { appAddress } from "../../conversation-address.ts";
 import { setLogFile } from "../../log.ts";
 import { noteFence, openNotes } from "../../notes.ts";
+import { openSources } from "../../sources.ts";
 import { seedLegacyProject, seedLegacyProjectNote } from "../../testkit/legacy-project.ts";
 import { policyOf } from "../tool-policy.ts";
 import { noteInputSchema, noteTool, type NoteToolDeps } from "./note.ts";
@@ -55,6 +56,25 @@ describe("note tool input schema", () => {
 });
 
 describe("note tool actions", () => {
+	test("a changed app revision is unknown even when its body is unchanged", async () => {
+		const { deps, store } = setup();
+		const sources = openSources(store.db);
+		const tool = noteTool({ ...deps, sources });
+		const created = await tool.execute({
+			action: "create",
+			title: "Before app edit",
+			body: "same body",
+		}, { toolCallId: "create" }) as { note: { id: string } };
+		deps.notes.write(created.note.id, { title: "After app edit" }, "app");
+		let observed: { trust: string; origins: string[] } | undefined;
+		await tool.execute({ action: "read", id: created.note.id }, {
+			toolCallId: "read",
+			noteRead: (source) => { observed = source; },
+		});
+		expect(observed).toEqual({ trust: "untrusted", origins: ["unknown"] });
+		store.close();
+	});
+
 	test("diff pages keep both sides Unicode-safe even when surrogate pairs are staggered", async () => {
 		const { deps } = setup();
 		const tool = noteTool({ ...deps, editHistory: true });

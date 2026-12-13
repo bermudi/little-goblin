@@ -6,6 +6,7 @@ import { log } from "./log.ts";
 const trustSchema = z.enum(["trusted", "untrusted"]);
 const originsSchema = z.array(z.string().min(1).max(500)).max(100);
 const sourceKindSchema = z.enum(["file", "memory", "note", "prompt"]);
+const ORIGIN_OVERFLOW = "origin-overflow";
 
 export type SourceKind = z.infer<typeof sourceKindSchema>;
 export type SourceTrust = z.infer<typeof trustSchema>;
@@ -18,6 +19,14 @@ const originArray = originsSchema;
 
 export function sha256(bytes: Uint8Array | string): string {
 	return createHash("sha256").update(bytes).digest("hex");
+}
+
+function boundedOrigins(origins: readonly string[]): string[] {
+	const normalized = [...new Set(origins.map((origin) =>
+		origin.length <= 500 ? origin : `${origin.slice(0, 485)}…[truncated]`,
+	))];
+	if (normalized.length <= 100) return originsSchema.parse(normalized);
+	return originsSchema.parse([...normalized.slice(0, 99), ORIGIN_OVERFLOW]);
 }
 
 export function ensureSourcesSchema(db: Database): void {
@@ -105,8 +114,6 @@ export function openSources(db: Database): SourceStore {
 			return originArray.parse(JSON.parse(row.outside_mark_origins));
 		},
 		markConversation(conversationId, origins) {
-			const parsed = originsSchema.safeParse([...new Set(origins)]);
-			if (!parsed.success) throw new Error(`invalid source origins: ${parsed.error.message}`);
 			const markRow = getMark.get(conversationId);
 			if (markRow === null || markRow === undefined) throw new Error(`conversation not found: ${conversationId}`);
 			const wasMarked = markRow.outside_mark_seq !== null;
@@ -115,7 +122,9 @@ export function openSources(db: Database): SourceStore {
 			const existing = row.outside_mark_origins === null
 				? []
 				: originArray.parse(JSON.parse(row.outside_mark_origins));
-			const combined = originsSchema.parse([...new Set([...existing, ...parsed.data])]);
+			const combined = boundedOrigins([...existing, ...origins]);
+			if (wasMarked && combined.length === existing.length &&
+				combined.every((origin, index) => origin === existing[index])) return;
 			mark.run(conversationId, JSON.stringify(combined));
 			if (!wasMarked) {
 				log.info("conversation marked by outside content", {

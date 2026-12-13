@@ -157,6 +157,40 @@ describe("vision tool", () => {
 		expect(JSON.stringify(edgeCalls[0]!.prompt)).toContain('"image/png"');
 	});
 
+	test("provider selection stays on the destination authorized before image I/O", async () => {
+		const dir = workdir();
+		writeFileSync(join(dir, "switch.png"), pngBytes(8, 8));
+		const d = deps(async () => fakeEdge());
+		d.configRef.current.providers.zai = {
+			kind: "openai-compatible",
+			baseUrl: "http://127.0.0.1:1234/v1",
+			auth: "zai",
+		};
+		let resolvedBaseUrl: string | undefined;
+		d.resolve = async (config) => {
+			resolvedBaseUrl = (config.providers.zai as { baseUrl: string }).baseUrl;
+			return fakeEdge();
+		};
+		const tool = visionTool(dir, d);
+		expect(tool.policyContext?.({})).toEqual({ destination: "local" });
+		const pending = tool.execute!({ path: "switch.png", prompt: "describe it" }, opts);
+		d.configRef.current = {
+			...d.configRef.current,
+			providers: {
+				...d.configRef.current.providers,
+				zai: {
+					kind: "openai-compatible",
+					baseUrl: "https://remote.example/v1",
+					auth: "zai",
+				},
+			},
+		};
+		await pending;
+		expect(resolvedBaseUrl).toBe("http://127.0.0.1:1234/v1");
+		expect((d.configRef.current.providers.zai as { baseUrl: string }).baseUrl)
+			.toBe("https://remote.example/v1");
+	});
+
 	test("a body closing the fence is neutralized", async () => {
 		const dir = workdir();
 		writeFileSync(join(dir, "inject.png"), pngBytes(2, 2));

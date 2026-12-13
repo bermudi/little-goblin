@@ -52,6 +52,10 @@ export interface Note {
 	updatedAt: string;
 }
 
+export function noteSourceBytes(note: Pick<Note, "id" | "title" | "rev" | "body">): string {
+	return JSON.stringify({ id: note.id, title: note.title, rev: note.rev, body: note.body });
+}
+
 export interface NoteSummary {
 	id: string;
 	projectId: string | null;

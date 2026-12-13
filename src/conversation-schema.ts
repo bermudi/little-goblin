@@ -13,6 +13,18 @@ import { ensureWatchesSchema } from "./watches.ts";
 import { ensureWindowSchema } from "./window-capture.ts";
 import { ensureSourcesSchema } from "./sources.ts";
 
+export function ensureSourcesTrackedColumn(db: Database): void {
+	const exists = db
+		.query<{ name: string }, []>("PRAGMA table_info(conversations)")
+		.all()
+		.some((column) => column.name === "sources_tracked");
+	if (exists) return;
+	db.transaction(() => {
+		db.run("ALTER TABLE conversations ADD COLUMN sources_tracked INTEGER NOT NULL DEFAULT 1");
+		db.run("UPDATE conversations SET sources_tracked = 0");
+	})();
+}
+
 // Concatenated text parts of one row, written against a row qualifier so
 // triggers and backfill share it. A corrupt row indexes empty — never fails
 // its INSERT.
@@ -68,10 +80,7 @@ export function ensureConversationSchema(db: Database): void {
 	if (!convCols.has("outside_mark_origins")) {
 		db.run("ALTER TABLE conversations ADD COLUMN outside_mark_origins TEXT");
 	}
-	if (!convCols.has("sources_tracked")) {
-		db.run("ALTER TABLE conversations ADD COLUMN sources_tracked INTEGER NOT NULL DEFAULT 1");
-		db.run("UPDATE conversations SET sources_tracked = 0");
-	}
+	ensureSourcesTrackedColumn(db);
 	ensureSourcesSchema(db);
 	if (!convCols.has("title_implicit")) {
 		db.run("ALTER TABLE conversations ADD COLUMN title_implicit INTEGER NOT NULL DEFAULT 0");

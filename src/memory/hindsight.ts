@@ -87,6 +87,7 @@ export type RecalledFact = z.infer<typeof factSchema>;
 
 const reflectionFactSchema = z.object({
 	id: identifier.nullish(),
+	document_id: identifier.nullish(),
 	text: z.string().max(64_000),
 	type: z.string().max(128).nullish(),
 	context: z.string().max(16_000).nullish(),

@@ -102,20 +102,24 @@ export const memoryReflectTool = (deps: MemoryReflectDeps) =>
 				});
 				if (deps.isExcluded()) return { error: "memory is excluded in this conversation" };
 				const output = renderReflection(result, bound);
-				const ids = [
-					...result.based_on.memories.map((item) => item.id),
-					...result.based_on.mental_models.map((item) => item.id),
-					...result.based_on.directives.map((item) => item.id),
-				].filter((id): id is string => typeof id === "string");
-				if (ids.length === 0 || ids.length !==
-					result.based_on.memories.length +
-					result.based_on.mental_models.length +
-					result.based_on.directives.length) {
+				const facts = result.based_on.memories;
+				if (
+					facts.length === 0 &&
+					result.based_on.mental_models.length === 0 &&
+					result.based_on.directives.length === 0
+				) {
 					options?.noteRead?.({ trust: "untrusted", origins: ["unknown"] });
 				} else {
-					for (const id of ids) {
-						options?.noteRead?.(deps.sources?.lookupKey("memory", id) ??
-							{ trust: "untrusted", origins: ["unknown"] });
+					for (const fact of facts) {
+						options?.noteRead?.(
+							typeof fact.document_id === "string"
+								? deps.sources?.lookupKey("memory", fact.document_id) ??
+									{ trust: "untrusted", origins: ["unknown"] }
+								: { trust: "untrusted", origins: ["unknown"] },
+						);
+					}
+					if (result.based_on.mental_models.length > 0 || result.based_on.directives.length > 0) {
+						options?.noteRead?.({ trust: "untrusted", origins: ["unknown"] });
 					}
 				}
 				log.info("memory investigation completed", {

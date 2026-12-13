@@ -48,6 +48,7 @@ export function visionTool(cwd: string, deps: VisionToolDeps, legacyFileTools = 
 			"Ask targeted questions ('what error does the dialog show?', 'which element is highlighted?'), and pass followUp=true to continue the previous thread about the same image.",
 		input: visionInputSchema,
 		execute: async ({ path, prompt, followUp }, options) => {
+			const configSnapshot = deps.configRef.current;
 			if (!prompt.trim()) {
 				return {
 					error: "prompt is empty — ask a specific question about the image",
@@ -98,6 +99,7 @@ export function visionTool(cwd: string, deps: VisionToolDeps, legacyFileTools = 
 					},
 					{
 						configRef: deps.configRef,
+						configSnapshot,
 						auth: deps.auth,
 						conversation: deps.conversation,
 						...(options.abortSignal ? { signal: options.abortSignal } : {}),

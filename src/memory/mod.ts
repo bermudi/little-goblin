@@ -7,6 +7,8 @@ import type { Conversation } from "../conversation-read.ts";
 import { hasInlineParts, proseOf } from "../inline-parts.ts";
 import type { ConversationStore } from "../conversation.ts";
 import { log } from "../log.ts";
+
+export const MISSING_MEMORY_SOURCE_ID = "";
 import { isMachineryText, memoryBlockId } from "../tags.ts";
 import {
 	HindsightClient,
@@ -291,7 +293,7 @@ export async function recallMemory(options: {
 		const block = rendered.memory;
 		const sources = [
 			...new Set(
-				rendered.sources.map((f) => f.document).filter((d): d is string => typeof d === "string"),
+				rendered.sources.map((fact) => fact.document ?? MISSING_MEMORY_SOURCE_ID),
 			),
 		];
 		const current: RecallContext = { anchorSeq, content: block, sourceIds: sources };

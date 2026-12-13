@@ -84,16 +84,6 @@ export function fenceTools(opts: {
 				"this call's effects can't be bounded; the operator must do it",
 			);
 		}
-		if (!nestedCommand && rule.read === "untrusted") {
-			if (actionsInFlight > 0) {
-				return refuse(
-					name,
-					options,
-					"untrusted content was withheld because an action is in flight; re-issue after it ends",
-				);
-			}
-			opts.sources.markConversation(convId, [`tool:${name}`]);
-		}
 		let observedRead: { trust: "trusted" | "untrusted"; origins: string[] } | null = null;
 		const callOptions = {
 			...options,
@@ -135,6 +125,16 @@ export function fenceTools(opts: {
 				return value;
 			}
 			note(() => journal.noteToolDispatch(runId, options.toolCallId, name, input));
+		}
+		if (!nestedCommand && rule.read === "untrusted") {
+			if (actionsInFlight > 0) {
+				return refuse(
+					name,
+					options,
+					"untrusted content was withheld because an action is in flight; re-issue after it ends",
+				);
+			}
+			opts.sources.markConversation(convId, [`tool:${name}`]);
 		}
 		const trackedAction = rule.acts && !nestedCommand;
 		const hostBash = name === "bash";

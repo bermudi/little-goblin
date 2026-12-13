@@ -88,4 +88,24 @@ describe("source records", () => {
 			db.close();
 		}
 	});
+
+	test("origin overflow keeps the mark and repeated origins do not rewrite it", () => {
+		const db = database();
+		try {
+			const sources = openSources(db);
+			sources.markConversation("clean", Array.from({ length: 100 }, (_, i) => `origin-${i}`));
+			const first = db.query<{ value: number }, []>("SELECT total_changes() AS value").get()!.value;
+			sources.markConversation("clean", ["origin-0"]);
+			const second = db.query<{ value: number }, []>("SELECT total_changes() AS value").get()!.value;
+			expect(second).toBe(first);
+			expect(() => sources.markConversation("clean", ["origin-overflow-test"])).not.toThrow();
+			expect(sources.isMarked("clean")).toBe(true);
+			expect(sources.originsOf("clean")).toHaveLength(100);
+			expect(sources.originsOf("clean")).toContain("origin-overflow");
+			expect(() => sources.markConversation("clean", ["x".repeat(501)])).not.toThrow();
+			expect(sources.isMarked("clean")).toBe(true);
+		} finally {
+			db.close();
+		}
+	});
 });

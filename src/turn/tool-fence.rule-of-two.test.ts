@@ -4,6 +4,8 @@ import { realpathSync, writeFileSync } from "node:fs";
 import { z } from "zod";
 import { defineTool, type Tools } from "../tool.ts";
 import { openSources } from "../sources.ts";
+import { replayKey } from "../turn-journal.ts";
+import type { RetryGuard } from "./retry-guard.ts";
 import { fenceTools } from "./tool-fence.ts";
 import { watchTool } from "../agent/tools/watch.ts";
 import { readFileTool } from "../agent/tools/read.ts";
@@ -78,6 +80,75 @@ test("an untrusted read marks the chat and a later write is refused before it ru
 		expect(h.sources.isMarked("c")).toBe(true);
 		expect(await h.call("write_file")).toMatchObject({ error: expect.stringContaining("needs the operator's approval") });
 		expect(h.effects).toEqual([]);
+	} finally {
+		h.db.close();
+	}
+});
+
+test("a read skipped for a waiting steer does not mark the chat", async () => {
+	const h = setup();
+	let reads = 0;
+	const tools = fenceTools({
+		tools: {
+			vision: defineTool({
+				description: "outside image read",
+				input: z.object({}),
+				policyContext: () => ({ destination: "local" }),
+				execute: () => { reads++; return "outside"; },
+			}),
+		},
+		convId: "c",
+		epoch: 1,
+		journal: undefined,
+		checkAuthority: () => {},
+		steerWaiting: () => true,
+		sources: h.sources,
+	});
+	try {
+		expect(await execute(tools, "vision", {}, "steered-read")).toMatchObject({
+			error: "skipped: the user sent new input; re-issue if still needed",
+		});
+		expect(reads).toBe(0);
+		expect(h.sources.isMarked("c")).toBe(false);
+	} finally {
+		h.db.close();
+	}
+});
+
+test("a read refused by recovery does not mark the chat", async () => {
+	const h = setup();
+	let reads = 0;
+	const input = {};
+	const guard: RetryGuard = new Map([[
+		replayKey("vision", input),
+		[{ toolCallId: "previous", state: "resolved-skip", resolutionNote: null }],
+	]]);
+	const tools = fenceTools({
+		tools: {
+			vision: defineTool({
+				description: "outside image read",
+				input: z.object({}),
+				policyContext: () => ({ destination: "local" }),
+				execute: () => { reads++; return "outside"; },
+			}),
+		},
+		convId: "c",
+		epoch: 1,
+		journal: {
+			noteToolResult: () => {},
+			noteToolDispatch: () => {},
+		} as never,
+		runId: "run",
+		guard,
+		checkAuthority: () => {},
+		sources: h.sources,
+	});
+	try {
+		expect(await execute(tools, "vision", input, "recovered-read")).toMatchObject({
+			error: expect.stringContaining("skipped"),
+		});
+		expect(reads).toBe(0);
+		expect(h.sources.isMarked("c")).toBe(false);
 	} finally {
 		h.db.close();
 	}

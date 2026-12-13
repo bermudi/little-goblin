@@ -8,6 +8,7 @@ import {
 	type Note,
 	NoteRangeError,
 	noteFence,
+	noteSourceBytes,
 	type NoteStore,
 } from "../../notes.ts";
 import { LITTLE_GOBLIN_NOTE_OWNER, noteAccess } from "../../note-owner.ts";
@@ -202,7 +203,7 @@ function noteView(n: Note, deps: NoteToolDeps, chatBot: string): Record<string, 
 }
 
 function recordNoteSource(note: Note, deps: NoteToolDeps): void {
-	deps.sources?.recordWrite("note", note.id, note.body, deps.conversation);
+	deps.sources?.recordWrite("note", note.id, noteSourceBytes(note), deps.conversation);
 }
 
 function unavailable(id: string): { error: string } {
@@ -221,8 +222,9 @@ export const noteTool = (deps: NoteToolDeps) =>
 			? (deps.editHistory ? legacyNoteHistoryInputSchema : legacyNoteInputSchema)
 			: (deps.editHistory ? noteHistoryInputSchema : noteInputSchema),
 		execute: async (raw, context) => {
-			const noteRead = (id: string) => context?.noteRead?.(
-				deps.sources?.lookupKey("note", id) ?? { trust: "untrusted", origins: ["unknown"] },
+			const noteRead = (note: Note) => context?.noteRead?.(
+				deps.sources?.lookup("note", note.id, noteSourceBytes(note)) ??
+					{ trust: "untrusted", origins: ["unknown"] },
 			);
 			const parsed = (deps.editHistory ? editHistorySchema : actionSchema).safeParse(raw);
 			if (!parsed.success) {
@@ -253,7 +255,11 @@ export const noteTool = (deps: NoteToolDeps) =>
 						});
 						const notes = rows.slice(0, LIST_LIMIT);
 						if (notes.length === 0) context?.noteRead?.({ trust: "trusted", origins: [] });
-						for (const note of notes) noteRead(note.id);
+						for (const summary of notes) {
+							const note = deps.notes.get(summary.id);
+							if (note === null) context?.noteRead?.({ trust: "untrusted", origins: ["unknown"] });
+							else noteRead(note);
+						}
 						return {
 							...(rows.length > LIST_LIMIT ? { truncated: true } : {}),
 							notes: notes.map((s) => ({
@@ -277,7 +283,7 @@ export const noteTool = (deps: NoteToolDeps) =>
 							};
 						}
 						const window = note.body.slice(offset, offset + READ_CHARS);
-						noteRead(note.id);
+						noteRead(note);
 						const end = offset + window.length;
 						const footer =
 							`\n[Showing chars ${offset}–${end} of ${note.body.length}.` +
@@ -325,11 +331,11 @@ export const noteTool = (deps: NoteToolDeps) =>
 					}
 					case "history":
 						if (blocked(input.id)) return unavailable(input.id);
-						noteRead(input.id);
+						context?.noteRead?.({ trust: "untrusted", origins: ["note-history:unknown"] });
 						return deps.notes.listEdits(input.id, input.before);
 					case "diff": {
 						if (blocked(input.id)) return unavailable(input.id);
-						noteRead(input.id);
+						context?.noteRead?.({ trust: "untrusted", origins: ["note-history:unknown"] });
 						const edit = deps.notes.getEdit(input.id, input.rev);
 						if (edit === null) return { error: `no recorded edit at rev ${input.rev}` };
 						if (edit.body === null) return edit;

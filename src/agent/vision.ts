@@ -145,6 +145,7 @@ export interface VisionUsage {
 
 export interface VisionCallDeps {
 	configRef: ConfigRef;
+	configSnapshot?: Config | undefined;
 	auth: AuthStore;
 	conversation: string;
 	observation?: CacheObservation | undefined;
@@ -216,7 +217,7 @@ export function visionDestinationIsLocal(config: Config, modelRef: string): bool
 export async function askVision(query: VisionQuery, deps: VisionCallDeps): Promise<VisionAnswer> {
 	// Captured once — a config save mid-call must not splice a new model
 	// into a call already sized and billed to the old one.
-	const config = deps.configRef.current;
+	const config = deps.configSnapshot ?? deps.configRef.current;
 	const cfg = config.vision;
 	if (!cfg) {
 		throw new Error("vision block absent — the tool should not be registered");

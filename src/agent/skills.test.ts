@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { formatSkillsSection, loadCatalog } from "./skills.ts";
@@ -24,6 +24,12 @@ afterEach(() => {
 });
 
 describe("loadCatalog", () => {
+	test("the seeded GWS skill does not direct mail reads through a CLI", () => {
+		const text = readFileSync(join(import.meta.dir, "../../deploy/skills/gws/SKILL.md"), "utf8");
+		expect(text).not.toContain("goblin-mail");
+		expect(text).not.toContain("gws gmail");
+	});
+
 	test("missing dir is an empty catalog that still names its root", () => {
 		expect(loadCatalog(join(useRoot(), "nope"))).toEqual({
 			entries: [],

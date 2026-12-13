@@ -10,9 +10,14 @@ import {
 } from "../agent/attachments.ts";
 import { log } from "../log.ts";
 import { inlineMentions, skillMarkerText, tempSkillMarkerText } from "../inline-parts.ts";
-import { messageText, type RecallContext, withMemoryBlocks } from "../memory/mod.ts";
+import {
+	messageText,
+	MISSING_MEMORY_SOURCE_ID,
+	type RecallContext,
+	withMemoryBlocks,
+} from "../memory/mod.ts";
 import { CONTEXT_PART, contextPartDataSchema, contextText } from "../message-context.ts";
-import { NOTE_PART, noteFence, notePartDataSchema } from "../notes.ts";
+import { NOTE_PART, noteFence, notePartDataSchema, noteSourceBytes } from "../notes.ts";
 import { CHAT_NOTE_NOTICE_PART, chatNoteNoticeDataSchema } from "../chat-note-pins.ts";
 import {
 	SKILL_PART,
@@ -95,7 +100,7 @@ function admitModelInput(ctx: ViewContext, message: Message): void {
 			part.type === "data-approval" || part.type === HANDOVER_STOP_PART || part.type === "data-handover-operator") continue;
 		if (part.type === "data-note") {
 			const parsed = notePartDataSchema.safeParse((part as { data?: unknown }).data);
-			if (parsed.success) ctx.onSource?.("note", parsed.data.id, parsed.data.body);
+			if (parsed.success) ctx.onSource?.("note", parsed.data.id, noteSourceBytes(parsed.data));
 			else ctx.markUntrustedInput?.(["note:unknown"]);
 			continue;
 		}
@@ -105,7 +110,7 @@ function admitModelInput(ctx: ViewContext, message: Message): void {
 				ctx.markUntrustedInput?.(["note:unknown"]);
 				continue;
 			}
-			for (const noteId of parsed.data.noteIds) ctx.onSourceKey?.("note", noteId);
+			ctx.markUntrustedInput?.(["note-notice:unknown"]);
 			continue;
 		}
 		if (part.type === "data-skill") continue;
@@ -299,11 +304,15 @@ export async function buildModelView(
 	}
 	for (const recall of [...options.prior, ...(options.current === null ? [] : [options.current])]) {
 		if (recall.content.trim() === "") continue;
-		if (recall.sourceIds.length === 0) {
+		if (
+			recall.sourceIds.length === 0 ||
+			recall.sourceIds.includes(MISSING_MEMORY_SOURCE_ID)
+		) {
 			ctx.markUntrustedInput?.(["memory:unknown"]);
-			continue;
 		}
-		for (const sourceId of recall.sourceIds) ctx.onSourceKey?.("memory", sourceId);
+		for (const sourceId of recall.sourceIds) {
+			if (sourceId !== MISSING_MEMORY_SOURCE_ID) ctx.onSourceKey?.("memory", sourceId);
+		}
 	}
 	const baseView = withMemoryBlocks(
 		options.entries,

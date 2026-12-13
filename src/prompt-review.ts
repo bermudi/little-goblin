@@ -6,6 +6,8 @@ import { botPromptInputSources, promptInputSources } from "./agent/prompt.ts";
 import type { PromptInputSource } from "./agent/prompt.ts";
 import { sha256 } from "./sources.ts";
 import type { SourceStore } from "./sources.ts";
+import { realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, resolve, sep } from "node:path";
 
 export interface PromptReviewInput {
 	key: string;
@@ -38,12 +40,95 @@ function entry(source: PromptInputSource, group: string, sources: PromptReviewDe
 	};
 }
 
+function within(base: string, target: string): boolean {
+	return target === base || target.startsWith(`${base}${sep}`);
+}
+
+function realPath(path: string): string | null {
+	try {
+		return realpathSync(path);
+	} catch {
+		return null;
+	}
+}
+
+function isSecretPath(target: string): boolean {
+	return [paths.auth(), paths.codexAuth()].some((path) => realPath(path) === target);
+}
+
+function filePathAllowed(key: string, bots: PromptReviewDeps["bots"]): boolean | null {
+	let path: string;
+	let base: string;
+	let allowExternal = false;
+	if (key === paths.soul() || key === paths.agents() || key === paths.user()) {
+		path = key;
+		base = paths.workspace();
+	} else if (key.startsWith("bot:") && key.endsWith(":MEMORY.md")) {
+		const botId = key.slice("bot:".length, -":MEMORY.md".length);
+		const bot = bots.find((candidate) => candidate.id === botId);
+		if (bot?.folder === null || bot?.folder === undefined) return false;
+		path = `${bot.folder}${sep}MEMORY.md`;
+		base = bot.folder;
+	} else if (isAbsolute(key)) {
+		path = key;
+		if (within(resolve(paths.agentTypes()), resolve(path))) {
+			base = paths.agentTypes();
+		} else if (within(resolve(paths.skills()), resolve(path))) {
+			base = paths.skills();
+			allowExternal = true;
+		} else if (within(resolve(paths.skillsProposed()), resolve(path))) {
+			base = paths.skillsProposed();
+			allowExternal = true;
+		} else {
+			return false;
+		}
+	} else {
+		return null;
+	}
+	const target = realPath(path);
+	const realBase = realPath(base);
+	if (target === null || realBase === null || isSecretPath(target)) return false;
+	if (!allowExternal) return within(realBase, target);
+	if (basename(target) !== "SKILL.md") return false;
+	const home = realPath(dirname(paths.workspace()));
+	if (home === null) return false;
+	if (!within(home, target)) return true;
+	const workspace = realPath(paths.workspace());
+	return workspace !== null && within(workspace, realBase) && within(realBase, target);
+}
+
+function refusedLabel(key: string): string {
+	if (key === paths.soul()) return "SOUL.md (points outside the allowed folder; not shown)";
+	if (key === paths.agents()) return "AGENTS.md (points outside the allowed folder; not shown)";
+	if (key === paths.user()) return "USER.md (points outside the allowed folder; not shown)";
+	if (key.startsWith("bot:") && key.endsWith(":MEMORY.md")) {
+		return "MEMORY.md (points outside the allowed folder; not shown)";
+	}
+	if (within(resolve(paths.agentTypes()), resolve(key))) {
+		return "Agent type file (points outside the allowed folder; not shown)";
+	}
+	return "Skill file (points outside the allowed folder; not shown)";
+}
+
 export function listPromptInputs(deps: PromptReviewDeps): PromptReviewInput[] {
 	const rows: PromptReviewInput[] = [];
 	const seen = new Set<string>();
 	const add = (source: PromptInputSource, group: string) => {
 		if (seen.has(source.key)) return;
 		seen.add(source.key);
+		if (source.rendered !== true && filePathAllowed(source.key, deps.bots) === false) {
+			log.warn("prompt input review refused", { key: source.key, reason: "outside allowed folder" });
+			rows.push({
+				key: source.key,
+				label: refusedLabel(source.key),
+				group,
+				text: null,
+				sha256: null,
+				trust: "untrusted",
+				origins: ["unknown"],
+			});
+			return;
+		}
 		rows.push(entry(source, group, deps.sources));
 	};
 	for (const source of promptInputSources({ bot: null, workdir: paths.workspace() })) add(source, "Goblin");

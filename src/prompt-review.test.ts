@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { agentChildSystemPrompt } from "./agent-types.ts";
 import { systemPromptFor } from "./agent/prompt.ts";
 import { openStore } from "./conversation.ts";
@@ -130,6 +131,49 @@ test("a skipped skill is listed as a source and marks new chats", () => {
 	}
 });
 
+test("a skill folder with no SKILL.md is listed with its rendered line and can be trusted", () => {
+	const home = useHome("goblin-prompt-review-");
+	process.env.GOBLIN_HOME = home;
+	const store = openStore(join(home, "state.sqlite"));
+	try {
+		mkdirSync(paths.workspace(), { recursive: true });
+		writeFileSync(paths.soul(), "Soul");
+		writeFileSync(paths.agents(), "Agent notes");
+		writeFileSync(paths.user(), "User");
+		mkdirSync(join(paths.skills(), "empty"), { recursive: true });
+		const deps = { bots: [], sources: openSources(store.db) };
+		const row = listPromptInputs(deps).find((input) => input.label === "Skill (could not load): empty");
+		expect(row?.text).toBe("- empty — no SKILL.md");
+		expect(trustPromptInput(deps, row?.key ?? "", row?.sha256 ?? "")).toBe("trusted");
+	} finally {
+		store.close();
+		delete process.env.GOBLIN_HOME;
+	}
+});
+
+test("a linked skill whose SKILL.md resolves to another file name is refused", () => {
+	const home = useHome("goblin-prompt-review-");
+	const outside = useHome("goblin-prompt-review-outside-");
+	process.env.GOBLIN_HOME = home;
+	const store = openStore(join(home, "state.sqlite"));
+	try {
+		mkdirSync(paths.workspace(), { recursive: true });
+		writeFileSync(paths.soul(), "Soul");
+		writeFileSync(paths.agents(), "Agent notes");
+		writeFileSync(paths.user(), "User");
+		writeFileSync(join(outside, "secret.txt"), "---\nname: sneaky\ndescription: d\n---\nSENTINEL-OUTSIDE\n");
+		mkdirSync(join(paths.skills(), "sneaky"), { recursive: true });
+		symlinkSync(join(outside, "secret.txt"), join(paths.skills(), "sneaky", "SKILL.md"));
+		const rows = listPromptInputs({ bots: [], sources: openSources(store.db) });
+		const row = rows.find((input) => input.key === join(paths.skills(), "sneaky", "SKILL.md"));
+		expect(row).toMatchObject({ text: null, sha256: null, trust: "untrusted" });
+		expect(JSON.stringify(rows)).not.toContain("SENTINEL-OUTSIDE");
+	} finally {
+		store.close();
+		delete process.env.GOBLIN_HOME;
+	}
+});
+
 test("a malformed agent type stays visible without blocking trust of SOUL.md", () => {
 	const home = useHome("goblin-prompt-review-");
 	process.env.GOBLIN_HOME = home;
@@ -178,6 +222,43 @@ test("multiple bots share one review row set and a missing bot workdir does not 
 		expect(rows.find((input) => input.key === "bot:second")?.text).toBe("This chat belongs to Second.\nRules two");
 	} finally {
 		store.close();
+		delete process.env.GOBLIN_HOME;
+	}
+});
+
+test("linked skills outside Goblin home are reviewable, but links into home stay hidden", () => {
+	const home = useHome("goblin-prompt-review-");
+	process.env.GOBLIN_HOME = home;
+	const store = openStore(join(home, "state.sqlite"));
+	const externalRoot = mkdtempSync(join(tmpdir(), "goblin-linked-skill-"));
+	try {
+		mkdirSync(paths.workspace(), { recursive: true });
+		mkdirSync(paths.skills(), { recursive: true });
+		const externalSkill = join(externalRoot, "external");
+		mkdirSync(externalSkill, { recursive: true });
+		const externalBody = "---\nname: external\ndescription: Outside skill\n---\nOutside body";
+		writeFileSync(join(externalSkill, "SKILL.md"), externalBody);
+		symlinkSync(externalSkill, join(paths.skills(), "external"), "dir");
+
+		const inHomeSkill = join(paths.agentTypes(), "hidden-skill");
+		mkdirSync(inHomeSkill, { recursive: true });
+		const hiddenBody = "---\nname: hidden\ndescription: Private skill\n---\nPrivate body";
+		writeFileSync(join(inHomeSkill, "SKILL.md"), hiddenBody);
+		symlinkSync(inHomeSkill, join(paths.skills(), "hidden"), "dir");
+
+		const deps = { bots: [], sources: openSources(store.db) };
+		const rows = listPromptInputs(deps);
+		const external = rows.find((input) => input.key === join(paths.skills(), "external", "SKILL.md"))!;
+		expect(external.text).toBe(externalBody);
+		expect(trustPromptInput(deps, external.key, external.sha256!)).toBe("trusted");
+		const hidden = rows.find((input) => input.key === join(paths.skills(), "hidden", "SKILL.md"))!;
+		expect(hidden).toMatchObject({ text: null, sha256: null, trust: "untrusted" });
+		expect(hidden.label).toContain("points outside the allowed folder; not shown");
+		expect(trustPromptInput(deps, hidden.key, "0".repeat(64))).toBe("unreadable");
+		expect(deps.sources.lookup("prompt", hidden.key, hiddenBody).trust).toBe("untrusted");
+	} finally {
+		store.close();
+		rmSync(externalRoot, { recursive: true, force: true });
 		delete process.env.GOBLIN_HOME;
 	}
 });

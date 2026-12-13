@@ -136,3 +136,25 @@ test("a failed refresh after a conflict keeps the refresh error", async () => {
 	expect(container.textContent).toContain("This file changed since you opened it. Review the new version.");
 	expect(container.textContent).toContain("offline");
 });
+
+test.each([404, 410, 422])("a stale trust refusal with status %i refreshes and keeps retry visible", async (status) => {
+	let gets = 0;
+	globalThis.fetch = Object.assign(async (request: string | URL | Request) => {
+		const path = new URL(request instanceof Request ? request.url : String(request), "http://localhost").pathname;
+		if (path === "/api/app/prompt-inputs/trust") {
+			return Response.json({ error: "refused" }, { status });
+		}
+		gets++;
+		return Response.json(input(gets === 1 ? "version 1" : "version 2"));
+	}, { preconnect: realFetch.preconnect });
+	root = createRoot(container);
+	await act(async () => root?.render(<PromptReview token={null} />));
+	const trustButton = [...container.querySelectorAll("button")].find((node) => node.textContent === "Trust this version");
+	await act(async () => trustButton?.click());
+	expect(gets).toBe(2);
+	expect(container.textContent).toContain(status === 422 ? "can't be trusted right now" : "no longer available");
+	const retry = [...container.querySelectorAll("button")].find((node) => node.textContent === "Try again");
+	expect(retry).toBeDefined();
+	await act(async () => retry?.click());
+	expect(gets).toBe(3);
+});

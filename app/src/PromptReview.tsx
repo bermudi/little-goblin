@@ -52,6 +52,12 @@ export function PromptReview({
 				const message = "This file changed since you opened it. Review the new version.";
 				const refreshError = await refresh();
 				setError(refreshError === null ? message : `${message} ${refreshError}`);
+			} else if (err instanceof ApiError && [404, 410, 422].includes(err.status)) {
+				const message = err.status === 422
+					? "This input can't be trusted right now. The list was refreshed."
+					: "This input is no longer available. The list was refreshed.";
+				const refreshError = await refresh();
+				setError(refreshError === null ? message : `${message} ${refreshError}`);
 			} else {
 				setError(err instanceof Error ? err.message : String(err));
 			}
@@ -81,7 +87,7 @@ export function PromptReview({
 				</p>
 			)}
 			{error !== null && <p className="error" role="alert">{error}</p>}
-			{data === null && error !== null && <button type="button" onClick={() => void refresh()}>Try again</button>}
+			{error !== null && <button type="button" onClick={() => void refresh()}>Try again</button>}
 			{[...grouped].map(([group, inputs], index) => (
 				<section key={group} aria-labelledby={`${sectionId}-group-${index}`}>
 					<h3 id={`${sectionId}-group-${index}`}>{group}</h3>

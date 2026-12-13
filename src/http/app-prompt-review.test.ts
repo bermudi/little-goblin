@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { paths } from "../home-layout.ts";
+import { promptInputSources, systemPromptFor } from "../agent/prompt.ts";
+import { openSources } from "../sources.ts";
 import { setup } from "./app-testing.ts";
 
 test("prompt review routes validate requests, bind the shown hash, and use app auth", async () => {
@@ -91,6 +93,58 @@ test("prompt review routes validate requests, bind the shown hash, and use app a
 			body: JSON.stringify({ key: paths.agents(), sha256: "0".repeat(64) }),
 		});
 		expect(refusedUnreadable.status).toBe(422);
+	} finally {
+		h.http.stop();
+	}
+});
+
+test("prompt review never returns or trusts USER.md when it resolves to auth.jsonl", async () => {
+	const h = setup();
+	const sentinel = '{"name":"sentinel-auth-key","value":"sentinel-auth-value"}\n';
+	try {
+		mkdirSync(paths.workspace(), { recursive: true });
+		writeFileSync(paths.soul(), "Soul");
+		writeFileSync(paths.agents(), "Agents");
+		writeFileSync(paths.auth(), sentinel);
+		writeFileSync(paths.user(), "replace this fixture");
+		unlinkSync(paths.user());
+		symlinkSync(paths.auth(), paths.user());
+
+		const listed = await h.call("/api/app/prompt-inputs");
+		expect(listed.status).toBe(200);
+		const payload = await listed.json() as {
+			inputs: Array<{ key: string; label: string; text: string | null; sha256: string | null; trust: string }>;
+		};
+		const bodyText = JSON.stringify(payload);
+		expect(bodyText).not.toContain("sentinel-auth-key");
+		expect(bodyText).not.toContain("sentinel-auth-value");
+		const user = payload.inputs.find((input) => input.key === paths.user())!;
+		expect(user).toMatchObject({
+			text: null,
+			sha256: null,
+			trust: "untrusted",
+		});
+		expect(user.label).toContain("points outside the allowed folder; not shown");
+
+		const summary = await h.call("/api/app/prompt-inputs?summary=1");
+		expect((await summary.json() as { untrusted: number }).untrusted).toBeGreaterThan(0);
+		const refused = await h.call("/api/app/prompt-inputs/trust", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ key: paths.user(), sha256: "0".repeat(64) }),
+		});
+		expect(refused.status).toBe(422);
+		const sources = openSources(h.store.db);
+		expect(sources.lookup("prompt", paths.user(), sentinel).trust).toBe("untrusted");
+		for (const source of promptInputSources()) {
+			if (source.key !== paths.user() && source.bytes !== null) {
+				sources.recordReviewed("prompt", source.key, source.bytes);
+			}
+		}
+		const conversation = h.store.resolve({ kind: "dm", chatId: 1109 }, paths.workspace());
+		systemPromptFor(h.store, conversation, ["bash"], undefined, [], sources);
+		expect(sources.isMarked(conversation.id)).toBe(true);
+		expect(sources.originsOf(conversation.id)).toContain(`prompt:${paths.user()}`);
 	} finally {
 		h.http.stop();
 	}

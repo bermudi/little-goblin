@@ -193,6 +193,7 @@ export interface PromptInputSource {
 	key: string;
 	label: string;
 	bytes: string | null;
+	rendered?: true;
 }
 
 interface PromptInputs {
@@ -298,7 +299,7 @@ function readPromptInputs(
 		for (const skipped of skippedSkills) {
 			const key = join(root, skipped.dir, "SKILL.md");
 			const rendered = `- ${skipped.dir} — ${skipped.reason}`;
-			sources.push({ key, label: `Skill (could not load): ${skipped.dir}`, bytes: rendered });
+			sources.push({ key, label: `Skill (could not load): ${skipped.dir}`, bytes: rendered, rendered: true });
 		}
 	}
 	return { soul, agents, user, catalog, proposals, skillsSection, bot, botInstructions, memoryPath, botMemory, sources };

@@ -100,6 +100,11 @@ export function SettingsView({
 }) {
 	const [kinds, setKinds] = useState<SettingsCtx["kinds"] | null>(null);
 	const [untrustedPromptInputs, setUntrustedPromptInputs] = useState<number | null>(null);
+	const promptListReported = useRef(false);
+	const reportPromptInputCount = useCallback((count: number) => {
+		promptListReported.current = true;
+		setUntrustedPromptInputs(count);
+	}, []);
 	const [authNames, setAuthNames] = useState<string[]>([]);
 	const [authCommandNames, setAuthCommandNames] = useState<string[]>([]);
 	const [serviceNames, setServiceNames] = useState<Record<string, string>>({});
@@ -156,10 +161,11 @@ export function SettingsView({
 
 	useEffect(() => {
 		if (telegramDoor()) return;
+		promptListReported.current = false;
 		let active = true;
 		void getPromptInputSummary(token)
 			.then((response) => {
-				if (active) setUntrustedPromptInputs(response.untrusted);
+				if (active && !promptListReported.current) setUntrustedPromptInputs(response.untrusted);
 			})
 			.catch(() => {
 				if (active) setUntrustedPromptInputs(null);
@@ -817,7 +823,7 @@ export function SettingsView({
 			{eff === "delegation" && <SettingsDelegation ctx={ctx} />}
 			{eff === "system" && <SettingsSystem ctx={ctx} />}
 			{eff === "prompt-review" && (
-				<PromptReview token={token} onCountChange={setUntrustedPromptInputs} />
+				<PromptReview token={token} onCountChange={reportPromptInputCount} />
 			)}
 
 			<div className="savebar">

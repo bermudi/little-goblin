@@ -168,6 +168,7 @@ export function startMailboxWatcher(
 		inbox: Inbox, source: MailboxReader, seen: ReturnType<typeof openMailboxSeen>, check: () => void, before?: number,
 	) {
 		seen.compact();
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- both scan callers checkpoint or verify a cursor before calling (selectGeneration, and the session loop's validity check)
 		const cursor = seen.cursor()!.uid;
 		const listed = await inbox.uids({ after: cursor });
 		check();
@@ -188,8 +189,10 @@ export function startMailboxWatcher(
 				check();
 				seen.record(item.identity);
 			}
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- offset < uids.length bounds the slice, so batch is non-empty
 			seen.checkpoint({ validity: inbox.validity, uid: batch.at(-1)! });
 		}
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- the before path only runs after selectGeneration checkpointed a cursor
 		if (before !== undefined && before - 1 > seen.cursor()!.uid) {
 			seen.checkpoint({ validity: inbox.validity, uid: before - 1 });
 		}

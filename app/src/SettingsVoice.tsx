@@ -429,8 +429,10 @@ export function SettingsVoice({ ctx }: { ctx: SettingsCtx }) {
 											onClick={() => {
 												const j = i - 1;
 												const next = tr.fallbacks.slice();
+												/* oxlint-disable typescript/no-non-null-assertion -- i is the rendered index and this button is disabled at i === 0, so j = i - 1 is in bounds */
 												next[i] = next[j]!;
 												next[j] = tr.fallbacks[i]!;
+												/* oxlint-enable typescript/no-non-null-assertion */
 												patchTranscription({ fallbacks: next });
 											}}
 										>
@@ -443,8 +445,10 @@ export function SettingsVoice({ ctx }: { ctx: SettingsCtx }) {
 											onClick={() => {
 												const j = i + 1;
 												const next = tr.fallbacks.slice();
+												/* oxlint-disable typescript/no-non-null-assertion -- i is the rendered index and this button is disabled at the last index, so j = i + 1 is in bounds */
 												next[i] = next[j]!;
 												next[j] = tr.fallbacks[i]!;
+												/* oxlint-enable typescript/no-non-null-assertion */
 												patchTranscription({ fallbacks: next });
 											}}
 										>

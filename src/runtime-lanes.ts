@@ -90,9 +90,10 @@ export class LaneRegistry {
 			this.subscribers.set(convId, listeners);
 		}
 		listeners.add(listener);
+		const captured = listeners;
 		return () => {
-			listeners.delete(listener);
-			if (listeners.size === 0) this.subscribers.delete(convId);
+			captured.delete(listener);
+			if (captured.size === 0) this.subscribers.delete(convId);
 		};
 	}
 
@@ -137,6 +138,7 @@ export class LaneRegistry {
 	}
 
 	endDrain(convId: string): void {
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- beginDrain creates the lane via lane() before every endDrain call, and only endDrain deletes lanes
 		const lane = this.lanes.get(convId)!;
 		lane.running = false;
 		lane.controller = null;

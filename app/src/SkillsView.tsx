@@ -133,13 +133,15 @@ function SkillDiffPanel({ diff }: { diff: SkillDiff }) {
 		return (
 			<>
 				<p className="empty">New skill — no installed copy to compare. Its files are below.</p>
-				{diff.files
-					.filter((f) => f.tooLarge !== null)
-					.map((f) => (
-						<p key={f.path} className="empty">
-							{f.path} is too large to show ({bytes(f.tooLarge!)}).
-						</p>
-					))}
+				{diff.files.flatMap((f) =>
+					f.tooLarge !== null
+						? [
+							<p key={f.path} className="empty">
+								{f.path} is too large to show ({bytes(f.tooLarge)}).
+							</p>,
+							]
+						: [],
+				)}
 			</>
 		);
 	}

@@ -56,6 +56,7 @@ function tailBytes(text: string, maxBytes: number): string {
 	const buf = Buffer.from(text, "utf-8");
 	if (buf.length <= maxBytes) return text;
 	let start = buf.length - maxBytes;
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- start < buf.length bounds the index
 	while (start < buf.length && (buf[start]! & 0xc0) === 0x80) {
 		start++;
 	}
@@ -72,6 +73,7 @@ export function truncateTail(text: string, maxBytes: number): TruncateTailResult
 	const kept: string[] = [];
 	let keptBytes = 0;
 	for (let i = lines.length - 1; i >= 0; i--) {
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- i counts down from lines.length - 1 to 0
 		const line = lines[i]!;
 		const lineBytes = Buffer.byteLength(line, "utf-8") + (kept.length > 0 ? 1 : 0);
 		if (keptBytes + lineBytes > maxBytes) {

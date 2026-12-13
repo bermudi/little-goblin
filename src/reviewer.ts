@@ -23,6 +23,7 @@
 // slot, pending gates, fallback streak — no module-level state.
 
 import { rmSync } from "node:fs";
+import { beforeFirst } from "./before-first.ts";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { generate } from './agent/generate.ts';
@@ -180,12 +181,12 @@ export class Reviewer {
 				cost: decision.cost,
 				ms: Date.now() - started,
 			});
-			if (review && !pending.cancelled)
+			if (reviewId !== null && !pending.cancelled)
 				return this.enqueueReview(
 					turn,
 					trigger === "correction" ? priorTurn : undefined,
 					trigger,
-					reviewId!,
+					reviewId,
 				);
 		} catch (err) {
 			// Only the gate's own failures fall back — anything else is a
@@ -215,8 +216,8 @@ export class Reviewer {
 				cost: null,
 				ms: Date.now() - started,
 			});
-			if (review && !pending.cancelled)
-				return this.enqueueReview(turn, undefined, trigger, reviewId!);
+			if (reviewId !== null && !pending.cancelled)
+				return this.enqueueReview(turn, undefined, trigger, reviewId);
 		} finally {
 			this.pendingGates.delete(pending);
 			if (pending.cancelled)
@@ -328,6 +329,7 @@ export class Reviewer {
 
 	private drainQueue(): void {
 		if (this.cancellingAll || this.inFlight !== null || this.reviewQueue.length === 0) return;
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- reviewQueue.length === 0 returned just above
 		const entry = this.reviewQueue[0]!;
 		// A later gate cannot overtake an earlier completion, including a
 		// no-review decision that has not arrived yet.
@@ -635,8 +637,12 @@ async function runStagedReview(
 		}
 		// Every top-level dir among the review's changed paths is a skill
 		// to validate — against the staged copy, before anything lands.
-		const touched = [...new Set(changed.map((rel) => rel.split("/")[0]!))].sort();
-		const known = new Set([...manifest.keys()].map((rel) => rel.split("/")[0]!));
+		const topOf = (rel: string): string => {
+			const top = beforeFirst(rel, "/");
+			return top;
+		};
+		const touched = [...new Set(changed.map(topOf))].sort();
+		const known = new Set([...manifest.keys()].map(topOf));
 		const fresh = touched.filter((skill) => !known.has(skill));
 		const held = fresh.length > 0 && (await holdNewSkills(entry, fresh));
 		if (entry.cancelled) {

@@ -94,6 +94,7 @@ export function Chart({ leaf }: { leaf: UiLeafProps<"chart"> }) {
 	const W = Math.max(240, width);
 
 	const pie = kind === "pie";
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- series is validated min(1) by the chart schema in ui-schema.ts
 	const slices = series[0]!;
 	const sum = slices.values.reduce((a, b) => a + b, 0);
 	const total = sum || 1; // zero-total data guards geometry — 0% arcs, never NaN
@@ -108,6 +109,7 @@ export function Chart({ leaf }: { leaf: UiLeafProps<"chart"> }) {
 		const order = raw.map((frac, i) => ({ frac, i })).sort((a, b) => b.frac - a.frac);
 		for (const { i } of order) {
 			if (left <= 0) break;
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- i indexes the values out was built from just above
 			out[i]! += 1;
 			left -= 1;
 		}

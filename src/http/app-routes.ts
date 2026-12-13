@@ -3,6 +3,8 @@
 // parses and pushes the same paths through it, so a page the client can
 // push is a page the server can reload (#180).
 
+import { matchGroup } from "../match-group.ts";
+
 /** Page keys that live at /app/<key> (and /t/<key> for the mini-app door). */
 export const APP_PAGES = [
 	"attention",
@@ -44,7 +46,7 @@ export function parseAppPath(pathname: string, door: "app" | "t" = "app"): AppPa
 	if (door !== "app") return null;
 	const m = ID_ROUTE_RE.exec(pathname);
 	if (m === null) return null;
-	const id = m[2]!;
+	const id = matchGroup(m, 2);
 	const suffix = m[3];
 	if (m[1] === "c") {
 		if (suffix === "/window") return { kind: "window", id };

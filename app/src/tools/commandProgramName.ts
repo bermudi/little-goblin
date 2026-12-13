@@ -33,6 +33,7 @@ function commands(input: string): string[][] {
     words = [];
   };
   for (let i = 0; i < input.length; i++) {
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- i < input.length bounds the index
     const char = input[i]!;
     if (comment) {
       if (char === "\n") { comment = false; pushCommand(); }
@@ -76,6 +77,7 @@ export function commandProgramName(command: string): string | null {
       }
       i++;
       while (i < words.length) {
+        // oxlint-disable-next-line typescript/no-non-null-assertion -- i < words.length bounds the index
         const arg = words[i]!;
         if (/^[A-Za-z_]\w*=/.test(arg)) { i++; continue; }
         if (arg === "--") { i++; break; }

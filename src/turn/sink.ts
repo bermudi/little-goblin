@@ -12,9 +12,9 @@ interface SinkCore {
 	onTextDelta(delta: string): void;
 	onReasoningDelta(delta: string): void;
 	onToolCall(toolName: string, input: unknown): void;
-	onVoiceNote?(audio: Uint8Array, toolCallId?: string): Promise<void>;
-	onFile?(file: OutgoingFile, toolCallId?: string): Promise<void>;
-	onVoiceSynthesisStart?(): () => void;
+	onVoiceNote?: (audio: Uint8Array, toolCallId?: string) => Promise<void>;
+	onFile?: (file: OutgoingFile, toolCallId?: string) => Promise<void>;
+	onVoiceSynthesisStart?: () => () => void;
 	setAuthorityCheck?(
 		check: () => boolean,
 		anchorSeq?: number | null,

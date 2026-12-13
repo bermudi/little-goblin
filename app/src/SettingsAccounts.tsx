@@ -124,7 +124,7 @@ function ServiceCard({ prov, ctx }: { prov: ProvDraft; ctx: SettingsCtx }) {
 								reportNameDirty(prov.id, false);
 							}}
 							onKeyDown={(e) => {
-								if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+								if (e.key === "Enter") e.currentTarget.blur();
 							}}
 							autoComplete="off"
 							spellCheck={false}

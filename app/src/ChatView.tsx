@@ -69,6 +69,7 @@ import { makeSseParser } from "./sse.ts";
 import { useLiveStoreOrNull } from "./useLive.tsx";
 import { useReplyRatings } from "./chat/useReplyRatings.ts";
 import { androidPushBridge } from "./androidPush.ts";
+import { nodeOf } from "./domTarget.ts";
 import { WorkHeader } from "./chat/WorkHeader.tsx";
 import { LiveWork } from "./chat/LiveWork.tsx";
 import { HandoverCard } from "./chat/HandoverCard.tsx";
@@ -195,7 +196,7 @@ function EditMessageBox({
   }, []);
   const dropTarget = useCallback((target: EventTarget | null) => {
     const root = editRef.current;
-    return root !== null && target !== null && root.contains(target as Node);
+    return root !== null && root.contains(nodeOf(target));
   }, []);
   const { fileInput, pickFile, uploadErrors, noteUploadError } = useAttachments({
     token,

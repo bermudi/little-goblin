@@ -12,6 +12,7 @@ import type {
 	transcriptionKinds,
 } from "../../src/config-schema.ts";
 import type { ConfigPostBody, ConfigResponse } from "../../src/http/operator-wire.ts";
+import { typedFromEntries } from "../../src/narrow.ts";
 
 // Mirrors src/config-schema.ts's capabilityNames — the server module isn't
 // bundle-safe, so the client keeps its own copy (a test pins parity).
@@ -309,7 +310,7 @@ export interface MemDraft {
 	baseUrl: string;
 	bankId: string;
 	auth: string;
-	budget: string;
+	budget: "low" | "mid" | "high";
 	tokens: string;
 	timeout: string;
 	policy?: Omit<
@@ -395,10 +396,7 @@ export const EMPTY_DRAFT: SettingsDraft = {
 
 // All-off flag map — EMPTY_DRAFT's baseline.
 export function capabilityFlags(on?: readonly string[]): Record<CapabilityName, boolean> {
-	return Object.fromEntries(CAPABILITY_NAMES.map((k) => [k, on?.includes(k) ?? false])) as Record<
-		CapabilityName,
-		boolean
-	>;
+	return typedFromEntries(CAPABILITY_NAMES.map((k) => [k, on?.includes(k) ?? false] as const));
 }
 
 let provSeq = 0;
@@ -519,11 +517,18 @@ export function draftFromConfig(
 
 // The nearest expressible rung at or above the configured level — the
 // rung the model will actually deliver.
-export function displayLevel(configured: ThinkingLevel, levels: readonly string[]): string {
+export function isThinkingLevel(value: string): value is ThinkingLevel {
+	return THINKING_ORDER.some((l) => l === value);
+}
+
+export function displayLevel(
+	configured: ThinkingLevel,
+	levels: readonly ThinkingLevel[],
+): ThinkingLevel {
 	const idx = THINKING_ORDER.indexOf(configured);
 	return (
-		levels.find((l) => THINKING_ORDER.indexOf(l as ThinkingLevel) >= idx) ??
-		levels[levels.length - 1] ??
+		levels.find((l) => THINKING_ORDER.indexOf(l) >= idx) ??
+		levels.at(-1) ??
 		configured
 	);
 }

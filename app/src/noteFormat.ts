@@ -96,7 +96,10 @@ export function formatState(state: EditorState): FormatState {
 	else if (parent.type.name === "code_block") block = "code";
 	else if (parent.type.name === "heading") {
 		const level = Number(parent.attrs.level);
-		block = level >= 1 && level <= 6 ? (`h${level}` as BlockKind) : "other";
+		block =
+			level >= 1 && level <= 6
+				? ((["h1", "h2", "h3", "h4", "h5", "h6"] as const)[level - 1] ?? "other")
+				: "other";
 	}
 	const list = ancestor(state, ["bullet_list", "ordered_list"]);
 	const item = ancestor(state, ["list_item"]);

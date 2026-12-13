@@ -33,6 +33,7 @@ import { SecretRequestCard } from "./SecretRequestCard.tsx";
 import type { AttachmentRef } from "../../../src/agent/attachments.ts";
 import { hasInlineParts, inlineChipLabel, isInlinePart } from "../../../src/inline-parts.ts";
 import { fetchAttachmentUrl } from "./attachmentUrl.ts";
+import { isElement } from "../domTarget.ts";
 import { ChipDetails } from "./MessageBox.tsx";
 import { parseChip, type Chip, type QuoteChip } from "./draft.ts";
 import {
@@ -554,8 +555,8 @@ function inlineMarker(index: number): string {
 
 function selectionText(node: Node): string {
   if (node.nodeType === 3) return node.nodeValue ?? "";
-  if (node.nodeType !== 1) return Array.from(node.childNodes, selectionText).join("");
-  const element = node as Element;
+  if (!isElement(node)) return Array.from(node.childNodes, selectionText).join("");
+  const element = node;
   if (element.matches("[data-goblin-chip]")) {
     try {
       const chip = parseChip(JSON.parse(element.getAttribute("data-goblin-chip") ?? ""));
@@ -880,12 +881,9 @@ function MessagePartsView({
       // the run into one compact row of links.
       const row: { url: string; title?: string }[] = [];
       let j = i;
-      while (j < parts.length && parts[j]!.type === "source-url") {
-        const q = parts[j] as {
-          type: "source-url";
-          url: string;
-          title?: string;
-        };
+      for (;;) {
+        const q = parts[j];
+        if (q === undefined || q.type !== "source-url") break;
         row.push({
           url: q.url,
           ...(q.title !== undefined ? { title: q.title } : {}),

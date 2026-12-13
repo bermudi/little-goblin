@@ -13,9 +13,9 @@ import {
 	Fragment,
 	useContext,
 	useState,
-	type CSSProperties,
 	type ReactNode,
 } from "react";
+import { cssVars } from "../cssVars.ts";
 import type { UIMessage } from "ai";
 import type {
 	UiElement,
@@ -285,7 +285,7 @@ function Columns({
 	render: UiRender;
 }) {
 	return (
-		<div className="ui-columns" style={{ "--ui-cols": element.children.length } as CSSProperties}>
+		<div className="ui-columns" style={cssVars({ "--ui-cols": element.children.length })}>
 			{element.children.map((id) => (
 				<Fragment key={id}>{render(id)}</Fragment>
 			))}

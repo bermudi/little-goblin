@@ -55,7 +55,7 @@ export function SettingsMemory({ ctx }: { ctx: SettingsCtx }) {
 						</div>
 						<Row label="Recall budget" cap="How much memory goblin may pull into each turn." col>
 							<Seg
-								options={["low", "mid", "high"]}
+								options={["low", "mid", "high"] as const}
 								value={draft.memory.budget || "mid"}
 								ariaLabel="Recall budget"
 								onChange={(v) =>

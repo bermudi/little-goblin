@@ -58,11 +58,15 @@ operator's yes. Browser reads count ([#1013 ruling][browser-ruling],
 2026-12-01). A browser output fence or a money gate on its own would leave
 other paths open; neither is the enforcement plan.
 
-Later, put reads that cause too many taps behind a reader with no private
-context or credentials and no action authority. It hands back checked
-facts only, never prose (ruling 7). Build it when a recurring errand
-needs it. A free-text summary does not cross that wall safely just
-because it is short.
+The reader/actor split is a core architectural goal, not an optional
+later optimization (ruling 11). In the split, the agent that acts never
+reads outside content. A reader with no private data, no credentials and
+no actions reads it instead and returns typed answers and text handles:
+checked facts only, never prose (ruling 7). A free-text summary does not
+cross that wall safely just because it is short. The split's detailed
+design is a separate deep-dive issue (#1105). The first approval system
+binds an exact action request, not the agent or chat that proposed it,
+so the split can come in without a rebuild.
 
 ### What counts
 
@@ -326,18 +330,27 @@ content came from. One table holds them, keyed by kind and content:
 
 | Kind | Key | Written when |
 |---|---|---|
-| file | real path + SHA-256 of the bytes | a typed tool (`write_file`, `edit_file`, `note`, an artifact or export owner) writes it |
-| memory document | retention document id | memory retention runs |
-| chat range | conversation id + seq range | a chat is marked (the rows after the mark's seq) |
+| file | real path + SHA-256 of the bytes | a typed file tool (`write_file`, `edit_file`, an artifact or export owner) writes it |
+| note | note id + SHA-256 of the exact revision | the `note` tool writes it |
+| memory | retention document id | memory retention runs |
+| prompt | prompt input + SHA-256 of the exact version | a prompt input is loaded, or the operator reviews it |
+
+Chat history has no row in that table. The conversation itself carries
+the mark: the seq where it was marked and the mark's origins. Rows from
+that seq on are untrusted. A chat that predates source tracking is
+flagged as legacy, and its history is unknown.
 
 A record holds `trust` (`trusted` or `untrusted`), its origins (for
 example `web:example.com`, `mail`, `attachment`, `shell`, `unknown`) and
 the conversation and time that wrote it.
 
 - **Inherit, never launder.** A write from a marked chat gets an
-  untrusted record with the chat's origins. A write from an unmarked chat
-  gets a trusted record. An approved write from a marked chat stays
-  untrusted: the tap authorizes that write only.
+  untrusted record with the chat's origins. A write that keeps bytes from
+  an earlier version (an edit, an append, a partial replace) also takes
+  that version's record: if the earlier version is untrusted or unknown,
+  the new one is untrusted too. Only wholly new content written by an
+  unmarked chat gets a trusted record. An approved write from a marked
+  chat stays untrusted: the tap authorizes that write only.
 - **No record means untrusted.** A file whose current hash has no record
   is unknown, so it is untrusted. This covers every file written by
   `bash`, the sandbox, a desktop export or an editor outside Goblin,
@@ -453,8 +466,8 @@ chat that owns the Browser card and ends the child's turn.
 
 1. **Match.** Trusted code reads the page URL over the code-only channel
    and lists Pass logins from vaults Goblin's agent can already see whose
-   saved URLs match the page: same host or a subdomain, HTTPS only (HTTP
-   only on loopback). Matching only picks candidates. It shows titles and
+   saved URLs match the page's host, HTTPS only (HTTP only on loopback).
+   A subdomain is not a match unless the operator rules otherwise. Matching only picks candidates. It shows titles and
    usernames to the operator only. Pass grants do not change. Whether
    `item list` JSON shows saved URLs without secrets is unverified; if
    not, the matcher reads each login's `urls` field through
@@ -463,15 +476,17 @@ chat that owns the Browser card and ends the child's turn.
    operator. "Save to Proton Pass" (unchecked by default) creates a login
    item in the Goblin vault.
 3. **Bind at card time.** When the card is filed, code records the
-   reviewed binding: the origin, the frame, the document (its loader id),
-   the username and password fields (their node ids), the form, and the
-   form's submission origin. The card shows the origin.
+   reviewed binding: the session (the browser context this task owns),
+   the origin, the frame, the document (its loader id), the username and
+   password fields (their node ids), the form, and the form's submission
+   origin. The card shows the origin.
 4. **Tap = fill and submit, only if the binding still holds.** Code takes
    the lease, then re-checks the whole binding over the channel. A
-   changed origin, frame, document, field, form or submission origin
-   refuses the fill, including a change while the card or the Pass read
-   was pending. Code sets the values on the bound fields only and submits
-   the bound form, with the document-request pause on: the submission can
+   changed session, origin, frame, document, field, form or submission
+   origin refuses the fill, including a change while the card or the Pass
+   read was pending. Code sets the values on the bound fields only and
+   presses Enter in the bound password field, with the document-request
+   pause on: the submission can
    reach only the reviewed origin. Values travel from Pass or the card to
    the channel on stdin. They never enter model input, chat rows,
    screenshots sent to a model, logs or command arguments.
@@ -539,8 +554,12 @@ Build rulings, 2026-12-02 to 2026-12-13 ([build rulings][build-rulings],
 10. **Source tracking now:** track where content came from. Outside-derived
     files, memory and history inherit untrusted. Unknown origin is
     untrusted, prompt files included. An approved write stays untrusted.
-11. **Reader/actor split** is a core goal (#1105). The approval system
-    binds the action, so the split can come in without a rebuild.
+11. **Reader/actor split** is a core architectural goal, not a later
+    optimization. The acting agent never reads outside content; a reader
+    with no private data and no actions returns typed answers and text
+    handles. The design is a separate deep-dive issue (#1105). An approval
+    binds an exact action request, not the agent or chat that proposed
+    it, so the split can come in without a rebuild.
 12. **Sign-in:** a private card lists matching Proton Pass logins; one
     tap fills and submits; manual entry with save off by default; saved
     2FA codes get a second card. After sign-in the browser navigates and

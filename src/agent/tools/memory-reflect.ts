@@ -78,7 +78,7 @@ function renderReflection(result: MemoryReflection, maxTokens: number) {
 
 export const memoryReflectTool = (deps: MemoryReflectDeps) =>
 	defineTool({
-		policyContext: () => ({ destination: deps.client.isLocal ? "local" : "remote" }),
+		policyContext: () => ({ destination: deps.client.onLoopback ? "local" : "remote" }),
 		description:
 			"Investigate patterns or changes across past conversations using the configured memory service. " +
 			"Returns a synthesis with supporting evidence; Goblin owns the final answer. " +

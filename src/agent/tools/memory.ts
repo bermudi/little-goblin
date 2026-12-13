@@ -20,7 +20,7 @@ export interface MemorySearchDeps {
 
 export const memorySearchTool = (deps: MemorySearchDeps) =>
 	defineTool({
-		policyContext: () => ({ destination: deps.client.isLocal ? "local" : "remote" }),
+		policyContext: () => ({ destination: deps.client.onLoopback ? "local" : "remote" }),
 		description:
 			"Search long-term memory for past preferences, decisions, commitments, people, and ongoing work. " +
 			"Returns dated evidence with source references — current operator statements outrank anything recalled. " +

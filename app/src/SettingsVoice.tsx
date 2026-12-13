@@ -451,7 +451,7 @@ export function SettingsVoice({ ctx }: { ctx: SettingsCtx }) {
 												if (atI !== undefined && atJ !== undefined) {
 													next[i] = atJ;
 													next[j] = atI;
-												patchTranscription({ fallbacks: next });
+													patchTranscription({ fallbacks: next });
 												}
 											}}
 										>
@@ -469,7 +469,7 @@ export function SettingsVoice({ ctx }: { ctx: SettingsCtx }) {
 												if (atI !== undefined && atJ !== undefined) {
 													next[i] = atJ;
 													next[j] = atI;
-												patchTranscription({ fallbacks: next });
+													patchTranscription({ fallbacks: next });
 												}
 											}}
 										>

@@ -33,6 +33,7 @@ import { SecretRequestCard } from "./SecretRequestCard.tsx";
 import type { AttachmentRef } from "../../../src/agent/attachments.ts";
 import { hasInlineParts, inlineChipLabel, isInlinePart } from "../../../src/inline-parts.ts";
 import { fetchAttachmentUrl } from "./attachmentUrl.ts";
+import { isObject } from "../../../src/narrow.ts";
 import { isElement } from "../domTarget.ts";
 import { ChipDetails } from "./MessageBox.tsx";
 import { parseChip, type Chip, type QuoteChip } from "./draft.ts";
@@ -49,7 +50,7 @@ function isRequestPart(part: UIMessage["parts"][number]): boolean {
   const tool = getToolName(part);
   if (tool === "request_secret") return true;
   if (tool !== "ask") return false;
-  const input = part.input as { action?: unknown } | undefined;
+  const input: Record<string, unknown> | undefined = isObject(part.input) ? part.input : undefined;
   return input?.action === "open";
 }
 // A part that folds into an Activity run: a tool call (ui parts render
@@ -195,9 +196,8 @@ export function FileIcon() {
 // chip / is skipped from draft restore — it must not throw the
 // transcript (the app has no error boundary).
 export function parseAttachmentRef(data: unknown): AttachmentRef | null {
-  if (typeof data !== "object" || data === null || Array.isArray(data))
-    return null;
-  const o = data as Record<string, unknown>;
+  if (!isObject(data) || Array.isArray(data)) return null;
+  const o = data;
   if (
     typeof o.path !== "string" ||
     typeof o.mediaType !== "string" ||
@@ -442,14 +442,14 @@ function NoteChip({
 }
 
 function inlineChip(part: UIMessage["parts"][number]): SentChip | null {
-  const value = (part as { data?: unknown }).data;
+  const value: unknown = "data" in part ? part.data : undefined;
   if (part.type === "data-attachment") {
     const ref = parseAttachmentRef(value);
     const chip = ref === null ? null : parseChip({ kind: "file", state: "ready", ref });
     return chip?.kind === "file" ? chip : null;
   }
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-  const data = value as Record<string, unknown>;
+  if (!isObject(value) || Array.isArray(value)) return null;
+  const data = value;
   if (part.type === "data-note" && typeof data.id === "string") {
     const chip = parseChip({
       kind: "note",
@@ -696,7 +696,7 @@ function MessagePartsView({
         {[...imageMedia, ...audioMedia].map((part, index) => (
           <AttachmentChip
             key={`inline-media:${index}`}
-            data={(part as { data?: unknown }).data}
+            data={"data" in part ? part.data : undefined}
             token={token ?? null}
           />
         ))}

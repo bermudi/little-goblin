@@ -1,3 +1,4 @@
+import { isObject } from "../../../src/narrow.ts";
 import { z } from "zod";
 import type { UIMessage } from "ai";
 import { quoteBlock } from "./QuoteFab.tsx";
@@ -389,9 +390,9 @@ export function uploadState(draft: Draft): "ready" | "uploading" {
 }
 
 function partData(part: UIMessage["parts"][number]): Record<string, unknown> | null {
-	const data = (part as { data?: unknown }).data;
-	if (typeof data !== "object" || data === null || Array.isArray(data)) return null;
-	return data as Record<string, unknown>;
+	const data: unknown = "data" in part ? part.data : undefined;
+	if (!isObject(data) || Array.isArray(data)) return null;
+	return data;
 }
 
 function withoutFlag(data: Record<string, unknown>): Record<string, unknown> {

@@ -1,0 +1,61 @@
+import { Database } from "bun:sqlite";
+import { describe, expect, test } from "bun:test";
+import { openActionRequests } from "./action-requests.ts";
+
+describe("action requests", () => {
+	test("filing is canonical and idempotent; decisions are compare-and-set", () => {
+		const db = new Database(":memory:");
+		try {
+			const requests = openActionRequests(db);
+			const input = {
+				conversationId: "app/test",
+				runId: "run-1",
+				toolCallId: "call-1",
+				epoch: 2,
+				tool: "write_file",
+				args: { z: 1, a: { y: 2, x: 3 } },
+				target: null,
+				origins: ["web:example.test"],
+			};
+			const first = requests.file(input);
+			expect(first.args).toEqual({ a: { x: 3, y: 2 }, z: 1 });
+			expect(requests.file({ ...input, args: { a: { x: 3, y: 2 }, z: 1 } }).id).toBe(first.id);
+			expect(requests.pendingCount(input.conversationId)).toBe(1);
+			expect(requests.claim(first.id, "operator")?.state).toBe("approved");
+			expect(requests.claim(first.id, "operator")).toBeNull();
+			expect(requests.start(first.id)).toBe(true);
+			expect(requests.start(first.id)).toBe(false);
+			expect(requests.finish(first.id, "done", { path: "/tmp/file" })).toBe(true);
+			expect(requests.get(first.id)?.state).toBe("done");
+		} finally {
+			db.close();
+		}
+	});
+
+	test("boot recovery reopens approved requests and makes running requests uncertain", () => {
+		const db = new Database(":memory:");
+		try {
+			const requests = openActionRequests(db);
+			const add = (call: string) => requests.file({
+				conversationId: "app/test",
+				runId: "run",
+				toolCallId: call,
+				epoch: 1,
+				tool: "write_file",
+				args: {},
+				target: null,
+				origins: [],
+			});
+			const approved = add("approved");
+			const running = add("running");
+			requests.claim(approved.id, "operator");
+			requests.claim(running.id, "operator");
+			requests.start(running.id);
+			requests.recover();
+			expect(requests.get(approved.id)?.state).toBe("pending");
+			expect(requests.get(running.id)?.state).toBe("uncertain");
+		} finally {
+			db.close();
+		}
+	});
+});

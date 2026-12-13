@@ -47,6 +47,8 @@ function forcedLine(done: TurnDone): string | null {
 			return "⚠ loop watchdog — answer forced";
 		case "context":
 			return "⚠ context nearly full — answer forced";
+		case "approval":
+			return "⚠ action waiting for app approval — answer forced";
 	}
 }
 

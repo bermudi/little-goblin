@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { appAddress } from "../conversation-address.ts";
+import { openActionRequests } from "../action-requests.ts";
 import { makeBotProposals } from "../bot-proposals.ts";
 import { paths } from "../home-layout.ts";
 import { makeAppMailLane, presentProgramApproval } from "../app-approvals.ts";
@@ -84,9 +85,61 @@ function harness(opts: { publicUrl?: string; send?: FakeSend; mcpSender?: GmailM
 		() => ({ model: app.configRef.current.model, thinking: app.configRef.current.thinking, providers: app.configRef.current.providers }),
 		() => new Date("2026-11-28T01:02:03Z"),
 	);
-	app.appDeps.approvals = { program, mail, bot };
-	return { ...app, programs, programsPath, outbox, outboxPath, program, mail, sent, botProposals: bot };
+	const action = openActionRequests(app.store.db);
+	app.appDeps.approvals = { program, mail, bot, action };
+	return { ...app, programs, programsPath, outbox, outboxPath, program, mail, sent, botProposals: bot, action };
 }
+
+test("approvals lists exact pending action requests and the action route validates decisions", async () => {
+	const h = harness();
+	try {
+		const conv = h.store.resolve(appAddress("action-chat"), paths.workspace());
+		const request = h.action.file({
+			conversationId: conv.id,
+			runId: "run-action",
+			toolCallId: "call-action",
+			epoch: conv.epoch,
+			tool: "write_file",
+			args: { path: "/tmp/example", content: "exact" },
+			target: { path: "/tmp/example", sha256: null },
+			origins: ["web:example.test"],
+		});
+		const listed = await (await h.call("/api/app/approvals")).json() as AppApprovalsResponse;
+		expect(listed.actions).toEqual([{
+			id: request.id,
+			tool: "write_file",
+			args: { path: "/tmp/example", content: "exact" },
+			target: { path: "/tmp/example", sha256: null },
+			origins: ["web:example.test"],
+			state: "pending",
+			createdAt: request.createdAt,
+		}]);
+		expect((await h.call("/api/app/approvals/action/not-an-id", {
+			method: "POST", headers: { "content-type": "application/json" }, body: '{"action":"approve"}',
+		})).status).toBe(400);
+		expect((await h.call(`/api/app/approvals/action/${request.id}`, {
+			method: "POST", headers: { "content-type": "application/json" }, body: '{"action":"approve","extra":true}',
+		})).status).toBe(400);
+		expect((await h.call(`/api/app/approvals/action/${request.id}`, { method: "GET" })).status).toBe(405);
+		const declined = await h.call(`/api/app/approvals/action/${request.id}`, {
+			method: "POST", headers: { "content-type": "application/json" }, body: '{"action":"decline"}',
+		});
+		expect(declined.status).toBe(200);
+		expect(await declined.json()).toEqual({ status: "declined" });
+		expect(h.action.get(request.id)?.state).toBe("declined");
+		expect(JSON.stringify(h.store.history(conv.id))).toContain(`Declined: action ${request.id} (write_file) did not run.`);
+		const repeatedDecline = await h.call(`/api/app/approvals/action/${request.id}`, {
+			method: "POST", headers: { "content-type": "application/json" }, body: '{"action":"decline"}',
+		});
+		expect(await repeatedDecline.json()).toEqual({ status: "settled" });
+		const unknown = await h.call("/api/app/approvals/action/999999", {
+			method: "POST", headers: { "content-type": "application/json" }, body: '{"action":"approve"}',
+		});
+		expect(await unknown.json()).toEqual({ status: "gone" });
+	} finally {
+		await cleanup(h);
+	}
+});
 
 async function cleanup(h: ReturnType<typeof harness>): Promise<void> {
 	h.http.stop();

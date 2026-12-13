@@ -11,6 +11,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { withLive } from "./testkit.ts";
 import { tzAbbrev } from "../../src/cron-words.ts";
 import type { AppProgramProposal } from "../../src/http/app-wire.ts";
+import type { AppActionRequest } from "../../src/http/app-wire.ts";
 import { ApprovalCard, ApprovalsPanel, useApprovals } from "./Approvals.tsx";
 
 let win: Window;
@@ -68,6 +69,16 @@ const PROPOSAL: AppProgramProposal = {
 	changes: null,
 };
 
+const ACTION: AppActionRequest = {
+	id: 12,
+	tool: "write_file",
+	args: { path: "/tmp/example", content: "exact text" },
+	target: { path: "/tmp/example", sha256: null },
+	origins: ["web:example.test"],
+	state: "pending",
+	createdAt: "2026-12-13T00:00:00Z",
+};
+
 // The Programs page owns the load; the test stands in for it.
 function Page() {
 	return <ApprovalsPanel token={null} approvals={useApprovals()} />;
@@ -122,6 +133,63 @@ test("a granted hook URL stays on screen until the operator dismisses it", async
 	expect(lists).toBe(2);
 	expect(container.querySelector(".approval-card")).toBeNull();
 	expect(container.textContent).toContain("No pending approvals.");
+});
+
+test("an action card shows exact arguments and posts one approval decision", async () => {
+	let decided = false;
+	let posted: unknown;
+	globalThis.fetch = Object.assign(
+		async (input: string | URL | Request, init?: RequestInit) => {
+			const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
+			if (url.pathname === "/api/app/approvals") {
+				return Response.json({ programs: [], bots: [], mail: [], actions: decided ? [] : [ACTION], serverTimeZone: "UTC" });
+			}
+			if (url.pathname === "/api/app/approvals/action/12" && init?.method === "POST") {
+				decided = true;
+				posted = JSON.parse(String(init.body));
+				return Response.json({ status: "done" });
+			}
+			throw new Error(`unexpected request: ${url.pathname}`);
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<Page />)));
+	expect(container.querySelector("pre")?.textContent).toBe(JSON.stringify(ACTION.args, null, 2));
+	expect(container.textContent).toContain("This chat read outside content: web:example.test");
+	expect(container.textContent).toContain("Approve runs this exact action once.");
+	const approve = cardButton("Approve");
+	expect(approve).toBeDefined();
+	await act(async () => approve?.click());
+	expect(posted).toEqual({ action: "approve" });
+	expect(container.textContent).toContain("done");
+	expect(cardButton("Approve")).toBeUndefined();
+});
+
+test("an action card posts a decline and settles without running the action", async () => {
+	let posted: unknown;
+	globalThis.fetch = Object.assign(
+		async (input: string | URL | Request, init?: RequestInit) => {
+			const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
+			if (url.pathname === "/api/app/approvals") {
+				return Response.json({ programs: [], bots: [], mail: [], actions: [ACTION], serverTimeZone: "UTC" });
+			}
+			if (url.pathname === "/api/app/approvals/action/12" && init?.method === "POST") {
+				posted = JSON.parse(String(init.body));
+				return Response.json({ status: "declined" });
+			}
+			throw new Error(`unexpected request: ${url.pathname}`);
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<Page />)));
+	const decline = cardButton("Decline");
+	expect(decline).toBeDefined();
+	await act(async () => decline?.click());
+	expect(posted).toEqual({ action: "decline" });
+	expect(container.textContent).toContain("declined");
+	expect(cardButton("Approve")).toBeUndefined();
 });
 
 test("a decision without a hook URL refreshes immediately", async () => {

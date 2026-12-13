@@ -1,6 +1,6 @@
 # Glossary
 
-- **Action request:** one exact action that waits for the operator's tap, stored with its tool, its exact arguments and what it will re-check when it runs. The Rule of Two gate files one when a marked chat tries to act, and the turn ends until the operator decides. It exists so a yes covers one reviewed action, never a whole turn. Example: a marked chat asks to add a calendar event, and the app shows a card with that exact event Not built yet (design/decisions/rule-of-two.md → Action requests).
+- **Action request:** one exact action that waits for the operator's tap, stored with its tool, its exact arguments and what it will re-check when it runs. The Rule of Two gate files one when a marked chat tries to act, and the turn ends until the operator decides. It exists so a yes covers one reviewed action, never a whole turn. Example: a marked chat asks Goblin to write a file, and the app shows a card with that exact path and content (design/decisions/rule-of-two.md → Action requests).
 - **Active:** the part of the chat list for items that need the operator and do not belong to a listed chat. Side chats show their marks under their bot instead. For example, a program approval with no chat appears in Active until the operator responds (design/app.md → Home screen).
 - **Agent type:** a markdown file in `$GOBLIN_HOME/agents/` that sets a subagent's description, model, tools and system prompt. `general` and `computer` are built in.
 - **Anchor:** the sequence number of the user message that a recall block or a retention attaches to.

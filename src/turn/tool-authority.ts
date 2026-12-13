@@ -56,6 +56,8 @@ export interface ToolAuthorityDeps {
 	contextFill?(): { used: number; limit: number } | null;
 	sources: SourceStore;
 	policyOf?: (name: string) => ToolPolicy;
+	fileActionRequest?: NonNullable<Parameters<typeof fenceTools>[0]["fileActionRequest"]>;
+	onActionRequested?: () => void;
 }
 
 export interface ToolAuthority {
@@ -131,6 +133,8 @@ export function openToolAuthority(deps: ToolAuthorityDeps): ToolAuthority {
 			onJournalFault: deps.onJournalFault,
 			steerWaiting: deps.steerWaiting,
 			sources: deps.sources,
+			...(deps.fileActionRequest === undefined ? {} : { fileActionRequest: deps.fileActionRequest }),
+			...(deps.onActionRequested === undefined ? {} : { onActionRequested: deps.onActionRequested }),
 			...(deps.policyOf === undefined ? {} : { policyOf: deps.policyOf }),
 		});
 		const saveStep = (patch: TurnCheckpointPatch): void => {

@@ -1,7 +1,11 @@
 
 import { randomUUID } from "node:crypto";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { resolve } from "node:path";
+import { conversationWorkdir } from "./conversation-workdir.ts";
 import { isHandoverCard } from "./handover-message.ts";
-import type { Tools } from "./tool.ts";
+import { isHosted, type Tools } from "./tool.ts";
 import type { Message, MessageChunk } from "./message.ts";
 import { isClaudeStep, type ClaudeEngine, type ClaudeStep } from "./agent/claude-code/mod.ts";
 import type { ClaudeSessionRecord, ClaudeSessionStore } from "./claude-sessions.ts";
@@ -97,6 +101,10 @@ import type { TurnJournal } from "./turn-journal.ts";
 import type { WindowCapture } from "./window-capture.ts";
 import { openSources } from "./sources.ts";
 import type { SourceStore } from "./sources.ts";
+import type { openActionRequests } from "./action-requests.ts";
+import { channelOf } from "./conversation-address.ts";
+import { presentActionRequest } from "./app-approvals.ts";
+import { noticeMessage } from "./app-approvals.ts";
 import type { ToolPolicy } from "./agent/tool-policy.ts";
 
 export type TurnStep = ModelStep | ClaudeStep;
@@ -126,6 +134,8 @@ export function compactionBudgets(contextWindow: number | null): {
 export interface RuntimeDeps {
 	store: ConversationStore;
 	sources?: SourceStore;
+	actionRequests?: ReturnType<typeof openActionRequests>;
+	noteRevision?: (id: string) => number | null;
 	policyOf?: (name: string) => ToolPolicy;
 	buildStep(
 		conv: Conversation,
@@ -227,6 +237,85 @@ export class Runtime {
 	private getMount(): RuntimeMount {
 		if (this.mounted === null) throw new Error("runtime not mounted — boot-order bug");
 		return this.mounted;
+	}
+
+	async runActionRequest(id: number, actor: string): Promise<"settled" | "gone" | "expired" | "done" | "failed" | "uncertain"> {
+		const requests = this.deps.actionRequests;
+		if (requests === undefined) return "gone";
+		const request = requests.claim(id, actor);
+		if (request === null) return requests.get(id) === null ? "gone" : "settled";
+		log.info("action request state changed", { request: id, conversation: request.conversationId, tool: request.tool, state: "approved", actor });
+		const conv = this.deps.store.get(request.conversationId);
+		const expire = (reason: string): "expired" => {
+			requests.expire(id, reason);
+			if (this.deps.store.get(request.conversationId) !== null) {
+				this.deps.store.append(request.conversationId, [
+					noticeMessage(`Action ${id} (${request.tool}) expired: ${reason}. Nothing ran.`),
+				]);
+			}
+			log.info("action request state changed", { request: id, conversation: request.conversationId, tool: request.tool, state: "expired", reason });
+			return "expired";
+		};
+		if (conv === null) return expire("the chat changed");
+		if (this.deps.store.epochOf(request.conversationId) !== request.epoch) return expire("the chat changed");
+		if (request.target !== null && typeof request.target === "object") {
+			if ("path" in request.target) {
+				const snapshot = request.target as { path: string; sha256: string | null };
+				const args = request.args as { path?: unknown };
+				if (typeof args.path === "string") {
+					const requested = resolve(conversationWorkdir(this.deps.store, conv), args.path);
+					const livePath = existsSync(requested) ? realpathSync(requested) : requested;
+					if (livePath !== snapshot.path) return expire("the target changed");
+				}
+				const exists = existsSync(snapshot.path);
+				const hash = exists ? createHash("sha256").update(readFileSync(snapshot.path)).digest("hex") : null;
+				if (hash !== snapshot.sha256) return expire("the target changed");
+			} else if ("note" in request.target) {
+				const snapshot = request.target as { note: string; rev: number | null };
+				if (this.deps.noteRevision?.(snapshot.note) !== snapshot.rev) return expire("the target changed");
+			}
+		}
+		if (!requests.start(id)) return "settled";
+		log.info("action request state changed", { request: id, conversation: request.conversationId, tool: request.tool, state: "running" });
+		const noVoice = async (_audio: Uint8Array, _toolCallId: string): Promise<void> => {};
+		const recording = (): (() => void) => () => {};
+		const noFile = async (_file: OutgoingFile, _toolCallId: string): Promise<void> => {};
+		try {
+			const tools = this.getMount().makeTools(conv, noVoice, recording, noFile, {
+				runId: `action-request:${id}`,
+				sourceMessageId: () => "",
+				sourceInputSeq: () => null,
+				inputSeqs: () => new Set(),
+				contextFill: () => null,
+			});
+			const tool = tools[request.tool];
+			if (tool === undefined || isHosted(tool)) {
+				const outcome = { error: "the approved tool is no longer available" };
+				requests.finish(id, "failed", outcome);
+				this.deps.store.append(request.conversationId, [noticeMessage(`Approved action ${id} (${request.tool}) failed: ${outcome.error}`)]);
+				log.info("action request state changed", { request: id, conversation: request.conversationId, tool: request.tool, state: "failed" });
+				return "failed";
+			}
+			const outcome: unknown = await tool.execute(request.args as never, { toolCallId: `action-request:${id}` });
+			const failed = outcome !== null && typeof outcome === "object" && "error" in outcome;
+			const state = failed ? "failed" : "done";
+			requests.finish(id, state, outcome);
+			const rendered = JSON.stringify(outcome).slice(0, 2_000);
+			this.deps.store.append(request.conversationId, [
+				noticeMessage(failed
+					? `Approved action ${id} (${request.tool}) failed: ${String((outcome as { error: unknown }).error)}`
+					: `Approved action ${id} (${request.tool}) ran.\n${rendered}`),
+			]);
+			log.info("action request state changed", { request: id, conversation: request.conversationId, tool: request.tool, state });
+			return state;
+		} catch (err) {
+			requests.finish(id, "uncertain", { error: err instanceof Error ? err.message : String(err) });
+			this.deps.store.append(request.conversationId, [
+				noticeMessage(`Approved action ${id} (${request.tool}) may or may not have run. Check before trying again.`),
+			]);
+			log.warn("action request state changed", { request: id, conversation: request.conversationId, tool: request.tool, state: "uncertain" });
+			return "uncertain";
+		}
 	}
 
 	setReviewer(reviewer: Reviewer): void {
@@ -1101,6 +1190,56 @@ export class Runtime {
 				steerGate.armed && this.lanes.claimablePending(convId, sink.delivery === "stream"),
 			contextFill: () => stepRules?.contextFill() ?? null,
 			sources: this.sources,
+			onActionRequested: () => a.state.noteActionRequested(),
+			...(this.deps.actionRequests === undefined
+				? {}
+				: {
+						fileActionRequest: (call: { tool: string; input: unknown; toolCallId: string; runId: string }) => {
+							if (channelOf(convId) !== "app" || conv.agentType !== null) {
+								return { refused: "needs the operator's approval; continue this in the app to approve it" };
+							}
+							const store = this.deps.actionRequests!;
+							const previous = store.getForCall(convId, call.runId, call.toolCallId);
+							if (previous !== null) return { id: previous.id };
+							if (store.pendingCount(convId) >= 5) {
+								return { refused: "too many requests are waiting in this chat; stop" };
+							}
+							if (
+								call.input === null ||
+								typeof call.input !== "object" ||
+								Array.isArray(call.input) ||
+								!([Object.prototype, null] as unknown[]).includes(Object.getPrototypeOf(call.input))
+							) {
+								return { refused: "this action can't be filed for approval" };
+							}
+							const args = call.input as Record<string, unknown>;
+							let target: unknown | null = null;
+							if ((call.tool === "write_file" || call.tool === "edit_file") && typeof args.path === "string") {
+								const abs = resolve(conversationWorkdir(this.deps.store, conv), args.path);
+								const file = existsSync(abs) ? realpathSync(abs) : abs;
+								target = {
+									path: file,
+									sha256: existsSync(file)
+										? createHash("sha256").update(readFileSync(file)).digest("hex")
+										: null,
+								};
+							} else if (call.tool === "note" && typeof args.id === "string") {
+								target = { note: args.id, rev: this.deps.noteRevision?.(args.id) ?? null };
+							}
+							const request = store.file({
+								conversationId: convId,
+								runId: call.runId,
+								toolCallId: call.toolCallId,
+								epoch,
+								tool: call.tool,
+								args,
+								target,
+								origins: this.sources.originsOf(convId),
+							});
+							presentActionRequest(this.deps.store, request);
+							return { id: request.id };
+						},
+					}),
 			...(this.deps.policyOf === undefined ? {} : { policyOf: this.deps.policyOf }),
 		});
 		a.progress.authority = auth;

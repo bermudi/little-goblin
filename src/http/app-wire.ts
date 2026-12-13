@@ -410,7 +410,7 @@ export interface TurnMetadata {
 	 * reasoning, or tool input), same base as durationMs. Absent when
 	 * nothing streamed and on pre-stamp history. */
 	ttftMs?: number;
-	forcedCompletion: "repeat" | "watchdog" | "context" | null;
+	forcedCompletion: "repeat" | "watchdog" | "context" | "approval" | null;
 	usage: {
 		/** Whole turn's billed prompt, summed across the tool loop's steps. */
 		input: number | null;
@@ -609,6 +609,7 @@ export interface AppApprovalsResponse {
 	programs: AppProgramProposal[];
 	mail: AppMailDraft[];
 	bots: AppBotProposal[];
+	actions: AppActionRequest[];
 	/** IANA zone the scheduler evaluates crons in — cards show it. */
 	serverTimeZone: string;
 }
@@ -685,6 +686,10 @@ export interface AppPostsResponse {
 export interface AppApprovalDecisionResponse {
 	status:
 		| "activated"
+		| "done"
+		| "failed"
+		| "uncertain"
+		| "declined"
 		| "rejected"
 		| "refused"
 		| "needs-public-url"
@@ -817,4 +822,14 @@ export interface AppDesktopTicketRequest {
 
 export interface AppDesktopTicket {
 	ticket: string;
+}
+
+export interface AppActionRequest {
+	id: number;
+	tool: string;
+	args: unknown;
+	target: unknown | null;
+	origins: string[];
+	state: string;
+	createdAt: string;
 }

@@ -24,6 +24,8 @@ export function fenceTools(opts: {
 	steerWaiting?: (() => boolean) | undefined;
 	sources: SourceStore;
 	policyOf?: (name: string) => ToolPolicy;
+	fileActionRequest?: (call: { tool: string; input: unknown; toolCallId: string; runId: string }) => { id: number } | { refused: string };
+	onActionRequested?: () => void;
 }): Tools {
 	const { tools, convId, journal, checkAuthority, runId, guard, journalFault, onJournalFault } =
 		opts;
@@ -66,11 +68,18 @@ export function fenceTools(opts: {
 			policy.command &&
 			options.viaBash !== undefined &&
 			hostBashCallIds.has(options.viaBash);
-		if (!nestedCommand && rule.acts && opts.sources.isMarked(convId)) {
+		const shouldFileAction =
+			!nestedCommand &&
+			rule.acts &&
+			opts.sources.isMarked(convId) &&
+			options.viaScript === undefined &&
+			policy.approvable !== false &&
+			opts.fileActionRequest !== undefined;
+		if (!nestedCommand && rule.acts && opts.sources.isMarked(convId) && !shouldFileAction) {
 			return refuse(
 				name,
 				options,
-				`needs the operator's approval: this chat has read outside content (${opts.sources.originsOf(convId).join(", ")}). Approval cards are not built yet (#1012).`,
+				`needs the operator's approval: this chat has read outside content (${opts.sources.originsOf(convId).join(", ")}); continue this in the app to approve it`,
 			);
 		}
 		if (
@@ -126,6 +135,32 @@ export function fenceTools(opts: {
 				return value;
 			}
 			note(() => journal.noteToolDispatch(runId, options.toolCallId, name, input));
+		}
+		if (shouldFileAction && opts.sources.isMarked(convId)) {
+			const filed = opts.fileActionRequest!({
+				tool: name,
+				input,
+				toolCallId: options.toolCallId,
+				runId: runId ?? "untracked",
+			});
+			if ("id" in filed) {
+				const value = {
+					pending: filed.id,
+					note: `Filed for the operator's approval in the app as request ${filed.id}. Nothing ran. Stop here and say in one line what is waiting.`,
+				};
+				if (journal !== undefined && runId !== undefined) {
+					note(() => journal.noteToolResult(runId, options.toolCallId, value, { replayed: true }));
+				}
+				opts.onActionRequested?.();
+				log.info("rule of two: action request filed", {
+					conversation: convId,
+					tool: name,
+					toolCallId: options.toolCallId,
+					request: filed.id,
+				});
+				return value;
+			}
+			return refuse(name, options, filed.refused);
 		}
 		if (!nestedCommand && rule.read === "untrusted") {
 			if (actionsInFlight > 0) {

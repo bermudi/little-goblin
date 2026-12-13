@@ -10,8 +10,9 @@ import type {
 	AppProgramChange,
 	AppProgramProposal,
 	AppBotProposal,
+	AppActionRequest,
 } from "../../src/http/app-wire.ts";
-import { decideBotApproval, decideMailApproval, decideProgramApproval } from "./api.ts";
+import { decideActionApproval, decideBotApproval, decideMailApproval, decideProgramApproval } from "./api.ts";
 import { DiffView } from "./DiffView.tsx";
 import { Markdown } from "./markdown.tsx";
 import { describe } from "./opsShared.tsx";
@@ -41,7 +42,7 @@ export function ApprovalCard({
 	id,
 }: {
 	token: string | null;
-	kind: "program" | "mail" | "bot";
+	kind: "program" | "mail" | "bot" | "action";
 	id: number;
 }) {
 	const approvals = useApprovals();
@@ -50,11 +51,13 @@ export function ApprovalCard({
 	const item =
 		kind === "program"
 			? approvals.data?.programs.find((p) => p.id === id)
-			: kind === "bot" ? approvals.data?.bots.find((p) => p.id === id)
+		: kind === "action" ? approvals.data?.actions.find((a) => a.id === id)
+		: kind === "bot" ? approvals.data?.bots.find((p) => p.id === id)
 				: approvals.data?.mail.find((m) => m.id === id);
 	if (item === undefined) {
 		return <div className="approval-card settled">Approval #{id} is no longer pending.</div>;
 	}
+	if (kind === "action") return <ActionApprovalCard token={token} request={item as AppActionRequest} onDone={approvals.refresh} />;
 	return kind === "bot" ? (
 		<BotApprovalCard token={token} proposal={item as AppBotProposal} onDone={approvals.refresh} />
 	) : kind === "program" ? (
@@ -66,6 +69,43 @@ export function ApprovalCard({
 	) : (
 		<MailApprovalCard token={token} draft={item as AppMailDraft} onDone={approvals.refresh} />
 	);
+}
+
+export function ActionApprovalCard({ token, request, onDone }: {
+	token: string | null;
+	request: AppActionRequest;
+	onDone: () => Promise<void>;
+}) {
+	const [busy, setBusy] = useState(false);
+	const [settled, setSettled] = useState(request.state !== "pending");
+	const [outcome, setOutcome] = useState<string | null>(request.state === "pending" ? null : request.state);
+	const [error, setError] = useState<string | null>(null);
+	const decide = async (action: "approve" | "decline") => {
+		if (busy || settled) return;
+		setBusy(true);
+		setError(null);
+		try {
+			const result = await decideActionApproval(token, request.id, action);
+			setSettled(true);
+			setOutcome(result.status);
+		} catch (err) {
+			setError(err instanceof Error ? err.message : String(err));
+		} finally {
+			setBusy(false);
+		}
+	};
+	return <article className="approval-card">
+		<h3>Action request · {request.tool} {settled ? `· ${outcome ?? "settled"}` : "· waiting for you"}</h3>
+		<pre>{JSON.stringify(request.args, null, 2)}</pre>
+		<p>This chat read outside content: {request.origins.join(", ") || "none recorded"}</p>
+		<p>Approve runs this exact action once.</p>
+		{!settled && <div className="approval-actions">
+			<button type="button" disabled={busy} onClick={() => void decide("approve")}>Approve</button>
+			<button type="button" className="danger" disabled={busy} onClick={() => void decide("decline")}>Decline</button>
+		</div>}
+		{settled && <button type="button" onClick={() => void onDone()}>Done</button>}
+		{error !== null && <p role="alert" className="error">{error}</p>}
+	</article>;
 }
 
 export function BotApprovalCard({ token, proposal, onDone }: {
@@ -105,7 +145,8 @@ export function ApprovalsPanel({
 	if (approvals.err !== null) return <p className="error">{approvals.err}</p>;
 	const programs = approvals.data?.programs ?? [];
 	const mail = approvals.data?.mail ?? [];
-	if (programs.length === 0 && mail.length === 0) {
+	const actions = approvals.data?.actions ?? [];
+	if (programs.length === 0 && mail.length === 0 && actions.length === 0) {
 		return <p className="empty">No pending approvals.</p>;
 	}
 	return (
@@ -128,6 +169,9 @@ export function ApprovalsPanel({
 					onDone={approvals.refresh}
 					layout="page"
 				/>
+			))}
+			{actions.map((request) => (
+				<ActionApprovalCard key={`a${request.id}`} token={token} request={request} onDone={approvals.refresh} />
 			))}
 		</div>
 	);

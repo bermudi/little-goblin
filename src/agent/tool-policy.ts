@@ -23,6 +23,7 @@ export interface ToolPolicy {
 	// Callable from inside a `script`.
 	scriptable: boolean;
 	command: boolean;
+	approvable?: boolean;
 	// Mounted for the sandboxed guest persona (the sandbox ruling: search only).
 	guestSandbox: boolean;
 	// Mounted on guest-channel turns for a non-sandbox persona.
@@ -117,10 +118,10 @@ export const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
 	write_file: P({ scriptable: true, rule: fixedRule(action) }),
 	edit_file: P({ scriptable: true, rule: fixedRule(action) }),
 	bash: P({
-		scriptable: true, composes: true,
+		scriptable: true, composes: true, approvable: false,
 		rule: fixedRule(boundedOutsideAction),
 	}),
-	speak: P({ guestChannel: false, command: true, rule: fixedRule(action) }),
+	speak: P({ guestChannel: false, command: true, approvable: false, rule: fixedRule(action) }),
 	transcribe: P({
 		scriptable: true, command: true,
 		rule: (_input, context) => ({ read: "untrusted", acts: context?.destination !== "local" }),
@@ -128,9 +129,9 @@ export const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
 	vision: P({
 		rule: (_input, context) => ({ read: "untrusted", acts: context?.destination !== "local" }),
 	}),
-	generate_image: P({ guestChannel: false, rule: fixedRule(action) }),
+	generate_image: P({ guestChannel: false, approvable: false, rule: fixedRule(action) }),
 	program: P({
-		guestChannel: false, command: true,
+		guestChannel: false, command: true, approvable: false,
 		rule: (input, context) => {
 			const parsed = z.object({
 				action: z.enum(["list", "create", "update", "delete", "toggle", "hook", "review"]),
@@ -144,7 +145,7 @@ export const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
 			return action;
 		},
 	}),
-	bot: P({ guestChannel: false, rule: actionRule({ propose: NONE }) }),
+	bot: P({ guestChannel: false, approvable: false, rule: actionRule({ propose: NONE }) }),
 	watch: P({
 		command: true,
 		rule: (input) => {
@@ -171,7 +172,7 @@ export const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
 			stop: action,
 		}),
 	}),
-	mail: P({ guestChannel: false, command: true, rule: actionRule({ send: NONE }) }),
+	mail: P({ guestChannel: false, command: true, approvable: false, rule: actionRule({ send: NONE }) }),
 	mailbox: P({
 		guestChannel: false, output: "untrusted",
 		rule: actionRule({
@@ -181,7 +182,7 @@ export const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
 			draft: NONE,
 		}),
 	}),
-	send_file: P({ guestChannel: false, rule: fixedRule(action) }),
+	send_file: P({ guestChannel: false, approvable: false, rule: fixedRule(action) }),
 	artifact: P({ scriptable: true, rule: fixedRule(action) }),
 	memory_search: P({
 		replay: "safe", scriptable: true, guestChannel: false, command: true,
@@ -231,12 +232,12 @@ export const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
 	}),
 	ui: P({ rule: fixedRule(action) }),
 	ask: P({
-		guestChannel: false,
+		guestChannel: false, approvable: false,
 		rule: actionRule({ open: action, list: untrustedRead, close: action }),
 	}),
-	request_secret: P({ guestChannel: false, rule: fixedRule(action) }),
+	request_secret: P({ guestChannel: false, approvable: false, rule: fixedRule(action) }),
 	handover: P({
-		guestChannel: false, rule: actionRule({ list: NONE, send: action }),
+		guestChannel: false, approvable: false, rule: actionRule({ list: NONE, send: action }),
 	}),
 	script: P({ composes: true, rule: fixedRule(NONE) }),
 };

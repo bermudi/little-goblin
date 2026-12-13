@@ -393,6 +393,14 @@ export function decideBotApproval(token: string | null, id: number, action: "app
 	});
 }
 
+export function decideActionApproval(token: string | null, id: number, action: "approve" | "decline"): Promise<AppApprovalDecisionResponse> {
+	return request(token, `/api/app/approvals/action/${id}`, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ action }),
+	});
+}
+
 export function decideMailApproval(
 	token: string | null,
 	id: number,

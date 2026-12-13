@@ -2,17 +2,12 @@ import { z } from "zod";
 import { appIdOf } from "../conversation-address.ts";
 import { log } from "../log.ts";
 import { NOTE_EDIT_MESSAGE_MAX } from "../note-edit.ts";
-import { LITTLE_GOBLIN_NOTE_OWNER, type NoteOwner } from "../note-owner.ts";
-import {
-	NOTE_BODY_MAX,
-	type Note,
-	NoteConflictError,
-	NoteInputError,
-	NoteRangeError,
-	NoteSelectionError,
-	type NoteStore,
-} from "../notes.ts";
-import { type AppChannelDeps, jsonBodyRefusal, NO_STORE } from "./app-shared.ts";
+import { LITTLE_GOBLIN_NOTE_OWNER } from '../note-owner.ts';
+import type { NoteOwner } from '../note-owner.ts';
+import { NOTE_BODY_MAX, NoteConflictError, NoteInputError, NoteRangeError, NoteSelectionError } from '../notes.ts';
+import type { Note, NoteStore } from '../notes.ts';
+import { jsonBodyRefusal, NO_STORE } from './app-shared.ts';
+import type { AppChannelDeps } from './app-shared.ts';
 import type {
 	AppNote,
 	AppNoteCreate,

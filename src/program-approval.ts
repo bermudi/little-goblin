@@ -7,12 +7,8 @@
 import { cronWords, tzAbbrev } from "./cron-words.ts";
 import { hookTokenHash, hookUrl, newHookToken } from "./program-hook.ts";
 import { log } from "./log.ts";
-import {
-	programFingerprint,
-	snapshotProgram,
-	type ProgramProposal,
-	type ProposalRefusal,
-} from "./program-proposals.ts";
+import { programFingerprint, snapshotProgram } from './program-proposals.ts';
+import type { ProgramProposal, ProposalRefusal } from './program-proposals.ts';
 import type { Program, ProgramsStore } from "./programs.ts";
 import type { DecisionActor } from "./targets.ts";
 

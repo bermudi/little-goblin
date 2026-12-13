@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { log } from "./log.ts";
-import { fenceMailbox, mailboxSummary, matchesMailboxFilter, type Inbox, type MailboxFilter, type MailboxMessage, type MailboxPosition, type MailboxReader } from "./mailbox.ts";
+import { fenceMailbox, mailboxSummary, matchesMailboxFilter } from './mailbox.ts';
+import type { Inbox, MailboxFilter, MailboxMessage, MailboxPosition, MailboxReader } from './mailbox.ts';
 import { openMailboxSeen } from "./mailbox-seen.ts";
 import type { System1Client } from "./system1.ts";
 import { every, sleep } from "./timing.ts";

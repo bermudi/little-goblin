@@ -3,7 +3,8 @@
 // counts are computed from the input strings (×replaced on replace_all).
 
 import { Pencil } from "lucide-react";
-import { Clip, DiffStat, ErrBox, PathChip, type ToolView } from "./bits.tsx";
+import { Clip, DiffStat, ErrBox, PathChip } from './bits.tsx';
+import type { ToolView } from './bits.tsx';
 import { editInputSchema, editOutputSchema } from "./schemas.ts";
 import { clipHead, countLines, firstLine, joinSummary } from "./parse.ts";
 

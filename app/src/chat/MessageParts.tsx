@@ -1,15 +1,10 @@
 // Transcript rendering: one message's parts → transcript elements.
 
-import { memo, useEffect, useRef, useState, type ClipboardEvent, type ReactNode } from "react";
+import { memo, useEffect, useRef, useState } from 'react';
+import type { ClipboardEvent, ReactNode } from 'react';
 import { Popover, PopoverContent } from "@ui-sdk/react/popover";
-import {
-  getToolName,
-  isToolUIPart,
-  type DynamicToolUIPart,
-  type ReasoningUIPart,
-  type ToolUIPart,
-  type UIMessage,
-} from "ai";
+import { getToolName, isToolUIPart } from 'ai';
+import type { DynamicToolUIPart, ReasoningUIPart, ToolUIPart, UIMessage } from 'ai';
 import { ApprovalCard } from "../Approvals.tsx";
 import { ArtifactCard } from "../docview.tsx";
 import { Markdown } from "../markdown.tsx";
@@ -34,12 +29,10 @@ import type { AttachmentRef } from "../../../src/agent/attachments.ts";
 import { hasInlineParts, inlineChipLabel, isInlinePart } from "../../../src/inline-parts.ts";
 import { fetchAttachmentUrl } from "./attachmentUrl.ts";
 import { ChipDetails } from "./MessageBox.tsx";
-import { parseChip, type Chip, type QuoteChip } from "./draft.ts";
-import {
-  type Artifact,
-  artifactOf,
-  presentationsOf,
-} from "../../../src/agent/tools/artifact-schema.ts";
+import { parseChip } from './draft.ts';
+import type { Chip, QuoteChip } from './draft.ts';
+import { artifactOf, presentationsOf } from '../../../src/agent/tools/artifact-schema.ts';
+import type { Artifact } from '../../../src/agent/tools/artifact-schema.ts';
 
 type ActivityPart = ToolUIPart | DynamicToolUIPart | ReasoningUIPart;
 type SentChip = Exclude<Chip, QuoteChip>;
@@ -843,7 +836,7 @@ function MessagePartsView({
         const name = getToolName(q);
         const artifacts: Artifact[] =
           name === "artifact"
-            ? ([artifactOf(q.output)].filter((a) => a !== null) as Artifact[])
+            ? [artifactOf(q.output)].filter((a): a is Artifact => a !== null)
             : name === "script"
               ? presentationsOf(q.output).map((p2) => p2.artifact)
               : [];

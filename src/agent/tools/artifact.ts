@@ -9,13 +9,16 @@
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import { z } from "zod";
-import { defineTool, type ToolOutput } from "../../tool.ts";
+import { defineTool } from '../../tool.ts';
+import type { ToolOutput } from '../../tool.ts';
 import { persistAttachment } from "../attachments.ts";
 import { readWorkspaceFile, WORKSPACE_READ_MAX_BYTES } from "../../box-files.ts";
 import { log } from "../../log.ts";
 import { BoundaryError } from "../../boundary-error.ts";
-import { SandboxError, type Sandboxes } from "../../sandboxes.ts";
-import { type Artifact, artifactOf, fileSourceSchema } from "./artifact-schema.ts";
+import { SandboxError } from '../../sandboxes.ts';
+import type { Sandboxes } from '../../sandboxes.ts';
+import { artifactOf, fileSourceSchema } from './artifact-schema.ts';
+import type { Artifact } from './artifact-schema.ts';
 
 // The app byte budget, shared with the workspace reader — an artifact's
 // whole point is being opened in the app.

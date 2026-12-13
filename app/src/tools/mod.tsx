@@ -6,8 +6,10 @@
 // transcript can never be blanked by a tool it doesn't know.
 
 import type { ReactNode } from "react";
-import { getToolName, type DynamicToolUIPart, type ToolUIPart } from "ai";
-import { Clip, ErrBox, Skeleton, type Face, type ToolView } from "./bits.tsx";
+import { getToolName } from 'ai';
+import type { DynamicToolUIPart, ToolUIPart } from 'ai';
+import { Clip, ErrBox, Skeleton } from './bits.tsx';
+import type { Face, ToolView } from './bits.tsx';
 import { firstLine, joinSummary, shortJson } from "./parse.ts";
 import { artifactView } from "./artifact.tsx";
 import { bashView } from "./bash.tsx";

@@ -5,7 +5,8 @@
 
 import { Globe } from "lucide-react";
 import { isHttpUrl } from "../url.ts";
-import { Clip, ErrBox, PathChip, type ToolView } from "./bits.tsx";
+import { Clip, ErrBox, PathChip } from './bits.tsx';
+import type { ToolView } from './bits.tsx';
 import {
   clipHead,
   firstLine,

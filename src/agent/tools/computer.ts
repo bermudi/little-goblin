@@ -11,11 +11,13 @@ import { readFile } from "node:fs/promises";
 import { z } from "zod";
 import type { Desktops } from "../../desktops.ts";
 import type { LeaseHolder } from "../../desktops-store.ts";
-import { CUA_TOOLS, type CuaTool } from "../../desktops-cua.ts";
+import { CUA_TOOLS } from '../../desktops-cua.ts';
+import type { CuaTool } from '../../desktops-cua.ts';
 import { BoundaryError } from "../../boundary-error.ts";
 import { DesktopLeaseError } from "../../desktops.ts";
 import { log } from "../../log.ts";
-import { defineTool, type Tool, type ToolOutput, type Tools } from "../../tool.ts";
+import { defineTool } from '../../tool.ts';
+import type { Tool, ToolOutput, Tools } from '../../tool.ts';
 
 // Same cap the Pi Durable inspect applied to the state JSON.
 const INSPECT_STATE_CAP = 200_000;

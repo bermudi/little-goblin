@@ -2,10 +2,12 @@ import { z } from "zod";
 import { BoundaryError } from "../boundary-error.ts";
 import { appIdSchema } from "../conversation-address.ts";
 import { DesktopLeaseError } from "../desktops.ts";
-import { leaseHeldBy, leaseLive, type DesktopRow, type LeaseHolder } from "../desktops-store.ts";
+import { leaseHeldBy, leaseLive } from '../desktops-store.ts';
+import type { DesktopRow, LeaseHolder } from '../desktops-store.ts';
 import { log } from "../log.ts";
 import type { AppDesktopController, AppDesktopTicket, AppDesktopView } from "./app-wire.ts";
-import { type AppDesktopsDeps, NO_STORE, parsedJson } from "./app-shared.ts";
+import { NO_STORE, parsedJson } from './app-shared.ts';
+import type { AppDesktopsDeps } from './app-shared.ts';
 import { desktopNameOf } from "./desktop-streams.ts";
 import { matchGroup } from "../match-group.ts";
 

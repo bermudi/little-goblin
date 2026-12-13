@@ -7,7 +7,8 @@ import { refusalText } from "../program-approval.ts";
 import { APP_ACTOR } from "../targets.ts";
 import { log } from "../log.ts";
 import { programChanges } from "./app-program-diff.ts";
-import { type AppChannelDeps, NO_STORE, parsedJson } from "./app-shared.ts";
+import { NO_STORE, parsedJson } from './app-shared.ts';
+import type { AppChannelDeps } from './app-shared.ts';
 import type { AppApprovalDecisionResponse, AppApprovalsResponse, AppMailDecisionResponse } from "./app-wire.ts";
 import { versionedJson } from "./live-version.ts";
 

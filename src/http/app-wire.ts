@@ -8,6 +8,7 @@ import type { AttachmentRef } from "../agent/attachments.ts";
 import type { DiffLine } from "../line-diff.ts";
 import type { NoteBatchAction, NoteSelection } from "../note-owner.ts";
 import type { GmailMailChoice, GmailMailForm } from "../mail-mcp.ts";
+import type { TaskSecretState } from "../task-secrets.ts";
 export type { ChatNotePinCandidates, ChatNotePinsView } from "../chat-note-pins.ts";
 
 export interface AppBot {
@@ -613,7 +614,7 @@ export interface AppApprovalsResponse {
 }
 
 export type AppAttentionPage = "programs" | "memory" | "skills" | "delegations";
-export type AppTaskSecretResponse = { state: import("../task-secrets.ts").TaskSecretState };
+export type AppTaskSecretResponse = { state: TaskSecretState };
 export type AppTaskSecretWrongChat = { code: "other-chat"; error: string };
 export type AppAttentionTarget =
 	| { kind: "page"; page: AppAttentionPage; skill?: string }

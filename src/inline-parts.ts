@@ -28,7 +28,7 @@ export function inlineChipLabel(kind: "file" | "note" | "skill", name: string): 
 		.replace(/\s+/g, " ")
 		.trim();
 	if (cleaned === "") return kind;
-	return cleaned.length <= LABEL_CAP ? cleaned : (cleaned.slice(0, LABEL_CAP) as string);
+	return cleaned.length <= LABEL_CAP ? cleaned : (cleaned.slice(0, LABEL_CAP));
 }
 
 function partData(part: MessagePart): Record<string, unknown> | null {

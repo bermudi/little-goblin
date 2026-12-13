@@ -249,7 +249,7 @@ export function unsentRemainder(current: Draft, sent: Draft): Draft {
 	let tail: string | null = null;
 	for (let i = 0; i < gone.items.length; i++) {
 		const s = gone.items[i] as DraftItem;
-		const c = live.items[i] as DraftItem | undefined;
+		const c = live.items[i];
 		if (c === undefined) return current;
 		const last = i === gone.items.length - 1;
 		if (s.type === "text" && c.type === "text") {
@@ -289,19 +289,19 @@ function chipToPart(chip: Chip): UIMessage["parts"][number] | null {
 		return {
 			type: "data-attachment",
 			data: { ...chip.ref, inline: true },
-		} as UIMessage["parts"][number];
+		};
 	}
 	if (chip.kind === "note") {
 		return {
 			type: "data-note",
 			data: { id: chip.id, title: chip.title, inline: true },
-		} as UIMessage["parts"][number];
+		};
 	}
 	if (chip.kind === "quote") return null;
 	return {
 		type: "data-skill",
 		data: { ...chip.ref, inline: true },
-	} as UIMessage["parts"][number];
+	};
 }
 
 export function draftToParts(draft: Draft): UIMessage["parts"] {
@@ -340,7 +340,7 @@ export function draftToParts(draft: Draft): UIMessage["parts"] {
 	);
 	const items = [...sendable];
 	if (items.length > 0 && items[0]?.type === "text") {
-		const first = items[0] as { type: "text"; text: string };
+		const first = items[0];
 		const t = first.text.replace(/^\s+/, "");
 		if (t === "") items.shift();
 		else items[0] = { type: "text", text: t };
@@ -354,7 +354,7 @@ export function draftToParts(draft: Draft): UIMessage["parts"] {
 	const parts: UIMessage["parts"] = [];
 	for (const item of items) {
 		if (item.type === "text") {
-			parts.push({ type: "text", text: item.text } as UIMessage["parts"][number]);
+			parts.push({ type: "text", text: item.text });
 			continue;
 		}
 		const part = chipToPart(item.chip);
@@ -370,7 +370,7 @@ export function draftToParts(draft: Draft): UIMessage["parts"] {
 	);
 	for (const chip of normalized.shelf) {
 		if (chip.state !== "ready" || mentioned.has(chip.ref.path)) continue;
-		parts.push({ type: "data-attachment", data: chip.ref } as UIMessage["parts"][number]);
+		parts.push({ type: "data-attachment", data: chip.ref });
 	}
 	return parts;
 }
@@ -410,7 +410,7 @@ export function draftFromMessages(messages: UIMessage["parts"][]): Draft {
 	const appendText = (text: string, sep: string) => {
 		const last = items[items.length - 1];
 		if (last !== undefined && last.type === "text") {
-			const prev = last as { type: "text"; text: string };
+			const prev = last;
 			items[items.length - 1] = { type: "text", text: `${prev.text}${sep}${text}` };
 			return;
 		}
@@ -420,7 +420,7 @@ export function draftFromMessages(messages: UIMessage["parts"][]): Draft {
 		if (items.length === 0) return;
 		const last = items[items.length - 1];
 		if (last !== undefined && last.type === "text") {
-			const prev = last as { type: "text"; text: string };
+			const prev = last;
 			items[items.length - 1] = { type: "text", text: `${prev.text}\n\n` };
 			return;
 		}
@@ -476,7 +476,7 @@ export function draftFromMessages(messages: UIMessage["parts"][]): Draft {
 		for (const item of trailing) {
 			const last = items[items.length - 1];
 			if (last !== undefined && last.type === "text") {
-				const text = last as { type: "text"; text: string };
+				const text = last;
 				if (!/\s$/.test(text.text)) {
 					items[items.length - 1] = { type: "text", text: `${text.text} ` };
 				}

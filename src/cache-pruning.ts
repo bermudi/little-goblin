@@ -10,7 +10,8 @@ import {
 import { fenceUntrusted } from "./agent/tools/web.ts";
 import type { CacheObservation } from "./cache-observation.ts";
 import type { Config } from "./config-schema.ts";
-import { captureConversationSettings, type ConversationStore } from "./conversation.ts";
+import { captureConversationSettings } from './conversation.ts';
+import type { ConversationStore } from './conversation.ts';
 import { projectionKey } from "./conversation-events.ts";
 import { log } from "./log.ts";
 import { stableStringify } from "./loop-detect.ts";

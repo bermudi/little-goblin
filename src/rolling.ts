@@ -4,15 +4,12 @@ import { paths } from "./home-layout.ts";
 import type { Conversation } from "./conversation-read.ts";
 import type { ConversationStore } from "./conversation.ts";
 import { formatAddress, parseAddress } from "./conversation-address.ts";
-import {
-	System1Error,
-	type System1Client,
-	type System1Decision,
-	type System1Question,
-} from "./system1.ts";
+import { System1Error } from './system1.ts';
+import type { System1Client, System1Decision, System1Question } from './system1.ts';
 import { log } from "./log.ts";
 import type { Runtime } from "./runtime.ts";
-import { after, type Timer } from "./timing.ts";
+import { after } from './timing.ts';
+import type { Timer } from './timing.ts';
 
 
 // Telegram: private chat ids are positive, group ids negative.

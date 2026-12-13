@@ -1,9 +1,8 @@
 import { z } from "zod";
 import { log } from "../../log.ts";
 import type { MailApproval } from "../../mail-approval.ts";
-import {
-	fenceMailbox, mailboxFilterSchema, mailboxMessageIdSchema, mailboxSummary, uidSchema, type Inbox, type MailboxReader,
-} from "../../mailbox.ts";
+import { fenceMailbox, mailboxFilterSchema, mailboxMessageIdSchema, mailboxSummary, uidSchema } from '../../mailbox.ts';
+import type { Inbox, MailboxReader } from '../../mailbox.ts';
 import type { startMailboxWatcher } from "../../mailbox-watcher.ts";
 import type { System1Client } from "../../system1.ts";
 import { defineTool } from "../../tool.ts";

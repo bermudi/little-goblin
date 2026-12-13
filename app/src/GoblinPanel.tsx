@@ -18,8 +18,8 @@ export type ActivityData = ReturnType<typeof useGoblinActivity>;
 type GoblinPanelTab = "activity" | "scheduled" | "memory" | "library";
 
 const TAB_KEY = "goblin.panelTab";
-const ACTIVE: readonly OperatorDelegationItem["status"][] = ["starting", "running", "needs_input"];
-const FINISHED: readonly OperatorDelegationItem["status"][] = ["done", "failed", "stopped"];
+const ACTIVE = new Set<OperatorDelegationItem["status"]>(["starting", "running", "needs_input"]);
+const FINISHED = new Set<OperatorDelegationItem["status"]>(["done", "failed", "stopped"]);
 const ACTIVITY_ROWS = 8;
 const SCHEDULED_ROWS = 8;
 const LIBRARY_ROWS = 6;
@@ -378,7 +378,7 @@ export function activityRows(
 			}
 		: null;
 	const activeRows: ActivityItem[] = delegations
-		.filter((d) => ACTIVE.includes(d.status))
+		.filter((d) => ACTIVE.has(d.status))
 		.map((d): ActivityItem => ({
 			key: `delegation:${d.id}`,
 			at: at(d.createdAt),
@@ -392,7 +392,7 @@ export function activityRows(
 		.sort((a, b) => b.at - a.at);
 	const finishedRows: ActivityItem[] = [
 		...delegations
-			.filter((d) => FINISHED.includes(d.status))
+			.filter((d) => FINISHED.has(d.status))
 			.map((d): ActivityItem => ({
 				key: `finished:${d.id}`,
 				at: at(d.finishedAt ?? d.createdAt),

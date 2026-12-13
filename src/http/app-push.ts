@@ -2,14 +2,11 @@
 // send credential: it enters on register only, and GET returns endpoint hashes.
 
 import { z } from "zod";
-import {
-	androidInstallationSchema,
-	androidRegistrationSchema,
-	pushSubscriptionSchema,
-	type AppPush,
-} from "../app-push.ts";
+import { androidInstallationSchema, androidRegistrationSchema, pushSubscriptionSchema } from '../app-push.ts';
+import type { AppPush } from '../app-push.ts';
 import { errorKind, log } from "../log.ts";
-import { jsonBodyRefusal, NO_STORE, type AppChannelDeps } from "./app-shared.ts";
+import { jsonBodyRefusal, NO_STORE } from './app-shared.ts';
+import type { AppChannelDeps } from './app-shared.ts';
 
 const unregisterBody = z.object({ endpoint: pushSubscriptionSchema.shape.endpoint });
 

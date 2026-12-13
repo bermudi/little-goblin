@@ -1,13 +1,8 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState } from "react";
 import { Hand, Square, X } from "lucide-react";
 import { controlDesktop, stopConversation } from "./api.ts";
-import {
-	desktopStatus,
-	useDesktopStatus,
-	useLiveView,
-	type DesktopTarget,
-	type LiveViewMode,
-} from "./desktopLive.ts";
+import { desktopStatus, useDesktopStatus, useLiveView } from './desktopLive.ts';
+import type { DesktopTarget, LiveViewMode } from './desktopLive.ts';
 
 export interface PaneTarget extends DesktopTarget {
 	origin: string;

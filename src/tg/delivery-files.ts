@@ -1,10 +1,13 @@
-import { InputFile, type Api } from "grammy";
+import { InputFile } from 'grammy';
+import type { Api } from 'grammy';
 import { stat } from "node:fs/promises";
 import type { Conversation } from "../conversation-read.ts";
 import { sniffImage } from "../agent/tools/read.ts";
-import { DeliveryUncertainError, MAX_SEND_BYTES, type OutgoingFile } from "../agent/tools/send.ts";
+import { DeliveryUncertainError, MAX_SEND_BYTES } from '../agent/tools/send.ts';
+import type { OutgoingFile } from '../agent/tools/send.ts';
 import { log } from "../log.ts";
-import { after, type Timer } from "../timing.ts";
+import { after } from '../timing.ts';
+import type { Timer } from '../timing.ts';
 import { TelegramTimeoutError, withTimeout } from "./deadline.ts";
 
 // The files/albums cluster of the Telegram delivery sink — photo
@@ -41,7 +44,7 @@ export function makeFileDelivery(
 	interface QueuedPhoto {
 		file: OutgoingFile;
 		bytes: number;
-		error?: unknown;
+		error?: Error;
 	}
 	let photoQueue: QueuedPhoto[] = [];
 	let photoBatchWait: Promise<void> | null = null;
@@ -157,7 +160,8 @@ export function makeFileDelivery(
 						for (const q of sendable) if (!delivered.has(q)) q.error = err;
 						return;
 					}
-					only.error = err;
+					only.error =
+						err instanceof Error ? err : new Error(String(err), { cause: err });
 					delivered.add(only);
 				}
 				continue;
@@ -205,7 +209,7 @@ export function makeFileDelivery(
 			try {
 				await sendPhotoSolo(q, thread);
 			} catch (err) {
-				q.error = err;
+				q.error = err instanceof Error ? err : new Error(String(err), { cause: err });
 				if (err instanceof DeliveryUncertainError) {
 					for (const rest of fallback) if (rest.error === undefined) rest.error = err;
 					return;

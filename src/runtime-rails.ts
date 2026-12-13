@@ -1,10 +1,6 @@
 import type { CompactionOutcome } from "./agent/compaction.ts";
-import {
-	exhaustedMessage,
-	type FallbackMiss,
-	failureClass,
-	missReason,
-} from "./agent/model-fallback.ts";
+import { exhaustedMessage, failureClass, missReason } from './agent/model-fallback.ts';
+import type { FallbackMiss } from './agent/model-fallback.ts';
 import {
 	isContentFilter,
 	isContextOverflow,
@@ -14,17 +10,13 @@ import {
 import { log } from "./log.ts";
 import type { ClaimedTurn } from "./runtime-lanes.ts";
 import type { AdmissionSnapshot } from "./turn/admission.ts";
-import {
-	type ContextOverflowError,
-	PreemptCompactError,
-	recoverFromOverflow,
-	type TurnRecovery,
-	terminalFailureMessage,
-} from "./turn/overflow.ts";
+import { PreemptCompactError, recoverFromOverflow, terminalFailureMessage } from './turn/overflow.ts';
+import type { ContextOverflowError, TurnRecovery } from './turn/overflow.ts';
 import type { RunRecord } from "./turn/run-record.ts";
 import type { TurnDone } from "./turn/sink.ts";
 import type { TurnState } from "./turn/state.ts";
-import { emitChunk, type LiveChunks } from "./turn/stream.ts";
+import { emitChunk } from './turn/stream.ts';
+import type { LiveChunks } from './turn/stream.ts';
 import type { ToolAuthority } from "./turn/tool-authority.ts";
 import { replyFromWire } from "./turn/unlanded-progress.ts";
 import type { TurnJournal } from "./turn-journal.ts";

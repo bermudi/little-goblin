@@ -12,7 +12,8 @@ import type { Runtime } from "../runtime.ts";
 import type { HeadlessSink, TurnDone, TurnSink } from "../turn/sink.ts";
 import type { Message as GoblinMessage } from "../message.ts";
 import { log } from "../log.ts";
-import { after, type Timer } from "../timing.ts";
+import { after } from '../timing.ts';
+import type { Timer } from '../timing.ts';
 import { withTimeout } from "./deadline.ts";
 import { isMessageGoneError, isNotModifiedError } from "./delivery-errors.ts";
 import { makeDeliverySink } from "./delivery.ts";
@@ -311,7 +312,7 @@ async function answerGuestArticle(
 			typeof sent === "object" &&
 			sent !== null &&
 			"inline_message_id" in sent &&
-			typeof (sent as { inline_message_id: unknown }).inline_message_id === "string"
+			typeof (sent).inline_message_id === "string"
 		) {
 			return (sent as { inline_message_id: string }).inline_message_id;
 		}

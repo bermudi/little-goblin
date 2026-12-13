@@ -23,17 +23,8 @@ import { projectRollText } from "../rolling.ts";
 import { conversationWorkdir } from "../conversation-workdir.ts";
 import { openRatings } from "../reply-ratings.ts";
 import { compactTriggerTokens } from "../turn/compact-trigger.ts";
-import {
-	type AppChannelDeps,
-	configPatchBody,
-	configView,
-	conversationFromSegment,
-	jsonBodyRefusal,
-	modelSettingsBody,
-	NO_STORE,
-	parsedJson,
-	resolveModelSettings,
-} from "./app-shared.ts";
+import { configPatchBody, configView, conversationFromSegment, jsonBodyRefusal, modelSettingsBody, NO_STORE, parsedJson, resolveModelSettings } from './app-shared.ts';
+import type { AppChannelDeps } from './app-shared.ts';
 import type {
 	AppSuggestTitleResponse,
 	AppCompactionMark,

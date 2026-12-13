@@ -1,11 +1,13 @@
 import { randomBytes } from "node:crypto";
 import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
-import { DesktopLeaseError, type Desktops } from "../desktops.ts";
+import { DesktopLeaseError } from '../desktops.ts';
+import type { Desktops } from '../desktops.ts';
 import { ownedReader } from "../dispose.ts";
 import type { LiveViewMode } from "../desktops-cua.ts";
 import { log } from "../log.ts";
 import type { PodmanStream } from "../podman.ts";
-import { every, type Timer } from "../timing.ts";
+import { every } from '../timing.ts';
+import type { Timer } from '../timing.ts';
 import { DESKTOP_STREAM_CLOSE } from "./app-wire.ts";
 import { matchGroup } from "../match-group.ts";
 

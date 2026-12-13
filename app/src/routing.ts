@@ -1,4 +1,5 @@
-import { type AppPageKey, parseAppPath } from "../../src/http/app-routes.ts";
+import { parseAppPath } from '../../src/http/app-routes.ts';
+import type { AppPageKey } from '../../src/http/app-routes.ts';
 
 // Every page key is also a server shell path (src/http/app-routes.ts).
 export type Page = "chat" | "bot" | "note" | "window" | AppPageKey;

@@ -1,14 +1,7 @@
 import { closeSync, constants, openSync, statSync } from "node:fs";
 import { join } from "node:path";
-import {
-	errno,
-	failure,
-	ProbeError,
-	readBounded,
-	result,
-	type HealthReport,
-	type HealthResult,
-} from "./shared.ts";
+import { errno, failure, ProbeError, readBounded, result } from './shared.ts';
+import type { HealthReport, HealthResult } from './shared.ts';
 
 export function workspace(home: string, phase: HealthReport["phase"]): HealthResult[] {
 	return [

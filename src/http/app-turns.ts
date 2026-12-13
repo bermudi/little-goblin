@@ -5,12 +5,8 @@ import { log } from "../log.ts";
 import type { Message } from "../message.ts";
 import { within } from "../timing.ts";
 import { appSseWriter, eventStream } from "./app-sse.ts";
-import {
-	type AppChannelDeps,
-	conversationFromSegment,
-	NO_STORE,
-	parsedJson,
-} from "./app-shared.ts";
+import { conversationFromSegment, NO_STORE, parsedJson } from './app-shared.ts';
+import type { AppChannelDeps } from './app-shared.ts';
 import type { AppCompactResponse, AppStopResponse } from "./app-wire.ts";
 import type { AppConversationEvent } from "./app-wire.ts";
 import { matchGroup } from "../match-group.ts";

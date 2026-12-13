@@ -3,16 +3,12 @@ import { statSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import type { Config } from "../config-schema.ts";
-import { after, type Timer } from "../timing.ts";
-import { T3Error, makeT3, type T3Runner } from "../t3.ts";
-import {
-	errno,
-	failure,
-	ProbeError,
-	result,
-	type HealthResult,
-	type ProbeContext,
-} from "./shared.ts";
+import { after } from '../timing.ts';
+import type { Timer } from '../timing.ts';
+import { T3Error, makeT3 } from '../t3.ts';
+import type { T3Runner } from '../t3.ts';
+import { errno, failure, ProbeError, result } from './shared.ts';
+import type { HealthResult, ProbeContext } from './shared.ts';
 
 const T3_PROBE_TIMEOUT_MS = 5_000;
 const UNREACHABLE_HINT =

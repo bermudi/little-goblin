@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Conversation } from "../../conversation-read.ts";
-import { type TaskSecrets, taskSecretName } from "../../task-secrets.ts";
+import { taskSecretName } from '../../task-secrets.ts';
+import type { TaskSecrets } from '../../task-secrets.ts';
 import { defineTool } from "../../tool.ts";
 
 export function requestSecretTool(owner: Pick<TaskSecrets, "open">, conversation: Conversation, context: {

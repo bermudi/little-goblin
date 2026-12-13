@@ -1,12 +1,5 @@
-import {
-	lazy,
-	Suspense,
-	useEffect,
-	useImperativeHandle,
-	useRef,
-	useState,
-	type RefObject,
-} from "react";
+import { lazy, Suspense, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import type { RefObject } from 'react';
 import type {
 	AppBot,
 	AppNote,
@@ -28,7 +21,8 @@ import { useConfirm } from "./confirm.tsx";
 import { useLiveVersion } from "./useLive.tsx";
 import type { NoteEditorHandle } from "./NoteEditor.tsx";
 import { relTime } from "./memoryShared.tsx";
-import { discardNoteDraft, loadNoteDraft, rawNoteDraft, type NoteDraft } from "./noteDraft.ts";
+import { discardNoteDraft, loadNoteDraft, rawNoteDraft } from './noteDraft.ts';
+import type { NoteDraft } from './noteDraft.ts';
 import NoteEdits from "./NoteEdits.tsx";
 
 const Editor = lazy(() => import("./NoteEditor.tsx"));

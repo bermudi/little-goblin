@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { System1Client } from "../system1.ts";
 import { checkInjection, verdictLine, type InjectionVerdict } from "../injection.ts";
 import { log } from "../log.ts";
+import { ownedReader } from "../dispose.ts";
 
 export interface InjectionCheckGate {
 	gate: Pick<System1Client, "decide">;
@@ -32,19 +33,16 @@ export async function readBodyBytesCapped(req: Request, cap: number): Promise<Ui
 	if (declared > cap) return null;
 	const body = req.body;
 	if (body === null) return new Uint8Array(0);
-	const reader = body.getReader();
+	await using owner = ownedReader<Uint8Array>(body);
+	const { reader } = owner;
 	const chunks: Uint8Array[] = [];
 	let total = 0;
-	try {
-		for (;;) {
-			const { done, value } = await reader.read();
-			if (done) break;
-			total += value.byteLength;
-			if (total > cap) return null;
-			chunks.push(value);
-		}
-	} finally {
-		reader.releaseLock();
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		total += value.byteLength;
+		if (total > cap) return null;
+		chunks.push(value);
 	}
 	return Buffer.concat(chunks);
 }

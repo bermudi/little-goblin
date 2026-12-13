@@ -788,7 +788,7 @@ async function sizeCapped(
 ): Promise<Uint8Array> {
 	const body = response.body;
 	if (body === null) return new Uint8Array(0);
-	await using owner = ownedReader(body);
+	await using owner = ownedReader<Uint8Array>(body);
 	const { reader } = owner;
 	// A plain ReadableStream ignores fetch's signal — the abort listener
 	// cancels the reader directly so a stalled body still settles the

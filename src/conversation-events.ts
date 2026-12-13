@@ -3,7 +3,7 @@
 // envelope degrades to a placeholder, never a throw — one malformed
 // row must not kill every future turn.
 
-import type { Message } from "./message.ts";
+import { toMessage, type Message } from "./message.ts";
 import { z } from "zod";
 import { log } from "./log.ts";
 import { compactionSummaryId, corruptRowId } from "./tags.ts";
@@ -177,5 +177,5 @@ export function parseEvent(
 		});
 		return null;
 	}
-	return parsed.data as Message;
+	return toMessage(parsed.data);
 }

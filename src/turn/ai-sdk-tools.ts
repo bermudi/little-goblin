@@ -6,15 +6,16 @@ import type { ToolResultOutput } from "../prompt-message.ts";
 import { z } from "zod";
 import { isDeclared, isHosted, type Tool, type ToolOutput, type Tools } from "../tool.ts";
 import type { ToolDeclaration } from "../agent/tool-declarations.ts";
+import { isObject } from "../narrow.ts";
 
 const storedToolSchema = z.object({
 	name: z.string().min(1),
 	type: z.enum(["function", "provider"]).optional(),
 	description: z.string().optional(),
-	id: z.string().optional(),
+	id: z.templateLiteral([z.string().regex(/[^.]+/), ".", z.string()]).optional(),
 	args: z.record(z.string(), z.unknown()).optional(),
 	inputSchema: z.record(z.string(), z.unknown()),
-	providerOptions: z.record(z.string(), z.unknown()).optional(),
+	providerOptions: z.record(z.string(), z.record(z.string(), z.json())).optional(),
 	isProviderExecuted: z.boolean().optional(),
 	modelOutput: z.boolean().optional(),
 }).strict();
@@ -37,10 +38,10 @@ export async function persistableToolSet(
 		) {
 			throw new Error(`provider tool ${name} is missing id or args`);
 		}
-		const inputSchema = await asSchema(definition.inputSchema).jsonSchema;
+		const inputSchema: unknown = await asSchema(definition.inputSchema).jsonSchema;
 		const record: Record<string, unknown> = {
 			name,
-			inputSchema: inputSchema as Record<string, unknown>,
+			inputSchema: isObject(inputSchema) ? inputSchema : {},
 			...(definition.type === "provider"
 				? {
 						type: "provider" as const,
@@ -88,13 +89,13 @@ export function restoreToolSet(value: unknown): ToolSet {
 			});
 			tools[stored.name] = factory(stored.args);
 		} else {
-			tools[stored.name] = ({
+			tools[stored.name] = tool({
 				...(stored.description !== undefined ? { description: stored.description } : {}),
 				inputSchema: jsonSchema<Record<string, unknown>>(stored.inputSchema),
 				...(stored.providerOptions !== undefined
-					? { providerOptions: stored.providerOptions as ProviderOptions }
+					? { providerOptions: stored.providerOptions }
 					: {}),
-			} as unknown as ToolSet[string]);
+			});
 		}
 	}
 	return tools;
@@ -176,11 +177,12 @@ export async function toolSetDeclarations(tools: ToolSet): Promise<ToolDeclarati
 		if (typeof definition.description === "function") {
 			throw new Error(`tool ${name} has a dynamic description and cannot be declared as input`);
 		}
+		const schema: unknown = await asSchema(definition.inputSchema).jsonSchema;
 		declarations.push({
 			type: "function",
 			name,
 			description: definition.description ?? "",
-			parameters: (await asSchema(definition.inputSchema).jsonSchema) as Record<string, unknown>,
+			parameters: isObject(schema) ? schema : {},
 			strict: false,
 		});
 	}

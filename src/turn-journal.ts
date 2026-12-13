@@ -271,7 +271,8 @@ function serializePartial(partial: unknown, runId: string): string {
 	if (stripped.length <= PARTIAL_BUDGET) return stripped;
 	if (Array.isArray(value)) {
 		let dropped = 0;
-		const list = [...value];
+		const items: readonly unknown[] = value;
+		const list: unknown[] = [...items];
 		while (stripped.length > PARTIAL_BUDGET && list.length > 0) {
 			list.shift();
 			dropped++;

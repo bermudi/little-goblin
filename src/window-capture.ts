@@ -60,6 +60,8 @@ export function serializeToolDefs(tools: Tools): WindowTool[] {
 // JSON.stringify turns a Uint8Array into a numeric-dictionary monster;
 // every binary leaf becomes a byte-count stub instead, and URLs —
 // stringified as {} by JSON — become their text.
+export function stubBinary(value: unknown[]): unknown[];
+export function stubBinary(value: unknown, depth?: number): unknown;
 export function stubBinary(value: unknown, depth = 0): unknown {
 	if (
 		value instanceof Uint8Array ||
@@ -181,7 +183,7 @@ export function openWindowCapture(
 			// never reach JSON, and the stub is what keeps rows bounded.
 			const capture: WindowCapture = {
 				...input.capture,
-				messages: stubBinary(input.capture.messages) as unknown[],
+				messages: stubBinary(input.capture.messages),
 			};
 			const json = JSON.stringify(capture);
 			const written = qPut.run(

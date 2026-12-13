@@ -423,13 +423,15 @@ export async function driveStream<M extends WireMember>(
 		contextNote: PromptMessage[],
 		nudge: PromptMessage[],
 	): void => {
+		const textOf = (message: PromptMessage): string =>
+			typeof message.content === "string" ? message.content : "";
 		const items: TurnInsert["items"] = [
-			...warnMsgs.map((message) => ({ kind: "text" as const, text: message.content as string })),
+			...warnMsgs.map((message) => ({ kind: "text" as const, text: textOf(message) })),
 			...members.flatMap((member) =>
 				member.seq === null ? [] : [{ kind: "steer" as const, seq: member.seq }],
 			),
-			...contextNote.map((message) => ({ kind: "text" as const, text: message.content as string })),
-			...nudge.map((message) => ({ kind: "text" as const, text: message.content as string })),
+			...contextNote.map((message) => ({ kind: "text" as const, text: textOf(message) })),
+			...nudge.map((message) => ({ kind: "text" as const, text: textOf(message) })),
 		];
 		if (items.length === 0) return;
 		const priorStarts = deps.partial?.parts.filter((part) => part.type === "step-start").length ?? 0;

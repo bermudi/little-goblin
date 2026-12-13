@@ -1,5 +1,5 @@
 import { ImapFlow, type FetchMessageObject, type MessageAddressObject, type MessageStructureObject } from "imapflow";
-import { parseHTML } from "linkedom";
+import { parseHtmlDocument } from "./linkedom.ts";
 import { z } from "zod";
 import type { MailboxConfig } from "./config-schema.ts";
 import { log } from "./log.ts";
@@ -56,7 +56,7 @@ function textParts(node: MessageStructureObject): Array<{ part: string; type: st
 }
 
 function htmlText(body: string): string {
-	const { document } = parseHTML(`<html><body>${body}</body></html>`);
+	const document = parseHtmlDocument(`<html><body>${body}</body></html>`);
 	for (const node of document.querySelectorAll("script, style, template, head")) node.remove();
 	return document.body.textContent ?? "";
 }

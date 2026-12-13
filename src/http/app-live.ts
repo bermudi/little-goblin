@@ -62,7 +62,11 @@ export function openAppLive(
 
 	const listeners = new Set<(versions: AppLiveVersions) => void>();
 	const failing = new Set<AppLiveTopic>();
-	let versions = {} as AppLiveVersions;
+	let versions: Partial<AppLiveVersions> = {};
+	const fullVersions = (): AppLiveVersions => {
+		// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- sweep reads every topic before the first publish or subscribe return
+		return versions as AppLiveVersions;
+	};
 	let timers: Timer[] = [];
 	let lastStamp = "";
 
@@ -83,19 +87,19 @@ export function openAppLive(
 		}
 	};
 
-	const read = (topics: readonly AppLiveTopic[]): AppLiveVersions => {
+	const read = (topics: readonly AppLiveTopic[]): Partial<AppLiveVersions> => {
 		const next = { ...versions };
 		for (const topic of topics) next[topic] = readTopic(topic);
 		return next;
 	};
 
-	const publish = (next: AppLiveVersions) => {
+	const publish = (next: Partial<AppLiveVersions>) => {
 		const prev = versions;
 		versions = next;
 		if (APP_LIVE_TOPICS.every((t) => prev[t] === next[t])) return;
 		for (const listener of listeners) {
 			try {
-				listener(next);
+				listener(fullVersions());
 			} catch (err) {
 				log.error("app live listener failed", err);
 			}
@@ -128,7 +132,7 @@ export function openAppLive(
 			}
 			listeners.add(listener);
 			return {
-				versions,
+				versions: fullVersions(),
 				unsubscribe() {
 					listeners.delete(listener);
 					if (listeners.size === 0) {

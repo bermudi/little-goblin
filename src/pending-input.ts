@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import type { Message } from "./message.ts";
+import { toMessage, type Message } from "./message.ts";
 
 const rowSchema = z.object({
 	id: z.string().uuid(),
@@ -85,7 +85,7 @@ export class PendingInputs {
 			id: row.id,
 			conversation: row.conversation,
 			mode: row.mode,
-			message: messageSchema.parse(raw) as Message,
+			message: toMessage(messageSchema.parse(raw)),
 			createdAt: row.created_at,
 		};
 	}

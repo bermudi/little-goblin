@@ -78,7 +78,7 @@ function parseWatch(row: unknown): Watch {
 		firedAt: r.fired_at,
 		cancelledAt: r.cancelled_at,
 	};
-	const baseline = JSON.parse(r.baseline_json);
+	const baseline: unknown = JSON.parse(r.baseline_json);
 	switch (target.kind) {
 		case "thread":
 			return { ...base, target, baseline: threadCursorSchema.parse(baseline) };

@@ -286,6 +286,7 @@ function scopedPrompt(prompt: LanguageModelV4Prompt, scope: string, drops: Drops
 			content.push((options === undefined ? bare : { ...bare, providerOptions: options }) as Part);
 		}
 		if (content.length === 0 && msg.role === "assistant") continue;
+		// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the role guard above excludes system; content is rebuilt as the shared Part list, which the per-role content unions cannot prove
 		out.push({ ...msg, content } as NonSystem);
 	}
 	return out;

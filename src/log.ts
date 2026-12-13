@@ -6,6 +6,7 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { isErrno } from "./errno.ts";
+import { isObject } from "./narrow.ts";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
@@ -174,7 +175,7 @@ function warn(msg: string, a?: unknown, b?: Fields): void {
 	if (isErr) {
 		emit("warn", msg, { ...errFields(a), ...b });
 	} else {
-		emit("warn", msg, { ...(a as Fields | undefined), ...b });
+		emit("warn", msg, { ...(isObject(a) ? a : undefined), ...b });
 	}
 }
 

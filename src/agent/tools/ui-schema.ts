@@ -422,7 +422,7 @@ const NUMERIC = /^-?\d+(\.\d+)?$/;
 function coerceChartSeries(props: Record<string, unknown>): number {
 	if (!Array.isArray(props.series)) return 0;
 	let count = 0;
-	props.series = props.series.map((s) => {
+	props.series = props.series.map((s: unknown): unknown => {
 		if (!isPlainObject(s) || !Array.isArray(s.values)) return s;
 		return {
 			...s,

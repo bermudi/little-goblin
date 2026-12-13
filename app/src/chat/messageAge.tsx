@@ -8,6 +8,7 @@
 // labels refresh on the next render, they don't tick.
 
 import type { UIMessage } from "ai";
+import { isObject } from "../../../src/narrow.ts";
 
 const hhmm = (d: Date) =>
 	`${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
@@ -39,8 +40,8 @@ export function ageLabel(at: string, now = Date.now()): string {
 // and client-minted messages simply have none.
 export function messageCreatedAt(m: UIMessage): string | null {
 	const md = (m as { metadata?: unknown }).metadata;
-	if (typeof md !== "object" || md === null) return null;
-	const at = (md as Record<string, unknown>).createdAt;
+	if (!isObject(md)) return null;
+	const at = md.createdAt;
 	return typeof at === "string" ? at : null;
 }
 

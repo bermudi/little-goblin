@@ -14,6 +14,8 @@ import { truncatedFooter, trySpill, windowText } from "./truncate.ts";
 import { artifactOf } from './artifact-schema.ts';
 import type { ArtifactPresentation } from './artifact-schema.ts';
 import { fenceUntrusted } from "./web.ts";
+import { isErrno } from "../../errno.ts";
+import { isObject } from "../../narrow.ts";
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 const MAX_TIMEOUT_MS = 600_000;
@@ -122,7 +124,7 @@ function sweepScriptCache(keepPath: string): void {
 	try {
 		names = readdirSync(dir);
 	} catch (e) {
-		if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+		if (!isErrno(e) || e.code !== "ENOENT") throw e;
 		return;
 	}
 	const files: { name: string; mtime: number; size: number }[] = [];
@@ -131,7 +133,7 @@ function sweepScriptCache(keepPath: string): void {
 			const st = statSync(join(dir, name));
 			if (st.isFile()) files.push({ name, mtime: st.mtimeMs, size: st.size });
 		} catch (e) {
-			if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+			if (!isErrno(e) || e.code !== "ENOENT") throw e;
 		}
 	}
 	files.sort((a, b) => b.mtime - a.mtime);
@@ -153,8 +155,9 @@ const scriptTool = (tools: Tools, callable: string[], deps: ScriptDeps, ref: Dis
 			timeout_ms: z.number().int().positive().optional(),
 		}),
 		toModelOutput: ({ output }): ToolOutput => {
-			const o = output as ScriptOutput | undefined | null;
-			return { type: "text", value: o?.text ?? JSON.stringify(o ?? null) };
+			const text =
+				isObject(output) && typeof output.text === "string" ? output.text : undefined;
+			return { type: "text", value: text ?? JSON.stringify(output ?? null) };
 		},
 		execute: async (input, parentOptions): Promise<ScriptOutput> => {
 			const parentId = parentOptions.toolCallId;

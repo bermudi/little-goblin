@@ -155,6 +155,24 @@ describe("inlineMentions", () => {
 		]);
 	});
 
+	test("a path seen as a file then as an image numbers each kind and keeps the image", () => {
+		const f = attachment(
+			ref({ path: "attachments/s.bin", mediaType: "application/pdf", filename: "s.pdf", inline: true }),
+		);
+		const i = attachment(ref({ path: "attachments/s.bin", filename: "s.png", inline: true }));
+		const out = inlineMentions(msg([f, text(" and "), i]));
+		expect(out.parts).toEqual([
+			{ type: "text", text: "[file 1: s.pdf] and [image 1: s.png]" },
+			{ type: "text", text: "[image 1: s.png]" },
+			{ type: "data-attachment", data: ref({ path: "attachments/s.bin", filename: "s.png" }) },
+		]);
+	});
+
+	test("a malformed stored text part adds no text", () => {
+		const bad = { type: "text", text: 42 } as unknown as MessagePart;
+		expect(proseOf([text("a"), bad, text("b")])).toBe("ab");
+	});
+
 	test("a message of only chips still gets its text part and items", () => {
 		const a = attachment(ref({ path: "attachments/a.png", filename: "a.png", inline: true }));
 		const n = note(noteData({ id: "n-2", title: "N", inline: true }));

@@ -68,6 +68,7 @@ export class ForgetListings {
 		}
 		const index = Number(ref);
 		if (index < 1 || index > parsed.data.length) return null;
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- ref is all digits and the bounds check just above proves index - 1 is in range
 		return parsed.data[index - 1]!;
 	}
 }

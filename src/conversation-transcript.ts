@@ -214,18 +214,19 @@ export function makeConversationTranscript(
 			// The retention gate rides the same transaction as the stamp: an
 			// exclusion committed anywhere before this append drops the
 			// enqueue here even when the caller computed its option earlier.
-			if (opts?.memory && eligible === 1) {
+			const retainedMemory = opts?.memory;
+			if (retainedMemory && eligible === 1) {
 				if (
-					opts.memory.document.conversationId !== id ||
+					retainedMemory.document.conversationId !== id ||
 					!messages.some(
 						(message) =>
 							message.role === "assistant" &&
-							opts.memory!.document.sourceIds.includes(message.id),
+							retainedMemory.document.sourceIds.includes(message.id),
 					)
 				) {
 					throw new Error("Memory retention must accompany its completed assistant event");
 				}
-				operation = memoryQueue.enqueue(opts.memory.target, opts.memory.document);
+				operation = memoryQueue.enqueue(retainedMemory.target, retainedMemory.document);
 			}
 			return messages.map((_, i) => start + i + 1);
 		})();

@@ -15,6 +15,7 @@ import { stableStringify } from "../../loop-detect.ts";
 import { inputJsonSchema, isDeclared, isHosted } from '../../tool.ts';
 import type { Tools, ToolOutput } from '../../tool.ts';
 import { toolLogArgument } from "../tool-policy.ts";
+import { isObject } from "../../narrow.ts";
 
 export const MCP_SERVER_NAME = "goblin";
 
@@ -70,17 +71,14 @@ export interface ToolBridge {
 // degrades, never their validation (the handler still validates with the
 // tool's own schema before executing).
 function rawShapeFor(json: unknown): Record<string, z.ZodType> | null {
-	if (typeof json !== "object" || json === null) return null;
-	const schema = json as {
-		type?: unknown;
-		properties?: unknown;
-		required?: unknown;
-	};
-	if (schema.type !== "object" || typeof schema.properties !== "object") return null;
+	if (!isObject(json)) return null;
+	const schema = json;
+	if (schema.type !== "object" || !isObject(schema.properties)) return null;
 	const required = new Set(Array.isArray(schema.required) ? schema.required : []);
 	const shape: Record<string, z.ZodType> = {};
-	for (const [key, prop] of Object.entries(schema.properties as Record<string, unknown>)) {
+	for (const [key, prop] of Object.entries(schema.properties)) {
 		try {
+			// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- fromJSONSchema validates its argument at runtime; the catch turns bad shapes into null
 			const field = z.fromJSONSchema(prop as Parameters<typeof z.fromJSONSchema>[0]);
 			shape[key] = required.has(key) ? field : field.optional();
 		} catch {
@@ -181,7 +179,7 @@ export function createToolBridge(deps: ToolBridgeDeps): ToolBridge {
 		isError?: boolean;
 	};
 	type Handler = (
-		input: Record<string, unknown>,
+		input: unknown,
 		extra: unknown,
 	) => Promise<{ response: McpResponse; record: QueuedResult }>;
 	const handlers = new Map<string, Handler>();
@@ -289,7 +287,7 @@ export function createToolBridge(deps: ToolBridgeDeps): ToolBridge {
 			if (handler === undefined) {
 				return { output: null, error: `no bridged tool named ${name}` };
 			}
-			const { response, record } = await handler(input as Record<string, unknown>, extra);
+			const { response, record } = await handler(input, extra);
 			if (response.isError === true) {
 				const firstText = response.content.find((c) => c.type === "text");
 				return {

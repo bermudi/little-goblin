@@ -332,25 +332,29 @@ export function activityRows(
 			: open.onOpenPage("delegations");
 	const busyRows: ActivityItem[] = (data.activity?.busy ?? [])
 		.filter((conversation) => conversation.parentId === null)
-		.map((c) => ({
-		key: `chat:${c.id}`,
-		at: Number.POSITIVE_INFINITY,
-		label: c.rolling
-			? "Little Goblin"
-			: conversationsById.has(c.id)
-			? chatLabel(conversationsById.get(c.id)!, "Untitled")
-			: oneLine(c.title ?? "Untitled"),
-		detail: parentRows.get(c.id)?.detail ?? "Replying",
-		time: "now",
-		iso: null,
-		tone: "working",
-			action: c.rolling || rollingIds.has(c.id)
-				? () => open.onOpenPage("rolling")
-				: () => open.onOpenConversation(c.id),
-		...(parentRows.get(c.id)?.subagents === undefined
-			? {}
-			: { subagents: parentRows.get(c.id)!.subagents }),
-	}));
+		.map((c) => {
+			const conv = conversationsById.get(c.id);
+			const parentRow = parentRows.get(c.id);
+			return {
+			key: `chat:${c.id}`,
+			at: Number.POSITIVE_INFINITY,
+			label: c.rolling
+				? "Little Goblin"
+				: conv !== undefined
+				? chatLabel(conv, "Untitled")
+				: oneLine(c.title ?? "Untitled"),
+			detail: parentRow?.detail ?? "Replying",
+			time: "now",
+			iso: null,
+			tone: "working",
+				action: c.rolling || rollingIds.has(c.id)
+					? () => open.onOpenPage("rolling")
+					: () => open.onOpenConversation(c.id),
+			...(parentRow?.subagents === undefined
+				? {}
+				: { subagents: parentRow.subagents }),
+			};
+		})
 	for (const [parentId, row] of parentRows) {
 		if (!(data.activity?.busy ?? []).some((busy) => busy.id === parentId)) busyRows.push(row);
 	}

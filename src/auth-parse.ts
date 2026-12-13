@@ -25,17 +25,21 @@ export interface AuthRecord {
 // are non-empty strings, extra keys strip — emitting zod's issue codes
 // ("invalid_type"/"too_small") so every consumer's message stays
 // identical whether or not dependencies are installed.
-function recordIssues(parsed: unknown): string[] {
-	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-		return ["record: invalid_type"];
-	}
+function isRecord(v: unknown): v is Record<string, unknown> {
+	return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function authRecordOf(parsed: unknown): { name: string; value: string } | string[] {
+	if (!isRecord(parsed)) return ["record: invalid_type"];
 	const issues: string[] = [];
-	for (const field of ["name", "value"] as const) {
-		const v = (parsed as Record<string, unknown>)[field];
-		if (typeof v !== "string") issues.push(`${field}: invalid_type`);
-		else if (v === "") issues.push(`${field}: too_small`);
-	}
-	return issues;
+	const name = parsed.name;
+	if (typeof name !== "string") issues.push("name: invalid_type");
+	else if (name === "") issues.push("name: too_small");
+	const value = parsed.value;
+	if (typeof value !== "string") issues.push("value: invalid_type");
+	else if (value === "") issues.push("value: too_small");
+	if (issues.length > 0 || typeof name !== "string" || typeof value !== "string") return issues;
+	return { name, value };
 }
 
 // Duplicates included — "last wins" is the caller's rule. Shared with
@@ -55,12 +59,11 @@ export function parseAuthRecords(raw: string, file: string): AuthRecord[] {
 			// Native parser messages can quote credentials; never keep them as a cause.
 			throw new Error(`${file}:${i + 1}: invalid JSON`);
 		}
-		const issues = recordIssues(parsed);
-		if (issues.length > 0) {
-			throw new Error(`${file}:${i + 1}: invalid record — ${issues.join("; ")}`);
+		const record = authRecordOf(parsed);
+		if (Array.isArray(record)) {
+			throw new Error(`${file}:${i + 1}: invalid record — ${record.join("; ")}`);
 		}
-		const rec = parsed as { name: string; value: string };
-		records.push({ name: rec.name, value: rec.value, line: i + 1 });
+		records.push({ name: record.name, value: record.value, line: i + 1 });
 	}
 	return records;
 }

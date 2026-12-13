@@ -19,6 +19,8 @@ import { resolvePath } from "./agent/tools/paths.ts";
 import { log } from "./log.ts";
 import { boundedRun, spawnProc } from "./proc.ts";
 import { NAME_RE } from "./agent/skills.ts";
+import { errorMessage, isObject } from "./narrow.ts";
+import { isErrno } from "./errno.ts";
 
 // A skills tree bigger than this is already wrong — skip the review
 // (loud) rather than copy it.
@@ -42,7 +44,7 @@ export function cleanupStaging(workspaceDir: string): void {
 	try {
 		names = readdirSync(root);
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
+		if (isErrno(err) && err.code === "ENOENT") return;
 		throw err;
 	}
 	for (const name of names) {
@@ -71,9 +73,10 @@ export function confineTools(tools: Tools, root: string): Tools {
 		const execute = t.execute?.bind(t);
 		if (execute === undefined) continue;
 		t.execute = (input: unknown, options: ToolCallContext) => {
-			const path = (input as { path?: unknown } | null)?.path;
+			const path = isObject(input) ? input.path : undefined;
 			if (typeof path !== "string" || escapesRoot(resolved, realRoot, path)) {
 				const shown = typeof path === "string" ? path.slice(0, 200) : "(missing)";
+				// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- wrapped tool's result union has no error member; the refusal shape is the tool error convention
 				return Promise.resolve({ error: `path escapes the skills directory: ${shown}` } as never);
 			}
 			return execute(input, options);
@@ -132,7 +135,7 @@ export function reviewTools(skillsDir: string, written?: Set<string>): Tools {
 		if (execute === undefined) continue;
 		t.execute = async (input: unknown, options: ToolCallContext) => {
 			const result = await execute(input, options);
-			const path = (result as { path?: unknown } | null | undefined)?.path;
+			const path = isObject(result) ? result.path : undefined;
 			if (typeof path === "string") {
 				const abs = resolve(path);
 				if (abs !== root && abs.startsWith(root + sep)) written.add(relative(root, abs));
@@ -230,7 +233,7 @@ export function overlayPendingDrafts(
 	try {
 		proposedStats = lstatSync(proposedDir);
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") return { manifest, drafts };
+		if (isErrno(err) && err.code === "ENOENT") return { manifest, drafts };
 		throw err;
 	}
 	// Invalid roots are rejected by proposeSkill if this review writes a
@@ -240,7 +243,7 @@ export function overlayPendingDrafts(
 	try {
 		names = readdirSync(proposedDir);
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") return { manifest, drafts };
+		if (isErrno(err) && err.code === "ENOENT") return { manifest, drafts };
 		throw err;
 	}
 	let bytes = [...manifest.keys()].reduce(
@@ -254,7 +257,7 @@ export function overlayPendingDrafts(
 		try {
 			rootStats = lstatSync(source);
 		} catch (err) {
-			if ((err as NodeJS.ErrnoException).code === "ENOENT") continue;
+			if (isErrno(err) && err.code === "ENOENT") continue;
 			throw err;
 		}
 		if (!rootStats.isDirectory() || rootStats.isSymbolicLink()) continue;
@@ -326,7 +329,7 @@ export async function validateSkill(
 	try {
 		proc = spawnProc([bin, "validate", `./skills/${skill}`], cwd);
 	} catch (err) {
-		return { ok: false, output: `cannot run ${bin}: ${(err as Error).message}` };
+		return { ok: false, output: `cannot run ${bin}: ${errorMessage(err)}` };
 	}
 	const result = await boundedRun(proc, { timeoutMs: 30_000, maxOutput: 64 * 1024 });
 	const output = `${result.stdout}\n${result.stderr}`.trim().slice(-2000);

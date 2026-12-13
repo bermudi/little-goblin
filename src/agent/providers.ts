@@ -28,6 +28,7 @@ import { thinkingOptions as thinkingOptionsFor } from "./thinking.ts";
 import { fromV4Usage } from "./v4-usage.ts";
 import { isZaiHost, zaiReasoningFetch, zaiStatelessReplay } from "./zai-responses.ts";
 import { isInInputSystem } from "./tool-declarations.ts";
+import { isObject } from "../narrow.ts";
 
 interface ModelRequestContext {
 	conversationId: string;
@@ -192,6 +193,7 @@ async function resolveProviderModel(
 							.digest("hex");
 			// Provider metadata types lag exactOptionalPropertyTypes; the runtime
 			// value still has the LanguageModel shape.
+			// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- provider metadata types lag exactOptionalPropertyTypes; runtime value has the LanguageModel shape
 			return createOpenRouter({
 				apiKey,
 				...(sessionId === undefined ? {} : { extraBody: { session_id: sessionId } }),
@@ -314,16 +316,17 @@ const sha256hex = (json: string) => createHash("sha256").update(json).digest("he
 // same primitives — each side stays byte-stable across turns, which is
 // all cache observation needs (routes are keyed per modelRef anyway).
 export function callHashes(
-	prompt: readonly unknown[],
+	prompt: readonly { role?: unknown; content?: unknown; providerOptions?: unknown }[],
 	tools: unknown,
 ): { headHash: string; requestHash: string; promptHashes: string[] } {
-	const system = (prompt as { role?: unknown; content?: unknown; providerOptions?: unknown }[])
-		.filter((message) => message.role === "system" && !isInInputSystem(message));
+	const system = prompt.filter(
+		(message) => message.role === "system" && !isInInputSystem(message),
+	);
 	const visibleTools = Array.isArray(tools)
 		? tools.filter((tool) => {
-				if (typeof tool !== "object" || tool === null) return true;
-				const item = tool as { providerOptions?: { openai?: { omitFromRequestTools?: unknown } } };
-				return item.providerOptions?.openai?.omitFromRequestTools !== true;
+				if (!isObject(tool)) return true;
+				const po = tool.providerOptions;
+				return !(isObject(po) && isObject(po.openai) && po.openai.omitFromRequestTools === true);
 			})
 		: tools;
 	return {

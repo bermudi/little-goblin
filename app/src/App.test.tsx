@@ -5069,7 +5069,7 @@ describe("app notes and chat navigation", () => {
 		if (timing !== "live") expect(container.textContent).toContain("rolled answer");
 		else expect(container.textContent).not.toContain("rolled answer");
 	};
-	const publishRollingEvent = async (event: { type: string; live?: boolean }) => {
+	const publishRollingEvent = async (event: { type: string; live?: boolean; elapsedMs?: number }) => {
 		const controller = rollingEventsControllers.at(-1);
 		expect(controller).toBeDefined();
 		await act(async () => {
@@ -5094,8 +5094,8 @@ describe("app notes and chat navigation", () => {
 			},
 		] as UIMessage[];
 		rollingScrollHeight = 3800;
-		await publishRollingEvent({ type: "turn-start" });
-		await publishRollingEvent({ type: "state", live: true });
+		await publishRollingEvent({ type: "turn-start", elapsedMs: 0 });
+		await publishRollingEvent({ type: "state", live: true, elapsedMs: 0 });
 	};
 
 	const textMessage = (id: string, role: "user" | "assistant", text: string) =>
@@ -5188,7 +5188,7 @@ describe("app notes and chat navigation", () => {
 
 	test("a live reply that grows past the viewport still holds its head", async () => {
 		await startRolledView("live");
-		await publishRollingEvent({ type: "turn-start" });
+		await publishRollingEvent({ type: "turn-start", elapsedMs: 0 });
 		const [user] = stored;
 		stored = [
 			user!,
@@ -5198,7 +5198,7 @@ describe("app notes and chat navigation", () => {
 				parts: [{ type: "text", text: "short live answer" }],
 			},
 		] as UIMessage[];
-		await publishRollingEvent({ type: "state", live: true });
+		await publishRollingEvent({ type: "state", live: true, elapsedMs: 0 });
 		expect(container.textContent).toContain("short live answer");
 		rollingScrollHeight = 3800;
 		stored = [
@@ -5209,7 +5209,7 @@ describe("app notes and chat navigation", () => {
 				parts: [{ type: "text", text: "long live answer grows past the viewport" }],
 			},
 		] as UIMessage[];
-		await publishRollingEvent({ type: "state", live: true });
+		await publishRollingEvent({ type: "state", live: true, elapsedMs: 0 });
 		expect((container.querySelector(".transcript") as HTMLElement).scrollTop).toBe(
 			1500 - 24,
 		);

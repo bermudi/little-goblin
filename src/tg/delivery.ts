@@ -18,6 +18,7 @@ import type { FenceState } from './delivery-text.ts';
 import { TelegramTimeoutError, withTimeout } from "./deadline.ts";
 import { rateCallbackData } from "./rate-button.ts";
 import { SPEAK_CALLBACK } from "./speak-button.ts";
+import { isObject } from "../narrow.ts";
 
 const EDIT_INTERVAL_MS = 1_000;
 const DRAFT_TTL_MS = 20_000;
@@ -397,6 +398,7 @@ export function makeDeliverySink(
 				queued: null,
 			});
 		for (let idx = 0; idx < chunks.length; idx++) {
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- idx < chunks.length bounds the index
 			const c = chunks[idx]!;
 			if (c.id === -2) {
 				if (!force) break;
@@ -450,11 +452,9 @@ export function makeDeliverySink(
 						repingTyping();
 					} catch (err) {
 						const transportCause =
-							err instanceof HttpError ? (err.error as { code?: unknown } | null) : null;
+							err instanceof HttpError && isObject(err.error) ? err.error : null;
 						const transportError =
-							transportCause !== null &&
-							typeof transportCause === "object" &&
-							typeof transportCause.code === "string";
+							transportCause !== null && typeof transportCause.code === "string";
 						if (
 							err instanceof TelegramTimeoutError ||
 							(!(err instanceof GrammyError) && transportError)
@@ -611,6 +611,7 @@ export function makeDeliverySink(
 		await chain;
 		const idx = chunks.findLastIndex((c) => c.id > 0);
 		if (idx === -1) return;
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- idx is a found index (checked !== -1 just above)
 		const c = chunks[idx]!;
 		const mid = c.id;
 		// The stamp marks the last bubble as it stands — shown text is
@@ -651,6 +652,7 @@ export function makeDeliverySink(
 		const wins = windowTexts(rendered());
 		let n = 0;
 		for (let idx = 0; idx < chunks.length; idx++) {
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- idx < chunks.length bounds the index
 			const c = chunks[idx]!;
 			const w = wins[idx] ?? { markdown: "", html: "", end: 0 };
 			if (c.id === -1 ? w.markdown !== "" : c.shown !== desiredText(c, w).text) n++;
@@ -688,8 +690,8 @@ export function makeDeliverySink(
 		onToolCall(toolName, input) {
 			const hint =
 				toolName === "bash"
-					? String((input as { command?: string }).command ?? "").slice(0, 60)
-					: String((input as { path?: string }).path ?? "").slice(0, 60);
+					? String((isObject(input) ? input.command : undefined) ?? "").slice(0, 60)
+					: String((isObject(input) ? input.path : undefined) ?? "").slice(0, 60);
 			toolStatus.push(`⚙ ${toolName}${hint ? ` ${hint}` : ""}`);
 			if (!voice?.voiceMode) flush();
 		},

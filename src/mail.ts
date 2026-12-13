@@ -94,6 +94,7 @@ export function decodeRfc2047(value: string): string {
 				// Bun types narrow TextDecoder's label to its Encoding union;
 				// the runtime takes any WHATWG label and throws RangeError
 				// otherwise — the catch turns that into a verbatim word.
+				// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- WHATWG label validated by the surrounding try/catch (RangeError falls back to verbatim)
 				return new TextDecoder(charset.toLowerCase() as "utf-8", { fatal: false }).decode(bytes);
 			} catch {
 				return match;

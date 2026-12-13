@@ -71,6 +71,7 @@ import type {
 	ClaudeUsage,
 	SteerChannel,
 } from "./translate.ts";
+import { isObject } from "../../narrow.ts";
 
 const CLAUDE_VERDICTS = new Map<string, ProviderVerdict>([
 	["rate_limit", "quota"],
@@ -221,8 +222,8 @@ export function echoContentText(content: unknown): string {
 	if (Array.isArray(content)) {
 		return content
 			.map((part) => {
-				if (typeof part === "object" && part !== null) {
-					const p = part as { type?: unknown; text?: unknown };
+				if (isObject(part)) {
+					const p = part;
 					if (p.type === "image") return "[image]";
 					if ("text" in p) return String(p.text ?? "");
 				}
@@ -289,6 +290,7 @@ function evolveToolPart(run: RunState, toolCallId: string, part: Message["parts"
 function modelOutput(output: unknown): ToolResultOutput {
 	if (typeof output === "string") return { type: "text", value: output };
 	try {
+		// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- round-tripped through JSON.stringify/parse, so the value is JSON by construction
 		return { type: "json", value: JSON.parse(JSON.stringify(output ?? null)) as never };
 	} catch {
 		return { type: "text", value: safeJson(output) };
@@ -688,6 +690,7 @@ export async function driveClaude<M extends WireMember>(
 				emit({ type: "tool-output-error", toolCallId: block.tool_use_id, errorText });
 				recorder.toolError(block.tool_use_id, errorText);
 				evolveToolPart(run, block.tool_use_id, {
+					// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- dynamic tool part type follows the tool-${name} pattern the consumer matches on
 					type: `tool-${name}` as never,
 					toolCallId: block.tool_use_id,
 					state: "output-error",
@@ -704,6 +707,7 @@ export async function driveClaude<M extends WireMember>(
 				emit({ type: "tool-output-available", toolCallId: block.tool_use_id, output });
 				recorder.toolOutput(block.tool_use_id, output);
 				evolveToolPart(run, block.tool_use_id, {
+					// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- dynamic tool part type follows the tool-${name} pattern the consumer matches on
 					type: `tool-${name}` as never,
 					toolCallId: block.tool_use_id,
 					state: "output-available",
@@ -1141,6 +1145,7 @@ function wireFromBlock(
 			head.onToolCall(name, input);
 			recorder.toolInput(id, name, input);
 			run.parts.push({
+				// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- dynamic tool part type follows the tool-${name} pattern the consumer matches on
 				type: `tool-${name}` as never,
 				toolCallId: id,
 				state: "input-available",

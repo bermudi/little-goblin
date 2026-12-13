@@ -43,7 +43,7 @@ export type SheetMode = "model" | "telegram" | "title" | "vision" | "image" | "f
 // One channel's thinking rungs: the offered values plus whether the
 // capability lookup behind them failed.
 export interface ChannelLevels {
-	values: string[];
+	values: ThinkingLevel[];
 	unavailable: boolean;
 }
 
@@ -120,15 +120,15 @@ export const displayName = (names: Record<string, string>, id: string): string =
 export const authDefault = (defs: ConfigResponse["authDefaults"], kind: string): string =>
 	(defs as Record<string, string>)[kind] ?? "";
 
-export function Seg({
+export function Seg<T extends string>({
 	options,
 	value,
 	onChange,
 	ariaLabel,
 }: {
-	options: readonly string[];
-	value: string;
-	onChange: (v: string) => void;
+	options: readonly T[];
+	value: T;
+	onChange: (v: T) => void;
 	ariaLabel: string;
 }) {
 	return (

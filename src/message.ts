@@ -274,6 +274,23 @@ export type Message = {
 	parts: Array<MessagePart>;
 };
 
+export function toMessage(value: {
+	id: string;
+	role: "system" | "user" | "assistant";
+	parts: readonly Record<string, unknown>[];
+	metadata?: unknown;
+}): Message {
+	return {
+		id: value.id,
+		role: value.role,
+		parts: value.parts.map((part) =>
+			// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- not every part's fields are checked: stored history and pending input check only the type, app chat checks some part kinds; #1121
+			({ ...part }) as MessagePart,
+		),
+		...(value.metadata !== undefined ? { metadata: value.metadata } : {}),
+	};
+}
+
 export type MessageChunk =
 	| { type: "text-start"; id: string; providerMetadata?: ProviderMetadata }
 	| { type: "text-delta"; delta: string; id: string; providerMetadata?: ProviderMetadata }

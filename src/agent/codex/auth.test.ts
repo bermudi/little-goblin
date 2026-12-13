@@ -63,6 +63,17 @@ describe("codexCredentials — oauth refresh write-back", () => {
 		expect(onDisk.auth_mode).toBe("chatgpt");
 	});
 
+	test("merge re-read of a non-object auth file cannot corrupt the rewrite", async () => {
+		const path = authDir({ access_token: jwt(PAST), refresh_token: "old-rt" });
+		await codexCredentials(path, async () => {
+			writeFileSync(path, JSON.stringify(["not", "an", "object"]));
+			return new Response(JSON.stringify({ access_token: jwt(FUTURE), refresh_token: "new-rt" }));
+		});
+		const onDisk = JSON.parse(readFileSync(path, "utf8"));
+		expect(onDisk.tokens.refresh_token).toBe("new-rt");
+		expect("0" in onDisk).toBe(false);
+	});
+
 	test("a failed refresh points at re-login, not a silent retry", async () => {
 		const path = authDir({ access_token: jwt(PAST), refresh_token: "rt" });
 		await expect(

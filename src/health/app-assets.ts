@@ -1,6 +1,6 @@
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { parseHTML } from "linkedom";
+import { parseHtmlDocument } from "../linkedom.ts";
 import { failure, ProbeError, readBounded, result } from './shared.ts';
 import type { HealthResult } from './shared.ts';
 
@@ -19,7 +19,7 @@ export function checkAppAssets(checkout: string): HealthResult {
 		const index = join(root, "index.html");
 		if (!contained(realRoot, realpathSync(index))) throw new ProbeError("path-escape");
 		const html = readBounded(index).text;
-		const { document } = parseHTML(html);
+		const document = parseHtmlDocument(html);
 		const refs = [
 			...document.querySelectorAll(
 				"script[src],img[src],source[src],video[src],audio[src],link[href]",

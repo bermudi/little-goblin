@@ -1,3 +1,5 @@
+import { isObject } from "../../src/narrow.ts";
+
 // Stand-in for telegram-web-app.js, installed only when the webview
 // didn't inject window.Telegram — Telegram Desktop doesn't. initData
 // rides the URL hash (tgWebAppData) in every client; ready/expand post
@@ -35,11 +37,16 @@ function unsafeUser(initData: string): { user?: { id?: number } } {
 	if (user === null) return {};
 	try {
 		const parsed: unknown = JSON.parse(user);
-		if (typeof parsed !== "object" || parsed === null || !("id" in parsed)) return {};
-		return { user: parsed as { id?: number } };
+		if (!isObject(parsed)) return {};
+		const id = parsed.id;
+		return typeof id === "number" ? { user: { id } } : {};
 	} catch {
 		return {};
 	}
+}
+
+function hasNotify(value: unknown): value is { notify: (data: string) => void } {
+	return isObject(value) && typeof value.notify === "function";
 }
 
 function postEvent(eventType: string): void {
@@ -48,9 +55,8 @@ function postEvent(eventType: string): void {
 		window.TelegramWebviewProxy.postEvent(eventType, JSON.stringify(eventData));
 		return;
 	}
-	const external = (window as unknown as { external?: { notify?: (data: string) => void } })
-		.external;
-	if (external?.notify !== undefined) {
+	const external: unknown = Reflect.get(window, "external");
+	if (hasNotify(external)) {
 		external.notify(JSON.stringify({ eventType, eventData }));
 		return;
 	}

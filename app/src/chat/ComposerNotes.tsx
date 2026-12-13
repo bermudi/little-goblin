@@ -12,6 +12,7 @@ import {
 import type { ChatNotePinsView } from "../../../src/http/app-wire.ts";
 import { listChatNotePins, listNotePinCandidates, setChatNotePin } from "../api.ts";
 import { useLiveVersionIfLive } from "../useLive.tsx";
+import { tagNameOf } from "../domTarget.ts";
 
 export interface StagedPin {
 	id: string;
@@ -230,11 +231,11 @@ export function NotesPanel({
 			autoHighlight={query.trim() !== ""}
 			onAction={run}
 			onKeyDownCapture={(event) => {
-				if ((event.target as HTMLElement | null)?.tagName !== "INPUT") return;
+				if (tagNameOf(event.target) !== "INPUT") return;
 				if (event.key === "Enter") {
 					event.preventDefault();
 					event.stopPropagation();
-					run((event.currentTarget as HTMLElement).querySelector("[data-highlighted]")?.getAttribute("data-value"));
+					run(event.currentTarget.querySelector("[data-highlighted]")?.getAttribute("data-value"));
 				} else if (event.key === "Escape") {
 					event.preventDefault();
 					event.stopPropagation();

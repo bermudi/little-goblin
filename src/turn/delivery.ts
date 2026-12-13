@@ -8,29 +8,32 @@ export interface SinkDelivery {
 }
 
 export function sinkDelivery(sink: TurnSink, assertAuthority: () => void): SinkDelivery {
+	const onVoiceNote = sink.onVoiceNote;
+	const onFile = sink.onFile;
+	const onVoiceSynthesisStart = sink.onVoiceSynthesisStart;
 	return {
 		deliverVoice:
-			sink.onVoiceNote === undefined
+			onVoiceNote === undefined
 				? undefined
 				: async (audio, toolCallId) => {
 						assertAuthority();
-						await sink.onVoiceNote!(audio, toolCallId);
+						await onVoiceNote(audio, toolCallId);
 						assertAuthority();
 					},
 		deliverFile:
-			sink.onFile === undefined
+			onFile === undefined
 				? undefined
 				: async (file, toolCallId) => {
 						assertAuthority();
-						await sink.onFile!(file, toolCallId);
+						await onFile(file, toolCallId);
 						assertAuthority();
 					},
 		recording:
-			sink.onVoiceSynthesisStart === undefined
+			onVoiceSynthesisStart === undefined
 				? undefined
 				: () => {
 						assertAuthority();
-						return sink.onVoiceSynthesisStart!();
+						return onVoiceSynthesisStart();
 					},
 	};
 }

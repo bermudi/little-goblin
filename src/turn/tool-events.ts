@@ -93,9 +93,10 @@ export function noteToolOutput(
 	output: unknown,
 ): void {
 	const call = state.callById.get(toolCallId);
-	if (deps.evidence !== undefined) {
-		settleDigest(state.digestRing, deps.evidence, toolCallId, (ring) => {
-			ring.result = summarize(output, deps.evidence!.outChars);
+	const evidence = deps.evidence;
+	if (evidence !== undefined) {
+		settleDigest(state.digestRing, evidence, toolCallId, (ring) => {
+			ring.result = summarize(output, evidence.outChars);
 			ring.ok = toolOk(output);
 		});
 	}
@@ -139,9 +140,10 @@ export function noteToolError(
 		tool: call?.tool ?? toolCallId,
 		error: errorText.slice(0, 300),
 	});
-	if (deps.evidence !== undefined) {
-		settleDigest(state.digestRing, deps.evidence, toolCallId, (ring) => {
-			ring.result = summarize(errorText, deps.evidence!.outChars);
+	const evidence = deps.evidence;
+	if (evidence !== undefined) {
+		settleDigest(state.digestRing, evidence, toolCallId, (ring) => {
+			ring.result = summarize(errorText, evidence.outChars);
 			ring.ok = false;
 		});
 	}
@@ -155,8 +157,10 @@ function settleDigest(
 	apply: (entry: ToolCallDigest) => void,
 ): void {
 	for (let i = ring.length - 1; i >= 0; i--) {
+		/* oxlint-disable typescript/no-non-null-assertion -- i counts down from ring.length - 1 to 0 */
 		if (ring[i]!.id !== toolCallId) continue;
 		apply(ring[i]!.entry);
+		/* oxlint-enable typescript/no-non-null-assertion */
 		break;
 	}
 }

@@ -21,6 +21,7 @@ export function ownedReader<T>(
 	stream: ReadableStream<T>,
 ): AsyncDisposable & { readonly reader: ReadableStreamDefaultReader<T> } {
 	// TS2741: node:stream/web's reader omits the DOM type's required readMany.
+	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- node:stream/web reader omits the DOM type's readMany; same runtime object
 	const reader = stream.getReader() as unknown as ReadableStreamDefaultReader<T>;
 	let errored = false;
 	void reader.closed.then(

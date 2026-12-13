@@ -13,6 +13,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { UiLeafProps } from "../../../src/agent/tools/ui-schema.ts";
+import { isObject } from "../../../src/narrow.ts";
 
 // base-uri 'none' pins resolution as belt: the click guard sets
 // location.hash verbatim without resolving hrefs, but no static or
@@ -86,10 +87,7 @@ export function HtmlFrame({ leaf }: { leaf: UiLeafProps<"html"> }) {
 			// postMessage us a goblinUiHeight.
 			if (e.source !== ref.current?.contentWindow) return;
 			const data: unknown = e.data;
-			const h =
-				typeof data === "object" && data !== null
-					? (data as Record<string, unknown>).goblinUiHeight
-					: undefined;
+			const h = isObject(data) ? data.goblinUiHeight : undefined;
 			if (typeof h === "number" && Number.isFinite(h)) {
 				setHeight(Math.min(900, Math.max(80, h)));
 			}

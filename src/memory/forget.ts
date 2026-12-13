@@ -99,9 +99,11 @@ export async function forgetDocument(
 			if (destination.inflight.length === 0) continue;
 			const operationIds = destination.inflight.map((op) => op.operationId);
 			const startedAt = Date.now();
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- clients is built above from this same destinations list (a missing foreign client returns early)
+			const client = clients.get(destination.target)!;
 			if (
 				!(await settleInflightRetention(
-					clients.get(destination.target)!,
+					client,
 					operationIds,
 					source.settleTiming,
 				))
@@ -127,7 +129,9 @@ export async function forgetDocument(
 		let cancelled = 0;
 		for (const destination of destinations) {
 			if (destination.target === source.client.target) continue;
-			await clients.get(destination.target)!.deleteDocument(id);
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- clients is built above from this same destinations list (a missing foreign client returns early)
+			const client = clients.get(destination.target)!;
+			await client.deleteDocument(id);
 			cancelled += source.queue.confirmDeleted(id, destination.target);
 		}
 		await source.client.deleteDocument(id);

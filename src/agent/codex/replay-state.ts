@@ -1,3 +1,4 @@
+import { isObject } from "../../narrow.ts";
 // The one owner of the codex replay-state shape: provider ciphertext
 // lives under a `codex` key as reasoningEncryptedContent (part
 // providerMetadata, tool callProviderMetadata/resultProviderMetadata,
@@ -10,15 +11,15 @@
 // reasoningEncryptedContent member; all other values pass through
 // structurally identical. Safe on the parsed-JSON shapes the callers
 // hold (messages, parts, journaled checkpoints).
-export function withoutReasoningCipher<T>(value: T): T {
+export function withoutReasoningCipher(value: unknown): unknown {
 	if (Array.isArray(value)) {
-		return value.map((v) => withoutReasoningCipher(v)) as T;
+		return value.map((v: unknown): unknown => withoutReasoningCipher(v));
 	}
-	if (typeof value === "object" && value !== null) {
+	if (isObject(value)) {
 		const out: Record<string, unknown> = {};
-		for (const [key, v] of Object.entries(value as Record<string, unknown>)) {
-			if (key === "codex" && typeof v === "object" && v !== null) {
-				const codex = { ...(v as Record<string, unknown>) };
+		for (const [key, v] of Object.entries(value)) {
+			if (key === "codex" && isObject(v)) {
+				const codex = { ...v };
 				delete codex.reasoningEncryptedContent;
 				for (const ck of Object.keys(codex)) {
 					codex[ck] = withoutReasoningCipher(codex[ck]);
@@ -28,7 +29,7 @@ export function withoutReasoningCipher<T>(value: T): T {
 			}
 			out[key] = withoutReasoningCipher(v);
 		}
-		return out as T;
+		return out;
 	}
 	return value;
 }

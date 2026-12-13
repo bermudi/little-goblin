@@ -1,8 +1,8 @@
 // Delegations page (#169, design/app.md → Non-chat page layout): current
 // work first with what it waits for and a direct action, finished work as
 // a paged table, a long brief only in the opened detail.
-import { useState } from 'react';
-import type { CSSProperties } from 'react';
+import { useState } from "react";
+import { cssVars } from "./cssVars.ts";
 import { stopDelegation } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
 import { describe, ts } from "./opsShared.tsx";
@@ -11,9 +11,7 @@ import type { OperatorDelegationItem } from "../../src/http/operator-wire.ts";
 
 const PAGE = 15;
 
-const PAST_COLS = {
-	"--dt-cols": "minmax(10rem, 3fr) 7rem 6.5rem 9rem 9rem",
-} as CSSProperties;
+const PAST_COLS = cssVars({ "--dt-cols": "minmax(10rem, 3fr) 7rem 6.5rem 9rem 9rem" });
 
 type Status = OperatorDelegationItem["status"];
 

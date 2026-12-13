@@ -271,7 +271,8 @@ function serializePartial(partial: unknown, runId: string): string {
 	if (stripped.length <= PARTIAL_BUDGET) return stripped;
 	if (Array.isArray(value)) {
 		let dropped = 0;
-		const list = [...value];
+		const items: readonly unknown[] = value;
+		const list: unknown[] = [...items];
 		while (stripped.length > PARTIAL_BUDGET && list.length > 0) {
 			list.shift();
 			dropped++;
@@ -621,7 +622,7 @@ export function openTurnJournal(db: Database, opts: OpenTurnJournalOpts = {}): T
 		delivered_at TEXT
 	)`);
 	const runCols = new Set(
-		(db.query("PRAGMA table_info(turn_runs)").all() as { name: string }[]).map((c) => c.name),
+		db.query<{ name: string }, []>("PRAGMA table_info(turn_runs)").all().map((c) => c.name),
 	);
 	if (!runCols.has("resumed_from")) {
 		db.exec("ALTER TABLE turn_runs ADD COLUMN resumed_from TEXT");
@@ -649,7 +650,7 @@ export function openTurnJournal(db: Database, opts: OpenTurnJournalOpts = {}): T
 		db.exec("ALTER TABLE turn_runs ADD COLUMN reply_seq INTEGER");
 	}
 	const callCols = new Set(
-		(db.query("PRAGMA table_info(turn_tool_calls)").all() as { name: string }[]).map((c) => c.name),
+		db.query<{ name: string }, []>("PRAGMA table_info(turn_tool_calls)").all().map((c) => c.name),
 	);
 	if (!callCols.has("resolution_note")) {
 		db.exec("ALTER TABLE turn_tool_calls ADD COLUMN resolution_note TEXT");

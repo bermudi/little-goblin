@@ -2,7 +2,7 @@
 // whistle engine/weights stay opaque and round-trip through the draft.
 
 import { emptyTranscription, emptyTrEntry, switchTranscriptionKind, switchTtsKind, VOICE_SUGGESTIONS } from './settingsDraft.ts';
-import type { TranscriptionKind, TrEntryDraft, TtsKind } from './settingsDraft.ts';
+import type { TranscriptionKind, TrEntryDraft } from './settingsDraft.ts';
 import { ChipsEditor, displayName, Field, KeyStatus, OrderedList, Row, SectionHead, Switch } from './settingsKit.tsx';
 import type { SettingsCtx } from './settingsKit.tsx';
 
@@ -167,7 +167,7 @@ export function SettingsVoice({ ctx }: { ctx: SettingsCtx }) {
 											? d
 											: {
 													...d,
-													tts: switchTtsKind(d.tts, e.target.value as TtsKind, ttsStash.current),
+													tts: switchTtsKind(d.tts, (["edge", "openrouter", "logfare", "mimo", "onemin"] as const).find((k) => k === e.target.value) ?? d.tts.kind, ttsStash.current),
 												},
 									)
 								}
@@ -429,8 +429,10 @@ export function SettingsVoice({ ctx }: { ctx: SettingsCtx }) {
 											onClick={() => {
 												const j = i - 1;
 												const next = tr.fallbacks.slice();
+												/* oxlint-disable typescript/no-non-null-assertion -- i is the rendered index and this button is disabled at i === 0, so j = i - 1 is in bounds */
 												next[i] = next[j]!;
 												next[j] = tr.fallbacks[i]!;
+												/* oxlint-enable typescript/no-non-null-assertion */
 												patchTranscription({ fallbacks: next });
 											}}
 										>
@@ -443,8 +445,10 @@ export function SettingsVoice({ ctx }: { ctx: SettingsCtx }) {
 											onClick={() => {
 												const j = i + 1;
 												const next = tr.fallbacks.slice();
+												/* oxlint-disable typescript/no-non-null-assertion -- i is the rendered index and this button is disabled at the last index, so j = i + 1 is in bounds */
 												next[i] = next[j]!;
 												next[j] = tr.fallbacks[i]!;
+												/* oxlint-enable typescript/no-non-null-assertion */
 												patchTranscription({ fallbacks: next });
 											}}
 										>

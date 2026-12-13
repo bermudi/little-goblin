@@ -1,11 +1,12 @@
+import { isObject } from "../narrow.ts";
 // Telegram API error classifiers, pure and stateless. Telegram exposes no
 // typed codes for these cases, so each matches strings across the shapes a
 // grammy error (or its wrapped payload) may carry, gated on error_code 400.
 
 export function isPremiumGateError(err: unknown): boolean {
 	const haystacks: unknown[] = [err];
-	if (typeof err === "object" && err !== null) {
-		const rec = err as Record<string, unknown>;
+	if (isObject(err)) {
+		const rec = err;
 		if (rec.error_code !== undefined && rec.error_code !== 400) return false;
 		haystacks.push(rec.description, rec.message);
 	}
@@ -14,8 +15,8 @@ export function isPremiumGateError(err: unknown): boolean {
 
 export function isNotModifiedError(err: unknown): boolean {
 	const haystacks: unknown[] = [err];
-	if (typeof err === "object" && err !== null) {
-		const rec = err as Record<string, unknown>;
+	if (isObject(err)) {
+		const rec = err;
 		if (rec.error_code !== undefined && rec.error_code !== 400) return false;
 		haystacks.push(rec.description, rec.message);
 	}
@@ -28,8 +29,8 @@ export function isNotModifiedError(err: unknown): boolean {
 // send may be retried as plain text. Never a timeout's ambiguity.
 export function isParseEntitiesError(err: unknown): boolean {
 	const haystacks: unknown[] = [err];
-	if (typeof err === "object" && err !== null) {
-		const rec = err as Record<string, unknown>;
+	if (isObject(err)) {
+		const rec = err;
 		if (rec.error_code !== undefined && rec.error_code !== 400) return false;
 		haystacks.push(rec.description, rec.message);
 	}
@@ -40,8 +41,8 @@ export function isParseEntitiesError(err: unknown): boolean {
 
 export function isMessageGoneError(err: unknown): boolean {
 	const haystacks: unknown[] = [err];
-	if (typeof err === "object" && err !== null) {
-		const rec = err as Record<string, unknown>;
+	if (isObject(err)) {
+		const rec = err;
 		if (rec.error_code !== undefined && rec.error_code !== 400) return false;
 		haystacks.push(rec.description, rec.message);
 	}

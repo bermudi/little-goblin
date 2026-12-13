@@ -10,7 +10,8 @@ import { appAddress, appIdOf, channelOf, formatAddress, parseAddress } from "./c
 import type { ParsedAddress } from "./conversation-address.ts";
 import type { ConversationStore } from "./conversation.ts";
 import { DeleteRefused } from "./conversation-delete.ts";
-import { openStore } from "./conversation.ts";
+import { commitConfigWithAppSettings, openStore } from "./conversation.ts";
+import type { Config } from "./config-schema.ts";
 import {
 	EVENTS_THROUGH_SQL,
 	HISTORY_CAUSAL_SQL,
@@ -2686,6 +2687,32 @@ describe("retired tables", () => {
 
 		store.deleteConversation(other.id);
 		expect(store.get(other.id)).toBeNull();
+		store.close();
+	});
+});
+
+describe("provider removal vs stored thinking", () => {
+	test("a corrupt conversations.thinking value throws naming the column and rolls back", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const pinned = store.resolve(appAddress("thinking-corrupt"), "/work", {
+			model: "gone/personal",
+			thinking: "high",
+		});
+		store.db.run("UPDATE conversations SET thinking = 'bogus' WHERE id = ?", [pinned.id]);
+		const previous = {
+			model: "gone/m",
+			thinking: "medium",
+			providers: { gone: {}, keep: {} },
+		} as unknown as Config;
+		const next = {
+			model: "keep/m",
+			thinking: "medium",
+			providers: { keep: {} },
+		} as unknown as Config;
+		expect(() =>
+			commitConfigWithAppSettings(store, previous, next, {}, () => {}),
+		).toThrow(/conversations\.thinking/);
+		expect(store.get(pinned.id)?.model).toBe("gone/personal");
 		store.close();
 	});
 });

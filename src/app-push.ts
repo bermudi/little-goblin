@@ -195,9 +195,8 @@ export function openAppPush(db: Database, deps: AppPushDeps): AppPush {
 	const doneKeys = new WeakMap<TurnDone, string | null>();
 	const inFlight = new Map<string, Promise<void>>();
 
-	async function vapid(generate: boolean): Promise<VapidKeys | null> {
+	async function vapid(): Promise<VapidKeys> {
 		if (!deps.auth.has(APP_PUSH_VAPID)) {
-			if (!generate) return null;
 			const storeSecret = deps.storeSecret;
 			if (storeSecret === undefined) {
 				throw new Error("app push VAPID key is absent and auth writes are not wired");
@@ -312,7 +311,7 @@ export function openAppPush(db: Database, deps: AppPushDeps): AppPush {
 
 		let pair: VapidKeys;
 		try {
-			pair = (await vapid(true))!;
+			pair = await vapid();
 		} catch (err) {
 			log.error("app push send skipped — VAPID unavailable", err, opts.fields);
 			return;
@@ -361,10 +360,10 @@ export function openAppPush(db: Database, deps: AppPushDeps): AppPush {
 			};
 		},
 		async ensurePublicKey() {
-			return (await vapid(true))!.publicKey;
+			return (await vapid()).publicKey;
 		},
 		async register(subscription, userAgent) {
-			await vapid(true);
+			await vapid();
 			const hash = endpointHash(subscription.endpoint);
 			const now = new Date().toISOString();
 			const existing = qList.all().find((row) => row.endpoint_hash === hash);

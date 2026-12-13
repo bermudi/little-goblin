@@ -523,7 +523,7 @@ describe("home screen", () => {
 		expect(container.querySelector(".bot-ask-box")).toBeNull();
 		await click('.new-side-chat button[aria-label="New side chat"]');
 		expect(win.location.pathname).toBe("/app/");
-		await act(async () => accepted.resolve(Response.json({ conversationId: "app/main" }, { status: 202 })));
+		await act(async () => accepted.resolve(Response.json({ submitted: true, conversationId: "app/main", rolled: false }, { status: 202 })));
 		await click('.rail-bots-label [aria-label="New bot"]');
 		await waitFor(() => container.querySelector<HTMLInputElement>(".bot-ask-box input")?.value === "", "the accepted request");
 		expect(win.location.pathname).toBe("/app/");

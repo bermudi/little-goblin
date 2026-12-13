@@ -40,6 +40,7 @@ import type { TurnSink } from "../turn/sink.ts";
 import type { BotDeps } from "./deps.ts";
 import { makeConversationDeliverySink, sharedChatPart } from "./turn-input.ts";
 import { withTimeout } from "./deadline.ts";
+import { matchGroup } from "../match-group.ts";
 
 const LISTING_CAP = 40;
 const REPLY_CHUNK_LIMIT = 4000;
@@ -141,14 +142,16 @@ export async function handleSkillCommand(
 	const arg = text.replace(/^\/skill(?:@\S+)?/i, "").trim();
 	// Awaited, not fire-and-forget: a failed send rejects the command
 	// into the caller's existing "command failed" path.
-	const reply = (t: string, keyboard?: unknown) =>
-		withTimeout(
-			deps.api.sendMessage(target.chatId, t, {
-				...(target.threadId !== null ? { message_thread_id: target.threadId } : {}),
-				...(keyboard !== undefined ? { reply_markup: keyboard } : {}),
-			} as Parameters<Api["sendMessage"]>[2]),
-			"sendMessage (/skill)",
-		).then(() => undefined);
+	const reply = (t: string, keyboard?: unknown) => {
+		// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- keyboard values are built by grammY helpers at the call sites; this seam types them unknown
+		const opts = {
+			...(target.threadId !== null ? { message_thread_id: target.threadId } : {}),
+			...(keyboard !== undefined ? { reply_markup: keyboard } : {}),
+		} as Parameters<Api["sendMessage"]>[2];
+		return withTimeout(deps.api.sendMessage(target.chatId, t, opts), "sendMessage (/skill)").then(
+			() => undefined,
+		);
+	};
 	const replyLines = async (lines: string[], keyboard?: unknown) => {
 		const chunks = chunkLines(lines);
 		for (const [i, chunk] of chunks.entries()) {
@@ -213,6 +216,7 @@ export function submitCommandTurn(
 	logFields: Record<string, unknown> = {},
 ): boolean {
 	const message = userMessage(parts);
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- append returns one seq per message (see the store contract), and one message was appended
 	const seq = deps.store.append(target.id, [message])[0]!;
 	const sink = deps.delivery(target);
 	try {
@@ -384,7 +388,7 @@ export function parseTempSkillCallback(
 ): { op: "invoke" | "drop"; token: string } | null {
 	const m = TEMP_SKILL_CALLBACK_RE.exec(data);
 	if (m === null) return null;
-	return { op: m[1] === "y" ? "invoke" : "drop", token: m[2]! };
+	return { op: m[1] === "y" ? "invoke" : "drop", token: matchGroup(m, 2) };
 }
 
 export interface TempSkillQuery {

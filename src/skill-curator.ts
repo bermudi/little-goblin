@@ -27,6 +27,7 @@ import { z } from "zod";
 import { paths } from "./home-layout.ts";
 import { freshUsageRecord, readSkillUsage, usageAnchor, writeSkillUsage } from './skill-usage.ts';
 import type { SkillUsageFile, SkillUsageRecord } from './skill-usage.ts';
+import { isErrno } from "./errno.ts";
 
 export const DEFAULT_STALE_DAYS = 14;
 export const DEFAULT_ARCHIVE_DAYS = 30;
@@ -161,7 +162,7 @@ function archiveSkillDir(name: string, now: Date): boolean {
 	} catch (err) {
 		// Already gone (a crashed pass moved the dir, an operator
 		// removed it) — the sidecar converges to archived.
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") return true;
+		if (isErrno(err) && err.code === "ENOENT") return true;
 		throw err;
 	}
 	if (st.isSymbolicLink()) return false;
@@ -237,7 +238,7 @@ export function restoreArchivedSkill(
 	try {
 		entries = readdirSync(archiveRoot, { withFileTypes: true });
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT")
+		if (isErrno(err) && err.code === "ENOENT")
 			return { restored: null, reason: "no archive yet" };
 		throw err;
 	}
@@ -257,7 +258,7 @@ export function restoreArchivedSkill(
 		statSync(dest);
 		return { restored: null, reason: "a live skill with that name exists — discard it first" };
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+		if (!isErrno(err) || err.code !== "ENOENT") throw err;
 	}
 	renameSync(join(archiveRoot, pick), dest);
 	// The record flip rides the same move.

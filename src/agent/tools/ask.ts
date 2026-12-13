@@ -31,6 +31,7 @@ export function askTool(deps: AskToolDeps) {
 				return { questions: deps.asks.listOpen(deps.conversationId) };
 			}
 			if (parsed.action === "close") {
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- the schema superRefine rejects a close without an id at parse time above
 				const result = deps.asks.close(parsed.id!, "goblin", deps.conversationId);
 				if (result === "closed") return { closed: true };
 				if (result === "already") return { closed: false, note: "already closed" };
@@ -38,6 +39,7 @@ export function askTool(deps: AskToolDeps) {
 			}
 			const result = deps.asks.open({
 				conversationId: deps.conversationId,
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- the schema superRefine rejects an open without a question at parse time above
 				question: parsed.question!,
 				...(parsed.options !== undefined ? { options: parsed.options } : {}),
 			});

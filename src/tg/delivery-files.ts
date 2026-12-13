@@ -33,8 +33,8 @@ export function makeFileDelivery(
 	ctx: FileDeliveryCtx,
 	opts: { mediaGroupWindowMs: number },
 ): {
-	sendFile(file: OutgoingFile): Promise<void>;
-	flushPhotoBatch(): void;
+	sendFile: (file: OutgoingFile) => Promise<void>;
+	flushPhotoBatch: () => void;
 } {
 	const { api, conv } = ctx;
 

@@ -11,7 +11,7 @@
 		"eqeqeq": "off", // #1100: stays off. It bans `x == null`, our check for null or undefined
 		"import/no-self-import": "error",
 		"no-eval": "error",
-		"typescript/unbound-method": "off", // #1100: temporarily off
+		"typescript/unbound-method": "error",
 		"import/consistent-type-specifier-style": "off", // #1100: temporarily off
 		"typescript/consistent-type-imports": "off", // #1100: temporarily off
 		"typescript/no-confusing-non-null-assertion": "off", // #1100: temporarily off
@@ -80,6 +80,61 @@
 				"typescript/no-unsafe-return": "off",
 				"typescript/use-unknown-in-catch-callback-variable": "off"
 			}
+		},
+		// #1100: until #1110 merges; its files are fixed after
+		{
+			"files": [
+				"src/agent-children.ts",
+				"src/agent/prompt.ts",
+				"src/agent/skill-inject.ts",
+				"src/agent/skills.ts",
+				"src/agent/step.ts",
+				"src/agent/tool-policy.ts",
+				"src/agent/tools/agent.ts",
+				"src/agent/tools/bash.ts",
+				"src/agent/tools/edit.ts",
+				"src/agent/tools/fetch.ts",
+				"src/agent/tools/goblin-channel.ts",
+				"src/agent/tools/history.ts",
+				"src/agent/tools/mail.ts",
+				"src/agent/tools/memory-reflect.ts",
+				"src/agent/tools/memory.ts",
+				"src/agent/tools/mod.ts",
+				"src/agent/tools/note.ts",
+				"src/agent/tools/program.ts",
+				"src/agent/tools/read.ts",
+				"src/agent/tools/sandbox.ts",
+				"src/agent/tools/transcribe.ts",
+				"src/agent/tools/vision.ts",
+				"src/agent/tools/write.ts",
+				"src/agent/transcribe.ts",
+				"src/agent/turn-tools.ts",
+				"src/agent-types.ts",
+				"src/agent/vision.ts",
+				"src/chat-note-pins.ts",
+				"src/conversation-fork.ts",
+				"src/conversation-queries.ts",
+				"src/conversation-schema.ts",
+				"src/delegation-lifecycle.ts",
+				"src/delegation-notices.ts",
+				"src/http/app-testing.ts",
+				"src/index.ts",
+				"src/memory/hindsight.ts",
+				"src/runtime.ts",
+				"src/sandboxes.ts",
+				"src/scheduler.ts",
+				"src/sources.ts",
+				"src/tool.ts",
+				"src/turn/compact-job.ts",
+				"src/turn/finish.ts",
+				"src/turn/prefix-summary.ts",
+				"src/turn/tool-authority.ts",
+				"src/turn/tool-fence.ts",
+				"src/turn/view.ts",
+				"src/wake-dispatcher.ts",
+				"src/wake.ts"
+			],
+			"rules": { "typescript/unbound-method": "off" }
 		}
 	],
 	"ignorePatterns": ["app/dist/**"]

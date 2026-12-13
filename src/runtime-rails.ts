@@ -61,8 +61,8 @@ export interface AttemptScope {
 	announcePreRunFailure(err: unknown): void;
 	shuttingDown(): boolean;
 	compact(reason: "overflow" | "preempt"): Promise<CompactionOutcome>;
-	checkAuthority(): void;
-	holdsAuthority(): boolean;
+	checkAuthority: () => void;
+	holdsAuthority: () => boolean;
 }
 
 function fencedCause(a: AttemptScope): string {

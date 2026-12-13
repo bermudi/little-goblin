@@ -39,7 +39,7 @@ export function makeRichDelivery(
 	opts: { reasoning?: boolean; draftTtlMs: number },
 ): {
 	pushDrafts(body: string): void;
-	refreshRichDrafts(): void;
+	refreshRichDrafts: () => void;
 	/** False when reasoning is ignored, so the sink must not flush. */
 	onReasoningDelta(delta: string): boolean;
 	finalize(done: TurnDone): Promise<boolean>;

@@ -32,9 +32,9 @@ interface HandoverDeps {
 	store: ConversationStore;
 	wakes: Pick<WakeStore, "record" | "commit">;
 	asks: Pick<Asks, "openRequired">;
-	config(): Config;
-	pump(): void;
-	changed(conversationId: string): void;
+	config: () => Config;
+	pump: () => void;
+	changed: (conversationId: string) => void;
 }
 
 interface Chain {

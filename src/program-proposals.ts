@@ -166,9 +166,9 @@ export interface ProgramProposals {
 /** The trusted low-level operations a decision activates through —
  *  the store's own validated writes, never a second path. */
 export interface ProposalCore {
-	get(id: number): Program | null;
-	create(input: CreateProgram, now?: Date): Program;
-	update(id: number, patch: ProgramPatch, now?: Date): Program | null;
+	get: (id: number) => Program | null;
+	create: (input: CreateProgram, now?: Date) => Program;
+	update: (id: number, patch: ProgramPatch, now?: Date) => Program | null;
 }
 
 export interface ProgramProposalsDeps {

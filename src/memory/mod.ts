@@ -239,11 +239,11 @@ export async function recallMemory(options: {
 	anchorSeq: number | null;
 	history: Message[];
 	signal: AbortSignal;
-	assertAuthority(): void;
+	assertAuthority: () => void;
 	// The live exclusion flag — the conv snapshot is stale after the
 	// in-flight recall returns, and exclusion no longer bumps the
 	// epoch for assertAuthority to catch.
-	isExcluded(): boolean;
+	isExcluded: () => boolean;
 	recallNew: boolean;
 	memory: MemoryTurnDeps | undefined;
 }): Promise<{ prior: RecallContext[]; current: RecallContext | null }> {
@@ -860,8 +860,8 @@ export interface MemoryWiringDeps {
 	auth: AuthStore;
 	store: Pick<ConversationStore, "db" | "memoryDestinations" | "memoryContexts" | "memoryQueue">;
 	notices: {
-		outage(conversationId: string, sinceMs: number, queued: number): Promise<void>;
-		blocked(conversationId: string, error: string | null, attempts: number): Promise<void>;
+		outage: (conversationId: string, sinceMs: number, queued: number) => Promise<void>;
+		blocked: (conversationId: string, error: string | null, attempts: number) => Promise<void>;
 	};
 }
 

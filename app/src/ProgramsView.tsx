@@ -146,7 +146,7 @@ function ProgramTable({
 	programs: OperatorProgramItem[];
 	now: number;
 	timeZone: string;
-	onOpen(id: number): void;
+	onOpen: (id: number) => void;
 }) {
 	return (
 		<div className="dtable" style={PROGRAM_COLS}>
@@ -192,8 +192,8 @@ function ProgramDetail({
 	program: OperatorProgramItem;
 	now: number;
 	timeZone: string;
-	onBack(): void;
-	onChanged(): void;
+	onBack: () => void;
+	onChanged: () => void;
 }) {
 	const [editing, setEditing] = useState(false);
 	const [busy, setBusy] = useState(false);

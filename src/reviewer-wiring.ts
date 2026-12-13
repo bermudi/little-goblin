@@ -24,8 +24,8 @@ export interface ReviewerWiringDeps {
 	store: ConversationStore;
 	observation: CacheObservation;
 	paths: { workspace(): string; skills(): string; skillsProposed(): string };
-	notify(conversationId: string, skills: string[]): Promise<void>;
-	recordSources(conversationId: string, reviewId: string, skills: string[]): void;
+	notify: (conversationId: string, skills: string[]) => Promise<void>;
+	recordSources: (conversationId: string, reviewId: string, skills: string[]) => void;
 }
 
 export interface ReviewerWiring {

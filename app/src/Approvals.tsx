@@ -20,7 +20,7 @@ export interface ApprovalState {
 	data: AppApprovalsResponse | null;
 	err: string | null;
 	loading: boolean;
-	refresh(): Promise<void>;
+	refresh: () => Promise<void>;
 }
 
 export function useApprovals(): ApprovalState {
@@ -70,7 +70,7 @@ export function ApprovalCard({
 export function BotApprovalCard({ token, proposal, onDone }: {
 	token: string | null;
 	proposal: AppBotProposal;
-	onDone(): Promise<void>;
+	onDone: () => Promise<void>;
 }) {
 	const [decision, setDecision] = useState<"approved" | "declined" | "settled" | null>(proposal.state === "pending" ? null : proposal.state);
 	const [busy, setBusy] = useState(false);
@@ -197,7 +197,7 @@ export function ProgramApprovalCard({
 }: {
 	token: string | null;
 	proposal: AppProgramProposal;
-	onDone(): Promise<void>;
+	onDone: () => Promise<void>;
 	layout?: "page";
 	children?: ReactNode;
 	serverTimeZone?: string;
@@ -407,7 +407,7 @@ export function MailApprovalCard({
 }: {
 	token: string | null;
 	draft: AppMailDraft;
-	onDone(): Promise<void>;
+	onDone: () => Promise<void>;
 	layout?: "page";
 	children?: ReactNode;
 }) {

@@ -318,7 +318,9 @@ export function openAppPush(db: Database, deps: AppPushDeps): AppPush {
 
 		let pair: VapidKeys;
 		try {
-			pair = (await vapid(true))!;
+			const generated = await vapid(true);
+			if (generated === null) throw new Error("app push VAPID key unavailable");
+			pair = generated;
 		} catch (err) {
 			log.error("app push send skipped — VAPID unavailable", err, opts.fields);
 			return;
@@ -367,7 +369,9 @@ export function openAppPush(db: Database, deps: AppPushDeps): AppPush {
 			};
 		},
 		async ensurePublicKey() {
-			return (await vapid(true))!.publicKey;
+			const keys = await vapid(true);
+			if (keys === null) throw new Error("app push VAPID key unavailable");
+			return keys.publicKey;
 		},
 		async register(subscription, userAgent) {
 			await vapid(true);

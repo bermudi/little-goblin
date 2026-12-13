@@ -199,7 +199,8 @@ export function openCachePruning(deps: CachePruningDeps): {
 		let cutoff = 0;
 		let seen = 0;
 		for (let i = detail.length - 1; i >= 0; i--) {
-			if (detail[i]!.message.role === "user" && ++seen === policy.keepRecentExchanges) {
+			const entry = detail[i];
+			if (entry !== undefined && entry.message.role === "user" && ++seen === policy.keepRecentExchanges) {
 				cutoff = i;
 				break;
 			}
@@ -220,7 +221,8 @@ export function openCachePruning(deps: CachePruningDeps): {
 		let charsBefore = 0;
 		let charsAfter = 0;
 		for (let i = 0; i < cutoff; i++) {
-			const entry = detail[i]!;
+			const entry = detail[i];
+			if (entry === undefined) continue;
 			if (boundary !== null && (entry.anchorSeq ?? entry.seq) <= boundary) continue;
 			for (const part of entry.message.parts) {
 				const p = part as {

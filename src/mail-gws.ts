@@ -385,7 +385,7 @@ export function makeGwsReader(run: GwsRunner = defaultRunner): GwsMailReader {
 		for (const rec of records) {
 			const recMatched = rec.ids
 				.filter((id) => order.has(id))
-				.sort((a, b) => order.get(a)! - order.get(b)!);
+				.sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0));
 			if (recMatched.length === 0) continue;
 			if (batch.length + recMatched.length > POLL_BATCH_CAP) {
 				if (batch.length === 0) {

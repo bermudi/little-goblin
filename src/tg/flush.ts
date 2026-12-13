@@ -212,7 +212,7 @@ function admitBatch(
 		items.map((i) => i.updateId),
 		laneKey,
 		() => {
-			seq = deps.store.append(conv.id, [message])[0]!;
+			seq = deps.store.append(conv.id, [message])[0];
 		},
 	);
 	const sink = makeConversationDeliverySink(env.api, conv, deps, items[0]?.replyTo);
@@ -282,7 +282,7 @@ function admitAppBatch(
 		items.map((i) => i.updateId),
 		laneKey,
 		() => {
-			seq = deps.store.append(conv.id, [message])[0]!;
+			seq = deps.store.append(conv.id, [message])[0];
 		},
 	);
 	for (const item of items) {

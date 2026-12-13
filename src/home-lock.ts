@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { log } from "./log.ts";
+import { isErrno } from "./errno.ts";
 
 const MAX_PID = 2_147_483_647;
 const START_TICKS_FIELD = 19;
@@ -51,7 +52,7 @@ function processStartTicks(pid: number): string | null {
 	try {
 		stat = readFileSync(`/proc/${pid}/stat`, "utf8");
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+		if (isErrno(err) && err.code === "ENOENT") return null;
 		throw err;
 	}
 	const closeParen = stat.lastIndexOf(")");
@@ -68,7 +69,7 @@ function ownerIsAlive(identity: ProcessIdentity, currentBootId: string): boolean
 	try {
 		process.kill(identity.pid, 0);
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code !== "EPERM") return false;
+		if (!isErrno(err) || err.code !== "EPERM") return false;
 	}
 	if (identity.bootId !== currentBootId) return false;
 	return processStartTicks(identity.pid) === identity.startTicks;
@@ -79,7 +80,7 @@ function tryCreate(path: string, identity: ProcessIdentity): boolean {
 	try {
 		fd = openSync(path, "wx", 0o644);
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "EEXIST") return false;
+		if (isErrno(err) && err.code === "EEXIST") return false;
 		throw err;
 	}
 	try {
@@ -89,7 +90,7 @@ function tryCreate(path: string, identity: ProcessIdentity): boolean {
 		try {
 			unlinkSync(path);
 		} catch (cleanupErr) {
-			if ((cleanupErr as NodeJS.ErrnoException).code !== "ENOENT") throw cleanupErr;
+			if (!isErrno(cleanupErr) || cleanupErr.code !== "ENOENT") throw cleanupErr;
 		}
 		throw err;
 	} finally {
@@ -113,7 +114,7 @@ export function acquireHomeLock(home: string): { release(): void } {
 	try {
 		existing = parseLock(readFileSync(path, "utf8"));
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+		if (!isErrno(err) || err.code !== "ENOENT") throw err;
 	}
 
 	if (
@@ -131,7 +132,7 @@ export function acquireHomeLock(home: string): { release(): void } {
 	try {
 		unlinkSync(path);
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+		if (!isErrno(err) || err.code !== "ENOENT") throw err;
 	}
 	if (!tryCreate(path, ownIdentity)) throw new Error(`lost race taking home lock for ${home}`);
 	return { release: () => releaseOwnedLock(path, ownIdentity) };
@@ -142,7 +143,7 @@ function releaseOwnedLock(path: string, identity: ProcessIdentity): void {
 	try {
 		current = parseLock(readFileSync(path, "utf8"));
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
+		if (isErrno(err) && err.code === "ENOENT") return;
 		throw err;
 	}
 	if (

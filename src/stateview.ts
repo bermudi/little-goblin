@@ -23,6 +23,8 @@ import { loadCatalog, parseSkill, readHead } from "./agent/skills.ts";
 import { LEVELS, type LogLevel, log } from "./log.ts";
 import { readSkillUsage } from "./skill-usage.ts";
 import { diffSkill, type SkillDiff, type SkillTreeFile } from "./skill-diff.ts";
+import { isErrno } from "./errno.ts";
+import { errorMessage } from "./narrow.ts";
 
 // ---------- skills ----------
 
@@ -121,7 +123,7 @@ export function listPickerSkills(skillsDir: string): PickerSkillItem[] {
 		} catch (err) {
 			// ENOENT raced the scan — the skill is gone, not zero-sized.
 			// Anything else is a real read failure, not an empty row.
-			if ((err as NodeJS.ErrnoException).code === "ENOENT") continue;
+			if (isErrno(err) && err.code === "ENOENT") continue;
 			throw err;
 		}
 		items.push({
@@ -156,7 +158,7 @@ function listFilesUnder(dir: string, rel: string, depth: number, out: string[]):
 	try {
 		entries = readdirSync(join(dir, rel), { withFileTypes: true });
 	} catch (e) {
-		if ((e as NodeJS.ErrnoException).code === "ENOENT") return false;
+		if (isErrno(e) && e.code === "ENOENT") return false;
 		throw e;
 	}
 	let truncated = false;
@@ -176,7 +178,7 @@ function skillDescription(skillMd: string): string | null {
 	try {
 		head = readHead(skillMd);
 	} catch (e) {
-		if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+		if (isErrno(e) && e.code === "ENOENT") return null;
 		throw e;
 	}
 	const parsed = parseSkill(head);
@@ -188,7 +190,7 @@ export function listSkillDir(dir: string): OperatorSkillItem[] {
 	try {
 		entries = readdirSync(dir, { withFileTypes: true });
 	} catch (e) {
-		if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+		if (isErrno(e) && e.code === "ENOENT") return [];
 		throw e;
 	}
 	const items: OperatorSkillItem[] = [];
@@ -216,19 +218,19 @@ function skillItem(dir: string, name: string): OperatorSkillItem {
 		} catch (e) {
 			// ENOENT raced the walk; anything else is a real read
 			// failure, not an empty catalog.
-			if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+			if (!isErrno(e) || e.code !== "ENOENT") throw e;
 		}
 	}
 	let updatedAt: string | null = null;
 	try {
 		updatedAt = statSync(join(skillDir, "SKILL.md")).mtime.toISOString();
 	} catch (e) {
-		if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+		if (!isErrno(e) || e.code !== "ENOENT") throw e;
 		try {
 			updatedAt = statSync(skillDir).mtime.toISOString();
 		} catch (e2) {
 			// Dir vanished mid-walk — list it without a timestamp.
-			if ((e2 as NodeJS.ErrnoException).code !== "ENOENT") throw e2;
+			if (!isErrno(e2) || e2.code !== "ENOENT") throw e2;
 		}
 	}
 	return {
@@ -247,7 +249,7 @@ function readSkillTree(base: string, name: string): Map<string, SkillTreeFile> |
 	try {
 		if (!lstatSync(join(base, name)).isDirectory()) return null;
 	} catch (e) {
-		if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+		if (isErrno(e) && e.code === "ENOENT") return null;
 		throw e;
 	}
 	const skillDir = contained(base, name);
@@ -262,7 +264,7 @@ function readSkillTree(base: string, name: string): Map<string, SkillTreeFile> |
 			const size = statSync(full).size;
 			files.set(rel, size > TEXT_VIEW_CAP ? { tooLarge: size } : readFileSync(full));
 		} catch (e) {
-			if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+			if (!isErrno(e) || e.code !== "ENOENT") throw e;
 		}
 	}
 	return files;
@@ -277,14 +279,14 @@ export function fileWithin(dirs: readonly string[], path: string): string | null
 }
 
 function unreadableProposal(err: unknown, skillsDir: string, proposedDir: string): string {
-	const e = err as NodeJS.ErrnoException;
+	const e = isErrno(err) ? err : null;
 	const what =
-		e.code === "EACCES" || e.code === "EPERM"
+		e?.code === "EACCES" || e?.code === "EPERM"
 			? "permission denied"
-			: typeof e.code === "string"
+			: typeof e?.code === "string"
 				? e.code
-				: e.message;
-	const file = typeof e.path === "string" ? fileWithin([proposedDir, skillsDir], e.path) : null;
+				: errorMessage(err);
+	const file = typeof e?.path === "string" ? fileWithin([proposedDir, skillsDir], e.path) : null;
 	return file === null
 		? `This proposal can't be read (${what}).`
 		: `This proposal can't be read (${what} on ${file}).`;
@@ -298,7 +300,7 @@ export function listProposedSkills(skillsDir: string, proposedDir: string): Prop
 	try {
 		entries = readdirSync(proposedDir, { withFileTypes: true });
 	} catch (e) {
-		if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+		if (isErrno(e) && e.code === "ENOENT") return [];
 		throw e;
 	}
 	const items: ProposedSkillItem[] = [];
@@ -401,7 +403,7 @@ export function listArchivedSkills(archiveDir: string): ArchivedSkillItem[] {
 	try {
 		entries = readdirSync(archiveDir, { withFileTypes: true });
 	} catch (e) {
-		if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+		if (isErrno(e) && e.code === "ENOENT") return [];
 		throw e;
 	}
 	const byName = new Map<string, ArchivedSkillItem>();
@@ -429,7 +431,7 @@ function contained(base: string, rel: string): string | null {
 		baseRes = realpathSync(base);
 		full = realpathSync(join(base, rel));
 	} catch (e) {
-		if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+		if (isErrno(e) && e.code === "ENOENT") return null;
 		throw e;
 	}
 	if (full !== baseRes && !full.startsWith(baseRes + sep)) return null;
@@ -455,7 +457,7 @@ export function readStateFile(base: string, rel: string): string | null {
 	try {
 		st = statSync(full);
 	} catch (e) {
-		if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+		if (isErrno(e) && e.code === "ENOENT") return null;
 		throw e;
 	}
 	if (!st.isFile()) return null;
@@ -465,7 +467,7 @@ export function readStateFile(base: string, rel: string): string | null {
 	try {
 		return readFileSync(full, "utf8");
 	} catch (e) {
-		if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+		if (isErrno(e) && e.code === "ENOENT") return null;
 		throw e;
 	}
 }
@@ -484,7 +486,7 @@ export function readSkillFile(
 	try {
 		if (!lstatSync(join(base, name)).isDirectory()) return null;
 	} catch (e) {
-		if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+		if (isErrno(e) && e.code === "ENOENT") return null;
 		throw e;
 	}
 	const skillDir = contained(base, name);
@@ -511,7 +513,7 @@ export function listAttachments(dir: string): AttachmentsResponse {
 	try {
 		entries = readdirSync(dir, { withFileTypes: true });
 	} catch (e) {
-		if ((e as NodeJS.ErrnoException).code === "ENOENT") return { files: [] };
+		if (isErrno(e) && e.code === "ENOENT") return { files: [] };
 		throw e;
 	}
 	const files: OperatorAttachmentItem[] = [];
@@ -525,7 +527,7 @@ export function listAttachments(dir: string): AttachmentsResponse {
 			st = statSync(join(dir, entry.name));
 		} catch (e) {
 			// Vanished between readdir and stat — absent, like a missing dir.
-			if ((e as NodeJS.ErrnoException).code === "ENOENT") continue;
+			if (isErrno(e) && e.code === "ENOENT") continue;
 			throw e;
 		}
 		files.push({ name: entry.name, sizeBytes: st.size, updatedAt: st.mtime.toISOString() });
@@ -543,7 +545,7 @@ export function attachmentPath(dir: string, name: string): string | null {
 	try {
 		if (!statSync(full).isFile()) return null;
 	} catch (e) {
-		if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+		if (isErrno(e) && e.code === "ENOENT") return null;
 		throw e;
 	}
 	return full;
@@ -600,7 +602,7 @@ export function readAttachmentBytes(
 		return { bytes: readFileSync(full), contentType: attachmentContentType(name) };
 	} catch (e) {
 		// Vanished between attachmentPath's stat and the read — absent.
-		if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+		if (isErrno(e) && e.code === "ENOENT") return null;
 		throw e;
 	}
 }
@@ -663,7 +665,7 @@ export function tailLog(logFile: string, opts: LogTailOptions): LogTailResponse 
 	try {
 		size = statSync(logFile).size;
 	} catch (e) {
-		if ((e as NodeJS.ErrnoException).code === "ENOENT") {
+		if (isErrno(e) && e.code === "ENOENT") {
 			return { lines: [], truncated: false, scannedBytes: 0, matched: 0 };
 		}
 		throw e;

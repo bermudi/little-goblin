@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { durableWriteFile } from "./durable.ts";
 import { log } from "./log.ts";
+import { isErrno } from "./errno.ts";
 
 const jsonObjectSchema = z.record(z.string(), z.unknown());
 const hookState = {
@@ -169,7 +170,7 @@ function readDevinOperatorConfig(path: string): z.infer<typeof devinConfigSchema
 	try {
 		text = readFileSync(path, "utf8");
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") return { version: 1 };
+		if (isErrno(err) && err.code === "ENOENT") return { version: 1 };
 		throw new Error(`${path}: cannot read devin config`, { cause: err });
 	}
 	let parsed: unknown;

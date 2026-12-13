@@ -39,6 +39,7 @@ import { NAME_RE as SKILL_NAME_RE, parseSkill, readHead } from "./skills.ts";
 import type { CachedSkillDescriptor } from "../skill-part.ts";
 import { paths } from "../home-layout.ts";
 import { after } from "../timing.ts";
+import { isErrno } from "../errno.ts";
 
 // Bounds enforced from the listing BEFORE any extraction write —
 // resource refusal is a typed oversized/invalid, never a disk event.
@@ -248,7 +249,7 @@ export async function fetchSkill(rawUrl: string, deps: SkillFetchDeps = {}): Pro
 		try {
 			renameSync(extracted.publishDir, finalDir);
 		} catch (err) {
-			const code = (err as NodeJS.ErrnoException).code;
+			const code = isErrno(err) ? err.code : undefined;
 			if (code !== "ENOTEMPTY" && code !== "EEXIST") throw err;
 			// Lost a publish race — the incumbent wins. Re-read and
 			// validate IT; never fall back to the copy we extracted.
@@ -350,7 +351,7 @@ export function readDescriptor(dir: string): CachedSkillDescriptor | null {
 	try {
 		raw = JSON.parse(readFileSync(file, "utf8"));
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+		if (isErrno(err) && err.code === "ENOENT") return null;
 		throw new Error(`skill descriptor unreadable at ${file}: ${stringify(err)}`, {
 			cause: err,
 		});
@@ -835,7 +836,7 @@ function statSyncOrNull(path: string): ReturnType<typeof statSync> | null {
 	try {
 		return statSync(path);
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+		if (isErrno(err) && err.code === "ENOENT") return null;
 		throw err;
 	}
 }

@@ -16,6 +16,7 @@ import {
 	type SearchHit,
 	type WebToolDeps,
 } from "./web.ts";
+import { errorMessage } from "../../narrow.ts";
 
 const TIMEOUT_MS = 15_000;
 const DDG_HTML_CAP = 8 * 1024 * 1024;
@@ -310,7 +311,7 @@ export async function runSearchChain(
 			const { hits, status } = await ADAPTERS[entry.kind]({ ...opts, key });
 			return { hits, status, servedBy: entry.kind, failures };
 		} catch (err) {
-			const raw = (err as Error).message;
+			const raw = errorMessage(err);
 			const error = raw.startsWith(`${entry.kind}:`) ? raw : `${entry.kind}: ${raw}`;
 			failures.push({ provider: entry.kind, error });
 			log.warn("web search failed", err, {

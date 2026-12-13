@@ -16,6 +16,7 @@ import { encodeScriptWorkerCode, SCRIPT_WORKER_URL } from "./script-worker.ts";
 import { truncatedFooter, trySpill, windowText } from "./truncate.ts";
 import { type ArtifactPresentation, artifactOf } from "./artifact-schema.ts";
 import { fenceUntrusted } from "./web.ts";
+import { isErrno } from "../../errno.ts";
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 const MAX_TIMEOUT_MS = 600_000;
@@ -124,7 +125,7 @@ function sweepScriptCache(keepPath: string): void {
 	try {
 		names = readdirSync(dir);
 	} catch (e) {
-		if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+		if (!isErrno(e) || e.code !== "ENOENT") throw e;
 		return;
 	}
 	const files: { name: string; mtime: number; size: number }[] = [];
@@ -133,7 +134,7 @@ function sweepScriptCache(keepPath: string): void {
 			const st = statSync(join(dir, name));
 			if (st.isFile()) files.push({ name, mtime: st.mtimeMs, size: st.size });
 		} catch (e) {
-			if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+			if (!isErrno(e) || e.code !== "ENOENT") throw e;
 		}
 	}
 	files.sort((a, b) => b.mtime - a.mtime);

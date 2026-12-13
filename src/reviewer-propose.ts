@@ -16,6 +16,7 @@ import {
 import { join } from "node:path";
 import { log } from "./log.ts";
 import { sha256, type DraftManifest } from "./reviewer-staging.ts";
+import { isErrno } from "./errno.ts";
 
 export type ProposeOutcome =
 	| { proposed: true }
@@ -39,7 +40,7 @@ function liveDrifted(skillsDir: string, manifest: Map<string, string>, skill: st
 	try {
 		rootStats = lstatSync(liveSkill);
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+		if (!isErrno(err) || err.code !== "ENOENT") throw err;
 	}
 	if (rootStats === undefined) {
 		// Not in the manifest either → brand-new skill, nothing to drift.
@@ -84,7 +85,7 @@ function pendingDraftDrifted(
 	try {
 		proposedStats = lstatSync(proposedDir);
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
+		if (isErrno(err) && err.code === "ENOENT") return [];
 		throw err;
 	}
 	// proposeSkill owns validation of an invalid root. Do not follow a
@@ -96,7 +97,7 @@ function pendingDraftDrifted(
 	try {
 		rootStats = lstatSync(join(proposedDir, skill));
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+		if (!isErrno(err) || err.code !== "ENOENT") throw err;
 	}
 	if (rootStats === undefined) return [...expected.keys()].length > 0 || drafts.skills.has(skill) ? [skill] : [];
 	if (rootStats.isSymbolicLink()) return drafts.skills.has(skill) ? [skill] : [];
@@ -148,7 +149,7 @@ export function proposeSkill(
 	try {
 		rootStats = lstatSync(proposedDir);
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+		if (!isErrno(err) || err.code !== "ENOENT") throw err;
 	}
 	if (rootStats === undefined) {
 		mkdirSync(proposedDir, { recursive: true });
@@ -177,7 +178,7 @@ export function proposeSkill(
 	try {
 		targetStats = lstatSync(target);
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+		if (!isErrno(err) || err.code !== "ENOENT") throw err;
 	}
 	if (targetStats?.isSymbolicLink()) {
 		log.warn("reviewer proposal skipped — proposal target is a symlink", {

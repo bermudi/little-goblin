@@ -26,6 +26,7 @@ import {
 	reportNote,
 	reportPathFor,
 } from "./delegation-paths.ts";
+import { isErrno } from "./errno.ts";
 
 // Either way the stop is the operator's call, not a fault to repair.
 const OPERATOR_STOP_NOTE =
@@ -245,7 +246,7 @@ export async function send(
 			try {
 				renameSync(reportPath, destination);
 			} catch (err) {
-				if ((err as NodeJS.ErrnoException).code === "ENOENT") throw new NoPreviousReport();
+				if (isErrno(err) && err.code === "ENOENT") throw new NoPreviousReport();
 				throw err;
 			}
 			archivedPath = destination;
@@ -300,7 +301,7 @@ export async function send(
 					archivedPath,
 				});
 			} catch (restoreErr) {
-				if ((restoreErr as NodeJS.ErrnoException).code === "EEXIST") {
+				if (isErrno(restoreErr) && restoreErr.code === "EEXIST") {
 					log.warn("delegation previous report not restored — newer report exists", {
 						delegation: d.id,
 						reportPath: reportPathFor(deps, d),
@@ -321,7 +322,7 @@ export async function send(
 				try {
 					unlinkSync(restoreTemp);
 				} catch (cleanupErr) {
-					if ((cleanupErr as NodeJS.ErrnoException).code !== "ENOENT") {
+					if (!isErrno(cleanupErr) || cleanupErr.code !== "ENOENT") {
 						log.warn("delegation restore temp cleanup failed", cleanupErr, {
 							delegation: d.id,
 							restoreTemp,

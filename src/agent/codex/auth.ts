@@ -10,6 +10,7 @@ import { paths } from "../../home-layout.ts";
 import { durableWriteFile } from "../../durable.ts";
 import { log } from "../../log.ts";
 import { sleep } from "../../timing.ts";
+import { isErrno } from "../../errno.ts";
 
 const OAUTH_TOKEN_URL = "https://auth.openai.com/oauth/token";
 // Codex CLI's public OAuth client id — published in the CLI source and
@@ -45,7 +46,7 @@ function readAuthFile(path: string): CodexAuthFile {
 	try {
 		raw = readFileSync(path, "utf8");
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+		if (isErrno(err) && err.code === "ENOENT") {
 			throw new Error(`codex auth file not found at ${path} — run \`codex login\` first`);
 		}
 		throw err;
@@ -161,7 +162,7 @@ async function refreshAuth(path: string, fetchImpl: FetchLike): Promise<CodexAut
 			break;
 		} catch (err) {
 			if (attempt === 2) {
-				if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+				if (isErrno(err) && err.code === "ENOENT") {
 					throw new Error(`${path}: auth file removed during token refresh — sign in again`);
 				}
 				log.warn("codex auth re-read failed — writing tokens without sibling fields", err, {

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { log } from "./log.ts";
 import type { ContainerInspect, Podman } from "./podman.ts";
 import { leaseLive, type DesktopStore } from "./desktops-store.ts";
+import { isErrno } from "./errno.ts";
 
 // Retention and reaping moved from makeDesktops (#461). Parent-owned state
 // is supplied through ctx; lane is the parent's live serialized operation.
@@ -32,7 +33,7 @@ export function makeReaper(ctx: ReaperCtx): {
 		try {
 			names = readdirSync(dir);
 		} catch (err) {
-			if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
+			if (isErrno(err) && err.code === "ENOENT") return;
 			throw err;
 		}
 		const over = names.length - SHOTS_RETENTION;
@@ -42,7 +43,7 @@ export function makeReaper(ctx: ReaperCtx): {
 			try {
 				byAge.push({ file, mtime: statSync(join(dir, file)).mtimeMs });
 			} catch (err) {
-				if ((err as NodeJS.ErrnoException).code === "ENOENT") continue;
+				if (isErrno(err) && err.code === "ENOENT") continue;
 				throw err;
 			}
 		}
@@ -53,7 +54,7 @@ export function makeReaper(ctx: ReaperCtx): {
 			try {
 				rmSync(join(dir, file));
 			} catch (err) {
-				if ((err as NodeJS.ErrnoException).code === "ENOENT") continue;
+				if (isErrno(err) && err.code === "ENOENT") continue;
 				log.warn("desktop shot prune failed", err, { desktop: name, file });
 			}
 		}

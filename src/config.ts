@@ -6,6 +6,7 @@ import { configSchema, type Config } from "./config-schema.ts";
 import { durableWriteFile } from "./durable.ts";
 import { paths } from "./home-layout.ts";
 import { log } from "./log.ts";
+import { isErrno } from "./errno.ts";
 
 // ttsDown is decided once, at boot (ffmpeg probe) — a config mutation
 // instead would leak into the mini app's round-trip as an operator "off".
@@ -84,7 +85,7 @@ export function loadConfig(): Config | null {
 	try {
 		raw = readFileSync(paths.config(), "utf8");
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+		if (isErrno(err) && err.code === "ENOENT") return null;
 		throw err;
 	}
 	try {
@@ -203,7 +204,7 @@ export function writeConfig(config: Config): void {
 	} catch (err) {
 		// Only a missing file permits initialization. Permission/I/O
 		// failures must reach the caller without replacing existing bytes.
-		if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+		if (!isErrno(err) || err.code !== "ENOENT") throw err;
 	}
 	if (current !== null) {
 		try {

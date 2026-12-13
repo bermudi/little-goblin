@@ -16,6 +16,7 @@ import { BoundaryError } from "../../boundary-error.ts";
 import { DesktopLeaseError } from "../../desktops.ts";
 import { log } from "../../log.ts";
 import { defineTool, type Tool, type ToolOutput, type Tools } from "../../tool.ts";
+import { isErrno } from "../../errno.ts";
 
 // Same cap the Pi Durable inspect applied to the state JSON.
 const INSPECT_STATE_CAP = 200_000;
@@ -231,7 +232,7 @@ function screenshotTool(deps: ComputerToolDeps): Tool {
 			try {
 				data = new Uint8Array(await readFile(frame.path));
 			} catch (err) {
-				if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+				if (!isErrno(err) || err.code !== "ENOENT") {
 					log.warn("screenshot frame unreadable", err, { path: frame.path });
 				}
 				return unavailable("could not be read");

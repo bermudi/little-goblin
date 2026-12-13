@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { durableWriteBytes } from "./durable.ts";
 import { ensureDir } from "./home-layout.ts";
 import { log } from "./log.ts";
+import { isErrno } from "./errno.ts";
 
 export function installHcHooks(sourceDir: string, targetDir: string): void {
 	ensureDir(targetDir);
@@ -22,7 +23,7 @@ export function installHcHooks(sourceDir: string, targetDir: string): void {
 				(targetStat.mode & 0o777) === 0o755 &&
 				readFileSync(targetPath).equals(source);
 		} catch (err) {
-			if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+			if (!isErrno(err) || err.code !== "ENOENT") throw err;
 		}
 		if (unchanged) continue;
 		durableWriteBytes(targetPath, source, 0o755);

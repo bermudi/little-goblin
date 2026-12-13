@@ -18,6 +18,7 @@ import { durableWriteFile } from "../../durable.ts";
 import { log } from "../../log.ts";
 import { sleep as timingSleep } from "../../timing.ts";
 import { OAUTH_CLIENT_ID, resolveCodexAuthFile, type FetchLike } from "./auth.ts";
+import { isErrno } from "../../errno.ts";
 
 export interface ChatGptStatus {
 	state: "signed-in" | "signed-out" | "pending" | "error";
@@ -157,7 +158,7 @@ function readTokens(
 	try {
 		raw = readFileSync(path, "utf8");
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+		if (isErrno(err) && err.code === "ENOENT") return null;
 		throw err;
 	}
 	try {
@@ -523,7 +524,7 @@ export function createChatGptLogin(deps: {
 			try {
 				unlinkSync(paths.codexAuth());
 			} catch (err) {
-				if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+				if (!isErrno(err) || err.code !== "ENOENT") throw err;
 			}
 			log.info("chatgpt signed out");
 			return status();

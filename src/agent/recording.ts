@@ -13,6 +13,7 @@ import { rename, stat, unlink } from "node:fs/promises";
 import { z } from "zod";
 import { log } from "../log.ts";
 import { boundedRun, spawnProc } from "../proc.ts";
+import { isErrno } from "../errno.ts";
 
 const PROBE_TIMEOUT_MS = 15_000;
 // libopus encodes far faster than realtime; a minute covers the 32 MiB
@@ -156,7 +157,7 @@ export async function normalizeRecordedAudio(
 		return { fixed: true, mediaType: out.mediaType };
 	} finally {
 		await unlink(fixed).catch((err: unknown) => {
-			if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+			if (!isErrno(err) || err.code !== "ENOENT") {
 				log.warn("recording normalize temp cleanup failed", {
 					fixed,
 					error: String(err),

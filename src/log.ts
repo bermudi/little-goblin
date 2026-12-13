@@ -5,6 +5,7 @@
 
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import { isErrno } from "./errno.ts";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
@@ -75,12 +76,12 @@ function writeFile(line: string): void {
 		try {
 			appendImpl(target, line);
 		} catch (err) {
-			if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+			if (!isErrno(err) || err.code !== "ENOENT") throw err;
 			mkdirSync(dirname(target), { recursive: true });
 			appendImpl(target, line);
 		}
 	} catch (err) {
-		const code = (err as NodeJS.ErrnoException).code;
+		const code = isErrno(err) ? err.code : undefined;
 		if (code !== undefined && TRANSIENT_ERRNOS.has(code)) {
 			// Transient from either append, including the ENOENT retry —
 			// the line already reached stdout; the warn is throttled.
@@ -105,7 +106,7 @@ type Fields = Record<string, unknown>;
 
 export function errorKind(err: unknown): Record<string, string> {
 	if (!(err instanceof Error)) return { error: typeof err };
-	const code = (err as { code?: unknown }).code;
+	const code = "code" in err ? err.code : undefined;
 	return typeof code === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(code)
 		? { error: err.name, code }
 		: { error: err.name };

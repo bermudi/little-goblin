@@ -27,6 +27,7 @@ import {
 	validTarget,
 	type ConversationTarget,
 } from "./targets.ts";
+import { errorMessage } from "./narrow.ts";
 
 export interface Program {
 	id: number;
@@ -266,7 +267,7 @@ function parseCron(cron: string, currentDate: Date): CronExpression {
 	try {
 		return CronExpressionParser.parse(cron, { currentDate });
 	} catch (err) {
-		throw new Error(`invalid cron "${cron}": ${(err as Error).message}`);
+		throw new Error(`invalid cron "${cron}": ${errorMessage(err)}`);
 	}
 }
 

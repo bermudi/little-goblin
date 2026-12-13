@@ -90,6 +90,10 @@ function skillHost(chip: Chip): string {
 	}
 }
 
+function chipOf(node: PMNode): Chip | null {
+	return parseChip(node.attrs.chip);
+}
+
 const boxSchema = new Schema({
 	nodes: {
 		doc: { content: "paragraph+" },
@@ -106,7 +110,7 @@ const boxSchema = new Schema({
 			atom: true,
 			attrs: { chip: { default: null } },
 			toDOM: (node: PMNode): DOMOutputSpec => {
-				const chip = node.attrs.chip as Chip | null;
+				const chip = chipOf(node);
 				if (chip === null) return ["span", { class: "goblin-chip" }, "?"];
 				const state = chip.kind === "file" && chip.state !== "ready" ? ` ${chip.state}` : "";
 				return [
@@ -146,7 +150,8 @@ const boxSchema = new Schema({
 				},
 			],
 			leafText: (node: PMNode): string => {
-				const chip = node.attrs.chip as Chip;
+				const chip = chipOf(node);
+				if (chip === null) return "";
 				if (chip.kind === "quote") return quoteBlock(chip.text, chip.speaker ?? undefined) + (chip.comment ? `\n\n${chip.comment}` : "");
 				return `[${inlineChipLabel(chip.kind, chipName(chip))}]`;
 			},
@@ -182,7 +187,8 @@ function itemsFromDoc(doc: PMNode): DraftItem[] {
 			}
 			if (node.type === boxSchema.nodes.goblinChip) {
 				flush();
-				items.push({ type: "chip", chip: node.attrs.chip as Chip });
+				const chip = chipOf(node);
+				if (chip !== null) items.push({ type: "chip", chip });
 			}
 		});
 	});
@@ -358,8 +364,8 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 	const openPopoverAt = (view: EditorView, pos: number, mode: PopState["mode"] = "details") => {
 		const node = view.state.doc.nodeAt(pos);
 		if (node === null || node.type !== boxSchema.nodes.goblinChip) return;
-		const chip = node.attrs.chip as Chip | undefined;
-		if (chip === undefined) return;
+		const chip = chipOf(node);
+		if (chip === null) return;
 		const dom = view.nodeDOM(pos);
 		if (!(dom instanceof HTMLElement)) return;
 		view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, pos)));
@@ -397,7 +403,7 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 		};
 		view.state.doc.descendants((node, pos) => {
 			if (node.type !== boxSchema.nodes.goblinChip) return;
-			const chip = node.attrs.chip as Chip | null;
+			const chip = chipOf(node);
 			if (chip === null) return;
 			const next = resolveChip(chip);
 			if (next === null) fail(chip);
@@ -477,7 +483,7 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 				keymap(baseKeymap),
 			],
 		});
-		const view = new EditorView(wrap as unknown as HTMLElement, {
+		const view = new EditorView(wrap, {
 			state,
 			attributes: {
 				class: "message-box",
@@ -580,8 +586,10 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 		if (view === null) return false;
 		const positions: number[] = [];
 		view.state.doc.descendants((node, pos) => {
-			if (node.type === boxSchema.nodes.goblinChip && chipKey(node.attrs.chip as Chip) === key)
-				positions.push(pos);
+			if (node.type === boxSchema.nodes.goblinChip) {
+				const chip = chipOf(node);
+				if (chip !== null && chipKey(chip) === key) positions.push(pos);
+			}
 		});
 		if (positions.length === 0) return false;
 		const tr = view.state.tr;
@@ -853,9 +861,12 @@ function findChipPos(view: EditorView, key: string): number | null {
 	let found: number | null = null;
 	view.state.doc.descendants((node, pos) => {
 		if (found !== null) return false;
-		if (node.type === boxSchema.nodes.goblinChip && chipKey(node.attrs.chip as Chip) === key) {
-			found = pos;
-			return false;
+		if (node.type === boxSchema.nodes.goblinChip) {
+			const chip = chipOf(node);
+			if (chip !== null && chipKey(chip) === key) {
+				found = pos;
+				return false;
+			}
 		}
 		return true;
 	});

@@ -496,20 +496,16 @@ export function draftFromConfig(
 	// claude-code is auth-only); widen once — absent fields read as
 	// undefined either way.
 	const providers: ProvDraft[] = Object.entries(c.providers || {}).map(([name, p]) => {
-		const w = p as {
-			kind: string;
-			baseUrl?: string;
-			auth?: string;
-			authFile?: string;
-			webSearch?: "off" | "cached" | "live";
-		};
+		const baseUrl = "baseUrl" in p ? p.baseUrl : "";
+		const auth = "auth" in p ? p.auth : "authFile" in p ? (p.authFile ?? "") : "";
+		const webSearch = "webSearch" in p ? p.webSearch : undefined;
 		return {
 			id: ++provSeq,
 			name,
-			kind: w.kind,
-			baseUrl: w.baseUrl || "",
-			auth: w.auth || w.authFile || "",
-			...(w.webSearch !== undefined ? { webSearch: w.webSearch } : {}),
+			kind: p.kind,
+			baseUrl: baseUrl || "",
+			auth: auth || "",
+			...(webSearch !== undefined ? { webSearch } : {}),
 		};
 	});
 	return { draft, providers };
@@ -655,7 +651,7 @@ export function bodyFromDraft(
 			providers[name] = { kind: p.kind, auth: p.auth.trim() || authDefaults.claudeCode };
 		} else {
 			providers[name] = {
-				kind: p.kind as "openrouter",
+				kind: "openrouter",
 				auth: p.auth.trim() || authDefaults.openrouter,
 			};
 		}
@@ -672,11 +668,11 @@ export function bodyFromDraft(
 	// object; null content sends "" (park) unless the flag says "on with
 	// no editable content" — then the key is omitted and the
 	// capabilities diff does the restore.
-	const capEmit = <K extends CapabilityName, T>(
+	const capEmit = <K extends "transcription" | "vision" | "image" | "memory" | "delegation", T>(
 		k: K,
 		content: T | null,
-		body: (t: T) => unknown,
-	): unknown =>
+		body: (t: T) => Exclude<ConfigPostBody[K], "" | undefined>,
+	): ConfigPostBody[K] =>
 		content !== null && content !== undefined
 			? body(content)
 			: ((draft.capabilities as Record<CapabilityName, boolean> | undefined)?.[k] ?? false)
@@ -721,18 +717,16 @@ export function bodyFromDraft(
 							...(draft.tts.auth.trim() ? { auth: draft.tts.auth.trim() } : {}),
 							...(draft.tts.voice.trim() ? { voice: draft.tts.voice.trim() } : {}),
 						},
-		transcription: capEmit("transcription", draft.transcription, transcriptionBody) as
-			| ""
-			| Exclude<ConfigPostBody["transcription"], undefined>,
+		transcription: capEmit("transcription", draft.transcription, transcriptionBody),
 		vision: capEmit("vision", draft.vision, (v) => ({
 			model: v.model.trim(),
 			maxTokens: Number(v.maxTokens) || 2000,
 			mode: v.mode,
-		})) as ConfigPostBody["vision"],
+		})),
 		image: capEmit("image", draft.image, (v) => ({
 			model: v.model.trim(),
 			...(v.size.trim() ? { size: v.size.trim() } : {}),
-		})) as ConfigPostBody["image"],
+		})),
 		search: draft.search === null ? "" : chainOut(draft.search, SEARCH_META),
 		// A chain of just the built-in (or nothing) is "no custom chain" —
 		// "" keeps the saved file free of a degenerate entry.
@@ -766,10 +760,10 @@ export function bodyFromDraft(
 			baseUrl: m.baseUrl.trim(),
 			bankId: m.bankId.trim(),
 			auth: m.auth.trim() || undefined,
-			budget: (m.budget || "mid") as "low" | "mid" | "high",
+			budget: m.budget || "mid",
 			maxTokens: numOrUndef(m.tokens),
 			recallTimeoutMs: numOrUndef(m.timeout),
-		})) as ConfigPostBody["memory"],
+		})),
 		delegation: capEmit("delegation", draft.delegation, (d) => ({
 			harnesses: Object.fromEntries(
 				d.harnesses.map((h) => {
@@ -784,7 +778,7 @@ export function bodyFromDraft(
 					];
 				}),
 			),
-		})) as ConfigPostBody["delegation"],
+		})),
 		logLevel: draft.logLevel,
 		...(capabilities !== undefined && Object.keys(capabilities).length > 0 ? { capabilities } : {}),
 	};

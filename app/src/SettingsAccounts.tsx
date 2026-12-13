@@ -259,12 +259,11 @@ export function SettingsAccounts({ ctx }: { ctx: SettingsCtx }) {
 								}
 								const pr = providerPresets.find((x) => x.id === e.target.value);
 								if (pr !== undefined) {
-									const w = pr.provider as { baseUrl?: string; auth?: string };
 									addProv({
 										name: pr.id,
 										kind: pr.provider.kind,
-										baseUrl: w.baseUrl ?? "",
-										auth: w.auth ?? "",
+										baseUrl: "baseUrl" in pr.provider ? pr.provider.baseUrl : "",
+										auth: "auth" in pr.provider ? pr.provider.auth : "",
 									});
 									setAddOpen(false);
 								}

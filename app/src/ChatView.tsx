@@ -985,6 +985,7 @@ function Chat({
         {
           id: optimisticPendingId,
           mode: whenBusy,
+          // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- AppPendingInput.message is the server Message type (src/http/app-wire.ts, off-limits here); the optimistic UIMessage is the same wire shape
           message: optimistic as unknown as AppPendingInput["message"],
           createdAt: new Date(now).toISOString(),
           status: "waiting",
@@ -1244,6 +1245,7 @@ function Chat({
             {item.mode === "followUp" ? "Queued" : "Steer"}
           </span>
         )}
+        {/* oxlint-disable-next-line typescript/no-unsafe-type-assertion -- AppPendingInput.message is the server Message type (src/http/app-wire.ts, off-limits here); messageText reads the same wire shape */}
         <span>{messageText(item.message as unknown as UIMessage)}</span>
       </button>
       <button

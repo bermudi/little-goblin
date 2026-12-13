@@ -527,8 +527,8 @@ export function SettingsView({
 			const ackProvs = submittedProvs.map((p) => {
 				const stored = body.providers[p.name.trim()];
 				if (stored === undefined) return p;
-				const w = stored as { auth?: string; authFile?: string };
-				return { ...p, auth: w.auth ?? w.authFile ?? p.auth };
+				const auth = "auth" in stored ? stored.auth : "authFile" in stored ? stored.authFile : undefined;
+				return { ...p, auth: auth ?? p.auth };
 			});
 			setBaseline(serialize(draft, ackProvs));
 			setBaselineDraft({ d: draft, ps: provsRest(ackProvs) });

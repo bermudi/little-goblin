@@ -317,15 +317,7 @@ bytes reach the model (see "Enforce it at the boundary"). It is cleared
 only by `/new`, which starts a new conversation. A new turn, a retry, an
 engine fallback, a restart or a compaction keeps it. Host `bash` on an
 unmarked chat runs, and it sets the mark before it starts, because its
-output is unknown. Every other tool that both reads outside content and
-acts in one call (`sandbox exec`, `watch add`) follows the same rule:
-on an unmarked chat it marks first, then runs; on a marked chat it is
-refused.
-
-**Processing boundary.** The providers the operator configured for the
-chat model, `vision` and cloud `transcribe` are the approved processing
-boundary. Sending an image or a recording to them is not an action;
-their output is untrusted input and marks the chat.
+output is unknown.
 
 ### Source records
 

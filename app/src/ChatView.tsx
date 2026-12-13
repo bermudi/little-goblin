@@ -744,7 +744,9 @@ function Chat({
           if (controller.signal.aborted) return;
           console.warn("conversation events disconnected", err);
         }
-        await new Promise((resolve) => setTimeout(resolve, retry));
+        await new Promise((resolve) => {
+          setTimeout(resolve, retry);
+        });
         retry = Math.min(retry * 2, 10_000);
       }
     };

@@ -14,7 +14,7 @@
 		"typescript/unbound-method": "off", // #1100: temporarily off
 		"import/consistent-type-specifier-style": "error",
 		"typescript/consistent-type-imports": "error",
-		"typescript/no-confusing-non-null-assertion": "off", // #1100: temporarily off
+		"typescript/no-confusing-non-null-assertion": "error",
 		"typescript/no-non-null-assertion": "off", // #1100: temporarily off
 		"typescript/no-unnecessary-type-assertion": "error",
 		"typescript/no-unsafe-argument": "off", // #1100: temporarily off
@@ -29,9 +29,9 @@
 		],
 		"typescript/no-misused-promises": "error",
 		"typescript/only-throw-error": "error",
-		"no-promise-executor-return": "off", // #1100: temporarily off
+		"no-promise-executor-return": "error",
 		"typescript/use-unknown-in-catch-callback-variable": "error",
-		"unicorn/prefer-set-has": "off" // #1100: temporarily off
+		"unicorn/prefer-set-has": "error"
 	},
 	"overrides": [
 		{
@@ -70,7 +70,10 @@
 				"typescript/unbound-method": "off",
 				"typescript/consistent-type-imports": "off",
 				"import/consistent-type-specifier-style": "off",
-				"typescript/no-unnecessary-type-assertion": "off"
+				"typescript/no-unnecessary-type-assertion": "off",
+				"no-promise-executor-return": "off",
+				"unicorn/prefer-set-has": "off",
+				"typescript/no-confusing-non-null-assertion": "off"
 			}
 		},
 		{
@@ -121,7 +124,10 @@
 				"typescript/only-throw-error": "off",
 				"typescript/consistent-type-imports": "off",
 				"import/consistent-type-specifier-style": "off",
-				"typescript/no-unnecessary-type-assertion": "off"
+				"typescript/no-unnecessary-type-assertion": "off",
+				"no-promise-executor-return": "off",
+				"unicorn/prefer-set-has": "off",
+				"typescript/no-confusing-non-null-assertion": "off"
 			}
 		}
 	],

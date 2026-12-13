@@ -518,7 +518,7 @@ describe("app chat", () => {
 			expect(checks).toEqual(["same subject", "new subject"]);
 			expect(store.history(first.id)).toEqual(previous);
 			expect(store.promptSnapshot(first.id)).toEqual(snapshot);
-			expect(store.get(first.id)?.model).toBe("zai/m");
+			expect(store.get(first.id)?.model).toBe("zai/next");
 			expect(store.get(rolled.conversationId)?.model).toBe("zai/next");
 			expect(store.history(rolled.conversationId).filter(({ role }) => role === "user").map(({ id }) => id)).toEqual(["new subject"]);
 			const prompts = model.requests().map((prompt) => JSON.parse(prompt) as unknown[]);

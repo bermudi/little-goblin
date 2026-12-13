@@ -17,7 +17,8 @@ import { codexContextWindow } from "./codex/models.ts";
 import { contextLimit, contextLimitDetailed, inputModalities } from "./models-dev.ts";
 import { modelCallMaxRetries } from "./onemin.ts";
 import { systemPromptFor } from "./prompt.ts";
-import { openSources } from "../sources.ts";
+import type { SourceStore } from "../sources.ts";
+import { fenceTools } from "../turn/tool-fence.ts";
 import { cacheRouteFor, carriesMedia, observedModel, resolveModel } from "./providers.ts";
 import { thinkingOptions } from "./thinking.ts";
 import { noteTool } from "./tools/note.ts";
@@ -47,6 +48,7 @@ export interface StepBuilderDeps {
 	auth: AuthStore;
 	store: ConversationStore;
 	notes: NoteStore;
+	sources: SourceStore;
 	observation: CacheObservation;
 	// Present iff a claude-code provider is configured (index.ts binds
 	// it unconditionally; tests may omit it). Builds ClaudeStep turns.
@@ -56,7 +58,27 @@ export interface StepBuilderDeps {
 export function makeStepBuilder(
 	deps: StepBuilderDeps,
 ): Pick<RuntimeDeps, "buildStep" | "compaction"> {
-	const { configRef, auth, store, notes, observation } = deps;
+	const { configRef, auth, store, notes, sources, observation } = deps;
+	const fencedNoteTool = (
+		conv: Conversation,
+		editHistory: boolean,
+		checkAuthority: () => void,
+	) =>
+		fenceTools({
+			tools: {
+				note: noteTool({
+					notes,
+					conversation: conv.id,
+					editHistory,
+					sources,
+				}),
+			},
+			convId: conv.id,
+			epoch: conv.epoch,
+			journal: undefined,
+			checkAuthority,
+			sources,
+		}).note!;
 	// Both a turn and a cache-prefix summary use this one API-lane
 	// construction, so model setup cannot drift between their requests.
 	const apiLane = async (conv: Conversation, modelRef: string) => {
@@ -186,14 +208,14 @@ export function makeStepBuilder(
 			// (agent-types.ts); everything else builds the goblin prompt.
 			const prompt =
 				conv.agentType !== null
-					? agentChildSystemPrompt(promptStore, conv, paths.agentTypes(), undefined, openSources(store.db))
+					? agentChildSystemPrompt(promptStore, conv, paths.agentTypes(), undefined, sources)
 					: systemPromptFor(
 							promptStore,
 							conv,
 							toolNames(tools),
 							{ bot, workdir: conversationWorkdir(store, conv) },
 							commandToolNames(tools),
-							openSources(store.db),
+							sources,
 						);
 			const uncapped = agentTypeUncapped(conv, paths.agentTypes());
 			log.info("model step", {
@@ -300,11 +322,11 @@ export function makeStepBuilder(
 			},
 			prefixFlush: (input) => {
 				const note = toToolSet({
-					note: noteTool({
-						notes,
-						conversation: input.conv.id,
-						editHistory: declaresNoteHistory(input.tools.note?.description),
-					}),
+					note: fencedNoteTool(
+						input.conv,
+						declaresNoteHistory(input.tools.note?.description),
+						input.assertAuthority,
+					),
 				}).note;
 				if (note === undefined || !("execute" in note) || typeof note.execute !== "function") return null;
 				return makePrefixFlush({
@@ -344,7 +366,7 @@ export function makeStepBuilder(
 			// outbox already carries every event; an excluded conversation
 			// lets nothing durable leave. The claude-code engine's compact
 			// call is text-only, so it has no note tool to flush with.
-			flush: (conv, modelRef) => {
+			flush: (conv, modelRef, assertAuthority) => {
 				const cfg = configRef.current;
 				const skip =
 					cfg.memory !== undefined
@@ -364,11 +386,7 @@ export function makeStepBuilder(
 						instructions: FLUSH_SYSTEM,
 						prompt: spanText,
 						tools: {
-							note: noteTool({
-								notes,
-								conversation: conv.id,
-								editHistory: true,
-							}),
+							note: fencedNoteTool(conv, true, assertAuthority),
 						},
 						maxSteps: FLUSH_MAX_STEPS,
 						signal,

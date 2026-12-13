@@ -168,6 +168,7 @@ test(
 				auth,
 				store,
 				notes,
+				sources: openSources(store.db),
 				observation,
 			});
 			const compaction = builder.compaction;

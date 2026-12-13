@@ -356,6 +356,7 @@ async function boot() {
 		auth,
 		store,
 		notes,
+		sources,
 		observation: cacheObservations,
 		claudeEngine,
 	});

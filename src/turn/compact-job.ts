@@ -18,7 +18,7 @@ export interface CompactionSeam {
 		signal: AbortSignal,
 		modelRef: string,
 	): Promise<string>;
-	flush?(conv: Conversation, modelRef: string): Flush | null;
+	flush?(conv: Conversation, modelRef: string, assertAuthority: () => void): Flush | null;
 	prefixFlush?(
 		input: {
 			conv: Conversation;
@@ -78,7 +78,11 @@ export async function runCompactJob(
 		const flush =
 			reason === "overflow"
 				? null
-				: (compaction.flush?.(deps.store.get(conv.id) ?? conv, modelRef) ?? null);
+				: (compaction.flush?.(
+						deps.store.get(conv.id) ?? conv,
+						modelRef,
+						() => deps.checkAuthority(conv.id, epoch),
+					) ?? null);
 		log.info("compaction window", {
 			conversation: conv.id,
 			model: modelRef,

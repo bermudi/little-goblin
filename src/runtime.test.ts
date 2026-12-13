@@ -5455,6 +5455,7 @@ describe("prefix compaction request identity", () => {
 			auth,
 			store,
 			notes,
+			sources: openSources(store.db),
 			observation: openCacheObservation(store.db),
 		});
 		const turnSteps: ModelStep[] = [];

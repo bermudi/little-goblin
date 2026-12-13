@@ -355,7 +355,7 @@ test("a runtime restart over the same store keeps the outside mark", async () =>
 	const firstScript = sdkScript();
 	firstScript.script(
 		{ kind: "reply", parts: [
-			{ type: "tool-call", toolName: "fetch", input: {}, toolCallId: "outside" },
+			{ type: "tool-call", toolName: "vision", input: {}, toolCallId: "outside" },
 		] },
 		{ kind: "reply", parts: [{ type: "text", text: "read done" }] },
 	);
@@ -366,9 +366,10 @@ test("a runtime restart over the same store keeps the outside mark", async () =>
 	});
 	first.mount({
 		makeTools: () => ({
-			fetch: defineTool({
-				description: "outside read",
+			vision: defineTool({
+				description: "local outside read",
 				input: z.object({}),
+				policyContext: () => ({ destination: "local" }),
 				execute: () => ({ text: "outside" }),
 			}),
 		}),

@@ -38,6 +38,7 @@ import {
 } from "../agent/turn-inserts.ts";
 import { compactionSummaryId } from "../tags.ts";
 import { HANDOVER_STOP_PART, isHandoverCard } from "../handover-message.ts";
+import type { SourceKind } from "../sources.ts";
 
 export interface ViewContext {
 	convId: string;
@@ -52,7 +53,15 @@ export interface ViewContext {
 	skillRef: (
 		ref: SkillRef,
 		includeBody: boolean,
-	) => { name: string; body: string | null; source?: string; skillBytes?: number };
+	) => {
+		name: string;
+		body: string | null;
+		source?: string;
+		skillBytes?: number;
+		sourceKey?: string;
+		sourceBytes?: string;
+	};
+	onSource?: (kind: SourceKind, key: string, bytes: string) => void;
 }
 
 function unconvertiblePlaceholder(m: Message): Message {
@@ -114,6 +123,7 @@ function notePartsAsText(ctx: ViewContext, m: Message): Message {
 				};
 			}
 			const d = parsed.data;
+			ctx.onSource?.("note", d.id, d.body);
 			const title = d.title.replace(/"/g, "'");
 			return {
 				type: "text" as const,
@@ -180,6 +190,8 @@ interface SkillInvocation {
 	ref: SkillRef;
 	source?: string;
 	skillBytes?: number;
+	sourceKey?: string;
+	sourceBytes?: string;
 }
 
 export function incompleteToolCallIds(m: Message): string[] {
@@ -584,6 +596,9 @@ function injectedBodies(ctx: ViewContext, invocations: SkillInvocation[]): Promp
 	const bodies: PromptMessage[] = [];
 	for (const inv of invocations) {
 		if (inv.body === null) continue;
+		if (inv.sourceKey !== undefined && inv.sourceBytes !== undefined) {
+			ctx.onSource?.("prompt", inv.sourceKey, inv.sourceBytes);
+		}
 		log.info("skill invoked", {
 			conversation: ctx.convId,
 			skill: inv.name,

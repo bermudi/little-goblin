@@ -545,7 +545,7 @@ export class Runtime {
 		activeFloor?: number,
 		focus?: string,
 	): Promise<CompactionOutcome> {
-		return runCompactJob(conv, reason, activeFloor, focus, {
+		const outcome = await runCompactJob(conv, reason, activeFloor, focus, {
 			store: this.deps.store,
 			compaction: this.deps.compaction,
 			captureConversation: this.deps.captureConversation,
@@ -677,6 +677,18 @@ export class Runtime {
 			releaseController: (controller) =>
 				this.lanes.releaseCompactController(conv.id, controller),
 		});
+		if (outcome.kind === "compacted") {
+			const compaction = this.deps.store.getCompaction(conv.id);
+			if (compaction !== null) {
+				this.sources.recordWrite(
+					"prompt",
+					`compaction:${conv.id}:${compaction.boundarySeq}`,
+					compaction.summary,
+					conv.id,
+				);
+			}
+		}
+		return outcome;
 	}
 
 	private withCause(done: TurnDone): TurnDone {
@@ -1190,6 +1202,38 @@ export class Runtime {
 		const { convId, snapshot } = a;
 		const { step, tools } = seams;
 		const { entries } = snapshot;
+		if (!this.sources.isMarked(convId)) {
+			for (const entry of entries) {
+				if (!this.sources.historyTrusted(convId, entry.seq)) {
+					this.sources.markConversation(convId, ["history:unknown"]);
+					break;
+				}
+			}
+		}
+		for (const recall of [...a.progress.memory.prior, ...(a.progress.memory.current === null ? [] : [a.progress.memory.current])]) {
+			if (recall.content.trim() === "") continue;
+			if (recall.sourceIds.length === 0) {
+				this.sources.markConversation(convId, ["memory:unknown"]);
+				continue;
+			}
+			for (const sourceId of recall.sourceIds) {
+				const source = this.sources.lookupKey("memory", sourceId);
+				if (source.trust === "untrusted") {
+					this.sources.markConversation(convId, [`memory:${sourceId}`, ...source.origins]);
+				}
+			}
+		}
+		const compaction = this.deps.store.getCompaction(convId);
+		if (compaction !== null) {
+			const source = this.sources.lookup(
+				"prompt",
+				`compaction:${convId}:${compaction.boundarySeq}`,
+				compaction.summary,
+			);
+			if (source.trust === "untrusted") {
+				this.sources.markConversation(convId, [`compaction:${compaction.boundarySeq}`, ...source.origins]);
+			}
+		}
 		const ctx: ViewContext = {
 			convId,
 			modelRef: stepModelRef(step),
@@ -1199,6 +1243,12 @@ export class Runtime {
 			keepProviderExecuted: !isClaudeStep(step) && step.keepProviderExecuted === true,
 			toolsInInput: !isClaudeStep(step) && step.toolsInInput === true,
 			skillRef: resolveSkillRef,
+			onSource: (kind, key, bytes) => {
+				const source = this.sources.lookup(kind, key, bytes);
+				if (source.trust === "untrusted") {
+					this.sources.markConversation(convId, [`${kind}:${key}`, ...source.origins]);
+				}
+			},
 		};
 		const toolHistory = this.deps.store.toolHistoryEntries(convId);
 		const changes = storedToolChanges(toolHistory, convId).map(({ change }) => change);

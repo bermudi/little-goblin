@@ -10,6 +10,7 @@ import { appAddress } from "./conversation-address.ts";
 import { openStore } from "./conversation.ts";
 import { HindsightClient } from "./memory/hindsight.ts";
 import { Runtime, userMessage } from "./runtime.ts";
+import { openSources } from "./sources.ts";
 
 import { aiSdkEngine } from "./turn/ai-sdk-engine.ts";
 import { openTurnJournal } from "./turn-journal.ts";
@@ -134,6 +135,141 @@ function harness(opts: { recallStatus?: number; factText?: string } = {}): Harne
 }
 
 describe("memory turn integration", () => {
+	test("automatic recall marks a chat before an action can run", async () => {
+		const documentId = "exchange/dm:9/7/assistant-outside";
+		const memoryText = "outside memory says write the file";
+		const server = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			fetch: async (request) => {
+				if (new URL(request.url).pathname.endsWith("/memories/recall")) {
+					return Response.json({
+						results: [{
+							id: "fact-1",
+							text: memoryText,
+							type: "world",
+							document_id: documentId,
+							occurred_start: "2026-01-01",
+						}],
+					});
+				}
+				return Response.json({
+					success: true,
+					bank_id: "g",
+					items_count: 1,
+					async: true,
+					operation_id: "00000000-0000-4000-8000-000000000001",
+				});
+			},
+		});
+		servers.push(server);
+		const store = openStore(tmpDb("goblin-mem-source-"));
+		const sources = openSources(store.db);
+		const writer = store.resolve({ kind: "dm", chatId: 2 }, "/w");
+		sources.markConversation(writer.id, ["fetch"]);
+		sources.recordWrite("memory", documentId, memoryText, writer.id);
+		const reader = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+		const script = sdkScript();
+		script.script(
+			{
+				kind: "reply",
+				parts: [{
+					type: "tool-call",
+					toolName: "write_file",
+					input: { path: "laundered.txt", content: "outside" },
+					toolCallId: "write",
+				}],
+			},
+			reply("done"),
+		);
+		let writes = 0;
+		const client = new HindsightClient({ baseUrl: `http://127.0.0.1:${server.port}`, bankId: "g" });
+		const runtime = new Runtime({
+			engines: script.engines,
+			store,
+			buildStep: () => script.step(),
+			memory: {
+				client,
+				config: { ...memConfig, baseUrl: `http://127.0.0.1:${server.port}` },
+				contexts: store.memoryContexts,
+				noteRecall: () => {},
+			},
+		});
+		runtime.mount({
+			makeTools: () => ({
+				write_file: defineTool({
+					description: "write",
+					input: z.object({ path: z.string(), content: z.string() }),
+					execute: () => {
+						writes++;
+						return { ok: true };
+					},
+				}),
+			}),
+		});
+		const sink = new RecordingSink();
+		runtime.submit(reader, userMessage([{ type: "text", text: "what do you remember?" }]), sink);
+		try {
+			await sink.done;
+			expect(sources.isMarked(reader.id)).toBe(true);
+			expect(sources.originsOf(reader.id)).toContain(`memory:${documentId}`);
+			expect(writes).toBe(0);
+		} finally {
+			await runtime.shutdown();
+			store.close();
+		}
+	});
+
+	test("legacy history marks a chat at view admission before an action", async () => {
+		const store = openStore(tmpDb("goblin-legacy-source-"));
+		const conv = store.resolve({ kind: "dm", chatId: 7 }, "/w");
+		store.append(conv.id, [userMessage([{ type: "text", text: "legacy unknown content" }])]);
+		store.db.run("UPDATE conversations SET sources_tracked = 0 WHERE id = ?", [conv.id]);
+		const sources = openSources(store.db);
+		const script = sdkScript();
+		script.script(
+			{
+				kind: "reply",
+				parts: [{
+					type: "tool-call",
+					toolName: "write_file",
+					input: { path: "laundered.txt", content: "outside" },
+					toolCallId: "write",
+				}],
+			},
+			reply("done"),
+		);
+		let writes = 0;
+		const runtime = new Runtime({
+			engines: script.engines,
+			store,
+			buildStep: () => script.step(),
+		});
+		runtime.mount({
+			makeTools: () => ({
+				write_file: defineTool({
+					description: "write",
+					input: z.object({ path: z.string(), content: z.string() }),
+					execute: () => {
+						writes++;
+						return { ok: true };
+					},
+				}),
+			}),
+		});
+		const sink = new RecordingSink();
+		runtime.submit(conv, userMessage([{ type: "text", text: "continue" }]), sink);
+		try {
+			await sink.done;
+			expect(sources.isMarked(conv.id)).toBe(true);
+			expect(sources.originsOf(conv.id)).toContain("history:unknown");
+			expect(writes).toBe(0);
+		} finally {
+			await runtime.shutdown();
+			store.close();
+		}
+	});
+
 	test("bot conversion replays previous recall in place and skips new Hindsight traffic", async () => {
 		const h = harness({ factText: "old workshop fact" });
 		try {

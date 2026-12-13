@@ -174,7 +174,7 @@ export const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
 		guestChannel: false,
 		rule: actionRule({
 			start: action,
-			list: NONE,
+			list: untrustedRead,
 			read: untrustedRead,
 			send: action,
 			answer: action,
@@ -195,11 +195,18 @@ export const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
 	artifact: P({ scriptable: true, rule: fixedRule(action) }),
 	memory_search: P({
 		replay: "safe", scriptable: true, guestChannel: false, command: true,
-		rule: fixedRule(sourceLookup),
+		rule: (_input, context) => context?.destination === "local"
+			? sourceLookup
+			: { read: "untrusted", acts: true },
 	}),
-	memory_reflect: P({ guestChannel: false, command: true, rule: fixedRule(sourceLookup) }),
-	fetch: P({ output: "untrusted", scriptable: true, rule: fixedRule(untrustedRead) }),
-	search: P({ output: "untrusted", scriptable: true, guestSandbox: true, rule: fixedRule(untrustedRead) }),
+	memory_reflect: P({
+		guestChannel: false, command: true,
+		rule: (_input, context) => context?.destination === "local"
+			? sourceLookup
+			: { read: "untrusted", acts: true },
+	}),
+	fetch: P({ output: "untrusted", scriptable: true, rule: fixedRule(boundedOutsideAction) }),
+	search: P({ output: "untrusted", scriptable: true, guestSandbox: true, rule: fixedRule(boundedOutsideAction) }),
 	// Provider-executed (codex hosted search): the model runs it, so a script
 	// cannot call it; guests keep it exactly like local search.
 	web_search: P({ output: "untrusted", guestSandbox: true, rule: fixedRule(untrustedRead) }),
@@ -239,7 +246,7 @@ export const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
 };
 
 const agentRule = actionRule({
-	list: NONE,
+	list: untrustedRead,
 	read: untrustedRead,
 	spawn: action,
 	send: action,

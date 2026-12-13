@@ -523,7 +523,11 @@ describe("the model view", () => {
 				},
 			],
 		} as unknown as Message;
-		const view = await build(entries([attached]));
+		const notedSources: unknown[] = [];
+		const view = await build(entries([attached]), [], null, null, null, {
+			onSource: (...args) => notedSources.push(args),
+		});
+		expect(notedSources).toEqual([["note", "note-1", "the note body"]]);
 		const joined = texts(view).join("\n");
 		expect(joined).toContain("use this");
 		expect(joined).toContain('Attached note "ref" (id note-1, rev 3 as of this message):');

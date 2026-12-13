@@ -186,7 +186,7 @@ export function makeStepBuilder(
 			// (agent-types.ts); everything else builds the goblin prompt.
 			const prompt =
 				conv.agentType !== null
-					? agentChildSystemPrompt(promptStore, conv, paths.agentTypes())
+					? agentChildSystemPrompt(promptStore, conv, paths.agentTypes(), undefined, openSources(store.db))
 					: systemPromptFor(
 							promptStore,
 							conv,

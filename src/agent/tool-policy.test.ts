@@ -70,7 +70,23 @@ test("unknown (dynamic) tools get the conservative default", () => {
 test("Rule of Two classifications distinguish reads, lookups, actions, and invalid input", () => {
 	expect(policyOf("fetch").rule({ url: "https://example.test" })).toEqual({
 		read: "untrusted",
+		acts: true,
+	});
+	expect(policyOf("search").rule({ query: "x" })).toEqual({
+		read: "untrusted",
+		acts: true,
+	});
+	expect(policyOf("memory_search").rule({}, { destination: "local" })).toEqual({
+		read: "lookup",
 		acts: false,
+	});
+	expect(policyOf("memory_search").rule({}, { destination: "remote" })).toEqual({
+		read: "untrusted",
+		acts: true,
+	});
+	expect(policyOf("memory_reflect").rule({}, { destination: "remote" })).toEqual({
+		read: "untrusted",
+		acts: true,
 	});
 	expect(policyOf("write_file").rule({ path: "x", content: "y" })).toEqual({
 		read: "none",
@@ -105,6 +121,14 @@ test("Rule of Two classifications distinguish reads, lookups, actions, and inval
 		acts: true,
 	});
 	expect(policyOf("delegate").rule({ action: "read" })).toEqual({
+		read: "untrusted",
+		acts: false,
+	});
+	expect(policyOf("delegate").rule({ action: "list" })).toEqual({
+		read: "untrusted",
+		acts: false,
+	});
+	expect(policyOf("agent").rule({ action: "list" })).toEqual({
 		read: "untrusted",
 		acts: false,
 	});

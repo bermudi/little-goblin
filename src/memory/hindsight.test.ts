@@ -22,6 +22,11 @@ const document: MemoryDocument = {
 };
 
 describe("Hindsight HTTP boundary", () => {
+	test("reports whether the configured service stays on loopback", () => {
+		expect(new HindsightClient({ baseUrl: "http://127.0.0.1:8777", bankId: "g" }).isLocal).toBe(true);
+		expect(new HindsightClient({ baseUrl: "https://memory.example.com", bankId: "g" }).isLocal).toBe(false);
+	});
+
 	test("retained large documents remain browsable with UTF-8 and JSON escaping", async () => {
 		for (const original of ["😀".repeat(300_000), "\u0001".repeat(900_000)]) {
 			const client = new HindsightClient({

@@ -73,6 +73,34 @@ describe("skill part data schema", () => {
 });
 
 describe("skill invocation in the model view", () => {
+	test("an injected skill reports its exact prompt source before it reaches the view", async () => {
+		const observed: unknown[] = [];
+		const ctx: ViewContext = {
+			convId: "dm:1",
+			modelRef: "test/model-1",
+			tools: {},
+			modalities: undefined,
+			carries: () => false,
+			skillRef: () => ({
+				name: "demo",
+				body: "wrapped body",
+				sourceKey: "/skills/demo/SKILL.md",
+				sourceBytes: "exact source bytes",
+			}),
+			onSource: (...args) => observed.push(args),
+		};
+		await buildModelView(ctx, {
+			entries: entries([skillMsg("s1", { name: "demo" })]),
+			prior: [],
+			current: null,
+			partial: null,
+			summarySeq: null,
+			ownedSeqs: [1],
+			assertAuthority: () => {},
+		});
+		expect(observed).toEqual([["prompt", "/skills/demo/SKILL.md", "exact source bytes"]]);
+	});
+
 	test("marker in every view; body only for the owning seq", async () => {
 		const bodyText = "SKILL BODY";
 		const seen: string[] = [];

@@ -198,6 +198,8 @@ read from a write before the shell runs.
 This is true even when the caller starts clean: a single host invocation
 can read outside data and act on it before Goblin sees any output. Do not
 let that invocation be an autonomous bypass on the first call of a turn.
+On an unmarked chat, ruling 9 accepts that risk for host `bash` only (see
+Marked chats).
 
 Ruling 1: after an untrusted read, shell work runs only in a sealed
 scratch shell. Refuse shell commands whose effects cannot be reviewed.
@@ -321,7 +323,10 @@ bytes reach the model (see "Enforce it at the boundary"). It is cleared
 only by `/new`, which starts a new conversation. A new turn, a retry, an
 engine fallback, a restart or a compaction keeps it. Host `bash` on an
 unmarked chat runs, and it sets the mark before it starts, because its
-output is unknown.
+output is unknown. Accepted risk (ruling 9): that one invocation can
+still read outside data and act on it before Goblin sees any output. The
+mark stops every later call, not the invocation already running. Ruling 9
+chose this over refusing host `bash` on a clean chat.
 
 ### Source records
 
@@ -356,10 +361,15 @@ the conversation and time that wrote it.
   `bash`, the sandbox, a desktop export or an editor outside Goblin,
   without parsing commands. Legacy files, memory documents and chat rows
   start untrusted for the same reason.
-- **Reads look up the record.** `read_file` hashes what it returns and
-  marks the chat unless the record is trusted. `memory_search` and
-  `memory_reflect` mark the chat unless every returned document has a
-  trusted record. `history_search` marks it unless every hit lies in an
+- **Copies keep their source.** A copy or export takes the source's
+  record. A tool that writes a copy without carrying the record leaves
+  the destination with no record, so it is untrusted.
+- **Reads look up the record.** `read_file` hashes the file bytes it
+  read, not the formatted result, and marks the chat unless the record is
+  trusted. `memory_search` marks the chat unless every returned document
+  has a trusted record. `memory_reflect` always marks it: its synthesis
+  can draw on facts, mental models and directives it does not return, so
+  its full sources are unknown. `history_search` marks it unless every hit lies in an
   unmarked range.
 - **Prompt inputs count too.** At admission, every input
   [`buildSystemPrompt`](../../src/agent/prompt.ts) loads is looked up:
@@ -385,7 +395,8 @@ browser child, below) calls an action. The tool call returns
 
 A request stores: the tool name, its canonical arguments, the target
 snapshot the owner re-checks at execution, the source records that
-influenced the chat, the requesting conversation and the proposer, its
+influenced the chat, the requesting conversation, its authority epoch at
+proposal time and the proposer, its
 state (`pending`, `approved`, `declined`, `expired`, `cancelled`,
 `running`, `done`, `failed`, `uncertain`), and decision and outcome
 times.
@@ -394,14 +405,16 @@ times.
   a key. A later acting agent from the reader/actor split (#1105) files
   the same shape, with text handles resolved by code at execution.
 - **One tap, one run.** The tap claims the request once, re-checks the
-  actor, the conversation's epoch, the arguments and the live target,
+  actor, the conversation's epoch against the stored one (a changed epoch
+  expires the request), the arguments and the live target,
   then runs the tool's own execute outside any model turn. An uncertain
   outcome is never retried. A follow-up note reports the outcome in the
   chat and gives no new authority.
 - **Existing owners stay.** Mail, program, bot and skill approvals keep
   their own cards; the gate files no second request for them.
 - **Survives restart.** Pending requests reload. A request found
-  `running` after a restart becomes `uncertain`.
+  `approved` but not yet `running` goes back to `pending`, and the
+  operator taps again. A request found `running` becomes `uncertain`.
 
 ### Browser on the live desktop
 
@@ -440,8 +453,11 @@ form is on. The browser gets a second, code-only channel:
 
 - **Shape.** Chromium still runs sandboxed as `desk`. A small launcher
   starts it with `--remote-debugging-pipe`, owns the pipe, and serves it
-  on a Unix socket in a root-owned directory that `desk` cannot write
-  (not `/run/desk`). No TCP port listens. The model has no tool for it
+  on a Unix socket in a root-owned directory that `desk` can neither
+  write nor enter (not `/run/desk`). The launcher checks each
+  connecting peer's credentials (`SO_PEERCRED`) and accepts only the
+  server's own user, so a `desk` process cannot connect even if it
+  learns the path. No TCP port listens. The model has no tool for it
   and never sends it raw commands; only server code does, through
   `podman exec -i` with data on stdin. Building the changed image stays
   an operator act.
@@ -485,9 +501,12 @@ chat that owns the Browser card and ends the child's turn.
    changed session, origin, frame, document, field, form or submission
    origin refuses the fill, including a change while the card or the Pass
    read was pending. Code sets the values on the bound fields only and
-   presses Enter in the bound password field, with the document-request
-   pause on: the submission can
-   reach only the reviewed origin. Values travel from Pass or the card to
+   focuses the bound password field and presses Enter, with the
+   document-request pause on: the submission can reach only the reviewed
+   origin. From the fill until the clean check, the channel pauses every
+   request the page makes, not only document requests (fetch, XHR,
+   beacons, WebSockets, workers), and lets through only the reviewed
+   origin. Values travel from Pass or the card to
    the channel on stdin. They never enter model input, chat rows,
    screenshots sent to a model, logs or command arguments.
 5. **Captures stay off until code clears the page.** No inspect or
@@ -495,19 +514,25 @@ chat that owns the Browser card and ends the child's turn.
    checks that no input on the page holds a value it filled and that no
    page text contains the secret or the code. Enter alone is not
    enough: a failed sign-in, a visible code or a changed field can still
-   expose a value. If the check fails, the child stops for takeover.
+   expose a value. Captures resume only after the page has left the bound
+   document, and the check runs again right before every later capture
+   in the task, not once. A page the check cannot fully read (for
+   example one that draws on a canvas) keeps captures off. If the check
+   fails, the child stops for takeover.
 6. **One-time code.** When the chosen login has a saved 2FA secret, a
    code page gets a second card with its own binding. One tap generates
    the code with `pass-cli item totp`, fills it and submits under the
    same rules. Other codes: the operator takes control (#863).
 7. **The session ends with the task.** When the task ends or is stopped,
-   code clears the browser's cookies and site storage over the channel
-   and checks they are gone before the desktop's lease is released. A
+   code closes every page and window, clears the browser's cookies and
+   site storage over the channel, and checks that no page is left open
+   and the storage is gone before the desktop's lease is released. A
    desktop that still holds a session from a sign-in card is not leased
    to another task.
-8. **Tests.** Change focus, the form, the frame and the page's location
-   while the card and the Pass read are pending, and show the fill is
-   refused. Show a failed sign-in page that keeps the password filled
+8. **Tests.** Change the form, the frame, a field and the page's
+   location while the card and the Pass read are pending, and show the
+   fill is refused. Move focus away and show code still fills only the
+   bound fields and presses Enter in the bound password field. Show a failed sign-in page that keeps the password filled
    blocks captures.
 
 ## Consequences

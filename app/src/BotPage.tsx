@@ -132,7 +132,7 @@ export function BotPage({ token, bot, tab, working, onOpenMain, onChanged, onDir
 					<label htmlFor="bot-thinking">Thinking</label><select id="bot-thinking" value={displayedThinking} disabled={pending || selectedConfig === null} onChange={(e) => setDraft({ ...draft, thinking: e.target.value })}><option value="">App default ({config?.thinking ?? "loading"})</option>{thinkingOptions.map((level) => <option key={level} value={level}>{level}</option>)}</select>
 					<label htmlFor="bot-instructions">Instructions</label><textarea id="bot-instructions" value={draft.instructions} disabled={pending} onChange={(e) => setDraft({ ...draft, instructions: e.target.value })} />
 					<label>Folder</label><p>{bot.folder ?? "No folder"}</p>
-					<span /><div><button className="addbtn" disabled={saveBlocked} onClick={() => void save()}>{pending ? "Saving…" : "Save"}</button> <span>Changes apply to fresh conversations.</span></div>
+					<span /><div><button className="addbtn" disabled={saveBlocked} onClick={() => void save()}>{pending ? "Saving…" : "Save"}</button> <span>Model and thinking apply from the main chat's next turn. Instructions apply to fresh conversations.</span></div>
 				</div>
 				{bot.canMoveBack && <section className="card bot-settings-move"><div><p>The main chat returns to Little Goblin’s side chats with its history intact.</p><button type="button" className="danger" disabled={pending} onClick={() => void moveBack()}>Move back to Little Goblin</button></div></section>}
 			</TabsPanel>

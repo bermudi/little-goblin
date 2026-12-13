@@ -470,10 +470,15 @@ export function openStore(dbPath: string): ConversationStore {
 					bots.patch(botId, { folder });
 					log.info("bot folder initialized", { bot: botId, folder });
 				}
-				const conv = resolveConversation(appAddress(randomUUID()), paths.workspace(), {
-					...config,
+				const seeded: ModelSettings = {
 					model: bot.model ?? config.model,
 					thinking: bot.thinking ?? config.thinking,
+				};
+				const carried = readSettings(bot.mainConversationId, seeded);
+				const conv = resolveConversation(appAddress(randomUUID()), paths.workspace(), {
+					...config,
+					model: carried.model,
+					thinking: carried.thinking,
 				});
 				bots.attachNextMain(conv.id, botId);
 				return conv;

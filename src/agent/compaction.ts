@@ -265,7 +265,7 @@ function splitBoundary(
 	const previousSplit = opts.previousSplit;
 	const previousSplitPart = previousSplit?.part;
 	const resplit =
-		opts.previousBoundary === trigger.seq && previousSplit !== undefined && previousSplit.seq === reply.seq;
+		opts.previousBoundary === trigger.seq && previousSplit !== undefined && previousSplit !== null && previousSplit.seq === reply.seq;
 	const candidates =
 		resplit && previousSplitPart !== undefined
 			? stepStarts.filter((p) => p > previousSplitPart)

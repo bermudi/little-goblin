@@ -15,7 +15,7 @@
 		"import/consistent-type-specifier-style": "off", // #1100: temporarily off
 		"typescript/consistent-type-imports": "off", // #1100: temporarily off
 		"typescript/no-confusing-non-null-assertion": "off", // #1100: temporarily off
-		"typescript/no-non-null-assertion": "off", // #1100: temporarily off
+		"typescript/no-non-null-assertion": "error",
 		"typescript/no-unnecessary-type-assertion": "off", // #1100: temporarily off
 		"typescript/no-unsafe-argument": "off", // #1100: temporarily off
 		"typescript/no-unsafe-assignment": "off", // #1100: temporarily off
@@ -80,6 +80,27 @@
 				"typescript/no-unsafe-return": "off",
 				"typescript/use-unknown-in-catch-callback-variable": "off"
 			}
+		},
+		// #1100: until #1110 merges; its files are fixed after
+		{
+			"files": [
+				"src/agent-children.ts",
+				"src/agent/step.ts",
+				"src/agent/tools/goblin-channel.ts",
+				"src/agent/tools/history.ts",
+				"src/agent/tools/mod.ts",
+				"src/agent/tools/read.ts",
+				"src/agent/tools/transcribe.ts",
+				"src/agent/transcribe.ts",
+				"src/agent/vision.ts",
+				"src/chat-note-pins.ts",
+				"src/runtime.ts",
+				"src/scheduler.ts",
+				"src/turn/compact-job.ts",
+				"src/turn/finish.ts",
+				"src/turn/view.ts"
+			],
+			"rules": { "typescript/no-non-null-assertion": "off" }
 		}
 	],
 	"ignorePatterns": ["app/dist/**"]

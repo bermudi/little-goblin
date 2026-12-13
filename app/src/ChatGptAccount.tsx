@@ -160,8 +160,8 @@ export function ChatGptAccount({
 							</button>
 						</div>
 						<div className="cap">
-							{expiryCountdown(status.pending.expiresAt, nowMs) !== null
-								? `Expires in ${expiryCountdown(status.pending.expiresAt, nowMs)}`
+							{expiryCountdown(pending.expiresAt, nowMs) !== null
+								? `Expires in ${expiryCountdown(pending.expiresAt, nowMs)}`
 								: "Pairing code expired — start again."}
 						</div>
 					</>

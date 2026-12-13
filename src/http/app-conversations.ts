@@ -470,7 +470,7 @@ export async function handleConversationsRoute(
 					}
 					if (existing === null) store.chatNotePins.pinAll(row.id, pinnedNoteIds);
 					const conv = store.get(row.id);
-					if (conv === undefined) throw new Error(`conversation ${row.id} not found after create`);
+					if (conv === null) throw new Error(`conversation ${row.id} not found after create`);
 					return { kind: "ok", conv };
 				},
 			);

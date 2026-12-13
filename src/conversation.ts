@@ -81,7 +81,7 @@ export function commitConfigWithAppSettings(
 	store.db.transaction(() => {
 		for (const id of store.listAppConversationIds()) {
 			const row = store.get(id);
-			if (row === undefined) throw new Error(`conversation ${id} not found in provider migration`);
+			if (row === null) throw new Error(`conversation ${id} not found in provider migration`);
 			const ref = row.model ?? previous.model;
 			const thinking = (row.thinking ?? previous.thinking) as ThinkingLevel;
 			const { provider, modelId } = splitModelRef(ref);
@@ -358,7 +358,7 @@ export function openStore(dbPath: string): ConversationStore {
 			if (existing) {
 				if (addr.kind === "app" && defaults) initializeSettings(id, defaults);
 				const fresh = qGet.get(id);
-				if (fresh === undefined) throw new Error(`conversation ${id} not found`);
+				if (fresh === null) throw new Error(`conversation ${id} not found`);
 				return toConversation(fresh);
 			}
 			// Fillers — channelOf routes on the prefix, never these columns.

@@ -137,6 +137,7 @@ export function renderUnlandedTurnProgress(
 	];
 	if (kept.length > 0) {
 		const lines = kept.map(
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- r.index comes from input.calls.entries() just above
 			(r, i) => `${i + 1}. ${renderCallHead(input.calls[r.index]!)} — ${r.call.line}`,
 		);
 		blocks.push(

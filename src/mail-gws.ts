@@ -389,6 +389,7 @@ export function makeGwsReader(run: GwsRunner = defaultRunner): GwsMailReader {
 		for (const rec of records) {
 			const recMatched = rec.ids
 				.filter((id) => order.has(id))
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- the filter just above kept only ids order.has(id) holds
 				.sort((a, b) => order.get(a)! - order.get(b)!);
 			if (recMatched.length === 0) continue;
 			if (batch.length + recMatched.length > POLL_BATCH_CAP) {

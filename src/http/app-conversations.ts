@@ -51,6 +51,7 @@ import type {
 } from "./app-wire.ts";
 import { versionedJson } from "./live-version.ts";
 import { isObject, typedFromEntries } from "../narrow.ts";
+import { matchGroup } from "../match-group.ts";
 
 const createBody = z.strictObject({
 	id: appIdSchema.optional(),
@@ -269,9 +270,9 @@ export function titleDigest(history: readonly Message[]): string {
 		.filter((m) => m.role === "user")
 		.map((m) => projectRollText(m.parts).trim())
 		.filter((t) => t !== "");
-	if (users.length === 0) return "";
+	const [first] = users;
+	if (first === undefined) return "";
 	const clip = (t: string) => t.slice(0, TITLE_DIGEST_PART_CHARS);
-	const first = users[0]!;
 	const recent = users.slice(1).slice(-TITLE_DIGEST_RECENT);
 	return [`Opening message: ${clip(first)}`, ...recent.map((t) => `Later: ${clip(t)}`)].join("\n\n");
 }
@@ -319,7 +320,7 @@ export async function handleConversationsRoute(
 	}
 	const pins = path.match(/^\/api\/app\/conversations\/([^/]+)\/note-pins$/);
 	if (pins !== null && (req.method === "GET" || req.method === "PATCH")) {
-		const address = conversationFromSegment(pins[1]!);
+		const address = conversationFromSegment(matchGroup(pins, 1));
 		if (address instanceof Response) return address;
 		const { id } = address;
 		const query = req.method === "GET" ? url.searchParams.get("q") : null;
@@ -346,7 +347,7 @@ export async function handleConversationsRoute(
 
 	const readMatch = path.match(/^\/api\/app\/conversations\/([^/]+)\/read$/);
 	if (readMatch) {
-		const convId = conversationFromSegment(readMatch[1]!);
+		const convId = conversationFromSegment(matchGroup(readMatch, 1));
 		if (convId instanceof Response) return convId;
 		if (req.method !== "POST") {
 			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
@@ -462,6 +463,7 @@ export async function handleConversationsRoute(
 						store.setMeta(row.id, { title: parsed.data.title, titleImplicit: false });
 					}
 					if (existing === null) store.chatNotePins.pinAll(row.id, pinnedNoteIds);
+					// oxlint-disable-next-line typescript/no-non-null-assertion -- row was just resolved (created or found) above in this transaction
 					return { kind: "ok", conv: store.get(row.id)! };
 				},
 			);
@@ -513,7 +515,7 @@ export async function handleConversationsRoute(
 
 	const memoryMatch = path.match(/^\/api\/app\/conversations\/([^/]+)\/memory$/);
 	if (memoryMatch) {
-		const convId = conversationFromSegment(memoryMatch[1]!);
+		const convId = conversationFromSegment(matchGroup(memoryMatch, 1));
 		if (convId instanceof Response) return convId;
 		const conv = store.get(convId.id);
 		if (conv === null) {
@@ -573,7 +575,7 @@ export async function handleConversationsRoute(
 
 	const configMatch = path.match(/^\/api\/app\/conversations\/([^/]+)\/config$/);
 	if (configMatch) {
-		const convId = conversationFromSegment(configMatch[1]!);
+		const convId = conversationFromSegment(matchGroup(configMatch, 1));
 		if (convId instanceof Response) return convId;
 		if (store.get(convId.id) === null) {
 			return Response.json({ error: "no such conversation" }, { status: 404, headers: NO_STORE });
@@ -657,7 +659,7 @@ export async function handleConversationsRoute(
 		if (req.method !== "GET") {
 			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
 		}
-		const convId = conversationFromSegment(contextMatch[1]!);
+		const convId = conversationFromSegment(matchGroup(contextMatch, 1));
 		if (convId instanceof Response) return convId;
 		const row = store.get(convId.id);
 		if (row === null) {
@@ -738,7 +740,7 @@ export async function handleConversationsRoute(
 		if (req.method !== "GET") {
 			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
 		}
-		const convId = conversationFromSegment(fileMatch[1]!);
+		const convId = conversationFromSegment(matchGroup(fileMatch, 1));
 		if (convId instanceof Response) return convId;
 		const conv = store.get(convId.id);
 		if (conv === null) {
@@ -784,7 +786,7 @@ export async function handleConversationsRoute(
 		if (req.method !== "GET") {
 			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
 		}
-		const convId = conversationFromSegment(windowMatch[1]!);
+		const convId = conversationFromSegment(matchGroup(windowMatch, 1));
 		if (convId instanceof Response) return convId;
 		const row = store.get(convId.id);
 		if (row === null) {
@@ -859,7 +861,7 @@ export async function handleConversationsRoute(
 
 	const ratingsMatch = path.match(/^\/api\/app\/conversations\/([^/]+)\/ratings$/);
 	if (ratingsMatch) {
-		const convId = conversationFromSegment(ratingsMatch[1]!);
+		const convId = conversationFromSegment(matchGroup(ratingsMatch, 1));
 		if (convId instanceof Response) return convId;
 		if (store.get(convId.id) === null) {
 			return Response.json({ error: "no such conversation" }, { status: 404, headers: NO_STORE });
@@ -893,6 +895,7 @@ export async function handleConversationsRoute(
 			eventSeq: entry.seq,
 			rating: body.rating,
 		});
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- the rating was just recorded above
 		const record = ratings.latestEvent(convId.id, entry.seq)!;
 		const rating: AppRatedReply = {
 			messageId: body.messageId,
@@ -915,7 +918,7 @@ export async function handleConversationsRoute(
 		if (req.method !== "GET") {
 			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
 		}
-		const convId = conversationFromSegment(convMatch[1]!);
+		const convId = conversationFromSegment(matchGroup(convMatch, 1));
 		if (convId instanceof Response) return convId;
 		if (store.get(convId.id) === null) {
 			return Response.json({ error: "no such conversation" }, { status: 404, headers: NO_STORE });
@@ -961,19 +964,22 @@ export async function handleConversationsRoute(
 		let prevUpto = 0;
 		for (const mark of store.listCompactions(convId.id)) {
 			let upto = prevUpto;
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- upto < causal.length bounds the index
 			while (upto < causal.length && causal[upto]! <= mark.boundarySeq) upto++;
 			// #403 split turns: the split event is both folded and kept —
 			// its prefix folded, its suffix the model's first kept message.
 			// Point firstKeptIndex at it and stop counting it as compacted;
 			// it is the last causal ≤ boundary, so this only ever steps back
 			// onto it.
-			if (mark.split !== null) {
-				const splitIdx = slim.findIndex((s) => s.seq === mark.split!.seq);
+			const markSplit = mark.split;
+			if (markSplit !== null) {
+				const splitIdx = slim.findIndex((s) => s.seq === markSplit.seq);
 				if (splitIdx >= 0 && splitIdx < upto) upto = splitIdx;
 			}
 			const foldMs = Date.parse(mark.createdAt);
 			let afterIndex = -1;
 			for (let i = 0; i < createdMs.length; i++) {
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- i < createdMs.length bounds the index
 				if (createdMs[i]! <= foldMs) afterIndex = i;
 			}
 			compactions.push({
@@ -1007,6 +1013,7 @@ export async function handleConversationsRoute(
 			start,
 			// The next page ends right before this window's first entry.
 			olderCursor:
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- start > 0 means start = end - MESSAGES_PAGE with end <= slim.length, so slim[start] exists
 				start > 0 ? `${causal[start]}:${slim[start]!.seq}` : null,
 			ratings: ratedReplies(store, convId.id, seqToId),
 			rateableMessageIds: [...seqToId.values()],
@@ -1025,7 +1032,7 @@ export async function handleConversationsRoute(
 		if (req.method !== "POST") {
 			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
 		}
-		const convId = conversationFromSegment(branchMatch[1]!);
+		const convId = conversationFromSegment(matchGroup(branchMatch, 1));
 		if (convId instanceof Response) return convId;
 		const conv = store.get(convId.id);
 		if (conv === null) {
@@ -1089,7 +1096,7 @@ export async function handleConversationsRoute(
 		if (req.method !== "POST") {
 			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
 		}
-		const convId = conversationFromSegment(suggestTitleMatch[1]!);
+		const convId = conversationFromSegment(matchGroup(suggestTitleMatch, 1));
 		if (convId instanceof Response) return convId;
 		const conv = store.get(convId.id);
 		if (conv === null) {
@@ -1136,7 +1143,7 @@ export async function handleConversationsRoute(
 
 	const convItemMatch = path.match(/^\/api\/app\/conversations\/([^/]+)$/);
 	if (convItemMatch) {
-		const convId = conversationFromSegment(convItemMatch[1]!);
+		const convId = conversationFromSegment(matchGroup(convItemMatch, 1));
 		if (convId instanceof Response) return convId;
 		if (store.get(convId.id) === null) {
 			return Response.json({ error: "no such conversation" }, { status: 404, headers: NO_STORE });

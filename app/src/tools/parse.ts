@@ -1,3 +1,4 @@
+import { matchGroup } from "../../../src/match-group.ts";
 // Pure extractors over goblin's tool-wire payloads. The text formats are
 // owned by src/agent/tools/web.ts (renderHits / fenceUntrusted) and
 // fetch.ts (shapeResult) — mirrored here so the client can render
@@ -87,8 +88,8 @@ export function parseSearchOutput(text: string): SearchResult | null {
 			// reattach instead of swallowing it into the snippet.
 			const tail = /^(.*) — (\S+)$/.exec(cont);
 			if (tail !== null && last.url === "") {
-				last.title = last.title === "" ? tail[1]! : `${last.title} ${tail[1]}`;
-				last.url = tail[2]!;
+				last.title = last.title === "" ? matchGroup(tail, 1) : `${last.title} ${tail[1]}`;
+				last.url = matchGroup(tail, 2);
 				continue;
 			}
 		}

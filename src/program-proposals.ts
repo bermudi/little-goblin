@@ -440,6 +440,7 @@ export function openProgramProposals(db: Database, deps: ProgramProposalsDeps): 
 				};
 			}
 			if (proposal.kind === "create") {
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- rowToProposal above parses a draft for creates or throws on a corrupt payload
 				const draft = proposal.draft!;
 				if (draft.hook && hookHash === undefined) {
 					return { kind: "refused", proposal, refusal: "hook-unsatisfied" };
@@ -449,6 +450,7 @@ export function openProgramProposals(db: Database, deps: ProgramProposalsDeps): 
 					charter: draft.charter,
 					cron: draft.cron,
 					maxLatenessMinutes: draft.maxLatenessMinutes,
+					// oxlint-disable-next-line typescript/no-non-null-assertion -- the hook-unsatisfied return just above covers draft.hook with no hookHash
 					hookHash: draft.hook ? hookHash! : null,
 					mailFilter: draft.mailFilter,
 					address: { target: proposal.target },
@@ -457,11 +459,14 @@ export function openProgramProposals(db: Database, deps: ProgramProposalsDeps): 
 				qDecide.run("approved", now.toISOString(), decidedBy, program.id, id);
 				return { kind: "activated", proposal: rowToProposal(qGet.get(id)), program };
 			}
-			const target = deps.core.get(proposal.targetId!);
+			const targetId = proposal.targetId;
+			if (targetId === null) throw new Error(`program proposal ${id}: update proposal has no target`);
+			const target = deps.core.get(targetId);
 			if (target === null) return { kind: "refused", proposal, refusal: "target-gone" };
 			if (programFingerprint(target) !== proposal.base) {
 				return { kind: "refused", proposal, refusal: "stale" };
 			}
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- rowToProposal above parses a patch for updates or throws on a corrupt payload
 			const patch = proposal.patch!;
 			if (patch.hook === true && hookHash === undefined) {
 				return { kind: "refused", proposal, refusal: "hook-unsatisfied" };
@@ -475,6 +480,7 @@ export function openProgramProposals(db: Database, deps: ProgramProposalsDeps): 
 			if (patch.maxLatenessMinutes !== undefined)
 				applied.maxLatenessMinutes = patch.maxLatenessMinutes;
 			if (patch.mailFilter !== undefined) applied.mailFilter = patch.mailFilter;
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- the hook-unsatisfied return above covers patch.hook with no hookHash
 			if (patch.hook === true) applied.hookHash = hookHash!;
 			const program = deps.core.update(target.id, applied, now);
 			if (program === null) {
@@ -521,6 +527,7 @@ export function openProgramProposals(db: Database, deps: ProgramProposalsDeps): 
 				now.toISOString(),
 			);
 			const proposal = rowToProposal(qGet.get(Number(res.lastInsertRowid)));
+			/* oxlint-disable typescript/no-non-null-assertion -- rowToProposal parses a draft for the create row just inserted, or throws on a corrupt payload */
 			log.info("program proposal staged", {
 				proposal: proposal.id,
 				kind: "create",
@@ -530,6 +537,7 @@ export function openProgramProposals(db: Database, deps: ProgramProposalsDeps): 
 				mail: proposal.draft!.mailFilter !== null,
 				target: proposal.target,
 			});
+			/* oxlint-enable typescript/no-non-null-assertion */
 			return proposal;
 		},
 		proposeUpdate(targetId, patch, address, now = new Date()) {
@@ -539,6 +547,7 @@ export function openProgramProposals(db: Database, deps: ProgramProposalsDeps): 
 				proposal: proposal.id,
 				kind: "update",
 				program: targetId,
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- rowToProposal parses a patch for the update row just inserted, or throws on a corrupt payload
 				fields: Object.keys(proposal.patch!),
 				...(superseded > 0 ? { superseded } : {}),
 				target: proposal.target,

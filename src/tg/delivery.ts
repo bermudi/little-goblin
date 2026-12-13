@@ -398,6 +398,7 @@ export function makeDeliverySink(
 				queued: null,
 			});
 		for (let idx = 0; idx < chunks.length; idx++) {
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- idx < chunks.length bounds the index
 			const c = chunks[idx]!;
 			if (c.id === -2) {
 				if (!force) break;
@@ -610,6 +611,7 @@ export function makeDeliverySink(
 		await chain;
 		const idx = chunks.findLastIndex((c) => c.id > 0);
 		if (idx === -1) return;
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- idx is a found index (checked !== -1 just above)
 		const c = chunks[idx]!;
 		const mid = c.id;
 		// The stamp marks the last bubble as it stands — shown text is
@@ -650,6 +652,7 @@ export function makeDeliverySink(
 		const wins = windowTexts(rendered());
 		let n = 0;
 		for (let idx = 0; idx < chunks.length; idx++) {
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- idx < chunks.length bounds the index
 			const c = chunks[idx]!;
 			const w = wins[idx] ?? { markdown: "", html: "", end: 0 };
 			if (c.id === -1 ? w.markdown !== "" : c.shown !== desiredText(c, w).text) n++;

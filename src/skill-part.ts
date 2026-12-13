@@ -28,8 +28,11 @@ export function isCachedSkillPath(path: string): boolean {
 	const segs = rel.split(sep);
 	return (
 		segs.length === 3 &&
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- segs.length === 3 just above bounds index 0
 		DIGEST_RE.test(segs[0]!) &&
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- segs.length === 3 above bounds index 1
 		SKILL_NAME_RE.test(segs[1]!) &&
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- segs.length === 3 above bounds index 1
 		segs[1]!.length <= 64 &&
 		segs[2] === "SKILL.md"
 	);

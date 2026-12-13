@@ -162,6 +162,7 @@ export function startProgramOps(deps: ProgramOpsDeps): ProgramOps {
 				try {
 					return await stage(
 						deps,
+						// oxlint-disable-next-line typescript/no-non-null-assertion -- the address check at the top of hook() returned for non-disable ops without one, and disable returned above
 						deps.programs.proposals.proposeUpdate(id, { hook: true }, address!),
 						signal,
 					);

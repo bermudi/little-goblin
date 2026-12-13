@@ -50,6 +50,7 @@ export function speakTool(
 			}
 			const stopRecording = recording?.();
 			try {
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- the schema refine requires exactly one of text or path, and the path branch sets input from the file
 				const chunks = await synthesize(input!, voice);
 				let sent = 0;
 				for (const audio of chunks) {

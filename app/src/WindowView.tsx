@@ -266,12 +266,13 @@ function Breakdown({
 			<tbody>
 				{rows.map((r) => {
 					const share = (r.n / total) * 100;
+					const tokenCount = tokens?.get(r.key);
 					return (
 						<tr key={r.key}>
 							<td>{r.label}</td>
 							<td className="num">{num(r.n)}</td>
 							{tokens !== null && (
-								<td className="num">{tokens.has(r.key) ? num(tokens.get(r.key)!) : "—"}</td>
+								<td className="num">{tokenCount !== undefined ? num(tokenCount) : "—"}</td>
 							)}
 							<td className="num">{share < 1 ? "<1" : Math.round(share)}%</td>
 							<td className="win-break-bar" aria-hidden>
@@ -501,6 +502,7 @@ export function WindowView({
 		.filter(
 			(e) =>
 				(role === "all" || e.message.role === role) &&
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- haystacks is built from the same messages list e.index indexes into
 				(q === "" || haystacks[e.index]!.includes(q)),
 		);
 	return (

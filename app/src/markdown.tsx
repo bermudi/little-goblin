@@ -40,6 +40,7 @@ import javascript from "highlight.js/lib/languages/javascript";
 import json from "highlight.js/lib/languages/json";
 import lua from "highlight.js/lib/languages/lua";
 import markdownLang from "highlight.js/lib/languages/markdown";
+import { matchGroup } from "../../src/match-group.ts";
 import php from "highlight.js/lib/languages/php";
 import plaintext from "highlight.js/lib/languages/plaintext";
 import python from "highlight.js/lib/languages/python";
@@ -153,7 +154,7 @@ export function inline(
 				</a>,
 			);
 		else if (m[9] !== undefined && onFileLink !== undefined) {
-			const dest = fileDestination(m[10]!);
+			const dest = fileDestination(matchGroup(m, 10));
 			if (dest === null) addText(m[0]);
 			else
 				out.push(
@@ -410,6 +411,7 @@ function ruleEdges(line: string): number[] | null {
 	if (!/^[\s\u2500-\u257F]+$/.test(line) || !BOX_HORIZ.test(line)) return null;
 	const edges: number[] = [];
 	for (let i = 0; i < line.length; i++) {
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- i < line.length bounds the index
 		const ch = line[i]!;
 		if (BOX_ANY.test(ch) && !BOX_HORIZ.test(ch)) edges.push(i);
 	}
@@ -435,6 +437,7 @@ function boxTable(run: string[]): { head: string[] | null; rows: string[][] } | 
 	const body = (l: string) =>
 		BOX_VERT.test(l) &&
 		edges.every((e, i) =>
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- e < l.length is checked in the same expression
 			e < l.length && BOX_VERT.test(l[e]!)
 				? true
 				: i === edges.length - 1 && l.trimEnd().length <= e,
@@ -451,8 +454,10 @@ function boxTable(run: string[]): { head: string[] | null; rows: string[][] } | 
 			}
 			continue;
 		}
-		if (!body(run[i]!)) return null;
-		cur.push(run[i]!);
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- i < run.length bounds the index
+		const runLine = run[i]!;
+		if (!body(runLine)) return null;
+		cur.push(runLine);
 	}
 	if (cur.length > 0) bands.push(cur);
 	const cellsOf = (l: string) =>
@@ -470,6 +475,7 @@ function boxTable(run: string[]): { head: string[] | null; rows: string[][] } | 
 	// rows.
 	if (bands.length === 1) {
 		const rows: string[][] = [];
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- bands.length === 1 bounds the index
 		for (const l of bands[0]!) {
 			const cell = cellsOf(l);
 			const prev = rows[rows.length - 1];
@@ -484,7 +490,9 @@ function boxTable(run: string[]): { head: string[] | null; rows: string[][] } | 
 		return kept.length === 0 ? null : { head: null, rows: kept };
 	}
 	// With mid-rules the first band is the header row.
-	const head = cols(bands[0]!);
+	const headBand = bands[0];
+	if (headBand === undefined) return null;
+	const head = cols(headBand);
 	const rows = bands
 		.slice(1)
 		.map(cols)
@@ -597,6 +605,7 @@ function NoteAppendCard({
 		);
 	};
 
+	/* oxlint-disable typescript/no-non-null-assertion -- status "done" is only ever set together with setDone in the handlers above, so done is present when status is "done" */
 	return (
 		<div className="note-card">
 			<div className="note-card-head">
@@ -679,6 +688,7 @@ function NoteAppendCard({
 			{status === "error" && <p className="error">Couldn't write the note: {error}</p>}
 		</div>
 	);
+	/* oxlint-enable typescript/no-non-null-assertion */
 }
 
 // What a `note` fence card needs from its host: the caller's auth, the
@@ -725,6 +735,7 @@ export function Markdown({
 	};
 
 	while (i < lines.length) {
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- i < lines.length bounds the index
 		const line = lines[i]!;
 
 		// Fenced code — a run of 3+ backticks whose closer is at least
@@ -733,15 +744,17 @@ export function Markdown({
 		const fence = line.match(/^(`{3,})([^\n`]*)$/);
 		if (fence) {
 			flushPara();
-			const ticks = fence[1]!.length;
+			const ticks = matchGroup(fence, 1).length;
 			const info = (fence[2] ?? "").trim();
 			const codeLines: string[] = [];
 			const closing = new RegExp(`^\\\`{${ticks},}\\s*$`);
 			i++;
+			/* oxlint-disable typescript/no-non-null-assertion -- i < lines.length bounds the index in both tests */
 			while (i < lines.length && !closing.test(lines[i]!)) {
 				codeLines.push(lines[i]!);
 				i++;
 			}
+			/* oxlint-enable typescript/no-non-null-assertion */
 			const closed = i < lines.length;
 			if (closed) i++; // consume the closing fence
 			const body = labelsIn(codeLines.join("\n"), chipLabels);
@@ -785,11 +798,11 @@ export function Markdown({
 		const heading = line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/);
 		if (heading) {
 			flushPara();
-			const level = Math.min(heading[1]!.length + 1, 6);
+			const level = Math.min(matchGroup(heading, 1).length + 1, 6);
 			const Tag = (["h2", "h3", "h4", "h5", "h6"] as const)[level - 2] ?? "h2";
 			blocks.push(
 				<Tag key={key++} className="md-h">
-					{inline(heading[2]!, onFileLink, chips, chipLabels)}
+					{inline(matchGroup(heading, 2), onFileLink, chips, chipLabels)}
 				</Tag>,
 			);
 			i++;
@@ -808,12 +821,14 @@ export function Markdown({
 		if (/^\s*>/.test(line)) {
 			flushPara();
 			const quote: string[] = [];
+			/* oxlint-disable typescript/no-non-null-assertion -- i < lines.length bounds the index in both tests */
 			while (i < lines.length && /^\s*>/.test(lines[i]!)) {
 				quote.push(lines[i]!.replace(/^\s*>\s?/, ""));
 				i++;
 			}
+			/* oxlint-enable typescript/no-non-null-assertion */
 			const alert = ALERT_HEAD.exec(quote[0] ?? "");
-			const alertName = alert === null ? null : alert[1]!.toLowerCase();
+			const alertName = alert === null ? null : matchGroup(alert, 1).toLowerCase();
 			const kind: AlertKind | null =
 				alertName !== null && isAlertKind(alertName) ? alertName : null;
 			const body = kind === null ? quote : quote.slice(1);
@@ -862,18 +877,22 @@ export function Markdown({
 			if (BOX_HLINE.test(line)) {
 				flushPara();
 				i++;
+				/* oxlint-disable typescript/no-non-null-assertion -- i < lines.length bounds the index in both tests */
 				while (i < lines.length && (lines[i]!.trim() === "" || BOX_HLINE.test(lines[i]!))) {
 					i++;
 				}
+				/* oxlint-enable typescript/no-non-null-assertion */
 				blocks.push(<hr key={key++} className="md-hr" />);
 				continue;
 			}
 			const run: string[] = [];
 			let j = i;
+			/* oxlint-disable typescript/no-non-null-assertion -- j < lines.length bounds the index in both tests */
 			while (j < lines.length && BOX_ANY.test(lines[j]!)) {
 				run.push(lines[j]!);
 				j++;
 			}
+			/* oxlint-enable typescript/no-non-null-assertion */
 			if (run.length >= 2) {
 				flushPara();
 				const t = boxTable(run);
@@ -888,15 +907,18 @@ export function Markdown({
 			}
 		}
 
-		if (line.includes("|") && i + 1 < lines.length && TABLE_SEP.test(lines[i + 1]!)) {
+		const nextLine = lines[i + 1];
+		if (line.includes("|") && nextLine !== undefined && TABLE_SEP.test(nextLine)) {
 			flushPara();
 			const header = splitRow(line);
 			i += 2;
 			const rows: string[][] = [];
+			/* oxlint-disable typescript/no-non-null-assertion -- i < lines.length bounds the index in all three tests */
 			while (i < lines.length && lines[i]!.includes("|") && lines[i]!.trim() !== "") {
 				rows.push(splitRow(lines[i]!));
 				i++;
 			}
+			/* oxlint-enable typescript/no-non-null-assertion */
 			blocks.push(
 				<MdTable key={key++} head={header} rows={rows} onFileLink={onFileLink} chips={chips} chipLabels={chipLabels} />,
 			);
@@ -908,16 +930,18 @@ export function Markdown({
 		if (ITEM.test(line)) {
 			flushPara();
 			const items: ListItem[] = [];
+			/* oxlint-disable typescript/no-non-null-assertion -- i < lines.length bounds the index, and the while test just matched ITEM on that line */
 			while (i < lines.length && ITEM.test(lines[i]!)) {
 				const m = ITEM.exec(lines[i]!)!;
 				items.push({
-					depth: Math.floor(m[1]!.length / 2),
-					ordered: /^\d/.test(m[2]!),
+					depth: Math.floor(matchGroup(m, 1).length / 2),
+					ordered: /^\d/.test(matchGroup(m, 2)),
 					checked: m[3] === undefined ? null : m[3].toLowerCase() === "x",
-					text: m[4]!,
+					text: matchGroup(m, 4),
 				});
 				i++;
 			}
+			/* oxlint-enable typescript/no-non-null-assertion */
 			blocks.push(
 				<ListTree key={key++} items={items} onFileLink={onFileLink} chips={chips} chipLabels={chipLabels} />,
 			);
@@ -959,6 +983,7 @@ function ListTree({
 		const node: Node = { item, kids: [] };
 		const depth = Math.min(item.depth, path.length);
 		if (depth === 0) roots.push(node);
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- depth is clamped to path.length above, so depth - 1 is in bounds here
 		else path[depth - 1]!.kids.push(node);
 		path.length = depth;
 		path[depth] = node;

@@ -314,6 +314,7 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 					const refusal = refuse(
 						name,
 						"claim",
+						// oxlint-disable-next-line typescript/no-non-null-assertion -- leaseLive above requires leaseExpiresAt !== null
 						`desktop ${name} is controlled by ${rowHolderLabel(row)} until ${new Date(row.leaseExpiresAt!).toISOString()} — release or wait for expiry`,
 						holder,
 					);

@@ -154,6 +154,7 @@ function toSdkTool(definition: Exclude<Tool, { hosted: string }>) {
 		...(definition.toModelOutput !== undefined
 			? {
 					toModelOutput: async (options) =>
+						// oxlint-disable-next-line typescript/no-non-null-assertion -- the spread is guarded by definition.toModelOutput !== undefined; the closure loses that narrowing
 						toSdkToolOutput(await definition.toModelOutput!(options)),
 				}
 			: {}),

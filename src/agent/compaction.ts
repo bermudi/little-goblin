@@ -75,8 +75,11 @@ export interface CompactionStore {
 // exception — it halves the burst's own reply at a step edge, never the
 // user events.
 function exchangeComplete(detail: CompactionEvent[], boundaryIndex: number): boolean {
-	const boundary = detail[boundaryIndex]!.seq;
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- callers pass a boundaryIndex inside detail (the walk in chooseBoundary)
+	const boundaryEvent = detail[boundaryIndex]!;
+	const boundary = boundaryEvent.seq;
 	for (let j = boundaryIndex + 1; j < detail.length; j++) {
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- j < detail.length bounds the index
 		const e = detail[j]!;
 		if ((e.anchorSeq ?? e.seq) <= boundary) return false;
 	}
@@ -131,14 +134,16 @@ export function chooseBoundary(
 	detail: CompactionEvent[],
 	opts: ChooseBoundaryOpts,
 ): BoundaryChoice | null {
-	if (opts.beforeSeq !== null && opts.beforeSeq !== undefined) {
-		detail = detail.filter((e) => e.seq < opts.beforeSeq!);
+	const beforeSeq = opts.beforeSeq;
+	if (beforeSeq !== null && beforeSeq !== undefined) {
+		detail = detail.filter((e) => e.seq < beforeSeq);
 	}
 	if (detail.length < 2) return null;
 	// Grow the tail backward while it fits; each step re-checks exchange
 	// completeness, so an anchored response pulls its user message into
 	// the tail rather than being stranded.
 	let i = detail.length - 1;
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- detail.length >= 2 was checked above, so i is in bounds
 	let tailTokens = estimateMessageTokens(detail[i]!.message);
 	// Last complete cut whose tail fit the budget — the fallback when the
 	// walk's own cut folds nothing: one oversized exchange pulled whole
@@ -147,17 +152,18 @@ export function chooseBoundary(
 	let fitStart: number | null = null;
 	while (i > 0) {
 		const boundaryIndex = i - 1;
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- i starts at detail.length - 1 and only decreases while i > 0, so boundaryIndex is in bounds
+		const boundaryEvent = detail[boundaryIndex]!;
 		if (!exchangeComplete(detail, boundaryIndex)) {
 			i = boundaryIndex;
-			tailTokens += estimateMessageTokens(detail[boundaryIndex]!.message);
+			tailTokens += estimateMessageTokens(boundaryEvent.message);
 			continue;
 		}
 		if (tailTokens <= opts.tailTokenBudget) fitStart = i;
 		if (tailTokens >= opts.tailTokenBudget) break;
-		if (opts.previousBoundary !== null && detail[boundaryIndex]!.seq <= opts.previousBoundary)
-			break;
+		if (opts.previousBoundary !== null && boundaryEvent.seq <= opts.previousBoundary) break;
 		i = boundaryIndex;
-		tailTokens += estimateMessageTokens(detail[boundaryIndex]!.message);
+		tailTokens += estimateMessageTokens(boundaryEvent.message);
 	}
 	const cut = cutAt(detail, i - 1, opts);
 	// The #399 fallback: retry the cut at the last fitting position. Its
@@ -193,6 +199,7 @@ function splitBoundary(
 	headStart: number,
 	opts: ChooseBoundaryOpts,
 ): BoundaryChoice | null {
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- headStart is the walk position in chooseBoundary, inside detail
 	const trigger = detail[headStart]!;
 	// Only an unanchored user event heads an exchange; anything else is a
 	// loose end (a trailing unanswered question, malformed order) — leave
@@ -201,9 +208,11 @@ function splitBoundary(
 	// Exchange members: everything anchored to the trigger. Mid-turn
 	// steers are their own user events (unanchored) and stay in the tail.
 	let end = headStart;
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- end + 1 < detail.length bounds the index
 	while (end + 1 < detail.length && detail[end + 1]!.anchorSeq === trigger.seq) end++;
 	let exchangeTokens = 0;
 	for (let j = headStart; j <= end; j++) {
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- j <= end and end < detail.length bounds the index
 		exchangeTokens += estimateMessageTokens(detail[j]!.message);
 	}
 	if (exchangeTokens <= opts.tailTokenBudget) return null;
@@ -213,6 +222,7 @@ function splitBoundary(
 	let reply: CompactionEvent | null = null;
 	let replyParts = -1;
 	for (let j = headStart + 1; j <= end; j++) {
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- j <= end and end < detail.length bounds the index
 		const e = detail[j]!;
 		if (e.message.role !== "assistant") continue;
 		if (e.message.parts[0]?.type === "data-attachment") continue;
@@ -232,17 +242,22 @@ function splitBoundary(
 	// later exchanges — measured with the same part-level estimate.
 	let newerTokens = 0;
 	for (let j = end + 1; j < detail.length; j++) {
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- j < detail.length bounds the index
 		newerTokens += estimateMessageTokens(detail[j]!.message);
 	}
 	const suffixTokens = (part: number): number => {
 		let tokens = 0;
-		for (let p = part; p < parts.length; p++) tokens += estimatePartTokens(parts[p]!);
+		for (let p = part; p < parts.length; p++) {
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- p < parts.length bounds the index
+			tokens += estimatePartTokens(parts[p]!);
+		}
 		return tokens;
 	};
 	// Forward progress: a re-split of the same event must fold strictly
 	// more than the previous row did — a larger part index.
 	const resplit =
 		opts.previousBoundary === trigger.seq && opts.previousSplit?.seq === reply.seq;
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- resplit is only true when previousSplit matched, so it is present
 	const candidates = resplit ? stepStarts.filter((p) => p > opts.previousSplit!.part) : stepStarts;
 	if (candidates.length === 0) return null;
 	// Smallest edge whose suffix fits — the least prefix folded that
@@ -250,8 +265,8 @@ function splitBoundary(
 	// over, keep the last step-start anyway: maximum folding while the
 	// final step stays verbatim.
 	const part =
-		candidates.find((p) => suffixTokens(p) + newerTokens <= opts.tailTokenBudget) ??
-		candidates[candidates.length - 1]!;
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- candidates.length === 0 returned just above
+		candidates.find((p) => suffixTokens(p) + newerTokens <= opts.tailTokenBudget) ?? candidates[candidates.length - 1]!;
 	// The guards every cut passes. The boundary must advance past the
 	// previous row (the equal case is the re-split handled above); the
 	// folded span — events through the trigger plus the folded prefix —
@@ -269,11 +284,16 @@ function splitBoundary(
 	let spanTokens = 0;
 	if (!resplit) {
 		for (let j = spanStart; j < replyIndex; j++) {
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- j < replyIndex and replyIndex is a found index in detail
 			spanTokens += estimateMessageTokens(detail[j]!.message);
 		}
 	}
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- resplit is only true when previousSplit matched, so it is present
 	const prefixStart = resplit ? opts.previousSplit!.part : 0;
-	for (let p = prefixStart; p < part; p++) spanTokens += estimatePartTokens(parts[p]!);
+	for (let p = prefixStart; p < part; p++) {
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- p < part and part is a step-start index into parts
+		spanTokens += estimatePartTokens(parts[p]!);
+	}
 	if (spanTokens < (opts.minSpanTokens ?? 500)) return null;
 	return { boundarySeq: trigger.seq, split: { seq: reply.seq, part } };
 }
@@ -284,7 +304,9 @@ function cutAt(
 	opts: { previousBoundary: number | null; minSpanTokens?: number },
 ): number | null {
 	if (boundaryIndex < 0) return null;
-	const boundary = detail[boundaryIndex]!.seq;
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- callers pass a boundaryIndex inside detail, and boundaryIndex >= 0 was checked above
+	const boundaryEvent = detail[boundaryIndex]!;
+	const boundary = boundaryEvent.seq;
 	if (opts.previousBoundary !== null && boundary <= opts.previousBoundary) return null;
 	// The floor gates the delta since the previous boundary — counting
 	// from index 0 would fold already-compacted bulk into it and let a
@@ -296,6 +318,7 @@ function cutAt(
 			: detail.findIndex((e) => e.seq === opts.previousBoundary) + 1;
 	let spanTokens = 0;
 	for (let j = spanStart; j <= boundaryIndex; j++) {
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- j <= boundaryIndex bounds the index
 		spanTokens += estimateMessageTokens(detail[j]!.message);
 	}
 	if (spanTokens < (opts.minSpanTokens ?? 500)) return null;
@@ -639,6 +662,7 @@ export async function runCompaction(
 	if (!resplit && prevSplit !== null) {
 		const idx = span.findIndex((e) => e.seq === prevSplit.seq);
 		if (idx >= 0) {
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- idx >= 0 is a found index in span
 			const whole = span[idx]!;
 			span = span.map((e, i) =>
 				i === idx
@@ -659,8 +683,10 @@ export async function runCompaction(
 		split === null || splitIndex < 0
 			? null
 			: {
+					/* oxlint-disable typescript/no-non-null-assertion -- splitIndex >= 0 is a found index in detail (checked in the condition above) */
 					...detail[splitIndex]!.message,
 					parts: detail[splitIndex]!.message.parts.slice(prefixStart, split.part),
+					/* oxlint-enable typescript/no-non-null-assertion */
 				};
 	const tokensBefore =
 		span.reduce((sum, e) => sum + estimateMessageTokens(e.message), 0) +
@@ -707,9 +733,11 @@ export async function runCompaction(
 	const keptEvents = split === null
 		? detail.slice(boundaryIndex + 1)
 		: detail.slice(splitIndex, splitIndex + 1);
-	const keptParts = split === null
-		? keptEvents.flatMap((e) => e.message.parts)
-		: detail[splitIndex]!.message.parts.slice(split.part);
+	const keptParts =
+		split === null
+			? keptEvents.flatMap((e) => e.message.parts)
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- split is set, so splitIndex is its found index in detail
+			: detail[splitIndex]!.message.parts.slice(split.part);
 	const keptText = keptParts.find((p) => p.type === "text");
 	const keptExcerpt = keptText?.type === "text"
 		? keptText.text.replace(/\s+/g, " ").trim().slice(0, 200)
@@ -717,6 +745,7 @@ export async function runCompaction(
 	const foldedEvents =
 		prefixMessage === null
 			? span
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- prefixMessage is only non-null when split is set (see its construction above)
 			: [...span, { seq: split!.seq, anchorSeq: boundarySeq, message: prefixMessage }];
 	const prefixContext: PrefixCallContext = {
 		foldedText: serializeSpan(foldedEvents, SUMMARY_TOOL_RESULT_CHARS),
@@ -880,6 +909,7 @@ export async function runCompaction(
 	// suffix continues mid-turn with no frame for what came before it.
 	if (split !== null && prefixMessage !== null) {
 		opts.assertAuthority?.();
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- boundaryIndex is the chosen boundary's index in detail, inside the array
 		const triggerEvent = detail[boundaryIndex]!;
 		const checkpointBody =
 			"Create a concise checkpoint of the user's request and the progress shown above, in the operator's dominant language. This checkpoint will be placed before the later messages so the turn can continue with the necessary context.\n\n" +
@@ -956,6 +986,7 @@ export async function runCompaction(
 						? []
 						: [
 								serializeEvent({
+									// oxlint-disable-next-line typescript/no-non-null-assertion -- prefixMessage is only non-null when split is set (see its construction above)
 									seq: split!.seq,
 									anchorSeq: boundarySeq,
 									message: prefixMessage,

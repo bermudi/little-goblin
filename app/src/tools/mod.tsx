@@ -143,6 +143,7 @@ function faceFor(
       return {
         face:
           view.done(part.input, part.output) ??
+          // oxlint-disable-next-line typescript/no-non-null-assertion -- genericView.done always returns a face (see generic.tsx)
           genericView.done(part.input, part.output)!,
         stateLabel: null,
       };
@@ -277,6 +278,7 @@ function plural(n: number, noun: string): string {
 export function activitySummary(
   parts: readonly (ToolUIPart | DynamicToolUIPart)[],
 ): string {
+  // oxlint-disable-next-line typescript/no-non-null-assertion -- parts.length === 1 bounds index 0
   if (parts.length === 1) return partSummaryLine(parts[0]!);
   const counts = new Map<string, number>();
   for (const p of parts) {

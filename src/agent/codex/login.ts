@@ -95,6 +95,7 @@ function jwtPayload(token: string): Record<string, unknown> | null {
 	const parts = token.split(".");
 	if (parts.length !== 3) return null;
 	try {
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- parts.length === 3 was checked above
 		const parsed: unknown = JSON.parse(Buffer.from(parts[1]!, "base64url").toString("utf8"));
 		return isObject(parsed) ? parsed : null;
 	} catch {

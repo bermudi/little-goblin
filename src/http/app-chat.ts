@@ -33,6 +33,7 @@ import { TOOLS_PART } from "../agent/tool-declarations.ts";
 import { INSERTS_PART } from "../agent/turn-inserts.ts";
 import { HANDOVER_OPERATOR_PART, HANDOVER_PART, HANDOVER_STOP_PART, HANDOVER_WORK_PART, isHandoverCard } from "../handover-message.ts";
 import { isObject } from "../narrow.ts";
+import { matchGroup } from "../match-group.ts";
 
 const conversationIdSchema = z
 	.string()
@@ -344,7 +345,7 @@ export async function handleChatRoute(
 		if (req.method !== "POST") {
 			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
 		}
-		const lane = botRoll === null ? appLane() : botLane(botRoll[1]!);
+		const lane = botRoll === null ? appLane() : botLane(matchGroup(botRoll, 1));
 		if (botRoll !== null && lane.current() === null) return noBot();
 		const outcome = rollLaneNow(deps, lane);
 		if (outcome.kind === "busy") {
@@ -410,13 +411,14 @@ export async function handleChatRoute(
 				{ status: 503, headers: { ...NO_STORE, "retry-after": "30" } },
 			);
 		}
+		const push = deps.push;
 		const notifyUnwatched =
-			deps.push === undefined
+			push === undefined
 				? undefined
 				: async (done: TurnDone) => {
 						if (!runtime.turnHadWatchersAtEnd(convId)) {
 							if (conv === null) throw new Error(`conversation ${convId} disappeared`);
-							await deps.push!.notifyDone(conv, done, "foreground");
+							await push.notifyDone(conv, done, "foreground");
 						}
 					};
 		const media = {
@@ -473,6 +475,7 @@ export async function handleChatRoute(
 			return Response.json({ submitted: true }, { status: 202, headers: NO_STORE });
 		}
 
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- the body schema refine rejects a missing message at parse time above
 		const message = toMessage(parsed.data.message!);
 		message.parts.push({ type: HANDOVER_OPERATOR_PART, data: randomUUID() });
 
@@ -532,6 +535,7 @@ export async function handleChatRoute(
 						return Response.json({ error: FILE_PART_REFUSAL }, { status: 422, headers: NO_STORE });
 					}
 					used.add(at);
+					// oxlint-disable-next-line typescript/no-non-null-assertion -- at === -1 returned just above, so at is a found index in storedParts
 					message.parts[i] = { ...storedParts[at]! };
 				}
 			}

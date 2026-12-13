@@ -131,10 +131,11 @@ export function buildRecallQuery(history: Message[]): string {
 		if (t !== "") texts.push({ role: m.role, text: t.slice(0, 1000) });
 	}
 	if (texts.length === 0) return "";
-	const newest = texts[texts.length - 1]!;
-	let query = newest.text;
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- texts.length === 0 returned just above
+	let query = texts[texts.length - 1]!.text;
 	let budget = MAX_QUERY_CHARS - query.length;
 	for (let i = texts.length - 2; i >= 0 && budget > 0; i--) {
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- i counts down from texts.length - 2 to 0
 		const t = texts[i]!;
 		const chunk = t.text.slice(-Math.min(t.text.length, budget));
 		query = `${chunk}\n${query}`;
@@ -420,6 +421,7 @@ export function activeExchangeExcluded(
 ): boolean {
 	let boundary = -1;
 	for (let i = 0; i < entries.length; i++) {
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- i < entries.length bounds the index
 		if (isExchangeBoundary(entries[i]!, elig.summarySeq)) boundary = i;
 	}
 	return entries
@@ -433,6 +435,7 @@ export function retentionSourceFrom(
 ): RetentionSource {
 	let lastAsstIndex = -1;
 	for (let i = 0; i < entries.length; i++) {
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- i < entries.length bounds the index
 		if (isExchangeBoundary(entries[i]!, elig.summarySeq)) lastAsstIndex = i;
 	}
 	const userTexts: string[] = [];
@@ -440,6 +443,7 @@ export function retentionSourceFrom(
 	const priorParts: string[] = [];
 	let sawProgram = false;
 	for (let i = 0; i < entries.length; i++) {
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- i < entries.length bounds the index
 		const e = entries[i]!;
 		if (e.seq === elig.summarySeq) continue;
 		if (!elig.eligibleSeqs.has(e.seq)) continue;

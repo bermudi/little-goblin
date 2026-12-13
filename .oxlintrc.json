@@ -15,7 +15,7 @@
 		"import/consistent-type-specifier-style": "error",
 		"typescript/consistent-type-imports": "error",
 		"typescript/no-confusing-non-null-assertion": "error",
-		"typescript/no-non-null-assertion": "off", // #1100: temporarily off
+		"typescript/no-non-null-assertion": "error",
 		"typescript/no-unnecessary-type-assertion": "error",
 		"typescript/no-unsafe-argument": "error",
 		"typescript/no-unsafe-assignment": "error",
@@ -151,6 +151,7 @@
 				"typescript/no-unsafe-return": "off",
 				"typescript/no-unsafe-type-assertion": "off",
 				"typescript/unbound-method": "off",
+				"typescript/no-non-null-assertion": "off",
 				"typescript/only-throw-error": "off",
 				"typescript/consistent-type-imports": "off",
 				"import/consistent-type-specifier-style": "off",

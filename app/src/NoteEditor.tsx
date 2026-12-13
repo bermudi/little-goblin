@@ -609,6 +609,7 @@ const NoteEditor = forwardRef<
 			await flight;
 		}
 		if (blocked() || savingRef.current) return false;
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- blocked() just returned false, which requires editorRef.current to be set
 		return editorRef.current!.action(getMarkdown()) === baselineRef.current;
 	}
 

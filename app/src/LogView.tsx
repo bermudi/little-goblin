@@ -69,9 +69,11 @@ function toRows(lines: LogTailItem[], fold: boolean): Row[] {
 	const rows: Row[] = [];
 	let i = 0;
 	while (i < lines.length) {
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- i < lines.length bounds the index
 		const first = lines[i]!;
 		let j = i + 1;
 		if (fold && (first.level === "debug" || first.level === "info")) {
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- j < lines.length bounds the index
 			while (j < lines.length && lines[j]!.level === first.level && lines[j]!.msg === first.msg)
 				j++;
 		}
@@ -186,7 +188,10 @@ function GroupRows({
 	open: ReadonlySet<string>;
 	onToggle: (id: string) => void;
 }) {
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- a group row is only built from more than one line (see toRows)
 	const newest = row.lines[row.lines.length - 1]!;
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- a group row is only built from more than one line (see toRows)
+	const firstLine = row.lines[0]!;
 	const isOpen = open.has(row.id);
 	return (
 		<>
@@ -195,7 +200,7 @@ function GroupRows({
 				now={now}
 				open={isOpen}
 				onToggle={() => onToggle(row.id)}
-				repeat={{ count: row.lines.length, first: row.lines[0]!.ts }}
+				repeat={{ count: row.lines.length, first: firstLine.ts }}
 			/>
 			{isOpen &&
 				[...row.lines].reverse().map((l, k) => {

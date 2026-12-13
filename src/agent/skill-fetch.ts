@@ -18,6 +18,7 @@
 // confirmed on the preview card.
 
 import { createHash } from "node:crypto";
+import { beforeFirst } from "../before-first.ts";
 import {
 	lstatSync,
 	mkdirSync,
@@ -38,6 +39,7 @@ import { durableWriteBytes, durableWriteFile } from "../durable.ts";
 import { NAME_RE as SKILL_NAME_RE, parseSkill, readHead } from "./skills.ts";
 import type { CachedSkillDescriptor } from "../skill-part.ts";
 import { paths } from "../home-layout.ts";
+import { matchGroup } from "../match-group.ts";
 import { after } from "../timing.ts";
 import { isErrno } from "../errno.ts";
 
@@ -95,7 +97,8 @@ export function normalizeGithubSkillUrl(raw: string): GithubSkillSource | null {
 		return null;
 	}
 	if (url.protocol !== "https:") return null;
-	const head = url.pathname.split("#")[0]!.split("?")[0]!;
+	const noHash = beforeFirst(url.pathname, "#");
+	const head = beforeFirst(noHash, "?");
 	const segments = cleanSegments(head);
 	if (segments === null || segments.length < 2) return null;
 	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- length check above guarantees at least two segments
@@ -438,7 +441,7 @@ function parseListing(text: string): TarEntry[] {
 		if (!Number.isSafeInteger(size) || size < 0) {
 			throw new SkillFetchError(`tar listing size out of range: ${m[2]}`, "invalid");
 		}
-		let raw = m[3]!;
+		let raw = matchGroup(m, 3);
 		const link = m[1] === "l" || m[1] === "h";
 		if (m[1] === "l") {
 			const separator = raw.lastIndexOf(" -> ");
@@ -511,7 +514,7 @@ function preflight(entries: TarEntry[], source: GithubSkillSource): Preflight {
 		if (e.path.startsWith("/")) {
 			throw new SkillFetchError(`absolute path in tarball: ${e.path.slice(0, 80)}`, "invalid");
 		}
-		const top = e.path.split("/")[0]!;
+		const top = beforeFirst(e.path, "/");
 		if (!safeSegment(top)) {
 			throw new SkillFetchError(
 				`unsafe top-level entry in tarball: ${top.slice(0, 80)}`,
@@ -526,7 +529,9 @@ function preflight(entries: TarEntry[], source: GithubSkillSource): Preflight {
 			);
 		}
 	}
-	const member = prefix! + (source.dir === "" ? "" : `/${source.dir}`);
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- the empty listing threw above, so the loop ran and its first pass set prefix or threw
+	const root = prefix!;
+	const member = root + (source.dir === "" ? "" : `/${source.dir}`);
 
 	let declaredSkillBytes = 0;
 	let declaredFiles = 0;
@@ -597,7 +602,7 @@ function preflight(entries: TarEntry[], source: GithubSkillSource): Preflight {
 		);
 	}
 	return {
-		prefix: prefix!,
+		prefix: root,
 		member,
 		declaredSkillBytes,
 		declaredFiles,
@@ -815,11 +820,13 @@ async function sizeCapped(
 			}
 			if (signal.aborted) throw deadline;
 			if (done) break;
+			/* oxlint-disable typescript/no-non-null-assertion -- a read that is not done always carries a value */
 			total += value!.byteLength;
 			if (total > cap) {
 				throw new SkillFetchError(`download exceeds the ${cap}-byte cap`, "oversized");
 			}
 			chunks.push(value!);
+			/* oxlint-enable typescript/no-non-null-assertion */
 		}
 	} finally {
 		signal.removeEventListener("abort", onAbort);

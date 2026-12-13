@@ -791,9 +791,11 @@ function archiveLegacyJobs(db: Database): number {
 	const before =
 		jobs === null
 			? 0
-			: db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM legacy_jobs_recovery").get()!.n;
+			: // oxlint-disable-next-line typescript/no-non-null-assertion -- an aggregate COUNT(*) always returns one row
+				db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM legacy_jobs_recovery").get()!.n;
 	db.exec("CREATE TABLE IF NOT EXISTS legacy_jobs_recovery AS SELECT * FROM jobs WHERE 0");
 	db.exec("INSERT INTO legacy_jobs_recovery SELECT * FROM jobs");
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- an aggregate COUNT(*) always returns one row
 	const after = db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM legacy_jobs_recovery").get()!.n;
 	const archived = after - before;
 	log.info("legacy jobs archived without activating", {

@@ -1,5 +1,6 @@
 import type { LanguageModelMiddleware } from "ai";
 import { isObject } from "../narrow.ts";
+import { matchGroup } from "../match-group.ts";
 
 // api.z.ai's Responses endpoint streams chain-of-thought as
 // `response.reasoning_text.*` events — the spec's raw-CoT arm (OpenAI
@@ -91,7 +92,8 @@ function zaiReasoningRewrite(): TransformStream<Uint8Array, Uint8Array> {
 			let idx: number;
 			while ((idx = buf.search(/\r?\n\r?\n/)) !== -1) {
 				const block = buf.slice(0, idx);
-				const sep = buf.match(/\r?\n\r?\n/)![0];
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- idx >= 0 means this same regex just matched in buf
+				const sep = matchGroup(buf.match(/\r?\n\r?\n/)!, 0);
 				buf = buf.slice(idx + sep.length);
 				controller.enqueue(encoder.encode(`${rewriteEvent(block)}${sep}`));
 			}

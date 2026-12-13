@@ -71,9 +71,8 @@ function tokenExpiryS(token: string): number | null {
 	const parts = token.split(".");
 	if (parts.length !== 3) return null;
 	try {
-		const payload: unknown = JSON.parse(
-			Buffer.from(parts[1]!, "base64url").toString("utf8"),
-		);
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- parts.length === 3 was checked above
+		const payload: unknown = JSON.parse(Buffer.from(parts[1]!, "base64url").toString("utf8"));
 		return isObject(payload) && typeof payload.exp === "number" ? payload.exp : null;
 	} catch {
 		return null;

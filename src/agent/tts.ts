@@ -740,6 +740,7 @@ export async function synthesizeSpeech(
 			while (!failed && next < chunks.length) {
 				const i = next++;
 				try {
+					// oxlint-disable-next-line typescript/no-non-null-assertion -- i was just incremented from next, which the while condition bounds by chunks.length
 					const synthesized = await synthesize(chunks[i]!, options);
 					if (failed) return;
 					audio[i] = await remux(synthesized);

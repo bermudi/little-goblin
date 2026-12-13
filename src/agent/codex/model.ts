@@ -265,9 +265,10 @@ function scopedPrompt(prompt: LanguageModelV4Prompt, scope: string, drops: Drops
 		// cipherless part (a summary concluded before its item finished)
 		// replays when a sibling of the same item carries the cipher.
 		const cipherItems = new Set(
-			mapped
-				.filter((m) => m.part.type === "reasoning" && hasCipher(m.meta) && m.meta?.itemId !== undefined)
-				.map((m) => m.meta!.itemId),
+			mapped.flatMap((m) => {
+				const itemId = m.meta?.itemId;
+				return m.part.type === "reasoning" && hasCipher(m.meta) && itemId !== undefined ? [itemId] : [];
+			}),
 		);
 		const content: Part[] = [];
 		for (const { part, options, meta } of mapped) {

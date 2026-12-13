@@ -401,6 +401,7 @@ export class MemoryQueue {
 		const row = this.db
 			.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM memory_outbox WHERE state = 'deleting'")
 			.get();
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- an aggregate COUNT(*) always returns one row
 		return row!.n;
 	}
 

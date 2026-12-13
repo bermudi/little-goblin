@@ -196,12 +196,15 @@ export function mergeTranscript(
     const sameOrder =
       current.length === history.length &&
       current.every(
+        // oxlint-disable-next-line typescript/no-non-null-assertion -- sameOrder has already checked current.length === history.length, so i is in bounds
         (m, i) => m.id === history[i]!.id && m.role === history[i]!.role,
       );
     if (!sameOrder) return history;
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- sameOrder above proved the lengths equal and returned otherwise, so i is in bounds
     const merged = current.map((message, i) =>
       JSON.stringify(message) === JSON.stringify(history[i])
         ? message
+        // oxlint-disable-next-line typescript/no-non-null-assertion -- i is in bounds (see the sameOrder length check above)
         : history[i]!,
     );
     return merged.every((message, i) => message === current[i])
@@ -1460,6 +1463,7 @@ function Chat({
                         setSendFailure(null);
                         const lastUserIndex = messages.map((item) => item.role).lastIndexOf("user");
                         if (lastUserIndex < 0) return;
+                        // oxlint-disable-next-line typescript/no-non-null-assertion -- lastUserIndex is a found index (checked >= 0 just above), so it is in bounds
                         follow.followReply(messages[lastUserIndex]!.id);
                         setMessages(messages.slice(0, lastUserIndex + 1));
                         turnStore.dispatch({ type: "send" });

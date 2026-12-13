@@ -18,6 +18,7 @@ import type {
 	AppNoteVersionList,
 } from "./app-wire.ts";
 import { versionedJson } from "./live-version.ts";
+import { matchGroup } from "../match-group.ts";
 
 const noteCreateBody: z.ZodType<AppNoteCreate> = z.strictObject({
 	title: z.string().trim().min(1).max(200),
@@ -132,7 +133,7 @@ function ifMatchRev(req: Request): number | null {
 	if (header === null) return null;
 	const m = header.trim().match(/^(?:W\/)?"(\d+)"$/);
 	if (m === null) return null;
-	const rev = Number.parseInt(m[1]!, 10);
+	const rev = Number.parseInt(matchGroup(m, 1), 10);
 	return Number.isSafeInteger(rev) ? rev : null;
 }
 
@@ -278,11 +279,12 @@ export async function handleNotesRoute(
 				{ status: 422, headers: NO_STORE },
 			);
 		}
-		const note = deps.notes.get(noteRewriteMatch[1]!);
+		const note = deps.notes.get(matchGroup(noteRewriteMatch, 1));
 		if (note === null) {
 			return Response.json({ error: "no such note" }, { status: 404, headers: NO_STORE });
 		}
 		if (note.archivedAt !== null) {
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- noteError always responds to a NoteInputError (see noteError above)
 			return noteError(new NoteInputError("note is archived"))!;
 		}
 		const replacement = await deps.rewriteNote(note.id, parsed.data, req.signal);
@@ -305,8 +307,8 @@ export async function handleNotesRoute(
 		}
 		try {
 			const note = deps.notes.restore(
-				noteRestoreMatch[1]!,
-				Number.parseInt(noteRestoreMatch[2]!, 10),
+				matchGroup(noteRestoreMatch, 1),
+				Number.parseInt(matchGroup(noteRestoreMatch, 2), 10),
 				expectedRev,
 			);
 			return noteResponse(note);
@@ -322,21 +324,23 @@ export async function handleNotesRoute(
 		if (req.method !== "GET") {
 			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
 		}
-		const [, id, revision] = noteEditsMatch;
+		const revision = noteEditsMatch[2];
 		const before = url.searchParams.get("before");
 		const parsed = z.coerce.number().int().positive().optional().safeParse(revision ?? before ?? undefined);
 		if (!parsed.success) {
 			return Response.json({ error: "invalid note revision" }, { status: 422, headers: NO_STORE });
 		}
 		if (revision !== undefined) {
-			const edit = deps.notes.getEdit(id!, parsed.data!);
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- parsed.success was checked above and revision (the parse input here) is defined, so data is a number
+			const revisionNum = parsed.data!;
+			const edit = deps.notes.getEdit(matchGroup(noteEditsMatch, 1), revisionNum);
 			if (edit === null) {
 				return Response.json({ error: "no recorded edit" }, { status: 404, headers: NO_STORE });
 			}
 			return Response.json(edit, { headers: NO_STORE });
 		}
 		try {
-			return Response.json(deps.notes.listEdits(id!, parsed.data), { headers: NO_STORE });
+			return Response.json(deps.notes.listEdits(matchGroup(noteEditsMatch, 1), parsed.data), { headers: NO_STORE });
 		} catch (err) {
 			const res = noteError(err);
 			if (res !== null) return res;
@@ -351,8 +355,8 @@ export async function handleNotesRoute(
 		}
 		try {
 			const version = deps.notes.getVersion(
-				noteVersionMatch[1]!,
-				Number.parseInt(noteVersionMatch[2]!, 10),
+				matchGroup(noteVersionMatch, 1),
+				Number.parseInt(matchGroup(noteVersionMatch, 2), 10),
 			);
 			if (version === null) {
 				return Response.json({ error: "no such version" }, { status: 404, headers: NO_STORE });
@@ -373,7 +377,7 @@ export async function handleNotesRoute(
 		}
 		try {
 			const body: AppNoteVersionList = {
-				versions: deps.notes.listVersions(noteVersionsMatch[1]!),
+				versions: deps.notes.listVersions(matchGroup(noteVersionsMatch, 1)),
 			};
 			return Response.json(body, { headers: NO_STORE });
 		} catch (err) {
@@ -404,7 +408,7 @@ export async function handleNotesRoute(
 			);
 		}
 		try {
-			const note = deps.notes.append(noteAppendMatch[1]!, parsed.data.text, "append");
+			const note = deps.notes.append(matchGroup(noteAppendMatch, 1), parsed.data.text, "append");
 			return noteResponse(note);
 		} catch (err) {
 			const res = noteError(err);
@@ -415,7 +419,7 @@ export async function handleNotesRoute(
 
 	const noteMatch = path.match(/^\/api\/app\/notes\/([^/]+)$/);
 	if (noteMatch) {
-		const noteId = noteMatch[1]!;
+		const noteId = matchGroup(noteMatch, 1);
 		if (req.method === "GET") {
 			const note = deps.notes.get(noteId);
 			if (note === null) {
@@ -467,10 +471,12 @@ export async function handleNotesRoute(
 				);
 			}
 			if (rev !== note.rev) {
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- noteError always responds to a NoteConflictError (see noteError above)
 				return noteError(new NoteConflictError(note))!;
 			}
 			expectedRev = rev;
 			if (note.archivedAt !== null) {
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- noteError always responds to a NoteInputError (see noteError above)
 				return noteError(new NoteInputError("note is archived"))!;
 			}
 		}

@@ -15,6 +15,7 @@ export function makeAppRollDestination(db: Database): (conversationId: string) =
 			ORDER BY latest.main_ordinal DESC LIMIT 1
 		), ?1) END AS conversation_id
 	`);
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- the SELECT above has no FROM clause, so it always returns exactly one row
 	return (conversationId) => qDestination.get(conversationId)!.conversation_id;
 }
 

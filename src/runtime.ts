@@ -1,6 +1,6 @@
 
 import { randomUUID } from "node:crypto";
-import { HANDOVER_PART, HANDOVER_WORK_PART, isHandoverCard } from "./handover-message.ts";
+import { isHandoverCard } from "./handover-message.ts";
 import type { Tools } from "./tool.ts";
 import type { Message, MessageChunk } from "./message.ts";
 import { isClaudeStep, type ClaudeEngine, type ClaudeStep } from "./agent/claude-code/mod.ts";
@@ -20,6 +20,7 @@ import {
 	type ToolChange,
 } from "./agent/tool-declarations.ts";
 import { INSERTS_PART } from "./agent/turn-inserts.ts";
+import { compactionSummaryId } from "./tags.ts";
 import { PendingInputs, type PendingInput, type PendingInputMode } from "./pending-input.ts";
 import { type Bump, runFence } from "./fence.ts";
 import { log } from "./log.ts";
@@ -653,6 +654,7 @@ export class Runtime {
 					step: prefixStep,
 					store: this.deps.store,
 					tools: lastTurn.tools,
+					sources: this.sources,
 					...(lastTurn.hydratedModelOutputTools !== undefined
 						? { hydratedModelOutputTools: lastTurn.hydratedModelOutputTools }
 						: {}),
@@ -1069,16 +1071,6 @@ export class Runtime {
 		const { convId, turns, sink, snapshot, recovery } = a;
 		const { conv, epoch } = snapshot;
 		const delivery = sinkDelivery(sink, a.checkAuthority);
-		const origins = new Set<string>();
-		if (snapshot.entries.some((entry) =>
-			entry.message.parts.some((part) => part.type === "data-attachment"),
-		)) origins.add("attachment");
-		if (snapshot.entries.some((entry) =>
-			entry.message.parts.some((part) =>
-				part.type === HANDOVER_PART || part.type === HANDOVER_WORK_PART,
-			),
-		)) origins.add("handover");
-		if (origins.size > 0) this.sources.markConversation(convId, [...origins]);
 		const steerGate = { armed: false };
 		let stepRules: StepRules | null = null;
 		const auth = openToolAuthority({
@@ -1202,38 +1194,7 @@ export class Runtime {
 		const { convId, snapshot } = a;
 		const { step, tools } = seams;
 		const { entries } = snapshot;
-		if (!this.sources.isMarked(convId)) {
-			for (const entry of entries) {
-				if (!this.sources.historyTrusted(convId, entry.seq)) {
-					this.sources.markConversation(convId, ["history:unknown"]);
-					break;
-				}
-			}
-		}
-		for (const recall of [...a.progress.memory.prior, ...(a.progress.memory.current === null ? [] : [a.progress.memory.current])]) {
-			if (recall.content.trim() === "") continue;
-			if (recall.sourceIds.length === 0) {
-				this.sources.markConversation(convId, ["memory:unknown"]);
-				continue;
-			}
-			for (const sourceId of recall.sourceIds) {
-				const source = this.sources.lookupKey("memory", sourceId);
-				if (source.trust === "untrusted") {
-					this.sources.markConversation(convId, [`memory:${sourceId}`, ...source.origins]);
-				}
-			}
-		}
 		const compaction = this.deps.store.getCompaction(convId);
-		if (compaction !== null) {
-			const source = this.sources.lookup(
-				"prompt",
-				`compaction:${convId}:${compaction.boundarySeq}`,
-				compaction.summary,
-			);
-			if (source.trust === "untrusted") {
-				this.sources.markConversation(convId, [`compaction:${compaction.boundarySeq}`, ...source.origins]);
-			}
-		}
 		const ctx: ViewContext = {
 			convId,
 			modelRef: stepModelRef(step),
@@ -1249,6 +1210,23 @@ export class Runtime {
 					this.sources.markConversation(convId, [`${kind}:${key}`, ...source.origins]);
 				}
 			},
+			onSourceKey: (kind, key) => {
+				const source = this.sources.lookupKey(kind, key);
+				if (source.trust === "untrusted") {
+					this.sources.markConversation(convId, [`${kind}:${key}`, ...source.origins]);
+				}
+			},
+			markUntrustedInput: (origins) => this.sources.markConversation(convId, origins),
+			historyTrusted: (conversationId, seq) => this.sources.historyTrusted(conversationId, seq),
+			...(compaction !== null
+				? {
+						summarySource: {
+							id: compactionSummaryId(compaction.boundarySeq),
+							key: `compaction:${convId}:${compaction.boundarySeq}`,
+							bytes: compaction.summary,
+						},
+					}
+				: {}),
 		};
 		const toolHistory = this.deps.store.toolHistoryEntries(convId);
 		const changes = storedToolChanges(toolHistory, convId).map(({ change }) => change);

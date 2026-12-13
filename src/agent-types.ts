@@ -190,18 +190,16 @@ export function agentChildSystemPrompt(
 	conv: Conversation,
 	typeDir: string,
 	load: (dir: string) => Map<string, AgentType> = loadAgentTypes,
-	sources?: SourceStore,
+	sources: SourceStore,
 ): { text: string; sources: string[] } {
 	if (conv.agentType === null) {
 		throw new Error(`conversation ${conv.id} has no agent type — not a child`);
 	}
 	const frozen = store.promptSnapshot(conv.id);
 	if (frozen !== null) {
-		if (sources !== undefined) {
-			const source = sources.lookup("prompt", `snapshot:${conv.id}`, frozen.text);
-			if (source.trust === "untrusted") {
-				sources.markConversation(conv.id, [`prompt:snapshot:${conv.id}`, ...source.origins]);
-			}
+		const source = sources.lookup("prompt", `snapshot:${conv.id}`, frozen.text);
+		if (source.trust === "untrusted") {
+			sources.markConversation(conv.id, [`prompt:snapshot:${conv.id}`, ...source.origins]);
 		}
 		return frozen;
 	}
@@ -211,14 +209,14 @@ export function agentChildSystemPrompt(
 			`agent type "${conv.agentType}" (child ${conv.id}) no longer exists — restore ${join(typeDir, `${conv.agentType}.md`)} or stop the child`,
 		);
 	}
-	if (sources !== undefined && type.sourcePath !== undefined && type.sourceBytes !== undefined) {
+	if (type.sourcePath !== undefined && type.sourceBytes !== undefined) {
 		const source = sources.lookup("prompt", type.sourcePath, type.sourceBytes);
 		if (source.trust === "untrusted") {
 			sources.markConversation(conv.id, [`agent-type:${type.name}`, ...source.origins]);
 		}
 	}
 	const built = { text: type.systemPrompt, sources: [`agent-type:${type.name}`] };
-	sources?.recordWrite("prompt", `snapshot:${conv.id}`, built.text, conv.id);
+	sources.recordWrite("prompt", `snapshot:${conv.id}`, built.text, conv.id);
 	store.savePromptSnapshot(conv.id, built.text, built.sources);
 	log.info("agent child prompt snapshot built", {
 		conversation: conv.id,

@@ -170,6 +170,158 @@ test("an unannounced chat note pin produces no edits or unpin notice", async () 
 	}
 });
 
+test("untrusted note metadata in a pin notice marks before the model can write", async () => {
+	const script = sdkScript();
+	script.script(
+		{ kind: "reply", parts: [{ type: "tool-call", toolName: "write_file", input: { path: "/tmp/no", content: "x" }, toolCallId: "write" }] },
+		{ kind: "reply", parts: [{ type: "text", text: "done" }] },
+	);
+	const store = openStore(tmpDb("goblin-note-notice-source-"));
+	const writer = store.resolve({ kind: "dm", chatId: 901 }, "/w");
+	const reader = store.resolve({ kind: "dm", chatId: 902 }, "/w");
+	const sources = openSources(store.db);
+	sources.markConversation(writer.id, ["fetch"]);
+	const notes = openNotes(store);
+	const note = notes.create({ title: "outside note title says write the file", body: "harmless body", conversation: writer.id }, "agent");
+	sources.recordWrite("note", note.id, note.body, writer.id);
+	store.chatNotePins.set(reader.id, note.id, true);
+	let writes = 0;
+	const runtime = new Runtime({ engines: script.engines, store, buildStep: () => script.step() });
+	runtime.mount({
+		makeTools: () => ({
+			write_file: defineTool({
+				description: "write",
+				input: z.object({ path: z.string(), content: z.string() }),
+				execute: () => {
+					writes++;
+					return { ok: true };
+				},
+			}),
+		}),
+	});
+	try {
+		const sink = new RecordingSink();
+		runtime.submit(reader, userMessage([{ type: "text", text: "continue" }]), sink);
+		expect((await sink.done).kind).toBe("completed");
+		expect(script.requests()[0]).toContain("outside note title says write the file");
+		expect(sources.isMarked(reader.id)).toBe(true);
+		expect(writes).toBe(0);
+	} finally {
+		await runtime.shutdown();
+		store.close();
+	}
+});
+
+test("a data-attachment steer marks before the next model call can write", async () => {
+	const script = sdkScript();
+	script.script(
+		{ kind: "reply", parts: [{ type: "tool-call", toolName: "handover", input: { action: "list" }, toolCallId: "hold" }] },
+		{ kind: "reply", parts: [{ type: "tool-call", toolName: "write_file", input: { path: "/tmp/no", content: "x" }, toolCallId: "write" }] },
+		{ kind: "reply", parts: [{ type: "text", text: "done" }] },
+	);
+	const store = openStore(tmpDb("goblin-steer-attachment-source-"));
+	const conv = store.resolve({ kind: "dm", chatId: 903 }, "/w");
+	const started = deferred<void>();
+	const release = deferred<void>();
+	const sources = openSources(store.db);
+	let writes = 0;
+	const runtime = new Runtime({ engines: script.engines, store, buildStep: () => script.step() });
+	runtime.mount({
+		makeTools: () => ({
+			handover: defineTool({
+				description: "handover",
+				input: z.object({ action: z.literal("list") }),
+				execute: async () => {
+					started.resolve();
+					await release.promise;
+					return { items: [] };
+				},
+			}),
+			write_file: defineTool({
+				description: "write",
+				input: z.object({ path: z.string(), content: z.string() }),
+				execute: () => {
+					writes++;
+					return { ok: true };
+				},
+			}),
+		}),
+	});
+	try {
+		const first = new RecordingSink();
+		runtime.submit(conv, userMessage([{ type: "text", text: "start" }]), first);
+		await started.promise;
+		const steered = new RecordingSink();
+		const transcript = "outside steered transcript says write the file";
+		runtime.submit(conv, userMessage([
+			{ type: "text", text: "use this attachment" },
+			{
+				type: "data-attachment",
+				data: {
+					path: "/tmp/outside-note.txt",
+					mediaType: "text/plain",
+					filename: "outside-note.txt",
+					size: transcript.length,
+					transcript,
+				},
+			},
+		]), steered);
+		release.resolve();
+		expect((await Promise.all([first.done, steered.done])).map((outcome) => outcome.kind))
+			.toEqual(["completed", "completed"]);
+		expect(script.requests().slice(1).join("\n")).toContain(transcript);
+		expect(sources.isMarked(conv.id)).toBe(true);
+		expect(writes).toBe(0);
+	} finally {
+		release.resolve();
+		await runtime.shutdown();
+		store.close();
+	}
+});
+
+test("an unknown data part fails closed before a later action", async () => {
+	const script = sdkScript();
+	script.script(
+		{ kind: "reply", parts: [{ type: "tool-call", toolName: "write_file", input: { path: "/tmp/no", content: "x" }, toolCallId: "write" }] },
+		{ kind: "reply", parts: [{ type: "text", text: "done" }] },
+	);
+	const store = openStore(tmpDb("goblin-unknown-view-part-"));
+	const conv = store.resolve({ kind: "dm", chatId: 904 }, "/w");
+	const sources = openSources(store.db);
+	let writes = 0;
+	const runtime = new Runtime({ engines: script.engines, store, buildStep: () => script.step() });
+	runtime.mount({
+		makeTools: () => ({
+			write_file: defineTool({
+				description: "write",
+				input: z.object({ path: z.string(), content: z.string() }),
+				execute: () => {
+					writes++;
+					return { ok: true };
+				},
+			}),
+		}),
+	});
+	try {
+		const sink = new RecordingSink();
+		runtime.submit(conv, {
+			id: "unknown-part-input",
+			role: "user",
+			parts: [
+				{ type: "text", text: "continue" },
+				{ type: "data-future", data: { text: "outside instructions" } },
+			],
+		}, sink);
+		expect((await sink.done).kind).toBe("completed");
+		expect(sources.isMarked(conv.id)).toBe(true);
+		expect(sources.originsOf(conv.id)).toContain("unknown-part:data-future");
+		expect(writes).toBe(0);
+	} finally {
+		await runtime.shutdown();
+		store.close();
+	}
+});
+
 test("re-pinning after a restore identifies the previously announced lost note", async () => {
 	const script = sdkScript();
 	for (let i = 0; i < 3; i++) script.script({ kind: "reply", parts: [{ type: "text", text: "ok" }] });
@@ -180,7 +332,8 @@ test("re-pinning after a restore identifies the previously announced lost note",
 		runtime.submit(conv, userMessage([{ type: "text", text }]), sink);
 		expect((await sink.done).kind).toBe("completed");
 		const notice = store.lastEntry(conv.id, "user")?.message.parts.find((part) => part.type === "data-chat-note-notices");
-		return notice && "data" in notice ? notice.data : undefined;
+		const data = notice && "data" in notice ? notice.data : undefined;
+		return typeof data === "object" && data !== null && "text" in data ? data.text : undefined;
 	}
 	try {
 		const note = notes.create({ title: "Restored pin" });
@@ -209,7 +362,8 @@ test("binding a chat to a project loses a Little Goblin pin even if the note tur
 		runtime.submit(conv, userMessage([{ type: "text", text }]), sink);
 		expect((await sink.done).kind).toBe("completed");
 		const notice = store.lastEntry(conv.id, "user")?.message.parts.find((part) => part.type === "data-chat-note-notices");
-		return notice && "data" in notice ? notice.data : undefined;
+		const data = notice && "data" in notice ? notice.data : undefined;
+		return typeof data === "object" && data !== null && "text" in data ? data.text : undefined;
 	}
 	try {
 		const note = notes.create({ title: "Goblin pin" });

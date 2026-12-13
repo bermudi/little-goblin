@@ -18,6 +18,7 @@ import type { AuthStore } from "../auth.ts";
 import type { CacheCallInput, CacheObservation } from "../cache-observation.ts";
 import { configSchema } from "../config-schema.ts";
 import { openStore } from "../conversation.ts";
+import { openSources } from "../sources.ts";
 import { log } from "../log.ts";
 import type { Message } from "../message.ts";
 import { openNotes } from "../notes.ts";
@@ -182,6 +183,7 @@ test(
 				modelRef: MODEL_REF,
 				step: step!,
 				tools: sdkTools,
+				sources: openSources(store.db),
 				foldCeiling: () => null,
 				assertAuthority: () => {},
 			});

@@ -94,7 +94,8 @@ function canonical(value: unknown): string {
 	return JSON.stringify(value);
 }
 
-export function openActionRequests(db: Database) {
+export function openActionRequests(db: Database, now: () => Date) {
+	const nowIso = (): string => now().toISOString();
 	db.run(`CREATE TABLE IF NOT EXISTS action_requests (
 		id INTEGER PRIMARY KEY,
 		conversation_id TEXT NOT NULL,
@@ -135,7 +136,7 @@ export function openActionRequests(db: Database) {
 			const existing = qKey.get(input.conversationId, input.runId, input.toolCallId);
 			if (existing !== null) return mapRow(existing);
 			try {
-				qFile.run(input.conversationId, input.runId, input.toolCallId, input.epoch, input.tool, canonical(input.args), input.target === null ? null : canonical(input.target), canonical(input.origins), new Date().toISOString());
+				qFile.run(input.conversationId, input.runId, input.toolCallId, input.epoch, input.tool, canonical(input.args), input.target === null ? null : canonical(input.target), canonical(input.origins), nowIso());
 			} catch (err) {
 				const raced = qKey.get(input.conversationId, input.runId, input.toolCallId);
 				if (raced !== null) return mapRow(raced);
@@ -151,34 +152,34 @@ export function openActionRequests(db: Database) {
 			return row === null ? null : mapRow(row);
 		},
 		pending: () => qPending.all().map(mapRow),
-		pendingCount: (conversationId: string) => qCount.get(conversationId)!.n,
+		pendingCount: (conversationId: string) => qCount.get(conversationId)?.n ?? 0,
 		claim(id: number, actor: string): ActionRequest | null {
-			if (!changes("UPDATE action_requests SET state = 'approved', decided_at = ?, decided_by = ? WHERE id = ? AND state = 'pending'", new Date().toISOString(), actor, id)) return null;
+			if (!changes("UPDATE action_requests SET state = 'approved', decided_at = ?, decided_by = ? WHERE id = ? AND state = 'pending'", nowIso(), actor, id)) return null;
 			return get(id);
 		},
 		start(id: number): boolean {
-			return changes("UPDATE action_requests SET state = 'running', started_at = ? WHERE id = ? AND state = 'approved'", new Date().toISOString(), id);
+			return changes("UPDATE action_requests SET state = 'running', started_at = ? WHERE id = ? AND state = 'approved'", nowIso(), id);
 		},
 		finish(id: number, state: "done" | "failed" | "uncertain", outcome: unknown): boolean {
 			const serialized = JSON.stringify(outcome) ?? "null";
 			const bounded = serialized.length > 16 * 1024
 				? JSON.stringify({ truncated: true, preview: serialized.slice(0, 16 * 1024 - 128) })
 				: serialized;
-			return changes("UPDATE action_requests SET state = ?, finished_at = ?, outcome_json = ? WHERE id = ? AND state = 'running'", state, new Date().toISOString(), bounded, id);
+			return changes("UPDATE action_requests SET state = ?, finished_at = ?, outcome_json = ? WHERE id = ? AND state = 'running'", state, nowIso(), bounded, id);
 		},
 		decline(id: number, actor: string): ActionRequest | null {
-			if (!changes("UPDATE action_requests SET state = 'declined', decided_at = ?, decided_by = ?, finished_at = ? WHERE id = ? AND state = 'pending'", new Date().toISOString(), actor, new Date().toISOString(), id)) return null;
+			if (!changes("UPDATE action_requests SET state = 'declined', decided_at = ?, decided_by = ?, finished_at = ? WHERE id = ? AND state = 'pending'", nowIso(), actor, nowIso(), id)) return null;
 			return get(id);
 		},
 		expire(id: number, reason: string): boolean {
-			return changes("UPDATE action_requests SET state = 'expired', reason = ?, finished_at = ? WHERE id = ? AND state = 'approved'", reason, new Date().toISOString(), id);
+			return changes("UPDATE action_requests SET state = 'expired', reason = ?, finished_at = ? WHERE id = ? AND state = 'approved'", reason, nowIso(), id);
 		},
 		recover(): void {
 			const changedRows = z.array(z.object({ id: z.number(), conversation_id: z.string(), tool: z.string() }));
 			const approved = changedRows.parse(db.query("SELECT id, conversation_id, tool FROM action_requests WHERE state = 'approved'").all());
 			const running = changedRows.parse(db.query("SELECT id, conversation_id, tool FROM action_requests WHERE state = 'running'").all());
 			db.run("UPDATE action_requests SET state = 'pending', decided_at = NULL, decided_by = NULL WHERE state = 'approved'");
-			db.query("UPDATE action_requests SET state = 'uncertain', finished_at = ? WHERE state = 'running'").run(new Date().toISOString());
+			db.query("UPDATE action_requests SET state = 'uncertain', finished_at = ? WHERE state = 'running'").run(nowIso());
 			for (const row of approved) {
 				log.info("action request state changed", { request: row.id, conversation: row.conversation_id, tool: row.tool, state: "pending", recovery: true });
 			}

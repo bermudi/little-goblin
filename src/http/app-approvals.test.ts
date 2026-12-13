@@ -85,7 +85,7 @@ function harness(opts: { publicUrl?: string; send?: FakeSend; mcpSender?: GmailM
 		() => ({ model: app.configRef.current.model, thinking: app.configRef.current.thinking, providers: app.configRef.current.providers }),
 		() => new Date("2026-11-28T01:02:03Z"),
 	);
-	const action = openActionRequests(app.store.db);
+	const action = openActionRequests(app.store.db, () => new Date());
 	app.appDeps.approvals = { program, mail, bot, action };
 	return { ...app, programs, programsPath, outbox, outboxPath, program, mail, sent, botProposals: bot, action };
 }

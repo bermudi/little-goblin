@@ -169,7 +169,7 @@ async function boot() {
 	}
 	const wallClock = (): Date => new Date();
 	const store = openStore(paths.db());
-	const actionRequests = openActionRequests(store.db);
+	const actionRequests = openActionRequests(store.db, wallClock);
 	actionRequests.recover();
 	const sources = openSources(store.db);
 	requireRetiredProjects(store.db);

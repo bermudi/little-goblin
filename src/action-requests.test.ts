@@ -6,7 +6,7 @@ describe("action requests", () => {
 	test("filing is canonical and idempotent; decisions are compare-and-set", () => {
 		const db = new Database(":memory:");
 		try {
-			const requests = openActionRequests(db);
+			const requests = openActionRequests(db, () => new Date());
 			const input = {
 				conversationId: "app/test",
 				runId: "run-1",
@@ -35,7 +35,7 @@ describe("action requests", () => {
 	test("boot recovery reopens approved requests and makes running requests uncertain", () => {
 		const db = new Database(":memory:");
 		try {
-			const requests = openActionRequests(db);
+			const requests = openActionRequests(db, () => new Date());
 			const add = (call: string) => requests.file({
 				conversationId: "app/test",
 				runId: "run",

@@ -228,7 +228,7 @@ export async function handleApprovalsRoute(
 			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
 		}
 		if (deps.approvals?.action === undefined) return approvalUnavailable();
-		const idText = actionApprovalMatch[1]!;
+		const idText = actionApprovalMatch[1] ?? "";
 		if (!/^\d+$/.test(idText) || !Number.isSafeInteger(Number(idText)) || Number(idText) < 1) {
 			return Response.json({ error: "bad id" }, { status: 400, headers: NO_STORE });
 		}

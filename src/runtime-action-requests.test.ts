@@ -37,7 +37,7 @@ function rig(options: {
 	const conversation = store.get(conv.id)!;
 	const sources = openSources(store.db);
 	if (options.marked !== false) sources.markConversation(conv.id, ["web:example.test"]);
-	const actionRequests = options.actionStore ?? openActionRequests(store.db);
+	const actionRequests = options.actionStore ?? openActionRequests(store.db, () => new Date());
 	const script = sdkScript();
 	const runtime = new Runtime({
 		store,
@@ -359,7 +359,7 @@ describe("runtime action requests", () => {
 			r.actionRequests.claim(approved.id, "app");
 			r.actionRequests.claim(running.id, "app");
 			r.actionRequests.start(running.id);
-			const reopened = openActionRequests(r.store.db);
+			const reopened = openActionRequests(r.store.db, () => new Date());
 			reopened.recover();
 			expect(reopened.get(approved.id)?.state).toBe("pending");
 			expect(reopened.get(running.id)?.state).toBe("uncertain");

@@ -40,7 +40,8 @@ function escapeAttr(text: string): string {
 function findClosing(s: string, delim: string, from: number): number {
 	let at = s.indexOf(delim, from);
 	while (at !== -1) {
-		if (at > from && !/\s/.test(s[at - 1]!)) return at;
+		const before = s[at - 1];
+		if (at > from && before !== undefined && !/\s/.test(before)) return at;
 		at = s.indexOf(delim, at + 1);
 	}
 	return -1;
@@ -51,7 +52,8 @@ function findClosing(s: string, delim: string, from: number): number {
 function findClosingSingle(s: string, ch: string, from: number): number {
 	let at = s.indexOf(ch, from);
 	while (at !== -1) {
-		if (at > from && s[at - 1] !== ch && s[at + 1] !== ch && !/\s/.test(s[at - 1]!)) return at;
+		const before = s[at - 1];
+		if (at > from && before !== undefined && before !== ch && s[at + 1] !== ch && !/\s/.test(before)) return at;
 		at = s.indexOf(ch, at + 1);
 	}
 	return -1;
@@ -77,7 +79,8 @@ function renderInline(s: string): string {
 	let out = "";
 	let i = 0;
 	while (i < s.length) {
-		const c = s[i]!;
+		const c = s[i];
+		if (c === undefined) break;
 		if (c === "`") {
 			let run = 1;
 			while (s[i + run] === "`") run++;
@@ -92,7 +95,8 @@ function renderInline(s: string): string {
 			continue;
 		}
 		if (c === "*" && s[i + 1] === "*" && s[i + 2] === "*") {
-			if (s[i + 3] !== undefined && !/\s/.test(s[i + 3]!)) {
+			const after = s[i + 3];
+			if (after !== undefined && !/\s/.test(after)) {
 				const close = findClosing(s, "***", i + 3);
 				if (close !== -1) {
 					out += `<b><i>${renderInline(s.slice(i + 3, close))}</i></b>`;
@@ -105,7 +109,8 @@ function renderInline(s: string): string {
 			continue;
 		}
 		if (c === "*" && s[i + 1] === "*") {
-			if (s[i + 2] !== undefined && !/\s/.test(s[i + 2]!)) {
+			const after = s[i + 2];
+			if (after !== undefined && !/\s/.test(after)) {
 				const close = findClosing(s, "**", i + 2);
 				if (close !== -1) {
 					out += `<b>${renderInline(s.slice(i + 2, close))}</b>`;
@@ -118,7 +123,8 @@ function renderInline(s: string): string {
 			continue;
 		}
 		if (c === "_" && s[i + 1] === "_") {
-			if (!isWord(s[i - 1]) && s[i + 2] !== undefined && !/\s/.test(s[i + 2]!)) {
+			const after = s[i + 2];
+			if (!isWord(s[i - 1]) && after !== undefined && !/\s/.test(after)) {
 				const close = s.indexOf("__", i + 2);
 				if (close !== -1 && !isWord(s[close + 2])) {
 					out += `<b>${renderInline(s.slice(i + 2, close))}</b>`;
@@ -131,7 +137,8 @@ function renderInline(s: string): string {
 			continue;
 		}
 		if (c === "*") {
-			if (s[i + 1] !== undefined && !/\s/.test(s[i + 1]!)) {
+			const after = s[i + 1];
+			if (after !== undefined && !/\s/.test(after)) {
 				const close = findClosingSingle(s, "*", i + 1);
 				if (close !== -1) {
 					out += `<i>${renderInline(s.slice(i + 1, close))}</i>`;
@@ -144,7 +151,8 @@ function renderInline(s: string): string {
 			continue;
 		}
 		if (c === "_") {
-			if (!isWord(s[i - 1]) && s[i + 1] !== undefined && !/\s/.test(s[i + 1]!)) {
+			const after = s[i + 1];
+			if (!isWord(s[i - 1]) && after !== undefined && !/\s/.test(after)) {
 				const close = findClosingSingle(s, "_", i + 1);
 				if (close !== -1 && !isWord(s[close + 1])) {
 					out += `<i>${renderInline(s.slice(i + 1, close))}</i>`;
@@ -157,7 +165,8 @@ function renderInline(s: string): string {
 			continue;
 		}
 		if (c === "~" && s[i + 1] === "~") {
-			if (s[i + 2] !== undefined && !/\s/.test(s[i + 2]!)) {
+			const after = s[i + 2];
+			if (after !== undefined && !/\s/.test(after)) {
 				const close = findClosing(s, "~~", i + 2);
 				if (close !== -1) {
 					out += `<s>${renderInline(s.slice(i + 2, close))}</s>`;
@@ -229,8 +238,8 @@ export function renderTelegramHtml(src: string): string {
 			// opener's length, no info — anything else is code content.
 			if (open !== null && open.info === "" && open.marker.startsWith(fence.marker)) {
 				closePre();
-			} else {
-				pre!.push(escapeHtml(line));
+			} else if (pre !== null) {
+				pre.push(escapeHtml(line));
 			}
 			continue;
 		}

@@ -445,7 +445,8 @@ export function openProgramProposals(db: Database, deps: ProgramProposalsDeps): 
 				};
 			}
 			if (proposal.kind === "create") {
-				const draft = proposal.draft!;
+				const draft = proposal.draft;
+				if (draft === null) throw new Error(`program proposal ${id}: create proposal has no draft`);
 				if (draft.hook && hookHash === undefined) {
 					return { kind: "refused", proposal, refusal: "hook-unsatisfied" };
 				}
@@ -454,7 +455,7 @@ export function openProgramProposals(db: Database, deps: ProgramProposalsDeps): 
 					charter: draft.charter,
 					cron: draft.cron,
 					maxLatenessMinutes: draft.maxLatenessMinutes,
-					hookHash: draft.hook ? hookHash! : null,
+					hookHash: draft.hook && hookHash !== undefined ? hookHash : null,
 					mailFilter: draft.mailFilter,
 					address: { target: proposal.target },
 				};
@@ -462,12 +463,15 @@ export function openProgramProposals(db: Database, deps: ProgramProposalsDeps): 
 				qDecide.run("approved", now.toISOString(), decidedBy, program.id, id);
 				return { kind: "activated", proposal: rowToProposal(qGet.get(id)), program };
 			}
-			const target = deps.core.get(proposal.targetId!);
+			const targetId = proposal.targetId;
+			if (targetId === null) throw new Error(`program proposal ${id}: update proposal has no target`);
+			const target = deps.core.get(targetId);
 			if (target === null) return { kind: "refused", proposal, refusal: "target-gone" };
 			if (programFingerprint(target) !== proposal.base) {
 				return { kind: "refused", proposal, refusal: "stale" };
 			}
-			const patch = proposal.patch!;
+			const patch = proposal.patch;
+			if (patch === null) throw new Error(`program proposal ${id}: update proposal has no patch`);
 			if (patch.hook === true && hookHash === undefined) {
 				return { kind: "refused", proposal, refusal: "hook-unsatisfied" };
 			}
@@ -480,7 +484,7 @@ export function openProgramProposals(db: Database, deps: ProgramProposalsDeps): 
 			if (patch.maxLatenessMinutes !== undefined)
 				applied.maxLatenessMinutes = patch.maxLatenessMinutes;
 			if (patch.mailFilter !== undefined) applied.mailFilter = patch.mailFilter;
-			if (patch.hook === true) applied.hookHash = hookHash!;
+			if (patch.hook === true && hookHash !== undefined) applied.hookHash = hookHash;
 			const program = deps.core.update(target.id, applied, now);
 			if (program === null) {
 				throw new Error(`program proposal ${id}: target ${target.id} vanished mid-activation`);
@@ -526,13 +530,15 @@ export function openProgramProposals(db: Database, deps: ProgramProposalsDeps): 
 				now.toISOString(),
 			);
 			const proposal = rowToProposal(qGet.get(Number(res.lastInsertRowid)));
+			const stagedDraft = proposal.draft;
+			if (stagedDraft === null) throw new Error(`program proposal ${proposal.id}: create proposal has no draft`);
 			log.info("program proposal staged", {
 				proposal: proposal.id,
 				kind: "create",
-				name: proposal.draft!.name,
-				cron: proposal.draft!.cron,
-				hook: proposal.draft!.hook,
-				mail: proposal.draft!.mailFilter !== null,
+				name: stagedDraft.name,
+				cron: stagedDraft.cron,
+				hook: stagedDraft.hook,
+				mail: stagedDraft.mailFilter !== null,
 				target: proposal.target,
 			});
 			return proposal;
@@ -540,11 +546,13 @@ export function openProgramProposals(db: Database, deps: ProgramProposalsDeps): 
 		proposeUpdate(targetId, patch, address, now = new Date()) {
 			const { id, superseded } = proposeUpdateTxn.immediate(targetId, patch, address, now);
 			const proposal = rowToProposal(qGet.get(id));
+			const stagedPatch = proposal.patch;
+			if (stagedPatch === null) throw new Error(`program proposal ${proposal.id}: update proposal has no patch`);
 			log.info("program proposal staged", {
 				proposal: proposal.id,
 				kind: "update",
 				program: targetId,
-				fields: Object.keys(proposal.patch!),
+				fields: Object.keys(stagedPatch),
 				...(superseded > 0 ? { superseded } : {}),
 				target: proposal.target,
 			});

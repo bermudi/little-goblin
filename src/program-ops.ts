@@ -162,13 +162,19 @@ export function startProgramOps(deps: ProgramOpsDeps): ProgramOps {
 				log.info("program hook disabled", { program: id, name: current.name });
 				return { kind: "program", program };
 			}
+			if (address === undefined) {
+				return {
+					kind: "error",
+					message: "no destination — this surface has no conversation address",
+				};
+			}
 			if (current.hookHash === null) {
 				// A new trigger kind stages like any widened authority — the
 				// credential exists only once approved.
 				try {
 					return await stage(
 						deps,
-						deps.programs.proposals.proposeUpdate(id, { hook: true }, address!),
+						deps.programs.proposals.proposeUpdate(id, { hook: true }, address),
 						signal,
 					);
 				} catch (err) {

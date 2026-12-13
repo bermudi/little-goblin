@@ -35,7 +35,6 @@ import {
 	resolveModelSettings,
 } from "./app-shared.ts";
 import type {
-import { matchGroup } from "../match-group.ts";
 	AppSuggestTitleResponse,
 	AppCompactionMark,
 	AppConfigPatchResponse,
@@ -60,6 +59,7 @@ import { matchGroup } from "../match-group.ts";
 	AppWindowView,
 } from "./app-wire.ts";
 import { versionedJson } from "./live-version.ts";
+import { matchGroup } from "../match-group.ts";
 
 const createBody = z.strictObject({
 	id: appIdSchema.optional(),
@@ -277,7 +277,8 @@ export function titleDigest(history: readonly Message[]): string {
 		.filter((t) => t !== "");
 	if (users.length === 0) return "";
 	const clip = (t: string) => t.slice(0, TITLE_DIGEST_PART_CHARS);
-	const first = users[0]!;
+	const first = users[0];
+	if (first === undefined) return "";
 	const recent = users.slice(1).slice(-TITLE_DIGEST_RECENT);
 	return [`Opening message: ${clip(first)}`, ...recent.map((t) => `Later: ${clip(t)}`)].join("\n\n");
 }
@@ -468,7 +469,9 @@ export async function handleConversationsRoute(
 						store.setMeta(row.id, { title: parsed.data.title, titleImplicit: false });
 					}
 					if (existing === null) store.chatNotePins.pinAll(row.id, pinnedNoteIds);
-					return { kind: "ok", conv: store.get(row.id)! };
+					const conv = store.get(row.id);
+					if (conv === undefined) throw new Error(`conversation ${row.id} not found after create`);
+					return { kind: "ok", conv };
 				},
 			);
 			let outcome: ReturnType<typeof create>;
@@ -899,7 +902,8 @@ export async function handleConversationsRoute(
 			eventSeq: entry.seq,
 			rating: body.rating,
 		});
-		const record = ratings.latestEvent(convId.id, entry.seq)!;
+		const record = ratings.latestEvent(convId.id, entry.seq);
+		if (record === null) throw new Error(`rating for conversation ${convId.id} event ${entry.seq} not found after record`);
 		const rating: AppRatedReply = {
 			messageId: body.messageId,
 			eventSeq: entry.seq,
@@ -967,20 +971,26 @@ export async function handleConversationsRoute(
 		let prevUpto = 0;
 		for (const mark of store.listCompactions(convId.id)) {
 			let upto = prevUpto;
-			while (upto < causal.length && causal[upto]! <= mark.boundarySeq) upto++;
+			while (upto < causal.length) {
+				const causalSeq = causal[upto];
+				if (causalSeq === undefined || causalSeq > mark.boundarySeq) break;
+				upto++;
+			}
 			// #403 split turns: the split event is both folded and kept —
 			// its prefix folded, its suffix the model's first kept message.
 			// Point firstKeptIndex at it and stop counting it as compacted;
 			// it is the last causal ≤ boundary, so this only ever steps back
 			// onto it.
-			if (mark.split !== null) {
-				const splitIdx = slim.findIndex((s) => s.seq === mark.split!.seq);
+			const markSplit = mark.split;
+			if (markSplit !== null) {
+				const splitIdx = slim.findIndex((s) => s.seq === markSplit.seq);
 				if (splitIdx >= 0 && splitIdx < upto) upto = splitIdx;
 			}
 			const foldMs = Date.parse(mark.createdAt);
 			let afterIndex = -1;
 			for (let i = 0; i < createdMs.length; i++) {
-				if (createdMs[i]! <= foldMs) afterIndex = i;
+				const created = createdMs[i];
+				if (created !== undefined && created <= foldMs) afterIndex = i;
 			}
 			compactions.push({
 				boundarySeq: mark.boundarySeq,
@@ -996,6 +1006,7 @@ export async function handleConversationsRoute(
 			prevUpto = upto;
 		}
 		const seqToId = rateableIds(store, convId.id, slim);
+		const startEntry = slim[start];
 		// Every served message carries its append stamp as
 		// `metadata.createdAt` — the row's own clock, so pre-stamp turns
 		// and non-reply events (user, system) answer "how old" too. The
@@ -1013,7 +1024,7 @@ export async function handleConversationsRoute(
 			start,
 			// The next page ends right before this window's first entry.
 			olderCursor:
-				start > 0 ? `${causal[start]}:${slim[start]!.seq}` : null,
+				start > 0 && startEntry !== undefined ? `${causal[start]}:${startEntry.seq}` : null,
 			ratings: ratedReplies(store, convId.id, seqToId),
 			rateableMessageIds: [...seqToId.values()],
 			compactions,

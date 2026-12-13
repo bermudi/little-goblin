@@ -98,7 +98,7 @@ export function startProgramApproval(deps: ProgramApprovalDeps): ProgramApproval
 				kind: "activated",
 				proposal: outcome.proposal,
 				program: outcome.program,
-				...(token !== undefined ? { hookUrl: hookUrl(base!, token) } : {}),
+				...(token !== undefined && base !== undefined ? { hookUrl: hookUrl(base, token) } : {}),
 			};
 		},
 		pending() {
@@ -193,7 +193,8 @@ export function proposalCandidate(
 	}
 	const base = proposalBase(programs, proposal);
 	if (base === null) return null;
-	const patch = proposal.patch!;
+	const patch = proposal.patch;
+	if (patch === null) return null;
 	return {
 		name: patch.name ?? base.name,
 		charter: patch.charter ?? base.charter,
@@ -209,16 +210,21 @@ export function proposalText(
 	programs: Pick<ProgramsStore, "get">,
 	proposal: ProgramProposal,
 ): string {
+	const draft = proposal.draft;
+	if (proposal.kind === "create" && draft === null)
+		throw new Error(`program proposal ${proposal.id}: create proposal has no draft`);
 	const header =
-		proposal.kind === "create"
-			? `📋 Program proposal #${proposal.id} — new program "${proposal.draft!.name}".`
+		proposal.kind === "create" && draft !== null
+			? `📋 Program proposal #${proposal.id} — new program "${draft.name}".`
 			: `📋 Program proposal #${proposal.id} — changes to program ${proposal.targetId}.`;
 	const lead =
 		proposal.kind === "create"
 			? "Approving grants it standing authority exactly as shown:"
 			: "Approving applies exactly this configuration:";
 	if (proposal.kind === "create") {
-		const candidate = proposalCandidate(programs, proposal)!;
+		const candidate = proposalCandidate(programs, proposal);
+		if (candidate === null)
+			throw new Error(`program proposal ${proposal.id}: create proposal has no candidate`);
 		return [
 			header,
 			lead,
@@ -230,7 +236,8 @@ export function proposalText(
 			`triggers: ${triggerLine(candidate)}`,
 		].join("\n");
 	}
-	const patch = proposal.patch!;
+	const patch = proposal.patch;
+	if (patch === null) throw new Error(`program proposal ${proposal.id}: update proposal has no patch`);
 	const target = proposal.targetId !== null ? programs.get(proposal.targetId) : null;
 	if (target === null) {
 		return [
@@ -256,6 +263,8 @@ export function proposalText(
 			`requested: ${JSON.stringify(patch)}`,
 		].join("\n");
 	}
+	if (candidate === null)
+		throw new Error(`program proposal ${proposal.id}: update proposal has no candidate`);
 	return [
 		header,
 		lead,
@@ -266,11 +275,11 @@ export function proposalText(
 				]
 			: []),
 		"",
-		`name: ${candidate!.name}`,
+		`name: ${candidate.name}`,
 		"charter:",
-		candidate!.charter,
+		candidate.charter,
 		"",
-		`triggers: ${triggerLine(candidate!)}`,
+		`triggers: ${triggerLine(candidate)}`,
 	].join("\n");
 }
 

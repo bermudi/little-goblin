@@ -289,7 +289,10 @@ export async function handleNotesRoute(
 			return Response.json({ error: "no such note" }, { status: 404, headers: NO_STORE });
 		}
 		if (note.archivedAt !== null) {
-			return noteError(new NoteInputError("note is archived"))!;
+			const err = new NoteInputError("note is archived");
+			const res = noteError(err);
+			if (res === null) throw err;
+			return res;
 		}
 		const replacement = await deps.rewriteNote(note.id, parsed.data, req.signal);
 		return Response.json({ replacement } satisfies AppNoteRewriteResponse, {
@@ -328,21 +331,25 @@ export async function handleNotesRoute(
 		if (req.method !== "GET") {
 			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
 		}
-		const [, id, revision] = noteEditsMatch;
+		const revision = noteEditsMatch[2];
 		const before = url.searchParams.get("before");
 		const parsed = z.coerce.number().int().positive().optional().safeParse(revision ?? before ?? undefined);
 		if (!parsed.success) {
 			return Response.json({ error: "invalid note revision" }, { status: 422, headers: NO_STORE });
 		}
 		if (revision !== undefined) {
-			const edit = deps.notes.getEdit(id!, parsed.data!);
+			const revisionNum = parsed.data;
+			if (revisionNum === undefined) {
+				return Response.json({ error: "invalid note revision" }, { status: 422, headers: NO_STORE });
+			}
+			const edit = deps.notes.getEdit(matchGroup(noteEditsMatch, 1), revisionNum);
 			if (edit === null) {
 				return Response.json({ error: "no recorded edit" }, { status: 404, headers: NO_STORE });
 			}
 			return Response.json(edit, { headers: NO_STORE });
 		}
 		try {
-			return Response.json(deps.notes.listEdits(id!, parsed.data), { headers: NO_STORE });
+			return Response.json(deps.notes.listEdits(matchGroup(noteEditsMatch, 1), parsed.data), { headers: NO_STORE });
 		} catch (err) {
 			const res = noteError(err);
 			if (res !== null) return res;
@@ -473,11 +480,17 @@ export async function handleNotesRoute(
 				);
 			}
 			if (rev !== note.rev) {
-				return noteError(new NoteConflictError(note))!;
+				const err = new NoteConflictError(note);
+				const res = noteError(err);
+				if (res === null) throw err;
+				return res;
 			}
 			expectedRev = rev;
 			if (note.archivedAt !== null) {
-				return noteError(new NoteInputError("note is archived"))!;
+				const err = new NoteInputError("note is archived");
+				const res = noteError(err);
+				if (res === null) throw err;
+				return res;
 			}
 		}
 		try {

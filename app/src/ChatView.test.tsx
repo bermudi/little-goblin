@@ -1906,7 +1906,7 @@ describe("ChatView reload window (issue #79)", () => {
     );
     expect(streamRequests).toBe(1);
     await act(async () => {
-      events.enqueue(encoder.encode('data: {"type":"turn-start"}\n\n'));
+      events.enqueue(encoder.encode('data: {"type":"turn-start","elapsedMs":0}\n\n'));
     });
     expect(dom.container.querySelector(".msg.pending")).not.toBeNull();
     for (let i = 0; i < 100 && streamRequests < 2; i++) {
@@ -2009,7 +2009,7 @@ describe("ChatView reload window (issue #79)", () => {
     );
     const baselineHistoryFetches = historyFetches;
     await act(async () => {
-      firstEvents.enqueue(encoder.encode('data: {"type":"turn-start"}\n\n'));
+      firstEvents.enqueue(encoder.encode('data: {"type":"turn-start","elapsedMs":0}\n\n'));
     });
     for (let i = 0; i < 100 && streamRequests < 2; i++) {
       await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
@@ -2041,7 +2041,7 @@ describe("ChatView reload window (issue #79)", () => {
     const events = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(encoder.encode('data: {"type":"state","live":false}\n\n'));
-        controller.enqueue(encoder.encode('data: {"type":"turn-start"}\n\n'));
+        controller.enqueue(encoder.encode('data: {"type":"turn-start","elapsedMs":0}\n\n'));
       },
     });
     const liveStream = new ReadableStream<Uint8Array>({
@@ -2621,7 +2621,7 @@ describe("ChatView stop returns waiting input (issue #941)", () => {
     const deletes: { id: string; box: string }[] = [];
     const eventsStream = new ReadableStream<Uint8Array>({
       start(controller) {
-        controller.enqueue(encoder.encode('data: {"type":"state","live":true}\n\n'));
+        controller.enqueue(encoder.encode('data: {"type":"state","live":true,"elapsedMs":0}\n\n'));
       },
     });
     globalThis.fetch = Object.assign(
@@ -2708,7 +2708,7 @@ describe("ChatView stop returns waiting input (issue #941)", () => {
     const deletes: string[] = [];
     const eventsStream = new ReadableStream<Uint8Array>({
       start(controller) {
-        controller.enqueue(encoder.encode('data: {"type":"state","live":true}\n\n'));
+        controller.enqueue(encoder.encode('data: {"type":"state","live":true,"elapsedMs":0}\n\n'));
       },
     });
     globalThis.fetch = Object.assign(
@@ -2758,7 +2758,7 @@ describe("ChatView stop returns waiting input (issue #941)", () => {
     let send: (event: string) => void = () => {};
     const eventsStream = new ReadableStream<Uint8Array>({
       start(controller) {
-        controller.enqueue(encoder.encode('data: {"type":"state","live":true}\n\n'));
+        controller.enqueue(encoder.encode('data: {"type":"state","live":true,"elapsedMs":0}\n\n'));
         send = (event) => controller.enqueue(encoder.encode(`data: ${event}\n\n`));
       },
     });
@@ -2810,7 +2810,7 @@ describe("ChatView stop returns waiting input (issue #941)", () => {
     let send: (event: string) => void = () => {};
     const eventsStream = new ReadableStream<Uint8Array>({
       start(controller) {
-        controller.enqueue(encoder.encode('data: {"type":"state","live":true}\n\n'));
+        controller.enqueue(encoder.encode('data: {"type":"state","live":true,"elapsedMs":0}\n\n'));
         send = (event) => controller.enqueue(encoder.encode(`data: ${event}\n\n`));
       },
     });
@@ -3073,7 +3073,7 @@ describe("ChatView stop returns waiting input (issue #941)", () => {
     let send: (event: string) => void = () => {};
     const eventsStream = new ReadableStream<Uint8Array>({
       start(controller) {
-        controller.enqueue(encoder.encode('data: {"type":"state","live":true}\n\n'));
+        controller.enqueue(encoder.encode('data: {"type":"state","live":true,"elapsedMs":0}\n\n'));
         send = (event) => controller.enqueue(encoder.encode(`data: ${event}\n\n`));
       },
     });
@@ -3154,7 +3154,7 @@ describe("ChatView stop returns waiting input (issue #941)", () => {
     const deletes: string[] = [];
     const eventsStream = new ReadableStream<Uint8Array>({
       start(controller) {
-        controller.enqueue(encoder.encode('data: {"type":"state","live":true}\n\n'));
+        controller.enqueue(encoder.encode('data: {"type":"state","live":true,"elapsedMs":0}\n\n'));
       },
     });
     globalThis.fetch = Object.assign(
@@ -3207,7 +3207,7 @@ describe("ChatView stop returns waiting input (issue #941)", () => {
     const deletes: string[] = [];
     const eventsStream = new ReadableStream<Uint8Array>({
       start(controller) {
-        controller.enqueue(encoder.encode('data: {"type":"state","live":true}\n\n'));
+        controller.enqueue(encoder.encode('data: {"type":"state","live":true,"elapsedMs":0}\n\n'));
       },
     });
     globalThis.fetch = Object.assign(
@@ -3295,7 +3295,7 @@ describe("ChatView stop returns waiting input (issue #941)", () => {
     const deletes: { id: string; box: string }[] = [];
     const eventsStream = new ReadableStream<Uint8Array>({
       start(controller) {
-        controller.enqueue(encoder.encode('data: {"type":"state","live":true}\n\n'));
+        controller.enqueue(encoder.encode('data: {"type":"state","live":true,"elapsedMs":0}\n\n'));
       },
     });
     globalThis.fetch = Object.assign(
@@ -3378,7 +3378,7 @@ describe("ChatView stop returns waiting input (issue #941)", () => {
     const tapDelete = deferredResponse();
     const eventsStream = new ReadableStream<Uint8Array>({
       start(controller) {
-        controller.enqueue(encoder.encode('data: {"type":"state","live":true}\n\n'));
+        controller.enqueue(encoder.encode('data: {"type":"state","live":true,"elapsedMs":0}\n\n'));
       },
     });
     globalThis.fetch = Object.assign(
@@ -6997,6 +6997,13 @@ describe("wire parsers reject bad shapes", () => {
     expect(() => parseConversationEvent("null")).toThrow("bad conversation event");
     expect(() => parseConversationEvent('{"type":"nope"}')).toThrow("bad conversation event");
     expect(parseConversationEvent('{"type":"history"}')).toEqual({ type: "history" });
+  });
+
+  test("a live event without a numeric elapsedMs throws", () => {
+    expect(() => parseConversationEvent('{"type":"turn-start","elapsedMs":"bad"}')).toThrow("bad conversation event");
+    expect(() => parseConversationEvent('{"type":"turn-start"}')).toThrow("bad conversation event");
+    expect(() => parseConversationEvent('{"type":"state","live":true}')).toThrow("bad conversation event");
+    expect(parseConversationEvent('{"type":"turn-start","elapsedMs":12}')).toEqual({ type: "turn-start", elapsedMs: 12 });
   });
 
   test("a pending item with a numeric id throws", () => {

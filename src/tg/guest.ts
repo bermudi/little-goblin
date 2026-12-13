@@ -626,12 +626,12 @@ function sendMemberLine(
 		});
 }
 
-export function filterGuestTools<T extends Record<string, unknown>>(
+export function filterGuestTools<V>(
 	conv: Conversation,
-	tools: T,
-): T {
+	tools: Record<string, V>,
+): Record<string, V> {
 	const guestChannel = channelOf(conv.id) === "guest";
-	const out: Record<string, unknown> = {};
+	const out: Record<string, V> = {};
 	for (const [name, tool] of Object.entries(tools)) {
 		if (conv.persona === "guest") {
 			if (policyOf(name).guestSandbox) out[name] = tool;
@@ -639,6 +639,5 @@ export function filterGuestTools<T extends Record<string, unknown>>(
 			out[name] = tool;
 		}
 	}
-	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- out holds a subset of tools' own entries, so it satisfies T's record shape by construction
-	return out as T;
+	return out;
 }

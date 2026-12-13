@@ -284,7 +284,7 @@ export function toMessage(value: {
 		id: value.id,
 		role: value.role,
 		parts: value.parts.map((part) =>
-			// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- part was zod-parsed as a loose object; its fields ride along verbatim
+			// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- boundary schemas check only each part's type; checking the fields is #1121
 			({ ...part }) as MessagePart,
 		),
 		...(value.metadata !== undefined ? { metadata: value.metadata } : {}),

@@ -11,10 +11,9 @@ import { isObject } from "../../narrow.ts";
 // reasoningEncryptedContent member; all other values pass through
 // structurally identical. Safe on the parsed-JSON shapes the callers
 // hold (messages, parts, journaled checkpoints).
-export function withoutReasoningCipher<T>(value: T): T {
+export function withoutReasoningCipher(value: unknown): unknown {
 	if (Array.isArray(value)) {
-		// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- walk rebuilds every element with the same shape T promises
-		return value.map((v: unknown): unknown => withoutReasoningCipher(v)) as T;
+		return value.map((v: unknown): unknown => withoutReasoningCipher(v));
 	}
 	if (isObject(value)) {
 		const out: Record<string, unknown> = {};
@@ -30,8 +29,7 @@ export function withoutReasoningCipher<T>(value: T): T {
 			}
 			out[key] = withoutReasoningCipher(v);
 		}
-		// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- walk rebuilds every member with the same shape T promises
-		return out as T;
+		return out;
 	}
 	return value;
 }

@@ -126,8 +126,8 @@ export function parseDequeueParts(value: unknown): UIMessage["parts"] {
 
 const conversationEventSchema = z.union([
   z.looseObject({ type: z.literal("state"), live: z.literal(false) }),
-  z.looseObject({ type: z.literal("state"), live: z.literal(true), elapsedMs: z.number().catch(0) }),
-  z.looseObject({ type: z.literal("turn-start"), elapsedMs: z.number().catch(0) }),
+  z.looseObject({ type: z.literal("state"), live: z.literal(true), elapsedMs: z.number() }),
+  z.looseObject({ type: z.literal("turn-start"), elapsedMs: z.number() }),
   z.looseObject({ type: z.literal("turn-end") }),
   z.looseObject({ type: z.literal("history") }),
   z.looseObject({ type: z.literal("pending") }),

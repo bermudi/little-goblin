@@ -37,7 +37,7 @@ export interface OperatorSeamsDeps {
 	};
 	version: string;
 	startedAt: string;
-	restartHints(): string[];
+	restartHints: () => string[];
 }
 
 export function makeOperatorSeams(

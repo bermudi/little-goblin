@@ -53,9 +53,8 @@ async function main(): Promise<number> {
 		process.on("message", onMessage);
 		process.once("disconnect", onDisconnect);
 		try {
-			const send = process.send;
-			if (send === undefined) throw new Error("goblin channel has no IPC");
-			send({ id, argv, ...(stdin === undefined ? {} : { stdin }) }, (err) => {
+			if (process.send === undefined) throw new Error("goblin channel has no IPC");
+			process.send({ id, argv, ...(stdin === undefined ? {} : { stdin }) }, (err) => {
 				if (err) onDisconnect();
 			});
 		} catch {

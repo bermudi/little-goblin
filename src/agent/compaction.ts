@@ -421,11 +421,7 @@ export interface PrefixSummarizer {
 		cut?: { seq: number; part: number },
 		context?: PrefixCallContext,
 	): Promise<string>;
-	flush?(
-		keptExcerpt: string | null,
-		hasPreviousSummary: boolean,
-		signal: AbortSignal,
-	): Promise<number>;
+	flush?: (keptExcerpt: string | null, hasPreviousSummary: boolean, signal: AbortSignal) => Promise<number>;
 }
 
 export function prefixInstruction(input: { keptExcerpt: string | null; hasPreviousSummary: boolean; focus?: string }): string {

@@ -84,8 +84,8 @@ function MemoryCauseCard({
 	cause: AppAttentionMemoryCause;
 	since: string | null;
 	token: string | null;
-	onMemoryPage(): void;
-	onActed(action: "retry" | "dismiss", affected: number): void;
+	onMemoryPage: () => void;
+	onActed: (action: "retry" | "dismiss", affected: number) => void;
 }) {
 	const [confirmDrop, setConfirmDrop] = useState(false);
 	const [busy, setBusy] = useState<"retry" | "dismiss" | null>(null);
@@ -185,7 +185,7 @@ function OtherCard({
 	onOpen,
 }: {
 	item: AppAttentionItem;
-	onOpen(target: AppAttentionTarget): void;
+	onOpen: (target: AppAttentionTarget) => void;
 }) {
 	return (
 		<article className="attn-card">
@@ -210,8 +210,8 @@ export function AttentionView({
 	onConversation,
 }: {
 	token: string | null;
-	onPage(page: AppAttentionPage): void;
-	onConversation(conversationId: string): void;
+	onPage: (page: AppAttentionPage) => void;
+	onConversation: (conversationId: string) => void;
 }) {
 	const attention = useLive("attention");
 	const skills = useLive("skills");

@@ -25,7 +25,7 @@ export interface WakeBase {
 	configRef: ConfigRef;
 	synthesize(text: string, tts: TtsConfig): Promise<Uint8Array[]>;
 	// wake() uses routeDm, which does not consult this intake-only gate.
-	followUpGate(): Pick<System1Client, "decide"> | undefined;
+	followUpGate: () => Pick<System1Client, "decide"> | undefined;
 	// Lets swipe replies to delegation rings reach the app conversation.
 	pings: PingStore;
 	/** App-owned browser notification owner; absent only in tests that fake

@@ -68,7 +68,7 @@ export function goblinStatusText(working: number): string {
 export function GoblinProfileHeader({ page, working, onPage, onSettings, onMain }: {
 	page: "settings" | "status" | "memory" | "skills" | "log";
 	working: number;
-	onPage(page: AppPageKey): void;
+	onPage: (page: AppPageKey) => void;
 	onSettings: () => void;
 	onMain: () => void;
 }) {
@@ -123,7 +123,7 @@ export interface GoblinPanelProps {
 	onOpenConversation(id: string): void;
 	onOpenPage(page: AppPageKey): void;
 	onOpenNote(id: string): void;
-	onOpenProfile(): void;
+	onOpenProfile: () => void;
 	onOpenBotMemory?(): void;
 }
 

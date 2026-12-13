@@ -88,7 +88,7 @@ function FileList({
 }: {
 	files: string[];
 	current: string | null;
-	onOpen(path: string): void;
+	onOpen: (path: string) => void;
 }) {
 	return (
 		<div className="skill-files">
@@ -197,7 +197,7 @@ export function ProposalCard({
 }: {
 	proposal: ProposedSkillItem;
 	token: string | null;
-	onDecided(): void;
+	onDecided: () => void;
 	children?: ReactNode;
 	cardRef?: (node: HTMLDivElement | null) => void;
 	focusable?: boolean;
@@ -277,7 +277,7 @@ function SkillTable({
 }: {
 	skills: OperatorSkillItem[];
 	usage: Map<string, SkillUsageRow>;
-	onOpen(name: string): void;
+	onOpen: (name: string) => void;
 }) {
 	return (
 		<div className="dtable skills-table" style={SKILL_COLS}>
@@ -336,7 +336,7 @@ function SkillDetail({
 }: {
 	skill: OperatorSkillItem;
 	token: string | null;
-	onBack(): void;
+	onBack: () => void;
 }) {
 	const reader = useSkillFile(token, "skills", skill, true);
 	return (

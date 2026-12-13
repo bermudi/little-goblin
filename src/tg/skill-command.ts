@@ -38,6 +38,7 @@ import type { TurnSink } from "../turn/sink.ts";
 import type { BotDeps } from "./deps.ts";
 import { makeConversationDeliverySink, sharedChatPart } from "./turn-input.ts";
 import { withTimeout } from "./deadline.ts";
+import { matchGroup } from "../match-group.ts";
 
 const LISTING_CAP = 40;
 const REPLY_CHUNK_LIMIT = 4000;
@@ -382,7 +383,7 @@ export function parseTempSkillCallback(
 ): { op: "invoke" | "drop"; token: string } | null {
 	const m = TEMP_SKILL_CALLBACK_RE.exec(data);
 	if (m === null) return null;
-	return { op: m[1] === "y" ? "invoke" : "drop", token: m[2]! };
+	return { op: m[1] === "y" ? "invoke" : "drop", token: matchGroup(m, 2) };
 }
 
 export interface TempSkillQuery {

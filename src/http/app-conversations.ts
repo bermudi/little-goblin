@@ -35,6 +35,7 @@ import {
 	resolveModelSettings,
 } from "./app-shared.ts";
 import type {
+import { matchGroup } from "../match-group.ts";
 	AppSuggestTitleResponse,
 	AppCompactionMark,
 	AppConfigPatchResponse,
@@ -324,7 +325,7 @@ export async function handleConversationsRoute(
 	}
 	const pins = path.match(/^\/api\/app\/conversations\/([^/]+)\/note-pins$/);
 	if (pins !== null && (req.method === "GET" || req.method === "PATCH")) {
-		const address = conversationFromSegment(pins[1]!);
+		const address = conversationFromSegment(matchGroup(pins, 1));
 		if (address instanceof Response) return address;
 		const { id } = address;
 		const query = req.method === "GET" ? url.searchParams.get("q") : null;
@@ -351,7 +352,7 @@ export async function handleConversationsRoute(
 
 	const readMatch = path.match(/^\/api\/app\/conversations\/([^/]+)\/read$/);
 	if (readMatch) {
-		const convId = conversationFromSegment(readMatch[1]!);
+		const convId = conversationFromSegment(matchGroup(readMatch, 1));
 		if (convId instanceof Response) return convId;
 		if (req.method !== "POST") {
 			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
@@ -518,7 +519,7 @@ export async function handleConversationsRoute(
 
 	const memoryMatch = path.match(/^\/api\/app\/conversations\/([^/]+)\/memory$/);
 	if (memoryMatch) {
-		const convId = conversationFromSegment(memoryMatch[1]!);
+		const convId = conversationFromSegment(matchGroup(memoryMatch, 1));
 		if (convId instanceof Response) return convId;
 		const conv = store.get(convId.id);
 		if (conv === null) {
@@ -578,7 +579,7 @@ export async function handleConversationsRoute(
 
 	const configMatch = path.match(/^\/api\/app\/conversations\/([^/]+)\/config$/);
 	if (configMatch) {
-		const convId = conversationFromSegment(configMatch[1]!);
+		const convId = conversationFromSegment(matchGroup(configMatch, 1));
 		if (convId instanceof Response) return convId;
 		if (store.get(convId.id) === null) {
 			return Response.json({ error: "no such conversation" }, { status: 404, headers: NO_STORE });
@@ -662,7 +663,7 @@ export async function handleConversationsRoute(
 		if (req.method !== "GET") {
 			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
 		}
-		const convId = conversationFromSegment(contextMatch[1]!);
+		const convId = conversationFromSegment(matchGroup(contextMatch, 1));
 		if (convId instanceof Response) return convId;
 		const row = store.get(convId.id);
 		if (row === null) {
@@ -743,7 +744,7 @@ export async function handleConversationsRoute(
 		if (req.method !== "GET") {
 			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
 		}
-		const convId = conversationFromSegment(fileMatch[1]!);
+		const convId = conversationFromSegment(matchGroup(fileMatch, 1));
 		if (convId instanceof Response) return convId;
 		const conv = store.get(convId.id);
 		if (conv === null) {
@@ -789,7 +790,7 @@ export async function handleConversationsRoute(
 		if (req.method !== "GET") {
 			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
 		}
-		const convId = conversationFromSegment(windowMatch[1]!);
+		const convId = conversationFromSegment(matchGroup(windowMatch, 1));
 		if (convId instanceof Response) return convId;
 		const row = store.get(convId.id);
 		if (row === null) {
@@ -864,7 +865,7 @@ export async function handleConversationsRoute(
 
 	const ratingsMatch = path.match(/^\/api\/app\/conversations\/([^/]+)\/ratings$/);
 	if (ratingsMatch) {
-		const convId = conversationFromSegment(ratingsMatch[1]!);
+		const convId = conversationFromSegment(matchGroup(ratingsMatch, 1));
 		if (convId instanceof Response) return convId;
 		if (store.get(convId.id) === null) {
 			return Response.json({ error: "no such conversation" }, { status: 404, headers: NO_STORE });
@@ -920,7 +921,7 @@ export async function handleConversationsRoute(
 		if (req.method !== "GET") {
 			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
 		}
-		const convId = conversationFromSegment(convMatch[1]!);
+		const convId = conversationFromSegment(matchGroup(convMatch, 1));
 		if (convId instanceof Response) return convId;
 		if (store.get(convId.id) === null) {
 			return Response.json({ error: "no such conversation" }, { status: 404, headers: NO_STORE });
@@ -1030,7 +1031,7 @@ export async function handleConversationsRoute(
 		if (req.method !== "POST") {
 			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
 		}
-		const convId = conversationFromSegment(branchMatch[1]!);
+		const convId = conversationFromSegment(matchGroup(branchMatch, 1));
 		if (convId instanceof Response) return convId;
 		const conv = store.get(convId.id);
 		if (conv === null) {
@@ -1094,7 +1095,7 @@ export async function handleConversationsRoute(
 		if (req.method !== "POST") {
 			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
 		}
-		const convId = conversationFromSegment(suggestTitleMatch[1]!);
+		const convId = conversationFromSegment(matchGroup(suggestTitleMatch, 1));
 		if (convId instanceof Response) return convId;
 		const conv = store.get(convId.id);
 		if (conv === null) {
@@ -1141,7 +1142,7 @@ export async function handleConversationsRoute(
 
 	const convItemMatch = path.match(/^\/api\/app\/conversations\/([^/]+)$/);
 	if (convItemMatch) {
-		const convId = conversationFromSegment(convItemMatch[1]!);
+		const convId = conversationFromSegment(matchGroup(convItemMatch, 1));
 		if (convId instanceof Response) return convId;
 		if (store.get(convId.id) === null) {
 			return Response.json({ error: "no such conversation" }, { status: 404, headers: NO_STORE });

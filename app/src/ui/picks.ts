@@ -6,6 +6,7 @@
 
 import type { UIMessage } from "ai";
 import type { UiInput } from "../../../src/agent/tools/ui-schema.ts";
+import { matchGroup } from "../../../src/match-group.ts";
 
 // Every choices label a surface offers, at any depth (the highlight
 // matches table first cells against these).
@@ -31,7 +32,7 @@ export function derivePick(
 		for (const p of m.parts) {
 			if (p.type !== "text") continue;
 			const match = /^\[ui\] (.+)$/.exec(p.text);
-			if (match !== null && offered.has(match[1]!)) return match[1]!;
+			if (match !== null && offered.has(matchGroup(match, 1))) return matchGroup(match, 1);
 		}
 	}
 	return null;

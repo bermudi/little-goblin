@@ -13,6 +13,7 @@ import {
 } from "./app-shared.ts";
 import type { AppCompactResponse, AppStopResponse } from "./app-wire.ts";
 import type { AppConversationEvent } from "./app-wire.ts";
+import { matchGroup } from "../match-group.ts";
 
 const EVENT_KEEPALIVE_MS = 25_000;
 
@@ -47,7 +48,7 @@ export async function handleTurnsRoute(
 		if (req.method !== "GET") {
 			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
 		}
-		const convId = conversationFromSegment(eventsMatch[1]!);
+		const convId = conversationFromSegment(matchGroup(eventsMatch, 1));
 		if (convId instanceof Response) return convId;
 		if (store.get(convId.id) === null) {
 			return Response.json({ error: "no such conversation" }, { status: 404, headers: NO_STORE });
@@ -73,7 +74,7 @@ export async function handleTurnsRoute(
 		if (req.method !== "GET") {
 			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
 		}
-		const convId = conversationFromSegment(pendingMatch[1]!);
+		const convId = conversationFromSegment(matchGroup(pendingMatch, 1));
 		if (convId instanceof Response) return convId;
 		if (store.get(convId.id) === null) {
 			return Response.json({ error: "no such conversation" }, { status: 404, headers: NO_STORE });
@@ -99,12 +100,12 @@ export async function handleTurnsRoute(
 		if (req.method !== "DELETE") {
 			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
 		}
-		const convId = conversationFromSegment(dequeueMatch[1]!);
+		const convId = conversationFromSegment(matchGroup(dequeueMatch, 1));
 		if (convId instanceof Response) return convId;
 		if (store.get(convId.id) === null) {
 			return Response.json({ error: "no such conversation" }, { status: 404, headers: NO_STORE });
 		}
-		const pendingId = z.string().uuid().safeParse(dequeueMatch[2]!);
+		const pendingId = z.string().uuid().safeParse(matchGroup(dequeueMatch, 2));
 		if (!pendingId.success) {
 			return Response.json({ error: "invalid pending id" }, { status: 400, headers: NO_STORE });
 		}
@@ -128,7 +129,7 @@ export async function handleTurnsRoute(
 		if (req.method !== "POST") {
 			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
 		}
-		const convId = conversationFromSegment(stopMatch[1]!);
+		const convId = conversationFromSegment(matchGroup(stopMatch, 1));
 		if (convId instanceof Response) return convId;
 		if (store.get(convId.id) === null) {
 			return Response.json({ error: "no such conversation" }, { status: 404, headers: NO_STORE });
@@ -156,7 +157,7 @@ export async function handleTurnsRoute(
 		if (req.method !== "POST") {
 			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
 		}
-		const convId = conversationFromSegment(compactMatch[1]!);
+		const convId = conversationFromSegment(matchGroup(compactMatch, 1));
 		if (convId instanceof Response) return convId;
 		const conv = store.get(convId.id);
 		if (conv === null) {
@@ -203,7 +204,7 @@ export async function handleTurnsRoute(
 		if (req.method !== "GET") {
 			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
 		}
-		const convId = conversationFromSegment(streamMatch[1]!);
+		const convId = conversationFromSegment(matchGroup(streamMatch, 1));
 		if (convId instanceof Response) return convId;
 		if (store.get(convId.id) === null) {
 			return Response.json({ error: "no such conversation" }, { status: 404, headers: NO_STORE });

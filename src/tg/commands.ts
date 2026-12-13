@@ -12,6 +12,7 @@ import type { Runtime } from "../runtime.ts";
 
 import { withTimeout } from "./deadline.ts";
 import { type ForgetItem, ForgetListings, renderNumberedListing } from "./forget-listings.ts";
+import { matchGroup } from "../match-group.ts";
 
 export interface CommandMemoryDeps {
 	client: HindsightClient;
@@ -41,7 +42,7 @@ export function parseCommand(
 	const match = /^\/(\w+)(?:@(\w+))?(?:\s|$)/.exec(trimmed);
 	if (!match) return null;
 	return {
-		command: `/${match[1]!}`,
+		command: `/${matchGroup(match, 1)}`,
 		arg: trimmed.slice(match[0].length).trim(),
 		forThisBot: match[2] === undefined || match[2].toLowerCase() === botUsername.toLowerCase(),
 		addressed: match[2] !== undefined,

@@ -38,6 +38,7 @@ import javascript from "highlight.js/lib/languages/javascript";
 import json from "highlight.js/lib/languages/json";
 import lua from "highlight.js/lib/languages/lua";
 import markdownLang from "highlight.js/lib/languages/markdown";
+import { matchGroup } from "../../src/match-group.ts";
 import php from "highlight.js/lib/languages/php";
 import plaintext from "highlight.js/lib/languages/plaintext";
 import python from "highlight.js/lib/languages/python";
@@ -151,7 +152,7 @@ export function inline(
 				</a>,
 			);
 		else if (m[9] !== undefined && onFileLink !== undefined) {
-			const dest = fileDestination(m[10]!);
+			const dest = fileDestination(matchGroup(m, 10));
 			if (dest === null) addText(m[0]);
 			else
 				out.push(
@@ -727,7 +728,7 @@ export function Markdown({
 		const fence = line.match(/^(`{3,})([^\n`]*)$/);
 		if (fence) {
 			flushPara();
-			const ticks = fence[1]!.length;
+			const ticks = matchGroup(fence, 1).length;
 			const info = (fence[2] ?? "").trim();
 			const codeLines: string[] = [];
 			const closing = new RegExp(`^\\\`{${ticks},}\\s*$`);
@@ -779,11 +780,11 @@ export function Markdown({
 		const heading = line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/);
 		if (heading) {
 			flushPara();
-			const level = Math.min(heading[1]!.length + 1, 6);
+			const level = Math.min(matchGroup(heading, 1).length + 1, 6);
 			const Tag = `h${level}` as "h2" | "h3" | "h4" | "h5" | "h6";
 			blocks.push(
 				<Tag key={key++} className="md-h">
-					{inline(heading[2]!, onFileLink, chips, chipLabels)}
+					{inline(matchGroup(heading, 2), onFileLink, chips, chipLabels)}
 				</Tag>,
 			);
 			i++;
@@ -807,7 +808,7 @@ export function Markdown({
 				i++;
 			}
 			const alert = ALERT_HEAD.exec(quote[0] ?? "");
-			const kind = alert === null ? null : (alert[1]!.toLowerCase() as AlertKind);
+			const kind = alert === null ? null : (matchGroup(alert, 1).toLowerCase() as AlertKind);
 			const body = kind === null ? quote : quote.slice(1);
 			const head =
 				kind === null ? null : (
@@ -903,10 +904,10 @@ export function Markdown({
 			while (i < lines.length && ITEM.test(lines[i]!)) {
 				const m = ITEM.exec(lines[i]!)!;
 				items.push({
-					depth: Math.floor(m[1]!.length / 2),
-					ordered: /^\d/.test(m[2]!),
+					depth: Math.floor(matchGroup(m, 1).length / 2),
+					ordered: /^\d/.test(matchGroup(m, 2)),
 					checked: m[3] === undefined ? null : m[3].toLowerCase() === "x",
-					text: m[4]!,
+					text: matchGroup(m, 4),
 				});
 				i++;
 			}

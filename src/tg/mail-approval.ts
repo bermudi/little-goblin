@@ -20,6 +20,7 @@ import type { OutboxEntry } from "../mail-outbox.ts";
 import { log } from "../log.ts";
 import { telegramActor, telegramAddressOf } from "../targets.ts";
 import { TelegramTimeoutError, withTimeout } from "./deadline.ts";
+import { matchGroup } from "../match-group.ts";
 
 export const MAIL_SEND_PREFIX = "mail:send:";
 export const MAIL_CANCEL_PREFIX = "mail:cancel:";
@@ -96,7 +97,7 @@ export function startTelegramMailApproval(deps: {
 		}
 		const formAnswer = match[3] !== undefined;
 		const action: MailAction = formAnswer
-			? { formId: match[5]!, choice: match[3] === "allow" ? "ALLOW_ONCE" : "DENY_ONCE" }
+			? { formId: matchGroup(match, 5), choice: match[3] === "allow" ? "ALLOW_ONCE" : "DENY_ONCE" }
 			: match[1] === "send" ? "send" : "cancel";
 		const outboxId = Number(formAnswer ? match[4] : match[2]);
 		const outcome: MailDecision = await deps.approval.decide(

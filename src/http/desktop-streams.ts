@@ -7,6 +7,7 @@ import { log } from "../log.ts";
 import type { PodmanStream } from "../podman.ts";
 import { every, type Timer } from "../timing.ts";
 import { DESKTOP_STREAM_CLOSE } from "./app-wire.ts";
+import { matchGroup } from "../match-group.ts";
 
 const NAME_RE = /^[a-z0-9][a-z0-9-]{0,30}$/;
 const STREAM_RE = /^\/api\/app\/desktops\/([^/]+)\/stream$/;
@@ -195,7 +196,7 @@ export function makeDesktopStreams(deps: DesktopStreamsDeps): DesktopStreams {
 
 		upgrade(req, url, server) {
 			const match = STREAM_RE.exec(url.pathname);
-			const desktop = match === null ? null : desktopNameOf(match[1]!);
+			const desktop = match === null ? null : desktopNameOf(matchGroup(match, 1));
 			if (desktop === null) return json({ error: "no such desktop" }, 404);
 			const raw = url.searchParams.get("ticket") ?? "";
 			const ticket = tickets.get(raw);

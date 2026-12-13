@@ -34,6 +34,7 @@ import type { AppRollResponse, AppTtsResponse } from "./app-wire.ts";
 import { TOOLS_PART } from "../agent/tool-declarations.ts";
 import { INSERTS_PART } from "../agent/turn-inserts.ts";
 import { HANDOVER_OPERATOR_PART, HANDOVER_PART, HANDOVER_STOP_PART, HANDOVER_WORK_PART, isHandoverCard } from "../handover-message.ts";
+import { matchGroup } from "../match-group.ts";
 
 const conversationIdSchema = z
 	.string()
@@ -345,7 +346,7 @@ export async function handleChatRoute(
 		if (req.method !== "POST") {
 			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
 		}
-		const lane = botRoll === null ? appLane() : botLane(botRoll[1]!);
+		const lane = botRoll === null ? appLane() : botLane(matchGroup(botRoll, 1));
 		if (botRoll !== null && lane.current() === null) return noBot();
 		const outcome = rollLaneNow(deps, lane);
 		if (outcome.kind === "busy") {

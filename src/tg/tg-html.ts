@@ -12,6 +12,7 @@
 // chunker through the fenceOpen import — one grammar, one regex.
 
 import { fenceOpen } from "./delivery-text.ts";
+import { matchGroup } from "../match-group.ts";
 
 export interface WindowText {
 	markdown: string;
@@ -242,13 +243,13 @@ export function renderTelegramHtml(src: string): string {
 		}
 		const quoteMatch = /^>[ \t]?(.*)$/.exec(line);
 		if (quoteMatch !== null) {
-			(quote ??= []).push(renderInline(quoteMatch[1]!));
+			(quote ??= []).push(renderInline(matchGroup(quoteMatch, 1)));
 			continue;
 		}
 		closeQuote();
 		const heading = /^#{1,6}[ \t]+(.*)$/.exec(line);
 		if (heading !== null) {
-			out.push(`<b>${renderInline(heading[1]!)}</b>`);
+			out.push(`<b>${renderInline(matchGroup(heading, 1))}</b>`);
 			continue;
 		}
 		out.push(renderInline(line));

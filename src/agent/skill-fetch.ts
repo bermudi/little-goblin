@@ -38,6 +38,7 @@ import { durableWriteBytes, durableWriteFile } from "../durable.ts";
 import { NAME_RE as SKILL_NAME_RE, parseSkill, readHead } from "./skills.ts";
 import type { CachedSkillDescriptor } from "../skill-part.ts";
 import { paths } from "../home-layout.ts";
+import { matchGroup } from "../match-group.ts";
 import { after } from "../timing.ts";
 
 // Bounds enforced from the listing BEFORE any extraction write —
@@ -436,7 +437,7 @@ function parseListing(text: string): TarEntry[] {
 		if (!Number.isSafeInteger(size) || size < 0) {
 			throw new SkillFetchError(`tar listing size out of range: ${m[2]}`, "invalid");
 		}
-		let raw = m[3]!;
+		let raw = matchGroup(m, 3);
 		const link = m[1] === "l" || m[1] === "h";
 		if (m[1] === "l") {
 			const separator = raw.lastIndexOf(" -> ");

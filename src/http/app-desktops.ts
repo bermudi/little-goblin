@@ -7,6 +7,7 @@ import { log } from "../log.ts";
 import type { AppDesktopController, AppDesktopTicket, AppDesktopView } from "./app-wire.ts";
 import { type AppDesktopsDeps, NO_STORE, parsedJson } from "./app-shared.ts";
 import { desktopNameOf } from "./desktop-streams.ts";
+import { matchGroup } from "../match-group.ts";
 
 const OPERATOR: LeaseHolder = { kind: "operator" };
 const ROUTE_RE = /^\/api\/app\/desktops\/([^/]+)(\/control|\/ticket)?$/;
@@ -69,7 +70,7 @@ export async function handleDesktopsRoute(
 	const match = ROUTE_RE.exec(url.pathname);
 	if (match === null) return null;
 	if (deps === undefined) return json({ error: "desktops are not configured" }, 503);
-	const name = desktopNameOf(match[1]!);
+	const name = desktopNameOf(matchGroup(match, 1));
 	if (name === null) return json({ error: "no such desktop" }, 404);
 	const tail = match[2];
 	const now = deps.now().getTime();

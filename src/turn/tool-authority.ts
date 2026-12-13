@@ -9,6 +9,8 @@ import type { SinkDelivery } from "./delivery.ts";
 import { buildRetryGuard } from "./retry-guard.ts";
 import type { RunOwnershipHooks } from "./run-ownership.ts";
 import { fenceTools } from "./tool-fence.ts";
+import type { ToolPolicy } from "../agent/tool-policy.ts";
+import type { SourceStore } from "../sources.ts";
 
 export type TurnToolMaker = (
 	conv: Conversation,
@@ -52,6 +54,8 @@ export interface ToolAuthorityDeps {
 	checkAuthority(): void;
 	steerWaiting?: (() => boolean) | undefined;
 	contextFill?(): { used: number; limit: number } | null;
+	sources: SourceStore;
+	policyOf?: (name: string) => ToolPolicy;
 }
 
 export interface ToolAuthority {
@@ -126,6 +130,8 @@ export function openToolAuthority(deps: ToolAuthorityDeps): ToolAuthority {
 			journalFault: deps.journalFault,
 			onJournalFault: deps.onJournalFault,
 			steerWaiting: deps.steerWaiting,
+			sources: deps.sources,
+			...(deps.policyOf === undefined ? {} : { policyOf: deps.policyOf }),
 		});
 		const saveStep = (patch: TurnCheckpointPatch): void => {
 			try {

@@ -25,6 +25,7 @@ import {
 	memoryBoundEntries,
 	memoryStatus,
 	messageText,
+	recallMemory,
 	retentionSourceFrom,
 	startMemoryWorker,
 	withMemoryBlocks,
@@ -107,6 +108,54 @@ describe("recall formatting", () => {
 		expect(down).not.toContain("no relevant memories");
 		expect(results).toContain("Current operator statements take precedence");
 	});
+});
+
+test("automatic recall keeps a missing document id beside known sources", async () => {
+	const server = Bun.serve({
+		hostname: "127.0.0.1",
+		port: 0,
+		fetch: () => Response.json({
+			results: [
+				{
+					id: "fact-known", text: "known", document_id: "doc-1",
+					scores: { semantic: 1, final: 1 },
+				},
+				{
+					id: "fact-unknown", text: "unknown", document_id: null,
+					scores: { semantic: 1, final: 1 },
+				},
+			],
+		}),
+	});
+	const db = memdb();
+	try {
+		const contexts = new MemoryContexts(db);
+		const result = await recallMemory({
+			conv: { id: "dm:memory-provenance" } as never,
+			anchorSeq: 1,
+			history: [user("u1", "what should I remember?")],
+			signal: new AbortController().signal,
+			assertAuthority: () => {},
+			isExcluded: () => false,
+			recallNew: true,
+			memory: {
+				client: new HindsightClient({
+					baseUrl: `http://127.0.0.1:${server.port}`,
+					bankId: "g",
+				}),
+				config: memoryConfigSchema.parse({
+					baseUrl: `http://127.0.0.1:${server.port}`,
+					bankId: "g",
+				}),
+				contexts,
+				noteRecall: () => {},
+			},
+		});
+		expect(result.current?.sourceIds).toEqual(["doc-1", ""]);
+		expect(contexts.load("dm:memory-provenance")[0]?.sourceIds).toEqual(["doc-1", ""]);
+	} finally {
+		await server.stop(true);
+	}
 });
 
 describe("exchange boundaries", () => {

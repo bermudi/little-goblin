@@ -1,7 +1,13 @@
 // Prompt names must reflect every combination of optional dependencies.
 import { describe, expect, test } from "bun:test";
+import { realpathSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { z } from "zod";
 import { inputJsonSchema, isHosted } from "../../tool.ts";
+import { openStore } from "../../conversation.ts";
+import { appAddress } from "../../conversation-address.ts";
+import { openSources } from "../../sources.ts";
+import { tmpDir } from "../../testkit.ts";
 import type { AuthStore } from "../../auth.ts";
 import type { Config } from "../../config-schema.ts";
 import type { Conversation } from "../../conversation-read.ts";
@@ -31,6 +37,60 @@ const programs = {} as unknown as ProgramsStore;
 const memoryClient = {} as unknown as HindsightClient;
 
 describe("toolNames ↔ makeTools", () => {
+	test("partial edits inherit prior trust; full replacements use the writer's trust", async () => {
+		const cwd = tmpDir("goblin-tool-source-");
+		const store = openStore(":memory:");
+		try {
+			const conversation = store.resolve(appAddress("source-edit"), cwd);
+			const sources = openSources(store.db);
+			const tools = makeTools({
+				cwd,
+				legacyFileTools: true,
+				sources,
+				conversationId: conversation.id,
+			});
+			const edit = tools.edit_file;
+			const overwrite = tools.write_file;
+			if (edit === undefined || isHosted(edit) || overwrite === undefined || isHosted(overwrite)) {
+				throw new Error("file tools were not mounted");
+			}
+			const editedPath = join(cwd, "edited.txt");
+			writeFileSync(editedPath, "outside source\n");
+			await edit.execute!({
+				path: editedPath,
+				old_string: "source",
+				new_string: "text",
+			}, { toolCallId: "edit" });
+			expect(readFileSync(editedPath, "utf8")).toBe("outside text\n");
+			expect(sources.lookup("file", realpathSync(editedPath), "outside text\n")).toEqual({
+				trust: "untrusted",
+				origins: ["unknown"],
+			});
+
+			const completeEditPath = join(cwd, "complete-edit.txt");
+			writeFileSync(completeEditPath, "all prior bytes");
+			await edit.execute!({
+				path: completeEditPath,
+				old_string: "all prior bytes",
+				new_string: "entirely new content",
+			}, { toolCallId: "complete-edit" });
+			expect(sources.lookup("file", realpathSync(completeEditPath), "entirely new content")).toEqual({
+				trust: "trusted",
+				origins: [],
+			});
+
+			const fullPath = join(cwd, "full.txt");
+			writeFileSync(fullPath, "prior external bytes");
+			await overwrite.execute!({ path: fullPath, content: "complete replacement" }, { toolCallId: "write" });
+			expect(sources.lookup("file", realpathSync(fullPath), "complete replacement")).toEqual({
+				trust: "trusted",
+				origins: [],
+			});
+		} finally {
+			store.close();
+		}
+	});
+
 	test("reflection uses shared defaults and never mutates the recall-health latch", async () => {
 		const outcomes: boolean[] = [];
 		let reflectOk = false;

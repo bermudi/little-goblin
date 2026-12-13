@@ -8,15 +8,18 @@ import {
 	type Note,
 	NoteRangeError,
 	noteFence,
+	noteSourceBytes,
 	type NoteStore,
 } from "../../notes.ts";
 import { LITTLE_GOBLIN_NOTE_OWNER, noteAccess } from "../../note-owner.ts";
+import type { SourceStore } from "../../sources.ts";
 
 export interface NoteToolDeps {
 	notes: NoteStore;
 	conversation: string;
 	editHistory?: boolean;
 	legacyDeclaration?: boolean;
+	sources?: SourceStore;
 }
 
 const listSchema = z.object({
@@ -199,6 +202,20 @@ function noteView(n: Note, deps: NoteToolDeps, chatBot: string): Record<string, 
 	return { id: n.id, title: n.title, rev: n.rev, ...ownerFields(n, deps, chatBot), updated: n.updatedAt };
 }
 
+function recordNoteSource(note: Note, deps: NoteToolDeps, prior?: Note): void {
+	if (prior === undefined) {
+		deps.sources?.recordWrite("note", note.id, noteSourceBytes(note), deps.conversation);
+		return;
+	}
+	deps.sources?.recordPartialWrite(
+		"note",
+		note.id,
+		noteSourceBytes(note),
+		noteSourceBytes(prior),
+		deps.conversation,
+	);
+}
+
 function unavailable(id: string): { error: string } {
 	return { error: `note ${id} belongs to another bot; this chat can't use it` };
 }
@@ -214,7 +231,11 @@ export const noteTool = (deps: NoteToolDeps) =>
 		input: deps.legacyDeclaration
 			? (deps.editHistory ? legacyNoteHistoryInputSchema : legacyNoteInputSchema)
 			: (deps.editHistory ? noteHistoryInputSchema : noteInputSchema),
-		execute: async (raw) => {
+		execute: async (raw, context) => {
+			const noteRead = (note: Note) => context?.noteRead?.(
+				deps.sources?.lookup("note", note.id, noteSourceBytes(note)) ??
+					{ trust: "untrusted", origins: ["unknown"] },
+			);
 			const parsed = (deps.editHistory ? editHistorySchema : actionSchema).safeParse(raw);
 			if (!parsed.success) {
 				const issue = parsed.error.issues[0];
@@ -243,6 +264,12 @@ export const noteTool = (deps: NoteToolDeps) =>
 							limit: LIST_LIMIT + 1,
 						});
 						const notes = rows.slice(0, LIST_LIMIT);
+						if (notes.length === 0) context?.noteRead?.({ trust: "trusted", origins: [] });
+						for (const summary of notes) {
+							const note = deps.notes.get(summary.id);
+							if (note === null) context?.noteRead?.({ trust: "untrusted", origins: ["unknown"] });
+							else noteRead(note);
+						}
 						return {
 							...(rows.length > LIST_LIMIT ? { truncated: true } : {}),
 							notes: notes.map((s) => ({
@@ -266,6 +293,7 @@ export const noteTool = (deps: NoteToolDeps) =>
 							};
 						}
 						const window = note.body.slice(offset, offset + READ_CHARS);
+						noteRead(note);
 						const end = offset + window.length;
 						const footer =
 							`\n[Showing chars ${offset}–${end} of ${note.body.length}.` +
@@ -281,13 +309,17 @@ export const noteTool = (deps: NoteToolDeps) =>
 							{ title: input.title, body: input.body, conversation: deps.conversation, ...message },
 							"agent",
 						);
+						recordNoteSource(note, deps);
 						return { note: noteView(note, deps, chatBot), created: true };
 					}
 					case "append": {
+						const prior = deps.notes.get(input.id);
 						const note = deps.notes.append(input.id, input.text, "agent", deps.conversation, message);
+						recordNoteSource(note, deps, prior ?? undefined);
 						return { note: noteView(note, deps, chatBot) };
 					}
 					case "replace": {
+						const prior = deps.notes.get(input.id);
 						const note = deps.notes.write(
 							input.id,
 							{
@@ -301,17 +333,22 @@ export const noteTool = (deps: NoteToolDeps) =>
 								expectedRev: input.rev,
 							},
 						);
+						recordNoteSource(note, deps, input.title === undefined ? prior ?? undefined : undefined);
 						return { note: noteView(note, deps, chatBot) };
 					}
 					case "replace_range": {
+						const prior = deps.notes.get(input.id);
 						const note = deps.notes.replaceRanges(input.id, input.edits, deps.conversation, message);
+						recordNoteSource(note, deps, prior ?? undefined);
 						return { note: noteView(note, deps, chatBot) };
 					}
 					case "history":
 						if (blocked(input.id)) return unavailable(input.id);
+						context?.noteRead?.({ trust: "untrusted", origins: ["note-history:unknown"] });
 						return deps.notes.listEdits(input.id, input.before);
 					case "diff": {
 						if (blocked(input.id)) return unavailable(input.id);
+						context?.noteRead?.({ trust: "untrusted", origins: ["note-history:unknown"] });
 						const edit = deps.notes.getEdit(input.id, input.rev);
 						if (edit === null) return { error: `no recorded edit at rev ${input.rev}` };
 						if (edit.body === null) return edit;

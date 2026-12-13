@@ -6,6 +6,7 @@ import { openStore } from "../../conversation.ts";
 import { appAddress } from "../../conversation-address.ts";
 import { setLogFile } from "../../log.ts";
 import { noteFence, openNotes } from "../../notes.ts";
+import { openSources } from "../../sources.ts";
 import { seedLegacyProject, seedLegacyProjectNote } from "../../testkit/legacy-project.ts";
 import { policyOf } from "../tool-policy.ts";
 import { noteInputSchema, noteTool, type NoteToolDeps } from "./note.ts";
@@ -21,6 +22,7 @@ function setup(): {
 	const home = useHome("goblin-notetool-");
 	mkdirSync(join(home, "state"), { recursive: true });
 	const store = openStore(join(home, "state", "goblin.sqlite"));
+	store.resolve(appAddress("c1"), home);
 	const notes = openNotes(store);
 	const deps: NoteToolDeps = { notes, conversation: "app/c1" };
 	return { tool: noteTool(deps), deps, store };
@@ -55,6 +57,85 @@ describe("note tool input schema", () => {
 });
 
 describe("note tool actions", () => {
+	test("partial note writes retain the prior revision's trust", async () => {
+		const { deps, store } = setup();
+		const sources = openSources(store.db);
+		const tool = noteTool({ ...deps, sources });
+		const cases = [
+			{
+				action: "append",
+				body: "outside source",
+				input: (id: string) => ({ action: "append", id, text: " plus new text" }),
+			},
+			{
+				action: "replace_range",
+				body: "outside source",
+				input: (id: string) => ({
+					action: "replace_range",
+					id,
+					edits: [{ start: 0, end: 7, expected: "outside", text: "external" }],
+				}),
+			},
+			{
+				action: "replace",
+				body: "outside source",
+				input: (id: string) => ({
+					action: "replace",
+					id,
+					rev: 1,
+					body: "new body, kept title",
+				}),
+			},
+		] as const;
+		for (const item of cases) {
+			const note = deps.notes.create({ title: "Outside", body: item.body }, "app");
+			await exec(tool, item.input(note.id));
+			const updated = deps.notes.get(note.id)!;
+			expect(sources.lookup("note", note.id, JSON.stringify({
+				id: updated.id,
+				title: updated.title,
+				rev: updated.rev,
+				body: updated.body,
+			}))).toEqual({ trust: "untrusted", origins: ["unknown"] });
+		}
+		store.close();
+	});
+
+	test("a full note replacement takes the clean writer's trust", async () => {
+		const { deps, store } = setup();
+		const sources = openSources(store.db);
+		const tool = noteTool({ ...deps, sources });
+		const note = deps.notes.create({ title: "Outside", body: "outside source" }, "app");
+		await exec(tool, { action: "replace", id: note.id, rev: 1, title: "zzzz", body: "yyyy" });
+		const updated = deps.notes.get(note.id)!;
+		expect(sources.lookup("note", note.id, JSON.stringify({
+			id: updated.id,
+			title: updated.title,
+			rev: updated.rev,
+			body: updated.body,
+		}))).toEqual({ trust: "trusted", origins: [] });
+		store.close();
+	});
+
+	test("a changed app revision is unknown even when its body is unchanged", async () => {
+		const { deps, store } = setup();
+		const sources = openSources(store.db);
+		const tool = noteTool({ ...deps, sources });
+		const created = await tool.execute({
+			action: "create",
+			title: "Before app edit",
+			body: "same body",
+		}, { toolCallId: "create" }) as { note: { id: string } };
+		deps.notes.write(created.note.id, { title: "After app edit" }, "app");
+		let observed: { trust: string; origins: string[] } | undefined;
+		await tool.execute({ action: "read", id: created.note.id }, {
+			toolCallId: "read",
+			noteRead: (source) => { observed = source; },
+		});
+		expect(observed).toEqual({ trust: "untrusted", origins: ["unknown"] });
+		store.close();
+	});
+
 	test("diff pages keep both sides Unicode-safe even when surrogate pairs are staggered", async () => {
 		const { deps } = setup();
 		const tool = noteTool({ ...deps, editHistory: true });

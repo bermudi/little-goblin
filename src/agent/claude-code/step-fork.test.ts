@@ -8,6 +8,7 @@ import type { ConfigRef } from "../../config.ts";
 import type { Config } from "../../config-schema.ts";
 import { openStore } from "../../conversation.ts";
 import { openNotes } from "../../notes.ts";
+import { openSources } from "../../sources.ts";
 import { tmpDb, useHome } from "../../testkit.ts";
 import { _primeModelsDevForTest, _resetModelsDevForTest } from "../models-dev.ts";
 import { makeStepBuilder } from "../step.ts";
@@ -53,6 +54,7 @@ function rig(
 			auth: null as never,
 			store,
 			notes,
+			sources: openSources(store.db),
 			observation: null as never,
 			claudeEngine: opts.engine ?? fakeEngine,
 		}),
@@ -134,6 +136,7 @@ describe("makeStepBuilder — claude-code fork", () => {
 			auth: null as never,
 			store,
 			notes,
+			sources: openSources(store.db),
 			observation: null as never,
 		});
 		await expect(builder.buildStep(conv, {})).rejects.toThrow("no claude engine is bound");

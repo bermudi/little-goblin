@@ -89,6 +89,21 @@ const build = async (
 	});
 
 describe("the model view", () => {
+	test("mixed recall with a missing document id marks as unknown", async () => {
+		const marked: string[][] = [];
+		const lookedUp: string[] = [];
+		await build([], [{
+			anchorSeq: 1,
+			content: "trusted and unknown facts",
+			sourceIds: ["trusted-document", ""],
+		}], null, null, null, {
+			onSourceKey: (_kind, key) => lookedUp.push(key),
+			markUntrustedInput: (origins) => marked.push(origins),
+		});
+		expect(lookedUp).toEqual(["trusted-document"]);
+		expect(marked).toContainEqual(["memory:unknown"]);
+	});
+
 	test("an arriving handover appends instead of merging with the previous user input", async () => {
 		const first = user("operator", "A request from the operator");
 		const tagged = { ...first, parts: [...first.parts, { type: HANDOVER_OPERATOR_PART, data: "root" } as const] };
@@ -523,7 +538,13 @@ describe("the model view", () => {
 				},
 			],
 		} as unknown as Message;
-		const view = await build(entries([attached]));
+		const notedSources: unknown[] = [];
+		const view = await build(entries([attached]), [], null, null, null, {
+			onSource: (...args) => notedSources.push(args),
+		});
+		expect(notedSources).toEqual([
+			["note", "note-1", '{"id":"note-1","title":"ref","rev":3,"body":"the note body"}'],
+		]);
 		const joined = texts(view).join("\n");
 		expect(joined).toContain("use this");
 		expect(joined).toContain('Attached note "ref" (id note-1, rev 3 as of this message):');

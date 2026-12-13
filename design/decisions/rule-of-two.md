@@ -1,6 +1,6 @@
 # Code enforces the Rule of Two
 
-**Status:** Decided by the operator, 2026-12-01 ([rulings][rulings]). Not shipped.
+**Status:** Decided by the operator, 2026-12-01 ([rulings][rulings]); build rulings 2026-12-02, 2026-12-12 and 2026-12-13 ([build rulings][build-rulings], [sign-off][signoff]). Not shipped.
 
 ## Context
 
@@ -58,11 +58,15 @@ operator's yes. Browser reads count ([#1013 ruling][browser-ruling],
 2026-12-01). A browser output fence or a money gate on its own would leave
 other paths open; neither is the enforcement plan.
 
-Later, put reads that cause too many taps behind a reader with no private
-context or credentials and no action authority. It hands back checked
-facts only, never prose (ruling 7). Build it when a recurring errand
-needs it. A free-text summary does not cross that wall safely just
-because it is short.
+The reader/actor split is a core architectural goal, not an optional
+later optimization (ruling 11). In the split, the agent that acts never
+reads outside content. A reader with no private data, no credentials and
+no actions reads it instead and returns typed answers and text handles:
+checked facts only, never prose (ruling 7). A free-text summary does not
+cross that wall safely just because it is short. The split's detailed
+design is a separate deep-dive issue (#1105). The first approval system
+binds an exact action request, not the agent or chat that proposed it,
+so the split can come in without a rebuild.
 
 ### What counts
 
@@ -194,6 +198,8 @@ read from a write before the shell runs.
 This is true even when the caller starts clean: a single host invocation
 can read outside data and act on it before Goblin sees any output. Do not
 let that invocation be an autonomous bypass on the first call of a turn.
+On an unmarked chat, ruling 9 accepts that risk for host `bash` only (see
+Marked chats).
 
 Ruling 1: after an untrusted read, shell work runs only in a sealed
 scratch shell. Refuse shell commands whose effects cannot be reviewed.
@@ -302,6 +308,236 @@ card if the exact effect can be reviewed; otherwise stop (ruling 6).
 System One never lets an action through on its own, and the model never
 runs the effect on a missing check.
 
+## Build design (2026-12-12)
+
+This section turns the decision into the shapes the build uses. It
+applies the [2026-12-02 and 2026-12-12 rulings][build-rulings] and the
+[sign-in rulings][signin-rulings] on #1017.
+
+### Marked chats
+
+A [marked chat](../../GLOSSARY.md#marked-chat) has let untrusted content
+into its model view. The conversation row stores the mark: the seq at
+which it was set and the origins that set it. The mark is set before the
+bytes reach the model (see "Enforce it at the boundary"). It is cleared
+only by starting a new conversation: `/new` on Telegram, or **New
+conversation** in the app. A new turn, a retry, an engine fallback, a
+restart or a compaction keeps it. A branch of a marked chat copies the
+mark and its origins when the copied history reaches the marked seq. Host `bash` on an
+unmarked chat runs, and it sets the mark before it starts, because its
+output is unknown. Accepted risk (ruling 9): that one invocation can
+still read outside data and act on it before Goblin sees any output. The
+mark stops every later call, not the invocation already running. Ruling 9
+chose this over refusing host `bash` on a clean chat.
+
+### Source records
+
+A [source record](../../GLOSSARY.md#source-record) says where a piece of
+content came from. One table holds them, keyed by kind and content:
+
+| Kind | Key | Written when |
+|---|---|---|
+| file | real path + SHA-256 of the bytes | a typed file tool (`write_file`, `edit_file`, an artifact or export owner) writes it |
+| note | note id + SHA-256 of the exact revision | the `note` tool writes it |
+| memory | retention document id | memory retention runs |
+| prompt | prompt input + SHA-256 of the exact version | a prompt input is loaded, or the operator reviews it |
+
+Chat history has no row in that table. The conversation itself carries
+the mark: the seq where it was marked and the mark's origins. Rows from
+that seq on are untrusted. A chat that predates source tracking is
+flagged as legacy, and its history is unknown.
+
+A record holds `trust` (`trusted` or `untrusted`), its origins (for
+example `web:example.com`, `mail`, `attachment`, `shell`, `unknown`) and
+the conversation and time that wrote it.
+
+- **Inherit, never launder.** A write from a marked chat gets an
+  untrusted record with the chat's origins. A write that keeps bytes from
+  an earlier version (an edit, an append, a partial replace) also takes
+  that version's record: if the earlier version is untrusted or unknown,
+  the new one is untrusted too. Only wholly new content written by an
+  unmarked chat gets a trusted record. An approved write from a marked
+  chat stays untrusted: the tap authorizes that write only.
+- **No record means untrusted.** A file whose current hash has no record
+  is unknown, so it is untrusted. This covers every file written by
+  `bash`, the sandbox, a desktop export or an editor outside Goblin,
+  without parsing commands. Legacy files, memory documents and chat rows
+  start untrusted for the same reason.
+- **Copies keep their source.** A copy or export takes the source's
+  record. A tool that writes a copy without carrying the record leaves
+  the destination with no record, so it is untrusted.
+- **Reads look up the record.** `read_file` hashes the file bytes it
+  read, not the formatted result, and marks the chat unless the record is
+  trusted. `memory_search` marks the chat unless every returned document
+  has a trusted record. `memory_reflect` always marks it: its synthesis
+  can draw on facts, mental models and directives it does not return, so
+  its full sources are unknown. `history_search` marks it unless every row it returns (each hit,
+  each context row and each recovered tool result) lies in an unmarked
+  range.
+- **Prompt inputs count too.** At admission, every input
+  [`buildSystemPrompt`](../../src/agent/prompt.ts) loads is looked up:
+  `SOUL.md`, `AGENTS.md`, `USER.md`, the skills catalog section, and for
+  a bot its instructions and, only when the bot has a folder, its
+  `MEMORY.md`. An untrusted or unknown input marks the new chat before
+  its first model call. Under "unknown = untrusted" every chat starts
+  marked until those inputs have trusted records. The only way to make
+  one trusted is an operator-only review screen in the app (ruling 14):
+  it shows the exact current version of each prompt input, and a trust
+  tap binds a trusted record to that version's hash. A changed version
+  has a new hash and is untrusted again. Nothing is trusted at launch,
+  and an approved write never adds trust. Trusting prompt inputs does
+  not clear other untrusted inputs or an existing chat's mark.
+
+### Action requests
+
+An [action request](../../GLOSSARY.md#action-request) is one exact effect
+waiting for the operator. The gate writes it when a marked chat (or a
+browser child, below) calls an action. The tool call returns
+`{ pending: "<request id>" }`, and the turn ends with a short status
+(ruling 4).
+
+A request stores: the tool name, its canonical arguments, the target
+snapshot the owner re-checks at execution, the source records that
+influenced the chat, the requesting conversation, its authority epoch at
+proposal time and the proposer, its
+state (`pending`, `approved`, `declined`, `expired`, `cancelled`,
+`running`, `done`, `failed`, `uncertain`), and decision and outcome
+times.
+
+- **Bound to the action, not the agent.** The proposer is a field, never
+  a key. A later acting agent from the reader/actor split (#1105) files
+  the same shape, with text handles resolved by code at execution.
+- **One tap, one run.** The tap claims the request once, re-checks the
+  actor, the conversation's epoch against the stored one (a changed epoch
+  expires the request), the arguments and the live target,
+  then runs the tool's own execute outside any model turn. An uncertain
+  outcome is never retried. A follow-up note reports the outcome in the
+  chat and gives no new authority.
+- **Existing owners stay.** Mail, program, bot and skill approvals keep
+  their own cards; the gate files no second request for them.
+- **Survives restart.** Pending requests reload. A request found
+  `approved` but not yet `running` goes back to `pending`, and the
+  operator taps again. A request found `running` becomes `uncertain`.
+
+### Browser on the live desktop
+
+A `computer` child holds no operator memory (`COMPUTER_AGENT_TYPE`), but
+its task text from Goblin can carry private data, and every page it reads
+is untrusted. So before sign-in it can already hold all three parts of
+the rule, and code classifies each `act` and `launch` before dispatch.
+
+- **Runs on its own:** only what code can prove is a read, with the data
+  it sends and any redirect bounded: `inspect`, `screenshot`, and inputs
+  with no page effect. A link on the same site is not proof by itself.
+- **Needs a request:** sending data or changing state, when the exact
+  action can be shown for review: the operation, the element's role and
+  name, the page host and a fresh frame.
+- **Stops for takeover:** an action whose effect code cannot bound. The
+  child stops, and the operator takes control (#863).
+- **Same rule everywhere** (ruling 13): before sign-in, after sign-in and
+  on sites with no sign-in.
+- **Reviewed origin.** After a sign-in, the browser may go only to the
+  exact origin (scheme, host and port) of the page where the operator
+  approved the sign-in, for this task only. Pass URL matching only picks
+  which logins the card offers; it grants no authority, and no subdomain
+  is added.
+
+**What the desktop can tell code** (probe, 2026-12-12, image
+`goblin-desktop-verify:863`, cua-driver 0.34.1): the accessibility state
+shows no page URL (the address bar's value is null) and no link target,
+before or after a redirect. A filled password field shows no value,
+length or bullets. Enter in a focused password field submits a plain
+form. `act` sends its JSON as a `podman exec` argument today
+(`src/desktops.ts`), which the host can read in `/proc`; `cua-driver call
+<tool>` also takes the JSON on stdin.
+
+So the accessibility tree cannot prove where a click goes or which site a
+form is on. The browser gets a second, code-only channel:
+
+- **Shape.** Chromium still runs sandboxed as `desk`. A small launcher
+  starts it with `--remote-debugging-pipe`, owns the pipe, and serves it
+  on a Unix socket in a root-owned directory that `desk` can neither
+  write nor enter (not `/run/desk`). The launcher checks each
+  connecting peer's credentials (`SO_PEERCRED`) and accepts only the
+  server's own user, so a `desk` process cannot connect even if it
+  learns the path. No TCP port listens. The model has no tool for it
+  and never sends it raw commands; only server code does, through
+  `podman exec -i` with data on stdin. Building the changed image stays
+  an operator act.
+- **Enforce before dispatch.** Seeing a URL, or cancelling after a
+  redirect, does not prove a request was prevented. During any automatic
+  browser step and any sign-in, the channel pauses every document
+  request (top-level and frames, each redirect hop included) before it
+  is sent and lets through only the bounded target; anything else fails
+  before dispatch, and the child stops for takeover. A request type the
+  channel cannot pause before dispatch is not automatic: it needs a
+  request or takeover.
+- **Proof.** A test runs a controlled in-scope destination and an
+  out-of-scope one, and shows the out-of-scope one receives nothing:
+  through link clicks, redirects, meta refresh, script navigation and a
+  form whose action changes.
+
+### Sign-in card
+
+The browser child calls `request_login` instead of typing credentials.
+The call files a [sign-in card](../../GLOSSARY.md#sign-in-card) in the
+chat that owns the Browser card and ends the child's turn.
+
+1. **Match.** Trusted code reads the page URL over the code-only channel
+   and lists Pass logins from vaults Goblin's agent can already see whose
+   saved URLs match the page's host, HTTPS only (HTTP only on loopback).
+   A subdomain is not a match unless the operator rules otherwise. Matching only picks candidates. It shows titles and
+   usernames to the operator only. Pass grants do not change. Whether
+   `item list` JSON shows saved URLs without secrets is unverified; if
+   not, the matcher reads each login's `urls` field through
+   [`task-pass.ts`](../../src/task-pass.ts), and Pass logs each read.
+2. **No match.** The card takes a username and password typed by the
+   operator. "Save to Proton Pass" (unchecked by default) creates a login
+   item in the Goblin vault.
+3. **Bind at card time.** When the card is filed, code records the
+   reviewed binding: the session (the browser context this task owns),
+   the origin, the frame, the document (its loader id), the username and
+   password fields (their node ids), the form, and the form's submission
+   origin. The card shows the origin.
+4. **Tap = fill and submit, only if the binding still holds.** Code takes
+   the lease, then re-checks the whole binding over the channel. A
+   changed session, origin, frame, document, field, form or submission
+   origin refuses the fill, including a change while the card or the Pass
+   read was pending. Code sets the values on the bound fields only and
+   focuses the bound password field and presses Enter, with the
+   document-request pause on: the submission can reach only the reviewed
+   origin. From the fill until the clean check, the channel pauses every
+   request the page makes, not only document requests (fetch, XHR,
+   beacons, WebSockets, workers), and lets through only the reviewed
+   origin. Values travel from Pass or the card to
+   the channel on stdin. They never enter model input, chat rows,
+   screenshots sent to a model, logs or command arguments.
+5. **Captures stay off until code clears the page.** No inspect or
+   screenshot reaches the child between the fill and a clean check. Code
+   checks that no input on the page holds a value it filled and that no
+   page text contains the secret or the code. Enter alone is not
+   enough: a failed sign-in, a visible code or a changed field can still
+   expose a value. Captures resume only after the page has left the bound
+   document, and the check runs again right before every later capture
+   in the task, not once. A page the check cannot fully read (for
+   example one that draws on a canvas) keeps captures off. If the check
+   fails, the child stops for takeover.
+6. **One-time code.** When the chosen login has a saved 2FA secret, a
+   code page gets a second card with its own binding. One tap generates
+   the code with `pass-cli item totp`, fills it and submits under the
+   same rules. Other codes: the operator takes control (#863).
+7. **The session ends with the task.** When the task ends or is stopped,
+   code closes every page and window, clears the browser's cookies and
+   site storage over the channel, and checks that no page is left open
+   and the storage is gone before the desktop's lease is released. A
+   desktop that still holds a session from a sign-in card is not leased
+   to another task.
+8. **Tests.** Change the form, the frame, a field and the page's
+   location while the card and the Pass read are pending, and show the
+   fill is refused. Move focus away and show code still fills only the
+   bound fields and presses Enter in the bound password field. Show a failed sign-in page that keeps the password filled
+   blocks captures.
+
 ## Consequences
 
 Some read-then-act jobs now stop for a tap. Some cannot run safely until
@@ -336,6 +572,35 @@ The operator ruled on 2026-12-01 ([rulings][rulings]).
 7. **Walled-off reader hand-back (later):** checked facts only, built when
    a recurring errand needs it.
 
+Build rulings, 2026-12-02 to 2026-12-13 ([build rulings][build-rulings],
+[sign-in][signin-rulings], [sign-off][signoff]):
+
+8. **Order:** the gate first, then the approval card. Nothing deploys
+   until both have merged.
+9. **Mark lasts until `/new`.** Host `bash` on an unmarked chat runs and
+   marks it.
+10. **Source tracking now:** track where content came from. Outside-derived
+    files, memory and history inherit untrusted. Unknown origin is
+    untrusted, prompt files included. An approved write stays untrusted.
+11. **Reader/actor split** is a core architectural goal, not a later
+    optimization. The acting agent never reads outside content; a reader
+    with no private data and no actions returns typed answers and text
+    handles. The design is a separate deep-dive issue (#1105). An approval
+    binds an exact action request, not the agent or chat that proposed
+    it, so the split can come in without a rebuild.
+12. **Sign-in:** a private card lists matching Proton Pass logins; one
+    tap fills and submits; manual entry with save off by default; saved
+    2FA codes get a second card. After sign-in the browser navigates and
+    reads the approved site on its own; actions that change account
+    state, send data or create commitments ask. Code enforces it.
+13. **Browser safety rule** is the same before sign-in, after sign-in and
+    with no sign-in: automatic only where code proves a bounded read;
+    ask before sending data or changing state; stop for takeover when
+    the effect cannot be bounded. Same site is not proof.
+14. **Prompt-input review screen** (operator-only, in the app): trust
+    binds to the exact reviewed version. No trust at launch, none carried
+    to changed versions, none from approving a write.
+
 ## Rejected alternatives
 
 1. **Ask per opaque host command.** Keeps existing utilities, keys and
@@ -361,3 +626,6 @@ The operator ruled on 2026-12-01 ([rulings][rulings]).
 [browser-ruling]: https://github.com/bermudi/little-goblin/issues/1013#issuecomment-7329949667
 [payment-ruling]: https://github.com/bermudi/little-goblin/issues/858#issuecomment-7239852594
 [gmail]: https://github.com/bermudi/little-goblin/issues/1037
+[build-rulings]: https://github.com/bermudi/little-goblin/issues/1012#issuecomment-7663716356
+[signin-rulings]: https://github.com/bermudi/little-goblin/issues/1017#issuecomment-7663716682
+[signoff]: https://github.com/bermudi/little-goblin/issues/1012#issuecomment-7663851958

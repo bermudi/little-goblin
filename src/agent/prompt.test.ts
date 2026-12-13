@@ -17,6 +17,7 @@ import {
 	systemPromptFor,
 } from "./prompt.ts";
 import { useHome } from "../testkit.ts";
+import { openSources } from "../sources.ts";
 
 const conv: Conversation = {
 	id: "dm-1",
@@ -43,6 +44,39 @@ const conv: Conversation = {
 const tools = ["read_file", "write_file", "edit_file", "bash", "program", "send_file"];
 
 describe("buildSystemPrompt", () => {
+	test("trusted prompt hashes admit a clean chat, but changed USER.md marks a new chat", () => {
+		const home = useHome("goblin-prompt-admission-");
+		process.env.GOBLIN_HOME = home;
+		const store = openStore(join(home, "state.sqlite"));
+		try {
+			mkdirSync(paths.workspace(), { recursive: true });
+			writeFileSync(paths.soul(), "You are goblin.");
+			writeFileSync(paths.agents(), "Follow the operator's rules.");
+			writeFileSync(paths.user(), "The operator likes concise answers.");
+			const sources = openSources(store.db);
+			const unknown = store.resolve({ kind: "dm", chatId: 3 }, paths.workspace());
+			systemPromptFor(store, unknown, tools, undefined, [], sources);
+			expect(sources.isMarked(unknown.id)).toBe(true);
+
+			const first = store.resolve({ kind: "dm", chatId: 1 }, paths.workspace());
+			const built = buildSystemPrompt(first, tools);
+			for (const input of built.inputSources) {
+				if (input.bytes !== null) sources.recordReviewed("prompt", input.key, input.bytes);
+			}
+			systemPromptFor(store, first, tools, undefined, [], sources);
+			expect(sources.isMarked(first.id)).toBe(false);
+
+			writeFileSync(paths.user(), "The operator likes detailed answers.");
+			const next = store.resolve({ kind: "dm", chatId: 2 }, paths.workspace());
+			systemPromptFor(store, next, tools, undefined, [], sources);
+			expect(sources.isMarked(next.id)).toBe(true);
+			expect(sources.originsOf(next.id)).toContain(`prompt:${paths.user()}`);
+		} finally {
+			store.close();
+			delete process.env.GOBLIN_HOME;
+		}
+	});
+
 	test("includes context self-management only when the agent tool is mounted", () => {
 		const withAgent = buildSystemPrompt(conv, ["read_file", "agent"]).text;
 		const withoutAgent = buildSystemPrompt(conv, ["read_file"]).text;

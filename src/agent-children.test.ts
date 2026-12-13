@@ -20,6 +20,7 @@ import { makeWakeDispatcher } from "./wake-dispatcher.ts";
 import { openWakeStore, type DevelopmentInput } from "./wake-store.ts";
 import { openTurnJournal } from "./turn-journal.ts";
 import type { Config } from "./config-schema.ts";
+import { openSources } from "./sources.ts";
 
 const adapters = [sdkScript, claudeScript] as const;
 const engineName = (make: (typeof adapters)[number]) =>
@@ -221,6 +222,8 @@ describe(`agent children engine — ${engineName(make)}`, () => {
 		const settlement = await r.engine.awaitSettlement(child.conversationId);
 		expect(settlement.child.status).toBe("done");
 		expect(settlement.result).toBe("CHILD RESULT");
+		expect(openSources(r.store.db).isMarked(r.parent.id)).toBe(true);
+		expect(openSources(r.store.db).originsOf(r.parent.id)).toContain("agent-result");
 		// The wake: one durable development on the parent, fenced.
 		expect(r.recorded).toHaveLength(1);
 		const wake = r.recorded[0]!;

@@ -12,6 +12,7 @@ import { splitModelRef } from "./config-schema.ts";
 import { log } from "./log.ts";
 import type { Conversation } from "./conversation-read.ts";
 import type { ConversationStore } from "./conversation.ts";
+import type { SourceStore } from "./sources.ts";
 
 // Same name rule as desktops/skills: lowercase slug, hyphen-separated.
 export const AGENT_TYPE_NAME_RE = /^[a-z0-9][a-z0-9-]{0,30}$/;
@@ -42,6 +43,8 @@ export interface AgentType {
 	tools?: string[];
 	uncapped: boolean;
 	systemPrompt: string;
+	sourcePath?: string;
+	sourceBytes?: string;
 }
 
 // The built-in every spawn defaults to. An operator file with the same
@@ -150,7 +153,8 @@ export function loadAgentTypes(dir: string): Map<string, AgentType> {
 		const name = dirent.name.slice(0, -3);
 		const path = join(dir, dirent.name);
 		if (!AGENT_TYPE_NAME_RE.test(name)) badFile(path, "type name must be [a-z0-9-], 1-31 chars");
-		const { fm, body } = parseTypeFile(path, readFileSync(path, "utf8"));
+		const sourceBytes = readFileSync(path, "utf8");
+		const { fm, body } = parseTypeFile(path, sourceBytes);
 		if (fm.model !== undefined) {
 			try {
 				splitModelRef(fm.model);
@@ -168,6 +172,8 @@ export function loadAgentTypes(dir: string): Map<string, AgentType> {
 			...(fm.tools !== undefined ? { tools: [...fm.tools] } : {}),
 			uncapped: fm.uncapped ?? false,
 			systemPrompt: body,
+			sourcePath: path,
+			sourceBytes,
 		});
 	}
 	return types;
@@ -184,19 +190,33 @@ export function agentChildSystemPrompt(
 	conv: Conversation,
 	typeDir: string,
 	load: (dir: string) => Map<string, AgentType> = loadAgentTypes,
+	sources: SourceStore,
 ): { text: string; sources: string[] } {
 	if (conv.agentType === null) {
 		throw new Error(`conversation ${conv.id} has no agent type — not a child`);
 	}
 	const frozen = store.promptSnapshot(conv.id);
-	if (frozen !== null) return frozen;
+	if (frozen !== null) {
+		const source = sources.lookup("prompt", `snapshot:${conv.id}`, frozen.text);
+		if (source.trust === "untrusted") {
+			sources.markConversation(conv.id, [`prompt:snapshot:${conv.id}`, ...source.origins]);
+		}
+		return frozen;
+	}
 	const type = load(typeDir).get(conv.agentType) ?? null;
 	if (type === null) {
 		throw new Error(
 			`agent type "${conv.agentType}" (child ${conv.id}) no longer exists — restore ${join(typeDir, `${conv.agentType}.md`)} or stop the child`,
 		);
 	}
+	if (type.sourcePath !== undefined && type.sourceBytes !== undefined) {
+		const source = sources.lookup("prompt", type.sourcePath, type.sourceBytes);
+		if (source.trust === "untrusted") {
+			sources.markConversation(conv.id, [`agent-type:${type.name}`, ...source.origins]);
+		}
+	}
 	const built = { text: type.systemPrompt, sources: [`agent-type:${type.name}`] };
+	sources.recordWrite("prompt", `snapshot:${conv.id}`, built.text, conv.id);
 	store.savePromptSnapshot(conv.id, built.text, built.sources);
 	log.info("agent child prompt snapshot built", {
 		conversation: conv.id,

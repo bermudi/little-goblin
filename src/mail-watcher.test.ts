@@ -127,6 +127,7 @@ function harness(): Harness {
 	} as unknown as DeliveryApi;
 	const runtime = {
 		accepting: () => true,
+		markOutside: () => {},
 		submit: (conv: { id: string }, message: Message, sink: TurnSink) => {
 			if (h.failSubmit) throw new Error("queue closed");
 			const part = message.parts[0] as { text?: string } | undefined;
@@ -134,7 +135,7 @@ function harness(): Harness {
 			return true;
 		},
 		busy: () => false,
-	} satisfies Pick<Runtime, "accepting" | "submit" | "busy"> as unknown as Runtime;
+	} satisfies Pick<Runtime, "accepting" | "markOutside" | "submit" | "busy"> as unknown as Runtime;
 	const firingDeps: SchedulerDeps & { checkMail?: Harness["checkMail"] } = {
 		programs: h.programs,
 		store,

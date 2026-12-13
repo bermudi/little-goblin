@@ -160,6 +160,7 @@ export const bashTool = (
 						tools: binding?.tools ?? {},
 						dispatch: binding?.dispatch ?? (() => ({ error: "goblin command dispatch is not bound" })),
 						toolCallId,
+						context: options,
 						...(binding?.conversation === undefined ? {} : { conversation: binding.conversation }),
 						...(nested === undefined ? {} : { abortSignal: nested.signal }),
 					})

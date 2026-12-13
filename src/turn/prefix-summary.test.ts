@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { streamText } from "ai";
 import { openStore } from "../conversation.ts";
+import { openSources } from "../sources.ts";
 import { resolveSkillRef } from "../agent/skill-inject.ts";
 import { useHome, tmpDb } from "../testkit.ts";
 import { defineTool } from "../tool.ts";
@@ -17,6 +18,7 @@ describe("prefix split request identity", () => {
 		useHome("goblin-prefix-cut-");
 		const store = openStore(tmpDb("goblin-prefix-cut-"));
 		const conv = store.resolve({ kind: "dm", chatId: 74 }, "/w");
+		const sources = openSources(store.db);
 		try {
 			const detail = [
 				{
@@ -122,6 +124,7 @@ describe("prefix split request identity", () => {
 					},
 					store,
 					tools: sdkTools,
+					sources,
 					noteExecutor: async () => "unused",
 					foldCeiling: () => null,
 					assertAuthority: () => {},
@@ -135,6 +138,15 @@ describe("prefix split request identity", () => {
 				carries: () => false,
 				keepProviderExecuted: false,
 				skillRef: resolveSkillRef,
+				onSource: (kind, key, bytes) => {
+					const source = sources.lookup(kind, key, bytes);
+					if (source.trust === "untrusted") sources.markConversation(conv.id, source.origins);
+				},
+				onSourceKey: (kind, key) => {
+					const source = sources.lookupKey(kind, key);
+					if (source.trust === "untrusted") sources.markConversation(conv.id, source.origins);
+				},
+				markUntrustedInput: (origins) => sources.markConversation(conv.id, origins),
 			};
 			const fullMessages = await buildModelView(context, {
 				entries: store.modelEntries(conv.id),
@@ -165,6 +177,7 @@ describe("prefix split request identity", () => {
 				},
 				store,
 				tools: sdkTools,
+				sources,
 				foldCeiling: () => null,
 				assertAuthority: () => {},
 			});
@@ -227,6 +240,7 @@ describe("prefix split request identity", () => {
 		useHome("goblin-prefix-flush-tools-");
 		const store = openStore(tmpDb("goblin-prefix-flush-tools-"));
 		const conv = store.resolve({ kind: "dm", chatId: 75 }, "/w");
+		const sources = openSources(store.db);
 		try {
 			store.append(conv.id, [
 				{ id: "u1", role: "user" as const, parts: [{ type: "text" as const, text: "remember I like tea" }] },
@@ -253,6 +267,7 @@ describe("prefix split request identity", () => {
 				},
 				store,
 				tools: sdkTools,
+				sources,
 				noteExecutor: async () => "saved",
 				foldCeiling: () => null,
 				assertAuthority: () => {},

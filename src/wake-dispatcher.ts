@@ -217,6 +217,7 @@ export function makeWakeDispatcher(deps: WakeDispatcherDeps): WakeDispatcher {
 			});
 			return;
 		}
+		runtime.markOutside(conv.id, ["wake"]);
 		const trigger = triggerOf(rec);
 		const admitted = runtime.submitPersisted(
 			conv,

@@ -13,6 +13,9 @@ import { bashTool } from "./bash.ts";
 import { fetchTool } from "./fetch.ts";
 import { policyOf } from "../tool-policy.ts";
 import { bindScriptDispatch, withScript } from "./script.ts";
+import { Database } from "bun:sqlite";
+import { openSources } from "../../sources.ts";
+import { fenceTools } from "../../turn/tool-fence.ts";
 
 interface Out {
 	text: string;
@@ -501,6 +504,34 @@ test("nested calls only run through the bound dispatch — unbound fails loud, a
 	expect(b.text).toContain("epoch fenced");
 	expect(b.calls[0]!.ok).toBe(false);
 	expect(ran).toBe(0);
+});
+
+test("a nested script write is refused when its chat is marked", async () => {
+	let ran = 0;
+	const db = new Database(":memory:");
+	db.run("CREATE TABLE conversations (id TEXT PRIMARY KEY, outside_mark_seq INTEGER, outside_mark_origins TEXT, sources_tracked INTEGER NOT NULL DEFAULT 0)");
+	db.run("CREATE TABLE events (conversation_id TEXT, seq INTEGER)");
+	db.run("INSERT INTO conversations(id, sources_tracked) VALUES ('c', 1)");
+	const sources = openSources(db);
+	sources.markConversation("c", ["web:example.test"]);
+	try {
+		const raw = withScript({ write_file: counter(() => ++ran) }, { conversation: "test/conv", maxCalls: 5 });
+		const fenced = fenceTools({
+			tools: raw,
+			convId: "c",
+			epoch: 1,
+			journal: undefined,
+			checkAuthority: () => {},
+			sources,
+		});
+		const out = await exec(scriptToolOf(fenced), {
+			code: `await tools.write_file({ n: 1 });`,
+		});
+		expect(out.text).toContain("needs the operator's approval");
+		expect(ran).toBe(0);
+	} finally {
+		db.close();
+	}
 });
 
 test("over-budget output is windowed and the full body spills to state/scriptcache", async () => {

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openStore } from "./conversation.ts";
+import { openSources } from "./sources.ts";
 import {
 	agentChildSystemPrompt,
 	COMPUTER_AGENT_TYPE,
@@ -104,12 +105,35 @@ describe("agent types", () => {
 });
 
 describe("agent child system prompt", () => {
+	test("child prompt markdown must match its exact reviewed bytes", () => {
+		const home = useHome("goblin-agent-prompt-source-");
+		const dir = typeDir();
+		const path = join(dir, "researcher.md");
+		const raw = "---\ndescription: Research.\n---\nResearch carefully.";
+		writeFileSync(path, raw);
+		const store = openStore(tmpDb("goblin-agent-prompt-source-"));
+		const parent = store.resolve({ kind: "dm", chatId: 1 }, join(home, "w"));
+		const sources = openSources(store.db);
+		sources.recordReviewed("prompt", path, raw);
+		const trustedChild = store.resolveAgentChild(parent, "researcher", "task", { model: "a/b", thinking: "low" }, "2026-11-16T00:00:00.000Z");
+		agentChildSystemPrompt(store, trustedChild, dir, undefined, sources);
+		expect(sources.isMarked(trustedChild.id)).toBe(false);
+
+		writeFileSync(path, `${raw}\nchanged`);
+		const changedChild = store.resolveAgentChild(parent, "researcher", "task", { model: "a/b", thinking: "low" }, "2026-11-16T00:00:00.000Z");
+		agentChildSystemPrompt(store, changedChild, dir, undefined, sources);
+		expect(sources.isMarked(changedChild.id)).toBe(true);
+		expect(sources.originsOf(changedChild.id)).toContain(`agent-type:researcher`);
+		store.close();
+	});
+
 	test("freezes per conversation and rebuilds after a clear", () => {
 		const home = useHome("goblin-agent-prompt-");
 		const store = openStore(tmpDb("goblin-agent-prompt-"));
+		const sources = openSources(store.db);
 		const parent = store.resolve({ kind: "dm", chatId: 1 }, join(home, "w"));
 		const child = store.resolveAgentChild(parent, "general", "task", { model: "a/b", thinking: "low" }, "2026-11-16T00:00:00.000Z");
-		const first = agentChildSystemPrompt(store, child, "/absent-dir");
+		const first = agentChildSystemPrompt(store, child, "/absent-dir", undefined, sources);
 		expect(first.text).toBe(GENERAL_AGENT_TYPE.systemPrompt);
 		expect(first.sources).toEqual(["agent-type:general"]);
 		// Frozen: a second build with a CHANGED type file still serves the
@@ -119,19 +143,20 @@ describe("agent child system prompt", () => {
 			join(dir, "general.md"),
 			"---\ndescription: changed.\n---\nChanged body.",
 		);
-		expect(agentChildSystemPrompt(store, child, dir).text).toBe(first.text);
+		expect(agentChildSystemPrompt(store, child, dir, undefined, sources).text).toBe(first.text);
 		// A compaction clear is the sanctioned rebuild boundary: the type
 		// file as it stands now rebuilds it.
 		store.clearPromptSnapshot(child.id);
-		expect(agentChildSystemPrompt(store, child, dir).text).toBe("Changed body.");
+		expect(agentChildSystemPrompt(store, child, dir, undefined, sources).text).toBe("Changed body.");
 	});
 
 	test("a child whose type vanished fails loud naming the file", () => {
 		const home = useHome("goblin-agent-prompt-");
 		const store = openStore(tmpDb("goblin-agent-prompt-"));
+		const sources = openSources(store.db);
 		const parent = store.resolve({ kind: "dm", chatId: 1 }, join(home, "w"));
 		const child = store.resolveAgentChild(parent, "gone", "task", { model: "a/b", thinking: "low" }, "2026-11-16T00:00:00.000Z");
-		expect(() => agentChildSystemPrompt(store, child, "/absent-dir")).toThrow(
+		expect(() => agentChildSystemPrompt(store, child, "/absent-dir", undefined, sources)).toThrow(
 			/\/absent-dir\/gone\.md/,
 		);
 	});

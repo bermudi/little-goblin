@@ -843,6 +843,7 @@ describe(`wake dispatcher — ${engineName(make)}`, () => {
 		const failThenOk = {
 			accepting: () => true,
 			isAdmitted: () => false,
+			markOutside: () => {},
 			submitPersisted: () => {
 				calls += 1;
 				if (calls === 1) throw new Error("submit boom");
@@ -887,6 +888,7 @@ describe(`wake dispatcher — ${engineName(make)}`, () => {
 		const failThenOk = {
 			accepting: () => true,
 			isAdmitted: () => false,
+			markOutside: () => {},
 			submitPersisted: () => {
 				calls += 1;
 				if (calls === 1) throw new Error("submit boom");

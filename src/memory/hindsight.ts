@@ -87,6 +87,7 @@ export type RecalledFact = z.infer<typeof factSchema>;
 
 const reflectionFactSchema = z.object({
 	id: identifier.nullish(),
+	document_id: identifier.nullish(),
 	text: z.string().max(64_000),
 	type: z.string().max(128).nullish(),
 	context: z.string().max(16_000).nullish(),
@@ -289,6 +290,7 @@ export function hindsightTarget(baseUrl: string, bankId: string): string {
 
 export class HindsightClient {
 	readonly target: string;
+	readonly onLoopback: boolean;
 	private readonly base: string;
 	private readonly bankId: string;
 	private readonly timeoutMs: number;
@@ -304,6 +306,7 @@ export class HindsightClient {
 		if (!parsed.success) throw new Error("Invalid Hindsight connection configuration");
 		this.base = `${parsed.data.baseUrl.replace(/\/+$/, "")}/v1/default/banks/${encodeURIComponent(parsed.data.bankId)}`;
 		this.target = hindsightTarget(parsed.data.baseUrl, parsed.data.bankId);
+		this.onLoopback = ["localhost", "127.0.0.1", "[::1]"].includes(new URL(parsed.data.baseUrl).hostname);
 		this.bankId = parsed.data.bankId;
 		this.timeoutMs = parsed.data.timeoutMs;
 		this.auth = options.auth;

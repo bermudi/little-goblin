@@ -295,6 +295,19 @@ function rig(engine: ReturnType<typeof fakeEngine>, config?: Partial<SandboxConf
 const execOpts = { timeoutMs: 5_000, maxOutput: 64 * 1024 };
 
 describe("sandboxes lifecycle", () => {
+	test("network-off exec checks podman state and holds the lane while it runs", async () => {
+		const engine = fakeEngine();
+		const { sandboxes } = rig(engine);
+		const conv = "dm:network-off-exec";
+		const safe = await sandboxes.execNetworkOff!(conv, "true", execOpts);
+		expect(safe.result.exitCode).toBe(0);
+		const before = engine.execCalls.length;
+		await sandboxes.setNetwork(conv, true);
+		await expect(sandboxes.execNetworkOff!(conv, "true", execOpts))
+			.rejects.toThrow("this call's effects can't be bounded; the operator must do it");
+		expect(engine.execCalls.length).toBe(before);
+	});
+
 	test("nothing exists → created with config defaults, disconnected, noted", async () => {
 		const engine = fakeEngine();
 		const { sandboxes, store } = rig(engine);

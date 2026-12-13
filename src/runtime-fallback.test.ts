@@ -7,7 +7,7 @@ import { Runtime, type RuntimeDeps, userMessage } from "./runtime.ts";
 import { aiSdkEngine } from "./turn/ai-sdk-engine.ts";
 import { sdkScript } from "./testkit/turn-script-sdk.ts";
 import type { ScriptCall, ScriptedModel } from "./testkit/turn-script.ts";
-import { RecordingSink, tmpDb, waitUntil } from "./testkit.ts";
+import { policyForTestTools, RecordingSink, tmpDb, waitUntil } from "./testkit.ts";
 import { openTurnJournal, type TurnJournal } from "./turn-journal.ts";
 
 const quotaWall = (): ScriptCall => ({ kind: "fail", parts: [], error: { message: "Weekly/Monthly Limit Exhausted. Your limit will reset at 2026-10-28 08:50:34", status: 429 } });
@@ -51,6 +51,7 @@ function rig(opts: {
 		buildStep,
 		turnJournal: journal,
 		modelFallbacks: () => opts.fallbacks,
+		policyOf: policyForTestTools(Object.keys(opts.tools ?? {})),
 		...(opts.compaction !== undefined ? { compaction: opts.compaction } : {}),
 	});
 	runtime.mount({ makeTools: () => opts.tools ?? {} });

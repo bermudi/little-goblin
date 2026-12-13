@@ -7,7 +7,9 @@
 
 import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { StringDecoder } from "node:string_decoder";
+import { join } from "node:path";
 import { botMemoryPath, openBotMemory } from "../bot-memory.ts";
 import { paths } from "../home-layout.ts";
 import { log } from "../log.ts";
@@ -16,6 +18,7 @@ import type { ConversationStore } from "../conversation.ts";
 import { channelOf } from "../conversation-address.ts";
 import type { Bot } from "../bots.ts";
 import { formatSkillsSection, loadCatalog } from "./skills.ts";
+import type { SourceStore } from "../sources.ts";
 
 // "prompt source changed" separates an operator's edit (a sanctioned
 // cache boundary) from a bug moving the head hash. Sources are global,
@@ -192,7 +195,7 @@ export function buildSystemPrompt(
 	tools: readonly string[],
 	scope?: ChatPromptScope,
 	commands: readonly string[] = [],
-): { text: string; sources: string[] } {
+): { text: string; sources: string[]; inputSources: { key: string; bytes: string | null }[] } {
 	const has = (name: string): boolean => tools.includes(name) || commands.includes(name);
 	const ref = (name: string): string => (commands.includes(name) ? `goblin ${name}` : name);
 	// A guest persona reads no operator files — nothing private in,
@@ -221,7 +224,7 @@ export function buildSystemPrompt(
 			"  record. Do not discuss the bot's operator or anything private",
 			"  about them; politely decline and answer the question asked.",
 		].join("\n");
-		return { text, sources: ["guest persona"] };
+		return { text, sources: ["guest persona"], inputSources: [] };
 	}
 	const soul = readCapped("SOUL.md", paths.soul(), MAX_PROMPT_FILE_CHARS);
 	if (soul === null) {
@@ -256,6 +259,32 @@ export function buildSystemPrompt(
 	noteSource("USER.md", user);
 	noteSource("skills", skillsSection.join("\n"));
 	if (bot != null) noteSource(`bot:${bot.id}`, bot.instructions);
+	const inputSources: { key: string; bytes: string | null }[] = [];
+	if (soul !== null) inputSources.push({ key: paths.soul(), bytes: soul });
+	if (agents !== null) inputSources.push({ key: paths.agents(), bytes: agents });
+	if (user !== null) inputSources.push({ key: paths.user(), bytes: user });
+	if (bot != null) inputSources.push({ key: `bot:${bot.id}`, bytes: botInstructions });
+	if (bot != null && memoryPath !== null && botMemory !== null) {
+			inputSources.push({ key: `bot:${bot.id}:MEMORY.md`, bytes: botMemory.trim() });
+	}
+	for (const entry of [...catalog.entries, ...proposals.entries]) {
+		const root = entry.path.startsWith("skills-proposed/")
+			? paths.skillsProposed()
+			: paths.skills();
+		try {
+			inputSources.push({
+				key: join(root, entry.name, "SKILL.md"),
+				bytes: readFileSync(join(root, entry.name, "SKILL.md"), "utf8"),
+			});
+		} catch (err) {
+			log.warn("skill source unavailable during prompt admission", {
+				conversation: conv.id,
+				skill: entry.name,
+				error: String(err),
+			});
+			inputSources.push({ key: join(root, entry.name, "SKILL.md"), bytes: null });
+		}
+	}
 
 	const onApp = channelOf(conv.id) === "app";
 	const channel = onApp ? "the goblin app" : "Telegram";
@@ -312,8 +341,6 @@ export function buildSystemPrompt(
 			? [
 					`- ${ref("mail")} drafts a mail the operator approves with a Send button`,
 					`  — never claim a mail is sent until the operator taps it.`,
-					`  To read mail, use the gws skill's goblin-mail wrapper via`,
-					`  bash (injection-checked and fenced) — never raw gws +read.`,
 				]
 			: []),
 		...(has("history_search")
@@ -424,7 +451,7 @@ export function buildSystemPrompt(
 	if (catalog.entries.length > 0 || catalog.skipped.length > 0 || proposals.entries.length > 0)
 		sources.push("skills");
 
-	return { text, sources };
+	return { text, sources, inputSources };
 }
 
 // Frozen per conversation: edits load at boundaries, never mid-run —
@@ -437,10 +464,31 @@ export function systemPromptFor(
 	tools: readonly string[],
 	scope?: ChatPromptScope,
 	commands: readonly string[] = [],
+	sourcesStore?: SourceStore,
 ): { text: string; sources: string[] } {
 	const frozen = store.promptSnapshot(conv.id);
-	if (frozen !== null) return frozen;
+	if (frozen !== null && sourcesStore !== undefined) {
+		const reviewed = sourcesStore.lookup("prompt", `snapshot:${conv.id}`, frozen.text);
+		if (reviewed.trust === "untrusted") {
+			sourcesStore.markConversation(conv.id, [`prompt:snapshot:${conv.id}`, ...reviewed.origins]);
+		}
+		return frozen;
+	}
 	const built = buildSystemPrompt(conv, tools, scope, commands);
+	if (sourcesStore !== undefined) {
+		const untrusted = built.inputSources
+			.map((source) => ({
+				source,
+				lookup: source.bytes === null
+					? { trust: "untrusted" as const, origins: ["unknown"] }
+					: sourcesStore.lookup("prompt", source.key, source.bytes),
+			}))
+			.filter((row) => row.lookup.trust === "untrusted")
+			.map((row) => `prompt:${row.source.key}`);
+		if (untrusted.length > 0) sourcesStore.markConversation(conv.id, untrusted);
+		sourcesStore.recordWrite("prompt", `snapshot:${conv.id}`, built.text, conv.id);
+	}
+	if (frozen !== null) return frozen;
 	store.savePromptSnapshot(conv.id, built.text, built.sources);
 	// The snapshot's birth is a cache write; the noteSource diffs above
 	// explain any source change since the last build.
@@ -448,5 +496,5 @@ export function systemPromptFor(
 		conversation: conv.id,
 		sources: built.sources.join("+"),
 	});
-	return built;
+	return { text: built.text, sources: built.sources };
 }

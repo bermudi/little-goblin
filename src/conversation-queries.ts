@@ -115,9 +115,9 @@ export function prepareConversationQueries(db: Database) {
 	);
 	const qGet = db.query<Row, [string]>("SELECT * FROM conversations WHERE id = ?");
 	const qInsertConv = db.query(
-		`INSERT INTO conversations (id, chat_id, thread_id, title, cwd, created_at, epoch)
+		`INSERT INTO conversations (id, chat_id, thread_id, title, cwd, created_at, epoch, sources_tracked)
 			 VALUES (?, ?, ?, NULL, ?, ?,
-				COALESCE((SELECT epoch + 1 FROM conversation_epoch_hwm WHERE conversation_id = ?1), 0))`,
+				COALESCE((SELECT epoch + 1 FROM conversation_epoch_hwm WHERE conversation_id = ?1), 0), 1)`,
 	);
 	const qDmRoll = db.query<{ current_id: string; n: number; selected_at: string | null }, [number]>(
 		"SELECT current_id, n, selected_at FROM dm_rolls WHERE chat_id = ?",

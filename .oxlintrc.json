@@ -13,7 +13,7 @@
 		"no-eval": "error",
 		"typescript/unbound-method": "off", // #1100: temporarily off
 		"import/consistent-type-specifier-style": "off", // #1100: temporarily off
-		"typescript/consistent-type-imports": "off", // #1100: temporarily off
+		"typescript/consistent-type-imports": "error",
 		"typescript/no-confusing-non-null-assertion": "off", // #1100: temporarily off
 		"typescript/no-non-null-assertion": "off", // #1100: temporarily off
 		"typescript/no-unnecessary-type-assertion": "off", // #1100: temporarily off
@@ -67,7 +67,8 @@
 				"typescript/no-unsafe-type-assertion": "off",
 				"typescript/no-non-null-assertion": "off",
 				"typescript/only-throw-error": "off",
-				"typescript/unbound-method": "off"
+				"typescript/unbound-method": "off",
+				"typescript/consistent-type-imports": "off"
 			}
 		},
 		{
@@ -83,8 +84,19 @@
 		},
 		// #1100: until #1110 merges; its files are fixed after
 		{
-			"files": ["src/agent/vision.ts", "src/runtime.ts", "src/turn/tool-fence.ts"],
-			"rules": { "typescript/only-throw-error": "off" }
+			"files": [
+				"src/agent/tools/memory-reflect.ts",
+				"src/agent/tools/memory.ts",
+				"src/agent/tools/vision.ts",
+				"src/agent/vision.ts",
+				"src/runtime.ts",
+				"src/turn/finish.ts",
+				"src/turn/tool-fence.ts"
+			],
+			"rules": {
+				"typescript/only-throw-error": "off",
+				"typescript/consistent-type-imports": "off"
+			}
 		}
 	],
 	"ignorePatterns": ["app/dist/**"]

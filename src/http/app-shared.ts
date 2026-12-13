@@ -16,6 +16,7 @@ import type { TaskSecrets } from "../task-secrets.ts";
 import type { Runtime } from "../runtime.ts";
 import type { System1Client } from "../system1.ts";
 
+import type { openWindowCapture } from "../window-capture.ts";
 import type { MailApproval } from "../mail-approval.ts";
 import type { BotProposals } from "../bot-proposals.ts";
 import type { ProgramApproval } from "../program-approval.ts";
@@ -95,7 +96,7 @@ export interface AppChannelDeps {
 	speak?: (text: string) => Promise<Uint8Array[] | null>;
 	// The context-window view's read handle (window-capture.ts); absent
 	// = the window route answers 503.
-	windowCapture?: ReturnType<typeof import("../window-capture.ts").openWindowCapture>;
+	windowCapture?: ReturnType<typeof openWindowCapture>;
 	titleFor?: (
 		text: string,
 		opts?: { avoid?: string; model?: string },

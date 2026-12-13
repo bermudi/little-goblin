@@ -7,7 +7,8 @@ import {
 	useState,
 } from "react";
 import { Popover, PopoverContent, PopoverTitle } from "@ui-sdk/react/popover";
-import { Fragment, Node as PMNode, Schema, Slice, type DOMOutputSpec } from "@milkdown/kit/prose/model";
+import type { Node as PMNode} from "@milkdown/kit/prose/model";
+import { Fragment, Schema, Slice, type DOMOutputSpec } from "@milkdown/kit/prose/model";
 import { EditorState, NodeSelection, TextSelection, type Transaction } from "@milkdown/kit/prose/state";
 import { EditorView } from "@milkdown/kit/prose/view";
 import { keymap } from "@milkdown/kit/prose/keymap";

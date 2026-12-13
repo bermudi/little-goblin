@@ -1,7 +1,7 @@
 // App Web Push: per-device subscriptions plus terminal-turn rings. The app
 // channel owns registration and delivery; Telegram remains a separate bell.
 
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import {

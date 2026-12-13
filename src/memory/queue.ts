@@ -2,8 +2,9 @@ import { type Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { log } from "../log.ts";
+import type {
+	HindsightClient} from "./hindsight.ts";
 import {
-	HindsightClient,
 	HindsightError,
 	type MemoryDocument,
 	memoryDocumentSchema,

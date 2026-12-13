@@ -18,7 +18,7 @@ import type { ConversationAddress } from "../conversation-address.ts";
 import { isRollingChat, routeDm, type RollDeps } from "../rolling.ts";
 import { log } from "../log.ts";
 import type { TurnSink } from "../turn/sink.ts";
-import { CoalescingBuffer } from "./buffer.ts";
+import type { CoalescingBuffer } from "./buffer.ts";
 import { COMMAND_RE, handleCommand, parseCommand } from "./commands.ts";
 import { TelegramTimeoutError, withTimeout } from "./deadline.ts";
 import type { BotDeps } from "./deps.ts";
@@ -40,8 +40,9 @@ import {
 	saveAttachment,
 	unhandledMediaKind,
 } from "./media.ts";
+import type {
+	openTelegramInbox} from "./inbox.ts";
 import {
-	openTelegramInbox,
 	validatedInboxMedia,
 	type InboxEntry,
 	type InboxPayload,

@@ -54,7 +54,8 @@ import {
 	validateSkill,
 	type DraftManifest,
 } from "./reviewer-staging.ts";
-import { System1Client, System1Error } from "./system1.ts";
+import type { System1Client} from "./system1.ts";
+import { System1Error } from "./system1.ts";
 import { log } from "./log.ts";
 
 export type Trigger = "correction" | "procedure";

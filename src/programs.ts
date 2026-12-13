@@ -10,7 +10,8 @@
 // transaction, a re-run a no-op.
 
 import { Database } from "bun:sqlite";
-import { CronExpression, CronExpressionParser } from "cron-parser";
+import type { CronExpression} from "cron-parser";
+import { CronExpressionParser } from "cron-parser";
 import { z } from "zod";
 import { log } from "./log.ts";
 import {

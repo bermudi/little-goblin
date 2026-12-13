@@ -30,6 +30,7 @@ import type {
 	ClaudeQuery,
 	ClaudeQueryCall,
 	ClaudeToolResultBlock,
+	ClaudeUsage,
 	PromptContent,
 	SteerChannel,
 } from "./translate.ts";
@@ -402,7 +403,7 @@ async function forkSummary(
 			signal: controller.signal,
 		});
 		let text = "";
-		let usage: import("./translate.ts").ClaudeUsage | null = null;
+		let usage: ClaudeUsage | null = null;
 		let assistantError: string | undefined;
 		let retryStatus: number | null = null;
 		for await (const ev of config.query({

@@ -406,9 +406,12 @@ the rule, and code classifies each `act` and `launch` before dispatch.
 - **Stops for takeover:** an action whose effect code cannot bound. The
   child stops, and the operator takes control (#863).
 - **Same rule everywhere** (ruling 13): before sign-in, after sign-in and
-  on sites with no sign-in. After a sign-in, the allowed site also limits
-  where the browser may go: the host of the Pass login that was used, and
-  its subdomains.
+  on sites with no sign-in.
+- **Reviewed origin.** After a sign-in, the browser may go only to the
+  exact origin (scheme, host and port) of the page where the operator
+  approved the sign-in, for this task only. Pass URL matching only picks
+  which logins the card offers; it grants no authority, and no subdomain
+  is added.
 
 **What the desktop can tell code** (probe, 2026-12-12, image
 `goblin-desktop-verify:863`, cua-driver 0.34.1): the accessibility state
@@ -420,13 +423,27 @@ form. `act` sends its JSON as a `podman exec` argument today
 <tool>` also takes the JSON on stdin.
 
 So the accessibility tree cannot prove where a click goes or which site a
-form is on. The browser gets a second, code-only channel: Chromium starts
-with `--remote-debugging-pipe` under a small launcher that owns the pipe
-and serves it on a root-only Unix socket in the container. No TCP port
-listens, so a page cannot reach it, and the model has no tool for it.
-Code uses it to read the top-level URL, a link's target, and navigation
-and redirect events, and to cancel a navigation that leaves the bounded
-target. Building the changed image stays an operator act.
+form is on. The browser gets a second, code-only channel:
+
+- **Shape.** Chromium still runs sandboxed as `desk`. A small launcher
+  starts it with `--remote-debugging-pipe`, owns the pipe, and serves it
+  on a Unix socket in a root-owned directory that `desk` cannot write
+  (not `/run/desk`). No TCP port listens. The model has no tool for it
+  and never sends it raw commands; only server code does, through
+  `podman exec -i` with data on stdin. Building the changed image stays
+  an operator act.
+- **Enforce before dispatch.** Seeing a URL, or cancelling after a
+  redirect, does not prove a request was prevented. During any automatic
+  browser step and any sign-in, the channel pauses every document
+  request (top-level and frames, each redirect hop included) before it
+  is sent and lets through only the bounded target; anything else fails
+  before dispatch, and the child stops for takeover. A request type the
+  channel cannot pause before dispatch is not automatic: it needs a
+  request or takeover.
+- **Proof.** A test runs a controlled in-scope destination and an
+  out-of-scope one, and shows the out-of-scope one receives nothing:
+  through link clicks, redirects, meta refresh, script navigation and a
+  form whose action changes.
 
 ### Sign-in card
 
@@ -435,31 +452,48 @@ The call files a [sign-in card](../../GLOSSARY.md#sign-in-card) in the
 chat that owns the Browser card and ends the child's turn.
 
 1. **Match.** Trusted code reads the page URL over the code-only channel
-   (above) and lists Pass logins from vaults Goblin's agent can already
-   see whose saved URLs match: same host or a subdomain, HTTPS only (HTTP only on
-   loopback). It shows titles and usernames to the operator only. Pass
-   grants do not change. Whether `item list` JSON shows saved URLs without
-   secrets is unverified; if not, the matcher reads each login's `urls`
-   field through [`task-pass.ts`](../../src/task-pass.ts), and Pass logs
-   each read.
+   and lists Pass logins from vaults Goblin's agent can already see whose
+   saved URLs match the page: same host or a subdomain, HTTPS only (HTTP
+   only on loopback). Matching only picks candidates. It shows titles and
+   usernames to the operator only. Pass grants do not change. Whether
+   `item list` JSON shows saved URLs without secrets is unverified; if
+   not, the matcher reads each login's `urls` field through
+   [`task-pass.ts`](../../src/task-pass.ts), and Pass logs each read.
 2. **No match.** The card takes a username and password typed by the
    operator. "Save to Proton Pass" (unchecked by default) creates a login
    item in the Goblin vault.
-3. **Tap = fill and submit.** Code re-checks the page URL, the desktop lease
-   and the observed username and password fields, takes the lease, types
-   the values through the desktop driver, presses Enter, and hands the
-   lease back. Values travel from Pass or the form to `cua-driver call
-   type_text` on stdin, never as a `podman exec` argument. They never
-   enter model input, chat rows, screenshots sent to a model, logs or
-   command arguments. The fill runs only while no model
-   observation is in flight, and the next frame the child receives is
-   taken after submit.
-4. **One-time code.** When the chosen login has a saved 2FA secret, a
-   code page gets a second card. One tap generates the code with
-   `pass-cli item totp`, fills it and submits. Other codes: the operator
-   takes control (#863).
-5. **After sign-in.** The allowed site becomes the login's host for the
-   rest of the task. The browser rule above still applies.
+3. **Bind at card time.** When the card is filed, code records the
+   reviewed binding: the origin, the frame, the document (its loader id),
+   the username and password fields (their node ids), the form, and the
+   form's submission origin. The card shows the origin.
+4. **Tap = fill and submit, only if the binding still holds.** Code takes
+   the lease, then re-checks the whole binding over the channel. A
+   changed origin, frame, document, field, form or submission origin
+   refuses the fill, including a change while the card or the Pass read
+   was pending. Code sets the values on the bound fields only and submits
+   the bound form, with the document-request pause on: the submission can
+   reach only the reviewed origin. Values travel from Pass or the card to
+   the channel on stdin. They never enter model input, chat rows,
+   screenshots sent to a model, logs or command arguments.
+5. **Captures stay off until code clears the page.** No inspect or
+   screenshot reaches the child between the fill and a clean check. Code
+   checks that no input on the page holds a value it filled and that no
+   page text contains the secret or the code. Enter alone is not
+   enough: a failed sign-in, a visible code or a changed field can still
+   expose a value. If the check fails, the child stops for takeover.
+6. **One-time code.** When the chosen login has a saved 2FA secret, a
+   code page gets a second card with its own binding. One tap generates
+   the code with `pass-cli item totp`, fills it and submits under the
+   same rules. Other codes: the operator takes control (#863).
+7. **The session ends with the task.** When the task ends or is stopped,
+   code clears the browser's cookies and site storage over the channel
+   and checks they are gone before the desktop's lease is released. A
+   desktop that still holds a session from a sign-in card is not leased
+   to another task.
+8. **Tests.** Change focus, the form, the frame and the page's location
+   while the card and the Pass read are pending, and show the fill is
+   refused. Show a failed sign-in page that keeps the password filled
+   blocks captures.
 
 ## Consequences
 

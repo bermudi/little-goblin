@@ -265,8 +265,8 @@ export function startMailApproval(deps: MailApprovalDeps, tickMs = SWEEP_TICK_MS
 					const fresh = deps.outbox.get(id);
 					return fresh === null ? { kind: "gone" } : { kind: "settled", row: fresh };
 				}
-				const fresh = deps.outbox.get(id);
-				if (fresh === null) return { kind: "gone" };
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- the decide/cancel just above succeeded synchronously, so the row is present
+				const fresh = deps.outbox.get(id)!;
 				await lane.settle(
 					fresh,
 					`🚫 Draft #${id} cancelled — the send outcome is unknown; ${sendCheck(row, "cancelled")}.`,
@@ -291,8 +291,8 @@ export function startMailApproval(deps: MailApprovalDeps, tickMs = SWEEP_TICK_MS
 				const fresh = deps.outbox.get(id);
 				return fresh === null ? { kind: "gone" } : { kind: "settled", row: fresh };
 			}
-			const fresh = deps.outbox.get(id);
-			if (fresh === null) return { kind: "gone" };
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- the decide/cancel just above succeeded synchronously, so the row is present
+			const fresh = deps.outbox.get(id)!;
 			await lane.settle(fresh, `⌛ Draft #${id} expired — never sent.`, opts);
 			return { kind: "expired", row: fresh };
 		}
@@ -302,8 +302,8 @@ export function startMailApproval(deps: MailApprovalDeps, tickMs = SWEEP_TICK_MS
 				const fresh = deps.outbox.get(id);
 				return fresh === null ? { kind: "gone" } : { kind: "settled", row: fresh };
 			}
-			const fresh = deps.outbox.get(id);
-			if (fresh === null) return { kind: "gone" };
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- the decide/cancel just above succeeded synchronously, so the row is present
+			const fresh = deps.outbox.get(id)!;
 			await lane.settle(fresh, `🚫 Draft #${id} cancelled — never sent.`, opts);
 			return { kind: "cancelled", row: fresh };
 		}
@@ -484,8 +484,8 @@ async function sendApproved(
 					const fresh = deps.outbox.get(row.id);
 					return fresh === null ? { kind: "gone" } : { kind: "settled", row: fresh };
 				}
-				const fresh = deps.outbox.get(row.id);
-				if (fresh === null) return { kind: "gone" };
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- the decide/cancel just above succeeded synchronously, so the row is present
+				const fresh = deps.outbox.get(row.id)!;
 				await lane.settle(fresh, `⌛ Draft #${row.id} expired — never sent.`, opts);
 				return { kind: "expired", row: fresh };
 			}
@@ -528,8 +528,8 @@ async function sendApproved(
 			const fresh = deps.outbox.get(row.id);
 			return fresh === null ? { kind: "gone" } : { kind: "conflict", row: fresh };
 		}
-		const fresh = deps.outbox.get(row.id);
-		if (fresh === null) return { kind: "gone" };
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- the decide/cancel just above succeeded synchronously, so the row is present
+		const fresh = deps.outbox.get(row.id)!;
 		await lane.settle(fresh, `🚫 Draft #${row.id} denied in Gmail — never sent.`, opts);
 		return { kind: "cancelled", row: fresh };
 	}
@@ -538,8 +538,8 @@ async function sendApproved(
 		const fresh = deps.outbox.get(row.id);
 		return fresh === null ? { kind: "gone" } : { kind: "conflict", row: fresh };
 	}
-	const fresh = deps.outbox.get(row.id);
-	if (fresh === null) return { kind: "gone" };
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- the decide/cancel just above succeeded synchronously, so the row is present
+	const fresh = deps.outbox.get(row.id)!;
 	await lane.settle(
 		fresh,
 		`✅ Draft #${row.id} sent to ${row.to.join(", ")} — "${row.subject || "(no subject)"}".`,

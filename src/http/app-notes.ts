@@ -289,10 +289,8 @@ export async function handleNotesRoute(
 			return Response.json({ error: "no such note" }, { status: 404, headers: NO_STORE });
 		}
 		if (note.archivedAt !== null) {
-			const err = new NoteInputError("note is archived");
-			const res = noteError(err);
-			if (res === null) throw err;
-			return res;
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- noteError always responds to a NoteInputError (see noteError above)
+			return noteError(new NoteInputError("note is archived"))!;
 		}
 		const replacement = await deps.rewriteNote(note.id, parsed.data, req.signal);
 		return Response.json({ replacement } satisfies AppNoteRewriteResponse, {
@@ -338,10 +336,8 @@ export async function handleNotesRoute(
 			return Response.json({ error: "invalid note revision" }, { status: 422, headers: NO_STORE });
 		}
 		if (revision !== undefined) {
-			const revisionNum = parsed.data;
-			if (revisionNum === undefined) {
-				return Response.json({ error: "invalid note revision" }, { status: 422, headers: NO_STORE });
-			}
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- parsed.success was checked above and revision (the parse input here) is defined, so data is a number
+			const revisionNum = parsed.data!;
 			const edit = deps.notes.getEdit(matchGroup(noteEditsMatch, 1), revisionNum);
 			if (edit === null) {
 				return Response.json({ error: "no recorded edit" }, { status: 404, headers: NO_STORE });
@@ -480,17 +476,13 @@ export async function handleNotesRoute(
 				);
 			}
 			if (rev !== note.rev) {
-				const err = new NoteConflictError(note);
-				const res = noteError(err);
-				if (res === null) throw err;
-				return res;
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- noteError always responds to a NoteConflictError (see noteError above)
+				return noteError(new NoteConflictError(note))!;
 			}
 			expectedRev = rev;
 			if (note.archivedAt !== null) {
-				const err = new NoteInputError("note is archived");
-				const res = noteError(err);
-				if (res === null) throw err;
-				return res;
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- noteError always responds to a NoteInputError (see noteError above)
+				return noteError(new NoteInputError("note is archived"))!;
 			}
 		}
 		try {

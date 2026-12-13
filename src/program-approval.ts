@@ -98,7 +98,8 @@ export function startProgramApproval(deps: ProgramApprovalDeps): ProgramApproval
 				kind: "activated",
 				proposal: outcome.proposal,
 				program: outcome.program,
-				...(token !== undefined && base !== undefined ? { hookUrl: hookUrl(base, token) } : {}),
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- token is only set when wantsHook, and base undefined with wantsHook returned above
+				...(token !== undefined ? { hookUrl: hookUrl(base!, token) } : {}),
 			};
 		},
 		pending() {
@@ -214,17 +215,17 @@ export function proposalText(
 	if (proposal.kind === "create" && draft === null)
 		throw new Error(`program proposal ${proposal.id}: create proposal has no draft`);
 	const header =
-		proposal.kind === "create" && draft !== null
-			? `📋 Program proposal #${proposal.id} — new program "${draft.name}".`
+		proposal.kind === "create"
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- the throw above rejects a create proposal with no draft
+			? `📋 Program proposal #${proposal.id} — new program "${draft!.name}".`
 			: `📋 Program proposal #${proposal.id} — changes to program ${proposal.targetId}.`;
 	const lead =
 		proposal.kind === "create"
 			? "Approving grants it standing authority exactly as shown:"
 			: "Approving applies exactly this configuration:";
 	if (proposal.kind === "create") {
-		const candidate = proposalCandidate(programs, proposal);
-		if (candidate === null)
-			throw new Error(`program proposal ${proposal.id}: create proposal has no candidate`);
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- a create proposal's candidate is its draft, which the throw above proved present
+		const candidate = proposalCandidate(programs, proposal)!;
 		return [
 			header,
 			lead,
@@ -263,8 +264,8 @@ export function proposalText(
 			`requested: ${JSON.stringify(patch)}`,
 		].join("\n");
 	}
-	if (candidate === null)
-		throw new Error(`program proposal ${proposal.id}: update proposal has no candidate`);
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- target is present here and the stale-null case returned above, so the candidate exists
+	const ready = candidate!;
 	return [
 		header,
 		lead,
@@ -275,11 +276,11 @@ export function proposalText(
 				]
 			: []),
 		"",
-		`name: ${candidate.name}`,
+		`name: ${ready.name}`,
 		"charter:",
-		candidate.charter,
+		ready.charter,
 		"",
-		`triggers: ${triggerLine(candidate)}`,
+		`triggers: ${triggerLine(ready)}`,
 	].join("\n");
 }
 

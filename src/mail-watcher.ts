@@ -149,37 +149,30 @@ async function planPolls(
 	}
 	ordered.sort((a, b) => compareHistoryIds(a.cursor, b.cursor));
 	for (let i = 0; i < ordered.length; ) {
-		const head = ordered[i];
-		if (head === undefined) break;
-		const { cursor } = head;
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- i < ordered.length bounds the index
+		const { cursor } = ordered[i]!;
 		let end = i + 1;
-		while (end < ordered.length) {
-			const next = ordered[end];
-			if (next === undefined || compareHistoryIds(next.cursor, cursor) !== 0) break;
-			end++;
-		}
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- end < ordered.length bounds the index
+		while (end < ordered.length && compareHistoryIds(ordered[end]!.cursor, cursor) === 0) end++;
 		try {
 			const history = await gmail.history(cursor);
 			for (let j = i; j < ordered.length; j++) {
-				const entry = ordered[j];
-				if (entry !== undefined) polls.set(entry.program, { kind: "history", history });
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- j < ordered.length bounds the index
+				polls.set(ordered[j]!.program, { kind: "history", history });
 			}
 			break;
 		} catch (err) {
 			const poll: Poll =
 				err instanceof HistoryExpiredError ? { kind: "expired" } : { kind: "failed", error: err };
 			for (let j = i; j < end; j++) {
-				const entry = ordered[j];
-				if (entry !== undefined) polls.set(entry.program, poll);
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- j < end and end <= ordered.length bounds the index
+				polls.set(ordered[j]!.program, poll);
 			}
 		}
 		i = end;
 	}
-	return programs.map((program) => {
-		const poll = polls.get(program);
-		if (poll === undefined) throw new Error(`mail watcher: no poll planned for program ${program.id}`);
-		return { program, poll };
-	});
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- every program gets a poll set above (baseline/failed, or in the ordered loop)
+	return programs.map((program) => ({ program, poll: polls.get(program)! }));
 }
 
 async function check(
@@ -190,8 +183,8 @@ async function check(
 	poll: Poll,
 	now: Date,
 ): Promise<void> {
-	const filter = program.mailFilter;
-	if (filter === null) return;
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- check only runs on withMailFilter() programs, whose query requires mail_filter IS NOT NULL
+	const filter = program.mailFilter!;
 	try {
 		if (poll.kind === "baseline") {
 			// New filter: baseline at the current head — the mailbox's
@@ -231,9 +224,8 @@ async function check(
 			await failed(deps, failing, program, poll.error);
 			return;
 		}
-		const storedCursor = program.mailHistoryId;
-		if (storedCursor === null) return;
-		const { hits, historyId } = await gmail.matches(poll.history, filter, storedCursor);
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- a history poll is only planned when mailHistoryId is a valid numeric cursor (planPolls)
+		const { hits, historyId } = await gmail.matches(poll.history, filter, program.mailHistoryId!);
 		// The row can change while the poll is in flight — a disable,
 		// delete, or filter edit that landed mid-poll wins over this
 		// poll's snapshot. A stale charter must not fire, and

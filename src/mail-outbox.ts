@@ -152,10 +152,8 @@ function rowToEntry(row: unknown): OutboxEntry {
 		cc: r.cc_json === null ? [] : parseAddresses(r.id, "cc", r.cc_json),
 		subject: r.subject,
 		body: r.body,
-		sender:
-			r.smtp_address !== null && r.smtp_sender_id !== null
-				? { address: r.smtp_address, id: r.smtp_sender_id }
-				: null,
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- the mismatch throw just above guarantees smtp_sender_id is set when smtp_address is
+		sender: r.smtp_address === null ? null : { address: r.smtp_address, id: r.smtp_sender_id! },
 		replyToId: r.reply_to_id,
 		target: r.target,
 		chatId: telegram?.chatId ?? 0,
@@ -377,10 +375,8 @@ export function openOutbox(dbPath: string): OutboxStore {
 			// (unreachable today, honest under any refactor).
 			const expired: OutboxEntry[] = [];
 			for (const row of due) {
-				if (this.decide(row.id, "expired", now)) {
-				const fresh = this.get(row.id);
-				if (fresh !== null) expired.push(fresh);
-			}
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- decide just succeeded synchronously above, so the row is present
+				if (this.decide(row.id, "expired", now)) expired.push(this.get(row.id)!);
 			}
 			return expired;
 		},

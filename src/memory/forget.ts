@@ -98,8 +98,8 @@ export async function forgetDocument(
 			if (destination.inflight.length === 0) continue;
 			const operationIds = destination.inflight.map((op) => op.operationId);
 			const startedAt = Date.now();
-			const client = clients.get(destination.target);
-			if (client === undefined) throw new Error(`forget: no memory client for destination ${destination.target}`);
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- clients is built above from this same destinations list (a missing foreign client returns early)
+			const client = clients.get(destination.target)!;
 			if (
 				!(await settleInflightRetention(
 					client,
@@ -128,8 +128,8 @@ export async function forgetDocument(
 		let cancelled = 0;
 		for (const destination of destinations) {
 			if (destination.target === source.client.target) continue;
-			const client = clients.get(destination.target);
-			if (client === undefined) throw new Error(`forget: no memory client for destination ${destination.target}`);
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- clients is built above from this same destinations list (a missing foreign client returns early)
+			const client = clients.get(destination.target)!;
 			await client.deleteDocument(id);
 			cancelled += source.queue.confirmDeleted(id, destination.target);
 		}

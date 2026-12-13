@@ -770,8 +770,8 @@ export function openNotes(
 			const limit = 50;
 			const rows = qEditMetas.all(id, before, limit + 1);
 			const edits = rows.slice(0, limit).map((row) => toEditMeta(row, botName));
-			const lastEdit = edits.at(-1);
-			return { edits, before: rows.length > limit && lastEdit !== undefined ? lastEdit.rev : null };
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- rows.length > limit means edits (the first limit rows) is non-empty
+			return { edits, before: rows.length > limit ? edits.at(-1)!.rev : null };
 		},
 		getEdit(id, rev) {
 			const row = qEdit.get(id, rev);

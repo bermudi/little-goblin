@@ -145,13 +145,12 @@ export function buildRecallQuery(history: Message[]): string {
 		if (t !== "") texts.push({ role: m.role, text: t.slice(0, 1000) });
 	}
 	if (texts.length === 0) return "";
-	const newest = texts.at(-1);
-	if (newest === undefined) return "";
-	let query = newest.text;
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- texts.length === 0 returned just above
+	let query = texts[texts.length - 1]!.text;
 	let budget = MAX_QUERY_CHARS - query.length;
 	for (let i = texts.length - 2; i >= 0 && budget > 0; i--) {
-		const t = texts[i];
-		if (t === undefined) continue;
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- i counts down from texts.length - 2 to 0
+		const t = texts[i]!;
 		const chunk = t.text.slice(-Math.min(t.text.length, budget));
 		query = `${chunk}\n${query}`;
 		budget -= chunk.length + 1;
@@ -436,8 +435,8 @@ export function activeExchangeExcluded(
 ): boolean {
 	let boundary = -1;
 	for (let i = 0; i < entries.length; i++) {
-		const entry = entries[i];
-		if (entry !== undefined && isExchangeBoundary(entry, elig.summarySeq)) boundary = i;
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- i < entries.length bounds the index
+		if (isExchangeBoundary(entries[i]!, elig.summarySeq)) boundary = i;
 	}
 	return entries
 		.slice(boundary + 1)
@@ -450,16 +449,16 @@ export function retentionSourceFrom(
 ): RetentionSource {
 	let lastAsstIndex = -1;
 	for (let i = 0; i < entries.length; i++) {
-		const entry = entries[i];
-		if (entry !== undefined && isExchangeBoundary(entry, elig.summarySeq)) lastAsstIndex = i;
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- i < entries.length bounds the index
+		if (isExchangeBoundary(entries[i]!, elig.summarySeq)) lastAsstIndex = i;
 	}
 	const userTexts: string[] = [];
 	const userIds: string[] = [];
 	const priorParts: string[] = [];
 	let sawProgram = false;
 	for (let i = 0; i < entries.length; i++) {
-		const e = entries[i];
-		if (e === undefined) continue;
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- i < entries.length bounds the index
+		const e = entries[i]!;
 		if (e.seq === elig.summarySeq) continue;
 		if (!elig.eligibleSeqs.has(e.seq)) continue;
 		if (e.message.role !== "user" && e.message.role !== "assistant") continue;

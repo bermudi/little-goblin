@@ -476,10 +476,8 @@ export async function handleChatRoute(
 			return Response.json({ submitted: true }, { status: 202, headers: NO_STORE });
 		}
 
-		const message = parsed.data.message;
-		if (message === undefined) {
-			return Response.json({ error: "message is required" }, { status: 422, headers: NO_STORE });
-		}
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- the body schema refine rejects a missing message at parse time above
+		const message = parsed.data.message!;
 		message.parts.push({ type: HANDOVER_OPERATOR_PART, data: randomUUID() });
 
 		// /learn, the app door: a leading "/learn" text part rewrites to
@@ -538,8 +536,8 @@ export async function handleChatRoute(
 						return Response.json({ error: FILE_PART_REFUSAL }, { status: 422, headers: NO_STORE });
 					}
 					used.add(at);
-					const stored = storedParts[at];
-					if (stored !== undefined) message.parts[i] = { ...stored };
+					// oxlint-disable-next-line typescript/no-non-null-assertion -- at === -1 returned just above, so at is a found index in storedParts
+					message.parts[i] = { ...storedParts[at]! };
 				}
 			}
 		}

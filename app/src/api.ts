@@ -63,6 +63,9 @@ import type {
 	AppAndroidPushStatus,
 	AppPushRegisterResponse,
 	AppPushStatus,
+	AppPromptInputsResponse,
+	AppPromptInputTrustRequest,
+	AppPromptInputTrustResponse,
 	AppPushSubscriptionRequest,
 	AppPushUnregisterResponse,
 	AppSearchResponse,
@@ -399,6 +402,21 @@ export function decideMailApproval(
 	input: AppMailDecisionInput,
 ): Promise<AppMailDecisionResponse> {
 	return request(token, `/api/app/approvals/mail/${id}`, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(input),
+	});
+}
+
+export function getPromptInputs(token: string | null): Promise<AppPromptInputsResponse> {
+	return request(token, "/api/app/prompt-inputs");
+}
+
+export function trustPromptInputRequest(
+	token: string | null,
+	input: AppPromptInputTrustRequest,
+): Promise<AppPromptInputTrustResponse> {
+	return request(token, "/api/app/prompt-inputs/trust", {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify(input),

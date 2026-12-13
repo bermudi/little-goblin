@@ -185,9 +185,109 @@ function capPromptText(source: string, text: string, cap: number): string {
 	return `${text.slice(0, headLen)}\n\n… (${source} truncated at ${cap} chars — kept the first ${headLen} and last ${tailLen}, dropped ${dropped} from the middle — the bot page holds the rest) …\n${tail}`;
 }
 
-interface ChatPromptScope {
+export interface ChatPromptScope {
 	bot: Pick<Bot, "id" | "name" | "instructions" | "folder"> | null;
 	workdir: string;
+}
+
+export interface PromptInputSource {
+	key: string;
+	label: string;
+	bytes: string | null;
+}
+
+interface PromptInputs {
+	soul: string | null;
+	agents: string | null;
+	user: string | null;
+	catalog: ReturnType<typeof loadCatalog>;
+	proposals: ReturnType<typeof loadCatalog>;
+	skillsSection: string[];
+	bot: ChatPromptScope["bot"];
+	botInstructions: string;
+	memoryPath: string | null;
+	botMemory: string | null;
+	sources: PromptInputSource[];
+}
+
+function readPromptInputs(scope?: ChatPromptScope, conversationId?: string, tolerateUnreadable = false): PromptInputs {
+	const unreadable = new Set<string>();
+	const readInput = (key: string, source: string, path: string, cap: number, opener?: typeof openBotMemory) => {
+		try {
+			return readCapped(source, path, cap, opener);
+		} catch (err) {
+			if (!tolerateUnreadable) throw err;
+			unreadable.add(key);
+			log.warn("prompt input unreadable", { key, error: String(err) });
+			return null;
+		}
+	};
+	const soul = readInput(paths.soul(), "SOUL.md", paths.soul(), MAX_PROMPT_FILE_CHARS);
+	if (soul === null) {
+		// A deleted SOUL.md silently swaps the bot's personality — warn, don't fail the turn.
+		log.warn("SOUL.md missing — default identity in use", {
+			...(conversationId === undefined ? {} : { conversation: conversationId }),
+			path: paths.soul(),
+		});
+	}
+	const agents = readInput(paths.agents(), "AGENTS.md", paths.agents(), MAX_PROMPT_FILE_CHARS);
+	const user = readInput(paths.user(), "USER.md", paths.user(), USER_PROMPT_FILE_CHARS);
+	// Scanned at snapshot build — a skill written mid-conversation
+	// appears next conversation; SKILL.md is read fresh on use.
+	const catalog = loadCatalog(paths.skills());
+	const proposals = loadCatalog(paths.skillsProposed());
+	const workdir = scope?.workdir ?? paths.workspace();
+	const separateWorkdir = workdir !== paths.workspace();
+	const skillsSection = formatSkillsSection(
+		catalog,
+		proposals,
+		separateWorkdir ? paths.workspace() : undefined,
+	);
+	const bot = scope?.bot ?? null;
+	const botInstructions = bot == null ? "" : capPromptText(
+		`bot:${bot.id}`, bot.instructions.trim(), MAX_PROMPT_FILE_CHARS,
+	);
+	const memoryPath = botMemoryPath(bot?.folder ?? null);
+	const botMemoryKey = bot === null ? null : `bot:${bot.id}:MEMORY.md`;
+	const botMemory = memoryPath === null || botMemoryKey === null
+		? null
+		: readInput(botMemoryKey, "MEMORY.md", memoryPath, MAX_PROMPT_FILE_CHARS, openBotMemory);
+	const sources: PromptInputSource[] = [];
+	if (soul !== null || unreadable.has(paths.soul())) {
+		sources.push({ key: paths.soul(), label: "SOUL.md", bytes: soul });
+	}
+	if (agents !== null || unreadable.has(paths.agents())) {
+		sources.push({ key: paths.agents(), label: "AGENTS.md", bytes: agents });
+	}
+	if (user !== null || unreadable.has(paths.user())) {
+		sources.push({ key: paths.user(), label: "USER.md", bytes: user });
+	}
+	if (bot != null) sources.push({ key: `bot:${bot.id}`, label: `${bot.name} instructions`, bytes: botInstructions });
+	if (bot !== null && botMemoryKey !== null && memoryPath !== null &&
+		(botMemory !== null || unreadable.has(botMemoryKey))) {
+		sources.push({ key: botMemoryKey, label: "MEMORY.md", bytes: botMemory?.trim() ?? null });
+	}
+	for (const entry of [...catalog.entries, ...proposals.entries]) {
+		const root = entry.path.startsWith("skills-proposed/")
+			? paths.skillsProposed()
+			: paths.skills();
+		const key = join(root, entry.name, "SKILL.md");
+		try {
+			sources.push({ key, label: `${entry.name}/SKILL.md`, bytes: readFileSync(key, "utf8") });
+		} catch (err) {
+			log.warn("skill source unavailable during prompt admission", {
+				...(conversationId === undefined ? {} : { conversation: conversationId }),
+				skill: entry.name,
+				error: String(err),
+			});
+			sources.push({ key, label: `${entry.name}/SKILL.md`, bytes: null });
+		}
+	}
+	return { soul, agents, user, catalog, proposals, skillsSection, bot, botInstructions, memoryPath, botMemory, sources };
+}
+
+export function promptInputSources(scope?: ChatPromptScope): PromptInputSource[] {
+	return readPromptInputs(scope, undefined, true).sources;
 }
 
 export function buildSystemPrompt(
@@ -226,65 +326,17 @@ export function buildSystemPrompt(
 		].join("\n");
 		return { text, sources: ["guest persona"], inputSources: [] };
 	}
-	const soul = readCapped("SOUL.md", paths.soul(), MAX_PROMPT_FILE_CHARS);
-	if (soul === null) {
-		// A deleted SOUL.md silently swaps the bot's personality — warn, don't fail the turn.
-		log.warn("SOUL.md missing — default identity in use", {
-			conversation: conv.id,
-			path: paths.soul(),
-		});
-	}
-	const agents = readCapped("AGENTS.md", paths.agents(), MAX_PROMPT_FILE_CHARS);
-	const user = readCapped("USER.md", paths.user(), USER_PROMPT_FILE_CHARS);
-	// Scanned at snapshot build — a skill written mid-conversation
-	// appears next conversation; SKILL.md is read fresh on use.
-	const catalog = loadCatalog(paths.skills());
-	const proposals = loadCatalog(paths.skillsProposed());
-	const workdir = scope?.workdir ?? paths.workspace();
-	const separateWorkdir = workdir !== paths.workspace();
-	const skillsSection = formatSkillsSection(
-		catalog,
-		proposals,
-		separateWorkdir ? paths.workspace() : undefined,
-	);
-	const bot = scope?.bot;
-	const botInstructions = bot == null ? "" : capPromptText(
-		`bot:${bot.id}`, bot.instructions.trim(), MAX_PROMPT_FILE_CHARS,
-	);
-	const memoryPath = botMemoryPath(bot?.folder ?? null);
-	const botMemory = memoryPath === null ? null : readCapped("MEMORY.md", memoryPath, MAX_PROMPT_FILE_CHARS, openBotMemory);
+	const inputs = readPromptInputs(scope, conv.id);
+	const { soul, agents, user, catalog, proposals, skillsSection, bot, botInstructions, memoryPath, botMemory } = inputs;
 	if (bot != null) noteSource(`bot:${bot.id}:MEMORY.md`, botMemory);
 	noteSource("SOUL.md", soul);
 	noteSource("AGENTS.md", agents);
 	noteSource("USER.md", user);
 	noteSource("skills", skillsSection.join("\n"));
 	if (bot != null) noteSource(`bot:${bot.id}`, bot.instructions);
-	const inputSources: { key: string; bytes: string | null }[] = [];
-	if (soul !== null) inputSources.push({ key: paths.soul(), bytes: soul });
-	if (agents !== null) inputSources.push({ key: paths.agents(), bytes: agents });
-	if (user !== null) inputSources.push({ key: paths.user(), bytes: user });
-	if (bot != null) inputSources.push({ key: `bot:${bot.id}`, bytes: botInstructions });
-	if (bot != null && memoryPath !== null && botMemory !== null) {
-			inputSources.push({ key: `bot:${bot.id}:MEMORY.md`, bytes: botMemory.trim() });
-	}
-	for (const entry of [...catalog.entries, ...proposals.entries]) {
-		const root = entry.path.startsWith("skills-proposed/")
-			? paths.skillsProposed()
-			: paths.skills();
-		try {
-			inputSources.push({
-				key: join(root, entry.name, "SKILL.md"),
-				bytes: readFileSync(join(root, entry.name, "SKILL.md"), "utf8"),
-			});
-		} catch (err) {
-			log.warn("skill source unavailable during prompt admission", {
-				conversation: conv.id,
-				skill: entry.name,
-				error: String(err),
-			});
-			inputSources.push({ key: join(root, entry.name, "SKILL.md"), bytes: null });
-		}
-	}
+	const workdir = scope?.workdir ?? paths.workspace();
+	const separateWorkdir = workdir !== paths.workspace();
+	const inputSources = inputs.sources.map(({ key, bytes }) => ({ key, bytes }));
 
 	const onApp = channelOf(conv.id) === "app";
 	const channel = onApp ? "the goblin app" : "Telegram";

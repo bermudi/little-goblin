@@ -37,7 +37,8 @@ export type Section =
 	| "access"
 	| "capabilities"
 	| "delegation"
-	| "system";
+	| "system"
+	| "prompt-review";
 export type SheetMode = "model" | "telegram" | "title" | "vision" | "image" | "fallback";
 
 // One channel's thinking rungs: the offered values plus whether the

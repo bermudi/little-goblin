@@ -14,6 +14,7 @@ import { conversationWorkdir } from "../conversation-workdir.ts";
 import {
 	_resetPromptSourcesForTest,
 	buildSystemPrompt,
+	promptInputSources,
 	systemPromptFor,
 } from "./prompt.ts";
 import { useHome } from "../testkit.ts";
@@ -167,6 +168,31 @@ describe("buildSystemPrompt", () => {
 			const a = buildSystemPrompt(conv, tools);
 			const b = buildSystemPrompt(conv, tools);
 			expect(a.text).toBe(b.text);
+		} finally {
+			delete process.env.GOBLIN_HOME;
+		}
+	});
+
+	test("prompt input source listing matches the inputs used for a bot prompt", () => {
+		const home = useHome("goblin-prompt-inputs-");
+		process.env.GOBLIN_HOME = home;
+		try {
+			mkdirSync(paths.workspace(), { recursive: true });
+			const botFolder = join(paths.workspace(), "bots", "fixture");
+			mkdirSync(botFolder, { recursive: true });
+			writeFileSync(paths.soul(), "Soul text");
+			writeFileSync(paths.agents(), "Agent notes");
+			writeFileSync(paths.user(), "User notes");
+			writeFileSync(join(botFolder, "MEMORY.md"), "Bot memory\n");
+			mkdirSync(join(paths.skills(), "fixture"), { recursive: true });
+			writeFileSync(join(paths.skills(), "fixture", "SKILL.md"), "---\nname: fixture\ndescription: fixture skill\n---\n# Fixture skill\n");
+			const scope = {
+				bot: { id: "fixture", name: "Fixture", instructions: "Bot rules", folder: botFolder },
+				workdir: botFolder,
+			};
+			expect(buildSystemPrompt(conv, tools, scope).inputSources).toEqual(
+				promptInputSources(scope).map(({ key, bytes }) => ({ key, bytes })),
+			);
 		} finally {
 			delete process.env.GOBLIN_HOME;
 		}

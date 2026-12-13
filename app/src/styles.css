@@ -5209,6 +5209,61 @@ button.pathchip:hover svg {
 	margin: 0.5rem 0.4rem 1rem;
 }
 
+.prompt-review {
+	display: flex;
+	flex-direction: column;
+	gap: 0.75rem;
+	padding: 0.75rem;
+}
+.prompt-review-item {
+	display: flex;
+	flex-direction: column;
+	gap: 0.6rem;
+	margin: 0.5rem 0;
+	padding: 0.75rem;
+	border: 1px solid var(--app-divider);
+	border-radius: 10px;
+}
+.prompt-review-heading {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 0.75rem;
+}
+.prompt-review-heading h4 {
+	margin: 0 0 0.25rem;
+}
+.prompt-review-heading code {
+	overflow-wrap: anywhere;
+	color: var(--app-fg-muted);
+}
+.prompt-review-badge {
+	flex: none;
+	padding: 0.15rem 0.45rem;
+	border-radius: 999px;
+	background: color-mix(in oklab, var(--app-warning) 20%, var(--app-bg));
+	color: var(--app-warning);
+	font-size: 12px;
+}
+.prompt-review-badge.trusted {
+	background: color-mix(in oklab, var(--app-success) 20%, var(--app-bg));
+	color: var(--app-success);
+}
+.prompt-review [data-slot="collapsible-trigger"] {
+	text-align: left;
+	cursor: pointer;
+}
+.prompt-review-text {
+	max-height: 20rem;
+	overflow: auto;
+	padding: 0.75rem;
+	border: 1px solid var(--app-divider);
+	border-radius: 8px;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	font: 12px/1.5 ui-monospace, monospace;
+}
+
 .approval-card {
 	border: 1px solid var(--app-divider);
 	border-radius: 10px;

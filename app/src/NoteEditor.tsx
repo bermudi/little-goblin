@@ -25,6 +25,7 @@ import {
 	writeNoteDraft,
 } from "./noteDraft.ts";
 import { type FormatAction, type FormatState, formatState, runFormat } from "./noteFormat.ts";
+import { typedKeys } from "../../src/narrow.ts";
 
 export interface NoteEditorHandle {
 	// A server-side content change landed (append, restore, another
@@ -79,7 +80,7 @@ interface RewriteFlow {
 }
 
 function sameFormat(a: FormatState, b: FormatState): boolean {
-	return (Object.keys(a) as (keyof FormatState)[]).every((k) => a[k] === b[k]);
+	return typedKeys(a).every((k) => a[k] === b[k]);
 }
 
 const DEBOUNCE_MS = 1000;

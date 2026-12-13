@@ -2,6 +2,7 @@
 // speaker attribution.
 
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { nodeOf } from "../domTarget.ts";
 
 // Who wrote a quoted selection. The annotation names the retention
 // document's speaker labels (Operator/Goblin) so both readers — Goblin
@@ -157,7 +158,7 @@ export function QuoteFab({
 				touchSelection = true;
 				pointer = null;
 			}
-			if (event.pointerType === "mouse" && event.button === 0 && root.current?.contains(event.target as Node)) {
+			if (event.pointerType === "mouse" && event.button === 0 && root.current?.contains(nodeOf(event.target))) {
 				touchSelection = false;
 				heldMouse = true;
 				pointer = { x: event.clientX, y: event.clientY };
@@ -184,7 +185,7 @@ export function QuoteFab({
 			timer = setTimeout(() => update(), 150);
 		};
 		const repeatedClick = (event: MouseEvent) => {
-			if (event.detail >= 2 && root.current?.contains(event.target as Node)) { pointer = null; update(); }
+			if (event.detail >= 2 && root.current?.contains(nodeOf(event.target))) { pointer = null; update(); }
 		};
 		const selectionChange = () => {
 			hiddenByEscape = false;

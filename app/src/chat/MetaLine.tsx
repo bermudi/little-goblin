@@ -2,6 +2,7 @@
 // (MetaLine), fold marks, and the copy/read/rate/edit action bars.
 
 import type { UIMessage } from "ai";
+import { isObject } from "../../../src/narrow.ts";
 import { hasInlineParts, proseOf } from "../../../src/inline-parts.ts";
 import { Markdown } from "../markdown.tsx";
 import { Age } from "./messageAge.tsx";
@@ -20,11 +21,11 @@ import type {
 // The quota blob is server-validated AppQuota when present, but history
 // rows may predate the field — narrow, never trust.
 export function quotaOf(v: unknown): AppQuota | undefined {
-	if (typeof v !== "object" || v === null) return undefined;
-	const o = v as Record<string, unknown>;
+	if (!isObject(v)) return undefined;
+	const o = v;
 	const window = (w: unknown): AppQuotaWindow | null => {
-		if (typeof w !== "object" || w === null) return null;
-		const wo = w as Record<string, unknown>;
+		if (!isObject(w)) return null;
+		const wo = w;
 		if (typeof wo.usedPercent !== "number") return null;
 		return {
 			usedPercent: wo.usedPercent,
@@ -72,14 +73,14 @@ function quotaReset(resetsAt: number | null): string {
 // history. Narrow the unknown blob rather than trusting the shape.
 export function turnMeta(m: UIMessage): TurnMetadata | null {
 	const md = (m as { metadata?: unknown }).metadata;
-	if (typeof md !== "object" || md === null) return null;
-	const o = md as Record<string, unknown>;
+	if (!isObject(md)) return null;
+	const o = md;
 	if (typeof o.model !== "string" || typeof o.durationMs !== "number") return null;
 	// Wire data that persists into history — a malformed blob (a
 	// primitive usage field) must render as unavailable, never throw
 	// the transcript render.
-	const usage =
-		typeof o.usage === "object" && o.usage !== null ? (o.usage as Record<string, unknown>) : {};
+	const emptyUsage: Record<string, unknown> = {};
+	const usage = isObject(o.usage) ? o.usage : emptyUsage;
 	const num = (v: unknown) => (typeof v === "number" ? v : null);
 	const ttftMs = num(o.ttftMs);
 	// Fall back as a pair only for legacy metadata; explicit null or
@@ -121,12 +122,12 @@ export function turnMeta(m: UIMessage): TurnMetadata | null {
 // The runtime's `fallback.from` stamp — narrowed entry by entry; a
 // malformed entry is dropped, not trusted.
 function fallbackOf(v: unknown): Array<{ ref: string; reason: string }> {
-	if (typeof v !== "object" || v === null) return [];
-	const from = (v as Record<string, unknown>).from;
+	if (!isObject(v)) return [];
+	const from = v.from;
 	if (!Array.isArray(from)) return [];
 	return from.flatMap((e: unknown) => {
-		if (typeof e !== "object" || e === null) return [];
-		const { ref, reason } = e as Record<string, unknown>;
+		if (!isObject(e)) return [];
+		const { ref, reason } = e;
 		return typeof ref === "string" && typeof reason === "string" ? [{ ref, reason }] : [];
 	});
 }
@@ -136,28 +137,32 @@ function fallbackOf(v: unknown): Array<{ ref: string; reason: string }> {
 // streamed reply rides along for display. Narrow the unknown blob
 // rather than trusting the shape.
 type Unlanded = UnlandedTurnMetadata["unlanded"];
+function isReplyPart(v: unknown): v is NonNullable<UnlandedTurnMetadata["unlanded"]["reply"]>[number] {
+	return isObject(v) && typeof v.type === "string";
+}
+
 export function unlandedMeta(m: UIMessage): {
 	kind: Unlanded["kind"];
 	runId: string;
 	reply: NonNullable<Unlanded["reply"]> | null;
 } | null {
 	const md = (m as { metadata?: unknown }).metadata;
-	if (typeof md !== "object" || md === null) return null;
-	const o = md as Record<string, unknown>;
+	if (!isObject(md)) return null;
+	const o = md;
 	const unlanded = o.unlanded;
-	if (typeof unlanded !== "object" || unlanded === null) return null;
-	const u = unlanded as Record<string, unknown>;
+	if (!isObject(unlanded)) return null;
+	const u = unlanded;
 	if (u.kind !== "failed" && u.kind !== "aborted" && u.kind !== "interrupted") return null;
 	if (typeof u.runId !== "string") return null;
 	// The reply is parts as streamed; anything but an array of part-ish
 	// objects renders as absent.
 	const reply = u.reply;
-	const hasReply =
-		Array.isArray(reply) && reply.every((p) => typeof p === "object" && p !== null && "type" in p);
+	const replyParts: NonNullable<Unlanded["reply"]> | null =
+		Array.isArray(reply) && reply.every(isReplyPart) ? reply : null;
 	return {
 		kind: u.kind,
 		runId: u.runId,
-		reply: hasReply ? (reply as NonNullable<Unlanded["reply"]>) : null,
+		reply: replyParts,
 	};
 }
 

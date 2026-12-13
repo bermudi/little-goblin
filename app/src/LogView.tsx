@@ -2,7 +2,8 @@
 // table (design/app.md → Non-chat page layout). The server owns the window,
 // the level and the text filter; this view picks them, folds quiet repeats,
 // and opens one line's fields in place. Never the whole file.
-import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { cssVars } from "./cssVars.ts";
 import { tailLog } from "./api.ts";
 import { describe } from "./opsShared.tsx";
 import type { LogTailItem, LogTailResponse } from "../../src/http/operator-wire.ts";
@@ -16,9 +17,7 @@ const LEVEL_CHIPS = [
 	{ level: "error", label: "Errors", hint: "Errors only" },
 ] as const;
 const SEARCH_DELAY_MS = 300;
-const COLS = {
-	"--dt-cols": "8.5rem 5rem minmax(14rem, 2.5fr) minmax(12rem, 3fr)",
-} as CSSProperties;
+const COLS = cssVars({ "--dt-cols": "8.5rem 5rem minmax(14rem, 2.5fr) minmax(12rem, 3fr)" });
 
 const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
 

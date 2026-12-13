@@ -46,25 +46,20 @@ export function ApprovalCard({
 	const approvals = useApprovals();
 	if (approvals.loading) return <div className="approval-card empty">Loading approval…</div>;
 	if (approvals.err !== null) return <div className="approval-card error">{approvals.err}</div>;
-	const item =
-		kind === "program"
-			? approvals.data?.programs.find((p) => p.id === id)
-			: kind === "bot" ? approvals.data?.bots.find((p) => p.id === id)
-				: approvals.data?.mail.find((m) => m.id === id);
-	if (item === undefined) {
-		return <div className="approval-card settled">Approval #{id} is no longer pending.</div>;
+	const settled = <div className="approval-card settled">Approval #{id} is no longer pending.</div>;
+	if (kind === "bot") {
+		const item = approvals.data?.bots.find((p) => p.id === id);
+		if (item === undefined) return settled;
+		return <BotApprovalCard token={token} proposal={item} onDone={approvals.refresh} />;
 	}
-	return kind === "bot" ? (
-		<BotApprovalCard token={token} proposal={item as AppBotProposal} onDone={approvals.refresh} />
-	) : kind === "program" ? (
-		<ProgramApprovalCard
-			token={token}
-			proposal={item as AppProgramProposal}
-			onDone={approvals.refresh}
-		/>
-	) : (
-		<MailApprovalCard token={token} draft={item as AppMailDraft} onDone={approvals.refresh} />
-	);
+	if (kind === "program") {
+		const item = approvals.data?.programs.find((p) => p.id === id);
+		if (item === undefined) return settled;
+		return <ProgramApprovalCard token={token} proposal={item} onDone={approvals.refresh} />;
+	}
+	const item = approvals.data?.mail.find((m) => m.id === id);
+	if (item === undefined) return settled;
+	return <MailApprovalCard token={token} draft={item} onDone={approvals.refresh} />;
 }
 
 export function BotApprovalCard({ token, proposal, onDone }: {

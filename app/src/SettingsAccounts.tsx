@@ -124,7 +124,7 @@ function ServiceCard({ prov, ctx }: { prov: ProvDraft; ctx: SettingsCtx }) {
 								reportNameDirty(prov.id, false);
 							}}
 							onKeyDown={(e) => {
-								if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+								if (e.key === "Enter") e.currentTarget.blur();
 							}}
 							autoComplete="off"
 							spellCheck={false}
@@ -259,12 +259,11 @@ export function SettingsAccounts({ ctx }: { ctx: SettingsCtx }) {
 								}
 								const pr = providerPresets.find((x) => x.id === e.target.value);
 								if (pr !== undefined) {
-									const w = pr.provider as { baseUrl?: string; auth?: string };
 									addProv({
 										name: pr.id,
 										kind: pr.provider.kind,
-										baseUrl: w.baseUrl ?? "",
-										auth: w.auth ?? "",
+										baseUrl: "baseUrl" in pr.provider ? pr.provider.baseUrl : "",
+										auth: "auth" in pr.provider ? pr.provider.auth : "",
 									});
 									setAddOpen(false);
 								}

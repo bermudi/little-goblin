@@ -1,7 +1,8 @@
 // The Programs page (design/app.md → Non-chat page layout, #183): a summary
 // strip, pending approvals with their evidence open, programs as a table.
 // Opening a program replaces the list with its detail and a back link.
-import { type CSSProperties, useState } from "react";
+import { useState } from "react";
+import { cssVars } from "./cssVars.ts";
 import { cronWords } from "../../src/cron-words.ts";
 import type { AppProgramMutationResponse } from "../../src/http/app-wire.ts";
 import type { OperatorProgramItem } from "../../src/http/operator-wire.ts";
@@ -132,10 +133,10 @@ function Tile({ n, label, warn }: { n: number | string; label: string; warn?: bo
 	);
 }
 
-const PROGRAM_COLS = {
+const PROGRAM_COLS = cssVars({
 	"--dt-cols":
 		"minmax(11rem, 2.2fr) minmax(9rem, 1.4fr) 6.5rem minmax(8rem, 1.2fr) minmax(8rem, 1.2fr) 6.5rem",
-} as CSSProperties;
+});
 
 function ProgramTable({
 	programs,

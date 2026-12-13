@@ -4,7 +4,8 @@
 // containment wall lives in src/stateview.ts. Proposed skills are the
 // one mutable row: install/discard ride the same skills/decide
 // mechanics as the Telegram ✅/🚫 row.
-import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { cssVars } from "./cssVars.ts";
 import type {
 	AttachmentsResponse,
 	IdentityResponse,
@@ -168,8 +169,8 @@ function IdentityDetail({ file }: { file: IdentityResponse["files"][number] }) {
 	);
 }
 
-const IDENTITY_COLS = { "--dt-cols": "minmax(10rem, 2fr) 7rem 7rem" } as CSSProperties;
-const ATTACH_COLS = { "--dt-cols": "minmax(12rem, 3fr) 6rem 10rem 5.5rem" } as CSSProperties;
+const IDENTITY_COLS = cssVars({ "--dt-cols": "minmax(10rem, 2fr) 7rem 7rem" });
+const ATTACH_COLS = cssVars({ "--dt-cols": "minmax(12rem, 3fr) 6rem 10rem 5.5rem" });
 // Past this many attachments the list is worth filtering.
 const FILTER_FROM = 8;
 

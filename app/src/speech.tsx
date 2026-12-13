@@ -18,7 +18,12 @@ const SEEK_STEP = 10;
 // decoder so a start attempt can't hang the "…" button forever.
 const METADATA_TIMEOUT_MS = 10_000;
 
-const b64Bytes = (b64: string): Uint8Array => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+const b64Bytes = (b64: string): Uint8Array<ArrayBuffer> => {
+	const bin = atob(b64);
+	const bytes = new Uint8Array(bin.length);
+	for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+	return bytes;
+};
 
 // seconds → m:ss, or h:mm:ss past an hour.
 export function tfmt(seconds: number): string {
@@ -237,7 +242,7 @@ export function useSpeech(token: string | null) {
 				parts = r.chunks.map((b64) => {
 					const bytes = b64Bytes(b64);
 					const url = URL.createObjectURL(
-						new Blob([bytes.buffer as ArrayBuffer], { type: r.mediaType }),
+						new Blob([bytes], { type: r.mediaType }),
 					);
 					const el = new Audio(url);
 					el.preload = "metadata";

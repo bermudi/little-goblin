@@ -17,6 +17,7 @@ import { inlineChipLabel } from "../../../src/inline-parts.ts";
 import { useConfirm } from "../confirm.tsx";
 import { bytes } from "../opsShared.tsx";
 import { fetchAttachmentUrl } from "./attachmentUrl.ts";
+import { isButtonElement, isElement, matchesOf } from "../domTarget.ts";
 import { resolveChip, resolveDraft, subscribe, thumbFor, uploadFailure } from "./uploads.ts";
 import { chipKey, normalizeDraft, parseChip, sameDraft, type Chip, type Draft, type DraftItem, type FileChip } from "./draft.ts";
 import { quoteBlock } from "./QuoteFab.tsx";
@@ -89,6 +90,10 @@ function skillHost(chip: Chip): string {
 	}
 }
 
+function chipOf(node: PMNode): Chip | null {
+	return parseChip(node.attrs.chip);
+}
+
 const boxSchema = new Schema({
 	nodes: {
 		doc: { content: "paragraph+" },
@@ -105,7 +110,7 @@ const boxSchema = new Schema({
 			atom: true,
 			attrs: { chip: { default: null } },
 			toDOM: (node: PMNode): DOMOutputSpec => {
-				const chip = node.attrs.chip as Chip | null;
+				const chip = chipOf(node);
 				if (chip === null) return ["span", { class: "goblin-chip" }, "?"];
 				const state = chip.kind === "file" && chip.state !== "ready" ? ` ${chip.state}` : "";
 				return [
@@ -145,7 +150,8 @@ const boxSchema = new Schema({
 				},
 			],
 			leafText: (node: PMNode): string => {
-				const chip = node.attrs.chip as Chip;
+				const chip = chipOf(node);
+				if (chip === null) return "";
 				if (chip.kind === "quote") return quoteBlock(chip.text, chip.speaker ?? undefined) + (chip.comment ? `\n\n${chip.comment}` : "");
 				return `[${inlineChipLabel(chip.kind, chipName(chip))}]`;
 			},
@@ -181,7 +187,8 @@ function itemsFromDoc(doc: PMNode): DraftItem[] {
 			}
 			if (node.type === boxSchema.nodes.goblinChip) {
 				flush();
-				items.push({ type: "chip", chip: node.attrs.chip as Chip });
+				const chip = chipOf(node);
+				if (chip !== null) items.push({ type: "chip", chip });
 			}
 		});
 	});
@@ -190,19 +197,19 @@ function itemsFromDoc(doc: PMNode): DraftItem[] {
 }
 
 function docFromDraft(draft: Draft): PMNode {
-	const lines: (PMNode | null)[][] = [[]];
+	let line: (PMNode | null)[] = [];
+	const lines: (PMNode | null)[][] = [line];
 	for (const item of normalizeDraft(draft).items) {
 		if (item.type === "chip") {
-			(lines[lines.length - 1] as (PMNode | null)[]).push(
-				boxSchema.nodes.goblinChip.create({ chip: item.chip }),
-			);
+			line.push(boxSchema.nodes.goblinChip.create({ chip: item.chip }));
 			continue;
 		}
-		const parts = item.text.split("\n");
-		for (let i = 0; i < parts.length; i++) {
-			if (i > 0) lines.push([]);
-			const seg = parts[i] as string;
-			if (seg !== "") (lines[lines.length - 1] as (PMNode | null)[]).push(boxSchema.text(seg));
+		for (const [i, seg] of item.text.split("\n").entries()) {
+			if (i > 0) {
+				line = [];
+				lines.push(line);
+			}
+			if (seg !== "") line.push(boxSchema.text(seg));
 		}
 	}
 	return boxSchema.nodes.doc.create(
@@ -240,8 +247,8 @@ function parseChippedHtml(html: string): Token[] {
 			pushText(node.nodeValue ?? "");
 			return;
 		}
-		if (node.nodeType !== 1) return;
-		const el = node as HTMLElement;
+		if (!isElement(node)) return;
+		const el = node;
 		const tag = el.tagName.toLowerCase();
 		if (tag === "span" && el.hasAttribute("data-goblin-chip")) {
 			let value: unknown = null;
@@ -270,15 +277,17 @@ function parseChippedHtml(html: string): Token[] {
 }
 
 function sliceFromTokens(tokens: Token[]): Slice {
-	const lines: Token[][] = [[]];
+	let line: Token[] = [];
+	const lines: Token[][] = [line];
 	for (const token of tokens) {
 		if (token.t === "break") {
-			lines.push([]);
+			line = [];
+			lines.push(line);
 			continue;
 		}
-		(lines[lines.length - 1] as Token[]).push(token);
+		line.push(token);
 	}
-	while (lines.length > 1 && (lines[lines.length - 1] as Token[]).length === 0) lines.pop();
+	while (lines.length > 1 && lines.at(-1)?.length === 0) lines.pop();
 	const paragraphs = lines.map((line) => {
 		const nodes: PMNode[] = [];
 		for (const token of line) {
@@ -292,10 +301,9 @@ function sliceFromTokens(tokens: Token[]): Slice {
 
 function sliceFromPlainText(text: string): Slice {
 	const tokens: Token[] = [];
-	const lines = text.split("\n");
-	for (let i = 0; i < lines.length; i++) {
+	for (const [i, line] of text.split("\n").entries()) {
 		if (i > 0) tokens.push({ t: "break" });
-		if (lines[i] !== "") tokens.push({ t: "text", text: lines[i] as string });
+		if (line !== "") tokens.push({ t: "text", text: line });
 	}
 	return sliceFromTokens(tokens);
 }
@@ -356,8 +364,8 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 	const openPopoverAt = (view: EditorView, pos: number, mode: PopState["mode"] = "details") => {
 		const node = view.state.doc.nodeAt(pos);
 		if (node === null || node.type !== boxSchema.nodes.goblinChip) return;
-		const chip = node.attrs.chip as Chip | undefined;
-		if (chip === undefined) return;
+		const chip = chipOf(node);
+		if (chip === null) return;
 		const dom = view.nodeDOM(pos);
 		if (!(dom instanceof HTMLElement)) return;
 		view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, pos)));
@@ -395,7 +403,7 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 		};
 		view.state.doc.descendants((node, pos) => {
 			if (node.type !== boxSchema.nodes.goblinChip) return;
-			const chip = node.attrs.chip as Chip | null;
+			const chip = chipOf(node);
 			if (chip === null) return;
 			const next = resolveChip(chip);
 			if (next === null) fail(chip);
@@ -475,7 +483,7 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 				keymap(baseKeymap),
 			],
 		});
-		const view = new EditorView(wrap as unknown as HTMLElement, {
+		const view = new EditorView(wrap, {
 			state,
 			attributes: {
 				class: "message-box",
@@ -578,8 +586,10 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 		if (view === null) return false;
 		const positions: number[] = [];
 		view.state.doc.descendants((node, pos) => {
-			if (node.type === boxSchema.nodes.goblinChip && chipKey(node.attrs.chip as Chip) === key)
-				positions.push(pos);
+			if (node.type === boxSchema.nodes.goblinChip) {
+				const chip = chipOf(node);
+				if (chip !== null && chipKey(chip) === key) positions.push(pos);
+			}
 		});
 		if (positions.length === 0) return false;
 		const tr = view.state.tr;
@@ -817,9 +827,8 @@ function QuoteComment({ initial, onSave, onCancel }: {
 }
 
 function pencilTarget(event: Event): HTMLButtonElement | null {
-	const target = event.target as Element | null;
-	if (target === null || typeof target.matches !== "function") return null;
-	return target.matches(".quote-comment-pencil") ? (target as HTMLButtonElement) : null;
+	const target = event.target;
+	return isButtonElement(target) && matchesOf(target, ".quote-comment-pencil") ? target : null;
 }
 
 function chipAtDeleteEdge(view: EditorView, backward: boolean): number | null {
@@ -833,7 +842,7 @@ function chipAtDeleteEdge(view: EditorView, backward: boolean): number | null {
 		}
 	}
 	const dom = view.dom.ownerDocument.getSelection()?.anchorNode ?? null;
-	const el = dom === null ? null : dom.nodeType === 1 ? (dom as HTMLElement) : dom.parentElement;
+	const el = dom === null ? null : dom.nodeType === 1 ? (isElement(dom) ? dom : null) : dom.parentElement;
 	const chipEl = el === null ? null : el.closest(".goblin-chip");
 	if (chipEl === null || chipEl === undefined) return null;
 	const pos = view.posAtDOM(chipEl, 0);
@@ -852,9 +861,12 @@ function findChipPos(view: EditorView, key: string): number | null {
 	let found: number | null = null;
 	view.state.doc.descendants((node, pos) => {
 		if (found !== null) return false;
-		if (node.type === boxSchema.nodes.goblinChip && chipKey(node.attrs.chip as Chip) === key) {
-			found = pos;
-			return false;
+		if (node.type === boxSchema.nodes.goblinChip) {
+			const chip = chipOf(node);
+			if (chip !== null && chipKey(chip) === key) {
+				found = pos;
+				return false;
+			}
 		}
 		return true;
 	});
@@ -932,6 +944,7 @@ export function ChipDetails({
 	const [href, setHref] = useState<string | null>(thumbUrl ?? null);
 	const navigated = useRef(false);
 	const readyFile = chip.kind === "file" && chip.state === "ready";
+	const messageId = chip.kind === "quote" ? chip.messageId : undefined;
 	const openImage = readyFile && chip.ref.mediaType.startsWith("image/");
 	const downloadFile = readyFile && !chip.ref.mediaType.startsWith("image/");
 	useEffect(() => {
@@ -1006,9 +1019,9 @@ export function ChipDetails({
 					<p className="chip-details-meta">
 						{chip.speaker === "assistant" ? "From Goblin's reply" : chip.speaker === "user" ? "From your message" : "Source unknown"}
 					</p>
-					{chip.messageId !== undefined && onGoToQuote !== undefined && (
+					{messageId !== undefined && onGoToQuote !== undefined && (
 						<button type="button" onClick={() => {
-							if (!onGoToQuote(chip.messageId as string)) setQuoteError("That message is not on screen.");
+							if (!onGoToQuote(messageId)) setQuoteError("That message is not on screen.");
 						}}>Go to message</button>
 					)}
 					{quoteError !== null && <p role="status">{quoteError}</p>}

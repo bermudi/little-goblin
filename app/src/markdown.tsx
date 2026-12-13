@@ -2,6 +2,7 @@
 // conformance: anything unrecognized stays literal text.
 
 import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { tagNameOf } from "./domTarget.ts";
 import {
 	Check,
 	Code,
@@ -297,6 +298,10 @@ const ALERTS = {
 	caution: { label: "Caution", Icon: OctagonAlert },
 } as const;
 type AlertKind = keyof typeof ALERTS;
+
+function isAlertKind(v: string): v is AlertKind {
+	return v in ALERTS;
+}
 const ALERT_HEAD = /^\[!(note|tip|important|warning|caution)\]\s*$/i;
 
 // Ordered markers keep their number only to decide the <ol> — items
@@ -629,7 +634,7 @@ function NoteAppendCard({
 							// filter picks nothing — a bare Enter must not
 							// append to the auto-highlighted top note. With a
 							// query the command's own Enter runs the row.
-							if ((e.target as HTMLElement | null)?.tagName !== "INPUT") return;
+							if (tagNameOf(e.target) !== "INPUT") return;
 							if (e.key === "Enter" && query.trim() === "") {
 								e.preventDefault();
 								e.stopPropagation();
@@ -780,7 +785,7 @@ export function Markdown({
 		if (heading) {
 			flushPara();
 			const level = Math.min(heading[1]!.length + 1, 6);
-			const Tag = `h${level}` as "h2" | "h3" | "h4" | "h5" | "h6";
+			const Tag = (["h2", "h3", "h4", "h5", "h6"] as const)[level - 2] ?? "h2";
 			blocks.push(
 				<Tag key={key++} className="md-h">
 					{inline(heading[2]!, onFileLink, chips, chipLabels)}
@@ -807,7 +812,9 @@ export function Markdown({
 				i++;
 			}
 			const alert = ALERT_HEAD.exec(quote[0] ?? "");
-			const kind = alert === null ? null : (alert[1]!.toLowerCase() as AlertKind);
+			const alertName = alert === null ? null : alert[1]!.toLowerCase();
+			const kind: AlertKind | null =
+				alertName !== null && isAlertKind(alertName) ? alertName : null;
 			const body = kind === null ? quote : quote.slice(1);
 			const head =
 				kind === null ? null : (

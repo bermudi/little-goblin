@@ -8,7 +8,6 @@ import {
 	type TrEntryDraft,
 	switchTranscriptionKind,
 	switchTtsKind,
-	type TtsKind,
 	VOICE_SUGGESTIONS,
 } from "./settingsDraft.ts";
 import {
@@ -184,7 +183,7 @@ export function SettingsVoice({ ctx }: { ctx: SettingsCtx }) {
 											? d
 											: {
 													...d,
-													tts: switchTtsKind(d.tts, e.target.value as TtsKind, ttsStash.current),
+													tts: switchTtsKind(d.tts, (["edge", "openrouter", "logfare", "mimo", "onemin"] as const).find((k) => k === e.target.value) ?? d.tts.kind, ttsStash.current),
 												},
 									)
 								}

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import type { ThinkingLevel } from "../../src/config-schema.ts";
+import { typedFromEntries, typedKeys } from "../../src/narrow.ts";
 import type {
 	ConfigResponse,
 	OperatorStatusResponse,
@@ -32,6 +33,7 @@ import {
 	CAPABILITY_NAMES,
 	draftFromConfig,
 	EMPTY_DRAFT,
+	isThinkingLevel,
 	type ProvDraft,
 	type SettingsDraft,
 	THINKING_ORDER,
@@ -65,8 +67,9 @@ const SECTIONS: { key: Section; label: string; sub: string }[] = [
 
 // The draft serializes without the providers' render ids — they're a
 // React keying detail, not editor state.
+const provsRest = (ps: ProvDraft[]) => ps.map(({ id: _id, ...rest }) => rest);
 const serialize = (d: SettingsDraft, ps: ProvDraft[]) =>
-	JSON.stringify({ d, ps: ps.map(({ id: _id, ...rest }) => rest) });
+	JSON.stringify({ d, ps: provsRest(ps) });
 
 // Display names for the dirty-diff in the savebar — "unsaved" alone
 // can't say what changed.
@@ -136,6 +139,10 @@ export function SettingsView({
 	const [provs, setProvs] = useState<ProvDraft[]>([]);
 	const savedNames = useRef(new Map<number, string>());
 	const [baseline, setBaseline] = useState<string | null>(null);
+	const [baselineDraft, setBaselineDraft] = useState<{
+		d: SettingsDraft;
+		ps: ReturnType<typeof provsRest>;
+	} | null>(null);
 	const [section, setSection] = useState<Section | null>(null);
 	const [sheet, setSheet] = useState<SheetMode | null>(null);
 	const [notice, setNotice] = useState<{
@@ -211,13 +218,12 @@ export function SettingsView({
 	const { dirtyFields } = (() => {
 		const none = { dirtyFields: [] as string[] };
 		if (!dirty || baseline === null) return none;
-		const cur = JSON.parse(serialize(draft, provs)) as { d: SettingsDraft; ps: unknown[] };
-		const base = JSON.parse(baseline) as { d: SettingsDraft; ps: unknown[] };
-		const keys = (Object.keys(FIELD_LABELS) as (keyof SettingsDraft)[]).filter(
-			(k) => JSON.stringify(cur.d[k]) !== JSON.stringify(base.d[k]),
+		if (baselineDraft === null) return none;
+		const keys = typedKeys(FIELD_LABELS).filter(
+			(k) => JSON.stringify(draft[k]) !== JSON.stringify(baselineDraft.d[k]),
 		);
 		const fields = keys.map((k) => FIELD_LABELS[k]);
-		if (JSON.stringify(cur.ps) !== JSON.stringify(base.ps)) fields.push("providers");
+		if (JSON.stringify(provsRest(provs)) !== JSON.stringify(baselineDraft.ps)) fields.push("providers");
 		return { dirtyFields: fields };
 	})();
 
@@ -257,6 +263,7 @@ export function SettingsView({
 				savedNames.current = new Map(providers.map((p) => [p.id, p.name]));
 				setPendingNames(new Set());
 				setBaseline(serialize(d, providers));
+				setBaselineDraft({ d, ps: provsRest(providers) });
 				setEtag(tag ?? "");
 				setKinds({
 					provider: data.providerKinds,
@@ -325,7 +332,7 @@ export function SettingsView({
 				const base = "baseUrl" in p && typeof p.baseUrl === "string" ? p.baseUrl : undefined;
 				try {
 					const r = await getThinkingLevels(token, p.kind, ref.slice(slash + 1), base);
-					return { values: r.levels, unavailable: false };
+					return { values: r.levels.filter(isThinkingLevel), unavailable: false };
 				} catch {
 					// Picker boundary: a failed capability lookup is explicitly
 					// marked unavailable, not mistaken for known model support.
@@ -520,10 +527,11 @@ export function SettingsView({
 			const ackProvs = submittedProvs.map((p) => {
 				const stored = body.providers[p.name.trim()];
 				if (stored === undefined) return p;
-				const w = stored as { auth?: string; authFile?: string };
-				return { ...p, auth: w.auth ?? w.authFile ?? p.auth };
+				const auth = "auth" in stored ? stored.auth : "authFile" in stored ? stored.authFile : undefined;
+				return { ...p, auth: auth ?? p.auth };
 			});
 			setBaseline(serialize(draft, ackProvs));
+			setBaselineDraft({ d: draft, ps: provsRest(ackProvs) });
 			savedNames.current = new Map(submittedProvs.map((p) => [p.id, p.name.trim()]));
 			setProvs((cur) =>
 				cur.map((c) => {
@@ -539,19 +547,22 @@ export function SettingsView({
 			if (capStates !== null) {
 				setCapStates(
 					(cur) =>
-						Object.fromEntries(
-							CAPABILITY_NAMES.map((k) => [
-								k,
-								{
-									state: draft.capabilities[k]
-										? "on"
-										: cur?.[k].state === "needs-setup"
-											? "needs-setup"
-											: "off",
-									hint: cur?.[k].hint ?? null,
-								},
-							]),
-						) as ConfigResponse["capabilities"],
+						typedFromEntries(
+							CAPABILITY_NAMES.map(
+								(k) =>
+									[
+										k,
+										{
+											state: draft.capabilities[k]
+												? "on"
+												: cur?.[k].state === "needs-setup"
+													? "needs-setup"
+													: "off",
+											hint: cur?.[k].hint ?? null,
+										},
+									] as const,
+							),
+						),
 				);
 			}
 			void refreshStatus();

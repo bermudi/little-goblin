@@ -2,13 +2,13 @@
 // first, each with its evidence open; installed skills as a table that says
 // what each one does. Opening a skill replaces the list with its detail.
 import {
-	type CSSProperties,
 	type ReactNode,
 	useCallback,
 	useEffect,
 	useRef,
 	useState,
 } from "react";
+import { cssVars } from "./cssVars.ts";
 import type {
 	OperatorSkillItem,
 	ProposedSkillItem,
@@ -263,10 +263,10 @@ export function ProposalCard({
 	);
 }
 
-const SKILL_COLS = {
+const SKILL_COLS = cssVars({
 	"--dt-cols":
 		"minmax(9rem, 1.2fr) minmax(14rem, 4fr) 4.5rem minmax(6rem, 1fr) minmax(8rem, 1fr)",
-} as CSSProperties;
+});
 
 function SkillTable({
 	skills,

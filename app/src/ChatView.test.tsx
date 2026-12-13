@@ -14,7 +14,14 @@ import { QuoteFab, quoteSpeaker } from "./chat/QuoteFab.tsx";
 import { ContextGauge, contextCount } from "./chat/ContextGauge.tsx";
 import { Composer } from "./chat/Composer.tsx";
 import { boxView } from "./chat/MessageBox.tsx";
-import { ChatView, mergeTranscript, rewindTranscript } from "./ChatView.tsx";
+import {
+  ChatView,
+  mergeTranscript,
+  parseConversationEvent,
+  parseDequeueParts,
+  parsePendingItems,
+  rewindTranscript,
+} from "./ChatView.tsx";
 
 // Static markup — guards the render contract, not React behavior.
 
@@ -6982,5 +6989,22 @@ describe("user message runs", () => {
     expect(users[1]!.querySelector(".user-fold.folded")).toBeNull();
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     if (real !== undefined) Object.defineProperty(dom.win.HTMLElement.prototype, "scrollHeight", real);
+  });
+});
+
+describe("wire parsers reject bad shapes", () => {
+  test("a scalar conversation event throws instead of reaching the handler", () => {
+    expect(() => parseConversationEvent("null")).toThrow("bad conversation event");
+    expect(() => parseConversationEvent('{"type":"nope"}')).toThrow("bad conversation event");
+    expect(parseConversationEvent('{"type":"history"}')).toEqual({ type: "history" });
+  });
+
+  test("a pending item with a numeric id throws", () => {
+    expect(() => parsePendingItems({ items: [{ id: 123 }] })).toThrow("bad pending input response");
+    expect(() => parsePendingItems({ items: "nope" })).toThrow("bad pending input response");
+  });
+
+  test("a dequeue body whose message parts are not parts throws", () => {
+    expect(() => parseDequeueParts({ message: { parts: "nope" } })).toThrow("bad dequeue response");
   });
 });

@@ -69,10 +69,91 @@ import { makeSseParser } from "./sse.ts";
 import { useLiveStoreOrNull } from "./useLive.tsx";
 import { useReplyRatings } from "./chat/useReplyRatings.ts";
 import { androidPushBridge } from "./androidPush.ts";
+import { nodeOf } from "./domTarget.ts";
 import { WorkHeader } from "./chat/WorkHeader.tsx";
 import { LiveWork } from "./chat/LiveWork.tsx";
 import { HandoverCard } from "./chat/HandoverCard.tsx";
 import { HANDOVER_OPERATOR_PART, HANDOVER_STOP_PART, HANDOVER_WORK_PART, isHandoverCard } from "../../src/handover-message.ts";
+import { z } from "zod";
+import { isObject } from "../../src/narrow.ts";
+
+const chatResultSchema = z.looseObject({
+  pendingId: z.string().optional(),
+  conversationId: z.string().optional(),
+  rolled: z.boolean().optional(),
+});
+
+const pendingMessageSchema = z.looseObject({
+  id: z.string(),
+  role: z.string(),
+  parts: z.array(z.looseObject({ type: z.string() })),
+});
+
+const pendingItemSchema = z.looseObject({
+  id: z.string(),
+  mode: z.enum(["steer", "followUp"]),
+  message: z.unknown(),
+  createdAt: z.string(),
+  status: z.enum(["waiting", "notSent"]).optional(),
+});
+
+function isPendingMessage(value: unknown): value is AppPendingInput["message"] {
+  return (
+    isObject(value) &&
+    typeof value.id === "string" &&
+    (value.role === "user" || value.role === "assistant" || value.role === "system") &&
+    Array.isArray(value.parts) &&
+    value.parts.every((part: unknown) => isObject(part) && typeof part.type === "string")
+  );
+}
+
+export function parsePendingItems(value: unknown): AppPendingInput[] {
+  const parsed = z.looseObject({ items: z.array(pendingItemSchema) }).safeParse(value);
+  if (!parsed.success)
+    throw new Error(`bad pending input response: ${z.prettifyError(parsed.error)}`);
+  return parsed.data.items.map((item) => {
+    if (!isPendingMessage(item.message))
+      throw new Error("bad pending input response: message shape");
+    return {
+      id: item.id,
+      mode: item.mode,
+      message: item.message,
+      createdAt: item.createdAt,
+      status: item.status ?? "waiting",
+    };
+  });
+}
+
+function isUiParts(value: unknown): value is UIMessage["parts"] {
+  return (
+    Array.isArray(value) &&
+    value.every((part: unknown) => isObject(part) && typeof part.type === "string")
+  );
+}
+
+export function parseDequeueParts(value: unknown): UIMessage["parts"] {
+  const parsed = z.looseObject({ message: pendingMessageSchema }).safeParse(value);
+  if (!parsed.success) throw new Error(`bad dequeue response: ${z.prettifyError(parsed.error)}`);
+  const parts: unknown = parsed.data.message.parts;
+  if (!isUiParts(parts)) throw new Error("bad dequeue response: parts shape");
+  return parts;
+}
+
+const conversationEventSchema = z.union([
+  z.looseObject({ type: z.literal("state"), live: z.literal(false) }),
+  z.looseObject({ type: z.literal("state"), live: z.literal(true), elapsedMs: z.number().catch(0) }),
+  z.looseObject({ type: z.literal("turn-start"), elapsedMs: z.number().catch(0) }),
+  z.looseObject({ type: z.literal("turn-end") }),
+  z.looseObject({ type: z.literal("history") }),
+  z.looseObject({ type: z.literal("pending") }),
+  z.looseObject({ type: z.literal("rewound"), messageId: z.string(), replacedBy: z.string() }),
+]);
+
+export function parseConversationEvent(data: string): AppConversationEvent {
+  const parsed = conversationEventSchema.safeParse(JSON.parse(data));
+  if (!parsed.success) throw new Error(`bad conversation event: ${z.prettifyError(parsed.error)}`);
+  return parsed.data;
+}
 
 // ---------- the chat ----------
 
@@ -195,7 +276,7 @@ function EditMessageBox({
   }, []);
   const dropTarget = useCallback((target: EventTarget | null) => {
     const root = editRef.current;
-    return root !== null && target !== null && root.contains(target as Node);
+    return root !== null && root.contains(nodeOf(target));
   }, []);
   const { fileInput, pickFile, uploadErrors, noteUploadError } = useAttachments({
     token,
@@ -554,6 +635,7 @@ function Chat({
       headers: token === null ? {} : { authorization: `Bearer ${token}` },
       ...(nativePush
         ? {
+            // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the wrapper only merges the abort scope signal into the caller's init; DefaultChatTransport requires the full fetch type
             fetch: ((input: RequestInfo | URL, init?: RequestInit) => {
               const signals = [streamScope.current.signal];
               if (init?.signal != null) signals.push(init.signal);
@@ -616,9 +698,8 @@ function Chat({
     resume: true,
     onData: (part) => {
       if (part.type !== "data-context") return;
-      const d = (
-        typeof part.data === "object" && part.data !== null ? part.data : {}
-      ) as Record<string, unknown>;
+      const emptyData: Record<string, unknown> = {};
+      const d: Record<string, unknown> = isObject(part.data) ? part.data : emptyData;
       const num = (v: unknown) => (typeof v === "number" ? v : null);
       const quota = quotaOf(d.quota);
       setLiveCtx({
@@ -690,9 +771,8 @@ function Chat({
     )
       .then(async (response) => {
         if (!response.ok) throw new Error(`pending input failed (${response.status})`);
-        const value = (await response.json()) as { items?: AppPendingInput[] };
-        if (!Array.isArray(value.items)) throw new Error("invalid pending input response");
-        setPendingItems(value.items);
+        const value: unknown = await response.json();
+        setPendingItems(parsePendingItems(value));
       })
       .catch(() => {});
   };
@@ -745,7 +825,7 @@ function Chat({
           if (!response.ok || response.body === null) throw new Error(`events failed (${response.status})`);
           retry = 250;
           const parse = makeSseParser((data) => {
-            const event = JSON.parse(data) as AppConversationEvent;
+            const event = parseConversationEvent(data);
             onConversationEvent(event, firstState);
             if (event.type === "state" && firstState) firstState = false;
           });
@@ -868,14 +948,17 @@ function Chat({
       body: JSON.stringify(routeRolling ? { rolling: true, ...body } : { conversationId, ...body }),
     });
     if (response.status !== 202) {
-      const detail = (await response.json().catch(() => null)) as { error?: unknown } | null;
-      throw new Error(typeof detail?.error === "string" ? detail.error : `send failed (${response.status})`);
+      const detail: unknown = await response.json().catch(() => null);
+      throw new Error(
+        isObject(detail) && typeof detail.error === "string"
+          ? detail.error
+          : `send failed (${response.status})`,
+      );
     }
-    const result = (await response.json()) as {
-      pendingId?: unknown;
-      conversationId?: unknown;
-      rolled?: unknown;
-    };
+    const raw: unknown = await response.json();
+    const parsed = chatResultSchema.safeParse(raw);
+    if (!parsed.success) throw new Error(`bad chat response: ${z.prettifyError(parsed.error)}`);
+    const result = parsed.data;
     onSendAccepted?.();
     if (typeof result.conversationId === "string" && postedMessageId !== undefined)
       onRollingAccepted?.(result.conversationId, result.rolled === true, postedMessageId);
@@ -902,6 +985,7 @@ function Chat({
         {
           id: optimisticPendingId,
           mode: whenBusy,
+          // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- AppPendingInput.message is the server Message type (src/http/app-wire.ts, off-limits here); the optimistic UIMessage is the same wire shape
           message: optimistic as unknown as AppPendingInput["message"],
           createdAt: new Date(now).toISOString(),
           status: "waiting",
@@ -913,12 +997,11 @@ function Chat({
     turnStore.dispatch({ type: "send" });
     try {
       const result = await postChat({ message: optimistic, whenBusy }, rolling, optimistic.id);
-      if (typeof result.pendingId === "string") {
+      const pendingId = result.pendingId;
+      if (typeof pendingId === "string") {
         setMessages((current) => current.filter((item) => item.id !== optimistic.id));
         setPendingItems((current) =>
-          current.map((item) =>
-            item.id === optimisticPendingId ? { ...item, id: result.pendingId as string } : item,
-          ),
+          current.map((item) => (item.id === optimisticPendingId ? { ...item, id: pendingId } : item)),
         );
         refreshPending();
       }
@@ -961,10 +1044,10 @@ function Chat({
         return;
       }
       if (!response.ok) throw new Error(`pending input action failed (${response.status})`);
-      const body = (await response.json()) as { message: AppPendingInput["message"] };
+      const raw: unknown = await response.json();
+      const parts = parseDequeueParts(raw);
       setPendingItems((current) => current.filter((row) => row.id !== item.id));
-      if (edit)
-        mergeDraftRestore(body.message.parts as UIMessage["parts"], []);
+      if (edit) mergeDraftRestore(parts, []);
       refreshPending();
     } catch (err) {
       takenPendingIds.current.delete(item.id);
@@ -1162,6 +1245,7 @@ function Chat({
             {item.mode === "followUp" ? "Queued" : "Steer"}
           </span>
         )}
+        {/* oxlint-disable-next-line typescript/no-unsafe-type-assertion -- AppPendingInput.message is the server Message type (src/http/app-wire.ts, off-limits here); messageText reads the same wire shape */}
         <span>{messageText(item.message as unknown as UIMessage)}</span>
       </button>
       <button

@@ -12,6 +12,7 @@ import {
 	toggleFavorite,
 } from "../api.ts";
 import { loadComposerDraft, saveComposerDraft } from "../composerDraft.ts";
+import { nodeOf } from "../domTarget.ts";
 import {
 	draftFromMessages,
 	emptyDraft,
@@ -247,7 +248,7 @@ export function Composer({
 	useEffect(() => {
 		if (!modelMenuOpen) return;
 		const onPointer = (e: Event) => {
-			if (modelKnobRef.current?.contains(e.target as Node | null) === true) return;
+			if (modelKnobRef.current?.contains(nodeOf(e.target)) === true) return;
 			setModelMenuOpen(false);
 		};
 		const onKey = (e: KeyboardEvent) => {

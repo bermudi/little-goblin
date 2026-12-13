@@ -13,4 +13,8 @@ describe("beforeFirst", () => {
 	test("returns empty text when the separator leads", () => {
 		expect(beforeFirst("/abs", "/")).toBe("");
 	});
+	test("an empty separator matches at the start, unlike split", () => {
+		expect(beforeFirst("abc", "")).toBe("");
+		expect(beforeFirst("", "")).toBe("");
+	});
 });

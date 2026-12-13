@@ -77,6 +77,7 @@ export function approvalsBody(
 		bots: deps.approvals.bot?.pending() ?? [],
 		actions: deps.approvals.action?.pending().map((request) => ({
 			id: request.id,
+			conversationId: request.conversationId,
 			tool: request.tool,
 			args: request.args,
 			target: request.target,
@@ -239,6 +240,7 @@ export async function handleApprovalsRoute(
 			if (request === null) return Response.json({ error: "action request not found" }, { status: 404, headers: NO_STORE });
 			return Response.json({
 				id: request.id,
+				conversationId: request.conversationId,
 				tool: request.tool,
 				args: request.args,
 				target: request.target,

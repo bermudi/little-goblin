@@ -13,7 +13,6 @@ import { tzAbbrev } from "../../src/cron-words.ts";
 import type { AppProgramProposal } from "../../src/http/app-wire.ts";
 import type { AppActionRequest } from "../../src/http/app-wire.ts";
 import { ApprovalCard, ApprovalsPanel, useApprovals } from "./Approvals.tsx";
-import { DocViewerProvider } from "./docview.tsx";
 
 let win: Window;
 let container: HTMLElement;
@@ -72,6 +71,7 @@ const PROPOSAL: AppProgramProposal = {
 
 const ACTION: AppActionRequest = {
 	id: 12,
+	conversationId: "app/action-requests",
 	tool: "write_file",
 	args: { path: "/tmp/example", content: "exact text" },
 	target: { path: "/tmp/example", sha256: null },
@@ -168,6 +168,8 @@ test("an action card shows exact arguments and posts one approval decision", asy
 });
 
 test("an approved artifact action renders the published artifact card", async () => {
+	let lists = 0;
+	let decided = false;
 	const artifactRequest: AppActionRequest = {
 		...ACTION,
 		tool: "artifact",
@@ -185,9 +187,11 @@ test("an approved artifact action renders the published artifact card", async ()
 		async (input: string | URL | Request, init?: RequestInit) => {
 			const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
 			if (url.pathname === "/api/app/approvals") {
-				return Response.json({ programs: [], bots: [], mail: [], actions: [artifactRequest], serverTimeZone: "UTC" });
+				lists++;
+				return Response.json({ programs: [], bots: [], mail: [], actions: decided ? [] : [artifactRequest], serverTimeZone: "UTC" });
 			}
 			if (url.pathname === "/api/app/approvals/action/12" && init?.method === "POST") {
+				decided = true;
 				return Response.json({ status: "done", outcome: { artifact } });
 			}
 			if (url.pathname === "/api/app/attachments/file") {
@@ -199,9 +203,10 @@ test("an approved artifact action renders the published artifact card", async ()
 	);
 	root = createRoot(container);
 	await act(async () => root?.render(withLive(
-		<DocViewerProvider token={null} conversationId="app/action-requests"><Page /></DocViewerProvider>,
+		<Page />,
 	)));
 	await act(async () => cardButton("Approve")?.click());
+	expect(lists).toBe(2);
 	const card = container.querySelector<HTMLButtonElement>(".doccard");
 	expect(card).not.toBeNull();
 	expect(card?.getAttribute("title")).toBe("report.pdf");
@@ -209,6 +214,50 @@ test("an approved artifact action renders the published artifact card", async ()
 	await act(async () => card?.click());
 	expect(container.textContent).toContain("Weekly report");
 	expect(container.textContent).not.toContain('"/attachments/abc123"');
+	await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Close"]')?.click());
+	const done = cardButton("Done");
+	expect(done).toBeDefined();
+	await act(async () => done?.click());
+	expect(container.querySelector(".doccard")).toBeNull();
+	expect(container.textContent).toContain("No pending approvals.");
+});
+
+test("failed and expired action cards stay in the panel until Done", async () => {
+	const secondAction: AppActionRequest = {
+		...ACTION,
+		id: 13,
+		args: { path: "/tmp/second", content: "exact text" },
+	};
+	const pending = new Map([[ACTION.id, ACTION], [secondAction.id, secondAction]]);
+	globalThis.fetch = Object.assign(
+		async (input: string | URL | Request, init?: RequestInit) => {
+			const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
+			if (url.pathname === "/api/app/approvals") {
+				return Response.json({ programs: [], bots: [], mail: [], actions: [...pending.values()], serverTimeZone: "UTC" });
+			}
+			const match = url.pathname.match(/^\/api\/app\/approvals\/action\/(\d+)$/);
+			if (match !== null && init?.method === "POST") {
+				const id = Number(match[1]);
+				pending.delete(id);
+				return Response.json({ status: id === ACTION.id ? "failed" : "expired" });
+			}
+			throw new Error(`unexpected request: ${url.pathname}`);
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<Page />)));
+	await act(async () => cardButton("Approve")?.click());
+	expect(container.textContent).toContain("failed");
+	expect(cardButton("Done")).toBeDefined();
+	await act(async () => cardButton("Approve")?.click());
+	expect(container.textContent).toContain("expired");
+	expect(container.querySelectorAll(".approval-card")).toHaveLength(2);
+	await act(async () => container.querySelector<HTMLButtonElement>(".approval-card button:last-child")?.click());
+	expect(container.querySelectorAll(".approval-card")).toHaveLength(1);
+	await act(async () => cardButton("Done")?.click());
+	expect(container.querySelector(".approval-card")).toBeNull();
+	expect(container.textContent).toContain("No pending approvals.");
 });
 
 test("a settled action marker reloads its artifact card", async () => {
@@ -250,13 +299,15 @@ test("a settled action marker reloads its artifact card", async () => {
 
 test("an action card posts a decline and settles without running the action", async () => {
 	let posted: unknown;
+	let decided = false;
 	globalThis.fetch = Object.assign(
 		async (input: string | URL | Request, init?: RequestInit) => {
 			const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
 			if (url.pathname === "/api/app/approvals") {
-				return Response.json({ programs: [], bots: [], mail: [], actions: [ACTION], serverTimeZone: "UTC" });
+				return Response.json({ programs: [], bots: [], mail: [], actions: decided ? [] : [ACTION], serverTimeZone: "UTC" });
 			}
 			if (url.pathname === "/api/app/approvals/action/12" && init?.method === "POST") {
+				decided = true;
 				posted = JSON.parse(String(init.body));
 				return Response.json({ status: "declined" });
 			}
@@ -272,6 +323,10 @@ test("an action card posts a decline and settles without running the action", as
 	expect(posted).toEqual({ action: "decline" });
 	expect(container.textContent).toContain("declined");
 	expect(cardButton("Approve")).toBeUndefined();
+	expect(container.querySelector(".approval-card")).not.toBeNull();
+	await act(async () => cardButton("Done")?.click());
+	expect(container.querySelector(".approval-card")).toBeNull();
+	expect(container.textContent).toContain("No pending approvals.");
 });
 
 test("a decision without a hook URL refreshes immediately", async () => {

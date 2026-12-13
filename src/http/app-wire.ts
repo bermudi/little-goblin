@@ -827,6 +827,7 @@ export interface AppDesktopTicket {
 
 export interface AppActionRequest {
 	id: number;
+	conversationId: string;
 	tool: string;
 	args: unknown;
 	target: unknown | null;

@@ -107,6 +107,7 @@ test("approvals lists exact pending action requests and the action route validat
 		const listed = await (await h.call("/api/app/approvals")).json() as AppApprovalsResponse;
 		expect(listed.actions).toEqual([{
 			id: request.id,
+			conversationId: conv.id,
 			tool: "write_file",
 			args: { path: "/tmp/example", content: "exact" },
 			target: { path: "/tmp/example", sha256: null },

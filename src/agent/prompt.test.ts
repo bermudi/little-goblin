@@ -222,14 +222,14 @@ describe("buildSystemPrompt", () => {
 			const child = store.resolve({ kind: "dm", chatId: 40 }, paths.workspace());
 			const reader = () => {
 				writeFileSync(skillPath, "---\nname: fixture\ndescription: swapped metadata\n---\nSwapped instructions");
-				return injected;
+				return { text: injected, realPath: skillPath };
 			};
 			const built = systemPromptFor(store, child, tools, undefined, [], sources, reader);
 			expect(built.text).toContain("fixture — unreviewed metadata");
 			expect(sources.isMarked(child.id)).toBe(true);
 			expect(sources.originsOf(child.id)).toContain(`prompt:${skillPath}`);
-			expect(buildSystemPrompt(conv, tools, undefined, [], () => injected).text)
-				.toBe(buildSystemPrompt(conv, tools, undefined, [], () => injected).text);
+			expect(buildSystemPrompt(conv, tools, undefined, [], () => ({ text: injected, realPath: skillPath })).text)
+				.toBe(buildSystemPrompt(conv, tools, undefined, [], () => ({ text: injected, realPath: skillPath })).text);
 		} finally {
 			store.close();
 			delete process.env.GOBLIN_HOME;

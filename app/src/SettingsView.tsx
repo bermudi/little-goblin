@@ -174,7 +174,7 @@ export function SettingsView({
 				if (active && !promptListReported.current) setUntrustedPromptInputs(response.untrusted);
 			})
 			.catch(() => {
-				if (active) setUntrustedPromptInputs(null);
+				if (active && !promptListReported.current) setUntrustedPromptInputs(null);
 			});
 		return () => {
 			active = false;

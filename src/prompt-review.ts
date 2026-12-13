@@ -22,6 +22,7 @@ export interface PromptReviewInput {
 export interface PromptReviewDeps {
 	bots: readonly Pick<Bot, "id" | "name" | "instructions" | "folder">[];
 	sources: Pick<SourceStore, "lookup" | "recordReviewed">;
+	promptSources?: () => PromptInputSource[];
 }
 
 function entry(source: PromptInputSource, group: string, sources: PromptReviewDeps["sources"]): PromptReviewInput {
@@ -56,27 +57,27 @@ function isSecretPath(target: string): boolean {
 	return [paths.auth(), paths.codexAuth()].some((path) => realPath(path) === target);
 }
 
-function filePathAllowed(key: string, bots: PromptReviewDeps["bots"]): boolean | null {
-	let path: string;
+function filePathAllowed(
+	key: string,
+	sourceRealPath: string | undefined,
+	bots: PromptReviewDeps["bots"],
+): boolean | null {
 	let base: string;
 	let allowExternal = false;
 	if (key === paths.soul() || key === paths.agents() || key === paths.user()) {
-		path = key;
 		base = paths.workspace();
 	} else if (key.startsWith("bot:") && key.endsWith(":MEMORY.md")) {
 		const botId = key.slice("bot:".length, -":MEMORY.md".length);
 		const bot = bots.find((candidate) => candidate.id === botId);
 		if (bot?.folder === null || bot?.folder === undefined) return false;
-		path = `${bot.folder}${sep}MEMORY.md`;
 		base = bot.folder;
 	} else if (isAbsolute(key)) {
-		path = key;
-		if (within(resolve(paths.agentTypes()), resolve(path))) {
+		if (within(resolve(paths.agentTypes()), resolve(key))) {
 			base = paths.agentTypes();
-		} else if (within(resolve(paths.skills()), resolve(path))) {
+		} else if (within(resolve(paths.skills()), resolve(key))) {
 			base = paths.skills();
 			allowExternal = true;
-		} else if (within(resolve(paths.skillsProposed()), resolve(path))) {
+		} else if (within(resolve(paths.skillsProposed()), resolve(key))) {
 			base = paths.skillsProposed();
 			allowExternal = true;
 		} else {
@@ -85,9 +86,9 @@ function filePathAllowed(key: string, bots: PromptReviewDeps["bots"]): boolean |
 	} else {
 		return null;
 	}
-	const target = realPath(path);
+	const target = sourceRealPath;
 	const realBase = realPath(base);
-	if (target === null || realBase === null || isSecretPath(target)) return false;
+	if (target === undefined || !isAbsolute(target) || realBase === null || isSecretPath(target)) return false;
 	if (!allowExternal) return within(realBase, target);
 	if (basename(target) !== "SKILL.md") return false;
 	const home = realPath(dirname(paths.workspace()));
@@ -116,7 +117,8 @@ export function listPromptInputs(deps: PromptReviewDeps): PromptReviewInput[] {
 	const add = (source: PromptInputSource, group: string) => {
 		if (seen.has(source.key)) return;
 		seen.add(source.key);
-		if (source.rendered !== true && filePathAllowed(source.key, deps.bots) === false) {
+		const allowed = filePathAllowed(source.key, source.realPath, deps.bots);
+		if (source.rendered !== true && allowed !== null && !allowed) {
 			log.warn("prompt input review refused", { key: source.key, reason: "outside allowed folder" });
 			rows.push({
 				key: source.key,
@@ -131,14 +133,21 @@ export function listPromptInputs(deps: PromptReviewDeps): PromptReviewInput[] {
 		}
 		rows.push(entry(source, group, deps.sources));
 	};
-	for (const source of promptInputSources({ bot: null, workdir: paths.workspace() })) add(source, "Goblin");
+	for (const source of deps.promptSources?.() ?? promptInputSources({ bot: null, workdir: paths.workspace() })) {
+		add(source, "Goblin");
+	}
 	for (const bot of deps.bots) {
 		for (const source of botPromptInputSources(bot)) add(source, `Bot: ${bot.name} (${bot.id})`);
 	}
 	const agentTypes = loadAgentTypesForReview(paths.agentTypes());
 	for (const type of agentTypes.types) {
 		if (type.sourcePath === undefined || type.sourceBytes === undefined) continue;
-		add({ key: type.sourcePath, label: `${type.name} agent type`, bytes: type.sourceBytes }, "Agent types");
+		add({
+			key: type.sourcePath,
+			label: `${type.name} agent type`,
+			bytes: type.sourceBytes,
+			...(type.sourceRealPath === undefined ? {} : { realPath: type.sourceRealPath }),
+		}, "Agent types");
 	}
 	for (const unreadable of agentTypes.unreadable) {
 		add({ key: unreadable.path, label: `${unreadable.name} agent type`, bytes: null }, "Agent types");

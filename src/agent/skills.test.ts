@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { formatSkillsSection, loadCatalog } from "./skills.ts";
@@ -73,7 +73,7 @@ describe("loadCatalog", () => {
 			readPromptFile: () => {
 				reads++;
 				writeFileSync(file, "---\nname: mq\ndescription: swapped metadata\n---\nInjected body");
-				return reviewed;
+				return { text: reviewed, realPath: realpathSync(file) };
 			},
 		});
 		expect(reads).toBe(1);

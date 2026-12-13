@@ -4,6 +4,7 @@ import { paths } from "../home-layout.ts";
 import { promptInputSources, systemPromptFor } from "../agent/prompt.ts";
 import { openSources } from "../sources.ts";
 import { setup } from "./app-testing.ts";
+import { handlePromptReviewRoute } from "./app-prompt-review.ts";
 
 test("prompt review routes validate requests, bind the shown hash, and use app auth", async () => {
 	const h = setup();
@@ -145,6 +146,70 @@ test("prompt review never returns or trusts USER.md when it resolves to auth.jso
 		systemPromptFor(h.store, conversation, ["bash"], undefined, [], sources);
 		expect(sources.isMarked(conversation.id)).toBe(true);
 		expect(sources.originsOf(conversation.id)).toContain(`prompt:${paths.user()}`);
+	} finally {
+		h.http.stop();
+	}
+});
+
+test("prompt review binds disclosure checks to the file descriptor snapshot", async () => {
+	const h = setup();
+	const sentinel = '{"secretName":"race-auth-key","secretValue":"race-auth-value"}\n';
+	try {
+		mkdirSync(paths.workspace(), { recursive: true });
+		writeFileSync(paths.soul(), "Soul");
+		writeFileSync(paths.agents(), "Agents");
+		writeFileSync(paths.auth(), sentinel);
+		writeFileSync(paths.user(), "safe user");
+		const readThenSwap = () => {
+			unlinkSync(paths.user());
+			symlinkSync(paths.auth(), paths.user());
+			const sources = promptInputSources();
+			unlinkSync(paths.user());
+			writeFileSync(paths.user(), "safe user after link swap");
+			return sources;
+		};
+		const get = await handlePromptReviewRoute(
+			new Request("http://localhost/api/app/prompt-inputs"),
+			new URL("http://localhost/api/app/prompt-inputs"),
+			h.appDeps,
+			readThenSwap,
+		);
+		if (get === null) throw new Error("prompt inputs route was not handled");
+		expect(get.status).toBe(200);
+		const getText = await get.text();
+		expect(getText).not.toContain("race-auth-key");
+		expect(getText).not.toContain("race-auth-value");
+
+		const summaryUrl = new URL("http://localhost/api/app/prompt-inputs?summary=1");
+		const summary = await handlePromptReviewRoute(
+			new Request(summaryUrl.href),
+			summaryUrl,
+			h.appDeps,
+			readThenSwap,
+		);
+		if (summary === null) throw new Error("prompt input summary route was not handled");
+		expect(summary.status).toBe(200);
+		const summaryText = await summary.text();
+		expect(summaryText).not.toContain("race-auth-key");
+		expect(summaryText).not.toContain("race-auth-value");
+
+		const trustUrl = new URL("http://localhost/api/app/prompt-inputs/trust");
+		const trust = await handlePromptReviewRoute(
+			new Request(trustUrl.href, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ key: paths.user(), sha256: "0".repeat(64) }),
+			}),
+			trustUrl,
+			h.appDeps,
+			readThenSwap,
+		);
+		if (trust === null) throw new Error("prompt input trust route was not handled");
+		expect(trust.status).toBe(422);
+		const trustText = await trust.text();
+		expect(trustText).not.toContain("race-auth-key");
+		expect(trustText).not.toContain("race-auth-value");
+		expect(openSources(h.store.db).lookup("prompt", paths.user(), sentinel).trust).toBe("untrusted");
 	} finally {
 		h.http.stop();
 	}

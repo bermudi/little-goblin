@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { splitModelRef } from "./config-schema.ts";
 import { log } from "./log.ts";
+import { readFileAt } from "./prompt-file.ts";
 import type { Conversation } from "./conversation-read.ts";
 import type { ConversationStore } from "./conversation.ts";
 import type { SourceStore } from "./sources.ts";
@@ -45,6 +46,7 @@ export interface AgentType {
 	systemPrompt: string;
 	sourcePath?: string;
 	sourceBytes?: string;
+	sourceRealPath?: string;
 }
 
 // The built-in every spawn defaults to. An operator file with the same
@@ -198,7 +200,7 @@ export function loadAgentTypesForReview(dir: string): {
 		const path = join(dir, dirent.name);
 		try {
 			if (!AGENT_TYPE_NAME_RE.test(name)) badFile(path, "type name must be [a-z0-9-], 1-31 chars");
-			const sourceBytes = readFileSync(path, "utf8");
+			const { text: sourceBytes, realPath: sourceRealPath } = readFileAt(path);
 			const { fm, body } = parseTypeFile(path, sourceBytes);
 			if (fm.model !== undefined) splitModelRef(fm.model);
 			if (fm.tools !== undefined && new Set(fm.tools).size !== fm.tools.length) {
@@ -213,6 +215,7 @@ export function loadAgentTypesForReview(dir: string): {
 				systemPrompt: body,
 				sourcePath: path,
 				sourceBytes,
+				sourceRealPath,
 			});
 		} catch (err) {
 			unreadable.push({ path, name });

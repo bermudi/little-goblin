@@ -6,7 +6,7 @@
 // invalidates it.
 
 import { createHash } from "node:crypto";
-import { closeSync, constants, fstatSync, openSync, readFileSync, readSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { StringDecoder } from "node:string_decoder";
 import { join } from "node:path";
 import { botMemoryPath, openBotMemory } from "../bot-memory.ts";
@@ -18,6 +18,8 @@ import { channelOf } from "../conversation-address.ts";
 import type { Bot } from "../bots.ts";
 import { formatSkillsSection, loadCatalog } from "./skills.ts";
 import type { SourceStore } from "../sources.ts";
+import { fdTarget, readFileAt } from "../prompt-file.ts";
+import type { PromptFileSnapshot } from "../prompt-file.ts";
 
 // "prompt source changed" separates an operator's edit (a sanctioned
 // cache boundary) from a bug moving the head hash. Sources are global,
@@ -72,6 +74,7 @@ interface PromptFile {
 	content: string;
 	truncated: boolean;
 	bytes: number;
+	realPath: string;
 	// Decoded from the file's real end — null when the bounded read reached EOF.
 	tail: string | null;
 }
@@ -90,6 +93,7 @@ function readOptional(path: string, cap: number, opener?: typeof openBotMemory):
 	}
 	if (fd === null) return null;
 	try {
+		const realPath = fdTarget(fd);
 		const file = fstatSync(fd);
 		if (!file.isFile()) throw new Error(`Read prompt file ${path}: not a regular file`);
 		const bytes = file.size;
@@ -124,17 +128,17 @@ function readOptional(path: string, cap: number, opener?: typeof openBotMemory):
 			tail = decoded;
 		}
 		const truncated = n < bytes || text.length > cap;
-		return { content: text, truncated, bytes, tail };
+		return { content: text, truncated, bytes, tail, realPath };
 	} finally {
 		closeSync(fd);
 	}
 }
 
 // Truncation warns — "why does the bot ignore half my notes" must not need a REPL.
-function readCapped(source: string, path: string, cap: number, opener?: typeof openBotMemory): string | null {
+function readCapped(source: string, path: string, cap: number, opener?: typeof openBotMemory): { text: string; realPath: string } | null {
 	const file = readOptional(path, cap, opener);
 	if (file === null) return null;
-	if (!file.truncated) return file.content;
+	if (!file.truncated) return { text: file.content, realPath: file.realPath };
 	const headLen = Math.min(file.content.length, Math.floor(cap * 0.7));
 	const head = file.content.slice(0, headLen);
 	if (file.tail !== null) {
@@ -150,7 +154,7 @@ function readCapped(source: string, path: string, cap: number, opener?: typeof o
 			cap,
 			droppedBytes,
 		});
-		return `${head}\n\n… (${source} truncated at ${cap} chars — kept the first ${headLen} and last ${tailLen}, dropped ~${droppedBytes} bytes from the middle — read the file for the rest) …\n${tail}`;
+		return { text: `${head}\n\n… (${source} truncated at ${cap} chars — kept the first ${headLen} and last ${tailLen}, dropped ~${droppedBytes} bytes from the middle — read the file for the rest) …\n${tail}`, realPath: file.realPath };
 	}
 	const tailLen = Math.min(file.content.length - headLen, Math.floor(cap * 0.2));
 	const dropped = file.content.length - headLen - tailLen;
@@ -163,10 +167,10 @@ function readCapped(source: string, path: string, cap: number, opener?: typeof o
 	if (dropped <= 0) {
 		// Unreachable today: over-bound files take the tail branch, and a
 		// fully read file only truncates when over cap — always dropped > 0.
-		return `${file.content}\n\n… (${source} longer than the read bound — read the file for the rest)`;
+		return { text: `${file.content}\n\n… (${source} longer than the read bound — read the file for the rest)`, realPath: file.realPath };
 	}
 	const tail = tailLen > 0 ? file.content.slice(-tailLen) : "";
-	return `${head}\n\n… (${source} truncated at ${cap} chars — kept the first ${headLen} and last ${tailLen}, dropped ${dropped} from the middle — read the file for the rest) …\n${tail}`;
+	return { text: `${head}\n\n… (${source} truncated at ${cap} chars — kept the first ${headLen} and last ${tailLen}, dropped ${dropped} from the middle — read the file for the rest) …\n${tail}`, realPath: file.realPath };
 }
 
 function capPromptText(source: string, text: string, cap: number): string {
@@ -194,6 +198,7 @@ export interface PromptInputSource {
 	label: string;
 	bytes: string | null;
 	rendered?: true;
+	realPath?: string;
 }
 
 interface PromptInputs {
@@ -215,12 +220,20 @@ function readPromptInputs(
 	conversationId?: string,
 	tolerateUnreadable = false,
 	botOnly = false,
-	skillFileReader: (path: string) => string = (path) => readFileSync(path, "utf8"),
+	skillFileReader: (path: string) => PromptFileSnapshot = readFileAt,
 ): PromptInputs {
 	const unreadable = new Set<string>();
+	const realPaths = new Map<string, string>();
+	const sourceRealPath = (key: string): { realPath: string } | Record<string, never> => {
+		const realPath = realPaths.get(key);
+		return realPath === undefined ? {} : { realPath };
+	};
 	const readInput = (key: string, source: string, path: string, cap: number, opener?: typeof openBotMemory) => {
 		try {
-			return readCapped(source, path, cap, opener);
+			const file = readCapped(source, path, cap, opener);
+			if (file === null) return null;
+			realPaths.set(key, file.realPath);
+			return file.text;
 		} catch (err) {
 			if (!tolerateUnreadable) throw err;
 			unreadable.add(key);
@@ -260,13 +273,13 @@ function readPromptInputs(
 		: readInput(botMemoryKey, "MEMORY.md", memoryPath, MAX_PROMPT_FILE_CHARS, openBotMemory);
 	const sources: PromptInputSource[] = [];
 	if (soul !== null || unreadable.has(paths.soul())) {
-		sources.push({ key: paths.soul(), label: "SOUL.md", bytes: soul });
+		sources.push({ key: paths.soul(), label: "SOUL.md", bytes: soul, ...sourceRealPath(paths.soul()) });
 	}
 	if (agents !== null || unreadable.has(paths.agents())) {
-		sources.push({ key: paths.agents(), label: "AGENTS.md", bytes: agents });
+		sources.push({ key: paths.agents(), label: "AGENTS.md", bytes: agents, ...sourceRealPath(paths.agents()) });
 	}
 	if (user !== null || unreadable.has(paths.user())) {
-		sources.push({ key: paths.user(), label: "USER.md", bytes: user });
+		sources.push({ key: paths.user(), label: "USER.md", bytes: user, ...sourceRealPath(paths.user()) });
 	}
 	if (bot != null) {
 		sources.push({
@@ -277,7 +290,7 @@ function readPromptInputs(
 	}
 	if (bot !== null && botMemoryKey !== null && memoryPath !== null &&
 		(botMemory !== null || unreadable.has(botMemoryKey))) {
-		sources.push({ key: botMemoryKey, label: "MEMORY.md", bytes: botMemory?.trim() ?? null });
+		sources.push({ key: botMemoryKey, label: "MEMORY.md", bytes: botMemory?.trim() ?? null, ...sourceRealPath(botMemoryKey) });
 	}
 	for (const entry of [...catalog.entries, ...proposals.entries]) {
 		const root = entry.path.startsWith("skills-proposed/")
@@ -285,7 +298,7 @@ function readPromptInputs(
 			: paths.skills();
 		const key = join(root, entry.name, "SKILL.md");
 		if (entry.sourceBytes !== undefined) {
-			sources.push({ key, label: `${entry.name}/SKILL.md`, bytes: entry.sourceBytes });
+			sources.push({ key, label: `${entry.name}/SKILL.md`, bytes: entry.sourceBytes, ...(entry.sourceRealPath === undefined ? {} : { realPath: entry.sourceRealPath }) });
 		} else {
 			log.warn("skill source unavailable during prompt admission", {
 				...(conversationId === undefined ? {} : { conversation: conversationId }),
@@ -299,7 +312,7 @@ function readPromptInputs(
 		for (const skipped of skippedSkills) {
 			const key = join(root, skipped.dir, "SKILL.md");
 			const rendered = `- ${skipped.dir} — ${skipped.reason}`;
-			sources.push({ key, label: `Skill (could not load): ${skipped.dir}`, bytes: rendered, rendered: true });
+			sources.push({ key, label: `Skill (could not load): ${skipped.dir}`, bytes: rendered, rendered: true, ...(skipped.sourceRealPath === undefined ? {} : { realPath: skipped.sourceRealPath }) });
 		}
 	}
 	return { soul, agents, user, catalog, proposals, skillsSection, bot, botInstructions, memoryPath, botMemory, sources };
@@ -320,7 +333,7 @@ export function buildSystemPrompt(
 	tools: readonly string[],
 	scope?: ChatPromptScope,
 	commands: readonly string[] = [],
-	skillFileReader?: (path: string) => string,
+	skillFileReader?: (path: string) => PromptFileSnapshot,
 ): { text: string; sources: string[]; inputSources: { key: string; bytes: string | null }[] } {
 	const has = (name: string): boolean => tools.includes(name) || commands.includes(name);
 	const ref = (name: string): string => (commands.includes(name) ? `goblin ${name}` : name);
@@ -543,7 +556,7 @@ export function systemPromptFor(
 	scope?: ChatPromptScope,
 	commands: readonly string[] = [],
 	sourcesStore?: SourceStore,
-	skillFileReader?: (path: string) => string,
+	skillFileReader?: (path: string) => PromptFileSnapshot,
 ): { text: string; sources: string[] } {
 	const frozen = store.promptSnapshot(conv.id);
 	if (frozen !== null && sourcesStore !== undefined) {

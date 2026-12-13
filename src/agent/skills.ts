@@ -7,6 +7,8 @@ import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } fr
 import { basename, join } from "node:path";
 import { z } from "zod";
 import { log } from "../log.ts";
+import { readFileAt } from "../prompt-file.ts";
+import type { PromptFileSnapshot } from "../prompt-file.ts";
 
 // Frontmatter lives at the top of the file; a --- that doesn't close
 // inside the head is malformed, not large.
@@ -54,6 +56,7 @@ export interface SkillEntry {
 	 */
 	manualOnly?: boolean;
 	sourceBytes?: string;
+	sourceRealPath?: string;
 }
 
 export interface SkippedSkill {
@@ -64,6 +67,8 @@ export interface SkippedSkill {
 	dir: string;
 	/** One line — zod issue path+message or a structural reason; never file content. */
 	reason: string;
+	sourceBytes?: string;
+	sourceRealPath?: string;
 }
 
 export interface SkillCatalog {
@@ -127,7 +132,7 @@ export type CatalogWarn = (msg: string, fields: Record<string, unknown>) => void
 export function loadCatalog(
 	root: string,
 	warn: CatalogWarn = (msg, fields) => log.warn(msg, fields),
-	options: { snapshotPromptInputs?: boolean; readPromptFile?: (path: string) => string } = {},
+	options: { snapshotPromptInputs?: boolean; readPromptFile?: (path: string) => PromptFileSnapshot } = {},
 ): SkillCatalog {
 	const leaf = basename(root);
 	let dirents;
@@ -142,8 +147,12 @@ export function loadCatalog(
 
 	const entries: SkillEntry[] = [];
 	const skipped: SkippedSkill[] = [];
-	const skip = (name: string, path: string, reason: string) => {
-		skipped.push({ dir: name, reason });
+	const skip = (name: string, path: string, reason: string, source?: PromptFileSnapshot) => {
+		skipped.push({
+			dir: name,
+			reason,
+			...(source === undefined ? {} : { sourceBytes: source.text, sourceRealPath: source.realPath }),
+		});
 		warn("skill skipped", { path, reason });
 	};
 
@@ -163,11 +172,11 @@ export function loadCatalog(
 
 		const file = join(dir, "SKILL.md");
 		let head: string;
-		let sourceBytes: string | undefined;
+		let source: PromptFileSnapshot | undefined;
 		try {
 			if (options.snapshotPromptInputs) {
-				sourceBytes = (options.readPromptFile ?? ((path) => readFileSync(path, "utf8")))(file);
-				head = Buffer.from(sourceBytes).subarray(0, HEAD_BYTES).toString("utf8");
+				source = (options.readPromptFile ?? readFileAt)(file);
+				head = Buffer.from(source.text).subarray(0, HEAD_BYTES).toString("utf8");
 			} else {
 				head = readHead(file);
 			}
@@ -180,12 +189,13 @@ export function loadCatalog(
 				(err as NodeJS.ErrnoException).code === "ENOENT"
 					? "no SKILL.md"
 					: `cannot read SKILL.md: ${(err as Error).message}`,
+				source,
 			);
 			continue;
 		}
 		const parsed = parseSkill(head);
 		if ("err" in parsed) {
-			skip(dirent.name, file, parsed.err);
+			skip(dirent.name, file, parsed.err, source);
 			continue;
 		}
 		const fm = parsed.fm;
@@ -197,6 +207,7 @@ export function loadCatalog(
 				dirent.name,
 				file,
 				`name "${fm.name}" does not match directory "${dirent.name}"`,
+				source,
 			);
 			continue;
 		}
@@ -210,7 +221,7 @@ export function loadCatalog(
 			...(fm.compatibility !== undefined ? { compatibility: fm.compatibility } : {}),
 			path: join(leaf, dirent.name, "SKILL.md"),
 			...(manualOnly ? { manualOnly: true } : {}),
-			...(sourceBytes === undefined ? {} : { sourceBytes }),
+			...(source === undefined ? {} : { sourceBytes: source.text, sourceRealPath: source.realPath }),
 		});
 	}
 

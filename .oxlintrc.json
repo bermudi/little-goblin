@@ -11,7 +11,7 @@
 		"eqeqeq": "off", // #1100: stays off. It bans `x == null`, our check for null or undefined
 		"import/no-self-import": "error",
 		"no-eval": "error",
-		"typescript/unbound-method": "off", // #1100: temporarily off
+		"typescript/unbound-method": "error",
 		"import/consistent-type-specifier-style": "off", // #1100: temporarily off
 		"typescript/consistent-type-imports": "off", // #1100: temporarily off
 		"typescript/no-confusing-non-null-assertion": "off", // #1100: temporarily off
@@ -80,6 +80,23 @@
 				"typescript/no-unsafe-return": "off",
 				"typescript/use-unknown-in-catch-callback-variable": "off"
 			}
+		},
+		// #1100: until #1110 merges; its files are fixed after
+		{
+			"files": [
+				"src/agent/tools/mod.ts",
+				"src/agent/tools/program.ts",
+				"src/agent/turn-tools.ts",
+				"src/http/app-testing.ts",
+				"src/index.ts",
+				"src/runtime.ts",
+				"src/sandboxes.ts",
+				"src/scheduler.ts",
+				"src/turn/prefix-summary.ts",
+				"src/turn/tool-authority.ts",
+				"src/wake.ts"
+			],
+			"rules": { "typescript/unbound-method": "off" }
 		}
 	],
 	"ignorePatterns": ["app/dist/**"]

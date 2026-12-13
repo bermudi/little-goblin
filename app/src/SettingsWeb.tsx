@@ -36,8 +36,11 @@ function ServiceChain({
 		const j = i + d;
 		if (j < 0 || j >= entries.length) return;
 		const next = entries.slice();
-		next[i] = entries[j]!;
-		next[j] = entries[i]!;
+		const atI = entries[i];
+		const atJ = entries[j];
+		if (atI === undefined || atJ === undefined) return;
+		next[i] = atJ;
+		next[j] = atI;
 		onChange(next);
 	};
 	return (

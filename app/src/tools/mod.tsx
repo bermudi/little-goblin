@@ -141,7 +141,7 @@ function faceFor(
       return {
         face:
           view.done(part.input, part.output) ??
-          genericView.done(part.input, part.output)!,
+          genericView.done(part.input, part.output) ?? { summary: "", detail: null, failed: false },
         stateLabel: null,
       };
     case "output-error": {
@@ -275,7 +275,8 @@ function plural(n: number, noun: string): string {
 export function activitySummary(
   parts: readonly (ToolUIPart | DynamicToolUIPart)[],
 ): string {
-  if (parts.length === 1) return partSummaryLine(parts[0]!);
+  const [only] = parts;
+  if (parts.length === 1 && only !== undefined) return partSummaryLine(only);
   const counts = new Map<string, number>();
   for (const p of parts) {
     const name = getToolName(p);

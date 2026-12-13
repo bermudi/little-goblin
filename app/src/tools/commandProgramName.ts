@@ -33,7 +33,8 @@ function commands(input: string): string[][] {
     words = [];
   };
   for (let i = 0; i < input.length; i++) {
-    const char = input[i]!;
+    const char = input[i];
+    if (char === undefined) continue;
     if (comment) {
       if (char === "\n") { comment = false; pushCommand(); }
       continue;
@@ -76,7 +77,8 @@ export function commandProgramName(command: string): string | null {
       }
       i++;
       while (i < words.length) {
-        const arg = words[i]!;
+        const arg = words[i];
+        if (arg === undefined) break;
         if (/^[A-Za-z_]\w*=/.test(arg)) { i++; continue; }
         if (arg === "--") { i++; break; }
         if (!arg.startsWith("-")) break;

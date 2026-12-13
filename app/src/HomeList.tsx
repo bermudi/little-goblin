@@ -74,7 +74,7 @@ export function useHomeList(
 	const orderSignature = JSON.stringify([
 		active.map((row) => row.id),
 		input.sideChatsOpen ? pagedSide.rows.map((row) => row.id) : [],
-		bots.map(({ bot }) => [bot.id, ...(bot.id === expandedBotId ? botPages.get(bot.id)!.rows.map((row) => row.id) : [])]),
+		bots.map(({ bot }) => [bot.id, ...(bot.id === expandedBotId ? (botPages.get(bot.id)?.rows.map((row) => row.id) ?? []) : [])]),
 	]);
 
 	return {
@@ -170,6 +170,8 @@ export function HomeList({
 					? markedSide : markedMain;
 				const current = currentConversationId === main.id ||
 					(currentConversationId !== null && bot.previousMainConversationIds?.includes(currentConversationId) === true);
+				const sidePage = home.botPages.get(bot.id);
+				if (sidePage === undefined) return null;
 				return (
 					<BotListRows
 						key={bot.id}
@@ -179,7 +181,7 @@ export function HomeList({
 						mark={display.mark}
 						line={display.line}
 						current={current}
-						sidePage={home.botPages.get(bot.id)!}
+						sidePage={sidePage}
 						expanded={open}
 						onToggleSideChats={() => onToggleBotSideChats(bot.id)}
 						onOpen={onOpenConversation}

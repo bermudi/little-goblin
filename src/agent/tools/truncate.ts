@@ -56,7 +56,9 @@ function tailBytes(text: string, maxBytes: number): string {
 	const buf = Buffer.from(text, "utf-8");
 	if (buf.length <= maxBytes) return text;
 	let start = buf.length - maxBytes;
-	while (start < buf.length && (buf[start]! & 0xc0) === 0x80) {
+	while (start < buf.length) {
+		const byte = buf[start];
+		if (byte === undefined || (byte & 0xc0) !== 0x80) break;
 		start++;
 	}
 	return buf.subarray(start).toString("utf-8");
@@ -72,7 +74,8 @@ export function truncateTail(text: string, maxBytes: number): TruncateTailResult
 	const kept: string[] = [];
 	let keptBytes = 0;
 	for (let i = lines.length - 1; i >= 0; i--) {
-		const line = lines[i]!;
+		const line = lines[i];
+		if (line === undefined) continue;
 		const lineBytes = Buffer.byteLength(line, "utf-8") + (kept.length > 0 ? 1 : 0);
 		if (keptBytes + lineBytes > maxBytes) {
 			if (kept.length === 0) {

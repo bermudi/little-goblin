@@ -703,13 +703,15 @@ export function openNotes(
 				log.info("note range refused", { note: id, conversation: conversation ?? null, reason });
 				throw new NoteRangeError(reason, current.rev);
 			};
+			let prevEnd: number | null = null;
 			for (const [i, e] of sorted.entries()) {
 				if (e.start < 0 || e.end < e.start || e.end > current.body.length) {
 					refuse(
 						`edit ${i}: range ${e.start}..${e.end} out of bounds (body is ${current.body.length} chars)`,
 					);
 				}
-				if (i > 0 && sorted[i - 1]!.end > e.start) refuse(`edit ${i}: ranges overlap`);
+				if (prevEnd !== null && prevEnd > e.start) refuse(`edit ${i}: ranges overlap`);
+				prevEnd = e.end;
 				if (current.body.slice(e.start, e.end) !== e.expected) {
 					refuse(`edit ${i}: expected text does not match — re-read the note`);
 				}
@@ -768,7 +770,8 @@ export function openNotes(
 			const limit = 50;
 			const rows = qEditMetas.all(id, before, limit + 1);
 			const edits = rows.slice(0, limit).map((row) => toEditMeta(row, botName));
-			return { edits, before: rows.length > limit ? edits.at(-1)!.rev : null };
+			const lastEdit = edits.at(-1);
+			return { edits, before: rows.length > limit && lastEdit !== undefined ? lastEdit.rev : null };
 		},
 		getEdit(id, rev) {
 			const row = qEdit.get(id, rev);

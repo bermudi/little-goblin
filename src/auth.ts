@@ -23,6 +23,8 @@ import type { AuthRecord } from './auth-parse.ts';
 import { paths } from "./home-layout.ts";
 import { log } from "./log.ts";
 import { boundedRun, spawnProc } from "./proc.ts";
+import { errorMessage } from "./narrow.ts";
+import { isErrno } from "./errno.ts";
 
 // The record grammar lives in ./auth-parse.ts — dependency-free so the
 // pre-install poison scan parses exactly like this loader before
@@ -74,7 +76,7 @@ export function appendAuthRecord(file: string, name: string, value: string): voi
 			fd = openSync(file, "wx+", 0o600);
 			fchmodSync(fd, 0o600);
 		} catch (err) {
-			if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+			if (!isErrno(err) || err.code !== "EEXIST") throw err;
 			fd = openSync(file, "a+");
 		}
 		const { mode: fileMode, size } = fstatSync(fd);
@@ -110,7 +112,7 @@ export function loadAuthFile(file: string): WritableAuthStore {
 	try {
 		raw = readFileSync(file, "utf8");
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+		if (isErrno(err) && err.code === "ENOENT") {
 			log.warn("auth.jsonl not found — no secrets available", { path: file });
 			return makeStore(entries, new Set());
 		}
@@ -218,7 +220,7 @@ async function resolveCommand(argv: string[], name: string, snapshot = false): P
 		proc = spawnProc(argv);
 	} catch (err) {
 		throw new Error(
-			`auth.jsonl: command for "${name}" failed to spawn — ${(err as Error).message}`,
+			`auth.jsonl: command for "${name}" failed to spawn — ${errorMessage(err)}`,
 		);
 	}
 	const result = await boundedRun(proc, {

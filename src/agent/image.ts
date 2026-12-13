@@ -14,6 +14,7 @@ import { log } from "../log.ts";
 import { sniffImageBytes } from "./sniff.ts";
 import { readCapped, readTextCapped } from "./tools/web.ts";
 import { renderError } from "./transcribe-cloud.ts";
+import { errorMessage } from "../narrow.ts";
 
 // Flux-scale renders take tens of seconds; a wedged request pins the
 // turn's serial lane — the vision budget doubled.
@@ -117,7 +118,7 @@ export async function generateImages(
 			]),
 		});
 	} catch (err) {
-		throw new Error(`image: request failed (${endpoint.url}) — ${(err as Error).message}`);
+		throw new Error(`image: request failed (${endpoint.url}) — ${errorMessage(err)}`);
 	}
 	if (!res.ok) {
 		const { text } = await readTextCapped(res, ERROR_BODY_CAP);

@@ -29,6 +29,7 @@ import { BotPage, LittleGoblinSettings } from "./BotPage.tsx";
 import {
 	ApiError,
 	clearToken,
+	parseAppChatResponse,
 	requestBot,
 	createConversation,
 	deleteConversation,
@@ -1859,7 +1860,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 											}
 										}
 										if (response.status !== 202) throw new Error(`send failed (${response.status})`);
-										const result = (await response.json()) as AppChatResponse;
+										const result = parseAppChatResponse(await response.json());
 										if (!("conversationId" in result))
 											throw new Error("rolling send returned no conversation id");
 										const pinsSaved = removeStagedPins("rolling", pinned.map((pin) => pin.id));

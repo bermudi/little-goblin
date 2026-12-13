@@ -305,6 +305,7 @@ export type ClaudeCodeThinking = {
 function claudeCodeOptions(level: ThinkingLevel): ClaudeCodeThinking {
 	if (level === "off") return { disabled: true };
 	return {
+		// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- clampToLevels returns a rung of CLAUDE_CODE_RUNGS, whose members are exactly the effort union
 		effort: clampToLevels(CLAUDE_CODE_RUNGS, level) as NonNullable<ClaudeCodeThinking["effort"]>,
 	};
 }

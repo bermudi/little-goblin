@@ -10,6 +10,7 @@ import type { MailHistory, MailHit, MailPoller } from './mail.ts';
 import { log } from "./log.ts";
 import { boundedRun, spawnProc } from "./proc.ts";
 import { str } from "./agent/tools/web.ts";
+import { isObject } from "./narrow.ts";
 
 // One watcher tick fires once no matter how many matches — the batch
 // cap bounds the per-tick get fan-out, oldest first.
@@ -184,8 +185,9 @@ function gwsKind(code: string): BoundaryKind {
 
 function apiCode(stdout: string): string {
 	try {
-		const parsed = JSON.parse(stdout) as { error?: { code?: unknown } };
-		const code = parsed?.error?.code;
+		const parsed: unknown = JSON.parse(stdout);
+		const code =
+			isObject(parsed) && isObject(parsed.error) ? parsed.error.code : undefined;
 		if (typeof code === "number") return String(code);
 		if (typeof code === "string" && code.trim() !== "") return code.trim();
 	} catch {

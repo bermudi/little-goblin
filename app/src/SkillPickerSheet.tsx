@@ -12,6 +12,7 @@ import type { SkillPreviewResponse, SkillsResponse } from "../../src/http/operat
 import { Command, CommandInput, CommandItem, CommandList } from "@ui-sdk/react/command";
 import { listSkills, previewSkill } from "./api.ts";
 import { bytes, describe } from "./opsShared.tsx";
+import { tagNameOf } from "./domTarget.ts";
 
 const VERDICT_LABEL: Record<SkillPreviewResponse["verdict"]["status"], string> = {
 	clean: "injection check: clean",
@@ -129,7 +130,7 @@ export function SkillPickerSheet({
 					filter={false}
 					onAction={(name) => stageByName(name)}
 					onKeyDownCapture={(e) => {
-						if ((e.target as HTMLElement | null)?.tagName !== "INPUT") return;
+						if (tagNameOf(e.target) !== "INPUT") return;
 						if (e.key === "Escape") {
 							e.preventDefault();
 							e.stopPropagation();

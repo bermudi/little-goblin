@@ -1,5 +1,5 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
-import type { CSSProperties } from 'react';
+import { Fragment, useEffect, useRef, useState } from "react";
+import { cssVars } from "./cssVars.ts";
 import {
 	decideBlockedMemory,
 	forgetMemoryDocument,
@@ -205,7 +205,7 @@ export function RetryCard({ retry }: { retry: MemoryRetryProgress }) {
 			</div>
 			<div
 				className="dtable mem-retry-table"
-				style={{ "--dt-cols": "minmax(10rem, 3fr) 6rem 6rem 7rem" } as CSSProperties}
+				style={cssVars({ "--dt-cols": "minmax(10rem, 3fr) 6rem 6rem 7rem" })}
 			>
 				<div className="dt-head" aria-hidden="true">
 					<span>Conversation</span>
@@ -467,7 +467,7 @@ export function MemoryView({
 						<div
 							className="dtable mem-saves"
 							style={
-								{ "--dt-cols": "minmax(10rem, 3fr) minmax(8rem, 1.2fr) 9rem" } as CSSProperties
+								cssVars({ "--dt-cols": "minmax(10rem, 3fr) minmax(8rem, 1.2fr) 9rem" })
 							}
 						>
 							<div className="dt-head" aria-hidden="true">
@@ -639,7 +639,7 @@ function NothingKept({
 			{open && (
 				<div
 					className="dtable"
-					style={{ "--dt-cols": "minmax(10rem, 3fr) 7rem 9rem" } as CSSProperties}
+					style={cssVars({ "--dt-cols": "minmax(10rem, 3fr) 7rem 9rem" })}
 				>
 					<div className="dt-head" aria-hidden="true">
 						<span>Conversation</span>

@@ -50,7 +50,7 @@ export function parseSkillCallback(data: string): {
 } | null {
 	const m = SKILL_CALLBACK_RE.exec(data);
 	if (m === null) return null;
-	const op = m[1] as "install" | "discard";
+	const op = m[1] === "install" ? ("install" as const) : ("discard" as const);
 	const conversationId = matchGroup(m, 2);
 	const skill = matchGroup(m, 3);
 	if (!NAME_RE.test(skill)) return null;

@@ -2,7 +2,6 @@
 // membership list (toggle = offered in the pickers, star = pinned
 // first, arrows = order within the pinned/unpinned segments).
 import { useState } from "react";
-import type { ThinkingLevel } from "../../src/config-schema.ts";
 import { displayLevel } from './settingsDraft.ts';
 import type { SettingsDraft } from './settingsDraft.ts';
 import { Row, SectionHead, Seg, Switch } from './settingsKit.tsx';
@@ -344,7 +343,7 @@ export function SettingsModels({ ctx }: { ctx: SettingsCtx }) {
 						options={levels.app.values}
 						value={displayLevel(draft.thinking, levels.app.values)}
 						ariaLabel="App default thinking level"
-						onChange={(v) => patchDraft({ thinking: v as ThinkingLevel })}
+						onChange={(v) => patchDraft({ thinking: v })}
 					/>
 				</Row>
 				{draft.telegramEnabled ? (
@@ -369,7 +368,7 @@ export function SettingsModels({ ctx }: { ctx: SettingsCtx }) {
 								options={levels.telegram.values}
 								value={displayLevel(draft.telegramThinking, levels.telegram.values)}
 								ariaLabel="Telegram thinking level"
-								onChange={(v) => patchDraft({ telegramThinking: v as ThinkingLevel })}
+								onChange={(v) => patchDraft({ telegramThinking: v })}
 							/>
 						</Row>
 					</>

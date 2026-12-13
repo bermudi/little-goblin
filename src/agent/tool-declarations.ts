@@ -3,6 +3,7 @@ import { inputJsonSchema } from "../tool.ts";
 import { isDeclared, isHosted } from '../tool.ts';
 import type { Tools } from '../tool.ts';
 import type { Message } from "../message.ts";
+import { isObject } from "../narrow.ts";
 
 export const TOOLS_PART = "data-tools";
 export const ADDITIONAL_TOOLS_PREFIX = "GOBLIN_ADDITIONAL_TOOLS:";
@@ -32,14 +33,9 @@ export function isInInputSystem(message: {
 }): boolean {
 	if (message.role !== "system") return false;
 	const options = message.providerOptions;
-	if (typeof options !== "object" || options === null || Array.isArray(options)) return false;
-	const codex = (options as Record<string, unknown>).codex;
-	return (
-		typeof codex === "object" &&
-		codex !== null &&
-		!Array.isArray(codex) &&
-		(codex as Record<string, unknown>).inInput === true
-	);
+	if (!isObject(options) || Array.isArray(options)) return false;
+	const codex = options.codex;
+	return isObject(codex) && !Array.isArray(codex) && codex.inInput === true;
 }
 
 export function storedToolChanges(

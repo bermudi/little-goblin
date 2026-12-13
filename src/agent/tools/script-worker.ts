@@ -1,6 +1,7 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import type { MessagePort } from 'node:worker_threads';
 import { z } from "zod";
+import { isObject } from "../../narrow.ts";
 
 export const SCRIPT_WORKER_URL = new URL(import.meta.url);
 
@@ -17,18 +18,17 @@ const MAX_CALL_ARG_BYTES = 1024 * 1024;
 const MAX_POSTED_CALLS = 8;
 
 function messageType(message: unknown): unknown {
-	if (typeof message !== "object" || message === null) return undefined;
-	return (message as { type?: unknown }).type;
+	return isObject(message) ? message.type : undefined;
 }
 
 async function boot(port: MessagePort, data: unknown): Promise<void> {
 	const crash = (message: string): void => {
 		port.postMessage({ type: "crash", message });
 	};
-	if (typeof data !== "object" || data === null) {
+	if (!isObject(data)) {
 		return crash("script worker: workerData is not an object");
 	}
-	const code = (data as { code?: unknown }).code;
+	const code = data.code;
 	if (typeof code !== "string" || !code.startsWith(HEADER_PREFIX)) {
 		return crash("script worker: missing the host config header — refusing to run unbounded");
 	}
@@ -42,13 +42,13 @@ async function boot(port: MessagePort, data: unknown): Promise<void> {
 			`script worker: bad config header (${err instanceof Error ? err.message : String(err)})`,
 		);
 	}
-	const interruptRaw = (data as { interrupt?: unknown }).interrupt;
+	const interruptRaw = data.interrupt;
 	if (!(interruptRaw instanceof SharedArrayBuffer) || interruptRaw.byteLength < 4) {
 		return crash("script worker: missing the shared interrupt");
 	}
 	const interrupt = new Int32Array(interruptRaw);
 	// Strip header incl. newline so the eval's line 1 is the script's line 1.
-	(data as { code: string }).code = code.slice(nl + 1);
+	data.code = code.slice(nl + 1);
 
 	const post = port.postMessage.bind(port) as (message: unknown) => void;
 	let accepted = 0;
@@ -68,7 +68,7 @@ async function boot(port: MessagePort, data: unknown): Promise<void> {
 	const flush = (): void => {
 		while (!dead && outstanding.size < MAX_POSTED_CALLS && queue.length > 0) {
 			const next = queue.shift();
-			const id = (next as { id?: unknown }).id;
+			const id = isObject(next) ? next.id : undefined;
 			if (typeof id === "number") outstanding.add(id);
 			post(next);
 		}
@@ -90,7 +90,7 @@ async function boot(port: MessagePort, data: unknown): Promise<void> {
 			post(message);
 			return;
 		}
-		const args = (message as { args?: unknown }).args;
+		const args = isObject(message) ? message.args : undefined;
 		const argBytes = typeof args === "string" ? Buffer.byteLength(args, "utf8") : 0;
 		if (argBytes > MAX_CALL_ARG_BYTES) {
 			return trip(
@@ -107,7 +107,7 @@ async function boot(port: MessagePort, data: unknown): Promise<void> {
 			queue.push(message);
 			return;
 		}
-		const id = (message as { id?: unknown }).id;
+		const id = isObject(message) ? message.id : undefined;
 		if (typeof id === "number") outstanding.add(id);
 		post(message);
 	};
@@ -120,7 +120,7 @@ async function boot(port: MessagePort, data: unknown): Promise<void> {
 			return;
 		}
 		if (messageType(message) === "result") {
-			const id = (message as { id?: unknown }).id;
+			const id = isObject(message) ? message.id : undefined;
 			if (typeof id === "number") outstanding.delete(id);
 			flush();
 		}

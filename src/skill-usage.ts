@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { durableWriteFile } from "./durable.ts";
 import { skillNameSchema } from "./skill-provenance.ts";
+import { isErrno } from "./errno.ts";
 
 export const USAGE_STATES = ["active", "stale", "archived"] as const;
 export type SkillUsageState = (typeof USAGE_STATES)[number];
@@ -64,7 +65,7 @@ export function readSkillUsage(path: string): SkillUsageFile {
 	try {
 		raw = readFileSync(path, "utf8");
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT")
+		if (isErrno(err) && err.code === "ENOENT")
 			return { lastCuratorRun: null, skills: {} };
 		throw err;
 	}

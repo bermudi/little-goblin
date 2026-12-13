@@ -45,10 +45,9 @@ export function useKeyboard({
 	stealGuard.current.pickers = pickersOpen;
 	const phone = usePhoneWidth();
 	const claimFocus = useCallback(() => {
-		// activeElement is an HTMLElement in practice; the cast only
-		// reaches isContentEditable, which Element lacks.
-		const el = document.activeElement as HTMLElement | null;
-		if (el != null && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable))
+		const el = document.activeElement;
+		const editable = el !== null && "isContentEditable" in el ? el.isContentEditable === true : false;
+		if (el != null && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || editable))
 			return;
 		if (stealGuard.current.pickers) return;
 		if (document.querySelector(".composer-pick") !== null) return;

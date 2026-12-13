@@ -41,6 +41,7 @@ import type { CachedSkillDescriptor } from "../skill-part.ts";
 import { paths } from "../home-layout.ts";
 import { matchGroup } from "../match-group.ts";
 import { after } from "../timing.ts";
+import { isErrno } from "../errno.ts";
 
 // Bounds enforced from the listing BEFORE any extraction write —
 // resource refusal is a typed oversized/invalid, never a disk event.
@@ -100,6 +101,7 @@ export function normalizeGithubSkillUrl(raw: string): GithubSkillSource | null {
 	const head = beforeFirst(noHash, "?");
 	const segments = cleanSegments(head);
 	if (segments === null || segments.length < 2) return null;
+	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- length check above guarantees at least two segments
 	const [owner, repo] = segments as [string, string];
 	const rest = segments.slice(2);
 
@@ -251,7 +253,7 @@ export async function fetchSkill(rawUrl: string, deps: SkillFetchDeps = {}): Pro
 		try {
 			renameSync(extracted.publishDir, finalDir);
 		} catch (err) {
-			const code = (err as NodeJS.ErrnoException).code;
+			const code = isErrno(err) ? err.code : undefined;
 			if (code !== "ENOTEMPTY" && code !== "EEXIST") throw err;
 			// Lost a publish race — the incumbent wins. Re-read and
 			// validate IT; never fall back to the copy we extracted.
@@ -353,7 +355,7 @@ export function readDescriptor(dir: string): CachedSkillDescriptor | null {
 	try {
 		raw = JSON.parse(readFileSync(file, "utf8"));
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+		if (isErrno(err) && err.code === "ENOENT") return null;
 		throw new Error(`skill descriptor unreadable at ${file}: ${stringify(err)}`, {
 			cause: err,
 		});
@@ -791,7 +793,7 @@ async function sizeCapped(
 ): Promise<Uint8Array> {
 	const body = response.body;
 	if (body === null) return new Uint8Array(0);
-	await using owner = ownedReader(body);
+	await using owner = ownedReader<Uint8Array>(body);
 	const { reader } = owner;
 	// A plain ReadableStream ignores fetch's signal — the abort listener
 	// cancels the reader directly so a stalled body still settles the
@@ -842,7 +844,7 @@ function statSyncOrNull(path: string): ReturnType<typeof statSync> | null {
 	try {
 		return statSync(path);
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+		if (isErrno(err) && err.code === "ENOENT") return null;
 		throw err;
 	}
 }

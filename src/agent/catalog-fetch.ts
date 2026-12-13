@@ -5,6 +5,7 @@
 import { readFileSync } from "node:fs";
 import { durableWriteFile } from "../durable.ts";
 import { log } from "../log.ts";
+import { isErrno } from "../errno.ts";
 
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 // Backoff after any failure — an unreachable endpoint must not be hit on
@@ -65,7 +66,7 @@ export function createCachedCatalog<T>(spec: CatalogSpec<T>): CachedCatalog<T> {
 		try {
 			raw = readFileSync(spec.cachePath(), "utf8");
 		} catch (err) {
-			if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+			if (!isErrno(err) || err.code !== "ENOENT") {
 				log.warn(`${spec.name} cache unreadable — ignoring`, err);
 			}
 			return null;

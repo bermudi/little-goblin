@@ -24,6 +24,7 @@ import {
 	reportNote,
 	reportPathFor,
 } from "./delegation-paths.ts";
+import { isErrno } from "./errno.ts";
 
 const TICK_MS = 15_000;
 // A fresh prompt can report idle before working; give the harness time to advance
@@ -269,7 +270,7 @@ function reportEndsInQuestion(deps: DelegationLifecycleDeps, d: Delegation): boo
 		}
 		return false;
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+		if (!isErrno(err) || err.code !== "ENOENT") throw err;
 		return false;
 	} finally {
 		if (fd !== null) closeSync(fd);
@@ -284,7 +285,7 @@ function freshReportFor(deps: DelegationLifecycleDeps, d: Delegation): boolean {
 		// during the prompt fresh.
 		return statSync(reportPathFor(deps, d)).mtimeMs >= Date.parse(d.promptedAt) - REPORT_SKEW_MS;
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+		if (!isErrno(err) || err.code !== "ENOENT") throw err;
 		return false;
 	}
 }

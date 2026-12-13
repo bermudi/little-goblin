@@ -10,7 +10,7 @@ import { defaultBotFolder, makeBotStore } from './bots.ts';
 import type { BotStore } from './bots.ts';
 import { clampThinkingFor } from "./agent/thinking.ts";
 import { loadConfig } from "./config.ts";
-import { splitModelRef } from './config-schema.ts';
+import { splitModelRef, thinkingLevels } from './config-schema.ts';
 import type { Config, ThinkingLevel } from './config-schema.ts';
 import { MemoryDestinations } from "./memory/destinations.ts";
 import type { MemoryDocument } from "./memory/hindsight.ts";
@@ -81,7 +81,14 @@ export function commitConfigWithAppSettings(
 			// oxlint-disable-next-line typescript/no-non-null-assertion -- id was just listed from this store inside the same synchronous transaction
 			const row = store.get(id)!;
 			const ref = row.model ?? previous.model;
-			const thinking = (row.thinking ?? previous.thinking) as ThinkingLevel;
+			const thinkingRaw = row.thinking ?? previous.thinking;
+			const thinkingParsed = z.enum(thinkingLevels).safeParse(thinkingRaw);
+			if (!thinkingParsed.success) {
+				throw new Error(
+					`conversations.thinking for ${id}: ${z.prettifyError(thinkingParsed.error)}`,
+				);
+			}
+			const thinking = thinkingParsed.data;
 			const { provider, modelId } = splitModelRef(ref);
 			if (Object.hasOwn(renames, provider)) {
 				store.setMeta(id, { model: `${renames[provider]}/${modelId}` });
@@ -553,10 +560,14 @@ export function openStore(dbPath: string): ConversationStore {
 			} catch (err) {
 				throw new Error(`corrupt prompt snapshot sources: ${id}: ${String(err)}`);
 			}
-			if (!Array.isArray(sources) || sources.some((s) => typeof s !== "string")) {
+			if (!Array.isArray(sources)) {
 				throw new Error(`corrupt prompt snapshot: ${id}`);
 			}
-			return { text: row.text, sources: sources as string[] };
+			const texts = sources.filter((s): s is string => typeof s === "string");
+			if (texts.length !== sources.length) {
+				throw new Error(`corrupt prompt snapshot: ${id}`);
+			}
+			return { text: row.text, sources: texts };
 		},
 
 		savePromptSnapshot(id, text, sources) {

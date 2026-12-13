@@ -8,7 +8,7 @@ import { resolvePath } from "./paths.ts";
 // z.never rejects a hallucinated voice — the call errors instead of a silent
 // strip that leaves the model believing it spoke the requested language.
 export function speakInputSchema(voices?: readonly string[]) {
-	const allowed = voices?.length ? ([...new Set(voices)] as [string, ...string[]]) : null;
+	const allowed = voices?.length ? [...new Set(voices)] : null;
 	return z
 		.object({
 			text: z.string().min(1).optional(),

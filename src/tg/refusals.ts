@@ -47,6 +47,7 @@ export function refusalDispatcher(refusalTimeoutMs: number) {
 					chat,
 					text,
 					threadId === undefined ? {} : { message_thread_id: threadId },
+					// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- grammY's signal type is structurally incompatible with the standard AbortSignal in its Node declarations
 					controller.signal as unknown as GrammySignal,
 				),
 			)

@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -7,6 +8,7 @@ import { clampThinkingFor } from "./agent/thinking.ts";
 import type { Config } from "./config-schema.ts";
 import type { ThinkingLevel } from "./config-schema.ts";
 import { paths } from "./home-layout.ts";
+import { errorMessage } from "./narrow.ts";
 
 export type BotId = string;
 export const LITTLE_GOBLIN_BOT_ID: BotId = LITTLE_GOBLIN_NOTE_OWNER;
@@ -34,10 +36,22 @@ type BotRow = Omit<Bot, "canMoveBack" | "sideConversationIds"> & {
 	canMoveBack: number;
 };
 
+const sideConversationIdsSchema = z.array(z.string());
+
 function readBot(row: BotRow): Bot {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(row.sideConversationIds);
+	} catch (err) {
+		throw new Error(`bots.sideConversationIds: invalid JSON — ${errorMessage(err)}`);
+	}
+	const ids = sideConversationIdsSchema.safeParse(parsed);
+	if (!ids.success) {
+		throw new Error(`bots.sideConversationIds: ${z.prettifyError(ids.error)}`);
+	}
 	return {
 		...row,
-		sideConversationIds: JSON.parse(row.sideConversationIds) as string[],
+		sideConversationIds: ids.data,
 		canMoveBack: row.canMoveBack === 1,
 	};
 }

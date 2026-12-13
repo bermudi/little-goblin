@@ -6,6 +6,8 @@ import { matchGroup } from "../../../src/match-group.ts";
 // tolerant: unexpected input yields null/empty and the caller falls
 // back, never a throw.
 
+import { isObject } from "../../../src/narrow.ts";
+
 export interface SearchHit {
 	title: string;
 	url: string;
@@ -198,8 +200,8 @@ const HINT_KEYS = [
 ] as const;
 
 export function inputSummary(input: unknown): string | null {
-	if (typeof input !== "object" || input === null) return null;
-	const rec = input as Record<string, unknown>;
+	if (!isObject(input)) return null;
+	const rec = input;
 	for (const k of HINT_KEYS) {
 		const s = scalar(rec[k]);
 		if (s !== null) return s;
@@ -221,8 +223,8 @@ const OUT_KEYS = [
 ] as const;
 
 export function outputSummary(output: unknown): string | null {
-	if (typeof output !== "object" || output === null) return null;
-	const rec = output as Record<string, unknown>;
+	if (!isObject(output)) return null;
+	const rec = output;
 	for (const k of OUT_KEYS) {
 		const v = rec[k];
 		const s = scalar(v);
@@ -232,6 +234,10 @@ export function outputSummary(output: unknown): string | null {
 }
 
 const MORE = "\n[… more]";
+
+function isUnknownArray(value: unknown): value is unknown[] {
+	return Array.isArray(value);
+}
 
 const isSkipped = (value: unknown): boolean =>
 	value === undefined || typeof value === "function" || typeof value === "symbol";
@@ -253,8 +259,8 @@ function prettyJson(value: unknown, max: number): string {
 		JSON.stringify(text.length > max ? text.slice(0, max + 1) : text) ?? '""';
 
 	const resolve = (value: unknown, key: string): unknown => {
-		if (typeof value === "object" && value !== null) {
-			const toJSON = (value as Record<string, unknown>).toJSON;
+		if (isObject(value)) {
+			const toJSON = value.toJSON;
 			if (typeof toJSON === "function") value = toJSON.call(value, key);
 		}
 		if (value instanceof Number || value instanceof String || value instanceof Boolean) {
@@ -278,15 +284,15 @@ function prettyJson(value: unknown, max: number): string {
 			emit(depth === 0 ? "" : "null");
 			return;
 		}
-		if (typeof value !== "object" || value === null) {
+		if (!isObject(value)) {
 			emit(String(value));
 			return;
 		}
 		if (stack.includes(value)) throw new TypeError("cyclic value");
 		const array = Array.isArray(value);
-		const source = value as Record<string, unknown>;
+		const source = value;
 		const keys = array ? null : Object.keys(source);
-		const count = keys === null ? (value as unknown[]).length : keys.length;
+		const count = keys === null ? (isUnknownArray(value) ? value.length : 0) : keys.length;
 		const keyAt = (i: number): string => keys === null ? String(i) : (keys[i] ?? "");
 		stack.push(value);
 		let opened = false;

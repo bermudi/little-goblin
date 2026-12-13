@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import type { CSSProperties } from 'react';
+import { useState } from "react";
+import { cssVars } from "./cssVars.ts";
 
 // A row already flattened for display — App owns the title/preview rules.
 export type ArchiveRow = {
@@ -13,9 +13,7 @@ export type ArchiveRow = {
 // Rows render in slices: the page exists because the archive gets long.
 const PAGE_SIZE = 100;
 
-const ARCHIVE_COLS = {
-	"--dt-cols": "minmax(12rem, 3fr) 6rem 6rem 11rem",
-} as CSSProperties;
+const ARCHIVE_COLS = cssVars({ "--dt-cols": "minmax(12rem, 3fr) 6rem 6rem 11rem" });
 
 const monthOf = (iso: string) =>
 	new Date(iso).toLocaleDateString(undefined, {

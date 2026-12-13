@@ -4,6 +4,7 @@ import { z } from "zod";
 import { defineTool } from "../../tool.ts";
 import { log } from "../../log.ts";
 import { resolvePath, unicodeTwin } from "./paths.ts";
+import { isErrno } from "../../errno.ts";
 
 export const MAX_SEND_BYTES = 2 * 1024 * 1024 * 1024;
 
@@ -49,7 +50,7 @@ export function sendFileTool(cwd: string, deliver: (file: OutgoingFile, toolCall
 			try {
 				st = statSync(target);
 			} catch (err) {
-				if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+				if (isErrno(err) && err.code === "ENOENT") {
 					return { error: `file not found: ${path}` };
 				}
 				throw err;

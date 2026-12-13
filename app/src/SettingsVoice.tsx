@@ -2,7 +2,7 @@
 // whistle engine/weights stay opaque and round-trip through the draft.
 
 import { emptyTranscription, emptyTrEntry, switchTranscriptionKind, switchTtsKind, VOICE_SUGGESTIONS } from './settingsDraft.ts';
-import type { TranscriptionKind, TrEntryDraft, TtsKind } from './settingsDraft.ts';
+import type { TranscriptionKind, TrEntryDraft } from './settingsDraft.ts';
 import { ChipsEditor, displayName, Field, KeyStatus, OrderedList, Row, SectionHead, Switch } from './settingsKit.tsx';
 import type { SettingsCtx } from './settingsKit.tsx';
 
@@ -167,7 +167,7 @@ export function SettingsVoice({ ctx }: { ctx: SettingsCtx }) {
 											? d
 											: {
 													...d,
-													tts: switchTtsKind(d.tts, e.target.value as TtsKind, ttsStash.current),
+													tts: switchTtsKind(d.tts, (["edge", "openrouter", "logfare", "mimo", "onemin"] as const).find((k) => k === e.target.value) ?? d.tts.kind, ttsStash.current),
 												},
 									)
 								}

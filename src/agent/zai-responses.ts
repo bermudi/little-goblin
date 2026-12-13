@@ -1,4 +1,6 @@
 import type { LanguageModelMiddleware } from "ai";
+import { isObject } from "../narrow.ts";
+import { matchGroup } from "../match-group.ts";
 
 // api.z.ai's Responses endpoint streams chain-of-thought as
 // `response.reasoning_text.*` events — the spec's raw-CoT arm (OpenAI
@@ -12,22 +14,14 @@ import type { LanguageModelMiddleware } from "ai";
 // z.ai's `content_index` becomes `summary_index` (0 in practice — the
 // SDK pre-creates index 0 on output_item.added, so ids join up).
 
-import { matchGroup } from "../match-group.ts";
-interface SseData {
-	type?: string;
-	item_id?: string;
-	output_index?: number;
-	content_index?: number;
-	delta?: string;
-	part?: { type?: string; text?: string };
-	[key: string]: unknown;
-}
+type SseData = Record<string, unknown>;
 
 // Translated output is a fresh spec-shape object — a plain record, not
 // an SseData (exactOptionalPropertyTypes won't let possibly-undefined
 // fields land in optional slots, and JSON.stringify drops them anyway).
 function translate(data: SseData): Record<string, unknown> | null {
 	const { item_id, output_index, content_index } = data;
+	const partType = isObject(data.part) ? data.part.type : undefined;
 	switch (data.type) {
 		case "response.reasoning_text.delta":
 			return {
@@ -45,7 +39,7 @@ function translate(data: SseData): Record<string, unknown> | null {
 				summary_index: content_index ?? 0,
 			};
 		case "response.content_part.added":
-			if (data.part?.type !== "reasoning_text") return null;
+			if (partType !== "reasoning_text") return null;
 			return {
 				type: "response.reasoning_summary_part.added",
 				item_id,
@@ -53,7 +47,7 @@ function translate(data: SseData): Record<string, unknown> | null {
 				summary_index: content_index ?? 0,
 			};
 		case "response.content_part.done":
-			if (data.part?.type !== "reasoning_text") return null;
+			if (partType !== "reasoning_text") return null;
 			return {
 				type: "response.reasoning_summary_part.done",
 				item_id,
@@ -75,13 +69,13 @@ function rewriteEvent(block: string): string {
 	if (dataLines.length === 0) return block;
 	const raw = dataLines.join("\n");
 	if (raw === "[DONE]") return block;
-	let parsed: SseData;
+	let parsed: unknown;
 	try {
-		parsed = JSON.parse(raw) as SseData;
+		parsed = JSON.parse(raw);
 	} catch {
 		return block;
 	}
-	const translated = translate(parsed);
+	const translated = isObject(parsed) ? translate(parsed) : null;
 	if (translated === null) return block;
 	return `event: ${translated.type}\ndata: ${JSON.stringify(translated)}`;
 }

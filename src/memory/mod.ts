@@ -18,6 +18,7 @@ import { MemoryQueueWorker } from './queue.ts';
 import type { BlockedRetention, MemoryQueue, MemoryQueueCounts, WorkerOutcome } from './queue.ts';
 import { screenMemoryText } from "./screen.ts";
 import { every } from "../timing.ts";
+import { isObject } from "../narrow.ts";
 
 // ---------- client ----------
 
@@ -26,10 +27,11 @@ export function buildMemoryClient(
 	auth: AuthStore,
 ): HindsightClient | null {
 	if (!cfg) return null;
+	const authName = cfg.auth;
 	return new HindsightClient({
 		baseUrl: cfg.baseUrl,
 		bankId: cfg.bankId,
-		...(cfg.auth ? { auth: () => auth.resolve(cfg.auth as string) } : {}),
+		...(authName ? { auth: () => auth.resolve(authName) } : {}),
 	});
 }
 
@@ -52,15 +54,7 @@ export function messageText(message: Message): string {
 		const out = [proseOf(message.parts)];
 		for (const part of message.parts) {
 			if (part.type !== "data-attachment") continue;
-			const ref =
-				typeof (part as { data?: unknown }).data === "object" &&
-				(part as { data?: unknown }).data !== null
-					? ((part as { data?: unknown }).data as {
-							path?: unknown;
-							filename?: unknown;
-							transcript?: unknown;
-						})
-					: null;
+			const ref = isObject(part.data) ? part.data : null;
 			if (typeof ref?.transcript === "string") {
 				const path =
 					typeof ref.path === "string"
@@ -575,8 +569,10 @@ export class MemoryContexts {
 		corrupt: boolean;
 	}[] {
 		const rows = this.db
-			.query("SELECT conversation_id, anchor_seq, source_ids FROM memory_contexts")
-			.all() as { conversation_id: string; anchor_seq: number; source_ids: string }[];
+			.query<{ conversation_id: string; anchor_seq: number; source_ids: string }, []>(
+				"SELECT conversation_id, anchor_seq, source_ids FROM memory_contexts",
+			)
+			.all();
 		const out: {
 			conversationId: string;
 			anchorSeq: number;

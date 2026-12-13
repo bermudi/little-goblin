@@ -1,7 +1,8 @@
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { buildLearnPrompt } from "../learn.ts";
-import type { Message } from "../message.ts";
+import { toMessage } from '../message.ts';
+import type { Message } from '../message.ts';
 import { z } from "zod";
 import { CHAT_NOTE_NOTICE_PART, NotePinsRefused } from "../chat-note-pins.ts";
 import {
@@ -31,6 +32,7 @@ import type { AppRollResponse, AppTtsResponse } from "./app-wire.ts";
 import { TOOLS_PART } from "../agent/tool-declarations.ts";
 import { INSERTS_PART } from "../agent/turn-inserts.ts";
 import { HANDOVER_OPERATOR_PART, HANDOVER_PART, HANDOVER_STOP_PART, HANDOVER_WORK_PART, isHandoverCard } from "../handover-message.ts";
+import { isObject } from "../narrow.ts";
 import { matchGroup } from "../match-group.ts";
 
 const conversationIdSchema = z
@@ -474,7 +476,7 @@ export async function handleChatRoute(
 		}
 
 		// oxlint-disable-next-line typescript/no-non-null-assertion -- the body schema refine rejects a missing message at parse time above
-		const message = parsed.data.message!;
+		const message = toMessage(parsed.data.message!);
 		message.parts.push({ type: HANDOVER_OPERATOR_PART, data: randomUUID() });
 
 		// /learn, the app door: a leading "/learn" text part rewrites to
@@ -575,11 +577,12 @@ export async function handleChatRoute(
 
 		for (const part of message.parts) {
 			if (part.type !== NOTE_PART) continue;
-			const incoming = part.data as { id: string; inline?: true };
-			const note = deps.notes.get(incoming.id);
+			const incomingId =
+				isObject(part.data) && typeof part.data.id === "string" ? part.data.id : "";
+			const note = incomingId === "" ? null : deps.notes.get(incomingId);
 			if (note === null) {
 				return Response.json(
-					{ error: `no such note: ${incoming.id}` },
+					{ error: `no such note: ${incomingId}` },
 					{ status: 422, headers: NO_STORE },
 				);
 			}
@@ -595,7 +598,7 @@ export async function handleChatRoute(
 				rev: note.rev,
 				body: note.body,
 				projectId: note.projectId,
-				...(incoming.inline === true ? { inline: true } : {}),
+				...(isObject(part.data) && part.data.inline === true ? { inline: true } : {}),
 			};
 			log.info("note attached", {
 				...logTarget,
@@ -616,15 +619,15 @@ export async function handleChatRoute(
 					{ status: 409, headers: NO_STORE },
 				);
 			}
-			const edited = store.editUserMessage(convId, editId, message as Message);
+			const edited = store.editUserMessage(convId, editId, message);
 			if (edited === null) {
 				return Response.json({ error: "no such user message" }, { status: 404, headers: NO_STORE });
 			}
-			runtime.emitConversationRewound(convId, editId, (message as Message).id);
+			runtime.emitConversationRewound(convId, editId, (message).id);
 			log.info("app message edited", {
 				conversation: convId,
 				messageId: editId,
-				replacedBy: (message as Message).id,
+				replacedBy: (message).id,
 				cutSeq: edited.cutSeq,
 				seq: edited.seq,
 				events: edited.events,
@@ -636,7 +639,7 @@ export async function handleChatRoute(
 			});
 			const sink = appConversationSink(convId, media, notifyUnwatched);
 			try {
-				runtime.submitPersisted(conv, message as Message, sink, edited.seq);
+				runtime.submitPersisted(conv, message, sink, edited.seq);
 			} catch (err) {
 				log.error("app edit submit failed", err, { conversation: convId, message: editId });
 				return Response.json(
@@ -691,7 +694,7 @@ export async function handleChatRoute(
 					result = routeLane(rollDeps, lane, "current");
 				} else {
 					result = await routeLaneMessage(
-						rollDeps, lane, projectRollText(message.parts as Message["parts"]),
+						rollDeps, lane, projectRollText(message.parts),
 						mainBotId === null ? undefined : () => store.bots.mainId(mainBotId) !== null,
 					);
 				}
@@ -723,7 +726,7 @@ export async function handleChatRoute(
 		}
 
 		if (deps.titleFor !== undefined && conv.title === null) {
-			const parts = message.parts as Message["parts"];
+			const parts = message.parts;
 			const firstText = hasInlineParts(parts)
 				? proseOf(parts)
 				: (parts
@@ -760,7 +763,7 @@ export async function handleChatRoute(
 			if (runtime.busy(convId)) {
 				const pendingId = runtime.submitPending(
 					conv,
-					message as Message,
+					message,
 					parsed.data.whenBusy ?? "steer",
 					sink,
 				);
@@ -774,7 +777,7 @@ export async function handleChatRoute(
 					{ status: 202, headers: NO_STORE },
 				);
 			}
-			runtime.submit(conv, message as Message, sink);
+			runtime.submit(conv, message, sink);
 		} catch (err) {
 			log.error("app submit failed", err, { conversation: convId, message: message.id });
 			return Response.json(

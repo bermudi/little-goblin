@@ -42,6 +42,7 @@ import {
 	isInInputSystem,
 	toolDeclarationsSchema,
 } from "../tool-declarations.ts";
+import { isObject } from "../../narrow.ts";
 
 const BASE_URL = "https://chatgpt.com/backend-api/codex";
 export const RESPONSES_URL = `${BASE_URL}/responses`;
@@ -152,24 +153,21 @@ function codexFetch(
 export function rewriteAdditionalToolsRequestBody(bodyText: string): string {
 	if (!bodyText.includes(ADDITIONAL_TOOLS_PREFIX)) return bodyText;
 	const body: unknown = JSON.parse(bodyText);
-	if (typeof body !== "object" || body === null || Array.isArray(body)) return bodyText;
-	const record = body as Record<string, unknown>;
+	if (!isObject(body) || Array.isArray(body)) return bodyText;
+	const record = body;
 	if (!Array.isArray(record.input)) return bodyText;
 	let replaced = 0;
-	const input = record.input.map((item, index) => {
-		if (typeof item !== "object" || item === null || Array.isArray(item)) return item;
-		const message = item as Record<string, unknown>;
+	const input = record.input.map((item: unknown, index) => {
+		if (!isObject(item) || Array.isArray(item)) return item;
+		const message = item;
 		if (message.role !== "system" && message.role !== "developer") return item;
 		const text =
 			typeof message.content === "string"
 				? message.content
 				: Array.isArray(message.content)
 					? message.content
-							.map((part) =>
-								typeof part === "object" &&
-								part !== null &&
-								"text" in part &&
-								typeof part.text === "string"
+							.map((part: unknown) =>
+								isObject(part) && "text" in part && typeof part.text === "string"
 									? part.text
 									: "",
 							)
@@ -230,6 +228,7 @@ function scopedOptions(
 		return { options: rest, meta: null };
 	}
 	const { replayScope: _scope, ...state } = parsed.data;
+	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- state is the zod-parsed codex meta minus replayScope; loose keys hold JSON from the serialized request
 	return { options: { ...rest, openai: state as JSONObject }, meta: parsed.data };
 }
 
@@ -286,6 +285,7 @@ function scopedPrompt(prompt: LanguageModelV4Prompt, scope: string, drops: Drops
 			content.push((options === undefined ? bare : { ...bare, providerOptions: options }));
 		}
 		if (content.length === 0 && msg.role === "assistant") continue;
+		// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the role guard above excludes system; content is rebuilt as the shared Part list, which the per-role content unions cannot prove
 		out.push({ ...msg, content } as NonSystem);
 	}
 	return out;
@@ -342,9 +342,8 @@ function renamedMeta(meta: SharedV4ProviderMetadata, scope: string): SharedV4Pro
 }
 
 function webSearchLog(result: unknown, isError: boolean | undefined): Record<string, unknown> {
-	const r = typeof result === "object" && result !== null ? (result as Record<string, unknown>) : {};
-	const action =
-		typeof r.action === "object" && r.action !== null ? (r.action as Record<string, unknown>) : {};
+	const r = isObject(result) ? result : {};
+	const action = isObject(r.action) ? r.action : {};
 	return {
 		status: isError === true ? String(r.status ?? "failed") : "completed",
 		actionType: String(action.type ?? "unknown"),

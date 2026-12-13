@@ -11,8 +11,37 @@ import { noteBodyChange } from './note-edit.ts';
 import type { NoteEdit, NoteEditMessage, NoteEditMeta, NoteEditPage } from './note-edit.ts';
 import { LITTLE_GOBLIN_NOTE_OWNER, noteAccess } from './note-owner.ts';
 import type { NoteBatchAction, NoteOwner, NoteSelection } from './note-owner.ts';
+import { errorMessage } from "./narrow.ts";
 
 export type NoteSource = "app" | "agent" | "rewrite" | "append" | "restore";
+
+const noteSourceSchema = z.enum(["app", "agent", "rewrite", "append", "restore"]);
+const noteTextChangeSchema = z.object({ before: z.string(), after: z.string() });
+const noteBodyChangeSchema = noteTextChangeSchema.extend({
+	offset: z.number().int().nonnegative(),
+});
+
+function noteSource(value: string, column: string): NoteSource {
+	const parsed = noteSourceSchema.safeParse(value);
+	if (!parsed.success) {
+		throw new Error(`notes.${column}: ${z.prettifyError(parsed.error)}`);
+	}
+	return parsed.data;
+}
+
+function parseJsonColumn<T>(raw: string, schema: z.ZodType<T>, boundary: string): T {
+	let value: unknown;
+	try {
+		value = JSON.parse(raw);
+	} catch (err) {
+		throw new Error(`${boundary}: invalid JSON — ${errorMessage(err)}`);
+	}
+	const parsed = schema.safeParse(value);
+	if (!parsed.success) {
+		throw new Error(`${boundary}: ${z.prettifyError(parsed.error)}`);
+	}
+	return parsed.data;
+}
 export const NOTE_BODY_MAX = 1_000_000;
 
 function checkBodySize(body: string, previousLength = 0): void {
@@ -362,7 +391,7 @@ function toNote(r: NoteRow): Note {
 		body: r.body_md,
 		rev: r.rev,
 		stateRev: r.state_rev,
-		lastSource: r.last_source as NoteSource,
+		lastSource: noteSource(r.last_source, "last_source"),
 		pinnedAt: r.pinned_at,
 		archivedAt: r.archived_at,
 		createdAt: r.created_at,
@@ -373,7 +402,7 @@ function toNote(r: NoteRow): Note {
 function toVersionMeta(r: VersionRow): NoteVersionMeta {
 	return {
 		rev: r.rev,
-		source: r.source as NoteSource,
+		source: noteSource(r.source, "source"),
 		conversation: r.conversation,
 		at: r.at,
 		bytes: Buffer.byteLength(r.body_md),
@@ -754,7 +783,7 @@ export function openNotes(
 			mustGet(id);
 			return qVersionMetas.all(id).map((r) => ({
 				rev: r.rev,
-				source: r.source as NoteSource,
+				source: noteSource(r.source, "source"),
 				conversation: r.conversation,
 				at: r.at,
 				bytes: r.bytes,
@@ -777,8 +806,14 @@ export function openNotes(
 			const row = qEdit.get(id, rev);
 			return row === null ? null : {
 				...toEditMeta(row, botName),
-				title: row.title_change === null ? null : JSON.parse(row.title_change) as NoteEdit["title"],
-				body: row.body_change === null ? null : JSON.parse(row.body_change) as NoteEdit["body"],
+				title:
+					row.title_change === null
+						? null
+						: parseJsonColumn(row.title_change, noteTextChangeSchema, "notes.title_change"),
+				body:
+					row.body_change === null
+						? null
+						: parseJsonColumn(row.body_change, noteBodyChangeSchema, "notes.body_change"),
 			};
 		},
 		delete(id) {

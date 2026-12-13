@@ -320,8 +320,10 @@ A [marked chat](../../GLOSSARY.md#marked-chat) has let untrusted content
 into its model view. The conversation row stores the mark: the seq at
 which it was set and the origins that set it. The mark is set before the
 bytes reach the model (see "Enforce it at the boundary"). It is cleared
-only by `/new`, which starts a new conversation. A new turn, a retry, an
-engine fallback, a restart or a compaction keeps it. Host `bash` on an
+only by starting a new conversation: `/new` on Telegram, or **New
+conversation** in the app. A new turn, a retry, an engine fallback, a
+restart or a compaction keeps it. A branch of a marked chat copies the
+mark and its origins when the copied history reaches the marked seq. Host `bash` on an
 unmarked chat runs, and it sets the mark before it starts, because its
 output is unknown. Accepted risk (ruling 9): that one invocation can
 still read outside data and act on it before Goblin sees any output. The
@@ -369,8 +371,9 @@ the conversation and time that wrote it.
   trusted. `memory_search` marks the chat unless every returned document
   has a trusted record. `memory_reflect` always marks it: its synthesis
   can draw on facts, mental models and directives it does not return, so
-  its full sources are unknown. `history_search` marks it unless every hit lies in an
-  unmarked range.
+  its full sources are unknown. `history_search` marks it unless every row it returns (each hit,
+  each context row and each recovered tool result) lies in an unmarked
+  range.
 - **Prompt inputs count too.** At admission, every input
   [`buildSystemPrompt`](../../src/agent/prompt.ts) loads is looked up:
   `SOUL.md`, `AGENTS.md`, `USER.md`, the skills catalog section, and for

@@ -77,7 +77,7 @@ test("an app message sends a bot request, not operator authority, and starts a s
 	}
 });
 
-test("independent scheduled and watch work can send after an earlier chain was stopped and dismissed", async () => {
+test("scheduled and watch actions are refused after an outside handover enters the chat", async () => {
 	const model = sdkScript();
 	const { call, store, runtime, http, asks, configRef, dispatcher, handovers, stopWakes } = setup({
 		scriptedModel: model, handovers: true,
@@ -146,26 +146,17 @@ test("independent scheduled and watch work can send after an earlier chain was s
 		}, draft.id, "Run an independent scheduled job.");
 		expect(scheduled).toBe(true);
 		await waitUntil(done, "scheduled work settles");
-		expect(received()).toContain("Scheduled work 5");
+		expect(received()).not.toContain("Scheduled work 1");
 		expect(received()).not.toContain("Scheduled work 6");
-		const [scheduledStop] = asks.openForAttention();
-		expect(scheduledStop?.question).toContain("Scheduled work 6");
-		expect(scheduledStop?.id).not.toBe(old?.id);
-		expect(asks.close(scheduledStop!.id, "dismiss")).toBe("closed");
+		expect(model.requests().at(-1)).toContain("needs the operator's approval");
 
 		model.script({ kind: "reply", parts: [send("Watch work")] }, reply(), reply());
 		now = new Date(future);
 		await observer.observe();
 		await waitUntil(done, "watch work settles");
-		expect(received()).toContain("Watch work");
+		expect(received()).not.toContain("Watch work");
+		expect(model.requests().at(-1)).toContain("needs the operator's approval");
 
-		const beforeContinuation = model.calls();
-		model.script({ kind: "reply", parts: [send("Do not resume the old work")] }, reply());
-		now = new Date("2026-11-28T02:00:00.000Z");
-		await observer.observe();
-		await waitUntil(() => done() && model.calls() >= beforeContinuation + 2, "continued watch settles");
-		expect(received()).not.toContain("Do not resume the old work");
-		expect(model.requests().at(-1)).toContain("The chain stopped after five handovers");
 		expect(asks.openForAttention()).toEqual([]);
 	} finally {
 		stopWakes?.();

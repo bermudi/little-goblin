@@ -145,6 +145,7 @@ export interface VisionUsage {
 
 export interface VisionCallDeps {
 	configRef: ConfigRef;
+	configSnapshot?: Config | undefined;
 	auth: AuthStore;
 	conversation: string;
 	observation?: CacheObservation | undefined;
@@ -197,6 +198,18 @@ async function defaultResolve(
 	return resolveModel(config, auth, modelRef);
 }
 
+export function visionDestinationIsLocal(config: Config, modelRef: string): boolean {
+	const provider = config.providers[splitModelRef(modelRef).provider];
+	if (provider === undefined || !("baseUrl" in provider)) return false;
+	try {
+		const hostname = new URL(provider.baseUrl).hostname.toLowerCase();
+		return hostname === "localhost" || hostname.endsWith(".localhost") ||
+			/^127(?:\.\d{1,3}){3}$/.test(hostname) || hostname === "[::1]";
+	} catch {
+		return false;
+	}
+}
+
 /** Failures throw (the tool layer reports them); aborts ride the
  *  combined signal and surface as the signal's reason — a TimeoutError
  *  naming the idle or overall budget on a timeout, the caller's reason
@@ -204,7 +217,7 @@ async function defaultResolve(
 export async function askVision(query: VisionQuery, deps: VisionCallDeps): Promise<VisionAnswer> {
 	// Captured once — a config save mid-call must not splice a new model
 	// into a call already sized and billed to the old one.
-	const config = deps.configRef.current;
+	const config = deps.configSnapshot ?? deps.configRef.current;
 	const cfg = config.vision;
 	if (!cfg) {
 		throw new Error("vision block absent — the tool should not be registered");

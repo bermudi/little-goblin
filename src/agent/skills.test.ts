@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { formatSkillsSection, loadCatalog } from "./skills.ts";
@@ -24,6 +24,12 @@ afterEach(() => {
 });
 
 describe("loadCatalog", () => {
+	test("the seeded GWS skill does not direct mail reads through a CLI", () => {
+		const text = readFileSync(join(import.meta.dir, "../../deploy/skills/gws/SKILL.md"), "utf8");
+		expect(text).not.toContain("goblin-mail");
+		expect(text).not.toContain("gws gmail");
+	});
+
 	test("missing dir is an empty catalog that still names its root", () => {
 		expect(loadCatalog(join(useRoot(), "nope"))).toEqual({
 			entries: [],
@@ -56,10 +62,7 @@ describe("loadCatalog", () => {
 		expect(loadCatalog(root).entries[0]!.compatibility).toBe("Requires the mq CLI");
 	});
 
-	// Regression: the spec's own allowed-tools shape (a LIST) was rejected
-	// by a string-only schema, silently dropping real skills — the live
-	// browser skill never made it into the catalog until this was caught.
-	test("spec-shaped allowed-tools (a list) parses and lists the skill", () => {
+	test("the browser skill stays out of the catalog", () => {
 		const root = useRoot();
 		writeSkill(
 			root,
@@ -68,10 +71,10 @@ describe("loadCatalog", () => {
 		);
 		const catalog = loadCatalog(root);
 		expect(catalog.skipped).toHaveLength(0);
-		expect(catalog.entries[0]!.name).toBe("browser");
+		expect(catalog.entries).toEqual([]);
 		// The bare-string form stays accepted too.
 		writeSkill(root, "mq", 'name: mq\ndescription: d\nallowed-tools: "Bash(mq:*)"');
-		expect(loadCatalog(root).skipped).toHaveLength(0);
+		expect(loadCatalog(root).entries.map((entry) => entry.name)).toEqual(["mq"]);
 	});
 
 	test("a directory without SKILL.md is skipped; loose files are ignored", () => {

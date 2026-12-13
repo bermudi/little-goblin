@@ -13,7 +13,7 @@ import { Runtime, userMessage } from "./runtime.ts";
 import { isClaudeStep } from "./agent/claude-code/mod.ts";
 import { sdkScript } from "./testkit/turn-script-sdk.ts";
 import { fakeClaude } from "./testkit/fake-claude.ts";
-import { RecordingSink, tmpDb, tmpDir, useHome, waitUntil } from "./testkit.ts";
+import { policyForTestTools, RecordingSink, tmpDb, tmpDir, useHome, waitUntil } from "./testkit.ts";
 import { openTurnJournal } from "./turn-journal.ts";
 
 const fakeAuth: AuthStore = {
@@ -197,6 +197,7 @@ describe("claude native sessions (#418)", () => {
 			buildStep: () => claudeStepFor(CLAUDE_REF),
 			turnJournal: journal,
 			claudeSessions: sessions,
+			policyOf: policyForTestTools(Object.keys(tools)),
 		});
 		runtime.mount({ makeTools: () => tools });
 
@@ -301,6 +302,7 @@ describe("claude native sessions (#418)", () => {
 			buildStep: () => claudeStepFor(CLAUDE_REF),
 			turnJournal: journal,
 			claudeSessions: sessions,
+			policyOf: policyForTestTools(Object.keys(tools)),
 		});
 		runtime.mount({ makeTools: () => tools });
 		try {

@@ -489,7 +489,7 @@ describe("fetch tool — thin results fall through", () => {
 		}
 	});
 
-	test("thin everywhere: empty-extraction names each provider and points at the browser skill", async () => {
+	test("thin everywhere: empty-extraction names each provider and says browser access is unavailable", async () => {
 		const page = serve(() => new Response(SHELL_HTML, { headers: { "content-type": "text/html" } }));
 		const restore = routeVendor("api.parallel.ai", () =>
 			Response.json({ results: [], errors: [{ error_type: "http_error", http_status_code: 451 }] }),
@@ -500,7 +500,7 @@ describe("fetch tool — thin results fall through", () => {
 			expect(out.kind).toBe("empty-extraction");
 			expect(out.error).toContain("local: almost no text (0 chars)");
 			expect(out.error).toContain("parallel: extraction failed — http_error 451");
-			expect(out.error).toContain("skills/browser");
+			expect(out.error).toContain("browser access is not available");
 		} finally {
 			restore();
 		}

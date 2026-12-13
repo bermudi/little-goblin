@@ -101,12 +101,13 @@ function harness(): Harness {
 	} as unknown as DeliveryApi;
 	const runtime = {
 		accepting: () => true,
+		markOutside: () => {},
 		submit: (conv: { id: string }, message: Message, sink: TurnSink) => {
 			submitted.push({ conv: conv.id, parts: message.parts, sink });
 			return true;
 		},
 		busy: () => false,
-	} satisfies Pick<Runtime, "accepting" | "submit" | "busy"> as unknown as Runtime;
+	} satisfies Pick<Runtime, "accepting" | "markOutside" | "submit" | "busy"> as unknown as Runtime;
 	const deps: SchedulerDeps = {
 		programs,
 		store,
@@ -152,10 +153,11 @@ function hit(id: string): MailHit {
 function deadRuntime(): Runtime {
 	return {
 		accepting: () => true,
+		markOutside: () => {},
 		submit: () => {
 			throw new Error("queue closed");
 		},
-	} satisfies Pick<Runtime, "accepting" | "submit"> as unknown as Runtime;
+	} satisfies Pick<Runtime, "accepting" | "markOutside" | "submit"> as unknown as Runtime;
 }
 
 describe("formatMailEvent", () => {
@@ -794,10 +796,11 @@ describe("scheduler", () => {
 		const h = harness();
 		h.deps.runtime = {
 			accepting: () => true,
+			markOutside: () => {},
 			submit: (_c: unknown, _m: unknown, _sink: TurnSink) => {
 				throw new Error("queue closed");
 			},
-		} satisfies Pick<Runtime, "accepting" | "submit"> as unknown as Runtime;
+		} satisfies Pick<Runtime, "accepting" | "markOutside" | "submit"> as unknown as Runtime;
 		const job = h.deps.programs.create(
 			{ name: "x", cron: "* * * * *", charter: "p", address: { chatId: 1, threadId: null } },
 			new Date(Date.now() - 5 * 60_000),
@@ -914,6 +917,7 @@ describe("scheduler", () => {
 		let calls = 0;
 		h.deps.runtime = {
 			accepting: () => true,
+			markOutside: () => {},
 			submit: (_c: { id: string }, _m: Message, sink: TurnSink) => {
 				calls++;
 				if (calls === 1) {
@@ -923,7 +927,7 @@ describe("scheduler", () => {
 				h.submitted.push({ conv: _c.id, parts: _m.parts, sink });
 				return true;
 			},
-		} satisfies Pick<Runtime, "accepting" | "submit"> as unknown as Runtime;
+		} satisfies Pick<Runtime, "accepting" | "markOutside" | "submit"> as unknown as Runtime;
 		const s = startScheduler(h.deps);
 		s.stop();
 		// Chat 2's pin is a private address — the fire rolled into its

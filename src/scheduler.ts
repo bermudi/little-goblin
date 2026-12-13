@@ -459,7 +459,7 @@ function fireProgram(
 		decorateSink === undefined
 			? deps
 			: { ...deps, runtime: sinkDecoratingRuntime(deps.runtime, decorateSink) };
-	const landed = wakeTarget(firing, program.target, text);
+	const landed = wakeTarget(firing, program.target, text, trigger);
 	if (!landed) {
 		log.error("program submit failed", undefined, {
 			program: program.id,

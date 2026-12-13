@@ -81,6 +81,7 @@ export function commandRuntime(opts: {
 	tools: Tools;
 	dispatch: ToolDispatch;
 	toolCallId: string;
+	context?: ToolCallContext;
 	conversation?: string;
 	abortSignal?: AbortSignal;
 }): {
@@ -252,7 +253,9 @@ export function commandRuntime(opts: {
 				running.set(seq, { tool: name, args: summarize(checked.data, 200) });
 				try {
 					result = await opts.dispatch(name, checked.data, {
+						...opts.context,
 						toolCallId: childCallId,
+						viaBash: opts.toolCallId,
 						...(opts.abortSignal ? { abortSignal: opts.abortSignal } : {}),
 					});
 				} catch (err) {

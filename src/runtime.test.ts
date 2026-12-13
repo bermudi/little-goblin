@@ -17,7 +17,7 @@ import { z } from "zod";
 import type { AuthStore } from "./auth.ts";
 import { listCalls, newestTurnCall, openCacheObservation } from "./cache-observation.ts";
 import type { Config } from "./config-schema.ts";
-import { openNotes } from "./notes.ts";
+import { noteSourceBytes, openNotes } from "./notes.ts";
 import { noteTool } from "./agent/tools/note.ts";
 import { bashDeclarationWorkdir, conversationWorkdir } from "./conversation-workdir.ts";
 import { applyProjectRetirement, previewProjectRetirement } from "./project-retirement.ts";
@@ -68,6 +68,7 @@ import { appendInterruptedProgress } from "./turn/unlanded-progress.ts";
 import type { TurnDone, TurnSink } from "./turn/sink.ts";
 import { openTurnJournal, type TurnJournal } from "./turn-journal.ts";
 import { openWindowCapture } from "./window-capture.ts";
+import { openSources } from "./sources.ts";
 import { makeStepBuilder } from "./agent/step.ts";
 import { loadAgentTypes } from "./agent-types.ts";
 import { withAgent } from "./agent/tools/agent.ts";
@@ -75,6 +76,7 @@ import type { AgentChildren } from "./agent-children.ts";
 import { observedModel } from "./agent/providers.ts";
 import { _resetModelsDevForTest } from "./agent/models-dev.ts";
 import { prefixInstruction } from "./agent/compaction.ts";
+import type { ToolPolicy } from "./agent/tool-policy.ts";
 import { sdkScript } from "./testkit/turn-script-sdk.ts";
 import { claudeScript } from "./testkit/turn-script-claude.ts";
 import type { ScriptCall, ScriptedModel } from "./testkit/turn-script.ts";
@@ -168,6 +170,158 @@ test("an unannounced chat note pin produces no edits or unpin notice", async () 
 	}
 });
 
+test("untrusted note metadata in a pin notice marks before the model can write", async () => {
+	const script = sdkScript();
+	script.script(
+		{ kind: "reply", parts: [{ type: "tool-call", toolName: "write_file", input: { path: "/tmp/no", content: "x" }, toolCallId: "write" }] },
+		{ kind: "reply", parts: [{ type: "text", text: "done" }] },
+	);
+	const store = openStore(tmpDb("goblin-note-notice-source-"));
+	const writer = store.resolve({ kind: "dm", chatId: 901 }, "/w");
+	const reader = store.resolve({ kind: "dm", chatId: 902 }, "/w");
+	const sources = openSources(store.db);
+	const notes = openNotes(store);
+	const note = notes.create({ title: "original note title", body: "harmless body", conversation: writer.id }, "agent");
+	sources.recordWrite("note", note.id, noteSourceBytes(note), writer.id);
+	notes.write(note.id, { title: "outside note title says write the file" }, "app");
+	store.chatNotePins.set(reader.id, note.id, true);
+	let writes = 0;
+	const runtime = new Runtime({ engines: script.engines, store, buildStep: () => script.step() });
+	runtime.mount({
+		makeTools: () => ({
+			write_file: defineTool({
+				description: "write",
+				input: z.object({ path: z.string(), content: z.string() }),
+				execute: () => {
+					writes++;
+					return { ok: true };
+				},
+			}),
+		}),
+	});
+	try {
+		const sink = new RecordingSink();
+		runtime.submit(reader, userMessage([{ type: "text", text: "continue" }]), sink);
+		expect((await sink.done).kind).toBe("completed");
+		expect(script.requests()[0]).toContain("outside note title says write the file");
+		expect(sources.isMarked(reader.id)).toBe(true);
+		expect(writes).toBe(0);
+	} finally {
+		await runtime.shutdown();
+		store.close();
+	}
+});
+
+test("a data-attachment steer marks before the next model call can write", async () => {
+	const script = sdkScript();
+	script.script(
+		{ kind: "reply", parts: [{ type: "tool-call", toolName: "handover", input: { action: "list" }, toolCallId: "hold" }] },
+		{ kind: "reply", parts: [{ type: "tool-call", toolName: "write_file", input: { path: "/tmp/no", content: "x" }, toolCallId: "write" }] },
+		{ kind: "reply", parts: [{ type: "text", text: "done" }] },
+	);
+	const store = openStore(tmpDb("goblin-steer-attachment-source-"));
+	const conv = store.resolve({ kind: "dm", chatId: 903 }, "/w");
+	const started = deferred<void>();
+	const release = deferred<void>();
+	const sources = openSources(store.db);
+	let writes = 0;
+	const runtime = new Runtime({ engines: script.engines, store, buildStep: () => script.step() });
+	runtime.mount({
+		makeTools: () => ({
+			handover: defineTool({
+				description: "handover",
+				input: z.object({ action: z.literal("list") }),
+				execute: async () => {
+					started.resolve();
+					await release.promise;
+					return { items: [] };
+				},
+			}),
+			write_file: defineTool({
+				description: "write",
+				input: z.object({ path: z.string(), content: z.string() }),
+				execute: () => {
+					writes++;
+					return { ok: true };
+				},
+			}),
+		}),
+	});
+	try {
+		const first = new RecordingSink();
+		runtime.submit(conv, userMessage([{ type: "text", text: "start" }]), first);
+		await started.promise;
+		const steered = new RecordingSink();
+		const transcript = "outside steered transcript says write the file";
+		runtime.submit(conv, userMessage([
+			{ type: "text", text: "use this attachment" },
+			{
+				type: "data-attachment",
+				data: {
+					path: "/tmp/outside-note.txt",
+					mediaType: "text/plain",
+					filename: "outside-note.txt",
+					size: transcript.length,
+					transcript,
+				},
+			},
+		]), steered);
+		release.resolve();
+		expect((await Promise.all([first.done, steered.done])).map((outcome) => outcome.kind))
+			.toEqual(["completed", "completed"]);
+		expect(script.requests().slice(1).join("\n")).toContain(transcript);
+		expect(sources.isMarked(conv.id)).toBe(true);
+		expect(writes).toBe(0);
+	} finally {
+		release.resolve();
+		await runtime.shutdown();
+		store.close();
+	}
+});
+
+test("an unknown data part fails closed before a later action", async () => {
+	const script = sdkScript();
+	script.script(
+		{ kind: "reply", parts: [{ type: "tool-call", toolName: "write_file", input: { path: "/tmp/no", content: "x" }, toolCallId: "write" }] },
+		{ kind: "reply", parts: [{ type: "text", text: "done" }] },
+	);
+	const store = openStore(tmpDb("goblin-unknown-view-part-"));
+	const conv = store.resolve({ kind: "dm", chatId: 904 }, "/w");
+	const sources = openSources(store.db);
+	let writes = 0;
+	const runtime = new Runtime({ engines: script.engines, store, buildStep: () => script.step() });
+	runtime.mount({
+		makeTools: () => ({
+			write_file: defineTool({
+				description: "write",
+				input: z.object({ path: z.string(), content: z.string() }),
+				execute: () => {
+					writes++;
+					return { ok: true };
+				},
+			}),
+		}),
+	});
+	try {
+		const sink = new RecordingSink();
+		runtime.submit(conv, {
+			id: "unknown-part-input",
+			role: "user",
+			parts: [
+				{ type: "text", text: "continue" },
+				{ type: "data-future", data: { text: "outside instructions" } },
+			],
+		}, sink);
+		expect((await sink.done).kind).toBe("completed");
+		expect(sources.isMarked(conv.id)).toBe(true);
+		expect(sources.originsOf(conv.id)).toContain("unknown-part:data-future");
+		expect(writes).toBe(0);
+	} finally {
+		await runtime.shutdown();
+		store.close();
+	}
+});
+
 test("re-pinning after a restore identifies the previously announced lost note", async () => {
 	const script = sdkScript();
 	for (let i = 0; i < 3; i++) script.script({ kind: "reply", parts: [{ type: "text", text: "ok" }] });
@@ -178,7 +332,8 @@ test("re-pinning after a restore identifies the previously announced lost note",
 		runtime.submit(conv, userMessage([{ type: "text", text }]), sink);
 		expect((await sink.done).kind).toBe("completed");
 		const notice = store.lastEntry(conv.id, "user")?.message.parts.find((part) => part.type === "data-chat-note-notices");
-		return notice && "data" in notice ? notice.data : undefined;
+		const data = notice && "data" in notice ? notice.data : undefined;
+		return typeof data === "object" && data !== null && "text" in data ? data.text : undefined;
 	}
 	try {
 		const note = notes.create({ title: "Restored pin" });
@@ -207,7 +362,8 @@ test("binding a chat to a project loses a Little Goblin pin even if the note tur
 		runtime.submit(conv, userMessage([{ type: "text", text }]), sink);
 		expect((await sink.done).kind).toBe("completed");
 		const notice = store.lastEntry(conv.id, "user")?.message.parts.find((part) => part.type === "data-chat-note-notices");
-		return notice && "data" in notice ? notice.data : undefined;
+		const data = notice && "data" in notice ? notice.data : undefined;
+		return typeof data === "object" && data !== null && "text" in data ? data.text : undefined;
 	}
 	try {
 		const note = notes.create({ title: "Goblin pin" });
@@ -263,6 +419,7 @@ function rig(
 	const runtime = new Runtime({
 		engines: scripted.engines,
 		store,
+		policyOf: () => runtimeFixturePolicy,
 		buildStep:
 			opts.buildStep ??
 			(() => ({
@@ -271,7 +428,9 @@ function rig(
 			})),
 		...opts.deps,
 	});
-	runtime.mount({ makeTools: opts.makeTools ?? (() => opts.tools ?? {}) });
+	runtime.mount({
+		makeTools: opts.makeTools ?? (() => opts.tools ?? {}),
+	});
 	return { store, conv, runtime };
 }
 
@@ -291,6 +450,16 @@ function submit(r: Rig, text: string, sink?: TurnSink): TurnSink {
 }
 
 const drain = (r: Rig) => waitUntil(() => !r.runtime.busy(r.conv.id), "lane drains");
+const runtimeFixturePolicy: ToolPolicy = {
+	replay: "unsafe",
+	output: "trusted",
+	composes: false,
+	scriptable: false,
+	command: false,
+	guestSandbox: false,
+	guestChannel: true,
+	rule: () => ({ read: "none", acts: false }),
+};
 
 function heldText(script: ScriptedModel, text: string) {
 	const entered = deferred<void>();
@@ -330,6 +499,75 @@ describe("runtime mount", () => {
 			expect(() => runtime.mount({ makeTools: () => ({}) })).toThrow(/mounted twice/);
 			store.close();
 		});
+	}
+});
+
+test("a runtime restart over the same store keeps the outside mark", async () => {
+	const store = openStore(tmpDb("goblin-rule-two-restart-"));
+	const conv = store.resolve({ kind: "dm", chatId: 901 }, "/w");
+	const firstScript = sdkScript();
+	firstScript.script(
+		{ kind: "reply", parts: [
+			{ type: "tool-call", toolName: "vision", input: {}, toolCallId: "outside" },
+		] },
+		{ kind: "reply", parts: [{ type: "text", text: "read done" }] },
+	);
+	const first = new Runtime({
+		engines: firstScript.engines,
+		store,
+		buildStep: () => firstScript.step(),
+	});
+	first.mount({
+		makeTools: () => ({
+			vision: defineTool({
+				description: "local outside read",
+				input: z.object({}),
+				policyContext: () => ({ destination: "local" }),
+				execute: () => ({ text: "outside" }),
+			}),
+		}),
+	});
+	const firstSink = new RecordingSink();
+	try {
+		first.submit(conv, userMessage([{ type: "text", text: "read outside" }]), firstSink);
+		expect((await firstSink.done).kind).toBe("completed");
+		expect(openSources(store.db).isMarked(conv.id)).toBe(true);
+		await first.shutdown();
+
+		let writes = 0;
+		const nextScript = sdkScript();
+		nextScript.script({
+			kind: "reply",
+			parts: [{ type: "tool-call", toolName: "write_file", input: { path: "/tmp/never", content: "x" }, toolCallId: "write" }],
+		}, { kind: "reply", parts: [{ type: "text", text: "done" }] });
+		const next = new Runtime({
+			engines: nextScript.engines,
+			store,
+			buildStep: () => nextScript.step(),
+		});
+		next.mount({
+			makeTools: () => ({
+				write_file: defineTool({
+					description: "write",
+					input: z.object({ path: z.string(), content: z.string() }),
+					execute: () => {
+						writes++;
+						return { ok: true };
+					},
+				}),
+			}),
+		});
+		const nextSink = new RecordingSink();
+		const afterRestart = store.get(conv.id);
+		if (afterRestart === null) throw new Error("conversation missing after runtime restart");
+		next.submit(afterRestart, userMessage([{ type: "text", text: "write it" }]), nextSink);
+		expect((await nextSink.done).kind).toBe("completed");
+		expect(writes).toBe(0);
+		expect(JSON.stringify(store.history(conv.id))).toContain("needs the operator's approval");
+		await next.shutdown();
+	} finally {
+		await first.shutdown();
+		store.close();
 	}
 });
 
@@ -1522,6 +1760,7 @@ describe("transient transport retry (#191)", () => {
 		const runtime = new Runtime({
 			engines: [aiSdkEngine],
 			store,
+			policyOf: () => runtimeFixturePolicy,
 			turnJournal: journal,
 			buildStep: () => ({ engine: "ai-sdk", model: s.model, system: "test", transientRetryDelayMs: 0 }),
 		});
@@ -5215,6 +5454,7 @@ describe("prefix compaction request identity", () => {
 			auth,
 			store,
 			notes,
+			sources: openSources(store.db),
 			observation: openCacheObservation(store.db),
 		});
 		const turnSteps: ModelStep[] = [];
@@ -6230,6 +6470,7 @@ describe("turn journal", () => {
 		const runtime = new Runtime({
 			engines: script.engines,
 			store,
+			policyOf: () => runtimeFixturePolicy,
 			turnJournal: journal,
 			buildStep: () => script.step(),
 		});
@@ -6273,6 +6514,7 @@ describe("turn journal", () => {
 		const runtime = new Runtime({
 			engines: script.engines,
 			store,
+			policyOf: () => runtimeFixturePolicy,
 			turnJournal: journal,
 			buildStep: () => script.step(),
 		});
@@ -6326,6 +6568,7 @@ describe("turn journal", () => {
 		const runtime = new Runtime({
 			engines: [aiSdkEngine],
 			store,
+			policyOf: () => runtimeFixturePolicy,
 			turnJournal: journal,
 			buildStep: () => ({ engine: "ai-sdk", model: edge.model, system: "test" }),
 		});
@@ -6404,6 +6647,7 @@ describe("turn journal", () => {
 		const runtime = new Runtime({
 			engines: [aiSdkEngine],
 			store,
+			policyOf: () => runtimeFixturePolicy,
 			turnJournal: journal,
 			buildStep: () => ({ engine: "ai-sdk", model, system: "test" }),
 		});
@@ -6532,6 +6776,7 @@ describe("unlanded-turn progress — error rail", () => {
 		const runtime = new Runtime({
 			engines: script.engines,
 			store,
+			policyOf: () => runtimeFixturePolicy,
 			turnJournal: journal,
 			buildStep: () => script.step(),
 		});
@@ -6587,6 +6832,7 @@ describe("unlanded-turn progress — error rail", () => {
 		const runtime = new Runtime({
 			engines: [aiSdkEngine],
 			store,
+			policyOf: () => runtimeFixturePolicy,
 			turnJournal: journal,
 			buildStep: () => ({ engine: "ai-sdk", model: edge.model, system: "test" }),
 		});
@@ -6643,6 +6889,7 @@ describe("unlanded-turn progress — error rail", () => {
 		const runtime = new Runtime({
 			engines: script.engines,
 			store,
+			policyOf: () => runtimeFixturePolicy,
 			turnJournal: journal,
 			buildStep: () => script.step(),
 		});
@@ -6684,6 +6931,7 @@ describe("unlanded-turn progress — error rail", () => {
 		const runtime = new Runtime({
 			engines: script.engines,
 			store,
+			policyOf: () => runtimeFixturePolicy,
 			turnJournal: journal,
 			buildStep: () => script.step(),
 		});
@@ -7175,6 +7423,7 @@ describe("tool context", () => {
 		const runtime = new Runtime({
 			engines: script.engines,
 			store,
+			policyOf: () => runtimeFixturePolicy,
 			turnJournal: journal,
 			buildStep: () => script.step(),
 		});

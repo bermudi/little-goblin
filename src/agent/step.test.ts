@@ -19,6 +19,7 @@ import {
 	_resetOpenRouterForTest,
 } from "./models-dev.ts";
 import { openNotes } from "../notes.ts";
+import { openSources } from "../sources.ts";
 import { openTestStore, useHome } from "../testkit.ts";
 import { _resetCodexModelsForTest, ensureCodexModels } from "./codex/models.ts";
 import { resolveModel } from "./providers.ts";
@@ -86,6 +87,7 @@ function rig(model: string, provider: Config["providers"][string]) {
 		auth,
 		store,
 		notes: openNotes(store),
+		sources: openSources(store.db),
 		observation: openCacheObservation(store.db),
 	});
 	const conv = captureConversationSettings(
@@ -247,10 +249,10 @@ describe("compaction memory flush gate", () => {
 		const r = rig("codex/gpt-6.1-sol", { kind: "codex", authFile: writeCodexAuth(dir), webSearch: "live" });
 		try {
 			const ref = "codex/gpt-6.1-sol";
-			expect(r.compaction!.flush!(r.conv, ref)).toBeFunction();
-			expect(r.compaction!.flush!({ ...r.conv, memoryExcluded: true }, ref)).toBeNull();
+			expect(r.compaction!.flush!(r.conv, ref, () => {})).toBeFunction();
+			expect(r.compaction!.flush!({ ...r.conv, memoryExcluded: true }, ref, () => {})).toBeNull();
 			r.cfg.memory = memoryConfigSchema.parse({ baseUrl: "http://127.0.0.1:8888", bankId: "test" });
-			expect(r.compaction!.flush!(r.conv, ref)).toBeNull();
+			expect(r.compaction!.flush!(r.conv, ref, () => {})).toBeNull();
 		} finally {
 			r.store.close();
 		}

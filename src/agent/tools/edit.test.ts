@@ -17,6 +17,21 @@ import { tmpDir } from "../../testkit.ts";
 const opts = { toolCallId: "t1", messages: [], context: {} };
 
 describe("edit_file", () => {
+	test("edited file source records include the prior bytes", async () => {
+		const dir = tmpDir("goblin-edit-source-");
+		writeFileSync(join(dir, "f.txt"), "outside source\n");
+		const records: Array<{ content: string; prior: string | undefined }> = [];
+		const t = editFileTool(dir, undefined, (_path, content, prior) => {
+			records.push({ content, prior });
+		});
+		const result = await t.execute!(
+			{ path: "f.txt", old_string: "source", new_string: "text" },
+			opts,
+		);
+		expect(result).toMatchObject({ replaced: 1 });
+		expect(records).toEqual([{ content: "outside text\n", prior: "outside source\n" }]);
+	});
+
 	test("new_string is literal — $&, $1, $` are not interpolated", async () => {
 		const dir = tmpDir("goblin-edit-");
 		writeFileSync(join(dir, "f.txt"), "hello world\n");

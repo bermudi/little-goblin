@@ -4,6 +4,7 @@ import { log } from "../../log.ts";
 import { HindsightClient, HindsightError, type MemoryReflection } from "../../memory/hindsight.ts";
 import { BUDGET_ORDER } from "../../memory/policy.ts";
 import { screenMemoryText } from "../../memory/screen.ts";
+import type { SourceStore } from "../../sources.ts";
 
 export interface MemoryReflectDeps {
 	client: HindsightClient;
@@ -11,6 +12,7 @@ export interface MemoryReflectDeps {
 	budget: "low" | "mid" | "high";
 	timeoutMs: number;
 	isExcluded: () => boolean;
+	sources?: SourceStore;
 }
 
 function renderReflection(result: MemoryReflection, maxTokens: number) {
@@ -76,6 +78,7 @@ function renderReflection(result: MemoryReflection, maxTokens: number) {
 
 export const memoryReflectTool = (deps: MemoryReflectDeps) =>
 	defineTool({
+		policyContext: () => ({ destination: deps.client.onLoopback ? "local" : "remote" }),
 		description:
 			"Investigate patterns or changes across past conversations using the configured memory service. " +
 			"Returns a synthesis with supporting evidence; Goblin owns the final answer. " +
@@ -99,6 +102,26 @@ export const memoryReflectTool = (deps: MemoryReflectDeps) =>
 				});
 				if (deps.isExcluded()) return { error: "memory is excluded in this conversation" };
 				const output = renderReflection(result, bound);
+				const facts = result.based_on.memories;
+				if (
+					facts.length === 0 &&
+					result.based_on.mental_models.length === 0 &&
+					result.based_on.directives.length === 0
+				) {
+					options?.noteRead?.({ trust: "untrusted", origins: ["unknown"] });
+				} else {
+					for (const fact of facts) {
+						options?.noteRead?.(
+							typeof fact.document_id === "string"
+								? deps.sources?.lookupKey("memory", fact.document_id) ??
+									{ trust: "untrusted", origins: ["unknown"] }
+								: { trust: "untrusted", origins: ["unknown"] },
+						);
+					}
+					if (result.based_on.mental_models.length > 0 || result.based_on.directives.length > 0) {
+						options?.noteRead?.({ trust: "untrusted", origins: ["unknown"] });
+					}
+				}
 				log.info("memory investigation completed", {
 					facts: output.evidence.memories.length,
 					mentalModels: output.evidence.mentalModels.length,

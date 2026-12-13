@@ -1,9 +1,3 @@
-// The mail tool's contract: send-only. It hands the draft to the
-// approval gate — it never sends, queues, reads, or touches Telegram
-// itself. Reads left for the goblin-mail wrapper + gws skill (bash):
-// the description points the model there, and the wire schema admits
-// only the send action.
-
 import { describe, expect, test } from "bun:test";
 import { z } from "zod";
 import { mailInputSchema, mailTool, type MailDraftInput, type MailToolDeps } from "./mail.ts";
@@ -68,11 +62,11 @@ describe("mail tool", () => {
 		).toBe(true);
 	});
 
-	test("the description routes reads to the goblin-mail wrapper", () => {
+	test("the description does not advertise the disabled mail CLI", () => {
 		const t = toolFor();
 		const desc = (t as unknown as { description: string }).description;
-		expect(desc).toContain("goblin-mail");
-		expect(desc).toContain("gws skill");
+		expect(desc).not.toContain("goblin-mail");
+		expect(desc).not.toContain("gws skill");
 	});
 
 	test("send hands the draft to the gate and relays the verdict", async () => {

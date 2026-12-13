@@ -10,6 +10,7 @@ import type { ConversationQueries, Row } from "./conversation-queries.ts";
 import type { ConversationMetaPatch, ModelSettings } from "./conversation-settings.ts";
 import { modelSettingsSchema } from "./conversation-settings.ts";
 import { retargetPruningMarker } from "./pruning-marker.ts";
+import { ensureSourcesSchema } from "./sources.ts";
 
 // toConversation arrives as a dep, not an import: conversation-read sits
 // inside the frozen import-cycle cluster, and importing it — even as a
@@ -37,6 +38,7 @@ export function makeConversationFork<TConversation>(
 	toConversation: (r: Row) => TConversation,
 	bots: Pick<BotStore, "membership" | "attachSideChat">,
 ) {
+	ensureSourcesSchema(db);
 	const {
 		qGet,
 		qInsertConv,
@@ -52,6 +54,13 @@ export function makeConversationFork<TConversation>(
 		qProjectionsThrough,
 		qInsertProjection,
 	} = queries;
+	const qSourceMark = db.query<{
+		outside_mark_seq: number | null;
+		outside_mark_origins: string | null;
+		sources_tracked: number;
+	}, [string]>(
+		"SELECT outside_mark_seq, outside_mark_origins, sources_tracked FROM conversations WHERE id = ?",
+	);
 
 	function forkToApp(
 		fromId: string,
@@ -76,6 +85,22 @@ export function makeConversationFork<TConversation>(
 			// gate-written exclusion keeps its marker so the fork lifts
 			// with the same project re-open the source would.
 			const source = qGet.get(fromId);
+			const sourceMark = qSourceMark.get(fromId);
+			if (sourceMark === null || sourceMark === undefined) {
+				throw new Error(`conversation ${fromId} missing source provenance during fork`);
+			}
+			const markWasCopied =
+				sourceMark.outside_mark_seq !== null &&
+				(through === undefined || sourceMark.outside_mark_seq <= through);
+			if (markWasCopied) {
+				db.run(
+					"UPDATE conversations SET outside_mark_seq = ?, outside_mark_origins = ? WHERE id = ?",
+					[sourceMark.outside_mark_seq, sourceMark.outside_mark_origins, id],
+				);
+			}
+			if (sourceMark.sources_tracked !== 1) {
+				db.run("UPDATE conversations SET sources_tracked = 0 WHERE id = ?", [id]);
+			}
 			if (source?.fixed_workdir != null) {
 				db.run("UPDATE conversations SET fixed_workdir = ?, cwd = ? WHERE id = ?", [
 					source.fixed_workdir, source.fixed_workdir, id,
@@ -144,6 +169,16 @@ export function makeConversationFork<TConversation>(
 					compaction.tail_events,
 					compaction.split_seq,
 					compaction.split_part,
+				);
+				db.run(
+					`INSERT OR IGNORE INTO source_records(kind, key, sha256, trust, origins, conversation, created_at)
+					 SELECT kind, ?, sha256, trust, origins, ?, created_at
+					 FROM source_records WHERE kind = 'prompt' AND key = ?`,
+					[
+						`compaction:${id}:${compaction.boundary_seq}`,
+						id,
+						`compaction:${fromId}:${compaction.boundary_seq}`,
+					],
 				);
 			}
 			for (const c of through === undefined

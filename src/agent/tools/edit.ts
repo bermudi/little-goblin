@@ -5,7 +5,11 @@ import { log } from "../../log.ts";
 import { resolvePath, unicodeTwin, writeThroughTarget } from "./paths.ts";
 import { readTextFile } from "./read.ts";
 
-export const editFileTool = (cwd: string, onWrite?: (abs: string) => void) =>
+export const editFileTool = (
+	cwd: string,
+	onWrite?: (abs: string) => void,
+	recordSource?: (abs: string, content: string, priorContent?: string) => void,
+) =>
 	defineTool({
 		description:
 			"Replace exact text in a file. old_string must match uniquely unless replace_all is set. Leaf symlinks are followed to the file they manage.",
@@ -37,8 +41,13 @@ export const editFileTool = (cwd: string, onWrite?: (abs: string) => void) =>
 			const next = replace_all
 				? text.split(old_string).join(new_string)
 				: text.replace(old_string, () => new_string);
+			const preserved = replace_all
+				? text.split(old_string).join("")
+				: text.slice(0, text.indexOf(old_string)) +
+					text.slice(text.indexOf(old_string) + old_string.length);
 			durableWriteFile(file, next);
 			onWrite?.(target);
+			recordSource?.(file, next, preserved.length > 0 ? text : undefined);
 			return { path: file, replaced: replace_all ? count : 1 };
 		},
 	});

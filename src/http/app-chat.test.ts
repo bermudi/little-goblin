@@ -2018,7 +2018,8 @@ describe("app chat edit (rewind)", () => {
 				await waitUntil(() => !runtime.busy(conversationId) && store.history(conversationId).length === length, "reply settles");
 				expect(store.history(conversationId).at(-1)?.parts).toContainEqual(expect.objectContaining({ type: "text", text: "ok" }));
 				const notice = store.lastEntry(conversationId, "user")?.message.parts.find((part) => part.type === CHAT_NOTE_NOTICE_PART);
-				return notice && "data" in notice ? notice.data : undefined;
+				const data = notice && "data" in notice ? notice.data : undefined;
+				return typeof data === "object" && data !== null && "text" in data ? data.text : undefined;
 			};
 			const kept = notes.create({ title: "Kept pin" });
 			const cut = notes.create({ title: "Cut pin" });

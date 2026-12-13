@@ -6,6 +6,9 @@ import { describe, expect, test } from "bun:test";
 import { z } from "zod";
 import { defineTool, type Tools } from "../../tool.ts";
 import { callToolResult, createToolBridge } from "./tools.ts";
+import { Database } from "bun:sqlite";
+import { openSources } from "../../sources.ts";
+import { fenceTools } from "../../turn/tool-fence.ts";
 
 function tools(): Tools {
 	return {
@@ -43,6 +46,48 @@ function tools(): Tools {
 }
 
 describe("createToolBridge", () => {
+	test("an action on a marked chat is refused before its executor runs", async () => {
+		const db = new Database(":memory:");
+		db.run(`
+			CREATE TABLE conversations (
+				id TEXT PRIMARY KEY,
+				outside_mark_seq INTEGER,
+				outside_mark_origins TEXT,
+				sources_tracked INTEGER NOT NULL DEFAULT 1
+			)
+		`);
+		db.run("CREATE TABLE events (conversation_id TEXT, seq INTEGER)");
+		db.run("INSERT INTO conversations(id) VALUES ('c')");
+		const sources = openSources(db);
+		sources.markConversation("c", ["outside"]);
+		let executed = false;
+		try {
+			const fenced = fenceTools({
+				tools: {
+					write_file: defineTool({
+						description: "write",
+						input: z.object({ path: z.string() }),
+						execute: () => {
+							executed = true;
+							return { ok: true };
+						},
+					}),
+				},
+				convId: "c",
+				epoch: 1,
+				journal: undefined,
+				checkAuthority: () => {},
+				sources,
+			});
+			const bridge = createToolBridge({ convId: "c", tools: fenced });
+			const result = await bridge.invoke("write_file", { path: "/tmp/nope" });
+			expect(JSON.stringify(result.output)).toContain("needs the operator's approval");
+			expect(executed).toBe(false);
+		} finally {
+			db.close();
+		}
+	});
+
 	test("the model surface is exactly goblin's ToolSet names", () => {
 		const b = createToolBridge({ convId: "c", tools: tools() });
 		expect(b.toolNames()).toEqual(["echo", "ui", "shaper", "loose"]);

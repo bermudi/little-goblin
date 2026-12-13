@@ -12,6 +12,8 @@ import { diffDeclarations, foldDeclarations, storedToolChanges } from "../agent/
 import { buildModelView, type ViewContext } from "./view.ts";
 import { resolveSkillRef } from "../agent/skill-inject.ts";
 import { fromSdkError } from "../agent/sdk-errors.ts";
+import type { SourceStore } from "../sources.ts";
+import { compactionSummaryId } from "../tags.ts";
 
 const FLUSH_SYSTEM = [
 	"You are goblin, about to lose the conversation span below from your context: it is being folded into a summary.",
@@ -40,6 +42,7 @@ export function makePrefixSummarizer(input: {
 	step: PrefixStep;
 	store: ConversationStore;
 	tools: ToolSet;
+	sources: SourceStore;
 	hydratedModelOutputTools?: readonly string[];
 	memory?: MemoryTurnDeps;
 	foldCeiling(): number | null;
@@ -53,6 +56,7 @@ export function makePrefixFlush(input: {
 	step: PrefixStep;
 	store: ConversationStore;
 	tools: ToolSet;
+	sources: SourceStore;
 	noteExecutor: NonNullable<ToolSet[string]["execute"]>;
 	hydratedModelOutputTools?: readonly string[];
 	memory?: MemoryTurnDeps;
@@ -101,6 +105,7 @@ function makePrefixRequest(
 		step: PrefixStep;
 		store: ConversationStore;
 		tools: ToolSet;
+		sources: SourceStore;
 		hydratedModelOutputTools?: readonly string[];
 		memory?: MemoryTurnDeps;
 		foldCeiling(): number | null;
@@ -115,6 +120,7 @@ function makePrefixRequest(
 	const { conv, step, store, tools } = input;
 	const requestTools = step.toolsInInput === true ? omitFunctionToolsFromRequest(sdkTools) : sdkTools;
 	const hydratedModelOutputTools = new Set(input.hydratedModelOutputTools ?? []);
+	const compaction = store.getCompaction(conv.id);
 	const view: ViewContext = {
 		convId: conv.id,
 		modelRef: step.modelRef,
@@ -125,6 +131,29 @@ function makePrefixRequest(
 		keepProviderExecuted: step.keepProviderExecuted,
 		toolsInInput: step.toolsInInput === true,
 		skillRef: resolveSkillRef,
+		onSource: (kind, key, bytes) => {
+			const source = input.sources.lookup(kind, key, bytes);
+			if (source.trust === "untrusted") {
+				input.sources.markConversation(conv.id, [`${kind}:${key}`, ...source.origins]);
+			}
+		},
+		onSourceKey: (kind, key) => {
+			const source = input.sources.lookupKey(kind, key);
+			if (source.trust === "untrusted") {
+				input.sources.markConversation(conv.id, [`${kind}:${key}`, ...source.origins]);
+			}
+		},
+		markUntrustedInput: (origins) => input.sources.markConversation(conv.id, origins),
+		historyTrusted: (conversationId, seq) => input.sources.historyTrusted(conversationId, seq),
+		...(compaction !== null
+			? {
+					summarySource: {
+						id: compactionSummaryId(compaction.boundarySeq),
+						key: `compaction:${conv.id}:${compaction.boundarySeq}`,
+						bytes: compaction.summary,
+					},
+				}
+			: {}),
 	};
 	const withPendingTools = async (toolHistory: { message: Message }[]): Promise<ViewContext> => {
 		if (view.toolsInInput !== true) return view;

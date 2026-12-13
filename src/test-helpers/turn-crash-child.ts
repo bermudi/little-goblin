@@ -27,6 +27,7 @@ import { Runtime, userMessage } from "../runtime.ts";
 import type { TurnDone, TurnSink } from "../turn/sink.ts";
 import { aiSdkEngine } from "../turn/ai-sdk-engine.ts";
 import { openTurnJournal } from "../turn-journal.ts";
+import { policyOf } from "../agent/tool-policy.ts";
 
 const DB_PATH = process.env.DB_PATH ?? "";
 const MARKER_PATH = process.env.MARKER_PATH ?? "";
@@ -208,6 +209,9 @@ const runtime = new Runtime({
 	engines: [aiSdkEngine],
 	store,
 	turnJournal,
+	policyOf: (name) => ["probe", "declared"].includes(name)
+		? { ...policyOf(name), rule: () => ({ read: "none", acts: false }) }
+		: policyOf(name),
 	buildStep: () => ({
 		engine: "ai-sdk",
 		model,

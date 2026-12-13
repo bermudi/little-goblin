@@ -10,6 +10,7 @@ import { setLogFile } from "../../log.ts";
 import type { ConfigRef } from "../../config.ts";
 import type { Config } from "../../config-schema.ts";
 import { visionTool, type VisionToolDeps } from "./vision.ts";
+import { visionDestinationIsLocal } from "../vision.ts";
 
 const dirs: string[] = [];
 const opts = { toolCallId: "t1", messages: [], context: {} };
@@ -102,6 +103,23 @@ function unusedEdge(): LanguageModel {
 }
 
 describe("vision tool", () => {
+	test("destination is local only for a configured loopback provider", () => {
+		const d = deps();
+		expect(visionDestinationIsLocal(d.configRef.current, "zai/glm-5.3-flash")).toBe(false);
+		d.configRef.current.providers.zai = {
+			kind: "openai-compatible",
+			baseUrl: "http://127.0.0.1:1234/v1",
+			auth: "zai",
+		};
+		expect(visionDestinationIsLocal(d.configRef.current, "zai/glm-5.3-flash")).toBe(true);
+		d.configRef.current.providers.zai = {
+			kind: "openai-compatible",
+			baseUrl: "http://10.0.0.5:1234/v1",
+			auth: "zai",
+		};
+		expect(visionDestinationIsLocal(d.configRef.current, "zai/glm-5.3-flash")).toBe(false);
+	});
+
 	test("blank questions are rejected before any I/O or model call", async () => {
 		const dir = workdir();
 		writeFileSync(join(dir, "q.png"), pngBytes(1, 1));
@@ -137,6 +155,40 @@ describe("vision tool", () => {
 		expect(edgeCalls).toHaveLength(1);
 		expect(JSON.stringify(edgeCalls[0]!.prompt).match(/"type":"file"/g)).toHaveLength(1);
 		expect(JSON.stringify(edgeCalls[0]!.prompt)).toContain('"image/png"');
+	});
+
+	test("provider selection stays on the destination authorized before image I/O", async () => {
+		const dir = workdir();
+		writeFileSync(join(dir, "switch.png"), pngBytes(8, 8));
+		const d = deps(async () => fakeEdge());
+		d.configRef.current.providers.zai = {
+			kind: "openai-compatible",
+			baseUrl: "http://127.0.0.1:1234/v1",
+			auth: "zai",
+		};
+		let resolvedBaseUrl: string | undefined;
+		d.resolve = async (config) => {
+			resolvedBaseUrl = (config.providers.zai as { baseUrl: string }).baseUrl;
+			return fakeEdge();
+		};
+		const tool = visionTool(dir, d);
+		expect(tool.policyContext?.({})).toEqual({ destination: "local" });
+		const pending = tool.execute!({ path: "switch.png", prompt: "describe it" }, opts);
+		d.configRef.current = {
+			...d.configRef.current,
+			providers: {
+				...d.configRef.current.providers,
+				zai: {
+					kind: "openai-compatible",
+					baseUrl: "https://remote.example/v1",
+					auth: "zai",
+				},
+			},
+		};
+		await pending;
+		expect(resolvedBaseUrl).toBe("http://127.0.0.1:1234/v1");
+		expect((d.configRef.current.providers.zai as { baseUrl: string }).baseUrl)
+			.toBe("https://remote.example/v1");
 	});
 
 	test("a body closing the fence is neutralized", async () => {

@@ -1,9 +1,9 @@
-import { loadAgentTypes } from "./agent-types.ts";
+import { loadAgentTypesForReview } from "./agent-types.ts";
 import type { Bot } from "./bots.ts";
 import { paths } from "./home-layout.ts";
 import { log } from "./log.ts";
-import { promptInputSources } from "./agent/prompt.ts";
-import type { ChatPromptScope, PromptInputSource } from "./agent/prompt.ts";
+import { botPromptInputSources, promptInputSources } from "./agent/prompt.ts";
+import type { PromptInputSource } from "./agent/prompt.ts";
 import { sha256 } from "./sources.ts";
 import type { SourceStore } from "./sources.ts";
 
@@ -20,7 +20,6 @@ export interface PromptReviewInput {
 export interface PromptReviewDeps {
 	bots: readonly Pick<Bot, "id" | "name" | "instructions" | "folder">[];
 	sources: Pick<SourceStore, "lookup" | "recordReviewed">;
-	workdirForBot?: (bot: PromptReviewDeps["bots"][number]) => string;
 }
 
 function entry(source: PromptInputSource, group: string, sources: PromptReviewDeps["sources"]): PromptReviewInput {
@@ -49,19 +48,15 @@ export function listPromptInputs(deps: PromptReviewDeps): PromptReviewInput[] {
 	};
 	for (const source of promptInputSources({ bot: null, workdir: paths.workspace() })) add(source, "Goblin");
 	for (const bot of deps.bots) {
-		const scope: ChatPromptScope = {
-			bot,
-			workdir: deps.workdirForBot?.(bot) ?? bot.folder ?? paths.workspace(),
-		};
-		for (const source of promptInputSources(scope)) {
-			if (source.key === `bot:${bot.id}` || source.key === `bot:${bot.id}:MEMORY.md`) {
-				add(source, `Bot: ${bot.name} (${bot.id})`);
-			}
-		}
+		for (const source of botPromptInputSources(bot)) add(source, `Bot: ${bot.name} (${bot.id})`);
 	}
-	for (const type of loadAgentTypes(paths.agentTypes()).values()) {
+	const agentTypes = loadAgentTypesForReview(paths.agentTypes());
+	for (const type of agentTypes.types) {
 		if (type.sourcePath === undefined || type.sourceBytes === undefined) continue;
 		add({ key: type.sourcePath, label: `${type.name} agent type`, bytes: type.sourceBytes }, "Agent types");
+	}
+	for (const unreadable of agentTypes.unreadable) {
+		add({ key: unreadable.path, label: `${unreadable.name} agent type`, bytes: null }, "Agent types");
 	}
 	return rows;
 }

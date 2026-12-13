@@ -62,6 +62,28 @@ describe("loadCatalog", () => {
 		expect(loadCatalog(root).entries[0]!.compatibility).toBe("Requires the mq CLI");
 	});
 
+	test("prompt catalog metadata and reviewed bytes come from one file snapshot", () => {
+		const root = useRoot();
+		writeSkill(root, "mq", "name: mq\ndescription: reviewed metadata", "Reviewed body");
+		const file = join(root, "mq", "SKILL.md");
+		const reviewed = readFileSync(file, "utf8");
+		let reads = 0;
+		const catalog = loadCatalog(root, undefined, {
+			snapshotPromptInputs: true,
+			readPromptFile: () => {
+				reads++;
+				writeFileSync(file, "---\nname: mq\ndescription: swapped metadata\n---\nInjected body");
+				return reviewed;
+			},
+		});
+		expect(reads).toBe(1);
+		expect(catalog.entries[0]).toMatchObject({
+			description: "reviewed metadata",
+			sourceBytes: reviewed,
+		});
+		expect(catalog.entries[0]?.sourceBytes).not.toContain("swapped metadata");
+	});
+
 	test("the browser skill stays out of the catalog", () => {
 		const root = useRoot();
 		writeSkill(

@@ -842,3 +842,8 @@ export interface AppPromptInputTrustRequest {
 export interface AppPromptInputTrustResponse {
 	status: "trusted" | "changed" | "gone" | "unreadable";
 }
+
+export interface AppPromptInputsSummary {
+	untrusted: number;
+	total: number;
+}

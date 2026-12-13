@@ -64,6 +64,7 @@ import type {
 	AppPushRegisterResponse,
 	AppPushStatus,
 	AppPromptInputsResponse,
+	AppPromptInputsSummary,
 	AppPromptInputTrustRequest,
 	AppPromptInputTrustResponse,
 	AppPushSubscriptionRequest,
@@ -410,6 +411,10 @@ export function decideMailApproval(
 
 export function getPromptInputs(token: string | null): Promise<AppPromptInputsResponse> {
 	return request(token, "/api/app/prompt-inputs");
+}
+
+export function getPromptInputSummary(token: string | null): Promise<AppPromptInputsSummary> {
+	return request(token, "/api/app/prompt-inputs?summary=1");
 }
 
 export function trustPromptInputRequest(

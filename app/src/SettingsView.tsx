@@ -13,7 +13,7 @@ import {
 	getOperatorConfig,
 	getServiceStatus,
 	getThinkingLevels,
-	getPromptInputs,
+	getPromptInputSummary,
 	saveOperatorConfig,
 	telegramDoor,
 } from "./api.ts";
@@ -157,9 +157,9 @@ export function SettingsView({
 	useEffect(() => {
 		if (telegramDoor()) return;
 		let active = true;
-		void getPromptInputs(token)
+		void getPromptInputSummary(token)
 			.then((response) => {
-				if (active) setUntrustedPromptInputs(response.inputs.filter((input) => input.trust !== "trusted").length);
+				if (active) setUntrustedPromptInputs(response.untrusted);
 			})
 			.catch(() => {
 				if (active) setUntrustedPromptInputs(null);

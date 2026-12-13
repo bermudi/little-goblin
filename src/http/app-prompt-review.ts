@@ -1,8 +1,5 @@
 import { z } from "zod";
-import { conversationWorkdir } from "../conversation-workdir.ts";
-import { paths } from "../home-layout.ts";
 import { listPromptInputs, trustPromptInput } from "../prompt-review.ts";
-import type { PromptReviewDeps } from "../prompt-review.ts";
 import { openSources } from "../sources.ts";
 import { NO_STORE } from "./app-shared.ts";
 import type { AppChannelDeps } from "./app-shared.ts";
@@ -18,12 +15,6 @@ function depsFor(deps: AppChannelDeps) {
 	return {
 		bots,
 		sources: openSources(deps.store.db),
-		workdirForBot: (bot: PromptReviewDeps["bots"][number]) => {
-			const fullBot = bots.find((candidate) => candidate.id === bot.id);
-			const conv = fullBot === undefined ? null : deps.store.get(fullBot.mainConversationId);
-			if (conv === null) return bot.folder ?? paths.workspace();
-			return conversationWorkdir(deps.store, conv);
-		},
 	};
 }
 
@@ -37,6 +28,12 @@ export async function handlePromptReviewRoute(
 			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
 		}
 		const inputs = listPromptInputs(depsFor(deps));
+		if (url.searchParams.get("summary") === "1") {
+			return Response.json({
+				untrusted: inputs.filter((input) => input.trust !== "trusted").length,
+				total: inputs.length,
+			}, { headers: NO_STORE });
+		}
 		const body: AppPromptInputsResponse = {
 			inputs,
 			allTrusted: inputs.every((input) => input.trust === "trusted"),

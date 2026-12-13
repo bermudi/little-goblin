@@ -96,3 +96,43 @@ test("a stale trust response shows the changed-file message and refreshes the te
 	expect(container.querySelector("pre")?.textContent).toBe("version 2");
 	expect(gets).toBe(2);
 });
+
+test("Agent types keeps an accessible section name", async () => {
+	globalThis.fetch = Object.assign(async () => Response.json({
+		inputs: [{
+			key: "/agents/custom.md",
+			label: "custom agent type",
+			group: "Agent types",
+			text: "prompt",
+			sha256: "a".repeat(64),
+			trust: "untrusted",
+			origins: ["unknown"],
+		}],
+		allTrusted: false,
+	}), { preconnect: realFetch.preconnect });
+	root = createRoot(container);
+	await act(async () => root?.render(<PromptReview token={null} />));
+	const section = container.querySelector("section[aria-labelledby]");
+	expect(section).toBeDefined();
+	const headingId = section?.getAttribute("aria-labelledby");
+	expect(headingId).toBeTruthy();
+	expect(win.document.getElementById(headingId!)?.textContent).toBe("Agent types");
+});
+
+test("a failed refresh after a conflict keeps the refresh error", async () => {
+	let gets = 0;
+	globalThis.fetch = Object.assign(async (request: string | URL | Request) => {
+		const path = new URL(request instanceof Request ? request.url : String(request), "http://localhost").pathname;
+		if (path === "/api/app/prompt-inputs/trust") return Response.json({ error: "changed" }, { status: 409 });
+		gets++;
+		return gets === 1
+			? Response.json(input("version 1"))
+			: Response.json({ error: "offline" }, { status: 500 });
+	}, { preconnect: realFetch.preconnect });
+	root = createRoot(container);
+	await act(async () => root?.render(<PromptReview token={null} />));
+	const button = [...container.querySelectorAll("button")].find((node) => node.textContent === "Trust this version");
+	await act(async () => button?.click());
+	expect(container.textContent).toContain("This file changed since you opened it. Review the new version.");
+	expect(container.textContent).toContain("offline");
+});

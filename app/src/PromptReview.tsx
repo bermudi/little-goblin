@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import type {
 	AppPromptInput,
 	AppPromptInputsResponse,
@@ -18,6 +18,7 @@ export function PromptReview({
 	const [error, setError] = useState<string | null>(null);
 	const [loading, setLoading] = useState(true);
 	const [trusting, setTrusting] = useState<string | null>(null);
+	const sectionId = useId();
 
 	const refresh = useCallback(async () => {
 		setError(null);
@@ -25,8 +26,11 @@ export function PromptReview({
 			const response = await getPromptInputs(token);
 			setData(response);
 			onCountChange?.(response.inputs.filter((input) => input.trust !== "trusted").length);
+			return null;
 		} catch (err) {
-			setError(err instanceof Error ? err.message : String(err));
+			const message = err instanceof Error ? err.message : String(err);
+			setError(message);
+			return message;
 		} finally {
 			setLoading(false);
 		}
@@ -45,9 +49,9 @@ export function PromptReview({
 			await refresh();
 		} catch (err) {
 			if (err instanceof ApiError && err.status === 409) {
-				setError("This file changed since you opened it. Review the new version.");
-				await refresh();
-				setError("This file changed since you opened it. Review the new version.");
+				const message = "This file changed since you opened it. Review the new version.";
+				const refreshError = await refresh();
+				setError(refreshError === null ? message : `${message} ${refreshError}`);
 			} else {
 				setError(err instanceof Error ? err.message : String(err));
 			}
@@ -68,8 +72,8 @@ export function PromptReview({
 		<section className="prompt-review">
 			<h2>Prompt review</h2>
 			<p>
-				New chats start unmarked only when every input below is trusted. A chat that is already marked stays
-				marked until you start a new conversation.
+				A new chat checks the inputs its prompt uses. Any untrusted input marks that chat. A chat that is already
+				marked stays marked until you start a new conversation.
 			</p>
 			{data !== null && (
 				<p className="prompt-review-count" aria-live="polite">
@@ -78,9 +82,9 @@ export function PromptReview({
 			)}
 			{error !== null && <p className="error" role="alert">{error}</p>}
 			{data === null && error !== null && <button type="button" onClick={() => void refresh()}>Try again</button>}
-			{[...grouped].map(([group, inputs]) => (
-				<section key={group} aria-labelledby={`prompt-review-${group}`}>
-					<h3 id={`prompt-review-${group}`}>{group}</h3>
+			{[...grouped].map(([group, inputs], index) => (
+				<section key={group} aria-labelledby={`${sectionId}-group-${index}`}>
+					<h3 id={`${sectionId}-group-${index}`}>{group}</h3>
 					{inputs.map((input) => (
 						<article className="prompt-review-item" key={input.key}>
 							<div className="prompt-review-heading">

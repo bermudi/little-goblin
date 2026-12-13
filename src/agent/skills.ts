@@ -53,6 +53,7 @@ export interface SkillEntry {
 	 * section. Explicit invocation (ruling 2026-10-21) may still name it.
 	 */
 	manualOnly?: boolean;
+	sourceBytes?: string;
 }
 
 export interface SkippedSkill {
@@ -126,6 +127,7 @@ export type CatalogWarn = (msg: string, fields: Record<string, unknown>) => void
 export function loadCatalog(
 	root: string,
 	warn: CatalogWarn = (msg, fields) => log.warn(msg, fields),
+	options: { snapshotPromptInputs?: boolean; readPromptFile?: (path: string) => string } = {},
 ): SkillCatalog {
 	const leaf = basename(root);
 	let dirents;
@@ -161,8 +163,14 @@ export function loadCatalog(
 
 		const file = join(dir, "SKILL.md");
 		let head: string;
+		let sourceBytes: string | undefined;
 		try {
-			head = readHead(file);
+			if (options.snapshotPromptInputs) {
+				sourceBytes = (options.readPromptFile ?? ((path) => readFileSync(path, "utf8")))(file);
+				head = Buffer.from(sourceBytes).subarray(0, HEAD_BYTES).toString("utf8");
+			} else {
+				head = readHead(file);
+			}
 		} catch (err) {
 			// A malformed or unreadable entry warns and skips — only the
 			// catalog root read (above) may kill the load.
@@ -202,6 +210,7 @@ export function loadCatalog(
 			...(fm.compatibility !== undefined ? { compatibility: fm.compatibility } : {}),
 			path: join(leaf, dirent.name, "SKILL.md"),
 			...(manualOnly ? { manualOnly: true } : {}),
+			...(sourceBytes === undefined ? {} : { sourceBytes }),
 		});
 	}
 

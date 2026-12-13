@@ -27,7 +27,8 @@ export function derivePick(
 	if (labels.length === 0) return null;
 	const offered = new Set(labels);
 	for (let i = messages.length - 1; i >= 0; i--) {
-		const m = messages[i]!;
+		const m = messages[i];
+		if (m === undefined) continue;
 		if (m.role !== "user") continue;
 		for (const p of m.parts) {
 			if (p.type !== "text") continue;

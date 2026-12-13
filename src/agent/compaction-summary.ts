@@ -72,7 +72,9 @@ export function extractIdentifiers(texts: readonly string[]): string[] {
 	const seen = new Set<string>();
 	for (let i = texts.length - 1; i >= 0; i--) {
 		for (const pattern of IDENTIFIER_PATTERNS) {
-			for (const m of texts[i]!.matchAll(pattern)) {
+			const text = texts[i];
+		if (text === undefined) continue;
+		for (const m of text.matchAll(pattern)) {
 				const value = (m[1] ?? m[0]).replace(/[.,;:]+$/, "").trim();
 				if (value.length < 2 || seen.has(value)) continue;
 				seen.add(value);

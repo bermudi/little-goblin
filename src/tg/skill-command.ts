@@ -212,7 +212,9 @@ export function submitCommandTurn(
 	logFields: Record<string, unknown> = {},
 ): boolean {
 	const message = userMessage(parts);
-	const seq = deps.store.append(target.id, [message])[0]!;
+	const seqs = deps.store.append(target.id, [message]);
+	const seq = seqs[0];
+	if (seq === undefined) throw new Error(`append for conversation ${target.id} returned no seq`);
 	const sink = deps.delivery(target);
 	try {
 		if (!deps.runtime.submitPersisted(target, message, sink, seq)) {

@@ -100,7 +100,11 @@ export function providerReadiness(
 			catalog = options.length === 0 ? null : new Set(options.map((o) => o.id));
 		}
 		for (const slotRef of refs) {
-			const ref = slotRef.split("=", 2)[1]!;
+			const ref = slotRef.split("=", 2)[1];
+			if (ref === undefined) {
+				failures.push(`${slotRef} is not a provider=model ref`);
+				continue;
+			}
 			const modelId = splitModelRef(ref).modelId;
 			if (catalog === null) {
 				unverified.push(`${slotRef} (model catalog uncached)`);

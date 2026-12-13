@@ -251,6 +251,7 @@ function Tabs({
 	const [active, setActive] = useState(0);
 	const ids = element.children;
 	const current = Math.min(active, ids.length - 1);
+	const activeId = ids[current];
 	return (
 		<div className="ui-tabs">
 			<div className="ui-tab-bar" role="tablist">
@@ -271,7 +272,7 @@ function Tabs({
 			    collide across tabs, and uncontrolled form inputs would carry
 			    one tab's DOM values into another's submit. */}
 			<div className="ui-tab-panel" role="tabpanel" key={current}>
-				{render(ids[current]!)}
+				{activeId !== undefined ? render(activeId) : null}
 			</div>
 		</div>
 	);

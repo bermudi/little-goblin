@@ -613,7 +613,8 @@ const NoteEditor = forwardRef<
 			await flight;
 		}
 		if (blocked() || savingRef.current) return false;
-		return editorRef.current!.action(getMarkdown()) === baselineRef.current;
+		const editor = editorRef.current;
+		return editor !== null && editor.action(getMarkdown()) === baselineRef.current;
 	}
 
 	// Rides the same save loop as body autosaves — a title PATCH

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { matchGroup } from "../match-group.ts";
 import { describeMailDecision, sendCheck } from "../mail-approval.ts";
 import { mailDraftVersion } from "../mail-outbox.ts";
 import { gmailMailChoice } from "../mail-mcp.ts";
@@ -99,7 +100,7 @@ export async function handleApprovalsRoute(
 		if (deps.asks === undefined) {
 			return Response.json({ error: "asks are not configured" }, { status: 503, headers: NO_STORE });
 		}
-		const idText = askCloseMatch[1]!;
+		const idText = matchGroup(askCloseMatch, 1);
 		if (!/^\d+$/.test(idText) || !Number.isSafeInteger(Number(idText)) || Number(idText) < 1) {
 			return Response.json({ error: "bad id" }, { status: 400, headers: NO_STORE });
 		}

@@ -233,8 +233,10 @@ async function postMailDraft(
 	for (let i = 0; i < chunks.length; i++) {
 		const last = i === chunks.length - 1;
 		try {
+			const chunk = chunks[i];
+			if (chunk === undefined) continue;
 			const sent = await withTimeout(
-				api.sendMessage(address.chatId, chunks[i]!, {
+				api.sendMessage(address.chatId, chunk, {
 					...thread,
 					...(last
 						? { reply_markup: { inline_keyboard: [buttons] } }

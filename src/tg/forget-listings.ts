@@ -68,7 +68,8 @@ export class ForgetListings {
 		}
 		const index = Number(ref);
 		if (index < 1 || index > parsed.data.length) return null;
-		return parsed.data[index - 1]!;
+		const item = parsed.data[index - 1];
+		return item ?? null;
 	}
 }
 

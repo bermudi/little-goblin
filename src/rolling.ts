@@ -217,7 +217,8 @@ export function checkState(history: Message[], gapMinutes: number, burstText: st
 	let user = "";
 	let assistant = "";
 	for (let i = history.length - 1; i >= 0 && (user === "" || assistant === ""); i--) {
-		const m = history[i]!;
+		const m = history[i];
+		if (m === undefined) continue;
 		if (m.role === "user" && user === "") user = projectRollText(m.parts);
 		if (m.role === "assistant" && assistant === "") assistant = projectRollText(m.parts);
 	}

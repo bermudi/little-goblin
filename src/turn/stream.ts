@@ -32,6 +32,7 @@ import { convertSteeredMessage } from './view.ts';
 import type { ViewContext } from './view.ts';
 import { openAttemptRecorder } from './attempt-recorder.ts';
 import type { DisplaySink, SteerLedger, StreamOutcome } from './attempt-recorder.ts';
+import { isObject } from "../narrow.ts";
 
 const REPEAT_CUT =
 	"Loop check: the same tool call kept returning the same result. Tools are disabled for this final step. Write your answer to the operator now from what you have, and say plainly what is unverified and what was blocking you.";
@@ -113,24 +114,15 @@ export function stubSupersededFrames(messages: PromptMessage[]): PromptMessage[]
 	messages.forEach((m, mi) => {
 		if (m.role !== "tool" || typeof m.content === "string") return;
 		m.content.forEach((part, pi) => {
-			const p = part as { type?: unknown; output?: unknown };
-			if (p.type !== "tool-result") return;
-			const out = p.output as { type?: unknown; value?: unknown } | null;
-			if (
-				typeof out !== "object" ||
-				out === null ||
-				out.type !== "content" ||
-				!Array.isArray(out.value)
-			)
-				return;
-			const hasImage = out.value.some((v) => {
-				const vp = v as { type?: unknown; mediaType?: unknown };
-				return (
-					vp.type === "file" &&
-					typeof vp.mediaType === "string" &&
-					vp.mediaType.startsWith("image/")
-				);
-			});
+			if (part.type !== "tool-result") return;
+			const out = part.output;
+			if (out.type !== "content") return;
+			const hasImage = out.value.some(
+				(v) =>
+					v.type === "file" &&
+					typeof v.mediaType === "string" &&
+					v.mediaType.startsWith("image/"),
+			);
 			if (hasImage) spots.push({ mi, pi });
 		});
 	});
@@ -144,13 +136,10 @@ export function stubSupersededFrames(messages: PromptMessage[]): PromptMessage[]
 			if (!drop.has(`${mi}:${pi}`)) return part;
 			if (part.type !== "tool-result") return part;
 			touched = true;
-			const out = (part as { output?: { value?: unknown } }).output;
-			const texts = Array.isArray(out?.value)
-				? out.value
-						.map((v) => v as { type?: unknown; text?: unknown })
-						.filter((v) => v.type === "text")
-						.map((v) => String(v.text ?? ""))
-				: [];
+			const out = part.output.type === "content" ? part.output.value : [];
+			const texts = out
+				.filter((v): v is Extract<typeof v, { type: "text" }> => v.type === "text")
+				.map((v) => String(v.text ?? ""));
 			return {
 				...part,
 				output: {
@@ -427,13 +416,15 @@ export async function driveStream<M extends WireMember>(
 		contextNote: PromptMessage[],
 		nudge: PromptMessage[],
 	): void => {
+		const textOf = (message: PromptMessage): string =>
+			typeof message.content === "string" ? message.content : "";
 		const items: TurnInsert["items"] = [
-			...warnMsgs.map((message) => ({ kind: "text" as const, text: message.content as string })),
+			...warnMsgs.map((message) => ({ kind: "text" as const, text: textOf(message) })),
 			...members.flatMap((member) =>
 				member.seq === null ? [] : [{ kind: "steer" as const, seq: member.seq }],
 			),
-			...contextNote.map((message) => ({ kind: "text" as const, text: message.content as string })),
-			...nudge.map((message) => ({ kind: "text" as const, text: message.content as string })),
+			...contextNote.map((message) => ({ kind: "text" as const, text: textOf(message) })),
+			...nudge.map((message) => ({ kind: "text" as const, text: textOf(message) })),
 		];
 		if (items.length === 0) return;
 		const priorStarts = deps.partial?.parts.filter((part) => part.type === "step-start").length ?? 0;
@@ -552,7 +543,7 @@ export async function driveStream<M extends WireMember>(
 			const failure = fromSdkError(error);
 			const retry = await rules.callFailed(failure, {
 				step: recorder.stepCount,
-				midStream: streamSurfaceErrors.has(error as object),
+				midStream: isObject(error) && streamSurfaceErrors.has(error),
 			});
 			if (retry) return { retry: true };
 			attempt.rawError = failure;

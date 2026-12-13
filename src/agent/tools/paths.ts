@@ -1,5 +1,6 @@
 import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
+import { isErrno } from "../../errno.ts";
 
 export function resolvePath(cwd: string, path: string): string {
 	return isAbsolute(path) ? path : resolve(cwd, path);
@@ -21,13 +22,13 @@ export function writeThroughTarget(abs: string): { target: string } | { error: s
 	try {
 		if (!lstatSync(abs).isSymbolicLink()) return { target: abs };
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") return { target: abs };
+		if (isErrno(err) && err.code === "ENOENT") return { target: abs };
 		throw err;
 	}
 	try {
 		return { target: realpathSync(abs) };
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+		if (!isErrno(err) || err.code !== "ENOENT") throw err;
 		return {
 			error:
 				`${abs} is a dangling symlink (→ ${readlinkSync(abs)}) — write the target ` +

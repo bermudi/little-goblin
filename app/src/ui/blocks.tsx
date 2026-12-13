@@ -9,7 +9,8 @@
 // never a hidden channel.
 
 import { createContext, Fragment, useContext, useState } from 'react';
-import type { CSSProperties, ReactNode } from 'react';
+import type { ReactNode } from 'react';
+import { cssVars } from "../cssVars.ts";
 import type { UIMessage } from "ai";
 import type {
 	UiElement,
@@ -246,6 +247,8 @@ function Tabs({
 	const [active, setActive] = useState(0);
 	const ids = element.children;
 	const current = Math.min(active, ids.length - 1);
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- tabs children are validated 2-8 by the ui schema, and current is clamped to ids.length - 1
+	const activeId = ids[current]!;
 	return (
 		<div className="ui-tabs">
 			<div className="ui-tab-bar" role="tablist">
@@ -266,7 +269,7 @@ function Tabs({
 			    collide across tabs, and uncontrolled form inputs would carry
 			    one tab's DOM values into another's submit. */}
 			<div className="ui-tab-panel" role="tabpanel" key={current}>
-				{render(ids[current]!)}
+				{render(activeId)}
 			</div>
 		</div>
 	);
@@ -280,7 +283,7 @@ function Columns({
 	render: UiRender;
 }) {
 	return (
-		<div className="ui-columns" style={{ "--ui-cols": element.children.length } as CSSProperties}>
+		<div className="ui-columns" style={cssVars({ "--ui-cols": element.children.length })}>
 			{element.children.map((id) => (
 				<Fragment key={id}>{render(id)}</Fragment>
 			))}

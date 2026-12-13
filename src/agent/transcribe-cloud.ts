@@ -14,6 +14,7 @@ import { log } from "../log.ts";
 import { boundedRun, spawnProc } from "../proc.ts";
 import { readTextCapped } from "./tools/web.ts";
 import type { EngineDeps, EngineTranscript, SpeechEngine, SpeechFile } from "./transcribe.ts";
+import { errorMessage } from "../narrow.ts";
 
 export type CloudCfg = Extract<
 	TranscriptionConfig,
@@ -273,7 +274,7 @@ async function preparedInputAudio(kind: string, file: SpeechFile): Promise<Prepa
 	} catch (err) {
 		await cleanup();
 		throw new Error(
-			`${kind}: audio extraction failed for "${file.filename}" — ffmpeg failed to spawn: ${(err as Error).message}`,
+			`${kind}: audio extraction failed for "${file.filename}" — ffmpeg failed to spawn: ${errorMessage(err)}`,
 		);
 	}
 	const r = await boundedRun(proc, {
@@ -503,7 +504,7 @@ async function httpPost(
 			signal: AbortSignal.timeout(init.timeoutMs),
 		});
 	} catch (err) {
-		throw new Error(`${kind}: request failed (${url}) — ${(err as Error).message}`);
+		throw new Error(`${kind}: request failed (${url}) — ${errorMessage(err)}`);
 	}
 }
 

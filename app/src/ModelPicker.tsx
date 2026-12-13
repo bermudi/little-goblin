@@ -11,6 +11,7 @@
 // stays here is the domain: pinning, curation, the provider scope,
 // stars, and the custom-ref `Use "…"` row.
 import { useState } from "react";
+import { tagNameOf } from "./domTarget.ts";
 import {
 	Command,
 	CommandEmpty,
@@ -220,7 +221,7 @@ export function ModelPicker({
 						// command's own Enter runs the highlighted row.
 						// (tagName, not instanceof: happy-dom realms have
 						// their own element classes.)
-						if (e.key !== "Enter" || (e.target as HTMLElement | null)?.tagName !== "INPUT")
+						if (e.key !== "Enter" || tagNameOf(e.target) !== "INPUT")
 							return;
 						if (query.trim() === "") {
 							e.preventDefault();

@@ -23,6 +23,7 @@ import {
 import { dirname, join } from "node:path";
 
 import { log } from "./log.ts";
+import { isErrno } from "./errno.ts";
 
 export interface DurableWriteOptions {
 	/** Mode for a file that does not exist yet; an existing file keeps its own. */
@@ -161,7 +162,7 @@ export function fsyncDirectory(dir: string): void {
 	try {
 		fsyncSync(dfd);
 	} catch (err) {
-		const code = (err as NodeJS.ErrnoException).code;
+		const code = isErrno(err) ? err.code : undefined;
 		if (code !== "EINVAL" && code !== "ENOTSUP" && code !== "EOPNOTSUPP") throw err;
 		if (!unsupportedSyncDirs.has(dir)) {
 			unsupportedSyncDirs.add(dir);
@@ -188,13 +189,13 @@ function resolveLeaf(path: string): string {
 	try {
 		linked = lstatSync(path).isSymbolicLink();
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+		if (!isErrno(err) || err.code !== "ENOENT") throw err;
 	}
 	if (!linked) return path;
 	try {
 		return realpathSync(path);
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+		if (!isErrno(err) || err.code !== "ENOENT") throw err;
 		throw new Error(
 			`${path} is a dangling symlink (→ ${readlinkSync(path)}) — refusing to replace it`,
 			{ cause: err },
@@ -208,7 +209,7 @@ function refuseLeafSymlink(path: string): string {
 			throw new Error(`${path} is a symlink at the pinned write boundary`);
 		}
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+		if (!isErrno(err) || err.code !== "ENOENT") throw err;
 	}
 	return path;
 }
@@ -226,7 +227,7 @@ function durableWriteBuffer(
 		mode = statSync(path).mode & 0o777;
 		existed = true;
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+		if (!isErrno(err) || err.code !== "ENOENT") throw err;
 	}
 	// Random suffix: parallel writes to the same directory in the same
 	// millisecond (e.g. two tool calls in one step) must not collide.

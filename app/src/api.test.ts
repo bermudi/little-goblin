@@ -10,6 +10,7 @@ import {
 	getContext,
 	getConversationConfig,
 	getMessages,
+	getNote,
 	getOperatorConfig,
 	listMemoryDocuments,
 	loadToken,
@@ -18,6 +19,7 @@ import {
 	patchConfig,
 	patchNote,
 	patchConversationConfig,
+	requestBot,
 	restoreNoteVersion,
 	saveOperatorConfig,
 	saveToken,
@@ -557,5 +559,78 @@ describe("patchNote keepalive bound", () => {
 		expect(seen[0]!.init?.keepalive).toBe(true);
 		await patchNote(null, "n-1", { body: "small" });
 		expect(seen[1]!.init?.keepalive).not.toBe(true);
+	});
+});
+
+describe("bad-shape 200 responses", () => {
+	const stubFetch = (make: () => Response) => {
+		globalThis.fetch = Object.assign(async () => make(), { preconnect: originalFetch.preconnect });
+	};
+	const validNote = {
+		id: "n-1",
+		projectId: null,
+		title: "t",
+		body: "b",
+		rev: 8,
+		stateRev: 8,
+		lastSource: "app",
+		pinnedAt: null,
+		archivedAt: null,
+		createdAt: "2026-12-13T00:00:00.000Z",
+		updatedAt: "2026-12-13T00:00:00.000Z",
+	};
+
+	test("the valid note fixture parses", async () => {
+		stubFetch(() => Response.json(validNote));
+		expect((await getNote(null, "n-1")).data.id).toBe("n-1");
+	});
+
+	test("a note with a numeric id is an ApiError, not a note", async () => {
+		stubFetch(() => Response.json({ ...validNote, id: 123 }));
+		const err = await getNote(null, "n-1").catch((e: unknown) => e);
+		expect(err).toBeInstanceOf(ApiError);
+	});
+
+	test("a patch returning a note with a string rev is an ApiError", async () => {
+		stubFetch(() => Response.json({ ...validNote, rev: "eight" }));
+		const err = await patchNote(null, "n-1", { title: "x" }).catch((e: unknown) => e);
+		expect(err).toBeInstanceOf(ApiError);
+		expect(err).not.toBeInstanceOf(NoteConflictError);
+	});
+
+	test("a 409 carrying a note with a numeric id is an ApiError, not a conflict", async () => {
+		stubFetch(() => Response.json({ error: "conflict", note: { ...validNote, id: 7 } }, { status: 409 }));
+		const err = await patchNote(null, "n-1", { title: "x" }).catch((e: unknown) => e);
+		expect(err).toBeInstanceOf(ApiError);
+		expect(err).not.toBeInstanceOf(NoteConflictError);
+	});
+
+	test("a 409 carrying a valid note is a conflict", async () => {
+		stubFetch(() => Response.json({ error: "conflict", note: validNote }, { status: 409 }));
+		const err = await patchNote(null, "n-1", { title: "x" }).catch((e: unknown) => e);
+		expect(err).toBeInstanceOf(NoteConflictError);
+	});
+
+	test("a body that is not JSON keeps its HTTP status", async () => {
+		stubFetch(() => new Response("", { status: 409 }));
+		const conflict = await patchNote(null, "n-1", { title: "x" }).catch((e: unknown) => e);
+		expect(conflict).toBeInstanceOf(ApiError);
+		expect((conflict as ApiError).status).toBe(409);
+		stubFetch(() => new Response("{oops", { status: 200 }));
+		const read = await getNote(null, "n-1").catch((e: unknown) => e);
+		expect(read).toBeInstanceOf(ApiError);
+		expect((read as ApiError).status).toBe(200);
+	});
+
+	test("a chat response without submitted: true is an ApiError", async () => {
+		stubFetch(() => Response.json({ conversationId: "app/c", rolled: false }));
+		const err = await requestBot(null, "bot-1", "hi").catch((e: unknown) => e);
+		expect(err).toBeInstanceOf(ApiError);
+	});
+
+	test("a chat response with only half its routing is an ApiError", async () => {
+		stubFetch(() => Response.json({ submitted: true, conversationId: "app/c" }));
+		const err = await requestBot(null, "bot-1", "hi").catch((e: unknown) => e);
+		expect(err).toBeInstanceOf(ApiError);
 	});
 });

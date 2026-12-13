@@ -12,6 +12,7 @@ import type {
 	transcriptionKinds,
 } from "../../src/config-schema.ts";
 import type { ConfigPostBody, ConfigResponse } from "../../src/http/operator-wire.ts";
+import { typedFromEntries } from "../../src/narrow.ts";
 
 // Mirrors src/config-schema.ts's capabilityNames — the server module isn't
 // bundle-safe, so the client keeps its own copy (a test pins parity).
@@ -309,7 +310,7 @@ export interface MemDraft {
 	baseUrl: string;
 	bankId: string;
 	auth: string;
-	budget: string;
+	budget: "low" | "mid" | "high";
 	tokens: string;
 	timeout: string;
 	policy?: Omit<
@@ -395,10 +396,7 @@ export const EMPTY_DRAFT: SettingsDraft = {
 
 // All-off flag map — EMPTY_DRAFT's baseline.
 export function capabilityFlags(on?: readonly string[]): Record<CapabilityName, boolean> {
-	return Object.fromEntries(CAPABILITY_NAMES.map((k) => [k, on?.includes(k) ?? false])) as Record<
-		CapabilityName,
-		boolean
-	>;
+	return typedFromEntries(CAPABILITY_NAMES.map((k) => [k, on?.includes(k) ?? false] as const));
 }
 
 let provSeq = 0;
@@ -498,20 +496,16 @@ export function draftFromConfig(
 	// claude-code is auth-only); widen once — absent fields read as
 	// undefined either way.
 	const providers: ProvDraft[] = Object.entries(c.providers || {}).map(([name, p]) => {
-		const w = p as {
-			kind: string;
-			baseUrl?: string;
-			auth?: string;
-			authFile?: string;
-			webSearch?: "off" | "cached" | "live";
-		};
+		const baseUrl = "baseUrl" in p ? p.baseUrl : "";
+		const auth = "auth" in p ? p.auth : "authFile" in p ? (p.authFile ?? "") : "";
+		const webSearch = "webSearch" in p ? p.webSearch : undefined;
 		return {
 			id: ++provSeq,
 			name,
-			kind: w.kind,
-			baseUrl: w.baseUrl || "",
-			auth: w.auth || w.authFile || "",
-			...(w.webSearch !== undefined ? { webSearch: w.webSearch } : {}),
+			kind: p.kind,
+			baseUrl: baseUrl || "",
+			auth: auth || "",
+			...(webSearch !== undefined ? { webSearch } : {}),
 		};
 	});
 	return { draft, providers };
@@ -519,11 +513,18 @@ export function draftFromConfig(
 
 // The nearest expressible rung at or above the configured level — the
 // rung the model will actually deliver.
-export function displayLevel(configured: ThinkingLevel, levels: readonly string[]): string {
+export function isThinkingLevel(value: string): value is ThinkingLevel {
+	return THINKING_ORDER.some((l) => l === value);
+}
+
+export function displayLevel(
+	configured: ThinkingLevel,
+	levels: readonly ThinkingLevel[],
+): ThinkingLevel {
 	const idx = THINKING_ORDER.indexOf(configured);
 	return (
-		levels.find((l) => THINKING_ORDER.indexOf(l as ThinkingLevel) >= idx) ??
-		levels[levels.length - 1] ??
+		levels.find((l) => THINKING_ORDER.indexOf(l) >= idx) ??
+		levels.at(-1) ??
 		configured
 	);
 }
@@ -579,9 +580,7 @@ export function validateDraft(draft: SettingsDraft, provs: ProvDraft[]): string 
 		if (!first.done) {
 			const [provider, labels] = first.value;
 			const joined =
-				labels.length === 1
-					? labels[0]!
-					: `${labels.slice(0, -1).join(", ")} and ${labels.at(-1)!}`;
+				labels.length === 1 ? labels.join("") : `${labels.slice(0, -1).join(", ")} and ${labels.slice(-1).join("")}`;
 			const subject = joined.charAt(0).toUpperCase() + joined.slice(1);
 			return labels.length === 1
 				? `${subject} still uses "${provider}", which is no longer a model service — pick a new model.`
@@ -650,7 +649,7 @@ export function bodyFromDraft(
 			providers[name] = { kind: p.kind, auth: p.auth.trim() || authDefaults.claudeCode };
 		} else {
 			providers[name] = {
-				kind: p.kind as "openrouter",
+				kind: "openrouter",
 				auth: p.auth.trim() || authDefaults.openrouter,
 			};
 		}
@@ -667,11 +666,11 @@ export function bodyFromDraft(
 	// object; null content sends "" (park) unless the flag says "on with
 	// no editable content" — then the key is omitted and the
 	// capabilities diff does the restore.
-	const capEmit = <K extends CapabilityName, T>(
+	const capEmit = <K extends "transcription" | "vision" | "image" | "memory" | "delegation", T>(
 		k: K,
 		content: T | null,
-		body: (t: T) => unknown,
-	): unknown =>
+		body: (t: T) => Exclude<ConfigPostBody[K], "" | undefined>,
+	): ConfigPostBody[K] =>
 		content !== null && content !== undefined
 			? body(content)
 			: ((draft.capabilities as Record<CapabilityName, boolean> | undefined)?.[k] ?? false)
@@ -716,18 +715,16 @@ export function bodyFromDraft(
 							...(draft.tts.auth.trim() ? { auth: draft.tts.auth.trim() } : {}),
 							...(draft.tts.voice.trim() ? { voice: draft.tts.voice.trim() } : {}),
 						},
-		transcription: capEmit("transcription", draft.transcription, transcriptionBody) as
-			| ""
-			| Exclude<ConfigPostBody["transcription"], undefined>,
+		transcription: capEmit("transcription", draft.transcription, transcriptionBody),
 		vision: capEmit("vision", draft.vision, (v) => ({
 			model: v.model.trim(),
 			maxTokens: Number(v.maxTokens) || 2000,
 			mode: v.mode,
-		})) as ConfigPostBody["vision"],
+		})),
 		image: capEmit("image", draft.image, (v) => ({
 			model: v.model.trim(),
 			...(v.size.trim() ? { size: v.size.trim() } : {}),
-		})) as ConfigPostBody["image"],
+		})),
 		search: draft.search === null ? "" : chainOut(draft.search, SEARCH_META),
 		// A chain of just the built-in (or nothing) is "no custom chain" —
 		// "" keeps the saved file free of a degenerate entry.
@@ -735,7 +732,9 @@ export function bodyFromDraft(
 			draft.fetch === null ||
 			draft.fetch.length === 0 ||
 			(draft.fetch.length === 1 &&
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- draft.fetch.length === 1 just above bounds index 0
 				draft.fetch[0]!.kind === "local" &&
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- draft.fetch.length === 1 above bounds index 0
 				draft.fetch[0]!.auth.trim() === "")
 				? ""
 				: chainOut(draft.fetch, FETCH_META),
@@ -761,10 +760,10 @@ export function bodyFromDraft(
 			baseUrl: m.baseUrl.trim(),
 			bankId: m.bankId.trim(),
 			auth: m.auth.trim() || undefined,
-			budget: (m.budget || "mid") as "low" | "mid" | "high",
+			budget: m.budget || "mid",
 			maxTokens: numOrUndef(m.tokens),
 			recallTimeoutMs: numOrUndef(m.timeout),
-		})) as ConfigPostBody["memory"],
+		})),
 		delegation: capEmit("delegation", draft.delegation, (d) => ({
 			harnesses: Object.fromEntries(
 				d.harnesses.map((h) => {
@@ -779,7 +778,7 @@ export function bodyFromDraft(
 					];
 				}),
 			),
-		})) as ConfigPostBody["delegation"],
+		})),
 		logLevel: draft.logLevel,
 		...(capabilities !== undefined && Object.keys(capabilities).length > 0 ? { capabilities } : {}),
 	};

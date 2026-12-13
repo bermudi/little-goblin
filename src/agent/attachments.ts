@@ -9,6 +9,7 @@ import { z } from "zod";
 import { ensureDir, paths } from "../home-layout.ts";
 import { log } from "../log.ts";
 import { durableWriteBytesExclusive } from "../durable.ts";
+import { isErrno } from "../errno.ts";
 
 // Cap each inline item because data URLs inflate payloads. A shared turn budget
 // could rewrite old parts and invalidate the prefix cache; over-cap refs use
@@ -109,7 +110,7 @@ export async function persistAttachment(
 			try {
 				durableWriteBytesExclusive(blob, bytes);
 			} catch (err) {
-				if ((err as NodeJS.ErrnoException).code !== "EEXIST") {
+				if (!isErrno(err) || err.code !== "EEXIST") {
 					log.error(`${label} attachment blob write failed`, err, { path: blob, sha256 });
 					throw err;
 				}
@@ -135,7 +136,7 @@ export async function persistAttachment(
 		try {
 			await unlink(temp);
 		} catch (cleanupErr) {
-			if ((cleanupErr as NodeJS.ErrnoException).code !== "ENOENT") {
+			if (!isErrno(cleanupErr) || cleanupErr.code !== "ENOENT") {
 				log.warn(`${label} attachment temp cleanup failed`, {
 					dest,
 					temp,

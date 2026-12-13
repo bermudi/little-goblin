@@ -101,6 +101,7 @@ export function providerReadiness(
 			catalog = options.length === 0 ? null : new Set(options.map((o) => o.id));
 		}
 		for (const slotRef of refs) {
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- slotRef was built above as `${slot}=${ref}`, so it always contains =
 			const ref = slotRef.split("=", 2)[1]!;
 			const modelId = splitModelRef(ref).modelId;
 			if (catalog === null) {

@@ -5,6 +5,8 @@
 // position:relative side effects on the host). While open, the DOM
 // title is empty to suppress native hints; it is restored on dismissal
 // unless the application changed or removed it in the meantime.
+import { closestOf, nodeOf } from "./domTarget.ts";
+
 export function installTooltips(doc: Document): () => void {
 	const tip = doc.createElement("div");
 	tip.className = "tooltip";
@@ -99,11 +101,7 @@ export function installTooltips(doc: Document): () => void {
 		tip.style.left = `${Math.round(left)}px`;
 	};
 
-	const titled = (e: Event): Element | null => {
-		const t = e.target;
-		if (t === null || !("closest" in t) || typeof t.closest !== "function") return null;
-		return t.closest("[title]") as Element | null;
-	};
+	const titled = (e: Event): Element | null => closestOf(e.target, "[title]");
 
 	const over = (e: Event) => {
 		const el = titled(e);
@@ -120,13 +118,10 @@ export function installTooltips(doc: Document): () => void {
 	};
 	// Leaving is judged by containment, not by the selector: a mouseout whose
 	// relatedTarget is still inside the host is an inner crossing.
-	const node = (v: unknown): Node | null =>
-		v !== null && typeof v === "object" && "nodeType" in v ? (v as Node) : null;
-
-	const out = (e: Event) => {
+	const out = (e: MouseEvent) => {
 		if (host === null) return;
-		const from = node(e.target);
-		const to = node((e as MouseEvent).relatedTarget);
+		const from = nodeOf(e.target);
+		const to = nodeOf(e.relatedTarget);
 		if (from !== null && host.contains(from) && (to === null || !host.contains(to))) {
 			hide();
 		}

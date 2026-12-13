@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { isObject } from "../narrow.ts";
 
 const MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
@@ -53,7 +54,8 @@ export function validateInitData(
 	if (!userRaw) return deny("no-user");
 	let id: number;
 	try {
-		id = (JSON.parse(userRaw) as { id?: number }).id ?? 0;
+		const user: unknown = JSON.parse(userRaw);
+		id = isObject(user) && typeof user.id === "number" ? user.id : 0;
 	} catch {
 		return deny("bad-user");
 	}

@@ -28,6 +28,8 @@ import { SecretRequestCard } from "./SecretRequestCard.tsx";
 import type { AttachmentRef } from "../../../src/agent/attachments.ts";
 import { hasInlineParts, inlineChipLabel, isInlinePart } from "../../../src/inline-parts.ts";
 import { fetchAttachmentUrl } from "./attachmentUrl.ts";
+import { isObject } from "../../../src/narrow.ts";
+import { isElement } from "../domTarget.ts";
 import { ChipDetails } from "./MessageBox.tsx";
 import { parseChip } from './draft.ts';
 import type { Chip, QuoteChip } from './draft.ts';
@@ -41,7 +43,7 @@ function isRequestPart(part: UIMessage["parts"][number]): boolean {
   const tool = getToolName(part);
   if (tool === "request_secret") return true;
   if (tool !== "ask") return false;
-  const input = part.input as { action?: unknown } | undefined;
+  const input: Record<string, unknown> | undefined = isObject(part.input) ? part.input : undefined;
   return input?.action === "open";
 }
 // A part that folds into an Activity run: a tool call (ui parts render
@@ -187,9 +189,8 @@ export function FileIcon() {
 // chip / is skipped from draft restore — it must not throw the
 // transcript (the app has no error boundary).
 export function parseAttachmentRef(data: unknown): AttachmentRef | null {
-  if (typeof data !== "object" || data === null || Array.isArray(data))
-    return null;
-  const o = data as Record<string, unknown>;
+  if (!isObject(data) || Array.isArray(data)) return null;
+  const o = data;
   if (
     typeof o.path !== "string" ||
     typeof o.mediaType !== "string" ||
@@ -402,6 +403,7 @@ function NoteChip({
     rev?: number;
   };
   if (typeof d.id !== "string") return null;
+  const noteId = d.id;
   // An optimistic part (or older history) may carry only the id — it
   // labels itself rather than dropping the chip. A rev only displays
   // when the server's expansion actually stamped one.
@@ -412,7 +414,7 @@ function NoteChip({
     return (
       <a
         className="attachment note-chip"
-        href={`/app/n/${encodeURIComponent(d.id)}`}
+        href={`/app/n/${encodeURIComponent(noteId)}`}
       >
         <FileIcon />
         <span className="attachment-name">{label}</span>
@@ -425,7 +427,7 @@ function NoteChip({
       <button
         type="button"
         className="attachment-name link"
-        onClick={() => onOpenNote(d.id!)}
+        onClick={() => onOpenNote(noteId)}
       >
         {label}
       </button>
@@ -434,14 +436,14 @@ function NoteChip({
 }
 
 function inlineChip(part: UIMessage["parts"][number]): SentChip | null {
-  const value = (part as { data?: unknown }).data;
+  const value: unknown = "data" in part ? part.data : undefined;
   if (part.type === "data-attachment") {
     const ref = parseAttachmentRef(value);
     const chip = ref === null ? null : parseChip({ kind: "file", state: "ready", ref });
     return chip?.kind === "file" ? chip : null;
   }
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-  const data = value as Record<string, unknown>;
+  if (!isObject(value) || Array.isArray(value)) return null;
+  const data = value;
   if (part.type === "data-note" && typeof data.id === "string") {
     const chip = parseChip({
       kind: "note",
@@ -547,8 +549,8 @@ function inlineMarker(index: number): string {
 
 function selectionText(node: Node): string {
   if (node.nodeType === 3) return node.nodeValue ?? "";
-  if (node.nodeType !== 1) return Array.from(node.childNodes, selectionText).join("");
-  const element = node as Element;
+  if (!isElement(node)) return Array.from(node.childNodes, selectionText).join("");
+  const element = node;
   if (element.matches("[data-goblin-chip]")) {
     try {
       const chip = parseChip(JSON.parse(element.getAttribute("data-goblin-chip") ?? ""));
@@ -688,7 +690,7 @@ function MessagePartsView({
         {[...imageMedia, ...audioMedia].map((part, index) => (
           <AttachmentChip
             key={`inline-media:${index}`}
-            data={(part as { data?: unknown }).data}
+            data={"data" in part ? part.data : undefined}
             token={token ?? null}
           />
         ))}
@@ -720,6 +722,7 @@ function MessagePartsView({
   const out: ReactNode[] = [];
   let liveDrawn = false;
   for (let i = 0; i < parts.length; i++) {
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- i < parts.length bounds the index
     const p = parts[i]!;
     if (isToolUIPart(p) && getToolName(p) === "ui") {
       // ui parts render inline as the interface itself — they never
@@ -762,6 +765,7 @@ function MessagePartsView({
       const run: ActivityPart[] = [];
       let j = i;
       while (j < parts.length) {
+        // oxlint-disable-next-line typescript/no-non-null-assertion -- j < parts.length bounds the index
         const q = parts[j]!;
         if (isToolUIPart(q)) {
           if (getToolName(q) === "ui" || isRequestPart(q)) break;
@@ -873,12 +877,9 @@ function MessagePartsView({
       // the run into one compact row of links.
       const row: { url: string; title?: string }[] = [];
       let j = i;
-      while (j < parts.length && parts[j]!.type === "source-url") {
-        const q = parts[j] as {
-          type: "source-url";
-          url: string;
-          title?: string;
-        };
+      for (;;) {
+        const q = parts[j];
+        if (q === undefined || q.type !== "source-url") break;
         row.push({
           url: q.url,
           ...(q.title !== undefined ? { title: q.title } : {}),

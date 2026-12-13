@@ -4,6 +4,7 @@ import { z } from "zod";
 import { durableWriteFile, fsyncDirectory } from "./durable.ts";
 import { log } from "./log.ts";
 import { uidSchema, validitySchema } from "./mailbox.ts";
+import { isErrno } from "./errno.ts";
 
 const DAY_MS = 86_400_000;
 const RETENTION_MS = 90 * DAY_MS;
@@ -18,7 +19,7 @@ function readState(file: string): string | null {
 	try {
 		return readFileSync(file, "utf8");
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+		if (isErrno(err) && err.code === "ENOENT") return null;
 		throw new Error(`mailbox could not read state ${file}`, { cause: err });
 	}
 }

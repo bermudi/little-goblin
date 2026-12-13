@@ -14,6 +14,7 @@ import type {
 import type { Row } from "./conversation-queries.ts";
 import type { MemoryEligibility } from "./memory/mod.ts";
 import type { ModelSettings } from "./conversation-settings.ts";
+import { isObject } from "./narrow.ts";
 
 export interface Conversation {
 	id: string;
@@ -54,10 +55,10 @@ export interface Conversation {
  *  persisted usage metadata. Legacy turn metadata stores it as `input`. */
 export function lastInputTokensOf(message: Message): number | null {
 	const metadata = message.metadata;
-	if (typeof metadata !== "object" || metadata === null) return null;
-	const usage = (metadata as { usage?: unknown }).usage;
-	if (typeof usage !== "object" || usage === null) return null;
-	const record = usage as Record<string, unknown>;
+	if (!isObject(metadata)) return null;
+	const usage = metadata.usage;
+	if (!isObject(usage)) return null;
+	const record = usage;
 	const hasFinalUsage = "lastInput" in record || "lastCacheRead" in record;
 	const value = hasFinalUsage ? record.lastInput : record.input;
 	return typeof value === "number" ? value : null;

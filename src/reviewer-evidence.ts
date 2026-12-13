@@ -1,3 +1,4 @@
+import { isObject } from "./narrow.ts";
 // Turn-snapshot evidence for the skill reviewer — the runtime's side.
 // The turn modules build these digests during the turn (the stream is
 // gone once it ends) and the reviewer's gate and review read them.
@@ -70,8 +71,8 @@ export function summarize(value: unknown, limit: number): string {
 // field means refused/failed, an exit-code field means the process's
 // verdict, anything else ran to completion.
 export function toolOk(output: unknown): boolean {
-	if (typeof output !== "object" || output === null) return true;
-	const o = output as Record<string, unknown>;
+	if (!isObject(output)) return true;
+	const o = output;
 	if ("error" in o && o.error) return false;
 	if (typeof o.exit_code === "number") return o.exit_code === 0;
 	if (typeof o.exitCode === "number") return o.exitCode === 0;

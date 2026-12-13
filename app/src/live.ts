@@ -12,6 +12,7 @@ import type {
 	SkillsResponse,
 } from "../../src/http/operator-wire.ts";
 import { ApiError, requestMeta } from "./api.ts";
+import { typedKeys } from "../../src/narrow.ts";
 import { makeSseParser } from "./sse.ts";
 
 export interface LiveData {
@@ -45,7 +46,7 @@ const TOPIC_PATH: Record<Topic, string> = {
 	skills: "/api/app/skills",
 };
 
-const TOPICS = Object.keys(TOPIC_PATH) as Topic[];
+const TOPICS = typedKeys(TOPIC_PATH);
 
 const versionEventSchema = z.object({
 	type: z.literal("versions"),

@@ -9,6 +9,7 @@ import { after } from "../timing.ts";
 import { boundedRunBinary, spawnProc } from "../proc.ts";
 import { oneminSpeech } from "./onemin-speech.ts";
 import { logfareSpeech, mimoSpeech, openrouterSpeech } from "./tts-cloud.ts";
+import { errorMessage } from "../narrow.ts";
 
 const CHUNK_LIMIT = 10_000;
 // 1min's TTS caps text at 4096 characters (docs → OpenAI
@@ -629,7 +630,7 @@ function oggRemuxer(inputFormat: string, codecArgs: string[]): AudioRemuxer {
 				new Blob([audio]),
 			);
 		} catch (err) {
-			throw new Error(`ffmpeg ogg remux failed to spawn — ${(err as Error).message}`);
+			throw new Error(`ffmpeg ogg remux failed to spawn — ${errorMessage(err)}`);
 		}
 		// A SIGTERM-ignoring ffmpeg escalates to group SIGKILL rather
 		// than stalling the voice lane and shutdown on proc.exited.
@@ -739,6 +740,7 @@ export async function synthesizeSpeech(
 			while (!failed && next < chunks.length) {
 				const i = next++;
 				try {
+					// oxlint-disable-next-line typescript/no-non-null-assertion -- i was just incremented from next, which the while condition bounds by chunks.length
 					const synthesized = await synthesize(chunks[i]!, options);
 					if (failed) return;
 					audio[i] = await remux(synthesized);

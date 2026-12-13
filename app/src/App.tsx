@@ -29,6 +29,7 @@ import { BotPage, LittleGoblinSettings } from "./BotPage.tsx";
 import {
 	ApiError,
 	clearToken,
+	parseAppChatResponse,
 	requestBot,
 	createConversation,
 	deleteConversation,
@@ -1063,8 +1064,10 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const currentTitle = currentMainBot?.name ?? conversations?.find((c) => c.id === current)?.title ?? null;
 
 	const archived = all
-		.filter((c) => c.archivedAt !== null && c.parentId == null)
-		.sort((a, b) => Date.parse(b.archivedAt!) - Date.parse(a.archivedAt!));
+		.flatMap((c) =>
+			c.archivedAt !== null && c.parentId == null ? [{ ...c, archivedAt: c.archivedAt }] : [],
+		)
+		.sort((a, b) => Date.parse(b.archivedAt) - Date.parse(a.archivedAt));
 
 	const currentConv = all.find((c) => c.id === current);
 	const rowActionCallbacks = (c: AppConversationList["conversations"][number]) => ({
@@ -1621,7 +1624,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 								flatTitle(c.title) !== null && flatLine(c.preview) !== ""
 									? flatLine(c.preview)
 									: null,
-							archivedAt: c.archivedAt!,
+							archivedAt: c.archivedAt,
 							updatedAt: c.updatedAt,
 						}))}
 						error={rowError}
@@ -1857,7 +1860,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 											}
 										}
 										if (response.status !== 202) throw new Error(`send failed (${response.status})`);
-										const result = (await response.json()) as AppChatResponse;
+										const result = parseAppChatResponse(await response.json());
 										if (!("conversationId" in result))
 											throw new Error("rolling send returned no conversation id");
 										const pinsSaved = removeStagedPins("rolling", pinned.map((pin) => pin.id));
@@ -1979,7 +1982,10 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 						onOpenPage={openPage}
 						onOpenNote={openNote}
 						onOpenProfile={() => void openPanelProfile()}
-						onOpenBotMemory={() => void navigate({ kind: "bot", id: currentBot!.id, tab: "memory" })}
+						onOpenBotMemory={() => {
+							// oxlint-disable-next-line typescript/no-non-null-assertion -- GoblinPanel calls this only when botId, set from currentBot?.id, is defined
+							void navigate({ kind: "bot", id: currentBot!.id, tab: "memory" });
+						}}
 					/>
 				</aside>
 			)}
@@ -2028,6 +2034,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							}}
 							onOpenBotMemory={() => {
 								setGoblinSheetOpen(false);
+								// oxlint-disable-next-line typescript/no-non-null-assertion -- GoblinPanel calls this only when botId, set from currentBot?.id, is defined
 								void navigate({ kind: "bot", id: currentBot!.id, tab: "memory" });
 							}}
 						/>

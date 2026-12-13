@@ -18,6 +18,7 @@ import { MemoryQueueWorker } from './queue.ts';
 import type { BlockedRetention, MemoryQueue, MemoryQueueCounts, WorkerOutcome } from './queue.ts';
 import { screenMemoryText } from "./screen.ts";
 import { every } from "../timing.ts";
+import { isObject } from "../narrow.ts";
 
 // ---------- client ----------
 
@@ -26,10 +27,11 @@ export function buildMemoryClient(
 	auth: AuthStore,
 ): HindsightClient | null {
 	if (!cfg) return null;
+	const authName = cfg.auth;
 	return new HindsightClient({
 		baseUrl: cfg.baseUrl,
 		bankId: cfg.bankId,
-		...(cfg.auth ? { auth: () => auth.resolve(cfg.auth as string) } : {}),
+		...(authName ? { auth: () => auth.resolve(authName) } : {}),
 	});
 }
 
@@ -52,15 +54,7 @@ export function messageText(message: Message): string {
 		const out = [proseOf(message.parts)];
 		for (const part of message.parts) {
 			if (part.type !== "data-attachment") continue;
-			const ref =
-				typeof (part as { data?: unknown }).data === "object" &&
-				(part as { data?: unknown }).data !== null
-					? ((part as { data?: unknown }).data as {
-							path?: unknown;
-							filename?: unknown;
-							transcript?: unknown;
-						})
-					: null;
+			const ref = isObject(part.data) ? part.data : null;
 			if (typeof ref?.transcript === "string") {
 				const path =
 					typeof ref.path === "string"
@@ -137,10 +131,11 @@ export function buildRecallQuery(history: Message[]): string {
 		if (t !== "") texts.push({ role: m.role, text: t.slice(0, 1000) });
 	}
 	if (texts.length === 0) return "";
-	const newest = texts[texts.length - 1]!;
-	let query = newest.text;
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- texts.length === 0 returned just above
+	let query = texts[texts.length - 1]!.text;
 	let budget = MAX_QUERY_CHARS - query.length;
 	for (let i = texts.length - 2; i >= 0 && budget > 0; i--) {
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- i counts down from texts.length - 2 to 0
 		const t = texts[i]!;
 		const chunk = t.text.slice(-Math.min(t.text.length, budget));
 		query = `${chunk}\n${query}`;
@@ -426,6 +421,7 @@ export function activeExchangeExcluded(
 ): boolean {
 	let boundary = -1;
 	for (let i = 0; i < entries.length; i++) {
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- i < entries.length bounds the index
 		if (isExchangeBoundary(entries[i]!, elig.summarySeq)) boundary = i;
 	}
 	return entries
@@ -439,6 +435,7 @@ export function retentionSourceFrom(
 ): RetentionSource {
 	let lastAsstIndex = -1;
 	for (let i = 0; i < entries.length; i++) {
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- i < entries.length bounds the index
 		if (isExchangeBoundary(entries[i]!, elig.summarySeq)) lastAsstIndex = i;
 	}
 	const userTexts: string[] = [];
@@ -446,6 +443,7 @@ export function retentionSourceFrom(
 	const priorParts: string[] = [];
 	let sawProgram = false;
 	for (let i = 0; i < entries.length; i++) {
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- i < entries.length bounds the index
 		const e = entries[i]!;
 		if (e.seq === elig.summarySeq) continue;
 		if (!elig.eligibleSeqs.has(e.seq)) continue;
@@ -571,8 +569,10 @@ export class MemoryContexts {
 		corrupt: boolean;
 	}[] {
 		const rows = this.db
-			.query("SELECT conversation_id, anchor_seq, source_ids FROM memory_contexts")
-			.all() as { conversation_id: string; anchor_seq: number; source_ids: string }[];
+			.query<{ conversation_id: string; anchor_seq: number; source_ids: string }, []>(
+				"SELECT conversation_id, anchor_seq, source_ids FROM memory_contexts",
+			)
+			.all();
 		const out: {
 			conversationId: string;
 			anchorSeq: number;

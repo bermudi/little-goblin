@@ -211,6 +211,134 @@ test("bot model and thinking settings validate, list, and clear", async () => {
 	}
 });
 
+const botCarryFixture = async (fx: ReturnType<typeof setup>, slug: string) => {
+	const { call, store, configRef } = fx;
+	const first = store.resolve(appAddress(slug), "/workshop", configRef.current);
+	store.append(first.id, [{ id: "u1", role: "user", parts: [{ type: "text", text: "topic" }] }]);
+	const converted = await call(`/api/app/conversations/${slug}/convert-to-bot`, {
+		method: "POST", headers: jsonHeaders, body: JSON.stringify({ name: slug }),
+	});
+	expect(converted.status).toBe(201);
+	const bot = (await converted.json()) as AppBot;
+	const configOf = async (id: string) =>
+		(await (await call(`/api/app/conversations/${id.slice("app/".length)}/config`)).json()) as {
+			model: string;
+			thinking: string;
+		};
+	const roll = async () => {
+		const response = await call(`/api/app/bots/${bot.id}/roll`, { method: "POST" });
+		expect(response.status).toBe(200);
+		const body = await response.json() as { conversationId: string; rolled: boolean };
+		expect(body.rolled).toBe(true);
+		return body.conversationId;
+	};
+	const pick = async (body: object) => {
+		const response = await call(`/api/app/conversations/${slug}/config`, {
+			method: "PATCH", headers: jsonHeaders, body: JSON.stringify(body),
+		});
+		expect(response.status).toBe(200);
+	};
+	const saveBot = async (body: object) => {
+		const response = await call(`/api/app/bots/${bot.id}`, {
+			method: "PATCH", headers: jsonHeaders, body: JSON.stringify(body),
+		});
+		expect(response.status).toBe(200);
+	};
+	return { bot, first, configOf, roll, pick, saveBot };
+};
+
+test("a model picked in a bot main chat carries into the next conversation", async () => {
+	const fx = setup({ token: APP_TOKEN_NAME });
+	try {
+		const { bot, configOf, roll, pick } = await botCarryFixture(fx, "bot-carry-picker");
+		await pick({ model: "zai/other", thinking: "low" });
+		expect(fx.store.bots.get(bot.id)?.model).toBeNull();
+		const rolledId = await roll();
+		expect(await configOf(rolledId)).toMatchObject({ model: "zai/other", thinking: "low" });
+	} finally {
+		fx.http.stop();
+		fx.store.close();
+	}
+});
+
+test("saving a model on the bot page also sets the latest main conversation", async () => {
+	const fx = setup({ token: APP_TOKEN_NAME });
+	try {
+		const { first, configOf, roll, saveBot } = await botCarryFixture(fx, "bot-carry-page");
+		await saveBot({ model: "zai/next", thinking: "high" });
+		expect(await configOf(first.id)).toMatchObject({ model: "zai/next", thinking: "high" });
+		const rolledId = await roll();
+		expect(await configOf(rolledId)).toMatchObject({ model: "zai/next", thinking: "high" });
+	} finally {
+		fx.http.stop();
+		fx.store.close();
+	}
+});
+
+test("the last model change wins between the bot page and the in-chat picker", async () => {
+	const fx = setup({ token: APP_TOKEN_NAME });
+	try {
+		const { configOf, roll, pick, saveBot } = await botCarryFixture(fx, "bot-carry-last-wins");
+		await saveBot({ model: "zai/page", thinking: "high" });
+		await pick({ model: "zai/picker", thinking: "low" });
+		const rolledId = await roll();
+		expect(await configOf(rolledId)).toMatchObject({ model: "zai/picker", thinking: "low" });
+	} finally {
+		fx.http.stop();
+		fx.store.close();
+	}
+});
+
+test("bot defaults seed only the first main conversation", async () => {
+	const fx = setup({ token: APP_TOKEN_NAME });
+	try {
+		const seeded = fx.store.bots.create({
+			id: "11111111-1111-4111-8111-111111111111",
+			name: "Seeded",
+			instructions: "",
+			folder: "/workshop/seeded-bot",
+			model: "zai/bot-default",
+			thinking: "low",
+			createdAt: new Date(),
+		}, fx.configRef.current);
+		expect(fx.store.readAppSettings(seeded.mainConversationId, fx.configRef.current)).toEqual({
+			model: "zai/bot-default",
+			thinking: "low",
+		});
+		const appSeeded = fx.store.bots.create({
+			id: "22222222-2222-4222-8222-222222222222",
+			name: "App seeded",
+			instructions: "",
+			folder: "/workshop/app-seeded-bot",
+			model: null,
+			thinking: null,
+			createdAt: new Date(),
+		}, fx.configRef.current);
+		expect(fx.store.readAppSettings(appSeeded.mainConversationId, fx.configRef.current)).toEqual({
+			model: fx.configRef.current.model,
+			thinking: fx.configRef.current.thinking,
+		});
+	} finally {
+		fx.http.stop();
+		fx.store.close();
+	}
+});
+
+test("clearing the bot page model sets the latest main conversation to the app default", async () => {
+	const fx = setup({ token: APP_TOKEN_NAME });
+	try {
+		const { first, configOf, roll, pick, saveBot } = await botCarryFixture(fx, "bot-carry-clear");
+		await pick({ model: "zai/other" });
+		await saveBot({ model: null });
+		expect(await configOf(first.id)).toMatchObject({ model: fx.configRef.current.model });
+		const rolledId = await roll();
+		expect(await configOf(rolledId)).toMatchObject({ model: fx.configRef.current.model });
+	} finally {
+		fx.http.stop();
+		fx.store.close();
+	}
+});
+
 test("bot memory returns null for an absent file and reads a present file", async () => {
 	const { call, store, http } = setup({ token: APP_TOKEN_NAME });
 	const root = mkdtempSync(join(tmpdir(), "goblin-bot-memory-"));

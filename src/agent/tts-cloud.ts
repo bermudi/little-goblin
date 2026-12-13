@@ -13,6 +13,7 @@ import { log } from "../log.ts";
 import { readCapped, readTextCapped } from "./tools/web.ts";
 import { renderError } from "./transcribe-cloud.ts";
 import type { ChunkSynthesizer } from "./tts.ts";
+import { errorMessage } from "../narrow.ts";
 
 const OPENROUTER_SPEECH_URL = "https://openrouter.ai/api/v1/audio/speech";
 const LOGFARE_SPEECH_URL = "https://logfare.ai/v1/audio/speech";
@@ -89,7 +90,7 @@ function openaiShapeSpeech(
 				signal: AbortSignal.timeout(timeoutMs(text.length)),
 			});
 		} catch (err) {
-			throw new Error(`${kind}: request failed (${url}) — ${(err as Error).message}`);
+			throw new Error(`${kind}: request failed (${url}) — ${errorMessage(err)}`);
 		}
 		if (!res.ok) {
 			const { text: body } = await readTextCapped(res, ERROR_BODY_CAP);
@@ -159,7 +160,7 @@ export function mimoSpeech(
 				signal: AbortSignal.timeout(timeoutMs(text.length)),
 			});
 		} catch (err) {
-			throw new Error(`mimo: request failed (${MIMO_CHAT_URL}) — ${(err as Error).message}`);
+			throw new Error(`mimo: request failed (${MIMO_CHAT_URL}) — ${errorMessage(err)}`);
 		}
 		const { tooLarge, text: body } = await readTextCapped(res, RESPONSE_CAP);
 		if (tooLarge) throw new Error(`mimo: response over ${RESPONSE_CAP} bytes`);

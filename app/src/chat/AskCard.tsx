@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { DynamicToolUIPart, ToolUIPart } from "ai";
 import { closeAsk } from "../api.ts";
+import { isObject } from "../../../src/narrow.ts";
 import { ToolRun } from "../tools/mod.tsx";
 import { useLive, useLiveStore } from "../useLive.tsx";
 
@@ -15,10 +16,9 @@ export function AskCard({
 	busy: boolean;
 	token: string | null;
 }) {
-	const input = part.input as { action?: unknown; question?: unknown; options?: unknown };
-	const output = part.state === "output-available" && typeof part.output === "object" && part.output !== null
-		? part.output as { id?: unknown }
-		: null;
+	const input: Record<string, unknown> = isObject(part.input) ? part.input : {};
+	const output =
+		part.state === "output-available" && isObject(part.output) ? part.output : null;
 	if (part.state === "input-streaming" || part.state === "input-available") {
 		return <div className="ask-card ask-skeleton" aria-hidden="true" />;
 	}

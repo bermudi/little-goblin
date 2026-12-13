@@ -18,6 +18,7 @@ import {
 import { dirname, isAbsolute, join, sep } from "node:path";
 import { z } from "zod";
 import { durableWriteFile } from "./durable.ts";
+import { isErrno } from "./errno.ts";
 
 // [] means nothing to do or kind has no known gates; a corrupt or
 // unextendable state file throws.
@@ -45,13 +46,13 @@ function managedPath(path: string): string {
 		if (!lstatSync(path).isSymbolicLink()) return path;
 	} catch (err) {
 		// A plainly missing file is created at the given path.
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") return path;
+		if (isErrno(err) && err.code === "ENOENT") return path;
 		throw err;
 	}
 	try {
 		return realpathSync(path);
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+		if (!isErrno(err) || err.code !== "ENOENT") throw err;
 		throw new Error(
 			`${path} is a dangling symlink (→ ${readlinkSync(path)}) — repair or remove the ` +
 				"link before delegating; refusing to replace it",

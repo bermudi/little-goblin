@@ -1,3 +1,4 @@
+import { isObject } from "../../../src/narrow.ts";
 import { z } from "zod";
 import type { UIMessage } from "ai";
 import { quoteBlock } from "./QuoteFab.tsx";
@@ -221,15 +222,16 @@ export function isEmptyDraft(draft: Draft): boolean {
 
 export function sameDraft(a: Draft, b: Draft): boolean {
 	if (a.items.length !== b.items.length || a.shelf.length !== b.shelf.length) return false;
-	for (let i = 0; i < a.items.length; i++) {
-		const x = a.items[i] as DraftItem;
-		const y = b.items[i] as DraftItem;
+	for (const [i, x] of a.items.entries()) {
+		const y = b.items[i];
+		if (y === undefined) return false;
 		if (x.type !== y.type) return false;
 		if (x.type === "text" && y.type === "text" && x.text !== y.text) return false;
 		if (x.type === "chip" && y.type === "chip" && !sameChip(x.chip, y.chip)) return false;
 	}
-	for (let i = 0; i < a.shelf.length; i++) {
-		if (!sameChip(a.shelf[i] as FileChip, b.shelf[i] as FileChip)) return false;
+	for (const [i, x] of a.shelf.entries()) {
+		const y = b.shelf[i];
+		if (y === undefined || !sameChip(x, y)) return false;
 	}
 	return true;
 }
@@ -247,8 +249,7 @@ export function unsentRemainder(current: Draft, sent: Draft): Draft {
 	if (sameDraft(live, gone)) return emptyDraft();
 	let consumed = 0;
 	let tail: string | null = null;
-	for (let i = 0; i < gone.items.length; i++) {
-		const s = gone.items[i] as DraftItem;
+	for (const [i, s] of gone.items.entries()) {
 		const c = live.items[i];
 		if (c === undefined) return current;
 		const last = i === gone.items.length - 1;
@@ -339,14 +340,16 @@ export function draftToParts(draft: Draft): UIMessage["parts"] {
 		(i) => i.type === "text" || (i.type === "chip" && chipToPart(i.chip) !== null),
 	);
 	const items = [...sendable];
-	if (items.length > 0 && items[0]?.type === "text") {
-		const first = items[0];
+	const firstItem = items[0];
+	if (firstItem?.type === "text") {
+		const first = firstItem;
 		const t = first.text.replace(/^\s+/, "");
 		if (t === "") items.shift();
 		else items[0] = { type: "text", text: t };
 	}
-	if (items.length > 0 && items[items.length - 1]?.type === "text") {
-		const last = items[items.length - 1] as { type: "text"; text: string };
+	const lastItem = items.at(-1);
+	if (lastItem?.type === "text") {
+		const last = lastItem;
 		const t = last.text.replace(/\s+$/, "");
 		if (t === "") items.pop();
 		else items[items.length - 1] = { type: "text", text: t };
@@ -387,9 +390,9 @@ export function uploadState(draft: Draft): "ready" | "uploading" {
 }
 
 function partData(part: UIMessage["parts"][number]): Record<string, unknown> | null {
-	const data = (part as { data?: unknown }).data;
-	if (typeof data !== "object" || data === null || Array.isArray(data)) return null;
-	return data as Record<string, unknown>;
+	const data: unknown = "data" in part ? part.data : undefined;
+	if (!isObject(data) || Array.isArray(data)) return null;
+	return data;
 }
 
 function withoutFlag(data: Record<string, unknown>): Record<string, unknown> {

@@ -41,20 +41,29 @@ function lcsEdits(a: string[], b: string[]): DiffLine[] {
 	let i = 0;
 	let j = 0;
 	while (i < a.length && j < b.length) {
-		if (a[i] === b[j]) {
-			out.push({ op: "ctx", text: a[i] as string });
+		const av = a[i];
+		const bv = b[j];
+		if (av === undefined || bv === undefined) break;
+		if (av === bv) {
+			out.push({ op: "ctx", text: av });
 			i++;
 			j++;
 		} else if ((t[(i + 1) * w + j] ?? 0) >= (t[i * w + j + 1] ?? 0)) {
-			out.push({ op: "del", text: a[i] as string });
+			out.push({ op: "del", text: av });
 			i++;
 		} else {
-			out.push({ op: "add", text: b[j] as string });
+			out.push({ op: "add", text: bv });
 			j++;
 		}
 	}
-	for (; i < a.length; i++) out.push({ op: "del", text: a[i] as string });
-	for (; j < b.length; j++) out.push({ op: "add", text: b[j] as string });
+	for (; i < a.length; i++) {
+		const text = a[i];
+		if (text !== undefined) out.push({ op: "del", text });
+	}
+	for (; j < b.length; j++) {
+		const text = b[j];
+		if (text !== undefined) out.push({ op: "add", text });
+	}
 	return out;
 }
 

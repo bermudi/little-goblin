@@ -53,6 +53,7 @@ import { parseBody, renderError } from "./transcribe-cloud.ts";
 import { timeoutMs as voiceLaneTimeout } from "./tts-cloud.ts";
 import type { ChunkSynthesizer } from "./tts.ts";
 import type { EngineDeps, EngineTranscript, SpeechEngine, SpeechFile } from "./transcribe.ts";
+import { errorMessage } from "../narrow.ts";
 
 const FEATURES_URL = "https://api.1min.ai/api/features";
 const RESULTS_URL = "https://api.1min.ai/api/results";
@@ -155,7 +156,7 @@ async function callFeature(
 				signal: b.signal,
 			});
 		} catch (err) {
-			throw new Error(`onemin: request failed (${FEATURES_URL}) — ${(err as Error).message}`);
+			throw new Error(`onemin: request failed (${FEATURES_URL}) — ${errorMessage(err)}`);
 		}
 	}
 	let record = await readEnvelope("onemin", await post());
@@ -189,7 +190,7 @@ async function callFeature(
 			}
 			record = polled;
 		} catch (err) {
-			throw new Error(`onemin: result poll failed (uuid ${uuid}) — ${(err as Error).message}`);
+			throw new Error(`onemin: result poll failed (uuid ${uuid}) — ${errorMessage(err)}`);
 		}
 	}
 	if (record.status !== "SUCCESS") {
@@ -236,7 +237,7 @@ async function uploadAsset(
 			signal: budget.signal,
 		});
 	} catch (err) {
-		throw new Error(`onemin: asset upload failed (${ASSETS_URL}) — ${(err as Error).message}`);
+		throw new Error(`onemin: asset upload failed (${ASSETS_URL}) — ${errorMessage(err)}`);
 	}
 	const { tooLarge, text } = await readTextCapped(res, ENVELOPE_CAP);
 	if (tooLarge) throw new Error(`onemin: asset response over ${ENVELOPE_CAP} bytes`);
@@ -294,7 +295,7 @@ export function oneminSpeech(
 			try {
 				res = await fetchFn(url, { signal: b.signal });
 			} catch (err) {
-				throw new Error(`onemin: audio download failed — ${(err as Error).message}`);
+				throw new Error(`onemin: audio download failed — ${errorMessage(err)}`);
 			}
 			if (!res.ok) {
 				const { text: body } = await readTextCapped(res, ENVELOPE_CAP);

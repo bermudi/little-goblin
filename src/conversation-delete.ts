@@ -95,7 +95,10 @@ export function makeConversationDelete(
 	function deleteConversationTree(id: string): string[] {
 		const ids = [...subagentIds(id), id];
 		const swept = db.transaction(() => ids.map((each) => sweep(each)))();
-		ids.forEach((each, index) => afterSweep(each, swept[index]!));
+		ids.forEach((each, index) => {
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- swept is ids.map(sweep) just above, so index is in bounds
+			afterSweep(each, swept[index]!);
+		});
 		return ids;
 	}
 

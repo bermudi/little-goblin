@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { compactConversation, getContext } from "../api.ts";
+import { nodeOf } from "../domTarget.ts";
 import { quotaUsage, quotaWindowLabel } from "./MetaLine.tsx";
 import type {
 	AppContextView,
@@ -145,7 +146,7 @@ export function ContextGauge({
 	useEffect(() => {
 		if (!open) return;
 		const onPointer = (e: Event) => {
-			if (gaugeRef.current?.contains(e.target as Node | null) === true) return;
+			if (gaugeRef.current?.contains(nodeOf(e.target)) === true) return;
 			setOpen(false);
 		};
 		const onKey = (e: KeyboardEvent) => {

@@ -156,6 +156,81 @@ export class ApiError extends Error {
 	}
 }
 
+const errorBodySchema = z.looseObject({ error: z.string().optional() });
+
+function errorDetail(body: unknown, fallback: string): string {
+	const parsed = errorBodySchema.safeParse(body);
+	return parsed.success && parsed.data.error !== undefined ? parsed.data.error : fallback;
+}
+
+export const appNoteSchema = z
+	.looseObject({
+		botId: z.string().nullable().optional(),
+		id: z.string(),
+		projectId: z.string().nullable(),
+		title: z.string(),
+		body: z.string(),
+		rev: z.number(),
+		stateRev: z.number(),
+		lastSource: z.enum(["app", "agent", "rewrite", "append", "restore"]),
+		pinnedAt: z.string().nullable(),
+		archivedAt: z.string().nullable(),
+		createdAt: z.string(),
+		updatedAt: z.string(),
+	})
+	.transform((n): AppNote => ({
+		...(n.botId !== undefined ? { botId: n.botId } : {}),
+		id: n.id,
+		projectId: n.projectId,
+		title: n.title,
+		body: n.body,
+		rev: n.rev,
+		stateRev: n.stateRev,
+		lastSource: n.lastSource,
+		pinnedAt: n.pinnedAt,
+		archivedAt: n.archivedAt,
+		createdAt: n.createdAt,
+		updatedAt: n.updatedAt,
+	}));
+
+export const appChatResponseSchema = z
+	.union([
+		z.looseObject({
+			submitted: z.literal(true),
+			conversationId: z.string(),
+			rolled: z.boolean(),
+			pendingId: z.string().optional(),
+		}),
+		z.looseObject({
+			submitted: z.literal(true),
+			pendingId: z.string().optional(),
+			conversationId: z.undefined().optional(),
+			rolled: z.undefined().optional(),
+		}),
+	])
+	.transform((d): AppChatResponse => {
+		const pendingId = typeof d.pendingId === "string" ? d.pendingId : undefined;
+		if (typeof d.conversationId === "string" && typeof d.rolled === "boolean") {
+			return {
+				submitted: true,
+				conversationId: d.conversationId,
+				rolled: d.rolled,
+				...(pendingId !== undefined ? { pendingId } : {}),
+			};
+		}
+		return { submitted: true, ...(pendingId !== undefined ? { pendingId } : {}) };
+	});
+
+export function parseAppChatResponse(value: unknown): AppChatResponse {
+	const parsed = appChatResponseSchema.safeParse(value);
+	if (!parsed.success) throw new Error(`bad chat response: ${z.prettifyError(parsed.error)}`);
+	return parsed.data;
+}
+
+interface Parseable<T> {
+	safeParse: (data: unknown) => { success: true; data: T } | { success: false; error: unknown };
+}
+
 // token null = trust mode: the server has no appToken, the tailnet is
 // the only lock, and requests go bare. A stored token is always sent
 // when present — trust mode ignores it either way. On the telegram
@@ -195,33 +270,63 @@ async function rawRequest(
 	});
 }
 
+async function jsonBody(res: Response): Promise<unknown> {
+	try {
+		const raw: unknown = await res.json();
+		return raw;
+	} catch (err) {
+		const why = err instanceof Error ? err.message : "not json";
+		throw new ApiError(res.status, `bad response from goblin: ${why}`);
+	}
+}
+
 export async function requestMeta<T>(
 	token: string | null,
 	path: string,
 	init?: RequestInit,
+	schema?: Parseable<T>,
 ): Promise<{ data: T; etag: string | null; version: string | null }> {
 	const res = await rawRequest(token, path, init);
 	if (!res.ok) {
 		let detail = `http ${res.status}`;
 		let body: unknown;
 		try {
-			body = (await res.json()) as { error?: string };
-			const error = (body as { error?: string }).error;
-			if (error !== undefined) detail = error;
+			body = await res.json();
+			detail = errorDetail(body, detail);
 		} catch {
 			/* not json */
 		}
 		throw new ApiError(res.status, detail, body);
 	}
+	const raw = await jsonBody(res);
+	if (schema !== undefined) {
+		const parsed = schema.safeParse(raw);
+		if (!parsed.success) {
+			const why =
+				parsed.error instanceof z.ZodError ? z.prettifyError(parsed.error) : "shape mismatch";
+			throw new ApiError(res.status, `bad response from goblin: ${why}`);
+		}
+		return {
+			data: parsed.data,
+			etag: res.headers.get("etag"),
+			version: res.headers.get(APP_LIVE_VERSION_HEADER),
+		};
+	}
 	return {
-		data: (await res.json()) as T,
+		// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- callers without a schema ride the server-owned wire types imported from src/http/app-wire.ts; the note and chat boundaries pass schemas
+		data: raw as T,
 		etag: res.headers.get("etag"),
 		version: res.headers.get(APP_LIVE_VERSION_HEADER),
 	};
 }
 
-async function request<T>(token: string | null, path: string, init?: RequestInit): Promise<T> {
-	return (await requestMeta<T>(token, path, init)).data;
+async function request<T>(
+	token: string | null,
+	path: string,
+	init?: RequestInit,
+	schema?: Parseable<T>,
+): Promise<T> {
+	return (await requestMeta<T>(token, path, init, schema)).data;
 }
 
 export function listConversations(token: string | null): Promise<AppConversationList> {
@@ -237,7 +342,7 @@ export function requestBot(token: string | null, id: string, text: string): Prom
 			requireBotTool: true,
 			message: { id, role: "user", parts: [{ type: "text", text: `New bot: ${text}` }] },
 		}),
-	});
+	}, appChatResponseSchema);
 }
 
 export function getBotConfig(token: string | null, id: string): Promise<AppConfigView> {
@@ -512,7 +617,7 @@ export function getNote(
 	token: string | null,
 	id: string,
 ): Promise<{ data: AppNote; etag: string | null }> {
-	return requestMeta(token, `/api/app/notes/${encodeURIComponent(id)}`);
+	return requestMeta(token, `/api/app/notes/${encodeURIComponent(id)}`, undefined, appNoteSchema);
 }
 
 export async function patchNote(
@@ -553,20 +658,27 @@ export async function patchNote(
 // carries the live note so the page's conflict bar never refetches.
 async function decodeNoteMutation(res: Response): Promise<{ data: AppNote; etag: string | null }> {
 	if (res.status === 409) {
-		const body = (await res.json()) as { note: AppNote };
-		throw new NoteConflictError(body.note);
+		const raw = await jsonBody(res);
+		const parsed = z.looseObject({ note: appNoteSchema }).safeParse(raw);
+		if (!parsed.success)
+			throw new ApiError(409, `bad conflict response from goblin: ${z.prettifyError(parsed.error)}`);
+		throw new NoteConflictError(parsed.data.note);
 	}
 	if (!res.ok) {
 		let detail = `http ${res.status}`;
 		try {
-			const body = (await res.json()) as { error?: string };
-			if (body.error !== undefined) detail = body.error;
+			const raw: unknown = await res.json();
+			detail = errorDetail(raw, detail);
 		} catch {
 			/* not json */
 		}
 		throw new ApiError(res.status, detail);
 	}
-	return { data: (await res.json()) as AppNote, etag: res.headers.get("etag") };
+	const raw = await jsonBody(res);
+	const parsed = appNoteSchema.safeParse(raw);
+	if (!parsed.success)
+		throw new ApiError(res.status, `bad response from goblin: ${z.prettifyError(parsed.error)}`);
+	return { data: parsed.data, etag: res.headers.get("etag") };
 }
 
 export function appendNote(token: string | null, id: string, text: string): Promise<AppNote> {
@@ -663,8 +775,8 @@ export async function fetchConversationFile(
 	if (!res.ok) {
 		let detail = `http ${res.status}`;
 		try {
-			const body = (await res.json()) as { error?: string };
-			if (body.error !== undefined) detail = body.error;
+			const raw: unknown = await res.json();
+			detail = errorDetail(raw, detail);
 		} catch {
 			/* not json */
 		}
@@ -931,11 +1043,16 @@ export function saveOperatorConfig(
 	body: ConfigPostBody,
 	ifMatch: string,
 ): Promise<{ data: { ok: true }; etag: string | null }> {
-	return requestMeta(token, "/api/app/settings", {
-		method: "POST",
-		headers: { "content-type": "application/json", "if-match": ifMatch },
-		body: JSON.stringify(body),
-	});
+	return requestMeta(
+		token,
+		"/api/app/settings",
+		{
+			method: "POST",
+			headers: { "content-type": "application/json", "if-match": ifMatch },
+			body: JSON.stringify(body),
+		},
+		z.looseObject({ ok: z.literal(true) }),
+	);
 }
 
 // The record resolves on the running process — no restart.

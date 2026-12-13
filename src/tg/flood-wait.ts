@@ -3,6 +3,7 @@ import type { Transformer } from 'grammy';
 import { log } from "../log.ts";
 import { sleep } from "../timing.ts";
 import { API_CALL_TIMEOUT_MS } from "./deadline.ts";
+import { isObject } from "../narrow.ts";
 
 const DEFAULT_MAX_WAIT_MS = API_CALL_TIMEOUT_MS - 10_000;
 const ANSWER_MAX_WAIT_MS = 5_000;
@@ -77,13 +78,8 @@ function floodRetryAfter(source: unknown): number | undefined {
 		const retryAfter = source.parameters.retry_after;
 		return typeof retryAfter === "number" ? retryAfter : undefined;
 	}
-	if (typeof source !== "object" || source === null || !("ok" in source)) return undefined;
-	const body = source as {
-		ok: boolean;
-		error_code?: number;
-		parameters?: { retry_after?: unknown };
-	};
-	if (body.ok !== false || body.error_code !== 429) return undefined;
-	const retryAfter = body.parameters?.retry_after;
+	if (!isObject(source) || !("ok" in source)) return undefined;
+	if (source.ok !== false || source.error_code !== 429) return undefined;
+	const retryAfter = isObject(source.parameters) ? source.parameters.retry_after : undefined;
 	return typeof retryAfter === "number" ? retryAfter : undefined;
 }

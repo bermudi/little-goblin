@@ -75,9 +75,12 @@ export interface CompactionStore {
 // exception — it halves the burst's own reply at a step edge, never the
 // user events.
 function exchangeComplete(detail: CompactionEvent[], boundaryIndex: number): boolean {
-	const boundary = detail[boundaryIndex]!.seq;
+	const boundaryEvent = detail[boundaryIndex];
+	if (boundaryEvent === undefined) return false;
+	const boundary = boundaryEvent.seq;
 	for (let j = boundaryIndex + 1; j < detail.length; j++) {
-		const e = detail[j]!;
+		const e = detail[j];
+		if (e === undefined) break;
 		if ((e.anchorSeq ?? e.seq) <= boundary) return false;
 	}
 	return true;
@@ -131,15 +134,18 @@ export function chooseBoundary(
 	detail: CompactionEvent[],
 	opts: ChooseBoundaryOpts,
 ): BoundaryChoice | null {
-	if (opts.beforeSeq !== null && opts.beforeSeq !== undefined) {
-		detail = detail.filter((e) => e.seq < opts.beforeSeq!);
+	const beforeSeq = opts.beforeSeq;
+	if (beforeSeq !== null && beforeSeq !== undefined) {
+		detail = detail.filter((e) => e.seq < beforeSeq);
 	}
 	if (detail.length < 2) return null;
 	// Grow the tail backward while it fits; each step re-checks exchange
 	// completeness, so an anchored response pulls its user message into
 	// the tail rather than being stranded.
 	let i = detail.length - 1;
-	let tailTokens = estimateMessageTokens(detail[i]!.message);
+	const newest = detail.at(-1);
+	if (newest === undefined) return null;
+	let tailTokens = estimateMessageTokens(newest.message);
 	// Last complete cut whose tail fit the budget — the fallback when the
 	// walk's own cut folds nothing: one oversized exchange pulled whole
 	// into the tail lands the cut on the previous boundary, and a huge
@@ -147,17 +153,18 @@ export function chooseBoundary(
 	let fitStart: number | null = null;
 	while (i > 0) {
 		const boundaryIndex = i - 1;
+		const boundaryEvent = detail[boundaryIndex];
+		if (boundaryEvent === undefined) break;
 		if (!exchangeComplete(detail, boundaryIndex)) {
 			i = boundaryIndex;
-			tailTokens += estimateMessageTokens(detail[boundaryIndex]!.message);
+			tailTokens += estimateMessageTokens(boundaryEvent.message);
 			continue;
 		}
 		if (tailTokens <= opts.tailTokenBudget) fitStart = i;
 		if (tailTokens >= opts.tailTokenBudget) break;
-		if (opts.previousBoundary !== null && detail[boundaryIndex]!.seq <= opts.previousBoundary)
-			break;
+		if (opts.previousBoundary !== null && boundaryEvent.seq <= opts.previousBoundary) break;
 		i = boundaryIndex;
-		tailTokens += estimateMessageTokens(detail[boundaryIndex]!.message);
+		tailTokens += estimateMessageTokens(boundaryEvent.message);
 	}
 	const cut = cutAt(detail, i - 1, opts);
 	// The #399 fallback: retry the cut at the last fitting position. Its
@@ -193,7 +200,8 @@ function splitBoundary(
 	headStart: number,
 	opts: ChooseBoundaryOpts,
 ): BoundaryChoice | null {
-	const trigger = detail[headStart]!;
+	const trigger = detail[headStart];
+	if (trigger === undefined) return null;
 	// Only an unanchored user event heads an exchange; anything else is a
 	// loose end (a trailing unanswered question, malformed order) — leave
 	// it whole.
@@ -201,10 +209,16 @@ function splitBoundary(
 	// Exchange members: everything anchored to the trigger. Mid-turn
 	// steers are their own user events (unanchored) and stay in the tail.
 	let end = headStart;
-	while (end + 1 < detail.length && detail[end + 1]!.anchorSeq === trigger.seq) end++;
+	while (end + 1 < detail.length) {
+		const next = detail[end + 1];
+		if (next === undefined || next.anchorSeq !== trigger.seq) break;
+		end++;
+	}
 	let exchangeTokens = 0;
 	for (let j = headStart; j <= end; j++) {
-		exchangeTokens += estimateMessageTokens(detail[j]!.message);
+		const event = detail[j];
+		if (event === undefined) break;
+		exchangeTokens += estimateMessageTokens(event.message);
 	}
 	if (exchangeTokens <= opts.tailTokenBudget) return null;
 	// The reply to split: the exchange's anchored assistant event that is
@@ -213,7 +227,8 @@ function splitBoundary(
 	let reply: CompactionEvent | null = null;
 	let replyParts = -1;
 	for (let j = headStart + 1; j <= end; j++) {
-		const e = detail[j]!;
+		const e = detail[j];
+		if (e === undefined) break;
 		if (e.message.role !== "assistant") continue;
 		if (e.message.parts[0]?.type === "data-attachment") continue;
 		if (e.message.parts.length > replyParts) {
@@ -232,26 +247,38 @@ function splitBoundary(
 	// later exchanges — measured with the same part-level estimate.
 	let newerTokens = 0;
 	for (let j = end + 1; j < detail.length; j++) {
-		newerTokens += estimateMessageTokens(detail[j]!.message);
+		const event = detail[j];
+		if (event === undefined) break;
+		newerTokens += estimateMessageTokens(event.message);
 	}
 	const suffixTokens = (part: number): number => {
 		let tokens = 0;
-		for (let p = part; p < parts.length; p++) tokens += estimatePartTokens(parts[p]!);
+		for (let p = part; p < parts.length; p++) {
+			const partAt = parts[p];
+			if (partAt === undefined) break;
+			tokens += estimatePartTokens(partAt);
+		}
 		return tokens;
 	};
 	// Forward progress: a re-split of the same event must fold strictly
 	// more than the previous row did — a larger part index.
+	const previousSplit = opts.previousSplit;
+	const previousSplitPart = previousSplit?.part;
 	const resplit =
-		opts.previousBoundary === trigger.seq && opts.previousSplit?.seq === reply.seq;
-	const candidates = resplit ? stepStarts.filter((p) => p > opts.previousSplit!.part) : stepStarts;
+		opts.previousBoundary === trigger.seq && previousSplit !== undefined && previousSplit.seq === reply.seq;
+	const candidates =
+		resplit && previousSplitPart !== undefined
+			? stepStarts.filter((p) => p > previousSplitPart)
+			: stepStarts;
 	if (candidates.length === 0) return null;
 	// Smallest edge whose suffix fits — the least prefix folded that
 	// brings the tail under budget. If even the last step's suffix is
 	// over, keep the last step-start anyway: maximum folding while the
 	// final step stays verbatim.
+	const lastCandidate = candidates.at(-1);
+	if (lastCandidate === undefined) return null;
 	const part =
-		candidates.find((p) => suffixTokens(p) + newerTokens <= opts.tailTokenBudget) ??
-		candidates[candidates.length - 1]!;
+		candidates.find((p) => suffixTokens(p) + newerTokens <= opts.tailTokenBudget) ?? lastCandidate;
 	// The guards every cut passes. The boundary must advance past the
 	// previous row (the equal case is the re-split handled above); the
 	// folded span — events through the trigger plus the folded prefix —
@@ -269,11 +296,17 @@ function splitBoundary(
 	let spanTokens = 0;
 	if (!resplit) {
 		for (let j = spanStart; j < replyIndex; j++) {
-			spanTokens += estimateMessageTokens(detail[j]!.message);
+			const event = detail[j];
+			if (event === undefined) break;
+			spanTokens += estimateMessageTokens(event.message);
 		}
 	}
-	const prefixStart = resplit ? opts.previousSplit!.part : 0;
-	for (let p = prefixStart; p < part; p++) spanTokens += estimatePartTokens(parts[p]!);
+	const prefixStart = resplit ? (previousSplitPart ?? 0) : 0;
+	for (let p = prefixStart; p < part; p++) {
+		const partAt = parts[p];
+		if (partAt === undefined) break;
+		spanTokens += estimatePartTokens(partAt);
+	}
 	if (spanTokens < (opts.minSpanTokens ?? 500)) return null;
 	return { boundarySeq: trigger.seq, split: { seq: reply.seq, part } };
 }
@@ -284,7 +317,9 @@ function cutAt(
 	opts: { previousBoundary: number | null; minSpanTokens?: number },
 ): number | null {
 	if (boundaryIndex < 0) return null;
-	const boundary = detail[boundaryIndex]!.seq;
+	const boundaryEvent = detail[boundaryIndex];
+	if (boundaryEvent === undefined) return null;
+	const boundary = boundaryEvent.seq;
 	if (opts.previousBoundary !== null && boundary <= opts.previousBoundary) return null;
 	// The floor gates the delta since the previous boundary — counting
 	// from index 0 would fold already-compacted bulk into it and let a
@@ -296,7 +331,9 @@ function cutAt(
 			: detail.findIndex((e) => e.seq === opts.previousBoundary) + 1;
 	let spanTokens = 0;
 	for (let j = spanStart; j <= boundaryIndex; j++) {
-		spanTokens += estimateMessageTokens(detail[j]!.message);
+		const event = detail[j];
+		if (event === undefined) break;
+		spanTokens += estimateMessageTokens(event.message);
 	}
 	if (spanTokens < (opts.minSpanTokens ?? 500)) return null;
 	return boundary;
@@ -642,8 +679,8 @@ export async function runCompaction(
 		: detail.slice(spanStart, split === null ? boundaryIndex + 1 : splitIndex);
 	if (!resplit && prevSplit !== null) {
 		const idx = span.findIndex((e) => e.seq === prevSplit.seq);
-		if (idx >= 0) {
-			const whole = span[idx]!;
+		const whole = idx >= 0 ? span[idx] : undefined;
+		if (whole !== undefined) {
 			span = span.map((e, i) =>
 				i === idx
 					? {
@@ -659,12 +696,13 @@ export async function runCompaction(
 	// A re-split's slice is the delta only: parts a previous row already
 	// folded are never re-sent.
 	const prefixStart = resplit && prevSplit !== null ? prevSplit.part : 0;
+	const splitEvent = splitIndex >= 0 ? detail[splitIndex] : undefined;
 	const prefixMessage: Message | null =
-		split === null || splitIndex < 0
+		split === null || splitEvent === undefined
 			? null
 			: {
-					...detail[splitIndex]!.message,
-					parts: detail[splitIndex]!.message.parts.slice(prefixStart, split.part),
+					...splitEvent.message,
+					parts: splitEvent.message.parts.slice(prefixStart, split.part),
 				};
 	const tokensBefore =
 		span.reduce((sum, e) => sum + estimateMessageTokens(e.message), 0) +
@@ -711,17 +749,18 @@ export async function runCompaction(
 	const keptEvents = split === null
 		? detail.slice(boundaryIndex + 1)
 		: detail.slice(splitIndex, splitIndex + 1);
-	const keptParts = split === null
-		? keptEvents.flatMap((e) => e.message.parts)
-		: detail[splitIndex]!.message.parts.slice(split.part);
+	const keptParts =
+		split === null || splitEvent === undefined
+			? keptEvents.flatMap((e) => e.message.parts)
+			: splitEvent.message.parts.slice(split.part);
 	const keptText = keptParts.find((p) => p.type === "text");
 	const keptExcerpt = keptText?.type === "text"
 		? keptText.text.replace(/\s+/g, " ").trim().slice(0, 200)
 		: null;
 	const foldedEvents =
-		prefixMessage === null
+		split === null || prefixMessage === null
 			? span
-			: [...span, { seq: split!.seq, anchorSeq: boundarySeq, message: prefixMessage }];
+			: [...span, { seq: split.seq, anchorSeq: boundarySeq, message: prefixMessage }];
 	const prefixContext: PrefixCallContext = {
 		foldedText: serializeSpan(foldedEvents, SUMMARY_TOOL_RESULT_CHARS),
 		previousSummary: previous?.summary ?? null,
@@ -882,9 +921,9 @@ export async function runCompaction(
 	// packages/coding-agent/src/core/compaction/compaction.ts) — and the
 	// checkpoint is appended to the history summary. Without it the kept
 	// suffix continues mid-turn with no frame for what came before it.
-	if (split !== null && prefixMessage !== null) {
+	const triggerEvent = detail[boundaryIndex];
+	if (split !== null && prefixMessage !== null && triggerEvent !== undefined) {
 		opts.assertAuthority?.();
-		const triggerEvent = detail[boundaryIndex]!;
 		const checkpointBody =
 			"Create a concise checkpoint of the user's request and the progress shown above, in the operator's dominant language. This checkpoint will be placed before the later messages so the turn can continue with the necessary context.\n\n" +
 			"## Original Request\n[What did the user ask for?]\n\n" +
@@ -956,11 +995,11 @@ export async function runCompaction(
 				// folded exactly like the span's whole events.
 				identifiers: extractIdentifiers([
 					...span.map((e) => serializeEvent(e)),
-					...(prefixMessage === null
+					...(split === null || prefixMessage === null
 						? []
 						: [
 								serializeEvent({
-									seq: split!.seq,
+									seq: split.seq,
 									anchorSeq: boundarySeq,
 									message: prefixMessage,
 								}),

@@ -405,8 +405,8 @@ function ruleEdges(line: string): number[] | null {
 	if (!/^[\s\u2500-\u257F]+$/.test(line) || !BOX_HORIZ.test(line)) return null;
 	const edges: number[] = [];
 	for (let i = 0; i < line.length; i++) {
-		const ch = line[i]!;
-		if (BOX_ANY.test(ch) && !BOX_HORIZ.test(ch)) edges.push(i);
+		const ch = line[i];
+		if (ch !== undefined && BOX_ANY.test(ch) && !BOX_HORIZ.test(ch)) edges.push(i);
 	}
 	return edges;
 }
@@ -429,11 +429,12 @@ function boxTable(run: string[]): { head: string[] | null; rows: string[][] } | 
 	// last cell).
 	const body = (l: string) =>
 		BOX_VERT.test(l) &&
-		edges.every((e, i) =>
-			e < l.length && BOX_VERT.test(l[e]!)
+		edges.every((e, i) => {
+			const ch = l[e];
+			return ch !== undefined && BOX_VERT.test(ch)
 				? true
-				: i === edges.length - 1 && l.trimEnd().length <= e,
-		);
+				: i === edges.length - 1 && l.trimEnd().length <= e;
+		});
 	// Bands of body lines between rules; a band is one logical row and
 	// its physical lines merge — a cell wrapped by the drawing rejoins.
 	const bands: string[][] = [];
@@ -446,8 +447,9 @@ function boxTable(run: string[]): { head: string[] | null; rows: string[][] } | 
 			}
 			continue;
 		}
-		if (!body(run[i]!)) return null;
-		cur.push(run[i]!);
+		const runLine = run[i];
+		if (runLine === undefined || !body(runLine)) return null;
+		cur.push(runLine);
 	}
 	if (cur.length > 0) bands.push(cur);
 	const cellsOf = (l: string) =>
@@ -463,9 +465,10 @@ function boxTable(run: string[]): { head: string[] | null; rows: string[][] } | 
 	// and a line with an empty first cell continues the row above —
 	// the shape a wrapped cell takes without separators delimiting
 	// rows.
-	if (bands.length === 1) {
+	const onlyBand = bands[0];
+	if (bands.length === 1 && onlyBand !== undefined) {
 		const rows: string[][] = [];
-		for (const l of bands[0]!) {
+		for (const l of onlyBand) {
 			const cell = cellsOf(l);
 			const prev = rows[rows.length - 1];
 			if (prev !== undefined && cell[0] === "")
@@ -479,7 +482,9 @@ function boxTable(run: string[]): { head: string[] | null; rows: string[][] } | 
 		return kept.length === 0 ? null : { head: null, rows: kept };
 	}
 	// With mid-rules the first band is the header row.
-	const head = cols(bands[0]!);
+	const headBand = bands[0];
+	if (headBand === undefined) return null;
+	const head = cols(headBand);
 	const rows = bands
 		.slice(1)
 		.map(cols)
@@ -606,11 +611,11 @@ function NoteAppendCard({
 					clipFences={clipFences}
 				/>
 			</div>
-			{unfinished === true && streaming === true ? null : status === "done" ? (
+			{unfinished === true && streaming === true ? null : status === "done" && done !== null ? (
 				<p className="note-card-status">
-					{done!.created ? "Created" : "Appended to"}{" "}
-					<button type="button" className="link" onClick={() => onOpenNote?.(done!.id)}>
-						{done!.title}
+					{done.created ? "Created" : "Appended to"}{" "}
+					<button type="button" className="link" onClick={() => onOpenNote?.(done.id)}>
+						{done.title}
 					</button>
 					.
 				</p>
@@ -720,7 +725,8 @@ export function Markdown({
 	};
 
 	while (i < lines.length) {
-		const line = lines[i]!;
+		const line = lines[i];
+		if (line === undefined) break;
 
 		// Fenced code — a run of 3+ backticks whose closer is at least
 		// as long (so a ```note card can hold ``` blocks intact). An
@@ -733,8 +739,10 @@ export function Markdown({
 			const codeLines: string[] = [];
 			const closing = new RegExp(`^\\\`{${ticks},}\\s*$`);
 			i++;
-			while (i < lines.length && !closing.test(lines[i]!)) {
-				codeLines.push(lines[i]!);
+			while (i < lines.length) {
+				const codeLine = lines[i];
+				if (codeLine === undefined || closing.test(codeLine)) break;
+				codeLines.push(codeLine);
 				i++;
 			}
 			const closed = i < lines.length;
@@ -803,8 +811,10 @@ export function Markdown({
 		if (/^\s*>/.test(line)) {
 			flushPara();
 			const quote: string[] = [];
-			while (i < lines.length && /^\s*>/.test(lines[i]!)) {
-				quote.push(lines[i]!.replace(/^\s*>\s?/, ""));
+			while (i < lines.length) {
+				const quoteLine = lines[i];
+				if (quoteLine === undefined || !/^\s*>/.test(quoteLine)) break;
+				quote.push(quoteLine.replace(/^\s*>\s?/, ""));
 				i++;
 			}
 			const alert = ALERT_HEAD.exec(quote[0] ?? "");
@@ -855,7 +865,9 @@ export function Markdown({
 			if (BOX_HLINE.test(line)) {
 				flushPara();
 				i++;
-				while (i < lines.length && (lines[i]!.trim() === "" || BOX_HLINE.test(lines[i]!))) {
+				while (i < lines.length) {
+					const skipped = lines[i];
+					if (skipped === undefined || !(skipped.trim() === "" || BOX_HLINE.test(skipped))) break;
 					i++;
 				}
 				blocks.push(<hr key={key++} className="md-hr" />);
@@ -863,8 +875,10 @@ export function Markdown({
 			}
 			const run: string[] = [];
 			let j = i;
-			while (j < lines.length && BOX_ANY.test(lines[j]!)) {
-				run.push(lines[j]!);
+			while (j < lines.length) {
+				const runLine = lines[j];
+				if (runLine === undefined || !BOX_ANY.test(runLine)) break;
+				run.push(runLine);
 				j++;
 			}
 			if (run.length >= 2) {
@@ -881,13 +895,16 @@ export function Markdown({
 			}
 		}
 
-		if (line.includes("|") && i + 1 < lines.length && TABLE_SEP.test(lines[i + 1]!)) {
+		const nextLine = lines[i + 1];
+		if (line.includes("|") && nextLine !== undefined && TABLE_SEP.test(nextLine)) {
 			flushPara();
 			const header = splitRow(line);
 			i += 2;
 			const rows: string[][] = [];
-			while (i < lines.length && lines[i]!.includes("|") && lines[i]!.trim() !== "") {
-				rows.push(splitRow(lines[i]!));
+			while (i < lines.length) {
+				const rowLine = lines[i];
+				if (rowLine === undefined || !rowLine.includes("|") || rowLine.trim() === "") break;
+				rows.push(splitRow(rowLine));
 				i++;
 			}
 			blocks.push(
@@ -901,8 +918,11 @@ export function Markdown({
 		if (ITEM.test(line)) {
 			flushPara();
 			const items: ListItem[] = [];
-			while (i < lines.length && ITEM.test(lines[i]!)) {
-				const m = ITEM.exec(lines[i]!)!;
+			while (i < lines.length) {
+				const itemLine = lines[i];
+				if (itemLine === undefined || !ITEM.test(itemLine)) break;
+				const m = ITEM.exec(itemLine);
+				if (m === null) break;
 				items.push({
 					depth: Math.floor(matchGroup(m, 1).length / 2),
 					ordered: /^\d/.test(matchGroup(m, 2)),
@@ -952,7 +972,10 @@ function ListTree({
 		const node: Node = { item, kids: [] };
 		const depth = Math.min(item.depth, path.length);
 		if (depth === 0) roots.push(node);
-		else path[depth - 1]!.kids.push(node);
+		else {
+			const parent = path[depth - 1];
+			if (parent !== undefined) parent.kids.push(node);
+		}
 		path.length = depth;
 		path[depth] = node;
 	}

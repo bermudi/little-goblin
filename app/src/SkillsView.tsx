@@ -57,7 +57,7 @@ function useSkillFile(
 				(d) => {
 					if (requestId.current === id) setContent(d.content);
 				},
-				(e) => {
+				(e: unknown) => {
 					if (requestId.current === id) setErr(describe(e));
 				},
 			);
@@ -211,7 +211,7 @@ export function ProposalCard({
 		setErr(null);
 		decideSkill(token, proposal.name, action).then(
 			() => onDecided(),
-			(e) => {
+			(e: unknown) => {
 				setDeciding(false);
 				setErr(describe(e));
 			},

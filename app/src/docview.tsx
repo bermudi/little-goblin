@@ -408,7 +408,7 @@ function DocBody({
 				setState({ phase: "ready", blob, url, text, render });
 				onReady({ text, tab });
 			})
-			.catch((err) => {
+			.catch((err: unknown) => {
 				if (!live) return;
 				setState({
 					phase: "error",

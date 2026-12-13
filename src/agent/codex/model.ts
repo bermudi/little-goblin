@@ -497,6 +497,12 @@ async function collectGenerate(result: LanguageModelV4StreamResult): Promise<Lan
 			case "error":
 				// Throw exits the loop; the reader owner cancels on scope exit.
 				throw value.error;
+			case "ping":
+			case "raw":
+			case "tool-input-delta":
+			case "tool-input-end":
+			case "tool-input-start":
+				break;
 		}
 	}
 	return {

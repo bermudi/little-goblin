@@ -48,7 +48,7 @@ export function SkillPickerSheet({
 			(r) => {
 				if (live) setCatalog(r.catalog);
 			},
-			(e) => {
+			(e: unknown) => {
 				if (live) setLoadErr(describe(e));
 			},
 		);
@@ -72,7 +72,7 @@ export function SkillPickerSheet({
 				setPreviewing(false);
 				setPreview(r);
 			},
-			(e) => {
+			(e: unknown) => {
 				setPreviewing(false);
 				setPreviewErr(describe(e));
 			},

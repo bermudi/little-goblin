@@ -373,7 +373,7 @@ export function ChatView({
           rateableMessageIds: r.rateableMessageIds,
           compactions: r.compactions ?? [],
         }),
-      (err) =>
+      (err: unknown) =>
         live &&
         setLoadError(
           err instanceof Error ? err.message : "history failed to load",

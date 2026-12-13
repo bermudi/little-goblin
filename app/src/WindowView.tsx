@@ -437,7 +437,7 @@ export function WindowView({
 					if (v.capturedAt === null && v.calls.length > 0) setTab("trajectory");
 				}
 			},
-			(e) => {
+			(e: unknown) => {
 				if (n === seq.current) setErr(describe(e));
 			},
 		);

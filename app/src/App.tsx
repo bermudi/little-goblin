@@ -154,7 +154,7 @@ function AppShell() {
 		let live = true;
 		listConversations(null).then(
 			() => live && setGate("passed"),
-			(err) => {
+			(err: unknown) => {
 				if (!live) return;
 				if (!(err instanceof ApiError) || err.status !== 401) {
 					setProbeHint(
@@ -861,11 +861,26 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		);
 	};
 
-	const openPanelProfile = () => navigate({ kind: "bot", id: currentBot?.id ?? "little-goblin", tab: "settings" });
-	const openLittleGoblinSettings = () => navigate({ kind: "bot", id: "little-goblin", tab: "settings" });
-	const openArchive = () => navigate({ kind: "page", page: "archive" });
-	const openNotesIndex = () => navigate({ kind: "page", page: "notes" });
-	const openNote = (id: string) => navigate({ kind: "note", id });
+	const openPanelProfile = () => {
+		void navigate({ kind: "bot", id: currentBot?.id ?? "little-goblin", tab: "settings" }).catch((err: unknown) =>
+			console.error("open bot settings failed", err));
+	};
+	const openLittleGoblinSettings = () => {
+		void navigate({ kind: "bot", id: "little-goblin", tab: "settings" }).catch((err: unknown) =>
+			console.error("open little goblin settings failed", err));
+	};
+	const openArchive = () => {
+		void navigate({ kind: "page", page: "archive" }).catch((err: unknown) =>
+			console.error("open archive failed", err));
+	};
+	const openNotesIndex = () => {
+		void navigate({ kind: "page", page: "notes" }).catch((err: unknown) =>
+			console.error("open notes failed", err));
+	};
+	const openNote = (id: string) => {
+		void navigate({ kind: "note", id }).catch((err: unknown) =>
+			console.error("open note failed", err));
+	};
 
 	// The context-window view of one conversation — read-only, so the
 	// dirty guard has nothing to protect here.
@@ -956,7 +971,10 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		});
 	};
 
-	const openPage = (p: AppPageKey) => navigate({ kind: "page", page: p });
+	const openPage = (p: AppPageKey) => {
+		void navigate({ kind: "page", page: p }).catch((err: unknown) =>
+			console.error("open page failed", err));
+	};
 
 	// "New conversation" opens the empty state; the conversation itself is
 	// created lazily, on the first send — an untouched composer never
@@ -968,11 +986,11 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	};
 
 	const openConversation = (id: string) => {
-		void select(id);
+		void select(id).catch((err: unknown) => console.error("open conversation failed", err));
 	};
 	const openAttentionTarget = async (target: AppAttentionTarget) => {
 		if (target.kind === "page") {
-			await openPage(target.page);
+			await navigate({ kind: "page", page: target.page });
 			if (
 				target.skill !== undefined &&
 				routeRef.current.kind === "page" &&
@@ -1168,7 +1186,10 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 			onToggleSideChats={() => setSideChatsOpen(!sideChatsOpen)}
 			onNewSideChat={newConversation}
 			botRequest={{ draft: botRequestDraft, setDraft: setBotRequestDraft, submit: askForBot }}
-			onOpenTarget={openAttentionTarget}
+			onOpenTarget={(target) => {
+				void openAttentionTarget(target).catch((err: unknown) =>
+					console.error("open attention target failed", err));
+			}}
 			onOpenRolling={openRollingFromList}
 			onOpenConversation={openConversation}
 			onToggleBotSideChats={(id) => setExpandedBotId((open) => open === id ? null : id)}
@@ -1961,7 +1982,10 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 						rollingConversationIds={panelRolls}
 						notes={panelNotes}
 						notesError={notesError}
-						onOpenTarget={openAttentionTarget}
+						onOpenTarget={(target) => {
+							void openAttentionTarget(target).catch((err: unknown) =>
+								console.error("open attention target failed", err));
+						}}
 						onOpenConversation={openConversation}
 						onOpenPage={openPage}
 						onOpenNote={openNote}
@@ -1994,7 +2018,8 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							notesError={notesError}
 							onOpenTarget={(target) => {
 								setGoblinSheetOpen(false);
-								void openAttentionTarget(target);
+								void openAttentionTarget(target).catch((err: unknown) =>
+									console.error("open attention target failed", err));
 							}}
 							onOpenConversation={(id) => {
 								setGoblinSheetOpen(false);

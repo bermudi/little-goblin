@@ -92,7 +92,7 @@ export function useMemoryDocSheet(
 				if (seq !== detailSeq.current) return;
 				setDetail(d);
 			},
-			(err) => {
+			(err: unknown) => {
 				if (seq !== detailSeq.current) return;
 				setDetailErr(describe(err));
 			},
@@ -132,14 +132,24 @@ export function useMemoryDocSheet(
 				}
 				onForgotten(id);
 			},
-			(err) => {
+			(err: unknown) => {
 				setForgetting(false);
 				setDetailErr(describe(err));
 			},
 		);
 	};
 
-	return { detail, detailErr, forgetting, open, close, forget, view: confirm.view };
+	return {
+		detail,
+		detailErr,
+		forgetting,
+		open,
+		close,
+		forget: (id: string) => {
+			void forget(id).catch((err: unknown) => console.error("forget memory document failed", err));
+		},
+		view: confirm.view,
+	};
 }
 
 // The detail view: exchange card + facts + forget. The parent owns the

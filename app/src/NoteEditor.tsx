@@ -1165,7 +1165,7 @@ const NoteEditor = forwardRef<
 					e.destroy().catch(detachErr);
 				}
 			},
-			(err) => {
+			(err: unknown) => {
 				if (live)
 					markStatus(
 						"error",

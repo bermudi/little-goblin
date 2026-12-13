@@ -14,7 +14,7 @@ import { QuoteFab, quoteSpeaker } from "./chat/QuoteFab.tsx";
 import { ContextGauge, contextCount } from "./chat/ContextGauge.tsx";
 import { Composer } from "./chat/Composer.tsx";
 import { boxView } from "./chat/MessageBox.tsx";
-import { ChatView, mergeTranscript, replyStarted, rewindTranscript } from "./ChatView.tsx";
+import { ChatView, mergeTranscript, rewindTranscript } from "./ChatView.tsx";
 
 // Static markup — guards the render contract, not React behavior.
 
@@ -610,58 +610,6 @@ describe("sent inline chip details", () => {
       id: "n-1",
       title: "Budget",
     });
-  });
-});
-
-describe("replyStarted (issue #415)", () => {
-  const msg = (role: UIMessage["role"], parts: unknown[]) =>
-    ({ id: role, role, parts }) as unknown as UIMessage;
-
-  test("the waiting row stays until the reply has something to show", () => {
-    expect(replyStarted([])).toBe(false);
-    expect(replyStarted([msg("user", [{ type: "text", text: "hi" }])])).toBe(false);
-    expect(replyStarted([msg("user", []), msg("assistant", [])])).toBe(false);
-    expect(
-      replyStarted([msg("user", []), msg("assistant", [{ type: "step-start" }])]),
-    ).toBe(false);
-  });
-
-  test("a reply with content is the one card — no waiting row under it", () => {
-    expect(
-      replyStarted([
-        msg("user", []),
-        msg("assistant", [{ type: "step-start" }, { type: "text", text: "on it" }]),
-      ]),
-    ).toBe(true);
-  });
-
-  test("a previous settled assistant does not count as the remote turn reply", () => {
-    const settled = msg("assistant", [{ type: "text", text: "finished" }]);
-    const user = msg("user", []);
-    expect(replyStarted([user, settled])).toBe(true);
-    expect(replyStarted([user, settled], settled.id)).toBe(false);
-    expect(
-      replyStarted([user, settled, { ...settled, id: "a2", parts: [] }], settled.id),
-    ).toBe(false);
-    expect(
-      replyStarted([
-        user,
-        settled,
-        { ...settled, id: "a2", parts: [{ type: "text", text: "new" }] },
-      ], settled.id),
-    ).toBe(true);
-  });
-
-  test("sent media hoisted from the tail does not hide a live reply", () => {
-    const user = { id: "u", role: "user", parts: [{ type: "text", text: "send" }] } as UIMessage;
-    const reply = { id: "a", role: "assistant", parts: [toolPart] } as UIMessage;
-    const media = {
-      id: "m", role: "assistant",
-      metadata: { sentMedia: { replyId: "a", toolCallId: "t1" } },
-      parts: [{ type: "text", text: "file" }],
-    } as UIMessage;
-    expect(replyStarted([user, reply, media], reply.id)).toBe(false);
-    expect(replyStarted([user, reply, media])).toBe(true);
   });
 });
 

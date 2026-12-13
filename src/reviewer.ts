@@ -706,7 +706,7 @@ async function runStagedReview(
 		// live catalog changes only when the operator approves.
 		const proposedNames: string[] = [];
 		const skipped: { skill: string; reason: "conflict" | "draft-changed"; drifted: string[] }[] = [];
-		let proposeError: unknown = null;
+		let proposeError: Error | null = null;
 		try {
 			for (const skill of skills) {
 				const outcome = proposeSkill(
@@ -744,7 +744,7 @@ async function runStagedReview(
 					staged: stagedSkills,
 				},
 			);
-			proposeError = err;
+			proposeError = err instanceof Error ? err : new Error(String(err), { cause: err });
 		}
 		const liveSkipped = skipped.filter((s) => s.reason === "conflict");
 		if (liveSkipped.length > 0) {

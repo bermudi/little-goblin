@@ -218,7 +218,7 @@ export function makeVoiceDelivery(ctx: VoiceDeliveryCtx): {
 				conversation: conv.id,
 			});
 			const fallback = ctx.text() || "speech synthesis failed";
-			let failed: unknown;
+			let failed: Error | undefined;
 			for (const w of chunkWindows(fallback).map(renderWindow)) {
 				const md = w.markdown;
 				const formatted = w.html !== "" && w.html.length <= TG_MESSAGE_LIMIT;
@@ -246,7 +246,8 @@ export function makeVoiceDelivery(ctx: VoiceDeliveryCtx): {
 					} catch (error) {
 						if (error instanceof TelegramTimeoutError)
 							ctx.markUncertain(error, "sendMessage fallback");
-						failed = error;
+						failed =
+							error instanceof Error ? error : new Error(String(error), { cause: error });
 						throw error;
 					}
 				});

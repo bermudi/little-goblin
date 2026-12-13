@@ -28,7 +28,7 @@
 			{ "allowDefaultCaseForExhaustiveSwitch": true, "considerDefaultExhaustiveForUnions": true }
 		],
 		"typescript/no-misused-promises": "error",
-		"typescript/only-throw-error": "off", // #1100: temporarily off
+		"typescript/only-throw-error": "error",
 		"no-promise-executor-return": "off", // #1100: temporarily off
 		"typescript/use-unknown-in-catch-callback-variable": "error",
 		"unicorn/prefer-set-has": "off" // #1100: temporarily off
@@ -80,6 +80,11 @@
 				"typescript/no-unsafe-return": "off",
 				"typescript/use-unknown-in-catch-callback-variable": "off"
 			}
+		},
+		// #1100: until #1110 merges; its files are fixed after
+		{
+			"files": ["src/agent/vision.ts", "src/runtime.ts", "src/turn/tool-fence.ts"],
+			"rules": { "typescript/only-throw-error": "off" }
 		}
 	],
 	"ignorePatterns": ["app/dist/**"]

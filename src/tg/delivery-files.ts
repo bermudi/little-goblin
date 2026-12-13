@@ -41,7 +41,7 @@ export function makeFileDelivery(
 	interface QueuedPhoto {
 		file: OutgoingFile;
 		bytes: number;
-		error?: unknown;
+		error?: Error;
 	}
 	let photoQueue: QueuedPhoto[] = [];
 	let photoBatchWait: Promise<void> | null = null;
@@ -155,7 +155,8 @@ export function makeFileDelivery(
 						for (const q of sendable) if (!delivered.has(q)) q.error = err;
 						return;
 					}
-					group[0]!.error = err;
+					group[0]!.error =
+						err instanceof Error ? err : new Error(String(err), { cause: err });
 					delivered.add(group[0]!);
 				}
 				continue;
@@ -203,7 +204,7 @@ export function makeFileDelivery(
 			try {
 				await sendPhotoSolo(q, thread);
 			} catch (err) {
-				q.error = err;
+				q.error = err instanceof Error ? err : new Error(String(err), { cause: err });
 				if (err instanceof DeliveryUncertainError) {
 					for (const rest of fallback) if (rest.error === undefined) rest.error = err;
 					return;

@@ -45,7 +45,8 @@ export function sniffImageBytes(bytes: Uint8Array): SniffedImage | null {
 				i++;
 				continue;
 			}
-			const marker = b[i + 1]!;
+			const marker = b[i + 1];
+			if (marker === undefined) continue;
 			// SOF0..SOF15, excluding DAC (C4), JPG (C8), RST segments.
 			if (
 				marker >= 0xc0 &&

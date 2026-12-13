@@ -593,7 +593,7 @@ function DocPanelView({
 					<button
 						type="button"
 						className="ghost"
-						onClick={() => onConversation(doc.conversationId!)}
+						onClick={() => { if (doc.conversationId !== null) onConversation(doc.conversationId); }}
 					>
 						Open conversation
 					</button>

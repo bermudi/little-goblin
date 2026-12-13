@@ -738,7 +738,9 @@ export async function synthesizeSpeech(
 			while (!failed && next < chunks.length) {
 				const i = next++;
 				try {
-					const synthesized = await synthesize(chunks[i]!, options);
+					const chunk = chunks[i];
+					if (chunk === undefined) continue;
+					const synthesized = await synthesize(chunk, options);
 					if (failed) return;
 					audio[i] = await remux(synthesized);
 					completedChunks++;

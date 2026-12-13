@@ -12,6 +12,7 @@ import type { LanguageModelMiddleware } from "ai";
 // z.ai's `content_index` becomes `summary_index` (0 in practice — the
 // SDK pre-creates index 0 on output_item.added, so ids join up).
 
+import { matchGroup } from "../match-group.ts";
 interface SseData {
 	type?: string;
 	item_id?: string;
@@ -97,7 +98,9 @@ function zaiReasoningRewrite(): TransformStream<Uint8Array, Uint8Array> {
 			let idx: number;
 			while ((idx = buf.search(/\r?\n\r?\n/)) !== -1) {
 				const block = buf.slice(0, idx);
-				const sep = buf.match(/\r?\n\r?\n/)![0];
+				const sepMatch = buf.match(/\r?\n\r?\n/);
+				if (sepMatch === null) break;
+				const sep = matchGroup(sepMatch, 0);
 				buf = buf.slice(idx + sep.length);
 				controller.enqueue(encoder.encode(`${rewriteEvent(block)}${sep}`));
 			}

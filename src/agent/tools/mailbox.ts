@@ -70,11 +70,12 @@ export function mailboxTool(deps: MailboxToolDeps) {
 			let payload: string;
 			try {
 				inbox = await reader.open(abortSignal);
+			const openedInbox = inbox;
 				if (input.action === "search") {
 					const uids = await inbox.uids(input.filter ?? {});
 					const headers = await inbox.headers(uids.slice(-(input.limit ?? 10)));
 					headers.sort((a, b) => b.uid - a.uid);
-					payload = JSON.stringify(headers.map((item) => mailboxSummary(reader.id, inbox!.validity, item)), null, 2);
+					payload = JSON.stringify(headers.map((item) => mailboxSummary(reader.id, openedInbox.validity, item)), null, 2);
 				} else {
 					if (validity !== inbox.validity || !uid.success) return stale;
 					const result = await inbox.read(uid.data);

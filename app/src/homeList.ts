@@ -242,7 +242,9 @@ function findOwners(
 			for (const cycleId of visiting.slice(cycleIndex)) {
 				owners.set(cycleId, { row: null, roll: null });
 			}
-			return owners.get(id)!;
+			const owner = owners.get(id);
+			if (owner === undefined) throw new Error(`home list: no owner computed for conversation ${id}`);
+			return owner;
 		}
 
 		visiting.push(id);

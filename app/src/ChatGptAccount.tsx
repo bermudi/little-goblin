@@ -121,28 +121,29 @@ export function ChatGptAccount({
 		</button>
 	);
 
+	const pending = status.pending;
 	return (
 		<>
 			<h2 className="ops-h2">ChatGPT</h2>
 			<div className="card">
-				{status.state === "pending" && status.pending !== null ? (
+				{status.state === "pending" && pending !== null ? (
 					<>
 						<Row
 							label="Pairing code"
 							cap={`Enter it at OpenAI's sign-in page${doorNote !== null ? ` — ${doorNote}` : ""}.`}
 						>
-							<code className="mono chatgpt-code">{status.pending.userCode}</code>
+							<code className="mono chatgpt-code">{pending.userCode}</code>
 						</Row>
 						<div className="addrow">
 							<button
 								type="button"
 								className="addbtn"
-								onClick={() => copy(status.pending!.userCode)}
+								onClick={() => copy(pending.userCode)}
 							>
 								{copied ? "Copied" : "Copy"}
 							</button>
 							<a
-								href={status.pending.verificationUrl}
+								href={pending.verificationUrl}
 								target="_blank"
 								rel="noopener noreferrer"
 								className="keylink"

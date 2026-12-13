@@ -48,9 +48,10 @@ export function speakTool(
 				if ("error" in read) return read;
 				input = read.text;
 			}
+			if (input === undefined) return { error: "speak needs text or a file path" };
 			const stopRecording = recording?.();
 			try {
-				const chunks = await synthesize(input!, voice);
+				const chunks = await synthesize(input, voice);
 				let sent = 0;
 				for (const audio of chunks) {
 					if (abortSignal?.aborted === true) return { error: `stopped after ${sent} of ${chunks.length} voice notes` };

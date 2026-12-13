@@ -230,8 +230,8 @@ function glmEffort(levels: readonly ThinkingLevel[], level: ThinkingLevel): Thin
 	if (levels.length === 0) return "low";
 	const idx = thinkingLevels.indexOf(level);
 	const atOrAbove = levels.find((l) => thinkingLevels.indexOf(l) >= idx);
-	const lastLevel = levels.at(-1);
-	return atOrAbove ?? lastLevel ?? "low";
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- levels.length === 0 returned above
+	return atOrAbove ?? levels[levels.length - 1]!;
 }
 
 function openaiCompatibleThinking(

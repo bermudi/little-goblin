@@ -89,10 +89,8 @@ const chartProps = z
 	.refine((c) => c.series.every((s) => s.values.length === c.x.length), {
 		message: "every series must have exactly one value per x label",
 	})
-	.refine((c) => {
-		const first = c.series[0];
-		return c.kind !== "pie" || (first !== undefined && first.values.every((v) => v >= 0));
-	}, {
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- series is validated min(1) in this same schema above
+	.refine((c) => c.kind !== "pie" || c.series[0]!.values.every((v) => v >= 0), {
 		message: "pie slices need non-negative values",
 	});
 
@@ -338,9 +336,8 @@ export const uiInputSchema = z
 			const seen = new Set<string>([id]);
 			let cur = id;
 			while (parentOf.has(cur)) {
-				const parent = parentOf.get(cur);
-				if (parent === undefined) break;
-				cur = parent;
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- the while condition just checked parentOf.has(cur)
+				cur = parentOf.get(cur)!;
 				if (seen.has(cur)) {
 					ctx.addIssue({
 						code: "custom",
@@ -492,9 +489,8 @@ function inferType(
 	const min = Math.min(...qualifying.map((q) => q.c.keys.length));
 	const best = qualifying.filter((q) => q.c.keys.length === min);
 	if (best.length !== 1) return null;
-	const only = best[0];
-	if (only === undefined) return null;
-	return { type: only.c.type, props: only.prepared };
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- best.length !== 1 returned just above, so best has exactly one entry
+	return { type: best[0]!.c.type, props: best[0]!.prepared };
 }
 
 export function normalizeUiInput(
@@ -603,8 +599,8 @@ export function normalizeUiInput(
 		elements[id] = el;
 	};
 	for (let i = 0; i < queue.length; i++) {
-		const item = queue[i];
-		if (item !== undefined) process(item);
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- i < queue.length bounds the index
+		process(queue[i]!);
 	}
 
 	// A root-shaped "root" entry inside the map is the misplaced root
@@ -631,10 +627,11 @@ export function normalizeUiInput(
 			for (const c of el.children) if (typeof c === "string") referenced.add(c);
 		}
 		const orphans = Object.keys(elements).filter((id) => !referenced.has(id));
-		const orphan = orphans[0];
-		if (orphans.length === 1 && orphan !== undefined) {
-			out.root = orphan;
-			report.inferredRoot = orphan;
+		if (orphans.length === 1) {
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- orphans.length === 1 bounds index 0
+			out.root = orphans[0]!;
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- orphans.length === 1 bounds index 0
+			report.inferredRoot = orphans[0]!;
 		}
 	}
 
@@ -643,8 +640,8 @@ export function normalizeUiInput(
 		const reach = new Set<string>();
 		const todo = typeof out.root === "string" ? [out.root] : [...out.root];
 		while (todo.length > 0) {
-			const id = todo.pop();
-			if (id === undefined) break;
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- todo.length > 0 was checked in the while condition, so pop returns an element
+			const id = todo.pop()!;
 			if (reach.has(id)) continue;
 			reach.add(id);
 			const el = Object.hasOwn(elements, id) ? elements[id] : undefined;

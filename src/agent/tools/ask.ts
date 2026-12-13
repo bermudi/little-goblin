@@ -31,18 +31,16 @@ export function askTool(deps: AskToolDeps) {
 				return { questions: deps.asks.listOpen(deps.conversationId) };
 			}
 			if (parsed.action === "close") {
-				const id = parsed.id;
-				if (id === undefined) return { error: "close needs an id" };
-				const result = deps.asks.close(id, "goblin", deps.conversationId);
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- the schema superRefine rejects a close without an id at parse time above
+				const result = deps.asks.close(parsed.id!, "goblin", deps.conversationId);
 				if (result === "closed") return { closed: true };
 				if (result === "already") return { closed: false, note: "already closed" };
 				return { error: result === "missing" ? "question not found" : "question is outside this chat" };
 			}
-			const question = parsed.question;
-			if (question === undefined) return { error: "open needs a question" };
 			const result = deps.asks.open({
 				conversationId: deps.conversationId,
-				question,
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- the schema superRefine rejects an open without a question at parse time above
+				question: parsed.question!,
 				...(parsed.options !== undefined ? { options: parsed.options } : {}),
 			});
 			return "error" in result ? result : { id: result.id };

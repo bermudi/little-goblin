@@ -816,12 +816,13 @@ async function sizeCapped(
 			}
 			if (signal.aborted) throw deadline;
 			if (done) break;
-			if (value === undefined) continue;
-			total += value.byteLength;
+			/* oxlint-disable typescript/no-non-null-assertion -- a read that is not done always carries a value */
+			total += value!.byteLength;
 			if (total > cap) {
 				throw new SkillFetchError(`download exceeds the ${cap}-byte cap`, "oversized");
 			}
-			chunks.push(value);
+			chunks.push(value!);
+			/* oxlint-enable typescript/no-non-null-assertion */
 		}
 	} finally {
 		signal.removeEventListener("abort", onAbort);

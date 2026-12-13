@@ -61,23 +61,23 @@ export function parseAddress(id: string): ParsedAddress | null {
 	}
 	const rolling = coordsOf(rollingDmIdRe.exec(id));
 	if (rolling !== null) {
-		const [chatId, ordinal] = rolling;
-		if (chatId !== undefined && ordinal !== undefined) return { kind: "rolling", chatId, ordinal };
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- rollingDmIdRe has two mandatory capture groups, so coordsOf returns both
+		return { kind: "rolling", chatId: rolling[0]!, ordinal: rolling[1]! };
 	}
 	const dm = coordsOf(dmIdRe.exec(id));
 	if (dm !== null) {
-		const [chatId] = dm;
-		if (chatId !== undefined) return { kind: "dm", chatId };
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- dmIdRe has one mandatory capture group, so coordsOf returns it
+		return { kind: "dm", chatId: dm[0]! };
 	}
 	const topic = coordsOf(topicIdRe.exec(id));
 	if (topic !== null) {
-		const [chatId, threadId] = topic;
-		if (chatId !== undefined && threadId !== undefined) return { kind: "topic", chatId, threadId };
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- topicIdRe has two mandatory capture groups, so coordsOf returns both
+		return { kind: "topic", chatId: topic[0]!, threadId: topic[1]! };
 	}
 	const guest = coordsOf(guestIdRe.exec(id));
 	if (guest !== null) {
-		const [chatId, userId] = guest;
-		if (chatId !== undefined && userId !== undefined) return { kind: "guest", chatId, userId };
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- guestIdRe has two mandatory capture groups, so coordsOf returns both
+		return { kind: "guest", chatId: guest[0]!, userId: guest[1]! };
 	}
 	return null;
 }

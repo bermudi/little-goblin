@@ -15,11 +15,8 @@ export function makeAppRollDestination(db: Database): (conversationId: string) =
 			ORDER BY latest.main_ordinal DESC LIMIT 1
 		), ?1) END AS conversation_id
 	`);
-	return (conversationId) => {
-		const row = qDestination.get(conversationId);
-		if (row === null) throw new Error(`app rolling destination for conversation ${conversationId} not found`);
-		return row.conversation_id;
-	};
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- the SELECT above has no FROM clause, so it always returns exactly one row
+	return (conversationId) => qDestination.get(conversationId)!.conversation_id;
 }
 
 interface AppRollQueries {

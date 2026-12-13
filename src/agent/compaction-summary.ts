@@ -72,9 +72,8 @@ export function extractIdentifiers(texts: readonly string[]): string[] {
 	const seen = new Set<string>();
 	for (let i = texts.length - 1; i >= 0; i--) {
 		for (const pattern of IDENTIFIER_PATTERNS) {
-			const text = texts[i];
-		if (text === undefined) continue;
-		for (const m of text.matchAll(pattern)) {
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- i counts down from texts.length - 1 to 0
+			for (const m of texts[i]!.matchAll(pattern)) {
 				const value = (m[1] ?? m[0]).replace(/[.,;:]+$/, "").trim();
 				if (value.length < 2 || seen.has(value)) continue;
 				seen.add(value);

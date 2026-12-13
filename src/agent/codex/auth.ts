@@ -68,10 +68,9 @@ function readAuthFile(path: string): CodexAuthFile {
 function tokenExpiryS(token: string): number | null {
 	const parts = token.split(".");
 	if (parts.length !== 3) return null;
-	const payloadPart = parts[1];
-	if (payloadPart === undefined) return null;
 	try {
-		const payload = JSON.parse(Buffer.from(payloadPart, "base64url").toString("utf8")) as {
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- parts.length === 3 was checked above
+		const payload = JSON.parse(Buffer.from(parts[1]!, "base64url").toString("utf8")) as {
 			exp?: number;
 		};
 		return typeof payload.exp === "number" ? payload.exp : null;

@@ -328,11 +328,11 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 				const row = ready.row;
 				const now = Date.now();
 				if (leaseLive(row, now) && !leaseHeldBy(row, holder, now)) {
-					const until = row.leaseExpiresAt === null ? "unknown" : new Date(row.leaseExpiresAt).toISOString();
 					const refusal = refuse(
 						name,
 						"claim",
-						`desktop ${name} is controlled by ${rowHolderLabel(row)} until ${until} — release or wait for expiry`,
+						// oxlint-disable-next-line typescript/no-non-null-assertion -- leaseLive above requires leaseExpiresAt !== null
+						`desktop ${name} is controlled by ${rowHolderLabel(row)} until ${new Date(row.leaseExpiresAt!).toISOString()} — release or wait for expiry`,
 						holder,
 					);
 					throw new DesktopLeaseError(refusal.message);

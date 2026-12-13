@@ -278,8 +278,8 @@ export function makeHarnessInvocation(input: {
 		let model: string | undefined;
 		const args: string[] = [];
 		for (let i = 0; i < input.args.length; i++) {
-			const arg = input.args[i];
-			if (arg === undefined) continue;
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- i < input.args.length bounds the index
+			const arg = input.args[i]!;
 			if (arg.startsWith("--model=")) model = arg.slice("--model=".length);
 			else if (arg === "--model" || arg === "-m") {
 				model = input.args[++i];

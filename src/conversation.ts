@@ -357,9 +357,8 @@ export function openStore(dbPath: string): ConversationStore {
 			const existing = qGet.get(id);
 			if (existing) {
 				if (addr.kind === "app" && defaults) initializeSettings(id, defaults);
-				const fresh = qGet.get(id);
-				if (fresh === null) throw new Error(`conversation ${id} not found`);
-				return toConversation(fresh);
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- existing was just fetched by this id above and nothing deletes it in between
+				return toConversation(qGet.get(id)!);
 			}
 			// Fillers — channelOf routes on the prefix, never these columns.
 			qInsertConv.run(
@@ -482,8 +481,8 @@ export function openStore(dbPath: string): ConversationStore {
 			const event = qLastActivity.get(id);
 			const roll = qDmRoll.get(conv.chat_id);
 			const selectedAt = roll?.current_id === id ? roll.selected_at : null;
-			const stamps = [conv.created_at, event?.created_at ?? "", selectedAt ?? ""].sort();
-			return stamps.at(-1) ?? stamps[0] ?? conv.created_at;
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- the array just above has three elements, so at(-1) is present
+			return [conv.created_at, event?.created_at ?? "", selectedAt ?? ""].sort().at(-1)!;
 		},
 
 		lastSeq(id) {

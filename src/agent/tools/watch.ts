@@ -39,10 +39,9 @@ export function watchTool(deps: WatchToolDeps) {
 			const parsed = schema.parse(input);
 			if (parsed.action === "list") return { watches: deps.watches.forConversation(deps.conversationId) };
 			if (parsed.action === "cancel") {
-				const id = parsed.id;
-				if (id === undefined) return { error: "cancel needs an id" };
-				const cancelled = deps.watches.cancel(id, deps.conversationId);
-				return cancelled ? { cancelled: id } : { error: "active watch not found in this conversation" };
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- the schema superRefine rejects a cancel without an id at parse time above
+				const cancelled = deps.watches.cancel(parsed.id!, deps.conversationId);
+				return cancelled ? { cancelled: parsed.id } : { error: "active watch not found in this conversation" };
 			}
 			let target: WatchTarget;
 			let baseline: unknown;
@@ -56,8 +55,8 @@ export function watchTool(deps: WatchToolDeps) {
 					target = { kind: "pr", ...parsed.pr };
 					baseline = await deps.readPr(parsed.pr.repository, parsed.pr.number);
 				} else {
-					const at = parsed.at;
-					if (at === undefined) return { error: "add needs exactly one target: thread, pr, or at" };
+					// oxlint-disable-next-line typescript/no-non-null-assertion -- the schema superRefine requires exactly one target, and thread and pr are absent here
+					const at = parsed.at!;
 					const ms = Date.parse(at);
 					if (ms <= deps.now().getTime()) return { error: "watch time must be in the future" };
 					if (ms > deps.now().getTime() + 90 * 24 * 60 * 60 * 1000) return { error: "watch time must be within 90 days" };
@@ -68,12 +67,11 @@ export function watchTool(deps: WatchToolDeps) {
 				log.warn("watch add baseline unavailable", err, { conversation: deps.conversationId });
 				return { error: err instanceof Error ? err.message : String(err) };
 			}
-			const reason = parsed.reason;
-			if (reason === undefined) return { error: "add needs a reason" };
 			const watch = deps.watches.add({
 				conversationId: deps.conversationId,
 				target,
-				reason,
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- the schema superRefine rejects an add without a reason at parse time above
+				reason: parsed.reason!,
 				baseline,
 				...(deps.handoverRoots === undefined ? {} : { handoverRoots: deps.handoverRoots() }),
 			});

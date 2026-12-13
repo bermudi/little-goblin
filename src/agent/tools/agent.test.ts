@@ -200,7 +200,7 @@ describe("agent tool", () => {
 		expect(result).toMatchObject({ error: expect.stringContaining("cannot take a desktop") });
 	});
 
-	test("spawn background:false waits for the settlement and returns it", async () => {
+	test("spawn background:false waits for the settlement and leaves the result to the notice", async () => {
 		const settlement: Settlement = { child: child("done"), result: "THE REPLY" };
 		const engine = stubEngine({
 			spawn: async () => ({ child: child("running"), queued: false }),
@@ -210,7 +210,8 @@ describe("agent tool", () => {
 			{ action: "spawn", task: "x", background: false },
 			{ toolCallId: "t1" },
 		);
-		expect(result).toMatchObject({ id: "app/agent-x", status: "done", result: "THE REPLY" });
+		expect(result).toMatchObject({ id: "app/agent-x", status: "done" });
+		expect(JSON.stringify(result)).not.toContain("THE REPLY");
 	});
 
 	test("spawn background:false on an aborted turn stops the child it made", async () => {

@@ -6,6 +6,7 @@ export interface ToolCallContext {
 	abortSignal?: AbortSignal;
 	noteRead?(source: { trust: "trusted" | "untrusted"; origins: string[] }): void;
 	viaBash?: string;
+	viaScript?: string;
 }
 
 export interface ToolPolicyContext {

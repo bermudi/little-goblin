@@ -128,7 +128,7 @@ function agentToolDescription(types: Map<string, AgentType>): string {
 		listed,
 		"",
 		"Verbs:",
-		`- spawn {type?, task, background?, desktop?}: start a child on the task (the task is its whole assignment — make it self-contained). background true (default): it runs and you are woken with its result; background false: this call waits and returns the result. The computer type also needs desktop: a desktop name from the desktop tool's list — spawn claims it for the child.`,
+		`- spawn {type?, task, background?, desktop?}: start a child on the task (the task is its whole assignment — make it self-contained). background true (default): it runs and you are woken with its result; background false: this call waits until the child settles, and its result arrives as the agent notice. The computer type also needs desktop: a desktop name from the desktop tool's list — spawn claims it for the child.`,
 		"- list {}: your children with status.",
 		"- read {id}: a child's status and latest messages.",
 		"- send {id, text}: steer a running child or continue a settled one.",
@@ -168,7 +168,7 @@ function settlementBody(settlement: Settlement): Record<string, unknown> {
 		id: settlement.child.conversationId,
 		type: settlement.child.type,
 		status: settlement.child.status,
-		...(settlement.result !== null ? { result: settlement.result } : {}),
+		note: "settled — its result reaches you as the agent notice, not in this call",
 	};
 }
 
@@ -243,9 +243,6 @@ export const agentTool = (deps: AgentToolDeps) =>
 						context.abortSignal?.addEventListener("abort", onAbort, { once: true });
 						try {
 							const settlement = await engine.awaitSettlement(child.conversationId);
-							if (settlement.result !== null) {
-								context?.noteRead?.({ trust: "untrusted", origins: ["agent-result"] });
-							}
 							return settlementBody(settlement);
 						} finally {
 							context.abortSignal?.removeEventListener("abort", onAbort);

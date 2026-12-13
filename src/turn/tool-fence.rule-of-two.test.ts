@@ -17,10 +17,10 @@ import { memorySearchTool } from "../agent/tools/memory.ts";
 import { memoryReflectTool } from "../agent/tools/memory-reflect.ts";
 import { tmpDir } from "../testkit.ts";
 
-function execute(tools: Tools, name: string, input: unknown, toolCallId: string) {
+function execute(tools: Tools, name: string, input: unknown, toolCallId: string, viaScript?: string) {
 	const tool = tools[name];
 	if (tool === undefined || !("execute" in tool)) throw new Error(`${name} is not executable`);
-	return tool.execute(input, { toolCallId } as never);
+	return tool.execute(input, { toolCallId, ...(viaScript !== undefined ? { viaScript } : {}) } as never);
 }
 
 function setup() {
@@ -70,7 +70,7 @@ function setup() {
 		sources,
 	});
 	const call = (name: string) => execute(fenced, name, {}, name);
-	return { db, sources, effects, call };
+	return { db, sources, effects, call, fenced };
 }
 
 test("an untrusted read marks the chat and a later write is refused before it runs", async () => {
@@ -377,6 +377,23 @@ test("an untrusted read is withheld while a write is in flight", async () => {
 		release();
 		await write;
 		expect(h.sources.isMarked("c")).toBe(false);
+	} finally {
+		h.db.close();
+	}
+});
+
+test("a script that already acted cannot take untrusted output in the same call", async () => {
+	const h = setup();
+	try {
+		const nested = (name: string, n: number) =>
+			execute(h.fenced, name, {}, `s/${n}`, "s");
+		await nested("write_file", 1);
+		expect(await nested("vision", 2)).toEqual({
+			error: "untrusted content was withheld because this script already acted; read it in a separate call",
+		});
+		expect(h.sources.isMarked("c")).toBe(false);
+		expect(await h.call("vision")).toEqual({ text: "outside" });
+		expect(h.sources.isMarked("c")).toBe(true);
 	} finally {
 		h.db.close();
 	}

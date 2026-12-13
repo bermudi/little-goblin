@@ -333,7 +333,7 @@ export const noteTool = (deps: NoteToolDeps) =>
 								expectedRev: input.rev,
 							},
 						);
-						recordNoteSource(note, deps, prior ?? undefined);
+						recordNoteSource(note, deps, input.title === undefined ? prior ?? undefined : undefined);
 						return { note: noteView(note, deps, chatBot) };
 					}
 					case "replace_range": {

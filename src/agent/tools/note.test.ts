@@ -83,8 +83,7 @@ describe("note tool actions", () => {
 					action: "replace",
 					id,
 					rev: 1,
-					title: "Renamed",
-					body: "outside source",
+					body: "new body, kept title",
 				}),
 			},
 		] as const;
@@ -99,6 +98,22 @@ describe("note tool actions", () => {
 				body: updated.body,
 			}))).toEqual({ trust: "untrusted", origins: ["unknown"] });
 		}
+		store.close();
+	});
+
+	test("a full note replacement takes the clean writer's trust", async () => {
+		const { deps, store } = setup();
+		const sources = openSources(store.db);
+		const tool = noteTool({ ...deps, sources });
+		const note = deps.notes.create({ title: "Outside", body: "outside source" }, "app");
+		await exec(tool, { action: "replace", id: note.id, rev: 1, title: "zzzz", body: "yyyy" });
+		const updated = deps.notes.get(note.id)!;
+		expect(sources.lookup("note", note.id, JSON.stringify({
+			id: updated.id,
+			title: updated.title,
+			rev: updated.rev,
+			body: updated.body,
+		}))).toEqual({ trust: "trusted", origins: [] });
 		store.close();
 	});
 

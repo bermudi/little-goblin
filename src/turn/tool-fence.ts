@@ -40,6 +40,7 @@ export function fenceTools(opts: {
 	};
 	let actionsInFlight = 0;
 	const hostBashCallIds = new Set<string>();
+	const actedScripts = new Set<string>();
 	const refuse = (name: string, options: ToolCallContext, message: string) => {
 		const value = { error: message };
 		if (journal !== undefined && runId !== undefined) {
@@ -134,15 +135,24 @@ export function fenceTools(opts: {
 					"untrusted content was withheld because an action is in flight; re-issue after it ends",
 				);
 			}
+			if (options.viaScript !== undefined && actedScripts.has(options.viaScript)) {
+				return refuse(
+					name,
+					options,
+					"untrusted content was withheld because this script already acted; read it in a separate call",
+				);
+			}
 			opts.sources.markConversation(convId, [`tool:${name}`]);
 		}
 		const trackedAction = rule.acts && !nestedCommand;
+		if (trackedAction && options.viaScript !== undefined) actedScripts.add(options.viaScript);
 		const hostBash = name === "bash";
 		if (trackedAction) actionsInFlight++;
 		if (hostBash) hostBashCallIds.add(options.toolCallId);
 		const release = () => {
 			if (trackedAction) actionsInFlight--;
 			if (hostBash) hostBashCallIds.delete(options.toolCallId);
+			actedScripts.delete(options.toolCallId);
 		};
 		let result: ReturnType<typeof execute>;
 		try {
@@ -163,6 +173,10 @@ export function fenceTools(opts: {
 				if (!nestedCommand && actionsInFlight > (trackedAction ? 1 : 0)) {
 					value = {
 						error: "untrusted content was withheld because an action is in flight; re-issue after it ends",
+					};
+				} else if (options.viaScript !== undefined && actedScripts.has(options.viaScript)) {
+					value = {
+						error: "untrusted content was withheld because this script already acted; read it in a separate call",
 					};
 				}
 			}

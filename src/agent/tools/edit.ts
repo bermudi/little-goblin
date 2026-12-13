@@ -8,7 +8,7 @@ import { readTextFile } from "./read.ts";
 export const editFileTool = (
 	cwd: string,
 	onWrite?: (abs: string) => void,
-	recordSource?: (abs: string, content: string) => void,
+	recordSource?: (abs: string, content: string, priorContent?: string) => void,
 ) =>
 	defineTool({
 		description:
@@ -41,9 +41,13 @@ export const editFileTool = (
 			const next = replace_all
 				? text.split(old_string).join(new_string)
 				: text.replace(old_string, () => new_string);
+			const preserved = replace_all
+				? text.split(old_string).join("")
+				: text.slice(0, text.indexOf(old_string)) +
+					text.slice(text.indexOf(old_string) + old_string.length);
 			durableWriteFile(file, next);
 			onWrite?.(target);
-			recordSource?.(file, next);
+			recordSource?.(file, next, preserved.length > 0 ? text : undefined);
 			return { path: file, replaced: replace_all ? count : 1 };
 		},
 	});

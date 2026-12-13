@@ -120,6 +120,22 @@ test("Rule of Two classifications distinguish reads, lookups, actions, and inval
 		read: "untrusted",
 		acts: true,
 	});
+	expect(policyOf("sandbox").rule({ action: "exec" })).toEqual({
+		read: "untrusted",
+		acts: true,
+	});
+	expect(policyOf("sandbox").rule({ action: "import" })).toEqual({
+		read: "none",
+		acts: true,
+	});
+	expect(policyOf("watch").rule({ action: "add", at: "2026-12-13T00:00:00Z" })).toEqual({
+		read: "none",
+		acts: true,
+	});
+	expect(policyOf("watch").rule({ action: "add", pr: { repository: "org/repo", number: 1 } })).toEqual({
+		read: "untrusted",
+		acts: true,
+	});
 	expect(policyOf("delegate").rule({ action: "read" })).toEqual({
 		read: "untrusted",
 		acts: false,
@@ -200,14 +216,12 @@ test("every action value in each multi-action policy has a bounded classificatio
 	for (const { tool, actions } of cases) {
 		for (const action of actions) {
 			const input = { action };
-			const policy = policyOf(tool);
-			const rule = policy.rule(input);
-			expect(
-				rule.acts &&
-					rule.read === "untrusted" &&
-					!policy.mixedBounded(input),
-				`${tool}.${action} must not be refused as an unbounded mixed call`,
-			).toBe(false);
+			const rule = policyOf(tool).rule(input);
+			const shouldBeMixed =
+				(tool === "watch" && action === "add") ||
+				(tool === "sandbox" && action === "exec");
+			expect(rule.read === "untrusted" && rule.acts, `${tool}.${action} classification`)
+				.toBe(shouldBeMixed);
 		}
 	}
 	for (const action of ["start", "send", "answer", "stop"]) {

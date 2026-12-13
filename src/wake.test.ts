@@ -292,7 +292,6 @@ test(`${make === sdkScript ? "ai-sdk" : "claude-code"}: background app turn pers
 			guestSandbox: false,
 			guestChannel: true,
 			rule: () => ({ read: "none", acts: false }),
-			mixedBounded: () => true,
 		}),
 		buildStep: () => model.step(),
 	});

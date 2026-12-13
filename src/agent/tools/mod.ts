@@ -179,13 +179,18 @@ export function makeTools(options: MakeToolsOptions): Tools {
 	const conversationForWrites = options.conversationId;
 	const recordFileWrite = sourcesForWrites === undefined || conversationForWrites === undefined
 		? undefined
-		: (abs: string, content: string) => {
-				sourcesForWrites.recordWrite(
-					"file",
-					realpathSync(abs),
-					content,
-					conversationForWrites,
-				);
+		: (abs: string, content: string, priorContent?: string) => {
+				if (priorContent === undefined) {
+					sourcesForWrites.recordWrite("file", realpathSync(abs), content, conversationForWrites);
+				} else {
+					sourcesForWrites.recordPartialWrite(
+						"file",
+						realpathSync(abs),
+						content,
+						priorContent,
+						conversationForWrites,
+					);
+				}
 			};
 	return {
 		...(legacyFileTools

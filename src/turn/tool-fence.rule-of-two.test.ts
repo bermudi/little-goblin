@@ -499,7 +499,7 @@ test("a computer child can observe once but marked act and launch are refused", 
 	}
 });
 
-test("bounded mixed remote tools run once on a clean chat and mark before returning", async () => {
+test("remote vision and transcription are refused before execution", async () => {
 	for (const name of ["vision", "transcribe"] as const) {
 		const h = setup();
 		try {
@@ -524,9 +524,9 @@ test("bounded mixed remote tools run once on a clean chat and mark before return
 				sources: h.sources,
 			});
 			expect(await execute(tools, name, {}, name))
-				.toMatchObject({ result: "outside result" });
-			expect(executed).toBe(1);
-			expect(h.sources.isMarked("c")).toBe(true);
+				.toMatchObject({ error: expect.stringContaining("can't be bounded") });
+			expect(executed).toBe(0);
+			expect(h.sources.isMarked("c")).toBe(false);
 		} finally {
 			h.db.close();
 		}
@@ -617,10 +617,11 @@ test("an unbounded mixed tool is refused with the operator-do-it result", async 
 	}
 });
 
-test("time watches are bounded actions; PR baselines mark before fetching", async () => {
+test("time watches remain actions; watches with outside baselines are refused", async () => {
 	const h = setup();
 	try {
 		let added = 0;
+		let prReads = 0;
 		const watch = watchTool({
 			watches: {
 				add: (input: { at?: string; reason: string }) => ({ id: ++added, ...input }),
@@ -630,7 +631,7 @@ test("time watches are bounded actions; PR baselines mark before fetching", asyn
 			conversationId: "c",
 			showThread: async () => null,
 			readPr: async () => {
-				expect(h.sources.isMarked("c")).toBe(true);
+				prReads++;
 				return { state: "OPEN", headSha: "abc", checks: [] };
 			},
 			now: () => new Date("2026-12-12T00:00:00Z"),
@@ -653,8 +654,16 @@ test("time watches are bounded actions; PR baselines mark before fetching", asyn
 			action: "add",
 			pr: { repository: "org/repo", number: 1 },
 			reason: "watch checks",
-		}, "pr")).toMatchObject({ target: { kind: "pr" } });
-		expect(h.sources.isMarked("c")).toBe(true);
+		}, "pr")).toMatchObject({ error: expect.stringContaining("can't be bounded") });
+		expect(added).toBe(1);
+		expect(prReads).toBe(0);
+		expect(h.sources.isMarked("c")).toBe(false);
+		expect(await execute(tools, "watch", {
+			action: "add",
+			at: "2026-12-14T00:00:00Z",
+			reason: "later",
+		}, "time-after-pr")).toMatchObject({ target: { kind: "time" } });
+		h.sources.markConversation("c", ["prior-read"]);
 		expect(await execute(tools, "watch", {
 			action: "add",
 			at: "2026-12-14T00:00:00Z",
@@ -663,6 +672,37 @@ test("time watches are bounded actions; PR baselines mark before fetching", asyn
 			error: expect.stringContaining("needs the operator's approval"),
 		});
 		expect(added).toBe(2);
+	} finally {
+		h.db.close();
+	}
+});
+
+test("sandbox exec is refused before execution as an unbounded mixed call", async () => {
+	const h = setup();
+	try {
+		let executed = 0;
+		const tools = fenceTools({
+			tools: {
+				sandbox: defineTool({
+					description: "sandbox",
+					input: z.object({ action: z.string() }),
+					execute: (_input, context) => {
+						executed++;
+						context.noteRead?.({ trust: "untrusted", origins: ["sandbox"] });
+						return { output: "outside" };
+					},
+				}),
+			},
+			convId: "c",
+			epoch: 1,
+			journal: undefined,
+			checkAuthority: () => {},
+			sources: h.sources,
+		});
+		expect(await execute(tools, "sandbox", { action: "exec" }, "sandbox"))
+			.toMatchObject({ error: expect.stringContaining("can't be bounded") });
+		expect(executed).toBe(0);
+		expect(h.sources.isMarked("c")).toBe(false);
 	} finally {
 		h.db.close();
 	}

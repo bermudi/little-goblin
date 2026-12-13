@@ -13,7 +13,7 @@ function database(): Database {
 		)
 	`);
 	db.run("CREATE TABLE events (conversation_id TEXT, seq INTEGER)");
-	db.run("INSERT INTO conversations(id, sources_tracked) VALUES ('clean', 1), ('legacy', 0)");
+	db.run("INSERT INTO conversations(id, sources_tracked) VALUES ('clean', 1), ('legacy', 0), ('outside', 1)");
 	ensureSourcesSchema(db);
 	return db;
 }
@@ -56,6 +56,39 @@ describe("source records", () => {
 				origins: ["unknown"],
 			});
 			expect(sources.historyTrusted("legacy", 1)).toBe(false);
+		} finally {
+			db.close();
+		}
+	});
+
+	test("partial writes inherit prior trust and combine source origins", () => {
+		const db = database();
+		try {
+			const sources = openSources(db);
+			sources.recordPartialWrite("file", "/tmp/unknown.txt", "outside plus local", "outside", "clean");
+			expect(sources.lookup("file", "/tmp/unknown.txt", "outside plus local")).toEqual({
+				trust: "untrusted",
+				origins: ["unknown"],
+			});
+			sources.markConversation("outside", ["mail"]);
+			sources.recordWrite("note", "n1", "untrusted old note", "outside");
+			sources.recordPartialWrite("note", "n1", "untrusted old note plus local", "untrusted old note", "clean");
+			expect(sources.lookup("note", "n1", "untrusted old note plus local")).toEqual({
+				trust: "untrusted",
+				origins: ["mail"],
+			});
+			sources.recordReviewed("file", "/tmp/trusted.txt", "trusted old");
+			sources.recordPartialWrite("file", "/tmp/trusted.txt", "trusted old plus local", "trusted old", "clean");
+			expect(sources.lookup("file", "/tmp/trusted.txt", "trusted old plus local")).toEqual({
+				trust: "trusted",
+				origins: ["operator-review"],
+			});
+			sources.markConversation("clean", ["mail"]);
+			sources.recordPartialWrite("file", "/tmp/trusted.txt", "trusted old plus remote", "trusted old", "clean");
+			expect(sources.lookup("file", "/tmp/trusted.txt", "trusted old plus remote")).toEqual({
+				trust: "untrusted",
+				origins: ["operator-review", "mail"],
+			});
 		} finally {
 			db.close();
 		}

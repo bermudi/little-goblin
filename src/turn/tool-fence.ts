@@ -76,7 +76,7 @@ export function fenceTools(opts: {
 			!nestedCommand &&
 			rule.acts &&
 			rule.read === "untrusted" &&
-			!policy.mixedBounded(input, policyContext)
+			name !== "bash"
 		) {
 			return refuse(
 				name,

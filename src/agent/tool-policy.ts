@@ -28,7 +28,6 @@ export interface ToolPolicy {
 	// Mounted on guest-channel turns for a non-sandbox persona.
 	guestChannel: boolean;
 	rule(input: unknown, context?: ToolPolicyContext): ToolRule;
-	mixedBounded(input: unknown, context?: ToolPolicyContext): boolean;
 }
 
 export interface ToolRule {
@@ -48,10 +47,6 @@ const actionRule = (
 	const parsed = actionInput.safeParse(input);
 	return parsed.success ? (actions[parsed.data.action] ?? fallback) : FAIL_CLOSED;
 };
-const mixedBounded = (input: unknown): boolean => {
-	const parsed = actionInput.safeParse(input);
-	return parsed.success && parsed.data.action === "add";
-};
 const sourceLookup: ToolRule = { read: "lookup", acts: false };
 const untrustedRead: ToolRule = { read: "untrusted", acts: false };
 const action: ToolRule = { read: "none", acts: true };
@@ -66,7 +61,6 @@ export const CONSERVATIVE_POLICY: ToolPolicy = {
 	guestSandbox: false,
 	guestChannel: false,
 	rule: () => FAIL_CLOSED,
-	mixedBounded: () => false,
 };
 
 const BASE: ToolPolicy = {
@@ -78,7 +72,6 @@ const BASE: ToolPolicy = {
 	guestSandbox: false,
 	guestChannel: true,
 	rule: () => FAIL_CLOSED,
-	mixedBounded: () => false,
 };
 
 const P = (over: Partial<ToolPolicy>): ToolPolicy => ({ ...BASE, ...over });
@@ -125,17 +118,15 @@ export const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
 	edit_file: P({ scriptable: true, rule: fixedRule(action) }),
 	bash: P({
 		scriptable: true, composes: true,
-		rule: fixedRule(boundedOutsideAction), mixedBounded: () => true,
+		rule: fixedRule(boundedOutsideAction),
 	}),
 	speak: P({ guestChannel: false, command: true, rule: fixedRule(action) }),
 	transcribe: P({
 		scriptable: true, command: true,
 		rule: (_input, context) => ({ read: "untrusted", acts: context?.destination !== "local" }),
-		mixedBounded: (_input, context) => context?.destination === "remote",
 	}),
 	vision: P({
 		rule: (_input, context) => ({ read: "untrusted", acts: context?.destination !== "local" }),
-		mixedBounded: (_input, context) => context?.destination === "remote",
 	}),
 	generate_image: P({ guestChannel: false, rule: fixedRule(action) }),
 	program: P({
@@ -167,7 +158,6 @@ export const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
 			}
 			return FAIL_CLOSED;
 		},
-		mixedBounded,
 	}),
 	post: P({ guestChannel: false, command: true, rule: fixedRule(action) }),
 	delegate: P({
@@ -223,7 +213,13 @@ export const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
 	}),
 	sandbox: P({
 		scriptable: true,
-		rule: actionRule({ exec: action, import: action, export: action, network: action, reset: action }),
+		rule: actionRule({
+			exec: boundedOutsideAction,
+			import: action,
+			export: action,
+			network: action,
+			reset: action,
+		}),
 	}),
 	desktop: P({
 		guestChannel: false,

@@ -202,8 +202,18 @@ function noteView(n: Note, deps: NoteToolDeps, chatBot: string): Record<string, 
 	return { id: n.id, title: n.title, rev: n.rev, ...ownerFields(n, deps, chatBot), updated: n.updatedAt };
 }
 
-function recordNoteSource(note: Note, deps: NoteToolDeps): void {
-	deps.sources?.recordWrite("note", note.id, noteSourceBytes(note), deps.conversation);
+function recordNoteSource(note: Note, deps: NoteToolDeps, prior?: Note): void {
+	if (prior === undefined) {
+		deps.sources?.recordWrite("note", note.id, noteSourceBytes(note), deps.conversation);
+		return;
+	}
+	deps.sources?.recordPartialWrite(
+		"note",
+		note.id,
+		noteSourceBytes(note),
+		noteSourceBytes(prior),
+		deps.conversation,
+	);
 }
 
 function unavailable(id: string): { error: string } {
@@ -303,11 +313,13 @@ export const noteTool = (deps: NoteToolDeps) =>
 						return { note: noteView(note, deps, chatBot), created: true };
 					}
 					case "append": {
+						const prior = deps.notes.get(input.id);
 						const note = deps.notes.append(input.id, input.text, "agent", deps.conversation, message);
-						recordNoteSource(note, deps);
+						recordNoteSource(note, deps, prior ?? undefined);
 						return { note: noteView(note, deps, chatBot) };
 					}
 					case "replace": {
+						const prior = deps.notes.get(input.id);
 						const note = deps.notes.write(
 							input.id,
 							{
@@ -321,12 +333,13 @@ export const noteTool = (deps: NoteToolDeps) =>
 								expectedRev: input.rev,
 							},
 						);
-						recordNoteSource(note, deps);
+						recordNoteSource(note, deps, prior ?? undefined);
 						return { note: noteView(note, deps, chatBot) };
 					}
 					case "replace_range": {
+						const prior = deps.notes.get(input.id);
 						const note = deps.notes.replaceRanges(input.id, input.edits, deps.conversation, message);
-						recordNoteSource(note, deps);
+						recordNoteSource(note, deps, prior ?? undefined);
 						return { note: noteView(note, deps, chatBot) };
 					}
 					case "history":

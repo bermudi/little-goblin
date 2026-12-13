@@ -459,7 +459,6 @@ const runtimeFixturePolicy: ToolPolicy = {
 	guestSandbox: false,
 	guestChannel: true,
 	rule: () => ({ read: "none", acts: false }),
-	mixedBounded: () => true,
 };
 
 function heldText(script: ScriptedModel, text: string) {

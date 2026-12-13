@@ -54,6 +54,13 @@ export interface SourceStore {
 		bytes: Uint8Array | string,
 		conversationId: string,
 	): void;
+	recordPartialWrite(
+		kind: SourceKind,
+		key: string,
+		bytes: Uint8Array | string,
+		priorBytes: Uint8Array | string,
+		conversationId: string,
+	): void;
 	recordReviewed(kind: SourceKind, key: string, bytes: Uint8Array | string): void;
 	lookup(kind: SourceKind, key: string, bytes: Uint8Array | string): SourceLookup;
 	lookupKey(kind: SourceKind, key: string): SourceLookup;
@@ -94,6 +101,14 @@ export function openSources(db: Database): SourceStore {
 	);
 	const select = db.query<{ trust: string; origins: string }, [string, string, string]>(
 		"SELECT trust, origins FROM source_records WHERE kind = ? AND key = ? AND sha256 = ?",
+	);
+	const insertDerived = db.query(
+		`INSERT INTO source_records(kind, key, sha256, trust, origins, conversation)
+		 VALUES (?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(kind, key, sha256) DO UPDATE SET
+			trust = CASE WHEN source_records.trust = 'untrusted' THEN 'untrusted' ELSE excluded.trust END,
+			origins = excluded.origins,
+			conversation = COALESCE(source_records.conversation, excluded.conversation)`,
 	);
 	const selectKey = db.query<{ trust: string; origins: string }, [string, string]>(
 		"SELECT trust, origins FROM source_records WHERE kind = ? AND key = ? ORDER BY created_at DESC",
@@ -143,6 +158,50 @@ export function openSources(db: Database): SourceStore {
 			const digest = sha256(bytes);
 			const trust: SourceTrust = marked ? "untrusted" : "trusted";
 			insert.run(
+				parsedKind,
+				key,
+				digest,
+				trust,
+				JSON.stringify(origins),
+				conversationId,
+			);
+			log.info("source record written", { kind: parsedKind, key, sha256: digest, trust, origins });
+		},
+		recordPartialWrite(kind, key, bytes, priorBytes, conversationId) {
+			const parsedKind = sourceKindSchema.parse(kind);
+			const priorRow = select.get(parsedKind, key, sha256(priorBytes));
+			const prior = priorRow === null || priorRow === undefined
+				? { trust: "untrusted" as const, origins: ["unknown"] }
+				: {
+					trust: trustSchema.parse(priorRow.trust),
+					origins: originArray.parse(JSON.parse(priorRow.origins)),
+				};
+			const markRow = getMark.get(conversationId);
+			if (markRow === null || markRow === undefined) {
+				throw new Error(`conversation not found: ${conversationId}`);
+			}
+			const marked = markRow.outside_mark_seq !== null;
+			const row = getOrigins.get(conversationId);
+			if (row === null || row === undefined) throw new Error(`conversation not found: ${conversationId}`);
+			const writerOrigins = marked && row.outside_mark_origins !== null
+				? originArray.parse(JSON.parse(row.outside_mark_origins))
+				: [];
+			const digest = sha256(bytes);
+			const existing = select.get(parsedKind, key, digest);
+			const existingRecord = existing === null || existing === undefined
+				? { trust: "trusted" as const, origins: [] }
+				: { trust: trustSchema.parse(existing.trust), origins: originArray.parse(JSON.parse(existing.origins)) };
+			const trust: SourceTrust = prior.trust === "trusted" && !marked && existingRecord.trust === "trusted"
+				? "trusted"
+				: "untrusted";
+			const collectedOrigins = [
+				...prior.origins,
+				...writerOrigins,
+				...existingRecord.origins,
+			];
+			if (trust === "untrusted" && collectedOrigins.length === 0) collectedOrigins.push("unknown");
+			const origins = boundedOrigins(collectedOrigins);
+			insertDerived.run(
 				parsedKind,
 				key,
 				digest,

@@ -22,6 +22,7 @@ function setup(): {
 	const home = useHome("goblin-notetool-");
 	mkdirSync(join(home, "state"), { recursive: true });
 	const store = openStore(join(home, "state", "goblin.sqlite"));
+	store.resolve(appAddress("c1"), home);
 	const notes = openNotes(store);
 	const deps: NoteToolDeps = { notes, conversation: "app/c1" };
 	return { tool: noteTool(deps), deps, store };
@@ -56,6 +57,51 @@ describe("note tool input schema", () => {
 });
 
 describe("note tool actions", () => {
+	test("partial note writes retain the prior revision's trust", async () => {
+		const { deps, store } = setup();
+		const sources = openSources(store.db);
+		const tool = noteTool({ ...deps, sources });
+		const cases = [
+			{
+				action: "append",
+				body: "outside source",
+				input: (id: string) => ({ action: "append", id, text: " plus new text" }),
+			},
+			{
+				action: "replace_range",
+				body: "outside source",
+				input: (id: string) => ({
+					action: "replace_range",
+					id,
+					edits: [{ start: 0, end: 7, expected: "outside", text: "external" }],
+				}),
+			},
+			{
+				action: "replace",
+				body: "outside source",
+				input: (id: string) => ({
+					action: "replace",
+					id,
+					rev: 1,
+					title: "Renamed",
+					body: "outside source",
+				}),
+			},
+		] as const;
+		for (const item of cases) {
+			const note = deps.notes.create({ title: "Outside", body: item.body }, "app");
+			await exec(tool, item.input(note.id));
+			const updated = deps.notes.get(note.id)!;
+			expect(sources.lookup("note", note.id, JSON.stringify({
+				id: updated.id,
+				title: updated.title,
+				rev: updated.rev,
+				body: updated.body,
+			}))).toEqual({ trust: "untrusted", origins: ["unknown"] });
+		}
+		store.close();
+	});
+
 	test("a changed app revision is unknown even when its body is unchanged", async () => {
 		const { deps, store } = setup();
 		const sources = openSources(store.db);

@@ -95,7 +95,8 @@ export function normalizeGithubSkillUrl(raw: string): GithubSkillSource | null {
 		return null;
 	}
 	if (url.protocol !== "https:") return null;
-	const head = url.pathname.split("#")[0]!.split("?")[0]!;
+	const [noHash = ""] = url.pathname.split("#");
+	const [head = ""] = noHash.split("?");
 	const segments = cleanSegments(head);
 	if (segments === null || segments.length < 2) return null;
 	const [owner, repo] = segments as [string, string];
@@ -510,7 +511,7 @@ function preflight(entries: TarEntry[], source: GithubSkillSource): Preflight {
 		if (e.path.startsWith("/")) {
 			throw new SkillFetchError(`absolute path in tarball: ${e.path.slice(0, 80)}`, "invalid");
 		}
-		const top = e.path.split("/")[0]!;
+		const [top = ""] = e.path.split("/");
 		if (!safeSegment(top)) {
 			throw new SkillFetchError(
 				`unsafe top-level entry in tarball: ${top.slice(0, 80)}`,
@@ -525,7 +526,8 @@ function preflight(entries: TarEntry[], source: GithubSkillSource): Preflight {
 			);
 		}
 	}
-	const member = prefix! + (source.dir === "" ? "" : `/${source.dir}`);
+	if (prefix === null) throw new SkillFetchError("tarball has no entries", "invalid");
+	const member = prefix + (source.dir === "" ? "" : `/${source.dir}`);
 
 	let declaredSkillBytes = 0;
 	let declaredFiles = 0;
@@ -596,7 +598,7 @@ function preflight(entries: TarEntry[], source: GithubSkillSource): Preflight {
 		);
 	}
 	return {
-		prefix: prefix!,
+		prefix,
 		member,
 		declaredSkillBytes,
 		declaredFiles,
@@ -814,11 +816,12 @@ async function sizeCapped(
 			}
 			if (signal.aborted) throw deadline;
 			if (done) break;
-			total += value!.byteLength;
+			if (value === undefined) continue;
+			total += value.byteLength;
 			if (total > cap) {
 				throw new SkillFetchError(`download exceeds the ${cap}-byte cap`, "oversized");
 			}
-			chunks.push(value!);
+			chunks.push(value);
 		}
 	} finally {
 		signal.removeEventListener("abort", onAbort);

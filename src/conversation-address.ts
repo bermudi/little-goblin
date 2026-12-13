@@ -60,13 +60,25 @@ export function parseAddress(id: string): ParsedAddress | null {
 		return appId.success ? { kind: "app", appId: appId.data, chatId: 0, threadId: 0 } : null;
 	}
 	const rolling = coordsOf(rollingDmIdRe.exec(id));
-	if (rolling !== null) return { kind: "rolling", chatId: rolling[0]!, ordinal: rolling[1]! };
+	if (rolling !== null) {
+		const [chatId, ordinal] = rolling;
+		if (chatId !== undefined && ordinal !== undefined) return { kind: "rolling", chatId, ordinal };
+	}
 	const dm = coordsOf(dmIdRe.exec(id));
-	if (dm !== null) return { kind: "dm", chatId: dm[0]! };
+	if (dm !== null) {
+		const [chatId] = dm;
+		if (chatId !== undefined) return { kind: "dm", chatId };
+	}
 	const topic = coordsOf(topicIdRe.exec(id));
-	if (topic !== null) return { kind: "topic", chatId: topic[0]!, threadId: topic[1]! };
+	if (topic !== null) {
+		const [chatId, threadId] = topic;
+		if (chatId !== undefined && threadId !== undefined) return { kind: "topic", chatId, threadId };
+	}
 	const guest = coordsOf(guestIdRe.exec(id));
-	if (guest !== null) return { kind: "guest", chatId: guest[0]!, userId: guest[1]! };
+	if (guest !== null) {
+		const [chatId, userId] = guest;
+		if (chatId !== undefined && userId !== undefined) return { kind: "guest", chatId, userId };
+	}
 	return null;
 }
 

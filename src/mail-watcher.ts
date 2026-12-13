@@ -149,23 +149,37 @@ async function planPolls(
 	}
 	ordered.sort((a, b) => compareHistoryIds(a.cursor, b.cursor));
 	for (let i = 0; i < ordered.length; ) {
-		const { cursor } = ordered[i]!;
+		const head = ordered[i];
+		if (head === undefined) break;
+		const { cursor } = head;
 		let end = i + 1;
-		while (end < ordered.length && compareHistoryIds(ordered[end]!.cursor, cursor) === 0) end++;
+		while (end < ordered.length) {
+			const next = ordered[end];
+			if (next === undefined || compareHistoryIds(next.cursor, cursor) !== 0) break;
+			end++;
+		}
 		try {
 			const history = await gmail.history(cursor);
 			for (let j = i; j < ordered.length; j++) {
-				polls.set(ordered[j]!.program, { kind: "history", history });
+				const entry = ordered[j];
+				if (entry !== undefined) polls.set(entry.program, { kind: "history", history });
 			}
 			break;
 		} catch (err) {
 			const poll: Poll =
 				err instanceof HistoryExpiredError ? { kind: "expired" } : { kind: "failed", error: err };
-			for (let j = i; j < end; j++) polls.set(ordered[j]!.program, poll);
+			for (let j = i; j < end; j++) {
+				const entry = ordered[j];
+				if (entry !== undefined) polls.set(entry.program, poll);
+			}
 		}
 		i = end;
 	}
-	return programs.map((program) => ({ program, poll: polls.get(program)! }));
+	return programs.map((program) => {
+		const poll = polls.get(program);
+		if (poll === undefined) throw new Error(`mail watcher: no poll planned for program ${program.id}`);
+		return { program, poll };
+	});
 }
 
 async function check(
@@ -176,7 +190,8 @@ async function check(
 	poll: Poll,
 	now: Date,
 ): Promise<void> {
-	const filter = program.mailFilter!;
+	const filter = program.mailFilter;
+	if (filter === null) return;
 	try {
 		if (poll.kind === "baseline") {
 			// New filter: baseline at the current head — the mailbox's
@@ -216,7 +231,9 @@ async function check(
 			await failed(deps, failing, program, poll.error);
 			return;
 		}
-		const { hits, historyId } = await gmail.matches(poll.history, filter, program.mailHistoryId!);
+		const storedCursor = program.mailHistoryId;
+		if (storedCursor === null) return;
+		const { hits, historyId } = await gmail.matches(poll.history, filter, storedCursor);
 		// The row can change while the poll is in flight — a disable,
 		// delete, or filter edit that landed mid-poll wins over this
 		// poll's snapshot. A stale charter must not fire, and

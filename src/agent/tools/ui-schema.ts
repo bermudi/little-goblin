@@ -89,7 +89,10 @@ const chartProps = z
 	.refine((c) => c.series.every((s) => s.values.length === c.x.length), {
 		message: "every series must have exactly one value per x label",
 	})
-	.refine((c) => c.kind !== "pie" || c.series[0]!.values.every((v) => v >= 0), {
+	.refine((c) => {
+		const first = c.series[0];
+		return c.kind !== "pie" || (first !== undefined && first.values.every((v) => v >= 0));
+	}, {
 		message: "pie slices need non-negative values",
 	});
 
@@ -335,7 +338,9 @@ export const uiInputSchema = z
 			const seen = new Set<string>([id]);
 			let cur = id;
 			while (parentOf.has(cur)) {
-				cur = parentOf.get(cur)!;
+				const parent = parentOf.get(cur);
+				if (parent === undefined) break;
+				cur = parent;
 				if (seen.has(cur)) {
 					ctx.addIssue({
 						code: "custom",
@@ -487,7 +492,9 @@ function inferType(
 	const min = Math.min(...qualifying.map((q) => q.c.keys.length));
 	const best = qualifying.filter((q) => q.c.keys.length === min);
 	if (best.length !== 1) return null;
-	return { type: best[0]!.c.type, props: best[0]!.prepared };
+	const only = best[0];
+	if (only === undefined) return null;
+	return { type: only.c.type, props: only.prepared };
 }
 
 export function normalizeUiInput(
@@ -595,7 +602,10 @@ export function normalizeUiInput(
 
 		elements[id] = el;
 	};
-	for (let i = 0; i < queue.length; i++) process(queue[i]!);
+	for (let i = 0; i < queue.length; i++) {
+		const item = queue[i];
+		if (item !== undefined) process(item);
+	}
 
 	// A root-shaped "root" entry inside the map is the misplaced root
 	// pointer — a string or string array can never be an element.
@@ -621,9 +631,10 @@ export function normalizeUiInput(
 			for (const c of el.children) if (typeof c === "string") referenced.add(c);
 		}
 		const orphans = Object.keys(elements).filter((id) => !referenced.has(id));
-		if (orphans.length === 1) {
-			out.root = orphans[0]!;
-			report.inferredRoot = orphans[0]!;
+		const orphan = orphans[0];
+		if (orphans.length === 1 && orphan !== undefined) {
+			out.root = orphan;
+			report.inferredRoot = orphan;
 		}
 	}
 
@@ -632,7 +643,8 @@ export function normalizeUiInput(
 		const reach = new Set<string>();
 		const todo = typeof out.root === "string" ? [out.root] : [...out.root];
 		while (todo.length > 0) {
-			const id = todo.pop()!;
+			const id = todo.pop();
+			if (id === undefined) break;
 			if (reach.has(id)) continue;
 			reach.add(id);
 			const el = Object.hasOwn(elements, id) ? elements[id] : undefined;

@@ -91,9 +91,8 @@ export function SettingsModels({ ctx }: { ctx: SettingsCtx }) {
 		const j = i + d;
 		if (i < 0 || j < 0 || j >= disp.length) return;
 		const next = disp.slice();
-		const swapped = next[j];
-		if (swapped === undefined) return;
-		next[i] = swapped;
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- j is bounds-checked above and i comes from indexOf
+		next[i] = next[j]!;
 		next[j] = ref;
 		const queue = [...next];
 		patchDraft({
@@ -108,8 +107,8 @@ export function SettingsModels({ ctx }: { ctx: SettingsCtx }) {
 		// Segment edge: favorites reorder favorites; the rest reorders the
 		// rest. Crossing the boundary would silently restar/reorder.
 		if (Math.min(i, j) < favCount !== Math.max(i, j) < favCount) return;
-		const ref = ordered[i];
-		if (ref === undefined) return;
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- i is a rendered row index and j = i + d is bounds-checked above
+		const ref = ordered[i]!;
 		if (isFav(ref)) {
 			moveFav(ref, d);
 			return;
@@ -117,10 +116,10 @@ export function SettingsModels({ ctx }: { ctx: SettingsCtx }) {
 		const favs = ordered.slice(0, favCount);
 		const rest = ordered.slice(favCount);
 		const k = i - favCount;
-		const swap = rest[k];
-		const shifted = rest[k + d];
-		if (swap === undefined || shifted === undefined) return;
-		rest[k] = shifted;
+		/* oxlint-disable typescript/no-non-null-assertion -- the segment check above keeps i and j in the same segment, so k and k + d are in bounds in rest */
+		const swap = rest[k]!;
+		rest[k] = rest[k + d]!;
+		/* oxlint-enable typescript/no-non-null-assertion */
 		rest[k + d] = swap;
 		setPicker([...favs, ...rest]);
 	};
@@ -387,9 +386,8 @@ export function SettingsModels({ ctx }: { ctx: SettingsCtx }) {
 						const j = i + d;
 						if (j < 0 || j >= draft.modelFallbacks.length) return;
 						const next = draft.modelFallbacks.slice();
-						const swapped = next[j];
-						if (swapped === undefined) return;
-						next[i] = swapped;
+						// oxlint-disable-next-line typescript/no-non-null-assertion -- j is bounds-checked above and i is the rendered row index
+						next[i] = next[j]!;
 						next[j] = f;
 						patchDraft({ modelFallbacks: next });
 					};

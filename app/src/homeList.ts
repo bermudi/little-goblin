@@ -242,9 +242,8 @@ function findOwners(
 			for (const cycleId of visiting.slice(cycleIndex)) {
 				owners.set(cycleId, { row: null, roll: null });
 			}
-			const owner = owners.get(id);
-			if (owner === undefined) throw new Error(`home list: no owner computed for conversation ${id}`);
-			return owner;
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- the loop just above sets an owner for id, which starts the slice
+			return owners.get(id)!;
 		}
 
 		visiting.push(id);

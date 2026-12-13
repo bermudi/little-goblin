@@ -130,16 +130,17 @@ export function mergeTranscript(
     const sameOrder =
       current.length === history.length &&
       current.every(
-        (m, i) => {
-          const h = history[i];
-          return h !== undefined && m.id === h.id && m.role === h.role;
-        },
+        // oxlint-disable-next-line typescript/no-non-null-assertion -- sameOrder has already checked current.length === history.length, so i is in bounds
+        (m, i) => m.id === history[i]!.id && m.role === history[i]!.role,
       );
     if (!sameOrder) return history;
-    const merged = current.map((message, i) => {
-      const h = history[i];
-      return h === undefined || JSON.stringify(message) === JSON.stringify(h) ? message : h;
-    });
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- sameOrder above proved the lengths equal and returned otherwise, so i is in bounds
+    const merged = current.map((message, i) =>
+      JSON.stringify(message) === JSON.stringify(history[i])
+        ? message
+        // oxlint-disable-next-line typescript/no-non-null-assertion -- i is in bounds (see the sameOrder length check above)
+        : history[i]!,
+    );
     return merged.every((message, i) => message === current[i])
       ? current
       : merged;
@@ -1393,9 +1394,8 @@ function Chat({
                         setSendFailure(null);
                         const lastUserIndex = messages.map((item) => item.role).lastIndexOf("user");
                         if (lastUserIndex < 0) return;
-                        const lastUser = messages[lastUserIndex];
-                        if (lastUser === undefined) return;
-                        follow.followReply(lastUser.id);
+                        // oxlint-disable-next-line typescript/no-non-null-assertion -- lastUserIndex is a found index (checked >= 0 just above), so it is in bounds
+                        follow.followReply(messages[lastUserIndex]!.id);
                         setMessages(messages.slice(0, lastUserIndex + 1));
                         turnStore.dispatch({ type: "send" });
                         void postChat({ retry: true }).catch((err: unknown) => {

@@ -36,11 +36,10 @@ function ServiceChain({
 		const j = i + d;
 		if (j < 0 || j >= entries.length) return;
 		const next = entries.slice();
-		const atI = entries[i];
-		const atJ = entries[j];
-		if (atI === undefined || atJ === undefined) return;
-		next[i] = atJ;
-		next[j] = atI;
+		/* oxlint-disable typescript/no-non-null-assertion -- j is bounds-checked above and i is the rendered row index */
+		next[i] = entries[j]!;
+		next[j] = entries[i]!;
+		/* oxlint-enable typescript/no-non-null-assertion */
 		onChange(next);
 	};
 	return (

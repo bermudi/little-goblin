@@ -251,7 +251,8 @@ function Tabs({
 	const [active, setActive] = useState(0);
 	const ids = element.children;
 	const current = Math.min(active, ids.length - 1);
-	const activeId = ids[current];
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- tabs children are validated 2-8 by the ui schema, and current is clamped to ids.length - 1
+	const activeId = ids[current]!;
 	return (
 		<div className="ui-tabs">
 			<div className="ui-tab-bar" role="tablist">
@@ -272,7 +273,7 @@ function Tabs({
 			    collide across tabs, and uncontrolled form inputs would carry
 			    one tab's DOM values into another's submit. */}
 			<div className="ui-tab-panel" role="tabpanel" key={current}>
-				{activeId !== undefined ? render(activeId) : null}
+				{render(activeId)}
 			</div>
 		</div>
 	);

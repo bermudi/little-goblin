@@ -498,7 +498,8 @@ export function WindowView({
 		.filter(
 			(e) =>
 				(role === "all" || e.message.role === role) &&
-				(q === "" || (haystacks[e.index] ?? "").includes(q)),
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- haystacks is built from the same messages list e.index indexes into
+				(q === "" || haystacks[e.index]!.includes(q)),
 		);
 	return (
 		<div className="ops win-page">

@@ -140,7 +140,10 @@ export function StatusView({
 						</div>
 						<span className="status-part-line">{p.line}</span>
 						{p.page !== null && (
-							<button type="button" className="status-part-go" onClick={() => { if (p.page !== null) onPage(p.page); }}>
+							<button type="button" className="status-part-go" onClick={() => {
+								// oxlint-disable-next-line typescript/no-non-null-assertion -- this button only renders when p.page !== null
+								onPage(p.page!);
+							}}>
 								Open {p.name === "Service" ? "Settings" : p.name}
 							</button>
 						)}

@@ -1993,8 +1993,8 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 						onOpenNote={openNote}
 						onOpenProfile={() => void openPanelProfile()}
 						onOpenBotMemory={() => {
-							const bot = currentBot;
-							if (bot !== undefined) void navigate({ kind: "bot", id: bot.id, tab: "memory" });
+							// oxlint-disable-next-line typescript/no-non-null-assertion -- GoblinPanel calls this only when botId, set from currentBot?.id, is defined
+							void navigate({ kind: "bot", id: currentBot!.id, tab: "memory" });
 						}}
 					/>
 				</aside>
@@ -2044,8 +2044,8 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							}}
 							onOpenBotMemory={() => {
 								setGoblinSheetOpen(false);
-								const bot = currentBot;
-								if (bot !== undefined) void navigate({ kind: "bot", id: bot.id, tab: "memory" });
+								// oxlint-disable-next-line typescript/no-non-null-assertion -- GoblinPanel calls this only when botId, set from currentBot?.id, is defined
+								void navigate({ kind: "bot", id: currentBot!.id, tab: "memory" });
 							}}
 						/>
 					</DrawerContent>

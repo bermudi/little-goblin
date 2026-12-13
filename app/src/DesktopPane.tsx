@@ -104,7 +104,6 @@ export function DesktopPane({
 	const status = desktopStatus(view);
 	const mode: LiveViewMode = view?.controller === "operator" ? "control" : "view";
 	const childStatus = view?.child?.status;
-	const canStop = target.child !== null && childStatus === "running";
 	const child = target.child;
 
 	const run = async (action: () => Promise<unknown>) => {
@@ -131,12 +130,12 @@ export function DesktopPane({
 					</p>
 				</div>
 				<div className="desktop-pane-actions">
-					{canStop && (
+					{child !== null && childStatus === "running" && (
 						<button
 							type="button"
 							className="desktop-stop"
 							disabled={busy}
-							onClick={() => { if (child !== null) void run(() => stopConversation(token, child)); }}
+							onClick={() => void run(() => stopConversation(token, child))}
 						>
 							<Square size={12} aria-hidden /> Stop
 						</button>

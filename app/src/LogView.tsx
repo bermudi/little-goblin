@@ -70,15 +70,13 @@ function toRows(lines: LogTailItem[], fold: boolean): Row[] {
 	const rows: Row[] = [];
 	let i = 0;
 	while (i < lines.length) {
-		const first = lines[i];
-		if (first === undefined) break;
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- i < lines.length bounds the index
+		const first = lines[i]!;
 		let j = i + 1;
 		if (fold && (first.level === "debug" || first.level === "info")) {
-			while (j < lines.length) {
-				const next = lines[j];
-				if (next === undefined || next.level !== first.level || next.msg !== first.msg) break;
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- j < lines.length bounds the index
+			while (j < lines.length && lines[j]!.level === first.level && lines[j]!.msg === first.msg)
 				j++;
-			}
 		}
 		if (j - i > 1) rows.push({ kind: "group", id: `g${i}`, lines: lines.slice(i, j) });
 		else rows.push({ kind: "line", id: `l${i}`, line: first });
@@ -191,9 +189,10 @@ function GroupRows({
 	open: ReadonlySet<string>;
 	onToggle: (id: string) => void;
 }) {
-	const newest = row.lines.at(-1);
-	const firstLine = row.lines[0];
-	if (newest === undefined || firstLine === undefined) return null;
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- a group row is only built from more than one line (see toRows)
+	const newest = row.lines[row.lines.length - 1]!;
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- a group row is only built from more than one line (see toRows)
+	const firstLine = row.lines[0]!;
 	const isOpen = open.has(row.id);
 	return (
 		<>

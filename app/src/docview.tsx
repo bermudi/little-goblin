@@ -115,8 +115,8 @@ export function DocViewerProvider({
 					onBack={() => setStack((s) => s.slice(0, -1))}
 					onNavigate={(path) =>
 						setStack((s) => {
-							const current = s.at(-1);
-							if (current === undefined) return s;
+							// oxlint-disable-next-line typescript/no-non-null-assertion -- DocModal links only exist while the stack is non-empty (top !== undefined at render)
+							const current = s.at(-1)!;
 							return [
 								...s,
 								{ kind: "file" as const, path: resolveRelative(baseOf(current) ?? "", path) },

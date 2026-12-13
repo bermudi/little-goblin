@@ -141,7 +141,8 @@ function faceFor(
       return {
         face:
           view.done(part.input, part.output) ??
-          genericView.done(part.input, part.output) ?? { summary: "", detail: null, failed: false },
+          // oxlint-disable-next-line typescript/no-non-null-assertion -- genericView.done always returns a face (see generic.tsx)
+          genericView.done(part.input, part.output)!,
         stateLabel: null,
       };
     case "output-error": {
@@ -275,8 +276,8 @@ function plural(n: number, noun: string): string {
 export function activitySummary(
   parts: readonly (ToolUIPart | DynamicToolUIPart)[],
 ): string {
-  const [only] = parts;
-  if (parts.length === 1 && only !== undefined) return partSummaryLine(only);
+  // oxlint-disable-next-line typescript/no-non-null-assertion -- parts.length === 1 bounds index 0
+  if (parts.length === 1) return partSummaryLine(parts[0]!);
   const counts = new Map<string, number>();
   for (const p of parts) {
     const name = getToolName(p);

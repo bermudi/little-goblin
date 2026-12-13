@@ -728,8 +728,8 @@ function MessagePartsView({
   const out: ReactNode[] = [];
   let liveDrawn = false;
   for (let i = 0; i < parts.length; i++) {
-    const p = parts[i];
-    if (p === undefined) continue;
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- i < parts.length bounds the index
+    const p = parts[i]!;
     if (isToolUIPart(p) && getToolName(p) === "ui") {
       // ui parts render inline as the interface itself — they never
       // join a Worked run.
@@ -771,8 +771,8 @@ function MessagePartsView({
       const run: ActivityPart[] = [];
       let j = i;
       while (j < parts.length) {
-        const q = parts[j];
-        if (q === undefined) break;
+        // oxlint-disable-next-line typescript/no-non-null-assertion -- j < parts.length bounds the index
+        const q = parts[j]!;
         if (isToolUIPart(q)) {
           if (getToolName(q) === "ui" || isRequestPart(q)) break;
           run.push(q);
@@ -883,10 +883,9 @@ function MessagePartsView({
       // the run into one compact row of links.
       const row: { url: string; title?: string }[] = [];
       let j = i;
-      while (j < parts.length) {
-        const partAt = parts[j];
-        if (partAt === undefined || partAt.type !== "source-url") break;
-        const q = partAt as {
+      // oxlint-disable-next-line typescript/no-non-null-assertion -- j < parts.length bounds the index
+      while (j < parts.length && parts[j]!.type === "source-url") {
+        const q = parts[j] as {
           type: "source-url";
           url: string;
           title?: string;

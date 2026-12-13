@@ -687,7 +687,6 @@ export function bodyFromDraft(
 						(k) => [k, draft.capabilities[k]],
 					),
 				) as Partial<Record<CapabilityName, boolean>>);
-	const onlyFetch = draft.fetch?.[0];
 	return {
 		providers,
 		model: draft.model,
@@ -736,9 +735,10 @@ export function bodyFromDraft(
 			draft.fetch === null ||
 			draft.fetch.length === 0 ||
 			(draft.fetch.length === 1 &&
-				onlyFetch !== undefined &&
-				onlyFetch.kind === "local" &&
-				onlyFetch.auth.trim() === "")
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- draft.fetch.length === 1 just above bounds index 0
+				draft.fetch[0]!.kind === "local" &&
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- draft.fetch.length === 1 above bounds index 0
+				draft.fetch[0]!.auth.trim() === "")
 				? ""
 				: chainOut(draft.fetch, FETCH_META),
 		operators: [...draft.operators],

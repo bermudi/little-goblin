@@ -27,8 +27,8 @@ export function derivePick(
 	if (labels.length === 0) return null;
 	const offered = new Set(labels);
 	for (let i = messages.length - 1; i >= 0; i--) {
-		const m = messages[i];
-		if (m === undefined) continue;
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- i starts at messages.length - 1 and stops at 0
+		const m = messages[i]!;
 		if (m.role !== "user") continue;
 		for (const p of m.parts) {
 			if (p.type !== "text") continue;

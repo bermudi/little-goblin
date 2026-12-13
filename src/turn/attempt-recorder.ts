@@ -99,7 +99,7 @@ export interface AttemptRecorder {
 	readonly lastInput: number | null;
 	readonly lastCacheRead: number | null;
 	readonly holding: boolean;
-	emit(chunk: MessageChunk): void;
+	emit: (chunk: MessageChunk) => void;
 	holdForRecovery(): void;
 	callStarted(): void;
 	spendCall(): void;

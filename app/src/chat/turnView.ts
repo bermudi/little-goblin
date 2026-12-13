@@ -24,20 +24,20 @@ export interface TurnView {
 }
 
 export type TurnEvent =
-  | { type: "stream"; status: StreamStatus; now: number }
-  | { type: "send"; now: number }
-  | { type: "send-failed"; now: number }
-  | { type: "server-state"; live: boolean; elapsedMs?: number; now: number; messages: readonly UIMessage[] }
-  | { type: "turn-start"; elapsedMs?: number; now: number; messages: readonly UIMessage[] }
-  | { type: "turn-end"; now: number; messages: readonly UIMessage[] }
-  | { type: "pending"; now: number }
-  | { type: "stop-sent"; stopId: number; now: number }
-  | { type: "stop-ok"; stopId: number; now: number }
-  | { type: "stop-failed"; stopId: number; message: string; now: number };
+  | { type: "stream"; status: StreamStatus }
+  | { type: "send" }
+  | { type: "send-failed" }
+  | { type: "server-state"; live: boolean; elapsedMs?: number; messages: readonly UIMessage[] }
+  | { type: "turn-start"; elapsedMs?: number; messages: readonly UIMessage[] }
+  | { type: "turn-end"; messages: readonly UIMessage[] }
+  | { type: "pending" }
+  | { type: "stop-sent"; stopId: number }
+  | { type: "stop-ok"; stopId: number }
+  | { type: "stop-failed"; stopId: number; message: string };
 
 export interface TurnStore {
   get(): TurnView;
-  dispatch(e: TurnEvent): void;
+  dispatch(e: TurnEvent, now?: number): void;
   subscribe(fn: () => void): () => void;
 }
 
@@ -96,7 +96,7 @@ function rememberedFinishedWork(
   return undefined;
 }
 
-export function reduceTurn(view: TurnView, event: TurnEvent): TurnView {
+export function reduceTurn(view: TurnView, event: TurnEvent, now: number): TurnView {
   const wasBusy = isBusy(view);
   const next: TurnView = { ...view };
   switch (event.type) {
@@ -108,7 +108,7 @@ export function reduceTurn(view: TurnView, event: TurnEvent): TurnView {
       next.settledTailId = null;
       if (!wasBusy) {
         next.workStartKnown = true;
-        next.workStartedAt = event.now;
+        next.workStartedAt = now;
         next.finishedWork = null;
       }
       next.submitPending = true;
@@ -121,9 +121,9 @@ export function reduceTurn(view: TurnView, event: TurnEvent): TurnView {
     case "server-state": {
       if (event.live) {
         next.workStartKnown = true;
-        next.workStartedAt = event.now - (event.elapsedMs ?? 0);
+        next.workStartedAt = now - (event.elapsedMs ?? 0);
       } else if (view.serverLive) {
-        const remembered = rememberedFinishedWork(view, event.messages, event.now);
+        const remembered = rememberedFinishedWork(view, event.messages, now);
         if (remembered !== undefined) next.finishedWork = remembered;
       }
       next.serverLive = event.live;
@@ -134,7 +134,7 @@ export function reduceTurn(view: TurnView, event: TurnEvent): TurnView {
     case "turn-start": {
       next.workStartKnown = true;
       next.finishedWork = null;
-      next.workStartedAt = event.now - (event.elapsedMs ?? 0);
+      next.workStartedAt = now - (event.elapsedMs ?? 0);
       const tail = event.messages.at(-1);
       if (tail?.role === "assistant") next.settledTailId = tail.id;
       next.serverLive = true;
@@ -145,7 +145,7 @@ export function reduceTurn(view: TurnView, event: TurnEvent): TurnView {
     case "turn-end": {
       next.busyEpoch += 1;
       next.stopError = null;
-      const remembered = rememberedFinishedWork(view, event.messages, event.now);
+      const remembered = rememberedFinishedWork(view, event.messages, now);
       if (remembered !== undefined) next.finishedWork = remembered;
       next.settledTailId = null;
       next.serverLive = false;
@@ -196,18 +196,18 @@ export function reduceTurn(view: TurnView, event: TurnEvent): TurnView {
     next.workStartKnown = false;
   } else if (!next.workStartKnown) {
     next.workStartKnown = true;
-    next.workStartedAt = event.now;
+    next.workStartedAt = now;
   }
   return next;
 }
 
-export function createTurnStore(now: number): TurnStore {
+export function createTurnStore(now = Date.now()): TurnStore {
   let view = initialTurnView(now);
   const listeners = new Set<() => void>();
   return {
     get: () => view,
-    dispatch: (e) => {
-      view = reduceTurn(view, e);
+    dispatch: (e, now = Date.now()) => {
+      view = reduceTurn(view, e, now);
       for (const listener of listeners) listener();
     },
     subscribe: (fn) => {

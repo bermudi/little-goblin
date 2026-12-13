@@ -17,9 +17,11 @@ const toolPart = {
   output: { ok: true },
 } as unknown as UIMessage["parts"][number];
 
-function replay(events: readonly TurnEvent[]): TurnView {
-  return events.reduce<TurnView>(
-    (view, event) => reduceTurn(view, event),
+type Step = readonly [event: TurnEvent, now: number];
+
+function replay(steps: readonly Step[]): TurnView {
+  return steps.reduce<TurnView>(
+    (view, [event, now]) => reduceTurn(view, event, now),
     initialTurnView(0),
   );
 }
@@ -83,9 +85,9 @@ describe("replyStarted (issue #415)", () => {
 describe("reduceTurn stop rules", () => {
   test("a stop that fails while busy sets the alert", () => {
     const view = replay([
-      { type: "send", now: 100 },
-      { type: "stop-sent", stopId: 1, now: 200 },
-      { type: "stop-failed", stopId: 1, message: "boom", now: 300 },
+      [{ type: "send" }, 100],
+      [{ type: "stop-sent", stopId: 1 }, 200],
+      [{ type: "stop-failed", stopId: 1, message: "boom" }, 300],
     ]);
     expect(view.stopError).toBe("boom");
     expect(view.stopsInFlight).toEqual({});
@@ -93,15 +95,15 @@ describe("reduceTurn stop rules", () => {
   });
 
   test("(8813c565) a failed stop alert clears when the server says the turn ended", () => {
-    const prefix: TurnEvent[] = [
-      { type: "server-state", live: true, elapsedMs: 0, now: 100, messages: [] },
-      { type: "stop-sent", stopId: 1, now: 200 },
-      { type: "stop-failed", stopId: 1, message: "boom", now: 300 },
+    const prefix: Step[] = [
+      [{ type: "server-state", live: true, elapsedMs: 0, messages: [] }, 100],
+      [{ type: "stop-sent", stopId: 1 }, 200],
+      [{ type: "stop-failed", stopId: 1, message: "boom" }, 300],
     ];
     expect(replay(prefix).stopError).toBe("boom");
     const view = replay([
       ...prefix,
-      { type: "server-state", live: false, now: 400, messages: [] },
+      [{ type: "server-state", live: false, messages: [] }, 400],
     ]);
     expect(view.stopError).toBeNull();
     expect(view.serverLive).toBe(false);
@@ -109,56 +111,56 @@ describe("reduceTurn stop rules", () => {
   });
 
   test("(146c9b1e) a failed stop alert raised right after send stays through turn-start", () => {
-    const prefix: TurnEvent[] = [
-      { type: "send", now: 100 },
-      { type: "stop-sent", stopId: 1, now: 200 },
-      { type: "stop-failed", stopId: 1, message: "boom", now: 300 },
+    const prefix: Step[] = [
+      [{ type: "send" }, 100],
+      [{ type: "stop-sent", stopId: 1 }, 200],
+      [{ type: "stop-failed", stopId: 1, message: "boom" }, 300],
     ];
     expect(replay(prefix).stopError).toBe("boom");
     const view = replay([
       ...prefix,
-      { type: "send", now: 400 },
-      { type: "turn-start", elapsedMs: 0, now: 500, messages: [] },
+      [{ type: "send" }, 400],
+      [{ type: "turn-start", elapsedMs: 0, messages: [] }, 500],
     ]);
     expect(view.stopError).toBe("boom");
   });
 
   test("(bad1c57f) a failed stop alert clears at turn-end even while busy continues", () => {
-    const prefix: TurnEvent[] = [
-      { type: "stream", status: "streaming", now: 100 },
-      { type: "server-state", live: true, elapsedMs: 0, now: 200, messages: [] },
-      { type: "stop-sent", stopId: 1, now: 300 },
-      { type: "stop-failed", stopId: 1, message: "boom", now: 400 },
+    const prefix: Step[] = [
+      [{ type: "stream", status: "streaming" }, 100],
+      [{ type: "server-state", live: true, elapsedMs: 0, messages: [] }, 200],
+      [{ type: "stop-sent", stopId: 1 }, 300],
+      [{ type: "stop-failed", stopId: 1, message: "boom" }, 400],
     ];
     expect(replay(prefix).stopError).toBe("boom");
-    const ended: TurnEvent[] = [
+    const ended: Step[] = [
       ...prefix,
-      { type: "turn-end", now: 500, messages: [] },
+      [{ type: "turn-end", messages: [] }, 500],
     ];
     expect(replay(ended).stopError).toBeNull();
     expect(isBusy(replay(ended))).toBe(true);
     const view = replay([
       ...ended,
-      { type: "turn-start", elapsedMs: 0, now: 600, messages: [] },
+      [{ type: "turn-start", elapsedMs: 0, messages: [] }, 600],
     ]);
     expect(view.stopError).toBeNull();
   });
 
   test("(ecf66e99) a stop that fails after only the local stream was cancelled still shows the alert", () => {
     const view = replay([
-      { type: "stream", status: "streaming", now: 100 },
-      { type: "stop-sent", stopId: 1, now: 200 },
-      { type: "stream", status: "ready", now: 300 },
-      { type: "stop-failed", stopId: 1, message: "boom", now: 400 },
+      [{ type: "stream", status: "streaming" }, 100],
+      [{ type: "stop-sent", stopId: 1 }, 200],
+      [{ type: "stream", status: "ready" }, 300],
+      [{ type: "stop-failed", stopId: 1, message: "boom" }, 400],
     ]);
     expect(view.stopError).toBe("boom");
     expect(isBusy(view)).toBe(false);
     const liveView = replay([
-      { type: "server-state", live: true, elapsedMs: 0, now: 100, messages: [] },
-      { type: "stream", status: "streaming", now: 200 },
-      { type: "stop-sent", stopId: 1, now: 300 },
-      { type: "stop-failed", stopId: 1, message: "boom", now: 400 },
-      { type: "stream", status: "ready", now: 500 },
+      [{ type: "server-state", live: true, elapsedMs: 0, messages: [] }, 100],
+      [{ type: "stream", status: "streaming" }, 200],
+      [{ type: "stop-sent", stopId: 1 }, 300],
+      [{ type: "stop-failed", stopId: 1, message: "boom" }, 400],
+      [{ type: "stream", status: "ready" }, 500],
     ]);
     expect(liveView.stopError).toBe("boom");
     expect(liveView.eventsLive).toBe(true);
@@ -166,11 +168,11 @@ describe("reduceTurn stop rules", () => {
 
   test("(144961d1) two stops sent, the first ok and the second failed, leave no alert", () => {
     const view = replay([
-      { type: "send", now: 100 },
-      { type: "stop-sent", stopId: 1, now: 200 },
-      { type: "stop-sent", stopId: 2, now: 300 },
-      { type: "stop-ok", stopId: 1, now: 400 },
-      { type: "stop-failed", stopId: 2, message: "boom", now: 500 },
+      [{ type: "send" }, 100],
+      [{ type: "stop-sent", stopId: 1 }, 200],
+      [{ type: "stop-sent", stopId: 2 }, 300],
+      [{ type: "stop-ok", stopId: 1 }, 400],
+      [{ type: "stop-failed", stopId: 2, message: "boom" }, 500],
     ]);
     expect(view.stopError).toBeNull();
     expect(view.stopsInFlight).toEqual({});
@@ -181,8 +183,8 @@ describe("reduceTurn work timer", () => {
   test("turn-start sets workStartedAt from elapsedMs and turn-end records tool work", () => {
     const user = message("u1", "user", [{ type: "text", text: "hi" }]);
     const settled = message("old", "assistant", [{ type: "text", text: "done" }]);
-    const start: TurnEvent[] = [
-      { type: "turn-start", elapsedMs: 5000, now: 10000, messages: [user, settled] },
+    const start: Step[] = [
+      [{ type: "turn-start", elapsedMs: 5000, messages: [user, settled] }, 10000],
     ];
     const started = replay(start);
     expect(started.workStartedAt).toBe(5000);
@@ -190,22 +192,22 @@ describe("reduceTurn work timer", () => {
     const reply = message("a1", "assistant", [toolPart]);
     const withTools = replay([
       ...start,
-      { type: "turn-end", now: 17000, messages: [user, settled, reply] },
+      [{ type: "turn-end", messages: [user, settled, reply] }, 17000],
     ]);
     expect(withTools.finishedWork).toEqual({ id: "a1", durationMs: 12000 });
     const textReply = message("a2", "assistant", [{ type: "text", text: "answer" }]);
     const withoutTools = replay([
       ...start,
-      { type: "turn-end", now: 17000, messages: [user, settled, textReply] },
+      [{ type: "turn-end", messages: [user, settled, textReply] }, 17000],
     ]);
     expect(withoutTools.finishedWork).toBeNull();
   });
 
   test("send while idle starts the work timer and send while busy leaves it", () => {
-    expect(replay([{ type: "send", now: 100 }]).workStartedAt).toBe(100);
+    expect(replay([[{ type: "send" }, 100]]).workStartedAt).toBe(100);
     const view = replay([
-      { type: "send", now: 100 },
-      { type: "send", now: 500 },
+      [{ type: "send" }, 100],
+      [{ type: "send" }, 500],
     ]);
     expect(view.workStartedAt).toBe(100);
     expect(isBusy(view)).toBe(true);

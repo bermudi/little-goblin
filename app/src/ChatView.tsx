@@ -787,12 +787,12 @@ function Chat({
   });
   const contentRef = useRef<HTMLDivElement>(null);
   const follow = useTranscriptFollow(scrollRef, contentRef, followAfter);
-  const [turnStore] = useState(() => createTurnStore(Date.now()));
+  const [turnStore] = useState(() => createTurnStore());
   const turn = useTurnView(turnStore);
   const busy = isBusy(turn);
   const stopCounter = useRef(0);
   useLayoutEffect(() => {
-    turnStore.dispatch({ type: "stream", status, now: Date.now() });
+    turnStore.dispatch({ type: "stream", status });
   }, [status, turnStore]);
   const [sendFailure, setSendFailure] = useState<string | null>(null);
   const resumeFromEvents = () => {
@@ -806,13 +806,11 @@ function Chat({
   const onConversationEvent = useEffectEvent(
     (event: AppConversationEvent, firstState: boolean) => {
       const activeReader = gate.readerAttached;
-      const now = Date.now();
       if (event.type === "state") {
         turnStore.dispatch({
           type: "server-state",
           live: event.live,
           ...(event.live ? { elapsedMs: event.elapsedMs } : {}),
-          now,
           messages: displayed,
         });
         if (!firstState) refreshTranscript();
@@ -821,12 +819,11 @@ function Chat({
         turnStore.dispatch({
           type: "turn-start",
           elapsedMs: event.elapsedMs,
-          now,
           messages: displayed,
         });
         if (!activeReader) resumeFromEvents();
       } else if (event.type === "turn-end") {
-        turnStore.dispatch({ type: "turn-end", now, messages: displayed });
+        turnStore.dispatch({ type: "turn-end", messages: displayed });
         follow.endTurn();
         refreshTranscript();
         refreshPending();
@@ -837,7 +834,7 @@ function Chat({
       } else if (event.type === "history") {
         refreshTranscript();
       } else if (event.type === "pending") {
-        turnStore.dispatch({ type: "pending", now });
+        turnStore.dispatch({ type: "pending" });
         refreshPending();
       }
     },
@@ -913,7 +910,7 @@ function Chat({
     } else {
       setMessages((current) => [...current, optimistic]);
     }
-    turnStore.dispatch({ type: "send", now: Date.now() });
+    turnStore.dispatch({ type: "send" });
     try {
       const result = await postChat({ message: optimistic, whenBusy }, rolling, optimistic.id);
       if (typeof result.pendingId === "string") {
@@ -929,7 +926,7 @@ function Chat({
     } catch (err) {
       setMessages((current) => current.filter((item) => item.id !== optimistic.id));
       setPendingItems((current) => current.filter((item) => item.id !== optimisticPendingId));
-      turnStore.dispatch({ type: "send-failed", now: Date.now() });
+      turnStore.dispatch({ type: "send-failed" });
       setSendFailure(err instanceof Error ? err.message : "send failed");
       return false;
     }
@@ -1118,11 +1115,11 @@ function Chat({
     };
     follow.followReply(optimistic.id);
     setMessages([...messages.slice(0, index), optimistic]);
-    turnStore.dispatch({ type: "send", now: Date.now() });
+    turnStore.dispatch({ type: "send" });
     void postChat({ message: optimistic, editMessageId: m.id }).catch((err: unknown) => {
       editBackup.current = null;
       reloadTranscript("replace", messages);
-      turnStore.dispatch({ type: "send-failed", now: Date.now() });
+      turnStore.dispatch({ type: "send-failed" });
       setSendFailure(err instanceof Error ? err.message : "edit failed");
     });
   };
@@ -1396,10 +1393,10 @@ function Chat({
                         if (lastUserIndex < 0) return;
                         follow.followReply(messages[lastUserIndex]!.id);
                         setMessages(messages.slice(0, lastUserIndex + 1));
-                        turnStore.dispatch({ type: "send", now: Date.now() });
+                        turnStore.dispatch({ type: "send" });
                         void postChat({ retry: true }).catch((err: unknown) => {
                           refreshTranscript();
-                          turnStore.dispatch({ type: "send-failed", now: Date.now() });
+                          turnStore.dispatch({ type: "send-failed" });
                           setSendFailure(err instanceof Error ? err.message : "retry failed");
                         });
                       }}
@@ -1529,13 +1526,13 @@ function Chat({
           }}
           onStop={() => {
             const stopId = ++stopCounter.current;
-            turnStore.dispatch({ type: "stop-sent", stopId, now: Date.now() });
+            turnStore.dispatch({ type: "stop-sent", stopId });
             // The stop route settles the turn before responding — the
             // unlanded record is in history by then, so one refresh
             // swaps the local partial for the durable record.
             void stopConversation(token, conversationId)
               .then((result) => {
-                turnStore.dispatch({ type: "stop-ok", stopId, now: Date.now() });
+                turnStore.dispatch({ type: "stop-ok", stopId });
                 if (!alive.current) return;
                 refreshTranscript();
                 const returned = result.notSent.filter(
@@ -1554,7 +1551,6 @@ function Chat({
                   type: "stop-failed",
                   stopId,
                   message: err instanceof Error ? err.message : "request failed",
-                  now: Date.now(),
                 });
               });
             void stop();

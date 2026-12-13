@@ -10,7 +10,8 @@ import { splitModelRef } from "../config-schema.ts";
 import { resolveCodexAuthFile } from "../agent/codex/auth.ts";
 import { codexModelsCached } from "../agent/codex/models.ts";
 import { modelOptionsCached, readOpenRouterCache } from "../agent/models-dev.ts";
-import { result, type HealthResult } from "./shared.ts";
+import { result } from './shared.ts';
+import type { HealthResult } from './shared.ts';
 
 // The slots that resolve through config.providers — the same set
 // cache.contracts maps, so the two checks name the same coverage.

@@ -7,7 +7,8 @@ import {
 	statfsSync,
 } from "node:fs";
 import { z } from "zod";
-import { boundedRun, killProc, spawnProc, type ProcessGroupMode } from "../proc.ts";
+import { boundedRun, killProc, spawnProc } from '../proc.ts';
+import type { ProcessGroupMode } from '../proc.ts';
 import { deadline } from "../timing.ts";
 
 export const healthResultSchema = z.object({

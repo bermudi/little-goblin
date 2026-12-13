@@ -7,7 +7,8 @@ import { botMemoryPath, openBotMemory } from "../bot-memory.ts";
 import { log } from "../log.ts";
 import { thinkingLevels } from "../config-schema.ts";
 import { configView, resolveModelSettings } from "./app-shared.ts";
-import { type AppChannelDeps, conversationFromSegment, NO_STORE, parsedJson } from "./app-shared.ts";
+import { conversationFromSegment, NO_STORE, parsedJson } from './app-shared.ts';
+import type { AppChannelDeps } from './app-shared.ts';
 import type { AppBot, AppBotMemory, AppBotMoveBack, AppBotName } from "./app-wire.ts";
 
 const name = z.string().trim().min(1).max(200);

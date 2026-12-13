@@ -3,7 +3,8 @@
 // the checkpoint; the watcher never writes program state. Outbox
 // draft expiry is the approval gate's job.
 
-import { compareHistoryIds, HistoryExpiredError, type MailHistory, type MailHit, type MailPoller } from "./mail.ts";
+import { compareHistoryIds, HistoryExpiredError } from './mail.ts';
+import type { MailHistory, MailHit, MailPoller } from './mail.ts';
 import type { Program, ProgramsStore } from "./programs.ts";
 import { log } from "./log.ts";
 import { every } from "./timing.ts";

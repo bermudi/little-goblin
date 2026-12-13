@@ -18,7 +18,8 @@ import {
 	DialogTrigger,
 } from "@ui-sdk/react/dialog";
 import type { AppBot, AppNoteList, AppNoteSummary } from "../../src/http/app-wire.ts";
-import { LITTLE_GOBLIN_NOTE_OWNER, type NoteBatchAction } from "../../src/note-owner.ts";
+import { LITTLE_GOBLIN_NOTE_OWNER } from '../../src/note-owner.ts';
+import type { NoteBatchAction } from '../../src/note-owner.ts';
 import { batchNotes, createNote, listNotes } from "./api.ts";
 import { relTime } from "./memoryShared.tsx";
 import { useLiveVersion } from "./useLive.tsx";

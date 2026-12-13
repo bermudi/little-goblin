@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { log } from "../log.ts";
-import { type AppChannelDeps, NO_STORE } from "./app-shared.ts";
+import { NO_STORE } from './app-shared.ts';
+import type { AppChannelDeps } from './app-shared.ts';
 import type { AppSearchResponse } from "./app-wire.ts";
 
 // Global history search across app conversations — not a subresource

@@ -3,8 +3,10 @@ import { z } from "zod";
 import { ProviderError, readJson } from "./agent/tools/web.ts";
 import { ownedReader } from "./dispose.ts";
 import { log } from "./log.ts";
-import { AmbiguousSendError, type MailDraft } from "./mail.ts";
-import { mintMailAccessToken, type MailOAuthDeps } from "./mail-oauth.ts";
+import { AmbiguousSendError } from './mail.ts';
+import type { MailDraft } from './mail.ts';
+import { mintMailAccessToken } from './mail-oauth.ts';
+import type { MailOAuthDeps } from './mail-oauth.ts';
 
 const protocolVersion = "2026-07-28";
 const method = "tools/call";

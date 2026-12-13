@@ -1,6 +1,7 @@
 import { log } from "../log.ts";
 import { sleep } from "../timing.ts";
-import { HindsightError, identifier, type MemoryOperation } from "./hindsight.ts";
+import { HindsightError, identifier } from './hindsight.ts';
+import type { MemoryOperation } from './hindsight.ts';
 import type { MemoryContexts } from "./mod.ts";
 import type { MemoryQueue } from "./queue.ts";
 

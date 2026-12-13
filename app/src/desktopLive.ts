@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import { DESKTOP_STREAM_CLOSE, type AppDesktopView } from "../../src/http/app-wire.ts";
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { RefObject } from 'react';
+import { DESKTOP_STREAM_CLOSE } from '../../src/http/app-wire.ts';
+import type { AppDesktopView } from '../../src/http/app-wire.ts';
 import { desktopTicket, getDesktop } from "./api.ts";
 import { useLiveVersion } from "./useLive.tsx";
 

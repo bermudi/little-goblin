@@ -12,7 +12,7 @@ export interface ReconcilerCtx {
 	cfg(): DesktopsConfig;
 	/** The parent owns this Set and never reassigns it. */
 	pendingAllocs: Set<string>;
-	containerNameForDesktop(name: string): string;
+	containerNameForDesktop: (name: string) => string;
 	refuse(
 		desktop: string,
 		op: string,
@@ -30,16 +30,16 @@ export interface EnsureResult {
 }
 
 export function makeReconciler(ctx: ReconcilerCtx): {
-	requireOurs(name: string, ins: ContainerInspect): void;
-	freshRow(name: string, ins: { image: string; network: boolean; startedAt?: string }): DesktopRow;
-	applyNetwork(name: string, want: boolean, signal?: AbortSignal): Promise<void>;
-	createContainer(
+	requireOurs: (name: string, ins: ContainerInspect) => void;
+	freshRow: (name: string, ins: { image: string; network: boolean; startedAt?: string }) => DesktopRow;
+	applyNetwork: (name: string, want: boolean, signal?: AbortSignal) => Promise<void>;
+	createContainer: (
 		name: string,
 		image: string,
 		wantNetwork: boolean,
 		signal?: AbortSignal,
-	): Promise<void>;
-	ensureLocked(name: string, signal?: AbortSignal): Promise<EnsureResult>;
+	) => Promise<void>;
+	ensureLocked: (name: string, signal?: AbortSignal) => Promise<EnsureResult>;
 } {
 	const { podman, store, networkName } = ctx;
 	const containerNameForDesktop = ctx.containerNameForDesktop;

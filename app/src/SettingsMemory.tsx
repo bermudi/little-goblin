@@ -3,7 +3,8 @@
 // edits only the switch and the recall budget.
 
 import { relTime } from "./memoryShared.tsx";
-import { Row, SectionHead, Seg, type SettingsCtx, Switch } from "./settingsKit.tsx";
+import { Row, SectionHead, Seg, Switch } from './settingsKit.tsx';
+import type { SettingsCtx } from './settingsKit.tsx';
 
 export function SettingsMemory({ ctx }: { ctx: SettingsCtx }) {
 	const { draft, setDraft, capStates, status, last } = ctx;

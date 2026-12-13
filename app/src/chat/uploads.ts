@@ -1,6 +1,7 @@
 import { uploadAttachment } from "../api.ts";
 import { rewriteComposerDrafts } from "../composerDraft.ts";
-import { normalizeDraft, type Chip, type Draft, type FileChip, type FileRef } from "./draft.ts";
+import { normalizeDraft } from './draft.ts';
+import type { Chip, Draft, FileChip, FileRef } from './draft.ts';
 
 interface UploadEntry {
 	file: File;

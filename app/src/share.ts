@@ -92,7 +92,7 @@ export function usePendingShare(): {
 	share: PendingShare | null;
 	unreadable: boolean;
 	clear(): void;
-	dismissUnreadable(): void;
+	dismissUnreadable: () => void;
 } {
 	const [share, setShare] = useState<PendingShare | null>(null);
 	const [unreadable, setUnreadable] = useState(false);

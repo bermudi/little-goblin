@@ -2,7 +2,8 @@
 
 import { Search } from "lucide-react";
 import { isHttpUrl } from "../url.ts";
-import { Clip, ErrBox, type Face, type ToolView } from "./bits.tsx";
+import { Clip, ErrBox } from './bits.tsx';
+import type { Face, ToolView } from './bits.tsx';
 import {
   clipHead,
   firstLine,

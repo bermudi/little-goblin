@@ -1,13 +1,8 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState } from "react";
 import { Hand, Square, X } from "lucide-react";
 import { controlDesktop, stopConversation } from "./api.ts";
-import {
-	desktopStatus,
-	useDesktopStatus,
-	useLiveView,
-	type DesktopTarget,
-	type LiveViewMode,
-} from "./desktopLive.ts";
+import { desktopStatus, useDesktopStatus, useLiveView } from './desktopLive.ts';
+import type { DesktopTarget, LiveViewMode } from './desktopLive.ts';
 
 export interface PaneTarget extends DesktopTarget {
 	origin: string;
@@ -30,7 +25,7 @@ export function useDesktopPane(): DesktopPaneControl | null {
 
 export function useDesktopPaneState(token: string | null): {
 	control: DesktopPaneControl;
-	show(next: PaneTarget | null): void;
+	show: (next: PaneTarget | null) => void;
 } {
 	const [current, setCurrent] = useState<PaneTarget | null>(null);
 	const [revision, setRevision] = useState(0);
@@ -95,7 +90,7 @@ export function DesktopPane({
 	target: DesktopTarget;
 	token: string | null;
 	variant: "column" | "sheet";
-	onClose(): void;
+	onClose: () => void;
 }) {
 	const pane = useDesktopPane();
 	const { view, error, refresh } = useDesktopStatus(token, target);

@@ -1,4 +1,5 @@
-import { Fragment, type ReactElement } from "react";
+import { Fragment } from 'react';
+import type { ReactElement } from 'react';
 import { contextCount } from "./chat/ContextGauge.tsx";
 import { ts } from "./opsShared.tsx";
 import type { AppWindowToolRun } from "../../src/http/app-wire.ts";

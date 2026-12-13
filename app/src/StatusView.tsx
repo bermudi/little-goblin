@@ -98,7 +98,7 @@ export function StatusView({
 	onPage,
 }: {
 	token: string | null;
-	onPage(page: AppPageKey): void;
+	onPage: (page: AppPageKey) => void;
 }) {
 	const { data, err } = useLoad(() => getServiceStatus(token));
 	if (err !== null)

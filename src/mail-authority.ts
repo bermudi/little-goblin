@@ -1,7 +1,8 @@
 import type { AuthStore } from "./auth.ts";
 import type { ConfigRef } from "./config.ts";
 import { makeGwsReader } from "./mail-gws.ts";
-import { makeGmailMcpSender, type GmailMcpSender } from "./mail-mcp.ts";
+import { makeGmailMcpSender } from './mail-mcp.ts';
+import type { GmailMcpSender } from './mail-mcp.ts';
 
 export function wireMailAuthority({ configRef, auth }: {
 	configRef: ConfigRef;

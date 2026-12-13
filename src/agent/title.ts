@@ -8,7 +8,8 @@ import { log } from "../log.ts";
 import { cacheRouteFor, observedModel, resolveModel } from "./providers.ts";
 import { modelCallMaxRetries } from "./onemin.ts";
 import { outputTokensFor, thinkingOptions } from "./thinking.ts";
-import { generate, type ModelCall } from "./generate.ts";
+import { generate } from './generate.ts';
+import type { ModelCall } from './generate.ts';
 
 // Bot API topic-name cap.
 const MAX_TITLE_CHARS = 128;

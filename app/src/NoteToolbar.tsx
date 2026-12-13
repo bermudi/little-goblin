@@ -3,7 +3,8 @@
 // mousedown, so formatting still applies to the editor's selection;
 // pressed state follows the selection; every tooltip names its shortcut.
 
-import { useEffect, useRef, useState, Fragment, type ReactNode } from "react";
+import { useEffect, useRef, useState, Fragment } from 'react';
+import type { ReactNode } from 'react';
 import {
 	Select,
 	SelectContent,

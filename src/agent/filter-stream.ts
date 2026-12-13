@@ -4,7 +4,8 @@
 // Ordinary assistant refusal text is never inspected.
 
 import type { LanguageModelV4StreamPart, LanguageModelV4StreamResult } from "@ai-sdk/provider";
-import { wrapLanguageModel, type LanguageModel } from "ai";
+import { wrapLanguageModel } from 'ai';
+import type { LanguageModel } from 'ai';
 import { log } from "../log.ts";
 import { fromV4Usage } from "./v4-usage.ts";
 import {

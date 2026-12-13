@@ -65,8 +65,8 @@ function toolOutputText(output: unknown): string {
 function mediaSize(part: unknown): string | null {
 	if (typeof part !== "object" || part === null) return null;
 	const p = part as Record<string, unknown>;
-	const data = (p.data ?? p.image) as unknown;
-	if (typeof data === "object" && data !== null && "count" in (data as object)) {
+	const data = (p.data ?? p.image);
+	if (typeof data === "object" && data !== null && "count" in (data)) {
 		return bytes((data as { count: number }).count);
 	}
 	if (typeof data === "string" && data.length > 0 && !data.startsWith("http")) {

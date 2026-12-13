@@ -2,7 +2,8 @@
 // output tail in a capped scrollable block.
 
 import { SquareTerminal } from "lucide-react";
-import { Clip, CopyBtn, ErrBox, type ToolView } from "./bits.tsx";
+import { Clip, CopyBtn, ErrBox } from './bits.tsx';
+import type { ToolView } from './bits.tsx';
 import { bashInputSchema, bashOutputSchema } from "./schemas.ts";
 import {
   byteLen,

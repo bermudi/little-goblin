@@ -1,7 +1,9 @@
 import type { MessageChunk } from "../message.ts";
-import { appMediaSink, composeTurnSinks, type AppMediaDeps } from "../app-media.ts";
+import { appMediaSink, composeTurnSinks } from '../app-media.ts';
+import type { AppMediaDeps } from '../app-media.ts';
 import { log } from "../log.ts";
-import { every, type Timer } from "../timing.ts";
+import { every } from '../timing.ts';
+import type { Timer } from '../timing.ts';
 import type { TurnDone, TurnSink } from "../turn/sink.ts";
 import { NO_STORE } from "./app-shared.ts";
 

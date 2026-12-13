@@ -18,7 +18,8 @@ import {
 	statSync,
 	writeSync,
 } from "node:fs";
-import { invokesPassCliDirectly, parseAuthRecords, parsePassKeysGet, type AuthRecord } from "./auth-parse.ts";
+import { invokesPassCliDirectly, parseAuthRecords, parsePassKeysGet } from './auth-parse.ts';
+import type { AuthRecord } from './auth-parse.ts';
 import { paths } from "./home-layout.ts";
 import { log } from "./log.ts";
 import { boundedRun, spawnProc } from "./proc.ts";

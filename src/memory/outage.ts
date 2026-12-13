@@ -1,4 +1,4 @@
-import { type Database } from "bun:sqlite";
+import type { Database } from 'bun:sqlite';
 import { log } from "../log.ts";
 
 export const OUTAGE_NOTICE_AFTER_MS = 60 * 60 * 1000;

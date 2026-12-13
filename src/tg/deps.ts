@@ -24,9 +24,9 @@ export interface BotDeps {
 	runtime: Runtime;
 	// avoid names the current title on a re-title; model is the
 	// conversation's ref, used when titleModel is unset.
-	titleFor(text: string, opts?: { avoid?: string; model?: string }): Promise<string | null>;
+	titleFor: (text: string, opts?: { avoid?: string; model?: string }) => Promise<string | null>;
 	transcribe(file: SpeechFile): Promise<string | null>;
-	synthesize(text: string, config: TtsConfig): Promise<Uint8Array[]>;
+	synthesize: (text: string, config: TtsConfig) => Promise<Uint8Array[]>;
 	memory?: CommandMemoryDeps;
 	mail?: () => TelegramMailApproval | undefined;
 	programApproval?: () => TelegramProgramApproval | undefined;

@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { AppConversationListItem, AppPost } from "../../src/http/app-wire.ts";
 import type { AppPageKey } from "../../src/http/app-routes.ts";
 import { listPosts } from "./api.ts";
-import { ActivityRow, type ActivityData, activityRows, otherBusyRow } from "./GoblinPanel.tsx";
+import { ActivityRow, activityRows, otherBusyRow } from './GoblinPanel.tsx';
+import type { ActivityData } from './GoblinPanel.tsx';
 import { describe } from "./opsShared.tsx";
 
 interface Paged {
@@ -21,8 +22,8 @@ export function ActivityView({ token, data, conversations, rollingConversationId
 	data: ActivityData;
 	conversations: readonly AppConversationListItem[];
 	rollingConversationIds: readonly string[];
-	onOpenConversation(id: string): void;
-	onOpenPage(page: AppPageKey): void;
+	onOpenConversation: (id: string) => void;
+	onOpenPage: (page: AppPageKey) => void;
 }) {
 	const [paged, setPaged] = useState<Paged | null>(null);
 	const [loading, setLoading] = useState(false);

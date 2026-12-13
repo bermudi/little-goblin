@@ -6,7 +6,8 @@ import { log } from "../log.ts";
 import { readBodyCapped, serveInjectionCheck } from "./check.ts";
 import { serveAppDist } from "./app-dist.ts";
 import { parseAppPath } from "./app-routes.ts";
-import { validateInitData, type InitDataResult } from "./auth.ts";
+import { validateInitData } from './auth.ts';
+import type { InitDataResult } from './auth.ts';
 import type { OperatorDeps } from "./operator-deps.ts";
 import { handleOperatorRoute } from "./operator.ts";
 

@@ -1,4 +1,5 @@
-import { getToolName, isToolUIPart, type UIMessage } from "ai";
+import { getToolName, isToolUIPart } from 'ai';
+import type { UIMessage } from 'ai';
 import { z } from "zod";
 import type { SentMediaMetadata } from "../../../src/http/app-wire.ts";
 import { unlandedMeta } from "./MetaLine.tsx";

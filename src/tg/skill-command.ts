@@ -139,14 +139,16 @@ export async function handleSkillCommand(
 	const arg = text.replace(/^\/skill(?:@\S+)?/i, "").trim();
 	// Awaited, not fire-and-forget: a failed send rejects the command
 	// into the caller's existing "command failed" path.
-	const reply = (t: string, keyboard?: unknown) =>
-		withTimeout(
-			deps.api.sendMessage(target.chatId, t, {
-				...(target.threadId !== null ? { message_thread_id: target.threadId } : {}),
-				...(keyboard !== undefined ? { reply_markup: keyboard } : {}),
-			} as Parameters<Api["sendMessage"]>[2]),
-			"sendMessage (/skill)",
-		).then(() => undefined);
+	const reply = (t: string, keyboard?: unknown) => {
+		// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- keyboard values are built by grammY helpers at the call sites; this seam types them unknown
+		const opts = {
+			...(target.threadId !== null ? { message_thread_id: target.threadId } : {}),
+			...(keyboard !== undefined ? { reply_markup: keyboard } : {}),
+		} as Parameters<Api["sendMessage"]>[2];
+		return withTimeout(deps.api.sendMessage(target.chatId, t, opts), "sendMessage (/skill)").then(
+			() => undefined,
+		);
+	};
 	const replyLines = async (lines: string[], keyboard?: unknown) => {
 		const chunks = chunkLines(lines);
 		for (const [i, chunk] of chunks.entries()) {

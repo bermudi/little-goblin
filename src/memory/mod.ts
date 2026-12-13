@@ -34,10 +34,11 @@ export function buildMemoryClient(
 	auth: AuthStore,
 ): HindsightClient | null {
 	if (!cfg) return null;
+	const authName = cfg.auth;
 	return new HindsightClient({
 		baseUrl: cfg.baseUrl,
 		bankId: cfg.bankId,
-		...(cfg.auth ? { auth: () => auth.resolve(cfg.auth as string) } : {}),
+		...(authName ? { auth: () => auth.resolve(authName) } : {}),
 	});
 }
 

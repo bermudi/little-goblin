@@ -29,7 +29,7 @@ import { resolvePath } from "./agent/tools/paths.ts";
 import { log } from "./log.ts";
 import { boundedRun, spawnProc } from "./proc.ts";
 import { NAME_RE } from "./agent/skills.ts";
-import { errorMessage } from "./narrow.ts";
+import { errorMessage, isObject } from "./narrow.ts";
 import { isErrno } from "./errno.ts";
 
 // A skills tree bigger than this is already wrong — skip the review
@@ -83,11 +83,13 @@ export function confineTools(tools: Tools, root: string): Tools {
 		const execute = t.execute?.bind(t);
 		if (execute === undefined) continue;
 		t.execute = (input: unknown, options: ToolCallContext) => {
-			const path = (input as { path?: unknown } | null)?.path;
+			const path = isObject(input) ? input.path : undefined;
 			if (typeof path !== "string" || escapesRoot(resolved, realRoot, path)) {
 				const shown = typeof path === "string" ? path.slice(0, 200) : "(missing)";
+				// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- wrapped tool's result union has no error member; the refusal shape is the tool error convention
 				return Promise.resolve({ error: `path escapes the skills directory: ${shown}` } as never);
 			}
+			// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- forwards the caller's input verbatim to the bound tool execute, whose input type is tool-specific
 			return execute(input as never, options);
 		};
 	}
@@ -143,8 +145,9 @@ export function reviewTools(skillsDir: string, written?: Set<string>): Tools {
 		const execute = t.execute?.bind(t);
 		if (execute === undefined) continue;
 		t.execute = async (input: unknown, options: ToolCallContext) => {
+			// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- forwards the caller's input verbatim to the bound tool execute, whose input type is tool-specific
 			const result = await execute(input as never, options);
-			const path = (result as { path?: unknown } | null | undefined)?.path;
+			const path = isObject(result) ? result.path : undefined;
 			if (typeof path === "string") {
 				const abs = resolve(path);
 				if (abs !== root && abs.startsWith(root + sep)) written.add(relative(root, abs));

@@ -6,6 +6,7 @@
 
 import type { AppQuota, AppQuotaWindow } from "../../http/app-wire.ts";
 import { z } from "zod";
+import { isObject } from "../../narrow.ts";
 
 export type CodexQuota = AppQuota;
 
@@ -47,8 +48,8 @@ const quotaMetaSchema = z.object({
 });
 
 export function quotaFromMetadata(meta: unknown): CodexQuota | null {
-	if (typeof meta !== "object" || meta === null) return null;
-	const codex = (meta as Record<string, unknown>).codex;
+	if (!isObject(meta)) return null;
+	const codex = meta.codex;
 	const parsed = quotaMetaSchema.safeParse(codex);
 	if (!parsed.success) return null;
 	return parsed.data.quota;

@@ -14,6 +14,7 @@ import type {
 	ConfigResponse,
 	SecretStoreResponse,
 } from "./operator-wire.ts";
+import { isObject, typedEntries, typedFromEntries, typedKeys } from "../narrow.ts";
 
 // Settings: the config door, ChatGPT sign-in, auth records, and the
 // model picker's thinking-levels helper.
@@ -198,7 +199,7 @@ const capabilitiesPostSchema = z.partialRecord(z.enum(capabilityNames), z.boolea
 const configPostBodySchema = z
 	.object(
 		Object.fromEntries(
-			(Object.keys(CONFIG_POST_KEYS) as (keyof ConfigPostBody)[]).map((k) => [
+			typedKeys(CONFIG_POST_KEYS).map((k) => [
 				k,
 				k === "capabilities"
 					? capabilitiesPostSchema.optional()
@@ -207,7 +208,7 @@ const configPostBodySchema = z
 								.object(
 									Object.fromEntries(
 										(
-											Object.keys(CONFIG_POST_TELEGRAM_KEYS) as (keyof ConfigPostBody["telegram"])[]
+											typedKeys(CONFIG_POST_TELEGRAM_KEYS)
 										).map((tk) => [tk, z.unknown().optional()]),
 									),
 								)
@@ -227,10 +228,9 @@ function capabilityState(config: Config, k: CapabilityName): CapabilityState {
 }
 
 function capabilityStates(config: Config): Record<CapabilityName, CapabilityState> {
-	return Object.fromEntries(capabilityNames.map((k) => [k, capabilityState(config, k)])) as Record<
-		CapabilityName,
-		CapabilityState
-	>;
+	return typedFromEntries(
+		capabilityNames.map((k): [CapabilityName, CapabilityState] => [k, capabilityState(config, k)]),
+	);
 }
 
 function unknownConfigKeys(body: object): string[] {
@@ -287,7 +287,7 @@ async function saveConfig(
 		const caps = capabilitiesPostSchema.parse(
 			(body as { capabilities?: unknown }).capabilities ?? {},
 		);
-		for (const [k, on] of Object.entries(caps) as [CapabilityName, boolean][]) {
+		for (const [k, on] of typedEntries(caps)) {
 			if (!on) {
 				if (candidate[k] !== undefined) {
 					parked[k] = candidate[k];
@@ -300,7 +300,7 @@ async function saveConfig(
 			// merge below wins over parked/default blocks; validate that
 			// supplied value with the WHOLE resulting config before writing
 			// (it may also introduce the model's provider).
-			const supplied = (body as Record<string, unknown>)[k];
+			const supplied = isObject(body) ? body[k] : undefined;
 			if (supplied !== undefined && supplied !== "") continue;
 			if (parked[k] !== undefined) {
 				candidate[k] = parked[k];
@@ -378,23 +378,19 @@ async function saveConfig(
 			}
 		};
 		if ((body as { reviewer?: unknown }).reviewer === undefined) {
-			const reviewer = candidate.reviewer as { model?: unknown } | undefined;
-			if (reviewer !== undefined && typeof reviewer === "object" && typeof reviewer.model === "string") {
+			const reviewer = candidate.reviewer;
+			if (isObject(reviewer) && typeof reviewer.model === "string") {
 				candidate.reviewer = { ...reviewer, model: renamedRef(reviewer.model, "reviewer.model") };
 			}
 		}
-		const parkedBlocks = candidate.parked as Record<string, unknown> | undefined;
+		const parkedBlocks = isObject(candidate.parked) ? candidate.parked : undefined;
 		if (parkedBlocks !== undefined) {
 			for (const k of ["vision", "image", "reviewer"] as const) {
 				const block = parkedBlocks[k];
-				if (
-					block !== null &&
-					typeof block === "object" &&
-					typeof (block as { model?: unknown }).model === "string"
-				) {
+				if (isObject(block) && typeof block.model === "string") {
 					parkedBlocks[k] = {
-						...(block as Record<string, unknown>),
-						model: renamedRef((block as { model: string }).model, `parked.${k}.model`),
+						...block,
+						model: renamedRef(block.model, `parked.${k}.model`),
 					};
 				}
 			}

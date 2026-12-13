@@ -17,6 +17,7 @@ import { withTimeout } from "./deadline.ts";
 import { isMessageGoneError, isNotModifiedError } from "./delivery-errors.ts";
 import { makeDeliverySink } from "./delivery.ts";
 import { sendRefusal } from "./refusals.ts";
+import { isObject } from "../narrow.ts";
 
 export interface GuestStore {
 	seen(updateId: number): boolean;
@@ -307,13 +308,8 @@ async function answerGuestArticle(
 			ANSWER_TIMEOUT_MS,
 		);
 		// grammy types this method's return loosely — narrow by hand for the id.
-		if (
-			typeof sent === "object" &&
-			sent !== null &&
-			"inline_message_id" in sent &&
-			typeof (sent as { inline_message_id: unknown }).inline_message_id === "string"
-		) {
-			return (sent as { inline_message_id: string }).inline_message_id;
+		if (isObject(sent) && typeof sent.inline_message_id === "string") {
+			return sent.inline_message_id;
 		}
 		log.warn("guest answerGuestQuery returned no inline id — summons dropped", {});
 		return null;
@@ -642,5 +638,6 @@ export function filterGuestTools<T extends Record<string, unknown>>(
 			out[name] = tool;
 		}
 	}
+	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- out holds a subset of tools' own entries, so it satisfies T's record shape by construction
 	return out as T;
 }

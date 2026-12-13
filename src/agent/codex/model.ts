@@ -44,6 +44,7 @@ import {
 	isInInputSystem,
 	toolDeclarationsSchema,
 } from "../tool-declarations.ts";
+import { isObject } from "../../narrow.ts";
 
 const BASE_URL = "https://chatgpt.com/backend-api/codex";
 export const RESPONSES_URL = `${BASE_URL}/responses`;
@@ -232,6 +233,7 @@ function scopedOptions(
 		return { options: rest, meta: null };
 	}
 	const { replayScope: _scope, ...state } = parsed.data;
+	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- state is the zod-parsed codex meta minus replayScope; loose keys hold JSON from the serialized request
 	return { options: { ...rest, openai: state as JSONObject }, meta: parsed.data };
 }
 
@@ -343,9 +345,8 @@ function renamedMeta(meta: SharedV4ProviderMetadata, scope: string): SharedV4Pro
 }
 
 function webSearchLog(result: unknown, isError: boolean | undefined): Record<string, unknown> {
-	const r = typeof result === "object" && result !== null ? (result as Record<string, unknown>) : {};
-	const action =
-		typeof r.action === "object" && r.action !== null ? (r.action as Record<string, unknown>) : {};
+	const r = isObject(result) ? result : {};
+	const action = isObject(r.action) ? r.action : {};
 	return {
 		status: isError === true ? String(r.status ?? "failed") : "completed",
 		actionType: String(action.type ?? "unknown"),

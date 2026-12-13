@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isObject } from "./narrow.ts";
 
 export const LOOP_DETECT_WINDOW = 40;
 export const LOOP_DETECT_WARN = 10;
@@ -26,10 +27,10 @@ export function stableStringify(value: unknown): string {
 
 function sortKeys(value: unknown): unknown {
 	if (Array.isArray(value)) return value.map(sortKeys);
-	if (typeof value === "object" && value !== null) {
+	if (isObject(value)) {
 		const out: Record<string, unknown> = {};
 		for (const k of Object.keys(value).sort()) {
-			out[k] = sortKeys((value as Record<string, unknown>)[k]);
+			out[k] = sortKeys(value[k]);
 		}
 		return out;
 	}

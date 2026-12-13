@@ -25,6 +25,7 @@ import {
 import { TelegramTimeoutError, withTimeout } from "./deadline.ts";
 import { rateCallbackData } from "./rate-button.ts";
 import { SPEAK_CALLBACK } from "./speak-button.ts";
+import { isObject } from "../narrow.ts";
 
 const EDIT_INTERVAL_MS = 1_000;
 const DRAFT_TTL_MS = 20_000;
@@ -695,8 +696,8 @@ export function makeDeliverySink(
 		onToolCall(toolName, input) {
 			const hint =
 				toolName === "bash"
-					? String((input as { command?: string }).command ?? "").slice(0, 60)
-					: String((input as { path?: string }).path ?? "").slice(0, 60);
+					? String((isObject(input) ? input.command : undefined) ?? "").slice(0, 60)
+					: String((isObject(input) ? input.path : undefined) ?? "").slice(0, 60);
 			toolStatus.push(`⚙ ${toolName}${hint ? ` ${hint}` : ""}`);
 			if (!voice?.voiceMode) flush();
 		},

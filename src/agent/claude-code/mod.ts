@@ -85,7 +85,8 @@ function vendorBlocks(prompt: PromptContent): VendorBlock[] {
 					type: "image",
 					source: {
 						type: "base64",
-						media_type: block.mediaType as "image/gif" | "image/jpeg" | "image/png" | "image/webp",
+						// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- carriesMedia admits exactly these four image types on this lane
+					media_type: block.mediaType as "image/gif" | "image/jpeg" | "image/png" | "image/webp",
 						data: block.data,
 					},
 				};
@@ -121,6 +122,7 @@ function vendorPrompt(
 				parent_tool_use_id: null,
 				priority: "next",
 				// The engine mints these with randomUUID().
+				// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- steer uuids are minted by the engine with randomUUID()
 				uuid: steer.uuid as UUID,
 			};
 		}
@@ -131,7 +133,7 @@ function vendorPrompt(
 // the folding turn's frames (documented on stream and assistant frames,
 // observed on the requesting status and result frames too).
 export function foldedUuids(msg: SDKMessage): string[] | null {
-	const raw: unknown = (msg as { user_message_uuids?: unknown }).user_message_uuids;
+	const raw: unknown = "user_message_uuids" in msg ? msg.user_message_uuids : undefined;
 	if (!Array.isArray(raw)) return null;
 	const uuids = raw.filter((u): u is string => typeof u === "string");
 	return uuids.length > 0 ? uuids : null;
@@ -244,6 +246,7 @@ export function liveQuery(call: ClaudeQueryCall): AsyncIterable<ClaudeEvent> {
 			...(options.maxTurns !== undefined ? { maxTurns: options.maxTurns } : {}),
 			thinking: options.thinking,
 			...(options.effort !== undefined ? { effort: options.effort } : {}),
+			// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- bridge server() returns unknown by design; the SDK options type rejects that shape
 			mcpServers: options.mcpServers as never,
 			allowedTools: options.allowedTools,
 			...(options.canUseTool !== undefined ? { canUseTool: options.canUseTool } : {}),

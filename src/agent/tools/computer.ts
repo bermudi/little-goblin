@@ -139,20 +139,25 @@ function inspectTool(deps: ComputerToolDeps): Tool {
 	});
 }
 
+function isCuaTool(v: string): v is CuaTool {
+	return CUA_TOOLS.has(v);
+}
+
 function actTool(deps: ComputerToolDeps): Tool {
 	return defineTool({
 		description: TOOL_DESCRIPTIONS.act,
 		input: actSchema,
 		execute: async (input) => {
-			if (!CUA_TOOLS.has(input.tool)) {
+			const tool = input.tool;
+			if (!isCuaTool(tool)) {
 				return {
-					error: `act tool ${JSON.stringify(input.tool)} is not an allowed input operation`,
+					error: `act tool ${JSON.stringify(tool)} is not an allowed input operation`,
 				};
 			}
 			const out = await withDesktop(deps, () =>
 				deps.desktops.act(deps.desktop, holderOf(deps.conversation), input.observation_id, {
 					kind: "cua",
-					tool: input.tool as CuaTool,
+					tool,
 					args: input.args,
 				}),
 			);

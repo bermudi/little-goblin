@@ -98,6 +98,7 @@ export function normalizeGithubSkillUrl(raw: string): GithubSkillSource | null {
 	const head = url.pathname.split("#")[0]!.split("?")[0]!;
 	const segments = cleanSegments(head);
 	if (segments === null || segments.length < 2) return null;
+	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- length check above guarantees at least two segments
 	const [owner, repo] = segments as [string, string];
 	const rest = segments.slice(2);
 

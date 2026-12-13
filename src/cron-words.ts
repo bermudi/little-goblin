@@ -24,14 +24,16 @@ function days(dow: string): string | null {
 	if (dow === "1-5") return "Weekdays";
 	if (dow === "0,6" || dow === "6,0" || dow === "6,7") return "Weekends";
 	const parts = dow.split(",").map(dayName);
-	if (parts.some((p) => p === null)) return null;
-	return `${(parts as string[]).join(", ")}`;
+	const names = parts.filter((p): p is string => p !== null);
+	if (names.length !== parts.length) return null;
+	return `${names.join(", ")}`;
 }
 
 /** "Daily 07:00", "Weekdays 06:30", "Mondays 09:00"… or null when the shape is not covered. */
 export function cronWords(cron: string): string | null {
 	const f = cron.trim().split(/\s+/);
 	if (f.length !== 5) return null;
+	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- length check above guarantees five fields
 	const [min, hour, dom, mon, dow] = f as [string, string, string, string, string];
 
 	if (mon !== "*") return null;

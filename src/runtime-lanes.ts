@@ -217,7 +217,7 @@ export class LaneRegistry {
 			throw err;
 		}
 		if (onClaim === undefined) return turns;
-		return turns as ClaimedTurn[];
+		return turns.filter((t): t is ClaimedTurn => t.seq !== null && t.pending === undefined);
 	}
 
 	removePending(convId: string, id: string): { turn: QueuedTurn; index: number } | null {

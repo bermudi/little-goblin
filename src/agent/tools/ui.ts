@@ -2,6 +2,7 @@ import { z } from "zod";
 import { defineTool, zodInputJsonSchema } from "../../tool.ts";
 import { log } from "../../log.ts";
 import { normalizeUiInput, uiInputSchema, type UiInput } from "./ui-schema.ts";
+import { isObject } from "../../narrow.ts";
 
 // zod 4 emits `propertyNames` for z.record's key schema — some providers
 // reject the keyword outright, so the wire schema drops it. The emitted
@@ -12,8 +13,8 @@ function stripPropertyNames(node: unknown): void {
 		for (const v of node) stripPropertyNames(v);
 		return;
 	}
-	if (typeof node !== "object" || node === null) return;
-	const o = node as Record<string, unknown>;
+	if (!isObject(node)) return;
+	const o = node;
 	delete o.propertyNames;
 	for (const v of Object.values(o)) stripPropertyNames(v);
 }

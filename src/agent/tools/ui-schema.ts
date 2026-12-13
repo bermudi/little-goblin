@@ -426,7 +426,7 @@ function coerceChartSeries(props: Record<string, unknown>): number {
 		if (!isPlainObject(s) || !Array.isArray(s.values)) return s;
 		return {
 			...s,
-			values: s.values.map((v) =>
+			values: s.values.map((v: unknown): unknown =>
 				typeof v === "string" && NUMERIC.test(v) ? (count++, Number(v)) : v,
 			),
 		};

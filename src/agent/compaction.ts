@@ -225,7 +225,7 @@ function splitBoundary(
 	const parts = reply.message.parts;
 	const stepStarts: number[] = [];
 	for (let p = 1; p < parts.length; p++) {
-		if ((parts[p] as { type: string }).type === "step-start") stepStarts.push(p);
+		if (parts[p]?.type === "step-start") stepStarts.push(p);
 	}
 	if (stepStarts.length === 0) return null;
 	// The suffix must fit beside everything kept after it — steers and

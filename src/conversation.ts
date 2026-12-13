@@ -547,10 +547,14 @@ export function openStore(dbPath: string): ConversationStore {
 			} catch (err) {
 				throw new Error(`corrupt prompt snapshot sources: ${id}: ${String(err)}`);
 			}
-			if (!Array.isArray(sources) || sources.some((s) => typeof s !== "string")) {
+			if (!Array.isArray(sources)) {
 				throw new Error(`corrupt prompt snapshot: ${id}`);
 			}
-			return { text: row.text, sources: sources as string[] };
+			const texts = sources.filter((s): s is string => typeof s === "string");
+			if (texts.length !== sources.length) {
+				throw new Error(`corrupt prompt snapshot: ${id}`);
+			}
+			return { text: row.text, sources: texts };
 		},
 
 		savePromptSnapshot(id, text, sources) {

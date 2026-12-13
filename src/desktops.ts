@@ -32,6 +32,7 @@ import {
 } from "./desktops-cua.ts";
 import { makeReaper } from "./desktops-reap.ts";
 import { makeReconciler } from "./desktops-reconcile.ts";
+import { isObject } from "./narrow.ts";
 
 // Mapped to {error} tool results — model/operator-actionable failures.
 export class DesktopError extends BoundaryError {
@@ -84,8 +85,8 @@ function refuse(
 // key order.
 function stableJson(v: unknown): string {
 	if (Array.isArray(v)) return `[${v.map(stableJson).join(",")}]`;
-	if (v !== null && typeof v === "object") {
-		const o = v as Record<string, unknown>;
+	if (isObject(v)) {
+		const o = v;
 		return `{${Object.keys(o)
 			.sort()
 			.map((k) => `${JSON.stringify(k)}:${stableJson(o[k])}`)

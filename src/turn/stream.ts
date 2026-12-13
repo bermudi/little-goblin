@@ -39,6 +39,7 @@ import {
 	type SteerLedger,
 	type StreamOutcome,
 } from "./attempt-recorder.ts";
+import { isObject } from "../narrow.ts";
 
 const REPEAT_CUT =
 	"Loop check: the same tool call kept returning the same result. Tools are disabled for this final step. Write your answer to the operator now from what you have, and say plainly what is unverified and what was blocking you.";
@@ -559,7 +560,7 @@ export async function driveStream<M extends WireMember>(
 			const failure = fromSdkError(error);
 			const retry = await rules.callFailed(failure, {
 				step: recorder.stepCount,
-				midStream: streamSurfaceErrors.has(error as object),
+				midStream: isObject(error) && streamSurfaceErrors.has(error),
 			});
 			if (retry) return { retry: true };
 			attempt.rawError = failure;

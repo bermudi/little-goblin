@@ -2,6 +2,7 @@
 import type { PromptMessage } from "../prompt-message.ts";
 import { inputJsonSchema, isDeclared, isHosted, type Tools } from "../tool.ts";
 import { PROMPT_SECTIONS } from "../agent/prompt.ts";
+import { isObject } from "../narrow.ts";
 
 export interface PromptSegments {
 	identity: number;
@@ -151,7 +152,7 @@ function toolDefsChars(tools: Tools): number {
 			js = inputJsonSchema(t);
 			jsonSchemaByTool.set(t, js);
 		}
-		if (typeof (js as { then?: unknown }).then !== "function") size += jsonLen(js);
+		if (!(isObject(js) && typeof js.then === "function")) size += jsonLen(js);
 		total += size + 16;
 	}
 	return total;

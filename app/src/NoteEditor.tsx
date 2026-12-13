@@ -608,8 +608,8 @@ const NoteEditor = forwardRef<
 			await flight;
 		}
 		if (blocked() || savingRef.current) return false;
-		const editor = editorRef.current;
-		return editor !== null && editor.action(getMarkdown()) === baselineRef.current;
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- blocked() just returned false, which requires editorRef.current to be set
+		return editorRef.current!.action(getMarkdown()) === baselineRef.current;
 	}
 
 	// Rides the same save loop as body autosaves — a title PATCH

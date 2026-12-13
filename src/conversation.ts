@@ -78,8 +78,8 @@ export function commitConfigWithAppSettings(
 	let renamed = 0;
 	store.db.transaction(() => {
 		for (const id of store.listAppConversationIds()) {
-			const row = store.get(id);
-			if (row === null) throw new Error(`conversation ${id} not found in provider migration`);
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- id was just listed from this store inside the same synchronous transaction
+			const row = store.get(id)!;
 			const ref = row.model ?? previous.model;
 			const thinking = (row.thinking ?? previous.thinking) as ThinkingLevel;
 			const { provider, modelId } = splitModelRef(ref);

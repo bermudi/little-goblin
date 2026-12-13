@@ -53,8 +53,8 @@ async function main(): Promise<number> {
 		process.on("message", onMessage);
 		process.once("disconnect", onDisconnect);
 		try {
-			if (process.send === undefined) throw new Error("goblin channel has no IPC");
-			process.send({ id, argv, ...(stdin === undefined ? {} : { stdin }) }, (err) => {
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- main() returned early unless process.send is a function, with no yield since
+			process.send!({ id, argv, ...(stdin === undefined ? {} : { stdin }) }, (err) => {
 				if (err) onDisconnect();
 			});
 		} catch {

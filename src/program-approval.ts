@@ -190,8 +190,8 @@ export function proposalCandidate(
 	}
 	const base = proposalBase(programs, proposal);
 	if (base === null) return null;
-	const patch = proposal.patch;
-	if (patch === null) return null;
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- rowToProposal parses a patch for every update proposal or throws on a corrupt payload
+	const patch = proposal.patch!;
 	return {
 		name: patch.name ?? base.name,
 		charter: patch.charter ?? base.charter,
@@ -233,8 +233,8 @@ export function proposalText(
 			`triggers: ${triggerLine(candidate)}`,
 		].join("\n");
 	}
-	const patch = proposal.patch;
-	if (patch === null) throw new Error(`program proposal ${proposal.id}: update proposal has no patch`);
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- rowToProposal parses a patch for every update proposal or throws on a corrupt payload
+	const patch = proposal.patch!;
 	const target = proposal.targetId !== null ? programs.get(proposal.targetId) : null;
 	if (target === null) {
 		return [

@@ -578,10 +578,8 @@ export function validateDraft(draft: SettingsDraft, provs: ProvDraft[]): string 
 		const first = byProvider.entries().next();
 		if (!first.done) {
 			const [provider, labels] = first.value;
-			const [onlyLabel = ""] = labels;
-			const lastLabel = labels.at(-1) ?? "";
 			const joined =
-				labels.length === 1 ? onlyLabel : `${labels.slice(0, -1).join(", ")} and ${lastLabel}`;
+				labels.length === 1 ? labels.join("") : `${labels.slice(0, -1).join(", ")} and ${labels.slice(-1).join("")}`;
 			const subject = joined.charAt(0).toUpperCase() + joined.slice(1);
 			return labels.length === 1
 				? `${subject} still uses "${provider}", which is no longer a model service — pick a new model.`

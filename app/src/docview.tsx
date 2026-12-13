@@ -12,6 +12,7 @@
 // containment, caps and refusals live server-side.
 
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { beforeFirst } from "../../src/before-first.ts";
 import type { ReactNode } from 'react';
 import type { Artifact } from "../../src/agent/tools/artifact-schema.ts";
 import { fetchAttachment, fetchConversationFile } from "./api.ts";
@@ -229,7 +230,7 @@ function extOf(name: string): string {
 }
 
 function renderKind(mediaType: string, name: string): DocRender {
-	const [mediaHead = ""] = mediaType.split(";");
+	const mediaHead = beforeFirst(mediaType, ";");
 	const t = mediaHead.trim().toLowerCase();
 	const ext = extOf(name);
 	if (t === "text/markdown" || ext === "md" || ext === "markdown") return "markdown";
@@ -385,7 +386,7 @@ function DocBody({
 				const blob = res instanceof Blob ? res : await res.blob();
 				if (!live) return;
 				const headerType = res instanceof Blob ? "" : (res.headers.get("content-type") ?? "");
-				const [headType = ""] = headerType.split(";");
+				const headType = beforeFirst(headerType, ";");
 				const mediaType = declaredType ?? (res instanceof Blob ? "" : headType);
 				let render = renderKind(mediaType || blob.type, name);
 				if (
@@ -408,7 +409,7 @@ function DocBody({
 				if (render === "html")
 					tab = new Blob([tabPage(title, srcdoc(text ?? ""))], { type: "text/html" });
 				else if (render === "image" || render === "audio" || render === "video") {
-					const [blobType = ""] = (mediaType || blob.type).split(";");
+					const blobType = beforeFirst(mediaType || blob.type, ";");
 					tab = new Blob([blob], { type: blobType.trim().toLowerCase() });
 				}
 				setState({ phase: "ready", blob, url, text, render });

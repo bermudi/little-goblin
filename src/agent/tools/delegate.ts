@@ -1,4 +1,5 @@
 import { existsSync, statSync } from "node:fs";
+import { beforeFirst } from "../../before-first.ts";
 import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 import { z } from "zod";
@@ -310,7 +311,7 @@ export const delegateTool = (deps: DelegateToolDeps) => {
 					if (!existsSync(cwdForStat) || !statSync(cwdForStat).isDirectory()) {
 						return { error: `cwd "${cwdForStat}" does not exist or is not a directory` };
 					}
-					const [firstLine = ""] = input.task.split("\n", 1);
+					const firstLine = beforeFirst(input.task, "\n");
 					const name =
 						input.name ?? (firstLine.slice(0, 40).trim() || "delegation");
 					const pin = deps.pin(name);

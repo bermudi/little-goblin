@@ -23,6 +23,7 @@
 // slot, pending gates, fallback streak — no module-level state.
 
 import { rmSync } from "node:fs";
+import { beforeFirst } from "./before-first.ts";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { generate } from './agent/generate.ts';
@@ -637,7 +638,7 @@ async function runStagedReview(
 		// Every top-level dir among the review's changed paths is a skill
 		// to validate — against the staged copy, before anything lands.
 		const topOf = (rel: string): string => {
-			const [top = ""] = rel.split("/");
+			const top = beforeFirst(rel, "/");
 			return top;
 		};
 		const touched = [...new Set(changed.map(topOf))].sort();

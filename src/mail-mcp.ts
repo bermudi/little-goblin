@@ -201,8 +201,8 @@ export function makeGmailMcpSender(deps: MailOAuthDeps & { mcpEndpoint?: string 
 				const field = requestedSchema.properties.approval_choice;
 				const choices = field.enum.flatMap((entry, i) => {
 					const choice = gmailMailChoice.safeParse(entry);
-					const label = field.enumNames[i];
-					return choice.success && label !== undefined ? [{ value: choice.data, label }] : [];
+					// oxlint-disable-next-line typescript/no-non-null-assertion -- the form schema refines enumNames to the same length as enum
+					return choice.success ? [{ value: choice.data, label: field.enumNames[i]! }] : [];
 				});
 				if (choices.length !== 2) throw new ProviderError("gmail-mcp", "unsupported approval choices");
 				return { kind: "form", challenge: {

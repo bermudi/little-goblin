@@ -18,6 +18,7 @@
 // confirmed on the preview card.
 
 import { createHash } from "node:crypto";
+import { beforeFirst } from "../before-first.ts";
 import {
 	lstatSync,
 	mkdirSync,
@@ -95,8 +96,8 @@ export function normalizeGithubSkillUrl(raw: string): GithubSkillSource | null {
 		return null;
 	}
 	if (url.protocol !== "https:") return null;
-	const [noHash = ""] = url.pathname.split("#");
-	const [head = ""] = noHash.split("?");
+	const noHash = beforeFirst(url.pathname, "#");
+	const head = beforeFirst(noHash, "?");
 	const segments = cleanSegments(head);
 	if (segments === null || segments.length < 2) return null;
 	const [owner, repo] = segments as [string, string];
@@ -511,7 +512,7 @@ function preflight(entries: TarEntry[], source: GithubSkillSource): Preflight {
 		if (e.path.startsWith("/")) {
 			throw new SkillFetchError(`absolute path in tarball: ${e.path.slice(0, 80)}`, "invalid");
 		}
-		const [top = ""] = e.path.split("/");
+		const top = beforeFirst(e.path, "/");
 		if (!safeSegment(top)) {
 			throw new SkillFetchError(
 				`unsafe top-level entry in tarball: ${top.slice(0, 80)}`,
@@ -526,8 +527,9 @@ function preflight(entries: TarEntry[], source: GithubSkillSource): Preflight {
 			);
 		}
 	}
-	if (prefix === null) throw new SkillFetchError("tarball has no entries", "invalid");
-	const member = prefix + (source.dir === "" ? "" : `/${source.dir}`);
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- the empty listing threw above, so the loop ran and its first pass set prefix or threw
+	const root = prefix!;
+	const member = root + (source.dir === "" ? "" : `/${source.dir}`);
 
 	let declaredSkillBytes = 0;
 	let declaredFiles = 0;
@@ -598,7 +600,7 @@ function preflight(entries: TarEntry[], source: GithubSkillSource): Preflight {
 		);
 	}
 	return {
-		prefix,
+		prefix: root,
 		member,
 		declaredSkillBytes,
 		declaredFiles,

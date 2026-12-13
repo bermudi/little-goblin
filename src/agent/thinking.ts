@@ -26,6 +26,7 @@
 //   provider to disable something it cannot disable.
 
 import type { ProviderOptions } from "@ai-sdk/provider-utils";
+import { beforeFirst } from "../before-first.ts";
 import { splitModelRef, thinkingLevels } from '../config-schema.ts';
 import type { Config, ThinkingLevel } from '../config-schema.ts';
 import { isOneMinHost } from "./onemin.ts";
@@ -243,7 +244,7 @@ function openaiCompatibleThinking(
 	baseUrl?: string,
 ): ProviderOptions | undefined {
 	// Options use the first dot-separated provider segment ("z.ai" → "z").
-	const [providerHead = ""] = provider.split(".");
+	const providerHead = beforeFirst(provider, ".");
 	const key = providerHead.trim();
 	if (isOneMinHost(baseUrl)) return oneMinOptions(key, modelId, level);
 	if (modelId.startsWith("glm-")) {
@@ -398,7 +399,7 @@ export function thinkingOptions(
 			return openaiCompatibleThinking(provider, bare, level, p.baseUrl);
 		case "responses": {
 			// Responses GLM uses a forced-thinking effort ladder; "off" is the floor.
-			const [providerHead = ""] = provider.split(".");
+			const providerHead = beforeFirst(provider, ".");
 			const key = providerHead.trim();
 			if (bare.startsWith("glm-")) {
 				const profile = glmProfile(bare, p.baseUrl);

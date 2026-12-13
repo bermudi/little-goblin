@@ -833,7 +833,7 @@ function MessagePartsView({
         const name = getToolName(q);
         const artifacts: Artifact[] =
           name === "artifact"
-            ? ([artifactOf(q.output)].filter((a) => a !== null) as Artifact[])
+            ? [artifactOf(q.output)].filter((a): a is Artifact => a !== null)
             : name === "script"
               ? presentationsOf(q.output).map((p2) => p2.artifact)
               : [];

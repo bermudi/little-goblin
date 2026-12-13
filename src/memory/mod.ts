@@ -521,7 +521,7 @@ export class MemoryContexts {
 			.query(
 				"SELECT conversation_id, anchor_seq, content, source_ids, created_at FROM memory_contexts WHERE conversation_id = ? ORDER BY anchor_seq",
 			)
-			.all(conversationId) as unknown[];
+			.all(conversationId);
 		const out: RecallContext[] = [];
 		for (const raw of rows) {
 			const row = contextRowSchema.parse(raw);

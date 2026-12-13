@@ -887,7 +887,7 @@ function Chat({
         {
           id: optimisticPendingId,
           mode: whenBusy,
-          message: optimistic as unknown as AppPendingInput["message"],
+          message: optimistic,
           createdAt: new Date(now).toISOString(),
           status: "waiting",
         },
@@ -949,7 +949,7 @@ function Chat({
       const body = (await response.json()) as { message: AppPendingInput["message"] };
       setPendingItems((current) => current.filter((row) => row.id !== item.id));
       if (edit)
-        mergeDraftRestore(body.message.parts as UIMessage["parts"], []);
+        mergeDraftRestore(body.message.parts, []);
       refreshPending();
     } catch (err) {
       takenPendingIds.current.delete(item.id);
@@ -1147,7 +1147,7 @@ function Chat({
             {item.mode === "followUp" ? "Queued" : "Steer"}
           </span>
         )}
-        <span>{messageText(item.message as unknown as UIMessage)}</span>
+        <span>{messageText(item.message)}</span>
       </button>
       <button
         type="button"
@@ -1526,7 +1526,7 @@ function Chat({
                 if (returned.length === 0) return;
                 for (const entry of returned)
                   mergeDraftRestore(
-                    entry.message.parts as UIMessage["parts"],
+                    entry.message.parts,
                     [entry.id],
                   );
               })

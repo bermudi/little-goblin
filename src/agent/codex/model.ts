@@ -282,7 +282,7 @@ function scopedPrompt(prompt: LanguageModelV4Prompt, scope: string, drops: Drops
 				continue;
 			}
 			const { providerOptions: _old, ...bare } = part;
-			content.push((options === undefined ? bare : { ...bare, providerOptions: options }) as Part);
+			content.push((options === undefined ? bare : { ...bare, providerOptions: options }));
 		}
 		if (content.length === 0 && msg.role === "assistant") continue;
 		out.push({ ...msg, content } as NonSystem);

@@ -76,7 +76,7 @@ export function confineTools(tools: Tools, root: string): Tools {
 				const shown = typeof path === "string" ? path.slice(0, 200) : "(missing)";
 				return Promise.resolve({ error: `path escapes the skills directory: ${shown}` } as never);
 			}
-			return execute(input as never, options);
+			return execute(input, options);
 		};
 	}
 	return tools;
@@ -131,7 +131,7 @@ export function reviewTools(skillsDir: string, written?: Set<string>): Tools {
 		const execute = t.execute?.bind(t);
 		if (execute === undefined) continue;
 		t.execute = async (input: unknown, options: ToolCallContext) => {
-			const result = await execute(input as never, options);
+			const result = await execute(input, options);
 			const path = (result as { path?: unknown } | null | undefined)?.path;
 			if (typeof path === "string") {
 				const abs = resolve(path);

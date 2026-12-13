@@ -24,7 +24,7 @@ export const genericView: ToolView = {
   done(input, output) {
     const err =
       typeof output === "object" && output !== null && "error" in output
-        ? (output as { error: unknown }).error
+        ? (output).error
         : null;
     const errText = typeof err === "string" ? err : null;
     return {

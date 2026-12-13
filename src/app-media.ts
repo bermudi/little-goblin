@@ -164,7 +164,7 @@ export function appMediaSink(
 			}
 			throw err;
 		}
-		emit?.({ type: "data-attachment", data: ref } as MessageChunk);
+		emit?.({ type: "data-attachment", data: ref });
 		log.info("app media delivered", {
 			conversation: convId,
 			filename: ref.filename,

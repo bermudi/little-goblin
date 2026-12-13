@@ -91,8 +91,8 @@ export class LaneRegistry {
 		}
 		listeners.add(listener);
 		return () => {
-			listeners!.delete(listener);
-			if (listeners!.size === 0) this.subscribers.delete(convId);
+			listeners.delete(listener);
+			if (listeners.size === 0) this.subscribers.delete(convId);
 		};
 	}
 
@@ -218,7 +218,7 @@ export class LaneRegistry {
 			throw err;
 		}
 		if (onClaim === undefined) return turns;
-		return turns as ClaimedTurn[];
+		return turns;
 	}
 
 	removePending(convId: string, id: string): { turn: QueuedTurn; index: number } | null {

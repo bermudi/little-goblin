@@ -98,7 +98,7 @@ export function wireDelivery(deps: DeliveryDeps): Delivery {
 		programs: deps.programs,
 		// The System One gate doubles as the watcher-event scorer
 		// (fail-open) — unscored absent.
-		...(deps.gate ? { checkMail: deps.gate as Pick<System1Client, "decide"> } : {}),
+		...(deps.gate ? { checkMail: deps.gate } : {}),
 	});
 
 	return {

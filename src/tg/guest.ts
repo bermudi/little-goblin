@@ -312,7 +312,7 @@ async function answerGuestArticle(
 			typeof sent === "object" &&
 			sent !== null &&
 			"inline_message_id" in sent &&
-			typeof (sent as { inline_message_id: unknown }).inline_message_id === "string"
+			typeof (sent).inline_message_id === "string"
 		) {
 			return (sent as { inline_message_id: string }).inline_message_id;
 		}

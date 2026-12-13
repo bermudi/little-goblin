@@ -203,7 +203,7 @@ export function pinEvent(msg: SDKMessage): ClaudeEvent | null {
 			const text =
 				"result" in msg && typeof msg.result === "string"
 					? msg.result
-					: `${msg.subtype}: ${"errors" in msg ? ((msg.errors as string[]) ?? []).join("; ") : ""}`;
+					: `${msg.subtype}: ${"errors" in msg ? ((msg.errors) ?? []).join("; ") : ""}`;
 			return {
 				type: "result",
 				subtype: msg.subtype,
@@ -218,7 +218,7 @@ export function pinEvent(msg: SDKMessage): ClaudeEvent | null {
 				usage: msg.usage,
 				modelUsage: msg.modelUsage,
 				...(msg.terminal_reason !== undefined
-					? { terminalReason: msg.terminal_reason as string | null }
+					? { terminalReason: msg.terminal_reason }
 					: {}),
 				...(typeof msg.uuid === "string" ? { uuid: msg.uuid } : {}),
 			};

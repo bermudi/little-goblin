@@ -75,7 +75,7 @@ export function ConversationTitleEditor({
 		<div
 			className="rename-field"
 			onBlur={(event) => {
-				const next = event.relatedTarget as Element | null;
+				const next = event.relatedTarget;
 				if (next !== null && event.currentTarget.contains(next)) return;
 				commitRename();
 			}}

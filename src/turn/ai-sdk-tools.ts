@@ -47,7 +47,7 @@ export async function persistableToolSet(
 				? {
 						type: "provider" as const,
 						id: definition.id,
-						args: definition.args as Record<string, unknown>,
+						args: definition.args,
 						isProviderExecuted: definition.isProviderExecuted,
 					}
 				: {
@@ -57,7 +57,7 @@ export async function persistableToolSet(
 							: {}),
 					}),
 			...("providerOptions" in definition && definition.providerOptions !== undefined
-				? { providerOptions: definition.providerOptions as Record<string, unknown> }
+				? { providerOptions: definition.providerOptions }
 				: {}),
 			...("toModelOutput" in definition && definition.toModelOutput !== undefined
 				? { modelOutput: true }
@@ -96,7 +96,7 @@ export function restoreToolSet(value: unknown): ToolSet {
 				...(stored.providerOptions !== undefined
 					? { providerOptions: stored.providerOptions as ProviderOptions }
 					: {}),
-			} as unknown as ToolSet[string]);
+			});
 		}
 	}
 	return tools;

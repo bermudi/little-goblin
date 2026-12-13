@@ -403,7 +403,7 @@ export async function driveClaude<M extends WireMember>(
 		providerOptions: { "claude-code": step.thinking },
 		toolChoice: { type: "auto" },
 	});
-	const route = cacheRouteFor(engine.configRef.current, label) as CacheRoute | undefined;
+	const route = cacheRouteFor(engine.configRef.current, label);
 	const routeKey = cacheRouteKey(
 		route ?? { provider: "claude-code", kind: "inferred", base: "unknown", modelRef: label },
 	);

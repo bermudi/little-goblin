@@ -34,7 +34,7 @@ export async function handleLearnCommand(
 			fromConversation ? "Learning a skill from this conversation…" : "Learning a skill from what you described…",
 			{
 				...(target.threadId !== null ? { message_thread_id: target.threadId } : {}),
-			} as Parameters<typeof deps.api.sendMessage>[2],
+			},
 		),
 		"sendMessage (/learn)",
 	);
@@ -55,7 +55,7 @@ export async function handleLearnCommand(
 		await withTimeout(
 			deps.api.sendMessage(target.chatId, "not submitted — the turn was not admitted.", {
 				...(target.threadId !== null ? { message_thread_id: target.threadId } : {}),
-			} as Parameters<typeof deps.api.sendMessage>[2]),
+			}),
 			"sendMessage (/learn)",
 		);
 	}

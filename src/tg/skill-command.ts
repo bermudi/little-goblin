@@ -243,7 +243,7 @@ function submitSkillTurn(
 	const audience = sharedChatPart(target.id, target.chatId);
 	const parts: Message["parts"] = [
 		...(audience === null ? [] : [audience]),
-		{ type: SKILL_PART, data: ref } as Message["parts"][number],
+		{ type: SKILL_PART, data: ref },
 	];
 	if (text !== "") parts.push({ type: "text", text });
 	const fields = { temp: "url" in ref };

@@ -65,7 +65,7 @@ function chipName(chip: Chip): string {
 	if (chip.kind === "skill") {
 		if ("name" in chip.ref) return chip.ref.name === "" ? "skill" : chip.ref.name;
 		const segs = chip.ref.path.split("/").filter(Boolean);
-		return (segs[segs.length - 2] as string | undefined) ?? "skill";
+		return (segs[segs.length - 2]) ?? "skill";
 	}
 	if (chip.state === "ready") return chip.ref.filename === "" ? "file" : chip.ref.filename;
 	return chip.filename === "" ? "file" : chip.filename;
@@ -479,7 +479,7 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 				keymap(baseKeymap),
 			],
 		});
-		const view = new EditorView(wrap as unknown as HTMLElement, {
+		const view = new EditorView(wrap, {
 			state,
 			attributes: {
 				class: "message-box",
@@ -495,7 +495,7 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 				syncRef.current();
 			},
 			handleKeyDown: (_view, event) => {
-				return event.key === "Enter" && (event as KeyboardEvent).isComposing === true;
+				return event.key === "Enter" && (event).isComposing === true;
 			},
 			handleDOMEvents: {
 				keydown: (_view, event) => {
@@ -509,7 +509,7 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 				},
 				mousedown: (_view, event) => pencilTarget(event) !== null,
 				beforeinput: (view, event) => {
-					const e = event as InputEvent;
+					const e = event;
 					const backward = e.inputType === "deleteContentBackward";
 					if (!backward && e.inputType !== "deleteContentForward") return false;
 					const pos = chipAtDeleteEdge(view, backward);

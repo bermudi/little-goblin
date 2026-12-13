@@ -61,7 +61,7 @@ export async function handleCuratorCommand(
 		withTimeout(
 			deps.api.sendMessage(deps.chatId, body, {
 				...(deps.threadId !== null ? { message_thread_id: deps.threadId } : {}),
-			} as Parameters<typeof deps.api.sendMessage>[2]),
+			}),
 			"sendMessage (/curator)",
 		).then(() => {});
 

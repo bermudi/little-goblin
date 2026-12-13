@@ -16,7 +16,7 @@
 		"typescript/consistent-type-imports": "error",
 		"typescript/no-confusing-non-null-assertion": "off", // #1100: temporarily off
 		"typescript/no-non-null-assertion": "off", // #1100: temporarily off
-		"typescript/no-unnecessary-type-assertion": "off", // #1100: temporarily off
+		"typescript/no-unnecessary-type-assertion": "error",
 		"typescript/no-unsafe-argument": "off", // #1100: temporarily off
 		"typescript/no-unsafe-assignment": "off", // #1100: temporarily off
 		"typescript/no-unsafe-call": "off", // #1100: temporarily off
@@ -69,7 +69,8 @@
 				"typescript/only-throw-error": "off",
 				"typescript/unbound-method": "off",
 				"typescript/consistent-type-imports": "off",
-				"import/consistent-type-specifier-style": "off"
+				"import/consistent-type-specifier-style": "off",
+				"typescript/no-unnecessary-type-assertion": "off"
 			}
 		},
 		{
@@ -119,7 +120,8 @@
 			"rules": {
 				"typescript/only-throw-error": "off",
 				"typescript/consistent-type-imports": "off",
-				"import/consistent-type-specifier-style": "off"
+				"import/consistent-type-specifier-style": "off",
+				"typescript/no-unnecessary-type-assertion": "off"
 			}
 		}
 	],

@@ -195,7 +195,7 @@ async function resolveProviderModel(
 			return createOpenRouter({
 				apiKey,
 				...(sessionId === undefined ? {} : { extraBody: { session_id: sessionId } }),
-			}).chat(modelId) as unknown as Exclude<LanguageModel, string>;
+			}).chat(modelId);
 		}
 		case "codex":
 			return codexModel(

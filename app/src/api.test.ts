@@ -10,6 +10,7 @@ import {
 	getContext,
 	getConversationConfig,
 	getMessages,
+	getNote,
 	getOperatorConfig,
 	listMemoryDocuments,
 	loadToken,
@@ -18,6 +19,7 @@ import {
 	patchConfig,
 	patchNote,
 	patchConversationConfig,
+	requestBot,
 	restoreNoteVersion,
 	saveOperatorConfig,
 	saveToken,
@@ -557,5 +559,37 @@ describe("patchNote keepalive bound", () => {
 		expect(seen[0]!.init?.keepalive).toBe(true);
 		await patchNote(null, "n-1", { body: "small" });
 		expect(seen[1]!.init?.keepalive).not.toBe(true);
+	});
+});
+
+describe("bad-shape 200 responses", () => {
+	const stubFetch = (make: () => Response) => {
+		globalThis.fetch = Object.assign(async () => make(), { preconnect: originalFetch.preconnect });
+	};
+
+	test("a note with a numeric id is an ApiError, not a note", async () => {
+		stubFetch(() => Response.json({ id: 123, title: "t" }));
+		const err = await getNote(null, "n-1").catch((e: unknown) => e);
+		expect(err).toBeInstanceOf(ApiError);
+	});
+
+	test("a patch returning a malformed note is an ApiError", async () => {
+		stubFetch(() => Response.json({ id: "n-1", rev: "eight" }));
+		const err = await patchNote(null, "n-1", { title: "x" }).catch((e: unknown) => e);
+		expect(err).toBeInstanceOf(ApiError);
+		expect(err).not.toBeInstanceOf(NoteConflictError);
+	});
+
+	test("a 409 carrying a malformed note is an ApiError, not a conflict with an undefined rev", async () => {
+		stubFetch(() => Response.json({ error: "conflict", note: { id: 7 } }, { status: 409 }));
+		const err = await patchNote(null, "n-1", { title: "x" }).catch((e: unknown) => e);
+		expect(err).toBeInstanceOf(ApiError);
+		expect(err).not.toBeInstanceOf(NoteConflictError);
+	});
+
+	test("a chat response with the wrong shape is an ApiError", async () => {
+		stubFetch(() => Response.json({ bogus: true }));
+		const err = await requestBot(null, "bot-1", "hi").catch((e: unknown) => e);
+		expect(err).toBeInstanceOf(ApiError);
 	});
 });

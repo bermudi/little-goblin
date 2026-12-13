@@ -84,6 +84,10 @@ test("Rule of Two classifications distinguish reads, lookups, actions, and inval
 		read: "untrusted",
 		acts: true,
 	});
+	expect(policyOf("memory_reflect").rule({}, { destination: "local" })).toEqual({
+		read: "untrusted",
+		acts: false,
+	});
 	expect(policyOf("memory_reflect").rule({}, { destination: "remote" })).toEqual({
 		read: "untrusted",
 		acts: true,

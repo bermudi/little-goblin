@@ -192,7 +192,7 @@ export const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
 	memory_reflect: P({
 		guestChannel: false, command: true,
 		rule: (_input, context) => context?.destination === "local"
-			? sourceLookup
+			? untrustedRead
 			: { read: "untrusted", acts: true },
 	}),
 	fetch: P({ output: "untrusted", scriptable: true, rule: fixedRule(boundedOutsideAction) }),

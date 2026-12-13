@@ -62,6 +62,8 @@ function fixture(
 		);
 		copyFileSync(join(root, "src", "proc.ts"), join(repo, "src", "proc.ts"));
 		copyFileSync(join(root, "src", "log.ts"), join(repo, "src", "log.ts"));
+		copyFileSync(join(root, "src", "errno.ts"), join(repo, "src", "errno.ts"));
+		copyFileSync(join(root, "src", "narrow.ts"), join(repo, "src", "narrow.ts"));
 		copyFileSync(join(root, "src", "timing.ts"), join(repo, "src", "timing.ts"));
 		if (mode.startsWith("real-")) {
 			cpSync(join(root, "src"), join(repo, "src"), { recursive: true });

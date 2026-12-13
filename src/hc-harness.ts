@@ -6,6 +6,7 @@ import { z } from "zod";
 import { durableWriteFile } from "./durable.ts";
 import { log } from "./log.ts";
 import { isErrno } from "./errno.ts";
+import { isObject } from "./narrow.ts";
 
 const jsonObjectSchema = z.record(z.string(), z.unknown());
 const hookState = {
@@ -78,8 +79,7 @@ export function ensureCodexHooks(hooksDir: string, home = process.env.CODEX_HOME
 			const list = (entry as { hooks?: unknown }).hooks;
 			if (!Array.isArray(list)) continue;
 			const hookIndex = list.findIndex((item) =>
-				typeof item === "object" && item !== null && "command" in item &&
-				(item as { command?: unknown }).command === command);
+				isObject(item) && "command" in item && item.command === command);
 			if (hookIndex >= 0) {
 				foundIndex = entryIndex;
 				foundHookIndex = hookIndex;
@@ -113,7 +113,7 @@ export function ensureCodexHooks(hooksDir: string, home = process.env.CODEX_HOME
 	if (features !== undefined && (typeof features !== "object" || features === null || Array.isArray(features))) {
 		throw new Error(`${configFile}: features is not a TOML table`);
 	}
-	const enabled = (features as JsonObject | undefined)?.hooks;
+	const enabled = isObject(features) ? features.hooks : undefined;
 	if (enabled === false) throw new Error(`${configFile}: hooks=false; enable Codex hooks before delegation`);
 	if (enabled !== true) {
 		if (features === undefined) toml = `${toml.trimEnd()}\n\n[features]\nhooks = true\n`;
@@ -188,10 +188,10 @@ function readDevinOperatorConfig(path: string): z.infer<typeof devinConfigSchema
 
 function hasHookCommand(entries: unknown[], command: string): boolean {
 	return entries.some((entry) => {
-		if (typeof entry !== "object" || entry === null) return false;
-		const list = (entry as { hooks?: unknown }).hooks;
+		if (!isObject(entry)) return false;
+		const list = entry.hooks;
 		return Array.isArray(list) && list.some((hook) =>
-			typeof hook === "object" && hook !== null && (hook as { command?: unknown }).command === command);
+			isObject(hook) && hook.command === command);
 	});
 }
 

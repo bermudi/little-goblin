@@ -458,11 +458,9 @@ export function makeDeliverySink(
 						repingTyping();
 					} catch (err) {
 						const transportCause =
-							err instanceof HttpError ? (err.error as { code?: unknown } | null) : null;
+							err instanceof HttpError && isObject(err.error) ? err.error : null;
 						const transportError =
-							transportCause !== null &&
-							typeof transportCause === "object" &&
-							typeof transportCause.code === "string";
+							transportCause !== null && typeof transportCause.code === "string";
 						if (
 							err instanceof TelegramTimeoutError ||
 							(!(err instanceof GrammyError) && transportError)

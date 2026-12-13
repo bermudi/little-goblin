@@ -27,7 +27,7 @@ import {
 	validTarget,
 	type ConversationTarget,
 } from "./targets.ts";
-import { errorMessage } from "./narrow.ts";
+import { errorMessage, isObject } from "./narrow.ts";
 
 export interface Program {
 	id: number;
@@ -328,7 +328,7 @@ function decodeScan(rows: unknown[], scan: string): Program[] {
 		} catch (err) {
 			log.error("program row undecodable — skipped this scan", err, {
 				scan,
-				id: (row as { id?: unknown } | null)?.id,
+				id: isObject(row) ? row.id : undefined,
 			});
 		}
 	}
@@ -799,11 +799,10 @@ function archiveLegacyJobs(db: Database): number {
 	const before =
 		jobs === null
 			? 0
-			: (db.query("SELECT COUNT(*) AS n FROM legacy_jobs_recovery").get() as { n: number }).n;
+			: db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM legacy_jobs_recovery").get()!.n;
 	db.exec("CREATE TABLE IF NOT EXISTS legacy_jobs_recovery AS SELECT * FROM jobs WHERE 0");
 	db.exec("INSERT INTO legacy_jobs_recovery SELECT * FROM jobs");
-	const after = (db.query("SELECT COUNT(*) AS n FROM legacy_jobs_recovery").get() as { n: number })
-		.n;
+	const after = db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM legacy_jobs_recovery").get()!.n;
 	const archived = after - before;
 	log.info("legacy jobs archived without activating", {
 		archived,

@@ -19,6 +19,7 @@ import { log } from "../../log.ts";
 import { sleep as timingSleep } from "../../timing.ts";
 import { OAUTH_CLIENT_ID, resolveCodexAuthFile, type FetchLike } from "./auth.ts";
 import { isErrno } from "../../errno.ts";
+import { isObject } from "../../narrow.ts";
 
 export interface ChatGptStatus {
 	state: "signed-in" | "signed-out" | "pending" | "error";
@@ -94,9 +95,7 @@ function jwtPayload(token: string): Record<string, unknown> | null {
 	if (parts.length !== 3) return null;
 	try {
 		const parsed: unknown = JSON.parse(Buffer.from(parts[1]!, "base64url").toString("utf8"));
-		return typeof parsed === "object" && parsed !== null
-			? (parsed as Record<string, unknown>)
-			: null;
+		return isObject(parsed) ? parsed : null;
 	} catch {
 		return null;
 	}
@@ -108,8 +107,8 @@ function nestedString(
 	key: string,
 ): string | null {
 	const inner = payload?.[claim];
-	if (typeof inner !== "object" || inner === null) return null;
-	const v = (inner as Record<string, unknown>)[key];
+	if (!isObject(inner)) return null;
+	const v = inner[key];
 	return typeof v === "string" ? v : null;
 }
 
@@ -163,14 +162,13 @@ function readTokens(
 	}
 	try {
 		const parsed: unknown = JSON.parse(raw);
-		if (typeof parsed !== "object" || parsed === null) return UNREADABLE;
-		const tokens = (parsed as { tokens?: unknown }).tokens;
-		if (typeof tokens !== "object" || tokens === null) return UNREADABLE;
-		const t = tokens as Record<string, unknown>;
-		return typeof t.access_token === "string"
+		if (!isObject(parsed)) return UNREADABLE;
+		const tokens = parsed.tokens;
+		if (!isObject(tokens)) return UNREADABLE;
+		return typeof tokens.access_token === "string"
 			? {
-					accessToken: t.access_token,
-					idToken: typeof t.id_token === "string" ? t.id_token : null,
+					accessToken: tokens.access_token,
+					idToken: typeof tokens.id_token === "string" ? tokens.id_token : null,
 				}
 			: UNREADABLE;
 	} catch {

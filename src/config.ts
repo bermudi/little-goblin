@@ -7,6 +7,7 @@ import { durableWriteFile } from "./durable.ts";
 import { paths } from "./home-layout.ts";
 import { log } from "./log.ts";
 import { isErrno } from "./errno.ts";
+import { isObject } from "./narrow.ts";
 
 // ttsDown is decided once, at boot (ffmpeg probe) — a config mutation
 // instead would leak into the mini app's round-trip as an operator "off".
@@ -31,17 +32,17 @@ function configSyntaxError(err: unknown): Error {
 // shapes fail loud naming the fix — never silently dropped, so a stale block
 // cannot boot a goblin with no delegate tool and no hint why.
 function retiredDelegationKey(raw: unknown): string | null {
-	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
-	const delegation = (raw as Record<string, unknown>).delegation;
-	if (typeof delegation !== "object" || delegation === null || Array.isArray(delegation)) {
+	if (!isObject(raw) || Array.isArray(raw)) return null;
+	const delegation = raw.delegation;
+	if (!isObject(delegation) || Array.isArray(delegation)) {
 		return null;
 	}
-	const d = delegation as Record<string, unknown>;
+	const d = delegation;
 	if (Object.hasOwn(d, "machines")) {
 		return "delegation.machines was removed — delegation runs in Goblin's private hc session only; delete the block (issue #728)";
 	}
 	const harnesses = d.harnesses;
-	if (typeof harnesses === "object" && harnesses !== null && !Array.isArray(harnesses)) {
+	if (isObject(harnesses) && !Array.isArray(harnesses)) {
 		for (const h of Object.values(harnesses)) {
 			if (
 				typeof h === "object" &&
@@ -128,16 +129,11 @@ function unrecognizedKeyLines(sourceText: string, key: string): number[] {
 // why. Checked before strict validation because the key is no longer
 // in the schema at all.
 function retiredSubagentsKey(raw: unknown): string | null {
-	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
-	const rec = raw as Record<string, unknown>;
+	if (!isObject(raw) || Array.isArray(raw)) return null;
+	const rec = raw;
 	if (Object.hasOwn(rec, "subagents")) return "subagents";
 	const parked = rec.parked;
-	if (
-		typeof parked === "object" &&
-		parked !== null &&
-		!Array.isArray(parked) &&
-		Object.hasOwn(parked, "subagents")
-	)
+	if (isObject(parked) && !Array.isArray(parked) && Object.hasOwn(parked, "subagents"))
 		return "parked.subagents";
 	return null;
 }

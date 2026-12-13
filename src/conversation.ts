@@ -8,7 +8,7 @@ import { z } from "zod";
 import { type BotStore, defaultBotFolder, makeBotStore } from "./bots.ts";
 import { clampThinkingFor } from "./agent/thinking.ts";
 import { loadConfig } from "./config.ts";
-import { type Config, splitModelRef, type ThinkingLevel } from "./config-schema.ts";
+import { type Config, splitModelRef, thinkingLevels, type ThinkingLevel } from "./config-schema.ts";
 import { MemoryDestinations } from "./memory/destinations.ts";
 import type { MemoryDocument } from "./memory/hindsight.ts";
 import { MemoryContexts, type MemoryEligibility, messageText } from "./memory/mod.ts";
@@ -82,7 +82,14 @@ export function commitConfigWithAppSettings(
 		for (const id of store.listAppConversationIds()) {
 			const row = store.get(id)!;
 			const ref = row.model ?? previous.model;
-			const thinking = (row.thinking ?? previous.thinking) as ThinkingLevel;
+			const thinkingRaw = row.thinking ?? previous.thinking;
+			const thinkingParsed = z.enum(thinkingLevels).safeParse(thinkingRaw);
+			if (!thinkingParsed.success) {
+				throw new Error(
+					`conversations.thinking for ${id}: ${z.prettifyError(thinkingParsed.error)}`,
+				);
+			}
+			const thinking = thinkingParsed.data;
 			const { provider, modelId } = splitModelRef(ref);
 			if (Object.hasOwn(renames, provider)) {
 				store.setMeta(id, { model: `${renames[provider]}/${modelId}` });

@@ -121,24 +121,15 @@ export function stubSupersededFrames(messages: PromptMessage[]): PromptMessage[]
 	messages.forEach((m, mi) => {
 		if (m.role !== "tool" || typeof m.content === "string") return;
 		m.content.forEach((part, pi) => {
-			const p = part as { type?: unknown; output?: unknown };
-			if (p.type !== "tool-result") return;
-			const out = p.output as { type?: unknown; value?: unknown } | null;
-			if (
-				typeof out !== "object" ||
-				out === null ||
-				out.type !== "content" ||
-				!Array.isArray(out.value)
-			)
-				return;
-			const hasImage = out.value.some((v) => {
-				const vp = v as { type?: unknown; mediaType?: unknown };
-				return (
-					vp.type === "file" &&
-					typeof vp.mediaType === "string" &&
-					vp.mediaType.startsWith("image/")
-				);
-			});
+			if (part.type !== "tool-result") return;
+			const out = part.output;
+			if (out.type !== "content") return;
+			const hasImage = out.value.some(
+				(v) =>
+					v.type === "file" &&
+					typeof v.mediaType === "string" &&
+					v.mediaType.startsWith("image/"),
+			);
 			if (hasImage) spots.push({ mi, pi });
 		});
 	});
@@ -152,13 +143,10 @@ export function stubSupersededFrames(messages: PromptMessage[]): PromptMessage[]
 			if (!drop.has(`${mi}:${pi}`)) return part;
 			if (part.type !== "tool-result") return part;
 			touched = true;
-			const out = (part as { output?: { value?: unknown } }).output;
-			const texts = Array.isArray(out?.value)
-				? out.value
-						.map((v) => v as { type?: unknown; text?: unknown })
-						.filter((v) => v.type === "text")
-						.map((v) => String(v.text ?? ""))
-				: [];
+			const out = part.output.type === "content" ? part.output.value : [];
+			const texts = out
+				.filter((v): v is Extract<typeof v, { type: "text" }> => v.type === "text")
+				.map((v) => String(v.text ?? ""));
 			return {
 				...part,
 				output: {

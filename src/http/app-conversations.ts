@@ -59,6 +59,7 @@ import type {
 	AppWindowView,
 } from "./app-wire.ts";
 import { versionedJson } from "./live-version.ts";
+import { isObject, typedFromEntries } from "../narrow.ts";
 
 const createBody = z.strictObject({
 	id: appIdSchema.optional(),
@@ -99,21 +100,24 @@ function contextUsageOf(m: Message): {
 	promptChars: Record<string, number> | null;
 	quota: AppQuota | null;
 } | null {
-	const md = (m as { metadata?: unknown }).metadata;
-	if (typeof md !== "object" || md === null) return null;
-	const usage = (md as { usage?: unknown }).usage;
-	if (typeof usage !== "object" || usage === null) return null;
-	const u = usage as Record<string, unknown>;
+	const md = m.metadata;
+	if (!isObject(md)) return null;
+	const usage = md.usage;
+	if (!isObject(usage)) return null;
+	const u = usage;
 	const num = (v: unknown) => (typeof v === "number" ? v : null);
 	// Only legacy metadata lacks both fields. Never mix final-step
 	// counts with whole-turn billing, even if one final field is missing.
 	const hasFinalUsage = "lastInput" in u || "lastCacheRead" in u;
-	const promptChars = (md as { promptChars?: unknown }).promptChars;
+	const promptChars = md.promptChars;
 	let chars: Record<string, number> | null = null;
-	if (typeof promptChars === "object" && promptChars !== null) {
-		const record = promptChars as Record<string, unknown>;
-		if (Object.values(record).every((v) => typeof v === "number")) {
-			chars = record as Record<string, number>;
+	if (isObject(promptChars)) {
+		const record = promptChars;
+		const entries = Object.entries(record).filter(
+			(e): e is [string, number] => typeof e[1] === "number",
+		);
+		if (entries.length === Object.keys(record).length) {
+			chars = typedFromEntries(entries);
 		}
 	}
 	return {
@@ -124,18 +128,18 @@ function contextUsageOf(m: Message): {
 		lastInput: lastInputTokensOf(m),
 		lastCacheRead: num(hasFinalUsage ? u.lastCacheRead : u.cacheRead),
 		promptChars: chars,
-		quota: quotaOf((md as Record<string, unknown>).quota),
+		quota: quotaOf(md.quota),
 	};
 }
 
 // The metadata's quota blob is already adapter-validated AppQuota when
 // present; anything else never reaches the view.
 function quotaOf(v: unknown): AppQuota | null {
-	if (typeof v !== "object" || v === null) return null;
-	const o = v as Record<string, unknown>;
+	if (!isObject(v)) return null;
+	const o = v;
 	const win = (w: unknown): AppQuotaWindow | null => {
-		if (typeof w !== "object" || w === null) return null;
-		const wo = w as Record<string, unknown>;
+		if (!isObject(w)) return null;
+		const wo = w;
 		if (typeof wo.usedPercent !== "number") return null;
 		return {
 			usedPercent: wo.usedPercent,

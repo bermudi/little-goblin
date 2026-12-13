@@ -89,29 +89,29 @@ function partChars(
 	mediaChars: (part: unknown) => number = dataLen,
 ): { history: number; tool: number } {
 	if (typeof part === "string") return { history: part.length, tool: 0 };
-	if (typeof part !== "object" || part === null) return { history: 0, tool: 0 };
-	const p = part as { type?: string; text?: unknown; input?: unknown; output?: unknown };
+	if (!isObject(part)) return { history: 0, tool: 0 };
+	const p = part;
 	if (p.type === "text" || p.type === "reasoning") {
 		return { history: typeof p.text === "string" ? p.text.length : 0, tool: 0 };
 	}
 	if (p.type === "tool-call") return { history: jsonLen(p.input), tool: jsonLen(p.input) };
 	if (p.type === "tool-result") {
-		const out = p.output as { type?: string; value?: unknown } | undefined;
-		if (
-			out !== null &&
-			typeof out === "object" &&
-			out.type === "content" &&
-			Array.isArray(out.value)
-		) {
+		const out = p.output;
+		if (isObject(out) && out.type === "content" && Array.isArray(out.value)) {
 			let n = 0;
-			for (const v of out.value as unknown[]) {
-				const vp = v as { type?: unknown; text?: unknown };
-				n += vp.type === "text" ? (typeof vp.text === "string" ? vp.text.length : 0) : mediaChars(v);
+			const values: readonly unknown[] = out.value;
+			for (const v of values) {
+				n +=
+					isObject(v) && v.type === "text"
+						? typeof v.text === "string"
+							? v.text.length
+							: 0
+						: mediaChars(v);
 			}
 			return { history: n, tool: n };
 		}
 		const n =
-			out !== null && typeof out === "object" && (out.type === "text" || out.type === "error-text")
+			isObject(out) && (out.type === "text" || out.type === "error-text")
 				? typeof out.value === "string"
 					? out.value.length
 					: 0

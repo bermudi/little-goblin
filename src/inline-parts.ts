@@ -1,6 +1,6 @@
 import type { Message, MessagePart } from "./message.ts";
+import { isObject } from "./narrow.ts";
 
-const INLINE_PART_TYPES = new Set(["data-attachment", "data-note", "data-skill"]);
 const LABEL_CAP = 120;
 
 export function skillMarkerText(name: string): string {
@@ -19,7 +19,7 @@ export function tempSkillMarkerText(name: string, url: string): string {
 
 export function tempSkillNameOf(path: string): string {
 	const segs = path.split("/").filter(Boolean);
-	return segs.length >= 2 ? (segs[segs.length - 2] as string) : "";
+	return segs.at(-2) ?? "";
 }
 
 export function inlineChipLabel(kind: "file" | "note" | "skill", name: string): string {
@@ -32,10 +32,11 @@ export function inlineChipLabel(kind: "file" | "note" | "skill", name: string): 
 }
 
 function partData(part: MessagePart): Record<string, unknown> | null {
-	if (!INLINE_PART_TYPES.has(part.type)) return null;
-	const data = (part as { data?: unknown }).data;
-	if (typeof data !== "object" || data === null || Array.isArray(data)) return null;
-	return data as Record<string, unknown>;
+	if (part.type !== "data-attachment" && part.type !== "data-note" && part.type !== "data-skill")
+		return null;
+	const data = part.data;
+	if (!isObject(data) || Array.isArray(data)) return null;
+	return data;
 }
 
 export function isInlinePart(part: MessagePart): boolean {
@@ -47,8 +48,7 @@ export function hasInlineParts(parts: readonly MessagePart[]): boolean {
 }
 
 function textOf(part: MessagePart): string {
-	const t = (part as { text?: unknown }).text;
-	return typeof t === "string" ? t : "";
+	return part.type === "text" ? part.text : "";
 }
 
 function fileProseName(data: Record<string, unknown>): string {
@@ -71,7 +71,7 @@ export function proseOf(parts: readonly MessagePart[]): string {
 		if (part.type === "text") {
 			out += textOf(part);
 		} else if (isInlinePart(part)) {
-			const data = partData(part) as Record<string, unknown>;
+			const data = partData(part) ?? {};
 			out += `[${inlineChipLabel(
 				part.type === "data-attachment" ? "file" : part.type === "data-note" ? "note" : "skill",
 				part.type === "data-attachment"
@@ -125,17 +125,18 @@ export function inlineMentions(message: Message): Message {
 			const isImage =
 				typeof data.mediaType === "string" && data.mediaType.startsWith("image/");
 			const numbering = isImage ? imageNo : fileNo;
-			if (!numbering.has(path)) {
+			let label = labels.get(path);
+			if (label === undefined) {
 				const n = numbering.size + 1;
 				numbering.set(path, n);
-				const label = `[${isImage ? "image" : "file"} ${n}: ${inlineChipLabel(
+				label = `[${isImage ? "image" : "file"} ${n}: ${inlineChipLabel(
 					"file",
 					fileProseName(data),
 				)}]`;
 				labels.set(path, label);
 				mentions.set(path, { label, part });
 			}
-			textPieces.push(labels.get(path) as string);
+			textPieces.push(label);
 			continue;
 		}
 		if (part.type === "data-note") {
@@ -153,23 +154,30 @@ export function inlineMentions(message: Message): Message {
 			);
 			continue;
 		}
-		const isTemp = typeof data.url === "string" && typeof data.path === "string";
-		const isCatalog = typeof data.name === "string";
+		const url = typeof data.url === "string" ? data.url : null;
+		const path = typeof data.path === "string" ? data.path : null;
+		const name = typeof data.name === "string" ? data.name : null;
+		const isTemp = url !== null && path !== null;
+		const isCatalog = name !== null;
 		if (!isTemp && !isCatalog) {
 			textPieces.push("[skill]");
 			continue;
 		}
-		const key = isTemp
-			? `skill:${(data.url as string)}\n${(data.path as string)}`
-			: `skill:name:${(data.name as string)}`;
-		if (!mentions.has(key)) {
-			mentions.set(key, { label: "", part });
+		if (isTemp) {
+			const key = `skill:${url}\n${path}`;
+			if (!mentions.has(key)) {
+				mentions.set(key, { label: "", part });
+			}
+			textPieces.push(tempSkillMarkerText(tempSkillNameOf(path), url));
+			continue;
 		}
-		textPieces.push(
-			isTemp
-				? tempSkillMarkerText(tempSkillNameOf(data.path as string), data.url as string)
-				: skillMarkerText(data.name as string),
-		);
+		if (name !== null) {
+			const key = `skill:name:${name}`;
+			if (!mentions.has(key)) {
+				mentions.set(key, { label: "", part });
+			}
+			textPieces.push(skillMarkerText(name));
+		}
 	}
 
 	const parts: MessagePart[] = [{ type: "text", text: textPieces.join("") }];
@@ -177,11 +185,17 @@ export function inlineMentions(message: Message): Message {
 		if (mention.label !== "") {
 			parts.push({ type: "text", text: mention.label });
 		}
-		const data = partData(mention.part) as Record<string, unknown>;
-		parts.push({
-			...(mention.part as { type: string; id?: string }),
-			data: withoutInline(data),
-		} as MessagePart);
+		const data = partData(mention.part) ?? {};
+		const mp = mention.part;
+		if (mp.type === "data-attachment" || mp.type === "data-note" || mp.type === "data-skill") {
+			parts.push({
+				type: mp.type,
+				...(mp.id !== undefined ? { id: mp.id } : {}),
+				data: withoutInline(data),
+			});
+		} else {
+			parts.push(mp);
+		}
 	}
 	parts.push(...rest);
 	return { ...message, parts };

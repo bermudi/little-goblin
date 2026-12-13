@@ -155,24 +155,21 @@ function codexFetch(
 export function rewriteAdditionalToolsRequestBody(bodyText: string): string {
 	if (!bodyText.includes(ADDITIONAL_TOOLS_PREFIX)) return bodyText;
 	const body: unknown = JSON.parse(bodyText);
-	if (typeof body !== "object" || body === null || Array.isArray(body)) return bodyText;
-	const record = body as Record<string, unknown>;
+	if (!isObject(body) || Array.isArray(body)) return bodyText;
+	const record = body;
 	if (!Array.isArray(record.input)) return bodyText;
 	let replaced = 0;
-	const input = record.input.map((item, index) => {
-		if (typeof item !== "object" || item === null || Array.isArray(item)) return item;
-		const message = item as Record<string, unknown>;
+	const input = record.input.map((item: unknown, index) => {
+		if (!isObject(item) || Array.isArray(item)) return item;
+		const message = item;
 		if (message.role !== "system" && message.role !== "developer") return item;
 		const text =
 			typeof message.content === "string"
 				? message.content
 				: Array.isArray(message.content)
 					? message.content
-							.map((part) =>
-								typeof part === "object" &&
-								part !== null &&
-								"text" in part &&
-								typeof part.text === "string"
+							.map((part: unknown) =>
+								isObject(part) && "text" in part && typeof part.text === "string"
 									? part.text
 									: "",
 							)

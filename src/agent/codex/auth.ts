@@ -11,6 +11,7 @@ import { durableWriteFile } from "../../durable.ts";
 import { log } from "../../log.ts";
 import { sleep } from "../../timing.ts";
 import { isErrno } from "../../errno.ts";
+import { isObject } from "../../narrow.ts";
 
 const OAUTH_TOKEN_URL = "https://auth.openai.com/oauth/token";
 // Codex CLI's public OAuth client id — published in the CLI source and
@@ -70,10 +71,10 @@ function tokenExpiryS(token: string): number | null {
 	const parts = token.split(".");
 	if (parts.length !== 3) return null;
 	try {
-		const payload = JSON.parse(Buffer.from(parts[1]!, "base64url").toString("utf8")) as {
-			exp?: number;
-		};
-		return typeof payload.exp === "number" ? payload.exp : null;
+		const payload: unknown = JSON.parse(
+			Buffer.from(parts[1]!, "base64url").toString("utf8"),
+		);
+		return isObject(payload) && typeof payload.exp === "number" ? payload.exp : null;
 	} catch {
 		return null;
 	}
@@ -158,7 +159,14 @@ async function refreshAuth(path: string, fetchImpl: FetchLike): Promise<CodexAut
 	// but warn — sibling fields would drop out of the file.
 	for (let attempt = 0; attempt < 3; attempt++) {
 		try {
-			existing = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+			const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
+			const record = z.looseObject({}).safeParse(parsed);
+			if (!record.success) {
+				throw new Error(
+					`codex auth file is not a JSON object — ${z.prettifyError(record.error)}`,
+				);
+			}
+			existing = record.data;
 			break;
 		} catch (err) {
 			if (attempt === 2) {
@@ -193,7 +201,7 @@ async function refreshAuth(path: string, fetchImpl: FetchLike): Promise<CodexAut
 		JSON.stringify(
 			{
 				...existing,
-				tokens: { ...(existing.tokens as object | undefined), ...tokens },
+				tokens: { ...(isObject(existing.tokens) ? existing.tokens : undefined), ...tokens },
 				last_refresh: new Date().toISOString(),
 			},
 			null,

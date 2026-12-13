@@ -90,6 +90,30 @@ describe("search tool", () => {
 		expect(hits).toEqual([{ title: "Par", url: "https://example.com/p", snippet: "one two" }]);
 	});
 
+	test("exa: envelope without a results array is a named provider error, not empty hits", async () => {
+		const base = serve(() => Response.json({ nope: true }));
+		const run = bindSearch({ kind: "exa", auth: "exa" }, fakeAuth);
+		try {
+			await run({ query: "x", count: 5, baseUrl: base });
+			expect.unreachable();
+		} catch (err) {
+			const msg = (err as Error).message;
+			expect(msg).toContain("exa");
+			expect(msg).toContain("invalid search response");
+		}
+	});
+
+	test("tavily: a null result row is skipped, good rows still hit", async () => {
+		const base = serve(() =>
+			Response.json({
+				results: [null, { title: "Good", url: "https://example.com/g", content: "kept" }],
+			}),
+		);
+		const run = bindSearch({ kind: "tavily", auth: "tavily" }, fakeAuth);
+		const { hits } = await run({ query: "x", count: 5, baseUrl: base });
+		expect(hits).toEqual([{ title: "Good", url: "https://example.com/g", snippet: "kept" }]);
+	});
+
 	test("provider HTTP failure names provider+status, never the key", async () => {
 		const base = serve(() => new Response("quota exceeded, upgrade plan", { status: 402 }));
 		const run = bindSearch({ kind: "tavily", auth: "tavily" }, fakeAuth);

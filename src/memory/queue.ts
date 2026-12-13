@@ -10,6 +10,7 @@ import {
 	targetHashSchema,
 } from "./hindsight.ts";
 import { screenMemoryText } from "./screen.ts";
+import { isObject } from "../narrow.ts";
 
 const targetSchema = targetHashSchema;
 export interface MemoryQueueCounts {
@@ -67,6 +68,10 @@ const rowSchema = z.object({
 export type MemoryQueueItem = Omit<z.infer<typeof rowSchema>, "payload"> & {
 	document: MemoryDocument;
 };
+
+function rowidOf(raw: unknown): unknown {
+	return isObject(raw) ? raw.rowid : undefined;
+}
 
 export class MemoryQueue {
 	private inflight: { operationId: string; cancelRequested: boolean } | null = null;
@@ -155,7 +160,7 @@ export class MemoryQueue {
 	}
 
 	private quarantine(raw: unknown, err: unknown): void {
-		const rowid = (raw as { rowid?: unknown }).rowid;
+		const rowid = rowidOf(raw);
 		const message = err instanceof Error ? err.message : String(err);
 		const change =
 			typeof rowid === "number"
@@ -184,8 +189,8 @@ export class MemoryQueue {
 				return this.decode(raw);
 			} catch (err) {
 				this.quarantine(raw, err);
-				const again = query.get(target, now) as { rowid?: unknown } | null;
-				if (again !== null && again.rowid === (raw as { rowid?: unknown }).rowid) throw err;
+				const again = query.get(target, now);
+				if (again !== null && rowidOf(again) === rowidOf(raw)) throw err;
 			}
 		}
 	}
@@ -397,11 +402,9 @@ export class MemoryQueue {
 
 	deletingCount(): number {
 		const row = this.db
-			.query("SELECT COUNT(*) AS n FROM memory_outbox WHERE state = 'deleting'")
-			.get() as {
-			n: number;
-		};
-		return row.n;
+			.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM memory_outbox WHERE state = 'deleting'")
+			.get();
+		return row!.n;
 	}
 
 	private blockedRows(

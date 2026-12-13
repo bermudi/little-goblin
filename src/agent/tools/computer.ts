@@ -17,6 +17,7 @@ import { DesktopLeaseError } from "../../desktops.ts";
 import { log } from "../../log.ts";
 import { defineTool, type Tool, type ToolOutput, type Tools } from "../../tool.ts";
 import { isErrno } from "../../errno.ts";
+import { isObject } from "../../narrow.ts";
 
 // Same cap the Pi Durable inspect applied to the state JSON.
 const INSPECT_STATE_CAP = 200_000;
@@ -118,10 +119,7 @@ function inspectTool(deps: ComputerToolDeps): Tool {
 			);
 			if ("error" in out) return out;
 			const raw: unknown = out.state;
-			const stateObj: Record<string, unknown> =
-				typeof raw === "object" && raw !== null
-					? { ...(raw as Record<string, unknown>) }
-					: { state: raw };
+			const stateObj: Record<string, unknown> = isObject(raw) ? { ...raw } : { state: raw };
 			// Text only (#606): the frame never leaves the box — drop the
 			// screenshot fields entirely rather than sending them.
 			delete stateObj["screenshot_png_b64"];

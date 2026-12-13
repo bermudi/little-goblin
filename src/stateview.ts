@@ -24,7 +24,7 @@ import { LEVELS, type LogLevel, log } from "./log.ts";
 import { readSkillUsage } from "./skill-usage.ts";
 import { diffSkill, type SkillDiff, type SkillTreeFile } from "./skill-diff.ts";
 import { isErrno } from "./errno.ts";
-import { errorMessage } from "./narrow.ts";
+import { errorMessage, isObject } from "./narrow.ts";
 
 // ---------- skills ----------
 
@@ -704,12 +704,12 @@ export function tailLog(logFile: string, opts: LogTailOptions): LogTailResponse 
 			discarded++;
 			continue;
 		}
-		if (typeof parsed !== "object" || parsed === null) {
+		if (!isObject(parsed)) {
 			discarded++;
 			continue;
 		}
 		if (q !== null && !line.includes(q)) continue;
-		const { ts, level: lv, msg, ...fields } = parsed as Record<string, unknown>;
+		const { ts, level: lv, msg, ...fields } = parsed;
 		if (level !== null && !(typeof lv === "string" && isLevel(lv) && LEVELS[lv] >= LEVELS[level]))
 			continue;
 		matching.push({

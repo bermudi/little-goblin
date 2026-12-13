@@ -410,15 +410,33 @@ the rule, and code classifies each `act` and `launch` before dispatch.
   where the browser may go: the host of the Pass login that was used, and
   its subdomains.
 
+**What the desktop can tell code** (probe, 2026-12-12, image
+`goblin-desktop-verify:863`, cua-driver 0.34.1): the accessibility state
+shows no page URL (the address bar's value is null) and no link target,
+before or after a redirect. A filled password field shows no value,
+length or bullets. Enter in a focused password field submits a plain
+form. `act` sends its JSON as a `podman exec` argument today
+(`src/desktops.ts`), which the host can read in `/proc`; `cua-driver call
+<tool>` also takes the JSON on stdin.
+
+So the accessibility tree cannot prove where a click goes or which site a
+form is on. The browser gets a second, code-only channel: Chromium starts
+with `--remote-debugging-pipe` under a small launcher that owns the pipe
+and serves it on a root-only Unix socket in the container. No TCP port
+listens, so a page cannot reach it, and the model has no tool for it.
+Code uses it to read the top-level URL, a link's target, and navigation
+and redirect events, and to cancel a navigation that leaves the bounded
+target. Building the changed image stays an operator act.
+
 ### Sign-in card
 
 The browser child calls `request_login` instead of typing credentials.
 The call files a [sign-in card](../../GLOSSARY.md#sign-in-card) in the
 chat that owns the Browser card and ends the child's turn.
 
-1. **Match.** Trusted code reads the page host from the desktop and lists
-   Pass logins from vaults Goblin's agent can already see whose saved
-   URLs match: same host or a subdomain, HTTPS only (HTTP only on
+1. **Match.** Trusted code reads the page URL over the code-only channel
+   (above) and lists Pass logins from vaults Goblin's agent can already
+   see whose saved URLs match: same host or a subdomain, HTTPS only (HTTP only on
    loopback). It shows titles and usernames to the operator only. Pass
    grants do not change. Whether `item list` JSON shows saved URLs without
    secrets is unverified; if not, the matcher reads each login's `urls`
@@ -427,12 +445,13 @@ chat that owns the Browser card and ends the child's turn.
 2. **No match.** The card takes a username and password typed by the
    operator. "Save to Proton Pass" (unchecked by default) creates a login
    item in the Goblin vault.
-3. **Tap = fill and submit.** Code re-checks the host, the desktop lease
+3. **Tap = fill and submit.** Code re-checks the page URL, the desktop lease
    and the observed username and password fields, takes the lease, types
    the values through the desktop driver, presses Enter, and hands the
-   lease back. Values travel from Pass or the form to the driver over
-   stdin. They never enter model input, chat rows, screenshots sent to a
-   model, logs or command arguments. The fill runs only while no model
+   lease back. Values travel from Pass or the form to `cua-driver call
+   type_text` on stdin, never as a `podman exec` argument. They never
+   enter model input, chat rows, screenshots sent to a model, logs or
+   command arguments. The fill runs only while no model
    observation is in flight, and the next frame the child receives is
    taken after submit.
 4. **One-time code.** When the chosen login has a saved 2FA secret, a

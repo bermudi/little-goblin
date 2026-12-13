@@ -12,6 +12,7 @@ import { isRollingChat, routeDm, type RollDeps } from "./rolling.ts";
 import { appConversationOf, telegramAddressOf, type ConversationTarget } from "./targets.ts";
 import { log } from "./log.ts";
 import { HANDOVER_WORK_PART } from "./handover-message.ts";
+import { openSources } from "./sources.ts";
 
 export interface WakeDeps {
 	store: ConversationStore;
@@ -48,7 +49,7 @@ export function wake(
 	deps: WakeDeps,
 	address: WakeAddress,
 	text: string,
-	opts?: { dmTrigger?: "fire" | "current" },
+	opts?: { dmTrigger?: "fire" | "current"; origin?: string },
 ): boolean {
 	const delivery = deps.delivery;
 	if (delivery === undefined) {
@@ -75,6 +76,7 @@ export function wake(
 	}
 	const sink = delivery(conv);
 	try {
+		openSources(deps.store.db).markConversation(conv.id, [opts?.origin ?? "wake"]);
 		const admitted = deps.runtime.submit(conv, userMessage([{ type: "text", text }]), sink);
 		if (!admitted) {
 			log.warn("wake history only — runtime closed", { conversation: conv.id });
@@ -93,7 +95,13 @@ export function wake(
 
 // The bell fires when the queued turn lands, not at submission. A rejected
 // or failed submit stays retryable; a deleted row is the intentional drop.
-export function wakeApp(deps: WakeDeps, conversationId: string, text: string, kind?: "program"): boolean {
+export function wakeApp(
+	deps: WakeDeps,
+	conversationId: string,
+	text: string,
+	kind?: "program",
+	origin = "wake",
+): boolean {
 	if (!deps.runtime.accepting()) return false;
 	const destination = deps.store.appRollDestination(conversationId);
 	if (destination !== conversationId) {
@@ -108,6 +116,7 @@ export function wakeApp(deps: WakeDeps, conversationId: string, text: string, ki
 	}
 	const sink = deps.bell(conv);
 	try {
+		openSources(deps.store.db).markConversation(conv.id, [origin]);
 		const message = userMessage([{ type: "text", text }]);
 		if (kind === "program") message.parts.push({ type: HANDOVER_WORK_PART, data: [`program:${message.id}`] });
 		const admitted = deps.runtime.submit(conv, message, sink);

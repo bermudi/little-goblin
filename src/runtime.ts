@@ -1,6 +1,6 @@
 
 import { randomUUID } from "node:crypto";
-import { isHandoverCard } from "./handover-message.ts";
+import { HANDOVER_PART, HANDOVER_WORK_PART, isHandoverCard } from "./handover-message.ts";
 import type { Tools } from "./tool.ts";
 import type { Message, MessageChunk } from "./message.ts";
 import { isClaudeStep, type ClaudeEngine, type ClaudeStep } from "./agent/claude-code/mod.ts";
@@ -94,6 +94,9 @@ import {
 import { buildModelView, type ViewContext } from "./turn/view.ts";
 import type { TurnJournal } from "./turn-journal.ts";
 import type { WindowCapture } from "./window-capture.ts";
+import { openSources } from "./sources.ts";
+import type { SourceStore } from "./sources.ts";
+import type { ToolPolicy } from "./agent/tool-policy.ts";
 
 export type TurnStep = ModelStep | ClaudeStep;
 
@@ -121,6 +124,8 @@ export function compactionBudgets(contextWindow: number | null): {
 
 export interface RuntimeDeps {
 	store: ConversationStore;
+	sources?: SourceStore;
+	policyOf?: (name: string) => ToolPolicy;
 	buildStep(
 		conv: Conversation,
 		tools: Tools,
@@ -193,6 +198,7 @@ interface AttemptView {
 type CompletedStream = Extract<StreamOutcome, { kind: "ok" }>;
 
 export class Runtime {
+	private readonly sources: SourceStore;
 	private lanes = new LaneRegistry();
 	private readonly pendingInputs: PendingInputs;
 	private turnEndWatchers = new Map<string, boolean>();
@@ -209,6 +215,7 @@ export class Runtime {
 
 	constructor(private deps: RuntimeDeps) {
 		this.pendingInputs = new PendingInputs(deps.store.db);
+		this.sources = deps.sources ?? openSources(deps.store.db);
 	}
 
 	mount(mount: RuntimeMount): void {
@@ -1047,6 +1054,16 @@ export class Runtime {
 		const { convId, turns, sink, snapshot, recovery } = a;
 		const { conv, epoch } = snapshot;
 		const delivery = sinkDelivery(sink, a.checkAuthority);
+		const origins = new Set<string>();
+		if (snapshot.entries.some((entry) =>
+			entry.message.parts.some((part) => part.type === "data-attachment"),
+		)) origins.add("attachment");
+		if (snapshot.entries.some((entry) =>
+			entry.message.parts.some((part) =>
+				part.type === HANDOVER_PART || part.type === HANDOVER_WORK_PART,
+			),
+		)) origins.add("handover");
+		if (origins.size > 0) this.sources.markConversation(convId, [...origins]);
 		const steerGate = { armed: false };
 		let stepRules: StepRules | null = null;
 		const auth = openToolAuthority({
@@ -1076,6 +1093,8 @@ export class Runtime {
 			steerWaiting: () =>
 				steerGate.armed && this.lanes.claimablePending(convId, sink.delivery === "stream"),
 			contextFill: () => stepRules?.contextFill() ?? null,
+			sources: this.sources,
+			...(this.deps.policyOf === undefined ? {} : { policyOf: this.deps.policyOf }),
 		});
 		a.progress.authority = auth;
 		const tools = auth.tools;
@@ -1347,6 +1366,7 @@ export class Runtime {
 							a.ownedInputSeqs.has(e.seq),
 					),
 			memoryEligibility: () => store.memoryEligibility(convId),
+			sources: this.sources,
 			steerMark: outcome.steerMark,
 			ownedInputSeqs: a.ownedInputSeqs,
 			admissionExchangeExcluded: a.admissionExchangeExcluded,

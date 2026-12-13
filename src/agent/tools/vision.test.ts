@@ -10,6 +10,7 @@ import { setLogFile } from "../../log.ts";
 import type { ConfigRef } from "../../config.ts";
 import type { Config } from "../../config-schema.ts";
 import { visionTool, type VisionToolDeps } from "./vision.ts";
+import { visionDestinationIsLocal } from "../vision.ts";
 
 const dirs: string[] = [];
 const opts = { toolCallId: "t1", messages: [], context: {} };
@@ -102,6 +103,23 @@ function unusedEdge(): LanguageModel {
 }
 
 describe("vision tool", () => {
+	test("destination is local only for a configured loopback provider", () => {
+		const d = deps();
+		expect(visionDestinationIsLocal(d.configRef.current, "zai/glm-5.3-flash")).toBe(false);
+		d.configRef.current.providers.zai = {
+			kind: "openai-compatible",
+			baseUrl: "http://127.0.0.1:1234/v1",
+			auth: "zai",
+		};
+		expect(visionDestinationIsLocal(d.configRef.current, "zai/glm-5.3-flash")).toBe(true);
+		d.configRef.current.providers.zai = {
+			kind: "openai-compatible",
+			baseUrl: "http://10.0.0.5:1234/v1",
+			auth: "zai",
+		};
+		expect(visionDestinationIsLocal(d.configRef.current, "zai/glm-5.3-flash")).toBe(false);
+	});
+
 	test("blank questions are rejected before any I/O or model call", async () => {
 		const dir = workdir();
 		writeFileSync(join(dir, "q.png"), pngBytes(1, 1));

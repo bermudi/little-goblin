@@ -197,6 +197,18 @@ async function defaultResolve(
 	return resolveModel(config, auth, modelRef);
 }
 
+export function visionDestinationIsLocal(config: Config, modelRef: string): boolean {
+	const provider = config.providers[splitModelRef(modelRef).provider];
+	if (provider === undefined || !("baseUrl" in provider)) return false;
+	try {
+		const hostname = new URL(provider.baseUrl).hostname.toLowerCase();
+		return hostname === "localhost" || hostname.endsWith(".localhost") ||
+			/^127(?:\.\d{1,3}){3}$/.test(hostname) || hostname === "[::1]";
+	} catch {
+		return false;
+	}
+}
+
 /** Failures throw (the tool layer reports them); aborts ride the
  *  combined signal and surface as the signal's reason — a TimeoutError
  *  naming the idle or overall budget on a timeout, the caller's reason

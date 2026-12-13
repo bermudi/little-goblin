@@ -23,8 +23,8 @@ export interface DelegationLifecycleDeps {
 	hc: HcDelegation;
 	delegationsDir: string;
 	// True means the notice landed; false is retried by the watcher.
-	wake(address: { chatId: number; threadId: number | null }, text: string): boolean;
-	wakeApp(conversationId: string, text: string): boolean;
+	wake(address: { chatId: number; threadId: number | null }, text: string, origin?: string): boolean;
+	wakeApp(conversationId: string, text: string, origin?: string): boolean;
 	homeDir: string;
 }
 
@@ -154,7 +154,9 @@ export function makeDelegateDeps(deps: {
 
 export function delegationWake(deps: WakeDeps): Pick<DelegationLifecycleDeps, "wake" | "wakeApp"> {
 	return {
-		wake: (address, text) => wake(deps, address, text, { dmTrigger: "current" }),
-		wakeApp: (conversationId, text) => wakeApp(deps, conversationId, text),
+		wake: (address, text, origin) =>
+			wake(deps, address, text, { dmTrigger: "current", origin: origin ?? "delegation" }),
+		wakeApp: (conversationId, text, origin) =>
+			wakeApp(deps, conversationId, text, undefined, origin ?? "delegation"),
 	};
 }

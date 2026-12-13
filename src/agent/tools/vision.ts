@@ -6,7 +6,7 @@ import type { AuthStore } from "../../auth.ts";
 import type { ConfigRef } from "../../config.ts";
 import { log } from "../../log.ts";
 import { INLINE_ITEM_MAX_BYTES } from "../attachments.ts";
-import { askVision } from "../vision.ts";
+import { askVision, visionDestinationIsLocal } from "../vision.ts";
 import { resolvePath, unicodeTwin } from "./paths.ts";
 import { sniffImage } from "./read.ts";
 import { fenceUntrusted } from "./web.ts";
@@ -38,6 +38,11 @@ export const VISION_BASH_IMAGES = "bash cannot show images";
 
 export function visionTool(cwd: string, deps: VisionToolDeps, legacyFileTools = false) {
 	return defineTool({
+		policyContext: () => {
+			const config = deps.configRef.current;
+			const model = config.vision?.model;
+			return { destination: model !== undefined && visionDestinationIsLocal(config, model) ? "local" : "remote" };
+		},
 		description:
 			`Ask a vision model a specific question about an image file and get a text answer. This is the only way to see an image's content — ${legacyFileTools ? "read_file cannot show images" : VISION_BASH_IMAGES}. ` +
 			"Ask targeted questions ('what error does the dialog show?', 'which element is highlighted?'), and pass followUp=true to continue the previous thread about the same image.",
@@ -100,6 +105,7 @@ export function visionTool(cwd: string, deps: VisionToolDeps, legacyFileTools = 
 						...(deps.observation ? { observation: deps.observation } : {}),
 					},
 				);
+				options?.noteRead?.({ trust: "untrusted", origins: ["vision"] });
 				return {
 					answer: fenceUntrusted(
 						"vision",

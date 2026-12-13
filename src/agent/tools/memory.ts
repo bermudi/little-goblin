@@ -4,6 +4,7 @@ import { log } from "../../log.ts";
 import { HindsightClient, HindsightError, type RecallMinScores } from "../../memory/hindsight.ts";
 import { renderRecallEvidence } from "../../memory/mod.ts";
 import { BUDGET_ORDER, MEMORY_DEFAULTS } from "../../memory/policy.ts";
+import type { SourceStore } from "../../sources.ts";
 
 export interface MemorySearchDeps {
 	client: HindsightClient;
@@ -14,6 +15,7 @@ export interface MemorySearchDeps {
 	minScores?: RecallMinScores;
 	isExcluded: () => boolean;
 	noteRecall: (ok: boolean) => void;
+	sources?: SourceStore;
 }
 
 export const memorySearchTool = (deps: MemorySearchDeps) =>
@@ -61,6 +63,15 @@ export const memorySearchTool = (deps: MemorySearchDeps) =>
 					bound,
 					true,
 				);
+				if (rendered.sources.length === 0) {
+					options?.noteRead?.({ trust: "untrusted", origins: ["unknown"] });
+				} else {
+					for (const source of rendered.sources) {
+						options?.noteRead?.(source.document === null || deps.sources === undefined
+							? { trust: "untrusted", origins: ["unknown"] }
+							: deps.sources.lookupKey("memory", source.document));
+					}
+				}
 				deps.noteRecall(true);
 				log.info("memory searched", { facts: facts.length });
 				return {

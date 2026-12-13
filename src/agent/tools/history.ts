@@ -11,6 +11,7 @@ export interface HistorySearchDeps {
 	conversationId: string;
 	isExcluded: () => boolean;
 	botIdFor(conversationId: string): string | null;
+	historyTrusted?(conversationId: string, seq: number): boolean;
 }
 
 export function excerpt(text: string, query: string, budget = 360): string {
@@ -91,7 +92,7 @@ export const historySearchTool = (deps: HistorySearchDeps) =>
 			"page context around a hit with the context action. Topics excluded from memory are never searched. " +
 			"Context on this conversation's own id always works, including reading back history folded by compaction (the compaction marker names the id and seq).",
 		input: historyInputSchema,
-		execute: async (raw) => {
+		execute: async (raw, options) => {
 			const parsed = actionSchema.safeParse(raw);
 			if (!parsed.success) {
 				const issue = parsed.error.issues[0];
@@ -118,7 +119,20 @@ export const historySearchTool = (deps: HistorySearchDeps) =>
 						results: hits.length,
 						ms: Date.now() - started,
 					});
-					if (hits.length === 0) return "No past conversations match.";
+					if (hits.length === 0) {
+						options?.noteRead?.({ trust: "trusted", origins: [] });
+						return "No past conversations match.";
+					}
+					for (const hit of hits) {
+						options?.noteRead?.({
+							trust: deps.historyTrusted?.(hit.conversationId, hit.seq) === true
+								? "trusted"
+								: "untrusted",
+							origins: deps.historyTrusted?.(hit.conversationId, hit.seq) === true
+								? []
+								: ["history"],
+						});
+					}
 					const lines = hits.map((h, i) => hitLine(i, h, input.query)).join("\n");
 					return `${lines}\n\nPage context around a hit with action="context", its conversation id, and its seq.`;
 				}
@@ -153,6 +167,8 @@ export const historySearchTool = (deps: HistorySearchDeps) =>
 								error: `no tool result for that call at seq ${input.seq}`,
 							};
 						}
+						const trusted = deps.historyTrusted?.(conv.id, input.seq) === true;
+						options?.noteRead?.({ trust: trusted ? "trusted" : "untrusted", origins: trusted ? [] : ["history"] });
 						const payload = typeof output === "string" ? output : JSON.stringify(output);
 						const off = input.offset ?? 0;
 						const page = payload.slice(off, off + 8000);
@@ -175,6 +191,14 @@ export const historySearchTool = (deps: HistorySearchDeps) =>
 						);
 					}
 					const rows = deps.store.eventContext(input.conversation, input.seq, input.window ?? 3);
+					if (rows.length === 0) {
+						options?.noteRead?.({ trust: "trusted", origins: [] });
+					} else {
+						for (const row of rows) {
+							const trusted = deps.historyTrusted?.(input.conversation, row.seq) === true;
+							options?.noteRead?.({ trust: trusted ? "trusted" : "untrusted", origins: trusted ? [] : ["history"] });
+						}
+					}
 					log.info("history context", {
 						conversation: input.conversation,
 						seq: input.seq,

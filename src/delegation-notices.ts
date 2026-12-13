@@ -104,8 +104,8 @@ export async function notify(
 	// leaves the row eligible for retry.
 	const landed =
 		d.appConversation !== null
-			? deps.wakeApp(d.appConversation, text)
-			: deps.wake({ chatId: d.chatId, threadId: d.threadId }, text);
+			? deps.wakeApp(d.appConversation, text, "delegation")
+			: deps.wake({ chatId: d.chatId, threadId: d.threadId }, text, "delegation");
 	if (!landed) {
 		log.error("delegation notice failed to submit", undefined, {
 			delegation: d.id,

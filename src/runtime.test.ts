@@ -68,6 +68,7 @@ import { appendInterruptedProgress } from "./turn/unlanded-progress.ts";
 import type { TurnDone, TurnSink } from "./turn/sink.ts";
 import { openTurnJournal, type TurnJournal } from "./turn-journal.ts";
 import { openWindowCapture } from "./window-capture.ts";
+import { openSources } from "./sources.ts";
 import { makeStepBuilder } from "./agent/step.ts";
 import { loadAgentTypes } from "./agent-types.ts";
 import { withAgent } from "./agent/tools/agent.ts";
@@ -75,6 +76,7 @@ import type { AgentChildren } from "./agent-children.ts";
 import { observedModel } from "./agent/providers.ts";
 import { _resetModelsDevForTest } from "./agent/models-dev.ts";
 import { prefixInstruction } from "./agent/compaction.ts";
+import type { ToolPolicy } from "./agent/tool-policy.ts";
 import { sdkScript } from "./testkit/turn-script-sdk.ts";
 import { claudeScript } from "./testkit/turn-script-claude.ts";
 import type { ScriptCall, ScriptedModel } from "./testkit/turn-script.ts";
@@ -263,6 +265,7 @@ function rig(
 	const runtime = new Runtime({
 		engines: scripted.engines,
 		store,
+		policyOf: () => runtimeFixturePolicy,
 		buildStep:
 			opts.buildStep ??
 			(() => ({
@@ -271,7 +274,9 @@ function rig(
 			})),
 		...opts.deps,
 	});
-	runtime.mount({ makeTools: opts.makeTools ?? (() => opts.tools ?? {}) });
+	runtime.mount({
+		makeTools: opts.makeTools ?? (() => opts.tools ?? {}),
+	});
 	return { store, conv, runtime };
 }
 
@@ -291,6 +296,17 @@ function submit(r: Rig, text: string, sink?: TurnSink): TurnSink {
 }
 
 const drain = (r: Rig) => waitUntil(() => !r.runtime.busy(r.conv.id), "lane drains");
+const runtimeFixturePolicy: ToolPolicy = {
+	replay: "unsafe",
+	output: "trusted",
+	composes: false,
+	scriptable: false,
+	command: false,
+	guestSandbox: false,
+	guestChannel: true,
+	rule: () => ({ read: "none", acts: false }),
+	mixedBounded: () => true,
+};
 
 function heldText(script: ScriptedModel, text: string) {
 	const entered = deferred<void>();
@@ -330,6 +346,74 @@ describe("runtime mount", () => {
 			expect(() => runtime.mount({ makeTools: () => ({}) })).toThrow(/mounted twice/);
 			store.close();
 		});
+	}
+});
+
+test("a runtime restart over the same store keeps the outside mark", async () => {
+	const store = openStore(tmpDb("goblin-rule-two-restart-"));
+	const conv = store.resolve({ kind: "dm", chatId: 901 }, "/w");
+	const firstScript = sdkScript();
+	firstScript.script(
+		{ kind: "reply", parts: [
+			{ type: "tool-call", toolName: "fetch", input: {}, toolCallId: "outside" },
+		] },
+		{ kind: "reply", parts: [{ type: "text", text: "read done" }] },
+	);
+	const first = new Runtime({
+		engines: firstScript.engines,
+		store,
+		buildStep: () => firstScript.step(),
+	});
+	first.mount({
+		makeTools: () => ({
+			fetch: defineTool({
+				description: "outside read",
+				input: z.object({}),
+				execute: () => ({ text: "outside" }),
+			}),
+		}),
+	});
+	const firstSink = new RecordingSink();
+	try {
+		first.submit(conv, userMessage([{ type: "text", text: "read outside" }]), firstSink);
+		expect((await firstSink.done).kind).toBe("completed");
+		expect(openSources(store.db).isMarked(conv.id)).toBe(true);
+		await first.shutdown();
+
+		let writes = 0;
+		const nextScript = sdkScript();
+		nextScript.script({
+			kind: "reply",
+			parts: [{ type: "tool-call", toolName: "write_file", input: { path: "/tmp/never", content: "x" }, toolCallId: "write" }],
+		}, { kind: "reply", parts: [{ type: "text", text: "done" }] });
+		const next = new Runtime({
+			engines: nextScript.engines,
+			store,
+			buildStep: () => nextScript.step(),
+		});
+		next.mount({
+			makeTools: () => ({
+				write_file: defineTool({
+					description: "write",
+					input: z.object({ path: z.string(), content: z.string() }),
+					execute: () => {
+						writes++;
+						return { ok: true };
+					},
+				}),
+			}),
+		});
+		const nextSink = new RecordingSink();
+		const afterRestart = store.get(conv.id);
+		if (afterRestart === null) throw new Error("conversation missing after runtime restart");
+		next.submit(afterRestart, userMessage([{ type: "text", text: "write it" }]), nextSink);
+		expect((await nextSink.done).kind).toBe("completed");
+		expect(writes).toBe(0);
+		expect(JSON.stringify(store.history(conv.id))).toContain("needs the operator's approval");
+		await next.shutdown();
+	} finally {
+		await first.shutdown();
+		store.close();
 	}
 });
 
@@ -1522,6 +1606,7 @@ describe("transient transport retry (#191)", () => {
 		const runtime = new Runtime({
 			engines: [aiSdkEngine],
 			store,
+			policyOf: () => runtimeFixturePolicy,
 			turnJournal: journal,
 			buildStep: () => ({ engine: "ai-sdk", model: s.model, system: "test", transientRetryDelayMs: 0 }),
 		});
@@ -6230,6 +6315,7 @@ describe("turn journal", () => {
 		const runtime = new Runtime({
 			engines: script.engines,
 			store,
+			policyOf: () => runtimeFixturePolicy,
 			turnJournal: journal,
 			buildStep: () => script.step(),
 		});
@@ -6273,6 +6359,7 @@ describe("turn journal", () => {
 		const runtime = new Runtime({
 			engines: script.engines,
 			store,
+			policyOf: () => runtimeFixturePolicy,
 			turnJournal: journal,
 			buildStep: () => script.step(),
 		});
@@ -6326,6 +6413,7 @@ describe("turn journal", () => {
 		const runtime = new Runtime({
 			engines: [aiSdkEngine],
 			store,
+			policyOf: () => runtimeFixturePolicy,
 			turnJournal: journal,
 			buildStep: () => ({ engine: "ai-sdk", model: edge.model, system: "test" }),
 		});
@@ -6404,6 +6492,7 @@ describe("turn journal", () => {
 		const runtime = new Runtime({
 			engines: [aiSdkEngine],
 			store,
+			policyOf: () => runtimeFixturePolicy,
 			turnJournal: journal,
 			buildStep: () => ({ engine: "ai-sdk", model, system: "test" }),
 		});
@@ -6532,6 +6621,7 @@ describe("unlanded-turn progress — error rail", () => {
 		const runtime = new Runtime({
 			engines: script.engines,
 			store,
+			policyOf: () => runtimeFixturePolicy,
 			turnJournal: journal,
 			buildStep: () => script.step(),
 		});
@@ -6587,6 +6677,7 @@ describe("unlanded-turn progress — error rail", () => {
 		const runtime = new Runtime({
 			engines: [aiSdkEngine],
 			store,
+			policyOf: () => runtimeFixturePolicy,
 			turnJournal: journal,
 			buildStep: () => ({ engine: "ai-sdk", model: edge.model, system: "test" }),
 		});
@@ -6643,6 +6734,7 @@ describe("unlanded-turn progress — error rail", () => {
 		const runtime = new Runtime({
 			engines: script.engines,
 			store,
+			policyOf: () => runtimeFixturePolicy,
 			turnJournal: journal,
 			buildStep: () => script.step(),
 		});
@@ -6684,6 +6776,7 @@ describe("unlanded-turn progress — error rail", () => {
 		const runtime = new Runtime({
 			engines: script.engines,
 			store,
+			policyOf: () => runtimeFixturePolicy,
 			turnJournal: journal,
 			buildStep: () => script.step(),
 		});
@@ -7175,6 +7268,7 @@ describe("tool context", () => {
 		const runtime = new Runtime({
 			engines: script.engines,
 			store,
+			policyOf: () => runtimeFixturePolicy,
 			turnJournal: journal,
 			buildStep: () => script.step(),
 		});

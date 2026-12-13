@@ -3,7 +3,14 @@ import { defineTool } from "../../tool.ts";
 import { log } from "../../log.ts";
 import type { ProgramProposal } from "../../program-proposals.ts";
 import { PROPOSAL_CHARTER_MAX } from "../../program-proposals.ts";
-import { startProgramOps, type ProgramOpResult, type ProgramStaged } from "../../program-ops.ts";
+import {
+	requiresApproval,
+	startProgramOps,
+	type EditableProgramPatch,
+	type ProgramOpResult,
+	type ProgramStaged,
+} from "../../program-ops.ts";
+import { appConversationOf } from "../../targets.ts";
 import type { Program, ProgramsStore } from "../../programs.ts";
 
 function programView(program: Program): Record<string, unknown> {
@@ -154,6 +161,26 @@ export const programTool = (deps: ProgramToolDeps) => {
 		description:
 			"Manage programs — a program is standing authority for one concern. Its charter says what it owns: scope, what needs the operator's OK, when to escalate, what not to do, and the steps — write that, not a one-line instruction. A cron is 5 fields (minute hour day month weekday) in server local time; translate the operator's wording into cron yourself (e.g. \"weekdays 8:30\" → \"30 8 * * 1-5\") and confirm the cron with them if ambiguous. Optional maxLatenessMinutes limits how late a scheduled fire may run; omitted means unlimited (fire once on wake). On update, null clears the limit. A late catch-up coalesces missed occurrences into at most one fire based on the latest missed occurrence. The 'hook' action gives a program a secret URL that external services POST to wake it — the URL is sent to the operator privately and never appears in you. A mail filter (Gmail query syntax, e.g. from:bank is:important) wakes the program when new matching mail arrives. Grant-shaped changes are proposals, never self-grants: 'create', any charter text change, adding a trigger kind (a cron where none existed, a new or changed mail filter, a hook on a program that lacks one) all stage a pending proposal the operator approves on the originating approval surface — the request activates only on their decision. Rescheduling an existing cron, renaming, lateness edits, toggling, deleting, removing a trigger and rotating an existing hook apply directly. 'review' re-posts a pending proposal's approval after a delivery failure.",
 		input: programInputSchema,
+		policyContext: (raw) => {
+			const parsed = actionSchema.safeParse(raw);
+			if (!parsed.success || deps.target === undefined || appConversationOf(deps.target) === null) {
+				return {};
+			}
+			if (parsed.data.action === "create") return { approvalOnly: true };
+			if (parsed.data.action !== "update") return {};
+			const current = deps.programs.get(parsed.data.id);
+			if (current === null) return {};
+			const patch: EditableProgramPatch = {
+				...(parsed.data.name === undefined ? {} : { name: parsed.data.name }),
+				...(parsed.data.charter === undefined ? {} : { charter: parsed.data.charter }),
+				...(parsed.data.cron === undefined ? {} : { cron: parsed.data.cron }),
+				...(parsed.data.maxLatenessMinutes === undefined
+					? {}
+					: { maxLatenessMinutes: parsed.data.maxLatenessMinutes }),
+				...(parsed.data.mailFilter === undefined ? {} : { mailFilter: parsed.data.mailFilter }),
+			};
+			return requiresApproval(current, patch) ? { approvalOnly: true } : {};
+		},
 		execute: async (raw, options) => {
 			const parsed = actionSchema.safeParse(raw);
 			if (!parsed.success) {

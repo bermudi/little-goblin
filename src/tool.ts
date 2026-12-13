@@ -4,6 +4,13 @@ import type { JSONObject, JSONValue } from "./message.ts";
 export interface ToolCallContext {
 	toolCallId: string;
 	abortSignal?: AbortSignal;
+	noteRead?(source: { trust: "trusted" | "untrusted"; origins: string[] }): void;
+	viaBash?: string;
+}
+
+export interface ToolPolicyContext {
+	destination?: "local" | "remote";
+	approvalOnly?: boolean;
 }
 
 // A model-facing content part for outputs that carry more than one
@@ -23,6 +30,7 @@ export type ToolOutput =
 export interface FunctionTool<I, O> {
 	description: string;
 	input: z.ZodType<I>;
+	policyContext?: (input: unknown) => ToolPolicyContext;
 	/** A model-facing override used only by the ui tool. */
 	jsonSchema?: JSONObject;
 	declared?: false;

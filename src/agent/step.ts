@@ -17,6 +17,7 @@ import { codexContextWindow } from "./codex/models.ts";
 import { contextLimit, contextLimitDetailed, inputModalities } from "./models-dev.ts";
 import { modelCallMaxRetries } from "./onemin.ts";
 import { systemPromptFor } from "./prompt.ts";
+import { openSources } from "../sources.ts";
 import { cacheRouteFor, carriesMedia, observedModel, resolveModel } from "./providers.ts";
 import { thinkingOptions } from "./thinking.ts";
 import { noteTool } from "./tools/note.ts";
@@ -192,6 +193,7 @@ export function makeStepBuilder(
 							toolNames(tools),
 							{ bot, workdir: conversationWorkdir(store, conv) },
 							commandToolNames(tools),
+							openSources(store.db),
 						);
 			const uncapped = agentTypeUncapped(conv, paths.agentTypes());
 			log.info("model step", {

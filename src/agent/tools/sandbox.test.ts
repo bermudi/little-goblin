@@ -50,6 +50,16 @@ function fakeSandboxes(recorded: {
 				killed: false,
 			},
 		}),
+		execNetworkOff: async () => ({
+			result: {
+				stdout: "ok\n",
+				stderr: "",
+				exitCode: 0,
+				timedOut: false,
+				truncated: false,
+				killed: false,
+			},
+		}),
 		execArgv: async () => ({
 			result: {
 				stdout: "ok\n",

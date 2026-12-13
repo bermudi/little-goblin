@@ -13,6 +13,7 @@ import { makeTitleFor } from "./agent/title.ts";
 import { checkBootMedia, makeTranscriber } from "./agent/transcribe.ts";
 import { makeSpeaker } from "./agent/tts.ts";
 import { makeTurnTools as makeTurnToolsFactory } from "./agent/turn-tools.ts";
+import { openSources } from "./sources.ts";
 import { makeVisionDepsFor } from "./agent/vision.ts";
 import { makeAppMailLane, noticeMessage, presentProgramApproval } from "./app-approvals.ts";
 import { makeBotProposals } from "./bot-proposals.ts";
@@ -167,6 +168,7 @@ async function boot() {
 	}
 	const wallClock = (): Date => new Date();
 	const store = openStore(paths.db());
+	const sources = openSources(store.db);
 	requireRetiredProjects(store.db);
 	const watches = makeWatches(store.db, wallClock);
 	const posts = makePosts(store.db, wallClock);
@@ -360,6 +362,7 @@ async function boot() {
 
 	const runtime = new Runtime({
 		store,
+		sources,
 		turnJournal,
 		// First match wins: the claude engine accepts ClaudeSteps, the
 		// ai-sdk engine everything else (turn/engine.ts pickEngine).
@@ -591,6 +594,7 @@ async function boot() {
 		configRef,
 		auth,
 		store,
+		sources,
 		notes,
 		programs,
 		botProposals,

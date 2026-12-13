@@ -5,6 +5,9 @@ import { bindCommandDispatch } from "../agent/tools/goblin-channel.ts";
 import { log } from "../log.ts";
 import { classifyRetry, type RetryGuard } from "./retry-guard.ts";
 import { replayKey, type TurnJournal } from "../turn-journal.ts";
+import { policyOf as defaultPolicyOf } from "../agent/tool-policy.ts";
+import type { ToolPolicy, ToolRule } from "../agent/tool-policy.ts";
+import type { SourceStore } from "../sources.ts";
 
 const STEER_SKIPPED = "skipped: the user sent new input; re-issue if still needed";
 
@@ -19,6 +22,8 @@ export function fenceTools(opts: {
 	journalFault?: { current: unknown };
 	onJournalFault?: () => void;
 	steerWaiting?: (() => boolean) | undefined;
+	sources: SourceStore;
+	policyOf?: (name: string) => ToolPolicy;
 }): Tools {
 	const { tools, convId, journal, checkAuthority, runId, guard, journalFault, onJournalFault } =
 		opts;
@@ -33,12 +38,74 @@ export function fenceTools(opts: {
 			throw err;
 		}
 	};
+	let actionsInFlight = 0;
+	const hostBashCallIds = new Set<string>();
+	const refuse = (name: string, options: ToolCallContext, message: string) => {
+		const value = { error: message };
+		if (journal !== undefined && runId !== undefined) {
+			note(() => journal.noteToolResult(runId, options.toolCallId, value, { replayed: true }));
+		}
+		log.info("rule of two: action refused", {
+			conversation: convId,
+			tool: name,
+			toolCallId: options.toolCallId,
+		});
+		return value;
+	};
 	const dispatch: ToolDispatch = (name, input, options) => {
 		const raw = tools[name];
-		const execute = raw === undefined || isHosted(raw) ? undefined : raw.execute.bind(raw);
-		if (execute === undefined) throw new Error(`tool ${name} has no execute`);
+		if (raw === undefined || isHosted(raw)) throw new Error(`tool ${name} has no execute`);
+		const execute = raw.execute.bind(raw);
 		checkAuthority();
 		if (journalFault?.current !== undefined) throw journalFault.current;
+		const policy = (opts.policyOf ?? defaultPolicyOf)(name);
+		const policyContext = raw.policyContext?.(input);
+		const rule: ToolRule = policy.rule(input, policyContext);
+		const nestedCommand =
+			policy.command &&
+			options.viaBash !== undefined &&
+			hostBashCallIds.has(options.viaBash);
+		if (!nestedCommand && rule.acts && opts.sources.isMarked(convId)) {
+			return refuse(
+				name,
+				options,
+				`needs the operator's approval: this chat has read outside content (${opts.sources.originsOf(convId).join(", ")}). Approval cards are not built yet (#1012).`,
+			);
+		}
+		if (
+			!nestedCommand &&
+			rule.acts &&
+			rule.read === "untrusted" &&
+			!policy.mixedBounded(input, policyContext)
+		) {
+			return refuse(
+				name,
+				options,
+				"this call's effects can't be bounded; the operator must do it",
+			);
+		}
+		if (!nestedCommand && rule.read === "untrusted") {
+			if (actionsInFlight > 0) {
+				return refuse(
+					name,
+					options,
+					"untrusted content was withheld because an action is in flight; re-issue after it ends",
+				);
+			}
+			opts.sources.markConversation(convId, [`tool:${name}`]);
+		}
+		let observedRead: { trust: "trusted" | "untrusted"; origins: string[] } | null = null;
+		const callOptions = {
+			...options,
+			noteRead(source: { trust: "trusted" | "untrusted"; origins: string[] }) {
+				if (observedRead === null) {
+					observedRead = { trust: source.trust, origins: [...source.origins] };
+				} else {
+					if (source.trust === "untrusted") observedRead.trust = "untrusted";
+					observedRead.origins = [...new Set([...observedRead.origins, ...source.origins])];
+				}
+			},
+		};
 		if (opts.steerWaiting?.() === true) {
 			const value = { error: STEER_SKIPPED };
 			if (journal !== undefined && runId !== undefined) {
@@ -69,38 +136,64 @@ export function fenceTools(opts: {
 			}
 			note(() => journal.noteToolDispatch(runId, options.toolCallId, name, input));
 		}
+		const trackedAction = rule.acts && !nestedCommand;
+		const hostBash = name === "bash";
+		if (trackedAction) actionsInFlight++;
+		if (hostBash) hostBashCallIds.add(options.toolCallId);
+		const release = () => {
+			if (trackedAction) actionsInFlight--;
+			if (hostBash) hostBashCallIds.delete(options.toolCallId);
+		};
 		let result: ReturnType<typeof execute>;
 		try {
-			result = execute(input as never, options);
+			result = execute(input as never, callOptions);
 		} catch (err) {
+			release();
 			if (journal !== undefined && runId !== undefined) {
 				note(() => journal.noteToolError(runId, options.toolCallId, err));
 			}
 			throw err;
 		}
+		const finish = (value: unknown): unknown => {
+			if (rule.read === "lookup" && observedRead === null) {
+				observedRead = { trust: "untrusted", origins: ["unknown"] };
+			}
+			if (observedRead?.trust === "untrusted") {
+				opts.sources.markConversation(convId, observedRead.origins);
+				if (!nestedCommand && actionsInFlight > (trackedAction ? 1 : 0)) {
+					value = {
+						error: "untrusted content was withheld because an action is in flight; re-issue after it ends",
+					};
+				}
+			}
+			if (journal !== undefined && runId !== undefined) {
+				note(() => journal.noteToolResult(runId, options.toolCallId, value));
+			}
+			return value;
+		};
 		if (
-			journal !== undefined &&
-			runId !== undefined &&
 			result !== null &&
 			typeof result === "object" &&
 			"then" in result &&
 			typeof (result as { then: unknown }).then === "function"
 		) {
-			return (result as PromiseLike<unknown>).then(
-				(value) => {
-					note(() => journal.noteToolResult(runId, options.toolCallId, value));
-					return value;
-				},
+			return Promise.resolve(result).then(
+				(value) => finish(value),
 				(err: unknown) => {
-					note(() => journal.noteToolError(runId, options.toolCallId, err));
+					if (journal !== undefined && runId !== undefined) {
+						note(() => journal.noteToolError(runId, options.toolCallId, err));
+					}
 					throw err;
 				},
-			);
+			).finally(() => {
+				release();
+			});
 		}
-		if (journal !== undefined && runId !== undefined) {
-			note(() => journal.noteToolResult(runId, options.toolCallId, result));
+		try {
+			return finish(result);
+		} finally {
+			release();
 		}
-		return result;
 	};
 	const out: Tools = {};
 	for (const [name, t] of Object.entries(tools)) {

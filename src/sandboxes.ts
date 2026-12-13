@@ -180,6 +180,11 @@ export interface Sandboxes {
 		command: string,
 		opts: { timeoutMs: number; maxOutput: number; abortSignal?: AbortSignal },
 	): Promise<SandboxExecOutcome>;
+	execNetworkOff?(
+		conversationId: string,
+		command: string,
+		opts: { timeoutMs: number; maxOutput: number; abortSignal?: AbortSignal },
+	): Promise<SandboxExecOutcome>;
 	/** exec without the /bin/sh -c wrapper — same
 	 *  ensure/reconcile/restart path. */
 	execArgv(
@@ -444,17 +449,53 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 		conv: string,
 		opts: { timeoutMs: number; maxOutput: number; abortSignal?: AbortSignal },
 		dispatch: (container: string) => Promise<T>,
+		networkOffOnly = false,
 	): Promise<{ result: T; note?: string }> {
 		await beginOp(conv, opts.abortSignal);
-		const ready = await lane(conv, async () => {
+		let ready: { container: string; note?: string; generation: number };
+		let epoch: number;
+		let r: T;
+		if (networkOffOnly) {
+			const locked = await lane(conv, async () => {
+				opts.abortSignal?.throwIfAborted();
+				store.touch(conv, Date.now());
+				const ensured = await ensureLocked(conv, opts.abortSignal);
+				let inspect: ContainerInspect;
+				try {
+					inspect = await podman.inspect(ensured.container, conv);
+				} catch (err) {
+					throw new SandboxError("this call's effects can't be bounded; the operator must do it", {
+						cause: err,
+					});
+				}
+				requireOurs(ensured.container, inspect);
+				if (inspect.state !== "running" || inspect.networks.includes(networkName)) {
+					throw new SandboxError("this call's effects can't be bounded; the operator must do it");
+				}
+				const generation = generationOf(conv);
+				const actionEpoch = restartEpochOf(conv);
+				const result = await dispatch(ensured.container);
+				return {
+					ready: { ...ensured, generation },
+					epoch: actionEpoch,
+					result,
+				};
+			});
+			ready = locked.ready;
+			epoch = locked.epoch;
+			r = locked.result;
+		} else {
+			const ensured = await lane(conv, async () => {
+				opts.abortSignal?.throwIfAborted();
+				store.touch(conv, Date.now());
+				const row = await ensureLocked(conv, opts.abortSignal);
+				return { ...row, generation: generationOf(conv) };
+			});
+			ready = ensured;
 			opts.abortSignal?.throwIfAborted();
-			store.touch(conv, Date.now());
-			const ensured = await ensureLocked(conv, opts.abortSignal);
-			return { ...ensured, generation: generationOf(conv) };
-		});
-		opts.abortSignal?.throwIfAborted();
-		const epoch = restartEpochOf(conv);
-		const r = await dispatch(ready.container);
+			epoch = restartEpochOf(conv);
+			r = await dispatch(ready.container);
+		}
 		let note = ready.note;
 		// The process result owns kill provenance: a late abort after a
 		// normal exit must not restart a container running sibling work.
@@ -496,6 +537,13 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 		exec: (conv, command, opts) =>
 			execCommon(conv, opts, (container) =>
 				podman.exec(container, ["/bin/sh", "-c", command], opts, conv),
+			),
+		execNetworkOff: (conv, command, opts) =>
+			execCommon(
+				conv,
+				opts,
+				(container) => podman.exec(container, ["/bin/sh", "-c", command], opts, conv),
+				true,
 			),
 
 		execArgv: (conv, argv, opts) =>

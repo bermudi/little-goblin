@@ -21,6 +21,7 @@ import { userMessage, type Runtime } from "./runtime.ts";
 import { agentNoticeTag } from "./tags.ts";
 import type { TurnDone, TurnSink } from "./turn/sink.ts";
 import type { DevelopmentInput } from "./wake-store.ts";
+import { openSources } from "./sources.ts";
 
 export type AgentChildStatus =
 	| "queued"
@@ -293,6 +294,7 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 			});
 			return;
 		}
+		openSources(store.db).markConversation(child.parentConversationId, ["agent-result"]);
 		deps.record({
 			sourceKey: `agent:${child.conversationId}:${child.settlements + 1}`,
 			conversationId: child.parentConversationId,

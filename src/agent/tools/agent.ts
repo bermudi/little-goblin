@@ -176,7 +176,7 @@ export const agentTool = (deps: AgentToolDeps) =>
 	defineTool({
 		description: agentToolDescription(deps.types),
 		input: agentInputSchema,
-		execute: async (raw, { abortSignal }) => {
+		execute: async (raw, context) => {
 			const parsed = actionSchema.safeParse(raw);
 			if (!parsed.success) {
 				return {
@@ -234,18 +234,21 @@ export const agentTool = (deps: AgentToolDeps) =>
 						// The foreground wait races the turn's own stop: an
 						// aborted wait stops the child, else it would run on
 						// unwatched.
-						const aborted = abortSignal?.aborted === true;
+						const aborted = context.abortSignal?.aborted === true;
 						if (aborted) {
 							engine.stop(child.conversationId);
 							return { error: `agent child ${child.conversationId} stopped — the turn was aborted` };
 						}
 						const onAbort = () => engine.stop(child.conversationId);
-						abortSignal?.addEventListener("abort", onAbort, { once: true });
+						context.abortSignal?.addEventListener("abort", onAbort, { once: true });
 						try {
 							const settlement = await engine.awaitSettlement(child.conversationId);
+							if (settlement.result !== null) {
+								context?.noteRead?.({ trust: "untrusted", origins: ["agent-result"] });
+							}
 							return settlementBody(settlement);
 						} finally {
-							abortSignal?.removeEventListener("abort", onAbort);
+							context.abortSignal?.removeEventListener("abort", onAbort);
 						}
 					}
 					return {

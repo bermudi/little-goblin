@@ -46,12 +46,14 @@ export const transcribeInputSchema = z.object({
 export function transcribeTool(
 	cwd: string,
 	transcribe: (file: SpeechFile) => Promise<string | null>,
+	isLocal: () => boolean = () => false,
 ) {
 	return defineTool({
+		policyContext: () => ({ destination: isLocal() ? "local" : "remote" }),
 		description:
 			"Transcribe an audio or video file to text — for media that didn't arrive as a voice note (attachments show up as [attachment: path — audio/…] references). Long files are segmented automatically. A long transcript comes back as its start and end, with the full text saved to a file the result names.",
 		input: transcribeInputSchema,
-		execute: async ({ path }) => {
+		execute: async ({ path }, context) => {
 			const abs = resolvePath(cwd, path);
 			const target = unicodeTwin(abs) ?? abs;
 			let st: ReturnType<typeof statSync>;
@@ -78,6 +80,7 @@ export function transcribeTool(
 				if (text === null) {
 					return { error: "no transcript produced — the audio may contain no speech" };
 				}
+				context?.noteRead?.({ trust: "untrusted", origins: ["transcription"] });
 				if (text.length <= TRANSCRIPT_BUDGET) return { transcript: text };
 				// read_file pages by line and clamps at 2,000 chars; Whistle
 				// output is one line, so wrap the spill for reliable paging.

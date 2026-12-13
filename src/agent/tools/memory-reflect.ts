@@ -4,6 +4,7 @@ import { log } from "../../log.ts";
 import { HindsightClient, HindsightError, type MemoryReflection } from "../../memory/hindsight.ts";
 import { BUDGET_ORDER } from "../../memory/policy.ts";
 import { screenMemoryText } from "../../memory/screen.ts";
+import type { SourceStore } from "../../sources.ts";
 
 export interface MemoryReflectDeps {
 	client: HindsightClient;
@@ -11,6 +12,7 @@ export interface MemoryReflectDeps {
 	budget: "low" | "mid" | "high";
 	timeoutMs: number;
 	isExcluded: () => boolean;
+	sources?: SourceStore;
 }
 
 function renderReflection(result: MemoryReflection, maxTokens: number) {
@@ -99,6 +101,22 @@ export const memoryReflectTool = (deps: MemoryReflectDeps) =>
 				});
 				if (deps.isExcluded()) return { error: "memory is excluded in this conversation" };
 				const output = renderReflection(result, bound);
+				const ids = [
+					...result.based_on.memories.map((item) => item.id),
+					...result.based_on.mental_models.map((item) => item.id),
+					...result.based_on.directives.map((item) => item.id),
+				].filter((id): id is string => typeof id === "string");
+				if (ids.length === 0 || ids.length !==
+					result.based_on.memories.length +
+					result.based_on.mental_models.length +
+					result.based_on.directives.length) {
+					options?.noteRead?.({ trust: "untrusted", origins: ["unknown"] });
+				} else {
+					for (const id of ids) {
+						options?.noteRead?.(deps.sources?.lookupKey("memory", id) ??
+							{ trust: "untrusted", origins: ["unknown"] });
+					}
+				}
 				log.info("memory investigation completed", {
 					facts: output.evidence.memories.length,
 					mentalModels: output.evidence.mentalModels.length,

@@ -20,18 +20,13 @@
 //
 // One process writes the sidecar (skill-usage.ts) — no locking.
 
-import { type Dirent, lstatSync, mkdirSync, readdirSync, renameSync, statSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, renameSync, statSync } from 'node:fs';
+import type { Dirent } from 'node:fs';
 import { join } from "node:path";
 import { z } from "zod";
 import { paths } from "./home-layout.ts";
-import {
-	freshUsageRecord,
-	readSkillUsage,
-	usageAnchor,
-	writeSkillUsage,
-	type SkillUsageFile,
-	type SkillUsageRecord,
-} from "./skill-usage.ts";
+import { freshUsageRecord, readSkillUsage, usageAnchor, writeSkillUsage } from './skill-usage.ts';
+import type { SkillUsageFile, SkillUsageRecord } from './skill-usage.ts';
 
 export const DEFAULT_STALE_DAYS = 14;
 export const DEFAULT_ARCHIVE_DAYS = 30;

@@ -8,12 +8,8 @@
 import type { Api } from "grammy";
 import { formatAddress } from "../conversation-address.ts";
 import { log } from "../log.ts";
-import {
-	proposalText,
-	refusalText,
-	type ProgramApproval,
-	type ProgramDecisionOutcome,
-} from "../program-approval.ts";
+import { proposalText, refusalText } from '../program-approval.ts';
+import type { ProgramApproval, ProgramDecisionOutcome } from '../program-approval.ts';
 import type { ProgramProposal } from "../program-proposals.ts";
 import type { ProgramsStore } from "../programs.ts";
 import { telegramActor, telegramAddressOf } from "../targets.ts";

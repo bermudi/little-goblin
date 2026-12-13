@@ -1,9 +1,11 @@
-import { InputFile, type Api } from "grammy";
+import { InputFile } from 'grammy';
+import type { Api } from 'grammy';
 import type { Conversation } from "../conversation-read.ts";
 import type { TurnDone } from "../turn/sink.ts";
 import { speechContent } from "../agent/tts.ts";
 import { log } from "../log.ts";
-import { every, type Timer } from "../timing.ts";
+import { every } from '../timing.ts';
+import type { Timer } from '../timing.ts';
 import { isParseEntitiesError } from "./delivery-errors.ts";
 import {
 	chunkWindows,

@@ -1,5 +1,6 @@
 import { log } from "../log.ts";
-import { after, type Timer } from "../timing.ts";
+import { after } from '../timing.ts';
+import type { Timer } from '../timing.ts';
 
 interface Bucket<T> {
 	items: T[];

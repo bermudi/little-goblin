@@ -5,7 +5,8 @@
 // best-effort scalar off well-known keys, the detail is capped JSON.
 
 import { Wrench } from "lucide-react";
-import { Clip, type ToolView } from "./bits.tsx";
+import { Clip } from './bits.tsx';
+import type { ToolView } from './bits.tsx';
 import {
   clipHead,
   firstLine,

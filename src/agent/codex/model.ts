@@ -27,18 +27,16 @@ import type {
 	SharedV4ProviderOptions,
 	SharedV4Warning,
 } from "@ai-sdk/provider";
-import { wrapLanguageModel, type LanguageModelMiddleware } from "ai";
+import { wrapLanguageModel } from 'ai';
+import type { LanguageModelMiddleware } from 'ai';
 import { z } from "zod";
 import { log } from "../../log.ts";
 import { ownedReader } from "../../dispose.ts";
-import {
-	codexCredentials,
-	resolveCodexAuthFile,
-	type CodexAuthFile,
-	type FetchLike,
-} from "./auth.ts";
+import { codexCredentials, resolveCodexAuthFile } from './auth.ts';
+import type { CodexAuthFile, FetchLike } from './auth.ts';
 import type { AppQuotaWindow } from "../../http/app-wire.ts";
-import { quotaFromHeaders, type CodexQuota } from "./receipts.ts";
+import { quotaFromHeaders } from './receipts.ts';
+import type { CodexQuota } from './receipts.ts';
 import {
 	ADDITIONAL_TOOLS_PREFIX,
 	isInInputSystem,

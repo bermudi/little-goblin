@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { RefObject } from 'react';
 import type { ThinkingLevel } from "../../src/config-schema.ts";
 import type {
 	ConfigResponse,
@@ -26,29 +27,10 @@ import { SettingsVoice } from "./SettingsVoice.tsx";
 import { SettingsWeb } from "./SettingsWeb.tsx";
 import type { LeaveAnswer } from "./leaveAsk.ts";
 import { saveFailure, shouldAutosave } from "./settingsSave.ts";
-import {
-	bodyFromDraft,
-	capabilityFlags,
-	CAPABILITY_NAMES,
-	draftFromConfig,
-	EMPTY_DRAFT,
-	type ProvDraft,
-	type SettingsDraft,
-	THINKING_ORDER,
-	type TrDraft,
-	type TrKindStash,
-	type TtsDraft,
-	type TtsKindStash,
-	validateDraft,
-} from "./settingsDraft.ts";
-import {
-	type ChannelLevels,
-	type LastStash,
-	Row,
-	type Section,
-	type SettingsCtx,
-	type SheetMode,
-} from "./settingsKit.tsx";
+import { bodyFromDraft, capabilityFlags, CAPABILITY_NAMES, draftFromConfig, EMPTY_DRAFT, THINKING_ORDER, validateDraft } from './settingsDraft.ts';
+import type { ProvDraft, SettingsDraft, TrDraft, TrKindStash, TtsDraft, TtsKindStash } from './settingsDraft.ts';
+import { Row } from './settingsKit.tsx';
+import type { ChannelLevels, LastStash, Section, SettingsCtx, SheetMode } from './settingsKit.tsx';
 
 const SECTIONS: { key: Section; label: string; sub: string }[] = [
 	{ key: "models", label: "Models", sub: "Chat models, helpers, favorites" },

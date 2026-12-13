@@ -4,14 +4,8 @@
 import type { Database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import {
-	generateVAPIDKeys,
-	sendNotification,
-	type PushSubscription,
-	type RequestOptions,
-	type SendResult,
-	type VapidKeys,
-} from "web-push";
+import { generateVAPIDKeys, sendNotification } from 'web-push';
+import type { PushSubscription, RequestOptions, SendResult, VapidKeys } from 'web-push';
 import type { AuthStore } from "./auth.ts";
 import type { Conversation } from "./conversation-read.ts";
 import type { ConversationStore } from "./conversation.ts";

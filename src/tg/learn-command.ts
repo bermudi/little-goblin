@@ -16,7 +16,8 @@ import { buildLearnPrompt } from "../learn.ts";
 import type { Conversation } from "../conversation-read.ts";
 import { sharedChatPart } from "./turn-input.ts";
 import { withTimeout } from "./deadline.ts";
-import { submitCommandTurn, type SkillCommandDeps } from "./skill-command.ts";
+import { submitCommandTurn } from './skill-command.ts';
+import type { SkillCommandDeps } from './skill-command.ts';
 
 export async function handleLearnCommand(
 	deps: SkillCommandDeps,

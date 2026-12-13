@@ -8,8 +8,10 @@ import {
 } from "react";
 import { Popover, PopoverContent, PopoverTitle } from "@ui-sdk/react/popover";
 import type { Node as PMNode} from "@milkdown/kit/prose/model";
-import { Fragment, Schema, Slice, type DOMOutputSpec } from "@milkdown/kit/prose/model";
-import { EditorState, NodeSelection, TextSelection, type Transaction } from "@milkdown/kit/prose/state";
+import { Fragment, Schema, Slice } from '@milkdown/kit/prose/model';
+import type { DOMOutputSpec } from '@milkdown/kit/prose/model';
+import { EditorState, NodeSelection, TextSelection } from '@milkdown/kit/prose/state';
+import type { Transaction } from '@milkdown/kit/prose/state';
 import { EditorView } from "@milkdown/kit/prose/view";
 import { keymap } from "@milkdown/kit/prose/keymap";
 import { baseKeymap, splitBlock } from "@milkdown/kit/prose/commands";
@@ -19,7 +21,8 @@ import { useConfirm } from "../confirm.tsx";
 import { bytes } from "../opsShared.tsx";
 import { fetchAttachmentUrl } from "./attachmentUrl.ts";
 import { resolveChip, resolveDraft, subscribe, thumbFor, uploadFailure } from "./uploads.ts";
-import { chipKey, normalizeDraft, parseChip, sameDraft, type Chip, type Draft, type DraftItem, type FileChip } from "./draft.ts";
+import { chipKey, normalizeDraft, parseChip, sameDraft } from './draft.ts';
+import type { Chip, Draft, DraftItem, FileChip } from './draft.ts';
 import { quoteBlock } from "./QuoteFab.tsx";
 
 export interface MessageBoxHandle {

@@ -11,7 +11,8 @@
 // The runner is the fake edge for tests.
 
 import { z } from "zod";
-import { BoundaryError, type BoundaryKind } from "./boundary-error.ts";
+import { BoundaryError } from './boundary-error.ts';
+import type { BoundaryKind } from './boundary-error.ts';
 import { log } from "./log.ts";
 import { boundedRun, spawnProc } from "./proc.ts";
 

@@ -15,20 +15,17 @@ import { hasUsableSkill } from "../agent/skills.ts";
 import { speechContent } from "../agent/tts.ts";
 import { log } from "../log.ts";
 import { hasInlineParts, proseOf } from "../inline-parts.ts";
-import { NOTE_PART, type Note } from "../notes.ts";
+import { NOTE_PART } from '../notes.ts';
+import type { Note } from '../notes.ts';
 import type { TurnDone } from "../turn/sink.ts";
 import { SKILL_PART, skillPartDataSchema } from "../skill-part.ts";
 import { noteSkillUse } from "../skill-usage.ts";
 import { paths } from "../home-layout.ts";
-import { projectRollText, rollLaneNow, routeLane, routeLaneMessage, type RollLane, type RollDeps } from "../rolling.ts";
+import { projectRollText, rollLaneNow, routeLane, routeLaneMessage } from '../rolling.ts';
+import type { RollLane, RollDeps } from '../rolling.ts';
 import { frozenToolsFor } from "../agent/frozen-tools.ts";
-import {
-	type AppChannelDeps,
-	jsonBodyRefusal,
-	modelSettingsBody,
-	NO_STORE,
-	resolveModelSettings,
-} from "./app-shared.ts";
+import { jsonBodyRefusal, modelSettingsBody, NO_STORE, resolveModelSettings } from './app-shared.ts';
+import type { AppChannelDeps } from './app-shared.ts';
 import { appConversationSink } from "./app-sse.ts";
 import type { AppRollResponse, AppTtsResponse } from "./app-wire.ts";
 import { TOOLS_PART } from "../agent/tool-declarations.ts";

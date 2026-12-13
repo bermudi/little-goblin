@@ -15,14 +15,8 @@ import { log } from "../log.ts";
 import { TelegramTimeoutError, withTimeout } from "./deadline.ts";
 import { ensurePersonaClass } from "./guest.ts";
 import { sendRollMarker } from "./notify.ts";
-import {
-	ATTACHMENT_FAILED_PREFIX,
-	type BufferedItem,
-	dmClass,
-	type FlushEnv,
-	refuseStranger,
-	rollDepsOf,
-} from "./intake.ts";
+import { ATTACHMENT_FAILED_PREFIX, dmClass, refuseStranger, rollDepsOf } from './intake.ts';
+import type { BufferedItem, FlushEnv } from './intake.ts';
 import { maybeRenameTopic } from "./titles.ts";
 import { makeConversationDeliverySink, sharedChatPart } from "./turn-input.ts";
 

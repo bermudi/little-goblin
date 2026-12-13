@@ -5,12 +5,14 @@
 // Output stays plain markdown: nothing here adds a node the commonmark
 // + gfm serializer cannot write.
 
-import { commandsCtx, editorViewCtx, type Editor } from "@milkdown/kit/core";
+import { commandsCtx, editorViewCtx } from '@milkdown/kit/core';
+import type { Editor } from '@milkdown/kit/core';
 import { lift, toggleMark, wrapIn } from "@milkdown/kit/prose/commands";
 import type { MarkType, Node, NodeType } from "@milkdown/kit/prose/model";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import { liftListItem } from "@milkdown/kit/prose/schema-list";
-import { TextSelection, type EditorState, type Transaction } from "@milkdown/kit/prose/state";
+import { TextSelection } from '@milkdown/kit/prose/state';
+import type { EditorState, Transaction } from '@milkdown/kit/prose/state';
 import { redoDepth, undoDepth } from "@milkdown/kit/prose/history";
 import {
 	createCodeBlockCommand,

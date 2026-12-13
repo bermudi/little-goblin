@@ -6,12 +6,8 @@ import { snapshots } from "./keys.ts";
 import { memory } from "./memory.ts";
 import { sandbox } from "./sandbox.ts";
 import { t3Health } from "./t3.ts";
-import {
-	capacity,
-	healthReportSchema,
-	type HealthReport,
-	type ProbeContext,
-} from "./shared.ts";
+import { capacity, healthReportSchema } from './shared.ts';
+import type { HealthReport, ProbeContext } from './shared.ts';
 import { sqlite } from "./sqlite.ts";
 import { workspace } from "./workspace.ts";
 

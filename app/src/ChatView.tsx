@@ -1,19 +1,8 @@
-import {
-  Fragment,
-  useCallback,
-  useEffect,
-  useEffectEvent,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { Fragment, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { useChat } from "@ai-sdk/react";
-import {
-  DefaultChatTransport, getToolName, isToolUIPart,
-  type ChatTransport, type UIMessage,
-} from "ai";
+import { DefaultChatTransport, getToolName, isToolUIPart } from 'ai';
+import type { ChatTransport, UIMessage } from 'ai';
 import {
   branchConversation,
   getMessages,
@@ -27,18 +16,14 @@ import { NoteConversationContext } from "./markdown.tsx";
 import { copyInlineSelection, hasUiPart, MessageParts } from "./chat/MessageParts.tsx";
 import { placeSentMedia } from "./chat/sentMedia.ts";
 import { useTranscriptFollow } from "./chat/useTranscriptFollow.ts";
-import { QuoteFab, type QuoteSpeaker } from "./chat/QuoteFab.tsx";
+import { QuoteFab } from './chat/QuoteFab.tsx';
+import type { QuoteSpeaker } from './chat/QuoteFab.tsx';
 import { Composer } from "./chat/Composer.tsx";
 import { SkillPickerSheet } from "./SkillPickerSheet.tsx";
-import {
-  draftFromMessages,
-  draftToParts,
-  isEmptyDraft,
-  uploadState,
-  type Chip,
-  type Draft,
-} from "./chat/draft.ts";
-import { MessageBox, type MessageBoxHandle } from "./chat/MessageBox.tsx";
+import { draftFromMessages, draftToParts, isEmptyDraft, uploadState } from './chat/draft.ts';
+import type { Chip, Draft } from './chat/draft.ts';
+import { MessageBox } from './chat/MessageBox.tsx';
+import type { MessageBoxHandle } from './chat/MessageBox.tsx';
 import { useAttachments } from "./chat/useAttachments.ts";
 import { useSkillStaging } from "./chat/useSkillStaging.ts";
 import {

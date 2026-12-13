@@ -1,4 +1,4 @@
-import { type Database } from "bun:sqlite";
+import type { Database } from 'bun:sqlite';
 import { z } from "zod";
 import { log } from "../log.ts";
 

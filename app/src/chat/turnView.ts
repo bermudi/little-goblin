@@ -1,10 +1,6 @@
 import { useSyncExternalStore } from "react";
-import {
-  getToolName,
-  isToolUIPart,
-  type ChatStatus,
-  type UIMessage,
-} from "ai";
+import { getToolName, isToolUIPart } from 'ai';
+import type { ChatStatus, UIMessage } from 'ai';
 import { placeSentMedia } from "./sentMedia.ts";
 
 export type StreamStatus = ChatStatus;

@@ -3,7 +3,8 @@ import { log } from "../log.ts";
 import { PROPOSAL_CHARTER_MAX } from "../program-proposals.ts";
 import type { ProgramOpResult } from "../program-ops.ts";
 import type { Program } from "../programs.ts";
-import { type AppChannelDeps, jsonBodyRefusal, NO_STORE } from "./app-shared.ts";
+import { jsonBodyRefusal, NO_STORE } from './app-shared.ts';
+import type { AppChannelDeps } from './app-shared.ts';
 import type { AppProgramMutationResponse, AppProgramView } from "./app-wire.ts";
 
 const patchBody = z

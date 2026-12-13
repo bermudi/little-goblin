@@ -3,7 +3,8 @@
 // (module-boundaries.test.ts); everything the engine needs from the
 // vendor is adapted into the pinned shapes of translate.ts here.
 
-import { randomUUID, type UUID } from "node:crypto";
+import { randomUUID } from 'node:crypto';
+import type { UUID } from 'node:crypto';
 import type { SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { query as vendorQuery } from "@anthropic-ai/claude-agent-sdk";
 import { log } from "../../log.ts";
@@ -18,12 +19,8 @@ import type { WireMember } from "../../turn/stream.ts";
 import type { MediaPosition } from "../attachments.ts";
 import type { ClaudeCodeThinking } from "../thinking.ts";
 import { claudeChildEnv } from "./auth.ts";
-import {
-	claudeProviderError,
-	type ClaudeEngineConfig,
-	type ClaudeRunDeps,
-	driveClaude,
-} from "./engine.ts";
+import { claudeProviderError, driveClaude } from './engine.ts';
+import type { ClaudeEngineConfig, ClaudeRunDeps } from './engine.ts';
 import type { EngineStep, TurnEngine } from "../../turn/engine.ts";
 import type {
 	ClaudeEvent,

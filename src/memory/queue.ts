@@ -1,15 +1,11 @@
-import { type Database } from "bun:sqlite";
+import type { Database } from 'bun:sqlite';
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { log } from "../log.ts";
 import type {
 	HindsightClient} from "./hindsight.ts";
-import {
-	HindsightError,
-	type MemoryDocument,
-	memoryDocumentSchema,
-	targetHashSchema,
-} from "./hindsight.ts";
+import { HindsightError, memoryDocumentSchema, targetHashSchema } from './hindsight.ts';
+import type { MemoryDocument } from './hindsight.ts';
 import { screenMemoryText } from "./screen.ts";
 
 const targetSchema = targetHashSchema;

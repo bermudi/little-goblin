@@ -13,7 +13,8 @@
 import type { Api } from "grammy";
 import { log } from "../log.ts";
 import { paths } from "../home-layout.ts";
-import { skillNameSchema, type SkillSources } from "../skill-provenance.ts";
+import { skillNameSchema } from '../skill-provenance.ts';
+import type { SkillSources } from '../skill-provenance.ts';
 import {
 	curatorConfig,
 	curatorStatusRows,

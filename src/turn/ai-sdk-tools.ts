@@ -1,10 +1,12 @@
 import { openai } from "@ai-sdk/openai";
 import { createProviderDefinedToolFactory } from "@ai-sdk/provider-utils";
-import { asSchema, jsonSchema, tool, type ToolSet } from "ai";
+import { asSchema, jsonSchema, tool } from 'ai';
+import type { ToolSet } from 'ai';
 import type { ProviderOptions } from "@ai-sdk/provider-utils";
 import type { ToolResultOutput } from "../prompt-message.ts";
 import { z } from "zod";
-import { isDeclared, isHosted, type Tool, type ToolOutput, type Tools } from "../tool.ts";
+import { isDeclared, isHosted } from '../tool.ts';
+import type { Tool, ToolOutput, Tools } from '../tool.ts';
 import type { ToolDeclaration } from "../agent/tool-declarations.ts";
 
 const storedToolSchema = z.object({

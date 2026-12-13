@@ -1,4 +1,5 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
 import {
 	Command, CommandGroup, CommandGroupLabel, CommandInput, CommandItem, CommandList,
 } from "@ui-sdk/react/command";

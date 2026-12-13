@@ -2,17 +2,10 @@
 // services by display name; keys are managed through KeyStatus, never
 // typed as names.
 
-import { type ChainEntry, FETCH_META, type KindMeta, SEARCH_META } from "./settingsDraft.ts";
-import {
-	authDefault,
-	displayName,
-	KeyStatus,
-	OrderedList,
-	Row,
-	SectionHead,
-	type SettingsCtx,
-	Switch,
-} from "./settingsKit.tsx";
+import { FETCH_META, SEARCH_META } from './settingsDraft.ts';
+import type { ChainEntry, KindMeta } from './settingsDraft.ts';
+import { authDefault, displayName, KeyStatus, OrderedList, Row, SectionHead, Switch } from './settingsKit.tsx';
+import type { SettingsCtx } from './settingsKit.tsx';
 
 // One chain rendered as ordered service rows. `keyless` kinds skip the
 // key status entirely; the add-select lists only kinds not yet in use.

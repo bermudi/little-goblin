@@ -1,12 +1,15 @@
-import { appendAuthRecord, type WritableAuthStore } from "../auth.ts";
+import { appendAuthRecord } from '../auth.ts';
+import type { WritableAuthStore } from '../auth.ts';
 import type { Config } from "../config-schema.ts";
-import { type ConversationStore, commitConfigWithAppSettings } from "../conversation.ts";
+import { commitConfigWithAppSettings } from '../conversation.ts';
+import type { ConversationStore } from '../conversation.ts';
 import { flatLine } from "../conversation-events.ts";
 import type { DelegationsStore } from "../delegations.ts";
 import type { MemoryWiring } from "../memory/mod.ts";
 import type { OutageTracker } from "../memory/outage.ts";
 import type { ProgramsStore } from "../programs.ts";
-import { resolveSkillProposal, type SkillAction } from "../skill-decisions.ts";
+import { resolveSkillProposal } from '../skill-decisions.ts';
+import type { SkillAction } from '../skill-decisions.ts';
 import type { SkillSources } from "../skill-provenance.ts";
 import { configRoute } from "./operator-config.ts";
 import type { OperatorActor, OperatorDeps, OperatorRequest } from "./operator-deps.ts";

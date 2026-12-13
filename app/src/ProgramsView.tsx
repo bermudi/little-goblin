@@ -1,7 +1,8 @@
 // The Programs page (design/app.md → Non-chat page layout, #183): a summary
 // strip, pending approvals with their evidence open, programs as a table.
 // Opening a program replaces the list with its detail and a back link.
-import { type CSSProperties, useState } from "react";
+import { useState } from 'react';
+import type { CSSProperties } from 'react';
 import { cronWords } from "../../src/cron-words.ts";
 import type { AppProgramMutationResponse } from "../../src/http/app-wire.ts";
 import type { OperatorProgramItem } from "../../src/http/operator-wire.ts";

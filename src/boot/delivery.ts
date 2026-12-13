@@ -14,10 +14,13 @@ import type { Runtime } from "../runtime.ts";
 import type { SchedulerDeps } from "../scheduler.ts";
 import type { System1Client } from "../system1.ts";
 import { openPings } from "../tg/pings.ts";
-import { makeWakeDeps, type WakeApi } from "../tg/wake.ts";
+import { makeWakeDeps } from '../tg/wake.ts';
+import type { WakeApi } from '../tg/wake.ts';
 import type { TurnJournal } from "../turn-journal.ts";
-import { sinkFor, type WakeDeps } from "../wake.ts";
-import { makeWakeDispatcher, type WakeDispatcher } from "../wake-dispatcher.ts";
+import { sinkFor } from '../wake.ts';
+import type { WakeDeps } from '../wake.ts';
+import { makeWakeDispatcher } from '../wake-dispatcher.ts';
+import type { WakeDispatcher } from '../wake-dispatcher.ts';
 import type { WakeStore } from "../wake-store.ts";
 
 export interface DeliveryDeps {

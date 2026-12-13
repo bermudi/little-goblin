@@ -1,4 +1,4 @@
-import { type Database } from "bun:sqlite";
+import type { Database } from 'bun:sqlite';
 import type { Message } from "../message.ts";
 import { z } from "zod";
 import type { AuthStore } from "../auth.ts";
@@ -8,22 +8,12 @@ import { hasInlineParts, proseOf } from "../inline-parts.ts";
 import type { ConversationStore } from "../conversation.ts";
 import { log } from "../log.ts";
 import { isMachineryText, memoryBlockId } from "../tags.ts";
-import {
-	HindsightClient,
-	HindsightError,
-	type MemoryDocument,
-	memoryDocumentSchema,
-	type RecalledFact,
-} from "./hindsight.ts";
+import { HindsightClient, HindsightError, memoryDocumentSchema } from './hindsight.ts';
+import type { MemoryDocument, RecalledFact } from './hindsight.ts';
 import { OutageTracker } from "./outage.ts";
 import { invalidateWindowCaptures } from "../window-capture.ts";
-import {
-	type BlockedRetention,
-	type MemoryQueue,
-	type MemoryQueueCounts,
-	MemoryQueueWorker,
-	type WorkerOutcome,
-} from "./queue.ts";
+import { MemoryQueueWorker } from './queue.ts';
+import type { BlockedRetention, MemoryQueue, MemoryQueueCounts, WorkerOutcome } from './queue.ts';
 import { screenMemoryText } from "./screen.ts";
 import { every } from "../timing.ts";
 

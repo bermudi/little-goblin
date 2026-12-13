@@ -6,15 +6,11 @@
 // in-container process — callers restart the container (sandboxes.ts).
 
 import { z } from "zod";
-import { BoundaryError, type BoundaryKind } from "./boundary-error.ts";
+import { BoundaryError } from './boundary-error.ts';
+import type { BoundaryKind } from './boundary-error.ts';
 import { log } from "./log.ts";
-import {
-	boundedRun,
-	boundedRunBinary,
-	spawnProc,
-	type BoundedProc,
-	type BoundedProcBytes,
-} from "./proc.ts";
+import { boundedRun, boundedRunBinary, spawnProc } from './proc.ts';
+import type { BoundedProc, BoundedProcBytes } from './proc.ts';
 
 export interface PodmanRunResult {
 	code: number;

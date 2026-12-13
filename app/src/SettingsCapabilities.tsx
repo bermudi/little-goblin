@@ -3,7 +3,8 @@
 // form are disabled with the server's hint.
 
 import type { CapabilityName } from "../../src/config-schema.ts";
-import { Row, type RowTag, SectionHead, type SettingsCtx, Switch } from "./settingsKit.tsx";
+import { Row, SectionHead, Switch } from './settingsKit.tsx';
+import type { RowTag, SettingsCtx } from './settingsKit.tsx';
 
 const CAPS: {
 	key: CapabilityName;

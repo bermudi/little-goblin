@@ -1,14 +1,8 @@
 // The Skills page (design/app.md → Non-chat page layout, #176): proposals
 // first, each with its evidence open; installed skills as a table that says
 // what each one does. Opening a skill replaces the list with its detail.
-import {
-	type CSSProperties,
-	type ReactNode,
-	useCallback,
-	useEffect,
-	useRef,
-	useState,
-} from "react";
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import type {
 	OperatorSkillItem,
 	ProposedSkillItem,

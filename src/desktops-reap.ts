@@ -2,7 +2,8 @@ import { readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { log } from "./log.ts";
 import type { ContainerInspect, Podman } from "./podman.ts";
-import { leaseLive, type DesktopStore } from "./desktops-store.ts";
+import { leaseLive } from './desktops-store.ts';
+import type { DesktopStore } from './desktops-store.ts';
 
 // Retention and reaping moved from makeDesktops (#461). Parent-owned state
 // is supplied through ctx; lane is the parent's live serialized operation.

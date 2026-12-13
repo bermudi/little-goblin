@@ -1,7 +1,8 @@
 // Access — who may talk to goblin. Operators get the full agent;
 // "Other people" is the guest lane (sandboxed, search-only, no memory).
 
-import { ChipsEditor, Row, SectionHead, type SettingsCtx, Switch } from "./settingsKit.tsx";
+import { ChipsEditor, Row, SectionHead, Switch } from './settingsKit.tsx';
+import type { SettingsCtx } from './settingsKit.tsx';
 
 export function SettingsAccess({ ctx }: { ctx: SettingsCtx }) {
 	const { draft, patchDraft, setDraft, addId, capStates } = ctx;

@@ -2,7 +2,8 @@
 // table (design/app.md → Non-chat page layout). The server owns the window,
 // the level and the text filter; this view picks them, folds quiet repeats,
 // and opens one line's fields in place. Never the whole file.
-import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
 import { tailLog } from "./api.ts";
 import { describe } from "./opsShared.tsx";
 import type { LogTailItem, LogTailResponse } from "../../src/http/operator-wire.ts";

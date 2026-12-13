@@ -1,7 +1,8 @@
 import type { IdleCacheCall } from "./cache-observation.ts";
 import { channelOf } from "./conversation-address.ts";
 import { log } from "./log.ts";
-import { after, type Timer } from "./timing.ts";
+import { after } from './timing.ts';
+import type { Timer } from './timing.ts';
 
 export const IDLE_FOLD_LEAD_MS = 2 * 60_000;
 export const IDLE_FOLD_MIN_TOKENS = 100_000;

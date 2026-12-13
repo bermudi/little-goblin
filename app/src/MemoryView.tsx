@@ -1,4 +1,5 @@
-import { Fragment, type CSSProperties, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
 import {
 	decideBlockedMemory,
 	forgetMemoryDocument,

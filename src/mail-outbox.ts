@@ -9,12 +9,8 @@ import { mailboxHash } from "./mailbox.ts";
 import { domainOf } from "./mail.ts";
 import { log } from "./log.ts";
 import { reserveSiblingRowId, SQLITE_BUSY_TIMEOUT_MS } from "./sqlite.ts";
-import {
-	telegramAddressOf,
-	telegramTarget,
-	validTarget,
-	type ConversationTarget,
-} from "./targets.ts";
+import { telegramAddressOf, telegramTarget, validTarget } from './targets.ts';
+import type { ConversationTarget } from './targets.ts';
 
 export type OutboxStatus = "pending" | "sending" | "sent" | "cancelled" | "expired";
 

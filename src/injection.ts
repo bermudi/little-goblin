@@ -4,7 +4,8 @@
 // Hard boundary: readonly Gmail scopes — the checker only scores
 // already-fetched text, it never grants write authority.
 
-import { System1Error, type System1Client, type System1Question } from "./system1.ts";
+import { System1Error } from './system1.ts';
+import type { System1Client, System1Question } from './system1.ts';
 import { log } from "./log.ts";
 
 export const INJECTION_QUESTIONS: Record<string, System1Question> = {

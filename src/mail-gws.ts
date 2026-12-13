@@ -3,8 +3,10 @@
 // snippets.
 
 import { z } from "zod";
-import { BoundaryError, type BoundaryKind } from "./boundary-error.ts";
-import { compareHistoryIds, decodeRfc2047, HistoryExpiredError, type MailHistory, type MailHit, type MailPoller } from "./mail.ts";
+import { BoundaryError } from './boundary-error.ts';
+import type { BoundaryKind } from './boundary-error.ts';
+import { compareHistoryIds, decodeRfc2047, HistoryExpiredError } from './mail.ts';
+import type { MailHistory, MailHit, MailPoller } from './mail.ts';
 import { log } from "./log.ts";
 import { boundedRun, spawnProc } from "./proc.ts";
 import { str } from "./agent/tools/web.ts";

@@ -7,8 +7,11 @@ import {
 	useState,
 } from "react";
 import { Popover, PopoverContent, PopoverTitle } from "@ui-sdk/react/popover";
-import { Fragment, Node as PMNode, Schema, Slice, type DOMOutputSpec } from "@milkdown/kit/prose/model";
-import { EditorState, NodeSelection, TextSelection, type Transaction } from "@milkdown/kit/prose/state";
+import type { Node as PMNode} from "@milkdown/kit/prose/model";
+import { Fragment, Schema, Slice } from '@milkdown/kit/prose/model';
+import type { DOMOutputSpec } from '@milkdown/kit/prose/model';
+import { EditorState, NodeSelection, TextSelection } from '@milkdown/kit/prose/state';
+import type { Transaction } from '@milkdown/kit/prose/state';
 import { EditorView } from "@milkdown/kit/prose/view";
 import { keymap } from "@milkdown/kit/prose/keymap";
 import { baseKeymap, splitBlock } from "@milkdown/kit/prose/commands";
@@ -18,7 +21,8 @@ import { useConfirm } from "../confirm.tsx";
 import { bytes } from "../opsShared.tsx";
 import { fetchAttachmentUrl } from "./attachmentUrl.ts";
 import { resolveChip, resolveDraft, subscribe, thumbFor, uploadFailure } from "./uploads.ts";
-import { chipKey, normalizeDraft, parseChip, sameDraft, type Chip, type Draft, type DraftItem, type FileChip } from "./draft.ts";
+import { chipKey, normalizeDraft, parseChip, sameDraft } from './draft.ts';
+import type { Chip, Draft, DraftItem, FileChip } from './draft.ts';
 import { quoteBlock } from "./QuoteFab.tsx";
 
 export interface MessageBoxHandle {
@@ -61,7 +65,7 @@ function chipName(chip: Chip): string {
 	if (chip.kind === "skill") {
 		if ("name" in chip.ref) return chip.ref.name === "" ? "skill" : chip.ref.name;
 		const segs = chip.ref.path.split("/").filter(Boolean);
-		return (segs[segs.length - 2] as string | undefined) ?? "skill";
+		return (segs[segs.length - 2]) ?? "skill";
 	}
 	if (chip.state === "ready") return chip.ref.filename === "" ? "file" : chip.ref.filename;
 	return chip.filename === "" ? "file" : chip.filename;
@@ -475,7 +479,7 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 				keymap(baseKeymap),
 			],
 		});
-		const view = new EditorView(wrap as unknown as HTMLElement, {
+		const view = new EditorView(wrap, {
 			state,
 			attributes: {
 				class: "message-box",
@@ -491,7 +495,7 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 				syncRef.current();
 			},
 			handleKeyDown: (_view, event) => {
-				return event.key === "Enter" && (event as KeyboardEvent).isComposing === true;
+				return event.key === "Enter" && (event).isComposing === true;
 			},
 			handleDOMEvents: {
 				keydown: (_view, event) => {
@@ -505,7 +509,7 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 				},
 				mousedown: (_view, event) => pencilTarget(event) !== null,
 				beforeinput: (view, event) => {
-					const e = event as InputEvent;
+					const e = event;
 					const backward = e.inputType === "deleteContentBackward";
 					if (!backward && e.inputType !== "deleteContentForward") return false;
 					const pos = chipAtDeleteEdge(view, backward);

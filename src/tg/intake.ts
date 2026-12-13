@@ -15,19 +15,16 @@ import { paths } from "../home-layout.ts";
 import type { Conversation } from "../conversation-read.ts";
 import { formatAddress, parseAddress } from "../conversation-address.ts";
 import type { ConversationAddress } from "../conversation-address.ts";
-import { isRollingChat, routeDm, type RollDeps } from "../rolling.ts";
+import { isRollingChat, routeDm } from '../rolling.ts';
+import type { RollDeps } from '../rolling.ts';
 import { log } from "../log.ts";
 import type { TurnSink } from "../turn/sink.ts";
-import { CoalescingBuffer } from "./buffer.ts";
+import type { CoalescingBuffer } from "./buffer.ts";
 import { COMMAND_RE, handleCommand, parseCommand } from "./commands.ts";
 import { TelegramTimeoutError, withTimeout } from "./deadline.ts";
 import type { BotDeps } from "./deps.ts";
-import {
-	claimRefusalOnce,
-	ensurePersonaClass,
-	guestRefusalText,
-	type GuestStore,
-} from "./guest.ts";
+import { claimRefusalOnce, ensurePersonaClass, guestRefusalText } from './guest.ts';
+import type { GuestStore } from './guest.ts';
 import { sendRollMarker } from "./notify.ts";
 import { handleSkillCommand, skillCommandDeps } from "./skill-command.ts";
 import { handleLearnCommand } from "./learn-command.ts";
@@ -40,12 +37,10 @@ import {
 	saveAttachment,
 	unhandledMediaKind,
 } from "./media.ts";
-import {
-	openTelegramInbox,
-	validatedInboxMedia,
-	type InboxEntry,
-	type InboxPayload,
-} from "./inbox.ts";
+import type {
+	openTelegramInbox} from "./inbox.ts";
+import { validatedInboxMedia } from './inbox.ts';
+import type { InboxEntry, InboxPayload } from './inbox.ts';
 import type { PingStore } from "./pings.ts";
 import { sendRefusal } from "./refusals.ts";
 import { titleMetaFromService } from "./titles.ts";

@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { type ChatWidth, loadChatWidth } from "./chatWidth.ts";
+import { loadChatWidth } from './chatWidth.ts';
+import type { ChatWidth } from './chatWidth.ts';
 import { useConfirm } from "./confirm.tsx";
-import { type LeaveAnswer, useLeaveAsk } from "./leaveAsk.ts";
+import { useLeaveAsk } from './leaveAsk.ts';
+import type { LeaveAnswer } from './leaveAsk.ts';
 import { MemoryView } from "./MemoryView.tsx";
-import { type Page, PAGES, pageFromPath } from "./routing.ts";
+import { PAGES, pageFromPath } from './routing.ts';
+import type { Page } from './routing.ts';
 import { SettingsView } from "./SettingsView.tsx";
 
 // The Telegram mini app door: the deep-linked page renders settings or

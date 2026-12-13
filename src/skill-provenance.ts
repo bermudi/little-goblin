@@ -1,7 +1,7 @@
 // Liveness (installed / proposed / gone) resolves from the filesystem
 // at read time so approve/discard dir moves can never desync it.
 
-import { type Database } from "bun:sqlite";
+import type { Database } from 'bun:sqlite';
 import { statSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";

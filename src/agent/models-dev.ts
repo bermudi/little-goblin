@@ -6,7 +6,8 @@
 import { z } from "zod";
 import type { Config } from "../config-schema.ts";
 import { paths } from "../home-layout.ts";
-import { createCachedCatalog, type CachedCatalog } from "./catalog-fetch.ts";
+import { createCachedCatalog } from './catalog-fetch.ts';
+import type { CachedCatalog } from './catalog-fetch.ts';
 import { codexModelOptions } from "./codex/models.ts";
 
 // ---------- models.dev ----------

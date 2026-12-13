@@ -3,14 +3,8 @@ import { z } from "zod";
 import { checkAppAssets } from "./app-assets.ts";
 import { systemdShow } from "./systemd.ts";
 import { hcCore } from "./hc.ts";
-import {
-	failure,
-	ProbeError,
-	result,
-	type HealthReport,
-	type HealthResult,
-	type ProbeContext,
-} from "./shared.ts";
+import { failure, ProbeError, result } from './shared.ts';
+import type { HealthReport, HealthResult, ProbeContext } from './shared.ts';
 
 export async function installation(
 	checkout: string,

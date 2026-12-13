@@ -28,12 +28,14 @@ import { checkInjection } from "../injection.ts";
 import type { System1Client } from "../system1.ts";
 import { log } from "../log.ts";
 import { paths } from "../home-layout.ts";
-import { SKILL_PART, type CachedSkillDescriptor, type SkillRef } from "../skill-part.ts";
+import { SKILL_PART } from '../skill-part.ts';
+import type { CachedSkillDescriptor, SkillRef } from '../skill-part.ts';
 import { noteSkillUse } from "../skill-usage.ts";
 import { fetchSkill, stampVerdict, SkillFetchError } from "../agent/skill-fetch.ts";
 import type { Conversation } from "../conversation-read.ts";
 import type { ConversationStore } from "../conversation.ts";
-import { userMessage, type Runtime } from "../runtime.ts";
+import { userMessage } from '../runtime.ts';
+import type { Runtime } from '../runtime.ts';
 import type { TurnSink } from "../turn/sink.ts";
 import type { BotDeps } from "./deps.ts";
 import { makeConversationDeliverySink, sharedChatPart } from "./turn-input.ts";
@@ -241,7 +243,7 @@ function submitSkillTurn(
 	const audience = sharedChatPart(target.id, target.chatId);
 	const parts: Message["parts"] = [
 		...(audience === null ? [] : [audience]),
-		{ type: SKILL_PART, data: ref } as Message["parts"][number],
+		{ type: SKILL_PART, data: ref },
 	];
 	if (text !== "") parts.push({ type: "text", text });
 	const fields = { temp: "url" in ref };

@@ -3,11 +3,14 @@ import { modelCatalogFor } from "../agent/models-dev.ts";
 import { clampThinkingFor, thinkingLevelsFor } from "../agent/thinking.ts";
 import type { SpeechFile } from "../agent/transcribe.ts";
 import type { AuthStore } from "../auth.ts";
-import { ConfigValidationError, type ConfigRef, parseConfig } from "../config.ts";
-import { type Config, splitModelRef, thinkingLevels } from "../config-schema.ts";
+import { ConfigValidationError, parseConfig } from '../config.ts';
+import type { ConfigRef } from '../config.ts';
+import { splitModelRef, thinkingLevels } from '../config-schema.ts';
+import type { Config } from '../config-schema.ts';
 import { appIdSchema } from "../conversation-address.ts";
 import type { ConversationStore } from "../conversation.ts";
-import { type ModelSettings, modelSettingsSchema } from "../conversation-settings.ts";
+import { modelSettingsSchema } from '../conversation-settings.ts';
+import type { ModelSettings } from '../conversation-settings.ts';
 import type { NoteStore } from "../notes.ts";
 import type { Posts } from "../posts.ts";
 import type { AgentChildren } from "../agent-children.ts";
@@ -16,6 +19,7 @@ import type { TaskSecrets } from "../task-secrets.ts";
 import type { Runtime } from "../runtime.ts";
 import type { System1Client } from "../system1.ts";
 
+import type { openWindowCapture } from "../window-capture.ts";
 import type { MailApproval } from "../mail-approval.ts";
 import type { BotProposals } from "../bot-proposals.ts";
 import type { ProgramApproval } from "../program-approval.ts";
@@ -95,7 +99,7 @@ export interface AppChannelDeps {
 	speak?: (text: string) => Promise<Uint8Array[] | null>;
 	// The context-window view's read handle (window-capture.ts); absent
 	// = the window route answers 503.
-	windowCapture?: ReturnType<typeof import("../window-capture.ts").openWindowCapture>;
+	windowCapture?: ReturnType<typeof openWindowCapture>;
 	titleFor?: (
 		text: string,
 		opts?: { avoid?: string; model?: string },

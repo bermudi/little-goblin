@@ -2,7 +2,8 @@ import { z } from "zod";
 import { APP_ID_PREFIX } from "../conversation-address.ts";
 import type { Post } from "../posts.ts";
 import type { AppActivityResponse, AppPost, AppPostsResponse } from "./app-wire.ts";
-import { type AppChannelDeps, NO_STORE } from "./app-shared.ts";
+import { NO_STORE } from './app-shared.ts';
+import type { AppChannelDeps } from './app-shared.ts';
 import { versionedJson } from "./live-version.ts";
 
 const POSTS_SHOWN = 20;

@@ -1,14 +1,9 @@
 import { z } from "zod";
 import { log } from "../log.ts";
-import { type ForgetSource, forgetDocument } from "../memory/forget.ts";
-import {
-	type HindsightClient,
-	HindsightError,
-	identifier,
-	type MemoryDocPage,
-	type MemoryDocSummary,
-	type MemoryFact,
-} from "../memory/hindsight.ts";
+import { forgetDocument } from '../memory/forget.ts';
+import type { ForgetSource } from '../memory/forget.ts';
+import { HindsightError, identifier } from '../memory/hindsight.ts';
+import type { HindsightClient, MemoryDocPage, MemoryDocSummary, MemoryFact } from '../memory/hindsight.ts';
 import { memoryStatus } from "../memory/mod.ts";
 import { conversationOfDocId, splitSaves } from "../memory/saves.ts";
 import type { OperatorDeps, OperatorRequest } from "./operator-deps.ts";

@@ -1,27 +1,10 @@
 // Voice — speaking (tts) and transcription. Keys ride KeyStatus; the
 // whistle engine/weights stay opaque and round-trip through the draft.
 
-import {
-	emptyTranscription,
-	emptyTrEntry,
-	type TranscriptionKind,
-	type TrEntryDraft,
-	switchTranscriptionKind,
-	switchTtsKind,
-	type TtsKind,
-	VOICE_SUGGESTIONS,
-} from "./settingsDraft.ts";
-import {
-	ChipsEditor,
-	displayName,
-	Field,
-	KeyStatus,
-	OrderedList,
-	Row,
-	SectionHead,
-	type SettingsCtx,
-	Switch,
-} from "./settingsKit.tsx";
+import { emptyTranscription, emptyTrEntry, switchTranscriptionKind, switchTtsKind, VOICE_SUGGESTIONS } from './settingsDraft.ts';
+import type { TranscriptionKind, TrEntryDraft, TtsKind } from './settingsDraft.ts';
+import { ChipsEditor, displayName, Field, KeyStatus, OrderedList, Row, SectionHead, Switch } from './settingsKit.tsx';
+import type { SettingsCtx } from './settingsKit.tsx';
 
 const WHISTLE_LANGS = ["en", "de", "fr", "es", "it", "nl", "pl"] as const;
 

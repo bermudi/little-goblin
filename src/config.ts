@@ -2,7 +2,8 @@
 
 import { readFileSync } from "node:fs";
 import JSON5 from "json5";
-import { configSchema, type Config } from "./config-schema.ts";
+import { configSchema } from './config-schema.ts';
+import type { Config } from './config-schema.ts';
 import { durableWriteFile } from "./durable.ts";
 import { paths } from "./home-layout.ts";
 import { log } from "./log.ts";

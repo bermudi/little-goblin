@@ -1,10 +1,12 @@
 import { openai } from "@ai-sdk/openai";
 import { createProviderDefinedToolFactory } from "@ai-sdk/provider-utils";
-import { asSchema, jsonSchema, tool, type ToolSet } from "ai";
+import { asSchema, jsonSchema, tool } from 'ai';
+import type { ToolSet } from 'ai';
 import type { ProviderOptions } from "@ai-sdk/provider-utils";
 import type { ToolResultOutput } from "../prompt-message.ts";
 import { z } from "zod";
-import { isDeclared, isHosted, type Tool, type ToolOutput, type Tools } from "../tool.ts";
+import { isDeclared, isHosted } from '../tool.ts';
+import type { Tool, ToolOutput, Tools } from '../tool.ts';
 import type { ToolDeclaration } from "../agent/tool-declarations.ts";
 
 const storedToolSchema = z.object({
@@ -45,7 +47,7 @@ export async function persistableToolSet(
 				? {
 						type: "provider" as const,
 						id: definition.id,
-						args: definition.args as Record<string, unknown>,
+						args: definition.args,
 						isProviderExecuted: definition.isProviderExecuted,
 					}
 				: {
@@ -55,7 +57,7 @@ export async function persistableToolSet(
 							: {}),
 					}),
 			...("providerOptions" in definition && definition.providerOptions !== undefined
-				? { providerOptions: definition.providerOptions as Record<string, unknown> }
+				? { providerOptions: definition.providerOptions }
 				: {}),
 			...("toModelOutput" in definition && definition.toModelOutput !== undefined
 				? { modelOutput: true }
@@ -94,7 +96,7 @@ export function restoreToolSet(value: unknown): ToolSet {
 				...(stored.providerOptions !== undefined
 					? { providerOptions: stored.providerOptions as ProviderOptions }
 					: {}),
-			} as unknown as ToolSet[string]);
+			});
 		}
 	}
 	return tools;

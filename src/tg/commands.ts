@@ -5,13 +5,16 @@ import type { Conversation } from "../conversation-read.ts";
 import type { ConversationStore } from "../conversation.ts";
 import { log } from "../log.ts";
 import { forgetDocument } from "../memory/forget.ts";
-import { HindsightClient, HindsightError } from "../memory/hindsight.ts";
-import { type MemoryContexts, type MemoryWorker, memoryStatus } from "../memory/mod.ts";
+import type { HindsightClient} from "../memory/hindsight.ts";
+import { HindsightError } from "../memory/hindsight.ts";
+import { memoryStatus } from '../memory/mod.ts';
+import type { MemoryContexts, MemoryWorker } from '../memory/mod.ts';
 import type { MemoryQueue } from "../memory/queue.ts";
 import type { Runtime } from "../runtime.ts";
 
 import { withTimeout } from "./deadline.ts";
-import { type ForgetItem, ForgetListings, renderNumberedListing } from "./forget-listings.ts";
+import { ForgetListings, renderNumberedListing } from './forget-listings.ts';
+import type { ForgetItem } from './forget-listings.ts';
 
 export interface CommandMemoryDeps {
 	client: HindsightClient;

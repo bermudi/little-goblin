@@ -1,13 +1,5 @@
-import {
-	command,
-	errno,
-	failure,
-	ProbeError,
-	result,
-	type HealthReport,
-	type HealthResult,
-	type ProbeContext,
-} from "./shared.ts";
+import { command, errno, failure, ProbeError, result } from './shared.ts';
+import type { HealthReport, HealthResult, ProbeContext } from './shared.ts';
 
 // Status has no JSON API. This grammar is pinned to resolve/local.go: only the
 // first status line is consumed; failure diagnostics can contain arbitrary data.

@@ -49,10 +49,12 @@ import { useGoblinActivity, workingCount } from "./useGoblinActivity.ts";
 import { Composer } from "./chat/Composer.tsx";
 import { ConversationTitleEditor } from "./ConversationTitleEditor.tsx";
 import { conversationActions } from "./conversationActions.ts";
-import { type ChatWidth, loadChatWidth, saveChatWidth } from "./chatWidth.ts";
+import { loadChatWidth, saveChatWidth } from './chatWidth.ts';
+import type { ChatWidth } from './chatWidth.ts';
 import { loadSideChatsOpen, saveSideChatsOpen } from "./railFolders.ts";
 import { ConversationRow, relTime } from "./ConversationList.tsx";
-import { HomeList, type RenderRow, useHomeList } from "./HomeList.tsx";
+import { HomeList, useHomeList } from './HomeList.tsx';
+import type { RenderRow } from './HomeList.tsx';
 import { useMarkRead } from "./useMarkRead.ts";
 import { useFlip } from "./useFlip.ts";
 import { GoblinFace } from "./GoblinFace.tsx";
@@ -67,18 +69,8 @@ import { NoteView } from "./NoteView.tsx";
 import { NotesIndex } from "./NotesIndex.tsx";
 import type { NotesTarget, StagedPin } from "./chat/ComposerNotes.tsx";
 import { ProgramsView } from "./ProgramsView.tsx";
-import {
-	type Page,
-	PAGES,
-	browserNavigation,
-	historyPosition,
-	newHistorySegment,
-	openingRoute,
-	pathOfRoute,
-	routeFromPath,
-	sameRoute,
-	type Route,
-} from "./routing.ts";
+import { PAGES, browserNavigation, historyPosition, newHistorySegment, openingRoute, pathOfRoute, routeFromPath, sameRoute } from './routing.ts';
+import type { Page, Route } from './routing.ts';
 import { SettingsView } from "./SettingsView.tsx";
 import { SkillsView } from "./SkillsView.tsx";
 import { FilesView } from "./StateViews.tsx";
@@ -88,18 +80,15 @@ import { ThreadSourcesSheet } from "./ThreadSourcesSheet.tsx";
 import { TokenGate } from "./TokenGate.tsx";
 import { useUndoToast } from "./undoToast.tsx";
 import { useConfirm } from "./confirm.tsx";
-import { type LeaveAnswer, useLeaveAsk } from "./leaveAsk.ts";
+import { useLeaveAsk } from './leaveAsk.ts';
+import type { LeaveAnswer } from './leaveAsk.ts';
 import { usePhoneWidth } from "./usePhoneWidth.ts";
 import { useConversationSearch } from "./useConversationSearch.ts";
 import { WindowView } from "./WindowView.tsx";
-import { SendToSheet, type ShareTarget } from "./chat/SendToSheet.tsx";
-import {
-	goblinSharePlugin,
-	loadAlwaysRollingShare,
-	saveAlwaysRollingShare,
-	usePendingShare,
-	type PendingShare,
-} from "./share.ts";
+import { SendToSheet } from './chat/SendToSheet.tsx';
+import type { ShareTarget } from './chat/SendToSheet.tsx';
+import { goblinSharePlugin, loadAlwaysRollingShare, saveAlwaysRollingShare, usePendingShare } from './share.ts';
+import type { PendingShare } from './share.ts';
 // One bundle, two doors: /t/ the Telegram mini app, everything else the
 // PWA's app channel.
 export function App() {

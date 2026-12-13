@@ -1,19 +1,8 @@
-import {
-  Fragment,
-  useCallback,
-  useEffect,
-  useEffectEvent,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { Fragment, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { useChat } from "@ai-sdk/react";
-import {
-  DefaultChatTransport, getToolName, isToolUIPart,
-  type ChatTransport, type UIMessage,
-} from "ai";
+import { DefaultChatTransport, getToolName, isToolUIPart } from 'ai';
+import type { ChatTransport, UIMessage } from 'ai';
 import {
   branchConversation,
   getMessages,
@@ -27,18 +16,14 @@ import { NoteConversationContext } from "./markdown.tsx";
 import { copyInlineSelection, hasUiPart, MessageParts } from "./chat/MessageParts.tsx";
 import { placeSentMedia } from "./chat/sentMedia.ts";
 import { useTranscriptFollow } from "./chat/useTranscriptFollow.ts";
-import { QuoteFab, type QuoteSpeaker } from "./chat/QuoteFab.tsx";
+import { QuoteFab } from './chat/QuoteFab.tsx';
+import type { QuoteSpeaker } from './chat/QuoteFab.tsx';
 import { Composer } from "./chat/Composer.tsx";
 import { SkillPickerSheet } from "./SkillPickerSheet.tsx";
-import {
-  draftFromMessages,
-  draftToParts,
-  isEmptyDraft,
-  uploadState,
-  type Chip,
-  type Draft,
-} from "./chat/draft.ts";
-import { MessageBox, type MessageBoxHandle } from "./chat/MessageBox.tsx";
+import { draftFromMessages, draftToParts, isEmptyDraft, uploadState } from './chat/draft.ts';
+import type { Chip, Draft } from './chat/draft.ts';
+import { MessageBox } from './chat/MessageBox.tsx';
+import type { MessageBoxHandle } from './chat/MessageBox.tsx';
 import { useAttachments } from "./chat/useAttachments.ts";
 import { useSkillStaging } from "./chat/useSkillStaging.ts";
 import {
@@ -759,7 +744,9 @@ function Chat({
           if (controller.signal.aborted) return;
           console.warn("conversation events disconnected", err);
         }
-        await new Promise((resolve) => setTimeout(resolve, retry));
+        await new Promise((resolve) => {
+          setTimeout(resolve, retry);
+        });
         retry = Math.min(retry * 2, 10_000);
       }
     };
@@ -902,7 +889,7 @@ function Chat({
         {
           id: optimisticPendingId,
           mode: whenBusy,
-          message: optimistic as unknown as AppPendingInput["message"],
+          message: optimistic,
           createdAt: new Date(now).toISOString(),
           status: "waiting",
         },
@@ -964,7 +951,7 @@ function Chat({
       const body = (await response.json()) as { message: AppPendingInput["message"] };
       setPendingItems((current) => current.filter((row) => row.id !== item.id));
       if (edit)
-        mergeDraftRestore(body.message.parts as UIMessage["parts"], []);
+        mergeDraftRestore(body.message.parts, []);
       refreshPending();
     } catch (err) {
       takenPendingIds.current.delete(item.id);
@@ -1162,7 +1149,7 @@ function Chat({
             {item.mode === "followUp" ? "Queued" : "Steer"}
           </span>
         )}
-        <span>{messageText(item.message as unknown as UIMessage)}</span>
+        <span>{messageText(item.message)}</span>
       </button>
       <button
         type="button"
@@ -1541,7 +1528,7 @@ function Chat({
                 if (returned.length === 0) return;
                 for (const entry of returned)
                   mergeDraftRestore(
-                    entry.message.parts as UIMessage["parts"],
+                    entry.message.parts,
                     [entry.id],
                   );
               })

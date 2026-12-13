@@ -3,7 +3,8 @@
 // provider presets. Pure data: no vendor imports, nothing reads the
 // network or disk.
 
-import { authDefaults, type CapabilityName, type ProviderConfig } from "./config-schema.ts";
+import { authDefaults } from './config-schema.ts';
+import type { CapabilityName, ProviderConfig } from './config-schema.ts';
 
 export const serviceNames: Record<string, string> = {
 	brave: "Brave Search",

@@ -15,7 +15,8 @@ import { handleAppPushRoute } from "./app-push.ts";
 import { handleDesktopsRoute } from "./app-desktops.ts";
 import { handleSearchRoute } from "./app-search.ts";
 import { handleTaskSecretRoute } from "./app-task-secret.ts";
-import { type AppChannelDeps, jsonBodyRefusal, NO_STORE } from "./app-shared.ts";
+import { jsonBodyRefusal, NO_STORE } from './app-shared.ts';
+import type { AppChannelDeps } from './app-shared.ts';
 import { handleTurnsRoute } from "./app-turns.ts";
 import { handleOperatorRoute } from "./operator.ts";
 

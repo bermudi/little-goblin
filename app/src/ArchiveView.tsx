@@ -1,4 +1,5 @@
-import { type CSSProperties, useState } from "react";
+import { useState } from 'react';
+import type { CSSProperties } from 'react';
 
 // A row already flattened for display — App owns the title/preview rules.
 export type ArchiveRow = {

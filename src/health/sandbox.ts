@@ -1,5 +1,6 @@
 import type { Config } from "../config-schema.ts";
-import { command, errno, ProbeError, result, type HealthResult, type ProbeContext } from "./shared.ts";
+import { command, errno, ProbeError, result } from './shared.ts';
+import type { HealthResult, ProbeContext } from './shared.ts';
 
 // The configured sandbox block's engine readiness: podman must answer
 // and the pinned image must already be local (goblin never pulls). Both

@@ -9,12 +9,8 @@
 // once; a repair that still doesn't validate surfaces as a tool error
 // to the model, unchanged from no repair at all.
 
-import {
-	InvalidToolInputError,
-	NoSuchToolError,
-	type ToolCallRepairFunction,
-	type ToolSet,
-} from "ai";
+import { InvalidToolInputError, NoSuchToolError } from 'ai';
+import type { ToolCallRepairFunction, ToolSet } from 'ai';
 import JSON5 from "json5";
 import { log } from "../log.ts";
 

@@ -1,7 +1,8 @@
 // Telegram — the bot channel and its reply behavior. The model picks
 // live in Models; apiRoot stays file-managed and is never shown.
 
-import { Field, Row, SectionHead, type SettingsCtx, Switch } from "./settingsKit.tsx";
+import { Field, Row, SectionHead, Switch } from './settingsKit.tsx';
+import type { SettingsCtx } from './settingsKit.tsx';
 
 export function SettingsTelegram({ ctx }: { ctx: SettingsCtx }) {
 	const { draft, patchDraft } = ctx;

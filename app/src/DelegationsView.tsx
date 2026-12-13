@@ -1,7 +1,8 @@
 // Delegations page (#169, design/app.md → Non-chat page layout): current
 // work first with what it waits for and a direct action, finished work as
 // a paged table, a long brief only in the opened detail.
-import { type CSSProperties, useState } from "react";
+import { useState } from 'react';
+import type { CSSProperties } from 'react';
 import { stopDelegation } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
 import { describe, ts } from "./opsShared.tsx";

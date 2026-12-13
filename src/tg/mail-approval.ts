@@ -5,16 +5,8 @@
 
 import type { Api } from "grammy";
 import { formatAddress } from "../conversation-address.ts";
-import {
-	describeMailDecision,
-	type MailAction,
-	type MailApproval,
-	type MailApprovalLane,
-	type MailDecision,
-	type MailDraftAddress,
-	type MailDraftInput,
-	type MailPresentationResult,
-} from "../mail-approval.ts";
+import { describeMailDecision } from '../mail-approval.ts';
+import type { MailAction, MailApproval, MailApprovalLane, MailDecision, MailDraftAddress, MailDraftInput, MailPresentationResult } from '../mail-approval.ts';
 import type { GmailMailChoice, GmailMailForm } from "../mail-mcp.ts";
 import type { OutboxEntry } from "../mail-outbox.ts";
 import { log } from "../log.ts";

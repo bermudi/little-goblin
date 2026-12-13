@@ -5,14 +5,8 @@ import { paths } from "../home-layout.ts";
 import { checkInjection } from "../injection.ts";
 import { log } from "../log.ts";
 import { liveStateOf, skillDiskPresence, skillNameSchema } from "../skill-provenance.ts";
-import {
-	FileTooLargeError,
-	listSkills,
-	listSkillsWithUsage,
-	readSkillFile,
-	type SkillFileResponse,
-	type SkillsResponse,
-} from "../stateview.ts";
+import { FileTooLargeError, listSkills, listSkillsWithUsage, readSkillFile } from '../stateview.ts';
+import type { SkillFileResponse, SkillsResponse } from '../stateview.ts';
 import type { OperatorDeps, OperatorRequest } from "./operator-deps.ts";
 import { fail, json, methodNotAllowed, readBody, SEGMENT_SCHEMA } from "./operator-http.ts";
 import { versionedJson } from "./live-version.ts";

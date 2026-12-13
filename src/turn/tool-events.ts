@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { policyOf, toolLogArgument } from "../agent/tool-policy.ts";
 import { log } from "../log.ts";
-import { summarize, toolOk, type EvidenceLimits, type ToolCallDigest } from "../reviewer-evidence.ts";
+import { summarize, toolOk } from '../reviewer-evidence.ts';
+import type { EvidenceLimits, ToolCallDigest } from '../reviewer-evidence.ts';
 
 const scriptOutputSchema = z.object({
 	calls: z.array(

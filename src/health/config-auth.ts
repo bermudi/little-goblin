@@ -1,20 +1,14 @@
 import { join } from "node:path";
 import JSON5 from "json5";
 import { z } from "zod";
-import {
-	invokesPassCliDirectly,
-	parseAuthFile,
-	parsePassKeysGet,
-	type AuthRecord,
-} from "../auth.ts";
-import {
-	cacheContractFor,
-	cacheContractFresh,
-	type CacheContract,
-} from "../agent/cache-contracts.ts";
+import { invokesPassCliDirectly, parseAuthFile, parsePassKeysGet } from '../auth.ts';
+import type { AuthRecord } from '../auth.ts';
+import { cacheContractFor, cacheContractFresh } from '../agent/cache-contracts.ts';
+import type { CacheContract } from '../agent/cache-contracts.ts';
 import { authReferences, EXAMPLE_OPERATOR_ID, parseConfigValue } from "../config.ts";
-import { type Config } from "../config-schema.ts";
-import { failure, ProbeError, readBounded, result, type HealthResult } from "./shared.ts";
+import type { Config } from '../config-schema.ts';
+import { failure, ProbeError, readBounded, result } from './shared.ts';
+import type { HealthResult } from './shared.ts';
 
 export function configCheck(home: string): { finding: HealthResult; config?: Config } {
 	const start = performance.now(),

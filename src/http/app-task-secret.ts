@@ -1,7 +1,9 @@
 import { z } from "zod";
 import { appIdOf } from "../conversation-address.ts";
-import { taskSecretMaxLength, taskSecretRequestId, type TaskSecretStatus } from "../task-secrets.ts";
-import { type AppChannelDeps, jsonBodyRefusal, NO_STORE } from "./app-shared.ts";
+import { taskSecretMaxLength, taskSecretRequestId } from '../task-secrets.ts';
+import type { TaskSecretStatus } from '../task-secrets.ts';
+import { jsonBodyRefusal, NO_STORE } from './app-shared.ts';
+import type { AppChannelDeps } from './app-shared.ts';
 import type { AppTaskSecretResponse, AppTaskSecretWrongChat } from "./app-wire.ts";
 import { readBodyCapped } from "./check.ts";
 

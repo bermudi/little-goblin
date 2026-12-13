@@ -4,7 +4,8 @@
 // containment wall lives in src/stateview.ts. Proposed skills are the
 // one mutable row: install/discard ride the same skills/decide
 // mechanics as the Telegram ✅/🚫 row.
-import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
 import type {
 	AttachmentsResponse,
 	IdentityResponse,

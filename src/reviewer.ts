@@ -25,16 +25,12 @@
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { generate, type Model, type ModelCall } from "./agent/generate.ts";
+import { generate } from './agent/generate.ts';
+import type { Model, ModelCall } from './agent/generate.ts';
 import { loadCatalog } from "./agent/skills.ts";
 import { after } from "./timing.ts";
 import type { ConversationStore } from "./conversation.ts";
-import {
-	type CompletedTurn,
-	type EvidenceLimits,
-	type PriorTurnContext,
-	type ToolCallDigest,
-} from "./reviewer-evidence.ts";
+import type { CompletedTurn, EvidenceLimits, PriorTurnContext, ToolCallDigest } from './reviewer-evidence.ts';
 import {
 	buildGateState,
 	FALLBACK_TOOL_CALLS,
@@ -44,17 +40,10 @@ import {
 	REUSE_QUESTION,
 } from "./reviewer-gate.ts";
 import { proposeSkill } from "./reviewer-propose.ts";
-import {
-	changedPaths,
-	copySkillsTree,
-	overlayPendingDrafts,
-	reviewTools,
-	stagingRoot,
-	StagingBudgetError,
-	validateSkill,
-	type DraftManifest,
-} from "./reviewer-staging.ts";
-import { System1Client, System1Error } from "./system1.ts";
+import { changedPaths, copySkillsTree, overlayPendingDrafts, reviewTools, stagingRoot, StagingBudgetError, validateSkill } from './reviewer-staging.ts';
+import type { DraftManifest } from './reviewer-staging.ts';
+import type { System1Client} from "./system1.ts";
+import { System1Error } from "./system1.ts";
 import { log } from "./log.ts";
 
 export type Trigger = "correction" | "procedure";
@@ -706,7 +695,7 @@ async function runStagedReview(
 		// live catalog changes only when the operator approves.
 		const proposedNames: string[] = [];
 		const skipped: { skill: string; reason: "conflict" | "draft-changed"; drifted: string[] }[] = [];
-		let proposeError: unknown = null;
+		let proposeError: Error | null = null;
 		try {
 			for (const skill of skills) {
 				const outcome = proposeSkill(
@@ -744,7 +733,7 @@ async function runStagedReview(
 					staged: stagedSkills,
 				},
 			);
-			proposeError = err;
+			proposeError = err instanceof Error ? err : new Error(String(err), { cause: err });
 		}
 		const liveSkipped = skipped.filter((s) => s.reason === "conflict");
 		if (liveSkipped.length > 0) {

@@ -22,13 +22,8 @@ import type { Database } from "bun:sqlite";
 import { z } from "zod";
 import { log } from "./log.ts";
 import type { CreateProgram, Program, ProgramAddress, ProgramPatch } from "./programs.ts";
-import {
-	telegramActor,
-	telegramAddressOf,
-	telegramTarget,
-	validTarget,
-	type ConversationTarget,
-} from "./targets.ts";
+import { telegramActor, telegramAddressOf, telegramTarget, validTarget } from './targets.ts';
+import type { ConversationTarget } from './targets.ts';
 
 // The approval post shows the complete candidate, chunked but never
 // truncated — the charter bound lives here so "approve what you saw"

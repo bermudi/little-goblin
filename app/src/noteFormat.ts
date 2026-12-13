@@ -5,11 +5,14 @@
 // Output stays plain markdown: nothing here adds a node the commonmark
 // + gfm serializer cannot write.
 
-import { commandsCtx, editorViewCtx, type Editor } from "@milkdown/kit/core";
+import { commandsCtx, editorViewCtx } from '@milkdown/kit/core';
+import type { Editor } from '@milkdown/kit/core';
 import { lift, toggleMark, wrapIn } from "@milkdown/kit/prose/commands";
-import type { MarkType, NodeType } from "@milkdown/kit/prose/model";
+import type { MarkType, Node, NodeType } from "@milkdown/kit/prose/model";
+import type { EditorView } from "@milkdown/kit/prose/view";
 import { liftListItem } from "@milkdown/kit/prose/schema-list";
-import { TextSelection, type EditorState, type Transaction } from "@milkdown/kit/prose/state";
+import { TextSelection } from '@milkdown/kit/prose/state';
+import type { EditorState, Transaction } from '@milkdown/kit/prose/state';
 import { redoDepth, undoDepth } from "@milkdown/kit/prose/history";
 import {
 	createCodeBlockCommand,
@@ -119,7 +122,7 @@ export function formatState(state: EditorState): FormatState {
 
 // Operations take the live view: a multi-step edit (wrap, then check)
 // dispatches each step and reads view.state again.
-type View = import("@milkdown/kit/prose/view").EditorView;
+type View = EditorView;
 
 // Set `checked` on every list item the selection touches.
 function setChecked(view: View, value: boolean | null): boolean {
@@ -306,7 +309,7 @@ export function runFormat(ed: Editor, a: FormatAction): void {
 
 // The extent of the link mark around `offset` inside one text block.
 function linkRange(
-	parent: import("@milkdown/kit/prose/model").Node,
+	parent: Node,
 	offset: number,
 	type: MarkType,
 ): { from: number; to: number } | null {

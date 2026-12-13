@@ -18,6 +18,7 @@ import type { MessageChunk } from "./message.ts";
 import { openStore, type ConversationStore } from "./conversation.ts";
 import { after } from "./timing.ts";
 import { openSources, type SourceStore } from "./sources.ts";
+import { policyOf, type ToolPolicy } from "./agent/tool-policy.ts";
 import type {
 	HeadlessSink as HeadlessSinkContract,
 	StreamingSink,
@@ -74,6 +75,16 @@ afterEach(() => {
 
 /** Fixture dirs older than this are assumed abandoned and swept. */
 export const STALE_MS = 60 * 60 * 1000;
+
+export function policyForTestTools(names: readonly string[]): (name: string) => ToolPolicy {
+	const testTools = new Set(names);
+	return (name) => {
+		const policy = policyOf(name);
+		return testTools.has(name)
+			? { ...policy, rule: () => ({ read: "none", acts: false }) }
+			: policy;
+	};
+}
 
 const FIXTURE_ROOT_PATTERN = /^goblin-test-fixtures-([1-9]\d*)-[A-Za-z0-9]{6}$/;
 

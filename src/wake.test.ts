@@ -59,6 +59,7 @@ function harness(gapMinutes: number) {
 	const dir = mkdtempSync(join(tmpdir(), "goblin-wake-"));
 	dirs.push(dir);
 	const store = openStore(join(dir, "goblin.sqlite"));
+	const sources = openSources(store.db);
 	const submitted: string[] = [];
 	const sends: string[] = [];
 	const bellConversations: string[] = [];
@@ -72,6 +73,8 @@ function harness(gapMinutes: number) {
 	const runtime = {
 		accepting: () => true,
 		busy: () => false,
+		markOutside: (conversationId: string, origins: string[]) =>
+			sources.markConversation(conversationId, origins),
 		submit: (conv: Conversation) => {
 			submitted.push(conv.id);
 			return true;

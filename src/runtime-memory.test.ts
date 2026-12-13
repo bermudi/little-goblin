@@ -13,7 +13,7 @@ import { Runtime, userMessage } from "./runtime.ts";
 
 import { aiSdkEngine } from "./turn/ai-sdk-engine.ts";
 import { openTurnJournal } from "./turn-journal.ts";
-import { deferred, RecordingSink, tmpDb, useHome, waitUntil } from "./testkit.ts";
+import { deferred, policyForTestTools, RecordingSink, tmpDb, useHome, waitUntil } from "./testkit.ts";
 import { sdkScript } from "./testkit/turn-script-sdk.ts";
 import type { ScriptCall } from "./testkit/turn-script.ts";
 
@@ -341,6 +341,7 @@ describe("memory turn integration", () => {
 			engines: [aiSdkEngine],
 			store,
 			buildStep: () => model,
+			policyOf: policyForTestTools(["gate", "send"]),
 		});
 		runtime.mount({ makeTools: () => ({
 				gate: defineTool({

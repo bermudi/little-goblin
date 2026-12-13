@@ -155,6 +155,7 @@ export interface SandboxesDeps {
 	/** Test seams — prod leaves both at their defaults. */
 	containerPrefix?: string;
 	networkName?: string;
+	now?(): number;
 }
 
 export interface SandboxExecOutcome {
@@ -224,6 +225,7 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 	const store = deps.store;
 	const prefix = deps.containerPrefix ?? "goblin-sbx-";
 	const networkName = deps.networkName ?? "goblin-sandbox";
+	const now = deps.now ?? Date.now;
 	const cfg = (): SandboxConfig => deps.config() ?? DEFAULT_CONFIG;
 
 	const nameFor = (conv: string) => containerNameFor(conv, prefix);
@@ -254,7 +256,7 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 	): Promise<{ container: string; note?: string }> {
 		signal?.throwIfAborted();
 		const name = nameFor(conv);
-		const now = Date.now();
+		const at = now();
 		const row = store.get(conv);
 		const ins = await podman.inspect(name, conv);
 		signal?.throwIfAborted();
@@ -268,8 +270,8 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 					container: name,
 					image: ins.image,
 					network: ins.networks.includes(networkName),
-					createdAt: now,
-					lastUsedAt: now,
+					createdAt: at,
+					lastUsedAt: at,
 				};
 				store.put(adopted);
 				// The tool contract says network is OFF until enabled — an
@@ -300,7 +302,7 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 				await podman.start(name, conv);
 				// Startup already dispatched: finish the safety reconciliation even on cancellation.
 				await applyNetwork(name, row.network, conv);
-				store.touch(conv, now);
+				store.touch(conv, at);
 				const note =
 					"sandbox was stopped (e.g. host reboot) — restarted it; files and network state restored, but any background processes have died";
 				log.info("sandbox restarted", { conversation: conv, container: name });
@@ -312,14 +314,14 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 			// Running: the row's network intent wins over a drifted actual
 			// (a crash between connect and row update fails closed).
 			await applyNetwork(name, row.network, conv, signal);
-			store.touch(conv, now);
+			store.touch(conv, at);
 			return { container: name };
 		}
 		if (row !== null) {
 			// Recreate from the row's image and intended network — the
 			// prior filesystem is gone.
 			await createContainer(name, row.image, row.network, conv, undefined, signal);
-			store.touch(conv, now);
+			store.touch(conv, at);
 			const note = "sandbox container was gone — recreated fresh; its previous contents are lost";
 			log.info("sandbox recreated", { conversation: conv, container: name });
 			return {
@@ -334,8 +336,8 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 			container: name,
 			image,
 			network: false,
-			createdAt: now,
-			lastUsedAt: now,
+			createdAt: at,
+			lastUsedAt: at,
 		});
 		log.info("sandbox created", { conversation: conv, container: name, image });
 		return { container: name, note: "created a new sandbox (network off)" };
@@ -360,7 +362,7 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 	async function sweep(conv: string): Promise<void> {
 		const idle = cfg().idleHours;
 		if (idle === 0) return;
-		const cutoff = Date.now() - idle * 3_600_000;
+		const cutoff = now() - idle * 3_600_000;
 		for (const row of store.staleBefore(cutoff, conv)) {
 			// The idle verdict is re-read inside the target's lane
 			// immediately before removal — a touch landing between
@@ -427,7 +429,7 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 		signal?.throwIfAborted();
 		await lane(conv, async () => {
 			signal?.throwIfAborted();
-			store.touch(conv, Date.now());
+			store.touch(conv, now());
 		});
 		signal?.throwIfAborted();
 		await sweepOnce(conv);
@@ -458,7 +460,7 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 		if (networkOffOnly) {
 			const locked = await lane(conv, async () => {
 				opts.abortSignal?.throwIfAborted();
-				store.touch(conv, Date.now());
+				store.touch(conv, now());
 				const ensured = await ensureLocked(conv, opts.abortSignal);
 				let inspect: ContainerInspect;
 				try {
@@ -487,7 +489,7 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 		} else {
 			const ensured = await lane(conv, async () => {
 				opts.abortSignal?.throwIfAborted();
-				store.touch(conv, Date.now());
+				store.touch(conv, now());
 				const row = await ensureLocked(conv, opts.abortSignal);
 				return { ...row, generation: generationOf(conv) };
 			});
@@ -529,7 +531,7 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 			});
 			note = mergeNote(note, recovery);
 		}
-		store.touch(conv, Date.now());
+		store.touch(conv, now());
 		return { result: r, ...(note !== undefined ? { note } : {}) };
 	}
 
@@ -557,12 +559,12 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 			await beginOp(conv, opts?.abortSignal);
 			opts?.abortSignal?.throwIfAborted();
 			const ready = await lane(conv, () => {
-				store.touch(conv, Date.now());
+				store.touch(conv, now());
 				return ensureLocked(conv, opts?.abortSignal);
 			});
 			opts?.abortSignal?.throwIfAborted();
 			await podman.cp(ready.container, hostPath, containerPath, conv);
-			store.touch(conv, Date.now());
+			store.touch(conv, now());
 			const note = ready.note;
 			return { ...(note !== undefined ? { note } : {}) };
 		},
@@ -572,7 +574,7 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 			await beginOp(conv, opts?.abortSignal);
 			opts?.abortSignal?.throwIfAborted();
 			const ready = await lane(conv, () => {
-				store.touch(conv, Date.now());
+				store.touch(conv, now());
 				return ensureLocked(conv, opts?.abortSignal);
 			});
 			opts?.abortSignal?.throwIfAborted();
@@ -613,7 +615,7 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 					`could not read ${path} from the sandbox (exit ${r.exitCode ?? "timeout"})`,
 				);
 			}
-			store.touch(conv, Date.now());
+			store.touch(conv, now());
 			const note = ready.note;
 			return { data: r.stdout, ...(note !== undefined ? { note } : {}) };
 		},
@@ -623,14 +625,14 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 			await beginOp(conv, opts?.abortSignal);
 			opts?.abortSignal?.throwIfAborted();
 			const out = await lane(conv, async () => {
-				store.touch(conv, Date.now());
+				store.touch(conv, now());
 				const ready = await ensureLocked(conv, opts?.abortSignal);
 				opts?.abortSignal?.throwIfAborted();
 				await applyNetwork(ready.container, enabled, conv, opts?.abortSignal);
 				// The toggle already dispatched and verified — the row
 				// update is its reconciliation, never abort between them.
 				store.setNetwork(conv, enabled);
-				store.touch(conv, Date.now());
+				store.touch(conv, now());
 				log.info("sandbox network", {
 					conversation: conv,
 					container: ready.container,
@@ -647,7 +649,7 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 			await beginOp(conv, opts?.abortSignal);
 			opts?.abortSignal?.throwIfAborted();
 			return await lane(conv, async () => {
-				store.touch(conv, Date.now());
+				store.touch(conv, now());
 				opts?.abortSignal?.throwIfAborted();
 				const name = nameFor(conv);
 				const target = image ?? cfg().image;
@@ -672,14 +674,14 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 				// a cancelled call must still leave a coherent container and
 				// row rather than a half-reset.
 				await createContainer(name, target, false, conv, prepared);
-				const now = Date.now();
+				const at = now();
 				store.put({
 					conversationId: conv,
 					container: name,
 					image: target,
 					network: false,
-					createdAt: now,
-					lastUsedAt: now,
+					createdAt: at,
+					lastUsedAt: at,
 				});
 				log.info("sandbox reset", { conversation: conv, container: name, image: target });
 				return {

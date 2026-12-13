@@ -7,7 +7,7 @@ import { Runtime, userMessage } from "../runtime.ts";
 import { sdkScript } from "./turn-script-sdk.ts";
 import { claudeScript } from "./turn-script-claude.ts";
 import type { ScriptedModel } from "./turn-script.ts";
-import { RecordingSink, tmpDb, waitUntil } from "../testkit.ts";
+import { policyForTestTools, RecordingSink, tmpDb, waitUntil } from "../testkit.ts";
 
 const echo = defineTool({
 	description: "echo input",
@@ -22,6 +22,7 @@ function rig(model: ScriptedModel, tools: Tools = { echo }) {
 		engines: model.engines,
 		store,
 		buildStep: () => model.step(),
+		policyOf: policyForTestTools(Object.keys(tools)),
 	});
 	runtime.mount({ makeTools: () => tools });
 	return { store, conv, runtime, model };

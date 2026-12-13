@@ -12,7 +12,6 @@ import { isRollingChat, routeDm, type RollDeps } from "./rolling.ts";
 import { appConversationOf, telegramAddressOf, type ConversationTarget } from "./targets.ts";
 import { log } from "./log.ts";
 import { HANDOVER_WORK_PART } from "./handover-message.ts";
-import { openSources } from "./sources.ts";
 
 export interface WakeDeps {
 	store: ConversationStore;
@@ -76,7 +75,7 @@ export function wake(
 	}
 	const sink = delivery(conv);
 	try {
-		openSources(deps.store.db).markConversation(conv.id, [opts?.origin ?? "wake"]);
+		deps.runtime.markOutside(conv.id, [opts?.origin ?? "wake"]);
 		const admitted = deps.runtime.submit(conv, userMessage([{ type: "text", text }]), sink);
 		if (!admitted) {
 			log.warn("wake history only — runtime closed", { conversation: conv.id });
@@ -116,7 +115,7 @@ export function wakeApp(
 	}
 	const sink = deps.bell(conv);
 	try {
-		openSources(deps.store.db).markConversation(conv.id, [origin]);
+		deps.runtime.markOutside(conv.id, [origin]);
 		const message = userMessage([{ type: "text", text }]);
 		if (kind === "program") message.parts.push({ type: HANDOVER_WORK_PART, data: [`program:${message.id}`] });
 		const admitted = deps.runtime.submit(conv, message, sink);
@@ -135,11 +134,16 @@ export function wakeApp(
 	return true;
 }
 
-export function wakeTarget(deps: WakeDeps, target: ConversationTarget, text: string): boolean {
+export function wakeTarget(
+	deps: WakeDeps,
+	target: ConversationTarget,
+	text: string,
+	origin = "wake",
+): boolean {
 	const telegram = telegramAddressOf(target);
-	if (telegram !== null) return wake(deps, telegram, text);
+	if (telegram !== null) return wake(deps, telegram, text, { origin });
 	const appConversation = appConversationOf(target);
-	if (appConversation !== null) return wakeApp(deps, appConversation, text, "program");
+	if (appConversation !== null) return wakeApp(deps, appConversation, text, "program", origin);
 	log.error("program wake dropped — invalid target", { target });
 	return false;
 }

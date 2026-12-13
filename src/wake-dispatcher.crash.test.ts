@@ -14,7 +14,7 @@ const dispatcher = (
 	journal = openTurnJournal(store.db),
 ) => makeWakeDispatcher({
 	store, wakes, journal,
-	runtime: { accepting: () => true, isAdmitted: () => false, submitPersisted } as unknown as Runtime,
+	runtime: { accepting: () => true, isAdmitted: () => false, markOutside: () => {}, submitPersisted } as unknown as Runtime,
 	sinkFor: () => ({} as never), backoff: { baseMs: 1, capMs: 1 }, now: () => now,
 });
 

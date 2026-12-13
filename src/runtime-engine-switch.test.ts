@@ -8,7 +8,7 @@ import type { ModelStep } from "./turn/ai-sdk-step.ts";
 import { aiSdkEngine } from "./turn/ai-sdk-engine.ts";
 import { claudeScript } from "./testkit/turn-script-claude.ts";
 import { finishPart, scriptedModel, textParts, toolCallPart } from "./testkit/fake-model.ts";
-import { RecordingSink, tmpDb, useHome, waitUntil } from "./testkit.ts";
+import { policyForTestTools, RecordingSink, tmpDb, useHome, waitUntil } from "./testkit.ts";
 import { openTurnJournal } from "./turn-journal.ts";
 
 interface PromptPart {
@@ -65,6 +65,7 @@ describe("one conversation across turn engines", () => {
 			engines: [...claude.engines, aiSdkEngine],
 			buildStep: () => (lane === "sdk" ? sdkStep() : claude.step()),
 			turnJournal: journal,
+			policyOf: policyForTestTools(Object.keys(tools)),
 		});
 		runtime.mount({ makeTools: () => tools });
 		const turn = async (text: string) => {

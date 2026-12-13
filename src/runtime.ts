@@ -232,6 +232,9 @@ export class Runtime {
 		this.reviewer = reviewer;
 	}
 
+	markOutside(conversationId: string, origins: string[]): void {
+		this.sources.markConversation(conversationId, origins);
+	}
 
 	setLoopWatchdog(watchdog: { decide: System1Client["decide"]; every?: number } | null): void {
 		this.loopWatchdog =

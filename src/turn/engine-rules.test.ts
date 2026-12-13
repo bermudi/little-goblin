@@ -5,7 +5,7 @@ import { type ConversationStore, openStore } from "../conversation.ts";
 import { Runtime, type TurnStep, userMessage } from "../runtime.ts";
 import type { Message } from "../message.ts";
 import { defineTool, type Tools } from "../tool.ts";
-import { deferred, RecordingSink, tmpDb, useHome, waitUntil } from "../testkit.ts";
+import { deferred, policyForTestTools, RecordingSink, tmpDb, useHome, waitUntil } from "../testkit.ts";
 import { finishPart, scriptedModel, textParts, toolCallPart } from "../testkit/fake-model.ts";
 import { foldSummary } from "../testkit/fake-summary.ts";
 import { sdkScript } from "../testkit/turn-script-sdk.ts";
@@ -269,6 +269,7 @@ async function runGate(toolLaunchGate: boolean): Promise<{ ran: boolean; nextPro
 		engines: [engine],
 		store,
 		buildStep: () => ({ engine: "ai-sdk", model: scripted.model, system: "test" }),
+		policyOf: policyForTestTools(["probe"]),
 	});
 	runtime.mount({ makeTools: () => ({
 			probe: defineTool({

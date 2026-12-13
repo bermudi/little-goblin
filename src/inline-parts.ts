@@ -48,7 +48,7 @@ export function hasInlineParts(parts: readonly MessagePart[]): boolean {
 }
 
 function textOf(part: MessagePart): string {
-	return part.type === "text" ? part.text : "";
+	return part.type === "text" && typeof part.text === "string" ? part.text : "";
 }
 
 function fileProseName(data: Record<string, unknown>): string {
@@ -126,7 +126,7 @@ export function inlineMentions(message: Message): Message {
 				typeof data.mediaType === "string" && data.mediaType.startsWith("image/");
 			const numbering = isImage ? imageNo : fileNo;
 			let label = labels.get(path);
-			if (label === undefined) {
+			if (label === undefined || !numbering.has(path)) {
 				const n = numbering.size + 1;
 				numbering.set(path, n);
 				label = `[${isImage ? "image" : "file"} ${n}: ${inlineChipLabel(
@@ -188,11 +188,7 @@ export function inlineMentions(message: Message): Message {
 		const data = partData(mention.part) ?? {};
 		const mp = mention.part;
 		if (mp.type === "data-attachment" || mp.type === "data-note" || mp.type === "data-skill") {
-			parts.push({
-				type: mp.type,
-				...(mp.id !== undefined ? { id: mp.id } : {}),
-				data: withoutInline(data),
-			});
+			parts.push({ ...mp, data: withoutInline(data) });
 		} else {
 			parts.push(mp);
 		}

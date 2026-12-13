@@ -2108,6 +2108,48 @@ describe("ChatView reload window (issue #79)", () => {
     expect(streamRequests).toBe(1);
     expect(dom.container.textContent).toContain("seed reply streams");
   });
+
+  test("a rejected event frame closes its stream before the next connection", async () => {
+    const encoder = new TextEncoder();
+    const signals: AbortSignal[] = [];
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/events")) {
+          if (init?.signal != null) signals.push(init.signal);
+          const frame = signals.length === 1 ? '{"type":"nope"}' : '{"type":"state","live":false}';
+          const events = new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(encoder.encode(`data: ${frame}\n\n`));
+            },
+          });
+          return new Response(events, { headers: { "content-type": "text/event-stream" } });
+        }
+        if (url.endsWith("/messages"))
+          return jsonResponse({ messages: [], ratings: [], rateableMessageIds: [] });
+        return jsonResponse({
+          model: "prov/model",
+          thinking: "off",
+          favorites: [],
+          catalog: [],
+          thinkingLevels: ["off"],
+        });
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    dom.root = createRoot(dom.container);
+    await act(async () =>
+      dom.root?.render(
+        <ChatView token={null} conversationId="app/chat-01" title={null} seed={null} onSeeded={() => {}} />,
+      ),
+    );
+    for (let i = 0; i < 100 && signals.length < 2; i++) {
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+    }
+    expect(signals.length).toBeGreaterThanOrEqual(2);
+    expect(signals[0]?.aborted).toBe(true);
+    expect(signals[1]?.aborted).toBe(false);
+  });
 });
 
 // Sends and the conversation reader are independent.
@@ -7006,12 +7048,21 @@ describe("wire parsers reject bad shapes", () => {
     expect(parseConversationEvent('{"type":"turn-start","elapsedMs":12}')).toEqual({ type: "turn-start", elapsedMs: 12 });
   });
 
+  const validMessage = { id: "m-1", role: "user", parts: [{ type: "text", text: "hi" }] };
+  const validItem = { id: "p-1", mode: "steer", message: validMessage, createdAt: "2026-12-13T00:00:00.000Z" };
+
+  test("the valid pending and dequeue fixtures parse", () => {
+    expect(parsePendingItems({ items: [validItem] })).toHaveLength(1);
+    expect(parseDequeueParts({ message: validMessage })).toHaveLength(1);
+  });
+
   test("a pending item with a numeric id throws", () => {
-    expect(() => parsePendingItems({ items: [{ id: 123 }] })).toThrow("bad pending input response");
+    expect(() => parsePendingItems({ items: [{ ...validItem, id: 123 }] })).toThrow("bad pending input response");
     expect(() => parsePendingItems({ items: "nope" })).toThrow("bad pending input response");
   });
 
   test("a dequeue body whose message parts are not parts throws", () => {
-    expect(() => parseDequeueParts({ message: { parts: "nope" } })).toThrow("bad dequeue response");
+    expect(() => parseDequeueParts({ message: { ...validMessage, parts: "nope" } })).toThrow("bad dequeue response");
+    expect(() => parseDequeueParts({ message: { ...validMessage, parts: [{ text: "no type" }] } })).toThrow("bad dequeue response");
   });
 });

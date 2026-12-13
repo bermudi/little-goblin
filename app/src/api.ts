@@ -197,7 +197,12 @@ export const appChatResponseSchema = z
 			rolled: z.boolean(),
 			pendingId: z.string().optional(),
 		}),
-		z.looseObject({ submitted: z.literal(true), pendingId: z.string().optional() }),
+		z.looseObject({
+			submitted: z.literal(true),
+			pendingId: z.string().optional(),
+			conversationId: z.undefined().optional(),
+			rolled: z.undefined().optional(),
+		}),
 	])
 	.transform((d): AppChatResponse => {
 		const pendingId = typeof d.pendingId === "string" ? d.pendingId : undefined;
@@ -261,6 +266,16 @@ async function rawRequest(
 	});
 }
 
+async function jsonBody(res: Response): Promise<unknown> {
+	try {
+		const raw: unknown = await res.json();
+		return raw;
+	} catch (err) {
+		const why = err instanceof Error ? err.message : "not json";
+		throw new ApiError(res.status, `bad response from goblin: ${why}`);
+	}
+}
+
 export async function requestMeta<T>(
 	token: string | null,
 	path: string,
@@ -279,7 +294,7 @@ export async function requestMeta<T>(
 		}
 		throw new ApiError(res.status, detail, body);
 	}
-	const raw: unknown = await res.json();
+	const raw = await jsonBody(res);
 	if (schema !== undefined) {
 		const parsed = schema.safeParse(raw);
 		if (!parsed.success) {
@@ -620,7 +635,7 @@ export async function patchNote(
 // carries the live note so the page's conflict bar never refetches.
 async function decodeNoteMutation(res: Response): Promise<{ data: AppNote; etag: string | null }> {
 	if (res.status === 409) {
-		const raw: unknown = await res.json();
+		const raw = await jsonBody(res);
 		const parsed = z.looseObject({ note: appNoteSchema }).safeParse(raw);
 		if (!parsed.success)
 			throw new ApiError(409, `bad conflict response from goblin: ${z.prettifyError(parsed.error)}`);
@@ -636,7 +651,7 @@ async function decodeNoteMutation(res: Response): Promise<{ data: AppNote; etag:
 		}
 		throw new ApiError(res.status, detail);
 	}
-	const raw: unknown = await res.json();
+	const raw = await jsonBody(res);
 	const parsed = appNoteSchema.safeParse(raw);
 	if (!parsed.success)
 		throw new ApiError(res.status, `bad response from goblin: ${z.prettifyError(parsed.error)}`);

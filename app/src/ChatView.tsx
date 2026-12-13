@@ -6,6 +6,7 @@ import type { ChatTransport, UIMessage } from 'ai';
 import {
   branchConversation,
   getMessages,
+  parseAppChatResponse,
   stopConversation,
 } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
@@ -61,12 +62,6 @@ import { HandoverCard } from "./chat/HandoverCard.tsx";
 import { HANDOVER_OPERATOR_PART, HANDOVER_STOP_PART, HANDOVER_WORK_PART, isHandoverCard } from "../../src/handover-message.ts";
 import { z } from "zod";
 import { isObject } from "../../src/narrow.ts";
-
-const chatResultSchema = z.looseObject({
-  pendingId: z.string().optional(),
-  conversationId: z.string().optional(),
-  rolled: z.boolean().optional(),
-});
 
 const pendingMessageSchema = z.looseObject({
   id: z.string(),
@@ -802,18 +797,19 @@ function Chat({
     let firstState = true;
     const run = async () => {
       while (!controller.signal.aborted) {
+        const attempt = new AbortController();
         try {
           const response = await fetch(
             `/api/app/conversations/${encodeURIComponent(conversationId.slice(4))}/events`,
             {
               headers: token === null ? {} : { authorization: `Bearer ${token}` },
-              signal: controller.signal,
+              signal: AbortSignal.any([controller.signal, attempt.signal]),
             },
           );
           if (!response.ok || response.body === null) throw new Error(`events failed (${response.status})`);
-          retry = 250;
           const parse = makeSseParser((data) => {
             const event = parseConversationEvent(data);
+            retry = 250;
             onConversationEvent(event, firstState);
             if (event.type === "state" && firstState) firstState = false;
           });
@@ -824,6 +820,7 @@ function Chat({
             parse(value);
           }
         } catch (err) {
+          attempt.abort();
           if (controller.signal.aborted) return;
           console.warn("conversation events disconnected", err);
         }
@@ -946,12 +943,10 @@ function Chat({
       );
     }
     const raw: unknown = await response.json();
-    const parsed = chatResultSchema.safeParse(raw);
-    if (!parsed.success) throw new Error(`bad chat response: ${z.prettifyError(parsed.error)}`);
-    const result = parsed.data;
+    const result = parseAppChatResponse(raw);
     onSendAccepted?.();
-    if (typeof result.conversationId === "string" && postedMessageId !== undefined)
-      onRollingAccepted?.(result.conversationId, result.rolled === true, postedMessageId);
+    if ("conversationId" in result && postedMessageId !== undefined)
+      onRollingAccepted?.(result.conversationId, result.rolled, postedMessageId);
     return result;
   };
   const submit = async (

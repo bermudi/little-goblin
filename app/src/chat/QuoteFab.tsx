@@ -1,7 +1,8 @@
 // Select-to-quote: the selection pill, quote-draft formatting, and
 // speaker attribution.
 
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { RefObject } from 'react';
 import { nodeOf } from "../domTarget.ts";
 
 // Who wrote a quoted selection. The annotation names the retention

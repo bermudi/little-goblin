@@ -1,9 +1,12 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { HcError, hcSessionForHome, hcSocketPath, makeHc } from "../hc.ts";
-import { type HcBinaryPins, type HcBinaryState, hcBinaryState, productionBinaryPins } from "../hc-install.ts";
-import { hcSetupFailureSchema, type HcSetupFailure } from "../hc-setup-failure.ts";
-import { errno, failure, readBounded, result, type HealthResult } from "./shared.ts";
+import { hcBinaryState, productionBinaryPins } from '../hc-install.ts';
+import type { HcBinaryPins, HcBinaryState } from '../hc-install.ts';
+import { hcSetupFailureSchema } from '../hc-setup-failure.ts';
+import type { HcSetupFailure } from '../hc-setup-failure.ts';
+import { errno, failure, readBounded, result } from './shared.ts';
+import type { HealthResult } from './shared.ts';
 
 // Boot never touches hc and doctor never installs or starts it (#733,
 // design/doctor.md), so "not installed" and "not running" are the ready

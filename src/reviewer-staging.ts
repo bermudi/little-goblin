@@ -6,22 +6,12 @@
 // copy/validate seams (skill-decisions.ts reads stagingRoot for the
 // swap-trash rule).
 
-import {
-	chmodSync,
-	existsSync,
-	lstatSync,
-	mkdirSync,
-	readdirSync,
-	readFileSync,
-	realpathSync,
-	rmSync,
-	statSync,
-	type Stats,
-	writeFileSync,
-} from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import type { Stats } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { createHash } from "node:crypto";
-import { isHosted, type ToolCallContext, type Tools } from "./tool.ts";
+import { isHosted } from './tool.ts';
+import type { ToolCallContext, Tools } from './tool.ts';
 import { editFileTool } from "./agent/tools/edit.ts";
 import { readFileTool } from "./agent/tools/read.ts";
 import { writeFileTool } from "./agent/tools/write.ts";
@@ -89,8 +79,7 @@ export function confineTools(tools: Tools, root: string): Tools {
 				// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- wrapped tool's result union has no error member; the refusal shape is the tool error convention
 				return Promise.resolve({ error: `path escapes the skills directory: ${shown}` } as never);
 			}
-			// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- forwards the caller's input verbatim to the bound tool execute, whose input type is tool-specific
-			return execute(input as never, options);
+			return execute(input, options);
 		};
 	}
 	return tools;
@@ -145,8 +134,7 @@ export function reviewTools(skillsDir: string, written?: Set<string>): Tools {
 		const execute = t.execute?.bind(t);
 		if (execute === undefined) continue;
 		t.execute = async (input: unknown, options: ToolCallContext) => {
-			// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- forwards the caller's input verbatim to the bound tool execute, whose input type is tool-specific
-			const result = await execute(input as never, options);
+			const result = await execute(input, options);
 			const path = isObject(result) ? result.path : undefined;
 			if (typeof path === "string") {
 				const abs = resolve(path);

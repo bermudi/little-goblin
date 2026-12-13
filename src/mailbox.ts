@@ -50,7 +50,7 @@ export interface MailboxReader {
 export interface MailboxSender {
 	id: string;
 	address: string;
-	send(draft: MailDraft, authorize: () => void): Promise<{ kind: "sent"; id: string }>;
+	send: (draft: MailDraft, authorize: () => void) => Promise<{ kind: "sent"; id: string }>;
 }
 
 export function mailboxHash(value: unknown): string {

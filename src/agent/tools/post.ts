@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { defineTool } from "../../tool.ts";
-import { POST_MAX_CHARS, type Posts } from "../../posts.ts";
+import { POST_MAX_CHARS } from '../../posts.ts';
+import type { Posts } from '../../posts.ts';
 
 const schema = z.object({
 	text: z.string().trim().min(1).max(POST_MAX_CHARS),

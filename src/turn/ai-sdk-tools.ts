@@ -1,10 +1,12 @@
 import { openai } from "@ai-sdk/openai";
 import { createProviderDefinedToolFactory } from "@ai-sdk/provider-utils";
-import { asSchema, jsonSchema, tool, type ToolSet } from "ai";
+import { asSchema, jsonSchema, tool } from 'ai';
+import type { ToolSet } from 'ai';
 import type { ProviderOptions } from "@ai-sdk/provider-utils";
 import type { ToolResultOutput } from "../prompt-message.ts";
 import { z } from "zod";
-import { isDeclared, isHosted, type Tool, type ToolOutput, type Tools } from "../tool.ts";
+import { isDeclared, isHosted } from '../tool.ts';
+import type { Tool, ToolOutput, Tools } from '../tool.ts';
 import type { ToolDeclaration } from "../agent/tool-declarations.ts";
 import { isObject } from "../narrow.ts";
 
@@ -46,7 +48,7 @@ export async function persistableToolSet(
 				? {
 						type: "provider" as const,
 						id: definition.id,
-						args: definition.args as Record<string, unknown>,
+						args: definition.args,
 						isProviderExecuted: definition.isProviderExecuted,
 					}
 				: {
@@ -56,7 +58,7 @@ export async function persistableToolSet(
 							: {}),
 					}),
 			...("providerOptions" in definition && definition.providerOptions !== undefined
-				? { providerOptions: definition.providerOptions as Record<string, unknown> }
+				? { providerOptions: definition.providerOptions }
 				: {}),
 			...("toModelOutput" in definition && definition.toModelOutput !== undefined
 				? { modelOutput: true }
@@ -84,7 +86,7 @@ export function restoreToolSet(value: unknown): ToolSet {
 				throw new Error(`stored provider tool ${stored.name} is missing id or args`);
 			}
 			const factory = createProviderDefinedToolFactory<Record<string, unknown>, Record<string, unknown>>({
-				id: stored.id as `${string}.${string}`,
+				id: stored.id,
 				inputSchema: jsonSchema<Record<string, unknown>>(stored.inputSchema),
 			});
 			tools[stored.name] = factory(stored.args);
@@ -125,7 +127,6 @@ function toSdkToolOutput(output: ToolOutput): ToolResultOutput {
 }
 
 function toSdkTool(definition: Exclude<Tool, { hosted: string }>) {
-	const toModelOutput = definition.toModelOutput;
 	const inputSchema =
 		definition.jsonSchema === undefined
 			? definition.input
@@ -150,10 +151,10 @@ function toSdkTool(definition: Exclude<Tool, { hosted: string }>) {
 				throw new ToolExecuteError(err instanceof Error ? err.message : String(err), err);
 			}
 		},
-		...(toModelOutput !== undefined
+		...(definition.toModelOutput !== undefined
 			? {
 					toModelOutput: async (options) =>
-						toSdkToolOutput(await toModelOutput(options)),
+						toSdkToolOutput(await definition.toModelOutput!(options)),
 				}
 			: {}),
 	});

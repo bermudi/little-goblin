@@ -3,45 +3,43 @@
 import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import type { Message } from "./message.ts";
-import { openChatNotePins, type ChatNotePins } from "./chat-note-pins.ts";
+import { openChatNotePins } from './chat-note-pins.ts';
+import type { ChatNotePins } from './chat-note-pins.ts';
 import { z } from "zod";
-import { type BotStore, defaultBotFolder, makeBotStore } from "./bots.ts";
+import { defaultBotFolder, makeBotStore } from './bots.ts';
+import type { BotStore } from './bots.ts';
 import { clampThinkingFor } from "./agent/thinking.ts";
 import { loadConfig } from "./config.ts";
-import { type Config, splitModelRef, thinkingLevels, type ThinkingLevel } from "./config-schema.ts";
+import { splitModelRef, thinkingLevels } from './config-schema.ts';
+import type { Config, ThinkingLevel } from './config-schema.ts';
 import { MemoryDestinations } from "./memory/destinations.ts";
 import type { MemoryDocument } from "./memory/hindsight.ts";
-import { MemoryContexts, type MemoryEligibility, messageText } from "./memory/mod.ts";
+import { MemoryContexts, messageText } from './memory/mod.ts';
+import type { MemoryEligibility } from './memory/mod.ts';
 import { MemoryQueue } from "./memory/queue.ts";
-import { appAddress, channelOf, type ConversationAddress, formatAddress } from "./conversation-address.ts";
+import { appAddress, channelOf, formatAddress } from './conversation-address.ts';
+import type { ConversationAddress } from './conversation-address.ts';
 import { ensureDir, paths } from "./home-layout.ts";
 import { log } from "./log.ts";
-import { type CompactionWrite, flatLine, parseEvent } from "./conversation-events.ts";
-import {
-	type HistoryContextRow,
-	type HistoryHit,
-	makeConversationHistory,
-} from "./conversation-history.ts";
+import { flatLine, parseEvent } from './conversation-events.ts';
+import type { CompactionWrite } from './conversation-events.ts';
+import { makeConversationHistory } from './conversation-history.ts';
+import type { HistoryContextRow, HistoryHit } from './conversation-history.ts';
 import { makeConversationCompaction } from "./conversation-compaction.ts";
 import { makeConversationDelete } from "./conversation-delete.ts";
 import { makeConversationFork } from "./conversation-fork.ts";
 import { makeConversationRolling } from "./conversation-rolling.ts";
 import { makeAppRollDestination, makeConversationAppRolling } from "./conversation-app-rolling.ts";
-import { type MessageEdit, makeConversationTranscript } from "./conversation-transcript.ts";
-import { prepareConversationQueries, type Row } from "./conversation-queries.ts";
+import { makeConversationTranscript } from './conversation-transcript.ts';
+import type { MessageEdit } from './conversation-transcript.ts';
+import { prepareConversationQueries } from './conversation-queries.ts';
+import type { Row } from './conversation-queries.ts';
 import { ensureConversationSchema } from "./conversation-schema.ts";
-import {
-	type ConversationMetaPatch,
-	makeConversationSettings,
-	type ModelSettings,
-} from "./conversation-settings.ts";
+import { makeConversationSettings } from './conversation-settings.ts';
+import type { ConversationMetaPatch, ModelSettings } from './conversation-settings.ts';
 import { SQLITE_BUSY_TIMEOUT_MS } from "./sqlite.ts";
-import {
-	type AppConversationSummary,
-	type Conversation,
-	type ConversationReads,
-	toConversation,
-} from "./conversation-read.ts";
+import { toConversation } from './conversation-read.ts';
+import type { AppConversationSummary, Conversation, ConversationReads } from './conversation-read.ts';
 
 // Called at admission (and manual compaction), never at submit time:
 // a queued turn sees the latest settings, a running turn keeps its copy.

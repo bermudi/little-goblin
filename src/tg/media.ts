@@ -3,7 +3,8 @@ import { copyFile } from "node:fs/promises";
 import type { File as TgFile } from "grammy/types";
 import type { Message } from "../message.ts";
 import { z } from "zod";
-import { attachmentPart, persistAttachment, type SavedAttachment } from "../agent/attachments.ts";
+import { attachmentPart, persistAttachment } from '../agent/attachments.ts';
+import type { SavedAttachment } from '../agent/attachments.ts';
 
 export interface IncomingMedia {
 	fileId: string;

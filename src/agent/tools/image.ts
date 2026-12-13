@@ -8,7 +8,8 @@ import { imageSizeSchema } from "../../config-schema.ts";
 import { log } from "../../log.ts";
 import { persistAttachment } from "../attachments.ts";
 import { generateImages, IMAGE_MAX_N } from "../image.ts";
-import { DeliveryUncertainError, type OutgoingFile } from "./send.ts";
+import { DeliveryUncertainError } from './send.ts';
+import type { OutgoingFile } from './send.ts';
 
 export interface ImageToolDeps {
 	configRef: ConfigRef;

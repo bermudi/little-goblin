@@ -12,7 +12,8 @@ import { createSdkMcpServer, tool as sdkTool } from "@anthropic-ai/claude-agent-
 import { z } from "zod";
 import { log } from "../../log.ts";
 import { stableStringify } from "../../loop-detect.ts";
-import { inputJsonSchema, isDeclared, isHosted, type Tools, type ToolOutput } from "../../tool.ts";
+import { inputJsonSchema, isDeclared, isHosted } from '../../tool.ts';
+import type { Tools, ToolOutput } from '../../tool.ts';
 import { toolLogArgument } from "../tool-policy.ts";
 import { isObject } from "../../narrow.ts";
 
@@ -158,6 +159,7 @@ export function refuseToolExecutors(tools: Tools): Tools {
 		refused[name] =
 			"hosted" in definition
 				? definition
+				// oxlint-disable-next-line typescript/unbound-method -- destructured only to drop toModelOutput; the binding is never called
 				: (({ toModelOutput: _dropped, ...rest }) => ({
 						...rest,
 						execute: async () => "refused: tools do not execute during a compaction summary",

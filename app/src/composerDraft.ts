@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { draftSchema, emptyDraft, isEmptyDraft, sameDraft, textDraft, type Draft } from "./chat/draft.ts";
+import { draftSchema, emptyDraft, isEmptyDraft, sameDraft, textDraft } from './chat/draft.ts';
+import type { Draft } from './chat/draft.ts';
 
 const PIN_SCHEMA = z.object({
 	id: z.string().min(1).max(200),

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, type RefObject } from "react";
+import { useCallback, useEffect, useRef } from 'react';
+import type { RefObject } from 'react';
 import { usePhoneWidth } from "../usePhoneWidth.ts";
 
 export function useKeyboard({

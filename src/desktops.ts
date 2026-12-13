@@ -1,35 +1,17 @@
 import { randomUUID } from "node:crypto";
-import { BoundaryError, type BoundaryKind } from "./boundary-error.ts";
+import { BoundaryError } from './boundary-error.ts';
+import type { BoundaryKind } from './boundary-error.ts';
 import { join, posix } from "node:path";
-import { desktopsConfigSchema, imageRefSchema, type DesktopsConfig } from "./config-schema.ts";
+import { desktopsConfigSchema, imageRefSchema } from './config-schema.ts';
+import type { DesktopsConfig } from './config-schema.ts';
 import { paths, ensureDir } from "./home-layout.ts";
 import { durableWriteBytes } from "./durable.ts";
 import { log } from "./log.ts";
 import type { Podman, PodmanStream } from "./podman.ts";
-import {
-	LEASE_TTL_MS,
-	holderId,
-	holderLabel,
-	leaseHeldBy,
-	leaseLive,
-	rowHolderLabel,
-	type DesktopRow,
-	type DesktopStore,
-	type LeaseHolder,
-} from "./desktops-store.ts";
-import {
-	CUA_TOOLS,
-	DESKTOP_USER,
-	EXEC_OPTS,
-	FOREGROUND_TOOLS,
-	SESSION_ENV,
-	SESSION_SOCKET,
-	launchUrlOk,
-	listWindowsSchema,
-	liveViewArgv,
-	type DesktopAction,
-	type LiveViewMode,
-} from "./desktops-cua.ts";
+import { LEASE_TTL_MS, holderId, holderLabel, leaseHeldBy, leaseLive, rowHolderLabel } from './desktops-store.ts';
+import type { DesktopRow, DesktopStore, LeaseHolder } from './desktops-store.ts';
+import { CUA_TOOLS, DESKTOP_USER, EXEC_OPTS, FOREGROUND_TOOLS, SESSION_ENV, SESSION_SOCKET, launchUrlOk, listWindowsSchema, liveViewArgv } from './desktops-cua.ts';
+import type { DesktopAction, LiveViewMode } from './desktops-cua.ts';
 import { makeReaper } from "./desktops-reap.ts";
 import { makeReconciler } from "./desktops-reconcile.ts";
 import { isObject } from "./narrow.ts";

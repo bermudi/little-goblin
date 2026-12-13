@@ -7,7 +7,8 @@ import type { Api } from "grammy";
 import type { Config } from "../config-schema.ts";
 import { log } from "../log.ts";
 import { withTimeout } from "./deadline.ts";
-import { claimRefusalOnce, guestRefusalText, type GuestStore } from "./guest.ts";
+import { claimRefusalOnce, guestRefusalText } from './guest.ts';
+import type { GuestStore } from './guest.ts';
 import { refusalDispatcher, sendRefusal } from "./refusals.ts";
 
 export function accessGate(

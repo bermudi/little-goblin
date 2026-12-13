@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import WebSocket, { type RawData } from "ws";
+import WebSocket from 'ws';
+import type { RawData } from 'ws';
 import type { AuthStore } from "../auth.ts";
 import type { ConfigRef } from "../config.ts";
 import type { TtsConfig } from "../config-schema.ts";

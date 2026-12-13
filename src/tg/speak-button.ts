@@ -1,4 +1,5 @@
-import { InputFile, type Api } from "grammy";
+import { InputFile } from 'grammy';
+import type { Api } from 'grammy';
 import type { TtsConfig } from "../config-schema.ts";
 import type { ConversationReads } from "../conversation-read.ts";
 import { speakable } from "../agent/tts.ts";

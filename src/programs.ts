@@ -10,23 +10,15 @@
 // transaction, a re-run a no-op.
 
 import { Database } from "bun:sqlite";
-import { CronExpression, CronExpressionParser } from "cron-parser";
+import type { CronExpression} from "cron-parser";
+import { CronExpressionParser } from "cron-parser";
 import { z } from "zod";
 import { log } from "./log.ts";
-import {
-	openProgramProposals,
-	type ProgramDraft,
-	type ProgramPatchRequest,
-	type ProgramProposals,
-	type ProposalCore,
-} from "./program-proposals.ts";
+import { openProgramProposals } from './program-proposals.ts';
+import type { ProgramDraft, ProgramPatchRequest, ProgramProposals, ProposalCore } from './program-proposals.ts';
 import { SQLITE_BUSY_TIMEOUT_MS } from "./sqlite.ts";
-import {
-	telegramAddressOf,
-	telegramTarget,
-	validTarget,
-	type ConversationTarget,
-} from "./targets.ts";
+import { telegramAddressOf, telegramTarget, validTarget } from './targets.ts';
+import type { ConversationTarget } from './targets.ts';
 import { errorMessage, isObject } from "./narrow.ts";
 
 export interface Program {

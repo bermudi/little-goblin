@@ -1,7 +1,8 @@
 import type { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { toMessage, type Message } from "./message.ts";
+import { toMessage } from './message.ts';
+import type { Message } from './message.ts';
 
 const rowSchema = z.object({
 	id: z.string().uuid(),

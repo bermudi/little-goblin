@@ -7,14 +7,10 @@ import { z } from "zod";
 import type { ConversationStore } from "./conversation.ts";
 import { flatLine, toFtsQuery } from "./conversation-events.ts";
 import { log } from "./log.ts";
-import { noteBodyChange, type NoteEdit, type NoteEditMessage, type NoteEditMeta, type NoteEditPage } from "./note-edit.ts";
-import {
-	LITTLE_GOBLIN_NOTE_OWNER,
-	noteAccess,
-	type NoteBatchAction,
-	type NoteOwner,
-	type NoteSelection,
-} from "./note-owner.ts";
+import { noteBodyChange } from './note-edit.ts';
+import type { NoteEdit, NoteEditMessage, NoteEditMeta, NoteEditPage } from './note-edit.ts';
+import { LITTLE_GOBLIN_NOTE_OWNER, noteAccess } from './note-owner.ts';
+import type { NoteBatchAction, NoteOwner, NoteSelection } from './note-owner.ts';
 import { errorMessage } from "./narrow.ts";
 
 export type NoteSource = "app" | "agent" | "rewrite" | "append" | "restore";

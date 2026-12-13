@@ -1,4 +1,5 @@
-import { Component, type ErrorInfo, type ReactNode } from "react";
+import { Component } from 'react';
+import type { ErrorInfo, ReactNode } from 'react';
 
 // The app's one render-error boundary, wrapped around <App /> in
 // main.tsx (#281): a throw no component catches must not blank the

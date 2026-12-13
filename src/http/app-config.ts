@@ -4,16 +4,8 @@ import { ConfigValidationError, loadConfig, parseConfig, writeConfig } from "../
 import { splitModelRef } from "../config-schema.ts";
 import { commitConfigWithAppSettings } from "../conversation.ts";
 import { log } from "../log.ts";
-import {
-	type AppChannelDeps,
-	configPatchBody,
-	configView,
-	jsonBodyRefusal,
-	modelSettingsBody,
-	NO_STORE,
-	parsedJson,
-	resolveModelSettings,
-} from "./app-shared.ts";
+import { configPatchBody, configView, jsonBodyRefusal, modelSettingsBody, NO_STORE, parsedJson, resolveModelSettings } from './app-shared.ts';
+import type { AppChannelDeps } from './app-shared.ts';
 import type { AppConfigPatchResponse } from "./app-wire.ts";
 
 const favoriteToggleBody = z

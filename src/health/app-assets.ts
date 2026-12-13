@@ -1,7 +1,8 @@
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseHtmlDocument } from "../linkedom.ts";
-import { failure, ProbeError, readBounded, result, type HealthResult } from "./shared.ts";
+import { failure, ProbeError, readBounded, result } from './shared.ts';
+import type { HealthResult } from './shared.ts';
 
 function contained(root: string, path: string): boolean {
 	const rel = relative(root, path);

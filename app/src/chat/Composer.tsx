@@ -13,22 +13,16 @@ import {
 } from "../api.ts";
 import { loadComposerDraft, saveComposerDraft } from "../composerDraft.ts";
 import { nodeOf } from "../domTarget.ts";
-import {
-	draftFromMessages,
-	emptyDraft,
-	isEmptyDraft,
-	joinDrafts,
-	textDraft,
-	uploadState,
-	type Chip,
-	type Draft,
-} from "./draft.ts";
+import { draftFromMessages, emptyDraft, isEmptyDraft, joinDrafts, textDraft, uploadState } from './draft.ts';
+import type { Chip, Draft } from './draft.ts';
 import { ModelPicker } from "../ModelPicker.tsx";
 import { SkillPickerSheet } from "../SkillPickerSheet.tsx";
 import { ContextGauge } from "./ContextGauge.tsx";
-import { NotesPanel, NotesPopover, NotesSheet, type NotesTarget, useNotePins } from "./ComposerNotes.tsx";
+import { NotesPanel, NotesPopover, NotesSheet, useNotePins } from './ComposerNotes.tsx';
+import type { NotesTarget } from './ComposerNotes.tsx';
 import type { QuoteSpeaker } from "./QuoteFab.tsx";
-import { MessageBox, type MessageBoxHandle } from "./MessageBox.tsx";
+import { MessageBox } from './MessageBox.tsx';
+import type { MessageBoxHandle } from './MessageBox.tsx';
 import { useAttachments } from "./useAttachments.ts";
 import { useSkillStaging } from "./useSkillStaging.ts";
 import { useSubmit } from "./useSubmit.ts";

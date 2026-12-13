@@ -1,7 +1,8 @@
 // System — version, uptime, log level, and the read-only doors. The
 // restart banner lives in the shell so it shows on every section.
 
-import { Row, SectionHead, Seg, Switch, type SettingsCtx } from "./settingsKit.tsx";
+import { Row, SectionHead, Seg, Switch } from './settingsKit.tsx';
+import type { SettingsCtx } from './settingsKit.tsx';
 import { useState } from "react";
 import { goblinSharePlugin, loadAlwaysRollingShare, saveAlwaysRollingShare } from "./share.ts";
 

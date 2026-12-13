@@ -1,14 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { basename, join } from "node:path";
-import {
-	type AttachmentRef,
-	isStoredAttachmentPath,
-	persistAttachment,
-} from "../agent/attachments.ts";
+import { isStoredAttachmentPath, persistAttachment } from '../agent/attachments.ts';
+import type { AttachmentRef } from '../agent/attachments.ts';
 import { normalizeRecordedAudio } from "../agent/recording.ts";
 import { paths } from "../home-layout.ts";
 import { log } from "../log.ts";
-import { type AppChannelDeps, NO_STORE } from "./app-shared.ts";
+import { NO_STORE } from './app-shared.ts';
+import type { AppChannelDeps } from './app-shared.ts';
 import type { AppAttachmentResponse } from "./app-wire.ts";
 import { readBodyBytesCapped } from "./check.ts";
 

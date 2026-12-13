@@ -5,7 +5,8 @@
 // Middleware order here is load-bearing; this is the only module that
 // imports both intake and flush (it wires the buffer's flush callback).
 
-import { Bot, type Api } from "grammy";
+import { Bot } from 'grammy';
+import type { Api } from 'grammy';
 import type { MenuButton } from "grammy/types";
 import { paths } from "../home-layout.ts";
 import type { Conversation } from "../conversation-read.ts";
@@ -18,12 +19,8 @@ import { withTimeout } from "./deadline.ts";
 import { initializeBot } from "./init.ts";
 import { floodWaitTransformer } from "./flood-wait.ts";
 import { registerGenerationStop } from "./generation-stop.ts";
-import {
-	type GuestEnv,
-	handleGuestUpdate,
-	openGuestStore,
-	routeMemberGuestMessage,
-} from "./guest.ts";
+import { handleGuestUpdate, openGuestStore, routeMemberGuestMessage } from './guest.ts';
+import type { GuestEnv } from './guest.ts';
 import { MAIL_CALLBACK_RE } from "./mail-approval.ts";
 import { PROGRAM_CALLBACK_RE } from "./program-approval.ts";
 import { registerRateButton } from "./rate-button.ts";
@@ -38,17 +35,10 @@ import { handleSpeakButton, SPEAK_CALLBACK } from "./speak-button.ts";
 import { openTelegramInbox } from "./inbox.ts";
 import { openPings } from "./pings.ts";
 import { accessGate } from "./access-gate.ts";
-import { AUTH_TELEGRAM_TOKEN, type BotDeps } from "./deps.ts";
-import {
-	type BufferedItem,
-	COALESCE_MAX_WAIT_MS,
-	handleEditedMessage,
-	handleMessageDurably,
-	InboxRecordError,
-	type IntakeEnv,
-	QUIET_WINDOW_MS,
-	replayInbox,
-} from "./intake.ts";
+import { AUTH_TELEGRAM_TOKEN } from './deps.ts';
+import type { BotDeps } from './deps.ts';
+import { COALESCE_MAX_WAIT_MS, handleEditedMessage, handleMessageDurably, InboxRecordError, QUIET_WINDOW_MS, replayInbox } from './intake.ts';
+import type { BufferedItem, IntakeEnv } from './intake.ts';
 import { flushConversation } from "./flush.ts";
 
 export interface RunningBot {

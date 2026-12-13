@@ -3,7 +3,8 @@
 // envelope degrades to a placeholder, never a throw — one malformed
 // row must not kill every future turn.
 
-import { toMessage, type Message } from "./message.ts";
+import { toMessage } from './message.ts';
+import type { Message } from './message.ts';
 import { z } from "zod";
 import { log } from "./log.ts";
 import { compactionSummaryId, corruptRowId } from "./tags.ts";

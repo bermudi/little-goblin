@@ -10,7 +10,8 @@ import type { TurnSink } from "../turn/sink.ts";
 import type { AppPush } from "../app-push.ts";
 import { appPushSink } from "../app-push.ts";
 import type { WakeDeps } from "../wake.ts";
-import { makeBellSink, type BellDeps } from "./bell.ts";
+import { makeBellSink } from './bell.ts';
+import type { BellDeps } from './bell.ts';
 import { makeDeliverySink } from "./delivery.ts";
 import { sendRollMarker } from "./notify.ts";
 import type { PingStore } from "./pings.ts";
@@ -25,7 +26,7 @@ export interface WakeBase {
 	configRef: ConfigRef;
 	synthesize(text: string, tts: TtsConfig): Promise<Uint8Array[]>;
 	// wake() uses routeDm, which does not consult this intake-only gate.
-	followUpGate(): Pick<System1Client, "decide"> | undefined;
+	followUpGate: () => Pick<System1Client, "decide"> | undefined;
 	// Lets swipe replies to delegation rings reach the app conversation.
 	pings: PingStore;
 	/** App-owned browser notification owner; absent only in tests that fake

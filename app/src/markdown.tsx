@@ -1,7 +1,8 @@
 // Transcript markdown — comfortable reading, not CommonMark
 // conformance: anything unrecognized stays literal text.
 
-import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { tagNameOf } from "./domTarget.ts";
 import {
 	Check,

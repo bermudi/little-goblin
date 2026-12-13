@@ -31,10 +31,10 @@ const row = z.object({
 interface TaskSecretDeps {
 	store: Pick<ConversationStore, "db" | "get" | "append">;
 	pass: TaskPass;
-	now(): Date;
-	shareId(): string | undefined;
+	now: () => Date;
+	shareId: () => string | undefined;
 	wakes: Pick<WakeStore, "record" | "commit">;
-	pump(): void;
+	pump: () => void;
 }
 
 export function makeTaskSecrets({ store, pass, now, shareId, wakes, pump }: TaskSecretDeps) {

@@ -1,27 +1,20 @@
-import { GrammyError, HttpError, type Api } from "grammy";
+import { GrammyError, HttpError } from 'grammy';
+import type { Api } from 'grammy';
 import type { Conversation, ConversationReads } from "../conversation-read.ts";
 import { channelOf } from "../conversation-address.ts";
 import type { TurnDone, TurnSink } from "../turn/sink.ts";
 import { STATUS_TAIL_MARK } from "../agent/tts.ts";
 import { log } from "../log.ts";
-import { after, every, type Timer } from "../timing.ts";
+import { after, every } from '../timing.ts';
+import type { Timer } from '../timing.ts';
 import { isNotModifiedError, isParseEntitiesError } from "./delivery-errors.ts";
 import { makeFileDelivery } from "./delivery-files.ts";
 import { makeRichDelivery } from "./delivery-rich.ts";
 import { makeVoiceDelivery } from "./delivery-voice.ts";
-import { escapeHtml, renderTelegramHtml, renderWindow, type WindowText } from "./tg-html.ts";
-import {
-	CHUNK_LIMIT,
-	forcedNotice,
-	isPrivateDmAddress,
-	RICH_LIMIT,
-	TG_MESSAGE_LIMIT,
-	TYPING_INTERVAL_MS,
-	fenceReopen,
-	fenceStateAfter,
-	type FenceState,
-	windowEnd,
-} from "./delivery-text.ts";
+import { escapeHtml, renderTelegramHtml, renderWindow } from './tg-html.ts';
+import type { WindowText } from './tg-html.ts';
+import { CHUNK_LIMIT, forcedNotice, isPrivateDmAddress, RICH_LIMIT, TG_MESSAGE_LIMIT, TYPING_INTERVAL_MS, fenceReopen, fenceStateAfter, windowEnd } from './delivery-text.ts';
+import type { FenceState } from './delivery-text.ts';
 import { TelegramTimeoutError, withTimeout } from "./deadline.ts";
 import { rateCallbackData } from "./rate-button.ts";
 import { SPEAK_CALLBACK } from "./speak-button.ts";

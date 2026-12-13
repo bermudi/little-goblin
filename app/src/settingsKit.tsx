@@ -87,28 +87,28 @@ export interface SettingsCtx {
 	modelNames: Map<string, string>;
 	provNames: string[];
 	levels: { app: ChannelLevels; telegram: ChannelLevels };
-	patchDraft(patch: Partial<SettingsDraft>): void;
-	setDraft(updater: (d: SettingsDraft) => SettingsDraft): void;
-	patchProv(id: number, patch: Partial<ProvDraft>): void;
-	patchTts(p: Partial<TtsDraft>): void;
-	patchTranscription(p: Partial<TrDraft>): void;
-	setCapability(k: CapabilityName, on: boolean): void;
-	renameProvider(id: number, v: string): string | null;
-	providerRefs(name: string): string[];
-	removeProvider(p: ProvDraft): void;
-	addProv(p: Omit<ProvDraft, "id">): void;
-	reportNameDirty(id: number, dirty: boolean): void;
-	rememberAuthName(name: string): void;
-	keyStored(apply: (name: string) => void): (name: string) => void;
-	addId(list: "operators" | "allowedUsers", v: string): void;
-	setSheet(m: SheetMode | null): void;
-	setNotice(n: { text: string; kind: "err" | "ok" } | null): void;
-	reload(): void;
-	toggleFavoriteDraft(ref: string, on: boolean): void;
+	patchDraft: (patch: Partial<SettingsDraft>) => void;
+	setDraft: (updater: (d: SettingsDraft) => SettingsDraft) => void;
+	patchProv: (id: number, patch: Partial<ProvDraft>) => void;
+	patchTts: (p: Partial<TtsDraft>) => void;
+	patchTranscription: (p: Partial<TrDraft>) => void;
+	setCapability: (k: CapabilityName, on: boolean) => void;
+	renameProvider: (id: number, v: string) => string | null;
+	providerRefs: (name: string) => string[];
+	removeProvider: (p: ProvDraft) => void;
+	addProv: (p: Omit<ProvDraft, "id">) => void;
+	reportNameDirty: (id: number, dirty: boolean) => void;
+	rememberAuthName: (name: string) => void;
+	keyStored: (apply: (name: string) => void) => (name: string) => void;
+	addId: (list: "operators" | "allowedUsers", v: string) => void;
+	setSheet: (m: SheetMode | null) => void;
+	setNotice: (n: { text: string; kind: "err" | "ok" } | null) => void;
+	reload: () => void;
+	toggleFavoriteDraft: (ref: string, on: boolean) => void;
 	last: { current: LastStash };
 	ttsStash: { current: TtsKindStash };
 	trStash: { current: TrKindStash };
-	modelButton(label: string, cap: string, mode: SheetMode, val: string, id: string): ReactNode;
+	modelButton: (label: string, cap: string, mode: SheetMode, val: string, id: string) => ReactNode;
 }
 
 // Display name for a kind/provider id — the server's service catalog
@@ -347,8 +347,8 @@ export function OrderedList({
 		sub?: ReactNode;
 		aside?: ReactNode;
 	}[];
-	onMove(i: number, d: number): void;
-	onRemove(i: number): void;
+	onMove: (i: number, d: number) => void;
+	onRemove: (i: number) => void;
 	cap?: string;
 }) {
 	return (

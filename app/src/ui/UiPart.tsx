@@ -7,16 +7,13 @@
 
 import type { DynamicToolUIPart, ToolUIPart, UIMessage } from "ai";
 import type { ReactNode } from "react";
-import {
-	normalizeUiInput,
-	uiElementSchema,
-	uiInputSchema,
-	type UiElement,
-} from "../../../src/agent/tools/ui-schema.ts";
+import { normalizeUiInput, uiElementSchema, uiInputSchema } from '../../../src/agent/tools/ui-schema.ts';
+import type { UiElement } from '../../../src/agent/tools/ui-schema.ts';
 import type { MarkdownNoteContext } from "../markdown.tsx";
 import { Skeleton } from "../tools/bits.tsx";
 import { ToolRun } from "../tools/mod.tsx";
-import { Node, Surface, type UiActionProps, type UiRender } from "./blocks.tsx";
+import { Node, Surface } from './blocks.tsx';
+import type { UiActionProps, UiRender } from './blocks.tsx';
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
 	return typeof v === "object" && v !== null && !Array.isArray(v);

@@ -8,13 +8,8 @@
 // they post a [ui] message through the composer's own sendMessage,
 // never a hidden channel.
 
-import {
-	createContext,
-	Fragment,
-	useContext,
-	useState,
-	type ReactNode,
-} from "react";
+import { createContext, Fragment, useContext, useState } from 'react';
+import type { ReactNode } from 'react';
 import { cssVars } from "../cssVars.ts";
 import type { UIMessage } from "ai";
 import type {
@@ -23,7 +18,8 @@ import type {
 	UiLeaf,
 	UiLeafProps,
 } from "../../../src/agent/tools/ui-schema.ts";
-import { Markdown, type MarkdownNoteContext } from "../markdown.tsx";
+import { Markdown } from '../markdown.tsx';
+import type { MarkdownNoteContext } from '../markdown.tsx';
 import { Skeleton } from "../tools/bits.tsx";
 import { Chart } from "./Chart.tsx";
 import { choiceLabels, derivePick } from "./picks.ts";

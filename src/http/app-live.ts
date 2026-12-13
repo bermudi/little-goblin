@@ -1,19 +1,18 @@
 import { log } from "../log.ts";
-import { every, type Timer } from "../timing.ts";
+import { every } from '../timing.ts';
+import type { Timer } from '../timing.ts';
 import { activityBody } from "./app-activity.ts";
 import { approvalsBody } from "./app-approvals.ts";
 import { attentionBody, proposedSkills } from "./app-attention.ts";
 import { conversationListBody } from "./app-conversations.ts";
-import {
-	APP_LIVE_TOPICS,
-	type AppLiveEvent,
-	type AppLiveTopic,
-	type AppLiveVersions,
-} from "./app-live-topics.ts";
+import { APP_LIVE_TOPICS } from './app-live-topics.ts';
+import type { AppLiveEvent, AppLiveTopic, AppLiveVersions } from './app-live-topics.ts';
 import { noteListVersioned } from "./app-notes.ts";
-import { type AppChannelDeps, NO_STORE } from "./app-shared.ts";
+import { NO_STORE } from './app-shared.ts';
+import type { AppChannelDeps } from './app-shared.ts';
 import { eventStream } from "./app-sse.ts";
-import { type AppLive, versionOf } from "./live-version.ts";
+import { versionOf } from './live-version.ts';
+import type { AppLive } from './live-version.ts';
 import { delegationsBody, programsBody } from "./operator-programs.ts";
 import { skillsBody } from "./operator-skills.ts";
 

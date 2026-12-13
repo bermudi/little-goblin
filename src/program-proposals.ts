@@ -22,13 +22,8 @@ import type { Database } from "bun:sqlite";
 import { z } from "zod";
 import { log } from "./log.ts";
 import type { CreateProgram, Program, ProgramAddress, ProgramPatch } from "./programs.ts";
-import {
-	telegramActor,
-	telegramAddressOf,
-	telegramTarget,
-	validTarget,
-	type ConversationTarget,
-} from "./targets.ts";
+import { telegramActor, telegramAddressOf, telegramTarget, validTarget } from './targets.ts';
+import type { ConversationTarget } from './targets.ts';
 
 // The approval post shows the complete candidate, chunked but never
 // truncated — the charter bound lives here so "approve what you saw"
@@ -166,9 +161,9 @@ export interface ProgramProposals {
 /** The trusted low-level operations a decision activates through —
  *  the store's own validated writes, never a second path. */
 export interface ProposalCore {
-	get(id: number): Program | null;
-	create(input: CreateProgram, now?: Date): Program;
-	update(id: number, patch: ProgramPatch, now?: Date): Program | null;
+	get: (id: number) => Program | null;
+	create: (input: CreateProgram, now?: Date) => Program;
+	update: (id: number, patch: ProgramPatch, now?: Date) => Program | null;
 }
 
 export interface ProgramProposalsDeps {

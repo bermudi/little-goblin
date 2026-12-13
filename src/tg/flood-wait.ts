@@ -1,4 +1,5 @@
-import { GrammyError, type Transformer } from "grammy";
+import { GrammyError } from 'grammy';
+import type { Transformer } from 'grammy';
 import { log } from "../log.ts";
 import { sleep } from "../timing.ts";
 import { API_CALL_TIMEOUT_MS } from "./deadline.ts";

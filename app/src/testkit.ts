@@ -1,7 +1,8 @@
 // App-side test helpers (the server suite's namesake is src/testkit.ts).
 // The in-app confirm (confirm.tsx) renders real DOM — tests answer it by
 // clicking its buttons, the way the operator would.
-import { createElement, type ReactElement, type ReactNode } from "react";
+import { createElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import { LiveStore } from "./live.ts";
 import { LiveProvider } from "./useLive.tsx";
 

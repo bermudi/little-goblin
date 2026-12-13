@@ -1,4 +1,5 @@
-import { existsSync, statSync, type Stats } from "node:fs";
+import { existsSync, statSync } from 'node:fs';
+import type { Stats } from 'node:fs';
 import { readFile } from "node:fs/promises";
 import { brotliCompressSync, constants as zlibConstants, gzipSync } from "node:zlib";
 import { join, normalize, resolve, sep } from "node:path";

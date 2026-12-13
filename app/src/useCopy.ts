@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 export function useCopy(): {
 	copied: boolean;
 	failed: boolean;
-	copy(text: string): void;
+	copy: (text: string) => void;
 } {
 	const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
 	const timer = useRef<ReturnType<typeof setTimeout>>(undefined);

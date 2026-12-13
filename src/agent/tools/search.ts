@@ -3,19 +3,8 @@ import { defineTool } from "../../tool.ts";
 import type { AuthStore } from "../../auth.ts";
 import type { Config } from "../../config-schema.ts";
 import { log } from "../../log.ts";
-import {
-	clampChars,
-	fetchOk,
-	fenceUntrusted,
-	postJson,
-	readJson,
-	readTextCapped,
-	renderHits,
-	str,
-	ProviderError,
-	type SearchHit,
-	type WebToolDeps,
-} from "./web.ts";
+import { clampChars, fetchOk, fenceUntrusted, postJson, readJson, readTextCapped, renderHits, str, ProviderError } from './web.ts';
+import type { SearchHit, WebToolDeps } from './web.ts';
 import { errorMessage, isObject } from "../../narrow.ts";
 
 const TIMEOUT_MS = 15_000;

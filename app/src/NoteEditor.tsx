@@ -16,15 +16,10 @@ import type { AppNote } from "../../src/http/app-wire.ts";
 import { NOTE_EDIT_MESSAGE_MAX } from "../../src/note-edit.ts";
 import { ApiError, NoteConflictError, patchNote, rewriteNote } from "./api.ts";
 import NoteToolbar from "./NoteToolbar.tsx";
-import {
-	clearNoteDraft,
-	discardNoteDraft,
-	loadNoteDraft,
-	type NoteDraft,
-	rawNoteDraft,
-	writeNoteDraft,
-} from "./noteDraft.ts";
-import { type FormatAction, type FormatState, formatState, runFormat } from "./noteFormat.ts";
+import { clearNoteDraft, discardNoteDraft, loadNoteDraft, rawNoteDraft, writeNoteDraft } from './noteDraft.ts';
+import type { NoteDraft } from './noteDraft.ts';
+import { formatState, runFormat } from './noteFormat.ts';
+import type { FormatAction, FormatState } from './noteFormat.ts';
 import { typedKeys } from "../../src/narrow.ts";
 
 export interface NoteEditorHandle {

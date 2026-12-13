@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { System1Client } from "../system1.ts";
-import { checkInjection, verdictLine, type InjectionVerdict } from "../injection.ts";
+import { checkInjection, verdictLine } from '../injection.ts';
+import type { InjectionVerdict } from '../injection.ts';
 import { log } from "../log.ts";
 import { ownedReader } from "../dispose.ts";
 

@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { defineTool, zodInputJsonSchema } from "../../tool.ts";
 import { log } from "../../log.ts";
-import { normalizeUiInput, uiInputSchema, type UiInput } from "./ui-schema.ts";
+import { normalizeUiInput, uiInputSchema } from './ui-schema.ts';
+import type { UiInput } from './ui-schema.ts';
 import { isObject } from "../../narrow.ts";
 
 // zod 4 emits `propertyNames` for z.record's key schema — some providers

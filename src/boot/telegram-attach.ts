@@ -39,13 +39,8 @@ import type { System1Client } from "../system1.ts";
 import { makeBotCleanup } from "../tg/cleanup.ts";
 import { withTimeout } from "../tg/deadline.ts";
 import { makeTelegramMailLane, startTelegramMailApproval } from "../tg/mail-approval.ts";
-import {
-	type BotDeps,
-	AUTH_TELEGRAM_TOKEN,
-	TelegramInitializationCancelled,
-	type RunningBot,
-	startBot,
-} from "../tg/mod.ts";
+import { AUTH_TELEGRAM_TOKEN, TelegramInitializationCancelled, startBot } from '../tg/mod.ts';
+import type { BotDeps, RunningBot } from '../tg/mod.ts';
 import { postProgramApproval, startTelegramProgramApproval } from "../tg/program-approval.ts";
 import {
 	redeliverLandedReplies,

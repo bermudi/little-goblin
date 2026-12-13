@@ -1,5 +1,6 @@
 import type { HarnessDraft } from "./settingsDraft.ts";
-import { Field, Row, SectionHead, type SettingsCtx, Switch } from "./settingsKit.tsx";
+import { Field, Row, SectionHead, Switch } from './settingsKit.tsx';
+import type { SettingsCtx } from './settingsKit.tsx';
 
 export function SettingsDelegation({ ctx }: { ctx: SettingsCtx }) {
 	const { draft, setDraft, last } = ctx;

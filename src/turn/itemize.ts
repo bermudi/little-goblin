@@ -1,6 +1,7 @@
 
 import type { PromptMessage } from "../prompt-message.ts";
-import { inputJsonSchema, isDeclared, isHosted, type Tools } from "../tool.ts";
+import { inputJsonSchema, isDeclared, isHosted } from '../tool.ts';
+import type { Tools } from '../tool.ts';
 import { PROMPT_SECTIONS } from "../agent/prompt.ts";
 import { isObject } from "../narrow.ts";
 

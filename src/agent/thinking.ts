@@ -26,9 +26,11 @@
 //   provider to disable something it cannot disable.
 
 import type { ProviderOptions } from "@ai-sdk/provider-utils";
-import { splitModelRef, thinkingLevels, type Config, type ThinkingLevel } from "../config-schema.ts";
+import { splitModelRef, thinkingLevels } from '../config-schema.ts';
+import type { Config, ThinkingLevel } from '../config-schema.ts';
 import { isOneMinHost } from "./onemin.ts";
-import { openrouterRoute, type OpenRouterRoute } from "./models-dev.ts";
+import { openrouterRoute } from './models-dev.ts';
+import type { OpenRouterRoute } from './models-dev.ts';
 
 // The effort rungs, weakest first. "off" is not a rung — it is a state
 // the model may or may not support.

@@ -8,16 +8,13 @@ import type {
 } from "@ai-sdk/provider";
 import type { ProviderOptions } from "@ai-sdk/provider-utils";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
-import {
-	APICallError,
-	wrapLanguageModel,
-	type LanguageModel,
-	type LanguageModelMiddleware,
-} from "ai";
+import { APICallError, wrapLanguageModel } from 'ai';
+import type { LanguageModel, LanguageModelMiddleware } from 'ai';
 import type { Usage } from "../message.ts";
 import type { AuthStore } from "../auth.ts";
 import type { CacheObservation } from "../cache-observation.ts";
-import { splitModelRef, type Config, type ThinkingLevel } from "../config-schema.ts";
+import { splitModelRef } from '../config-schema.ts';
+import type { Config, ThinkingLevel } from '../config-schema.ts';
 import { log } from "../log.ts";
 import { RETRY_INITIAL_DELAY_MS } from "../retry-delay.ts";
 import { sleep } from "../timing.ts";
@@ -200,7 +197,7 @@ async function resolveProviderModel(
 			return createOpenRouter({
 				apiKey,
 				...(sessionId === undefined ? {} : { extraBody: { session_id: sessionId } }),
-			}).chat(modelId) as unknown as Exclude<LanguageModel, string>;
+			}).chat(modelId);
 		}
 		case "codex":
 			return codexModel(

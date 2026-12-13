@@ -17,7 +17,8 @@ import { paths } from "../../home-layout.ts";
 import { durableWriteFile } from "../../durable.ts";
 import { log } from "../../log.ts";
 import { sleep as timingSleep } from "../../timing.ts";
-import { OAUTH_CLIENT_ID, resolveCodexAuthFile, type FetchLike } from "./auth.ts";
+import { OAUTH_CLIENT_ID, resolveCodexAuthFile } from './auth.ts';
+import type { FetchLike } from './auth.ts';
 import { isErrno } from "../../errno.ts";
 import { isObject } from "../../narrow.ts";
 

@@ -40,7 +40,7 @@ export function stampArrival(conversationId: string, message: Message, now: Date
 	if (message.role !== "user") return;
 	const data: ContextPartData = { at: formatArrival(now), surface: channelOf(conversationId) };
 	const rest = message.parts.filter((p) => p.type !== CONTEXT_PART);
-	message.parts = [...rest, { type: CONTEXT_PART, data } as Message["parts"][number]];
+	message.parts = [...rest, { type: CONTEXT_PART, data }];
 }
 
 export function contextText(data: ContextPartData): string {

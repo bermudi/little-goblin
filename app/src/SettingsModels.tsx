@@ -2,8 +2,10 @@
 // membership list (toggle = offered in the pickers, star = pinned
 // first, arrows = order within the pinned/unpinned segments).
 import { useState } from "react";
-import { displayLevel, type SettingsDraft } from "./settingsDraft.ts";
-import { Row, SectionHead, Seg, type SettingsCtx, Switch } from "./settingsKit.tsx";
+import { displayLevel } from './settingsDraft.ts';
+import type { SettingsDraft } from './settingsDraft.ts';
+import { Row, SectionHead, Seg, Switch } from './settingsKit.tsx';
+import type { SettingsCtx } from './settingsKit.tsx';
 
 const IMAGE_SIZES = ["1024x1024", "1536x1024", "1024x1536"] as const;
 

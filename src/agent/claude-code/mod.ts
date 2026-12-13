@@ -3,7 +3,8 @@
 // (module-boundaries.test.ts); everything the engine needs from the
 // vendor is adapted into the pinned shapes of translate.ts here.
 
-import { randomUUID, type UUID } from "node:crypto";
+import { randomUUID } from 'node:crypto';
+import type { UUID } from 'node:crypto';
 import type { SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { query as vendorQuery } from "@anthropic-ai/claude-agent-sdk";
 import { log } from "../../log.ts";
@@ -18,18 +19,15 @@ import type { WireMember } from "../../turn/stream.ts";
 import type { MediaPosition } from "../attachments.ts";
 import type { ClaudeCodeThinking } from "../thinking.ts";
 import { claudeChildEnv } from "./auth.ts";
-import {
-	claudeProviderError,
-	type ClaudeEngineConfig,
-	type ClaudeRunDeps,
-	driveClaude,
-} from "./engine.ts";
+import { claudeProviderError, driveClaude } from './engine.ts';
+import type { ClaudeEngineConfig, ClaudeRunDeps } from './engine.ts';
 import type { EngineStep, TurnEngine } from "../../turn/engine.ts";
 import type {
 	ClaudeEvent,
 	ClaudeQuery,
 	ClaudeQueryCall,
 	ClaudeToolResultBlock,
+	ClaudeUsage,
 	PromptContent,
 	SteerChannel,
 } from "./translate.ts";
@@ -207,7 +205,7 @@ export function pinEvent(msg: SDKMessage): ClaudeEvent | null {
 			const text =
 				"result" in msg && typeof msg.result === "string"
 					? msg.result
-					: `${msg.subtype}: ${"errors" in msg ? ((msg.errors as string[]) ?? []).join("; ") : ""}`;
+					: `${msg.subtype}: ${"errors" in msg ? ((msg.errors) ?? []).join("; ") : ""}`;
 			return {
 				type: "result",
 				subtype: msg.subtype,
@@ -222,7 +220,7 @@ export function pinEvent(msg: SDKMessage): ClaudeEvent | null {
 				usage: msg.usage,
 				modelUsage: msg.modelUsage,
 				...(msg.terminal_reason !== undefined
-					? { terminalReason: msg.terminal_reason as string | null }
+					? { terminalReason: msg.terminal_reason }
 					: {}),
 				...(typeof msg.uuid === "string" ? { uuid: msg.uuid } : {}),
 			};
@@ -405,7 +403,7 @@ async function forkSummary(
 			signal: controller.signal,
 		});
 		let text = "";
-		let usage: import("./translate.ts").ClaudeUsage | null = null;
+		let usage: ClaudeUsage | null = null;
 		let assistantError: string | undefined;
 		let retryStatus: number | null = null;
 		for await (const ev of config.query({

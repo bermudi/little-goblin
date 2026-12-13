@@ -4,18 +4,8 @@ import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 import type { Config } from "../config-schema.ts";
 import { http } from "./http.ts";
-import {
-	capacity,
-	command,
-	errno,
-	failure,
-	ProbeError,
-	readBounded,
-	result,
-	type HealthReport,
-	type HealthResult,
-	type ProbeContext,
-} from "./shared.ts";
+import { capacity, command, errno, failure, ProbeError, readBounded, result } from './shared.ts';
+import type { HealthReport, HealthResult, ProbeContext } from './shared.ts';
 
 function narrowEnv(path: string, allowed: readonly string[]): Map<string, string> {
 	const out = new Map<string, string>();

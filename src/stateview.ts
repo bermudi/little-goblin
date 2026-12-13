@@ -6,23 +6,15 @@
 // catalog's sanctioned link-following is untouched. ENOENT degrades to
 // null/[]; every other error propagates.
 
-import {
-	closeSync,
-	type Dirent,
-	lstatSync,
-	openSync,
-	readdirSync,
-	readFileSync,
-	readSync,
-	realpathSync,
-	type Stats,
-	statSync,
-} from "node:fs";
+import { closeSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs';
+import type { Dirent, Stats } from 'node:fs';
 import { isAbsolute, join, relative, sep } from "node:path";
 import { loadCatalog, parseSkill, readHead } from "./agent/skills.ts";
-import { LEVELS, type LogLevel, log } from "./log.ts";
+import { LEVELS, log } from './log.ts';
+import type { LogLevel } from './log.ts';
 import { readSkillUsage } from "./skill-usage.ts";
-import { diffSkill, type SkillDiff, type SkillTreeFile } from "./skill-diff.ts";
+import { diffSkill } from './skill-diff.ts';
+import type { SkillDiff, SkillTreeFile } from './skill-diff.ts';
 import { isErrno } from "./errno.ts";
 import { errorMessage, isObject } from "./narrow.ts";
 

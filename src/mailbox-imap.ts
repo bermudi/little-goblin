@@ -1,9 +1,11 @@
-import { ImapFlow, type FetchMessageObject, type MessageAddressObject, type MessageStructureObject } from "imapflow";
+import { ImapFlow } from 'imapflow';
+import type { FetchMessageObject, MessageAddressObject, MessageStructureObject } from 'imapflow';
 import { parseHtmlDocument } from "./linkedom.ts";
 import { z } from "zod";
 import type { MailboxConfig } from "./config-schema.ts";
 import { log } from "./log.ts";
-import { inboxIdentity, mailboxHash, uidSchema, validitySchema, type Inbox, type MailboxMessage, type MailboxReader } from "./mailbox.ts";
+import { inboxIdentity, mailboxHash, uidSchema, validitySchema } from './mailbox.ts';
+import type { Inbox, MailboxMessage, MailboxReader } from './mailbox.ts';
 
 const META = { envelope: true, internalDate: true, size: true } as const;
 const MAX_TEXT_BYTES = 16_000;

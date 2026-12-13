@@ -7,14 +7,8 @@
 import type { Database } from "bun:sqlite";
 import type { Message } from "./message.ts";
 import { log } from "./log.ts";
-import {
-	type Compaction,
-	corruptPlaceholder,
-	parseEvent,
-	projectionKey,
-	summaryMessage,
-	toFtsQuery,
-} from "./conversation-events.ts";
+import { corruptPlaceholder, parseEvent, projectionKey, summaryMessage, toFtsQuery } from './conversation-events.ts';
+import type { Compaction } from './conversation-events.ts';
 import { corruptRowId } from "./tags.ts";
 import type { ConversationQueries } from "./conversation-queries.ts";
 import { messageText } from "./memory/mod.ts";

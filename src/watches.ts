@@ -3,7 +3,8 @@ import { z } from "zod";
 import { handoverWorkSchema } from "./handover-message.ts";
 import type { WakeStore } from "./wake-store.ts";
 import { log } from "./log.ts";
-import { mailboxFilterSchema, mailboxPositionSchema, type MailboxFilter, type MailboxPosition } from "./mailbox.ts";
+import { mailboxFilterSchema, mailboxPositionSchema } from './mailbox.ts';
+import type { MailboxFilter, MailboxPosition } from './mailbox.ts';
 import { reserveSiblingRowId } from "./sqlite.ts";
 
 export const prSnapshotSchema = z.object({

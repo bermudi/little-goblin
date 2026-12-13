@@ -2,11 +2,13 @@
 // the surface that can resolve them; this module records no second state.
 
 import { sendCheck } from "../mail-approval.ts";
-import { listProposedSkills, type ProposedSkillItem } from "../stateview.ts";
+import { listProposedSkills } from '../stateview.ts';
+import type { ProposedSkillItem } from '../stateview.ts';
 import { appConversationOf } from "../targets.ts";
 import { conversationName } from "./operator-memory.ts";
 import { changesSummary, programChanges } from "./app-program-diff.ts";
-import { type AppChannelDeps, NO_STORE } from "./app-shared.ts";
+import { NO_STORE } from './app-shared.ts';
+import type { AppChannelDeps } from './app-shared.ts';
 import type { AppAttentionItem, AppAttentionPage, AppAttentionResponse } from "./app-wire.ts";
 import { versionedJson } from "./live-version.ts";
 

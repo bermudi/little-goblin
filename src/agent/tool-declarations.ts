@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { inputJsonSchema } from "../tool.ts";
-import { isDeclared, isHosted, type Tools } from "../tool.ts";
+import { isDeclared, isHosted } from '../tool.ts';
+import type { Tools } from '../tool.ts';
 import type { Message } from "../message.ts";
 import { isObject } from "../narrow.ts";
 

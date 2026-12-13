@@ -137,7 +137,7 @@ function causeFields(value: unknown): Fields {
 	// Never JSON.stringify here — a cyclic cause object would throw
 	// inside the logger itself.
 	if (typeof value === "object" && value !== null && "message" in value) {
-		const message = (value as { message: unknown }).message;
+		const message = (value).message;
 		if (typeof message === "string") return { message };
 	}
 	return { message: String(value) };

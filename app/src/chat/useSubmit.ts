@@ -1,7 +1,9 @@
-import { useCallback, useRef, useState, type RefObject } from "react";
+import { useCallback, useRef, useState } from 'react';
+import type { RefObject } from 'react';
 import type { UIMessage } from "ai";
 import { loadComposerDraft, saveComposerDraft } from "../composerDraft.ts";
-import { draftToParts, emptyDraft, unsentRemainder, uploadState, type Draft } from "./draft.ts";
+import { draftToParts, emptyDraft, unsentRemainder, uploadState } from './draft.ts';
+import type { Draft } from './draft.ts';
 import type { MessageBoxHandle } from "./MessageBox.tsx";
 
 export function useSubmit({

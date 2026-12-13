@@ -1,12 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { copyFile, stat, unlink, writeFile } from "node:fs/promises";
 import type { Message, MessageChunk } from "./message.ts";
-import {
-	attachmentPart,
-	type AttachmentRef,
-	isStoredAttachmentPath,
-	persistAttachment,
-} from "./agent/attachments.ts";
+import { attachmentPart, isStoredAttachmentPath, persistAttachment } from './agent/attachments.ts';
+import type { AttachmentRef } from './agent/attachments.ts';
 import type { OutgoingFile } from "./agent/tools/send.ts";
 import type { SentMediaMetadata } from "./http/app-wire.ts";
 import { log } from "./log.ts";
@@ -168,7 +164,7 @@ export function appMediaSink(
 			}
 			throw err;
 		}
-		emit?.({ type: "data-attachment", data: ref } as MessageChunk);
+		emit?.({ type: "data-attachment", data: ref });
 		log.info("app media delivered", {
 			conversation: convId,
 			filename: ref.filename,

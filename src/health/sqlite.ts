@@ -2,15 +2,8 @@ import { statSync } from "node:fs";
 import { join } from "node:path";
 import type { Config } from "../config-schema.ts";
 import { sqliteProbeSchema } from "../health-sqlite.ts";
-import {
-	command,
-	failure,
-	ProbeError,
-	result,
-	type HealthReport,
-	type HealthResult,
-	type ProbeContext,
-} from "./shared.ts";
+import { command, failure, ProbeError, result } from './shared.ts';
+import type { HealthReport, HealthResult, ProbeContext } from './shared.ts';
 
 // Feature tables join the expectation only while their config block
 // exists — delegations needs `delegation`, memory_outage needs

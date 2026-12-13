@@ -1,4 +1,5 @@
-import { command, ProbeError, type ProbeContext } from "./shared.ts";
+import { command, ProbeError } from './shared.ts';
+import type { ProbeContext } from './shared.ts';
 
 export async function systemdShow(
 	unit: string,

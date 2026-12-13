@@ -7,14 +7,8 @@
 import { log } from "./log.ts";
 import { hookUrl, newHookToken } from "./program-hook.ts";
 import type { ProgramDraft, ProgramPatchRequest, ProgramProposal } from "./program-proposals.ts";
-import {
-	nextFire,
-	ProgramRuleError,
-	type Program,
-	type ProgramAddress,
-	type ProgramPatch,
-	type ProgramsStore,
-} from "./programs.ts";
+import { nextFire, ProgramRuleError } from './programs.ts';
+import type { Program, ProgramAddress, ProgramPatch, ProgramsStore } from './programs.ts';
 
 export interface ProgramOpsDeps {
 	programs: Pick<ProgramsStore, "get" | "proposals" | "remove" | "setHook" | "update">;

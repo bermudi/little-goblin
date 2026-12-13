@@ -467,8 +467,7 @@ export function openStore(dbPath: string): ConversationStore {
 					model: bot.model ?? config.model,
 					thinking: bot.thinking ?? config.thinking,
 				};
-				const previousId = bots.mainId(botId);
-				const carried = previousId === null ? seeded : readSettings(previousId, seeded);
+				const carried = readSettings(bot.mainConversationId, seeded);
 				const conv = resolveConversation(appAddress(randomUUID()), paths.workspace(), {
 					...config,
 					model: carried.model,

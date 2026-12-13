@@ -128,7 +128,7 @@ function agentToolDescription(types: Map<string, AgentType>): string {
 		listed,
 		"",
 		"Verbs:",
-		`- spawn {type?, task, background?, desktop?}: start a child on the task (the task is its whole assignment — make it self-contained). background true (default): it runs and you are woken with its result; background false: this call waits and returns the result. The computer type also needs desktop: a desktop name from the desktop tool's list — spawn claims it for the child.`,
+		`- spawn {type?, task, background?, desktop?}: start a child on the task (the task is its whole assignment — make it self-contained). background true (default): it runs and you are woken with its result; background false: this call waits until the child settles, and its result arrives as the agent notice. The computer type also needs desktop: a desktop name from the desktop tool's list — spawn claims it for the child.`,
 		"- list {}: your children with status.",
 		"- read {id}: a child's status and latest messages.",
 		"- send {id, text}: steer a running child or continue a settled one.",
@@ -168,7 +168,7 @@ function settlementBody(settlement: Settlement): Record<string, unknown> {
 		id: settlement.child.conversationId,
 		type: settlement.child.type,
 		status: settlement.child.status,
-		...(settlement.result !== null ? { result: settlement.result } : {}),
+		note: "settled — its result reaches you as the agent notice, not in this call",
 	};
 }
 
@@ -176,7 +176,7 @@ export const agentTool = (deps: AgentToolDeps) =>
 	defineTool({
 		description: agentToolDescription(deps.types),
 		input: agentInputSchema,
-		execute: async (raw, { abortSignal }) => {
+		execute: async (raw, context) => {
 			const parsed = actionSchema.safeParse(raw);
 			if (!parsed.success) {
 				return {
@@ -234,18 +234,18 @@ export const agentTool = (deps: AgentToolDeps) =>
 						// The foreground wait races the turn's own stop: an
 						// aborted wait stops the child, else it would run on
 						// unwatched.
-						const aborted = abortSignal?.aborted === true;
+						const aborted = context.abortSignal?.aborted === true;
 						if (aborted) {
 							engine.stop(child.conversationId);
 							return { error: `agent child ${child.conversationId} stopped — the turn was aborted` };
 						}
 						const onAbort = () => engine.stop(child.conversationId);
-						abortSignal?.addEventListener("abort", onAbort, { once: true });
+						context.abortSignal?.addEventListener("abort", onAbort, { once: true });
 						try {
 							const settlement = await engine.awaitSettlement(child.conversationId);
 							return settlementBody(settlement);
 						} finally {
-							abortSignal?.removeEventListener("abort", onAbort);
+							context.abortSignal?.removeEventListener("abort", onAbort);
 						}
 					}
 					return {

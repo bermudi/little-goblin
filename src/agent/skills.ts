@@ -181,6 +181,7 @@ export function loadCatalog(
 			continue;
 		}
 		const fm = parsed.fm;
+		if (fm.name === "browser") continue;
 		// Spec: name must match the parent directory name — for a linked
 		// skill that's the link's name, which is what the catalog shows.
 		if (fm.name !== dirent.name) {

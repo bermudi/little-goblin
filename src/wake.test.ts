@@ -11,6 +11,7 @@ import type { DeliveryApi } from "./tg/delivery.ts";
 import { sendFileTool } from "./agent/tools/send.ts";
 import type { Conversation } from "./conversation-read.ts";
 import { openStore } from "./conversation.ts";
+import { openSources } from "./sources.ts";
 import { appAddress } from "./conversation-address.ts";
 import type { Config } from "./config-schema.ts";
 import { Runtime } from "./runtime.ts";
@@ -58,6 +59,7 @@ function harness(gapMinutes: number) {
 	const dir = mkdtempSync(join(tmpdir(), "goblin-wake-"));
 	dirs.push(dir);
 	const store = openStore(join(dir, "goblin.sqlite"));
+	const sources = openSources(store.db);
 	const submitted: string[] = [];
 	const sends: string[] = [];
 	const bellConversations: string[] = [];
@@ -71,6 +73,8 @@ function harness(gapMinutes: number) {
 	const runtime = {
 		accepting: () => true,
 		busy: () => false,
+		markOutside: (conversationId: string, origins: string[]) =>
+			sources.markConversation(conversationId, origins),
 		submit: (conv: Conversation) => {
 			submitted.push(conv.id);
 			return true;
@@ -197,6 +201,16 @@ test("wakeApp submits into the app conversation with the bell sink", () => {
 	store.close();
 });
 
+test("a delegation notice marks the destination before it reaches the chat", () => {
+	const { deps, store } = harness(45);
+	const app = store.forkToApp(store.resolve({ kind: "dm", chatId: 1 }, "/w").id, "x1", "/w", "job");
+	expect(delegationWake(deps).wakeApp(app.id, "delegation finished")).toBe(true);
+	const sources = openSources(store.db);
+	expect(sources.isMarked(app.id)).toBe(true);
+	expect(sources.originsOf(app.id)).toContain("delegation");
+	store.close();
+});
+
 test("app wakes retarget rolls to the newest roll but leave ordinary chats alone", () => {
 	const { deps, store, submitted, sinks, bellConversations } = harness(45);
 	const first = store.rollApp(config);
@@ -269,6 +283,16 @@ test(`${make === sdkScript ? "ai-sdk" : "claude-code"}: background app turn pers
 	const runtime = new Runtime({
 		engines: model.engines,
 		store,
+		policyOf: () => ({
+			replay: "unsafe",
+			output: "trusted",
+			composes: false,
+			scriptable: false,
+			command: false,
+			guestSandbox: false,
+			guestChannel: true,
+			rule: () => ({ read: "none", acts: false }),
+		}),
 		buildStep: () => model.step(),
 	});
 	runtime.mount({ makeTools: (_conv, _deliverVoice, _recording, deliverFile) => ({

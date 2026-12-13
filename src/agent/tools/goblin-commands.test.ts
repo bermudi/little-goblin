@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { Config } from "../../config-schema.ts";
 import type { AuthStore } from "../../auth.ts";
 import type { Conversation } from "../../conversation-read.ts";
+import { appAddress } from "../../conversation-address.ts";
 import { openStore } from "../../conversation.ts";
 import { openNotes } from "../../notes.ts";
 import type { Watches } from "../../watches.ts";
@@ -16,6 +17,7 @@ import type { Asks } from "../../asks.ts";
 import type { HindsightClient } from "../../memory/hindsight.ts";
 import { useHome } from "../../testkit.ts";
 import { fenceTools } from "../../turn/tool-fence.ts";
+import { openSources } from "../../sources.ts";
 import { makeTurnTools } from "../turn-tools.ts";
 import { TOOL_NAMES, policyOf } from "../tool-policy.ts";
 import { declarationsOf } from "../tool-declarations.ts";
@@ -84,6 +86,7 @@ describe("assembled Goblin commands at the bash boundary", () => {
 			},
 		} as unknown as HindsightClient;
 		const fakePrograms = {
+			get: () => null,
 			list: () => {
 				received.program = { action: "list" };
 				return [];
@@ -96,18 +99,12 @@ describe("assembled Goblin commands at the bash boundary", () => {
 				return [];
 			},
 		} as unknown as Watches;
-		const conv = {
-			id: "app/commands-test",
-			model: "openai-compatible/test",
-			projectId: null,
-			persona: "operator",
-			agentType: null,
-			memoryExcluded: false,
-		} as unknown as Conversation;
+		const conv = store.resolve(appAddress("commands-test"), "/work") as Conversation;
 		const tools = makeTurnTools({
 			now: () => new Date(0),
 			configRef,
 			auth: {} as unknown as AuthStore,
+			sources: openSources(store.db),
 			store: {
 				...store,
 				promptSnapshot: () => null,
@@ -195,6 +192,11 @@ describe("assembled Goblin commands at the bash boundary", () => {
 			epoch: 1,
 			journal: undefined,
 			checkAuthority: () => {},
+			sources: openSources(store.db),
+			policyOf: (name) => ({
+				...policyOf(name),
+				rule: () => ({ read: "none", acts: false }),
+			}),
 		});
 		const bash = fenced.bash;
 		if (bash === undefined || "hosted" in bash) throw new Error("bash did not mount");

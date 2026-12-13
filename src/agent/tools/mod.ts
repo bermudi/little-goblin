@@ -35,6 +35,8 @@ import { uiTool } from "./ui.ts";
 import { type VisionToolDeps, visionTool } from "./vision.ts";
 import type { WebToolDeps } from "./web.ts";
 import { writeFileTool } from "./write.ts";
+import type { SourceStore } from "../../sources.ts";
+import { realpathSync } from "node:fs";
 
 export interface VoiceToolDeps {
 	synthesize(text: string, voice?: string): Promise<Uint8Array[]>;
@@ -59,6 +61,7 @@ export interface MemoryToolDeps extends MemorySearchDeps {
 
 export interface TranscribeToolDeps {
 	transcribe(file: SpeechFile): Promise<string | null>;
+	isLocal?: () => boolean;
 }
 
 export type {
@@ -121,6 +124,8 @@ export interface MakeToolsOptions {
 	onRead?: (abs: string) => void;
 	skillWrites?: SkillWrites;
 	contextFill?: ContextFill;
+	sources?: SourceStore;
+	conversationId?: string;
 	commands?: boolean | undefined;
 }
 
@@ -170,12 +175,29 @@ export function makeTools(options: MakeToolsOptions): Tools {
 			log.error("skill provenance record failed", err, { path: abs, skill });
 		}
 	};
+	const sourcesForWrites = options.sources;
+	const conversationForWrites = options.conversationId;
+	const recordFileWrite = sourcesForWrites === undefined || conversationForWrites === undefined
+		? undefined
+		: (abs: string, content: string, priorContent?: string) => {
+				if (priorContent === undefined) {
+					sourcesForWrites.recordWrite("file", realpathSync(abs), content, conversationForWrites);
+				} else {
+					sourcesForWrites.recordPartialWrite(
+						"file",
+						realpathSync(abs),
+						content,
+						priorContent,
+						conversationForWrites,
+					);
+				}
+			};
 	return {
 		...(legacyFileTools
 			? {
-					read_file: readFileTool(cwd, vision !== undefined, onRead, contextFill),
-					write_file: writeFileTool(cwd, onWrite),
-					edit_file: editFileTool(cwd, onWrite),
+		read_file: readFileTool(cwd, vision !== undefined, onRead, contextFill, options.sources),
+					write_file: writeFileTool(cwd, onWrite, recordFileWrite),
+					edit_file: editFileTool(cwd, onWrite, recordFileWrite),
 				}
 			: {}),
 		bash: bashTool(cwd, bashDescriptionCwd, {
@@ -187,7 +209,9 @@ export function makeTools(options: MakeToolsOptions): Tools {
 		...(voice
 			? { speak: speakTool(cwd, voice.synthesize, voice.deliver, voice.recording, voice.voices) }
 			: {}),
-		...(transcribe ? { transcribe: transcribeTool(cwd, transcribe.transcribe) } : {}),
+		...(transcribe
+			? { transcribe: transcribeTool(cwd, transcribe.transcribe, transcribe.isLocal ?? (() => false)) }
+			: {}),
 		...(vision ? { vision: visionTool(cwd, vision, legacyFileTools) } : {}),
 		...(image ? { generate_image: imageTool(image) } : {}),
 		...(program ? { program: programTool(program) } : {}),
@@ -206,6 +230,7 @@ export function makeTools(options: MakeToolsOptions): Tools {
 					memory_reflect: memoryReflectTool({
 						client: memory.client,
 						isExcluded: memory.isExcluded,
+						...(memory.sources === undefined ? {} : { sources: memory.sources }),
 						...(memory.reflection ?? {
 							maxTokens: MEMORY_DEFAULTS.reflectMaxTokens,
 							budget: MEMORY_DEFAULTS.reflectBudget,

@@ -1,8 +1,9 @@
-import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
+import { closeSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { z } from "zod";
 import { defineTool } from "../../tool.ts";
 import { log } from "../../log.ts";
+import type { SourceStore } from "../../sources.ts";
 import { SNIFF_HEAD, sniffImageBytes, type SniffedImage } from "../sniff.ts";
 import { resolvePath, unicodeTwin } from "./paths.ts";
 
@@ -11,6 +12,17 @@ const MAX_BYTES = 64 * 1024;
 export const MAX_FILE_BYTES = 8 * 1024 * 1024;
 
 export const MAX_LINE_CHARS = 2000;
+const rawReads = new WeakMap<object, { key: string; bytes: Buffer }>();
+const readSources = new WeakMap<object, { key: string; bytes: Buffer }>();
+
+export function carryReadSource(read: object, result: object): void {
+	const source = rawReads.get(read);
+	if (source !== undefined) readSources.set(result, source);
+}
+
+export function readSourceOf(result: unknown): { key: string; bytes: Buffer } | null {
+	return typeof result === "object" && result !== null ? readSources.get(result) ?? null : null;
+}
 
 export type ReadFileError =
 	| { error: string; kind: "not-found" }
@@ -63,7 +75,9 @@ export function readTextFile(abs: string, display: string): { text: string } | R
 		return { error: `binary file: ${display} (${raw.byteLength} bytes)`, kind: "binary" };
 	}
 	try {
-		return { text: new TextDecoder("utf-8", { fatal: true }).decode(raw) };
+		const result = { text: new TextDecoder("utf-8", { fatal: true }).decode(raw) };
+		rawReads.set(result, { key: realpathSync(abs), bytes: raw });
+		return result;
 	} catch {
 		return { error: `binary file: ${display} (${raw.byteLength} bytes)`, kind: "binary" };
 	}
@@ -170,6 +184,7 @@ export const readFileTool = (
 	 *  SKILL.md. Absent everywhere except the wired runtime. */
 	onRead?: (abs: string) => void,
 	contextFill?: ContextFill,
+	sources?: SourceStore,
 ) =>
 	defineTool({
 		description:
@@ -185,7 +200,7 @@ export const readFileTool = (
 				.describe("1-based start line; negative reads the tail (last |offset| lines)"),
 			limit: z.number().int().positive().optional(),
 		}),
-		execute: async ({ path, offset, limit }) => {
+		execute: async ({ path, offset, limit }, context) => {
 			const abs = resolvePath(cwd, path);
 			const read = readTextFileSmart(abs, path);
 			if ("error" in read) {
@@ -213,7 +228,13 @@ export const readFileTool = (
 			}
 			if (read.text.length === 0) {
 				onRead?.(abs);
-				return { content: "[file is empty — 0 bytes]", lines: 0, shown: 0 };
+				const result = { content: "[file is empty — 0 bytes]", lines: 0, shown: 0 };
+				carryReadSource(read, result);
+				const source = rawReads.get(read);
+				context?.noteRead?.(source === undefined || sources === undefined
+					? { trust: "untrusted", origins: ["unknown"] }
+					: sources.lookup("file", source.key, source.bytes));
+				return result;
 			}
 			const lines = read.text.split("\n");
 			if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
@@ -275,6 +296,12 @@ export const readFileTool = (
 				};
 			}
 			onRead?.(abs);
-			return { content, lines: total, shown };
+			const result = { content, lines: total, shown };
+			carryReadSource(read, result);
+			const source = rawReads.get(read);
+			context?.noteRead?.(source === undefined || sources === undefined
+				? { trust: "untrusted", origins: ["unknown"] }
+				: sources.lookup("file", source.key, source.bytes));
+			return result;
 		},
 	});

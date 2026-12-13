@@ -8,7 +8,7 @@
 // view build.
 
 import { readFileSync } from "node:fs";
-import { basename, dirname } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { paths } from "../home-layout.ts";
 import { log } from "../log.ts";
 import {
@@ -24,7 +24,14 @@ import { readDescriptor } from "./skill-fetch.ts";
 export function resolveSkillRef(
 	ref: SkillRef,
 	includeBody = true,
-): { name: string; body: string | null; source?: string; skillBytes?: number } {
+): {
+	name: string;
+	body: string | null;
+	source?: string;
+	skillBytes?: number;
+	sourceKey?: string;
+	sourceBytes?: string;
+} {
 	if (!isTempSkillRef(ref)) {
 		// Historical invocations resolve the marker name only — the body
 		// is never re-read for a non-owning turn.
@@ -39,6 +46,8 @@ export function resolveSkillRef(
 			body: catalogSkillBodyText(ref.name, found.body),
 			source: "local",
 			skillBytes: Buffer.byteLength(found.body, "utf8"),
+			sourceKey: join(paths.skills(), ref.name, "SKILL.md"),
+			sourceBytes: found.body,
 		};
 	}
 
@@ -97,5 +106,7 @@ export function resolveSkillRef(
 		body: tempSkillBodyText(ref, descriptor, body, skillDir),
 		source: new URL(descriptor.sourceUrl).host,
 		skillBytes: Buffer.byteLength(body, "utf8"),
+		sourceKey: ref.path,
+		sourceBytes: body,
 	};
 }

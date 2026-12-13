@@ -12,6 +12,7 @@ import { driveClaude, type ClaudeEngineConfig } from "../agent/claude-code/engin
 import { isClaudeStep, type ClaudeEngine } from "../agent/claude-code/mod.ts";
 import { fakeClaude } from "../testkit/fake-claude.ts";
 import { openTurnJournal } from "../turn-journal.ts";
+import { policyOf } from "../agent/tool-policy.ts";
 
 const DB_PATH = process.env.DB_PATH ?? "";
 const MARKER_PATH = process.env.MARKER_PATH ?? "";
@@ -79,6 +80,9 @@ const runtime = new Runtime({
 		thinking: {},
 	}),
 	turnJournal: journal,
+	policyOf: (name) => name === "declared"
+		? { ...policyOf(name), rule: () => ({ read: "none", acts: false }) }
+		: policyOf(name),
 });
 runtime.mount({ makeTools: () => tools });
 fake.script([

@@ -11,7 +11,7 @@ import { openStore } from "../conversation.ts";
 import { defineTool } from "../tool.ts";
 import { appAddress } from "../conversation-address.ts";
 
-import { deferred, sleep, waitUntil } from "../testkit.ts";
+import { deferred, policyForTestTools, sleep, waitUntil } from "../testkit.ts";
 import { claudeScript } from "../testkit/turn-script-claude.ts";
 import { sdkScript } from "../testkit/turn-script-sdk.ts";
 import { handleAppApi } from "./app-channel.ts";
@@ -2048,6 +2048,7 @@ test("the window endpoint returns tool stamps and overlapping run rows", async (
 	);
 	const { http, call } = setup({
 		scriptedModel: model,
+		policyOf: policyForTestTools(["probe"]),
 		makeTools: () => ({
 			probe: defineTool({
 				description: "test probe",
@@ -2087,6 +2088,7 @@ test.each([
 	);
 	const { http, call, store } = setup({
 		scriptedModel: model,
+		policyOf: policyForTestTools(["probe"]),
 		makeTools: () => ({
 			probe: defineTool({
 				description: "test probe",
@@ -2124,6 +2126,7 @@ test("the window read leaves out a stamped tool whose call fell off the list whe
 	);
 	const { http, call, store } = setup({
 		scriptedModel: model,
+		policyOf: policyForTestTools(["probe"]),
 		makeTools: () => ({
 			probe: defineTool({
 				description: "test probe",
@@ -2187,6 +2190,7 @@ test("the window read sends how many model calls and tool rows exist", async () 
 	);
 	const { http, call, store } = setup({
 		scriptedModel: model,
+		policyOf: policyForTestTools(["probe"]),
 		makeTools: () => ({
 			probe: defineTool({
 				description: "test probe",

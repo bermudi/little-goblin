@@ -20,6 +20,7 @@ import {
 	type ToolChange,
 } from "./agent/tool-declarations.ts";
 import { INSERTS_PART } from "./agent/turn-inserts.ts";
+import { compactionSummaryId } from "./tags.ts";
 import { PendingInputs, type PendingInput, type PendingInputMode } from "./pending-input.ts";
 import { type Bump, runFence } from "./fence.ts";
 import { log } from "./log.ts";
@@ -94,6 +95,9 @@ import {
 import { buildModelView, type ViewContext } from "./turn/view.ts";
 import type { TurnJournal } from "./turn-journal.ts";
 import type { WindowCapture } from "./window-capture.ts";
+import { openSources } from "./sources.ts";
+import type { SourceStore } from "./sources.ts";
+import type { ToolPolicy } from "./agent/tool-policy.ts";
 
 export type TurnStep = ModelStep | ClaudeStep;
 
@@ -121,6 +125,8 @@ export function compactionBudgets(contextWindow: number | null): {
 
 export interface RuntimeDeps {
 	store: ConversationStore;
+	sources?: SourceStore;
+	policyOf?: (name: string) => ToolPolicy;
 	buildStep(
 		conv: Conversation,
 		tools: Tools,
@@ -193,6 +199,7 @@ interface AttemptView {
 type CompletedStream = Extract<StreamOutcome, { kind: "ok" }>;
 
 export class Runtime {
+	private readonly sources: SourceStore;
 	private lanes = new LaneRegistry();
 	private readonly pendingInputs: PendingInputs;
 	private turnEndWatchers = new Map<string, boolean>();
@@ -209,6 +216,7 @@ export class Runtime {
 
 	constructor(private deps: RuntimeDeps) {
 		this.pendingInputs = new PendingInputs(deps.store.db);
+		this.sources = deps.sources ?? openSources(deps.store.db);
 	}
 
 	mount(mount: RuntimeMount): void {
@@ -225,6 +233,9 @@ export class Runtime {
 		this.reviewer = reviewer;
 	}
 
+	markOutside(conversationId: string, origins: string[]): void {
+		this.sources.markConversation(conversationId, origins);
+	}
 
 	setLoopWatchdog(watchdog: { decide: System1Client["decide"]; every?: number } | null): void {
 		this.loopWatchdog =
@@ -535,7 +546,7 @@ export class Runtime {
 		activeFloor?: number,
 		focus?: string,
 	): Promise<CompactionOutcome> {
-		return runCompactJob(conv, reason, activeFloor, focus, {
+		const outcome = await runCompactJob(conv, reason, activeFloor, focus, {
 			store: this.deps.store,
 			compaction: this.deps.compaction,
 			captureConversation: this.deps.captureConversation,
@@ -643,6 +654,7 @@ export class Runtime {
 					step: prefixStep,
 					store: this.deps.store,
 					tools: lastTurn.tools,
+					sources: this.sources,
 					...(lastTurn.hydratedModelOutputTools !== undefined
 						? { hydratedModelOutputTools: lastTurn.hydratedModelOutputTools }
 						: {}),
@@ -667,6 +679,18 @@ export class Runtime {
 			releaseController: (controller) =>
 				this.lanes.releaseCompactController(conv.id, controller),
 		});
+		if (outcome.kind === "compacted") {
+			const compaction = this.deps.store.getCompaction(conv.id);
+			if (compaction !== null) {
+				this.sources.recordWrite(
+					"prompt",
+					`compaction:${conv.id}:${compaction.boundarySeq}`,
+					compaction.summary,
+					conv.id,
+				);
+			}
+		}
+		return outcome;
 	}
 
 	private withCause(done: TurnDone): TurnDone {
@@ -1076,6 +1100,8 @@ export class Runtime {
 			steerWaiting: () =>
 				steerGate.armed && this.lanes.claimablePending(convId, sink.delivery === "stream"),
 			contextFill: () => stepRules?.contextFill() ?? null,
+			sources: this.sources,
+			...(this.deps.policyOf === undefined ? {} : { policyOf: this.deps.policyOf }),
 		});
 		a.progress.authority = auth;
 		const tools = auth.tools;
@@ -1168,6 +1194,7 @@ export class Runtime {
 		const { convId, snapshot } = a;
 		const { step, tools } = seams;
 		const { entries } = snapshot;
+		const compaction = this.deps.store.getCompaction(convId);
 		const ctx: ViewContext = {
 			convId,
 			modelRef: stepModelRef(step),
@@ -1177,6 +1204,29 @@ export class Runtime {
 			keepProviderExecuted: !isClaudeStep(step) && step.keepProviderExecuted === true,
 			toolsInInput: !isClaudeStep(step) && step.toolsInInput === true,
 			skillRef: resolveSkillRef,
+			onSource: (kind, key, bytes) => {
+				const source = this.sources.lookup(kind, key, bytes);
+				if (source.trust === "untrusted") {
+					this.sources.markConversation(convId, [`${kind}:${key}`, ...source.origins]);
+				}
+			},
+			onSourceKey: (kind, key) => {
+				const source = this.sources.lookupKey(kind, key);
+				if (source.trust === "untrusted") {
+					this.sources.markConversation(convId, [`${kind}:${key}`, ...source.origins]);
+				}
+			},
+			markUntrustedInput: (origins) => this.sources.markConversation(convId, origins),
+			historyTrusted: (conversationId, seq) => this.sources.historyTrusted(conversationId, seq),
+			...(compaction !== null
+				? {
+						summarySource: {
+							id: compactionSummaryId(compaction.boundarySeq),
+							key: `compaction:${convId}:${compaction.boundarySeq}`,
+							bytes: compaction.summary,
+						},
+					}
+				: {}),
 		};
 		const toolHistory = this.deps.store.toolHistoryEntries(convId);
 		const changes = storedToolChanges(toolHistory, convId).map(({ change }) => change);
@@ -1347,6 +1397,7 @@ export class Runtime {
 							a.ownedInputSeqs.has(e.seq),
 					),
 			memoryEligibility: () => store.memoryEligibility(convId),
+			sources: this.sources,
 			steerMark: outcome.steerMark,
 			ownedInputSeqs: a.ownedInputSeqs,
 			admissionExchangeExcluded: a.admissionExchangeExcluded,

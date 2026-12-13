@@ -48,7 +48,7 @@ export function wake(
 	deps: WakeDeps,
 	address: WakeAddress,
 	text: string,
-	opts?: { dmTrigger?: "fire" | "current" },
+	opts?: { dmTrigger?: "fire" | "current"; origin?: string },
 ): boolean {
 	const delivery = deps.delivery;
 	if (delivery === undefined) {
@@ -75,6 +75,7 @@ export function wake(
 	}
 	const sink = delivery(conv);
 	try {
+		deps.runtime.markOutside(conv.id, [opts?.origin ?? "wake"]);
 		const admitted = deps.runtime.submit(conv, userMessage([{ type: "text", text }]), sink);
 		if (!admitted) {
 			log.warn("wake history only — runtime closed", { conversation: conv.id });
@@ -93,7 +94,13 @@ export function wake(
 
 // The bell fires when the queued turn lands, not at submission. A rejected
 // or failed submit stays retryable; a deleted row is the intentional drop.
-export function wakeApp(deps: WakeDeps, conversationId: string, text: string, kind?: "program"): boolean {
+export function wakeApp(
+	deps: WakeDeps,
+	conversationId: string,
+	text: string,
+	kind?: "program",
+	origin = "wake",
+): boolean {
 	if (!deps.runtime.accepting()) return false;
 	const destination = deps.store.appRollDestination(conversationId);
 	if (destination !== conversationId) {
@@ -108,6 +115,7 @@ export function wakeApp(deps: WakeDeps, conversationId: string, text: string, ki
 	}
 	const sink = deps.bell(conv);
 	try {
+		deps.runtime.markOutside(conv.id, [origin]);
 		const message = userMessage([{ type: "text", text }]);
 		if (kind === "program") message.parts.push({ type: HANDOVER_WORK_PART, data: [`program:${message.id}`] });
 		const admitted = deps.runtime.submit(conv, message, sink);
@@ -126,11 +134,16 @@ export function wakeApp(deps: WakeDeps, conversationId: string, text: string, ki
 	return true;
 }
 
-export function wakeTarget(deps: WakeDeps, target: ConversationTarget, text: string): boolean {
+export function wakeTarget(
+	deps: WakeDeps,
+	target: ConversationTarget,
+	text: string,
+	origin = "wake",
+): boolean {
 	const telegram = telegramAddressOf(target);
-	if (telegram !== null) return wake(deps, telegram, text);
+	if (telegram !== null) return wake(deps, telegram, text, { origin });
 	const appConversation = appConversationOf(target);
-	if (appConversation !== null) return wakeApp(deps, appConversation, text, "program");
+	if (appConversation !== null) return wakeApp(deps, appConversation, text, "program", origin);
 	log.error("program wake dropped — invalid target", { target });
 	return false;
 }

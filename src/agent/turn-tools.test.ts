@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentChildren } from "../agent-children.ts";
@@ -34,12 +34,13 @@ import { openPrograms, type ProgramsStore } from "../programs.ts";
 import { FencedError, Runtime, userMessage } from "../runtime.ts";
 
 import { openTurnJournal } from "../turn-journal.ts";
+import { openSources } from "../sources.ts";
 import type { Sandboxes } from "../sandboxes.ts";
 import { openWakeStore } from "../wake-store.ts";
 import { sdkScript } from "../testkit/turn-script-sdk.ts";
 import { claudeScript } from "../testkit/turn-script-claude.ts";
 import type { ScriptCall } from "../testkit/turn-script.ts";
-import { deferred, HeadlessSink, openTestStore, tmpDir, useHome, waitUntil } from "../testkit.ts";
+import { deferred, HeadlessSink, openTestSources, openTestStore, tmpDir, useHome, waitUntil } from "../testkit.ts";
 import { makeWakeDispatcher, type WakeDispatcher } from "../wake-dispatcher.ts";
 import { makeTurnTools, screenshotCapable, type TurnToolsDeps } from "./turn-tools.ts";
 import type { DelegateToolDeps } from "./tools/delegate.ts";
@@ -55,6 +56,15 @@ import { isHosted, type Tools } from "../tool.ts";
 import type { TaskSecrets } from "../task-secrets.ts";
 
 setLogFile(null);
+const sourceFixtureClosers: Array<() => void> = [];
+afterEach(() => {
+	for (const close of sourceFixtureClosers.splice(0)) close();
+});
+const testSourcesFor = (...conversationIds: string[]) => {
+	const fixture = openTestSources(conversationIds);
+	sourceFixtureClosers.push(fixture.close);
+	return fixture.sources;
+};
 
 const toolCall = (toolCallId: string, toolName: string, input: JSONObject) => ({
 	type: "tool-call" as const,
@@ -93,7 +103,7 @@ function fakeT3(agents: () => T3Thread[]) {
 	return { t3, sends };
 }
 
-describe("hosted web_search mount", () => {
+describe("hosted web_search remains unmounted", () => {
 	const cfgFor = (webSearch: "off" | "cached" | "live") =>
 		({
 			providers: {
@@ -116,16 +126,23 @@ describe("hosted web_search mount", () => {
 			mailbox?: TurnToolsDeps["mailbox"];
 			handovers?: TurnToolsDeps["handovers"];
 		},
-	) =>
-		makeTurnTools({
+	) => {
+		const selectedStore = options?.store ?? {
+			promptSnapshot: () => snapshot,
+			lastTurnTools: () => null,
+			fixedWorkdir: () => null,
+			bots: { membership: (id: string) => id === "app/bot-chat" ? { botId: "bot-1", mainOrdinal: 1 } : null, get: () => null },
+		} as unknown as ConversationStore;
+		const sourceFixture = "db" in selectedStore
+			? null
+			: openTestSources([conv.id]);
+		if (sourceFixture !== null) sourceFixtureClosers.push(sourceFixture.close);
+		const sources = sourceFixture?.sources ?? openSources(selectedStore.db);
+		return makeTurnTools({
 			configRef: { current: config, ttsDown: false },
 			auth: {} as unknown as AuthStore,
-			store: options?.store ?? {
-				promptSnapshot: () => snapshot,
-				lastTurnTools: () => null,
-				fixedWorkdir: () => null,
-				bots: { membership: (id: string) => id === "app/bot-chat" ? { botId: "bot-1", mainOrdinal: 1 } : null, get: () => null },
-			} as unknown as ConversationStore,
+			store: selectedStore,
+			sources,
 			notes: {} as unknown as NoteStore,
 			programs: {} as unknown as ProgramsStore,
 			...(options?.botProposals === undefined ? {} : { botProposals: options.botProposals }),
@@ -152,6 +169,7 @@ describe("hosted web_search mount", () => {
 			filterGuests: (_c, t) => t,
 			...(noteSkillWrite !== undefined ? { noteSkillWrite } : {}),
 		});
+	};
 
 	const conv = (model: string) =>
 		({ id: "dm:1", model, projectId: null, persona: "operator", agentType: null }) as unknown as Conversation;
@@ -172,7 +190,7 @@ describe("hosted web_search mount", () => {
 		});
 		const descriptions = {
 			bash: "Run a shell command in the deployment workspace — the fixed working directory shared by every conversation. Use `cd` inside the command to work elsewhere. Returns combined stdout/stderr and the exit code. For dependency health checks, run `../doctor --json`; diagnosis does not authorize repairs or restarts.",
-			fetch: "Fetch one URL and return readable text (head+tail window of ~15k chars by default; overflow is saved to disk and the footer names the read_file call to page through). Handles HTML, text-ish payloads, and PDFs — a PDF is saved and answered with its saved-file path. JavaScript-heavy sites that render nothing should go through the browser skill instead.",
+			fetch: "Fetch one URL and return readable text (head+tail window of ~15k chars by default; overflow is saved to disk and the footer names the read_file call to page through). Handles HTML, text-ish payloads, and PDFs — a PDF is saved and answered with its saved-file path. JavaScript-heavy sites that render nothing are not supported here.",
 			vision: "Ask a vision model a specific question about an image file and get a text answer. This is the only way to see an image's content — read_file cannot show images. Ask targeted questions ('what error does the dialog show?', 'which element is highlighted?'), and pass followUp=true to continue the previous thread about the same image.",
 		};
 		const old: Tools = {
@@ -487,15 +505,12 @@ describe("hosted web_search mount", () => {
 		}
 	});
 
-	test("codex+live/cached mounts web_search, search absent; off and non-codex keep local search", () => {
-		for (const mode of ["live", "cached"] as const) {
+	test("codex and non-codex conversations keep local search without hosted search", () => {
+		for (const mode of ["live", "cached", "off"] as const) {
 			const t = rigTools(cfgFor(mode), conv("codex/gpt-6.1-sol"))(conv("codex/gpt-6.1-sol"));
-			expect("web_search" in t).toBe(true);
-			expect("search" in t).toBe(false);
+			expect("web_search" in t).toBe(false);
+			expect("search" in t).toBe(true);
 		}
-		const off = rigTools(cfgFor("off"), conv("codex/gpt-6.1-sol"))(conv("codex/gpt-6.1-sol"));
-		expect("web_search" in off).toBe(false);
-		expect("search" in off).toBe(true);
 		const other = rigTools(cfgFor("live"), conv("zai/glm-5.3"))(conv("zai/glm-5.3"));
 		expect("web_search" in other).toBe(false);
 		expect("search" in other).toBe(true);
@@ -652,6 +667,7 @@ describe("agent tool mount", () => {
 			configRef: { current: {} as Config, ttsDown: false },
 			auth: {} as unknown as AuthStore,
 			store,
+			sources: testSourcesFor(parentConv.id, childConv.id),
 			notes: {} as unknown as NoteStore,
 			programs: {} as unknown as ProgramsStore,
 			memory: null,
@@ -750,6 +766,7 @@ describe("computer child mount", () => {
 			// screenshot capability gate fails closed (issue #606).
 			configRef: { current: { providers: {} } as Config, ttsDown: false },
 			auth: {} as unknown as AuthStore,
+			sources: testSourcesFor(computerConv.id, parentConv.id),
 			store: {
 				promptSnapshot: () => null,
 				lastTurnTools: () => null,

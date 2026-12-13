@@ -23,6 +23,7 @@ import { Reviewer } from "../reviewer.ts";
 import type { ForcedKind } from "./state.ts";
 import type { DisplaySink } from "./attempt-recorder.ts";
 import { emitChunk, type LiveChunks, type WireMember } from "./stream.ts";
+import type { SourceStore } from "../sources.ts";
 
 const DEFIANCE_NOTE: Record<ForcedKind, string> = {
 	repeat:
@@ -57,6 +58,7 @@ export interface LandDeps {
 		},
 	): void;
 	memory: MemoryTurnDeps | undefined;
+	sources?: SourceStore;
 	steerMark: number;
 	ownedInputSeqs: ReadonlySet<number>;
 	admissionExchangeExcluded?: boolean;
@@ -127,6 +129,7 @@ export function landAttempt(deps: LandDeps): LandedAttempt {
 					finalAnchor,
 					finalSource,
 					reply,
+					deps.sources,
 				);
 		if (exchangeExcluded) {
 			log.info("memory retention refused — exchange consumed an excluded event", {
@@ -181,6 +184,7 @@ export function retentionOpt(
 	anchorSeq: number | null,
 	source: RetentionSource,
 	responseMessage: Message,
+	sources?: SourceStore,
 ): { target: string; document: MemoryDocument } | null {
 	if (!memory || anchorSeq === null || memoryExcluded) return null;
 	if (source.program) {
@@ -237,6 +241,7 @@ export function retentionOpt(
 		});
 		return null;
 	}
+	sources?.recordWrite("memory", doc.id, doc.content, conv.id);
 	return { target: memory.client.target, document: doc };
 }
 

@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { HindsightClient } from "../../memory/hindsight.ts";
 import { REFLECTION_LIMITS } from "../../memory/policy.ts";
+import { openSources } from "../../sources.ts";
 import { type MemoryReflectDeps, memoryReflectTool } from "./memory-reflect.ts";
 
 const servers: ReturnType<typeof Bun.serve>[] = [];
@@ -45,6 +47,50 @@ const evidence = {
 };
 
 describe("memory_reflect", () => {
+	test("reflection facts use their retained document ids for provenance", async () => {
+		const db = new Database(":memory:");
+		db.run(`CREATE TABLE conversations (
+			id TEXT PRIMARY KEY, outside_mark_seq INTEGER, outside_mark_origins TEXT,
+			sources_tracked INTEGER NOT NULL DEFAULT 1
+		)`);
+		db.run("CREATE TABLE events (conversation_id TEXT, seq INTEGER)");
+		const sources = openSources(db);
+		sources.recordReviewed("memory", "doc-1", "retained bytes");
+		const client = served(() => Response.json({
+			text: "Grounded synthesis.",
+			based_on: {
+				memories: [{ id: "fact-1", document_id: "doc-1", text: "retained bytes" }],
+				mental_models: [],
+				directives: [],
+			},
+		}));
+		const observed: { trust: string; origins: string[] }[] = [];
+		const tool = memoryReflectTool({ ...deps(client), sources });
+		try {
+			await tool.execute({ query: "why?" }, {
+				toolCallId: "reflect",
+				noteRead: (source) => observed.push(source),
+			});
+			expect(observed).toEqual([{ trust: "trusted", origins: ["operator-review"] }]);
+			const unknownClient = served(() => Response.json({
+				text: "Untracked synthesis.",
+				based_on: {
+					memories: [{ id: "fact-2", text: "no lineage" }],
+					mental_models: [],
+					directives: [],
+				},
+			}));
+			const unknown: { trust: string; origins: string[] }[] = [];
+			await memoryReflectTool({ ...deps(unknownClient), sources }).execute({ query: "why?" }, {
+				toolCallId: "reflect-unknown",
+				noteRead: (source) => unknown.push(source),
+			});
+			expect(unknown).toEqual([{ trust: "untrusted", origins: ["unknown"] }]);
+		} finally {
+			db.close();
+		}
+	});
+
 	test("oversized synthesis is omitted explicitly without discarding dated evidence", async () => {
 		const client = served(() => Response.json({ ...evidence, text: "x".repeat(40_000) }));
 		for (const bound of [1, 4096]) {

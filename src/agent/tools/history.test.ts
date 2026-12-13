@@ -7,6 +7,8 @@ import { z } from "zod";
 import { excerpt, historyInputSchema, historySearchTool } from "./history.ts";
 import { tmpDb } from "../../testkit.ts";
 import { fenceUntrusted } from "./web.ts";
+import { openSources } from "../../sources.ts";
+import { fenceTools } from "../../turn/tool-fence.ts";
 
 const exec = (t: ReturnType<typeof historySearchTool>, input: unknown) =>
 	// the tool's execute is the boundary under test
@@ -63,6 +65,38 @@ describe("history_search tool", () => {
 		expect(out).toContain("pineapple");
 		expect(out).toContain('action="context"');
 		store.close();
+	});
+	test("a hit in legacy history marks the searching conversation", async () => {
+		const store = openStore(tmpDb("goblin-history-source-"));
+		try {
+			const searcher = store.resolve({ kind: "dm", chatId: 81 }, "/w");
+			const legacy = store.resolve({ kind: "dm", chatId: 82 }, "/w");
+			store.append(legacy.id, [msg("legacy evidence marker from an old chat")]);
+			store.db.run("UPDATE conversations SET sources_tracked = 0 WHERE id = ?", [legacy.id]);
+			const sources = openSources(store.db);
+			const tool = historySearchTool({
+				...deps(store, false, searcher.id),
+				historyTrusted: (conversationId, seq) => sources.historyTrusted(conversationId, seq),
+			});
+			const tools = fenceTools({
+				tools: { history_search: tool },
+				convId: searcher.id,
+				epoch: 1,
+				journal: undefined,
+				checkAuthority: () => {},
+				sources,
+			});
+			const historySearch = tools.history_search!;
+			if (!("execute" in historySearch)) throw new Error("history_search is not executable");
+			const result = await historySearch.execute(
+				{ action: "search", query: "legacy evidence marker" },
+				{ toolCallId: "history-legacy" },
+			);
+			expect(result).toContain(legacy.id);
+			expect(sources.isMarked(searcher.id)).toBe(true);
+		} finally {
+			store.close();
+		}
 	});
 
 	test("empty is an answer, not an error", async () => {

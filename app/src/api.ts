@@ -293,8 +293,8 @@ export async function requestMeta<T>(
 			version: res.headers.get(APP_LIVE_VERSION_HEADER),
 		};
 	}
-	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- callers without a schema ride the server-owned wire types imported from src/http/app-wire.ts; the note and chat boundaries pass schemas
 	return {
+		// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- callers without a schema ride the server-owned wire types imported from src/http/app-wire.ts; the note and chat boundaries pass schemas
 		data: raw as T,
 		etag: res.headers.get("etag"),
 		version: res.headers.get(APP_LIVE_VERSION_HEADER),

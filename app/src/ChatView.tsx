@@ -141,8 +141,8 @@ export function parseDequeueParts(value: unknown): UIMessage["parts"] {
 
 const conversationEventSchema = z.union([
   z.looseObject({ type: z.literal("state"), live: z.literal(false) }),
-  z.looseObject({ type: z.literal("state"), live: z.literal(true), elapsedMs: z.number() }),
-  z.looseObject({ type: z.literal("turn-start"), elapsedMs: z.number() }),
+  z.looseObject({ type: z.literal("state"), live: z.literal(true), elapsedMs: z.number().catch(0) }),
+  z.looseObject({ type: z.literal("turn-start"), elapsedMs: z.number().catch(0) }),
   z.looseObject({ type: z.literal("turn-end") }),
   z.looseObject({ type: z.literal("history") }),
   z.looseObject({ type: z.literal("pending") }),
@@ -635,11 +635,11 @@ function Chat({
       headers: token === null ? {} : { authorization: `Bearer ${token}` },
       ...(nativePush
         ? {
+            // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the wrapper only merges the abort scope signal into the caller's init; DefaultChatTransport requires the full fetch type
             fetch: ((input: RequestInfo | URL, init?: RequestInit) => {
               const signals = [streamScope.current.signal];
               if (init?.signal != null) signals.push(init.signal);
               return fetch(input, { ...init, signal: AbortSignal.any(signals) });
-              // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the wrapper only merges the abort scope signal into the caller's init; DefaultChatTransport requires the full fetch type
             }) as typeof fetch,
           }
         : {}),

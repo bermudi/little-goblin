@@ -144,7 +144,6 @@ async function waitForPageTarget(channel: BrowserChannel, signal?: AbortSignal):
 		unsubscribe();
 		return late;
 	}
-	const attachResponse = channel.send("Target.attachToTarget", { targetId: target.targetId, flatten: true });
 	try {
 		return await new Promise<z.infer<typeof attachedTarget>>((resolve, reject) => {
 			let expectedSessionId: string | undefined;
@@ -175,6 +174,7 @@ async function waitForPageTarget(channel: BrowserChannel, signal?: AbortSignal):
 				onAbort();
 				return;
 			}
+			const attachResponse = channel.send("Target.attachToTarget", { targetId: target.targetId, flatten: true });
 			void attachResponse.then((result) => {
 				const parsed = z.object({ sessionId: z.string().min(1) }).safeParse(result);
 				if (!parsed.success) {

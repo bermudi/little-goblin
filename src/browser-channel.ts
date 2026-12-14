@@ -95,6 +95,7 @@ export type ExactDocumentBound = {
 export type DocumentBound = {
 	allowedOrigin?: string;
 	exact?: readonly ExactDocumentBound[];
+	secrets?: readonly string[];
 };
 export type RequestDecision = { allow: true } | { allow: false; reason: string };
 export type TakeoverEvent = { origin: string; method: string; resourceType: string; reason: string };
@@ -152,6 +153,9 @@ export function decideRequest(
 	const hasOrigin = bound.allowedOrigin !== undefined;
 	const hasExact = bound.exact !== undefined;
 	if (!hasOrigin && !hasExact) return { allow: false, reason: "document has no active bound" };
+	if (request.frame === "top" && urlCarriesSecret(request.url, bound.secrets ?? [])) {
+		return { allow: false, reason: "the form would send the password in the page address" };
+	}
 	if (hasOrigin && safeOrigin(request.url) !== bound.allowedOrigin) {
 		return { allow: false, reason: "document is outside the reviewed origin" };
 	}
@@ -352,6 +356,7 @@ export function armRequestBound(
 	let bound: DocumentBound = {
 		...(initialBound.allowedOrigin === undefined ? {} : { allowedOrigin: initialBound.allowedOrigin }),
 		...(initialBound.exact === undefined ? {} : { exact: [...initialBound.exact] }),
+		...(initialBound.secrets === undefined ? {} : { secrets: [...initialBound.secrets] }),
 	};
 	let active = true;
 	const armedTargets = new Map<string, { targetType: string; topFrameId?: string }>();
@@ -596,9 +601,11 @@ export function armRequestBound(
 				return;
 			}
 			if (pinnedOrigin === undefined && next.allowedOrigin !== undefined) pinnedOrigin = next.allowedOrigin;
+			const secrets = next.secrets ?? bound.secrets;
 			bound = {
 				...(pinnedOrigin === undefined ? {} : { allowedOrigin: pinnedOrigin }),
 				...(next.exact === undefined ? {} : { exact: [...next.exact] }),
+				...(secrets === undefined || secrets.length === 0 ? {} : { secrets: [...secrets] }),
 			};
 		},
 		takeover(event) { disarm(event); },
@@ -748,6 +755,22 @@ export async function launchBrowserTarget(
 
 function safeOrigin(value: string): string {
 	try { return new URL(value).origin; } catch { return "unknown"; }
+}
+
+function urlCarriesSecret(value: string, secrets: readonly string[]): boolean {
+	let parsed: URL | undefined;
+	try {
+		parsed = new URL(value);
+	} catch {
+		parsed = undefined;
+	}
+	const values = parsed === undefined ? [] : [...parsed.searchParams.values()];
+	for (const secret of secrets) {
+		if (secret.length === 0) continue;
+		if (value.includes(secret) || value.includes(encodeURIComponent(secret))) return true;
+		if (values.some((entry) => entry === secret)) return true;
+	}
+	return false;
 }
 
 type AttributeMap = Map<string, string>;
@@ -1128,6 +1151,7 @@ export async function fillAndSubmit(
 		if (sessionId !== binding.sessionId || !binding.requestBound.isActive() || !binding.requestBound.isTopLevelPage(sessionId)) {
 			return handoverForm(binding, "form session is not a top-level page");
 		}
+		binding.requestBound.setBound({ allowedOrigin: binding.allowedOrigin, secrets: [values.password] });
 		const requireCurrentForm = async (): Promise<{
 			usernameNodeId: number;
 			passwordNodeId: number;
@@ -1221,7 +1245,7 @@ export async function fillAndSubmit(
 		}, sessionId);
 		if (!binding.requestBound.isActive() || observedTakeover) {
 			await channel.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 }, sessionId);
-			return handoverForm(binding, "document navigation was denied during form submission");
+			return handoverForm(binding, observedTakeover?.reason ?? "document navigation was denied during form submission");
 		}
 		await channel.send("Input.dispatchKeyEvent", {
 			type: "char",
@@ -1238,7 +1262,8 @@ export async function fillAndSubmit(
 		}, sessionId);
 		const settled = submissionResult(await submission.settled());
 		if (settled.status !== "submitted" || observedTakeover) {
-			return handoverForm(binding, settled.status === "handover" ? settled.reason : "document navigation was denied during form submission");
+			return handoverForm(binding, observedTakeover?.reason ??
+				(settled.status === "handover" ? settled.reason : "document navigation was denied during form submission"));
 		}
 		log.info("browser form submitted", { allowedOrigin: binding.allowedOrigin });
 		return settled;
@@ -1262,12 +1287,17 @@ export async function fillAndSubmitOneField(
 	binding: OneFieldFormBinding,
 	value: string,
 ): Promise<FillAndSubmitResult> {
+	let observedTakeover: TakeoverEvent | undefined;
+	const unsubscribeDecision = binding.requestBound.onDecision((outcome) => {
+		if (outcome.kind === "takeover") observedTakeover = outcome.event;
+	});
 	try {
 		if (sessionId !== binding.sessionId || !binding.requestBound.isActive() ||
 			!binding.requestBound.isTopLevelPage(sessionId) ||
 			!(await bindingIdentityMatches(channel, sessionId, binding))) {
 			return { status: "handover", reason: "reviewed code form identity or origin changed" };
 		}
+		binding.requestBound.setBound({ allowedOrigin: binding.allowedOrigin, secrets: [value] });
 		const document = domDocument.parse(await channel.send("DOM.getDocument", { depth: 0, pierce: true }, sessionId)).root;
 		const field = await channel.send("DOM.describeNode", {
 			backendNodeId: binding.fieldBackendNodeId,
@@ -1321,7 +1351,10 @@ export async function fillAndSubmitOneField(
 			windowsVirtualKeyCode: 13,
 		}, sessionId);
 		const settled = submissionResult(await submission.settled());
-		if (settled.status === "submitted") log.info("browser code form submitted", { allowedOrigin: binding.allowedOrigin });
+		if (settled.status !== "submitted" || observedTakeover) {
+			return { status: "handover", reason: observedTakeover?.reason ?? (settled.status === "handover" ? settled.reason : "document navigation was denied during form submission") };
+		}
+		log.info("browser code form submitted", { allowedOrigin: binding.allowedOrigin });
 		return settled;
 	} catch {
 		binding.requestBound.takeover({
@@ -1331,5 +1364,7 @@ export async function fillAndSubmitOneField(
 			reason: "browser code form operation failed",
 		});
 		throw new Error("browser code form operation failed");
+	} finally {
+		unsubscribeDecision();
 	}
 }

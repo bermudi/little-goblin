@@ -234,6 +234,30 @@ async function reviewPage(
 const values = { username: "test-user", password: "test-password" };
 
 describe("decideRequest", () => {
+	test("denies a top-level document whose URL carries a filled secret", () => {
+		const secret = "s3cret pass+7f3a";
+		const bound: DocumentBound = { allowedOrigin: origin, secrets: [secret, "482915"] };
+		const request = (method: string, url: string) => ({ method, url, resourceType: "Document", frame: "top" as const });
+		expect(decideRequest(request("GET", `https://site.test/auth?password=${encodeURIComponent(secret)}`), bound)).toEqual({
+			allow: false,
+			reason: "the form would send the password in the page address",
+		});
+		expect(decideRequest(request("GET", `https://site.test/auth/s3cret%20pass%2B7f3a`), bound)).toEqual({
+			allow: false,
+			reason: "the form would send the password in the page address",
+		});
+		expect(decideRequest(request("GET", "https://site.test/auth?code=482915"), bound)).toEqual({
+			allow: false,
+			reason: "the form would send the password in the page address",
+		});
+		expect(decideRequest(request("POST", "https://site.test/auth"), bound)).toEqual({ allow: true });
+		expect(decideRequest(request("POST", `https://site.test/auth?password=${encodeURIComponent(secret)}`), bound)).toEqual({
+			allow: false,
+			reason: "the form would send the password in the page address",
+		});
+		expect(decideRequest(request("GET", `https://site.test/auth?user=test-user`), bound)).toEqual({ allow: true });
+	});
+
 	test("requires every active document bound", () => {
 		const cases: Array<{ name: string; request: typeof pageRequest; bound: DocumentBound; allow: boolean }> = [
 			{ name: "exact step before sign-in", request: pageRequest, bound: { exact: [{ method: "GET", url: pageUrl, frame: "top" }] }, allow: true },
@@ -471,6 +495,31 @@ describe("BrowserChannel", () => {
 		expect(binding.baseURL).toBe("https://site.test/account/forms/");
 		expect(binding.actionUrl).toBe("https://site.test/account/auth");
 		expect(binding.allowedOrigin).toBe(origin);
+		guard.close();
+		channel.close();
+	});
+
+	test("hands over when a native GET submission puts the password in the URL", async () => {
+		const peer = formTransport({
+			formMethod: "get",
+			submitMethod: "GET",
+			submitUrl: "https://site.test/auth?user=test-user&password=test-password",
+		});
+		const channel = new BrowserChannel(peer);
+		const takeovers: unknown[] = [];
+		const guard = await armFormPage(channel, peer, takeovers);
+		const binding = await reviewPage(channel, guard);
+		const result = await fillAndSubmit(channel, "page-session", binding, values);
+		expect(result.status).toBe("handover");
+		expect(peer.sent.filter((request) => request.method === "Fetch.failRequest")).toHaveLength(1);
+		expect(peer.sent.filter((request) => request.method === "Fetch.continueRequest")).toHaveLength(0);
+		expect(takeovers).toContainEqual({
+			origin,
+			method: "GET",
+			resourceType: "Document",
+			reason: "the form would send the password in the page address",
+		});
+		expect(guard.isActive()).toBe(false);
 		guard.close();
 		channel.close();
 	});

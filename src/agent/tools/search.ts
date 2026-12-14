@@ -5,6 +5,7 @@ import type { Config } from "../../config-schema.ts";
 import { log } from "../../log.ts";
 import { clampChars, fetchOk, fenceUntrusted, postJson, readJson, readTextCapped, renderHits, str, ProviderError } from './web.ts';
 import type { SearchHit, WebToolDeps } from './web.ts';
+import { errorMessage, isObject } from "../../narrow.ts";
 
 const TIMEOUT_MS = 15_000;
 const DDG_HTML_CAP = 8 * 1024 * 1024;
@@ -70,7 +71,7 @@ const braveSearch: SearchAdapter = async (opts) => {
 	if (!body.success)
 		throw new ProviderError("brave", "invalid search response (missing web.results)");
 	return {
-		hits: body.data.web.results.slice(0, opts.count).map(toHit("description")),
+		hits: body.data.web.results.slice(0, opts.count).flatMap(toHit("description")),
 		status,
 	};
 };
@@ -83,14 +84,14 @@ const exaSearch: SearchAdapter = async (opts) => {
 		{ query: opts.query, numResults: opts.count, contents: { highlights: true } },
 		TIMEOUT_MS,
 	);
-	const rows = (data as { results?: unknown[] }).results ?? [];
+	const rows = searchRows(data, "exa", "results");
 	return {
-		hits: rows.map((r) => {
-			const row = r as Record<string, unknown>;
-			const highlights = Array.isArray(row.highlights)
-				? row.highlights.filter((h): h is string => typeof h === "string")
+		hits: rows.flatMap((r) => {
+			if (!isObject(r)) return [];
+			const highlights = Array.isArray(r.highlights)
+				? r.highlights.filter((h): h is string => typeof h === "string")
 				: [];
-			return { title: str(row.title), url: str(row.url), snippet: highlights.join(" ") };
+			return [{ title: str(r.title), url: str(r.url), snippet: highlights.join(" ") }];
 		}),
 		status,
 	};
@@ -102,9 +103,9 @@ const jinaSearch: SearchAdapter = async (opts) => {
 		Accept: "application/json",
 		...bearer(opts.key),
 	});
-	const rows = (data as { data?: unknown[] }).data;
+	const rows = searchRows(data, "jina", "data");
 	return {
-		hits: (Array.isArray(rows) ? rows : []).slice(0, opts.count).map(toHit("description")),
+		hits: rows.slice(0, opts.count).flatMap(toHit("description")),
 		status,
 	};
 };
@@ -122,8 +123,8 @@ const tavilySearch: SearchAdapter = async (opts) => {
 		},
 		TIMEOUT_MS,
 	);
-	const rows = (data as { results?: unknown[] }).results ?? [];
-	return { hits: rows.map(toHit("content")), status };
+	const rows = searchRows(data, "tavily", "results");
+	return { hits: rows.flatMap(toHit("content")), status };
 };
 
 const firecrawlSearch: SearchAdapter = async (opts) => {
@@ -137,11 +138,20 @@ const firecrawlSearch: SearchAdapter = async (opts) => {
 		},
 		TIMEOUT_MS,
 	);
-	const body = data as { success?: boolean; search?: unknown[]; error?: string };
-	if (body.success === false) {
-		throw new ProviderError("firecrawl", str(body.error) || "search failed");
+	const body = z
+		.object({
+			success: z.boolean().optional(),
+			search: z.array(z.unknown()).optional(),
+			error: z.string().optional(),
+		})
+		.safeParse(data);
+	if (!body.success) {
+		throw new ProviderError("firecrawl", z.prettifyError(body.error));
 	}
-	return { hits: (body.search ?? []).map(toHit("description")), status };
+	if (body.data.success === false) {
+		throw new ProviderError("firecrawl", body.data.error ?? "search failed");
+	}
+	return { hits: (body.data.search ?? []).flatMap(toHit("description")), status };
 };
 
 const parallelSearch: SearchAdapter = async (opts) => {
@@ -156,14 +166,14 @@ const parallelSearch: SearchAdapter = async (opts) => {
 		},
 		TIMEOUT_MS,
 	);
-	const rows = (data as { results?: unknown[] }).results ?? [];
+	const rows = searchRows(data, "parallel", "results");
 	return {
-		hits: rows.slice(0, opts.count).map((r) => {
-			const row = r as Record<string, unknown>;
-			const excerpts = Array.isArray(row.excerpts)
-				? row.excerpts.filter((e): e is string => typeof e === "string")
+		hits: rows.slice(0, opts.count).flatMap((r) => {
+			if (!isObject(r)) return [];
+			const excerpts = Array.isArray(r.excerpts)
+				? r.excerpts.filter((e): e is string => typeof e === "string")
 				: [];
-			return { title: str(row.title), url: str(row.url), snippet: excerpts.join(" ") };
+			return [{ title: str(r.title), url: str(r.url), snippet: excerpts.join(" ") }];
 		}),
 		status,
 	};
@@ -213,10 +223,18 @@ const ddgSearch: SearchAdapter = async (opts) => {
 	return { hits, status };
 };
 
+function searchRows(data: unknown, provider: string, key: string): unknown[] {
+	const parsed = z.object({ [key]: z.array(z.unknown()) }).safeParse(data);
+	if (!parsed.success) {
+		throw new ProviderError(provider, `invalid search response (${z.prettifyError(parsed.error)})`);
+	}
+	return parsed.data[key] ?? [];
+}
+
 function toHit(snippetField: string) {
-	return (row: unknown): SearchHit => {
-		const rec = row as Record<string, unknown>;
-		return { title: str(rec.title), url: str(rec.url), snippet: str(rec[snippetField]) };
+	return (row: unknown): SearchHit[] => {
+		if (!isObject(row)) return [];
+		return [{ title: str(row.title), url: str(row.url), snippet: str(row[snippetField]) }];
 	};
 }
 
@@ -299,7 +317,7 @@ export async function runSearchChain(
 			const { hits, status } = await ADAPTERS[entry.kind]({ ...opts, key });
 			return { hits, status, servedBy: entry.kind, failures };
 		} catch (err) {
-			const raw = (err as Error).message;
+			const raw = errorMessage(err);
 			const error = raw.startsWith(`${entry.kind}:`) ? raw : `${entry.kind}: ${raw}`;
 			failures.push({ provider: entry.kind, error });
 			log.warn("web search failed", err, {

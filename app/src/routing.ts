@@ -123,19 +123,21 @@ export interface BrowserNavigation {
 
 // Native keys also identify entries created before we started tagging history.
 // DOM typings don't yet expose Window.navigation.
+function isBrowserNavigation(value: unknown): value is BrowserNavigation {
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		"traverseTo" in value &&
+		typeof value.traverseTo === "function" &&
+		"currentEntry" in value &&
+		typeof value.currentEntry === "object" &&
+		value.currentEntry !== null &&
+		"key" in value.currentEntry &&
+		typeof value.currentEntry.key === "string"
+	);
+}
+
 export function browserNavigation(): BrowserNavigation | null {
 	const value: unknown = Reflect.get(window, "navigation");
-	if (
-		typeof value !== "object" ||
-		value === null ||
-		!("traverseTo" in value) ||
-		typeof value.traverseTo !== "function" ||
-		!("currentEntry" in value) ||
-		typeof value.currentEntry !== "object" ||
-		value.currentEntry === null ||
-		!("key" in value.currentEntry) ||
-		typeof value.currentEntry.key !== "string"
-	)
-		return null;
-	return value as BrowserNavigation;
+	return isBrowserNavigation(value) ? value : null;
 }

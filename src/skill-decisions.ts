@@ -6,6 +6,7 @@ import { log } from "./log.ts";
 import { stagingRoot } from "./reviewer-staging.ts";
 import type { SkillSourceRow } from "./skill-provenance.ts";
 import { fileWithin } from "./stateview.ts";
+import { isErrno } from "./errno.ts";
 
 export type SkillAction = "install" | "discard";
 
@@ -39,9 +40,8 @@ function permissionRefusal<T>(
 	try {
 		return run();
 	} catch (err) {
-		const e = err as NodeJS.ErrnoException;
-		if (e.code !== "EACCES" && e.code !== "EPERM") throw err;
-		const path = refusedPath(e);
+		if (!isErrno(err) || (err.code !== "EACCES" && err.code !== "EPERM")) throw err;
+		const path = refusedPath(err);
 		const shown = path === null ? skill : (fileWithin(dirs.filter((dir) => dir !== path), path) ?? path);
 		return {
 			ok: false,
@@ -105,7 +105,7 @@ function moveInstall(
 	} catch (err) {
 		// Only absence is "gone" — permission or I/O failures are real
 		// filesystem state and must surface, not be reported as gone.
-		if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+		if (!isErrno(err) || err.code !== "ENOENT") throw err;
 		return { ok: false, reason: "gone" };
 	}
 	if (proposedStats.isSymbolicLink()) return { ok: false, reason: "proposal dir is a symlink" };
@@ -116,7 +116,7 @@ function moveInstall(
 	} catch (err) {
 		// Live copy not there at all — plain move. Anything but ENOENT
 		// (an unreadable skills dir) is not "not there" — propagate.
-		if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+		if (!isErrno(err) || err.code !== "ENOENT") throw err;
 	}
 	if (targetStats?.isSymbolicLink()) return { ok: false, reason: "live skill is a symlink" };
 	mkdirSync(deps.skillsDir, { recursive: true });
@@ -178,7 +178,7 @@ function moveDiscard(
 	try {
 		stats = lstatSync(proposed);
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+		if (!isErrno(err) || err.code !== "ENOENT") throw err;
 		return { ok: false, reason: "gone" };
 	}
 	if (stats.isSymbolicLink()) return { ok: false, reason: "proposal dir is a symlink" };
@@ -187,7 +187,7 @@ function moveDiscard(
 	try {
 		rootStats = lstatSync(root);
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+		if (!isErrno(err) || err.code !== "ENOENT") throw err;
 		mkdirSync(root, { recursive: true });
 	}
 	if (rootStats?.isSymbolicLink()) return { ok: false, reason: "skills-discarded is a symlink" };
@@ -201,7 +201,7 @@ function moveDiscard(
 		lstatSync(target);
 		return { ok: false, reason: "discard target exists" };
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+		if (!isErrno(err) || err.code !== "ENOENT") throw err;
 	}
 	renameSync(proposed, target);
 	return { ok: true, keptAs };
@@ -220,7 +220,7 @@ export function proposalFingerprint(proposedDir: string, skill: string): string 
 	try {
 		stats = lstatSync(root);
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+		if (!isErrno(err) || err.code !== "ENOENT") throw err;
 		return null;
 	}
 	if (stats.isSymbolicLink() || !stats.isDirectory()) return null;

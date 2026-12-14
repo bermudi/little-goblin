@@ -17,6 +17,7 @@ import {
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { durableWriteBytesInDirectory } from "./durable.ts";
 import { writeThroughTarget } from "./agent/tools/paths.ts";
+import { isErrno } from "./errno.ts";
 
 export const BOX_FILE_MAX_BYTES = 100 * 1024 * 1024;
 
@@ -66,7 +67,7 @@ export function resolveImport(
 	try {
 		real = realpathSync(resolved);
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+		if (isErrno(err) && err.code === "ENOENT") {
 			return { error: `source not found: ${from}`, code: "not-found" };
 		}
 		throw err;
@@ -151,7 +152,7 @@ function resolveExportDir(workspace: string, relDir: string): BoxPathResult {
 			lstatSync(anchor);
 			break;
 		} catch (err) {
-			if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+			if (!isErrno(err) || err.code !== "ENOENT") throw err;
 			anchor = dirname(anchor);
 		}
 	}
@@ -223,7 +224,7 @@ export function writeExportBytes(
 	try {
 		fd = openSync(parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
 	} catch (err) {
-		const code = (err as NodeJS.ErrnoException).code;
+		const code = isErrno(err) ? err.code : undefined;
 		if (code === "ENOENT" || code === "ENOTDIR" || code === "ELOOP") {
 			return {
 				error: `refused: ${rel}'s directory is no longer a contained directory (${code})`,
@@ -248,7 +249,7 @@ export function writeExportBytes(
 			try {
 				leafIsSymlink = lstatSync(pinnedLeaf).isSymbolicLink();
 			} catch (err) {
-				if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+				if (!isErrno(err) || err.code !== "ENOENT") throw err;
 			}
 			if (leafIsSymlink) {
 				const target = realpathSync(pinnedLeaf);
@@ -278,7 +279,7 @@ export function writeExportBytes(
 		} catch (err) {
 			// A create-only write losing the race is a verdict, not a
 			// failure — the caller retries on the next numbered name.
-			if (opts?.exclusive === true && (err as NodeJS.ErrnoException).code === "EEXIST") {
+			if (opts?.exclusive === true && isErrno(err) && err.code === "EEXIST") {
 				return { error: `destination exists: ${rel}`, exists: true };
 			}
 			throw err;

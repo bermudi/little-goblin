@@ -1,6 +1,7 @@
 import type { AuthStore } from "../../auth.ts";
 import type { Config } from "../../config-schema.ts";
 import { log } from "../../log.ts";
+import { errorMessage } from "../../narrow.ts";
 
 export interface WebToolDeps {
 	configRef: { current: Config };
@@ -66,7 +67,7 @@ export async function fetchOk(
 	try {
 		res = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
 	} catch (err) {
-		throw new ProviderError(provider, `request failed — ${(err as Error).message}`);
+		throw new ProviderError(provider, `request failed — ${errorMessage(err)}`);
 	}
 	if (!res.ok) {
 		let text = "";
@@ -124,7 +125,7 @@ export async function readJson(
 	try {
 		data = JSON.parse(text) as unknown;
 	} catch (err) {
-		throw new ProviderError(provider, `non-JSON response — ${(err as Error).message}`);
+		throw new ProviderError(provider, `non-JSON response — ${errorMessage(err)}`);
 	}
 	return { data, bytes: Buffer.byteLength(text) };
 }

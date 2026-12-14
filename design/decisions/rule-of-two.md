@@ -387,6 +387,8 @@ the conversation and time that wrote it.
   has a new hash and is untrusted again. Nothing is trusted at launch,
   and an approved write never adds trust. Trusting prompt inputs does
   not clear other untrusted inputs or an existing chat's mark.
+  The Settings → Prompt review screen also lists agent type files, since
+  each one supplies a child's prompt.
 
 ### Action requests
 

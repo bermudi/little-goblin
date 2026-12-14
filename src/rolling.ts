@@ -10,6 +10,7 @@ import { log } from "./log.ts";
 import type { Runtime } from "./runtime.ts";
 import { after } from './timing.ts';
 import type { Timer } from './timing.ts';
+import { isObject } from "./narrow.ts";
 
 
 // Telegram: private chat ids are positive, group ids negative.
@@ -162,12 +163,8 @@ function elapsedMs(deps: RollDeps, conv: Conversation): number {
 
 // Head-cut — the state carries the shape of the exchange, not a transcript.
 export function projectRollText(parts: readonly Message["parts"][number][]): string {
-	const refOf = (part: Message["parts"][number]) => {
-		const data = (part as { data?: unknown }).data;
-		return typeof data === "object" && data !== null
-			? (data as { transcript?: unknown; mediaType?: unknown; filename?: unknown })
-			: null;
-	};
+	const refOf = (part: Extract<Message["parts"][number], { type: `data-${string}` }>) =>
+		isObject(part.data) ? part.data : null;
 	if (hasInlineParts(parts)) {
 		const out = [proseOf(parts)];
 		for (const part of parts) {
@@ -214,6 +211,7 @@ export function checkState(history: Message[], gapMinutes: number, burstText: st
 	let user = "";
 	let assistant = "";
 	for (let i = history.length - 1; i >= 0 && (user === "" || assistant === ""); i--) {
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- i counts down from history.length - 1 to 0
 		const m = history[i]!;
 		if (m.role === "user" && user === "") user = projectRollText(m.parts);
 		if (m.role === "assistant" && assistant === "") assistant = projectRollText(m.parts);

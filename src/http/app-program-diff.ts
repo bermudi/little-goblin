@@ -4,6 +4,7 @@
 
 import { diffLines } from "../line-diff.ts";
 import type { AppProgramCandidate, AppProgramChange } from "./app-wire.ts";
+import { typedKeys } from "../narrow.ts";
 
 const CONTEXT_LINES = 2;
 
@@ -38,7 +39,7 @@ export function programChanges(
 	candidate: AppProgramCandidate,
 ): AppProgramChange[] {
 	const out: AppProgramChange[] = [];
-	for (const field of Object.keys(LABEL) as AppProgramChange["field"][]) {
+	for (const field of typedKeys(LABEL)) {
 		if (base[field] === candidate[field]) continue;
 		const before = show(field, base);
 		const after = show(field, candidate);

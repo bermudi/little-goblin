@@ -12,6 +12,7 @@ import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { TrajectoryChart } from "./TrajectoryChart.tsx";
 import { buildTrajectory } from "./trajectory.ts";
 import type { AppContextView, AppWindowView } from "../../src/http/app-wire.ts";
+import { isObject } from "../../src/narrow.ts";
 
 type Segments = NonNullable<AppWindowView["segments"]>;
 
@@ -41,6 +42,10 @@ const ROLE_FILTERS: { key: RoleFilter; label: string }[] = [
 
 // Serialized size of one message — the same chars-not-tokens estimate
 // the gauge's itemization uses, computed client-side from the payload.
+function isUnknownArray(value: unknown): value is unknown[] {
+	return Array.isArray(value);
+}
+
 function chars(value: unknown): number {
 	return JSON.stringify(value ?? null).length;
 }
@@ -63,11 +68,10 @@ function toolOutputText(output: unknown): string {
 }
 
 function mediaSize(part: unknown): string | null {
-	if (typeof part !== "object" || part === null) return null;
-	const p = part as Record<string, unknown>;
-	const data = (p.data ?? p.image);
-	if (typeof data === "object" && data !== null && "count" in (data)) {
-		return bytes((data as { count: number }).count);
+	if (!isObject(part)) return null;
+	const data = part.data ?? part.image;
+	if (isObject(data) && typeof data.count === "number") {
+		return bytes(data.count);
 	}
 	if (typeof data === "string" && data.length > 0 && !data.startsWith("http")) {
 		return bytes(Math.ceil((data.length * 3) / 4));
@@ -100,7 +104,7 @@ function MessageCard({
 	openBodies: boolean;
 }) {
 	const content = message.content;
-	const parts = Array.isArray(content) ? content : [content];
+	const parts: unknown[] = isUnknownArray(content) ? content : [content];
 	return (
 		<li className={`win-msg win-msg-${message.role}`} data-role={message.role}>
 			<div className="win-msg-head">
@@ -116,14 +120,14 @@ function MessageCard({
 						if (typeof part === "string") {
 							return <TextPart key={i} text={part} raw={raw} />;
 						}
-						if (typeof part !== "object" || part === null) {
+						if (!isObject(part)) {
 							return (
 								<pre key={i} className="win-json">
 									{String(part)}
 								</pre>
 							);
 						}
-						const p = part as Record<string, unknown>;
+						const p = part;
 						const type = typeof p.type === "string" ? p.type : "unknown";
 						if (type === "text") {
 							return <TextPart key={i} text={partText(part)} raw={raw} />;
@@ -262,12 +266,13 @@ function Breakdown({
 			<tbody>
 				{rows.map((r) => {
 					const share = (r.n / total) * 100;
+					const tokenCount = tokens?.get(r.key);
 					return (
 						<tr key={r.key}>
 							<td>{r.label}</td>
 							<td className="num">{num(r.n)}</td>
 							{tokens !== null && (
-								<td className="num">{tokens.has(r.key) ? num(tokens.get(r.key)!) : "—"}</td>
+								<td className="num">{tokenCount !== undefined ? num(tokenCount) : "—"}</td>
 							)}
 							<td className="num">{share < 1 ? "<1" : Math.round(share)}%</td>
 							<td className="win-break-bar" aria-hidden>
@@ -497,6 +502,7 @@ export function WindowView({
 		.filter(
 			(e) =>
 				(role === "all" || e.message.role === role) &&
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- haystacks is built from the same messages list e.index indexes into
 				(q === "" || haystacks[e.index]!.includes(q)),
 		);
 	return (

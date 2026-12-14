@@ -15,6 +15,7 @@
 // was — slower, never broken.
 
 import { accessSync, constants, statfsSync, statSync } from "node:fs";
+import { isErrno } from "./errno.ts";
 
 const SHM = "/dev/shm";
 /** Below this much free tmpfs space, stay on disk rather than squeeze RAM. */
@@ -29,7 +30,7 @@ function shmUsable(): boolean {
 	} catch (err) {
 		// No /dev/shm (macOS) or no access: the default tmpdir stands.
 		// Anything else is unexpected and fails the run loudly.
-		const code = (err as NodeJS.ErrnoException).code;
+		const code = isErrno(err) ? err.code : undefined;
 		if (code === "ENOENT" || code === "EACCES" || code === "ENOTDIR") return false;
 		throw err;
 	}

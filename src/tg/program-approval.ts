@@ -232,6 +232,7 @@ export async function postProgramApproval(
 		}
 		const last = i === chunks.length - 1;
 		await withTimeout(
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- i < chunks.length bounds the index
 			api.sendMessage(address.chatId, chunks[i]!, {
 				...(address.threadId !== null ? { message_thread_id: address.threadId } : {}),
 				...(last

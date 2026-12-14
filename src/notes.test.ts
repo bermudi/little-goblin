@@ -537,3 +537,25 @@ describe("noteFence", () => {
 		expect(fenced.endsWith("\n</note>")).toBe(true);
 	});
 });
+
+describe("corrupt stored columns", () => {
+	test("a bogus last_source enum value throws naming the column", () => {
+		const { store, notes } = setup();
+		const n = notes.create({ title: "corrupt enum", body: "body" });
+		store.db.run("UPDATE notes SET last_source = 'bogus' WHERE id = ?", [n.id]);
+		expect(() => notes.get(n.id)).toThrow(/notes\.last_source/);
+		store.close();
+	});
+
+	test("a malformed title_change JSON shape throws naming the column", () => {
+		const { store, notes } = setup();
+		const n = notes.create({ title: "before", body: "one" });
+		notes.write(n.id, { title: "after", body: "two" }, "agent");
+		store.db.run("UPDATE note_edits SET title_change = ? WHERE note_id = ?", [
+			'{"before":1,"after":"x"}',
+			n.id,
+		]);
+		expect(() => notes.getEdit(n.id, 2)).toThrow(/notes\.title_change/);
+		store.close();
+	});
+});

@@ -24,10 +24,10 @@ export function SettingsSystem({ ctx }: { ctx: SettingsCtx }) {
 				)}
 				<Row label="Log level" cap="How much goblin writes to its log. Debug is noisy." col>
 					<Seg
-						options={["debug", "info", "warn", "error"]}
+						options={["debug", "info", "warn", "error"] as const}
 						value={draft.logLevel}
 						ariaLabel="Log level"
-						onChange={(v) => patchDraft({ logLevel: v as typeof draft.logLevel })}
+						onChange={(v) => patchDraft({ logLevel: v })}
 					/>
 				</Row>
 				{draft.publicUrl.trim() !== "" && (

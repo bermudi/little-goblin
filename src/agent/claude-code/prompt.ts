@@ -14,6 +14,7 @@
 
 import type { PromptMessage } from "../../prompt-message.ts";
 import type { PromptContent } from "./translate.ts";
+import { isObject } from "../../narrow.ts";
 
 const TOOL_RESULT_CAP = 4000;
 const truncationNote = (n: number): string => `[… ${n} characters truncated]`;
@@ -76,23 +77,24 @@ function capped(text: string): string {
 // only way a frame reaches the model on this engine).
 function outputText(output: unknown): string {
 	if (typeof output === "string") return output;
-	if (typeof output === "object" && output !== null && "type" in output) {
-		const o = output as { type: string; value?: unknown; reason?: string };
+	if (isObject(output) && "type" in output) {
+		const o = output;
 		switch (o.type) {
 			case "text":
 				return String(o.value ?? "");
 			case "json":
 				return JSON.stringify(o.value) ?? "undefined";
 			case "execution-denied":
-				return `[execution denied${o.reason ? `: ${o.reason}` : ""}]`;
+				return `[execution denied${o.reason ? `: ${String(o.reason)}` : ""}]`;
 			case "error-text":
 				return String(o.value ?? "");
 			case "content": {
 				if (!Array.isArray(o.value)) return "[tool result]";
-				return (o.value as Array<Record<string, unknown>>)
-					.map((part) => {
-						if (part.type === "text") return String(part.text ?? "");
-						const media = typeof part.mediaType === "string" ? part.mediaType : "file";
+				return o.value
+					.map((part: unknown) => {
+						const p = isObject(part) ? part : {};
+						if (p.type === "text") return String(p.text ?? "");
+						const media = typeof p.mediaType === "string" ? p.mediaType : "file";
 						return media.startsWith("image/") ? `[image: ${media}]` : `[file: ${media}]`;
 					})
 					.join("\n");

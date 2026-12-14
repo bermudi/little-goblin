@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { DynamicToolUIPart, ToolUIPart } from "ai";
 import type { AppTaskSecretResponse, AppTaskSecretWrongChat } from "../../../src/http/app-wire.ts";
 import { ApiError, decideTaskSecret, getTaskSecret } from "../api.ts";
+import { isObject } from "../../../src/narrow.ts";
 import { ToolRun } from "../tools/mod.tsx";
 import { useLive, useLiveStore } from "../useLive.tsx";
 
@@ -21,10 +22,9 @@ export function SecretRequestCard({ part, token, conversationId }: {
 	if (part.state === "input-streaming" || part.state === "input-available") {
 		return <div className="ask-card ask-skeleton" aria-hidden="true" />;
 	}
-	const input = part.input as { name?: unknown } | null | undefined;
-	const output = part.state === "output-available" && typeof part.output === "object" && part.output !== null
-		? part.output as { id?: unknown }
-		: null;
+	const input: Record<string, unknown> | null = isObject(part.input) ? part.input : null;
+	const output =
+		part.state === "output-available" && isObject(part.output) ? part.output : null;
 	if (typeof input?.name !== "string" || typeof output?.id !== "string") {
 		return <ul className="ask-tool-error"><ToolRun part={part} /></ul>;
 	}

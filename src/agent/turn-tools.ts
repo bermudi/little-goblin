@@ -99,7 +99,7 @@ export interface TurnToolsDeps {
 	agents: AgentChildren | null;
 	// tg/guest.ts owns the exclusion policy — injected so tools never
 	// imports back into tg/.
-	filterGuests<T extends Record<string, unknown>>(conv: Conversation, tools: T): T;
+	filterGuests<V>(conv: Conversation, tools: Record<string, V>): Record<string, V>;
 	noteSkillRead?(abs: string): void;
 	noteSkillWrite?(conversationId: string, skill: string): void;
 }

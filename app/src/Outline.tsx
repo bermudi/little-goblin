@@ -12,6 +12,7 @@
 // language — a background shift and 1px border, never a shadow.
 
 import type { UIMessage } from "ai";
+import { cssVars } from "./cssVars.ts";
 import { hasInlineParts, proseOf } from "../../src/inline-parts.ts";
 import { handoverCard } from "../../src/handover-message.ts";
 import { useEffect, useMemo, useState } from 'react';
@@ -214,7 +215,7 @@ export function Outline({
 			className="outline"
 			aria-label="Conversation outline"
 			ref={setRail}
-			style={{ "--outline-count": Math.max(1, count - 1) } as React.CSSProperties}
+			style={cssVars({ "--outline-count": Math.max(1, count - 1) })}
 			onMouseLeave={() => setActive(null)}
 			onBlur={(e) => {
 				if (!e.currentTarget.contains(e.relatedTarget)) setActive(null);

@@ -20,6 +20,7 @@ import { authFile } from "./auth-parse.ts";
 import { durableWriteFile } from "./durable.ts";
 import { goblinHome } from "./goblin-home.ts";
 import { log } from "./log.ts";
+import { isErrno } from "./errno.ts";
 
 export const paths = {
 	config: () => join(goblinHome(), "goblin.json5"),
@@ -92,7 +93,7 @@ export function ensureDir(dir: string): void {
 				throw new Error(`layout directory is not a directory: ${next}`);
 			break;
 		} catch (err) {
-			if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+			if (!isErrno(err) || err.code !== "ENOENT") throw err;
 			missing.unshift(next);
 			if (dirname(next) === next) throw new Error(`no existing parent for ${dir}`);
 		}
@@ -221,7 +222,7 @@ function refreshMcpShim(): void {
 	try {
 		isLink = lstatSync(shim).isSymbolicLink();
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+		if (!isErrno(err) || err.code !== "ENOENT") throw err;
 	}
 	if (isLink === null) {
 		symlinkSync(target, shim);
@@ -246,7 +247,7 @@ function refreshGoblinMailShim(): void {
 	try {
 		isLink = lstatSync(shim).isSymbolicLink();
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+		if (!isErrno(err) || err.code !== "ENOENT") throw err;
 	}
 	if (isLink === null) {
 		symlinkSync(target, shim);
@@ -271,7 +272,7 @@ function refreshDoctorShim(): void {
 	try {
 		isLink = lstatSync(shim).isSymbolicLink();
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+		if (!isErrno(err) || err.code !== "ENOENT") throw err;
 	}
 	if (isLink === null) {
 		symlinkSync(target, shim);

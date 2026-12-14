@@ -10,7 +10,7 @@ import { defaultBotFolder, makeBotStore } from './bots.ts';
 import type { BotStore } from './bots.ts';
 import { clampThinkingFor } from "./agent/thinking.ts";
 import { loadConfig } from "./config.ts";
-import { splitModelRef } from './config-schema.ts';
+import { splitModelRef, thinkingLevels } from './config-schema.ts';
 import type { Config, ThinkingLevel } from './config-schema.ts';
 import { MemoryDestinations } from "./memory/destinations.ts";
 import type { MemoryDocument } from "./memory/hindsight.ts";
@@ -78,9 +78,17 @@ export function commitConfigWithAppSettings(
 	let renamed = 0;
 	store.db.transaction(() => {
 		for (const id of store.listAppConversationIds()) {
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- id was just listed from this store inside the same synchronous transaction
 			const row = store.get(id)!;
 			const ref = row.model ?? previous.model;
-			const thinking = (row.thinking ?? previous.thinking) as ThinkingLevel;
+			const thinkingRaw = row.thinking ?? previous.thinking;
+			const thinkingParsed = z.enum(thinkingLevels).safeParse(thinkingRaw);
+			if (!thinkingParsed.success) {
+				throw new Error(
+					`conversations.thinking for ${id}: ${z.prettifyError(thinkingParsed.error)}`,
+				);
+			}
+			const thinking = thinkingParsed.data;
 			const { provider, modelId } = splitModelRef(ref);
 			if (Object.hasOwn(renames, provider)) {
 				store.setMeta(id, { model: `${renames[provider]}/${modelId}` });
@@ -354,6 +362,7 @@ export function openStore(dbPath: string): ConversationStore {
 			const existing = qGet.get(id);
 			if (existing) {
 				if (addr.kind === "app" && defaults) initializeSettings(id, defaults);
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- existing was just fetched by this id above and nothing deletes it in between
 				return toConversation(qGet.get(id)!);
 			}
 			// Fillers — channelOf routes on the prefix, never these columns.
@@ -461,10 +470,15 @@ export function openStore(dbPath: string): ConversationStore {
 					bots.patch(botId, { folder });
 					log.info("bot folder initialized", { bot: botId, folder });
 				}
-				const conv = resolveConversation(appAddress(randomUUID()), paths.workspace(), {
-					...config,
+				const seeded: ModelSettings = {
 					model: bot.model ?? config.model,
 					thinking: bot.thinking ?? config.thinking,
+				};
+				const carried = readSettings(bot.mainConversationId, seeded);
+				const conv = resolveConversation(appAddress(randomUUID()), paths.workspace(), {
+					...config,
+					model: carried.model,
+					thinking: carried.thinking,
 				});
 				bots.attachNextMain(conv.id, botId);
 				return conv;
@@ -477,6 +491,7 @@ export function openStore(dbPath: string): ConversationStore {
 			const event = qLastActivity.get(id);
 			const roll = qDmRoll.get(conv.chat_id);
 			const selectedAt = roll?.current_id === id ? roll.selected_at : null;
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- the array just above has three elements, so at(-1) is present
 			return [conv.created_at, event?.created_at ?? "", selectedAt ?? ""].sort().at(-1)!;
 		},
 
@@ -545,10 +560,14 @@ export function openStore(dbPath: string): ConversationStore {
 			} catch (err) {
 				throw new Error(`corrupt prompt snapshot sources: ${id}: ${String(err)}`);
 			}
-			if (!Array.isArray(sources) || sources.some((s) => typeof s !== "string")) {
+			if (!Array.isArray(sources)) {
 				throw new Error(`corrupt prompt snapshot: ${id}`);
 			}
-			return { text: row.text, sources: sources as string[] };
+			const texts = sources.filter((s): s is string => typeof s === "string");
+			if (texts.length !== sources.length) {
+				throw new Error(`corrupt prompt snapshot: ${id}`);
+			}
+			return { text: row.text, sources: texts };
 		},
 
 		savePromptSnapshot(id, text, sources) {

@@ -39,6 +39,7 @@ export function watchTool(deps: WatchToolDeps) {
 			const parsed = schema.parse(input);
 			if (parsed.action === "list") return { watches: deps.watches.forConversation(deps.conversationId) };
 			if (parsed.action === "cancel") {
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- the schema superRefine rejects a cancel without an id at parse time above
 				const cancelled = deps.watches.cancel(parsed.id!, deps.conversationId);
 				return cancelled ? { cancelled: parsed.id } : { error: "active watch not found in this conversation" };
 			}
@@ -54,6 +55,7 @@ export function watchTool(deps: WatchToolDeps) {
 					target = { kind: "pr", ...parsed.pr };
 					baseline = await deps.readPr(parsed.pr.repository, parsed.pr.number);
 				} else {
+					// oxlint-disable-next-line typescript/no-non-null-assertion -- the schema superRefine requires exactly one target, and thread and pr are absent here
 					const at = parsed.at!;
 					const ms = Date.parse(at);
 					if (ms <= deps.now().getTime()) return { error: "watch time must be in the future" };
@@ -68,6 +70,7 @@ export function watchTool(deps: WatchToolDeps) {
 			const watch = deps.watches.add({
 				conversationId: deps.conversationId,
 				target,
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- the schema superRefine rejects an add without a reason at parse time above
 				reason: parsed.reason!,
 				baseline,
 				...(deps.handoverRoots === undefined ? {} : { handoverRoots: deps.handoverRoots() }),

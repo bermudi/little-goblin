@@ -177,7 +177,7 @@ describe("app live feed", () => {
 									chatEvents = controller;
 									if (parentRunning)
 									controller.enqueue(
-										new TextEncoder().encode('data: {"type":"state","live":true}\n\n'),
+										new TextEncoder().encode('data: {"type":"state","live":true,"elapsedMs":0}\n\n'),
 									);
 								},
 							}),

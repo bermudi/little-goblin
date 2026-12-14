@@ -126,7 +126,7 @@ const MAX_RESPONSE_BYTES = 1_048_576;
 
 async function readJson(response: Response): Promise<unknown> {
 	if (!response.body) throw new System1Error("protocol");
-	await using owner = ownedReader(response.body);
+	await using owner = ownedReader<Uint8Array>(response.body);
 	const { reader } = owner;
 	const chunks: Uint8Array[] = [];
 	let size = 0;

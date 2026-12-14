@@ -2,6 +2,7 @@ import { z } from "zod";
 import { isAbsolute } from "node:path";
 import { closeSync, fstatSync, readSync } from "node:fs";
 import { StringDecoder } from "node:string_decoder";
+import { clampThinkingFor } from "../agent/thinking.ts";
 import { botMemoryPath, openBotMemory } from "../bot-memory.ts";
 import { log } from "../log.ts";
 import { thinkingLevels } from "../config-schema.ts";
@@ -9,6 +10,7 @@ import { configView, resolveModelSettings } from "./app-shared.ts";
 import { conversationFromSegment, NO_STORE, parsedJson } from './app-shared.ts';
 import type { AppChannelDeps } from './app-shared.ts';
 import type { AppBot, AppBotMemory, AppBotMoveBack, AppBotName } from "./app-wire.ts";
+import { matchGroup } from "../match-group.ts";
 
 const name = z.string().trim().min(1).max(200);
 const nameBody: z.ZodType<AppBotName> = z.strictObject({ name });
@@ -38,11 +40,11 @@ export async function handleBotsRoute(
 	now = Date.now,
 ): Promise<Response | null> {
 	const settings = url.pathname.match(/^\/api\/app\/bots\/([^/]+)(\/move-back)?$/);
-	if (settings !== null) return handleBotSettings(req, settings[1]!, settings[2] !== undefined, deps);
+	if (settings !== null) return handleBotSettings(req, matchGroup(settings, 1), settings[2] !== undefined, deps);
 	const config = url.pathname.match(/^\/api\/app\/bots\/([^/]+)\/config$/);
 	if (config !== null) {
 		if (req.method !== "GET") return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
-		const bot = deps.store.bots.get(config[1]!);
+		const bot = deps.store.bots.get(matchGroup(config, 1));
 		if (bot === null) return Response.json({ error: "No such bot." }, { status: 404, headers: NO_STORE });
 		const cfg = deps.configRef.current;
 		return Response.json(configView(cfg, { model: bot.model ?? cfg.model, thinking: bot.thinking ?? cfg.thinking }), {
@@ -52,7 +54,7 @@ export async function handleBotsRoute(
 	const memory = url.pathname.match(/^\/api\/app\/bots\/([^/]+)\/memory$/);
 	if (memory !== null) {
 		if (req.method !== "GET") return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
-		const bot = deps.store.bots.get(memory[1]!);
+		const bot = deps.store.bots.get(matchGroup(memory, 1));
 		if (bot === null) return Response.json({ error: "No such bot." }, { status: 404, headers: NO_STORE });
 		const path = botMemoryPath(bot.folder);
 		let text: string | null = null;
@@ -95,7 +97,7 @@ export async function handleBotsRoute(
 	if (req.method !== "POST") {
 		return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
 	}
-	const conversation = conversationFromSegment(match[1]!);
+	const conversation = conversationFromSegment(matchGroup(match, 1));
 	if (conversation instanceof Response) return conversation;
 	const body = await parsedJson(req, nameBody);
 	if (body instanceof Response) return body;
@@ -145,6 +147,30 @@ async function handleBotSettings(
 		const bot = store.bots.patch(id, { ...body, model });
 		if (bot === null) return missing();
 		log.info("app bot settings changed", { bot: bot.id, fields: Object.keys(body) });
+		if (body.model !== undefined || body.thinking !== undefined) {
+			const latestId = store.bots.mainId(bot.id);
+			if (latestId !== null) {
+				const cfg = configRef.current;
+				const stored = store.readAppSettings(latestId, cfg);
+				const targetModel = body.model === undefined ? stored.model : model ?? cfg.model;
+				const askedThinking = body.thinking === undefined
+					? stored.thinking
+					: body.thinking ?? cfg.thinking;
+				const thinking = clampThinkingFor(cfg.providers, targetModel, askedThinking);
+				store.setMeta(latestId, {
+					...(body.model !== undefined ? { model: targetModel } : {}),
+					thinking,
+				});
+				log.info("app bot latest conversation settings changed", {
+					bot: bot.id,
+					conversation: latestId,
+					...(body.model !== undefined ? { model: targetModel } : {}),
+					thinking,
+					...(askedThinking !== thinking ? { thinkingApplied: thinking } : {}),
+					applies: "next turn",
+				});
+			}
+		}
 		return Response.json(bot satisfies AppBot, { headers: NO_STORE });
 	}
 	const body = await parsedJson(req, emptyBody);

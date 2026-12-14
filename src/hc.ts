@@ -191,6 +191,7 @@ export function makeHc(
 					if (settled) return;
 					settled = true;
 					connection.destroy();
+					// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- resolve/reject share one finish callback; never is the Promise executor's parameter intersection
 					fn(value as never);
 				};
 				connection.setTimeout(15_000, () => {

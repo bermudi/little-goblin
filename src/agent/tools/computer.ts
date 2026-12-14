@@ -18,6 +18,8 @@ import { DesktopLeaseError } from "../../desktops.ts";
 import { log } from "../../log.ts";
 import { defineTool } from '../../tool.ts';
 import type { Tool, ToolOutput, Tools } from '../../tool.ts';
+import { isErrno } from "../../errno.ts";
+import { isObject } from "../../narrow.ts";
 
 // Same cap the Pi Durable inspect applied to the state JSON.
 const INSPECT_STATE_CAP = 200_000;
@@ -119,10 +121,7 @@ function inspectTool(deps: ComputerToolDeps): Tool {
 			);
 			if ("error" in out) return out;
 			const raw: unknown = out.state;
-			const stateObj: Record<string, unknown> =
-				typeof raw === "object" && raw !== null
-					? { ...(raw as Record<string, unknown>) }
-					: { state: raw };
+			const stateObj: Record<string, unknown> = isObject(raw) ? { ...raw } : { state: raw };
 			// Text only (#606): the frame never leaves the box — drop the
 			// screenshot fields entirely rather than sending them.
 			delete stateObj["screenshot_png_b64"];
@@ -140,20 +139,25 @@ function inspectTool(deps: ComputerToolDeps): Tool {
 	});
 }
 
+function isCuaTool(v: string): v is CuaTool {
+	return CUA_TOOLS.has(v);
+}
+
 function actTool(deps: ComputerToolDeps): Tool {
 	return defineTool({
 		description: TOOL_DESCRIPTIONS.act,
 		input: actSchema,
 		execute: async (input) => {
-			if (!CUA_TOOLS.has(input.tool)) {
+			const tool = input.tool;
+			if (!isCuaTool(tool)) {
 				return {
-					error: `act tool ${JSON.stringify(input.tool)} is not an allowed input operation`,
+					error: `act tool ${JSON.stringify(tool)} is not an allowed input operation`,
 				};
 			}
 			const out = await withDesktop(deps, () =>
 				deps.desktops.act(deps.desktop, holderOf(deps.conversation), input.observation_id, {
 					kind: "cua",
-					tool: input.tool as CuaTool,
+					tool,
 					args: input.args,
 				}),
 			);
@@ -233,7 +237,7 @@ function screenshotTool(deps: ComputerToolDeps): Tool {
 			try {
 				data = new Uint8Array(await readFile(frame.path));
 			} catch (err) {
-				if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+				if (!isErrno(err) || err.code !== "ENOENT") {
 					log.warn("screenshot frame unreadable", err, { path: frame.path });
 				}
 				return unavailable("could not be read");

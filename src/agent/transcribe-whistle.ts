@@ -19,6 +19,7 @@ import { boundedRun, spawnProc } from "../proc.ts";
 import { durableWriteBytes } from "../durable.ts";
 import type { EngineDeps, EngineTranscript, SpeechEngine } from "./transcribe.ts";
 import { readCapped } from "./tools/web.ts";
+import { errorMessage } from "../narrow.ts";
 
 // The engine's hard per-pass ceiling — 28 s leaves margin (measured on
 // this binary).
@@ -152,7 +153,7 @@ async function artifact(
 	try {
 		res = await fetchFn(url, { redirect: "follow", signal: AbortSignal.timeout(120_000) });
 	} catch (err) {
-		throw new Error(`whistle: artifact download failed (${url}) — ${(err as Error).message}`);
+		throw new Error(`whistle: artifact download failed (${url}) — ${errorMessage(err)}`);
 	}
 	if (!res.ok) throw new Error(`whistle: artifact download HTTP ${res.status} (${url})`);
 	const declared = res.headers.get("content-length");

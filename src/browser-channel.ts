@@ -598,14 +598,19 @@ export function armRequestBound(
 		async release() {
 			releasing = true;
 			const deniedBefore = takeoverReported;
-			let quietRounds = 0;
+			const startEvents = navigationEvents;
 			let seen = navigationEvents;
-			for (let round = 0; round < 120 && quietRounds < 6; round += 1) {
-				await sleep(25);
-				quietRounds = pendingNavigations.size === 0 && seen === navigationEvents ? quietRounds + 1 : 0;
-				seen = navigationEvents;
-			}
-			if (quietRounds < 6) {
+			let rounds = 0;
+			const drain = async (): Promise<boolean> => {
+				let quietRounds = 0;
+				for (; rounds < 120 && quietRounds < 6; rounds += 1) {
+					await sleep(25);
+					quietRounds = pendingNavigations.size === 0 && seen === navigationEvents ? quietRounds + 1 : 0;
+					seen = navigationEvents;
+				}
+				return quietRounds >= 6;
+			};
+			const hold = (): false => {
 				log.warn("browser guard kept its pages held: a top-level navigation was still pending at release", {
 					pending: pendingNavigations.size,
 				});
@@ -614,7 +619,8 @@ export function armRequestBound(
 				bound = { exact: [] };
 				decisionListeners.clear();
 				return false;
-			}
+			};
+			if (!(await drain())) return hold();
 			const step = async (send: () => Promise<unknown>): Promise<void> => {
 				await within(send().catch(() => undefined), 2_000);
 			};
@@ -625,16 +631,22 @@ export function armRequestBound(
 				.filter((sessionId) => !pages.includes(sessionId) && !attachedPages.has(sessionId));
 			await Promise.all(others.map((sessionId) => step(() => channel.send("Target.detachFromTarget", { sessionId }))));
 			await step(() => channel.send("Target.setDiscoverTargets", { discover: false }));
-			await Promise.all([
+			while (pendingNavigations.size > 0 || seen !== navigationEvents) {
+				if (!(await drain())) return hold();
+			}
+			const finalDetach = Promise.all([
 				...pages.map((sessionId) => step(() => channel.send("Target.detachFromTarget", { sessionId }))),
 				step(() => channel.send("Target.setAutoAttach", { autoAttach: false, waitForDebuggerOnStart: false, flatten: true })),
 			]);
+			const eventsAtFinalSend = navigationEvents;
+			await finalDetach;
 			unsubscribe();
 			active = false;
 			bound = { exact: [] };
 			decisionListeners.clear();
-			const navigatedDuringRelease = navigationEvents !== seen;
-			if (navigatedDuringRelease) log.warn("browser page started a top-level navigation while its guard was released");
+			const navigatedDuringRelease = navigationEvents !== startEvents;
+			if (navigationEvents !== eventsAtFinalSend) log.warn("browser page started a top-level navigation as its guard was released");
+			else if (navigatedDuringRelease) log.warn("browser page navigated during release; the guard waited it out before letting go");
 			return !navigatedDuringRelease && takeoverReported === deniedBefore;
 		},
 	};

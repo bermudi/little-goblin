@@ -1,0 +1,74 @@
+import { expect, test } from "bun:test";
+import { handleBrowserSigninRoute } from "./app-browser-signins.ts";
+import type { AppChannelDeps } from "./app-shared.ts";
+import type { BrowserSigninCard } from "../browser-signins.ts";
+
+const card: BrowserSigninCard = {
+	id: "39bd4b60-0a0e-4a8e-96a9-a6fa10e72516",
+	state: "open",
+	stage: "password",
+	pageOrigin: "https://accounts.example.test",
+	actionOrigin: "https://accounts.example.test",
+	candidates: [{
+		id: "1cae288e-2552-4c54-9243-a968b4b5600a",
+		title: "Example login",
+		username: "throwaway-user",
+		hasTotp: false,
+	}],
+	reason: null,
+};
+
+function rig() {
+	let received: unknown;
+	const owner: NonNullable<AppChannelDeps["browserSignins"]> = {
+		attention: () => [],
+		getForChild: () => card,
+		status: () => "open",
+		async decide(_scope, input) {
+			received = input;
+			return card;
+		},
+	};
+	return { owner, received: () => received };
+}
+
+test("card action accepts private input but never returns it outside the card response", async () => {
+	const fixture = rig();
+	const url = new URL(`http://localhost/api/app/browser-signins/child-1017/${card.id}?conversationId=app/chat-1017`);
+	const req = new Request(url.href, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({
+			action: "manual",
+			username: "throwaway-user",
+			password: "throwaway-password",
+			saveToPass: false,
+		}),
+	});
+	const response = await handleBrowserSigninRoute(req, url, fixture.owner);
+	expect(response?.status).toBe(200);
+	expect(fixture.received()).toEqual({
+		action: "manual",
+		username: "throwaway-user",
+		password: "throwaway-password",
+		saveToPass: false,
+	});
+	const body = await response?.text();
+	expect(body).not.toContain("throwaway-password");
+	expect(body).toContain("throwaway-user");
+	expect(response?.headers.get("cache-control")).toBe("no-store");
+});
+
+test("card action requires JSON and refuses extra fields", async () => {
+	const fixture = rig();
+	const url = new URL(`http://localhost/api/app/browser-signins/child-1017/${card.id}?conversationId=app/chat-1017`);
+	const plain = await handleBrowserSigninRoute(new Request(url.href, { method: "POST", body: "x" }), url, fixture.owner);
+	expect(plain?.status).toBe(415);
+	const extra = await handleBrowserSigninRoute(new Request(url.href, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ action: "dismiss", password: "throwaway-password" }),
+	}), url, fixture.owner);
+	expect(extra?.status).toBe(422);
+	expect(fixture.received()).toBeUndefined();
+});

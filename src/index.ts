@@ -46,6 +46,7 @@ import { makePosts } from "./posts.ts";
 import { makeAsks } from "./asks.ts";
 import { makeTaskPass } from "./task-pass.ts";
 import { makeTaskSecrets } from "./task-secrets.ts";
+import { makeBrowserSignins } from "./browser-signins.ts";
 import { makeHandovers } from "./handovers.ts";
 import { makeWatchObserver } from "./watch-observer.ts";
 import { startDelegationLifecycle } from "./delegation-watcher.ts";
@@ -582,14 +583,25 @@ async function boot() {
 	// through it. The mount policy (which slots exist per
 	// channel/config/boot pin) lives in turn-tools.ts; boot binds the
 	// seams.
+	const taskPass = makeTaskPass(paths.state());
 	const taskSecrets = makeTaskSecrets({
 		store,
-		pass: makeTaskPass(paths.state()),
+		pass: taskPass,
 		now: wallClock,
 		shareId: () => configRef.current.taskSecretVaultShareId,
 		wakes: wakeStore,
 		pump: () => delivery.dispatcher.pump(),
 	});
+	const browserSignins = desktops === null
+		? undefined
+		: makeBrowserSignins({
+				store,
+				children: agentChildren,
+				desktops,
+				pass: taskPass,
+				shareId: () => configRef.current.taskSecretVaultShareId,
+				now: wallClock,
+			});
 	const makeTurnTools = makeTurnToolsFactory({
 		now: wallClock,
 		configRef,
@@ -613,6 +625,7 @@ async function boot() {
 		posts,
 		asks,
 		taskSecrets,
+		...(browserSignins === undefined ? {} : { browserSignins }),
 		handovers: makeHandovers({
 			store,
 			wakes: wakeStore,
@@ -734,6 +747,7 @@ async function boot() {
 		posts,
 		asks,
 		taskSecrets,
+		...(browserSignins === undefined ? {} : { browserSignins }),
 		agents: agentChildren,
 		auth,
 		configRef,

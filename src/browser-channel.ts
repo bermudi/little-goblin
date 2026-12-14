@@ -103,6 +103,13 @@ export type FormBinding = {
 	successfulFields: readonly string[];
 	requestBound: RequestBound;
 };
+export type OneFieldFormBinding = {
+	documentUrl: string;
+	actionUrl: string;
+	fieldName: string;
+	successfulFields: readonly string[];
+	requestBound: RequestBound;
+};
 export type FormValues = { username: string; password: string };
 export type FillAndSubmitResult =
 	| { status: "submitted"; bodySha256: string }
@@ -481,7 +488,7 @@ async function currentDocument(
 	}
 }
 
-function handoverForm(binding: FormBinding, reason: string): FillAndSubmitResult {
+function handoverForm(binding: FormBinding | OneFieldFormBinding, reason: string): FillAndSubmitResult {
 	binding.requestBound.setBound([]);
 	binding.requestBound.takeover({
 		origin: safeOrigin(binding.actionUrl),
@@ -510,11 +517,13 @@ function supportedInputType(type: string): boolean {
 	return ["text", "password", "hidden", "email", "search", "tel", "url", "number", "checkbox", "radio", "submit", "button", "reset"].includes(type);
 }
 
-export async function fillAndSubmit(
+type FillField = { name: string; value: string; types: readonly string[] };
+
+async function fillAndSubmitFields(
 	channel: BrowserChannel,
 	sessionId: string,
-	binding: FormBinding,
-	values: FormValues,
+	binding: FormBinding | OneFieldFormBinding,
+	values: readonly FillField[],
 ): Promise<FillAndSubmitResult> {
 	let observedTakeover: TakeoverEvent | undefined;
 	let lastOutcome: BoundOutcome | undefined;
@@ -530,8 +539,7 @@ export async function fillAndSubmit(
 		if (!binding.requestBound.isTopLevelPage(sessionId)) {
 			return handoverForm(binding, "form session is not a top-level page");
 		}
-		if (values.username.includes("\n") || values.username.includes("\r") ||
-			values.password.includes("\n") || values.password.includes("\r")) {
+		if (values.some((field) => field.value.includes("\n") || field.value.includes("\r"))) {
 			return handoverForm(binding, "credential values are not valid for text fields");
 		}
 		const expectedDocument = new URL(binding.documentUrl);
@@ -567,21 +575,19 @@ export async function fillAndSubmit(
 			if (!control) return handoverForm(binding, "form control attributes could not be read");
 			controls.push(control);
 		}
-		const usernameControls = controls.filter((control) =>
-			control.name === binding.usernameField &&
-			control.attributes.get("disabled") === undefined &&
-			(control.tag === "textarea" ||
-				(control.tag === "input" &&
-					["text", "email", "search", "tel", "url"].includes((control.attributes.get("type") ?? "text").toLowerCase()))),
-		);
-		const passwordControls = controls.filter((control) =>
-			control.name === binding.passwordField &&
-			control.attributes.get("disabled") === undefined &&
-			control.tag === "input" &&
-			(control.attributes.get("type") ?? "text").toLowerCase() === "password",
-		);
-		if (usernameControls.length !== 1 || passwordControls.length !== 1) {
-			return handoverForm(binding, "expected username or password field is missing or ambiguous");
+		const valueControls = new Map<string, ControlEntry>();
+		for (const field of values) {
+			const matches = controls.filter((control) => {
+				if (control.name !== field.name || control.attributes.get("disabled") !== undefined) return false;
+				if (control.tag === "textarea") return field.types.includes("textarea");
+				return control.tag === "input" &&
+					field.types.includes((control.attributes.get("type") ?? "text").toLowerCase());
+			});
+			if (matches.length !== 1 || valueControls.has(field.name)) {
+				return handoverForm(binding, "expected form field is missing or ambiguous");
+			}
+			const match = matches[0];
+			if (match !== undefined) valueControls.set(field.name, match);
 		}
 		const submitters = controls.filter((control) => {
 			if (control.attributes.get("disabled") !== undefined) return false;
@@ -618,8 +624,7 @@ export async function fillAndSubmit(
 			}
 		}
 		const fields: FormField[] = [];
-		let usernameSeen = false;
-		let passwordSeen = false;
+		const valueFieldsSeen = new Set<string>();
 		for (const control of controls) {
 			const described = await describeNode(channel, sessionId, control.nodeId);
 			const tag = control.tag;
@@ -633,15 +638,9 @@ export async function fillAndSubmit(
 					if (control.nodeId === submitter.nodeId) fields.push({ name: control.name, value: control.value });
 					continue;
 				}
-				let value = control.value;
-				if (control.name === binding.usernameField) {
-					value = values.username;
-					usernameSeen = true;
-				}
-				if (control.name === binding.passwordField) {
-					value = values.password;
-					passwordSeen = true;
-				}
+				const replacement = values.find((field) => field.name === control.name);
+				let value = replacement?.value ?? control.value;
+				if (replacement !== undefined) valueFieldsSeen.add(replacement.name);
 				if (type === "checkbox" || type === "radio") value = control.attributes.get("value") ?? "on";
 				fields.push({ name: control.name, value });
 				continue;
@@ -655,11 +654,9 @@ export async function fillAndSubmit(
 			}
 			if (tag === "textarea") {
 				if (control.attributes.get("disabled") !== undefined || control.name === "") continue;
-				const value = control.name === binding.usernameField ? values.username
-					: control.name === binding.passwordField ? values.password
-						: textContent(described).replace(/\r?\n/g, "\r\n");
-				if (control.name === binding.usernameField) usernameSeen = true;
-				if (control.name === binding.passwordField) passwordSeen = true;
+				const replacement = values.find((field) => field.name === control.name);
+				const value = replacement?.value ?? textContent(described).replace(/\r?\n/g, "\r\n");
+				if (replacement !== undefined) valueFieldsSeen.add(replacement.name);
 				fields.push({ name: control.name, value });
 				continue;
 			}
@@ -685,7 +682,7 @@ export async function fillAndSubmit(
 				for (const option of selected) fields.push({ name: control.name, value: option.value });
 			}
 		}
-		if (!usernameSeen || !passwordSeen) return handoverForm(binding, "expected credential fields are not successful controls");
+		if (valueFieldsSeen.size !== values.length) return handoverForm(binding, "expected form fields are not successful controls");
 		if (fields.length !== binding.successfulFields.length ||
 			fields.some((field, index) => field.name !== binding.successfulFields[index])) {
 			return handoverForm(binding, "successful form controls do not match the reviewed fields");
@@ -694,12 +691,13 @@ export async function fillAndSubmit(
 		const body = new URLSearchParams();
 		for (const field of fields) body.append(field.name, field.value);
 		const bodySha256 = createHash("sha256").update(body.toString()).digest("hex");
-		for (const control of [usernameControls[0], passwordControls[0]]) {
-			if (!control) return handoverForm(binding, "credential field could not be read");
+		for (const control of valueControls.values()) {
 			await channel.send("DOM.focus", { nodeId: control.nodeId }, sessionId);
 			await channel.send("Input.dispatchKeyEvent", { type: "keyDown", key: "a", code: "KeyA", modifiers: 2, windowsVirtualKeyCode: 65 }, sessionId);
 			await channel.send("Input.dispatchKeyEvent", { type: "keyUp", key: "a", code: "KeyA", modifiers: 2, windowsVirtualKeyCode: 65 }, sessionId);
-			await channel.send("Input.insertText", { text: control.nodeId === usernameControls[0]?.nodeId ? values.username : values.password }, sessionId);
+			const replacement = values.find((field) => field.name === control.name);
+			if (replacement === undefined) return handoverForm(binding, "form field value is missing");
+			await channel.send("Input.insertText", { text: replacement.value }, sessionId);
 		}
 		if (observedTakeover) return handoverForm(binding, "browser request requires takeover");
 		await channel.send("DOM.scrollIntoViewIfNeeded", { nodeId: submitter.nodeId }, sessionId);
@@ -749,4 +747,27 @@ export async function fillAndSubmit(
 	} finally {
 		unsubscribeDecision();
 	}
+}
+
+export function fillAndSubmit(
+	channel: BrowserChannel,
+	sessionId: string,
+	binding: FormBinding,
+	values: FormValues,
+): Promise<FillAndSubmitResult> {
+	return fillAndSubmitFields(channel, sessionId, binding, [
+		{ name: binding.usernameField, value: values.username, types: ["text", "email", "search", "tel", "url"] },
+		{ name: binding.passwordField, value: values.password, types: ["password"] },
+	]);
+}
+
+export function fillAndSubmitOneField(
+	channel: BrowserChannel,
+	sessionId: string,
+	binding: OneFieldFormBinding,
+	value: string,
+): Promise<FillAndSubmitResult> {
+	return fillAndSubmitFields(channel, sessionId, binding, [
+		{ name: binding.fieldName, value, types: ["text", "email", "search", "tel", "number"] },
+	]);
 }

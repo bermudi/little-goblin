@@ -1,5 +1,5 @@
 export const LIVE_TEST_INSTRUCTIONS = `Run with:
-GOBLIN_BROWSER_CHANNEL_LIVE=1 systemd-run --user --scope -q -p MemoryMax=4G -p MemorySwapMax=0 timeout 600 unshare -Urn --map-root-user sh -c 'ip link set lo up && exec bun test --timeout 600000 src/browser-channel.live.test.ts'
+GOBLIN_BROWSER_CHANNEL_LIVE=1 systemd-run --user --scope -q -p MemoryMax=4G -p MemorySwapMax=0 timeout 600 scripts/contained-browser/run bun test --timeout 600000 src/browser-channel.live.test.ts
 Safety: the outer network namespace has only loopback. Chromium uses a temporary profile, mandatory local managed policy, host resolver restrictions and a loopback deny-all proxy that only opens the two test-server ports. No image, container, real site, account, service, Telegram or secret is used.`;
 
 import { afterAll, describe, expect, test } from "bun:test";
@@ -9,7 +9,7 @@ import { createSocket, type Socket as DgramSocket } from "node:dgram";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BrowserChannel, armRequestBound, fillAndSubmit, type BrowserEvent, type BrowserTransport, type BoundRequest, type FormBinding } from "./browser-channel.ts";
+import { BrowserChannel, armRequestBound, fillAndSubmit, fillAndSubmitOneField, type BrowserEvent, type BrowserTransport, type BoundRequest, type FormBinding, type OneFieldFormBinding } from "./browser-channel.ts";
 import { sleep } from "./timing.ts";
 import { z } from "zod";
 
@@ -171,6 +171,14 @@ function recordServerRequest(which: "A" | "B", requests: SeenRequest[], request:
 		}
 		if (which === "A" && url.pathname === "/auth" && request.method === "POST") {
 			return new Response("signed in", { headers: { "Content-Type": "text/plain" } });
+		}
+		if (which === "A" && url.pathname === "/totp-page") {
+			return new Response('<!doctype html><title>code</title><form method="post" action="/totp-auth"><input name="code" type="tel"><button id="submit" type="submit">Verify</button></form>', {
+				headers: { "Content-Type": "text/html" },
+			});
+		}
+		if (which === "A" && url.pathname === "/totp-auth" && request.method === "POST") {
+			return new Response("two-factor verified", { headers: { "Content-Type": "text/plain" } });
 		}
 		if (which === "A" && url.pathname === "/redirect") return Response.redirect(`${serverB?.origin}/redirected`, 302);
 		if (which === "A" && url.pathname === "/js-matrix") {
@@ -488,7 +496,7 @@ describe.skipIf(!LIVE)("browser channel with JavaScript disabled", () => {
 		}
 		mkdirSync(EVIDENCE_DIR, { recursive: true, mode: 0o700 });
 		tempRoot = mkdtempSync(join(EVIDENCE_DIR, "browser-"));
-		const version = command(["/usr/bin/chromium", "--version"]);
+		const version = command(["chromium", "--version"]);
 		evidence["chromiumVersion"] = version.stdout.trim();
 		expect(version.exitCode).toBe(0);
 		const outerNetwork = command(["ip", "-brief", "address"]);
@@ -518,7 +526,7 @@ describe.skipIf(!LIVE)("browser channel with JavaScript disabled", () => {
 		writeFileSync(policyPath, `${JSON.stringify(policyData)}\n`, { mode: 0o644 });
 		chmodSync(policyPath, 0o644);
 		const wrapper = join(tempRoot, "chromium-probe");
-		writeFileSync(wrapper, `#!/bin/sh\nexec /usr/bin/chromium --no-sandbox --disable-background-networking --disable-component-update --disable-extensions --disable-component-extensions-with-background-pages --no-first-run --no-default-browser-check --disable-preconnect --host-resolver-rules='MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost' --proxy-server=http://127.0.0.1:${proxyPort} --proxy-bypass-list='<-loopback>' "$@"\n`, { mode: 0o700 });
+		writeFileSync(wrapper, `#!/bin/sh\nexec chromium --no-sandbox --disable-background-networking --disable-component-update --disable-extensions --disable-component-extensions-with-background-pages --no-first-run --no-default-browser-check --disable-preconnect --host-resolver-rules='MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost' --proxy-server=http://127.0.0.1:${proxyPort} --proxy-bypass-list='<-loopback>' "$@"\n`, { mode: 0o700 });
 		const launcher = join(tempRoot, "goblin-cdp-launcher");
 		const build = command(["go", "build", "-trimpath", "-o", launcher, "."], undefined, join(import.meta.dir, "../deploy/desktop/cdp-launcher"));
 		expect(build.exitCode, `${build.stdout}\n${build.stderr}`).toBe(0);
@@ -541,7 +549,7 @@ describe.skipIf(!LIVE)("browser channel with JavaScript disabled", () => {
 		], {
 			stdout: "ignore",
 			stderr: "pipe",
-			env: { ...Bun.env, HOME: tempRoot, DISPLAY: ":99", XDG_RUNTIME_DIR: tempRoot, PATH: "/usr/local/bin:/usr/bin:/bin" },
+			env: { ...Bun.env, HOME: tempRoot, DISPLAY: ":99", XDG_RUNTIME_DIR: tempRoot, PATH: `${join(import.meta.dir, "../scripts/contained-browser/bin")}:/usr/local/bin:/usr/bin:/bin` },
 		});
 		processes.push(launcherProc);
 		launcherOutput = new Response(launcherProc.stderr).text();
@@ -875,6 +883,47 @@ describe.skipIf(!LIVE)("browser channel with JavaScript disabled", () => {
 		expect(loginRecord.signedIn).toBe(true);
 		expect(loginRecord.requestsB).toEqual([]);
 
+		const totpStartA = requestIndex(a);
+		const totpStartB = requestIndex(b);
+		const totpUrl = `${a.origin}/totp-page`;
+		await loaded(totpUrl);
+		const totpBody = "code=123456";
+		const totpBinding: OneFieldFormBinding = {
+			documentUrl: totpUrl,
+			actionUrl: `${a.origin}/totp-auth`,
+			fieldName: "code",
+			successfulFields: ["code"],
+			requestBound: currentRequestBound(),
+		};
+		const totpResult = await fillAndSubmitOneField(currentChannel(), pageSession, totpBinding, "123456");
+		await waitFor("TOTP POST received at A", () => serverA?.requests.slice(totpStartA).find((request) =>
+			request.method === "POST" && request.url === "/totp-auth",
+		));
+		await waitFor("TOTP response loaded", () =>
+			activeEvents.filter((event) => event.method === "Page.loadEventFired" && event.sessionId === pageSession).length > loginLoadCount + 1
+				? true
+				: undefined,
+		);
+		const totpPosts = a.requests.slice(totpStartA).filter((request) => request.method === "POST" && request.url === "/totp-auth");
+		const totpRecord = {
+			vector: "one-field one-time-code POST",
+			result: totpResult,
+			posts: totpPosts.map((request) => ({
+				method: request.method,
+				url: request.url,
+				bodySha256: createHash("sha256").update(request.body).digest("hex"),
+			})),
+			bodyMatchesExpected: totpPosts[0]?.body === totpBody,
+			verified: (await pageText("body")).includes("two-factor verified"),
+			requestsB: requestPathsAfter(b, totpStartB),
+		};
+		records.push(totpRecord);
+		expect(totpResult.status).toBe("submitted");
+		expect(totpPosts).toHaveLength(1);
+		expect(totpRecord.bodyMatchesExpected).toBe(true);
+		expect(totpRecord.verified).toBe(true);
+		expect(totpRecord.requestsB).toEqual([]);
+
 		await freshPage();
 		const changedUrl = `${a.origin}/login?variant=changed-action`;
 		const changedStartA = requestIndex(a);
@@ -903,7 +952,10 @@ describe.skipIf(!LIVE)("browser channel with JavaScript disabled", () => {
 		expect(commandMethods.slice(changedCommandStart)).not.toContain("Input.insertText");
 		expect(requestPathsAfter(a, changedStartA).filter((item) => item.includes("/auth"))).toEqual([]);
 		expect(requestPathsAfter(b, changedStartB)).toEqual([]);
-		expect(takeovers.some((event) => event.reason === "form action or submission mode does not match")).toBe(true);
+		expect(changedResult).toEqual({
+			status: "handover",
+			reason: "form action or submission mode does not match",
+		});
 
 		await freshPage();
 		const extraUrl = `${a.origin}/login?variant=extra-field`;

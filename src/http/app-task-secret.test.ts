@@ -19,6 +19,12 @@ const digest = (value: string) => createHash("sha256").update(value).digest("hex
 const post = (body: unknown): RequestInit => ({ method: "POST", headers, body: JSON.stringify(body) });
 const reference = new RegExp(`pass://${fakeTaskShare}/[A-Za-z0-9_-]{16,256}/api_key`, "g");
 const stubRef = `pass://${fakeTaskShare}/stub-item-1011-aa/api_key`;
+const unusedTaskPassMethods = {
+	listLogins: async () => [],
+	readLogin: async () => null,
+	totp: async () => null,
+	createLogin: async () => null,
+};
 
 type SetupOptions = NonNullable<Parameters<typeof setup>[0]>;
 
@@ -201,6 +207,7 @@ test("a branched chat cannot act on the copied key request; real Proton Pass unv
 	const app = rig({
 		shareId: fakeTaskShare,
 		pass: () => ({
+			...unusedTaskPassMethods,
 			async prepare() {
 				preparations++;
 				return { create: async () => { writes++; return stubRef; } };
@@ -250,6 +257,7 @@ test("dismissal and transcript rewinds revoke a key submission held in preflight
 	const app = rig({
 		shareId: fakeTaskShare,
 		pass: () => ({
+			...unusedTaskPassMethods,
 			async prepare() {
 				given.resolve();
 				await release.promise;
@@ -290,6 +298,7 @@ test("stopping a chat during a Pass write does not restart it; real Proton Pass 
 	const app = rig({
 		shareId: fakeTaskShare,
 		pass: () => ({
+			...unusedTaskPassMethods,
 			prepare: async () => ({
 				async create() {
 					writing.resolve();

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { BrowserChannel, armRequestBound, decideRequest, fillAndSubmit, type BoundRequest, type BrowserTransport, type FormBinding } from "./browser-channel.ts";
+import { BrowserChannel, armRequestBound, decideRequest, fillAndSubmit, fillAndSubmitOneField, type BoundRequest, type BrowserTransport, type FormBinding, type OneFieldFormBinding } from "./browser-channel.ts";
 import { setLogFile, setLogWriter } from "./log.ts";
 import { z } from "zod";
 
@@ -94,6 +94,7 @@ type FormFixture = {
 	navigateOnSecondInsert?: string;
 	submitOutcome?: "allow" | "deny" | "none";
 	insertError?: string;
+	singleField?: boolean;
 };
 
 function formTransport(fixture: FormFixture = {}): ReturnType<typeof fakeTransport> {
@@ -109,7 +110,7 @@ function formTransport(fixture: FormFixture = {}): ReturnType<typeof fakeTranspo
 			const selector = request.params["selector"];
 			if (selector === "form") return { nodeIds: [2] };
 			if (selector === "fieldset[disabled]") return { nodeIds: [] };
-			if (selector === "input, textarea, select, button") return { nodeIds: [3, 4, 5] };
+			if (selector === "input, textarea, select, button") return { nodeIds: fixture.singleField ? [3, 5] : [3, 4, 5] };
 			if (selector === "input[form], textarea[form], select[form], button[form]") return { nodeIds: fixture.externalControl ? [6] : [] };
 			return { nodeIds: [] };
 		}
@@ -131,11 +132,13 @@ function formTransport(fixture: FormFixture = {}): ReturnType<typeof fakeTranspo
 						nodeId: 3,
 						nodeName: "INPUT",
 						localName: "input",
-						attributes: ["name", "user", "type", "text", ...(fixture.usernameAttributes ?? [])],
+						attributes: fixture.singleField
+							? ["name", "code", "type", "tel"]
+							: ["name", "user", "type", "text", ...(fixture.usernameAttributes ?? [])],
 					},
 				};
 			}
-			if (nodeId === 4) return { node: { nodeId: 4, nodeName: "INPUT", localName: "input", attributes: ["name", "password", "type", "password"] } };
+			if (nodeId === 4 && !fixture.singleField) return { node: { nodeId: 4, nodeName: "INPUT", localName: "input", attributes: ["name", "password", "type", "password"] } };
 			if (nodeId === 5) {
 				return {
 					node: {
@@ -171,7 +174,7 @@ function formTransport(fixture: FormFixture = {}): ReturnType<typeof fakeTranspo
 					request: {
 						url: allowed ? "https://site.test/auth" : "https://other.test/auth",
 						method: "POST",
-						postData: "user=fake-secret-user&password=fake-secret-pass",
+						postData: fixture.singleField ? "code=123456" : "user=fake-secret-user&password=fake-secret-pass",
 					},
 					resourceType: "Document",
 					frameId: "top-frame",
@@ -208,6 +211,16 @@ function bindingFor(requestBound: ReturnType<typeof armRequestBound>): FormBindi
 		usernameField: "user",
 		passwordField: "password",
 		successfulFields: ["user", "password"],
+		requestBound,
+	};
+}
+
+function oneFieldBindingFor(requestBound: ReturnType<typeof armRequestBound>): OneFieldFormBinding {
+	return {
+		documentUrl: "https://site.test/login",
+		actionUrl: "https://site.test/auth",
+		fieldName: "code",
+		successfulFields: ["code"],
 		requestBound,
 	};
 }
@@ -324,6 +337,21 @@ describe("BrowserChannel", () => {
 			values.password,
 		]);
 		expect(takeovers).toEqual([]);
+		requestBound.close();
+		channel.close();
+	});
+
+	test("fills a one-time-code field through the same exact-request checks", async () => {
+		const body = "code=123456";
+		const bodySha256 = createHash("sha256").update(body).digest("hex");
+		const peer = formTransport({ singleField: true, submitOutcome: "allow" });
+		const channel = new BrowserChannel(peer);
+		const takeovers: unknown[] = [];
+		const requestBound = await armFormPage(channel, peer, takeovers);
+		const result = await fillAndSubmitOneField(channel, "page-session", oneFieldBindingFor(requestBound), "123456");
+		expect(result).toEqual({ status: "submitted", bodySha256 });
+		expect(peer.sent.filter((request) => request.method === "Input.insertText").map((request) => request.params["text"])).toEqual(["123456"]);
+		expect(peer.sent.filter((request) => request.method === "Fetch.continueRequest")).toHaveLength(1);
 		requestBound.close();
 		channel.close();
 	});

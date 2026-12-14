@@ -48,6 +48,7 @@ import type { Watches } from "../watches.ts";
 import type { Posts } from "../posts.ts";
 import type { Asks } from "../asks.ts";
 import type { TaskSecrets } from "../task-secrets.ts";
+import type { BrowserSignins } from "../browser-signins.ts";
 import type { Handovers } from "../handovers.ts";
 import { handoverTool } from "./tools/handover.ts";
 import { LITTLE_GOBLIN_BOT_ID } from "../bots.ts";
@@ -94,6 +95,7 @@ export interface TurnToolsDeps {
 	posts: Pick<Posts, "add">;
 	asks: Pick<Asks, "open" | "listOpen" | "close">;
 	taskSecrets?: Pick<TaskSecrets, "open">;
+	browserSignins?: Pick<BrowserSignins, "request">;
 	handovers?: Handovers;
 	github: GitHub;
 	agents: AgentChildren | null;
@@ -340,6 +342,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 							conversation: conv.id,
 							desktop: childDesktop,
 							desktops,
+							...(deps.browserSignins === undefined ? {} : { browserSignins: deps.browserSignins }),
 							screenshots: screenshotCapable(conv, configRef.current),
 						}
 					: undefined,

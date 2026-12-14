@@ -196,3 +196,51 @@ exec /bin/sleep 90`);
 		jest.useRealTimers();
 	}
 });
+
+test("lists saved login metadata, reads fields and TOTP, and sends new values only on stdin", async () => {
+	using env = rig();
+	mkdirSync(env.session, { mode: 0o700 });
+	const calls = join(dirname(env.session), "pass-call.log");
+	env.cli(`printf '%s\\n' "$*" >> "${calls}"
+case "$*" in
+  "info --output json") printf '%s' '{"personal_access_token_name":"[Agent] goblin-dev"}';;
+  "item list --filter-type login --output json") printf '%s' '[{"share_id":"${fakeTaskShare}","id":"login-item-123456","title":"Example","username":"throwaway-user","urls":["https://example.test/login"],"has_totp":true}]';;
+  "item view pass://${fakeTaskShare}/login-item-123456/password") printf '%s' 'throwaway-password';;
+  "item view pass://${fakeTaskShare}/login-item-123456/username") printf '%s' 'throwaway-user';;
+  "item totp pass://${fakeTaskShare}/login-item-123456") printf '%s' '123456';;
+  "item create login --share-id ${fakeTaskShare} --from-template -")
+    /bin/cat >"${calls}.stdin"
+    printf '%s' 'created-item-123456';;
+esac`);
+	expect(await env.pass.listLogins()).toEqual([{
+		ref: `pass://${fakeTaskShare}/login-item-123456`,
+		title: "Example",
+		username: "throwaway-user",
+		urls: ["https://example.test/login"],
+		hasTotp: true,
+	}]);
+	expect(await env.pass.readLogin(`pass://${fakeTaskShare}/login-item-123456`)).toEqual({
+		username: "throwaway-user",
+		password: "throwaway-password",
+	});
+	expect(await env.pass.totp(`pass://${fakeTaskShare}/login-item-123456`)).toBe("123456");
+	expect(await env.pass.createLogin({
+		shareId: fakeTaskShare,
+		title: "Example login",
+		username: "throwaway-user",
+		password: "throwaway-password",
+		url: "https://example.test/login",
+	})).toBe(`pass://${fakeTaskShare}/created-item-123456`);
+	expect(readFileSync(`${calls}.stdin`, "utf8")).toBe(JSON.stringify({
+		title: "Example login",
+		username: "throwaway-user",
+		password: "throwaway-password",
+		urls: ["https://example.test/login"],
+	}));
+	const childArguments = readFileSync(calls, "utf8");
+	expect(childArguments).toContain("item create login --share-id");
+	expect(childArguments).not.toContain("throwaway-user");
+	expect(childArguments).not.toContain("throwaway-password");
+	expect(env.logs().join(" ")).not.toContain("throwaway-password");
+	expect(env.logs().join(" ")).not.toContain("throwaway-user");
+});

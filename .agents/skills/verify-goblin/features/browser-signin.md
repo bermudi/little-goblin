@@ -47,6 +47,35 @@ The live test records evidence in `/tmp/sidekick-1017/live-evidence/vectors.json
 
 Any denied request that reaches either fixture server is a failure. Do not convert an unobserved dispatch into a pass: a vector suppressed by browser policy must be recorded as unattempted, with no server request or TCP accept.
 
-## Phase 2 placeholder: sign-in card
+## Phase 2: private sign-in card
 
-Not implemented in this phase. When added, verify the card in the owning app chat. Confirm it binds the session, origin, frame, document, action, successful fields and body; the credentials never appear in model input, chat rows, screenshots, logs or command arguments. A stale or changed form must hand over without filling or submitting.
+The computer child calls `request_login` when the current page has one plain
+login form. The tool waits while the private card is shown in the app chat
+that owns that child. The card shows the page and form-action origins and
+matching saved logins. Matching is exact on scheme and host; a subdomain
+does not match. HTTP is allowed only on loopback.
+
+1. Use a fake `pass-cli` on `PATH`. Do not run `pass-cli` against a real
+   vault. Prove login metadata can be listed without secret fields, saved
+   URLs are read through the `urls` field when absent from list output, and
+   username, password and TOTP are read through the adapter.
+2. For a saved login, tap its card choice. For manual entry, type throwaway
+   credentials into the card and leave “Save to Proton Pass” unchecked.
+   Prove values do not appear in model input, stored conversation rows,
+   other app responses, screenshots, logs, exceptions or child argv.
+3. Prove a stale request, another chat, a changed page, or changed form
+   is refused before filling. A restart during `filling` must change the
+   state to `uncertain`, never retry.
+4. For manual save, repeat with the save box checked. The fake CLI must
+   receive the new login payload on stdin only, after the exact POST is
+   allowed.
+5. For a saved TOTP, serve a second plain code form. The second private
+   card fetches the code with the fake `item totp`, then fills and submits
+   under an exact body binding. SMS, email and push-code pages hand over.
+6. Run the gated browser proof from the owning chat. Prove saved login,
+   manual login, TOTP and page-change refusal, with no real vault or
+   external network access.
+
+`item list` saved-URL behavior, the exact output shape, TOTP metadata and
+login-item creation arguments remain unverified against real `pass-cli`.
+Do not remove that limit by testing against the operator's vault.

@@ -197,9 +197,10 @@ it is — a managed pool with no agent-runtime code in it (`desktops*.ts`,
 cua-driver).
 
 - **Tools:** `inspect` (the AT-SPI element tree as text), `act` (cua
-  input, bound to an observation id), `launch`, `screenshot`, and
-  `ask_operator` (needs input). They are goblin tools in zod, ported from
-  the retired Pi Durable tool set.
+  input, bound to an observation id), `launch`, `screenshot`,
+  `ask_operator` (needs input), and `request_login` (files a private
+  sign-in card in the owning app chat and waits for the operator's result).
+  They are goblin tools in zod, ported from the retired Pi Durable tool set.
 - **Lease:** `spawn` claims the named desktop with the child
   conversation as the lease holder (`LeaseHolder` kind `conversation`).
   Settlement releases it. Needs input releases it so the operator can

@@ -100,6 +100,22 @@ describe("computer tools", () => {
 		expect(out["screenshot_png_b64"]).toBeUndefined();
 	});
 
+	test("request_login exposes only its request outcome to the model", async () => {
+		const { desktops } = stubDesktops();
+		const tools = computerTools({
+			...deps(desktops),
+			browserSignins: {
+				async request() {
+					return { requestId: "4f49a81f-43c7-4d79-9d8e-88c6db13ccf8", outcome: "signed-in" };
+				},
+			},
+		});
+		expect(await exec(tools.request_login, {})).toEqual({
+			requestId: "4f49a81f-43c7-4d79-9d8e-88c6db13ccf8",
+			outcome: "signed-in",
+		});
+	});
+
 	test("act binds the observation id and the conversation holder; rejects unknown tools", async () => {
 		const { desktops, calls } = stubDesktops();
 		const tools = computerTools(deps(desktops));

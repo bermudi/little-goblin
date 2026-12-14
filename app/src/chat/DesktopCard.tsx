@@ -4,6 +4,7 @@ import { z } from "zod";
 import { LiveScreen, useDesktopPane } from "../DesktopPane.tsx";
 import { desktopActive, desktopStatus, useDesktopStatus } from '../desktopLive.ts';
 import type { DesktopTarget } from '../desktopLive.ts';
+import { BrowserSigninCard } from "./BrowserSigninCard.tsx";
 
 const spawnInputSchema = z.object({
 	action: z.literal("spawn"),
@@ -23,9 +24,10 @@ export function computerSpawnOf(input: unknown, output: unknown): DesktopTarget 
 export function DesktopCard({
 	token,
 	origin,
+	parentConversationId,
 	desktop,
 	child,
-}: { token: string | null; origin: string } & DesktopTarget) {
+}: { token: string | null; origin: string; parentConversationId: string | null } & DesktopTarget) {
 	const pane = useDesktopPane();
 	const { view } = useDesktopStatus(token, { desktop, child }, pane?.revision ?? 0);
 	const status = desktopStatus(view);
@@ -64,6 +66,13 @@ export function DesktopCard({
 			>
 				Open preview
 			</button>
+			{child !== null && parentConversationId !== null && (
+				<BrowserSigninCard
+					token={token}
+					parentConversationId={parentConversationId}
+					childConversationId={child}
+				/>
+			)}
 		</section>
 	);
 }

@@ -138,3 +138,28 @@ test("the fallback attach listener catches an attachment emitted inside the atta
 		}
 	}
 }, 10_000);
+
+test("a handover for an unarmed page releases interception and closes the channel", async () => {
+	const peer = fakeChannel((request, emit) => {
+		if (request.method === "Target.getTargets") {
+			emit({
+				method: "Target.attachedToTarget",
+				params: { sessionId: "session-1", targetInfo: { targetId: "target-1", type: "page", url: documentUrl } },
+			});
+			return { targetInfos: [{ targetId: "target-1", type: "page", url: documentUrl }] };
+		}
+		if (request.method === "Page.getFrameTree") return new Promise(() => {});
+		return {};
+	});
+	try {
+		const review = await connectAndReviewSigninPage("fake-container", { connect: () => peer.channel });
+		expect(review).toEqual({ kind: "handover", reason: "browser page could not be armed" });
+		expect(peer.closed()).toBe(true);
+		expect(peer.sent).toContainEqual(expect.objectContaining({
+			method: "Target.setAutoAttach",
+			params: { autoAttach: false, waitForDebuggerOnStart: false, flatten: true },
+		}));
+	} finally {
+		peer.channel.close();
+	}
+}, 10_000);

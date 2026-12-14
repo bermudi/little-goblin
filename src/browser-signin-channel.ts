@@ -63,7 +63,7 @@ export type BrowserSigninPage = {
 };
 export type BrowserSigninReview =
 	| { kind: "ready"; page: BrowserSigninPage }
-	| { kind: "handover"; reason: string; requestBound?: RequestBound };
+	| { kind: "handover"; reason: string };
 
 function attrMap(values: string[] | undefined): AttributeMap | undefined {
 	const attributes = values ?? [];
@@ -234,21 +234,21 @@ async function inspectSigninPage(
 	const frame = tree.frameTree.frame;
 	const documentUrl = document.root.documentURL;
 	if (documentUrl === undefined || frame.url !== documentUrl) {
-		return { kind: "handover", reason: "page identity could not be confirmed", requestBound };
+		return { kind: "handover", reason: "page identity could not be confirmed" };
 	}
 	if (!securePage(new URL(documentUrl))) {
-		return { kind: "handover", reason: "sign-in requires HTTPS or a loopback page", requestBound };
+		return { kind: "handover", reason: "sign-in requires HTTPS or a loopback page" };
 	}
 	const formIds = await query(channel, sessionId, document.root.nodeId, "form");
 	if (formIds.length !== 1) {
-		return { kind: "handover", reason: "page does not have exactly one plain form", requestBound };
+		return { kind: "handover", reason: "page does not have exactly one plain form" };
 	}
 	const formId = formIds[0];
-	if (formId === undefined) return { kind: "handover", reason: "form is missing", requestBound };
+	if (formId === undefined) return { kind: "handover", reason: "form is missing" };
 	const controls: Control[] = [];
 	for (const id of await query(channel, sessionId, formId, "input, textarea, select, button")) {
 		const control = controlOf(await describe(channel, sessionId, id));
-		if (control === undefined) return { kind: "handover", reason: "form controls could not be read", requestBound };
+		if (control === undefined) return { kind: "handover", reason: "form controls could not be read" };
 		controls.push(control);
 	}
 	const username = controls.filter((control) =>
@@ -269,14 +269,14 @@ async function inspectSigninPage(
 		control.attributes.get("disabled") === undefined,
 	);
 	if (username.length !== 1 || password.length !== 1 || submitters.length !== 1) {
-		return { kind: "handover", reason: "form does not have one username, password and submit button", requestBound };
+		return { kind: "handover", reason: "form does not have one username, password and submit button" };
 	}
 	const selectedSubmitter = submitters[0];
-	if (selectedSubmitter === undefined) return { kind: "handover", reason: "submit button is missing", requestBound };
+	if (selectedSubmitter === undefined) return { kind: "handover", reason: "submit button is missing" };
 	const usernameControl = username[0];
 	const passwordControl = password[0];
 	if (usernameControl === undefined || passwordControl === undefined) {
-		return { kind: "handover", reason: "credential fields are missing", requestBound };
+		return { kind: "handover", reason: "credential fields are missing" };
 	}
 	const bindingReview = await bindReviewedForm(channel, sessionId, {
 		documentUrl,
@@ -286,7 +286,7 @@ async function inspectSigninPage(
 		requestBound,
 	});
 	if (bindingReview.status !== "reviewed") {
-		return { kind: "handover", reason: bindingReview.reason, requestBound };
+		return { kind: "handover", reason: bindingReview.reason };
 	}
 	const binding: FormBinding = bindingReview.binding;
 	return {
@@ -390,7 +390,9 @@ export async function connectAndReviewSigninPage(
 			await sleep(10, options.signal);
 		}
 		if (!requestBound.isTopLevelPage(attached.sessionId)) {
-			return { kind: "handover", reason: "browser page could not be armed", requestBound };
+			await requestBound.release();
+			channel.close();
+			return { kind: "handover", reason: "browser page could not be armed" };
 		}
 		const reviewed = await inspectSigninPage(
 			channel,

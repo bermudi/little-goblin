@@ -350,9 +350,10 @@ describe("programs store", () => {
 	test("markRan without a cron stamps last_run and keeps next_run null", () => {
 		const s = store();
 		const p = s.create({ name: "hooked", charter: "c", hookHash: "abc123", address: ADDRESS }, NOW);
-		s.markRan(p.id, new Date("2026-09-20T11:00:00"));
+		const ranAt = new Date("2026-09-20T11:00:00");
+		s.markRan(p.id, ranAt);
 		const after = s.get(p.id)!;
-		expect(after.lastRun).toBe("2026-09-20T11:00:00.000Z");
+		expect(after.lastRun).toBe(ranAt.toISOString());
 		expect(after.nextRun).toBeNull();
 	});
 
@@ -406,9 +407,10 @@ describe("programs store", () => {
 		expect(s.findByHook("nope")).toBeNull();
 
 		const before = s.get(p.id)!.nextRun;
-		s.markFired(p.id, new Date("2026-09-20T11:00:00"));
+		const firedAt = new Date("2026-09-20T11:00:00");
+		s.markFired(p.id, firedAt);
 		const after = s.get(p.id)!;
-		expect(after.lastRun).toBe("2026-09-20T11:00:00.000Z");
+		expect(after.lastRun).toBe(firedAt.toISOString());
 		expect(after.nextRun).toBe(before); // hook fires never touch the schedule
 	});
 

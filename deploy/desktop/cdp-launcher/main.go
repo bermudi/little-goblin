@@ -162,7 +162,11 @@ func run(o options) error {
 	defer signal.Stop(signals)
 
 	var active sync.WaitGroup
-	go serveConnections(listener, o.allowUID, cmdPipeW, replyPipeR, os.Stderr, &active)
+	controllerGone := make(chan struct{})
+	go func() {
+		serveConnections(listener, o.allowUID, cmdPipeW, replyPipeR, os.Stderr, &active)
+		close(controllerGone)
+	}()
 	select {
 	case err := <-done:
 		_ = listener.Close()
@@ -172,6 +176,17 @@ func run(o options) error {
 			return errors.New("Chromium exited successfully")
 		}
 		return fmt.Errorf("Chromium exited: %w", err)
+	case <-controllerGone:
+		_ = browser.Process.Signal(syscall.SIGTERM)
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			_ = browser.Process.Kill()
+			<-done
+		}
+		active.Wait()
+		_ = os.Remove(socketPath)
+		return errors.New("CDP controller disconnected")
 	case <-signals:
 		_ = browser.Process.Signal(syscall.SIGTERM)
 		var err error
@@ -332,6 +347,8 @@ func serveConnections(listener net.Listener, allowUID uint, toBrowser, fromBrows
 			relay(conn, toBrowser, fromBrowser)
 		}()
 		active.Wait()
+		_ = listener.Close()
+		return
 	}
 }
 

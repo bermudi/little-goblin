@@ -22,6 +22,48 @@ func TestEnsureSocketDirRejectsLooseMode(t *testing.T) {
 	}
 }
 
+func TestServeConnectionsDoesNotReuseReplyPipeAfterControllerDisconnect(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cdp.sock")
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	toBrowserR, toBrowserW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fromBrowserR, fromBrowserW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer toBrowserR.Close()
+	defer toBrowserW.Close()
+	defer fromBrowserR.Close()
+	defer fromBrowserW.Close()
+	var active sync.WaitGroup
+	done := make(chan struct{})
+	go func() {
+		serveConnections(listener, uint(os.Geteuid()), toBrowserW, fromBrowserR, io.Discard, &active)
+		close(done)
+	}()
+	first, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.Write([]byte("first")); err != nil {
+		t.Fatal(err)
+	}
+	read := make([]byte, 5)
+	if _, err := io.ReadFull(toBrowserR, read); err != nil {
+		t.Fatal(err)
+	}
+	_ = first.Close()
+	<-done
+	if _, err := net.Dial("unix", path); err == nil {
+		t.Fatal("listener remained available after controller disconnect")
+	}
+}
+
 func TestEnsureSocketDirRejectsWrongOwner(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("changing test directory owner requires root")

@@ -16,6 +16,8 @@ import type { DesktopAction, LiveViewMode } from './desktops-cua.ts';
 import { makeReaper } from "./desktops-reap.ts";
 import { makeReconciler } from "./desktops-reconcile.ts";
 import { isObject } from "./narrow.ts";
+import { launchBrowserTarget } from "./browser-channel.ts";
+import type { BrowserChannel } from "./browser-channel.ts";
 
 // Mapped to {error} tool results — model/operator-actionable failures.
 export class DesktopError extends BoundaryError {
@@ -85,6 +87,8 @@ function sha256Hex(data: Uint8Array | string): string {
 export interface DesktopsDeps {
 	podman: Podman;
 	store: DesktopStore;
+	browserChannel?: (container: string) => BrowserChannel;
+	driverTimeoutMs?: number;
 	/** Read live; absent = the schema defaults. */
 	config(): DesktopsConfig | undefined;
 	shotsRoot?: string;
@@ -211,37 +215,35 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 		}
 		stream.endInput();
 		const chunks: Uint8Array[] = [];
-		const timeout = after(EXEC_OPTS.timeoutMs, "desktop driver stdin exec", () => stream.kill());
+		const timeout = after(deps.driverTimeoutMs ?? EXEC_OPTS.timeoutMs, "desktop driver stdin exec", () => stream.kill());
 		try {
 			for await (const chunk of stream.stdout) chunks.push(chunk);
+			const exit = await stream.exited;
+			if (exit.exitCode === null) {
+				throw new DesktopError(
+					`cua-driver ${tool} timed out on desktop ${name}`,
+					undefined,
+					"transient",
+				);
+			}
+			const output = new TextDecoder().decode(Buffer.concat(chunks));
+			if (exit.exitCode !== 0) {
+				const diag = (exit.stderr.trim() || output.trim()).slice(0, 300);
+				throw new DesktopError(
+					`cua-driver ${tool} failed on desktop ${name} (exit ${exit.exitCode}): ${diag}`,
+					undefined,
+					"fatal",
+				);
+			}
+			try {
+				return JSON.parse(output);
+			} catch {
+				throw new DesktopError(
+					`cua-driver ${tool} returned unparseable output on desktop ${name}: ${output.slice(0, 300)}`,
+				);
+			}
 		} finally {
 			timeout.cancel();
-		}
-		const output = new TextDecoder().decode(Buffer.concat(chunks));
-		const exit = await stream.exited;
-		if (exit.exitCode === null) {
-			throw new DesktopError(
-				`cua-driver ${tool} timed out on desktop ${name}`,
-				undefined,
-				"transient",
-			);
-		}
-		if (exit.exitCode !== 0) {
-			// Driver failures can report on stdout — take whichever
-			// channel carries the diagnostic.
-			const diag = (exit.stderr.trim() || output.trim()).slice(0, 300);
-			throw new DesktopError(
-				`cua-driver ${tool} failed on desktop ${name} (exit ${exit.exitCode}): ${diag}`,
-				undefined,
-				"fatal",
-			);
-		}
-		try {
-			return JSON.parse(output);
-		} catch {
-			throw new DesktopError(
-				`cua-driver ${tool} returned unparseable output on desktop ${name}: ${output.slice(0, 300)}`,
-			);
 		}
 	}
 
@@ -734,20 +736,8 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 				let result: unknown;
 				try {
 					if (action.kind === "launch") {
-						// Runs as desk with the fixed session env like
-						// cuaCall — root reaches the launcher only via
-						// the image's setpriv backstop.
-						const r = await podman.exec(
-							ready.container,
-							["goblin-launch", action.app, ...(action.url === undefined ? [] : [action.url])],
-							{ ...EXEC_OPTS, user: DESKTOP_USER, env: SESSION_ENV, workdir: "/run/desk" },
-						);
-						if (r.timedOut || r.exitCode !== 0) {
-							throw new DesktopError(
-								`launch ${action.app} failed on desktop ${name}: ${r.stderr.slice(0, 300)}`,
-								undefined,
-								r.timedOut ? "transient" : "fatal",
-							);
+						if (action.app === "chromium") {
+							await launchBrowserTarget(ready.container, action.url, deps.browserChannel);
 						}
 						result = { launched: action.app };
 					} else {

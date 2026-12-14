@@ -5,7 +5,7 @@ import type { BrowserTransport, RequestBound } from "./browser-channel.ts";
 import type { Conversation } from "./conversation-read.ts";
 import type { AgentChild } from "./agent-children.ts";
 import type { DesktopRow } from "./desktops-store.ts";
-import { makeBrowserSignins } from "./browser-signins.ts";
+import { makeBrowserSignins, type BrowserSigninCard } from "./browser-signins.ts";
 import type { BrowserSigninPage } from "./browser-signin-channel.ts";
 import { setLogFile, setLogStream } from "./log.ts";
 import type { TaskPass } from "./task-pass.ts";
@@ -252,6 +252,11 @@ function rig(
 	return { db, service, calls, channel, pass };
 }
 
+function returnedCard(result: BrowserSigninCard | null | "other-chat"): BrowserSigninCard {
+	if (result === null || result === "other-chat") throw new Error("private sign-in card was not returned");
+	return result;
+}
+
 test("matches saved logins by exact scheme and host, and hands over a stale page without reading fields", async () => {
 	let currentUrl = documentUrl;
 	const app = rig(() => currentUrl);
@@ -383,18 +388,25 @@ test("a filled manual sign-in settles as submitted", async () => {
 	for (let attempt = 0; attempt < 30 && app.service.attention().length === 0; attempt += 1) await Bun.sleep(0);
 	const card = app.service.getForChild(parentId, childId);
 	if (card === null) throw new Error("private sign-in card was not created");
-	const updated = await app.service.decide(
+	const updated = returnedCard(await app.service.decide(
 		{ id: card.id, parentConversationId: parentId, childConversationId: childId },
 		{ action: "manual", username: "throwaway-user", password: "throwaway-password", saveToPass: false },
-	);
-	expect(updated?.state).toBe("submitted");
+	));
+	expect(updated.state).toBe("submitted");
 	expect(await resultPromise).toEqual({ requestId: card.id, outcome: "submitted" });
 	app.channel.close();
 	app.db.close();
 });
 
 test("reports whether a manual login was saved to Proton Pass", async () => {
-	const cases = [
+	const cases: Array<{
+		name: string;
+		shareId: () => string | undefined;
+		createLogin?: () => Promise<string | null>;
+		expected: "saved" | "failed";
+		warned: boolean;
+		called: boolean;
+	}> = [
 		{
 			name: "saved",
 			shareId: () => "share-1017-vault-01",
@@ -428,7 +440,7 @@ test("reports whether a manual login was saved to Proton Pass", async () => {
 			warned: true,
 			called: true,
 		},
-	] as const;
+	];
 	for (const item of cases) {
 		const lines: string[] = [];
 		setLogFile(null);
@@ -442,12 +454,12 @@ test("reports whether a manual login was saved to Proton Pass", async () => {
 			for (let attempt = 0; attempt < 30 && app.service.attention().length === 0; attempt += 1) await Bun.sleep(0);
 			const card = app.service.getForChild(parentId, childId);
 			if (card === null) throw new Error("private sign-in card was not created");
-			const updated = await app.service.decide(
+			const updated = returnedCard(await app.service.decide(
 				{ id: card.id, parentConversationId: parentId, childConversationId: childId },
 				{ action: "manual", username: "throwaway-user", password: "throwaway-password", saveToPass: true },
-			);
-			expect(updated?.state, item.name).toBe("submitted");
-			expect(updated?.saved, item.name).toBe(item.expected);
+			));
+			expect(updated.state, item.name).toBe("submitted");
+			expect(updated.saved, item.name).toBe(item.expected);
 			expect(app.calls.includes("create-login"), item.name).toBe(item.called);
 			expect((await resultPromise).outcome, item.name).toBe("submitted");
 			const row = app.db.query("SELECT state, saved FROM browser_signin_requests WHERE id = ?").get(card.id) as {
@@ -471,11 +483,11 @@ test("a manual login without save requested has no Pass save outcome", async () 
 	for (let attempt = 0; attempt < 30 && app.service.attention().length === 0; attempt += 1) await Bun.sleep(0);
 	const card = app.service.getForChild(parentId, childId);
 	if (card === null) throw new Error("private sign-in card was not created");
-	const updated = await app.service.decide(
+	const updated = returnedCard(await app.service.decide(
 		{ id: card.id, parentConversationId: parentId, childConversationId: childId },
 		{ action: "manual", username: "throwaway-user", password: "throwaway-password", saveToPass: false },
-	);
-	expect(updated?.saved).toBeNull();
+	));
+	expect(updated.saved).toBeNull();
 	expect(app.calls).not.toContain("create-login");
 	await resultPromise;
 	app.channel.close();

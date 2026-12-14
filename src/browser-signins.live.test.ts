@@ -670,7 +670,7 @@ describe.skipIf(!LIVE)("browser sign-in card, end to end in a contained Chromium
 			const { card, result } = await openCard(path);
 			await route(card.id, { action: "choose", candidateId: candidateId(card, logins.plain.title) });
 			expect((await result).outcome).toBe("submitted");
-			await waitFor(`signed-in page ${path}`, async () => {
+			await waitFor(`submitted page ${path}`, async () => {
 				const probe = connectChannel();
 				try {
 					const pages = await pageTargets(probe);
@@ -688,11 +688,11 @@ describe.skipIf(!LIVE)("browser sign-in card, end to end in a contained Chromium
 		await signIn("/login?variant=keep");
 		rows.push({ page: "filled username still in a field", gate: await gate() });
 		await signIn("/login");
-		rows.push({ page: "clean signed-in page", gate: await gate() });
+		rows.push({ page: "clean submitted page", gate: await gate() });
 		const probe = connectChannel();
-		const signedIn = (await pageTargets(probe)).find((target) => target.url.includes("/auth"));
-		if (signedIn === undefined) throw new Error("signed-in page is missing");
-		const { sessionId } = attachResult.parse(await probe.send("Target.attachToTarget", { targetId: signedIn.targetId, flatten: true }));
+		const submittedPage = (await pageTargets(probe)).find((target) => target.url.includes("/auth"));
+		if (submittedPage === undefined) throw new Error("submitted page is missing");
+		const { sessionId } = attachResult.parse(await probe.send("Target.attachToTarget", { targetId: submittedPage.targetId, flatten: true }));
 		await probe.send("Runtime.evaluate", { expression: `document.body.append(${JSON.stringify(logins.plain.password)})` }, sessionId);
 		await probe.send("Target.detachFromTarget", { sessionId });
 		await closeChannel(probe);

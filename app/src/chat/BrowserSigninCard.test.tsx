@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Window } from "happy-dom";
-import type { AppBrowserSigninResponse } from "../../../src/http/app-wire.ts";
+import type { AppAttentionItem, AppBrowserSigninResponse } from "../../../src/http/app-wire.ts";
 import { LiveStore } from "../live.ts";
 import { LiveProvider } from "../useLive.tsx";
 import { BrowserSigninCard } from "./BrowserSigninCard.tsx";
@@ -19,7 +19,7 @@ interface Call {
 	body: string;
 }
 
-function signinItem(detail = "Waiting for a private sign-in choice") {
+function signinItem(detail = "Waiting for a private sign-in choice"): AppAttentionItem {
 	return {
 		id: "browser-signin:app/agent-01",
 		kind: "browser-signin",

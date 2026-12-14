@@ -1144,9 +1144,10 @@ export async function fillAndSubmit(
 	values: FormValues,
 	stillAllowed?: () => boolean,
 ): Promise<FillAndSubmitResult> {
-	let observedTakeover: TakeoverEvent | undefined;
+	const takeover: { event: TakeoverEvent | undefined } = { event: undefined };
+	const observedTakeover = (): TakeoverEvent | undefined => takeover.event;
 	const unsubscribeDecision = binding.requestBound.onDecision((outcome) => {
-		if (outcome.kind === "takeover") observedTakeover = outcome.event;
+		if (outcome.kind === "takeover") takeover.event = outcome.event;
 	});
 	try {
 		if (sessionId !== binding.sessionId || !binding.requestBound.isActive() || !binding.requestBound.isTopLevelPage(sessionId)) {
@@ -1157,7 +1158,7 @@ export async function fillAndSubmit(
 			usernameNodeId: number;
 			passwordNodeId: number;
 		} | undefined> => {
-			if (!binding.requestBound.isActive() || !binding.requestBound.isTopLevelPage(sessionId) || observedTakeover) return undefined;
+			if (!binding.requestBound.isActive() || !binding.requestBound.isTopLevelPage(sessionId) || observedTakeover() !== undefined) return undefined;
 			if (!(await bindingIdentityMatches(channel, sessionId, binding))) return undefined;
 			const document = domDocument.parse(await channel.send("DOM.getDocument", { depth: 0, pierce: true }, sessionId)).root;
 			const forms = await queryNodeIds(channel, sessionId, document.nodeId, "form");
@@ -1227,17 +1228,17 @@ export async function fillAndSubmit(
 				windowsVirtualKeyCode: 65,
 			}, sessionId);
 			const current = await requireCurrentForm();
-			if (!current || observedTakeover) {
+			if (!current || observedTakeover() !== undefined) {
 				return handoverForm(binding, "reviewed form identity or origin changed before credential insertion");
 			}
 			if (stillAllowed?.() === false) return handoverForm(binding, "the task or desktop changed during sign-in");
 			await channel.send("Input.insertText", { text }, sessionId);
 		}
 		const nodes = await requireCurrentForm();
-		if (!nodes || observedTakeover) return handoverForm(binding, "reviewed form identity or origin changed before Enter");
+		if (!nodes || observedTakeover() !== undefined) return handoverForm(binding, "reviewed form identity or origin changed before Enter");
 		await channel.send("DOM.focus", { nodeId: nodes.passwordNodeId }, sessionId);
 		const readyToSubmit = await requireCurrentForm();
-		if (!readyToSubmit || observedTakeover) return handoverForm(binding, "reviewed form identity or origin changed before Enter");
+		if (!readyToSubmit || observedTakeover() !== undefined) return handoverForm(binding, "reviewed form identity or origin changed before Enter");
 		if (stillAllowed?.() === false) return handoverForm(binding, "the task or desktop changed during sign-in");
 		const submission = watchSubmission(channel, sessionId, binding.frameId, binding.requestBound);
 		await channel.send("Input.dispatchKeyEvent", {
@@ -1246,9 +1247,9 @@ export async function fillAndSubmit(
 			code: "Enter",
 			windowsVirtualKeyCode: 13,
 		}, sessionId);
-		if (!binding.requestBound.isActive() || observedTakeover) {
+		if (!binding.requestBound.isActive() || observedTakeover() !== undefined) {
 			await channel.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 }, sessionId);
-			return handoverForm(binding, observedTakeover?.reason ?? "document navigation was denied during form submission");
+			return handoverForm(binding, observedTakeover()?.reason ?? "document navigation was denied during form submission");
 		}
 		await channel.send("Input.dispatchKeyEvent", {
 			type: "char",
@@ -1264,8 +1265,8 @@ export async function fillAndSubmit(
 			windowsVirtualKeyCode: 13,
 		}, sessionId);
 		const settled = submissionResult(await submission.settled());
-		if (settled.status !== "submitted" || observedTakeover) {
-			return handoverForm(binding, observedTakeover?.reason ??
+		if (settled.status !== "submitted" || observedTakeover() !== undefined) {
+			return handoverForm(binding, observedTakeover()?.reason ??
 				(settled.status === "handover" ? settled.reason : "document navigation was denied during form submission"));
 		}
 		log.info("browser form submitted", { allowedOrigin: binding.allowedOrigin });
@@ -1291,9 +1292,10 @@ export async function fillAndSubmitOneField(
 	value: string,
 	stillAllowed?: () => boolean,
 ): Promise<FillAndSubmitResult> {
-	let observedTakeover: TakeoverEvent | undefined;
+	const takeover: { event: TakeoverEvent | undefined } = { event: undefined };
+	const observedTakeover = (): TakeoverEvent | undefined => takeover.event;
 	const unsubscribeDecision = binding.requestBound.onDecision((outcome) => {
-		if (outcome.kind === "takeover") observedTakeover = outcome.event;
+		if (outcome.kind === "takeover") takeover.event = outcome.event;
 	});
 	try {
 		if (sessionId !== binding.sessionId || !binding.requestBound.isActive() ||
@@ -1357,8 +1359,8 @@ export async function fillAndSubmitOneField(
 			windowsVirtualKeyCode: 13,
 		}, sessionId);
 		const settled = submissionResult(await submission.settled());
-		if (settled.status !== "submitted" || observedTakeover) {
-			return { status: "handover", reason: observedTakeover?.reason ?? (settled.status === "handover" ? settled.reason : "document navigation was denied during form submission") };
+		if (settled.status !== "submitted" || observedTakeover() !== undefined) {
+			return { status: "handover", reason: observedTakeover()?.reason ?? (settled.status === "handover" ? settled.reason : "document navigation was denied during form submission") };
 		}
 		log.info("browser code form submitted", { allowedOrigin: binding.allowedOrigin });
 		return settled;

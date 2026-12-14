@@ -1,4 +1,5 @@
-import { sleep, within, type Within } from "./timing.ts";
+import { sleep, within } from "./timing.ts";
+import type { Within } from "./timing.ts";
 import {
 	BrowserChannel,
 	armRequestBound,

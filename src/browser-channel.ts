@@ -1144,11 +1144,10 @@ export async function fillAndSubmitOneField(
 			pierce: true,
 		}, sessionId);
 		const node = domDescribe.parse(field).node;
-		if (document.documentURL !== binding.documentUrl || node.backendNodeId !== binding.fieldBackendNodeId ||
-			node.nodeId === undefined) {
+		if (document.documentURL !== binding.documentUrl || node.backendNodeId !== binding.fieldBackendNodeId) {
 			return { status: "handover", reason: "reviewed code field is no longer available" };
 		}
-		await channel.send("DOM.focus", { nodeId: node.nodeId }, sessionId);
+		await channel.send("DOM.focus", { backendNodeId: binding.fieldBackendNodeId }, sessionId);
 		await channel.send("Input.dispatchKeyEvent", {
 			type: "keyDown",
 			key: "a",
@@ -1170,6 +1169,7 @@ export async function fillAndSubmitOneField(
 		if (!binding.requestBound.isActive() || !(await bindingIdentityMatches(channel, sessionId, binding))) {
 			return { status: "handover", reason: "reviewed code form identity or origin changed before Enter" };
 		}
+		const submission = watchSubmission(channel, sessionId, binding.frameId, binding.requestBound);
 		await channel.send("Input.dispatchKeyEvent", {
 			type: "keyDown",
 			key: "Enter",
@@ -1189,10 +1189,9 @@ export async function fillAndSubmitOneField(
 			code: "Enter",
 			windowsVirtualKeyCode: 13,
 		}, sessionId);
-		if (!binding.requestBound.isActive()) {
-			return { status: "handover", reason: "document navigation was denied during code submission" };
-		}
-		return { status: "submitted" };
+		const settled = submissionResult(await submission.settled());
+		if (settled.status === "submitted") log.info("browser code form submitted", { allowedOrigin: binding.allowedOrigin });
+		return settled;
 	} catch {
 		binding.requestBound.takeover({
 			origin: binding.allowedOrigin,

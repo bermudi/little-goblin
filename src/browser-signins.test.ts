@@ -92,6 +92,7 @@ function requestBound(): RequestBound {
 		isTopLevelPage(sessionId) { return sessionId === "session-1"; },
 		onDecision() { return () => {}; },
 		close() {},
+		ready: Promise.resolve(true),
 	};
 }
 

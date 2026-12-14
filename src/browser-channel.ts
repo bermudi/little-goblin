@@ -11,6 +11,58 @@ const cdpMessage = z.object({
 	sessionId: z.string().optional(),
 }).passthrough();
 
+const targetAttached = z.object({
+	sessionId: z.string().min(1),
+	targetInfo: z.object({
+		type: z.string(),
+		url: z.string().optional(),
+	}).passthrough(),
+});
+
+const frameTreeResult = z.object({
+	frameTree: z.object({
+		frame: z.object({ id: z.string().min(1) }).passthrough(),
+	}).passthrough(),
+});
+
+const fetchPaused = z.object({
+	requestId: z.string().min(1),
+	request: z.object({
+		url: z.string(),
+		method: z.string(),
+		postData: z.string().optional(),
+	}).passthrough(),
+	resourceType: z.string(),
+	frameId: z.string().optional(),
+});
+
+type CdpDomNode = {
+	nodeId: number;
+	nodeName: string;
+	localName?: string | undefined;
+	nodeValue?: string | undefined;
+	attributes?: string[] | undefined;
+	children?: CdpDomNode[] | undefined;
+};
+
+const domNode: z.ZodType<CdpDomNode> = z.object({
+	nodeId: z.number().int().nonnegative(),
+	nodeName: z.string(),
+	localName: z.string().optional(),
+	nodeValue: z.string().optional(),
+	attributes: z.array(z.string()).optional(),
+	children: z.array(z.lazy(() => domNode)).optional(),
+}).passthrough();
+
+const domDocument = z.object({ root: domNode });
+const domNodeIds = z.object({ nodeIds: z.array(z.number().int().nonnegative()) });
+const domDescribe = z.object({ node: domNode });
+const domBox = z.object({
+	model: z.object({
+		content: z.tuple([z.number(), z.number(), z.number(), z.number(), z.number(), z.number(), z.number(), z.number()]),
+	}).passthrough(),
+});
+
 export type BrowserEvent = {
 	method: string;
 	params: Record<string, unknown>;
@@ -31,6 +83,24 @@ export type BoundRequest = {
 	body?: { sha256: string };
 };
 export type RequestDecision = { allow: true } | { allow: false; reason: string };
+export type TakeoverEvent = { origin: string; method: string; resourceType: string; reason: string };
+export type RequestBound = {
+	setBound(requests: readonly BoundRequest[]): void;
+	takeover(event: TakeoverEvent): void;
+	close(): void;
+};
+export type FormBinding = {
+	documentUrl: string;
+	actionUrl: string;
+	usernameField: string;
+	passwordField: string;
+	successfulFields: readonly string[];
+	requestBound: RequestBound;
+};
+export type FormValues = { username: string; password: string };
+export type FillAndSubmitResult =
+	| { status: "submitted"; bodySha256: string }
+	| { status: "handover"; reason: string };
 
 export function decideRequest(
 	request: { method: string; url: string; resourceType: string; frame: "top" | "any"; postData?: string },
@@ -69,8 +139,8 @@ function podmanTransport(container: string): BrowserTransport {
 		stdout: proc.stdout,
 		write(data) {
 			try {
-				proc.stdin.write(data);
-				Promise.resolve(proc.stdin.flush()).catch((error: unknown) => log.error("browser channel flush failed", error, { container }));
+				void Promise.resolve(proc.stdin.write(data)).catch((error: unknown) => log.error("browser channel write failed", error, { container }));
+				void Promise.resolve(proc.stdin.flush()).catch((error: unknown) => log.error("browser channel flush failed", error, { container }));
 				return true;
 			} catch (error) {
 				log.error("browser channel write failed", error, { container });
@@ -78,7 +148,13 @@ function podmanTransport(container: string): BrowserTransport {
 			}
 		},
 		close() {
-			try { proc.stdin.end(); } catch {}
+			try {
+				void Promise.resolve(proc.stdin.end()).catch((error: unknown) => log.warn("browser channel input close failed", {
+					error: error instanceof Error ? error.message : "unknown",
+				}));
+			} catch (error) {
+				log.warn("browser channel input close failed", { error: error instanceof Error ? error.message : "unknown" });
+			}
 			if (proc.exitCode === null) proc.kill("SIGTERM");
 		},
 		exited,
@@ -191,135 +267,380 @@ export class BrowserChannel {
 export function armRequestBound(
 	channel: BrowserChannel,
 	requests: readonly BoundRequest[],
-	onTakeover: (event: { origin: string; method: string; resourceType: string; reason: string }) => void,
-): { setBound(requests: readonly BoundRequest[]): void; close(): void } {
+	onTakeover: (event: TakeoverEvent) => void,
+): RequestBound {
 	let bound = [...requests];
 	let active = true;
 	const armedTargets = new Map<string, { targetType: string; topFrameId?: string }>();
-	const networkRequests = new Map<string, string>();
+	let takeoverReported = false;
+	const emitTakeover = (event: TakeoverEvent): void => {
+		try {
+			onTakeover(event);
+		} catch {
+			log.warn("browser takeover callback failed");
+		}
+	};
 	const takeover = (url: string, method: string, resourceType: string, reason: string): void => {
 		let origin = "unknown";
-		try { origin = new URL(url).origin; } catch {}
-		onTakeover({ origin, method, resourceType, reason });
+		try {
+			origin = new URL(url).origin;
+		} catch {
+			log.warn("browser request origin could not be parsed");
+		}
+		emitTakeover({ origin, method, resourceType, reason });
+	};
+	const disarm = (event: TakeoverEvent): void => {
+		active = false;
+		bound = [];
+		if (takeoverReported) return;
+		takeoverReported = true;
+		emitTakeover(event);
 	};
 	const unsubscribe = channel.onEvent((event) => {
 		if (event.method === "channel.closed") {
-			active = false;
-			takeover("", "", "", "browser channel dropped");
+			disarm({ origin: "unknown", method: "", resourceType: "", reason: "browser channel dropped" });
 			return;
 		}
 		if (event.method === "Target.attachedToTarget") {
-			const info = event.params["targetInfo"];
-			const sid = event.params["sessionId"];
-			if (typeof sid !== "string" || typeof info !== "object" || info === null) {
-				active = false;
-				takeover("", "", "", "target attachment could not be armed");
+			const parsed = targetAttached.safeParse(event.params);
+			if (!parsed.success) {
+				disarm({ origin: "unknown", method: "", resourceType: "", reason: "target attachment could not be parsed" });
 				return;
 			}
-			const target = info as Record<string, unknown>;
-			const targetType = String(target["type"] ?? "");
-			if (!["page", "iframe", "worker", "service_worker", "shared_worker", "browser_ui"].includes(targetType)) {
-				active = false;
-				takeover(String(target["url"] ?? ""), "", "", `unsupported target type ${targetType}`);
+			const { sessionId, targetInfo } = parsed.data;
+			if (["worker", "service_worker", "shared_worker"].includes(targetInfo.type)) {
+				disarm({
+					origin: safeOrigin(targetInfo.url ?? ""),
+					method: "",
+					resourceType: targetInfo.type,
+					reason: "worker target attached while JavaScript is disabled",
+				});
 				return;
 			}
-			const setup = async (): Promise<void> => {
+			if (targetInfo.type === "browser_ui") {
+				void channel.send("Target.detachFromTarget", { sessionId }).catch(() => {
+					disarm({ origin: "unknown", method: "", resourceType: "", reason: "browser UI target could not be detached" });
+				});
+				return;
+			}
+			if (targetInfo.type !== "page" && targetInfo.type !== "iframe") {
+				disarm({
+					origin: safeOrigin(targetInfo.url ?? ""),
+					method: "",
+					resourceType: targetInfo.type,
+					reason: "unsupported target attached",
+				});
+				return;
+			}
+			void (async () => {
 				await channel.send("Target.setAutoAttach", {
 					autoAttach: true,
 					waitForDebuggerOnStart: true,
 					flatten: true,
-				}, sid);
-				let topFrameId: string | undefined;
-				if (targetType === "page") {
-					await channel.send("Page.enable", {}, sid);
-					const tree = await channel.send("Page.getFrameTree", {}, sid);
-					const frameTree = tree["frameTree"];
-					if (typeof frameTree !== "object" || frameTree === null || typeof (frameTree as Record<string, unknown>)["frame"] !== "object") {
-						throw new Error("Page.getFrameTree returned no root frame");
-					}
-					const rootFrame = (frameTree as Record<string, unknown>)["frame"] as Record<string, unknown>;
-					if (typeof rootFrame["id"] !== "string") throw new Error("Page.getFrameTree returned an invalid root frame id");
-					topFrameId = rootFrame["id"];
-				}
-				await channel.send("Runtime.enable", {}, sid);
-				await channel.send("Network.enable", {}, sid);
-				await channel.send("Network.setBlockedURLs", {
-					urlPatterns: [
-						{ urlPattern: "ws://*/*", block: true },
-						{ urlPattern: "wss://*/*", block: true },
-					],
-				}, sid);
-				await channel.send("Fetch.enable", { patterns: [{ urlPattern: "*", requestStage: "Request" }] }, sid);
-				armedTargets.set(sid, { targetType, ...(topFrameId ? { topFrameId } : {}) });
-				await channel.send("Runtime.runIfWaitingForDebugger", {}, sid);
-			};
-			void setup()
-				.catch((error: unknown) => {
-					active = false;
-					takeover(String(target["url"] ?? ""), "", "", `target arming failed: ${String(error)}`);
+				}, sessionId);
+				await channel.send("Page.enable", {}, sessionId);
+				const frameTree = frameTreeResult.parse(await channel.send("Page.getFrameTree", {}, sessionId));
+				const topFrameId = targetInfo.type === "page" ? frameTree.frameTree.frame.id : undefined;
+				await channel.send("Emulation.setScriptExecutionDisabled", { value: true }, sessionId);
+				await channel.send("Fetch.enable", { patterns: [{ urlPattern: "*", requestStage: "Request" }] }, sessionId);
+				armedTargets.set(sessionId, { targetType: targetInfo.type, ...(topFrameId ? { topFrameId } : {}) });
+				await channel.send("Runtime.runIfWaitingForDebugger", {}, sessionId);
+			})().catch(() => {
+				disarm({
+					origin: safeOrigin(targetInfo.url ?? ""),
+					method: "",
+					resourceType: targetInfo.type,
+					reason: "target could not be armed",
 				});
-			return;
-		}
-		if (event.method === "Network.requestWillBeSent" && event.sessionId) {
-			const requestId = event.params["requestId"];
-			const request = event.params["request"];
-			if (typeof requestId === "string" && typeof request === "object" && request !== null) {
-				networkRequests.set(`${event.sessionId}:${requestId}`, String((request as Record<string, unknown>)["url"] ?? ""));
-			}
-			return;
-		}
-		if ((event.method === "Network.loadingFailed" || event.method === "Network.loadingFinished") && event.sessionId) {
-			const requestId = event.params["requestId"];
-			if (typeof requestId === "string") {
-				const key = `${event.sessionId}:${requestId}`;
-				const url = networkRequests.get(key) ?? "";
-				networkRequests.delete(key);
-				const blockedReason = event.params["blockedReason"];
-				if (blockedReason === "inspector" && /^wss?:\/\//.test(url)) {
-					takeover(url, "GET", "WebSocket", "WebSocket handshake blocked before dispatch");
-				}
-			}
+			});
 			return;
 		}
 		if (event.method !== "Fetch.requestPaused") return;
-		const requestId = event.params["requestId"];
-		const request = event.params["request"];
-		if (typeof requestId !== "string" || typeof request !== "object" || request === null || !event.sessionId) {
-			active = false;
-			takeover("", "", "", "paused request could not be parsed");
+		const parsed = fetchPaused.safeParse(event.params);
+		if (!parsed.success || !event.sessionId) {
+			disarm({ origin: "unknown", method: "", resourceType: "", reason: "paused request could not be parsed" });
 			return;
 		}
-		const req = request as Record<string, unknown>;
-		const frameId = event.params["frameId"];
+		const { requestId, request, resourceType, frameId } = parsed.data;
 		const targetInfo = armedTargets.get(event.sessionId);
-		const parsed = {
-			method: String(req["method"] ?? ""),
-			url: String(req["url"] ?? ""),
-			resourceType: String(event.params["resourceType"] ?? "Other"),
-			frame: targetInfo?.targetType === "page" && typeof frameId === "string" && frameId === targetInfo.topFrameId
-				? "top" as const
-				: "any" as const,
-			...(typeof req["postData"] === "string" ? { postData: req["postData"] } : {}),
+		const requestFrame: "top" | "any" = targetInfo?.targetType === "page" && frameId !== undefined && frameId === targetInfo.topFrameId
+			? "top"
+			: "any";
+		const requestData = {
+			method: request.method,
+			url: request.url,
+			resourceType,
+			frame: requestFrame,
+			...(request.postData === undefined ? {} : { postData: request.postData }),
 		};
-		const decision = active && armedTargets.has(event.sessionId) ? decideRequest(parsed, bound) : { allow: false as const, reason: "channel is unarmed" };
+		const decision = active && targetInfo !== undefined
+			? decideRequest(requestData, bound)
+			: { allow: false, reason: "browser channel is unarmed" };
 		const command = decision.allow ? "Fetch.continueRequest" : "Fetch.failRequest";
 		void channel.send(command, decision.allow
 			? { requestId }
 			: { requestId, errorReason: "BlockedByClient" }, event.sessionId)
-			.catch((error: unknown) => {
-				active = false;
-				takeover(parsed.url, parsed.method, parsed.resourceType, `request decision failed: ${String(error)}`);
+			.catch(() => {
+				disarm({
+					origin: safeOrigin(request.url),
+					method: request.method,
+					resourceType,
+					reason: "request decision failed",
+				});
 			});
-		if (!decision.allow) takeover(parsed.url, parsed.method, parsed.resourceType, decision.reason);
+		if (!decision.allow) takeover(request.url, request.method, resourceType, decision.reason);
 	});
 	void channel.send("Target.setDiscoverTargets", { discover: true })
 		.then(() => channel.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }))
-		.catch((error: unknown) => {
-			active = false;
-			takeover("", "", "", `channel arming failed: ${String(error)}`);
+		.catch(() => {
+			disarm({ origin: "unknown", method: "", resourceType: "", reason: "browser channel could not be armed" });
 		});
 	return {
-		setBound(next) { bound = [...next]; },
-		close() { unsubscribe(); active = false; },
+		setBound(next) { bound = active ? [...next] : []; },
+		takeover(event) { disarm(event); },
+		close() { unsubscribe(); active = false; bound = []; },
 	};
+}
+
+function safeOrigin(value: string): string {
+	try { return new URL(value).origin; } catch { return "unknown"; }
+}
+
+type AttributeMap = Map<string, string>;
+type ControlEntry = { nodeId: number; tag: string; attributes: AttributeMap; name: string; value: string };
+type FormField = { name: string; value: string };
+
+function attributesOf(node: z.infer<typeof domNode>): AttributeMap | undefined {
+	const attributes = node.attributes ?? [];
+	if (attributes.length % 2 !== 0) return undefined;
+	const result = new Map<string, string>();
+	for (let index = 0; index < attributes.length; index += 2) {
+		const key = attributes[index];
+		const value = attributes[index + 1];
+		if (key === undefined || value === undefined || result.has(key)) return undefined;
+		result.set(key, value);
+	}
+	return result;
+}
+
+function textContent(node: z.infer<typeof domNode>): string {
+	const own = node.nodeName === "#text" ? node.nodeValue ?? "" : "";
+	return own + (node.children ?? []).map(textContent).join("");
+}
+
+async function describeNode(channel: BrowserChannel, sessionId: string, nodeId: number): Promise<z.infer<typeof domNode>> {
+	return domDescribe.parse(await channel.send("DOM.describeNode", { nodeId, depth: -1, pierce: true }, sessionId)).node;
+}
+
+async function queryNodeIds(channel: BrowserChannel, sessionId: string, nodeId: number, selector: string): Promise<number[]> {
+	return domNodeIds.parse(await channel.send("DOM.querySelectorAll", { nodeId, selector }, sessionId)).nodeIds;
+}
+
+function handoverForm(binding: FormBinding, reason: string): FillAndSubmitResult {
+	binding.requestBound.setBound([]);
+	binding.requestBound.takeover({
+		origin: safeOrigin(binding.actionUrl),
+		method: "POST",
+		resourceType: "Document",
+		reason,
+	});
+	log.warn("browser form handed over", { reason });
+	return { status: "handover", reason };
+}
+
+function makeControl(node: z.infer<typeof domNode>): ControlEntry | undefined {
+	const attributes = attributesOf(node);
+	if (!attributes) return undefined;
+	const name = attributes.get("name") ?? "";
+	return {
+		nodeId: node.nodeId,
+		tag: (node.localName ?? node.nodeName).toLowerCase(),
+		attributes,
+		name,
+		value: attributes.get("value") ?? "",
+	};
+}
+
+function supportedInputType(type: string): boolean {
+	return ["text", "password", "hidden", "email", "search", "tel", "url", "number", "checkbox", "radio", "submit", "button", "reset"].includes(type);
+}
+
+export async function fillAndSubmit(
+	channel: BrowserChannel,
+	sessionId: string,
+	binding: FormBinding,
+	values: FormValues,
+): Promise<FillAndSubmitResult> {
+	binding.requestBound.setBound([]);
+	try {
+		if (values.username.includes("\n") || values.username.includes("\r") ||
+			values.password.includes("\n") || values.password.includes("\r")) {
+			return handoverForm(binding, "credential values are not valid for text fields");
+		}
+		const expectedDocument = new URL(binding.documentUrl);
+		const expectedAction = new URL(binding.actionUrl);
+		if (expectedDocument.protocol !== "http:" && expectedDocument.protocol !== "https:") {
+			return handoverForm(binding, "form binding document is invalid");
+		}
+		if (expectedAction.protocol !== "http:" && expectedAction.protocol !== "https:") {
+			return handoverForm(binding, "form binding action is invalid");
+		}
+		const document = domDocument.parse(await channel.send("DOM.getDocument", { depth: -1, pierce: true }, sessionId));
+		const forms = await queryNodeIds(channel, sessionId, document.root.nodeId, "form");
+		if (forms.length !== 1) return handoverForm(binding, "page does not have exactly one plain form");
+		const form = await describeNode(channel, sessionId, forms[0] ?? 0);
+		const formAttributes = attributesOf(form);
+		if (!formAttributes) return handoverForm(binding, "form attributes could not be read");
+		const formMethod = (formAttributes.get("method") ?? "get").toUpperCase();
+		const formActionText = formAttributes.get("action") ?? binding.documentUrl;
+		const formAction = new URL(formActionText, expectedDocument).href;
+		const enctype = (formAttributes.get("enctype") ?? "application/x-www-form-urlencoded").toLowerCase();
+		const target = (formAttributes.get("target") ?? "_self").toLowerCase();
+		if (formMethod !== "POST" || formAction !== expectedAction.href || enctype !== "application/x-www-form-urlencoded" || (target !== "_self" && target !== "")) {
+			return handoverForm(binding, "form action or submission mode does not match");
+		}
+		const disabledFieldsets = await queryNodeIds(channel, sessionId, form.nodeId, "fieldset[disabled]");
+		if (disabledFieldsets.length > 0) return handoverForm(binding, "form contains disabled fieldset controls");
+		const controlIds = await queryNodeIds(channel, sessionId, form.nodeId, "input, textarea, select, button");
+		const controls: ControlEntry[] = [];
+		for (const nodeId of controlIds) {
+			const control = makeControl(await describeNode(channel, sessionId, nodeId));
+			if (!control) return handoverForm(binding, "form control attributes could not be read");
+			controls.push(control);
+		}
+		const usernameControls = controls.filter((control) =>
+			control.name === binding.usernameField &&
+			control.attributes.get("disabled") === undefined &&
+			(control.tag === "textarea" ||
+				(control.tag === "input" &&
+					["text", "email", "search", "tel", "url"].includes((control.attributes.get("type") ?? "text").toLowerCase()))),
+		);
+		const passwordControls = controls.filter((control) =>
+			control.name === binding.passwordField &&
+			control.attributes.get("disabled") === undefined &&
+			control.tag === "input" &&
+			(control.attributes.get("type") ?? "text").toLowerCase() === "password",
+		);
+		if (usernameControls.length !== 1 || passwordControls.length !== 1) {
+			return handoverForm(binding, "expected username or password field is missing or ambiguous");
+		}
+		const submitters = controls.filter((control) => {
+			if (control.attributes.get("disabled") !== undefined) return false;
+			const type = (control.attributes.get("type") ?? (control.tag === "button" ? "submit" : "text")).toLowerCase();
+			return (control.tag === "button" || control.tag === "input") && type === "submit";
+		});
+		if (submitters.length !== 1) {
+			return handoverForm(binding, "form does not have one explicit submit button");
+		}
+		const submitter = submitters[0];
+		if (!submitter) return handoverForm(binding, "form submit button is missing");
+		const fields: FormField[] = [];
+		let usernameSeen = false;
+		let passwordSeen = false;
+		for (const control of controls) {
+			const described = await describeNode(channel, sessionId, control.nodeId);
+			const tag = control.tag;
+			if (tag === "input") {
+				const type = (control.attributes.get("type") ?? "text").toLowerCase();
+				if (!supportedInputType(type)) return handoverForm(binding, "form has an unsupported control");
+				if (type === "button" || type === "reset") continue;
+				if (control.attributes.get("disabled") !== undefined || control.name === "") continue;
+				if ((type === "checkbox" || type === "radio") && control.attributes.get("checked") === undefined) continue;
+				if (type === "submit") {
+					if (control.nodeId === submitter.nodeId) fields.push({ name: control.name, value: control.value });
+					continue;
+				}
+				let value = control.value;
+				if (control.name === binding.usernameField) {
+					value = values.username;
+					usernameSeen = true;
+				}
+				if (control.name === binding.passwordField) {
+					value = values.password;
+					passwordSeen = true;
+				}
+				if (type === "checkbox" || type === "radio") value = control.attributes.get("value") ?? "on";
+				fields.push({ name: control.name, value });
+				continue;
+			}
+			if (tag === "button") {
+				const type = (control.attributes.get("type") ?? "submit").toLowerCase();
+				if (type === "submit" && control.nodeId === submitter.nodeId && control.name !== "") {
+					fields.push({ name: control.name, value: control.value });
+				}
+				continue;
+			}
+			if (tag === "textarea") {
+				if (control.attributes.get("disabled") !== undefined || control.name === "") continue;
+				const value = control.name === binding.usernameField ? values.username
+					: control.name === binding.passwordField ? values.password
+						: textContent(described).replace(/\r?\n/g, "\r\n");
+				if (control.name === binding.usernameField) usernameSeen = true;
+				if (control.name === binding.passwordField) passwordSeen = true;
+				fields.push({ name: control.name, value });
+				continue;
+			}
+			if (tag === "select") {
+				if (control.attributes.get("disabled") !== undefined || control.name === "") continue;
+				const optionIds = await queryNodeIds(channel, sessionId, control.nodeId, "option");
+				const options = [];
+				for (const optionId of optionIds) {
+					const option = await describeNode(channel, sessionId, optionId);
+					const optionAttributes = attributesOf(option);
+					if (!optionAttributes) return handoverForm(binding, "select option could not be read");
+					options.push({
+						selected: optionAttributes.has("selected"),
+						disabled: optionAttributes.has("disabled"),
+						value: optionAttributes.get("value") ?? textContent(option),
+					});
+				}
+				let selected = options.filter((option) => option.selected && !option.disabled);
+				if (selected.length === 0 && control.attributes.get("multiple") === undefined) {
+					const first = options.find((option) => !option.disabled);
+					selected = first ? [first] : [];
+				}
+				for (const option of selected) fields.push({ name: control.name, value: option.value });
+			}
+		}
+		if (!usernameSeen || !passwordSeen) return handoverForm(binding, "expected credential fields are not successful controls");
+		if (fields.length !== binding.successfulFields.length ||
+			fields.some((field, index) => field.name !== binding.successfulFields[index])) {
+			return handoverForm(binding, "successful form controls do not match the reviewed fields");
+		}
+		const body = new URLSearchParams();
+		for (const field of fields) body.append(field.name, field.value);
+		const bodySha256 = createHash("sha256").update(body.toString()).digest("hex");
+		for (const control of [usernameControls[0], passwordControls[0]]) {
+			if (!control) return handoverForm(binding, "credential field could not be read");
+			await channel.send("DOM.focus", { nodeId: control.nodeId }, sessionId);
+			await channel.send("Input.dispatchKeyEvent", { type: "keyDown", key: "a", code: "KeyA", modifiers: 2, windowsVirtualKeyCode: 65 }, sessionId);
+			await channel.send("Input.dispatchKeyEvent", { type: "keyUp", key: "a", code: "KeyA", modifiers: 2, windowsVirtualKeyCode: 65 }, sessionId);
+			await channel.send("Input.insertText", { text: control.nodeId === usernameControls[0]?.nodeId ? values.username : values.password }, sessionId);
+		}
+		binding.requestBound.setBound([{
+			method: "POST",
+			url: expectedAction.href,
+			resourceType: "Document",
+			frame: "top",
+			body: { sha256: bodySha256 },
+		}]);
+		await channel.send("DOM.scrollIntoViewIfNeeded", { nodeId: submitter.nodeId }, sessionId);
+		const box = domBox.parse(await channel.send("DOM.getBoxModel", { nodeId: submitter.nodeId }, sessionId));
+		const quad = box.model.content;
+		const x = (quad[0] + quad[2] + quad[4] + quad[6]) / 4;
+		const y = (quad[1] + quad[3] + quad[5] + quad[7]) / 4;
+		await channel.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 }, sessionId);
+		await channel.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 }, sessionId);
+		log.info("browser form submitted", { fieldCount: fields.length });
+		return { status: "submitted", bodySha256 };
+	} catch {
+		log.warn("browser form operation failed");
+		binding.requestBound.takeover({
+			origin: safeOrigin(binding.actionUrl),
+			method: "POST",
+			resourceType: "Document",
+			reason: "browser form operation failed",
+		});
+		throw new Error("browser form operation failed");
+	}
 }

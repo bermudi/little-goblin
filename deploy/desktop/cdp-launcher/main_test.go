@@ -38,6 +38,101 @@ func TestEnsureSocketDirRejectsWrongOwner(t *testing.T) {
 	}
 }
 
+func TestValidateChromiumPolicy(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "policy.json")
+	writePolicy := func(t *testing.T, value string, mode os.FileMode) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(value), mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(path, mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chown(path, os.Geteuid(), os.Getegid()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	valid := `{"DefaultJavaScriptSetting":2,"NetworkPredictionOptions":2}`
+	writePolicy(t, valid, 0644)
+	if err := validateChromiumPolicy(path, uint32(os.Geteuid())); err != nil {
+		t.Fatalf("valid managed policy rejected: %v", err)
+	}
+	for _, test := range []struct {
+		name  string
+		value string
+		mode  os.FileMode
+		uid   uint32
+	}{
+		{name: "wrong value", value: `{"DefaultJavaScriptSetting":1,"NetworkPredictionOptions":2}`, mode: 0644, uid: uint32(os.Geteuid())},
+		{name: "extra policy", value: `{"DefaultJavaScriptSetting":2,"NetworkPredictionOptions":2,"Other":1}`, mode: 0644, uid: uint32(os.Geteuid())},
+		{name: "group writable", value: valid, mode: 0664, uid: uint32(os.Geteuid())},
+		{name: "wrong owner", value: valid, mode: 0644, uid: uint32(os.Geteuid() + 1)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			writePolicy(t, test.value, test.mode)
+			if err := validateChromiumPolicy(path, test.uid); err == nil {
+				t.Fatal("invalid policy was accepted")
+			}
+		})
+	}
+}
+
+func TestValidateChromiumPoliciesRefusesOtherPolicyFiles(t *testing.T) {
+	uid := uint32(os.Geteuid())
+	valid := `{"DefaultJavaScriptSetting":2,"NetworkPredictionOptions":2}`
+	setup := func(t *testing.T) string {
+		t.Helper()
+		dir := t.TempDir()
+		managed := filepath.Join(dir, "managed")
+		if err := os.Mkdir(managed, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(managed, "goblin.json"), []byte(valid), 0644); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	if err := validateChromiumPolicies(setup(t), uid); err != nil {
+		t.Fatalf("valid policy dirs rejected: %v", err)
+	}
+	for _, test := range []struct {
+		name   string
+		mutate func(t *testing.T, dir string)
+	}{
+		{name: "extra managed file", mutate: func(t *testing.T, dir string) {
+			if err := os.WriteFile(filepath.Join(dir, "managed", "allow.json"), []byte(`{"JavaScriptAllowedForUrls":["*"]}`), 0644); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "recommended policy", mutate: func(t *testing.T, dir string) {
+			if err := os.Mkdir(filepath.Join(dir, "recommended"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "recommended", "allow.json"), []byte(`{"JavaScriptAllowedForUrls":["*"]}`), 0644); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "writable managed dir", mutate: func(t *testing.T, dir string) {
+			if err := os.Chmod(filepath.Join(dir, "managed"), 0777); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "missing managed dir", mutate: func(t *testing.T, dir string) {
+			if err := os.RemoveAll(filepath.Join(dir, "managed")); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			dir := setup(t)
+			test.mutate(t, dir)
+			if err := validateChromiumPolicies(dir, uid); err == nil {
+				t.Fatal("invalid policy dirs were accepted")
+			}
+		})
+	}
+}
+
 func TestRelayPassesBytesBothWays(t *testing.T) {
 	server, client := net.Pipe()
 	toReader, toWriter, err := os.Pipe()

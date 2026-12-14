@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -14,6 +15,9 @@ import (
 	"syscall"
 	"time"
 )
+
+const chromiumPoliciesDir = "/etc/chromium/policies"
+const chromiumPolicyName = "goblin.json"
 
 type options struct {
 	socketDir string
@@ -59,6 +63,9 @@ func ensureSocketDir(path string, owner, group uint32) error {
 }
 
 func run(o options) error {
+	if err := validateChromiumPolicies(chromiumPoliciesDir, 0); err != nil {
+		return fmt.Errorf("verify managed Chromium policy: %w", err)
+	}
 	ownerUID := uint32(0)
 	ownerGID := uint32(0)
 	if o.current {
@@ -105,6 +112,9 @@ func run(o options) error {
 		"--force-renderer-accessibility",
 		"--user-data-dir=" + profile,
 		"--disable-background-networking",
+		"--disable-component-update",
+		"--disable-extensions",
+		"--disable-component-extensions-with-background-pages",
 		"--dns-prefetch-disable",
 		"--disable-preconnect",
 		"--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
@@ -166,6 +176,95 @@ func run(o options) error {
 		_ = os.Remove(socketPath)
 		return fmt.Errorf("stopped: %w", err)
 	}
+}
+
+func validateChromiumPolicies(dir string, expectedUID uint32) error {
+	managed := filepath.Join(dir, "managed")
+	if err := validatePolicyDir(managed, expectedUID); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(managed)
+	if err != nil {
+		return fmt.Errorf("read managed policy dir: %w", err)
+	}
+	if len(entries) != 1 || entries[0].Name() != chromiumPolicyName {
+		return errors.New("managed policy dir must contain only " + chromiumPolicyName)
+	}
+	recommended, err := os.ReadDir(filepath.Join(dir, "recommended"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("read recommended policy dir: %w", err)
+	}
+	if len(recommended) != 0 {
+		return errors.New("recommended policy dir must be empty")
+	}
+	return validateChromiumPolicy(filepath.Join(managed, chromiumPolicyName), expectedUID)
+}
+
+func validatePolicyDir(path string, expectedUID uint32) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return fmt.Errorf("stat managed policy dir: %w", err)
+	}
+	if !info.IsDir() {
+		return errors.New("managed policy dir is not a directory")
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || stat.Uid != expectedUID {
+		return fmt.Errorf("managed policy dir must be owned by uid %d", expectedUID)
+	}
+	if info.Mode().Perm()&0022 != 0 {
+		return errors.New("managed policy dir must not be group- or world-writable")
+	}
+	return nil
+}
+
+func validateChromiumPolicy(path string, expectedUID uint32) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("open policy file: %w", err)
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return fmt.Errorf("stat policy file: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("policy file is not regular")
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || stat.Uid != expectedUID {
+		return fmt.Errorf("policy file must be owned by uid %d", expectedUID)
+	}
+	if info.Mode().Perm()&0022 != 0 {
+		return errors.New("policy file must not be group- or world-writable")
+	}
+	var values map[string]json.RawMessage
+	decoder := json.NewDecoder(file)
+	if err := decoder.Decode(&values); err != nil {
+		return fmt.Errorf("decode policy file: %w", err)
+	}
+	if decoder.Decode(new(json.RawMessage)) != io.EOF {
+		return errors.New("policy file has trailing data")
+	}
+	if len(values) != 2 {
+		return errors.New("policy file must contain exactly the required policies")
+	}
+	for name, raw := range values {
+		if name != "DefaultJavaScriptSetting" && name != "NetworkPredictionOptions" {
+			return errors.New("policy file contains an unexpected policy")
+		}
+		var value int
+		if err := json.Unmarshal(raw, &value); err != nil || value != 2 {
+			return fmt.Errorf("policy %s must have value 2", name)
+		}
+	}
+	if _, ok := values["DefaultJavaScriptSetting"]; !ok {
+		return errors.New("policy file is missing DefaultJavaScriptSetting")
+	}
+	if _, ok := values["NetworkPredictionOptions"]; !ok {
+		return errors.New("policy file is missing NetworkPredictionOptions")
+	}
+	return nil
 }
 
 func serveConnections(listener net.Listener, allowUID uint, toBrowser, fromBrowser *os.File, logger io.Writer, active *sync.WaitGroup) {

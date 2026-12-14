@@ -1,40 +1,49 @@
 # Browser sign-in verification for #1017
 
-## Build
+## Build the isolated image
 
-Run from the repository root:
+When the operator authorizes image verification, build only this separate tag from the repository root:
 
 ```sh
 podman build -t localhost/goblin-desktop-verify:1017 -f deploy/desktop/Containerfile deploy/desktop
 ```
 
-Never use or replace `localhost/goblin-desktop:<version>`. This feature build is separate from the operator's image.
+Do not use or replace `localhost/goblin-desktop:<version>`. The image carries a root-owned managed Chromium policy with JavaScript and network prediction disabled. The launcher refuses to start Chromium if either value is missing, changed, or writable by group or other users.
 
 ## Throwaway instance
 
-Create a named throwaway instance with its own `GOBLIN_HOME` under `/tmp`, the fake model, and desktop image set to `localhost/goblin-desktop-verify:1017`. Do not copy or mount the operator's home, Pass session, browser profile, Telegram state, or live service socket. Delete the instance only with the normal throwaway-instance cleanup flow.
+Create a named throwaway instance with its own `GOBLIN_HOME` under `/tmp`, a fake model, and desktop image `localhost/goblin-desktop-verify:1017`. Do not copy or mount the operator's home, Pass session, browser profile, Telegram state, or live service socket. Use the normal throwaway-instance cleanup flow.
 
-Run a local Bun site on loopback. Keep username `throwaway-user` and password `throwaway-password` in server memory only. It serves a plain login form, a 2FA page, and a variant whose form action can be changed before submit. It must not contact any external service.
+Run a local Bun site on loopback only. Keep `throwaway-user` and `throwaway-password` in server memory. It serves a plain login form, a 2FA page, a JavaScript-only login page, a changed-action form, and an extra-hidden-field form. No route contacts an external service.
 
-## Phase 1: exact request bound
+## Network containment for the live proof
 
-The code-only live test is gated. Run it with:
+The browser proof must run in an outer network namespace with only loopback. Start loopback, verify the address and empty route table, and launch the gated test under the memory cap:
 
 ```sh
-GOBLIN_BROWSER_CHANNEL_LIVE=1 systemd-run --user --scope -q -p MemoryMax=4G -p MemorySwapMax=0 timeout 600 bun test src/browser-channel.live.test.ts
+GOBLIN_BROWSER_CHANNEL_LIVE=1 systemd-run --user --scope -q -p MemoryMax=4G -p MemorySwapMax=0 timeout 600 unshare -Urn --map-root-user sh -c 'ip link set lo up && exec bun test --timeout 600000 src/browser-channel.live.test.ts'
 ```
 
-It builds only the Go launcher, starts headless Chromium directly on this host with a temporary profile, and serves both targets on loopback. It does not build or start a desktop container and does not use real browser state or credentials.
+The harness mounts a temporary managed-policy directory over `/etc/chromium` in a nested mount namespace before starting the launcher. Chromium uses a temporary profile, `--disable-background-networking`, `--disable-component-update`, `--disable-extensions`, `--no-first-run`, `--no-default-browser-check`, `--disable-preconnect`, a host-resolver rule, and a local deny-all proxy. The proxy may open upstream connections only to the two loopback fixture ports; it records every other request and never opens an external upstream. The outer namespace has no non-loopback interface or route, so even a bypass attempt cannot leave the test namespace.
 
-1. Launch the local login page through the desktop.
-2. Confirm the channel bounds the initial top-level `GET` to the exact URL. That page has no subresources.
-3. Attempt an unlisted same-origin GET, a changed query, a subframe request, and a redirect to another URL. Confirm each is stopped before the server receives it and the child stops for takeover.
-4. Bind the exact form `POST` URL and SHA-256 of the exact encoded body for this step. Fill and submit the throwaway form.
-5. Confirm the server receives precisely that one POST and replies `signed in`; confirm no other request is received.
-6. Repeat after changing the action URL or a field value. Confirm the POST is denied before dispatch and the server receives nothing.
+The live test builds only the Go launcher. It does not build or start a desktop container, use a real browser profile, contact a real site, or use real credentials.
 
-Record the vector, whether CDP paused it, the decision, server log evidence, and takeover evidence. A denied request received by either server is a failure.
+## Phase 1: exact request bound with JavaScript off
+
+The channel disables script execution on each page and iframe before resuming it. The managed policy also sets `DefaultJavaScriptSetting: 2` and `NetworkPredictionOptions: 2`. Only code-selected requests can pass: exact method, URL, resource type, top/any frame and, for POST, body hash.
+
+The live test records evidence in `/tmp/sidekick-1017/live-evidence/vectors.json` and checks:
+
+1. Inline, external, iframe, `srcdoc`, `javascript:` URL and event-handler scripts do not run. Their WebSocket, service-worker, dedicated/shared worker, fetch, XHR, beacon, keepalive, EventSource, location and WebRTC attempts produce no marker, server request, worker target or STUN packet.
+2. All 19 HTML vectors are blocked before an unbound request reaches A or B: link click, A-to-B redirect, meta refresh, image, iframe, stylesheet, CSS import, CSS background, prefetch, preconnect, DNS prefetch, preload, module preload, form submit, object, embed, video poster, audio source and anchor ping.
+3. Same-origin `/account/delete?x=1` as image, link click, CSS background and prefetch never reaches A. Raw TCP accepts and request logs are checked.
+4. A plain login form is filled through DOM focus and input events. The exact `POST /auth` URL and encoded-body hash are bound before a real mouse click. A must receive exactly one matching POST, return “signed in”, and B must receive nothing.
+5. A changed action and an extra hidden successful control cause handover before any value is filled or any POST is sent.
+6. A JavaScript-only login page has no accessible plain form with script execution off, so it hands over after the allowed document load without filling or sending.
+7. The evidence records the network namespace, proxy-denial log, A/B request logs, and raw TCP accept counts. Off-loopback connection count must be zero.
+
+Any denied request that reaches either fixture server is a failure. Do not convert an unobserved dispatch into a pass: a vector suppressed by browser policy must be recorded as unattempted, with no server request or TCP accept.
 
 ## Phase 2 placeholder: sign-in card
 
-Not implemented in phase 1. When added, verify the card in the owning app chat; confirm it binds the session, origin, frame, document, fields, form and submission origin; confirm credentials never appear in model input, chat rows, screenshots, logs, or command arguments. Verify stale bindings refuse the fill and stop for takeover.
+Not implemented in this phase. When added, verify the card in the owning app chat. Confirm it binds the session, origin, frame, document, action, successful fields and body; the credentials never appear in model input, chat rows, screenshots, logs or command arguments. A stale or changed form must hand over without filling or submitting.

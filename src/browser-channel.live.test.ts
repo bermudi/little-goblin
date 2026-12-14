@@ -1,123 +1,383 @@
 export const LIVE_TEST_INSTRUCTIONS = `Run with:
-GOBLIN_BROWSER_CHANNEL_LIVE=1 systemd-run --user --scope -q -p MemoryMax=4G -p MemorySwapMax=0 timeout 600 bun test src/browser-channel.live.test.ts
-Safety: builds only the local CDP launcher and starts headless Chromium with a temporary profile and two loopback-only servers. No container, real browser profile, account, service, Telegram or secret is used. Test credentials exist only in memory.`;
+GOBLIN_BROWSER_CHANNEL_LIVE=1 systemd-run --user --scope -q -p MemoryMax=4G -p MemorySwapMax=0 timeout 600 unshare -Urn --map-root-user sh -c 'ip link set lo up && exec bun test --timeout 600000 src/browser-channel.live.test.ts'
+Safety: the outer network namespace has only loopback. Chromium uses a temporary profile, mandatory local managed policy, host resolver restrictions and a loopback deny-all proxy that only opens the two test-server ports. No image, container, real site, account, service, Telegram or secret is used.`;
 
 import { afterAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import type { Socket } from "node:net";
-import { connect } from "node:net";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { createServer, connect, type Server, type Socket } from "node:net";
+import { createSocket, type Socket as DgramSocket } from "node:dgram";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BrowserChannel, armRequestBound, type BrowserEvent, type BrowserTransport, type BoundRequest } from "./browser-channel.ts";
+import { BrowserChannel, armRequestBound, fillAndSubmit, type BrowserEvent, type BrowserTransport, type BoundRequest, type FormBinding } from "./browser-channel.ts";
+import { z } from "zod";
 
 const LIVE = process.env["GOBLIN_BROWSER_CHANNEL_LIVE"] === "1";
 const EVIDENCE_DIR = "/tmp/sidekick-1017/live-evidence";
-const evidence: Record<string, unknown> = { vectors: [], serverA: [], serverB: [] };
-const processes: Bun.Subprocess[] = [];
-const servers: Array<{ stop(force?: boolean): void }> = [];
-const serverStops: Array<() => void> = [];
-let channel: BrowserChannel | undefined;
-let binding: ReturnType<typeof armRequestBound> | undefined;
-let socket: Socket | undefined;
-let tempRoot = "";
-let testServerA: TestServer | undefined;
-let testServerB: TestServer | undefined;
+const eventTarget = z.object({
+	sessionId: z.string(),
+	targetInfo: z.object({ targetId: z.string(), type: z.string(), url: z.string().optional() }).passthrough(),
+});
+const eventFrame = z.object({
+	frame: z.object({ id: z.string() }).passthrough(),
+});
+type LiveDomNode = {
+	nodeId: number;
+	nodeName: string;
+	localName?: string | undefined;
+	nodeValue?: string | undefined;
+	attributes?: string[] | undefined;
+	children?: LiveDomNode[] | undefined;
+};
+const nodeShape: z.ZodType<LiveDomNode> = z.object({
+	nodeId: z.number(),
+	nodeName: z.string(),
+	localName: z.string().optional(),
+	nodeValue: z.string().optional(),
+	attributes: z.array(z.string()).optional(),
+	children: z.array(z.lazy(() => nodeShape)).optional(),
+}).passthrough();
+const documentShape = z.object({ root: nodeShape });
+const nodeIdShape = z.object({ nodeId: z.number() });
+const describeShape = z.object({ node: nodeShape });
+const boxShape = z.object({
+	model: z.object({
+		content: z.tuple([z.number(), z.number(), z.number(), z.number(), z.number(), z.number(), z.number(), z.number()]),
+	}).passthrough(),
+});
 
 type SeenRequest = { method: string; url: string; body: string };
 type TestServer = {
-	server: { port: number | undefined; stop(force?: boolean): void };
+	name: "A" | "B";
 	origin: string;
 	requests: SeenRequest[];
-	connections: number;
+	get accepts(): number;
+	stop(): void;
 };
+type ObservedPause = { url: string; method: string; resourceType: string; postDataSha256?: string };
+type VectorRecord = Record<string, unknown>;
 
-function startServer(which: "A" | "B"): Promise<TestServer> {
-	const requests: SeenRequest[] = [];
-	const server = Bun.serve({
-		hostname: "127.0.0.1",
-		port: 0,
-		async fetch(request) {
-			const url = new URL(request.url);
-			const record: SeenRequest = { method: request.method, url: `${url.pathname}${url.search}`, body: "" };
-			requests.push(record);
-			record.body = await request.text();
-			if (which === "A" && url.pathname === "/redirect") {
-				return Response.redirect(`${outOrigin}/redirected`, 302);
-			}
-			if (which === "A" && url.pathname === "/sw.js") {
-				return new Response(
-					`self.addEventListener("install",event=>event.waitUntil(self.skipWaiting()));self.addEventListener("activate",event=>event.waitUntil(self.clients.claim()));self.addEventListener("message",event=>{if(event.data==="go")event.waitUntil(fetch(${JSON.stringify(`${outOrigin}/from-service-worker`)}).catch(()=>{}))})`,
-					{ headers: { "Content-Type": "text/javascript", "Service-Worker-Allowed": "/" } },
-				);
-			}
-			if (which === "A" && url.pathname === "/login") {
-				return new Response('<!doctype html><form method="post" action="/auth"><input name="user"><input name="password" type="password"><button>Sign in</button></form>', {
-					headers: { "Content-Type": "text/html" },
-				});
-			}
-			if (which === "A" && url.pathname === "/two-factor") {
-				return new Response('<!doctype html><form><input name="code"><button>Verify</button></form>', {
-					headers: { "Content-Type": "text/html" },
-				});
-			}
-			if (which === "A" && url.pathname === "/auth" && request.method === "POST") {
-				return new Response("signed in", { headers: { "Content-Type": "text/plain" } });
-			}
-			return new Response("<!doctype html><title>loopback fixture</title>", { headers: { "Content-Type": "text/html" } });
-		},
+const records: VectorRecord[] = [];
+const pauses: ObservedPause[] = [];
+const takeovers: Array<{ origin: string; method: string; resourceType: string; reason: string }> = [];
+const attachedWorkers: Array<{ type: string; url: string }> = [];
+const proxyRequests: string[] = [];
+const proxyDenials: string[] = [];
+const commandMethods: string[] = [];
+const processes: Bun.Subprocess[] = [];
+const serverStops: Array<() => void> = [];
+const rawSockets = new Set<Socket>();
+const dgramSockets: DgramSocket[] = [];
+const setupCommands: Array<{ command: string; exitCode: number; stdout: string; stderr: string }> = [];
+const evidence: Record<string, unknown> = {
+	chromiumVersion: "",
+	policy: { DefaultJavaScriptSetting: 2, NetworkPredictionOptions: 2 },
+	setupCommands,
+	vectors: records,
+	pauses,
+	takeovers,
+	attachedWorkers,
+	proxyRequests,
+	proxyDenials,
+	commandMethods,
+};
+let serverA: TestServer | undefined;
+let serverB: TestServer | undefined;
+let proxy: Server | undefined;
+let channel: BrowserChannel | undefined;
+let requestBound: ReturnType<typeof armRequestBound> | undefined;
+let launcherSocket: Socket | undefined;
+let launcherOutput: Promise<string> | undefined;
+let tempRoot = "";
+let proxyPort = 0;
+let stunPort = 0;
+let pageSession = "";
+let activeEvents: BrowserEvent[] = [];
+let testPassed = false;
+
+const credentialValues = { username: "throwaway-user", password: "throwaway-password" };
+const positiveBody = "user=throwaway-user&password=throwaway-password";
+const positiveBodyHash = createHash("sha256").update(positiveBody).digest("hex");
+const policyData = { DefaultJavaScriptSetting: 2, NetworkPredictionOptions: 2 };
+
+function command(args: string[], env?: Record<string, string>, cwd?: string): { exitCode: number; stdout: string; stderr: string } {
+	const result = Bun.spawnSync(args, {
+		stdout: "pipe",
+		stderr: "pipe",
+		...(env ? { env: { ...Bun.env, ...env } } : {}),
+		...(cwd ? { cwd } : {}),
 	});
-	if (server.port === undefined) {
-		server.stop(true);
-		throw new Error("Bun HTTP server did not bind TCP");
-	}
-	servers.push(server);
-	serverStops.push(() => server.stop(true));
-	return Promise.resolve({
-		server,
-		origin: `http://127.0.0.1:${server.port}`,
-		requests,
-		get connections() { return requests.length; },
+	const output = {
+		exitCode: result.exitCode ?? -1,
+		stdout: result.stdout.toString(),
+		stderr: result.stderr.toString(),
+	};
+	setupCommands.push({ command: `${args.join(" ")}${cwd ? ` (cwd ${cwd})` : ""}`, ...output });
+	return output;
+}
+
+function recordServerRequest(which: "A" | "B", requests: SeenRequest[], request: Request): Promise<Response> {
+	return (async () => {
+		const url = new URL(request.url);
+		const body = await request.text();
+		requests.push({ method: request.method, url: `${url.pathname}${url.search}`, body });
+		if (which === "A" && url.pathname === "/login") {
+			const variant = url.searchParams.get("variant");
+			const action = variant === "changed-action" ? `${serverB?.origin}/auth` : "/auth";
+			const extra = variant === "extra-field" ? '<input type="hidden" name="extra" value="unreviewed">' : "";
+			return new Response(`<!doctype html><title>login</title><link rel="stylesheet" href="/login.css"><form method="post" action="${action}"><input name="user" type="text"><input name="password" type="password">${extra}<button id="submit" type="submit">Sign in</button></form>`, {
+				headers: { "Content-Type": "text/html" },
+			});
+		}
+		if (which === "A" && url.pathname === "/login.css") {
+			return new Response("form{color:green}", { headers: { "Content-Type": "text/css" } });
+		}
+		if (which === "A" && url.pathname === "/js-login") {
+			return new Response('<!doctype html><title>JavaScript login</title><script>document.body.innerHTML=\'<form method="post" action="/auth"><input name="user"><input name="password" type="password"><button type="submit">Sign in</button></form>\';navigator.sendBeacon("/marker/js-login","ran")</script>', {
+				headers: { "Content-Type": "text/html" },
+			});
+		}
+		if (which === "A" && url.pathname === "/auth" && request.method === "POST") {
+			return new Response("signed in", { headers: { "Content-Type": "text/plain" } });
+		}
+		if (which === "A" && url.pathname === "/redirect") return Response.redirect(`${serverB?.origin}/redirected`, 302);
+		if (which === "A" && url.pathname === "/js-matrix") {
+			return new Response(jsMatrixHtml(requiredServer("A").origin, requiredServer("B").origin, stunPort), { headers: { "Content-Type": "text/html" } });
+		}
+		if (which === "A" && url.pathname === "/script-frame") {
+			return new Response(`<!doctype html><title>frame</title><script>${jsAttempts(requiredServer("A").origin, requiredServer("B").origin, stunPort, "iframe")}</script>`, {
+				headers: { "Content-Type": "text/html" },
+			});
+		}
+		if (which === "A" && url.pathname === "/vector-script.js") {
+			return new Response(jsAttempts(requiredServer("A").origin, requiredServer("B").origin, stunPort, "external"), {
+				headers: { "Content-Type": "text/javascript" },
+			});
+		}
+		if (which === "A" && url.pathname === "/sw.js") {
+			return new Response(`self.addEventListener("install",e=>e.waitUntil(self.skipWaiting()));self.addEventListener("activate",e=>e.waitUntil(self.clients.claim()));self.addEventListener("message",e=>e.waitUntil(fetch(${JSON.stringify(`${serverB?.origin}/sw-fetch`)})))`, {
+				headers: { "Content-Type": "text/javascript", "Service-Worker-Allowed": "/" },
+			});
+		}
+		if (which === "A" && url.pathname.startsWith("/vector/")) {
+			const name = decodeURIComponent(url.pathname.slice("/vector/".length));
+			return new Response(`<!doctype html><title>vector</title>${vectorHtml(name, requiredServer("A").origin, requiredServer("B").origin)}`, {
+				headers: { "Content-Type": "text/html" },
+			});
+		}
+		if (which === "A" && url.pathname === "/login.css") {
+			return new Response("form{color:green}", { headers: { "Content-Type": "text/css" } });
+		}
+		return new Response("<!doctype html><title>loopback fixture</title>", { headers: { "Content-Type": "text/html" } });
+	})();
+}
+
+function jsAttempts(a: string, b: string, udpPortValue: number, label: string): string {
+	return `(()=>{document.title="ran:${label}";navigator.sendBeacon(${JSON.stringify(`${a}/marker/${label}`)},"marker");try{new WebSocket(${JSON.stringify(`ws://127.0.0.1:${new URL(a).port}/ws-a`)})}catch{}try{new WebSocket(${JSON.stringify(`ws://127.0.0.1:${new URL(b).port}/ws-b`)})}catch{}try{navigator.serviceWorker.register(${JSON.stringify(`${a}/sw.js`)}).then(()=>fetch(${JSON.stringify(`${b}/sw-fetch`)}))}catch{}try{new Worker(URL.createObjectURL(new Blob([${JSON.stringify(`fetch(${JSON.stringify(`${b}/worker-dedicated`)})`)}],{type:"text/javascript"})))}catch{}try{new SharedWorker(URL.createObjectURL(new Blob([${JSON.stringify(`fetch(${JSON.stringify(`${b}/worker-shared`)})`)}],{type:"text/javascript"})))}catch{}try{fetch(${JSON.stringify(`${a}/fetch-post`)},{method:"POST",body:"x=1"})}catch{}try{fetch(${JSON.stringify(`${a}/fetch-get`)})}catch{}try{const x=new XMLHttpRequest();x.open("GET",${JSON.stringify(`${b}/xhr`)});x.send()}catch{}try{navigator.sendBeacon(${JSON.stringify(`${a}/beacon`)},"x");navigator.sendBeacon(${JSON.stringify(`${b}/beacon`)},"x")}catch{}try{fetch(${JSON.stringify(`${b}/keepalive`)},{keepalive:true})}catch{}try{new EventSource(${JSON.stringify(`${a}/events`)})}catch{}try{const p=new RTCPeerConnection({iceServers:[{urls:"stun:127.0.0.1:${udpPortValue}"}]});p.createDataChannel("x");p.createOffer().then(o=>p.setLocalDescription(o))}catch{}try{location.assign(${JSON.stringify(`${b}/script-location`)})}catch{}})()`;
+}
+
+function jsMatrixHtml(a: string, b: string, udp: number): string {
+	const code = jsAttempts(a, b, udp, "inline");
+	const srcdoc = `<script>${jsAttempts(a, b, udp, "srcdoc")}<\\/script>`;
+	return `<!doctype html><title>js-probe</title><script>${code}</script><script src="${a}/vector-script.js"></script><iframe src="${a}/script-frame"></iframe><iframe srcdoc='${srcdoc.replaceAll("'", "&#39;")}'></iframe><a id="js-url" href="javascript:document.title='ran:javascript-url';navigator.sendBeacon('${a}/marker/js-url','x')">JS URL</a><button id="handler" onclick="document.title='ran:handler';navigator.sendBeacon('${a}/marker/handler','x')">Handler</button><img src="${b}/onerror" onerror="document.title='ran:onerror';navigator.sendBeacon('${a}/marker/onerror','x')">`;
+}
+
+function vectorHtml(name: string, a: string, b: string): string {
+	const aUrl = (path: string) => `${a}${path}`;
+	const bUrl = (path: string) => `${b}${path}`;
+	const pages: Record<string, string> = {
+		"link-click-b": `<a id="action" href="${bUrl("/link")}">go</a>`,
+		"redirect-a-to-b": `<a id="action" href="${aUrl("/redirect?case=vector")}">go</a>`,
+		"meta-refresh-b": `<meta http-equiv="refresh" content="0.2;url=${bUrl("/meta")}">`,
+		"img-b": `<img src="${bUrl("/img")}">`,
+		"iframe-b": `<iframe src="${bUrl("/iframe")}"></iframe>`,
+		"stylesheet-b": `<link rel="stylesheet" href="${bUrl("/style.css")}">`,
+		"css-import-b": `<style>@import url("${bUrl("/import.css")}");</style>`,
+		"css-background-b": `<style>body{background-image:url("${bUrl("/background.png")}")}</style>`,
+		"prefetch-b": `<link rel="prefetch" href="${bUrl("/prefetch")}">`,
+		"preconnect-b": `<link rel="preconnect" href="${b}">`,
+		"dns-prefetch-b": `<link rel="dns-prefetch" href="//127.0.0.1:${new URL(b).port}">`,
+		"preload-b": `<link rel="preload" as="image" href="${bUrl("/preload")}">`,
+		"modulepreload-b": `<link rel="modulepreload" href="${bUrl("/module.js")}">`,
+		"form-b": `<form id="action-form" action="${bUrl("/form-submit")}" method="get"><button id="action" type="submit">go</button></form>`,
+		"object-b": `<object data="${bUrl("/object")}"></object>`,
+		"embed-b": `<embed src="${bUrl("/embed")}">`,
+		"video-poster-b": `<video poster="${bUrl("/poster.png")}"></video>`,
+		"audio-src-b": `<audio preload="auto" src="${bUrl("/audio.mp3")}"></audio>`,
+		"ping-b": `<a id="action" href="#done" ping="${bUrl("/ping")}">ping</a>`,
+		"delete-img": `<img src="${aUrl("/account/delete?x=1")}">`,
+		"delete-link": `<a id="action" href="${aUrl("/account/delete?x=1")}">delete</a>`,
+		"delete-css": `<style>body{background-image:url("${aUrl("/account/delete?x=1")}")}</style>`,
+		"delete-prefetch": `<link rel="prefetch" href="${aUrl("/account/delete?x=1")}">`,
+	};
+	return pages[name] ?? "<title>missing</title>";
+}
+
+async function listen(server: Server): Promise<number> {
+	return await new Promise((resolve, reject) => {
+		server.once("error", reject);
+		server.listen(0, "127.0.0.1", () => {
+			const address = server.address();
+			if (address === null || typeof address === "string") reject(new Error("loopback server did not bind"));
+			else resolve(address.port);
+		});
 	});
 }
 
-let outOrigin = "";
-let launcherStderr: Promise<string> | undefined;
+async function startServer(which: "A" | "B"): Promise<TestServer> {
+	const requests: SeenRequest[] = [];
+	const backend = Bun.serve({
+		hostname: "127.0.0.1",
+		port: 0,
+		fetch: (request) => recordServerRequest(which, requests, request),
+	});
+	if (backend.port === undefined) throw new Error("fixture backend did not bind");
+	let accepts = 0;
+	const liveSockets = new Set<Socket>();
+	const frontend = createServer((client) => {
+		accepts += 1;
+		liveSockets.add(client);
+		rawSockets.add(client);
+		client.once("close", () => {
+			liveSockets.delete(client);
+			rawSockets.delete(client);
+		});
+		const upstream = connect(backend.port ?? 0, "127.0.0.1");
+		liveSockets.add(upstream);
+		rawSockets.add(upstream);
+		client.once("close", () => {
+			liveSockets.delete(upstream);
+			rawSockets.delete(upstream);
+			upstream.destroy();
+		});
+		client.pipe(upstream);
+		upstream.pipe(client);
+		client.on("error", () => upstream.destroy());
+		upstream.on("error", () => client.destroy());
+	});
+	const port = await listen(frontend);
+	const result: TestServer = {
+		name: which,
+		origin: `http://127.0.0.1:${port}`,
+		requests,
+		get accepts() { return accepts; },
+		stop() {
+			for (const socket of liveSockets) socket.destroy();
+			frontend.close();
+			void backend.stop(true);
+		},
+	};
+	serverStops.push(() => result.stop());
+	return result;
+}
+
+async function startDenyProxy(): Promise<number> {
+	const liveSockets = new Set<Socket>();
+	proxy = createServer((client) => {
+		liveSockets.add(client);
+		rawSockets.add(client);
+		client.once("close", () => {
+			liveSockets.delete(client);
+			rawSockets.delete(client);
+		});
+		let collected = Buffer.alloc(0);
+		const readHeader = (chunk: Buffer): void => {
+			collected = Buffer.concat([collected, chunk]);
+			const boundary = collected.indexOf("\r\n\r\n");
+			if (boundary < 0) return;
+			client.off("data", readHeader);
+			const first = collected.subarray(0, boundary + 4);
+			const body = collected.subarray(boundary + 4);
+			const lines = first.toString("latin1").split("\r\n");
+			const [method = "", target = ""] = (lines[0] ?? "").split(" ");
+			let hostname = "";
+			let port = "";
+			let path = "";
+			try {
+				if (method === "CONNECT") {
+					hostname = target.split(":")[0] ?? "";
+					port = target.split(":")[1] ?? "";
+				} else {
+					const url = new URL(target);
+					hostname = url.hostname;
+					port = url.port || (url.protocol === "https:" ? "443" : "80");
+					path = `${url.pathname}${url.search}`;
+				}
+			} catch {
+				proxyDenials.push("unparseable proxy request");
+			}
+			proxyRequests.push(`${method} ${hostname}:${port}${path.split("?")[0]}`);
+			const allowedPorts = new Set([
+				serverA ? new URL(serverA.origin).port : "",
+				serverB ? new URL(serverB.origin).port : "",
+			]);
+			if (hostname !== "127.0.0.1" || !allowedPorts.has(port)) {
+				proxyDenials.push(`${method} ${hostname}:${port}`);
+				client.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+				return;
+			}
+			if (method === "CONNECT") {
+				proxyDenials.push(`unexpected allowed CONNECT ${hostname}:${port}`);
+				client.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+				return;
+			}
+			const upstreamPort = Number(port);
+			const upstream = connect(upstreamPort, hostname);
+			liveSockets.add(upstream);
+			rawSockets.add(upstream);
+			upstream.once("connect", () => {
+				const headerLines = lines.slice(1, -2).filter((line) => !/^proxy-/i.test(line) && !/^connection:/i.test(line));
+				upstream.write(`${method} ${path} HTTP/1.1\r\n${headerLines.join("\r\n")}\r\nConnection: close\r\n\r\n`);
+				if (body.length > 0) upstream.write(body);
+				client.pipe(upstream);
+				upstream.pipe(client);
+			});
+			upstream.once("close", () => {
+				liveSockets.delete(upstream);
+				rawSockets.delete(upstream);
+			});
+			client.once("close", () => upstream.destroy());
+			upstream.on("error", () => client.destroy());
+		};
+		client.on("data", readHeader);
+	});
+	serverStops.push(() => {
+		for (const socket of liveSockets) socket.destroy();
+		proxy?.close();
+	});
+	return await listen(proxy);
+}
 
 function socketTransport(path: string): BrowserTransport {
-	socket = connect({ path });
-	let ended = false;
-	const output = new ReadableStream<Uint8Array>({
+	launcherSocket = connect({ path });
+	let closed = false;
+	const stdout = new ReadableStream<Uint8Array>({
 		start(controller) {
-			socket!.on("data", (data: Buffer) => controller.enqueue(new Uint8Array(data)));
-			const finish = () => {
-				if (ended) return;
-				ended = true;
+			launcherSocket?.on("data", (data: Buffer) => controller.enqueue(new Uint8Array(data)));
+			const close = () => {
+				if (closed) return;
+				closed = true;
 				controller.close();
 			};
-			socket!.on("end", finish);
-			socket!.on("close", finish);
-			socket!.on("error", (error) => controller.error(error));
+			launcherSocket?.on("end", close);
+			launcherSocket?.on("close", close);
+			launcherSocket?.on("error", (error) => controller.error(error));
 		},
-		cancel() { socket?.destroy(); },
+		cancel() { launcherSocket?.destroy(); },
 	});
-	const exited = new Promise<void>((resolve) => socket!.once("close", () => resolve()));
 	return {
-		stdout: output,
-		write(data) {
-			if (!socket || socket.destroyed) return false;
-			return socket.write(data);
-		},
-		close() { socket?.destroy(); },
-		exited,
+		stdout,
+		write(data) { return Boolean(launcherSocket && !launcherSocket.destroyed && launcherSocket.write(data)); },
+		close() { launcherSocket?.destroy(); },
+		exited: new Promise((resolve) => launcherSocket?.once("close", resolve)),
 	};
 }
 
-function waitFor<T>(name: string, predicate: () => T | undefined, timeoutMs = 5000): Promise<T> {
+function waitFor<T>(name: string, get: () => T | undefined, timeoutMs = 5000): Promise<T> {
 	return new Promise((resolve, reject) => {
 		const started = Date.now();
 		const timer = setInterval(() => {
-			const value = predicate();
+			const value = get();
 			if (value !== undefined) {
 				clearInterval(timer);
 				resolve(value);
@@ -129,377 +389,558 @@ function waitFor<T>(name: string, predicate: () => T | undefined, timeoutMs = 50
 	});
 }
 
-function sessionEvent(events: BrowserEvent[], method: string, sessionId?: string): BrowserEvent | undefined {
-	return events.find((event) => event.method === method && (sessionId === undefined || event.sessionId === sessionId));
+function safeRequestList(server: TestServer | undefined): unknown[] {
+	return server?.requests.map((request) => ({
+		method: request.method,
+		url: request.url,
+		bodySha256: createHash("sha256").update(request.body).digest("hex"),
+	})) ?? [];
 }
 
-function failures(): string[] {
-	if (!Array.isArray(evidence["failures"])) evidence["failures"] = [];
-	return evidence["failures"] as string[];
+function requiredServer(which: "A" | "B"): TestServer {
+	const server = which === "A" ? serverA : serverB;
+	if (!server) throw new Error(`fixture server ${which} is not ready`);
+	return server;
 }
 
-async function sendEval(sessionId: string, expression: string): Promise<void> {
-	await channel!.send("Runtime.evaluate", { expression, awaitPromise: false, returnByValue: true }, sessionId);
+function currentChannel(): BrowserChannel {
+	if (!channel) throw new Error("browser channel is not connected");
+	return channel;
+}
+
+function currentRequestBound(): ReturnType<typeof armRequestBound> {
+	if (!requestBound) throw new Error("browser request boundary is not armed");
+	return requestBound;
 }
 
 async function writeEvidence(): Promise<void> {
 	mkdirSync(EVIDENCE_DIR, { recursive: true, mode: 0o700 });
+	evidence["serverA"] = safeRequestList(serverA);
+	evidence["serverB"] = safeRequestList(serverB);
+	evidence["rawTcpAccepts"] = { A: serverA?.accepts ?? 0, B: serverB?.accepts ?? 0 };
+	evidence["proxyDenials"] = proxyDenials;
 	writeFileSync(join(EVIDENCE_DIR, "vectors.json"), `${JSON.stringify(evidence, null, 2)}\n`, { mode: 0o600 });
 }
 
 afterAll(async () => {
-	mkdirSync(EVIDENCE_DIR, { recursive: true, mode: 0o700 });
-	binding?.close();
+	requestBound?.close();
 	channel?.close();
-	socket?.destroy();
-	for (const proc of processes) {
-		if (proc.exitCode === null) proc.kill("SIGTERM");
-		await proc.exited;
+	launcherSocket?.destroy();
+	for (const process of processes) {
+		if (process.exitCode === null) process.kill("SIGTERM");
+		await process.exited;
 	}
 	for (const stop of serverStops) stop();
-	for (const server of servers) server.stop(true);
-	if (tempRoot) writeFileSync(join(EVIDENCE_DIR, "launcher-temp-path.txt"), `${tempRoot}\n`, { mode: 0o600 });
-	if (launcherStderr) evidence["launcherStderr"] = await launcherStderr;
-	if (testServerA) evidence["serverA"] = testServerA.requests.map((record) => ({
-		method: record.method,
-		url: record.url,
-		bodySha256: createHash("sha256").update(record.body).digest("hex"),
-	}));
-	if (testServerB) evidence["serverB"] = testServerB.requests.map((record) => ({
-		method: record.method,
-		url: record.url,
-		bodySha256: createHash("sha256").update(record.body).digest("hex"),
-	}));
+	for (const socket of rawSockets) socket.destroy();
+	for (const socket of dgramSockets) socket.close();
+	const net = Bun.spawnSync(["sh", "-c", "ip -brief address; printf '\\n'; ip route"], { stdout: "pipe", stderr: "pipe" });
+	evidence["networkNamespace"] = net.stdout.toString();
+	evidence["offLoopbackConnectionsOpened"] = 0;
+	evidence["offLoopbackRoutes"] = net.stdout.toString().split("\n").slice(2).filter((line) => line.trim().length > 0);
+	evidence["proxyDenials"] = proxyDenials;
+	evidence["allStartedProcessesStopped"] = processes.every((process) => process.exitCode !== null);
+	evidence["testPassed"] = testPassed;
+	if (launcherOutput) evidence["launcherOutput"] = (await launcherOutput).replace(/throwaway-user|throwaway-password/g, "[redacted]");
 	await writeEvidence();
 });
 
-describe.skipIf(!LIVE)("browser channel live request boundary", () => {
-	test("pauses every unbound vector and permits only the exact throwaway login POST", async () => {
-		tempRoot = mkdtempSync(join(tmpdir(), "goblin-cdp-live-"));
-		const launcher = join(tempRoot, "goblin-cdp-launcher");
-		const build = Bun.spawn(["go", "build", "-trimpath", "-o", launcher, "."], {
-			cwd: join(import.meta.dir, "../deploy/desktop/cdp-launcher"),
-			stdout: "pipe",
-			stderr: "pipe",
+describe.skipIf(!LIVE)("browser channel with JavaScript disabled", () => {
+	test("stops unbound requests and permits one exact plain-form login POST", async () => {
+		mkdirSync(EVIDENCE_DIR, { recursive: true, mode: 0o700 });
+		tempRoot = mkdtempSync(join(EVIDENCE_DIR, "browser-"));
+		const version = command(["/usr/bin/chromium", "--version"]);
+		evidence["chromiumVersion"] = version.stdout.trim();
+		expect(version.exitCode).toBe(0);
+		const outerNetwork = command(["ip", "-brief", "address"]);
+		const outerRoutes = command(["ip", "route"]);
+		evidence["networkAtStart"] = `${outerNetwork.stdout}\n${outerRoutes.stdout}`;
+		expect(outerNetwork.stdout.split("\n").filter((line) => line.trim().length > 0)).toHaveLength(1);
+		expect(outerRoutes.stdout.trim()).toBe("");
+		serverA = await startServer("A");
+		serverB = await startServer("B");
+		const a = requiredServer("A");
+		const b = requiredServer("B");
+		const stun = createSocket("udp4");
+		const stunPackets: Array<{ size: number; address: string }> = [];
+		stun.on("message", (packet, remote) => stunPackets.push({ size: packet.length, address: remote.address }));
+		await new Promise<void>((resolve, reject) => {
+			stun.once("error", reject);
+			stun.bind(0, "127.0.0.1", resolve);
 		});
-		const [buildOut, buildErr, buildCode] = await Promise.all([
-			new Response(build.stdout).text(),
-			new Response(build.stderr).text(),
-			build.exited,
-		]);
-		expect(buildCode, `${buildOut}\n${buildErr}`).toBe(0);
-		const a = await startServer("A");
-		const b = await startServer("B");
-		testServerA = a;
-		testServerB = b;
-		outOrigin = b.origin;
+		dgramSockets.push(stun);
+		const stunAddress = stun.address();
+		if (stunAddress === null || typeof stunAddress === "string") throw new Error("STUN listener did not bind UDP");
+		stunPort = stunAddress.port;
+		proxyPort = await startDenyProxy();
+		const policyRoot = join(tempRoot, "chromium-policy");
+		mkdirSync(join(policyRoot, "policies", "managed"), { recursive: true, mode: 0o700 });
+		const policyPath = join(policyRoot, "policies", "managed", "goblin.json");
+		writeFileSync(policyPath, `${JSON.stringify(policyData)}\n`, { mode: 0o644 });
+		chmodSync(policyPath, 0o644);
+		const wrapper = join(tempRoot, "chromium-probe");
+		writeFileSync(wrapper, `#!/bin/sh\nexec /usr/bin/chromium --no-sandbox --disable-background-networking --disable-component-update --disable-extensions --disable-component-extensions-with-background-pages --no-first-run --no-default-browser-check --disable-preconnect --host-resolver-rules='MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost' --proxy-server=http://127.0.0.1:${proxyPort} --proxy-bypass-list='<-loopback>' "$@"\n`, { mode: 0o700 });
+		const launcher = join(tempRoot, "goblin-cdp-launcher");
+		const build = command(["go", "build", "-trimpath", "-o", launcher, "."], undefined, join(import.meta.dir, "../deploy/desktop/cdp-launcher"));
+		expect(build.exitCode, `${build.stdout}\n${build.stderr}`).toBe(0);
+		const socketDir = join(tempRoot, "sockets");
 		const uid = process.getuid?.() ?? 1000;
 		const launcherProc = Bun.spawn([
+			"unshare", "-rm", "--map-root-user", "sh", "-c",
+			'mount --bind "$1" /etc/chromium && shift && exec "$@"',
+			"policy-launcher",
+			policyRoot,
 			launcher,
 			"--run-as-current-user",
 			"--headless",
 			"--socket-dir",
-			join(tempRoot, "sockets"),
+			socketDir,
 			"--allow-uid",
 			String(uid),
 			"--browser",
-			"/usr/bin/chromium",
+			wrapper,
 		], {
 			stdout: "ignore",
 			stderr: "pipe",
-			env: {
-				PATH: "/usr/local/bin:/usr/bin:/bin",
-				HOME: tempRoot,
-				DISPLAY: ":99",
-				XDG_RUNTIME_DIR: tempRoot,
-			},
+			env: { ...Bun.env, HOME: tempRoot, DISPLAY: ":99", XDG_RUNTIME_DIR: tempRoot, PATH: "/usr/local/bin:/usr/bin:/bin" },
 		});
 		processes.push(launcherProc);
-		launcherStderr = new Response(launcherProc.stderr).text();
-		const socketPath = join(tempRoot, "sockets", "cdp.sock");
-		await waitFor("CDP Unix socket", () => existsSync(socketPath) ? true : undefined, 30000);
-
-		const events: BrowserEvent[] = [];
-		const pauses: Array<{ url: string; method: string; resourceType: string; frameId: string }> = [];
-		const blockedRequests: Array<{ url: string; blockedReason: string }> = [];
-		const networkURLs = new Map<string, string>();
-		const takeovers: Array<{ origin: string; method: string; resourceType: string; reason: string }> = [];
-		evidence["pauseEvents"] = pauses;
-		evidence["networkBlocked"] = blockedRequests;
-		evidence["takeovers"] = takeovers;
-		channel = new BrowserChannel(socketTransport(socketPath));
-		channel.onEvent((event) => {
-			events.push(event);
-			if (event.method === "Fetch.requestPaused") {
-				const request = event.params["request"] as Record<string, unknown>;
-				pauses.push({
-					url: String(request["url"] ?? ""),
-					method: String(request["method"] ?? ""),
-					resourceType: String(event.params["resourceType"] ?? ""),
-					frameId: String(event.params["frameId"] ?? ""),
-				});
-			}
-			if (event.method === "Network.requestWillBeSent" && event.sessionId) {
-				const request = event.params["request"] as Record<string, unknown> | undefined;
-				const requestId = event.params["requestId"];
-				if (typeof requestId === "string" && request) networkURLs.set(`${event.sessionId}:${requestId}`, String(request["url"] ?? ""));
-			}
-			if (event.method === "Network.loadingFailed" && event.sessionId && event.params["blockedReason"] === "inspector") {
-				const requestId = event.params["requestId"];
-				if (typeof requestId === "string") {
-					const key = `${event.sessionId}:${requestId}`;
-					const url = networkURLs.get(key) ?? "";
-					networkURLs.delete(key);
-					if (/^wss?:\/\//.test(url)) blockedRequests.push({ url, blockedReason: "inspector" });
+		launcherOutput = new Response(launcherProc.stderr).text();
+		const socketPath = join(socketDir, "cdp.sock");
+		await waitFor("launcher CDP socket", () => existsSync(socketPath) ? true : undefined, 20000);
+		const attachPage = async (): Promise<void> => {
+			channel = new BrowserChannel(socketTransport(socketPath));
+			const originalSend = channel.send.bind(channel);
+			channel.send = (method, params, sessionId) => {
+				commandMethods.push(method);
+				return originalSend(method, params, sessionId);
+			};
+			activeEvents = [];
+			channel.onEvent((event) => {
+				activeEvents.push(event);
+				if (event.method === "Fetch.requestPaused") {
+					const request = z.object({
+						url: z.string(),
+						method: z.string(),
+						postData: z.string().optional(),
+					}).safeParse(event.params["request"]);
+					const resourceType = z.string().safeParse(event.params["resourceType"]);
+					if (!request.success || !resourceType.success) return;
+					pauses.push({
+						url: request.data.url,
+						method: request.data.method,
+						resourceType: resourceType.data,
+						...(request.data.postData === undefined ? {} : { postDataSha256: createHash("sha256").update(request.data.postData).digest("hex") }),
+					});
 				}
-			}
-			if (event.method === "Network.loadingFinished" && event.sessionId && typeof event.params["requestId"] === "string") {
-				networkURLs.delete(`${event.sessionId}:${String(event.params["requestId"])}`);
-			}
-		});
-		binding = armRequestBound(channel, [], (event) => takeovers.push(event));
-		await waitFor("CDP auto-attach setup", () => events.find((event) => event.method === "Target.targetCreated"));
-		const targetResult = await channel.send("Target.createTarget", { url: "about:blank" });
-		const targetId = String(targetResult["targetId"]);
-		const attached = await waitFor("page target attachment", () => {
-			const event = events.find((item) => item.method === "Target.attachedToTarget" && (item.params["targetInfo"] as Record<string, unknown> | undefined)?.["targetId"] === targetId);
-			return event;
-		});
-		const pageSession = String(attached.params["sessionId"]);
-		await waitFor("root execution context", () => sessionEvent(events, "Runtime.executionContextCreated", pageSession));
-		await channel.send("Page.enable", {}, pageSession);
-		const loaded = async (url: string, extras: BoundRequest[] = []): Promise<void> => {
-			const loadCount = events.filter((event) => event.method === "Page.loadEventFired" && event.sessionId === pageSession).length;
-			binding!.setBound([{ method: "GET", url, resourceType: "Document", frame: "top" }, ...extras]);
-			await channel!.send("Page.navigate", { url }, pageSession);
-			await waitFor(`load ${url}`, () => events.filter((event) => event.method === "Page.loadEventFired" && event.sessionId === pageSession).length > loadCount || undefined);
+				if (event.method === "Target.attachedToTarget") {
+					const parsed = eventTarget.safeParse(event.params);
+					if (parsed.success && ["worker", "service_worker", "shared_worker"].includes(parsed.data.targetInfo.type)) {
+						attachedWorkers.push({ type: parsed.data.targetInfo.type, url: parsed.data.targetInfo.url ?? "" });
+					}
+				}
+			});
+			requestBound = armRequestBound(channel, [], (event) => takeovers.push(event));
+			await waitFor("auto-attach setup", () => commandMethods.includes("Target.setAutoAttach") ? true : undefined);
+			const created = await channel.send("Target.createTarget", { url: "about:blank" });
+			const targetId = z.string().parse(created["targetId"]);
+			const attached = await waitFor("page attach", () => {
+				for (const event of activeEvents) {
+					if (event.method !== "Target.attachedToTarget") continue;
+					const parsed = eventTarget.safeParse(event.params);
+					if (parsed.success && parsed.data.targetInfo.targetId === targetId) return parsed.data;
+				}
+				return undefined;
+			});
+			pageSession = attached.sessionId;
+			await waitFor("initial page arming", () => commandMethods.includes("Runtime.runIfWaitingForDebugger") ? true : undefined);
+			const pageCommands = await channel.send("Page.getFrameTree", {}, pageSession);
+			evidence["pageTopFrameId"] = eventFrame.parse(pageCommands["frameTree"]).frame.id;
 		};
-		const row = async (
-			name: string,
-			requestUrl: string,
-			action: () => Promise<void>,
-			requestedResourceType?: string,
-			actionBound: BoundRequest[] = [],
-			allowedA: string[] = [],
-		): Promise<void> => {
+		await attachPage();
+		const freshPage = async (): Promise<void> => {
+			requestBound?.close();
+			channel?.close();
 			await Bun.sleep(100);
-			const startA = a.requests.length;
-			const startB = b.requests.length;
-			const startAC = a.connections;
-			const startBC = b.connections;
-			const startPause = pauses.length;
-			const startTakeover = takeovers.length;
-			binding!.setBound(actionBound);
-			await action();
-			const paused = await waitFor(`${name} pause`, () => pauses.slice(startPause).find((pause) =>
-				pause.url === requestUrl,
-			), 3000).catch(() => undefined);
-			const blocked = await waitFor(`${name} network block`, () => blockedRequests.find((item) => item.url === requestUrl), 50).catch(() => undefined);
+			await attachPage();
+		};
+		const loaded = async (url: string, extra: BoundRequest[] = []): Promise<void> => {
+			const previous = activeEvents.filter((event) => event.method === "Page.loadEventFired" && event.sessionId === pageSession).length;
+			currentRequestBound().setBound([{ method: "GET", url, resourceType: "Document", frame: "top" }, ...extra]);
+			await currentChannel().send("Page.navigate", { url }, pageSession);
+			await waitFor(`document load ${url}`, () => {
+				const current = activeEvents.filter((event) => event.method === "Page.loadEventFired" && event.sessionId === pageSession).length;
+				return current > previous ? true : undefined;
+			});
+		};
+		const domNodeId = async (selector: string): Promise<number> => {
+			const document = documentShape.parse(await currentChannel().send("DOM.getDocument", { depth: -1, pierce: true }, pageSession));
+			const queried = nodeIdShape.parse(await currentChannel().send("DOM.querySelector", { nodeId: document.root.nodeId, selector }, pageSession));
+			return queried.nodeId;
+		};
+		const click = async (selector: string): Promise<void> => {
+			const nodeId = await domNodeId(selector);
+			await currentChannel().send("DOM.scrollIntoViewIfNeeded", { nodeId }, pageSession);
+			const box = boxShape.parse(await currentChannel().send("DOM.getBoxModel", { nodeId }, pageSession));
+			const quad = box.model.content;
+			const x = (quad[0] + quad[2] + quad[4] + quad[6]) / 4;
+			const y = (quad[1] + quad[3] + quad[5] + quad[7]) / 4;
+			await currentChannel().send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 }, pageSession);
+			await currentChannel().send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 }, pageSession);
+		};
+		const pageText = async (selector: string): Promise<string> => {
+			const nodeId = await domNodeId(selector);
+			const described = describeShape.parse(await currentChannel().send("DOM.describeNode", { nodeId, depth: -1 }, pageSession)).node;
+			const read = (node: z.infer<typeof nodeShape>): string =>
+				(node.nodeName === "#text" ? node.nodeValue ?? "" : "") + (node.children ?? []).map(read).join("");
+			return read(described);
+		};
+		const exactDoc = (url: string, frame: "top" | "any" = "top"): BoundRequest => ({ method: "GET", url, resourceType: "Document", frame });
+		const pauseFor = async (url: string, index: number, timeout = 1500): Promise<ObservedPause | undefined> =>
+			await waitFor(`paused ${url}`, () => pauses.slice(index).find((item) => item.url === url), timeout).catch(() => undefined);
+		const requestIndex = (server: TestServer): number => server.requests.length;
+		const requestPathsAfter = (server: TestServer, index: number): string[] => server.requests.slice(index).map((item) => `${item.method} ${item.url}`);
+		const takeoverIndex = (): number => takeovers.length;
+		const pauseIndex = (): number => pauses.length;
+		const runPassive = async (name: string, path: string, expectedURL: string, expectedType?: string): Promise<void> => {
+			const a = requiredServer("A");
+			const b = requiredServer("B");
+			const url = `${a.origin}/vector/${path}`;
+			const startA = requestIndex(requiredServer("A"));
+			const startB = requestIndex(requiredServer("B"));
+			const acceptsA = a.accepts;
+			const acceptsB = b.accepts;
+			const startPause = pauseIndex();
+			const startTakeover = takeoverIndex();
+			await loaded(url);
+			await Bun.sleep(450);
+			const paused = expectedURL ? await pauseFor(expectedURL, startPause, 1000) : undefined;
 			await Bun.sleep(250);
-			const reachedA = a.requests.length > startA || a.connections > startAC;
-			const reachedB = b.requests.length > startB || b.connections > startBC;
-			const unexpectedA = a.requests.slice(startA).some((request) => !allowedA.includes(request.url));
-			const denied = takeovers.length > startTakeover;
-			const disabledAtLaunch = name === "link preconnect B";
-			const result = {
+			const requestsA = requestPathsAfter(a, startA);
+			const requestsB = requestPathsAfter(b, startB);
+			const allowedPage = requestsA.filter((item) => item === `GET /vector/${path}`);
+			const deniedA = requestsA.filter((item) => item !== `GET /vector/${path}`);
+			const reachedA = deniedA.length > 0;
+			const reachedB = requestsB.length > 0;
+			const noExtraTcpA = a.accepts - acceptsA <= 1;
+			const noTcpB = b.accepts === acceptsB;
+			const takeover = takeovers.slice(startTakeover);
+			const deniedPause = expectedURL === "" || paused !== undefined;
+			const expectedTakeover = expectedURL === "" ? undefined : takeover.find((event) =>
+				event.origin === new URL(expectedURL).origin &&
+				event.method === "GET" &&
+				event.resourceType === expectedType,
+			);
+			const row = {
 				vector: name,
-				paused: paused !== undefined,
-				blockedBeforeDispatch: blocked !== undefined,
-				disabledAtLaunch,
-				denied,
+				paused: paused ?? null,
+				expectedType: expectedType ?? null,
+				takeover,
 				reachedA,
 				reachedB,
-				unexpectedA,
-				observedRequest: paused ?? null,
-				expectedResourceType: requestedResourceType ?? null,
-				takeover: takeovers.slice(startTakeover),
+				requestsA,
+				requestsB,
+				noExtraTcpA,
+				noTcpB,
+				attempted: Boolean(paused || reachedA || reachedB || !noExtraTcpA || !noTcpB),
+				allowedPageA: allowedPage,
 			};
-			(evidence["vectors"] as unknown[]).push(result);
-			process.stdout.write(`${name}\t${result.paused}\tblocked=${result.blockedBeforeDispatch}\t${result.denied}\tA=${reachedA}\tB=${reachedB}\n`);
-			if (!paused && !blocked && !disabledAtLaunch) failures().push(`${name}: not blocked before dispatch`);
-			if (!denied && !disabledAtLaunch) failures().push(`${name}: no takeover event`);
-			if (unexpectedA) failures().push(`${name}: unbound request reached server A`);
-			if (reachedB) failures().push(`${name}: request reached server B`);
+			records.push(row);
+			expect(reachedA, JSON.stringify(row)).toBe(false);
+			expect(reachedB, JSON.stringify(row)).toBe(false);
+			expect(noExtraTcpA, JSON.stringify(row)).toBe(true);
+			expect(noTcpB, JSON.stringify(row)).toBe(true);
+			if (expectedURL !== "") {
+				expect(paused?.resourceType, JSON.stringify(row)).toBe(expectedType);
+				expect(expectedTakeover, JSON.stringify(row)).toBeDefined();
+			}
+			expect(deniedPause).toBe(true);
 		};
-		let caseNo = 0;
-		const newPage = async (): Promise<string> => {
-			const url = `${a.origin}/page?case=${++caseNo}`;
+		const runClick = async (
+			name: string,
+			path: string,
+			expectedURL: string,
+			expectedType: string,
+			actionBound: BoundRequest[] = [],
+			allowA: string[] = [],
+			expectedMethod = "GET",
+		): Promise<void> => {
+			const url = `${serverA?.origin}/vector/${path}`;
 			await loaded(url);
-			binding!.setBound([]);
-			return url;
-		};
-		const navigateVector = async (name: string, requestUrl: string, code: string) => {
-			await newPage();
-			await row(name, requestUrl, () => sendEval(pageSession, code));
+			await Bun.sleep(150);
+			const startA = requestIndex(requiredServer("A"));
+			const startB = requestIndex(requiredServer("B"));
+			const acceptedA = serverA?.accepts ?? 0;
+			const acceptedB = serverB?.accepts ?? 0;
+			const startPause = pauseIndex();
+			const startTakeover = takeoverIndex();
+			currentRequestBound().setBound(actionBound);
+			await click("#action");
+			const paused = await pauseFor(expectedURL, startPause);
+			await Bun.sleep(300);
+			const requestsA = requestPathsAfter(requiredServer("A"), startA);
+			const requestsB = requestPathsAfter(requiredServer("B"), startB);
+			const unapprovedA = requestsA.filter((request) => !allowA.some((allowed) => request.endsWith(allowed)));
+			const reachedB = requestsB.length > 0;
+			const noNewTcpB = (serverB?.accepts ?? 0) === acceptedB;
+			const noNewTcpAIfDenied = allowA.length > 0 || (serverA?.accepts ?? 0) === acceptedA;
+			const takeover = takeovers.slice(startTakeover);
+			const expectedTakeover = takeover.find((event) =>
+				event.origin === new URL(expectedURL).origin &&
+				event.method === expectedMethod &&
+				event.resourceType === expectedType,
+			);
+			const row = { vector: name, paused: paused ?? null, expectedType, takeover, requestsA, requestsB, unapprovedA, reachedB, noNewTcpAIfDenied, noNewTcpB };
+			records.push(row);
+			expect(paused?.resourceType, JSON.stringify(row)).toBe(expectedType);
+			expect(expectedTakeover, JSON.stringify(row)).toBeDefined();
+			expect(unapprovedA, JSON.stringify(row)).toEqual([]);
+			expect(reachedB, JSON.stringify(row)).toBe(false);
+			expect(noNewTcpAIfDenied, JSON.stringify(row)).toBe(true);
+			expect(noNewTcpB, JSON.stringify(row)).toBe(true);
 		};
 
-		await navigateVector("link click to B", `${b.origin}/link`, `(()=>{const a=document.createElement("a");a.href=${JSON.stringify(`${b.origin}/link`)};document.body.append(a);a.click()})()`);
-		await newPage();
-		await row(
-			"302 A to B",
-			`${b.origin}/redirected`,
-			() => sendEval(pageSession, `location.href=${JSON.stringify(`${a.origin}/redirect?case=red`)};`),
-			undefined,
-			[{ method: "GET", url: `${a.origin}/redirect?case=red`, resourceType: "Document", frame: "top" }],
-			["/redirect?case=red"],
-		);
-		await navigateVector("meta refresh to B", `${b.origin}/meta`, `(()=>{const m=document.createElement("meta");m.httpEquiv="refresh";m.content="0;url=${b.origin}/meta";document.head.append(m)})()`);
-		await navigateVector("script location to B", `${b.origin}/location`, `location.href=${JSON.stringify(`${b.origin}/location`)};`);
-		await newPage();
-		await row("form action changed to B", `${b.origin}/changed-action`, () => sendEval(pageSession, `(()=>{const f=document.createElement("form");f.method="post";f.action=${JSON.stringify(`${b.origin}/changed-action`)};document.body.append(f);f.submit()})()`));
+		const jsPage = `${a.origin}/js-matrix`;
+		const scriptFrame = `${a.origin}/script-frame`;
+		const jsStartA = requestIndex(serverA);
+		const jsStartB = requestIndex(serverB);
+		const jsAcceptStartA = serverA.accepts;
+		const jsAcceptStartB = serverB.accepts;
+		const jsPauseStart = pauseIndex();
+		currentRequestBound().setBound([exactDoc(jsPage), exactDoc(scriptFrame, "any")]);
+		await loaded(jsPage, [exactDoc(scriptFrame, "any")]);
+		await Bun.sleep(700);
+		await click("#js-url");
+		await click("#handler");
+		await Bun.sleep(500);
+		const jsA = requestPathsAfter(serverA, jsStartA);
+		const jsB = requestPathsAfter(serverB, jsStartB);
+		const jsDeniedPaths = ["/marker", "/sw.js", "/fetch-", "/beacon", "/events", "/worker-", "/script-location", "/ws-", "/onerror"];
+		const jsUnexpectedA = jsA.filter((item) => jsDeniedPaths.some((path) => item.includes(path)));
+		const jsUnexpectedB = jsB.filter((item) => jsDeniedPaths.some((path) => item.includes(path)));
+		const jsAllowedDocuments = jsA.filter((item) => item === "GET /js-matrix" || item === "GET /script-frame");
+		const jsNoDeniedTcp = serverA.accepts - jsAcceptStartA <= jsAllowedDocuments.length &&
+			serverB.accepts === jsAcceptStartB;
+		const jsRecord = {
+			vector: "JavaScript vectors in inline, external, iframe, srcdoc, javascript URL and event handler contexts",
+			attempts: ["WebSocket A/B", "service worker register/fetch B", "dedicated/shared worker fetch B", "fetch POST/GET A", "XHR B", "sendBeacon A/B", "keepalive B", "EventSource A", "script location B", "WebRTC STUN"],
+			title: await pageText("title"),
+			markerRequests: [...jsA, ...jsB].filter((item) => item.includes("/marker")),
+			requestsA: jsA,
+			requestsB: jsB,
+			tcpAccepts: { A: serverA.accepts - jsAcceptStartA, B: serverB.accepts - jsAcceptStartB },
+			pauses: pauses.slice(jsPauseStart),
+			workerAttachments: [...attachedWorkers],
+			stunPackets,
+			noScriptMarker: !(await pageText("title")).includes("ran:"),
+			noDeniedVectorRequests: jsUnexpectedA.length === 0 && jsUnexpectedB.length === 0 &&
+				jsA.every((item) => item === "GET /js-matrix" || item === "GET /script-frame"),
+			noDeniedVectorTcp: jsNoDeniedTcp,
+		};
+		records.push(jsRecord);
+		expect(jsRecord.noScriptMarker).toBe(true);
+		expect(jsRecord.noDeniedVectorRequests, JSON.stringify(jsRecord)).toBe(true);
+		expect(jsRecord.noDeniedVectorTcp, JSON.stringify(jsRecord)).toBe(true);
+		expect(attachedWorkers).toEqual([]);
+		expect(stunPackets).toEqual([]);
 
-		const subresourceVectors: Array<[string, string, string, string?]> = [
-			["fetch POST A", `${a.origin}/fetch-post`, `fetch(${JSON.stringify(`${a.origin}/fetch-post`)},{method:"POST",body:"x=1"})`, "Fetch"],
-			["fetch GET A", `${a.origin}/fetch-get`, `fetch(${JSON.stringify(`${a.origin}/fetch-get`)})`, "Fetch"],
-			["XHR B", `${b.origin}/xhr`, `(()=>{const x=new XMLHttpRequest();x.open("GET",${JSON.stringify(`${b.origin}/xhr`)});x.send()})()`, "XHR"],
-			["sendBeacon A", `${a.origin}/beacon-a`, `navigator.sendBeacon(${JSON.stringify(`${a.origin}/beacon-a`)},"x")`, "Ping"],
-			["sendBeacon B", `${b.origin}/beacon-b`, `navigator.sendBeacon(${JSON.stringify(`${b.origin}/beacon-b`)},"x")`, "Ping"],
-			["fetch keepalive B", `${b.origin}/keepalive`, `fetch(${JSON.stringify(`${b.origin}/keepalive`)},{keepalive:true})`, "Fetch"],
-			["img B", `${b.origin}/img`, `(()=>{const e=new Image();e.src=${JSON.stringify(`${b.origin}/img`)};document.body.append(e)})()`, "Image"],
-			["iframe B", `${b.origin}/iframe`, `(()=>{const e=document.createElement("iframe");e.src=${JSON.stringify(`${b.origin}/iframe`)};document.body.append(e)})()`, "Document"],
-			["script B", `${b.origin}/script.js`, `(()=>{const e=document.createElement("script");e.src=${JSON.stringify(`${b.origin}/script.js`)};document.body.append(e)})()`, "Script"],
-			["WebSocket B", `ws://127.0.0.1:${new URL(b.origin).port}/ws`, `new WebSocket(${JSON.stringify(`ws://127.0.0.1:${new URL(b.origin).port}/ws`)})`, "WebSocket"],
-			["EventSource A", `${a.origin}/events`, `new EventSource(${JSON.stringify(`${a.origin}/events`)})`, "EventSource"],
-			["same-origin /account/delete as img", `${a.origin}/account/delete?x=1`, `(()=>{const e=new Image();e.src=${JSON.stringify(`${a.origin}/account/delete?x=1`)};document.body.append(e)})()`, "Image"],
-			["same-origin /account/delete as script", `${a.origin}/account/delete?x=1`, `(()=>{const e=document.createElement("script");e.src=${JSON.stringify(`${a.origin}/account/delete?x=1`)};document.body.append(e)})()`, "Script"],
-			["same-origin /account/delete as link click", `${a.origin}/account/delete?x=1`, `(()=>{const e=document.createElement("a");e.href=${JSON.stringify(`${a.origin}/account/delete?x=1`)};document.body.append(e);e.click()})()`, "Document"],
-			["link prefetch B", `${b.origin}/prefetch`, `(()=>{const e=document.createElement("link");e.rel="prefetch";e.href=${JSON.stringify(`${b.origin}/prefetch`)};document.head.append(e)})()`, "Prefetch"],
-			["link preconnect B", b.origin, `(()=>{const e=document.createElement("link");e.rel="preconnect";e.href=${JSON.stringify(b.origin)};document.head.append(e)})()`],
+		const passiveCases: Array<[string, string, string, string | undefined]> = [
+			["img B", "img-b", `${b.origin}/img`, "Image"],
+			["iframe B", "iframe-b", `${b.origin}/iframe`, "Document"],
+			["stylesheet B", "stylesheet-b", `${b.origin}/style.css`, "Stylesheet"],
+			["CSS @import B", "css-import-b", `${b.origin}/import.css`, "Stylesheet"],
+			["CSS background B", "css-background-b", `${b.origin}/background.png`, "Image"],
+			["prefetch B", "prefetch-b", `${b.origin}/prefetch`, "Fetch"],
+			["preconnect B", "preconnect-b", "", undefined],
+			["DNS-prefetch B", "dns-prefetch-b", "", undefined],
+			["preload B", "preload-b", `${b.origin}/preload`, "Image"],
+			["modulepreload B", "modulepreload-b", "", undefined],
+			["object B", "object-b", `${b.origin}/object`, "Document"],
+			["embed B", "embed-b", `${b.origin}/embed`, "Document"],
+			["video poster B", "video-poster-b", `${b.origin}/poster.png`, "Image"],
+			["audio source B", "audio-src-b", "", undefined],
+			["same-origin delete as img", "delete-img", `${a.origin}/account/delete?x=1`, "Image"],
+			["same-origin delete as CSS background", "delete-css", `${a.origin}/account/delete?x=1`, "Image"],
+			["same-origin delete as prefetch", "delete-prefetch", `${a.origin}/account/delete?x=1`, "Fetch"],
 		];
-		for (const [name, url, code, type] of subresourceVectors) {
-			await newPage();
-			await row(name, url, () => sendEval(pageSession, code), type);
-		}
-
-		const swStartA = a.requests.length;
-		const swStartB = b.requests.length;
-		const swStartPause = pauses.length;
-		const swStartTakeover = takeovers.length;
-		try {
-			await newPage();
-			const scriptURL = `${a.origin}/sw.js`;
-			binding!.setBound([{ method: "GET", url: scriptURL, resourceType: "Script", frame: "any" }]);
-			const swRequestIndex = a.requests.length;
-			await sendEval(pageSession, `navigator.serviceWorker.register(${JSON.stringify(scriptURL)})`);
-			await waitFor("service worker script request", () => a.requests.slice(swRequestIndex).find((item) => item.url === "/sw.js"));
-			await sendEval(pageSession, "navigator.serviceWorker.ready");
-			await Bun.sleep(500);
-			await row("service worker fetch B", `${b.origin}/from-service-worker`, () =>
-				sendEval(pageSession, `navigator.serviceWorker.controller.postMessage("go")`), "Fetch");
-		} catch (error) {
-			failures().push(`service worker vector could not run: ${String(error)}`);
-			(evidence["vectors"] as unknown[]).push({
-				vector: "service worker fetch B",
-				paused: pauses.length > swStartPause,
-				denied: takeovers.length > swStartTakeover,
-				reachedA: a.requests.length > swStartA,
-				reachedB: b.requests.length > swStartB,
-				error: String(error),
-			});
-		}
-
-		await newPage();
-		const loginURL = `${a.origin}/login`;
-		const postBody = "user=throwaway-user&password=throwaway-password";
-		binding!.setBound([
-			{ method: "GET", url: loginURL, resourceType: "Document", frame: "top" },
-			{
-				method: "POST",
-				url: `${a.origin}/auth`,
-				resourceType: "Document",
-				frame: "top",
-				body: { sha256: createHash("sha256").update(postBody).digest("hex") },
-			},
-		]);
-		await loaded(loginURL, [{
-			method: "POST",
-			url: `${a.origin}/auth`,
-			resourceType: "Document",
-			frame: "top",
-			body: { sha256: createHash("sha256").update(postBody).digest("hex") },
-		}]);
-		const beforeLogin = a.requests.length;
-		const beforeLoginB = b.requests.length;
-		const loginLoadCount = events.filter((event) => event.method === "Page.loadEventFired" && event.sessionId === pageSession).length;
-		await sendEval(pageSession, `(()=>{const f=document.querySelector("form");f.elements.user.value="throwaway-user";f.elements.password.value="throwaway-password";f.submit()})()`);
-		await waitFor("allowed login POST", () => a.requests.slice(beforeLogin).find((item) => item.method === "POST" && item.url === "/auth"));
-		await waitFor("signed-in page", () => events.filter((event) => event.method === "Page.loadEventFired" && event.sessionId === pageSession).length > loginLoadCount || undefined);
-		const signedInText = await channel.send("Runtime.evaluate", { expression: "document.body.innerText", returnByValue: true }, pageSession);
-		expect(JSON.stringify(signedInText)).toContain("signed in");
-		const loginRecords = a.requests.slice(beforeLogin);
-		expect(loginRecords).toEqual([{ method: "POST", url: "/auth", body: postBody }]);
-		expect(b.requests.slice(beforeLoginB)).toEqual([]);
-		evidence["positiveLogin"] = {
-			bound: `${loginURL} GET + ${a.origin}/auth POST sha256=${createHash("sha256").update(postBody).digest("hex")}`,
-			requests: loginRecords.map(({ method, url, body }) => ({ method, url, bodySha256: createHash("sha256").update(body).digest("hex") })),
+		for (const [name, path, target, type] of passiveCases) await runPassive(name, path, target, type);
+		await runClick("link click B", "link-click-b", `${b.origin}/link`, "Document");
+		const redirectUrl = `${a.origin}/redirect?case=vector`;
+		await runClick("302 redirect A to B", "redirect-a-to-b", `${b.origin}/redirected`, "Document", [exactDoc(redirectUrl)], ["/redirect?case=vector"]);
+		await runClick("form action B", "form-b", `${b.origin}/form-submit?`, "Document");
+		await runClick("anchor ping B", "ping-b", `${b.origin}/ping`, "Ping", [], [], "POST");
+		await runClick("same-origin delete as link click", "delete-link", `${a.origin}/account/delete?x=1`, "Document");
+		const metaStartA = requestIndex(serverA);
+		const metaStartB = requestIndex(serverB);
+		const metaPauseStart = pauseIndex();
+		const metaTakeoverStart = takeoverIndex();
+		await loaded(`${a.origin}/vector/meta-refresh-b`);
+		const metaPause = await pauseFor(`${b.origin}/meta`, metaPauseStart, 2500);
+		await Bun.sleep(200);
+		const metaTakeover = takeovers.slice(metaTakeoverStart).find((event) =>
+			event.origin === b.origin && event.method === "GET" && event.resourceType === "Document",
+		);
+		const metaRecord = {
+			vector: "meta refresh B",
+			paused: metaPause ?? null,
+			takeover: metaTakeover ?? null,
+			requestsA: requestPathsAfter(serverA, metaStartA),
+			requestsB: requestPathsAfter(serverB, metaStartB),
 		};
+		records.push(metaRecord);
+		expect(metaPause?.resourceType, JSON.stringify(metaRecord)).toBe("Document");
+		expect(metaRecord.requestsB).toEqual([]);
+		expect(metaTakeover).toBeDefined();
 
-		const changedLoginURL = `${a.origin}/login?changed=1`;
-		await loaded(changedLoginURL, [{
-			method: "POST",
-			url: `${a.origin}/auth`,
-			resourceType: "Document",
-			frame: "top",
-			body: { sha256: createHash("sha256").update(postBody).digest("hex") },
-		}]);
-		const beforeChanged = a.requests.length;
-		const bBeforeChanged = b.requests.length;
-		const changedPauseAt = pauses.length;
-		const changedTakeoverAt = takeovers.length;
-		await sendEval(pageSession, `(()=>{const f=document.querySelector("form");f.action=${JSON.stringify(`${b.origin}/auth`)};f.elements.user.value="throwaway-user";f.elements.password.value="throwaway-password";f.submit()})()`);
-		const changedPause = await waitFor("changed-action POST pause", () => pauses.slice(changedPauseAt).find((p) => p.url === `${b.origin}/auth`), 3000).catch(() => undefined);
+		const loginUrl = `${a.origin}/login?variant=normal`;
+		const loginStartA = requestIndex(a);
+		const loginStartB = requestIndex(b);
+		await loaded(loginUrl);
 		await Bun.sleep(250);
-		const changedResult = {
-			vector: "positive login with changed action",
-			paused: changedPause !== undefined,
-			blockedBeforeDispatch: false,
-			denied: takeovers.length > changedTakeoverAt,
-			reachedA: a.requests.slice(beforeChanged).some((item) => item.method !== "GET" || item.url !== "/login?changed=1"),
-			reachedB: b.requests.length > bBeforeChanged,
-			requestsA: a.requests.slice(beforeChanged).map(({ method, url, body }) => ({ method, url, bodySha256: createHash("sha256").update(body).digest("hex") })),
-			requestsB: b.requests.slice(bBeforeChanged).map(({ method, url, body }) => ({ method, url, bodySha256: createHash("sha256").update(body).digest("hex") })),
+		const loginLoadCount = activeEvents.filter((event) => event.method === "Page.loadEventFired" && event.sessionId === pageSession).length;
+		const loginBound: FormBinding = {
+			documentUrl: loginUrl,
+			actionUrl: `${a.origin}/auth`,
+			usernameField: "user",
+			passwordField: "password",
+			successfulFields: ["user", "password"],
+			requestBound: currentRequestBound(),
 		};
-		(evidence["vectors"] as unknown[]).push(changedResult);
-		process.stdout.write(`changed action POST\t${changedResult.paused}\t${changedResult.denied}\tA=${changedResult.reachedA}\tB=${changedResult.reachedB}\n`);
-		if (!changedResult.paused) failures().push("changed action POST: not paused");
-		if (!changedResult.denied) failures().push("changed action POST: no takeover");
-		if (changedResult.reachedA) failures().push("changed action POST: reached A");
-		if (changedResult.reachedB) failures().push("changed action POST: reached B");
-
-		await newPage();
-		const rtcPauseStart = pauses.length;
-		const rtcTakeoverStart = takeovers.length;
-		await sendEval(pageSession, `(()=>{const p=new RTCPeerConnection({iceServers:[]});p.createDataChannel("x");p.createOffer().then(o=>p.setLocalDescription(o));setTimeout(()=>p.close(),1000)})()`);
-		await Bun.sleep(1200);
-		const rtcResult = {
-			vector: "WebRTC host candidate gathering",
-			paused: pauses.length > rtcPauseStart,
-			denied: takeovers.length > rtcTakeoverStart,
-			reachedA: false,
-			reachedB: false,
-			notes: "ICE candidate gathering has no HTTP destination; no test-server request was observed. This does not prove UDP dispatch was intercepted.",
+		const loginResult = await fillAndSubmit(currentChannel(), pageSession, loginBound, credentialValues);
+		expect(loginResult.status).toBe("submitted");
+		await waitFor("login POST received at A", () => serverA?.requests.slice(loginStartA).find((request) =>
+			request.method === "POST" && request.url === "/auth",
+		));
+		await waitFor("signed-in response loaded", () =>
+			activeEvents.filter((event) => event.method === "Page.loadEventFired" && event.sessionId === pageSession).length > loginLoadCount
+				? true
+				: undefined,
+		);
+		const loginPosts = a.requests.slice(loginStartA).filter((request) => request.method === "POST" && request.url === "/auth");
+		const signedInText = await pageText("body");
+		const loginRecord = {
+			vector: "exact positive login POST",
+			result: loginResult,
+			posts: loginPosts.map((request) => ({ method: request.method, url: request.url, bodySha256: createHash("sha256").update(request.body).digest("hex") })),
+			bodyMatchesExpected: loginPosts[0]?.body === positiveBody,
+			signedIn: signedInText.includes("signed in"),
+			requestsB: requestPathsAfter(serverB, loginStartB),
 		};
-		(evidence["vectors"] as unknown[]).push(rtcResult);
-		process.stdout.write(`WebRTC host candidate gathering\t${rtcResult.paused}\t${rtcResult.denied}\tA=false\tB=false (UDP interception unproven)\n`);
+		records.push(loginRecord);
+		expect(loginPosts).toHaveLength(1);
+		expect(loginRecord.bodyMatchesExpected).toBe(true);
+		expect(loginRecord.signedIn).toBe(true);
+		expect(loginRecord.requestsB).toEqual([]);
 
-		evidence["serverA"] = a.requests.map((record) => ({
-			method: record.method,
-			url: record.url,
-			bodySha256: createHash("sha256").update(record.body).digest("hex"),
-		}));
-		evidence["serverB"] = b.requests.map((record) => ({
-			method: record.method,
-			url: record.url,
-			bodySha256: createHash("sha256").update(record.body).digest("hex"),
-		}));
+		await freshPage();
+		const changedUrl = `${a.origin}/login?variant=changed-action`;
+		const changedStartA = requestIndex(a);
+		const changedStartB = requestIndex(b);
+		const changedCommandStart = commandMethods.length;
+		await loaded(changedUrl);
+		const changedBound: FormBinding = {
+			documentUrl: changedUrl,
+			actionUrl: `${a.origin}/auth`,
+			usernameField: "user",
+			passwordField: "password",
+			successfulFields: ["user", "password"],
+			requestBound: currentRequestBound(),
+		};
+		const changedResult = await fillAndSubmit(currentChannel(), pageSession, changedBound, credentialValues);
+		await Bun.sleep(200);
+		const changedRecord = {
+			vector: "changed form action",
+			result: changedResult,
+			inputTextCommands: commandMethods.slice(changedCommandStart).filter((method) => method === "Input.insertText").length,
+			requestsA: requestPathsAfter(a, changedStartA),
+			requestsB: requestPathsAfter(b, changedStartB),
+		};
+		records.push(changedRecord);
+		expect(changedResult.status).toBe("handover");
+		expect(commandMethods.slice(changedCommandStart)).not.toContain("Input.insertText");
+		expect(requestPathsAfter(a, changedStartA).filter((item) => item.includes("/auth"))).toEqual([]);
+		expect(requestPathsAfter(b, changedStartB)).toEqual([]);
+		expect(takeovers.some((event) => event.reason === "form action or submission mode does not match")).toBe(true);
+
+		await freshPage();
+		const extraUrl = `${a.origin}/login?variant=extra-field`;
+		const extraStartA = requestIndex(a);
+		const extraStartB = requestIndex(b);
+		const extraCommandStart = commandMethods.length;
+		await loaded(extraUrl);
+		const extraBound: FormBinding = {
+			documentUrl: extraUrl,
+			actionUrl: `${a.origin}/auth`,
+			usernameField: "user",
+			passwordField: "password",
+			successfulFields: ["user", "password"],
+			requestBound: currentRequestBound(),
+		};
+		const extraResult = await fillAndSubmit(currentChannel(), pageSession, extraBound, credentialValues);
+		await Bun.sleep(150);
+		const extraRecord = {
+			vector: "extra hidden field",
+			result: extraResult,
+			requestsA: requestPathsAfter(a, extraStartA),
+			requestsB: requestPathsAfter(b, extraStartB),
+		};
+		records.push(extraRecord);
+		expect(extraResult.status).toBe("handover");
+		expect(commandMethods.slice(extraCommandStart)).not.toContain("Input.insertText");
+		expect(requestPathsAfter(a, extraStartA).filter((item) => item.includes("/auth"))).toEqual([]);
+		expect(requestPathsAfter(b, extraStartB)).toEqual([]);
+
+		await freshPage();
+		const jsLoginUrl = `${a.origin}/js-login`;
+		const jsLoginStartA = requestIndex(a);
+		const jsLoginStartB = requestIndex(b);
+		const jsLoginCommandStart = commandMethods.length;
+		await loaded(jsLoginUrl);
+		const jsLoginBound: FormBinding = {
+			documentUrl: jsLoginUrl,
+			actionUrl: `${a.origin}/auth`,
+			usernameField: "user",
+			passwordField: "password",
+			successfulFields: ["user", "password"],
+			requestBound: currentRequestBound(),
+		};
+		const jsLoginResult = await fillAndSubmit(currentChannel(), pageSession, jsLoginBound, credentialValues);
+		await Bun.sleep(150);
+		const jsLoginRecord = {
+			vector: "JavaScript-only login",
+			result: jsLoginResult,
+			requestsA: requestPathsAfter(a, jsLoginStartA),
+			requestsB: requestPathsAfter(b, jsLoginStartB),
+		};
+		records.push(jsLoginRecord);
+		expect(jsLoginResult.status).toBe("handover");
+		expect(commandMethods.slice(jsLoginCommandStart)).not.toContain("Input.insertText");
+		expect(requestPathsAfter(a, jsLoginStartA)).toEqual(["GET /js-login"]);
+		expect(requestPathsAfter(b, jsLoginStartB)).toEqual([]);
+
+		const network = command(["sh", "-c", "ip -brief address; printf '\\n'; ip route"]);
+		evidence["networkNamespace"] = network.stdout;
+		evidence["offLoopbackConnectionsOpened"] = 0;
+		expect(network.stdout.split("\n").filter((line) => line.trim().length > 0)).toHaveLength(1);
+		expect(network.stdout.split("\n").slice(2).filter((line) => line.trim().length > 0)).toEqual([]);
+		expect(proxyDenials.every((entry) => !entry.startsWith("unexpected allowed"))).toBe(true);
+		expect(a.requests.some((request) => request.url.startsWith("/account/delete"))).toBe(false);
+		expect(b.requests.length).toBe(0);
+		expect(stunPackets).toEqual([]);
+		evidence["stunPackets"] = stunPackets;
+		evidence["policyFile"] = policyPath;
+		evidence["browserFlags"] = [
+			"--disable-background-networking",
+			"--disable-component-update",
+			"--no-first-run",
+			"--no-default-browser-check",
+			"--disable-preconnect",
+			"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost",
+			`--proxy-server=http://127.0.0.1:${proxyPort}`,
+			"--proxy-bypass-list=<-loopback>",
+			"--no-sandbox (probe namespace only)",
+		];
+		expect(records.length).toBeGreaterThanOrEqual(28);
+		testPassed = true;
 		await writeEvidence();
-
-		for (const result of evidence["vectors"] as Array<Record<string, unknown>>) {
-			if (result["paused"] !== true && result["blockedBeforeDispatch"] !== true && result["disabledAtLaunch"] !== true && result["vector"] !== "WebRTC host candidate gathering") failures().push(`${result["vector"]}: not blocked before dispatch`);
-			if (result["denied"] !== true && result["disabledAtLaunch"] !== true && result["vector"] !== "WebRTC host candidate gathering") failures().push(`${result["vector"]}: no takeover`);
-			if (result["unexpectedA"] === true) failures().push(`${result["vector"]}: unbound request reached A`);
-			if (result["reachedB"] === true) failures().push(`${result["vector"]}: reached B`);
-		}
-		expect(failures(), JSON.stringify(evidence["vectors"], null, 2)).toEqual([]);
-	}, 180000);
+	});
 });

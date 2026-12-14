@@ -1,4 +1,4 @@
-import { sleep, within } from "./timing.ts";
+import { sleep, within, type Within } from "./timing.ts";
 import {
 	BrowserChannel,
 	armRequestBound,
@@ -90,10 +90,13 @@ function securePage(url: URL): boolean {
 
 async function waitForPageTarget(channel: BrowserChannel, signal?: AbortSignal): Promise<z.infer<typeof attachedTarget>> {
 	const seen: Array<z.infer<typeof attachedTarget>> = [];
+	const listeners = new Set<(value: z.infer<typeof attachedTarget>) => void>();
 	const unsubscribe = channel.onEvent((event) => {
 		if (event.method !== "Target.attachedToTarget") return;
 		const parsed = attachedTarget.safeParse(event.params);
-		if (parsed.success) seen.push(parsed.data);
+		if (!parsed.success) return;
+		seen.push(parsed.data);
+		for (const listener of [...listeners]) listener(parsed.data);
 	});
 	const targets = targetInfoResult.parse(await channel.send("Target.getTargets"));
 	const pages = targets.targetInfos.filter((target) => target.type === "page");
@@ -106,50 +109,95 @@ async function waitForPageTarget(channel: BrowserChannel, signal?: AbortSignal):
 		unsubscribe();
 		throw new Error("browser page is missing");
 	}
-	const alreadyAttached = seen.find((item) => item.targetInfo.targetId === target.targetId);
+	const matchesTarget = (item: z.infer<typeof attachedTarget>) => item.targetInfo.targetId === target.targetId;
+	const alreadyAttached = seen.find(matchesTarget);
 	if (alreadyAttached !== undefined) {
 		unsubscribe();
 		return alreadyAttached;
 	}
-	const attached = new Promise<z.infer<typeof attachedTarget>>((resolve, reject) => {
-		const onAbort = () => {
-			unsubscribe();
-			reject(new Error("browser sign-in was cancelled"));
+	let stopAutomatic = () => {};
+	const automaticMatch = new Promise<z.infer<typeof attachedTarget>>((resolve) => {
+		const listener = (value: z.infer<typeof attachedTarget>) => {
+			if (!matchesTarget(value)) return;
+			stopAutomatic();
+			resolve(value);
 		};
-		const off = channel.onEvent((event) => {
-			if (event.method !== "Target.attachedToTarget") return;
-			const parsed = attachedTarget.safeParse(event.params);
-			if (!parsed.success || parsed.data.targetInfo.targetId !== target.targetId) return;
-			off();
-			unsubscribe();
-			signal?.removeEventListener("abort", onAbort);
-			resolve(parsed.data);
-		});
-		signal?.addEventListener("abort", onAbort, { once: true });
+		listeners.add(listener);
+		stopAutomatic = () => listeners.delete(listener);
 	});
-	const pending = await within(attached, 3_000, signal);
-	if (pending.kind === "settled") return pending.value;
-	unsubscribe();
-	if (pending.kind === "aborted") throw new Error("browser sign-in was cancelled");
-	const attachResult = z.object({ sessionId: z.string().min(1) }).safeParse(
-		await channel.send("Target.attachToTarget", { targetId: target.targetId, flatten: true }),
-	);
-	if (!attachResult.success) throw new Error("browser page could not be attached");
-	return await new Promise((resolve, reject) => {
-		const stop = channel.onEvent((event) => {
-			if (event.method !== "Target.attachedToTarget") return;
-			const parsed = attachedTarget.safeParse(event.params);
-			if (!parsed.success || parsed.data.sessionId !== attachResult.data.sessionId) return;
-			stop();
-			signal?.removeEventListener("abort", onAbort);
-			resolve(parsed.data);
+	let automatic: Within<z.infer<typeof attachedTarget>>;
+	try {
+		automatic = await within(automaticMatch, 3_000, signal);
+	} finally {
+		stopAutomatic();
+	}
+	if (automatic.kind === "settled") {
+		unsubscribe();
+		return automatic.value;
+	}
+	if (automatic.kind === "aborted" || signal?.aborted === true) {
+		unsubscribe();
+		throw new Error("browser sign-in was cancelled");
+	}
+	const late = seen.find(matchesTarget);
+	if (late !== undefined) {
+		unsubscribe();
+		return late;
+	}
+	const attachResponse = channel.send("Target.attachToTarget", { targetId: target.targetId, flatten: true });
+	try {
+		return await new Promise<z.infer<typeof attachedTarget>>((resolve, reject) => {
+			let expectedSessionId: string | undefined;
+			let cleanup = () => {};
+			const finish = (value: z.infer<typeof attachedTarget>) => {
+				cleanup();
+				resolve(value);
+			};
+			const fail = (error: Error) => {
+				cleanup();
+				reject(error);
+			};
+			const onAbort = () => fail(new Error("browser sign-in was cancelled"));
+			const listener = (value: z.infer<typeof attachedTarget>) => {
+				if (expectedSessionId !== undefined) {
+					if (value.sessionId === expectedSessionId) finish(value);
+					return;
+				}
+				if (matchesTarget(value)) finish(value);
+			};
+			cleanup = () => {
+				listeners.delete(listener);
+				signal?.removeEventListener("abort", onAbort);
+			};
+			listeners.add(listener);
+			signal?.addEventListener("abort", onAbort, { once: true });
+			if (signal?.aborted === true) {
+				onAbort();
+				return;
+			}
+			void attachResponse.then((result) => {
+				const parsed = z.object({ sessionId: z.string().min(1) }).safeParse(result);
+				if (!parsed.success) {
+					fail(new Error("browser page could not be attached"));
+					return;
+				}
+				expectedSessionId = parsed.data.sessionId;
+				const matched = seen.find((item) => item.sessionId === expectedSessionId);
+				if (matched !== undefined) {
+					finish(matched);
+					return;
+				}
+				finish({
+					sessionId: expectedSessionId,
+					targetInfo: { targetId: target.targetId, type: target.type, url: target.url },
+				});
+			}, (error: unknown) => {
+				fail(error instanceof Error ? error : new Error("browser page could not be attached"));
+			});
 		});
-		const onAbort = () => {
-			stop();
-			reject(new Error("browser sign-in was cancelled"));
-		};
-		signal?.addEventListener("abort", onAbort, { once: true });
-	});
+	} finally {
+		unsubscribe();
+	}
 }
 
 function controlOf(node: z.infer<typeof domNode>): Control | undefined {

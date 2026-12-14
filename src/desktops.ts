@@ -7,6 +7,7 @@ import type { DesktopsConfig } from './config-schema.ts';
 import { paths, ensureDir } from "./home-layout.ts";
 import { durableWriteBytes } from "./durable.ts";
 import { log } from "./log.ts";
+import { after } from "./timing.ts";
 import type { Podman, PodmanStream } from "./podman.ts";
 import { LEASE_TTL_MS, holderId, holderLabel, leaseHeldBy, leaseLive, rowHolderLabel } from './desktops-store.ts';
 import type { DesktopRow, DesktopStore, LeaseHolder } from './desktops-store.ts';
@@ -210,11 +211,11 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 		}
 		stream.endInput();
 		const chunks: Uint8Array[] = [];
-		const timeout = setTimeout(() => stream.kill(), EXEC_OPTS.timeoutMs);
+		const timeout = after(EXEC_OPTS.timeoutMs, "desktop driver stdin exec", () => stream.kill());
 		try {
 			for await (const chunk of stream.stdout) chunks.push(chunk);
 		} finally {
-			clearTimeout(timeout);
+			timeout.cancel();
 		}
 		const output = new TextDecoder().decode(Buffer.concat(chunks));
 		const exit = await stream.exited;

@@ -1,13 +1,17 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -19,48 +23,6 @@ func TestEnsureSocketDirRejectsLooseMode(t *testing.T) {
 	}
 	if err := ensureSocketDir(dir, uint32(os.Geteuid()), uint32(os.Getegid())); err == nil {
 		t.Fatal("expected loose mode to be rejected")
-	}
-}
-
-func TestServeConnectionsDoesNotReuseReplyPipeAfterControllerDisconnect(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "cdp.sock")
-	listener, err := net.Listen("unix", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	toBrowserR, toBrowserW, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	fromBrowserR, fromBrowserW, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer toBrowserR.Close()
-	defer toBrowserW.Close()
-	defer fromBrowserR.Close()
-	defer fromBrowserW.Close()
-	var active sync.WaitGroup
-	done := make(chan struct{})
-	go func() {
-		serveConnections(listener, uint(os.Geteuid()), toBrowserW, fromBrowserR, io.Discard, &active)
-		close(done)
-	}()
-	first, err := net.Dial("unix", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := first.Write([]byte("first")); err != nil {
-		t.Fatal(err)
-	}
-	read := make([]byte, 5)
-	if _, err := io.ReadFull(toBrowserR, read); err != nil {
-		t.Fatal(err)
-	}
-	_ = first.Close()
-	<-done
-	if _, err := net.Dial("unix", path); err == nil {
-		t.Fatal("listener remained available after controller disconnect")
 	}
 }
 
@@ -191,49 +153,6 @@ func TestRequireLoopbackOnly(t *testing.T) {
 	}
 }
 
-func TestRelayPassesBytesBothWays(t *testing.T) {
-	server, client := net.Pipe()
-	toReader, toWriter, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	fromReader, fromWriter, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan struct{})
-	go func() {
-		relay(server, toWriter, fromReader)
-		close(done)
-	}()
-
-	outbound := []byte{0, 1, 2, 255}
-	go func() {
-		_, _ = client.Write(outbound)
-	}()
-	gotOutbound := make([]byte, len(outbound))
-	if _, err := io.ReadFull(toReader, gotOutbound); err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(gotOutbound, outbound) {
-		t.Fatalf("outbound = %v, want %v", gotOutbound, outbound)
-	}
-
-	inbound := []byte{9, 8, 7, 0}
-	go func() { _, _ = fromWriter.Write(inbound) }()
-	gotInbound := make([]byte, len(inbound))
-	if _, err := io.ReadFull(client, gotInbound); err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(gotInbound, inbound) {
-		t.Fatalf("inbound = %v, want %v", gotInbound, inbound)
-	}
-	_ = client.Close()
-	<-done
-	_ = toReader.Close()
-	_ = fromWriter.Close()
-}
-
 func TestPeerWithWrongUIDIsClosedAndLogged(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "cdp.sock")
@@ -255,10 +174,10 @@ func TestPeerWithWrongUIDIsClosedAndLogged(t *testing.T) {
 	defer fromReader.Close()
 	defer fromWriter.Close()
 	var log bytes.Buffer
-	var active sync.WaitGroup
 	done := make(chan struct{})
 	go func() {
-		serveConnections(listener, uint(os.Geteuid()+1), toWriter, fromReader, &log, &active)
+		proxy := newCDPProxy(toWriter, &log)
+		_ = serveConnections(listener, uint(os.Geteuid()+1), proxy, &log)
 		close(done)
 	}()
 	conn, err := net.Dial("unix", path)
@@ -276,4 +195,310 @@ func TestPeerWithWrongUIDIsClosedAndLogged(t *testing.T) {
 	if !strings.Contains(log.String(), "rejected CDP peer uid=") || !strings.Contains(log.String(), "pid=") {
 		t.Fatalf("rejection log = %q", log.String())
 	}
+}
+
+func TestLateReplyFromDisconnectedControllerIsDropped(t *testing.T) {
+	proxy, commands := newTestProxy(t)
+	first, firstDone := connectTestController(t, proxy)
+	if err := writeCDPMessage(first, []byte(`{"id":7,"method":"Page.enable"}`)); err != nil {
+		t.Fatal(err)
+	}
+	firstCommand := readTestMessage(t, commands)
+	globalID, err := parseRawID(firstCommand["id"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = first.Close()
+	<-firstDone
+
+	second, _ := connectTestController(t, proxy)
+	defer second.Close()
+	if err := proxy.handleBrowserMessage([]byte(`{"id":1,"result":{}}`)); err != nil {
+		t.Fatal(err)
+	}
+	secondReader := bufio.NewReader(second)
+	_ = second.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+	if _, err := readCDPMessage(secondReader); err == nil {
+		t.Fatal("late reply was delivered to the next controller")
+	}
+	_ = second.SetReadDeadline(time.Time{})
+	if globalID != 1 {
+		t.Fatalf("first global id = %d, want 1", globalID)
+	}
+}
+
+func TestControllersWithSameClientIDReceiveOnlyTheirOwnReplies(t *testing.T) {
+	proxy, commands := newTestProxy(t)
+	first, firstDone := connectTestController(t, proxy)
+	if err := writeCDPMessage(first, []byte(`{"id":1,"method":"Page.enable"}`)); err != nil {
+		t.Fatal(err)
+	}
+	firstCommand := readTestMessage(t, commands)
+	firstGlobalID, _ := parseRawID(firstCommand["id"])
+	firstReply := deliverTestMessage(t, proxy, first, []byte(`{"id":1,"result":{"owner":"first"}}`))
+	if id, _ := parseRawID(firstReply["id"]); id != 1 {
+		t.Fatalf("first client reply id = %d, want 1", id)
+	}
+	_ = first.Close()
+	<-firstDone
+
+	second, _ := connectTestController(t, proxy)
+	defer second.Close()
+	if err := writeCDPMessage(second, []byte(`{"id":1,"method":"Page.enable"}`)); err != nil {
+		t.Fatal(err)
+	}
+	secondCommand := readTestMessage(t, commands)
+	secondGlobalID, _ := parseRawID(secondCommand["id"])
+	if secondGlobalID == firstGlobalID {
+		t.Fatal("controller generations reused a launcher-global id")
+	}
+	if err := proxy.handleBrowserMessage([]byte(`{"id":1,"result":{"owner":"first-late"}}`)); err != nil {
+		t.Fatal(err)
+	}
+	secondReader := bufio.NewReader(second)
+	_ = second.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+	if _, err := readCDPMessage(secondReader); err == nil {
+		t.Fatal("reply for first controller reached second controller")
+	}
+	_ = second.SetReadDeadline(time.Time{})
+	secondReply := deliverTestMessage(t, proxy, second, []byte(fmt.Sprintf(`{"id":%d,"result":{"owner":"second"}}`, secondGlobalID)))
+	if id, _ := parseRawID(secondReply["id"]); id != 1 {
+		t.Fatalf("second client reply id = %d, want 1", id)
+	}
+	if !bytes.Contains(secondReply["result"], []byte(`"owner":"second"`)) {
+		t.Fatalf("second reply = %s", secondReply["result"])
+	}
+}
+
+func TestBrowserEventsOnlyReachCurrentController(t *testing.T) {
+	proxy, _ := newTestProxy(t)
+	if err := proxy.handleBrowserMessage([]byte(`{"method":"Page.loadEventFired","params":{}}`)); err != nil {
+		t.Fatal(err)
+	}
+	first, firstDone := connectTestController(t, proxy)
+	firstEvent := deliverTestMessage(t, proxy, first, []byte(`{"method":"Page.loadEventFired","params":{"frameId":"first"}}`))
+	if !bytes.Contains(firstEvent["params"], []byte(`"first"`)) {
+		t.Fatalf("first event = %s", firstEvent["params"])
+	}
+	_ = first.Close()
+	<-firstDone
+	if err := proxy.handleBrowserMessage([]byte(`{"method":"Page.loadEventFired","params":{"frameId":"none"}}`)); err != nil {
+		t.Fatal(err)
+	}
+	second, _ := connectTestController(t, proxy)
+	defer second.Close()
+	secondReader := bufio.NewReader(second)
+	_ = second.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+	if _, err := readCDPMessage(secondReader); err == nil {
+		t.Fatal("event from disconnected period reached the next controller")
+	}
+	_ = second.SetReadDeadline(time.Time{})
+	secondEvent := deliverTestMessage(t, proxy, second, []byte(`{"method":"Page.loadEventFired","params":{"frameId":"second"}}`))
+	if !bytes.Contains(secondEvent["params"], []byte(`"second"`)) {
+		t.Fatalf("second event = %s", secondEvent["params"])
+	}
+}
+
+func TestPersistentReplyReaderSurvivesControllerReconnect(t *testing.T) {
+	browserCommandsR, browserCommandsW := io.Pipe()
+	browserRepliesR, browserRepliesW := io.Pipe()
+	proxy := newCDPProxy(browserCommandsW, io.Discard)
+	replyDone := make(chan error, 1)
+	go func() { replyDone <- proxy.readBrowserReplies(browserRepliesR) }()
+	t.Cleanup(func() {
+		_ = browserCommandsR.Close()
+		_ = browserCommandsW.Close()
+		_ = browserRepliesR.Close()
+		_ = browserRepliesW.Close()
+		proxy.closeCurrent()
+	})
+	commands := bufio.NewReader(browserCommandsR)
+
+	first, firstDone := connectTestController(t, proxy)
+	if err := writeCDPMessage(first, []byte(`{"id":1,"method":"Page.enable"}`)); err != nil {
+		t.Fatal(err)
+	}
+	firstCommand := readTestMessage(t, commands)
+	firstGlobalID, _ := parseRawID(firstCommand["id"])
+	firstReply := make(chan map[string]json.RawMessage, 1)
+	go func() {
+		firstReply <- readTestMessage(t, bufio.NewReader(first))
+	}()
+	if err := writeCDPMessage(browserRepliesW, []byte(fmt.Sprintf(`{"id":%d,"result":{"owner":"first"}}`, firstGlobalID))); err != nil {
+		t.Fatal(err)
+	}
+	if id, _ := parseRawID((<-firstReply)["id"]); id != 1 {
+		t.Fatalf("first controller got reply id %d, want 1", id)
+	}
+	_ = first.Close()
+	<-firstDone
+
+	second, _ := connectTestController(t, proxy)
+	defer second.Close()
+	if err := writeCDPMessage(second, []byte(`{"id":1,"method":"Page.enable"}`)); err != nil {
+		t.Fatal(err)
+	}
+	secondCommand := readTestMessage(t, commands)
+	secondGlobalID, _ := parseRawID(secondCommand["id"])
+	if secondGlobalID == firstGlobalID {
+		t.Fatal("global ids were reused after reconnect")
+	}
+	if err := writeCDPMessage(browserRepliesW, []byte(fmt.Sprintf(`{"id":%d,"result":{"owner":"late"}}`, firstGlobalID))); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeCDPMessage(browserRepliesW, []byte(fmt.Sprintf(`{"id":%d,"result":{"owner":"second"}}`, secondGlobalID))); err != nil {
+		t.Fatal(err)
+	}
+	secondReply := readTestMessage(t, bufio.NewReader(second))
+	if id, _ := parseRawID(secondReply["id"]); id != 1 {
+		t.Fatalf("second controller got reply id %d, want 1", id)
+	}
+}
+
+func TestMalformedControllerDoesNotStopBrowserProxy(t *testing.T) {
+	proxy, commands := newTestProxy(t)
+	badController, badDone := connectTestController(t, proxy)
+	if err := writeCDPMessage(badController, []byte(`{"id":"not-an-integer","method":"Page.enable"}`)); err != nil {
+		t.Fatal(err)
+	}
+	_ = badController.Close()
+	<-badDone
+
+	nextController, _ := connectTestController(t, proxy)
+	defer nextController.Close()
+	if err := writeCDPMessage(nextController, []byte(`{"id":4,"method":"Page.enable"}`)); err != nil {
+		t.Fatal(err)
+	}
+	nextCommand := readTestMessage(t, commands)
+	if id, _ := parseRawID(nextCommand["id"]); id != 1 {
+		t.Fatalf("browser command id = %d, want 1", id)
+	}
+}
+
+func TestFakeBrowserProcessKeepsRunningAcrossControllerDisconnect(t *testing.T) {
+	if os.Getenv("GOBLIN_FAKE_BROWSER_PROCESS") == "1" {
+		select {}
+	}
+	proc := exec.Command(os.Args[0], "-test.run=^TestFakeBrowserProcessKeepsRunningAcrossControllerDisconnect$")
+	proc.Env = append(os.Environ(), "GOBLIN_FAKE_BROWSER_PROCESS=1")
+	if err := proc.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = proc.Process.Kill()
+		_ = proc.Wait()
+	}()
+	socketPath := filepath.Join(t.TempDir(), "cdp.sock")
+	listener, err := net.Listen("unix", socketPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	browserCommands, browserCommandWriter, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer browserCommands.Close()
+	defer browserCommandWriter.Close()
+	browserReplies, browserReplyWriter, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer browserReplies.Close()
+	defer browserReplyWriter.Close()
+	proxy := newCDPProxy(browserCommandWriter, io.Discard)
+	serveDone := make(chan error, 1)
+	go func() { serveDone <- serveConnections(listener, uint(os.Geteuid()), proxy, io.Discard) }()
+
+	first, err := net.Dial("unix", socketPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeCDPMessage(first, []byte(`{"id":1,"method":"Page.enable"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if id, err := parseRawID(readTestMessage(t, bufio.NewReader(browserCommands))["id"]); err != nil || id != 1 {
+		t.Fatalf("first command id = %d, error = %v", id, err)
+	}
+	_ = first.Close()
+
+	second, err := net.Dial("unix", socketPath)
+	if err != nil {
+		t.Fatalf("launcher did not accept a reconnect: %v", err)
+	}
+	if err := writeCDPMessage(second, []byte(`{"id":1,"method":"Page.enable"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if id, err := parseRawID(readTestMessage(t, bufio.NewReader(browserCommands))["id"]); err != nil || id != 2 {
+		t.Fatalf("reconnected command global id = %d, error = %v", id, err)
+	}
+	_ = second.Close()
+	_ = listener.Close()
+	<-serveDone
+	if err := proc.Process.Signal(syscall.Signal(0)); err != nil {
+		t.Fatalf("fake browser exited on controller disconnect: %v", err)
+	}
+}
+
+func newTestProxy(t *testing.T) (*cdpProxy, *bufio.Reader) {
+	t.Helper()
+	browserCommandsR, browserCommandsW := io.Pipe()
+	browserRepliesR, browserRepliesW := io.Pipe()
+	proxy := newCDPProxy(browserCommandsW, io.Discard)
+	go func() { _ = proxy.readBrowserReplies(browserRepliesR) }()
+	t.Cleanup(func() {
+		_ = browserCommandsR.Close()
+		_ = browserCommandsW.Close()
+		_ = browserRepliesR.Close()
+		_ = browserRepliesW.Close()
+		proxy.closeCurrent()
+	})
+	return proxy, bufio.NewReader(browserCommandsR)
+}
+
+func connectTestController(t *testing.T, proxy *cdpProxy) (net.Conn, <-chan struct{}) {
+	t.Helper()
+	client, server := net.Pipe()
+	done := make(chan struct{})
+	go func() {
+		proxy.serveController(server)
+		close(done)
+	}()
+	deadline := time.Now().Add(time.Second)
+	for {
+		proxy.mu.Lock()
+		attached := proxy.current == server
+		proxy.mu.Unlock()
+		if attached {
+			return client, done
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("controller did not attach")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func readTestMessage(t *testing.T, reader *bufio.Reader) map[string]json.RawMessage {
+	t.Helper()
+	message, err := readCDPMessage(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields, err := decodeCDPObject(message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fields
+}
+
+func deliverTestMessage(t *testing.T, proxy *cdpProxy, conn net.Conn, message []byte) map[string]json.RawMessage {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- proxy.handleBrowserMessage(message) }()
+	fields := readTestMessage(t, bufio.NewReader(conn))
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	return fields
 }

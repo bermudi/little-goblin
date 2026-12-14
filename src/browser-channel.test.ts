@@ -365,6 +365,40 @@ describe("BrowserChannel", () => {
 		channel.close();
 	});
 
+	test("fails requests from a CDP session not armed by the current controller", async () => {
+		const peer = fakeTransport();
+		const channel = new BrowserChannel(peer);
+		const takeovers: unknown[] = [];
+		const guard = armRequestBound(channel, [base], (event) => takeovers.push(event), [{
+			sessionId: "current-controller-session",
+			targetType: "page",
+			topFrameId: "top-frame",
+		}]);
+		peer.emit({
+			method: "Fetch.requestPaused",
+			sessionId: "previous-controller-session",
+			params: {
+				requestId: "old-session-request",
+				request: { url: base.url, method: "GET" },
+				resourceType: "Document",
+				frameId: "top-frame",
+			},
+		});
+		await Bun.sleep(0);
+		expect(peer.sent.filter((request) => request.method === "Fetch.failRequest").map((request) => request.params)).toEqual([
+			{ requestId: "old-session-request", errorReason: "BlockedByClient" },
+		]);
+		expect(peer.sent.filter((request) => request.method === "Fetch.continueRequest")).toHaveLength(0);
+		expect(takeovers).toContainEqual({
+			origin: "https://site.test",
+			method: "GET",
+			resourceType: "Document",
+			reason: "browser channel is unarmed",
+		});
+		guard.close();
+		channel.close();
+	});
+
 	test("allows exact matching form POST and never logs or throws supplied values", async () => {
 		const values = { username: "fake-secret-user", password: "fake-secret-pass" };
 		const encoded = "user=fake-secret-user&password=fake-secret-pass";

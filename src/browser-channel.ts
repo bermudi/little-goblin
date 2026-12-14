@@ -14,6 +14,7 @@ const cdpMessage = z.object({
 const targetAttached = z.object({
 	sessionId: z.string().min(1),
 	targetInfo: z.object({
+		targetId: z.string().min(1).optional(),
 		type: z.string(),
 		url: z.string().optional(),
 	}).passthrough(),
@@ -341,6 +342,8 @@ export function armRequestBound(
 	let active = true;
 	const armedTargets = new Map<string, { targetType: string; topFrameId?: string }>();
 	const attachedSessions = new Set<string>();
+	const attachedPages = new Map<string, string>();
+	let releasing = false;
 	const pendingNavigations = new Set<string>();
 	let navigationEvents = 0;
 	const topFrameEvent = z.object({ frameId: z.string() }).passthrough();
@@ -424,7 +427,15 @@ export function armRequestBound(
 				});
 				return;
 			}
+			if (releasing) {
+				const command = targetInfo.type === "page" && targetInfo.targetId !== undefined
+					? channel.send("Target.closeTarget", { targetId: targetInfo.targetId })
+					: channel.send("Target.detachFromTarget", { sessionId });
+				void command.catch(() => log.warn("browser target attached during release could not be closed", { type: targetInfo.type }));
+				return;
+			}
 			attachedSessions.add(sessionId);
+			if (targetInfo.type === "page" && targetInfo.targetId !== undefined) attachedPages.set(sessionId, targetInfo.targetId);
 			const pageTarget = targetInfo.type === "page" || targetInfo.type === "iframe";
 			const workerTarget = ["worker", "service_worker", "shared_worker"].includes(targetInfo.type);
 			void (async () => {
@@ -585,6 +596,7 @@ export function armRequestBound(
 		},
 		close() { unsubscribe(); active = false; bound = { exact: [] }; decisionListeners.clear(); },
 		async release() {
+			releasing = true;
 			const deniedBefore = takeoverReported;
 			let quietRounds = 0;
 			let seen = navigationEvents;
@@ -607,11 +619,16 @@ export function armRequestBound(
 				await within(send().catch(() => undefined), 2_000);
 			};
 			const pages = [...armedTargets].filter(([, target]) => target.targetType === "page").map(([sessionId]) => sessionId);
-			await Promise.all(pages.map((sessionId) => step(() => channel.send("Target.detachFromTarget", { sessionId }))));
-			const others = [...new Set([...armedTargets.keys(), ...attachedSessions])].filter((sessionId) => !pages.includes(sessionId));
+			const unarmedPages = [...attachedPages].filter(([sessionId]) => !pages.includes(sessionId));
+			await Promise.all(unarmedPages.map(([, targetId]) => step(() => channel.send("Target.closeTarget", { targetId }))));
+			const others = [...new Set([...armedTargets.keys(), ...attachedSessions])]
+				.filter((sessionId) => !pages.includes(sessionId) && !attachedPages.has(sessionId));
 			await Promise.all(others.map((sessionId) => step(() => channel.send("Target.detachFromTarget", { sessionId }))));
-			await step(() => channel.send("Target.setAutoAttach", { autoAttach: false, waitForDebuggerOnStart: false, flatten: true }));
 			await step(() => channel.send("Target.setDiscoverTargets", { discover: false }));
+			await Promise.all([
+				...pages.map((sessionId) => step(() => channel.send("Target.detachFromTarget", { sessionId }))),
+				step(() => channel.send("Target.setAutoAttach", { autoAttach: false, waitForDebuggerOnStart: false, flatten: true })),
+			]);
 			unsubscribe();
 			active = false;
 			bound = { exact: [] };

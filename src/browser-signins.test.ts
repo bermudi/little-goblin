@@ -58,24 +58,80 @@ function desktop(): DesktopRow {
 	};
 }
 
-function browserChannel(currentUrl: () => string): BrowserChannel {
+function browserChannel(currentUrl: () => string, onInsertText?: (text: string) => Promise<void> | undefined): BrowserChannel {
 	let output: ReadableStreamDefaultController<Uint8Array> | undefined;
+	const sendResult = (id: number, result: unknown) => {
+		output?.enqueue(new TextEncoder().encode(`${JSON.stringify({ id, result })}\0`));
+	};
+	const reply = (method: string, params: Record<string, unknown>, url: string): unknown => {
+		if (method === "Target.getTargets") return { targetInfos: [{ targetId: "target-1", type: "page", url }] };
+		if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "frame-1", loaderId: "loader-1", url } } };
+		if (method === "DOM.getDocument") return { root: { nodeId: 1, nodeName: "#document", documentURL: url } };
+		if (method === "DOM.querySelectorAll") {
+			const selector = params["selector"];
+			if (selector === "form") return { nodeIds: [2] };
+			if (selector === "input, textarea, select, button") return { nodeIds: [3, 4, 5] };
+			return { nodeIds: [] };
+		}
+		if (method === "DOM.describeNode") {
+			const backendNodeId = params["backendNodeId"];
+			const nodeId = params["nodeId"] ?? (
+				backendNodeId === 2 || backendNodeId === 102 ? 2
+					: backendNodeId === 3 || backendNodeId === 103 ? 3
+						: backendNodeId === 4 || backendNodeId === 104 ? 4
+							: backendNodeId === 5 || backendNodeId === 105 ? 5
+								: undefined
+			);
+			if (nodeId === 1) return { node: { nodeId: 1, nodeName: "#document", baseURL: url } };
+			if (nodeId === 2) {
+				return {
+					node: {
+						nodeId: 2,
+						backendNodeId: typeof backendNodeId === "number" ? backendNodeId : 2,
+						nodeName: "FORM",
+						localName: "form",
+						attributes: ["id", "login", "action", "/auth"],
+					},
+				};
+			}
+			if (nodeId === 3) {
+				return { node: { nodeId: 3, backendNodeId: typeof backendNodeId === "number" ? backendNodeId : 3, nodeName: "INPUT", localName: "input", attributes: ["name", "user", "type", "text"] } };
+			}
+			if (nodeId === 4) {
+				return { node: { nodeId: 4, backendNodeId: typeof backendNodeId === "number" ? backendNodeId : 4, nodeName: "INPUT", localName: "input", attributes: ["name", "password", "type", "password"] } };
+			}
+			if (nodeId === 5) {
+				return {
+					node: {
+						nodeId: 5,
+						backendNodeId: typeof backendNodeId === "number" ? backendNodeId : 5,
+						nodeName: "BUTTON",
+						localName: "button",
+						attributes: ["id", "submit", "type", "submit"],
+					},
+				};
+			}
+		}
+		return {};
+	};
 	const transport: BrowserTransport = {
 		stdout: new ReadableStream<Uint8Array>({ start(controller) { output = controller; } }),
 		write(bytes) {
 			const request = JSON.parse(new TextDecoder().decode(bytes).replace(/\0$/, "")) as {
 				id: number;
 				method: string;
+				params?: Record<string, unknown>;
 			};
 			const url = currentUrl();
-			const result = request.method === "Target.getTargets"
-				? { targetInfos: [{ targetId: "target-1", type: "page", url }] }
-				: request.method === "Page.getFrameTree"
-					? { frameTree: { frame: { id: "frame-1", loaderId: "loader-1", url } } }
-					: request.method === "DOM.getDocument"
-						? { root: { nodeId: 1, nodeName: "#document", documentURL: url } }
-						: {};
-			output?.enqueue(new TextEncoder().encode(`${JSON.stringify({ id: request.id, result })}\0`));
+			const params = request.params ?? {};
+			if (request.method === "Input.insertText") {
+				const pending = onInsertText?.(String(params["text"] ?? ""));
+				if (pending !== undefined) {
+					void pending.then(() => sendResult(request.id, {}));
+					return true;
+				}
+			}
+			sendResult(request.id, reply(request.method, params, url));
 			return true;
 		},
 		close() { output?.close(); },
@@ -127,7 +183,13 @@ function page(channel: BrowserChannel): BrowserSigninPage {
 	};
 }
 
-function rig(currentUrl: () => string) {
+function rig(
+	currentUrl: () => string,
+	options: {
+		onInsertText?: (text: string) => Promise<void> | undefined;
+		leaseExpiresAt?: () => number;
+	} = {},
+) {
 	const db = new Database(":memory:");
 	const parent = conversation();
 	const child: AgentChild = {
@@ -157,11 +219,15 @@ function rig(currentUrl: () => string) {
 		async totp() { calls.push("totp"); return "123456"; },
 		async createLogin() { calls.push("create-login"); return null; },
 	};
-	const channel = browserChannel(currentUrl);
+	const channel = browserChannel(currentUrl, options.onInsertText);
 	const service = makeBrowserSignins({
 		store: { db, get: (id) => id === parentId ? parent : null },
 		children: { get: (id) => id === childId ? child : null },
-		desktops: { get: (name) => name === "desk-1017" ? desktop() : null },
+		desktops: {
+			get: (name) => name === "desk-1017"
+				? { ...desktop(), leaseExpiresAt: options.leaseExpiresAt?.() ?? desktop().leaseExpiresAt }
+				: null,
+		},
 		pass,
 		shareId: () => undefined,
 		now: () => new Date("2026-12-14T00:00:00.000Z"),
@@ -238,4 +304,56 @@ test("a sign-in hold survives a restart: captures stay off, other tasks cannot c
 	expect(kept.n).toBe(1);
 	app.channel.close();
 	app.db.close();
+});
+
+test("stops credential insertion when sign-in authority is lost while filling", async () => {
+	for (const mode of ["abort", "lease"] as const) {
+		let leaseExpiresAt = 1_900_000_000_000;
+		let insertStartedResolve: (() => void) | undefined;
+		const insertStarted = new Promise<void>((resolve) => {
+			insertStartedResolve = resolve;
+		});
+		let releaseInsert: (() => void) | undefined;
+		const released = new Promise<void>((resolve) => {
+			releaseInsert = resolve;
+		});
+		const inserted: string[] = [];
+		const app = rig(() => documentUrl, {
+			leaseExpiresAt: () => leaseExpiresAt,
+			onInsertText: (text) => {
+				inserted.push(text);
+				insertStartedResolve?.();
+				return text === "throwaway-user" ? released : undefined;
+			},
+		});
+		const resultPromise = app.service.request(childId, "desk-1017");
+		for (let attempt = 0; attempt < 30 && app.service.attention().length === 0; attempt += 1) await Bun.sleep(0);
+		const card = app.service.getForChild(parentId, childId);
+		if (card === null) throw new Error("private sign-in card was not created");
+		const controller = new AbortController();
+		const decision = app.service.decide(
+			{ id: card.id, parentConversationId: parentId, childConversationId: childId },
+			{ action: "manual", username: "throwaway-user", password: "throwaway-password", saveToPass: false },
+			controller.signal,
+		);
+		await insertStarted;
+		if (mode === "abort") controller.abort();
+		else leaseExpiresAt = 0;
+		releaseInsert?.();
+		await decision;
+		const result = await resultPromise;
+		expect(inserted, mode).toEqual(["throwaway-user"]);
+		expect(result).toEqual({
+			requestId: card.id,
+			outcome: "handover",
+			reason: "the task or desktop changed during sign-in",
+		});
+		const row = app.db.query("SELECT state, reason FROM browser_signin_requests WHERE id = ?").get(card.id) as {
+			state: string;
+			reason: string | null;
+		};
+		expect(row, mode).toEqual({ state: "handover", reason: "the task or desktop changed during sign-in" });
+		app.channel.close();
+		app.db.close();
+	}
 });

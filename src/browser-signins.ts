@@ -562,9 +562,6 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 			finish(scope, "handover", "the page changed before sign-in");
 			return getForChild(scope.parentConversationId, scope.childConversationId);
 		}
-		if (transition.run("filling", null, scope.id, scope.parentConversationId, scope.childConversationId, "open").changes !== 1) {
-			return getForChild(scope.parentConversationId, scope.childConversationId);
-		}
 		let values: FormValues | undefined;
 		let chosen: Candidate | undefined;
 		let code: string | null = null;
@@ -610,14 +607,22 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 			values = { username: input.username, password: input.password };
 		}
 		if ((row.stage === "password" && values === undefined) ||
-			(row.stage === "totp" && code === null) ||
-			signal?.aborted === true || !verifyAuthority(row, pending) ||
-			!(await reviewedSigninPageIsCurrent(pending.page))) {
+			(row.stage === "totp" && (code === null || pending.page.totpBinding === undefined)) ||
+			signal?.aborted === true || !verifyAuthority(row, pending)) {
 			values = undefined;
 			code = null;
 			finish(scope, "handover", "the page or desktop changed before sign-in");
 			return getForChild(scope.parentConversationId, scope.childConversationId);
 		}
+		if (transition.run("filling", null, scope.id, scope.parentConversationId, scope.childConversationId, "open").changes !== 1) {
+			return getForChild(scope.parentConversationId, scope.childConversationId);
+		}
+		if (row.stage === "totp" && code !== null) {
+			recordFill(row, pending.page, [code], [code]);
+		} else if (values !== undefined) {
+			recordFill(row, pending.page, [values.username, values.password], [values.password]);
+		}
+		const stillAllowed = (): boolean => signal?.aborted !== true && verifyAuthority(row, pending);
 		let result: Awaited<ReturnType<typeof fillAndSubmit>>;
 		try {
 			if (row.stage === "totp") {
@@ -626,11 +631,22 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 					finish(scope, "handover", "the reviewed one-time code form is no longer available");
 					return getForChild(scope.parentConversationId, scope.childConversationId);
 				}
-				recordFill(row, pending.page, [code], [code]);
-				result = await fillAndSubmitOneField(pending.page.channel, pending.page.sessionId, binding, code);
+				const pageCurrent = await reviewedSigninPageIsCurrent(pending.page);
+				if (!pageCurrent || !stillAllowed()) {
+					values = undefined;
+					code = null;
+					finish(scope, "handover", "the page or desktop changed before sign-in");
+					return getForChild(scope.parentConversationId, scope.childConversationId);
+				}
+				result = await fillAndSubmitOneField(pending.page.channel, pending.page.sessionId, binding, code, stillAllowed);
 			} else if (values !== undefined) {
-				recordFill(row, pending.page, [values.username, values.password], [values.password]);
-				result = await fillAndSubmit(pending.page.channel, pending.page.sessionId, pending.page.binding, values);
+				const pageCurrent = await reviewedSigninPageIsCurrent(pending.page);
+				if (!pageCurrent || !stillAllowed()) {
+					values = undefined;
+					finish(scope, "handover", "the page or desktop changed before sign-in");
+					return getForChild(scope.parentConversationId, scope.childConversationId);
+				}
+				result = await fillAndSubmit(pending.page.channel, pending.page.sessionId, pending.page.binding, values, stillAllowed);
 			} else {
 				finish(scope, "handover", "the sign-in values are unavailable");
 				return getForChild(scope.parentConversationId, scope.childConversationId);

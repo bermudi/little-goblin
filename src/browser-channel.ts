@@ -1142,6 +1142,7 @@ export async function fillAndSubmit(
 	sessionId: string,
 	binding: FormBinding,
 	values: FormValues,
+	stillAllowed?: () => boolean,
 ): Promise<FillAndSubmitResult> {
 	let observedTakeover: TakeoverEvent | undefined;
 	const unsubscribeDecision = binding.requestBound.onDecision((outcome) => {
@@ -1229,6 +1230,7 @@ export async function fillAndSubmit(
 			if (!current || observedTakeover) {
 				return handoverForm(binding, "reviewed form identity or origin changed before credential insertion");
 			}
+			if (stillAllowed?.() === false) return handoverForm(binding, "the task or desktop changed during sign-in");
 			await channel.send("Input.insertText", { text }, sessionId);
 		}
 		const nodes = await requireCurrentForm();
@@ -1236,6 +1238,7 @@ export async function fillAndSubmit(
 		await channel.send("DOM.focus", { nodeId: nodes.passwordNodeId }, sessionId);
 		const readyToSubmit = await requireCurrentForm();
 		if (!readyToSubmit || observedTakeover) return handoverForm(binding, "reviewed form identity or origin changed before Enter");
+		if (stillAllowed?.() === false) return handoverForm(binding, "the task or desktop changed during sign-in");
 		const submission = watchSubmission(channel, sessionId, binding.frameId, binding.requestBound);
 		await channel.send("Input.dispatchKeyEvent", {
 			type: "keyDown",
@@ -1286,6 +1289,7 @@ export async function fillAndSubmitOneField(
 	sessionId: string,
 	binding: OneFieldFormBinding,
 	value: string,
+	stillAllowed?: () => boolean,
 ): Promise<FillAndSubmitResult> {
 	let observedTakeover: TakeoverEvent | undefined;
 	const unsubscribeDecision = binding.requestBound.onDecision((outcome) => {
@@ -1326,10 +1330,12 @@ export async function fillAndSubmitOneField(
 		if (!binding.requestBound.isActive() || !(await bindingIdentityMatches(channel, sessionId, binding))) {
 			return { status: "handover", reason: "reviewed code form identity or origin changed before insertion" };
 		}
+		if (stillAllowed?.() === false) return { status: "handover", reason: "the task or desktop changed during sign-in" };
 		await channel.send("Input.insertText", { text: value }, sessionId);
 		if (!binding.requestBound.isActive() || !(await bindingIdentityMatches(channel, sessionId, binding))) {
 			return { status: "handover", reason: "reviewed code form identity or origin changed before Enter" };
 		}
+		if (stillAllowed?.() === false) return { status: "handover", reason: "the task or desktop changed during sign-in" };
 		const submission = watchSubmission(channel, sessionId, binding.frameId, binding.requestBound);
 		await channel.send("Input.dispatchKeyEvent", {
 			type: "keyDown",

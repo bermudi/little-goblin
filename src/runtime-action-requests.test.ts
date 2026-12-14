@@ -735,6 +735,21 @@ describe("runtime action requests", () => {
 		}
 	});
 
+	test("an approved tool that is no longer available expires the row and never runs", async () => {
+		const r = rig({ toolMaker: () => ({}) });
+		try {
+			const request = requestFor(r, "write_file", { path: "missing-tool.txt", content: "x" });
+			expect(await r.runtime.runActionRequest(request.id, "app")).toBe("expired");
+			const row = r.actionRequests.get(request.id);
+			expect(row?.state).toBe("expired");
+			expect(r.actionRequests.pending().some((item) => item.id === request.id)).toBe(false);
+			expect(existsSync(join(paths.workspace(), "missing-tool.txt"))).toBe(false);
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
 	test("a conversation lookup validation error expires the claimed row", async () => {
 		const r = rig();
 		try {

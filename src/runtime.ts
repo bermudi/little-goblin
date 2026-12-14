@@ -288,13 +288,7 @@ export class Runtime {
 				contextFill: () => null,
 			});
 			const availableTool = tools[request.tool];
-			if (availableTool === undefined || isHosted(availableTool)) {
-				const outcome = { error: "the approved tool is no longer available" };
-				requests.finish(id, "failed", outcome);
-				log.info("action request state changed", { request: id, conversation: request.conversationId, tool: request.tool, state: "failed" });
-				this.appendActionNotice(request.conversationId, `Approved action ${id} (${request.tool}) failed: ${outcome.error}`, id, request.tool);
-				return "failed";
-			}
+			if (availableTool === undefined || isHosted(availableTool)) return expire("the approved tool is no longer available");
 			tool = availableTool;
 			if (request.target !== null && typeof request.target === "object") {
 				const fileTarget = z.object({

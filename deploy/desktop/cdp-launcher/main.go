@@ -306,20 +306,17 @@ func validateChromiumPolicy(path string, expectedUID uint32) error {
 	if decoder.Decode(new(json.RawMessage)) != io.EOF {
 		return errors.New("policy file has trailing data")
 	}
-	if len(values) != 2 {
+	if len(values) != 1 {
 		return errors.New("policy file must contain exactly the required policies")
 	}
 	for name, raw := range values {
-		if name != "DefaultJavaScriptSetting" && name != "NetworkPredictionOptions" {
+		if name != "NetworkPredictionOptions" {
 			return errors.New("policy file contains an unexpected policy")
 		}
 		var value int
 		if err := json.Unmarshal(raw, &value); err != nil || value != 2 {
 			return fmt.Errorf("policy %s must have value 2", name)
 		}
-	}
-	if _, ok := values["DefaultJavaScriptSetting"]; !ok {
-		return errors.New("policy file is missing DefaultJavaScriptSetting")
 	}
 	if _, ok := values["NetworkPredictionOptions"]; !ok {
 		return errors.New("policy file is missing NetworkPredictionOptions")

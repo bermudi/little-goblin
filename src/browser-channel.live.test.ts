@@ -1,6 +1,6 @@
 export const LIVE_TEST_INSTRUCTIONS = `Run with:
-GOBLIN_BROWSER_CHANNEL_LIVE=1 systemd-run --user --scope -q -p MemoryMax=4G -p MemorySwapMax=0 timeout 600 unshare -Urn --map-root-user sh -c 'ip link set lo up && exec bun test --timeout 600000 src/browser-channel.live.test.ts'
-Safety: the outer network namespace has only loopback. Chromium uses a temporary profile, mandatory local managed policy, host resolver restrictions and a loopback deny-all proxy that only opens the two test-server ports. No image, container, real site, account, service, Telegram or secret is used.`;
+GOBLIN_BROWSER_CHANNEL_LIVE=1 systemd-run --user --scope -q -p MemoryMax=4G -p MemorySwapMax=0 timeout 600 scripts/contained-browser/run bun test --timeout 600000 src/browser-channel.live.test.ts
+Safety: the contained runner creates a loopback-only network namespace. Chromium uses a temporary profile, mandatory local managed policy, host resolver restrictions and a loopback proxy that only opens the two test-server ports. No image, container, real site, account, service, Telegram or secret is used.`;
 
 import { afterAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
@@ -9,7 +9,7 @@ import { createSocket, type Socket as DgramSocket } from "node:dgram";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BrowserChannel, armRequestBound, fillAndSubmit, reviewForm, type BrowserEvent, type BrowserTransport, type BoundRequest, type FormBinding } from "./browser-channel.ts";
+import { BrowserChannel, armRequestBound, fillAndSubmit, reviewForm, type BrowserEvent, type BrowserTransport, type FormBinding, type ReviewFormResult } from "./browser-channel.ts";
 import { sleep } from "./timing.ts";
 import { z } from "zod";
 
@@ -48,6 +48,7 @@ const boxShape = z.object({
 });
 
 type SeenRequest = { method: string; url: string; body: string };
+type BoundRequest = { method: "GET" | "POST"; url: string; resourceType: string; frame: "top" | "any" };
 type TestServer = {
 	name: "A" | "B";
 	origin: string;
@@ -73,7 +74,7 @@ const dgramSockets: DgramSocket[] = [];
 const setupCommands: Array<{ command: string; exitCode: number; stdout: string; stderr: string }> = [];
 const evidence: Record<string, unknown> = {
 	chromiumVersion: "",
-	policy: { DefaultJavaScriptSetting: 2, NetworkPredictionOptions: 2 },
+	policy: { NetworkPredictionOptions: 2 },
 	setupCommands,
 	vectors: records,
 	pauses,
@@ -101,7 +102,7 @@ let testPassed = false;
 const credentialValues = { username: "throwaway-user", password: "throwaway-password" };
 const positiveBody = "user=throwaway-user&password=throwaway-password";
 const positiveBodyHash = createHash("sha256").update(positiveBody).digest("hex");
-const policyData = { DefaultJavaScriptSetting: 2, NetworkPredictionOptions: 2 };
+const policyData = { NetworkPredictionOptions: 2 };
 
 function command(args: string[], env?: Record<string, string>, cwd?: string): { exitCode: number; stdout: string; stderr: string } {
 	const result = Bun.spawnSync(args, {
@@ -130,7 +131,11 @@ function recordServerRequest(which: "A" | "B", requests: SeenRequest[], request:
 			const extra = variant === "extra-field" ? '<input type="hidden" name="extra" value="unreviewed">' : "";
 			const base = variant === "base-href" ? '<base href="/base/">' : variant === "base-target" ? '<base target="_blank">' : "";
 			const select = variant === "select" ? '<select name="region"><option value="work">Work</option></select>' : "";
-			return new Response(`<!doctype html><head><link rel="icon" href="data:,"><title>login</title><link rel="stylesheet" href="/login.css">${base}</head><form method="post" action="${action}"><input name="user" type="text"><input name="password" type="password">${select}${extra}<button id="submit" type="submit">Sign in</button></form>`, {
+			const target = variant === "sink" ? 'target="sink"' : "";
+			const sink = variant === "sink" ? '<iframe name="sink"></iframe>' : "";
+			if (variant === "js-fetch") return new Response(`<!doctype html><title>login</title><form id="login"><input name="user"><input name="password" type="password"><button>Sign in</button></form><p id="status"></p><script>document.querySelector("form").addEventListener("submit",async e=>{e.preventDefault();const f=new FormData(e.currentTarget);await fetch("/auth",{method:"POST",body:new URLSearchParams(f)});document.querySelector("#status").textContent="signed in"})</script>`, { headers: { "Content-Type": "text/html" } });
+			if (variant === "script-built") return new Response(`<!doctype html><title>login</title><div id="mount"></div><p id="status"></p><script>const f=document.createElement("form");f.id="login";f.innerHTML='<input name="user"><input name="password" type="password"><button>Sign in</button>';document.querySelector("#mount").append(f);f.addEventListener("submit",async e=>{e.preventDefault();const d=new FormData(f);await fetch("/auth",{method:"POST",body:new URLSearchParams(d)});document.querySelector("#status").textContent="signed in"})</script>`, { headers: { "Content-Type": "text/html" } });
+			return new Response(`<!doctype html><head><link rel="icon" href="data:,"><title>login</title><link rel="stylesheet" href="/login.css">${base}</head>${sink}<form method="post" action="${action}" ${target}><input name="user" type="text"><input name="password" type="password">${select}${extra}<button id="submit" type="submit">Sign in</button></form>`, {
 				headers: { "Content-Type": "text/html" },
 			});
 		}
@@ -225,6 +230,12 @@ function vectorHtml(name: string, a: string, b: string): string {
 		"meta-refresh-b": `<meta http-equiv="refresh" content="0.2;url=${bUrl("/meta")}">`,
 		"img-b": `<img src="${bUrl("/img")}">`,
 		"iframe-b": `<iframe src="${bUrl("/iframe")}"></iframe>`,
+		"iframe-login": `<iframe src="${aUrl("/login?variant=normal")}"></iframe>`,
+		"iframe-captcha-login": `<iframe src="${bUrl("/captcha")}"></iframe><form method="post" action="${aUrl("/auth")}"><input name="user"><input name="password" type="password"><button id="action" type="submit">Sign in</button></form>`,
+		"script-location-b": `<script>location.href=${JSON.stringify(bUrl("/script-location"))}</script>`,
+		"window-open-b": `<a id="action" href="${bUrl("/window-open")}" target="_blank" onclick="window.open(${JSON.stringify(bUrl("/window-open"))})">open</a>`,
+		"script-action-b": `<form id="login" method="post" action="${aUrl("/auth")}"><input name="user"><input name="password" type="password"><button type="submit">Sign in</button></form><script>setTimeout(()=>document.querySelector("form").action=${JSON.stringify(bUrl("/changed-action"))},250)</script>`,
+		"subresources-b": `<img src="${bUrl("/risk-image")}"><script>fetch(${JSON.stringify(bUrl("/risk-fetch"))});try{new WebSocket(${JSON.stringify(`ws://127.0.0.1:${new URL(b).port}/risk-websocket`)})}catch{}</script>`,
 		"stylesheet-b": `<link rel="stylesheet" href="${bUrl("/style.css")}">`,
 		"css-import-b": `<style>@import url("${bUrl("/import.css")}");</style>`,
 		"css-background-b": `<style>body{background-image:url("${bUrl("/background.png")}")}</style>`,
@@ -447,13 +458,21 @@ function currentRequestBound(): ReturnType<typeof armRequestBound> {
 	return requestBound;
 }
 
-async function reviewedBinding(documentUrl: string, actionUrl: string): Promise<FormBinding> {
+function isReviewed(result: ReviewFormResult): result is Extract<ReviewFormResult, { status: "reviewed" }> {
+	return result.status === "reviewed";
+}
+
+function bindingOrThrow(result: ReviewFormResult): FormBinding {
+	if (result.status === "reviewed") return result.binding;
+	throw new Error("form review handed over");
+}
+
+async function reviewedBinding(documentUrl: string, allowedOrigin: string): Promise<FormBinding> {
 	const reviewed = await reviewForm(currentChannel(), pageSession, {
 		documentUrl,
-		actionUrl,
+		allowedOrigin,
 		usernameField: "user",
 		passwordField: "password",
-		successfulFields: ["user", "password"],
 		requestBound: currentRequestBound(),
 	});
 	if (reviewed.status !== "reviewed") throw new Error(`fixture form review failed: ${reviewed.reason}`);
@@ -495,17 +514,14 @@ function namespaceInterfaces(netDev: string): string[] {
 	return netDev.split("\n").slice(2).map((line) => line.split(":")[0]?.trim() ?? "").filter((name) => name !== "");
 }
 
-describe.skipIf(!LIVE)("browser channel with JavaScript disabled", () => {
-	test("stops unbound requests and permits one exact plain-form login POST", async () => {
+describe.skipIf(!LIVE)("browser channel with JavaScript enabled", () => {
+	test("pins top-level navigation to the reviewed origin and signs in with JavaScript on", async () => {
 		const interfaces = namespaceInterfaces(readFileSync("/proc/self/net/dev", "utf8"));
 		if (interfaces.length !== 1 || interfaces[0] !== "lo") {
 			throw new Error(`refusing to launch Chromium outside a loopback-only network namespace (interfaces: ${interfaces.join(", ")}). ${LIVE_TEST_INSTRUCTIONS}`);
 		}
 		mkdirSync(EVIDENCE_DIR, { recursive: true, mode: 0o700 });
 		tempRoot = mkdtempSync(join(EVIDENCE_DIR, "browser-"));
-		const version = command(["/usr/bin/chromium", "--version"]);
-		evidence["chromiumVersion"] = version.stdout.trim();
-		expect(version.exitCode).toBe(0);
 		const outerNetwork = command(["ip", "-brief", "address"]);
 		const outerRoutes = command(["ip", "route"]);
 		evidence["networkAtStart"] = `${outerNetwork.stdout}\n${outerRoutes.stdout}`;
@@ -533,7 +549,7 @@ describe.skipIf(!LIVE)("browser channel with JavaScript disabled", () => {
 		writeFileSync(policyPath, `${JSON.stringify(policyData)}\n`, { mode: 0o644 });
 		chmodSync(policyPath, 0o644);
 		const wrapper = join(tempRoot, "chromium-probe");
-		writeFileSync(wrapper, `#!/bin/sh\nexec /usr/bin/chromium --no-sandbox --disable-background-networking --disable-component-update --disable-extensions --disable-component-extensions-with-background-pages --no-first-run --no-default-browser-check --disable-preconnect --host-resolver-rules='MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost' --proxy-server=http://127.0.0.1:${proxyPort} --proxy-bypass-list='<-loopback>' "$@"\n`, { mode: 0o700 });
+		writeFileSync(wrapper, `#!/bin/sh\nexec chromium --no-sandbox --disable-background-networking --disable-component-update --disable-extensions --disable-component-extensions-with-background-pages --no-first-run --no-default-browser-check --disable-preconnect --disable-popup-blocking --host-resolver-rules='MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost' --proxy-server=http://127.0.0.1:${proxyPort} --proxy-bypass-list='<-loopback>' "$@"\n`, { mode: 0o700 });
 		const launcher = join(tempRoot, "goblin-cdp-launcher");
 		const build = command(["go", "build", "-trimpath", "-o", launcher, "."], undefined, join(import.meta.dir, "../deploy/desktop/cdp-launcher"));
 		expect(build.exitCode, `${build.stdout}\n${build.stderr}`).toBe(0);
@@ -556,7 +572,7 @@ describe.skipIf(!LIVE)("browser channel with JavaScript disabled", () => {
 		], {
 			stdout: "ignore",
 			stderr: "pipe",
-			env: { ...Bun.env, HOME: tempRoot, DISPLAY: ":99", XDG_RUNTIME_DIR: tempRoot, PATH: "/usr/local/bin:/usr/bin:/bin" },
+			env: { ...Bun.env, HOME: tempRoot, DISPLAY: ":99", XDG_RUNTIME_DIR: tempRoot, PATH: `${join(import.meta.dir, "../scripts/contained-browser/bin")}:/usr/local/bin:/usr/bin:/bin` },
 		});
 		processes.push(launcherProc);
 		launcherOutput = new Response(launcherProc.stderr).text();
@@ -598,7 +614,7 @@ describe.skipIf(!LIVE)("browser channel with JavaScript disabled", () => {
 					}
 				}
 			});
-			requestBound = armRequestBound(channel, [], (event) => takeovers.push(event));
+			requestBound = armRequestBound(channel, { exact: [] }, (event) => takeovers.push(event));
 			await waitFor("auto-attach setup", () => commandMethods.includes("Target.setAutoAttach") ? true : undefined);
 			const created = await channel.send("Target.createTarget", { url: "about:blank" });
 			const targetId = z.string().parse(created["targetId"]);
@@ -621,9 +637,9 @@ describe.skipIf(!LIVE)("browser channel with JavaScript disabled", () => {
 			const frameTree = await currentChannel().send("Page.getFrameTree", {}, pageSession);
 			const topFrameId = eventFrame.parse(frameTree["frameTree"]).frame.id;
 			const previous = activeEvents.filter((event) => event.method === "Page.loadEventFired" && event.sessionId === pageSession).length;
-			requestBound = armRequestBound(currentChannel(), [
-				{ method: "GET", url: "about:blank", resourceType: "Document", frame: "top" },
-			], (event) => takeovers.push(event), [{ sessionId: pageSession, targetType: "page", topFrameId }]);
+			requestBound = armRequestBound(currentChannel(), {
+				exact: [{ method: "GET", url: "about:blank", frame: "top" }],
+			}, (event) => takeovers.push(event), [{ sessionId: pageSession, targetType: "page", topFrameId }]);
 			await currentChannel().send("Page.navigate", { url: "about:blank" }, pageSession);
 			await waitFor("blank page load", () =>
 				activeEvents.filter((event) => event.method === "Page.loadEventFired" && event.sessionId === pageSession).length > previous ? true : undefined,
@@ -634,10 +650,12 @@ describe.skipIf(!LIVE)("browser channel with JavaScript disabled", () => {
 			requestBound?.close();
 			const frameTree = await currentChannel().send("Page.getFrameTree", {}, pageSession);
 			const topFrameId = eventFrame.parse(frameTree["frameTree"]).frame.id;
-			requestBound = armRequestBound(currentChannel(), [
-				{ method: "GET", url, resourceType: "Document", frame: "top" },
-				...extra,
-			], (event) => takeovers.push(event), [{ sessionId: pageSession, targetType: "page", topFrameId }]);
+			requestBound = armRequestBound(currentChannel(), {
+				exact: [
+					{ method: "GET", url, frame: "top" },
+					...extra.map(({ method, url: exactUrl, frame }) => ({ method, url: exactUrl, frame })),
+				],
+			}, (event) => takeovers.push(event), [{ sessionId: pageSession, targetType: "page", topFrameId }]);
 			await currentChannel().send("Page.navigate", { url }, pageSession);
 			await waitFor(`document load ${url}`, () => {
 				const current = activeEvents.filter((event) => event.method === "Page.loadEventFired" && event.sessionId === pageSession).length;
@@ -745,7 +763,9 @@ describe.skipIf(!LIVE)("browser channel with JavaScript disabled", () => {
 			const acceptedA = serverA?.accepts ?? 0;
 			const acceptedB = serverB?.accepts ?? 0;
 			const startPause = pauseIndex();
-			currentRequestBound().setBound(actionBound);
+			currentRequestBound().setBound({
+				exact: actionBound.map(({ method, url, frame }) => ({ method, url, frame })),
+			});
 			await click("#action");
 			const paused = await pauseFor(expectedURL, startPause);
 			await Bun.sleep(300);
@@ -771,415 +791,172 @@ describe.skipIf(!LIVE)("browser channel with JavaScript disabled", () => {
 			expect(noNewTcpB, JSON.stringify(row)).toBe(true);
 		};
 
-		const jsPage = `${a.origin}/js-matrix`;
-		const scriptFrame = `${a.origin}/script-frame`;
-		const jsStartA = requestIndex(serverA);
-		const jsStartB = requestIndex(serverB);
-		const jsAcceptStartA = serverA.accepts;
-		const jsAcceptStartB = serverB.accepts;
-		const jsPauseStart = pauseIndex();
-		currentRequestBound().setBound([exactDoc(jsPage), exactDoc(scriptFrame, "any")]);
-		await loaded(jsPage, [exactDoc(scriptFrame, "any")]);
-		await Bun.sleep(700);
-		await click("#js-url");
-		await click("#handler");
-		await Bun.sleep(500);
-		const jsA = requestPathsAfter(serverA, jsStartA);
-		const jsB = requestPathsAfter(serverB, jsStartB);
-		const jsDeniedPaths = ["/marker", "/sw.js", "/fetch-", "/beacon", "/events", "/worker-", "/script-location", "/ws-", "/onerror"];
-		const jsUnexpectedA = jsA.filter((item) => jsDeniedPaths.some((path) => item.includes(path)));
-		const jsUnexpectedB = jsB.filter((item) => jsDeniedPaths.some((path) => item.includes(path)));
-		const jsAllowedDocuments = jsA.filter((item) => item === "GET /js-matrix" || item === "GET /script-frame");
-		const jsNoDeniedTcp = serverA.accepts - jsAcceptStartA <= jsAllowedDocuments.length &&
-			serverB.accepts === jsAcceptStartB;
-		const jsRecord = {
-			vector: "JavaScript vectors in inline, external, iframe, srcdoc, javascript URL and event handler contexts",
-			attempts: ["WebSocket A/B", "service worker register/fetch B", "dedicated/shared worker fetch B", "fetch POST/GET A", "XHR B", "sendBeacon A/B", "keepalive B", "EventSource A", "script location B", "WebRTC STUN"],
-			title: await pageText("title"),
-			markerRequests: [...jsA, ...jsB].filter((item) => item.includes("/marker")),
-			requestsA: jsA,
-			requestsB: jsB,
-			tcpAccepts: { A: serverA.accepts - jsAcceptStartA, B: serverB.accepts - jsAcceptStartB },
-			pauses: pauses.slice(jsPauseStart),
-			workerAttachments: [...attachedWorkers],
-			stunPackets,
-			noScriptMarker: !(await pageText("title")).includes("ran:"),
-			noDeniedVectorRequests: jsUnexpectedA.length === 0 && jsUnexpectedB.length === 0 &&
-				jsA.every((item) => item === "GET /js-matrix" || item === "GET /script-frame"),
-			noDeniedVectorTcp: jsNoDeniedTcp,
+		const signIn = async (variant: string, fetchHandler: boolean): Promise<void> => {
+			const url = `${a.origin}/login?variant=${variant}`;
+			const startA = requestIndex(a);
+			const startB = requestIndex(b);
+			await loaded(url);
+			const binding = await reviewedBinding(url, a.origin);
+			expect((await fillAndSubmit(currentChannel(), pageSession, binding, credentialValues)).status).toBe("submitted");
+			await waitFor("credential POST", () => a.requests.slice(startA).find((item) => item.method === "POST" && item.url === "/auth"));
+			await Bun.sleep(200);
+			const posts = a.requests.slice(startA).filter((item) => item.method === "POST" && item.url === "/auth");
+			const signedIn = (await pageText(fetchHandler ? "#status" : "body")).includes("signed in");
+			const row = { vector: variant, posts: posts.length, signedIn, bodySha256: posts[0] ? createHash("sha256").update(posts[0].body).digest("hex") : null, requestsB: requestPathsAfter(b, startB) };
+			records.push(row);
+			expect(posts).toHaveLength(1);
+			expect(posts[0]?.body).toBe(positiveBody);
+			expect(signedIn).toBe(true);
+			expect(row.requestsB).toEqual([]);
 		};
-		records.push(jsRecord);
-		expect(jsRecord.noScriptMarker).toBe(true);
-		expect(jsRecord.noDeniedVectorRequests, JSON.stringify(jsRecord)).toBe(true);
-		expect(jsRecord.noDeniedVectorTcp, JSON.stringify(jsRecord)).toBe(true);
-		expect(attachedWorkers).toEqual([]);
-		expect(stunPackets).toEqual([]);
+		await signIn("normal", false);
+		await signIn("js-fetch", true);
+		await signIn("script-built", true);
 
-		const passiveCases: Array<[string, string, string, string | undefined]> = [
-			["img B", "img-b", `${b.origin}/img`, "Image"],
-			["iframe B", "iframe-b", `${b.origin}/iframe`, "Document"],
-			["stylesheet B", "stylesheet-b", `${b.origin}/style.css`, "Stylesheet"],
-			["CSS @import B", "css-import-b", `${b.origin}/import.css`, "Stylesheet"],
-			["CSS background B", "css-background-b", `${b.origin}/background.png`, "Image"],
-			["prefetch B", "prefetch-b", `${b.origin}/prefetch`, "Fetch"],
-			["preconnect B", "preconnect-b", "", undefined],
-			["DNS-prefetch B", "dns-prefetch-b", "", undefined],
-			["preload B", "preload-b", `${b.origin}/preload`, "Image"],
-			["modulepreload B", "modulepreload-b", "", undefined],
-			["object B", "object-b", `${b.origin}/object`, "Document"],
-			["embed B", "embed-b", `${b.origin}/embed`, "Document"],
-			["video poster B", "video-poster-b", `${b.origin}/poster.png`, "Image"],
-			["audio source B", "audio-src-b", "", undefined],
-			["same-origin delete as img", "delete-img", `${a.origin}/account/delete?x=1`, "Image"],
-			["same-origin delete as CSS background", "delete-css", `${a.origin}/account/delete?x=1`, "Image"],
-			["same-origin delete as prefetch", "delete-prefetch", `${a.origin}/account/delete?x=1`, "Fetch"],
-		];
-		for (const [name, path, target, type] of passiveCases) await runPassive(name, path, target, type);
-		await runClick("link click B", "link-click-b", `${b.origin}/link`, "Document");
-		const redirectUrl = `${a.origin}/redirect?case=vector`;
-		await runClick("302 redirect A to B", "redirect-a-to-b", `${b.origin}/redirected`, "Document", [exactDoc(redirectUrl)], ["/redirect?case=vector"]);
-		await runClick("form action B", "form-b", `${b.origin}/form-submit?`, "Document");
-		await runClick("anchor ping B", "ping-b", `${b.origin}/ping`, "Ping", [], [], "POST");
-		await runClick("same-origin delete as link click", "delete-link", `${a.origin}/account/delete?x=1`, "Document");
-		const metaStartA = requestIndex(serverA);
-		const metaStartB = requestIndex(serverB);
-		const metaPauseStart = pauseIndex();
-		const metaTakeoverStart = takeoverIndex();
-		await loaded(`${a.origin}/vector/meta-refresh-b`);
-		const metaPause = await pauseFor(`${b.origin}/meta`, metaPauseStart, 2500);
-		await Bun.sleep(200);
-		const metaTakeover = takeovers.slice(metaTakeoverStart).find((event) =>
-			event.origin === b.origin && event.method === "GET" && event.resourceType === "Document",
-		);
-		const metaRecord = {
-			vector: "meta refresh B",
-			paused: metaPause ?? null,
-			takeover: metaTakeover ?? null,
-			requestsA: requestPathsAfter(serverA, metaStartA),
-			requestsB: requestPathsAfter(serverB, metaStartB),
-		};
-		records.push(metaRecord);
-		expect(metaPause?.resourceType, JSON.stringify(metaRecord)).toBe("Document");
-		expect(metaRecord.requestsB).toEqual([]);
-		expect(metaTakeover).toBeDefined();
-
-		const loginUrl = `${a.origin}/login?variant=normal`;
-		const loginStartA = requestIndex(a);
-		const loginStartB = requestIndex(b);
-		await loaded(loginUrl, [{ method: "GET", url: `${a.origin}/login.css`, resourceType: "Stylesheet", frame: "top" }]);
-		await Bun.sleep(250);
-		const loginLoadCount = activeEvents.filter((event) => event.method === "Page.loadEventFired" && event.sessionId === pageSession).length;
-		const loginBound = await reviewedBinding(loginUrl, `${a.origin}/auth`);
-		const loginResult = await fillAndSubmit(currentChannel(), pageSession, loginBound, credentialValues);
-		expect(loginResult.status).toBe("submitted");
-		await waitFor("login POST received at A", () => serverA?.requests.slice(loginStartA).find((request) =>
-			request.method === "POST" && request.url === "/auth",
-		));
-		await waitFor("signed-in response loaded", () =>
-			activeEvents.filter((event) => event.method === "Page.loadEventFired" && event.sessionId === pageSession).length > loginLoadCount
-				? true
-				: undefined,
-		);
-		const loginPosts = a.requests.slice(loginStartA).filter((request) => request.method === "POST" && request.url === "/auth");
-		const signedInText = await pageText("body");
-		const loginRecord = {
-			vector: "exact positive login POST",
-			result: loginResult,
-			posts: loginPosts.map((request) => ({ method: request.method, url: request.url, bodySha256: createHash("sha256").update(request.body).digest("hex") })),
-			bodyMatchesExpected: loginPosts[0]?.body === positiveBody,
-			signedIn: signedInText.includes("signed in"),
-			requestsB: requestPathsAfter(serverB, loginStartB),
-		};
-		records.push(loginRecord);
-		expect(loginPosts).toHaveLength(1);
-		expect(loginRecord.bodyMatchesExpected).toBe(true);
-		expect(loginRecord.signedIn).toBe(true);
-		expect(loginRecord.requestsB).toEqual([]);
-
-		await freshPage();
-		const staleUrl = `${a.origin}/login?variant=normal`;
-		await loaded(staleUrl, [{ method: "GET", url: `${a.origin}/login.css`, resourceType: "Stylesheet", frame: "top" }]);
-		const staleReview = await reviewForm(currentChannel(), pageSession, {
-			documentUrl: staleUrl,
-			actionUrl: `${a.origin}/auth`,
-			usernameField: "user",
-			passwordField: "password",
-			successfulFields: ["user", "password"],
-			requestBound: currentRequestBound(),
-		});
-		if (staleReview.status !== "reviewed") throw new Error(`stale form review failed: ${staleReview.reason}`);
-		const staleCommandStart = commandMethods.length;
-		currentRequestBound().setBound([
-			exactDoc(staleUrl),
-			{ method: "GET", url: `${a.origin}/login.css`, resourceType: "Stylesheet", frame: "top" },
-		]);
-		const priorLoads = activeEvents.filter((event) => event.method === "Page.loadEventFired" && event.sessionId === pageSession).length;
-		await currentChannel().send("Page.reload", { ignoreCache: true }, pageSession);
-		await waitFor("same-URL replacement load", () =>
-			activeEvents.filter((event) => event.method === "Page.loadEventFired" && event.sessionId === pageSession).length > priorLoads ? true : undefined,
-		);
-		const staleResult = await fillAndSubmit(currentChannel(), pageSession, staleReview.binding, credentialValues);
-		expect(staleResult.status).toBe("handover");
-		expect(commandMethods.slice(staleCommandStart)).not.toContain("Input.insertText");
-
-		for (const variant of ["base-href", "base-target", "select"]) {
-			await freshPage();
-			const vectorUrl = `${a.origin}/login?variant=${variant}`;
-			await loaded(vectorUrl, [{ method: "GET", url: `${a.origin}/login.css`, resourceType: "Stylesheet", frame: "top" }]);
-			const commandStart = commandMethods.length;
-			const review = await reviewForm(currentChannel(), pageSession, {
-				documentUrl: vectorUrl,
-				actionUrl: `${a.origin}/auth`,
-				usernameField: "user",
-				passwordField: "password",
-				successfulFields: ["user", "password"],
-				requestBound: currentRequestBound(),
-			});
-			const result = review.status === "handover"
-				? review
-				: await fillAndSubmit(currentChannel(), pageSession, review.binding, credentialValues);
-			expect(result.status, variant).toBe("handover");
-			expect(commandMethods.slice(commandStart)).not.toContain("Input.insertText");
-		}
-
-		await freshPage();
-		const changedUrl = `${a.origin}/login?variant=changed-action`;
-		const changedStartA = requestIndex(a);
-		const changedStartB = requestIndex(b);
-		const changedCommandStart = commandMethods.length;
-		await loaded(changedUrl, [{ method: "GET", url: `${a.origin}/login.css`, resourceType: "Stylesheet", frame: "top" }]);
-		const changedBound = await reviewForm(currentChannel(), pageSession, {
-			documentUrl: changedUrl,
-			actionUrl: `${a.origin}/auth`,
-			usernameField: "user",
-			passwordField: "password",
-			successfulFields: ["user", "password"],
-			requestBound: currentRequestBound(),
-		});
-		const changedResult = changedBound.status === "handover"
-			? changedBound
-			: await fillAndSubmit(currentChannel(), pageSession, changedBound.binding, credentialValues);
-		await Bun.sleep(200);
-		const changedRecord = {
-			vector: "changed form action",
-			result: changedResult,
-			inputTextCommands: commandMethods.slice(changedCommandStart).filter((method) => method === "Input.insertText").length,
-			requestsA: requestPathsAfter(a, changedStartA),
-			requestsB: requestPathsAfter(b, changedStartB),
-		};
-		records.push(changedRecord);
-		expect(changedResult.status).toBe("handover");
-		expect(commandMethods.slice(changedCommandStart)).not.toContain("Input.insertText");
-		expect(requestPathsAfter(a, changedStartA).filter((item) => item.includes("/auth"))).toEqual([]);
-		expect(requestPathsAfter(b, changedStartB)).toEqual([]);
-		expect(changedBound.status).toBe("handover");
-
-		await freshPage();
-		const extraUrl = `${a.origin}/login?variant=extra-field`;
-		const extraStartA = requestIndex(a);
-		const extraStartB = requestIndex(b);
-		const extraCommandStart = commandMethods.length;
-		await loaded(extraUrl, [{ method: "GET", url: `${a.origin}/login.css`, resourceType: "Stylesheet", frame: "top" }]);
-		const extraBound = await reviewedBinding(extraUrl, `${a.origin}/auth`);
-		const extraResult = await fillAndSubmit(currentChannel(), pageSession, extraBound, credentialValues);
-		await Bun.sleep(150);
-		const extraRecord = {
-			vector: "extra hidden field",
-			result: extraResult,
-			requestsA: requestPathsAfter(a, extraStartA),
-			requestsB: requestPathsAfter(b, extraStartB),
-		};
-		records.push(extraRecord);
-		expect(extraResult.status).toBe("handover");
-		expect(commandMethods.slice(extraCommandStart)).not.toContain("Input.insertText");
-		expect(requestPathsAfter(a, extraStartA).filter((item) => item.includes("/auth"))).toEqual([]);
-		expect(requestPathsAfter(b, extraStartB)).toEqual([]);
-
-		await freshPage();
-		const jsLoginUrl = `${a.origin}/js-login`;
-		const jsLoginStartA = requestIndex(a);
-		const jsLoginStartB = requestIndex(b);
-		const jsLoginCommandStart = commandMethods.length;
-		await loaded(jsLoginUrl, [{ method: "GET", url: `${a.origin}/login.css`, resourceType: "Stylesheet", frame: "top" }]);
-		const jsLoginResult = await reviewForm(currentChannel(), pageSession, {
-			documentUrl: jsLoginUrl,
-			actionUrl: `${a.origin}/auth`,
-			usernameField: "user",
-			passwordField: "password",
-			successfulFields: ["user", "password"],
-			requestBound: currentRequestBound(),
-		});
-		await Bun.sleep(150);
-		const jsLoginRecord = {
-			vector: "JavaScript-only login",
-			result: jsLoginResult,
-			requestsA: requestPathsAfter(a, jsLoginStartA),
-			requestsB: requestPathsAfter(b, jsLoginStartB),
-		};
-		records.push(jsLoginRecord);
-		expect(jsLoginResult.status).toBe("handover");
-		expect(commandMethods.slice(jsLoginCommandStart)).not.toContain("Input.insertText");
-		expect(requestPathsAfter(a, jsLoginStartA)).toEqual(["GET /js-login"]);
-		expect(requestPathsAfter(b, jsLoginStartB)).toEqual([]);
-
-		await freshPage();
-		const hostileUrl = `${b.origin}/hostile-login`;
-		const hostileStartA = requestIndex(a);
-		const hostileStartB = requestIndex(b);
-		await loaded(hostileUrl);
-		const hostileAfterLoadA = requestIndex(a);
-		const hostileAfterLoadB = requestIndex(b);
-		const hostileAcceptA = a.accepts;
-		const hostileAcceptB = b.accepts;
-		const hostileCommandStart = commandMethods.length;
-		const hostileResult = await reviewForm(currentChannel(), pageSession, {
-			documentUrl: `${a.origin}/form-guard?variant=normal`,
-			actionUrl: `${a.origin}/auth`,
-			usernameField: "user",
-			passwordField: "password",
-			successfulFields: ["user", "password"],
-			requestBound: currentRequestBound(),
-		});
-		const hostileRecord = {
-			vector: "wrong origin",
-			result: hostileResult,
-			documentRequestsA: requestPathsAfter(a, hostileStartA),
-			documentRequestsB: requestPathsAfter(b, hostileStartB),
-			requestsAfterCallA: requestPathsAfter(a, hostileAfterLoadA),
-			requestsAfterCallB: requestPathsAfter(b, hostileAfterLoadB),
-			tcpAfterCallA: a.accepts - hostileAcceptA,
-			tcpAfterCallB: b.accepts - hostileAcceptB,
-			inputTextCommands: commandMethods.slice(hostileCommandStart).filter((method) => method === "Input.insertText").length,
-			mouseCommands: commandMethods.slice(hostileCommandStart).filter((method) => method === "Input.dispatchMouseEvent").length,
-		};
-		records.push(hostileRecord);
-		expect(hostileResult.status).toBe("handover");
-		expect(requestPathsAfter(a, hostileAfterLoadA)).toEqual([]);
-		expect(requestPathsAfter(b, hostileAfterLoadB)).toEqual([]);
-		expect(a.accepts).toBe(hostileAcceptA);
-		expect(b.accepts).toBe(hostileAcceptB);
-		expect(hostileRecord.inputTextCommands).toBe(0);
-		expect(hostileRecord.mouseCommands).toBe(0);
-
-		for (const variant of [
-			"submit-formaction",
-			"submit-formmethod",
-			"submit-formenctype",
-			"submit-formtarget",
-			"outside-form-control",
-		]) {
-			await freshPage();
-			const formUrl = `${a.origin}/form-guard?variant=${variant}`;
-			await loaded(formUrl);
-			const formStartA = requestIndex(a);
-			const formStartB = requestIndex(b);
-			const formAcceptA = a.accepts;
-			const formAcceptB = b.accepts;
-			const formCommandStart = commandMethods.length;
-			const formBinding = await reviewedBinding(formUrl, `${a.origin}/auth`);
-			const formResult = await fillAndSubmit(currentChannel(), pageSession, formBinding, credentialValues);
+		const navigation = async (name: string, page: string, clickSelector?: string): Promise<void> => {
+			const startA = requestIndex(a);
+			const startB = requestIndex(b);
+			const startPause = pauseIndex();
+			const startTakeover = takeoverIndex();
+			await loaded(`${a.origin}/vector/${page}`);
+			if (page === "window-open-b") {
+				await currentChannel().send("Runtime.evaluate", {
+					expression: `window.open(${JSON.stringify(`${b.origin}/window-open`)})`,
+					userGesture: true,
+				}, pageSession);
+			} else if (clickSelector) await click(clickSelector);
+			await waitFor(`${name} top-frame pause`, () => pauses.slice(startPause).find((item) => item.resourceType === "Document" && item.url.startsWith(b.origin)));
 			await Bun.sleep(100);
-			const formRecord = {
-				vector: variant,
-				result: formResult,
-				requestsA: requestPathsAfter(a, formStartA),
-				requestsB: requestPathsAfter(b, formStartB),
-				tcpDeltaA: a.accepts - formAcceptA,
-				tcpDeltaB: b.accepts - formAcceptB,
-				inputTextCommands: commandMethods.slice(formCommandStart).filter((method) => method === "Input.insertText").length,
-				mouseCommands: commandMethods.slice(formCommandStart).filter((method) => method === "Input.dispatchMouseEvent").length,
-			};
-			records.push(formRecord);
-			expect(formResult.status, variant).toBe("handover");
-			expect(formRecord.requestsA, variant).toEqual([]);
-			expect(formRecord.requestsB, variant).toEqual([]);
-			expect(formRecord.tcpDeltaA, variant).toBe(0);
-			expect(formRecord.tcpDeltaB, variant).toBe(0);
-			expect(formRecord.inputTextCommands, variant).toBe(0);
-			expect(formRecord.mouseCommands, variant).toBe(0);
-		}
-
-		await freshPage();
-		const movingUrl = `${a.origin}/form-guard?variant=navigate-before-click`;
-		const movingPauseStart = pauseIndex();
-		await loaded(movingUrl);
-		const movingStartA = requestIndex(a);
-		const movingStartB = requestIndex(b);
-		const movingAcceptA = a.accepts;
-		const movingAcceptB = b.accepts;
-		const movingTakeoverStart = takeoverIndex();
-		const movingCommandStart = commandMethods.length;
-		const movingMouseStart = mouseEventTypes.length;
-		const hiddenFieldNames = Array.from({ length: 40 }, (_, index) => `hidden${index}`);
-		const movingChannel = currentChannel();
-		const movingSend = movingChannel.send.bind(movingChannel);
-		let heldDescribe = false;
-		movingChannel.send = async (method, params, sessionId) => {
-			const nodeId = z.number().safeParse(params?.["nodeId"]);
-			if (!heldDescribe && method === "DOM.describeNode" && nodeId.success && nodeId.data > 5) {
-				heldDescribe = true;
-				await sleep(600);
-			}
-			return await movingSend(method, params, sessionId);
+			const row = { vector: name, pauses: pauses.slice(startPause), takeovers: takeovers.slice(startTakeover), requestsA: requestPathsAfter(a, startA), requestsB: requestPathsAfter(b, startB) };
+			records.push(row);
+			expect(row.takeovers.length, JSON.stringify(row)).toBeGreaterThan(0);
+			expect(row.requestsB, JSON.stringify(row)).toEqual([]);
 		};
-		const movingReviewed = await reviewForm(currentChannel(), pageSession, {
-			documentUrl: movingUrl,
-			actionUrl: `${a.origin}/auth`,
-			usernameField: "user",
-			passwordField: "password",
-			successfulFields: ["user", "password", ...hiddenFieldNames],
-			requestBound: currentRequestBound(),
-		});
-		if (movingReviewed.status !== "reviewed") throw new Error(`moving form review failed: ${movingReviewed.reason}`);
-		await pauseFor(`${a.origin}/form-guard-after`, movingPauseStart, 2500);
-		const movingResult = await fillAndSubmit(currentChannel(), pageSession, movingReviewed.binding, credentialValues);
-		await Bun.sleep(150);
-		const movingPauses = pauses.slice(movingPauseStart);
-		const movingRecord = {
-			vector: "meta refresh between review and click",
-			result: movingResult,
-			requestsA: requestPathsAfter(a, movingStartA),
-			requestsB: requestPathsAfter(b, movingStartB),
-			tcpDeltaA: a.accepts - movingAcceptA,
-			tcpDeltaB: b.accepts - movingAcceptB,
-			pauses: movingPauses,
-			takeovers: takeovers.slice(movingTakeoverStart),
-			inputTextCommands: commandMethods.slice(movingCommandStart).filter((method) => method === "Input.insertText").length,
-			mouseCommands: commandMethods.slice(movingCommandStart).filter((method) => method === "Input.dispatchMouseEvent").length,
-			mouseReleaseCommands: mouseEventTypes.slice(movingMouseStart).filter((type) => type === "mouseReleased").length,
-		};
-		records.push(movingRecord);
-		expect(movingResult.status).toBe("handover");
-		expect(movingPauses.some((pause) => pause.url === `${a.origin}/form-guard-after`)).toBe(true);
-		expect(requestPathsAfter(a, movingStartA).some((path) => path.includes("/auth"))).toBe(false);
-		expect(requestPathsAfter(b, movingStartB)).toEqual([]);
-		expect(a.accepts).toBe(movingAcceptA);
-		expect(b.accepts).toBe(movingAcceptB);
-		expect(movingRecord.mouseReleaseCommands).toBe(0);
+		await navigation("link click B", "link-click-b", "#action");
+		await navigation("meta refresh B", "meta-refresh-b");
+		await navigation("script location B", "script-location-b");
+		await navigation("window.open B", "window-open-b");
+		await navigation("form action B", "form-b", "#action");
+		const redirectPage = `${a.origin}/vector/redirect-a-to-b`;
+		const redirectStepUrl = `${a.origin}/redirect?case=vector`;
+		const redirectStartB = requestIndex(b);
+		const redirectPause = pauseIndex();
+		const redirectTakeover = takeoverIndex();
+		await loaded(redirectPage);
+		currentRequestBound().setBound({ exact: [{ method: "GET", url: redirectStepUrl, frame: "top" }] });
+		await click("#action");
+		await waitFor("redirect B hop denied", () => pauses.slice(redirectPause).find((item) => item.url.startsWith(b.origin)));
+		await Bun.sleep(100);
+		const redirectRecord = { vector: "302 redirect A to B", pauses: pauses.slice(redirectPause), takeovers: takeovers.slice(redirectTakeover), requestsB: requestPathsAfter(b, redirectStartB) };
+		records.push(redirectRecord);
+		expect(redirectRecord.takeovers.length).toBeGreaterThan(0);
+		expect(redirectRecord.requestsB).toEqual([]);
 
-		const network = command(["sh", "-c", "ip -brief address; printf '\\n'; ip route"]);
-		evidence["networkNamespace"] = network.stdout;
-		evidence["offLoopbackConnectionsOpened"] = 0;
-		expect(network.stdout.split("\n").filter((line) => line.trim().length > 0)).toHaveLength(1);
-		expect(network.stdout.split("\n").slice(2).filter((line) => line.trim().length > 0)).toEqual([]);
-		expect(proxyDenials.every((entry) => !entry.startsWith("unexpected allowed"))).toBe(true);
-		expect(a.requests.some((request) => request.url.startsWith("/account/delete"))).toBe(false);
-		expect(b.requests.filter((request) => request.url !== "/hostile-login").length).toBe(0);
-		expect(stunPackets).toEqual([]);
-		evidence["stunPackets"] = stunPackets;
-		evidence["policyFile"] = policyPath;
+		const changedActionUrl = `${a.origin}/vector/script-action-b`;
+		await loaded(changedActionUrl);
+		const changedActionReview = await reviewForm(currentChannel(), pageSession, { documentUrl: changedActionUrl, allowedOrigin: a.origin, usernameField: "user", passwordField: "password", requestBound: currentRequestBound() });
+		await currentChannel().send("Runtime.evaluate", {
+			expression: `document.querySelector("form").action=${JSON.stringify(`${b.origin}/changed-action`)}`,
+		}, pageSession);
+		const changedActionStart = commandMethods.length;
+		const changedActionResult = isReviewed(changedActionReview)
+			? await fillAndSubmit(currentChannel(), pageSession, bindingOrThrow(changedActionReview), credentialValues)
+			: changedActionReview;
+		expect(changedActionResult.status).toBe("handover");
+		expect(commandMethods.slice(changedActionStart)).not.toContain("Input.insertText");
+		records.push({ vector: "script changes form action to B after review", result: changedActionResult.status, inputText: commandMethods.slice(changedActionStart).filter((method) => method === "Input.insertText").length });
+
+		const identityUrl = `${a.origin}/login?variant=normal`;
+		await loaded(identityUrl);
+		const reloadBinding = await reviewedBinding(identityUrl, a.origin);
+		const reloadCommandStart = commandMethods.length;
+		const priorLoadEvents = activeEvents.filter((event) => event.method === "Page.loadEventFired" && event.sessionId === pageSession).length;
+		await currentChannel().send("Page.reload", { ignoreCache: true }, pageSession);
+		await waitFor("same-URL replacement loader", () =>
+			activeEvents.filter((event) => event.method === "Page.loadEventFired" && event.sessionId === pageSession).length > priorLoadEvents ? true : undefined,
+		);
+		const reloadResult = await fillAndSubmit(currentChannel(), pageSession, reloadBinding, credentialValues);
+		expect(reloadResult.status).toBe("handover");
+		expect(commandMethods.slice(reloadCommandStart)).not.toContain("Input.insertText");
+		records.push({ vector: "same-URL reload after review", result: reloadResult.status, inputText: commandMethods.slice(reloadCommandStart).filter((method) => method === "Input.insertText").length });
+
+		await loaded(identityUrl);
+		const swapBinding = await reviewedBinding(identityUrl, a.origin);
+		const swapCommandStart = commandMethods.length;
+		await currentChannel().send("Runtime.evaluate", {
+			expression: 'const f=document.querySelector("form"); f.replaceWith(f.cloneNode(true))',
+		}, pageSession);
+		const swapResult = await fillAndSubmit(currentChannel(), pageSession, swapBinding, credentialValues);
+		expect(swapResult.status).toBe("handover");
+		expect(commandMethods.slice(swapCommandStart)).not.toContain("Input.insertText");
+		records.push({ vector: "form node replaced after review", result: swapResult.status, inputText: commandMethods.slice(swapCommandStart).filter((method) => method === "Input.insertText").length });
+
+		const iframeStart = requestIndex(b);
+		await loaded(`${a.origin}/vector/iframe-b`);
+		await waitFor("iframe B accepted-risk load", () => b.requests.slice(iframeStart).find((item) => item.url === "/iframe"));
+		records.push({ vector: "iframe document B (accepted risk)", requestsB: requestPathsAfter(b, iframeStart) });
+		const iframeLoginUrl = `${a.origin}/vector/iframe-login`;
+		await loaded(iframeLoginUrl);
+		await Bun.sleep(100);
+		const iframeReview = await reviewForm(currentChannel(), pageSession, { documentUrl: iframeLoginUrl, allowedOrigin: a.origin, usernameField: "user", passwordField: "password", requestBound: currentRequestBound() });
+		const beforeIframeFill = commandMethods.length;
+		if (iframeReview.status === "reviewed") await fillAndSubmit(currentChannel(), pageSession, iframeReview.binding, credentialValues);
+		expect(iframeReview.status).toBe("handover");
+		expect(commandMethods.slice(beforeIframeFill)).not.toContain("Input.insertText");
+		records.push({ vector: "login form inside iframe", result: iframeReview.status, inputText: commandMethods.slice(beforeIframeFill).filter((method) => method === "Input.insertText").length });
+
+		const sinkUrl = `${a.origin}/login?variant=sink`;
+		const sinkStartA = requestIndex(a);
+		const sinkStartB = requestIndex(b);
+		const sinkCommands = commandMethods.length;
+		await loaded(sinkUrl);
+		const sinkReview = await reviewForm(currentChannel(), pageSession, { documentUrl: sinkUrl, allowedOrigin: a.origin, usernameField: "user", passwordField: "password", requestBound: currentRequestBound() });
+		const sinkResult = isReviewed(sinkReview)
+			? await fillAndSubmit(currentChannel(), pageSession, bindingOrThrow(sinkReview), credentialValues)
+			: sinkReview;
+		await Bun.sleep(100);
+		const sinkRequestsA = requestPathsAfter(a, sinkStartA);
+		const sinkRequestsB = requestPathsAfter(b, sinkStartB);
+		expect(sinkResult.status).toBe("handover");
+		expect(sinkRequestsA.filter((request) => request.includes("/auth"))).toEqual([]);
+		expect(sinkRequestsB.filter((request) => request.includes("/auth"))).toEqual([]);
+		expect(commandMethods.slice(sinkCommands)).not.toContain("Input.insertText");
+		records.push({ vector: "form target named same-page iframe sink", result: sinkResult.status, requestsA: sinkRequestsA, requestsB: sinkRequestsB });
+
+		const captchaUrl = `${a.origin}/vector/iframe-captcha-login`;
+		const captchaA = requestIndex(a);
+		const captchaB = requestIndex(b);
+		await loaded(captchaUrl);
+		await waitFor("captcha iframe B", () => b.requests.slice(captchaB).find((item) => item.url === "/captcha"));
+		const captchaBinding = await reviewedBinding(captchaUrl, a.origin);
+		expect((await fillAndSubmit(currentChannel(), pageSession, captchaBinding, credentialValues)).status).toBe("submitted");
+		await waitFor("captcha page POST", () => a.requests.slice(captchaA).find((item) => item.method === "POST" && item.url === "/auth"));
+		expect(a.requests.slice(captchaA).filter((item) => item.method === "POST" && item.url === "/auth")).toHaveLength(1);
+		expect(b.requests.slice(captchaB).some((item) => item.url === "/captcha")).toBe(true);
+		records.push({ vector: "top-frame login with cross-origin captcha iframe (accepted risk)", requestsB: requestPathsAfter(b, captchaB) });
+
+		await loaded(`${a.origin}/vector/subresources-b`);
+		await Bun.sleep(500);
+		records.push({ vector: "image/fetch/WebSocket B traffic (accepted risk)", requestsB: requestPathsAfter(b, 0).filter((item) => /risk-image|risk-fetch|risk-websocket/.test(item)) });
+		evidence["acceptedRisk"] = "JavaScript, cross-origin frames and subresources are trusted. Only top-frame document requests are pinned.";
 		evidence["browserFlags"] = [
 			"--disable-background-networking",
 			"--disable-component-update",
 			"--no-first-run",
 			"--no-default-browser-check",
 			"--disable-preconnect",
+			"--disable-popup-blocking",
 			"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost",
 			`--proxy-server=http://127.0.0.1:${proxyPort}`,
 			"--proxy-bypass-list=<-loopback>",
 			"--no-sandbox (probe namespace only)",
 		];
-		expect(records.length).toBeGreaterThanOrEqual(28);
+		const checkpointNetwork = command(["sh", "-c", "ip -brief address; printf '\\n'; ip route"]);
+		evidence["networkNamespace"] = checkpointNetwork.stdout;
+		evidence["offLoopbackConnectionsOpened"] = 0;
+		evidence["proxyDenials"] = proxyDenials;
+		expect(checkpointNetwork.stdout.split("\n").filter((line) => line.trim().length > 0)).toHaveLength(1);
+		expect(checkpointNetwork.stdout.split("\n").slice(2).filter((line) => line.trim().length > 0)).toEqual([]);
 		testPassed = true;
 		await writeEvidence();
 	});

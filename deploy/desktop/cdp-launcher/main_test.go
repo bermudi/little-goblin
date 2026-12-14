@@ -56,7 +56,7 @@ func TestValidateChromiumPolicy(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	valid := `{"DefaultJavaScriptSetting":2,"NetworkPredictionOptions":2}`
+	valid := `{"NetworkPredictionOptions":2}`
 	writePolicy(t, valid, 0644)
 	if err := validateChromiumPolicy(path, uint32(os.Geteuid())); err != nil {
 		t.Fatalf("valid managed policy rejected: %v", err)
@@ -67,8 +67,9 @@ func TestValidateChromiumPolicy(t *testing.T) {
 		mode  os.FileMode
 		uid   uint32
 	}{
-		{name: "wrong value", value: `{"DefaultJavaScriptSetting":1,"NetworkPredictionOptions":2}`, mode: 0644, uid: uint32(os.Geteuid())},
-		{name: "extra policy", value: `{"DefaultJavaScriptSetting":2,"NetworkPredictionOptions":2,"Other":1}`, mode: 0644, uid: uint32(os.Geteuid())},
+		{name: "wrong value", value: `{"NetworkPredictionOptions":1}`, mode: 0644, uid: uint32(os.Geteuid())},
+		{name: "extra policy", value: `{"NetworkPredictionOptions":2,"Other":1}`, mode: 0644, uid: uint32(os.Geteuid())},
+		{name: "javascript policy", value: `{"DefaultJavaScriptSetting":2,"NetworkPredictionOptions":2}`, mode: 0644, uid: uint32(os.Geteuid())},
 		{name: "group writable", value: valid, mode: 0664, uid: uint32(os.Geteuid())},
 		{name: "wrong owner", value: valid, mode: 0644, uid: uint32(os.Geteuid() + 1)},
 	} {
@@ -83,7 +84,7 @@ func TestValidateChromiumPolicy(t *testing.T) {
 
 func TestValidateChromiumPoliciesRefusesOtherPolicyFiles(t *testing.T) {
 	uid := uint32(os.Geteuid())
-	valid := `{"DefaultJavaScriptSetting":2,"NetworkPredictionOptions":2}`
+	valid := `{"NetworkPredictionOptions":2}`
 	setup := func(t *testing.T) string {
 		t.Helper()
 		dir := t.TempDir()

@@ -478,8 +478,8 @@ form is on. The browser gets a second, code-only channel:
   an operator act.
 - **Enforce navigation before dispatch.** Seeing a URL, or cancelling
   after a redirect, does not prove a request was prevented. The channel
-  pauses every document request (top-level and frames, each redirect hop
-  included) before it is sent, during any automatic browser step, any
+  pauses every top-level document request (each redirect hop and the
+  form submission included) before it is sent, during any automatic browser step, any
   sign-in, and for the whole signed-in task until teardown, approval
   waits and approved actions included. A document request goes through
   only if it meets every bound that applies: the current step's exact
@@ -489,8 +489,10 @@ form is on. The browser gets a second, code-only channel:
 - **The site's own code is trusted** ([JavaScript-on ruling][js-on-ruling],
   2026-12-14). JavaScript stays on, as in the operator's own browser.
   The channel does not pause or deny the page's subresource and script
-  traffic (fetch, XHR, WebSocket, workers, beacons, CDN assets), during
-  automatic steps or after a fill. Accepted risk: a compromised site, or
+  traffic (fetch, XHR, WebSocket, workers, beacons, CDN assets, and
+  iframe document loads, so a cross-origin captcha, payment or SSO frame
+  can load; [frames ruling][frames-ruling]), during automatic steps or
+  after a fill. Accepted risk: a compromised site, or
   a third-party script on it, can read a filled password, as it could
   in the operator's browser with the Pass extension. This replaces the
   2026-12-13 JavaScript-off ruling, which broke sign-in on most sites.
@@ -520,7 +522,8 @@ chat that owns the Browser card and ends the child's turn.
    item in the Goblin vault.
 3. **Bind at card time.** When the card is filed, code records the
    reviewed binding: the session (the browser context this task owns),
-   the origin, the frame, the document (its loader id), the username and
+   the origin, the top frame (a form inside an iframe hands over, and
+   nothing is filled inside a frame), the document (its loader id), the username and
    password fields (their node ids), the form, and the form's submission
    origin. The card shows the origin.
 4. **Tap = fill and submit, only if the binding still holds.** Code takes
@@ -596,7 +599,7 @@ The operator ruled on 2026-12-01 ([rulings][rulings]).
    a recurring errand needs it.
 
 Build rulings, 2026-12-02 to 2026-12-14 ([build rulings][build-rulings],
-[sign-in][signin-rulings], [sign-off][signoff], [JavaScript on][js-on-ruling]):
+[sign-in][signin-rulings], [sign-off][signoff], [JavaScript on][js-on-ruling], [frames][frames-ruling]):
 
 8. **Order:** the gate first, then the approval card. Nothing deploys
    until both have merged.
@@ -629,6 +632,10 @@ Build rulings, 2026-12-02 to 2026-12-14 ([build rulings][build-rulings],
     origin; the page's own subresource and script traffic is not paused.
     Accepted risk: the site's scripts can read a filled password.
     Replaces the 2026-12-13 JavaScript-off ruling.
+16. **Cross-origin frames** (2026-12-14, [ruling][frames-ruling]): only
+    top-level navigation is pinned; iframe loads count as subresources.
+    The fill stays on the reviewed origin's own top-frame form and
+    fields.
 
 ## Rejected alternatives
 
@@ -659,3 +666,4 @@ Build rulings, 2026-12-02 to 2026-12-14 ([build rulings][build-rulings],
 [signin-rulings]: https://github.com/bermudi/little-goblin/issues/1017#issuecomment-7663716682
 [signoff]: https://github.com/bermudi/little-goblin/issues/1012#issuecomment-7663851958
 [js-on-ruling]: https://github.com/bermudi/little-goblin/issues/1017#issuecomment-7690125368
+[frames-ruling]: https://github.com/bermudi/little-goblin/issues/1017#issuecomment-7690673466

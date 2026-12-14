@@ -54,6 +54,9 @@ function browserTransport(url?: string): BrowserTransport & { sent: Array<{ id: 
 					method: "Target.attachedToTarget",
 					params: { sessionId: "page-1", targetInfo: { type: "page", targetId: "target-1", url: "about:blank" }, waitingForDebugger: true },
 				});
+			} else if (request.method === "Fetch.continueRequest") {
+				emit({ id: request.id, result: {} });
+				emit({ method: "Page.loadEventFired", sessionId: "page-1", params: { timestamp: 1 } });
 			} else if (request.method === "Page.navigate" && url !== undefined && request.params["url"] === url) {
 				emit({ id: request.id, result: { frameId: "frame-1" } });
 				emit({

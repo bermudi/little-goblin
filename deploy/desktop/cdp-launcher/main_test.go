@@ -562,3 +562,89 @@ func TestSessionAttachedWithNoControllerIsDetached(t *testing.T) {
 		t.Fatalf("orphan cleanup = %s %s", method, params)
 	}
 }
+
+func sendTestCommand(t *testing.T, conn net.Conn, commands *bufio.Reader, message string) {
+	t.Helper()
+	if err := writeCDPMessage(conn, []byte(message)); err != nil {
+		t.Fatal(err)
+	}
+	readTestMessage(t, commands)
+}
+
+func describeTestCommand(t *testing.T, fields map[string]json.RawMessage) string {
+	t.Helper()
+	method, params := testMethodAndParams(t, fields)
+	session := ""
+	if raw, found := fields["sessionId"]; found {
+		_ = json.Unmarshal(raw, &session)
+	}
+	return session + " " + method + " " + params
+}
+
+func TestDeadControllerPausesFailClosedAndItsSessionsGoQuiet(t *testing.T) {
+	proxy, commands := newTestProxy(t)
+	first, firstDone := connectTestController(t, proxy)
+	sendTestCommand(t, first, commands, `{"id":1,"method":"Target.setAutoAttach","params":{"autoAttach":true,"waitForDebuggerOnStart":true,"flatten":true}}`)
+	deliverTestMessage(t, proxy, first, []byte(`{"method":"Target.attachedToTarget","params":{"sessionId":"page-a","targetInfo":{"targetId":"target-a","type":"page"},"waitingForDebugger":true}}`))
+	sendTestCommand(t, first, commands, `{"id":2,"sessionId":"page-a","method":"Target.setAutoAttach","params":{"autoAttach":true,"waitForDebuggerOnStart":true,"flatten":true}}`)
+	sendTestCommand(t, first, commands, `{"id":3,"sessionId":"page-a","method":"Fetch.enable","params":{"patterns":[{"urlPattern":"*","resourceType":"Document"}]}}`)
+	sendTestCommand(t, first, commands, `{"id":4,"sessionId":"page-a","method":"Runtime.runIfWaitingForDebugger","params":{}}`)
+	deliverTestMessage(t, proxy, first, []byte(`{"method":"Fetch.requestPaused","sessionId":"page-a","params":{"requestId":"decided","request":{"url":"http://a.test/","method":"GET"}}}`))
+	deliverTestMessage(t, proxy, first, []byte(`{"method":"Fetch.requestPaused","sessionId":"page-a","params":{"requestId":"undecided","request":{"url":"http://b.test/","method":"POST"}}}`))
+	sendTestCommand(t, first, commands, `{"id":5,"sessionId":"page-a","method":"Fetch.continueRequest","params":{"requestId":"decided"}}`)
+	deliverTestMessage(t, proxy, first, []byte(`{"method":"Target.attachedToTarget","params":{"sessionId":"popup","targetInfo":{"targetId":"target-popup","type":"page"},"waitingForDebugger":true}}`))
+	_ = first.Close()
+	var got []string
+	for range 6 {
+		got = append(got, describeTestCommand(t, readTestMessage(t, commands)))
+	}
+	<-firstDone
+	want := []string{
+		` Target.setAutoAttach {"autoAttach":false,"flatten":true,"waitForDebuggerOnStart":false}`,
+		` Target.setDiscoverTargets {"discover":false}`,
+		`page-a Fetch.enable {"patterns":[{"urlPattern":"goblin-launcher-released:*"}]}`,
+		`page-a Target.setAutoAttach {"autoAttach":false,"flatten":true,"waitForDebuggerOnStart":false}`,
+		`page-a Fetch.failRequest {"errorReason":"BlockedByClient","requestId":"undecided"}`,
+		` Target.closeTarget {"targetId":"target-popup"}`,
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("cleanup commands =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+
+	late := make(chan error, 1)
+	go func() {
+		late <- proxy.handleBrowserMessage([]byte(`{"method":"Fetch.requestPaused","sessionId":"page-a","params":{"requestId":"late","request":{"url":"http://b.test/","method":"GET"}}}`))
+	}()
+	if command := describeTestCommand(t, readTestMessage(t, commands)); command != `page-a Fetch.failRequest {"errorReason":"BlockedByClient","requestId":"late"}` {
+		t.Fatalf("late pause command = %s", command)
+	}
+	if err := <-late; err != nil {
+		t.Fatal(err)
+	}
+
+	second, _ := connectTestController(t, proxy)
+	defer second.Close()
+	if err := proxy.handleBrowserMessage([]byte(`{"method":"Page.loadEventFired","sessionId":"page-a","params":{}}`)); err != nil {
+		t.Fatal(err)
+	}
+	child := make(chan error, 1)
+	go func() {
+		child <- proxy.handleBrowserMessage([]byte(`{"method":"Target.attachedToTarget","sessionId":"page-a","params":{"sessionId":"frame-a","targetInfo":{"targetId":"target-frame","type":"iframe"},"waitingForDebugger":true}}`))
+	}()
+	if command := describeTestCommand(t, readTestMessage(t, commands)); command != ` Target.detachFromTarget {"sessionId":"frame-a"}` {
+		t.Fatalf("child of quiet session command = %s", command)
+	}
+	if err := <-child; err != nil {
+		t.Fatal(err)
+	}
+	secondReader := bufio.NewReader(second)
+	_ = second.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+	if _, err := readCDPMessage(secondReader); err == nil {
+		t.Fatal("an event from a quiet session reached the next controller")
+	}
+	_ = second.SetReadDeadline(time.Time{})
+	event := deliverTestMessage(t, proxy, second, []byte(`{"method":"Target.targetCreated","params":{"targetInfo":{"targetId":"new"}}}`))
+	if method, _ := testMethodAndParams(t, event); method != "Target.targetCreated" {
+		t.Fatalf("root event = %s", method)
+	}
+}

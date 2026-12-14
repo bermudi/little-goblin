@@ -20,7 +20,7 @@ const targetAttached = z.object({
 });
 
 const createdTarget = z.object({ targetId: z.string().min(1) });
-const navigateResult = z.object({ errorText: z.string().optional() }).passthrough();
+const navigateResult = z.object({ frameId: z.string().optional(), errorText: z.string().optional() }).passthrough();
 const launchedTarget = z.object({
 	sessionId: z.string().min(1),
 	targetInfo: z.object({ targetId: z.string().min(1), type: z.string() }).passthrough(),
@@ -588,11 +588,38 @@ export async function launchBrowserTarget(
 			else await sleep(10);
 		}
 		if (sessionId === undefined) throw new Error("browser launch page could not be armed");
-		const navigated = navigateResult.parse(await channel.send("Page.navigate", { url: destination }, sessionId));
-		const outcome = await within(completion, 5_000);
-		if (outcome.kind !== "settled" || outcome.value.kind !== "allowed" ||
-			navigated.errorText !== undefined || !guard.isActive()) {
-			throw new Error("browser launch navigation was not authorized");
+		let loads = 0;
+		let navigations = 0;
+		let topFrameId: string | undefined;
+		const launchedSession = sessionId;
+		const stopLoadWatch = channel.onEvent((event) => {
+			if (event.sessionId !== launchedSession) return;
+			if (event.method === "Page.loadEventFired") loads += 1;
+			if ((event.method === "Page.frameRequestedNavigation" || event.method === "Page.frameStartedNavigating") &&
+				topFrameId !== undefined && event.params["frameId"] === topFrameId) navigations += 1;
+		});
+		try {
+			const navigated = navigateResult.parse(await channel.send("Page.navigate", { url: destination }, sessionId));
+			topFrameId = navigated.frameId;
+			const outcome = await within(completion, 5_000);
+			if (outcome.kind !== "settled" || outcome.value.kind !== "allowed" ||
+				navigated.errorText !== undefined || !guard.isActive()) {
+				throw new Error("browser launch navigation was not authorized");
+			}
+			let loaded = 0;
+			for (let round = 0; round < 4; round += 1) {
+				for (let attempt = 0; attempt < 600 && loads <= loaded && guard.isActive(); attempt += 1) await sleep(25);
+				if (!guard.isActive()) throw new Error("browser launch navigation was not authorized");
+				if (loads <= loaded) throw new Error("browser launch page did not finish loading");
+				loaded = loads;
+				const settledNavigations = navigations;
+				for (let attempt = 0; attempt < 12 && navigations === settledNavigations && guard.isActive(); attempt += 1) await sleep(25);
+				if (!guard.isActive()) throw new Error("browser launch navigation was not authorized");
+				if (navigations === settledNavigations) return;
+			}
+			throw new Error("browser launch page kept navigating");
+		} finally {
+			stopLoadWatch();
 		}
 	} finally {
 		stopWatching();

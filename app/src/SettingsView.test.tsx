@@ -1179,6 +1179,9 @@ describe("quiet harbor regressions", () => {
 		let postScript: Array<Response | (() => Promise<Response>)> = [];
 		// The GET body is mutable per test — version-skew fixtures shape it.
 		let settingsResponse: unknown = SETTINGS_BODY;
+		let holdPromptSummary = false;
+		let resolvePromptSummary: ((response: Response) => void) | null = null;
+		let rejectPromptSummary: ((reason?: unknown) => void) | null = null;
 
 		beforeEach(() => {
 			win = new Window({ url: "http://localhost/app/settings" });
@@ -1189,6 +1192,7 @@ describe("quiet harbor regressions", () => {
 			installGlobal("window", win);
 			installGlobal("document", win.document);
 			installGlobal("navigator", win.navigator);
+			installGlobal("HTMLFieldSetElement", win.HTMLFieldSetElement);
 			installGlobal("localStorage", win.localStorage);
 			installGlobal("Event", win.Event);
 			installGlobal("CustomEvent", win.CustomEvent);
@@ -1200,12 +1204,39 @@ describe("quiet harbor regressions", () => {
 			posts = [];
 			postScript = [];
 			settingsResponse = SETTINGS_BODY;
+			holdPromptSummary = false;
+			resolvePromptSummary = null;
+			rejectPromptSummary = null;
 			globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
 				const req = new Request(new URL(String(input), "http://localhost"), init);
+				const url = new URL(req.url);
 				if (req.method === "POST" && new URL(req.url).pathname === "/api/app/settings") {
 					posts.push(req);
 					const next = postScript.shift() ?? json({ ok: true }, { etag: '"v2"' });
 					return typeof next === "function" ? next() : next;
+				}
+				if (url.pathname === "/api/app/prompt-inputs" && url.searchParams.get("summary") === "1") {
+					if (holdPromptSummary) {
+						return new Promise<Response>((resolve, reject) => {
+							resolvePromptSummary = resolve;
+							rejectPromptSummary = reject;
+						});
+					}
+					return json({ untrusted: 0, total: 1 });
+				}
+				if (url.pathname === "/api/app/prompt-inputs") {
+					return json({
+						inputs: [{
+							key: "/workspace/USER.md",
+							label: "USER.md",
+							group: "Goblin",
+							text: "User fixture",
+							sha256: "a".repeat(64),
+							trust: "untrusted",
+							origins: ["unknown"],
+						}],
+						allTrusted: false,
+					});
 				}
 				return json(settingsResponse, { etag: '"v1"' });
 			}) as typeof fetch;
@@ -1289,6 +1320,45 @@ describe("quiet harbor regressions", () => {
 			await tick(120);
 			expect(posts).toHaveLength(2);
 			expect(savebar()).toBe("Saved.");
+		});
+
+		test("a late summary cannot replace the count from the loaded prompt list", async () => {
+			holdPromptSummary = true;
+			await mount();
+			const review = [...container.querySelectorAll("button")].find((button) =>
+				button.textContent?.includes("Prompt review"),
+			);
+			if (review === undefined) throw new Error("prompt review settings entry was not rendered");
+			await act(async () => {
+				review.dispatchEvent(new win.MouseEvent("click", { bubbles: true, cancelable: true }) as unknown as Event);
+			});
+			await tick(120);
+			expect(review?.textContent).toContain("1 not trusted");
+			await act(async () => {
+				resolvePromptSummary?.(json({ untrusted: 8, total: 8 }));
+			});
+			await tick(20);
+			expect(review?.textContent).toContain("1 not trusted");
+			expect(review?.textContent).not.toContain("8 not trusted");
+		});
+
+		test("a late summary failure cannot clear the count from the loaded prompt list", async () => {
+			holdPromptSummary = true;
+			await mount();
+			const review = [...container.querySelectorAll("button")].find((button) =>
+				button.textContent?.includes("Prompt review"),
+			);
+			if (review === undefined) throw new Error("prompt review settings entry was not rendered");
+			await act(async () => {
+				review.dispatchEvent(new win.MouseEvent("click", { bubbles: true, cancelable: true }) as unknown as Event);
+			});
+			await tick(120);
+			expect(review?.textContent).toContain("1 not trusted");
+			await act(async () => {
+				rejectPromptSummary?.(new Error("summary failed"));
+			});
+			await tick(20);
+			expect(review?.textContent).toContain("1 not trusted");
 		});
 
 		test("a 409 demands a reload — no retry button", async () => {

@@ -5,6 +5,7 @@ import { handleActivityRoute } from "./app-activity.ts";
 import { appAuth } from "./app-auth.ts";
 import { handleBotsRoute } from "./app-bots.ts";
 import { handleApprovalsRoute } from "./app-approvals.ts";
+import { handlePromptReviewRoute } from "./app-prompt-review.ts";
 import { handleChatRoute } from "./app-chat.ts";
 import { handleConfigRoute } from "./app-config.ts";
 import { handleConversationsRoute } from "./app-conversations.ts";
@@ -98,6 +99,7 @@ export async function handleAppApi(
 		(await handleLiveRoute(req, url, deps)) ??
 		(await handleTaskSecretRoute(req, url, deps.taskSecrets)) ??
 		(await handleApprovalsRoute(req, url, deps)) ??
+		(await handlePromptReviewRoute(req, url, deps)) ??
 		(await handleProgramRoutes(req, url, deps)) ??
 		(await handleAttentionRoute(req, url, deps)) ??
 		(await handleActivityRoute(req, url, deps)) ??

@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { channelOf } from "./conversation-address.ts";
 import type { ConversationStore } from "./conversation.ts";
-import type { AgentChildren } from "./agent-children.ts";
 import type { Desktops } from "./desktops.ts";
 import { DesktopLeaseError } from "./desktops.ts";
 import { leaseHeldBy } from "./desktops-store.ts";
@@ -81,13 +80,19 @@ export type BrowserSigninCard = {
 export type BrowserSigninInput = z.infer<typeof inputBody>;
 export type BrowserSigninDeps = {
 	store: Pick<ConversationStore, "db" | "get">;
-	children: Pick<AgentChildren, "get">;
+	children: { get(conversationId: string): SigninChild | null };
 	desktops: Pick<Desktops, "get">;
 	pass: TaskPass;
 	shareId: () => string | undefined;
 	now: () => Date;
 	connect?: typeof connectAndReviewSigninPage;
 	browser?: (container: string) => BrowserChannel;
+};
+export type SigninChild = {
+	parentConversationId: string | null;
+	type: string;
+	status: string;
+	desktop: string | null;
 };
 export type CaptureGate = { ok: true } | { ok: false; reason: string };
 
@@ -109,7 +114,7 @@ type Pending = {
 type Scope = { id: string; parentConversationId: string; childConversationId: string };
 type ConversationAuthority = {
 	parent: Conversation;
-	child: NonNullable<ReturnType<AgentChildren["get"]>>;
+	child: SigninChild;
 	container: string;
 	bootGen: string | null;
 };

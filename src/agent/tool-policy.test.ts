@@ -173,6 +173,7 @@ test("Rule of Two classifications distinguish reads, lookups, actions, and inval
 	expect(policyOf("launch").rule({})).toEqual({ read: "none", acts: true });
 	expect(policyOf("screenshot").rule({})).toEqual({ read: "untrusted", acts: false });
 	expect(policyOf("ask_operator").rule({})).toEqual({ read: "none", acts: false });
+	expect(policyOf("request_login").rule({})).toEqual({ read: "none", acts: false });
 	expect(policyOf("agent").rule({ action: "read" })).toEqual({ read: "untrusted", acts: false });
 	expect(policyOf("mail").rule({ action: "send" })).toEqual({ read: "none", acts: false });
 	expect(policyOf("mailbox").rule({ action: "search" })).toEqual({

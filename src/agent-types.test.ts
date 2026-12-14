@@ -26,13 +26,14 @@ describe("agent types", () => {
 		expect(types.get("computer")).toBe(COMPUTER_AGENT_TYPE);
 	});
 
-	test("the computer type carries the desktop tools and ask_operator", () => {
+	test("the computer type carries the desktop tools, ask_operator and request_login", () => {
 		expect(COMPUTER_AGENT_TYPE.tools).toEqual([
 			"inspect",
 			"act",
 			"launch",
 			"screenshot",
 			"ask_operator",
+			"request_login",
 		]);
 		expect(COMPUTER_AGENT_TYPE.systemPrompt).toContain("observation_id");
 		expect(COMPUTER_AGENT_TYPE.systemPrompt).toContain("ask_operator");

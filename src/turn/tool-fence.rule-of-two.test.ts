@@ -487,7 +487,7 @@ test("an unknown tool is refused on a clean chat by the real conservative policy
 	}
 });
 
-test("a computer child can observe once but marked act and launch are refused", async () => {
+test("a computer child can observe once; marked act and launch are refused, ask_operator and request_login run", async () => {
 	const h = setup();
 	try {
 		const tools = fenceTools({
@@ -524,6 +524,14 @@ test("a computer child can observe once but marked act and launch are refused", 
 						return { ok: true };
 					},
 				}),
+				request_login: defineTool({
+					description: "sign in",
+					input: z.object({}),
+					execute: () => {
+						h.effects.push("request_login");
+						return { outcome: "signed-in" };
+					},
+				}),
 			},
 			convId: "c",
 			epoch: 1,
@@ -540,7 +548,9 @@ test("a computer child can observe once but marked act and launch are refused", 
 			.toMatchObject({ error: expect.stringContaining("can't run in a chat that read outside content") });
 		expect(await execute(tools, "ask_operator", { question: "blocked?" }, "ask"))
 			.toMatchObject({ ok: true });
-		expect(h.effects).toEqual(["inspect", "ask_operator"]);
+		expect(await execute(tools, "request_login", {}, "login"))
+			.toMatchObject({ outcome: "signed-in" });
+		expect(h.effects).toEqual(["inspect", "ask_operator", "request_login"]);
 	} finally {
 		h.db.close();
 	}

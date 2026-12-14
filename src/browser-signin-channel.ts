@@ -1,4 +1,3 @@
-import { isIP } from "node:net";
 import { sleep, within } from "./timing.ts";
 import {
 	BrowserChannel,
@@ -82,9 +81,7 @@ function attrMap(values: string[] | undefined): AttributeMap | undefined {
 function loopback(hostname: string): boolean {
 	const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
 	if (host === "localhost" || host.endsWith(".localhost") || host === "::1") return true;
-	if (isIP(host) !== 4) return false;
-	const first = Number(host.split(".")[0]);
-	return first === 127;
+	return /^127(?:\.\d{1,3}){3}$/.test(host);
 }
 
 function securePage(url: URL): boolean {

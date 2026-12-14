@@ -191,6 +191,15 @@ function recordServerRequest(which: "A" | "B", requests: SeenRequest[], request:
 				},
 			}), { headers: { "Content-Type": "text/html" } });
 		}
+		if (which === "A" && url.pathname === "/post-form") {
+			return new Response('<!doctype html><title>post</title><form method="post" action="/post-307"><input name="user" value="throwaway-user"><input name="password" type="password" value="throwaway-password"></form>', { headers: { "Content-Type": "text/html" } });
+		}
+		if (which === "A" && url.pathname === "/post-307") {
+			return new Response(null, { status: 307, headers: { Location: `${serverB?.origin}/post-target` } });
+		}
+		if (which === "A" && url.pathname === "/timer-page") {
+			return new Response(`<!doctype html><title>timer</title><script>setTimeout(()=>{location.href=${JSON.stringify(`${serverB?.origin}/resumed-unarmed`)}},1500)</script>`, { headers: { "Content-Type": "text/html" } });
+		}
 		if (which === "A" && url.pathname === "/launch-meta") {
 			return new Response(`<!doctype html><head><meta http-equiv="refresh" content="0;url=${serverB?.origin}/meta-after-launch"></head><title>meta</title>`, { headers: { "Content-Type": "text/html" } });
 		}
@@ -1003,6 +1012,7 @@ describe.skipIf(!LIVE)("browser channel with JavaScript enabled", () => {
 		const followed = await waitFor("navigation after launch", () => a.requests.slice(followStartA).find((item) => item.url === "/after-launch"), 5000).then(() => true, () => false);
 		records.push({ vector: "next controller navigates a launched page", followed, requestsA: requestPathsAfter(a, followStartA) });
 		expect(followed).toBe(true);
+		await follower.send("Target.detachFromTarget", { sessionId: followSession });
 		follower.close();
 		await sleep(100);
 
@@ -1026,42 +1036,85 @@ describe.skipIf(!LIVE)("browser channel with JavaScript enabled", () => {
 			expect(b.accepts).toBe(acceptsB);
 		}
 
-		const trapUrl = `${a.origin}/trap-page`;
-		await launchBrowserTarget("contained", trapUrl, controller);
-		const dying = controller();
-		let trapPage: { targetId: string } | undefined;
-		for (let attempt = 0; attempt < 100 && trapPage === undefined; attempt += 1) {
-			trapPage = targetsShape.parse(await dying.send("Target.getTargets")).targetInfos
-				.find((target) => target.type === "page" && target.url === trapUrl);
-			if (trapPage === undefined) await sleep(50);
-		}
-		if (trapPage === undefined) throw new Error("trap page is missing");
-		const dyingSession = z.object({ sessionId: z.string() })
-			.parse(await dying.send("Target.attachToTarget", { targetId: trapPage.targetId, flatten: true })).sessionId;
-		await dying.send("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" }] }, dyingSession);
-		let trapPaused = false;
-		dying.onEvent((event) => {
-			if (event.method === "Fetch.requestPaused" && event.sessionId === dyingSession) trapPaused = true;
+		const deadController = async (
+			name: string,
+			arm: boolean,
+			path: string,
+			drive: (channel: BrowserChannel, sessionId: string, waitPause: (suffix: string) => Promise<{ requestId: string; method: string }>) => Promise<void>,
+		): Promise<void> => {
+			const dying = controller();
+			const pausesSeen: Array<{ requestId: string; url: string; method: string }> = [];
+			let pageSession = "";
+			let pageTarget = "";
+			const pageSessions = new Map<string, string>();
+			dying.onEvent((event) => {
+				if (event.method === "Fetch.requestPaused") {
+					const paused = z.object({ requestId: z.string(), request: z.object({ url: z.string(), method: z.string() }) }).safeParse(event.params);
+					if (paused.success) pausesSeen.push({ requestId: paused.data.requestId, url: paused.data.request.url, method: paused.data.request.method });
+				}
+				if (event.method === "Target.attachedToTarget") {
+					const attached = z.object({ sessionId: z.string(), targetInfo: z.object({ targetId: z.string(), type: z.string() }).passthrough() }).safeParse(event.params);
+					if (attached.success && attached.data.targetInfo.type === "page") pageSessions.set(attached.data.targetInfo.targetId, attached.data.sessionId);
+				}
+			});
+			await dying.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
+			pageTarget = z.object({ targetId: z.string() }).parse(await dying.send("Target.createTarget", { url: "about:blank" })).targetId;
+			for (let attempt = 0; attempt < 100 && pageSession === ""; attempt += 1) {
+				pageSession = pageSessions.get(pageTarget) ?? "";
+				if (pageSession === "") await sleep(20);
+			}
+			if (pageSession === "") throw new Error(`${name}: page did not auto-attach`);
+			if (arm) await dying.send("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" }] }, pageSession);
+			await dying.send("Page.enable", {}, pageSession);
+			await dying.send("Runtime.runIfWaitingForDebugger", {}, pageSession);
+			const waitPause = async (suffix: string): Promise<{ requestId: string; method: string }> => {
+				for (let attempt = 0; attempt < 150; attempt += 1) {
+					const found = pausesSeen.find((item) => item.url.endsWith(suffix));
+					if (found !== undefined) return found;
+					await sleep(20);
+				}
+				throw new Error(`${name}: no pause for ${suffix}`);
+			};
+			const loadsBefore = a.requests.length;
+			void dying.send("Page.navigate", { url: `${a.origin}${path}` }, pageSession).catch(() => undefined);
+			if (arm) {
+				const first = await waitPause(path);
+				await dying.send("Fetch.continueRequest", { requestId: first.requestId }, pageSession);
+			}
+			await waitFor(`${name} page`, () => a.requests.slice(loadsBefore).find((item) => item.url === path), 5000);
+			await sleep(300);
+			const startB = requestIndex(b);
+			const acceptsB = b.accepts;
+			await drive(dying, pageSession, waitPause);
+			dying.close();
+			await sleep(2500);
+			const checker = controller();
+			const pages = targetsShape.parse(await checker.send("Target.getTargets")).targetInfos;
+			checker.close();
+			await sleep(100);
+			const row = { vector: `controller dies: ${name}`, requestsB: requestPathsAfter(b, startB), newTcpB: b.accepts - acceptsB, pageClosed: !pages.some((target) => target.targetId === pageTarget) };
+			records.push(row);
+			expect(row.requestsB, JSON.stringify(row)).toEqual([]);
+			expect(row.newTcpB, JSON.stringify(row)).toBe(0);
+			expect(row.pageClosed, JSON.stringify(row)).toBe(true);
+		};
+		await deadController("paused GET to B", true, "/trap-page", async (dying, sessionId, waitPause) => {
+			await dying.send("Runtime.evaluate", { expression: `location.href = ${JSON.stringify(`${b.origin}/trapped`)}` }, sessionId);
+			await waitPause("/trapped");
 		});
-		const trapStartB = requestIndex(b);
-		const trapAcceptsB = b.accepts;
-		await dying.send("Runtime.evaluate", { expression: `location.href = ${JSON.stringify(`${b.origin}/trapped`)}` }, dyingSession);
-		for (let attempt = 0; attempt < 100 && !trapPaused; attempt += 1) await sleep(20);
-		dying.close();
-		await sleep(1500);
-		const trapRequestsB = requestPathsAfter(b, trapStartB);
-		const rescuer = controller();
-		const rescueSession = z.object({ sessionId: z.string() })
-			.parse(await rescuer.send("Target.attachToTarget", { targetId: trapPage.targetId, flatten: true })).sessionId;
-		const rescueStartA = requestIndex(a);
-		await rescuer.send("Runtime.evaluate", { expression: `location.href = ${JSON.stringify(`${a.origin}/after-dead-controller`)}` }, rescueSession);
-		const rescued = await waitFor("navigation after a dead controller", () => a.requests.slice(rescueStartA).find((item) => item.url === "/after-dead-controller"), 5000).then(() => true, () => false);
-		rescuer.close();
-		records.push({ vector: "controller dies with a paused document request", trapPaused, requestsB: trapRequestsB, newTcpB: b.accepts - trapAcceptsB, rescued });
-		expect(trapPaused).toBe(true);
-		expect(trapRequestsB).toEqual([]);
-		expect(b.accepts).toBe(trapAcceptsB);
-		expect(rescued).toBe(true);
+		await deadController("paused credential POST redirected to B", true, "/post-form", async (dying, sessionId, waitPause) => {
+			await dying.send("Runtime.evaluate", { expression: "document.forms[0].submit()" }, sessionId);
+			const post = await waitPause("/post-307");
+			await dying.send("Fetch.continueRequest", { requestId: post.requestId }, sessionId);
+			const hop = await waitPause("/post-target");
+			expect(hop.method).toBe("POST");
+		});
+		await deadController("resumed page never armed, timer to B", false, "/timer-page", async () => {});
+		const afterDeathStartA = requestIndex(a);
+		await launchBrowserTarget("contained", `${a.origin}/after-dead-controllers`, controller);
+		const afterDeath = requestPathsAfter(a, afterDeathStartA);
+		records.push({ vector: "launch works after dead controllers", requestsA: afterDeath });
+		expect(afterDeath).toContain("GET /after-dead-controllers");
 		const checkpointNetwork = command(["sh", "-c", "ip -brief address; printf '\\n'; ip route"]);
 		evidence["networkNamespace"] = checkpointNetwork.stdout;
 		evidence["namespaceInterfaces"] = namespaceInterfaces(readFileSync("/proc/self/net/dev", "utf8"));

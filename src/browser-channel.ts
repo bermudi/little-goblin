@@ -105,6 +105,7 @@ export type RequestBound = {
 	isTopLevelPage(sessionId: string): boolean;
 	onDecision(listener: (outcome: BoundOutcome) => void): () => void;
 	close(): void;
+	release(): Promise<void>;
 	ready: Promise<boolean>;
 };
 export type FormBinding = {
@@ -353,6 +354,7 @@ export function armRequestBound(
 	};
 	let active = true;
 	const armedTargets = new Map<string, { targetType: string; topFrameId?: string }>();
+	const attachedSessions = new Set<string>();
 	for (const target of initialTargets) {
 		armedTargets.set(target.sessionId, { targetType: target.targetType, topFrameId: target.topFrameId });
 	}
@@ -409,6 +411,7 @@ export function armRequestBound(
 				});
 				return;
 			}
+			attachedSessions.add(sessionId);
 			const pageTarget = targetInfo.type === "page" || targetInfo.type === "iframe";
 			const workerTarget = ["worker", "service_worker", "shared_worker"].includes(targetInfo.type);
 			void (async () => {
@@ -564,6 +567,22 @@ export function armRequestBound(
 			return () => decisionListeners.delete(listener);
 		},
 		close() { unsubscribe(); active = false; bound = { exact: [] }; decisionListeners.clear(); },
+		async release() {
+			const sessions = [...new Set([...armedTargets.keys(), ...attachedSessions])];
+			const step = async (send: () => Promise<unknown>): Promise<void> => {
+				await within(send().catch(() => undefined), 2_000);
+			};
+			await Promise.all(sessions.map((sessionId) => step(() => channel.send("Fetch.enable", {
+				patterns: [{ urlPattern: "goblin-released:*", requestStage: "Request" }],
+			}, sessionId))));
+			await Promise.all(sessions.map((sessionId) => step(() => channel.send("Target.detachFromTarget", { sessionId }))));
+			await step(() => channel.send("Target.setAutoAttach", { autoAttach: false, waitForDebuggerOnStart: false, flatten: true }));
+			await step(() => channel.send("Target.setDiscoverTargets", { discover: false }));
+			unsubscribe();
+			active = false;
+			bound = { exact: [] };
+			decisionListeners.clear();
+		},
 	};
 }
 
@@ -637,7 +656,7 @@ export async function launchBrowserTarget(
 		}
 	} finally {
 		stopWatching();
-		guard.close();
+		await guard.release();
 		channel.close();
 	}
 }

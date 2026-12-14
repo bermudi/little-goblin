@@ -244,3 +244,46 @@ esac`);
 	expect(env.logs().join(" ")).not.toContain("throwaway-password");
 	expect(env.logs().join(" ")).not.toContain("throwaway-user");
 });
+
+test("listLogins renews an ended task session before listing; real Proton Pass unverified", async () => {
+	using env = rig();
+	mkdirSync(env.session, { mode: 0o700 });
+	env.end();
+	env.cli(`PATH=/usr/bin:/bin
+if [ -f "${env.session}/.ended" ]; then exit 14; fi
+case "$*" in
+  "info --output json") printf '%s' '{"personal_access_token_name":"[Agent] goblin-dev"}';;
+  "item list --filter-type login --output json") printf '%s' '[{"share_id":"${fakeTaskShare}","id":"login-item-123456","title":"Example","username":"throwaway-user","urls":["https://example.test/login"],"has_totp":true}]';;
+esac`);
+	env.keys(`PATH=/usr/bin:/bin
+echo "argv:$*" >> "${env.keysLog}"
+rm -f "${env.session}/.ended"
+exit 0`);
+	expect(await env.pass.listLogins()).toEqual([{
+		ref: `pass://${fakeTaskShare}/login-item-123456`,
+		title: "Example",
+		username: "throwaway-user",
+		urls: ["https://example.test/login"],
+		hasTotp: true,
+	}]);
+	expect(readFileSync(env.keysLog, "utf8")).toContain("argv:login goblin-task");
+});
+
+test("listLogins throws on command failure, invalid JSON or a bad shape, and returns [] for an empty vault; real Proton Pass unverified", async () => {
+	using env = rig();
+	mkdirSync(env.session, { mode: 0o700 });
+	const info = `case "$*" in
+  "info --output json") printf '%s' '{"personal_access_token_name":"[Agent] goblin-dev"}';;
+`;
+	env.cli(`${info}  *) exit 3;;\nesac`);
+	await expect(env.pass.listLogins()).rejects.toThrow();
+	expect(env.logs()).toContainEqual(expect.objectContaining({ operation: "list", reason: "nonzero-exit", exitCode: 3 }));
+	env.cli(`${info}  *) printf '%s' 'not-json';;\nesac`);
+	await expect(env.pass.listLogins()).rejects.toThrow();
+	expect(env.logs()).toContainEqual(expect.objectContaining({ operation: "list", reason: "invalid-json" }));
+	env.cli(`${info}  *) printf '%s' '{"items":"bad"}';;\nesac`);
+	await expect(env.pass.listLogins()).rejects.toThrow();
+	expect(env.logs()).toContainEqual(expect.objectContaining({ operation: "list", reason: "invalid-login-list" }));
+	env.cli(`${info}  *) printf '%s' '[]';;\nesac`);
+	expect(await env.pass.listLogins()).toEqual([]);
+});

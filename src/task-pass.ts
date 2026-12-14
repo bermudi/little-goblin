@@ -184,17 +184,17 @@ export function makeTaskPass(stateDir: string): TaskPass {
 		}
 		return loginFlight;
 	}
-	function sessionStat(): Stats | null {
+	function sessionStat(operation: "prepare" | "list"): Stats | null {
 		try {
 			return lstatSync(sessionDir);
 		} catch (error) {
-			if (errnoCode(error) !== "ENOENT") return failed("prepare", "session-stat-failed", { code: errnoCode(error) });
+			if (errnoCode(error) !== "ENOENT") return failed(operation, "session-stat-failed", { code: errnoCode(error) });
 		}
 		try {
 			mkdirSync(sessionDir, { recursive: true, mode: 0o700 });
 			return lstatSync(sessionDir);
 		} catch (error) {
-			return failed("prepare", "session-create-failed", { code: errnoCode(error) });
+			return failed(operation, "session-create-failed", { code: errnoCode(error) });
 		}
 	}
 	async function infoCheck(): Promise<"ok" | "renew" | "fail"> {
@@ -213,23 +213,23 @@ export function makeTaskPass(stateDir: string): TaskPass {
 		}
 		return "ok";
 	}
-	async function ensureSession(shareId: string): Promise<boolean> {
-		if (!passId.safeParse(shareId).success) {
-			failed("prepare", "invalid-share-id");
+	async function ensureSession(shareId: string | undefined, operation: "prepare" | "list" = "prepare"): Promise<boolean> {
+		if (shareId !== undefined && !passId.safeParse(shareId).success) {
+			failed(operation, "invalid-share-id");
 			return false;
 		}
-		const session = sessionStat();
+		const session = sessionStat(operation);
 		if (session === null) return false;
 		if (!session.isDirectory()) {
-			failed("prepare", "session-not-directory");
+			failed(operation, "session-not-directory");
 			return false;
 		}
 		if (session.uid !== process.getuid?.()) {
-			failed("prepare", "session-owner-mismatch");
+			failed(operation, "session-owner-mismatch");
 			return false;
 		}
 		if ((session.mode & 0o077) !== 0) {
-			failed("prepare", "session-not-private");
+			failed(operation, "session-not-private");
 			return false;
 		}
 		const check = await infoCheck();
@@ -255,19 +255,20 @@ export function makeTaskPass(stateDir: string): TaskPass {
 		return value === "" ? null : value;
 	}
 	async function listLogins(): Promise<TaskPassLogin[]> {
+		if (!(await ensureSession(undefined, "list"))) throw new Error("task Pass session is not available");
 		const result = await run("list", ["item", "list", "--filter-type", "login", "--output", "json"]);
-		if ("failure" in result) return [];
+		if ("failure" in result) throw new Error(`task Pass login list failed: ${result.failure}`);
 		let raw: unknown;
 		try {
 			raw = JSON.parse(result.output);
 		} catch {
 			failed("list", "invalid-json");
-			return [];
+			throw new Error("task Pass login list is not valid JSON");
 		}
 		const parsed = loginItemList.safeParse(raw);
 		if (!parsed.success) {
 			failed("list", "invalid-login-list");
-			return [];
+			throw new Error("task Pass login list has an invalid shape");
 		}
 		const items = Array.isArray(parsed.data) ? parsed.data : parsed.data.items;
 		const logins: TaskPassLogin[] = [];

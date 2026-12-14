@@ -92,7 +92,7 @@ export interface AppChannelDeps {
 	posts: Pick<Posts, "recent">;
 	asks?: Pick<Asks, "openForAttention" | "close">;
 	taskSecrets?: Pick<TaskSecrets, "attention" | "status" | "dismiss" | "submit">;
-	browserSignins?: Pick<BrowserSignins, "attention" | "getForChild" | "status" | "decide">;
+	browserSignins?: Pick<BrowserSignins, "attention" | "updates" | "getForChild" | "status" | "decide">;
 	agents?: Pick<AgentChildren, "stop">;
 	auth: Pick<AuthStore, "resolve">;
 	configRef: ConfigRef;

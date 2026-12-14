@@ -47,13 +47,28 @@ function card(over: Partial<AppBrowserSigninResponse> = {}): AppBrowserSigninRes
 	};
 }
 
-function serve(handler: (call: Call) => Response, attention: unknown[] = [signinItem()]): Call[] {
+function update(state: AppBrowserSigninResponse["state"], version: string) {
+	return {
+		parentConversationId: "app/chat-1017",
+		desktop: "shop",
+		childConversationId: "app/agent-01",
+		state,
+		version,
+	};
+}
+
+function serve(
+	handler: (call: Call) => Response,
+	attention: unknown[] = [signinItem()],
+	updates: unknown[] = [],
+): Call[] {
 	const calls: Call[] = [];
 	oldFetch ??= globalThis.fetch;
 	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 		const call = { method: init?.method ?? "GET", url: String(input), body: String(init?.body ?? "") };
 		calls.push(call);
 		if (call.url.startsWith("/api/app/attention")) return Response.json({ items: attention, unavailable: [] });
+		if (call.url === "/api/app/browser-signins") return Response.json({ updates });
 		return handler(call);
 	}) as unknown as typeof fetch;
 	return calls;
@@ -159,7 +174,7 @@ test("the private form resets when the card request changes", async () => {
 	expect(checkbox()?.getAttribute("aria-checked")).toBe("true");
 	current = card({ id: "request-b", pageOrigin: "https://b.test" });
 	await act(async () => {
-		store.update("attention", () => ({ items: [signinItem("request-b")], unavailable: [] }));
+		store.update("browser-signins", () => ({ updates: [update("open", "request-b")] }));
 	});
 	await settle(() => container.textContent?.includes("https://b.test") === true);
 	expect(calls.filter((call) => call.url.startsWith("/api/app/browser-signins/")).length).toBeGreaterThanOrEqual(2);
@@ -188,6 +203,52 @@ test("the private form resets after a submit", async () => {
 	expect(container.querySelector<HTMLInputElement>('.browser-signin-form input[name="username"]')?.value ?? "").toBe("");
 	expect(container.querySelector<HTMLInputElement>('.browser-signin-form input[type="password"]')?.value ?? "").toBe("");
 	expect(container.querySelector<HTMLButtonElement>(".browser-signin-save [role='checkbox']")?.getAttribute("aria-checked") ?? null).toBeNull();
+});
+
+test("a request that goes terminal before the card's first fetch shows its saved result", async () => {
+	let terminal = false;
+	const calls = serve((call) => {
+		if (call.url.startsWith("/api/app/browser-signins/")) {
+			return terminal
+				? Response.json(card({ state: "submitted", saved: "saved" }))
+				: Response.json({ error: "Sign-in request not found." }, { status: 404 });
+		}
+		return Response.json({});
+	}, []);
+	const store = await mount(renderSignin());
+	await settle(() => calls.some((call) => call.url.startsWith("/api/app/browser-signins/")));
+	await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+	expect(container.querySelector(".browser-signin-card")).toBeNull();
+	terminal = true;
+	await act(async () => {
+		store.update("browser-signins", () => ({ updates: [update("submitted", "v1")] }));
+	});
+	await settle(() => container.querySelector(".browser-signin-card") !== null);
+	const text = container.querySelector(".browser-signin-card")?.textContent;
+	expect(text).toContain("Submitted. Goblin checks the page to see if the sign-in worked.");
+	expect(text).toContain("Saved to Proton Pass.");
+});
+
+test("a handover before the card's first fetch shows its reason", async () => {
+	let terminal = false;
+	const calls = serve((call) => {
+		if (call.url.startsWith("/api/app/browser-signins/")) {
+			return terminal
+				? Response.json(card({ state: "handover", reason: "saved logins could not be listed" }))
+				: Response.json({ error: "Sign-in request not found." }, { status: 404 });
+		}
+		return Response.json({});
+	}, []);
+	const store = await mount(renderSignin());
+	await settle(() => calls.some((call) => call.url.startsWith("/api/app/browser-signins/")));
+	await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+	expect(container.querySelector(".browser-signin-card")).toBeNull();
+	terminal = true;
+	await act(async () => {
+		store.update("browser-signins", () => ({ updates: [update("handover", "v1")] }));
+	});
+	await settle(() => container.querySelector(".browser-signin-card") !== null);
+	expect(container.querySelector(".browser-signin-card")?.textContent).toContain("Sign-in stopped: saved logins could not be listed.");
 });
 
 test("a non-404 failure on the first fetch shows the load error", async () => {

@@ -198,6 +198,7 @@ function rig(
 		leaseExpiresAt?: () => number;
 		shareId?: () => string | undefined;
 		createLogin?: (input: Parameters<TaskPass["createLogin"]>[0]) => Promise<string | null>;
+		listLogins?: TaskPass["listLogins"];
 		childStatus?: () => string;
 	} = {},
 ) {
@@ -221,6 +222,7 @@ function rig(
 	const pass: TaskPass = {
 		async prepare() { return null; },
 		async listLogins() {
+			if (options.listLogins !== undefined) return await options.listLogins();
 			return [
 				{ ref: itemRef, title: "Example login", username: "throwaway-user", urls: ["https://accounts.example.test/profile"], hasTotp: true },
 				{ ref: "pass://share-1017/item-other", title: "Sibling", username: "other-user", urls: ["https://sub.accounts.example.test/"], hasTotp: false },
@@ -493,6 +495,72 @@ test("a manual login without save requested has no Pass save outcome", async () 
 	expect(updated.saved).toBeNull();
 	expect(app.calls).not.toContain("create-login");
 	await resultPromise;
+	app.channel.close();
+	app.db.close();
+});
+
+test("updates announce sign-in states with no private values", async () => {
+	const app = rig(() => documentUrl, {
+		shareId: () => "share-1017-vault-01",
+		createLogin: async () => "pass://share-1017-vault-01/item-1017",
+	});
+	const resultPromise = app.service.request(childId, "desk-1017");
+	for (let attempt = 0; attempt < 30 && app.service.attention().length === 0; attempt += 1) await Bun.sleep(0);
+	const open = app.service.updates();
+	expect(open).toEqual([{
+		parentConversationId: parentId,
+		desktop: "desk-1017",
+		childConversationId: childId,
+		state: "open",
+		version: expect.any(String),
+	}]);
+	const card = app.service.getForChild(parentId, childId);
+	if (card === null) throw new Error("private sign-in card was not created");
+	const updated = returnedCard(await app.service.decide(
+		{ id: card.id, parentConversationId: parentId, childConversationId: childId },
+		{ action: "manual", username: "throwaway-user", password: "throwaway-password", saveToPass: true },
+	));
+	expect(updated.state).toBe("submitted");
+	expect(updated.saved).toBe("saved");
+	const done = app.service.updates();
+	expect(done).toEqual([{
+		parentConversationId: parentId,
+		desktop: "desk-1017",
+		childConversationId: childId,
+		state: "submitted",
+		version: expect.any(String),
+	}]);
+	expect(done[0]?.version).not.toBe(open[0]?.version);
+	const serialized = JSON.stringify(done);
+	expect(serialized).not.toContain("throwaway-user");
+	expect(serialized).not.toContain("throwaway-password");
+	expect(serialized).not.toContain(documentUrl);
+	expect(serialized).not.toContain("Example login");
+	expect(await resultPromise).toEqual({ requestId: card.id, outcome: "submitted" });
+	app.channel.close();
+	app.db.close();
+});
+
+test("an immediate Pass-list handover is announced as an update", async () => {
+	const app = rig(() => documentUrl, {
+		listLogins: async () => {
+			throw new Error("pass-cli failed");
+		},
+	});
+	const result = await app.service.request(childId, "desk-1017");
+	expect(result).toEqual({
+		requestId: expect.any(String),
+		outcome: "handover",
+		reason: "saved logins could not be listed",
+	});
+	expect(app.service.updates()).toEqual([{
+		parentConversationId: parentId,
+		desktop: "desk-1017",
+		childConversationId: childId,
+		state: "handover",
+		version: expect.any(String),
+	}]);
+	expect(JSON.stringify(app.service.updates())).not.toContain("throwaway-user");
 	app.channel.close();
 	app.db.close();
 });

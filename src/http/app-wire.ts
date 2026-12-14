@@ -629,6 +629,14 @@ export type AppBrowserSigninResponse = {
 	reason: string | null;
 	saved: "saved" | "failed" | null;
 };
+export type AppBrowserSigninUpdate = {
+	parentConversationId: string;
+	desktop: string;
+	childConversationId: string;
+	state: BrowserSigninState;
+	version: string;
+};
+export type AppBrowserSigninUpdatesResponse = { updates: AppBrowserSigninUpdate[] };
 export type AppBrowserSigninWrongChat = { code: "other-chat"; error: string };
 export type AppAttentionTarget =
 	| { kind: "page"; page: AppAttentionPage; skill?: string }

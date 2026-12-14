@@ -23,6 +23,7 @@ function rig(value: BrowserSigninCard = card) {
 	let received: unknown;
 	const owner: NonNullable<AppChannelDeps["browserSignins"]> = {
 		attention: () => [],
+		updates: () => [],
 		getForChild: () => value,
 		status: () => "open",
 		async decide(_scope, input) {
@@ -72,6 +73,26 @@ test("card action requires JSON and refuses extra fields", async () => {
 	}), url, fixture.owner);
 	expect(extra?.status).toBe(422);
 	expect(fixture.received()).toBeUndefined();
+});
+
+test("the update topic lists only routing fields and a version", async () => {
+	const update = {
+		parentConversationId: "app/chat-1017",
+		desktop: "shop",
+		childConversationId: "app/child-1017",
+		state: "handover" as const,
+		version: "v1",
+	};
+	const owner: NonNullable<AppChannelDeps["browserSignins"]> = {
+		...rig().owner,
+		updates: () => [update],
+	};
+	const url = new URL("http://localhost/api/app/browser-signins");
+	const response = await handleBrowserSigninRoute(new Request(url.href), url, owner);
+	expect(response?.status).toBe(200);
+	expect(await response?.json()).toEqual({ updates: [update] });
+	expect(response?.headers.get("cache-control")).toBe("no-store");
+	expect(response?.headers.get("x-goblin-version")).toBeTruthy();
 });
 
 test("card response carries the Pass save outcome", async () => {

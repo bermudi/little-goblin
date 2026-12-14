@@ -4,8 +4,9 @@ import { taskSecretMaxLength, taskSecretRequestId } from "../task-secrets.ts";
 import type { BrowserSigninCard } from "../browser-signins.ts";
 import { jsonBodyRefusal, NO_STORE } from "./app-shared.ts";
 import type { AppChannelDeps } from "./app-shared.ts";
-import type { AppBrowserSigninResponse, AppBrowserSigninWrongChat } from "./app-wire.ts";
+import type { AppBrowserSigninResponse, AppBrowserSigninUpdatesResponse, AppBrowserSigninWrongChat } from "./app-wire.ts";
 import { readBodyCapped } from "./check.ts";
+import { versionedJson } from "./live-version.ts";
 
 const route = /^\/api\/app\/browser-signins\/([^/]+)(?:\/([^/]+))?$/;
 const input = z.discriminatedUnion("action", [
@@ -36,11 +37,19 @@ function error(status: number, message: string): Response {
 	return Response.json({ error: message }, { status, headers: NO_STORE });
 }
 
+export function browserSigninUpdatesBody(owner: AppChannelDeps["browserSignins"]): AppBrowserSigninUpdatesResponse {
+	return { updates: owner?.updates() ?? [] };
+}
+
 export async function handleBrowserSigninRoute(
 	req: Request,
 	url: URL,
 	owner: AppChannelDeps["browserSignins"],
 ): Promise<Response | null> {
+	if (url.pathname === "/api/app/browser-signins") {
+		if (req.method !== "GET") return error(405, "Method not allowed.");
+		return versionedJson(browserSigninUpdatesBody(owner));
+	}
 	const match = route.exec(url.pathname);
 	if (match === null) return null;
 	if (owner === undefined) return error(503, "Browser sign-in is not available.");

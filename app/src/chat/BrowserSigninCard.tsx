@@ -16,7 +16,7 @@ export function BrowserSigninCard({
 	parentConversationId: string | null;
 	childConversationId: string | null;
 }) {
-	const live = useLive("attention");
+	const live = useLive("browser-signins");
 	const [card, setCard] = useState<AppBrowserSigninResponse | null>(null);
 	const [username, setUsername] = useState("");
 	const [password, setPassword] = useState("");
@@ -25,12 +25,11 @@ export function BrowserSigninCard({
 	const [error, setError] = useState<string | null>(null);
 	const usernameInput = useRef<HTMLInputElement>(null);
 	const passwordInput = useRef<HTMLInputElement>(null);
-	const attentionItem = live.data?.items.find((item) =>
-		item.kind === "browser-signin" &&
-		item.conversationId === parentConversationId &&
+	const update = live.data?.updates.find((item) =>
+		item.parentConversationId === parentConversationId &&
 		item.childConversationId === childConversationId,
 	);
-	const attentionVersion = attentionItem === undefined ? undefined : `${attentionItem.id}:${attentionItem.detail}`;
+	const updateVersion = update?.version;
 
 	useEffect(() => {
 		if (parentConversationId === null || childConversationId === null) return;
@@ -47,7 +46,7 @@ export function BrowserSigninCard({
 			},
 		);
 		return () => controller.abort();
-	}, [token, parentConversationId, childConversationId, attentionVersion]);
+	}, [token, parentConversationId, childConversationId, updateVersion]);
 
 	useEffect(() => {
 		setUsername("");

@@ -30,10 +30,9 @@ export function DesktopCard({
 	child,
 }: { token: string | null; origin: string; parentConversationId: string | null } & DesktopTarget) {
 	const pane = useDesktopPane();
-	const attention = useLive("attention");
-	const signinChild = child ?? attention.data?.items.find((item) =>
-		item.kind === "browser-signin" &&
-		item.conversationId === parentConversationId &&
+	const signins = useLive("browser-signins");
+	const signinChild = child ?? signins.data?.updates.find((item) =>
+		item.parentConversationId === parentConversationId &&
 		item.desktop === desktop,
 	)?.childConversationId ?? null;
 	const { view } = useDesktopStatus(token, { desktop, child }, pane?.revision ?? 0);

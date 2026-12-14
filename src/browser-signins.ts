@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { channelOf } from "./conversation-address.ts";
 import type { ConversationStore } from "./conversation.ts";
@@ -78,6 +78,13 @@ export type BrowserSigninCard = {
 	candidates: Array<{ id: string; title: string; username: string; hasTotp: boolean }>;
 	reason: string | null;
 	saved: "saved" | "failed" | null;
+};
+export type BrowserSigninUpdate = {
+	parentConversationId: string;
+	desktop: string;
+	childConversationId: string;
+	state: BrowserSigninState;
+	version: string;
 };
 export type BrowserSigninInput = z.infer<typeof inputBody>;
 export type BrowserSigninDeps = {
@@ -179,6 +186,12 @@ function readCandidates(raw: string): Candidate[] {
 
 function safeReason(reason: string): string {
 	return reason.slice(0, 160);
+}
+
+function updateVersion(row: z.infer<typeof requestRow>): string {
+	const hash = createHash("sha256");
+	hash.update(JSON.stringify([row.id, row.state, row.stage, row.saved, row.reason]));
+	return hash.digest("hex").slice(0, 16);
 }
 
 export function makeBrowserSignins(deps: BrowserSigninDeps) {
@@ -538,6 +551,31 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		return cardFor(row);
 	}
 
+	function updates(): BrowserSigninUpdate[] {
+		const rows = z.array(requestRow).parse(db.query(
+			"SELECT * FROM browser_signin_requests ORDER BY created_at, rowid",
+		).all());
+		const latest = new Map<string, z.infer<typeof requestRow>>();
+		for (const row of rows) {
+			latest.set(`${row.parent_conversation_id}\u0000${row.child_conversation_id}`, row);
+		}
+		const listed: BrowserSigninUpdate[] = [];
+		for (const row of latest.values()) {
+			if (authority(row.child_conversation_id, row.parent_conversation_id, row.desktop) === null) {
+				retireStale(row);
+				continue;
+			}
+			listed.push({
+				parentConversationId: row.parent_conversation_id,
+				desktop: row.desktop,
+				childConversationId: row.child_conversation_id,
+				state: row.state,
+				version: updateVersion(row),
+			});
+		}
+		return listed;
+	}
+
 	function attention(): Array<{
 		id: string;
 		parentConversationId: string;
@@ -759,6 +797,7 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		endTask,
 		claimGuard,
 		attention,
+		updates,
 		getForChild,
 		status,
 		async decide(scope: Scope, input: unknown, signal?: AbortSignal) {

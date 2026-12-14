@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { urlCarriesSecret } from "./browser-channel.ts";
 import type { BrowserChannel } from "./browser-channel.ts";
 import { sleep, within } from "./timing.ts";
 
@@ -6,12 +7,13 @@ const targetList = z.object({
 	targetInfos: z.array(z.object({
 		targetId: z.string().min(1),
 		type: z.string(),
+		url: z.string().optional(),
 	}).passthrough()),
 });
 const attached = z.object({ sessionId: z.string().min(1) });
 const frameTreeResult = z.object({
 	frameTree: z.object({
-		frame: z.object({ id: z.string().min(1), loaderId: z.string().optional() }).passthrough(),
+		frame: z.object({ id: z.string().min(1), loaderId: z.string().optional(), url: z.string().optional() }).passthrough(),
 	}).passthrough(),
 });
 type DomNode = {
@@ -126,6 +128,9 @@ async function checkTarget(
 	if (targetId === input.boundTargetId && tree.frameTree.frame.loaderId === input.boundLoaderId) {
 		return { clean: false, reason: "the page has not left the sign-in document" };
 	}
+	if (tree.frameTree.frame.url !== undefined && urlCarriesSecret(tree.frameTree.frame.url, input.filled.secrets)) {
+		return { clean: false, reason: "a page address still shows a filled secret" };
+	}
 	const document = documentResult.parse(await channel.send("DOM.getDocument", { depth: -1, pierce: true }, sessionId));
 	const scan = scanTree(document.root, tree.frameTree.frame.id);
 	if (scan.canvas) return { clean: false, reason: "the page draws on a canvas the check cannot read" };
@@ -152,6 +157,9 @@ export async function checkSigninPagesClean(channel: BrowserChannel, input: Sign
 	const targets = targetList.parse(await channel.send("Target.getTargets", {})).targetInfos
 		.filter((target) => CAPTURE_TARGETS.has(target.type));
 	for (const target of targets) {
+		if (target.url !== undefined && urlCarriesSecret(target.url, input.filled.secrets)) {
+			return { clean: false, reason: "a page address still shows a filled secret" };
+		}
 		let sessionId: string;
 		try {
 			sessionId = attached.parse(await channel.send("Target.attachToTarget", { targetId: target.targetId, flatten: true })).sessionId;

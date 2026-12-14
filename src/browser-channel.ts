@@ -757,7 +757,7 @@ function safeOrigin(value: string): string {
 	try { return new URL(value).origin; } catch { return "unknown"; }
 }
 
-function urlCarriesSecret(value: string, secrets: readonly string[]): boolean {
+export function urlCarriesSecret(value: string, secrets: readonly string[]): boolean {
 	let parsed: URL | undefined;
 	try {
 		parsed = new URL(value);

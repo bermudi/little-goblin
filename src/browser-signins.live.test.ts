@@ -115,6 +115,9 @@ function startFixture(which: "A" | "B"): Fixture {
 			if (url.pathname === "/fetch-login") {
 				return html(`<form id="login"><input name="user"><input name="password" type="password"><button>Sign in</button></form><p id="status"></p>${pixel}<script>document.querySelector("form").addEventListener("submit",async e=>{e.preventDefault();const r=await fetch("/auth",{method:"POST",body:new URLSearchParams(new FormData(e.currentTarget))});document.querySelector("#status").textContent=r.ok?"signed in":"refused"})</script>`);
 			}
+			if (url.pathname === "/get-login") {
+				return html(`<form method="get" action="/get-auth"><input name="user" type="text"><input name="password" type="password"><button type="submit">Sign in</button></form>${pixel}`);
+			}
 			if (url.pathname === "/auth" && request.method === "POST") {
 				const form = new URLSearchParams(body);
 				const user = form.get("user") ?? "";
@@ -594,6 +597,36 @@ describe.skipIf(!LIVE)("browser sign-in card, end to end in a contained Chromium
 		const posts = postsTo("/auth", start);
 		expect(posts).toHaveLength(1);
 		expect(new URLSearchParams(posts[0]?.body ?? "").get("password")).toBe(logins.fetch.password);
+	});
+
+	test("a native GET form hands over without sending the password in the address", async () => {
+		const start = fixture("A").requests.length;
+		const { card, result } = await openCard("/get-login");
+		const decided = await route(card.id, { action: "choose", candidateId: candidateId(card, logins.plain.title) });
+		expect(decided.card?.state).toBe("handover");
+		expect(decided.card?.reason).toBe("the form would send the password in the page address");
+		expect(await result).toEqual({
+			requestId: card.id,
+			outcome: "handover",
+			reason: "the form would send the password in the page address",
+		});
+		expect(fixture("A").requests.slice(start).some((request) => request.path === "/get-auth")).toBe(false);
+		const probe = connectChannel();
+		try {
+			const pages = await pageTargets(probe);
+			const page = pages[0];
+			expect(page).toBeDefined();
+			if (page !== undefined) {
+				const { sessionId } = attachResult.parse(await probe.send("Target.attachToTarget", { targetId: page.targetId, flatten: true }));
+				const location = evaluateResult.parse(await probe.send("Runtime.evaluate", { expression: "location.href", returnByValue: true }, sessionId));
+				await probe.send("Target.detachFromTarget", { sessionId });
+				expect(String(location.result.value)).not.toContain(logins.plain.password);
+			}
+		} finally {
+			await closeChannel(probe);
+		}
+		const gate = await currentService().captureGate(childId, desktopName);
+		expect(gate.ok ? "" : gate.reason).toContain("a page address still shows a filled secret");
 	});
 
 	test("a saved login with a one-time code asks again and submits the code to the reviewed code form", async () => {

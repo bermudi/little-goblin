@@ -23,6 +23,7 @@ import type { System1Client } from "../system1.ts";
 import type { openWindowCapture } from "../window-capture.ts";
 import type { MailApproval } from "../mail-approval.ts";
 import type { BotProposals } from "../bot-proposals.ts";
+import type { openActionRequests } from "../action-requests.ts";
 import type { ProgramApproval } from "../program-approval.ts";
 import type { ProgramOps } from "../program-ops.ts";
 import type { AppPush } from "../app-push.ts";
@@ -117,6 +118,7 @@ export interface AppChannelDeps {
 		program: Pick<ProgramApproval, "base" | "candidate" | "decide" | "pending">;
 		mail: Pick<MailApproval, "decide" | "pending">;
 		bot?: Pick<BotProposals, "approve" | "decline" | "pending">;
+		action?: ReturnType<typeof openActionRequests>;
 	};
 	programOps?: ProgramOps;
 	push?: AppPush;

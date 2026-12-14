@@ -32,6 +32,8 @@ const DEFIANCE_NOTE: Record<ForcedKind, string> = {
 		'A progress check stopped me as stuck before I wrote my answer — the work above is what I checked. Say "continue" and I\'ll pick up from there with a different approach.',
 	context:
 		'My context window filled up before I wrote my answer — the work above is what I checked. Say "continue" and I\'ll pick up from those findings.',
+	approval:
+		"An action is waiting for your approval in the app. Nothing ran. Approve or decline it there, then ask if you need more work.",
 };
 
 export type CompletedDone = { kind: "completed"; forced?: ForcedKind; fallback?: FallbackNote };

@@ -12,7 +12,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 )
@@ -112,6 +111,7 @@ func run(o options) error {
 		return err
 	}
 	defer cmdPipeR.Close()
+	defer replyPipeR.Close()
 	defer replyPipeW.Close()
 	profile := "/home/desk/.config/chromium"
 	if o.headless {
@@ -161,18 +161,50 @@ func run(o options) error {
 	signal.Notify(signals, syscall.SIGTERM, syscall.SIGINT)
 	defer signal.Stop(signals)
 
-	var active sync.WaitGroup
-	go serveConnections(listener, o.allowUID, cmdPipeW, replyPipeR, os.Stderr, &active)
+	proxy := newCDPProxy(cmdPipeW, os.Stderr)
+	browserRepliesDone := make(chan error, 1)
+	go func() { browserRepliesDone <- proxy.readBrowserReplies(replyPipeR) }()
+	connectionsDone := make(chan error, 1)
+	go func() {
+		connectionsDone <- serveConnections(listener, o.allowUID, proxy, os.Stderr)
+	}()
 	select {
 	case err := <-done:
 		_ = listener.Close()
-		active.Wait()
+		proxy.closeCurrent()
+		<-connectionsDone
 		_ = os.Remove(socketPath)
 		if err == nil {
 			return errors.New("Chromium exited successfully")
 		}
 		return fmt.Errorf("Chromium exited: %w", err)
+	case err := <-browserRepliesDone:
+		_ = listener.Close()
+		proxy.closeCurrent()
+		_ = browser.Process.Signal(syscall.SIGTERM)
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			_ = browser.Process.Kill()
+			<-done
+		}
+		<-connectionsDone
+		_ = os.Remove(socketPath)
+		return fmt.Errorf("Chromium reply pipe failed: %w", err)
+	case err := <-connectionsDone:
+		proxy.closeCurrent()
+		_ = browser.Process.Signal(syscall.SIGTERM)
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			_ = browser.Process.Kill()
+			<-done
+		}
+		_ = os.Remove(socketPath)
+		return fmt.Errorf("CDP controller listener stopped: %w", err)
 	case <-signals:
+		_ = listener.Close()
+		proxy.closeCurrent()
 		_ = browser.Process.Signal(syscall.SIGTERM)
 		var err error
 		select {
@@ -181,8 +213,7 @@ func run(o options) error {
 			_ = browser.Process.Kill()
 			err = <-done
 		}
-		_ = listener.Close()
-		active.Wait()
+		<-connectionsDone
 		_ = os.Remove(socketPath)
 		return fmt.Errorf("stopped: %w", err)
 	}
@@ -296,11 +327,11 @@ func validateChromiumPolicy(path string, expectedUID uint32) error {
 	return nil
 }
 
-func serveConnections(listener net.Listener, allowUID uint, toBrowser, fromBrowser *os.File, logger io.Writer, active *sync.WaitGroup) {
+func serveConnections(listener net.Listener, allowUID uint, proxy *cdpProxy, logger io.Writer) error {
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
-			return
+			return err
 		}
 		uc, ok := conn.(*net.UnixConn)
 		if !ok {
@@ -326,12 +357,7 @@ func serveConnections(listener net.Listener, allowUID uint, toBrowser, fromBrows
 			_ = conn.Close()
 			continue
 		}
-		active.Add(1)
-		go func() {
-			defer active.Done()
-			relay(conn, toBrowser, fromBrowser)
-		}()
-		active.Wait()
+		proxy.serveController(uc)
 	}
 }
 
@@ -345,18 +371,4 @@ func waitForSocket(path string, timeout time.Duration) error {
 		time.Sleep(100 * time.Millisecond)
 	}
 	return fmt.Errorf("timed out after %s waiting for %s", timeout, path)
-}
-
-func relay(conn net.Conn, toBrowser, fromBrowser *os.File) {
-	defer conn.Close()
-	done := make(chan struct{}, 2)
-	go func() {
-		_, _ = io.Copy(toBrowser, conn)
-		done <- struct{}{}
-	}()
-	go func() {
-		_, _ = io.Copy(conn, fromBrowser)
-		done <- struct{}{}
-	}()
-	<-done
 }

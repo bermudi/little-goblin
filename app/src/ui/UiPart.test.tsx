@@ -44,6 +44,23 @@ describe("UiPart (static markup)", () => {
 		}
 	});
 
+	test("pending and refused outputs render as generic tool rows, not live controls", () => {
+		for (const output of [{ pending: 9 }, { error: "approval unavailable" }]) {
+			const html = renderToStaticMarkup(
+				<UiPart
+					part={uiPart({
+						state: "output-available",
+						input: { root: "pick", elements: pick("pick") },
+						output,
+					})}
+				/>,
+			);
+			expect(html).toContain("tool-run");
+			expect(html).not.toContain("ui-choice");
+			expect(html).not.toContain("ui-form");
+		}
+	});
+
 	test("a deeply nested spec renders tabs > columns > steps", () => {
 		const input = {
 			root: "s",

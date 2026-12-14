@@ -19,10 +19,18 @@ if [ "$(id -u)" = "0" ] && [ "${DESK_USER}" != "root" ]; then
 	chown -R "${DESK_USER}:${DESK_USER}" "${DESK_HOME}/.runtime"
 	chmod 700 "${DESK_HOME}/.runtime"
 	/usr/local/bin/goblin-cdp-launcher &
-	exec setpriv --reuid="${DESK_USER}" --regid="${DESK_USER}" --clear-groups \
+	launcher_pid=$!
+	setpriv --reuid="${DESK_USER}" --regid="${DESK_USER}" --clear-groups \
 		--reset-env \
 		env HOME="${DESK_HOME}" XDG_RUNTIME_DIR="${DESK_HOME}/.runtime" \
-			"$0"
+			"$0" &
+	session_pid=$!
+	if wait "${launcher_pid}"; then
+		exit 1
+	fi
+	kill "${session_pid}" 2>/dev/null || true
+	wait "${session_pid}" 2>/dev/null || true
+	exit 1
 fi
 
 # dbus session bus at a fixed path (not dbus-launch's random one, so

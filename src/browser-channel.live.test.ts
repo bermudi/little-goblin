@@ -9,7 +9,18 @@ import { createSocket, type Socket as DgramSocket } from "node:dgram";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BrowserChannel, armRequestBound, fillAndSubmit, fillAndSubmitOneField, type BrowserEvent, type BrowserTransport, type BoundRequest, type FormBinding, type OneFieldFormBinding } from "./browser-channel.ts";
+import {
+	BrowserChannel,
+	armRequestBound,
+	fillAndSubmit,
+	fillAndSubmitOneField,
+	reviewForm,
+	reviewOneFieldForm,
+	type BrowserEvent,
+	type BrowserTransport,
+	type BoundRequest,
+	type FormBinding,
+} from "./browser-channel.ts";
 import { sleep } from "./timing.ts";
 import { z } from "zod";
 
@@ -128,7 +139,9 @@ function recordServerRequest(which: "A" | "B", requests: SeenRequest[], request:
 			const variant = url.searchParams.get("variant");
 			const action = variant === "changed-action" ? `${serverB?.origin}/auth` : "/auth";
 			const extra = variant === "extra-field" ? '<input type="hidden" name="extra" value="unreviewed">' : "";
-			return new Response(`<!doctype html><title>login</title><link rel="stylesheet" href="/login.css"><form method="post" action="${action}"><input name="user" type="text"><input name="password" type="password">${extra}<button id="submit" type="submit">Sign in</button></form>`, {
+			const base = variant === "base-href" ? '<base href="/base/">' : variant === "base-target" ? '<base target="_blank">' : "";
+			const select = variant === "select" ? '<select name="region"><option value="work">Work</option></select>' : "";
+			return new Response(`<!doctype html><head><link rel="icon" href="data:,"><title>login</title><link rel="stylesheet" href="/login.css">${base}</head><form method="post" action="${action}"><input name="user" type="text"><input name="password" type="password">${select}${extra}<button id="submit" type="submit">Sign in</button></form>`, {
 				headers: { "Content-Type": "text/html" },
 			});
 		}
@@ -144,12 +157,12 @@ function recordServerRequest(which: "A" | "B", requests: SeenRequest[], request:
 				? '<input name="outside" type="hidden" value="x" form="login">'
 				: "";
 			const redirect = variant === "navigate-before-click"
-				? '<meta http-equiv="refresh" content="0.5;url=/form-guard-after">'
+				? '<meta http-equiv="refresh" content="2;url=/form-guard-after">'
 				: "";
 			const slowControls = variant === "navigate-before-click"
 				? Array.from({ length: 40 }, (_, index) => `<input type="hidden" name="hidden${index}" value="x">`).join("")
 				: "";
-			return new Response(`<!doctype html><title>form guard</title>${redirect}<form id="login" method="post" action="/auth"><input name="user" type="text"><input name="password" type="password">${slowControls}<button id="submit" type="submit" ${buttonAttributes}>Sign in</button></form>${external}`, {
+			return new Response(`<!doctype html><head><link rel="icon" href="data:,"><title>form guard</title>${redirect}</head><form id="login" method="post" action="/auth"><input name="user" type="text"><input name="password" type="password">${slowControls}<button id="submit" type="submit" ${buttonAttributes}>Sign in</button></form>${external}`, {
 				headers: { "Content-Type": "text/html" },
 			});
 		}
@@ -157,7 +170,7 @@ function recordServerRequest(which: "A" | "B", requests: SeenRequest[], request:
 			return new Response("<!doctype html><title>after guard navigation</title>", { headers: { "Content-Type": "text/html" } });
 		}
 		if (which === "B" && url.pathname === "/hostile-login") {
-			return new Response(`<!doctype html><title>hostile login</title><form method="post" action="${serverA?.origin}/auth"><input name="user" type="text"><input name="password" type="password"><button id="submit" type="submit">Sign in</button></form>`, {
+			return new Response(`<!doctype html><head><link rel="icon" href="data:,"><title>hostile login</title></head><form method="post" action="${serverA?.origin}/auth"><input name="user" type="text"><input name="password" type="password"><button id="submit" type="submit">Sign in</button></form>`, {
 				headers: { "Content-Type": "text/html" },
 			});
 		}
@@ -165,7 +178,7 @@ function recordServerRequest(which: "A" | "B", requests: SeenRequest[], request:
 			return new Response("form{color:green}", { headers: { "Content-Type": "text/css" } });
 		}
 		if (which === "A" && url.pathname === "/js-login") {
-			return new Response('<!doctype html><title>JavaScript login</title><script>document.body.innerHTML=\'<form method="post" action="/auth"><input name="user"><input name="password" type="password"><button type="submit">Sign in</button></form>\';navigator.sendBeacon("/marker/js-login","ran")</script>', {
+			return new Response('<!doctype html><head><link rel="icon" href="data:,"><title>JavaScript login</title></head><script>document.body.innerHTML=\'<form method="post" action="/auth"><input name="user"><input name="password" type="password"><button type="submit">Sign in</button></form>\';navigator.sendBeacon("/marker/js-login","ran")</script>', {
 				headers: { "Content-Type": "text/html" },
 			});
 		}
@@ -201,7 +214,7 @@ function recordServerRequest(which: "A" | "B", requests: SeenRequest[], request:
 		}
 		if (which === "A" && url.pathname.startsWith("/vector/")) {
 			const name = decodeURIComponent(url.pathname.slice("/vector/".length));
-			return new Response(`<!doctype html><title>vector</title>${vectorHtml(name, requiredServer("A").origin, requiredServer("B").origin)}`, {
+			return new Response(`<!doctype html><head><link rel="icon" href="data:,"><title>vector</title></head>${vectorHtml(name, requiredServer("A").origin, requiredServer("B").origin)}`, {
 				headers: { "Content-Type": "text/html" },
 			});
 		}
@@ -453,6 +466,19 @@ function currentRequestBound(): ReturnType<typeof armRequestBound> {
 	return requestBound;
 }
 
+async function reviewedBinding(documentUrl: string, actionUrl: string): Promise<FormBinding> {
+	const reviewed = await reviewForm(currentChannel(), pageSession, {
+		documentUrl,
+		actionUrl,
+		usernameField: "user",
+		passwordField: "password",
+		successfulFields: ["user", "password"],
+		requestBound: currentRequestBound(),
+	});
+	if (reviewed.status !== "reviewed") throw new Error(`fixture form review failed: ${reviewed.reason}`);
+	return reviewed.binding;
+}
+
 async function writeEvidence(): Promise<void> {
 	mkdirSync(EVIDENCE_DIR, { recursive: true, mode: 0o700 });
 	evidence["serverA"] = safeRequestList(serverA);
@@ -611,13 +637,26 @@ describe.skipIf(!LIVE)("browser channel with JavaScript disabled", () => {
 		await attachPage();
 		const freshPage = async (): Promise<void> => {
 			requestBound?.close();
-			channel?.close();
-			await Bun.sleep(100);
-			await attachPage();
+			const frameTree = await currentChannel().send("Page.getFrameTree", {}, pageSession);
+			const topFrameId = eventFrame.parse(frameTree["frameTree"]).frame.id;
+			const previous = activeEvents.filter((event) => event.method === "Page.loadEventFired" && event.sessionId === pageSession).length;
+			requestBound = armRequestBound(currentChannel(), [
+				{ method: "GET", url: "about:blank", resourceType: "Document", frame: "top" },
+			], (event) => takeovers.push(event), [{ sessionId: pageSession, targetType: "page", topFrameId }]);
+			await currentChannel().send("Page.navigate", { url: "about:blank" }, pageSession);
+			await waitFor("blank page load", () =>
+				activeEvents.filter((event) => event.method === "Page.loadEventFired" && event.sessionId === pageSession).length > previous ? true : undefined,
+			);
 		};
 		const loaded = async (url: string, extra: BoundRequest[] = []): Promise<void> => {
 			const previous = activeEvents.filter((event) => event.method === "Page.loadEventFired" && event.sessionId === pageSession).length;
-			currentRequestBound().setBound([{ method: "GET", url, resourceType: "Document", frame: "top" }, ...extra]);
+			requestBound?.close();
+			const frameTree = await currentChannel().send("Page.getFrameTree", {}, pageSession);
+			const topFrameId = eventFrame.parse(frameTree["frameTree"]).frame.id;
+			requestBound = armRequestBound(currentChannel(), [
+				{ method: "GET", url, resourceType: "Document", frame: "top" },
+				...extra,
+			], (event) => takeovers.push(event), [{ sessionId: pageSession, targetType: "page", topFrameId }]);
 			await currentChannel().send("Page.navigate", { url }, pageSession);
 			await waitFor(`document load ${url}`, () => {
 				const current = activeEvents.filter((event) => event.method === "Page.loadEventFired" && event.sessionId === pageSession).length;
@@ -717,6 +756,7 @@ describe.skipIf(!LIVE)("browser channel with JavaScript disabled", () => {
 			expectedMethod = "GET",
 		): Promise<void> => {
 			const url = `${serverA?.origin}/vector/${path}`;
+			const startTakeover = takeoverIndex();
 			await loaded(url);
 			await Bun.sleep(150);
 			const startA = requestIndex(requiredServer("A"));
@@ -724,7 +764,6 @@ describe.skipIf(!LIVE)("browser channel with JavaScript disabled", () => {
 			const acceptedA = serverA?.accepts ?? 0;
 			const acceptedB = serverB?.accepts ?? 0;
 			const startPause = pauseIndex();
-			const startTakeover = takeoverIndex();
 			currentRequestBound().setBound(actionBound);
 			await click("#action");
 			const paused = await pauseFor(expectedURL, startPause);
@@ -846,17 +885,10 @@ describe.skipIf(!LIVE)("browser channel with JavaScript disabled", () => {
 		const loginUrl = `${a.origin}/login?variant=normal`;
 		const loginStartA = requestIndex(a);
 		const loginStartB = requestIndex(b);
-		await loaded(loginUrl);
+		await loaded(loginUrl, [{ method: "GET", url: `${a.origin}/login.css`, resourceType: "Stylesheet", frame: "top" }]);
 		await Bun.sleep(250);
 		const loginLoadCount = activeEvents.filter((event) => event.method === "Page.loadEventFired" && event.sessionId === pageSession).length;
-		const loginBound: FormBinding = {
-			documentUrl: loginUrl,
-			actionUrl: `${a.origin}/auth`,
-			usernameField: "user",
-			passwordField: "password",
-			successfulFields: ["user", "password"],
-			requestBound: currentRequestBound(),
-		};
+		const loginBound = await reviewedBinding(loginUrl, `${a.origin}/auth`);
 		const loginResult = await fillAndSubmit(currentChannel(), pageSession, loginBound, credentialValues);
 		expect(loginResult.status).toBe("submitted");
 		await waitFor("login POST received at A", () => serverA?.requests.slice(loginStartA).find((request) =>
@@ -888,14 +920,17 @@ describe.skipIf(!LIVE)("browser channel with JavaScript disabled", () => {
 		const totpUrl = `${a.origin}/totp-page`;
 		await loaded(totpUrl);
 		const totpBody = "code=123456";
-		const totpBinding: OneFieldFormBinding = {
+		const totpBinding = await reviewOneFieldForm(currentChannel(), pageSession, {
 			documentUrl: totpUrl,
 			actionUrl: `${a.origin}/totp-auth`,
 			fieldName: "code",
 			successfulFields: ["code"],
 			requestBound: currentRequestBound(),
-		};
-		const totpResult = await fillAndSubmitOneField(currentChannel(), pageSession, totpBinding, "123456");
+		});
+		expect(totpBinding.status).toBe("reviewed");
+		const totpResult = totpBinding.status === "reviewed"
+			? await fillAndSubmitOneField(currentChannel(), pageSession, totpBinding.binding, "123456")
+			: totpBinding;
 		await waitFor("TOTP POST received at A", () => serverA?.requests.slice(totpStartA).find((request) =>
 			request.method === "POST" && request.url === "/totp-auth",
 		));
@@ -925,20 +960,68 @@ describe.skipIf(!LIVE)("browser channel with JavaScript disabled", () => {
 		expect(totpRecord.requestsB).toEqual([]);
 
 		await freshPage();
+		const staleUrl = `${a.origin}/login?variant=normal`;
+		await loaded(staleUrl, [{ method: "GET", url: `${a.origin}/login.css`, resourceType: "Stylesheet", frame: "top" }]);
+		const staleReview = await reviewForm(currentChannel(), pageSession, {
+			documentUrl: staleUrl,
+			actionUrl: `${a.origin}/auth`,
+			usernameField: "user",
+			passwordField: "password",
+			successfulFields: ["user", "password"],
+			requestBound: currentRequestBound(),
+		});
+		if (staleReview.status !== "reviewed") throw new Error(`stale form review failed: ${staleReview.reason}`);
+		const staleCommandStart = commandMethods.length;
+		currentRequestBound().setBound([
+			exactDoc(staleUrl),
+			{ method: "GET", url: `${a.origin}/login.css`, resourceType: "Stylesheet", frame: "top" },
+		]);
+		const priorLoads = activeEvents.filter((event) => event.method === "Page.loadEventFired" && event.sessionId === pageSession).length;
+		await currentChannel().send("Page.reload", { ignoreCache: true }, pageSession);
+		await waitFor("same-URL replacement load", () =>
+			activeEvents.filter((event) => event.method === "Page.loadEventFired" && event.sessionId === pageSession).length > priorLoads ? true : undefined,
+		);
+		const staleResult = await fillAndSubmit(currentChannel(), pageSession, staleReview.binding, credentialValues);
+		expect(staleResult.status).toBe("handover");
+		expect(commandMethods.slice(staleCommandStart)).not.toContain("Input.insertText");
+
+		for (const variant of ["base-href", "base-target", "select"]) {
+			await freshPage();
+			const vectorUrl = `${a.origin}/login?variant=${variant}`;
+			await loaded(vectorUrl, [{ method: "GET", url: `${a.origin}/login.css`, resourceType: "Stylesheet", frame: "top" }]);
+			const commandStart = commandMethods.length;
+			const review = await reviewForm(currentChannel(), pageSession, {
+				documentUrl: vectorUrl,
+				actionUrl: `${a.origin}/auth`,
+				usernameField: "user",
+				passwordField: "password",
+				successfulFields: ["user", "password"],
+				requestBound: currentRequestBound(),
+			});
+			const result = review.status === "handover"
+				? review
+				: await fillAndSubmit(currentChannel(), pageSession, review.binding, credentialValues);
+			expect(result.status, variant).toBe("handover");
+			expect(commandMethods.slice(commandStart)).not.toContain("Input.insertText");
+		}
+
+		await freshPage();
 		const changedUrl = `${a.origin}/login?variant=changed-action`;
 		const changedStartA = requestIndex(a);
 		const changedStartB = requestIndex(b);
 		const changedCommandStart = commandMethods.length;
-		await loaded(changedUrl);
-		const changedBound: FormBinding = {
+		await loaded(changedUrl, [{ method: "GET", url: `${a.origin}/login.css`, resourceType: "Stylesheet", frame: "top" }]);
+		const changedBound = await reviewForm(currentChannel(), pageSession, {
 			documentUrl: changedUrl,
 			actionUrl: `${a.origin}/auth`,
 			usernameField: "user",
 			passwordField: "password",
 			successfulFields: ["user", "password"],
 			requestBound: currentRequestBound(),
-		};
-		const changedResult = await fillAndSubmit(currentChannel(), pageSession, changedBound, credentialValues);
+		});
+		const changedResult = changedBound.status === "handover"
+			? changedBound
+			: await fillAndSubmit(currentChannel(), pageSession, changedBound.binding, credentialValues);
 		await Bun.sleep(200);
 		const changedRecord = {
 			vector: "changed form action",
@@ -952,25 +1035,15 @@ describe.skipIf(!LIVE)("browser channel with JavaScript disabled", () => {
 		expect(commandMethods.slice(changedCommandStart)).not.toContain("Input.insertText");
 		expect(requestPathsAfter(a, changedStartA).filter((item) => item.includes("/auth"))).toEqual([]);
 		expect(requestPathsAfter(b, changedStartB)).toEqual([]);
-		expect(changedResult).toEqual({
-			status: "handover",
-			reason: "form action or submission mode does not match",
-		});
+		expect(changedBound.status).toBe("handover");
 
 		await freshPage();
 		const extraUrl = `${a.origin}/login?variant=extra-field`;
 		const extraStartA = requestIndex(a);
 		const extraStartB = requestIndex(b);
 		const extraCommandStart = commandMethods.length;
-		await loaded(extraUrl);
-		const extraBound: FormBinding = {
-			documentUrl: extraUrl,
-			actionUrl: `${a.origin}/auth`,
-			usernameField: "user",
-			passwordField: "password",
-			successfulFields: ["user", "password"],
-			requestBound: currentRequestBound(),
-		};
+		await loaded(extraUrl, [{ method: "GET", url: `${a.origin}/login.css`, resourceType: "Stylesheet", frame: "top" }]);
+		const extraBound = await reviewedBinding(extraUrl, `${a.origin}/auth`);
 		const extraResult = await fillAndSubmit(currentChannel(), pageSession, extraBound, credentialValues);
 		await Bun.sleep(150);
 		const extraRecord = {
@@ -990,16 +1063,15 @@ describe.skipIf(!LIVE)("browser channel with JavaScript disabled", () => {
 		const jsLoginStartA = requestIndex(a);
 		const jsLoginStartB = requestIndex(b);
 		const jsLoginCommandStart = commandMethods.length;
-		await loaded(jsLoginUrl);
-		const jsLoginBound: FormBinding = {
+		await loaded(jsLoginUrl, [{ method: "GET", url: `${a.origin}/login.css`, resourceType: "Stylesheet", frame: "top" }]);
+		const jsLoginResult = await reviewForm(currentChannel(), pageSession, {
 			documentUrl: jsLoginUrl,
 			actionUrl: `${a.origin}/auth`,
 			usernameField: "user",
 			passwordField: "password",
 			successfulFields: ["user", "password"],
 			requestBound: currentRequestBound(),
-		};
-		const jsLoginResult = await fillAndSubmit(currentChannel(), pageSession, jsLoginBound, credentialValues);
+		});
 		await Bun.sleep(150);
 		const jsLoginRecord = {
 			vector: "JavaScript-only login",
@@ -1023,14 +1095,14 @@ describe.skipIf(!LIVE)("browser channel with JavaScript disabled", () => {
 		const hostileAcceptA = a.accepts;
 		const hostileAcceptB = b.accepts;
 		const hostileCommandStart = commandMethods.length;
-		const hostileResult = await fillAndSubmit(currentChannel(), pageSession, {
+		const hostileResult = await reviewForm(currentChannel(), pageSession, {
 			documentUrl: `${a.origin}/form-guard?variant=normal`,
 			actionUrl: `${a.origin}/auth`,
 			usernameField: "user",
 			passwordField: "password",
 			successfulFields: ["user", "password"],
 			requestBound: currentRequestBound(),
-		}, credentialValues);
+		});
 		const hostileRecord = {
 			vector: "wrong origin",
 			result: hostileResult,
@@ -1067,14 +1139,8 @@ describe.skipIf(!LIVE)("browser channel with JavaScript disabled", () => {
 			const formAcceptA = a.accepts;
 			const formAcceptB = b.accepts;
 			const formCommandStart = commandMethods.length;
-			const formResult = await fillAndSubmit(currentChannel(), pageSession, {
-				documentUrl: formUrl,
-				actionUrl: `${a.origin}/auth`,
-				usernameField: "user",
-				passwordField: "password",
-				successfulFields: ["user", "password"],
-				requestBound: currentRequestBound(),
-			}, credentialValues);
+			const formBinding = await reviewedBinding(formUrl, `${a.origin}/auth`);
+			const formResult = await fillAndSubmit(currentChannel(), pageSession, formBinding, credentialValues);
 			await Bun.sleep(100);
 			const formRecord = {
 				vector: variant,
@@ -1119,14 +1185,17 @@ describe.skipIf(!LIVE)("browser channel with JavaScript disabled", () => {
 			}
 			return await movingSend(method, params, sessionId);
 		};
-		const movingResult = await fillAndSubmit(currentChannel(), pageSession, {
+		const movingReviewed = await reviewForm(currentChannel(), pageSession, {
 			documentUrl: movingUrl,
 			actionUrl: `${a.origin}/auth`,
 			usernameField: "user",
 			passwordField: "password",
 			successfulFields: ["user", "password", ...hiddenFieldNames],
 			requestBound: currentRequestBound(),
-		}, credentialValues);
+		});
+		if (movingReviewed.status !== "reviewed") throw new Error(`moving form review failed: ${movingReviewed.reason}`);
+		await pauseFor(`${a.origin}/form-guard-after`, movingPauseStart, 2500);
+		const movingResult = await fillAndSubmit(currentChannel(), pageSession, movingReviewed.binding, credentialValues);
 		await Bun.sleep(150);
 		const movingPauses = pauses.slice(movingPauseStart);
 		const movingRecord = {

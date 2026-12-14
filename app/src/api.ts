@@ -13,7 +13,9 @@ import type {
 	AppDesktopTicket,
 	AppDesktopTicketRequest,
 	AppDesktopView,
+	AppActionRequest,
 	AppApprovalDecisionResponse,
+	AppActionDecisionResponse,
 	AppMailDecisionInput,
 	AppMailDecisionResponse,
 	AppApprovalsResponse,
@@ -501,6 +503,18 @@ export function decideBotApproval(token: string | null, id: number, action: "app
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ action }),
 	});
+}
+
+export function decideActionApproval(token: string | null, id: number, action: "approve" | "decline"): Promise<AppActionDecisionResponse> {
+	return request(token, `/api/app/approvals/action/${id}`, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ action }),
+	});
+}
+
+export function getActionApproval(token: string | null, id: number): Promise<AppActionRequest> {
+	return request(token, `/api/app/approvals/action/${id}`);
 }
 
 export function decideMailApproval(

@@ -1,6 +1,12 @@
 import { isIP } from "node:net";
 import { sleep, within } from "./timing.ts";
-import { BrowserChannel, armRequestBound } from "./browser-channel.ts";
+import {
+	BrowserChannel,
+	armRequestBound,
+	formBindingIsCurrent,
+	reviewForm as bindReviewedForm,
+	reviewOneFieldForm,
+} from "./browser-channel.ts";
 import type { FormBinding, OneFieldFormBinding, RequestBound, TakeoverEvent } from "./browser-channel.ts";
 import { z } from "zod";
 
@@ -53,7 +59,7 @@ export type BrowserSigninPage = {
 	binding: FormBinding;
 	documentUrl: string;
 	actionOrigin: string;
-	reviewedNodes: { form: number; fields: number[]; submitter: number };
+	onTakeover?: (event: TakeoverEvent) => void;
 	totpBinding?: OneFieldFormBinding;
 };
 export type BrowserSigninReview =
@@ -171,11 +177,12 @@ async function describe(channel: BrowserChannel, sessionId: string, nodeId: numb
 	return describedNode.parse(await channel.send("DOM.describeNode", { nodeId, depth: -1, pierce: true }, sessionId)).node;
 }
 
-async function reviewForm(
+async function inspectSigninPage(
 	channel: BrowserChannel,
 	sessionId: string,
 	requestBound: RequestBound,
 	targetId: string,
+	onTakeover?: (event: TakeoverEvent) => void,
 ): Promise<BrowserSigninReview> {
 	const tree = frameTree.parse(await channel.send("Page.getFrameTree", {}, sessionId));
 	const document = domDocument.parse(await channel.send("DOM.getDocument", { depth: -1, pierce: true }, sessionId));
@@ -197,20 +204,17 @@ async function reviewForm(
 	const form = await describe(channel, sessionId, formId);
 	const formAttrs = attrMap(form.attributes);
 	if (formAttrs === undefined) return { kind: "handover", reason: "form could not be read", requestBound };
-	const method = (formAttrs.get("method") ?? "get").toUpperCase();
 	const actionText = formAttrs.get("action") ?? documentUrl;
 	const actionUrl = new URL(actionText, pageUrl);
-	if (method !== "POST" || !securePage(actionUrl)) {
-		return { kind: "handover", reason: "form action must be a secure POST", requestBound };
-	}
+	if (!securePage(actionUrl)) return { kind: "handover", reason: "form action must use HTTPS or loopback", requestBound };
 	const controls: Control[] = [];
 	for (const id of await query(channel, sessionId, form.nodeId, "input, textarea, select, button")) {
 		const control = controlOf(await describe(channel, sessionId, id));
 		if (control === undefined) return { kind: "handover", reason: "form controls could not be read", requestBound };
 		controls.push(control);
 	}
-	if (controls.some((control) => control.tag === "select" || control.attributes.has("form"))) {
-		return { kind: "handover", reason: "form uses a control that needs manual review", requestBound };
+	if (controls.some((control) => control.attributes.has("form"))) {
+		return { kind: "handover", reason: "form uses an externally owned control", requestBound };
 	}
 	const username = controls.filter((control) =>
 		control.tag === "input" &&
@@ -248,22 +252,18 @@ async function reviewForm(
 	if (usernameControl === undefined || passwordControl === undefined) {
 		return { kind: "handover", reason: "credential fields are missing", requestBound };
 	}
-	const binding = {
+	const bindingReview = await bindReviewedForm(channel, sessionId, {
 		documentUrl,
 		actionUrl: actionUrl.href,
 		usernameField: usernameControl.name,
 		passwordField: passwordControl.name,
 		successfulFields: names,
 		requestBound,
-		sessionId,
-		targetId,
-		frameId: frame.id,
-		loaderId: frame.loaderId ?? "",
-		formNodeId: form.nodeId,
-		usernameNodeId: usernameControl.nodeId,
-		passwordNodeId: passwordControl.nodeId,
-		submitterNodeId: selectedSubmitter.nodeId,
-	};
+	});
+	if (bindingReview.status !== "reviewed") {
+		return { kind: "handover", reason: bindingReview.reason, requestBound };
+	}
+	const binding: FormBinding = bindingReview.binding;
 	return {
 		kind: "ready",
 		page: {
@@ -276,11 +276,7 @@ async function reviewForm(
 			binding,
 			documentUrl,
 			actionOrigin: actionUrl.origin,
-			reviewedNodes: {
-				form: form.nodeId,
-				fields: [usernameControl.nodeId, passwordControl.nodeId],
-				submitter: selectedSubmitter.nodeId,
-			},
+			...(onTakeover === undefined ? {} : { onTakeover }),
 		},
 	};
 }
@@ -290,17 +286,7 @@ export async function reviewedSigninPageIsCurrent(page: BrowserSigninPage): Prom
 		const targets = targetInfoResult.parse(await page.channel.send("Target.getTargets"));
 		const target = targets.targetInfos.find((item) => item.targetId === page.targetId && item.type === "page");
 		if (target === undefined || target.url !== page.documentUrl) return false;
-		const tree = frameTree.parse(await page.channel.send("Page.getFrameTree", {}, page.sessionId));
-		const document = domDocument.parse(await page.channel.send("DOM.getDocument", { depth: -1, pierce: true }, page.sessionId));
-		if (!(tree.frameTree.frame.id === page.frameId &&
-			(tree.frameTree.frame.loaderId ?? "") === page.loaderId &&
-			tree.frameTree.frame.url === page.documentUrl &&
-			document.root.documentURL === page.documentUrl)) return false;
-		const forms = await query(page.channel, page.sessionId, document.root.nodeId, "form");
-		if (forms.length !== 1 || forms[0] !== page.reviewedNodes.form) return false;
-		const controls = await query(page.channel, page.sessionId, forms[0] ?? 0, "input, textarea, select, button");
-		return page.reviewedNodes.fields.every((nodeId) => controls.includes(nodeId)) &&
-			controls.includes(page.reviewedNodes.submitter);
+		return await formBindingIsCurrent(page.channel, page.binding);
 	} catch {
 		return false;
 	}
@@ -308,11 +294,19 @@ export async function reviewedSigninPageIsCurrent(page: BrowserSigninPage): Prom
 
 export async function reviewSigninTotpPage(page: BrowserSigninPage): Promise<BrowserSigninPage | null> {
 	try {
+		page.requestBound.close();
 		const tree = frameTree.parse(await page.channel.send("Page.getFrameTree", {}, page.sessionId));
 		const document = domDocument.parse(await page.channel.send("DOM.getDocument", { depth: -1, pierce: true }, page.sessionId));
 		const frame = tree.frameTree.frame;
 		const documentUrl = document.root.documentURL;
 		if (documentUrl === undefined || frame.url !== documentUrl || !securePage(new URL(documentUrl))) return null;
+		const requestBound = armRequestBound(
+			page.channel,
+			[],
+			page.onTakeover ?? (() => {}),
+			[{ sessionId: page.sessionId, targetType: "page", topFrameId: frame.id }],
+		);
+		page.requestBound = requestBound;
 		const formIds = await query(page.channel, page.sessionId, document.root.nodeId, "form");
 		if (formIds.length !== 1) return null;
 		const formId = formIds[0];
@@ -356,24 +350,22 @@ export async function reviewSigninTotpPage(page: BrowserSigninPage): Promise<Bro
 					((control.tag === "button" || control.type === "submit") && control === submitters[0])))
 			.map((control) => control.name);
 		if (successfulFields.length === 0) return null;
+		const reviewed = await reviewOneFieldForm(page.channel, page.sessionId, {
+			documentUrl,
+			actionUrl: actionUrl.href,
+			fieldName: code.name,
+			successfulFields,
+			requestBound,
+		});
+		if (reviewed.status !== "reviewed") return null;
 		return {
 			...page,
+			requestBound,
 			documentUrl,
 			frameId: frame.id,
 			loaderId: frame.loaderId ?? "",
 			actionOrigin: actionUrl.origin,
-			totpBinding: {
-				documentUrl,
-				actionUrl: actionUrl.href,
-				fieldName: code.name,
-				successfulFields,
-				requestBound: page.requestBound,
-			},
-			reviewedNodes: {
-				form: form.nodeId,
-				fields: [code.nodeId],
-				submitter: submitters[0]?.nodeId ?? 0,
-			},
+			totpBinding: reviewed.binding,
 		};
 	} catch {
 		return null;
@@ -398,7 +390,13 @@ export async function connectAndReviewSigninPage(
 		if (!requestBound.isTopLevelPage(attached.sessionId)) {
 			return { kind: "handover", reason: "browser page could not be armed", requestBound };
 		}
-		const reviewed = await reviewForm(channel, attached.sessionId, requestBound, attached.targetInfo.targetId);
+		const reviewed = await inspectSigninPage(
+			channel,
+			attached.sessionId,
+			requestBound,
+			attached.targetInfo.targetId,
+			options.onTakeover,
+		);
 		if (reviewed.kind === "handover") {
 			requestBound.close();
 			channel.close();

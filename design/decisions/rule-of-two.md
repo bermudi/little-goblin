@@ -421,6 +421,13 @@ times.
   `approved` but not yet `running` goes back to `pending`, and the
   operator taps again. A request found `running` becomes `uncertain`.
 
+**First build.** Only app chats file requests; Telegram and agent children
+keep the refusal and ask the operator to continue in the app. A chat may
+have at most five pending requests. Scripts and `goblin` command calls
+never file. Tools that need a live turn are not approvable. Filing ends
+the turn with a tools-off landing. A follow-up system notice records the
+result, decline or expiry in the owning chat.
+
 ### Browser on the live desktop
 
 A `computer` child holds no operator memory (`COMPUTER_AGENT_TYPE`), but

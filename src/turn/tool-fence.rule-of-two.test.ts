@@ -3,6 +3,7 @@ import { expect, test } from "bun:test";
 import { realpathSync, writeFileSync } from "node:fs";
 import { z } from "zod";
 import { defineTool, type Tools } from "../tool.ts";
+import { policyOf } from "../agent/tool-policy.ts";
 import { openSources } from "../sources.ts";
 import { replayKey } from "../turn-journal.ts";
 import type { RetryGuard } from "./retry-guard.ts";
@@ -78,8 +79,37 @@ test("an untrusted read marks the chat and a later write is refused before it ru
 	try {
 		await h.call("vision");
 		expect(h.sources.isMarked("c")).toBe(true);
-		expect(await h.call("write_file")).toMatchObject({ error: expect.stringContaining("needs the operator's approval") });
+		expect(await h.call("write_file")).toMatchObject({ error: expect.stringContaining("this action needs approval") });
 		expect(h.effects).toEqual([]);
+	} finally {
+		h.db.close();
+	}
+});
+
+test("a filed request refuses every later action in the turn", async () => {
+	const h = setup();
+	let effects = 0;
+	const tools = fenceTools({
+		tools: {
+			first: defineTool({ description: "first", input: z.object({}), execute: () => { effects++; return "ran"; } }),
+			second: defineTool({ description: "second", input: z.object({}), execute: () => { effects++; return "ran"; } }),
+			read: defineTool({ description: "read", input: z.object({}), execute: () => "read" }),
+		},
+		convId: "c",
+		epoch: 1,
+		journal: undefined,
+		checkAuthority: () => {},
+		sources: h.sources,
+		policyOf: (name) => ({ ...policyOf(name), rule: () => ({ read: "none", acts: true }) }),
+		fileActionRequest: () => ({ id: 42 }),
+	});
+	h.sources.markConversation("c", ["web:example.test"]);
+	try {
+		expect(await execute(tools, "first", {}, "first")).toMatchObject({ pending: 42 });
+		expect(await execute(tools, "second", {}, "second")).toMatchObject({
+			error: "an approval request is waiting; stop here",
+		});
+		expect(effects).toBe(0);
 	} finally {
 		h.db.close();
 	}
@@ -184,7 +214,7 @@ test("fetch and search never send requests before approval exists", async () => 
 			["search", { query: "private secret", count: 1 }],
 		] as const) {
 			expect(await execute(tools, name, input, name)).toMatchObject({
-				error: expect.stringContaining("needs the operator's approval"),
+				error: expect.stringContaining("this action needs approval"),
 			});
 		}
 		const cleanTools = fenceTools({
@@ -287,7 +317,7 @@ test("clean host bash marks the chat before running; marked bash is refused", as
 	try {
 		await h.call("bash");
 		expect(h.effects).toEqual(["marked-before-bash"]);
-		expect(await h.call("bash")).toMatchObject({ error: expect.stringContaining("needs the operator's approval") });
+		expect(await h.call("bash")).toMatchObject({ error: expect.stringContaining("can't run in a chat that read outside content") });
 		expect(h.effects).toEqual(["marked-before-bash"]);
 	} finally {
 		h.db.close();
@@ -332,7 +362,7 @@ test("a direct note action cannot borrow a parallel bash call's command authorit
 		expect(h.sources.isMarked("c")).toBe(true);
 		expect(
 			await execute(tools, "note", { action: "create" }, "parallel-note"),
-		).toMatchObject({ error: expect.stringContaining("needs the operator's approval") });
+		).toMatchObject({ error: expect.stringContaining("this action needs approval") });
 		expect(h.effects).toEqual(["bash-started"]);
 		release();
 		await bash;
@@ -421,7 +451,7 @@ test("an unknown tool is refused on a marked chat", async () => {
 			sources: h.sources,
 		});
 		expect(await execute(tools, "dynamic_foreign_tool", {}, "unknown"))
-			.toMatchObject({ error: expect.stringContaining("needs the operator's approval") });
+			.toMatchObject({ error: expect.stringContaining("this action needs approval") });
 		expect(h.effects).toEqual([]);
 	} finally {
 		h.db.close();
@@ -505,9 +535,9 @@ test("a computer child can observe once but marked act and launch are refused", 
 			.toMatchObject({ text: "screen contents" });
 		expect(h.sources.isMarked("c")).toBe(true);
 		expect(await execute(tools, "act", {}, "act"))
-			.toMatchObject({ error: expect.stringContaining("needs the operator's approval") });
+			.toMatchObject({ error: expect.stringContaining("can't run in a chat that read outside content") });
 		expect(await execute(tools, "launch", {}, "launch"))
-			.toMatchObject({ error: expect.stringContaining("needs the operator's approval") });
+			.toMatchObject({ error: expect.stringContaining("can't run in a chat that read outside content") });
 		expect(await execute(tools, "ask_operator", { question: "blocked?" }, "ask"))
 			.toMatchObject({ ok: true });
 		expect(h.effects).toEqual(["inspect", "ask_operator"]);
@@ -597,7 +627,7 @@ test("local vision and transcription are reads; remote calls are refused after a
 				sources: h.sources,
 			});
 			expect(await execute(remoteTools, name, {}, `${name}:remote`))
-				.toMatchObject({ error: expect.stringContaining("needs the operator's approval") });
+				.toMatchObject({ error: expect.stringContaining("this action needs approval") });
 			expect(executed).toBe(1);
 		} finally {
 			h.db.close();
@@ -686,7 +716,7 @@ test("time watches remain actions; watches with outside baselines are refused", 
 			at: "2026-12-14T00:00:00Z",
 			reason: "later",
 		}, "marked-time")).toMatchObject({
-			error: expect.stringContaining("needs the operator's approval"),
+			error: expect.stringContaining("this action needs approval"),
 		});
 		expect(added).toBe(2);
 	} finally {

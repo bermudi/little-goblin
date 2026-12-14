@@ -23,12 +23,58 @@ import {
 import { openDesktops, type DesktopRow, type LeaseHolder } from "./desktops-store.ts";
 import { CUA_TOOLS, type CuaTool } from "./desktops-cua.ts";
 import { setLogFile, setLogWriter } from "./log.ts";
+import { BrowserChannel, launchBrowserTarget, type BrowserTransport } from "./browser-channel.ts";
+import { z } from "zod";
 
 const NETWORK = "test-desknet";
 const IMAGE = "localhost/goblin-desktop:test";
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
 const RUN_A: LeaseHolder = { kind: "run", id: "a" };
 const RUN_B: LeaseHolder = { kind: "run", id: "b" };
+
+function browserTransport(url?: string): BrowserTransport & { sent: Array<{ id: number; method: string; params: Record<string, unknown> }> } {
+	let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+	const sent: Array<{ id: number; method: string; params: Record<string, unknown> }> = [];
+	return {
+		sent,
+		stdout: new ReadableStream<Uint8Array>({ start(value) { controller = value; } }),
+		write(data) {
+			const request = z.object({
+				id: z.number(),
+				method: z.string(),
+				params: z.record(z.string(), z.unknown()),
+			}).parse(JSON.parse(new TextDecoder().decode(data).replace(/\0$/, "")));
+			sent.push(request);
+			const emit = (message: unknown): void => controller?.enqueue(new TextEncoder().encode(`${JSON.stringify(message)}\0`));
+			if (request.method === "Page.getFrameTree") {
+				emit({ id: request.id, result: { frameTree: { frame: { id: "frame-1", loaderId: "loader-1", url: url ?? "about:blank" } } } });
+			} else if (request.method === "Target.createTarget" && url !== undefined) {
+				emit({ id: request.id, result: { targetId: "target-1" } });
+				emit({
+					method: "Target.attachedToTarget",
+					params: { sessionId: "page-1", targetInfo: { type: "page", targetId: "target-1", url } },
+				});
+			} else if (request.method === "Runtime.runIfWaitingForDebugger" && url !== undefined) {
+				emit({ id: request.id, result: {} });
+				emit({
+					method: "Fetch.requestPaused",
+					sessionId: "page-1",
+					params: {
+						requestId: "doc-1",
+						request: { url, method: "GET" },
+						resourceType: "Document",
+						frameId: "frame-1",
+					},
+				});
+			} else {
+				emit({ id: request.id, result: {} });
+			}
+			return true;
+		},
+		close() { controller?.close(); },
+		exited: new Promise(() => {}),
+	};
+}
 
 interface FakeContainer {
 	image: string;
@@ -68,6 +114,7 @@ function fakeEngine(opts?: {
 	varyFrames?: boolean;
 	failCua?: boolean;
 	failCuaTimeout?: boolean;
+	stallCuaExitAfterStdout?: boolean;
 	/** cua act calls fail with this stdout and empty stderr — driver
 	 *  errors can report on stdout. */
 	failCuaStdout?: string;
@@ -397,7 +444,9 @@ function fakeEngine(opts?: {
 			},
 			endInput() {
 				expect(JSON.parse(input)).toHaveProperty("session");
-				if (opts?.failCuaTimeout) {
+				if (opts?.stallCuaExitAfterStdout) {
+					controller?.close();
+				} else if (opts?.failCuaTimeout) {
 					controller?.close();
 					exit.resolve({ exitCode: null, stderr: "" });
 				} else if (opts?.execGate) {
@@ -405,7 +454,7 @@ function fakeEngine(opts?: {
 				} else finish();
 			},
 			kill() {
-				controller?.close();
+				if (!opts?.stallCuaExitAfterStdout) controller?.close();
 				exit.resolve({ exitCode: null, stderr: "" });
 			},
 			exited: exit.promise,
@@ -423,12 +472,13 @@ function fakeEngine(opts?: {
 	};
 }
 
-function rig(engine: ReturnType<typeof fakeEngine>, config?: Partial<DesktopsConfig>) {
+function rig(engine: ReturnType<typeof fakeEngine>, config?: Partial<DesktopsConfig>, driverTimeoutMs?: number) {
 	const root = mkdtempSync(join(tmpdir(), "goblin-desk-shots-"));
 	const store = openDesktops(tmpdb());
 	const desktops = makeDesktops({
 		podman: engine.podman,
 		store,
+		...(driverTimeoutMs === undefined ? {} : { driverTimeoutMs }),
 		config: () => ({
 			...desktopsConfigSchema.parse({}),
 			image: IMAGE,
@@ -453,6 +503,24 @@ const CLICK = {
 } as const;
 
 describe("desktops pool", () => {
+	test("Chromium launch uses a browser-channel target for a blank window", async () => {
+		const peer = browserTransport();
+		await launchBrowserTarget("goblin-desk-test", undefined, () => new BrowserChannel(peer));
+		expect(peer.sent.some((request) =>
+			request.method === "Target.createTarget" && request.params["url"] === "about:blank",
+		)).toBe(true);
+		expect(peer.sent.some((request) => request.method === "goblin-launch")).toBe(false);
+	});
+
+	test("Chromium navigation continues only the exact top-level document URL", async () => {
+		const url = "https://example.test/login";
+		const peer = browserTransport(url);
+		await launchBrowserTarget("goblin-desk-test", url, () => new BrowserChannel(peer));
+		expect(peer.sent.find((request) => request.method === "Target.createTarget")?.params).toEqual({ url });
+		expect(peer.sent.filter((request) => request.method === "Fetch.continueRequest")).toHaveLength(1);
+		expect(peer.sent.filter((request) => request.method === "Fetch.failRequest")).toHaveLength(0);
+	});
+
 	test("allocate creates a disconnected session container with desktop labels", async () => {
 		const engine = fakeEngine();
 		const { desktops, name } = await fresh(engine);
@@ -1303,30 +1371,6 @@ describe("desktops pool", () => {
 			).rejects.toThrow(/not allowed/);
 		}
 		expect(engine.execCalls.some((a) => a.includes("goblin-launch"))).toBe(false);
-		for (const url of ["https://example.com/", "file:///tmp/probe.html", "about:blank"]) {
-			const s = await desktops.screenshot(name);
-			await desktops.act(name, RUN_A, s.id, { kind: "launch", app: "chromium", url });
-		}
-		const launches = engine.execCalls.filter((a) => a.includes("goblin-launch"));
-		expect(launches.map((a) => a.at(-1))).toEqual([
-			"https://example.com/",
-			"file:///tmp/probe.html",
-			"about:blank",
-		]);
-		// The launcher always runs as desk with the fixed session env —
-		// never as root, never inheriting container-writable state.
-		const launch = launches[0]!;
-		expect(launch[launch.indexOf("-u") + 1]).toBe("desk");
-		expect(launch[launch.indexOf("-w") + 1]).toBe("/run/desk");
-		const envPairs = launch.filter((_, i) => launch[i - 1] === "-e");
-		for (const pair of [
-			"HOME=/home/desk",
-			"DISPLAY=:99",
-			"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/desk/bus",
-			"XDG_RUNTIME_DIR=/home/desk/.runtime",
-		]) {
-			expect(envPairs).toContain(pair);
-		}
 	});
 
 	test("a cua-driver timeout is a transient desktop boundary error", async () => {
@@ -1337,6 +1381,15 @@ describe("desktops pool", () => {
 		const err = await desktops.act(name, RUN_A, shot.id, CLICK).catch((e: unknown) => e);
 		expect(err).toBeInstanceOf(DesktopError);
 		expect(err).toMatchObject({ boundary: "desktop", kind: "transient" });
+	});
+
+	test("early stdout close does not cancel the timeout while process exit is stalled", async () => {
+		const engine = fakeEngine({ stallCuaExitAfterStdout: true });
+		const { desktops } = rig(engine, undefined, 20);
+		await desktops.allocate("d1");
+		await desktops.claim("d1", RUN_A);
+		const shot = await desktops.screenshot("d1");
+		await expect(desktops.act("d1", RUN_A, shot.id, CLICK)).rejects.toThrow(/timed out/);
 	});
 
 	test("a failed dispatch consumes its observation — input is never replayed", async () => {

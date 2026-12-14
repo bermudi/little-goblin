@@ -16,6 +16,8 @@ import { makeTurnTools as makeTurnToolsFactory } from "./agent/turn-tools.ts";
 import { openSources } from "./sources.ts";
 import { makeVisionDepsFor } from "./agent/vision.ts";
 import { makeAppMailLane, noticeMessage, presentProgramApproval } from "./app-approvals.ts";
+import { openActionRequests } from "./action-requests.ts";
+import { deliverActionRequestRecoveryNotices } from "./action-request-recovery.ts";
 import { makeBotProposals } from "./bot-proposals.ts";
 import { openAppPush } from "./app-push.ts";
 import { createFcmSender } from "./fcm.ts";
@@ -169,6 +171,9 @@ async function boot() {
 	}
 	const wallClock = (): Date => new Date();
 	const store = openStore(paths.db());
+	const actionRequests = openActionRequests(store.db, wallClock);
+	actionRequests.recover();
+	deliverActionRequestRecoveryNotices(actionRequests, store);
 	const sources = openSources(store.db);
 	requireRetiredProjects(store.db);
 	const watches = makeWatches(store.db, wallClock);
@@ -364,6 +369,8 @@ async function boot() {
 
 	const runtime = new Runtime({
 		store,
+		actionRequests,
+		noteRevision: (id) => notes.get(id)?.rev ?? null,
 		sources,
 		turnJournal,
 		// First match wins: the claude engine accepts ClaudeSteps, the
@@ -758,7 +765,7 @@ async function boot() {
 		operator: operatorSeams,
 		// Both doors reach the same durable CAS owners; this route
 		// supplies the authenticated app actor, never transport authority.
-		approvals: { program: programApproval, mail: mailApproval, bot: botProposals },
+		approvals: { program: programApproval, mail: mailApproval, bot: botProposals, action: actionRequests },
 		programOps,
 		push: appPush,
 		// Same intake seam as the tg lane — speech uploads transcribe before submit.

@@ -411,7 +411,7 @@ export interface TurnMetadata {
 	 * reasoning, or tool input), same base as durationMs. Absent when
 	 * nothing streamed and on pre-stamp history. */
 	ttftMs?: number;
-	forcedCompletion: "repeat" | "watchdog" | "context" | null;
+	forcedCompletion: "repeat" | "watchdog" | "context" | "approval" | null;
 	usage: {
 		/** Whole turn's billed prompt, summed across the tool loop's steps. */
 		input: number | null;
@@ -610,6 +610,7 @@ export interface AppApprovalsResponse {
 	programs: AppProgramProposal[];
 	mail: AppMailDraft[];
 	bots: AppBotProposal[];
+	actions: AppActionRequest[];
 	/** IANA zone the scheduler evaluates crons in — cards show it. */
 	serverTimeZone: string;
 }
@@ -648,6 +649,7 @@ export interface AppAttentionItem {
 		| "program-approval"
 		| "bot-approval"
 		| "mail-approval"
+		| "action-approval"
 		| "memory-blocked"
 		| "memory-outage"
 		| "memory-recall"
@@ -699,6 +701,10 @@ export interface AppPostsResponse {
 export interface AppApprovalDecisionResponse {
 	status:
 		| "activated"
+		| "done"
+		| "failed"
+		| "uncertain"
+		| "declined"
 		| "rejected"
 		| "refused"
 		| "needs-public-url"
@@ -715,6 +721,7 @@ export interface AppApprovalDecisionResponse {
 		| "unknown"
 		| "conflict";
 	message: string;
+	outcome?: unknown;
 	/** One authenticated reveal for a newly granted webhook URL. Never
 	 *  persisted or repeated by a later GET. */
 	hookUrl?: string;
@@ -831,6 +838,24 @@ export interface AppDesktopTicketRequest {
 
 export interface AppDesktopTicket {
 	ticket: string;
+}
+
+export interface AppActionRequest {
+	id: number;
+	conversationId: string;
+	conversationTitle: string | null;
+	tool: string;
+	args: unknown;
+	target: unknown | null;
+	origins: string[];
+	state: string;
+	createdAt: string;
+	outcome?: unknown;
+}
+
+export interface AppActionDecisionResponse {
+	status: "settled" | "gone" | "expired" | "done" | "failed" | "uncertain" | "declined";
+	outcome?: unknown;
 }
 
 export interface AppPromptInput {

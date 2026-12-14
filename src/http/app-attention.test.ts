@@ -16,6 +16,7 @@ import type { AppAttentionResponse } from "./app-wire.ts";
 import { storeFence } from "../testkit/store-fence.ts";
 import { makeAsks } from "../asks.ts";
 import { attentionBody } from "./app-attention.ts";
+import { openActionRequests } from "../action-requests.ts";
 
 const proposal: ProgramProposal = {
 	id: 7,
@@ -95,6 +96,38 @@ describe("app attention", () => {
 		db.query("UPDATE conversations SET archived_at = NULL WHERE id = ?").run("app/ask-chat");
 		expect(attentionBody({ asks }).items.map((item) => item.id)).toEqual([`ask:${archivedAsk.id}`]);
 		expect(attentionBody({}).unavailable).toContain("asks");
+		store.close();
+	});
+
+	test("projects a pending action request to its owning chat", () => {
+		const store = openStore(join(mkdtempSync(join(tmpdir(), "goblin-action-attention-")), "state.sqlite"));
+		store.resolve(appAddress("action-chat"), "/tmp");
+		const requests = openActionRequests(store.db, () => new Date("2026-11-22T08:00:01.000Z"));
+		const request = requests.file({
+			conversationId: "app/action-chat",
+			runId: "run",
+			toolCallId: "call",
+			epoch: 0,
+			tool: "write_file",
+			args: { path: "/tmp/a", content: "x" },
+			target: { kind: "file", path: "/tmp/a", sha256: null },
+			origins: ["web:example.test"],
+		});
+		expect(attentionBody({
+			approvals: {
+				program: { pending: () => [], base: () => null, candidate: () => null, decide: async () => ({ kind: "refused", proposal: null, refusal: "gone" }) },
+				mail: { pending: () => [], decide: async () => ({ kind: "gone" }) },
+				action: requests,
+			},
+		}).items).toContainEqual({
+			id: `action-approval:${request.id}`,
+			kind: "action-approval",
+			title: "Action approval — write_file",
+			detail: "waiting for your approval in the app",
+			createdAt: request.createdAt,
+			conversationId: "app/action-chat",
+			target: { kind: "conversation", conversationId: "app/action-chat" },
+		});
 		store.close();
 	});
 

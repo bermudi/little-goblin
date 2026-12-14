@@ -5767,6 +5767,26 @@ button.pathchip:hover svg {
 	padding: 0.7rem 0.8rem;
 	max-width: 24rem;
 }
+.browser-signin-card {
+	width: min(100%, 28rem);
+}
+.browser-signin-choices,
+.browser-signin-form {
+	display: flex;
+	flex-direction: column;
+	gap: 0.5rem;
+	width: min(100%, 28rem);
+}
+.browser-signin-form .ui-input {
+	width: 100%;
+	min-width: 0;
+	padding: 0.45rem 0.6rem;
+}
+.browser-signin-save {
+	display: flex;
+	align-items: center;
+	gap: 0.45rem;
+}
 .ui-field {
 	display: flex;
 	flex-direction: column;

@@ -257,6 +257,7 @@ export const EXTRA_POLICY: Record<string, ToolPolicy> = {
 	launch: P({ approvable: false, rule: fixedRule(action) }),
 	screenshot: P({ rule: fixedRule(untrustedRead) }),
 	ask_operator: P({ rule: fixedRule(NONE) }),
+	request_login: P({ rule: fixedRule(NONE) }),
 };
 
 export function policyOf(name: string): ToolPolicy {

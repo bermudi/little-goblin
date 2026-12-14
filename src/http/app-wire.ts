@@ -9,6 +9,7 @@ import type { DiffLine } from "../line-diff.ts";
 import type { NoteBatchAction, NoteSelection } from "../note-owner.ts";
 import type { GmailMailChoice, GmailMailForm } from "../mail-mcp.ts";
 import type { TaskSecretState } from "../task-secrets.ts";
+import type { BrowserSigninState } from "../browser-signins.ts";
 export type { ChatNotePinCandidates, ChatNotePinsView } from "../chat-note-pins.ts";
 
 export interface AppBot {
@@ -617,6 +618,17 @@ export interface AppApprovalsResponse {
 export type AppAttentionPage = "programs" | "memory" | "skills" | "delegations";
 export type AppTaskSecretResponse = { state: TaskSecretState };
 export type AppTaskSecretWrongChat = { code: "other-chat"; error: string };
+export type AppBrowserSigninCandidate = { id: string; title: string; username: string; hasTotp: boolean };
+export type AppBrowserSigninResponse = {
+	id: string;
+	state: BrowserSigninState;
+	stage: "password" | "totp";
+	pageOrigin: string;
+	actionOrigin: string;
+	candidates: AppBrowserSigninCandidate[];
+	reason: string | null;
+};
+export type AppBrowserSigninWrongChat = { code: "other-chat"; error: string };
 export type AppAttentionTarget =
 	| { kind: "page"; page: AppAttentionPage; skill?: string }
 	| { kind: "conversation"; conversationId: string };
@@ -644,11 +656,14 @@ export interface AppAttentionItem {
 		| "skill-proposal"
 		| "delegation-input"
 		| "task-secret"
+		| "browser-signin"
 		| "ask";
 	title: string;
 	detail: string;
 	createdAt: string | null;
 	conversationId: string | null;
+	childConversationId?: string;
+	desktop?: string;
 	target: AppAttentionTarget;
 	/** Only on `memory-blocked` items. */
 	memory?: AppAttentionMemoryCause;

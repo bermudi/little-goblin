@@ -74,6 +74,7 @@ import type {
 	AppSearchResponse,
 	AppStopResponse,
 	AppTaskSecretResponse,
+	AppBrowserSigninResponse,
 	AppTtsResponse,
 	AppWindowView,
 } from "../../src/http/app-wire.ts";
@@ -579,6 +580,39 @@ export function decideTaskSecret(
 	body: { action: "submit"; value: string } | { action: "dismiss" },
 ): Promise<AppTaskSecretResponse> {
 	return request(token, taskSecretPath(conversationId, id), {
+		method: "POST",
+		cache: "no-store",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(body),
+	});
+}
+
+function browserSigninPath(parentConversationId: string, childConversationId: string, requestId?: string): string {
+	const childId = childConversationId.startsWith("app/") ? childConversationId.slice("app/".length) : "";
+	const tail = requestId === undefined ? "" : `/${encodeURIComponent(requestId)}`;
+	return `/api/app/browser-signins/${encodeURIComponent(childId)}${tail}?conversationId=${encodeURIComponent(parentConversationId)}`;
+}
+
+export function getBrowserSignin(
+	token: string | null,
+	parentConversationId: string,
+	childConversationId: string,
+	signal: AbortSignal,
+): Promise<AppBrowserSigninResponse> {
+	return request(token, browserSigninPath(parentConversationId, childConversationId), { signal, cache: "no-store" });
+}
+
+export function decideBrowserSignin(
+	token: string | null,
+	parentConversationId: string,
+	childConversationId: string,
+	requestId: string,
+	body:
+		| { action: "choose"; candidateId: string }
+		| { action: "manual"; username: string; password: string; saveToPass: boolean }
+		| { action: "dismiss" },
+): Promise<AppBrowserSigninResponse> {
+	return request(token, browserSigninPath(parentConversationId, childConversationId, requestId), {
 		method: "POST",
 		cache: "no-store",
 		headers: { "content-type": "application/json" },

@@ -93,6 +93,7 @@ export interface DesktopsDeps {
 	config(): DesktopsConfig | undefined;
 	shotsRoot?: string;
 	networkName?: string;
+	claimGuard?: (name: string, holder: LeaseHolder) => Promise<void>;
 }
 
 /** Once a mutation dispatches it finishes reconciling — cancellation
@@ -343,6 +344,13 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 						holder,
 					);
 					throw new DesktopLeaseError(refusal.message);
+				}
+				if (deps.claimGuard !== undefined) {
+					try {
+						await deps.claimGuard(name, holder);
+					} catch (err) {
+						throw refuse(name, "claim", err instanceof Error ? err.message : "desktop claim refused", holder, err);
+					}
 				}
 				const transition =
 					row.leaseKind === null

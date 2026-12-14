@@ -46,7 +46,7 @@ export function proposedSkills(
 }
 
 export function attentionBody(
-	deps: Pick<AppChannelDeps, "approvals" | "operator" | "asks" | "taskSecrets">,
+	deps: Pick<AppChannelDeps, "approvals" | "operator" | "asks" | "taskSecrets" | "browserSignins">,
 	proposed = proposedSkills(deps),
 ): AppAttentionResponse {
 	const items: AppAttentionItem[] = [];
@@ -78,6 +78,20 @@ export function attentionBody(
 			createdAt: request.created_at,
 			conversationId: request.conversation_id,
 			target: { kind: "conversation", conversationId: request.conversation_id },
+		});
+	}
+	for (const request of deps.browserSignins?.attention() ?? []) {
+		items.push({
+			id: `browser-signin:${request.id}`,
+			kind: "browser-signin",
+			title: "Browser sign-in",
+			detail: request.state === "filling" ? "Signing in" :
+				request.state === "uncertain" ? "Sign-in result needs review" : "Waiting for a private sign-in choice",
+			createdAt: request.createdAt,
+			conversationId: request.parentConversationId,
+			childConversationId: request.childConversationId,
+			desktop: request.desktop,
+			target: { kind: "conversation", conversationId: request.parentConversationId },
 		});
 	}
 

@@ -143,6 +143,7 @@ export interface AgentChildrenDeps {
 	/** The desktop pool — a computer child's leases release at
 	 * settlement. Late-bound like turn-tools' getter: absent = no pool. */
 	desktops?(): Desktops | null;
+	beforeLeaseRelease?(childConversationId: string, desktop: string): Promise<void>;
 }
 
 export interface SpawnInput {
@@ -347,7 +348,7 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 		const now = deps.now().getTime();
 		for (const row of desktops.list()) {
 			if (!leaseHeldBy(row, holder, now)) continue;
-			desktops
+			const release = (): Promise<void> => desktops
 				.release(row.name, holder)
 				.catch((err: unknown) =>
 					log.warn("desktop release on agent child settle failed", err, {
@@ -355,6 +356,17 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 						desktop: row.name,
 					}),
 				);
+			const cleanup = child.status === "needs-input" ? undefined : deps.beforeLeaseRelease;
+			if (cleanup === undefined) {
+				void release();
+				continue;
+			}
+			void cleanup(child.conversationId, row.name)
+				.catch((err: unknown) => log.warn("desktop cleanup before release failed", err, {
+					child: child.conversationId,
+					desktop: row.name,
+				}))
+				.then(release);
 		}
 	}
 

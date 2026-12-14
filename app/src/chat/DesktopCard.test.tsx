@@ -43,12 +43,13 @@ interface Call {
 	body: string;
 }
 
-function serve(handler: (call: Call) => Response): Call[] {
+function serve(handler: (call: Call) => Response, attention: unknown[] = []): Call[] {
 	const calls: Call[] = [];
 	oldFetch ??= globalThis.fetch;
 	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 		const call = { method: init?.method ?? "GET", url: String(input), body: String(init?.body ?? "") };
 		calls.push(call);
+		if (call.url.startsWith("/api/app/attention")) return Response.json({ items: attention, unavailable: [] });
 		return handler(call);
 	}) as unknown as typeof fetch;
 	return calls;
@@ -59,7 +60,17 @@ async function mount(node: ReactNode, store = new LiveStore(null)) {
 	win.document.body.innerHTML = '<div id="root"></div>';
 	container = win.document.querySelector("#root") as unknown as HTMLElement;
 	installed = [];
-	for (const [name, value] of [["window", win], ["document", win.document], ["HTMLElement", win.HTMLElement]] as const) {
+	for (const [name, value] of [
+		["window", win],
+		["document", win.document],
+		["HTMLElement", win.HTMLElement],
+		["HTMLInputElement", win.HTMLInputElement],
+		["HTMLButtonElement", win.HTMLButtonElement],
+		["HTMLSelectElement", win.HTMLSelectElement],
+		["HTMLTextAreaElement", win.HTMLTextAreaElement],
+		["HTMLFieldSetElement", win.HTMLFieldSetElement],
+		["HTMLFormElement", win.HTMLFormElement],
+	] as const) {
 		installed.push([name, Object.getOwnPropertyDescriptor(globalThis, name)]);
 		Reflect.set(globalThis, name, value);
 	}
@@ -122,6 +133,48 @@ test("a finished computer child shows a Browser card outside the fold, and Open 
 	expect(calls.map((call) => call.url)).toContain(`/api/app/desktops/shop?child=${encodeURIComponent(CHILD)}`);
 	await act(async () => container.querySelector<HTMLButtonElement>(".desktop-card-open")!.click());
 	expect(opened).toEqual([{ origin: "spawn-call", desktop: "shop", child: CHILD }]);
+});
+
+test("a foreground computer spawn still shows the private sign-in card for its desktop", async () => {
+	const signin = (desktop: string, child: string) => ({
+		id: `browser-signin:${child}`,
+		kind: "browser-signin",
+		title: "Browser sign-in",
+		detail: "Waiting for a private sign-in choice",
+		createdAt: null,
+		conversationId: "app/chat-1017",
+		childConversationId: child,
+		desktop,
+		target: { kind: "conversation", conversationId: "app/chat-1017" },
+	});
+	const calls = serve((call) => {
+		if (call.url.startsWith("/api/app/browser-signins/")) {
+			return Response.json({
+				id: "card-1",
+				state: "open",
+				stage: "password",
+				pageOrigin: "https://shop.test",
+				actionOrigin: "https://shop.test",
+				candidates: [],
+				reason: null,
+			});
+		}
+		return Response.json(view({ child: null }));
+	}, [signin("other", "app/agent-other"), signin("shop", CHILD)]);
+	await mount(
+		<DesktopPaneProvider value={{ current: null, revision: 0, changed: () => {}, open: () => {} }}>
+			<MessageParts
+				parts={[spawnPart({ type: "computer", desktop: "shop", background: false }, undefined)]}
+				conversationId="app/chat-1017"
+				onAction={() => {}}
+				busy={false}
+			/>
+		</DesktopPaneProvider>,
+	);
+	await settle(() => container.querySelector(".browser-signin-card") !== null);
+	expect(container.querySelector(".browser-signin-card")?.textContent).toContain("https://shop.test");
+	const reads = calls.filter((call) => call.url.startsWith("/api/app/browser-signins/")).map((call) => call.url);
+	expect(new Set(reads)).toEqual(new Set(["/api/app/browser-signins/agent-01?conversationId=app%2Fchat-1017"]));
 });
 
 test("a general spawn and a failed computer spawn get no card", async () => {

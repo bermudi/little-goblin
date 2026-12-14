@@ -226,6 +226,28 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 	const transition = db.query(`UPDATE browser_signin_requests SET state = ?, reason = ?
 		WHERE id = ? AND parent_conversation_id = ? AND child_conversation_id = ? AND state = ?`);
 	const saveResult = db.query("UPDATE browser_signin_requests SET saved = ? WHERE id = ?");
+	function retireStale(row: {
+		id: string;
+		parent_conversation_id: string;
+		child_conversation_id: string;
+		desktop: string;
+		state: BrowserSigninState;
+	}): boolean {
+		if (row.state !== "open" && row.state !== "uncertain") return false;
+		return transition.run("handover", "the browser task ended before sign-in finished",
+			row.id, row.parent_conversation_id, row.child_conversation_id, row.state).changes === 1;
+	}
+	const staleRequest = z.object({
+		id: idSchema,
+		parent_conversation_id: z.string(),
+		child_conversation_id: z.string(),
+		desktop: z.string(),
+		state: stateSchema,
+	});
+	for (const row of z.array(staleRequest).parse(db.query(`SELECT id, parent_conversation_id, child_conversation_id, desktop, state
+		FROM browser_signin_requests WHERE state IN ('open','uncertain')`).all())) {
+		if (authority(row.child_conversation_id, row.parent_conversation_id, row.desktop) === null) retireStale(row);
+	}
 	db.run(`CREATE TABLE IF NOT EXISTS browser_signin_holds (
 		desktop TEXT PRIMARY KEY,
 		child_conversation_id TEXT NOT NULL,
@@ -528,7 +550,7 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		const raw = db.query(`SELECT id, parent_conversation_id, child_conversation_id, desktop, state, document_url, created_at
 			FROM browser_signin_requests WHERE state IN ('open','filling','uncertain')
 			ORDER BY created_at, id`).all();
-		return z.array(z.object({
+		const rows = z.array(z.object({
 			id: idSchema,
 			parent_conversation_id: z.string(),
 			child_conversation_id: z.string(),
@@ -536,15 +558,24 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 			state: stateSchema,
 			document_url: z.string(),
 			created_at: z.string(),
-		})).parse(raw).map((row) => ({
-			id: row.id,
-			parentConversationId: row.parent_conversation_id,
-			childConversationId: row.child_conversation_id,
-			desktop: row.desktop,
-			state: row.state,
-			documentUrl: row.document_url,
-			createdAt: row.created_at,
-		}));
+		})).parse(raw);
+		const listed = [];
+		for (const row of rows) {
+			if (authority(row.child_conversation_id, row.parent_conversation_id, row.desktop) === null) {
+				retireStale(row);
+				continue;
+			}
+			listed.push({
+				id: row.id,
+				parentConversationId: row.parent_conversation_id,
+				childConversationId: row.child_conversation_id,
+				desktop: row.desktop,
+				state: row.state,
+				documentUrl: row.document_url,
+				createdAt: row.created_at,
+			});
+		}
+		return listed;
 	}
 
 	async function decide(

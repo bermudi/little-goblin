@@ -195,6 +195,7 @@ function rig(
 		leaseExpiresAt?: () => number;
 		shareId?: () => string | undefined;
 		createLogin?: (input: Parameters<TaskPass["createLogin"]>[0]) => Promise<string | null>;
+		childStatus?: () => string;
 	} = {},
 ) {
 	const db = new Database(":memory:");
@@ -232,7 +233,11 @@ function rig(
 	const channel = browserChannel(currentUrl, options.onInsertText);
 	const service = makeBrowserSignins({
 		store: { db, get: (id) => id === parentId ? parent : null },
-		children: { get: (id) => id === childId ? child : null },
+		children: {
+			get: (id) => id === childId
+				? { ...child, status: options.childStatus?.() ?? child.status }
+				: null,
+		},
 		desktops: {
 			get: (name) => name === "desk-1017"
 				? { ...desktop(), leaseExpiresAt: options.leaseExpiresAt?.() ?? desktop().leaseExpiresAt }
@@ -279,8 +284,12 @@ test("a crash during filling becomes uncertain on restart and cannot be retried"
 	app.db.query("UPDATE browser_signin_requests SET state = 'filling' WHERE id = ?").run(card.id);
 	const restarted = makeBrowserSignins({
 		store: { db: app.db, get: (id) => id === parentId ? conversation() : null },
-		children: { get: () => null },
-		desktops: { get: () => null },
+		children: {
+			get: (id) => id === childId
+				? { parentConversationId: parentId, type: "computer", status: "running", desktop: "desk-1017" }
+				: null,
+		},
+		desktops: { get: (name) => name === "desk-1017" ? desktop() : null },
 		pass: app.pass,
 		shareId: () => undefined,
 		now: () => new Date("2026-12-14T00:00:00.000Z"),
@@ -471,4 +480,49 @@ test("a manual login without save requested has no Pass save outcome", async () 
 	await resultPromise;
 	app.channel.close();
 	app.db.close();
+});
+
+test("attention retires an open request once the child is no longer running", async () => {
+	let childStatus = "running";
+	const app = rig(() => documentUrl, { childStatus: () => childStatus });
+	const resultPromise = app.service.request(childId, "desk-1017");
+	for (let attempt = 0; attempt < 30 && app.service.attention().length === 0; attempt += 1) await Bun.sleep(0);
+	const card = app.service.getForChild(parentId, childId);
+	if (card === null) throw new Error("private sign-in card was not created");
+	expect(app.service.attention()).toHaveLength(1);
+	childStatus = "done";
+	expect(app.service.attention()).toEqual([]);
+	const row = app.db.query("SELECT state, reason FROM browser_signin_requests WHERE id = ?").get(card.id) as {
+		state: string;
+		reason: string | null;
+	};
+	expect(row).toEqual({ state: "handover", reason: "the browser task ended before sign-in finished" });
+	app.channel.close();
+	app.db.close();
+	void resultPromise;
+});
+
+test("startup reconciliation retires an open request whose child is gone", async () => {
+	const app = rig(() => documentUrl);
+	const resultPromise = app.service.request(childId, "desk-1017");
+	for (let attempt = 0; attempt < 30 && app.service.attention().length === 0; attempt += 1) await Bun.sleep(0);
+	const card = app.service.getForChild(parentId, childId);
+	if (card === null) throw new Error("private sign-in card was not created");
+	const restarted = makeBrowserSignins({
+		store: { db: app.db, get: (id) => id === parentId ? conversation() : null },
+		children: { get: () => null },
+		desktops: { get: () => null },
+		pass: app.pass,
+		shareId: () => undefined,
+		now: () => new Date("2026-12-14T00:00:00.000Z"),
+	});
+	const row = app.db.query("SELECT state, reason FROM browser_signin_requests WHERE id = ?").get(card.id) as {
+		state: string;
+		reason: string | null;
+	};
+	expect(row).toEqual({ state: "handover", reason: "the browser task ended before sign-in finished" });
+	expect(restarted.attention()).toEqual([]);
+	app.channel.close();
+	app.db.close();
+	void resultPromise;
 });

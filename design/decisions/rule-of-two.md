@@ -477,11 +477,15 @@ form is on. The browser gets a second, code-only channel:
   `podman exec -i` with data on stdin. Building the changed image stays
   an operator act.
 - **Enforce navigation before dispatch.** Seeing a URL, or cancelling
-  after a redirect, does not prove a request was prevented. During any
-  automatic browser step and any sign-in, the channel pauses every
-  document request (top-level and frames, each redirect hop included)
-  before it is sent and lets through only the reviewed origin or the
-  bounded target; anything else fails before dispatch.
+  after a redirect, does not prove a request was prevented. The channel
+  pauses every document request (top-level and frames, each redirect hop
+  included) before it is sent, during any automatic browser step, any
+  sign-in, and for the whole signed-in task until teardown, approval
+  waits and approved actions included. A document request goes through
+  only if it meets every bound that applies: the current step's exact
+  bound, if it has one, and the task's reviewed origin once a sign-in
+  has set it. Anything else fails before dispatch, and the child stops
+  for takeover.
 - **The site's own code is trusted** ([JavaScript-on ruling][js-on-ruling],
   2026-12-14). JavaScript stays on, as in the operator's own browser.
   The channel does not pause or deny the page's subresource and script
@@ -617,14 +621,14 @@ Build rulings, 2026-12-02 to 2026-12-14 ([build rulings][build-rulings],
     ask before sending data or changing state; ask with an approval card
     when a click's effect cannot be bounded (was: stop for takeover,
     changed 2026-12-14). Same site is not proof.
+14. **Prompt-input review screen** (operator-only, in the app): trust
+    binds to the exact reviewed version. No trust at launch, none carried
+    to changed versions, none from approving a write.
 15. **JavaScript on, site code trusted** (2026-12-14,
     [ruling][js-on-ruling]): navigation stays pinned to the reviewed
     origin; the page's own subresource and script traffic is not paused.
     Accepted risk: the site's scripts can read a filled password.
     Replaces the 2026-12-13 JavaScript-off ruling.
-14. **Prompt-input review screen** (operator-only, in the app): trust
-    binds to the exact reviewed version. No trust at launch, none carried
-    to changed versions, none from approving a write.
 
 ## Rejected alternatives
 

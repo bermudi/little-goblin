@@ -65,6 +65,9 @@ function browserChannel(currentUrl: () => string, onInsertText?: (text: string) 
 		output?.enqueue(new TextEncoder().encode(`${JSON.stringify({ id, result })}\0`));
 	};
 	const reply = (method: string, params: Record<string, unknown>, url: string): unknown => {
+		if (method === "DOM.resolveNode") return { object: { objectId: "form-object" } };
+		if (method === "Runtime.callFunctionOn") return { result: { value: true } };
+		if (method === "Runtime.evaluate") return { result: { value: false } };
 		if (method === "Target.getTargets") return { targetInfos: [{ targetId: "target-1", type: "page", url }] };
 		if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "frame-1", loaderId: "loader-1", url } } };
 		if (method === "DOM.getDocument") return { root: { nodeId: 1, nodeName: "#document", documentURL: url } };

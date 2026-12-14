@@ -118,6 +118,9 @@ function startFixture(which: "A" | "B"): Fixture {
 			if (url.pathname === "/get-login") {
 				return html(`<form method="get" action="/get-auth"><input name="user" type="text"><input name="password" type="password"><button type="submit">Sign in</button></form>${pixel}`);
 			}
+			if (url.pathname === "/default-get-login") {
+				return html(`<form action="/get-auth"><input name="user" type="text"><input name="password" type="password"><button type="submit">Sign in</button></form>${pixel}`);
+			}
 			if (url.pathname === "/auth" && request.method === "POST") {
 				const form = new URLSearchParams(body);
 				const user = form.get("user") ?? "";
@@ -442,6 +445,52 @@ function currentService(): BrowserSignins {
 	return service;
 }
 
+async function addressEvidence(): Promise<{
+	location: string;
+	documentUrl: string;
+	targets: string[];
+	history: string[];
+	fields: { user: string; password: string; code: string };
+}> {
+	const probe = connectChannel();
+	try {
+		const pages = await pageTargets(probe);
+		const page = pages[0];
+		if (page === undefined) throw new Error("page target is missing");
+		const { sessionId } = attachResult.parse(await probe.send("Target.attachToTarget", { targetId: page.targetId, flatten: true }));
+		try {
+			const history = z.object({
+				currentIndex: z.number(),
+				entries: z.array(z.object({ url: z.string() }).passthrough()),
+			}).parse(await probe.send("Page.getNavigationHistory", {}, sessionId));
+			const state = evaluateResult.parse(await probe.send("Runtime.evaluate", {
+				expression: `JSON.stringify({ href: location.href, documentUrl: document.URL, values: Object.fromEntries([...document.querySelectorAll("input")].map((input) => [input.name, input.value])) })`,
+				returnByValue: true,
+			}, sessionId));
+			const parsed = z.object({
+				href: z.string(),
+				documentUrl: z.string(),
+				values: z.record(z.string(), z.string()),
+			}).parse(JSON.parse(String(state.result.value)));
+			return {
+				location: parsed.href,
+				documentUrl: parsed.documentUrl,
+				targets: pages.map((target) => target.url),
+				history: history.entries.map((entry) => entry.url),
+				fields: {
+					user: parsed.values["user"] ?? "",
+					password: parsed.values["password"] ?? "",
+					code: parsed.values["code"] ?? "",
+				},
+			};
+		} finally {
+			await probe.send("Target.detachFromTarget", { sessionId });
+		}
+	} finally {
+		await closeChannel(probe);
+	}
+}
+
 async function openCard(path: string): Promise<{ card: BrowserSigninCard; result: Promise<BrowserSigninResult> }> {
 	const url = `${fixture("A").origin}${path}`;
 	await openPage(url);
@@ -599,9 +648,27 @@ describe.skipIf(!LIVE)("browser sign-in card, end to end in a contained Chromium
 		expect(new URLSearchParams(posts[0]?.body ?? "").get("password")).toBe(logins.fetch.password);
 	});
 
-	test("a native GET form hands over without sending the password in the address", async () => {
+	test("a method=get form hands over before filling and never puts the password in the address", async () => {
 		const start = fixture("A").requests.length;
-		const { card, result } = await openCard("/get-login");
+		await openPage(`${fixture("A").origin}/get-login`);
+		const result = await currentService().request(childId, desktopName);
+		expect(result).toEqual({
+			requestId: expect.any(String),
+			outcome: "handover",
+			reason: "the form would send the password in the page address",
+		});
+		const evidence = await addressEvidence();
+		expect(evidence.location).toContain("/get-login");
+		expect(evidence.location).not.toContain(logins.plain.password);
+		expect(evidence.documentUrl).not.toContain(logins.plain.password);
+		for (const url of [...evidence.targets, ...evidence.history]) expect(url).not.toContain(logins.plain.password);
+		expect(evidence.fields).toEqual({ user: "", password: "", code: "" });
+		expect(fixture("A").requests.slice(start).some((request) => request.path === "/get-auth")).toBe(false);
+	});
+
+	test("a no-method native GET form is blocked in the page, cleared, and handed over without the password in the address", async () => {
+		const start = fixture("A").requests.length;
+		const { card, result } = await openCard("/default-get-login");
 		const decided = await route(card.id, { action: "choose", candidateId: candidateId(card, logins.plain.title) });
 		expect(decided.card?.state).toBe("handover");
 		expect(decided.card?.reason).toBe("the form would send the password in the page address");
@@ -610,23 +677,13 @@ describe.skipIf(!LIVE)("browser sign-in card, end to end in a contained Chromium
 			outcome: "handover",
 			reason: "the form would send the password in the page address",
 		});
+		const evidence = await addressEvidence();
+		expect(evidence.location).toContain("/default-get-login");
+		expect(evidence.location).not.toContain(logins.plain.password);
+		expect(evidence.documentUrl).not.toContain(logins.plain.password);
+		for (const url of [...evidence.targets, ...evidence.history]) expect(url).not.toContain(logins.plain.password);
+		expect(evidence.fields).toEqual({ user: "", password: "", code: "" });
 		expect(fixture("A").requests.slice(start).some((request) => request.path === "/get-auth")).toBe(false);
-		const probe = connectChannel();
-		try {
-			const pages = await pageTargets(probe);
-			const page = pages[0];
-			expect(page).toBeDefined();
-			if (page !== undefined) {
-				const { sessionId } = attachResult.parse(await probe.send("Target.attachToTarget", { targetId: page.targetId, flatten: true }));
-				const location = evaluateResult.parse(await probe.send("Runtime.evaluate", { expression: "location.href", returnByValue: true }, sessionId));
-				await probe.send("Target.detachFromTarget", { sessionId });
-				expect(String(location.result.value)).not.toContain(logins.plain.password);
-			}
-		} finally {
-			await closeChannel(probe);
-		}
-		const gate = await currentService().captureGate(childId, desktopName);
-		expect(gate.ok ? "" : gate.reason).toContain("a page address still shows a filled secret");
 	});
 
 	test("a saved login with a one-time code asks again and submits the code to the reviewed code form", async () => {

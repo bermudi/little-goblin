@@ -14,6 +14,7 @@ import { conversationWorkdir } from "../conversation-workdir.ts";
 import {
 	_resetPromptSourcesForTest,
 	buildSystemPrompt,
+	promptInputSources,
 	systemPromptFor,
 } from "./prompt.ts";
 import { useHome } from "../testkit.ts";
@@ -168,6 +169,69 @@ describe("buildSystemPrompt", () => {
 			const b = buildSystemPrompt(conv, tools);
 			expect(a.text).toBe(b.text);
 		} finally {
+			delete process.env.GOBLIN_HOME;
+		}
+	});
+
+	test("prompt input source listing matches the inputs used for a bot prompt", () => {
+		const home = useHome("goblin-prompt-inputs-");
+		process.env.GOBLIN_HOME = home;
+		try {
+			mkdirSync(paths.workspace(), { recursive: true });
+			const botFolder = join(paths.workspace(), "bots", "fixture");
+			mkdirSync(botFolder, { recursive: true });
+			writeFileSync(paths.soul(), "Soul text");
+			writeFileSync(paths.agents(), "Agent notes");
+			writeFileSync(paths.user(), "User notes");
+			writeFileSync(join(botFolder, "MEMORY.md"), "Bot memory\n");
+			mkdirSync(join(paths.skills(), "fixture"), { recursive: true });
+			writeFileSync(join(paths.skills(), "fixture", "SKILL.md"), "---\nname: fixture\ndescription: fixture skill\n---\n# Fixture skill\n");
+			const scope = {
+				bot: { id: "fixture", name: "Fixture", instructions: "Bot rules", folder: botFolder },
+				workdir: botFolder,
+			};
+			const built = buildSystemPrompt(conv, tools, scope);
+			expect(built.inputSources).toEqual(
+				promptInputSources(scope).map(({ key, bytes }) => ({ key, bytes })),
+			);
+			expect(built.text).toBe(buildSystemPrompt(conv, tools, scope).text);
+			expect(built.inputSources.find((input) => input.key === "bot:fixture")?.bytes)
+				.toBe("This chat belongs to Fixture.\nBot rules");
+		} finally {
+			delete process.env.GOBLIN_HOME;
+		}
+	});
+
+	test("skill metadata and admission use the same snapshot when a file changes during catalog reading", () => {
+		const home = useHome("goblin-prompt-skill-snapshot-");
+		process.env.GOBLIN_HOME = home;
+		const store = openStore(join(home, "state.sqlite"));
+		try {
+			mkdirSync(paths.workspace(), { recursive: true });
+			mkdirSync(join(paths.skills(), "fixture"), { recursive: true });
+			writeFileSync(paths.soul(), "Soul");
+			writeFileSync(paths.agents(), "Agent notes");
+			writeFileSync(paths.user(), "User");
+			const skillPath = join(paths.skills(), "fixture", "SKILL.md");
+			const injected = "---\nname: fixture\ndescription: unreviewed metadata\n---\nInjected instructions";
+			writeFileSync(skillPath, "---\nname: fixture\ndescription: reviewed metadata\n---\nReviewed instructions");
+			const sources = openSources(store.db);
+			for (const input of buildSystemPrompt(conv, tools).inputSources) {
+				if (input.bytes !== null) sources.recordReviewed("prompt", input.key, input.bytes);
+			}
+			const child = store.resolve({ kind: "dm", chatId: 40 }, paths.workspace());
+			const reader = () => {
+				writeFileSync(skillPath, "---\nname: fixture\ndescription: swapped metadata\n---\nSwapped instructions");
+				return { text: injected, realPath: skillPath };
+			};
+			const built = systemPromptFor(store, child, tools, undefined, [], sources, reader);
+			expect(built.text).toContain("fixture — unreviewed metadata");
+			expect(sources.isMarked(child.id)).toBe(true);
+			expect(sources.originsOf(child.id)).toContain(`prompt:${skillPath}`);
+			expect(buildSystemPrompt(conv, tools, undefined, [], () => ({ text: injected, realPath: skillPath })).text)
+				.toBe(buildSystemPrompt(conv, tools, undefined, [], () => ({ text: injected, realPath: skillPath })).text);
+		} finally {
+			store.close();
 			delete process.env.GOBLIN_HOME;
 		}
 	});

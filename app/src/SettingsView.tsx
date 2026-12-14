@@ -14,8 +14,11 @@ import {
 	getOperatorConfig,
 	getServiceStatus,
 	getThinkingLevels,
+	getPromptInputSummary,
 	saveOperatorConfig,
+	telegramDoor,
 } from "./api.ts";
+import { PromptReview } from "./PromptReview.tsx";
 import { SettingsAccess } from "./SettingsAccess.tsx";
 import { SettingsAccounts } from "./SettingsAccounts.tsx";
 import { SettingsCapabilities } from "./SettingsCapabilities.tsx";
@@ -44,6 +47,7 @@ const SECTIONS: { key: Section; label: string; sub: string }[] = [
 	{ key: "capabilities", label: "Capabilities", sub: "Tools goblin can use" },
 	{ key: "delegation", label: "Delegation", sub: "Coding harnesses" },
 	{ key: "system", label: "System", sub: "Version, restarts, log level" },
+	{ key: "prompt-review", label: "Prompt review", sub: "Review the inputs new chats receive" },
 ];
 
 // The draft serializes without the providers' render ids — they're a
@@ -97,6 +101,12 @@ export function SettingsView({
 	onOpenNotes?: () => void;
 }) {
 	const [kinds, setKinds] = useState<SettingsCtx["kinds"] | null>(null);
+	const [untrustedPromptInputs, setUntrustedPromptInputs] = useState<number | null>(null);
+	const promptListReported = useRef(false);
+	const reportPromptInputCount = useCallback((count: number) => {
+		promptListReported.current = true;
+		setUntrustedPromptInputs(count);
+	}, []);
 	const [authNames, setAuthNames] = useState<string[]>([]);
 	const [authCommandNames, setAuthCommandNames] = useState<string[]>([]);
 	const [serviceNames, setServiceNames] = useState<Record<string, string>>({});
@@ -154,6 +164,22 @@ export function SettingsView({
 		app: { values: [...THINKING_ORDER], unavailable: false },
 		telegram: { values: [...THINKING_ORDER], unavailable: false },
 	});
+
+	useEffect(() => {
+		if (telegramDoor()) return;
+		promptListReported.current = false;
+		let active = true;
+		void getPromptInputSummary(token)
+			.then((response) => {
+				if (active && !promptListReported.current) setUntrustedPromptInputs(response.untrusted);
+			})
+			.catch(() => {
+				if (active && !promptListReported.current) setUntrustedPromptInputs(null);
+			});
+		return () => {
+			active = false;
+		};
+	}, [token]);
 	const thinkSeq = useRef(0);
 	const patchDraft = (patch: Partial<SettingsDraft>) => setDraft((d) => ({ ...d, ...patch }));
 	const patchProv = (id: number, patch: Partial<ProvDraft>) =>
@@ -715,9 +741,12 @@ export function SettingsView({
 	);
 
 	const restartHints = status?.restartHints ?? [];
+	const visibleSections = telegramDoor()
+		? SECTIONS.filter((entry) => entry.key !== "prompt-review")
+		: SECTIONS;
 	const entries = onOpenNotes === undefined
-		? SECTIONS
-		: [...SECTIONS, { key: "notes" as const, label: "Notes", sub: "Move, archive, and restore notes" }];
+		? visibleSections
+		: [...visibleSections, { key: "notes" as const, label: "Notes", sub: "Move, archive, and restore notes" }];
 	const openSection = (key: Section | "notes") => {
 		if (key === "notes") onOpenNotes?.();
 		else setSection(key);
@@ -738,7 +767,12 @@ export function SettingsView({
 					>
 						<span className="ilabel">
 							{s.label}
-							<small>{s.sub}</small>
+							<small>
+								{s.sub}
+								{s.key === "prompt-review" && untrustedPromptInputs !== null
+									? ` · ${untrustedPromptInputs} not trusted`
+									: ""}
+							</small>
 						</span>
 					</button>
 				))}
@@ -753,7 +787,12 @@ export function SettingsView({
 							<button key={s.key} type="button" className="idx" onClick={() => openSection(s.key)}>
 								<span className="ilabel">
 									{s.label}
-									<small>{s.sub}</small>
+									<small>
+										{s.sub}
+										{s.key === "prompt-review" && untrustedPromptInputs !== null
+											? ` · ${untrustedPromptInputs} not trusted`
+											: ""}
+									</small>
 								</span>
 								<span className="chev">›</span>
 							</button>
@@ -793,6 +832,9 @@ export function SettingsView({
 			{eff === "capabilities" && <SettingsCapabilities ctx={ctx} />}
 			{eff === "delegation" && <SettingsDelegation ctx={ctx} />}
 			{eff === "system" && <SettingsSystem ctx={ctx} />}
+			{eff === "prompt-review" && (
+				<PromptReview token={token} onCountChange={reportPromptInputCount} />
+			)}
 
 			<div className="savebar">
 				<span className={notice?.kind === "err" ? "savebar-msg err" : "savebar-msg"}>

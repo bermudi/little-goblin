@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { splitModelRef } from "./config-schema.ts";
 import { log } from "./log.ts";
+import { readFileAt } from "./prompt-file.ts";
 import type { Conversation } from "./conversation-read.ts";
 import type { ConversationStore } from "./conversation.ts";
 import type { SourceStore } from "./sources.ts";
@@ -45,6 +46,7 @@ export interface AgentType {
 	systemPrompt: string;
 	sourcePath?: string;
 	sourceBytes?: string;
+	sourceRealPath?: string;
 }
 
 // The built-in every spawn defaults to. An operator file with the same
@@ -177,6 +179,50 @@ export function loadAgentTypes(dir: string): Map<string, AgentType> {
 		});
 	}
 	return types;
+}
+
+export function loadAgentTypesForReview(dir: string): {
+	types: AgentType[];
+	unreadable: { path: string; name: string }[];
+} {
+	let dirents;
+	try {
+		dirents = readdirSync(dir, { withFileTypes: true });
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code === "ENOENT") return { types: [], unreadable: [] };
+		throw err;
+	}
+	const types: AgentType[] = [];
+	const unreadable: { path: string; name: string }[] = [];
+	for (const dirent of dirents) {
+		if (!dirent.isFile() || !dirent.name.endsWith(".md")) continue;
+		const name = dirent.name.slice(0, -3);
+		const path = join(dir, dirent.name);
+		try {
+			if (!AGENT_TYPE_NAME_RE.test(name)) badFile(path, "type name must be [a-z0-9-], 1-31 chars");
+			const { text: sourceBytes, realPath: sourceRealPath } = readFileAt(path);
+			const { fm, body } = parseTypeFile(path, sourceBytes);
+			if (fm.model !== undefined) splitModelRef(fm.model);
+			if (fm.tools !== undefined && new Set(fm.tools).size !== fm.tools.length) {
+				badFile(path, "tools lists a name twice");
+			}
+			types.push({
+				name,
+				description: fm.description,
+				...(fm.model !== undefined ? { model: fm.model } : {}),
+				...(fm.tools !== undefined ? { tools: [...fm.tools] } : {}),
+				uncapped: fm.uncapped ?? false,
+				systemPrompt: body,
+				sourcePath: path,
+				sourceBytes,
+				sourceRealPath,
+			});
+		} catch (err) {
+			unreadable.push({ path, name });
+			log.warn("agent type unreadable during prompt review", { path, error: String(err) });
+		}
+	}
+	return { types, unreadable };
 }
 
 // A child conversation's system prompt: the agent type's body, frozen

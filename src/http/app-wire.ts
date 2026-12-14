@@ -818,3 +818,32 @@ export interface AppDesktopTicketRequest {
 export interface AppDesktopTicket {
 	ticket: string;
 }
+
+export interface AppPromptInput {
+	key: string;
+	label: string;
+	group: string;
+	text: string | null;
+	sha256: string | null;
+	trust: "trusted" | "untrusted";
+	origins: string[];
+}
+
+export interface AppPromptInputsResponse {
+	inputs: AppPromptInput[];
+	allTrusted: boolean;
+}
+
+export interface AppPromptInputTrustRequest {
+	key: string;
+	sha256: string;
+}
+
+export interface AppPromptInputTrustResponse {
+	status: "trusted" | "changed" | "gone" | "unreadable";
+}
+
+export interface AppPromptInputsSummary {
+	untrusted: number;
+	total: number;
+}

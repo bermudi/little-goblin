@@ -552,12 +552,14 @@ func TestControllerThatReleasedItsSessionsLeavesNothingToClose(t *testing.T) {
 	}
 }
 
-func TestDeadControllerPagesAreClosedAndPausesFailed(t *testing.T) {
+func TestDeadControllerRunningPagesAreHeldAndWaitingPagesClosed(t *testing.T) {
 	proxy, commands := newTestProxy(t)
 	first, firstDone := connectTestController(t, proxy)
 	sendTestCommand(t, first, commands, `{"id":1,"method":"Target.setAutoAttach","params":{"autoAttach":true,"waitForDebuggerOnStart":true,"flatten":true}}`)
 	deliverTestMessage(t, proxy, first, []byte(`{"method":"Target.attachedToTarget","params":{"sessionId":"page-a","targetInfo":{"targetId":"target-a","type":"page"},"waitingForDebugger":true}}`))
 	sendTestCommand(t, first, commands, `{"id":2,"sessionId":"page-a","method":"Fetch.enable","params":{"patterns":[{"urlPattern":"*","resourceType":"Document"}]}}`)
+	sendTestCommand(t, first, commands, `{"id":5,"sessionId":"page-a","method":"Runtime.runIfWaitingForDebugger","params":{}}`)
+	deliverTestMessage(t, proxy, first, []byte(`{"method":"Target.attachedToTarget","params":{"sessionId":"page-n","targetInfo":{"targetId":"target-n","type":"page"},"waitingForDebugger":true}}`))
 	deliverTestMessage(t, proxy, first, []byte(`{"method":"Target.attachedToTarget","sessionId":"page-a","params":{"sessionId":"frame-f","targetInfo":{"targetId":"target-f","type":"iframe"},"waitingForDebugger":true}}`))
 	sendTestCommand(t, first, commands, `{"id":3,"sessionId":"frame-f","method":"Fetch.enable","params":{"patterns":[{"urlPattern":"*","resourceType":"Document"}]}}`)
 	deliverTestMessage(t, proxy, first, []byte(`{"method":"Target.attachedToTarget","params":{"sessionId":"worker-w","targetInfo":{"targetId":"target-w","type":"worker"},"waitingForDebugger":true}}`))
@@ -568,15 +570,17 @@ func TestDeadControllerPagesAreClosedAndPausesFailed(t *testing.T) {
 	sendTestCommand(t, first, commands, `{"id":4,"sessionId":"page-a","method":"Fetch.continueRequest","params":{"requestId":"decided"}}`)
 	_ = first.Close()
 	var got []string
-	for range 5 {
+	hold := `Fetch.enable {"patterns":[{"requestStage":"Request","resourceType":"Document","urlPattern":"*"}]}`
+	for range 6 {
 		got = append(got, describeTestCommand(t, readTestMessage(t, commands)))
 	}
 	<-firstDone
 	want := []string{
 		`frame-f Fetch.failRequest {"errorReason":"BlockedByClient","requestId":"frame-undecided"}`,
 		`page-a Fetch.failRequest {"errorReason":"BlockedByClient","requestId":"undecided"}`,
-		` Target.closeTarget {"targetId":"target-a"}`,
-		` Target.closeTarget {"targetId":"target-u"}`,
+		`page-a ` + hold,
+		` Target.closeTarget {"targetId":"target-n"}`,
+		`page-u ` + hold,
 		` Target.detachFromTarget {"sessionId":"worker-w"}`,
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
@@ -621,10 +625,11 @@ func TestDeadControllerPagesAreClosedAndPausesFailed(t *testing.T) {
 	}
 }
 
-func TestPageAttachedWithNoControllerIsClosed(t *testing.T) {
+func TestPageAttachedWithNoControllerIsHeldOrClosed(t *testing.T) {
 	proxy, commands := newTestProxy(t)
 	for _, tc := range []struct{ message, want string }{
-		{`{"method":"Target.attachedToTarget","params":{"sessionId":"orphan-page","targetInfo":{"targetId":"target-o","type":"page"},"waitingForDebugger":false}}`, ` Target.closeTarget {"targetId":"target-o"}`},
+		{`{"method":"Target.attachedToTarget","params":{"sessionId":"orphan-page","targetInfo":{"targetId":"target-o","type":"page"},"waitingForDebugger":true}}`, ` Target.closeTarget {"targetId":"target-o"}`},
+		{`{"method":"Target.attachedToTarget","params":{"sessionId":"running-page","targetInfo":{"targetId":"target-r","type":"page"},"waitingForDebugger":false}}`, `running-page Fetch.enable {"patterns":[{"requestStage":"Request","resourceType":"Document","urlPattern":"*"}]}`},
 		{`{"method":"Target.attachedToTarget","params":{"sessionId":"orphan-worker","targetInfo":{"targetId":"target-w","type":"worker"}}}`, ` Target.detachFromTarget {"sessionId":"orphan-worker"}`},
 	} {
 		done := make(chan error, 1)

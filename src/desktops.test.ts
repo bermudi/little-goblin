@@ -535,12 +535,9 @@ describe("desktops pool", () => {
 		expect(methods.indexOf("Fetch.enable")).toBeGreaterThan(methods.indexOf("Target.createTarget"));
 		expect(methods.indexOf("Runtime.runIfWaitingForDebugger")).toBeGreaterThan(methods.indexOf("Fetch.enable"));
 		expect(methods.indexOf("Page.navigate")).toBeGreaterThan(methods.indexOf("Runtime.runIfWaitingForDebugger"));
-		const quiet = peer.sent.findIndex((request) => request.method === "Fetch.enable" &&
-			JSON.stringify(request.params).includes("goblin-released"));
 		const detach = peer.sent.findIndex((request) => request.method === "Target.detachFromTarget" && request.params["sessionId"] === "page-1");
 		const rootOff = peer.sent.findIndex((request) => request.method === "Target.setAutoAttach" && request.params["autoAttach"] === false);
-		expect(quiet).toBeGreaterThan(methods.indexOf("Page.navigate"));
-		expect(detach).toBeGreaterThan(quiet);
+		expect(detach).toBeGreaterThan(methods.indexOf("Page.navigate"));
 		expect(rootOff).toBeGreaterThan(detach);
 	});
 

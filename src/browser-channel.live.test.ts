@@ -206,6 +206,9 @@ function recordServerRequest(which: "A" | "B", requests: SeenRequest[], request:
 		if (which === "A" && url.pathname === "/launch-script") {
 			return new Response(`<!doctype html><title>script</title><script>location.href=${JSON.stringify(`${serverB?.origin}/script-after-launch`)}</script>`, { headers: { "Content-Type": "text/html" } });
 		}
+		if (which === "A" && url.pathname === "/launch-late-unload") {
+			return new Response(`<!doctype html><title>late unload</title><script>addEventListener("load",()=>setTimeout(()=>{onbeforeunload=()=>{const end=Date.now()+150;while(Date.now()<end){}};location.href=${JSON.stringify(`${serverB?.origin}/late-unload-after-launch`)}},380))</script>`, { headers: { "Content-Type": "text/html" } });
+		}
 		if (which === "A" && url.pathname === "/launch-onload") {
 			return new Response(`<!doctype html><title>onload</title><body onload="location.href=${JSON.stringify(`${serverB?.origin}/onload-after-launch`).replaceAll('"', "&quot;")}">`, { headers: { "Content-Type": "text/html" } });
 		}
@@ -1035,6 +1038,18 @@ describe.skipIf(!LIVE)("browser channel with JavaScript enabled", () => {
 			expect(requestsB).toEqual([]);
 			expect(b.accepts).toBe(acceptsB);
 		}
+		{
+			const startB = requestIndex(b);
+			const acceptsB = b.accepts;
+			const error = await launchBrowserTarget("contained", `${a.origin}/launch-late-unload`, controller)
+				.then(() => "", (thrown: unknown) => thrown instanceof Error ? thrown.message : String(thrown));
+			await sleep(1500);
+			const row = { vector: "launched page navigates to B through beforeunload while the guard is released", error, requestsB: requestPathsAfter(b, startB), newTcpB: b.accepts - acceptsB };
+			records.push(row);
+			expect(["browser launch navigation was not authorized", "browser launch page navigated while its guard was being released"], JSON.stringify(row)).toContain(error);
+			expect(row.requestsB, JSON.stringify(row)).toEqual([]);
+			expect(row.newTcpB, JSON.stringify(row)).toBe(0);
+		}
 
 		const deadController = async (
 			name: string,
@@ -1092,11 +1107,11 @@ describe.skipIf(!LIVE)("browser channel with JavaScript enabled", () => {
 			const pages = targetsShape.parse(await checker.send("Target.getTargets")).targetInfos;
 			checker.close();
 			await sleep(100);
-			const row = { vector: `controller dies: ${name}`, requestsB: requestPathsAfter(b, startB), newTcpB: b.accepts - acceptsB, pageClosed: !pages.some((target) => target.targetId === pageTarget) };
+			const row = { vector: `controller dies: ${name}`, requestsB: requestPathsAfter(b, startB), newTcpB: b.accepts - acceptsB, pageHeld: pages.some((target) => target.targetId === pageTarget) };
 			records.push(row);
 			expect(row.requestsB, JSON.stringify(row)).toEqual([]);
 			expect(row.newTcpB, JSON.stringify(row)).toBe(0);
-			expect(row.pageClosed, JSON.stringify(row)).toBe(true);
+			expect(row.pageHeld, JSON.stringify(row)).toBe(true);
 		};
 		await deadController("paused GET to B", true, "/trap-page", async (dying, sessionId, waitPause) => {
 			await dying.send("Runtime.evaluate", { expression: `location.href = ${JSON.stringify(`${b.origin}/trapped`)}` }, sessionId);
@@ -1110,6 +1125,12 @@ describe.skipIf(!LIVE)("browser channel with JavaScript enabled", () => {
 			expect(hop.method).toBe("POST");
 		});
 		await deadController("resumed page never armed, timer to B", false, "/timer-page", async () => {});
+		await deadController("navigation to B held in beforeunload", true, "/trap-page", async (dying, sessionId) => {
+			await dying.send("Runtime.evaluate", {
+				expression: `onbeforeunload=()=>{const end=Date.now()+400;while(Date.now()<end){}};setTimeout(()=>{location.href=${JSON.stringify(`${b.origin}/unload-trapped`)}},0)`,
+			}, sessionId);
+			await sleep(80);
+		});
 		const afterDeathStartA = requestIndex(a);
 		await launchBrowserTarget("contained", `${a.origin}/after-dead-controllers`, controller);
 		const afterDeath = requestPathsAfter(a, afterDeathStartA);

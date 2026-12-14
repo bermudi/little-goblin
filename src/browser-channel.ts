@@ -105,7 +105,7 @@ export type RequestBound = {
 	isTopLevelPage(sessionId: string): boolean;
 	onDecision(listener: (outcome: BoundOutcome) => void): () => void;
 	close(): void;
-	release(): Promise<void>;
+	release(): Promise<boolean>;
 	ready: Promise<boolean>;
 };
 export type FormBinding = {
@@ -355,6 +355,33 @@ export function armRequestBound(
 	let active = true;
 	const armedTargets = new Map<string, { targetType: string; topFrameId?: string }>();
 	const attachedSessions = new Set<string>();
+	const pendingNavigations = new Set<string>();
+	let navigationEvents = 0;
+	const topFrameEvent = z.object({ frameId: z.string() }).passthrough();
+	const committedFrame = z.object({ frame: z.object({ id: z.string() }).passthrough() }).passthrough();
+	const trackNavigation = (event: BrowserEvent): void => {
+		if (event.sessionId === undefined) return;
+		const topFrameId = armedTargets.get(event.sessionId)?.topFrameId;
+		if (topFrameId === undefined) return;
+		const frameId = event.method === "Page.frameNavigated"
+			? committedFrame.safeParse(event.params).data?.frame.id
+			: topFrameEvent.safeParse(event.params).data?.frameId;
+		if (frameId !== topFrameId) return;
+		switch (event.method) {
+			case "Page.frameRequestedNavigation":
+			case "Page.frameStartedNavigating":
+				pendingNavigations.add(event.sessionId);
+				navigationEvents += 1;
+				break;
+			case "Page.frameNavigated":
+			case "Page.frameStoppedLoading":
+			case "Page.frameClearedScheduledNavigation":
+			case "Page.navigatedWithinDocument":
+				pendingNavigations.delete(event.sessionId);
+				navigationEvents += 1;
+				break;
+		}
+	};
 	for (const target of initialTargets) {
 		armedTargets.set(target.sessionId, { targetType: target.targetType, topFrameId: target.topFrameId });
 	}
@@ -464,6 +491,10 @@ export function armRequestBound(
 			});
 			return;
 		}
+		if (event.method.startsWith("Page.")) {
+			trackNavigation(event);
+			return;
+		}
 		if (event.method !== "Fetch.requestPaused") return;
 		const parsed = fetchPaused.safeParse(event.params);
 		if (!parsed.success || !event.sessionId) {
@@ -568,20 +599,40 @@ export function armRequestBound(
 		},
 		close() { unsubscribe(); active = false; bound = { exact: [] }; decisionListeners.clear(); },
 		async release() {
-			const sessions = [...new Set([...armedTargets.keys(), ...attachedSessions])];
+			const deniedBefore = takeoverReported;
+			let quietRounds = 0;
+			let seen = navigationEvents;
+			for (let round = 0; round < 120 && quietRounds < 6; round += 1) {
+				await sleep(25);
+				quietRounds = pendingNavigations.size === 0 && seen === navigationEvents ? quietRounds + 1 : 0;
+				seen = navigationEvents;
+			}
+			if (quietRounds < 6) {
+				log.warn("browser guard kept its pages held: a top-level navigation was still pending at release", {
+					pending: pendingNavigations.size,
+				});
+				unsubscribe();
+				active = false;
+				bound = { exact: [] };
+				decisionListeners.clear();
+				return false;
+			}
 			const step = async (send: () => Promise<unknown>): Promise<void> => {
 				await within(send().catch(() => undefined), 2_000);
 			};
-			await Promise.all(sessions.map((sessionId) => step(() => channel.send("Fetch.enable", {
-				patterns: [{ urlPattern: "goblin-released:*", requestStage: "Request" }],
-			}, sessionId))));
-			await Promise.all(sessions.map((sessionId) => step(() => channel.send("Target.detachFromTarget", { sessionId }))));
+			const pages = [...armedTargets].filter(([, target]) => target.targetType === "page").map(([sessionId]) => sessionId);
+			await Promise.all(pages.map((sessionId) => step(() => channel.send("Target.detachFromTarget", { sessionId }))));
+			const others = [...new Set([...armedTargets.keys(), ...attachedSessions])].filter((sessionId) => !pages.includes(sessionId));
+			await Promise.all(others.map((sessionId) => step(() => channel.send("Target.detachFromTarget", { sessionId }))));
 			await step(() => channel.send("Target.setAutoAttach", { autoAttach: false, waitForDebuggerOnStart: false, flatten: true }));
 			await step(() => channel.send("Target.setDiscoverTargets", { discover: false }));
 			unsubscribe();
 			active = false;
 			bound = { exact: [] };
 			decisionListeners.clear();
+			const navigatedDuringRelease = navigationEvents !== seen;
+			if (navigatedDuringRelease) log.warn("browser page started a top-level navigation while its guard was released");
+			return !navigatedDuringRelease && takeoverReported === deniedBefore;
 		},
 	};
 }
@@ -605,6 +656,7 @@ export async function launchBrowserTarget(
 		const parsed = launchedTarget.safeParse(event.params);
 		if (parsed.success) sessions.set(parsed.data.targetInfo.targetId, parsed.data.sessionId);
 	});
+	let failed = false;
 	try {
 		const completion = new Promise<BoundOutcome>((resolve) => {
 			guard.onDecision((outcome) => {
@@ -654,10 +706,14 @@ export async function launchBrowserTarget(
 		} finally {
 			stopLoadWatch();
 		}
+	} catch (error) {
+		failed = true;
+		throw error;
 	} finally {
 		stopWatching();
-		await guard.release();
+		const released = await guard.release();
 		channel.close();
+		if (!released && !failed) throw new Error("browser launch page navigated while its guard was being released");
 	}
 }
 

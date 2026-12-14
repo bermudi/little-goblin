@@ -191,8 +191,7 @@ async function inspectSigninPage(
 	if (documentUrl === undefined || frame.url !== documentUrl) {
 		return { kind: "handover", reason: "page identity could not be confirmed", requestBound };
 	}
-	const pageUrl = new URL(documentUrl);
-	if (!securePage(pageUrl)) {
+	if (!securePage(new URL(documentUrl))) {
 		return { kind: "handover", reason: "sign-in requires HTTPS or a loopback page", requestBound };
 	}
 	const formIds = await query(channel, sessionId, document.root.nodeId, "form");
@@ -201,20 +200,11 @@ async function inspectSigninPage(
 	}
 	const formId = formIds[0];
 	if (formId === undefined) return { kind: "handover", reason: "form is missing", requestBound };
-	const form = await describe(channel, sessionId, formId);
-	const formAttrs = attrMap(form.attributes);
-	if (formAttrs === undefined) return { kind: "handover", reason: "form could not be read", requestBound };
-	const actionText = formAttrs.get("action") ?? documentUrl;
-	const actionUrl = new URL(actionText, pageUrl);
-	if (!securePage(actionUrl)) return { kind: "handover", reason: "form action must use HTTPS or loopback", requestBound };
 	const controls: Control[] = [];
-	for (const id of await query(channel, sessionId, form.nodeId, "input, textarea, select, button")) {
+	for (const id of await query(channel, sessionId, formId, "input, textarea, select, button")) {
 		const control = controlOf(await describe(channel, sessionId, id));
 		if (control === undefined) return { kind: "handover", reason: "form controls could not be read", requestBound };
 		controls.push(control);
-	}
-	if (controls.some((control) => control.attributes.has("form"))) {
-		return { kind: "handover", reason: "form uses an externally owned control", requestBound };
 	}
 	const username = controls.filter((control) =>
 		control.tag === "input" &&
@@ -238,15 +228,6 @@ async function inspectSigninPage(
 	}
 	const selectedSubmitter = submitters[0];
 	if (selectedSubmitter === undefined) return { kind: "handover", reason: "submit button is missing", requestBound };
-	const names: string[] = [];
-	for (const control of controls) {
-		if (control.name === "" || control.attributes.get("disabled") !== undefined) continue;
-		if (control.type === "button" || control.type === "reset") continue;
-		if ((control.type === "checkbox" || control.type === "radio") && !control.attributes.has("checked")) continue;
-		if ((control.tag === "button" || control.type === "submit") && control.nodeId !== selectedSubmitter.nodeId) continue;
-		names.push(control.name);
-	}
-	if (names.length === 0) return { kind: "handover", reason: "form has no successful fields", requestBound };
 	const usernameControl = username[0];
 	const passwordControl = password[0];
 	if (usernameControl === undefined || passwordControl === undefined) {
@@ -254,10 +235,9 @@ async function inspectSigninPage(
 	}
 	const bindingReview = await bindReviewedForm(channel, sessionId, {
 		documentUrl,
-		actionUrl: actionUrl.href,
+		allowedOrigin: new URL(documentUrl).origin,
 		usernameField: usernameControl.name,
 		passwordField: passwordControl.name,
-		successfulFields: names,
 		requestBound,
 	});
 	if (bindingReview.status !== "reviewed") {
@@ -275,7 +255,7 @@ async function inspectSigninPage(
 			loaderId: frame.loaderId ?? "",
 			binding,
 			documentUrl,
-			actionOrigin: actionUrl.origin,
+		actionOrigin: new URL(binding.actionUrl).origin,
 			...(onTakeover === undefined ? {} : { onTakeover }),
 		},
 	};
@@ -286,7 +266,7 @@ export async function reviewedSigninPageIsCurrent(page: BrowserSigninPage): Prom
 		const targets = targetInfoResult.parse(await page.channel.send("Target.getTargets"));
 		const target = targets.targetInfos.find((item) => item.targetId === page.targetId && item.type === "page");
 		if (target === undefined || target.url !== page.documentUrl) return false;
-		return await formBindingIsCurrent(page.channel, page.binding);
+		return await formBindingIsCurrent(page.channel, page.totpBinding ?? page.binding);
 	} catch {
 		return false;
 	}
@@ -294,28 +274,18 @@ export async function reviewedSigninPageIsCurrent(page: BrowserSigninPage): Prom
 
 export async function reviewSigninTotpPage(page: BrowserSigninPage): Promise<BrowserSigninPage | null> {
 	try {
-		page.requestBound.close();
 		const tree = frameTree.parse(await page.channel.send("Page.getFrameTree", {}, page.sessionId));
 		const document = domDocument.parse(await page.channel.send("DOM.getDocument", { depth: -1, pierce: true }, page.sessionId));
 		const frame = tree.frameTree.frame;
 		const documentUrl = document.root.documentURL;
-		if (documentUrl === undefined || frame.url !== documentUrl || !securePage(new URL(documentUrl))) return null;
-		const requestBound = armRequestBound(
-			page.channel,
-			[],
-			page.onTakeover ?? (() => {}),
-			[{ sessionId: page.sessionId, targetType: "page", topFrameId: frame.id }],
-		);
-		page.requestBound = requestBound;
+		if (documentUrl === undefined || frame.url !== documentUrl || !securePage(new URL(documentUrl)) ||
+			new URL(documentUrl).origin !== page.binding.allowedOrigin ||
+			!page.requestBound.isTopLevelPage(page.sessionId) || !page.requestBound.isActive()) return null;
 		const formIds = await query(page.channel, page.sessionId, document.root.nodeId, "form");
-		if (formIds.length !== 1) return null;
-		const formId = formIds[0];
-		if (formId === undefined) return null;
-		const form = await describe(page.channel, page.sessionId, formId);
-		const attributes = attrMap(form.attributes);
-		if (attributes === undefined) return null;
-		const actionUrl = new URL(attributes.get("action") ?? documentUrl, documentUrl);
-		if ((attributes.get("method") ?? "GET").toUpperCase() !== "POST" || !securePage(actionUrl)) return null;
+		if (formIds.length !== 1 || formIds[0] === undefined) return null;
+		const form = await describe(page.channel, page.sessionId, formIds[0]);
+		const formAttrs = attrMap(form.attributes);
+		if (formAttrs === undefined) return null;
 		const ids = await query(page.channel, page.sessionId, form.nodeId, "input, textarea, select, button");
 		const controls: Control[] = [];
 		for (const id of ids) {
@@ -323,48 +293,35 @@ export async function reviewSigninTotpPage(page: BrowserSigninPage): Promise<Bro
 			if (control === undefined) return null;
 			controls.push(control);
 		}
-		if (controls.some((control) => control.tag === "select" || control.attributes.has("form"))) return null;
 		const codes = controls.filter((control) =>
-			control.tag === "input" &&
-			control.name !== "" &&
+			control.tag === "input" && control.name !== "" &&
 			control.attributes.get("disabled") === undefined &&
-			["text", "tel", "number"].includes(control.type),
-		);
-		const submitters = controls.filter((control) =>
-			(control.tag === "button" || control.tag === "input") &&
-			control.type === "submit" &&
-			control.attributes.get("disabled") === undefined,
-		);
-		if (codes.length !== 1 || submitters.length !== 1 || controls.some((control) =>
-			control.name !== "" &&
-			control.attributes.get("disabled") === undefined &&
-			control.tag === "input" &&
-			control !== codes[0] &&
-			!["submit", "button", "reset"].includes(control.type),
-		)) return null;
-		const code = codes[0];
-		if (code === undefined) return null;
-		const successfulFields = controls
-			.filter((control) => control.name !== "" && control.attributes.get("disabled") === undefined &&
-				(control.nodeId === code.nodeId || (control.tag === "input" && control.type === "hidden") ||
-					((control.tag === "button" || control.type === "submit") && control === submitters[0])))
-			.map((control) => control.name);
-		if (successfulFields.length === 0) return null;
+			["text", "tel", "number"].includes(control.type));
+		const submits = controls.filter((control) =>
+			["button", "input"].includes(control.tag) && control.type === "submit" &&
+			control.attributes.get("disabled") === undefined);
+		if (codes.length !== 1 || submits.length !== 1 ||
+			controls.some((control) => control.tag === "select" || control.attributes.has("form")) ||
+			codes[0] === undefined || controls.some((control) =>
+				control.name !== "" &&
+				control.attributes.get("disabled") === undefined &&
+				control.tag === "input" &&
+				control !== codes[0] &&
+				!["hidden", "submit", "button", "reset"].includes(control.type),
+			)) return null;
 		const reviewed = await reviewOneFieldForm(page.channel, page.sessionId, {
 			documentUrl,
-			actionUrl: actionUrl.href,
-			fieldName: code.name,
-			successfulFields,
-			requestBound,
+			allowedOrigin: page.binding.allowedOrigin,
+			fieldName: codes[0].name,
+			requestBound: page.requestBound,
 		});
 		if (reviewed.status !== "reviewed") return null;
 		return {
 			...page,
-			requestBound,
 			documentUrl,
 			frameId: frame.id,
 			loaderId: frame.loaderId ?? "",
-			actionOrigin: actionUrl.origin,
+			actionOrigin: new URL(reviewed.binding.actionUrl).origin,
 			totpBinding: reviewed.binding,
 		};
 	} catch {
@@ -381,7 +338,7 @@ export async function connectAndReviewSigninPage(
 	} = {},
 ): Promise<BrowserSigninReview> {
 	const channel = (options.connect ?? ((name) => BrowserChannel.connect(name)))(container);
-	const requestBound = armRequestBound(channel, [], options.onTakeover ?? (() => {}));
+	const requestBound = armRequestBound(channel, {}, options.onTakeover ?? (() => {}));
 	try {
 		const attached = await waitForPageTarget(channel, options.signal);
 		for (let attempt = 0; attempt < 100 && !requestBound.isTopLevelPage(attached.sessionId); attempt += 1) {

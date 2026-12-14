@@ -6,7 +6,7 @@ import type { AgentChildren } from "./agent-children.ts";
 import type { Desktops } from "./desktops.ts";
 import { leaseHeldBy } from "./desktops-store.ts";
 import { log } from "./log.ts";
-import { armRequestBound, fillAndSubmit, fillAndSubmitOneField } from "./browser-channel.ts";
+import { fillAndSubmit, fillAndSubmitOneField } from "./browser-channel.ts";
 import type { FormValues, TakeoverEvent } from "./browser-channel.ts";
 import { connectAndReviewSigninPage, reviewSigninTotpPage, reviewedSigninPageIsCurrent } from "./browser-signin-channel.ts";
 import type { BrowserSigninPage } from "./browser-signin-channel.ts";
@@ -294,7 +294,7 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 			page.channel.close();
 			insert.run(requestId, parentConversationId, childConversationId, desktop, owner.container, owner.bootGen,
 				page.targetId, page.sessionId, page.frameId, page.loaderId, page.documentUrl, page.binding.actionUrl,
-				page.binding.usernameField, page.binding.passwordField, JSON.stringify(page.binding.successfulFields),
+				page.binding.usernameField, page.binding.passwordField, "[]",
 				"[]", "handover", "saved logins could not be listed", deps.now().toISOString());
 			return { requestId, outcome: "handover", reason: "saved logins could not be listed" };
 		}
@@ -304,13 +304,13 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 			page.channel.close();
 			insert.run(requestId, parentConversationId, childConversationId, desktop, owner.container, owner.bootGen,
 				page.targetId, page.sessionId, page.frameId, page.loaderId, page.documentUrl, page.binding.actionUrl,
-				page.binding.usernameField, page.binding.passwordField, JSON.stringify(page.binding.successfulFields),
+				page.binding.usernameField, page.binding.passwordField, "[]",
 				JSON.stringify(candidates), "handover", "browser requests require operator review", deps.now().toISOString());
 			return { requestId, outcome: "handover", reason: "browser requests require operator review" };
 		}
 		insert.run(requestId, parentConversationId, childConversationId, desktop, owner.container, owner.bootGen,
 			page.targetId, page.sessionId, page.frameId, page.loaderId, page.documentUrl, page.binding.actionUrl,
-			page.binding.usernameField, page.binding.passwordField, JSON.stringify(page.binding.successfulFields),
+			page.binding.usernameField, page.binding.passwordField, "[]",
 			JSON.stringify(candidates), "open", null, deps.now().toISOString());
 		active.set(requestId, { page, candidates, ...(takeover === undefined ? {} : { takeover }) });
 		log.info("browser sign-in requested", { request: requestId, child: childConversationId });
@@ -496,18 +496,18 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 				const reviewed = await reviewSigninTotpPage(pending.page);
 				if (reviewed !== null && reviewed.loaderId !== row.loader_id) totpPage = reviewed;
 			}
-			if (totpPage !== null && totpPage.totpBinding !== undefined) {
+			if (totpPage !== null) {
 				pending.page = totpPage;
 				db.query(`UPDATE browser_signin_requests SET state = 'open', stage = 'totp',
 					document_url = ?, action_url = ?, frame_id = ?, loader_id = ?,
 					username_field = ?, password_field = '', successful_fields_json = ?, reason = NULL
 					WHERE id = ? AND state = 'filling'`).run(
 					totpPage.documentUrl,
-					totpPage.totpBinding.actionUrl,
+					totpPage.totpBinding?.actionUrl ?? "",
 					totpPage.frameId,
 					totpPage.loaderId,
-					totpPage.totpBinding.fieldName,
-					JSON.stringify(totpPage.totpBinding.successfulFields),
+					totpPage.totpBinding?.fieldName ?? "",
+					"[]",
 					scope.id,
 				);
 				log.info("browser sign-in one-time code requested", { request: scope.id });

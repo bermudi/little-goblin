@@ -88,6 +88,7 @@ function requestBound(): RequestBound {
 	return {
 		setBound() {},
 		takeover() {},
+		isActive() { return true; },
 		isTopLevelPage(sessionId) { return sessionId === "session-1"; },
 		onDecision() { return () => {}; },
 		close() {},
@@ -114,10 +115,11 @@ function page(channel: BrowserChannel): BrowserSigninPage {
 			passwordBackendNodeId: 4,
 			submitterBackendNodeId: 5,
 			documentUrl,
+			baseURL: documentUrl,
 			actionUrl: "https://accounts.example.test/auth",
+			allowedOrigin: "https://accounts.example.test",
 			usernameField: "user",
 			passwordField: "password",
-			successfulFields: ["user", "password"],
 			requestBound: requestBoundValue,
 		},
 	};

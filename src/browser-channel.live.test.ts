@@ -9,7 +9,7 @@ import { createSocket, type Socket as DgramSocket } from "node:dgram";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BrowserChannel, armRequestBound, fillAndSubmit, reviewForm, type BrowserEvent, type BrowserTransport, type FormBinding, type ReviewFormResult } from "./browser-channel.ts";
+import { BrowserChannel, armRequestBound, fillAndSubmit, launchBrowserTarget, reviewForm, type BrowserEvent, type BrowserTransport, type FormBinding, type ReviewFormResult } from "./browser-channel.ts";
 import { sleep } from "./timing.ts";
 import { z } from "zod";
 
@@ -951,6 +951,39 @@ describe.skipIf(!LIVE)("browser channel with JavaScript enabled", () => {
 			"--proxy-bypass-list=<-loopback>",
 			"--no-sandbox (probe namespace only)",
 		];
+		requestBound?.close();
+		currentChannel().close();
+		await sleep(100);
+		const controller = (): BrowserChannel => new BrowserChannel(socketTransport(socketPath));
+		const launchStartB = requestIndex(b);
+		const launchError = await launchBrowserTarget("contained", `${a.origin}/redirect?case=launch`, controller)
+			.then(() => "", (error: unknown) => error instanceof Error ? error.message : String(error));
+		await sleep(300);
+		const launchRedirectB = requestPathsAfter(b, launchStartB);
+		records.push({ vector: "launch URL redirects to B", launchError, requestsB: launchRedirectB });
+		expect(launchError).toBe("browser launch navigation was not authorized");
+		expect(launchRedirectB).toEqual([]);
+		const launchedUrl = `${a.origin}/launched-page`;
+		await launchBrowserTarget("contained", launchedUrl, controller);
+		const followStartA = requestIndex(a);
+		const follower = controller();
+		const targetsShape = z.object({ targetInfos: z.array(z.object({ targetId: z.string(), type: z.string(), url: z.string() }).passthrough()) });
+		let launchedPage: { targetId: string } | undefined;
+		let seenTargets: string[] = [];
+		for (let attempt = 0; attempt < 100 && launchedPage === undefined; attempt += 1) {
+			const targets = targetsShape.parse(await follower.send("Target.getTargets")).targetInfos;
+			seenTargets = targets.map((target) => `${target.type} ${target.url}`);
+			launchedPage = targets.find((target) => target.type === "page" && target.url === launchedUrl);
+			if (launchedPage === undefined) await sleep(50);
+		}
+		if (launchedPage === undefined) throw new Error(`launched page is missing: ${JSON.stringify(seenTargets)}`);
+		const followSession = z.object({ sessionId: z.string() })
+			.parse(await follower.send("Target.attachToTarget", { targetId: launchedPage.targetId, flatten: true })).sessionId;
+		await follower.send("Runtime.evaluate", { expression: 'location.href = "/after-launch"' }, followSession);
+		const followed = await waitFor("navigation after launch", () => a.requests.slice(followStartA).find((item) => item.url === "/after-launch"), 5000).then(() => true, () => false);
+		records.push({ vector: "next controller navigates a launched page", followed, requestsA: requestPathsAfter(a, followStartA) });
+		expect(followed).toBe(true);
+		follower.close();
 		const checkpointNetwork = command(["sh", "-c", "ip -brief address; printf '\\n'; ip route"]);
 		evidence["networkNamespace"] = checkpointNetwork.stdout;
 		evidence["offLoopbackConnectionsOpened"] = 0;

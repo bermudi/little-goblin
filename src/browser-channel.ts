@@ -1,5 +1,5 @@
 import { log } from "./log.ts";
-import { within } from "./timing.ts";
+import { sleep, within } from "./timing.ts";
 import { z } from "zod";
 
 const cdpMessage = z.object({
@@ -19,6 +19,12 @@ const targetAttached = z.object({
 	}).passthrough(),
 });
 
+const createdTarget = z.object({ targetId: z.string().min(1) });
+const navigateResult = z.object({ errorText: z.string().optional() }).passthrough();
+const launchedTarget = z.object({
+	sessionId: z.string().min(1),
+	targetInfo: z.object({ targetId: z.string().min(1), type: z.string() }).passthrough(),
+});
 const frameTreeResult = z.object({
 	frameTree: z.object({
 		frame: z.object({ id: z.string().min(1), loaderId: z.string().min(1), url: z.string() }).passthrough(),
@@ -99,6 +105,7 @@ export type RequestBound = {
 	isTopLevelPage(sessionId: string): boolean;
 	onDecision(listener: (outcome: BoundOutcome) => void): () => void;
 	close(): void;
+	ready: Promise<boolean>;
 };
 export type FormBinding = {
 	sessionId: string;
@@ -509,12 +516,15 @@ export function armRequestBound(
 			takeover(request.url, request.method, resourceType, decision.reason);
 		}
 	});
-	void channel.send("Target.setDiscoverTargets", { discover: true })
+	const ready = channel.send("Target.setDiscoverTargets", { discover: true })
 		.then(() => channel.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }))
+		.then(() => active)
 		.catch(() => {
 			disarm({ origin: "unknown", method: "", resourceType: "", reason: "browser channel could not be armed" });
+			return false;
 		});
 	return {
+		ready,
 		setBound(next) {
 			if (!active) return;
 			if (pinnedOrigin !== undefined && next.allowedOrigin !== undefined && next.allowedOrigin !== pinnedOrigin) {
@@ -556,20 +566,36 @@ export async function launchBrowserTarget(
 			allowedOrigin: new URL(destination).origin,
 			exact: [{ method: "GET", url: destination, frame: "top" }],
 		}, (event) => log.warn("browser launch handed over", { origin: event.origin, reason: event.reason }));
+	const sessions = new Map<string, string>();
+	const stopWatching = channel.onEvent((event) => {
+		if (event.method !== "Target.attachedToTarget") return;
+		const parsed = launchedTarget.safeParse(event.params);
+		if (parsed.success) sessions.set(parsed.data.targetInfo.targetId, parsed.data.sessionId);
+	});
 	try {
 		const completion = new Promise<BoundOutcome>((resolve) => {
 			guard.onDecision((outcome) => {
 				if (outcome.kind === "allowed" || outcome.kind === "takeover") resolve(outcome);
 			});
 		});
-		await channel.send("Target.createTarget", { url: destination });
-		if (url !== undefined) {
-			const outcome = await within(completion, 5_000);
-			if (outcome.kind !== "settled" || outcome.value.kind !== "allowed") {
-				throw new Error("browser launch navigation was not authorized");
-			}
+		if (!(await guard.ready)) throw new Error("browser launch could not be armed");
+		const created = createdTarget.parse(await channel.send("Target.createTarget", { url: "about:blank" }));
+		if (url === undefined) return;
+		let sessionId: string | undefined;
+		for (let attempt = 0; attempt < 500 && sessionId === undefined; attempt += 1) {
+			const attached = sessions.get(created.targetId);
+			if (attached !== undefined && guard.isTopLevelPage(attached)) sessionId = attached;
+			else await sleep(10);
+		}
+		if (sessionId === undefined) throw new Error("browser launch page could not be armed");
+		const navigated = navigateResult.parse(await channel.send("Page.navigate", { url: destination }, sessionId));
+		const outcome = await within(completion, 5_000);
+		if (outcome.kind !== "settled" || outcome.value.kind !== "allowed" ||
+			navigated.errorText !== undefined || !guard.isActive()) {
+			throw new Error("browser launch navigation was not authorized");
 		}
 	} finally {
+		stopWatching();
 		guard.close();
 		channel.close();
 	}
@@ -789,6 +815,50 @@ function credentialUrlAllowed(value: string): boolean {
 	}
 }
 
+type SubmissionOutcome = "loaded" | "no-navigation" | "denied" | "stalled";
+
+function watchSubmission(
+	channel: BrowserChannel,
+	sessionId: string,
+	frameId: string,
+	requestBound: RequestBound,
+): { settled(): Promise<SubmissionOutcome> } {
+	let requested = false;
+	let outcome: SubmissionOutcome | undefined;
+	const offEvents = channel.onEvent((event) => {
+		if (event.method === "channel.closed") {
+			outcome ??= "stalled";
+			return;
+		}
+		if (event.sessionId !== sessionId) return;
+		if ((event.method === "Page.frameRequestedNavigation" || event.method === "Page.frameStartedNavigating") &&
+			event.params["frameId"] === frameId) requested = true;
+		if (event.method === "Page.loadEventFired" && requested) outcome ??= "loaded";
+	});
+	const offDecision = requestBound.onDecision((decision) => {
+		if (decision.kind === "takeover") outcome ??= "denied";
+	});
+	return {
+		async settled() {
+			try {
+				for (let attempt = 0; attempt < 60 && !requested && outcome === undefined; attempt += 1) await sleep(25);
+				if (!requested && outcome === undefined) return requestBound.isActive() ? "no-navigation" : "denied";
+				for (let attempt = 0; attempt < 600 && outcome === undefined; attempt += 1) await sleep(25);
+				return outcome ?? "stalled";
+			} finally {
+				offEvents();
+				offDecision();
+			}
+		},
+	};
+}
+
+function submissionResult(outcome: SubmissionOutcome): FillAndSubmitResult {
+	if (outcome === "loaded" || outcome === "no-navigation") return { status: "submitted" };
+	if (outcome === "denied") return { status: "handover", reason: "document navigation was denied during form submission" };
+	return { status: "handover", reason: "the page did not finish loading after submission" };
+}
+
 function handoverForm(binding: FormBinding, reason: string): FillAndSubmitResult {
 	binding.requestBound.takeover({
 		origin: binding.allowedOrigin,
@@ -911,6 +981,7 @@ export async function fillAndSubmit(
 		await channel.send("DOM.focus", { nodeId: nodes.passwordNodeId }, sessionId);
 		const readyToSubmit = await requireCurrentForm();
 		if (!readyToSubmit || observedTakeover) return handoverForm(binding, "reviewed form identity or origin changed before Enter");
+		const submission = watchSubmission(channel, sessionId, binding.frameId, binding.requestBound);
 		await channel.send("Input.dispatchKeyEvent", {
 			type: "keyDown",
 			key: "Enter",
@@ -934,12 +1005,12 @@ export async function fillAndSubmit(
 			code: "Enter",
 			windowsVirtualKeyCode: 13,
 		}, sessionId);
-		await channel.send("Page.getFrameTree", {}, sessionId);
-		if (!binding.requestBound.isActive() || observedTakeover) {
-			return handoverForm(binding, "document navigation was denied during form submission");
+		const settled = submissionResult(await submission.settled());
+		if (settled.status !== "submitted" || observedTakeover) {
+			return handoverForm(binding, settled.status === "handover" ? settled.reason : "document navigation was denied during form submission");
 		}
 		log.info("browser form submitted", { allowedOrigin: binding.allowedOrigin });
-		return { status: "submitted" };
+		return settled;
 	} catch {
 		log.warn("browser form operation failed");
 		binding.requestBound.takeover({

@@ -47,15 +47,15 @@ function browserTransport(url?: string): BrowserTransport & { sent: Array<{ id: 
 			sent.push(request);
 			const emit = (message: unknown): void => controller?.enqueue(new TextEncoder().encode(`${JSON.stringify(message)}\0`));
 			if (request.method === "Page.getFrameTree") {
-				emit({ id: request.id, result: { frameTree: { frame: { id: "frame-1", loaderId: "loader-1", url: url ?? "about:blank" } } } });
-			} else if (request.method === "Target.createTarget" && url !== undefined) {
+				emit({ id: request.id, result: { frameTree: { frame: { id: "frame-1", loaderId: "loader-1", url: "about:blank" } } } });
+			} else if (request.method === "Target.createTarget") {
 				emit({ id: request.id, result: { targetId: "target-1" } });
 				emit({
 					method: "Target.attachedToTarget",
-					params: { sessionId: "page-1", targetInfo: { type: "page", targetId: "target-1", url } },
+					params: { sessionId: "page-1", targetInfo: { type: "page", targetId: "target-1", url: "about:blank" }, waitingForDebugger: true },
 				});
-			} else if (request.method === "Runtime.runIfWaitingForDebugger" && url !== undefined) {
-				emit({ id: request.id, result: {} });
+			} else if (request.method === "Page.navigate" && url !== undefined && request.params["url"] === url) {
+				emit({ id: request.id, result: { frameId: "frame-1" } });
 				emit({
 					method: "Fetch.requestPaused",
 					sessionId: "page-1",
@@ -516,9 +516,22 @@ describe("desktops pool", () => {
 		const url = "https://example.test/login";
 		const peer = browserTransport(url);
 		await launchBrowserTarget("goblin-desk-test", url, () => new BrowserChannel(peer));
-		expect(peer.sent.find((request) => request.method === "Target.createTarget")?.params).toEqual({ url });
+		expect(peer.sent.find((request) => request.method === "Target.createTarget")?.params).toEqual({ url: "about:blank" });
+		expect(peer.sent.find((request) => request.method === "Page.navigate")?.params).toEqual({ url });
 		expect(peer.sent.filter((request) => request.method === "Fetch.continueRequest")).toHaveLength(1);
 		expect(peer.sent.filter((request) => request.method === "Fetch.failRequest")).toHaveLength(0);
+	});
+
+	test("Chromium launch arms a blank page before it navigates to the URL", async () => {
+		const url = "https://example.test/login";
+		const peer = browserTransport(url);
+		await launchBrowserTarget("goblin-desk-test", url, () => new BrowserChannel(peer));
+		const methods = peer.sent.map((request) => request.method);
+		expect(methods.indexOf("Target.setAutoAttach")).toBeGreaterThanOrEqual(0);
+		expect(methods.indexOf("Target.setAutoAttach")).toBeLessThan(methods.indexOf("Target.createTarget"));
+		expect(methods.indexOf("Fetch.enable")).toBeGreaterThan(methods.indexOf("Target.createTarget"));
+		expect(methods.indexOf("Runtime.runIfWaitingForDebugger")).toBeGreaterThan(methods.indexOf("Fetch.enable"));
+		expect(methods.indexOf("Page.navigate")).toBeGreaterThan(methods.indexOf("Runtime.runIfWaitingForDebugger"));
 	});
 
 	test("allocate creates a disconnected session container with desktop labels", async () => {

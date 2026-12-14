@@ -514,17 +514,19 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		id: string;
 		parentConversationId: string;
 		childConversationId: string;
+		desktop: string;
 		state: BrowserSigninState;
 		documentUrl: string;
 		createdAt: string;
 	}> {
-		const raw = db.query(`SELECT id, parent_conversation_id, child_conversation_id, state, document_url, created_at
+		const raw = db.query(`SELECT id, parent_conversation_id, child_conversation_id, desktop, state, document_url, created_at
 			FROM browser_signin_requests WHERE state IN ('open','filling','uncertain')
 			ORDER BY created_at, id`).all();
 		return z.array(z.object({
 			id: idSchema,
 			parent_conversation_id: z.string(),
 			child_conversation_id: z.string(),
+			desktop: z.string(),
 			state: stateSchema,
 			document_url: z.string(),
 			created_at: z.string(),
@@ -532,6 +534,7 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 			id: row.id,
 			parentConversationId: row.parent_conversation_id,
 			childConversationId: row.child_conversation_id,
+			desktop: row.desktop,
 			state: row.state,
 			documentUrl: row.document_url,
 			createdAt: row.created_at,

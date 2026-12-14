@@ -5,6 +5,7 @@ import { LiveScreen, useDesktopPane } from "../DesktopPane.tsx";
 import { desktopActive, desktopStatus, useDesktopStatus } from '../desktopLive.ts';
 import type { DesktopTarget } from '../desktopLive.ts';
 import { BrowserSigninCard } from "./BrowserSigninCard.tsx";
+import { useLive } from "../useLive.tsx";
 
 const spawnInputSchema = z.object({
 	action: z.literal("spawn"),
@@ -29,6 +30,12 @@ export function DesktopCard({
 	child,
 }: { token: string | null; origin: string; parentConversationId: string | null } & DesktopTarget) {
 	const pane = useDesktopPane();
+	const attention = useLive("attention");
+	const signinChild = child ?? attention.data?.items.find((item) =>
+		item.kind === "browser-signin" &&
+		item.conversationId === parentConversationId &&
+		item.desktop === desktop,
+	)?.childConversationId ?? null;
 	const { view } = useDesktopStatus(token, { desktop, child }, pane?.revision ?? 0);
 	const status = desktopStatus(view);
 	const inPane = pane?.current?.desktop === desktop;
@@ -66,11 +73,11 @@ export function DesktopCard({
 			>
 				Open preview
 			</button>
-			{child !== null && parentConversationId !== null && (
+			{signinChild !== null && parentConversationId !== null && (
 				<BrowserSigninCard
 					token={token}
 					parentConversationId={parentConversationId}
-					childConversationId={child}
+					childConversationId={signinChild}
 				/>
 			)}
 		</section>

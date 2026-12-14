@@ -663,6 +663,7 @@ export interface AppAttentionItem {
 	createdAt: string | null;
 	conversationId: string | null;
 	childConversationId?: string;
+	desktop?: string;
 	target: AppAttentionTarget;
 	/** Only on `memory-blocked` items. */
 	memory?: AppAttentionMemoryCause;

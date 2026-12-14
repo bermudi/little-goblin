@@ -90,6 +90,7 @@ export function attentionBody(
 			createdAt: request.createdAt,
 			conversationId: request.parentConversationId,
 			childConversationId: request.childConversationId,
+			desktop: request.desktop,
 			target: { kind: "conversation", conversationId: request.parentConversationId },
 		});
 	}

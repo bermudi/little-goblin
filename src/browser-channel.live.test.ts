@@ -6,7 +6,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { createServer, connect, type Server, type Socket } from "node:net";
 import { createSocket, type Socket as DgramSocket } from "node:dgram";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BrowserChannel, armRequestBound, fillAndSubmit, type BrowserEvent, type BrowserTransport, type BoundRequest, type FormBinding } from "./browser-channel.ts";
@@ -476,8 +476,16 @@ afterAll(async () => {
 	await writeEvidence();
 });
 
+function namespaceInterfaces(netDev: string): string[] {
+	return netDev.split("\n").slice(2).map((line) => line.split(":")[0]?.trim() ?? "").filter((name) => name !== "");
+}
+
 describe.skipIf(!LIVE)("browser channel with JavaScript disabled", () => {
 	test("stops unbound requests and permits one exact plain-form login POST", async () => {
+		const interfaces = namespaceInterfaces(readFileSync("/proc/self/net/dev", "utf8"));
+		if (interfaces.length !== 1 || interfaces[0] !== "lo") {
+			throw new Error(`refusing to launch Chromium outside a loopback-only network namespace (interfaces: ${interfaces.join(", ")}). ${LIVE_TEST_INSTRUCTIONS}`);
+		}
 		mkdirSync(EVIDENCE_DIR, { recursive: true, mode: 0o700 });
 		tempRoot = mkdtempSync(join(EVIDENCE_DIR, "browser-"));
 		const version = command(["/usr/bin/chromium", "--version"]);

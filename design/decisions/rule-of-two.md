@@ -443,7 +443,10 @@ the rule, and code classifies each `act` and `launch` before dispatch.
   name, the page host and a fresh frame.
 - **Needs a request, too:** a click whose effect code cannot bound. It
   files an approval card with the element's role and name, the page
-  origin and a fresh frame ([JavaScript-on ruling][js-on-ruling]).
+  origin and a fresh frame ([JavaScript-on ruling][js-on-ruling]). When
+  the control sits inside an iframe, the card also shows the origin of
+  the document that owns it, and code re-checks that document and
+  origin at dispatch or hands over.
   Typing, form submits, model-chosen URLs and off-site links ask as
   well. Takeover (#863) stays for what cannot be shown for review.
 - **Same rule everywhere** (ruling 13): before sign-in, after sign-in and
@@ -478,26 +481,44 @@ form is on. The browser gets a second, code-only channel:
   an operator act.
 - **Enforce navigation before dispatch.** Seeing a URL, or cancelling
   after a redirect, does not prove a request was prevented. The channel
-  pauses every document request (top-level and frames, each redirect hop
-  included) before it is sent, during any automatic browser step, any
+  pauses every top-level document request (each redirect hop and the
+  form submission included) before it is sent, during any automatic browser step, any
   sign-in, and for the whole signed-in task until teardown, approval
   waits and approved actions included. A document request goes through
   only if it meets every bound that applies: the current step's exact
   bound, if it has one, and the task's reviewed origin once a sign-in
   has set it. Anything else fails before dispatch, and the child stops
-  for takeover.
+  for takeover. A credential submission must land in the top frame: a
+  reviewed form whose effective target (`target`, `formtarget` or
+  `<base target>`) is an iframe or a new window hands over before the
+  fill, so the submission and every redirect hop stay pinned.
 - **The site's own code is trusted** ([JavaScript-on ruling][js-on-ruling],
   2026-12-14). JavaScript stays on, as in the operator's own browser.
   The channel does not pause or deny the page's subresource and script
-  traffic (fetch, XHR, WebSocket, workers, beacons, CDN assets), during
-  automatic steps or after a fill. Accepted risk: a compromised site, or
+  traffic (fetch, XHR, WebSocket, workers, beacons, CDN assets, and
+  iframe document loads, so a cross-origin captcha, payment or SSO frame
+  can load; [frames ruling][frames-ruling]), during automatic steps or
+  after a fill. Accepted risk: a compromised site, or
   a third-party script on it, can read a filled password, as it could
   in the operator's browser with the Pass extension. This replaces the
   2026-12-13 JavaScript-off ruling, which broke sign-in on most sites.
+- **Where a step ends** (operator, 2026-12-14). A step ends when Goblin
+  detaches from the page for the last time. Before that, Goblin waits
+  until no top-level navigation is pending, so the step's own form
+  submission and redirect hops stay pinned. A navigation the page
+  starts on its own is not pinned when it starts after load, outside
+  any step and before any sign-in, or at or after that last detach. If
+  Goblin sees one while it detaches, the step fails and is logged.
+  Accepted risk: a hostile site can time its own top-level navigation
+  into the few milliseconds of teardown. Its code is already trusted
+  and could send the same data with `fetch()`.
 - **Proof.** A test runs a controlled in-scope destination and an
   out-of-scope one, and shows the out-of-scope one receives nothing:
   through link clicks, redirects, meta refresh, script navigation and a
-  form whose action changes. The tests run in a loopback-only network
+  form whose action changes. It also shows a permitted cross-origin
+  iframe load does reach its endpoint, so a regression that blocks
+  embedded captcha, payment or SSO frames fails the test. The tests run
+  in a loopback-only network
   namespace; the harness, the launcher's test mode and the `chromium`
   shims refuse to start outside one.
 
@@ -520,7 +541,8 @@ chat that owns the Browser card and ends the child's turn.
    item in the Goblin vault.
 3. **Bind at card time.** When the card is filed, code records the
    reviewed binding: the session (the browser context this task owns),
-   the origin, the frame, the document (its loader id), the username and
+   the origin, the top frame (a form inside an iframe hands over, and
+   nothing is filled inside a frame), the document (its loader id), the username and
    password fields (their node ids), the form, and the form's submission
    origin. The card shows the origin.
 4. **Tap = fill and submit, only if the binding still holds.** Code takes
@@ -596,7 +618,7 @@ The operator ruled on 2026-12-01 ([rulings][rulings]).
    a recurring errand needs it.
 
 Build rulings, 2026-12-02 to 2026-12-14 ([build rulings][build-rulings],
-[sign-in][signin-rulings], [sign-off][signoff], [JavaScript on][js-on-ruling]):
+[sign-in][signin-rulings], [sign-off][signoff], [JavaScript on][js-on-ruling], [frames][frames-ruling]):
 
 8. **Order:** the gate first, then the approval card. Nothing deploys
    until both have merged.
@@ -629,6 +651,10 @@ Build rulings, 2026-12-02 to 2026-12-14 ([build rulings][build-rulings],
     origin; the page's own subresource and script traffic is not paused.
     Accepted risk: the site's scripts can read a filled password.
     Replaces the 2026-12-13 JavaScript-off ruling.
+16. **Cross-origin frames** (2026-12-14, [ruling][frames-ruling]): only
+    top-level navigation is pinned; iframe loads count as subresources.
+    The fill stays on the reviewed origin's own top-frame form and
+    fields.
 
 ## Rejected alternatives
 
@@ -659,3 +685,4 @@ Build rulings, 2026-12-02 to 2026-12-14 ([build rulings][build-rulings],
 [signin-rulings]: https://github.com/bermudi/little-goblin/issues/1017#issuecomment-7663716682
 [signoff]: https://github.com/bermudi/little-goblin/issues/1012#issuecomment-7663851958
 [js-on-ruling]: https://github.com/bermudi/little-goblin/issues/1017#issuecomment-7690125368
+[frames-ruling]: https://github.com/bermudi/little-goblin/issues/1017#issuecomment-7690673466

@@ -502,6 +502,16 @@ form is on. The browser gets a second, code-only channel:
   a third-party script on it, can read a filled password, as it could
   in the operator's browser with the Pass extension. This replaces the
   2026-12-13 JavaScript-off ruling, which broke sign-in on most sites.
+- **Where a step ends** (operator, 2026-12-14). A step ends when Goblin
+  detaches from the page for the last time. Before that, Goblin waits
+  until no top-level navigation is pending, so the step's own form
+  submission and redirect hops stay pinned. A navigation the page
+  starts on its own is not pinned when it starts after load, outside
+  any step and before any sign-in, or at or after that last detach. If
+  Goblin sees one while it detaches, the step fails and is logged.
+  Accepted risk: a hostile site can time its own top-level navigation
+  into the few milliseconds of teardown. Its code is already trusted
+  and could send the same data with `fetch()`.
 - **Proof.** A test runs a controlled in-scope destination and an
   out-of-scope one, and shows the out-of-scope one receives nothing:
   through link clicks, redirects, meta refresh, script navigation and a

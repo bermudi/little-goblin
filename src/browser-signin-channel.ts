@@ -355,12 +355,12 @@ export async function connectAndReviewSigninPage(
 			options.onTakeover,
 		);
 		if (reviewed.kind === "handover") {
-			requestBound.close();
+			await requestBound.release();
 			channel.close();
 		}
 		return reviewed;
 	} catch {
-		requestBound.close();
+		await requestBound.release();
 		channel.close();
 		return { kind: "handover", reason: "browser page could not be reviewed" };
 	}

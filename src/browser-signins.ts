@@ -99,6 +99,11 @@ type ConversationAuthority = {
 	bootGen: string | null;
 };
 
+async function releasePage(page: BrowserSigninPage): Promise<void> {
+	await page.requestBound.release();
+	page.channel.close();
+}
+
 function originOf(value: string): string {
 	try {
 		return new URL(value).origin;
@@ -257,8 +262,7 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		waiting?.(result);
 		const pending = active.get(scope.id);
 		active.delete(scope.id);
-		pending?.page.requestBound.close();
-		pending?.page.channel.close();
+		if (pending !== undefined) void releasePage(pending.page);
 		log.info("browser sign-in request settled", { request: scope.id, outcome: state });
 		return result;
 	}
@@ -290,8 +294,7 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		try {
 			loginItems = await deps.pass.listLogins();
 		} catch {
-			page.requestBound.close();
-			page.channel.close();
+			await releasePage(page);
 			insert.run(requestId, parentConversationId, childConversationId, desktop, owner.container, owner.bootGen,
 				page.targetId, page.sessionId, page.frameId, page.loaderId, page.documentUrl, page.binding.actionUrl,
 				page.binding.usernameField, page.binding.passwordField, "[]",
@@ -300,8 +303,7 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		}
 		const candidates = listCandidates(loginItems, page.documentUrl);
 		if (!requestBoundActive(page, takeover)) {
-			page.requestBound.close();
-			page.channel.close();
+			await releasePage(page);
 			insert.run(requestId, parentConversationId, childConversationId, desktop, owner.container, owner.bootGen,
 				page.targetId, page.sessionId, page.frameId, page.loaderId, page.documentUrl, page.binding.actionUrl,
 				page.binding.usernameField, page.binding.passwordField, "[]",

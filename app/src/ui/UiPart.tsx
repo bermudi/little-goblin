@@ -141,7 +141,9 @@ export function UiPart({
 		case "input-streaming":
 			return <StreamingSurface input={part.input} {...note} />;
 		case "input-available":
+			return <StreamingSurface input={part.input} {...note} />;
 		case "output-available": {
+			if (part.output !== "shown") return <ToolRun part={part} />;
 			const parsed = uiInputSchema.safeParse(normalizeUiInput(part.input).value);
 			if (!parsed.success) return <ToolRun part={part} />;
 			return (

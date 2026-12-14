@@ -32,6 +32,12 @@ export interface FunctionTool<I, O> {
 	description: string;
 	input: z.ZodType<I>;
 	policyContext?: (input: unknown) => ToolPolicyContext;
+	approvalSnapshot?(input: I): Promise<{ target: unknown; snapshot: unknown }> | { target: unknown; snapshot: unknown };
+	executeApprovedSnapshot?(
+		input: I,
+		snapshot: unknown,
+		context: ToolCallContext,
+	): Promise<O> | O;
 	/** A model-facing override used only by the ui tool. */
 	jsonSchema?: JSONObject;
 	declared?: false;

@@ -119,6 +119,14 @@ describe("landings", () => {
 		expect(state.issueLanding()).toBeNull();
 	});
 
+	test("an action request forces one approval landing", () => {
+		const state = new TurnState(deps);
+		state.noteActionRequested();
+		expect(state.decidedCut()).toBe("approval");
+		expect(state.issueLanding()).toBe("approval");
+		expect(state.drainWarnings()).toEqual([]);
+	});
+
 	test("a cut the failed attempt decided re-issues in the resume", () => {
 		const failed = new TurnState(deps);
 		for (let i = 0; i < LOOP_DETECT_CUT; i++) failed.noteCompletedCall("t", 1, "same", false);

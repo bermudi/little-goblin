@@ -9,8 +9,9 @@ import { log } from "../log.ts";
 import { programChanges } from "./app-program-diff.ts";
 import { NO_STORE, parsedJson } from './app-shared.ts';
 import type { AppChannelDeps } from './app-shared.ts';
-import type { AppApprovalDecisionResponse, AppApprovalsResponse, AppMailDecisionResponse } from "./app-wire.ts";
+import type { AppActionDecisionResponse, AppApprovalDecisionResponse, AppApprovalsResponse, AppMailDecisionResponse } from "./app-wire.ts";
 import { versionedJson } from "./live-version.ts";
+import { noticeMessage } from "../app-approvals.ts";
 
 const programDecisionBody = z.object({
 	action: z.enum(["approve", "reject"]),
@@ -22,6 +23,7 @@ const mailDecisionBody = z.discriminatedUnion("action", [
 	z.strictObject({ action: z.literal("answer"), formId: z.uuid(), choice: gmailMailChoice }),
 ]);
 const botDecisionBody = z.strictObject({ action: z.enum(["approve", "decline"]) });
+const actionDecisionBody = z.strictObject({ action: z.enum(["approve", "decline"]) });
 
 const askCloseBody = z.object({ by: z.enum(["tap", "dismiss"]) }).strict();
 
@@ -33,7 +35,7 @@ function approvalUnavailable(): Response {
 }
 
 export function approvalsBody(
-	deps: Pick<AppChannelDeps, "approvals">,
+	deps: Pick<AppChannelDeps, "approvals" | "store">,
 ): AppApprovalsResponse | null {
 	if (deps.approvals === undefined) return null;
 	const owner = deps.approvals.program;
@@ -73,6 +75,17 @@ export function approvalsBody(
 			sentId: row.sentId,
 		})),
 		bots: deps.approvals.bot?.pending() ?? [],
+		actions: deps.approvals.action?.pending().map((request) => ({
+			id: request.id,
+			conversationId: request.conversationId,
+			conversationTitle: deps.store.get(request.conversationId)?.title ?? null,
+			tool: request.tool,
+			args: request.args,
+			target: request.target,
+			origins: request.origins,
+			state: request.state,
+			createdAt: request.createdAt,
+		})) ?? [],
 		serverTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
 	};
 }
@@ -209,6 +222,84 @@ export async function handleApprovalsRoute(
 					: outcome.kind === "settled"
 						? { status: "settled", message: `Bot proposal "${outcome.proposal.name}" was already decided.` }
 						: { status: "gone", message: "Bot proposal not found." };
+		return Response.json(response, { headers: NO_STORE });
+	}
+
+	const actionApprovalMatch = path.match(/^\/api\/app\/approvals\/action\/([^/]+)$/);
+	if (actionApprovalMatch !== null) {
+		if (req.method !== "POST" && req.method !== "GET") {
+			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
+		}
+		if (deps.approvals?.action === undefined) return approvalUnavailable();
+		const idText = actionApprovalMatch[1] ?? "";
+		if (!/^\d+$/.test(idText) || !Number.isSafeInteger(Number(idText)) || Number(idText) < 1) {
+			return Response.json({ error: "bad id" }, { status: 400, headers: NO_STORE });
+		}
+		const id = Number(idText);
+		if (req.method === "GET") {
+			const request = deps.approvals.action.get(id);
+			if (request === null || deps.store.get(request.conversationId) === null) {
+				return Response.json({ error: "action request not found" }, { status: 404, headers: NO_STORE });
+			}
+			return Response.json({
+				id: request.id,
+				conversationId: request.conversationId,
+				conversationTitle: deps.store.get(request.conversationId)?.title ?? null,
+				tool: request.tool,
+				args: request.args,
+				target: request.target,
+				origins: request.origins,
+				state: request.state,
+				createdAt: request.createdAt,
+				...(request.outcome === null ? {} : { outcome: request.outcome }),
+			}, { headers: NO_STORE });
+		}
+		const mediaType = (req.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase();
+		if (mediaType !== "application/json") {
+			return Response.json({ error: "expected application/json" }, { status: 415, headers: NO_STORE });
+		}
+		let input: unknown;
+		try {
+			input = await req.json();
+		} catch {
+			return Response.json({ error: "bad json" }, { status: 400, headers: NO_STORE });
+		}
+		const parsed = actionDecisionBody.safeParse(input);
+		if (!parsed.success) return Response.json({ error: "bad body" }, { status: 400, headers: NO_STORE });
+		if (parsed.data.action === "decline") {
+			const current = deps.approvals.action.get(id);
+			if (current === null || deps.store.get(current.conversationId) === null) {
+				return Response.json({ status: "gone" } satisfies AppActionDecisionResponse, { headers: NO_STORE });
+			}
+			const request = deps.approvals.action.decline(id, APP_ACTOR);
+			if (request === null) {
+				return Response.json({
+					status: deps.store.get(current.conversationId) === null ? "gone" : "settled",
+				} satisfies AppActionDecisionResponse, { headers: NO_STORE });
+			}
+			try {
+				deps.store.append(request.conversationId, [noticeMessage(`Declined: action ${id} (${request.tool}) did not run.`)]);
+			} catch (err) {
+				log.warn("action request notice failed", err, { request: id, conversation: request.conversationId, tool: request.tool });
+			}
+			log.info("action request state changed", { request: id, conversation: request.conversationId, tool: request.tool, state: "declined", actor: APP_ACTOR });
+			return Response.json({ status: "declined" } satisfies AppActionDecisionResponse, { headers: NO_STORE });
+		}
+		const status = await deps.runtime.runActionRequest(id, APP_ACTOR);
+		const request = deps.approvals.action.get(id);
+		if (status === "gone" || request === null || deps.store.get(request.conversationId) === null) {
+			return Response.json({ status: "gone" } satisfies AppActionDecisionResponse, { headers: NO_STORE });
+		}
+		const responseStatus: AppActionDecisionResponse["status"] =
+			status === "settled"
+				? "settled"
+				: request.state === "done" || request.state === "failed" || request.state === "uncertain" || request.state === "expired"
+					? request.state
+					: "settled";
+		const response: AppActionDecisionResponse = {
+			status: responseStatus,
+			...(responseStatus === "done" && request.outcome !== null ? { outcome: request.outcome } : {}),
+		};
 		return Response.json(response, { headers: NO_STORE });
 	}
 

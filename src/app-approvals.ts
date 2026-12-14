@@ -12,7 +12,7 @@ import type { ProgramProposal } from "./program-proposals.ts";
 import { appConversationOf } from "./targets.ts";
 
 export const APPROVAL_PART = "data-approval";
-export type ApprovalPartKind = "program" | "mail" | "bot";
+export type ApprovalPartKind = "program" | "mail" | "bot" | "action";
 
 export interface ApprovalPartData {
 	kind: ApprovalPartKind;
@@ -54,6 +54,16 @@ export function presentBotApproval(
 		throw new Error(`bot proposal ${proposal.id} is addressed to a missing conversation`);
 	}
 	store.append(proposal.conversationId, [approvalMessage("bot", proposal.id)]);
+}
+
+export function presentActionRequest(
+	store: Pick<ConversationStore, "append" | "get">,
+	request: { id: number; conversationId: string },
+): void {
+	if (store.get(request.conversationId) === null) {
+		throw new Error(`action request ${request.id} is addressed to a missing conversation`);
+	}
+	store.append(request.conversationId, [approvalMessage("action", request.id)]);
 }
 
 export function makeAppMailLane(

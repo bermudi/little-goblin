@@ -4,7 +4,7 @@ import { z } from "zod";
 import { defineTool } from "../../tool.ts";
 import { durableWriteFile } from "../../durable.ts";
 import { log } from "../../log.ts";
-import { resolvePath, unicodeTwin, writeThroughTarget } from "./paths.ts";
+import { resolveWriteTarget } from "./paths.ts";
 
 export const writeFileTool = (
 	cwd: string,
@@ -19,15 +19,13 @@ export const writeFileTool = (
 			content: z.string(),
 		}),
 		execute: async ({ path, content }) => {
-			const abs = resolvePath(cwd, path);
-			const target = unicodeTwin(abs) ?? abs;
-			const through = writeThroughTarget(target);
+			const through = resolveWriteTarget(cwd, path);
 			if ("error" in through) return { error: through.error };
 			const file = through.target;
-			if (file !== target) log.info("write_through_symlink", { requested: target, resolved: file });
+			if (file !== through.requested) log.info("write_through_symlink", { requested: through.requested, resolved: file });
 			mkdirSync(dirname(file), { recursive: true });
 			durableWriteFile(file, content);
-			onWrite?.(target);
+			onWrite?.(through.requested);
 			recordSource?.(file, content);
 			return { path: file, bytes: Buffer.byteLength(content) };
 		},

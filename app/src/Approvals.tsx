@@ -10,9 +10,11 @@ import type {
 	AppProgramChange,
 	AppProgramProposal,
 	AppBotProposal,
+	AppActionRequest,
 } from "../../src/http/app-wire.ts";
-import { decideBotApproval, decideMailApproval, decideProgramApproval } from "./api.ts";
+import { decideActionApproval, getActionApproval, decideBotApproval, decideMailApproval, decideProgramApproval } from "./api.ts";
 import { DiffView } from "./DiffView.tsx";
+import { ArtifactCard, artifactOf, DocViewerProvider } from "./docview.tsx";
 import { Markdown } from "./markdown.tsx";
 import { describe } from "./opsShared.tsx";
 import { useLive, useLiveStore } from "./useLive.tsx";
@@ -41,13 +43,18 @@ export function ApprovalCard({
 	id,
 }: {
 	token: string | null;
-	kind: "program" | "mail" | "bot";
+	kind: "program" | "mail" | "bot" | "action";
 	id: number;
 }) {
 	const approvals = useApprovals();
 	if (approvals.loading) return <div className="approval-card empty">Loading approval…</div>;
 	if (approvals.err !== null) return <div className="approval-card error">{approvals.err}</div>;
 	const settled = <div className="approval-card settled">Approval #{id} is no longer pending.</div>;
+	if (kind === "action") {
+		const item = approvals.data?.actions.find((a) => a.id === id);
+		if (item === undefined) return <SettledActionApprovalCard token={token} id={id} />;
+		return <ActionApprovalCard token={token} request={item} onDone={approvals.refresh} />;
+	}
 	if (kind === "bot") {
 		const item = approvals.data?.bots.find((p) => p.id === id);
 		if (item === undefined) return settled;
@@ -61,6 +68,74 @@ export function ApprovalCard({
 	const item = approvals.data?.mail.find((m) => m.id === id);
 	if (item === undefined) return settled;
 	return <MailApprovalCard token={token} draft={item} onDone={approvals.refresh} />;
+}
+
+function SettledActionApprovalCard({ token, id }: { token: string | null; id: number }) {
+	const [request, setRequest] = useState<AppActionRequest | null | undefined>(undefined);
+	useEffect(() => {
+		let live = true;
+		getActionApproval(token, id)
+			.then((value) => { if (live) setRequest(value); })
+			.catch(() => { if (live) setRequest(null); });
+		return () => { live = false; };
+	}, [id, token]);
+	if (request === undefined) return <div className="approval-card empty">Loading action result…</div>;
+	if (request === null) return <div className="approval-card settled">Approval #{id} is no longer available.</div>;
+	return <ActionApprovalCard token={token} request={request} />;
+}
+
+export function ActionApprovalCard({ token, request, onDone, onSettled }: {
+	token: string | null;
+	request: AppActionRequest;
+	onDone?: () => Promise<void>;
+	onSettled?: (request: AppActionRequest) => void;
+}) {
+	const [busy, setBusy] = useState(false);
+	const [settled, setSettled] = useState(request.state !== "pending");
+	const [outcome, setOutcome] = useState<string | null>(request.state === "pending" ? null : request.state);
+	const [artifact, setArtifact] = useState(() =>
+		request.state === "done" && request.tool === "artifact" ? artifactOf(request.outcome) : null,
+	);
+	const [error, setError] = useState<string | null>(null);
+	const decide = async (action: "approve" | "decline") => {
+		if (busy || settled) return;
+		setBusy(true);
+		setError(null);
+		try {
+			const result = await decideActionApproval(token, request.id, action);
+			setSettled(true);
+			setOutcome(result.status);
+			setArtifact(result.status === "done" && request.tool === "artifact" ? artifactOf(result.outcome) : null);
+			onSettled?.({
+				...request,
+				state: result.status,
+				...(result.outcome === undefined ? {} : { outcome: result.outcome }),
+			});
+		} catch (err) {
+			setError(err instanceof Error ? err.message : String(err));
+		} finally {
+			setBusy(false);
+		}
+	};
+	return <article className="approval-card">
+		<h3>Action request · {request.tool} {settled ? `· ${outcome ?? "settled"}` : "· waiting for you"}</h3>
+		<pre>{JSON.stringify(request.args, null, 2)}</pre>
+		<p>Chat: {request.conversationTitle ?? request.conversationId}</p>
+		<pre aria-label="Resolved action target">{request.target === null ? "No target snapshot." : JSON.stringify(request.target, null, 2)}</pre>
+		<p>This chat read outside content: {request.origins.join(", ") || "none recorded"}</p>
+		<p>Approve runs this exact action once.</p>
+		{artifact !== null && (
+			<DocViewerProvider token={token} conversationId={request.conversationId}>
+				<ArtifactCard artifact={artifact} />
+			</DocViewerProvider>
+		)}
+		{!settled && <div className="approval-actions">
+			<button type="button" disabled={busy} onClick={() => void decide("approve")}>Approve</button>
+			<button type="button" className="danger" disabled={busy} onClick={() => void decide("decline")}>Decline</button>
+		</div>}
+		{settled && onDone !== undefined && <button type="button" onClick={() => void onDone()}>Done</button>}
+		{error !== null && <p role="alert" className="error">{error}</p>}
+	</article>;
 }
 
 export function BotApprovalCard({ token, proposal, onDone }: {
@@ -96,11 +171,26 @@ export function ApprovalsPanel({
 	token: string | null;
 	approvals: ApprovalState;
 }) {
+	const [settledActions, setSettledActions] = useState<AppActionRequest[]>([]);
+	const rememberSettledAction = useCallback((request: AppActionRequest) => {
+		setSettledActions((current) => [
+			...current.filter((item) => item.id !== request.id),
+			request,
+		]);
+		void approvals.refresh();
+	}, [approvals]);
+	const dismissSettledAction = useCallback(async (id: number) => {
+		setSettledActions((current) => current.filter((item) => item.id !== id));
+		await approvals.refresh();
+	}, [approvals]);
 	if (approvals.loading) return <p className="empty">Loading approvals…</p>;
 	if (approvals.err !== null) return <p className="error">{approvals.err}</p>;
 	const programs = approvals.data?.programs ?? [];
 	const mail = approvals.data?.mail ?? [];
-	if (programs.length === 0 && mail.length === 0) {
+	const actions = approvals.data?.actions ?? [];
+	const pendingActionIds = new Set(actions.map((request) => request.id));
+	const settled = settledActions.filter((request) => !pendingActionIds.has(request.id));
+	if (programs.length === 0 && mail.length === 0 && actions.length === 0 && settled.length === 0) {
 		return <p className="empty">No pending approvals.</p>;
 	}
 	return (
@@ -122,6 +212,23 @@ export function ApprovalsPanel({
 					draft={draft}
 					onDone={approvals.refresh}
 					layout="page"
+				/>
+			))}
+			{actions.map((request) => (
+				<ActionApprovalCard
+					key={`a${request.id}`}
+					token={token}
+					request={request}
+					onDone={() => dismissSettledAction(request.id)}
+					onSettled={rememberSettledAction}
+				/>
+			))}
+			{settled.map((request) => (
+				<ActionApprovalCard
+					key={`a${request.id}`}
+					token={token}
+					request={request}
+					onDone={() => dismissSettledAction(request.id)}
 				/>
 			))}
 		</div>

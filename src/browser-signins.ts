@@ -17,7 +17,7 @@ import type { TaskPass, TaskPassLogin } from "./task-pass.ts";
 import type { Conversation } from "./conversation-read.ts";
 import { sleep, within } from "./timing.ts";
 
-const states = ["open", "filling", "signed-in", "handover", "dismissed", "uncertain"] as const;
+const states = ["open", "filling", "submitted", "handover", "dismissed", "uncertain"] as const;
 const stateSchema = z.enum(states);
 const idSchema = z.uuid();
 const candidateSchema = z.object({
@@ -62,7 +62,7 @@ const inputBody = z.discriminatedUnion("action", [
 ]);
 
 export type BrowserSigninState = z.infer<typeof stateSchema>;
-export type BrowserSigninOutcome = "signed-in" | "handover" | "dismissed";
+export type BrowserSigninOutcome = "submitted" | "handover" | "dismissed";
 export type BrowserSigninResult = {
 	requestId: string;
 	outcome: BrowserSigninOutcome;
@@ -198,7 +198,7 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		password_field TEXT NOT NULL,
 		successful_fields_json TEXT NOT NULL,
 		candidates_json TEXT NOT NULL,
-		state TEXT NOT NULL CHECK (state IN ('open','filling','signed-in','handover','dismissed','uncertain')),
+		state TEXT NOT NULL CHECK (state IN ('open','filling','submitted','handover','dismissed','uncertain')),
 		stage TEXT NOT NULL DEFAULT 'password' CHECK (stage IN ('password','totp')),
 		reason TEXT,
 		created_at TEXT NOT NULL
@@ -389,7 +389,7 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		if (current === null || current === "other-chat") {
 			return { requestId: scope.id, outcome: "handover", reason: "sign-in request is no longer available" };
 		}
-		if (current.state === "signed-in" || current.state === "handover" || current.state === "dismissed") {
+		if (current.state === "submitted" || current.state === "handover" || current.state === "dismissed") {
 			return {
 				requestId: scope.id,
 				outcome: current.state,
@@ -706,7 +706,7 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 				if (saved === null) log.warn("browser sign-in succeeded but Pass save failed", { request: scope.id });
 			}
 		}
-		finish(scope, "signed-in");
+		finish(scope, "submitted");
 		return getForChild(scope.parentConversationId, scope.childConversationId);
 	}
 

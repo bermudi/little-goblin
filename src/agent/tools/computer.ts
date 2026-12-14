@@ -309,7 +309,7 @@ export function agentChildToolNames(desktopsAvailable: boolean): string[] {
 
 function requestLoginTool(deps: ComputerToolDeps): Tool {
 	return defineTool({
-		description: "Ask the operator to sign in to the plain login form on this desktop's current page. Never ask for or enter a password yourself. Wait for the result; it contains only the request id, signed-in, handover with a reason, or dismissed.",
+		description: "Ask the operator to sign in to the plain login form on this desktop's current page. Never ask for or enter a password yourself. Wait for the result; it contains only the request id, submitted; inspect the page to learn whether the sign-in worked, handover with a reason, or dismissed.",
 		input: z.strictObject({}),
 		execute: (_input, context) =>
 			deps.browserSignins?.request(deps.conversation, deps.desktop, context.abortSignal) ??

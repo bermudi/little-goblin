@@ -575,8 +575,8 @@ describe.skipIf(!LIVE)("browser sign-in card, end to end in a contained Chromium
 		const decided = await route(card.id, { action: "choose", candidateId: candidateId(card, logins.plain.title) });
 		scanCmdlines("saved login");
 		expect(decided.status).toBe(200);
-		expect(decided.card?.state).toBe("signed-in");
-		expect(await result).toEqual({ requestId: card.id, outcome: "signed-in" });
+		expect(decided.card?.state).toBe("submitted");
+		expect(await result).toEqual({ requestId: card.id, outcome: "submitted" });
 		const posts = postsTo("/auth", start);
 		expect(posts).toHaveLength(1);
 		expect(new URLSearchParams(posts[0]?.body ?? "").get("user")).toBe(logins.plain.username);
@@ -589,8 +589,8 @@ describe.skipIf(!LIVE)("browser sign-in card, end to end in a contained Chromium
 		const { card, result } = await openCard("/fetch-login");
 		const decided = await route(card.id, { action: "choose", candidateId: candidateId(card, logins.fetch.title) });
 		scanCmdlines("fetch login");
-		expect(decided.card?.state).toBe("signed-in");
-		expect((await result).outcome).toBe("signed-in");
+		expect(decided.card?.state).toBe("submitted");
+		expect((await result).outcome).toBe("submitted");
 		const posts = postsTo("/auth", start);
 		expect(posts).toHaveLength(1);
 		expect(new URLSearchParams(posts[0]?.body ?? "").get("password")).toBe(logins.fetch.password);
@@ -605,8 +605,8 @@ describe.skipIf(!LIVE)("browser sign-in card, end to end in a contained Chromium
 		expect(first.card?.stage).toBe("totp");
 		const second = await route(card.id, { action: "choose", candidateId: chosen });
 		scanCmdlines("one-time code");
-		expect(second.card?.state, second.text).toBe("signed-in");
-		expect((await result).outcome).toBe("signed-in");
+		expect(second.card?.state, second.text).toBe("submitted");
+		expect((await result).outcome).toBe("submitted");
 		expect(postsTo("/auth", start)).toHaveLength(1);
 		const codes = postsTo("/otp", start);
 		expect(codes).toHaveLength(1);
@@ -619,8 +619,8 @@ describe.skipIf(!LIVE)("browser sign-in card, end to end in a contained Chromium
 		const { card, result } = await openCard("/login");
 		const decided = await route(card.id, { action: "manual", username: manualOff.username, password: manualOff.password });
 		scanCmdlines("manual save off");
-		expect(decided.card?.state).toBe("signed-in");
-		expect((await result).outcome).toBe("signed-in");
+		expect(decided.card?.state).toBe("submitted");
+		expect((await result).outcome).toBe("submitted");
 		expect(new URLSearchParams(postsTo("/auth", start)[0]?.body ?? "").get("password")).toBe(manualOff.password);
 		expect(argvLog().slice(argvBefore).filter((line) => line.startsWith("item create"))).toEqual([]);
 		expect(existsSync(join(fakePassDir, "created.json"))).toBe(false);
@@ -632,8 +632,8 @@ describe.skipIf(!LIVE)("browser sign-in card, end to end in a contained Chromium
 		const { card, result } = await openCard("/login");
 		const decided = await route(card.id, { action: "manual", username: manualOn.username, password: manualOn.password, saveToPass: true });
 		scanCmdlines("manual save on");
-		expect(decided.card?.state).toBe("signed-in");
-		expect((await result).outcome).toBe("signed-in");
+		expect(decided.card?.state).toBe("submitted");
+		expect((await result).outcome).toBe("submitted");
 		expect(postsTo("/auth", start)).toHaveLength(1);
 		expect(argvLog().slice(argvBefore)).toContain(`item create login --share-id ${shareId} --from-template -`);
 		const created = z.object({ title: z.string(), username: z.string(), password: z.string(), urls: z.array(z.string()) })
@@ -669,7 +669,7 @@ describe.skipIf(!LIVE)("browser sign-in card, end to end in a contained Chromium
 		const signIn = async (path: string): Promise<void> => {
 			const { card, result } = await openCard(path);
 			await route(card.id, { action: "choose", candidateId: candidateId(card, logins.plain.title) });
-			expect((await result).outcome).toBe("signed-in");
+			expect((await result).outcome).toBe("submitted");
 			await waitFor(`signed-in page ${path}`, async () => {
 				const probe = connectChannel();
 				try {
@@ -699,7 +699,7 @@ describe.skipIf(!LIVE)("browser sign-in card, end to end in a contained Chromium
 		rows.push({ page: "clean page later shows the password", gate: await gate() });
 		const fetched = await openCard("/fetch-login");
 		await route(fetched.card.id, { action: "choose", candidateId: candidateId(fetched.card, logins.fetch.title) });
-		expect((await fetched.result).outcome).toBe("signed-in");
+		expect((await fetched.result).outcome).toBe("submitted");
 		rows.push({ page: "fetch() sign-in stays on the form document", gate: await gate() });
 		expect(rows.map((row) => row.gate.includes("captures are off") ? row.gate.replace(/^captures are off until the page is clear: /, "").replace(/\. Ask the operator to take over\.$/, "") : row.gate)).toEqual([
 			"page text still shows a filled secret",
@@ -715,7 +715,7 @@ describe.skipIf(!LIVE)("browser sign-in card, end to end in a contained Chromium
 	test("the session ends with the task: tabs, cookies and site storage are cleared, then other tasks may claim", async () => {
 		await openCard("/login").then(async ({ card, result }) => {
 			await route(card.id, { action: "choose", candidateId: candidateId(card, logins.plain.title) });
-			expect((await result).outcome).toBe("signed-in");
+			expect((await result).outcome).toBe("submitted");
 		});
 		const before = connectChannel();
 		const cookiesBefore = z.object({ cookies: z.array(z.unknown()) }).parse(await before.send("Storage.getCookies", {})).cookies.length;

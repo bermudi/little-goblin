@@ -136,7 +136,7 @@ export function BrowserSigninCard({
 				</>
 			)}
 			{(busy || card.state === "filling") && <p role="status">Signing in…</p>}
-			{card.state === "signed-in" && <p role="status">Signed in.</p>}
+			{card.state === "submitted" && <p role="status">Submitted. Goblin checks the page to see if the sign-in worked.</p>}
 			{card.state === "handover" && <p className="ask-error" role="status">Sign-in stopped: {card.reason ?? "operator review is needed"}.</p>}
 			{card.state === "uncertain" && <p className="ask-error" role="status">The sign-in result is uncertain. Do not retry.</p>}
 			{card.state === "dismissed" && <p className="ask-closed" role="status">Sign-in request dismissed.</p>}

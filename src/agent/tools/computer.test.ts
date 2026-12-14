@@ -106,14 +106,14 @@ describe("computer tools", () => {
 			...deps(desktops),
 			browserSignins: {
 				async request() {
-					return { requestId: "4f49a81f-43c7-4d79-9d8e-88c6db13ccf8", outcome: "signed-in" };
+					return { requestId: "4f49a81f-43c7-4d79-9d8e-88c6db13ccf8", outcome: "submitted" };
 				},
 				async captureGate() { return { ok: true }; },
 			},
 		});
 		expect(await exec(tools.request_login, {})).toEqual({
 			requestId: "4f49a81f-43c7-4d79-9d8e-88c6db13ccf8",
-			outcome: "signed-in",
+			outcome: "submitted",
 		});
 	});
 
@@ -125,7 +125,7 @@ describe("computer tools", () => {
 			screenshots: true,
 			browserSignins: {
 				async request() {
-					return { requestId: "4f49a81f-43c7-4d79-9d8e-88c6db13ccf8", outcome: "signed-in" };
+					return { requestId: "4f49a81f-43c7-4d79-9d8e-88c6db13ccf8", outcome: "submitted" };
 				},
 				async captureGate(conversation, desktop) {
 					gated.push(`${conversation}:${desktop}`);

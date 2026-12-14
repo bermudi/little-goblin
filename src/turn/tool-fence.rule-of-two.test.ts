@@ -529,7 +529,7 @@ test("a computer child can observe once; marked act and launch are refused, ask_
 					input: z.object({}),
 					execute: () => {
 						h.effects.push("request_login");
-						return { outcome: "signed-in" };
+						return { outcome: "submitted" };
 					},
 				}),
 			},
@@ -549,7 +549,7 @@ test("a computer child can observe once; marked act and launch are refused, ask_
 		expect(await execute(tools, "ask_operator", { question: "blocked?" }, "ask"))
 			.toMatchObject({ ok: true });
 		expect(await execute(tools, "request_login", {}, "login"))
-			.toMatchObject({ outcome: "signed-in" });
+			.toMatchObject({ outcome: "submitted" });
 		expect(h.effects).toEqual(["inspect", "ask_operator", "request_login"]);
 	} finally {
 		h.db.close();

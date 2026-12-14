@@ -357,3 +357,19 @@ test("stops credential insertion when sign-in authority is lost while filling", 
 		app.db.close();
 	}
 });
+
+test("a filled manual sign-in settles as submitted", async () => {
+	const app = rig(() => documentUrl);
+	const resultPromise = app.service.request(childId, "desk-1017");
+	for (let attempt = 0; attempt < 30 && app.service.attention().length === 0; attempt += 1) await Bun.sleep(0);
+	const card = app.service.getForChild(parentId, childId);
+	if (card === null) throw new Error("private sign-in card was not created");
+	const updated = await app.service.decide(
+		{ id: card.id, parentConversationId: parentId, childConversationId: childId },
+		{ action: "manual", username: "throwaway-user", password: "throwaway-password", saveToPass: false },
+	);
+	expect(updated?.state).toBe("submitted");
+	expect(await resultPromise).toEqual({ requestId: card.id, outcome: "submitted" });
+	app.channel.close();
+	app.db.close();
+});

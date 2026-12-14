@@ -115,7 +115,17 @@ test("the list is a table; opening a row replaces it with the detail and a back 
 		{
 			programs: [],
 			bots: [],
-			actions: [],
+			actions: [{
+				id: 21,
+				conversationId: "app/action",
+				conversationTitle: "Action chat",
+				tool: "write_file",
+				args: { path: "/tmp/a", content: "x" },
+				target: { kind: "file", path: "/tmp/a", sha256: null },
+				origins: ["web:example.test"],
+				state: "pending",
+				createdAt: "2026-11-07T00:00:00Z",
+			}],
 			mail: [
 				{
 					id: 5,
@@ -151,7 +161,7 @@ test("the list is a table; opening a row replaces it with the detail and a back 
 	// the mail approval still renders with its Send button
 	expect(container.textContent).toContain("Mail draft #5");
 	const tiles = [...container.querySelectorAll(".sumtile")].map((t) => t.textContent);
-	expect(tiles).toEqual(["1awaiting approval", "2/3enabled", "1late"]);
+	expect(tiles).toEqual(["2awaiting approval", "2/3enabled", "1late"]);
 
 	await act(async () => (rows[0] as HTMLElement).click());
 	expect(container.querySelector(".dtable")).toBeNull();

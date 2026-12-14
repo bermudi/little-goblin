@@ -637,6 +637,7 @@ export interface AppAttentionItem {
 		| "program-approval"
 		| "bot-approval"
 		| "mail-approval"
+		| "action-approval"
 		| "memory-blocked"
 		| "memory-outage"
 		| "memory-recall"
@@ -828,11 +829,17 @@ export interface AppDesktopTicket {
 export interface AppActionRequest {
 	id: number;
 	conversationId: string;
+	conversationTitle: string | null;
 	tool: string;
 	args: unknown;
 	target: unknown | null;
 	origins: string[];
 	state: string;
 	createdAt: string;
+	outcome?: unknown;
+}
+
+export interface AppActionDecisionResponse {
+	status: "settled" | "gone" | "expired" | "done" | "failed" | "uncertain" | "declined";
 	outcome?: unknown;
 }

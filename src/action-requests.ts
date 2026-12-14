@@ -94,6 +94,13 @@ function canonical(value: unknown): string {
 	return JSON.stringify(value);
 }
 
+function addColumn(db: Database, name: string, declaration: string): void {
+	const columns = db.query<{ name: string }, []>("PRAGMA table_info(action_requests)").all();
+	if (!columns.some((column) => column.name === name)) {
+		db.run(`ALTER TABLE action_requests ADD COLUMN ${name} ${declaration}`);
+	}
+}
+
 export function openActionRequests(db: Database, now: () => Date) {
 	const nowIso = (): string => now().toISOString();
 	db.run(`CREATE TABLE IF NOT EXISTS action_requests (
@@ -115,8 +122,12 @@ export function openActionRequests(db: Database, now: () => Date) {
 		finished_at TEXT,
 		outcome_json TEXT,
 		reason TEXT,
+		recovery_notice_pending INTEGER NOT NULL DEFAULT 0,
+		delete_after_run INTEGER NOT NULL DEFAULT 0,
 		UNIQUE(conversation_id, run_id, tool_call_id)
 	)`);
+	addColumn(db, "recovery_notice_pending", "INTEGER NOT NULL DEFAULT 0");
+	addColumn(db, "delete_after_run", "INTEGER NOT NULL DEFAULT 0");
 	db.run("CREATE INDEX IF NOT EXISTS action_requests_pending ON action_requests(conversation_id, state, created_at)");
 	const qGet = db.query("SELECT * FROM action_requests WHERE id = ?");
 	const qKey = db.query("SELECT * FROM action_requests WHERE conversation_id = ? AND run_id = ? AND tool_call_id = ?");
@@ -165,26 +176,74 @@ export function openActionRequests(db: Database, now: () => Date) {
 			const bounded = serialized.length > 16 * 1024
 				? JSON.stringify({ truncated: true, preview: serialized.slice(0, 16 * 1024 - 128) })
 				: serialized;
-			return changes("UPDATE action_requests SET state = ?, finished_at = ?, outcome_json = ? WHERE id = ? AND state = 'running'", state, nowIso(), bounded, id);
+			return db.transaction(() => {
+				const updated = changes(
+					"UPDATE action_requests SET state = ?, finished_at = ?, outcome_json = ? WHERE id = ? AND state = 'running'",
+					state,
+					nowIso(),
+					bounded,
+					id,
+				);
+				if (!updated) {
+					const deletedDuringRun = changes(
+						"UPDATE action_requests SET state = ?, finished_at = ?, outcome_json = ? WHERE id = ? AND state = 'uncertain' AND delete_after_run = 1",
+						state,
+						nowIso(),
+						bounded,
+						id,
+					);
+					if (!deletedDuringRun) return false;
+				}
+				db.run("DELETE FROM action_requests WHERE id = ? AND delete_after_run = 1", [id]);
+				return true;
+			})();
 		},
 		decline(id: number, actor: string): ActionRequest | null {
 			if (!changes("UPDATE action_requests SET state = 'declined', decided_at = ?, decided_by = ?, finished_at = ? WHERE id = ? AND state = 'pending'", nowIso(), actor, nowIso(), id)) return null;
 			return get(id);
 		},
 		expire(id: number, reason: string): boolean {
-			return changes("UPDATE action_requests SET state = 'expired', reason = ?, finished_at = ? WHERE id = ? AND state = 'approved'", reason, nowIso(), id);
+			return changes("UPDATE action_requests SET state = 'expired', reason = ?, finished_at = ? WHERE id = ? AND state IN ('pending', 'approved')", reason, nowIso(), id);
 		},
 		recover(): void {
 			const changedRows = z.array(z.object({ id: z.number(), conversation_id: z.string(), tool: z.string() }));
 			const approved = changedRows.parse(db.query("SELECT id, conversation_id, tool FROM action_requests WHERE state = 'approved'").all());
 			const running = changedRows.parse(db.query("SELECT id, conversation_id, tool FROM action_requests WHERE state = 'running'").all());
-			db.run("UPDATE action_requests SET state = 'pending', decided_at = NULL, decided_by = NULL WHERE state = 'approved'");
-			db.query("UPDATE action_requests SET state = 'uncertain', finished_at = ? WHERE state = 'running'").run(nowIso());
+			db.transaction(() => {
+				db.run("UPDATE action_requests SET state = 'pending', decided_at = NULL, decided_by = NULL WHERE state = 'approved'");
+				db.query("UPDATE action_requests SET state = 'uncertain', finished_at = ?, recovery_notice_pending = 1 WHERE state = 'running'").run(nowIso());
+				db.run("DELETE FROM action_requests WHERE state = 'uncertain' AND delete_after_run = 1");
+			})();
 			for (const row of approved) {
 				log.info("action request state changed", { request: row.id, conversation: row.conversation_id, tool: row.tool, state: "pending", recovery: true });
 			}
 			for (const row of running) {
 				log.warn("action request state changed", { request: row.id, conversation: row.conversation_id, tool: row.tool, state: "uncertain", recovery: true });
+			}
+		},
+		recoveryNotices: () => db.query("SELECT * FROM action_requests WHERE recovery_notice_pending = 1 ORDER BY id").all().map(mapRow),
+		ackRecoveryNotice(id: number): boolean {
+			return changes("UPDATE action_requests SET recovery_notice_pending = 0 WHERE id = ? AND recovery_notice_pending = 1", id);
+		},
+		deleteConversation(conversationId: string): void {
+			const running = z.array(z.object({ id: z.number(), tool: z.string() })).parse(
+				db.query("SELECT id, tool FROM action_requests WHERE conversation_id = ? AND state = 'running'").all(conversationId),
+			);
+			db.transaction(() => {
+				db.run(
+					"UPDATE action_requests SET state = 'uncertain', delete_after_run = 1, finished_at = ? WHERE conversation_id = ? AND state = 'running'",
+					[nowIso(), conversationId],
+				);
+				db.run("DELETE FROM action_requests WHERE conversation_id = ? AND delete_after_run = 0", [conversationId]);
+			})();
+			for (const row of running) {
+				log.warn("action request state changed", {
+					request: row.id,
+					conversation: conversationId,
+					tool: row.tool,
+					state: "uncertain",
+					reason: "chat deleted while action was running",
+				});
 			}
 		},
 	};

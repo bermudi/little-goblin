@@ -72,6 +72,7 @@ const PROPOSAL: AppProgramProposal = {
 const ACTION: AppActionRequest = {
 	id: 12,
 	conversationId: "app/action-requests",
+	conversationTitle: "Action request chat",
 	tool: "write_file",
 	args: { path: "/tmp/example", content: "exact text" },
 	target: { path: "/tmp/example", sha256: null },
@@ -157,6 +158,8 @@ test("an action card shows exact arguments and posts one approval decision", asy
 	root = createRoot(container);
 	await act(async () => root?.render(withLive(<Page />)));
 	expect(container.querySelector("pre")?.textContent).toBe(JSON.stringify(ACTION.args, null, 2));
+	expect(container.textContent).toContain("Chat: Action request chat");
+	expect(container.textContent).toContain("/tmp/example");
 	expect(container.textContent).toContain("This chat read outside content: web:example.test");
 	expect(container.textContent).toContain("Approve runs this exact action once.");
 	const approve = cardButton("Approve");

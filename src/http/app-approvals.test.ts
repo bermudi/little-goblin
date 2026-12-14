@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { z } from "zod";
 import { appAddress } from "../conversation-address.ts";
 import { openActionRequests } from "../action-requests.ts";
 import { makeBotProposals } from "../bot-proposals.ts";
@@ -20,6 +21,7 @@ import { startTelegramMailApproval } from "../tg/mail-approval.ts";
 import { startTelegramProgramApproval } from "../tg/program-approval.ts";
 import type { AppApprovalDecisionResponse, AppApprovalsResponse, AppAttentionResponse, AppMailDecisionResponse } from "./app-wire.ts";
 import { APP_TOKEN_NAME, setup } from "./app-testing.ts";
+import { defineTool } from "../tool.ts";
 
 const NOW = new Date("2026-10-21T10:00:00Z");
 
@@ -42,7 +44,7 @@ const lane = {
 
 type FakeSend = (draft: MailDraft) => Promise<{ id: string; threadId: string }>;
 
-function harness(opts: { publicUrl?: string; send?: FakeSend; mcpSender?: GmailMcpSender } = {}) {
+function harness(opts: { publicUrl?: string; send?: FakeSend; mcpSender?: GmailMcpSender; makeTools?: NonNullable<Parameters<typeof setup>[0]>["makeTools"] } = {}) {
 	const programsPath = tmpDb("goblin-app-approvals-");
 	const programs = openPrograms(programsPath);
 	const outboxPath = tmpDb("goblin-app-approvals-");
@@ -76,6 +78,7 @@ function harness(opts: { publicUrl?: string; send?: FakeSend; mcpSender?: GmailM
 	const app = setup({
 		token: APP_TOKEN_NAME,
 		approvals: { program, mail },
+		...(opts.makeTools === undefined ? {} : { makeTools: opts.makeTools }),
 	});
 	const bot = makeBotProposals(
 		app.store.db,
@@ -108,6 +111,7 @@ test("approvals lists exact pending action requests and the action route validat
 		expect(listed.actions).toEqual([{
 			id: request.id,
 			conversationId: conv.id,
+			conversationTitle: conv.title,
 			tool: "write_file",
 			args: { path: "/tmp/example", content: "exact" },
 			target: { path: "/tmp/example", sha256: null },
@@ -139,8 +143,71 @@ test("approvals lists exact pending action requests and the action route validat
 			method: "POST", headers: { "content-type": "application/json" }, body: '{"action":"approve"}',
 		});
 		expect(await unknown.json()).toEqual({ status: "gone" });
+		const deletedChatRequest = h.action.file({
+			conversationId: conv.id,
+			runId: "delete-run",
+			toolCallId: "delete-call",
+			epoch: conv.epoch,
+			tool: "write_file",
+			args: { path: "/tmp/deleted", content: "never" },
+			target: null,
+			origins: ["web:example.test"],
+		});
+		expect((await h.call("/api/app/conversations/action-chat", { method: "DELETE" })).status).toBe(200);
+		expect(h.action.get(deletedChatRequest.id)).toBeNull();
+		const goneAfterDelete = await h.call(`/api/app/approvals/action/${deletedChatRequest.id}`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: '{"action":"approve"}',
+		});
+		expect(await goneAfterDelete.json()).toEqual({ status: "gone" });
 	} finally {
 		await cleanup(h);
+	}
+});
+
+test("a notice append failure keeps the action done and the decision response reports done", async () => {
+	let executions = 0;
+	const h = harness({
+		makeTools: () => ({
+			write_file: defineTool({
+				description: "write",
+				input: z.object({ value: z.string() }),
+				execute: () => { executions++; return { ok: true }; },
+			}),
+		}),
+	});
+	try {
+		const conv = h.store.resolve(appAddress("notice-failure"), paths.workspace());
+		const request = h.action.file({
+			conversationId: conv.id,
+			runId: "notice-failure",
+			toolCallId: "write",
+			epoch: conv.epoch,
+			tool: "write_file",
+			args: { value: "exact" },
+			target: null,
+			origins: [],
+		});
+		(h.runtime as unknown as { deps: { actionRequests: typeof h.action } }).deps.actionRequests = h.action;
+		const append = h.store.append.bind(h.store);
+		h.store.append = ((id, messages, opts) => {
+			if (JSON.stringify(messages).includes(`Approved action ${request.id}`)) throw new Error("append failed");
+			return append(id, messages, opts);
+		}) as typeof h.store.append;
+		const response = await h.call(`/api/app/approvals/action/${request.id}`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: '{"action":"approve"}',
+		});
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({ status: "done" });
+		expect(h.action.get(request.id)?.state).toBe("done");
+		expect(executions).toBe(1);
+		expect(JSON.stringify(h.store.history(conv.id))).not.toContain("Check before trying again");
+	} finally {
+		await h.runtime.shutdown();
+		h.store.close();
 	}
 });
 

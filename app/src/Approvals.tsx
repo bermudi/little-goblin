@@ -81,13 +81,13 @@ function SettledActionApprovalCard({ token, id }: { token: string | null; id: nu
 	}, [id, token]);
 	if (request === undefined) return <div className="approval-card empty">Loading action result…</div>;
 	if (request === null) return <div className="approval-card settled">Approval #{id} is no longer available.</div>;
-	return <ActionApprovalCard token={token} request={request} onDone={async () => {}} />;
+	return <ActionApprovalCard token={token} request={request} />;
 }
 
 export function ActionApprovalCard({ token, request, onDone, onSettled }: {
 	token: string | null;
 	request: AppActionRequest;
-	onDone: () => Promise<void>;
+	onDone?: () => Promise<void>;
 	onSettled?: (request: AppActionRequest) => void;
 }) {
 	const [busy, setBusy] = useState(false);
@@ -120,6 +120,8 @@ export function ActionApprovalCard({ token, request, onDone, onSettled }: {
 	return <article className="approval-card">
 		<h3>Action request · {request.tool} {settled ? `· ${outcome ?? "settled"}` : "· waiting for you"}</h3>
 		<pre>{JSON.stringify(request.args, null, 2)}</pre>
+		<p>Chat: {request.conversationTitle ?? request.conversationId}</p>
+		<pre aria-label="Resolved action target">{request.target === null ? "No target snapshot." : JSON.stringify(request.target, null, 2)}</pre>
 		<p>This chat read outside content: {request.origins.join(", ") || "none recorded"}</p>
 		<p>Approve runs this exact action once.</p>
 		{artifact !== null && (
@@ -131,7 +133,7 @@ export function ActionApprovalCard({ token, request, onDone, onSettled }: {
 			<button type="button" disabled={busy} onClick={() => void decide("approve")}>Approve</button>
 			<button type="button" className="danger" disabled={busy} onClick={() => void decide("decline")}>Decline</button>
 		</div>}
-		{settled && <button type="button" onClick={() => void onDone()}>Done</button>}
+		{settled && onDone !== undefined && <button type="button" onClick={() => void onDone()}>Done</button>}
 		{error !== null && <p role="alert" className="error">{error}</p>}
 	</article>;
 }

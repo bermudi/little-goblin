@@ -2,7 +2,7 @@ import { z } from "zod";
 import { defineTool } from "../../tool.ts";
 import { durableWriteFile } from "../../durable.ts";
 import { log } from "../../log.ts";
-import { resolvePath, unicodeTwin, writeThroughTarget } from "./paths.ts";
+import { resolveWriteTarget } from "./paths.ts";
 import { readTextFile } from "./read.ts";
 
 export const editFileTool = (
@@ -20,12 +20,10 @@ export const editFileTool = (
 			replace_all: z.boolean().optional(),
 		}),
 		execute: async ({ path, old_string, new_string, replace_all }) => {
-			const abs = resolvePath(cwd, path);
-			const target = unicodeTwin(abs) ?? abs;
-			const through = writeThroughTarget(target);
+			const through = resolveWriteTarget(cwd, path);
 			if ("error" in through) return { error: through.error };
 			const file = through.target;
-			if (file !== target) log.info("edit_through_symlink", { requested: target, resolved: file });
+			if (file !== through.requested) log.info("edit_through_symlink", { requested: through.requested, resolved: file });
 			const read = readTextFile(file, path);
 			if ("error" in read) return read;
 			const text = read.text;
@@ -46,7 +44,7 @@ export const editFileTool = (
 				: text.slice(0, text.indexOf(old_string)) +
 					text.slice(text.indexOf(old_string) + old_string.length);
 			durableWriteFile(file, next);
-			onWrite?.(target);
+			onWrite?.(through.requested);
 			recordSource?.(file, next, preserved.length > 0 ? text : undefined);
 			return { path: file, replaced: replace_all ? count : 1 };
 		},

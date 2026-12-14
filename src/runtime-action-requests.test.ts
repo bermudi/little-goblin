@@ -1,17 +1,35 @@
-import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
 import { z } from "zod";
 import { openActionRequests } from "./action-requests.ts";
+import { editFileTool } from "./agent/tools/edit.ts";
 import { writeFileTool } from "./agent/tools/write.ts";
+import { artifactTool } from "./agent/tools/artifact.ts";
+import { noteTool } from "./agent/tools/note.ts";
+import { postTool } from "./agent/tools/post.ts";
+import { watchTool } from "./agent/tools/watch.ts";
+import { mailboxTool } from "./agent/tools/mailbox.ts";
+import { sandboxTool } from "./agent/tools/sandbox.ts";
+import { desktopTool } from "./agent/tools/desktop.ts";
+import { delegateTool } from "./agent/tools/delegate.ts";
+import type { DelegationLifecycle } from "./delegation-lifecycle.ts";
+import type { MailboxReader } from "./mailbox.ts";
+import type { Sandboxes } from "./sandboxes.ts";
+import type { Desktops } from "./desktops.ts";
+import { openNotes } from "./notes.ts";
+import { makePosts } from "./posts.ts";
+import { makeWatches } from "./watches.ts";
 import { appAddress } from "./conversation-address.ts";
 import { openStore } from "./conversation.ts";
 import { paths } from "./home-layout.ts";
 import { Runtime, userMessage } from "./runtime.ts";
 import { openSources } from "./sources.ts";
+import { claudeScript } from "./testkit/turn-script-claude.ts";
 import { sdkScript } from "./testkit/turn-script-sdk.ts";
 import { deferred, RecordingSink, tmpDb, tmpDir, useHome } from "./testkit.ts";
 import { defineTool, isHosted, type Tools } from "./tool.ts";
+import type { ScriptedModel } from "./testkit/turn-script.ts";
 import { replayKey } from "./turn-journal.ts";
 import type { RetryGuard } from "./turn/retry-guard.ts";
 import { fenceTools } from "./turn/tool-fence.ts";
@@ -22,8 +40,9 @@ function rig(options: {
 	app?: boolean;
 	child?: boolean;
 	marked?: boolean;
-	toolMaker?: (conversationId: string, sources: ReturnType<typeof openSources>) => Tools;
+	toolMaker?: (conversationId: string, sources: ReturnType<typeof openSources>, store: ReturnType<typeof openStore>) => Tools;
 	actionStore?: ReturnType<typeof openActionRequests>;
+	model?: ScriptedModel;
 } = {}) {
 	useHome("goblin-action-requests-");
 	const store = openStore(tmpDb("goblin-action-requests-"));
@@ -38,7 +57,7 @@ function rig(options: {
 	const sources = openSources(store.db);
 	if (options.marked !== false) sources.markConversation(conv.id, ["web:example.test"]);
 	const actionRequests = options.actionStore ?? openActionRequests(store.db, () => new Date());
-	const script = sdkScript();
+	const script = options.model ?? sdkScript();
 	const runtime = new Runtime({
 		store,
 		sources,
@@ -56,7 +75,7 @@ function rig(options: {
 				(abs, content) => sourceStore.recordWrite("file", realpathSync(abs), content, conversationId),
 			),
 		}));
-	runtime.mount({ makeTools: () => makeTools(conversation.id, sources) });
+	runtime.mount({ makeTools: () => makeTools(conversation.id, sources, store) });
 	return { store, conv: conversation, sources, actionRequests, script, runtime };
 }
 
@@ -92,7 +111,71 @@ function requestFor(r: ReturnType<typeof rig>, tool: string, args: unknown, targ
 	});
 }
 
+function fakeSandboxes(catFile: Sandboxes["catFile"]): Sandboxes {
+	return {
+		exec: async () => { throw new Error("unused"); },
+		execNetworkOff: async () => { throw new Error("unused"); },
+		execArgv: async () => { throw new Error("unused"); },
+		execBytesArgv: async () => { throw new Error("unused"); },
+		cpIn: async () => ({}),
+		catFile,
+		setNetwork: async () => ({}),
+		reset: async () => ({}),
+	};
+}
+
 describe("runtime action requests", () => {
+	test.each([
+		["ai-sdk", sdkScript],
+		["claude-code", claudeScript],
+	] as const)("%s refuses a second action after filing the first", async (_name, makeScript) => {
+		let writes = 0;
+		let notes = 0;
+		const model = makeScript();
+		const r = rig({
+			model,
+			toolMaker: () => ({
+				write_file: defineTool({
+					description: "write",
+					input: z.object({ path: z.string(), content: z.string() }),
+					execute: () => { writes++; return { ok: true }; },
+				}),
+				note: defineTool({
+					description: "note",
+					input: z.object({ action: z.literal("create"), title: z.string() }),
+					execute: () => { notes++; return { ok: true }; },
+				}),
+			}),
+		});
+		try {
+			model.script({
+				kind: "reply",
+				parts: [
+					{ type: "tool-call", toolName: "write_file", toolCallId: "first", input: { path: "/tmp/pending", content: "x" } },
+					{ type: "tool-call", toolName: "note", toolCallId: "second", input: { action: "create", title: "must not run" } },
+					{ type: "text", text: "Waiting." },
+				],
+			});
+			if (model.engineId === "ai-sdk") {
+				model.script({ kind: "reply", parts: [{ type: "text", text: "Waiting." }] });
+			}
+			const sink = new RecordingSink();
+			r.runtime.submit(r.conv, userMessage([{ type: "text", text: "do both" }]), sink);
+			await sink.done;
+			expect(pending(r)).toHaveLength(1);
+			expect(writes).toBe(0);
+			expect(notes).toBe(0);
+			expect(sink.toolCalls).toContain("write_file");
+			expect(sink.toolCalls).toContain("note");
+			if (model.engineId === "ai-sdk") {
+				expect(model.requests().join("\n")).toContain("an approval request is waiting; stop here");
+			}
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
 	test("a marked chat refuses ui without filing a request", async () => {
 		const r = rig({
 			toolMaker: () => ({
@@ -106,7 +189,7 @@ describe("runtime action requests", () => {
 		try {
 			await submitTool(r, { root: "pick", elements: { pick: { type: "choices", props: { options: ["x"] } } } }, "ui-call", "ui");
 			expect(pending(r)).toHaveLength(0);
-			expect(JSON.stringify(r.store.history(r.conv.id))).toContain("needs the operator's approval");
+			expect(JSON.stringify(r.store.history(r.conv.id))).toContain("this tool can't run in a chat that read outside content");
 		} finally {
 			await r.runtime.shutdown();
 			r.store.close();
@@ -166,7 +249,7 @@ describe("runtime action requests", () => {
 				const done = await submitTool(r, { path: "/tmp/refused", content: "x" });
 				expect(done.kind).toBe("completed");
 				expect(pending(r)).toHaveLength(0);
-				expect(JSON.stringify(r.store.history(r.conv.id))).toContain("continue this in the app to approve it");
+				expect(JSON.stringify(r.store.history(r.conv.id))).toContain("start an app chat to request it");
 			} finally {
 				await r.runtime.shutdown();
 				r.store.close();
@@ -202,7 +285,7 @@ describe("runtime action requests", () => {
 			const code = `await tools.write_file({path:"/tmp/nested",content:"x"});`;
 			await submitTool(r, { code }, "script-action", "script");
 			expect(pending(r)).toHaveLength(0);
-			expect(JSON.stringify(r.store.history(r.conv.id))).toContain("needs the operator's approval");
+			expect(JSON.stringify(r.store.history(r.conv.id))).toContain("call the tool directly so it can be filed for approval");
 		} finally {
 			await r.runtime.shutdown();
 			r.store.close();
@@ -281,6 +364,39 @@ describe("runtime action requests", () => {
 		}
 	});
 
+	test("deleting the chat during execution sweeps the request without a notice", async () => {
+		const entered = deferred<void>();
+		const release = deferred<void>();
+		const r = rig({
+			toolMaker: () => ({
+				write_file: defineTool({
+					description: "write",
+					input: z.object({ value: z.string() }),
+					execute: async () => {
+						entered.resolve();
+						await release.promise;
+						return { ok: true };
+					},
+				}),
+			}),
+		});
+		try {
+			const request = requestFor(r, "write_file", { value: "x" });
+			const running = r.runtime.runActionRequest(request.id, "app");
+			await entered.promise;
+			r.store.deleteConversation(r.conv.id);
+			expect(r.actionRequests.get(request.id)?.state).toBe("uncertain");
+			release.resolve();
+			expect(await running).toBe("done");
+			expect(r.actionRequests.get(request.id)).toBeNull();
+			expect(r.store.get(r.conv.id)).toBeNull();
+		} finally {
+			release.resolve();
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
 	test("an epoch change after claim expires the approval before execution", async () => {
 		let executions = 0;
 		const r = rig({
@@ -342,6 +458,297 @@ describe("runtime action requests", () => {
 			expect(readFileSync(path, "utf8")).toBe("changed after review");
 			expect(r.actionRequests.get(request.id)?.reason).toBe("the target changed");
 			expect(JSON.stringify(r.store.history(r.conv.id))).toContain("Nothing ran.");
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
+	test("artifact approval expires when workspace bytes change", async () => {
+		const workspace = paths.workspace();
+		mkdirSync(workspace, { recursive: true });
+		const path = join(workspace, "artifact-source-change.md");
+		writeFileSync(path, "original bytes");
+		const r = rig({
+			toolMaker: (conversationId) => ({
+				artifact: artifactTool({ conversation: conversationId, workspace }),
+			}),
+		});
+		try {
+			await submitTool(r, { source: { target: "workspace", path }, title: "Report" }, "artifact-change", "artifact");
+			const request = pending(r)[0]!;
+			expect(request.target).toMatchObject({ kind: "artifact", sha256: expect.any(String) });
+			writeFileSync(path, "changed bytes");
+			expect(await r.runtime.runActionRequest(request.id, "app")).toBe("expired");
+			expect(r.actionRequests.get(request.id)?.reason).toBe("the target changed");
+			const attachmentDir = paths.attachments();
+			expect(existsSync(attachmentDir) ? readdirSync(attachmentDir) : []).toHaveLength(0);
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
+	test("artifact approval publishes the exact workspace bytes hashed at filing", async () => {
+		const workspace = paths.workspace();
+		mkdirSync(workspace, { recursive: true });
+		const path = join(workspace, "artifact-source-exact.md");
+		const bytes = Buffer.from("# exact artifact bytes\n");
+		writeFileSync(path, bytes);
+		const r = rig({
+			toolMaker: (conversationId) => ({
+				artifact: artifactTool({ conversation: conversationId, workspace }),
+			}),
+		});
+		try {
+			await submitTool(r, { source: { target: "workspace", path }, title: "Report" }, "artifact-exact", "artifact");
+			const request = pending(r)[0]!;
+			expect(await r.runtime.runActionRequest(request.id, "app")).toBe("done");
+			const artifact = z.object({ artifact: z.object({ path: z.string() }) }).parse(r.actionRequests.get(request.id)?.outcome).artifact;
+			expect(readFileSync(artifact.path)).toEqual(bytes);
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
+	test("artifact sandbox sources expire on change and publish the hashed bytes", async () => {
+		for (const changed of [true, false]) {
+			let sourceBytes = new Uint8Array([4, 5, 6]);
+			const filedBytes = Buffer.from(sourceBytes);
+			const sandbox = fakeSandboxes(async () => ({ data: sourceBytes }));
+			const workspace = paths.workspace();
+			const r = rig({
+				toolMaker: (conversationId) => ({
+					artifact: artifactTool({ conversation: conversationId, workspace, sandboxes: sandbox }),
+				}),
+			});
+			try {
+				await submitTool(r, {
+					source: { target: "sandbox", path: "/work/report.bin" },
+					title: "Sandbox report",
+				}, `artifact-sandbox-${changed}`, "artifact");
+				const request = pending(r)[0]!;
+				if (changed) {
+					sourceBytes = new Uint8Array([7, 8, 9]);
+					expect(await r.runtime.runActionRequest(request.id, "app")).toBe("expired");
+					expect(existsSync(paths.attachments()) ? readdirSync(paths.attachments()) : []).toHaveLength(0);
+				} else {
+					expect(await r.runtime.runActionRequest(request.id, "app")).toBe("done");
+					const artifact = z.object({ artifact: z.object({ path: z.string() }) }).parse(r.actionRequests.get(request.id)?.outcome).artifact;
+					expect(readFileSync(artifact.path)).toEqual(filedBytes);
+				}
+			} finally {
+				await r.runtime.shutdown();
+				r.store.close();
+			}
+		}
+	});
+
+	test("every other approvable adapter executes once from a stored request", async () => {
+		const workspace = paths.workspace();
+		mkdirSync(workspace, { recursive: true });
+		const writePath = join(workspace, "approved-tool-write.txt");
+		const editPath = join(workspace, "approved-tool-edit.txt");
+		writeFileSync(editPath, "before");
+		let mailboxWatches = 0;
+		let sandboxNetwork = false;
+		let desktopReserved = false;
+		let delegationStarted = false;
+		const now = new Date();
+		const row = {
+			name: "d1",
+			container: "goblin-desk-d1",
+			image: "localhost/goblin-desktop:1",
+			network: false,
+			reserved: false,
+			leaseKind: null,
+			leaseId: null,
+			leaseExpiresAt: null,
+			lastObsId: null,
+			lastObsUsed: false,
+			lastObsHash: null,
+			lastActSig: null,
+			lastActFrameHash: null,
+			shotSeq: 0,
+			createdAt: 1,
+			lastUsedAt: 1,
+		};
+		const desktops: Desktops = {
+			allocate: async () => ({ row }),
+			list: () => [row],
+			get: () => row,
+			claim: async () => row,
+			release: async () => {},
+			handoff: async () => {},
+			takeControl: async () => row,
+			renewControl: async () => {},
+			openLiveView: async () => { throw new Error("unused"); },
+			reserve: async (_name, reserved) => { desktopReserved = reserved; },
+			setNetwork: async () => {},
+			destroy: async () => {},
+			screenshot: async () => ({ id: "shot", path: "/tmp/shot.png", bytes: new Uint8Array() }),
+			inspect: async () => ({ id: "inspect", state: {} }),
+			act: async () => ({ result: {} }),
+			cpIn: async () => ({}),
+			catFile: async () => ({ data: new Uint8Array() }),
+		};
+		const sandboxes: Sandboxes = {
+			exec: async () => { throw new Error("unused"); },
+			execNetworkOff: async () => { throw new Error("unused"); },
+			execArgv: async () => { throw new Error("unused"); },
+			execBytesArgv: async () => { throw new Error("unused"); },
+			cpIn: async () => ({}),
+			catFile: async () => ({ data: new Uint8Array() }),
+			setNetwork: async (_conversationId, enabled) => { sandboxNetwork = enabled; return {}; },
+			reset: async () => ({}),
+		};
+		const reader: MailboxReader = {
+			id: "reader",
+			address: "goblin@example.test",
+			open: async () => { throw new Error("unused"); },
+		};
+		const lifecycle: DelegationLifecycle = {
+			launch: async () => {
+				delegationStarted = true;
+				return {
+					kind: "started",
+					delegation: {
+						id: 1, name: "audit", harness: "fake", cwd: workspace, task: "test",
+						chatId: 1, threadId: null, appConversation: null, agentName: "fake-agent",
+						workspaceId: "workspace", paneId: "pane", status: "running", baselineSeq: 1,
+						promptedAt: new Date().toISOString(), promptPending: false,
+						createdAt: new Date().toISOString(), finishedAt: null,
+					},
+				};
+			},
+			send: async () => { throw new Error("unused"); },
+			answer: async () => { throw new Error("unused"); },
+			stop: async () => { throw new Error("unused"); },
+			stopByOperator: async () => { throw new Error("unused"); },
+			read: async () => { throw new Error("unused"); },
+			reportPath: () => "/tmp/report",
+			list: () => [],
+			tick: async () => {},
+			stopTicker: async () => {},
+		};
+		const r = rig({
+			toolMaker: (conversationId, sources, store) => ({
+				write_file: writeFileTool(workspace),
+				edit_file: editFileTool(workspace),
+				artifact: artifactTool({ conversation: conversationId, workspace }),
+				note: noteTool({ notes: openNotes(store), conversation: conversationId, sources }),
+				post: postTool({ posts: makePosts(store.db, () => now), conversationId }),
+				watch: watchTool({
+					watches: makeWatches(store.db, () => now), conversationId,
+					showThread: async () => null,
+					readPr: async () => ({ state: "OPEN", headSha: "head", checks: [] }),
+					now: () => now,
+				}),
+				mailbox: mailboxTool({
+					reader: () => reader,
+					conversationId,
+					requestDraft: async () => ({ error: "unused" }),
+					addWatch: async () => {
+						mailboxWatches++;
+						return { id: 1, mailbox: reader.address, state: "active" };
+					},
+				}),
+				sandbox: sandboxTool({ conversation: conversationId, workspace, sandboxes }),
+				desktop: desktopTool({ conversation: conversationId, workspace, desktops }),
+				delegate: delegateTool({
+					lifecycle,
+					config: { harnesses: { fake: { kind: "codex", args: [] } } },
+					pin: () => ({ address: { chatId: 1, threadId: null } }),
+					workspaceDir: workspace,
+				}),
+			}),
+		});
+		const cases: { tool: string; args: Record<string, unknown>; acted(): boolean }[] = [
+			{ tool: "write_file", args: { path: writePath, content: "written" }, acted: () => readFileSync(writePath, "utf8") === "written" },
+			{ tool: "edit_file", args: { path: editPath, old_string: "before", new_string: "after" }, acted: () => readFileSync(editPath, "utf8") === "after" },
+			{ tool: "note", args: { action: "create", title: "Approved note", body: "body" }, acted: () => openNotes(r.store).list().some((note) => note.title === "Approved note") },
+			{ tool: "post", args: { text: "approved post" }, acted: () => makePosts(r.store.db, () => now).recent(10).some((post) => post.text === "approved post") },
+			{ tool: "watch", args: { action: "add", at: new Date(now.getTime() + 60_000).toISOString(), reason: "approved watch" }, acted: () => makeWatches(r.store.db, () => now).forConversation(r.conv.id).some((watch) => watch.reason === "approved watch") },
+			{ tool: "mailbox", args: { action: "watch", reason: "approved mailbox watch" }, acted: () => mailboxWatches > 0 },
+			{ tool: "sandbox", args: { action: "network", enabled: true }, acted: () => sandboxNetwork },
+			{ tool: "desktop", args: { action: "reserve", name: "d1", reserved: true }, acted: () => desktopReserved },
+			{ tool: "delegate", args: { action: "start", harness: "fake", task: "approved delegation" }, acted: () => delegationStarted },
+		];
+		try {
+			for (const item of cases) {
+				const request = requestFor(r, item.tool, item.args);
+				expect(await r.runtime.runActionRequest(request.id, "app")).toBe("done");
+				expect(item.acted()).toBe(true);
+			}
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
+	test("retargeting a parent symlink expires a missing-file approval", async () => {
+		const r = rig();
+		const dir = tmpDir("goblin-retargeted-parent-");
+		const first = join(dir, "first");
+		const second = join(dir, "second");
+		const parent = join(dir, "parent");
+		mkdirSync(first);
+		mkdirSync(second);
+		symlinkSync(first, parent);
+		const path = join(parent, "new.txt");
+		try {
+			await submitTool(r, { path, content: "approved bytes" });
+			const request = pending(r)[0]!;
+			const target = r.actionRequests.get(request.id)?.target;
+			expect(target).toMatchObject({ path: join(first, "new.txt"), sha256: null });
+			const remove = await import("node:fs/promises");
+			await remove.unlink(parent);
+			symlinkSync(second, parent);
+			expect(await r.runtime.runActionRequest(request.id, "app")).toBe("expired");
+			expect(existsSync(join(second, "new.txt"))).toBe(false);
+			expect(r.actionRequests.get(request.id)?.reason).toBe("the target changed");
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
+	test("a claim validation error expires the row instead of leaving it approved", async () => {
+		const r = rig();
+		try {
+			const request = requestFor(r, "write_file", { path: "/tmp/claim-error", content: "x" });
+			const base = r.actionRequests;
+			const broken = new Proxy(base, {
+				get(target, key) {
+					if (key === "claim") return () => { throw new Error("claim failed"); };
+					const value = Reflect.get(target, key);
+					return typeof value === "function" ? value.bind(target) : value;
+				},
+			});
+			(r.runtime as unknown as { deps: { actionRequests: typeof broken } }).deps.actionRequests = broken;
+			expect(await r.runtime.runActionRequest(request.id, "app")).toBe("expired");
+			expect(r.actionRequests.get(request.id)?.state).toBe("expired");
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
+	test("a conversation lookup validation error expires the claimed row", async () => {
+		const r = rig();
+		try {
+			const request = requestFor(r, "write_file", { path: "/tmp/lookup-error", content: "x" });
+			const brokenStore = new Proxy(r.store, {
+				get(target, key) {
+					if (key === "get") return () => { throw new Error("conversation lookup failed"); };
+					const value = Reflect.get(target, key);
+					return typeof value === "function" ? value.bind(target) : value;
+				},
+			});
+			(r.runtime as unknown as { deps: { store: typeof brokenStore } }).deps.store = brokenStore;
+			expect(await r.runtime.runActionRequest(request.id, "app")).toBe("expired");
+			expect(r.actionRequests.get(request.id)?.state).toBe("expired");
 		} finally {
 			await r.runtime.shutdown();
 			r.store.close();

@@ -36,3 +36,10 @@ export function writeThroughTarget(abs: string): { target: string } | { error: s
 		};
 	}
 }
+
+export function resolveWriteTarget(cwd: string, path: string): { requested: string; target: string } | { error: string } {
+	const abs = resolvePath(cwd, path);
+	const requested = unicodeTwin(abs) ?? abs;
+	const through = writeThroughTarget(requested);
+	return "error" in through ? through : { requested, target: through.target };
+}

@@ -15,6 +15,7 @@ import type {
 	AppDesktopView,
 	AppActionRequest,
 	AppApprovalDecisionResponse,
+	AppActionDecisionResponse,
 	AppMailDecisionInput,
 	AppMailDecisionResponse,
 	AppApprovalsResponse,
@@ -499,7 +500,7 @@ export function decideBotApproval(token: string | null, id: number, action: "app
 	});
 }
 
-export function decideActionApproval(token: string | null, id: number, action: "approve" | "decline"): Promise<AppApprovalDecisionResponse> {
+export function decideActionApproval(token: string | null, id: number, action: "approve" | "decline"): Promise<AppActionDecisionResponse> {
 	return request(token, `/api/app/approvals/action/${id}`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },

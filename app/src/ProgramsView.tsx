@@ -101,7 +101,10 @@ export function ProgramsView({
 			</>
 		);
 	}
-	const waiting = (approvals.data?.programs.length ?? 0) + (approvals.data?.mail.length ?? 0);
+	const waiting =
+		(approvals.data?.programs.length ?? 0) +
+		(approvals.data?.mail.length ?? 0) +
+		(approvals.data?.actions?.length ?? 0);
 	const enabled = data.programs.filter((p) => p.enabled).length;
 	const late = data.programs.filter((p) => programStatus(p, now).kind === "late").length;
 	return (

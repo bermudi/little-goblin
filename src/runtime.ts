@@ -1,11 +1,10 @@
 
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { createHash } from "node:crypto";
-import { resolve } from "node:path";
+import { z } from "zod";
 import { conversationWorkdir } from "./conversation-workdir.ts";
+import { fileActionTarget, sameActionTarget } from "./action-request-target.ts";
 import { isHandoverCard } from "./handover-message.ts";
-import { isHosted, type Tools } from "./tool.ts";
+import { isHosted, type Tool, type Tools } from "./tool.ts";
 import type { Message, MessageChunk } from "./message.ts";
 import { isClaudeStep, type ClaudeEngine, type ClaudeStep } from "./agent/claude-code/mod.ts";
 import type { ClaudeSessionRecord, ClaudeSessionStore } from "./claude-sessions.ts";
@@ -243,45 +242,44 @@ export class Runtime {
 	async runActionRequest(id: number, actor: string): Promise<"settled" | "gone" | "expired" | "done" | "failed" | "uncertain"> {
 		const requests = this.deps.actionRequests;
 		if (requests === undefined) return "gone";
-		const request = requests.claim(id, actor);
+		let request: ReturnType<typeof requests.get>;
+		try {
+			request = requests.claim(id, actor);
+		} catch (err) {
+			const failed = requests.get(id);
+			if (failed === null) return "gone";
+			requests.expire(id, `could not check the target: ${err instanceof Error ? err.message : String(err)}`);
+			this.appendActionNotice(failed.conversationId, `Action ${id} (${failed.tool}) expired: could not check the target. Nothing ran.`, id, failed.tool);
+			return "expired";
+		}
 		if (request === null) return requests.get(id) === null ? "gone" : "settled";
 		log.info("action request state changed", { request: id, conversation: request.conversationId, tool: request.tool, state: "approved", actor });
-		const conv = this.deps.store.get(request.conversationId);
 		const expire = (reason: string): "expired" => {
-			requests.expire(id, reason);
-			if (this.deps.store.get(request.conversationId) !== null) {
-				this.deps.store.append(request.conversationId, [
-					noticeMessage(`Action ${id} (${request.tool}) expired: ${reason}. Nothing ran.`),
-				]);
+			if (requests.expire(id, reason)) {
+				log.info("action request state changed", { request: id, conversation: request.conversationId, tool: request.tool, state: "expired", reason });
+				this.appendActionNotice(
+					request.conversationId,
+					`Action ${id} (${request.tool}) expired: ${reason}. Nothing ran.`,
+					id,
+					request.tool,
+				);
 			}
-			log.info("action request state changed", { request: id, conversation: request.conversationId, tool: request.tool, state: "expired", reason });
 			return "expired";
 		};
-		if (conv === null) return expire("the chat changed");
-		if (this.deps.store.epochOf(request.conversationId) !== request.epoch) return expire("the chat changed");
-		if (request.target !== null && typeof request.target === "object") {
-			if ("path" in request.target) {
-				const snapshot = request.target as { path: string; sha256: string | null };
-				const args = request.args as { path?: unknown };
-				if (typeof args.path === "string") {
-					const requested = resolve(conversationWorkdir(this.deps.store, conv), args.path);
-					const livePath = existsSync(requested) ? realpathSync(requested) : requested;
-					if (livePath !== snapshot.path) return expire("the target changed");
-				}
-				const exists = existsSync(snapshot.path);
-				const hash = exists ? createHash("sha256").update(readFileSync(snapshot.path)).digest("hex") : null;
-				if (hash !== snapshot.sha256) return expire("the target changed");
-			} else if ("note" in request.target) {
-				const snapshot = request.target as { note: string; rev: number | null };
-				if (this.deps.noteRevision?.(snapshot.note) !== snapshot.rev) return expire("the target changed");
-			}
+		let conv: Conversation | null;
+		try {
+			conv = this.deps.store.get(request.conversationId);
+		} catch (err) {
+			return expire(`could not check the target: ${err instanceof Error ? err.message : String(err)}`);
 		}
-		if (!requests.start(id)) return "settled";
-		log.info("action request state changed", { request: id, conversation: request.conversationId, tool: request.tool, state: "running" });
+		if (conv === null) return expire("the chat changed");
 		const noVoice = async (_audio: Uint8Array, _toolCallId: string): Promise<void> => {};
 		const recording = (): (() => void) => () => {};
 		const noFile = async (_file: OutgoingFile, _toolCallId: string): Promise<void> => {};
+		let tool: Tools[string];
+		let approvedSnapshot: unknown;
 		try {
+			if (this.deps.store.epochOf(request.conversationId) !== request.epoch) return expire("the chat changed");
 			const tools = this.getMount().makeTools(conv, noVoice, recording, noFile, {
 				runId: `action-request:${id}`,
 				sourceMessageId: () => "",
@@ -289,36 +287,94 @@ export class Runtime {
 				inputSeqs: () => new Set(),
 				contextFill: () => null,
 			});
-			const tool = tools[request.tool];
-			if (tool === undefined || isHosted(tool)) {
+			const availableTool = tools[request.tool];
+			if (availableTool === undefined || isHosted(availableTool)) {
 				const outcome = { error: "the approved tool is no longer available" };
 				requests.finish(id, "failed", outcome);
-				this.deps.store.append(request.conversationId, [noticeMessage(`Approved action ${id} (${request.tool}) failed: ${outcome.error}`)]);
 				log.info("action request state changed", { request: id, conversation: request.conversationId, tool: request.tool, state: "failed" });
+				this.appendActionNotice(request.conversationId, `Approved action ${id} (${request.tool}) failed: ${outcome.error}`, id, request.tool);
 				return "failed";
 			}
-			const outcome: unknown = await tool.execute(request.args as never, { toolCallId: `action-request:${id}` });
-			const failed = outcome !== null && typeof outcome === "object" && "error" in outcome;
-			const state = failed ? "failed" : "done";
-			requests.finish(id, state, outcome);
-			const artifact = request.tool === "artifact" ? artifactOf(outcome) : null;
-			const rendered = JSON.stringify(outcome).slice(0, 2_000);
-			this.deps.store.append(request.conversationId, [
-				noticeMessage(failed
-					? `Approved action ${id} (${request.tool}) failed: ${String((outcome as { error: unknown }).error)}`
-					: artifact !== null
-						? `Approved action ${id} (artifact) ran: ${artifact.title ?? artifact.name}.`
-						: `Approved action ${id} (${request.tool}) ran.\n${rendered}`),
-			]);
-			log.info("action request state changed", { request: id, conversation: request.conversationId, tool: request.tool, state });
-			return state;
+			tool = availableTool;
+			if (request.target !== null && typeof request.target === "object") {
+				const fileTarget = z.object({
+					kind: z.literal("file"),
+					path: z.string(),
+					sha256: z.string().nullable(),
+				}).safeParse(request.target);
+				const noteTarget = z.object({
+					note: z.string(),
+					rev: z.number().nullable(),
+				}).safeParse(request.target);
+				if (fileTarget.success) {
+					const args = z.object({ path: z.string() }).safeParse(request.args);
+					if (!args.success) return expire("could not check the target: invalid stored file arguments");
+					const snapshot = fileActionTarget(conversationWorkdir(this.deps.store, conv), args.data.path);
+					if (!sameActionTarget(snapshot, fileTarget.data)) return expire("the target changed");
+				} else if (noteTarget.success) {
+					if (this.deps.noteRevision?.(noteTarget.data.note) !== noteTarget.data.rev) {
+						return expire("the target changed");
+					}
+				} else if (request.tool === "artifact" && "kind" in request.target && request.target.kind === "artifact") {
+					if (tool.approvalSnapshot === undefined) return expire("could not check the target: artifact snapshot is unavailable");
+					const checked = await tool.approvalSnapshot(request.args);
+					if (!sameActionTarget(checked.target, request.target)) return expire("the target changed");
+					approvedSnapshot = checked.snapshot;
+				}
+			}
 		} catch (err) {
-			requests.finish(id, "uncertain", { error: err instanceof Error ? err.message : String(err) });
-			this.deps.store.append(request.conversationId, [
-				noticeMessage(`Approved action ${id} (${request.tool}) may or may not have run. Check before trying again.`),
-			]);
-			log.warn("action request state changed", { request: id, conversation: request.conversationId, tool: request.tool, state: "uncertain" });
-			return "uncertain";
+			return expire(`could not check the target: ${err instanceof Error ? err.message : String(err)}`);
+		}
+		let started: boolean;
+		try {
+			started = requests.start(id);
+		} catch (err) {
+			return expire(`could not check the target: ${err instanceof Error ? err.message : String(err)}`);
+		}
+		if (!started) return "settled";
+		log.info("action request state changed", { request: id, conversation: request.conversationId, tool: request.tool, state: "running" });
+		let outcome: unknown;
+		let state: "done" | "failed" | "uncertain";
+		try {
+			outcome = approvedSnapshot === undefined
+				? await tool.execute(request.args, { toolCallId: `action-request:${id}` })
+				: tool.executeApprovedSnapshot === undefined
+					? { error: "the approved tool cannot use its verified snapshot" }
+					: await tool.executeApprovedSnapshot(request.args, approvedSnapshot, { toolCallId: `action-request:${id}` });
+			const failed = outcome !== null && typeof outcome === "object" && "error" in outcome;
+			state = failed ? "failed" : "done";
+		} catch (err) {
+			outcome = { error: err instanceof Error ? err.message : String(err) };
+			state = "uncertain";
+		}
+		requests.finish(id, state, outcome);
+		log[state === "uncertain" ? "warn" : "info"]("action request state changed", {
+			request: id,
+			conversation: request.conversationId,
+			tool: request.tool,
+			state,
+		});
+		const artifact = request.tool === "artifact" ? artifactOf(outcome) : null;
+		const rendered = (JSON.stringify(outcome) ?? "null").slice(0, 2_000);
+		const outcomeError = z.object({ error: z.unknown() }).safeParse(outcome);
+		const notice = state === "uncertain"
+			? `Approved action ${id} (${request.tool}) may or may not have run. Check before trying again.`
+			: state === "failed"
+				? `Approved action ${id} (${request.tool}) failed: ${String(outcomeError.success ? outcomeError.data.error : "unknown error")}`
+				: artifact !== null
+					? `Approved action ${id} (artifact) ran: ${artifact.title ?? artifact.name}.`
+					: `Approved action ${id} (${request.tool}) ran.\n${rendered}`;
+		this.appendActionNotice(request.conversationId, notice, id, request.tool);
+		return state;
+	}
+
+	private appendActionNotice(conversationId: string, text: string, id: number, tool: string): void {
+		try {
+			if (this.deps.store.get(conversationId) !== null) {
+				this.deps.store.append(conversationId, [noticeMessage(text)]);
+			}
+		} catch (err) {
+			log.warn("action request notice failed", err, { request: id, conversation: conversationId, tool });
 		}
 	}
 
@@ -1198,9 +1254,15 @@ export class Runtime {
 			...(this.deps.actionRequests === undefined
 				? {}
 				: {
-						fileActionRequest: (call: { tool: string; input: unknown; toolCallId: string; runId: string }) => {
+						fileActionRequest: async (call: {
+							tool: string;
+							input: unknown;
+							toolCallId: string;
+							runId: string;
+							raw: Tool;
+						}) => {
 							if (channelOf(convId) !== "app" || conv.agentType !== null) {
-								return { refused: "needs the operator's approval; continue this in the app to approve it" };
+								return { refused: "This action needs approval; start an app chat to request it." };
 							}
 							const store = this.deps.actionRequests!;
 							const previous = store.getForCall(convId, call.runId, call.toolCallId);
@@ -1208,27 +1270,39 @@ export class Runtime {
 							if (store.pendingCount(convId) >= 5) {
 								return { refused: "too many requests are waiting in this chat; stop" };
 							}
-							if (
-								call.input === null ||
-								typeof call.input !== "object" ||
-								Array.isArray(call.input) ||
-								!([Object.prototype, null] as unknown[]).includes(Object.getPrototypeOf(call.input))
-							) {
+							if (call.input === null || typeof call.input !== "object" || Array.isArray(call.input)) {
 								return { refused: "this action can't be filed for approval" };
 							}
-							const args = call.input as Record<string, unknown>;
+							let proto: object | null;
+							try {
+								proto = Object.getPrototypeOf(call.input);
+							} catch {
+								return { refused: "this action can't be filed for approval" };
+							}
+							if (proto !== Object.prototype && proto !== null) {
+								return { refused: "this action can't be filed for approval" };
+							}
+							const parsedArgs = z.record(z.string(), z.unknown()).safeParse(call.input);
+							if (!parsedArgs.success) return { refused: "this action can't be filed for approval" };
+							const args = parsedArgs.data;
 							let target: unknown | null = null;
 							if ((call.tool === "write_file" || call.tool === "edit_file") && typeof args.path === "string") {
-								const abs = resolve(conversationWorkdir(this.deps.store, conv), args.path);
-								const file = existsSync(abs) ? realpathSync(abs) : abs;
-								target = {
-									path: file,
-									sha256: existsSync(file)
-										? createHash("sha256").update(readFileSync(file)).digest("hex")
-										: null,
-								};
+								try {
+									target = fileActionTarget(conversationWorkdir(this.deps.store, conv), args.path);
+								} catch (err) {
+									return { refused: `this action can't be filed for approval: ${err instanceof Error ? err.message : String(err)}` };
+								}
 							} else if (call.tool === "note" && typeof args.id === "string") {
 								target = { note: args.id, rev: this.deps.noteRevision?.(args.id) ?? null };
+							} else if (call.tool === "artifact") {
+								if (isHosted(call.raw) || call.raw.approvalSnapshot === undefined) {
+									return { refused: "this artifact can't be filed for approval" };
+								}
+								try {
+									target = (await call.raw.approvalSnapshot(call.input)).target;
+								} catch (err) {
+									return { refused: `this artifact can't be filed for approval: ${err instanceof Error ? err.message : String(err)}` };
+								}
 							}
 							const request = store.file({
 								conversationId: convId,

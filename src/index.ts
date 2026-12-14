@@ -17,6 +17,7 @@ import { openSources } from "./sources.ts";
 import { makeVisionDepsFor } from "./agent/vision.ts";
 import { makeAppMailLane, noticeMessage, presentProgramApproval } from "./app-approvals.ts";
 import { openActionRequests } from "./action-requests.ts";
+import { deliverActionRequestRecoveryNotices } from "./action-request-recovery.ts";
 import { makeBotProposals } from "./bot-proposals.ts";
 import { openAppPush } from "./app-push.ts";
 import { createFcmSender } from "./fcm.ts";
@@ -171,6 +172,7 @@ async function boot() {
 	const store = openStore(paths.db());
 	const actionRequests = openActionRequests(store.db, wallClock);
 	actionRequests.recover();
+	deliverActionRequestRecoveryNotices(actionRequests, store);
 	const sources = openSources(store.db);
 	requireRetiredProjects(store.db);
 	const watches = makeWatches(store.db, wallClock);

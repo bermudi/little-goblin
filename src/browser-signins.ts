@@ -188,6 +188,12 @@ function safeReason(reason: string): string {
 	return reason.slice(0, 160);
 }
 
+const staleSigninReason = "the browser task ended before sign-in finished";
+
+function isTerminalSignin(state: BrowserSigninState): boolean {
+	return state === "submitted" || state === "handover" || state === "dismissed" || state === "uncertain";
+}
+
 function updateVersion(row: z.infer<typeof requestRow>): string {
 	const hash = createHash("sha256");
 	hash.update(JSON.stringify([row.id, row.state, row.stage, row.saved, row.reason]));
@@ -247,7 +253,7 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		state: BrowserSigninState;
 	}): boolean {
 		if (row.state !== "open" && row.state !== "uncertain") return false;
-		return transition.run("handover", "the browser task ended before sign-in finished",
+		return transition.run("handover", staleSigninReason,
 			row.id, row.parent_conversation_id, row.child_conversation_id, row.state).changes === 1;
 	}
 	const staleRequest = z.object({
@@ -530,7 +536,7 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 	}
 
 	function cardFor(row: z.infer<typeof requestRow>): BrowserSigninCard {
-		const saved = readCandidates(row.candidates_json);
+		const saved = row.state === "open" ? readCandidates(row.candidates_json) : [];
 		return {
 			id: row.id,
 			state: row.state,
@@ -547,7 +553,10 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		const raw = byChild.get(parentConversationId, childConversationId);
 		if (raw === null) return null;
 		const row = requestRow.parse(raw);
-		if (authority(childConversationId, parentConversationId, row.desktop) === null) return null;
+		if (authority(childConversationId, parentConversationId, row.desktop) === null) {
+			if (retireStale(row)) return cardFor({ ...row, state: "handover", reason: staleSigninReason });
+			if (!isTerminalSignin(row.state)) return null;
+		}
 		return cardFor(row);
 	}
 
@@ -560,10 +569,11 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 			latest.set(`${row.parent_conversation_id}\u0000${row.child_conversation_id}`, row);
 		}
 		const listed: BrowserSigninUpdate[] = [];
-		for (const row of latest.values()) {
+		for (const stored of latest.values()) {
+			let row = stored;
 			if (authority(row.child_conversation_id, row.parent_conversation_id, row.desktop) === null) {
-				retireStale(row);
-				continue;
+				if (retireStale(row)) row = { ...row, state: "handover", reason: staleSigninReason };
+				else if (!isTerminalSignin(row.state)) continue;
 			}
 			listed.push({
 				parentConversationId: row.parent_conversation_id,
@@ -623,6 +633,10 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 	): Promise<BrowserSigninCard | null | "other-chat"> {
 		const row = read(scope);
 		if (row === null || row === "other-chat") return row;
+		if (authority(row.child_conversation_id, row.parent_conversation_id, row.desktop) === null) {
+			retireStale(row);
+			return null;
+		}
 		if (input.action === "dismiss") {
 			finish(scope, "dismissed");
 			return getForChild(scope.parentConversationId, scope.childConversationId);

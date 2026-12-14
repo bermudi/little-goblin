@@ -1,9 +1,13 @@
+import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
 import { act, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Window } from "happy-dom";
 import type { UIMessage } from "ai";
+import { makeBrowserSignins } from "../../../src/browser-signins.ts";
+import type { Conversation } from "../../../src/conversation-read.ts";
 import type { AppDesktopView } from "../../../src/http/app-wire.ts";
+import type { TaskPass } from "../../../src/task-pass.ts";
 import { DesktopPane, DesktopPaneProvider, useDesktopPaneState, type PaneTarget } from "../DesktopPane.tsx";
 import { desktopNeedsPolling } from "../desktopLive.ts";
 import { LiveStore } from "../live.ts";
@@ -43,7 +47,7 @@ interface Call {
 	body: string;
 }
 
-function serve(handler: (call: Call) => Response, attention: unknown[] = [], updates: unknown[] = []): Call[] {
+function serve(handler: (call: Call) => Response | Promise<Response>, attention: unknown[] = [], updates: unknown[] = []): Call[] {
 	const calls: Call[] = [];
 	oldFetch ??= globalThis.fetch;
 	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -499,4 +503,137 @@ test("leaving the view hands the shown desktop back, like Done", async () => {
 	await act(async () => handle.show!(null));
 	await settle(() => returns().length === 3);
 	expect(returns().at(-1)).toBe(`shop {"action":"return","child":"${CHILD}"}`);
+});
+
+
+function signinParent(): Conversation {
+	return {
+		id: "app/chat-1017",
+		chatId: 0,
+		threadId: null,
+		title: null,
+		titleImplicit: false,
+		model: null,
+		thinking: null,
+		voice: false,
+		memoryExcluded: false,
+		memoryExcludedByProject: false,
+		persona: "personal",
+		archivedAt: null,
+		pinnedAt: null,
+		projectId: null,
+		parentId: null,
+		agentType: null,
+		epoch: 0,
+		createdAt: "2026-12-14T00:00:00.000Z",
+	};
+}
+
+function signinReply(service: ReturnType<typeof makeBrowserSignins>, url: URL): Response {
+	const childId = `app/${decodeURIComponent(url.pathname.split("/")[4] ?? "")}`;
+	const card = service.getForChild(url.searchParams.get("conversationId") ?? "", childId);
+	return card === null
+		? Response.json({ error: "Sign-in request not found." }, { status: 404 })
+		: Response.json(card, { headers: { "cache-control": "no-store" } });
+}
+
+function settledSignin(over: { state: string; reason?: string | null; saved?: "saved" | "failed" | null }) {
+	const db = new Database(":memory:");
+	const service = makeBrowserSignins({
+		store: { db, get: (id) => id === "app/chat-1017" ? signinParent() : null },
+		children: {
+			get: (id) => id === CHILD
+				? { parentConversationId: "app/chat-1017", type: "computer", status: "done", desktop: "shop" }
+				: null,
+		},
+		desktops: { get: () => null },
+		pass: {} as unknown as TaskPass,
+		shareId: () => undefined,
+		now: () => new Date("2026-12-14T00:00:00.000Z"),
+	});
+	db.run(`INSERT INTO browser_signin_requests
+		(id, parent_conversation_id, child_conversation_id, desktop, container, boot_gen,
+		target_id, session_id, frame_id, loader_id, document_url, action_url,
+		username_field, password_field, successful_fields_json, candidates_json,
+		state, reason, saved, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
+		"39bd4b60-0a0e-4a8e-96a9-a6fa10e72516",
+		"app/chat-1017",
+		CHILD,
+		"shop",
+		"desk-container",
+		"boot-1",
+		"target-1",
+		"session-1",
+		"frame-1",
+		"loader-1",
+		"https://shop.test/login",
+		"https://shop.test/auth",
+		"user",
+		"password",
+		"[]",
+		"[]",
+		over.state,
+		over.reason ?? null,
+		over.saved ?? null,
+		"2026-12-14T00:00:00.000Z",
+	]);
+	return { service, db };
+}
+
+test("a child that settled before its first card fetch still shows the handover reason", async () => {
+	const { service, db } = settledSignin({ state: "handover", reason: "saved logins could not be listed" });
+	try {
+		serve((call) => {
+			if (call.url.startsWith("/api/app/browser-signins/")) {
+				return signinReply(service, new URL(call.url, "http://goblin.test"));
+			}
+			return Response.json(view({ child: { id: CHILD, status: "done" } }));
+		}, [], service.updates());
+		await mount(
+			<DesktopPaneProvider value={{ current: null, revision: 0, changed: () => {}, open: () => {} }}>
+				<MessageParts
+					parts={[spawnPart({ type: "computer", desktop: "shop" }, { id: CHILD })]}
+					conversationId="app/chat-1017"
+					onAction={() => {}}
+					busy={false}
+				/>
+			</DesktopPaneProvider>,
+		);
+		await settle(() => container.querySelector(".browser-signin-card") !== null);
+		const text = container.querySelector(".browser-signin-card")?.textContent;
+		expect(text).toContain("Sign-in stopped: saved logins could not be listed.");
+		expect(container.querySelector(".browser-signin-form")).toBeNull();
+	} finally {
+		db.close();
+	}
+});
+
+test("a settled submitted and saved card stays in the chat", async () => {
+	const { service, db } = settledSignin({ state: "submitted", saved: "saved" });
+	try {
+		serve((call) => {
+			if (call.url.startsWith("/api/app/browser-signins/")) {
+				return signinReply(service, new URL(call.url, "http://goblin.test"));
+			}
+			return Response.json(view({ child: { id: CHILD, status: "done" } }));
+		}, [], service.updates());
+		await mount(
+			<DesktopPaneProvider value={{ current: null, revision: 0, changed: () => {}, open: () => {} }}>
+				<MessageParts
+					parts={[spawnPart({ type: "computer", desktop: "shop" }, { id: CHILD })]}
+					conversationId="app/chat-1017"
+					onAction={() => {}}
+					busy={false}
+				/>
+			</DesktopPaneProvider>,
+		);
+		await settle(() => container.querySelector(".browser-signin-card") !== null);
+		const text = container.querySelector(".browser-signin-card")?.textContent;
+		expect(text).toContain("Submitted. Goblin checks the page to see if the sign-in worked.");
+		expect(text).toContain("Saved to Proton Pass.");
+		expect(container.querySelector(".browser-signin-form")).toBeNull();
+	} finally {
+		db.close();
+	}
 });

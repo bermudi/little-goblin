@@ -104,3 +104,13 @@ test("card response carries the Pass save outcome", async () => {
 		expect(await response?.json()).toMatchObject({ saved });
 	}
 });
+
+test("a card read for a child with no request returns 404", async () => {
+	const owner: NonNullable<AppChannelDeps["browserSignins"]> = {
+		...rig().owner,
+		getForChild: () => null,
+	};
+	const url = new URL("http://localhost/api/app/browser-signins/child-1017?conversationId=app/chat-1017");
+	const response = await handleBrowserSigninRoute(new Request(url.href), url, owner);
+	expect(response?.status).toBe(404);
+});

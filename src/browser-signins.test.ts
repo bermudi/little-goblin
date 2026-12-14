@@ -609,3 +609,112 @@ test("startup reconciliation retires an open request whose child is gone", async
 	app.db.close();
 	void resultPromise;
 });
+
+test("a terminal handover card stays readable after its child settles and refuses decisions", async () => {
+	let childStatus = "running";
+	const app = rig(() => documentUrl, {
+		childStatus: () => childStatus,
+		listLogins: async () => {
+			throw new Error("pass-cli failed");
+		},
+	});
+	const result = await app.service.request(childId, "desk-1017");
+	expect(result).toEqual({
+		requestId: expect.any(String),
+		outcome: "handover",
+		reason: "saved logins could not be listed",
+	});
+	expect(app.service.getForChild(parentId, childId)?.state).toBe("handover");
+	childStatus = "done";
+	const settled = app.service.getForChild(parentId, childId);
+	expect(settled).toMatchObject({
+		state: "handover",
+		reason: "saved logins could not be listed",
+		candidates: [],
+	});
+	if (settled === null) throw new Error("settled handover card was not returned");
+	const scope = { id: settled.id, parentConversationId: parentId, childConversationId: childId };
+	expect(await app.service.decide(scope, {
+		action: "choose",
+		candidateId: "00000000-0000-4000-8000-000000000001",
+	})).toBeNull();
+	expect(await app.service.decide(scope, { action: "dismiss" })).toBeNull();
+	expect(app.service.updates()).toEqual([{
+		parentConversationId: parentId,
+		desktop: "desk-1017",
+		childConversationId: childId,
+		state: "handover",
+		version: expect.any(String),
+	}]);
+	const row = app.db.query("SELECT state, reason FROM browser_signin_requests WHERE id = ?").get(settled.id) as {
+		state: string;
+		reason: string | null;
+	};
+	expect(row).toEqual({ state: "handover", reason: "saved logins could not be listed" });
+	expect(app.service.getForChild(parentId, "app/no-such-child")).toBeNull();
+	app.channel.close();
+	app.db.close();
+});
+
+test("a settled submitted and saved card keeps its result", async () => {
+	let childStatus = "running";
+	const app = rig(() => documentUrl, {
+		childStatus: () => childStatus,
+		shareId: () => "share-1017-vault-01",
+		createLogin: async () => "pass://share-1017-vault-01/item-1017",
+	});
+	const resultPromise = app.service.request(childId, "desk-1017");
+	for (let attempt = 0; attempt < 30 && app.service.attention().length === 0; attempt += 1) await Bun.sleep(0);
+	const card = app.service.getForChild(parentId, childId);
+	if (card === null) throw new Error("private sign-in card was not created");
+	const updated = returnedCard(await app.service.decide(
+		{ id: card.id, parentConversationId: parentId, childConversationId: childId },
+		{ action: "manual", username: "throwaway-user", password: "throwaway-password", saveToPass: true },
+	));
+	expect(updated).toMatchObject({ state: "submitted", saved: "saved" });
+	expect(await resultPromise).toEqual({ requestId: card.id, outcome: "submitted" });
+	const liveVersion = app.service.updates()[0]?.version ?? "";
+	expect(liveVersion).not.toBe("");
+	childStatus = "done";
+	expect(app.service.updates()).toEqual([{
+		parentConversationId: parentId,
+		desktop: "desk-1017",
+		childConversationId: childId,
+		state: "submitted",
+		version: liveVersion,
+	}]);
+	const settled = app.service.getForChild(parentId, childId);
+	expect(settled).toMatchObject({ state: "submitted", saved: "saved", candidates: [] });
+	if (settled === null) throw new Error("settled submitted card was not returned");
+	expect(await app.service.decide(
+		{ id: settled.id, parentConversationId: parentId, childConversationId: childId },
+		{ action: "dismiss" },
+	)).toBeNull();
+	app.channel.close();
+	app.db.close();
+});
+
+test("a card read retires an open request whose child settled and shows it as handover", async () => {
+	let childStatus = "running";
+	const app = rig(() => documentUrl, { childStatus: () => childStatus });
+	const resultPromise = app.service.request(childId, "desk-1017");
+	for (let attempt = 0; attempt < 30 && app.service.attention().length === 0; attempt += 1) await Bun.sleep(0);
+	const card = app.service.getForChild(parentId, childId);
+	if (card === null) throw new Error("private sign-in card was not created");
+	childStatus = "done";
+	const settled = app.service.getForChild(parentId, childId);
+	expect(settled).toMatchObject({
+		state: "handover",
+		reason: "the browser task ended before sign-in finished",
+		candidates: [],
+	});
+	const row = app.db.query("SELECT state, reason FROM browser_signin_requests WHERE id = ?").get(card.id) as {
+		state: string;
+		reason: string | null;
+	};
+	expect(row).toEqual({ state: "handover", reason: "the browser task ended before sign-in finished" });
+	expect(app.service.attention()).toEqual([]);
+	app.channel.close();
+	app.db.close();
+	void resultPromise;
+});

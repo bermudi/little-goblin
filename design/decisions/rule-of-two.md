@@ -441,8 +441,11 @@ the rule, and code classifies each `act` and `launch` before dispatch.
 - **Needs a request:** sending data or changing state, when the exact
   action can be shown for review: the operation, the element's role and
   name, the page host and a fresh frame.
-- **Stops for takeover:** an action whose effect code cannot bound. The
-  child stops, and the operator takes control (#863).
+- **Needs a request, too:** a click whose effect code cannot bound. It
+  files an approval card with the element's role and name, the page
+  origin and a fresh frame ([JavaScript-on ruling][js-on-ruling]).
+  Typing, form submits, model-chosen URLs and off-site links ask as
+  well. Takeover (#863) stays for what cannot be shown for review.
 - **Same rule everywhere** (ruling 13): before sign-in, after sign-in and
   on sites with no sign-in.
 - **Reviewed origin.** After a sign-in, the browser may go only to the
@@ -473,18 +476,30 @@ form is on. The browser gets a second, code-only channel:
   and never sends it raw commands; only server code does, through
   `podman exec -i` with data on stdin. Building the changed image stays
   an operator act.
-- **Enforce before dispatch.** Seeing a URL, or cancelling after a
-  redirect, does not prove a request was prevented. During any automatic
-  browser step and any sign-in, the channel pauses every document
-  request (top-level and frames, each redirect hop included) before it
-  is sent and lets through only the bounded target; anything else fails
-  before dispatch, and the child stops for takeover. A request type the
-  channel cannot pause before dispatch is not automatic: it needs a
-  request or takeover.
+- **Enforce navigation before dispatch.** Seeing a URL, or cancelling
+  after a redirect, does not prove a request was prevented. The channel
+  pauses every document request (top-level and frames, each redirect hop
+  included) before it is sent, during any automatic browser step, any
+  sign-in, and for the whole signed-in task until teardown, approval
+  waits and approved actions included. A document request goes through
+  only if it meets every bound that applies: the current step's exact
+  bound, if it has one, and the task's reviewed origin once a sign-in
+  has set it. Anything else fails before dispatch, and the child stops
+  for takeover.
+- **The site's own code is trusted** ([JavaScript-on ruling][js-on-ruling],
+  2026-12-14). JavaScript stays on, as in the operator's own browser.
+  The channel does not pause or deny the page's subresource and script
+  traffic (fetch, XHR, WebSocket, workers, beacons, CDN assets), during
+  automatic steps or after a fill. Accepted risk: a compromised site, or
+  a third-party script on it, can read a filled password, as it could
+  in the operator's browser with the Pass extension. This replaces the
+  2026-12-13 JavaScript-off ruling, which broke sign-in on most sites.
 - **Proof.** A test runs a controlled in-scope destination and an
   out-of-scope one, and shows the out-of-scope one receives nothing:
   through link clicks, redirects, meta refresh, script navigation and a
-  form whose action changes.
+  form whose action changes. The tests run in a loopback-only network
+  namespace; the harness, the launcher's test mode and the `chromium`
+  shims refuse to start outside one.
 
 ### Sign-in card
 
@@ -514,11 +529,10 @@ chat that owns the Browser card and ends the child's turn.
    origin refuses the fill, including a change while the card or the Pass
    read was pending. Code sets the values on the bound fields only and
    focuses the bound password field and presses Enter, with the
-   document-request pause on: the submission can reach only the reviewed
-   origin. From the fill until the clean check, the channel pauses every
-   request the page makes, not only document requests (fetch, XHR,
-   beacons, WebSockets, workers), and lets through only the reviewed
-   origin. Values travel from Pass or the card to
+   document-request pause on: a document submission can reach only the
+   reviewed origin. The page's own script traffic is not paused (see
+   "The site's own code is trusted" above); a script on the page can
+   read and send the filled values. Values travel from Pass or the card to
    the channel on stdin. They never enter model input, chat rows,
    screenshots sent to a model, logs or command arguments.
 5. **Captures stay off until code clears the page.** No inspect or
@@ -581,8 +595,8 @@ The operator ruled on 2026-12-01 ([rulings][rulings]).
 7. **Walled-off reader hand-back (later):** checked facts only, built when
    a recurring errand needs it.
 
-Build rulings, 2026-12-02 to 2026-12-13 ([build rulings][build-rulings],
-[sign-in][signin-rulings], [sign-off][signoff]):
+Build rulings, 2026-12-02 to 2026-12-14 ([build rulings][build-rulings],
+[sign-in][signin-rulings], [sign-off][signoff], [JavaScript on][js-on-ruling]):
 
 8. **Order:** the gate first, then the approval card. Nothing deploys
    until both have merged.
@@ -604,11 +618,17 @@ Build rulings, 2026-12-02 to 2026-12-13 ([build rulings][build-rulings],
     state, send data or create commitments ask. Code enforces it.
 13. **Browser safety rule** is the same before sign-in, after sign-in and
     with no sign-in: automatic only where code proves a bounded read;
-    ask before sending data or changing state; stop for takeover when
-    the effect cannot be bounded. Same site is not proof.
+    ask before sending data or changing state; ask with an approval card
+    when a click's effect cannot be bounded (was: stop for takeover,
+    changed 2026-12-14). Same site is not proof.
 14. **Prompt-input review screen** (operator-only, in the app): trust
     binds to the exact reviewed version. No trust at launch, none carried
     to changed versions, none from approving a write.
+15. **JavaScript on, site code trusted** (2026-12-14,
+    [ruling][js-on-ruling]): navigation stays pinned to the reviewed
+    origin; the page's own subresource and script traffic is not paused.
+    Accepted risk: the site's scripts can read a filled password.
+    Replaces the 2026-12-13 JavaScript-off ruling.
 
 ## Rejected alternatives
 
@@ -638,3 +658,4 @@ Build rulings, 2026-12-02 to 2026-12-13 ([build rulings][build-rulings],
 [build-rulings]: https://github.com/bermudi/little-goblin/issues/1012#issuecomment-7663716356
 [signin-rulings]: https://github.com/bermudi/little-goblin/issues/1017#issuecomment-7663716682
 [signoff]: https://github.com/bermudi/little-goblin/issues/1012#issuecomment-7663851958
+[js-on-ruling]: https://github.com/bermudi/little-goblin/issues/1017#issuecomment-7690125368

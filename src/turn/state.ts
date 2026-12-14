@@ -7,7 +7,7 @@ import { summarize, toolOk } from '../reviewer-evidence.ts';
 import type { ToolCallDigest } from '../reviewer-evidence.ts';
 import type { System1Client } from "../system1.ts";
 
-export type ForcedKind = "repeat" | "watchdog" | "context";
+export type ForcedKind = "repeat" | "watchdog" | "context" | "approval";
 
 export interface LoopWatchdog {
 	decide: System1Client["decide"];
@@ -77,6 +77,10 @@ export class TurnState {
 			compactTriggerTokens(contextWindow, uncapped),
 		);
 		if (prevInput >= landAt) this.cutKind = "context";
+	}
+
+	noteActionRequested(): void {
+		this.cutKind ??= "approval";
 	}
 
 	issueLanding(): ForcedKind | null {

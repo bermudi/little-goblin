@@ -24,6 +24,9 @@ export function fenceTools(opts: {
 	steerWaiting?: (() => boolean) | undefined;
 	sources: SourceStore;
 	policyOf?: (name: string) => ToolPolicy;
+	fileActionRequest?: (call: { tool: string; input: unknown; toolCallId: string; runId: string; raw: Exclude<Tools[string], { hosted: string }> }) =>
+		{ id: number } | { refused: string } | Promise<{ id: number } | { refused: string }>;
+	onActionRequested?: () => void;
 }): Tools {
 	const { tools, convId, journal, checkAuthority, runId, guard, journalFault, onJournalFault } =
 		opts;
@@ -39,6 +42,8 @@ export function fenceTools(opts: {
 		}
 	};
 	let actionsInFlight = 0;
+	let actionRequestFiled = false;
+	let actionRequestInFlight = false;
 	const hostBashCallIds = new Set<string>();
 	const actedScripts = new Set<string>();
 	const refuse = (name: string, options: ToolCallContext, message: string) => {
@@ -62,15 +67,33 @@ export function fenceTools(opts: {
 		const policy = (opts.policyOf ?? defaultPolicyOf)(name);
 		const policyContext = raw.policyContext?.(input);
 		const rule: ToolRule = policy.rule(input, policyContext);
+		const markedAction = rule.acts && opts.sources.isMarked(convId);
 		const nestedCommand =
 			policy.command &&
 			options.viaBash !== undefined &&
 			hostBashCallIds.has(options.viaBash);
-		if (!nestedCommand && rule.acts && opts.sources.isMarked(convId)) {
+		if (markedAction && (actionRequestFiled || actionRequestInFlight)) {
+			return refuse(name, options, "an approval request is waiting; stop here");
+		}
+		const shouldFileAction =
+			!nestedCommand &&
+			rule.acts &&
+			markedAction &&
+			options.viaScript === undefined &&
+			policy.approvable !== false &&
+			opts.fileActionRequest !== undefined;
+		if (markedAction && !shouldFileAction) {
+			const refusal = options.viaScript !== undefined
+				? "call the tool directly so it can be filed for approval"
+				: nestedCommand
+					? "call the tool directly so it can be filed for approval"
+					: policy.approvable === false
+						? "this tool can't run in a chat that read outside content; start a new chat"
+						: "this action needs approval; start an app chat to request it";
 			return refuse(
 				name,
 				options,
-				`needs the operator's approval: this chat has read outside content (${opts.sources.originsOf(convId).join(", ")}). Approval cards are not built yet (#1012).`,
+				`needs the operator's approval: this chat has read outside content (${opts.sources.originsOf(convId).join(", ")}); ${refusal}`,
 			);
 		}
 		if (
@@ -126,6 +149,49 @@ export function fenceTools(opts: {
 				return value;
 			}
 			note(() => journal.noteToolDispatch(runId, options.toolCallId, name, input));
+		}
+		if (shouldFileAction && markedAction) {
+			const fileActionRequest = opts.fileActionRequest;
+			if (fileActionRequest === undefined) return refuse(name, options, "this action needs approval; start an app chat to request it");
+			actionRequestInFlight = true;
+			const finishFiling = (filed: { id: number } | { refused: string }): unknown => {
+				actionRequestInFlight = false;
+				if ("id" in filed) actionRequestFiled = true;
+				if ("id" in filed) {
+					const value = {
+						pending: filed.id,
+						note: `Filed for the operator's approval in the app as request ${filed.id}. Nothing ran. Stop here and say in one line what is waiting.`,
+					};
+					if (journal !== undefined && runId !== undefined) {
+						note(() => journal.noteToolResult(runId, options.toolCallId, value, { replayed: true }));
+					}
+					opts.onActionRequested?.();
+					log.info("rule of two: action request filed", {
+						conversation: convId,
+						tool: name,
+						toolCallId: options.toolCallId,
+						request: filed.id,
+					});
+					return value;
+				}
+				return refuse(name, options, filed.refused);
+			};
+			try {
+				const filed = fileActionRequest({
+					tool: name,
+					input,
+					toolCallId: options.toolCallId,
+					runId: runId ?? "untracked",
+					raw,
+				});
+				return Promise.resolve(filed).then(finishFiling, (err: unknown) => {
+					actionRequestInFlight = false;
+					throw err;
+				});
+			} catch (err) {
+				actionRequestInFlight = false;
+				throw err;
+			}
 		}
 		if (!nestedCommand && rule.read === "untrusted") {
 			if (actionsInFlight > 0) {

@@ -19,6 +19,7 @@ const KIND_LABEL = {
 	"program-approval": "program",
 	"bot-approval": "bot",
 	"mail-approval": "mail",
+	"action-approval": "action",
 	"memory-blocked": "memory",
 	"memory-outage": "memory",
 	"memory-recall": "memory",

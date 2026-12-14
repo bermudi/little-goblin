@@ -115,6 +115,17 @@ test("the list is a table; opening a row replaces it with the detail and a back 
 		{
 			programs: [],
 			bots: [],
+			actions: [{
+				id: 21,
+				conversationId: "app/action",
+				conversationTitle: "Action chat",
+				tool: "write_file",
+				args: { path: "/tmp/a", content: "x" },
+				target: { kind: "file", path: "/tmp/a", sha256: null },
+				origins: ["web:example.test"],
+				state: "pending",
+				createdAt: "2026-11-07T00:00:00Z",
+			}],
 			mail: [
 				{
 					id: 5,
@@ -150,7 +161,7 @@ test("the list is a table; opening a row replaces it with the detail and a back 
 	// the mail approval still renders with its Send button
 	expect(container.textContent).toContain("Mail draft #5");
 	const tiles = [...container.querySelectorAll(".sumtile")].map((t) => t.textContent);
-	expect(tiles).toEqual(["1awaiting approval", "2/3enabled", "1late"]);
+	expect(tiles).toEqual(["2awaiting approval", "2/3enabled", "1late"]);
 
 	await act(async () => (rows[0] as HTMLElement).click());
 	expect(container.querySelector(".dtable")).toBeNull();
@@ -169,7 +180,7 @@ test("schedule and run times share the server's zone (#187)", async () => {
 	// A cron at 07:00 server time with the server on UTC: the words, the zone
 	// label and the run columns must all say the same clock — before the fix
 	// the runs rendered in the browser's zone and disagreed by hours.
-	fakeServer([program({})], { programs: [], bots: [], mail: [], serverTimeZone: "UTC" }, "UTC");
+	fakeServer([program({})], { programs: [], bots: [], mail: [], actions: [], serverTimeZone: "UTC" }, "UTC");
 	root = createRoot(container);
 	await act(async () => root?.render(withLive(<ProgramsView token={null} now={NOW} />)));
 
@@ -187,7 +198,7 @@ test("a skipped occurrence shows its stamp in the detail view", async () => {
 				lastSkipReason: "beyond lateness grace",
 			}),
 		],
-		{ programs: [], bots: [], mail: [], serverTimeZone: "UTC" },
+		{ programs: [], bots: [], mail: [], actions: [], serverTimeZone: "UTC" },
 		"UTC",
 	);
 	root = createRoot(container);

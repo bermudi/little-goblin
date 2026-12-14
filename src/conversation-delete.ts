@@ -4,6 +4,7 @@
 // openStore spreads these.
 
 import type { Database } from "bun:sqlite";
+import { z } from "zod";
 import type { BotStore } from "./bots.ts";
 import { log } from "./log.ts";
 import type { MemoryQueue } from "./memory/queue.ts";
@@ -17,6 +18,8 @@ interface Swept {
 	workEvents: number;
 	watches: number;
 	asks: number;
+	actionRequests: number;
+	runningActionRequests: { id: number; tool: string }[];
 }
 
 const MAX_SUBAGENT_DEPTH = 64;
@@ -143,6 +146,23 @@ export function makeConversationDelete(
 			const counts = sweepConversationWakes(db, id);
 			const watches = db.query("DELETE FROM watches WHERE conversation_id = ?").run(id).changes;
 			const asks = db.query("DELETE FROM asks WHERE conversation_id = ?").run(id).changes;
+			const actionTable = db
+				.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'action_requests'")
+				.get();
+			let actionRequests = 0;
+			let runningActionRequests: { id: number; tool: string }[] = [];
+			if (actionTable !== null) {
+				runningActionRequests = z.array(z.object({ id: z.number(), tool: z.string() })).parse(
+					db.query("SELECT id, tool FROM action_requests WHERE conversation_id = ? AND state = 'running'").all(id),
+				);
+				db.run(
+					"UPDATE action_requests SET state = 'uncertain', delete_after_run = 1, finished_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE conversation_id = ? AND state = 'running'",
+					[id],
+				);
+				actionRequests = Number(
+					db.query("DELETE FROM action_requests WHERE conversation_id = ? AND delete_after_run = 0").run(id).changes,
+				);
+			}
 			qDeleteEvents.run(id);
 			qDeleteCompactions.run(id);
 			qDeleteContexts.run(id);
@@ -152,7 +172,7 @@ export function makeConversationDelete(
 			qDeleteWindows.run(id);
 			qDeleteClaudeSessions.run(id);
 			qDeleteConv.run(id);
-			return { ...counts, watches, asks };
+			return { ...counts, watches, asks, actionRequests, runningActionRequests };
 		})();
 		return swept;
 	}
@@ -170,6 +190,21 @@ export function makeConversationDelete(
 		}
 		if (swept.asks > 0) {
 			log.info("ask rows swept with conversation", { conversation: id, asks: swept.asks });
+		}
+		if (swept.actionRequests > 0) {
+			log.info("action requests swept with conversation", {
+				conversation: id,
+				actionRequests: swept.actionRequests,
+			});
+		}
+		for (const request of swept.runningActionRequests) {
+			log.warn("action request state changed", {
+				request: request.id,
+				conversation: id,
+				tool: request.tool,
+				state: "uncertain",
+				reason: "chat deleted while action was running",
+			});
 		}
 		// The purge waits for the commit: queued retention rides the
 		// append transaction only, so cancelling before the delete and

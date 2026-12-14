@@ -11,6 +11,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { withLive } from "./testkit.ts";
 import { tzAbbrev } from "../../src/cron-words.ts";
 import type { AppProgramProposal } from "../../src/http/app-wire.ts";
+import type { AppActionRequest } from "../../src/http/app-wire.ts";
 import { ApprovalCard, ApprovalsPanel, useApprovals } from "./Approvals.tsx";
 
 let win: Window;
@@ -68,6 +69,18 @@ const PROPOSAL: AppProgramProposal = {
 	changes: null,
 };
 
+const ACTION: AppActionRequest = {
+	id: 12,
+	conversationId: "app/action-requests",
+	conversationTitle: "Action request chat",
+	tool: "write_file",
+	args: { path: "/tmp/example", content: "exact text" },
+	target: { path: "/tmp/example", sha256: null },
+	origins: ["web:example.test"],
+	state: "pending",
+	createdAt: "2026-12-13T00:00:00Z",
+};
+
 // The Programs page owns the load; the test stands in for it.
 function Page() {
 	return <ApprovalsPanel token={null} approvals={useApprovals()} />;
@@ -120,6 +133,201 @@ test("a granted hook URL stays on screen until the operator dismisses it", async
 	expect(done).toBeDefined();
 	await act(async () => done?.click());
 	expect(lists).toBe(2);
+	expect(container.querySelector(".approval-card")).toBeNull();
+	expect(container.textContent).toContain("No pending approvals.");
+});
+
+test("an action card shows exact arguments and posts one approval decision", async () => {
+	let decided = false;
+	let posted: unknown;
+	globalThis.fetch = Object.assign(
+		async (input: string | URL | Request, init?: RequestInit) => {
+			const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
+			if (url.pathname === "/api/app/approvals") {
+				return Response.json({ programs: [], bots: [], mail: [], actions: decided ? [] : [ACTION], serverTimeZone: "UTC" });
+			}
+			if (url.pathname === "/api/app/approvals/action/12" && init?.method === "POST") {
+				decided = true;
+				posted = JSON.parse(String(init.body));
+				return Response.json({ status: "done" });
+			}
+			throw new Error(`unexpected request: ${url.pathname}`);
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<Page />)));
+	expect(container.querySelector("pre")?.textContent).toBe(JSON.stringify(ACTION.args, null, 2));
+	expect(container.textContent).toContain("Chat: Action request chat");
+	expect(container.textContent).toContain("/tmp/example");
+	expect(container.textContent).toContain("This chat read outside content: web:example.test");
+	expect(container.textContent).toContain("Approve runs this exact action once.");
+	const approve = cardButton("Approve");
+	expect(approve).toBeDefined();
+	await act(async () => approve?.click());
+	expect(posted).toEqual({ action: "approve" });
+	expect(container.textContent).toContain("done");
+	expect(cardButton("Approve")).toBeUndefined();
+});
+
+test("an approved artifact action renders the published artifact card", async () => {
+	let lists = 0;
+	let decided = false;
+	const artifactRequest: AppActionRequest = {
+		...ACTION,
+		tool: "artifact",
+		args: { source: { target: "workspace", path: "report.pdf" } },
+	};
+	const artifact = {
+		path: "/attachments/abc123",
+		name: "report.pdf",
+		title: "Weekly report",
+		mediaType: "application/pdf",
+		size: 12,
+		source: { target: "workspace", path: "report.pdf" },
+	};
+	globalThis.fetch = Object.assign(
+		async (input: string | URL | Request, init?: RequestInit) => {
+			const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
+			if (url.pathname === "/api/app/approvals") {
+				lists++;
+				return Response.json({ programs: [], bots: [], mail: [], actions: decided ? [] : [artifactRequest], serverTimeZone: "UTC" });
+			}
+			if (url.pathname === "/api/app/approvals/action/12" && init?.method === "POST") {
+				decided = true;
+				return Response.json({ status: "done", outcome: { artifact } });
+			}
+			if (url.pathname === "/api/app/attachments/file") {
+				return new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "application/pdf" } });
+			}
+			throw new Error(`unexpected request: ${url.pathname}`);
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(
+		<Page />,
+	)));
+	await act(async () => cardButton("Approve")?.click());
+	expect(lists).toBe(2);
+	const card = container.querySelector<HTMLButtonElement>(".doccard");
+	expect(card).not.toBeNull();
+	expect(card?.getAttribute("title")).toBe("report.pdf");
+	expect(card?.textContent).toContain("Weekly report");
+	await act(async () => card?.click());
+	expect(container.textContent).toContain("Weekly report");
+	expect(container.textContent).not.toContain('"/attachments/abc123"');
+	await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Close"]')?.click());
+	const done = cardButton("Done");
+	expect(done).toBeDefined();
+	await act(async () => done?.click());
+	expect(container.querySelector(".doccard")).toBeNull();
+	expect(container.textContent).toContain("No pending approvals.");
+});
+
+test("failed and expired action cards stay in the panel until Done", async () => {
+	const secondAction: AppActionRequest = {
+		...ACTION,
+		id: 13,
+		args: { path: "/tmp/second", content: "exact text" },
+	};
+	const pending = new Map([[ACTION.id, ACTION], [secondAction.id, secondAction]]);
+	globalThis.fetch = Object.assign(
+		async (input: string | URL | Request, init?: RequestInit) => {
+			const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
+			if (url.pathname === "/api/app/approvals") {
+				return Response.json({ programs: [], bots: [], mail: [], actions: [...pending.values()], serverTimeZone: "UTC" });
+			}
+			const match = url.pathname.match(/^\/api\/app\/approvals\/action\/(\d+)$/);
+			if (match !== null && init?.method === "POST") {
+				const id = Number(match[1]);
+				pending.delete(id);
+				return Response.json({ status: id === ACTION.id ? "failed" : "expired" });
+			}
+			throw new Error(`unexpected request: ${url.pathname}`);
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<Page />)));
+	await act(async () => cardButton("Approve")?.click());
+	expect(container.textContent).toContain("failed");
+	expect(cardButton("Done")).toBeDefined();
+	await act(async () => cardButton("Approve")?.click());
+	expect(container.textContent).toContain("expired");
+	expect(container.querySelectorAll(".approval-card")).toHaveLength(2);
+	await act(async () => container.querySelector<HTMLButtonElement>(".approval-card button:last-child")?.click());
+	expect(container.querySelectorAll(".approval-card")).toHaveLength(1);
+	await act(async () => cardButton("Done")?.click());
+	expect(container.querySelector(".approval-card")).toBeNull();
+	expect(container.textContent).toContain("No pending approvals.");
+});
+
+test("a settled action marker reloads its artifact card", async () => {
+	const artifact = {
+		path: "/attachments/abc123",
+		name: "report.pdf",
+		title: "Weekly report",
+		mediaType: "application/pdf",
+		size: 12,
+		source: { target: "workspace", path: "report.pdf" },
+	};
+	globalThis.fetch = Object.assign(
+		async (input: string | URL | Request) => {
+			const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
+			if (url.pathname === "/api/app/approvals") {
+				return Response.json({ programs: [], bots: [], mail: [], actions: [], serverTimeZone: "UTC" });
+			}
+			if (url.pathname === "/api/app/approvals/action/12") {
+				return Response.json({
+					id: 12,
+					tool: "artifact",
+					args: {},
+					target: null,
+					origins: [],
+					state: "done",
+					createdAt: ACTION.createdAt,
+					outcome: { artifact },
+				});
+			}
+			throw new Error(`unexpected request: ${url.pathname}`);
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<ApprovalCard token={null} kind="action" id={12} />)));
+	expect(container.querySelector(".doccard")?.getAttribute("title")).toBe("report.pdf");
+	expect(container.textContent).toContain("Weekly report");
+});
+
+test("an action card posts a decline and settles without running the action", async () => {
+	let posted: unknown;
+	let decided = false;
+	globalThis.fetch = Object.assign(
+		async (input: string | URL | Request, init?: RequestInit) => {
+			const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
+			if (url.pathname === "/api/app/approvals") {
+				return Response.json({ programs: [], bots: [], mail: [], actions: decided ? [] : [ACTION], serverTimeZone: "UTC" });
+			}
+			if (url.pathname === "/api/app/approvals/action/12" && init?.method === "POST") {
+				decided = true;
+				posted = JSON.parse(String(init.body));
+				return Response.json({ status: "declined" });
+			}
+			throw new Error(`unexpected request: ${url.pathname}`);
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<Page />)));
+	const decline = cardButton("Decline");
+	expect(decline).toBeDefined();
+	await act(async () => decline?.click());
+	expect(posted).toEqual({ action: "decline" });
+	expect(container.textContent).toContain("declined");
+	expect(cardButton("Approve")).toBeUndefined();
+	expect(container.querySelector(".approval-card")).not.toBeNull();
+	await act(async () => cardButton("Done")?.click());
 	expect(container.querySelector(".approval-card")).toBeNull();
 	expect(container.textContent).toContain("No pending approvals.");
 });

@@ -134,6 +134,17 @@ export function attentionBody(
 				}),
 			);
 		}
+		for (const request of deps.approvals.action?.pending() ?? []) {
+			items.push({
+				id: `action-approval:${request.id}`,
+				kind: "action-approval",
+				title: `Action approval — ${request.tool}`,
+				detail: "waiting for your approval in the app",
+				createdAt: request.createdAt,
+				conversationId: request.conversationId,
+				target: { kind: "conversation", conversationId: request.conversationId },
+			});
+		}
 	}
 
 	const memory = deps.operator?.memory;

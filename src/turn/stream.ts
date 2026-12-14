@@ -40,10 +40,12 @@ const WATCHDOG_CUT =
 	"Progress check: your tool calls were judged stuck twice in a row. Tools are disabled for this final step. Write your answer to the operator now from what you have, and say plainly what is unverified and what was blocking you.";
 const CONTEXT_CUT =
 	'The context window is nearly full. Tools are disabled for this final step. Write your answer to the operator now: what you found, what is left, and what you would pick up next if they say "continue".';
+const APPROVAL_CUT = "An action is waiting for the operator's approval in the app. Tools are off now. Tell the operator in one short line what is waiting.";
 const CUT_NUDGE: Record<ForcedKind, string> = {
 	repeat: REPEAT_CUT,
 	watchdog: WATCHDOG_CUT,
 	context: CONTEXT_CUT,
+	approval: APPROVAL_CUT,
 };
 
 function describeWarning(w: CallWarning): string {
@@ -480,6 +482,11 @@ export async function driveStream<M extends WireMember>(
 					});
 				} else if (issued === "watchdog") {
 					log.warn("loop watchdog cut — forcing tools-off completion", {
+						conversation: convId,
+						step: stepNumber,
+					});
+				} else if (issued === "approval") {
+					log.warn("action request filed — forcing tools-off completion", {
 						conversation: convId,
 						step: stepNumber,
 					});

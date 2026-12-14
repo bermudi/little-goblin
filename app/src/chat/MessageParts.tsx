@@ -747,7 +747,7 @@ function MessagePartsView({
           ? (p.data as { kind?: unknown; id?: unknown })
           : null;
       if (
-        (data?.kind === "program" || data?.kind === "mail" || data?.kind === "bot") &&
+        (data?.kind === "program" || data?.kind === "mail" || data?.kind === "bot" || data?.kind === "action") &&
         typeof data.id === "number"
       ) {
         out.push(

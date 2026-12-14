@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { log } from "./log.ts";
+import { within } from "./timing.ts";
 import { z } from "zod";
 
 const cdpMessage = z.object({
@@ -21,7 +22,7 @@ const targetAttached = z.object({
 
 const frameTreeResult = z.object({
 	frameTree: z.object({
-		frame: z.object({ id: z.string().min(1) }).passthrough(),
+		frame: z.object({ id: z.string().min(1), url: z.string() }).passthrough(),
 	}).passthrough(),
 });
 
@@ -43,6 +44,7 @@ type CdpDomNode = {
 	nodeValue?: string | undefined;
 	attributes?: string[] | undefined;
 	children?: CdpDomNode[] | undefined;
+	documentURL?: string | undefined;
 };
 
 const domNode: z.ZodType<CdpDomNode> = z.object({
@@ -52,6 +54,7 @@ const domNode: z.ZodType<CdpDomNode> = z.object({
 	nodeValue: z.string().optional(),
 	attributes: z.array(z.string()).optional(),
 	children: z.array(z.lazy(() => domNode)).optional(),
+	documentURL: z.string().optional(),
 }).passthrough();
 
 const domDocument = z.object({ root: domNode });
@@ -84,9 +87,12 @@ export type BoundRequest = {
 };
 export type RequestDecision = { allow: true } | { allow: false; reason: string };
 export type TakeoverEvent = { origin: string; method: string; resourceType: string; reason: string };
+export type BoundOutcome = { kind: "allowed" } | { kind: "takeover"; event: TakeoverEvent };
 export type RequestBound = {
 	setBound(requests: readonly BoundRequest[]): void;
 	takeover(event: TakeoverEvent): void;
+	isTopLevelPage(sessionId: string): boolean;
+	onDecision(listener: (outcome: BoundOutcome) => void): () => void;
 	close(): void;
 };
 export type FormBinding = {
@@ -272,13 +278,24 @@ export function armRequestBound(
 	let bound = [...requests];
 	let active = true;
 	const armedTargets = new Map<string, { targetType: string; topFrameId?: string }>();
+	const decisionListeners = new Set<(outcome: BoundOutcome) => void>();
 	let takeoverReported = false;
+	const notifyDecision = (outcome: BoundOutcome): void => {
+		for (const listener of decisionListeners) {
+			try {
+				listener(outcome);
+			} catch {
+				log.warn("browser decision callback failed");
+			}
+		}
+	};
 	const emitTakeover = (event: TakeoverEvent): void => {
 		try {
 			onTakeover(event);
 		} catch {
 			log.warn("browser takeover callback failed");
 		}
+		notifyDecision({ kind: "takeover", event });
 	};
 	const takeover = (url: string, method: string, resourceType: string, reason: string): void => {
 		let origin = "unknown";
@@ -380,6 +397,9 @@ export function armRequestBound(
 		void channel.send(command, decision.allow
 			? { requestId }
 			: { requestId, errorReason: "BlockedByClient" }, event.sessionId)
+			.then(() => {
+				if (decision.allow) notifyDecision({ kind: "allowed" });
+			})
 			.catch(() => {
 				disarm({
 					origin: safeOrigin(request.url),
@@ -388,7 +408,9 @@ export function armRequestBound(
 					reason: "request decision failed",
 				});
 			});
-		if (!decision.allow) takeover(request.url, request.method, resourceType, decision.reason);
+		if (!decision.allow) {
+			takeover(request.url, request.method, resourceType, decision.reason);
+		}
 	});
 	void channel.send("Target.setDiscoverTargets", { discover: true })
 		.then(() => channel.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }))
@@ -398,7 +420,12 @@ export function armRequestBound(
 	return {
 		setBound(next) { bound = active ? [...next] : []; },
 		takeover(event) { disarm(event); },
-		close() { unsubscribe(); active = false; bound = []; },
+		isTopLevelPage(sessionId) { return active && armedTargets.get(sessionId)?.targetType === "page"; },
+		onDecision(listener) {
+			decisionListeners.add(listener);
+			return () => decisionListeners.delete(listener);
+		},
+		close() { unsubscribe(); active = false; bound = []; decisionListeners.clear(); },
 	};
 }
 
@@ -436,6 +463,24 @@ async function queryNodeIds(channel: BrowserChannel, sessionId: string, nodeId: 
 	return domNodeIds.parse(await channel.send("DOM.querySelectorAll", { nodeId, selector }, sessionId)).nodeIds;
 }
 
+async function currentDocument(
+	channel: BrowserChannel,
+	sessionId: string,
+	expectedUrl: string,
+): Promise<z.infer<typeof domDocument> | undefined> {
+	try {
+		const frameTree = frameTreeResult.parse(await channel.send("Page.getFrameTree", {}, sessionId));
+		const document = domDocument.parse(await channel.send("DOM.getDocument", { depth: -1, pierce: true }, sessionId));
+		const documentUrl = document.root.documentURL;
+		if (documentUrl === undefined ||
+			frameTree.frameTree.frame.url !== documentUrl ||
+			frameTree.frameTree.frame.url !== expectedUrl) return undefined;
+		return document;
+	} catch {
+		return undefined;
+	}
+}
+
 function handoverForm(binding: FormBinding, reason: string): FillAndSubmitResult {
 	binding.requestBound.setBound([]);
 	binding.requestBound.takeover({
@@ -471,8 +516,20 @@ export async function fillAndSubmit(
 	binding: FormBinding,
 	values: FormValues,
 ): Promise<FillAndSubmitResult> {
-	binding.requestBound.setBound([]);
+	let observedTakeover: TakeoverEvent | undefined;
+	let lastOutcome: BoundOutcome | undefined;
+	let resolveOutcome: ((outcome: BoundOutcome) => void) | undefined;
+	const unsubscribeDecision = binding.requestBound.onDecision((outcome) => {
+		lastOutcome = outcome;
+		if (outcome.kind === "takeover") observedTakeover = outcome.event;
+		resolveOutcome?.(outcome);
+		resolveOutcome = undefined;
+	});
 	try {
+		binding.requestBound.setBound([]);
+		if (!binding.requestBound.isTopLevelPage(sessionId)) {
+			return handoverForm(binding, "form session is not a top-level page");
+		}
 		if (values.username.includes("\n") || values.username.includes("\r") ||
 			values.password.includes("\n") || values.password.includes("\r")) {
 			return handoverForm(binding, "credential values are not valid for text fields");
@@ -482,10 +539,12 @@ export async function fillAndSubmit(
 		if (expectedDocument.protocol !== "http:" && expectedDocument.protocol !== "https:") {
 			return handoverForm(binding, "form binding document is invalid");
 		}
+		const document = await currentDocument(channel, sessionId, binding.documentUrl);
+		if (!document) return handoverForm(binding, "current document does not match the reviewed page");
+		if (observedTakeover) return handoverForm(binding, "browser request requires takeover");
 		if (expectedAction.protocol !== "http:" && expectedAction.protocol !== "https:") {
 			return handoverForm(binding, "form binding action is invalid");
 		}
-		const document = domDocument.parse(await channel.send("DOM.getDocument", { depth: -1, pierce: true }, sessionId));
 		const forms = await queryNodeIds(channel, sessionId, document.root.nodeId, "form");
 		if (forms.length !== 1) return handoverForm(binding, "page does not have exactly one plain form");
 		const form = await describeNode(channel, sessionId, forms[0] ?? 0);
@@ -534,6 +593,30 @@ export async function fillAndSubmit(
 		}
 		const submitter = submitters[0];
 		if (!submitter) return handoverForm(binding, "form submit button is missing");
+		if (["formaction", "formmethod", "formenctype", "formtarget"].some((name) => submitter.attributes.has(name))) {
+			return handoverForm(binding, "submit button overrides the reviewed form");
+		}
+		if (controls.some((control) => control.attributes.has("form"))) {
+			return handoverForm(binding, "form control overrides its form owner");
+		}
+		const formId = formAttributes.get("id");
+		if (formId !== undefined) {
+			const externalControlIds = await queryNodeIds(
+				channel,
+				sessionId,
+				document.root.nodeId,
+				"input[form], textarea[form], select[form], button[form]",
+			);
+			const inFormIds = new Set(controlIds);
+			for (const nodeId of externalControlIds) {
+				if (inFormIds.has(nodeId)) continue;
+				const external = makeControl(await describeNode(channel, sessionId, nodeId));
+				if (!external) return handoverForm(binding, "external form control attributes could not be read");
+				if (external.attributes.get("form") === formId) {
+					return handoverForm(binding, "external control points at the reviewed form");
+				}
+			}
+		}
 		const fields: FormField[] = [];
 		let usernameSeen = false;
 		let passwordSeen = false;
@@ -607,6 +690,7 @@ export async function fillAndSubmit(
 			fields.some((field, index) => field.name !== binding.successfulFields[index])) {
 			return handoverForm(binding, "successful form controls do not match the reviewed fields");
 		}
+		if (observedTakeover) return handoverForm(binding, "browser request requires takeover");
 		const body = new URLSearchParams();
 		for (const field of fields) body.append(field.name, field.value);
 		const bodySha256 = createHash("sha256").update(body.toString()).digest("hex");
@@ -617,6 +701,17 @@ export async function fillAndSubmit(
 			await channel.send("Input.dispatchKeyEvent", { type: "keyUp", key: "a", code: "KeyA", modifiers: 2, windowsVirtualKeyCode: 65 }, sessionId);
 			await channel.send("Input.insertText", { text: control.nodeId === usernameControls[0]?.nodeId ? values.username : values.password }, sessionId);
 		}
+		if (observedTakeover) return handoverForm(binding, "browser request requires takeover");
+		await channel.send("DOM.scrollIntoViewIfNeeded", { nodeId: submitter.nodeId }, sessionId);
+		const box = domBox.parse(await channel.send("DOM.getBoxModel", { nodeId: submitter.nodeId }, sessionId));
+		const quad = box.model.content;
+		const x = (quad[0] + quad[2] + quad[4] + quad[6]) / 4;
+		const y = (quad[1] + quad[3] + quad[5] + quad[7]) / 4;
+		const clickDocument = await currentDocument(channel, sessionId, binding.documentUrl);
+		if (!clickDocument || observedTakeover) {
+			return handoverForm(binding, "reviewed page changed before form submission");
+		}
+		lastOutcome = undefined;
 		binding.requestBound.setBound([{
 			method: "POST",
 			url: expectedAction.href,
@@ -624,13 +719,22 @@ export async function fillAndSubmit(
 			frame: "top",
 			body: { sha256: bodySha256 },
 		}]);
-		await channel.send("DOM.scrollIntoViewIfNeeded", { nodeId: submitter.nodeId }, sessionId);
-		const box = domBox.parse(await channel.send("DOM.getBoxModel", { nodeId: submitter.nodeId }, sessionId));
-		const quad = box.model.content;
-		const x = (quad[0] + quad[2] + quad[4] + quad[6]) / 4;
-		const y = (quad[1] + quad[3] + quad[5] + quad[7]) / 4;
+		const decision = new Promise<BoundOutcome>((resolve) => {
+			if (lastOutcome !== undefined) {
+				resolve(lastOutcome);
+				return;
+			}
+			resolveOutcome = resolve;
+		});
 		await channel.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 }, sessionId);
+		const submitDocument = await currentDocument(channel, sessionId, binding.documentUrl);
+		if (!submitDocument || observedTakeover) {
+			return handoverForm(binding, "reviewed page changed before form submission");
+		}
 		await channel.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 }, sessionId);
+		const outcome = await within(decision, 3_000);
+		if (outcome.kind !== "settled") return handoverForm(binding, "form submission was not confirmed");
+		if (outcome.value.kind !== "allowed") return handoverForm(binding, "form request requires takeover");
 		log.info("browser form submitted", { fieldCount: fields.length });
 		return { status: "submitted", bodySha256 };
 	} catch {
@@ -642,5 +746,7 @@ export async function fillAndSubmit(
 			reason: "browser form operation failed",
 		});
 		throw new Error("browser form operation failed");
+	} finally {
+		unsubscribeDecision();
 	}
 }

@@ -45,7 +45,10 @@ describe("decideRequest", () => {
 	});
 });
 
-function fakeTransport(reply: (request: z.infer<typeof requestSchema>) => unknown = () => ({})): BrowserTransport & {
+function fakeTransport(
+	reply: (request: z.infer<typeof requestSchema>) => unknown = () => ({}),
+	onWrite?: (request: z.infer<typeof requestSchema>, emit: (value: unknown) => void) => void,
+): BrowserTransport & {
 	emit(value: unknown): void;
 	sent: Array<z.infer<typeof requestSchema>>;
 	closeOutput(): void;
@@ -67,6 +70,7 @@ function fakeTransport(reply: (request: z.infer<typeof requestSchema>) => unknow
 			const decoded = new TextDecoder().decode(data).replace(/\0$/, "");
 			const request = requestSchema.parse(JSON.parse(decoded));
 			sent.push(request);
+			onWrite?.(request, emit);
 			queueMicrotask(() => {
 				const result = reply(request);
 				const failure = z.object({ __error: z.string() }).safeParse(result);
@@ -80,25 +84,122 @@ function fakeTransport(reply: (request: z.infer<typeof requestSchema>) => unknow
 	};
 }
 
-const domReply = (request: z.infer<typeof requestSchema>): unknown => {
-	if (request.method === "DOM.getDocument") return { root: { nodeId: 1, nodeName: "#document" } };
-	if (request.method === "DOM.querySelectorAll") {
-		const selector = request.params["selector"];
-		if (selector === "form") return { nodeIds: [2] };
-		if (selector === "fieldset[disabled]") return { nodeIds: [] };
-		if (selector === "input, textarea, select, button") return { nodeIds: [3, 4, 5] };
-		return { nodeIds: [] };
-	}
-	if (request.method === "DOM.describeNode") {
-		const nodeId = request.params["nodeId"];
-		if (nodeId === 2) return { node: { nodeId: 2, nodeName: "FORM", localName: "form", attributes: ["method", "post", "action", "/auth"] } };
-		if (nodeId === 3) return { node: { nodeId: 3, nodeName: "INPUT", localName: "input", attributes: ["name", "user", "type", "text"] } };
-		if (nodeId === 4) return { node: { nodeId: 4, nodeName: "INPUT", localName: "input", attributes: ["name", "password", "type", "password"] } };
-		if (nodeId === 5) return { node: { nodeId: 5, nodeName: "BUTTON", localName: "button", attributes: ["id", "submit", "type", "submit"] } };
-	}
-	if (request.method === "DOM.getBoxModel") return { model: { content: [1, 2, 11, 2, 11, 12, 1, 12] } };
-	return {};
+type FormFixture = {
+	currentUrl?: string;
+	frameUrl?: string;
+	formAttributes?: string[];
+	usernameAttributes?: string[];
+	submitterAttributes?: string[];
+	externalControl?: boolean;
+	navigateOnSecondInsert?: string;
+	submitOutcome?: "allow" | "deny" | "none";
+	insertError?: string;
 };
+
+function formTransport(fixture: FormFixture = {}): ReturnType<typeof fakeTransport> {
+	let currentUrl = fixture.currentUrl ?? "https://site.test/login";
+	let insertCount = 0;
+	const reply = (request: z.infer<typeof requestSchema>): unknown => {
+		if (request.method === "Input.insertText" && fixture.insertError) return { __error: fixture.insertError };
+		if (request.method === "Page.getFrameTree") {
+			return { frameTree: { frame: { id: "top-frame", url: fixture.frameUrl ?? currentUrl } } };
+		}
+		if (request.method === "DOM.getDocument") return { root: { nodeId: 1, nodeName: "#document", documentURL: currentUrl } };
+		if (request.method === "DOM.querySelectorAll") {
+			const selector = request.params["selector"];
+			if (selector === "form") return { nodeIds: [2] };
+			if (selector === "fieldset[disabled]") return { nodeIds: [] };
+			if (selector === "input, textarea, select, button") return { nodeIds: [3, 4, 5] };
+			if (selector === "input[form], textarea[form], select[form], button[form]") return { nodeIds: fixture.externalControl ? [6] : [] };
+			return { nodeIds: [] };
+		}
+		if (request.method === "DOM.describeNode") {
+			const nodeId = request.params["nodeId"];
+			if (nodeId === 2) {
+				return {
+					node: {
+						nodeId: 2,
+						nodeName: "FORM",
+						localName: "form",
+						attributes: ["id", "login", "method", "post", "action", "/auth", ...(fixture.formAttributes ?? [])],
+					},
+				};
+			}
+			if (nodeId === 3) {
+				return {
+					node: {
+						nodeId: 3,
+						nodeName: "INPUT",
+						localName: "input",
+						attributes: ["name", "user", "type", "text", ...(fixture.usernameAttributes ?? [])],
+					},
+				};
+			}
+			if (nodeId === 4) return { node: { nodeId: 4, nodeName: "INPUT", localName: "input", attributes: ["name", "password", "type", "password"] } };
+			if (nodeId === 5) {
+				return {
+					node: {
+						nodeId: 5,
+						nodeName: "BUTTON",
+						localName: "button",
+						attributes: ["id", "submit", "type", "submit", ...(fixture.submitterAttributes ?? [])],
+					},
+				};
+			}
+			if (nodeId === 6) {
+				return { node: { nodeId: 6, nodeName: "INPUT", localName: "input", attributes: ["name", "outside", "type", "hidden", "form", "login"] } };
+			}
+		}
+		if (request.method === "DOM.getBoxModel") return { model: { content: [1, 2, 11, 2, 11, 12, 1, 12] } };
+		return {};
+	};
+	return fakeTransport(reply, (request, emit) => {
+		if (request.method === "Input.insertText") {
+			insertCount += 1;
+			if (insertCount === 2 && fixture.navigateOnSecondInsert) currentUrl = fixture.navigateOnSecondInsert;
+		}
+		if (request.method === "Input.dispatchMouseEvent" &&
+			request.params["type"] === "mouseReleased" &&
+			fixture.submitOutcome !== undefined &&
+			fixture.submitOutcome !== "none") {
+			const allowed = fixture.submitOutcome === "allow";
+			emit({
+				method: "Fetch.requestPaused",
+				sessionId: "page-session",
+				params: {
+					requestId: "form-post",
+					request: {
+						url: allowed ? "https://site.test/auth" : "https://other.test/auth",
+						method: "POST",
+						postData: "user=fake-secret-user&password=fake-secret-pass",
+					},
+					resourceType: "Document",
+					frameId: "top-frame",
+				},
+			});
+		}
+	});
+}
+
+async function armFormPage(
+	channel: BrowserChannel,
+	peer: ReturnType<typeof fakeTransport>,
+	takeovers: unknown[],
+	targetType = "page",
+): Promise<ReturnType<typeof armRequestBound>> {
+	const requestBound = armRequestBound(channel, [], (event) => takeovers.push(event));
+	for (let attempt = 0; attempt < 20 && !peer.sent.some((request) => request.method === "Target.setAutoAttach"); attempt += 1) {
+		await Bun.sleep(0);
+	}
+	peer.emit({
+		method: "Target.attachedToTarget",
+		params: { sessionId: "page-session", targetInfo: { type: targetType, targetId: "form-target", url: "https://site.test/login" } },
+	});
+	for (let attempt = 0; attempt < 30 && !peer.sent.some((request) => request.method === "Runtime.runIfWaitingForDebugger"); attempt += 1) {
+		await Bun.sleep(0);
+	}
+	return requestBound;
+}
 
 function bindingFor(requestBound: ReturnType<typeof armRequestBound>): FormBinding {
 	return {
@@ -122,7 +223,7 @@ describe("BrowserChannel", () => {
 
 	test("disables page scripts before resume and fails closed on worker attachment", async () => {
 		const peer = fakeTransport((request) => request.method === "Page.getFrameTree"
-			? { frameTree: { frame: { id: "top-frame" } } }
+			? { frameTree: { frame: { id: "top-frame", url: base.url } } }
 			: {});
 		const channel = new BrowserChannel(peer);
 		const takeovers: unknown[] = [];
@@ -211,20 +312,127 @@ describe("BrowserChannel", () => {
 		const values = { username: "fake-secret-user", password: "fake-secret-pass" };
 		const encoded = "user=fake-secret-user&password=fake-secret-pass";
 		const bodySha256 = createHash("sha256").update(encoded).digest("hex");
-		const peer = fakeTransport(domReply);
+		const peer = formTransport({ submitOutcome: "allow" });
 		const channel = new BrowserChannel(peer);
 		const takeovers: unknown[] = [];
-		const requestBound = armRequestBound(channel, [], (event) => takeovers.push(event));
+		const requestBound = await armFormPage(channel, peer, takeovers);
 		const result = await fillAndSubmit(channel, "page-session", bindingFor(requestBound), values);
 		expect(result).toEqual({ status: "submitted", bodySha256 });
+		expect(peer.sent.filter((request) => request.method === "Fetch.continueRequest")).toHaveLength(1);
 		expect(peer.sent.filter((request) => request.method === "Input.insertText").map((request) => request.params["text"])).toEqual([
 			values.username,
 			values.password,
 		]);
-		expect(requestBound).toBeDefined();
 		expect(takeovers).toEqual([]);
 		requestBound.close();
 		channel.close();
+	});
+
+	test("hands over before reading a form on a wrong or non-top-level page", async () => {
+		for (const fixture of [
+			{ currentUrl: "https://other.test/login" },
+			{ currentUrl: "https://site.test/login", frameUrl: "https://other.test/login" },
+		]) {
+			const peer = formTransport(fixture);
+			const channel = new BrowserChannel(peer);
+			const takeovers: unknown[] = [];
+			const requestBound = await armFormPage(channel, peer, takeovers);
+			const result = await fillAndSubmit(channel, "page-session", bindingFor(requestBound), {
+				username: "fake-secret-user",
+				password: "fake-secret-pass",
+			});
+			expect(result.status).toBe("handover");
+			expect(peer.sent.some((request) => request.method === "DOM.querySelectorAll")).toBe(false);
+			expect(peer.sent.some((request) => request.method === "Input.insertText")).toBe(false);
+			requestBound.close();
+			channel.close();
+		}
+		const peer = formTransport();
+		const channel = new BrowserChannel(peer);
+		const takeovers: unknown[] = [];
+		const requestBound = await armFormPage(channel, peer, takeovers, "iframe");
+		const result = await fillAndSubmit(channel, "page-session", bindingFor(requestBound), {
+			username: "fake-secret-user",
+			password: "fake-secret-pass",
+		});
+		expect(result.status).toBe("handover");
+		expect(peer.sent.some((request) => request.method === "DOM.querySelectorAll")).toBe(false);
+		expect(peer.sent.some((request) => request.method === "Input.insertText")).toBe(false);
+		requestBound.close();
+		channel.close();
+	});
+
+	test("hands over before filling when the submitter overrides the form", async () => {
+		for (const name of ["formaction", "formmethod", "formenctype", "formtarget"]) {
+			const peer = formTransport({ submitterAttributes: [name, name === "formmethod" ? "get" : "/override"] });
+			const channel = new BrowserChannel(peer);
+			const takeovers: unknown[] = [];
+			const requestBound = await armFormPage(channel, peer, takeovers);
+			const result = await fillAndSubmit(channel, "page-session", bindingFor(requestBound), {
+				username: "fake-secret-user",
+				password: "fake-secret-pass",
+			});
+			expect(result.status, name).toBe("handover");
+			expect(peer.sent.some((request) => request.method === "Input.insertText"), name).toBe(false);
+			expect(peer.sent.some((request) => request.method === "Input.dispatchMouseEvent"), name).toBe(false);
+			requestBound.close();
+			channel.close();
+		}
+	});
+
+	test("hands over before filling when controls override their form owner", async () => {
+		for (const fixture of [
+			{ usernameAttributes: ["form", "login"] },
+			{ externalControl: true },
+		]) {
+			const peer = formTransport(fixture);
+			const channel = new BrowserChannel(peer);
+			const takeovers: unknown[] = [];
+			const requestBound = await armFormPage(channel, peer, takeovers);
+			const result = await fillAndSubmit(channel, "page-session", bindingFor(requestBound), {
+				username: "fake-secret-user",
+				password: "fake-secret-pass",
+			});
+			expect(result.status).toBe("handover");
+			expect(peer.sent.some((request) => request.method === "Input.insertText")).toBe(false);
+			expect(peer.sent.some((request) => request.method === "Input.dispatchMouseEvent")).toBe(false);
+			requestBound.close();
+			channel.close();
+		}
+	});
+
+	test("hands over if the page changes after review and before the click", async () => {
+		const peer = formTransport({ navigateOnSecondInsert: "https://site.test/after-review" });
+		const channel = new BrowserChannel(peer);
+		const takeovers: unknown[] = [];
+		const requestBound = await armFormPage(channel, peer, takeovers);
+		const result = await fillAndSubmit(channel, "page-session", bindingFor(requestBound), {
+			username: "fake-secret-user",
+			password: "fake-secret-pass",
+		});
+		expect(result.status).toBe("handover");
+		expect(peer.sent.filter((request) => request.method === "Input.dispatchMouseEvent")).toHaveLength(0);
+		expect(peer.sent.filter((request) => request.method === "Fetch.continueRequest")).toHaveLength(0);
+		requestBound.close();
+		channel.close();
+	});
+
+	test("does not report submitted when a POST is denied or no decision arrives", async () => {
+		for (const submitOutcome of ["deny", "none"] as const) {
+			const peer = formTransport({ submitOutcome });
+			const channel = new BrowserChannel(peer);
+			const takeovers: unknown[] = [];
+			const requestBound = await armFormPage(channel, peer, takeovers);
+			const result = await fillAndSubmit(channel, "page-session", bindingFor(requestBound), {
+				username: "fake-secret-user",
+				password: "fake-secret-pass",
+			});
+			expect(result.status, submitOutcome).toBe("handover");
+			expect(requestBound.isTopLevelPage("page-session"), submitOutcome).toBe(false);
+			expect(peer.sent.filter((request) => request.method === "Fetch.continueRequest"), submitOutcome).toHaveLength(0);
+			requestBound.close();
+			channel.close();
+		}
 	});
 
 	test("scrubs credential-bearing protocol errors from logs and thrown errors", async () => {
@@ -233,14 +441,9 @@ describe("BrowserChannel", () => {
 		setLogFile("/dev/null");
 		setLogWriter((_path, line) => { output += line; });
 		try {
-			const peer = fakeTransport((request) => {
-				if (request.method === "Input.insertText") {
-					return { __error: `protocol rejected ${values.username} ${values.password}` };
-				}
-				return domReply(request);
-			});
+			const peer = formTransport({ insertError: `protocol rejected ${values.username} ${values.password}` });
 			const channel = new BrowserChannel(peer);
-			const requestBound = armRequestBound(channel, [], () => {});
+			const requestBound = await armFormPage(channel, peer, []);
 			let thrown = "";
 			try {
 				await fillAndSubmit(channel, "page-session", bindingFor(requestBound), values);

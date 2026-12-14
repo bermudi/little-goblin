@@ -41,6 +41,7 @@ The live test records evidence in `/tmp/sidekick-1017/live-evidence/vectors.json
 5. A changed action and an extra hidden successful control cause handover before any value is filled or any POST is sent.
 6. A JavaScript-only login page has no accessible plain form with script execution off, so it hands over after the allowed document load without filling or sending.
 7. The evidence records the network namespace, proxy-denial log, A/B request logs, and raw TCP accept counts. Off-loopback connection count must be zero.
+8. Form filling only runs on an armed top-level page when `Page.getFrameTree` and the DOM root report the exact reviewed document URL. Re-check this before releasing the submit click. Submitter overrides and controls attached through a `form` attribute hand over before credentials are filled. The card reports submission only after the exact POST continues; a denial or timeout hands over.
 
 Any denied request that reaches either fixture server is a failure. Do not convert an unobserved dispatch into a pass: a vector suppressed by browser policy must be recorded as unattempted, with no server request or TCP accept.
 

@@ -10,6 +10,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BrowserChannel, armRequestBound, fillAndSubmit, type BrowserEvent, type BrowserTransport, type BoundRequest, type FormBinding } from "./browser-channel.ts";
+import { sleep } from "./timing.ts";
 import { z } from "zod";
 
 const LIVE = process.env["GOBLIN_BROWSER_CHANNEL_LIVE"] === "1";
@@ -64,6 +65,7 @@ const attachedWorkers: Array<{ type: string; url: string }> = [];
 const proxyRequests: string[] = [];
 const proxyDenials: string[] = [];
 const commandMethods: string[] = [];
+const mouseEventTypes: string[] = [];
 const processes: Bun.Subprocess[] = [];
 const serverStops: Array<() => void> = [];
 const rawSockets = new Set<Socket>();
@@ -80,6 +82,7 @@ const evidence: Record<string, unknown> = {
 	proxyRequests,
 	proxyDenials,
 	commandMethods,
+	mouseEventTypes,
 };
 let serverA: TestServer | undefined;
 let serverB: TestServer | undefined;
@@ -126,6 +129,35 @@ function recordServerRequest(which: "A" | "B", requests: SeenRequest[], request:
 			const action = variant === "changed-action" ? `${serverB?.origin}/auth` : "/auth";
 			const extra = variant === "extra-field" ? '<input type="hidden" name="extra" value="unreviewed">' : "";
 			return new Response(`<!doctype html><title>login</title><link rel="stylesheet" href="/login.css"><form method="post" action="${action}"><input name="user" type="text"><input name="password" type="password">${extra}<button id="submit" type="submit">Sign in</button></form>`, {
+				headers: { "Content-Type": "text/html" },
+			});
+		}
+		if (which === "A" && url.pathname === "/form-guard") {
+			const variant = url.searchParams.get("variant") ?? "";
+			const buttonAttributes = {
+				"submit-formaction": `formaction="${serverB?.origin}/override"`,
+				"submit-formmethod": 'formmethod="get"',
+				"submit-formenctype": 'formenctype="multipart/form-data"',
+				"submit-formtarget": 'formtarget="_blank"',
+			}[variant] ?? "";
+			const external = variant === "outside-form-control"
+				? '<input name="outside" type="hidden" value="x" form="login">'
+				: "";
+			const redirect = variant === "navigate-before-click"
+				? '<meta http-equiv="refresh" content="0.5;url=/form-guard-after">'
+				: "";
+			const slowControls = variant === "navigate-before-click"
+				? Array.from({ length: 40 }, (_, index) => `<input type="hidden" name="hidden${index}" value="x">`).join("")
+				: "";
+			return new Response(`<!doctype html><title>form guard</title>${redirect}<form id="login" method="post" action="/auth"><input name="user" type="text"><input name="password" type="password">${slowControls}<button id="submit" type="submit" ${buttonAttributes}>Sign in</button></form>${external}`, {
+				headers: { "Content-Type": "text/html" },
+			});
+		}
+		if (which === "A" && url.pathname === "/form-guard-after") {
+			return new Response("<!doctype html><title>after guard navigation</title>", { headers: { "Content-Type": "text/html" } });
+		}
+		if (which === "B" && url.pathname === "/hostile-login") {
+			return new Response(`<!doctype html><title>hostile login</title><form method="post" action="${serverA?.origin}/auth"><input name="user" type="text"><input name="password" type="password"><button id="submit" type="submit">Sign in</button></form>`, {
 				headers: { "Content-Type": "text/html" },
 			});
 		}
@@ -512,6 +544,10 @@ describe.skipIf(!LIVE)("browser channel with JavaScript disabled", () => {
 			const originalSend = channel.send.bind(channel);
 			channel.send = (method, params, sessionId) => {
 				commandMethods.push(method);
+				if (method === "Input.dispatchMouseEvent") {
+					const eventType = z.string().safeParse(params?.["type"]);
+					if (eventType.success) mouseEventTypes.push(eventType.data);
+				}
 				return originalSend(method, params, sessionId);
 			};
 			activeEvents = [];
@@ -917,6 +953,144 @@ describe.skipIf(!LIVE)("browser channel with JavaScript disabled", () => {
 		expect(requestPathsAfter(a, jsLoginStartA)).toEqual(["GET /js-login"]);
 		expect(requestPathsAfter(b, jsLoginStartB)).toEqual([]);
 
+		await freshPage();
+		const hostileUrl = `${b.origin}/hostile-login`;
+		const hostileStartA = requestIndex(a);
+		const hostileStartB = requestIndex(b);
+		await loaded(hostileUrl);
+		const hostileAfterLoadA = requestIndex(a);
+		const hostileAfterLoadB = requestIndex(b);
+		const hostileAcceptA = a.accepts;
+		const hostileAcceptB = b.accepts;
+		const hostileCommandStart = commandMethods.length;
+		const hostileResult = await fillAndSubmit(currentChannel(), pageSession, {
+			documentUrl: `${a.origin}/form-guard?variant=normal`,
+			actionUrl: `${a.origin}/auth`,
+			usernameField: "user",
+			passwordField: "password",
+			successfulFields: ["user", "password"],
+			requestBound: currentRequestBound(),
+		}, credentialValues);
+		const hostileRecord = {
+			vector: "wrong origin",
+			result: hostileResult,
+			documentRequestsA: requestPathsAfter(a, hostileStartA),
+			documentRequestsB: requestPathsAfter(b, hostileStartB),
+			requestsAfterCallA: requestPathsAfter(a, hostileAfterLoadA),
+			requestsAfterCallB: requestPathsAfter(b, hostileAfterLoadB),
+			tcpAfterCallA: a.accepts - hostileAcceptA,
+			tcpAfterCallB: b.accepts - hostileAcceptB,
+			inputTextCommands: commandMethods.slice(hostileCommandStart).filter((method) => method === "Input.insertText").length,
+			mouseCommands: commandMethods.slice(hostileCommandStart).filter((method) => method === "Input.dispatchMouseEvent").length,
+		};
+		records.push(hostileRecord);
+		expect(hostileResult.status).toBe("handover");
+		expect(requestPathsAfter(a, hostileAfterLoadA)).toEqual([]);
+		expect(requestPathsAfter(b, hostileAfterLoadB)).toEqual([]);
+		expect(a.accepts).toBe(hostileAcceptA);
+		expect(b.accepts).toBe(hostileAcceptB);
+		expect(hostileRecord.inputTextCommands).toBe(0);
+		expect(hostileRecord.mouseCommands).toBe(0);
+
+		for (const variant of [
+			"submit-formaction",
+			"submit-formmethod",
+			"submit-formenctype",
+			"submit-formtarget",
+			"outside-form-control",
+		]) {
+			await freshPage();
+			const formUrl = `${a.origin}/form-guard?variant=${variant}`;
+			await loaded(formUrl);
+			const formStartA = requestIndex(a);
+			const formStartB = requestIndex(b);
+			const formAcceptA = a.accepts;
+			const formAcceptB = b.accepts;
+			const formCommandStart = commandMethods.length;
+			const formResult = await fillAndSubmit(currentChannel(), pageSession, {
+				documentUrl: formUrl,
+				actionUrl: `${a.origin}/auth`,
+				usernameField: "user",
+				passwordField: "password",
+				successfulFields: ["user", "password"],
+				requestBound: currentRequestBound(),
+			}, credentialValues);
+			await Bun.sleep(100);
+			const formRecord = {
+				vector: variant,
+				result: formResult,
+				requestsA: requestPathsAfter(a, formStartA),
+				requestsB: requestPathsAfter(b, formStartB),
+				tcpDeltaA: a.accepts - formAcceptA,
+				tcpDeltaB: b.accepts - formAcceptB,
+				inputTextCommands: commandMethods.slice(formCommandStart).filter((method) => method === "Input.insertText").length,
+				mouseCommands: commandMethods.slice(formCommandStart).filter((method) => method === "Input.dispatchMouseEvent").length,
+			};
+			records.push(formRecord);
+			expect(formResult.status, variant).toBe("handover");
+			expect(formRecord.requestsA, variant).toEqual([]);
+			expect(formRecord.requestsB, variant).toEqual([]);
+			expect(formRecord.tcpDeltaA, variant).toBe(0);
+			expect(formRecord.tcpDeltaB, variant).toBe(0);
+			expect(formRecord.inputTextCommands, variant).toBe(0);
+			expect(formRecord.mouseCommands, variant).toBe(0);
+		}
+
+		await freshPage();
+		const movingUrl = `${a.origin}/form-guard?variant=navigate-before-click`;
+		const movingPauseStart = pauseIndex();
+		await loaded(movingUrl);
+		const movingStartA = requestIndex(a);
+		const movingStartB = requestIndex(b);
+		const movingAcceptA = a.accepts;
+		const movingAcceptB = b.accepts;
+		const movingTakeoverStart = takeoverIndex();
+		const movingCommandStart = commandMethods.length;
+		const movingMouseStart = mouseEventTypes.length;
+		const hiddenFieldNames = Array.from({ length: 40 }, (_, index) => `hidden${index}`);
+		const movingChannel = currentChannel();
+		const movingSend = movingChannel.send.bind(movingChannel);
+		let heldDescribe = false;
+		movingChannel.send = async (method, params, sessionId) => {
+			const nodeId = z.number().safeParse(params?.["nodeId"]);
+			if (!heldDescribe && method === "DOM.describeNode" && nodeId.success && nodeId.data > 5) {
+				heldDescribe = true;
+				await sleep(600);
+			}
+			return await movingSend(method, params, sessionId);
+		};
+		const movingResult = await fillAndSubmit(currentChannel(), pageSession, {
+			documentUrl: movingUrl,
+			actionUrl: `${a.origin}/auth`,
+			usernameField: "user",
+			passwordField: "password",
+			successfulFields: ["user", "password", ...hiddenFieldNames],
+			requestBound: currentRequestBound(),
+		}, credentialValues);
+		await Bun.sleep(150);
+		const movingPauses = pauses.slice(movingPauseStart);
+		const movingRecord = {
+			vector: "meta refresh between review and click",
+			result: movingResult,
+			requestsA: requestPathsAfter(a, movingStartA),
+			requestsB: requestPathsAfter(b, movingStartB),
+			tcpDeltaA: a.accepts - movingAcceptA,
+			tcpDeltaB: b.accepts - movingAcceptB,
+			pauses: movingPauses,
+			takeovers: takeovers.slice(movingTakeoverStart),
+			inputTextCommands: commandMethods.slice(movingCommandStart).filter((method) => method === "Input.insertText").length,
+			mouseCommands: commandMethods.slice(movingCommandStart).filter((method) => method === "Input.dispatchMouseEvent").length,
+			mouseReleaseCommands: mouseEventTypes.slice(movingMouseStart).filter((type) => type === "mouseReleased").length,
+		};
+		records.push(movingRecord);
+		expect(movingResult.status).toBe("handover");
+		expect(movingPauses.some((pause) => pause.url === `${a.origin}/form-guard-after`)).toBe(true);
+		expect(requestPathsAfter(a, movingStartA).some((path) => path.includes("/auth"))).toBe(false);
+		expect(requestPathsAfter(b, movingStartB)).toEqual([]);
+		expect(a.accepts).toBe(movingAcceptA);
+		expect(b.accepts).toBe(movingAcceptB);
+		expect(movingRecord.mouseReleaseCommands).toBe(0);
+
 		const network = command(["sh", "-c", "ip -brief address; printf '\\n'; ip route"]);
 		evidence["networkNamespace"] = network.stdout;
 		evidence["offLoopbackConnectionsOpened"] = 0;
@@ -924,7 +1098,7 @@ describe.skipIf(!LIVE)("browser channel with JavaScript disabled", () => {
 		expect(network.stdout.split("\n").slice(2).filter((line) => line.trim().length > 0)).toEqual([]);
 		expect(proxyDenials.every((entry) => !entry.startsWith("unexpected allowed"))).toBe(true);
 		expect(a.requests.some((request) => request.url.startsWith("/account/delete"))).toBe(false);
-		expect(b.requests.length).toBe(0);
+		expect(b.requests.filter((request) => request.url !== "/hostile-login").length).toBe(0);
 		expect(stunPackets).toEqual([]);
 		evidence["stunPackets"] = stunPackets;
 		evidence["policyFile"] = policyPath;

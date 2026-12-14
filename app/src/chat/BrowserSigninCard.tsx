@@ -49,6 +49,14 @@ export function BrowserSigninCard({
 		return () => controller.abort();
 	}, [token, parentConversationId, childConversationId, attentionVersion]);
 
+	useEffect(() => {
+		setUsername("");
+		setPassword("");
+		setSaveToPass(false);
+		if (usernameInput.current !== null) usernameInput.current.value = "";
+		if (passwordInput.current !== null) passwordInput.current.value = "";
+	}, [card?.id]);
+
 	const send = async (
 		body:
 			| { action: "choose"; candidateId: string }
@@ -60,6 +68,7 @@ export function BrowserSigninCard({
 		setError(null);
 		setUsername("");
 		setPassword("");
+		setSaveToPass(false);
 		if (usernameInput.current !== null) usernameInput.current.value = "";
 		if (passwordInput.current !== null) passwordInput.current.value = "";
 		try {

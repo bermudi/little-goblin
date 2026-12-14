@@ -74,6 +74,12 @@ async function mount(node: ReactNode, store = new LiveStore(null)) {
 		["HTMLTextAreaElement", win.HTMLTextAreaElement],
 		["HTMLFieldSetElement", win.HTMLFieldSetElement],
 		["HTMLFormElement", win.HTMLFormElement],
+		["Event", win.Event],
+		["MouseEvent", win.MouseEvent],
+		["KeyboardEvent", win.KeyboardEvent],
+		["CustomEvent", win.CustomEvent],
+		["requestAnimationFrame", win.requestAnimationFrame.bind(win)],
+		["cancelAnimationFrame", win.cancelAnimationFrame.bind(win)],
 	] as const) {
 		installed.push([name, Object.getOwnPropertyDescriptor(globalThis, name)]);
 		Reflect.set(globalThis, name, value);
@@ -134,4 +140,52 @@ test("a failed Pass save is shown on the card", async () => {
 	const text = container.querySelector(".browser-signin-card")?.textContent;
 	expect(text).toContain("Submitted. Goblin checks the page to see if the sign-in worked.");
 	expect(text).toContain("Saving to Proton Pass failed.");
+});
+
+test("the private form resets when the card request changes", async () => {
+	let current = card({ id: "request-a", pageOrigin: "https://a.test" });
+	const calls = serve(() => Response.json(current));
+	const store = await mount(renderSignin());
+	await settle(() => container.querySelector(".browser-signin-form") !== null);
+	const checkbox = () => container.querySelector<HTMLButtonElement>(".browser-signin-save [role='checkbox']");
+	const username = () => container.querySelector<HTMLInputElement>('.browser-signin-form input[name="username"]');
+	const password = () => container.querySelector<HTMLInputElement>('.browser-signin-form input[type="password"]');
+	expect(checkbox()?.getAttribute("aria-checked")).toBe("false");
+	await typeInto('.browser-signin-form input[name="username"]', "leftover-user");
+	await typeInto('.browser-signin-form input[type="password"]', "leftover-password");
+	await act(async () => checkbox()!.click());
+	expect(username()?.value).toBe("leftover-user");
+	expect(password()?.value).toBe("leftover-password");
+	expect(checkbox()?.getAttribute("aria-checked")).toBe("true");
+	current = card({ id: "request-b", pageOrigin: "https://b.test" });
+	await act(async () => {
+		store.update("attention", () => ({ items: [signinItem("request-b")], unavailable: [] }));
+	});
+	await settle(() => container.textContent?.includes("https://b.test") === true);
+	expect(calls.filter((call) => call.url.startsWith("/api/app/browser-signins/")).length).toBeGreaterThanOrEqual(2);
+	expect(username()?.value).toBe("");
+	expect(password()?.value).toBe("");
+	expect(checkbox()?.getAttribute("aria-checked")).toBe("false");
+});
+
+test("the private form resets after a submit", async () => {
+	const calls = serve((call) => Response.json(
+		call.method === "POST" ? card({ state: "submitted" }) : card(),
+	));
+	await mount(renderSignin());
+	await settle(() => container.querySelector(".browser-signin-form") !== null);
+	const checkbox = () => container.querySelector<HTMLButtonElement>(".browser-signin-save [role='checkbox']");
+	await typeInto('.browser-signin-form input[name="username"]', "leftover-user");
+	await typeInto('.browser-signin-form input[type="password"]', "leftover-password");
+	await act(async () => checkbox()!.click());
+	expect(checkbox()?.getAttribute("aria-checked")).toBe("true");
+	const form = container.querySelector(".browser-signin-form")!;
+	await act(async () => {
+		form.dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event);
+	});
+	await settle(() => calls.some((call) => call.method === "POST"));
+	await settle(() => container.textContent?.includes("Submitted. Goblin checks the page") === true);
+	expect(container.querySelector<HTMLInputElement>('.browser-signin-form input[name="username"]')?.value ?? "").toBe("");
+	expect(container.querySelector<HTMLInputElement>('.browser-signin-form input[type="password"]')?.value ?? "").toBe("");
+	expect(container.querySelector<HTMLButtonElement>(".browser-signin-save [role='checkbox']")?.getAttribute("aria-checked") ?? null).toBeNull();
 });

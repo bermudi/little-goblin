@@ -1,0 +1,596 @@
+import { describe, expect, test } from "bun:test";
+import { BrowserChannel, armRequestBound, decideRequest, fillAndSubmit, reviewForm, type BrowserTransport, type DocumentBound, type FormBinding } from "./browser-channel.ts";
+import { setLogFile, setLogWriter } from "./log.ts";
+import { z } from "zod";
+
+const pageUrl = "https://site.test/login";
+const origin = "https://site.test";
+const pageRequest: { method: string; url: string; resourceType: string; frame: "top" | "any" } = { method: "GET", url: pageUrl, resourceType: "Document", frame: "top" };
+const requestSchema = z.object({
+	id: z.number(),
+	method: z.string(),
+	params: z.record(z.string(), z.unknown()),
+	sessionId: z.string().optional(),
+});
+
+type Request = z.infer<typeof requestSchema>;
+
+function fakeTransport(
+	reply: (request: Request) => unknown = () => ({}),
+	onWrite?: (request: Request, emit: (value: unknown) => void) => void,
+): BrowserTransport & {
+	emit(value: unknown): void;
+	sent: Request[];
+	closeOutput(): void;
+} {
+	let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+	const sent: Request[] = [];
+	const stdout = new ReadableStream<Uint8Array>({
+		start(value) { controller = value; },
+	});
+	const emit = (value: unknown): void => {
+		controller?.enqueue(new TextEncoder().encode(`${JSON.stringify(value)}\0`));
+	};
+	return {
+		stdout,
+		sent,
+		emit,
+		closeOutput() { controller?.close(); },
+		write(data) {
+			const decoded = new TextDecoder().decode(data).replace(/\0$/, "");
+			const request = requestSchema.parse(JSON.parse(decoded));
+			sent.push(request);
+			onWrite?.(request, emit);
+			queueMicrotask(() => {
+				const result = reply(request);
+				const failure = z.object({ __error: z.string() }).safeParse(result);
+				if (failure.success) emit({ id: request.id, error: { code: -32000, message: failure.data.__error } });
+				else emit({ id: request.id, result });
+			});
+			return true;
+		},
+		close() { controller?.close(); },
+		exited: new Promise(() => {}),
+	};
+}
+
+type FormFixture = {
+	currentUrl?: string;
+	baseURL?: string;
+	loaderId?: string;
+	formAction?: string;
+	formTarget?: string;
+	formMethod?: string;
+	formEnctype?: string;
+	submitterAction?: string;
+	submitterTarget?: string;
+	baseTarget?: string;
+	hasSelect?: boolean;
+	submitMethod?: "GET" | "POST";
+	submitUrl?: string;
+	denyAfterFirstInsert?: boolean;
+	changeActionAfterFirstInsert?: string;
+	replacePasswordAfterReview?: boolean;
+	changeTargetAfterSecondInsert?: string;
+};
+
+function formTransport(fixture: FormFixture = {}): ReturnType<typeof fakeTransport> {
+	let insertCount = 0;
+	const reply = (request: Request): unknown => {
+		if (request.method === "Page.getFrameTree") {
+			return { frameTree: { frame: { id: "top-frame", loaderId: fixture.loaderId ?? "loader-1", url: fixture.currentUrl ?? pageUrl } } };
+		}
+		if (request.method === "DOM.getDocument") {
+			return { root: { nodeId: 1, nodeName: "#document", documentURL: fixture.currentUrl ?? pageUrl } };
+		}
+		if (request.method === "DOM.querySelectorAll") {
+			const selector = request.params["selector"];
+			if (selector === "form") return { nodeIds: [2] };
+			if (selector === "input, textarea, select, button") return { nodeIds: fixture.hasSelect ? [3, 4, 5, 8] : [3, 4, 5] };
+			if (selector === "base[target]") return { nodeIds: fixture.baseTarget === undefined ? [] : [6] };
+			if (selector === "input[form], textarea[form], select[form], button[form]") return { nodeIds: [] };
+			if (selector === ":disabled") return { nodeIds: [] };
+			return { nodeIds: [] };
+		}
+		if (request.method === "DOM.describeNode") {
+			const backendNodeId = request.params["backendNodeId"];
+			const nodeId = request.params["nodeId"] ?? (
+				backendNodeId === 102 ? 2
+					: backendNodeId === 103 ? 3
+						: backendNodeId === 104 ? 4
+							: backendNodeId === 105 ? 5
+								: backendNodeId === 108 ? 8
+									: undefined
+			);
+			if (nodeId === 1) {
+				return { node: { nodeId: 1, nodeName: "#document", baseURL: fixture.baseURL ?? pageUrl } };
+			}
+			if (nodeId === 2) {
+				if (fixture.changeTargetAfterSecondInsert && insertCount >= 2) fixture.formTarget = fixture.changeTargetAfterSecondInsert;
+				const attributes = [
+					"id", "login",
+					"action", fixture.formAction ?? "/auth",
+					...(fixture.formTarget === undefined ? [] : ["target", fixture.formTarget]),
+					...(fixture.formMethod === undefined ? [] : ["method", fixture.formMethod]),
+					...(fixture.formEnctype === undefined ? [] : ["enctype", fixture.formEnctype]),
+				];
+				return {
+					node: {
+						nodeId: 2,
+						backendNodeId: 102,
+						nodeName: "FORM",
+						localName: "form",
+						attributes,
+					},
+				};
+			}
+			if (nodeId === 3) {
+				return { node: { nodeId: 3, backendNodeId: 103, nodeName: "INPUT", localName: "input", attributes: ["name", "user", "type", "text"] } };
+			}
+			if (nodeId === 4) {
+				return {
+					node: {
+						nodeId: 4,
+						backendNodeId: fixture.replacePasswordAfterReview ? 204 : 104,
+						nodeName: "INPUT",
+						localName: "input",
+						attributes: ["name", "password", "type", "password"],
+					},
+				};
+			}
+			if (nodeId === 5) {
+				return {
+					node: {
+						nodeId: 5,
+						backendNodeId: 105,
+						nodeName: "BUTTON",
+						localName: "button",
+						attributes: [
+							"id", "submit",
+							"type", "submit",
+							...(fixture.submitterAction === undefined ? [] : ["formaction", fixture.submitterAction]),
+							...(fixture.submitterTarget === undefined ? [] : ["formtarget", fixture.submitterTarget]),
+						],
+					},
+				};
+			}
+			if (nodeId === 6) return { node: { nodeId: 6, nodeName: "BASE", localName: "base", attributes: ["target", fixture.baseTarget ?? ""] } };
+			if (nodeId === 8) return { node: { nodeId: 8, backendNodeId: 108, nodeName: "SELECT", localName: "select", attributes: ["name", "region"] } };
+		}
+		return {};
+	};
+	const peer = fakeTransport(reply, (request, emit) => {
+			if (request.method === "Input.insertText") {
+				insertCount++;
+			if (insertCount === 1 && fixture.changeActionAfterFirstInsert !== undefined) {
+				fixture.formAction = fixture.changeActionAfterFirstInsert;
+			}
+			if (insertCount === 1 && fixture.denyAfterFirstInsert) {
+				emit({
+					method: "Fetch.requestPaused",
+					sessionId: "page-session",
+					params: {
+						requestId: "denied-between-fields",
+						request: { url: "https://other.test/leak", method: "GET" },
+						resourceType: "Document",
+						frameId: "top-frame",
+					},
+				});
+			}
+		}
+		if (request.method === "Input.dispatchKeyEvent" &&
+			request.params["type"] === "keyDown" &&
+			request.params["key"] === "Enter" &&
+			fixture.submitUrl !== undefined) {
+			emit({
+				method: "Fetch.requestPaused",
+				sessionId: "page-session",
+				params: {
+					requestId: "form-submission",
+					request: { url: fixture.submitUrl, method: fixture.submitMethod ?? "POST" },
+					resourceType: "Document",
+					frameId: "top-frame",
+				},
+			});
+		}
+	});
+	return peer;
+}
+
+async function armFormPage(
+	channel: BrowserChannel,
+	peer: ReturnType<typeof fakeTransport>,
+	takeovers: unknown[] = [],
+): Promise<ReturnType<typeof armRequestBound>> {
+	const bound = armRequestBound(channel, {
+		exact: [{ method: "GET", url: pageUrl, frame: "top" }],
+	}, (event) => takeovers.push(event), [{
+		sessionId: "page-session",
+		targetType: "page",
+		topFrameId: "top-frame",
+	}]);
+	await Bun.sleep(0);
+	expect(peer.sent.some((request) => request.method === "Target.setAutoAttach")).toBe(true);
+	return bound;
+}
+
+async function reviewPage(
+	channel: BrowserChannel,
+	bound: ReturnType<typeof armRequestBound>,
+	documentUrl = pageUrl,
+	allowedOrigin = origin,
+): Promise<FormBinding> {
+	const reviewed = await reviewForm(channel, "page-session", {
+		documentUrl,
+		allowedOrigin,
+		usernameField: "user",
+		passwordField: "password",
+		requestBound: bound,
+	});
+	if (reviewed.status !== "reviewed") throw new Error(`form review failed: ${reviewed.reason}`);
+	return reviewed.binding;
+}
+
+const values = { username: "test-user", password: "test-password" };
+
+describe("decideRequest", () => {
+	test("requires every active document bound", () => {
+		const cases: Array<{ name: string; request: typeof pageRequest; bound: DocumentBound; allow: boolean }> = [
+			{ name: "exact step before sign-in", request: pageRequest, bound: { exact: [{ method: "GET", url: pageUrl, frame: "top" }] }, allow: true },
+			{ name: "step bound with matching origin", request: pageRequest, bound: { allowedOrigin: origin, exact: [{ method: "GET", url: pageUrl, frame: "top" }] }, allow: true },
+			{ name: "same-origin redirect outside exact step", request: { ...pageRequest, url: "https://site.test/redirected" }, bound: { allowedOrigin: origin, exact: [{ method: "GET", url: pageUrl, frame: "top" }] }, allow: false },
+			{ name: "exact URL on another origin", request: { ...pageRequest, url: "https://other.test/login" }, bound: { allowedOrigin: origin, exact: [{ method: "GET", url: "https://other.test/login", frame: "top" }] }, allow: false },
+			{ name: "reviewed origin after sign-in", request: { ...pageRequest, url: "https://site.test/next" }, bound: { allowedOrigin: origin }, allow: true },
+			{ name: "POST on reviewed origin", request: { ...pageRequest, method: "POST", url: "https://site.test/auth" }, bound: { allowedOrigin: origin }, allow: true },
+			{ name: "off-origin after sign-in", request: { ...pageRequest, url: "https://other.test/login" }, bound: { allowedOrigin: origin }, allow: false },
+			{ name: "no active bound", request: pageRequest, bound: {}, allow: false },
+			{ name: "wrong exact frame", request: { ...pageRequest, frame: "any" }, bound: { exact: [{ method: "GET", url: pageUrl, frame: "top" }] }, allow: false },
+		];
+		for (const item of cases) expect(decideRequest(item.request, item.bound).allow, item.name).toBe(item.allow);
+	});
+});
+
+describe("BrowserChannel", () => {
+	test("frames NUL-terminated messages and resolves responses", async () => {
+		const peer = fakeTransport();
+		const channel = new BrowserChannel(peer);
+		expect(await channel.send("Runtime.enable")).toEqual({});
+		expect(peer.sent[0]?.method).toBe("Runtime.enable");
+		channel.close();
+	});
+
+	test("fails closed when a CDP message exceeds 32 MiB", async () => {
+		const oversized = new Uint8Array(32 * 1024 * 1024 + 1).fill(65);
+		oversized[oversized.length - 1] = 0;
+		const stdout = new ReadableStream<Uint8Array>({
+			start(controller) { controller.enqueue(oversized); },
+		});
+		const channel = new BrowserChannel({
+			stdout,
+			write() { return true; },
+			close() {},
+			exited: new Promise(() => {}),
+		});
+		await Bun.sleep(0);
+		await expect(channel.send("Runtime.enable")).rejects.toThrow("browser channel is closed");
+	});
+
+	test("pauses only documents and resumes attached worker targets", async () => {
+		const peer = fakeTransport((request) => request.method === "Page.getFrameTree"
+			? { frameTree: { frame: { id: "top-frame", loaderId: "loader-1", url: pageUrl } } }
+			: {});
+		const channel = new BrowserChannel(peer);
+		const takeovers: unknown[] = [];
+		const guard = armRequestBound(channel, { exact: [{ method: "GET", url: pageUrl, frame: "top" }] }, (event) => takeovers.push(event));
+		await Bun.sleep(0);
+		peer.emit({
+			method: "Target.attachedToTarget",
+			params: { sessionId: "page-session", targetInfo: { type: "page", targetId: "page-target", url: pageUrl } },
+		});
+		await Bun.sleep(0);
+		await Bun.sleep(0);
+		const enable = peer.sent.find((request) => request.method === "Fetch.enable");
+		expect(enable?.params).toEqual({
+			patterns: [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" }],
+		});
+		expect(peer.sent.some((request) => request.method === "Emulation.setScriptExecutionDisabled")).toBe(false);
+		peer.emit({
+			method: "Target.attachedToTarget",
+			params: { sessionId: "worker-session", targetInfo: { type: "service_worker", targetId: "worker-target", url: "https://site.test/sw.js" } },
+		});
+		await Bun.sleep(0);
+		await Bun.sleep(0);
+		expect(peer.sent.some((request) => request.method === "Runtime.runIfWaitingForDebugger" && request.sessionId === "worker-session")).toBe(true);
+		expect(takeovers).toEqual([]);
+		guard.close();
+		channel.close();
+	});
+
+	test("denies stale-session document events and releases them", async () => {
+		const peer = fakeTransport();
+		const channel = new BrowserChannel(peer);
+		const takeovers: unknown[] = [];
+		const guard = armRequestBound(channel, { allowedOrigin: origin }, (event) => takeovers.push(event), [{
+			sessionId: "current-session",
+			targetType: "page",
+			topFrameId: "top-frame",
+		}]);
+		peer.emit({
+			method: "Fetch.requestPaused",
+			sessionId: "previous-controller-session",
+			params: {
+				requestId: "old-session-request",
+				request: { url: pageUrl, method: "GET" },
+				resourceType: "Document",
+				frameId: "top-frame",
+			},
+		});
+		await Bun.sleep(0);
+		expect(peer.sent.filter((request) => request.method === "Fetch.failRequest").map((request) => request.params)).toEqual([
+			{ requestId: "old-session-request", errorReason: "BlockedByClient" },
+		]);
+		expect(peer.sent.filter((request) => request.method === "Fetch.continueRequest")).toHaveLength(0);
+		expect(takeovers).toContainEqual({
+			origin,
+			method: "GET",
+			resourceType: "Document",
+			reason: "browser channel is unarmed",
+		});
+		guard.close();
+		channel.close();
+	});
+
+	test("continues iframe documents without applying the top-frame pin", async () => {
+		const peer = fakeTransport((request) => request.method === "Page.getFrameTree"
+			? { frameTree: { frame: { id: "top-frame", loaderId: "loader-1", url: pageUrl } } }
+			: {});
+		const channel = new BrowserChannel(peer);
+		const takeovers: unknown[] = [];
+		const guard = armRequestBound(channel, { allowedOrigin: origin }, (event) => takeovers.push(event));
+		peer.emit({
+			method: "Target.attachedToTarget",
+			params: { sessionId: "page-session", targetInfo: { type: "page", targetId: "page-target", url: pageUrl } },
+		});
+		await Bun.sleep(0);
+		await Bun.sleep(0);
+		peer.emit({
+			method: "Fetch.requestPaused",
+			sessionId: "page-session",
+			params: {
+				requestId: "iframe-document",
+				request: { url: "https://other.test/captcha", method: "GET" },
+				resourceType: "Document",
+				frameId: "child-frame",
+			},
+		});
+		await Bun.sleep(0);
+		expect(peer.sent.filter((request) => request.method === "Fetch.continueRequest").map((request) => request.params)).toEqual([{ requestId: "iframe-document" }]);
+		expect(peer.sent.filter((request) => request.method === "Fetch.failRequest")).toHaveLength(0);
+		expect(takeovers).toEqual([]);
+		expect(guard.isActive()).toBe(true);
+		guard.close();
+		channel.close();
+	});
+
+	test("consumes an exact entry before acknowledging a duplicate document", async () => {
+		let duplicateSent = false;
+		const peer = fakeTransport(() => ({}), (request, emit) => {
+			if (request.method === "Fetch.continueRequest" && !duplicateSent) {
+				duplicateSent = true;
+				emit({
+					method: "Fetch.requestPaused",
+					sessionId: "page-session",
+					params: {
+						requestId: "duplicate-document",
+						request: { url: pageUrl, method: "GET" },
+						resourceType: "Document",
+						frameId: "top-frame",
+					},
+				});
+			}
+		});
+		const channel = new BrowserChannel(peer);
+		const guard = armRequestBound(channel, { exact: [{ method: "GET", url: pageUrl, frame: "top" }] }, () => {}, [{
+			sessionId: "page-session",
+			targetType: "page",
+			topFrameId: "top-frame",
+		}]);
+		peer.emit({
+			method: "Fetch.requestPaused",
+			sessionId: "page-session",
+			params: {
+				requestId: "first-document",
+				request: { url: pageUrl, method: "GET" },
+				resourceType: "Document",
+				frameId: "top-frame",
+			},
+		});
+		await Bun.sleep(0);
+		expect(peer.sent.filter((request) => request.method === "Fetch.continueRequest")).toHaveLength(1);
+		expect(peer.sent.filter((request) => request.method === "Fetch.failRequest")).toHaveLength(1);
+		guard.close();
+		channel.close();
+	});
+
+	test("hands over before filling for an off-origin effective action", async () => {
+		const peer = formTransport({ formAction: "https://other.test/auth" });
+		const channel = new BrowserChannel(peer);
+		const guard = await armFormPage(channel, peer);
+		const result = await reviewForm(channel, "page-session", {
+			documentUrl: pageUrl,
+			allowedOrigin: origin,
+			usernameField: "user",
+			passwordField: "password",
+			requestBound: guard,
+		});
+		expect(result.status).toBe("handover");
+		expect(peer.sent.filter((request) => request.method === "Input.insertText")).toHaveLength(0);
+		guard.close();
+		channel.close();
+	});
+
+	test("hands over for non-top submission targets during review", async () => {
+		const peer = formTransport({ formTarget: "sink" });
+		const channel = new BrowserChannel(peer);
+		const guard = await armFormPage(channel, peer);
+		const reviewed = await reviewForm(channel, "page-session", {
+			documentUrl: pageUrl,
+			allowedOrigin: origin,
+			usernameField: "user",
+			passwordField: "password",
+			requestBound: guard,
+		});
+		expect(reviewed.status).toBe("handover");
+		expect(peer.sent.filter((request) => request.method === "Input.insertText")).toHaveLength(0);
+		guard.close();
+		channel.close();
+	});
+
+	test("rechecks the submission target before pressing Enter", async () => {
+		const peer = formTransport({ changeTargetAfterSecondInsert: "sink" });
+		const channel = new BrowserChannel(peer);
+		const guard = await armFormPage(channel, peer);
+		const binding = await reviewPage(channel, guard);
+		const result = await fillAndSubmit(channel, "page-session", binding, values);
+		expect(result.status).toBe("handover");
+		expect(peer.sent.filter((request) => request.method === "Input.insertText")).toHaveLength(2);
+		expect(peer.sent.filter((request) => request.method === "Input.dispatchKeyEvent" && request.params["key"] === "Enter")).toHaveLength(0);
+		guard.close();
+		channel.close();
+	});
+
+	test("resolves base URL and submitter formaction before setting the origin pin", async () => {
+		const peer = formTransport({
+			baseURL: "https://site.test/account/forms/",
+			formAction: "submit",
+			submitterAction: "../auth",
+		});
+		const channel = new BrowserChannel(peer);
+		const guard = await armFormPage(channel, peer);
+		const binding = await reviewPage(channel, guard);
+		expect(binding.baseURL).toBe("https://site.test/account/forms/");
+		expect(binding.actionUrl).toBe("https://site.test/account/auth");
+		expect(binding.allowedOrigin).toBe(origin);
+		guard.close();
+		channel.close();
+	});
+
+	test("accepts a select and GET multipart form, then submits with Enter", async () => {
+		const peer = formTransport({
+			hasSelect: true,
+			formMethod: "get",
+			formEnctype: "multipart/form-data",
+			submitMethod: "GET",
+			submitUrl: "https://site.test/auth?user=test-user",
+		});
+		const channel = new BrowserChannel(peer);
+		const guard = await armFormPage(channel, peer);
+		const binding = await reviewPage(channel, guard);
+		const result = await fillAndSubmit(channel, "page-session", binding, values);
+		expect(result).toEqual({ status: "submitted" });
+		expect(peer.sent.filter((request) => request.method === "Input.insertText").map((request) => request.params["text"])).toEqual([
+			values.username,
+			values.password,
+		]);
+		expect(peer.sent.filter((request) => request.method === "Fetch.continueRequest")).toHaveLength(1);
+		expect(peer.sent.filter((request) => request.method === "Input.dispatchKeyEvent").map((request) => request.params["type"])).toContain("char");
+		expect(peer.sent.filter((request) => request.method === "Input.dispatchMouseEvent")).toHaveLength(0);
+		expect(guard.isActive()).toBe(true);
+		guard.close();
+		channel.close();
+	});
+
+	test("same-URL replacement and swapped form identities hand over before insertion", async () => {
+		for (const change of [
+			(fixture: FormFixture) => { fixture.loaderId = "loader-replaced"; },
+			(fixture: FormFixture) => { fixture.replacePasswordAfterReview = true; },
+		]) {
+			const fixture: FormFixture = {};
+			const peer = formTransport(fixture);
+			const channel = new BrowserChannel(peer);
+			const guard = await armFormPage(channel, peer);
+			const binding = await reviewPage(channel, guard);
+			change(fixture);
+			const result = await fillAndSubmit(channel, "page-session", binding, values);
+			expect(result.status).toBe("handover");
+			expect(peer.sent.filter((request) => request.method === "Input.insertText")).toHaveLength(0);
+			guard.close();
+			channel.close();
+		}
+	});
+
+	test("form action mutation after review and denial between fields stop credential entry", async () => {
+		for (const fixture of [
+			{ changeActionAfterFirstInsert: "https://other.test/auth" },
+			{ denyAfterFirstInsert: true },
+		]) {
+			const peer = formTransport(fixture);
+			const channel = new BrowserChannel(peer);
+			const guard = await armFormPage(channel, peer);
+			const binding = await reviewPage(channel, guard);
+			const result = await fillAndSubmit(channel, "page-session", binding, values);
+			expect(result.status).toBe("handover");
+			expect(peer.sent.filter((request) => request.method === "Input.insertText").map((request) => request.params["text"])).toEqual([
+				values.username,
+			]);
+			expect(peer.sent.filter((request) => request.method === "Input.dispatchKeyEvent" && request.params["key"] === "Enter")).toHaveLength(0);
+			guard.close();
+			channel.close();
+		}
+	});
+
+	test("an off-origin document request during Enter disarms the reviewed origin", async () => {
+		const peer = formTransport({ submitUrl: "https://other.test/auth", submitMethod: "POST" });
+		const channel = new BrowserChannel(peer);
+		const guard = await armFormPage(channel, peer);
+		const binding = await reviewPage(channel, guard);
+		const result = await fillAndSubmit(channel, "page-session", binding, values);
+		expect(result.status).toBe("handover");
+		expect(peer.sent.filter((request) => request.method === "Fetch.failRequest")).toHaveLength(1);
+		expect(guard.isActive()).toBe(false);
+		guard.close();
+		channel.close();
+	});
+
+	test("refuses non-loopback cleartext document and action URLs", async () => {
+		for (const fixture of [
+			{ currentUrl: "http://site.test/login", baseURL: "http://site.test/login" },
+			{ formAction: "http://other.test/auth" },
+		]) {
+			const peer = formTransport(fixture);
+			const channel = new BrowserChannel(peer);
+			const guard = await armFormPage(channel, peer);
+			const result = await reviewForm(channel, "page-session", {
+				documentUrl: fixture.currentUrl ?? pageUrl,
+				allowedOrigin: fixture.currentUrl ? "http://site.test" : origin,
+				usernameField: "user",
+				passwordField: "password",
+				requestBound: guard,
+			});
+			expect(result.status).toBe("handover");
+			guard.close();
+			channel.close();
+		}
+	});
+
+	test("scrubs credential-bearing protocol errors from logs", async () => {
+		const logs: unknown[] = [];
+		setLogWriter((record) => logs.push(record));
+		setLogFile(null);
+		try {
+			const peer = formTransport();
+			const channel = new BrowserChannel(peer);
+			const guard = await armFormPage(channel, peer);
+			const binding = await reviewPage(channel, guard);
+			const result = await fillAndSubmit(channel, "page-session", binding, values);
+			expect(result.status).toBe("submitted");
+			expect(JSON.stringify(logs)).not.toContain(values.username);
+			expect(JSON.stringify(logs)).not.toContain(values.password);
+			guard.close();
+			channel.close();
+		} finally {
+			setLogWriter(null);
+			setLogFile(null);
+		}
+	});
+});

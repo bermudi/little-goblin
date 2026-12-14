@@ -110,7 +110,7 @@ function startFixture(which: "A" | "B"): Fixture {
 			if (which === "B") return new Response("", { headers: { "Content-Type": "image/png" } });
 			const pixel = `<img src="${serverB?.origin ?? ""}/pixel.png">`;
 			if (url.pathname === "/login") {
-				return html(`<form method="post" action="/auth"><input name="user" type="text"><input name="password" type="password"><button type="submit">Sign in</button></form>${pixel}`);
+				return html(`<form method="post" action="/auth${url.search}"><input name="user" type="text"><input name="password" type="password"><button type="submit">Sign in</button></form>${pixel}`);
 			}
 			if (url.pathname === "/fetch-login") {
 				return html(`<form id="login"><input name="user"><input name="password" type="password"><button>Sign in</button></form><p id="status"></p>${pixel}<script>document.querySelector("form").addEventListener("submit",async e=>{e.preventDefault();const r=await fetch("/auth",{method:"POST",body:new URLSearchParams(new FormData(e.currentTarget))});document.querySelector("#status").textContent=r.ok?"signed in":"refused"})</script>`);
@@ -122,7 +122,17 @@ function startFixture(which: "A" | "B"): Fixture {
 				if (user === logins.totp.username) {
 					return html('<form method="post" action="/otp"><input name="code" type="text"><button type="submit">Verify</button></form>');
 				}
-				return html('<p id="status">signed in</p>');
+				const variant = url.searchParams.get("variant");
+				const page = variant === "echo"
+					? `<p id="status">signed in</p><p>Your password is ${form.get("password") ?? ""}</p>`
+					: variant === "canvas"
+						? '<p id="status">signed in</p><canvas width="10" height="10"></canvas>'
+						: variant === "keep"
+							? `<p id="status">signed in</p><form><input name="account" value="${user}"></form>`
+							: '<p id="status">signed in</p><script>localStorage.setItem("goblin-live","stored")</script>';
+				return new Response(`<!doctype html><head><link rel="icon" href="data:,"><title>fixture</title></head>${page}`, {
+					headers: { "Content-Type": "text/html", "Set-Cookie": "goblin-live-session=throwaway; Path=/" },
+				});
 			}
 			if (url.pathname === "/otp" && request.method === "POST") {
 				return new URLSearchParams(body).get("code") === totpCode ? html('<p id="status">signed in</p>') : html("<p>refused</p>", 401);
@@ -529,6 +539,7 @@ beforeAll(async () => {
 		pass: makeTaskPass(passState),
 		shareId: () => shareId,
 		now: () => new Date(),
+		browser: () => connectChannel(),
 		connect: async (container, options) => {
 			const review = await connectAndReviewSigninPage(container, { ...options, connect: () => connectChannel() });
 			if (review.kind === "ready") lastPage = review.page;
@@ -648,6 +659,87 @@ describe.skipIf(!LIVE)("browser sign-in card, end to end in a contained Chromium
 		expect((await result).outcome).toBe("handover");
 		expect(argvLog().slice(argvBefore)).toEqual([]);
 		expect(postsTo("/auth", start)).toEqual([]);
+	});
+
+	test("after a fill, captures stay off until the page is clean, and the check runs before every capture", async () => {
+		const gate = async (): Promise<string> => {
+			const checked = await currentService().captureGate(childId, desktopName);
+			return checked.ok ? "ok" : checked.reason;
+		};
+		const signIn = async (path: string): Promise<void> => {
+			const { card, result } = await openCard(path);
+			await route(card.id, { action: "choose", candidateId: candidateId(card, logins.plain.title) });
+			expect((await result).outcome).toBe("signed-in");
+			await waitFor(`signed-in page ${path}`, async () => {
+				const probe = connectChannel();
+				try {
+					const pages = await pageTargets(probe);
+					return pages.some((target) => target.url.includes("/auth")) ? true : undefined;
+				} finally {
+					await closeChannel(probe);
+				}
+			});
+		};
+		const rows: Array<{ page: string; gate: string }> = [];
+		await signIn("/login?variant=echo");
+		rows.push({ page: "password shown in page text", gate: await gate() });
+		await signIn("/login?variant=canvas");
+		rows.push({ page: "canvas", gate: await gate() });
+		await signIn("/login?variant=keep");
+		rows.push({ page: "filled username still in a field", gate: await gate() });
+		await signIn("/login");
+		rows.push({ page: "clean signed-in page", gate: await gate() });
+		const probe = connectChannel();
+		const signedIn = (await pageTargets(probe)).find((target) => target.url.includes("/auth"));
+		if (signedIn === undefined) throw new Error("signed-in page is missing");
+		const { sessionId } = attachResult.parse(await probe.send("Target.attachToTarget", { targetId: signedIn.targetId, flatten: true }));
+		await probe.send("Runtime.evaluate", { expression: `document.body.append(${JSON.stringify(logins.plain.password)})` }, sessionId);
+		await probe.send("Target.detachFromTarget", { sessionId });
+		await closeChannel(probe);
+		rows.push({ page: "clean page later shows the password", gate: await gate() });
+		const fetched = await openCard("/fetch-login");
+		await route(fetched.card.id, { action: "choose", candidateId: candidateId(fetched.card, logins.fetch.title) });
+		expect((await fetched.result).outcome).toBe("signed-in");
+		rows.push({ page: "fetch() sign-in stays on the form document", gate: await gate() });
+		expect(rows.map((row) => row.gate.includes("captures are off") ? row.gate.replace(/^captures are off until the page is clear: /, "").replace(/\. Ask the operator to take over\.$/, "") : row.gate)).toEqual([
+			"page text still shows a filled secret",
+			"the page draws on a canvas the check cannot read",
+			"a form field still holds a filled value",
+			"ok",
+			"page text still shows a filled secret",
+			"the page has not left the sign-in document",
+		]);
+		expect((await currentService().captureGate("app/another-child", desktopName)).ok).toBe(false);
+	});
+
+	test("the session ends with the task: tabs, cookies and site storage are cleared, then other tasks may claim", async () => {
+		await openCard("/login").then(async ({ card, result }) => {
+			await route(card.id, { action: "choose", candidateId: candidateId(card, logins.plain.title) });
+			expect((await result).outcome).toBe("signed-in");
+		});
+		const before = connectChannel();
+		const cookiesBefore = z.object({ cookies: z.array(z.unknown()) }).parse(await before.send("Storage.getCookies", {})).cookies.length;
+		await closeChannel(before);
+		expect(cookiesBefore).toBeGreaterThan(0);
+		await expect(currentService().claimGuard(desktopName, { kind: "conversation", id: childId })).resolves.toBeUndefined();
+		await currentService().endTask(childId, desktopName);
+		const after = connectChannel();
+		const cookiesAfter = z.object({ cookies: z.array(z.unknown()) }).parse(await after.send("Storage.getCookies", {})).cookies.length;
+		const pagesAfter = (await pageTargets(after)).map((target) => target.url);
+		await closeChannel(after);
+		const holds = db?.query("SELECT COUNT(*) AS n FROM browser_signin_holds").get() as { n: number } | null;
+		expect({ cookiesAfter, pagesAfter, holds: holds?.n }).toEqual({ cookiesAfter: 0, pagesAfter: ["about:blank"], holds: 0 });
+		await openPage(`${fixture("A").origin}/after-clear`);
+		const check = connectChannel();
+		const page = (await pageTargets(check)).find((target) => target.url.endsWith("/after-clear"));
+		if (page === undefined) throw new Error("after-clear page is missing");
+		const { sessionId } = attachResult.parse(await check.send("Target.attachToTarget", { targetId: page.targetId, flatten: true }));
+		const stored = evaluateResult.parse(await check.send("Runtime.evaluate", { expression: "localStorage.getItem('goblin-live')", returnByValue: true }, sessionId));
+		await check.send("Target.detachFromTarget", { sessionId });
+		await closeChannel(check);
+		expect(stored.result.value).toBeNull();
+		await expect(currentService().claimGuard(desktopName, { kind: "conversation", id: "app/another-child" })).resolves.toBeUndefined();
+		expect((await currentService().captureGate(childId, desktopName)).ok).toBe(true);
 	});
 
 	test("no secret reaches model results, HTTP responses, logs, the database, or any process argv", async () => {

@@ -49,6 +49,7 @@ import { makeAsks } from "./asks.ts";
 import { makeTaskPass } from "./task-pass.ts";
 import { makeTaskSecrets } from "./task-secrets.ts";
 import { makeBrowserSignins } from "./browser-signins.ts";
+import type { BrowserSignins } from "./browser-signins.ts";
 import { makeHandovers } from "./handovers.ts";
 import { makeWatchObserver } from "./watch-observer.ts";
 import { startDelegationLifecycle } from "./delegation-watcher.ts";
@@ -542,6 +543,7 @@ async function boot() {
 	// the agent-children engine — a computer child's settlement
 	// releases its leases through it, boot recovery included. Boot-frozen
 	// like delegation: pool limits are one snapshot.
+	const signinGuards: Partial<Pick<BrowserSignins, "claimGuard" | "endTask">> = {};
 	const desktopsBoot = config.desktops;
 	const desktops =
 		desktopsBoot !== undefined
@@ -549,6 +551,7 @@ async function boot() {
 					podman,
 					store: openDesktops(paths.db()),
 					config: () => desktopsBoot,
+					claimGuard: async (name, holder) => await signinGuards.claimGuard?.(name, holder),
 				})
 			: null;
 
@@ -565,6 +568,7 @@ async function boot() {
 		maxRunning: () => configRef.current.agents?.maxRunning ?? 3,
 		now: wallClock,
 		desktops: () => desktops,
+		beforeLeaseRelease: async (child, desktop) => await signinGuards.endTask?.(child, desktop),
 	});
 
 	// The delegation lifecycle wakes through the shared wakeDeps — its
@@ -609,6 +613,10 @@ async function boot() {
 				shareId: () => configRef.current.taskSecretVaultShareId,
 				now: wallClock,
 			});
+	if (browserSignins !== undefined) {
+		signinGuards.claimGuard = browserSignins.claimGuard;
+		signinGuards.endTask = browserSignins.endTask;
+	}
 	const makeTurnTools = makeTurnToolsFactory({
 		now: wallClock,
 		configRef,

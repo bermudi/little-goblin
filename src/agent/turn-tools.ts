@@ -95,7 +95,7 @@ export interface TurnToolsDeps {
 	posts: Pick<Posts, "add">;
 	asks: Pick<Asks, "open" | "listOpen" | "close">;
 	taskSecrets?: Pick<TaskSecrets, "open">;
-	browserSignins?: Pick<BrowserSignins, "request">;
+	browserSignins?: Pick<BrowserSignins, "request" | "captureGate">;
 	handovers?: Handovers;
 	github: GitHub;
 	agents: AgentChildren | null;

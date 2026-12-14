@@ -108,12 +108,37 @@ describe("computer tools", () => {
 				async request() {
 					return { requestId: "4f49a81f-43c7-4d79-9d8e-88c6db13ccf8", outcome: "signed-in" };
 				},
+				async captureGate() { return { ok: true }; },
 			},
 		});
 		expect(await exec(tools.request_login, {})).toEqual({
 			requestId: "4f49a81f-43c7-4d79-9d8e-88c6db13ccf8",
 			outcome: "signed-in",
 		});
+	});
+
+	test("a refused sign-in check stops inspect and screenshot before any capture", async () => {
+		const { desktops, calls } = stubDesktops();
+		const gated: string[] = [];
+		const tools = computerTools({
+			...deps(desktops),
+			screenshots: true,
+			browserSignins: {
+				async request() {
+					return { requestId: "4f49a81f-43c7-4d79-9d8e-88c6db13ccf8", outcome: "signed-in" };
+				},
+				async captureGate(conversation, desktop) {
+					gated.push(`${conversation}:${desktop}`);
+					return { ok: false, reason: "captures are off until the page is clear: a form field still holds a filled value. Ask the operator to take over." };
+				},
+			},
+		});
+		const inspected = await exec(tools.inspect, {}) as Record<string, unknown>;
+		const shot = await exec(tools.screenshot, {});
+		expect(inspected["error"]).toContain("captures are off");
+		expect(JSON.stringify(shot)).toContain("captures are off");
+		expect(calls.map((c) => c.method)).toEqual(["claim", "claim"]);
+		expect(gated).toHaveLength(2);
 	});
 
 	test("act binds the observation id and the conversation holder; rejects unknown tools", async () => {

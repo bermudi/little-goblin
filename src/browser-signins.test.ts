@@ -166,6 +166,7 @@ function rig(currentUrl: () => string) {
 		shareId: () => undefined,
 		now: () => new Date("2026-12-14T00:00:00.000Z"),
 		connect: async () => ({ kind: "ready", page: page(channel) }),
+		browser: () => { throw new Error("no desktop browser in this test"); },
 	});
 	return { db, service, calls, channel, pass };
 }
@@ -216,4 +217,25 @@ test("a crash during filling becomes uncertain on restart and cannot be retried"
 	app.channel.close();
 	app.db.close();
 	void resultPromise;
+});
+
+test("a sign-in hold survives a restart: captures stay off, other tasks cannot claim, and a failed clear keeps it", async () => {
+	const app = rig(() => documentUrl);
+	app.db.run(`INSERT INTO browser_signin_holds (desktop, child_conversation_id, target_id, loader_id, origins_json, created_at)
+		VALUES ('desk-1017', ?, 'target-1', 'loader-1', '["https://accounts.example.test"]', '2026-12-14T00:00:00.000Z')`, [childId]);
+	const own = await app.service.captureGate(childId, "desk-1017");
+	expect(own.ok).toBe(false);
+	expect(own.ok ? "" : own.reason).toContain("the filled values are no longer known");
+	const other = await app.service.captureGate("app/child-other", "desk-1017");
+	expect(other.ok ? "" : other.reason).toContain("another task's sign-in session");
+	expect((await app.service.captureGate(childId, "desk-free")).ok).toBe(true);
+	await app.service.claimGuard("desk-1017", { kind: "operator" });
+	await app.service.claimGuard("desk-1017", { kind: "conversation", id: childId });
+	await expect(app.service.claimGuard("desk-1017", { kind: "conversation", id: "app/child-other" }))
+		.rejects.toThrow(/still holds a sign-in session/);
+	await app.service.endTask(childId, "desk-1017");
+	const kept = app.db.query("SELECT COUNT(*) AS n FROM browser_signin_holds WHERE desktop = 'desk-1017'").get() as { n: number };
+	expect(kept.n).toBe(1);
+	app.channel.close();
+	app.db.close();
 });

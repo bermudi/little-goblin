@@ -180,6 +180,26 @@ function recordServerRequest(which: "A" | "B", requests: SeenRequest[], request:
 			return new Response("signed in", { headers: { "Content-Type": "text/plain" } });
 		}
 		if (which === "A" && url.pathname === "/redirect") return Response.redirect(`${serverB?.origin}/redirected`, 302);
+		if (which === "A" && url.pathname === "/slow-launch") {
+			const encoder = new TextEncoder();
+			return new Response(new ReadableStream<Uint8Array>({
+				async start(controller) {
+					controller.enqueue(encoder.encode("<!doctype html><title>slow launch</title><p>first</p>"));
+					await sleep(1200);
+					controller.enqueue(encoder.encode("<p>rest</p>"));
+					controller.close();
+				},
+			}), { headers: { "Content-Type": "text/html" } });
+		}
+		if (which === "A" && url.pathname === "/launch-meta") {
+			return new Response(`<!doctype html><head><meta http-equiv="refresh" content="0;url=${serverB?.origin}/meta-after-launch"></head><title>meta</title>`, { headers: { "Content-Type": "text/html" } });
+		}
+		if (which === "A" && url.pathname === "/launch-script") {
+			return new Response(`<!doctype html><title>script</title><script>location.href=${JSON.stringify(`${serverB?.origin}/script-after-launch`)}</script>`, { headers: { "Content-Type": "text/html" } });
+		}
+		if (which === "A" && url.pathname === "/launch-onload") {
+			return new Response(`<!doctype html><title>onload</title><body onload="location.href=${JSON.stringify(`${serverB?.origin}/onload-after-launch`).replaceAll('"', "&quot;")}">`, { headers: { "Content-Type": "text/html" } });
+		}
 		if (which === "A" && url.pathname === "/js-matrix") {
 			return new Response(jsMatrixHtml(requiredServer("A").origin, requiredServer("B").origin, stunPort), { headers: { "Content-Type": "text/html" } });
 		}
@@ -501,7 +521,7 @@ afterAll(async () => {
 	for (const socket of dgramSockets) socket.close();
 	const net = Bun.spawnSync(["sh", "-c", "ip -brief address; printf '\\n'; ip route"], { stdout: "pipe", stderr: "pipe" });
 	evidence["networkNamespace"] = net.stdout.toString();
-	evidence["offLoopbackConnectionsOpened"] = 0;
+	evidence["namespaceInterfaces"] = namespaceInterfaces(readFileSync("/proc/self/net/dev", "utf8"));
 	evidence["offLoopbackRoutes"] = net.stdout.toString().split("\n").slice(2).filter((line) => line.trim().length > 0);
 	evidence["proxyDenials"] = proxyDenials;
 	evidence["allStartedProcessesStopped"] = processes.every((process) => process.exitCode !== null);
@@ -984,9 +1004,67 @@ describe.skipIf(!LIVE)("browser channel with JavaScript enabled", () => {
 		records.push({ vector: "next controller navigates a launched page", followed, requestsA: requestPathsAfter(a, followStartA) });
 		expect(followed).toBe(true);
 		follower.close();
+		await sleep(100);
+
+		const slowStarted = performance.now();
+		const slowStartA = requestIndex(a);
+		await launchBrowserTarget("contained", `${a.origin}/slow-launch`, controller);
+		const slowMs = performance.now() - slowStarted;
+		records.push({ vector: "launch waits for the launched page to load", slowMs: Math.round(slowMs), requestsA: requestPathsAfter(a, slowStartA) });
+		expect(slowMs).toBeGreaterThanOrEqual(1100);
+
+		for (const path of ["launch-meta", "launch-script", "launch-onload"]) {
+			const startB = requestIndex(b);
+			const acceptsB = b.accepts;
+			const error = await launchBrowserTarget("contained", `${a.origin}/${path}`, controller)
+				.then(() => "", (thrown: unknown) => thrown instanceof Error ? thrown.message : String(thrown));
+			await sleep(1500);
+			const requestsB = requestPathsAfter(b, startB);
+			records.push({ vector: `launched page navigates to B at load (${path})`, error, requestsB, newTcpB: b.accepts - acceptsB });
+			expect(error).toBe("browser launch navigation was not authorized");
+			expect(requestsB).toEqual([]);
+			expect(b.accepts).toBe(acceptsB);
+		}
+
+		const trapUrl = `${a.origin}/trap-page`;
+		await launchBrowserTarget("contained", trapUrl, controller);
+		const dying = controller();
+		let trapPage: { targetId: string } | undefined;
+		for (let attempt = 0; attempt < 100 && trapPage === undefined; attempt += 1) {
+			trapPage = targetsShape.parse(await dying.send("Target.getTargets")).targetInfos
+				.find((target) => target.type === "page" && target.url === trapUrl);
+			if (trapPage === undefined) await sleep(50);
+		}
+		if (trapPage === undefined) throw new Error("trap page is missing");
+		const dyingSession = z.object({ sessionId: z.string() })
+			.parse(await dying.send("Target.attachToTarget", { targetId: trapPage.targetId, flatten: true })).sessionId;
+		await dying.send("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" }] }, dyingSession);
+		let trapPaused = false;
+		dying.onEvent((event) => {
+			if (event.method === "Fetch.requestPaused" && event.sessionId === dyingSession) trapPaused = true;
+		});
+		const trapStartB = requestIndex(b);
+		const trapAcceptsB = b.accepts;
+		await dying.send("Runtime.evaluate", { expression: `location.href = ${JSON.stringify(`${b.origin}/trapped`)}` }, dyingSession);
+		for (let attempt = 0; attempt < 100 && !trapPaused; attempt += 1) await sleep(20);
+		dying.close();
+		await sleep(1500);
+		const trapRequestsB = requestPathsAfter(b, trapStartB);
+		const rescuer = controller();
+		const rescueSession = z.object({ sessionId: z.string() })
+			.parse(await rescuer.send("Target.attachToTarget", { targetId: trapPage.targetId, flatten: true })).sessionId;
+		const rescueStartA = requestIndex(a);
+		await rescuer.send("Runtime.evaluate", { expression: `location.href = ${JSON.stringify(`${a.origin}/after-dead-controller`)}` }, rescueSession);
+		const rescued = await waitFor("navigation after a dead controller", () => a.requests.slice(rescueStartA).find((item) => item.url === "/after-dead-controller"), 5000).then(() => true, () => false);
+		rescuer.close();
+		records.push({ vector: "controller dies with a paused document request", trapPaused, requestsB: trapRequestsB, newTcpB: b.accepts - trapAcceptsB, rescued });
+		expect(trapPaused).toBe(true);
+		expect(trapRequestsB).toEqual([]);
+		expect(b.accepts).toBe(trapAcceptsB);
+		expect(rescued).toBe(true);
 		const checkpointNetwork = command(["sh", "-c", "ip -brief address; printf '\\n'; ip route"]);
 		evidence["networkNamespace"] = checkpointNetwork.stdout;
-		evidence["offLoopbackConnectionsOpened"] = 0;
+		evidence["namespaceInterfaces"] = namespaceInterfaces(readFileSync("/proc/self/net/dev", "utf8"));
 		evidence["proxyDenials"] = proxyDenials;
 		expect(checkpointNetwork.stdout.split("\n").filter((line) => line.trim().length > 0)).toHaveLength(1);
 		expect(checkpointNetwork.stdout.split("\n").slice(2).filter((line) => line.trim().length > 0)).toEqual([]);

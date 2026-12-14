@@ -189,3 +189,20 @@ test("the private form resets after a submit", async () => {
 	expect(container.querySelector<HTMLInputElement>('.browser-signin-form input[type="password"]')?.value ?? "").toBe("");
 	expect(container.querySelector<HTMLButtonElement>(".browser-signin-save [role='checkbox']")?.getAttribute("aria-checked") ?? null).toBeNull();
 });
+
+test("a non-404 failure on the first fetch shows the load error", async () => {
+	serve(() => Response.json({ error: "desktop browser unavailable" }, { status: 500 }));
+	await mount(renderSignin());
+	await settle(() => container.querySelector('[role="alert"]') !== null);
+	expect(container.querySelector('[role="alert"]')?.textContent).toContain("Couldn't load the private sign-in card.");
+});
+
+test("a 404 on the first fetch renders neither the card nor an error", async () => {
+	const calls = serve(() => Response.json({ error: "Sign-in request not found." }, { status: 404 }));
+	await mount(renderSignin());
+	await settle(() => calls.some((call) => call.url.startsWith("/api/app/browser-signins/")));
+	await act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
+	expect(container.querySelector(".browser-signin-card")).toBeNull();
+	expect(container.querySelector('[role="alert"]')).toBeNull();
+	expect(container.textContent).toBe("");
+});

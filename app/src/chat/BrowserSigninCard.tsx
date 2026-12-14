@@ -81,7 +81,14 @@ export function BrowserSigninCard({
 		}
 	};
 
-	if (card === null) return null;
+	if (card === null) {
+		if (error === null) return null;
+		return (
+			<section className="ask-card browser-signin-card" role="group" aria-label="Private browser sign-in">
+				<p className="ask-error" role="alert">{error}</p>
+			</section>
+		);
+	}
 	return (
 		<section className="ask-card browser-signin-card" role="group" aria-label="Private browser sign-in">
 			<strong>Private sign-in</strong>

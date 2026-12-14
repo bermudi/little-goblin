@@ -24,14 +24,10 @@ type sessionState struct {
 	generation uint64
 	targetID   string
 	page       bool
-	waiting    bool
 	fetch      bool
-	autoAttach bool
-	released   bool
+	dead       bool
 	paused     map[string]struct{}
 }
-
-const releasedFetchPattern = "goblin-launcher-released:*"
 
 type cdpProxy struct {
 	mu         sync.Mutex
@@ -42,7 +38,6 @@ type cdpProxy struct {
 	nextID     uint64
 	pending    map[uint64]pendingReply
 	sessions   map[string]*sessionState
-	rootTarget bool
 	logger     io.Writer
 }
 
@@ -82,38 +77,16 @@ func (p *cdpProxy) disconnect(conn net.Conn, generation uint64) {
 
 func (p *cdpProxy) cleanupCommandsLocked() [][]byte {
 	var commands [][]byte
-	if p.rootTarget {
-		commands = append(commands,
-			p.launcherCommandLocked("", "Target.setAutoAttach", map[string]any{"autoAttach": false, "waitForDebuggerOnStart": false, "flatten": true}),
-			p.launcherCommandLocked("", "Target.setDiscoverTargets", map[string]any{"discover": false}),
-		)
-		p.rootTarget = false
-	}
 	sessions := make([]string, 0, len(p.sessions))
 	for session, state := range p.sessions {
-		if !state.released {
+		if !state.dead {
 			sessions = append(sessions, session)
 		}
 	}
 	sort.Strings(sessions)
 	for _, session := range sessions {
 		state := p.sessions[session]
-		if !state.fetch {
-			delete(p.sessions, session)
-			if state.waiting && state.page && state.targetID != "" {
-				commands = append(commands, p.launcherCommandLocked("", "Target.closeTarget", map[string]any{"targetId": state.targetID}))
-				continue
-			}
-			commands = append(commands, p.launcherCommandLocked("", "Target.detachFromTarget", map[string]any{"sessionId": session}))
-			continue
-		}
-		state.released = true
-		commands = append(commands, p.launcherCommandLocked(session, "Fetch.enable", map[string]any{
-			"patterns": []map[string]any{{"urlPattern": releasedFetchPattern}},
-		}))
-		if state.autoAttach {
-			commands = append(commands, p.launcherCommandLocked(session, "Target.setAutoAttach", map[string]any{"autoAttach": false, "waitForDebuggerOnStart": false, "flatten": true}))
-		}
+		state.dead = true
 		requests := make([]string, 0, len(state.paused))
 		for request := range state.paused {
 			requests = append(requests, request)
@@ -123,6 +96,13 @@ func (p *cdpProxy) cleanupCommandsLocked() [][]byte {
 			commands = append(commands, p.failPausedLocked(session, request))
 		}
 		state.paused = make(map[string]struct{})
+		switch {
+		case state.page && state.targetID != "":
+			commands = append(commands, p.launcherCommandLocked("", "Target.closeTarget", map[string]any{"targetId": state.targetID}))
+		case !state.fetch:
+			delete(p.sessions, session)
+			commands = append(commands, p.launcherCommandLocked("", "Target.detachFromTarget", map[string]any{"sessionId": session}))
+		}
 	}
 	return commands
 }
@@ -157,7 +137,7 @@ func (p *cdpProxy) sendCleanup(commands [][]byte) {
 			return
 		}
 	}
-	fmt.Fprintf(p.logger, "released CDP target state left by a closed controller: %d commands\n", len(commands))
+	fmt.Fprintf(p.logger, "closed CDP pages left armed by a controller that did not release them: %d commands\n", len(commands))
 }
 
 func (p *cdpProxy) closeCurrent() {
@@ -305,7 +285,6 @@ func paramString(fields map[string]json.RawMessage, name string) string {
 }
 
 type attachedTargetParams struct {
-	Waiting    bool `json:"waitingForDebugger"`
 	TargetInfo struct {
 		TargetID string `json:"targetId"`
 		Type     string `json:"type"`
@@ -322,22 +301,15 @@ func (p *cdpProxy) trackControllerCommandLocked(fields map[string]json.RawMessag
 	method := stringField(fields, "method")
 	session := stringField(fields, "sessionId")
 	if session == "" {
-		if method == "Target.setAutoAttach" || method == "Target.setDiscoverTargets" {
-			p.rootTarget = true
-		}
 		return
 	}
 	state, found := p.sessions[session]
-	if !found || state.released || state.generation != p.generation {
+	if !found || state.dead || state.generation != p.generation {
 		return
 	}
 	switch method {
 	case "Fetch.enable":
 		state.fetch = true
-	case "Runtime.runIfWaitingForDebugger":
-		state.waiting = false
-	case "Target.setAutoAttach":
-		state.autoAttach = true
 	case "Fetch.continueRequest", "Fetch.failRequest", "Fetch.fulfillRequest", "Fetch.continueResponse", "Fetch.continueWithAuth":
 		delete(state.paused, paramString(fields, "requestId"))
 	}
@@ -353,8 +325,8 @@ func (p *cdpProxy) trackBrowserEventLocked(fields map[string]json.RawMessage, co
 		}
 		attached := attachedTarget(fields)
 		parent, hasParent := p.sessions[stringField(fields, "sessionId")]
-		if !controller || (hasParent && parent.released) {
-			if attached.Waiting && attached.TargetInfo.Type == "page" && attached.TargetInfo.TargetID != "" {
+		if !controller || (hasParent && parent.dead) {
+			if attached.TargetInfo.Type == "page" && attached.TargetInfo.TargetID != "" {
 				return false, [][]byte{p.launcherCommandLocked("", "Target.closeTarget", map[string]any{"targetId": attached.TargetInfo.TargetID})}
 			}
 			return false, [][]byte{p.launcherCommandLocked("", "Target.detachFromTarget", map[string]any{"sessionId": session})}
@@ -363,7 +335,6 @@ func (p *cdpProxy) trackBrowserEventLocked(fields map[string]json.RawMessage, co
 			generation: p.generation,
 			targetID:   attached.TargetInfo.TargetID,
 			page:       attached.TargetInfo.Type == "page",
-			waiting:    attached.Waiting,
 			paused:     make(map[string]struct{}),
 		}
 	case "Target.detachedFromTarget":
@@ -377,7 +348,7 @@ func (p *cdpProxy) trackBrowserEventLocked(fields map[string]json.RawMessage, co
 	if !found {
 		return true, nil
 	}
-	if state.released {
+	if state.dead {
 		if method == "Fetch.requestPaused" {
 			return false, [][]byte{p.failPausedLocked(session, paramString(fields, "requestId"))}
 		}

@@ -503,3 +503,62 @@ func deliverTestMessage(t *testing.T, proxy *cdpProxy, conn net.Conn, message []
 	}
 	return fields
 }
+
+func testMethodAndParams(t *testing.T, fields map[string]json.RawMessage) (string, string) {
+	t.Helper()
+	var method string
+	if err := json.Unmarshal(fields["method"], &method); err != nil {
+		t.Fatal(err)
+	}
+	return method, string(fields["params"])
+}
+
+func TestClosedControllerTargetStateIsReleased(t *testing.T) {
+	proxy, commands := newTestProxy(t)
+	first, firstDone := connectTestController(t, proxy)
+	if err := writeCDPMessage(first, []byte(`{"id":1,"method":"Target.setAutoAttach","params":{"autoAttach":true,"waitForDebuggerOnStart":true,"flatten":true}}`)); err != nil {
+		t.Fatal(err)
+	}
+	readTestMessage(t, commands)
+	deliverTestMessage(t, proxy, first, []byte(`{"method":"Target.attachedToTarget","params":{"sessionId":"page-a","targetInfo":{"type":"page"},"waitingForDebugger":true}}`))
+	deliverTestMessage(t, proxy, first, []byte(`{"method":"Target.attachedToTarget","params":{"sessionId":"page-b","targetInfo":{"type":"page"},"waitingForDebugger":true}}`))
+	deliverTestMessage(t, proxy, first, []byte(`{"method":"Target.detachedFromTarget","params":{"sessionId":"page-b"}}`))
+	_ = first.Close()
+	var got []string
+	for range 3 {
+		method, params := testMethodAndParams(t, readTestMessage(t, commands))
+		got = append(got, method+" "+params)
+	}
+	<-firstDone
+	want := []string{
+		`Target.setAutoAttach {"autoAttach":false,"flatten":true,"waitForDebuggerOnStart":false}`,
+		`Target.setDiscoverTargets {"discover":false}`,
+		`Target.detachFromTarget {"sessionId":"page-a"}`,
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("cleanup commands =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	second, _ := connectTestController(t, proxy)
+	defer second.Close()
+	if err := writeCDPMessage(second, []byte(`{"id":1,"method":"Page.enable","sessionId":"page-c"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if method, _ := testMethodAndParams(t, readTestMessage(t, commands)); method != "Page.enable" {
+		t.Fatalf("next controller command = %s, want Page.enable", method)
+	}
+}
+
+func TestSessionAttachedWithNoControllerIsDetached(t *testing.T) {
+	proxy, commands := newTestProxy(t)
+	done := make(chan error, 1)
+	go func() {
+		done <- proxy.handleBrowserMessage([]byte(`{"method":"Target.attachedToTarget","params":{"sessionId":"orphan","targetInfo":{"type":"page"}}}`))
+	}()
+	method, params := testMethodAndParams(t, readTestMessage(t, commands))
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if method != "Target.detachFromTarget" || params != `{"sessionId":"orphan"}` {
+		t.Fatalf("orphan cleanup = %s %s", method, params)
+	}
+}

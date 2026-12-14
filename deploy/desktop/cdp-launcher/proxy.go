@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"sort"
 	"strconv"
 	"sync"
 )
@@ -27,6 +28,8 @@ type cdpProxy struct {
 	generation uint64
 	nextID     uint64
 	pending    map[uint64]pendingReply
+	sessions   map[string]struct{}
+	rootTarget bool
 	logger     io.Writer
 }
 
@@ -34,6 +37,7 @@ func newCDPProxy(toBrowser io.Writer, logger io.Writer) *cdpProxy {
 	return &cdpProxy{
 		toBrowser: toBrowser,
 		pending:   make(map[uint64]pendingReply),
+		sessions:  make(map[string]struct{}),
 		logger:    logger,
 	}
 }
@@ -47,8 +51,8 @@ func (p *cdpProxy) attach(conn net.Conn) uint64 {
 
 func (p *cdpProxy) disconnect(conn net.Conn, generation uint64) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	if p.current != conn || p.generation != generation {
+		p.mu.Unlock()
 		return
 	}
 	p.current = nil
@@ -58,6 +62,55 @@ func (p *cdpProxy) disconnect(conn net.Conn, generation uint64) {
 			delete(p.pending, id)
 		}
 	}
+	cleanup := p.cleanupCommandsLocked()
+	p.mu.Unlock()
+	p.sendCleanup(cleanup)
+}
+
+func (p *cdpProxy) cleanupCommandsLocked() [][]byte {
+	var commands [][]byte
+	if p.rootTarget {
+		commands = append(commands,
+			p.launcherCommandLocked("Target.setAutoAttach", map[string]any{"autoAttach": false, "waitForDebuggerOnStart": false, "flatten": true}),
+			p.launcherCommandLocked("Target.setDiscoverTargets", map[string]any{"discover": false}),
+		)
+		p.rootTarget = false
+	}
+	sessions := make([]string, 0, len(p.sessions))
+	for session := range p.sessions {
+		sessions = append(sessions, session)
+	}
+	sort.Strings(sessions)
+	for _, session := range sessions {
+		commands = append(commands, p.launcherCommandLocked("Target.detachFromTarget", map[string]any{"sessionId": session}))
+	}
+	p.sessions = make(map[string]struct{})
+	return commands
+}
+
+func (p *cdpProxy) launcherCommandLocked(method string, params map[string]any) []byte {
+	p.nextID++
+	encoded, err := json.Marshal(map[string]any{"id": p.nextID, "method": method, "params": params})
+	if err != nil {
+		return nil
+	}
+	return encoded
+}
+
+func (p *cdpProxy) sendCleanup(commands [][]byte) {
+	if len(commands) == 0 {
+		return
+	}
+	for _, command := range commands {
+		if command == nil {
+			continue
+		}
+		if err := p.writeBrowser(command); err != nil {
+			fmt.Fprintf(p.logger, "CDP controller cleanup write failed: %v\n", err)
+			return
+		}
+	}
+	fmt.Fprintf(p.logger, "released CDP target state left by a closed controller: %d commands\n", len(commands))
 }
 
 func (p *cdpProxy) closeCurrent() {
@@ -110,6 +163,9 @@ func (p *cdpProxy) serveController(conn net.Conn) {
 			fmt.Fprintln(p.logger, "rejected CDP controller command: launcher id space exhausted")
 			return
 		}
+		if rootTargetCommand(fields) {
+			p.rootTarget = true
+		}
 		p.nextID++
 		globalID := p.nextID
 		fields["id"] = json.RawMessage(strconv.FormatUint(globalID, 10))
@@ -151,7 +207,18 @@ func (p *cdpProxy) handleBrowserMessage(message []byte) error {
 	conn := p.current
 	generation := p.generation
 	if !hasID {
+		var orphan [][]byte
+		if session, attached := targetSessionEvent(fields); session != "" {
+			if !attached {
+				delete(p.sessions, session)
+			} else if conn != nil {
+				p.sessions[session] = struct{}{}
+			} else {
+				orphan = append(orphan, p.launcherCommandLocked("Target.detachFromTarget", map[string]any{"sessionId": session}))
+			}
+		}
 		p.mu.Unlock()
+		p.sendCleanup(orphan)
 		if conn != nil {
 			if err := writeCDPMessage(conn, message); err != nil {
 				p.closeController(conn, generation)
@@ -183,6 +250,34 @@ func (p *cdpProxy) handleBrowserMessage(message []byte) error {
 		p.closeController(conn, generation)
 	}
 	return nil
+}
+
+func rootTargetCommand(fields map[string]json.RawMessage) bool {
+	if _, nested := fields["sessionId"]; nested {
+		return false
+	}
+	var method string
+	if err := json.Unmarshal(fields["method"], &method); err != nil {
+		return false
+	}
+	return method == "Target.setAutoAttach" || method == "Target.setDiscoverTargets"
+}
+
+func targetSessionEvent(fields map[string]json.RawMessage) (string, bool) {
+	var method string
+	if err := json.Unmarshal(fields["method"], &method); err != nil {
+		return "", false
+	}
+	if method != "Target.attachedToTarget" && method != "Target.detachedFromTarget" {
+		return "", false
+	}
+	var params struct {
+		SessionID string `json:"sessionId"`
+	}
+	if err := json.Unmarshal(fields["params"], &params); err != nil {
+		return "", false
+	}
+	return params.SessionID, method == "Target.attachedToTarget"
 }
 
 func (p *cdpProxy) writeBrowser(message []byte) error {

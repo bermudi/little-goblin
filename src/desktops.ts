@@ -383,7 +383,8 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 					throw refuse(name, "release", `no desktop named ${name}`, holder);
 				}
 				const now = Date.now();
-				if (!leaseHeldBy(row, holder, now)) {
+				const mine = row.leaseKind === holder.kind && row.leaseId === holderId(holder);
+				if (!mine) {
 					const current = leaseLive(row, now) ? ` — it is held by ${rowHolderLabel(row)}` : "";
 					throw refuse(
 						name,

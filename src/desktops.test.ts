@@ -755,6 +755,17 @@ describe("desktops pool", () => {
 		expect(store.get(name)!.leaseKind).toBeNull();
 	});
 
+	test("a holder can release its own expired lease", async () => {
+		const engine = fakeEngine();
+		const { desktops, store, name } = await fresh(engine);
+		await desktops.claim(name, RUN_A);
+		const row = store.get(name)!;
+		row.leaseExpiresAt = Date.now() - 1000;
+		store.put(row);
+		await desktops.release(name, RUN_A);
+		expect(store.get(name)!.leaseKind).toBeNull();
+	});
+
 	test("act requires the newest, unconsumed observation", async () => {
 		const engine = fakeEngine({ varyFrames: true });
 		const { desktops, name } = await fresh(engine);

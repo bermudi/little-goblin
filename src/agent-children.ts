@@ -13,7 +13,7 @@ import type { ConversationStore } from "./conversation.ts";
 import { composeTurnSinks } from "./app-media.ts";
 import { type AgentType } from "./agent-types.ts";
 import type { Desktops } from "./desktops.ts";
-import { leaseHeldBy, type LeaseHolder } from "./desktops-store.ts";
+import type { LeaseHolder } from "./desktops-store.ts";
 import { log } from "./log.ts";
 import { BoundaryError } from "./boundary-error.ts";
 import { messageText } from "./memory/mod.ts";
@@ -345,9 +345,8 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 		const desktops = deps.desktops?.();
 		if (desktops == null) return;
 		const holder: LeaseHolder = { kind: "conversation", id: child.conversationId };
-		const now = deps.now().getTime();
 		for (const row of desktops.list()) {
-			if (!leaseHeldBy(row, holder, now)) continue;
+			if (row.leaseKind !== "conversation" || row.leaseId !== child.conversationId) continue;
 			const release = (): Promise<void> => desktops
 				.release(row.name, holder)
 				.catch((err: unknown) =>

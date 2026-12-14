@@ -267,3 +267,16 @@ test("a 404 on the first fetch renders neither the card nor an error", async () 
 	expect(container.querySelector('[role="alert"]')).toBeNull();
 	expect(container.textContent).toBe("");
 });
+
+test("the save checkbox shows its box and toggles on a direct click", async () => {
+	serve(() => Response.json(card()));
+	await mount(renderSignin());
+	await settle(() => container.querySelector(".browser-signin-form") !== null);
+	const checkbox = container.querySelector<HTMLButtonElement>(".browser-signin-save [role='checkbox']")!;
+	expect(checkbox.classList.contains("note-select")).toBe(true);
+	expect(checkbox.getAttribute("aria-checked")).toBe("false");
+	await act(async () => checkbox.click());
+	expect(checkbox.getAttribute("aria-checked")).toBe("true");
+	await act(async () => checkbox.click());
+	expect(checkbox.getAttribute("aria-checked")).toBe("false");
+});

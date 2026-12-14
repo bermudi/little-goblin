@@ -138,7 +138,11 @@ export function BrowserSigninCard({
 							/>
 						</Field>
 						<label className="browser-signin-save">
-							<Checkbox checked={saveToPass} onCheckedChange={(value) => setSaveToPass(value === true)}>
+							<Checkbox
+								className="note-select"
+								checked={saveToPass}
+								onCheckedChange={(value) => setSaveToPass(value === true)}
+							>
 								<CheckboxIndicator aria-hidden="true">✓</CheckboxIndicator>
 							</Checkbox>
 							<span>Save to Proton Pass</span>

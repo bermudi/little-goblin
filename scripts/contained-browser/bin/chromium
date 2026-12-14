@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+interfaces=$(awk -F: 'NR > 2 { gsub(/ /, "", $1); print $1 }' /proc/self/net/dev | sort | tr '\n' ' ')
+if [ "$interfaces" != "lo " ]; then
+	echo "refusing to start a browser outside a loopback-only network namespace (interfaces: ${interfaces})" >&2
+	echo "run it through scripts/contained-browser/run" >&2
+	exit 97
+fi
+exec /usr/bin/chromium "$@"

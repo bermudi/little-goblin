@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+if [ "$#" -eq 0 ]; then
+	echo "usage: scripts/contained-browser/run <command> [args...]" >&2
+	exit 2
+fi
+exec unshare -Urn --map-root-user env PATH="${here}/bin:${PATH}" bash -c 'ip link set lo up && exec "$@"' contained "$@"

@@ -133,6 +133,22 @@ func TestValidateChromiumPoliciesRefusesOtherPolicyFiles(t *testing.T) {
 	}
 }
 
+func TestRequireLoopbackOnly(t *testing.T) {
+	header := "Inter-|   Receive\n face |bytes\n"
+	if err := requireLoopbackOnly(header + "    lo: 0 0\n"); err != nil {
+		t.Fatalf("loopback-only namespace rejected: %v", err)
+	}
+	for _, body := range []string{
+		"    lo: 0 0\n  eth0: 0 0\n",
+		"  eth0: 0 0\n",
+		"",
+	} {
+		if err := requireLoopbackOnly(header + body); err == nil {
+			t.Fatalf("namespace with interfaces %q was accepted", body)
+		}
+	}
+}
+
 func TestRelayPassesBytesBothWays(t *testing.T) {
 	server, client := net.Pipe()
 	toReader, toWriter, err := os.Pipe()

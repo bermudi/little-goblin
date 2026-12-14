@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -63,6 +64,15 @@ func ensureSocketDir(path string, owner, group uint32) error {
 }
 
 func run(o options) error {
+	if o.current {
+		netDev, err := os.ReadFile("/proc/self/net/dev")
+		if err != nil {
+			return fmt.Errorf("read network interfaces: %w", err)
+		}
+		if err := requireLoopbackOnly(string(netDev)); err != nil {
+			return err
+		}
+	}
 	if err := validateChromiumPolicies(chromiumPoliciesDir, 0); err != nil {
 		return fmt.Errorf("verify managed Chromium policy: %w", err)
 	}
@@ -198,6 +208,25 @@ func validateChromiumPolicies(dir string, expectedUID uint32) error {
 		return errors.New("recommended policy dir must be empty")
 	}
 	return validateChromiumPolicy(filepath.Join(managed, chromiumPolicyName), expectedUID)
+}
+
+func requireLoopbackOnly(netDev string) error {
+	lines := strings.Split(netDev, "\n")
+	var names []string
+	for index, line := range lines {
+		if index < 2 {
+			continue
+		}
+		name, _, found := strings.Cut(line, ":")
+		name = strings.TrimSpace(name)
+		if found && name != "" {
+			names = append(names, name)
+		}
+	}
+	if len(names) != 1 || names[0] != "lo" {
+		return fmt.Errorf("refusing to run as the current user outside a loopback-only network namespace (interfaces: %s)", strings.Join(names, ", "))
+	}
+	return nil
 }
 
 func validatePolicyDir(path string, expectedUID uint32) error {

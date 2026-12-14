@@ -28,6 +28,7 @@ function response(card: BrowserSigninCard): Response {
 		actionOrigin: card.actionOrigin,
 		candidates: card.candidates,
 		reason: card.reason,
+		saved: card.saved,
 	} satisfies AppBrowserSigninResponse, { headers: NO_STORE });
 }
 

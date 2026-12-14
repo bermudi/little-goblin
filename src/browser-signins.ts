@@ -47,6 +47,7 @@ const requestRow = z.object({
 	state: stateSchema,
 	stage: z.enum(["password", "totp"]),
 	reason: z.string().nullable(),
+	saved: z.enum(["saved", "failed"]).nullable(),
 	created_at: z.string(),
 });
 const candidateList = z.array(candidateSchema);
@@ -76,6 +77,7 @@ export type BrowserSigninCard = {
 	actionOrigin: string;
 	candidates: Array<{ id: string; title: string; username: string; hasTotp: boolean }>;
 	reason: string | null;
+	saved: "saved" | "failed" | null;
 };
 export type BrowserSigninInput = z.infer<typeof inputBody>;
 export type BrowserSigninDeps = {
@@ -201,12 +203,14 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		state TEXT NOT NULL CHECK (state IN ('open','filling','submitted','handover','dismissed','uncertain')),
 		stage TEXT NOT NULL DEFAULT 'password' CHECK (stage IN ('password','totp')),
 		reason TEXT,
+		saved TEXT CHECK (saved IN ('saved','failed')),
 		created_at TEXT NOT NULL
 	)`);
 	const requestColumns = new Set(
 		db.query<{ name: string }, []>("PRAGMA table_info(browser_signin_requests)").all().map((column) => column.name),
 	);
 	if (!requestColumns.has("stage")) db.run("ALTER TABLE browser_signin_requests ADD COLUMN stage TEXT NOT NULL DEFAULT 'password'");
+	if (!requestColumns.has("saved")) db.run("ALTER TABLE browser_signin_requests ADD COLUMN saved TEXT");
 	const interrupted = db.run("UPDATE browser_signin_requests SET state = 'uncertain', reason = 'sign-in outcome was interrupted' WHERE state = 'filling'").changes;
 	if (interrupted > 0) log.warn("browser sign-in operations interrupted", { count: interrupted });
 	const select = db.query("SELECT * FROM browser_signin_requests WHERE id = ?");
@@ -221,6 +225,7 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
 	const transition = db.query(`UPDATE browser_signin_requests SET state = ?, reason = ?
 		WHERE id = ? AND parent_conversation_id = ? AND child_conversation_id = ? AND state = ?`);
+	const saveResult = db.query("UPDATE browser_signin_requests SET saved = ? WHERE id = ?");
 	db.run(`CREATE TABLE IF NOT EXISTS browser_signin_holds (
 		desktop TEXT PRIMARY KEY,
 		child_conversation_id TEXT NOT NULL,
@@ -499,6 +504,7 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 			actionOrigin: originOf(row.action_url),
 			candidates: saved.map(({ id, title, username, hasTotp }) => ({ id, title, username, hasTotp })),
 			reason: row.reason,
+			saved: row.saved,
 		};
 	}
 
@@ -689,9 +695,9 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 			}
 		}
 		if (input.action === "manual" && input.saveToPass) {
+			let saved: "saved" | "failed" = "failed";
 			const shareId = deps.shareId();
 			if (shareId !== undefined) {
-				let saved: string | null;
 				try {
 					saved = await deps.pass.createLogin({
 						shareId,
@@ -699,12 +705,13 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 						username: input.username,
 						password: input.password,
 						url: row.document_url,
-					});
+					}) === null ? "failed" : "saved";
 				} catch {
-					saved = null;
+					saved = "failed";
 				}
-				if (saved === null) log.warn("browser sign-in succeeded but Pass save failed", { request: scope.id });
 			}
+			saveResult.run(saved, scope.id);
+			if (saved === "failed") log.warn("browser sign-in succeeded but Pass save failed", { request: scope.id });
 		}
 		finish(scope, "submitted");
 		return getForChild(scope.parentConversationId, scope.childConversationId);

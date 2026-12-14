@@ -16,17 +16,18 @@ const card: BrowserSigninCard = {
 		hasTotp: false,
 	}],
 	reason: null,
+	saved: null,
 };
 
-function rig() {
+function rig(value: BrowserSigninCard = card) {
 	let received: unknown;
 	const owner: NonNullable<AppChannelDeps["browserSignins"]> = {
 		attention: () => [],
-		getForChild: () => card,
+		getForChild: () => value,
 		status: () => "open",
 		async decide(_scope, input) {
 			received = input;
-			return card;
+			return value;
 		},
 	};
 	return { owner, received: () => received };
@@ -71,4 +72,14 @@ test("card action requires JSON and refuses extra fields", async () => {
 	}), url, fixture.owner);
 	expect(extra?.status).toBe(422);
 	expect(fixture.received()).toBeUndefined();
+});
+
+test("card response carries the Pass save outcome", async () => {
+	for (const saved of ["saved", "failed", null] as const) {
+		const fixture = rig({ ...card, saved });
+		const url = new URL("http://localhost/api/app/browser-signins/child-1017?conversationId=app/chat-1017");
+		const response = await handleBrowserSigninRoute(new Request(url.href), url, fixture.owner);
+		expect(response?.status).toBe(200);
+		expect(await response?.json()).toMatchObject({ saved });
+	}
 });

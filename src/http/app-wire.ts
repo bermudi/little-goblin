@@ -627,6 +627,7 @@ export type AppBrowserSigninResponse = {
 	actionOrigin: string;
 	candidates: AppBrowserSigninCandidate[];
 	reason: string | null;
+	saved: "saved" | "failed" | null;
 };
 export type AppBrowserSigninWrongChat = { code: "other-chat"; error: string };
 export type AppAttentionTarget =

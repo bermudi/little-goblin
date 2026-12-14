@@ -157,6 +157,7 @@ test("a foreground computer spawn still shows the private sign-in card for its d
 				actionOrigin: "https://shop.test",
 				candidates: [],
 				reason: null,
+				saved: null,
 			});
 		}
 		return Response.json(view({ child: null }));

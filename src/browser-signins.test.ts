@@ -7,6 +7,7 @@ import type { AgentChild } from "./agent-children.ts";
 import type { DesktopRow } from "./desktops-store.ts";
 import { makeBrowserSignins } from "./browser-signins.ts";
 import type { BrowserSigninPage } from "./browser-signin-channel.ts";
+import { setLogFile, setLogStream } from "./log.ts";
 import type { TaskPass } from "./task-pass.ts";
 
 const parentId = "app/chat-1017";
@@ -124,6 +125,10 @@ function browserChannel(currentUrl: () => string, onInsertText?: (text: string) 
 			};
 			const url = currentUrl();
 			const params = request.params ?? {};
+			if (request.method === "Input.dispatchKeyEvent" && params["type"] === "char" && params["key"] === "Enter") {
+				output?.enqueue(new TextEncoder().encode(`${JSON.stringify({ method: "Page.frameRequestedNavigation", params: { frameId: "frame-1" }, sessionId: "session-1" })}\0`));
+				output?.enqueue(new TextEncoder().encode(`${JSON.stringify({ method: "Page.loadEventFired", params: {}, sessionId: "session-1" })}\0`));
+			}
 			if (request.method === "Input.insertText") {
 				const pending = onInsertText?.(String(params["text"] ?? ""));
 				if (pending !== undefined) {
@@ -188,6 +193,8 @@ function rig(
 	options: {
 		onInsertText?: (text: string) => Promise<void> | undefined;
 		leaseExpiresAt?: () => number;
+		shareId?: () => string | undefined;
+		createLogin?: (input: Parameters<TaskPass["createLogin"]>[0]) => Promise<string | null>;
 	} = {},
 ) {
 	const db = new Database(":memory:");
@@ -217,7 +224,10 @@ function rig(
 		},
 		async readLogin() { calls.push("read-login"); return { username: "throwaway-user", password: "throwaway-password" }; },
 		async totp() { calls.push("totp"); return "123456"; },
-		async createLogin() { calls.push("create-login"); return null; },
+		async createLogin(input) {
+			calls.push("create-login");
+			return options.createLogin === undefined ? null : await options.createLogin(input);
+		},
 	};
 	const channel = browserChannel(currentUrl, options.onInsertText);
 	const service = makeBrowserSignins({
@@ -229,7 +239,7 @@ function rig(
 				: null,
 		},
 		pass,
-		shareId: () => undefined,
+		shareId: options.shareId ?? (() => undefined),
 		now: () => new Date("2026-12-14T00:00:00.000Z"),
 		connect: async () => ({ kind: "ready", page: page(channel) }),
 		browser: () => { throw new Error("no desktop browser in this test"); },
@@ -370,6 +380,95 @@ test("a filled manual sign-in settles as submitted", async () => {
 	);
 	expect(updated?.state).toBe("submitted");
 	expect(await resultPromise).toEqual({ requestId: card.id, outcome: "submitted" });
+	app.channel.close();
+	app.db.close();
+});
+
+test("reports whether a manual login was saved to Proton Pass", async () => {
+	const cases = [
+		{
+			name: "saved",
+			shareId: () => "share-1017-vault-01",
+			createLogin: async () => "pass://share-1017-vault-01/item-1017",
+			expected: "saved",
+			warned: false,
+			called: true,
+		},
+		{
+			name: "no configured vault",
+			shareId: () => undefined,
+			expected: "failed",
+			warned: true,
+			called: false,
+		},
+		{
+			name: "createLogin returns null",
+			shareId: () => "share-1017-vault-01",
+			createLogin: async () => null,
+			expected: "failed",
+			warned: true,
+			called: true,
+		},
+		{
+			name: "createLogin throws",
+			shareId: () => "share-1017-vault-01",
+			createLogin: async () => {
+				throw new Error("pass-cli failed");
+			},
+			expected: "failed",
+			warned: true,
+			called: true,
+		},
+	] as const;
+	for (const item of cases) {
+		const lines: string[] = [];
+		setLogFile(null);
+		setLogStream({ write(chunk: string) { lines.push(String(chunk)); return true; } } as unknown as NodeJS.WriteStream);
+		try {
+			const app = rig(() => documentUrl, {
+				shareId: item.shareId,
+				...(item.createLogin === undefined ? {} : { createLogin: item.createLogin }),
+			});
+			const resultPromise = app.service.request(childId, "desk-1017");
+			for (let attempt = 0; attempt < 30 && app.service.attention().length === 0; attempt += 1) await Bun.sleep(0);
+			const card = app.service.getForChild(parentId, childId);
+			if (card === null) throw new Error("private sign-in card was not created");
+			const updated = await app.service.decide(
+				{ id: card.id, parentConversationId: parentId, childConversationId: childId },
+				{ action: "manual", username: "throwaway-user", password: "throwaway-password", saveToPass: true },
+			);
+			expect(updated?.state, item.name).toBe("submitted");
+			expect(updated?.saved, item.name).toBe(item.expected);
+			expect(app.calls.includes("create-login"), item.name).toBe(item.called);
+			expect((await resultPromise).outcome, item.name).toBe("submitted");
+			const row = app.db.query("SELECT state, saved FROM browser_signin_requests WHERE id = ?").get(card.id) as {
+				state: string;
+				saved: string | null;
+			};
+			expect(row, item.name).toEqual({ state: "submitted", saved: item.expected });
+			const warned = lines.some((line) => line.includes("Pass save failed"));
+			expect(warned, item.name).toBe(item.warned);
+			app.channel.close();
+			app.db.close();
+		} finally {
+			setLogStream(null);
+		}
+	}
+});
+
+test("a manual login without save requested has no Pass save outcome", async () => {
+	const app = rig(() => documentUrl);
+	const resultPromise = app.service.request(childId, "desk-1017");
+	for (let attempt = 0; attempt < 30 && app.service.attention().length === 0; attempt += 1) await Bun.sleep(0);
+	const card = app.service.getForChild(parentId, childId);
+	if (card === null) throw new Error("private sign-in card was not created");
+	const updated = await app.service.decide(
+		{ id: card.id, parentConversationId: parentId, childConversationId: childId },
+		{ action: "manual", username: "throwaway-user", password: "throwaway-password", saveToPass: false },
+	);
+	expect(updated?.saved).toBeNull();
+	expect(app.calls).not.toContain("create-login");
+	await resultPromise;
 	app.channel.close();
 	app.db.close();
 });

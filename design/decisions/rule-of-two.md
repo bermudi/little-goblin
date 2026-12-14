@@ -443,7 +443,10 @@ the rule, and code classifies each `act` and `launch` before dispatch.
   name, the page host and a fresh frame.
 - **Needs a request, too:** a click whose effect code cannot bound. It
   files an approval card with the element's role and name, the page
-  origin and a fresh frame ([JavaScript-on ruling][js-on-ruling]).
+  origin and a fresh frame ([JavaScript-on ruling][js-on-ruling]). When
+  the control sits inside an iframe, the card also shows the origin of
+  the document that owns it, and code re-checks that document and
+  origin at dispatch or hands over.
   Typing, form submits, model-chosen URLs and off-site links ask as
   well. Takeover (#863) stays for what cannot be shown for review.
 - **Same rule everywhere** (ruling 13): before sign-in, after sign-in and
@@ -485,7 +488,10 @@ form is on. The browser gets a second, code-only channel:
   only if it meets every bound that applies: the current step's exact
   bound, if it has one, and the task's reviewed origin once a sign-in
   has set it. Anything else fails before dispatch, and the child stops
-  for takeover.
+  for takeover. A credential submission must land in the top frame: a
+  reviewed form whose effective target (`target`, `formtarget` or
+  `<base target>`) is an iframe or a new window hands over before the
+  fill, so the submission and every redirect hop stay pinned.
 - **The site's own code is trusted** ([JavaScript-on ruling][js-on-ruling],
   2026-12-14). JavaScript stays on, as in the operator's own browser.
   The channel does not pause or deny the page's subresource and script
@@ -499,7 +505,10 @@ form is on. The browser gets a second, code-only channel:
 - **Proof.** A test runs a controlled in-scope destination and an
   out-of-scope one, and shows the out-of-scope one receives nothing:
   through link clicks, redirects, meta refresh, script navigation and a
-  form whose action changes. The tests run in a loopback-only network
+  form whose action changes. It also shows a permitted cross-origin
+  iframe load does reach its endpoint, so a regression that blocks
+  embedded captcha, payment or SSO frames fails the test. The tests run
+  in a loopback-only network
   namespace; the harness, the launcher's test mode and the `chromium`
   shims refuse to start outside one.
 

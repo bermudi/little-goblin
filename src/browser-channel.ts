@@ -778,7 +778,6 @@ async function launchOnHeldBrowser(
 		createdTarget.parse(await channel.send("Target.createTarget", { url: "about:blank" }));
 		return;
 	}
-	guard.setBound({ exact: [{ method: "GET", url, frame: "top" }] });
 	let stopDecision: () => void = () => {};
 	try {
 		const completion = new Promise<BoundOutcome>((resolve) => {
@@ -796,7 +795,6 @@ async function launchOnHeldBrowser(
 		await navigateLaunchedPage({ channel, guard, completion, sessionId, url });
 	} finally {
 		stopDecision();
-		if (guard.isActive()) guard.setBound({});
 	}
 }
 

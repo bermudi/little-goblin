@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { setLogStream } from "../log.ts";
+import { tmpDir } from "../testkit.ts";
 import { createCachedCatalog } from "./catalog-fetch.ts";
 
 async function captureLogs(run: () => Promise<void>): Promise<Record<string, unknown>[]> {
@@ -53,7 +53,7 @@ function fetchFailed(lines: Record<string, unknown>[]) {
 
 describe("createCachedCatalog fetch failure logging", () => {
 	test("fetch fails with a disk copy: warns using the saved copy and returns it", async () => {
-		const dir = mkdtempSync(join(tmpdir(), "goblin-catalog-"));
+		const dir = tmpDir("goblin-catalog-");
 		const prevFetch = globalThis.fetch;
 		try {
 			const cachePath = join(dir, "cache.json");
@@ -73,12 +73,11 @@ describe("createCachedCatalog fetch failure logging", () => {
 			expect(warns[0]?.error).toBe("offline");
 		} finally {
 			globalThis.fetch = prevFetch;
-			rmSync(dir, { recursive: true, force: true });
 		}
 	});
 
 	test("fetch fails with no copy: warns the stale note and returns null", async () => {
-		const dir = mkdtempSync(join(tmpdir(), "goblin-catalog-"));
+		const dir = tmpDir("goblin-catalog-");
 		const prevFetch = globalThis.fetch;
 		try {
 			const catalog = makeCatalog(join(dir, "cache.json"));
@@ -96,12 +95,11 @@ describe("createCachedCatalog fetch failure logging", () => {
 			expect(warns[0]?.source).toBeUndefined();
 		} finally {
 			globalThis.fetch = prevFetch;
-			rmSync(dir, { recursive: true, force: true });
 		}
 	});
 
 	test("fetch fails after an earlier success: warns using the saved copy from memory", async () => {
-		const dir = mkdtempSync(join(tmpdir(), "goblin-catalog-"));
+		const dir = tmpDir("goblin-catalog-");
 		const prevFetch = globalThis.fetch;
 		const realNow = Date.now;
 		let now = realNow();
@@ -124,7 +122,6 @@ describe("createCachedCatalog fetch failure logging", () => {
 		} finally {
 			Date.now = realNow;
 			globalThis.fetch = prevFetch;
-			rmSync(dir, { recursive: true, force: true });
 		}
 	});
 });

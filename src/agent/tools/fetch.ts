@@ -243,6 +243,7 @@ export function shapeResult(
 	extracted: Extracted,
 	budget: number,
 	note?: string,
+	pageWithBash = true,
 ): string {
 	const header = `Source: ${url}${note ? `\n${note}` : ""}\n\n`;
 	const title = extracted.title ? `# ${clampChars(extracted.title, 200)}\n\n` : "";
@@ -260,9 +261,9 @@ export function shapeResult(
 		durableWriteFile(file, full);
 	} catch (err) {
 		log.warn("web fetch cache write failed", err, { url, file });
-		return header + fenced + truncatedFooter(null, extracted.text.length);
+		return header + fenced + truncatedFooter(null, extracted.text.length, { pageWithBash });
 	}
-	return header + fenced + truncatedFooter(file, extracted.text.length);
+	return header + fenced + truncatedFooter(file, extracted.text.length, { pageWithBash });
 }
 
 function cachePath(url: string): string {
@@ -438,7 +439,7 @@ export const fetchTool = (deps: WebToolDeps, legacyFileTools = false) =>
 				});
 				return { pdf: extracted.pdf };
 			}
-			const result = shapeResult(input.url, extracted, budget, note);
+			const result = shapeResult(input.url, extracted, budget, note, deps.canPage?.() ?? true);
 			log.info("web fetch", {
 				url: input.url,
 				kind,

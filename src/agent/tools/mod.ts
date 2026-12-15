@@ -62,6 +62,7 @@ export interface MemoryToolDeps extends MemorySearchDeps {
 export interface TranscribeToolDeps {
 	transcribe(file: SpeechFile): Promise<string | null>;
 	isLocal?: () => boolean;
+	canPage?: () => boolean;
 }
 
 export type {
@@ -210,7 +211,14 @@ export function makeTools(options: MakeToolsOptions): Tools {
 			? { speak: speakTool(cwd, voice.synthesize, voice.deliver, voice.recording, voice.voices) }
 			: {}),
 		...(transcribe
-			? { transcribe: transcribeTool(cwd, transcribe.transcribe, transcribe.isLocal ?? (() => false)) }
+			? {
+					transcribe: transcribeTool(
+						cwd,
+						transcribe.transcribe,
+						transcribe.isLocal ?? (() => false),
+						transcribe.canPage,
+					),
+				}
 			: {}),
 		...(vision ? { vision: visionTool(cwd, vision, legacyFileTools) } : {}),
 		...(image ? { generate_image: imageTool(image) } : {}),

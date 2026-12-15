@@ -25,6 +25,7 @@ function stubEngine(over: Partial<AgentChildren> = {}): AgentChildren {
 	};
 	return {
 		spawn: over.spawn ?? notExpected("spawn"),
+		spawnPublic: over.spawnPublic ?? notExpected("spawnPublic"),
 		list: over.list ?? notExpected("list"),
 		get: over.get ?? notExpected("get"),
 		read: over.read ?? notExpected("read"),

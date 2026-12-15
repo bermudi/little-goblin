@@ -518,6 +518,17 @@ describe("module boundaries", () => {
 		expect(offenders).toEqual([]);
 	});
 
+	test("the public grant writer and spawnPublic stay behind their trusted seam", () => {
+		const files = walk(SRC).filter((file) => !file.endsWith(".test.ts"));
+		const mentioning = (needle: string) =>
+			files
+				.filter((file) => readFileSync(file, "utf8").includes(needle))
+				.map(rel)
+				.sort();
+		expect(mentioning("openPublicGrantWriter")).toEqual(["agent-children.ts", "sources.ts"]);
+		expect(mentioning("spawnPublic")).toEqual(["agent-children.ts"]);
+	});
+
 	test("feature folders are imported only through their index.ts", () => {
 		const offenders: string[] = [];
 		for (const file of FEATURE_SCAN_ROOTS.flatMap((root) => walk(root))) {

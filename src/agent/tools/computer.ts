@@ -127,6 +127,8 @@ function inspectTool(deps: ComputerToolDeps): Tool {
 				}),
 			);
 			if ("error" in out) return out;
+			const settledRefusal = await captureRefusal(deps);
+			if (settledRefusal !== null) return settledRefusal;
 			const raw: unknown = out.state;
 			const stateObj: Record<string, unknown> = isObject(raw) ? { ...raw } : { state: raw };
 			// Text only (#606): the frame never leaves the box — drop the
@@ -206,6 +208,8 @@ function screenshotTool(deps: ComputerToolDeps): Tool {
 			const out = await withDesktop(deps, async () =>
 				(await captureRefusal(deps)) ?? await deps.desktops.screenshot(deps.desktop));
 			if ("error" in out) return out;
+			const settledRefusal = await captureRefusal(deps);
+			if (settledRefusal !== null) return settledRefusal;
 			// The durable record is this descriptor string — the PNG
 			// itself already lives at `path` (desktops.screenshot wrote
 			// it); only metadata rides history.

@@ -131,6 +131,57 @@ forgetting indexed sources is not erasing that history.
 These advanced fields are editable in `goblin.json5` and preserved by the app
 settings editor. All memory config changes apply on the approved backend restart.
 
+## Goblin findings (opt-in, #1147)
+
+Off by default on both sides; the live bank does not change until
+the operator switches it on (operator decision, 2026-12-15). With
+the opt-in, a finding Goblin checked against a named source is
+stored as its own fact starting `Goblin found (checked <source>):`,
+dated by the checking day — so the answer comes back, labelled as
+Goblin's, beside the operator's question. Suggestions, guesses,
+plans and admissions are still not stored, and an operator
+correction supersedes a contradicted finding at consolidation.
+Goblin's own side caps how many facts starting exactly
+`Goblin found` appear in one automatic recall or `memory_search`
+result (default 2): order is kept and the freed space fills from
+later results already returned. Superseded observations start with
+the operator's current claim, so they are not counted.
+
+Switch on — both halves:
+
+1. Goblin side: in the `memory` block of `goblin.json5` add
+   `limitGoblinFoundFacts: true,` (optionally
+   `maxGoblinFoundFacts: 2,` to change the cap), then restart
+   goblin on the approved path. With the setting absent or false,
+   recall and search output is byte-identical to before.
+2. Memory-stack side: a fresh bank gets the findings missions from
+   the installer — `uv run python deploy/memory/install.py
+   --goblin-findings`. Without the flag a fresh bank gets the
+   canonical texts byte-identical. The installer never patches an
+   existing bank, so on the live bank PATCH both missions to the
+   findings texts instead (the canonical constants are
+   `FINDINGS_RETAIN_MISSION` / `FINDINGS_OBSERVATIONS_MISSION` in
+   `deploy/memory/install.py`):
+
+```sh
+(cd deploy/memory && uv run python -c 'import json, install; print(json.dumps({"updates": {"retain_mission": install.FINDINGS_RETAIN_MISSION, "observations_mission": install.FINDINGS_OBSERVATIONS_MISSION}}))') \
+  | curl -s -X PATCH http://127.0.0.1:8888/v1/default/banks/goblin/config \
+      -H 'content-type: application/json' -d @-
+```
+
+Switch off again:
+
+1. Goblin side: set `limitGoblinFoundFacts: false` (or delete the
+   line) and restart goblin.
+2. Memory-stack side: PATCH `retain_mission` and
+   `observations_mission` back to the canonical (default) texts —
+   the PATCH under "Bank creation" below carries exactly those.
+   A fresh install without `--goblin-findings` does the same.
+
+Switching off stops new findings and lifts the cap. It does not
+delete `Goblin found` facts already stored: they stay in the bank
+and recall uncapped until forgotten with `/forget`.
+
 ## Bank creation (operator step, once)
 
 Goblin never creates banks. With the stack running:

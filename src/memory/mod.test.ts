@@ -14,6 +14,7 @@ import { HindsightClient } from "./hindsight.ts";
 import {
 	activeExchangeExcluded,
 	buildDestinationClient,
+	capGoblinFoundFacts,
 	buildMemoryClient,
 	buildRecallQuery,
 	buildRetentionDocument,
@@ -165,6 +166,90 @@ describe("recall formatting", () => {
 		expect(down).toContain("unavailable");
 		expect(down).not.toContain("no relevant memories");
 		expect(results).toContain("Current operator statements take precedence");
+	});
+});
+
+describe("Goblin found cap (#1147)", () => {
+	const fact = (id: string, text: string) => ({ id, text });
+
+	test("keeps order, drops later findings, backfills operator facts", () => {
+		const facts = [
+			fact("f1", "Goblin found (checked a): one"),
+			fact("o1", "Operator prefers quiet."),
+			fact("f2", "Goblin found (checked b): two"),
+			fact("f3", "Goblin found (checked c): three"),
+			fact("o2", "Operator likes dark mode."),
+			fact("f4", "Goblin found (checked d): four"),
+		];
+		expect(capGoblinFoundFacts(facts, 2).map((f) => f.id)).toEqual(["f1", "o1", "f2", "o2"]);
+	});
+
+	test("a list with fewer results than the cap is unchanged", () => {
+		const facts = [fact("f1", "Goblin found (checked a): one")];
+		expect(capGoblinFoundFacts(facts, 2)).toEqual(facts);
+		expect(capGoblinFoundFacts([], 2)).toEqual([]);
+	});
+
+	test("a zero cap drops every finding and keeps superseded operator facts", () => {
+		const facts = [
+			fact("f1", "Goblin found (checked a): one"),
+			fact("o1", "Train at 06:27. Superseded: Goblin previously found 06:12."),
+			fact("o2", "Library closes 21:00. Superseded: Goblin previously found 20:00."),
+			fact("o3", "Market closes 18:00. Superseded: Goblin previously found 17:00."),
+		];
+		expect(capGoblinFoundFacts(facts, 0).map((f) => f.id)).toEqual(["o1", "o2", "o3"]);
+		expect(capGoblinFoundFacts(facts, 2).map((f) => f.id)).toEqual(["f1", "o1", "o2", "o3"]);
+	});
+
+	test("automatic recall is byte-identical when off and capped when on", async () => {
+		const results = [
+			{ id: "f1", text: "Goblin found (checked a): one", document_id: "d1", occurred_start: "2026-01-01", scores: { semantic: 1, final: 1 } },
+			{ id: "f2", text: "Goblin found (checked b): two", document_id: "d2", occurred_start: "2026-01-02", scores: { semantic: 1, final: 1 } },
+			{ id: "f3", text: "Goblin found (checked c): three", document_id: "d3", occurred_start: "2026-01-03", scores: { semantic: 1, final: 1 } },
+			{ id: "o1", text: "Operator prefers quiet.", document_id: "d4", occurred_start: "2026-01-04", scores: { semantic: 1, final: 1 } },
+			{ id: "o2", text: "Operator likes dark mode.", document_id: "d5", occurred_start: "2026-01-05", scores: { semantic: 1, final: 1 } },
+		];
+		const server = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			fetch: () => Response.json({ results }),
+		});
+		try {
+			const baseUrl = `http://127.0.0.1:${server.port}`;
+			const run = async (limit: boolean, convId: string) => {
+				const contexts = new MemoryContexts(memdb());
+				const result = await recallMemory({
+					conv: { id: convId } as never,
+					anchorSeq: 1,
+					history: [user("u1", "what do you remember?")],
+					signal: new AbortController().signal,
+					assertAuthority: () => {},
+					isExcluded: () => false,
+					recallNew: true,
+					memory: {
+						client: new HindsightClient({ baseUrl, bankId: "g" }),
+						config: memoryConfigSchema.parse({
+							baseUrl,
+							bankId: "g",
+							...(limit ? { limitGoblinFoundFacts: true } : {}),
+						}),
+						contexts,
+						noteRecall: () => {},
+					},
+				});
+				return result.current?.content ?? "";
+			};
+			const off = await run(false, "dm:findings-off");
+			expect(off).toBe(formatRecallBlock(results, "results", 2048));
+			const on = await run(true, "dm:findings-on");
+			expect(on).not.toContain("three");
+			const positions = ["one", "two", "Operator prefers quiet.", "Operator likes dark mode."]
+				.map((needle) => on.indexOf(needle));
+			expect(positions.every((pos) => pos >= 0)).toBe(true);
+			expect(positions).toEqual([...positions].sort((a, b) => a - b));
+		} finally {
+			await server.stop(true);
+		}
 	});
 });
 

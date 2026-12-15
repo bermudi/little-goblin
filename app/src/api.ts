@@ -72,6 +72,7 @@ import type {
 	AppPushSubscriptionRequest,
 	AppPushUnregisterResponse,
 	AppSearchResponse,
+	AppStartupTiming,
 	AppStopResponse,
 	AppTaskSecretResponse,
 	AppBrowserSigninResponse,
@@ -948,6 +949,18 @@ export function deleteConversation(token: string | null, id: string): Promise<{ 
 
 export function searchConversations(token: string | null, q: string): Promise<AppSearchResponse> {
 	return request(token, `/api/app/search?q=${encodeURIComponent(q)}`);
+}
+
+export async function postStartupTiming(
+	token: string | null,
+	body: AppStartupTiming,
+): Promise<void> {
+	await rawRequest(token, "/api/app/startup", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(body),
+		keepalive: true,
+	});
 }
 
 // New-chat defaults, not an existing conversation's selection.

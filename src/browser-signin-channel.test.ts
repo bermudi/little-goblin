@@ -328,7 +328,7 @@ test("a held review reuses the held channel and guard without connecting again",
 	}
 }, 10_000);
 
-test("a held review without exactly one armed page hands over without closing or releasing", async () => {
+test("a held review with one unarmed page hands over as not armed without closing or releasing", async () => {
 	const peer = fakeChannel(pageReply);
 	const bound = armRequestBound(peer.channel, { allowedOrigin: origin }, () => {});
 	try {
@@ -337,7 +337,37 @@ test("a held review without exactly one armed page hands over without closing or
 			connect: () => peer.channel,
 			held: { channel: peer.channel, requestBound: bound },
 		});
-		expect(review).toEqual({ kind: "handover", reason: "browser does not have exactly one page" });
+		expect(review).toEqual({ kind: "handover", reason: "browser page could not be armed" });
+		expect(peer.closed()).toBe(false);
+		expect(bound.isActive()).toBe(true);
+	} finally {
+		await bound.release();
+		peer.channel.close();
+	}
+}, 10_000);
+
+test("a held review whose page list never arrives hands over on abort without closing", async () => {
+	const peer = fakeChannel((request, emit) => {
+		if (request.method === "Target.getTargets") return new Promise(() => {});
+		return pageReply(request, emit);
+	});
+	const bound = armRequestBound(peer.channel, { allowedOrigin: origin }, () => {}, [{
+		sessionId: "session-1",
+		targetType: "page",
+		targetId: "target-1",
+		topFrameId: "frame-1",
+	}]);
+	try {
+		await bound.ready;
+		const controller = new AbortController();
+		const reviewPromise = connectAndReviewSigninPage("fake-container", {
+			connect: () => peer.channel,
+			held: { channel: peer.channel, requestBound: bound },
+			signal: controller.signal,
+		});
+		controller.abort();
+		const review = await reviewPromise;
+		expect(review).toEqual({ kind: "handover", reason: "browser page could not be reviewed" });
 		expect(peer.closed()).toBe(false);
 		expect(bound.isActive()).toBe(true);
 	} finally {

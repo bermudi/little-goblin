@@ -8,7 +8,7 @@ import { leaseHeldBy } from "./desktops-store.ts";
 import type { LeaseHolder } from "./desktops-store.ts";
 import { log } from "./log.ts";
 import { BrowserChannel, fillAndSubmit, fillAndSubmitOneField } from "./browser-channel.ts";
-import { checkSigninPagesClean, endSigninSession } from "./browser-signin-clean.ts";
+import { checkSigninPagesClean, closeOtherPages, endSigninSession } from "./browser-signin-clean.ts";
 import type { SigninCheck } from "./browser-signin-clean.ts";
 import type { FormValues, RequestBound, TakeoverEvent } from "./browser-channel.ts";
 import { connectAndReviewSigninPage, reviewSigninTotpPage, reviewedSigninPageIsCurrent } from "./browser-signin-channel.ts";
@@ -122,6 +122,7 @@ type Pending = {
 	takeover?: TakeoverEvent;
 };
 type HeldEntry = { child: string; page: BrowserSigninPage; blocked?: TakeoverEvent };
+type BrowserCheck = SigninCheck & { kind: "settled" | "timeout" | "error" };
 type Scope = { id: string; parentConversationId: string; childConversationId: string };
 type ConversationAuthority = {
 	parent: Conversation;
@@ -340,7 +341,7 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		container: string,
 		work: (channel: BrowserChannel) => Promise<SigninCheck>,
 		heldEntry?: HeldEntry,
-	): Promise<SigninCheck> {
+	): Promise<BrowserCheck> {
 		let channel: BrowserChannel;
 		if (heldEntry !== undefined) {
 			channel = heldEntry.page.channel;
@@ -348,15 +349,17 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 			try {
 				channel = browser(container);
 			} catch {
-				return { clean: false, reason: "the desktop browser could not be reached" };
+				return { clean: false, reason: "the desktop browser could not be reached", kind: "error" };
 			}
 		}
 		try {
 			const checked = await within(work(channel), 30_000);
-			return checked.kind === "settled" ? checked.value : { clean: false, reason: "the desktop browser did not answer in time" };
+			return checked.kind === "settled"
+				? { ...checked.value, kind: "settled" }
+				: { clean: false, reason: "the desktop browser did not answer in time", kind: "timeout" };
 		} catch (err) {
 			log.warn("desktop browser read failed during a sign-in check", err);
-			return { clean: false, reason: "the desktop browser could not be read" };
+			return { clean: false, reason: "the desktop browser could not be read", kind: "error" };
 		} finally {
 			if (heldEntry === undefined) channel.close();
 		}
@@ -372,6 +375,10 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 			}), heldEntry);
 			if (!ended.clean) {
 				log.warn("browser sign-in session could not be cleared", { desktop: hold.desktop, child: hold.child, reason: ended.reason });
+				if (ended.kind !== "settled") {
+					heldEntry.page.channel.close();
+					held.delete(hold.desktop);
+				}
 				return false;
 			}
 			await heldEntry.page.requestBound.release();
@@ -468,18 +475,42 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		return entry === undefined ? undefined : { channel: entry.page.channel, requestBound: entry.page.requestBound };
 	}
 
+	async function recoverFrozenPages(desktop: string): Promise<boolean> {
+		const container = deps.desktops.get(desktop)?.container ?? "";
+		if (container === "") return false;
+		let fresh: BrowserChannel;
+		try {
+			fresh = browser(container);
+		} catch {
+			return false;
+		}
+		try {
+			const { result } = await closeOtherPages(fresh);
+			return result.clean;
+		} catch {
+			return false;
+		} finally {
+			fresh.close();
+		}
+	}
+
 	async function liftLock(desktop: string): Promise<void> {
 		const entry = held.get(desktop);
 		if (entry === undefined) return;
+		let lifted = false;
 		try {
-			const released = await entry.page.requestBound.release({ force: true });
-			if (!released) log.warn("browser sign-in lock release reported pages still held", { desktop, child: entry.child });
+			lifted = await entry.page.requestBound.release({ force: true });
 		} catch (err) {
 			log.warn("browser sign-in lock could not be released", err, { desktop, child: entry.child });
 		}
 		entry.page.channel.close();
 		held.delete(desktop);
-		log.info("browser sign-in lock lifted for operator control", { desktop, child: entry.child });
+		if (lifted) {
+			log.info("browser sign-in lock lifted for operator control", { desktop, child: entry.child });
+			return;
+		}
+		const recovered = await recoverFrozenPages(desktop);
+		log.warn("browser sign-in lock could not be lifted cleanly; closed the frozen pages", { desktop, child: entry.child, recovered });
 	}
 
 	async function claimGuard(desktop: string, holder: LeaseHolder): Promise<void> {

@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { expect, test } from "bun:test";
+import { expect, jest, test } from "bun:test";
 import { BrowserChannel } from "./browser-channel.ts";
 import type { BrowserTransport, DocumentBound, RequestBound, TakeoverEvent } from "./browser-channel.ts";
 import type { Conversation } from "./conversation-read.ts";
@@ -62,7 +62,7 @@ function desktop(): DesktopRow {
 function browserChannel(
 	currentUrl: () => string,
 	onInsertText?: (text: string) => Promise<void> | undefined,
-	options: { events?: string[]; totpLoaderId?: string; secondTarget?: boolean; onClose?: () => void } = {},
+	options: { events?: string[]; totpLoaderId?: string; secondTarget?: boolean; onClose?: () => void; hangMethod?: string } = {},
 ): BrowserChannel {
 	let totpForm = false;
 	const closedTargets = new Set<string>();
@@ -163,6 +163,7 @@ function browserChannel(
 				params?: Record<string, unknown>;
 			};
 			options.events?.push(request.method);
+			if (request.method === options.hangMethod) return true;
 			const url = currentUrl();
 			const params = request.params ?? {};
 			if (request.method === "Input.dispatchKeyEvent" && params["type"] === "char" && params["key"] === "Enter") {
@@ -191,7 +192,7 @@ function browserChannel(
 
 function requestBound(
 	onRelease?: (options?: { force?: boolean }) => void,
-	options: { onTakeover?: ((event: TakeoverEvent) => void) | undefined; setBounds?: DocumentBound[] } = {},
+	options: { onTakeover?: ((event: TakeoverEvent) => void) | undefined; setBounds?: DocumentBound[]; forceReleaseOk?: (() => boolean) | undefined } = {},
 ): RequestBound {
 	let active = true;
 	return {
@@ -208,7 +209,10 @@ function requestBound(
 		pinnedOrigin() { return "https://accounts.example.test"; },
 		onDecision() { return () => {}; },
 		close() { active = false; },
-		async release(options?: { force?: boolean }) { onRelease?.(options); return true; },
+		async release(releaseOptions?: { force?: boolean }) {
+			onRelease?.(releaseOptions);
+			return releaseOptions?.force === true ? options.forceReleaseOk?.() ?? true : true;
+		},
 		ready: Promise.resolve(true),
 	};
 }
@@ -216,7 +220,7 @@ function requestBound(
 function page(
 	channel: BrowserChannel,
 	onRelease?: (options?: { force?: boolean }) => void,
-	options: { onTakeover?: ((event: TakeoverEvent) => void) | undefined; setBounds?: DocumentBound[]; bound?: RequestBound; sessionId?: string } = {},
+	options: { onTakeover?: ((event: TakeoverEvent) => void) | undefined; setBounds?: DocumentBound[]; bound?: RequestBound; sessionId?: string; forceReleaseOk?: (() => boolean) | undefined } = {},
 ): BrowserSigninPage {
 	const requestBoundValue = options.bound ?? requestBound(onRelease, options);
 	const pageSessionId = options.sessionId ?? "session-1";
@@ -261,6 +265,9 @@ function rig(
 		events?: string[];
 		secondTarget?: boolean;
 		heldSessionId?: string;
+		hangMethod?: string;
+		forceReleaseOk?: () => boolean;
+		freshChannel?: () => BrowserChannel;
 	} = {},
 ) {
 	const db = new Database(":memory:");
@@ -313,6 +320,7 @@ function rig(
 		...(options.totpLoaderId === undefined ? {} : { totpLoaderId: options.totpLoaderId }),
 		...(options.events === undefined ? {} : { events: options.events }),
 		...(options.secondTarget === undefined ? {} : { secondTarget: options.secondTarget }),
+		...(options.hangMethod === undefined ? {} : { hangMethod: options.hangMethod }),
 		onClose: () => { closeCalls += 1; options.events?.push("channel-close"); },
 	});
 	const service = makeBrowserSignins({
@@ -340,11 +348,15 @@ function rig(
 					...(options.heldSessionId === undefined ? {} : { sessionId: options.heldSessionId }),
 				});
 			} else {
-				lastPage = page(channel, onRelease, { onTakeover: connectOptions?.onTakeover, setBounds });
+				lastPage = page(channel, onRelease, { onTakeover: connectOptions?.onTakeover, setBounds, forceReleaseOk: options.forceReleaseOk });
 			}
 			return { kind: "ready", page: lastPage };
 		},
-		browser: () => { browserCalls += 1; throw new Error("no desktop browser in this test"); },
+		browser: () => {
+			browserCalls += 1;
+			if (options.freshChannel !== undefined) return options.freshChannel();
+			throw new Error("no desktop browser in this test");
+		},
 	});
 	return {
 		db,
@@ -1092,6 +1104,55 @@ test("a same-origin exact-bound failure refuses captures with the lock-shut reas
 	expect(reason).toContain("the sign-in lock shut (document is outside the exact step bound)");
 	expect(reason).not.toContain("tried to leave");
 	app.channel.close();
+	app.db.close();
+});
+
+test("liftLock with a dropped held channel closes frozen pages over a fresh connection and keeps the hold row", async () => {
+	const events: string[] = [];
+	let dropped = false;
+	const fresh = browserChannel(() => documentUrl, undefined, { events });
+	const app = rig(() => documentUrl, {
+		events,
+		forceReleaseOk: () => !dropped,
+		freshChannel: () => fresh,
+	});
+	await submittedManual(app);
+	dropped = true;
+	app.channel.close();
+	const start = events.length;
+	await app.service.claimGuard("desk-1017", { kind: "operator" });
+	const during = events.slice(start);
+	expect(app.releaseForces).toEqual([true]);
+	const created = during.indexOf("Target.createTarget");
+	const closed = during.indexOf("Target.closeTarget");
+	expect(created).toBeGreaterThanOrEqual(0);
+	expect(closed).toBeGreaterThan(created);
+	expect(during.some((method) => method.startsWith("Storage."))).toBe(false);
+	expect(app.counts().browserCalls).toBe(1);
+	expect(app.service.heldBrowser("desk-1017")).toBeUndefined();
+	const kept = app.db.query("SELECT COUNT(*) AS n FROM browser_signin_holds WHERE desktop = 'desk-1017'").get() as { n: number };
+	expect(kept.n).toBe(1);
+	app.db.close();
+});
+
+test("a held teardown that times out closes the held channel and drops the held entry but keeps the hold row", async () => {
+	const app = rig(() => documentUrl, { hangMethod: "Target.createTarget" });
+	await submittedManual(app);
+	expect(app.service.heldBrowser("desk-1017")).toBeDefined();
+	jest.useFakeTimers();
+	try {
+		const ending = app.service.endTask(childId, "desk-1017");
+		for (let attempt = 0; attempt < 10; attempt += 1) await Promise.resolve();
+		jest.advanceTimersByTime(30_000);
+		await ending;
+	} finally {
+		jest.useRealTimers();
+	}
+	expect(app.counts().closeCalls).toBe(1);
+	expect(app.counts().releaseCalls).toBe(0);
+	expect(app.service.heldBrowser("desk-1017")).toBeUndefined();
+	const kept = app.db.query("SELECT COUNT(*) AS n FROM browser_signin_holds WHERE desktop = 'desk-1017'").get() as { n: number };
+	expect(kept.n).toBe(1);
 	app.db.close();
 });
 

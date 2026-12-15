@@ -103,8 +103,6 @@ export function messageText(message: Message): string {
 // ---------- recall query ----------
 
 const MAX_QUERY_CHARS = 2000;
-const SHORT_MESSAGE_CHARS = 200;
-const CONTEXT_CHARS = 600;
 
 export interface MemoryEligibility {
 	eligibleSeqs: Set<number>;
@@ -126,31 +124,16 @@ export function memoryBoundEntries(
 }
 
 export function buildRecallQuery(history: Message[]): string {
-	const texts: { role: string; text: string }[] = [];
+	let current = "";
 	for (const m of history) {
 		if (m.role !== "user" && m.role !== "assistant") continue;
 		const t = screenMemoryText(messageText(m), "recall-query-source");
-		if (t !== "") texts.push({ role: m.role, text: t });
+		if (t !== "") current = t;
 	}
-	if (texts.length === 0) return "";
-	// oxlint-disable-next-line typescript/no-non-null-assertion -- texts.length === 0 returned just above
-	const current = texts[texts.length - 1]!.text;
-	let query =
+	const query =
 		current.length <= MAX_QUERY_CHARS
 			? current
 			: `${current.slice(0, 1000)}\n${current.slice(-999)}`;
-	if (current.length < SHORT_MESSAGE_CHARS) {
-		let budget = CONTEXT_CHARS;
-		for (let i = texts.length - 2; i >= 0 && budget > 0; i--) {
-			// oxlint-disable-next-line typescript/no-non-null-assertion -- i counts down from texts.length - 2 to 0
-			const t = texts[i]!;
-			const allowance = budget - 1;
-			if (allowance <= 0) break;
-			const chunk = t.text.slice(-Math.min(t.text.length, allowance));
-			query = `${chunk}\n${query}`;
-			budget -= chunk.length + 1;
-		}
-	}
 	return query.trim();
 }
 

@@ -296,8 +296,9 @@ cross-topic recall.
 ### Recall: evidence, not instructions
 
 Recall queries are bounded, built from the admitted message snapshot
-— the current message first, all of it or, when long, its opening
-and its end; recent context only for short follow-ups (#1135) — no
+— the current message only: all of it or, when long, its opening
+and its end. No older chat, even for a short follow-up; the
+memory-search tool covers follow-ups (#1135, operator 2026-12-15) — no
 query-generation model initially — with
 explicit time/search/output bounds and source references; a validated
 memory-search tool exposes deeper searches.

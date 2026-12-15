@@ -115,30 +115,24 @@ describe("recall query", () => {
 		expect(q).toBe(message);
 	});
 
-	test("a 35-char follow-up gets at most 600 chars of recent context, ending with the previous reply", () => {
-		const followUp = "and what about the other one please";
-		expect(followUp.length).toBe(35);
+	test("a short question is the whole query, with no older chat", () => {
+		const question = "What city is the capital of Norway?";
 		const q = buildRecallQuery([
-			user("u1", "u".repeat(780) + "USER-END-MARKER"),
-			asst("a1", "a".repeat(780) + "ASSISTANT-END-MARKER"),
-			user("u2", followUp),
+			user("u1", "EARLIER-USER-MARKER " + "u".repeat(780)),
+			asst("a1", "a".repeat(780) + " EARLIER-ASSISTANT-MARKER"),
+			user("u2", question),
 		]);
-		expect(q.endsWith(followUp)).toBe(true);
-		expect(q).toContain("ASSISTANT-END-MARKER");
-		const before = q.slice(0, q.length - followUp.length);
-		expect(before.length).toBeLessThanOrEqual(600);
+		expect(q).toBe(question);
 	});
 
-	test("context boundary: 199 chars gets context, 200 chars gets none", () => {
-		const earlier = [user("u1", "CONTEXT-MARKER earlier text"), asst("a1", "earlier reply")];
-		const short199 = "x".repeat(199);
-		const q199 = buildRecallQuery([...earlier, user("u2", short199)]);
-		expect(q199).toContain("CONTEXT-MARKER");
-		expect(q199.endsWith(short199)).toBe(true);
-		const exact200 = "y".repeat(200);
-		const q200 = buildRecallQuery([...earlier, user("u2", exact200)]);
-		expect(q200).toBe(exact200);
-		expect(q200).not.toContain("CONTEXT-MARKER");
+	test("a short follow-up is searched as written; older chat is left to the memory-search tool", () => {
+		const followUp = "and what about the other one?";
+		const q = buildRecallQuery([
+			user("u1", "EARLIER-USER-MARKER old question"),
+			asst("a1", "EARLIER-ASSISTANT-MARKER old answer"),
+			user("u2", followUp),
+		]);
+		expect(q).toBe(followUp);
 	});
 });
 

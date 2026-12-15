@@ -4,6 +4,7 @@ import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpDir } from "../../../../src/testkit.ts";
 import {
+	readDesktopOrigin,
 	requireThrowawayDesktop,
 	resolveThrowawayHome,
 	verifyThrowawayDesktop,
@@ -34,14 +35,20 @@ const baseInspect: ContainerLike = {
 	startedAt: "2026-12-15T10:00:01.000Z",
 };
 
-function verify(row: DesktopRowLike | null, inspect: ContainerLike, configImage = verifyImage): void {
-	verifyThrowawayDesktop({ desktop, configImage, row, inspect });
+function verify(row: DesktopRowLike | null, inspect: ContainerLike, configImage = verifyImage, origin: "created" | "recreated" | "adopted" | "unknown" = "created"): void {
+	verifyThrowawayDesktop({ desktop, configImage, row, inspect, origin });
 }
 
 test("throwaway desktop ownership accepts the container the throwaway instance created", () => {
 	expect(() => verify(baseRow, baseInspect)).not.toThrow();
 	expect(() => verify({ ...baseRow, boot_gen: null }, { ...baseInspect, startedAt: "2026-12-15T11:00:00.000Z" })).not.toThrow();
 	expect(() => verify(baseRow, { ...baseInspect, created: "2026-12-15T10:05:00.000Z", startedAt: baseRow.boot_gen as string })).not.toThrow();
+	expect(() => verify(
+		{ ...baseRow, boot_gen: "2026-12-15T11:00:00.000Z" },
+		{ ...baseInspect, created: "2026-12-15T11:00:00.000Z", startedAt: "2026-12-15T11:00:00.000Z" },
+		verifyImage,
+		"recreated",
+	)).not.toThrow();
 });
 
 test("throwaway desktop ownership refuses a pre-existing adopted container", () => {
@@ -54,6 +61,28 @@ test("throwaway desktop ownership refuses a pre-existing adopted container", () 
 	expect(() => verify(baseRow, { ...baseInspect, labels: { "goblin.desktop": "1", "goblin.desktop.name": "other" } })).toThrow(/lacks the goblin desktop labels/);
 	expect(() => verify(baseRow, { ...baseInspect, running: false })).toThrow(/not running/);
 	expect(() => verify(baseRow, { ...baseInspect, startedAt: "2026-12-15T12:00:00.000Z" })).toThrow(/does not match the throwaway row boot/);
+	expect(() => verify(baseRow, baseInspect, verifyImage, "adopted")).toThrow(/adopted/);
+	expect(() => verify(baseRow, baseInspect, verifyImage, "unknown")).toThrow(/no desktop created/);
+});
+
+test("readDesktopOrigin reports the last create or adopt record for the desktop", () => {
+	const dir = tmpDir("verify-desktop-origin-");
+	const home = join(dir, "inst1");
+	mkdirSync(join(home, "state"), { recursive: true });
+	expect(readDesktopOrigin(home, desktop, container)).toBe("unknown");
+	const line = (msg: string, name = desktop, cont = container) => JSON.stringify({ msg, desktop: name, container: cont });
+	writeFileSync(join(home, "state", "goblin.log"), [
+		line("desktop created"),
+		line("desktop adopted on allocate", "other", "goblin-desk-other"),
+		"not json",
+		line("desktop adopted"),
+		"",
+	].join("\n"));
+	expect(readDesktopOrigin(home, desktop, container)).toBe("adopted");
+	writeFileSync(join(home, "state", "goblin.log"), `${line("desktop adopted on allocate")}\n${line("desktop recreated")}\n`);
+	expect(readDesktopOrigin(home, desktop, container)).toBe("recreated");
+	writeFileSync(join(home, "state", "goblin.log"), `${line("desktop adopted and started")}\n`);
+	expect(readDesktopOrigin(home, desktop, container)).toBe("adopted");
 });
 
 function writeInstance(scratchRoot: string, instance: string, homeOverride?: string): string {
@@ -99,6 +128,36 @@ test("requireThrowawayDesktop inspects the container and refuses foreign labels"
 	try {
 		expect(() => requireThrowawayDesktop("inst1", desktop, scratchRoot)).toThrow(/lacks the goblin desktop labels/);
 		expect(() => requireThrowawayDesktop("missing", desktop, scratchRoot)).toThrow(/no throwaway instance named missing/);
+	} finally {
+		process.env.PATH = originalPath;
+	}
+});
+
+test("requireThrowawayDesktop refuses a container the throwaway log shows as adopted", () => {
+	const dir = tmpDir("verify-desktop-adopted-");
+	const scratchRoot = join(dir, "goblin-verify");
+	const home = writeInstance(scratchRoot, "inst1");
+	const db = new Database(join(home, "state", "goblin.sqlite"));
+	db.exec("CREATE TABLE desktops (name TEXT, container TEXT, image TEXT, boot_gen TEXT, created_at INTEGER)");
+	db.query("INSERT INTO desktops VALUES (?, ?, ?, ?, ?)").run(desktop, container, verifyImage, baseRow.boot_gen, rowCreatedAt);
+	db.close();
+	writeFileSync(join(home, "state", "goblin.log"), `${JSON.stringify({ msg: "desktop adopted on allocate", desktop, container })}\n`);
+
+	const fakeBin = join(dir, "bin");
+	mkdirSync(fakeBin, { recursive: true });
+	const inspectJson = JSON.stringify([{
+		Name: `/${container}`,
+		Created: baseInspect.created,
+		Config: { Image: verifyImage, Labels: { "goblin.desktop": "1", "goblin.desktop.name": desktop } },
+		State: { Running: true, StartedAt: baseInspect.startedAt },
+	}]);
+	writeFileSync(join(fakeBin, "podman"), `#!/bin/sh\nprintf '%s' '${inspectJson}'\n`, { mode: 0o755 });
+	chmodSync(join(fakeBin, "podman"), 0o755);
+
+	const originalPath = process.env.PATH;
+	process.env.PATH = `${fakeBin}:${originalPath ?? ""}`;
+	try {
+		expect(() => requireThrowawayDesktop("inst1", desktop, scratchRoot)).toThrow(/adopted/);
 	} finally {
 		process.env.PATH = originalPath;
 	}

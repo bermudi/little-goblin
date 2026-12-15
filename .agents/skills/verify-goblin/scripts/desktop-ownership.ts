@@ -5,6 +5,8 @@ import { join, resolve } from "node:path";
 import { z } from "zod";
 import { containerNameForDesktop } from "../../../../src/desktops.ts";
 
+export type DesktopOrigin = "created" | "recreated" | "adopted" | "unknown";
+
 export interface DesktopRowLike {
 	name: string;
 	container: string;
@@ -36,6 +38,12 @@ const desktopRowSchema = z.object({
 	image: z.string(),
 	boot_gen: z.string().nullable(),
 	created_at: z.number(),
+});
+
+const logLineSchema = z.object({
+	msg: z.string(),
+	desktop: z.string().optional(),
+	container: z.string().optional(),
 });
 
 const inspectSchema = z.array(z.object({
@@ -143,13 +151,34 @@ export function inspectContainer(container: string): ContainerLike {
 	};
 }
 
+export function readDesktopOrigin(home: string, desktop: string, container: string): DesktopOrigin {
+	const logPath = join(home, "state", "goblin.log");
+	if (!existsSync(logPath)) return "unknown";
+	let origin: DesktopOrigin = "unknown";
+	for (const line of readFileSync(logPath, "utf8").split("\n")) {
+		if (line.trim() === "") continue;
+		let parsed: z.infer<typeof logLineSchema>;
+		try {
+			parsed = logLineSchema.parse(JSON.parse(line) as unknown);
+		} catch {
+			continue;
+		}
+		if (parsed.desktop !== desktop || parsed.container !== container) continue;
+		if (parsed.msg === "desktop created") origin = "created";
+		else if (parsed.msg === "desktop recreated") origin = "recreated";
+		else if (parsed.msg === "desktop adopted on allocate" || parsed.msg === "desktop adopted" || parsed.msg === "desktop adopted and started") origin = "adopted";
+	}
+	return origin;
+}
+
 export function verifyThrowawayDesktop(input: {
 	desktop: string;
 	configImage: string;
 	row: DesktopRowLike | null;
 	inspect: ContainerLike;
+	origin: DesktopOrigin;
 }): void {
-	const { desktop, configImage, row, inspect } = input;
+	const { desktop, configImage, row, inspect, origin } = input;
 	const container = containerNameForDesktop(desktop);
 	const refuse = (reason: string): never => {
 		throw new Error(`refusing to touch desktop ${desktop}: ${reason}`);
@@ -173,6 +202,12 @@ export function verifyThrowawayDesktop(input: {
 	if (row.boot_gen !== null && row.boot_gen !== "" && row.boot_gen !== inspect.startedAt) {
 		refuse(`container ${container} boot ${inspect.startedAt} does not match the throwaway row boot ${row.boot_gen}`);
 	}
+	if (origin === "adopted") {
+		refuse(`container ${container} was adopted by the throwaway instance, not created by it — a pre-existing container must not be adopted`);
+	}
+	if (origin === "unknown") {
+		refuse(`throwaway log has no desktop created record for ${container} — refusing to touch an unrecorded container`);
+	}
 }
 
 export function requireThrowawayDesktop(
@@ -184,6 +219,7 @@ export function requireThrowawayDesktop(
 	const row = readDesktopRow(home, desktop);
 	const container = containerNameForDesktop(desktop);
 	const inspect = inspectContainer(container);
-	verifyThrowawayDesktop({ desktop, configImage, row, inspect });
+	const origin = readDesktopOrigin(home, desktop, container);
+	verifyThrowawayDesktop({ desktop, configImage, row, inspect, origin });
 	return container;
 }

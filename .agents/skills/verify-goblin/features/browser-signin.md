@@ -75,7 +75,8 @@ shell is unreachable there, and the desktop stays network-disconnected.
 Copy the fixture script in, run it detached binding `127.0.0.1:<port>`
 inside the container, check it from inside, then open its login page.
 Allocate `<desktop>` on the throwaway instance first, so its container
-exists:
+exists. Use `<name>-shop` as `<desktop>` (see [desktops.md](desktops.md#a-child-that-waits-for-you)),
+never a bare shared name:
 
 ```sh
 podman cp "$HOME_DIR/login-fixture.py" "goblin-desk-<desktop>:/tmp/login-fixture.py"
@@ -86,7 +87,8 @@ bun .agents/skills/verify-goblin/scripts/desktop-page.ts <name> <desktop> http:/
 
 `<name>` is the throwaway instance name from `bun run try <name>`.
 `desktop-page.ts` acts only on the container that instance created for
-`<desktop>` and refuses a pre-existing container. Do not connect the
+`<desktop>` — its log must show `desktop created` or `desktop recreated`,
+not an adoption — and refuses a pre-existing container. Do not connect the
 desktop network to reach a host fixture.
 
 In a new side chat, send:

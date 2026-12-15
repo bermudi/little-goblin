@@ -27,9 +27,9 @@ export function publicBriefText(message: Message): string | null {
 
 type PublicAccess = Extract<ConversationAccess, { kind: "public" }>;
 
-function briefHashMatches(message: Message, access: PublicAccess): boolean {
+function approvedText(message: Message, access: PublicAccess): string | null {
 	const text = publicBriefText(message);
-	return text !== null && sha256(text) === access.briefSha256;
+	return text !== null && sha256(text) === access.briefSha256 ? text : null;
 }
 
 export function checkPublicAdmission(
@@ -41,14 +41,14 @@ export function checkPublicAdmission(
 	if (access.kind !== "public" || !access.active || access.briefSeq !== seq) {
 		throw new PublicInputError("public input is not the approved brief");
 	}
-	if (entries.length !== 1) {
+	const entry = entries[0];
+	if (entries.length !== 1 || entry === undefined) {
 		throw new PublicInputError("public input is not the approved brief");
 	}
-	const entry = entries[0]!;
 	if (entry.seq !== seq || entry.message.id !== messageId) {
 		throw new PublicInputError("public input is not the approved brief");
 	}
-	if (!briefHashMatches(entry.message, access)) {
+	if (approvedText(entry.message, access) === null) {
 		throw new PublicInputError("public input is not the approved brief");
 	}
 }
@@ -60,11 +60,12 @@ export function publicModelEntries(
 	if (access.kind !== "public" || !access.active || access.briefSeq === null) {
 		throw new PublicInputError("public model input is not the approved brief alone");
 	}
-	if (entries.length === 0) {
+	const brief = entries[0];
+	if (brief === undefined || brief.seq !== access.briefSeq) {
 		throw new PublicInputError("public model input is not the approved brief alone");
 	}
-	const brief = entries[0]!;
-	if (brief.seq !== access.briefSeq || !briefHashMatches(brief.message, access)) {
+	const text = approvedText(brief.message, access);
+	if (text === null) {
 		throw new PublicInputError("public model input is not the approved brief alone");
 	}
 	for (const entry of entries.slice(1)) {
@@ -72,9 +73,8 @@ export function publicModelEntries(
 			throw new PublicInputError("public model input is not the approved brief alone");
 		}
 	}
-	const textPart = brief.message.parts.find((part) => part.type === "text")!;
 	return [
-		{ seq: brief.seq, message: { ...brief.message, parts: [textPart] } },
+		{ seq: brief.seq, message: { id: brief.message.id, role: "user", parts: [{ type: "text", text }] } },
 		...entries.slice(1),
 	];
 }

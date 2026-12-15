@@ -354,11 +354,12 @@ const scriptTool = (tools: Tools, callable: string[], deps: ScriptDeps, ref: Dis
 						log.warn("scriptcache sweep failed", e, { conversation: deps.conversation });
 					}
 				}
-				footer = truncatedFooter(
-					file,
-					body.length,
-					"This is a temporary retained file — a later script's scriptcache sweep may reclaim it",
-				);
+				footer = truncatedFooter(file, body.length, {
+					caveat:
+						"This is a temporary retained file — a later script's scriptcache sweep may reclaim it",
+					pageWithBash: "bash" in tools,
+					pageWithReadFile: "read_file" in tools,
+				});
 			}
 			const seconds = ((Date.now() - started) / 1000).toFixed(1);
 			const status =

@@ -185,6 +185,7 @@ export const readFileTool = (
 	onRead?: (abs: string) => void,
 	contextFill?: ContextFill,
 	sources?: SourceStore,
+	canSpawn?: () => boolean,
 ) =>
 	defineTool({
 		description:
@@ -292,7 +293,9 @@ export const readFileTool = (
 				return {
 					error:
 						`read_file refused: this page is ~${contextK(estimate)} tokens and your context is at ${contextK(fill.used)} of ${contextK(fill.limit)} (${pct}%) — reading it would pass 70%. ` +
-						"Hand it to a child instead: agent spawn with background: false, a task naming the path and your question; keep only its answer. Or read a smaller range with offset/limit.",
+						((canSpawn?.() ?? true)
+							? "Hand it to a child instead: agent spawn with background: false, a task naming the path and your question; keep only its answer. Or read a smaller range with offset/limit."
+							: "Read a smaller range with offset/limit."),
 				};
 			}
 			onRead?.(abs);

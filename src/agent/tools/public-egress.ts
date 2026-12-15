@@ -201,14 +201,23 @@ function parseIpv6(ip: string): number[] | null {
 	return [...left, ...new Array<number>(8 - present).fill(0), ...right, ...tail];
 }
 
+function isAllowedProtocolAssignment(groups: number[]): boolean {
+	const [, prefix, subnet, , , , , last = 0] = groups;
+	if (prefix === 1) {
+		return groups.slice(2, 7).every((group) => group === 0) && last >= 1 && last <= 3;
+	}
+	if (prefix === 3) return true;
+	if (prefix === 4) return subnet === 0x0112;
+	return prefix !== undefined && prefix >= 0x0030 && prefix <= 0x003f;
+}
+
 function isPublicIpv6(groups: number[]): boolean {
 	const [g0 = 0, g1 = 0] = groups;
 	if ((g0 & 0xe000) !== 0x2000) return false;
-	if (g0 === 0x2001 && g1 === 0) return false;
+	if (g0 === 0x2001 && g1 < 0x0200) return isAllowedProtocolAssignment(groups);
 	if (g0 === 0x2001 && g1 === 0x0db8) return false;
-	if (g0 === 0x2001 && (g1 & 0xfff0) === 0x0010) return false;
-	if (g0 === 0x2001 && (g1 & 0xfff0) === 0x0020) return false;
 	if (g0 === 0x2002) return false;
+	if (g0 === 0x3fff && g1 < 0x1000) return false;
 	return true;
 }
 

@@ -165,6 +165,12 @@ Egress uses the guarded transport only, at each hop:
 - DNS resolves exactly once per hop. If any answer is not a public
   address, the whole host is refused, and the connection is pinned
   to the first validated address.
+  The IPv6 check uses the
+  [IANA special-purpose registry](https://www.iana.org/assignments/iana-ipv6-special-registry/).
+  It excludes both documentation prefixes and denies the protocol
+  assignment block by default. Only the three assigned anycast
+  addresses, AMT, AS112-v6 and the DET prefix are allowed in that
+  block. ORCHID identifiers remain excluded.
 - Redirects (at most 5) re-run every check on the new URL.
 - Requests carry no cookies, ambient credentials or referer, and the
   connected address is checked against the pinned one.

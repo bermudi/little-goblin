@@ -59,6 +59,15 @@ describe("isPublicAddress", () => {
 		}
 	});
 
+	test("keeps permitted protocol assignments and addresses just outside excluded prefixes", () => {
+		for (const ip of [
+			"2001:1::1", "2001:1::2", "2001:1::3", "2001:3::1", "2001:4:112::1",
+			"2001:3f:ffff:ffff:ffff:ffff:ffff:ffff", "2001:200::1", "3fff:1000::1",
+		]) {
+			expect(isPublicAddress(ip), ip).toBe(true);
+		}
+	});
+
 	test("blocks every listed IPv4 range at its edges", () => {
 		for (const ip of [
 			"0.0.0.0",
@@ -100,6 +109,17 @@ describe("isPublicAddress", () => {
 			"::ffff:808:808",
 			"64:ff9b::8.8.8.8",
 			"2001::1",
+			"2001:1::",
+			"2001:1::4",
+			"2001:1:1::1",
+			"2001:2::1",
+			"2001:4:111::1",
+			"2001:4:113::1",
+			"2001:5::1",
+			"2001:40::1",
+			"2001:1ff:ffff:ffff:ffff:ffff:ffff:ffff",
+			"3fff::",
+			"3FFF:0FFF:FFFF:FFFF:FFFF:FFFF:FFFF:FFFF",
 			"2001:db8::1",
 			"2001:10::1",
 			"2001:1f::1",
@@ -122,6 +142,25 @@ function okResponse(body = "hello", extra: Partial<HopResponse> = {}): HopRespon
 }
 
 describe("guardedGet with fakes", () => {
+	for (const address of ["2001:2::1", "2001:5::1", "3fff::1"]) {
+		test(`refuses ${address} before dispatch even in a mixed DNS answer`, async () => {
+			const requests: string[] = [];
+			const special = { address, family: 6 as const };
+			for (const answers of [[special], [{ address: "1.1.1.1", family: 4 as const }, special]]) {
+				const result = await guardedGet("https://example.com/", {
+					blockedHosts: [],
+					resolve: async () => answers,
+					request: async (hop) => {
+						requests.push(hop.address);
+						return okResponse();
+					},
+				});
+				expect(requests).toEqual([]);
+				expect(result).toMatchObject({ ok: false, kind: "blocked-address" });
+			}
+		});
+	}
+
 	test("a private address blocks the whole host before any request", async () => {
 		let requests = 0;
 		const result = await guardedGet("https://example.com/", {

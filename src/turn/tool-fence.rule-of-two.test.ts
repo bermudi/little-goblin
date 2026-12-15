@@ -93,16 +93,16 @@ function setupPublic() {
 			id TEXT PRIMARY KEY,
 			outside_mark_seq INTEGER,
 			outside_mark_origins TEXT,
-			sources_tracked INTEGER NOT NULL DEFAULT 0
+			sources_tracked INTEGER NOT NULL DEFAULT 0,
+			epoch INTEGER NOT NULL DEFAULT 0
 		)
 	`);
 	db.run("CREATE TABLE events (conversation_id TEXT, seq INTEGER)");
-	db.run("INSERT INTO conversations(id, sources_tracked) VALUES ('pub', 1)");
+	db.run("INSERT INTO conversations(id, sources_tracked) VALUES ('pub', 1), ('parent', 1)");
 	const sources = openSources(db);
 	const grants = openPublicGrantWriter(db);
 	const at = "2026-01-01T00:00:00.000Z";
-	grants.insert({ conversationId: "pub", parentConversationId: "parent", brief: "the brief", createdAt: at });
-	grants.setBriefSeq("pub", 1);
+	grants.insert({ conversationId: "pub", parentConversationId: "parent", brief: "the brief", briefSeq: 1, parentEpoch: 0, createdAt: at });
 	grants.release("pub", at);
 	sources.markConversation("pub", ["public-brief"]);
 	const counts = { search: 0, fetch: 0, write_file: 0, bash: 0, script: 0 };

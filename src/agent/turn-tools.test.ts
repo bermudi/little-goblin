@@ -904,8 +904,7 @@ describe("public lookup tool mount", () => {
 			store.resolveAgentChild(parent, type, "task", { model: "fake/model", thinking: "medium" }, new Date().toISOString());
 		const grantFor = (conversationId: string) => {
 			const at = new Date().toISOString();
-			grants.insert({ conversationId, parentConversationId: parent.id, brief: "the brief", createdAt: at });
-			grants.setBriefSeq(conversationId, 1);
+			grants.insert({ conversationId, parentConversationId: parent.id, brief: "the brief", briefSeq: 1, parentEpoch: parent.epoch, createdAt: at });
 			grants.release(conversationId, at);
 		};
 		const engine = {

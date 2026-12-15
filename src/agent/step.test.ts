@@ -302,8 +302,7 @@ describe("public child prompt", () => {
 			if (grant) {
 				const grants = openPublicGrantWriter(r.store.db);
 				const at = new Date().toISOString();
-				grants.insert({ conversationId: conv.id, parentConversationId: r.conv.id, brief: "the brief", createdAt: at });
-				grants.setBriefSeq(conv.id, 1);
+				grants.insert({ conversationId: conv.id, parentConversationId: r.conv.id, brief: "the brief", briefSeq: 1, parentEpoch: r.conv.epoch, createdAt: at });
 				grants.release(conv.id, at);
 			}
 			return conv;

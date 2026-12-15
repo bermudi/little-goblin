@@ -563,8 +563,8 @@ describe("memory turn integration", () => {
 			const seq = h.store.append(conv.id, [brief])[0]!;
 			const at = new Date().toISOString();
 			const grants = openPublicGrantWriter(h.store.db);
-			grants.insert({ conversationId: conv.id, parentConversationId: "app/parent", brief: "approved public brief", createdAt: at });
-			grants.setBriefSeq(conv.id, seq);
+			const parent = h.store.resolve({ kind: "dm", chatId: 99 }, "/w");
+			grants.insert({ conversationId: conv.id, parentConversationId: parent.id, brief: "approved public brief", briefSeq: seq, parentEpoch: parent.epoch, createdAt: at });
 			grants.release(conv.id, at);
 			const sink = new RecordingSink();
 			h.runtime.submitPersisted(conv, brief, sink, seq);

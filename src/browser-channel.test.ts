@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { BrowserChannel, armRequestBound, decideRequest, fillAndSubmit, reviewForm, type BrowserTransport, type DocumentBound, type FormBinding } from "./browser-channel.ts";
+import { BrowserChannel, armRequestBound, decideRequest, fillAndSubmit, fillAndSubmitOneField, reviewForm, reviewOneFieldForm, type BrowserTransport, type DocumentBound, type FormBinding } from "./browser-channel.ts";
 import { setLogFile, setLogWriter } from "./log.ts";
 import { z } from "zod";
 
@@ -64,8 +64,10 @@ type FormFixture = {
 	formEnctype?: string;
 	submitterAction?: string;
 	submitterTarget?: string;
+	submitterMethod?: string;
 	baseTarget?: string;
 	hasSelect?: boolean;
+	nativeGetBlocked?: boolean;
 	submitMethod?: "GET" | "POST";
 	submitUrl?: string;
 	denyAfterFirstInsert?: boolean;
@@ -74,9 +76,44 @@ type FormFixture = {
 	changeTargetAfterSecondInsert?: string;
 };
 
-function formTransport(fixture: FormFixture = {}): ReturnType<typeof fakeTransport> {
+function formTransport(fixture: FormFixture = {}): ReturnType<typeof fakeTransport> & { fieldValues: Map<number, string> } {
 	let insertCount = 0;
+	let guardInstalled = false;
+	let guardBlocked = false;
+	let guardRemoved = false;
+	let focusedNodeId: number | undefined;
+	const fieldValues = new Map<number, string>();
+	const nodeIdOf = (params: Record<string, unknown>): number | undefined => {
+		const explicit = params["nodeId"];
+		if (typeof explicit === "number") return explicit;
+		const backend = params["backendNodeId"];
+		return backend === 102 ? 2 : backend === 103 ? 3 : backend === 104 ? 4 : backend === 105 ? 5 : undefined;
+	};
 	const reply = (request: Request): unknown => {
+		if (request.method === "DOM.resolveNode") {
+			const nodeId = nodeIdOf(request.params);
+			return { object: { objectId: `node-${nodeId ?? 0}` } };
+		}
+		if (request.method === "Runtime.callFunctionOn") {
+			const declaration = String(request.params["functionDeclaration"] ?? "");
+			const objectId = String(request.params["objectId"] ?? "");
+			if (declaration.includes("dispatchEvent")) {
+				const nodeId = Number(objectId.replace("node-", ""));
+				if (Number.isInteger(nodeId)) fieldValues.set(nodeId, "");
+				return { result: { value: true } };
+			}
+			guardInstalled = true;
+			return { result: { value: true } };
+		}
+		if (request.method === "Runtime.evaluate") {
+			const expression = String(request.params["expression"] ?? "");
+			if (expression.includes("removeEventListener")) {
+				guardRemoved = true;
+				guardBlocked = false;
+				return { result: { value: true } };
+			}
+			return { result: { value: guardBlocked && !guardRemoved } };
+		}
 		if (request.method === "Page.getFrameTree") {
 			return { frameTree: { frame: { id: "top-frame", loaderId: fixture.loaderId ?? "loader-1", url: fixture.currentUrl ?? pageUrl } } };
 		}
@@ -150,6 +187,7 @@ function formTransport(fixture: FormFixture = {}): ReturnType<typeof fakeTranspo
 							"type", "submit",
 							...(fixture.submitterAction === undefined ? [] : ["formaction", fixture.submitterAction]),
 							...(fixture.submitterTarget === undefined ? [] : ["formtarget", fixture.submitterTarget]),
+							...(fixture.submitterMethod === undefined ? [] : ["formmethod", fixture.submitterMethod]),
 						],
 					},
 				};
@@ -160,8 +198,13 @@ function formTransport(fixture: FormFixture = {}): ReturnType<typeof fakeTranspo
 		return {};
 	};
 	const peer = fakeTransport(reply, (request, emit) => {
-			if (request.method === "Input.insertText") {
-				insertCount++;
+		if (request.method === "DOM.focus") {
+			const nodeId = nodeIdOf(request.params);
+			if (nodeId !== undefined) focusedNodeId = nodeId;
+		}
+		if (request.method === "Input.insertText") {
+			insertCount++;
+			if (focusedNodeId !== undefined) fieldValues.set(focusedNodeId, String(request.params["text"] ?? ""));
 			if (insertCount === 1 && fixture.changeActionAfterFirstInsert !== undefined) {
 				fixture.formAction = fixture.changeActionAfterFirstInsert;
 			}
@@ -180,6 +223,27 @@ function formTransport(fixture: FormFixture = {}): ReturnType<typeof fakeTranspo
 		}
 		if (request.method === "Input.dispatchKeyEvent" &&
 			request.params["type"] === "keyDown" &&
+			request.params["key"] === "Backspace" &&
+			focusedNodeId !== undefined) {
+			fieldValues.set(focusedNodeId, "");
+		}
+		if (request.method === "Input.dispatchKeyEvent" &&
+			request.params["type"] === "keyDown" &&
+			request.params["key"] === "Enter" &&
+			fixture.nativeGetBlocked === true) {
+			if (guardInstalled) guardBlocked = true;
+			else if (fixture.submitUrl !== undefined) emit({
+				method: "Fetch.requestPaused",
+				sessionId: "page-session",
+				params: {
+					requestId: "native-get-submission",
+					request: { url: fixture.submitUrl, method: fixture.submitMethod ?? "GET" },
+					resourceType: "Document",
+					frameId: "top-frame",
+				},
+			});
+		} else if (request.method === "Input.dispatchKeyEvent" &&
+			request.params["type"] === "keyDown" &&
 			request.params["key"] === "Enter" &&
 			fixture.submitUrl !== undefined) {
 			emit({
@@ -194,7 +258,7 @@ function formTransport(fixture: FormFixture = {}): ReturnType<typeof fakeTranspo
 			});
 		}
 	});
-	return peer;
+	return Object.assign(peer, { fieldValues });
 }
 
 async function armFormPage(
@@ -234,6 +298,30 @@ async function reviewPage(
 const values = { username: "test-user", password: "test-password" };
 
 describe("decideRequest", () => {
+	test("denies a top-level document whose URL carries a filled secret", () => {
+		const secret = "s3cret pass+7f3a";
+		const bound: DocumentBound = { allowedOrigin: origin, secrets: [secret, "482915"] };
+		const request = (method: string, url: string) => ({ method, url, resourceType: "Document", frame: "top" as const });
+		expect(decideRequest(request("GET", `https://site.test/auth?password=${encodeURIComponent(secret)}`), bound)).toEqual({
+			allow: false,
+			reason: "the form would send the password in the page address",
+		});
+		expect(decideRequest(request("GET", `https://site.test/auth/s3cret%20pass%2B7f3a`), bound)).toEqual({
+			allow: false,
+			reason: "the form would send the password in the page address",
+		});
+		expect(decideRequest(request("GET", "https://site.test/auth?code=482915"), bound)).toEqual({
+			allow: false,
+			reason: "the form would send the password in the page address",
+		});
+		expect(decideRequest(request("POST", "https://site.test/auth"), bound)).toEqual({ allow: true });
+		expect(decideRequest(request("POST", `https://site.test/auth?password=${encodeURIComponent(secret)}`), bound)).toEqual({
+			allow: false,
+			reason: "the form would send the password in the page address",
+		});
+		expect(decideRequest(request("GET", `https://site.test/auth?user=test-user`), bound)).toEqual({ allow: true });
+	});
+
 	test("requires every active document bound", () => {
 		const cases: Array<{ name: string; request: typeof pageRequest; bound: DocumentBound; allow: boolean }> = [
 			{ name: "exact step before sign-in", request: pageRequest, bound: { exact: [{ method: "GET", url: pageUrl, frame: "top" }] }, allow: true },
@@ -475,13 +563,101 @@ describe("BrowserChannel", () => {
 		channel.close();
 	});
 
-	test("accepts a select and GET multipart form, then submits with Enter", async () => {
+	test("hands over an explicit GET form before filling, for form and submitter methods", async () => {
+		for (const fixture of [
+			{ formMethod: "GET" },
+			{ formMethod: "get" },
+			{ formMethod: "post", submitterMethod: "GET" },
+		] as FormFixture[]) {
+			const peer = formTransport(fixture);
+			const channel = new BrowserChannel(peer);
+			const guard = await armFormPage(channel, peer);
+			const result = await reviewForm(channel, "page-session", {
+				documentUrl: pageUrl,
+				allowedOrigin: origin,
+				usernameField: "user",
+				passwordField: "password",
+				requestBound: guard,
+			});
+			expect(result).toEqual({ status: "handover", reason: "the form would send the password in the page address" });
+			expect(peer.sent.filter((request) => request.method === "Input.insertText")).toHaveLength(0);
+			expect(peer.sent.filter((request) => request.method === "Runtime.callFunctionOn")).toHaveLength(0);
+			guard.close();
+			channel.close();
+		}
+	});
+
+	test("hands over an explicit GET one-field form before filling", async () => {
+		for (const fixture of [
+			{ formMethod: "GET" },
+			{ formMethod: "post", submitterMethod: "get" },
+		] as FormFixture[]) {
+			const peer = formTransport(fixture);
+			const channel = new BrowserChannel(peer);
+			const guard = await armFormPage(channel, peer);
+			const result = await reviewOneFieldForm(channel, "page-session", {
+				documentUrl: pageUrl,
+				allowedOrigin: origin,
+				fieldName: "user",
+				requestBound: guard,
+			});
+			expect(result).toEqual({ status: "handover", reason: "the form would send the password in the page address" });
+			expect(peer.sent.filter((request) => request.method === "Input.insertText")).toHaveLength(0);
+			guard.close();
+			channel.close();
+		}
+	});
+
+	test("blocks a no-method native GET submission inside the page and clears the filled fields", async () => {
+		const peer = formTransport({
+			nativeGetBlocked: true,
+			submitMethod: "GET",
+			submitUrl: "https://site.test/auth?user=test-user&password=test-password",
+		});
+		const channel = new BrowserChannel(peer);
+		const guard = await armFormPage(channel, peer);
+		const binding = await reviewPage(channel, guard);
+		const result = await fillAndSubmit(channel, "page-session", binding, values);
+		expect(result).toEqual({ status: "handover", reason: "the form would send the password in the page address" });
+		expect(peer.fieldValues.get(3) ?? "").toBe("");
+		expect(peer.fieldValues.get(4) ?? "").toBe("");
+		expect(peer.sent.filter((request) => request.method === "Fetch.failRequest")).toHaveLength(0);
+		expect(peer.sent.filter((request) => request.method === "Fetch.continueRequest")).toHaveLength(0);
+		expect(guard.isActive()).toBe(false);
+		guard.close();
+		channel.close();
+	});
+
+	test("blocks a no-method native GET one-field submission and clears the code field", async () => {
+		const peer = formTransport({
+			nativeGetBlocked: true,
+			submitMethod: "GET",
+			submitUrl: "https://site.test/auth?code=482915",
+		});
+		const channel = new BrowserChannel(peer);
+		const guard = await armFormPage(channel, peer);
+		const reviewed = await reviewOneFieldForm(channel, "page-session", {
+			documentUrl: pageUrl,
+			allowedOrigin: origin,
+			fieldName: "user",
+			requestBound: guard,
+		});
+		if (reviewed.status !== "reviewed") throw new Error(`form review failed: ${reviewed.reason}`);
+		const result = await fillAndSubmitOneField(channel, "page-session", reviewed.binding, "482915");
+		expect(result).toEqual({ status: "handover", reason: "the form would send the password in the page address" });
+		expect(peer.fieldValues.get(3) ?? "").toBe("");
+		expect(peer.sent.filter((request) => request.method === "Input.insertText").map((request) => request.params["text"])).toEqual(["482915"]);
+		guard.close();
+		channel.close();
+	});
+
+	test("accepts a select and multipart form, then submits with Enter", async () => {
 		const peer = formTransport({
 			hasSelect: true,
-			formMethod: "get",
+			formMethod: "post",
 			formEnctype: "multipart/form-data",
-			submitMethod: "GET",
-			submitUrl: "https://site.test/auth?user=test-user",
+			submitMethod: "POST",
+			submitUrl: "https://site.test/auth",
 		});
 		const channel = new BrowserChannel(peer);
 		const guard = await armFormPage(channel, peer);

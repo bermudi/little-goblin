@@ -93,6 +93,7 @@ export interface DesktopsDeps {
 	config(): DesktopsConfig | undefined;
 	shotsRoot?: string;
 	networkName?: string;
+	claimGuard?: (name: string, holder: LeaseHolder) => Promise<void>;
 }
 
 /** Once a mutation dispatches it finishes reconciling — cancellation
@@ -344,6 +345,13 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 					);
 					throw new DesktopLeaseError(refusal.message);
 				}
+				if (deps.claimGuard !== undefined) {
+					try {
+						await deps.claimGuard(name, holder);
+					} catch (err) {
+						throw refuse(name, "claim", err instanceof Error ? err.message : "desktop claim refused", holder, err);
+					}
+				}
 				const transition =
 					row.leaseKind === null
 						? "claim"
@@ -375,7 +383,8 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 					throw refuse(name, "release", `no desktop named ${name}`, holder);
 				}
 				const now = Date.now();
-				if (!leaseHeldBy(row, holder, now)) {
+				const mine = row.leaseKind === holder.kind && row.leaseId === holderId(holder);
+				if (!mine) {
 					const current = leaseLive(row, now) ? ` — it is held by ${rowHolderLabel(row)}` : "";
 					throw refuse(
 						name,

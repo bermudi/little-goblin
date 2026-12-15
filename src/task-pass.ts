@@ -16,6 +16,7 @@ type Failure =
 	| "invalid-share-id" | "session-stat-failed" | "session-create-failed" | "session-not-directory" | "session-owner-mismatch" | "session-not-private"
 	| "spawn-failed" | "timed-out" | "nonzero-exit" | "read-or-wait-failed"
 	| "invalid-json" | "wrong-agent" | "invalid-item-id"
+	| "invalid-login-list" | "invalid-login-ref" | "field-read-failed" | "login-create-failed" | "totp-failed"
 	| "login-spawn-failed" | "login-timed-out" | "login-failed";
 
 function errnoCode(error: unknown): string | undefined {
@@ -24,7 +25,7 @@ function errnoCode(error: unknown): string | undefined {
 }
 
 function failed(
-	operation: "prepare" | "info" | "create" | "login",
+	operation: "prepare" | "info" | "create" | "login" | "list" | "view" | "totp" | "create-login",
 	reason: Failure,
 	detail?: { code?: string | undefined; exitCode?: number },
 ): null {
@@ -36,6 +37,62 @@ export interface TaskPass {
 	prepare(shareId: string): Promise<{
 		create(title: string, value: string): Promise<string | null>;
 	} | null>;
+	listLogins(): Promise<TaskPassLogin[]>;
+	readLogin(ref: string): Promise<{ username: string; password: string } | null>;
+	totp(ref: string): Promise<string | null>;
+	createLogin(input: {
+		shareId: string;
+		title: string;
+		username: string;
+		password: string;
+		url: string;
+	}): Promise<string | null>;
+}
+
+export interface TaskPassLogin {
+	ref: string;
+	title: string;
+	username: string;
+	urls: string[];
+	hasTotp: boolean;
+}
+
+const loginItemList = z.union([
+	z.array(z.record(z.string(), z.unknown())),
+	z.object({ items: z.array(z.record(z.string(), z.unknown())) }),
+]);
+
+function firstString(record: Record<string, unknown>, keys: readonly string[]): string | undefined {
+	for (const key of keys) {
+		const value = record[key];
+		if (typeof value === "string" && value.trim() !== "") return value.trim();
+	}
+	return undefined;
+}
+
+function urlsOf(value: unknown): string[] | undefined {
+	if (typeof value === "string") {
+		try {
+			const parsed = z.array(z.string()).safeParse(JSON.parse(value));
+			return parsed.success ? parsed.data : value.trim() === "" ? [] : [value.trim()];
+		} catch {
+			return value.trim() === "" ? [] : [value.trim()];
+		}
+	}
+	if (Array.isArray(value) && value.every((url) => typeof url === "string")) return value;
+	return undefined;
+}
+
+function hasTotpOf(record: Record<string, unknown>): boolean {
+	const direct = record["has_totp"] ?? record["hasTotp"] ?? record["totp"];
+	if (typeof direct === "boolean") return direct;
+	const fields = record["fields"];
+	return Array.isArray(fields) && fields.some((field: unknown) => {
+		const parsed = z.record(z.string(), z.unknown()).safeParse(field);
+		if (!parsed.success) return false;
+		const name = firstString(parsed.data, ["name", "title", "kind", "type"]);
+		return name !== undefined && /totp|otp|two.factor/i.test(name);
+	});
 }
 
 export function makeTaskPass(stateDir: string): TaskPass {
@@ -49,9 +106,16 @@ export function makeTaskPass(stateDir: string): TaskPass {
 		}
 		return env;
 	}
-	async function run(operation: "info" | "create", args: string[], stdin?: string): Promise<{ output: string } | { failure: Failure }> {
+	async function run(
+		operation: "info" | "create" | "list" | "view" | "totp" | "create-login",
+		args: string[],
+		stdin?: string,
+	): Promise<{ output: string } | { failure: Failure }> {
 		const env = childEnv({ PROTON_PASS_SESSION_DIR: sessionDir });
-		if (stdin !== undefined) env.PROTON_PASS_AGENT_REASON = "Save an API key submitted by the operator in the Goblin app";
+	if (stdin !== undefined) env.PROTON_PASS_AGENT_REASON = "Save an API key submitted by the operator in the Goblin app";
+	if (operation === "create-login" && stdin !== undefined) {
+		env.PROTON_PASS_AGENT_REASON = "Save a login submitted by the operator in the Goblin app";
+	}
 		const fail = (reason: Failure, detail?: { code?: string | undefined; exitCode?: number }): { failure: Failure } => {
 			failed(operation, reason, detail);
 			return { failure: reason };
@@ -120,17 +184,17 @@ export function makeTaskPass(stateDir: string): TaskPass {
 		}
 		return loginFlight;
 	}
-	function sessionStat(): Stats | null {
+	function sessionStat(operation: "prepare" | "list"): Stats | null {
 		try {
 			return lstatSync(sessionDir);
 		} catch (error) {
-			if (errnoCode(error) !== "ENOENT") return failed("prepare", "session-stat-failed", { code: errnoCode(error) });
+			if (errnoCode(error) !== "ENOENT") return failed(operation, "session-stat-failed", { code: errnoCode(error) });
 		}
 		try {
 			mkdirSync(sessionDir, { recursive: true, mode: 0o700 });
 			return lstatSync(sessionDir);
 		} catch (error) {
-			return failed("prepare", "session-create-failed", { code: errnoCode(error) });
+			return failed(operation, "session-create-failed", { code: errnoCode(error) });
 		}
 	}
 	async function infoCheck(): Promise<"ok" | "renew" | "fail"> {
@@ -149,20 +213,125 @@ export function makeTaskPass(stateDir: string): TaskPass {
 		}
 		return "ok";
 	}
+	async function ensureSession(shareId: string | undefined, operation: "prepare" | "list" = "prepare"): Promise<boolean> {
+		if (shareId !== undefined && !passId.safeParse(shareId).success) {
+			failed(operation, "invalid-share-id");
+			return false;
+		}
+		const session = sessionStat(operation);
+		if (session === null) return false;
+		if (!session.isDirectory()) {
+			failed(operation, "session-not-directory");
+			return false;
+		}
+		if (session.uid !== process.getuid?.()) {
+			failed(operation, "session-owner-mismatch");
+			return false;
+		}
+		if ((session.mode & 0o077) !== 0) {
+			failed(operation, "session-not-private");
+			return false;
+		}
+		const check = await infoCheck();
+		if (check === "fail") return false;
+		if (check === "renew" && (!(await renew()) || (await infoCheck()) !== "ok")) return false;
+		return true;
+	}
+	function itemRef(ref: string): { share: string; item: string } | null {
+		const parsed = /^pass:\/\/([A-Za-z0-9_-]{16,256})\/([A-Za-z0-9_-]{16,256})(?:\/[A-Za-z0-9_-]{1,64})?$/.exec(ref);
+		const share = parsed?.[1];
+		const item = parsed?.[2];
+		return share === undefined || item === undefined ? null : { share, item };
+	}
+	async function readField(ref: string, field: string): Promise<string | null> {
+		const item = itemRef(ref);
+		if (item === null || !/^[A-Za-z0-9_-]{1,64}$/.test(field)) {
+			failed("view", "invalid-login-ref");
+			return null;
+		}
+		const result = await run("view", ["item", "view", `pass://${item.share}/${item.item}/${field}`]);
+		if ("failure" in result) return null;
+		const value = result.output.replace(/\r?\n$/, "");
+		return value === "" ? null : value;
+	}
+	async function listLogins(): Promise<TaskPassLogin[]> {
+		if (!(await ensureSession(undefined, "list"))) throw new Error("task Pass session is not available");
+		const result = await run("list", ["item", "list", "--filter-type", "login", "--output", "json"]);
+		if ("failure" in result) throw new Error(`task Pass login list failed: ${result.failure}`);
+		let raw: unknown;
+		try {
+			raw = JSON.parse(result.output);
+		} catch {
+			failed("list", "invalid-json");
+			throw new Error("task Pass login list is not valid JSON");
+		}
+		const parsed = loginItemList.safeParse(raw);
+		if (!parsed.success) {
+			failed("list", "invalid-login-list");
+			throw new Error("task Pass login list has an invalid shape");
+		}
+		const items = Array.isArray(parsed.data) ? parsed.data : parsed.data.items;
+		const logins: TaskPassLogin[] = [];
+		for (const item of items) {
+			const share = firstString(item, ["share_id", "shareId", "share", "vault_id", "vaultId"]);
+			const id = firstString(item, ["id", "item_id", "itemId"]);
+			const title = firstString(item, ["title", "name"]);
+			if (share === undefined || id === undefined || title === undefined ||
+				!passId.safeParse(share).success || !passId.safeParse(id).success) continue;
+			const ref = `pass://${share}/${id}`;
+			const urls = urlsOf(item["urls"] ?? item["url"]);
+			const savedUrls = urls ?? (await readField(ref, "urls") ?? "")
+				.split(/\r?\n/)
+				.map((url) => url.trim())
+				.filter((url) => url !== "");
+			const username = firstString(item, ["username", "user_name", "userName"]) ??
+				(await readField(ref, "username") ?? "");
+			logins.push({ ref, title, username, urls: savedUrls, hasTotp: hasTotpOf(item) });
+		}
+		return logins;
+	}
 	return {
-		async prepare(shareId) {
-			if (!passId.safeParse(shareId).success) return failed("prepare", "invalid-share-id");
-			const session = sessionStat();
-			if (session === null) return null;
-			if (!session.isDirectory()) return failed("prepare", "session-not-directory");
-			if (session.uid !== process.getuid?.()) return failed("prepare", "session-owner-mismatch");
-			if ((session.mode & 0o077) !== 0) return failed("prepare", "session-not-private");
-			const check = await infoCheck();
-			if (check === "fail") return null;
-			if (check === "renew") {
-				if (!(await renew())) return null;
-				if ((await infoCheck()) !== "ok") return null;
+		listLogins,
+		async readLogin(ref) {
+			const username = await readField(ref, "username");
+			const password = await readField(ref, "password");
+			if (username === null || password === null) {
+				failed("view", "field-read-failed");
+				return null;
 			}
+			return { username, password };
+		},
+		async totp(ref) {
+			const item = itemRef(ref);
+			if (item === null) {
+				failed("totp", "invalid-login-ref");
+				return null;
+			}
+			const result = await run("totp", ["item", "totp", ref]);
+			if ("failure" in result) return null;
+			const code = result.output.trim();
+			if (!/^\d{6,10}$/.test(code)) {
+				failed("totp", "totp-failed");
+				return null;
+			}
+			return code;
+		},
+		async createLogin(input) {
+			if (!(await ensureSession(input.shareId))) return null;
+			const result = await run("create-login", [
+				"item", "create", "login", "--share-id", input.shareId, "--from-template", "-",
+			], JSON.stringify({
+				title: input.title,
+				username: input.username,
+				password: input.password,
+				urls: [input.url],
+			}));
+			if ("failure" in result) return null;
+			const id = passId.safeParse(result.output.trim());
+			return id.success ? `pass://${input.shareId}/${id.data}` : null;
+		},
+		async prepare(shareId) {
+			if (!(await ensureSession(shareId))) return null;
 			return {
 				async create(title, value) {
 					const result = await run(

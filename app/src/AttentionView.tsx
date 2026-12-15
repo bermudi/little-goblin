@@ -26,6 +26,7 @@ const KIND_LABEL = {
 	"skill-proposal": "skill",
 	"delegation-input": "delegation",
 	"task-secret": "API key",
+	"browser-signin": "sign-in",
 	ask: "question",
 } as const satisfies Record<AppAttentionItem["kind"], string>;
 

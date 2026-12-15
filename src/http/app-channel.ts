@@ -16,6 +16,7 @@ import { handleAppPushRoute } from "./app-push.ts";
 import { handleDesktopsRoute } from "./app-desktops.ts";
 import { handleSearchRoute } from "./app-search.ts";
 import { handleTaskSecretRoute } from "./app-task-secret.ts";
+import { handleBrowserSigninRoute } from "./app-browser-signins.ts";
 import { jsonBodyRefusal, NO_STORE } from './app-shared.ts';
 import type { AppChannelDeps } from './app-shared.ts';
 import { handleTurnsRoute } from "./app-turns.ts";
@@ -98,6 +99,7 @@ export async function handleAppApi(
 	const route =
 		(await handleLiveRoute(req, url, deps)) ??
 		(await handleTaskSecretRoute(req, url, deps.taskSecrets)) ??
+		(await handleBrowserSigninRoute(req, url, deps.browserSignins)) ??
 		(await handleApprovalsRoute(req, url, deps)) ??
 		(await handlePromptReviewRoute(req, url, deps)) ??
 		(await handleProgramRoutes(req, url, deps)) ??

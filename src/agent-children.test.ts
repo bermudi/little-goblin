@@ -139,6 +139,7 @@ interface Rig {
 function createRig(opts: {
 	maxRunning?: number;
 	desktops?: Desktops | null;
+	beforeLeaseRelease?: (child: string, desktop: string) => Promise<void>;
 }, make: (typeof adapters)[number]): Rig {
 	useHome("goblin-agent-children-");
 	const store = openStore(tmpDb("goblin-agent-children-"));
@@ -184,6 +185,7 @@ function createRig(opts: {
 		maxRunning: () => opts.maxRunning ?? 3,
 		now: () => new Date("2026-11-16T00:00:00.000Z"),
 		...(opts.desktops !== undefined ? { desktops: () => opts.desktops ?? null } : {}),
+		...(opts.beforeLeaseRelease !== undefined ? { beforeLeaseRelease: opts.beforeLeaseRelease } : {}),
 	});
 	return { store, parent, runtime, engine, recorded, events, queue };
 }
@@ -494,6 +496,40 @@ describe(`agent children engine — ${engineName(make)}`, () => {
 			"release desk",
 		]);
 		expect(fake.rows.get("desk")!.leaseKind).toBeNull();
+	});
+
+	test("settlement clears an expired lease the child still holds and leaves another holder alone", async () => {
+		const fake = fakeDesktops();
+		await fake.desktops.claim("other", { kind: "operator" });
+		fake.events.length = 0;
+		const cleaned: string[] = [];
+		const r = rig({
+			desktops: fake.desktops,
+			beforeLeaseRelease: async (child, desktop) => {
+				cleaned.push(`${child} ${desktop}`);
+			},
+		});
+		r.queue.push(reply("CLICKED IT"));
+		const { child, spawnError } = await r.engine.spawn({
+			parent: r.parent,
+			type: COMPUTER_AGENT_TYPE,
+			task: "click the button",
+			tools: ["inspect", "act"],
+			desktop: "desk",
+		});
+		expect(spawnError).toBeUndefined();
+		fake.rows.get("desk")!.leaseExpiresAt = 1;
+		const settlement = await r.engine.awaitSettlement(child.conversationId);
+		expect(settlement.child.status).toBe("done");
+		await waitUntil(
+			() => fake.rows.get("desk")!.leaseKind === null && cleaned.length === 1,
+			"expired lease cleanup and release",
+		);
+		expect(cleaned).toEqual([`${child.conversationId} desk`]);
+		expect(fake.events).toContain("release desk");
+		expect(fake.events).not.toContain("release other");
+		expect(fake.rows.get("other")!.leaseKind).toBe("operator");
+		await r.runtime.shutdown();
 	});
 
 	test("a refused desktop claim fails the spawn before the child runs", async () => {

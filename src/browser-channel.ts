@@ -69,6 +69,11 @@ const domNode: z.ZodType<CdpDomNode> = z.object({
 const domDocument = z.object({ root: domNode });
 const domNodeIds = z.object({ nodeIds: z.array(z.number().int().nonnegative()) });
 const domDescribe = z.object({ node: domNode });
+const domResolved = z.object({ object: z.object({ objectId: z.string().min(1) }).passthrough() });
+const runtimeValue = z.object({
+	result: z.object({ value: z.unknown().optional() }).passthrough(),
+	exceptionDetails: z.unknown().optional(),
+});
 const domBox = z.object({
 	model: z.object({
 		content: z.tuple([z.number(), z.number(), z.number(), z.number(), z.number(), z.number(), z.number(), z.number()]),
@@ -95,6 +100,7 @@ export type ExactDocumentBound = {
 export type DocumentBound = {
 	allowedOrigin?: string;
 	exact?: readonly ExactDocumentBound[];
+	secrets?: readonly string[];
 };
 export type RequestDecision = { allow: true } | { allow: false; reason: string };
 export type TakeoverEvent = { origin: string; method: string; resourceType: string; reason: string };
@@ -125,10 +131,26 @@ export type FormBinding = {
 	passwordField: string;
 	requestBound: RequestBound;
 };
+export type OneFieldFormBinding = {
+	sessionId: string;
+	frameId: string;
+	loaderId: string;
+	formBackendNodeId: number;
+	fieldBackendNodeId: number;
+	submitterBackendNodeId: number;
+	documentUrl: string;
+	baseURL: string;
+	actionUrl: string;
+	allowedOrigin: string;
+	fieldName: string;
+	requestBound: RequestBound;
+};
 export type FormValues = { username: string; password: string };
 export type FillAndSubmitResult =
 	| { status: "submitted" }
 	| { status: "handover"; reason: string };
+
+const GET_FORM_REASON = "the form would send the password in the page address";
 
 export function decideRequest(
 	request: { method: string; url: string; resourceType: string; frame: "top" | "any" },
@@ -138,6 +160,9 @@ export function decideRequest(
 	const hasOrigin = bound.allowedOrigin !== undefined;
 	const hasExact = bound.exact !== undefined;
 	if (!hasOrigin && !hasExact) return { allow: false, reason: "document has no active bound" };
+	if (request.frame === "top" && urlCarriesSecret(request.url, bound.secrets ?? [])) {
+		return { allow: false, reason: GET_FORM_REASON };
+	}
 	if (hasOrigin && safeOrigin(request.url) !== bound.allowedOrigin) {
 		return { allow: false, reason: "document is outside the reviewed origin" };
 	}
@@ -338,6 +363,7 @@ export function armRequestBound(
 	let bound: DocumentBound = {
 		...(initialBound.allowedOrigin === undefined ? {} : { allowedOrigin: initialBound.allowedOrigin }),
 		...(initialBound.exact === undefined ? {} : { exact: [...initialBound.exact] }),
+		...(initialBound.secrets === undefined ? {} : { secrets: [...initialBound.secrets] }),
 	};
 	let active = true;
 	const armedTargets = new Map<string, { targetType: string; topFrameId?: string }>();
@@ -582,9 +608,11 @@ export function armRequestBound(
 				return;
 			}
 			if (pinnedOrigin === undefined && next.allowedOrigin !== undefined) pinnedOrigin = next.allowedOrigin;
+			const secrets = next.secrets ?? bound.secrets;
 			bound = {
 				...(pinnedOrigin === undefined ? {} : { allowedOrigin: pinnedOrigin }),
 				...(next.exact === undefined ? {} : { exact: [...next.exact] }),
+				...(secrets === undefined || secrets.length === 0 ? {} : { secrets: [...secrets] }),
 			};
 		},
 		takeover(event) { disarm(event); },
@@ -736,6 +764,22 @@ function safeOrigin(value: string): string {
 	try { return new URL(value).origin; } catch { return "unknown"; }
 }
 
+export function urlCarriesSecret(value: string, secrets: readonly string[]): boolean {
+	let parsed: URL | undefined;
+	try {
+		parsed = new URL(value);
+	} catch {
+		parsed = undefined;
+	}
+	const values = parsed === undefined ? [] : [...parsed.searchParams.values()];
+	for (const secret of secrets) {
+		if (secret.length === 0) continue;
+		if (value.includes(secret) || value.includes(encodeURIComponent(secret))) return true;
+		if (values.some((entry) => entry === secret)) return true;
+	}
+	return false;
+}
+
 type AttributeMap = Map<string, string>;
 type ControlEntry = { nodeId: number; tag: string; attributes: AttributeMap; name: string; value: string };
 function attributesOf(node: z.infer<typeof domNode>): AttributeMap | undefined {
@@ -833,8 +877,10 @@ export async function reviewForm(channel: BrowserChannel, sessionId: string, rev
 		if (!samePageTarget(submitter.attributes, formAttributes, baseTarget)) {
 			return { status: "handover", reason: "form submission target is not the reviewed page" };
 		}
-		const method = (submitter.attributes.get("formmethod") ?? formAttributes.get("method") ?? "get").toLowerCase();
+		const methodValue = submitter.attributes.get("formmethod") ?? formAttributes.get("method");
+		const method = (methodValue ?? "get").trim().toLowerCase();
 		if (method === "dialog") return { status: "handover", reason: "dialog forms do not submit a document request" };
+		if (methodValue !== undefined && method !== "post") return { status: "handover", reason: GET_FORM_REASON };
 		const action = effectiveAction(reviewed.documentUrl, baseURL, formAttributes, submitter.attributes);
 		if (action === undefined || normalizedOrigin(action) !== allowedOrigin || !credentialUrlAllowed(action)) {
 			return { status: "handover", reason: "effective form action is outside the reviewed origin" };
@@ -860,7 +906,94 @@ export async function reviewForm(channel: BrowserChannel, sessionId: string, rev
 	}
 }
 
-async function bindingIdentityMatches(channel: BrowserChannel, sessionId: string, binding: FormBinding): Promise<boolean> {
+export async function reviewOneFieldForm(
+	channel: BrowserChannel,
+	sessionId: string,
+	reviewed: Pick<OneFieldFormBinding, "documentUrl" | "allowedOrigin" | "fieldName" | "requestBound">,
+): Promise<{ status: "reviewed"; binding: OneFieldFormBinding } | { status: "handover"; reason: string }> {
+	try {
+		if (!reviewed.requestBound.isTopLevelPage(sessionId)) return { status: "handover", reason: "form session is not a top-level page" };
+		const frame = frameTreeResult.parse(await channel.send("Page.getFrameTree", {}, sessionId)).frameTree.frame;
+		if (frame.url !== reviewed.documentUrl) return { status: "handover", reason: "current document does not match the reviewed page" };
+		const document = domDocument.parse(await channel.send("DOM.getDocument", { depth: 0, pierce: true }, sessionId)).root;
+		if (document.documentURL !== reviewed.documentUrl) return { status: "handover", reason: "current document does not match the reviewed page" };
+		const root = await describeNode(channel, sessionId, document.nodeId);
+		const baseURL = root.baseURL;
+		const allowedOrigin = normalizedOrigin(reviewed.allowedOrigin);
+		if (baseURL === undefined || allowedOrigin !== reviewed.allowedOrigin ||
+			normalizedOrigin(reviewed.documentUrl) !== allowedOrigin ||
+			!credentialUrlAllowed(reviewed.documentUrl) || !credentialUrlAllowed(baseURL)) {
+			return { status: "handover", reason: "document URL or base URL is not safe for form submission" };
+		}
+		const forms = await queryNodeIds(channel, sessionId, document.nodeId, "form");
+		if (forms.length !== 1) return { status: "handover", reason: "page does not have exactly one form" };
+		const form = await describeNode(channel, sessionId, forms[0] ?? 0);
+		const formAttributes = attributesOf(form);
+		if (!formAttributes || form.backendNodeId === undefined) return { status: "handover", reason: "form identity could not be read" };
+		const ids = await queryNodeIds(channel, sessionId, form.nodeId, "input, textarea, select, button");
+		const nodes = await Promise.all(ids.map((id) => describeNode(channel, sessionId, id)));
+		const entries = nodes.map((node) => ({ node, control: makeControl(node) }));
+		if (entries.some(({ control }) => control?.attributes.has("form") === true)) {
+			return { status: "handover", reason: "form controls override their form owner" };
+		}
+		const fields = entries.filter(({ control }) => control?.name === reviewed.fieldName &&
+			control.tag === "input" && ["text", "tel", "number"].includes(
+				(control.attributes.get("type") ?? "text").toLowerCase(),
+			) && control.attributes.get("disabled") === undefined);
+		const submitters = entries.filter(({ control }) => control !== undefined &&
+			["button", "input"].includes(control.tag) &&
+			control.attributes.get("disabled") === undefined &&
+			(control.attributes.get("type") ?? (control.tag === "button" ? "submit" : "text")).toLowerCase() === "submit");
+		const fieldBackendNodeId = fields[0]?.node.backendNodeId;
+		const submitterBackendNodeId = submitters[0]?.node.backendNodeId;
+		const submitterAttributes = submitters[0]?.control?.attributes;
+		if (fields.length !== 1 || submitters.length !== 1 ||
+			fieldBackendNodeId === undefined || submitterBackendNodeId === undefined || !submitterAttributes ||
+			frame.loaderId === "") {
+			return { status: "handover", reason: "reviewed form identities could not be read" };
+		}
+		const baseTargetIds = await queryNodeIds(channel, sessionId, document.nodeId, "base[target]");
+		const baseTarget = baseTargetIds.length === 0
+			? undefined
+			: attributesOf(await describeNode(channel, sessionId, baseTargetIds[0] ?? 0))?.get("target");
+		if (!samePageTarget(submitterAttributes, formAttributes, baseTarget)) {
+			return { status: "handover", reason: "form submission target is not the reviewed page" };
+		}
+		const methodValue = submitterAttributes.get("formmethod") ?? formAttributes.get("method");
+		const method = (methodValue ?? "get").trim().toLowerCase();
+		if (method === "dialog") return { status: "handover", reason: "dialog forms do not submit a document request" };
+		if (methodValue !== undefined && method !== "post") return { status: "handover", reason: GET_FORM_REASON };
+		const action = effectiveAction(reviewed.documentUrl, baseURL, formAttributes, submitterAttributes);
+		if (action === undefined || normalizedOrigin(action) !== allowedOrigin || !credentialUrlAllowed(action)) {
+			return { status: "handover", reason: "effective form action is outside the reviewed origin" };
+		}
+		return {
+			status: "reviewed",
+			binding: {
+				sessionId,
+				frameId: frame.id,
+				loaderId: frame.loaderId,
+				formBackendNodeId: form.backendNodeId,
+				fieldBackendNodeId,
+				submitterBackendNodeId,
+				documentUrl: reviewed.documentUrl,
+				baseURL,
+				actionUrl: action,
+				allowedOrigin,
+				fieldName: reviewed.fieldName,
+				requestBound: reviewed.requestBound,
+			},
+		};
+	} catch {
+		return { status: "handover", reason: "form could not be reviewed" };
+	}
+}
+
+async function bindingIdentityMatches(
+	channel: BrowserChannel,
+	sessionId: string,
+	binding: FormBinding | OneFieldFormBinding,
+): Promise<boolean> {
 	if (sessionId !== binding.sessionId) return false;
 	try {
 		const frame = frameTreeResult.parse(await channel.send("Page.getFrameTree", {}, sessionId)).frameTree.frame;
@@ -868,12 +1001,9 @@ async function bindingIdentityMatches(channel: BrowserChannel, sessionId: string
 		const document = domDocument.parse(await channel.send("DOM.getDocument", { depth: 0, pierce: true }, sessionId)).root;
 		const describedDocument = await describeNode(channel, sessionId, document.nodeId);
 		if (document.documentURL !== binding.documentUrl || describedDocument.baseURL !== binding.baseURL) return false;
-		const identityIds = [
-			binding.formBackendNodeId,
-			binding.usernameBackendNodeId,
-			binding.passwordBackendNodeId,
-			binding.submitterBackendNodeId,
-		];
+		const identityIds = "fieldBackendNodeId" in binding
+			? [binding.formBackendNodeId, binding.fieldBackendNodeId, binding.submitterBackendNodeId]
+			: [binding.formBackendNodeId, binding.usernameBackendNodeId, binding.passwordBackendNodeId, binding.submitterBackendNodeId];
 		for (const backendNodeId of identityIds) {
 			const result = domDescribe.safeParse(await channel.send("DOM.describeNode", { backendNodeId, depth: 0, pierce: true }, sessionId));
 			if (!result.success || result.data.node.backendNodeId !== backendNodeId) return false;
@@ -893,7 +1023,7 @@ async function bindingIdentityMatches(channel: BrowserChannel, sessionId: string
 		const baseTarget = baseTargets.length === 0
 			? undefined
 			: attributesOf(await describeNode(channel, sessionId, baseTargets[0] ?? 0))?.get("target");
-		const method = (submitterAttributes.get("formmethod") ?? formAttributes.get("method") ?? "get").toLowerCase();
+		const method = (submitterAttributes.get("formmethod") ?? formAttributes.get("method") ?? "get").trim().toLowerCase();
 		if (method === "dialog" || !samePageTarget(submitterAttributes, formAttributes, baseTarget)) return false;
 		const action = effectiveAction(binding.documentUrl, binding.baseURL, formAttributes, submitterAttributes);
 		return action === binding.actionUrl &&
@@ -902,6 +1032,12 @@ async function bindingIdentityMatches(channel: BrowserChannel, sessionId: string
 	} catch {
 		return false;
 	}
+}
+
+export async function formBindingIsCurrent(channel: BrowserChannel, binding: FormBinding | OneFieldFormBinding): Promise<boolean> {
+	return binding.requestBound.isActive() &&
+		binding.requestBound.isTopLevelPage(binding.sessionId) &&
+		await bindingIdentityMatches(channel, binding.sessionId, binding);
 }
 
 function samePageTarget(
@@ -948,14 +1084,120 @@ function credentialUrlAllowed(value: string): boolean {
 
 type SubmissionOutcome = "loaded" | "no-navigation" | "denied" | "stalled";
 
+type SubmitGuard = { blocked(): Promise<boolean>; remove(): Promise<void> };
+
+const SUBMIT_GUARD_INSTALL = `function () {
+	const form = this;
+	const previous = window.__goblinSubmitGuard;
+	if (previous && typeof previous.handler === "function") window.removeEventListener("submit", previous.handler, false);
+	const state = { blocked: false, handler: null };
+	state.handler = function (event) {
+		if (event.target !== form || event.defaultPrevented) return;
+		const submitter = event.submitter || null;
+		const method = submitter && typeof submitter.formMethod === "string" && submitter.formMethod !== ""
+			? submitter.formMethod
+			: (typeof form.method === "string" && form.method !== "" ? form.method : "get");
+		if (String(method).toLowerCase() === "get") {
+			event.preventDefault();
+			state.blocked = true;
+		}
+	};
+	window.__goblinSubmitGuard = state;
+	window.addEventListener("submit", state.handler, false);
+	return true;
+}`;
+
+const SUBMIT_GUARD_REMOVE = `function () {
+	const state = window.__goblinSubmitGuard;
+	if (state) {
+		if (typeof state.handler === "function") window.removeEventListener("submit", state.handler, false);
+		delete window.__goblinSubmitGuard;
+	}
+	return true;
+}`;
+
+async function installSubmitGuard(channel: BrowserChannel, sessionId: string, formBackendNodeId: number): Promise<SubmitGuard> {
+	const resolved = domResolved.parse(await channel.send("DOM.resolveNode", { backendNodeId: formBackendNodeId }, sessionId));
+	let installed: z.infer<typeof runtimeValue>;
+	try {
+		installed = runtimeValue.parse(await channel.send("Runtime.callFunctionOn", {
+			objectId: resolved.object.objectId,
+			functionDeclaration: SUBMIT_GUARD_INSTALL,
+			returnByValue: true,
+		}, sessionId));
+	} finally {
+		await channel.send("Runtime.releaseObject", { objectId: resolved.object.objectId }, sessionId).catch(() => undefined);
+	}
+	if (installed.exceptionDetails !== undefined || installed.result.value !== true) {
+		throw new Error("submit guard could not be installed");
+	}
+	let removed = false;
+	return {
+		async blocked() {
+			try {
+				const result = runtimeValue.parse(await channel.send("Runtime.evaluate", {
+					expression: "Boolean(window.__goblinSubmitGuard && window.__goblinSubmitGuard.blocked === true)",
+					returnByValue: true,
+				}, sessionId));
+				return result.exceptionDetails === undefined && result.result.value === true;
+			} catch {
+				return false;
+			}
+		},
+		async remove() {
+			if (removed) return;
+			removed = true;
+			await channel.send("Runtime.evaluate", {
+				expression: SUBMIT_GUARD_REMOVE,
+				returnByValue: true,
+			}, sessionId).catch(() => undefined);
+		},
+	};
+}
+
+const CLEAR_FIELD_VALUE = `function () {
+	if (typeof this.value !== "string") return false;
+	const prototype = typeof HTMLInputElement !== "undefined" ? HTMLInputElement.prototype : null;
+	const setter = prototype ? Object.getOwnPropertyDescriptor(prototype, "value")?.set : undefined;
+	if (setter) setter.call(this, "");
+	else this.value = "";
+	this.dispatchEvent(new Event("input", { bubbles: true }));
+	this.dispatchEvent(new Event("change", { bubbles: true }));
+	return true;
+}`;
+
+async function clearFormField(
+	channel: BrowserChannel,
+	sessionId: string,
+	target: { nodeId: number } | { backendNodeId: number },
+): Promise<void> {
+	try {
+		const resolved = domResolved.parse(await channel.send("DOM.resolveNode", target, sessionId));
+		try {
+			const cleared = runtimeValue.parse(await channel.send("Runtime.callFunctionOn", {
+				objectId: resolved.object.objectId,
+				functionDeclaration: CLEAR_FIELD_VALUE,
+				returnByValue: true,
+			}, sessionId));
+			if (cleared.exceptionDetails !== undefined) log.warn("browser form field could not be cleared", { reason: "field script failed" });
+		} finally {
+			await channel.send("Runtime.releaseObject", { objectId: resolved.object.objectId }, sessionId).catch(() => undefined);
+		}
+	} catch (err) {
+		log.warn("browser form field could not be cleared", err, { reason: "field could not be resolved" });
+		return;
+	}
+}
+
 function watchSubmission(
 	channel: BrowserChannel,
 	sessionId: string,
 	frameId: string,
 	requestBound: RequestBound,
-): { settled(): Promise<SubmissionOutcome> } {
+): { settled(): Promise<SubmissionOutcome>; stop(): void } {
 	let requested = false;
 	let outcome: SubmissionOutcome | undefined;
+	let stopped = false;
 	const offEvents = channel.onEvent((event) => {
 		if (event.method === "channel.closed") {
 			outcome ??= "stalled";
@@ -969,6 +1211,12 @@ function watchSubmission(
 	const offDecision = requestBound.onDecision((decision) => {
 		if (decision.kind === "takeover") outcome ??= "denied";
 	});
+	const stop = (): void => {
+		if (stopped) return;
+		stopped = true;
+		offEvents();
+		offDecision();
+	};
 	return {
 		async settled() {
 			try {
@@ -977,10 +1225,10 @@ function watchSubmission(
 				for (let attempt = 0; attempt < 600 && outcome === undefined; attempt += 1) await sleep(25);
 				return outcome ?? "stalled";
 			} finally {
-				offEvents();
-				offDecision();
+				stop();
 			}
 		},
+		stop,
 	};
 }
 
@@ -1019,20 +1267,34 @@ export async function fillAndSubmit(
 	sessionId: string,
 	binding: FormBinding,
 	values: FormValues,
+	stillAllowed?: () => boolean,
 ): Promise<FillAndSubmitResult> {
-	let observedTakeover: TakeoverEvent | undefined;
+	const takeover: { event: TakeoverEvent | undefined } = { event: undefined };
+	const observedTakeover = (): TakeoverEvent | undefined => takeover.event;
 	const unsubscribeDecision = binding.requestBound.onDecision((outcome) => {
-		if (outcome.kind === "takeover") observedTakeover = outcome.event;
+		if (outcome.kind === "takeover") takeover.event = outcome.event;
 	});
+	let submitGuard: SubmitGuard | undefined;
+	let filledUsername = false;
+	let filledPassword = false;
+	const clearFilled = async (): Promise<void> => {
+		if (filledUsername) await clearFormField(channel, sessionId, { backendNodeId: binding.usernameBackendNodeId });
+		if (filledPassword) await clearFormField(channel, sessionId, { backendNodeId: binding.passwordBackendNodeId });
+	};
+	const handoverAfterFill = async (reason: string): Promise<FillAndSubmitResult> => {
+		await clearFilled();
+		return handoverForm(binding, reason);
+	};
 	try {
 		if (sessionId !== binding.sessionId || !binding.requestBound.isActive() || !binding.requestBound.isTopLevelPage(sessionId)) {
 			return handoverForm(binding, "form session is not a top-level page");
 		}
+		binding.requestBound.setBound({ allowedOrigin: binding.allowedOrigin, secrets: [values.password] });
 		const requireCurrentForm = async (): Promise<{
 			usernameNodeId: number;
 			passwordNodeId: number;
 		} | undefined> => {
-			if (!binding.requestBound.isActive() || !binding.requestBound.isTopLevelPage(sessionId) || observedTakeover) return undefined;
+			if (!binding.requestBound.isActive() || !binding.requestBound.isTopLevelPage(sessionId) || observedTakeover() !== undefined) return undefined;
 			if (!(await bindingIdentityMatches(channel, sessionId, binding))) return undefined;
 			const document = domDocument.parse(await channel.send("DOM.getDocument", { depth: 0, pierce: true }, sessionId)).root;
 			const forms = await queryNodeIds(channel, sessionId, document.nodeId, "form");
@@ -1084,7 +1346,10 @@ export async function fillAndSubmit(
 			["password", values.password],
 		] as const) {
 			const nodes = await requireCurrentForm();
-			if (!nodes) return handoverForm(binding, "reviewed form identity or origin changed before credential insertion");
+			if (!nodes) {
+				await clearFilled();
+				return handoverForm(binding, "reviewed form identity or origin changed before credential insertion");
+			}
 			const nodeId = field === "username" ? nodes.usernameNodeId : nodes.passwordNodeId;
 			await channel.send("DOM.focus", { nodeId }, sessionId);
 			await channel.send("Input.dispatchKeyEvent", {
@@ -1102,16 +1367,39 @@ export async function fillAndSubmit(
 				windowsVirtualKeyCode: 65,
 			}, sessionId);
 			const current = await requireCurrentForm();
-			if (!current || observedTakeover) {
+			if (!current || observedTakeover() !== undefined) {
+				await clearFilled();
 				return handoverForm(binding, "reviewed form identity or origin changed before credential insertion");
 			}
+			if (stillAllowed?.() === false) {
+				await clearFilled();
+				return handoverForm(binding, "the task or desktop changed during sign-in");
+			}
+			if (field === "username") filledUsername = true;
+			else filledPassword = true;
 			await channel.send("Input.insertText", { text }, sessionId);
 		}
 		const nodes = await requireCurrentForm();
-		if (!nodes || observedTakeover) return handoverForm(binding, "reviewed form identity or origin changed before Enter");
+		if (!nodes || observedTakeover() !== undefined) {
+			await clearFilled();
+			return handoverForm(binding, "reviewed form identity or origin changed before Enter");
+		}
 		await channel.send("DOM.focus", { nodeId: nodes.passwordNodeId }, sessionId);
 		const readyToSubmit = await requireCurrentForm();
-		if (!readyToSubmit || observedTakeover) return handoverForm(binding, "reviewed form identity or origin changed before Enter");
+		if (!readyToSubmit || observedTakeover() !== undefined) {
+			await clearFilled();
+			return handoverForm(binding, "reviewed form identity or origin changed before Enter");
+		}
+		if (stillAllowed?.() === false) {
+			await clearFilled();
+			return handoverForm(binding, "the task or desktop changed during sign-in");
+		}
+		try {
+			submitGuard = await installSubmitGuard(channel, sessionId, binding.formBackendNodeId);
+		} catch {
+			await clearFilled();
+			return handoverForm(binding, "the form submission could not be checked before Enter");
+		}
 		const submission = watchSubmission(channel, sessionId, binding.frameId, binding.requestBound);
 		await channel.send("Input.dispatchKeyEvent", {
 			type: "keyDown",
@@ -1119,9 +1407,10 @@ export async function fillAndSubmit(
 			code: "Enter",
 			windowsVirtualKeyCode: 13,
 		}, sessionId);
-		if (!binding.requestBound.isActive() || observedTakeover) {
+		if (!binding.requestBound.isActive() || observedTakeover() !== undefined) {
 			await channel.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 }, sessionId);
-			return handoverForm(binding, "document navigation was denied during form submission");
+			submission.stop();
+			return await handoverAfterFill(observedTakeover()?.reason ?? "document navigation was denied during form submission");
 		}
 		await channel.send("Input.dispatchKeyEvent", {
 			type: "char",
@@ -1136,9 +1425,14 @@ export async function fillAndSubmit(
 			code: "Enter",
 			windowsVirtualKeyCode: 13,
 		}, sessionId);
+		if (await submitGuard.blocked()) {
+			submission.stop();
+			return await handoverAfterFill(GET_FORM_REASON);
+		}
 		const settled = submissionResult(await submission.settled());
-		if (settled.status !== "submitted" || observedTakeover) {
-			return handoverForm(binding, settled.status === "handover" ? settled.reason : "document navigation was denied during form submission");
+		if (settled.status !== "submitted" || observedTakeover() !== undefined) {
+			return await handoverAfterFill(observedTakeover()?.reason ??
+				(settled.status === "handover" ? settled.reason : "document navigation was denied during form submission"));
 		}
 		log.info("browser form submitted", { allowedOrigin: binding.allowedOrigin });
 		return settled;
@@ -1152,6 +1446,122 @@ export async function fillAndSubmit(
 		});
 		throw new Error("browser form operation failed");
 	} finally {
+		await submitGuard?.remove();
+		unsubscribeDecision();
+	}
+}
+
+export async function fillAndSubmitOneField(
+	channel: BrowserChannel,
+	sessionId: string,
+	binding: OneFieldFormBinding,
+	value: string,
+	stillAllowed?: () => boolean,
+): Promise<FillAndSubmitResult> {
+	const takeover: { event: TakeoverEvent | undefined } = { event: undefined };
+	const observedTakeover = (): TakeoverEvent | undefined => takeover.event;
+	const unsubscribeDecision = binding.requestBound.onDecision((outcome) => {
+		if (outcome.kind === "takeover") takeover.event = outcome.event;
+	});
+	let submitGuard: SubmitGuard | undefined;
+	let filled = false;
+	const clearFilled = async (): Promise<void> => {
+		if (filled) await clearFormField(channel, sessionId, { backendNodeId: binding.fieldBackendNodeId });
+	};
+	try {
+		if (sessionId !== binding.sessionId || !binding.requestBound.isActive() ||
+			!binding.requestBound.isTopLevelPage(sessionId) ||
+			!(await bindingIdentityMatches(channel, sessionId, binding))) {
+			return { status: "handover", reason: "reviewed code form identity or origin changed" };
+		}
+		binding.requestBound.setBound({ allowedOrigin: binding.allowedOrigin, secrets: [value] });
+		const document = domDocument.parse(await channel.send("DOM.getDocument", { depth: 0, pierce: true }, sessionId)).root;
+		const field = await channel.send("DOM.describeNode", {
+			backendNodeId: binding.fieldBackendNodeId,
+			depth: 0,
+			pierce: true,
+		}, sessionId);
+		const node = domDescribe.parse(field).node;
+		if (document.documentURL !== binding.documentUrl || node.backendNodeId !== binding.fieldBackendNodeId) {
+			return { status: "handover", reason: "reviewed code field is no longer available" };
+		}
+		await channel.send("DOM.focus", { backendNodeId: binding.fieldBackendNodeId }, sessionId);
+		await channel.send("Input.dispatchKeyEvent", {
+			type: "keyDown",
+			key: "a",
+			code: "KeyA",
+			modifiers: 2,
+			windowsVirtualKeyCode: 65,
+		}, sessionId);
+		await channel.send("Input.dispatchKeyEvent", {
+			type: "keyUp",
+			key: "a",
+			code: "KeyA",
+			modifiers: 2,
+			windowsVirtualKeyCode: 65,
+		}, sessionId);
+		if (!binding.requestBound.isActive() || !(await bindingIdentityMatches(channel, sessionId, binding))) {
+			return { status: "handover", reason: "reviewed code form identity or origin changed before insertion" };
+		}
+		if (stillAllowed?.() === false) return { status: "handover", reason: "the task or desktop changed during sign-in" };
+		filled = true;
+		await channel.send("Input.insertText", { text: value }, sessionId);
+		if (!binding.requestBound.isActive() || !(await bindingIdentityMatches(channel, sessionId, binding))) {
+			await clearFilled();
+			return { status: "handover", reason: "reviewed code form identity or origin changed before Enter" };
+		}
+		if (stillAllowed?.() === false) {
+			await clearFilled();
+			return { status: "handover", reason: "the task or desktop changed during sign-in" };
+		}
+		try {
+			submitGuard = await installSubmitGuard(channel, sessionId, binding.formBackendNodeId);
+		} catch {
+			await clearFilled();
+			return { status: "handover", reason: "the form submission could not be checked before Enter" };
+		}
+		const submission = watchSubmission(channel, sessionId, binding.frameId, binding.requestBound);
+		await channel.send("Input.dispatchKeyEvent", {
+			type: "keyDown",
+			key: "Enter",
+			code: "Enter",
+			windowsVirtualKeyCode: 13,
+		}, sessionId);
+		await channel.send("Input.dispatchKeyEvent", {
+			type: "char",
+			key: "Enter",
+			code: "Enter",
+			text: "\r",
+			windowsVirtualKeyCode: 13,
+		}, sessionId);
+		await channel.send("Input.dispatchKeyEvent", {
+			type: "keyUp",
+			key: "Enter",
+			code: "Enter",
+			windowsVirtualKeyCode: 13,
+		}, sessionId);
+		if (await submitGuard.blocked()) {
+			submission.stop();
+			await clearFilled();
+			return { status: "handover", reason: GET_FORM_REASON };
+		}
+		const settled = submissionResult(await submission.settled());
+		if (settled.status !== "submitted" || observedTakeover() !== undefined) {
+			await clearFilled();
+			return { status: "handover", reason: observedTakeover()?.reason ?? (settled.status === "handover" ? settled.reason : "document navigation was denied during form submission") };
+		}
+		log.info("browser code form submitted", { allowedOrigin: binding.allowedOrigin });
+		return settled;
+	} catch {
+		binding.requestBound.takeover({
+			origin: binding.allowedOrigin,
+			method: "",
+			resourceType: "Document",
+			reason: "browser code form operation failed",
+		});
+		throw new Error("browser code form operation failed");
+	} finally {
+		await submitGuard?.remove();
 		unsubscribeDecision();
 	}
 }

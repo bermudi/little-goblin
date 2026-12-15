@@ -2,6 +2,7 @@ export const APP_LIVE_TOPICS = [
 	"conversations",
 	"notes",
 	"attention",
+	"browser-signins",
 	"approvals",
 	"activity",
 	"programs",

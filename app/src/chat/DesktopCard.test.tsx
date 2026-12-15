@@ -1,9 +1,13 @@
+import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
 import { act, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Window } from "happy-dom";
 import type { UIMessage } from "ai";
+import { makeBrowserSignins } from "../../../src/browser-signins.ts";
+import type { Conversation } from "../../../src/conversation-read.ts";
 import type { AppDesktopView } from "../../../src/http/app-wire.ts";
+import type { TaskPass } from "../../../src/task-pass.ts";
 import { DesktopPane, DesktopPaneProvider, useDesktopPaneState, type PaneTarget } from "../DesktopPane.tsx";
 import { desktopNeedsPolling } from "../desktopLive.ts";
 import { LiveStore } from "../live.ts";
@@ -43,12 +47,14 @@ interface Call {
 	body: string;
 }
 
-function serve(handler: (call: Call) => Response): Call[] {
+function serve(handler: (call: Call) => Response | Promise<Response>, attention: unknown[] = [], updates: unknown[] = []): Call[] {
 	const calls: Call[] = [];
 	oldFetch ??= globalThis.fetch;
 	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 		const call = { method: init?.method ?? "GET", url: String(input), body: String(init?.body ?? "") };
 		calls.push(call);
+		if (call.url.startsWith("/api/app/attention")) return Response.json({ items: attention, unavailable: [] });
+		if (call.url === "/api/app/browser-signins") return Response.json({ updates });
 		return handler(call);
 	}) as unknown as typeof fetch;
 	return calls;
@@ -59,7 +65,17 @@ async function mount(node: ReactNode, store = new LiveStore(null)) {
 	win.document.body.innerHTML = '<div id="root"></div>';
 	container = win.document.querySelector("#root") as unknown as HTMLElement;
 	installed = [];
-	for (const [name, value] of [["window", win], ["document", win.document], ["HTMLElement", win.HTMLElement]] as const) {
+	for (const [name, value] of [
+		["window", win],
+		["document", win.document],
+		["HTMLElement", win.HTMLElement],
+		["HTMLInputElement", win.HTMLInputElement],
+		["HTMLButtonElement", win.HTMLButtonElement],
+		["HTMLSelectElement", win.HTMLSelectElement],
+		["HTMLTextAreaElement", win.HTMLTextAreaElement],
+		["HTMLFieldSetElement", win.HTMLFieldSetElement],
+		["HTMLFormElement", win.HTMLFormElement],
+	] as const) {
 		installed.push([name, Object.getOwnPropertyDescriptor(globalThis, name)]);
 		Reflect.set(globalThis, name, value);
 	}
@@ -122,6 +138,120 @@ test("a finished computer child shows a Browser card outside the fold, and Open 
 	expect(calls.map((call) => call.url)).toContain(`/api/app/desktops/shop?child=${encodeURIComponent(CHILD)}`);
 	await act(async () => container.querySelector<HTMLButtonElement>(".desktop-card-open")!.click());
 	expect(opened).toEqual([{ origin: "spawn-call", desktop: "shop", child: CHILD }]);
+});
+
+test("a foreground computer spawn still shows the private sign-in card for its desktop", async () => {
+	const update = (desktop: string, child: string) => ({
+		parentConversationId: "app/chat-1017",
+		desktop,
+		childConversationId: child,
+		state: "open",
+		version: "v1",
+	});
+	const calls = serve((call) => {
+		if (call.url.startsWith("/api/app/browser-signins/")) {
+			return Response.json({
+				id: "card-1",
+				state: "open",
+				stage: "password",
+				pageOrigin: "https://shop.test",
+				actionOrigin: "https://shop.test",
+				candidates: [],
+				reason: null,
+				saved: null,
+			});
+		}
+		return Response.json(view({ child: null }));
+	}, [], [update("other", "app/agent-other"), update("shop", CHILD)]);
+	await mount(
+		<DesktopPaneProvider value={{ current: null, revision: 0, changed: () => {}, open: () => {} }}>
+			<MessageParts
+				parts={[spawnPart({ type: "computer", desktop: "shop", background: false }, undefined)]}
+				conversationId="app/chat-1017"
+				onAction={() => {}}
+				busy={false}
+			/>
+		</DesktopPaneProvider>,
+	);
+	await settle(() => container.querySelector(".browser-signin-card") !== null);
+	expect(container.querySelector(".browser-signin-card")?.textContent).toContain("https://shop.test");
+	const reads = calls.filter((call) => call.url.startsWith("/api/app/browser-signins/")).map((call) => call.url);
+	expect(new Set(reads)).toEqual(new Set(["/api/app/browser-signins/agent-01?conversationId=app%2Fchat-1017"]));
+});
+
+test("a foreground computer spawn shows a terminal sign-in result from the live update", async () => {
+	const calls = serve((call) => {
+		if (call.url.startsWith("/api/app/browser-signins/")) {
+			return Response.json({
+				id: "card-1",
+				state: "submitted",
+				stage: "password",
+				pageOrigin: "https://shop.test",
+				actionOrigin: "https://shop.test",
+				candidates: [],
+				reason: null,
+				saved: "saved",
+			});
+		}
+		return Response.json(view({ child: null }));
+	}, [], [{
+		parentConversationId: "app/chat-1017",
+		desktop: "shop",
+		childConversationId: CHILD,
+		state: "submitted",
+		version: "v1",
+	}]);
+	await mount(
+		<DesktopPaneProvider value={{ current: null, revision: 0, changed: () => {}, open: () => {} }}>
+			<MessageParts
+				parts={[spawnPart({ type: "computer", desktop: "shop", background: false }, undefined)]}
+				conversationId="app/chat-1017"
+				onAction={() => {}}
+				busy={false}
+			/>
+		</DesktopPaneProvider>,
+	);
+	await settle(() => container.querySelector(".browser-signin-card") !== null);
+	const text = container.querySelector(".browser-signin-card")?.textContent;
+	expect(text).toContain("Submitted. Goblin checks the page to see if the sign-in worked.");
+	expect(text).toContain("Saved to Proton Pass.");
+	expect(calls.some((call) => call.url === "/api/app/browser-signins")).toBe(true);
+});
+
+test("a handover update reaches the private sign-in card with its reason", async () => {
+	serve((call) => {
+		if (call.url.startsWith("/api/app/browser-signins/")) {
+			return Response.json({
+				id: "card-1",
+				state: "handover",
+				stage: "password",
+				pageOrigin: "https://shop.test",
+				actionOrigin: "https://shop.test",
+				candidates: [],
+				reason: "saved logins could not be listed",
+				saved: null,
+			});
+		}
+		return Response.json(view({ child: null }));
+	}, [], [{
+		parentConversationId: "app/chat-1017",
+		desktop: "shop",
+		childConversationId: CHILD,
+		state: "handover",
+		version: "v1",
+	}]);
+	await mount(
+		<DesktopPaneProvider value={{ current: null, revision: 0, changed: () => {}, open: () => {} }}>
+			<MessageParts
+				parts={[spawnPart({ type: "computer", desktop: "shop", background: false }, undefined)]}
+				conversationId="app/chat-1017"
+				onAction={() => {}}
+				busy={false}
+			/>
+		</DesktopPaneProvider>,
+	);
+	await settle(() => container.querySelector(".browser-signin-card") !== null);
+	expect(container.querySelector(".browser-signin-card")?.textContent).toContain("Sign-in stopped: saved logins could not be listed.");
 });
 
 test("a general spawn and a failed computer spawn get no card", async () => {
@@ -373,4 +503,137 @@ test("leaving the view hands the shown desktop back, like Done", async () => {
 	await act(async () => handle.show!(null));
 	await settle(() => returns().length === 3);
 	expect(returns().at(-1)).toBe(`shop {"action":"return","child":"${CHILD}"}`);
+});
+
+
+function signinParent(): Conversation {
+	return {
+		id: "app/chat-1017",
+		chatId: 0,
+		threadId: null,
+		title: null,
+		titleImplicit: false,
+		model: null,
+		thinking: null,
+		voice: false,
+		memoryExcluded: false,
+		memoryExcludedByProject: false,
+		persona: "personal",
+		archivedAt: null,
+		pinnedAt: null,
+		projectId: null,
+		parentId: null,
+		agentType: null,
+		epoch: 0,
+		createdAt: "2026-12-14T00:00:00.000Z",
+	};
+}
+
+function signinReply(service: ReturnType<typeof makeBrowserSignins>, url: URL): Response {
+	const childId = `app/${decodeURIComponent(url.pathname.split("/")[4] ?? "")}`;
+	const card = service.getForChild(url.searchParams.get("conversationId") ?? "", childId);
+	return card === null
+		? Response.json({ error: "Sign-in request not found." }, { status: 404 })
+		: Response.json(card, { headers: { "cache-control": "no-store" } });
+}
+
+function settledSignin(over: { state: string; reason?: string | null; saved?: "saved" | "failed" | null }) {
+	const db = new Database(":memory:");
+	const service = makeBrowserSignins({
+		store: { db, get: (id) => id === "app/chat-1017" ? signinParent() : null },
+		children: {
+			get: (id) => id === CHILD
+				? { parentConversationId: "app/chat-1017", type: "computer", status: "done", desktop: "shop" }
+				: null,
+		},
+		desktops: { get: () => null },
+		pass: {} as unknown as TaskPass,
+		shareId: () => undefined,
+		now: () => new Date("2026-12-14T00:00:00.000Z"),
+	});
+	db.run(`INSERT INTO browser_signin_requests
+		(id, parent_conversation_id, child_conversation_id, desktop, container, boot_gen,
+		target_id, session_id, frame_id, loader_id, document_url, action_url,
+		username_field, password_field, successful_fields_json, candidates_json,
+		state, reason, saved, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
+		"39bd4b60-0a0e-4a8e-96a9-a6fa10e72516",
+		"app/chat-1017",
+		CHILD,
+		"shop",
+		"desk-container",
+		"boot-1",
+		"target-1",
+		"session-1",
+		"frame-1",
+		"loader-1",
+		"https://shop.test/login",
+		"https://shop.test/auth",
+		"user",
+		"password",
+		"[]",
+		"[]",
+		over.state,
+		over.reason ?? null,
+		over.saved ?? null,
+		"2026-12-14T00:00:00.000Z",
+	]);
+	return { service, db };
+}
+
+test("a child that settled before its first card fetch still shows the handover reason", async () => {
+	const { service, db } = settledSignin({ state: "handover", reason: "saved logins could not be listed" });
+	try {
+		serve((call) => {
+			if (call.url.startsWith("/api/app/browser-signins/")) {
+				return signinReply(service, new URL(call.url, "http://goblin.test"));
+			}
+			return Response.json(view({ child: { id: CHILD, status: "done" } }));
+		}, [], service.updates());
+		await mount(
+			<DesktopPaneProvider value={{ current: null, revision: 0, changed: () => {}, open: () => {} }}>
+				<MessageParts
+					parts={[spawnPart({ type: "computer", desktop: "shop" }, { id: CHILD })]}
+					conversationId="app/chat-1017"
+					onAction={() => {}}
+					busy={false}
+				/>
+			</DesktopPaneProvider>,
+		);
+		await settle(() => container.querySelector(".browser-signin-card") !== null);
+		const text = container.querySelector(".browser-signin-card")?.textContent;
+		expect(text).toContain("Sign-in stopped: saved logins could not be listed.");
+		expect(container.querySelector(".browser-signin-form")).toBeNull();
+	} finally {
+		db.close();
+	}
+});
+
+test("a settled submitted and saved card stays in the chat", async () => {
+	const { service, db } = settledSignin({ state: "submitted", saved: "saved" });
+	try {
+		serve((call) => {
+			if (call.url.startsWith("/api/app/browser-signins/")) {
+				return signinReply(service, new URL(call.url, "http://goblin.test"));
+			}
+			return Response.json(view({ child: { id: CHILD, status: "done" } }));
+		}, [], service.updates());
+		await mount(
+			<DesktopPaneProvider value={{ current: null, revision: 0, changed: () => {}, open: () => {} }}>
+				<MessageParts
+					parts={[spawnPart({ type: "computer", desktop: "shop" }, { id: CHILD })]}
+					conversationId="app/chat-1017"
+					onAction={() => {}}
+					busy={false}
+				/>
+			</DesktopPaneProvider>,
+		);
+		await settle(() => container.querySelector(".browser-signin-card") !== null);
+		const text = container.querySelector(".browser-signin-card")?.textContent;
+		expect(text).toContain("Submitted. Goblin checks the page to see if the sign-in worked.");
+		expect(text).toContain("Saved to Proton Pass.");
+		expect(container.querySelector(".browser-signin-form")).toBeNull();
+	} finally {
+		db.close();
+	}
 });

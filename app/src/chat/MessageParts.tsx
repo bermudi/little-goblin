@@ -823,6 +823,7 @@ function MessagePartsView({
                 key={`d:${q.toolCallId}`}
                 origin={q.toolCallId}
                 token={token ?? null}
+                parentConversationId={conversationId ?? null}
                 desktop={spawn.desktop}
                 child={spawn.child}
               />,

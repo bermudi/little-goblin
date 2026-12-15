@@ -13,6 +13,7 @@ import type { Desktops } from "../../desktops.ts";
 import type { LeaseHolder } from "../../desktops-store.ts";
 import { CUA_TOOLS } from '../../desktops-cua.ts';
 import type { CuaTool } from '../../desktops-cua.ts';
+import type { BrowserSignins } from "../../browser-signins.ts";
 import { BoundaryError } from "../../boundary-error.ts";
 import { DesktopLeaseError } from "../../desktops.ts";
 import { log } from "../../log.ts";
@@ -64,6 +65,7 @@ export interface ComputerToolDeps {
 	/** The desktop the child is bound to (agent_children.desktop). */
 	desktop: string;
 	desktops: Desktops;
+	browserSignins?: Pick<BrowserSignins, "request" | "captureGate">;
 	/** Mount screenshot — set only when the child's model accepts image
 	 *  input AND its provider pipe carries image tool results
 	 *  (turn-tools.ts gates on both; absent means the tool does not
@@ -108,13 +110,18 @@ async function withDesktop<T>(
 	}
 }
 
+async function captureRefusal(deps: ComputerToolDeps): Promise<{ error: string } | null> {
+	const gate = await deps.browserSignins?.captureGate(deps.conversation, deps.desktop);
+	return gate === undefined || gate.ok ? null : { error: gate.reason };
+}
+
 function inspectTool(deps: ComputerToolDeps): Tool {
 	return defineTool({
 		description: deps.screenshots === true ? TOOL_DESCRIPTIONS.inspectWithFrames : TOOL_DESCRIPTIONS.inspect,
 		input: inspectSchema,
 		execute: async (input) => {
-			const out = await withDesktop(deps, () =>
-				deps.desktops.inspect(deps.desktop, {
+			const out = await withDesktop(deps, async () =>
+				(await captureRefusal(deps)) ?? await deps.desktops.inspect(deps.desktop, {
 					...(input.pid !== undefined ? { pid: input.pid } : {}),
 					...(input.window_id !== undefined ? { windowId: input.window_id } : {}),
 				}),
@@ -196,7 +203,8 @@ function screenshotTool(deps: ComputerToolDeps): Tool {
 		description: TOOL_DESCRIPTIONS.screenshot,
 		input: screenshotSchema,
 		execute: async () => {
-			const out = await withDesktop(deps, () => deps.desktops.screenshot(deps.desktop));
+			const out = await withDesktop(deps, async () =>
+				(await captureRefusal(deps)) ?? await deps.desktops.screenshot(deps.desktop));
 			if ("error" in out) return out;
 			// The durable record is this descriptor string — the PNG
 			// itself already lives at `path` (desktops.screenshot wrote
@@ -295,8 +303,18 @@ function safeJson(text: string): unknown {
  * tool itself mounts for a given child model+provider. */
 export function agentChildToolNames(desktopsAvailable: boolean): string[] {
 	return desktopsAvailable
-		? ["inspect", "act", "launch", "screenshot", "ask_operator"]
+		? ["inspect", "act", "launch", "screenshot", "ask_operator", "request_login"]
 		: ["ask_operator"];
+}
+
+function requestLoginTool(deps: ComputerToolDeps): Tool {
+	return defineTool({
+		description: "Ask the operator to sign in to the plain login form on this desktop's current page. Never ask for or enter a password yourself. Wait for the result; it contains only the request id, submitted; inspect the page to learn whether the sign-in worked, handover with a reason, or dismissed.",
+		input: z.strictObject({}),
+		execute: (_input, context) =>
+			deps.browserSignins?.request(deps.conversation, deps.desktop, context.abortSignal) ??
+			{ requestId: "unavailable", outcome: "handover" as const, reason: "sign-in is not available" },
+	});
 }
 
 export function computerTools(deps: ComputerToolDeps): Tools {
@@ -305,5 +323,6 @@ export function computerTools(deps: ComputerToolDeps): Tools {
 		act: actTool(deps),
 		launch: launchTool(deps),
 		...(deps.screenshots === true ? { screenshot: screenshotTool(deps) } : {}),
+		...(deps.browserSignins === undefined ? {} : { request_login: requestLoginTool(deps) }),
 	};
 }

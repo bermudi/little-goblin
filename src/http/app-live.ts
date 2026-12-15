@@ -4,6 +4,7 @@ import type { Timer } from '../timing.ts';
 import { activityBody } from "./app-activity.ts";
 import { approvalsBody } from "./app-approvals.ts";
 import { attentionBody, proposedSkills } from "./app-attention.ts";
+import { browserSigninUpdatesBody } from "./app-browser-signins.ts";
 import { conversationListBody } from "./app-conversations.ts";
 import { APP_LIVE_TOPICS } from './app-live-topics.ts';
 import type { AppLiveEvent, AppLiveTopic, AppLiveVersions } from './app-live-topics.ts';
@@ -52,6 +53,7 @@ export function openAppLive(
 		conversations: () => conversationListBody(deps),
 		notes: () => noteListVersioned(deps),
 		attention: () => attentionBody(deps, proposed()),
+		"browser-signins": () => browserSigninUpdatesBody(deps.browserSignins),
 		approvals: () => approvalsBody(deps),
 		activity: () => activityBody(deps),
 		programs: () => (deps.operator === undefined ? null : programsBody(deps.operator)),

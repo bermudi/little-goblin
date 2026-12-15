@@ -3,6 +3,7 @@ import type {
 	AppActivityResponse,
 	AppApprovalsResponse,
 	AppAttentionResponse,
+	AppBrowserSigninUpdatesResponse,
 	AppConversationList,
 	AppNoteList,
 } from "../../src/http/app-wire.ts";
@@ -19,6 +20,7 @@ export interface LiveData {
 	conversations: AppConversationList;
 	notes: AppNoteList;
 	attention: AppAttentionResponse;
+	"browser-signins": AppBrowserSigninUpdatesResponse;
 	approvals: AppApprovalsResponse;
 	activity: AppActivityResponse;
 	programs: OperatorProgramsResponse;
@@ -39,6 +41,7 @@ const TOPIC_PATH: Record<Topic, string> = {
 	conversations: "/api/app/conversations",
 	notes: "/api/app/notes",
 	attention: "/api/app/attention",
+	"browser-signins": "/api/app/browser-signins",
 	approvals: "/api/app/approvals",
 	activity: "/api/app/activity",
 	programs: "/api/app/programs",
@@ -113,6 +116,7 @@ export class LiveStore {
 		conversations: run(),
 		notes: run(),
 		attention: run(),
+		"browser-signins": run(),
 		approvals: run(),
 		activity: run(),
 		programs: run(),

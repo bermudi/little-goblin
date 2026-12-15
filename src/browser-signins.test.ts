@@ -1,0 +1,720 @@
+import { Database } from "bun:sqlite";
+import { expect, test } from "bun:test";
+import { BrowserChannel } from "./browser-channel.ts";
+import type { BrowserTransport, RequestBound } from "./browser-channel.ts";
+import type { Conversation } from "./conversation-read.ts";
+import type { AgentChild } from "./agent-children.ts";
+import type { DesktopRow } from "./desktops-store.ts";
+import { makeBrowserSignins, type BrowserSigninCard } from "./browser-signins.ts";
+import type { BrowserSigninPage } from "./browser-signin-channel.ts";
+import { setLogFile, setLogStream } from "./log.ts";
+import type { TaskPass } from "./task-pass.ts";
+
+const parentId = "app/chat-1017";
+const childId = "app/child-1017";
+const documentUrl = "https://accounts.example.test/login";
+
+function conversation(): Conversation {
+	return {
+		id: parentId,
+		chatId: 0,
+		threadId: null,
+		title: null,
+		titleImplicit: false,
+		model: null,
+		thinking: null,
+		voice: false,
+		memoryExcluded: false,
+		memoryExcludedByProject: false,
+		persona: "personal",
+		archivedAt: null,
+		pinnedAt: null,
+		projectId: null,
+		parentId: null,
+		agentType: null,
+		epoch: 0,
+		createdAt: "2026-12-14T00:00:00.000Z",
+	};
+}
+
+function desktop(): DesktopRow {
+	return {
+		name: "desk-1017",
+		container: "throwaway-container",
+		image: "not-built",
+		network: false,
+		reserved: false,
+		leaseKind: "conversation",
+		leaseId: childId,
+		leaseExpiresAt: 1_900_000_000_000,
+		lastObsId: null,
+		lastObsUsed: false,
+		lastObsHash: null,
+		lastActSig: null,
+		lastActFrameHash: null,
+		bootGen: "boot-1",
+		shotSeq: 0,
+		createdAt: 0,
+		lastUsedAt: 0,
+	};
+}
+
+function browserChannel(currentUrl: () => string, onInsertText?: (text: string) => Promise<void> | undefined): BrowserChannel {
+	let output: ReadableStreamDefaultController<Uint8Array> | undefined;
+	const sendResult = (id: number, result: unknown) => {
+		output?.enqueue(new TextEncoder().encode(`${JSON.stringify({ id, result })}\0`));
+	};
+	const reply = (method: string, params: Record<string, unknown>, url: string): unknown => {
+		if (method === "DOM.resolveNode") return { object: { objectId: "form-object" } };
+		if (method === "Runtime.callFunctionOn") return { result: { value: true } };
+		if (method === "Runtime.evaluate") return { result: { value: false } };
+		if (method === "Target.getTargets") return { targetInfos: [{ targetId: "target-1", type: "page", url }] };
+		if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "frame-1", loaderId: "loader-1", url } } };
+		if (method === "DOM.getDocument") return { root: { nodeId: 1, nodeName: "#document", documentURL: url } };
+		if (method === "DOM.querySelectorAll") {
+			const selector = params["selector"];
+			if (selector === "form") return { nodeIds: [2] };
+			if (selector === "input, textarea, select, button") return { nodeIds: [3, 4, 5] };
+			return { nodeIds: [] };
+		}
+		if (method === "DOM.describeNode") {
+			const backendNodeId = params["backendNodeId"];
+			const nodeId = params["nodeId"] ?? (
+				backendNodeId === 2 || backendNodeId === 102 ? 2
+					: backendNodeId === 3 || backendNodeId === 103 ? 3
+						: backendNodeId === 4 || backendNodeId === 104 ? 4
+							: backendNodeId === 5 || backendNodeId === 105 ? 5
+								: undefined
+			);
+			if (nodeId === 1) return { node: { nodeId: 1, nodeName: "#document", baseURL: url } };
+			if (nodeId === 2) {
+				return {
+					node: {
+						nodeId: 2,
+						backendNodeId: typeof backendNodeId === "number" ? backendNodeId : 2,
+						nodeName: "FORM",
+						localName: "form",
+						attributes: ["id", "login", "action", "/auth"],
+					},
+				};
+			}
+			if (nodeId === 3) {
+				return { node: { nodeId: 3, backendNodeId: typeof backendNodeId === "number" ? backendNodeId : 3, nodeName: "INPUT", localName: "input", attributes: ["name", "user", "type", "text"] } };
+			}
+			if (nodeId === 4) {
+				return { node: { nodeId: 4, backendNodeId: typeof backendNodeId === "number" ? backendNodeId : 4, nodeName: "INPUT", localName: "input", attributes: ["name", "password", "type", "password"] } };
+			}
+			if (nodeId === 5) {
+				return {
+					node: {
+						nodeId: 5,
+						backendNodeId: typeof backendNodeId === "number" ? backendNodeId : 5,
+						nodeName: "BUTTON",
+						localName: "button",
+						attributes: ["id", "submit", "type", "submit"],
+					},
+				};
+			}
+		}
+		return {};
+	};
+	const transport: BrowserTransport = {
+		stdout: new ReadableStream<Uint8Array>({ start(controller) { output = controller; } }),
+		write(bytes) {
+			const request = JSON.parse(new TextDecoder().decode(bytes).replace(/\0$/, "")) as {
+				id: number;
+				method: string;
+				params?: Record<string, unknown>;
+			};
+			const url = currentUrl();
+			const params = request.params ?? {};
+			if (request.method === "Input.dispatchKeyEvent" && params["type"] === "char" && params["key"] === "Enter") {
+				output?.enqueue(new TextEncoder().encode(`${JSON.stringify({ method: "Page.frameRequestedNavigation", params: { frameId: "frame-1" }, sessionId: "session-1" })}\0`));
+				output?.enqueue(new TextEncoder().encode(`${JSON.stringify({ method: "Page.loadEventFired", params: {}, sessionId: "session-1" })}\0`));
+			}
+			if (request.method === "Input.insertText") {
+				const pending = onInsertText?.(String(params["text"] ?? ""));
+				if (pending !== undefined) {
+					void pending.then(() => sendResult(request.id, {}));
+					return true;
+				}
+			}
+			sendResult(request.id, reply(request.method, params, url));
+			return true;
+		},
+		close() { output?.close(); },
+		exited: new Promise(() => {}),
+	};
+	return new BrowserChannel(transport);
+}
+
+function requestBound(): RequestBound {
+	return {
+		setBound() {},
+		takeover() {},
+		isActive() { return true; },
+		isTopLevelPage(sessionId) { return sessionId === "session-1"; },
+		onDecision() { return () => {}; },
+		close() {},
+		async release() { return true; },
+		ready: Promise.resolve(true),
+	};
+}
+
+function page(channel: BrowserChannel): BrowserSigninPage {
+	const requestBoundValue = requestBound();
+	return {
+		channel,
+		requestBound: requestBoundValue,
+		sessionId: "session-1",
+		targetId: "target-1",
+		frameId: "frame-1",
+		loaderId: "loader-1",
+		documentUrl,
+		actionOrigin: "https://accounts.example.test",
+		binding: {
+			sessionId: "session-1",
+			frameId: "frame-1",
+			loaderId: "loader-1",
+			formBackendNodeId: 2,
+			usernameBackendNodeId: 3,
+			passwordBackendNodeId: 4,
+			submitterBackendNodeId: 5,
+			documentUrl,
+			baseURL: documentUrl,
+			actionUrl: "https://accounts.example.test/auth",
+			allowedOrigin: "https://accounts.example.test",
+			usernameField: "user",
+			passwordField: "password",
+			requestBound: requestBoundValue,
+		},
+	};
+}
+
+function rig(
+	currentUrl: () => string,
+	options: {
+		onInsertText?: (text: string) => Promise<void> | undefined;
+		leaseExpiresAt?: () => number;
+		shareId?: () => string | undefined;
+		createLogin?: (input: Parameters<TaskPass["createLogin"]>[0]) => Promise<string | null>;
+		listLogins?: TaskPass["listLogins"];
+		childStatus?: () => string;
+	} = {},
+) {
+	const db = new Database(":memory:");
+	const parent = conversation();
+	const child: AgentChild = {
+		conversationId: childId,
+		parentConversationId: parentId,
+		type: "computer",
+		status: "running",
+		task: "sign in",
+		tools: ["request_login"],
+		settlements: 0,
+		createdAt: "2026-12-14T00:00:00.000Z",
+		startedAt: "2026-12-14T00:00:00.000Z",
+		settledAt: null,
+		desktop: "desk-1017",
+	};
+	const itemRef = "pass://share-1017/item-1017";
+	const calls: string[] = [];
+	const pass: TaskPass = {
+		async prepare() { return null; },
+		async listLogins() {
+			if (options.listLogins !== undefined) return await options.listLogins();
+			return [
+				{ ref: itemRef, title: "Example login", username: "throwaway-user", urls: ["https://accounts.example.test/profile"], hasTotp: true },
+				{ ref: "pass://share-1017/item-other", title: "Sibling", username: "other-user", urls: ["https://sub.accounts.example.test/"], hasTotp: false },
+			];
+		},
+		async readLogin() { calls.push("read-login"); return { username: "throwaway-user", password: "throwaway-password" }; },
+		async totp() { calls.push("totp"); return "123456"; },
+		async createLogin(input) {
+			calls.push("create-login");
+			return options.createLogin === undefined ? null : await options.createLogin(input);
+		},
+	};
+	const channel = browserChannel(currentUrl, options.onInsertText);
+	const service = makeBrowserSignins({
+		store: { db, get: (id) => id === parentId ? parent : null },
+		children: {
+			get: (id) => id === childId
+				? { ...child, status: options.childStatus?.() ?? child.status }
+				: null,
+		},
+		desktops: {
+			get: (name) => name === "desk-1017"
+				? { ...desktop(), leaseExpiresAt: options.leaseExpiresAt?.() ?? desktop().leaseExpiresAt }
+				: null,
+		},
+		pass,
+		shareId: options.shareId ?? (() => undefined),
+		now: () => new Date("2026-12-14T00:00:00.000Z"),
+		connect: async () => ({ kind: "ready", page: page(channel) }),
+		browser: () => { throw new Error("no desktop browser in this test"); },
+	});
+	return { db, service, calls, channel, pass };
+}
+
+function returnedCard(result: BrowserSigninCard | null | "other-chat"): BrowserSigninCard {
+	if (result === null || result === "other-chat") throw new Error("private sign-in card was not returned");
+	return result;
+}
+
+test("matches saved logins by exact scheme and host, and hands over a stale page without reading fields", async () => {
+	let currentUrl = documentUrl;
+	const app = rig(() => currentUrl);
+	const resultPromise = app.service.request(childId, "desk-1017");
+	for (let attempt = 0; attempt < 30 && app.service.attention().length === 0; attempt += 1) await Bun.sleep(0);
+	const card = app.service.getForChild(parentId, childId);
+	expect(card?.candidates.map((candidate) => candidate.title)).toEqual(["Example login"]);
+	expect(card?.candidates[0]?.username).toBe("throwaway-user");
+	currentUrl = "https://attacker.example.test/login";
+	const candidateId = card?.candidates[0]?.id;
+	if (candidateId === undefined || card === null) throw new Error("private sign-in card was not created");
+	const updated = await app.service.decide(
+		{ id: card.id, parentConversationId: parentId, childConversationId: childId },
+		{ action: "choose", candidateId },
+	);
+	expect(updated).not.toBeNull();
+	expect(app.calls).toEqual([]);
+	expect((await resultPromise).outcome).toBe("handover");
+	expect(JSON.stringify(updated)).not.toContain("throwaway-password");
+	app.channel.close();
+	app.db.close();
+});
+
+test("a crash during filling becomes uncertain on restart and cannot be retried", async () => {
+	const app = rig(() => documentUrl);
+	const resultPromise = app.service.request(childId, "desk-1017");
+	for (let attempt = 0; attempt < 30 && app.service.attention().length === 0; attempt += 1) await Bun.sleep(0);
+	const card = app.service.getForChild(parentId, childId);
+	if (card === null) throw new Error("private sign-in card was not created");
+	app.db.query("UPDATE browser_signin_requests SET state = 'filling' WHERE id = ?").run(card.id);
+	const restarted = makeBrowserSignins({
+		store: { db: app.db, get: (id) => id === parentId ? conversation() : null },
+		children: {
+			get: (id) => id === childId
+				? { parentConversationId: parentId, type: "computer", status: "running", desktop: "desk-1017" }
+				: null,
+		},
+		desktops: { get: (name) => name === "desk-1017" ? desktop() : null },
+		pass: app.pass,
+		shareId: () => undefined,
+		now: () => new Date("2026-12-14T00:00:00.000Z"),
+	});
+	expect(restarted.status({ id: card.id, parentConversationId: parentId, childConversationId: childId })).toBe("uncertain");
+	expect(await restarted.decide(
+		{ id: card.id, parentConversationId: parentId, childConversationId: childId },
+		{ action: "choose", candidateId: card.candidates[0]?.id ?? "" },
+	)).toMatchObject({ state: "uncertain" });
+	app.channel.close();
+	app.db.close();
+	void resultPromise;
+});
+
+test("a sign-in hold survives a restart: captures stay off, other tasks cannot claim, and a failed clear keeps it", async () => {
+	const app = rig(() => documentUrl);
+	app.db.run(`INSERT INTO browser_signin_holds (desktop, child_conversation_id, target_id, loader_id, origins_json, created_at)
+		VALUES ('desk-1017', ?, 'target-1', 'loader-1', '["https://accounts.example.test"]', '2026-12-14T00:00:00.000Z')`, [childId]);
+	const own = await app.service.captureGate(childId, "desk-1017");
+	expect(own.ok).toBe(false);
+	expect(own.ok ? "" : own.reason).toContain("the filled values are no longer known");
+	const other = await app.service.captureGate("app/child-other", "desk-1017");
+	expect(other.ok ? "" : other.reason).toContain("another task's sign-in session");
+	expect((await app.service.captureGate(childId, "desk-free")).ok).toBe(true);
+	await app.service.claimGuard("desk-1017", { kind: "operator" });
+	await app.service.claimGuard("desk-1017", { kind: "conversation", id: childId });
+	await expect(app.service.claimGuard("desk-1017", { kind: "conversation", id: "app/child-other" }))
+		.rejects.toThrow(/still holds a sign-in session/);
+	await app.service.endTask(childId, "desk-1017");
+	const kept = app.db.query("SELECT COUNT(*) AS n FROM browser_signin_holds WHERE desktop = 'desk-1017'").get() as { n: number };
+	expect(kept.n).toBe(1);
+	app.channel.close();
+	app.db.close();
+});
+
+test("stops credential insertion when sign-in authority is lost while filling", async () => {
+	for (const mode of ["abort", "lease"] as const) {
+		let leaseExpiresAt = 1_900_000_000_000;
+		let insertStartedResolve: (() => void) | undefined;
+		const insertStarted = new Promise<void>((resolve) => {
+			insertStartedResolve = resolve;
+		});
+		let releaseInsert: (() => void) | undefined;
+		const released = new Promise<void>((resolve) => {
+			releaseInsert = resolve;
+		});
+		const inserted: string[] = [];
+		const app = rig(() => documentUrl, {
+			leaseExpiresAt: () => leaseExpiresAt,
+			onInsertText: (text) => {
+				inserted.push(text);
+				insertStartedResolve?.();
+				return text === "throwaway-user" ? released : undefined;
+			},
+		});
+		const resultPromise = app.service.request(childId, "desk-1017");
+		for (let attempt = 0; attempt < 30 && app.service.attention().length === 0; attempt += 1) await Bun.sleep(0);
+		const card = app.service.getForChild(parentId, childId);
+		if (card === null) throw new Error("private sign-in card was not created");
+		const controller = new AbortController();
+		const decision = app.service.decide(
+			{ id: card.id, parentConversationId: parentId, childConversationId: childId },
+			{ action: "manual", username: "throwaway-user", password: "throwaway-password", saveToPass: false },
+			controller.signal,
+		);
+		await insertStarted;
+		if (mode === "abort") controller.abort();
+		else leaseExpiresAt = 0;
+		releaseInsert?.();
+		await decision;
+		const result = await resultPromise;
+		expect(inserted, mode).toEqual(["throwaway-user"]);
+		expect(result).toEqual({
+			requestId: card.id,
+			outcome: "handover",
+			reason: "the task or desktop changed during sign-in",
+		});
+		const row = app.db.query("SELECT state, reason FROM browser_signin_requests WHERE id = ?").get(card.id) as {
+			state: string;
+			reason: string | null;
+		};
+		expect(row, mode).toEqual({ state: "handover", reason: "the task or desktop changed during sign-in" });
+		app.channel.close();
+		app.db.close();
+	}
+});
+
+test("a filled manual sign-in settles as submitted", async () => {
+	const app = rig(() => documentUrl);
+	const resultPromise = app.service.request(childId, "desk-1017");
+	for (let attempt = 0; attempt < 30 && app.service.attention().length === 0; attempt += 1) await Bun.sleep(0);
+	const card = app.service.getForChild(parentId, childId);
+	if (card === null) throw new Error("private sign-in card was not created");
+	const updated = returnedCard(await app.service.decide(
+		{ id: card.id, parentConversationId: parentId, childConversationId: childId },
+		{ action: "manual", username: "throwaway-user", password: "throwaway-password", saveToPass: false },
+	));
+	expect(updated.state).toBe("submitted");
+	expect(await resultPromise).toEqual({ requestId: card.id, outcome: "submitted" });
+	app.channel.close();
+	app.db.close();
+});
+
+test("reports whether a manual login was saved to Proton Pass", async () => {
+	const cases: Array<{
+		name: string;
+		shareId: () => string | undefined;
+		createLogin?: () => Promise<string | null>;
+		expected: "saved" | "failed";
+		warned: boolean;
+		called: boolean;
+	}> = [
+		{
+			name: "saved",
+			shareId: () => "share-1017-vault-01",
+			createLogin: async () => "pass://share-1017-vault-01/item-1017",
+			expected: "saved",
+			warned: false,
+			called: true,
+		},
+		{
+			name: "no configured vault",
+			shareId: () => undefined,
+			expected: "failed",
+			warned: true,
+			called: false,
+		},
+		{
+			name: "createLogin returns null",
+			shareId: () => "share-1017-vault-01",
+			createLogin: async () => null,
+			expected: "failed",
+			warned: true,
+			called: true,
+		},
+		{
+			name: "createLogin throws",
+			shareId: () => "share-1017-vault-01",
+			createLogin: async () => {
+				throw new Error("pass-cli failed");
+			},
+			expected: "failed",
+			warned: true,
+			called: true,
+		},
+	];
+	for (const item of cases) {
+		const lines: string[] = [];
+		setLogFile(null);
+		setLogStream({ write(chunk: string) { lines.push(String(chunk)); return true; } } as unknown as NodeJS.WriteStream);
+		try {
+			const app = rig(() => documentUrl, {
+				shareId: item.shareId,
+				...(item.createLogin === undefined ? {} : { createLogin: item.createLogin }),
+			});
+			const resultPromise = app.service.request(childId, "desk-1017");
+			for (let attempt = 0; attempt < 30 && app.service.attention().length === 0; attempt += 1) await Bun.sleep(0);
+			const card = app.service.getForChild(parentId, childId);
+			if (card === null) throw new Error("private sign-in card was not created");
+			const updated = returnedCard(await app.service.decide(
+				{ id: card.id, parentConversationId: parentId, childConversationId: childId },
+				{ action: "manual", username: "throwaway-user", password: "throwaway-password", saveToPass: true },
+			));
+			expect(updated.state, item.name).toBe("submitted");
+			expect(updated.saved, item.name).toBe(item.expected);
+			expect(app.calls.includes("create-login"), item.name).toBe(item.called);
+			expect((await resultPromise).outcome, item.name).toBe("submitted");
+			const row = app.db.query("SELECT state, saved FROM browser_signin_requests WHERE id = ?").get(card.id) as {
+				state: string;
+				saved: string | null;
+			};
+			expect(row, item.name).toEqual({ state: "submitted", saved: item.expected });
+			const warned = lines.some((line) => line.includes("Pass save failed"));
+			expect(warned, item.name).toBe(item.warned);
+			app.channel.close();
+			app.db.close();
+		} finally {
+			setLogStream(null);
+		}
+	}
+});
+
+test("a manual login without save requested has no Pass save outcome", async () => {
+	const app = rig(() => documentUrl);
+	const resultPromise = app.service.request(childId, "desk-1017");
+	for (let attempt = 0; attempt < 30 && app.service.attention().length === 0; attempt += 1) await Bun.sleep(0);
+	const card = app.service.getForChild(parentId, childId);
+	if (card === null) throw new Error("private sign-in card was not created");
+	const updated = returnedCard(await app.service.decide(
+		{ id: card.id, parentConversationId: parentId, childConversationId: childId },
+		{ action: "manual", username: "throwaway-user", password: "throwaway-password", saveToPass: false },
+	));
+	expect(updated.saved).toBeNull();
+	expect(app.calls).not.toContain("create-login");
+	await resultPromise;
+	app.channel.close();
+	app.db.close();
+});
+
+test("updates announce sign-in states with no private values", async () => {
+	const app = rig(() => documentUrl, {
+		shareId: () => "share-1017-vault-01",
+		createLogin: async () => "pass://share-1017-vault-01/item-1017",
+	});
+	const resultPromise = app.service.request(childId, "desk-1017");
+	for (let attempt = 0; attempt < 30 && app.service.attention().length === 0; attempt += 1) await Bun.sleep(0);
+	const open = app.service.updates();
+	expect(open).toEqual([{
+		parentConversationId: parentId,
+		desktop: "desk-1017",
+		childConversationId: childId,
+		state: "open",
+		version: expect.any(String),
+	}]);
+	const card = app.service.getForChild(parentId, childId);
+	if (card === null) throw new Error("private sign-in card was not created");
+	const updated = returnedCard(await app.service.decide(
+		{ id: card.id, parentConversationId: parentId, childConversationId: childId },
+		{ action: "manual", username: "throwaway-user", password: "throwaway-password", saveToPass: true },
+	));
+	expect(updated.state).toBe("submitted");
+	expect(updated.saved).toBe("saved");
+	const done = app.service.updates();
+	expect(done).toEqual([{
+		parentConversationId: parentId,
+		desktop: "desk-1017",
+		childConversationId: childId,
+		state: "submitted",
+		version: expect.any(String),
+	}]);
+	expect(done[0]?.version).not.toBe(open[0]?.version);
+	const serialized = JSON.stringify(done);
+	expect(serialized).not.toContain("throwaway-user");
+	expect(serialized).not.toContain("throwaway-password");
+	expect(serialized).not.toContain(documentUrl);
+	expect(serialized).not.toContain("Example login");
+	expect(await resultPromise).toEqual({ requestId: card.id, outcome: "submitted" });
+	app.channel.close();
+	app.db.close();
+});
+
+test("an immediate Pass-list handover is announced as an update", async () => {
+	const app = rig(() => documentUrl, {
+		listLogins: async () => {
+			throw new Error("pass-cli failed");
+		},
+	});
+	const result = await app.service.request(childId, "desk-1017");
+	expect(result).toEqual({
+		requestId: expect.any(String),
+		outcome: "handover",
+		reason: "saved logins could not be listed",
+	});
+	expect(app.service.updates()).toEqual([{
+		parentConversationId: parentId,
+		desktop: "desk-1017",
+		childConversationId: childId,
+		state: "handover",
+		version: expect.any(String),
+	}]);
+	expect(JSON.stringify(app.service.updates())).not.toContain("throwaway-user");
+	app.channel.close();
+	app.db.close();
+});
+
+test("attention retires an open request once the child is no longer running", async () => {
+	let childStatus = "running";
+	const app = rig(() => documentUrl, { childStatus: () => childStatus });
+	const resultPromise = app.service.request(childId, "desk-1017");
+	for (let attempt = 0; attempt < 30 && app.service.attention().length === 0; attempt += 1) await Bun.sleep(0);
+	const card = app.service.getForChild(parentId, childId);
+	if (card === null) throw new Error("private sign-in card was not created");
+	expect(app.service.attention()).toHaveLength(1);
+	childStatus = "done";
+	expect(app.service.attention()).toEqual([]);
+	const row = app.db.query("SELECT state, reason FROM browser_signin_requests WHERE id = ?").get(card.id) as {
+		state: string;
+		reason: string | null;
+	};
+	expect(row).toEqual({ state: "handover", reason: "the browser task ended before sign-in finished" });
+	app.channel.close();
+	app.db.close();
+	void resultPromise;
+});
+
+test("startup reconciliation retires an open request whose child is gone", async () => {
+	const app = rig(() => documentUrl);
+	const resultPromise = app.service.request(childId, "desk-1017");
+	for (let attempt = 0; attempt < 30 && app.service.attention().length === 0; attempt += 1) await Bun.sleep(0);
+	const card = app.service.getForChild(parentId, childId);
+	if (card === null) throw new Error("private sign-in card was not created");
+	const restarted = makeBrowserSignins({
+		store: { db: app.db, get: (id) => id === parentId ? conversation() : null },
+		children: { get: () => null },
+		desktops: { get: () => null },
+		pass: app.pass,
+		shareId: () => undefined,
+		now: () => new Date("2026-12-14T00:00:00.000Z"),
+	});
+	const row = app.db.query("SELECT state, reason FROM browser_signin_requests WHERE id = ?").get(card.id) as {
+		state: string;
+		reason: string | null;
+	};
+	expect(row).toEqual({ state: "handover", reason: "the browser task ended before sign-in finished" });
+	expect(restarted.attention()).toEqual([]);
+	app.channel.close();
+	app.db.close();
+	void resultPromise;
+});
+
+test("a terminal handover card stays readable after its child settles and refuses decisions", async () => {
+	let childStatus = "running";
+	const app = rig(() => documentUrl, {
+		childStatus: () => childStatus,
+		listLogins: async () => {
+			throw new Error("pass-cli failed");
+		},
+	});
+	const result = await app.service.request(childId, "desk-1017");
+	expect(result).toEqual({
+		requestId: expect.any(String),
+		outcome: "handover",
+		reason: "saved logins could not be listed",
+	});
+	expect(app.service.getForChild(parentId, childId)?.state).toBe("handover");
+	childStatus = "done";
+	const settled = app.service.getForChild(parentId, childId);
+	expect(settled).toMatchObject({
+		state: "handover",
+		reason: "saved logins could not be listed",
+		candidates: [],
+	});
+	if (settled === null) throw new Error("settled handover card was not returned");
+	const scope = { id: settled.id, parentConversationId: parentId, childConversationId: childId };
+	expect(await app.service.decide(scope, {
+		action: "choose",
+		candidateId: "00000000-0000-4000-8000-000000000001",
+	})).toBeNull();
+	expect(await app.service.decide(scope, { action: "dismiss" })).toBeNull();
+	expect(app.service.updates()).toEqual([{
+		parentConversationId: parentId,
+		desktop: "desk-1017",
+		childConversationId: childId,
+		state: "handover",
+		version: expect.any(String),
+	}]);
+	const row = app.db.query("SELECT state, reason FROM browser_signin_requests WHERE id = ?").get(settled.id) as {
+		state: string;
+		reason: string | null;
+	};
+	expect(row).toEqual({ state: "handover", reason: "saved logins could not be listed" });
+	expect(app.service.getForChild(parentId, "app/no-such-child")).toBeNull();
+	app.channel.close();
+	app.db.close();
+});
+
+test("a settled submitted and saved card keeps its result", async () => {
+	let childStatus = "running";
+	const app = rig(() => documentUrl, {
+		childStatus: () => childStatus,
+		shareId: () => "share-1017-vault-01",
+		createLogin: async () => "pass://share-1017-vault-01/item-1017",
+	});
+	const resultPromise = app.service.request(childId, "desk-1017");
+	for (let attempt = 0; attempt < 30 && app.service.attention().length === 0; attempt += 1) await Bun.sleep(0);
+	const card = app.service.getForChild(parentId, childId);
+	if (card === null) throw new Error("private sign-in card was not created");
+	const updated = returnedCard(await app.service.decide(
+		{ id: card.id, parentConversationId: parentId, childConversationId: childId },
+		{ action: "manual", username: "throwaway-user", password: "throwaway-password", saveToPass: true },
+	));
+	expect(updated).toMatchObject({ state: "submitted", saved: "saved" });
+	expect(await resultPromise).toEqual({ requestId: card.id, outcome: "submitted" });
+	const liveVersion = app.service.updates()[0]?.version ?? "";
+	expect(liveVersion).not.toBe("");
+	childStatus = "done";
+	expect(app.service.updates()).toEqual([{
+		parentConversationId: parentId,
+		desktop: "desk-1017",
+		childConversationId: childId,
+		state: "submitted",
+		version: liveVersion,
+	}]);
+	const settled = app.service.getForChild(parentId, childId);
+	expect(settled).toMatchObject({ state: "submitted", saved: "saved", candidates: [] });
+	if (settled === null) throw new Error("settled submitted card was not returned");
+	expect(await app.service.decide(
+		{ id: settled.id, parentConversationId: parentId, childConversationId: childId },
+		{ action: "dismiss" },
+	)).toBeNull();
+	app.channel.close();
+	app.db.close();
+});
+
+test("a card read retires an open request whose child settled and shows it as handover", async () => {
+	let childStatus = "running";
+	const app = rig(() => documentUrl, { childStatus: () => childStatus });
+	const resultPromise = app.service.request(childId, "desk-1017");
+	for (let attempt = 0; attempt < 30 && app.service.attention().length === 0; attempt += 1) await Bun.sleep(0);
+	const card = app.service.getForChild(parentId, childId);
+	if (card === null) throw new Error("private sign-in card was not created");
+	childStatus = "done";
+	const settled = app.service.getForChild(parentId, childId);
+	expect(settled).toMatchObject({
+		state: "handover",
+		reason: "the browser task ended before sign-in finished",
+		candidates: [],
+	});
+	const row = app.db.query("SELECT state, reason FROM browser_signin_requests WHERE id = ?").get(card.id) as {
+		state: string;
+		reason: string | null;
+	};
+	expect(row).toEqual({ state: "handover", reason: "the browser task ended before sign-in finished" });
+	expect(app.service.attention()).toEqual([]);
+	app.channel.close();
+	app.db.close();
+	void resultPromise;
+});

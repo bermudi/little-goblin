@@ -53,6 +53,7 @@ export function resolveSkillRef(
 
 	// <cache>/<digest>/<name>/SKILL.md — descriptor one level up.
 	const skillDir = dirname(ref.path);
+	const skillName = basename(skillDir);
 	const digestDir = dirname(skillDir);
 	let descriptor: CachedSkillDescriptor | null;
 	try {
@@ -61,12 +62,18 @@ export function resolveSkillRef(
 		// Corrupt is not absent: the fetch path refuses a broken cache,
 		// but this is the view path, and the part replays with history —
 		// the missing-body ruling wins and the turn never dies for it.
-		log.warn("temp skill body unavailable — descriptor unreadable", err, { path: ref.path });
-		return { name: "unknown", body: null };
+		log.warn("temp skill body unavailable — descriptor unreadable", err, {
+			name: skillName,
+			path: ref.path,
+		});
+		return { name: skillName, body: null };
 	}
 	if (descriptor === null) {
-		log.warn("temp skill body unavailable — no readable descriptor", { path: ref.path });
-		return { name: "unknown", body: null };
+		log.warn("temp skill body unavailable — no readable descriptor", {
+			name: skillName,
+			path: ref.path,
+		});
+		return { name: skillName, body: null };
 	}
 	// The descriptor still names the historical marker — but a
 	// non-owning turn gets no body, whatever the verdict was.

@@ -558,7 +558,35 @@ describe("resolveSkillRef (real fs)", () => {
 		);
 	});
 
-	test("a corrupt descriptor degrades like a missing one — the turn survives", async () => {
+	test("a missing descriptor keeps the skill name from its path", async () => {
+		const home = mkdtempSync(join(tmpdir(), "goblin-skillref5-"));
+		dirs.push(home);
+		process.env.GOBLIN_HOME = home;
+		const digestDir = join(home, "state", "skillcache", "d".repeat(64));
+		mkdirSync(join(digestDir, "demo"), { recursive: true });
+		writeFileSync(join(digestDir, "demo", "SKILL.md"), "---\nname: demo\ndescription: d\n---\nT");
+		const { resolveSkillRef } = await import("./../agent/skill-inject.ts");
+		const ref = {
+			url: "https://github.com/o/r/tree/main/demo",
+			path: join(digestDir, "demo", "SKILL.md"),
+		};
+		writeFileSync(
+			join(digestDir, "skill.json"),
+			JSON.stringify({
+				name: "demo",
+				description: "d",
+				sourceUrl: ref.url,
+				fetchedAt: "2026-10-21T00:00:00Z",
+				previewed: true,
+				verdict: { status: "clean", injection: 0.1, severity: 0.1 },
+			}),
+		);
+		rmSync(join(digestDir, "skill.json"));
+		expect(resolveSkillRef(ref)).toEqual({ name: "demo", body: null });
+		expect(resolveSkillRef(ref, false)).toEqual({ name: "demo", body: null });
+	});
+
+	test("a corrupt descriptor keeps the skill name from its path — the turn survives", async () => {
 		const home = mkdtempSync(join(tmpdir(), "goblin-skillref3-"));
 		dirs.push(home);
 		process.env.GOBLIN_HOME = home;
@@ -571,9 +599,9 @@ describe("resolveSkillRef (real fs)", () => {
 			path: join(digestDir, "demo", "SKILL.md"),
 		};
 		writeFileSync(join(digestDir, "skill.json"), "{not json");
-		expect(resolveSkillRef(ref)).toEqual({ name: "unknown", body: null });
-		expect(resolveSkillRef(ref, false)).toEqual({ name: "unknown", body: null });
+		expect(resolveSkillRef(ref)).toEqual({ name: "demo", body: null });
+		expect(resolveSkillRef(ref, false)).toEqual({ name: "demo", body: null });
 		writeFileSync(join(digestDir, "skill.json"), JSON.stringify({ nope: true }));
-		expect(resolveSkillRef(ref)).toEqual({ name: "unknown", body: null });
+		expect(resolveSkillRef(ref)).toEqual({ name: "demo", body: null });
 	});
 });

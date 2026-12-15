@@ -104,5 +104,5 @@ export function reportStartupTiming(input: StartupTimingInput): void {
 		send();
 		return;
 	}
-	window.addEventListener("load", send, { once: true });
+	window.addEventListener("load", () => setTimeout(send, 0), { once: true });
 }

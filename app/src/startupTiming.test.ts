@@ -156,6 +156,21 @@ describe("reportStartupTiming", () => {
 		expect(appStartupTimingSchema.safeParse(parsed).success).toBe(true);
 	});
 
+	test("waits until the load event has finished before it reads the timing", async () => {
+		Object.defineProperty(win.document, "readyState", { value: "loading", configurable: true });
+		const calls: Array<{ input: string | URL | Request; init: RequestInit | undefined }> = [];
+		captureFetch(calls);
+		reportStartupTiming(reportInput());
+		await Promise.resolve();
+		expect(calls).toHaveLength(0);
+		win.dispatchEvent(new win.Event("load"));
+		await Promise.resolve();
+		expect(calls).toHaveLength(0);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		await Promise.resolve();
+		expect(calls).toHaveLength(1);
+	});
+
 	test("sends startup timing with the saved token as a bearer", async () => {
 		saveToken("tok-1");
 		const calls: Array<{ input: string | URL | Request; init: RequestInit | undefined }> = [];

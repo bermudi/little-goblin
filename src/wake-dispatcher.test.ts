@@ -167,6 +167,27 @@ describe(`wake dispatcher — ${engineName(make)}`, () => {
 		r.store.close();
 	});
 
+	test("a delivered mail watch wake is stamped with its kind", async () => {
+		const r = rig();
+		const rec = r.dispatcher.record({
+			sourceKey: "watch-mail-stamp",
+			conversationId: r.conv.id,
+			kind: "watch",
+			text: "[watch #7 fired] Mail arrived in inbox: hi\n\nFrom: stranger@example.test\nSubject: meet at noon",
+			facts: {},
+			origin: "mailbox-watcher",
+		});
+		await waitUntil(() => wake(r, rec.wakeId).state === "settled", "mail watch wake settled");
+		const delivered = r.store.history(r.conv.id).find((m) => m.id === wake(r, rec.wakeId).messageId);
+		expect(delivered?.metadata).toEqual({ goblinOrigin: "watch" });
+		expect(delivered?.parts[0]).toEqual({
+			type: "text",
+			text: "[watch #7 fired] Mail arrived in inbox: hi\n\nFrom: stranger@example.test\nSubject: meet at noon",
+		});
+		await r.runtime.shutdown();
+		r.store.close();
+	});
+
 	test("a wake claimed before a new roll stays and runs in its original roll", async () => {
 		const r = rig();
 		const a = r.store.rollApp(appConfig);

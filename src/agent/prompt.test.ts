@@ -85,6 +85,10 @@ describe("buildSystemPrompt", () => {
 		expect(withAgent).toContain("Several spawns in one step run in parallel.");
 		expect(withoutAgent).not.toContain("Context: your context window is finite");
 	});
+	test("the delegate tool adds no stale T3 Code thread paragraph", () => {
+		const text = buildSystemPrompt(conv, ["read_file", "delegate"]).text;
+		expect(text).not.toContain("T3 Code thread");
+	});
 	test("memory evidence is framed when the tool is present — and only then", () => {
 		const home = useHome("goblin-prompt-");
 		process.env.GOBLIN_HOME = home;

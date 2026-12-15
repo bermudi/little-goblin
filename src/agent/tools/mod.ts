@@ -62,6 +62,8 @@ export interface MemoryToolDeps extends MemorySearchDeps {
 export interface TranscribeToolDeps {
 	transcribe(file: SpeechFile): Promise<string | null>;
 	isLocal?: () => boolean;
+	canPage?: () => boolean;
+	canPageWithReadFile?: () => boolean;
 }
 
 export type {
@@ -123,6 +125,7 @@ export interface MakeToolsOptions {
 	hostedSearch?: { externalWebAccess: boolean } | undefined;
 	onRead?: (abs: string) => void;
 	skillWrites?: SkillWrites;
+	canSpawn?: () => boolean;
 	contextFill?: ContextFill;
 	sources?: SourceStore;
 	conversationId?: string;
@@ -195,7 +198,7 @@ export function makeTools(options: MakeToolsOptions): Tools {
 	return {
 		...(legacyFileTools
 			? {
-		read_file: readFileTool(cwd, vision !== undefined, onRead, contextFill, options.sources),
+		read_file: readFileTool(cwd, vision !== undefined, onRead, contextFill, options.sources, options.canSpawn),
 					write_file: writeFileTool(cwd, onWrite, recordFileWrite),
 					edit_file: editFileTool(cwd, onWrite, recordFileWrite),
 				}
@@ -210,7 +213,15 @@ export function makeTools(options: MakeToolsOptions): Tools {
 			? { speak: speakTool(cwd, voice.synthesize, voice.deliver, voice.recording, voice.voices) }
 			: {}),
 		...(transcribe
-			? { transcribe: transcribeTool(cwd, transcribe.transcribe, transcribe.isLocal ?? (() => false)) }
+			? {
+					transcribe: transcribeTool(
+						cwd,
+						transcribe.transcribe,
+						transcribe.isLocal ?? (() => false),
+						transcribe.canPage,
+						transcribe.canPageWithReadFile,
+					),
+				}
 			: {}),
 		...(vision ? { vision: visionTool(cwd, vision, legacyFileTools) } : {}),
 		...(image ? { generate_image: imageTool(image) } : {}),

@@ -163,6 +163,14 @@ const chatBody = z
 			.optional(),
 	})
 	.superRefine((d, ctx) => {
+		const metadata: unknown = d.message?.metadata;
+		if (typeof metadata === "object" && metadata !== null && "goblinOrigin" in metadata) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["message", "metadata", "goblinOrigin"],
+				message: "goblinOrigin is written by goblin, not the client",
+			});
+		}
 		if (d.editMessageId === undefined) {
 			for (const [i, p] of (d.message?.parts ?? []).entries()) {
 				if (p.type === "file") {

@@ -59,7 +59,12 @@ function desktop(): DesktopRow {
 	};
 }
 
-function browserChannel(currentUrl: () => string, onInsertText?: (text: string) => Promise<void> | undefined): BrowserChannel {
+function browserChannel(
+	currentUrl: () => string,
+	onInsertText?: (text: string) => Promise<void> | undefined,
+	options: { events?: string[]; totpLoaderId?: string } = {},
+): BrowserChannel {
+	let totpForm = false;
 	let output: ReadableStreamDefaultController<Uint8Array> | undefined;
 	const sendResult = (id: number, result: unknown) => {
 		output?.enqueue(new TextEncoder().encode(`${JSON.stringify({ id, result })}\0`));
@@ -69,12 +74,13 @@ function browserChannel(currentUrl: () => string, onInsertText?: (text: string) 
 		if (method === "Runtime.callFunctionOn") return { result: { value: true } };
 		if (method === "Runtime.evaluate") return { result: { value: false } };
 		if (method === "Target.getTargets") return { targetInfos: [{ targetId: "target-1", type: "page", url }] };
-		if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "frame-1", loaderId: "loader-1", url } } };
+		if (method === "Target.attachToTarget") return { sessionId: "session-1" };
+		if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "frame-1", loaderId: totpForm ? options.totpLoaderId ?? "loader-1" : "loader-1", url } } };
 		if (method === "DOM.getDocument") return { root: { nodeId: 1, nodeName: "#document", documentURL: url } };
 		if (method === "DOM.querySelectorAll") {
 			const selector = params["selector"];
 			if (selector === "form") return { nodeIds: [2] };
-			if (selector === "input, textarea, select, button") return { nodeIds: [3, 4, 5] };
+			if (selector === "input, textarea, select, button") return { nodeIds: totpForm ? [3, 4] : [3, 4, 5] };
 			return { nodeIds: [] };
 		}
 		if (method === "DOM.describeNode") {
@@ -94,9 +100,17 @@ function browserChannel(currentUrl: () => string, onInsertText?: (text: string) 
 						backendNodeId: typeof backendNodeId === "number" ? backendNodeId : 2,
 						nodeName: "FORM",
 						localName: "form",
-						attributes: ["id", "login", "action", "/auth"],
+						attributes: totpForm
+							? ["id", "otp-form", "method", "post", "action", "/verify"]
+							: ["id", "login", "action", "/auth"],
 					},
 				};
+			}
+			if (totpForm && nodeId === 3) {
+				return { node: { nodeId: 3, backendNodeId: typeof backendNodeId === "number" ? backendNodeId : 3, nodeName: "INPUT", localName: "input", attributes: ["name", "code", "type", "text", "autocomplete", "one-time-code"] } };
+			}
+			if (totpForm && nodeId === 4) {
+				return { node: { nodeId: 4, backendNodeId: typeof backendNodeId === "number" ? backendNodeId : 4, nodeName: "BUTTON", localName: "button", attributes: ["id", "verify", "type", "submit"] } };
 			}
 			if (nodeId === 3) {
 				return { node: { nodeId: 3, backendNodeId: typeof backendNodeId === "number" ? backendNodeId : 3, nodeName: "INPUT", localName: "input", attributes: ["name", "user", "type", "text"] } };
@@ -126,16 +140,21 @@ function browserChannel(currentUrl: () => string, onInsertText?: (text: string) 
 				method: string;
 				params?: Record<string, unknown>;
 			};
+			options.events?.push(request.method);
 			const url = currentUrl();
 			const params = request.params ?? {};
 			if (request.method === "Input.dispatchKeyEvent" && params["type"] === "char" && params["key"] === "Enter") {
+				if (options.totpLoaderId !== undefined) totpForm = true;
 				output?.enqueue(new TextEncoder().encode(`${JSON.stringify({ method: "Page.frameRequestedNavigation", params: { frameId: "frame-1" }, sessionId: "session-1" })}\0`));
 				output?.enqueue(new TextEncoder().encode(`${JSON.stringify({ method: "Page.loadEventFired", params: {}, sessionId: "session-1" })}\0`));
 			}
-			if (request.method === "Input.insertText") {
-				const pending = onInsertText?.(String(params["text"] ?? ""));
+			if (request.method === "Runtime.callFunctionOn" && String(params["functionDeclaration"] ?? "").includes("execCommand")) {
+				const args = params["arguments"];
+				const first = Array.isArray(args) ? args[0] : undefined;
+				const text = first !== null && typeof first === "object" && "value" in first ? String(first.value ?? "") : "";
+				const pending = onInsertText?.(text);
 				if (pending !== undefined) {
-					void pending.then(() => sendResult(request.id, {}));
+					void pending.then(() => sendResult(request.id, reply(request.method, params, url)));
 					return true;
 				}
 			}
@@ -148,7 +167,7 @@ function browserChannel(currentUrl: () => string, onInsertText?: (text: string) 
 	return new BrowserChannel(transport);
 }
 
-function requestBound(): RequestBound {
+function requestBound(onRelease?: () => void): RequestBound {
 	return {
 		setBound() {},
 		takeover() {},
@@ -156,13 +175,13 @@ function requestBound(): RequestBound {
 		isTopLevelPage(sessionId) { return sessionId === "session-1"; },
 		onDecision() { return () => {}; },
 		close() {},
-		async release() { return true; },
+		async release() { onRelease?.(); return true; },
 		ready: Promise.resolve(true),
 	};
 }
 
-function page(channel: BrowserChannel): BrowserSigninPage {
-	const requestBoundValue = requestBound();
+function page(channel: BrowserChannel, onRelease?: () => void): BrowserSigninPage {
+	const requestBoundValue = requestBound(onRelease);
 	return {
 		channel,
 		requestBound: requestBoundValue,
@@ -200,6 +219,8 @@ function rig(
 		createLogin?: (input: Parameters<TaskPass["createLogin"]>[0]) => Promise<string | null>;
 		listLogins?: TaskPass["listLogins"];
 		childStatus?: () => string;
+		totpLoaderId?: string;
+		events?: string[];
 	} = {},
 ) {
 	const db = new Database(":memory:");
@@ -235,7 +256,10 @@ function rig(
 			return options.createLogin === undefined ? null : await options.createLogin(input);
 		},
 	};
-	const channel = browserChannel(currentUrl, options.onInsertText);
+	const channel = browserChannel(currentUrl, options.onInsertText, {
+		...(options.totpLoaderId === undefined ? {} : { totpLoaderId: options.totpLoaderId }),
+		...(options.events === undefined ? {} : { events: options.events }),
+	});
 	const service = makeBrowserSignins({
 		store: { db, get: (id) => id === parentId ? parent : null },
 		children: {
@@ -251,7 +275,7 @@ function rig(
 		pass,
 		shareId: options.shareId ?? (() => undefined),
 		now: () => new Date("2026-12-14T00:00:00.000Z"),
-		connect: async () => ({ kind: "ready", page: page(channel) }),
+		connect: async () => ({ kind: "ready", page: page(channel, () => options.events?.push("release")) }),
 		browser: () => { throw new Error("no desktop browser in this test"); },
 	});
 	return { db, service, calls, channel, pass };
@@ -717,4 +741,72 @@ test("a card read retires an open request whose child settled and shows it as ha
 	app.channel.close();
 	app.db.close();
 	void resultPromise;
+});
+
+test("a one-time code form that replaces the password form in the same document gets the second card", async () => {
+	const app = rig(() => documentUrl, { totpLoaderId: "loader-1" });
+	const resultPromise = app.service.request(childId, "desk-1017");
+	for (let attempt = 0; attempt < 30 && app.service.attention().length === 0; attempt += 1) await Bun.sleep(0);
+	const card = app.service.getForChild(parentId, childId);
+	if (card === null) throw new Error("private sign-in card was not created");
+	const candidateId = card.candidates[0]?.id;
+	if (candidateId === undefined) throw new Error("no matching login was offered");
+	const updated = returnedCard(await app.service.decide(
+		{ id: card.id, parentConversationId: parentId, childConversationId: childId },
+		{ action: "choose", candidateId },
+	));
+	expect(updated).toMatchObject({ state: "open", stage: "totp" });
+	app.channel.close();
+	app.db.close();
+	void resultPromise;
+});
+
+const twoCodeLogins: TaskPass["listLogins"] = async () => [
+	{ ref: "pass://share-1017/item-a", title: "Login A", username: "a-user", urls: ["https://accounts.example.test/"], hasTotp: true },
+	{ ref: "pass://share-1017/item-b", title: "Login B", username: "b-user", urls: ["https://accounts.example.test/"], hasTotp: true },
+];
+
+async function reachSecondCard(withTotpLoader: string) {
+	const app = rig(() => documentUrl, { totpLoaderId: withTotpLoader, listLogins: twoCodeLogins });
+	const resultPromise = app.service.request(childId, "desk-1017");
+	for (let attempt = 0; attempt < 30 && app.service.attention().length === 0; attempt += 1) await Bun.sleep(0);
+	const card = app.service.getForChild(parentId, childId);
+	if (card === null) throw new Error("private sign-in card was not created");
+	const [first, second] = card.candidates;
+	if (first === undefined || second === undefined) throw new Error("both logins were not offered");
+	const updated = returnedCard(await app.service.decide(
+		{ id: card.id, parentConversationId: parentId, childConversationId: childId },
+		{ action: "choose", candidateId: first.id },
+	));
+	return { app, resultPromise, card, first, second, updated };
+}
+
+test("the second card offers only the login chosen for the password and refuses the other login's code", async () => {
+	const { app, resultPromise, card, second, updated } = await reachSecondCard("loader-2");
+	expect(updated).toMatchObject({ state: "open", stage: "totp" });
+	expect(updated.candidates.map((candidate) => candidate.title)).toEqual(["Login A"]);
+	const refused = returnedCard(await app.service.decide(
+		{ id: card.id, parentConversationId: parentId, childConversationId: childId },
+		{ action: "choose", candidateId: second.id },
+	));
+	expect(refused.state).toBe("handover");
+	expect(refused.reason).toContain("login chosen for the password");
+	expect(app.calls).not.toContain("totp");
+	expect((await resultPromise).outcome).toBe("handover");
+	app.channel.close();
+	app.db.close();
+});
+
+test("the chosen login's one-time code still submits on the second card", async () => {
+	const { app, resultPromise, card, first, updated } = await reachSecondCard("loader-2");
+	expect(updated).toMatchObject({ state: "open", stage: "totp" });
+	const submitted = returnedCard(await app.service.decide(
+		{ id: card.id, parentConversationId: parentId, childConversationId: childId },
+		{ action: "choose", candidateId: first.id },
+	));
+	expect(submitted.state).toBe("submitted");
+	expect(app.calls.filter((call) => call === "totp")).toHaveLength(1);
+	expect((await resultPromise).outcome).toBe("submitted");
+	app.channel.close();
+	app.db.close();
 });

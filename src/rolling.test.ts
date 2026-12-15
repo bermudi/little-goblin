@@ -5,6 +5,7 @@ import { z } from "zod";
 import { openStore } from "./conversation.ts";
 import { System1Client, System1Error, FALLBACK_MODEL, type System1Question } from "./system1.ts";
 import {
+	checkState,
 	FRESH_BELOW,
 	isRollingChat,
 	projectRollText,
@@ -451,7 +452,7 @@ describe("routeDmMessage", () => {
 		store.close();
 	});
 
-	test("the check state carries the last exchange and the burst, head-cut", async () => {
+	test("the check state carries recent exchanges, newest first, and the burst, head-cut", async () => {
 		const calls: GateCall[] = [];
 		const { store, deps } = harness({
 			gate: fakeGate({ follow_up: 0.6 }, calls),
@@ -480,14 +481,114 @@ describe("routeDmMessage", () => {
 		expect(calls).toHaveLength(1);
 		const state = JSON.parse(calls[0]!.state) as {
 			gapMinutes: number;
-			previous: { user: string; assistant: string };
+			previous: Array<{ user: string; assistant: string }>;
 			next: string;
 		};
-		expect(state.previous.user).toBe("[photo]\nand this pic");
-		expect(state.previous.assistant).toBe("nice photo");
+		expect(state.previous).toEqual([
+			{ user: "[photo]\nand this pic", assistant: "nice photo" },
+			{ user: "what's the weather", assistant: "sunny, 22°" },
+		]);
 		expect(state.next).toHaveLength(2_000);
 		expect(state.gapMinutes).toBeGreaterThanOrEqual(59);
 		store.close();
+	});
+
+	test("the check sees three recent exchanges, newest first, older sides cut to 600 chars", async () => {
+		const calls: GateCall[] = [];
+		const { store, deps } = harness({
+			gate: fakeGate({ follow_up: 0.6 }, calls),
+			now: anHourHence,
+		});
+		const conv = store.rollDm(7, "/w");
+		const aUser = `A user ${"a".repeat(1_000)}`;
+		const aAssistant = `A reply ${"a".repeat(1_000)}`;
+		const bUser = `B user ${"b".repeat(1_000)}`;
+		const bAssistant = `B reply ${"b".repeat(1_000)}`;
+		const cUser = `C user ${"c".repeat(2_500)}`;
+		const cAssistant = `C reply ${"c".repeat(2_500)}`;
+		store.append(conv.id, [
+			msg("user", aUser),
+			msg("assistant", aAssistant),
+			msg("user", bUser),
+			msg("assistant", bAssistant),
+			msg("user", cUser),
+			msg("assistant", cAssistant),
+		]);
+		const r = await routeDmMessage(deps, 7, "and back to A");
+		expect(r.decidedBy).toBe("check");
+		expect(calls).toHaveLength(1);
+		const state = JSON.parse(calls[0]!.state) as {
+			gapMinutes: number;
+			previous: Array<{ user: string; assistant: string }>;
+			next: string;
+		};
+		expect(state.previous).toEqual([
+			{ user: cUser.slice(0, 2_000), assistant: cAssistant.slice(0, 2_000) },
+			{ user: bUser.slice(0, 600), assistant: bAssistant.slice(0, 600) },
+			{ user: aUser.slice(0, 600), assistant: aAssistant.slice(0, 600) },
+		]);
+		expect(state.next).toBe("and back to A");
+		expect(calls[0]!.questions).toEqual({
+			follow_up: {
+				type: "noul",
+				instructions:
+					"The operator messaged their personal assistant after a quiet gap. Decide whether the new message continues the recent conversation or starts a new subject. `previous` lists the last exchanges, newest first.",
+				criteria: {
+					true: "The new message continues one of the previous exchanges: it refers back to one (a pronoun, ellipsis, or 'and also' that only makes sense with it), answers a question the assistant asked, or asks more about a subject they covered.",
+					false: "The new message starts a new subject: it is understandable on its own and is not about any of the previous exchanges.",
+				},
+			},
+		});
+		store.close();
+	});
+
+	test("the check sees only the newest four exchanges", async () => {
+		const calls: GateCall[] = [];
+		const { store, deps } = harness({
+			gate: fakeGate({ follow_up: 0.6 }, calls),
+			now: anHourHence,
+		});
+		const conv = store.rollDm(7, "/w");
+		const history: Message[] = [];
+		for (const topic of ["A", "B", "C", "D", "E", "F"]) {
+			history.push(msg("user", `${topic} user`), msg("assistant", `${topic} reply`));
+		}
+		store.append(conv.id, history);
+		const r = await routeDmMessage(deps, 7, "next");
+		expect(r.decidedBy).toBe("check");
+		expect(calls).toHaveLength(1);
+		const state = JSON.parse(calls[0]!.state) as {
+			previous: Array<{ user: string; assistant: string }>;
+		};
+		expect(state.previous).toEqual([
+			{ user: "F user", assistant: "F reply" },
+			{ user: "E user", assistant: "E reply" },
+			{ user: "D user", assistant: "D reply" },
+			{ user: "C user", assistant: "C reply" },
+		]);
+		store.close();
+	});
+});
+
+describe("checkState edge cases", () => {
+	test("empty history carries one empty exchange", () => {
+		const state = JSON.parse(checkState([], 45, "hello")) as {
+			gapMinutes: number;
+			previous: Array<{ user: string; assistant: string }>;
+			next: string;
+		};
+		expect(state).toEqual({
+			gapMinutes: 45,
+			previous: [{ user: "", assistant: "" }],
+			next: "hello",
+		});
+	});
+
+	test("all-assistant history carries the last reply with an empty user side", () => {
+		const state = JSON.parse(
+			checkState([msg("assistant", "first reply"), msg("assistant", "only reply")], 45, "hello"),
+		) as { previous: Array<{ user: string; assistant: string }> };
+		expect(state.previous).toEqual([{ user: "", assistant: "only reply" }]);
 	});
 });
 

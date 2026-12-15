@@ -175,6 +175,7 @@ export function makeHandovers({ store, wakes, asks, config, pump, changed }: Han
 			store.append(conversationId, [{
 				id,
 				role: "user",
+				metadata: { goblinOrigin: "handover" },
 				parts: [
 					{ type: HANDOVER_PART, data: { ...card, direction: "received", chains } },
 					{ type: "text", text: fenceUntrusted(

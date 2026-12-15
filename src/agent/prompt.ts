@@ -413,21 +413,6 @@ export function buildSystemPrompt(
 					`  landing in this chat; create one only when explicitly asked.`,
 				]
 			: []),
-		...(has("delegate")
-			? [
-					`- delegate hands work to an external coding harness the operator`,
-					`  named — it runs as a T3 Code thread he watches there, and`,
-					`  every result notice carries the thread link. Use it only`,
-					`  when he asked for that harness; work you decide to hand`,
-					`  off goes to the agent tool or you do it yourself. Results`,
-					`  arrive as [delegation: #id …] messages in the conversation`,
-					`  they were born in — a private-chat delegation moves into`,
-					`  its own app conversation and pings Telegram from there.`,
-					`  A run waiting for an answer is needs_input: relay the`,
-					`  question to him verbatim and send his reply back with`,
-					`  'send' — there is no 'answer' verb and no dialog to press.`,
-				]
-			: []),
 		...(has("mail")
 			? [
 					`- ${ref("mail")} drafts a mail the operator approves with a Send button`,

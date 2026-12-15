@@ -303,6 +303,25 @@ describe("the model view", () => {
 		expect(texts(view)).toEqual(["2+2?", "answer", "2+5?"]);
 	});
 
+	test("a goblin-origin stamp changes no model-facing byte", async () => {
+		const stamped: Message = {
+			id: "u1",
+			role: "user",
+			metadata: { goblinOrigin: "watch" },
+			parts: [{ type: "text", text: "[watch #7 fired] Mail arrived in inbox: hi" }],
+		};
+		const plain: Message = {
+			id: "u1",
+			role: "user",
+			parts: [{ type: "text", text: "[watch #7 fired] Mail arrived in inbox: hi" }],
+		};
+		const withStamp = await build(entries([stamped, asst("a1", "seen") ]));
+		const withoutStamp = await build(entries([plain, asst("a1", "seen") ]));
+		expect(JSON.stringify(withStamp)).toBe(JSON.stringify(withoutStamp));
+		expect(withStamp).toEqual(withoutStamp);
+		expect(texts(withStamp)).toContain("[watch #7 fired] Mail arrived in inbox: hi");
+	});
+
 	test("old history without insert records keeps its exact model prompt", async () => {
 		expect(await build(entries([
 			user("u1", "old question"),

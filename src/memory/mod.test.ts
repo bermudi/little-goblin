@@ -158,6 +158,75 @@ test("automatic recall keeps a missing document id beside known sources", async 
 	}
 });
 
+describe("prior recalls when memory is off (#1138)", () => {
+	test("prior blocks load without memory deps and under exclusion, current stays null", async () => {
+		const contexts = new MemoryContexts(memdb());
+		contexts.save("dm:1", 1, "prior block", ["e1"]);
+		const base = {
+			conv: { id: "dm:1" } as never,
+			history: [user("u2", "hello")],
+			signal: new AbortController().signal,
+			assertAuthority: () => {},
+			recallNew: true,
+			memory: undefined,
+			contexts,
+		};
+		const off = await recallMemory({ ...base, anchorSeq: 2, isExcluded: () => false });
+		expect(off.prior.map((c) => c.content)).toEqual(["prior block"]);
+		expect(off.current).toBeNull();
+		const excluded = await recallMemory({ ...base, anchorSeq: 2, isExcluded: () => true });
+		expect(excluded.prior.map((c) => c.content)).toEqual(["prior block"]);
+		expect(excluded.current).toBeNull();
+		const noAnchor = await recallMemory({ ...base, anchorSeq: null, isExcluded: () => false });
+		expect(noAnchor.prior.map((c) => c.content)).toEqual(["prior block"]);
+		expect(noAnchor.current).toBeNull();
+	});
+
+	test("one unreadable row is skipped with an error log, the rest load", () => {
+		const db = memdb();
+		const ctx = new MemoryContexts(db);
+		ctx.save("dm:1", 1, "block-one", ["e1"]);
+		ctx.save("dm:1", 2, "block-two", ["e2"]);
+		ctx.save("dm:1", 3, "block-three", ["e3"]);
+		db.run("UPDATE memory_contexts SET source_ids = 'not-json' WHERE anchor_seq = 2");
+		const calls: { msg: string; err: unknown; fields: Record<string, unknown> }[] = [];
+		const original = log.error;
+		(
+			log as { error: (msg: string, err?: unknown, fields?: Record<string, unknown>) => void }
+		).error = (msg, err, fields) => {
+			calls.push({ msg, err, fields: fields ?? {} });
+		};
+		try {
+			expect(ctx.load("dm:1").map((c) => c.anchorSeq)).toEqual([1, 3]);
+		} finally {
+			(log as { error: unknown }).error = original;
+		}
+		expect(calls).toHaveLength(1);
+		expect(calls[0]!.msg).toContain("memory context row unreadable");
+		expect(calls[0]!.fields.conversation).toBe("dm:1");
+		expect(calls[0]!.fields.anchor).toBe(2);
+	});
+
+	test("a contexts read failure propagates instead of emptying prior", async () => {
+		const db = memdb();
+		const contexts = new MemoryContexts(db);
+		db.run("DROP TABLE memory_contexts");
+		await expect(
+			recallMemory({
+				conv: { id: "dm:1" } as never,
+				anchorSeq: 2,
+				history: [user("u2", "hello")],
+				signal: new AbortController().signal,
+				assertAuthority: () => {},
+				isExcluded: () => false,
+				recallNew: true,
+				memory: undefined,
+				contexts,
+			}),
+		).rejects.toThrow();
+	});
+});
+
 describe("exchange boundaries", () => {
 	test("media and compaction do not close the exchange; completed replies do", () => {
 		const media: Message = {
@@ -206,6 +275,48 @@ describe("exchange boundaries", () => {
 		expect(source.userIds).toEqual([compactionSummaryId(9), "new"]);
 		// It draws no exchange boundary either — only a completed reply does.
 		expect(activeExchangeExcluded(entries, elig)).toBe(false);
+	});
+});
+
+describe("retention source speaker", () => {
+	test("a stamped mail watch wake and a legacy watch row never reach memory as operator words", () => {
+		const stamped: Message = {
+			id: "mail",
+			role: "user",
+			metadata: { goblinOrigin: "watch" },
+			parts: [
+				{
+					type: "text",
+					text: "[watch #7 fired] Mail arrived in inbox: hello\n\nFrom: stranger@example.test\nSubject: a stranger subject",
+				},
+			],
+		};
+		const entries = [
+			{ seq: 1, message: user("old", "remember the lighthouse") },
+			{ seq: 2, message: asst("a1", "noted") },
+			{ seq: 3, message: stamped },
+			{ seq: 4, message: user("legacy", "[watch #3 fired] Mail arrived in inbox: old digest") },
+			{ seq: 5, message: user("new", "and book the room") },
+		];
+		const source = retentionSourceFrom(entries, {
+			eligibleSeqs: new Set([1, 2, 3, 4, 5]),
+			summarySeq: null,
+			summaryEligible: false,
+		});
+		expect(source.userTexts).toEqual(["and book the room"]);
+		expect(source.userIds).toEqual(["new"]);
+		const doc = buildRetentionDocument({
+			conversationId: "dm:1",
+			anchorSeq: 5,
+			userTexts: source.userTexts,
+			userIds: source.userIds,
+			assistant: asst("a2", "booked"),
+			priorContext: source.priorContext,
+			timestamp: "2026-12-15T10:00:00Z",
+		});
+		expect(doc?.content).toContain("Operator: and book the room");
+		expect(doc?.content).not.toContain("a stranger subject");
+		expect(doc?.content).not.toContain("[watch #3 fired]");
 	});
 });
 

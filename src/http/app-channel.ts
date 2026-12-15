@@ -15,6 +15,7 @@ import { handleProgramRoutes } from "./app-programs.ts";
 import { handleAppPushRoute } from "./app-push.ts";
 import { handleDesktopsRoute } from "./app-desktops.ts";
 import { handleSearchRoute } from "./app-search.ts";
+import { handleStartupRoute } from "./app-startup.ts";
 import { handleTaskSecretRoute } from "./app-task-secret.ts";
 import { handleBrowserSigninRoute } from "./app-browser-signins.ts";
 import { jsonBodyRefusal, NO_STORE } from './app-shared.ts';
@@ -114,6 +115,7 @@ export async function handleAppApi(
 		(await handleConfigRoute(req, url, deps)) ??
 		(await handleChatRoute(req, url, deps)) ??
 		(await handleSearchRoute(req, url, deps)) ??
+		(await handleStartupRoute(req, url)) ??
 		(await handleAttachmentsRoute(req, url, deps));
 	return route ?? Response.json({ error: "not found" }, { status: 404, headers: NO_STORE });
 }

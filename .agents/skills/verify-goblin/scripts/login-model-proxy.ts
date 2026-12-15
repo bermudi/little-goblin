@@ -135,11 +135,12 @@ async function computerLogin(body: z.infer<typeof requestSchema>): Promise<Respo
 	const lastUserIndex = messages.findLastIndex((message) => message.role === "user");
 	const task = textOf(messages[lastUserIndex]?.content);
 	if (!task.includes("[tool request_login")) return null;
+	const currentTask = messages.slice(lastUserIndex + 1);
 	const nameById = new Map<string, string>();
-	for (const message of messages) {
+	for (const message of currentTask) {
 		for (const call of message.tool_calls ?? []) nameById.set(call.id, call.function.name);
 	}
-	const results = messages
+	const results = currentTask
 		.filter((message) => message.role === "tool")
 		.map((message) => ({ name: nameById.get(message.tool_call_id ?? "") ?? "?", json: toolJson(message.content) }));
 	const request = results.find((result) => result.name === "request_login");

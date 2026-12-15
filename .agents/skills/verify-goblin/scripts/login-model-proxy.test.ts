@@ -106,6 +106,29 @@ test("login model proxy scripts computer child steps and forwards everything els
 			"computer-login-verify: outcome=handover terminal-no-inspect",
 		);
 
+		const secondTask = await post(baseUrl, {
+			stream: false,
+			messages: [
+				...spawnRequest.messages,
+				{
+					role: "assistant",
+					content: null,
+					tool_calls: [{ id: "call-login-1", function: { name: "request_login", arguments: "{}" } }],
+				},
+				{
+					role: "tool",
+					tool_call_id: "call-login-1",
+					content: JSON.stringify({ type: "json", value: { outcome: "handover", reason: "saved logins could not be listed" } }),
+				},
+				{ role: "user", content: "[tool request_login {}]" },
+			],
+		});
+		expect(secondTask.status).toBe(200);
+		expect((secondTask.json as Completion).choices?.[0]?.message?.tool_calls?.[0]).toMatchObject({
+			function: { name: "request_login", arguments: "{}" },
+		});
+		expect((secondTask.json as Completion).choices?.[0]?.message?.content).toBeNull();
+
 		writeFileSync(modeFile, "double-login\n");
 		const doubled = await post(baseUrl, spawnRequest);
 		expect((doubled.json as Completion).choices?.[0]?.message?.tool_calls).toHaveLength(2);

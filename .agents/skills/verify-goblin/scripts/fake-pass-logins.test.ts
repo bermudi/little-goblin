@@ -98,6 +98,30 @@ test("fake pass logins serves list, view, totp, create and modes", async () => {
 	const createdLines = readFileSync(join(dir, "fake-pass-created.jsonl"), "utf8").trim().split("\n");
 	expect(JSON.parse(createdLines[0] ?? "{}")).toMatchObject({ shareId, ...payload });
 
+	const createdId = created.stdout.trim();
+	const listAfterCreate = await run(dir, ["item", "list", "--filter-type", "login", "--output", "json"]);
+	expect(listAfterCreate.code).toBe(0);
+	const listedAfterCreate = JSON.parse(listAfterCreate.stdout) as Array<Record<string, unknown>>;
+	expect(listedAfterCreate.find((item) => item["id"] === createdId)).toMatchObject({
+		share_id: shareId,
+		username: "throwaway-manual",
+		urls: ["http://127.0.0.1:8123/login"],
+		has_totp: false,
+	});
+	expect(listedAfterCreate.find((item) => item["id"] === createdId)).not.toHaveProperty("password");
+	expect(await run(dir, ["item", "view", `pass://${shareId}/${createdId}/username`])).toMatchObject({
+		code: 0,
+		stdout: "throwaway-manual\n",
+	});
+	expect(await run(dir, ["item", "view", `pass://${shareId}/${createdId}/password`])).toMatchObject({
+		code: 0,
+		stdout: "throwaway-manual-pass\n",
+	});
+	expect(await run(dir, ["item", "view", `pass://${shareId}/${createdId}/urls`])).toMatchObject({
+		code: 0,
+		stdout: "http://127.0.0.1:8123/login\n",
+	});
+
 	writeFileSync(join(dir, "fake-pass-mode"), "list-fail\n");
 	const listFail = await run(dir, ["item", "list", "--filter-type", "login", "--output", "json"]);
 	expect(listFail.code).toBe(5);

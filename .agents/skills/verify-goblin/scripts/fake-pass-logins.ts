@@ -20,18 +20,51 @@ function mode(): string {
 	return existsSync(modePath) ? readFileSync(modePath, "utf8").trim() : "";
 }
 
+function createdItems(): Array<Record<string, unknown>> {
+	if (!existsSync(createdLog)) return [];
+	const created: Array<Record<string, unknown>> = [];
+	for (const line of readFileSync(createdLog, "utf8").split("\n")) {
+		if (line.trim() === "") continue;
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(line);
+		} catch {
+			fail(`${createdLog} is not valid JSONL`, 65);
+		}
+		if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) continue;
+		const record = parsed as Record<string, unknown>;
+		if (typeof record["id"] !== "string") continue;
+		created.push({
+			...record,
+			share_id: typeof record["share_id"] === "string" ? record["share_id"] : typeof record["shareId"] === "string" ? record["shareId"] : "verify-share-1011",
+		});
+	}
+	return created;
+}
+
 function items(): Array<Record<string, unknown>> {
-	if (!existsSync(itemsPath)) return [];
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(readFileSync(itemsPath, "utf8"));
-	} catch {
-		fail(`${itemsPath} is not valid JSON`, 65);
+	let seeded: Array<Record<string, unknown>> = [];
+	if (existsSync(itemsPath)) {
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(readFileSync(itemsPath, "utf8"));
+		} catch {
+			fail(`${itemsPath} is not valid JSON`, 65);
+		}
+		if (!Array.isArray(parsed) || parsed.some((item) => typeof item !== "object" || item === null || Array.isArray(item))) {
+			fail(`${itemsPath} must be a JSON array of items`, 65);
+		}
+		seeded = parsed as Array<Record<string, unknown>>;
 	}
-	if (!Array.isArray(parsed) || parsed.some((item) => typeof item !== "object" || item === null || Array.isArray(item))) {
-		fail(`${itemsPath} must be a JSON array of items`, 65);
+	const seen = new Set<string>();
+	const merged: Array<Record<string, unknown>> = [];
+	for (const item of [...seeded, ...createdItems()]) {
+		const key = `${typeof item["share_id"] === "string" ? item["share_id"] : "verify-share-1011"}/${typeof item["id"] === "string" ? item["id"] : ""}`;
+		if (seen.has(key)) continue;
+		seen.add(key);
+		merged.push(item);
 	}
-	return parsed as Array<Record<string, unknown>>;
+	return merged;
 }
 
 function stringField(item: Record<string, unknown>, key: string): string | undefined {
@@ -131,8 +164,9 @@ if (
 		fail("invalid create payload", 18);
 	}
 	if (typeof payload !== "object" || payload === null || Array.isArray(payload)) fail("invalid create payload", 18);
-	appendFileSync(createdLog, `${JSON.stringify({ shareId, ...(payload as Record<string, unknown>) })}\n`);
-	process.stdout.write(`${randomUUID().replaceAll("-", "")}\n`);
+	const id = randomUUID().replaceAll("-", "");
+	appendFileSync(createdLog, `${JSON.stringify({ shareId, ...(payload as Record<string, unknown>), share_id: shareId, id })}\n`);
+	process.stdout.write(`${id}\n`);
 	process.exit(0);
 }
 

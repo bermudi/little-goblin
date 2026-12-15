@@ -446,8 +446,31 @@ export async function connectAndReviewSigninPage(
 		connect?: (container: string) => BrowserChannel;
 		onTakeover?: (event: TakeoverEvent) => void;
 		signal?: AbortSignal;
+		held?: { channel: BrowserChannel; requestBound: RequestBound };
 	} = {},
 ): Promise<BrowserSigninReview> {
+	if (options.held !== undefined) {
+		const { channel, requestBound } = options.held;
+		try {
+			let picked: { sessionId: string; targetId: string } | undefined;
+			for (let attempt = 0; attempt < 100 && picked === undefined; attempt += 1) {
+				if (options.signal?.aborted === true) break;
+				const targets = targetInfoResult.parse(await channel.send("Target.getTargets")).targetInfos
+					.filter((target) => target.type === "page");
+				const armed = targets.flatMap((target) => {
+					const sessionId = requestBound.sessionFor(target.targetId);
+					return sessionId === undefined ? [] : [{ sessionId, targetId: target.targetId }];
+				});
+				if (armed.length === 1) picked = armed[0];
+				else if (armed.length > 1) break;
+				else await sleep(10, options.signal);
+			}
+			if (picked === undefined) return { kind: "handover", reason: "browser does not have exactly one page" };
+			return await inspectSigninPage(channel, picked.sessionId, requestBound, picked.targetId, options.onTakeover);
+		} catch {
+			return { kind: "handover", reason: "browser page could not be reviewed" };
+		}
+	}
 	const channel = (options.connect ?? ((name) => BrowserChannel.connect(name)))(container);
 	const requestBound = armRequestBound(channel, {}, options.onTakeover ?? (() => {}));
 	try {

@@ -61,6 +61,7 @@ export type SigninCleanInput = {
 	filled: SigninFilledValues;
 	boundTargetId: string;
 	boundLoaderId: string;
+	sessionFor?: (targetId: string) => string | undefined;
 };
 export type SigninCheck = { clean: true } | { clean: false; reason: string };
 
@@ -184,10 +185,18 @@ export async function checkSigninPagesClean(channel: BrowserChannel, input: Sign
 			return { clean: false, reason: "a page address still shows a filled secret" };
 		}
 		let sessionId: string;
-		try {
-			sessionId = attached.parse(await channel.send("Target.attachToTarget", { targetId: target.targetId, flatten: true })).sessionId;
-		} catch {
-			return { clean: false, reason: "a page or frame could not be read" };
+		let attachedHere = false;
+		if (input.sessionFor !== undefined) {
+			const armed = input.sessionFor(target.targetId);
+			if (armed === undefined) return { clean: false, reason: "a page is not under the sign-in lock" };
+			sessionId = armed;
+		} else {
+			try {
+				sessionId = attached.parse(await channel.send("Target.attachToTarget", { targetId: target.targetId, flatten: true })).sessionId;
+				attachedHere = true;
+			} catch {
+				return { clean: false, reason: "a page or frame could not be read" };
+			}
 		}
 		try {
 			const checked = await within(checkTarget(channel, sessionId, input, target.targetId), 10_000);
@@ -196,7 +205,7 @@ export async function checkSigninPagesClean(channel: BrowserChannel, input: Sign
 		} catch {
 			return { clean: false, reason: "a page or frame could not be read" };
 		} finally {
-			await channel.send("Target.detachFromTarget", { sessionId }).catch(() => undefined);
+			if (attachedHere) await channel.send("Target.detachFromTarget", { sessionId }).catch(() => undefined);
 		}
 	}
 	return { clean: true };
@@ -234,7 +243,11 @@ async function clearStorage(channel: BrowserChannel, sessionId: string, origins:
 	return { clean: true };
 }
 
-export async function endSigninSession(channel: BrowserChannel, origins: readonly string[]): Promise<SigninCheck> {
+export async function endSigninSession(
+	channel: BrowserChannel,
+	origins: readonly string[],
+	options: { sessionFor?: (targetId: string) => string | undefined } = {},
+): Promise<SigninCheck> {
 	const keep = createdTarget.parse(await channel.send("Target.createTarget", { url: "about:blank" })).targetId;
 	const others = async (): Promise<string[]> => targetList.parse(await channel.send("Target.getTargets", {})).targetInfos
 		.filter((target) => target.type === "page" && target.targetId !== keep)
@@ -248,12 +261,22 @@ export async function endSigninSession(channel: BrowserChannel, origins: readonl
 		open = await others();
 	}
 	if (open.length > 0) return { clean: false, reason: "a page could not be closed" };
-	const sessionId = attached.parse(await channel.send("Target.attachToTarget", { targetId: keep, flatten: true })).sessionId;
 	let cleared: SigninCheck;
-	try {
+	if (options.sessionFor !== undefined) {
+		let sessionId: string | undefined;
+		for (let attempt = 0; attempt < 60 && sessionId === undefined; attempt += 1) {
+			sessionId = options.sessionFor(keep);
+			if (sessionId === undefined) await sleep(50);
+		}
+		if (sessionId === undefined) return { clean: false, reason: "a page is not under the sign-in lock" };
 		cleared = await clearStorage(channel, sessionId, origins);
-	} finally {
-		await channel.send("Target.detachFromTarget", { sessionId }).catch(() => undefined);
+	} else {
+		const sessionId = attached.parse(await channel.send("Target.attachToTarget", { targetId: keep, flatten: true })).sessionId;
+		try {
+			cleared = await clearStorage(channel, sessionId, origins);
+		} finally {
+			await channel.send("Target.detachFromTarget", { sessionId }).catch(() => undefined);
+		}
 	}
 	if (!cleared.clean) return cleared;
 	if ((await others()).length > 0) return { clean: false, reason: "a page opened while the session was cleared" };

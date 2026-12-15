@@ -297,6 +297,55 @@ test("verification wording on the field counts as challenge evidence", async () 
 	}
 });
 
+test("a held review reuses the held channel and guard without connecting again", async () => {
+	const peer = fakeChannel(pageReply);
+	const bound = armRequestBound(peer.channel, { allowedOrigin: origin }, () => {}, [{
+		sessionId: "session-1",
+		targetType: "page",
+		topFrameId: "frame-1",
+		targetId: "target-1",
+	}]);
+	try {
+		await bound.ready;
+		let connects = 0;
+		const review = await connectAndReviewSigninPage("fake-container", {
+			connect: () => { connects += 1; return peer.channel; },
+			held: { channel: peer.channel, requestBound: bound },
+		});
+		expect(review.kind).toBe("ready");
+		if (review.kind === "ready") {
+			expect(review.page.sessionId).toBe("session-1");
+			expect(review.page.targetId).toBe("target-1");
+			expect(review.page.binding.allowedOrigin).toBe(origin);
+			expect(review.page.requestBound).toBe(bound);
+		}
+		expect(connects).toBe(0);
+		expect(peer.sent.filter((request) => request.method === "Target.setDiscoverTargets")).toHaveLength(1);
+		expect(peer.closed()).toBe(false);
+	} finally {
+		await bound.release();
+		peer.channel.close();
+	}
+}, 10_000);
+
+test("a held review without exactly one armed page hands over without closing or releasing", async () => {
+	const peer = fakeChannel(pageReply);
+	const bound = armRequestBound(peer.channel, { allowedOrigin: origin }, () => {});
+	try {
+		await bound.ready;
+		const review = await connectAndReviewSigninPage("fake-container", {
+			connect: () => peer.channel,
+			held: { channel: peer.channel, requestBound: bound },
+		});
+		expect(review).toEqual({ kind: "handover", reason: "browser does not have exactly one page" });
+		expect(peer.closed()).toBe(false);
+		expect(bound.isActive()).toBe(true);
+	} finally {
+		await bound.release();
+		peer.channel.close();
+	}
+}, 10_000);
+
 test("the fallback attach listener catches an attachment emitted inside the attach command", async () => {
 	const peer = fakeChannel(pageReply);
 	const review = await connectAndReviewSigninPage("fake-container", { connect: () => peer.channel });

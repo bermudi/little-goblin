@@ -2,14 +2,17 @@ import { z } from "zod";
 import type { AuthStore } from "../../auth.ts";
 import type { Config } from "../../config-schema.ts";
 import { checkPublicQuery } from "../../public-brief.ts";
-import { defineTool, type Tools } from "../../tool.ts";
+import { defineTool } from "../../tool.ts";
+import type { Tools } from "../../tool.ts";
 import { errorMessage } from "../../narrow.ts";
 import { log } from "../../log.ts";
 import { extractReadable } from "./fetch.ts";
-import { guardedGet, type EgressFailureKind, type PublicEgressDeps } from "./public-egress.ts";
+import { guardedGet } from "./public-egress.ts";
+import type { EgressFailureKind, PublicEgressDeps } from "./public-egress.ts";
 import { runSearchChain } from "./search.ts";
 import { windowText } from "./truncate.ts";
-import { clampChars, fenceUntrusted, renderHits, type SearchHit } from "./web.ts";
+import { clampChars, fenceUntrusted, renderHits } from "./web.ts";
+import type { SearchHit } from "./web.ts";
 
 export interface PublicWebDeps {
 	configRef: { current: Config };

@@ -1,5 +1,6 @@
 import { lookup as dnsLookup } from "node:dns";
-import { request as httpRequest, type IncomingMessage } from "node:http";
+import { request as httpRequest } from "node:http";
+import type { IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { brotliDecompressSync, gunzipSync, inflateRawSync, inflateSync } from "node:zlib";
 import { log } from "../../log.ts";
@@ -304,27 +305,12 @@ export function pinnedRequest(hop: PinnedHop): Promise<HopResponse> {
 				agent: false,
 				servername: hop.host,
 				...(hop.signal === undefined ? {} : { signal: hop.signal }),
-				lookup: (hostname, options, callback) => {
-					void hostname;
-					const wantsAll =
-						options !== null &&
-						typeof options === "object" &&
-						"all" in options &&
-						options.all === true;
-					if (wantsAll) {
-						const cb = callback as unknown as (
-							err: NodeJS.ErrnoException | null,
-							addresses: { address: string; family: number }[],
-						) => void;
-						cb(null, [{ address: hop.address, family: hop.family }]);
-						return;
+				lookup: (_hostname, options, callback) => {
+					if (options?.all === true) {
+						callback(null, [{ address: hop.address, family: hop.family }]);
+					} else {
+						callback(null, hop.address, hop.family);
 					}
-					const cb = callback as unknown as (
-						err: NodeJS.ErrnoException | null,
-						address: string,
-						family: number,
-					) => void;
-					cb(null, hop.address, hop.family);
 				},
 			},
 			(res: IncomingMessage) => {
@@ -408,8 +394,8 @@ export async function guardedGet(raw: string, deps: PublicEgressDeps, signal?: A
 	const maxBytes = deps.maxBytes ?? 2 * 1024 * 1024;
 	const hopTimeoutMs = deps.hopTimeoutMs ?? 15_000;
 	const totalTimeoutMs = deps.totalTimeoutMs ?? 30_000;
-	const resolve = deps.resolve ?? defaultResolve;
-	const request = deps.request ?? pinnedRequest;
+	const resolve = deps.resolve?.bind(deps) ?? defaultResolve;
+	const request = deps.request?.bind(deps) ?? pinnedRequest;
 	using total = deadline(totalTimeoutMs);
 	const hops: string[] = [];
 	let current = raw;

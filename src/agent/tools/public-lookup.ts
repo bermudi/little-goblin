@@ -3,7 +3,8 @@ import { channelOf } from "../../conversation-address.ts";
 import type { Conversation } from "../../conversation-read.ts";
 import { log } from "../../log.ts";
 import { parsePublicLookupArgs, publicLookupArgs } from "../../public-brief.ts";
-import { defineTool, type Tool } from "../../tool.ts";
+import { defineTool } from "../../tool.ts";
+import type { Tool } from "../../tool.ts";
 
 export const PUBLIC_LOOKUP_TOOL = "public_lookup";
 
@@ -88,7 +89,7 @@ export function publicLookupRefusalHint(input: {
 	const { tool, conv, state } = input;
 	const action =
 		input.input !== null && typeof input.input === "object" && "action" in input.input
-			? (input.input as { action: unknown }).action
+			? input.input.action
 			: undefined;
 	const wantsPublic =
 		tool === "fetch" || tool === "search" || (tool === "agent" && action === "spawn");

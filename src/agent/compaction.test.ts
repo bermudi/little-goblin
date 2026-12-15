@@ -1438,19 +1438,27 @@ describe("summary contents (design/compaction.md → The summary)", () => {
 			ev(2, "assistant", `on it${pad}`, 1),
 			ev(3, "user", "Thanks!"),
 			ev(4, "assistant", "ok", 3),
+			ev(5, "user", "next"),
+			ev(6, "assistant", "ready", 5),
 		];
 		const { store, writes } = fakeStore(detail);
 		const headingsOnly =
 			"## Decisions\n## Open TODOs\n## Constraints/Rules\n## Pending user asks\nnothing\n## Exact identifiers";
+		const prompts: string[] = [];
 		const outcome = await runCompaction(
 			"dm:1",
 			store,
 			"m",
-			async () => headingsOnly,
+			async (_s, prompt) => {
+				prompts.push(prompt);
+				return headingsOnly;
+			},
 			opts,
 			signal(),
 		);
 		expect(outcome.kind).toBe("compacted");
+		expect(prompts).toHaveLength(1);
+		expect(prompts[0]).toContain("user: Thanks!");
 		expect(writes).toHaveLength(1);
 	});
 

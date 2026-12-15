@@ -123,17 +123,24 @@ export function memoryBoundEntries(
 	);
 }
 
+function headChars(text: string, n: number): string {
+	const cut = /[\uD800-\uDBFF]/.test(text.charAt(n - 1)) ? n - 1 : n;
+	return text.slice(0, cut);
+}
+
+function tailChars(text: string, n: number): string {
+	const start = text.length - n;
+	return text.slice(/[\uDC00-\uDFFF]/.test(text.charAt(start)) ? start + 1 : start);
+}
+
 export function buildRecallQuery(history: Message[]): string {
-	let current = "";
-	for (const m of history) {
-		if (m.role !== "user" && m.role !== "assistant") continue;
-		const t = screenMemoryText(messageText(m), "recall-query-source");
-		if (t !== "") current = t;
-	}
+	const last = history.at(-1);
+	if (last === undefined || (last.role !== "user" && last.role !== "assistant")) return "";
+	const current = screenMemoryText(messageText(last), "recall-query-source");
 	const query =
 		current.length <= MAX_QUERY_CHARS
 			? current
-			: `${current.slice(0, 1000)}\n${current.slice(-999)}`;
+			: `${headChars(current, 1000)}\n${tailChars(current, 999)}`;
 	return query.trim();
 }
 

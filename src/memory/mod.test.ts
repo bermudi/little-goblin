@@ -115,6 +115,13 @@ describe("recall query", () => {
 		expect(q).toBe(message);
 	});
 
+	test("a long message cut never splits an emoji into a lone surrogate", () => {
+		const head = "h".repeat(999) + "😀" + "x".repeat(3000);
+		const q = buildRecallQuery([user("u1", head + "😀" + "t".repeat(998))]);
+		expect(q.length).toBeLessThanOrEqual(2000);
+		expect(q.isWellFormed()).toBe(true);
+	});
+
 	test("a short question is the whole query, with no older chat", () => {
 		const question = "What city is the capital of Norway?";
 		const q = buildRecallQuery([
@@ -645,6 +652,7 @@ describe("attachment transcripts in retention text", () => {
 		};
 		expect(messageText(photo)).toBe("");
 		expect(buildRecallQuery([photo])).toBe("");
+		expect(buildRecallQuery([asst("a1", "The deadline is Friday"), photo])).toBe("");
 	});
 });
 

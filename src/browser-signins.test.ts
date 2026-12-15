@@ -807,33 +807,3 @@ test("the chosen login's one-time code still submits on the second card", async 
 	app.channel.close();
 	app.db.close();
 });
-
-test("the request guard stays armed until the clean check after a submitted fill", async () => {
-	const events: string[] = [];
-	const app = rig(() => documentUrl, { events });
-	const resultPromise = app.service.request(childId, "desk-1017");
-	for (let attempt = 0; attempt < 30 && app.service.attention().length === 0; attempt += 1) await Bun.sleep(0);
-	const card = app.service.getForChild(parentId, childId);
-	if (card === null) throw new Error("private sign-in card was not created");
-	const updated = returnedCard(await app.service.decide(
-		{ id: card.id, parentConversationId: parentId, childConversationId: childId },
-		{ action: "manual", username: "throwaway-user", password: "throwaway-password", saveToPass: false },
-	));
-	expect(updated.state).toBe("submitted");
-	expect(await resultPromise).toEqual({ requestId: card.id, outcome: "submitted" });
-	await Bun.sleep(0);
-	await Bun.sleep(0);
-	expect(events).not.toContain("release");
-	const atSubmit = events.length;
-	const gate = await app.service.captureGate(childId, "desk-1017");
-	expect(gate.ok).toBe(false);
-	if (!gate.ok) expect(gate.reason).toContain("has not left the sign-in document");
-	const afterSubmit = events.slice(atSubmit);
-	const checkedAt = afterSubmit.indexOf("Target.getTargets");
-	const releasedAt = afterSubmit.indexOf("release");
-	expect(checkedAt).toBeGreaterThanOrEqual(0);
-	expect(releasedAt).toBeGreaterThan(checkedAt);
-	expect((await app.service.captureGate(childId, "desk-1017")).ok).toBe(false);
-	app.channel.close();
-	app.db.close();
-});

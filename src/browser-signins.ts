@@ -277,7 +277,6 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		created_at TEXT NOT NULL
 	)`);
 	const holdSelect = db.query("SELECT desktop, child_conversation_id, target_id, loader_id, origins_json FROM browser_signin_holds WHERE desktop = ?");
-	const holdForChildQuery = db.query("SELECT desktop, child_conversation_id, target_id, loader_id, origins_json FROM browser_signin_holds WHERE child_conversation_id = ? ORDER BY created_at DESC LIMIT 1");
 	const holdUpsert = db.query(`INSERT INTO browser_signin_holds (desktop, child_conversation_id, target_id, loader_id, origins_json, created_at)
 		VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT(desktop) DO UPDATE SET child_conversation_id = excluded.child_conversation_id,
@@ -287,7 +286,6 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 	const waiters = new Map<string, (result: BrowserSigninResult) => void>();
 	const filled = new Map<string, Filled>();
 	const releases = new Map<string, Promise<void>>();
-	const retained = new Map<string, BrowserSigninPage>();
 	const browser = deps.browser ?? ((container: string) => BrowserChannel.connect(container));
 
 	function holdFor(desktop: string): Hold | null {
@@ -342,27 +340,7 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		}
 	}
 
-	function hasHold(childConversationId: string): boolean {
-		const raw = holdForChildQuery.get(childConversationId);
-		if (raw === null) return false;
-		holdRow.parse(raw);
-		return true;
-	}
-
-	async function releaseRetained(childConversationId: string): Promise<void> {
-		const kept = retained.get(childConversationId);
-		if (kept === undefined) return;
-		retained.delete(childConversationId);
-		const released = releasePage(kept);
-		const tracked = released.finally(() => {
-			if (releases.get(childConversationId) === tracked) releases.delete(childConversationId);
-		});
-		releases.set(childConversationId, tracked);
-		await tracked;
-	}
-
 	async function clearHold(hold: Hold): Promise<boolean> {
-		await releaseRetained(hold.child);
 		await releases.get(hold.child);
 		const container = deps.desktops.get(hold.desktop)?.container ?? "";
 		if (container === "") {
@@ -390,23 +368,6 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		if (hold.child !== childConversationId) return refuse("another task's sign-in session is on this desktop");
 		const values = filled.get(childConversationId);
 		if (values === undefined) return refuse("the filled values are no longer known");
-		const kept = retained.get(childConversationId);
-		if (kept !== undefined) {
-			let checked: SigninCheck;
-			try {
-				checked = await checkSigninPagesClean(kept.channel, {
-					filled: values,
-					boundTargetId: hold.targetId,
-					boundLoaderId: hold.loaderId,
-				});
-			} catch {
-				checked = { clean: false, reason: "a page or frame could not be read" };
-			}
-			await releaseRetained(childConversationId);
-			if (!checked.clean) return refuse(checked.reason);
-			log.info("browser capture allowed after sign-in check", { desktop, child: childConversationId });
-			return { ok: true };
-		}
 		await releases.get(childConversationId);
 		const container = deps.desktops.get(desktop)?.container ?? "";
 		if (container === "") return refuse("the desktop browser could not be reached");
@@ -492,9 +453,7 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		waiting?.(result);
 		const pending = active.get(scope.id);
 		active.delete(scope.id);
-		if (pending !== undefined && state === "submitted" && hasHold(scope.childConversationId)) {
-			retained.set(scope.childConversationId, pending.page);
-		} else if (pending !== undefined) {
+		if (pending !== undefined) {
 			const released = releasePage(pending.page);
 			const child = scope.childConversationId;
 			const tracked = released.finally(() => {
@@ -517,7 +476,6 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		const owner = authority(childConversationId, parentConversationId, desktop);
 		if (owner === null) return { requestId, outcome: "handover", reason: "the desktop or chat is no longer available" };
 		let takeover: TakeoverEvent | undefined;
-		await releaseRetained(childConversationId);
 		const review = await (deps.connect ?? connectAndReviewSigninPage)(owner.container, {
 			onTakeover(event) { takeover = event; },
 			...(signal === undefined ? {} : { signal }),

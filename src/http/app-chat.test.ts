@@ -495,7 +495,7 @@ describe("app chat", () => {
 				method: "PATCH", headers: json, body: JSON.stringify({ model: "zai/next" }),
 			});
 			expect(settings.status).toBe(200);
-			const snapshot = { text: "Frozen instructions and memory.", sources: ["bot", "MEMORY.md"] };
+			const snapshot = { text: "Frozen instructions and memory.", sources: ["bot", "MEMORY.md"], toolsJson: null };
 			store.savePromptSnapshot(first.id, snapshot.text, snapshot.sources);
 
 			expect((await send(first.id, "first subject")).status).toBe(202);

@@ -103,6 +103,46 @@ export function restoreToolSet(value: unknown): ToolSet {
 	return tools;
 }
 
+export function mergeFrozenDeclarations(frozenJson: string, live: ToolSet): ToolSet {
+	const records = storedToolsSchema.parse(JSON.parse(frozenJson) as unknown);
+	const frozen = restoreToolSet(records);
+	const out: ToolSet = {};
+	for (const stored of records) {
+		const definition = frozen[stored.name];
+		if (definition === undefined) continue;
+		const liveTool = live[stored.name];
+		if (definition.type === "provider") {
+			if (liveTool?.type === "provider") out[stored.name] = definition;
+			continue;
+		}
+		const liveFunction = liveTool !== undefined && liveTool.type !== "provider" ? liveTool : undefined;
+		const liveValidate =
+			liveFunction !== undefined ? asSchema(liveFunction.inputSchema).validate : undefined;
+		const liveExecute =
+			liveFunction !== undefined && "execute" in liveFunction ? liveFunction.execute : undefined;
+		const liveToModelOutput =
+			liveFunction !== undefined && "toModelOutput" in liveFunction
+				? liveFunction.toModelOutput
+				: undefined;
+		out[stored.name] = tool({
+			...(definition.description !== undefined ? { description: definition.description } : {}),
+			inputSchema:
+				liveValidate !== undefined
+					? jsonSchema<Record<string, unknown>>(stored.inputSchema, { validate: liveValidate })
+					: definition.inputSchema,
+			...(definition.providerOptions !== undefined
+				? { providerOptions: definition.providerOptions }
+				: {}),
+			execute:
+				liveExecute ??
+				(async () =>
+					`${stored.name} is turned off. It stays listed until this chat is compacted or reset.`),
+			...(liveToModelOutput !== undefined ? { toModelOutput: liveToModelOutput } : {}),
+		});
+	}
+	return out;
+}
+
 export class ToolExecuteError extends Error {
 	constructor(message: string, cause: unknown) {
 		super(message, { cause });

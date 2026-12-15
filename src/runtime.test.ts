@@ -3588,6 +3588,7 @@ describe("cache stability", () => {
 		expect(r.store.promptSnapshot(r.conv.id)).toEqual({
 			text: "frozen system prompt",
 			sources: ["seed"],
+			toolsJson: null,
 		});
 		r.store.close();
 	});
@@ -6213,51 +6214,308 @@ test("Codex adoption declares stored tools at the head and the next call appends
 	}
 });
 
-test("openai-compatible tool edits still change the head and resend the full list", async () => {
-	useHome("goblin-compatible-tool-change-");
+function frozenSpanRig(script: ReturnType<typeof sdkScript>, makeTools: TurnToolMaker) {
+	const store = openStore(tmpDb("goblin-frozen-span-"));
+	const cfg = parseConfig({
+		providers: {
+			fake: { kind: "openai-compatible", baseUrl: "https://fake.provider/v1", auth: "test-key" },
+		},
+		model: "fake/model-one",
+		thinking: "medium",
+		operators: [1],
+		allowedUsers: [1],
+	});
+	const auth: AuthStore = {
+		resolve: async (name) => {
+			if (name !== "test-key") throw new Error(`unexpected auth name: ${name}`);
+			return "test-key";
+		},
+		has: (name) => name === "test-key",
+		names: () => ["test-key"],
+	};
+	const observation = openCacheObservation(store.db);
+	const builder = makeStepBuilder({
+		configRef: { current: cfg, ttsDown: false },
+		auth,
+		store,
+		notes: openNotes(store),
+		sources: openSources(store.db),
+		observation,
+	});
+	const conv = captureConversationSettings(store, store.resolve({ kind: "dm", chatId: 1 }, "/w"), cfg);
+	const runtime = new Runtime({
+		engines: script.engines,
+		store,
+		policyOf: () => runtimeFixturePolicy,
+		captureConversation: (target) => captureConversationSettings(store, target, cfg),
+		buildStep: async (c, tools, persisted) => {
+			const step = await builder.buildStep(c, tools, persisted);
+			if (step.engine !== "ai-sdk") throw new Error("frozen-span rig expected an ai-sdk step");
+			const scripted = script.step();
+			if (scripted.engine !== "ai-sdk") throw new Error("frozen-span rig expected a scripted ai-sdk step");
+			return {
+				...step,
+				model: observedModel(scripted.model, { conversation: c.id, observation }),
+			};
+		},
+	});
+	runtime.mount({ makeTools });
+	return { store, conv, runtime };
+}
+
+function offlineFetch(): () => void {
+	const original = globalThis.fetch;
+	globalThis.fetch = (async (input: unknown) => {
+		throw new Error(`unexpected fetch: ${String(input)}`);
+	}) as unknown as typeof fetch;
+	return () => {
+		globalThis.fetch = original;
+	};
+}
+
+async function runFrozenTurn(r: ReturnType<typeof frozenSpanRig>, text: string): Promise<void> {
+	const sink = new RecordingSink();
+	r.runtime.submit(r.conv, userMessage([{ type: "text", text }]), sink);
+	expect(await sink.done).toEqual({ kind: "completed" });
+	await waitUntil(() => !r.runtime.busy(r.conv.id), "frozen-span turn drains");
+}
+
+function requestTools(script: ReturnType<typeof sdkScript>, index: number): unknown[] {
+	return (JSON.parse(script.callOptions()[index]!) as { tools: unknown[] }).tools;
+}
+
+test("resend routes keep turn-one tool declarations after settings, agent-type and factory edits", async () => {
+	useHome("goblin-frozen-span-edits-");
 	const typeDir = paths.agentTypes();
 	mkdirSync(typeDir, { recursive: true });
 	const typeFile = join(typeDir, "researcher.md");
 	writeFileSync(typeFile, "---\ndescription: Original researcher.\n---\nResearch.");
-	const store = openStore(tmpDb("goblin-compatible-tool-change-"));
-	const conv = store.resolve({ kind: "dm", chatId: 1 }, "/w");
 	const script = sdkScript();
 	script.script(
 		{ kind: "reply", parts: [{ type: "text", text: "first reply" }] },
 		{ kind: "reply", parts: [{ type: "text", text: "second reply" }] },
 	);
-	const observation = openCacheObservation(store.db);
-	const base = script.step();
-	if (base.engine !== "ai-sdk") throw new Error("expected ai-sdk step");
-	const runtime = new Runtime({
-		engines: script.engines,
-		store,
-		buildStep: () => ({
-			...base,
-			model: observedModel(base.model, { conversation: conv.id, observation }),
-			toolsInInput: false,
+	let searchOn = true;
+	let probeDescription = "probe version one";
+	const restore = offlineFetch();
+	const frozen = frozenSpanRig(script, (target) => ({
+		...(searchOn
+			? {
+					search: defineTool({
+						description: "web search",
+						input: z.object({ q: z.string() }),
+						execute: () => "hit",
+					}),
+				}
+			: {}),
+		probe: defineTool({
+			description: probeDescription,
+			input: z.object({}),
+			execute: () => "probe",
 		}),
-	});
-	runtime.mount({
-		makeTools: (target) =>
-			withAgent(
-				{},
-				{
-					engine: {} as AgentChildren,
-					types: loadAgentTypes(typeDir),
-					conversation: target,
-					intrinsicTools: [],
-				},
-			),
-	});
+		...withAgent(
+			{},
+			{
+				engine: {} as AgentChildren,
+				types: loadAgentTypes(typeDir),
+				conversation: target,
+				intrinsicTools: [],
+			},
+		),
+	}));
 	try {
-		const first = submit({ store, conv, runtime }, "first question");
-		expect(await first.done).toEqual({ kind: "completed" });
-		await waitUntil(() => !runtime.busy(conv.id), "first compatible turn drains");
+		await runFrozenTurn(frozen, "first question");
+		searchOn = false;
+		probeDescription = "probe version two";
 		writeFileSync(typeFile, "---\ndescription: Updated researcher.\n---\nResearch.");
-		const second = submit({ store, conv, runtime }, "second question");
-		expect(await second.done).toEqual({ kind: "completed" });
-		await waitUntil(() => !runtime.busy(conv.id), "second compatible turn drains");
+		await runFrozenTurn(frozen, "second question");
+		expect(JSON.stringify(requestTools(script, 1))).toBe(JSON.stringify(requestTools(script, 0)));
+		const tools = requestTools(script, 1) as Array<{ name: string; description?: string }>;
+		expect(tools.map((tool) => tool.name)).toContain("search");
+		expect(tools.find((tool) => tool.name === "probe")?.description).toBe("probe version one");
+		expect(tools.find((tool) => tool.name === "agent")?.description).toContain("Original researcher.");
+	} finally {
+		restore();
+		await frozen.runtime.shutdown();
+		frozen.store.close();
+	}
+});
+
+test("a tool turned off mid-span stays declared and refuses when called", async () => {
+	useHome("goblin-frozen-span-off-");
+	const script = sdkScript();
+	script.script(
+		{ kind: "reply", parts: [{ type: "text", text: "first reply" }] },
+		{ kind: "reply", parts: [{ type: "tool-call", toolName: "probe", input: {}, toolCallId: "call-probe" }] },
+		{ kind: "reply", parts: [{ type: "text", text: "done" }] },
+	);
+	let probeOn = true;
+	let executions = 0;
+	const restore = offlineFetch();
+	const frozen = frozenSpanRig(script, () => ({
+		...(probeOn
+			? {
+					probe: defineTool({
+						description: "probe tool",
+						input: z.object({}),
+						execute: () => {
+							executions++;
+							return "probe ran";
+						},
+					}),
+				}
+			: {}),
+		stable: defineTool({ description: "stable tool", input: z.object({}), execute: () => "stable" }),
+	}));
+	try {
+		await runFrozenTurn(frozen, "first question");
+		probeOn = false;
+		await runFrozenTurn(frozen, "call the probe");
+		expect(executions).toBe(0);
+		const tools = requestTools(script, 1) as Array<{ name: string }>;
+		expect(tools.map((tool) => tool.name)).toContain("probe");
+		expect(JSON.stringify(JSON.parse(script.callOptions()[2]!))).toContain(
+			"probe is turned off. It stays listed until this chat is compacted or reset.",
+		);
+	} finally {
+		restore();
+		await frozen.runtime.shutdown();
+		frozen.store.close();
+	}
+});
+
+test("a frozen declaration still runs the live tool's input parsing", async () => {
+	useHome("goblin-frozen-span-parse-");
+	const script = sdkScript();
+	script.script(
+		{ kind: "reply", parts: [{ type: "text", text: "first reply" }] },
+		{ kind: "reply", parts: [{ type: "tool-call", toolName: "probe", input: {}, toolCallId: "call-probe" }] },
+		{ kind: "reply", parts: [{ type: "text", text: "done" }] },
+	);
+	const seen: unknown[] = [];
+	const restore = offlineFetch();
+	const frozen = frozenSpanRig(script, () => ({
+		probe: defineTool({
+			description: "probe tool",
+			input: z.object({ mode: z.string().default("safe") }),
+			execute: (input) => {
+				seen.push(input);
+				return "probe ran";
+			},
+		}),
+	}));
+	try {
+		await runFrozenTurn(frozen, "first question");
+		await runFrozenTurn(frozen, "call the probe");
+		expect(seen).toEqual([{ mode: "safe" }]);
+		expect(requestTools(script, 1)).toEqual(requestTools(script, 0));
+	} finally {
+		restore();
+		await frozen.runtime.shutdown();
+		frozen.store.close();
+	}
+});
+
+test("a tool turned on mid-span waits for compaction to be declared", async () => {
+	useHome("goblin-frozen-span-on-");
+	const script = sdkScript();
+	script.script(
+		{ kind: "reply", parts: [{ type: "text", text: "first reply" }] },
+		{ kind: "reply", parts: [{ type: "text", text: "second reply" }] },
+		{ kind: "reply", parts: [{ type: "text", text: "third reply" }] },
+	);
+	let extraOn = false;
+	const restore = offlineFetch();
+	const frozen = frozenSpanRig(script, () => ({
+		probe: defineTool({ description: "probe tool", input: z.object({}), execute: () => "probe" }),
+		...(extraOn
+			? { extra: defineTool({ description: "extra tool", input: z.object({}), execute: () => "extra" }) }
+			: {}),
+	}));
+	try {
+		await runFrozenTurn(frozen, "first question");
+		extraOn = true;
+		await runFrozenTurn(frozen, "second question");
+		expect(JSON.stringify(requestTools(script, 1))).toBe(JSON.stringify(requestTools(script, 0)));
+		expect((requestTools(script, 1) as Array<{ name: string }>).map((tool) => tool.name)).not.toContain("extra");
+		frozen.store.clearPromptSnapshot(frozen.conv.id);
+		await runFrozenTurn(frozen, "third question");
+		expect((requestTools(script, 2) as Array<{ name: string }>).map((tool) => tool.name)).toContain("extra");
+	} finally {
+		restore();
+		await frozen.runtime.shutdown();
+		frozen.store.close();
+	}
+});
+
+test("a legacy snapshot adopts the last-turn tool declarations once", async () => {
+	useHome("goblin-frozen-span-legacy-");
+	const script = sdkScript();
+	script.script(
+		{ kind: "reply", parts: [{ type: "text", text: "first reply" }] },
+		{ kind: "reply", parts: [{ type: "text", text: "second reply" }] },
+	);
+	const restore = offlineFetch();
+	const frozen = frozenSpanRig(script, () => ({
+		probe: defineTool({
+			description: "live probe description",
+			input: z.object({}),
+			execute: () => "probe",
+		}),
+	}));
+	try {
+		const legacyJson = JSON.stringify([
+			{
+				name: "legacy_probe",
+				type: "function",
+				description: "legacy probe description",
+				inputSchema: { type: "object", properties: {}, additionalProperties: false },
+			},
+		]);
+		frozen.store.savePromptSnapshot(frozen.conv.id, "frozen system prompt", ["SOUL.md"]);
+		frozen.store.saveLastTurnTools(frozen.conv.id, frozen.conv.epoch, legacyJson);
+		await runFrozenTurn(frozen, "first question");
+		const firstTools = requestTools(script, 0) as Array<{ name: string; description?: string }>;
+		expect(firstTools.map((tool) => tool.name)).toEqual(["legacy_probe"]);
+		expect(firstTools[0]?.description).toBe("legacy probe description");
+		expect(frozen.store.promptSnapshot(frozen.conv.id)?.toolsJson).toBe(legacyJson);
+		await runFrozenTurn(frozen, "second question");
+		expect(JSON.stringify(requestTools(script, 1))).toBe(JSON.stringify(requestTools(script, 0)));
+	} finally {
+		restore();
+		await frozen.runtime.shutdown();
+		frozen.store.close();
+	}
+});
+
+test("openai-compatible tool edits keep the head and resend the frozen list", async () => {
+	useHome("goblin-compatible-tool-change-");
+	const typeDir = paths.agentTypes();
+	mkdirSync(typeDir, { recursive: true });
+	const typeFile = join(typeDir, "researcher.md");
+	writeFileSync(typeFile, "---\ndescription: Original researcher.\n---\nResearch.");
+	const script = sdkScript();
+	script.script(
+		{ kind: "reply", parts: [{ type: "text", text: "first reply" }] },
+		{ kind: "reply", parts: [{ type: "text", text: "second reply" }] },
+	);
+	const restore = offlineFetch();
+	const frozen = frozenSpanRig(script, (target) =>
+		withAgent(
+			{},
+			{
+				engine: {} as AgentChildren,
+				types: loadAgentTypes(typeDir),
+				conversation: target,
+				intrinsicTools: [],
+			},
+		),
+	);
+	const { store, runtime } = frozen;
+	try {
+		await runFrozenTurn(frozen, "first question");
+		writeFileSync(typeFile, "---\ndescription: Updated researcher.\n---\nResearch.");
+		await runFrozenTurn(frozen, "second question");
 		const firstRequest = JSON.parse(script.callOptions()[0]!) as {
 			prompt: Array<{ content: unknown }>;
 			tools: Array<{ name: string; description?: string }>;
@@ -6267,8 +6525,9 @@ test("openai-compatible tool edits still change the head and resend the full lis
 			tools: Array<{ name: string; description?: string }>;
 		};
 		expect(JSON.stringify(secondRequest.prompt)).not.toContain("GOBLIN_ADDITIONAL_TOOLS:");
-		expect(firstRequest.tools.find((tool) => tool.name === "agent")?.description).not.toBe(
-			secondRequest.tools.find((tool) => tool.name === "agent")?.description,
+		expect(JSON.stringify(secondRequest.tools)).toBe(JSON.stringify(firstRequest.tools));
+		expect(secondRequest.tools.find((tool) => tool.name === "agent")?.description).toBe(
+			firstRequest.tools.find((tool) => tool.name === "agent")?.description,
 		);
 		const hashes = store.db
 			.query<{ head_hash: string }, []>(
@@ -6276,8 +6535,9 @@ test("openai-compatible tool edits still change the head and resend the full lis
 			)
 			.all();
 		expect(hashes).toHaveLength(2);
-		expect(hashes[0]!.head_hash).not.toBe(hashes[1]!.head_hash);
+		expect(hashes[0]!.head_hash).toBe(hashes[1]!.head_hash);
 	} finally {
+		restore();
 		await runtime.shutdown();
 		store.close();
 	}

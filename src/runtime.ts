@@ -140,6 +140,7 @@ export interface RuntimeDeps {
 	buildStep(
 		conv: Conversation,
 		tools: Tools,
+		persistedTools?: { json: string | null; priorJson: string | null },
 	): TurnStep | Promise<TurnStep>;
 	engines: readonly TurnEngine[];
 	captureConversation?(conv: Conversation): Conversation;
@@ -1316,8 +1317,8 @@ export class Runtime {
 		});
 		a.progress.authority = auth;
 		const tools = auth.tools;
-		await this.rememberTurnTools(convId, epoch, tools);
-		const step = await this.deps.buildStep(conv, tools);
+		const persistedTools = await this.rememberTurnTools(convId, epoch, tools);
+		const step = await this.deps.buildStep(conv, tools, persistedTools);
 		const overflowRecoverable = overflowHoldable(recovery, this.deps.compaction !== undefined);
 		const rules = openStepRules({
 			convId,
@@ -1346,7 +1347,11 @@ export class Runtime {
 		return { auth, tools, step, rules, engine, overflowRecoverable };
 	}
 
-	private async rememberTurnTools(convId: string, epoch: number, tools: Tools): Promise<void> {
+	private async rememberTurnTools(
+		convId: string,
+		epoch: number,
+		tools: Tools,
+	): Promise<{ json: string | null; priorJson: string | null }> {
 		this.lastTurnTools.set(convId, { epoch, tools: toToolSet(tools) });
 		const persistedTools = await persistableToolSet(tools);
 		if ("unpersistable" in persistedTools) {
@@ -1355,7 +1360,7 @@ export class Runtime {
 				conversation: convId,
 				tool: persistedTools.unpersistable,
 			});
-			return;
+			return { json: null, priorJson: null };
 		}
 		const stored = this.deps.store.lastTurnTools(convId);
 		if (stored?.epoch !== epoch || stored.json !== persistedTools.json) {
@@ -1366,6 +1371,7 @@ export class Runtime {
 				tools: Object.keys(persistedTools.tools).length,
 			});
 		}
+		return { json: persistedTools.json, priorJson: stored?.json ?? null };
 	}
 
 	private preemptCheck(

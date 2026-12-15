@@ -9,7 +9,12 @@ import type {
 import type { PromptMessage, ToolContent } from "../prompt-message.ts";
 import { quotaFromMetadata } from "../agent/codex/receipts.ts";
 import type { TurnInsert } from "../agent/turn-inserts.ts";
-import { omitFunctionToolsFromRequest, toToolSet, ToolExecuteError } from "./ai-sdk-tools.ts";
+import {
+	mergeFrozenDeclarations,
+	omitFunctionToolsFromRequest,
+	toToolSet,
+	ToolExecuteError,
+} from "./ai-sdk-tools.ts";
 import { filterErrorStream, streamSurfaceErrors } from "../agent/filter-stream.ts";
 import { isContentFilter, isContextOverflow } from "../agent/provider-errors.ts";
 import { fromSdkError } from "../agent/sdk-errors.ts";
@@ -346,6 +351,7 @@ export interface StreamStep {
 	uncapped?: boolean;
 	maxRetries?: number;
 	toolsInInput?: boolean;
+	frozenToolsJson?: string;
 }
 
 export interface StreamDeps<M extends WireMember> {
@@ -391,7 +397,11 @@ export async function driveStream<M extends WireMember>(
 	const { convId, head, members, live, state } = deps;
 	const baseTools = toToolSet(deps.tools);
 	const sdkTools =
-		deps.step.toolsInInput === true ? omitFunctionToolsFromRequest(baseTools) : baseTools;
+		deps.step.toolsInInput === true
+			? omitFunctionToolsFromRequest(baseTools)
+			: deps.step.frozenToolsJson !== undefined
+				? mergeFrozenDeclarations(deps.step.frozenToolsJson, baseTools)
+				: baseTools;
 	const modelLabel = stepModelRef(deps.step);
 	const recorder = openAttemptRecorder(deps, modelLabel, (chunk) =>
 		emitChunk(convId, members, live, chunk),

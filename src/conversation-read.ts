@@ -204,7 +204,7 @@ export interface ConversationReads {
 	// their running turns.
 	listGuestConversationIds(chatId: number): string[];
 	// Frozen system-prompt snapshot; null = none yet (first turn, or cleared by compaction).
-	promptSnapshot(id: string): { text: string; sources: string[] } | null;
+	promptSnapshot(id: string): { text: string; sources: string[]; toolsJson: string | null } | null;
 	// The stored pair with defaults filling gaps — no clamp, no write.
 	// Missing/non-app ids throw.
 	readAppSettings(id: string, defaults: ModelSettings): ModelSettings;

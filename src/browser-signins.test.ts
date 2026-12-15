@@ -1156,6 +1156,73 @@ test("a held teardown that times out closes the held channel and drops the held 
 	app.db.close();
 });
 
+test("a held teardown timeout leaves recovery pending until an operator lift closes the frozen pages", async () => {
+	const events: string[] = [];
+	const fresh = browserChannel(() => documentUrl, undefined, { events });
+	const app = rig(() => documentUrl, { events, hangMethod: "Target.createTarget", freshChannel: () => fresh });
+	await submittedManual(app);
+	jest.useFakeTimers();
+	try {
+		const ending = app.service.endTask(childId, "desk-1017");
+		for (let attempt = 0; attempt < 10; attempt += 1) await Promise.resolve();
+		jest.advanceTimersByTime(30_000);
+		await ending;
+	} finally {
+		jest.useRealTimers();
+	}
+	expect(app.service.heldBrowser("desk-1017")).toBeUndefined();
+	expect(app.counts().browserCalls).toBe(0);
+	const start = events.length;
+	await app.service.claimGuard("desk-1017", { kind: "operator" });
+	const during = events.slice(start);
+	const created = during.indexOf("Target.createTarget");
+	const closedPage = during.indexOf("Target.closeTarget");
+	expect(created).toBeGreaterThanOrEqual(0);
+	expect(closedPage).toBeGreaterThan(created);
+	expect(during.some((method) => method.startsWith("Storage."))).toBe(false);
+	expect(app.counts().browserCalls).toBe(1);
+	await app.service.claimGuard("desk-1017", { kind: "operator" });
+	expect(app.counts().browserCalls).toBe(1);
+	const kept = app.db.query("SELECT COUNT(*) AS n FROM browser_signin_holds WHERE desktop = 'desk-1017'").get() as { n: number };
+	expect(kept.n).toBe(1);
+	app.db.close();
+});
+
+test("a failed frozen-page recovery stays pending and the next lift retries it", async () => {
+	const lines: string[] = [];
+	setLogFile(null);
+	setLogStream({ write(chunk: string) { lines.push(String(chunk)); return true; } } as unknown as NodeJS.WriteStream);
+	try {
+		let dropped = false;
+		let connectOk = false;
+		const fresh = browserChannel(() => documentUrl);
+		const app = rig(() => documentUrl, {
+			forceReleaseOk: () => !dropped,
+			freshChannel: () => {
+				if (!connectOk) throw new Error("connect failed");
+				return fresh;
+			},
+		});
+		await submittedManual(app);
+		dropped = true;
+		app.channel.close();
+		await app.service.claimGuard("desk-1017", { kind: "operator" });
+		expect(lines.join("")).toContain("browser sign-in frozen pages could not be closed; the next Take control retries");
+		expect(app.counts().browserCalls).toBe(1);
+		connectOk = true;
+		await app.service.claimGuard("desk-1017", { kind: "operator" });
+		expect(lines.join("")).toContain("browser sign-in frozen pages closed");
+		expect(app.counts().browserCalls).toBe(2);
+		await app.service.claimGuard("desk-1017", { kind: "operator" });
+		expect(app.counts().browserCalls).toBe(2);
+		const kept = app.db.query("SELECT COUNT(*) AS n FROM browser_signin_holds WHERE desktop = 'desk-1017'").get() as { n: number };
+		expect(kept.n).toBe(1);
+		app.db.close();
+	} finally {
+		setLogStream(null);
+	}
+});
+
 test("operator claim lifts a held lock: release and close once, hold row kept, next captureGate uses a fresh connection", async () => {
 	const app = rig(() => documentUrl);
 	await submittedManual(app);

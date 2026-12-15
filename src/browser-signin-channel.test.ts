@@ -360,6 +360,7 @@ test("a held review whose page list never arrives hands over on abort without cl
 	try {
 		await bound.ready;
 		const controller = new AbortController();
+		const startedAt = performance.now();
 		const reviewPromise = connectAndReviewSigninPage("fake-container", {
 			connect: () => peer.channel,
 			held: { channel: peer.channel, requestBound: bound },
@@ -367,6 +368,7 @@ test("a held review whose page list never arrives hands over on abort without cl
 		});
 		controller.abort();
 		const review = await reviewPromise;
+		expect(performance.now() - startedAt).toBeLessThan(500);
 		expect(review).toEqual({ kind: "handover", reason: "browser page could not be reviewed" });
 		expect(peer.closed()).toBe(false);
 		expect(bound.isActive()).toBe(true);

@@ -289,6 +289,7 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 	const filled = new Map<string, Filled>();
 	const releases = new Map<string, Promise<void>>();
 	const held = new Map<string, HeldEntry>();
+	const recoveryPending = new Set<string>();
 	const browser = deps.browser ?? ((container: string) => BrowserChannel.connect(container));
 
 	function holdFor(desktop: string): Hold | null {
@@ -378,12 +379,14 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 				if (ended.kind !== "settled") {
 					heldEntry.page.channel.close();
 					held.delete(hold.desktop);
+					recoveryPending.add(hold.desktop);
 				}
 				return false;
 			}
 			await heldEntry.page.requestBound.release();
 			heldEntry.page.channel.close();
 			held.delete(hold.desktop);
+			recoveryPending.delete(hold.desktop);
 			holdDelete.run(hold.desktop, hold.child);
 			filled.delete(hold.child);
 			log.info("browser sign-in session cleared", { desktop: hold.desktop, child: hold.child, origins: hold.origins.length });
@@ -405,6 +408,7 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		}
 		holdDelete.run(hold.desktop, hold.child);
 		filled.delete(hold.child);
+		recoveryPending.delete(hold.desktop);
 		log.info("browser sign-in session cleared", { desktop: hold.desktop, child: hold.child, origins: hold.origins.length });
 		return true;
 	}
@@ -496,7 +500,17 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 
 	async function liftLock(desktop: string): Promise<void> {
 		const entry = held.get(desktop);
-		if (entry === undefined) return;
+		if (entry === undefined) {
+			if (!recoveryPending.has(desktop)) return;
+			const recovered = await recoverFrozenPages(desktop);
+			if (recovered) {
+				recoveryPending.delete(desktop);
+				log.info("browser sign-in frozen pages closed", { desktop });
+			} else {
+				log.warn("browser sign-in frozen pages could not be closed; the next Take control retries", { desktop });
+			}
+			return;
+		}
 		let lifted = false;
 		try {
 			lifted = await entry.page.requestBound.release({ force: true });
@@ -506,11 +520,18 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		entry.page.channel.close();
 		held.delete(desktop);
 		if (lifted) {
+			recoveryPending.delete(desktop);
 			log.info("browser sign-in lock lifted for operator control", { desktop, child: entry.child });
 			return;
 		}
 		const recovered = await recoverFrozenPages(desktop);
-		log.warn("browser sign-in lock could not be lifted cleanly; closed the frozen pages", { desktop, child: entry.child, recovered });
+		if (recovered) {
+			recoveryPending.delete(desktop);
+			log.info("browser sign-in frozen pages closed", { desktop, child: entry.child });
+		} else {
+			recoveryPending.add(desktop);
+			log.warn("browser sign-in frozen pages could not be closed; the next Take control retries", { desktop });
+		}
 	}
 
 	async function claimGuard(desktop: string, holder: LeaseHolder): Promise<void> {

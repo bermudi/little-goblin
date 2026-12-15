@@ -312,7 +312,7 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 	function isHeldPage(desktop: string, page: BrowserSigninPage): boolean {
 		const entry = held.get(desktop);
 		return entry !== undefined && entry.page.channel === page.channel &&
-			entry.page.requestBound === page.requestBound && entry.page.sessionId === page.sessionId;
+			entry.page.requestBound === page.requestBound;
 	}
 
 	function recordFill(row: z.infer<typeof requestRow>, page: BrowserSigninPage, inputs: string[], secrets: string[]): void {
@@ -412,13 +412,19 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		if (hold.child !== childConversationId) return refuse("another task's sign-in session is on this desktop");
 		const entry = held.get(desktop);
 		const heldEntry = entry !== undefined && entry.child === childConversationId ? entry : undefined;
-		if (heldEntry !== undefined && (heldEntry.blocked !== undefined || !heldEntry.page.requestBound.isActive())) {
-			if (heldEntry.blocked !== undefined) {
-				return refuse(heldEntry.blocked.method !== ""
-					? `the page tried to leave the signed-in site (${heldEntry.blocked.origin})`
-					: `the sign-in lock shut (${heldEntry.blocked.reason})`);
+		const heldRefusal = (candidate: HeldEntry | undefined): string | null => {
+			if (candidate === undefined) return "the sign-in lock dropped";
+			if (candidate.blocked !== undefined) {
+				const blocked = candidate.blocked;
+				return blocked.method !== "" && blocked.origin !== candidate.page.requestBound.pinnedOrigin()
+					? `the page tried to leave the signed-in site (${blocked.origin})`
+					: `the sign-in lock shut (${blocked.reason})`;
 			}
-			return refuse("the sign-in lock dropped");
+			return candidate.page.requestBound.isActive() ? null : "the sign-in lock dropped";
+		};
+		if (heldEntry !== undefined) {
+			const reason = heldRefusal(heldEntry);
+			if (reason !== null) return refuse(reason);
 		}
 		const values = filled.get(childConversationId);
 		if (values === undefined) return refuse("the filled values are no longer known");
@@ -440,6 +446,12 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 				boundLoaderId: hold.loaderId,
 			}));
 		}
+		if (heldEntry !== undefined) {
+			const currentEntry = held.get(desktop);
+			const current = currentEntry !== undefined && currentEntry.child === childConversationId ? currentEntry : undefined;
+			const reason = heldRefusal(current);
+			if (reason !== null) return refuse(reason);
+		}
 		if (!checked.clean) return refuse(checked.reason);
 		log.info("browser capture allowed after sign-in check", { desktop, child: childConversationId });
 		return { ok: true };
@@ -460,7 +472,7 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		const entry = held.get(desktop);
 		if (entry === undefined) return;
 		try {
-			const released = await entry.page.requestBound.release();
+			const released = await entry.page.requestBound.release({ force: true });
 			if (!released) log.warn("browser sign-in lock release reported pages still held", { desktop, child: entry.child });
 		} catch (err) {
 			log.warn("browser sign-in lock could not be released", err, { desktop, child: entry.child });

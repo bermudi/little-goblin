@@ -190,7 +190,7 @@ function browserChannel(
 }
 
 function requestBound(
-	onRelease?: () => void,
+	onRelease?: (options?: { force?: boolean }) => void,
 	options: { onTakeover?: ((event: TakeoverEvent) => void) | undefined; setBounds?: DocumentBound[] } = {},
 ): RequestBound {
 	let active = true;
@@ -198,7 +198,7 @@ function requestBound(
 		setBound(bound) { options.setBounds?.push(bound); },
 		takeover(event) { active = false; options.onTakeover?.(event); },
 		isActive() { return active; },
-		isTopLevelPage(sessionId) { return active && sessionId === "session-1"; },
+		isTopLevelPage(sessionId) { return active && (sessionId === "session-1" || sessionId === "session-2"); },
 		sessionFor(targetId) {
 			if (!active) return undefined;
 			if (targetId === "target-1") return "session-1";
@@ -208,28 +208,29 @@ function requestBound(
 		pinnedOrigin() { return "https://accounts.example.test"; },
 		onDecision() { return () => {}; },
 		close() { active = false; },
-		async release() { onRelease?.(); return true; },
+		async release(options?: { force?: boolean }) { onRelease?.(options); return true; },
 		ready: Promise.resolve(true),
 	};
 }
 
 function page(
 	channel: BrowserChannel,
-	onRelease?: () => void,
-	options: { onTakeover?: ((event: TakeoverEvent) => void) | undefined; setBounds?: DocumentBound[]; bound?: RequestBound } = {},
+	onRelease?: (options?: { force?: boolean }) => void,
+	options: { onTakeover?: ((event: TakeoverEvent) => void) | undefined; setBounds?: DocumentBound[]; bound?: RequestBound; sessionId?: string } = {},
 ): BrowserSigninPage {
 	const requestBoundValue = options.bound ?? requestBound(onRelease, options);
+	const pageSessionId = options.sessionId ?? "session-1";
 	return {
 		channel,
 		requestBound: requestBoundValue,
-		sessionId: "session-1",
+		sessionId: pageSessionId,
 		targetId: "target-1",
 		frameId: "frame-1",
 		loaderId: "loader-1",
 		documentUrl,
 		actionOrigin: "https://accounts.example.test",
 		binding: {
-			sessionId: "session-1",
+			sessionId: pageSessionId,
 			frameId: "frame-1",
 			loaderId: "loader-1",
 			formBackendNodeId: 2,
@@ -259,6 +260,7 @@ function rig(
 		totpLoaderId?: string;
 		events?: string[];
 		secondTarget?: boolean;
+		heldSessionId?: string;
 	} = {},
 ) {
 	const db = new Database(":memory:");
@@ -301,7 +303,12 @@ function rig(
 	let closeCalls = 0;
 	let lastPage: BrowserSigninPage | undefined;
 	const setBounds: DocumentBound[] = [];
-	const onRelease = () => { releaseCalls += 1; options.events?.push("release"); };
+	const releaseForces: boolean[] = [];
+	const onRelease = (releaseOptions?: { force?: boolean }) => {
+		releaseCalls += 1;
+		releaseForces.push(releaseOptions?.force === true);
+		options.events?.push("release");
+	};
 	const channel = browserChannel(currentUrl, options.onInsertText, {
 		...(options.totpLoaderId === undefined ? {} : { totpLoaderId: options.totpLoaderId }),
 		...(options.events === undefined ? {} : { events: options.events }),
@@ -330,6 +337,7 @@ function rig(
 				lastPage = page(connectOptions.held.channel, onRelease, {
 					bound: connectOptions.held.requestBound,
 					onTakeover: connectOptions.onTakeover,
+					...(options.heldSessionId === undefined ? {} : { sessionId: options.heldSessionId }),
 				});
 			} else {
 				lastPage = page(channel, onRelease, { onTakeover: connectOptions?.onTakeover, setBounds });
@@ -345,6 +353,7 @@ function rig(
 		channel,
 		pass,
 		setBounds,
+		releaseForces,
 		counts: () => ({ connectCalls, heldConnectCalls, browserCalls, releaseCalls, closeCalls }),
 		bound: () => lastPage?.requestBound,
 		lastPage: () => lastPage,
@@ -1018,12 +1027,81 @@ test("a blocked navigation after submit refuses the next capture with the blocke
 	app.db.close();
 });
 
+test("dismissing a held review on a replacement tab does not release or close the shared line", async () => {
+	const app = rig(() => documentUrl, { totpLoaderId: "loader-2", heldSessionId: "session-2" });
+	await submittedManual(app);
+	const firstBound = app.bound();
+	const before = app.service.getForChild(parentId, childId);
+	const resultPromise = app.service.request(childId, "desk-1017");
+	for (let attempt = 0; attempt < 30; attempt += 1) {
+		const card = app.service.getForChild(parentId, childId);
+		if (card !== null && card.id !== before?.id && card.state === "open") break;
+		await Bun.sleep(0);
+	}
+	const card = app.service.getForChild(parentId, childId);
+	if (card === null || card.id === before?.id) throw new Error("replacement sign-in card was not created");
+	expect(app.lastPage()?.sessionId).toBe("session-2");
+	expect(app.bound()).toBe(firstBound);
+	const dismissed = returnedCard(await app.service.decide(
+		{ id: card.id, parentConversationId: parentId, childConversationId: childId },
+		{ action: "dismiss" },
+	));
+	expect(dismissed.state).toBe("dismissed");
+	expect((await resultPromise).outcome).toBe("dismissed");
+	expect(app.counts().releaseCalls).toBe(0);
+	expect(app.counts().closeCalls).toBe(0);
+	expect((await app.service.captureGate(childId, "desk-1017")).ok).toBe(true);
+	expect(app.counts().browserCalls).toBe(0);
+	app.channel.close();
+	app.db.close();
+});
+
+test("a takeover during the capture check refuses the capture", async () => {
+	const app = rig(() => documentUrl, { totpLoaderId: "loader-2" });
+	await submittedManual(app);
+	const bound = app.bound();
+	if (bound === undefined) throw new Error("sign-in guard is missing");
+	const gatePromise = app.service.captureGate(childId, "desk-1017");
+	bound.takeover({
+		origin: "https://evil.example.test",
+		method: "GET",
+		resourceType: "Document",
+		reason: "document is outside the reviewed origin",
+	});
+	const gate = await gatePromise;
+	expect(gate.ok).toBe(false);
+	expect(gate.ok ? "" : gate.reason).toContain("the page tried to leave the signed-in site (https://evil.example.test)");
+	app.channel.close();
+	app.db.close();
+});
+
+test("a same-origin exact-bound failure refuses captures with the lock-shut reason", async () => {
+	const app = rig(() => documentUrl);
+	await submittedManual(app);
+	const bound = app.bound();
+	if (bound === undefined) throw new Error("sign-in guard is missing");
+	bound.takeover({
+		origin: "https://accounts.example.test",
+		method: "GET",
+		resourceType: "Document",
+		reason: "document is outside the exact step bound",
+	});
+	const gate = await app.service.captureGate(childId, "desk-1017");
+	expect(gate.ok).toBe(false);
+	const reason = gate.ok ? "" : gate.reason;
+	expect(reason).toContain("the sign-in lock shut (document is outside the exact step bound)");
+	expect(reason).not.toContain("tried to leave");
+	app.channel.close();
+	app.db.close();
+});
+
 test("operator claim lifts a held lock: release and close once, hold row kept, next captureGate uses a fresh connection", async () => {
 	const app = rig(() => documentUrl);
 	await submittedManual(app);
 	expect(app.counts()).toEqual({ connectCalls: 1, heldConnectCalls: 0, browserCalls: 0, releaseCalls: 0, closeCalls: 0 });
 	await app.service.claimGuard("desk-1017", { kind: "operator" });
 	expect(app.counts().releaseCalls).toBe(1);
+	expect(app.releaseForces).toEqual([true]);
 	expect(app.counts().closeCalls).toBe(1);
 	expect(app.service.heldBrowser("desk-1017")).toBeUndefined();
 	const kept = app.db.query("SELECT COUNT(*) AS n FROM browser_signin_holds WHERE desktop = 'desk-1017'").get() as { n: number };

@@ -346,6 +346,37 @@ test("a held review without exactly one armed page hands over without closing or
 	}
 }, 10_000);
 
+test("a held review with two pages hands over even when one is armed", async () => {
+	const peer = fakeChannel((request, emit) => {
+		if (request.method === "Target.getTargets") {
+			return { targetInfos: [
+				{ targetId: "target-1", type: "page", url: documentUrl },
+				{ targetId: "target-2", type: "page", url: documentUrl },
+			] };
+		}
+		return pageReply(request, emit);
+	});
+	const bound = armRequestBound(peer.channel, { allowedOrigin: origin }, () => {}, [{
+		sessionId: "session-1",
+		targetType: "page",
+		topFrameId: "frame-1",
+		targetId: "target-1",
+	}]);
+	try {
+		await bound.ready;
+		const review = await connectAndReviewSigninPage("fake-container", {
+			connect: () => peer.channel,
+			held: { channel: peer.channel, requestBound: bound },
+		});
+		expect(review).toEqual({ kind: "handover", reason: "browser does not have exactly one page" });
+		expect(peer.closed()).toBe(false);
+		expect(bound.isActive()).toBe(true);
+	} finally {
+		await bound.release();
+		peer.channel.close();
+	}
+}, 10_000);
+
 test("the fallback attach listener catches an attachment emitted inside the attach command", async () => {
 	const peer = fakeChannel(pageReply);
 	const review = await connectAndReviewSigninPage("fake-container", { connect: () => peer.channel });

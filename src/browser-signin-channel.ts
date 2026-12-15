@@ -457,13 +457,13 @@ export async function connectAndReviewSigninPage(
 				if (options.signal?.aborted === true) break;
 				const targets = targetInfoResult.parse(await channel.send("Target.getTargets")).targetInfos
 					.filter((target) => target.type === "page");
-				const armed = targets.flatMap((target) => {
+				if (targets.length > 1) return { kind: "handover", reason: "browser does not have exactly one page" };
+				const target = targets[0];
+				if (target !== undefined) {
 					const sessionId = requestBound.sessionFor(target.targetId);
-					return sessionId === undefined ? [] : [{ sessionId, targetId: target.targetId }];
-				});
-				if (armed.length === 1) picked = armed[0];
-				else if (armed.length > 1) break;
-				else await sleep(10, options.signal);
+					if (sessionId !== undefined) picked = { sessionId, targetId: target.targetId };
+				}
+				if (picked === undefined) await sleep(10, options.signal);
 			}
 			if (picked === undefined) return { kind: "handover", reason: "browser does not have exactly one page" };
 			return await inspectSigninPage(channel, picked.sessionId, requestBound, picked.targetId, options.onTakeover);

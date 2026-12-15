@@ -90,6 +90,17 @@ function readState(name: string): State | null {
 	return stateSchema.parse(JSON.parse(readFileSync(stateFile(name), "utf8")));
 }
 
+export function readInstanceUrl(name: string, scratchRoot: string = SCRATCH): string {
+	if (!/^[a-z0-9][a-z0-9-]{0,40}$/.test(name)) throw new Error(`bad instance name: ${name}`);
+	const path = join(scratchRoot, name, "instance.json");
+	if (!existsSync(path)) throw new Error(`no instance named ${name} at ${path} — start it with: bun run try ${name}`);
+	try {
+		return stateSchema.parse(JSON.parse(readFileSync(path, "utf8"))).url;
+	} catch (error) {
+		throw new Error(`instance ${name} state at ${path} is unreadable: ${error instanceof Error ? error.message : String(error)}`);
+	}
+}
+
 function run(argv: string[], cwd = REPO): string {
 	const result = Bun.spawnSync(argv, { cwd, stdout: "pipe", stderr: "pipe" });
 	if (result.exitCode !== 0) {
@@ -720,6 +731,7 @@ async function main(): Promise<void> {
 	else if (first === "restart") await restart(checkName(second === "--kill" ? "default" : (second ?? "default")), args.includes("--kill"));
 	else if (first === "down") down(checkName(second ?? "default"));
 	else if (first === "list") list();
+	else if (first === "url") process.stdout.write(`${readInstanceUrl(checkName(second ?? "default"))}\n`);
 	else {
 		const realAt = args.indexOf("--real");
 		const positional = realAt === -1 ? args : args.slice(0, realAt);

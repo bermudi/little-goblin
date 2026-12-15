@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isolatedEnv, trustPromptInputs } from "./instance.ts";
+import { tmpDir } from "../../../../src/testkit.ts";
+import { isolatedEnv, readInstanceUrl, trustPromptInputs } from "./instance.ts";
 
 const home = join(tmpdir(), "verify-mailbox-env");
 const source = {
@@ -17,6 +19,26 @@ const flags = {
 	realModel: false,
 	realMailbox: false,
 };
+
+test("readInstanceUrl returns the recorded URL without touching the instance", () => {
+	const scratchRoot = join(tmpDir("verify-instance-url-"), "goblin-verify");
+	const instHome = join(scratchRoot, "inst1");
+	mkdirSync(instHome, { recursive: true });
+	const url = "http://127.0.0.1:46335/app/";
+	writeFileSync(join(instHome, "instance.json"), JSON.stringify({
+		name: "inst1",
+		repo: "/tmp/repo",
+		commit: "abc123",
+		home: instHome,
+		port: 46335,
+		url,
+		goblinPid: 12345,
+		fakePid: 12346,
+	}));
+	expect(readInstanceUrl("inst1", scratchRoot)).toBe(url);
+	expect(() => readInstanceUrl("missing", scratchRoot)).toThrow(/no instance named missing/);
+	expect(() => readInstanceUrl("Bad_Name", scratchRoot)).toThrow(/bad instance name/);
+});
 
 test("real mailbox opt-in passes the session bus variables", () => {
 	const optedIn = { ...flags, realMailbox: true };

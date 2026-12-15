@@ -78,7 +78,7 @@ The copy is private data. Keep its screenshots out of public issues and commits,
 bun run try status <name>
 ```
 
-Read-only. It checks both processes are ours, the home isn't the real one, the checkout path, commit and clean/dirty state still match, and the app and API answer. Run it first whenever something looks off. A checkout mismatch means the instance is stale; the next `try <name>` automatically restarts it.
+Read-only. It checks both processes are ours, the home isn't the real one, the checkout path, commit and clean/dirty state still match, and the app and API answer. Run it first whenever something looks off. A checkout mismatch means the instance is stale; the next `try <name>` automatically restarts it. `bun run try url <name>` is the read-only way to print just the URL (see [Drive](#drive)).
 
 ```sh
 bun run try restart <name> [--kill]
@@ -90,8 +90,15 @@ Stops goblin and starts it again on the same home and data; the fake model keeps
 
 Use `agent-browser` with a session named after the instance. It's headless and has its own profile. See the `agent-browser` skill for the full command list.
 
+Get the URL with the read-only `url` subcommand, never by re-running
+plain `bun run try <name>`: that re-evaluates the mode flags
+(`GOBLIN_TRY_DESKTOPS=1`, `GOBLIN_TRY_TASK_SECRETS=1`, …), and a plain
+re-run against an instance started with them silently replaces it with
+a fresh default-mode home. `try url` only reads the recorded state and
+never recreates or restarts anything.
+
 ```sh
-URL=$(bun run --silent try <name>)
+URL=$(bun run --silent try url <name>)
 ab() { agent-browser --session "verify-<name>" "$@"; }
 HOME_DIR=/tmp/goblin-verify/<name>
 ab set viewport 1280 800

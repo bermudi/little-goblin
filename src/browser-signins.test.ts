@@ -148,10 +148,13 @@ function browserChannel(
 				output?.enqueue(new TextEncoder().encode(`${JSON.stringify({ method: "Page.frameRequestedNavigation", params: { frameId: "frame-1" }, sessionId: "session-1" })}\0`));
 				output?.enqueue(new TextEncoder().encode(`${JSON.stringify({ method: "Page.loadEventFired", params: {}, sessionId: "session-1" })}\0`));
 			}
-			if (request.method === "Input.insertText") {
-				const pending = onInsertText?.(String(params["text"] ?? ""));
+			if (request.method === "Runtime.callFunctionOn" && String(params["functionDeclaration"] ?? "").includes("execCommand")) {
+				const args = params["arguments"];
+				const first = Array.isArray(args) ? args[0] : undefined;
+				const text = first !== null && typeof first === "object" && "value" in first ? String(first.value ?? "") : "";
+				const pending = onInsertText?.(text);
 				if (pending !== undefined) {
-					void pending.then(() => sendResult(request.id, {}));
+					void pending.then(() => sendResult(request.id, reply(request.method, params, url)));
 					return true;
 				}
 			}

@@ -100,6 +100,19 @@ function formTransport(fixture: FormFixture = {}): ReturnType<typeof fakeTranspo
 		if (request.method === "Runtime.callFunctionOn") {
 			const declaration = String(request.params["functionDeclaration"] ?? "");
 			const objectId = String(request.params["objectId"] ?? "");
+			if (declaration.includes("execCommand")) {
+				const nodeId = Number(objectId.replace("node-", ""));
+				if (nodeId !== focusedNodeId) return { result: { value: false } };
+				const args = request.params["arguments"];
+				const first = Array.isArray(args) ? args[0] : undefined;
+				const text = first !== null && typeof first === "object" && "value" in first ? String(first.value ?? "") : "";
+				insertCount++;
+				fieldValues.set(nodeId, text);
+				if (insertCount === 1 && fixture.changeActionAfterFirstInsert !== undefined) {
+					fixture.formAction = fixture.changeActionAfterFirstInsert;
+				}
+				return { result: { value: true } };
+			}
 			if (declaration.includes("dispatchEvent")) {
 				const nodeId = Number(objectId.replace("node-", ""));
 				if (Number.isInteger(nodeId)) fieldValues.set(nodeId, "");
@@ -218,13 +231,8 @@ function formTransport(fixture: FormFixture = {}): ReturnType<typeof fakeTranspo
 			fixture.stealFocusOnSelectAll !== undefined) {
 			focusedNodeId = fixture.stealFocusOnSelectAll;
 		}
-		if (request.method === "Input.insertText") {
-			insertCount++;
-			if (focusedNodeId !== undefined) fieldValues.set(focusedNodeId, String(request.params["text"] ?? ""));
-			if (insertCount === 1 && fixture.changeActionAfterFirstInsert !== undefined) {
-				fixture.formAction = fixture.changeActionAfterFirstInsert;
-			}
-			if (insertCount === 1 && fixture.denyAfterFirstInsert) {
+		if (request.method === "Runtime.callFunctionOn" && String(request.params["functionDeclaration"] ?? "").includes("execCommand")) {
+			if (insertCount === 0 && fixture.denyAfterFirstInsert) {
 				emit({
 					method: "Fetch.requestPaused",
 					sessionId: "page-session",
@@ -312,6 +320,18 @@ async function reviewPage(
 }
 
 const values = { username: "test-user", password: "test-password" };
+
+function credentialInserts(peer: ReturnType<typeof formTransport>): Request[] {
+	return peer.sent.filter((request) => request.method === "Runtime.callFunctionOn" && String(request.params["functionDeclaration"] ?? "").includes("execCommand"));
+}
+
+function insertedTexts(peer: ReturnType<typeof formTransport>): string[] {
+	return credentialInserts(peer).map((request) => {
+		const args = request.params["arguments"];
+		const first = Array.isArray(args) ? args[0] : undefined;
+		return first !== null && typeof first === "object" && "value" in first ? String(first.value ?? "") : "";
+	});
+}
 
 describe("decideRequest", () => {
 	test("denies a top-level document whose URL carries a filled secret", () => {
@@ -528,7 +548,7 @@ describe("BrowserChannel", () => {
 			requestBound: guard,
 		});
 		expect(result.status).toBe("handover");
-		expect(peer.sent.filter((request) => request.method === "Input.insertText")).toHaveLength(0);
+		expect(credentialInserts(peer)).toHaveLength(0);
 		guard.close();
 		channel.close();
 	});
@@ -545,7 +565,7 @@ describe("BrowserChannel", () => {
 			requestBound: guard,
 		});
 		expect(reviewed.status).toBe("handover");
-		expect(peer.sent.filter((request) => request.method === "Input.insertText")).toHaveLength(0);
+		expect(credentialInserts(peer)).toHaveLength(0);
 		guard.close();
 		channel.close();
 	});
@@ -557,7 +577,7 @@ describe("BrowserChannel", () => {
 		const binding = await reviewPage(channel, guard);
 		const result = await fillAndSubmit(channel, "page-session", binding, values);
 		expect(result.status).toBe("handover");
-		expect(peer.sent.filter((request) => request.method === "Input.insertText")).toHaveLength(2);
+		expect(credentialInserts(peer)).toHaveLength(2);
 		expect(peer.sent.filter((request) => request.method === "Input.dispatchKeyEvent" && request.params["key"] === "Enter")).toHaveLength(0);
 		guard.close();
 		channel.close();
@@ -596,7 +616,7 @@ describe("BrowserChannel", () => {
 				requestBound: guard,
 			});
 			expect(result).toEqual({ status: "handover", reason: "the form would send the password in the page address" });
-			expect(peer.sent.filter((request) => request.method === "Input.insertText")).toHaveLength(0);
+			expect(credentialInserts(peer)).toHaveLength(0);
 			expect(peer.sent.filter((request) => request.method === "Runtime.callFunctionOn")).toHaveLength(0);
 			guard.close();
 			channel.close();
@@ -618,7 +638,7 @@ describe("BrowserChannel", () => {
 				requestBound: guard,
 			});
 			expect(result).toEqual({ status: "handover", reason: "the form would send the password in the page address" });
-			expect(peer.sent.filter((request) => request.method === "Input.insertText")).toHaveLength(0);
+			expect(credentialInserts(peer)).toHaveLength(0);
 			guard.close();
 			channel.close();
 		}
@@ -662,7 +682,7 @@ describe("BrowserChannel", () => {
 		const result = await fillAndSubmitOneField(channel, "page-session", reviewed.binding, "482915");
 		expect(result).toEqual({ status: "handover", reason: "the form would send the password in the page address" });
 		expect(peer.fieldValues.get(3) ?? "").toBe("");
-		expect(peer.sent.filter((request) => request.method === "Input.insertText").map((request) => request.params["text"])).toEqual(["482915"]);
+		expect(insertedTexts(peer)).toEqual(["482915"]);
 		guard.close();
 		channel.close();
 	});
@@ -680,7 +700,7 @@ describe("BrowserChannel", () => {
 		const binding = await reviewPage(channel, guard);
 		const result = await fillAndSubmit(channel, "page-session", binding, values);
 		expect(result).toEqual({ status: "submitted" });
-		expect(peer.sent.filter((request) => request.method === "Input.insertText").map((request) => request.params["text"])).toEqual([
+		expect(insertedTexts(peer)).toEqual([
 			values.username,
 			values.password,
 		]);
@@ -705,7 +725,7 @@ describe("BrowserChannel", () => {
 			change(fixture);
 			const result = await fillAndSubmit(channel, "page-session", binding, values);
 			expect(result.status).toBe("handover");
-			expect(peer.sent.filter((request) => request.method === "Input.insertText")).toHaveLength(0);
+			expect(credentialInserts(peer)).toHaveLength(0);
 			guard.close();
 			channel.close();
 		}
@@ -722,7 +742,7 @@ describe("BrowserChannel", () => {
 			const binding = await reviewPage(channel, guard);
 			const result = await fillAndSubmit(channel, "page-session", binding, values);
 			expect(result.status).toBe("handover");
-			expect(peer.sent.filter((request) => request.method === "Input.insertText").map((request) => request.params["text"])).toEqual([
+			expect(insertedTexts(peer)).toEqual([
 				values.username,
 			]);
 			expect(peer.sent.filter((request) => request.method === "Input.dispatchKeyEvent" && request.params["key"] === "Enter")).toHaveLength(0);

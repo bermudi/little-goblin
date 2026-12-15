@@ -6540,6 +6540,64 @@ describe("turn journal", () => {
 	});
 	}
 
+	for (const make of engines) {
+	test(`${engineName(make)}: a stop after the engine finishes but before the reply lands fences the turn (#1141)`, async () => {
+		const store = openStore(tmpDb("goblin-rt-"));
+		const conv = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+		const journal = openTurnJournal(store.db);
+		const script = make();
+		script.script({ kind: "reply", parts: [{ type: "text", text: "late answer" }] });
+		let runtime: Runtime | undefined;
+		let stopResult: boolean | undefined;
+		const lines = await capturedLog(async () => {
+			runtime = new Runtime({
+				engines: script.engines,
+				store,
+				policyOf: () => runtimeFixturePolicy,
+				turnJournal: journal,
+				buildStep: () => script.step(),
+				recordWindow: () => {
+					stopResult = runtime?.stop(conv.id).stopped;
+				},
+			});
+			runtime.mount({ makeTools: () => ({}) });
+			try {
+				const sink = new RecordingSink();
+				runtime.submit(conv, userMessage([{ type: "text", text: "hi" }]), sink);
+				expect(await sink.done).toEqual({ kind: "fenced" });
+				await waitUntil(() => !runtime!.busy(conv.id), "lane drains");
+			} finally {
+				await runtime.shutdown();
+			}
+		});
+		try {
+			expect(stopResult).toBe(true);
+			const history = store.history(conv.id);
+			expect(history.map((m) => m.role)).toEqual(["user", "system"]);
+			const meta = history[1]!.metadata as {
+				unlanded?: { kind?: string; reply?: { type?: string; text?: string }[] };
+			};
+			expect(meta.unlanded?.kind).toBe("aborted");
+			expect(
+				meta.unlanded?.reply?.filter((p) => p.type === "text").map((p) => p.text),
+			).toEqual(["late answer"]);
+			expect(JSON.stringify(history[1])).toContain("late answer");
+			const ids = store.db.query<{ run_id: string }, []>("SELECT run_id FROM turn_runs").all();
+			expect(ids).toHaveLength(1);
+			const run = journal.get(ids[0]!.run_id)!;
+			expect(run.status).toBe("fenced");
+			expect(run.delivery).toBe("undelivered");
+			expect(run.replyLanded).toBe(false);
+			expect(run.replySeq).toBeNull();
+			expect(journal.interrupted()).toEqual([]);
+			expect(lines.find((l) => l.msg === "turn stopped")).toBeDefined();
+			expect(lines.filter((l) => l.msg === "turn completed")).toEqual([]);
+		} finally {
+			store.close();
+		}
+	});
+	}
+
 	test("a journal dispatch write that throws fails the turn — later calls never execute", async () => {
 		const store = openStore(tmpDb("goblin-rt-"));
 		const conv = store.resolve({ kind: "dm", chatId: 1 }, "/w");

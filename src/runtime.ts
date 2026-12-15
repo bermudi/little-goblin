@@ -1641,6 +1641,7 @@ export class Runtime {
 			live,
 			append: (messages, opts) =>
 				store.db.transaction(() => {
+					a.checkAuthority();
 					const seqs = store.append(convId, messages, opts);
 					landedReplySeq = seqs[0] ?? null;
 					record.journaled(() => journal?.noteReplyLanded(seams.auth.runId, landedReplySeq));

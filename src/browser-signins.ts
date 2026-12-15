@@ -759,7 +759,7 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 				await sleep(50);
 				const reviewed = await reviewSigninTotpPage(pending.page);
 				if (reviewed.kind === "reviewed") {
-					if (reviewed.page.loaderId !== row.loader_id) totpPage = reviewed.page;
+					totpPage = reviewed.page;
 				} else if (reviewed.kind === "handover") {
 					ambiguous ??= reviewed.reason;
 				}

@@ -243,11 +243,7 @@ async function clearStorage(channel: BrowserChannel, sessionId: string, origins:
 	return { clean: true };
 }
 
-export async function endSigninSession(
-	channel: BrowserChannel,
-	origins: readonly string[],
-	options: { sessionFor?: (targetId: string) => string | undefined } = {},
-): Promise<SigninCheck> {
+export async function closeOtherPages(channel: BrowserChannel): Promise<{ keep: string; result: SigninCheck }> {
 	const keep = createdTarget.parse(await channel.send("Target.createTarget", { url: "about:blank" })).targetId;
 	const others = async (): Promise<string[]> => targetList.parse(await channel.send("Target.getTargets", {})).targetInfos
 		.filter((target) => target.type === "page" && target.targetId !== keep)
@@ -260,7 +256,20 @@ export async function endSigninSession(
 		await sleep(50);
 		open = await others();
 	}
-	if (open.length > 0) return { clean: false, reason: "a page could not be closed" };
+	if (open.length > 0) return { keep, result: { clean: false, reason: "a page could not be closed" } };
+	return { keep, result: { clean: true } };
+}
+
+export async function endSigninSession(
+	channel: BrowserChannel,
+	origins: readonly string[],
+	options: { sessionFor?: (targetId: string) => string | undefined } = {},
+): Promise<SigninCheck> {
+	const { keep, result } = await closeOtherPages(channel);
+	if (!result.clean) return result;
+	const others = async (): Promise<string[]> => targetList.parse(await channel.send("Target.getTargets", {})).targetInfos
+		.filter((target) => target.type === "page" && target.targetId !== keep)
+		.map((target) => target.targetId);
 	let cleared: SigninCheck;
 	if (options.sessionFor !== undefined) {
 		let sessionId: string | undefined;

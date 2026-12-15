@@ -368,6 +368,7 @@ export function armRequestBound(
 		...(initialBound.secrets === undefined ? {} : { secrets: [...initialBound.secrets] }),
 	};
 	let active = true;
+	let channelClosed = false;
 	const armedTargets = new Map<string, { targetType: string; topFrameId?: string; targetId?: string }>();
 	const attachedSessions = new Set<string>();
 	const attachedPages = new Map<string, string>();
@@ -440,6 +441,7 @@ export function armRequestBound(
 	};
 	const unsubscribe = channel.onEvent((event) => {
 		if (event.method === "channel.closed") {
+			channelClosed = true;
 			disarm({ origin: "unknown", method: "", resourceType: "", reason: "browser channel dropped" });
 			return;
 		}
@@ -646,8 +648,10 @@ export function armRequestBound(
 		async release(options?: { force?: boolean }) {
 			releasing = true;
 			if (options?.force === true) {
+				let complete = !channelClosed;
 				const step = async (send: () => Promise<unknown>): Promise<void> => {
-					await within(send().catch(() => undefined), 2_000);
+					const settled = await within(send().then(() => true, () => false), 2_000);
+					if (settled.kind !== "settled" || settled.value !== true) complete = false;
 				};
 				const pages = [...armedTargets].filter(([, target]) => target.targetType === "page").map(([sessionId]) => sessionId);
 				const unarmedPages = [...attachedPages].filter(([sessionId]) => !pages.includes(sessionId));
@@ -664,7 +668,8 @@ export function armRequestBound(
 				active = false;
 				bound = { exact: [] };
 				decisionListeners.clear();
-				return true;
+				if (!complete) log.warn("browser guard force release could not detach every session", { pages: pages.length });
+				return complete;
 			}
 			const deniedBefore = takeoverReported;
 			const startEvents = navigationEvents;

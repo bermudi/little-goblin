@@ -676,6 +676,30 @@ describe("BrowserChannel", () => {
 		channel.close();
 	});
 
+	test("force release returns false when a detach step rejects", async () => {
+		const peer = fakeTransport((request) => request.method === "Target.detachFromTarget" ? { __error: "detach failed" } : {});
+		const channel = new BrowserChannel(peer);
+		const guard = armRequestBound(channel, { allowedOrigin: origin }, () => {}, [
+			{ sessionId: "session-1", targetType: "page", topFrameId: "frame-1", targetId: "target-1" },
+		]);
+		expect(await guard.release({ force: true })).toBe(false);
+		expect(peer.sent.some((request) => request.method === "Target.detachFromTarget" && request.params["sessionId"] === "session-1")).toBe(true);
+		channel.close();
+	});
+
+	test("force release returns false when the channel already dropped", async () => {
+		const peer = fakeTransport();
+		const channel = new BrowserChannel(peer);
+		const guard = armRequestBound(channel, { allowedOrigin: origin }, () => {}, [
+			{ sessionId: "session-1", targetType: "page", topFrameId: "frame-1", targetId: "target-1" },
+		]);
+		await guard.ready;
+		channel.close();
+		await Bun.sleep(0);
+		await Bun.sleep(0);
+		expect(await guard.release({ force: true })).toBe(false);
+	});
+
 	test("launch on a held guard refuses a cross-origin url before any command and navigates same-origin on it", async () => {
 		const url = `${origin}/launched`;
 		const peer = fakeTransport((request) => {

@@ -98,7 +98,7 @@ export function resolveSkillRef(
 	}
 	let body: string;
 	try {
-		body = readFileSync(ref.path, "utf8");
+		body = readFileSync(skillPath, "utf8");
 	} catch (err) {
 		if ((err as NodeJS.ErrnoException).code === "ENOENT") {
 			log.warn("temp skill body unavailable — cached copy gone", {

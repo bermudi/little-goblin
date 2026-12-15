@@ -610,10 +610,13 @@ describe("resolveSkillRef (real fs)", () => {
 		const dotted = { url, path: `${join(digestDir, "demo")}/./SKILL.md` };
 		const dotdot = { url, path: `${join(digestDir, "demo")}/../demo/SKILL.md` };
 		expect(resolveSkillRef(dotted)).toEqual(resolveSkillRef(canonical));
+		const absentDir = { url, path: `${join(digestDir, "demo")}/absent/../SKILL.md` };
 		expect(resolveSkillRef(dotdot)).toEqual(resolveSkillRef(canonical));
+		expect(resolveSkillRef(absentDir)).toEqual(resolveSkillRef(canonical));
 		rmSync(join(digestDir, "skill.json"));
 		expect(resolveSkillRef(dotted)).toEqual({ name: "demo", body: null });
 		expect(resolveSkillRef(dotdot)).toEqual({ name: "demo", body: null });
+		expect(resolveSkillRef(absentDir)).toEqual({ name: "demo", body: null });
 	});
 
 	test("a corrupt descriptor keeps the skill name from its path — the turn survives", async () => {

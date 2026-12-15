@@ -279,12 +279,12 @@ export async function handleApprovalsRoute(
 		if (bound !== null) {
 			if (bound.tool === "public_lookup") {
 				const args = parsePublicLookupArgs(bound.args);
-				if (
-					parsed.data.key === undefined ||
+				const keyBound = parsed.data.key !== undefined && bound.key !== null && parsed.data.key === bound.key;
+				if (!args.ok) {
+					if (parsed.data.action !== "decline" || !keyBound) return mismatch();
+				} else if (
 					parsed.data.brief === undefined ||
-					bound.key === null ||
-					parsed.data.key !== bound.key ||
-					!args.ok ||
+					!keyBound ||
 					args.brief !== parsed.data.brief
 				) return mismatch();
 			} else if (

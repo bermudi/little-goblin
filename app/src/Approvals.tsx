@@ -148,7 +148,7 @@ export function ActionApprovalCard({ token, request, onDone, onSettled }: {
 			<h3>Public lookup{settled ? ` · ${outcomeText ?? "settled"}` : ""}</h3>
 			<p role="status" aria-live="polite" className="sr-only">{settled ? outcomeText ?? "" : ""}</p>
 			<pre className="public-brief" dir="ltr" aria-label="Public lookup brief">{brief}</pre>
-			<p>Only this text goes to public web search and pages. The helper sees nothing else from this chat and can't send, spend or act. Its sourced findings come back here.</p>
+			<p>Only this brief is shared with a separate lookup. It can run multiple public searches and read pages, and its sourced findings come back to this chat. It sees nothing else from this chat and can't send, spend or act.</p>
 			{!settled && <div className="approval-actions">
 				<button type="button" disabled={busy} onClick={() => void decide("approve")}>Approve lookup</button>
 				<button type="button" className="danger" disabled={busy} onClick={() => void decide("decline")}>Decline</button>

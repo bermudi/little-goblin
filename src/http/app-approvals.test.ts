@@ -375,6 +375,43 @@ describe("keyed action decisions", () => {
 		}
 	});
 
+	test("a malformed public brief can be declined with its key but never approved", async () => {
+		const spawnCalls: unknown[][] = [];
+		const writeCalls: unknown[][] = [];
+		const h = keyedHarness(spawnCalls, writeCalls);
+		try {
+			const chat = h.store.resolve(appAddress("keyed-malformed"), paths.workspace());
+			const malformed = h.action.file({
+				conversationId: chat.id,
+				runId: "run-keyed",
+				toolCallId: "call-malformed",
+				epoch: chat.epoch,
+				tool: "public_lookup",
+				args: { brief: "bad\u202e", extra: "hidden" },
+				target: null,
+				origins: [],
+			});
+			const wrongKeyDecline = await post(h, malformed.id, {
+				action: "decline",
+				key: "22222222-2222-4222-8222-222222222222",
+			});
+			expect(wrongKeyDecline.status).toBe(409);
+			expect(await wrongKeyDecline.json()).toEqual({ status: "mismatch" });
+			expect(h.action.get(malformed.id)?.state).toBe("pending");
+			const approve = await post(h, malformed.id, { action: "approve", key: malformed.key });
+			expect(approve.status).toBe(409);
+			expect(await approve.json()).toEqual({ status: "mismatch" });
+			expect(h.action.get(malformed.id)?.state).toBe("pending");
+			const decline = await post(h, malformed.id, { action: "decline", key: malformed.key });
+			expect(await decline.json()).toEqual({ status: "declined" });
+			expect(h.action.get(malformed.id)?.state).toBe("declined");
+			expect(spawnCalls).toEqual([]);
+			expect(writeCalls).toEqual([]);
+		} finally {
+			await cleanup(h);
+		}
+	});
+
 	test("a non-public request with no key still approves as before; a wrong key mismatches", async () => {
 		const spawnCalls: unknown[][] = [];
 		const writeCalls: unknown[][] = [];

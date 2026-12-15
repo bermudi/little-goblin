@@ -69,15 +69,15 @@ function check(
 	if (allowNewline && chars.length > 0 && value.split("\n").length > PUBLIC_BRIEF_MAX_LINES) {
 		return { ok: false, reason: `${label} has more than ${PUBLIC_BRIEF_MAX_LINES} lines` };
 	}
-	const first = chars[0]!;
-	const last = chars[chars.length - 1]!;
+	const first = chars[0];
+	const last = chars[chars.length - 1];
+	if (first === undefined || last === undefined) return { ok: false, reason: `${label} is empty` };
 	if (/\s/u.test(first)) return { ok: false, reason: `${label} has leading whitespace` };
 	if (/\s/u.test(last)) return { ok: false, reason: `${label} has trailing whitespace` };
 	let previous: string | null = null;
 	let hasLetterOrDigit = false;
 	const wordScripts = new Set<RegExp>();
-	for (let i = 0; i < chars.length; i++) {
-		const char = chars[i]!;
+	for (const [i, char] of chars.entries()) {
 		const cp = char.codePointAt(0) ?? 0;
 		if (LETTER_OR_DIGIT.test(char)) hasLetterOrDigit = true;
 		if (isRejectedCodePoint(cp)) {

@@ -444,7 +444,7 @@ test("a public lookup card shows the brief first and posts one keyed approval", 
 	expect(container.querySelector("h3")?.textContent).toBe("Public lookup");
 	expect(container.querySelector("pre.public-brief")?.textContent).toBe(brief);
 	expect(container.querySelector("pre.public-brief")?.getAttribute("aria-label")).toBe("Public lookup brief");
-	expect(container.textContent).toContain("Only this text goes to public web search and pages. The helper sees nothing else from this chat and can't send, spend or act. Its sourced findings come back here.");
+	expect(container.textContent).toContain("Only this brief is shared with a separate lookup. It can run multiple public searches and read pages, and its sourced findings come back to this chat. It sees nothing else from this chat and can't send, spend or act.");
 	expect(container.textContent).not.toContain("Non-ASCII");
 	expect(container.textContent).not.toContain("characters):");
 	const briefAt = container.textContent!.indexOf(brief);

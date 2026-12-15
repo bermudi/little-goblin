@@ -13,6 +13,7 @@ import { makeTitleFor } from "./agent/title.ts";
 import { checkBootMedia, makeTranscriber } from "./agent/transcribe.ts";
 import { makeSpeaker } from "./agent/tts.ts";
 import { makeTurnTools as makeTurnToolsFactory } from "./agent/turn-tools.ts";
+import { makePublicWebTools } from "./agent/tools/public-web.ts";
 import { openSources } from "./sources.ts";
 import { makeVisionDepsFor } from "./agent/vision.ts";
 import { makeAppMailLane, noticeMessage, presentProgramApproval } from "./app-approvals.ts";
@@ -657,6 +658,12 @@ async function boot() {
 		sandboxes,
 		desktops,
 		agents: agentChildren,
+		publicLookup: {
+			spawnPublic: (parent, brief) => agentChildren.spawnPublic(parent, brief),
+			actionRequest: (id) => actionRequests.get(id),
+			epochOf: (id) => store.epochOf(id),
+		},
+		publicWebTools: () => makePublicWebTools({ configRef, auth }),
 		filterGuests: filterGuestTools,
 		noteSkillRead: (abs) => {
 			const name = skillUnderPath([paths.skills()], abs);

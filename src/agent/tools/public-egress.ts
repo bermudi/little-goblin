@@ -130,7 +130,10 @@ function parseIpv4(ip: string): [number, number, number, number] | null {
 		if (value > 255) return null;
 		out.push(value);
 	}
-	return [out[0]!, out[1]!, out[2]!, out[3]!];
+	if (out.length !== 4) return null;
+	const [a, b, c, d] = out;
+	if (a === undefined || b === undefined || c === undefined || d === undefined) return null;
+	return [a, b, c, d];
 }
 
 function isPublicIpv4(parts: [number, number, number, number]): boolean {
@@ -179,13 +182,18 @@ function parseIpv6(ip: string): number[] | null {
 	};
 	const tail = embedded === null ? [] : embedded;
 	if (halves.length === 1) {
-		const groups = parseSide(halves[0]!);
+		const onlyHalf = halves[0];
+		if (onlyHalf === undefined) return null;
+		const groups = parseSide(onlyHalf);
 		if (groups === null) return null;
 		const all = [...groups, ...tail];
 		return all.length === 8 ? all : null;
 	}
-	const left = parseSide(halves[0]!);
-	const right = parseSide(halves[1]!);
+	const leftHalf = halves[0];
+	const rightHalf = halves[1];
+	if (leftHalf === undefined || rightHalf === undefined) return null;
+	const left = parseSide(leftHalf);
+	const right = parseSide(rightHalf);
 	if (left === null || right === null) return null;
 	const present = left.length + right.length + tail.length;
 	if (present > 7) return null;
@@ -436,7 +444,10 @@ export async function guardedGet(raw: string, deps: PublicEgressDeps, signal?: A
 				addresses: addresses.map((row) => row.address),
 			});
 		}
-		const pinned = addresses[0]!;
+		const pinned = addresses[0];
+		if (pinned === undefined) {
+			return refused("blocked-address", `${url.hostname} resolved to no addresses`, { host: url.hostname });
+		}
 		if (isAborted(callerSignal)) return refused("cancelled", "the lookup was cancelled", { host: url.hostname });
 		using hopLimit = deadline(Math.min(hopTimeoutMs, Math.max(1, totalTimeoutMs - (performance.now() - started))), combineSignals([total.signal, callerSignal]));
 		const hop: PinnedHop = {

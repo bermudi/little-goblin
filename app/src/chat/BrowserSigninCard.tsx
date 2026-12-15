@@ -23,6 +23,7 @@ export function BrowserSigninCard({
 	const [saveToPass, setSaveToPass] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	const [loadError, setLoadError] = useState<string | null>(null);
 	const usernameInput = useRef<HTMLInputElement>(null);
 	const passwordInput = useRef<HTMLInputElement>(null);
 	const update = live.data?.updates.find((item) =>
@@ -37,12 +38,15 @@ export function BrowserSigninCard({
 		void getBrowserSignin(token, parentConversationId, childConversationId, controller.signal).then(
 			(result) => {
 				if (controller.signal.aborted) return;
+				setLoadError(null);
 				setCard(result);
 			},
 			(err: unknown) => {
 				if (controller.signal.aborted) return;
-				if (err instanceof ApiError && err.status === 404) setCard(null);
-				else setError("Couldn't load the private sign-in card.");
+				if (err instanceof ApiError && err.status === 404) {
+					setLoadError(null);
+					setCard(null);
+				} else setLoadError("Couldn't load the private sign-in card.");
 			},
 		);
 		return () => controller.abort();
@@ -81,10 +85,10 @@ export function BrowserSigninCard({
 	};
 
 	if (card === null) {
-		if (error === null) return null;
+		if (loadError === null) return null;
 		return (
 			<section className="ask-card browser-signin-card" role="group" aria-label="Private browser sign-in">
-				<p className="ask-error" role="alert">{error}</p>
+				<p className="ask-error" role="alert">{loadError}</p>
 			</section>
 		);
 	}

@@ -258,6 +258,26 @@ test("a non-404 failure on the first fetch shows the load error", async () => {
 	expect(container.querySelector('[role="alert"]')?.textContent).toContain("Couldn't load the private sign-in card.");
 });
 
+test("a later successful load clears the first-load error", async () => {
+	let failing = true;
+	serve((call) => {
+		if (call.url.startsWith("/api/app/browser-signins/")) {
+			return failing
+				? Response.json({ error: "desktop browser unavailable" }, { status: 500 })
+				: Response.json(card());
+		}
+		return Response.json({});
+	}, []);
+	const store = await mount(renderSignin());
+	await settle(() => container.querySelector('[role="alert"]') !== null);
+	failing = false;
+	await act(async () => {
+		store.update("browser-signins", () => ({ updates: [update("open", "v1")] }));
+	});
+	await settle(() => container.querySelector(".browser-signin-card button") !== null);
+	expect(container.querySelector('[role="alert"]')).toBeNull();
+});
+
 test("a 404 on the first fetch renders neither the card nor an error", async () => {
 	const calls = serve(() => Response.json({ error: "Sign-in request not found." }, { status: 404 }));
 	await mount(renderSignin());

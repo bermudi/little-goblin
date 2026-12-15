@@ -30,3 +30,82 @@ The test evidence is written to `/tmp/sidekick-1017/live-evidence/vectors.json`.
 - Off-loopback connections and routes remain zero.
 
 The browser channel does not attempt to block script or subresource traffic. A denial that reaches B as a top-frame document is a failure. Iframe and other subresource requests reaching B are expected.
+
+## Throwaway desktop check
+
+The contained runner above stays the proof for the browser channel. For
+the app-level path, drive a throwaway instance with an isolated desktop
+container from the verify image (never host Chromium, the live service,
+Telegram, real Proton Pass or a real site). Image, session, lease expiry
+and cleanup are in [desktops.md](desktops.md).
+
+Start with both fixtures:
+
+```sh
+GOBLIN_TRY_DESKTOPS=1 GOBLIN_TRY_TASK_SECRETS=1 setsid bun run try <name>
+```
+
+Set `desktops.image` to the verify tag and restart per
+[desktops.md](desktops.md#image). `GOBLIN_TRY_TASK_SECRETS=1` seeds
+`taskSecretVaultShareId: "verify-share-1011"` and `fake-task-bin/pass-cli`.
+Replace that link with the login fake after the instance is up:
+
+```sh
+HOME_DIR=/tmp/goblin-verify/<name>
+ln -sfn "$PWD/.agents/skills/verify-goblin/scripts/fake-pass-logins.ts" \
+  "$HOME_DIR/fake-task-bin/pass-cli"
+```
+
+Write `$HOME_DIR/state/fake-pass-items.json` — `{share_id, id, title,
+username, password, urls, has_totp, totp?}` entries on share
+`verify-share-1011`, throwaway values, `urls` matching the loopback page.
+`state/fake-pass-mode` with `list-fail` or `create-fail` makes that call
+exit nonzero (empty is normal). The fake logs argv to
+`state/fake-pass-argv.log` and created logins to
+`state/fake-pass-created.jsonl`. A fresh `try` reseeds the link;
+`try restart` keeps it.
+
+Run a loopback HTTP fixture with throwaway credentials and open its login
+page on the desktop:
+
+```sh
+bun .agents/skills/verify-goblin/scripts/desktop-page.ts <desktop> http://127.0.0.1:<port>/login
+```
+
+In a new side chat, send:
+
+```text
+[tool agent {"action":"spawn","type":"computer","desktop":"<desktop>","background":true,"task":"[tool request_login {}]"}]
+```
+
+The built-in fake model runs `request_login` once and the child settles
+with its result. For `submitted` + inspect, a delayed settle, a parallel
+`request_login` or an inspect after handover, use the scripted proxy.
+To catch a card that settles almost at once, first install a
+`MutationObserver` in the chat that records the states it sees.
+
+### Model steps
+
+```sh
+setsid bun .agents/skills/verify-goblin/scripts/login-model-proxy.ts \
+  "$HOME_DIR/login-proxy-port" \
+  "http://127.0.0.1:$(cat "$HOME_DIR/fake-port")/v1" \
+  "$HOME_DIR/model-bodies.jsonl" "$HOME_DIR/proxy-mode" &
+```
+
+Point `providers.fake.baseUrl` in the throwaway `goblin.json5` at
+`http://127.0.0.1:$(cat "$HOME_DIR/login-proxy-port")/v1`, then
+`bun run try restart <name>`. Write a mode to `$HOME_DIR/proxy-mode`
+(empty is the normal flow):
+
+| Mode | Child step after `request_login` |
+| --- | --- |
+| empty | If `submitted`, wait 8 s, call `inspect`, then report. A terminal outcome reports without `inspect`. |
+| `slow-settle` | Same, then wait 8 s after `inspect` before the final report. |
+| `inspect-terminal` | Call `inspect` 8 s after any outcome, including `handover` or `dismissed`. |
+| `double-login` | The first child call returns two parallel `request_login` calls. |
+
+The proxy matches only computer-child requests whose task contains
+`[tool request_login`; every other model request goes to the fake model.
+Stop the proxy with its PID; `try down` stops only goblin and the fake
+model.

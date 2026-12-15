@@ -28,6 +28,7 @@ Each instance gets:
 - Its own `GOBLIN_HOME` and `HOME` under `/tmp/goblin-verify/<name>`, created empty.
 - A free loopback port.
 - A scripted fake model that replies `verify-reply: <last user message>`. A marker in the message makes it do more, with the real tools: `[agent <task>]` starts a subagent, `[delegate <harness> <cwd> <task>]` a delegation, `[post <text>]` a post, `[ask <question>|<option>|<option>]` opens a question (omit options for a free-text answer), `[ask-close <id>]` closes a question, `[slow]` a 16 s reply, `[hold]` keeps a turn busy until Stop, and `[tool <name> <json>]` calls any tool with those exact arguments and replies with its result, cut at 2000 characters. `[handover <bot>|<body>]` sends the body to the named bot. The body can contain complete `[tool <name> <json>]` markers for the receiving bot to run; each one is read whole, so brackets in its JSON do not close the handover. Anywhere else in the body, the first `]` closes it. Read `scripts/fake-model.ts` for all of them before you say that something cannot be driven.
+- Its seeded prompt inputs (`SOUL.md`, `AGENTS.md`, `USER.md`, workspace skills) are trusted at creation. Editing one or adding a skill makes that input untrusted; trust the new version under Settings → Prompt review. An untrusted input marks a new chat, and actions such as spawning a computer child are refused there.
 - A minimal environment. The checkout's `.env` is not loaded.
 - Telegram, TTS, memory, delegation and mail off.
 
@@ -105,7 +106,8 @@ Use `aria-label`s and accessible names, not coordinates. `ab snapshot -i` lists 
 
 [features/README.md](features/README.md) lists how to reach and drive each feature.
 The [Rolling chat journey](features/rolling.md) shows how to continue a roll
-or start a new subject with `[new topic]`.
+or start a new subject with `[new topic]`. Computer children on an isolated
+desktop are in [features/desktops.md](features/desktops.md).
 
 The database is at `/tmp/goblin-verify/<name>/state/goblin.sqlite`. Open it with `sqlite3 -readonly`. Logs are `state/goblin.log` and `goblin.stderr` in the same home, and `fake-model.log` lists every request the model got.
 
@@ -150,7 +152,7 @@ bun run try down <name>
 bun run try list        # nothing of yours should still say "running"
 ```
 
-`down` stops only the processes it started and moves the instance's scratch home to the trash. Evidence stays. Clean up after failed runs too, unless you're leaving the instance for the operator.
+`down` stops only the processes it started and moves the instance's scratch home to the trash. Evidence stays. Clean up after failed runs too, unless you're leaving the instance for the operator. A desktop container and a verify image you built are not removed by `down`; remove them as [features/desktops.md](features/desktops.md#cleanup) says.
 
 If `try` reports stale state, `down` clears it. If boot fails, the error shows the scratch path and stderr.
 

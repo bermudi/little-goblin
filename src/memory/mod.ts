@@ -133,9 +133,18 @@ function tailChars(text: string, n: number): string {
 	return text.slice(/[\uDC00-\uDFFF]/.test(text.charAt(start)) ? start + 1 : start);
 }
 
+function hasWords(message: Message): boolean {
+	return message.parts.some((part) => {
+		if (part.type === "text") return typeof part.text === "string" && part.text.trim() !== "";
+		if (part.type !== "data-attachment" || !isObject(part.data)) return false;
+		return typeof part.data.transcript === "string" && part.data.transcript.trim() !== "";
+	});
+}
+
 export function buildRecallQuery(history: Message[]): string {
 	const last = history.at(-1);
 	if (last === undefined || (last.role !== "user" && last.role !== "assistant")) return "";
+	if (!hasWords(last)) return "";
 	const current = screenMemoryText(messageText(last), "recall-query-source");
 	const query =
 		current.length <= MAX_QUERY_CHARS

@@ -653,6 +653,19 @@ describe("attachment transcripts in retention text", () => {
 		expect(messageText(photo)).toBe("");
 		expect(buildRecallQuery([photo])).toBe("");
 		expect(buildRecallQuery([asst("a1", "The deadline is Friday"), photo])).toBe("");
+		const inlinePhoto: Message = {
+			id: "u3",
+			role: "user",
+			parts: [
+				{
+					type: "data-attachment",
+					data: { path: "/w/attachments/img.png", filename: "photo-only.png", mediaType: "image/png", size: 42, inline: true },
+				},
+			],
+		};
+		expect(buildRecallQuery([inlinePhoto])).toBe("");
+		const captioned: Message = { ...inlinePhoto, parts: [...inlinePhoto.parts, { type: "text", text: " what is this?" }] };
+		expect(buildRecallQuery([captioned])).toContain("what is this?");
 	});
 });
 

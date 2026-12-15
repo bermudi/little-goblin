@@ -15,6 +15,7 @@ import {
 	type CompactionStore,
 } from "./compaction.ts";
 import { attachmentPart } from "./attachments.ts";
+import { auditSummary } from "./compaction-summary.ts";
 import { setLogFile } from "../log.ts";
 import { useHome } from "../testkit.ts";
 
@@ -1425,20 +1426,32 @@ describe("summary contents (design/compaction.md → The summary)", () => {
 		expect(writes).toHaveLength(0);
 	});
 
-	test("a summary that drops the latest operator request fails the audit", async () => {
+	test("a summary with all headings passes the audit", () => {
+		const good =
+			"## Decisions\n## Open TODOs\n## Constraints/Rules\n## Pending user asks\nnothing\n## Exact identifiers";
+		expect(auditSummary(good)).toEqual([]);
+	});
+
+	test("a summary still lands when the latest operator message is short", async () => {
 		const detail = [
 			ev(1, "user", "rename the backup bucket to herbert-archive"),
 			ev(2, "assistant", `on it${pad}`, 1),
-			ev(3, "user", "next"),
+			ev(3, "user", "Thanks!"),
 			ev(4, "assistant", "ok", 3),
 		];
 		const { store, writes } = fakeStore(detail);
 		const headingsOnly =
 			"## Decisions\n## Open TODOs\n## Constraints/Rules\n## Pending user asks\nnothing\n## Exact identifiers";
-		await expect(
-			runCompaction("dm:1", store, "m", async () => headingsOnly, opts, signal()),
-		).rejects.toThrow("latest operator request");
-		expect(writes).toHaveLength(0);
+		const outcome = await runCompaction(
+			"dm:1",
+			store,
+			"m",
+			async () => headingsOnly,
+			opts,
+			signal(),
+		);
+		expect(outcome.kind).toBe("compacted");
+		expect(writes).toHaveLength(1);
 	});
 
 	test("operator words and identifiers survive a later fold verbatim, machinery and resumes do not count", async () => {

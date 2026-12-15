@@ -478,8 +478,15 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 			const access = sources.accessOf(conv.id);
 			if (access.kind === "public") {
 				if (!grants.release(conv.id, nowIso())) {
+					grants.revoke(conv.id, nowIso());
 					pendingTurns.set(conv.id, Math.max(0, (pendingTurns.get(conv.id) ?? 1) - 1));
-					settle(child.conversationId, "failed", "public grant is not runnable");
+					qSettle.run("stopped", nowIso(), conv.id);
+					const stopped = get(conv.id)!;
+					log.warn("public child not started — parent stopped, reset or deleted, or grant revoked", {
+						child: conv.id,
+						parent: stopped.parentConversationId,
+					});
+					resolveWaiters(stopped, null);
 					return;
 				}
 				const briefSeq = access.briefSeq;
@@ -654,6 +661,10 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 					`cannot spawn a public lookup from ${parent.id}: no model selection (the parent turn captured none)`,
 				);
 			}
+			const currentParent = store.get(parent.id);
+			if (currentParent === null || currentParent.epoch !== parent.epoch) {
+				throw new Error(`cannot spawn a public lookup from ${parent.id}: parent changed since approval`);
+			}
 			const createdAt = nowIso();
 			let childId = "";
 			store.db.transaction(() => {
@@ -677,16 +688,17 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 					createdAt,
 					null,
 				);
+				const seq = store.append(child.id, [userMessage([{ type: "text", text: brief }])])[0]!;
 				grants.insert({
 					conversationId: child.id,
 					parentConversationId: parent.id,
 					brief,
+					briefSeq: seq,
+					parentEpoch: parent.epoch,
 					createdAt,
 				});
-				sources.markConversation(childId, ["public-brief", ...sources.originsOf(parent.id)]);
+				sources.markConversation(child.id, ["public-brief", ...sources.originsOf(parent.id)]);
 			})();
-			const seq = store.append(childId, [userMessage([{ type: "text", text: brief }])])[0]!;
-			grants.setBriefSeq(childId, seq);
 			const row = get(childId)!;
 			const max = deps.maxRunning();
 			const queued = runningCount() >= max;

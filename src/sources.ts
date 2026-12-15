@@ -48,11 +48,29 @@ export function ensureSourcesSchema(db: Database): void {
 			parent_conversation_id TEXT,
 			brief_sha256 TEXT NOT NULL,
 			brief_seq INTEGER,
+			parent_epoch INTEGER NOT NULL,
 			created_at TEXT NOT NULL,
 			released_at TEXT,
 			admitted_at TEXT,
 			revoked_at TEXT
 		)
+	`);
+	const grantCols = new Set(
+		db.query<{ name: string }, []>("PRAGMA table_info(public_grants)")
+			.all()
+			.map((c) => c.name),
+	);
+	if (!grantCols.has("parent_epoch")) {
+		db.run("ALTER TABLE public_grants ADD COLUMN parent_epoch INTEGER NOT NULL DEFAULT 0");
+	}
+	db.run(`
+		CREATE TRIGGER IF NOT EXISTS public_grants_revoke_on_delete
+		AFTER DELETE ON conversations
+		BEGIN
+			UPDATE public_grants
+			SET revoked_at = COALESCE(revoked_at, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+			WHERE conversation_id = OLD.id OR parent_conversation_id = OLD.id;
+		END
 	`);
 }
 
@@ -72,9 +90,10 @@ export interface PublicGrantWriter {
 		conversationId: string;
 		parentConversationId: string;
 		brief: string;
+		briefSeq: number;
+		parentEpoch: number;
 		createdAt: string;
 	}): void;
-	setBriefSeq(conversationId: string, seq: number): void;
 	release(conversationId: string, at: string): boolean;
 	revoke(conversationId: string, at: string): void;
 }
@@ -82,15 +101,13 @@ export interface PublicGrantWriter {
 export function openPublicGrantWriter(db: Database): PublicGrantWriter {
 	ensureSourcesSchema(db);
 	const insertGrant = db.query(
-		`INSERT INTO public_grants (conversation_id, parent_conversation_id, brief_sha256, created_at)
-		 VALUES (?, ?, ?, ?)`,
-	);
-	const setSeq = db.query(
-		"UPDATE public_grants SET brief_seq = ? WHERE conversation_id = ?",
+		`INSERT INTO public_grants (conversation_id, parent_conversation_id, brief_sha256, brief_seq, parent_epoch, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?)`,
 	);
 	const releaseGrant = db.query(
 		`UPDATE public_grants SET released_at = ?
-		 WHERE conversation_id = ? AND released_at IS NULL AND revoked_at IS NULL AND brief_seq IS NOT NULL`,
+		 WHERE conversation_id = ? AND released_at IS NULL AND revoked_at IS NULL AND brief_seq IS NOT NULL
+		 AND parent_epoch = (SELECT epoch FROM conversations WHERE id = public_grants.parent_conversation_id)`,
 	);
 	const revokeGrant = db.query(
 		"UPDATE public_grants SET revoked_at = COALESCE(revoked_at, ?) WHERE conversation_id = ?",
@@ -98,16 +115,20 @@ export function openPublicGrantWriter(db: Database): PublicGrantWriter {
 	return {
 		insert(input) {
 			const digest = sha256(input.brief);
-			insertGrant.run(input.conversationId, input.parentConversationId, digest, input.createdAt);
+			insertGrant.run(
+				input.conversationId,
+				input.parentConversationId,
+				digest,
+				input.briefSeq,
+				input.parentEpoch,
+				input.createdAt,
+			);
 			log.info("public grant inserted", {
 				conversation: input.conversationId,
 				parent: input.parentConversationId,
 				briefSha256: digest.slice(0, 12),
+				briefSeq: input.briefSeq,
 			});
-		},
-		setBriefSeq(conversationId, seq) {
-			setSeq.run(seq, conversationId);
-			log.info("public grant brief sequenced", { conversation: conversationId, briefSeq: seq });
 		},
 		release(conversationId, at) {
 			const result = releaseGrant.run(at, conversationId);

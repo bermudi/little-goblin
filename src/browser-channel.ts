@@ -373,6 +373,8 @@ export function armRequestBound(
 	const attachedSessions = new Set<string>();
 	const attachedPages = new Map<string, string>();
 	let releasing = false;
+	let collectingLateCleanups = false;
+	let lateReleaseCleanups: Array<Promise<unknown>> = [];
 	const pendingNavigations = new Set<string>();
 	let navigationEvents = 0;
 	const detachedTarget = z.object({ sessionId: z.string().min(1) }).passthrough();
@@ -472,7 +474,15 @@ export function armRequestBound(
 				const command = targetInfo.type === "page" && targetInfo.targetId !== undefined
 					? channel.send("Target.closeTarget", { targetId: targetInfo.targetId })
 					: channel.send("Target.detachFromTarget", { sessionId });
-				void command.catch(() => log.warn("browser target attached during release could not be closed", { type: targetInfo.type }));
+				const tracked: Promise<unknown> = command.then(
+					() => undefined,
+					(error: unknown) => {
+						log.warn("browser target attached during release could not be closed", { type: targetInfo.type });
+						throw error;
+					},
+				);
+				if (collectingLateCleanups) lateReleaseCleanups.push(tracked);
+				else void tracked.catch(() => undefined);
 				return;
 			}
 			attachedSessions.add(sessionId);
@@ -650,6 +660,8 @@ export function armRequestBound(
 			releasing = true;
 			if (options?.force === true) {
 				let complete = !channelClosed;
+				collectingLateCleanups = true;
+				lateReleaseCleanups = [];
 				const step = async (send: () => Promise<unknown>): Promise<void> => {
 					const settled = await within(send().then(() => true, () => false), 2_000);
 					if (settled.kind !== "settled" || settled.value !== true) complete = false;
@@ -665,6 +677,13 @@ export function armRequestBound(
 					...pages.map((sessionId) => step(() => channel.send("Target.detachFromTarget", { sessionId }))),
 					step(() => channel.send("Target.setAutoAttach", { autoAttach: false, waitForDebuggerOnStart: false, flatten: true })),
 				]);
+				while (lateReleaseCleanups.length > 0) {
+					const batch = lateReleaseCleanups;
+					lateReleaseCleanups = [];
+					const settled = await within(Promise.allSettled(batch), 2_000);
+					if (settled.kind !== "settled" || settled.value.some((result) => result.status === "rejected")) complete = false;
+				}
+				collectingLateCleanups = false;
 				unsubscribe();
 				active = false;
 				bound = { exact: [] };

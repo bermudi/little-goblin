@@ -700,6 +700,27 @@ describe("BrowserChannel", () => {
 		expect(await guard.release({ force: true })).toBe(false);
 	});
 
+	test("force release returns false when a target attaching during release cannot be closed", async () => {
+		const peer = fakeTransport(
+			(request) => request.method === "Target.closeTarget" ? { __error: "close failed" } : {},
+			(request, emit) => {
+				if (request.method === "Target.setDiscoverTargets" && request.params["discover"] === false) {
+					emit({
+						method: "Target.attachedToTarget",
+						params: { sessionId: "late-session", targetInfo: { type: "page", targetId: "late-target", url: "about:blank" } },
+					});
+				}
+			},
+		);
+		const channel = new BrowserChannel(peer);
+		const guard = armRequestBound(channel, { allowedOrigin: origin }, () => {}, [
+			{ sessionId: "session-1", targetType: "page", topFrameId: "frame-1", targetId: "target-1" },
+		]);
+		expect(await guard.release({ force: true })).toBe(false);
+		expect(peer.sent.some((request) => request.method === "Target.closeTarget" && request.params["targetId"] === "late-target")).toBe(true);
+		channel.close();
+	});
+
 	test("launch on a held guard refuses a cross-origin url before any command and navigates same-origin on it", async () => {
 		const url = `${origin}/launched`;
 		const peer = fakeTransport((request) => {

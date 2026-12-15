@@ -592,6 +592,90 @@ describe("BrowserChannel", () => {
 		channel.close();
 	});
 
+	test("secrets accumulate across setBound calls for the guard's life", async () => {
+		const peer = fakeTransport();
+		const channel = new BrowserChannel(peer);
+		const guard = armRequestBound(channel, { allowedOrigin: origin }, () => {}, [{
+			sessionId: "session-1",
+			targetType: "page",
+			topFrameId: "frame-1",
+			targetId: "target-1",
+		}]);
+		guard.setBound({ secrets: ["pw-value"] });
+		guard.setBound({ secrets: ["code-value"] });
+		guard.setBound({});
+		peer.emit({
+			method: "Fetch.requestPaused",
+			sessionId: "session-1",
+			params: {
+				requestId: "pw-url",
+				request: { url: `${origin}/home?next=pw-value`, method: "GET" },
+				resourceType: "Document",
+				frameId: "frame-1",
+			},
+		});
+		await Bun.sleep(0);
+		await Bun.sleep(0);
+		expect(peer.sent.filter((request) => request.method === "Fetch.failRequest").map((request) => request.params)).toEqual([
+			{ requestId: "pw-url", errorReason: "BlockedByClient" },
+		]);
+		expect(peer.sent.filter((request) => request.method === "Fetch.continueRequest")).toHaveLength(0);
+		guard.close();
+		channel.close();
+	});
+
+	test("a detached page session leaves the guard registries so release drains", async () => {
+		const peer = fakeTransport();
+		const channel = new BrowserChannel(peer);
+		const guard = armRequestBound(channel, { allowedOrigin: origin }, () => {}, [{
+			sessionId: "session-1",
+			targetType: "page",
+			topFrameId: "frame-1",
+			targetId: "target-1",
+		}]);
+		peer.emit({
+			method: "Page.frameStartedNavigating",
+			sessionId: "session-1",
+			params: { frameId: "frame-1" },
+		});
+		peer.emit({
+			method: "Target.detachedFromTarget",
+			params: { sessionId: "session-1" },
+		});
+		await Bun.sleep(0);
+		await Bun.sleep(0);
+		expect(guard.sessionFor("target-1")).toBeUndefined();
+		expect(await guard.release()).toBe(true);
+		expect(peer.sent.some((request) => request.method === "Target.setDiscoverTargets" && request.params["discover"] === false)).toBe(true);
+		channel.close();
+	});
+
+	test("force release detaches every page session without waiting for a pending navigation", async () => {
+		const peer = fakeTransport();
+		const channel = new BrowserChannel(peer);
+		const guard = armRequestBound(channel, { allowedOrigin: origin }, () => {}, [
+			{ sessionId: "session-1", targetType: "page", topFrameId: "frame-1", targetId: "target-1" },
+			{ sessionId: "session-2", targetType: "page", topFrameId: "frame-2", targetId: "target-2" },
+		]);
+		peer.emit({
+			method: "Page.frameStartedNavigating",
+			sessionId: "session-1",
+			params: { frameId: "frame-1" },
+		});
+		await Bun.sleep(0);
+		await Bun.sleep(0);
+		expect(await guard.release({ force: true })).toBe(true);
+		const detached = peer.sent
+			.filter((request) => request.method === "Target.detachFromTarget")
+			.map((request) => request.params["sessionId"])
+			.sort();
+		expect(detached).toEqual(["session-1", "session-2"]);
+		expect(peer.sent.some((request) => request.method === "Target.setDiscoverTargets" && request.params["discover"] === false)).toBe(true);
+		expect(peer.sent.some((request) => request.method === "Target.setAutoAttach" && request.params["autoAttach"] === false)).toBe(true);
+		expect(guard.isActive()).toBe(false);
+		channel.close();
+	});
+
 	test("launch on a held guard refuses a cross-origin url before any command and navigates same-origin on it", async () => {
 		const url = `${origin}/launched`;
 		const peer = fakeTransport((request) => {

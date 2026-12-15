@@ -114,7 +114,7 @@ export type RequestBound = {
 	pinnedOrigin(): string | undefined;
 	onDecision(listener: (outcome: BoundOutcome) => void): () => void;
 	close(): void;
-	release(): Promise<boolean>;
+	release(options?: { force?: boolean }): Promise<boolean>;
 	ready: Promise<boolean>;
 };
 export type FormBinding = {
@@ -374,6 +374,7 @@ export function armRequestBound(
 	let releasing = false;
 	const pendingNavigations = new Set<string>();
 	let navigationEvents = 0;
+	const detachedTarget = z.object({ sessionId: z.string().min(1) }).passthrough();
 	const topFrameEvent = z.object({ frameId: z.string() }).passthrough();
 	const committedFrame = z.object({ frame: z.object({ id: z.string() }).passthrough() }).passthrough();
 	const trackNavigation = (event: BrowserEvent): void => {
@@ -440,6 +441,16 @@ export function armRequestBound(
 	const unsubscribe = channel.onEvent((event) => {
 		if (event.method === "channel.closed") {
 			disarm({ origin: "unknown", method: "", resourceType: "", reason: "browser channel dropped" });
+			return;
+		}
+		if (event.method === "Target.detachedFromTarget") {
+			const sessionId = detachedTarget.safeParse(event.params).data?.sessionId;
+			if (sessionId !== undefined) {
+				armedTargets.delete(sessionId);
+				attachedSessions.delete(sessionId);
+				attachedPages.delete(sessionId);
+				pendingNavigations.delete(sessionId);
+			}
 			return;
 		}
 		if (event.method === "Target.attachedToTarget") {
@@ -610,11 +621,11 @@ export function armRequestBound(
 				return;
 			}
 			if (pinnedOrigin === undefined && next.allowedOrigin !== undefined) pinnedOrigin = next.allowedOrigin;
-			const secrets = next.secrets ?? bound.secrets;
+			const secrets = [...new Set([...(bound.secrets ?? []), ...(next.secrets ?? [])])];
 			bound = {
 				...(pinnedOrigin === undefined ? {} : { allowedOrigin: pinnedOrigin }),
 				...(next.exact === undefined ? {} : { exact: [...next.exact] }),
-				...(secrets === undefined || secrets.length === 0 ? {} : { secrets: [...secrets] }),
+				...(secrets.length === 0 ? {} : { secrets }),
 			};
 		},
 		takeover(event) { disarm(event); },
@@ -632,8 +643,29 @@ export function armRequestBound(
 			return () => decisionListeners.delete(listener);
 		},
 		close() { unsubscribe(); active = false; bound = { exact: [] }; decisionListeners.clear(); },
-		async release() {
+		async release(options?: { force?: boolean }) {
 			releasing = true;
+			if (options?.force === true) {
+				const step = async (send: () => Promise<unknown>): Promise<void> => {
+					await within(send().catch(() => undefined), 2_000);
+				};
+				const pages = [...armedTargets].filter(([, target]) => target.targetType === "page").map(([sessionId]) => sessionId);
+				const unarmedPages = [...attachedPages].filter(([sessionId]) => !pages.includes(sessionId));
+				await Promise.all(unarmedPages.map(([, targetId]) => step(() => channel.send("Target.closeTarget", { targetId }))));
+				const others = [...new Set([...armedTargets.keys(), ...attachedSessions])]
+					.filter((sessionId) => !pages.includes(sessionId) && !attachedPages.has(sessionId));
+				await Promise.all(others.map((sessionId) => step(() => channel.send("Target.detachFromTarget", { sessionId }))));
+				await step(() => channel.send("Target.setDiscoverTargets", { discover: false }));
+				await Promise.all([
+					...pages.map((sessionId) => step(() => channel.send("Target.detachFromTarget", { sessionId }))),
+					step(() => channel.send("Target.setAutoAttach", { autoAttach: false, waitForDebuggerOnStart: false, flatten: true })),
+				]);
+				unsubscribe();
+				active = false;
+				bound = { exact: [] };
+				decisionListeners.clear();
+				return true;
+			}
 			const deniedBefore = takeoverReported;
 			const startEvents = navigationEvents;
 			let seen = navigationEvents;
@@ -689,6 +721,48 @@ export function armRequestBound(
 	};
 }
 
+async function navigateLaunchedPage(args: {
+	channel: BrowserChannel;
+	guard: RequestBound;
+	completion: Promise<BoundOutcome>;
+	sessionId: string;
+	url: string;
+}): Promise<void> {
+	const { channel, guard, completion, sessionId, url } = args;
+	let loads = 0;
+	let navigations = 0;
+	let topFrameId: string | undefined;
+	const stopLoadWatch = channel.onEvent((event) => {
+		if (event.sessionId !== sessionId) return;
+		if (event.method === "Page.loadEventFired") loads += 1;
+		if ((event.method === "Page.frameRequestedNavigation" || event.method === "Page.frameStartedNavigating") &&
+			topFrameId !== undefined && event.params["frameId"] === topFrameId) navigations += 1;
+	});
+	try {
+		const navigated = navigateResult.parse(await channel.send("Page.navigate", { url }, sessionId));
+		topFrameId = navigated.frameId;
+		const outcome = await within(completion, 5_000);
+		if (outcome.kind !== "settled" || outcome.value.kind !== "allowed" ||
+			navigated.errorText !== undefined || !guard.isActive()) {
+			throw new Error("browser launch navigation was not authorized");
+		}
+		let loaded = 0;
+		for (let round = 0; round < 4; round += 1) {
+			for (let attempt = 0; attempt < 600 && loads <= loaded && guard.isActive(); attempt += 1) await sleep(25);
+			if (!guard.isActive()) throw new Error("browser launch navigation was not authorized");
+			if (loads <= loaded) throw new Error("browser launch page did not finish loading");
+			loaded = loads;
+			const settledNavigations = navigations;
+			for (let attempt = 0; attempt < 12 && navigations === settledNavigations && guard.isActive(); attempt += 1) await sleep(25);
+			if (!guard.isActive()) throw new Error("browser launch navigation was not authorized");
+			if (navigations === settledNavigations) return;
+		}
+		throw new Error("browser launch page kept navigating");
+	} finally {
+		stopLoadWatch();
+	}
+}
+
 async function launchOnHeldBrowser(
 	held: { channel: BrowserChannel; requestBound: RequestBound },
 	url?: string,
@@ -719,39 +793,7 @@ async function launchOnHeldBrowser(
 			if (sessionId === undefined) await sleep(10);
 		}
 		if (sessionId === undefined) throw new Error("browser launch page could not be armed");
-		let loads = 0;
-		let navigations = 0;
-		let topFrameId: string | undefined;
-		const launchedSession = sessionId;
-		const stopLoadWatch = channel.onEvent((event) => {
-			if (event.sessionId !== launchedSession) return;
-			if (event.method === "Page.loadEventFired") loads += 1;
-			if ((event.method === "Page.frameRequestedNavigation" || event.method === "Page.frameStartedNavigating") &&
-				topFrameId !== undefined && event.params["frameId"] === topFrameId) navigations += 1;
-		});
-		try {
-			const navigated = navigateResult.parse(await channel.send("Page.navigate", { url }, launchedSession));
-			topFrameId = navigated.frameId;
-			const outcome = await within(completion, 5_000);
-			if (outcome.kind !== "settled" || outcome.value.kind !== "allowed" ||
-				navigated.errorText !== undefined || !guard.isActive()) {
-				throw new Error("browser launch navigation was not authorized");
-			}
-			let loaded = 0;
-			for (let round = 0; round < 4; round += 1) {
-				for (let attempt = 0; attempt < 600 && loads <= loaded && guard.isActive(); attempt += 1) await sleep(25);
-				if (!guard.isActive()) throw new Error("browser launch navigation was not authorized");
-				if (loads <= loaded) throw new Error("browser launch page did not finish loading");
-				loaded = loads;
-				const settledNavigations = navigations;
-				for (let attempt = 0; attempt < 12 && navigations === settledNavigations && guard.isActive(); attempt += 1) await sleep(25);
-				if (!guard.isActive()) throw new Error("browser launch navigation was not authorized");
-				if (navigations === settledNavigations) return;
-			}
-			throw new Error("browser launch page kept navigating");
-		} finally {
-			stopLoadWatch();
-		}
+		await navigateLaunchedPage({ channel, guard, completion, sessionId, url });
 	} finally {
 		stopDecision();
 		if (guard.isActive()) guard.setBound({});
@@ -799,39 +841,7 @@ export async function launchBrowserTarget(
 			else await sleep(10);
 		}
 		if (sessionId === undefined) throw new Error("browser launch page could not be armed");
-		let loads = 0;
-		let navigations = 0;
-		let topFrameId: string | undefined;
-		const launchedSession = sessionId;
-		const stopLoadWatch = channel.onEvent((event) => {
-			if (event.sessionId !== launchedSession) return;
-			if (event.method === "Page.loadEventFired") loads += 1;
-			if ((event.method === "Page.frameRequestedNavigation" || event.method === "Page.frameStartedNavigating") &&
-				topFrameId !== undefined && event.params["frameId"] === topFrameId) navigations += 1;
-		});
-		try {
-			const navigated = navigateResult.parse(await channel.send("Page.navigate", { url: destination }, sessionId));
-			topFrameId = navigated.frameId;
-			const outcome = await within(completion, 5_000);
-			if (outcome.kind !== "settled" || outcome.value.kind !== "allowed" ||
-				navigated.errorText !== undefined || !guard.isActive()) {
-				throw new Error("browser launch navigation was not authorized");
-			}
-			let loaded = 0;
-			for (let round = 0; round < 4; round += 1) {
-				for (let attempt = 0; attempt < 600 && loads <= loaded && guard.isActive(); attempt += 1) await sleep(25);
-				if (!guard.isActive()) throw new Error("browser launch navigation was not authorized");
-				if (loads <= loaded) throw new Error("browser launch page did not finish loading");
-				loaded = loads;
-				const settledNavigations = navigations;
-				for (let attempt = 0; attempt < 12 && navigations === settledNavigations && guard.isActive(); attempt += 1) await sleep(25);
-				if (!guard.isActive()) throw new Error("browser launch navigation was not authorized");
-				if (navigations === settledNavigations) return;
-			}
-			throw new Error("browser launch page kept navigating");
-		} finally {
-			stopLoadWatch();
-		}
+		await navigateLaunchedPage({ channel, guard, completion, sessionId, url: destination });
 	} catch (error) {
 		failed = true;
 		throw error;

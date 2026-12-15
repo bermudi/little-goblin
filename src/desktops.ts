@@ -17,7 +17,7 @@ import { makeReaper } from "./desktops-reap.ts";
 import { makeReconciler } from "./desktops-reconcile.ts";
 import { isObject } from "./narrow.ts";
 import { launchBrowserTarget } from "./browser-channel.ts";
-import type { BrowserChannel } from "./browser-channel.ts";
+import type { BrowserChannel, RequestBound } from "./browser-channel.ts";
 
 // Mapped to {error} tool results — model/operator-actionable failures.
 export class DesktopError extends BoundaryError {
@@ -94,6 +94,7 @@ export interface DesktopsDeps {
 	shotsRoot?: string;
 	networkName?: string;
 	claimGuard?: (name: string, holder: LeaseHolder) => Promise<void>;
+	heldBrowser?: (name: string) => { channel: BrowserChannel; requestBound: RequestBound } | undefined;
 }
 
 /** Once a mutation dispatches it finishes reconciling — cancellation
@@ -746,7 +747,7 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 				try {
 					if (action.kind === "launch") {
 						if (action.app === "chromium") {
-							await launchBrowserTarget(ready.container, action.url, deps.browserChannel);
+							await launchBrowserTarget(ready.container, action.url, deps.browserChannel, deps.heldBrowser?.(name));
 						}
 						result = { launched: action.app };
 					} else {

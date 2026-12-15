@@ -62,9 +62,11 @@ function desktop(): DesktopRow {
 function browserChannel(
 	currentUrl: () => string,
 	onInsertText?: (text: string) => Promise<void> | undefined,
-	options: { events?: string[]; totpLoaderId?: string } = {},
+	options: { events?: string[]; totpLoaderId?: string; secondTarget?: boolean; onClose?: () => void } = {},
 ): BrowserChannel {
 	let totpForm = false;
+	const closedTargets = new Set<string>();
+	const createdTargets: string[] = [];
 	let output: ReadableStreamDefaultController<Uint8Array> | undefined;
 	const sendResult = (id: number, result: unknown) => {
 		output?.enqueue(new TextEncoder().encode(`${JSON.stringify({ id, result })}\0`));
@@ -73,10 +75,30 @@ function browserChannel(
 		if (method === "DOM.resolveNode") return { object: { objectId: "form-object" } };
 		if (method === "Runtime.callFunctionOn") return { result: { value: true } };
 		if (method === "Runtime.evaluate") return { result: { value: false } };
-		if (method === "Target.getTargets") return { targetInfos: [{ targetId: "target-1", type: "page", url }] };
+		if (method === "Target.getTargets") {
+			const targetInfos: Array<{ targetId: string; type: string; url: string }> = [];
+			if (!closedTargets.has("target-1")) targetInfos.push({ targetId: "target-1", type: "page", url });
+			if (options.secondTarget === true && !closedTargets.has("target-2")) {
+				targetInfos.push({ targetId: "target-2", type: "page", url: "https://accounts.example.test/home" });
+			}
+			for (const targetId of createdTargets) {
+				if (!closedTargets.has(targetId)) targetInfos.push({ targetId, type: "page", url: "about:blank" });
+			}
+			return { targetInfos };
+		}
+		if (method === "Target.createTarget") {
+			createdTargets.push("keep-1");
+			return { targetId: "keep-1" };
+		}
+		if (method === "Target.closeTarget") {
+			closedTargets.add(String(params["targetId"] ?? ""));
+			return {};
+		}
+		if (method === "Storage.getCookies") return { cookies: [] };
+		if (method === "Storage.getUsageAndQuota") return { usage: 0 };
 		if (method === "Target.attachToTarget") return { sessionId: "session-1" };
 		if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "frame-1", loaderId: totpForm ? options.totpLoaderId ?? "loader-1" : "loader-1", url } } };
-		if (method === "DOM.getDocument") return { root: { nodeId: 1, nodeName: "#document", documentURL: url } };
+		if (method === "DOM.getDocument") return { root: { nodeId: 1, nodeName: "#document", nodeType: 9, backendNodeId: 1, documentURL: url } };
 		if (method === "DOM.querySelectorAll") {
 			const selector = params["selector"];
 			if (selector === "form") return { nodeIds: [2] };
@@ -161,7 +183,7 @@ function browserChannel(
 			sendResult(request.id, reply(request.method, params, url));
 			return true;
 		},
-		close() { output?.close(); },
+		close() { options.onClose?.(); output?.close(); },
 		exited: new Promise(() => {}),
 	};
 	return new BrowserChannel(transport);
@@ -169,7 +191,7 @@ function browserChannel(
 
 function requestBound(
 	onRelease?: () => void,
-	options: { onTakeover?: (event: TakeoverEvent) => void; setBounds?: DocumentBound[] } = {},
+	options: { onTakeover?: ((event: TakeoverEvent) => void) | undefined; setBounds?: DocumentBound[] } = {},
 ): RequestBound {
 	let active = true;
 	return {
@@ -194,7 +216,7 @@ function requestBound(
 function page(
 	channel: BrowserChannel,
 	onRelease?: () => void,
-	options: { onTakeover?: (event: TakeoverEvent) => void; setBounds?: DocumentBound[]; bound?: RequestBound } = {},
+	options: { onTakeover?: ((event: TakeoverEvent) => void) | undefined; setBounds?: DocumentBound[]; bound?: RequestBound } = {},
 ): BrowserSigninPage {
 	const requestBoundValue = options.bound ?? requestBound(onRelease, options);
 	return {
@@ -236,6 +258,7 @@ function rig(
 		childStatus?: () => string;
 		totpLoaderId?: string;
 		events?: string[];
+		secondTarget?: boolean;
 	} = {},
 ) {
 	const db = new Database(":memory:");
@@ -271,9 +294,19 @@ function rig(
 			return options.createLogin === undefined ? null : await options.createLogin(input);
 		},
 	};
+	let connectCalls = 0;
+	let heldConnectCalls = 0;
+	let browserCalls = 0;
+	let releaseCalls = 0;
+	let closeCalls = 0;
+	let lastPage: BrowserSigninPage | undefined;
+	const setBounds: DocumentBound[] = [];
+	const onRelease = () => { releaseCalls += 1; options.events?.push("release"); };
 	const channel = browserChannel(currentUrl, options.onInsertText, {
 		...(options.totpLoaderId === undefined ? {} : { totpLoaderId: options.totpLoaderId }),
 		...(options.events === undefined ? {} : { events: options.events }),
+		...(options.secondTarget === undefined ? {} : { secondTarget: options.secondTarget }),
+		onClose: () => { closeCalls += 1; options.events?.push("channel-close"); },
 	});
 	const service = makeBrowserSignins({
 		store: { db, get: (id) => id === parentId ? parent : null },
@@ -290,15 +323,51 @@ function rig(
 		pass,
 		shareId: options.shareId ?? (() => undefined),
 		now: () => new Date("2026-12-14T00:00:00.000Z"),
-		connect: async () => ({ kind: "ready", page: page(channel, () => options.events?.push("release")) }),
-		browser: () => { throw new Error("no desktop browser in this test"); },
+		connect: async (_container, connectOptions) => {
+			connectCalls += 1;
+			if (connectOptions?.held !== undefined) heldConnectCalls += 1;
+			if (connectOptions?.held !== undefined) {
+				lastPage = page(connectOptions.held.channel, onRelease, {
+					bound: connectOptions.held.requestBound,
+					onTakeover: connectOptions.onTakeover,
+				});
+			} else {
+				lastPage = page(channel, onRelease, { onTakeover: connectOptions?.onTakeover, setBounds });
+			}
+			return { kind: "ready", page: lastPage };
+		},
+		browser: () => { browserCalls += 1; throw new Error("no desktop browser in this test"); },
 	});
-	return { db, service, calls, channel, pass };
+	return {
+		db,
+		service,
+		calls,
+		channel,
+		pass,
+		setBounds,
+		counts: () => ({ connectCalls, heldConnectCalls, browserCalls, releaseCalls, closeCalls }),
+		bound: () => lastPage?.requestBound,
+		lastPage: () => lastPage,
+	};
 }
 
 function returnedCard(result: BrowserSigninCard | null | "other-chat"): BrowserSigninCard {
 	if (result === null || result === "other-chat") throw new Error("private sign-in card was not returned");
 	return result;
+}
+
+async function submittedManual(app: ReturnType<typeof rig>): Promise<BrowserSigninCard> {
+	const resultPromise = app.service.request(childId, "desk-1017");
+	for (let attempt = 0; attempt < 30 && app.service.attention().length === 0; attempt += 1) await Bun.sleep(0);
+	const card = app.service.getForChild(parentId, childId);
+	if (card === null) throw new Error("private sign-in card was not created");
+	const updated = returnedCard(await app.service.decide(
+		{ id: card.id, parentConversationId: parentId, childConversationId: childId },
+		{ action: "manual", username: "throwaway-user", password: "throwaway-password", saveToPass: false },
+	));
+	expect(updated.state).toBe("submitted");
+	expect(await resultPromise).toEqual({ requestId: card.id, outcome: "submitted" });
+	return updated;
 }
 
 test("matches saved logins by exact scheme and host, and hands over a stale page without reading fields", async () => {
@@ -808,6 +877,143 @@ test("the second card offers only the login chosen for the password and refuses 
 	expect(refused.reason).toContain("login chosen for the password");
 	expect(app.calls).not.toContain("totp");
 	expect((await resultPromise).outcome).toBe("handover");
+	app.channel.close();
+	app.db.close();
+});
+
+test("after submit the guard stays armed and connected until endTask releases and closes it exactly once", async () => {
+	const app = rig(() => documentUrl);
+	await submittedManual(app);
+	expect(app.counts()).toEqual({ connectCalls: 1, heldConnectCalls: 0, browserCalls: 0, releaseCalls: 0, closeCalls: 0 });
+	expect(app.setBounds).toContainEqual({});
+	expect(app.service.heldBrowser("desk-1017")?.requestBound).toBe(app.bound());
+	expect(app.service.heldBrowser("desk-1017")?.channel).toBe(app.channel);
+	await app.service.endTask(childId, "desk-1017");
+	expect(app.counts().releaseCalls).toBe(1);
+	expect(app.counts().closeCalls).toBe(1);
+	expect(app.service.heldBrowser("desk-1017")).toBeUndefined();
+	await app.service.endTask(childId, "desk-1017");
+	expect(app.counts().releaseCalls).toBe(1);
+	expect(app.counts().closeCalls).toBe(1);
+	app.db.close();
+});
+
+test("claimGuard from another holder releases a held guard exactly once", async () => {
+	const app = rig(() => documentUrl);
+	await submittedManual(app);
+	expect(app.counts().releaseCalls).toBe(0);
+	await app.service.claimGuard("desk-1017", { kind: "conversation", id: "app/child-other" });
+	expect(app.counts().releaseCalls).toBe(1);
+	expect(app.counts().closeCalls).toBe(1);
+	expect(app.service.heldBrowser("desk-1017")).toBeUndefined();
+	app.db.close();
+});
+
+test("captureGate while held checks on the held channel without a new connection or an attach", async () => {
+	const events: string[] = [];
+	const app = rig(() => documentUrl, { events, totpLoaderId: "loader-2" });
+	await submittedManual(app);
+	const before = app.counts();
+	const start = events.length;
+	const gate = await app.service.captureGate(childId, "desk-1017");
+	expect(gate).toEqual({ ok: true });
+	expect(app.counts()).toEqual(before);
+	const during = events.slice(start);
+	expect(during).toContain("Target.getTargets");
+	expect(during).not.toContain("Target.attachToTarget");
+	expect(during).not.toContain("Target.detachFromTarget");
+	app.channel.close();
+	app.db.close();
+});
+
+test("captureGate while held refuses a target without an armed session", async () => {
+	const app = rig(() => documentUrl, { totpLoaderId: "loader-2", secondTarget: true });
+	await submittedManual(app);
+	const gate = await app.service.captureGate(childId, "desk-1017");
+	expect(gate.ok).toBe(false);
+	expect(gate.ok ? "" : gate.reason).toContain("a page is not under the sign-in lock");
+	app.channel.close();
+	app.db.close();
+});
+
+test("a second request while held reuses the held channel and guard", async () => {
+	const app = rig(() => documentUrl);
+	await submittedManual(app);
+	const firstBound = app.bound();
+	const before = app.service.getForChild(parentId, childId);
+	const resultPromise = app.service.request(childId, "desk-1017");
+	for (let attempt = 0; attempt < 30; attempt += 1) {
+		const card = app.service.getForChild(parentId, childId);
+		if (card !== null && card.id !== before?.id && card.state === "open") break;
+		await Bun.sleep(0);
+	}
+	const card = app.service.getForChild(parentId, childId);
+	if (card === null || card.id === before?.id) throw new Error("second sign-in card was not created");
+	expect(app.counts().heldConnectCalls).toBe(1);
+	expect(app.counts().browserCalls).toBe(0);
+	expect(app.bound()).toBe(firstBound);
+	expect(app.lastPage()?.channel).toBe(app.channel);
+	const dismissed = returnedCard(await app.service.decide(
+		{ id: card.id, parentConversationId: parentId, childConversationId: childId },
+		{ action: "dismiss" },
+	));
+	expect(dismissed.state).toBe("dismissed");
+	expect((await resultPromise).outcome).toBe("dismissed");
+	expect(app.counts().releaseCalls).toBe(0);
+	expect(app.counts().closeCalls).toBe(0);
+	app.channel.close();
+	app.db.close();
+});
+
+test("endTask while held ends the session on the held channel before release and close, then later requests connect fresh", async () => {
+	const events: string[] = [];
+	const app = rig(() => documentUrl, { events });
+	await submittedManual(app);
+	const start = events.length;
+	await app.service.endTask(childId, "desk-1017");
+	const during = events.slice(start);
+	expect(during).not.toContain("Target.attachToTarget");
+	expect(during).not.toContain("Target.detachFromTarget");
+	const created = during.indexOf("Target.createTarget");
+	const released = during.indexOf("release");
+	const closed = during.indexOf("channel-close");
+	expect(created).toBeGreaterThanOrEqual(0);
+	expect(released).toBeGreaterThan(created);
+	expect(closed).toBeGreaterThan(released);
+	expect((await app.service.captureGate(childId, "desk-1017")).ok).toBe(true);
+	const before = app.service.getForChild(parentId, childId);
+	const second = app.service.request(childId, "desk-1017");
+	for (let attempt = 0; attempt < 30; attempt += 1) {
+		const card = app.service.getForChild(parentId, childId);
+		if (card !== null && card.id !== before?.id && card.state === "open") break;
+		await Bun.sleep(0);
+	}
+	expect(app.counts().connectCalls).toBe(2);
+	expect(app.counts().heldConnectCalls).toBe(0);
+	const card = app.service.getForChild(parentId, childId);
+	if (card === null || card.id === before?.id) throw new Error("fresh sign-in card was not created");
+	returnedCard(await app.service.decide(
+		{ id: card.id, parentConversationId: parentId, childConversationId: childId },
+		{ action: "dismiss" },
+	));
+	expect((await second).outcome).toBe("dismissed");
+	app.db.close();
+});
+
+test("a blocked navigation after submit refuses the next capture with the blocked origin", async () => {
+	const app = rig(() => documentUrl, { totpLoaderId: "loader-2" });
+	await submittedManual(app);
+	const bound = app.bound();
+	if (bound === undefined) throw new Error("sign-in guard is missing");
+	bound.takeover({
+		origin: "https://evil.example.test",
+		method: "GET",
+		resourceType: "Document",
+		reason: "document is outside the reviewed origin",
+	});
+	const gate = await app.service.captureGate(childId, "desk-1017");
+	expect(gate.ok).toBe(false);
+	expect(gate.ok ? "" : gate.reason).toContain("captures are off until the page is clear: the page tried to leave the signed-in site (https://evil.example.test). Ask the operator to take over.");
 	app.channel.close();
 	app.db.close();
 });

@@ -1,8 +1,3 @@
-// Boundary tests for screenshot frame stubbing (#1139): a real Runtime
-// drives a scripted fake model at the provider edge, with the real
-// screenshot tool over a stubbed desktop pool. The model requests are
-// the behaviour under test — turn 2's first request must start with
-// exactly the bytes turn 1's last step sent.
 
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";

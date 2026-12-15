@@ -267,7 +267,7 @@ export function makeWakeDispatcher(deps: WakeDispatcherDeps): WakeDispatcher {
 				store.append(conversationId, [{ id, role: "user", parts }]);
 			},
 		);
-		submitGuarded(claimed);
+		if (claimed.state === "claimed") submitGuarded(claimed);
 	}
 
 	// The durable fail-closed write plus its process-local fence, shared

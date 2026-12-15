@@ -729,6 +729,67 @@ describe(`agent children engine — ${engineName(make)}`, () => {
 		expect(r.store.history(child.conversationId).filter((m) => m.role === "assistant")).toHaveLength(1);
 	});
 
+	test("wakes fail before append for running, queued and revoked public children", async () => {
+		const r = rig({ maxRunning: 1 });
+		const wakes = openWakeStore(r.store.db);
+		const dispatcher = makeWakeDispatcher({
+			store: r.store, runtime: r.runtime, wakes, journal: openTurnJournal(r.store.db), sinkFor: () => quietSink,
+		});
+		const gate = gated("FIRST DONE");
+		r.queue.push(gate.calls, reply("SECOND DONE"));
+		const first = await r.engine.spawnPublic(r.parent, "first brief");
+		const second = await r.engine.spawnPublic(r.parent, "second brief");
+		const refuseWake = (conversationId: string, phase: string) => {
+			const before = r.store.historyEntries(conversationId);
+			const { wakeId } = dispatcher.record({
+				sourceKey: phase, conversationId, kind: "probe", text: "FOREIGN-WAKE-TEXT", facts: {}, origin: "probe",
+			});
+			dispatcher.pump();
+			expect(r.store.historyEntries(conversationId)).toEqual(before);
+			expect(wakes.get(wakeId)).toMatchObject({
+				state: "failed", historySeq: -1, runId: null, attempts: 0, nextAttemptAt: null,
+				lastError: "a public lookup takes no wake input",
+			});
+		};
+		try {
+			await waitUntil(() => r.model.calls() === 1, "first public child is running");
+			expect(second.queued).toBe(true);
+			refuseWake(first.child.conversationId, "running");
+			refuseWake(second.child.conversationId, "queued");
+		} finally {
+			gate.release();
+		}
+		expect((await r.engine.awaitSettlement(first.child.conversationId)).result).toBe("FIRST DONE");
+		expect((await r.engine.awaitSettlement(second.child.conversationId)).result).toBe("SECOND DONE");
+		refuseWake(first.child.conversationId, "revoked");
+		expect(r.model.calls()).toBe(2);
+	});
+
+	test("recovery ends an old public wake claim even during retry backoff", async () => {
+		const r = rig();
+		r.queue.push(reply("DONE"));
+		const { child } = await r.engine.spawnPublic(r.parent, "brief");
+		const conversationId = child.conversationId;
+		await r.engine.awaitSettlement(conversationId);
+		const wakes = openWakeStore(r.store.db);
+		const { wakeId } = wakes.record({
+			sourceKey: "legacy", conversationId, kind: "probe", text: "OLD-WAKE", facts: {}, origin: "probe",
+		});
+		const messageId = wakes.get(wakeId)!.messageId;
+		const [seq] = r.store.append(conversationId, [{ id: messageId, role: "user", parts: [{ type: "text", text: "OLD-WAKE" }] }]);
+		r.store.db.run(
+			`UPDATE wake_deliveries SET state = 'claimed', history_seq = ?, claim_epoch = ?, claimed_at = created_at,
+			 attempts = 1, next_attempt_at = '2999-01-01T00:00:00Z' WHERE wake_id = ?`,
+			[seq!, r.store.epochOf(conversationId), wakeId],
+		);
+		const dispatcher = makeWakeDispatcher({
+			store: r.store, runtime: r.runtime, wakes, journal: openTurnJournal(r.store.db), sinkFor: () => quietSink,
+		});
+		dispatcher.pump();
+		expect(wakes.get(wakeId)).toMatchObject({ state: "failed", attempts: 1, nextAttemptAt: null, runId: null });
+		expect(r.model.calls()).toBe(1);
+	});
+
 	test("a public child takes no send and no runtime submit", async () => {
 		const r = rig();
 		const gate = gated("PUBLIC DONE");

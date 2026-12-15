@@ -104,7 +104,7 @@ export type DocumentBound = {
 };
 export type RequestDecision = { allow: true } | { allow: false; reason: string };
 export type TakeoverEvent = { origin: string; method: string; resourceType: string; reason: string };
-export type BoundOutcome = { kind: "allowed" } | { kind: "takeover"; event: TakeoverEvent };
+export type BoundOutcome = { kind: "allowed"; sessionId: string } | { kind: "takeover"; event: TakeoverEvent };
 export type RequestBound = {
 	setBound(bound: DocumentBound): void;
 	takeover(event: TakeoverEvent): void;
@@ -588,7 +588,7 @@ export function armRequestBound(
 			? { requestId }
 			: { requestId, errorReason: "BlockedByClient" }, event.sessionId)
 			.then(() => {
-				if (decision.allow) notifyDecision({ kind: "allowed" });
+				if (decision.allow) notifyDecision({ kind: "allowed", sessionId: event.sessionId });
 			})
 			.catch(() => {
 				disarm({
@@ -784,10 +784,12 @@ async function launchOnHeldBrowser(
 		return;
 	}
 	let stopDecision: () => void = () => {};
+	let launchedSessionId: string | undefined;
 	try {
 		const completion = new Promise<BoundOutcome>((resolve) => {
 			stopDecision = guard.onDecision((outcome) => {
-				if (outcome.kind === "allowed" || outcome.kind === "takeover") resolve(outcome);
+				if (outcome.kind === "takeover") resolve(outcome);
+				else if (launchedSessionId !== undefined && outcome.sessionId === launchedSessionId) resolve(outcome);
 			});
 		});
 		const created = createdTarget.parse(await channel.send("Target.createTarget", { url: "about:blank" }));
@@ -797,6 +799,7 @@ async function launchOnHeldBrowser(
 			if (sessionId === undefined) await sleep(10);
 		}
 		if (sessionId === undefined) throw new Error("browser launch page could not be armed");
+		launchedSessionId = sessionId;
 		await navigateLaunchedPage({ channel, guard, completion, sessionId, url });
 	} finally {
 		stopDecision();
@@ -828,10 +831,12 @@ export async function launchBrowserTarget(
 		if (parsed.success) sessions.set(parsed.data.targetInfo.targetId, parsed.data.sessionId);
 	});
 	let failed = false;
+	let launchedSessionId: string | undefined;
 	try {
 		const completion = new Promise<BoundOutcome>((resolve) => {
 			guard.onDecision((outcome) => {
-				if (outcome.kind === "allowed" || outcome.kind === "takeover") resolve(outcome);
+				if (outcome.kind === "takeover") resolve(outcome);
+				else if (launchedSessionId !== undefined && outcome.sessionId === launchedSessionId) resolve(outcome);
 			});
 		});
 		if (!(await guard.ready)) throw new Error("browser launch could not be armed");
@@ -844,6 +849,7 @@ export async function launchBrowserTarget(
 			else await sleep(10);
 		}
 		if (sessionId === undefined) throw new Error("browser launch page could not be armed");
+		launchedSessionId = sessionId;
 		await navigateLaunchedPage({ channel, guard, completion, sessionId, url: destination });
 	} catch (error) {
 		failed = true;

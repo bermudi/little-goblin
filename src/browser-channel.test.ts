@@ -812,6 +812,44 @@ describe("BrowserChannel", () => {
 		channel.close();
 	});
 
+	test("a held launch is not satisfied by another page's allowed request", async () => {
+		const url = `${origin}/launched`;
+		const peer = fakeTransport((request) => {
+			if (request.method === "Page.getFrameTree") return { frameTree: { frame: { id: "frame-2", loaderId: "loader-2", url: "about:blank" } } };
+			if (request.method === "Target.createTarget") return { targetId: "target-2" };
+			if (request.method === "Page.navigate") return { frameId: "frame-2" };
+			return {};
+		}, (request, emit) => {
+			if (request.method === "Target.createTarget") {
+				emit({
+					method: "Target.attachedToTarget",
+					params: { sessionId: "session-2", targetInfo: { type: "page", targetId: "target-2", url: "about:blank" } },
+				});
+			}
+			if (request.method === "Page.navigate") {
+				emit({
+					method: "Fetch.requestPaused",
+					sessionId: "session-1",
+					params: { requestId: "other-doc", request: { url: `${origin}/other`, method: "GET" }, resourceType: "Document", frameId: "frame-1" },
+				});
+			}
+		});
+		const channel = new BrowserChannel(peer);
+		const guard = armRequestBound(channel, { allowedOrigin: origin }, () => {}, [{
+			sessionId: "session-1",
+			targetType: "page",
+			topFrameId: "frame-1",
+			targetId: "target-1",
+		}]);
+		await guard.ready;
+		await expect(launchBrowserTarget("container", url, () => channel, { channel, requestBound: guard }))
+			.rejects.toThrow("browser launch navigation was not authorized");
+		expect(peer.sent.filter((request) => request.method === "Fetch.continueRequest").map((request) => request.params["requestId"])).toEqual(["other-doc"]);
+		expect(guard.isActive()).toBe(true);
+		guard.close();
+		channel.close();
+	}, 10_000);
+
 	test("hands over before filling for an off-origin effective action", async () => {
 		const peer = formTransport({ formAction: "https://other.test/auth" });
 		const channel = new BrowserChannel(peer);

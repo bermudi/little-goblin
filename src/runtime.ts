@@ -1510,6 +1510,7 @@ export class Runtime {
 		const claudeSession = this.claudeSessionPlan(a, step, view);
 		const outcome = await engine.run({
 			convId,
+			agentType: snapshot.conv.agentType,
 			epoch: snapshot.epoch,
 			head: sink,
 			members: turns,

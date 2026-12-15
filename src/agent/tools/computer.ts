@@ -59,6 +59,19 @@ const frameDescriptorSchema = z.object({
 });
 type FrameDescriptor = z.infer<typeof frameDescriptorSchema>;
 
+export function parseFrameDescriptor(output: string): FrameDescriptor | null {
+	const parsed = frameDescriptorSchema.safeParse(safeJson(output));
+	return parsed.success ? parsed.data : null;
+}
+
+export function frameCaption(frame: FrameDescriptor): string {
+	return (
+		`screenshot observation_id: ${frame.observation_id}\n` +
+		`png: ${frame.path} (${frame.bytes} bytes)\n` +
+		`Cite observation_id with act or launch.`
+	);
+}
+
 export interface ComputerToolDeps {
 	/** The child conversation id — the desktop lease holder. */
 	conversation: string;
@@ -227,15 +240,13 @@ function screenshotTool(deps: ComputerToolDeps): Tool {
 			// the text stub marker. Anything that is not a descriptor
 			// passes through as text so the model still sees what
 			// happened (and never a stale frame).
-			const parsed =
-				typeof output === "string" ? frameDescriptorSchema.safeParse(safeJson(output)) : null;
-			if (parsed === null || !parsed.success) {
+			const frame = typeof output === "string" ? parseFrameDescriptor(output) : null;
+			if (frame === null) {
 				return {
 					type: "text",
 					value: typeof output === "string" ? output : JSON.stringify(output),
 				};
 			}
-			const frame: FrameDescriptor = parsed.data;
 			// A frame that is gone or not a whole PNG becomes text, never an
 			// image part: the provider rejects a bad image before any tool
 			// runs, so the child could never take the frame that replaces it.
@@ -267,10 +278,7 @@ function screenshotTool(deps: ComputerToolDeps): Tool {
 				value: [
 					{
 						type: "text",
-						text:
-							`screenshot observation_id: ${frame.observation_id}\n` +
-							`png: ${frame.path} (${frame.bytes} bytes)\n` +
-							`Cite observation_id with act or launch.`,
+						text: frameCaption(frame),
 					},
 					{ type: "image", mediaType: "image/png", data },
 				],

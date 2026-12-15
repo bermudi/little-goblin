@@ -75,6 +75,7 @@ type FormFixture = {
 	replacePasswordAfterReview?: boolean;
 	changeTargetAfterSecondInsert?: string;
 	stealFocusOnSelectAll?: number;
+	stealFocusAfterFocusCheck?: number;
 	stealFocusOnGuardInstall?: number;
 };
 
@@ -106,7 +107,9 @@ function formTransport(fixture: FormFixture = {}): ReturnType<typeof fakeTranspo
 			}
 			if (declaration.includes("activeElement")) {
 				const nodeId = Number(objectId.replace("node-", ""));
-				return { result: { value: nodeId === focusedNodeId } };
+				const focused = nodeId === focusedNodeId;
+				if (focused && fixture.stealFocusAfterFocusCheck !== undefined) focusedNodeId = fixture.stealFocusAfterFocusCheck;
+				return { result: { value: focused } };
 			}
 			guardInstalled = true;
 			if (fixture.stealFocusOnGuardInstall !== undefined) focusedNodeId = fixture.stealFocusOnGuardInstall;
@@ -771,6 +774,23 @@ describe("BrowserChannel", () => {
 		expect(result).toEqual({ status: "handover", reason: "the reviewed field did not keep focus before credential insertion" });
 		expect(peer.fieldValues.get(9)).toBeUndefined();
 		expect(peer.fieldValues.get(3) ?? "").toBe("");
+		guard.close();
+		channel.close();
+	});
+
+	test("hands over and types no credential elsewhere when focus moves after the focus check", async () => {
+		const peer = formTransport({ stealFocusAfterFocusCheck: 9 });
+		const channel = new BrowserChannel(peer);
+		const guard = await armFormPage(channel, peer);
+		const binding = await reviewPage(channel, guard);
+		const result = await fillAndSubmit(channel, "page-session", binding, values);
+		expect(result.status).toBe("handover");
+		expect(peer.fieldValues.get(3) ?? "").toBe("");
+		expect(peer.fieldValues.get(4) ?? "").toBe("");
+		expect(peer.fieldValues.get(9) ?? "").toBe("");
+		expect([...peer.fieldValues.values()]).not.toContain(values.username);
+		expect([...peer.fieldValues.values()]).not.toContain(values.password);
+		expect(peer.sent.filter((request) => request.method === "Input.dispatchKeyEvent" && request.params["key"] === "Enter")).toHaveLength(0);
 		guard.close();
 		channel.close();
 	});

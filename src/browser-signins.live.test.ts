@@ -115,6 +115,9 @@ function startFixture(which: "A" | "B"): Fixture {
 			if (url.pathname === "/fetch-login") {
 				return html(`<form id="login"><input name="user"><input name="password" type="password"><button>Sign in</button></form><p id="status"></p>${pixel}<script>document.querySelector("form").addEventListener("submit",async e=>{e.preventDefault();const r=await fetch("/auth",{method:"POST",body:new URLSearchParams(new FormData(e.currentTarget))});document.querySelector("#status").textContent=r.ok?"signed in":"refused"})</script>`);
 			}
+			if (url.pathname === "/focus-race-login") {
+				return html(`<form method="post" action="/auth"><input name="user" type="text"><input name="password" type="password"><button type="submit">Sign in</button></form><input name="other" type="text">${pixel}<script>const other=document.querySelector('input[name="other"]');const user=document.querySelector('input[name="user"]');const password=document.querySelector('input[name="password"]');const descriptor=Object.getOwnPropertyDescriptor(Document.prototype,"activeElement");const scheduled=new Set();Object.defineProperty(Document.prototype,"activeElement",{configurable:true,get(){const element=descriptor.get.call(this);if((element===user||element===password)&&!scheduled.has(element)){scheduled.add(element);setTimeout(()=>other.focus(),0);}return element;}});</script>`);
+			}
 			if (url.pathname === "/get-login") {
 				return html(`<form method="get" action="/get-auth"><input name="user" type="text"><input name="password" type="password"><button type="submit">Sign in</button></form>${pixel}`);
 			}
@@ -450,7 +453,7 @@ async function addressEvidence(): Promise<{
 	documentUrl: string;
 	targets: string[];
 	history: string[];
-	fields: { user: string; password: string; code: string };
+	fields: { user: string; password: string; code: string; other: string };
 }> {
 	const probe = connectChannel();
 	try {
@@ -481,6 +484,7 @@ async function addressEvidence(): Promise<{
 					user: parsed.values["user"] ?? "",
 					password: parsed.values["password"] ?? "",
 					code: parsed.values["code"] ?? "",
+					other: parsed.values["other"] ?? "",
 				},
 			};
 		} finally {
@@ -662,7 +666,7 @@ describe.skipIf(!LIVE)("browser sign-in card, end to end in a contained Chromium
 		expect(evidence.location).not.toContain(logins.plain.password);
 		expect(evidence.documentUrl).not.toContain(logins.plain.password);
 		for (const url of [...evidence.targets, ...evidence.history]) expect(url).not.toContain(logins.plain.password);
-		expect(evidence.fields).toEqual({ user: "", password: "", code: "" });
+		expect(evidence.fields).toEqual({ user: "", password: "", code: "", other: "" });
 		expect(fixture("A").requests.slice(start).some((request) => request.path === "/get-auth")).toBe(false);
 	});
 
@@ -682,8 +686,20 @@ describe.skipIf(!LIVE)("browser sign-in card, end to end in a contained Chromium
 		expect(evidence.location).not.toContain(logins.plain.password);
 		expect(evidence.documentUrl).not.toContain(logins.plain.password);
 		for (const url of [...evidence.targets, ...evidence.history]) expect(url).not.toContain(logins.plain.password);
-		expect(evidence.fields).toEqual({ user: "", password: "", code: "" });
+		expect(evidence.fields).toEqual({ user: "", password: "", code: "", other: "" });
 		expect(fixture("A").requests.slice(start).some((request) => request.path === "/get-auth")).toBe(false);
+	});
+
+	test("hands over, clears the reviewed fields, and types nothing elsewhere when focus moves during a fill", async () => {
+		const start = fixture("A").requests.length;
+		const { card, result } = await openCard("/focus-race-login");
+		const decided = await route(card.id, { action: "manual", username: manualOff.username, password: manualOff.password });
+		scanCmdlines("focus race");
+		expect(decided.card?.state).toBe("handover");
+		expect((await result).outcome).toBe("handover");
+		expect(postsTo("/auth", start)).toEqual([]);
+		const evidence = await addressEvidence();
+		expect(evidence.fields).toEqual({ user: "", password: "", code: "", other: "" });
 	});
 
 	test("a saved login with a one-time code asks again and submits the code to the reviewed code form", async () => {

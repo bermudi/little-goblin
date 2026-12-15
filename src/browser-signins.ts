@@ -287,7 +287,7 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 	const waiters = new Map<string, (result: BrowserSigninResult) => void>();
 	const filled = new Map<string, Filled>();
 	const releases = new Map<string, Promise<void>>();
-	const retained = new Map<string, BrowserSigninPage>();
+	const retained = new Map<string, { page: BrowserSigninPage; container: string }>();
 	const browser = deps.browser ?? ((container: string) => BrowserChannel.connect(container));
 
 	function holdFor(desktop: string): Hold | null {
@@ -349,11 +349,32 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		return true;
 	}
 
+	async function unpinRetained(kept: { page: BrowserSigninPage; container: string }): Promise<void> {
+		let channel: BrowserChannel;
+		try {
+			channel = browser(kept.container);
+		} catch {
+			return;
+		}
+		try {
+			await within((async () => {
+				await channel.send("Fetch.disable", {}, kept.page.sessionId).catch(() => undefined);
+				await channel.send("Target.detachFromTarget", { sessionId: kept.page.sessionId }).catch(() => undefined);
+				await channel.send("Target.setAutoAttach", { autoAttach: false, waitForDebuggerOnStart: false, flatten: true }).catch(() => undefined);
+			})(), 10_000);
+		} catch (err) {
+			log.warn("browser sign-in guard could not be unpinned on a fresh channel", err);
+		} finally {
+			channel.close();
+		}
+	}
+
 	async function releaseRetained(childConversationId: string): Promise<void> {
 		const kept = retained.get(childConversationId);
 		if (kept === undefined) return;
 		retained.delete(childConversationId);
-		const released = releasePage(kept);
+		await unpinRetained(kept);
+		const released = releasePage(kept.page);
 		const tracked = released.finally(() => {
 			if (releases.get(childConversationId) === tracked) releases.delete(childConversationId);
 		});
@@ -392,16 +413,14 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		if (values === undefined) return refuse("the filled values are no longer known");
 		const kept = retained.get(childConversationId);
 		if (kept !== undefined) {
-			let checked: SigninCheck;
-			try {
-				checked = await checkSigninPagesClean(kept.channel, {
+			const container = deps.desktops.get(desktop)?.container ?? "";
+			const checked: SigninCheck = container === ""
+				? { clean: false, reason: "the desktop browser could not be reached" }
+				: await withBrowser(container, (channel) => checkSigninPagesClean(channel, {
 					filled: values,
 					boundTargetId: hold.targetId,
 					boundLoaderId: hold.loaderId,
-				});
-			} catch {
-				checked = { clean: false, reason: "a page or frame could not be read" };
-			}
+				}));
 			await releaseRetained(childConversationId);
 			if (!checked.clean) return refuse(checked.reason);
 			log.info("browser capture allowed after sign-in check", { desktop, child: childConversationId });
@@ -493,7 +512,9 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		const pending = active.get(scope.id);
 		active.delete(scope.id);
 		if (pending !== undefined && state === "submitted" && hasHold(scope.childConversationId)) {
-			retained.set(scope.childConversationId, pending.page);
+			retained.set(scope.childConversationId, { page: pending.page, container: current.container });
+			pending.page.requestBound.close();
+			pending.page.channel.close();
 		} else if (pending !== undefined) {
 			const released = releasePage(pending.page);
 			const child = scope.childConversationId;

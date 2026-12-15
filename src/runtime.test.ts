@@ -3588,7 +3588,7 @@ describe("cache stability", () => {
 		expect(r.store.promptSnapshot(r.conv.id)).toEqual({
 			text: "frozen system prompt",
 			sources: ["seed"],
-			toolsJson: null,
+			toolsJson: "[]",
 		});
 		r.store.close();
 	});

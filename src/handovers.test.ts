@@ -40,6 +40,19 @@ function rig() {
 	return { store, asks, wakes, current, draft, bot: promoted.bot, tool, operator, cards, mount, changed };
 }
 
+test("a received handover is stamped with its kind", async () => {
+	const { store, current, draft, bot, tool, operator, cards } = rig();
+	try {
+		const seq = operator(current, "first");
+		expect(await tool(current, seq).execute({ action: "send", to: bot.id, request: "Stamp this" }, { toolCallId: "stamp-1" })).toEqual({ status: "sent" });
+		const received = store.lastEntry(draft.id, "user")!;
+		expect(received.message.metadata).toEqual({ goblinOrigin: "handover" });
+		expect(cards(draft)).toHaveLength(1);
+	} finally {
+		store.close();
+	}
+});
+
 test("the fifth send wins a race, the sixth opens one durable question, and only operator input starts fresh", async () => {
 	const { store, current, draft, bot, tool, operator, cards, asks, mount } = rig();
 	try {

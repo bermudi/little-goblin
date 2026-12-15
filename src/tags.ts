@@ -1,6 +1,10 @@
 // One module owns every marker spelling: a typo fails one schema
 // instead of silently changing what reaches memory.
 
+import { z } from "zod";
+import { HANDOVER_PART } from "./handover-message.ts";
+import type { Message } from "./message.ts";
+
 // Opens a program fire's machinery speech; the prefix is what
 // isMachineryText matches on. #493-L18 — the occurrence names the
 // schedule occurrence a late catch-up stands in for (absent on
@@ -35,17 +39,30 @@ export function agentNoticeTag(type: string, status: string): string {
 	return `[agent: ${type} · ${status}]`;
 }
 
-// Whether a user-role text is machinery speech, not operator memory.
-// "[subagent: " stays for history: rows written by the removed Pi
-// Durable runtime still sit in old conversations.
+const goblinOrigin = z.object({ goblinOrigin: z.string().min(1) });
+
+const LEGACY_MACHINERY_PREFIXES = [
+	"[program: ",
+	"[delegation: ",
+	"[subagent: ",
+	"[agent: ",
+	"[project: ",
+	"[watch #",
+	"[desktop ",
+	"The operator saved the API key for request ",
+] as const;
+
 export function isMachineryText(text: string): boolean {
-	return (
-		text.startsWith("[program: ") ||
-		text.startsWith("[delegation: ") ||
-		text.startsWith("[subagent: ") ||
-		text.startsWith("[agent: ") ||
-		text.startsWith("[project: ")
-	);
+	return LEGACY_MACHINERY_PREFIXES.some((prefix) => text.startsWith(prefix));
+}
+
+export function isMachineryMessage(message: Message): boolean {
+	if (goblinOrigin.safeParse(message.metadata).success) return true;
+	if (message.parts.some((part) => part.type === HANDOVER_PART)) return true;
+	const text = message.parts
+		.flatMap((part) => (part.type === "text" ? [part.text] : []))
+		.join("\n");
+	return isMachineryText(text);
 }
 
 // The id the compaction summary rides the model view under — a legibility

@@ -586,6 +586,36 @@ describe("resolveSkillRef (real fs)", () => {
 		expect(resolveSkillRef(ref, false)).toEqual({ name: "demo", body: null });
 	});
 
+	test("a dot-segment path resolves to the same skill as its canonical path", async () => {
+		const home = mkdtempSync(join(tmpdir(), "goblin-skillref6-"));
+		dirs.push(home);
+		process.env.GOBLIN_HOME = home;
+		const digestDir = join(home, "state", "skillcache", "e".repeat(64));
+		mkdirSync(join(digestDir, "demo"), { recursive: true });
+		writeFileSync(join(digestDir, "demo", "SKILL.md"), "---\nname: demo\ndescription: d\n---\nT");
+		const { resolveSkillRef } = await import("./../agent/skill-inject.ts");
+		const url = "https://github.com/o/r/tree/main/demo";
+		writeFileSync(
+			join(digestDir, "skill.json"),
+			JSON.stringify({
+				name: "demo",
+				description: "d",
+				sourceUrl: url,
+				fetchedAt: "2026-10-21T00:00:00Z",
+				previewed: true,
+				verdict: { status: "clean", injection: 0.1, severity: 0.1 },
+			}),
+		);
+		const canonical = { url, path: join(digestDir, "demo", "SKILL.md") };
+		const dotted = { url, path: `${join(digestDir, "demo")}/./SKILL.md` };
+		const dotdot = { url, path: `${join(digestDir, "demo")}/../demo/SKILL.md` };
+		expect(resolveSkillRef(dotted)).toEqual(resolveSkillRef(canonical));
+		expect(resolveSkillRef(dotdot)).toEqual(resolveSkillRef(canonical));
+		rmSync(join(digestDir, "skill.json"));
+		expect(resolveSkillRef(dotted)).toEqual({ name: "demo", body: null });
+		expect(resolveSkillRef(dotdot)).toEqual({ name: "demo", body: null });
+	});
+
 	test("a corrupt descriptor keeps the skill name from its path — the turn survives", async () => {
 		const home = mkdtempSync(join(tmpdir(), "goblin-skillref3-"));
 		dirs.push(home);

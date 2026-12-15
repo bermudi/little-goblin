@@ -277,7 +277,9 @@ cross-topic recall.
 ### Recall: evidence, not instructions
 
 Recall queries are bounded, built from the admitted message snapshot
-and recent context — no query-generation model initially — with
+— the current message first, all of it or, when long, its opening
+and its end; recent context only for short follow-ups (#1135) — no
+query-generation model initially — with
 explicit time/search/output bounds and source references; a validated
 memory-search tool exposes deeper searches.
 

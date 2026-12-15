@@ -83,6 +83,63 @@ describe("recall query", () => {
 		const q = buildRecallQuery([user("u1", "x".repeat(5000))]);
 		expect(q.length).toBeLessThanOrEqual(2000);
 	});
+
+	test("a long current message keeps its opening and its closing question, with no older chat", () => {
+		const question = "DISTINCTIVE-QUESTION what is the deadline?";
+		const opening = "OPENINGMARKER ";
+		const longText =
+			opening +
+			"x".repeat(3000 - opening.length - 1 - question.length) +
+			"\n" +
+			question;
+		expect(longText.length).toBe(3000);
+		const q = buildRecallQuery([
+			user("u1", "EARLIER-USER-MARKER old question"),
+			asst("a1", "EARLIER-ASSISTANT-MARKER old answer"),
+			user("u2", longText),
+		]);
+		expect(q).toContain(question);
+		expect(q).toContain("OPENINGMARKER");
+		expect(q).not.toContain("EARLIER-USER-MARKER");
+		expect(q).not.toContain("EARLIER-ASSISTANT-MARKER");
+		expect(q.length).toBe(2000);
+	});
+
+	test("a 1500-char standalone message is the whole query after an earlier exchange", () => {
+		const message = "s".repeat(1500);
+		const q = buildRecallQuery([
+			user("u1", "EARLIER-USER-MARKER old question"),
+			asst("a1", "EARLIER-ASSISTANT-MARKER old answer"),
+			user("u2", message),
+		]);
+		expect(q).toBe(message);
+	});
+
+	test("a 35-char follow-up gets at most 600 chars of recent context, ending with the previous reply", () => {
+		const followUp = "and what about the other one please";
+		expect(followUp.length).toBe(35);
+		const q = buildRecallQuery([
+			user("u1", "u".repeat(780) + "USER-END-MARKER"),
+			asst("a1", "a".repeat(780) + "ASSISTANT-END-MARKER"),
+			user("u2", followUp),
+		]);
+		expect(q.endsWith(followUp)).toBe(true);
+		expect(q).toContain("ASSISTANT-END-MARKER");
+		const before = q.slice(0, q.length - followUp.length);
+		expect(before.length).toBeLessThanOrEqual(600);
+	});
+
+	test("context boundary: 199 chars gets context, 200 chars gets none", () => {
+		const earlier = [user("u1", "CONTEXT-MARKER earlier text"), asst("a1", "earlier reply")];
+		const short199 = "x".repeat(199);
+		const q199 = buildRecallQuery([...earlier, user("u2", short199)]);
+		expect(q199).toContain("CONTEXT-MARKER");
+		expect(q199.endsWith(short199)).toBe(true);
+		const exact200 = "y".repeat(200);
+		const q200 = buildRecallQuery([...earlier, user("u2", exact200)]);
+		expect(q200).toBe(exact200);
+		expect(q200).not.toContain("CONTEXT-MARKER");
+	});
 });
 
 describe("recall formatting", () => {

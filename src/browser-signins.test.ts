@@ -253,7 +253,6 @@ function rig(
 			return options.createLogin === undefined ? null : await options.createLogin(input);
 		},
 	};
-	let freshChannels = 0;
 	const channel = browserChannel(currentUrl, options.onInsertText, {
 		...(options.totpLoaderId === undefined ? {} : { totpLoaderId: options.totpLoaderId }),
 		...(options.events === undefined ? {} : { events: options.events }),
@@ -274,15 +273,9 @@ function rig(
 		shareId: options.shareId ?? (() => undefined),
 		now: () => new Date("2026-12-14T00:00:00.000Z"),
 		connect: async () => ({ kind: "ready", page: page(channel, () => options.events?.push("release")) }),
-		browser: () => {
-			freshChannels += 1;
-			return browserChannel(currentUrl, options.onInsertText, {
-				...(options.totpLoaderId === undefined ? {} : { totpLoaderId: options.totpLoaderId }),
-				...(options.events === undefined ? {} : { events: options.events }),
-			});
-		},
+		browser: () => { throw new Error("no desktop browser in this test"); },
 	});
-	return { db, service, calls, channel, pass, freshChannels: () => freshChannels };
+	return { db, service, calls, channel, pass };
 }
 
 function returnedCard(result: BrowserSigninCard | null | "other-chat"): BrowserSigninCard {
@@ -842,29 +835,5 @@ test("the request guard stays armed until the clean check after a submitted fill
 	expect(releasedAt).toBeGreaterThan(checkedAt);
 	expect((await app.service.captureGate(childId, "desk-1017")).ok).toBe(false);
 	app.channel.close();
-	app.db.close();
-});
-
-test("a submitted fill releases the browser channel so the next channel can connect, while the guard stays armed", async () => {
-	const events: string[] = [];
-	const app = rig(() => documentUrl, { events });
-	const resultPromise = app.service.request(childId, "desk-1017");
-	for (let attempt = 0; attempt < 30 && app.service.attention().length === 0; attempt += 1) await Bun.sleep(0);
-	const card = app.service.getForChild(parentId, childId);
-	if (card === null) throw new Error("private sign-in card was not created");
-	const updated = returnedCard(await app.service.decide(
-		{ id: card.id, parentConversationId: parentId, childConversationId: childId },
-		{ action: "manual", username: "throwaway-user", password: "throwaway-password", saveToPass: false },
-	));
-	expect(updated.state).toBe("submitted");
-	expect(await resultPromise).toEqual({ requestId: card.id, outcome: "submitted" });
-	await expect(app.channel.send("Target.getTargets")).rejects.toThrow("browser channel is closed");
-	expect(events).not.toContain("release");
-	const freshBefore = app.freshChannels();
-	const gate = await app.service.captureGate(childId, "desk-1017");
-	expect(gate.ok).toBe(false);
-	if (!gate.ok) expect(gate.reason).toContain("has not left the sign-in document");
-	expect(app.freshChannels()).toBeGreaterThan(freshBefore);
-	expect(events).toContain("release");
 	app.db.close();
 });

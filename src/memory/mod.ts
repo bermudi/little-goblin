@@ -232,20 +232,14 @@ export async function recallMemory(options: {
 	// epoch for assertAuthority to catch.
 	isExcluded: () => boolean;
 	recallNew: boolean;
+	contexts?: MemoryContexts;
 	memory: MemoryTurnDeps | undefined;
 }): Promise<{ prior: RecallContext[]; current: RecallContext | null }> {
 	const { conv, anchorSeq, history, signal, assertAuthority, isExcluded } = options;
 	const mem = options.memory;
-	if (!mem || anchorSeq === null || isExcluded()) return { prior: [], current: null };
-	let prior: RecallContext[];
-	try {
-		prior = mem.contexts.load(conv.id);
-	} catch (err) {
-		log.warn("memory contexts unreadable — continuing without prior blocks", err, {
-			conversation: conv.id,
-		});
-		prior = [];
-	}
+	const priorContexts = options.contexts ?? mem?.contexts;
+	const prior = priorContexts ? priorContexts.load(conv.id) : [];
+	if (!mem || anchorSeq === null || isExcluded()) return { prior, current: null };
 	if (!options.recallNew) return { prior, current: null };
 	const query = buildRecallQuery(history);
 	if (query === "") {
@@ -262,13 +256,11 @@ export async function recallMemory(options: {
 			timeoutMs: mem.config.recallTimeoutMs,
 		});
 		assertAuthority();
-		// Exclusion may have landed while the request was in flight —
-		// nothing memory-derived reaches the model once it has.
 		if (isExcluded()) {
 			log.info("memory recall dropped — conversation excluded mid-request", {
 				conversation: conv.id,
 			});
-			return { prior: [], current: null };
+			return { prior, current: null };
 		}
 		const rendered = renderRecallEvidence(
 			facts,
@@ -310,7 +302,7 @@ export async function recallMemory(options: {
 				status: err.status ?? null,
 				retryable: err.retryable,
 			});
-			if (isExcluded()) return { prior: [], current: null };
+			if (isExcluded()) return { prior, current: null };
 			const block = formatRecallBlock(null, "unavailable");
 			const current: RecallContext = { anchorSeq, content: block, sourceIds: [] };
 			try {
@@ -524,17 +516,18 @@ export class MemoryContexts {
 			.all(conversationId);
 		const out: RecallContext[] = [];
 		for (const raw of rows) {
-			const row = contextRowSchema.parse(raw);
-			let ids: unknown;
 			try {
-				ids = JSON.parse(row.source_ids);
-			} catch {
-				throw new Error(`Invalid memory context sources for anchor ${row.anchor_seq}`);
+				const row = contextRowSchema.parse(raw);
+				const sourceIds = z.array(z.string()).parse(JSON.parse(row.source_ids));
+				out.push({ anchorSeq: row.anchor_seq, content: row.content, sourceIds });
+			} catch (err) {
+				const anchor =
+					isObject(raw) && typeof raw.anchor_seq === "number" ? raw.anchor_seq : null;
+				log.error("memory context row unreadable — skipped", err, {
+					conversation: conversationId,
+					anchor,
+				});
 			}
-			const parsed = z.array(z.string()).safeParse(ids);
-			if (!parsed.success)
-				throw new Error(`Invalid memory context sources for anchor ${row.anchor_seq}`);
-			out.push({ anchorSeq: row.anchor_seq, content: row.content, sourceIds: parsed.data });
 		}
 		return out;
 	}

@@ -118,6 +118,7 @@ type Filled = { inputs: string[]; secrets: string[] };
 type Pending = {
 	page: BrowserSigninPage;
 	candidates: Candidate[];
+	chosenCandidateId?: string;
 	takeover?: TakeoverEvent;
 };
 type Scope = { id: string; parentConversationId: string; childConversationId: string };
@@ -655,6 +656,10 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		let chosen: Candidate | undefined;
 		let code: string | null = null;
 		if (input.action === "choose") {
+			if (row.stage === "totp" && pending.chosenCandidateId !== undefined && input.candidateId !== pending.chosenCandidateId) {
+				finish(scope, "handover", "the one-time code must use the login chosen for the password");
+				return getForChild(scope.parentConversationId, scope.childConversationId);
+			}
 			chosen = pending.candidates.find((candidate) => candidate.id === input.candidateId);
 			if (chosen === undefined) {
 				finish(scope, "handover", "the selected login is no longer available");
@@ -687,6 +692,7 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 					return getForChild(scope.parentConversationId, scope.childConversationId);
 				}
 				values = readLogin;
+				pending.chosenCandidateId = chosen.id;
 			}
 		} else if (input.action === "manual") {
 			if (row.stage === "totp") {
@@ -766,9 +772,10 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 			}
 			if (totpPage !== null) {
 				pending.page = totpPage;
+				if (chosen !== undefined) pending.candidates = [chosen];
 				db.query(`UPDATE browser_signin_requests SET state = 'open', stage = 'totp',
 					document_url = ?, action_url = ?, frame_id = ?, loader_id = ?,
-					username_field = ?, password_field = '', successful_fields_json = ?, reason = NULL
+					username_field = ?, password_field = '', successful_fields_json = ?, candidates_json = ?, reason = NULL
 					WHERE id = ? AND state = 'filling'`).run(
 					totpPage.documentUrl,
 					totpPage.totpBinding?.actionUrl ?? "",
@@ -776,6 +783,7 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 					totpPage.loaderId,
 					totpPage.totpBinding?.fieldName ?? "",
 					"[]",
+					chosen === undefined ? row.candidates_json : JSON.stringify([chosen]),
 					scope.id,
 				);
 				log.info("browser sign-in one-time code requested", { request: scope.id });

@@ -757,3 +757,53 @@ test("a one-time code form that replaces the password form in the same document 
 	app.db.close();
 	void resultPromise;
 });
+
+const twoCodeLogins: TaskPass["listLogins"] = async () => [
+	{ ref: "pass://share-1017/item-a", title: "Login A", username: "a-user", urls: ["https://accounts.example.test/"], hasTotp: true },
+	{ ref: "pass://share-1017/item-b", title: "Login B", username: "b-user", urls: ["https://accounts.example.test/"], hasTotp: true },
+];
+
+async function reachSecondCard(withTotpLoader: string) {
+	const app = rig(() => documentUrl, { totpLoaderId: withTotpLoader, listLogins: twoCodeLogins });
+	const resultPromise = app.service.request(childId, "desk-1017");
+	for (let attempt = 0; attempt < 30 && app.service.attention().length === 0; attempt += 1) await Bun.sleep(0);
+	const card = app.service.getForChild(parentId, childId);
+	if (card === null) throw new Error("private sign-in card was not created");
+	const [first, second] = card.candidates;
+	if (first === undefined || second === undefined) throw new Error("both logins were not offered");
+	const updated = returnedCard(await app.service.decide(
+		{ id: card.id, parentConversationId: parentId, childConversationId: childId },
+		{ action: "choose", candidateId: first.id },
+	));
+	return { app, resultPromise, card, first, second, updated };
+}
+
+test("the second card offers only the login chosen for the password and refuses the other login's code", async () => {
+	const { app, resultPromise, card, second, updated } = await reachSecondCard("loader-2");
+	expect(updated).toMatchObject({ state: "open", stage: "totp" });
+	expect(updated.candidates.map((candidate) => candidate.title)).toEqual(["Login A"]);
+	const refused = returnedCard(await app.service.decide(
+		{ id: card.id, parentConversationId: parentId, childConversationId: childId },
+		{ action: "choose", candidateId: second.id },
+	));
+	expect(refused.state).toBe("handover");
+	expect(refused.reason).toContain("login chosen for the password");
+	expect(app.calls).not.toContain("totp");
+	expect((await resultPromise).outcome).toBe("handover");
+	app.channel.close();
+	app.db.close();
+});
+
+test("the chosen login's one-time code still submits on the second card", async () => {
+	const { app, resultPromise, card, first, updated } = await reachSecondCard("loader-2");
+	expect(updated).toMatchObject({ state: "open", stage: "totp" });
+	const submitted = returnedCard(await app.service.decide(
+		{ id: card.id, parentConversationId: parentId, childConversationId: childId },
+		{ action: "choose", candidateId: first.id },
+	));
+	expect(submitted.state).toBe("submitted");
+	expect(app.calls.filter((call) => call === "totp")).toHaveLength(1);
+	expect((await resultPromise).outcome).toBe("submitted");
+	app.channel.close();
+	app.db.close();
+});

@@ -564,7 +564,7 @@ export function systemPromptFor(
 		if (reviewed.trust === "untrusted") {
 			sourcesStore.markConversation(conv.id, [`prompt:snapshot:${conv.id}`, ...reviewed.origins]);
 		}
-		return frozen;
+		return { text: frozen.text, sources: frozen.sources };
 	}
 	const built = buildSystemPrompt(conv, tools, scope, commands, skillFileReader);
 	if (sourcesStore !== undefined) {
@@ -580,7 +580,7 @@ export function systemPromptFor(
 		if (untrusted.length > 0) sourcesStore.markConversation(conv.id, untrusted);
 		sourcesStore.recordWrite("prompt", `snapshot:${conv.id}`, built.text, conv.id);
 	}
-	if (frozen !== null) return frozen;
+	if (frozen !== null) return { text: frozen.text, sources: frozen.sources };
 	store.savePromptSnapshot(conv.id, built.text, built.sources);
 	// The snapshot's birth is a cache write; the noteSource diffs above
 	// explain any source change since the last build.

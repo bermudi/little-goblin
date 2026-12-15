@@ -4,7 +4,7 @@
 // and an identifier index — so a later fold cannot paraphrase them away.
 
 import type { Message } from "../message.ts";
-import { isMachineryText } from "../tags.ts";
+import { isMachineryMessage } from "../tags.ts";
 
 export const REQUIRED_HEADINGS = [
 	"## Decisions",
@@ -41,7 +41,7 @@ export function operatorText(message: Message): string | null {
 		.flatMap((p) => (p.type === "text" ? [p.text] : []))
 		.join("\n")
 		.trim();
-	if (text === "" || isMachineryText(text)) return null;
+	if (text === "" || isMachineryMessage(message)) return null;
 	return text;
 }
 

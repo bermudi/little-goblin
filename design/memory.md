@@ -256,6 +256,18 @@ chat. Attribution is honest, not exhaustive: a quote made without a
 known speaker (a Telegram `[replying to: "…"]`, a selection spanning
 messages) retains unattributed.
 
+**The speaker of a stored user message is recorded at write time
+(operator, 2026-12-15, #1134).** Every user-role message Goblin writes
+itself — watch wakes, program fires, delegation and agent notices, the
+desktop hand-back, the saved-key notice, bot handovers — is stamped
+`metadata.goblinOrigin` when it lands in history, and
+`isMachineryMessage` (`src/tags.ts`) reads that stamp instead of
+guessing from the text. Rows written before the stamp fall back to
+the known text prefixes (`[watch #…`, `[desktop …`, the saved-key
+notice, the older program/delegation/agent/project tags) and to a
+handover card part. The stamp is storage-only: the model view drops
+message metadata, so model requests stay byte-identical.
+
 Completed-turn memory commits under the turn's existing authority
 check: a failed or fenced turn cannot commit it, and a committed
 exchange is independent background indexing work — a later epoch

@@ -112,6 +112,8 @@ test("private keys resume as distinct references and reach only the command; rea
 		await waitUntil(() => app.model.calls() === 3 && !app.runtime.busy(app.conv.id), "reference wakes the same chat");
 		const ref = z.string().parse(app.model.requests()[2]?.match(reference)?.at(-1));
 		expect(JSON.stringify(app.store.history(app.conv.id)).includes(ref)).toBe(true);
+		const savedKeyNotice = app.store.history(app.conv.id).find((m) => m.parts.some((p) => p.type === "text" && p.text.startsWith("The operator saved the API key")));
+		expect(savedKeyNotice?.metadata).toEqual({ goblinOrigin: "task-secret" });
 		expect(app.store.db.query("SELECT memory_eligible FROM events WHERE role = 'user' ORDER BY seq DESC LIMIT 1").get()).toEqual({
 			memory_eligible: 0,
 		});

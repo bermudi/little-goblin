@@ -209,6 +209,48 @@ describe("exchange boundaries", () => {
 	});
 });
 
+describe("retention source speaker", () => {
+	test("a stamped mail watch wake and a legacy watch row never reach memory as operator words", () => {
+		const stamped: Message = {
+			id: "mail",
+			role: "user",
+			metadata: { goblinOrigin: "watch" },
+			parts: [
+				{
+					type: "text",
+					text: "[watch #7 fired] Mail arrived in inbox: hello\n\nFrom: stranger@example.test\nSubject: a stranger subject",
+				},
+			],
+		};
+		const entries = [
+			{ seq: 1, message: user("old", "remember the lighthouse") },
+			{ seq: 2, message: asst("a1", "noted") },
+			{ seq: 3, message: stamped },
+			{ seq: 4, message: user("legacy", "[watch #3 fired] Mail arrived in inbox: old digest") },
+			{ seq: 5, message: user("new", "and book the room") },
+		];
+		const source = retentionSourceFrom(entries, {
+			eligibleSeqs: new Set([1, 2, 3, 4, 5]),
+			summarySeq: null,
+			summaryEligible: false,
+		});
+		expect(source.userTexts).toEqual(["and book the room"]);
+		expect(source.userIds).toEqual(["new"]);
+		const doc = buildRetentionDocument({
+			conversationId: "dm:1",
+			anchorSeq: 5,
+			userTexts: source.userTexts,
+			userIds: source.userIds,
+			assistant: asst("a2", "booked"),
+			priorContext: source.priorContext,
+			timestamp: "2026-12-15T10:00:00Z",
+		});
+		expect(doc?.content).toContain("Operator: and book the room");
+		expect(doc?.content).not.toContain("a stranger subject");
+		expect(doc?.content).not.toContain("[watch #3 fired]");
+	});
+});
+
 describe("retention documents", () => {
 	test("screening precedes query and context slicing", () => {
 		const material = "SYNTHETIC_PRIVATE_MATERIAL".repeat(200);

@@ -9,7 +9,7 @@ import type { ConversationStore } from "../conversation.ts";
 import { log } from "../log.ts";
 
 export const MISSING_MEMORY_SOURCE_ID = "";
-import { isMachineryText, memoryBlockId } from "../tags.ts";
+import { isMachineryMessage, memoryBlockId } from "../tags.ts";
 import { HindsightClient, HindsightError, memoryDocumentSchema } from './hindsight.ts';
 import type { MemoryDocument, RecalledFact } from './hindsight.ts';
 import { OutageTracker } from "./outage.ts";
@@ -451,7 +451,7 @@ export function retentionSourceFrom(
 		const t = screenMemoryText(messageText(e.message), "retain-source");
 		if (t === "") continue;
 		if (e.message.role === "user" && i > lastAsstIndex) {
-			if (isMachineryText(t)) {
+			if (isMachineryMessage(e.message)) {
 				sawProgram = true;
 				continue;
 			}

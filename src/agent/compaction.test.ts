@@ -1521,6 +1521,41 @@ describe("summary contents (design/compaction.md → The summary)", () => {
 		// Newest first.
 		expect(restored.indexOf("now book the room")).toBeLessThan(restored.indexOf("Herbert"));
 	});
+
+	test("stamped watch, desktop and saved-key notices stay out of the operator quotes", async () => {
+		const stamped = (seq: number, origin: string, text: string): CompactionEvent => ({
+			seq,
+			anchorSeq: null,
+			message: {
+				id: `m${seq}`,
+				role: "user",
+				metadata: { goblinOrigin: origin },
+				parts: [{ type: "text", text }],
+			},
+		});
+		const events = [
+			ev(1, "user", "keep the harbour trip on friday"),
+			ev(2, "assistant", `noted${pad}`, 1),
+			stamped(3, "watch", "[watch #7 fired] Mail arrived in inbox: hi\n\nFrom: stranger@example.test\nSubject: meet at noon"),
+			ev(4, "assistant", `mail seen${pad}`, 3),
+			stamped(5, "desktop", "[desktop work] The operator took control of desktop work in the app and has handed it back."),
+			ev(6, "assistant", `screen seen${pad}`, 5),
+			stamped(7, "task-secret", "The operator saved the API key for request r-1 in Proton Pass. Use only this reference with masked pass-cli run: pass://vault/item/api_key"),
+			ev(8, "assistant", `key ready${pad}`, 7),
+			ev(9, "user", "thanks, see you at six"),
+			ev(10, "assistant", `bye${pad}`, 9),
+			ev(11, "user", "that is all for today"),
+			ev(12, "assistant", "goodbye", 11),
+		];
+		const { store, writes } = fakeStore(events);
+		await runCompaction("dm:1", store, "m", async (_s, prompt) => foldSummary("model text", prompt), opts, signal());
+		const stored = writes[0]!.summary;
+		expect(stored).toContain(JSON.stringify("keep the harbour trip on friday"));
+		expect(stored).toContain(JSON.stringify("thanks, see you at six"));
+		expect(stored).not.toContain("Mail arrived in inbox");
+		expect(stored).not.toContain("[desktop work] The operator took control");
+		expect(stored).not.toContain("saved the API key for request r-1");
+	});
 });
 
 describe("runCompaction memory flush", () => {

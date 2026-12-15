@@ -43,9 +43,7 @@ describe("wake dispatcher crash recovery", () => {
 		const boot = openStore(path);
 		const bootJournal = openTurnJournal(boot.db);
 		const bootWakes = openWakeStore(boot.db);
-		expect(bootJournal.pendingBootNotices().stranded).toEqual([
-			{ id: expect.any(Number), conversationId: conv.id, count: 1 },
-		]);
+		expect(bootJournal.pendingBootNotices().stranded).toEqual([]);
 		const bootDispatcher = dispatcher(boot, bootWakes, () => {
 			submits++;
 			return true;

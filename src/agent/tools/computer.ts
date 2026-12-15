@@ -59,6 +59,19 @@ const frameDescriptorSchema = z.object({
 });
 type FrameDescriptor = z.infer<typeof frameDescriptorSchema>;
 
+export function parseFrameDescriptor(output: string): FrameDescriptor | null {
+	const parsed = frameDescriptorSchema.safeParse(safeJson(output));
+	return parsed.success ? parsed.data : null;
+}
+
+export function frameCaption(frame: FrameDescriptor): string {
+	return (
+		`screenshot observation_id: ${frame.observation_id}\n` +
+		`png: ${frame.path} (${frame.bytes} bytes)\n` +
+		`Cite observation_id with act or launch.`
+	);
+}
+
 export interface ComputerToolDeps {
 	/** The child conversation id — the desktop lease holder. */
 	conversation: string;
@@ -263,10 +276,7 @@ function screenshotTool(deps: ComputerToolDeps): Tool {
 				value: [
 					{
 						type: "text",
-						text:
-							`screenshot observation_id: ${frame.observation_id}\n` +
-							`png: ${frame.path} (${frame.bytes} bytes)\n` +
-							`Cite observation_id with act or launch.`,
+						text: frameCaption(frame),
 					},
 					{ type: "image", mediaType: "image/png", data },
 				],

@@ -265,8 +265,9 @@
     model-switch cold cache, once per switch.
   - **Crossing engines is allowed.** A list may mix AI-SDK and
     claude-code refs. Both engines read the same transcript. The
-    claude-code engine replays the whole view each turn with no SDK
-    session. Codex hosted parts drop off non-codex views. A fallback
+    claude-code engine resumes its native session for that model ref,
+    or sends the full view when it has none (one native SDK session
+    per conversation and model ref, below). Codex hosted parts drop off non-codex views. A fallback
     that lands on claude-code inherits that engine's v1 rulings (steers
     fold at tool settle, #582). **Gate:** a runtime test of one
     conversation that goes AI-SDK turn with tool call → claude-code turn

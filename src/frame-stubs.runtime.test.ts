@@ -1,7 +1,6 @@
 
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { COMPUTER_AGENT_TYPE } from "./agent-types.ts";
 import { computerTools } from "./agent/tools/computer.ts";
@@ -10,7 +9,7 @@ import type { Desktops } from "./desktops.ts";
 import { sweepScreenshotFrames } from "./frame-stubs.ts";
 import { Runtime, userMessage } from "./runtime.ts";
 import { sdkScript } from "./testkit/turn-script-sdk.ts";
-import { RecordingSink, tmpDb } from "./testkit.ts";
+import { RecordingSink, tmpDb, tmpDir } from "./testkit.ts";
 
 const ONE_PIXEL_PNG = Uint8Array.from(
 	atob(
@@ -31,7 +30,7 @@ const shot = (toolCallId: string) => ({
 });
 
 function frameFiles(): string[] {
-	const dir = mkdtempSync(join(tmpdir(), "goblin-frames-"));
+	const dir = tmpDir("goblin-frames-");
 	return [1, 2, 3, 4].map((n) => {
 		const path = join(dir, `frame-${n}.png`);
 		writeFileSync(path, ONE_PIXEL_PNG);

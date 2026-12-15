@@ -236,15 +236,13 @@ function screenshotTool(deps: ComputerToolDeps): Tool {
 			// the text stub marker. Anything that is not a descriptor
 			// passes through as text so the model still sees what
 			// happened (and never a stale frame).
-			const parsed =
-				typeof output === "string" ? frameDescriptorSchema.safeParse(safeJson(output)) : null;
-			if (parsed === null || !parsed.success) {
+			const frame = typeof output === "string" ? parseFrameDescriptor(output) : null;
+			if (frame === null) {
 				return {
 					type: "text",
 					value: typeof output === "string" ? output : JSON.stringify(output),
 				};
 			}
-			const frame: FrameDescriptor = parsed.data;
 			// A frame that is gone or not a whole PNG becomes text, never an
 			// image part: the provider rejects a bad image before any tool
 			// runs, so the child could never take the frame that replaces it.

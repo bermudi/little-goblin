@@ -24,7 +24,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { z } from "zod";
 import { nextLogName, startupAction, withNameLock } from "./coordination.ts";
 import { hcSessionForHome, stopHcCore } from "../../../../src/hc.ts";
@@ -55,8 +55,17 @@ const stateSchema = z.object({
 	realMailbox: z.boolean().default(false),
 });
 type State = z.infer<typeof stateSchema>;
+const promptInputListSchema = z.object({
+	inputs: z.array(z.object({
+		key: z.string().min(1),
+		sha256: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
+		trust: z.enum(["trusted", "untrusted"]),
+	})),
+});
 const fakeMail = process.env.GOBLIN_VERIFY_MAIL === "1";
 const fakeMailbox = process.env.GOBLIN_VERIFY_MAILBOX === "1";
+
+type FetchLike = (input: URL | string, init?: RequestInit) => Promise<Response>;
 
 function note(message: string): void {
 	process.stderr.write(`[verify-goblin] ${message}\n`);
@@ -368,6 +377,33 @@ function errorText(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
 
+export async function trustPromptInputs(
+	baseUrl: string,
+	home: string,
+	fetchImpl: FetchLike = fetch,
+): Promise<number> {
+	const listed = await fetchImpl(new URL("/api/app/prompt-inputs", baseUrl));
+	if (!listed.ok) throw new Error(`GET /api/app/prompt-inputs returned ${listed.status}`);
+	const parsed = promptInputListSchema.parse(await listed.json());
+	const workspace = resolve(home, "workspace");
+	let trusted = 0;
+	for (const input of parsed.inputs) {
+		if (input.trust === "trusted" || input.sha256 === null) continue;
+		const key = resolve(input.key);
+		if (key !== workspace && !key.startsWith(`${workspace}${sep}`)) continue;
+		const response = await fetchImpl(new URL("/api/app/prompt-inputs/trust", baseUrl), {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ key: input.key, sha256: input.sha256 }),
+		});
+		if (!response.ok) {
+			throw new Error(`POST /api/app/prompt-inputs/trust for ${input.key} returned ${response.status}`);
+		}
+		trusted += 1;
+	}
+	return trusted;
+}
+
 function logTail(path: string): string {
 	return existsSync(path) ? readFileSync(path, "utf8").slice(-2000) : "";
 }
@@ -571,6 +607,13 @@ async function upUnlocked(name: string, real: { conversation: string | null } | 
 
 	try {
 		const goblin = await startGoblin(name, home, env, fakeMail);
+		let trustedPromptInputs: number;
+		try {
+			trustedPromptInputs = await trustPromptInputs(goblin.url, home);
+		} catch (error) {
+			stop(goblin.pid, marker);
+			throw error;
+		}
 		const state: State = {
 			name,
 			...current,
@@ -588,6 +631,7 @@ async function upUnlocked(name: string, real: { conversation: string | null } | 
 			...(hcSession !== undefined ? { hcSession } : {}),
 		};
 		writeFileSync(stateFile(name), `${JSON.stringify(state, null, 2)}\n`);
+		if (trustedPromptInputs > 0) note(`trusted ${trustedPromptInputs} seeded prompt inputs`);
 		note(`stop it with: bun run try down ${name}`);
 		note(`evidence goes in: ${evidenceDir(name)}`);
 		const conversation = real?.conversation;

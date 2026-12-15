@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { BrowserChannel } from "./browser-channel.ts";
-import type { BrowserTransport, RequestBound } from "./browser-channel.ts";
+import type { BrowserTransport, DocumentBound, RequestBound, TakeoverEvent } from "./browser-channel.ts";
 import type { Conversation } from "./conversation-read.ts";
 import type { AgentChild } from "./agent-children.ts";
 import type { DesktopRow } from "./desktops-store.ts";
@@ -167,21 +167,36 @@ function browserChannel(
 	return new BrowserChannel(transport);
 }
 
-function requestBound(onRelease?: () => void): RequestBound {
+function requestBound(
+	onRelease?: () => void,
+	options: { onTakeover?: (event: TakeoverEvent) => void; setBounds?: DocumentBound[] } = {},
+): RequestBound {
+	let active = true;
 	return {
-		setBound() {},
-		takeover() {},
-		isActive() { return true; },
-		isTopLevelPage(sessionId) { return sessionId === "session-1"; },
+		setBound(bound) { options.setBounds?.push(bound); },
+		takeover(event) { active = false; options.onTakeover?.(event); },
+		isActive() { return active; },
+		isTopLevelPage(sessionId) { return active && sessionId === "session-1"; },
+		sessionFor(targetId) {
+			if (!active) return undefined;
+			if (targetId === "target-1") return "session-1";
+			if (targetId === "keep-1") return "session-keep";
+			return undefined;
+		},
+		pinnedOrigin() { return "https://accounts.example.test"; },
 		onDecision() { return () => {}; },
-		close() {},
+		close() { active = false; },
 		async release() { onRelease?.(); return true; },
 		ready: Promise.resolve(true),
 	};
 }
 
-function page(channel: BrowserChannel, onRelease?: () => void): BrowserSigninPage {
-	const requestBoundValue = requestBound(onRelease);
+function page(
+	channel: BrowserChannel,
+	onRelease?: () => void,
+	options: { onTakeover?: (event: TakeoverEvent) => void; setBounds?: DocumentBound[]; bound?: RequestBound } = {},
+): BrowserSigninPage {
+	const requestBoundValue = options.bound ?? requestBound(onRelease, options);
 	return {
 		channel,
 		requestBound: requestBoundValue,

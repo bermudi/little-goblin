@@ -110,6 +110,8 @@ export type RequestBound = {
 	takeover(event: TakeoverEvent): void;
 	isActive(): boolean;
 	isTopLevelPage(sessionId: string): boolean;
+	sessionFor(targetId: string): string | undefined;
+	pinnedOrigin(): string | undefined;
 	onDecision(listener: (outcome: BoundOutcome) => void): () => void;
 	close(): void;
 	release(): Promise<boolean>;
@@ -357,7 +359,7 @@ export function armRequestBound(
 	channel: BrowserChannel,
 	initialBound: DocumentBound,
 	onTakeover: (event: TakeoverEvent) => void,
-	initialTargets: readonly { sessionId: string; targetType: "page"; topFrameId: string }[] = [],
+	initialTargets: readonly { sessionId: string; targetType: "page"; topFrameId: string; targetId?: string }[] = [],
 ): RequestBound {
 	let pinnedOrigin = initialBound.allowedOrigin;
 	let bound: DocumentBound = {
@@ -366,7 +368,7 @@ export function armRequestBound(
 		...(initialBound.secrets === undefined ? {} : { secrets: [...initialBound.secrets] }),
 	};
 	let active = true;
-	const armedTargets = new Map<string, { targetType: string; topFrameId?: string }>();
+	const armedTargets = new Map<string, { targetType: string; topFrameId?: string; targetId?: string }>();
 	const attachedSessions = new Set<string>();
 	const attachedPages = new Map<string, string>();
 	let releasing = false;
@@ -398,7 +400,7 @@ export function armRequestBound(
 		}
 	};
 	for (const target of initialTargets) {
-		armedTargets.set(target.sessionId, { targetType: target.targetType, topFrameId: target.topFrameId });
+		armedTargets.set(target.sessionId, { targetType: target.targetType, topFrameId: target.topFrameId, ...(target.targetId === undefined ? {} : { targetId: target.targetId }) });
 	}
 	const decisionListeners = new Set<(outcome: BoundOutcome) => void>();
 	let takeoverReported = false;
@@ -479,7 +481,7 @@ export function armRequestBound(
 						await channel.send("Fetch.enable", {
 							patterns: [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" }],
 						}, sessionId);
-						armedTargets.set(sessionId, { targetType: targetInfo.type, ...(topFrameId ? { topFrameId } : {}) });
+						armedTargets.set(sessionId, { targetType: targetInfo.type, ...(topFrameId ? { topFrameId } : {}), ...(targetInfo.targetId === undefined ? {} : { targetId: targetInfo.targetId }) });
 					} else if (!workerTarget) {
 						disarm({
 							origin: safeOrigin(targetInfo.url ?? ""),
@@ -618,6 +620,14 @@ export function armRequestBound(
 		takeover(event) { disarm(event); },
 		isActive() { return active; },
 		isTopLevelPage(sessionId) { return active && armedTargets.get(sessionId)?.targetType === "page"; },
+		sessionFor(targetId) {
+			if (!active) return undefined;
+			for (const [sessionId, target] of armedTargets) {
+				if (target.targetId === targetId && (target.targetType === "page" || target.targetType === "iframe")) return sessionId;
+			}
+			return undefined;
+		},
+		pinnedOrigin() { return pinnedOrigin; },
 		onDecision(listener) {
 			decisionListeners.add(listener);
 			return () => decisionListeners.delete(listener);
@@ -680,11 +690,85 @@ export function armRequestBound(
 	};
 }
 
+async function launchOnHeldBrowser(
+	held: { channel: BrowserChannel; requestBound: RequestBound },
+	url?: string,
+): Promise<void> {
+	const { channel, requestBound: guard } = held;
+	if (url !== undefined) {
+		const pinned = guard.pinnedOrigin();
+		if (new URL(url).origin !== pinned) {
+			throw new Error(`browser is locked to ${pinned ?? "unknown"} until this task ends`);
+		}
+	}
+	if (url === undefined) {
+		createdTarget.parse(await channel.send("Target.createTarget", { url: "about:blank" }));
+		return;
+	}
+	guard.setBound({ exact: [{ method: "GET", url, frame: "top" }] });
+	let stopDecision: () => void = () => {};
+	try {
+		const completion = new Promise<BoundOutcome>((resolve) => {
+			stopDecision = guard.onDecision((outcome) => {
+				if (outcome.kind === "allowed" || outcome.kind === "takeover") resolve(outcome);
+			});
+		});
+		const created = createdTarget.parse(await channel.send("Target.createTarget", { url: "about:blank" }));
+		let sessionId: string | undefined;
+		for (let attempt = 0; attempt < 500 && sessionId === undefined; attempt += 1) {
+			sessionId = guard.sessionFor(created.targetId);
+			if (sessionId === undefined) await sleep(10);
+		}
+		if (sessionId === undefined) throw new Error("browser launch page could not be armed");
+		let loads = 0;
+		let navigations = 0;
+		let topFrameId: string | undefined;
+		const launchedSession = sessionId;
+		const stopLoadWatch = channel.onEvent((event) => {
+			if (event.sessionId !== launchedSession) return;
+			if (event.method === "Page.loadEventFired") loads += 1;
+			if ((event.method === "Page.frameRequestedNavigation" || event.method === "Page.frameStartedNavigating") &&
+				topFrameId !== undefined && event.params["frameId"] === topFrameId) navigations += 1;
+		});
+		try {
+			const navigated = navigateResult.parse(await channel.send("Page.navigate", { url }, launchedSession));
+			topFrameId = navigated.frameId;
+			const outcome = await within(completion, 5_000);
+			if (outcome.kind !== "settled" || outcome.value.kind !== "allowed" ||
+				navigated.errorText !== undefined || !guard.isActive()) {
+				throw new Error("browser launch navigation was not authorized");
+			}
+			let loaded = 0;
+			for (let round = 0; round < 4; round += 1) {
+				for (let attempt = 0; attempt < 600 && loads <= loaded && guard.isActive(); attempt += 1) await sleep(25);
+				if (!guard.isActive()) throw new Error("browser launch navigation was not authorized");
+				if (loads <= loaded) throw new Error("browser launch page did not finish loading");
+				loaded = loads;
+				const settledNavigations = navigations;
+				for (let attempt = 0; attempt < 12 && navigations === settledNavigations && guard.isActive(); attempt += 1) await sleep(25);
+				if (!guard.isActive()) throw new Error("browser launch navigation was not authorized");
+				if (navigations === settledNavigations) return;
+			}
+			throw new Error("browser launch page kept navigating");
+		} finally {
+			stopLoadWatch();
+		}
+	} finally {
+		stopDecision();
+		if (guard.isActive()) guard.setBound({});
+	}
+}
+
 export async function launchBrowserTarget(
 	container: string,
 	url?: string,
 	connect: (container: string) => BrowserChannel = (name) => BrowserChannel.connect(name),
+	held?: { channel: BrowserChannel; requestBound: RequestBound },
 ): Promise<void> {
+	if (held !== undefined) {
+		await launchOnHeldBrowser(held, url);
+		return;
+	}
 	const channel = connect(container);
 	const destination = url ?? "about:blank";
 	const guard = armRequestBound(channel, url === undefined

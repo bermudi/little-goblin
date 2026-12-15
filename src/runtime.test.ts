@@ -6214,7 +6214,11 @@ test("Codex adoption declares stored tools at the head and the next call appends
 	}
 });
 
-function frozenSpanRig(script: ReturnType<typeof sdkScript>, makeTools: TurnToolMaker) {
+function frozenSpanRig(
+	script: ReturnType<typeof sdkScript>,
+	makeTools: TurnToolMaker,
+	opts?: { failBuildSteps?: number; compactionModel?: ReturnType<typeof generateModel> },
+) {
 	const store = openStore(tmpDb("goblin-frozen-span-"));
 	const cfg = parseConfig({
 		providers: {
@@ -6249,6 +6253,10 @@ function frozenSpanRig(script: ReturnType<typeof sdkScript>, makeTools: TurnTool
 		policyOf: () => runtimeFixturePolicy,
 		captureConversation: (target) => captureConversationSettings(store, target, cfg),
 		buildStep: async (c, tools, persisted) => {
+			if (opts?.failBuildSteps !== undefined && opts.failBuildSteps > 0) {
+				opts.failBuildSteps--;
+				throw new Error("simulated crash after last-turn tools persisted");
+			}
 			const step = await builder.buildStep(c, tools, persisted);
 			if (step.engine !== "ai-sdk") throw new Error("frozen-span rig expected an ai-sdk step");
 			const scripted = script.step();
@@ -6258,6 +6266,18 @@ function frozenSpanRig(script: ReturnType<typeof sdkScript>, makeTools: TurnTool
 				model: observedModel(scripted.model, { conversation: c.id, observation }),
 			};
 		},
+		...(opts?.compactionModel !== undefined
+			? {
+					compaction: {
+						...builder.compaction!,
+						contextWindow: async () => 4000,
+						prefixStep: async (c: Conv, modelRef: string) => {
+							const step = await builder.compaction!.prefixStep!(c, modelRef);
+							return step === null ? null : { ...step, model: opts.compactionModel!.model };
+						},
+					},
+				}
+			: {}),
 	});
 	runtime.mount({ makeTools });
 	return { store, conv, runtime };
@@ -6481,6 +6501,114 @@ test("a legacy snapshot adopts the last-turn tool declarations once", async () =
 		expect(frozen.store.promptSnapshot(frozen.conv.id)?.toolsJson).toBe(legacyJson);
 		await runFrozenTurn(frozen, "second question");
 		expect(JSON.stringify(requestTools(script, 1))).toBe(JSON.stringify(requestTools(script, 0)));
+	} finally {
+		restore();
+		await frozen.runtime.shutdown();
+		frozen.store.close();
+	}
+});
+
+test("a crash after the live last-turn tools land does not lose the legacy adoption", async () => {
+	useHome("goblin-frozen-span-legacy-crash-");
+	const script = sdkScript();
+	script.script({ kind: "reply", parts: [{ type: "text", text: "first reply" }] });
+	const restore = offlineFetch();
+	const frozen = frozenSpanRig(
+		script,
+		() => ({
+			probe: defineTool({
+				description: "live probe description",
+				input: z.object({}),
+				execute: () => "probe",
+			}),
+		}),
+		{ failBuildSteps: 1 },
+	);
+	try {
+		const legacyJson = JSON.stringify([
+			{
+				name: "legacy_probe",
+				type: "function",
+				description: "legacy probe description",
+				inputSchema: { type: "object", properties: {}, additionalProperties: false },
+			},
+		]);
+		frozen.store.savePromptSnapshot(frozen.conv.id, "frozen system prompt", ["SOUL.md"]);
+		frozen.store.saveLastTurnTools(frozen.conv.id, frozen.conv.epoch, legacyJson);
+		const crashed = new RecordingSink();
+		frozen.runtime.submit(frozen.conv, userMessage([{ type: "text", text: "first question" }]), crashed);
+		expect((await crashed.done).kind).not.toBe("completed");
+		await waitUntil(() => !frozen.runtime.busy(frozen.conv.id), "crashed attempt drains");
+		await runFrozenTurn(frozen, "second question");
+		const tools = requestTools(script, 0) as Array<{ name: string; description?: string }>;
+		expect(tools.map((tool) => tool.name)).toEqual(["legacy_probe"]);
+		expect(tools[0]?.description).toBe("legacy probe description");
+		expect(frozen.store.promptSnapshot(frozen.conv.id)?.toolsJson).toBe(legacyJson);
+	} finally {
+		restore();
+		await frozen.runtime.shutdown();
+		frozen.store.close();
+	}
+});
+
+test("compaction on a resend route replays the frozen declarations the last turn sent", async () => {
+	useHome("goblin-frozen-span-compact-");
+	const script = sdkScript();
+	script.script(
+		{ kind: "reply", parts: [{ type: "text", text: "first reply seed material ".repeat(200) }] },
+		{ kind: "reply", parts: [{ type: "text", text: "second reply seed material ".repeat(200) }] },
+	);
+	const summary =
+		"## Decisions\n## Open TODOs\n## Constraints/Rules\n## Pending user asks\nfirst question about seed topics second question about seed topics probe version one note\n## Exact identifiers";
+	const fake = generateModel(() => textResult(summary));
+	let probeDescription = "probe version one";
+	let extraOn = false;
+	const restore = offlineFetch();
+	const frozen = frozenSpanRig(
+		script,
+		() => ({
+			note: defineTool({
+				description: "Save a durable note.",
+				input: z.object({ body: z.string() }),
+				execute: () => "noted",
+			}),
+			probe: defineTool({
+				description: probeDescription,
+				input: z.object({}),
+				execute: () => "probe",
+			}),
+			...(extraOn
+				? { extra: defineTool({ description: "extra tool", input: z.object({}), execute: () => "extra" }) }
+				: {}),
+		}),
+		{ compactionModel: fake },
+	);
+	try {
+		await runFrozenTurn(frozen, "first question about seed topics");
+		probeDescription = "probe version two";
+		extraOn = true;
+		await runFrozenTurn(frozen, "second question about seed topics");
+		expect(JSON.stringify(requestTools(script, 1))).toBe(JSON.stringify(requestTools(script, 0)));
+		const folded = await frozen.runtime.compact(frozen.conv);
+		expect(folded.kind).toBe("compacted");
+		expect(fake.generateCalls.length).toBeGreaterThan(0);
+		const sent = (
+			requestTools(script, 1) as Array<{
+				name?: string;
+				description?: string;
+				function?: { name: string; description?: string };
+			}>
+		).map((tool) => ({
+			name: tool.function?.name ?? tool.name ?? "",
+			description: tool.function?.description ?? tool.description,
+		}));
+		for (const call of fake.generateCalls) {
+			const declared = (call.tools ?? []).map((tool) => ({
+				name: tool.name,
+				description: "description" in tool ? tool.description : undefined,
+			}));
+			expect(declared).toEqual(sent);
+		}
 	} finally {
 		restore();
 		await frozen.runtime.shutdown();

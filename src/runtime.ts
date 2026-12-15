@@ -1353,6 +1353,15 @@ export class Runtime {
 		tools: Tools,
 	): Promise<{ json: string | null; priorJson: string | null }> {
 		this.lastTurnTools.set(convId, { epoch, tools: toToolSet(tools) });
+		const stored = this.deps.store.lastTurnTools(convId);
+		const snapshot = this.deps.store.promptSnapshot(convId);
+		if (snapshot !== null && snapshot.toolsJson === null && stored !== null) {
+			this.deps.store.setPromptSnapshotTools(convId, stored.json);
+			log.info("declared tools adopted", {
+				conversation: convId,
+				source: "last_turn_tools",
+			});
+		}
 		const persistedTools = await persistableToolSet(tools);
 		if ("unpersistable" in persistedTools) {
 			this.deps.store.saveLastTurnTools(convId, epoch, null);
@@ -1362,7 +1371,6 @@ export class Runtime {
 			});
 			return { json: null, priorJson: null };
 		}
-		const stored = this.deps.store.lastTurnTools(convId);
 		if (stored?.epoch !== epoch || stored.json !== persistedTools.json) {
 			this.deps.store.saveLastTurnTools(convId, epoch, persistedTools.json);
 			log.info("last-turn tools persisted", {

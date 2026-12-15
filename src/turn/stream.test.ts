@@ -1313,6 +1313,37 @@ describe("driveStream", () => {
 		expect(w!.segments.toolResults).toBeGreaterThan(0);
 	});
 
+	test("the window record shows the frozen declarations sent, not the live tool list", async () => {
+		const frozenToolsJson = JSON.stringify([
+			{
+				name: "probe",
+				type: "function",
+				description: "probe version one with a longer frozen description",
+				inputSchema: { type: "object", properties: { q: { type: "string" } }, additionalProperties: false },
+			},
+		]);
+		const liveProbe = defineTool({
+			description: "v2",
+			input: z.object({ other: z.string() }),
+			execute: async () => "ok",
+		});
+		const r = rig([textReply("done")], { tools: { probe: liveProbe } });
+		r.deps.step = { ...r.deps.step, frozenToolsJson };
+		const outcome = await driveStream(r.deps);
+		expect(outcome.kind).toBe("ok");
+		if (outcome.kind !== "ok") return;
+		expect(outcome.window).not.toBeNull();
+		expect(outcome.window!.tools).toEqual([
+			{
+				name: "probe",
+				description: "probe version one with a longer frozen description",
+				parameters: { type: "object", properties: { q: { type: "string" } }, additionalProperties: false },
+			},
+		]);
+		const frozenChars = "probe".length + "probe version one with a longer frozen description".length + JSON.stringify({ type: "object", properties: { q: { type: "string" } }, additionalProperties: false }).length + 16;
+		expect(outcome.window!.segments.toolDefs).toBe(frozenChars);
+	});
+
 	test("a failed run still carries its last completed step's window; a stepless failure carries none", async () => {
 		const r = rig([toolCallStep("c1", 10), new Error("provider died")], {
 			tools: { probe: probeTool() },

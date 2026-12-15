@@ -188,6 +188,17 @@ describe("mergeFrozenDeclarations", () => {
 		expect(Object.keys(merged)).toEqual([]);
 	});
 
+	test("a frozen bot tool missing from the live set is not declared", () => {
+		const botRecord = {
+			name: "bot",
+			type: "function",
+			description: "Propose a bot.",
+			inputSchema: { type: "object", properties: {}, additionalProperties: false },
+		};
+		const merged = mergeFrozenDeclarations(JSON.stringify([botRecord]), {});
+		expect(Object.keys(merged)).toEqual([]);
+	});
+
 	test("a frozen provider tool still live keeps its frozen definition", () => {
 		const live = restoreToolSet([hostedRecord]);
 		const merged = mergeFrozenDeclarations(JSON.stringify([hostedRecord]), live);

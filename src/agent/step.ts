@@ -320,6 +320,7 @@ export function makeStepBuilder(
 					carries: lane.carries,
 					keepProviderExecuted: lane.keepProviderExecuted,
 					toolsInInput: lane.toolsInInput,
+					...(lane.toolsInInput || snapshot.toolsJson === null ? {} : { frozenToolsJson: snapshot.toolsJson }),
 					...("providerOptions" in lane ? { providerOptions: lane.providerOptions } : {}),
 					...("maxRetries" in lane ? { maxRetries: lane.maxRetries } : {}),
 				};

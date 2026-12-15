@@ -12,6 +12,8 @@ import type { TurnInsert } from "../agent/turn-inserts.ts";
 import {
 	mergeFrozenDeclarations,
 	omitFunctionToolsFromRequest,
+	sdkToolDefsChars,
+	serializeSdkToolDefs,
 	toToolSet,
 	ToolExecuteError,
 } from "./ai-sdk-tools.ts";
@@ -442,8 +444,10 @@ export async function driveStream<M extends WireMember>(
 		const priorStarts = deps.partial?.parts.filter((part) => part.type === "step-start").length ?? 0;
 		attempt.inserts.push({ step: priorStarts + stepNumber, items });
 	};
+	const frozenActive = deps.step.frozenToolsJson !== undefined && deps.step.toolsInInput !== true;
 	const notePrompt = (messages: readonly PromptMessage[], stepNumber: number) => {
-		const segments = measurePrompt(deps.step.system, deps.tools, messages);
+		const measured = measurePrompt(deps.step.system, deps.tools, messages);
+		const segments = frozenActive ? { ...measured, toolDefs: sdkToolDefsChars(sdkTools) } : measured;
 		attempt.lastPromptChars = segments;
 		const staged = [...messages];
 		attempt.stagedWindow = { messages: staged, segments };
@@ -759,7 +763,7 @@ export async function driveStream<M extends WireMember>(
 		return {
 			v: 1,
 			system: deps.step.system,
-			tools: serializeToolDefs(deps.tools),
+			tools: frozenActive ? serializeSdkToolDefs(sdkTools) : serializeToolDefs(deps.tools),
 			messages: attempt.lastWindow.messages,
 			segments: attempt.lastWindow.segments,
 		};

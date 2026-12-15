@@ -890,6 +890,7 @@ export class Runtime {
 			anchorSeq,
 			history,
 			signal,
+			contexts: this.deps.store.memoryContexts,
 			memory: this.deps.memory,
 			assertAuthority: () => this.checkAuthority(conv.id, epoch),
 			isExcluded: () => this.deps.store.get(conv.id)?.memoryExcluded ?? conv.memoryExcluded,

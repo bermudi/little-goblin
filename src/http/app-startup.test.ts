@@ -5,8 +5,11 @@ import { setLogFile } from "../log.ts";
 import { APP_TOKEN_NAME, setup } from "./app-testing.ts";
 
 const validBody = {
+	kind: "load",
 	bootAt: 12.4,
+	wallAt: 1_700_000_000_000,
 	reportedAt: 2500.6,
+	hiddenMs: null,
 	controlled: true,
 	visibility: "hidden",
 	connection: "4g",
@@ -46,6 +49,13 @@ test("startup timing posts its body and logs the record", async () => {
 		});
 		expect(res.status).toBe(204);
 		expect(res.headers.get("cache-control")).toContain("no-store");
+		const crossSite = await call("/api/app/startup", {
+			method: "POST",
+			headers: { "content-type": "text/plain" },
+			body: JSON.stringify({ ...validBody, wallAt: validBody.wallAt + 1 }),
+		});
+		expect(crossSite.status).toBe(415);
+		expect(await crossSite.json()).toEqual({ error: "expected application/json" });
 	} finally {
 		http.stop();
 		setLogFile(null);

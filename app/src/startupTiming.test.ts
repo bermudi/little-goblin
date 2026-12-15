@@ -2,7 +2,12 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { appStartupTimingSchema } from "../../src/http/app-startup.ts";
 import { saveToken } from "./api.ts";
-import { collectStartupTiming, reportStartupTiming } from "./startupTiming.ts";
+import {
+	collectStartupTiming,
+	reportStartupTiming,
+	watchResumes,
+	type StartupTimingInput,
+} from "./startupTiming.ts";
 
 const origin = "https://h.example";
 
@@ -65,6 +70,9 @@ test("startup timing keeps navigation and same-origin /app/ resources, rounded a
 		),
 		origin,
 		bootAt: 10.2,
+		wallAt: 1_700_000_000_000,
+		kind: "load",
+		hiddenMs: null,
 		controlled: true,
 		visibility: "visible",
 		connection: "4g",
@@ -80,6 +88,9 @@ test("startup timing reports no navigation when the browser has none", () => {
 		perf: fakePerf([], []),
 		origin,
 		bootAt: 0,
+		wallAt: 1_700_000_000_000,
+		kind: "load",
+		hiddenMs: null,
 		controlled: false,
 		visibility: "visible",
 		connection: null,
@@ -96,8 +107,10 @@ describe("reportStartupTiming", () => {
 	const originalSession = globalThis.sessionStorage;
 	const originalLocal = globalThis.localStorage;
 	let win: Window;
+	let stops: Array<() => void> = [];
 
 	beforeEach(() => {
+		stops = [];
 		win = new Window({ url: "http://localhost/app/" });
 		Object.defineProperty(win.document, "readyState", { value: "complete", configurable: true });
 		Reflect.set(globalThis, "window", win);
@@ -107,6 +120,8 @@ describe("reportStartupTiming", () => {
 	});
 
 	afterEach(() => {
+		for (const stop of stops) stop();
+		stops = [];
 		globalThis.fetch = originalFetch;
 		if (originalWindow === undefined) Reflect.deleteProperty(globalThis, "window");
 		else Reflect.set(globalThis, "window", originalWindow);
@@ -118,11 +133,14 @@ describe("reportStartupTiming", () => {
 		else Reflect.set(globalThis, "localStorage", originalLocal);
 	});
 
-	function reportInput() {
+	function reportInput(): StartupTimingInput {
 		return {
 			perf: fakePerf([], []),
 			origin,
 			bootAt: 10,
+			wallAt: 1_700_000_000_000,
+			kind: "load",
+			hiddenMs: null,
 			controlled: false,
 			visibility: "visible",
 			connection: null,
@@ -179,5 +197,119 @@ describe("reportStartupTiming", () => {
 		await Promise.resolve();
 		expect(calls).toHaveLength(1);
 		expect(new Headers(calls[0]?.init?.headers).get("authorization")).toBe("Bearer tok-1");
+	});
+
+	test("retries the same sample after network rejections until accepted", async () => {
+		const bodies: string[] = [];
+		let attempts = 0;
+		globalThis.fetch = Object.assign(
+			async (_input: string | URL | Request, init?: RequestInit) => {
+				attempts += 1;
+				bodies.push(typeof init?.body === "string" ? init.body : "");
+				if (attempts <= 2) throw new Error("offline");
+				return new Response(null, { status: 204 });
+			},
+			{ preconnect: originalFetch.preconnect },
+		);
+		reportStartupTiming(reportInput(), { delayMs: 0, maxRetries: 5 });
+		for (let i = 0; i < 100 && bodies.length < 3; i += 1) {
+			await new Promise((resolve) => setTimeout(resolve, 1));
+		}
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(bodies).toHaveLength(3);
+		expect(new Set(bodies).size).toBe(1);
+	});
+
+	test("gives up after five retries when the network stays down", async () => {
+		let attempts = 0;
+		globalThis.fetch = Object.assign(
+			async (_input: string | URL | Request, _init?: RequestInit) => {
+				attempts += 1;
+				throw new Error("offline");
+			},
+			{ preconnect: originalFetch.preconnect },
+		);
+		reportStartupTiming(reportInput(), { delayMs: 0, maxRetries: 5 });
+		for (let i = 0; i < 200 && attempts < 6; i += 1) {
+			await new Promise((resolve) => setTimeout(resolve, 1));
+		}
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(attempts).toBe(6);
+	});
+
+	test("reports a resume after being hidden for at least a minute", async () => {
+		const calls: Array<{ input: string | URL | Request; init: RequestInit | undefined }> = [];
+		captureFetch(calls);
+		let perfNow = 1000;
+		let wallNow = 1_700_000_000_000;
+		let visibility = "visible";
+		Object.defineProperty(win.document, "visibilityState", {
+			get: () => visibility,
+			configurable: true,
+		});
+		stops.push(
+			watchResumes({
+				perf: { getEntriesByType: () => [], now: () => perfNow },
+				now: () => wallNow,
+				origin,
+				document: win.document as unknown as Document,
+				controlled: () => true,
+				connection: () => "4g",
+				retry: { delayMs: 0, maxRetries: 5 },
+			}),
+		);
+		visibility = "hidden";
+		win.document.dispatchEvent(new win.Event("visibilitychange"));
+		perfNow += 61_000;
+		wallNow += 61_000;
+		visibility = "visible";
+		win.document.dispatchEvent(new win.Event("visibilitychange"));
+		await Promise.resolve();
+		expect(calls).toHaveLength(1);
+		expect(calls[0]?.input).toBe("/api/app/startup");
+		const body = calls[0]?.init?.body;
+		if (typeof body !== "string") throw new Error("expected string body");
+		const parsed: unknown = JSON.parse(body);
+		expect(appStartupTimingSchema.safeParse(parsed).success).toBe(true);
+		expect(parsed).toMatchObject({
+			kind: "resume",
+			hiddenMs: 61_000,
+			navigation: null,
+			resources: [],
+			bootAt: 62_000,
+			wallAt: 1_700_000_061_000,
+			controlled: true,
+			visibility: "visible",
+			connection: "4g",
+		});
+	});
+
+	test("does not report a resume after less than a minute hidden", async () => {
+		const calls: Array<{ input: string | URL | Request; init: RequestInit | undefined }> = [];
+		captureFetch(calls);
+		let perfNow = 1000;
+		let visibility = "visible";
+		Object.defineProperty(win.document, "visibilityState", {
+			get: () => visibility,
+			configurable: true,
+		});
+		stops.push(
+			watchResumes({
+				perf: { getEntriesByType: () => [], now: () => perfNow },
+				now: () => 1_700_000_000_000,
+				origin,
+				document: win.document as unknown as Document,
+				controlled: () => true,
+				connection: () => null,
+				retry: { delayMs: 0, maxRetries: 5 },
+			}),
+		);
+		visibility = "hidden";
+		win.document.dispatchEvent(new win.Event("visibilitychange"));
+		perfNow += 10_000;
+		visibility = "visible";
+		win.document.dispatchEvent(new win.Event("visibilitychange"));
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(calls).toHaveLength(0);
 	});
 });

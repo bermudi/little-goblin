@@ -954,13 +954,14 @@ export function searchConversations(token: string | null, q: string): Promise<Ap
 export async function postStartupTiming(
 	token: string | null,
 	body: AppStartupTiming,
-): Promise<void> {
-	await rawRequest(token, "/api/app/startup", {
+): Promise<boolean> {
+	const res = await rawRequest(token, "/api/app/startup", {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify(body),
 		keepalive: true,
 	});
+	return res.ok;
 }
 
 // New-chat defaults, not an existing conversation's selection.

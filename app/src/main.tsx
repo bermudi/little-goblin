@@ -5,7 +5,7 @@ import { telegramDoor } from "./api.ts";
 import { installTelegramFallback } from "./telegram.ts";
 import { installTooltips } from "./tooltip.ts";
 import { registerAppServiceWorker } from "./pwa.ts";
-import { reportStartupTiming } from "./startupTiming.ts";
+import { reportStartupTiming, watchResumes } from "./startupTiming.ts";
 import "./styles.css";
 
 function connectionEffectiveType(): string | null {
@@ -32,6 +32,7 @@ function connectionEffectiveType(): string | null {
 // broken.
 async function boot(): Promise<void> {
 	const bootAt = performance.now();
+	const wallAt = Date.now();
 	const controlled =
 		"serviceWorker" in navigator && navigator.serviceWorker.controller !== null;
 	const visibility = document.visibilityState;
@@ -58,9 +59,21 @@ async function boot(): Promise<void> {
 			perf: performance,
 			origin: window.location.origin,
 			bootAt,
+			wallAt,
+			kind: "load",
+			hiddenMs: null,
 			controlled,
 			visibility,
 			connection,
+		});
+		watchResumes({
+			perf: performance,
+			now: () => Date.now(),
+			origin: window.location.origin,
+			document,
+			controlled: () =>
+				"serviceWorker" in navigator && navigator.serviceWorker.controller !== null,
+			connection: connectionEffectiveType,
 		});
 	}
 }

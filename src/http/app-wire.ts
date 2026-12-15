@@ -920,8 +920,11 @@ export interface AppStartupResourceTiming {
 }
 
 export interface AppStartupTiming {
+	kind: "load" | "resume";
 	bootAt: number;
+	wallAt: number;
 	reportedAt: number;
+	hiddenMs: number | null;
 	controlled: boolean;
 	visibility: string;
 	connection: string | null;

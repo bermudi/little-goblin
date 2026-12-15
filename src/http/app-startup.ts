@@ -3,14 +3,19 @@ import { log } from "../log.ts";
 import type { AppStartupTiming } from "./app-wire.ts";
 
 const NO_STORE = { "cache-control": "no-store" };
-const MAX_MS = 3_600_000;
+const MAX_MS = 2_592_000_000;
+const MAX_WALL_MS = 10_000_000_000_000;
 const MAX_BYTES = 100_000_000;
 const ms = z.number().finite().min(0).max(MAX_MS);
+const wallMs = z.number().finite().min(0).max(MAX_WALL_MS);
 const bytes = z.number().finite().min(0).max(MAX_BYTES);
 
 export const appStartupTimingSchema: z.ZodType<AppStartupTiming> = z.strictObject({
+	kind: z.enum(["load", "resume"]),
 	bootAt: ms,
+	wallAt: wallMs,
 	reportedAt: ms,
+	hiddenMs: ms.nullable(),
 	controlled: z.boolean(),
 	visibility: z.string().max(64),
 	connection: z.string().max(64).nullable(),
@@ -46,6 +51,10 @@ export async function handleStartupRoute(req: Request, url: URL): Promise<Respon
 	if (url.pathname !== "/api/app/startup") return null;
 	if (req.method !== "POST") {
 		return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
+	}
+	const mediaType = (req.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase();
+	if (mediaType !== "application/json") {
+		return Response.json({ error: "expected application/json" }, { status: 415, headers: NO_STORE });
 	}
 	let body: unknown;
 	try {

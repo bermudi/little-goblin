@@ -72,15 +72,23 @@ A fresh `try` reseeds the link; `try restart` keeps it.
 Start the loopback HTTP fixture inside the desktop container. Chromium's
 `127.0.0.1` is the container's loopback: a fixture started on the host
 shell is unreachable there, and the desktop stays network-disconnected.
-Copy the fixture script in, run it detached binding `127.0.0.1:<port>`
+Copy the shipped fixture in, run it detached binding `127.0.0.1:<port>`
 inside the container, check it from inside, then open its login page.
+The fixture (`scripts/login-fixture.py`, python3 standard library only)
+serves `/login` with exactly one form: one username input, one password
+input, one submit button, and a same-origin `POST /auth` action. The
+posted page is a visible signed-in page (`fixture home`, text
+`signed in`), which the after-submit `inspect` can see. Pick one
+`<port>` and use it in the fake Pass urls above, here, and in the
+`desktop-page.ts` URL.
+
 Allocate `<desktop>` on the throwaway instance first, so its container
 exists. Use `<name>-shop` as `<desktop>` (see [desktops.md](desktops.md#a-child-that-waits-for-you)),
 never a bare shared name:
 
 ```sh
-podman cp "$HOME_DIR/login-fixture.py" "goblin-desk-<desktop>:/tmp/login-fixture.py"
-podman exec -d "goblin-desk-<desktop>" python3 /tmp/login-fixture.py
+podman cp "$PWD/.agents/skills/verify-goblin/scripts/login-fixture.py" "goblin-desk-<desktop>:/tmp/login-fixture.py"
+podman exec -d "goblin-desk-<desktop>" python3 /tmp/login-fixture.py <port>
 podman exec "goblin-desk-<desktop>" python3 -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:<port>/login")'
 bun .agents/skills/verify-goblin/scripts/desktop-page.ts <name> <desktop> http://127.0.0.1:<port>/login
 ```

@@ -34,7 +34,9 @@ import { openPrograms, type ProgramsStore } from "../programs.ts";
 import { FencedError, Runtime, userMessage } from "../runtime.ts";
 
 import { openTurnJournal } from "../turn-journal.ts";
-import { openSources } from "../sources.ts";
+import { openPublicGrantWriter, openSources } from "../sources.ts";
+import { PUBLIC_CHILD_TYPE } from "../agent-types.ts";
+import { z } from "zod";
 import type { Sandboxes } from "../sandboxes.ts";
 import { openWakeStore } from "../wake-store.ts";
 import { sdkScript } from "../testkit/turn-script-sdk.ts";
@@ -52,7 +54,7 @@ import { policyOf } from "./tool-policy.ts";
 import { storeFence } from "../testkit/store-fence.ts";
 import { paths } from "../home-layout.ts";
 import { systemPromptFor } from "./prompt.ts";
-import { isHosted, type Tools } from "../tool.ts";
+import { defineTool, isHosted, type Tools } from "../tool.ts";
 import type { TaskSecrets } from "../task-secrets.ts";
 
 setLogFile(null);
@@ -884,5 +886,127 @@ describe("screenshotCapable — issue #606 mount gate", () => {
 	test("a cold catalog is conservative: the tool stays absent", () => {
 		_resetModelsDevForTest();
 		expect(screenshotCapable(conv("or/seer"), cfg)).toBe(false);
+	});
+});
+
+describe("public lookup tool mount", () => {
+	const fakeTool = (description: string) =>
+		defineTool({ description, input: z.object({}), execute: () => ({ ok: true }) });
+	const hostedTool = { hosted: "codex.web_search", args: { externalWebAccess: true } } as const;
+
+	function rig() {
+		const home = useHome("goblin-public-tools-");
+		const { store } = openTestStore("goblin-public-tools-");
+		const sources = openSources(store.db);
+		const grants = openPublicGrantWriter(store.db);
+		const parent = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+		const child = (type: string) =>
+			store.resolveAgentChild(parent, type, "task", { model: "fake/model", thinking: "medium" }, new Date().toISOString());
+		const grantFor = (conversationId: string) => {
+			const at = new Date().toISOString();
+			grants.insert({ conversationId, parentConversationId: parent.id, brief: "the brief", createdAt: at });
+			grants.setBriefSeq(conversationId, 1);
+			grants.release(conversationId, at);
+		};
+		const engine = {
+			allowlistFor: (id: string) => (id === parent.id ? null : []),
+			desktopFor: () => null,
+		} as unknown as AgentChildren;
+		const mountFor = (publicWebTools?: () => Tools) =>
+			makeTurnTools({
+				configRef: { current: { providers: {} } as Config, ttsDown: false },
+				auth: {} as unknown as AuthStore,
+				store,
+				sources,
+				notes: {} as unknown as NoteStore,
+				programs: {} as unknown as ProgramsStore,
+				memory: null,
+				transcribe: async () => null,
+				delegateDeps: () => undefined,
+				t3: {} as unknown as T3,
+				now: () => new Date(0),
+				watches: {} as unknown as Watches,
+				posts: { add: () => { throw new Error("unused"); } },
+				asks: { open: () => ({ error: "unused" }), listOpen: () => [], close: () => "missing" },
+				github: {} as unknown as GitHub,
+				mail: {} as never,
+				programApproval: {} as Pick<ProgramApproval, "requestApproval">,
+				visionDepsFor: () => undefined,
+				sandboxes: {} as unknown as Sandboxes,
+				desktops: null,
+				agents: engine,
+				filterGuests: (_c, t) => t,
+				...(publicWebTools !== undefined ? { publicWebTools } : {}),
+			});
+		return { home, store, sources, grants, parent, child, grantFor, mountFor };
+	}
+
+	test("an active public conversation mounts exactly the injected search and fetch", () => {
+		const r = rig();
+		try {
+			const pub = r.child(PUBLIC_CHILD_TYPE);
+			r.grantFor(pub.id);
+			const fakeSearch = fakeTool("injected search");
+			const fakeFetch = fakeTool("injected fetch");
+			let calls = 0;
+			const tools = r.mountFor(() => {
+				calls++;
+				return { search: fakeSearch, fetch: fakeFetch, bash: fakeTool("bash"), write_file: fakeTool("write"), web_search: hostedTool };
+			})(pub);
+			expect(Object.keys(tools).sort()).toEqual(["fetch", "search"]);
+			expect(tools.search).toBe(fakeSearch);
+			expect(tools.fetch).toBe(fakeFetch);
+			expect(calls).toBe(1);
+		} finally {
+			r.store.close();
+		}
+	});
+
+	test("a public conversation without an injected set mounts nothing", () => {
+		const r = rig();
+		try {
+			const pub = r.child(PUBLIC_CHILD_TYPE);
+			r.grantFor(pub.id);
+			expect(r.mountFor()(pub)).toEqual({});
+		} finally {
+			r.store.close();
+		}
+	});
+
+	test("a revoked public grant mounts nothing and never calls the injected set", () => {
+		const r = rig();
+		try {
+			const pub = r.child(PUBLIC_CHILD_TYPE);
+			r.grantFor(pub.id);
+			r.grants.revoke(pub.id, new Date().toISOString());
+			let calls = 0;
+			const tools = r.mountFor(() => { calls++; return { search: fakeTool("s") }; })(pub);
+			expect(tools).toEqual({});
+			expect(calls).toBe(0);
+		} finally {
+			r.store.close();
+		}
+	});
+
+	test("non-public conversations never call the injected public set", () => {
+		const r = rig();
+		try {
+			mkdirSync(join(r.home, "agents"), { recursive: true });
+			writeFileSync(join(r.home, "agents", "public.md"), "---\ndescription: operator public type\n---\nOPERATOR BODY\n");
+			const fakeSearch = fakeTool("injected search");
+			const fakeBash = fakeTool("injected bash");
+			let calls = 0;
+			const mount = r.mountFor(() => { calls++; return { search: fakeSearch, bash: fakeBash }; });
+			const ordinary = r.child("general");
+			const publicType = r.child(PUBLIC_CHILD_TYPE);
+			for (const conv of [r.parent, ordinary, publicType]) {
+				const tools = mount(conv);
+				expect(tools.search).not.toBe(fakeSearch);
+				expect(tools.bash).not.toBe(fakeBash);
+			}
+			expect(calls).toBe(0);
+		} finally {
+			r.store.close();
+		}
 	});
 });

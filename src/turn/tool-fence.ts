@@ -5,7 +5,7 @@ import { bindCommandDispatch } from "../agent/tools/goblin-channel.ts";
 import { log } from "../log.ts";
 import { classifyRetry, type RetryGuard } from "./retry-guard.ts";
 import { replayKey, type TurnJournal } from "../turn-journal.ts";
-import { policyOf as defaultPolicyOf } from "../agent/tool-policy.ts";
+import { policyOf as defaultPolicyOf, PUBLIC_TOOL_NAMES } from "../agent/tool-policy.ts";
 import type { ToolPolicy, ToolRule } from "../agent/tool-policy.ts";
 import type { SourceStore } from "../sources.ts";
 
@@ -64,10 +64,27 @@ export function fenceTools(opts: {
 		const execute = raw.execute.bind(raw);
 		checkAuthority();
 		if (journalFault?.current !== undefined) throw journalFault.current;
+		const access = opts.sources.accessOf(convId);
+		if (access.kind === "public") {
+			const allowed =
+				access.active &&
+				(PUBLIC_TOOL_NAMES as readonly string[]).includes(name) &&
+				options.viaScript === undefined &&
+				options.viaBash === undefined;
+			if (!allowed) {
+				return refuse(
+					name,
+					options,
+					access.active ? "public work can only search and fetch" : "this public lookup has ended",
+				);
+			}
+		}
 		const policy = (opts.policyOf ?? defaultPolicyOf)(name);
 		const policyContext = raw.policyContext?.(input);
-		const rule: ToolRule = policy.rule(input, policyContext);
-		const markedAction = rule.acts && opts.sources.isMarked(convId);
+		const declaredRule: ToolRule = policy.rule(input, policyContext);
+		const rule: ToolRule =
+			access.kind === "public" ? { read: "untrusted", acts: false } : declaredRule;
+		const markedAction = rule.acts && access.kind === "private-analysis";
 		const nestedCommand =
 			policy.command &&
 			options.viaBash !== undefined &&
@@ -93,7 +110,7 @@ export function fenceTools(opts: {
 			return refuse(
 				name,
 				options,
-				`needs the operator's approval: this chat has read outside content (${opts.sources.originsOf(convId).join(", ")}); ${refusal}`,
+				`needs the operator's approval: this chat has read outside content (${access.kind === "private-analysis" ? access.origins.join(", ") : ""}); ${refusal}`,
 			);
 		}
 		if (
@@ -275,8 +292,14 @@ export function fenceTools(opts: {
 			release();
 		}
 	};
+	const mountAccess = opts.sources.accessOf(convId);
 	const out: Tools = {};
 	for (const [name, t] of Object.entries(tools)) {
+		if (mountAccess.kind === "public") {
+			if (!mountAccess.active) continue;
+			if (!(PUBLIC_TOOL_NAMES as readonly string[]).includes(name)) continue;
+			if (isHosted(t)) continue;
+		}
 		out[name] =
 			isHosted(t)
 				? t
@@ -286,7 +309,9 @@ export function fenceTools(opts: {
 							dispatch(name, input, options),
 					};
 	}
-	bindScriptDispatch(tools, dispatch);
-	bindCommandDispatch(tools, dispatch);
+	if (mountAccess.kind !== "public") {
+		bindScriptDispatch(tools, dispatch);
+		bindCommandDispatch(tools, dispatch);
+	}
 	return out;
 }

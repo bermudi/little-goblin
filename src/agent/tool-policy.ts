@@ -113,6 +113,8 @@ export const TOOL_NAMES = [
 
 export type ToolName = (typeof TOOL_NAMES)[number];
 
+export const PUBLIC_TOOL_NAMES = ["search", "fetch"] as const satisfies readonly ToolName[];
+
 export const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
 	read_file: P({ scriptable: true, rule: fixedRule(sourceLookup) }),
 	write_file: P({ scriptable: true, rule: fixedRule(action) }),

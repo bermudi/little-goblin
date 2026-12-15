@@ -4,7 +4,7 @@ import { realpathSync, writeFileSync } from "node:fs";
 import { z } from "zod";
 import { defineTool, type Tools } from "../tool.ts";
 import { policyOf } from "../agent/tool-policy.ts";
-import { openSources } from "../sources.ts";
+import { openPublicGrantWriter, openSources } from "../sources.ts";
 import { replayKey } from "../turn-journal.ts";
 import type { RetryGuard } from "./retry-guard.ts";
 import { fenceTools } from "./tool-fence.ts";
@@ -73,6 +73,163 @@ function setup() {
 	const call = (name: string) => execute(fenced, name, {}, name);
 	return { db, sources, effects, call, fenced };
 }
+
+function executeWith(
+	tools: Tools,
+	name: string,
+	input: unknown,
+	toolCallId: string,
+	extra: { viaScript?: string; viaBash?: string },
+) {
+	const tool = tools[name];
+	if (tool === undefined || !("execute" in tool)) throw new Error(`${name} is not executable`);
+	return tool.execute(input, { toolCallId, ...extra } as never);
+}
+
+function setupPublic() {
+	const db = new Database(":memory:");
+	db.run(`
+		CREATE TABLE conversations (
+			id TEXT PRIMARY KEY,
+			outside_mark_seq INTEGER,
+			outside_mark_origins TEXT,
+			sources_tracked INTEGER NOT NULL DEFAULT 0
+		)
+	`);
+	db.run("CREATE TABLE events (conversation_id TEXT, seq INTEGER)");
+	db.run("INSERT INTO conversations(id, sources_tracked) VALUES ('pub', 1)");
+	const sources = openSources(db);
+	const grants = openPublicGrantWriter(db);
+	const at = "2026-01-01T00:00:00.000Z";
+	grants.insert({ conversationId: "pub", parentConversationId: "parent", brief: "the brief", createdAt: at });
+	grants.setBriefSeq("pub", 1);
+	grants.release("pub", at);
+	sources.markConversation("pub", ["public-brief"]);
+	const counts = { search: 0, fetch: 0, write_file: 0, bash: 0, script: 0 };
+	const outside = (name: keyof typeof counts, result: unknown) =>
+		defineTool({
+			description: name,
+			input: z.object({}),
+			execute: async (_input: unknown, context: { noteRead?: (s: { trust: "untrusted"; origins: string[] }) => void }) => {
+				counts[name]++;
+				await Promise.resolve();
+				context.noteRead?.({ trust: "untrusted", origins: ["web:example.test"] });
+				return result;
+			},
+		});
+	const plain = (name: keyof typeof counts) =>
+		defineTool({
+			description: name,
+			input: z.object({}),
+			execute: () => {
+				counts[name]++;
+				return { ok: true };
+			},
+		});
+	const tools: Tools = {
+		search: outside("search", { result: "found" }),
+		fetch: outside("fetch", { result: "fetched" }),
+		write_file: plain("write_file"),
+		bash: plain("bash"),
+		script: plain("script"),
+	};
+	const hosted = { hosted: "codex.web_search", args: { externalWebAccess: true } } as const;
+	const fence = (input: Tools, extra?: { fileActionRequest?: () => { id: number } }) =>
+		fenceTools({
+			tools: input,
+			convId: "pub",
+			epoch: 1,
+			journal: undefined,
+			checkAuthority: () => {},
+			sources,
+			...(extra?.fileActionRequest !== undefined ? { fileActionRequest: extra.fileActionRequest } : {}),
+		});
+	return { db, sources, grants, at, counts, tools, hosted, fence };
+}
+
+test("public search and fetch execute in a marked public chat without filing an action request", async () => {
+	const h = setupPublic();
+	try {
+		let filings = 0;
+		const fenced = h.fence(h.tools, { fileActionRequest: () => { filings++; return { id: 9 }; } });
+		expect(await execute(fenced, "search", {}, "pub-search")).toEqual({ result: "found" });
+		expect(await execute(fenced, "fetch", {}, "pub-fetch")).toEqual({ result: "fetched" });
+		expect(filings).toBe(0);
+		expect(h.counts.search).toBe(1);
+		expect(h.counts.fetch).toBe(1);
+		const origins = h.sources.originsOf("pub");
+		expect(origins).toContain("tool:search");
+		expect(origins).toContain("tool:fetch");
+		expect(origins).toContain("web:example.test");
+	} finally {
+		h.db.close();
+	}
+});
+
+test("public search and fetch run in parallel without withholding", async () => {
+	const h = setupPublic();
+	try {
+		const fenced = h.fence(h.tools);
+		const [search, fetch] = await Promise.all([
+			execute(fenced, "search", {}, "par-search"),
+			execute(fenced, "fetch", {}, "par-fetch"),
+		]);
+		expect(search).toEqual({ result: "found" });
+		expect(fetch).toEqual({ result: "fetched" });
+	} finally {
+		h.db.close();
+	}
+});
+
+test("only search and fetch mount for a public chat", () => {
+	const h = setupPublic();
+	try {
+		expect(Object.keys(h.fence(h.tools)).sort()).toEqual(["fetch", "search"]);
+	} finally {
+		h.db.close();
+	}
+});
+
+test("script and bash dispatches of search are refused for a public chat", async () => {
+	const h = setupPublic();
+	try {
+		const fenced = h.fence(h.tools);
+		expect(await executeWith(fenced, "search", {}, "via-script", { viaScript: "s1" })).toEqual({
+			error: "public work can only search and fetch",
+		});
+		expect(await executeWith(fenced, "search", {}, "via-bash", { viaBash: "b1" })).toEqual({
+			error: "public work can only search and fetch",
+		});
+		expect(h.counts.search).toBe(0);
+	} finally {
+		h.db.close();
+	}
+});
+
+test("a hosted entry is dropped from a public chat's tools", () => {
+	const h = setupPublic();
+	try {
+		const fenced = h.fence({ search: h.hosted, fetch: h.tools.fetch!, web_search: h.hosted });
+		expect(Object.keys(fenced)).toEqual(["fetch"]);
+	} finally {
+		h.db.close();
+	}
+});
+
+test("revoking a grant after the fence was built ends the public lookup", async () => {
+	const h = setupPublic();
+	try {
+		const fenced = h.fence(h.tools);
+		h.grants.revoke("pub", h.at);
+		expect(await execute(fenced, "search", {}, "after-revoke")).toEqual({
+			error: "this public lookup has ended",
+		});
+		expect(h.counts.search).toBe(0);
+		expect(Object.keys(h.fence(h.tools))).toEqual([]);
+	} finally {
+		h.db.close();
+	}
+});
 
 test("an untrusted read marks the chat and a later write is refused before it runs", async () => {
 	const h = setup();

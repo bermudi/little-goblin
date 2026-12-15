@@ -393,12 +393,21 @@ export class Runtime {
 
 	submit(conv: Conversation, message: Message, sink: TurnSink): boolean {
 		this.getMount();
+		if (this.sources.accessOf(conv.id).kind === "public") {
+			throw new Error(`public conversation ${conv.id} accepts only its approved brief`);
+		}
 		const seqs = this.deps.store.append(conv.id, [message]);
 		return this.admit(conv, message, sink, seqs[0]!);
 	}
 
 	submitPersisted(conv: Conversation, message: Message, sink: TurnSink, seq: number): boolean {
 		this.getMount();
+		if (
+			this.sources.accessOf(conv.id).kind === "public" &&
+			!this.sources.admitPublic(conv.id, seq)
+		) {
+			throw new Error(`public conversation ${conv.id} accepts only its approved brief`);
+		}
 		return this.admit(conv, message, sink, seq);
 	}
 
@@ -409,6 +418,9 @@ export class Runtime {
 		sink: TurnSink,
 	): string {
 		this.getMount();
+		if (this.sources.accessOf(conv.id).kind === "public") {
+			throw new Error(`public conversation ${conv.id} accepts only its approved brief`);
+		}
 		if (!this.busy(conv.id)) throw new Error(`cannot queue pending input on idle conversation ${conv.id}`);
 		const row = this.pendingInputs.add(conv.id, message, mode);
 		this.lanes.enqueue(conv.id, {
@@ -885,6 +897,9 @@ export class Runtime {
 		signal: AbortSignal,
 		epoch: number,
 	): Promise<{ prior: RecallContext[]; current: RecallContext | null }> {
+		if (this.sources.accessOf(conv.id).kind === "public") {
+			return { prior: [], current: null };
+		}
 		return recallMemory({
 			conv,
 			anchorSeq,

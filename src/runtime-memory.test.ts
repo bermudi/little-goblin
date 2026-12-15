@@ -10,7 +10,7 @@ import { appAddress } from "./conversation-address.ts";
 import { openStore } from "./conversation.ts";
 import { HindsightClient } from "./memory/hindsight.ts";
 import { Runtime, userMessage } from "./runtime.ts";
-import { openSources } from "./sources.ts";
+import { openPublicGrantWriter, openSources } from "./sources.ts";
 
 import { aiSdkEngine } from "./turn/ai-sdk-engine.ts";
 import { openTurnJournal } from "./turn-journal.ts";
@@ -553,6 +553,26 @@ describe("memory turn integration", () => {
 		expect(await recording.done).toEqual({ kind: "completed" });
 		await queued.done;
 		store.close();
+	});
+
+	test("a public conversation's turn never calls the memory recall client", async () => {
+		const h = harness({ factText: "Quiet mornings preferred." });
+		try {
+			const conv = h.store.get(h.conversation)!;
+			const brief = userMessage([{ type: "text", text: "approved public brief" }]);
+			const seq = h.store.append(conv.id, [brief])[0]!;
+			const at = new Date().toISOString();
+			const grants = openPublicGrantWriter(h.store.db);
+			grants.insert({ conversationId: conv.id, parentConversationId: "app/parent", brief: "approved public brief", createdAt: at });
+			grants.setBriefSeq(conv.id, seq);
+			grants.release(conv.id, at);
+			const sink = new RecordingSink();
+			h.runtime.submitPersisted(conv, brief, sink, seq);
+			expect(await sink.done).toEqual({ kind: "completed" });
+			expect(h.recallCount()).toBe(0);
+		} finally {
+			h.store.close();
+		}
 	});
 
 	test("completed turns recall, persist the block, and queue retention", async () => {

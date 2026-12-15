@@ -30,9 +30,9 @@ function connectionEffectiveType(): string | null {
 // the URL hash — the transport every client delivers. A plain browser
 // keeps initData empty and the door shows its notice — visible, not
 // broken.
-async function boot(): Promise<void> {
+async function boot(now: () => number): Promise<void> {
 	const bootAt = performance.now();
-	const wallAt = Date.now();
+	const wallAt = now();
 	const controlled =
 		"serviceWorker" in navigator && navigator.serviceWorker.controller !== null;
 	const visibility = document.visibilityState;
@@ -68,7 +68,7 @@ async function boot(): Promise<void> {
 		});
 		watchResumes({
 			perf: performance,
-			now: () => Date.now(),
+			now,
 			origin: window.location.origin,
 			document,
 			controlled: () =>
@@ -78,4 +78,4 @@ async function boot(): Promise<void> {
 	}
 }
 
-void boot();
+void boot(Date.now);

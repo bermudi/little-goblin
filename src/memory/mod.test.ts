@@ -83,6 +83,64 @@ describe("recall query", () => {
 		const q = buildRecallQuery([user("u1", "x".repeat(5000))]);
 		expect(q.length).toBeLessThanOrEqual(2000);
 	});
+
+	test("a long current message keeps its opening and its closing question, with no older chat", () => {
+		const question = "DISTINCTIVE-QUESTION what is the deadline?";
+		const opening = "OPENINGMARKER ";
+		const longText =
+			opening +
+			"x".repeat(3000 - opening.length - 1 - question.length) +
+			"\n" +
+			question;
+		expect(longText.length).toBe(3000);
+		const q = buildRecallQuery([
+			user("u1", "EARLIER-USER-MARKER old question"),
+			asst("a1", "EARLIER-ASSISTANT-MARKER old answer"),
+			user("u2", longText),
+		]);
+		expect(q).toContain(question);
+		expect(q).toContain("OPENINGMARKER");
+		expect(q).not.toContain("EARLIER-USER-MARKER");
+		expect(q).not.toContain("EARLIER-ASSISTANT-MARKER");
+		expect(q.length).toBe(2000);
+	});
+
+	test("a 1500-char standalone message is the whole query after an earlier exchange", () => {
+		const message = "s".repeat(1500);
+		const q = buildRecallQuery([
+			user("u1", "EARLIER-USER-MARKER old question"),
+			asst("a1", "EARLIER-ASSISTANT-MARKER old answer"),
+			user("u2", message),
+		]);
+		expect(q).toBe(message);
+	});
+
+	test("a long message cut never splits an emoji into a lone surrogate", () => {
+		const head = "h".repeat(999) + "😀" + "x".repeat(3000);
+		const q = buildRecallQuery([user("u1", head + "😀" + "t".repeat(998))]);
+		expect(q.length).toBeLessThanOrEqual(2000);
+		expect(q.isWellFormed()).toBe(true);
+	});
+
+	test("a short question is the whole query, with no older chat", () => {
+		const question = "What city is the capital of Norway?";
+		const q = buildRecallQuery([
+			user("u1", "EARLIER-USER-MARKER " + "u".repeat(780)),
+			asst("a1", "a".repeat(780) + " EARLIER-ASSISTANT-MARKER"),
+			user("u2", question),
+		]);
+		expect(q).toBe(question);
+	});
+
+	test("a short follow-up is searched as written; older chat is left to the memory-search tool", () => {
+		const followUp = "and what about the other one?";
+		const q = buildRecallQuery([
+			user("u1", "EARLIER-USER-MARKER old question"),
+			asst("a1", "EARLIER-ASSISTANT-MARKER old answer"),
+			user("u2", followUp),
+		]);
+		expect(q).toBe(followUp);
+	});
 });
 
 describe("recall formatting", () => {
@@ -594,6 +652,20 @@ describe("attachment transcripts in retention text", () => {
 		};
 		expect(messageText(photo)).toBe("");
 		expect(buildRecallQuery([photo])).toBe("");
+		expect(buildRecallQuery([asst("a1", "The deadline is Friday"), photo])).toBe("");
+		const inlinePhoto: Message = {
+			id: "u3",
+			role: "user",
+			parts: [
+				{
+					type: "data-attachment",
+					data: { path: "/w/attachments/img.png", filename: "photo-only.png", mediaType: "image/png", size: 42, inline: true },
+				},
+			],
+		};
+		expect(buildRecallQuery([inlinePhoto])).toBe("");
+		const captioned: Message = { ...inlinePhoto, parts: [...inlinePhoto.parts, { type: "text", text: " what is this?" }] };
+		expect(buildRecallQuery([captioned])).toContain("what is this?");
 	});
 });
 

@@ -1148,6 +1148,27 @@ describe("memory turn integration", () => {
 		h.store.close();
 	});
 
+	test("a photo-only message searches nothing, not the previous exchange (#1135)", async () => {
+		const h = harness();
+		const first = new RecordingSink();
+		h.runtime.submit(h.store.get(h.conversation)!, userMessage([{ type: "text", text: "PREVIOUS-MARKER what is the deadline" }]), first);
+		expect(await first.done).toEqual({ kind: "completed" });
+		const second = new RecordingSink();
+		h.runtime.submit(
+			h.store.get(h.conversation)!,
+			userMessage([
+				{
+					type: "data-attachment",
+					data: { path: "/workspace/attachments/img.png", mediaType: "image/png", filename: "img.png", size: 42 },
+				},
+			]),
+			second,
+		);
+		expect(await second.done).toEqual({ kind: "completed" });
+		expect(h.recallQueries()).toEqual(["PREVIOUS-MARKER what is the deadline"]);
+		h.store.close();
+	});
+
 	test("a voice-note transcript is operator speech in recall and retention (#111)", async () => {
 		const h = harness();
 		const sink = new RecordingSink();

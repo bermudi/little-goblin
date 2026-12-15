@@ -1190,9 +1190,9 @@ export class Runtime {
 			(await this.recallMemory(
 				snapshot.conv,
 				snapshot.anchorSeq,
-				memoryBoundEntries(snapshot.entries, this.deps.store.memoryEligibility(a.convId)).map(
-					(e) => e.message,
-				),
+				memoryBoundEntries(snapshot.entries, this.deps.store.memoryEligibility(a.convId))
+					.filter((e) => e.seq === snapshot.anchorSeq)
+					.map((e) => e.message),
 				a.controller.signal,
 				snapshot.epoch,
 			));

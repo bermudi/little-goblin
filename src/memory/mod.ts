@@ -123,25 +123,34 @@ export function memoryBoundEntries(
 	);
 }
 
+function headChars(text: string, n: number): string {
+	const cut = /[\uD800-\uDBFF]/.test(text.charAt(n - 1)) ? n - 1 : n;
+	return text.slice(0, cut);
+}
+
+function tailChars(text: string, n: number): string {
+	const start = text.length - n;
+	return text.slice(/[\uDC00-\uDFFF]/.test(text.charAt(start)) ? start + 1 : start);
+}
+
+function hasWords(message: Message): boolean {
+	return message.parts.some((part) => {
+		if (part.type === "text") return typeof part.text === "string" && part.text.trim() !== "";
+		if (part.type !== "data-attachment" || !isObject(part.data)) return false;
+		return typeof part.data.transcript === "string" && part.data.transcript.trim() !== "";
+	});
+}
+
 export function buildRecallQuery(history: Message[]): string {
-	const texts: { role: string; text: string }[] = [];
-	for (const m of history) {
-		if (m.role !== "user" && m.role !== "assistant") continue;
-		const t = screenMemoryText(messageText(m), "recall-query-source");
-		if (t !== "") texts.push({ role: m.role, text: t.slice(0, 1000) });
-	}
-	if (texts.length === 0) return "";
-	// oxlint-disable-next-line typescript/no-non-null-assertion -- texts.length === 0 returned just above
-	let query = texts[texts.length - 1]!.text;
-	let budget = MAX_QUERY_CHARS - query.length;
-	for (let i = texts.length - 2; i >= 0 && budget > 0; i--) {
-		// oxlint-disable-next-line typescript/no-non-null-assertion -- i counts down from texts.length - 2 to 0
-		const t = texts[i]!;
-		const chunk = t.text.slice(-Math.min(t.text.length, budget));
-		query = `${chunk}\n${query}`;
-		budget -= chunk.length + 1;
-	}
-	return query.slice(0, MAX_QUERY_CHARS).trim();
+	const last = history.at(-1);
+	if (last === undefined || (last.role !== "user" && last.role !== "assistant")) return "";
+	if (!hasWords(last)) return "";
+	const current = screenMemoryText(messageText(last), "recall-query-source");
+	const query =
+		current.length <= MAX_QUERY_CHARS
+			? current
+			: `${headChars(current, 1000)}\n${tailChars(current, 999)}`;
+	return query.trim();
 }
 
 // ---------- recall formatting ----------

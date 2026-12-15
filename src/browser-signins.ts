@@ -485,8 +485,8 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 			return false;
 		}
 		try {
-			const { result } = await closeOtherPages(fresh);
-			return result.clean;
+			const closed = await within(closeOtherPages(fresh), 10_000);
+			return closed.kind === "settled" && closed.value.result.clean;
 		} catch {
 			return false;
 		} finally {

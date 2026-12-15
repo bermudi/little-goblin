@@ -5,7 +5,7 @@ import { withoutReasoningCipher } from "./agent/codex/replay-state.ts";
 import { parseEvent } from "./conversation-events.ts";
 import { log } from "./log.ts";
 import { stableStringify } from "./loop-detect.ts";
-import { isMachineryText } from "./tags.ts";
+import { isMachineryMessage } from "./tags.ts";
 
 export type JournalStatus =
 	| "running"
@@ -846,8 +846,7 @@ export function openTurnJournal(db: Database, opts: OpenTurnJournalOpts = {}): T
 			// A corrupt row decodes to a placeholder — it was never a
 			// readable message, so nothing answerable was stranded.
 			if (message === null) continue;
-			const text = message.parts.map((p) => (p.type === "text" ? p.text : "")).join("");
-			if (isMachineryText(text)) continue;
+			if (isMachineryMessage(message)) continue;
 			if (resumeMarker.safeParse(message.metadata).success) continue;
 			counts.set(row.conversation_id, (counts.get(row.conversation_id) ?? 0) + 1);
 		}

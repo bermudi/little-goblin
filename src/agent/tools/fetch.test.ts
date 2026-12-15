@@ -507,6 +507,95 @@ describe("fetch tool — thin results fall through", () => {
 	});
 });
 
+describe("fetch tool — mounted-tool recovery hints", () => {
+	const noTools = { canPage: () => false, canSendFile: () => false };
+
+	test("oversized by content-length names no bash when bash is not mounted", async () => {
+		const raw = Bun.listen({
+			hostname: "127.0.0.1",
+			port: 0,
+			socket: {
+				data(socket) {
+					socket.end(
+						"HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: 99999999\r\nconnection: close\r\n\r\nx",
+					);
+				},
+			},
+		});
+		try {
+			const out = (await exec(fetchTool({ ...depsWith(undefined), ...noTools }), {
+				url: `http://127.0.0.1:${raw.port}/huge`,
+			})) as { error: string; kind: string };
+			expect(out.kind).toBe("too-large");
+			expect(out.error).toBe("page is 95 MiB (cap 8 MiB)");
+			expect(out.error).not.toContain("bash");
+		} finally {
+			raw.stop(true);
+		}
+	}, 20_000);
+
+	test("oversized while streaming names no bash when bash is not mounted", async () => {
+		const chunk = new Uint8Array(1024 * 1024).fill(65);
+		const stream = new ReadableStream<Uint8Array>({
+			pull(controller) {
+				controller.enqueue(chunk);
+			},
+		});
+		const base = serve(() => new Response(stream, { headers: { "content-type": "text/plain" } }));
+		const out = (await exec(fetchTool({ ...depsWith(undefined), ...noTools }), {
+			url: `${base}/endless`,
+		})) as { error: string; kind: string };
+		expect(out.kind).toBe("too-large");
+		expect(out.error).toBe("page exceeds the 8 MiB download cap");
+		expect(out.error).not.toContain("bash");
+	}, 20_000);
+
+	test("unsupported content names only the mounted recovery tools", async () => {
+		const base = serve(
+			() =>
+				new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+					headers: { "content-type": "image/png" },
+				}),
+		);
+		const prefix = 'unsupported content type "image/png" (4 bytes)';
+		const run = async (caps: { canPage?: () => boolean; canSendFile?: () => boolean }) =>
+			(await exec(fetchTool({ ...depsWith(undefined), ...caps }), { url: `${base}/img.png` })) as {
+				error: string;
+				kind: string;
+			};
+		expect((await run({})).error).toBe(
+			`${prefix} — fetch it via bash to a file, or send_file to hand it to the operator`,
+		);
+		expect((await run({ canPage: () => true, canSendFile: () => false })).error).toBe(
+			`${prefix} — fetch it via bash to a file`,
+		);
+		expect((await run({ canPage: () => false, canSendFile: () => true })).error).toBe(
+			`${prefix} — send_file to hand it to the operator`,
+		);
+		const neither = await run(noTools);
+		expect(neither.error).toBe(prefix);
+		expect(neither.error).not.toContain("bash");
+		expect(neither.error).not.toContain("send_file");
+	});
+
+	test("overflow without bash but with read_file names read_file paging", async () => {
+		const long = Array.from({ length: 400 }, (_, i) => `line ${i} ${"x".repeat(40)}`).join("\n");
+		const base = serve(() => new Response(long, { headers: { "content-type": "text/plain" } }));
+		const out = (await exec(
+			fetchTool({
+				...depsWith(undefined),
+				canPage: () => false,
+				canPageWithReadFile: () => true,
+				canSendFile: () => false,
+			}),
+			{ url: `${base}/big` },
+		)) as string;
+		expect(out).toContain("page through it with read_file: read_file '");
+		expect(out).not.toContain("page through it with bash:");
+		expect(out).not.toContain("work from the window above");
+	});
+});
+
 describe("fetch tool — pdf", () => {
 	const PDF_BYTES = new Uint8Array([
 		0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a, 0x25, 0xe2, 0xe3, 0xcf, 0xd3,
@@ -600,6 +689,47 @@ describe("fetch tool — pdf", () => {
 		expect(rendered.type).toBe("text");
 		expect(rendered.value).toContain(`Source: ${base}/doc.pdf`);
 		expect(rendered.value).toContain(out.pdf.path);
+	});
+
+	test("a PDF answer names only the mounted recovery tools", async () => {
+		const base = serve(
+			() => new Response(PDF_BYTES, { headers: { "content-type": "application/pdf" } }),
+		);
+		const cases = [
+			[{}, "Read it with bash (e.g. pdftotext), or send_file to hand it to the operator."],
+			[{ canPage: () => true, canSendFile: () => false }, "Read it with bash (e.g. pdftotext)."],
+			[{ canPage: () => false, canSendFile: () => true }, "Hand it to the operator with send_file."],
+			[{ canPage: () => false, canSendFile: () => false }, null],
+		] as const;
+		for (const [caps, hint] of cases) {
+			const tool = fetchTool({ ...depsPdf(), ...caps });
+			const out = (await exec(tool, { url: `${base}/doc.pdf` })) as { pdf: { path: string } };
+			const rendered = (await toModelOutput(tool, out)) as { type: string; value: string };
+			if (hint === null) {
+				expect(rendered.value).toBe(
+					`Source: ${base}/doc.pdf\nPDF (${PDF_BYTES.byteLength} bytes) saved to: ${out.pdf.path}`,
+				);
+				expect(rendered.value).not.toContain("bash");
+				expect(rendered.value).not.toContain("send_file");
+			} else {
+				expect(rendered.value).toContain(hint);
+			}
+		}
+	});
+
+	test("a saved PDF answer renders the same after the chat's tools change", async () => {
+		const base = serve(
+			() => new Response(PDF_BYTES, { headers: { "content-type": "application/pdf" } }),
+		);
+		const mounted = { bash: false };
+		const tool = fetchTool({ ...depsPdf(), canPage: () => mounted.bash, canSendFile: () => false });
+		const out = (await exec(tool, { url: `${base}/doc.pdf` })) as { pdf: { path: string } };
+		const before = (await toModelOutput(tool, out)) as { type: string; value: string };
+		mounted.bash = true;
+		const after = (await toModelOutput(tool, out)) as { type: string; value: string };
+		expect(after.value).toBe(before.value);
+		const legacy = (await toModelOutput(tool, { pdf: out.pdf })) as { type: string; value: string };
+		expect(legacy.value).toContain("Read it with bash (e.g. pdftotext), or send_file to hand it to the operator.");
 	});
 
 	test("non-pdf outputs keep the SDK default rendering through toModelOutput", async () => {

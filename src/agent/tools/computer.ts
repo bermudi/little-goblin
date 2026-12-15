@@ -59,6 +59,19 @@ const frameDescriptorSchema = z.object({
 });
 type FrameDescriptor = z.infer<typeof frameDescriptorSchema>;
 
+export function parseFrameDescriptor(output: string): FrameDescriptor | null {
+	const parsed = frameDescriptorSchema.safeParse(safeJson(output));
+	return parsed.success ? parsed.data : null;
+}
+
+export function frameCaption(frame: FrameDescriptor): string {
+	return (
+		`screenshot observation_id: ${frame.observation_id}\n` +
+		`png: ${frame.path} (${frame.bytes} bytes)\n` +
+		`Cite observation_id with act or launch.`
+	);
+}
+
 export interface ComputerToolDeps {
 	/** The child conversation id — the desktop lease holder. */
 	conversation: string;
@@ -127,6 +140,8 @@ function inspectTool(deps: ComputerToolDeps): Tool {
 				}),
 			);
 			if ("error" in out) return out;
+			const settledRefusal = await captureRefusal(deps);
+			if (settledRefusal !== null) return settledRefusal;
 			const raw: unknown = out.state;
 			const stateObj: Record<string, unknown> = isObject(raw) ? { ...raw } : { state: raw };
 			// Text only (#606): the frame never leaves the box — drop the
@@ -206,6 +221,8 @@ function screenshotTool(deps: ComputerToolDeps): Tool {
 			const out = await withDesktop(deps, async () =>
 				(await captureRefusal(deps)) ?? await deps.desktops.screenshot(deps.desktop));
 			if ("error" in out) return out;
+			const settledRefusal = await captureRefusal(deps);
+			if (settledRefusal !== null) return settledRefusal;
 			// The durable record is this descriptor string — the PNG
 			// itself already lives at `path` (desktops.screenshot wrote
 			// it); only metadata rides history.
@@ -223,15 +240,13 @@ function screenshotTool(deps: ComputerToolDeps): Tool {
 			// the text stub marker. Anything that is not a descriptor
 			// passes through as text so the model still sees what
 			// happened (and never a stale frame).
-			const parsed =
-				typeof output === "string" ? frameDescriptorSchema.safeParse(safeJson(output)) : null;
-			if (parsed === null || !parsed.success) {
+			const frame = typeof output === "string" ? parseFrameDescriptor(output) : null;
+			if (frame === null) {
 				return {
 					type: "text",
 					value: typeof output === "string" ? output : JSON.stringify(output),
 				};
 			}
-			const frame: FrameDescriptor = parsed.data;
 			// A frame that is gone or not a whole PNG becomes text, never an
 			// image part: the provider rejects a bad image before any tool
 			// runs, so the child could never take the frame that replaces it.
@@ -263,10 +278,7 @@ function screenshotTool(deps: ComputerToolDeps): Tool {
 				value: [
 					{
 						type: "text",
-						text:
-							`screenshot observation_id: ${frame.observation_id}\n` +
-							`png: ${frame.path} (${frame.bytes} bytes)\n` +
-							`Cite observation_id with act or launch.`,
+						text: frameCaption(frame),
 					},
 					{ type: "image", mediaType: "image/png", data },
 				],

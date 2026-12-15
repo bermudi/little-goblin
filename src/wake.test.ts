@@ -10,6 +10,7 @@ import type { Api } from "grammy";
 import type { DeliveryApi } from "./tg/delivery.ts";
 import { sendFileTool } from "./agent/tools/send.ts";
 import type { Conversation } from "./conversation-read.ts";
+import type { Message } from "./message.ts";
 import { openStore } from "./conversation.ts";
 import { openSources } from "./sources.ts";
 import { appAddress } from "./conversation-address.ts";
@@ -61,6 +62,7 @@ function harness(gapMinutes: number) {
 	const store = openStore(join(dir, "goblin.sqlite"));
 	const sources = openSources(store.db);
 	const submitted: string[] = [];
+	const messages: Message[] = [];
 	const sends: string[] = [];
 	const bellConversations: string[] = [];
 	const api = {
@@ -75,8 +77,9 @@ function harness(gapMinutes: number) {
 		busy: () => false,
 		markOutside: (conversationId: string, origins: string[]) =>
 			sources.markConversation(conversationId, origins),
-		submit: (conv: Conversation) => {
+		submit: (conv: Conversation, message: Message) => {
 			submitted.push(conv.id);
+			messages.push(message);
 			return true;
 		},
 	} as unknown as Runtime;
@@ -98,7 +101,7 @@ function harness(gapMinutes: number) {
 			return nullSink;
 		},
 	};
-	return { deps, store, submitted, sends, sinks, bellConversations };
+	return { deps, store, submitted, messages, sends, sinks, bellConversations };
 }
 
 test("wake after runtime close neither records history nor reports delivery", async () => {
@@ -222,6 +225,18 @@ test("app wakes retarget rolls to the newest roll but leave ordinary chats alone
 	expect(submitted).toEqual([newest.id, newest.id, ordinary.id]);
 	expect(sinks).toHaveLength(3);
 	expect(bellConversations).toEqual([newest.id, newest.id, ordinary.id]);
+	store.close();
+});
+
+test("wake submissions carry the goblin origin their path names", () => {
+	const { deps, store, messages } = harness(45);
+	const app = store.forkToApp(store.resolve({ kind: "dm", chatId: 1 }, "/w").id, "x1", "/w", "job");
+	expect(delegationWake(deps).wakeApp(app.id, "delegation finished")).toBe(true);
+	expect(wakeTarget(deps, app.id, "scheduled job ran")).toBe(true);
+	expect(messages.map((m) => m.metadata)).toEqual([
+		{ goblinOrigin: "delegation" },
+		{ goblinOrigin: "program" },
+	]);
 	store.close();
 });
 

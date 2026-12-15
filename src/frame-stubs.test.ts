@@ -73,10 +73,18 @@ describe("sweepScreenshotFrames", () => {
 		const out1 = shotOutput(view.find((e) => e.seq === 2)?.message) as string;
 		const out2 = shotOutput(view.find((e) => e.seq === 3)?.message) as string;
 		const out3 = shotOutput(view.find((e) => e.seq === 4)?.message) as string;
-		expect(out1).toContain("pruned-frame");
-		expect(out1).toContain("obs-1");
-		expect(out1).toContain("history_search");
-		expect(out2).toContain("pruned-frame");
+		expect(out1).toBe(
+			"screenshot observation_id: obs-1\n" +
+				"png: /shots/obs-1.png (1234 bytes)\n" +
+				"Cite observation_id with act or launch.\n" +
+				"[frame omitted — a newer screenshot superseded it; call screenshot for a fresh view]",
+		);
+		expect(out2).toBe(
+			"screenshot observation_id: obs-2\n" +
+				"png: /shots/obs-2.png (1234 bytes)\n" +
+				"Cite observation_id with act or launch.\n" +
+				"[frame omitted — a newer screenshot superseded it; call screenshot for a fresh view]",
+		);
 		// The newest frame keeps its descriptor — still rehydratable.
 		expect(out3).toBe(descriptor("obs-3"));
 		// Stored events are untouched.

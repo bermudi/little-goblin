@@ -7,7 +7,9 @@ import type {
 	MessageChunk,
 } from "../message.ts";
 import type { PromptMessage, ToolContent } from "../prompt-message.ts";
+import { COMPUTER_AGENT_TYPE } from "../agent-types.ts";
 import { quotaFromMetadata } from "../agent/codex/receipts.ts";
+import { stubbedFrameText } from "../frame-stubs.ts";
 import type { TurnInsert } from "../agent/turn-inserts.ts";
 import { omitFunctionToolsFromRequest, toToolSet, ToolExecuteError } from "./ai-sdk-tools.ts";
 import { filterErrorStream, streamSurfaceErrors } from "../agent/filter-stream.ts";
@@ -146,10 +148,7 @@ export function stubSupersededFrames(messages: PromptMessage[]): PromptMessage[]
 				...part,
 				output: {
 					type: "text",
-					value: [
-						...texts,
-						"[frame omitted — a newer screenshot superseded it; call screenshot for a fresh view]",
-					].join("\n"),
+					value: stubbedFrameText(texts),
 				},
 			};
 		});
@@ -350,6 +349,7 @@ export interface StreamStep {
 
 export interface StreamDeps<M extends WireMember> {
 	convId: string;
+	agentType?: string | null;
 	epoch: number;
 	head: DisplaySink;
 	members: M[];
@@ -504,7 +504,10 @@ export async function driveStream<M extends WireMember>(
 				.drainWarnings()
 				.map((content): PromptMessage => ({ role: "user", content }));
 			const nudge: PromptMessage[] = cut !== null ? [{ role: "user", content: CUT_NUDGE[cut] }] : [];
-			const base = stubSupersededFrames(stepMessages);
+			const base =
+				deps.agentType === COMPUTER_AGENT_TYPE.name
+					? stubSupersededFrames(stepMessages)
+					: stepMessages;
 			const batch = await claimSteerBatch(deps, sdkTools);
 			if (batch === null) {
 				if (

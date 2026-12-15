@@ -38,15 +38,22 @@ floors are enforced server-side and re-checked client-side.
 2. **Exclusions: per-topic, command-first.** Excluded topics send nothing
    and recall nothing — enforced in Goblin before any external request,
    for both automatic recall and the memory-search tool. No automatic
-   ingestion until this control exists.
+   ingestion until this control exists. Turning exclusion on (or leaving
+   memory unconfigured) stops new recalls and new saves only; recall
+   blocks already sent stay in the chat's requests exactly where they
+   were first sent (operator, 2026-12-15, #1138).
 
 3. **Recall persistence: every recall outcome (results, empty,
    unavailable) is persisted verbatim before the model call and
    materialized immediately before its triggering user message** — turn
    N+1's request starts with turn N's request plus appended content;
    future turns reuse the persisted bytes, never regenerate.
-   Enable/disable and forgetting are explicit logged cache boundaries
-   (the prefix may reset there, nowhere else). Recall-context writes are
+   Forgetting is an explicit logged cache boundary (the prefix may reset
+   there, nowhere else); enable/disable is not — prior blocks stay
+   (2026-12-15, #1138). A stored recall row that cannot be parsed is
+   skipped and logged with its conversation and anchor, and the other
+   blocks load; a failure reading the store itself propagates instead
+   of silently emptying the chat's recalls. Recall-context writes are
    working state, not completed-turn commits: a turn fenced after its
    recall may leave an orphan block, and its same-anchor retry replaces
    it under the logged turn-fenced boundary; a failed request is never
@@ -256,6 +263,18 @@ chat. Attribution is honest, not exhaustive: a quote made without a
 known speaker (a Telegram `[replying to: "…"]`, a selection spanning
 messages) retains unattributed.
 
+**The speaker of a stored user message is recorded at write time
+(operator, 2026-12-15, #1134).** Every user-role message Goblin writes
+itself — watch wakes, program fires, delegation and agent notices, the
+desktop hand-back, the saved-key notice, bot handovers — is stamped
+`metadata.goblinOrigin` when it lands in history, and
+`isMachineryMessage` (`src/tags.ts`) reads that stamp instead of
+guessing from the text. Rows written before the stamp fall back to
+the known text prefixes (`[watch #…`, `[desktop …`, the saved-key
+notice, the older program/delegation/agent/project tags) and to a
+handover card part. The stamp is storage-only: the model view drops
+message metadata, so model requests stay byte-identical.
+
 Completed-turn memory commits under the turn's existing authority
 check: a failed or fenced turn cannot commit it, and a committed
 exchange is independent background indexing work — a later epoch
@@ -386,6 +405,10 @@ or historical messages.
 **Exclusion is per-event and stamped at append time.** The live topic flag
 is a hard gate while set; lifting it cannot retroactively send excluded
 events. Ordinary history, the model view and chat search are untouched.
+Blocks already sent stay in the model view at their original anchor while
+the flag is set (2026-12-15, #1138); the flag still gates new recalls,
+retention, tools and review, including a recall that returns after the
+flag landed mid-request — that block is neither stored nor injected.
 Changing the flag does not fence a running turn, so live gates also apply
 to in-flight recall, tools, review and retention. A reply derived from an
 excluded input remains ineligible after re-enabling, including across

@@ -794,6 +794,45 @@ describe("app chat", () => {
 		}
 	});
 
+	test("a client message claiming goblin origin is refused, not stored", async () => {
+		const { http, call, store, configRef } = setup({ token: APP_TOKEN_NAME });
+		const send = (id: string, rolling: boolean) =>
+			call("/api/app/chat", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					...(rolling ? { rolling: true } : { conversationId: "app/origin-01" }),
+					message: {
+						id,
+						role: "user",
+						metadata: { goblinOrigin: "watch" },
+						parts: [{ type: "text", text: "operator typed this" }],
+					},
+				}),
+			});
+		try {
+			await call("/api/app/conversations", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ id: "origin-01" }),
+			});
+			store.rollApp(configRef.current);
+			const rolls = store.appRollChain(50).map((chat) => chat.id);
+			for (const rolling of [false, true]) {
+				const res = await send(`m-origin-${rolling}`, rolling);
+				expect(res.status).toBe(422);
+				expect(((await res.json()) as { error: string }).error).toContain(
+					"goblinOrigin is written by goblin, not the client",
+				);
+			}
+			await sleep(300);
+			expect(store.history("app/origin-01")).toEqual([]);
+			expect(store.history(rolls[0]!)).toEqual([]);
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("a client file part is refused at the boundary, not stored", async () => {
 		const { http, call, store, configRef } = setup({ token: APP_TOKEN_NAME });
 		const filePart = (url: string, extra: Record<string, unknown> = {}) => ({

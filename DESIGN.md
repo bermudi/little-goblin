@@ -59,7 +59,9 @@ Intentional rewrites are limited to context resets (such as compaction,
 forgetting or a persona change), changes to model or attachment modality,
 rebuilding an unanswered exchange, editing or retrying an exchange from its
 user message, a corrupt-row repair, collapsing one-use skill text, the
-opt-in projection of old tool results, and converting a side chat into a bot,
+opt-in projection of old tool results, dropping superseded screenshots in
+desktop-control child chats, with one stub text written once (operator,
+2026-12-15, #1139), and converting a side chat into a bot,
 which drops the bot-proposal tool from that chat (operator, 2026-12-06, #1059). Changing how a compaction marker
 renders is also a one-time rewrite. Do not extend this set as a side effect
 of unrelated work. A prefix hash change measures a request change, not what

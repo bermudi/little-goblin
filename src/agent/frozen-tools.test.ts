@@ -14,6 +14,7 @@ import {
 	NOTE_HISTORY_SOURCE,
 	NOTE_PROJECT_RETIREMENT_SOURCE,
 	REQUEST_SECRET_TOOL_SOURCE,
+	PUBLIC_LOOKUP_TOOL_SOURCE,
 	declaresNoteHistory,
 	frozenTools,
 	frozenToolsFor,
@@ -122,6 +123,16 @@ describe("frozenTools", () => {
 			}, row.name).toEqual(row.expected);
 			expect(last.calls(), row.name).toBe(row.calls);
 		}
+	});
+
+	test("public_lookup is open with no snapshot, kept with its source, and withheld otherwise on every engine", () => {
+		for (const engine of ["zai", "codex", "claude-code", undefined] as const) {
+			expect(frozenTools({ saved: null, engine, lastTurn: () => null }).publicLookup, String(engine)).toBe("open");
+			expect(frozenTools({ saved: [PUBLIC_LOOKUP_TOOL_SOURCE], engine, lastTurn: () => null }).publicLookup, String(engine)).toBe("kept");
+			expect(frozenTools({ saved: ["SOUL.md"], engine, lastTurn: () => null }).publicLookup, String(engine)).toBe("withheld");
+		}
+		expect(stampFrozenTools(["public_lookup"])).toContain(PUBLIC_LOOKUP_TOOL_SOURCE);
+		expect(stampFrozenTools([])).not.toContain(PUBLIC_LOOKUP_TOOL_SOURCE);
 	});
 
 	test("file wording from the last turn suppresses legacy file tools", () => {

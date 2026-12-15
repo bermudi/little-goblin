@@ -32,6 +32,40 @@ describe("action requests", () => {
 		}
 	});
 
+	test("each filed request carries a fresh key and keyed decisions are compare-and-set on it", () => {
+		const db = new Database(":memory:");
+		try {
+			const requests = openActionRequests(db, () => new Date());
+			const add = (call: string) => requests.file({
+				conversationId: "app/test",
+				runId: "run",
+				toolCallId: call,
+				epoch: 1,
+				tool: "public_lookup",
+				args: { brief: "Attention arXiv" },
+				target: null,
+				origins: [],
+			});
+			const first = add("one");
+			const second = add("two");
+			expect(first.key).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+			expect(second.key).not.toBe(first.key);
+			expect(requests.claim(first.id, "operator", second.key!)).toBeNull();
+			expect(requests.get(first.id)?.state).toBe("pending");
+			expect(requests.claim(first.id, "operator", first.key!)).toMatchObject({ state: "approved" });
+			expect(requests.decline(second.id, "operator", first.key!)).toBeNull();
+			expect(requests.get(second.id)?.state).toBe("pending");
+			expect(requests.decline(second.id, "operator", second.key!)?.state).toBe("declined");
+			const legacy = add("legacy");
+			db.run("UPDATE action_requests SET key = NULL WHERE id = ?", [legacy.id]);
+			expect(requests.get(legacy.id)?.key).toBeNull();
+			expect(requests.claim(legacy.id, "operator", first.key!)).toBeNull();
+			expect(requests.claim(legacy.id, "operator")?.state).toBe("approved");
+		} finally {
+			db.close();
+		}
+	});
+
 	test("boot recovery reopens approved requests and makes running requests uncertain", () => {
 		const db = new Database(":memory:");
 		try {

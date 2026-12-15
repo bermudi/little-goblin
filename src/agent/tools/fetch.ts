@@ -217,7 +217,7 @@ async function localExtract(url: string): Promise<Extracted | Rejected> {
 	};
 }
 
-function extractReadable(
+export function extractReadable(
 	url: string,
 	html: string,
 ): Omit<Extracted, "meta"> {

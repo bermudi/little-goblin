@@ -123,6 +123,7 @@ test("the list is a table; opening a row replaces it with the detail and a back 
 				args: { path: "/tmp/a", content: "x" },
 				target: { kind: "file", path: "/tmp/a", sha256: null },
 				origins: ["web:example.test"],
+				key: null,
 				state: "pending",
 				createdAt: "2026-11-07T00:00:00Z",
 			}],

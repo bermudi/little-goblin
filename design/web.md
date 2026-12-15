@@ -124,3 +124,55 @@ not a native tool. MCP stays out, with its return conditions on record
   notifications aren't bridged; a spawn per call without the daemon. A
   native client returns only when one of these bites with evidence —
   mcporter.json carries over unchanged.
+
+## Public lookups (#1160)
+
+A [public lookup](../GLOSSARY.md#public-lookup) lets a chat that read
+outside content ask for public web work without loosening the normal
+tools. The parent model writes a short brief and calls `public_lookup`.
+Approval is always required, even in an unmarked chat: the call files
+an action request, the app card shows the exact brief first, and
+nothing is sent before one tap. Approval is key-bound: the tap sends
+the request key with the exact brief, so a reused request id in
+another chat can never be approved by an old card. The approved
+helper gets only that brief — no chat history, attachments, later
+messages, settings or file paths.
+
+Brief rules: plain text in NFC form, 1–600 characters over at most
+6 lines, no leading or trailing whitespace, at least one letter or
+digit, no control or invisible characters, variation selectors, a
+combining mark with nothing before it, and no word mixing Latin,
+Greek and Cyrillic letters. Search queries inside the lookup follow
+the same rules at 300 characters on one line.
+
+The helper mounts only the child tools `search` and `fetch`. They
+are bounded per turn: at most 30 web calls per turn, 8 search results
+per query, and a 2 MiB page cap with per-hop and total timeouts.
+Stopping the turn cancels the underlying search or page request.
+Nothing is written to disk — no cache or spill copy — so a truncated
+page says so in the result. Errors are fixed messages or the named
+egress refusal; provider, resolver and socket details stay in the
+log. There is no fallback to a vendor fetch, the general `fetch`
+tool, `bash`, or a global fetch for the target URL, whatever the
+general fetch chain says.
+
+Egress uses the guarded transport only, at each hop:
+
+- Only http/https URLs with a public DNS name, default ports, and no
+  embedded credentials. IP literals, localhost and internal suffixes
+  (`.lan`, `.local`, `.ts.net`, …), and Goblin's own public host are
+  refused.
+- DNS resolves exactly once per hop. If any answer is not a public
+  address, the whole host is refused, and the connection is pinned
+  to the first validated address.
+- Redirects (at most 5) re-run every check on the new URL.
+- Requests carry no cookies, ambient credentials or referer, and the
+  connected address is checked against the pinned one.
+
+The tool is declared only in chats whose first prompt came after this
+change: the [frozen tools](../GLOSSARY.md#frozen-tools) rule keeps an
+open chat's tool list (#1137). When `fetch`, `search` or an `agent`
+spawn is refused, the refusal names the real reason: `public_lookup`
+is mounted, the chat predates it, or it is unavailable on this
+Goblin. The hosted `web_search` tool and the general `fetch`/`search`
+tools are unchanged.

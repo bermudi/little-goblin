@@ -10,6 +10,7 @@ import { noteTool } from "./agent/tools/note.ts";
 import { postTool } from "./agent/tools/post.ts";
 import { watchTool } from "./agent/tools/watch.ts";
 import { mailboxTool } from "./agent/tools/mailbox.ts";
+import { publicLookupTool, type PublicLookupDeps } from "./agent/tools/public-lookup.ts";
 import { sandboxTool } from "./agent/tools/sandbox.ts";
 import { desktopTool } from "./agent/tools/desktop.ts";
 import { delegateTool } from "./agent/tools/delegate.ts";
@@ -77,6 +78,32 @@ function rig(options: {
 		}));
 	runtime.mount({ makeTools: () => makeTools(conversation.id, sources, store) });
 	return { store, conv: conversation, sources, actionRequests, script, runtime };
+}
+
+function publicLookupMaker(
+	spawnCalls: unknown[][],
+	opts: { hold?: Promise<void>; onSpawn?: () => void; spoilEpoch?: boolean } = {},
+) {
+	return (conversationId: string, _sources: ReturnType<typeof openSources>, store: ReturnType<typeof openStore>): Tools => {
+		const conv = store.get(conversationId);
+		if (conv === null) throw new Error(`missing conversation ${conversationId}`);
+		const requests = openActionRequests(store.db, () => new Date());
+		let spoiled = false;
+		const deps: PublicLookupDeps = {
+			spawnPublic: async (...args: unknown[]) => {
+				spawnCalls.push(args);
+				opts.onSpawn?.();
+				if (opts.hold !== undefined) await opts.hold;
+				return { child: { conversationId: "app/agent-public" }, queued: false };
+			},
+			actionRequest: (id) => {
+				if (opts.spoilEpoch === true) spoiled = true;
+				return requests.get(id);
+			},
+			epochOf: (id) => (spoiled ? 999_999 : store.epochOf(id)),
+		};
+		return { public_lookup: publicLookupTool(deps, conv) };
+	};
 }
 
 async function submitTool(
@@ -859,6 +886,160 @@ describe("runtime action requests", () => {
 			expect(ran).toBe(0);
 		} finally {
 			store.close();
+		}
+	});
+
+	test("public_lookup files in unmarked and marked app chats, then approval spawns once with only the brief", async () => {
+		for (const marked of [false, true]) {
+			const spawnCalls: unknown[][] = [];
+			const r = rig({ marked, toolMaker: publicLookupMaker(spawnCalls) });
+			const brief = "Attention Is All You Need (Vaswani et al., 2017): find the arXiv page.";
+			try {
+				const done = await submitTool(r, { brief }, "public-call", "public_lookup");
+				expect(done).toEqual({ kind: "completed", forced: "approval" });
+				const rows = pending(r);
+				expect(rows).toHaveLength(1);
+				expect(rows[0]?.tool).toBe("public_lookup");
+				expect(rows[0]?.args).toEqual({ brief });
+				expect(spawnCalls).toEqual([]);
+				expect(JSON.stringify(r.store.history(r.conv.id))).toContain(`"pending":${rows[0]!.id}`);
+				expect(r.store.history(r.conv.id)).toContainEqual(expect.objectContaining({
+					role: "system",
+					parts: [{ type: "data-approval", data: { kind: "action", id: rows[0]!.id } }],
+				}));
+				expect(await r.runtime.runActionRequest(rows[0]!.id, "app")).toBe("done");
+				expect(spawnCalls).toHaveLength(1);
+				expect(spawnCalls[0]).toHaveLength(2);
+				expect((spawnCalls[0]![0] as { id: string }).id).toBe(r.conv.id);
+				expect(spawnCalls[0]![1]).toBe(brief);
+				expect(r.actionRequests.get(rows[0]!.id)?.state).toBe("done");
+				expect(JSON.stringify(r.store.history(r.conv.id))).toContain(`Approved action ${rows[0]!.id} (public_lookup) ran.`);
+				expect(await r.runtime.runActionRequest(rows[0]!.id, "app")).toBe("settled");
+				expect(spawnCalls).toHaveLength(1);
+			} finally {
+				await r.runtime.shutdown();
+				r.store.close();
+			}
+		}
+	});
+
+	test("two concurrent public_lookup approvals spawn exactly once", async () => {
+		const entered = deferred<void>();
+		const release = deferred<void>();
+		const spawnCalls: unknown[][] = [];
+		const r = rig({
+			marked: false,
+			toolMaker: publicLookupMaker(spawnCalls, { hold: release.promise, onSpawn: () => entered.resolve() }),
+		});
+		try {
+			const brief = "Graph Networks GitHub repo";
+			const request = requestFor(r, "public_lookup", { brief });
+			const first = r.runtime.runActionRequest(request.id, "app");
+			await entered.promise;
+			expect(await r.runtime.runActionRequest(request.id, "app")).toBe("settled");
+			release.resolve();
+			expect(await first).toBe("done");
+			expect(spawnCalls).toHaveLength(1);
+		} finally {
+			release.resolve();
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
+	test("an epoch change after filing expires a public_lookup; a spoiled epoch at execute spawns nothing", async () => {
+		const spawnCalls: unknown[][] = [];
+		const r = rig({ marked: false, toolMaker: publicLookupMaker(spawnCalls) });
+		try {
+			const request = requestFor(r, "public_lookup", { brief: "Attention arXiv" });
+			r.store.bumpEpoch(r.conv.id);
+			expect(await r.runtime.runActionRequest(request.id, "app")).toBe("expired");
+			expect(spawnCalls).toEqual([]);
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+		const spoiledCalls: unknown[][] = [];
+		const spoiled = rig({ marked: false, toolMaker: publicLookupMaker(spoiledCalls, { spoilEpoch: true }) });
+		try {
+			const request = requestFor(spoiled, "public_lookup", { brief: "Attention arXiv" });
+			expect(await spoiled.runtime.runActionRequest(request.id, "app")).toBe("failed");
+			expect(spoiledCalls).toEqual([]);
+			expect(JSON.stringify(spoiled.store.history(spoiled.conv.id))).toContain("the chat changed since approval; nothing ran");
+		} finally {
+			await spoiled.runtime.shutdown();
+			spoiled.store.close();
+		}
+	});
+
+	test("a restart returns approved public lookups to pending and running ones to uncertain without spawning", () => {
+		const spawnCalls: unknown[][] = [];
+		const r = rig({ marked: false, toolMaker: publicLookupMaker(spawnCalls) });
+		try {
+			const approved = requestFor(r, "public_lookup", { brief: "Approved brief" });
+			const running = requestFor(r, "public_lookup", { brief: "Running brief" });
+			r.actionRequests.claim(approved.id, "app");
+			r.actionRequests.claim(running.id, "app");
+			r.actionRequests.start(running.id);
+			const reopened = openActionRequests(r.store.db, () => new Date());
+			reopened.recover();
+			expect(reopened.get(approved.id)?.state).toBe("pending");
+			expect(reopened.get(running.id)?.state).toBe("uncertain");
+			expect(spawnCalls).toEqual([]);
+		} finally {
+			void r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
+	test("public_lookup filing is refused outside the app channel", async () => {
+		const spawnCalls: unknown[][] = [];
+		const r = rig({ app: false, marked: false, toolMaker: publicLookupMaker(spawnCalls) });
+		try {
+			await submitTool(r, { brief: "Attention arXiv" }, "telegram-public", "public_lookup");
+			expect(pending(r)).toHaveLength(0);
+			expect(spawnCalls).toEqual([]);
+			expect(JSON.stringify(r.store.history(r.conv.id))).toContain("start an app chat to request it");
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
+	test("a wrong approval key settles without spawning, and a keyless legacy row expires", async () => {
+		const spawnCalls: unknown[][] = [];
+		const r = rig({ marked: false, toolMaker: publicLookupMaker(spawnCalls) });
+		try {
+			const request = requestFor(r, "public_lookup", { brief: "Attention arXiv" });
+			expect(request.key).not.toBeNull();
+			expect(await r.runtime.runActionRequest(request.id, "app", "22222222-2222-4222-8222-222222222222")).toBe("settled");
+			expect(r.actionRequests.get(request.id)?.state).toBe("pending");
+			expect(spawnCalls).toEqual([]);
+			expect(await r.runtime.runActionRequest(request.id, "app", request.key!)).toBe("done");
+			expect(spawnCalls).toHaveLength(1);
+			const legacy = requestFor(r, "public_lookup", { brief: "Legacy arXiv" });
+			r.store.db.run("UPDATE action_requests SET key = NULL WHERE id = ?", [legacy.id]);
+			expect(await r.runtime.runActionRequest(legacy.id, "app")).toBe("expired");
+			expect(r.actionRequests.get(legacy.id)).toMatchObject({ state: "expired", reason: "the request predates approval keys" });
+			expect(spawnCalls).toHaveLength(1);
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
+	test("a sixth pending public_lookup in one chat is refused", async () => {
+		const spawnCalls: unknown[][] = [];
+		const r = rig({ marked: false, toolMaker: publicLookupMaker(spawnCalls) });
+		try {
+			for (let i = 0; i < 5; i++) requestFor(r, "public_lookup", { brief: `brief ${i}` });
+			await submitTool(r, { brief: "sixth brief" }, "sixth", "public_lookup");
+			expect(pending(r)).toHaveLength(5);
+			expect(spawnCalls).toEqual([]);
+			expect(JSON.stringify(r.store.history(r.conv.id))).toContain("too many requests are waiting in this chat; stop");
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
 		}
 	});
 });

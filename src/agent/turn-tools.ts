@@ -41,6 +41,7 @@ import { inputModalitiesCached } from "./models-dev.ts";
 import { carriesMedia } from "./providers.ts";
 import { withScript } from "./tools/script.ts";
 import { withGoblinCommands } from "./tools/goblin-channel.ts";
+import { publicLookupTool, type PublicLookupDeps } from "./tools/public-lookup.ts";
 import { requestSecretTool } from "./tools/request-secret.ts";
 import { frozenToolsFor } from "./frozen-tools.ts";
 import type { T3 } from "../t3.ts";
@@ -97,6 +98,7 @@ export interface TurnToolsDeps {
 	posts: Pick<Posts, "add">;
 	asks: Pick<Asks, "open" | "listOpen" | "close">;
 	taskSecrets?: Pick<TaskSecrets, "open">;
+	publicLookup?: PublicLookupDeps;
 	browserSignins?: Pick<BrowserSignins, "request" | "captureGate">;
 	handovers?: Handovers;
 	github: GitHub;
@@ -389,6 +391,13 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 			handovers !== undefined && context !== undefined && frozen.handover
 		) {
 			tools.handover = handoverTool(handovers, conv, context);
+		}
+		if (
+			deps.publicLookup !== undefined &&
+			channel === "app" && conv.persona === "personal" && conv.agentType === null && conv.parentId === null &&
+			frozen.publicLookup !== "withheld"
+		) {
+			tools.public_lookup = publicLookupTool(deps.publicLookup, conv);
 		}
 		if (
 			deps.taskSecrets !== undefined && context !== undefined &&

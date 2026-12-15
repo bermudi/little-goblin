@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { cronWords, tzAbbrev } from "../../src/cron-words.ts";
+import { parsePublicLookupArgs } from "../../src/public-brief.ts";
 import type {
 	AppApprovalDecisionResponse,
 	AppApprovalsResponse,
@@ -97,12 +98,23 @@ export function ActionApprovalCard({ token, request, onDone, onSettled }: {
 		request.state === "done" && request.tool === "artifact" ? artifactOf(request.outcome) : null,
 	);
 	const [error, setError] = useState<string | null>(null);
+	const cardRef = useRef<HTMLElement | null>(null);
+	const decidedHere = useRef(false);
+	const publicParsed = request.tool === "public_lookup" ? parsePublicLookupArgs(request.args) : null;
+	const outcomeText = outcome === "mismatch" ? "This request changed. Nothing ran." : outcome;
+	useEffect(() => {
+		if (settled && decidedHere.current) cardRef.current?.focus();
+	}, [settled]);
 	const decide = async (action: "approve" | "decline") => {
 		if (busy || settled) return;
+		decidedHere.current = true;
 		setBusy(true);
 		setError(null);
 		try {
-			const result = await decideActionApproval(token, request.id, action);
+			const result = await decideActionApproval(token, request.id, action, {
+				key: request.key ?? null,
+				...(publicParsed?.ok ? { brief: publicParsed.brief } : {}),
+			});
 			setSettled(true);
 			setOutcome(result.status);
 			setArtifact(result.status === "done" && request.tool === "artifact" ? artifactOf(result.outcome) : null);
@@ -117,8 +129,38 @@ export function ActionApprovalCard({ token, request, onDone, onSettled }: {
 			setBusy(false);
 		}
 	};
+	if (publicParsed !== null && !publicParsed.ok) {
+		return <article ref={cardRef} tabIndex={-1} className="approval-card">
+			<h3>Public lookup{settled ? ` · ${outcomeText ?? "settled"}` : ""}</h3>
+			<p role="status" aria-live="polite" className="sr-only">{settled ? outcomeText ?? "" : ""}</p>
+			<p role="alert">This request can't be shown safely ({publicParsed.reason}). Decline it.</p>
+			{!settled && <div className="approval-actions">
+				<button type="button" className="danger" disabled={busy} onClick={() => void decide("decline")}>Decline</button>
+			</div>}
+			{settled && onDone !== undefined && <button type="button" onClick={() => void onDone()}>Done</button>}
+			<p className="cap">Chat: {request.conversationTitle ?? request.conversationId}</p>
+			{error !== null && <p role="alert" className="error">{error}</p>}
+		</article>;
+	}
+	if (publicParsed !== null && publicParsed.ok) {
+		const brief = publicParsed.brief;
+		return <article ref={cardRef} tabIndex={-1} className="approval-card">
+			<h3>Public lookup{settled ? ` · ${outcomeText ?? "settled"}` : ""}</h3>
+			<p role="status" aria-live="polite" className="sr-only">{settled ? outcomeText ?? "" : ""}</p>
+			<pre className="public-brief" dir="ltr" aria-label="Public lookup brief">{brief}</pre>
+			<p>Only this text goes to public web search and pages. The helper sees nothing else from this chat and can't send, spend or act. Its sourced findings come back here.</p>
+			{!settled && <div className="approval-actions">
+				<button type="button" disabled={busy} onClick={() => void decide("approve")}>Approve lookup</button>
+				<button type="button" className="danger" disabled={busy} onClick={() => void decide("decline")}>Decline</button>
+			</div>}
+			{settled && onDone !== undefined && <button type="button" onClick={() => void onDone()}>Done</button>}
+			<p className="cap">Chat: {request.conversationTitle ?? request.conversationId}</p>
+			{error !== null && <p role="alert" className="error">{error}</p>}
+		</article>;
+	}
 	return <article className="approval-card">
-		<h3>Action request · {request.tool} {settled ? `· ${outcome ?? "settled"}` : "· waiting for you"}</h3>
+		<h3>Action request · {request.tool} {settled ? `· ${outcomeText ?? "settled"}` : "· waiting for you"}</h3>
+		{outcome === "mismatch" && <p role="status">This request changed. Nothing ran.</p>}
 		<pre>{JSON.stringify(request.args, null, 2)}</pre>
 		<p>Chat: {request.conversationTitle ?? request.conversationId}</p>
 		<pre aria-label="Resolved action target">{request.target === null ? "No target snapshot." : JSON.stringify(request.target, null, 2)}</pre>

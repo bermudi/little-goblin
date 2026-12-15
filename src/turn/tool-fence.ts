@@ -27,6 +27,7 @@ export function fenceTools(opts: {
 	fileActionRequest?: (call: { tool: string; input: unknown; toolCallId: string; runId: string; raw: Exclude<Tools[string], { hosted: string }> }) =>
 		{ id: number } | { refused: string } | Promise<{ id: number } | { refused: string }>;
 	onActionRequested?: () => void;
+	refusalHint?: (tool: string, input: unknown) => string | null;
 }): Tools {
 	const { tools, convId, journal, checkAuthority, runId, guard, journalFault, onJournalFault } =
 		opts;
@@ -46,8 +47,9 @@ export function fenceTools(opts: {
 	let actionRequestInFlight = false;
 	const hostBashCallIds = new Set<string>();
 	const actedScripts = new Set<string>();
-	const refuse = (name: string, options: ToolCallContext, message: string) => {
-		const value = { error: message };
+	const refuse = (name: string, options: ToolCallContext, message: string, input?: unknown) => {
+		const hint = opts.refusalHint?.(name, input) ?? null;
+		const value = { error: hint === null ? message : `${message} ${hint}` };
 		if (journal !== undefined && runId !== undefined) {
 			note(() => journal.noteToolResult(runId, options.toolCallId, value, { replayed: true }));
 		}
@@ -84,13 +86,13 @@ export function fenceTools(opts: {
 		const declaredRule: ToolRule = policy.rule(input, policyContext);
 		const rule: ToolRule =
 			access.kind === "public" ? { read: "untrusted", acts: false } : declaredRule;
-		const markedAction = rule.acts && access.kind === "private-analysis";
+		const markedAction = rule.acts && (policy.alwaysApprove === true || access.kind === "private-analysis");
 		const nestedCommand =
 			policy.command &&
 			options.viaBash !== undefined &&
 			hostBashCallIds.has(options.viaBash);
-		if (markedAction && (actionRequestFiled || actionRequestInFlight)) {
-			return refuse(name, options, "an approval request is waiting; stop here");
+		if (rule.acts && (actionRequestFiled || actionRequestInFlight)) {
+			return refuse(name, options, "an approval request is waiting; stop here", input);
 		}
 		const shouldFileAction =
 			!nestedCommand &&
@@ -110,7 +112,10 @@ export function fenceTools(opts: {
 			return refuse(
 				name,
 				options,
-				`needs the operator's approval: this chat has read outside content (${access.kind === "private-analysis" ? access.origins.join(", ") : ""}); ${refusal}`,
+				access.kind === "private-analysis"
+					? `needs the operator's approval: this chat has read outside content (${access.origins.join(", ")}); ${refusal}`
+					: `needs the operator's approval in the app; ${refusal}`,
+				input,
 			);
 		}
 		if (
@@ -123,6 +128,7 @@ export function fenceTools(opts: {
 				name,
 				options,
 				"this call's effects can't be bounded; the operator must do it",
+				input,
 			);
 		}
 		let observedRead: { trust: "trusted" | "untrusted"; origins: string[] } | null = null;
@@ -169,7 +175,7 @@ export function fenceTools(opts: {
 		}
 		if (shouldFileAction && markedAction) {
 			const fileActionRequest = opts.fileActionRequest;
-			if (fileActionRequest === undefined) return refuse(name, options, "this action needs approval; start an app chat to request it");
+			if (fileActionRequest === undefined) return refuse(name, options, "this action needs approval; start an app chat to request it", input);
 			actionRequestInFlight = true;
 			const finishFiling = (filed: { id: number } | { refused: string }): unknown => {
 				actionRequestInFlight = false;
@@ -191,7 +197,7 @@ export function fenceTools(opts: {
 					});
 					return value;
 				}
-				return refuse(name, options, filed.refused);
+				return refuse(name, options, filed.refused, input);
 			};
 			try {
 				const filed = fileActionRequest({

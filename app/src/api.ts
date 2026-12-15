@@ -505,12 +505,31 @@ export function decideBotApproval(token: string | null, id: number, action: "app
 	});
 }
 
-export function decideActionApproval(token: string | null, id: number, action: "approve" | "decline"): Promise<AppActionDecisionResponse> {
-	return request(token, `/api/app/approvals/action/${id}`, {
-		method: "POST",
-		headers: { "content-type": "application/json" },
-		body: JSON.stringify({ action }),
-	});
+export async function decideActionApproval(
+	token: string | null,
+	id: number,
+	action: "approve" | "decline",
+	binding?: { key: string | null; brief?: string },
+): Promise<AppActionDecisionResponse> {
+	try {
+		return await request(token, `/api/app/approvals/action/${id}`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				action,
+				...(binding?.key ? { key: binding.key } : {}),
+				...(binding?.brief === undefined ? {} : { brief: binding.brief }),
+			}),
+		});
+	} catch (err) {
+		if (err instanceof ApiError && err.status === 409) {
+			const data = err.data;
+			if (data !== null && typeof data === "object" && "status" in data && data.status === "mismatch") {
+				return { status: "mismatch" };
+			}
+		}
+		throw err;
+	}
 }
 
 export function getActionApproval(token: string | null, id: number): Promise<AppActionRequest> {

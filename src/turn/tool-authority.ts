@@ -9,6 +9,7 @@ import type { SinkDelivery } from "./delivery.ts";
 import { buildRetryGuard } from "./retry-guard.ts";
 import type { RunOwnershipHooks } from "./run-ownership.ts";
 import { fenceTools } from "./tool-fence.ts";
+import { publicLookupRefusalHint, type PublicLookupHintState } from "../agent/tools/public-lookup.ts";
 import type { ToolPolicy } from "../agent/tool-policy.ts";
 import type { SourceStore } from "../sources.ts";
 
@@ -58,6 +59,7 @@ export interface ToolAuthorityDeps {
 	policyOf?: (name: string) => ToolPolicy;
 	fileActionRequest?: NonNullable<Parameters<typeof fenceTools>[0]["fileActionRequest"]>;
 	onActionRequested?: () => void;
+	publicLookupState?(conv: Conversation): "withheld" | "unavailable";
 }
 
 export interface ToolAuthority {
@@ -136,6 +138,12 @@ export function openToolAuthority(deps: ToolAuthorityDeps): ToolAuthority {
 			...(deps.fileActionRequest === undefined ? {} : { fileActionRequest: deps.fileActionRequest }),
 			...(deps.onActionRequested === undefined ? {} : { onActionRequested: deps.onActionRequested }),
 			...(deps.policyOf === undefined ? {} : { policyOf: deps.policyOf }),
+			refusalHint: (tool, input) => {
+				const state: PublicLookupHintState = Object.hasOwn(rawTools, "public_lookup")
+					? "mounted"
+					: (deps.publicLookupState?.(conv) ?? "unavailable");
+				return publicLookupRefusalHint({ tool, input, state, conv });
+			},
 		});
 		const saveStep = (patch: TurnCheckpointPatch): void => {
 			try {

@@ -858,13 +858,14 @@ export interface AppActionRequest {
 	args: unknown;
 	target: unknown | null;
 	origins: string[];
+	key: string | null;
 	state: string;
 	createdAt: string;
 	outcome?: unknown;
 }
 
 export interface AppActionDecisionResponse {
-	status: "settled" | "gone" | "expired" | "done" | "failed" | "uncertain" | "declined";
+	status: "settled" | "gone" | "expired" | "done" | "failed" | "uncertain" | "declined" | "mismatch";
 	outcome?: unknown;
 }
 

@@ -4,7 +4,7 @@ import type { AuthStore } from "../../auth.ts";
 import type { Config } from "../../config-schema.ts";
 import { log } from "../../log.ts";
 import { clampChars, fetchOk, fenceUntrusted, postJson, readJson, readTextCapped, renderHits, str, ProviderError } from './web.ts';
-import type { SearchHit, WebToolDeps } from './web.ts';
+import type { SearchHit, WebToolDeps, WebControl } from './web.ts';
 import { errorMessage, isObject } from "../../narrow.ts";
 
 const TIMEOUT_MS = 15_000;
@@ -36,6 +36,7 @@ interface AdapterOpts {
 	key?: string | undefined;
 	// Test seam for pointing vendors at a local fake; production passes none.
 	baseUrl?: string | undefined;
+	control?: WebControl | undefined;
 }
 
 export interface SearchOutcome {
@@ -49,8 +50,9 @@ async function getJson(
 	provider: string,
 	url: string,
 	headers: Record<string, string>,
+	control?: WebControl,
 ): Promise<{ data: unknown; status: number }> {
-	const res = await fetchOk(provider, url, { headers }, TIMEOUT_MS);
+	const res = await fetchOk(provider, url, { headers }, TIMEOUT_MS, control);
 	return { ...(await readJson(provider, res)), status: res.status };
 }
 
@@ -66,7 +68,7 @@ const braveSearch: SearchAdapter = async (opts) => {
 	const { data, status } = await getJson("brave", url, {
 		Accept: "application/json",
 		"X-Subscription-Token": opts.key ?? "",
-	});
+	}, opts.control);
 	const body = z.object({ web: z.object({ results: z.array(z.unknown()) }) }).safeParse(data);
 	if (!body.success)
 		throw new ProviderError("brave", "invalid search response (missing web.results)");
@@ -83,6 +85,7 @@ const exaSearch: SearchAdapter = async (opts) => {
 		{ "x-api-key": opts.key ?? "" },
 		{ query: opts.query, numResults: opts.count, contents: { highlights: true } },
 		TIMEOUT_MS,
+		opts.control,
 	);
 	const rows = searchRows(data, "exa", "results");
 	return {
@@ -102,7 +105,7 @@ const jinaSearch: SearchAdapter = async (opts) => {
 	const { data, status } = await getJson("jina", url, {
 		Accept: "application/json",
 		...bearer(opts.key),
-	});
+	}, opts.control);
 	const rows = searchRows(data, "jina", "data");
 	return {
 		hits: rows.slice(0, opts.count).flatMap(toHit("description")),
@@ -122,6 +125,7 @@ const tavilySearch: SearchAdapter = async (opts) => {
 			include_images: false,
 		},
 		TIMEOUT_MS,
+		opts.control,
 	);
 	const rows = searchRows(data, "tavily", "results");
 	return { hits: rows.flatMap(toHit("content")), status };
@@ -137,6 +141,7 @@ const firecrawlSearch: SearchAdapter = async (opts) => {
 			limit: opts.count,
 		},
 		TIMEOUT_MS,
+		opts.control,
 	);
 	const body = z
 		.object({
@@ -165,6 +170,7 @@ const parallelSearch: SearchAdapter = async (opts) => {
 			max_results: opts.count,
 		},
 		TIMEOUT_MS,
+		opts.control,
 	);
 	const rows = searchRows(data, "parallel", "results");
 	return {
@@ -189,6 +195,7 @@ const ddgSearch: SearchAdapter = async (opts) => {
 			body: `q=${encodeURIComponent(opts.query)}`,
 		},
 		TIMEOUT_MS,
+		opts.control,
 	);
 	const status = res.status;
 	const { tooLarge, text: html } = await readTextCapped(res, DDG_HTML_CAP);
@@ -273,9 +280,19 @@ const ADAPTERS: Record<SearchKind, SearchAdapter> = {
 	ddg: ddgSearch,
 };
 
+function abortedError(): Error {
+	const err = new Error("search aborted");
+	err.name = "AbortError";
+	return err;
+}
+
+function assertNotAborted(control?: WebControl): void {
+	if (control?.signal?.aborted === true) throw abortedError();
+}
+
 export interface BoundSearch {
 	kind: SearchKind;
-	run(opts: { query: string; count: number; baseUrl?: string }): Promise<SearchHit[]>;
+	run(opts: { query: string; count: number; baseUrl?: string; control?: WebControl | undefined }): Promise<SearchHit[]>;
 }
 
 export function bindSearch(
@@ -285,9 +302,11 @@ export function bindSearch(
 	query: string;
 	count: number;
 	baseUrl?: string | undefined;
+	control?: WebControl | undefined;
 }) => Promise<SearchOutcome> {
 	return async (opts) => {
 		const key = cfg.auth ? await auth.resolve(cfg.auth) : undefined;
+		assertNotAborted(opts.control);
 		return ADAPTERS[cfg.kind]({ ...opts, key });
 	};
 }
@@ -308,15 +327,18 @@ export async function runSearchChain(
 	entries: ReadonlyArray<{ kind: SearchKind; auth?: string | undefined }>,
 	auth: AuthStore,
 	opts: { query: string; count: number; baseUrl?: string },
+	control?: WebControl,
 ): Promise<ChainOutcome> {
 	const failures: ChainFailure[] = [];
 	for (const entry of entries) {
 		const started = Date.now();
 		try {
 			const key = entry.auth ? await auth.resolve(entry.auth) : undefined;
-			const { hits, status } = await ADAPTERS[entry.kind]({ ...opts, key });
+			assertNotAborted(control);
+			const { hits, status } = await ADAPTERS[entry.kind]({ ...opts, key, control });
 			return { hits, status, servedBy: entry.kind, failures };
 		} catch (err) {
+			if (control?.signal?.aborted === true) throw err instanceof Error && err.name === "AbortError" ? err : abortedError();
 			const raw = errorMessage(err);
 			const error = raw.startsWith(`${entry.kind}:`) ? raw : `${entry.kind}: ${raw}`;
 			failures.push({ provider: entry.kind, error });

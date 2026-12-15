@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { z } from "zod";
 import { appAddress } from "../conversation-address.ts";
-import { openActionRequests } from "../action-requests.ts";
+import { openActionRequests, type ActionRequest } from "../action-requests.ts";
 import { makeBotProposals } from "../bot-proposals.ts";
 import { paths } from "../home-layout.ts";
 import { makeAppMailLane, presentProgramApproval } from "../app-approvals.ts";
@@ -21,6 +21,7 @@ import { startTelegramMailApproval } from "../tg/mail-approval.ts";
 import { startTelegramProgramApproval } from "../tg/program-approval.ts";
 import type { AppApprovalDecisionResponse, AppApprovalsResponse, AppAttentionResponse, AppMailDecisionResponse } from "./app-wire.ts";
 import { APP_TOKEN_NAME, setup } from "./app-testing.ts";
+import { publicLookupTool } from "../agent/tools/public-lookup.ts";
 import { defineTool } from "../tool.ts";
 
 const NOW = new Date("2026-10-21T10:00:00Z");
@@ -116,6 +117,7 @@ test("approvals lists exact pending action requests and the action route validat
 			args: { path: "/tmp/example", content: "exact" },
 			target: { path: "/tmp/example", sha256: null },
 			origins: ["web:example.test"],
+			key: request.key,
 			state: "pending",
 			createdAt: request.createdAt,
 		}]);
@@ -164,6 +166,242 @@ test("approvals lists exact pending action requests and the action route validat
 	} finally {
 		await cleanup(h);
 	}
+});
+
+test("declining a public_lookup through the HTTP route never spawns", async () => {
+	const spawnCalls: unknown[][] = [];
+	let actionRequestOf: (id: number) => ActionRequest | null = () => null;
+	let epochOfFn: (id: string) => number | null = () => null;
+	const h = harness({
+		makeTools: (conv) => ({
+			public_lookup: publicLookupTool({
+				spawnPublic: async (...args: unknown[]) => {
+					spawnCalls.push(args);
+					return { child: { conversationId: "app/agent-public" }, queued: false };
+				},
+				actionRequest: (id) => actionRequestOf(id),
+				epochOf: (id) => epochOfFn(id),
+			}, conv),
+		}),
+	});
+	try {
+		actionRequestOf = (id) => h.action.get(id);
+		epochOfFn = (id) => h.store.epochOf(id);
+		(h.runtime as unknown as { deps: { actionRequests: typeof h.action } }).deps.actionRequests = h.action;
+		const conv = h.store.resolve(appAddress("public-decline"), paths.workspace());
+		const brief = "Attention Is All You Need arXiv";
+		const request = h.action.file({
+			conversationId: conv.id,
+			runId: "run-public",
+			toolCallId: "call-public",
+			epoch: conv.epoch,
+			tool: "public_lookup",
+			args: { brief },
+			target: null,
+			origins: [],
+		});
+		const declined = await h.call(`/api/app/approvals/action/${request.id}`, {
+			method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "decline", key: request.key, brief }),
+		});
+		expect(await declined.json()).toEqual({ status: "declined" });
+		expect(h.action.get(request.id)?.state).toBe("declined");
+		expect(spawnCalls).toEqual([]);
+		const approveAfter = await h.call(`/api/app/approvals/action/${request.id}`, {
+			method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "approve", key: request.key, brief }),
+		});
+		expect(await approveAfter.json()).toEqual({ status: "settled" });
+		expect(spawnCalls).toEqual([]);
+	} finally {
+		await cleanup(h);
+	}
+});
+
+describe("keyed action decisions", () => {
+	function keyedHarness(spawnCalls: unknown[][], writeCalls: unknown[][]) {
+		let actionRequestOf: (id: number) => ActionRequest | null = () => null;
+		let epochOfFn: (id: string) => number | null = () => null;
+		const h = harness({
+			makeTools: (conv) => ({
+				public_lookup: publicLookupTool({
+					spawnPublic: async (...args: unknown[]) => {
+						spawnCalls.push(args);
+						return { child: { conversationId: "app/agent-public" }, queued: false };
+					},
+					actionRequest: (id) => actionRequestOf(id),
+					epochOf: (id) => epochOfFn(id),
+				}, conv),
+				write_file: defineTool({
+					description: "write",
+					input: z.object({ path: z.string(), content: z.string() }),
+					execute: async (input: unknown) => { writeCalls.push([input]); return { ok: true }; },
+				}),
+			}),
+		});
+		actionRequestOf = (id) => h.action.get(id);
+		epochOfFn = (id) => h.store.epochOf(id);
+		(h.runtime as unknown as { deps: { actionRequests: typeof h.action } }).deps.actionRequests = h.action;
+		return h;
+	}
+
+	const filePublic = (
+		h: ReturnType<typeof keyedHarness>,
+		conv: ReturnType<typeof h.store.resolve>,
+		brief: string,
+		call: string,
+	) => h.action.file({
+		conversationId: conv.id,
+			runId: "run-keyed",
+			toolCallId: call,
+			epoch: conv.epoch,
+			tool: "public_lookup",
+			args: { brief },
+			target: null,
+			origins: [],
+	});
+
+	const post = (h: ReturnType<typeof keyedHarness>, id: number, body: unknown) => h.call(`/api/app/approvals/action/${id}`, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(body),
+	});
+
+	test("an old card cannot approve a new public request that reused its id", async () => {
+		const spawnCalls: unknown[][] = [];
+		const writeCalls: unknown[][] = [];
+		const h = keyedHarness(spawnCalls, writeCalls);
+		try {
+			const chatA = h.store.resolve(appAddress("swap-public-a"), paths.workspace());
+			const oldBrief = "Attention Is All You Need";
+			const old = filePublic(h, chatA, oldBrief, "old-call");
+			expect((await h.call("/api/app/conversations/swap-public-a", { method: "DELETE" })).status).toBe(200);
+			expect(h.action.get(old.id)).toBeNull();
+			const chatB = h.store.resolve(appAddress("swap-public-b"), paths.workspace());
+			const current = filePublic(h, chatB, "Different paper arXiv", "new-call");
+			expect(current.id).toBe(old.id);
+			expect(current.key).not.toBe(old.key);
+			const res = await post(h, old.id, { action: "approve", key: old.key, brief: oldBrief });
+			expect(res.status).toBe(409);
+			expect(await res.json()).toEqual({ status: "mismatch" });
+			expect(h.action.get(current.id)).toMatchObject({ state: "pending", key: current.key });
+			expect(spawnCalls).toEqual([]);
+			expect(writeCalls).toEqual([]);
+		} finally {
+			await cleanup(h);
+		}
+	});
+
+	test("an old public card cannot approve a non-public request that reused its id", async () => {
+		const spawnCalls: unknown[][] = [];
+		const writeCalls: unknown[][] = [];
+		const h = keyedHarness(spawnCalls, writeCalls);
+		try {
+			const chatA = h.store.resolve(appAddress("swap-write-a"), paths.workspace());
+			const oldBrief = "Attention Is All You Need";
+			const old = filePublic(h, chatA, oldBrief, "old-call");
+			expect((await h.call("/api/app/conversations/swap-write-a", { method: "DELETE" })).status).toBe(200);
+			const chatB = h.store.resolve(appAddress("swap-write-b"), paths.workspace());
+			const current = h.action.file({
+				conversationId: chatB.id,
+				runId: "run-keyed",
+				toolCallId: "new-call",
+				epoch: chatB.epoch,
+				tool: "write_file",
+				args: { path: "/tmp/never.txt", content: "never" },
+				target: null,
+				origins: [],
+			});
+			expect(current.id).toBe(old.id);
+			const res = await post(h, old.id, { action: "approve", key: old.key, brief: oldBrief });
+			expect(res.status).toBe(409);
+			expect(await res.json()).toEqual({ status: "mismatch" });
+			expect(h.action.get(current.id)?.state).toBe("pending");
+			expect(spawnCalls).toEqual([]);
+			expect(writeCalls).toEqual([]);
+		} finally {
+			await cleanup(h);
+		}
+	});
+
+	test("a public request needs its key and exact brief; the right pair spawns once", async () => {
+		const spawnCalls: unknown[][] = [];
+		const writeCalls: unknown[][] = [];
+		const h = keyedHarness(spawnCalls, writeCalls);
+		try {
+			const chat = h.store.resolve(appAddress("keyed-public"), paths.workspace());
+			const brief = "Attention Is All You Need";
+			const request = filePublic(h, chat, brief, "call-1");
+			for (const body of [
+				{ action: "approve" },
+				{ action: "approve", key: request.key, brief: "Wrong brief" },
+				{ action: "approve", key: "22222222-2222-4222-8222-222222222222", brief },
+				{ action: "approve", brief },
+				{ action: "approve", key: request.key },
+			]) {
+				const res = await post(h, request.id, body);
+				expect(res.status, JSON.stringify(body)).toBe(409);
+				expect(await res.json()).toEqual({ status: "mismatch" });
+				expect(h.action.get(request.id)?.state).toBe("pending");
+			}
+			expect(spawnCalls).toEqual([]);
+			const ok = await post(h, request.id, { action: "approve", key: request.key, brief });
+			expect(ok.status).toBe(200);
+			expect(await ok.json()).toMatchObject({ status: "done" });
+			expect(spawnCalls).toHaveLength(1);
+			expect((spawnCalls[0]![0] as { id: string }).id).toBe(chat.id);
+			expect(spawnCalls[0]![1]).toBe(brief);
+			expect(h.action.get(request.id)?.state).toBe("done");
+		} finally {
+			await cleanup(h);
+		}
+	});
+
+	test("declining a public request is bound the same way", async () => {
+		const spawnCalls: unknown[][] = [];
+		const writeCalls: unknown[][] = [];
+		const h = keyedHarness(spawnCalls, writeCalls);
+		try {
+			const chat = h.store.resolve(appAddress("keyed-decline"), paths.workspace());
+			const brief = "Attention Is All You Need";
+			const request = filePublic(h, chat, brief, "call-1");
+			const wrong = await post(h, request.id, { action: "decline", key: "22222222-2222-4222-8222-222222222222", brief });
+			expect(wrong.status).toBe(409);
+			expect(h.action.get(request.id)?.state).toBe("pending");
+			const ok = await post(h, request.id, { action: "decline", key: request.key, brief });
+			expect(await ok.json()).toEqual({ status: "declined" });
+			expect(h.action.get(request.id)?.state).toBe("declined");
+			expect(spawnCalls).toEqual([]);
+		} finally {
+			await cleanup(h);
+		}
+	});
+
+	test("a non-public request with no key still approves as before; a wrong key mismatches", async () => {
+		const spawnCalls: unknown[][] = [];
+		const writeCalls: unknown[][] = [];
+		const h = keyedHarness(spawnCalls, writeCalls);
+		try {
+			const chat = h.store.resolve(appAddress("keyed-write"), paths.workspace());
+			const request = h.action.file({
+				conversationId: chat.id,
+				runId: "run-keyed",
+				toolCallId: "call-1",
+				epoch: chat.epoch,
+				tool: "write_file",
+				args: { path: "/tmp/keyed.txt", content: "exact" },
+				target: null,
+				origins: [],
+			});
+			const wrong = await post(h, request.id, { action: "approve", key: "22222222-2222-4222-8222-222222222222" });
+			expect(wrong.status).toBe(409);
+			expect(h.action.get(request.id)?.state).toBe("pending");
+			expect(writeCalls).toEqual([]);
+			const ok = await post(h, request.id, { action: "approve" });
+			expect(await ok.json()).toMatchObject({ status: "done" });
+			expect(writeCalls).toHaveLength(1);
+		} finally {
+			await cleanup(h);
+		}
+	});
 });
 
 test("a notice append failure keeps the action done and the decision response reports done", async () => {

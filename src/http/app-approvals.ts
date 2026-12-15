@@ -12,6 +12,7 @@ import type { AppChannelDeps } from './app-shared.ts';
 import type { AppActionDecisionResponse, AppApprovalDecisionResponse, AppApprovalsResponse, AppMailDecisionResponse } from "./app-wire.ts";
 import { versionedJson } from "./live-version.ts";
 import { noticeMessage } from "../app-approvals.ts";
+import { parsePublicLookupArgs } from "../public-brief.ts";
 
 const programDecisionBody = z.object({
 	action: z.enum(["approve", "reject"]),
@@ -23,7 +24,11 @@ const mailDecisionBody = z.discriminatedUnion("action", [
 	z.strictObject({ action: z.literal("answer"), formId: z.uuid(), choice: gmailMailChoice }),
 ]);
 const botDecisionBody = z.strictObject({ action: z.enum(["approve", "decline"]) });
-const actionDecisionBody = z.strictObject({ action: z.enum(["approve", "decline"]) });
+const actionDecisionBody = z.strictObject({
+	action: z.enum(["approve", "decline"]),
+	key: z.uuid().optional(),
+	brief: z.string().optional(),
+});
 
 const askCloseBody = z.object({ by: z.enum(["tap", "dismiss"]) }).strict();
 
@@ -83,6 +88,7 @@ export function approvalsBody(
 			args: request.args,
 			target: request.target,
 			origins: request.origins,
+			key: request.key,
 			state: request.state,
 			createdAt: request.createdAt,
 		})) ?? [],
@@ -249,6 +255,7 @@ export async function handleApprovalsRoute(
 				args: request.args,
 				target: request.target,
 				origins: request.origins,
+				key: request.key,
 				state: request.state,
 				createdAt: request.createdAt,
 				...(request.outcome === null ? {} : { outcome: request.outcome }),
@@ -266,13 +273,38 @@ export async function handleApprovalsRoute(
 		}
 		const parsed = actionDecisionBody.safeParse(input);
 		if (!parsed.success) return Response.json({ error: "bad body" }, { status: 400, headers: NO_STORE });
+		const mismatch = (): Response =>
+			Response.json({ status: "mismatch" } satisfies AppActionDecisionResponse, { status: 409, headers: NO_STORE });
+		const bound = deps.approvals.action.get(id);
+		if (bound !== null) {
+			if (bound.tool === "public_lookup") {
+				const args = parsePublicLookupArgs(bound.args);
+				if (
+					parsed.data.key === undefined ||
+					parsed.data.brief === undefined ||
+					bound.key === null ||
+					parsed.data.key !== bound.key ||
+					!args.ok ||
+					args.brief !== parsed.data.brief
+				) return mismatch();
+			} else if (
+				parsed.data.brief !== undefined ||
+				(parsed.data.key !== undefined && parsed.data.key !== bound.key)
+			) {
+				return mismatch();
+			}
+		}
 		if (parsed.data.action === "decline") {
 			const current = deps.approvals.action.get(id);
 			if (current === null || deps.store.get(current.conversationId) === null) {
 				return Response.json({ status: "gone" } satisfies AppActionDecisionResponse, { headers: NO_STORE });
 			}
-			const request = deps.approvals.action.decline(id, APP_ACTOR);
+			const request = deps.approvals.action.decline(id, APP_ACTOR, parsed.data.key);
 			if (request === null) {
+				if (parsed.data.key !== undefined) {
+					const now = deps.approvals.action.get(id);
+					if (now !== null && now.key !== parsed.data.key) return mismatch();
+				}
 				return Response.json({
 					status: deps.store.get(current.conversationId) === null ? "gone" : "settled",
 				} satisfies AppActionDecisionResponse, { headers: NO_STORE });
@@ -285,11 +317,12 @@ export async function handleApprovalsRoute(
 			log.info("action request state changed", { request: id, conversation: request.conversationId, tool: request.tool, state: "declined", actor: APP_ACTOR });
 			return Response.json({ status: "declined" } satisfies AppActionDecisionResponse, { headers: NO_STORE });
 		}
-		const status = await deps.runtime.runActionRequest(id, APP_ACTOR);
+		const status = await deps.runtime.runActionRequest(id, APP_ACTOR, parsed.data.key);
 		const request = deps.approvals.action.get(id);
 		if (status === "gone" || request === null || deps.store.get(request.conversationId) === null) {
 			return Response.json({ status: "gone" } satisfies AppActionDecisionResponse, { headers: NO_STORE });
 		}
+		if (status === "settled" && parsed.data.key !== undefined && request.key !== parsed.data.key) return mismatch();
 		const responseStatus: AppActionDecisionResponse["status"] =
 			status === "settled"
 				? "settled"

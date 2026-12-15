@@ -655,6 +655,13 @@ Build rulings, 2026-12-02 to 2026-12-14 ([build rulings][build-rulings],
     top-level navigation is pinned; iframe loads count as subresources.
     The fill stays on the reviewed origin's own top-frame form and
     fields.
+17. **Focus moves during a fill** (2026-12-15, operator, PR #1131): the
+    focus check, the insert and a check of where the text went run as
+    one in-page step. Text that lands anywhere but the reviewed field
+    clears the fields and hands over. If the page moves focus after the
+    text landed in the reviewed field, code refocuses the reviewed field
+    and presses Enter; this is not a handover. Sites that move focus on
+    their own keep working.
 
 ## Rejected alternatives
 

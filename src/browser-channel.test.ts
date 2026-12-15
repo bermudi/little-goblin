@@ -76,6 +76,7 @@ type FormFixture = {
 	changeTargetAfterSecondInsert?: string;
 	stealFocusOnSelectAll?: number;
 	stealFocusAfterFocusCheck?: number;
+	stealFocusAfterLastInsertCheck?: number;
 	stealFocusOnGuardInstall?: number;
 };
 
@@ -122,6 +123,10 @@ function formTransport(fixture: FormFixture = {}): ReturnType<typeof fakeTranspo
 				const nodeId = Number(objectId.replace("node-", ""));
 				const focused = nodeId === focusedNodeId;
 				if (focused && fixture.stealFocusAfterFocusCheck !== undefined) focusedNodeId = fixture.stealFocusAfterFocusCheck;
+				if (focused && insertCount === 2 && fixture.stealFocusAfterLastInsertCheck !== undefined) {
+					focusedNodeId = fixture.stealFocusAfterLastInsertCheck;
+					delete fixture.stealFocusAfterLastInsertCheck;
+				}
 				return { result: { value: focused } };
 			}
 			guardInstalled = true;
@@ -811,6 +816,21 @@ describe("BrowserChannel", () => {
 		expect([...peer.fieldValues.values()]).not.toContain(values.username);
 		expect([...peer.fieldValues.values()]).not.toContain(values.password);
 		expect(peer.sent.filter((request) => request.method === "Input.dispatchKeyEvent" && request.params["key"] === "Enter")).toHaveLength(0);
+		guard.close();
+		channel.close();
+	});
+
+	test("refocuses the reviewed password field and submits when focus moves after both credentials landed", async () => {
+		const peer = formTransport({ stealFocusAfterLastInsertCheck: 9, formMethod: "post", submitMethod: "POST", submitUrl: "https://site.test/auth" });
+		const channel = new BrowserChannel(peer);
+		const guard = await armFormPage(channel, peer);
+		const binding = await reviewPage(channel, guard);
+		const result = await fillAndSubmit(channel, "page-session", binding, values);
+		expect(result).toEqual({ status: "submitted" });
+		expect(peer.fieldValues.get(3)).toBe(values.username);
+		expect(peer.fieldValues.get(4)).toBe(values.password);
+		expect(peer.fieldValues.get(9) ?? "").toBe("");
+		expect(peer.sent.filter((request) => request.method === "DOM.focus" && request.params["nodeId"] === 4).length).toBeGreaterThan(0);
 		guard.close();
 		channel.close();
 	});

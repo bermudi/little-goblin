@@ -1357,8 +1357,10 @@ export class Runtime {
 		this.lastTurnTools.set(convId, { epoch, tools: toToolSet(tools) });
 		const stored = journaled(() => this.deps.store.lastTurnTools(convId));
 		const snapshot = journaled(() => this.deps.store.promptSnapshot(convId));
-		if (snapshot !== null && snapshot.toolsJson === null && stored !== null) {
-			journaled(() => this.deps.store.setPromptSnapshotTools(convId, stored.json));
+		const legacySnapshot = snapshot !== null && snapshot.toolsJson === null;
+		const priorJson = stored === null ? null : stored.json;
+		if (legacySnapshot && priorJson !== null) {
+			journaled(() => this.deps.store.setPromptSnapshotTools(convId, priorJson));
 			log.info("declared tools adopted", {
 				conversation: convId,
 				source: "last_turn_tools",
@@ -1372,6 +1374,10 @@ export class Runtime {
 				tool: persistedTools.unpersistable,
 			});
 			return { json: null, priorJson: null };
+		}
+		if (legacySnapshot && priorJson === null) {
+			journaled(() => this.deps.store.setPromptSnapshotTools(convId, persistedTools.json));
+			log.info("declared tools adopted", { conversation: convId, source: "live" });
 		}
 		if (stored?.epoch !== epoch || stored.json !== persistedTools.json) {
 			journaled(() => this.deps.store.saveLastTurnTools(convId, epoch, persistedTools.json));

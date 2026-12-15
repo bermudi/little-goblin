@@ -754,10 +754,15 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		}
 		if (row.stage === "password" && chosen?.hasTotp === true) {
 			let totpPage: BrowserSigninPage | null = null;
+			let ambiguous: string | null = null;
 			for (let attempt = 0; attempt < 60 && totpPage === null; attempt += 1) {
 				await sleep(50);
 				const reviewed = await reviewSigninTotpPage(pending.page);
-				if (reviewed !== null && reviewed.loaderId !== row.loader_id) totpPage = reviewed;
+				if (reviewed.kind === "reviewed") {
+					if (reviewed.page.loaderId !== row.loader_id) totpPage = reviewed.page;
+				} else if (reviewed.kind === "handover") {
+					ambiguous ??= reviewed.reason;
+				}
 			}
 			if (totpPage !== null) {
 				pending.page = totpPage;
@@ -774,6 +779,10 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 					scope.id,
 				);
 				log.info("browser sign-in one-time code requested", { request: scope.id });
+				return getForChild(scope.parentConversationId, scope.childConversationId);
+			}
+			if (ambiguous !== null) {
+				finish(scope, "handover", ambiguous);
 				return getForChild(scope.parentConversationId, scope.childConversationId);
 			}
 		}

@@ -65,6 +65,62 @@ export type BrowserSigninPage = {
 export type BrowserSigninReview =
 	| { kind: "ready"; page: BrowserSigninPage }
 	| { kind: "handover"; reason: string };
+export type TotpReview =
+	| { kind: "reviewed"; page: BrowserSigninPage }
+	| { kind: "handover"; reason: string }
+	| { kind: "none" };
+
+const CODE_FIELD_NAMES = new Set(["code", "otp", "totp", "2fa", "mfa", "pin", "passcode", "token", "verify", "verification"]);
+const CODE_FIELD_COMPOUND = new Set([
+	"verificationcode", "verifycode", "authcode", "securitycode", "smscode", "emailcode",
+	"usercode", "logincode", "onetimecode", "2facode", "mfarcode",
+]);
+const CODE_URL_WORDS = new Set(["otp", "totp", "2fa", "mfa", "verify", "verification", "challenge"]);
+
+function normalizedWords(value: string): string[] {
+	const words = value.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[^a-zA-Z0-9]+/g, " ").trim().toLowerCase();
+	return words === "" ? [] : words.split(" ");
+}
+
+function isCodeFieldName(value: string): boolean {
+	const words = normalizedWords(value);
+	if (words.length === 0) return false;
+	if (words.length === 1) return CODE_FIELD_NAMES.has(words[0] ?? "");
+	if (CODE_FIELD_COMPOUND.has(words.join(""))) return true;
+	return words.some((word) => ["otp", "totp", "2fa", "mfa"].includes(word));
+}
+
+function isCodeHintText(value: string): boolean {
+	const text = value.toLowerCase();
+	if (text.trim() === "") return false;
+	return /(?:one[\s_-]?time|verification|verify|two[\s_-]?factor|authenticator|passcode|security\s+code|sms\s+code|6[\s_-]?digit|\botp\b|\btotp\b|\b2fa\b|\bmfa\b|\bcode\b)/.test(text);
+}
+
+function totpChallengeEvidence(
+	codeField: Control,
+	formAttributes: AttributeMap,
+	submitter: Control,
+	actionUrl: string,
+): boolean {
+	if ((codeField.attributes.get("autocomplete") ?? "").toLowerCase().split(/\s+/).includes("one-time-code")) return true;
+	if ([codeField.name, codeField.attributes.get("id") ?? ""].some(isCodeFieldName)) return true;
+	if ([
+		codeField.attributes.get("placeholder") ?? "",
+		codeField.attributes.get("aria-label") ?? "",
+		codeField.attributes.get("title") ?? "",
+	].some(isCodeHintText)) return true;
+	if ([formAttributes.get("id") ?? "", formAttributes.get("name") ?? ""].some(isCodeFieldName)) return true;
+	if ([submitter.name, submitter.attributes.get("id") ?? "", submitter.attributes.get("value") ?? ""]
+		.some((value) => isCodeFieldName(value) || isCodeHintText(value))) return true;
+	try {
+		const url = new URL(actionUrl);
+		if (normalizedWords(url.pathname).some((word) => CODE_URL_WORDS.has(word))) return true;
+		for (const key of url.searchParams.keys()) if (isCodeFieldName(key)) return true;
+	} catch {
+		return false;
+	}
+	return false;
+}
 
 function attrMap(values: string[] | undefined): AttributeMap | undefined {
 	const attributes = values ?? [];
@@ -318,7 +374,7 @@ export async function reviewedSigninPageIsCurrent(page: BrowserSigninPage): Prom
 	}
 }
 
-export async function reviewSigninTotpPage(page: BrowserSigninPage): Promise<BrowserSigninPage | null> {
+export async function reviewSigninTotpPage(page: BrowserSigninPage): Promise<TotpReview> {
 	try {
 		const tree = frameTree.parse(await page.channel.send("Page.getFrameTree", {}, page.sessionId));
 		const document = domDocument.parse(await page.channel.send("DOM.getDocument", { depth: -1, pierce: true }, page.sessionId));
@@ -326,17 +382,17 @@ export async function reviewSigninTotpPage(page: BrowserSigninPage): Promise<Bro
 		const documentUrl = document.root.documentURL;
 		if (documentUrl === undefined || frame.url !== documentUrl || !securePage(new URL(documentUrl)) ||
 			new URL(documentUrl).origin !== page.binding.allowedOrigin ||
-			!page.requestBound.isTopLevelPage(page.sessionId) || !page.requestBound.isActive()) return null;
+			!page.requestBound.isTopLevelPage(page.sessionId) || !page.requestBound.isActive()) return { kind: "none" };
 		const formIds = await query(page.channel, page.sessionId, document.root.nodeId, "form");
-		if (formIds.length !== 1 || formIds[0] === undefined) return null;
+		if (formIds.length !== 1 || formIds[0] === undefined) return { kind: "none" };
 		const form = await describe(page.channel, page.sessionId, formIds[0]);
 		const formAttrs = attrMap(form.attributes);
-		if (formAttrs === undefined) return null;
+		if (formAttrs === undefined) return { kind: "none" };
 		const ids = await query(page.channel, page.sessionId, form.nodeId, "input, textarea, select, button");
 		const controls: Control[] = [];
 		for (const id of ids) {
 			const control = controlOf(await describe(page.channel, page.sessionId, id));
-			if (control === undefined) return null;
+			if (control === undefined) return { kind: "none" };
 			controls.push(control);
 		}
 		const codes = controls.filter((control) =>
@@ -346,32 +402,40 @@ export async function reviewSigninTotpPage(page: BrowserSigninPage): Promise<Bro
 		const submits = controls.filter((control) =>
 			["button", "input"].includes(control.tag) && control.type === "submit" &&
 			control.attributes.get("disabled") === undefined);
-		if (codes.length !== 1 || submits.length !== 1 ||
+		const codeField = codes[0];
+		const submitter = submits[0];
+		if (codes.length !== 1 || submits.length !== 1 || codeField === undefined || submitter === undefined ||
 			controls.some((control) => control.tag === "select" || control.attributes.has("form")) ||
-			codes[0] === undefined || controls.some((control) =>
+			controls.some((control) =>
 				control.name !== "" &&
 				control.attributes.get("disabled") === undefined &&
 				control.tag === "input" &&
-				control !== codes[0] &&
+				control !== codeField &&
 				!["hidden", "submit", "button", "reset"].includes(control.type),
-			)) return null;
+			)) return { kind: "none" };
 		const reviewed = await reviewOneFieldForm(page.channel, page.sessionId, {
 			documentUrl,
 			allowedOrigin: page.binding.allowedOrigin,
-			fieldName: codes[0].name,
+			fieldName: codeField.name,
 			requestBound: page.requestBound,
 		});
-		if (reviewed.status !== "reviewed") return null;
+		if (reviewed.status !== "reviewed") return { kind: "handover", reason: reviewed.reason };
+		if (!totpChallengeEvidence(codeField, formAttrs, submitter, reviewed.binding.actionUrl)) {
+			return { kind: "handover", reason: "the second form could not be confirmed as a one-time code challenge" };
+		}
 		return {
-			...page,
-			documentUrl,
-			frameId: frame.id,
-			loaderId: frame.loaderId ?? "",
-			actionOrigin: new URL(reviewed.binding.actionUrl).origin,
-			totpBinding: reviewed.binding,
+			kind: "reviewed",
+			page: {
+				...page,
+				documentUrl,
+				frameId: frame.id,
+				loaderId: frame.loaderId ?? "",
+				actionOrigin: new URL(reviewed.binding.actionUrl).origin,
+				totpBinding: reviewed.binding,
+			},
 		};
 	} catch {
-		return null;
+		return { kind: "none" };
 	}
 }
 

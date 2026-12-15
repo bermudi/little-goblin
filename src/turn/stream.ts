@@ -11,7 +11,14 @@ import { COMPUTER_AGENT_TYPE } from "../agent-types.ts";
 import { quotaFromMetadata } from "../agent/codex/receipts.ts";
 import { stubbedFrameText } from "../frame-stubs.ts";
 import type { TurnInsert } from "../agent/turn-inserts.ts";
-import { omitFunctionToolsFromRequest, toToolSet, ToolExecuteError } from "./ai-sdk-tools.ts";
+import {
+	mergeFrozenDeclarations,
+	omitFunctionToolsFromRequest,
+	sdkToolDefsChars,
+	serializeSdkToolDefs,
+	toToolSet,
+	ToolExecuteError,
+} from "./ai-sdk-tools.ts";
 import { filterErrorStream, streamSurfaceErrors } from "../agent/filter-stream.ts";
 import { isContentFilter, isContextOverflow } from "../agent/provider-errors.ts";
 import { fromSdkError } from "../agent/sdk-errors.ts";
@@ -345,6 +352,7 @@ export interface StreamStep {
 	uncapped?: boolean;
 	maxRetries?: number;
 	toolsInInput?: boolean;
+	frozenToolsJson?: string;
 }
 
 export interface StreamDeps<M extends WireMember> {
@@ -391,7 +399,11 @@ export async function driveStream<M extends WireMember>(
 	const { convId, head, members, live, state } = deps;
 	const baseTools = toToolSet(deps.tools);
 	const sdkTools =
-		deps.step.toolsInInput === true ? omitFunctionToolsFromRequest(baseTools) : baseTools;
+		deps.step.toolsInInput === true
+			? omitFunctionToolsFromRequest(baseTools)
+			: deps.step.frozenToolsJson !== undefined
+				? mergeFrozenDeclarations(deps.step.frozenToolsJson, baseTools)
+				: baseTools;
 	const modelLabel = stepModelRef(deps.step);
 	const recorder = openAttemptRecorder(deps, modelLabel, (chunk) =>
 		emitChunk(convId, members, live, chunk),
@@ -432,8 +444,10 @@ export async function driveStream<M extends WireMember>(
 		const priorStarts = deps.partial?.parts.filter((part) => part.type === "step-start").length ?? 0;
 		attempt.inserts.push({ step: priorStarts + stepNumber, items });
 	};
+	const frozenActive = deps.step.frozenToolsJson !== undefined && deps.step.toolsInInput !== true;
 	const notePrompt = (messages: readonly PromptMessage[], stepNumber: number) => {
-		const segments = measurePrompt(deps.step.system, deps.tools, messages);
+		const measured = measurePrompt(deps.step.system, deps.tools, messages);
+		const segments = frozenActive ? { ...measured, toolDefs: sdkToolDefsChars(sdkTools) } : measured;
 		attempt.lastPromptChars = segments;
 		const staged = [...messages];
 		attempt.stagedWindow = { messages: staged, segments };
@@ -752,7 +766,7 @@ export async function driveStream<M extends WireMember>(
 		return {
 			v: 1,
 			system: deps.step.system,
-			tools: serializeToolDefs(deps.tools),
+			tools: frozenActive ? serializeSdkToolDefs(sdkTools) : serializeToolDefs(deps.tools),
 			messages: attempt.lastWindow.messages,
 			segments: attempt.lastWindow.segments,
 		};

@@ -495,7 +495,7 @@ describe("app chat", () => {
 				method: "PATCH", headers: json, body: JSON.stringify({ model: "zai/next" }),
 			});
 			expect(settings.status).toBe(200);
-			const snapshot = { text: "Frozen instructions and memory.", sources: ["bot", "MEMORY.md"] };
+			const snapshot = { text: "Frozen instructions and memory.", sources: ["bot", "MEMORY.md"], toolsJson: null };
 			store.savePromptSnapshot(first.id, snapshot.text, snapshot.sources);
 
 			expect((await send(first.id, "first subject")).status).toBe(202);
@@ -508,6 +508,8 @@ describe("app chat", () => {
 			expect((await send(first.id, "same subject")).status).toBe(202);
 			await expectReply(first.id, 6, replies[2]);
 			const previous = store.history(first.id);
+			const snapshotBeforeRoll = store.promptSnapshot(first.id);
+			expect(snapshotBeforeRoll).toEqual({ ...snapshot, toolsJson: "[]" });
 			const response = await send(first.id, "new subject");
 			expect(response.status).toBe(202);
 			const rolled = (await response.json()) as AppRollResponse;
@@ -517,7 +519,7 @@ describe("app chat", () => {
 
 			expect(checks).toEqual(["same subject", "new subject"]);
 			expect(store.history(first.id)).toEqual(previous);
-			expect(store.promptSnapshot(first.id)).toEqual(snapshot);
+			expect(store.promptSnapshot(first.id)).toEqual(snapshotBeforeRoll);
 			expect(store.get(first.id)?.model).toBe("zai/next");
 			expect(store.get(rolled.conversationId)?.model).toBe("zai/next");
 			expect(store.history(rolled.conversationId).filter(({ role }) => role === "user").map(({ id }) => id)).toEqual(["new subject"]);

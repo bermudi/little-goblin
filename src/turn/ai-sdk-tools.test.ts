@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { z } from "zod";
 import { defineTool } from "../tool.ts";
 import {
+	mergeFrozenDeclarations,
 	omitFunctionToolsFromRequest,
 	persistableToolSet,
 	restoreToolSet,
@@ -169,5 +170,39 @@ describe("toolSetDeclarations", () => {
 		const persisted = await persistableToolSet(tools);
 		if ("unpersistable" in persisted) throw new Error(`${persisted.unpersistable} was unpersistable`);
 		expect(JSON.stringify(await toolSetDeclarations(restoreToolSet(JSON.parse(persisted.json))))).toBe(expected);
+	});
+});
+
+describe("mergeFrozenDeclarations", () => {
+	const hostedRecord = {
+		name: "web_search",
+		type: "provider",
+		id: "openai.web_search",
+		args: {},
+		inputSchema: {},
+		isProviderExecuted: true,
+	};
+
+	test("a frozen provider tool missing from the live set is not declared", () => {
+		const merged = mergeFrozenDeclarations(JSON.stringify([hostedRecord]), {});
+		expect(Object.keys(merged)).toEqual([]);
+	});
+
+	test("a frozen bot tool missing from the live set is not declared", () => {
+		const botRecord = {
+			name: "bot",
+			type: "function",
+			description: "Propose a bot.",
+			inputSchema: { type: "object", properties: {}, additionalProperties: false },
+		};
+		const merged = mergeFrozenDeclarations(JSON.stringify([botRecord]), {});
+		expect(Object.keys(merged)).toEqual([]);
+	});
+
+	test("a frozen provider tool still live keeps its frozen definition", () => {
+		const live = restoreToolSet([hostedRecord]);
+		const merged = mergeFrozenDeclarations(JSON.stringify([hostedRecord]), live);
+		expect(Object.keys(merged)).toEqual(["web_search"]);
+		expect(merged.web_search?.type).toBe("provider");
 	});
 });

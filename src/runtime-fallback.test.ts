@@ -339,6 +339,45 @@ describe("model fallback list", () => {
 		}
 	});
 
+	test("a legacy tools adoption save failure ends the turn as a persistence fault — no advance to the fallback model", async () => {
+		const models = lanes({
+			"zai/glm-5.3": [reply("must not serve")],
+			"codex/gpt-6.1-terra": [reply("must not serve either")],
+		});
+		let adoptions = 0;
+		const r = rig({
+			model: "zai/glm-5.3",
+			fallbacks: ["codex/gpt-6.1-terra"],
+			models,
+			tools: {
+				probe: defineTool({ description: "probe", input: z.object({}), execute: async () => "probe-result" }),
+			},
+			wrapStore: (s) => ({
+				...s,
+				setPromptSnapshotTools: (id, json) => {
+					adoptions++;
+					if (adoptions === 1) throw new Error("legacy adoption write failed");
+					s.setPromptSnapshotTools(id, json);
+				},
+			}),
+		});
+		try {
+			r.store.savePromptSnapshot(r.conv.id, "legacy prompt", ["seed"]);
+			const { done } = await r.turn("hello");
+			expect(done).toMatchObject({ kind: "error" });
+			const message = (done as { message: string }).message;
+			expect(message).toContain("legacy adoption write failed");
+			expect(message).not.toContain("every model failed");
+			expect(adoptions).toBe(1);
+			expect(r.built).not.toContain("codex/gpt-6.1-terra");
+			expect(models["zai/glm-5.3"]!.calls()).toBe(0);
+			expect(models["codex/gpt-6.1-terra"]!.calls()).toBe(0);
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
 	test("a normal turn still persists its last-turn tools", async () => {
 		const models = lanes({ "zai/glm-5.3": [reply("served")] });
 		const r = rig({

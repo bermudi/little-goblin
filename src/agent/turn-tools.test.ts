@@ -345,7 +345,7 @@ describe("hosted web_search remains unmounted", () => {
 	});
 
 	test("note edit history keeps the legacy declaration on frozen full-tool requests", () => {
-		const existing = { text: "frozen", sources: ["SOUL.md"] };
+		const existing = { text: "frozen", sources: ["SOUL.md"], toolsJson: null };
 		const config = cfgFor("off");
 		const nonAppendRoute = conv("zai/glm-5.3");
 		const codex = conv("codex/gpt-6.1-sol");
@@ -371,7 +371,7 @@ describe("hosted web_search remains unmounted", () => {
 		const app = { ...conv("zai/glm-5.3"), id: "app/weather", persona: "personal", parentId: null } as const;
 		const codex = { ...app, model: "codex/gpt-6.1-sol" };
 		const telegram = { ...app, id: "dm:1" };
-		const frozen: { text: string; sources: string[] } = { text: "original", sources: [] };
+		const frozen: { text: string; sources: string[]; toolsJson: string | null } = { text: "original", sources: [], toolsJson: null };
 		const marked = { ...frozen, sources: [REQUEST_SECRET_TOOL_SOURCE] };
 		const context = {
 			runId: "request",
@@ -392,7 +392,7 @@ describe("hosted web_search remains unmounted", () => {
 
 	test("adding mailbox config leaves existing full-tool declarations unchanged", () => {
 		const app = { ...conv("zai/glm-5.3"), id: "app/inbox", persona: "personal", parentId: null } as const;
-		const snapshot = { text: "original", sources: ["SOUL.md"] };
+		const snapshot = { text: "original", sources: ["SOUL.md"], toolsJson: null };
 		const mailbox = {
 			reader: (): MailboxReader | null => reader,
 			addWatch: async () => { throw new Error("unexpected watch"); },
@@ -411,7 +411,7 @@ describe("hosted web_search remains unmounted", () => {
 
 	test("mailbox mounts on new chats, append routes, and chats that declared it", async () => {
 		const app = { ...conv("zai/glm-5.3"), id: "app/inbox", persona: "personal", parentId: null } as const;
-		const frozen = { text: "original", sources: ["SOUL.md"] };
+		const frozen = { text: "original", sources: ["SOUL.md"], toolsJson: null };
 		const marked = { ...frozen, sources: [...frozen.sources, "mailbox-tool"] };
 		let reader: MailboxReader | null = {
 			id: "fixture",
@@ -606,7 +606,7 @@ describe("hosted web_search remains unmounted", () => {
 	test("bot proposals leave the frozen non-incremental request prefix byte-identical", () => {
 		const config = cfgFor("off");
 		const app = { ...conv("zai/glm-5.3"), id: "app/main" } as Conversation;
-		const frozen = { text: "previously sent system text", sources: ["SOUL.md"] };
+		const frozen = { text: "previously sent system text", sources: ["SOUL.md"], toolsJson: null };
 		const proposals = {} as BotProposals;
 		const old = rigTools(config, app, frozen)(app);
 		const current = rigTools(config, app, frozen, undefined, { botProposals: proposals })(app);
@@ -631,7 +631,7 @@ describe("hosted web_search remains unmounted", () => {
 			expect("bot" in tools()).toBe(true);
 			expect(store.bots.convertSideChat(chat.id, "Workshop", Date.now(), () => false).kind).toBe("converted");
 			expect("bot" in tools()).toBe(false);
-			expect(store.promptSnapshot(chat.id)).toEqual({ text: "frozen", sources: ["SOUL.md", BOT_TOOL_SOURCE] });
+			expect(store.promptSnapshot(chat.id)).toEqual({ text: "frozen", sources: ["SOUL.md", BOT_TOOL_SOURCE], toolsJson: null });
 		} finally {
 			store.close();
 		}

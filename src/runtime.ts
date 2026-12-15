@@ -140,6 +140,7 @@ export interface RuntimeDeps {
 	buildStep(
 		conv: Conversation,
 		tools: Tools,
+		persistedTools?: { json: string | null; priorJson: string | null },
 	): TurnStep | Promise<TurnStep>;
 	engines: readonly TurnEngine[];
 	captureConversation?(conv: Conversation): Conversation;
@@ -1317,8 +1318,8 @@ export class Runtime {
 		});
 		a.progress.authority = auth;
 		const tools = auth.tools;
-		await this.rememberTurnTools(convId, epoch, tools, a.record.journaled);
-		const step = await this.deps.buildStep(conv, tools);
+		const persistedTools = await this.rememberTurnTools(convId, epoch, tools, a.record.journaled);
+		const step = await this.deps.buildStep(conv, tools, persistedTools);
 		const overflowRecoverable = overflowHoldable(recovery, this.deps.compaction !== undefined);
 		const rules = openStepRules({
 			convId,
@@ -1352,8 +1353,19 @@ export class Runtime {
 		epoch: number,
 		tools: Tools,
 		journaled: <T>(op: () => T) => T,
-	): Promise<void> {
+	): Promise<{ json: string | null; priorJson: string | null }> {
 		this.lastTurnTools.set(convId, { epoch, tools: toToolSet(tools) });
+		const stored = journaled(() => this.deps.store.lastTurnTools(convId));
+		const snapshot = journaled(() => this.deps.store.promptSnapshot(convId));
+		const legacySnapshot = snapshot !== null && snapshot.toolsJson === null;
+		const priorJson = stored === null ? null : stored.json;
+		if (legacySnapshot && priorJson !== null) {
+			journaled(() => this.deps.store.setPromptSnapshotTools(convId, priorJson));
+			log.info("declared tools adopted", {
+				conversation: convId,
+				source: "last_turn_tools",
+			});
+		}
 		const persistedTools = await persistableToolSet(tools);
 		if ("unpersistable" in persistedTools) {
 			journaled(() => this.deps.store.saveLastTurnTools(convId, epoch, null));
@@ -1361,9 +1373,12 @@ export class Runtime {
 				conversation: convId,
 				tool: persistedTools.unpersistable,
 			});
-			return;
+			return { json: null, priorJson: null };
 		}
-		const stored = journaled(() => this.deps.store.lastTurnTools(convId));
+		if (legacySnapshot && priorJson === null) {
+			journaled(() => this.deps.store.setPromptSnapshotTools(convId, persistedTools.json));
+			log.info("declared tools adopted", { conversation: convId, source: "live" });
+		}
 		if (stored?.epoch !== epoch || stored.json !== persistedTools.json) {
 			journaled(() => this.deps.store.saveLastTurnTools(convId, epoch, persistedTools.json));
 			log.info("last-turn tools persisted", {
@@ -1372,6 +1387,7 @@ export class Runtime {
 				tools: Object.keys(persistedTools.tools).length,
 			});
 		}
+		return { json: persistedTools.json, priorJson: stored?.json ?? null };
 	}
 
 	private preemptCheck(

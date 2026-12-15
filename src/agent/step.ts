@@ -163,12 +163,18 @@ export function makeStepBuilder(
 		return text;
 	};
 	return {
-		async buildStep(conv, tools) {
+		async buildStep(conv, tools, persistedTools) {
+			const liveToolsJson = persistedTools?.json ?? null;
 			const promptStore = {
 				bots: store.bots,
 				promptSnapshot: (id: string) => store.promptSnapshot(id),
 				savePromptSnapshot: (id: string, text: string, sources: string[]) =>
-					store.savePromptSnapshot(id, text, [...sources, ...stampFrozenTools(toolNames(tools))]),
+					store.savePromptSnapshot(
+						id,
+						text,
+						[...sources, ...stampFrozenTools(toolNames(tools))],
+						liveToolsJson,
+					),
 			};
 			const cfg = configRef.current;
 			const modelRef = conv.model!;
@@ -217,6 +223,7 @@ export function makeStepBuilder(
 							commandToolNames(tools),
 							sources,
 						);
+			const frozenToolsJson = store.promptSnapshot(conv.id)?.toolsJson ?? null;
 			const uncapped = agentTypeUncapped(conv, paths.agentTypes());
 			log.info("model step", {
 				conversation: conv.id,
@@ -271,6 +278,7 @@ export function makeStepBuilder(
 				carries: lane.carries,
 				keepProviderExecuted: lane.keepProviderExecuted,
 				toolsInInput: lane.toolsInInput,
+				...(lane.toolsInInput || frozenToolsJson === null ? {} : { frozenToolsJson }),
 				...(contextWindow !== null ? { contextWindow } : {}),
 				...(uncapped ? { uncapped } : {}),
 				...("providerOptions" in lane ? { providerOptions: lane.providerOptions } : {}),
@@ -300,6 +308,7 @@ export function makeStepBuilder(
 					carries: lane.carries,
 					keepProviderExecuted: lane.keepProviderExecuted,
 					toolsInInput: lane.toolsInInput,
+					...(lane.toolsInInput || snapshot.toolsJson === null ? {} : { frozenToolsJson: snapshot.toolsJson }),
 					...("providerOptions" in lane ? { providerOptions: lane.providerOptions } : {}),
 					...("maxRetries" in lane ? { maxRetries: lane.maxRetries } : {}),
 				};

@@ -166,6 +166,9 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 			conv.agentType !== null ? (agents?.desktopFor(conv.id) ?? null) : null;
 		const mounted = new Set<string>();
 		const canPage = () => mounted.has("bash");
+		const canPageWithReadFile = () => mounted.has("read_file");
+		const canSendFile = () => mounted.has("send_file");
+		const canSpawn = () => mounted.has("agent");
 		const tools = makeTools({
 			watch: {
 				watches: deps.watches,
@@ -182,6 +185,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 			cwd: workdir,
 			bashDescriptionCwd,
 			...(context !== undefined ? { contextFill: context.contextFill } : {}),
+			canSpawn,
 			sources,
 			conversationId: conv.id,
 			legacyFileTools: frozen.fileToolsLegacy,
@@ -261,11 +265,12 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 					}
 				: undefined,
 			// fetch is local (always on), search behind its config block.
-			web: { configRef, auth, canPage },
+			web: { configRef, auth, canPage, canPageWithReadFile, canSendFile },
 			transcribe: configRef.current.transcription !== undefined
 				? {
 						transcribe,
 						canPage,
+						canPageWithReadFile,
 						isLocal: () => transcriptionChainIsLocal(configRef.current.transcription),
 					}
 				: undefined,

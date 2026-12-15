@@ -63,6 +63,7 @@ export interface TranscribeToolDeps {
 	transcribe(file: SpeechFile): Promise<string | null>;
 	isLocal?: () => boolean;
 	canPage?: () => boolean;
+	canPageWithReadFile?: () => boolean;
 }
 
 export type {
@@ -124,6 +125,7 @@ export interface MakeToolsOptions {
 	hostedSearch?: { externalWebAccess: boolean } | undefined;
 	onRead?: (abs: string) => void;
 	skillWrites?: SkillWrites;
+	canSpawn?: () => boolean;
 	contextFill?: ContextFill;
 	sources?: SourceStore;
 	conversationId?: string;
@@ -196,7 +198,7 @@ export function makeTools(options: MakeToolsOptions): Tools {
 	return {
 		...(legacyFileTools
 			? {
-		read_file: readFileTool(cwd, vision !== undefined, onRead, contextFill, options.sources),
+		read_file: readFileTool(cwd, vision !== undefined, onRead, contextFill, options.sources, options.canSpawn),
 					write_file: writeFileTool(cwd, onWrite, recordFileWrite),
 					edit_file: editFileTool(cwd, onWrite, recordFileWrite),
 				}
@@ -217,6 +219,7 @@ export function makeTools(options: MakeToolsOptions): Tools {
 						transcribe.transcribe,
 						transcribe.isLocal ?? (() => false),
 						transcribe.canPage,
+						transcribe.canPageWithReadFile,
 					),
 				}
 			: {}),

@@ -125,6 +125,7 @@ type TotpFormFixture = {
 	formAction?: string;
 	formId?: string;
 	buttonId?: string;
+	buttonValue?: string;
 };
 
 function totpFormReply(fixture: TotpFormFixture): (request: Request) => unknown {
@@ -134,7 +135,7 @@ function totpFormReply(fixture: TotpFormFixture): (request: Request) => unknown 
 		"method", "post",
 		"action", fixture.formAction ?? "/second",
 	];
-	const buttonAttributes = ["id", fixture.buttonId ?? "save", "type", "submit"];
+	const buttonAttributes = ["id", fixture.buttonId ?? "save", "type", "submit", ...(fixture.buttonValue === undefined ? [] : ["value", fixture.buttonValue])];
 	return (request) => {
 		const params = request.params;
 		if (request.method === "Target.getTargets") {
@@ -244,6 +245,49 @@ test("the one-time-code autocomplete token counts as challenge evidence", async 
 		formAction: "/second",
 		formId: "second-form",
 		buttonId: "continue-button",
+	});
+	try {
+		expect((await reviewSigninTotpPage(page)).kind).toBe("reviewed");
+	} finally {
+		await page.requestBound.release();
+		channel.close();
+	}
+});
+
+test("a bare code placeholder and a Verify button are not one-time-code evidence", async () => {
+	const { page, channel } = await totpPageFor({
+		fieldName: "profile",
+		fieldExtraAttributes: ["placeholder", "Enter code"],
+		formAction: "/profile",
+		formId: "profile-form",
+		buttonId: "save",
+		buttonValue: "Verify",
+	});
+	try {
+		expect(await reviewSigninTotpPage(page)).toEqual({
+			kind: "handover",
+			reason: "the second form could not be confirmed as a one-time code challenge",
+		});
+	} finally {
+		await page.requestBound.release();
+		channel.close();
+	}
+});
+
+test("a verification_code field is reviewed as a code challenge", async () => {
+	const { page, channel } = await totpPageFor({ fieldName: "verification_code" });
+	try {
+		expect((await reviewSigninTotpPage(page)).kind).toBe("reviewed");
+	} finally {
+		await page.requestBound.release();
+		channel.close();
+	}
+});
+
+test("verification wording on the field counts as challenge evidence", async () => {
+	const { page, channel } = await totpPageFor({
+		fieldName: "response",
+		fieldExtraAttributes: ["placeholder", "Enter the verification code"],
 	});
 	try {
 		expect((await reviewSigninTotpPage(page)).kind).toBe("reviewed");

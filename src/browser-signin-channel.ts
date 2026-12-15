@@ -70,10 +70,11 @@ export type TotpReview =
 	| { kind: "handover"; reason: string }
 	| { kind: "none" };
 
-const CODE_FIELD_NAMES = new Set(["code", "otp", "totp", "2fa", "mfa", "pin", "passcode", "token", "verify", "verification"]);
+const CODE_FIELD_NAMES = new Set(["code", "otp", "totp", "2fa", "mfa", "pin", "passcode"]);
 const CODE_FIELD_COMPOUND = new Set([
 	"verificationcode", "verifycode", "authcode", "securitycode", "smscode", "emailcode",
-	"usercode", "logincode", "onetimecode", "2facode", "mfarcode",
+	"usercode", "logincode", "onetimecode", "2facode", "mfacode", "backupcode", "phonecode",
+	"mobilecode", "devicecode", "confirmationcode",
 ]);
 const CODE_URL_WORDS = new Set(["otp", "totp", "2fa", "mfa", "verify", "verification", "challenge"]);
 
@@ -93,7 +94,7 @@ function isCodeFieldName(value: string): boolean {
 function isCodeHintText(value: string): boolean {
 	const text = value.toLowerCase();
 	if (text.trim() === "") return false;
-	return /(?:one[\s_-]?time|verification|verify|two[\s_-]?factor|authenticator|passcode|security\s+code|sms\s+code|6[\s_-]?digit|\botp\b|\btotp\b|\b2fa\b|\bmfa\b|\bcode\b)/.test(text);
+	return /(?:one[\s_-]?time|verification|two[\s_-]?factor|authenticator|passcode|security\s+code|sms\s+code|\d[\s_-]?digit|\botp\b|\btotp\b|\b2fa\b|\bmfa\b)/.test(text);
 }
 
 function totpChallengeEvidence(

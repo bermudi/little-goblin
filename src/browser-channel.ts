@@ -539,6 +539,7 @@ export function armRequestBound(
 			disarm({ origin: "unknown", method: "", resourceType: "", reason: "paused request could not be parsed" });
 			return;
 		}
+		const pausedSessionId = event.sessionId;
 		const { requestId, request, resourceType, frameId } = parsed.data;
 		const targetInfo = armedTargets.get(event.sessionId);
 		if (resourceType !== "Document") {
@@ -588,7 +589,7 @@ export function armRequestBound(
 			? { requestId }
 			: { requestId, errorReason: "BlockedByClient" }, event.sessionId)
 			.then(() => {
-				if (decision.allow) notifyDecision({ kind: "allowed", sessionId: event.sessionId });
+				if (decision.allow) notifyDecision({ kind: "allowed", sessionId: pausedSessionId });
 			})
 			.catch(() => {
 				disarm({

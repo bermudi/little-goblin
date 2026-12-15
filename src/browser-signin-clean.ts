@@ -73,26 +73,49 @@ function holds(text: string, values: readonly string[]): boolean {
 
 type Scan = { canvas: boolean; texts: string[]; controls: Array<{ backendNodeId: number; frameId: string }> };
 
+const BLOCK_TAGS = new Set([
+	"ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "DD", "DIV", "DL", "DT", "FIELDSET", "FIGCAPTION", "FIGURE",
+	"BR", "FOOTER", "FORM", "H1", "H2", "H3", "H4", "H5", "H6", "HEADER", "HR", "LI", "MAIN", "NAV", "OL", "P",
+	"PRE", "SECTION", "TABLE", "TD", "TH", "TR", "UL",
+]);
+
 function scanTree(root: DomNode, rootFrameId: string): Scan {
 	const scan: Scan = { canvas: false, texts: [], controls: [] };
-	const stack: Array<{ node: DomNode; frameId: string }> = [{ node: root, frameId: rootFrameId }];
+	const stack: Array<{ node: DomNode; frameId: string; exit?: boolean }> = [{ node: root, frameId: rootFrameId }];
+	let rendered = "";
 	while (stack.length > 0) {
 		const next = stack.pop();
 		if (next === undefined) break;
 		const { node } = next;
+		if (next.exit === true) {
+			if (node.nodeType === 1 && BLOCK_TAGS.has(node.nodeName)) rendered += "\n";
+			continue;
+		}
 		const frameId = node.nodeName === "#document" && node.frameId !== undefined ? node.frameId : next.frameId;
 		if (node.nodeName === "CANVAS") scan.canvas = true;
-		if (node.nodeValue !== undefined && node.nodeValue.length > 0) scan.texts.push(node.nodeValue);
+		if (node.nodeValue !== undefined && node.nodeValue.length > 0) {
+			scan.texts.push(node.nodeValue);
+			if (node.nodeType === 3 || node.nodeType === 4) rendered += node.nodeValue;
+		}
 		for (const attribute of node.attributes ?? []) scan.texts.push(attribute);
 		if (FORM_VALUE_NODES.has(node.nodeName)) scan.controls.push({ backendNodeId: node.backendNodeId, frameId });
-		for (const child of node.children ?? []) stack.push({ node: child, frameId });
-		for (const shadow of node.shadowRoots ?? []) stack.push({ node: shadow, frameId });
-		for (const pseudo of node.pseudoElements ?? []) stack.push({ node: pseudo, frameId });
-		if (node.templateContent !== undefined) stack.push({ node: node.templateContent, frameId });
+		const block = node.nodeType === 1 && BLOCK_TAGS.has(node.nodeName);
+		if (block) rendered += "\n";
+		const nested: Array<{ node: DomNode; frameId: string; exit?: boolean }> = [];
+		if (block) nested.push({ node, frameId, exit: true });
+		for (const child of node.children ?? []) nested.push({ node: child, frameId });
+		for (const shadow of node.shadowRoots ?? []) nested.push({ node: shadow, frameId });
+		for (const pseudo of node.pseudoElements ?? []) nested.push({ node: pseudo, frameId });
+		if (node.templateContent !== undefined) nested.push({ node: node.templateContent, frameId });
 		if (node.contentDocument !== undefined) {
-			stack.push({ node: node.contentDocument, frameId: node.contentDocument.frameId ?? frameId });
+			nested.push({ node: node.contentDocument, frameId: node.contentDocument.frameId ?? frameId });
+		}
+		for (let index = nested.length - 1; index >= 0; index -= 1) {
+			const item = nested[index];
+			if (item !== undefined) stack.push(item);
 		}
 	}
+	if (rendered.length > 0) scan.texts.push(rendered);
 	return scan;
 }
 

@@ -614,7 +614,7 @@ describe.skipIf(!LIVE)("browser channel with JavaScript enabled", () => {
 			channel = new BrowserChannel(socketTransport(socketPath));
 			const originalSend = channel.send.bind(channel);
 			channel.send = (method, params, sessionId) => {
-				commandMethods.push(method);
+				commandMethods.push(method === "Runtime.callFunctionOn" && String(params?.["functionDeclaration"] ?? "").includes("execCommand") ? "credentialInsert" : method);
 				if (method === "Input.dispatchMouseEvent") {
 					const eventType = z.string().safeParse(params?.["type"]);
 					if (eventType.success) mouseEventTypes.push(eventType.data);
@@ -895,8 +895,8 @@ describe.skipIf(!LIVE)("browser channel with JavaScript enabled", () => {
 			? await fillAndSubmit(currentChannel(), pageSession, bindingOrThrow(changedActionReview), credentialValues)
 			: changedActionReview;
 		expect(changedActionResult.status).toBe("handover");
-		expect(commandMethods.slice(changedActionStart)).not.toContain("Input.insertText");
-		records.push({ vector: "script changes form action to B after review", result: changedActionResult.status, inputText: commandMethods.slice(changedActionStart).filter((method) => method === "Input.insertText").length });
+		expect(commandMethods.slice(changedActionStart)).not.toContain("credentialInsert");
+		records.push({ vector: "script changes form action to B after review", result: changedActionResult.status, inputText: commandMethods.slice(changedActionStart).filter((method) => method === "credentialInsert").length });
 
 		const identityUrl = `${a.origin}/login?variant=normal`;
 		await loaded(identityUrl);
@@ -909,8 +909,8 @@ describe.skipIf(!LIVE)("browser channel with JavaScript enabled", () => {
 		);
 		const reloadResult = await fillAndSubmit(currentChannel(), pageSession, reloadBinding, credentialValues);
 		expect(reloadResult.status).toBe("handover");
-		expect(commandMethods.slice(reloadCommandStart)).not.toContain("Input.insertText");
-		records.push({ vector: "same-URL reload after review", result: reloadResult.status, inputText: commandMethods.slice(reloadCommandStart).filter((method) => method === "Input.insertText").length });
+		expect(commandMethods.slice(reloadCommandStart)).not.toContain("credentialInsert");
+		records.push({ vector: "same-URL reload after review", result: reloadResult.status, inputText: commandMethods.slice(reloadCommandStart).filter((method) => method === "credentialInsert").length });
 
 		await loaded(identityUrl);
 		const swapBinding = await reviewedBinding(identityUrl, a.origin);
@@ -920,8 +920,8 @@ describe.skipIf(!LIVE)("browser channel with JavaScript enabled", () => {
 		}, pageSession);
 		const swapResult = await fillAndSubmit(currentChannel(), pageSession, swapBinding, credentialValues);
 		expect(swapResult.status).toBe("handover");
-		expect(commandMethods.slice(swapCommandStart)).not.toContain("Input.insertText");
-		records.push({ vector: "form node replaced after review", result: swapResult.status, inputText: commandMethods.slice(swapCommandStart).filter((method) => method === "Input.insertText").length });
+		expect(commandMethods.slice(swapCommandStart)).not.toContain("credentialInsert");
+		records.push({ vector: "form node replaced after review", result: swapResult.status, inputText: commandMethods.slice(swapCommandStart).filter((method) => method === "credentialInsert").length });
 
 		const iframeStart = requestIndex(b);
 		await loaded(`${a.origin}/vector/iframe-b`);
@@ -934,8 +934,8 @@ describe.skipIf(!LIVE)("browser channel with JavaScript enabled", () => {
 		const beforeIframeFill = commandMethods.length;
 		if (iframeReview.status === "reviewed") await fillAndSubmit(currentChannel(), pageSession, iframeReview.binding, credentialValues);
 		expect(iframeReview.status).toBe("handover");
-		expect(commandMethods.slice(beforeIframeFill)).not.toContain("Input.insertText");
-		records.push({ vector: "login form inside iframe", result: iframeReview.status, inputText: commandMethods.slice(beforeIframeFill).filter((method) => method === "Input.insertText").length });
+		expect(commandMethods.slice(beforeIframeFill)).not.toContain("credentialInsert");
+		records.push({ vector: "login form inside iframe", result: iframeReview.status, inputText: commandMethods.slice(beforeIframeFill).filter((method) => method === "credentialInsert").length });
 
 		const sinkUrl = `${a.origin}/login?variant=sink`;
 		const sinkStartA = requestIndex(a);
@@ -952,7 +952,7 @@ describe.skipIf(!LIVE)("browser channel with JavaScript enabled", () => {
 		expect(sinkResult.status).toBe("handover");
 		expect(sinkRequestsA.filter((request) => request.includes("/auth"))).toEqual([]);
 		expect(sinkRequestsB.filter((request) => request.includes("/auth"))).toEqual([]);
-		expect(commandMethods.slice(sinkCommands)).not.toContain("Input.insertText");
+		expect(commandMethods.slice(sinkCommands)).not.toContain("credentialInsert");
 		records.push({ vector: "form target named same-page iframe sink", result: sinkResult.status, requestsA: sinkRequestsA, requestsB: sinkRequestsB });
 
 		const captchaUrl = `${a.origin}/vector/iframe-captcha-login`;

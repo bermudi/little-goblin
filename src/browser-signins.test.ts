@@ -1018,6 +1018,70 @@ test("a blocked navigation after submit refuses the next capture with the blocke
 	app.db.close();
 });
 
+test("operator claim lifts a held lock: release and close once, hold row kept, next captureGate uses a fresh connection", async () => {
+	const app = rig(() => documentUrl);
+	await submittedManual(app);
+	expect(app.counts()).toEqual({ connectCalls: 1, heldConnectCalls: 0, browserCalls: 0, releaseCalls: 0, closeCalls: 0 });
+	await app.service.claimGuard("desk-1017", { kind: "operator" });
+	expect(app.counts().releaseCalls).toBe(1);
+	expect(app.counts().closeCalls).toBe(1);
+	expect(app.service.heldBrowser("desk-1017")).toBeUndefined();
+	const kept = app.db.query("SELECT COUNT(*) AS n FROM browser_signin_holds WHERE desktop = 'desk-1017'").get() as { n: number };
+	expect(kept.n).toBe(1);
+	const gate = await app.service.captureGate(childId, "desk-1017");
+	expect(gate.ok).toBe(false);
+	expect(gate.ok ? "" : gate.reason).toContain("the desktop browser could not be reached");
+	expect(app.counts().browserCalls).toBe(1);
+	expect(app.counts().connectCalls).toBe(1);
+	await app.service.claimGuard("desk-1017", { kind: "operator" });
+	expect(app.counts().releaseCalls).toBe(1);
+	expect(app.counts().closeCalls).toBe(1);
+	app.db.close();
+});
+
+test("a fill then handover refuses the next capture with the lock-shut reason, not the left-site reason", async () => {
+	let insertStartedResolve: (() => void) | undefined;
+	const insertStarted = new Promise<void>((resolve) => {
+		insertStartedResolve = resolve;
+	});
+	let releaseInsert: (() => void) | undefined;
+	const released = new Promise<void>((resolve) => {
+		releaseInsert = resolve;
+	});
+	const app = rig(() => documentUrl, {
+		onInsertText: (text) => {
+			insertStartedResolve?.();
+			return text === "throwaway-user" ? released : undefined;
+		},
+	});
+	const resultPromise = app.service.request(childId, "desk-1017");
+	for (let attempt = 0; attempt < 30 && app.service.attention().length === 0; attempt += 1) await Bun.sleep(0);
+	const card = app.service.getForChild(parentId, childId);
+	if (card === null) throw new Error("private sign-in card was not created");
+	const controller = new AbortController();
+	const decision = app.service.decide(
+		{ id: card.id, parentConversationId: parentId, childConversationId: childId },
+		{ action: "manual", username: "throwaway-user", password: "throwaway-password", saveToPass: false },
+		controller.signal,
+	);
+	await insertStarted;
+	controller.abort();
+	releaseInsert?.();
+	await decision;
+	expect(await resultPromise).toEqual({
+		requestId: card.id,
+		outcome: "handover",
+		reason: "the task or desktop changed during sign-in",
+	});
+	const gate = await app.service.captureGate(childId, "desk-1017");
+	expect(gate.ok).toBe(false);
+	const reason = gate.ok ? "" : gate.reason;
+	expect(reason).toContain("the sign-in lock shut (the task or desktop changed during sign-in)");
+	expect(reason).not.toContain("tried to leave");
+	app.channel.close();
+	app.db.close();
+});
+
 test("the chosen login's one-time code still submits on the second card", async () => {
 	const { app, resultPromise, card, first, updated } = await reachSecondCard("loader-2");
 	expect(updated).toMatchObject({ state: "open", stage: "totp" });

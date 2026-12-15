@@ -543,7 +543,7 @@ async function boot() {
 	// the agent-children engine — a computer child's settlement
 	// releases its leases through it, boot recovery included. Boot-frozen
 	// like delegation: pool limits are one snapshot.
-	const signinGuards: Partial<Pick<BrowserSignins, "claimGuard" | "endTask" | "heldBrowser">> = {};
+	const signinGuards: Partial<Pick<BrowserSignins, "claimGuard" | "endTask" | "heldBrowser" | "liftLock">> = {};
 	const desktopsBoot = config.desktops;
 	const desktops =
 		desktopsBoot !== undefined
@@ -553,6 +553,7 @@ async function boot() {
 					config: () => desktopsBoot,
 					claimGuard: async (name, holder) => await signinGuards.claimGuard?.(name, holder),
 					heldBrowser: (name) => signinGuards.heldBrowser?.(name),
+					liftLock: async (name) => await signinGuards.liftLock?.(name),
 				})
 			: null;
 
@@ -618,6 +619,7 @@ async function boot() {
 		signinGuards.claimGuard = browserSignins.claimGuard;
 		signinGuards.endTask = browserSignins.endTask;
 		signinGuards.heldBrowser = browserSignins.heldBrowser;
+		signinGuards.liftLock = browserSignins.liftLock;
 	}
 	const makeTurnTools = makeTurnToolsFactory({
 		now: wallClock,

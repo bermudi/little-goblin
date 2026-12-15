@@ -475,13 +475,19 @@ function fakeEngine(opts?: {
 	};
 }
 
-function rig(engine: ReturnType<typeof fakeEngine>, config?: Partial<DesktopsConfig>, driverTimeoutMs?: number) {
+function rig(
+	engine: ReturnType<typeof fakeEngine>,
+	config?: Partial<DesktopsConfig>,
+	driverTimeoutMs?: number,
+	liftLock?: (name: string) => Promise<void>,
+) {
 	const root = mkdtempSync(join(tmpdir(), "goblin-desk-shots-"));
 	const store = openDesktops(tmpdb());
 	const desktops = makeDesktops({
 		podman: engine.podman,
 		store,
 		...(driverTimeoutMs === undefined ? {} : { driverTimeoutMs }),
+		...(liftLock === undefined ? {} : { liftLock }),
 		config: () => ({
 			...desktopsConfigSchema.parse({}),
 			image: IMAGE,
@@ -1999,6 +2005,32 @@ describe("operator control and the live view", () => {
 		await expect(desktops.screenshot(name).then((next) => desktops.act(name, CHILD, next.id, CLICK))).rejects.toThrow(
 			/controlled by operator/,
 		);
+	});
+
+	test("takeControl calls liftLock before taking the lease, and a liftLock failure does not block it", async () => {
+		const engine = fakeEngine();
+		const calls: string[] = [];
+		const leaseAtLift: Array<string | null> = [];
+		let failLift = false;
+		let storeRef: ReturnType<typeof openDesktops> | undefined;
+		const { desktops, store } = rig(engine, undefined, undefined, async (name) => {
+			calls.push(name);
+			leaseAtLift.push(storeRef?.get(name)?.leaseKind ?? null);
+			if (failLift) throw new Error("lift failed");
+		});
+		storeRef = store;
+		await desktops.allocate("d1");
+		await desktops.claim("d1", CHILD);
+		const row = await desktops.takeControl("d1");
+		expect(calls).toEqual(["d1"]);
+		expect(leaseAtLift).toEqual(["conversation"]);
+		expect(row.leaseKind).toBe("operator");
+		await desktops.release("d1", OPERATOR);
+		await desktops.claim("d1", CHILD);
+		failLift = true;
+		await expect(desktops.takeControl("d1")).resolves.toMatchObject({ leaseKind: "operator" });
+		expect(calls).toEqual(["d1", "d1"]);
+		expect(store.get("d1")!.leaseKind).toBe("operator");
 	});
 
 	test("a view stream runs view-only x11vnc as the desk user on the session display", async () => {

@@ -95,6 +95,7 @@ export interface DesktopsDeps {
 	networkName?: string;
 	claimGuard?: (name: string, holder: LeaseHolder) => Promise<void>;
 	heldBrowser?: (name: string) => { channel: BrowserChannel; requestBound: RequestBound } | undefined;
+	liftLock?: (name: string) => Promise<void>;
 }
 
 /** Once a mutation dispatches it finishes reconciling — cancellation
@@ -437,6 +438,13 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 			return await lane(name, async () => {
 				const ready = await ensureLocked(name);
 				const row = ready.row;
+				if (deps.liftLock !== undefined) {
+					try {
+						await deps.liftLock(name);
+					} catch (err) {
+						log.warn("desktop take-control could not lift the sign-in lock", err, { desktop: name });
+					}
+				}
 				const from = leaseLive(row, now) ? rowHolderLabel(row) : null;
 				row.leaseKind = "operator";
 				row.leaseId = holderId(OPERATOR);

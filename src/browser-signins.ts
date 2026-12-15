@@ -413,9 +413,12 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		const entry = held.get(desktop);
 		const heldEntry = entry !== undefined && entry.child === childConversationId ? entry : undefined;
 		if (heldEntry !== undefined && (heldEntry.blocked !== undefined || !heldEntry.page.requestBound.isActive())) {
-			return refuse(heldEntry.blocked !== undefined
-				? `the page tried to leave the signed-in site (${heldEntry.blocked.origin})`
-				: "the sign-in lock dropped");
+			if (heldEntry.blocked !== undefined) {
+				return refuse(heldEntry.blocked.method !== ""
+					? `the page tried to leave the signed-in site (${heldEntry.blocked.origin})`
+					: `the sign-in lock shut (${heldEntry.blocked.reason})`);
+			}
+			return refuse("the sign-in lock dropped");
 		}
 		const values = filled.get(childConversationId);
 		if (values === undefined) return refuse("the filled values are no longer known");
@@ -453,9 +456,27 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		return entry === undefined ? undefined : { channel: entry.page.channel, requestBound: entry.page.requestBound };
 	}
 
+	async function liftLock(desktop: string): Promise<void> {
+		const entry = held.get(desktop);
+		if (entry === undefined) return;
+		try {
+			const released = await entry.page.requestBound.release();
+			if (!released) log.warn("browser sign-in lock release reported pages still held", { desktop, child: entry.child });
+		} catch (err) {
+			log.warn("browser sign-in lock could not be released", err, { desktop, child: entry.child });
+		}
+		entry.page.channel.close();
+		held.delete(desktop);
+		log.info("browser sign-in lock lifted for operator control", { desktop, child: entry.child });
+	}
+
 	async function claimGuard(desktop: string, holder: LeaseHolder): Promise<void> {
+		if (holder.kind === "operator") {
+			await liftLock(desktop);
+			return;
+		}
 		const hold = holdFor(desktop);
-		if (hold === null || holder.kind === "operator") return;
+		if (hold === null) return;
 		if (holder.kind === "conversation" && holder.id === hold.child) return;
 		if (await clearHold(hold)) return;
 		throw new DesktopLeaseError(`desktop ${desktop} still holds a sign-in session from another task; the operator must clear it`);
@@ -914,6 +935,7 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		endTask,
 		claimGuard,
 		heldBrowser,
+		liftLock,
 		attention,
 		updates,
 		getForChild,

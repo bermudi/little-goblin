@@ -250,6 +250,8 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 						timeoutMs: memory.config.searchTimeoutMs,
 						minScores: memory.config.searchMinScores,
 						preferObservations: memory.config.preferObservations,
+						limitGoblinFoundFacts: memory.config.limitGoblinFoundFacts,
+						maxGoblinFoundFacts: memory.config.maxGoblinFoundFacts,
 						reflection: {
 							maxTokens: memory.config.reflectMaxTokens,
 							budget: memory.config.reflectBudget,

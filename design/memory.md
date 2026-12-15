@@ -92,7 +92,9 @@ floors are enforced server-side and re-checked client-side.
    draft applied live 2026-11-07 (docs/memory.md → Environment facts);
    changing it is an operator decision that updates the constant, the
    live bank, and docs together. Bank-level overrides stay out of
-   Goblin.
+   Goblin. The #1147 findings missions are separate code-owned
+   constants, applied only with the explicit opt-in below; the
+   `DEFAULT_*` texts never change for a default install.
 
 7. **Forgetting: two commands, suppression survives everything.**
    `/forget <query>` resolves and shows affected sources; `/forget
@@ -262,6 +264,25 @@ text would heal memory but leave Goblin misreading its own words in
 chat. Attribution is honest, not exhaustive: a quote made without a
 known speaker (a Telegram `[replying to: "…"]`, a selection spanning
 messages) retains unattributed.
+
+**Opt-in exception for checked findings (#1147, operator,
+2026-12-15).** The speaker rule above governs by default on both
+sides, byte-identical: assistant text is not the operator's
+statement. Only when the operator switches both opt-ins on — the
+installer `--goblin-findings` missions on the memory-stack side and
+`limitGoblinFoundFacts` on Goblin's side — may a finding Goblin
+checked against a named source be stored as its own fact starting
+`Goblin found (checked <source>):`, dated by the checking day.
+Suggestions, guesses, plans and admissions are still not stored; an
+operator correction is stored as the operator's statement and
+supersedes a contradicted finding at consolidation. The Goblin-side
+cap (default 2, `maxGoblinFoundFacts`) bounds how many facts
+starting exactly `Goblin found` appear in one automatic recall or
+`memory_search` result, keeping order and filling from later
+results; superseded observations, which start with the operator's
+current claim, are not counted. Switching off again stops new
+findings and lifts the cap; it does not delete findings already
+stored.
 
 **The speaker of a stored user message is recorded at write time
 (operator, 2026-12-15, #1134).** Every user-role message Goblin writes

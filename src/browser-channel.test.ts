@@ -587,6 +587,7 @@ describe("BrowserChannel", () => {
 		expect(peer.sent.filter((request) => request.method === "Fetch.failRequest").map((request) => request.params)).toEqual([
 			{ requestId: "cross-origin", errorReason: "BlockedByClient" },
 		]);
+		expect(guard.sessionFor("target-1")).toBe("session-1");
 		guard.close();
 		channel.close();
 	});

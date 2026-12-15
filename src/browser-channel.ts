@@ -621,7 +621,6 @@ export function armRequestBound(
 		isActive() { return active; },
 		isTopLevelPage(sessionId) { return active && armedTargets.get(sessionId)?.targetType === "page"; },
 		sessionFor(targetId) {
-			if (!active) return undefined;
 			for (const [sessionId, target] of armedTargets) {
 				if (target.targetId === targetId && (target.targetType === "page" || target.targetType === "iframe")) return sessionId;
 			}

@@ -73,14 +73,24 @@ function holds(text: string, values: readonly string[]): boolean {
 
 type Scan = { canvas: boolean; texts: string[]; controls: Array<{ backendNodeId: number; frameId: string }> };
 
+const BLOCK_TAGS = new Set([
+	"ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "DD", "DIV", "DL", "DT", "FIELDSET", "FIGCAPTION", "FIGURE",
+	"BR", "FOOTER", "FORM", "H1", "H2", "H3", "H4", "H5", "H6", "HEADER", "HR", "LI", "MAIN", "NAV", "OL", "P",
+	"PRE", "SECTION", "TABLE", "TD", "TH", "TR", "UL",
+]);
+
 function scanTree(root: DomNode, rootFrameId: string): Scan {
 	const scan: Scan = { canvas: false, texts: [], controls: [] };
-	const stack: Array<{ node: DomNode; frameId: string }> = [{ node: root, frameId: rootFrameId }];
+	const stack: Array<{ node: DomNode; frameId: string; exit?: boolean }> = [{ node: root, frameId: rootFrameId }];
 	let rendered = "";
 	while (stack.length > 0) {
 		const next = stack.pop();
 		if (next === undefined) break;
 		const { node } = next;
+		if (next.exit === true) {
+			if (node.nodeType === 1 && BLOCK_TAGS.has(node.nodeName)) rendered += "\n";
+			continue;
+		}
 		const frameId = node.nodeName === "#document" && node.frameId !== undefined ? node.frameId : next.frameId;
 		if (node.nodeName === "CANVAS") scan.canvas = true;
 		if (node.nodeValue !== undefined && node.nodeValue.length > 0) {
@@ -89,7 +99,10 @@ function scanTree(root: DomNode, rootFrameId: string): Scan {
 		}
 		for (const attribute of node.attributes ?? []) scan.texts.push(attribute);
 		if (FORM_VALUE_NODES.has(node.nodeName)) scan.controls.push({ backendNodeId: node.backendNodeId, frameId });
-		const nested: Array<{ node: DomNode; frameId: string }> = [];
+		const block = node.nodeType === 1 && BLOCK_TAGS.has(node.nodeName);
+		if (block) rendered += "\n";
+		const nested: Array<{ node: DomNode; frameId: string; exit?: boolean }> = [];
+		if (block) nested.push({ node, frameId, exit: true });
 		for (const child of node.children ?? []) nested.push({ node: child, frameId });
 		for (const shadow of node.shadowRoots ?? []) nested.push({ node: shadow, frameId });
 		for (const pseudo of node.pseudoElements ?? []) nested.push({ node: pseudo, frameId });

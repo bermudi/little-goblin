@@ -86,6 +86,40 @@ test("a secret split across adjacent text nodes is still found in the page", asy
 	}
 });
 
+function paragraphs(first: string, second: string): unknown {
+	const paragraph = (text: string, backendNodeId: number, childId: number) => ({
+		nodeType: 1,
+		nodeName: "P",
+		backendNodeId,
+		children: [{ nodeType: 3, nodeName: "#text", backendNodeId: childId, nodeValue: text }],
+	});
+	return {
+		nodeType: 9,
+		nodeName: "#document",
+		backendNodeId: 1,
+		children: [{
+			nodeType: 1,
+			nodeName: "DIV",
+			backendNodeId: 2,
+			children: [paragraph(first, 3, 4), paragraph(second, 5, 6)],
+		}],
+	};
+}
+
+test("a secret split across separate blocks is not rendered as one text", async () => {
+	const channel = pageChannel(paragraphs("Order 123", "456 items"));
+	try {
+		const checked = await checkSigninPagesClean(channel, {
+			filled: { inputs: ["throwaway-user"], secrets: ["123456"] },
+			boundTargetId: "target-1",
+			boundLoaderId: "loader-1",
+		});
+		expect(checked).toEqual({ clean: true });
+	} finally {
+		channel.close();
+	}
+});
+
 test("a page whose rendered text has no filled secret passes the check", async () => {
 	const channel = pageChannel(spans("Wel", "come back"));
 	try {

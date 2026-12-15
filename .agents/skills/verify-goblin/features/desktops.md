@@ -38,10 +38,12 @@ path under test):
 ```sh
 podman cp page.html goblin-desk-shop:/tmp/page.html
 podman exec goblin-desk-shop chmod 644 /tmp/page.html
-bun .agents/skills/verify-goblin/scripts/desktop-page.ts shop file:///tmp/page.html
+bun .agents/skills/verify-goblin/scripts/desktop-page.ts <name> shop file:///tmp/page.html
 ```
 
-`desktop-page.ts` opens the page through the browser channel;
+`<name>` is the throwaway instance name. `desktop-page.ts` opens the page
+through the browser channel only on the container that instance created
+for the desktop; it refuses a pre-existing container.
 `goblin-launch chromium` now refuses. Never start Chromium on the host.
 
 ## Computer child with the fake model
@@ -70,7 +72,7 @@ Check with `rg 'session has ended' "$HOME_DIR/state/goblin.log"`. Revive
 before spawning a child, or after that line:
 
 ```sh
-bun .agents/skills/verify-goblin/scripts/desktop-session.ts <desktop>
+bun .agents/skills/verify-goblin/scripts/desktop-session.ts <name> <desktop>
 ```
 
 ## Lease expiry

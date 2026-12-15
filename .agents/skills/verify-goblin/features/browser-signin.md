@@ -59,18 +59,35 @@ ln -sfn "$PWD/.agents/skills/verify-goblin/scripts/fake-pass-logins.ts" \
 Write `$HOME_DIR/state/fake-pass-items.json` — `{share_id, id, title,
 username, password, urls, has_totp, totp?}` entries on share
 `verify-share-1011`, throwaway values, `urls` matching the loopback page.
+Use an `id` of 16 to 256 ASCII letters, digits, underscores or hyphens,
+such as `plainLoginItem0001`; a short id such as `login-1` is silently
+skipped by the saved-login picker.
 `state/fake-pass-mode` with `list-fail` or `create-fail` makes that call
 exit nonzero (empty is normal). The fake logs argv to
 `state/fake-pass-argv.log` and created logins to
-`state/fake-pass-created.jsonl`. A fresh `try` reseeds the link;
-`try restart` keeps it.
+`state/fake-pass-created.jsonl`; a login saved through the card is kept
+with its generated id, so the next sign-in can list and read it.
+A fresh `try` reseeds the link; `try restart` keeps it.
 
-Run a loopback HTTP fixture with throwaway credentials and open its login
-page on the desktop:
+Start the loopback HTTP fixture inside the desktop container. Chromium's
+`127.0.0.1` is the container's loopback: a fixture started on the host
+shell is unreachable there, and the desktop stays network-disconnected.
+Copy the fixture script in, run it detached binding `127.0.0.1:<port>`
+inside the container, check it from inside, then open its login page.
+Allocate `<desktop>` on the throwaway instance first, so its container
+exists:
 
 ```sh
-bun .agents/skills/verify-goblin/scripts/desktop-page.ts <desktop> http://127.0.0.1:<port>/login
+podman cp "$HOME_DIR/login-fixture.py" "goblin-desk-<desktop>:/tmp/login-fixture.py"
+podman exec -d "goblin-desk-<desktop>" python3 /tmp/login-fixture.py
+podman exec "goblin-desk-<desktop>" python3 -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:<port>/login")'
+bun .agents/skills/verify-goblin/scripts/desktop-page.ts <name> <desktop> http://127.0.0.1:<port>/login
 ```
+
+`<name>` is the throwaway instance name from `bun run try <name>`.
+`desktop-page.ts` acts only on the container that instance created for
+`<desktop>` and refuses a pre-existing container. Do not connect the
+desktop network to reach a host fixture.
 
 In a new side chat, send:
 

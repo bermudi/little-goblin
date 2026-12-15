@@ -1586,6 +1586,7 @@ export class Runtime {
 		view: AttemptView,
 		outcome: CompletedStream,
 	): Promise<LandedAttempt> {
+		a.checkAuthority();
 		const { convId, turns, sink, live, snapshot, record, journal } = a;
 		const { conv, epoch, entries } = snapshot;
 		const { store } = this.deps;

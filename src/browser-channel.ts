@@ -1458,10 +1458,6 @@ export async function fillAndSubmit(
 				await clearFilled();
 				return handoverForm(binding, "credential insertion did not land in the reviewed field");
 			}
-			if (!(await fieldHasFocus(channel, sessionId, fieldBackendNodeId))) {
-				await clearFilled();
-				return handoverForm(binding, "the reviewed field did not keep focus after credential insertion");
-			}
 		}
 		const nodes = await requireCurrentForm();
 		if (!nodes || observedTakeover() !== undefined) {
@@ -1598,10 +1594,6 @@ export async function fillAndSubmitOneField(
 		if (!(await insertTextIntoField(channel, sessionId, binding.fieldBackendNodeId, value))) {
 			await clearFilled();
 			return { status: "handover", reason: "credential insertion did not land in the reviewed field" };
-		}
-		if (!(await fieldHasFocus(channel, sessionId, binding.fieldBackendNodeId))) {
-			await clearFilled();
-			return { status: "handover", reason: "the reviewed field did not keep focus after credential insertion" };
 		}
 		if (!binding.requestBound.isActive() || !(await bindingIdentityMatches(channel, sessionId, binding))) {
 			await clearFilled();

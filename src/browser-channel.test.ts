@@ -77,6 +77,7 @@ type FormFixture = {
 	stealFocusOnSelectAll?: number;
 	stealFocusAfterFocusCheck?: number;
 	stealFocusAfterLastInsertCheck?: number;
+	stealFocusAfterInsert?: number;
 	stealFocusOnGuardInstall?: number;
 };
 
@@ -109,6 +110,7 @@ function formTransport(fixture: FormFixture = {}): ReturnType<typeof fakeTranspo
 				const text = first !== null && typeof first === "object" && "value" in first ? String(first.value ?? "") : "";
 				insertCount++;
 				fieldValues.set(nodeId, text);
+				if (insertCount === fixture.stealFocusAfterInsert) focusedNodeId = 9;
 				if (insertCount === 1 && fixture.changeActionAfterFirstInsert !== undefined) {
 					fixture.formAction = fixture.changeActionAfterFirstInsert;
 				}
@@ -833,6 +835,22 @@ describe("BrowserChannel", () => {
 		expect(peer.sent.filter((request) => request.method === "DOM.focus" && request.params["nodeId"] === 4).length).toBeGreaterThan(0);
 		guard.close();
 		channel.close();
+	});
+
+	test("refocuses and submits when the page moves focus right after a credential landed", async () => {
+		for (const stealFocusAfterInsert of [1, 2]) {
+			const peer = formTransport({ stealFocusAfterInsert, formMethod: "post", submitMethod: "POST", submitUrl: "https://site.test/auth" });
+			const channel = new BrowserChannel(peer);
+			const guard = await armFormPage(channel, peer);
+			const binding = await reviewPage(channel, guard);
+			const result = await fillAndSubmit(channel, "page-session", binding, values);
+			expect(result).toEqual({ status: "submitted" });
+			expect(peer.fieldValues.get(3)).toBe(values.username);
+			expect(peer.fieldValues.get(4)).toBe(values.password);
+			expect(peer.fieldValues.get(9) ?? "").toBe("");
+			guard.close();
+			channel.close();
+		}
 	});
 
 	test("hands over before Enter when focus moves while the submit guard is installed", async () => {

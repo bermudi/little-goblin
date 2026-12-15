@@ -1189,6 +1189,28 @@ async function clearFormField(
 	}
 }
 
+async function fieldHasFocus(
+	channel: BrowserChannel,
+	sessionId: string,
+	backendNodeId: number,
+): Promise<boolean> {
+	try {
+		const resolved = domResolved.parse(await channel.send("DOM.resolveNode", { backendNodeId }, sessionId));
+		try {
+			const focused = runtimeValue.parse(await channel.send("Runtime.callFunctionOn", {
+				objectId: resolved.object.objectId,
+				functionDeclaration: "function () { return document.activeElement === this || (typeof this.matches === 'function' && this.matches(':focus')); }",
+				returnByValue: true,
+			}, sessionId));
+			return focused.exceptionDetails === undefined && focused.result.value === true;
+		} finally {
+			await channel.send("Runtime.releaseObject", { objectId: resolved.object.objectId }, sessionId).catch(() => undefined);
+		}
+	} catch {
+		return false;
+	}
+}
+
 function watchSubmission(
 	channel: BrowserChannel,
 	sessionId: string,
@@ -1371,6 +1393,11 @@ export async function fillAndSubmit(
 				await clearFilled();
 				return handoverForm(binding, "reviewed form identity or origin changed before credential insertion");
 			}
+			const fieldBackendNodeId = field === "username" ? binding.usernameBackendNodeId : binding.passwordBackendNodeId;
+			if (!(await fieldHasFocus(channel, sessionId, fieldBackendNodeId))) {
+				await clearFilled();
+				return handoverForm(binding, "the reviewed field did not keep focus before credential insertion");
+			}
 			if (stillAllowed?.() === false) {
 				await clearFilled();
 				return handoverForm(binding, "the task or desktop changed during sign-in");
@@ -1399,6 +1426,9 @@ export async function fillAndSubmit(
 		} catch {
 			await clearFilled();
 			return handoverForm(binding, "the form submission could not be checked before Enter");
+		}
+		if (observedTakeover() !== undefined || !(await fieldHasFocus(channel, sessionId, binding.passwordBackendNodeId))) {
+			return await handoverAfterFill(observedTakeover()?.reason ?? "the reviewed field did not keep focus before Enter");
 		}
 		const submission = watchSubmission(channel, sessionId, binding.frameId, binding.requestBound);
 		await channel.send("Input.dispatchKeyEvent", {
@@ -1503,9 +1533,17 @@ export async function fillAndSubmitOneField(
 		if (!binding.requestBound.isActive() || !(await bindingIdentityMatches(channel, sessionId, binding))) {
 			return { status: "handover", reason: "reviewed code form identity or origin changed before insertion" };
 		}
+		if (!(await fieldHasFocus(channel, sessionId, binding.fieldBackendNodeId))) {
+			return { status: "handover", reason: "the reviewed field did not keep focus before credential insertion" };
+		}
 		if (stillAllowed?.() === false) return { status: "handover", reason: "the task or desktop changed during sign-in" };
 		filled = true;
 		await channel.send("Input.insertText", { text: value }, sessionId);
+		if (!binding.requestBound.isActive() || !(await bindingIdentityMatches(channel, sessionId, binding))) {
+			await clearFilled();
+			return { status: "handover", reason: "reviewed code form identity or origin changed before Enter" };
+		}
+		await channel.send("DOM.focus", { backendNodeId: binding.fieldBackendNodeId }, sessionId);
 		if (!binding.requestBound.isActive() || !(await bindingIdentityMatches(channel, sessionId, binding))) {
 			await clearFilled();
 			return { status: "handover", reason: "reviewed code form identity or origin changed before Enter" };
@@ -1519,6 +1557,10 @@ export async function fillAndSubmitOneField(
 		} catch {
 			await clearFilled();
 			return { status: "handover", reason: "the form submission could not be checked before Enter" };
+		}
+		if (!(await fieldHasFocus(channel, sessionId, binding.fieldBackendNodeId))) {
+			await clearFilled();
+			return { status: "handover", reason: "the reviewed field did not keep focus before Enter" };
 		}
 		const submission = watchSubmission(channel, sessionId, binding.frameId, binding.requestBound);
 		await channel.send("Input.dispatchKeyEvent", {

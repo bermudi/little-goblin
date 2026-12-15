@@ -74,6 +74,8 @@ type FormFixture = {
 	changeActionAfterFirstInsert?: string;
 	replacePasswordAfterReview?: boolean;
 	changeTargetAfterSecondInsert?: string;
+	stealFocusOnSelectAll?: number;
+	stealFocusOnGuardInstall?: number;
 };
 
 function formTransport(fixture: FormFixture = {}): ReturnType<typeof fakeTransport> & { fieldValues: Map<number, string> } {
@@ -102,7 +104,12 @@ function formTransport(fixture: FormFixture = {}): ReturnType<typeof fakeTranspo
 				if (Number.isInteger(nodeId)) fieldValues.set(nodeId, "");
 				return { result: { value: true } };
 			}
+			if (declaration.includes("activeElement")) {
+				const nodeId = Number(objectId.replace("node-", ""));
+				return { result: { value: nodeId === focusedNodeId } };
+			}
 			guardInstalled = true;
+			if (fixture.stealFocusOnGuardInstall !== undefined) focusedNodeId = fixture.stealFocusOnGuardInstall;
 			return { result: { value: true } };
 		}
 		if (request.method === "Runtime.evaluate") {
@@ -201,6 +208,12 @@ function formTransport(fixture: FormFixture = {}): ReturnType<typeof fakeTranspo
 		if (request.method === "DOM.focus") {
 			const nodeId = nodeIdOf(request.params);
 			if (nodeId !== undefined) focusedNodeId = nodeId;
+		}
+		if (request.method === "Input.dispatchKeyEvent" &&
+			request.params["type"] === "keyDown" &&
+			request.params["key"] === "a" &&
+			fixture.stealFocusOnSelectAll !== undefined) {
+			focusedNodeId = fixture.stealFocusOnSelectAll;
 		}
 		if (request.method === "Input.insertText") {
 			insertCount++;
@@ -724,6 +737,53 @@ describe("BrowserChannel", () => {
 		expect(result.status).toBe("handover");
 		expect(peer.sent.filter((request) => request.method === "Fetch.failRequest")).toHaveLength(1);
 		expect(guard.isActive()).toBe(false);
+		guard.close();
+		channel.close();
+	});
+
+	test("hands over before credential insertion when focus moves during select-all", async () => {
+		const peer = formTransport({ stealFocusOnSelectAll: 9 });
+		const channel = new BrowserChannel(peer);
+		const guard = await armFormPage(channel, peer);
+		const binding = await reviewPage(channel, guard);
+		const result = await fillAndSubmit(channel, "page-session", binding, values);
+		expect(result).toEqual({ status: "handover", reason: "the reviewed field did not keep focus before credential insertion" });
+		expect(peer.fieldValues.get(9)).toBeUndefined();
+		expect(peer.fieldValues.get(3) ?? "").toBe("");
+		expect(peer.fieldValues.get(4) ?? "").toBe("");
+		expect(peer.sent.filter((request) => request.method === "Input.dispatchKeyEvent" && request.params["key"] === "Enter")).toHaveLength(0);
+		guard.close();
+		channel.close();
+	});
+
+	test("hands over before code insertion when focus moves during select-all", async () => {
+		const peer = formTransport({ stealFocusOnSelectAll: 9 });
+		const channel = new BrowserChannel(peer);
+		const guard = await armFormPage(channel, peer);
+		const reviewed = await reviewOneFieldForm(channel, "page-session", {
+			documentUrl: pageUrl,
+			allowedOrigin: origin,
+			fieldName: "user",
+			requestBound: guard,
+		});
+		if (reviewed.status !== "reviewed") throw new Error(`form review failed: ${reviewed.reason}`);
+		const result = await fillAndSubmitOneField(channel, "page-session", reviewed.binding, "482915");
+		expect(result).toEqual({ status: "handover", reason: "the reviewed field did not keep focus before credential insertion" });
+		expect(peer.fieldValues.get(9)).toBeUndefined();
+		expect(peer.fieldValues.get(3) ?? "").toBe("");
+		guard.close();
+		channel.close();
+	});
+
+	test("hands over before Enter when focus moves while the submit guard is installed", async () => {
+		const peer = formTransport({ stealFocusOnGuardInstall: 9 });
+		const channel = new BrowserChannel(peer);
+		const guard = await armFormPage(channel, peer);
+		const binding = await reviewPage(channel, guard);
+		const result = await fillAndSubmit(channel, "page-session", binding, values);
+		expect(result).toEqual({ status: "handover", reason: "the reviewed field did not keep focus before Enter" });
+		expect(peer.fieldValues.get(9)).toBeUndefined();
+		expect(peer.sent.filter((request) => request.method === "Input.dispatchKeyEvent" && request.params["key"] === "Enter")).toHaveLength(0);
 		guard.close();
 		channel.close();
 	});

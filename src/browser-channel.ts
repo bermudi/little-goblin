@@ -374,7 +374,7 @@ export function armRequestBound(
 	const attachedPages = new Map<string, string>();
 	let releasing = false;
 	let collectingLateCleanups = false;
-	let lateReleaseCleanups: Array<Promise<unknown>> = [];
+	let lateReleaseCleanups: Array<Promise<boolean>> = [];
 	const pendingNavigations = new Set<string>();
 	let navigationEvents = 0;
 	const detachedTarget = z.object({ sessionId: z.string().min(1) }).passthrough();
@@ -474,15 +474,14 @@ export function armRequestBound(
 				const command = targetInfo.type === "page" && targetInfo.targetId !== undefined
 					? channel.send("Target.closeTarget", { targetId: targetInfo.targetId })
 					: channel.send("Target.detachFromTarget", { sessionId });
-				const tracked: Promise<unknown> = command.then(
-					() => undefined,
-					(error: unknown) => {
+				const tracked: Promise<boolean> = command.then(
+					() => true,
+					() => {
 						log.warn("browser target attached during release could not be closed", { type: targetInfo.type });
-						throw error;
+						return false;
 					},
 				);
 				if (collectingLateCleanups) lateReleaseCleanups.push(tracked);
-				else void tracked.catch(() => undefined);
 				return;
 			}
 			attachedSessions.add(sessionId);
@@ -681,7 +680,7 @@ export function armRequestBound(
 					const batch = lateReleaseCleanups;
 					lateReleaseCleanups = [];
 					const settled = await within(Promise.allSettled(batch), 2_000);
-					if (settled.kind !== "settled" || settled.value.some((result) => result.status === "rejected")) complete = false;
+					if (settled.kind !== "settled" || settled.value.some((result) => result.status === "rejected" || !result.value)) complete = false;
 				}
 				collectingLateCleanups = false;
 				unsubscribe();

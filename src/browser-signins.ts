@@ -376,7 +376,7 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 			}), heldEntry);
 			if (!ended.clean) {
 				log.warn("browser sign-in session could not be cleared", { desktop: hold.desktop, child: hold.child, reason: ended.reason });
-				if (ended.kind !== "settled") {
+				if (ended.kind !== "settled" && held.get(hold.desktop) === heldEntry) {
 					heldEntry.page.channel.close();
 					held.delete(hold.desktop);
 					recoveryPending.add(hold.desktop);

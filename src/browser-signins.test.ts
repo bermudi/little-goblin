@@ -1188,6 +1188,19 @@ test("a held teardown timeout leaves recovery pending until an operator lift clo
 	app.db.close();
 });
 
+test("a teardown that fails after Take control lifted its lock does not mark recovery pending", async () => {
+	const app = rig(() => documentUrl, { hangMethod: "Target.createTarget" });
+	await submittedManual(app);
+	const ending = app.service.endTask(childId, "desk-1017");
+	for (let attempt = 0; attempt < 10; attempt += 1) await Promise.resolve();
+	await app.service.claimGuard("desk-1017", { kind: "operator" });
+	expect(app.service.heldBrowser("desk-1017")).toBeUndefined();
+	await ending;
+	await app.service.claimGuard("desk-1017", { kind: "operator" });
+	expect(app.counts().browserCalls).toBe(0);
+	app.db.close();
+});
+
 test("a failed frozen-page recovery stays pending and the next lift retries it", async () => {
 	const lines: string[] = [];
 	setLogFile(null);

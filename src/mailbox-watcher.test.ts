@@ -7,7 +7,7 @@ import { mailboxHash, type Inbox, type MailboxMessage, type MailboxReader } from
 import { openMailboxSeen } from "./mailbox-seen.ts";
 import { startMailboxWatcher } from "./mailbox-watcher.ts";
 import { System1Error } from "./system1.ts";
-import { deferred, tmpDb, waitUntil } from "./testkit.ts";
+import { deferred, sleep, tmpDb, waitUntil } from "./testkit.ts";
 import { openWakeStore } from "./wake-store.ts";
 import { makeWatches } from "./watches.ts";
 
@@ -23,6 +23,9 @@ function fixture(pollMs = 60_000, gate?: Parameters<typeof startMailboxWatcher>[
 	let messages: MailboxMessage[] = [];
 	let active: { close(): void; arrival?: () => void } | null = null;
 	let offline = false;
+	let openError = "IMAP connection refused";
+	let noticeFails = false;
+	let attempts = 0;
 	let configured = true;
 	let holdCatchUp: (() => Promise<void>) | undefined;
 	let holdWatchScan: (() => Promise<void>) | undefined;
@@ -32,7 +35,8 @@ function fixture(pollMs = 60_000, gate?: Parameters<typeof startMailboxWatcher>[
 		address: "goblin@example.test",
 		id: mailboxHash("test-inbox"),
 		async open(_signal, arrival) {
-			if (offline) throw new Error("IMAP connection refused");
+			attempts += 1;
+			if (offline) throw new Error(openError);
 			const { promise: closed, resolve } = Promise.withResolvers<void>();
 			const generation = messages;
 			const inbox: Inbox = {
@@ -58,8 +62,9 @@ function fixture(pollMs = 60_000, gate?: Parameters<typeof startMailboxWatcher>[
 	};
 	const start = () => startMailboxWatcher({
 		reader: () => configured ? reader : null, stateDir, watches, wakes, pump() {}, now: () => now,
-		notice: (text) => notices.push(text), ...(gate ? { gate } : {}),
-	}, { pollMs, retryMs: 5, maxRetryMs: 10 });
+		notice: (text) => { if (noticeFails) throw new Error("notice delivery failed"); notices.push(text); },
+		...(gate ? { gate } : {}),
+	}, { pollMs, retryMs: 5, maxRetryMs: 10, noticeAfterMs: 10 * 60_000 });
 	const register = async (owner: ReturnType<typeof start>, subject: string, abortSignal?: AbortSignal) => {
 		const tool = mailboxTool({
 			reader: () => configured ? reader : null, conversationId: conv.id, addWatch: owner.addWatch,
@@ -86,6 +91,9 @@ function fixture(pollMs = 60_000, gate?: Parameters<typeof startMailboxWatcher>[
 	const seen = () => openMailboxSeen(`${stateDir}/mailbox-${reader.id}`, () => now);
 	return {
 		start, watch, add, seen, notices, scans, watches, wakes, store, register,
+		attempts: () => attempts,
+		failWith(message: string) { openError = message; },
+		failNotice(value: boolean) { noticeFails = value; },
 		changeAccount() { reader = { ...reader, address: "replacement@example.test", id: mailboxHash("replacement") }; },
 		disable() { configured = false; },
 		holdCatchUp(hold: () => Promise<void>) { holdCatchUp = hold; },
@@ -249,9 +257,13 @@ test("IDLE, safety poll, dropped connection with gap mail, and restart use the s
 		f.add(2, "polled", "poll", false);
 		await waitUntil(() => f.watches.get(poll)?.state === "fired", "safety poll");
 		const gap = f.watch("gap");
+		const beforeOutage = f.attempts();
 		f.online(false);
+		await waitUntil(() => f.attempts() > beforeOutage, "failed reconnect");
 		f.add(3, "gap", "gap");
+		f.advance(10 * 60_000);
 		await waitUntil(() => f.notices.length > 0, "outage notice");
+		expect(f.notices).toHaveLength(1);
 		f.online(true);
 		await waitUntil(() => f.watches.get(gap)?.state === "fired", "reconnect caught gap");
 		await owner.stop();
@@ -263,6 +275,83 @@ test("IDLE, safety poll, dropped connection with gap mail, and restart use the s
 		await waitUntil(() => f.watches.get(restart)?.state === "fired", "boot caught missed mail");
 		expect(f.scans[from]).toBe(3);
 		expect(f.store.db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM work_events").get()?.n).toBe(4);
+	} finally {
+		await owner.stop();
+		f.store.close();
+	}
+});
+
+test("a short outage posts no notice and recovery catches up gap mail", async () => {
+	const f = fixture();
+	const owner = f.start();
+	try {
+		await waitUntil(() => f.seen().cursor()?.uid === 0, "boot scan");
+		const gap = f.watch("gap");
+		const beforeOutage = f.attempts();
+		f.online(false);
+		await waitUntil(() => f.attempts() > beforeOutage, "first failed reconnect");
+		f.add(1, "gap", "gap");
+		f.advance(60_000);
+		await waitUntil(() => f.attempts() >= beforeOutage + 4, "several failed reconnects");
+		f.advance(4 * 60_000);
+		f.online(true);
+		await waitUntil(() => f.watches.get(gap)?.state === "fired", "reconnect caught gap");
+		expect(f.notices.filter((text) => text.includes("temporarily unavailable"))).toEqual([]);
+	} finally {
+		await owner.stop();
+		f.store.close();
+	}
+});
+
+test("a long outage posts one notice even when the error changes, and a new outage posts a new notice", async () => {
+	const f = fixture();
+	const owner = f.start();
+	const outageNotices = () => f.notices.filter((text) => text.includes("temporarily unavailable"));
+	try {
+		await waitUntil(() => f.seen().cursor()?.uid === 0, "boot scan");
+		const beforeOutage = f.attempts();
+		f.online(false);
+		await waitUntil(() => f.attempts() > beforeOutage, "first failed reconnect");
+		f.advance(60_000);
+		await waitUntil(() => f.attempts() >= beforeOutage + 3, "first failures");
+		f.failWith("IMAP TLS connection failed");
+		f.advance(60_000);
+		await waitUntil(() => f.attempts() >= beforeOutage + 5, "failures with the new error");
+		expect(outageNotices()).toEqual([]);
+		f.advance(10 * 60_000);
+		await waitUntil(() => outageNotices().length === 1, "delayed outage notice");
+		await waitUntil(() => f.attempts() >= beforeOutage + 12, "more failures after the notice");
+		expect(outageNotices()).toHaveLength(1);
+		const scans = f.scans.length;
+		f.online(true);
+		await waitUntil(() => f.scans.length > scans, "recovered");
+		const beforeSecondOutage = f.attempts();
+		f.online(false);
+		await waitUntil(() => f.attempts() > beforeSecondOutage, "second outage failure");
+		f.advance(10 * 60_000);
+		await waitUntil(() => outageNotices().length === 2, "second outage notice");
+		expect(outageNotices()).toHaveLength(2);
+	} finally {
+		await owner.stop();
+		f.store.close();
+	}
+});
+
+test("a failing notice does not turn reconnects into a hot loop", async () => {
+	const f = fixture();
+	f.failNotice(true);
+	const owner = f.start();
+	try {
+		await waitUntil(() => f.seen().cursor()?.uid === 0, "boot scan");
+		const beforeOutage = f.attempts();
+		f.online(false);
+		await waitUntil(() => f.attempts() > beforeOutage, "first failed reconnect");
+		f.advance(10 * 60_000);
+		await waitUntil(() => f.attempts() > beforeOutage + 1, "notice attempt");
+		const attempts = f.attempts();
+		await sleep(100);
+		expect(f.attempts() - attempts).toBeLessThanOrEqual(25);
+		expect(f.notices).toEqual([]);
 	} finally {
 		await owner.stop();
 		f.store.close();

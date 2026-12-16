@@ -21,14 +21,15 @@ interface WatcherDeps {
 
 export function startMailboxWatcher(
 	deps: WatcherDeps,
-	{ pollMs = 5 * 60_000, retryMs = 5_000, maxRetryMs = 5 * 60_000 } = {},
+	{ pollMs = 5 * 60_000, retryMs = 5_000, maxRetryMs = 5 * 60_000, noticeAfterMs = 10 * 60_000 } = {},
 ) {
 	let stopped = false;
 	let reader: MailboxReader | null = null;
 	let cycle = new AbortController();
 	let signalled = false;
 	let awake = Promise.withResolvers<void>();
-	let outage: string | null = null;
+	let outageSince: number | null = null;
+	let announced = false;
 	let backoff = retryMs;
 	const shutdown = new AbortController();
 	let pending = Promise.resolve();
@@ -239,8 +240,9 @@ export function startMailboxWatcher(
 				});
 				if (!scanned) return;
 				backoff = retryMs;
-				if (outage !== null) log.info("IMAP watch recovered");
-				outage = null;
+				if (outageSince !== null) log.info("IMAP watch recovered");
+				outageSince = null;
+				announced = false;
 			}
 			if (!signal.aborted) throw new Error("IMAP connection dropped");
 		} finally {
@@ -253,7 +255,8 @@ export function startMailboxWatcher(
 			const next = deps.reader();
 			if (next !== reader) {
 				reader = next;
-				outage = null;
+				outageSince = null;
+				announced = false;
 				backoff = retryMs;
 			}
 			if (next === null) {
@@ -268,15 +271,17 @@ export function startMailboxWatcher(
 				if (cycle.signal.aborted || stopped) continue;
 				const error = err instanceof Error && err.message.startsWith("IMAP ") ? err.message : "local inbox processing failed";
 				log.warn("IMAP watch interrupted — reconnecting", undefined, { reason: error });
-				if (outage !== error) {
+				if (outageSince === null) outageSince = now();
+				if (!announced && now() - outageSince >= noticeAfterMs) {
 					try {
 						deps.notice(`Mail watch for ${next.address} is temporarily unavailable. Goblin will reconnect and check for missed mail.`);
-						outage = error;
+						announced = true;
 					} catch (noticeError) {
 						log.warn("IMAP outage notice failed", noticeError);
 					}
 				}
-				await sleep(backoff, cycle.signal);
+				const remaining = outageSince + noticeAfterMs - now();
+				await sleep(!announced && remaining > 0 ? Math.min(backoff, remaining) : backoff, cycle.signal);
 				backoff = Math.min(backoff * 2, maxRetryMs);
 			}
 		}

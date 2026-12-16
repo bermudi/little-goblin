@@ -174,6 +174,13 @@ signals; reconnects back off after failure and catch up after every
 reconnect, including boot. The client renews IDLE within 25 minutes. If
 the host does not offer IDLE, polling still works.
 
+The watcher tells the operator about an outage only when the watch is
+still down 10 minutes after it began: one notice per outage, whatever
+the error, and no notice on recovery (operator, 2026-12-16, #1170).
+Before this, each restart (the network is not up for about a minute)
+and each short server drop posted a notice, seven in one day, all for
+outages that fixed themselves within two minutes.
+
 The server's mailbox generation (UIDVALIDITY) and last scanned UID are
 the fast path. The per-mailbox [seen record](../GLOSSARY.md#seen-record)
 tracks handled identities for about 90 days. It uses `Message-ID` with a

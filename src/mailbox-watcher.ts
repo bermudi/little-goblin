@@ -4,7 +4,7 @@ import { fenceMailbox, mailboxSummary, matchesMailboxFilter } from './mailbox.ts
 import type { Inbox, MailboxFilter, MailboxMessage, MailboxPosition, MailboxReader } from './mailbox.ts';
 import { openMailboxSeen } from "./mailbox-seen.ts";
 import type { System1Client } from "./system1.ts";
-import { every, sleep } from "./timing.ts";
+import { after, every, sleep, type Timer } from "./timing.ts";
 import type { WakeStore } from "./wake-store.ts";
 import type { Watches } from "./watches.ts";
 
@@ -28,8 +28,8 @@ export function startMailboxWatcher(
 	let cycle = new AbortController();
 	let signalled = false;
 	let awake = Promise.withResolvers<void>();
-	let outageSince: number | null = null;
-	let announced = false;
+	let outage = false;
+	let noticeTimer: Timer | null = null;
 	let backoff = retryMs;
 	const shutdown = new AbortController();
 	let pending = Promise.resolve();
@@ -45,6 +45,26 @@ export function startMailboxWatcher(
 		poke();
 	};
 	const ticker = every(pollMs, "IMAP catch-up poll", poke);
+	const clearOutage = () => {
+		noticeTimer?.cancel();
+		noticeTimer = null;
+		outage = false;
+	};
+	function fireNotice(source: MailboxReader) {
+		noticeTimer = null;
+		if (stopped || deps.reader() !== source) return;
+		try {
+			deps.notice(`Mail watch for ${source.address} is temporarily unavailable. Goblin will reconnect and check for missed mail.`);
+		} catch (noticeError) {
+			log.warn("IMAP outage notice failed", noticeError);
+			noticeTimer = after(maxRetryMs, "IMAP outage notice", () => fireNotice(source));
+		}
+	}
+	function startOutage(source: MailboxReader) {
+		if (outage) return;
+		outage = true;
+		noticeTimer = after(noticeAfterMs, "IMAP outage notice", () => fireNotice(source));
+	}
 
 	function serial<T>(work: () => Promise<T>): Promise<T> {
 		const result = pending.then(work);
@@ -240,9 +260,8 @@ export function startMailboxWatcher(
 				});
 				if (!scanned) return;
 				backoff = retryMs;
-				if (outageSince !== null) log.info("IMAP watch recovered");
-				outageSince = null;
-				announced = false;
+				if (outage) log.info("IMAP watch recovered");
+				clearOutage();
 			}
 			if (!signal.aborted) throw new Error("IMAP connection dropped");
 		} finally {
@@ -255,8 +274,7 @@ export function startMailboxWatcher(
 			const next = deps.reader();
 			if (next !== reader) {
 				reader = next;
-				outageSince = null;
-				announced = false;
+				clearOutage();
 				backoff = retryMs;
 			}
 			if (next === null) {
@@ -271,17 +289,8 @@ export function startMailboxWatcher(
 				if (cycle.signal.aborted || stopped) continue;
 				const error = err instanceof Error && err.message.startsWith("IMAP ") ? err.message : "local inbox processing failed";
 				log.warn("IMAP watch interrupted — reconnecting", undefined, { reason: error });
-				if (outageSince === null) outageSince = now();
-				if (!announced && now() - outageSince >= noticeAfterMs) {
-					try {
-						deps.notice(`Mail watch for ${next.address} is temporarily unavailable. Goblin will reconnect and check for missed mail.`);
-						announced = true;
-					} catch (noticeError) {
-						log.warn("IMAP outage notice failed", noticeError);
-					}
-				}
-				const remaining = outageSince + noticeAfterMs - now();
-				await sleep(!announced && remaining > 0 ? Math.min(backoff, remaining) : backoff, cycle.signal);
+				startOutage(next);
+				await sleep(backoff, cycle.signal);
 				backoff = Math.min(backoff * 2, maxRetryMs);
 			}
 		}
@@ -291,6 +300,7 @@ export function startMailboxWatcher(
 		refresh,
 		async stop() {
 			stopped = true;
+			clearOutage();
 			shutdown.abort();
 			ticker.cancel();
 			cycle.abort();

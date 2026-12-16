@@ -858,6 +858,43 @@ describe.skipIf(!LIVE)("browser sign-in card, end to end in a contained Chromium
 		expect((await currentService().captureGate(childId, desktopName)).ok).toBe(true);
 	});
 
+	test("take control after a dropped held line leaves one blank page that survives, with the session cookie and hold row kept", async () => {
+		const { card, result } = await openCard("/login");
+		const decided = await route(card.id, { action: "choose", candidateId: candidateId(card, logins.plain.title) });
+		expect(decided.card?.state).toBe("submitted");
+		expect((await result).outcome).toBe("submitted");
+		const held = currentService().heldBrowser(desktopName);
+		if (held === undefined) throw new Error("held sign-in browser is missing");
+		await waitFor("submitted page", async () => {
+			const pages = await pageTargets(held.channel);
+			return pages.some((target) => target.url.includes("/auth")) ? true : undefined;
+		});
+		const cookieNames = async (channel: BrowserChannel): Promise<string[]> =>
+			z.object({ cookies: z.array(z.object({ name: z.string() }).passthrough()) })
+				.parse(await channel.send("Storage.getCookies", {}))
+				.cookies.map((cookie) => cookie.name);
+		expect(await cookieNames(held.channel)).toContain("goblin-live-session");
+		held.channel.close();
+		await sleep(150);
+		await currentService().claimGuard(desktopName, { kind: "operator" });
+		expect(currentService().heldBrowser(desktopName)).toBeUndefined();
+		const holds = db?.query("SELECT COUNT(*) AS n FROM browser_signin_holds").get() as { n: number } | null;
+		expect(holds?.n).toBe(1);
+		const probe = connectChannel();
+		try {
+			await waitFor("recovered blank page", async () => {
+				const targets = await pageTargets(probe);
+				return targets.length === 1 && targets[0]?.url === "about:blank" ? true : undefined;
+			}, 10_000);
+			await sleep(2_000);
+			const later = await pageTargets(probe);
+			expect(later.map((target) => target.url)).toEqual(["about:blank"]);
+			expect(await cookieNames(probe)).toContain("goblin-live-session");
+		} finally {
+			await closeChannel(probe);
+		}
+	});
+
 	test("a held lock loads a same-origin redirect, denies a cross-origin top-level navigation, and ends with the task", async () => {
 		const startA = fixture("A").requests.length;
 		const { card, result } = await openCard("/login?variant=redirect");

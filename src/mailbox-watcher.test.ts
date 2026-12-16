@@ -53,7 +53,7 @@ function fixture(
 					}
 					const abort = () => reject(new Error("IMAP connection aborted"));
 					signal?.addEventListener("abort", abort, { once: true });
-					current.promise.then(() => {
+					void current.promise.then(() => {
 						signal?.removeEventListener("abort", abort);
 						resolve();
 					});

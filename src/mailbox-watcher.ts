@@ -4,7 +4,8 @@ import { fenceMailbox, mailboxSummary, matchesMailboxFilter } from './mailbox.ts
 import type { Inbox, MailboxFilter, MailboxMessage, MailboxPosition, MailboxReader } from './mailbox.ts';
 import { openMailboxSeen } from "./mailbox-seen.ts";
 import type { System1Client } from "./system1.ts";
-import { after, every, sleep, type Timer } from "./timing.ts";
+import { after, every, sleep } from "./timing.ts";
+import type { Timer } from "./timing.ts";
 import type { WakeStore } from "./wake-store.ts";
 import type { Watches } from "./watches.ts";
 

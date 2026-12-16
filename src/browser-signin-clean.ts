@@ -11,6 +11,7 @@ const targetList = z.object({
 	}).passthrough()),
 });
 const attached = z.object({ sessionId: z.string().min(1) });
+const attachedWaiting = z.object({ sessionId: z.string().min(1), waitingForDebugger: z.boolean().optional() }).passthrough();
 const frameTreeResult = z.object({
 	frameTree: z.object({
 		frame: z.object({ id: z.string().min(1), loaderId: z.string().optional(), url: z.string().optional() }).passthrough(),
@@ -243,21 +244,48 @@ async function clearStorage(channel: BrowserChannel, sessionId: string, origins:
 	return { clean: true };
 }
 
-export async function closeOtherPages(channel: BrowserChannel): Promise<{ keep: string; result: SigninCheck }> {
-	const keep = createdTarget.parse(await channel.send("Target.createTarget", { url: "about:blank" })).targetId;
-	const others = async (): Promise<string[]> => targetList.parse(await channel.send("Target.getTargets", {})).targetInfos
-		.filter((target) => target.type === "page" && target.targetId !== keep)
-		.map((target) => target.targetId);
-	for (const targetId of await others()) {
-		await channel.send("Target.closeTarget", { targetId }).catch(() => undefined);
+export async function closeOtherPages(
+	channel: BrowserChannel,
+	options: { sessionFor?: (targetId: string) => string | undefined } = {},
+): Promise<{ keep: string; result: SigninCheck }> {
+	const waiting = new Set<Promise<unknown>>();
+	let stopWaiting: (() => void) | undefined;
+	if (options.sessionFor === undefined) {
+		stopWaiting = channel.onEvent((event) => {
+			if (event.method !== "Target.attachedToTarget") return;
+			const parsed = attachedWaiting.safeParse(event.params);
+			if (!parsed.success || parsed.data.waitingForDebugger !== true) return;
+			const { sessionId } = parsed.data;
+			const work = (async () => {
+				await channel.send("Runtime.runIfWaitingForDebugger", {}, sessionId).catch(() => undefined);
+				await channel.send("Target.detachFromTarget", { sessionId }).catch(() => undefined);
+			})();
+			waiting.add(work);
+			void work.finally(() => {
+				waiting.delete(work);
+			});
+		});
+		await channel.send("Target.setAutoAttach", { autoAttach: false, waitForDebuggerOnStart: false, flatten: true });
 	}
-	let open = await others();
-	for (let attempt = 0; attempt < 60 && open.length > 0; attempt += 1) {
-		await sleep(50);
-		open = await others();
+	try {
+		const keep = createdTarget.parse(await channel.send("Target.createTarget", { url: "about:blank" })).targetId;
+		const others = async (): Promise<string[]> => targetList.parse(await channel.send("Target.getTargets", {})).targetInfos
+			.filter((target) => target.type === "page" && target.targetId !== keep)
+			.map((target) => target.targetId);
+		for (const targetId of await others()) {
+			await channel.send("Target.closeTarget", { targetId }).catch(() => undefined);
+		}
+		let open = await others();
+		for (let attempt = 0; attempt < 60 && open.length > 0; attempt += 1) {
+			await sleep(50);
+			open = await others();
+		}
+		if (open.length > 0) return { keep, result: { clean: false, reason: "a page could not be closed" } };
+		return { keep, result: { clean: true } };
+	} finally {
+		stopWaiting?.();
+		await Promise.allSettled([...waiting]);
 	}
-	if (open.length > 0) return { keep, result: { clean: false, reason: "a page could not be closed" } };
-	return { keep, result: { clean: true } };
 }
 
 export async function endSigninSession(
@@ -265,7 +293,7 @@ export async function endSigninSession(
 	origins: readonly string[],
 	options: { sessionFor?: (targetId: string) => string | undefined } = {},
 ): Promise<SigninCheck> {
-	const { keep, result } = await closeOtherPages(channel);
+	const { keep, result } = await closeOtherPages(channel, options);
 	if (!result.clean) return result;
 	const others = async (): Promise<string[]> => targetList.parse(await channel.send("Target.getTargets", {})).targetInfos
 		.filter((target) => target.type === "page" && target.targetId !== keep)

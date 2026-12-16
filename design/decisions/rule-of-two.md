@@ -492,6 +492,16 @@ form is on. The browser gets a second, code-only channel:
   reviewed form whose effective target (`target`, `formtarget` or
   `<base target>`) is an iframe or a new window hands over before the
   fill, so the submission and every redirect hop stay pinned.
+- **One connection per desktop** (operator, 2026-12-15). Goblin
+  keeps the sign-in guard's connection from the fill until task
+  teardown, and runs the capture check, page opening and teardown
+  on it. The launcher stays single-controller. Accepted costs: an
+  outside debug tool waits while a signed-in task runs; a restart
+  mid-task leaves the pages held by the launcher until the task is
+  cleared. A blocked navigation after a fill refuses captures with
+  a takeover reason. Taking control lifts the lock (operator,
+  2026-12-15). The capture check stays, and the lock does not
+  return when the task resumes.
 - **The site's own code is trusted** ([JavaScript-on ruling][js-on-ruling],
   2026-12-14). JavaScript stays on, as in the operator's own browser.
   The channel does not pause or deny the page's subresource and script

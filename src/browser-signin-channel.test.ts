@@ -297,6 +297,118 @@ test("verification wording on the field counts as challenge evidence", async () 
 	}
 });
 
+test("a held review reuses the held channel and guard without connecting again", async () => {
+	const peer = fakeChannel(pageReply);
+	const bound = armRequestBound(peer.channel, { allowedOrigin: origin }, () => {}, [{
+		sessionId: "session-1",
+		targetType: "page",
+		topFrameId: "frame-1",
+		targetId: "target-1",
+	}]);
+	try {
+		await bound.ready;
+		let connects = 0;
+		const review = await connectAndReviewSigninPage("fake-container", {
+			connect: () => { connects += 1; return peer.channel; },
+			held: { channel: peer.channel, requestBound: bound },
+		});
+		expect(review.kind).toBe("ready");
+		if (review.kind === "ready") {
+			expect(review.page.sessionId).toBe("session-1");
+			expect(review.page.targetId).toBe("target-1");
+			expect(review.page.binding.allowedOrigin).toBe(origin);
+			expect(review.page.requestBound).toBe(bound);
+		}
+		expect(connects).toBe(0);
+		expect(peer.sent.filter((request) => request.method === "Target.setDiscoverTargets")).toHaveLength(1);
+		expect(peer.closed()).toBe(false);
+	} finally {
+		await bound.release();
+		peer.channel.close();
+	}
+}, 10_000);
+
+test("a held review with one unarmed page hands over as not armed without closing or releasing", async () => {
+	const peer = fakeChannel(pageReply);
+	const bound = armRequestBound(peer.channel, { allowedOrigin: origin }, () => {});
+	try {
+		await bound.ready;
+		const review = await connectAndReviewSigninPage("fake-container", {
+			connect: () => peer.channel,
+			held: { channel: peer.channel, requestBound: bound },
+		});
+		expect(review).toEqual({ kind: "handover", reason: "browser page could not be armed" });
+		expect(peer.closed()).toBe(false);
+		expect(bound.isActive()).toBe(true);
+	} finally {
+		await bound.release();
+		peer.channel.close();
+	}
+}, 10_000);
+
+test("a held review whose page list never arrives hands over on abort without closing", async () => {
+	const peer = fakeChannel((request, emit) => {
+		if (request.method === "Target.getTargets") return new Promise(() => {});
+		return pageReply(request, emit);
+	});
+	const bound = armRequestBound(peer.channel, { allowedOrigin: origin }, () => {}, [{
+		sessionId: "session-1",
+		targetType: "page",
+		targetId: "target-1",
+		topFrameId: "frame-1",
+	}]);
+	try {
+		await bound.ready;
+		const controller = new AbortController();
+		const startedAt = performance.now();
+		const reviewPromise = connectAndReviewSigninPage("fake-container", {
+			connect: () => peer.channel,
+			held: { channel: peer.channel, requestBound: bound },
+			signal: controller.signal,
+		});
+		controller.abort();
+		const review = await reviewPromise;
+		expect(performance.now() - startedAt).toBeLessThan(500);
+		expect(review).toEqual({ kind: "handover", reason: "browser page could not be reviewed" });
+		expect(peer.closed()).toBe(false);
+		expect(bound.isActive()).toBe(true);
+	} finally {
+		await bound.release();
+		peer.channel.close();
+	}
+}, 10_000);
+
+test("a held review with two pages hands over even when one is armed", async () => {
+	const peer = fakeChannel((request, emit) => {
+		if (request.method === "Target.getTargets") {
+			return { targetInfos: [
+				{ targetId: "target-1", type: "page", url: documentUrl },
+				{ targetId: "target-2", type: "page", url: documentUrl },
+			] };
+		}
+		return pageReply(request, emit);
+	});
+	const bound = armRequestBound(peer.channel, { allowedOrigin: origin }, () => {}, [{
+		sessionId: "session-1",
+		targetType: "page",
+		topFrameId: "frame-1",
+		targetId: "target-1",
+	}]);
+	try {
+		await bound.ready;
+		const review = await connectAndReviewSigninPage("fake-container", {
+			connect: () => peer.channel,
+			held: { channel: peer.channel, requestBound: bound },
+		});
+		expect(review).toEqual({ kind: "handover", reason: "browser does not have exactly one page" });
+		expect(peer.closed()).toBe(false);
+		expect(bound.isActive()).toBe(true);
+	} finally {
+		await bound.release();
+		peer.channel.close();
+	}
+}, 10_000);
+
 test("the fallback attach listener catches an attachment emitted inside the attach command", async () => {
 	const peer = fakeChannel(pageReply);
 	const review = await connectAndReviewSigninPage("fake-container", { connect: () => peer.channel });

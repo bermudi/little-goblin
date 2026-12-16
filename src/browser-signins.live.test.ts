@@ -132,7 +132,9 @@ function startFixture(which: "A" | "B"): Fixture {
 					return html('<form method="post" action="/otp"><input name="code" type="text"><button type="submit">Verify</button></form>');
 				}
 				const variant = url.searchParams.get("variant");
-				const page = variant === "echo"
+				const page = variant === "redirect"
+					? '<p id="status">signed in</p><script>location.assign("/landing")</script>'
+					: variant === "echo"
 					? `<p id="status">signed in</p><p>Your password is ${form.get("password") ?? ""}</p>`
 					: variant === "canvas"
 						? '<p id="status">signed in</p><canvas width="10" height="10"></canvas>'
@@ -270,6 +272,7 @@ async function pageTargets(channel: BrowserChannel): Promise<Array<{ targetId: s
 }
 
 async function openPage(url: string): Promise<void> {
+	if (service !== undefined) await service.endTask(childId, desktopName);
 	const driver = connectChannel();
 	for (const target of await pageTargets(driver)) await driver.send("Target.closeTarget", { targetId: target.targetId });
 	await closeChannel(driver);
@@ -455,12 +458,22 @@ async function addressEvidence(): Promise<{
 	history: string[];
 	fields: { user: string; password: string; code: string; other: string };
 }> {
-	const probe = connectChannel();
+	const held = currentService().heldBrowser(desktopName);
+	const probe = held?.channel ?? connectChannel();
 	try {
 		const pages = await pageTargets(probe);
 		const page = pages[0];
 		if (page === undefined) throw new Error("page target is missing");
-		const { sessionId } = attachResult.parse(await probe.send("Target.attachToTarget", { targetId: page.targetId, flatten: true }));
+		let sessionId: string;
+		let attachedHere = false;
+		if (held !== undefined) {
+			const armed = held.requestBound.sessionFor(page.targetId);
+			if (armed === undefined) throw new Error("page is not under the sign-in lock");
+			sessionId = armed;
+		} else {
+			sessionId = attachResult.parse(await probe.send("Target.attachToTarget", { targetId: page.targetId, flatten: true })).sessionId;
+			attachedHere = true;
+		}
 		try {
 			const history = z.object({
 				currentIndex: z.number(),
@@ -488,10 +501,10 @@ async function addressEvidence(): Promise<{
 				},
 			};
 		} finally {
-			await probe.send("Target.detachFromTarget", { sessionId });
+			if (attachedHere) await probe.send("Target.detachFromTarget", { sessionId });
 		}
 	} finally {
-		await closeChannel(probe);
+		if (held === undefined) await closeChannel(probe);
 	}
 }
 
@@ -777,13 +790,10 @@ describe.skipIf(!LIVE)("browser sign-in card, end to end in a contained Chromium
 			await route(card.id, { action: "choose", candidateId: candidateId(card, logins.plain.title) });
 			expect((await result).outcome).toBe("submitted");
 			await waitFor(`submitted page ${path}`, async () => {
-				const probe = connectChannel();
-				try {
-					const pages = await pageTargets(probe);
-					return pages.some((target) => target.url.includes("/auth")) ? true : undefined;
-				} finally {
-					await closeChannel(probe);
-				}
+				const held = currentService().heldBrowser(desktopName);
+				if (held === undefined) return undefined;
+				const pages = await pageTargets(held.channel);
+				return pages.some((target) => target.url.includes("/auth")) ? true : undefined;
 			});
 		};
 		const rows: Array<{ page: string; gate: string }> = [];
@@ -795,13 +805,13 @@ describe.skipIf(!LIVE)("browser sign-in card, end to end in a contained Chromium
 		rows.push({ page: "filled username still in a field", gate: await gate() });
 		await signIn("/login");
 		rows.push({ page: "clean submitted page", gate: await gate() });
-		const probe = connectChannel();
-		const submittedPage = (await pageTargets(probe)).find((target) => target.url.includes("/auth"));
+		const held = currentService().heldBrowser(desktopName);
+		if (held === undefined) throw new Error("held sign-in browser is missing");
+		const submittedPage = (await pageTargets(held.channel)).find((target) => target.url.includes("/auth"));
 		if (submittedPage === undefined) throw new Error("submitted page is missing");
-		const { sessionId } = attachResult.parse(await probe.send("Target.attachToTarget", { targetId: submittedPage.targetId, flatten: true }));
-		await probe.send("Runtime.evaluate", { expression: `document.body.append(${JSON.stringify(logins.plain.password)})` }, sessionId);
-		await probe.send("Target.detachFromTarget", { sessionId });
-		await closeChannel(probe);
+		const sessionId = held.requestBound.sessionFor(submittedPage.targetId);
+		if (sessionId === undefined) throw new Error("submitted page is not under the sign-in lock");
+		await held.channel.send("Runtime.evaluate", { expression: `document.body.append(${JSON.stringify(logins.plain.password)})` }, sessionId);
 		rows.push({ page: "clean page later shows the password", gate: await gate() });
 		const fetched = await openCard("/fetch-login");
 		await route(fetched.card.id, { action: "choose", candidateId: candidateId(fetched.card, logins.fetch.title) });
@@ -823,9 +833,9 @@ describe.skipIf(!LIVE)("browser sign-in card, end to end in a contained Chromium
 			await route(card.id, { action: "choose", candidateId: candidateId(card, logins.plain.title) });
 			expect((await result).outcome).toBe("submitted");
 		});
-		const before = connectChannel();
-		const cookiesBefore = z.object({ cookies: z.array(z.unknown()) }).parse(await before.send("Storage.getCookies", {})).cookies.length;
-		await closeChannel(before);
+		const held = currentService().heldBrowser(desktopName);
+		if (held === undefined) throw new Error("held sign-in browser is missing");
+		const cookiesBefore = z.object({ cookies: z.array(z.unknown()) }).parse(await held.channel.send("Storage.getCookies", {})).cookies.length;
 		expect(cookiesBefore).toBeGreaterThan(0);
 		await expect(currentService().claimGuard(desktopName, { kind: "conversation", id: childId })).resolves.toBeUndefined();
 		await currentService().endTask(childId, desktopName);
@@ -846,6 +856,84 @@ describe.skipIf(!LIVE)("browser sign-in card, end to end in a contained Chromium
 		expect(stored.result.value).toBeNull();
 		await expect(currentService().claimGuard(desktopName, { kind: "conversation", id: "app/another-child" })).resolves.toBeUndefined();
 		expect((await currentService().captureGate(childId, desktopName)).ok).toBe(true);
+	});
+
+	test("take control after a dropped held line leaves one blank page that survives, with the session cookie and hold row kept", async () => {
+		const { card, result } = await openCard("/login");
+		const decided = await route(card.id, { action: "choose", candidateId: candidateId(card, logins.plain.title) });
+		expect(decided.card?.state).toBe("submitted");
+		expect((await result).outcome).toBe("submitted");
+		const held = currentService().heldBrowser(desktopName);
+		if (held === undefined) throw new Error("held sign-in browser is missing");
+		await waitFor("submitted page", async () => {
+			const pages = await pageTargets(held.channel);
+			return pages.some((target) => target.url.includes("/auth")) ? true : undefined;
+		});
+		const cookieNames = async (channel: BrowserChannel): Promise<string[]> =>
+			z.object({ cookies: z.array(z.object({ name: z.string() }).passthrough()) })
+				.parse(await channel.send("Storage.getCookies", {}))
+				.cookies.map((cookie) => cookie.name);
+		expect(await cookieNames(held.channel)).toContain("goblin-live-session");
+		held.channel.close();
+		await sleep(150);
+		await currentService().claimGuard(desktopName, { kind: "operator" });
+		expect(currentService().heldBrowser(desktopName)).toBeUndefined();
+		const holds = db?.query("SELECT COUNT(*) AS n FROM browser_signin_holds").get() as { n: number } | null;
+		expect(holds?.n).toBe(1);
+		const probe = connectChannel();
+		try {
+			await waitFor("recovered blank page", async () => {
+				const targets = await pageTargets(probe);
+				return targets.length === 1 && targets[0]?.url === "about:blank" ? true : undefined;
+			}, 10_000);
+			await sleep(2_000);
+			const later = await pageTargets(probe);
+			expect(later.map((target) => target.url)).toEqual(["about:blank"]);
+			expect(await cookieNames(probe)).toContain("goblin-live-session");
+		} finally {
+			await closeChannel(probe);
+		}
+	});
+
+	test("a held lock loads a same-origin redirect, denies a cross-origin top-level navigation, and ends with the task", async () => {
+		const startA = fixture("A").requests.length;
+		const { card, result } = await openCard("/login?variant=redirect");
+		const decided = await route(card.id, { action: "choose", candidateId: candidateId(card, logins.plain.title) });
+		expect(decided.card?.state).toBe("submitted");
+		expect((await result).outcome).toBe("submitted");
+		await waitFor("same-origin redirect after submit", async () => {
+			const held = currentService().heldBrowser(desktopName);
+			if (held === undefined) return undefined;
+			const pages = await pageTargets(held.channel);
+			return pages.some((target) => target.url.endsWith("/landing")) ? true : undefined;
+		}, 15_000);
+		expect(fixture("A").requests.slice(startA).some((request) => request.method === "GET" && request.path === "/landing")).toBe(true);
+		const gateStart = performance.now();
+		const gate = await currentService().captureGate(childId, desktopName);
+		expect(gate.ok).toBe(true);
+		expect(performance.now() - gateStart).toBeLessThan(30_000);
+		const held = currentService().heldBrowser(desktopName);
+		if (held === undefined) throw new Error("held sign-in browser is missing");
+		const landing = (await pageTargets(held.channel)).find((target) => target.url.endsWith("/landing"));
+		if (landing === undefined) throw new Error("redirected page is missing");
+		const sessionId = held.requestBound.sessionFor(landing.targetId);
+		if (sessionId === undefined) throw new Error("redirected page is not under the sign-in lock");
+		const startB = fixture("B").requests.length;
+		await held.channel.send("Runtime.evaluate", { expression: `location.href = ${JSON.stringify(`${fixture("B").origin}/evil`)}` }, sessionId);
+		await sleep(750);
+		expect(fixture("B").requests.slice(startB)).toEqual([]);
+		const refused = await currentService().captureGate(childId, desktopName);
+		expect(refused.ok).toBe(false);
+		expect(refused.ok ? "" : refused.reason).toContain(`the page tried to leave the signed-in site (${fixture("B").origin})`);
+		await currentService().endTask(childId, desktopName);
+		const holds = db?.query("SELECT COUNT(*) AS n FROM browser_signin_holds").get() as { n: number } | null;
+		expect(holds?.n).toBe(0);
+		const after = connectChannel();
+		const pagesAfter = (await pageTargets(after)).map((target) => target.url);
+		const cookiesAfter = z.object({ cookies: z.array(z.unknown()) }).parse(await after.send("Storage.getCookies", {})).cookies.length;
+		await closeChannel(after);
+		expect(pagesAfter.every((url) => url === "about:blank")).toBe(true);
+		expect(cookiesAfter).toBe(0);
 	});
 
 	test("no secret reaches model results, HTTP responses, logs, the database, or any process argv", async () => {

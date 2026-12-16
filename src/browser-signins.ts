@@ -8,9 +8,9 @@ import { leaseHeldBy } from "./desktops-store.ts";
 import type { LeaseHolder } from "./desktops-store.ts";
 import { log } from "./log.ts";
 import { BrowserChannel, fillAndSubmit, fillAndSubmitOneField } from "./browser-channel.ts";
-import { checkSigninPagesClean, endSigninSession } from "./browser-signin-clean.ts";
+import { checkSigninPagesClean, closeOtherPages, endSigninSession } from "./browser-signin-clean.ts";
 import type { SigninCheck } from "./browser-signin-clean.ts";
-import type { FormValues, TakeoverEvent } from "./browser-channel.ts";
+import type { FormValues, RequestBound, TakeoverEvent } from "./browser-channel.ts";
 import { connectAndReviewSigninPage, reviewSigninTotpPage, reviewedSigninPageIsCurrent } from "./browser-signin-channel.ts";
 import type { BrowserSigninPage } from "./browser-signin-channel.ts";
 import type { TaskPass, TaskPassLogin } from "./task-pass.ts";
@@ -121,6 +121,8 @@ type Pending = {
 	chosenCandidateId?: string;
 	takeover?: TakeoverEvent;
 };
+type HeldEntry = { child: string; page: BrowserSigninPage; blocked?: TakeoverEvent };
+type BrowserCheck = SigninCheck & { kind: "settled" | "timeout" | "error" };
 type Scope = { id: string; parentConversationId: string; childConversationId: string };
 type ConversationAuthority = {
 	parent: Conversation;
@@ -286,6 +288,8 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 	const waiters = new Map<string, (result: BrowserSigninResult) => void>();
 	const filled = new Map<string, Filled>();
 	const releases = new Map<string, Promise<void>>();
+	const held = new Map<string, HeldEntry>();
+	const recoveryPending = new Set<string>();
 	const browser = deps.browser ?? ((container: string) => BrowserChannel.connect(container));
 
 	function holdFor(desktop: string): Hold | null {
@@ -307,6 +311,12 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		};
 	}
 
+	function isHeldPage(desktop: string, page: BrowserSigninPage): boolean {
+		const entry = held.get(desktop);
+		return entry !== undefined && entry.page.channel === page.channel &&
+			entry.page.requestBound === page.requestBound;
+	}
+
 	function recordFill(row: z.infer<typeof requestRow>, page: BrowserSigninPage, inputs: string[], secrets: string[]): void {
 		const previous = holdFor(row.desktop);
 		const origins = new Set(previous?.child === row.child_conversation_id ? previous.origins : []);
@@ -316,32 +326,76 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		}
 		holdUpsert.run(row.desktop, row.child_conversation_id, page.targetId, page.loaderId,
 			JSON.stringify([...origins]), deps.now().toISOString());
+		const priorHeld = held.get(row.desktop);
+		held.set(row.desktop, {
+			child: row.child_conversation_id,
+			page,
+			...(priorHeld?.child === row.child_conversation_id && priorHeld.blocked !== undefined ? { blocked: priorHeld.blocked } : {}),
+		});
 		const known = filled.get(row.child_conversation_id) ?? { inputs: [], secrets: [] };
 		known.inputs.push(...inputs.filter((value) => value.length > 0));
 		known.secrets.push(...secrets.filter((value) => value.length > 0));
 		filled.set(row.child_conversation_id, known);
 	}
 
-	async function withBrowser(container: string, work: (channel: BrowserChannel) => Promise<SigninCheck>): Promise<SigninCheck> {
+	async function withBrowser(
+		container: string,
+		work: (channel: BrowserChannel) => Promise<SigninCheck>,
+		heldEntry?: HeldEntry,
+	): Promise<BrowserCheck> {
 		let channel: BrowserChannel;
-		try {
-			channel = browser(container);
-		} catch {
-			return { clean: false, reason: "the desktop browser could not be reached" };
+		if (heldEntry !== undefined) {
+			channel = heldEntry.page.channel;
+		} else {
+			try {
+				channel = browser(container);
+			} catch {
+				return { clean: false, reason: "the desktop browser could not be reached", kind: "error" };
+			}
 		}
 		try {
 			const checked = await within(work(channel), 30_000);
-			return checked.kind === "settled" ? checked.value : { clean: false, reason: "the desktop browser did not answer in time" };
+			return checked.kind === "settled"
+				? { ...checked.value, kind: "settled" }
+				: { clean: false, reason: "the desktop browser did not answer in time", kind: "timeout" };
 		} catch (err) {
 			log.warn("desktop browser read failed during a sign-in check", err);
-			return { clean: false, reason: "the desktop browser could not be read" };
+			return { clean: false, reason: "the desktop browser could not be read", kind: "error" };
 		} finally {
-			channel.close();
+			if (heldEntry === undefined) channel.close();
 		}
 	}
 
 	async function clearHold(hold: Hold): Promise<boolean> {
 		await releases.get(hold.child);
+		const entry = held.get(hold.desktop);
+		const heldEntry = entry !== undefined && entry.child === hold.child ? entry : undefined;
+		if (heldEntry !== undefined && heldEntry.page.requestBound.isActive()) {
+			const ended = await withBrowser("", (channel) => endSigninSession(channel, hold.origins, {
+				sessionFor: (targetId) => heldEntry.page.requestBound.sessionFor(targetId),
+			}), heldEntry);
+			if (!ended.clean) {
+				log.warn("browser sign-in session could not be cleared", { desktop: hold.desktop, child: hold.child, reason: ended.reason });
+				if (ended.kind !== "settled" && held.get(hold.desktop) === heldEntry) {
+					heldEntry.page.channel.close();
+					held.delete(hold.desktop);
+					recoveryPending.add(hold.desktop);
+				}
+				return false;
+			}
+			await heldEntry.page.requestBound.release();
+			heldEntry.page.channel.close();
+			held.delete(hold.desktop);
+			recoveryPending.delete(hold.desktop);
+			holdDelete.run(hold.desktop, hold.child);
+			filled.delete(hold.child);
+			log.info("browser sign-in session cleared", { desktop: hold.desktop, child: hold.child, origins: hold.origins.length });
+			return true;
+		}
+		if (heldEntry !== undefined) {
+			heldEntry.page.channel.close();
+			held.delete(hold.desktop);
+		}
 		const container = deps.desktops.get(hold.desktop)?.container ?? "";
 		if (container === "") {
 			log.warn("browser sign-in session could not be cleared", { desktop: hold.desktop, child: hold.child, reason: "desktop has no container" });
@@ -354,6 +408,7 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		}
 		holdDelete.run(hold.desktop, hold.child);
 		filled.delete(hold.child);
+		recoveryPending.delete(hold.desktop);
 		log.info("browser sign-in session cleared", { desktop: hold.desktop, child: hold.child, origins: hold.origins.length });
 		return true;
 	}
@@ -366,16 +421,48 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 			return { ok: false, reason: `captures are off until the page is clear: ${reason}. Ask the operator to take over.` };
 		};
 		if (hold.child !== childConversationId) return refuse("another task's sign-in session is on this desktop");
+		const entry = held.get(desktop);
+		const heldEntry = entry !== undefined && entry.child === childConversationId ? entry : undefined;
+		const heldRefusal = (candidate: HeldEntry | undefined): string | null => {
+			if (candidate === undefined) return "the sign-in lock dropped";
+			if (candidate.blocked !== undefined) {
+				const blocked = candidate.blocked;
+				return blocked.method !== "" && blocked.origin !== candidate.page.requestBound.pinnedOrigin()
+					? `the page tried to leave the signed-in site (${blocked.origin})`
+					: `the sign-in lock shut (${blocked.reason})`;
+			}
+			return candidate.page.requestBound.isActive() ? null : "the sign-in lock dropped";
+		};
+		if (heldEntry !== undefined) {
+			const reason = heldRefusal(heldEntry);
+			if (reason !== null) return refuse(reason);
+		}
 		const values = filled.get(childConversationId);
 		if (values === undefined) return refuse("the filled values are no longer known");
 		await releases.get(childConversationId);
-		const container = deps.desktops.get(desktop)?.container ?? "";
-		if (container === "") return refuse("the desktop browser could not be reached");
-		const checked = await withBrowser(container, (channel) => checkSigninPagesClean(channel, {
-			filled: values,
-			boundTargetId: hold.targetId,
-			boundLoaderId: hold.loaderId,
-		}));
+		let checked: SigninCheck;
+		if (heldEntry !== undefined) {
+			checked = await withBrowser("", (channel) => checkSigninPagesClean(channel, {
+				filled: values,
+				boundTargetId: hold.targetId,
+				boundLoaderId: hold.loaderId,
+				sessionFor: (targetId) => heldEntry.page.requestBound.sessionFor(targetId),
+			}), heldEntry);
+		} else {
+			const container = deps.desktops.get(desktop)?.container ?? "";
+			if (container === "") return refuse("the desktop browser could not be reached");
+			checked = await withBrowser(container, (channel) => checkSigninPagesClean(channel, {
+				filled: values,
+				boundTargetId: hold.targetId,
+				boundLoaderId: hold.loaderId,
+			}));
+		}
+		if (heldEntry !== undefined) {
+			const currentEntry = held.get(desktop);
+			const current = currentEntry !== undefined && currentEntry.child === childConversationId ? currentEntry : undefined;
+			const reason = heldRefusal(current);
+			if (reason !== null) return refuse(reason);
+		}
 		if (!checked.clean) return refuse(checked.reason);
 		log.info("browser capture allowed after sign-in check", { desktop, child: childConversationId });
 		return { ok: true };
@@ -387,9 +474,73 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		await clearHold(hold);
 	}
 
+	function heldBrowser(desktop: string): { channel: BrowserChannel; requestBound: RequestBound } | undefined {
+		const entry = held.get(desktop);
+		return entry === undefined ? undefined : { channel: entry.page.channel, requestBound: entry.page.requestBound };
+	}
+
+	async function recoverFrozenPages(desktop: string): Promise<boolean> {
+		const container = deps.desktops.get(desktop)?.container ?? "";
+		if (container === "") return false;
+		let fresh: BrowserChannel;
+		try {
+			fresh = browser(container);
+		} catch {
+			return false;
+		}
+		try {
+			const closed = await within(closeOtherPages(fresh), 10_000);
+			return closed.kind === "settled" && closed.value.result.clean;
+		} catch {
+			return false;
+		} finally {
+			fresh.close();
+		}
+	}
+
+	async function liftLock(desktop: string): Promise<void> {
+		const entry = held.get(desktop);
+		if (entry === undefined) {
+			if (!recoveryPending.has(desktop)) return;
+			const recovered = await recoverFrozenPages(desktop);
+			if (recovered) {
+				recoveryPending.delete(desktop);
+				log.info("browser sign-in frozen pages closed", { desktop });
+			} else {
+				log.warn("browser sign-in frozen pages could not be closed; the next Take control retries", { desktop });
+			}
+			return;
+		}
+		let lifted = false;
+		try {
+			lifted = await entry.page.requestBound.release({ force: true });
+		} catch (err) {
+			log.warn("browser sign-in lock could not be released", err, { desktop, child: entry.child });
+		}
+		entry.page.channel.close();
+		held.delete(desktop);
+		if (lifted) {
+			recoveryPending.delete(desktop);
+			log.info("browser sign-in lock lifted for operator control", { desktop, child: entry.child });
+			return;
+		}
+		const recovered = await recoverFrozenPages(desktop);
+		if (recovered) {
+			recoveryPending.delete(desktop);
+			log.info("browser sign-in frozen pages closed", { desktop, child: entry.child });
+		} else {
+			recoveryPending.add(desktop);
+			log.warn("browser sign-in frozen pages could not be closed; the next Take control retries", { desktop });
+		}
+	}
+
 	async function claimGuard(desktop: string, holder: LeaseHolder): Promise<void> {
+		if (holder.kind === "operator") {
+			await liftLock(desktop);
+			return;
+		}
 		const hold = holdFor(desktop);
-		if (hold === null || holder.kind === "operator") return;
+		if (hold === null) return;
 		if (holder.kind === "conversation" && holder.id === hold.child) return;
 		if (await clearHold(hold)) return;
 		throw new DesktopLeaseError(`desktop ${desktop} still holds a sign-in session from another task; the operator must clear it`);
@@ -454,12 +605,16 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		const pending = active.get(scope.id);
 		active.delete(scope.id);
 		if (pending !== undefined) {
-			const released = releasePage(pending.page);
-			const child = scope.childConversationId;
-			const tracked = released.finally(() => {
-				if (releases.get(child) === tracked) releases.delete(child);
-			});
-			releases.set(child, tracked);
+			if (isHeldPage(current.desktop, pending.page)) {
+				pending.page.requestBound.setBound({});
+			} else {
+				const released = releasePage(pending.page);
+				const child = scope.childConversationId;
+				const tracked = released.finally(() => {
+					if (releases.get(child) === tracked) releases.delete(child);
+				});
+				releases.set(child, tracked);
+			}
 		}
 		log.info("browser sign-in request settled", { request: scope.id, outcome: state });
 		return result;
@@ -475,10 +630,26 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		}
 		const owner = authority(childConversationId, parentConversationId, desktop);
 		if (owner === null) return { requestId, outcome: "handover", reason: "the desktop or chat is no longer available" };
+		const heldEntry = held.get(desktop);
+		if (heldEntry !== undefined && heldEntry.child !== childConversationId) {
+			const reason = "another task's sign-in session is on this desktop";
+			insert.run(requestId, parentConversationId, childConversationId, desktop, owner.container, owner.bootGen,
+				"", "", "", "", "", "", "", "", "[]", "[]", "handover",
+				reason, deps.now().toISOString());
+			log.warn("browser sign-in request handed over", { request: requestId, reason });
+			return { requestId, outcome: "handover", reason };
+		}
 		let takeover: TakeoverEvent | undefined;
 		const review = await (deps.connect ?? connectAndReviewSigninPage)(owner.container, {
-			onTakeover(event) { takeover = event; },
+			onTakeover(event) {
+				takeover = event;
+				const current = held.get(desktop);
+				if (current !== undefined && current.child === childConversationId && current.blocked === undefined) {
+					current.blocked = event;
+				}
+			},
 			...(signal === undefined ? {} : { signal }),
+			...(heldEntry === undefined ? {} : { held: { channel: heldEntry.page.channel, requestBound: heldEntry.page.requestBound } }),
 		});
 		if (review.kind !== "ready") {
 			insert.run(requestId, parentConversationId, childConversationId, desktop, owner.container, owner.bootGen,
@@ -492,7 +663,7 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		try {
 			loginItems = await deps.pass.listLogins();
 		} catch {
-			await releasePage(page);
+			if (!isHeldPage(desktop, page)) await releasePage(page);
 			insert.run(requestId, parentConversationId, childConversationId, desktop, owner.container, owner.bootGen,
 				page.targetId, page.sessionId, page.frameId, page.loaderId, page.documentUrl, page.binding.actionUrl,
 				page.binding.usernameField, page.binding.passwordField, "[]",
@@ -501,7 +672,7 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		}
 		const candidates = listCandidates(loginItems, page.documentUrl);
 		if (!requestBoundActive(page, takeover)) {
-			await releasePage(page);
+			if (!isHeldPage(desktop, page)) await releasePage(page);
 			insert.run(requestId, parentConversationId, childConversationId, desktop, owner.container, owner.bootGen,
 				page.targetId, page.sessionId, page.frameId, page.loaderId, page.documentUrl, page.binding.actionUrl,
 				page.binding.usernameField, page.binding.passwordField, "[]",
@@ -827,6 +998,8 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		captureGate,
 		endTask,
 		claimGuard,
+		heldBrowser,
+		liftLock,
 		attention,
 		updates,
 		getForChild,

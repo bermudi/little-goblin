@@ -446,8 +446,44 @@ export async function connectAndReviewSigninPage(
 		connect?: (container: string) => BrowserChannel;
 		onTakeover?: (event: TakeoverEvent) => void;
 		signal?: AbortSignal;
+		held?: { channel: BrowserChannel; requestBound: RequestBound };
 	} = {},
 ): Promise<BrowserSigninReview> {
+	if (options.held !== undefined) {
+		const { channel, requestBound } = options.held;
+		try {
+			let picked: { sessionId: string; targetId: string } | undefined;
+			let pageCount = 0;
+			const startedAt = performance.now();
+			for (let attempt = 0; attempt < 100 && picked === undefined; attempt += 1) {
+				const remaining = 3_000 - (performance.now() - startedAt);
+				if (remaining <= 0 || options.signal?.aborted === true) {
+					return { kind: "handover", reason: "browser page could not be reviewed" };
+				}
+				const reply = await within(channel.send("Target.getTargets"), remaining, options.signal);
+				if (reply.kind !== "settled") return { kind: "handover", reason: "browser page could not be reviewed" };
+				const targets = targetInfoResult.parse(reply.value).targetInfos
+					.filter((target) => target.type === "page");
+				pageCount = targets.length;
+				if (pageCount > 1) return { kind: "handover", reason: "browser does not have exactly one page" };
+				const target = targets[0];
+				if (target !== undefined) {
+					const sessionId = requestBound.sessionFor(target.targetId);
+					if (sessionId !== undefined) picked = { sessionId, targetId: target.targetId };
+				}
+				if (picked === undefined) await sleep(10, options.signal);
+			}
+			if (picked === undefined) {
+				return {
+					kind: "handover",
+					reason: pageCount === 1 ? "browser page could not be armed" : "browser does not have exactly one page",
+				};
+			}
+			return await inspectSigninPage(channel, picked.sessionId, requestBound, picked.targetId, options.onTakeover);
+		} catch {
+			return { kind: "handover", reason: "browser page could not be reviewed" };
+		}
+	}
 	const channel = (options.connect ?? ((name) => BrowserChannel.connect(name)))(container);
 	const requestBound = armRequestBound(channel, {}, options.onTakeover ?? (() => {}));
 	try {

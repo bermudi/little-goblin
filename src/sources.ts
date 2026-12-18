@@ -42,11 +42,122 @@ export function ensureSourcesSchema(db: Database): void {
 			PRIMARY KEY (kind, key, sha256)
 		)
 	`);
+	db.run(`
+		CREATE TABLE IF NOT EXISTS public_grants (
+			conversation_id TEXT PRIMARY KEY,
+			parent_conversation_id TEXT,
+			brief_sha256 TEXT NOT NULL,
+			brief_seq INTEGER,
+			parent_epoch INTEGER NOT NULL,
+			created_at TEXT NOT NULL,
+			released_at TEXT,
+			admitted_at TEXT,
+			revoked_at TEXT
+		)
+	`);
+	const grantCols = new Set(
+		db.query<{ name: string }, []>("PRAGMA table_info(public_grants)")
+			.all()
+			.map((c) => c.name),
+	);
+	if (!grantCols.has("parent_epoch")) {
+		db.run("ALTER TABLE public_grants ADD COLUMN parent_epoch INTEGER NOT NULL DEFAULT 0");
+	}
+	db.run(`
+		CREATE TRIGGER IF NOT EXISTS public_grants_revoke_on_delete
+		AFTER DELETE ON conversations
+		BEGIN
+			UPDATE public_grants
+			SET revoked_at = COALESCE(revoked_at, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+			WHERE conversation_id = OLD.id OR parent_conversation_id = OLD.id;
+		END
+	`);
+	db.run(`
+		CREATE TRIGGER IF NOT EXISTS public_grants_revoke_on_epoch_change
+		AFTER UPDATE OF epoch ON conversations
+		WHEN NEW.epoch != OLD.epoch
+		BEGIN
+			UPDATE public_grants
+			SET revoked_at = COALESCE(revoked_at, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+			WHERE conversation_id = NEW.id;
+		END
+	`);
+}
+
+export type ConversationAccess =
+	| { kind: "private-action" }
+	| { kind: "private-analysis"; origins: string[] }
+	| {
+		kind: "public";
+		active: boolean;
+		parentConversationId: string | null;
+		briefSha256: string;
+		briefSeq: number | null;
+	};
+
+export interface PublicGrantWriter {
+	insert(input: {
+		conversationId: string;
+		parentConversationId: string;
+		brief: string;
+		briefSeq: number;
+		parentEpoch: number;
+		createdAt: string;
+	}): void;
+	release(conversationId: string, at: string): boolean;
+	revoke(conversationId: string, at: string): void;
+}
+
+export function openPublicGrantWriter(db: Database): PublicGrantWriter {
+	ensureSourcesSchema(db);
+	const insertGrant = db.query(
+		`INSERT INTO public_grants (conversation_id, parent_conversation_id, brief_sha256, brief_seq, parent_epoch, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?)`,
+	);
+	const releaseGrant = db.query(
+		`UPDATE public_grants SET released_at = ?
+		 WHERE conversation_id = ? AND released_at IS NULL AND revoked_at IS NULL AND brief_seq IS NOT NULL
+		 AND parent_epoch = (SELECT epoch FROM conversations WHERE id = public_grants.parent_conversation_id)`,
+	);
+	const revokeGrant = db.query(
+		"UPDATE public_grants SET revoked_at = COALESCE(revoked_at, ?) WHERE conversation_id = ?",
+	);
+	return {
+		insert(input) {
+			const digest = sha256(input.brief);
+			insertGrant.run(
+				input.conversationId,
+				input.parentConversationId,
+				digest,
+				input.briefSeq,
+				input.parentEpoch,
+				input.createdAt,
+			);
+			log.info("public grant inserted", {
+				conversation: input.conversationId,
+				parent: input.parentConversationId,
+				briefSha256: digest.slice(0, 12),
+				briefSeq: input.briefSeq,
+			});
+		},
+		release(conversationId, at) {
+			const result = releaseGrant.run(at, conversationId);
+			const released = result.changes === 1;
+			log.info("public grant release attempted", { conversation: conversationId, released });
+			return released;
+		},
+		revoke(conversationId, at) {
+			revokeGrant.run(at, conversationId);
+			log.info("public grant revoked", { conversation: conversationId });
+		},
+	};
 }
 
 export interface SourceStore {
 	isMarked(conversationId: string): boolean;
 	originsOf(conversationId: string): string[];
+	accessOf(conversationId: string): ConversationAccess;
+	admitPublic(conversationId: string, seq: number): boolean;
 	markConversation(conversationId: string, origins: readonly string[]): void;
 	recordWrite(
 		kind: SourceKind,
@@ -117,6 +228,22 @@ export function openSources(db: Database): SourceStore {
 		{ sources_tracked: number; outside_mark_seq: number | null },
 		[string]
 	>("SELECT sources_tracked, outside_mark_seq FROM conversations WHERE id = ?");
+	const grantRow = db.query<
+		{
+			parent_conversation_id: string | null;
+			brief_sha256: string;
+			brief_seq: number | null;
+			revoked_at: string | null;
+		},
+		[string]
+	>(
+		"SELECT parent_conversation_id, brief_sha256, brief_seq, revoked_at FROM public_grants WHERE conversation_id = ?",
+	);
+	const admitGrant = db.query(
+		`UPDATE public_grants SET admitted_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+		 WHERE conversation_id = ? AND brief_seq = ? AND released_at IS NOT NULL
+		 AND admitted_at IS NULL AND revoked_at IS NULL`,
+	);
 
 	return {
 		isMarked(conversationId) {
@@ -127,6 +254,38 @@ export function openSources(db: Database): SourceStore {
 			const row = getOrigins.get(conversationId);
 			if (row === null || row === undefined || row.outside_mark_origins === null) return [];
 			return originArray.parse(JSON.parse(row.outside_mark_origins));
+		},
+		accessOf(conversationId) {
+			const grant = grantRow.get(conversationId);
+			if (grant !== null && grant !== undefined) {
+				return {
+					kind: "public",
+					active: grant.revoked_at === null,
+					parentConversationId: grant.parent_conversation_id,
+					briefSha256: grant.brief_sha256,
+					briefSeq: grant.brief_seq,
+				};
+			}
+			const row = getMark.get(conversationId);
+			if (row !== null && row !== undefined && row.outside_mark_seq !== null) {
+				const originsRow = getOrigins.get(conversationId);
+				const origins =
+					originsRow === null || originsRow === undefined || originsRow.outside_mark_origins === null
+						? []
+						: originArray.parse(JSON.parse(originsRow.outside_mark_origins));
+				return { kind: "private-analysis", origins };
+			}
+			return { kind: "private-action" };
+		},
+		admitPublic(conversationId, seq) {
+			const result = admitGrant.run(conversationId, seq);
+			const admitted = result.changes === 1;
+			log.info("public grant admission attempted", {
+				conversation: conversationId,
+				briefSeq: seq,
+				admitted,
+			});
+			return admitted;
 		},
 		markConversation(conversationId, origins) {
 			const markRow = getMark.get(conversationId);

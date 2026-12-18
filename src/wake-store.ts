@@ -14,6 +14,7 @@ import type { Database } from "bun:sqlite";
 import { z } from "zod";
 import { handoverWorkSchema } from "./handover-message.ts";
 import { log } from "./log.ts";
+import { openSources } from "./sources.ts";
 import type { JournalStatus } from "./turn-journal.ts";
 import { makeAppRollDestination } from "./conversation-app-rolling.ts";
 
@@ -246,6 +247,7 @@ export function sweepConversationWakes(
 
 export function openWakeStore(db: Database): WakeStore {
 	ensureWakeSchema(db);
+	const sources = openSources(db);
 	const appRollDestination = makeAppRollDestination(db);
 
 	const qEventByKey = db.query<z.infer<typeof eventIdentitySchema>, [string]>(
@@ -301,13 +303,11 @@ export function openWakeStore(db: Database): WakeStore {
 		"UPDATE wake_deliveries SET run_id = ?, next_attempt_at = NULL WHERE wake_id = ? AND state = 'claimed'",
 	);
 	const qSettle = db.prepare(
-		"UPDATE wake_deliveries SET state = ?, settled_at = ?, last_error = COALESCE(?, last_error) WHERE wake_id = ? AND state = 'claimed'",
+		"UPDATE wake_deliveries SET state = ?, settled_at = ?, next_attempt_at = NULL, last_error = COALESCE(?, last_error) WHERE wake_id = ? AND state = 'claimed'",
 	);
-	// The orphan claim satisfies the terminal-state CHECK (history_seq
-	// NOT NULL) without inventing a history reference: -1 marks a
-	// trigger that was never appended anywhere.
-	const qClaimOrphan = db.prepare(
-		"UPDATE wake_deliveries SET state = 'claimed', history_seq = -1, claimed_at = ?, claim_epoch = NULL WHERE wake_id = ? AND state = 'pending'",
+	const qFailBeforeAppend = db.prepare(
+		`UPDATE wake_deliveries SET state = 'failed', history_seq = -1, claimed_at = ?, claim_epoch = NULL,
+		 settled_at = ?, last_error = ? WHERE wake_id = ? AND state = 'pending'`,
 	);
 	const qNoteFailure = db.prepare(
 		"UPDATE wake_deliveries SET attempts = attempts + 1, last_error = ?, next_attempt_at = ? WHERE wake_id = ? AND state = 'claimed'",
@@ -350,6 +350,12 @@ export function openWakeStore(db: Database): WakeStore {
 		const rec = store.get(wakeId);
 		if (rec === null) throw new Error(`wake ${wakeId} not found`);
 		return rec;
+	}
+
+	function failBeforeAppend(wakeId: number, now: string, error: string): void {
+		if (qFailBeforeAppend.run(now, now, error, wakeId).changes !== 1) {
+			throw new Error(`wake ${wakeId} failure before append raced`);
+		}
 	}
 
 	const store: WakeStore = {
@@ -466,6 +472,11 @@ export function openWakeStore(db: Database): WakeStore {
 					qMoveEvents.run(destination, wakeId);
 					rec = requireWake(wakeId);
 				}
+				if (sources.accessOf(rec.conversationId).kind === "public") {
+					failBeforeAppend(wakeId, now, "a public lookup takes no wake input");
+					log.warn("public lookup refused wake", { wake: wakeId, conversation: rec.conversationId });
+					return requireWake(wakeId);
+				}
 				append({ id: rec.messageId, text: rec.text, conversationId: rec.conversationId });
 				// The stamp is the durable history reference: verify the
 				// append actually landed this trigger, don't trust it.
@@ -547,10 +558,7 @@ export function openWakeStore(db: Database): WakeStore {
 				if (rec.state !== "pending") {
 					throw new Error(`wake ${wakeId} cannot fail as orphan from state ${rec.state}`);
 				}
-				const claimed = qClaimOrphan.run(now, wakeId);
-				if (claimed.changes !== 1) throw new Error(`wake ${wakeId} orphan claim raced`);
-				const settled = qSettle.run("failed", now, error, wakeId);
-				if (settled.changes !== 1) throw new Error(`wake ${wakeId} orphan settle raced`);
+				failBeforeAppend(wakeId, now, error);
 			})();
 			log.error("wake orphan failed", undefined, { wake: wakeId, error });
 		},
@@ -644,7 +652,7 @@ export function openWakeStore(db: Database): WakeStore {
 						plan.toFail.push(rec);
 						continue;
 					}
-					if (rec.claimEpoch === null || rec.claimEpoch !== conv.epoch) {
+					if (rec.claimEpoch === null || rec.claimEpoch !== conv.epoch || sources.accessOf(rec.conversationId).kind === "public") {
 						plan.toFail.push(rec);
 					} else if (rec.nextAttemptAt !== null && rec.nextAttemptAt > now) {
 						plan.waitingBackoff.push(rec);

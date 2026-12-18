@@ -10,7 +10,7 @@ import type { CacheObservation } from "../cache-observation.ts";
 import type { Conversation } from "../conversation-read.ts";
 import type { ConversationStore } from "../conversation.ts";
 import { conversationWorkdir } from "../conversation-workdir.ts";
-import { agentChildSystemPrompt, agentTypeUncapped } from "../agent-types.ts";
+import { agentChildSystemPrompt, agentTypeUncapped, publicChildSystemPrompt } from "../agent-types.ts";
 import { paths } from "../home-layout.ts";
 import type { NoteStore } from "../notes.ts";
 import { codexContextWindow } from "./codex/models.ts";
@@ -212,8 +212,10 @@ export function makeStepBuilder(
 			// A native-subagent child's prompt is its agent type's body,
 			// frozen through the same snapshot seam as every conversation
 			// (agent-types.ts); everything else builds the goblin prompt.
-			const prompt =
-				conv.agentType !== null
+			const isPublic = sources.accessOf(conv.id).kind === "public";
+			const prompt = isPublic
+				? publicChildSystemPrompt(promptStore, conv)
+				: conv.agentType !== null
 					? agentChildSystemPrompt(promptStore, conv, paths.agentTypes(), undefined, sources)
 					: systemPromptFor(
 							promptStore,
@@ -224,7 +226,7 @@ export function makeStepBuilder(
 							sources,
 						);
 			const frozenToolsJson = store.promptSnapshot(conv.id)?.toolsJson ?? null;
-			const uncapped = agentTypeUncapped(conv, paths.agentTypes());
+			const uncapped = isPublic ? false : agentTypeUncapped(conv, paths.agentTypes());
 			log.info("model step", {
 				conversation: conv.id,
 				model: modelRef,

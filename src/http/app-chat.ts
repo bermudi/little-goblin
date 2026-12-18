@@ -15,6 +15,7 @@ import type { ModelSettings } from "../conversation-settings.ts";
 import { hasUsableSkill } from "../agent/skills.ts";
 import { speechContent } from "../agent/tts.ts";
 import { log } from "../log.ts";
+import { openSources } from "../sources.ts";
 import { hasInlineParts, proseOf } from "../inline-parts.ts";
 import { NOTE_PART } from '../notes.ts';
 import type { Note } from '../notes.ts';
@@ -412,6 +413,13 @@ export async function handleChatRoute(
 		const logTarget = rolling ? { rolling: true } : { conversation: convId, ...(mainBotId === null ? {} : { bot: mainBotId }) };
 		if (!rolling && conv === null) {
 			return Response.json({ error: "no such conversation" }, { status: 404, headers: NO_STORE });
+		}
+		if (conv !== null && openSources(store.db).accessOf(conv.id).kind === "public") {
+			log.info("app chat refused for a public conversation", { conversation: conv.id });
+			return Response.json(
+				{ error: "a public lookup takes no chat input" },
+				{ status: 409, headers: NO_STORE },
+			);
 		}
 		if (!runtime.accepting()) {
 			return Response.json(

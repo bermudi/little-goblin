@@ -99,6 +99,8 @@ import { buildModelView, type ViewContext } from "./turn/view.ts";
 import type { TurnJournal } from "./turn-journal.ts";
 import type { WindowCapture } from "./window-capture.ts";
 import { openSources } from "./sources.ts";
+import { checkPublicAdmission, PublicInputError, publicModelEntries } from "./public-input.ts";
+import { replyFromWire } from "./turn/unlanded-progress.ts";
 import type { SourceStore } from "./sources.ts";
 import type { openActionRequests } from "./action-requests.ts";
 import { channelOf } from "./conversation-address.ts";
@@ -199,6 +201,7 @@ type ViewOptions = Parameters<typeof buildModelView>[1];
 interface AttemptView {
 	ctx: ViewContext;
 	options: ViewOptions;
+	sanitizedEntries: { seq: number; message: Message }[];
 	messages: Awaited<ReturnType<typeof buildModelView>>;
 	claudeRec: ClaudeSessionRecord | null;
 	sentSeqMax: number | null;
@@ -394,12 +397,26 @@ export class Runtime {
 
 	submit(conv: Conversation, message: Message, sink: TurnSink): boolean {
 		this.getMount();
+		if (this.sources.accessOf(conv.id).kind === "public") {
+			throw new Error(`public conversation ${conv.id} accepts only its approved brief`);
+		}
 		const seqs = this.deps.store.append(conv.id, [message]);
 		return this.admit(conv, message, sink, seqs[0]!);
 	}
 
 	submitPersisted(conv: Conversation, message: Message, sink: TurnSink, seq: number): boolean {
 		this.getMount();
+		const access = this.sources.accessOf(conv.id);
+		if (access.kind === "public") {
+			try {
+				checkPublicAdmission(this.deps.store.modelEntries(conv.id), access, seq, message.id);
+			} catch {
+				throw new Error(`public conversation ${conv.id} accepts only its approved brief`);
+			}
+			if (!this.sources.admitPublic(conv.id, seq)) {
+				throw new Error(`public conversation ${conv.id} accepts only its approved brief`);
+			}
+		}
 		return this.admit(conv, message, sink, seq);
 	}
 
@@ -410,6 +427,9 @@ export class Runtime {
 		sink: TurnSink,
 	): string {
 		this.getMount();
+		if (this.sources.accessOf(conv.id).kind === "public") {
+			throw new Error(`public conversation ${conv.id} accepts only its approved brief`);
+		}
 		if (!this.busy(conv.id)) throw new Error(`cannot queue pending input on idle conversation ${conv.id}`);
 		const row = this.pendingInputs.add(conv.id, message, mode);
 		this.lanes.enqueue(conv.id, {
@@ -690,6 +710,9 @@ export class Runtime {
 		activeFloor?: number,
 		focus?: string,
 	): Promise<CompactionOutcome> {
+		if (this.sources.accessOf(conv.id).kind === "public") {
+			return { kind: "noop", reason: "public lookups cannot be compacted" };
+		}
 		const outcome = await runCompactJob(conv, reason, activeFloor, focus, {
 			store: this.deps.store,
 			compaction: this.deps.compaction,
@@ -886,6 +909,9 @@ export class Runtime {
 		signal: AbortSignal,
 		epoch: number,
 	): Promise<{ prior: RecallContext[]; current: RecallContext | null }> {
+		if (this.sources.accessOf(conv.id).kind === "public") {
+			return { prior: [], current: null };
+		}
 		return recallMemory({
 			conv,
 			anchorSeq,
@@ -989,6 +1015,22 @@ export class Runtime {
 		} catch (err) {
 			const fault = a.record.journalFault.current;
 			if (fault !== undefined) return await journalFaultRail(a, fault);
+			if (err instanceof PublicInputError) {
+				a.controller.abort();
+				log.error("public input refused — turn failed closed", err, { conversation: convId });
+				a.announcePreRunFailure(err);
+				a.record.recordUnlandedProgress(
+					{ kind: "failed", failure: err.message },
+					await replyFromWire(a.live.chunks),
+				);
+				a.record.stampRun("error", "failed");
+				await a.notifyAll({
+					kind: "error",
+					message: err.message,
+					modelCalls: a.state.snapshot().modelCalls,
+				});
+				return { kind: "done" };
+			}
 			if (err instanceof FencedError || a.controller.signal.aborted) return await fencedRail(a, err);
 			if (err instanceof ContextOverflowError) return await overflowRail(a, err);
 			return await errorRail(a, err);
@@ -1057,7 +1099,11 @@ export class Runtime {
 			);
 			if (admitted.kind === "admitted" && recovery === undefined) {
 				const { anchorSeq, entries, ownedInputSeqs } = admitted.snapshot;
-				if (anchorSeq !== null && ownedInputSeqs.includes(anchorSeq)) {
+				if (
+					anchorSeq !== null &&
+					ownedInputSeqs.includes(anchorSeq) &&
+					this.sources.accessOf(convId).kind !== "public"
+				) {
 					const anchor = entries.findLast((entry) => entry.seq === anchorSeq && entry.message.role === "user");
 					if (anchor !== undefined) anchor.message = store.chatNotePins.capture(convId, anchor.seq, anchor.message);
 				}
@@ -1396,6 +1442,7 @@ export class Runtime {
 		info: { projectedInputTokens: number | null; stepNumber: number },
 	): PreemptArm | null {
 		const { convId } = a;
+		if (this.sources.accessOf(convId).kind === "public") return null;
 		const { store } = this.deps;
 		const previousFold = store.getCompaction(convId);
 		const arm = preemptArm({
@@ -1428,6 +1475,12 @@ export class Runtime {
 		const { step, tools } = seams;
 		const { entries } = snapshot;
 		const compaction = this.deps.store.getCompaction(convId);
+		const access = this.sources.accessOf(convId);
+		if (access.kind === "public" && compaction !== null) {
+			throw new PublicInputError("public conversation has compacted history");
+		}
+		const guardedEntries =
+			access.kind === "public" ? publicModelEntries(entries, access) : entries;
 		const ctx: ViewContext = {
 			convId,
 			modelRef: stepModelRef(step),
@@ -1471,8 +1524,8 @@ export class Runtime {
 				: null;
 		const viewEntries =
 			claudeRec === null
-				? entries
-				: entries.filter((e) => e.seq > claudeRec.seenSeq && e.seq !== claudeRec.replySeq);
+				? guardedEntries
+				: guardedEntries.filter((e) => e.seq > claudeRec.seenSeq && e.seq !== claudeRec.replySeq);
 		const sentSeqMax =
 			viewEntries.length === 0 ? null : Math.max(...viewEntries.map((e) => e.seq));
 		const options: ViewOptions = {
@@ -1489,6 +1542,7 @@ export class Runtime {
 		return {
 			ctx,
 			options,
+			sanitizedEntries: guardedEntries,
 			messages,
 			claudeRec,
 			sentSeqMax,
@@ -1510,7 +1564,7 @@ export class Runtime {
 							headUuid: claudeRec.headUuid,
 						},
 						fullPrompt: () =>
-							buildModelView(view.ctx, { ...view.options, entries: a.snapshot.entries }),
+							buildModelView(view.ctx, { ...view.options, entries: view.sanitizedEntries }),
 					}
 				: {}),
 			onDrop: () => {

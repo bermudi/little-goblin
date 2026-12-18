@@ -274,7 +274,7 @@ export function makeWakeDispatcher(deps: WakeDispatcherDeps): WakeDispatcher {
 				]);
 			},
 		);
-		submitGuarded(claimed);
+		if (claimed.state === "claimed") submitGuarded(claimed);
 	}
 
 	// The durable fail-closed write plus its process-local fence, shared

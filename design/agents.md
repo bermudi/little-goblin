@@ -71,6 +71,15 @@ model catalog**.
   child is the parent's concern, and only the settlement notice reaches
   the parent (operator, 2026-11-24, #933).
 
+### Public child
+
+A [public child](../GLOSSARY.md#public-child) is an agent child with a
+fixed prompt and only public search and fetch. Trusted server code starts
+it for one brief the operator approved; the `agent` tool cannot. Its
+access comes from a stored [public grant](../GLOSSARY.md#public-grant),
+not from a type name. See
+[access contexts in code](decisions/rule-of-two.md#access-contexts-in-code-1105-shared-access-layer).
+
 ### Agent types
 
 An agent type is a markdown file: `$GOBLIN_HOME/agents/<name>.md`.

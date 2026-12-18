@@ -1,6 +1,6 @@
 # Code enforces the Rule of Two
 
-**Status:** Decided by the operator, 2026-12-01 ([rulings][rulings]); build rulings 2026-12-02, 2026-12-12 and 2026-12-13 ([build rulings][build-rulings], [sign-off][signoff]). Not shipped.
+**Status:** Decided by the operator, 2026-12-01 ([rulings][rulings]); build rulings 2026-12-02, 2026-12-12 and 2026-12-13 ([build rulings][build-rulings], [sign-off][signoff]); access contexts 2026-12-15 (#1105). Not shipped.
 
 ## Context
 
@@ -67,6 +67,52 @@ cross that wall safely just because it is short. The split's detailed
 design is a separate deep-dive issue (#1105). The first approval system
 binds an exact action request, not the agent or chat that proposed it,
 so the split can come in without a rebuild.
+
+### Access contexts ([#1105](https://github.com/bermudi/little-goblin/issues/1105), operator, 2026-12-15)
+
+The operator decided on 2026-12-15: separate work by access across all
+of Goblin, keep one general agent loop, and build no army of specialist
+agents. Work leaves a private context for public use only when the
+operator approves the exact public brief.
+
+Keep one chat and one agent loop. Give each model context only the access
+its work needs. A skill describes how to do the work. Its name, the
+agent type and the model's choice of tools grant no authority. These are
+upper bounds on access, and a context can have less.
+
+| Context | May see | May do on its own |
+|---|---|---|
+| Private analysis | Private data and outside content | Read, reason and answer the operator in the same chat |
+| Public work | The approved brief and public results | Use the granted public services: search and public page retrieval |
+| Private action | Private data, operator instructions and checked values | Use explicitly granted actions within their existing limits |
+
+Apply the same rule to a child, a bot, a scheduled run and a wake. Check
+what each operation can read, send or change, including nested calls and
+redirects. Public work has no access to the host, private networks,
+signed-in sessions or operator history. A signed-in browser can see
+private data and outside content together. Its clicks and submissions
+still need their own checks. Mail and spending keep their approvals.
+
+**One chat can contain work from several contexts.** A context that has
+seen private data cannot become public by turning off memory. One that
+has read outside prose cannot regain autonomous action authority by
+summarizing it. Start a separate context when different access is needed.
+Keep the [prompt prefix stable](../../DESIGN.md#cache-stability) in each
+and [check authority at execution](../../DESIGN.md#authority-at-action-time).
+
+**The handoff matters in both directions.** For a screenshot of a paper,
+the operator could release the paper title alone. Public work could then
+search, follow links and compare sources without receiving the screenshot
+or private chat. Its cited answer can go to private analysis. The acting
+context gets only checked values or references to text it cannot read.
+A well-formed URL or email address alone never authorizes a destination.
+The same limits apply to follow-ups, saved results, recalls and retries.
+
+**What may leave a private context** (answers the earlier open
+question): only a brief the operator approved as written. Authorship
+alone proves neither permission to publish nor that quoted material is
+safe, so Goblin never releases text on its own judgment. The approval
+binds the exact brief bytes; a changed brief needs a new approval.
 
 ### What counts
 
@@ -427,6 +473,63 @@ have at most five pending requests. Scripts and `goblin` command calls
 never file. Tools that need a live turn are not approvable. Filing ends
 the turn with a tools-off landing. A follow-up system notice records the
 result, decline or expiry in the owning chat.
+
+### Access contexts in code (#1105 shared access layer)
+
+Code works out a conversation's [access context](../../GLOSSARY.md#access-context)
+(the table above) from stored state for that conversation id, at every
+point of action. An unmarked chat is private action and a
+[marked chat](../../GLOSSARY.md#marked-chat) is private analysis, with
+the same behaviour as before. A [public grant](../../GLOSSARY.md#public-grant)
+row makes a conversation public work and wins over a mark. A revoked
+grant keeps the conversation public and inactive; it never falls back to
+a private context.
+
+The [public child](../../GLOSSARY.md#public-child) is the only public
+context today. Trusted server code starts it with
+`AgentChildren.spawnPublic(parent, brief)`, which takes the brief the
+operator already approved, byte for byte. This build has no
+operator-facing way to call it; the approval card is a separate change.
+Nothing else writes a grant: not the `agent` tool, not an agent type
+file (a file named `public.md` is an ordinary private type), not chat,
+steer, branch, queued work or a notice.
+
+- **Start.** One transaction creates the child, writes the brief, and
+  writes the grant with the brief's SHA-256, its row number and the
+  parent's [epoch](../../GLOSSARY.md#epoch). The child is an ordinary
+  agent child: the same runtime, queue, `agents.maxRunning` cap, journal
+  and stop.
+- **One brief, one run.** A queued child is released only while its
+  parent's epoch is unchanged, so a stop or reset of the parent cancels
+  it. The runtime then admits one turn, and only when the stored history
+  is exactly the brief row: one text part whose bytes match the stored
+  hash. Anything else fails closed.
+- **What the model sees.** A fixed built-in prompt and the brief text
+  alone, without the arrival time stamp. Every attempt checks the view
+  again: after the brief, only the child's own replies and tool results
+  may follow. A foreign row, a changed brief or a fold ends the run. No
+  `SOUL.md`, `USER.md`, `AGENTS.md`, skills, memory, parent history,
+  attachments, workspace path, credentials or shell.
+- **No other way in.** The app refuses chat, steer, edit and retry on a
+  public conversation with `409` before it changes anything. The runtime
+  refuses `send`, wake and any other input before it is written.
+- **Tools.** Only an injected public search and fetch pair
+  (`TurnToolsDeps.publicWebTools`), selected by exact name. Normal tools,
+  hosted tools, scripts and Goblin commands never mount. The fence
+  re-reads the grant on every call and refuses any other name, any
+  nested call and any call after revocation.
+- **End.** Settlement and stop revoke the grant. Boot recovery revokes
+  interrupted running grants and can resume eligible queued lookups. Deleting
+  the child or its parent revokes it in the same transaction, for good.
+  The result marks the parent with the child's origins and
+  `public-child:<id>` before the notice is written. The parent then reads
+  the answer in private analysis: it is outside evidence and grants no
+  right to act.
+
+**Not covered yet.** The public search and fetch adapters and the
+operator's approval card are separate changes. Typed answers, text
+handles and a reader for mail, attachments or signed-in pages remain
+open under #1105.
 
 ### Browser on the live desktop
 

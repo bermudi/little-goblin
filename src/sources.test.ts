@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { ensureSourcesSchema, openSources } from "./sources.ts";
+import { ensureSourcesSchema, openPublicGrantWriter, openSources, sha256 } from "./sources.ts";
 
 function database(): Database {
 	const db = new Database(":memory:");
@@ -9,7 +9,8 @@ function database(): Database {
 			id TEXT PRIMARY KEY,
 			outside_mark_seq INTEGER,
 			outside_mark_origins TEXT,
-			sources_tracked INTEGER NOT NULL DEFAULT 0
+			sources_tracked INTEGER NOT NULL DEFAULT 0,
+			epoch INTEGER NOT NULL DEFAULT 0
 		)
 	`);
 	db.run("CREATE TABLE events (conversation_id TEXT, seq INTEGER)");
@@ -117,6 +118,99 @@ describe("source records", () => {
 			expect(sources.historyTrusted("clean", 3)).toBe(true);
 			expect(sources.historyTrusted("clean", 4)).toBe(false);
 			expect(sources.historyTrusted("clean", 5)).toBe(false);
+		} finally {
+			db.close();
+		}
+	});
+
+	test("accessOf derives private-action, private-analysis, and public from durable state", () => {
+		const db = database();
+		try {
+			const sources = openSources(db);
+			const grants = openPublicGrantWriter(db);
+			expect(sources.accessOf("clean")).toEqual({ kind: "private-action" });
+			sources.markConversation("clean", ["mail"]);
+			expect(sources.accessOf("clean")).toEqual({ kind: "private-analysis", origins: ["mail"] });
+			grants.insert({
+				conversationId: "legacy",
+				parentConversationId: "clean",
+				brief: "look up widgets",
+				briefSeq: 7,
+				parentEpoch: 0,
+				createdAt: "2026-01-01T00:00:00.000Z",
+			});
+			expect(sources.accessOf("legacy")).toEqual({
+				kind: "public",
+				active: true,
+				parentConversationId: "clean",
+				briefSha256: sha256("look up widgets"),
+				briefSeq: 7,
+			});
+			sources.markConversation("legacy", ["public-brief"]);
+			expect(sources.accessOf("legacy")).toMatchObject({ kind: "public", active: true });
+			grants.revoke("legacy", "2026-01-01T01:00:00.000Z");
+			expect(sources.accessOf("legacy")).toMatchObject({ kind: "public", active: false });
+		} finally {
+			db.close();
+		}
+	});
+
+	test("deleting the child or its parent revokes the grant permanently", () => {
+		const db = database();
+		try {
+			const sources = openSources(db);
+			const grants = openPublicGrantWriter(db);
+			const at = "2026-01-01T00:00:00.000Z";
+			grants.insert({
+				conversationId: "outside",
+				parentConversationId: "clean",
+				brief: "brief",
+				briefSeq: 1,
+				parentEpoch: 0,
+				createdAt: at,
+			});
+			expect(sources.accessOf("outside")).toMatchObject({ kind: "public", active: true });
+			db.run("DELETE FROM conversations WHERE id = 'outside'");
+			expect(sources.accessOf("outside")).toMatchObject({ kind: "public", active: false });
+			db.run("INSERT INTO conversations(id, sources_tracked) VALUES ('outside', 1)");
+			expect(sources.accessOf("outside")).toMatchObject({ kind: "public", active: false });
+			expect(sources.admitPublic("outside", 1)).toBe(false);
+			expect(grants.release("outside", at)).toBe(false);
+			grants.insert({
+				conversationId: "legacy",
+				parentConversationId: "clean",
+				brief: "brief2",
+				briefSeq: 2,
+				parentEpoch: 0,
+				createdAt: at,
+			});
+			expect(sources.accessOf("legacy")).toMatchObject({ kind: "public", active: true });
+			db.run("DELETE FROM conversations WHERE id = 'clean'");
+			expect(sources.accessOf("legacy")).toMatchObject({ kind: "public", active: false });
+		} finally {
+			db.close();
+		}
+	});
+
+	test("public admission is one released, unrevoked, correctly sequenced claim", () => {
+		const db = database();
+		try {
+			const sources = openSources(db);
+			const grants = openPublicGrantWriter(db);
+			const at = "2026-01-01T00:00:00.000Z";
+			grants.insert({ conversationId: "clean", parentConversationId: "legacy", brief: "b1", briefSeq: 5, parentEpoch: 0, createdAt: at });
+			expect(sources.admitPublic("clean", 5)).toBe(false);
+			expect(grants.release("clean", at)).toBe(true);
+			expect(grants.release("clean", at)).toBe(false);
+			expect(sources.admitPublic("clean", 6)).toBe(false);
+			expect(sources.admitPublic("clean", 5)).toBe(true);
+			expect(sources.admitPublic("clean", 5)).toBe(false);
+			grants.insert({ conversationId: "legacy", parentConversationId: "clean", brief: "b2", briefSeq: 3, parentEpoch: 0, createdAt: at });
+			grants.revoke("legacy", at);
+			expect(grants.release("legacy", at)).toBe(false);
+			expect(sources.admitPublic("legacy", 3)).toBe(false);
+			grants.insert({ conversationId: "outside", parentConversationId: "clean", brief: "b3", briefSeq: 4, parentEpoch: 99, createdAt: at });
+			expect(grants.release("outside", at)).toBe(false);
 		} finally {
 			db.close();
 		}

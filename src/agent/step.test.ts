@@ -19,7 +19,8 @@ import {
 	_resetOpenRouterForTest,
 } from "./models-dev.ts";
 import { openNotes } from "../notes.ts";
-import { openSources } from "../sources.ts";
+import { openPublicGrantWriter, openSources } from "../sources.ts";
+import { PUBLIC_CHILD_PROMPT } from "../agent-types.ts";
 import { openTestStore, useHome } from "../testkit.ts";
 import { _resetCodexModelsForTest, ensureCodexModels } from "./codex/models.ts";
 import { resolveModel } from "./providers.ts";
@@ -265,7 +266,83 @@ describe("step builder tool declarations", () => {
 		_resetModelsDevForTest();
 	});
 
-	test("a codex turn step sends tools as input items", async () => {
+describe("public child prompt", () => {
+	function offlineFetch(): { restore(): void } {
+		const prev = globalThis.fetch;
+		globalThis.fetch = (async (input: unknown) => {
+			if (String(input).startsWith("https://models.dev/")) throw new Error("offline");
+			throw new Error(`unexpected fetch: ${String(input)}`);
+		}) as unknown as typeof fetch;
+		return {
+			restore() {
+				globalThis.fetch = prev;
+				_resetModelsDevForTest();
+				_resetOpenRouterForTest();
+			},
+		};
+	}
+
+	function publicRig() {
+		const dir = useHome();
+		primeModelsDev(dir, { openrouter: { models: {} } });
+		_primeOpenRouterCatalog(new Map());
+		const fx = offlineFetch();
+		const r = rig("openrouter/minimax/minimax-m3.1-flash", { kind: "openrouter", auth: "openrouter" });
+		r.auth.put("openrouter", "fixture-key");
+		mkdirSync(join(dir, "agents"), { recursive: true });
+		writeFileSync(join(dir, "agents", "public.md"), "---\ndescription: operator public\n---\nOPERATOR-PUBLIC-MARKER\n");
+		const child = (grant: boolean) => {
+			const conv = r.store.resolveAgentChild(
+				r.conv,
+				"public",
+				"the brief",
+				{ model: "openrouter/minimax/minimax-m3.1-flash", thinking: "medium" },
+				new Date().toISOString(),
+			);
+			if (grant) {
+				const grants = openPublicGrantWriter(r.store.db);
+				const at = new Date().toISOString();
+				grants.insert({ conversationId: conv.id, parentConversationId: r.conv.id, brief: "the brief", briefSeq: 1, parentEpoch: r.conv.epoch, createdAt: at });
+				grants.release(conv.id, at);
+			}
+			return conv;
+		};
+		return { dir, r, fx, child };
+	}
+
+	test("a public conversation uses the fixed prompt, byte-identical across builds", async () => {
+		const { dir, r, fx, child } = publicRig();
+		try {
+			writeFileSync(join(dir, "USER.md"), "USER-MARKER\n");
+			writeFileSync(join(dir, "AGENTS.md"), "AGENTS-MARKER\n");
+			const pub = child(true);
+			const first = await r.buildStep(pub, {});
+			expect(first.system).toBe(PUBLIC_CHILD_PROMPT);
+			expect(first.system).not.toContain("OPERATOR-PUBLIC-MARKER");
+			expect(first.system).not.toContain("USER-MARKER");
+			expect(first.system).not.toContain("AGENTS-MARKER");
+			const second = await r.buildStep(pub, {});
+			expect(second.system).toBe(first.system);
+		} finally {
+			fx.restore();
+			r.store.close();
+		}
+	});
+
+	test("an ordinary child typed public without a grant gets the operator type body", async () => {
+		const { r, fx, child } = publicRig();
+		try {
+			const kid = child(false);
+			const step = await r.buildStep(kid, {});
+			expect(step.system).toBe("OPERATOR-PUBLIC-MARKER");
+		} finally {
+			fx.restore();
+			r.store.close();
+		}
+	});
+});
+
+test("a codex turn step sends tools as input items", async () => {
 		const dir = useHome();
 		const authFile = writeCodexAuth(dir);
 		const fx = fakeFetch(undefined);

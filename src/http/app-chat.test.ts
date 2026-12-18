@@ -12,7 +12,8 @@ import { setLogFile } from "../log.ts";
 import type { TurnDone } from "../turn/sink.ts";
 import { sdkScript } from "../testkit/turn-script-sdk.ts";
 import { claudeScript } from "../testkit/turn-script-claude.ts";
-import { deferred, sleep, tmpDir, waitUntil } from "../testkit.ts";
+import { deferred, HeadlessSink, sleep, tmpDir, waitUntil } from "../testkit.ts";
+import { openPublicGrantWriter } from "../sources.ts";
 import type { AppChannelDeps } from "./app-shared.ts";
 import type { AppBot, AppRollResponse } from "./app-wire.ts";
 import { APP_TOKEN_NAME, createAndChat, setup } from "./app-testing.ts";
@@ -2317,6 +2318,72 @@ describe("sends racing a delete", () => {
 		} finally {
 			release.resolve();
 			http.stop();
+		}
+	});
+
+	test("a public conversation refuses chat input on send, retry, edit and steer", async () => {
+		const entered = deferred<void>();
+		const gate = deferred<void>();
+		const model = sdkScript();
+		model.script(
+			{ kind: "hold", parts: [{ type: "text", text: "working" }], gate: gate.promise, entered: () => entered.resolve() },
+			{ kind: "reply", parts: [{ type: "text", text: "done" }] },
+		);
+		const { http, call, store, configRef, runtime } = setup({ token: APP_TOKEN_NAME, scriptedModel: model });
+		try {
+			const parent = store.rollApp(configRef.current);
+			const at = new Date().toISOString();
+			const pub = store.resolveAgentChild(parent, "public", "brief text", { model: "zai/m", thinking: "medium" }, at);
+			const seq = store.append(pub.id, [{ id: "brief-1", role: "user", parts: [{ type: "text", text: "brief text" }] }])[0]!;
+			const grants = openPublicGrantWriter(store.db);
+			grants.insert({ conversationId: pub.id, parentConversationId: parent.id, brief: "brief text", briefSeq: seq, parentEpoch: parent.epoch, createdAt: at });
+			grants.release(pub.id, at);
+			const post = (body: Record<string, unknown>) =>
+				call("/api/app/chat", {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify(body),
+				});
+			const unchanged = () => {
+				expect(store.history(pub.id).map((m) => m.id)).toEqual(["brief-1"]);
+				expect(store.get(pub.id)?.epoch).toBe(pub.epoch);
+				expect(runtime.listPending(pub.id)).toEqual([]);
+			};
+			const refusal = { error: "a public lookup takes no chat input" };
+
+			const sent = await post({ conversationId: pub.id, message: { id: "u-1", role: "user", parts: [{ type: "text", text: "hi" }] } });
+			expect(sent.status).toBe(409);
+			expect(await sent.json()).toEqual(refusal);
+			unchanged();
+
+			const retry = await post({ conversationId: pub.id, retry: true });
+			expect(retry.status).toBe(409);
+			expect(await retry.json()).toEqual(refusal);
+			unchanged();
+
+			const edit = await post({
+				conversationId: pub.id,
+				editMessageId: "brief-1",
+				message: { id: "u-edit", role: "user", parts: [{ type: "text", text: "edited" }] },
+			});
+			expect(edit.status).toBe(409);
+			expect(await edit.json()).toEqual(refusal);
+			unchanged();
+
+			const briefMessage = store.history(pub.id)[0]!;
+			runtime.submitPersisted(store.get(pub.id)!, briefMessage, new HeadlessSink(), seq);
+			await entered.promise;
+			const steered = await post({ conversationId: pub.id, message: { id: "u-2", role: "user", parts: [{ type: "text", text: "steer" }] } });
+			expect(steered.status).toBe(409);
+			expect(await steered.json()).toEqual(refusal);
+			unchanged();
+			gate.resolve();
+			await waitUntil(() => !runtime.busy(pub.id), "public turn drains");
+		} finally {
+			gate.resolve();
+			http.stop();
+			await runtime.shutdown();
+			store.close();
 		}
 	});
 });

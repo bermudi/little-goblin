@@ -4,13 +4,15 @@
 // recovery. The model provider is faked; nothing else is.
 
 import { describe, expect, test } from "bun:test";
-import { COMPUTER_AGENT_TYPE, GENERAL_AGENT_TYPE } from "./agent-types.ts";
+import { COMPUTER_AGENT_TYPE, GENERAL_AGENT_TYPE, PUBLIC_CHILD_TYPE } from "./agent-types.ts";
+import { z } from "zod";
+import { defineTool, type Tools } from "./tool.ts";
 import { startAgentChildren, type AgentChildren, type AgentChild } from "./agent-children.ts";
 import { DesktopError, type Desktops } from "./desktops.ts";
 import { BoundaryError } from "./boundary-error.ts";
 import { holderId, type DesktopRow, type LeaseHolder } from "./desktops-store.ts";
 import { openStore } from "./conversation.ts";
-import { Runtime } from "./runtime.ts";
+import { Runtime, userMessage } from "./runtime.ts";
 import { tmpDb, useHome, waitUntil } from "./testkit.ts";
 import { sdkScript } from "./testkit/turn-script-sdk.ts";
 import { claudeScript } from "./testkit/turn-script-claude.ts";
@@ -20,7 +22,9 @@ import { makeWakeDispatcher } from "./wake-dispatcher.ts";
 import { openWakeStore, type DevelopmentInput } from "./wake-store.ts";
 import { openTurnJournal } from "./turn-journal.ts";
 import type { Config } from "./config-schema.ts";
-import { openSources } from "./sources.ts";
+import { openPublicGrantWriter, openSources } from "./sources.ts";
+import type { Message } from "./message.ts";
+import { CONTEXT_PART, contextPartDataSchema, contextText } from "./message-context.ts";
 
 const adapters = [sdkScript, claudeScript] as const;
 const engineName = (make: (typeof adapters)[number]) =>
@@ -134,12 +138,17 @@ interface Rig {
 	recorded: DevelopmentInput[];
 	events: string[];
 	queue: ScriptCall[][];
+	model: ScriptedModel;
 }
 
 function createRig(opts: {
 	maxRunning?: number;
 	desktops?: Desktops | null;
 	beforeLeaseRelease?: (child: string, desktop: string) => Promise<void>;
+	onRecord?: (input: DevelopmentInput) => void;
+	makeTools?: () => Tools;
+	fallbacks?: string[];
+	onBuildStep?: () => void;
 }, make: (typeof adapters)[number]): Rig {
 	useHome("goblin-agent-children-");
 	const store = openStore(tmpDb("goblin-agent-children-"));
@@ -153,17 +162,20 @@ function createRig(opts: {
 	// when that Runtime asks to build the next child turn's step.
 	const queue: ScriptCall[][] = [];
 	const model = make();
+	const fallbacks = opts.fallbacks;
 	const runtime = new Runtime({
 		engines: model.engines,
 		store,
+		...(fallbacks !== undefined ? { modelFallbacks: () => fallbacks } : {}),
 		buildStep: () => {
 			const next = queue.shift();
 			if (next === undefined) throw new Error("test rig: no scripted model left");
+			opts.onBuildStep?.();
 			model.script(...next);
 			return model.step();
 		},
 	});
-	runtime.mount({ makeTools: () => ({}) });
+	runtime.mount({ makeTools: opts.makeTools ?? (() => ({})) });
 	const recorded: DevelopmentInput[] = [];
 	const events: string[] = [];
 	const quiet: TurnSink = {
@@ -179,6 +191,7 @@ function createRig(opts: {
 		record: (input) => {
 			events.push("record");
 			recorded.push(input);
+			opts.onRecord?.(input);
 			return { eventId: recorded.length, wakeId: 0, created: true };
 		},
 		bell: () => quiet,
@@ -187,7 +200,7 @@ function createRig(opts: {
 		...(opts.desktops !== undefined ? { desktops: () => opts.desktops ?? null } : {}),
 		...(opts.beforeLeaseRelease !== undefined ? { beforeLeaseRelease: opts.beforeLeaseRelease } : {}),
 	});
-	return { store, parent, runtime, engine, recorded, events, queue };
+	return { store, parent, runtime, engine, recorded, events, queue, model };
 }
 
 const spawn = (r: Rig, task: string) =>
@@ -198,6 +211,23 @@ describe(`agent children engine — ${engineName(make)}`, () => {
 	const rig = (opts: Parameters<typeof createRig>[0] = {}) => createRig(opts, make);
 	const reply = (text: string) => createReply(text);
 	const gated = (text: string) => createGate(text);
+	const quietSink: TurnSink = {
+		delivery: "headless",
+		onTextDelta() {},
+		onReasoningDelta() {},
+		onToolCall() {},
+		onDone() {},
+	};
+	const briefEntry = (r: Rig, id: string) => {
+		const access = openSources(r.store.db).accessOf(id);
+		if (access.kind !== "public") throw new Error(`conversation ${id} is not public`);
+		const entry = r.store.historyEntries(id).find((e) => e.seq === access.briefSeq);
+		if (entry === undefined) throw new Error(`brief entry missing for ${id}`);
+		return { access, entry };
+	};
+	const userTexts = (r: Rig, id: string) =>
+		r.store.history(id).filter((m) => m.role === "user")
+			.map((m) => m.parts.flatMap((p) => (p.type === "text" ? [String(p.text)] : [])).join(""));
 	test("spawn titles the child from the task's first line and caps it at 60 characters", async () => {
 		const r = rig();
 		r.queue.push(reply("done"), reply("done"));
@@ -628,6 +658,530 @@ describe(`agent children engine — ${engineName(make)}`, () => {
 		expect(fake.rows.get("desk")!.leaseKind).toBeNull();
 		gate.release();
 		await r.runtime.shutdown();
+	});
+
+	test("spawnPublic runs one brief, revokes at settlement, and marks the parent before waking it", async () => {
+		let rigRef: Rig | null = null;
+		let parentOriginsAtRecord: string[] = [];
+		const r = rig({
+			onRecord: () => {
+				parentOriginsAtRecord = openSources(rigRef!.store.db).originsOf(rigRef!.parent.id);
+			},
+		});
+		rigRef = r;
+		openSources(r.store.db).markConversation(r.parent.id, ["fetch"]);
+		const gate = gated("PUBLIC RESULT");
+		r.queue.push(gate.calls);
+		const brief = "look up the price of widgets";
+		const { child, queued } = await r.engine.spawnPublic(r.parent, brief);
+		expect(queued).toBe(false);
+		expect(child.type).toBe(PUBLIC_CHILD_TYPE);
+		const sources = openSources(r.store.db);
+		expect(sources.accessOf(child.conversationId)).toMatchObject({
+			kind: "public",
+			active: true,
+			parentConversationId: r.parent.id,
+		});
+		expect(userTexts(r, child.conversationId)).toEqual([brief]);
+		expect(sources.originsOf(child.conversationId)).toContain("public-brief");
+		expect(sources.originsOf(child.conversationId)).toContain("fetch");
+		gate.release();
+		const settlement = await r.engine.awaitSettlement(child.conversationId);
+		expect(settlement.child.status).toBe("done");
+		expect(settlement.result).toBe("PUBLIC RESULT");
+		expect(openSources(r.store.db).accessOf(child.conversationId)).toMatchObject({
+			kind: "public",
+			active: false,
+		});
+		expect(parentOriginsAtRecord).toContain(`public-child:${child.conversationId}`);
+		expect(parentOriginsAtRecord).toContain("public-brief");
+		expect(parentOriginsAtRecord).toContain("fetch");
+		expect(r.recorded).toHaveLength(1);
+		const wake = r.recorded[0]!;
+		expect(wake.text).toContain("[agent: public · done]");
+		expect(wake.text).not.toContain("send verb");
+		expect(wake.text).toContain("PUBLIC RESULT");
+		expect(wake.facts).toMatchObject({ access: "public" });
+	});
+
+	test("a queued public child is not released until its slot frees, then runs once", async () => {
+		const r = rig({ maxRunning: 1 });
+		const gate = gated("A DONE");
+		r.queue.push(gate.calls, reply("PUBLIC DONE"));
+		const a = await spawn(r, "a");
+		const { child, queued } = await r.engine.spawnPublic(r.parent, "public brief");
+		expect(queued).toBe(true);
+		expect(child.status).toBe("queued");
+		const row = r.store.db
+			.query<{ released_at: string | null }, [string]>("SELECT released_at FROM public_grants WHERE conversation_id = ?")
+			.get(child.conversationId)!;
+		expect(row.released_at).toBeNull();
+		const { entry } = briefEntry(r, child.conversationId);
+		const conv = r.store.get(child.conversationId)!;
+		expect(() => r.runtime.submitPersisted(conv, entry.message, quietSink, entry.seq)).toThrow(
+			"accepts only its approved brief",
+		);
+		gate.release();
+		const settlement = await r.engine.awaitSettlement(child.conversationId);
+		expect(settlement.child.status).toBe("done");
+		expect(settlement.result).toBe("PUBLIC DONE");
+		expect((await r.engine.awaitSettlement(a.child.conversationId)).child.status).toBe("done");
+		expect(r.store.history(child.conversationId).filter((m) => m.role === "assistant")).toHaveLength(1);
+	});
+
+	test("wakes fail before append for running, queued and revoked public children", async () => {
+		const r = rig({ maxRunning: 1 });
+		const wakes = openWakeStore(r.store.db);
+		const dispatcher = makeWakeDispatcher({
+			store: r.store, runtime: r.runtime, wakes, journal: openTurnJournal(r.store.db), sinkFor: () => quietSink,
+		});
+		const gate = gated("FIRST DONE");
+		r.queue.push(gate.calls, reply("SECOND DONE"));
+		const first = await r.engine.spawnPublic(r.parent, "first brief");
+		const second = await r.engine.spawnPublic(r.parent, "second brief");
+		const refuseWake = (conversationId: string, phase: string) => {
+			const before = r.store.historyEntries(conversationId);
+			const { wakeId } = dispatcher.record({
+				sourceKey: phase, conversationId, kind: "probe", text: "FOREIGN-WAKE-TEXT", facts: {}, origin: "probe",
+			});
+			dispatcher.pump();
+			expect(r.store.historyEntries(conversationId)).toEqual(before);
+			expect(wakes.get(wakeId)).toMatchObject({
+				state: "failed", historySeq: -1, runId: null, attempts: 0, nextAttemptAt: null,
+				lastError: "a public lookup takes no wake input",
+			});
+		};
+		try {
+			await waitUntil(() => r.model.calls() === 1, "first public child is running");
+			expect(second.queued).toBe(true);
+			refuseWake(first.child.conversationId, "running");
+			refuseWake(second.child.conversationId, "queued");
+		} finally {
+			gate.release();
+		}
+		expect((await r.engine.awaitSettlement(first.child.conversationId)).result).toBe("FIRST DONE");
+		expect((await r.engine.awaitSettlement(second.child.conversationId)).result).toBe("SECOND DONE");
+		refuseWake(first.child.conversationId, "revoked");
+		expect(r.model.calls()).toBe(2);
+	});
+
+	test("recovery ends an old public wake claim even during retry backoff", async () => {
+		const r = rig();
+		r.queue.push(reply("DONE"));
+		const { child } = await r.engine.spawnPublic(r.parent, "brief");
+		const conversationId = child.conversationId;
+		await r.engine.awaitSettlement(conversationId);
+		const wakes = openWakeStore(r.store.db);
+		const { wakeId } = wakes.record({
+			sourceKey: "legacy", conversationId, kind: "probe", text: "OLD-WAKE", facts: {}, origin: "probe",
+		});
+		const messageId = wakes.get(wakeId)!.messageId;
+		const [seq] = r.store.append(conversationId, [{ id: messageId, role: "user", parts: [{ type: "text", text: "OLD-WAKE" }] }]);
+		r.store.db.run(
+			`UPDATE wake_deliveries SET state = 'claimed', history_seq = ?, claim_epoch = ?, claimed_at = created_at,
+			 attempts = 1, next_attempt_at = '2999-01-01T00:00:00Z' WHERE wake_id = ?`,
+			[seq!, r.store.epochOf(conversationId), wakeId],
+		);
+		const dispatcher = makeWakeDispatcher({
+			store: r.store, runtime: r.runtime, wakes, journal: openTurnJournal(r.store.db), sinkFor: () => quietSink,
+		});
+		dispatcher.pump();
+		expect(wakes.get(wakeId)).toMatchObject({ state: "failed", attempts: 1, nextAttemptAt: null, runId: null });
+		expect(r.model.calls()).toBe(1);
+	});
+
+	test("runtime stop cancels a queued public child before it can run", async () => {
+		const r = rig({ maxRunning: 1 });
+		const gate = gated("FIRST DONE");
+		r.queue.push(gate.calls, reply("MUST NOT RUN"));
+		const first = await spawn(r, "hold slot");
+		const queued = await r.engine.spawnPublic(r.parent, "approved brief");
+		expect(queued.queued).toBe(true);
+		r.runtime.stop(queued.child.conversationId);
+		expect(openSources(r.store.db).accessOf(queued.child.conversationId)).toMatchObject({ kind: "public", active: false });
+		gate.release();
+		await r.engine.awaitSettlement(first.child.conversationId);
+		expect((await r.engine.awaitSettlement(queued.child.conversationId)).child.status).toBe("stopped");
+		expect(r.model.calls()).toBe(1);
+	});
+
+	test("public conversations refuse manual and idle compaction", async () => {
+		const r = rig();
+		r.queue.push(reply("DONE"));
+		const { child } = await r.engine.spawnPublic(r.parent, "brief");
+		await r.engine.awaitSettlement(child.conversationId);
+		const conv = r.store.get(child.conversationId)!;
+		expect(await r.runtime.compact(conv, "PRIVATE FOCUS")).toMatchObject({ kind: "noop", reason: "public lookups cannot be compacted" });
+		expect(await r.runtime.idleFold(conv.id)).toBe("noop");
+		expect(r.model.calls()).toBe(1);
+		expect(r.store.getCompaction(conv.id)).toBeNull();
+	});
+
+	test("a public child takes no send and no runtime submit", async () => {
+		const r = rig();
+		const gate = gated("PUBLIC DONE");
+		r.queue.push(gate.calls);
+		const { child } = await r.engine.spawnPublic(r.parent, "brief");
+		const sent = r.engine.send(child.conversationId, "follow up");
+		if (!("error" in sent)) throw new Error("send unexpectedly accepted");
+		expect(sent.error).toContain("takes no follow-up");
+		const before = r.store.historyEntries(child.conversationId).length;
+		const conv = r.store.get(child.conversationId)!;
+		expect(() =>
+			r.runtime.submit(conv, userMessage([{ type: "text", text: "sneaky" }]), quietSink),
+		).toThrow("accepts only its approved brief");
+		expect(r.store.historyEntries(child.conversationId)).toHaveLength(before);
+		await waitUntil(() => r.runtime.busy(child.conversationId), "public child turn running");
+		expect(() =>
+			r.runtime.submitPending(conv, userMessage([{ type: "text", text: "steer in" }]), "steer", quietSink),
+		).toThrow("accepts only its approved brief");
+		expect(r.runtime.listPending(child.conversationId)).toEqual([]);
+		gate.release();
+		expect((await r.engine.awaitSettlement(child.conversationId)).child.status).toBe("done");
+	});
+
+	test("stopping a running public child revokes its grant with no wake", async () => {
+		const r = rig();
+		const gate = gated("NEVER SEEN");
+		r.queue.push(gate.calls);
+		const { child } = await r.engine.spawnPublic(r.parent, "brief");
+		expect(childOf(r.engine.stop(child.conversationId)).status).toBe("stopped");
+		expect(openSources(r.store.db).accessOf(child.conversationId)).toMatchObject({
+			kind: "public",
+			active: false,
+		});
+		gate.release();
+		await waitUntil(() => !r.runtime.busy(child.conversationId), "child lane drains");
+		expect(r.recorded).toHaveLength(0);
+		await r.runtime.shutdown();
+	});
+
+	test("stopping a queued public child revokes its grant", async () => {
+		const r = rig({ maxRunning: 1 });
+		const gate = gated("A DONE");
+		r.queue.push(gate.calls);
+		const a = await spawn(r, "a");
+		const { child, queued } = await r.engine.spawnPublic(r.parent, "brief");
+		expect(queued).toBe(true);
+		expect(childOf(r.engine.stop(child.conversationId)).status).toBe("stopped");
+		expect(openSources(r.store.db).accessOf(child.conversationId)).toMatchObject({
+			kind: "public",
+			active: false,
+		});
+		gate.release();
+		expect((await r.engine.awaitSettlement(a.child.conversationId)).child.status).toBe("done");
+		expect(r.recorded).toHaveLength(1);
+		expect(r.recorded[0]!.text).not.toContain(child.conversationId);
+	});
+
+	test("boot recovery settles a running public child failed and revokes it", async () => {
+		const r = rig();
+		const gate = gated("CUT SHORT");
+		r.queue.push(gate.calls);
+		const { child } = await r.engine.spawnPublic(r.parent, "brief");
+		const recorded: DevelopmentInput[] = [];
+		const after = startAgentChildren({
+			store: r.store,
+			runtime: r.runtime,
+			record: (input) => {
+				recorded.push(input);
+				return { eventId: recorded.length, wakeId: 0, created: true };
+			},
+			bell: () => quietSink,
+			maxRunning: () => 3,
+			now: () => new Date("2026-11-16T00:00:00.000Z"),
+		});
+		after.recoverAtBoot();
+		expect(after.get(child.conversationId)!.status).toBe("failed");
+		expect(openSources(r.store.db).accessOf(child.conversationId)).toMatchObject({
+			kind: "public",
+			active: false,
+		});
+		expect(recorded).toHaveLength(1);
+		expect(recorded[0]!.text).toContain("[agent: public · failed]");
+		gate.release();
+		await r.runtime.shutdown();
+		expect(r.recorded).toHaveLength(0);
+	});
+
+	test("an ordinary spawn of a type named public gets no grant", async () => {
+		const r = rig();
+		r.queue.push(reply("ORDINARY RESULT"));
+		const type = { ...GENERAL_AGENT_TYPE, name: "public", systemPrompt: "ordinary" };
+		const { child } = await r.engine.spawn({ parent: r.parent, type, task: "ordinary public", tools: ["search"] });
+		expect((await r.engine.awaitSettlement(child.conversationId)).child.status).toBe("done");
+		expect(openSources(r.store.db).accessOf(child.conversationId).kind).not.toBe("public");
+		const row = r.store.db
+			.query<{ conversation_id: string }, [string]>("SELECT conversation_id FROM public_grants WHERE conversation_id = ?")
+			.get(child.conversationId);
+		expect(row ?? null).toBeNull();
+	});
+
+	test("a public brief admits exactly once", async () => {
+		const r = rig();
+		r.queue.push(reply("PUBLIC DONE"));
+		const { child } = await r.engine.spawnPublic(r.parent, "brief");
+		expect((await r.engine.awaitSettlement(child.conversationId)).child.status).toBe("done");
+		const { entry } = briefEntry(r, child.conversationId);
+		const conv = r.store.get(child.conversationId)!;
+		expect(() => r.runtime.submitPersisted(conv, entry.message, quietSink, entry.seq)).toThrow(
+			"accepts only its approved brief",
+		);
+	});
+
+	test("a public child's model never sees the parent's history", async () => {
+		const r = rig();
+		r.store.append(r.parent.id, [userMessage([{ type: "text", text: "PARENT-SECRET-7731" }])]);
+		openSources(r.store.db).markConversation(r.parent.id, ["fetch"]);
+		r.queue.push(reply("PUBLIC ANSWER"));
+		const brief = "what is the widget price";
+		const { child } = await r.engine.spawnPublic(r.parent, brief);
+		expect((await r.engine.awaitSettlement(child.conversationId)).child.status).toBe("done");
+		const requests = r.model.requests().join("\n");
+		expect(requests).toContain(brief);
+		expect(requests).not.toContain("PARENT-SECRET-7731");
+	});
+
+	test("a public child runs only the fenced search at runtime", async () => {
+		let searches = 0;
+		let bashes = 0;
+		const fakeSearch = defineTool({
+			description: "search",
+			input: z.object({}),
+			execute: () => { searches++; return { result: "found" }; },
+		});
+		const fakeBash = defineTool({
+			description: "bash",
+			input: z.object({}),
+			execute: () => { bashes++; return { output: "ran" }; },
+		});
+		const r = rig({ makeTools: () => ({ search: fakeSearch, bash: fakeBash }) });
+		r.queue.push([
+			{
+				kind: "reply",
+				parts: [
+					{ type: "tool-call", toolName: "bash", input: {}, toolCallId: "b1" },
+					{ type: "tool-call", toolName: "search", input: {}, toolCallId: "s1" },
+				],
+			},
+			{ kind: "reply", parts: [{ type: "text", text: "DONE" }] },
+		]);
+		const { child } = await r.engine.spawnPublic(r.parent, "brief");
+		const settlement = await r.engine.awaitSettlement(child.conversationId);
+		expect(bashes).toBe(0);
+		expect(searches).toBe(1);
+		expect(settlement.child.status).toBe("done");
+	});
+
+	test("a fork of a public child is not public", async () => {
+		const r = rig();
+		const gate = gated("PUBLIC DONE");
+		r.queue.push(gate.calls);
+		const { child } = await r.engine.spawnPublic(r.parent, "brief");
+		const fork = r.store.forkToApp(child.conversationId, "pub-branch", "/w", null);
+		expect(openSources(r.store.db).accessOf(fork.id).kind).not.toBe("public");
+		gate.release();
+		expect((await r.engine.awaitSettlement(child.conversationId)).child.status).toBe("done");
+	});
+
+	test("a foreign row appended while queued fails the public child closed", async () => {
+		let searches = 0;
+		const fakeSearch = defineTool({
+			description: "search",
+			input: z.object({}),
+			execute: () => { searches++; return { result: "found" }; },
+		});
+		const r = rig({ maxRunning: 1, makeTools: () => ({ search: fakeSearch }) });
+		const gate = gated("A DONE");
+		r.queue.push(gate.calls);
+		const a = await spawn(r, "a");
+		const { child, queued } = await r.engine.spawnPublic(r.parent, "public brief");
+		expect(queued).toBe(true);
+		r.store.append(child.conversationId, [userMessage([{ type: "text", text: "PRIVATE-PAYLOAD-5521" }])]);
+		gate.release();
+		const settlement = await r.engine.awaitSettlement(child.conversationId);
+		expect(settlement.child.status).toBe("failed");
+		expect(r.model.requests().join("\n")).not.toContain("PRIVATE-PAYLOAD-5521");
+		expect(searches).toBe(0);
+		expect(openSources(r.store.db).accessOf(child.conversationId)).toMatchObject({ kind: "public", active: false });
+		expect((await r.engine.awaitSettlement(a.child.conversationId)).child.status).toBe("done");
+	});
+
+	test("rewritten brief bytes at the original seq fail the public child closed", async () => {
+		let searches = 0;
+		const fakeSearch = defineTool({
+			description: "search",
+			input: z.object({}),
+			execute: () => { searches++; return { result: "found" }; },
+		});
+		const r = rig({ maxRunning: 1, makeTools: () => ({ search: fakeSearch }) });
+		const gate = gated("A DONE");
+		r.queue.push(gate.calls);
+		await spawn(r, "a");
+		const { child, queued } = await r.engine.spawnPublic(r.parent, "public brief");
+		expect(queued).toBe(true);
+		const { entry } = briefEntry(r, child.conversationId);
+		const row = r.store.db
+			.query<{ data: string }, [string, number]>("SELECT data FROM events WHERE conversation_id = ? AND seq = ?")
+			.get(child.conversationId, entry.seq)!;
+		const parsed = JSON.parse(row.data) as { message: Message };
+		parsed.message.parts = parsed.message.parts.map((p) =>
+			p.type === "text" ? { ...p, text: "PRIVATE-PAYLOAD-5521" } : p,
+		);
+		r.store.db.run("UPDATE events SET data = ? WHERE conversation_id = ? AND seq = ?", [
+			JSON.stringify(parsed),
+			child.conversationId,
+			entry.seq,
+		]);
+		gate.release();
+		const settlement = await r.engine.awaitSettlement(child.conversationId);
+		expect(settlement.child.status).toBe("failed");
+		expect(r.model.requests().join("\n")).not.toContain("PRIVATE-PAYLOAD-5521");
+		expect(searches).toBe(0);
+		expect(openSources(r.store.db).accessOf(child.conversationId)).toMatchObject({ kind: "public", active: false });
+	});
+
+	test("boot recovery refuses a queued public child carrying a foreign row", async () => {
+		const r = rig({ maxRunning: 1 });
+		const gate = gated("A DONE");
+		r.queue.push(gate.calls);
+		await spawn(r, "a");
+		const { child } = await r.engine.spawnPublic(r.parent, "public brief");
+		r.store.append(child.conversationId, [userMessage([{ type: "text", text: "PRIVATE-PAYLOAD-5521" }])]);
+		const recorded: DevelopmentInput[] = [];
+		const after = startAgentChildren({
+			store: r.store,
+			runtime: r.runtime,
+			record: (input) => {
+				recorded.push(input);
+				return { eventId: recorded.length, wakeId: 0, created: true };
+			},
+			bell: () => quietSink,
+			maxRunning: () => 1,
+			now: () => new Date("2026-11-16T00:00:00.000Z"),
+		});
+		after.recoverAtBoot();
+		expect(after.get(child.conversationId)!.status).toBe("failed");
+		expect(openSources(r.store.db).accessOf(child.conversationId)).toMatchObject({ kind: "public", active: false });
+		expect(r.model.requests().join("\n")).not.toContain("PRIVATE-PAYLOAD-5521");
+		expect(r.model.requests().join("\n")).not.toContain("public brief");
+		gate.release();
+		await r.runtime.shutdown();
+	});
+
+	test("a public child's model request carries the brief without its arrival stamp", async () => {
+		const r = rig();
+		r.queue.push(reply("PUBLIC ANSWER"));
+		const brief = "what is the widget price";
+		const { child } = await r.engine.spawnPublic(r.parent, brief);
+		expect((await r.engine.awaitSettlement(child.conversationId)).child.status).toBe("done");
+		const stored = r.store.history(child.conversationId)[0]!;
+		const stamp = stored.parts.find((p) => p.type === CONTEXT_PART);
+		if (stamp === undefined || stamp.type !== CONTEXT_PART) throw new Error("brief has no arrival stamp");
+		const stampText = contextText(contextPartDataSchema.parse(stamp.data));
+		const firstRequest = r.model.requests()[0]!;
+		expect(firstRequest).toContain(brief);
+		expect(firstRequest).not.toContain(stampText);
+		expect(firstRequest).not.toContain(contextPartDataSchema.parse(stamp.data).at);
+	});
+
+	test("a foreign row between attempts fails the next attempt closed", async () => {
+		let rigRef: Rig | null = null;
+		let builds = 0;
+		const r = rig({
+			fallbacks: ["fake/fallback"],
+			onBuildStep: () => {
+				builds++;
+				if (builds === 1) {
+					const pub = rigRef!.engine.list(rigRef!.parent.id).find((c) => c.type === PUBLIC_CHILD_TYPE)!;
+					rigRef!.store.append(pub.conversationId, [userMessage([{ type: "text", text: "PRIVATE-PAYLOAD-5521" }])]);
+				}
+			},
+		});
+		rigRef = r;
+		r.queue.push(
+			[{ kind: "fail", parts: [], error: { message: "boom" } }],
+			reply("NEVER SEEN"),
+		);
+		const { child } = await r.engine.spawnPublic(r.parent, "public brief");
+		const settlement = await r.engine.awaitSettlement(child.conversationId);
+		expect(settlement.child.status).toBe("failed");
+		expect(r.model.requests().join("\n")).not.toContain("PRIVATE-PAYLOAD-5521");
+		expect(r.model.calls()).toBe(1);
+	});
+
+	test("a stopped parent stops a queued public child without a wake", async () => {
+		const r = rig({ maxRunning: 1 });
+		const gate = gated("A DONE");
+		r.queue.push(gate.calls);
+		const a = await spawn(r, "a");
+		const { child, queued } = await r.engine.spawnPublic(r.parent, "public brief");
+		expect(queued).toBe(true);
+		r.runtime.stop(r.parent.id);
+		gate.release();
+		const settlement = await r.engine.awaitSettlement(child.conversationId);
+		expect(settlement.child.status).toBe("stopped");
+		expect(r.recorded.some((w) => w.text.includes(child.conversationId))).toBe(false);
+		expect(openSources(r.store.db).accessOf(child.conversationId)).toMatchObject({ kind: "public", active: false });
+		expect(r.model.requests().join("\n")).not.toContain("public brief");
+		expect((await r.engine.awaitSettlement(a.child.conversationId)).child.status).toBe("done");
+	});
+
+	test("a deleted parent stops a queued public child without running it", async () => {
+		const r = rig({ maxRunning: 1 });
+		const gate = gated("A DONE");
+		r.queue.push(gate.calls, reply("A DONE"));
+		await spawn(r, "a");
+		const { child, queued } = await r.engine.spawnPublic(r.parent, "public brief");
+		expect(queued).toBe(true);
+		r.store.deleteConversation(r.parent.id);
+		expect(openSources(r.store.db).accessOf(child.conversationId)).toMatchObject({ kind: "public", active: false });
+		gate.release();
+		const settlement = await r.engine.awaitSettlement(child.conversationId);
+		expect(settlement.child.status).toBe("stopped");
+		expect(r.model.requests().join("\n")).not.toContain("public brief");
+	});
+
+	test("deleting the parent mid-turn revokes dispatch for a running public child", async () => {
+		if (make === claudeScript) return;
+		let searches = 0;
+		const fakeSearch = defineTool({
+			description: "search",
+			input: z.object({}),
+			execute: () => { searches++; return { result: "found" }; },
+		});
+		const r = rig({ makeTools: () => ({ search: fakeSearch }) });
+		let releaseGate!: () => void;
+		const gatePromise = new Promise<void>((resolve) => { releaseGate = resolve; });
+		r.queue.push([
+			{
+				kind: "hold",
+				parts: [
+					{ type: "text", text: "looking" },
+					{ type: "tool-call", toolName: "search", input: {}, toolCallId: "s1" },
+				],
+				gate: gatePromise,
+			},
+			{ kind: "reply", parts: [{ type: "text", text: "DONE" }] },
+		]);
+		const { child } = await r.engine.spawnPublic(r.parent, "public brief");
+		await waitUntil(() => r.model.requests().length === 1, "public child model call");
+		r.store.deleteConversation(r.parent.id);
+		releaseGate();
+		const settlement = await r.engine.awaitSettlement(child.conversationId);
+		expect(searches).toBe(0);
+		expect(settlement.child.status).toBe("done");
+		expect(openSources(r.store.db).accessOf(child.conversationId)).toMatchObject({ kind: "public", active: false });
+	});
+
+	test("spawnPublic refuses invalid parents and briefs", async () => {
+		const r = rig();
+		await expect(r.engine.spawnPublic(r.parent, "  ")).rejects.toThrow("must not be empty");
+		await expect(r.engine.spawnPublic(r.parent, "x".repeat(4001))).rejects.toThrow("over 4000");
+		await expect(r.engine.spawnPublic({ ...r.parent, persona: "guest" }, "brief")).rejects.toThrow("guest");
+		await expect(r.engine.spawnPublic({ ...r.parent, model: null }, "brief")).rejects.toThrow("no model");
+		const kid = r.store.resolveAgentChild(r.parent, "general", "t", { model: "fake/model", thinking: "low" }, new Date().toISOString());
+		await expect(r.engine.spawnPublic(kid, "brief")).rejects.toThrow("itself an agent child");
 	});
 });
 }

@@ -54,6 +54,8 @@ import { handoverTool } from "./tools/handover.ts";
 import { LITTLE_GOBLIN_BOT_ID } from "../bots.ts";
 import type { GitHub } from "../github.ts";
 import type { SourceStore } from "../sources.ts";
+import { isHosted, type Tools } from "../tool.ts";
+import { PUBLIC_TOOL_NAMES } from "./tool-policy.ts";
 import { transcriptionChainIsLocal } from "./transcribe.ts";
 
 // Anything deciding "does this tool slot exist" is a dep here; the
@@ -104,6 +106,7 @@ export interface TurnToolsDeps {
 	filterGuests<V>(conv: Conversation, tools: Record<string, V>): Record<string, V>;
 	noteSkillRead?(abs: string): void;
 	noteSkillWrite?(conversationId: string, skill: string): void;
+	publicWebTools?: () => Tools;
 }
 
 // The screenshot tool mounts only when BOTH gates pass (issue #606):
@@ -142,6 +145,17 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 		filterGuests,
 	} = deps;
 	return (conv, deliverVoice, recording, deliverFile, context) => {
+		const access = sources.accessOf(conv.id);
+		if (access.kind === "public") {
+			if (!access.active) return {};
+			const injected = deps.publicWebTools?.() ?? {};
+			const picked: Tools = {};
+			for (const name of PUBLIC_TOOL_NAMES) {
+				const tool = injected[name];
+				if (tool !== undefined && !isHosted(tool)) picked[name] = tool;
+			}
+			return picked;
+		}
 		const frozen = frozenToolsFor(store, conv, configRef.current);
 		const snapshot = store.promptSnapshot(conv.id);
 		const provider = conv.model === null

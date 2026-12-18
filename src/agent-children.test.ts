@@ -790,6 +790,33 @@ describe(`agent children engine — ${engineName(make)}`, () => {
 		expect(r.model.calls()).toBe(1);
 	});
 
+	test("runtime stop cancels a queued public child before it can run", async () => {
+		const r = rig({ maxRunning: 1 });
+		const gate = gated("FIRST DONE");
+		r.queue.push(gate.calls, reply("MUST NOT RUN"));
+		const first = await spawn(r, "hold slot");
+		const queued = await r.engine.spawnPublic(r.parent, "approved brief");
+		expect(queued.queued).toBe(true);
+		r.runtime.stop(queued.child.conversationId);
+		expect(openSources(r.store.db).accessOf(queued.child.conversationId)).toMatchObject({ kind: "public", active: false });
+		gate.release();
+		await r.engine.awaitSettlement(first.child.conversationId);
+		expect((await r.engine.awaitSettlement(queued.child.conversationId)).child.status).toBe("stopped");
+		expect(r.model.calls()).toBe(1);
+	});
+
+	test("public conversations refuse manual and idle compaction", async () => {
+		const r = rig();
+		r.queue.push(reply("DONE"));
+		const { child } = await r.engine.spawnPublic(r.parent, "brief");
+		await r.engine.awaitSettlement(child.conversationId);
+		const conv = r.store.get(child.conversationId)!;
+		expect(await r.runtime.compact(conv, "PRIVATE FOCUS")).toMatchObject({ kind: "noop", reason: "public lookups cannot be compacted" });
+		expect(await r.runtime.idleFold(conv.id)).toBe("noop");
+		expect(r.model.calls()).toBe(1);
+		expect(r.store.getCompaction(conv.id)).toBeNull();
+	});
+
 	test("a public child takes no send and no runtime submit", async () => {
 		const r = rig();
 		const gate = gated("PUBLIC DONE");

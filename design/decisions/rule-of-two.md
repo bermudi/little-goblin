@@ -518,7 +518,8 @@ steer, branch, queued work or a notice.
   hosted tools, scripts and Goblin commands never mount. The fence
   re-reads the grant on every call and refuses any other name, any
   nested call and any call after revocation.
-- **End.** Settlement, stop and boot recovery revoke the grant. Deleting
+- **End.** Settlement and stop revoke the grant. Boot recovery revokes
+  interrupted running grants and can resume eligible queued lookups. Deleting
   the child or its parent revokes it in the same transaction, for good.
   The result marks the parent with the child's origins and
   `public-child:<id>` before the notice is written. The parent then reads

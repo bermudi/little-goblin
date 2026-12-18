@@ -710,6 +710,9 @@ export class Runtime {
 		activeFloor?: number,
 		focus?: string,
 	): Promise<CompactionOutcome> {
+		if (this.sources.accessOf(conv.id).kind === "public") {
+			return { kind: "noop", reason: "public lookups cannot be compacted" };
+		}
 		const outcome = await runCompactJob(conv, reason, activeFloor, focus, {
 			store: this.deps.store,
 			compaction: this.deps.compaction,

@@ -5,6 +5,7 @@ import { z } from "zod";
 import { contextLimitCached } from "../agent/models-dev.ts";
 import { codexContextWindow } from "../agent/codex/models.ts";
 import { agentTypeUncapped } from "../agent-types.ts";
+import { openSources } from "../sources.ts";
 import { readWorkspaceFile, workspaceReadStatus } from "../box-files.ts";
 import { clampThinkingFor } from "../agent/thinking.ts";
 import { countCalls, listCalls } from "../cache-observation.ts";
@@ -693,7 +694,7 @@ export async function handleConversationsRoute(
 		}
 		let uncapped = false;
 		try {
-			uncapped = agentTypeUncapped(row, paths.agentTypes());
+			uncapped = openSources(store.db).accessOf(row.id).kind !== "public" && agentTypeUncapped(row, paths.agentTypes());
 		} catch (err) {
 			log.warn("agent type unreadable — context view shows the capped limit", err, {
 				conversation: convId.id,

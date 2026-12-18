@@ -72,6 +72,16 @@ export function ensureSourcesSchema(db: Database): void {
 			WHERE conversation_id = OLD.id OR parent_conversation_id = OLD.id;
 		END
 	`);
+	db.run(`
+		CREATE TRIGGER IF NOT EXISTS public_grants_revoke_on_epoch_change
+		AFTER UPDATE OF epoch ON conversations
+		WHEN NEW.epoch != OLD.epoch
+		BEGIN
+			UPDATE public_grants
+			SET revoked_at = COALESCE(revoked_at, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+			WHERE conversation_id = NEW.id;
+		END
+	`);
 }
 
 export type ConversationAccess =

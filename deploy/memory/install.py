@@ -43,6 +43,7 @@ the next run. Provider knowledge lives in providers.py; this file is the
 flow.
 
 Usage: uv run python deploy/memory/install.py [--no-start] [--reconfigure]
+       [--goblin-findings]
 """
 from __future__ import annotations
 
@@ -185,6 +186,72 @@ DEFAULT_OBSERVATIONS_MISSION = (
     "consolidated facts in English; keep proper nouns, product names, "
     "and quoted terms verbatim."
 )
+# Opt-in Goblin-found findings missions (#1147, operator decision
+# 2026-12-15): installed only with --goblin-findings, never by
+# default, so a default install stays byte-identical to the texts
+# above. The findings rule is the round-1 rule from the #1147
+# experiments (a checked finding is stored as its own fact starting
+# 'Goblin found (checked <source>):'); the two additions after it are
+# the round-2 fix texts verbatim — checked-day dating, operator
+# corrections supersede contradicted findings at consolidation, and
+# narrow per-source observations.
+FINDINGS_RULE = (
+    " Exception: when Goblin reports a finding it checked against a named source"
+    " (documentation, a tool result, a test run, a timetable, a web page),"
+    " store that finding as its own fact that begins with"
+    " 'Goblin found (checked <source>):'. Never merge it into the operator's statements."
+    " Goblin's suggestions, guesses, plans and admissions are still not stored."
+    " When the operator corrects a finding, store the correction as the operator's statement."
+)
+FINDINGS_OBSERVATIONS_RULE = (
+    " Facts that begin with 'Goblin found' are Goblin's checked findings:"
+    " keep that label and their date, and keep them apart from the operator's statements."
+)
+FINDINGS_RETAIN_EXTRA = (
+    " Date every 'Goblin found' fact by the day Goblin checked the source,"
+    " which is the date of this exchange, never by the date or time of the"
+    " event described in the finding. If the finding concerns a future or"
+    " past event, write that event's date in the fact text as the event's"
+    " date (for example 'the market on December 12'), but date the fact"
+    " itself on the checking day. If the operator corrects, replaces or"
+    " contradicts a finding in this exchange, store the operator's"
+    " correction as the operator's statement and do not store the corrected"
+    " value as a current 'Goblin found' fact; a corrected finding may only"
+    " be stored labelled 'Superseded Goblin finding (checked <source>):"
+    " <old value> \u2014 corrected by the operator, current value is <new value>'."
+)
+FINDINGS_OBSERVATIONS_EXTRA = (
+    " Date each 'Goblin found' observation by the day Goblin checked the"
+    " source, not by the date of any event it describes; write an event"
+    " date inside the text as 'event on <date>'. If an operator statement"
+    " contradicts a 'Goblin found' fact, the operator's statement is"
+    " current: do not keep the contradicted finding as a current"
+    " observation. Consolidate that topic into a single observation whose"
+    " first claim is the operator's current value, mentioning the earlier"
+    " finding only as superseded history, for example 'Superseded: Goblin"
+    " previously found <old value> (checked <date>); the operator corrected"
+    " it on <date> to <new value>, which is current.' Keep each"
+    " 'Goblin found' observation narrowly about its own checked subject and"
+    " source; do not broaden it into general background about the operator,"
+    " do not merge unrelated findings, and do not repeat the same finding"
+    " in more than one observation."
+)
+_RETAIN_ANCHOR = "do not store the assistant's analysis or admissions."
+assert DEFAULT_RETAIN_MISSION.count(_RETAIN_ANCHOR) == 1
+FINDINGS_RETAIN_MISSION = DEFAULT_RETAIN_MISSION.replace(
+    _RETAIN_ANCHOR, _RETAIN_ANCHOR + FINDINGS_RULE + FINDINGS_RETAIN_EXTRA
+)
+FINDINGS_OBSERVATIONS_MISSION = (
+    DEFAULT_OBSERVATIONS_MISSION + FINDINGS_OBSERVATIONS_RULE + FINDINGS_OBSERVATIONS_EXTRA
+)
+
+
+def bank_missions(goblin_findings: bool = False) -> tuple[str, str]:
+    """(retain_mission, observations_mission) for a bank: the canonical
+    texts, or the opt-in findings variants with --goblin-findings."""
+    if goblin_findings:
+        return FINDINGS_RETAIN_MISSION, FINDINGS_OBSERVATIONS_MISSION
+    return DEFAULT_RETAIN_MISSION, DEFAULT_OBSERVATIONS_MISSION
 
 
 @dataclass(frozen=True)
@@ -969,7 +1036,8 @@ def api_healthy(seconds: float) -> bool:
     return False
 
 
-def create_bank(bank_id: str, mission: str) -> None:
+def create_bank(bank_id: str, mission: str,
+                *, goblin_findings: bool = False) -> None:
     url = f"{MEMORY_API_URL}/v1/default/banks/{bank_id}"
     body = json.dumps({"mission": mission}).encode()
     request = urlrequest.Request(url, data=body, method="PUT",
@@ -980,7 +1048,7 @@ def create_bank(bank_id: str, mission: str) -> None:
     except urlerror.HTTPError as error:
         if error.code == 409:
             info(f"bank '{bank_id}' already exists — kept as-is")
-            warn_bank_drift(url, bank_id)
+            warn_bank_drift(url, bank_id, goblin_findings=goblin_findings)
             return
         detail = error.read().decode(errors="replace")[:500]
         fail(f"bank creation failed (HTTP {error.code}): {detail}")
@@ -992,10 +1060,11 @@ def create_bank(bank_id: str, mission: str) -> None:
     # mission steers only reflection; extraction and consolidation get
     # the code-owned constants so a fresh bank matches the operator's
     # live bank.
+    retain_mission, observations_mission = bank_missions(goblin_findings)
     patch = json.dumps({
         "updates": {
-            "retain_mission": DEFAULT_RETAIN_MISSION,
-            "observations_mission": DEFAULT_OBSERVATIONS_MISSION,
+            "retain_mission": retain_mission,
+            "observations_mission": observations_mission,
         }
     }).encode()
     patch_req = urlrequest.Request(
@@ -1011,7 +1080,8 @@ def create_bank(bank_id: str, mission: str) -> None:
         fail(f"retain_mission patch failed: {error}")
 
 
-def warn_bank_drift(url: str, bank_id: str) -> None:
+def warn_bank_drift(url: str, bank_id: str,
+                    *, goblin_findings: bool = False) -> None:
     """The 409 path: an existing bank is NEVER patched, but silent drift
     between its live missions and the canonical texts is how a bank
     quietly stops extracting the way docs/memory.md promises — compare
@@ -1037,15 +1107,16 @@ def warn_bank_drift(url: str, bank_id: str) -> None:
               "unexpected shape — cannot check mission drift",
               file=sys.stderr)
         return
+    retain_mission, observations_mission = bank_missions(goblin_findings)
     repair = json.dumps({
         "updates": {
-            "retain_mission": DEFAULT_RETAIN_MISSION,
-            "observations_mission": DEFAULT_OBSERVATIONS_MISSION,
+            "retain_mission": retain_mission,
+            "observations_mission": observations_mission,
         }
     })
     for field, canonical in (
-        ("retain_mission", DEFAULT_RETAIN_MISSION),
-        ("observations_mission", DEFAULT_OBSERVATIONS_MISSION),
+        ("retain_mission", retain_mission),
+        ("observations_mission", observations_mission),
     ):
         if config.get(field) == canonical:
             continue
@@ -1492,6 +1563,12 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--resume", action="store_true",
                         help="finish a partial install whose config already "
                              "exists: start the stack, create the bank, wire goblin")
+    parser.add_argument("--goblin-findings", action="store_true",
+                        help="install the opt-in Goblin-found findings missions "
+                             "(#1147) on a newly created bank; without it a fresh "
+                             "bank gets the canonical texts byte-identical. "
+                             "Existing banks are never patched — see "
+                             "docs/memory.md")
     parser.add_argument("--goblin-home", type=Path,
                         default=Path(os.environ.get("GOBLIN_HOME", str(Path.home() / "goblin"))))
     args = parser.parse_args(argv)
@@ -1645,7 +1722,7 @@ def main(argv: list[str] | None = None) -> None:
             start_stack()
         else:
             info("stack already running — finishing bank and goblin wiring")
-        create_bank(bank_id, mission)
+        create_bank(bank_id, mission, goblin_findings=args.goblin_findings)
         report_wiring(wire_goblin(args.goblin_home, bank_id))
         return
 
@@ -1718,7 +1795,7 @@ def main(argv: list[str] | None = None) -> None:
 
     pre_pull_images()
     start_stack()
-    create_bank(bank_id, mission)
+    create_bank(bank_id, mission, goblin_findings=args.goblin_findings)
     report_wiring(wire_goblin(args.goblin_home, bank_id))
 
 

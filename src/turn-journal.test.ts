@@ -346,6 +346,30 @@ describe("turn journal", () => {
 		second.close();
 	});
 
+	test("stranded counts ignore a goblin-origin wake and count the operator message", () => {
+		const dbPath = tmpDb("goblin-tj-");
+		const store = openStore(dbPath);
+		const dm = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+		openTurnJournal(store.db);
+		store.append(dm.id, [
+			{
+				id: "w1",
+				role: "user",
+				metadata: { goblinOrigin: "watch" },
+				parts: [{ type: "text", text: "[watch #9 fired] Mail arrived while the process was down" }],
+			},
+			{ id: "u1", role: "user", parts: [{ type: "text", text: "stranded q" }] },
+		]);
+		store.close();
+
+		const second = openStore(dbPath);
+		const journal2 = openTurnJournal(second.db);
+		expect(journal2.pendingBootNotices().stranded).toEqual([
+			{ id: expect.any(Number), conversationId: dm.id, count: 1 },
+		]);
+		second.close();
+	});
+
 	test("the open hook appends interrupted progress atomically with the reclassify (#195)", () => {
 		const dbPath = tmpDb("goblin-tj-");
 		const store = openStore(dbPath);

@@ -827,6 +827,87 @@ class CreateBankTest(unittest.TestCase):
         self.assertEqual(body["updates"]["retain_mission"],
                          install.DEFAULT_RETAIN_MISSION)
 
+    def test_goblin_findings_installs_the_round2_missions(self) -> None:
+        install.create_bank("goblin", "synthetic mission",
+                            goblin_findings=True)
+        patch_body = self.calls[1][2]
+        assert isinstance(patch_body, dict)
+        updates = patch_body["updates"]
+        self.assertEqual(updates["retain_mission"],
+                         install.FINDINGS_RETAIN_MISSION)
+        self.assertEqual(updates["observations_mission"],
+                         install.FINDINGS_OBSERVATIONS_MISSION)
+
+    def test_findings_missions_extend_the_canonical_texts(self) -> None:
+        # #1147 round 2: the findings missions are the canonical texts
+        # plus the round-1 findings rule plus the round-2 additions,
+        # verbatim — the default install text never moves.
+        self.assertEqual(install.bank_missions(False), (
+            install.DEFAULT_RETAIN_MISSION,
+            install.DEFAULT_OBSERVATIONS_MISSION))
+        self.assertEqual(install.bank_missions(True), (
+            install.FINDINGS_RETAIN_MISSION,
+            install.FINDINGS_OBSERVATIONS_MISSION))
+        anchor = "do not store the assistant's analysis or admissions."
+        head, tail = install.DEFAULT_RETAIN_MISSION.split(anchor)
+        self.assertTrue(install.FINDINGS_RETAIN_MISSION.startswith(
+            head + anchor + install.FINDINGS_RULE))
+        self.assertTrue(install.FINDINGS_RETAIN_MISSION.endswith(tail))
+        self.assertTrue(install.FINDINGS_OBSERVATIONS_MISSION.startswith(
+            install.DEFAULT_OBSERVATIONS_MISSION
+            + install.FINDINGS_OBSERVATIONS_RULE))
+        for clause in (
+            "Date every 'Goblin found' fact by the day Goblin checked "
+            "the source, which is the date of this exchange, never by "
+            "the date or time of the event described in the finding.",
+            "write that event's date in the fact text as the event's "
+            "date (for example 'the market on December 12')",
+            "a corrected finding may only be stored labelled "
+            "'Superseded Goblin finding (checked <source>): <old value> "
+            "\u2014 corrected by the operator, current value is "
+            "<new value>'.",
+        ):
+            self.assertIn(clause, install.FINDINGS_RETAIN_MISSION)
+        for clause in (
+            "Date each 'Goblin found' observation by the day Goblin "
+            "checked the source, not by the date of any event it "
+            "describes; write an event date inside the text as "
+            "'event on <date>'.",
+            "the operator's statement is current: do not keep the "
+            "contradicted finding as a current observation.",
+            "mentioning the earlier finding only as superseded "
+            "history, for example 'Superseded: Goblin previously found "
+            "<old value> (checked <date>); the operator corrected it "
+            "on <date> to <new value>, which is current.'",
+            "do not repeat the same finding in more than one "
+            "observation.",
+        ):
+            self.assertIn(clause, install.FINDINGS_OBSERVATIONS_MISSION)
+
+    def test_findings_drift_warns_against_findings_texts(self) -> None:
+        stderr = io.StringIO()
+        with self.fake_409({
+            "retain_mission": install.DEFAULT_RETAIN_MISSION,
+            "observations_mission": install.DEFAULT_OBSERVATIONS_MISSION,
+        }), contextlib.redirect_stderr(stderr):
+            install.create_bank("goblin", "synthetic mission",
+                                goblin_findings=True)
+        out = stderr.getvalue()
+        self.assertIn("WARNING", out)
+        curl = next(line for line in out.splitlines() if "curl" in line)
+        argv = shlex.split(curl)
+        body = json.loads(argv[argv.index("-d") + 1])
+        self.assertEqual(body["updates"]["retain_mission"],
+                         install.FINDINGS_RETAIN_MISSION)
+        stderr2 = io.StringIO()
+        with self.fake_409({
+            "retain_mission": install.FINDINGS_RETAIN_MISSION,
+            "observations_mission": install.FINDINGS_OBSERVATIONS_MISSION,
+        }), contextlib.redirect_stderr(stderr2):
+            install.create_bank("goblin", "synthetic mission",
+                                goblin_findings=True)
+        self.assertNotIn("WARNING", stderr2.getvalue())
+
     def test_matching_existing_bank_warns_nothing(self) -> None:
         stderr = io.StringIO()
         with self.fake_409({
@@ -1154,7 +1235,7 @@ class MainFlowTest(unittest.TestCase):
         calls = self.stub_secret_edge()
         install.pre_pull_images = lambda: None
         install.start_stack = lambda: None
-        install.create_bank = lambda bank_id, mission: None
+        install.create_bank = lambda bank_id, mission, **_kw: None
         install.wire_goblin = lambda goblin_home, bank_id: "live"
         with contextlib.redirect_stdout(io.StringIO()):
             install.main(["--goblin-home", str(self.goblin_home)])
@@ -1182,7 +1263,7 @@ class MainFlowTest(unittest.TestCase):
         install.POSTGRES_ENV.write_text("POSTGRES_PASSWORD=existing\n")
         install.pre_pull_images = lambda: None
         install.start_stack = lambda: None
-        install.create_bank = lambda bank_id, mission: None
+        install.create_bank = lambda bank_id, mission, **_kw: None
         install.wire_goblin = lambda goblin_home, bank_id: "live"
         with contextlib.redirect_stdout(io.StringIO()) as out:
             install.main(["--goblin-home", str(self.goblin_home)])
@@ -1214,7 +1295,7 @@ class MainFlowTest(unittest.TestCase):
             command, 0, "active\n", "")
         banks: list[tuple[str, str]] = []
         wired: list[tuple[Path, str]] = []
-        install.create_bank = lambda bank_id, mission: banks.append((bank_id, mission))
+        install.create_bank = lambda bank_id, mission, **_kw: banks.append((bank_id, mission))
 
         def fake_wire(goblin_home: Path, bank_id: str) -> str:
             wired.append((goblin_home, bank_id))
@@ -1244,7 +1325,7 @@ class MainFlowTest(unittest.TestCase):
         started: list[bool] = []
         install.pre_pull_images = lambda: pulled.append(True)
         install.start_stack = lambda: started.append(True)
-        install.create_bank = lambda bank_id, mission: None
+        install.create_bank = lambda bank_id, mission, **_kw: None
         install.wire_goblin = lambda goblin_home, bank_id: "live"
         with contextlib.redirect_stdout(io.StringIO()):
             install.main(["--resume", "--goblin-home", str(self.goblin_home)])
@@ -1305,7 +1386,7 @@ class MainFlowTest(unittest.TestCase):
             "the crash must happen before any image pull")
         install.start_stack = lambda: self.fail(
             "the crash must happen before the stack starts")
-        install.create_bank = lambda bank_id, mission: self.fail(
+        install.create_bank = lambda bank_id, mission, **_kw: self.fail(
             "the crash must happen before bank creation")
         install.wire_goblin = lambda goblin_home, bank_id: self.fail(
             "the crash must happen before goblin wiring")
@@ -1382,7 +1463,7 @@ class MainFlowTest(unittest.TestCase):
         started: list[bool] = []
         install.start_stack = lambda: started.append(True)
         banks: list[tuple[str, str]] = []
-        install.create_bank = lambda bank_id, mission: banks.append((bank_id, mission))
+        install.create_bank = lambda bank_id, mission, **_kw: banks.append((bank_id, mission))
         install.wire_goblin = lambda goblin_home, bank_id: "live"
         with contextlib.redirect_stdout(io.StringIO()):
             install.main(["--resume", "--goblin-home", str(self.goblin_home)])
@@ -2124,7 +2205,7 @@ class MainFlowTest(unittest.TestCase):
 
         install.probe = fake_probe
         install.http_ok = lambda url: True
-        install.create_bank = lambda bank_id, mission: None
+        install.create_bank = lambda bank_id, mission, **_kw: None
         install.wire_goblin = lambda goblin_home, bank_id: "live"
         with contextlib.redirect_stdout(io.StringIO()):
             install.main(["--goblin-home", str(self.goblin_home)])
@@ -2193,7 +2274,7 @@ class MainFlowTest(unittest.TestCase):
         install.probe = fake_probe
         install.http_ok = lambda url: True
         banks: list[str] = []
-        install.create_bank = lambda bank_id, mission: banks.append(bank_id)
+        install.create_bank = lambda bank_id, mission, **_kw: banks.append(bank_id)
         install.wire_goblin = lambda goblin_home, bank_id: "live"
         with contextlib.redirect_stdout(io.StringIO()):
             install.main(["--goblin-home", str(self.goblin_home)])

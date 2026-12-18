@@ -897,3 +897,38 @@ export interface AppPromptInputsSummary {
 	untrusted: number;
 	total: number;
 }
+
+export interface AppStartupNavigationTiming {
+	type: string;
+	deliveryType: string;
+	workerStart: number;
+	fetchStart: number;
+	requestStart: number;
+	responseStart: number;
+	responseEnd: number;
+	domInteractive: number;
+	domContentLoadedEventEnd: number;
+	loadEventEnd: number;
+	transferSize: number;
+}
+
+export interface AppStartupResourceTiming {
+	name: string;
+	startTime: number;
+	workerStart: number;
+	responseEnd: number;
+	transferSize: number;
+}
+
+export interface AppStartupTiming {
+	kind: "load" | "resume";
+	bootAt: number;
+	wallAt: number;
+	reportedAt: number;
+	hiddenMs: number | null;
+	controlled: boolean;
+	visibility: string;
+	connection: string | null;
+	navigation: AppStartupNavigationTiming | null;
+	resources: AppStartupResourceTiming[];
+}

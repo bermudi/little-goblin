@@ -5,7 +5,22 @@ import { telegramDoor } from "./api.ts";
 import { installTelegramFallback } from "./telegram.ts";
 import { installTooltips } from "./tooltip.ts";
 import { registerAppServiceWorker } from "./pwa.ts";
+import { reportStartupTiming, watchResumes } from "./startupTiming.ts";
 import "./styles.css";
+
+function connectionEffectiveType(): string | null {
+	const nav: unknown = navigator;
+	if (typeof nav !== "object" || nav === null || !("connection" in nav)) return null;
+	const connection = nav.connection;
+	if (
+		typeof connection !== "object" ||
+		connection === null ||
+		!("effectiveType" in connection)
+	) {
+		return null;
+	}
+	return typeof connection.effectiveType === "string" ? connection.effectiveType : null;
+}
 
 // Telegram's SDK is never fetched: /t/ shares the PWA's origin — the
 // app token sits in this origin's sessionStorage — so no third-party
@@ -15,7 +30,13 @@ import "./styles.css";
 // the URL hash — the transport every client delivers. A plain browser
 // keeps initData empty and the door shows its notice — visible, not
 // broken.
-async function boot(): Promise<void> {
+async function boot(now: () => number): Promise<void> {
+	const bootAt = performance.now();
+	const wallAt = now();
+	const controlled =
+		"serviceWorker" in navigator && navigator.serviceWorker.controller !== null;
+	const visibility = document.visibilityState;
+	const connection = connectionEffectiveType();
 	// Synchronous, before first render: the door reads initData in a
 	// useState initializer.
 	if (telegramDoor()) installTelegramFallback();
@@ -34,7 +55,27 @@ async function boot(): Promise<void> {
 	// outside the /app/ scope, so the registration could only fail.
 	if (!telegramDoor() && "serviceWorker" in navigator) {
 		registerAppServiceWorker(navigator.serviceWorker);
+		reportStartupTiming({
+			perf: performance,
+			origin: window.location.origin,
+			bootAt,
+			wallAt,
+			kind: "load",
+			hiddenMs: null,
+			controlled,
+			visibility,
+			connection,
+		});
+		watchResumes({
+			perf: performance,
+			now,
+			origin: window.location.origin,
+			document,
+			controlled: () =>
+				"serviceWorker" in navigator && navigator.serviceWorker.controller !== null,
+			connection: connectionEffectiveType,
+		});
 	}
 }
 
-void boot();
+void boot(Date.now);

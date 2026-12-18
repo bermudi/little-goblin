@@ -47,6 +47,8 @@ export function transcribeTool(
 	cwd: string,
 	transcribe: (file: SpeechFile) => Promise<string | null>,
 	isLocal: () => boolean = () => false,
+	canPage?: () => boolean,
+	canPageWithReadFile?: () => boolean,
 ) {
 	return defineTool({
 		policyContext: () => ({ destination: isLocal() ? "local" : "remote" }),
@@ -88,7 +90,11 @@ export function transcribeTool(
 				log.info("transcript spilled", { path: target, file, chars: text.length });
 				return {
 					transcript:
-						windowText(text, TRANSCRIPT_BUDGET).window + truncatedFooter(file, text.length),
+						windowText(text, TRANSCRIPT_BUDGET).window +
+						truncatedFooter(file, text.length, {
+							pageWithBash: canPage?.() ?? true,
+							pageWithReadFile: canPageWithReadFile?.() ?? false,
+						}),
 					truncated: true,
 				};
 			} catch (err) {

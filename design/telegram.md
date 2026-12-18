@@ -200,6 +200,10 @@ current, new subject → fresh); with none, join. (4) no current conversation
 `history_search` are the bridge, by design.
 
 **The follow-up check.** One System One `noul` call on the shared client.
+It sees the gap, the new message, and up to four recent exchanges, newest
+first — each one user message plus the last assistant reply after it
+(newest side up to 2,000 chars each, older sides 600); a missing side reads
+`""` (operator, 2026-12-15, #1146).
 Fresh only when `p(follow_up) < 0.3` — a wrong continuation costs one cold
 read, a wrong fresh start is the surprise above; every check logs its
 probability. **Failure** (no client, `System1Error`, timeout) → follow-up,

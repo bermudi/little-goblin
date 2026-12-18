@@ -165,6 +165,35 @@ describe("memory_search tool", () => {
 		]);
 	});
 
+	test("the Goblin found cap applies only when switched on (#1147)", async () => {
+		const client = served(() =>
+			Response.json({
+				results: [
+					{ id: "f1", text: "Goblin found (checked a): one", document_id: "d1" },
+					{ id: "f2", text: "Goblin found (checked b): two", document_id: "d2" },
+					{ id: "f3", text: "Goblin found (checked c): three", document_id: "d3" },
+					{ id: "o1", text: "Operator prefers quiet.", document_id: "d4" },
+				],
+			}),
+		);
+		const off = (await exec(memorySearchTool(deps(client)), { query: "x" })) as {
+			memory: string;
+			sources: { fact: string }[];
+		};
+		expect(off.memory).toContain("three");
+		expect(off.sources.map((s) => s.fact)).toEqual(["f1", "f2", "f3", "o1"]);
+		const on = (await exec(
+			memorySearchTool({ ...deps(client), limitGoblinFoundFacts: true }),
+			{ query: "x" },
+		)) as { memory: string; sources: { fact: string }[] };
+		expect(on.memory).not.toContain("three");
+		expect(on.sources.map((s) => s.fact)).toEqual(["f1", "f2", "o1"]);
+		const positions = ["one", "two", "Operator prefers quiet."]
+			.map((needle) => on.memory.indexOf(needle));
+		expect(positions.every((pos) => pos >= 0)).toBe(true);
+		expect(positions).toEqual([...positions].sort((a, b) => a - b));
+	});
+
 	test("empty results are evidence of absence, outages are errors", async () => {
 		const empty = served(() => Response.json({ results: [] }));
 		const out = (await exec(memorySearchTool(deps(empty)), { query: "x" })) as { memory: string };

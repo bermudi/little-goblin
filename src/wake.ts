@@ -76,7 +76,9 @@ export function wake(
 	const sink = delivery(conv);
 	try {
 		deps.runtime.markOutside(conv.id, [opts?.origin ?? "wake"]);
-		const admitted = deps.runtime.submit(conv, userMessage([{ type: "text", text }]), sink);
+		const message = userMessage([{ type: "text", text }]);
+		message.metadata = { goblinOrigin: opts?.origin ?? "wake" };
+		const admitted = deps.runtime.submit(conv, message, sink);
 		if (!admitted) {
 			log.warn("wake history only — runtime closed", { conversation: conv.id });
 			return false;
@@ -117,6 +119,7 @@ export function wakeApp(
 	try {
 		deps.runtime.markOutside(conv.id, [origin]);
 		const message = userMessage([{ type: "text", text }]);
+		message.metadata = { goblinOrigin: kind ?? origin };
 		if (kind === "program") message.parts.push({ type: HANDOVER_WORK_PART, data: [`program:${message.id}`] });
 		const admitted = deps.runtime.submit(conv, message, sink);
 		if (!admitted) {

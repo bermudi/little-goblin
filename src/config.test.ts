@@ -604,6 +604,10 @@ describe("goblin.json5", () => {
 			`,memory:{baseUrl:"http://127.0.0.1:8888",bankId:"goblin",searchTimeoutMs:0}`,
 		],
 		[
+			"maxGoblinFoundFacts is not negative",
+			`,memory:{baseUrl:"http://127.0.0.1:8888",bankId:"goblin",maxGoblinFoundFacts:-1}`,
+		],
+		[
 			"searchTimeoutMs has a ceiling",
 			`,memory:{baseUrl:"http://127.0.0.1:8888",bankId:"goblin",searchTimeoutMs:120001}`,
 		],
@@ -652,6 +656,8 @@ describe("goblin.json5", () => {
 				c.memory?.maxTokens,
 				c.memory?.budget,
 				c.memory?.preferObservations,
+				c.memory?.limitGoblinFoundFacts,
+				c.memory?.maxGoblinFoundFacts,
 				c.memory?.minScores,
 				c.memory?.searchMaxTokens,
 				c.memory?.searchBudget,
@@ -659,7 +665,21 @@ describe("goblin.json5", () => {
 				c.memory?.searchMinScores,
 				c.memory?.reflectTimeoutMs,
 			],
-			["goblin", 5000, 2048, "mid", true, { semantic: 0.3 }, 4096, "high", 30_000, {}, 120_000],
+			[
+				"goblin",
+				5000,
+				2048,
+				"mid",
+				true,
+				false,
+				2,
+				{ semantic: 0.3 },
+				4096,
+				"high",
+				30_000,
+				{},
+				120_000,
+			],
 		],
 		// Issue #728: harnesses are {kind, args?, askFirst?} entries;
 		// the T3 Code {provider, model} shape and machines are retired keys

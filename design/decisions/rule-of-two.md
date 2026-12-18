@@ -597,6 +597,16 @@ form is on. The browser gets a second, code-only channel:
   reviewed form whose effective target (`target`, `formtarget` or
   `<base target>`) is an iframe or a new window hands over before the
   fill, so the submission and every redirect hop stay pinned.
+- **One connection per desktop** (operator, 2026-12-15). Goblin
+  keeps the sign-in guard's connection from the fill until task
+  teardown, and runs the capture check, page opening and teardown
+  on it. The launcher stays single-controller. Accepted costs: an
+  outside debug tool waits while a signed-in task runs; a restart
+  mid-task leaves the pages held by the launcher until the task is
+  cleared. A blocked navigation after a fill refuses captures with
+  a takeover reason. Taking control lifts the lock (operator,
+  2026-12-15). The capture check stays, and the lock does not
+  return when the task resumes.
 - **The site's own code is trusted** ([JavaScript-on ruling][js-on-ruling],
   2026-12-14). JavaScript stays on, as in the operator's own browser.
   The channel does not pause or deny the page's subresource and script
@@ -760,6 +770,16 @@ Build rulings, 2026-12-02 to 2026-12-14 ([build rulings][build-rulings],
     top-level navigation is pinned; iframe loads count as subresources.
     The fill stays on the reviewed origin's own top-frame form and
     fields.
+17. **Focus moves during a fill** (2026-12-15, operator, PR #1131): the
+    focus check, the insert and a check of where the text went run as
+    one in-page step. Text that lands anywhere but the reviewed field
+    clears the fields and hands over. If the page moves focus after the
+    text landed in the reviewed field, code refocuses the reviewed field,
+    checks focus once more and presses Enter; this is not a handover.
+    Sites that move focus on their own keep working. Accepted risk under
+    ruling 15: the page's script can move focus between that last check
+    and Enter, so Enter can land in another field on the page. Any
+    submission still goes only to the reviewed origin.
 
 ## Rejected alternatives
 

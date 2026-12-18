@@ -119,7 +119,11 @@ export function makeTaskSecrets({ store, pass, now, shareId, wakes, pump }: Task
 			origin: "task-secret",
 		}, { separate: true });
 		wakes.commit(wake.wakeId, ({ id, text, conversationId }) => {
-			store.append(conversationId, [{ id, role: "user", parts: [{ type: "text", text }] }], { exclude: true });
+			store.append(
+				conversationId,
+				[{ id, role: "user", metadata: { goblinOrigin: "task-secret" }, parts: [{ type: "text", text }] }],
+				{ exclude: true },
+			);
 		});
 		return true;
 	});

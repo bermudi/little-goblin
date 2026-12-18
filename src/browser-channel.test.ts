@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { BrowserChannel, armRequestBound, decideRequest, fillAndSubmit, fillAndSubmitOneField, reviewForm, reviewOneFieldForm, type BrowserTransport, type DocumentBound, type FormBinding } from "./browser-channel.ts";
+import { BrowserChannel, armRequestBound, decideRequest, fillAndSubmit, fillAndSubmitOneField, launchBrowserTarget, reviewForm, reviewOneFieldForm, type BrowserTransport, type DocumentBound, type FormBinding } from "./browser-channel.ts";
 import { setLogFile, setLogWriter } from "./log.ts";
 import { z } from "zod";
 
@@ -74,6 +74,11 @@ type FormFixture = {
 	changeActionAfterFirstInsert?: string;
 	replacePasswordAfterReview?: boolean;
 	changeTargetAfterSecondInsert?: string;
+	stealFocusOnSelectAll?: number;
+	stealFocusAfterFocusCheck?: number;
+	stealFocusAfterLastInsertCheck?: number;
+	stealFocusAfterInsert?: number;
+	stealFocusOnGuardInstall?: number;
 };
 
 function formTransport(fixture: FormFixture = {}): ReturnType<typeof fakeTransport> & { fieldValues: Map<number, string> } {
@@ -97,12 +102,37 @@ function formTransport(fixture: FormFixture = {}): ReturnType<typeof fakeTranspo
 		if (request.method === "Runtime.callFunctionOn") {
 			const declaration = String(request.params["functionDeclaration"] ?? "");
 			const objectId = String(request.params["objectId"] ?? "");
+			if (declaration.includes("execCommand")) {
+				const nodeId = Number(objectId.replace("node-", ""));
+				if (nodeId !== focusedNodeId) return { result: { value: false } };
+				const args = request.params["arguments"];
+				const first = Array.isArray(args) ? args[0] : undefined;
+				const text = first !== null && typeof first === "object" && "value" in first ? String(first.value ?? "") : "";
+				insertCount++;
+				fieldValues.set(nodeId, text);
+				if (insertCount === fixture.stealFocusAfterInsert) focusedNodeId = 9;
+				if (insertCount === 1 && fixture.changeActionAfterFirstInsert !== undefined) {
+					fixture.formAction = fixture.changeActionAfterFirstInsert;
+				}
+				return { result: { value: true } };
+			}
 			if (declaration.includes("dispatchEvent")) {
 				const nodeId = Number(objectId.replace("node-", ""));
 				if (Number.isInteger(nodeId)) fieldValues.set(nodeId, "");
 				return { result: { value: true } };
 			}
+			if (declaration.includes("activeElement")) {
+				const nodeId = Number(objectId.replace("node-", ""));
+				const focused = nodeId === focusedNodeId;
+				if (focused && fixture.stealFocusAfterFocusCheck !== undefined) focusedNodeId = fixture.stealFocusAfterFocusCheck;
+				if (focused && insertCount === 2 && fixture.stealFocusAfterLastInsertCheck !== undefined) {
+					focusedNodeId = fixture.stealFocusAfterLastInsertCheck;
+					delete fixture.stealFocusAfterLastInsertCheck;
+				}
+				return { result: { value: focused } };
+			}
 			guardInstalled = true;
+			if (fixture.stealFocusOnGuardInstall !== undefined) focusedNodeId = fixture.stealFocusOnGuardInstall;
 			return { result: { value: true } };
 		}
 		if (request.method === "Runtime.evaluate") {
@@ -202,13 +232,14 @@ function formTransport(fixture: FormFixture = {}): ReturnType<typeof fakeTranspo
 			const nodeId = nodeIdOf(request.params);
 			if (nodeId !== undefined) focusedNodeId = nodeId;
 		}
-		if (request.method === "Input.insertText") {
-			insertCount++;
-			if (focusedNodeId !== undefined) fieldValues.set(focusedNodeId, String(request.params["text"] ?? ""));
-			if (insertCount === 1 && fixture.changeActionAfterFirstInsert !== undefined) {
-				fixture.formAction = fixture.changeActionAfterFirstInsert;
-			}
-			if (insertCount === 1 && fixture.denyAfterFirstInsert) {
+		if (request.method === "Input.dispatchKeyEvent" &&
+			request.params["type"] === "keyDown" &&
+			request.params["key"] === "a" &&
+			fixture.stealFocusOnSelectAll !== undefined) {
+			focusedNodeId = fixture.stealFocusOnSelectAll;
+		}
+		if (request.method === "Runtime.callFunctionOn" && String(request.params["functionDeclaration"] ?? "").includes("execCommand")) {
+			if (insertCount === 0 && fixture.denyAfterFirstInsert) {
 				emit({
 					method: "Fetch.requestPaused",
 					sessionId: "page-session",
@@ -296,6 +327,18 @@ async function reviewPage(
 }
 
 const values = { username: "test-user", password: "test-password" };
+
+function credentialInserts(peer: ReturnType<typeof formTransport>): Request[] {
+	return peer.sent.filter((request) => request.method === "Runtime.callFunctionOn" && String(request.params["functionDeclaration"] ?? "").includes("execCommand"));
+}
+
+function insertedTexts(peer: ReturnType<typeof formTransport>): string[] {
+	return credentialInserts(peer).map((request) => {
+		const args = request.params["arguments"];
+		const first = Array.isArray(args) ? args[0] : undefined;
+		return first !== null && typeof first === "object" && "value" in first ? String(first.value ?? "") : "";
+	});
+}
 
 describe("decideRequest", () => {
 	test("denies a top-level document whose URL carries a filled secret", () => {
@@ -500,6 +543,334 @@ describe("BrowserChannel", () => {
 		channel.close();
 	});
 
+	test("an origin-only bound continues a same-origin top-level request and fails a cross-origin one", async () => {
+		const peer = fakeTransport();
+		const channel = new BrowserChannel(peer);
+		const takeovers: unknown[] = [];
+		const guard = armRequestBound(channel, { allowedOrigin: origin }, (event) => takeovers.push(event), [{
+			sessionId: "session-1",
+			targetType: "page",
+			topFrameId: "frame-1",
+			targetId: "target-1",
+		}]);
+		guard.setBound({ allowedOrigin: origin, secrets: ["throwaway-password"] });
+		guard.setBound({});
+		expect(guard.pinnedOrigin()).toBe(origin);
+		expect(guard.sessionFor("target-1")).toBe("session-1");
+		expect(guard.sessionFor("target-missing")).toBeUndefined();
+		peer.emit({
+			method: "Fetch.requestPaused",
+			sessionId: "session-1",
+			params: {
+				requestId: "same-origin",
+				request: { url: `${origin}/home`, method: "GET" },
+				resourceType: "Document",
+				frameId: "frame-1",
+			},
+		});
+		await Bun.sleep(0);
+		await Bun.sleep(0);
+		expect(peer.sent.filter((request) => request.method === "Fetch.continueRequest").map((request) => request.params)).toEqual([{ requestId: "same-origin" }]);
+		expect(peer.sent.filter((request) => request.method === "Fetch.failRequest")).toHaveLength(0);
+		peer.emit({
+			method: "Fetch.requestPaused",
+			sessionId: "session-1",
+			params: {
+				requestId: "cross-origin",
+				request: { url: "https://other.test/home", method: "GET" },
+				resourceType: "Document",
+				frameId: "frame-1",
+			},
+		});
+		await Bun.sleep(0);
+		await Bun.sleep(0);
+		expect(peer.sent.filter((request) => request.method === "Fetch.failRequest").map((request) => request.params)).toEqual([
+			{ requestId: "cross-origin", errorReason: "BlockedByClient" },
+		]);
+		expect(guard.sessionFor("target-1")).toBe("session-1");
+		guard.close();
+		channel.close();
+	});
+
+	test("secrets accumulate across setBound calls for the guard's life", async () => {
+		const peer = fakeTransport();
+		const channel = new BrowserChannel(peer);
+		const guard = armRequestBound(channel, { allowedOrigin: origin }, () => {}, [{
+			sessionId: "session-1",
+			targetType: "page",
+			topFrameId: "frame-1",
+			targetId: "target-1",
+		}]);
+		guard.setBound({ secrets: ["pw-value"] });
+		guard.setBound({ secrets: ["code-value"] });
+		guard.setBound({});
+		peer.emit({
+			method: "Fetch.requestPaused",
+			sessionId: "session-1",
+			params: {
+				requestId: "pw-url",
+				request: { url: `${origin}/home?next=pw-value`, method: "GET" },
+				resourceType: "Document",
+				frameId: "frame-1",
+			},
+		});
+		await Bun.sleep(0);
+		await Bun.sleep(0);
+		expect(peer.sent.filter((request) => request.method === "Fetch.failRequest").map((request) => request.params)).toEqual([
+			{ requestId: "pw-url", errorReason: "BlockedByClient" },
+		]);
+		expect(peer.sent.filter((request) => request.method === "Fetch.continueRequest")).toHaveLength(0);
+		guard.close();
+		channel.close();
+	});
+
+	test("a detached page session leaves the guard registries so release drains", async () => {
+		const peer = fakeTransport();
+		const channel = new BrowserChannel(peer);
+		const guard = armRequestBound(channel, { allowedOrigin: origin }, () => {}, [{
+			sessionId: "session-1",
+			targetType: "page",
+			topFrameId: "frame-1",
+			targetId: "target-1",
+		}]);
+		peer.emit({
+			method: "Page.frameStartedNavigating",
+			sessionId: "session-1",
+			params: { frameId: "frame-1" },
+		});
+		peer.emit({
+			method: "Target.detachedFromTarget",
+			params: { sessionId: "session-1" },
+		});
+		await Bun.sleep(0);
+		await Bun.sleep(0);
+		expect(guard.sessionFor("target-1")).toBeUndefined();
+		expect(await guard.release()).toBe(true);
+		expect(peer.sent.some((request) => request.method === "Target.setDiscoverTargets" && request.params["discover"] === false)).toBe(true);
+		channel.close();
+	});
+
+	test("force release detaches every page session without waiting for a pending navigation", async () => {
+		const peer = fakeTransport();
+		const channel = new BrowserChannel(peer);
+		const guard = armRequestBound(channel, { allowedOrigin: origin }, () => {}, [
+			{ sessionId: "session-1", targetType: "page", topFrameId: "frame-1", targetId: "target-1" },
+			{ sessionId: "session-2", targetType: "page", topFrameId: "frame-2", targetId: "target-2" },
+		]);
+		peer.emit({
+			method: "Page.frameStartedNavigating",
+			sessionId: "session-1",
+			params: { frameId: "frame-1" },
+		});
+		await Bun.sleep(0);
+		await Bun.sleep(0);
+		expect(await guard.release({ force: true })).toBe(true);
+		const detached = peer.sent
+			.filter((request) => request.method === "Target.detachFromTarget")
+			.map((request) => request.params["sessionId"])
+			.sort();
+		expect(detached).toEqual(["session-1", "session-2"]);
+		expect(peer.sent.some((request) => request.method === "Target.setDiscoverTargets" && request.params["discover"] === false)).toBe(true);
+		expect(peer.sent.some((request) => request.method === "Target.setAutoAttach" && request.params["autoAttach"] === false)).toBe(true);
+		expect(guard.isActive()).toBe(false);
+		channel.close();
+	});
+
+	test("force release returns false when a detach step rejects", async () => {
+		const peer = fakeTransport((request) => request.method === "Target.detachFromTarget" ? { __error: "detach failed" } : {});
+		const channel = new BrowserChannel(peer);
+		const guard = armRequestBound(channel, { allowedOrigin: origin }, () => {}, [
+			{ sessionId: "session-1", targetType: "page", topFrameId: "frame-1", targetId: "target-1" },
+		]);
+		expect(await guard.release({ force: true })).toBe(false);
+		expect(peer.sent.some((request) => request.method === "Target.detachFromTarget" && request.params["sessionId"] === "session-1")).toBe(true);
+		channel.close();
+	});
+
+	test("force release returns false when the channel already dropped", async () => {
+		const peer = fakeTransport();
+		const channel = new BrowserChannel(peer);
+		const guard = armRequestBound(channel, { allowedOrigin: origin }, () => {}, [
+			{ sessionId: "session-1", targetType: "page", topFrameId: "frame-1", targetId: "target-1" },
+		]);
+		await guard.ready;
+		channel.close();
+		await Bun.sleep(0);
+		await Bun.sleep(0);
+		expect(await guard.release({ force: true })).toBe(false);
+	});
+
+	test("force release returns false when a target attaching during release cannot be closed", async () => {
+		const peer = fakeTransport(
+			(request) => request.method === "Target.closeTarget" ? { __error: "close failed" } : {},
+			(request, emit) => {
+				if (request.method === "Target.setDiscoverTargets" && request.params["discover"] === false) {
+					emit({
+						method: "Target.attachedToTarget",
+						params: { sessionId: "late-session", targetInfo: { type: "page", targetId: "late-target", url: "about:blank" } },
+					});
+				}
+			},
+		);
+		const channel = new BrowserChannel(peer);
+		const guard = armRequestBound(channel, { allowedOrigin: origin }, () => {}, [
+			{ sessionId: "session-1", targetType: "page", topFrameId: "frame-1", targetId: "target-1" },
+		]);
+		expect(await guard.release({ force: true })).toBe(false);
+		expect(peer.sent.some((request) => request.method === "Target.closeTarget" && request.params["targetId"] === "late-target")).toBe(true);
+		channel.close();
+	});
+
+	test("launch on a held guard refuses a cross-origin url before any command and navigates same-origin on it", async () => {
+		const url = `${origin}/launched`;
+		const peer = fakeTransport((request) => {
+			if (request.method === "Page.getFrameTree") return { frameTree: { frame: { id: "frame-2", loaderId: "loader-2", url: "about:blank" } } };
+			if (request.method === "Target.createTarget") return { targetId: "target-2" };
+			if (request.method === "Page.navigate") return { frameId: "frame-2" };
+			return {};
+		}, (request, emit) => {
+			if (request.method === "Target.createTarget") {
+				emit({
+					method: "Target.attachedToTarget",
+					params: { sessionId: "session-2", targetInfo: { type: "page", targetId: "target-2", url: "about:blank" } },
+				});
+			}
+			if (request.method === "Page.navigate") {
+				emit({
+					method: "Fetch.requestPaused",
+					sessionId: "session-2",
+					params: { requestId: "doc-2", request: { url, method: "GET" }, resourceType: "Document", frameId: "frame-2" },
+				});
+			}
+			if (request.method === "Fetch.continueRequest") {
+				emit({ method: "Page.loadEventFired", sessionId: "session-2", params: {} });
+			}
+		});
+		const channel = new BrowserChannel(peer);
+		const takeovers: unknown[] = [];
+		const guard = armRequestBound(channel, { allowedOrigin: origin, secrets: ["throwaway-password"] }, (event) => takeovers.push(event), [{
+			sessionId: "session-1",
+			targetType: "page",
+			topFrameId: "frame-1",
+			targetId: "target-1",
+		}]);
+		await guard.ready;
+		let connects = 0;
+		const connect = () => { connects += 1; return channel; };
+		const sentBefore = peer.sent.length;
+		await expect(launchBrowserTarget("container", "https://other.test/page", connect, { channel, requestBound: guard }))
+			.rejects.toThrow("browser is locked to https://site.test until this task ends");
+		expect(peer.sent).toHaveLength(sentBefore);
+		expect(connects).toBe(0);
+		expect(guard.isActive()).toBe(true);
+		await launchBrowserTarget("container", url, connect, { channel, requestBound: guard });
+		expect(connects).toBe(0);
+		expect(peer.sent.some((request) => request.method === "Page.navigate" && request.params["url"] === url && request.sessionId === "session-2")).toBe(true);
+		expect(peer.sent.filter((request) => request.method === "Fetch.continueRequest")).toHaveLength(1);
+		expect(guard.isActive()).toBe(true);
+		expect(guard.sessionFor("target-2")).toBe("session-2");
+		expect(peer.sent.some((request) => request.method === "Target.detachFromTarget" && request.sessionId === "session-2")).toBe(false);
+		expect(takeovers).toEqual([]);
+		guard.close();
+		channel.close();
+	});
+
+	test("a held launch continues a same-origin redirect hop and leaves the guard active", async () => {
+		const url = `${origin}/reports`;
+		const redirectUrl = `${origin}/reports/`;
+		let continues = 0;
+		const peer = fakeTransport((request) => {
+			if (request.method === "Page.getFrameTree") return { frameTree: { frame: { id: "frame-2", loaderId: "loader-2", url: "about:blank" } } };
+			if (request.method === "Target.createTarget") return { targetId: "target-2" };
+			if (request.method === "Page.navigate") return { frameId: "frame-2" };
+			return {};
+		}, (request, emit) => {
+			if (request.method === "Target.createTarget") {
+				emit({
+					method: "Target.attachedToTarget",
+					params: { sessionId: "session-2", targetInfo: { type: "page", targetId: "target-2", url: "about:blank" } },
+				});
+			}
+			if (request.method === "Page.navigate") {
+				emit({
+					method: "Fetch.requestPaused",
+					sessionId: "session-2",
+					params: { requestId: "doc-1", request: { url, method: "GET" }, resourceType: "Document", frameId: "frame-2" },
+				});
+			}
+			if (request.method === "Fetch.continueRequest") {
+				continues += 1;
+				emit({ method: "Page.loadEventFired", sessionId: "session-2", params: {} });
+				if (continues === 1) {
+					emit({ method: "Page.frameRequestedNavigation", sessionId: "session-2", params: { frameId: "frame-2" } });
+					emit({
+						method: "Fetch.requestPaused",
+						sessionId: "session-2",
+						params: { requestId: "doc-2", request: { url: redirectUrl, method: "GET" }, resourceType: "Document", frameId: "frame-2" },
+					});
+				}
+			}
+		});
+		const channel = new BrowserChannel(peer);
+		const takeovers: unknown[] = [];
+		const guard = armRequestBound(channel, { allowedOrigin: origin, secrets: ["throwaway-password"] }, (event) => takeovers.push(event), [{
+			sessionId: "session-1",
+			targetType: "page",
+			topFrameId: "frame-1",
+			targetId: "target-1",
+		}]);
+		await guard.ready;
+		guard.setBound({});
+		let connects = 0;
+		const connect = () => { connects += 1; return channel; };
+		await launchBrowserTarget("container", url, connect, { channel, requestBound: guard });
+		expect(connects).toBe(0);
+		expect(peer.sent.filter((request) => request.method === "Fetch.continueRequest").map((request) => request.params["requestId"])).toEqual(["doc-1", "doc-2"]);
+		expect(peer.sent.filter((request) => request.method === "Fetch.failRequest")).toHaveLength(0);
+		expect(guard.isActive()).toBe(true);
+		expect(takeovers).toEqual([]);
+		guard.close();
+		channel.close();
+	});
+
+	test("a held launch is not satisfied by another page's allowed request", async () => {
+		const url = `${origin}/launched`;
+		const peer = fakeTransport((request) => {
+			if (request.method === "Page.getFrameTree") return { frameTree: { frame: { id: "frame-2", loaderId: "loader-2", url: "about:blank" } } };
+			if (request.method === "Target.createTarget") return { targetId: "target-2" };
+			if (request.method === "Page.navigate") return { frameId: "frame-2" };
+			return {};
+		}, (request, emit) => {
+			if (request.method === "Target.createTarget") {
+				emit({
+					method: "Target.attachedToTarget",
+					params: { sessionId: "session-2", targetInfo: { type: "page", targetId: "target-2", url: "about:blank" } },
+				});
+			}
+			if (request.method === "Page.navigate") {
+				emit({
+					method: "Fetch.requestPaused",
+					sessionId: "session-1",
+					params: { requestId: "other-doc", request: { url: `${origin}/other`, method: "GET" }, resourceType: "Document", frameId: "frame-1" },
+				});
+			}
+		});
+		const channel = new BrowserChannel(peer);
+		const guard = armRequestBound(channel, { allowedOrigin: origin }, () => {}, [{
+			sessionId: "session-1",
+			targetType: "page",
+			topFrameId: "frame-1",
+			targetId: "target-1",
+		}]);
+		await guard.ready;
+		await expect(launchBrowserTarget("container", url, () => channel, { channel, requestBound: guard }))
+			.rejects.toThrow("browser launch navigation was not authorized");
+		expect(peer.sent.filter((request) => request.method === "Fetch.continueRequest").map((request) => request.params["requestId"])).toEqual(["other-doc"]);
+		expect(guard.isActive()).toBe(true);
+		guard.close();
+		channel.close();
+	}, 10_000);
+
 	test("hands over before filling for an off-origin effective action", async () => {
 		const peer = formTransport({ formAction: "https://other.test/auth" });
 		const channel = new BrowserChannel(peer);
@@ -512,7 +883,7 @@ describe("BrowserChannel", () => {
 			requestBound: guard,
 		});
 		expect(result.status).toBe("handover");
-		expect(peer.sent.filter((request) => request.method === "Input.insertText")).toHaveLength(0);
+		expect(credentialInserts(peer)).toHaveLength(0);
 		guard.close();
 		channel.close();
 	});
@@ -529,7 +900,7 @@ describe("BrowserChannel", () => {
 			requestBound: guard,
 		});
 		expect(reviewed.status).toBe("handover");
-		expect(peer.sent.filter((request) => request.method === "Input.insertText")).toHaveLength(0);
+		expect(credentialInserts(peer)).toHaveLength(0);
 		guard.close();
 		channel.close();
 	});
@@ -541,7 +912,7 @@ describe("BrowserChannel", () => {
 		const binding = await reviewPage(channel, guard);
 		const result = await fillAndSubmit(channel, "page-session", binding, values);
 		expect(result.status).toBe("handover");
-		expect(peer.sent.filter((request) => request.method === "Input.insertText")).toHaveLength(2);
+		expect(credentialInserts(peer)).toHaveLength(2);
 		expect(peer.sent.filter((request) => request.method === "Input.dispatchKeyEvent" && request.params["key"] === "Enter")).toHaveLength(0);
 		guard.close();
 		channel.close();
@@ -580,7 +951,7 @@ describe("BrowserChannel", () => {
 				requestBound: guard,
 			});
 			expect(result).toEqual({ status: "handover", reason: "the form would send the password in the page address" });
-			expect(peer.sent.filter((request) => request.method === "Input.insertText")).toHaveLength(0);
+			expect(credentialInserts(peer)).toHaveLength(0);
 			expect(peer.sent.filter((request) => request.method === "Runtime.callFunctionOn")).toHaveLength(0);
 			guard.close();
 			channel.close();
@@ -602,7 +973,7 @@ describe("BrowserChannel", () => {
 				requestBound: guard,
 			});
 			expect(result).toEqual({ status: "handover", reason: "the form would send the password in the page address" });
-			expect(peer.sent.filter((request) => request.method === "Input.insertText")).toHaveLength(0);
+			expect(credentialInserts(peer)).toHaveLength(0);
 			guard.close();
 			channel.close();
 		}
@@ -646,7 +1017,7 @@ describe("BrowserChannel", () => {
 		const result = await fillAndSubmitOneField(channel, "page-session", reviewed.binding, "482915");
 		expect(result).toEqual({ status: "handover", reason: "the form would send the password in the page address" });
 		expect(peer.fieldValues.get(3) ?? "").toBe("");
-		expect(peer.sent.filter((request) => request.method === "Input.insertText").map((request) => request.params["text"])).toEqual(["482915"]);
+		expect(insertedTexts(peer)).toEqual(["482915"]);
 		guard.close();
 		channel.close();
 	});
@@ -664,7 +1035,7 @@ describe("BrowserChannel", () => {
 		const binding = await reviewPage(channel, guard);
 		const result = await fillAndSubmit(channel, "page-session", binding, values);
 		expect(result).toEqual({ status: "submitted" });
-		expect(peer.sent.filter((request) => request.method === "Input.insertText").map((request) => request.params["text"])).toEqual([
+		expect(insertedTexts(peer)).toEqual([
 			values.username,
 			values.password,
 		]);
@@ -689,7 +1060,7 @@ describe("BrowserChannel", () => {
 			change(fixture);
 			const result = await fillAndSubmit(channel, "page-session", binding, values);
 			expect(result.status).toBe("handover");
-			expect(peer.sent.filter((request) => request.method === "Input.insertText")).toHaveLength(0);
+			expect(credentialInserts(peer)).toHaveLength(0);
 			guard.close();
 			channel.close();
 		}
@@ -706,7 +1077,7 @@ describe("BrowserChannel", () => {
 			const binding = await reviewPage(channel, guard);
 			const result = await fillAndSubmit(channel, "page-session", binding, values);
 			expect(result.status).toBe("handover");
-			expect(peer.sent.filter((request) => request.method === "Input.insertText").map((request) => request.params["text"])).toEqual([
+			expect(insertedTexts(peer)).toEqual([
 				values.username,
 			]);
 			expect(peer.sent.filter((request) => request.method === "Input.dispatchKeyEvent" && request.params["key"] === "Enter")).toHaveLength(0);
@@ -724,6 +1095,101 @@ describe("BrowserChannel", () => {
 		expect(result.status).toBe("handover");
 		expect(peer.sent.filter((request) => request.method === "Fetch.failRequest")).toHaveLength(1);
 		expect(guard.isActive()).toBe(false);
+		guard.close();
+		channel.close();
+	});
+
+	test("hands over before credential insertion when focus moves during select-all", async () => {
+		const peer = formTransport({ stealFocusOnSelectAll: 9 });
+		const channel = new BrowserChannel(peer);
+		const guard = await armFormPage(channel, peer);
+		const binding = await reviewPage(channel, guard);
+		const result = await fillAndSubmit(channel, "page-session", binding, values);
+		expect(result).toEqual({ status: "handover", reason: "the reviewed field did not keep focus before credential insertion" });
+		expect(peer.fieldValues.get(9)).toBeUndefined();
+		expect(peer.fieldValues.get(3) ?? "").toBe("");
+		expect(peer.fieldValues.get(4) ?? "").toBe("");
+		expect(peer.sent.filter((request) => request.method === "Input.dispatchKeyEvent" && request.params["key"] === "Enter")).toHaveLength(0);
+		guard.close();
+		channel.close();
+	});
+
+	test("hands over before code insertion when focus moves during select-all", async () => {
+		const peer = formTransport({ stealFocusOnSelectAll: 9 });
+		const channel = new BrowserChannel(peer);
+		const guard = await armFormPage(channel, peer);
+		const reviewed = await reviewOneFieldForm(channel, "page-session", {
+			documentUrl: pageUrl,
+			allowedOrigin: origin,
+			fieldName: "user",
+			requestBound: guard,
+		});
+		if (reviewed.status !== "reviewed") throw new Error(`form review failed: ${reviewed.reason}`);
+		const result = await fillAndSubmitOneField(channel, "page-session", reviewed.binding, "482915");
+		expect(result).toEqual({ status: "handover", reason: "the reviewed field did not keep focus before credential insertion" });
+		expect(peer.fieldValues.get(9)).toBeUndefined();
+		expect(peer.fieldValues.get(3) ?? "").toBe("");
+		guard.close();
+		channel.close();
+	});
+
+	test("hands over and types no credential elsewhere when focus moves after the focus check", async () => {
+		const peer = formTransport({ stealFocusAfterFocusCheck: 9 });
+		const channel = new BrowserChannel(peer);
+		const guard = await armFormPage(channel, peer);
+		const binding = await reviewPage(channel, guard);
+		const result = await fillAndSubmit(channel, "page-session", binding, values);
+		expect(result.status).toBe("handover");
+		expect(peer.fieldValues.get(3) ?? "").toBe("");
+		expect(peer.fieldValues.get(4) ?? "").toBe("");
+		expect(peer.fieldValues.get(9) ?? "").toBe("");
+		expect([...peer.fieldValues.values()]).not.toContain(values.username);
+		expect([...peer.fieldValues.values()]).not.toContain(values.password);
+		expect(peer.sent.filter((request) => request.method === "Input.dispatchKeyEvent" && request.params["key"] === "Enter")).toHaveLength(0);
+		guard.close();
+		channel.close();
+	});
+
+	test("refocuses the reviewed password field and submits when focus moves after both credentials landed", async () => {
+		const peer = formTransport({ stealFocusAfterLastInsertCheck: 9, formMethod: "post", submitMethod: "POST", submitUrl: "https://site.test/auth" });
+		const channel = new BrowserChannel(peer);
+		const guard = await armFormPage(channel, peer);
+		const binding = await reviewPage(channel, guard);
+		const result = await fillAndSubmit(channel, "page-session", binding, values);
+		expect(result).toEqual({ status: "submitted" });
+		expect(peer.fieldValues.get(3)).toBe(values.username);
+		expect(peer.fieldValues.get(4)).toBe(values.password);
+		expect(peer.fieldValues.get(9) ?? "").toBe("");
+		expect(peer.sent.filter((request) => request.method === "DOM.focus" && request.params["nodeId"] === 4).length).toBeGreaterThan(0);
+		guard.close();
+		channel.close();
+	});
+
+	test("refocuses and submits when the page moves focus right after a credential landed", async () => {
+		for (const stealFocusAfterInsert of [1, 2]) {
+			const peer = formTransport({ stealFocusAfterInsert, formMethod: "post", submitMethod: "POST", submitUrl: "https://site.test/auth" });
+			const channel = new BrowserChannel(peer);
+			const guard = await armFormPage(channel, peer);
+			const binding = await reviewPage(channel, guard);
+			const result = await fillAndSubmit(channel, "page-session", binding, values);
+			expect(result).toEqual({ status: "submitted" });
+			expect(peer.fieldValues.get(3)).toBe(values.username);
+			expect(peer.fieldValues.get(4)).toBe(values.password);
+			expect(peer.fieldValues.get(9) ?? "").toBe("");
+			guard.close();
+			channel.close();
+		}
+	});
+
+	test("hands over before Enter when focus moves while the submit guard is installed", async () => {
+		const peer = formTransport({ stealFocusOnGuardInstall: 9 });
+		const channel = new BrowserChannel(peer);
+		const guard = await armFormPage(channel, peer);
+		const binding = await reviewPage(channel, guard);
+		const result = await fillAndSubmit(channel, "page-session", binding, values);
+		expect(result).toEqual({ status: "handover", reason: "the reviewed field did not keep focus before Enter" });
+		expect(peer.fieldValues.get(9)).toBeUndefined();
+		expect(peer.sent.filter((request) => request.method === "Input.dispatchKeyEvent" && request.params["key"] === "Enter")).toHaveLength(0);
 		guard.close();
 		channel.close();
 	});

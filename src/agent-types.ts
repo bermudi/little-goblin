@@ -272,7 +272,7 @@ export function agentChildSystemPrompt(
 		if (source.trust === "untrusted") {
 			sources.markConversation(conv.id, [`prompt:snapshot:${conv.id}`, ...source.origins]);
 		}
-		return frozen;
+		return { text: frozen.text, sources: frozen.sources };
 	}
 	const type = load(typeDir).get(conv.agentType) ?? null;
 	if (type === null) {

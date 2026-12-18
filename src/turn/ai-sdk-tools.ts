@@ -103,6 +103,84 @@ export function restoreToolSet(value: unknown): ToolSet {
 	return tools;
 }
 
+export function mergeFrozenDeclarations(frozenJson: string, live: ToolSet): ToolSet {
+	const records = storedToolsSchema.parse(JSON.parse(frozenJson) as unknown);
+	const frozen = restoreToolSet(records);
+	const out: ToolSet = {};
+	for (const stored of records) {
+		const definition = frozen[stored.name];
+		if (definition === undefined) continue;
+		const liveTool = live[stored.name];
+		if (stored.name === "bot" && liveTool === undefined) continue;
+		if (definition.type === "provider") {
+			if (liveTool?.type === "provider") out[stored.name] = definition;
+			continue;
+		}
+		const liveFunction = liveTool !== undefined && liveTool.type !== "provider" ? liveTool : undefined;
+		const liveValidate =
+			liveFunction !== undefined ? asSchema(liveFunction.inputSchema).validate : undefined;
+		const liveExecute =
+			liveFunction !== undefined && "execute" in liveFunction ? liveFunction.execute : undefined;
+		const liveToModelOutput =
+			liveFunction !== undefined && "toModelOutput" in liveFunction
+				? liveFunction.toModelOutput
+				: undefined;
+		out[stored.name] = tool({
+			...(definition.description !== undefined ? { description: definition.description } : {}),
+			inputSchema:
+				liveValidate !== undefined
+					? jsonSchema<Record<string, unknown>>(stored.inputSchema, { validate: liveValidate })
+					: definition.inputSchema,
+			...(definition.providerOptions !== undefined
+				? { providerOptions: definition.providerOptions }
+				: {}),
+			execute:
+				liveExecute ??
+				(async () =>
+					`${stored.name} is turned off. It stays listed until this chat is compacted or reset.`),
+			...(liveToModelOutput !== undefined ? { toModelOutput: liveToModelOutput } : {}),
+		});
+	}
+	return out;
+}
+
+export function serializeSdkToolDefs(tools: ToolSet): Array<{
+	name: string;
+	description: string | null;
+	parameters: unknown;
+}> {
+	const out: Array<{ name: string; description: string | null; parameters: unknown }> = [];
+	for (const [name, definition] of Object.entries(tools)) {
+		const description =
+			definition.type !== "provider" && typeof definition.description === "string"
+				? definition.description
+				: null;
+		const raw: unknown = asSchema(definition.inputSchema).jsonSchema;
+		const parameters =
+			raw !== null && typeof raw === "object" && typeof (raw as { then?: unknown }).then === "function"
+				? null
+				: raw;
+		out.push({ name, description, parameters });
+	}
+	return out;
+}
+
+export function sdkToolDefsChars(tools: ToolSet): number {
+	let total = 0;
+	for (const [name, definition] of Object.entries(tools)) {
+		let size = name.length;
+		if (definition.type !== "provider" && typeof definition.description === "string") {
+			size += definition.description.length;
+		}
+		const js: unknown = asSchema(definition.inputSchema).jsonSchema;
+		if (!(isObject(js) && typeof js.then === "function")) {
+			size += js === undefined ? 0 : JSON.stringify(js).length;
+		}
+		total += size + 16;
+	}
+	return total;
+}
+
 export class ToolExecuteError extends Error {
 	constructor(message: string, cause: unknown) {
 		super(message, { cause });

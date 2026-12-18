@@ -24,6 +24,10 @@ const scripted = (...calls: ScriptCall[]) => {
 	model.script(...calls);
 	return model;
 };
+const promptPartIndex = (request: string, needle: string): number => {
+	const parts = JSON.parse(request) as unknown[];
+	return parts.findIndex((part) => JSON.stringify(part).includes(needle));
+};
 const delayedReply = (texts: string[], delayMs: number): ScriptCall => ({
 	kind: "hold",
 	parts: texts.map((text) => ({ type: "text", text })),
@@ -853,6 +857,167 @@ describe("memory turn integration", () => {
 		store.close();
 	});
 
+	test("exclusion after a recall keeps the earlier block in place and makes no new recall (#1138)", async () => {
+		const h = harness({ factText: "Quiet mornings preferred." });
+		try {
+			const model = scripted(reply("First answer."), reply("Second answer."));
+			const runtime = new Runtime({
+				engines: model.engines,
+				store: h.store,
+				buildStep: model.step,
+				memory: {
+					client: h.client,
+					config: memConfig,
+					contexts: h.store.memoryContexts,
+					noteRecall: () => {},
+				},
+			});
+			runtime.mount({ makeTools: () => ({}) });
+			const first = new RecordingSink();
+			runtime.submit(h.store.get(h.conversation)!, userMessage([{ type: "text", text: "i like quiet mornings" }]), first);
+			expect(await first.done).toEqual({ kind: "completed" });
+			await waitUntil(() => !runtime.busy(h.conversation), "first reply to finish");
+			expect(h.recallCount()).toBe(1);
+			const firstIndex = promptPartIndex(model.requests()[0]!, "Quiet mornings preferred.");
+			expect(firstIndex).toBeGreaterThanOrEqual(0);
+			h.store.setMeta(h.conversation, { memoryExcluded: true });
+			const second = new RecordingSink();
+			runtime.submit(h.store.get(h.conversation)!, userMessage([{ type: "text", text: "and dark mode" }]), second);
+			expect(await second.done).toEqual({ kind: "completed" });
+			await waitUntil(() => !runtime.busy(h.conversation), "second reply to finish");
+			expect(h.recallCount()).toBe(1);
+			expect(promptPartIndex(model.requests()[1]!, "Quiet mornings preferred.")).toBe(firstIndex);
+			expect(h.store.memoryContexts.load(h.conversation)).toHaveLength(1);
+		} finally {
+			h.store.close();
+		}
+	});
+
+	test("with memory unconfigured a stored recall block still rides in place (#1138)", async () => {
+		const store = openStore(tmpDb("goblin-memturn-"));
+		try {
+			const conv = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+			const model = scripted(reply("First answer."), reply("Second answer."));
+			const runtime = new Runtime({ engines: model.engines, store, buildStep: model.step });
+			runtime.mount({ makeTools: () => ({}) });
+			const first = new RecordingSink();
+			runtime.submit(conv, userMessage([{ type: "text", text: "i like quiet mornings" }]), first);
+			expect(await first.done).toEqual({ kind: "completed" });
+			await waitUntil(() => !runtime.busy(conv.id), "first reply to finish");
+			const firstUserSeq = store.historyEntries(conv.id).find((e) => e.message.role === "user")!.seq;
+			store.memoryContexts.save(conv.id, firstUserSeq, "LANTERN prior block", ["exchange/dm:1/1/a"]);
+			const second = new RecordingSink();
+			runtime.submit(store.get(conv.id)!, userMessage([{ type: "text", text: "and dark mode" }]), second);
+			expect(await second.done).toEqual({ kind: "completed" });
+			await waitUntil(() => !runtime.busy(conv.id), "second reply to finish");
+			const secondRequest = model.requests()[1]!;
+			expect(promptPartIndex(secondRequest, "LANTERN prior block")).toBe(
+				promptPartIndex(secondRequest, "i like quiet mornings"),
+			);
+			const anchored = (JSON.parse(secondRequest) as unknown[]).find((part) =>
+				JSON.stringify(part).includes("i like quiet mornings"),
+			);
+			const anchoredText = JSON.stringify(anchored);
+			expect(anchoredText.indexOf("LANTERN prior block")).toBeLessThan(
+				anchoredText.indexOf("i like quiet mornings"),
+			);
+		} finally {
+			store.close();
+		}
+	});
+
+	test("exclusion landing mid-recall drops the new block but keeps the prior one (#1138)", async () => {
+		const store = openStore(tmpDb("goblin-memturn-"));
+		try {
+			const conv = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+			const recalls: string[] = [];
+			let recallStarted!: () => void;
+			let release!: () => void;
+			const started = new Promise<void>((resolve) => {
+				recallStarted = resolve;
+			});
+			const parked = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			const server = Bun.serve({
+				hostname: "127.0.0.1",
+				port: 0,
+				fetch: async (request) => {
+					if (new URL(request.url).pathname.endsWith("/memories/recall")) {
+						recalls.push("call");
+						if (recalls.length === 2) {
+							recallStarted();
+							await parked;
+							return Response.json({
+								results: [
+									{
+										id: "fact-2",
+										text: "MIDFLIGHT FACT SHOULD NOT APPEAR",
+										type: "world",
+										document_id: "exchange/dm:1/9/a",
+									},
+								],
+							});
+						}
+						return Response.json({
+							results: [
+								{
+									id: "fact-1",
+									text: "Quiet mornings preferred.",
+									type: "world",
+									document_id: "exchange/dm:1/1/a",
+								},
+							],
+						});
+					}
+					return Response.json({
+						success: true,
+						bank_id: "g",
+						items_count: 1,
+						async: true,
+						operation_id: "00000000-0000-4000-8000-000000000002",
+					});
+				},
+			});
+			servers.push(server);
+			const client = new HindsightClient({ baseUrl: `http://127.0.0.1:${server.port}`, bankId: "g" });
+			const model = scripted(reply("First answer."), reply("Second answer."));
+			const runtime = new Runtime({
+				engines: model.engines,
+				store,
+				buildStep: model.step,
+				memory: {
+					client,
+					config: { ...memConfig, baseUrl: `http://127.0.0.1:${server.port}` },
+					contexts: store.memoryContexts,
+					noteRecall: () => {},
+				},
+			});
+			runtime.mount({ makeTools: () => ({}) });
+			const first = new RecordingSink();
+			runtime.submit(conv, userMessage([{ type: "text", text: "i like quiet mornings" }]), first);
+			expect(await first.done).toEqual({ kind: "completed" });
+			await waitUntil(() => !runtime.busy(conv.id), "first reply to finish");
+			expect(store.memoryContexts.load(conv.id)).toHaveLength(1);
+			const second = new RecordingSink();
+			runtime.submit(store.get(conv.id)!, userMessage([{ type: "text", text: "and dark mode" }]), second);
+			await started;
+			store.setMeta(conv.id, { memoryExcluded: true });
+			release();
+			expect(await second.done).toEqual({ kind: "completed" });
+			await waitUntil(() => !runtime.busy(conv.id), "second reply to finish");
+			const secondRequest = model.requests()[1]!;
+			expect(secondRequest).toContain("Quiet mornings preferred.");
+			expect(secondRequest).not.toContain("MIDFLIGHT FACT SHOULD NOT APPEAR");
+			const blocks = store.memoryContexts.load(conv.id);
+			expect(blocks).toHaveLength(1);
+			expect(blocks[0]?.content).toContain("Quiet mornings");
+			expect(recalls).toHaveLength(2);
+		} finally {
+			store.close();
+		}
+	});
+
 	test("a late recall after forgetting cannot reinsert a redacted source", async () => {
 		const store = openStore(tmpDb("goblin-memturn-"));
 		const conv = store.resolve({ kind: "dm", chatId: 1 }, "/w");
@@ -1000,6 +1165,27 @@ describe("memory turn integration", () => {
 				"and what else is new\n" +
 				"Goblin: ok",
 		);
+		h.store.close();
+	});
+
+	test("a photo-only message searches nothing, not the previous exchange (#1135)", async () => {
+		const h = harness();
+		const first = new RecordingSink();
+		h.runtime.submit(h.store.get(h.conversation)!, userMessage([{ type: "text", text: "PREVIOUS-MARKER what is the deadline" }]), first);
+		expect(await first.done).toEqual({ kind: "completed" });
+		const second = new RecordingSink();
+		h.runtime.submit(
+			h.store.get(h.conversation)!,
+			userMessage([
+				{
+					type: "data-attachment",
+					data: { path: "/workspace/attachments/img.png", mediaType: "image/png", filename: "img.png", size: 42 },
+				},
+			]),
+			second,
+		);
+		expect(await second.done).toEqual({ kind: "completed" });
+		expect(h.recallQueries()).toEqual(["PREVIOUS-MARKER what is the deadline"]);
 		h.store.close();
 	});
 

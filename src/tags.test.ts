@@ -1,57 +1,40 @@
-// The tag codec's invariants: constructor ∘ predicate round-trips,
-// exact spellings (memory and the model read these strings), and
-// near-misses rejected — a typo in one site must fail here, not
-// silently change what reaches memory.
 import { describe, expect, test } from "bun:test";
+import type { Message } from "./message.ts";
+import { HANDOVER_PART } from "./handover-message.ts";
 import {
 	agentNoticeTag,
 	compactionSummaryId,
 	corruptRowId,
 	delegationNoticeTag,
+	isMachineryMessage,
 	isMachineryText,
 	memoryBlockId,
 	programFireTag,
 } from "./tags.ts";
 
+const user = (text: string, metadata?: unknown): Message => ({
+	id: "m1",
+	role: "user",
+	parts: [{ type: "text", text }],
+	...(metadata !== undefined ? { metadata } : {}),
+});
+
 describe("message tags", () => {
-	test("program fire headers are exact and read back as machinery", () => {
+	test("program fire headers are exact spellings", () => {
 		expect(programFireTag("morning brief", "schedule")).toBe(
 			"[program: morning brief · trigger: schedule]",
 		);
 		expect(programFireTag("ci", "webhook")).toBe("[program: ci · trigger: webhook]");
-		expect(isMachineryText(programFireTag("bank watch", "mail"))).toBe(true);
 	});
 
-	test("delegation notice headers are exact and read back as machinery", () => {
+	test("delegation notice headers are exact spellings", () => {
 		expect(delegationNoticeTag(7, "fix it", "done")).toBe("[delegation: #7 fix it · done]");
 		expect(delegationNoticeTag(7, "stuck", "needs input", "waiting on you")).toBe(
 			"[delegation: #7 stuck · needs input] waiting on you",
 		);
 		expect(delegationNoticeTag(0, "orphan", "failed")).toBe("[delegation: #0 orphan · failed]");
-		expect(isMachineryText(delegationNoticeTag(7, "fix it", "done"))).toBe(true);
-		expect(isMachineryText("[project: moved into X] context")).toBe(true);
 	});
 
-	test("the pre-cutover scheduled prefix is operator speech again (W2.2 purge)", () => {
-		expect(isMachineryText("[scheduled: old job]\ndo it")).toBe(false);
-	});
-
-	test("operator speech and near-misses are not machinery", () => {
-		for (const text of [
-			"", // empty burst text never matches
-			"[program:", // missing space
-			"[program ", // missing colon
-			"[programmer: looks like one]",
-			"text [program: fake]", // matching is anchored at the start
-			"[delegation:",
-			"[Delegation: case matters]",
-		]) {
-			expect(isMachineryText(text)).toBe(false);
-		}
-	});
-
-	// The id is a legibility label only (#206): no predicate matches on it,
-	// so the exact spelling is all there is to pin.
 	test("compaction summary ids build exactly", () => {
 		expect(compactionSummaryId(2)).toBe("compact-2");
 		expect(compactionSummaryId(1234)).toBe("compact-1234");
@@ -66,10 +49,9 @@ describe("message tags", () => {
 });
 
 describe("agentNoticeTag", () => {
-	test("shares the delegation shape and counts as machinery speech", () => {
+	test("shares the delegation shape", () => {
 		expect(agentNoticeTag("general", "done")).toBe("[agent: general · done]");
 		expect(agentNoticeTag("computer", "needs_input")).toBe("[agent: computer · needs_input]");
-		expect(isMachineryText(agentNoticeTag("general", "done"))).toBe(true);
 	});
 });
 
@@ -81,11 +63,83 @@ test("a schedule fire's tag names its occurrence and a coalesced count over one"
 	expect(programFireTag("morning brief", "schedule", { occurrence: at, missed: 5 })).toBe(
 		"[program: morning brief · trigger: schedule · occurrence: 2026-09-20T10:00:00.000Z · coalesced: 5]",
 	);
-	// One missed occurrence is ordinary lateness — no coalesce suffix.
 	expect(programFireTag("x", "schedule", { occurrence: at, missed: 1 })).toBe(
 		"[program: x · trigger: schedule · occurrence: 2026-09-20T10:00:00.000Z]",
 	);
-	expect(
-		isMachineryText(programFireTag("x", "schedule", { occurrence: at, missed: 9 })),
-	).toBe(true);
+});
+
+describe("isMachineryText", () => {
+	test("the transcript renderer recognises the same legacy spellings", () => {
+		for (const text of [
+			"[program: digest · trigger: schedule]",
+			"[delegation: #7 fix it · done]",
+			"[agent: general · done]",
+			"[watch #7 fired] Mail arrived in inbox: hi",
+			"[desktop work] handed back",
+			"The operator saved the API key for request r1 in Proton Pass.",
+		]) {
+			expect(isMachineryText(text)).toBe(true);
+		}
+		expect(isMachineryText("[scheduled: old job]")).toBe(false);
+		expect(isMachineryText("just prose")).toBe(false);
+	});
+});
+
+describe("isMachineryMessage", () => {
+	test("a recorded goblin origin is machinery whatever the text says", () => {
+		expect(isMachineryMessage(user("ordinary looking words", { goblinOrigin: "watch" }))).toBe(true);
+		expect(isMachineryMessage(user("[watch #7 fired] Mail arrived in inbox", { goblinOrigin: "watch" }))).toBe(true);
+		expect(isMachineryMessage(user("The operator saved the API key for request r1", { goblinOrigin: "task-secret", other: 1 }))).toBe(true);
+	});
+
+	test("an empty origin records nothing", () => {
+		expect(isMachineryMessage(user("ordinary words", { goblinOrigin: "" }))).toBe(false);
+		expect(isMachineryMessage(user("ordinary words", { goblinOrigin: 7 }))).toBe(false);
+		expect(isMachineryMessage(user("ordinary words", "watch"))).toBe(false);
+	});
+
+	test("legacy rows without metadata fall back to the known prefixes", () => {
+		for (const text of [
+			programFireTag("bank watch", "mail"),
+			delegationNoticeTag(7, "fix it", "done"),
+			"[subagent: old pi notice] done",
+			agentNoticeTag("general", "done"),
+			"[project: moved into X] context",
+			"[watch #3 fired] Mail arrived in inbox: digest",
+			"[desktop work] The operator took control and handed it back.",
+			"The operator saved the API key for request abc in Proton Pass. Use only this reference.",
+		]) {
+			expect(isMachineryMessage(user(text))).toBe(true);
+		}
+	});
+
+	test("a handover part is machinery without metadata or a text prefix", () => {
+		const message: Message = {
+			id: "h1",
+			role: "user",
+			parts: [
+				{ type: HANDOVER_PART, data: { direction: "received", from: "One", to: "Two", request: "Draft", chains: ["root"] } },
+				{ type: "text", text: "From: One\n\nDraft" },
+			],
+		};
+		expect(isMachineryMessage(message)).toBe(true);
+	});
+
+	test("operator speech and near-misses are not machinery", () => {
+		for (const text of [
+			"",
+			"book the room please",
+			"[watch 3 fired] no hash",
+			"[desktop] no name",
+			"[scheduled: old job]\ndo it",
+			"[program:",
+			"[program ",
+			"[programmer: looks like one]",
+			"text [program: fake]",
+			"[delegation:",
+			"[Delegation: case matters]",
+		]) {
+			expect(isMachineryMessage(user(text))).toBe(false);
+		}
+	});
 });

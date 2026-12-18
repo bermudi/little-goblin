@@ -53,7 +53,16 @@ interface PdfRef {
 	size: number;
 }
 
-type FetchOutput = string | { error: string; kind: string } | { pdf: PdfRef };
+type FetchOutput = string | { error: string; kind: string } | { pdf: PdfRef; hint?: string };
+
+const PDF_HINT_ALL = "Read it with bash (e.g. pdftotext), or send_file to hand it to the operator.";
+
+function pdfHint(hasBash: boolean, hasSendFile: boolean): string {
+	if (hasBash && hasSendFile) return PDF_HINT_ALL;
+	if (hasBash) return "Read it with bash (e.g. pdftotext).";
+	if (hasSendFile) return "Hand it to the operator with send_file.";
+	return "";
+}
 
 interface Rejected {
 	error: string;
@@ -154,7 +163,12 @@ const extractors: Record<
 
 const TEXTUAL = /^(text\/|application\/(json|xml|x-yaml|yaml|javascript|toml))/;
 
-async function localExtract(url: string): Promise<Extracted | Rejected> {
+async function localExtract(
+	url: string,
+	caps: { hasBash?: boolean; hasSendFile?: boolean } = {},
+): Promise<Extracted | Rejected> {
+	const hasBash = caps.hasBash ?? true;
+	const hasSendFile = caps.hasSendFile ?? true;
 	const res = await fetchOk(
 		"local",
 		url,
@@ -172,7 +186,9 @@ async function localExtract(url: string): Promise<Extracted | Rejected> {
 	const length = Number(res.headers.get("content-length") ?? 0);
 	if (length > DOWNLOAD_CAP) {
 		return {
-			error: `page is ${Math.round(length / 1024 / 1024)} MiB (cap 8 MiB) — use bash + curl for oversized fetches`,
+			error: hasBash
+				? `page is ${Math.round(length / 1024 / 1024)} MiB (cap 8 MiB) — use bash + curl for oversized fetches`
+				: `page is ${Math.round(length / 1024 / 1024)} MiB (cap 8 MiB)`,
 			kind: "too-large",
 			meta: resMeta(res, length),
 		};
@@ -180,7 +196,9 @@ async function localExtract(url: string): Promise<Extracted | Rejected> {
 	const body = await readCapped(res.body, DOWNLOAD_CAP);
 	if (body.tooLarge) {
 		return {
-			error: `page exceeds the 8 MiB download cap — use bash + curl`,
+			error: hasBash
+				? `page exceeds the 8 MiB download cap — use bash + curl`
+				: `page exceeds the 8 MiB download cap`,
 			kind: "too-large",
 			meta: resMeta(res, body.seen),
 		};
@@ -210,8 +228,14 @@ async function localExtract(url: string): Promise<Extracted | Rejected> {
 			meta,
 		};
 	}
+	const recovery = [
+		...(hasBash ? ["fetch it via bash to a file"] : []),
+		...(hasSendFile ? ["send_file to hand it to the operator"] : []),
+	].join(", or ");
 	return {
-		error: `unsupported content type "${contentType}" (${body.bytes.byteLength} bytes) — fetch it via bash to a file, or send_file to hand it to the operator`,
+		error: recovery
+			? `unsupported content type "${contentType}" (${body.bytes.byteLength} bytes) — ${recovery}`
+			: `unsupported content type "${contentType}" (${body.bytes.byteLength} bytes)`,
 		kind: "binary",
 		meta,
 	};
@@ -243,6 +267,8 @@ export function shapeResult(
 	extracted: Extracted,
 	budget: number,
 	note?: string,
+	pageWithBash = true,
+	pageWithReadFile = false,
 ): string {
 	const header = `Source: ${url}${note ? `\n${note}` : ""}\n\n`;
 	const title = extracted.title ? `# ${clampChars(extracted.title, 200)}\n\n` : "";
@@ -260,9 +286,9 @@ export function shapeResult(
 		durableWriteFile(file, full);
 	} catch (err) {
 		log.warn("web fetch cache write failed", err, { url, file });
-		return header + fenced + truncatedFooter(null, extracted.text.length);
+		return header + fenced + truncatedFooter(null, extracted.text.length, { pageWithBash, pageWithReadFile });
 	}
-	return header + fenced + truncatedFooter(file, extracted.text.length);
+	return header + fenced + truncatedFooter(file, extracted.text.length, { pageWithBash, pageWithReadFile });
 }
 
 function cachePath(url: string): string {
@@ -292,6 +318,7 @@ export async function runFetchChain(
 	entries: ReadonlyArray<FetchConfig[number]>,
 	auth: AuthStore,
 	url: string,
+	caps: { hasBash?: boolean; hasSendFile?: boolean } = {},
 ): Promise<FetchChainOutcome> {
 	const failures: FetchFailure[] = [];
 	let thin: { kind: FetchKind; meta: HttpMeta } | null = null;
@@ -301,7 +328,7 @@ export async function runFetchChain(
 		try {
 			let extracted: Extracted | Rejected;
 			if (kind === "local") {
-				extracted = await localExtract(url);
+				extracted = await localExtract(url, caps);
 			} else {
 				const authName = "auth" in entry ? entry.auth : undefined;
 				const key = authName ? await auth.resolve(authName) : undefined;
@@ -391,9 +418,10 @@ export const fetchTool = (deps: WebToolDeps, legacyFileTools = false) =>
 			}
 			// Never inline: a PDF file part would ride every later request.
 			const ref = o.pdf;
+			const hint = o.hint ?? PDF_HINT_ALL;
 			return {
 				type: "text",
-				value: `Source: ${ref.url}\nPDF (${ref.size} bytes) saved to: ${ref.path}\nRead it with bash (e.g. pdftotext), or send_file to hand it to the operator.`,
+				value: `Source: ${ref.url}\nPDF (${ref.size} bytes) saved to: ${ref.path}${hint ? `\n${hint}` : ""}`,
 			};
 		},
 		execute: async (input) => {
@@ -401,11 +429,14 @@ export const fetchTool = (deps: WebToolDeps, legacyFileTools = false) =>
 			const started = Date.now();
 			const budget = input.maxChars ?? DEFAULT_BUDGET;
 
+			const hasBash = deps.canPage?.() ?? true;
+			const hasSendFile = deps.canSendFile?.() ?? true;
+			const pageWithReadFile = deps.canPageWithReadFile?.() ?? legacyFileTools;
 			const {
 				extracted,
 				servedBy: kind,
 				failures,
-			} = await runFetchChain(entries, deps.auth, input.url);
+			} = await runFetchChain(entries, deps.auth, input.url, { hasBash, hasSendFile });
 			const note =
 				failures.length > 0
 					? `(extracted via ${kind} — ${clampChars(failures.map((f) => f.error).join("; "), 300)})`
@@ -436,9 +467,9 @@ export const fetchTool = (deps: WebToolDeps, legacyFileTools = false) =>
 					bytes: extracted.pdf.size,
 					ms: Date.now() - started,
 				});
-				return { pdf: extracted.pdf };
+				return { pdf: extracted.pdf, hint: pdfHint(hasBash, hasSendFile) };
 			}
-			const result = shapeResult(input.url, extracted, budget, note);
+			const result = shapeResult(input.url, extracted, budget, note, hasBash, pageWithReadFile);
 			log.info("web fetch", {
 				url: input.url,
 				kind,

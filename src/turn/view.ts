@@ -402,7 +402,12 @@ export async function buildModelView(
 			for (const item of byPosition.get(at) ?? []) {
 				if (item.kind === "text") {
 					slots.push({
-						message: { id: `${message.id}:insert:${at}:${slots.length}`, role: "user", parts: [{ type: "text", text: item.text }] },
+						message: {
+							id: `${message.id}:insert:${at}:${slots.length}`,
+							role: "user",
+							metadata: { goblinOrigin: "insert" },
+							parts: [{ type: "text", text: item.text }],
+						},
 						seq: null,
 						replayed: true,
 						directText: item.text,

@@ -8,7 +8,7 @@
 // view build.
 
 import { readFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { paths } from "../home-layout.ts";
 import { log } from "../log.ts";
 import {
@@ -52,7 +52,9 @@ export function resolveSkillRef(
 	}
 
 	// <cache>/<digest>/<name>/SKILL.md — descriptor one level up.
-	const skillDir = dirname(ref.path);
+	const skillPath = resolve(ref.path);
+	const skillDir = dirname(skillPath);
+	const skillName = basename(skillDir);
 	const digestDir = dirname(skillDir);
 	let descriptor: CachedSkillDescriptor | null;
 	try {
@@ -61,12 +63,18 @@ export function resolveSkillRef(
 		// Corrupt is not absent: the fetch path refuses a broken cache,
 		// but this is the view path, and the part replays with history —
 		// the missing-body ruling wins and the turn never dies for it.
-		log.warn("temp skill body unavailable — descriptor unreadable", err, { path: ref.path });
-		return { name: "unknown", body: null };
+		log.warn("temp skill body unavailable — descriptor unreadable", err, {
+			name: skillName,
+			path: ref.path,
+		});
+		return { name: skillName, body: null };
 	}
 	if (descriptor === null) {
-		log.warn("temp skill body unavailable — no readable descriptor", { path: ref.path });
-		return { name: "unknown", body: null };
+		log.warn("temp skill body unavailable — no readable descriptor", {
+			name: skillName,
+			path: ref.path,
+		});
+		return { name: skillName, body: null };
 	}
 	// The descriptor still names the historical marker — but a
 	// non-owning turn gets no body, whatever the verdict was.
@@ -74,7 +82,7 @@ export function resolveSkillRef(
 	// The ref must pin this descriptor's own SKILL.md — any other file
 	// under the digest dir is an unscored support file (and can be far
 	// over the body cap), never the body the operator previewed.
-	if (basename(ref.path) !== "SKILL.md" || basename(skillDir) !== descriptor.name) {
+	if (basename(skillPath) !== "SKILL.md" || basename(skillDir) !== descriptor.name) {
 		log.warn("temp skill body refused — path is not the descriptor's SKILL.md", {
 			name: descriptor.name,
 			path: ref.path,
@@ -90,7 +98,7 @@ export function resolveSkillRef(
 	}
 	let body: string;
 	try {
-		body = readFileSync(ref.path, "utf8");
+		body = readFileSync(skillPath, "utf8");
 	} catch (err) {
 		if ((err as NodeJS.ErrnoException).code === "ENOENT") {
 			log.warn("temp skill body unavailable — cached copy gone", {
@@ -106,7 +114,7 @@ export function resolveSkillRef(
 		body: tempSkillBodyText(ref, descriptor, body, skillDir),
 		source: new URL(descriptor.sourceUrl).host,
 		skillBytes: Buffer.byteLength(body, "utf8"),
-		sourceKey: ref.path,
+		sourceKey: skillPath,
 		sourceBytes: body,
 	};
 }

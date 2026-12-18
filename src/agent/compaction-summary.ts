@@ -4,7 +4,7 @@
 // and an identifier index — so a later fold cannot paraphrase them away.
 
 import type { Message } from "../message.ts";
-import { isMachineryText } from "../tags.ts";
+import { isMachineryMessage } from "../tags.ts";
 
 export const REQUIRED_HEADINGS = [
 	"## Decisions",
@@ -41,7 +41,7 @@ export function operatorText(message: Message): string | null {
 		.flatMap((p) => (p.type === "text" ? [p.text] : []))
 		.join("\n")
 		.trim();
-	if (text === "" || isMachineryText(text)) return null;
+	if (text === "" || isMachineryMessage(message)) return null;
 	return text;
 }
 
@@ -149,43 +149,9 @@ export function parseSummary(stored: string): { modelText: string; parts: CodeMa
 
 // ---------- quality audit (OpenClaw compaction-safeguard-quality) ----------
 
-const STOP_WORDS = new Set(
-	"a an and are as at be but by can could do does for from have how i if in is it its me my no not of on or our please so that the their them then there this to us was we what when where which who why will with would you your".split(
-		" ",
-	),
-);
-
-function tokens(text: string): string[] {
-	return text
-		.normalize("NFKC")
-		.toLowerCase()
-		.split(/[^\p{L}\p{N}]+/u)
-		// A 40+ char run is a blob (hash, base64, a pasted wall), not a word
-		// a summary would restate.
-		.filter((t) => t.length > 0 && t.length <= 40);
-}
-
-// OpenClaw's rule: up to 12 distinct meaningful words of the ask; 3 or more
-// need 2 matches in the summary, fewer need 1.
-function hasAskOverlap(summary: string, ask: string): boolean {
-	const all = [...new Set(tokens(ask))].slice(0, 12);
-	if (all.length === 0) return true;
-	const meaningful = all.filter((t) => t.length > 1 && !STOP_WORDS.has(t));
-	const check = meaningful.length > 0 ? meaningful : all;
-	const have = new Set(tokens(summary));
-	const need = check.length >= 3 ? 2 : 1;
-	return check.filter((t) => have.has(t)).length >= need;
-}
-
-export function auditSummary(modelText: string, latestAsk: string | null): string[] {
+export function auditSummary(modelText: string): string[] {
 	const lines = new Set(modelText.split(/\r?\n/).map((l) => l.trim()));
-	const reasons: string[] = REQUIRED_HEADINGS.filter((h) => !lines.has(h)).map(
-		(h) => `missing section ${h}`,
-	);
-	if (latestAsk !== null && !hasAskOverlap(modelText, latestAsk)) {
-		reasons.push("the latest operator request is not reflected");
-	}
-	return reasons;
+	return REQUIRED_HEADINGS.filter((h) => !lines.has(h)).map((h) => `missing section ${h}`);
 }
 
 export function correctiveInstruction(reasons: readonly string[], latestAsk: string | null): string {

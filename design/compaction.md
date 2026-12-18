@@ -438,12 +438,10 @@ marker (written before stage 2) is all model text.
 After the model writes the summary and before the pointer lands:
 
 - all five headings present;
-- the latest operator request in the folded span is reflected in the
-  summary (OpenClaw's word-overlap check: up to 12 distinct meaningful
-  words, 2 matches when there are 3 or more). OpenClaw checks the whole
-  summary, not only `Pending user asks`, unless it knows the ask is
-  unresolved; goblin has no such signal (the span is completed history, so
-  the ask may be done), so it does the same;
+- the word-overlap check on the latest operator request was dropped:
+  the code-made sections already carry the operator's words verbatim,
+  and it rejected good summaries after short messages (operator,
+  2026-12-15, #1144);
 - the `Exact identifiers` check is dropped: the code-made index carries
   identifiers by construction.
 

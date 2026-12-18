@@ -6,6 +6,9 @@ import { errorMessage } from "../../narrow.ts";
 export interface WebToolDeps {
 	configRef: { current: Config };
 	auth: AuthStore;
+	canPage?: () => boolean;
+	canPageWithReadFile?: () => boolean;
+	canSendFile?: () => boolean;
 }
 
 export interface SearchHit {

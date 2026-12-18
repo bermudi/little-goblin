@@ -795,7 +795,7 @@ export async function runCompaction(
 			if (out === "") throw new Error("summarizer returned an empty summary");
 			const ask = [...span].reverse().map((e) => operatorText(e.message)).find((text) => text !== null) ?? null;
 			for (let attempt = 0; ; attempt++) {
-				const reasons = auditSummary(out, ask);
+				const reasons = auditSummary(out);
 				if (reasons.length === 0) break;
 				log.warn("compaction summary failed audit", { conversation: id, chunk: 1, attempt, reasons });
 				if (attempt >= AUDIT_RETRIES) throw new Error(`compaction summary failed the quality audit after ${AUDIT_RETRIES} retries: ${reasons.join("; ")}`);
@@ -862,7 +862,7 @@ export async function runCompaction(
 			serializeSpan(span, SUMMARY_TOOL_RESULT_CHARS);
 		let out = await call(prompt);
 		for (let attempt = 0; ; attempt++) {
-			const reasons = auditSummary(out, latestAsk);
+			const reasons = auditSummary(out);
 			if (reasons.length === 0) break;
 			log.warn("compaction summary failed audit", {
 				conversation: id,

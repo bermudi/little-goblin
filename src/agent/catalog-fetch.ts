@@ -101,10 +101,15 @@ export function createCachedCatalog<T>(spec: CatalogSpec<T>): CachedCatalog<T> {
 			}
 			return value;
 		} catch (err) {
-			log.warn(`${spec.name} fetch failed — ${spec.staleNote}`, err);
 			// In-memory value first; the disk cache covers a cold start.
-			if (value) return value;
-			value = readDisk();
+			let source: "memory" | "disk" | null = value ? "memory" : null;
+			if (!value) {
+				value = readDisk();
+				if (value !== null) source = "disk";
+			}
+			if (source)
+				log.warn(`${spec.name} fetch failed — using the saved copy`, err, { source });
+			else log.warn(`${spec.name} fetch failed — ${spec.staleNote}`, err);
 			return value;
 		}
 	}

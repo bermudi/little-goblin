@@ -141,6 +141,34 @@ describe("computer tools", () => {
 		expect(gated).toHaveLength(2);
 	});
 
+	test("a sign-in check that refuses after the capture withholds the captured state and frame", async () => {
+		const { desktops } = stubDesktops({
+			screenshot: async () => ({ id: "obs-shot", path: "/nonexistent/frame.png", bytes: ONE_PIXEL_PNG }),
+		});
+		let checks = 0;
+		const tools = computerTools({
+			...deps(desktops),
+			screenshots: true,
+			browserSignins: {
+				async request() {
+					return { requestId: "4f49a81f-43c7-4d79-9d8e-88c6db13ccf8", outcome: "submitted" };
+				},
+				async captureGate() {
+					checks += 1;
+					return checks % 2 === 1
+						? { ok: true }
+						: { ok: false, reason: "captures are off until the page is clear: page text still shows a filled secret. Ask the operator to take over." };
+				},
+			},
+		});
+		const inspected = await exec(tools.inspect, {}) as Record<string, unknown>;
+		expect(inspected["error"]).toContain("captures are off");
+		expect(inspected["state"]).toBeUndefined();
+		const shot = await exec(tools.screenshot, {}) as Record<string, unknown>;
+		expect(shot["error"]).toContain("captures are off");
+		expect(checks).toBe(4);
+	});
+
 	test("act binds the observation id and the conversation holder; rejects unknown tools", async () => {
 		const { desktops, calls } = stubDesktops();
 		const tools = computerTools(deps(desktops));

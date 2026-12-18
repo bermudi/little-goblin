@@ -59,7 +59,9 @@ Intentional rewrites are limited to context resets (such as compaction,
 forgetting or a persona change), changes to model or attachment modality,
 rebuilding an unanswered exchange, editing or retrying an exchange from its
 user message, a corrupt-row repair, collapsing one-use skill text, the
-opt-in projection of old tool results, and converting a side chat into a bot,
+opt-in projection of old tool results, dropping superseded screenshots in
+desktop-control child chats, with one stub text written once (operator,
+2026-12-15, #1139), and converting a side chat into a bot,
 which drops the bot-proposal tool from that chat (operator, 2026-12-06, #1059). Changing how a compaction marker
 renders is also a one-time rewrite. Do not extend this set as a side effect
 of unrelated work. A prefix hash change measures a request change, not what
@@ -83,8 +85,12 @@ the summary, and later changes still append. Switching an existing conversation 
 2026-11-26, #959). The Claude CLI defers MCP tools and appends changes itself
 (fake-server capture 2026-11-26); a redefinition reaches the model only on
 its next ToolSearch load. Other routes (openrouter, openai-compatible,
-responses, zai) still resend the full list. A Codex hosted-search setting
-change still rewrites the head.
+responses, zai) resend the full list too, but they declare the list frozen
+when the chat's prompt snapshot was born: settings edits, agent-type
+edits and release changes do not reach an open chat until compaction or
+reset rebuilds the snapshot, and a tool turned off since then refuses
+when called (operator, 2026-12-15, #1137). Hosted web_search is
+unmounted (#1107), so no hosted setting rewrites the head.
 
 ## Config
 

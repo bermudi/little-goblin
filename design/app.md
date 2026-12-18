@@ -650,6 +650,8 @@ one-line note — the same fields on the app-defaults PATCH carry the clamp.
 **The memory toggle follows the same rule (ruling 2026-10-29).** A flag
 write, never an epoch bump — a running turn finishes and
 its retention is refused at the live gates (design/memory.md → exclusion).
+Turning it on stops new recalls and new saves; recalls already sent stay
+in the chat's requests (2026-12-15, #1138).
 The composer's toggle also shows before the conversation exists — the
 new-chat composer stages the choice locally and it rides into
 `POST /api/app/conversations` as `memoryExcluded`, so the flag is decided

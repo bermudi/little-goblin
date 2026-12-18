@@ -14,6 +14,7 @@ import { HindsightClient } from "./hindsight.ts";
 import {
 	activeExchangeExcluded,
 	buildDestinationClient,
+	capGoblinFoundFacts,
 	buildMemoryClient,
 	buildRecallQuery,
 	buildRetentionDocument,
@@ -83,6 +84,64 @@ describe("recall query", () => {
 		const q = buildRecallQuery([user("u1", "x".repeat(5000))]);
 		expect(q.length).toBeLessThanOrEqual(2000);
 	});
+
+	test("a long current message keeps its opening and its closing question, with no older chat", () => {
+		const question = "DISTINCTIVE-QUESTION what is the deadline?";
+		const opening = "OPENINGMARKER ";
+		const longText =
+			opening +
+			"x".repeat(3000 - opening.length - 1 - question.length) +
+			"\n" +
+			question;
+		expect(longText.length).toBe(3000);
+		const q = buildRecallQuery([
+			user("u1", "EARLIER-USER-MARKER old question"),
+			asst("a1", "EARLIER-ASSISTANT-MARKER old answer"),
+			user("u2", longText),
+		]);
+		expect(q).toContain(question);
+		expect(q).toContain("OPENINGMARKER");
+		expect(q).not.toContain("EARLIER-USER-MARKER");
+		expect(q).not.toContain("EARLIER-ASSISTANT-MARKER");
+		expect(q.length).toBe(2000);
+	});
+
+	test("a 1500-char standalone message is the whole query after an earlier exchange", () => {
+		const message = "s".repeat(1500);
+		const q = buildRecallQuery([
+			user("u1", "EARLIER-USER-MARKER old question"),
+			asst("a1", "EARLIER-ASSISTANT-MARKER old answer"),
+			user("u2", message),
+		]);
+		expect(q).toBe(message);
+	});
+
+	test("a long message cut never splits an emoji into a lone surrogate", () => {
+		const head = "h".repeat(999) + "😀" + "x".repeat(3000);
+		const q = buildRecallQuery([user("u1", head + "😀" + "t".repeat(998))]);
+		expect(q.length).toBeLessThanOrEqual(2000);
+		expect(q.isWellFormed()).toBe(true);
+	});
+
+	test("a short question is the whole query, with no older chat", () => {
+		const question = "What city is the capital of Norway?";
+		const q = buildRecallQuery([
+			user("u1", "EARLIER-USER-MARKER " + "u".repeat(780)),
+			asst("a1", "a".repeat(780) + " EARLIER-ASSISTANT-MARKER"),
+			user("u2", question),
+		]);
+		expect(q).toBe(question);
+	});
+
+	test("a short follow-up is searched as written; older chat is left to the memory-search tool", () => {
+		const followUp = "and what about the other one?";
+		const q = buildRecallQuery([
+			user("u1", "EARLIER-USER-MARKER old question"),
+			asst("a1", "EARLIER-ASSISTANT-MARKER old answer"),
+			user("u2", followUp),
+		]);
+		expect(q).toBe(followUp);
+	});
 });
 
 describe("recall formatting", () => {
@@ -107,6 +166,90 @@ describe("recall formatting", () => {
 		expect(down).toContain("unavailable");
 		expect(down).not.toContain("no relevant memories");
 		expect(results).toContain("Current operator statements take precedence");
+	});
+});
+
+describe("Goblin found cap (#1147)", () => {
+	const fact = (id: string, text: string) => ({ id, text });
+
+	test("keeps order, drops later findings, backfills operator facts", () => {
+		const facts = [
+			fact("f1", "Goblin found (checked a): one"),
+			fact("o1", "Operator prefers quiet."),
+			fact("f2", "Goblin found (checked b): two"),
+			fact("f3", "Goblin found (checked c): three"),
+			fact("o2", "Operator likes dark mode."),
+			fact("f4", "Goblin found (checked d): four"),
+		];
+		expect(capGoblinFoundFacts(facts, 2).map((f) => f.id)).toEqual(["f1", "o1", "f2", "o2"]);
+	});
+
+	test("a list with fewer results than the cap is unchanged", () => {
+		const facts = [fact("f1", "Goblin found (checked a): one")];
+		expect(capGoblinFoundFacts(facts, 2)).toEqual(facts);
+		expect(capGoblinFoundFacts([], 2)).toEqual([]);
+	});
+
+	test("a zero cap drops every finding and keeps superseded operator facts", () => {
+		const facts = [
+			fact("f1", "Goblin found (checked a): one"),
+			fact("o1", "Train at 06:27. Superseded: Goblin previously found 06:12."),
+			fact("o2", "Library closes 21:00. Superseded: Goblin previously found 20:00."),
+			fact("o3", "Market closes 18:00. Superseded: Goblin previously found 17:00."),
+		];
+		expect(capGoblinFoundFacts(facts, 0).map((f) => f.id)).toEqual(["o1", "o2", "o3"]);
+		expect(capGoblinFoundFacts(facts, 2).map((f) => f.id)).toEqual(["f1", "o1", "o2", "o3"]);
+	});
+
+	test("automatic recall is byte-identical when off and capped when on", async () => {
+		const results = [
+			{ id: "f1", text: "Goblin found (checked a): one", document_id: "d1", occurred_start: "2026-01-01", scores: { semantic: 1, final: 1 } },
+			{ id: "f2", text: "Goblin found (checked b): two", document_id: "d2", occurred_start: "2026-01-02", scores: { semantic: 1, final: 1 } },
+			{ id: "f3", text: "Goblin found (checked c): three", document_id: "d3", occurred_start: "2026-01-03", scores: { semantic: 1, final: 1 } },
+			{ id: "o1", text: "Operator prefers quiet.", document_id: "d4", occurred_start: "2026-01-04", scores: { semantic: 1, final: 1 } },
+			{ id: "o2", text: "Operator likes dark mode.", document_id: "d5", occurred_start: "2026-01-05", scores: { semantic: 1, final: 1 } },
+		];
+		const server = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			fetch: () => Response.json({ results }),
+		});
+		try {
+			const baseUrl = `http://127.0.0.1:${server.port}`;
+			const run = async (limit: boolean, convId: string) => {
+				const contexts = new MemoryContexts(memdb());
+				const result = await recallMemory({
+					conv: { id: convId } as never,
+					anchorSeq: 1,
+					history: [user("u1", "what do you remember?")],
+					signal: new AbortController().signal,
+					assertAuthority: () => {},
+					isExcluded: () => false,
+					recallNew: true,
+					memory: {
+						client: new HindsightClient({ baseUrl, bankId: "g" }),
+						config: memoryConfigSchema.parse({
+							baseUrl,
+							bankId: "g",
+							...(limit ? { limitGoblinFoundFacts: true } : {}),
+						}),
+						contexts,
+						noteRecall: () => {},
+					},
+				});
+				return result.current?.content ?? "";
+			};
+			const off = await run(false, "dm:findings-off");
+			expect(off).toBe(formatRecallBlock(results, "results", 2048));
+			const on = await run(true, "dm:findings-on");
+			expect(on).not.toContain("three");
+			const positions = ["one", "two", "Operator prefers quiet.", "Operator likes dark mode."]
+				.map((needle) => on.indexOf(needle));
+			expect(positions.every((pos) => pos >= 0)).toBe(true);
+			expect(positions).toEqual([...positions].sort((a, b) => a - b));
+		} finally {
+			await server.stop(true);
+		}
 	});
 });
 
@@ -158,6 +301,75 @@ test("automatic recall keeps a missing document id beside known sources", async 
 	}
 });
 
+describe("prior recalls when memory is off (#1138)", () => {
+	test("prior blocks load without memory deps and under exclusion, current stays null", async () => {
+		const contexts = new MemoryContexts(memdb());
+		contexts.save("dm:1", 1, "prior block", ["e1"]);
+		const base = {
+			conv: { id: "dm:1" } as never,
+			history: [user("u2", "hello")],
+			signal: new AbortController().signal,
+			assertAuthority: () => {},
+			recallNew: true,
+			memory: undefined,
+			contexts,
+		};
+		const off = await recallMemory({ ...base, anchorSeq: 2, isExcluded: () => false });
+		expect(off.prior.map((c) => c.content)).toEqual(["prior block"]);
+		expect(off.current).toBeNull();
+		const excluded = await recallMemory({ ...base, anchorSeq: 2, isExcluded: () => true });
+		expect(excluded.prior.map((c) => c.content)).toEqual(["prior block"]);
+		expect(excluded.current).toBeNull();
+		const noAnchor = await recallMemory({ ...base, anchorSeq: null, isExcluded: () => false });
+		expect(noAnchor.prior.map((c) => c.content)).toEqual(["prior block"]);
+		expect(noAnchor.current).toBeNull();
+	});
+
+	test("one unreadable row is skipped with an error log, the rest load", () => {
+		const db = memdb();
+		const ctx = new MemoryContexts(db);
+		ctx.save("dm:1", 1, "block-one", ["e1"]);
+		ctx.save("dm:1", 2, "block-two", ["e2"]);
+		ctx.save("dm:1", 3, "block-three", ["e3"]);
+		db.run("UPDATE memory_contexts SET source_ids = 'not-json' WHERE anchor_seq = 2");
+		const calls: { msg: string; err: unknown; fields: Record<string, unknown> }[] = [];
+		const original = log.error;
+		(
+			log as { error: (msg: string, err?: unknown, fields?: Record<string, unknown>) => void }
+		).error = (msg, err, fields) => {
+			calls.push({ msg, err, fields: fields ?? {} });
+		};
+		try {
+			expect(ctx.load("dm:1").map((c) => c.anchorSeq)).toEqual([1, 3]);
+		} finally {
+			(log as { error: unknown }).error = original;
+		}
+		expect(calls).toHaveLength(1);
+		expect(calls[0]!.msg).toContain("memory context row unreadable");
+		expect(calls[0]!.fields.conversation).toBe("dm:1");
+		expect(calls[0]!.fields.anchor).toBe(2);
+	});
+
+	test("a contexts read failure propagates instead of emptying prior", async () => {
+		const db = memdb();
+		const contexts = new MemoryContexts(db);
+		db.run("DROP TABLE memory_contexts");
+		await expect(
+			recallMemory({
+				conv: { id: "dm:1" } as never,
+				anchorSeq: 2,
+				history: [user("u2", "hello")],
+				signal: new AbortController().signal,
+				assertAuthority: () => {},
+				isExcluded: () => false,
+				recallNew: true,
+				memory: undefined,
+				contexts,
+			}),
+		).rejects.toThrow();
+	});
+});
+
 describe("exchange boundaries", () => {
 	test("media and compaction do not close the exchange; completed replies do", () => {
 		const media: Message = {
@@ -206,6 +418,48 @@ describe("exchange boundaries", () => {
 		expect(source.userIds).toEqual([compactionSummaryId(9), "new"]);
 		// It draws no exchange boundary either — only a completed reply does.
 		expect(activeExchangeExcluded(entries, elig)).toBe(false);
+	});
+});
+
+describe("retention source speaker", () => {
+	test("a stamped mail watch wake and a legacy watch row never reach memory as operator words", () => {
+		const stamped: Message = {
+			id: "mail",
+			role: "user",
+			metadata: { goblinOrigin: "watch" },
+			parts: [
+				{
+					type: "text",
+					text: "[watch #7 fired] Mail arrived in inbox: hello\n\nFrom: stranger@example.test\nSubject: a stranger subject",
+				},
+			],
+		};
+		const entries = [
+			{ seq: 1, message: user("old", "remember the lighthouse") },
+			{ seq: 2, message: asst("a1", "noted") },
+			{ seq: 3, message: stamped },
+			{ seq: 4, message: user("legacy", "[watch #3 fired] Mail arrived in inbox: old digest") },
+			{ seq: 5, message: user("new", "and book the room") },
+		];
+		const source = retentionSourceFrom(entries, {
+			eligibleSeqs: new Set([1, 2, 3, 4, 5]),
+			summarySeq: null,
+			summaryEligible: false,
+		});
+		expect(source.userTexts).toEqual(["and book the room"]);
+		expect(source.userIds).toEqual(["new"]);
+		const doc = buildRetentionDocument({
+			conversationId: "dm:1",
+			anchorSeq: 5,
+			userTexts: source.userTexts,
+			userIds: source.userIds,
+			assistant: asst("a2", "booked"),
+			priorContext: source.priorContext,
+			timestamp: "2026-12-15T10:00:00Z",
+		});
+		expect(doc?.content).toContain("Operator: and book the room");
+		expect(doc?.content).not.toContain("a stranger subject");
+		expect(doc?.content).not.toContain("[watch #3 fired]");
 	});
 });
 
@@ -483,6 +737,20 @@ describe("attachment transcripts in retention text", () => {
 		};
 		expect(messageText(photo)).toBe("");
 		expect(buildRecallQuery([photo])).toBe("");
+		expect(buildRecallQuery([asst("a1", "The deadline is Friday"), photo])).toBe("");
+		const inlinePhoto: Message = {
+			id: "u3",
+			role: "user",
+			parts: [
+				{
+					type: "data-attachment",
+					data: { path: "/w/attachments/img.png", filename: "photo-only.png", mediaType: "image/png", size: 42, inline: true },
+				},
+			],
+		};
+		expect(buildRecallQuery([inlinePhoto])).toBe("");
+		const captioned: Message = { ...inlinePhoto, parts: [...inlinePhoto.parts, { type: "text", text: " what is this?" }] };
+		expect(buildRecallQuery([captioned])).toContain("what is this?");
 	});
 });
 

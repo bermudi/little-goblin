@@ -147,6 +147,7 @@ export async function serveAppDist(
 		const enc = compressible ? negotiate(acceptEncoding) : null;
 		const body =
 			enc === null ? await readFile(file) : await compressedBody(file, stat, enc);
+		if (file.endsWith("index.html")) log.debug("app shell served", { encoding: enc });
 		const cache = file.endsWith("index.html")
 			? "no-store"
 			: file.includes(`${sep}assets${sep}`)

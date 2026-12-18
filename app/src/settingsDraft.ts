@@ -470,6 +470,8 @@ export function draftFromConfig(
 					timeout: c.memory.recallTimeoutMs !== undefined ? String(c.memory.recallTimeoutMs) : "",
 					policy: {
 						preferObservations: c.memory.preferObservations,
+						limitGoblinFoundFacts: c.memory.limitGoblinFoundFacts,
+						maxGoblinFoundFacts: c.memory.maxGoblinFoundFacts,
 						minScores: c.memory.minScores,
 						searchMaxTokens: c.memory.searchMaxTokens,
 						searchBudget: c.memory.searchBudget,

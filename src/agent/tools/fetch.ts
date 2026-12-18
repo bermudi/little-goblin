@@ -241,7 +241,7 @@ async function localExtract(
 	};
 }
 
-function extractReadable(
+export function extractReadable(
 	url: string,
 	html: string,
 ): Omit<Extracted, "meta"> {

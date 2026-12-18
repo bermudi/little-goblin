@@ -523,6 +523,7 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 	// queue path's siblings (settle, stop) and by index.ts at boot.
 	function pump(): void {
 		for (;;) {
+			if (!runtime.accepting()) return;
 			if (runningCount() >= deps.maxRunning()) return;
 			const row = qNextQueued.get();
 			if (row == null) return;

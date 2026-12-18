@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Database } from "bun:sqlite";
 import { z } from "zod";
 import { log } from "./log.ts";
@@ -26,6 +27,7 @@ export interface ActionRequest {
 	args: unknown;
 	target: unknown | null;
 	origins: string[];
+	key: string | null;
 	state: ActionRequestState;
 	createdAt: string;
 	decidedAt: string | null;
@@ -47,6 +49,7 @@ const rowSchema = z.object({
 	args_json: z.string(),
 	target_json: z.string().nullable(),
 	origins_json: z.string(),
+	key: z.string().nullable(),
 	state: z.enum(ACTION_REQUEST_STATES),
 	created_at: z.string(),
 	decided_at: z.string().nullable(),
@@ -74,6 +77,7 @@ function mapRow(input: unknown): ActionRequest {
 		args: JSON.parse(row.args_json),
 		target: parseJson(row.target_json),
 		origins: z.array(z.string()).parse(JSON.parse(row.origins_json)),
+		key: row.key,
 		state: row.state,
 		createdAt: row.created_at,
 		decidedAt: row.decided_at,
@@ -114,6 +118,7 @@ export function openActionRequests(db: Database, now: () => Date) {
 		args_json TEXT NOT NULL,
 		target_json TEXT,
 		origins_json TEXT NOT NULL,
+		key TEXT,
 		state TEXT NOT NULL CHECK (state IN (${ACTION_REQUEST_STATES.map((s) => `'${s}'`).join(",")})),
 		created_at TEXT NOT NULL,
 		decided_at TEXT,
@@ -126,6 +131,7 @@ export function openActionRequests(db: Database, now: () => Date) {
 		delete_after_run INTEGER NOT NULL DEFAULT 0,
 		UNIQUE(conversation_id, run_id, tool_call_id)
 	)`);
+	addColumn(db, "key", "TEXT");
 	addColumn(db, "recovery_notice_pending", "INTEGER NOT NULL DEFAULT 0");
 	addColumn(db, "delete_after_run", "INTEGER NOT NULL DEFAULT 0");
 	db.run("CREATE INDEX IF NOT EXISTS action_requests_pending ON action_requests(conversation_id, state, created_at)");
@@ -134,8 +140,8 @@ export function openActionRequests(db: Database, now: () => Date) {
 	const qPending = db.query("SELECT * FROM action_requests WHERE state = 'pending' ORDER BY created_at, id");
 	const qCount = db.query<{ n: number }, [string]>("SELECT count(*) AS n FROM action_requests WHERE conversation_id = ? AND state = 'pending'");
 	const qFile = db.query(`INSERT INTO action_requests
-		(conversation_id, run_id, tool_call_id, epoch, proposer, tool, args_json, target_json, origins_json, state, created_at)
-		VALUES (?, ?, ?, ?, 'model', ?, ?, ?, ?, 'pending', ?)`);
+		(conversation_id, run_id, tool_call_id, epoch, proposer, tool, args_json, target_json, origins_json, key, state, created_at)
+		VALUES (?, ?, ?, ?, 'model', ?, ?, ?, ?, ?, 'pending', ?)`);
 	const get = (id: number): ActionRequest | null => {
 		const row = qGet.get(id);
 		return row === null ? null : mapRow(row);
@@ -147,7 +153,7 @@ export function openActionRequests(db: Database, now: () => Date) {
 			const existing = qKey.get(input.conversationId, input.runId, input.toolCallId);
 			if (existing !== null) return mapRow(existing);
 			try {
-				qFile.run(input.conversationId, input.runId, input.toolCallId, input.epoch, input.tool, canonical(input.args), input.target === null ? null : canonical(input.target), canonical(input.origins), nowIso());
+				qFile.run(input.conversationId, input.runId, input.toolCallId, input.epoch, input.tool, canonical(input.args), input.target === null ? null : canonical(input.target), canonical(input.origins), randomUUID(), nowIso());
 			} catch (err) {
 				const raced = qKey.get(input.conversationId, input.runId, input.toolCallId);
 				if (raced !== null) return mapRow(raced);
@@ -164,8 +170,11 @@ export function openActionRequests(db: Database, now: () => Date) {
 		},
 		pending: () => qPending.all().map(mapRow),
 		pendingCount: (conversationId: string) => qCount.get(conversationId)?.n ?? 0,
-		claim(id: number, actor: string): ActionRequest | null {
-			if (!changes("UPDATE action_requests SET state = 'approved', decided_at = ?, decided_by = ? WHERE id = ? AND state = 'pending'", nowIso(), actor, id)) return null;
+		claim(id: number, actor: string, key?: string): ActionRequest | null {
+			const claimed = key === undefined
+				? changes("UPDATE action_requests SET state = 'approved', decided_at = ?, decided_by = ? WHERE id = ? AND state = 'pending'", nowIso(), actor, id)
+				: changes("UPDATE action_requests SET state = 'approved', decided_at = ?, decided_by = ? WHERE id = ? AND state = 'pending' AND key = ?", nowIso(), actor, id, key);
+			if (!claimed) return null;
 			return get(id);
 		},
 		start(id: number): boolean {
@@ -198,8 +207,11 @@ export function openActionRequests(db: Database, now: () => Date) {
 				return true;
 			})();
 		},
-		decline(id: number, actor: string): ActionRequest | null {
-			if (!changes("UPDATE action_requests SET state = 'declined', decided_at = ?, decided_by = ?, finished_at = ? WHERE id = ? AND state = 'pending'", nowIso(), actor, nowIso(), id)) return null;
+		decline(id: number, actor: string, key?: string): ActionRequest | null {
+			const declined = key === undefined
+				? changes("UPDATE action_requests SET state = 'declined', decided_at = ?, decided_by = ?, finished_at = ? WHERE id = ? AND state = 'pending'", nowIso(), actor, nowIso(), id)
+				: changes("UPDATE action_requests SET state = 'declined', decided_at = ?, decided_by = ?, finished_at = ? WHERE id = ? AND state = 'pending' AND key = ?", nowIso(), actor, nowIso(), id, key);
+			if (!declined) return null;
 			return get(id);
 		},
 		expire(id: number, reason: string): boolean {

@@ -96,6 +96,12 @@ describe("child tool allowlist", () => {
 		expect(childToolAllowlist(parentTools, ["bash"])).toEqual(["bash"]);
 	});
 
+	test("public_lookup is never inherited or type-admitted", () => {
+		const parentTools = ["read_file", "public_lookup", "fetch", "search"];
+		expect(childToolAllowlist(parentTools)).toEqual(["read_file", "fetch", "search"]);
+		expect(childToolAllowlist(parentTools, ["public_lookup", "fetch"])).toEqual(["fetch"]);
+	});
+
 	test("intrinsic tools admit only the names the type lists", () => {
 		// A parent turn never mounts the computer tools — the type's
 		// allowlist names them and intrinsicTools is what admits them.

@@ -62,6 +62,21 @@ test("descriptors pin the tool policy lists", () => {
 	]);
 });
 
+test("public_lookup is never scriptable, a command, or a guest tool", () => {
+	const lookup = policyOf("public_lookup");
+	expect(lookup).toMatchObject({
+		scriptable: false,
+		command: false,
+		guestChannel: false,
+		guestSandbox: false,
+		alwaysApprove: true,
+	});
+	expect(lookup.rule({ brief: "Attention Is All You Need arXiv" })).toEqual({ read: "none", acts: true });
+	expect(lookup.rule({ brief: "bad\u202e" })).toEqual({ read: "none", acts: false });
+	expect(lookup.rule({ brief: "ok", extra: 1 })).toEqual({ read: "none", acts: false });
+	expect(lookup.rule("ok")).toEqual({ read: "none", acts: false });
+});
+
 test("unknown (dynamic) tools get the conservative default", () => {
 	expect(policyOf("mcp__x")).toEqual(CONSERVATIVE_POLICY);
 	expect(policyOf("toString")).toEqual(CONSERVATIVE_POLICY);

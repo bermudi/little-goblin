@@ -107,6 +107,7 @@ import { channelOf } from "./conversation-address.ts";
 import { presentActionRequest } from "./app-approvals.ts";
 import { noticeMessage } from "./app-approvals.ts";
 import { artifactOf } from "./agent/tools/artifact-schema.ts";
+import { PUBLIC_LOOKUP_TOOL_SOURCE } from "./agent/frozen-tools.ts";
 import type { ToolPolicy } from "./agent/tool-policy.ts";
 
 export type TurnStep = ModelStep | ClaudeStep;
@@ -243,12 +244,12 @@ export class Runtime {
 		return this.mounted;
 	}
 
-	async runActionRequest(id: number, actor: string): Promise<"settled" | "gone" | "expired" | "done" | "failed" | "uncertain"> {
+	async runActionRequest(id: number, actor: string, expectedKey?: string): Promise<"settled" | "gone" | "expired" | "done" | "failed" | "uncertain"> {
 		const requests = this.deps.actionRequests;
 		if (requests === undefined) return "gone";
 		let request: ReturnType<typeof requests.get>;
 		try {
-			request = requests.claim(id, actor);
+			request = requests.claim(id, actor, expectedKey);
 		} catch (err) {
 			const failed = requests.get(id);
 			if (failed === null) return "gone";
@@ -282,6 +283,7 @@ export class Runtime {
 		const noFile = async (_file: OutgoingFile, _toolCallId: string): Promise<void> => {};
 		let tool: Tools[string];
 		let approvedSnapshot: unknown;
+		let approvedKey: string | null = null;
 		try {
 			if (this.deps.store.epochOf(request.conversationId) !== request.epoch) return expire("the chat changed");
 			const tools = this.getMount().makeTools(conv, noVoice, recording, noFile, {
@@ -320,6 +322,10 @@ export class Runtime {
 					approvedSnapshot = checked.snapshot;
 				}
 			}
+			approvedKey = request.key;
+			if (!isHosted(tool) && tool.executeApproved !== undefined && approvedSnapshot === undefined && approvedKey === null) {
+				return expire("the request predates approval keys");
+			}
 		} catch (err) {
 			return expire(`could not check the target: ${err instanceof Error ? err.message : String(err)}`);
 		}
@@ -334,11 +340,15 @@ export class Runtime {
 		let outcome: unknown;
 		let state: "done" | "failed" | "uncertain";
 		try {
-			outcome = approvedSnapshot === undefined
-				? await tool.execute(request.args, { toolCallId: `action-request:${id}` })
-				: tool.executeApprovedSnapshot === undefined
+			outcome = approvedSnapshot !== undefined
+				? tool.executeApprovedSnapshot === undefined
 					? { error: "the approved tool cannot use its verified snapshot" }
-					: await tool.executeApprovedSnapshot(request.args, approvedSnapshot, { toolCallId: `action-request:${id}` });
+					: await tool.executeApprovedSnapshot(request.args, approvedSnapshot, { toolCallId: `action-request:${id}` })
+				: !isHosted(tool) && tool.executeApproved !== undefined
+					? approvedKey === null
+						? { error: "the request predates approval keys" }
+						: await tool.executeApproved(request.args, { requestId: id, key: approvedKey, conversationId: request.conversationId, epoch: request.epoch }, { toolCallId: `action-request:${id}` })
+					: await tool.execute(request.args, { toolCallId: `action-request:${id}` });
 			const failed = outcome !== null && typeof outcome === "object" && "error" in outcome;
 			state = failed ? "failed" : "done";
 		} catch (err) {
@@ -1361,6 +1371,16 @@ export class Runtime {
 						},
 					}),
 			...(this.deps.policyOf === undefined ? {} : { policyOf: this.deps.policyOf }),
+			publicLookupState: (lookupConv) => {
+				const eligible =
+					channelOf(lookupConv.id) === "app" &&
+					lookupConv.persona === "personal" &&
+					lookupConv.agentType === null &&
+					lookupConv.parentId === null;
+				if (!eligible) return "unavailable";
+				const sources = this.deps.store.promptSnapshot(lookupConv.id)?.sources ?? null;
+				return sources !== null && !sources.includes(PUBLIC_LOOKUP_TOOL_SOURCE) ? "withheld" : "unavailable";
+			},
 		});
 		a.progress.authority = auth;
 		const tools = auth.tools;

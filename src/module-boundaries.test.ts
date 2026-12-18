@@ -526,7 +526,7 @@ describe("module boundaries", () => {
 				.map(rel)
 				.sort();
 		expect(mentioning("openPublicGrantWriter")).toEqual(["agent-children.ts", "sources.ts"]);
-		expect(mentioning("spawnPublic")).toEqual(["agent-children.ts"]);
+		expect(mentioning("spawnPublic")).toEqual(["agent-children.ts", "agent/tools/public-lookup.ts", "index.ts"]);
 	});
 
 	test("feature folders are imported only through their index.ts", () => {

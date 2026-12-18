@@ -488,8 +488,10 @@ a private context.
 The [public child](../../GLOSSARY.md#public-child) is the only public
 context today. Trusted server code starts it with
 `AgentChildren.spawnPublic(parent, brief)`, which takes the brief the
-operator already approved, byte for byte. This build has no
-operator-facing way to call it; the approval card is a separate change.
+operator already approved, byte for byte. The operator-facing path is
+the `public_lookup` call and its approval card: the parent files the
+brief, the card shows the exact text, and a key-bound tap approves it
+(see [Public lookups](../web.md#public-lookups-1160)).
 Nothing else writes a grant: not the `agent` tool, not an agent type
 file (a file named `public.md` is an ordinary private type), not chat,
 steer, branch, queued work or a notice.
@@ -526,10 +528,11 @@ steer, branch, queued work or a notice.
   the answer in private analysis: it is outside evidence and grants no
   right to act.
 
-**Not covered yet.** The public search and fetch adapters and the
-operator's approval card are separate changes. Typed answers, text
-handles and a reader for mail, attachments or signed-in pages remain
-open under #1105.
+The public search and fetch adapters and the approval card are built;
+[Public lookups](../web.md#public-lookups-1160) describes the guarded
+transport, the per-turn budget and the keyed approval. Typed answers,
+text handles and a reader for mail, attachments or signed-in pages
+remain open under #1105.
 
 ### Browser on the live desktop
 

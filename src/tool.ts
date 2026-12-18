@@ -33,6 +33,11 @@ export interface FunctionTool<I, O> {
 	input: z.ZodType<I>;
 	policyContext?: (input: unknown) => ToolPolicyContext;
 	approvalSnapshot?(input: I): Promise<{ target: unknown; snapshot: unknown }> | { target: unknown; snapshot: unknown };
+	executeApproved?(
+		input: I,
+		approval: { requestId: number; key: string; conversationId: string; epoch: number },
+		options: ToolCallContext,
+	): Promise<unknown>;
 	executeApprovedSnapshot?(
 		input: I,
 		snapshot: unknown,

@@ -8,7 +8,8 @@ import type { Conversation } from "../conversation-read.ts";
 import { appAddress } from "../conversation-address.ts";
 import type { JSONObject, Message } from "../message.ts";
 import { declarationsOf, TOOLS_PART } from "./tool-declarations.ts";
-import { BOT_TOOL_SOURCE, HANDOVER_TOOL_SOURCE, NOTE_HISTORY_SOURCE, NOTE_PROJECT_RETIREMENT_SOURCE, REQUEST_SECRET_TOOL_SOURCE } from "./frozen-tools.ts";
+import { BOT_TOOL_SOURCE, HANDOVER_TOOL_SOURCE, NOTE_HISTORY_SOURCE, NOTE_PROJECT_RETIREMENT_SOURCE, PUBLIC_LOOKUP_TOOL_SOURCE, REQUEST_SECRET_TOOL_SOURCE } from "./frozen-tools.ts";
+import type { PublicLookupDeps } from "./tools/public-lookup.ts";
 import { openStore, type ConversationStore } from "../conversation.ts";
 import { persistableToolSet } from "../turn/ai-sdk-tools.ts";
 import { readFileTool } from "./tools/read.ts";
@@ -125,6 +126,7 @@ describe("hosted web_search remains unmounted", () => {
 			vision?: VisionToolDeps;
 			botProposals?: BotProposals;
 			taskSecrets?: Pick<TaskSecrets, "open">;
+			publicLookup?: PublicLookupDeps;
 			mailbox?: TurnToolsDeps["mailbox"];
 			handovers?: TurnToolsDeps["handovers"];
 		},
@@ -149,6 +151,7 @@ describe("hosted web_search remains unmounted", () => {
 			programs: {} as unknown as ProgramsStore,
 			...(options?.botProposals === undefined ? {} : { botProposals: options.botProposals }),
 			...(options?.taskSecrets === undefined ? {} : { taskSecrets: options.taskSecrets }),
+			...(options?.publicLookup === undefined ? {} : { publicLookup: options.publicLookup }),
 			memory: null,
 			transcribe: async () => null,
 			delegateDeps: () => undefined,
@@ -390,6 +393,31 @@ describe("hosted web_search remains unmounted", () => {
 		expect(mount(codex, frozen).request_secret).toBeDefined();
 		expect(mount(telegram, null).request_secret).toBeUndefined();
 		expect(policyOf("request_secret").scriptable).toBe(false);
+	});
+
+	test("public_lookup mounts only for eligible app chats and never changes a frozen declaration", () => {
+		const config = cfgFor("off");
+		const claudeConfig = { ...config, providers: { cc: { kind: "claude-code", auth: "x" } } } as unknown as Config;
+		const publicLookup: PublicLookupDeps = {
+			spawnPublic: async () => ({ child: { conversationId: "app/agent-public" }, queued: false }),
+			actionRequest: () => null,
+			epochOf: () => null,
+		};
+		const app = { ...conv("zai/glm-5.3"), id: "app/weather", persona: "personal", parentId: null } as unknown as Conversation;
+		const frozen = { text: "original", sources: ["SOUL.md"], toolsJson: null };
+		const marked = { text: "original", sources: ["SOUL.md", PUBLIC_LOOKUP_TOOL_SOURCE], toolsJson: null };
+		const mount = (chat: Conversation, snapshot: typeof frozen | null, cfg: Config = config, withDeps = true) =>
+			rigTools(cfg, chat, snapshot, undefined, withDeps ? { publicLookup } : {})(chat);
+		expect(mount(app, null).public_lookup).toBeDefined();
+		expect(mount(app, marked).public_lookup).toBeDefined();
+		expect(mount(app, frozen).public_lookup).toBeUndefined();
+		expect(mount({ ...app, model: "codex/gpt-6.1-sol" }, frozen).public_lookup).toBeUndefined();
+		expect(mount({ ...app, model: "cc/seer" }, frozen, claudeConfig).public_lookup).toBeUndefined();
+		expect(mount(app, null, config, false).public_lookup).toBeUndefined();
+		expect(mount({ ...app, id: "dm:1" }, null).public_lookup).toBeUndefined();
+		expect(mount({ ...app, persona: "guest" }, null).public_lookup).toBeUndefined();
+		expect(mount({ ...app, parentId: "app/parent" }, null).public_lookup).toBeUndefined();
+		expect(mount({ ...app, agentType: "general" }, null).public_lookup).toBeUndefined();
 	});
 
 	test("adding mailbox config leaves existing full-tool declarations unchanged", () => {

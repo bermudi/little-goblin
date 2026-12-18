@@ -33,6 +33,7 @@ export const CHILD_EXCLUDED_TOOLS: ReadonlySet<string> = new Set([
 	"bot",
 	"desktop",
 	"handover",
+	"public_lookup",
 ]);
 
 /** The child's effective tools: the parent turn's mounted set, minus

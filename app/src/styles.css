@@ -5283,6 +5283,14 @@ button.pathchip:hover svg {
 	max-height: 20rem;
 	overflow-y: auto;
 }
+.approval-card pre.public-brief {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	unicode-bidi: isolate;
+	max-height: none;
+	overflow: visible;
+	font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
 .approval-card.empty,
 .approval-card.settled {
 	color: var(--app-fg-muted);

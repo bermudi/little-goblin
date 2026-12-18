@@ -9,6 +9,7 @@
 // replay-unsafe, untrusted, not scriptable, not offered to any guest.
 
 import { z } from "zod";
+import { parsePublicLookupArgs } from "../public-brief.ts";
 import type { ToolPolicyContext } from "../tool.ts";
 
 export interface ToolPolicy {
@@ -24,6 +25,7 @@ export interface ToolPolicy {
 	scriptable: boolean;
 	command: boolean;
 	approvable?: boolean;
+	alwaysApprove?: boolean;
 	// Mounted for the sandboxed guest persona (the sandbox ruling: search only).
 	guestSandbox: boolean;
 	// Mounted on guest-channel turns for a non-sandbox persona.
@@ -252,7 +254,15 @@ const agentRule = actionRule({
 	stop: action,
 });
 
+const publicLookupRule = (input: unknown): ToolRule => parsePublicLookupArgs(input).ok ? action : NONE;
+
 export const EXTRA_POLICY: Record<string, ToolPolicy> = {
+	public_lookup: P({
+		guestChannel: false,
+		guestSandbox: false,
+		alwaysApprove: true,
+		rule: publicLookupRule,
+	}),
 	agent: P({ guestChannel: false, approvable: false, rule: agentRule }),
 	inspect: P({ rule: fixedRule(untrustedRead) }),
 	act: P({ approvable: false, rule: fixedRule(action) }),

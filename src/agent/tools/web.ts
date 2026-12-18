@@ -60,15 +60,37 @@ export async function readCapped(
 	return { tooLarge: seen > cap, bytes, seen };
 }
 
+export interface WebControl {
+	signal?: AbortSignal | undefined;
+	redirect?: NonNullable<RequestInit["redirect"]> | undefined;
+}
+
+function timeoutSignal(timeoutMs: number, caller: AbortSignal | undefined): AbortSignal {
+	const timeout = AbortSignal.timeout(timeoutMs);
+	if (caller === undefined) return timeout;
+	if (typeof AbortSignal.any === "function") return AbortSignal.any([timeout, caller]);
+	const controller = new AbortController();
+	for (const signal of [timeout, caller]) {
+		if (signal.aborted) controller.abort(signal.reason);
+		else signal.addEventListener("abort", () => controller.abort(signal.reason), { once: true });
+	}
+	return controller.signal;
+}
+
 export async function fetchOk(
 	provider: string,
 	url: string,
 	init: RequestInit,
 	timeoutMs: number,
+	control?: WebControl,
 ): Promise<Response> {
 	let res: Response;
 	try {
-		res = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+		res = await fetch(url, {
+			...init,
+			...(control?.redirect === undefined ? {} : { redirect: control.redirect }),
+			signal: timeoutSignal(timeoutMs, control?.signal),
+		});
 	} catch (err) {
 		throw new ProviderError(provider, `request failed — ${errorMessage(err)}`);
 	}
@@ -139,6 +161,7 @@ export async function postJson(
 	headers: Record<string, string>,
 	body: unknown,
 	timeoutMs: number,
+	control?: WebControl,
 ): Promise<{ data: unknown; status: number; meta: HttpMeta }> {
 	const res = await fetchOk(
 		provider,
@@ -149,6 +172,7 @@ export async function postJson(
 			body: JSON.stringify(body),
 		},
 		timeoutMs,
+		control,
 	);
 	const { data, bytes } = await readJson(provider, res);
 	return { data, status: res.status, meta: resMeta(res, bytes) };

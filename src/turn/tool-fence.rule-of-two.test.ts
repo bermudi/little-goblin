@@ -11,7 +11,9 @@ import { fenceTools } from "./tool-fence.ts";
 import { watchTool } from "../agent/tools/watch.ts";
 import { readFileTool } from "../agent/tools/read.ts";
 import { mailTool } from "../agent/tools/mail.ts";
+import type { Conversation } from "../conversation-read.ts";
 import { fetchTool } from "../agent/tools/fetch.ts";
+import { publicLookupRefusalHint, publicLookupTool } from "../agent/tools/public-lookup.ts";
 import { searchTool } from "../agent/tools/search.ts";
 import { HindsightClient } from "../memory/hindsight.ts";
 import { memorySearchTool } from "../agent/tools/memory.ts";
@@ -336,6 +338,145 @@ test("a read refused by recovery does not mark the chat", async () => {
 		});
 		expect(reads).toBe(0);
 		expect(h.sources.isMarked("c")).toBe(false);
+	} finally {
+		h.db.close();
+	}
+});
+
+test("public_lookup files in an unmarked chat without spawning, and a second call waits", async () => {
+	const h = setup();
+	try {
+		expect(h.sources.isMarked("c")).toBe(false);
+		let spawns = 0;
+		const filed: { tool: string; input: unknown }[] = [];
+		const conv = { id: "c", persona: "personal", agentType: null, parentId: null } as unknown as Conversation;
+		const tool = publicLookupTool({
+			spawnPublic: async () => { spawns++; return { child: { conversationId: "app/agent-public" }, queued: false }; },
+			actionRequest: () => null,
+			epochOf: () => { throw new Error("epoch must not be read before approval"); },
+		}, conv);
+		const brief = "Attention Is All You Need (Vaswani et al., 2017): find the arXiv page.";
+		const tools = fenceTools({
+			tools: { public_lookup: tool },
+			convId: "c",
+			epoch: 1,
+			journal: undefined,
+			checkAuthority: () => {},
+			sources: h.sources,
+			fileActionRequest: (call) => { filed.push({ tool: call.tool, input: call.input }); return { id: 42 }; },
+		});
+		expect(await execute(tools, "public_lookup", { brief }, "call-1")).toMatchObject({ pending: 42 });
+		expect(filed).toEqual([{ tool: "public_lookup", input: { brief } }]);
+		expect(spawns).toBe(0);
+		expect(await execute(tools, "public_lookup", { brief }, "call-2")).toEqual({
+			error: "an approval request is waiting; stop here",
+		});
+		expect(filed).toHaveLength(1);
+		const unfiled = fenceTools({
+			tools: { public_lookup: tool },
+			convId: "c",
+			epoch: 1,
+			journal: undefined,
+			checkAuthority: () => {},
+			sources: h.sources,
+		});
+		const refused = await execute(unfiled, "public_lookup", { brief }, "call-3") as { error: string };
+		expect(refused.error).toContain("needs the operator's approval in the app;");
+		expect(refused.error).not.toContain("has read outside content");
+		const invalid = fenceTools({
+			tools: { public_lookup: tool },
+			convId: "c",
+			epoch: 1,
+			journal: undefined,
+			checkAuthority: () => {},
+			sources: h.sources,
+			fileActionRequest: (call) => { filed.push({ tool: call.tool, input: call.input }); return { id: 43 }; },
+		});
+		expect(await execute(invalid, "public_lookup", { brief: "bad\u202e" }, "call-4")).toMatchObject({
+			error: expect.stringContaining("U+202E"),
+		});
+		expect(filed).toHaveLength(1);
+	} finally {
+		h.db.close();
+	}
+});
+
+test("marked fetch, search and agent spawn refusals end with the public lookup hint; bash and writes do not", async () => {
+	const h = setup();
+	try {
+		h.sources.markConversation("c", ["tool:vision"]);
+		const hint = "For public sources, call public_lookup with a short brief of public facts only; the operator approves that exact text in the app before anything is sent.";
+		const conv = { id: "app/chat-1", persona: "personal", agentType: null, parentId: null } as unknown as Conversation;
+		let agentRuns = 0;
+		let fileRuns = 0;
+		const deps = {
+			configRef: { current: { search: [{ kind: "brave" }] } },
+			auth: { resolve: async () => undefined },
+		} as never;
+		const tools = fenceTools({
+			tools: {
+				fetch: fetchTool(deps),
+				search: searchTool(deps),
+				agent: defineTool({ description: "agent", input: z.object({ action: z.string() }), execute: () => { agentRuns++; return {}; } }),
+				bash: defineTool({ description: "bash", input: z.object({}), execute: () => { fileRuns++; return {}; } }),
+				write_file: defineTool({ description: "write", input: z.object({}), execute: () => { fileRuns++; return {}; } }),
+			},
+			convId: "c",
+			epoch: 1,
+			journal: undefined,
+			checkAuthority: () => {},
+			sources: h.sources,
+			refusalHint: (tool, input) => publicLookupRefusalHint({ tool, input, state: "mounted", conv }),
+		});
+		for (const [name, input] of [
+			["fetch", { url: "https://example.com/" }],
+			["search", { query: "vaswani" }],
+			["agent", { action: "spawn", task: "look it up" }],
+		] as const) {
+			const out = await execute(tools, name, input, name) as { error: string };
+			expect(out.error.endsWith(hint), name).toBe(true);
+		}
+		expect(agentRuns).toBe(0);
+		for (const name of ["bash", "write_file"]) {
+			const out = await execute(tools, name, {}, name) as { error: string };
+			expect(out.error.includes(hint), name).toBe(false);
+		}
+		expect(fileRuns).toBe(0);
+	} finally {
+		h.db.close();
+	}
+});
+
+test("after a public_lookup files in an unmarked chat, later actions in the turn do not run but reads do", async () => {
+	const h = setup();
+	try {
+		expect(h.sources.isMarked("c")).toBe(false);
+		const ran: string[] = [];
+		const conv = { id: "c", persona: "personal", agentType: null, parentId: null } as unknown as Conversation;
+		const tools = fenceTools({
+			tools: {
+				public_lookup: publicLookupTool({
+					spawnPublic: async () => { ran.push("spawn"); return { child: { conversationId: "app/agent-public" }, queued: false }; },
+					actionRequest: () => null,
+					epochOf: () => 1,
+				}, conv),
+				write_file: defineTool({ description: "write", input: z.object({}), execute: () => { ran.push("write"); return { ok: true }; } }),
+				bash: defineTool({ description: "bash", input: z.object({}), execute: () => { ran.push("bash"); return { ok: true }; } }),
+				read_file: defineTool({ description: "read", input: z.object({}), execute: () => { ran.push("read"); return { content: "text" }; } }),
+			},
+			convId: "c",
+			epoch: 1,
+			journal: undefined,
+			checkAuthority: () => {},
+			sources: h.sources,
+			fileActionRequest: () => ({ id: 7 }),
+		});
+		expect(await execute(tools, "public_lookup", { brief: "Attention arXiv" }, "lookup")).toMatchObject({ pending: 7 });
+		for (const name of ["write_file", "bash"]) {
+			expect(await execute(tools, name, {}, name)).toEqual({ error: "an approval request is waiting; stop here" });
+		}
+		expect(await execute(tools, "read_file", {}, "read")).toMatchObject({ content: "text" });
+		expect(ran).toEqual(["read"]);
 	} finally {
 		h.db.close();
 	}

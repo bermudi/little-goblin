@@ -12,7 +12,7 @@ import { withLive } from "./testkit.ts";
 import { tzAbbrev } from "../../src/cron-words.ts";
 import type { AppProgramProposal } from "../../src/http/app-wire.ts";
 import type { AppActionRequest } from "../../src/http/app-wire.ts";
-import { ApprovalCard, ApprovalsPanel, useApprovals } from "./Approvals.tsx";
+import { ActionApprovalCard, ApprovalCard, ApprovalsPanel, useApprovals } from "./Approvals.tsx";
 
 let win: Window;
 let container: HTMLElement;
@@ -77,6 +77,7 @@ const ACTION: AppActionRequest = {
 	args: { path: "/tmp/example", content: "exact text" },
 	target: { path: "/tmp/example", sha256: null },
 	origins: ["web:example.test"],
+	key: "11111111-1111-4111-8111-111111111111",
 	state: "pending",
 	createdAt: "2026-12-13T00:00:00Z",
 };
@@ -165,7 +166,7 @@ test("an action card shows exact arguments and posts one approval decision", asy
 	const approve = cardButton("Approve");
 	expect(approve).toBeDefined();
 	await act(async () => approve?.click());
-	expect(posted).toEqual({ action: "approve" });
+	expect(posted).toEqual({ action: "approve", key: "11111111-1111-4111-8111-111111111111" });
 	expect(container.textContent).toContain("done");
 	expect(cardButton("Approve")).toBeUndefined();
 });
@@ -323,7 +324,7 @@ test("an action card posts a decline and settles without running the action", as
 	const decline = cardButton("Decline");
 	expect(decline).toBeDefined();
 	await act(async () => decline?.click());
-	expect(posted).toEqual({ action: "decline" });
+	expect(posted).toEqual({ action: "decline", key: "11111111-1111-4111-8111-111111111111" });
 	expect(container.textContent).toContain("declined");
 	expect(cardButton("Approve")).toBeUndefined();
 	expect(container.querySelector(".approval-card")).not.toBeNull();
@@ -411,6 +412,124 @@ test("an unresolved send warns and allows cancel but never offers a resend", asy
 	await act(async () => cardButton("Cancel")?.click());
 	expect(cancelled).toBe(true);
 	expect(container.textContent).toContain("No pending approvals.");
+});
+
+test("a public lookup card shows the brief first and posts one keyed approval", async () => {
+	const brief = `Müller ${"x".repeat(600 - [..."Müller "].length)}`;
+	expect([...brief]).toHaveLength(600);
+	let posts = 0;
+	let posted: unknown;
+	globalThis.fetch = Object.assign(
+		async (input: string | URL | Request, init?: RequestInit) => {
+			const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
+			if (url.pathname === "/api/app/approvals/action/77" && init?.method === "POST") {
+				posts++;
+				posted = JSON.parse(String(init.body));
+				return Response.json({ status: "done" });
+			}
+			throw new Error(`unexpected request: ${url.pathname}`);
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	const request: AppActionRequest = {
+		...ACTION,
+		id: 77,
+		tool: "public_lookup",
+		args: { brief },
+		target: null,
+		origins: [],
+	};
+	root = createRoot(container);
+	await act(async () => root?.render(<ActionApprovalCard token={null} request={request} />));
+	expect(container.querySelector("h3")?.textContent).toBe("Public lookup");
+	expect(container.querySelector("pre.public-brief")?.textContent).toBe(brief);
+	expect(container.querySelector("pre.public-brief")?.getAttribute("aria-label")).toBe("Public lookup brief");
+	expect(container.textContent).toContain("Only this brief is shared with a separate lookup. It can run multiple public searches and read pages, and its sourced findings come back to this chat. It sees nothing else from this chat and can't send, spend or act.");
+	expect(container.textContent).not.toContain("Non-ASCII");
+	expect(container.textContent).not.toContain("characters):");
+	const briefAt = container.textContent!.indexOf(brief);
+	const approveAt = container.textContent!.indexOf("Approve lookup");
+	const chatAt = container.textContent!.indexOf("Chat:");
+	expect(briefAt).toBeGreaterThan(-1);
+	expect(briefAt).toBeLessThan(approveAt);
+	expect(approveAt).toBeLessThan(chatAt);
+	const approve = cardButton("Approve lookup");
+	expect(approve).toBeDefined();
+	await act(async () => approve?.click());
+	expect(posts).toBe(1);
+	expect(posted).toEqual({ action: "approve", key: "11111111-1111-4111-8111-111111111111", brief });
+	expect(cardButton("Approve lookup")).toBeUndefined();
+	expect(container.querySelector("h3")?.textContent).toBe("Public lookup · done");
+	expect(container.querySelector('[role="status"]')?.textContent).toBe("done");
+	const focused: unknown = win.document.activeElement;
+	const card: unknown = container.querySelector("article");
+	expect(focused === card).toBe(true);
+});
+
+test("a public lookup card with a hidden character shows only the alert and Decline", async () => {
+	globalThis.fetch = Object.assign(
+		async () => Response.json({ status: "declined" }),
+		{ preconnect: realFetch.preconnect },
+	);
+	const brief = "lookup \u202etxt";
+	const request: AppActionRequest = {
+		...ACTION,
+		id: 78,
+		tool: "public_lookup",
+		args: { brief },
+		target: null,
+		origins: [],
+	};
+	root = createRoot(container);
+	await act(async () => root?.render(<ActionApprovalCard token={null} request={request} />));
+	const alert = container.querySelector('[role="alert"]');
+	expect(alert?.textContent).toContain("This request can't be shown safely");
+	expect(alert?.textContent).toContain("U+202E");
+	expect(container.querySelector("pre.public-brief")).toBeNull();
+	expect(container.textContent).not.toContain(brief);
+	expect(cardButton("Approve lookup")).toBeUndefined();
+	expect(cardButton("Approve")).toBeUndefined();
+	expect(cardButton("Decline")).toBeDefined();
+});
+
+test("a public lookup card with any argument besides the brief shows only the alert and Decline", async () => {
+	const request: AppActionRequest = {
+		...ACTION,
+		id: 79,
+		tool: "public_lookup",
+		args: { brief: "Attention Is All You Need", extra: "hidden private note" },
+		target: null,
+		origins: [],
+	};
+	root = createRoot(container);
+	await act(async () => root?.render(<ActionApprovalCard token={null} request={request} />));
+	expect(container.querySelector('[role="alert"]')?.textContent).toContain("This request can't be shown safely");
+	expect(container.textContent).not.toContain("hidden private note");
+	expect(container.querySelector("pre.public-brief")).toBeNull();
+	expect(cardButton("Approve lookup")).toBeUndefined();
+	expect(cardButton("Approve")).toBeUndefined();
+	expect(cardButton("Decline")).toBeDefined();
+});
+
+test("a public lookup card settled by a 409 mismatch says nothing ran", async () => {
+	globalThis.fetch = Object.assign(
+		async () => Response.json({ status: "mismatch" }, { status: 409 }),
+		{ preconnect: realFetch.preconnect },
+	);
+	const request: AppActionRequest = {
+		...ACTION,
+		id: 80,
+		tool: "public_lookup",
+		args: { brief: "Attention Is All You Need" },
+		target: null,
+		origins: [],
+	};
+	root = createRoot(container);
+	await act(async () => root?.render(<ActionApprovalCard token={null} request={request} />));
+	await act(async () => cardButton("Approve lookup")?.click());
+	expect(container.querySelector("h3")?.textContent).toBe("Public lookup · This request changed. Nothing ran.");
+	expect(cardButton("Approve lookup")).toBeUndefined();
+	expect(cardButton("Decline")).toBeUndefined();
 });
 
 test("an update card shows old → new per changed field and a line diff for instructions", async () => {

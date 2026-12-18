@@ -874,6 +874,21 @@ describe(`agent children engine — ${engineName(make)}`, () => {
 		expect(r.recorded[0]!.text).not.toContain(child.conversationId);
 	});
 
+	test("graceful shutdown keeps queued public lookup for boot recovery", async () => {
+		const r = rig({ maxRunning: 1 });
+		const gate = gated("HELD");
+		r.queue.push(gate.calls);
+		await spawn(r, "hold capacity");
+		const { child, queued } = await r.engine.spawnPublic(r.parent, "approved brief");
+		expect(queued).toBe(true);
+		await waitUntil(() => r.model.calls() === 1, "first child running");
+		await r.runtime.shutdown();
+		expect(r.engine.get(child.conversationId)?.status).toBe("queued");
+		expect(openSources(r.store.db).accessOf(child.conversationId)).toMatchObject({ kind: "public", active: true });
+		expect(r.model.calls()).toBe(1);
+		gate.release();
+	});
+
 	test("boot recovery settles a running public child failed and revokes it", async () => {
 		const r = rig();
 		const gate = gated("CUT SHORT");

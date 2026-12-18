@@ -3,6 +3,8 @@ export const MEMORY_DEFAULTS = {
 	maxTokens: 2_048,
 	budget: "mid",
 	preferObservations: true,
+	limitGoblinFoundFacts: false,
+	maxGoblinFoundFacts: 2,
 	minScores: { semantic: 0.3 },
 	searchMaxTokens: 4_096,
 	searchBudget: "high",

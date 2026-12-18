@@ -12,6 +12,7 @@ export interface ModelStep {
 	carries?(mediaType: string, position: MediaPosition): boolean;
 	keepProviderExecuted?: boolean;
 	toolsInInput?: boolean;
+	frozenToolsJson?: string;
 	contextWindow?: number;
 	uncapped?: boolean;
 	maxRetries?: number;

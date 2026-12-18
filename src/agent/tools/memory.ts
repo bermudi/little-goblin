@@ -2,7 +2,7 @@ import { z } from "zod";
 import { defineTool } from "../../tool.ts";
 import { log } from "../../log.ts";
 import { HindsightClient, HindsightError, type RecallMinScores } from "../../memory/hindsight.ts";
-import { renderRecallEvidence } from "../../memory/mod.ts";
+import { capGoblinFoundFacts, renderRecallEvidence } from "../../memory/mod.ts";
 import { BUDGET_ORDER, MEMORY_DEFAULTS } from "../../memory/policy.ts";
 import type { SourceStore } from "../../sources.ts";
 
@@ -12,6 +12,8 @@ export interface MemorySearchDeps {
 	budget: "low" | "mid" | "high";
 	timeoutMs?: number;
 	preferObservations?: boolean;
+	limitGoblinFoundFacts?: boolean;
+	maxGoblinFoundFacts?: number;
 	minScores?: RecallMinScores;
 	isExcluded: () => boolean;
 	noteRecall: (ok: boolean) => void;
@@ -58,9 +60,12 @@ export const memorySearchTool = (deps: MemorySearchDeps) =>
 				});
 				if (deps.isExcluded()) return { error: "memory is excluded in this conversation" };
 				const bound = Math.min(maxTokens ?? deps.maxTokens, deps.maxTokens);
+				const visible = deps.limitGoblinFoundFacts
+					? capGoblinFoundFacts(facts, deps.maxGoblinFoundFacts ?? MEMORY_DEFAULTS.maxGoblinFoundFacts)
+					: facts;
 				const rendered = renderRecallEvidence(
-					facts,
-					facts.length > 0 ? "results" : "empty",
+					visible,
+					visible.length > 0 ? "results" : "empty",
 					bound,
 					true,
 				);

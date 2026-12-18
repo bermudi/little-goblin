@@ -9,7 +9,7 @@ import type { ConversationStore } from "../conversation.ts";
 import { log } from "../log.ts";
 
 export const MISSING_MEMORY_SOURCE_ID = "";
-import { isMachineryText, memoryBlockId } from "../tags.ts";
+import { isMachineryMessage, memoryBlockId } from "../tags.ts";
 import { HindsightClient, HindsightError, memoryDocumentSchema } from './hindsight.ts';
 import type { MemoryDocument, RecalledFact } from './hindsight.ts';
 import { OutageTracker } from "./outage.ts";
@@ -123,31 +123,53 @@ export function memoryBoundEntries(
 	);
 }
 
+function headChars(text: string, n: number): string {
+	const cut = /[\uD800-\uDBFF]/.test(text.charAt(n - 1)) ? n - 1 : n;
+	return text.slice(0, cut);
+}
+
+function tailChars(text: string, n: number): string {
+	const start = text.length - n;
+	return text.slice(/[\uDC00-\uDFFF]/.test(text.charAt(start)) ? start + 1 : start);
+}
+
+function hasWords(message: Message): boolean {
+	return message.parts.some((part) => {
+		if (part.type === "text") return typeof part.text === "string" && part.text.trim() !== "";
+		if (part.type !== "data-attachment" || !isObject(part.data)) return false;
+		return typeof part.data.transcript === "string" && part.data.transcript.trim() !== "";
+	});
+}
+
 export function buildRecallQuery(history: Message[]): string {
-	const texts: { role: string; text: string }[] = [];
-	for (const m of history) {
-		if (m.role !== "user" && m.role !== "assistant") continue;
-		const t = screenMemoryText(messageText(m), "recall-query-source");
-		if (t !== "") texts.push({ role: m.role, text: t.slice(0, 1000) });
-	}
-	if (texts.length === 0) return "";
-	// oxlint-disable-next-line typescript/no-non-null-assertion -- texts.length === 0 returned just above
-	let query = texts[texts.length - 1]!.text;
-	let budget = MAX_QUERY_CHARS - query.length;
-	for (let i = texts.length - 2; i >= 0 && budget > 0; i--) {
-		// oxlint-disable-next-line typescript/no-non-null-assertion -- i counts down from texts.length - 2 to 0
-		const t = texts[i]!;
-		const chunk = t.text.slice(-Math.min(t.text.length, budget));
-		query = `${chunk}\n${query}`;
-		budget -= chunk.length + 1;
-	}
-	return query.slice(0, MAX_QUERY_CHARS).trim();
+	const last = history.at(-1);
+	if (last === undefined || (last.role !== "user" && last.role !== "assistant")) return "";
+	if (!hasWords(last)) return "";
+	const current = screenMemoryText(messageText(last), "recall-query-source");
+	const query =
+		current.length <= MAX_QUERY_CHARS
+			? current
+			: `${headChars(current, 1000)}\n${tailChars(current, 999)}`;
+	return query.trim();
 }
 
 // ---------- recall formatting ----------
 
 function factDate(f: RecalledFact): string {
 	return f.occurred_start ?? f.mentioned_at ?? f.occurred_end ?? "undated";
+}
+
+export function capGoblinFoundFacts(facts: RecalledFact[], max: number): RecalledFact[] {
+	let kept = 0;
+	const out: RecalledFact[] = [];
+	for (const f of facts) {
+		if (f.text.startsWith("Goblin found")) {
+			if (kept >= max) continue;
+			kept++;
+		}
+		out.push(f);
+	}
+	return out;
 }
 
 const EVIDENCE_HEADER =
@@ -232,20 +254,14 @@ export async function recallMemory(options: {
 	// epoch for assertAuthority to catch.
 	isExcluded: () => boolean;
 	recallNew: boolean;
+	contexts?: MemoryContexts;
 	memory: MemoryTurnDeps | undefined;
 }): Promise<{ prior: RecallContext[]; current: RecallContext | null }> {
 	const { conv, anchorSeq, history, signal, assertAuthority, isExcluded } = options;
 	const mem = options.memory;
-	if (!mem || anchorSeq === null || isExcluded()) return { prior: [], current: null };
-	let prior: RecallContext[];
-	try {
-		prior = mem.contexts.load(conv.id);
-	} catch (err) {
-		log.warn("memory contexts unreadable — continuing without prior blocks", err, {
-			conversation: conv.id,
-		});
-		prior = [];
-	}
+	const priorContexts = options.contexts ?? mem?.contexts;
+	const prior = priorContexts ? priorContexts.load(conv.id) : [];
+	if (!mem || anchorSeq === null || isExcluded()) return { prior, current: null };
 	if (!options.recallNew) return { prior, current: null };
 	const query = buildRecallQuery(history);
 	if (query === "") {
@@ -262,17 +278,18 @@ export async function recallMemory(options: {
 			timeoutMs: mem.config.recallTimeoutMs,
 		});
 		assertAuthority();
-		// Exclusion may have landed while the request was in flight —
-		// nothing memory-derived reaches the model once it has.
 		if (isExcluded()) {
 			log.info("memory recall dropped — conversation excluded mid-request", {
 				conversation: conv.id,
 			});
-			return { prior: [], current: null };
+			return { prior, current: null };
 		}
+		const visible = mem.config.limitGoblinFoundFacts
+			? capGoblinFoundFacts(facts, mem.config.maxGoblinFoundFacts)
+			: facts;
 		const rendered = renderRecallEvidence(
-			facts,
-			facts.length > 0 ? "results" : "empty",
+			visible,
+			visible.length > 0 ? "results" : "empty",
 			mem.config.maxTokens,
 		);
 		const block = rendered.memory;
@@ -310,7 +327,7 @@ export async function recallMemory(options: {
 				status: err.status ?? null,
 				retryable: err.retryable,
 			});
-			if (isExcluded()) return { prior: [], current: null };
+			if (isExcluded()) return { prior, current: null };
 			const block = formatRecallBlock(null, "unavailable");
 			const current: RecallContext = { anchorSeq, content: block, sourceIds: [] };
 			try {
@@ -451,7 +468,7 @@ export function retentionSourceFrom(
 		const t = screenMemoryText(messageText(e.message), "retain-source");
 		if (t === "") continue;
 		if (e.message.role === "user" && i > lastAsstIndex) {
-			if (isMachineryText(t)) {
+			if (isMachineryMessage(e.message)) {
 				sawProgram = true;
 				continue;
 			}
@@ -524,17 +541,18 @@ export class MemoryContexts {
 			.all(conversationId);
 		const out: RecallContext[] = [];
 		for (const raw of rows) {
-			const row = contextRowSchema.parse(raw);
-			let ids: unknown;
 			try {
-				ids = JSON.parse(row.source_ids);
-			} catch {
-				throw new Error(`Invalid memory context sources for anchor ${row.anchor_seq}`);
+				const row = contextRowSchema.parse(raw);
+				const sourceIds = z.array(z.string()).parse(JSON.parse(row.source_ids));
+				out.push({ anchorSeq: row.anchor_seq, content: row.content, sourceIds });
+			} catch (err) {
+				const anchor =
+					isObject(raw) && typeof raw.anchor_seq === "number" ? raw.anchor_seq : null;
+				log.error("memory context row unreadable — skipped", err, {
+					conversation: conversationId,
+					anchor,
+				});
 			}
-			const parsed = z.array(z.string()).safeParse(ids);
-			if (!parsed.success)
-				throw new Error(`Invalid memory context sources for anchor ${row.anchor_seq}`);
-			out.push({ anchorSeq: row.anchor_seq, content: row.content, sourceIds: parsed.data });
 		}
 		return out;
 	}

@@ -77,16 +77,18 @@ export interface RollDeps {
 export const FRESH_BELOW = 0.3;
 const CHECK_DEADLINE_MS = 3_000;
 const HEAD_CHARS = 2_000;
+const OLDER_CHARS = 600;
+const PREVIOUS_EXCHANGES = 4;
 
 export const FOLLOW_UP_QUESTIONS: Record<string, System1Question> = {
 	follow_up: {
 		type: "noul",
 		instructions:
-			"The operator messaged their personal assistant after a quiet gap. Decide whether the new message continues the previous exchange or starts a new subject.",
+			"The operator messaged their personal assistant after a quiet gap. Decide whether the new message continues the recent conversation or starts a new subject. `previous` lists the last exchanges, newest first.",
 		criteria: {
-			true: "The new message continues the previous exchange: it refers back to it (a pronoun, ellipsis, or 'and also' that only makes sense with it), answers a question the assistant asked, or asks more about the same subject.",
+			true: "The new message continues one of the previous exchanges: it refers back to one (a pronoun, ellipsis, or 'and also' that only makes sense with it), answers a question the assistant asked, or asks more about a subject they covered.",
 			false:
-				"The new message starts a new subject: it is understandable on its own and is not about the previous exchange.",
+				"The new message starts a new subject: it is understandable on its own and is not about any of the previous exchanges.",
 		},
 	},
 };
@@ -208,17 +210,30 @@ export function projectRollText(parts: readonly Message["parts"][number][]): str
 // A missing side is the rare all-assistant or unrenderable edge — it
 // still reads "".
 export function checkState(history: Message[], gapMinutes: number, burstText: string): string {
-	let user = "";
-	let assistant = "";
-	for (let i = history.length - 1; i >= 0 && (user === "" || assistant === ""); i--) {
+	const previous: Array<{ user: string; assistant: string }> = [];
+	let pendingAssistant: string | null = null;
+	for (let i = history.length - 1; i >= 0 && previous.length < PREVIOUS_EXCHANGES; i--) {
 		// oxlint-disable-next-line typescript/no-non-null-assertion -- i counts down from history.length - 1 to 0
 		const m = history[i]!;
-		if (m.role === "user" && user === "") user = projectRollText(m.parts);
-		if (m.role === "assistant" && assistant === "") assistant = projectRollText(m.parts);
+		if (m.role === "assistant") {
+			if (pendingAssistant === null) pendingAssistant = projectRollText(m.parts);
+			continue;
+		}
+		if (m.role !== "user") continue;
+		previous.push({ user: projectRollText(m.parts), assistant: pendingAssistant ?? "" });
+		pendingAssistant = null;
 	}
+	if (previous.length === 0) previous.push({ user: "", assistant: pendingAssistant ?? "" });
 	return JSON.stringify({
 		gapMinutes,
-		previous: { user, assistant },
+		previous: previous.map((exchange, index) =>
+			index === 0
+				? exchange
+				: {
+						user: exchange.user.slice(0, OLDER_CHARS),
+						assistant: exchange.assistant.slice(0, OLDER_CHARS),
+					},
+		),
 		next: burstText.slice(0, HEAD_CHARS),
 	});
 }

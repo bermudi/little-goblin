@@ -178,6 +178,11 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 		// engine's row is the source; null for parents and other types.
 		const childDesktop =
 			conv.agentType !== null ? (agents?.desktopFor(conv.id) ?? null) : null;
+		const mounted = new Set<string>();
+		const canPage = () => mounted.has("bash");
+		const canPageWithReadFile = () => mounted.has("read_file");
+		const canSendFile = () => mounted.has("send_file");
+		const canSpawn = () => mounted.has("agent");
 		const tools = makeTools({
 			watch: {
 				watches: deps.watches,
@@ -194,6 +199,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 			cwd: workdir,
 			bashDescriptionCwd,
 			...(context !== undefined ? { contextFill: context.contextFill } : {}),
+			canSpawn,
 			sources,
 			conversationId: conv.id,
 			legacyFileTools: frozen.fileToolsLegacy,
@@ -258,6 +264,8 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 						timeoutMs: memory.config.searchTimeoutMs,
 						minScores: memory.config.searchMinScores,
 						preferObservations: memory.config.preferObservations,
+						limitGoblinFoundFacts: memory.config.limitGoblinFoundFacts,
+						maxGoblinFoundFacts: memory.config.maxGoblinFoundFacts,
 						reflection: {
 							maxTokens: memory.config.reflectMaxTokens,
 							budget: memory.config.reflectBudget,
@@ -273,10 +281,12 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 					}
 				: undefined,
 			// fetch is local (always on), search behind its config block.
-			web: { configRef, auth },
+			web: { configRef, auth, canPage, canPageWithReadFile, canSendFile },
 			transcribe: configRef.current.transcription !== undefined
 				? {
 						transcribe,
+						canPage,
+						canPageWithReadFile,
 						isLocal: () => transcriptionChainIsLocal(configRef.current.transcription),
 					}
 				: undefined,
@@ -440,7 +450,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 			: guestFiltered;
 		// script composes the filtered set; refiltering keeps it out of the guest persona's allowlist.
 		const scripting = configRef.current.scripting;
-		return scripting
+		const mountedTools = scripting
 			? filterGuests(
 					conv,
 					withScript(filtered, {
@@ -449,5 +459,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 					}),
 				)
 			: filtered;
+		for (const name of Object.keys(mountedTools)) mounted.add(name);
+		return mountedTools;
 	};
 }

@@ -277,8 +277,18 @@ export function ensureConversationSchema(db: Database): void {
 				conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
 				text TEXT NOT NULL,
 				sources TEXT NOT NULL,
-				built_at TEXT NOT NULL
+				built_at TEXT NOT NULL,
+				tools_json TEXT
 			)`);
+	const snapshotCols = new Set(
+		db
+			.query<{ name: string }, []>("PRAGMA table_info(prompt_snapshots)")
+			.all()
+			.map((c) => c.name),
+	);
+	if (!snapshotCols.has("tools_json")) {
+		db.run("ALTER TABLE prompt_snapshots ADD COLUMN tools_json TEXT");
+	}
 	db.run(`
 			CREATE TABLE IF NOT EXISTS last_turn_tools (
 				conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,

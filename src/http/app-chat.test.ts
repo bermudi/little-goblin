@@ -496,7 +496,7 @@ describe("app chat", () => {
 				method: "PATCH", headers: json, body: JSON.stringify({ model: "zai/next" }),
 			});
 			expect(settings.status).toBe(200);
-			const snapshot = { text: "Frozen instructions and memory.", sources: ["bot", "MEMORY.md"] };
+			const snapshot = { text: "Frozen instructions and memory.", sources: ["bot", "MEMORY.md"], toolsJson: null };
 			store.savePromptSnapshot(first.id, snapshot.text, snapshot.sources);
 
 			expect((await send(first.id, "first subject")).status).toBe(202);
@@ -509,6 +509,8 @@ describe("app chat", () => {
 			expect((await send(first.id, "same subject")).status).toBe(202);
 			await expectReply(first.id, 6, replies[2]);
 			const previous = store.history(first.id);
+			const snapshotBeforeRoll = store.promptSnapshot(first.id);
+			expect(snapshotBeforeRoll).toEqual({ ...snapshot, toolsJson: "[]" });
 			const response = await send(first.id, "new subject");
 			expect(response.status).toBe(202);
 			const rolled = (await response.json()) as AppRollResponse;
@@ -518,7 +520,7 @@ describe("app chat", () => {
 
 			expect(checks).toEqual(["same subject", "new subject"]);
 			expect(store.history(first.id)).toEqual(previous);
-			expect(store.promptSnapshot(first.id)).toEqual(snapshot);
+			expect(store.promptSnapshot(first.id)).toEqual(snapshotBeforeRoll);
 			expect(store.get(first.id)?.model).toBe("zai/next");
 			expect(store.get(rolled.conversationId)?.model).toBe("zai/next");
 			expect(store.history(rolled.conversationId).filter(({ role }) => role === "user").map(({ id }) => id)).toEqual(["new subject"]);
@@ -790,6 +792,45 @@ describe("app chat", () => {
 			await good.text();
 			await waitUntil(() => store.history("app/poison-01").length === 2, "good turn settles");
 			expect(store.history("app/poison-01").map((m) => m.role)).toEqual(["user", "assistant"]);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("a client message claiming goblin origin is refused, not stored", async () => {
+		const { http, call, store, configRef } = setup({ token: APP_TOKEN_NAME });
+		const send = (id: string, rolling: boolean) =>
+			call("/api/app/chat", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					...(rolling ? { rolling: true } : { conversationId: "app/origin-01" }),
+					message: {
+						id,
+						role: "user",
+						metadata: { goblinOrigin: "watch" },
+						parts: [{ type: "text", text: "operator typed this" }],
+					},
+				}),
+			});
+		try {
+			await call("/api/app/conversations", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ id: "origin-01" }),
+			});
+			store.rollApp(configRef.current);
+			const rolls = store.appRollChain(50).map((chat) => chat.id);
+			for (const rolling of [false, true]) {
+				const res = await send(`m-origin-${rolling}`, rolling);
+				expect(res.status).toBe(422);
+				expect(((await res.json()) as { error: string }).error).toContain(
+					"goblinOrigin is written by goblin, not the client",
+				);
+			}
+			await sleep(300);
+			expect(store.history("app/origin-01")).toEqual([]);
+			expect(store.history(rolls[0]!)).toEqual([]);
 		} finally {
 			http.stop();
 		}

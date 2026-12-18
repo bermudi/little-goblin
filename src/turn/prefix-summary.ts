@@ -7,7 +7,7 @@ import type { ConversationStore } from "../conversation.ts";
 import type { MemoryTurnDeps } from "../memory/mod.ts";
 import type { Message } from "../message.ts";
 import type { PromptMessage } from "../prompt-message.ts";
-import { omitFunctionToolsFromRequest, toolSetDeclarations } from "./ai-sdk-tools.ts";
+import { mergeFrozenDeclarations, omitFunctionToolsFromRequest, toolSetDeclarations } from "./ai-sdk-tools.ts";
 import { diffDeclarations, foldDeclarations, storedToolChanges } from "../agent/tool-declarations.ts";
 import { buildModelView, type ViewContext } from "./view.ts";
 import { resolveSkillRef } from "../agent/skill-inject.ts";
@@ -35,6 +35,7 @@ export interface PrefixStep {
 	carries(mediaType: string, position: MediaPosition): boolean;
 	keepProviderExecuted: boolean;
 	toolsInInput?: boolean;
+	frozenToolsJson?: string;
 }
 
 export function makePrefixSummarizer(input: {
@@ -118,14 +119,18 @@ function makePrefixRequest(
 	}) => void,
 ): PrefixSummarizer {
 	const { conv, step, store, tools } = input;
-	const requestTools = step.toolsInInput === true ? omitFunctionToolsFromRequest(sdkTools) : sdkTools;
+	const effectiveTools =
+		step.frozenToolsJson !== undefined && step.toolsInInput !== true
+			? mergeFrozenDeclarations(step.frozenToolsJson, sdkTools)
+			: sdkTools;
+	const requestTools = step.toolsInInput === true ? omitFunctionToolsFromRequest(effectiveTools) : effectiveTools;
 	const hydratedModelOutputTools = new Set(input.hydratedModelOutputTools ?? []);
 	const compaction = store.getCompaction(conv.id);
 	const view: ViewContext = {
 		convId: conv.id,
 		modelRef: step.modelRef,
 		tools: {},
-		sdkTools: tools,
+		sdkTools: effectiveTools,
 		modalities: step.inputModalities,
 		carries: step.carries,
 		keepProviderExecuted: step.keepProviderExecuted,

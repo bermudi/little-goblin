@@ -208,7 +208,8 @@ export interface ConversationStore extends ConversationReads {
 	bumpEpoch(id: string, previousEpoch?: number): number;
 	// Stop is a quiet no-op when the conversation row has already been deleted.
 	bumpEpochIfPresent(id: string): number | null;
-	savePromptSnapshot(id: string, text: string, sources: string[]): void;
+	savePromptSnapshot(id: string, text: string, sources: string[], toolsJson?: string | null): void;
+	setPromptSnapshotTools(id: string, toolsJson: string): void;
 	saveLastTurnTools(id: string, epoch: number, toolsJson: string | null): void;
 	lastTurnTools(id: string): { epoch: number; tools: unknown[]; json: string } | null;
 	// Compaction busts the prompt prefix anyway — the snapshot rebuilds
@@ -549,8 +550,8 @@ export function openStore(dbPath: string): ConversationStore {
 
 		promptSnapshot(id) {
 			const row = db
-				.query<{ text: string; sources: string }, [string]>(
-					"SELECT text, sources FROM prompt_snapshots WHERE conversation_id = ?",
+				.query<{ text: string; sources: string; tools_json: string | null }, [string]>(
+					"SELECT text, sources, tools_json FROM prompt_snapshots WHERE conversation_id = ?",
 				)
 				.get(id);
 			if (!row) return null;
@@ -567,14 +568,21 @@ export function openStore(dbPath: string): ConversationStore {
 			if (texts.length !== sources.length) {
 				throw new Error(`corrupt prompt snapshot: ${id}`);
 			}
-			return { text: row.text, sources: texts };
+			return { text: row.text, sources: texts, toolsJson: row.tools_json ?? null };
 		},
 
-		savePromptSnapshot(id, text, sources) {
+		savePromptSnapshot(id, text, sources, toolsJson) {
 			db.run(
-				"INSERT INTO prompt_snapshots (conversation_id, text, sources, built_at) VALUES (?, ?, ?, ?) ON CONFLICT(conversation_id) DO UPDATE SET text = excluded.text, sources = excluded.sources, built_at = excluded.built_at",
-				[id, text, JSON.stringify(sources), new Date().toISOString()],
+				"INSERT INTO prompt_snapshots (conversation_id, text, sources, built_at, tools_json) VALUES (?, ?, ?, ?, ?) ON CONFLICT(conversation_id) DO UPDATE SET text = excluded.text, sources = excluded.sources, built_at = excluded.built_at, tools_json = excluded.tools_json",
+				[id, text, JSON.stringify(sources), new Date().toISOString(), toolsJson ?? null],
 			);
+		},
+
+		setPromptSnapshotTools(id, toolsJson) {
+			db.run("UPDATE prompt_snapshots SET tools_json = ? WHERE conversation_id = ?", [
+				toolsJson,
+				id,
+			]);
 		},
 
 		saveLastTurnTools(id, epoch, toolsJson) {

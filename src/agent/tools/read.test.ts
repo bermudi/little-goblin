@@ -35,6 +35,24 @@ describe("read_file", () => {
 		expect(allowed.content).toContain("xxxxxxxx");
 	});
 
+	test("a context-guard refusal without the agent tool names no spawn", async () => {
+		const dir = tmpDir("goblin-read-context-");
+		writeFileSync(
+			join(dir, "large.txt"),
+			Array.from({ length: 24 }, () => "x".repeat(2_000)).join("\n"),
+		);
+		const fill = { used: 170_000, limit: 256_000 };
+		const noAgent = readFileTool(dir, false, undefined, () => fill, undefined, () => false);
+		const refused = (await noAgent.execute!({ path: "large.txt" }, opts)) as { error?: string };
+		expect(refused.error).toBe(
+			"read_file refused: this page is ~12k tokens and your context is at 170k of 256k (66%) — reading it would pass 70%. Read a smaller range with offset/limit.",
+		);
+		expect(refused.error).not.toContain("agent spawn");
+		const withAgent = readFileTool(dir, false, undefined, () => fill, undefined, () => true);
+		const refusedWithAgent = (await withAgent.execute!({ path: "large.txt" }, opts)) as { error?: string };
+		expect(refusedWithAgent.error).toContain("Hand it to a child instead: agent spawn");
+	});
+
 	test("small pages and tools without live context fill remain readable", async () => {
 		const dir = tmpDir("goblin-read-context-");
 		writeFileSync(join(dir, "small.txt"), "x".repeat(4_000));

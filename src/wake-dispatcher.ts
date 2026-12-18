@@ -176,7 +176,12 @@ export function makeWakeDispatcher(deps: WakeDispatcherDeps): WakeDispatcher {
 	function triggerOf(rec: WakeRecord): Message {
 		const stored = store.history(rec.conversationId).find((m) => m.id === rec.messageId);
 		if (stored !== undefined) return stored;
-		return { id: rec.messageId, role: "user", parts: [{ type: "text", text: rec.text }] };
+		return {
+			id: rec.messageId,
+			role: "user",
+			metadata: { goblinOrigin: rec.kind },
+			parts: [{ type: "text", text: rec.text }],
+		};
 	}
 
 	// The submit half — claimed wakes only: the trigger is already
@@ -264,7 +269,9 @@ export function makeWakeDispatcher(deps: WakeDispatcherDeps): WakeDispatcher {
 				if (rec.watchHandoverRoots !== undefined && channelOf(conversationId) === "app") {
 					parts.push({ type: HANDOVER_WORK_PART, data: rec.watchHandoverRoots });
 				}
-				store.append(conversationId, [{ id, role: "user", parts }]);
+				store.append(conversationId, [
+					{ id, role: "user", metadata: { goblinOrigin: rec.kind }, parts },
+				]);
 			},
 		);
 		if (claimed.state === "claimed") submitGuarded(claimed);

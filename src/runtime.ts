@@ -142,6 +142,7 @@ export interface RuntimeDeps {
 	buildStep(
 		conv: Conversation,
 		tools: Tools,
+		persistedTools?: { json: string | null; priorJson: string | null },
 	): TurnStep | Promise<TurnStep>;
 	engines: readonly TurnEngine[];
 	captureConversation?(conv: Conversation): Conversation;
@@ -913,6 +914,7 @@ export class Runtime {
 			anchorSeq,
 			history,
 			signal,
+			contexts: this.deps.store.memoryContexts,
 			memory: this.deps.memory,
 			assertAuthority: () => this.checkAuthority(conv.id, epoch),
 			isExcluded: () => this.deps.store.get(conv.id)?.memoryExcluded ?? conv.memoryExcluded,
@@ -1232,9 +1234,9 @@ export class Runtime {
 			(await this.recallMemory(
 				snapshot.conv,
 				snapshot.anchorSeq,
-				memoryBoundEntries(snapshot.entries, this.deps.store.memoryEligibility(a.convId)).map(
-					(e) => e.message,
-				),
+				memoryBoundEntries(snapshot.entries, this.deps.store.memoryEligibility(a.convId))
+					.filter((e) => e.seq === snapshot.anchorSeq)
+					.map((e) => e.message),
 				a.controller.signal,
 				snapshot.epoch,
 			));
@@ -1359,8 +1361,8 @@ export class Runtime {
 		});
 		a.progress.authority = auth;
 		const tools = auth.tools;
-		await this.rememberTurnTools(convId, epoch, tools);
-		const step = await this.deps.buildStep(conv, tools);
+		const persistedTools = await this.rememberTurnTools(convId, epoch, tools, a.record.journaled);
+		const step = await this.deps.buildStep(conv, tools, persistedTools);
 		const overflowRecoverable = overflowHoldable(recovery, this.deps.compaction !== undefined);
 		const rules = openStepRules({
 			convId,
@@ -1389,26 +1391,46 @@ export class Runtime {
 		return { auth, tools, step, rules, engine, overflowRecoverable };
 	}
 
-	private async rememberTurnTools(convId: string, epoch: number, tools: Tools): Promise<void> {
+	private async rememberTurnTools(
+		convId: string,
+		epoch: number,
+		tools: Tools,
+		journaled: <T>(op: () => T) => T,
+	): Promise<{ json: string | null; priorJson: string | null }> {
 		this.lastTurnTools.set(convId, { epoch, tools: toToolSet(tools) });
+		const stored = journaled(() => this.deps.store.lastTurnTools(convId));
+		const snapshot = journaled(() => this.deps.store.promptSnapshot(convId));
+		const legacySnapshot = snapshot !== null && snapshot.toolsJson === null;
+		const priorJson = stored === null ? null : stored.json;
+		if (legacySnapshot && priorJson !== null) {
+			journaled(() => this.deps.store.setPromptSnapshotTools(convId, priorJson));
+			log.info("declared tools adopted", {
+				conversation: convId,
+				source: "last_turn_tools",
+			});
+		}
 		const persistedTools = await persistableToolSet(tools);
 		if ("unpersistable" in persistedTools) {
-			this.deps.store.saveLastTurnTools(convId, epoch, null);
+			journaled(() => this.deps.store.saveLastTurnTools(convId, epoch, null));
 			log.warn("last-turn tools not persistable", {
 				conversation: convId,
 				tool: persistedTools.unpersistable,
 			});
-			return;
+			return { json: null, priorJson: null };
 		}
-		const stored = this.deps.store.lastTurnTools(convId);
+		if (legacySnapshot && priorJson === null) {
+			journaled(() => this.deps.store.setPromptSnapshotTools(convId, persistedTools.json));
+			log.info("declared tools adopted", { conversation: convId, source: "live" });
+		}
 		if (stored?.epoch !== epoch || stored.json !== persistedTools.json) {
-			this.deps.store.saveLastTurnTools(convId, epoch, persistedTools.json);
+			journaled(() => this.deps.store.saveLastTurnTools(convId, epoch, persistedTools.json));
 			log.info("last-turn tools persisted", {
 				conversation: convId,
 				epoch,
 				tools: Object.keys(persistedTools.tools).length,
 			});
 		}
+		return { json: persistedTools.json, priorJson: stored?.json ?? null };
 	}
 
 	private preemptCheck(
@@ -1561,6 +1583,7 @@ export class Runtime {
 		const claudeSession = this.claudeSessionPlan(a, step, view);
 		const outcome = await engine.run({
 			convId,
+			agentType: snapshot.conv.agentType,
 			epoch: snapshot.epoch,
 			head: sink,
 			members: turns,
@@ -1637,6 +1660,7 @@ export class Runtime {
 		view: AttemptView,
 		outcome: CompletedStream,
 	): Promise<LandedAttempt> {
+		a.checkAuthority();
 		const { convId, turns, sink, live, snapshot, record, journal } = a;
 		const { conv, epoch, entries } = snapshot;
 		const { store } = this.deps;
@@ -1692,6 +1716,7 @@ export class Runtime {
 			live,
 			append: (messages, opts) =>
 				store.db.transaction(() => {
+					a.checkAuthority();
 					const seqs = store.append(convId, messages, opts);
 					landedReplySeq = seqs[0] ?? null;
 					record.journaled(() => journal?.noteReplyLanded(seams.auth.runId, landedReplySeq));

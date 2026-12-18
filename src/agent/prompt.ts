@@ -413,21 +413,6 @@ export function buildSystemPrompt(
 					`  landing in this chat; create one only when explicitly asked.`,
 				]
 			: []),
-		...(has("delegate")
-			? [
-					`- delegate hands work to an external coding harness the operator`,
-					`  named — it runs as a T3 Code thread he watches there, and`,
-					`  every result notice carries the thread link. Use it only`,
-					`  when he asked for that harness; work you decide to hand`,
-					`  off goes to the agent tool or you do it yourself. Results`,
-					`  arrive as [delegation: #id …] messages in the conversation`,
-					`  they were born in — a private-chat delegation moves into`,
-					`  its own app conversation and pings Telegram from there.`,
-					`  A run waiting for an answer is needs_input: relay the`,
-					`  question to him verbatim and send his reply back with`,
-					`  'send' — there is no 'answer' verb and no dialog to press.`,
-				]
-			: []),
 		...(has("mail")
 			? [
 					`- ${ref("mail")} drafts a mail the operator approves with a Send button`,
@@ -564,7 +549,7 @@ export function systemPromptFor(
 		if (reviewed.trust === "untrusted") {
 			sourcesStore.markConversation(conv.id, [`prompt:snapshot:${conv.id}`, ...reviewed.origins]);
 		}
-		return frozen;
+		return { text: frozen.text, sources: frozen.sources };
 	}
 	const built = buildSystemPrompt(conv, tools, scope, commands, skillFileReader);
 	if (sourcesStore !== undefined) {
@@ -580,7 +565,7 @@ export function systemPromptFor(
 		if (untrusted.length > 0) sourcesStore.markConversation(conv.id, untrusted);
 		sourcesStore.recordWrite("prompt", `snapshot:${conv.id}`, built.text, conv.id);
 	}
-	if (frozen !== null) return frozen;
+	if (frozen !== null) return { text: frozen.text, sources: frozen.sources };
 	store.savePromptSnapshot(conv.id, built.text, built.sources);
 	// The snapshot's birth is a cache write; the noteSource diffs above
 	// explain any source change since the last build.

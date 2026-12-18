@@ -11,6 +11,7 @@ const targetList = z.object({
 	}).passthrough()),
 });
 const attached = z.object({ sessionId: z.string().min(1) });
+const attachedWaiting = z.object({ sessionId: z.string().min(1), waitingForDebugger: z.boolean().optional() }).passthrough();
 const frameTreeResult = z.object({
 	frameTree: z.object({
 		frame: z.object({ id: z.string().min(1), loaderId: z.string().optional(), url: z.string().optional() }).passthrough(),
@@ -61,6 +62,7 @@ export type SigninCleanInput = {
 	filled: SigninFilledValues;
 	boundTargetId: string;
 	boundLoaderId: string;
+	sessionFor?: (targetId: string) => string | undefined;
 };
 export type SigninCheck = { clean: true } | { clean: false; reason: string };
 
@@ -73,26 +75,49 @@ function holds(text: string, values: readonly string[]): boolean {
 
 type Scan = { canvas: boolean; texts: string[]; controls: Array<{ backendNodeId: number; frameId: string }> };
 
+const BLOCK_TAGS = new Set([
+	"ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "DD", "DIV", "DL", "DT", "FIELDSET", "FIGCAPTION", "FIGURE",
+	"BR", "FOOTER", "FORM", "H1", "H2", "H3", "H4", "H5", "H6", "HEADER", "HR", "LI", "MAIN", "NAV", "OL", "P",
+	"PRE", "SECTION", "TABLE", "TD", "TH", "TR", "UL",
+]);
+
 function scanTree(root: DomNode, rootFrameId: string): Scan {
 	const scan: Scan = { canvas: false, texts: [], controls: [] };
-	const stack: Array<{ node: DomNode; frameId: string }> = [{ node: root, frameId: rootFrameId }];
+	const stack: Array<{ node: DomNode; frameId: string; exit?: boolean }> = [{ node: root, frameId: rootFrameId }];
+	let rendered = "";
 	while (stack.length > 0) {
 		const next = stack.pop();
 		if (next === undefined) break;
 		const { node } = next;
+		if (next.exit === true) {
+			if (node.nodeType === 1 && BLOCK_TAGS.has(node.nodeName)) rendered += "\n";
+			continue;
+		}
 		const frameId = node.nodeName === "#document" && node.frameId !== undefined ? node.frameId : next.frameId;
 		if (node.nodeName === "CANVAS") scan.canvas = true;
-		if (node.nodeValue !== undefined && node.nodeValue.length > 0) scan.texts.push(node.nodeValue);
+		if (node.nodeValue !== undefined && node.nodeValue.length > 0) {
+			scan.texts.push(node.nodeValue);
+			if (node.nodeType === 3 || node.nodeType === 4) rendered += node.nodeValue;
+		}
 		for (const attribute of node.attributes ?? []) scan.texts.push(attribute);
 		if (FORM_VALUE_NODES.has(node.nodeName)) scan.controls.push({ backendNodeId: node.backendNodeId, frameId });
-		for (const child of node.children ?? []) stack.push({ node: child, frameId });
-		for (const shadow of node.shadowRoots ?? []) stack.push({ node: shadow, frameId });
-		for (const pseudo of node.pseudoElements ?? []) stack.push({ node: pseudo, frameId });
-		if (node.templateContent !== undefined) stack.push({ node: node.templateContent, frameId });
+		const block = node.nodeType === 1 && BLOCK_TAGS.has(node.nodeName);
+		if (block) rendered += "\n";
+		const nested: Array<{ node: DomNode; frameId: string; exit?: boolean }> = [];
+		if (block) nested.push({ node, frameId, exit: true });
+		for (const child of node.children ?? []) nested.push({ node: child, frameId });
+		for (const shadow of node.shadowRoots ?? []) nested.push({ node: shadow, frameId });
+		for (const pseudo of node.pseudoElements ?? []) nested.push({ node: pseudo, frameId });
+		if (node.templateContent !== undefined) nested.push({ node: node.templateContent, frameId });
 		if (node.contentDocument !== undefined) {
-			stack.push({ node: node.contentDocument, frameId: node.contentDocument.frameId ?? frameId });
+			nested.push({ node: node.contentDocument, frameId: node.contentDocument.frameId ?? frameId });
+		}
+		for (let index = nested.length - 1; index >= 0; index -= 1) {
+			const item = nested[index];
+			if (item !== undefined) stack.push(item);
 		}
 	}
+	if (rendered.length > 0) scan.texts.push(rendered);
 	return scan;
 }
 
@@ -161,10 +186,18 @@ export async function checkSigninPagesClean(channel: BrowserChannel, input: Sign
 			return { clean: false, reason: "a page address still shows a filled secret" };
 		}
 		let sessionId: string;
-		try {
-			sessionId = attached.parse(await channel.send("Target.attachToTarget", { targetId: target.targetId, flatten: true })).sessionId;
-		} catch {
-			return { clean: false, reason: "a page or frame could not be read" };
+		let attachedHere = false;
+		if (input.sessionFor !== undefined) {
+			const armed = input.sessionFor(target.targetId);
+			if (armed === undefined) return { clean: false, reason: "a page is not under the sign-in lock" };
+			sessionId = armed;
+		} else {
+			try {
+				sessionId = attached.parse(await channel.send("Target.attachToTarget", { targetId: target.targetId, flatten: true })).sessionId;
+				attachedHere = true;
+			} catch {
+				return { clean: false, reason: "a page or frame could not be read" };
+			}
 		}
 		try {
 			const checked = await within(checkTarget(channel, sessionId, input, target.targetId), 10_000);
@@ -173,7 +206,7 @@ export async function checkSigninPagesClean(channel: BrowserChannel, input: Sign
 		} catch {
 			return { clean: false, reason: "a page or frame could not be read" };
 		} finally {
-			await channel.send("Target.detachFromTarget", { sessionId }).catch(() => undefined);
+			if (attachedHere) await channel.send("Target.detachFromTarget", { sessionId }).catch(() => undefined);
 		}
 	}
 	return { clean: true };
@@ -211,26 +244,76 @@ async function clearStorage(channel: BrowserChannel, sessionId: string, origins:
 	return { clean: true };
 }
 
-export async function endSigninSession(channel: BrowserChannel, origins: readonly string[]): Promise<SigninCheck> {
-	const keep = createdTarget.parse(await channel.send("Target.createTarget", { url: "about:blank" })).targetId;
+export async function closeOtherPages(
+	channel: BrowserChannel,
+	options: { sessionFor?: (targetId: string) => string | undefined } = {},
+): Promise<{ keep: string; result: SigninCheck }> {
+	const waiting = new Set<Promise<unknown>>();
+	let stopWaiting: (() => void) | undefined;
+	if (options.sessionFor === undefined) {
+		stopWaiting = channel.onEvent((event) => {
+			if (event.method !== "Target.attachedToTarget") return;
+			const parsed = attachedWaiting.safeParse(event.params);
+			if (!parsed.success || parsed.data.waitingForDebugger !== true) return;
+			const { sessionId } = parsed.data;
+			const work = (async () => {
+				await channel.send("Runtime.runIfWaitingForDebugger", {}, sessionId).catch(() => undefined);
+				await channel.send("Target.detachFromTarget", { sessionId }).catch(() => undefined);
+			})();
+			waiting.add(work);
+			void work.finally(() => {
+				waiting.delete(work);
+			});
+		});
+		await channel.send("Target.setAutoAttach", { autoAttach: false, waitForDebuggerOnStart: false, flatten: true });
+	}
+	try {
+		const keep = createdTarget.parse(await channel.send("Target.createTarget", { url: "about:blank" })).targetId;
+		const others = async (): Promise<string[]> => targetList.parse(await channel.send("Target.getTargets", {})).targetInfos
+			.filter((target) => target.type === "page" && target.targetId !== keep)
+			.map((target) => target.targetId);
+		for (const targetId of await others()) {
+			await channel.send("Target.closeTarget", { targetId }).catch(() => undefined);
+		}
+		let open = await others();
+		for (let attempt = 0; attempt < 60 && open.length > 0; attempt += 1) {
+			await sleep(50);
+			open = await others();
+		}
+		if (open.length > 0) return { keep, result: { clean: false, reason: "a page could not be closed" } };
+		return { keep, result: { clean: true } };
+	} finally {
+		stopWaiting?.();
+		await Promise.allSettled([...waiting]);
+	}
+}
+
+export async function endSigninSession(
+	channel: BrowserChannel,
+	origins: readonly string[],
+	options: { sessionFor?: (targetId: string) => string | undefined } = {},
+): Promise<SigninCheck> {
+	const { keep, result } = await closeOtherPages(channel, options);
+	if (!result.clean) return result;
 	const others = async (): Promise<string[]> => targetList.parse(await channel.send("Target.getTargets", {})).targetInfos
 		.filter((target) => target.type === "page" && target.targetId !== keep)
 		.map((target) => target.targetId);
-	for (const targetId of await others()) {
-		await channel.send("Target.closeTarget", { targetId }).catch(() => undefined);
-	}
-	let open = await others();
-	for (let attempt = 0; attempt < 60 && open.length > 0; attempt += 1) {
-		await sleep(50);
-		open = await others();
-	}
-	if (open.length > 0) return { clean: false, reason: "a page could not be closed" };
-	const sessionId = attached.parse(await channel.send("Target.attachToTarget", { targetId: keep, flatten: true })).sessionId;
 	let cleared: SigninCheck;
-	try {
+	if (options.sessionFor !== undefined) {
+		let sessionId: string | undefined;
+		for (let attempt = 0; attempt < 60 && sessionId === undefined; attempt += 1) {
+			sessionId = options.sessionFor(keep);
+			if (sessionId === undefined) await sleep(50);
+		}
+		if (sessionId === undefined) return { clean: false, reason: "a page is not under the sign-in lock" };
 		cleared = await clearStorage(channel, sessionId, origins);
-	} finally {
-		await channel.send("Target.detachFromTarget", { sessionId }).catch(() => undefined);
+	} else {
+		const sessionId = attached.parse(await channel.send("Target.attachToTarget", { targetId: keep, flatten: true })).sessionId;
+		try {
+			cleared = await clearStorage(channel, sessionId, origins);
+		} finally {
+			await channel.send("Target.detachFromTarget", { sessionId }).catch(() => undefined);
+		}
 	}
 	if (!cleared.clean) return cleared;
 	if ((await others()).length > 0) return { clean: false, reason: "a page opened while the session was cleared" };

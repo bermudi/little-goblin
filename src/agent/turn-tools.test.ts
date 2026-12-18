@@ -404,8 +404,8 @@ describe("hosted web_search remains unmounted", () => {
 			epochOf: () => null,
 		};
 		const app = { ...conv("zai/glm-5.3"), id: "app/weather", persona: "personal", parentId: null } as unknown as Conversation;
-		const frozen: { text: string; sources: string[] } = { text: "original", sources: ["SOUL.md"] };
-		const marked = { text: "original", sources: ["SOUL.md", PUBLIC_LOOKUP_TOOL_SOURCE] };
+		const frozen = { text: "original", sources: ["SOUL.md"], toolsJson: null };
+		const marked = { text: "original", sources: ["SOUL.md", PUBLIC_LOOKUP_TOOL_SOURCE], toolsJson: null };
 		const mount = (chat: Conversation, snapshot: typeof frozen | null, cfg: Config = config, withDeps = true) =>
 			rigTools(cfg, chat, snapshot, undefined, withDeps ? { publicLookup } : {})(chat);
 		expect(mount(app, null).public_lookup).toBeDefined();

@@ -38,6 +38,16 @@ function egressReturning(response: HopResponse): Partial<Omit<PublicEgressDeps, 
 }
 
 describe("child search", () => {
+	test("limits results when the search provider returns too many", async () => {
+		const tools = makePublicWebTools(deps({
+			search: async () => Array.from({ length: 10 }, (_, i) => ({
+				title: `Result ${i}`, url: `https://example.com/${i}`, snippet: "snippet",
+			})),
+		}));
+		const out = String(await exec(tools.search, { query: "paper", count: 2 }));
+		expect(out).toContain("Result 1");
+		expect(out).not.toContain("Result 2");
+	});
 	test("renders fenced hits from the search seam", async () => {
 		const tools = makePublicWebTools(
 			deps({

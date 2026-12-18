@@ -8,6 +8,7 @@ export type PublicTextCheck = { ok: true; text: string } | { ok: false; reason: 
 
 const ALLOWED = /[\p{L}\p{M}\p{N}\p{P}\p{S}]/u;
 const MARK = /\p{M}/u;
+const VARIATION_SELECTOR = /\p{Variation_Selector}/u;
 const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
 const WORD_CHAR = /[\p{L}\p{M}\p{N}]/u;
 const LETTER = /\p{L}/u;
@@ -24,8 +25,7 @@ function codePointName(char: string): string {
 
 function isRejectedCodePoint(cp: number): boolean {
 	return (
-		(cp >= 0xfe00 && cp <= 0xfe0f) ||
-		(cp >= 0xe0100 && cp <= 0xe01ef) ||
+		VARIATION_SELECTOR.test(String.fromCodePoint(cp)) ||
 		cp === 0x034f ||
 		cp === 0x115f ||
 		cp === 0x1160 ||

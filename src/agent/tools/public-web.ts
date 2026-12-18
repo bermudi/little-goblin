@@ -126,7 +126,7 @@ export function makePublicWebTools(deps: PublicWebDeps): Tools {
 				if (deps.search !== undefined) {
 					const hits = await deps.search(checked.text, input.count);
 					if (isAborted(signal)) return cancelledError;
-					const rendered = renderHits(hits);
+					const rendered = renderHits(hits.slice(0, input.count));
 					return hits.length === 0 ? rendered : fenceHits(rendered);
 				}
 				const entries = deps.configRef.current.search;
@@ -138,7 +138,7 @@ export function makePublicWebTools(deps: PublicWebDeps): Tools {
 					{ signal, redirect: "error" },
 				);
 				if (isAborted(signal)) return cancelledError;
-				const rendered = renderHits(outcome.hits);
+				const rendered = renderHits(outcome.hits.slice(0, input.count));
 				return outcome.hits.length === 0 ? rendered : fenceHits(rendered);
 			} catch (err) {
 				log.warn("public search failed", { error: errorMessage(err) });

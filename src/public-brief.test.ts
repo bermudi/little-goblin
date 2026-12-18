@@ -29,6 +29,11 @@ describe("checkPublicBrief", () => {
 			["ab\u2066cd", "U+2066 at position 2"],
 			["ab\u{e0041}cd", "U+E0041 at position 2"],
 			["ab\ufe0fcd", "U+FE0F at position 2"],
+			["ab\u180bcd", "U+180B at position 2"],
+			["ab\u180ccd", "U+180C at position 2"],
+			["ab\u180dcd", "U+180D at position 2"],
+			["ab\u180fcd", "U+180F at position 2"],
+			["ab\u{e0100}cd", "U+E0100 at position 2"],
 			["ab\u00a0cd", "U+00A0 at position 2"],
 			["ab\ufffcc", "U+FFFC at position 2"],
 			["ab\u3164cd", "U+3164 at position 2"],
@@ -79,6 +84,13 @@ describe("checkPublicBrief", () => {
 });
 
 describe("checkPublicQuery", () => {
+	test("rejects variation selectors but permits ordinary combining marks", () => {
+		for (const selector of ["\u180b", "\u180c", "\u180d", "\u180f", "\ufe0f", "\u{e0100}"]) {
+			expect(checkPublicQuery(`paper${selector}`)).toMatchObject({ ok: false });
+		}
+		expect(checkPublicQuery("q\u0301").ok).toBe(true);
+		expect(checkPublicBrief("q\u0301").ok).toBe(true);
+	});
 	test("accepts a one-line query and rejects newlines and overlength", () => {
 		expect(checkPublicQuery("Vaswani 2017 arXiv")).toEqual({ ok: true, text: "Vaswani 2017 arXiv" });
 		expect(checkPublicQuery("two\nlines")).toMatchObject({ ok: false });

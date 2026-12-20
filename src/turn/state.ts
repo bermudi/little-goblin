@@ -121,9 +121,11 @@ export class TurnState {
 
 	noteCompletedCall(tool: string, input: unknown, result: unknown, failed: boolean): void {
 		this.completedCalls++;
-		const verdict = this.detector.record(tool, input, result);
+		const ok = !failed && toolOk(result);
+		const verdict = this.detector.record(tool, input, result, !ok);
 		if (verdict.action === "warn") {
-			this.warnings.push(REPEAT_WARN);
+			this.warnings.push(verdict.period === undefined ? REPEAT_WARN :
+				`Loop check: the same sequence of ${verdict.period} failed tool calls repeated ${verdict.count} times. Change approach or tell the operator what is blocking you.`);
 		} else if (verdict.action === "cut") {
 			this.cutKind ??= "repeat";
 		}
@@ -132,6 +134,7 @@ export class TurnState {
 				conversation: this.deps.convId,
 				tool,
 				count: verdict.count,
+				period: verdict.period,
 				action: verdict.action,
 			});
 		}
@@ -143,7 +146,7 @@ export class TurnState {
 			result: failed
 				? summarize(result, LOOP_CHARS)
 				: summarize(result ?? "(no result)", LOOP_CHARS),
-			ok: !failed && toolOk(result),
+			ok,
 		});
 		if (this.watchdogRing.length > LOOP_WINDOW) this.watchdogRing.shift();
 		if (this.completedCalls % watchdog.every !== 0 || this.watchdogInFlight) return;

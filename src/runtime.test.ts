@@ -4992,6 +4992,23 @@ describe("loop landings", () => {
 		store.close();
 	});
 
+	test("alternating failed probes warn after three cycles and land after five", async () => {
+		const { model, requests } = loopModel({ calls: 12, input: n => ({ path: n % 2 ? "a" : "b" }) });
+		const { store, conv, runtime, executions } = loopSetup(model, { execute: () => ({ error: "missing" }) });
+		const sink = new RecordingSink();
+		runtime.submit(conv, userMessage([{ type: "text", text: "find the report" }]), sink);
+		const done = await sink.done;
+		await runtime.shutdown();
+		store.close();
+		expect(done).toEqual({ kind: "completed", forced: "repeat" });
+		expect(executions()).toBe(10);
+		const warning = "same sequence of 2 failed tool calls";
+		expect(requests.slice(0, 6).every(r => !r.prompt.includes(warning))).toBe(true);
+		for (const request of requests.slice(6)) expect(occurrences(request.prompt, warning)).toBe(1);
+		expect(requests[10]?.toolChoice).toBe("none");
+		expect(sink.text).toBe("the wrapped answer");
+	});
+
 	test("repeat detector: identical call+result warns once at 10, cuts at 20", async () => {
 		const { model, requests } = loopModel();
 		const { store, conv, runtime } = loopSetup(model, { execute: () => "same result" });

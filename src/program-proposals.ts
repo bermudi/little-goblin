@@ -197,7 +197,7 @@ export function programFingerprint(p: Program): string {
 		maxLatenessMinutes: p.maxLatenessMinutes,
 		hookHash: p.hookHash,
 		mailFilter: p.mailFilter,
-		runMode: p.runMode,
+		...(p.runMode === "fresh" ? { runMode: p.runMode } : {}),
 		enabled: p.enabled,
 	});
 }

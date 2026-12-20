@@ -1956,7 +1956,7 @@ describe("fresh program runs", () => {
 		fireScheduled(h.deps, program, new Date());
 		expect(h.submitted).toHaveLength(1);
 		const text = submittedText(h, 0);
-		expect(text).toContain("blocked — (reason withheld: that run read outside content)");
+		expect(text).toContain("blocked — (reason withheld: that run's chat can't be checked)");
 		expect(text).not.toContain("Missing access");
 		await submittedSink(h, 0).onDone({ kind: "completed" });
 	});
@@ -1977,7 +1977,7 @@ describe("fresh program runs", () => {
 		fireScheduled(h.deps, next, nextRunDate(h, program.id));
 		expect(h.submitted).toHaveLength(2);
 		const text = submittedText(h, 1);
-		expect(text).toContain("blocked — (reason withheld: that run read outside content)");
+		expect(text).toContain("blocked — (reason withheld: that run's chat can't be checked)");
 		expect(text).not.toContain("Missing access");
 		await submittedSink(h, 1).onDone({ kind: "completed" });
 	});

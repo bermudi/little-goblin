@@ -436,16 +436,17 @@ export function formatMailEvent(hits: readonly MailHit[]): string {
 const FRESH_RUN_NOTE =
 	"This run has its own chat. The operator sees it only if you report blocked or needs_operator, the run fails, or you pass a message with your report.";
 
-const WITHHELD_REASON = "(reason withheld: that run read outside content)";
+const WITHHELD_MARKED = "(reason withheld: that run read outside content)";
+const WITHHELD_UNKNOWN = "(reason withheld: that run's chat can't be checked)";
 
 function previousRunLine(previous: ProgramRun | null, deps: SchedulerDeps): string {
 	if (previous === null) return "Previous run: none";
 	const what = previous.outcome ?? previous.status;
 	if (previous.reason === null) return `Previous run (scheduled ${previous.scheduledFor}): ${what}`;
 	const chat = previous.conversationId === null ? null : deps.store.get(previous.conversationId);
-	const trusted = chat !== null && deps.sources?.isMarked(chat.id) === false;
-	const reason = trusted ? ` — ${previous.reason}` : ` — ${WITHHELD_REASON}`;
-	return `Previous run (scheduled ${previous.scheduledFor}): ${what}${reason}`;
+	const marked = chat === null ? undefined : deps.sources?.isMarked(chat.id);
+	const reason = marked === false ? previous.reason : marked === true ? WITHHELD_MARKED : WITHHELD_UNKNOWN;
+	return `Previous run (scheduled ${previous.scheduledFor}): ${what} — ${reason}`;
 }
 
 function freshRunChat(

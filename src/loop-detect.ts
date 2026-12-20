@@ -89,15 +89,15 @@ export class LoopDetector {
 		};
 		this.records.push(pair);
 		if (this.records.length > LOOP_DETECT_WINDOW) this.records.shift();
-		if (failed) {
-			const cycle = failedCycle(this.records);
-			if (cycle) return cycle;
-		}
 		let count = 0;
 		for (const r of this.records) {
 			if (r.argsHash === pair.argsHash && r.resultHash === pair.resultHash) count++;
 		}
 		if (count >= LOOP_DETECT_CUT) return { action: "cut", count };
+		if (failed) {
+			const cycle = failedCycle(this.records);
+			if (cycle) return cycle;
+		}
 		const key = `${pair.argsHash}:${pair.resultHash}`;
 		if (count >= LOOP_DETECT_WARN && !this.warned.has(key)) {
 			this.warned.add(key);

@@ -5,6 +5,7 @@ import type { LoopDetectorState } from '../loop-detect.ts';
 import { LOOP_CHARS, LOOP_QUESTIONS, LOOP_WINDOW, loopState } from "../loop-watchdog.ts";
 import { summarize, toolOk } from '../reviewer-evidence.ts';
 import type { ToolCallDigest } from '../reviewer-evidence.ts';
+import { isObject } from "../narrow.ts";
 import type { System1Client } from "../system1.ts";
 
 export type ForcedKind = "repeat" | "watchdog" | "context" | "approval";
@@ -121,7 +122,8 @@ export class TurnState {
 
 	noteCompletedCall(tool: string, input: unknown, result: unknown, failed: boolean): void {
 		this.completedCalls++;
-		const ok = !failed && toolOk(result);
+		const timedOut = isObject(result) && result.timed_out === true;
+		const ok = !failed && toolOk(result) && !timedOut;
 		const verdict = this.detector.record(tool, input, result, !ok);
 		if (verdict.action === "warn") {
 			this.warnings.push(verdict.period === undefined ? REPEAT_WARN :

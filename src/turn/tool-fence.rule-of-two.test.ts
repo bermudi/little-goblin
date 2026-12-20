@@ -1409,3 +1409,37 @@ test("with the rule of two off, a marked fetch logs the refusal it bypassed, not
 		h.db.close();
 	}
 });
+
+test("with the rule of two off, a call skipped for a waiting steer logs no bypass", async () => {
+	const h = setup();
+	const info = spyOn(log, "info");
+	try {
+		h.sources.markConversation("c", ["test"]);
+		let executed = 0;
+		const tools = fenceTools({
+			tools: {
+				bash: defineTool({
+					description: "bash",
+					input: z.object({}),
+					execute: () => {
+						executed++;
+						return { ok: true };
+					},
+				}),
+			},
+			convId: "c",
+			epoch: 1,
+			journal: undefined,
+			checkAuthority: () => {},
+			sources: h.sources,
+			steerWaiting: () => true,
+			enforceRuleOfTwo: () => false,
+		});
+		await execute(tools, "bash", {}, "bash");
+		expect(executed).toBe(0);
+		expect(info.mock.calls.filter(([msg]) => msg === "rule of two off: call allowed")).toEqual([]);
+	} finally {
+		info.mockRestore();
+		h.db.close();
+	}
+});

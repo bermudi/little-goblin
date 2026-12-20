@@ -70,6 +70,7 @@ export function fenceTools(opts: {
 		const access = opts.sources.accessOf(convId);
 		const ruleOfTwoOff = !(opts.enforceRuleOfTwo ?? (() => true))() && access.kind !== "public";
 		let suppressionLogged = false;
+		let waived: "refuse" | "file" | null = null;
 		const logAllowed = (
 			name: string,
 			options: ToolCallContext,
@@ -127,7 +128,7 @@ export function fenceTools(opts: {
 				policy.approvable !== false &&
 				opts.fileActionRequest !== undefined &&
 				!(rule.read === "untrusted" && name !== "bash");
-			logAllowed(name, options, wouldFile ? "file" : "refuse");
+			waived = wouldFile ? "file" : "refuse";
 		}
 		if (markedAction && !shouldFileAction) {
 			const refusal = options.viaScript !== undefined
@@ -153,7 +154,7 @@ export function fenceTools(opts: {
 			name !== "bash"
 		) {
 			if (ruleOfTwoOff) {
-				logAllowed(name, options, "refuse");
+				waived ??= "refuse";
 			} else {
 				return refuse(
 					name,
@@ -205,6 +206,7 @@ export function fenceTools(opts: {
 			}
 			note(() => journal.noteToolDispatch(runId, options.toolCallId, name, input));
 		}
+		if (waived !== null) logAllowed(name, options, waived);
 		if (shouldFileAction && markedAction) {
 			const fileActionRequest = opts.fileActionRequest;
 			if (fileActionRequest === undefined) return refuse(name, options, "this action needs approval; start an app chat to request it", input);

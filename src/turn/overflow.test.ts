@@ -13,6 +13,7 @@ import {
 	type StreamFailure,
 	type TurnRecovery,
 	terminalFailureMessage,
+	transportFailureText,
 } from "./overflow.ts";
 import type { LoopTurnState } from "./state.ts";
 import { openLive, type LiveChunks } from "./stream.ts";
@@ -173,6 +174,14 @@ describe("preemptArm", () => {
 });
 
 describe("failureFromStream", () => {
+	test("a streamed connection-drop explanation is saved unchanged, not explained twice", () => {
+		const raw = new TypeError("fetch failed");
+		const streamed = transportFailureText(raw);
+		expect(streamed).toBe("The model connection dropped (fetch failed). Check what finished before retrying.");
+		const err = failureFromStream({ ...base, errorText: streamed ?? "", rawError: raw });
+		expect(terminalFailureMessage(err, false)).toBe(streamed ?? "");
+	});
+
 	const base: StreamFailure = {
 		kind: "failed",
 		errorText: "boom",

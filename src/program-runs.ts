@@ -102,12 +102,6 @@ export function createProgramRuns(db: Database): ProgramRuns {
 		 SET status = 'starting', outcome = NULL, reason = NULL, started_at = ?1, updated_at = ?1
 		 WHERE id = ?2`,
 	);
-	const alertTable = db.query<{ name: string }, []>(
-		"SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'program_run_alerts'",
-	);
-	const prepareClearAlert = () =>
-		db.query<null, [number]>("DELETE FROM program_run_alerts WHERE run_id = ?");
-	let clearAlert: ReturnType<typeof prepareClearAlert> | null = null;
 	const prune = db.query<null, [number, number]>(
 		`DELETE FROM program_runs
 		 WHERE program_id = ?1
@@ -166,10 +160,6 @@ export function createProgramRuns(db: Database): ProgramRuns {
 				if (found === null) throw new Error("program run missing after conflict");
 				if (found.status === "starting" || found.status === "submitted") return found.id;
 				reopen.run(now.toISOString(), found.id);
-				if (alertTable.get() !== null) {
-					clearAlert ??= prepareClearAlert();
-					clearAlert.run(found.id);
-				}
 				return found.id;
 			}).immediate();
 		},

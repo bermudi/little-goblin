@@ -1899,6 +1899,99 @@ describe("fresh program runs", () => {
 		await h.submitted[1]!.sink.onDone({ kind: "completed" });
 	});
 
+	test("a retry does not receive a later occurrence as its previous run", async () => {
+		const h = harness();
+		const pinned = h.store.resolve(appAddress("pinned"), "/w");
+		const program = h.deps.programs.create(
+			{
+				name: "retry context",
+				cron: "* * * * *",
+				charter: "Check the schedule.",
+				address: { target: pinned.id },
+				runMode: "fresh",
+			},
+			new Date("2026-09-20T09:59:30"),
+		);
+		fireScheduled(h.deps, program, new Date("2026-09-20T10:00:10"), { retryDelaysMs: [100] });
+		expect(h.submitted).toHaveLength(1);
+		await h.submitted[0]!.sink.onDone({
+			kind: "error",
+			message: "fetch failed",
+			modelCalls: 0,
+			transient: true,
+		});
+		const next = h.deps.programs.get(program.id);
+		if (next === null) throw new Error("program missing");
+		fireScheduled(h.deps, next, new Date("2026-09-20T10:01:10"));
+		expect(h.submitted).toHaveLength(2);
+		const laterRun = h.deps.programs.runs.latest(program.id);
+		if (laterRun === null) throw new Error("later run missing");
+		expect(h.deps.programs.runs.report(laterRun.id, "done", null, new Date("2026-09-20T10:01:20"))).toBe(true);
+		await h.submitted[1]!.sink.onDone({ kind: "completed" });
+		await waitUntil(() => h.submitted.length >= 3, "10:00 retry submits");
+		const retryText = (h.submitted[2]!.parts[0] as { text: string }).text;
+		expect(retryText).toContain("Previous run: none");
+		expect(retryText).not.toContain(laterRun.scheduledFor);
+		await h.submitted[2]!.sink.onDone({ kind: "completed" });
+	});
+
+	test("a retry stays in its run chat after the program switches to chat mode", async () => {
+		const h = harness();
+		const { pinned, program } = freshProgram(h);
+		fireScheduled(h.deps, program, new Date(), { retryDelaysMs: [2] });
+		expect(h.submitted).toHaveLength(1);
+		const runChat = h.submitted[0]!.conv;
+		expect(runChat).not.toBe(pinned.id);
+		h.deps.programs.update(program.id, { runMode: "chat" });
+		await h.submitted[0]!.sink.onDone({
+			kind: "error",
+			message: "fetch failed",
+			modelCalls: 0,
+			transient: true,
+		});
+		await waitUntil(() => h.submitted.length >= 2, "retry submits");
+		expect(h.submitted[1]!.conv).toBe(runChat);
+		expect(h.submitted[1]!.sink.delivery).toBe("headless");
+		expect(h.bellConversations).toEqual([]);
+		expect(h.deps.programs.get(program.id)!.runMode).toBe("chat");
+		await h.submitted[1]!.sink.onDone({ kind: "completed" });
+	});
+
+	test("a retry whose run chat is gone follows the current mode", async () => {
+		const h = harness();
+		const { pinned, program } = freshProgram(h);
+		fireScheduled(h.deps, program, new Date(), { retryDelaysMs: [2] });
+		expect(h.submitted).toHaveLength(1);
+		h.store.deleteConversation(h.submitted[0]!.conv);
+		h.deps.programs.update(program.id, { runMode: "chat" });
+		await h.submitted[0]!.sink.onDone({
+			kind: "error",
+			message: "fetch failed",
+			modelCalls: 0,
+			transient: true,
+		});
+		await waitUntil(() => h.submitted.length >= 2, "retry submits");
+		expect(h.submitted[1]!.conv).toBe(pinned.id);
+		await h.submitted[1]!.sink.onDone({ kind: "completed" });
+
+		const h2 = harness();
+		const { program: program2 } = freshProgram(h2);
+		fireScheduled(h2.deps, program2, new Date(), { retryDelaysMs: [2] });
+		const oldChat = h2.submitted[0]!.conv;
+		h2.store.deleteConversation(oldChat);
+		await h2.submitted[0]!.sink.onDone({
+			kind: "error",
+			message: "fetch failed",
+			modelCalls: 0,
+			transient: true,
+		});
+		await waitUntil(() => h2.submitted.length >= 2, "fresh retry submits");
+		const retryChat = h2.submitted[1]!.conv;
+		expect(retryChat).not.toBe(oldChat);
+		expect(h2.deps.programs.runs.latest(program2.id)!.conversationId).toBe(retryChat);
+		await h2.submitted[1]!.sink.onDone({ kind: "completed" });
+	});
+
 	test("a retry of a fresh occurrence reuses its run chat", async () => {
 		const h = harness();
 		const { pinned, program } = freshProgram(h);

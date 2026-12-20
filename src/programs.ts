@@ -9,6 +9,7 @@
 // archive (never reactivate) and the table drops either way. One
 // transaction, a re-run a no-op.
 
+import { installProgramAlerts } from "./program-alerts.ts";
 import { createProgramRuns } from "./program-runs.ts";
 import { Database } from "bun:sqlite";
 import type { CronExpression} from "cron-parser";
@@ -612,8 +613,10 @@ export function openPrograms(dbPath: string): ProgramsStore {
 		},
 	});
 
+	const runs = createProgramRuns(db);
+	installProgramAlerts(db);
 	return {
-		runs: createProgramRuns(db),
+		runs,
 		create: core.create,
 		update: core.update,
 		remove(id) {

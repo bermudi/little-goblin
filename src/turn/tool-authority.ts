@@ -20,6 +20,7 @@ export type TurnToolMaker = (
 	deliverFile?: (file: OutgoingFile, toolCallId: string) => Promise<void>,
 	context?: {
 		runId: string;
+		ownsScheduledRun?(id: number): boolean;
 		sourceMessageId(): string;
 		sourceInputSeq(): number | null;
 		inputSeqs(): ReadonlySet<number>;
@@ -45,6 +46,7 @@ export interface ToolAuthorityDeps {
 	epoch: number;
 	makeTools: TurnToolMaker;
 	delivery: SinkDelivery;
+	ownsScheduledRun?(id: number): boolean;
 	sourceMessageId(): string;
 	record: ToolAuthorityRecord;
 	journal: TurnJournal | undefined;
@@ -81,6 +83,7 @@ export function openToolAuthority(deps: ToolAuthorityDeps): ToolAuthority {
 		{
 			runId: newRunId,
 			sourceMessageId: deps.sourceMessageId,
+			...(deps.ownsScheduledRun ? { ownsScheduledRun: deps.ownsScheduledRun } : {}),
 			sourceInputSeq: record.sourceInputSeq,
 			inputSeqs: () => record.ownedInputSeqs,
 			contextFill: deps.contextFill ?? (() => null),

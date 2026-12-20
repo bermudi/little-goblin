@@ -13,6 +13,7 @@ import { after, every, type Timer } from "./timing.ts";
 
 export interface SchedulerDeps extends WakeDeps {
 	programs: ProgramsStore;
+	flushScheduleAlerts?(): void;
 	/** Scores fired event text before the turn lands. Absent = no
 	 *  check; a gate outage fails open, never a held fire. */
 	checkMail?: Pick<System1Client, "decide">;
@@ -46,6 +47,13 @@ export function startScheduler(deps: SchedulerDeps, tickMs = TICK_MS): Scheduler
 		if (stopped) return;
 		const now = new Date();
 		reconcilePendingMarks(deps);
+		if (deps.flushScheduleAlerts) {
+			try {
+				deps.flushScheduleAlerts();
+			} catch (err) {
+				log.error("scheduled execution alert pending until next scan", err, {});
+			}
+		}
 		// The due query runs from a synchronous interval callback: a throw
 		// here (an I/O error on the programs file) would be an uncaught
 		// exception — exit(1), and the same throw again five seconds into
@@ -426,6 +434,7 @@ function fireProgram(
 	now: Date,
 	scheduledFor?: Date,
 	decorateSink?: (base: TurnSink) => TurnSink,
+	runId?: number,
 ): boolean {
 	const lateMs = scheduledFor === undefined ? 0 : now.getTime() - scheduledFor.getTime();
 	log.info("program fired", {
@@ -452,7 +461,9 @@ function fireProgram(
 		program.nextRun !== null
 			? missedCount(program.cron, new Date(program.nextRun), scheduledFor)
 			: 0;
-	const text = `${programFireTag(program.name, trigger, { occurrence: scheduledFor, missed })}\n${program.charter}${eventText(trigger, event)}`;
+	const report = runId === undefined ? "" :
+		`\nBefore finishing, call program with action "report", runId ${runId}, outcome done, no_change, blocked or needs_operator, and a brief reason. Report done only after checking the result.`;
+	const text = `${programFireTag(program.name, trigger, { occurrence: scheduledFor, missed })}\n${program.charter}${eventText(trigger, event)}${report}`;
 	// wake() builds the delivery sink itself; a decorator rides in on a
 	// runtime shim whose submit wraps the sink before the real runtime
 	// sees it — every other member delegates through the prototype.
@@ -501,7 +512,7 @@ function attemptSchedule(
 		submitted = fireProgram(deps, program, "schedule", undefined, now, scheduledFor, (sink) => {
 			decorated = true;
 			return decorate(sink);
-		}) && decorated;
+		}, runId) && decorated;
 	} finally {
 		deps.programs.runs.finish(runId, submitted ? "submitted" : "submit_failed", now);
 	}
@@ -526,6 +537,7 @@ function scheduleRetrySink(
 		let sawModelOutput = false;
 		const wrappedCallbacks = {
 			...base,
+			scheduledRunId: runId,
 			onTextDelta: (delta: string) => {
 				sawModelOutput = true;
 				base.onTextDelta(delta);
@@ -626,6 +638,11 @@ function considerRetry(
 		try {
 			refire(deps, program.id, program.name, scheduledFor, delays, attempt + 1, runId);
 		} catch (err) {
+			try {
+				deps.programs.runs.finish(runId, "interrupted", new Date());
+			} catch (recordError) {
+				log.error("schedule retry interruption record failed", recordError, { runId });
+			}
 			log.error("schedule fire retry failed", err, {
 				program: program.id,
 				name: program.name,

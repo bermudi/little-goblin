@@ -12,9 +12,11 @@ const statuses = [
 	"turn_failed",
 	"interrupted",
 ] as const;
+const outcomes = ["done", "no_change", "blocked", "needs_operator"] as const;
 
 export type ProgramRunStatus = (typeof statuses)[number];
 export type ProgramRunFinishStatus = Exclude<ProgramRunStatus, "starting">;
+export type ProgramOutcome = (typeof outcomes)[number];
 
 export interface ProgramRun {
 	id: number;
@@ -22,13 +24,17 @@ export interface ProgramRun {
 	startedAt: string;
 	updatedAt: string;
 	status: ProgramRunStatus;
+	outcome: ProgramOutcome | null;
+	reason: string | null;
 }
 
 export interface ProgramRuns {
 	interruptPending(now: Date): number;
 	start(programId: number, scheduledFor: Date, now: Date): number;
 	finish(id: number, status: ProgramRunFinishStatus, now: Date): void;
-	recent(programId: number): ProgramRun[];
+	report(id: number, outcome: ProgramOutcome, reason: string | null, now: Date): boolean;
+	get(id: number): ProgramRun | null;
+	recent(programId: number, limit?: number): ProgramRun[];
 	latest(programId: number): ProgramRun | null;
 }
 
@@ -38,6 +44,8 @@ const rowSchema = z.object({
 	started_at: z.string(),
 	updated_at: z.string(),
 	status: z.enum(statuses),
+	outcome: z.enum(outcomes).nullable(),
+	reason: z.string().nullable(),
 });
 
 function parseRun(row: unknown): ProgramRun {
@@ -48,19 +56,38 @@ function parseRun(row: unknown): ProgramRun {
 		startedAt: r.started_at,
 		updatedAt: r.updated_at,
 		status: r.status,
+		outcome: r.outcome,
+		reason: r.reason,
 	};
 }
 
 export function createProgramRuns(db: Database): ProgramRuns {
-	db.run(`CREATE TABLE IF NOT EXISTS program_runs (
-		id INTEGER PRIMARY KEY AUTOINCREMENT,
-		program_id INTEGER NOT NULL,
-		scheduled_for TEXT NOT NULL,
-		started_at TEXT NOT NULL,
-		updated_at TEXT NOT NULL,
-		status TEXT NOT NULL CHECK (status IN (${statuses.map((s) => `'${s}'`).join(", ")})),
-		UNIQUE (program_id, scheduled_for)
-	)`);
+	const outcomeCheck = outcomes.map((o) => `'${o}'`).join(", ");
+	db.transaction(() => {
+		db.run(`CREATE TABLE IF NOT EXISTS program_runs (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			program_id INTEGER NOT NULL,
+			scheduled_for TEXT NOT NULL,
+			started_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL,
+			status TEXT NOT NULL CHECK (status IN (${statuses.map((s) => `'${s}'`).join(", ")})),
+			outcome TEXT CHECK (outcome IN (${outcomeCheck})),
+			reason TEXT,
+			UNIQUE (program_id, scheduled_for)
+		)`);
+		const columns = new Set(
+			db
+				.query<{ name: string }, []>("PRAGMA table_info(program_runs)")
+				.all()
+				.map((c) => c.name),
+		);
+		if (!columns.has("outcome")) {
+			db.exec(`ALTER TABLE program_runs ADD COLUMN outcome TEXT CHECK (outcome IN (${outcomeCheck}))`);
+		}
+		if (!columns.has("reason")) {
+			db.exec("ALTER TABLE program_runs ADD COLUMN reason TEXT");
+		}
+	}).immediate();
 	const insert = db.query<{ id: number }, [number, string, string]>(
 		`INSERT INTO program_runs (program_id, scheduled_for, started_at, updated_at, status)
 		 VALUES (?1, ?2, ?3, ?3, 'starting')
@@ -84,12 +111,30 @@ export function createProgramRuns(db: Database): ProgramRuns {
 		   AND status IN ('starting', 'submitted')
 		   AND (?1 <> 'submitted' OR status = 'starting')`,
 	);
+	const prepareReport = () =>
+		db.query<null, [ProgramOutcome, string | null, string, number]>(
+			`UPDATE program_runs
+			 SET outcome = ?1, reason = ?2, updated_at = ?3
+			 WHERE id = ?4
+			   AND status IN ('starting', 'submitted')
+			   AND outcome IS NULL
+			   AND EXISTS (
+			       SELECT 1 FROM programs
+			       WHERE programs.id = program_runs.program_id AND programs.enabled = 1
+			   )`,
+		);
+	let reportRow: ReturnType<typeof prepareReport> | null = null;
 	const recentRows = db.query<unknown, [number, number]>(
-		`SELECT id, scheduled_for, started_at, updated_at, status
+		`SELECT id, scheduled_for, started_at, updated_at, status, outcome, reason
 		 FROM program_runs
 		 WHERE program_id = ?
 		 ORDER BY scheduled_for DESC
 		 LIMIT ?`,
+	);
+	const getRow = db.query<unknown, [number]>(
+		`SELECT id, scheduled_for, started_at, updated_at, status, outcome, reason
+		 FROM program_runs
+		 WHERE id = ?`,
 	);
 	return {
 		interruptPending(now) {
@@ -113,8 +158,16 @@ export function createProgramRuns(db: Database): ProgramRuns {
 		finish(id, status, now) {
 			finishRow.run(status, now.toISOString(), id);
 		},
-		recent(programId) {
-			return recentRows.all(programId, PROGRAM_RUNS_KEPT).map(parseRun);
+		report(id, outcome, reason, now) {
+			reportRow ??= prepareReport();
+			return reportRow.run(outcome, reason, now.toISOString(), id).changes > 0;
+		},
+		get(id) {
+			const row = getRow.get(id);
+			return row === null ? null : parseRun(row);
+		},
+		recent(programId, limit = PROGRAM_RUNS_KEPT) {
+			return recentRows.all(programId, Math.min(PROGRAM_RUNS_KEPT, Math.max(0, limit))).map(parseRun);
 		},
 		latest(programId) {
 			const row = recentRows.get(programId, 1);

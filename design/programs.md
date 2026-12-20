@@ -124,12 +124,23 @@ occurrences per program so a later fire cannot hide an earlier failure.
 Retries share the original occurrence. The schedule cursor still advances
 on an attempt. The program tool lists the latest execution separately. Listing by
 program id returns its retained executions, newest first.
-At service startup unfinished records become interrupted. A completed
-turn can contain a refusal, so the task outcome stays unconfirmed.
-Webhook and mail accounting remain unchanged.
+At service startup unfinished records become interrupted. Webhook
+and mail accounting remain unchanged.
 
-**Programs page** shows only statuses the stored facts support.
-Layout lives in design/app.md.
+**Task reports** belong to the scheduled inputs admitted to the current
+turn. Each can report once while its program remains enabled. A completed
+turn without a report stays unconfirmed. A reported result is the agent's
+assessment. The skill owns any check against the outside world.
+
+**Rolling chat alerts** cover failed submissions, missed grace windows,
+interrupted or failed turns, blockers, requests for help and unconfirmed
+completion. The terminal transition queues the alert. The scheduler
+delivers it on a subsequent scan and acknowledges it in the same database
+transaction as the chat entry. Retrying a notice cannot rerun the task.
+The notice uses the program id and keeps the report text in Programs.
+
+**Programs page** shows the latest five scheduled executions, including
+any report alongside the turn status. Layout lives in design/app.md.
 
 Still out (machinery): proactive monitoring/heartbeat (programs are
 authority the operator granted, woken by a clock or an event — not an

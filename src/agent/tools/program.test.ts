@@ -82,7 +82,7 @@ describe("program tool", () => {
 		expect(wire.type).toBe("object");
 		expect(wire.properties?.action).toEqual({
 			type: "string",
-			enum: ["list", "create", "update", "delete", "toggle", "hook", "review"],
+			enum: ["list", "create", "update", "delete", "toggle", "hook", "review", "report"],
 		});
 		expect(wire.required).toContain("action");
 		expect(programInputSchema.safeParse({}).success).toBe(false);
@@ -351,6 +351,28 @@ describe("program tool", () => {
 		const program = grant(programs, out.proposal)!;
 		expect(program.chatId).toBe(42);
 		expect(program.threadId).toBeNull();
+	});
+
+	test("scheduled reports require active turn ownership and an enabled program", async () => {
+		const { programs, tool } = toolFor();
+		const program = programs.create({
+			name: "check",
+			charter: "check",
+			cron: "0 9 * * *",
+			address: { chatId: -100, threadId: 7 },
+		});
+		const now = new Date();
+		const runId = programs.runs.start(program.id, now, now);
+		const report = { action: "report", runId, outcome: "blocked", reason: "Missing access" };
+		expect(await exec(tool, report)).toHaveProperty("error");
+		const owned = programTool({ programs, publicUrl: () => undefined, ownsScheduledRun: id => id === runId });
+		expect(await exec(owned, { ...report, runId: runId + 1 })).toHaveProperty("error");
+		expect(await exec(owned, { ...report, reason: " " })).toHaveProperty("error");
+		expect(await exec(owned, report)).toEqual({ reported: "blocked", runId });
+		expect(await exec(owned, { ...report, outcome: "done" })).toHaveProperty("error");
+		programs.update(program.id, { enabled: false });
+		expect(await exec(owned, { ...report, outcome: "done" })).toHaveProperty("error");
+		expect(programs.runs.get(runId)).toMatchObject({ outcome: "blocked", reason: "Missing access" });
 	});
 
 	test("list shows active programs and pending proposals separately", async () => {

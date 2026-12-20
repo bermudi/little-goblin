@@ -75,6 +75,7 @@ import { openNotes } from "./notes.ts";
 import { makePodman } from "./podman.ts";
 import { startProgramApproval } from "./program-approval.ts";
 import { startProgramOps } from "./program-ops.ts";
+import { flushProgramAlerts } from "./program-alerts.ts";
 import { openPrograms } from "./programs.ts";
 import { startAgentChildren } from "./agent-children.ts";
 import { requireRetiredProjects } from "./project-retirement.ts";
@@ -531,17 +532,25 @@ async function boot() {
 		gate: system1Gate,
 		programs,
 	});
+	const appendRollingNotice = (text: string) => {
+		const conversation = store.currentAppRoll() ?? store.rollApp(configRef.current);
+		store.append(conversation.id, [noticeMessage(text)]);
+		return conversation.id;
+	};
+	delivery.firingDeps.flushScheduleAlerts = () => {
+		let changed: string | undefined;
+		flushProgramAlerts(store.db, text => {
+			changed = appendRollingNotice(text);
+		});
+		if (changed !== undefined) runtime.emitConversationHistory(changed);
+	};
 	const mailboxWatcher = startMailboxWatcher({
 		reader: mailboxReader,
 		stateDir: paths.state(),
 		watches,
 		wakes: wakeStore,
 		pump: () => delivery.dispatcher.pump(),
-		notice: (text) => {
-			const conversation = store.currentAppRoll() ?? store.rollApp(configRef.current);
-			store.append(conversation.id, [noticeMessage(text)]);
-			runtime.emitConversationHistory(conversation.id);
-		},
+		notice: text => runtime.emitConversationHistory(appendRollingNotice(text)),
 		...(system1Gate === null ? {} : { gate: system1Gate }),
 	});
 

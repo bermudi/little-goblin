@@ -1282,6 +1282,10 @@ export class Runtime {
 			makeTools: this.getMount().makeTools,
 			delivery,
 			sourceMessageId: () => turns[turns.length - 1]!.message.id,
+			ownsScheduledRun: (id) => {
+				a.checkAuthority();
+				return turns.some((turn) => turn.sink.scheduledRunId === id && !turn.doneSent);
+			},
 			record: {
 				anchorSeq: snapshot.anchorSeq,
 				steerMarkSeed: snapshot.steerMarkSeed,

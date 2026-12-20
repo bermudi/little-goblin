@@ -1,11 +1,18 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { createProgramRuns, PROGRAM_RUNS_KEPT } from "./program-runs.ts";
-import type { ProgramRunFinishStatus } from "./program-runs.ts";
+import type { ProgramOutcome, ProgramRunFinishStatus } from "./program-runs.ts";
 import { tmpDb } from "./testkit.ts";
 
 const SCHEDULED = new Date("2026-12-20T09:00:00.000Z");
 const STARTED = new Date("2026-12-20T09:00:05.000Z");
+
+function createPrograms(db: Database): void {
+	db.exec(`CREATE TABLE programs (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		enabled INTEGER NOT NULL DEFAULT 1
+	)`);
+}
 
 describe("program runs", () => {
 	test("start records a starting occurrence and latest returns it", () => {
@@ -20,6 +27,8 @@ describe("program runs", () => {
 				startedAt: STARTED.toISOString(),
 				updatedAt: STARTED.toISOString(),
 				status: "starting",
+				outcome: null,
+				reason: null,
 			});
 			expect(runs.latest(8)).toBeNull();
 		} finally {
@@ -42,6 +51,8 @@ describe("program runs", () => {
 				startedAt: STARTED.toISOString(),
 				updatedAt: later.toISOString(),
 				status: "submitted",
+				outcome: null,
+				reason: null,
 			});
 			expect(db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM program_runs").get()?.n).toBe(1);
 		} finally {
@@ -91,6 +102,8 @@ describe("program runs", () => {
 					startedAt: STARTED.toISOString(),
 					updatedAt: at.toISOString(),
 					status: outcome,
+					outcome: null,
+					reason: null,
 				});
 			}
 		} finally {
@@ -122,6 +135,8 @@ describe("program runs", () => {
 					startedAt: STARTED.toISOString(),
 					updatedAt: terminalAt.toISOString(),
 					status: outcome,
+					outcome: null,
+					reason: null,
 				});
 			}
 			const submittedId = runs.start(7, new Date(SCHEDULED.getTime() + 600_000), STARTED);
@@ -197,8 +212,213 @@ describe("program runs", () => {
 				startedAt: STARTED.toISOString(),
 				updatedAt: "2026-12-20T09:01:00.000Z",
 				status: "interrupted",
+				outcome: null,
+				reason: null,
 			});
 		} finally {
+			second.close();
+		}
+	});
+
+	test("get returns a run by id and null when missing", () => {
+		const db = new Database(":memory:");
+		try {
+			const runs = createProgramRuns(db);
+			const id = runs.start(7, SCHEDULED, STARTED);
+			expect(runs.get(id)).toEqual(runs.latest(7));
+			expect(runs.get(id + 1)).toBeNull();
+		} finally {
+			db.close();
+		}
+	});
+
+	test("report records each outcome without changing execution status", () => {
+		const db = new Database(":memory:");
+		try {
+			createPrograms(db);
+			db.run("INSERT INTO programs (id, enabled) VALUES (7, 1)");
+			const runs = createProgramRuns(db);
+			const outcomes: ProgramOutcome[] = ["done", "no_change", "blocked", "needs_operator"];
+			for (const [index, outcome] of outcomes.entries()) {
+				const scheduled = new Date(SCHEDULED.getTime() + index * 60_000);
+				const id = runs.start(7, scheduled, STARTED);
+				if (index % 2 === 1) runs.finish(id, "submitted", STARTED);
+				const reportedAt = new Date(STARTED.getTime() + (index + 1) * 60_000);
+				expect(runs.report(id, outcome, `why ${outcome}`, reportedAt)).toBe(true);
+				expect(runs.get(id)).toEqual({
+					id,
+					scheduledFor: scheduled.toISOString(),
+					startedAt: STARTED.toISOString(),
+					updatedAt: reportedAt.toISOString(),
+					status: index % 2 === 1 ? "submitted" : "starting",
+					outcome,
+					reason: `why ${outcome}`,
+				});
+			}
+			const finished = runs.start(7, new Date(SCHEDULED.getTime() + 600_000), STARTED);
+			expect(runs.report(finished, "done", null, STARTED)).toBe(true);
+			const finishedAt = new Date(STARTED.getTime() + 1_000);
+			runs.finish(finished, "turn_completed", finishedAt);
+			expect(runs.get(finished)).toEqual({
+				id: finished,
+				scheduledFor: new Date(SCHEDULED.getTime() + 600_000).toISOString(),
+				startedAt: STARTED.toISOString(),
+				updatedAt: finishedAt.toISOString(),
+				status: "turn_completed",
+				outcome: "done",
+				reason: null,
+			});
+		} finally {
+			db.close();
+		}
+	});
+
+	test("report requires an active run and an enabled existing program", () => {
+		const db = new Database(":memory:");
+		try {
+			createPrograms(db);
+			db.run("INSERT INTO programs (id, enabled) VALUES (7, 1), (8, 0)");
+			const runs = createProgramRuns(db);
+			const at = new Date(STARTED.getTime() + 1_000);
+			const id = runs.start(7, SCHEDULED, STARTED);
+			db.run("UPDATE programs SET enabled = 0 WHERE id = 7");
+			expect(runs.report(id, "done", "disabled", at)).toBe(false);
+			expect(runs.get(id)).toEqual({
+				id,
+				scheduledFor: SCHEDULED.toISOString(),
+				startedAt: STARTED.toISOString(),
+				updatedAt: STARTED.toISOString(),
+				status: "starting",
+				outcome: null,
+				reason: null,
+			});
+			db.run("UPDATE programs SET enabled = 1 WHERE id = 7");
+			expect(runs.report(id, "blocked", "waiting", at)).toBe(true);
+			const deleted = runs.start(7, new Date(SCHEDULED.getTime() + 60_000), STARTED);
+			db.run("DELETE FROM programs WHERE id = 7");
+			expect(runs.report(deleted, "done", null, at)).toBe(false);
+			expect(runs.get(deleted)?.outcome).toBeNull();
+			const disabled = runs.start(8, SCHEDULED, STARTED);
+			expect(runs.report(disabled, "done", null, at)).toBe(false);
+			expect(runs.get(disabled)?.outcome).toBeNull();
+			const missing = runs.start(9, SCHEDULED, STARTED);
+			expect(runs.report(missing, "done", null, at)).toBe(false);
+			expect(runs.get(missing)?.outcome).toBeNull();
+			db.run("INSERT INTO programs (id, enabled) VALUES (10, 1)");
+			const late = runs.start(10, SCHEDULED, STARTED);
+			runs.finish(late, "turn_completed", at);
+			expect(runs.report(late, "done", null, new Date(at.getTime() + 1_000))).toBe(false);
+			expect(runs.get(late)).toEqual({
+				id: late,
+				scheduledFor: SCHEDULED.toISOString(),
+				startedAt: STARTED.toISOString(),
+				updatedAt: at.toISOString(),
+				status: "turn_completed",
+				outcome: null,
+				reason: null,
+			});
+		} finally {
+			db.close();
+		}
+	});
+
+	test("existing program_runs tables gain outcome and reason without losing rows", () => {
+		const db = new Database(":memory:");
+		try {
+			db.exec(`CREATE TABLE program_runs (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				program_id INTEGER NOT NULL,
+				scheduled_for TEXT NOT NULL,
+				started_at TEXT NOT NULL,
+				updated_at TEXT NOT NULL,
+				status TEXT NOT NULL,
+				UNIQUE (program_id, scheduled_for)
+			)`);
+			createPrograms(db);
+			db.run("INSERT INTO programs (id, enabled) VALUES (7, 1)");
+			db.run(
+				`INSERT INTO program_runs (program_id, scheduled_for, started_at, updated_at, status)
+				 VALUES (7, ?, ?, ?, 'submitted')`,
+				[SCHEDULED.toISOString(), STARTED.toISOString(), STARTED.toISOString()],
+			);
+			const runs = createProgramRuns(db);
+			expect(runs.get(1)).toEqual({
+				id: 1,
+				scheduledFor: SCHEDULED.toISOString(),
+				startedAt: STARTED.toISOString(),
+				updatedAt: STARTED.toISOString(),
+				status: "submitted",
+				outcome: null,
+				reason: null,
+			});
+			const at = new Date(STARTED.getTime() + 60_000);
+			expect(runs.report(1, "needs_operator", "approve", at)).toBe(true);
+			expect(runs.get(1)).toEqual({
+				id: 1,
+				scheduledFor: SCHEDULED.toISOString(),
+				startedAt: STARTED.toISOString(),
+				updatedAt: at.toISOString(),
+				status: "submitted",
+				outcome: "needs_operator",
+				reason: "approve",
+			});
+			createProgramRuns(db);
+			expect(runs.get(1)?.outcome).toBe("needs_operator");
+			const columns = db
+				.query<{ name: string }, []>("PRAGMA table_info(program_runs)")
+				.all()
+				.map((column) => column.name);
+			expect(columns).toContain("outcome");
+			expect(columns).toContain("reason");
+			expect(() => db.run("UPDATE program_runs SET outcome = 'bogus' WHERE id = 1")).toThrow();
+		} finally {
+			db.close();
+		}
+	});
+
+	test("report re-checks run and program authority at the write", () => {
+		const path = tmpDb("goblin-program-runs-race-");
+		const first = new Database(path);
+		const second = new Database(path);
+		try {
+			createPrograms(first);
+			first.run("INSERT INTO programs (id, enabled) VALUES (7, 1)");
+			const runs = createProgramRuns(first);
+			const other = createProgramRuns(second);
+			const id = runs.start(7, SCHEDULED, STARTED);
+			const at = new Date(STARTED.getTime() + 60_000);
+			const racingDisable = {
+				toISOString() {
+					second.run("UPDATE programs SET enabled = 0 WHERE id = 7");
+					return at.toISOString();
+				},
+			} as unknown as Date;
+			expect(runs.report(id, "done", "race", racingDisable)).toBe(false);
+			expect(runs.get(id)).toEqual({
+				id,
+				scheduledFor: SCHEDULED.toISOString(),
+				startedAt: STARTED.toISOString(),
+				updatedAt: STARTED.toISOString(),
+				status: "starting",
+				outcome: null,
+				reason: null,
+			});
+			first.run("UPDATE programs SET enabled = 1 WHERE id = 7");
+			const raced = runs.start(7, new Date(SCHEDULED.getTime() + 60_000), STARTED);
+			const racingFinish = {
+				toISOString() {
+					other.finish(raced, "turn_completed", at);
+					return at.toISOString();
+				},
+			} as unknown as Date;
+			expect(runs.report(raced, "done", null, racingFinish)).toBe(false);
+			expect(runs.get(raced)).toMatchObject({
+				status: "turn_completed",
+				outcome: null,
+				reason: null,
+			});
+		} finally {
+			first.close();
 			second.close();
 		}
 	});

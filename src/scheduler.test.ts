@@ -1,3 +1,4 @@
+import { flushProgramAlerts } from "./program-alerts.ts";
 import { makeWakeDelivery } from "./tg/wake.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -83,7 +84,7 @@ function harness(): Harness {
 	useHome("goblin-scheduler-home-");
 	const dir = tmpdirPath();
 	const programs = openPrograms(join(dir, "goblin.sqlite"));
-	const store = openStore(join(dir, "conv.sqlite"));
+	const store = openStore(join(dir, "goblin.sqlite"));
 	const submitted: Harness["submitted"] = [];
 	const apiCalls: Harness["apiCalls"] = [];
 	const api = {
@@ -761,7 +762,7 @@ describe("scheduler", () => {
 		const parts = h.submitted[0]!.parts as { type: string; text: string }[];
 		expect(parts).toHaveLength(1);
 		expect(parts[0]!.text).toMatch(
-			/^\[program: morning brief · trigger: schedule · occurrence: \S+( · coalesced: \d+)?\]\nbrief me on the day$/,
+			/^\[program: morning brief · trigger: schedule · occurrence: \S+( · coalesced: \d+)?\]\nbrief me on the day\nBefore finishing, call program with action "report", runId 1,/,
 		);
 		// Marked ran — not due again this minute.
 		expect(h.deps.programs.due(new Date()).map((j) => j.id)).not.toContain(job.id);
@@ -1383,6 +1384,76 @@ describe("schedule fire retry ladder", () => {
 		return captured.map((l) => JSON.parse(l) as Record<string, unknown>);
 	}
 
+	test("scheduled alerts retry independently of the work and do not infer success from prose", async () => {
+		const h = harness();
+		const alerts: string[] = [];
+		let offline = true;
+		h.deps.flushScheduleAlerts = () => flushProgramAlerts(h.store.db, text => {
+			if (offline) throw new Error("notice unavailable");
+			alerts.push(text);
+		});
+		const scheduler = startScheduler(h.deps, 3_600_000);
+		try {
+			const program = ladderProgram(h);
+			fireScheduled(h.deps, program, new Date());
+			const sink = h.submitted[0]!.sink;
+			expect(sink.scheduledRunId).toBe(h.deps.programs.runs.latest(program.id)!.id);
+			sink.onTextDelta("All done");
+			await sink.onDone({ kind: "completed" });
+			scheduler.tick();
+			offline = false;
+			scheduler.tick();
+			scheduler.tick();
+			expect(alerts).toEqual([expect.stringContaining("without confirming")]);
+			expect(h.submitted).toHaveLength(1);
+		} finally {
+			scheduler.stop();
+		}
+	});
+
+	test("a notice rolls back with its acknowledgement and another alert still lands", () => {
+		const h = harness();
+		const program = ladderProgram(h);
+		const runs = h.deps.programs.runs;
+		const db = h.store.db;
+		db.exec("CREATE TABLE delivered (text TEXT)");
+		const at = new Date();
+		const first = runs.start(program.id, at, at);
+		runs.finish(first, "skipped_late", at);
+		runs.finish(runs.start(program.id, new Date(at.getTime() + 60_000), at), "turn_failed", at);
+		db.exec(`CREATE TRIGGER fail_ack BEFORE DELETE ON program_run_alerts WHEN OLD.run_id = ${first}
+			BEGIN SELECT RAISE(ABORT, 'busy'); END`);
+		const send = (text: string) => { db.run("INSERT INTO delivered (text) VALUES (?)", [text]); };
+		flushProgramAlerts(db, send);
+		expect(db.query("SELECT text FROM delivered").all()).toEqual([
+			{ text: expect.stringContaining("failed during execution") },
+		]);
+		db.exec("DROP TRIGGER fail_ack");
+		flushProgramAlerts(db, send);
+		flushProgramAlerts(db, send);
+		expect(db.query("SELECT text FROM delivered").all()).toHaveLength(2);
+	});
+
+	test("scheduled alerts distinguish reported blockers, verified quiet checks and failed turns", async () => {
+		const h = harness();
+		const program = ladderProgram(h);
+		const alerts: string[] = [];
+		const runs = h.deps.programs.runs;
+		const now = new Date();
+		for (const [offset, outcome] of (["blocked", "no_change", "done", "needs_operator"] as const).entries()) {
+			const id = runs.start(program.id, new Date(now.getTime() + offset * 60_000), now);
+			expect(runs.report(id, outcome, "private details", now)).toBe(true);
+			runs.finish(id, outcome === "done" ? "turn_failed" : "turn_completed", now);
+		}
+		flushProgramAlerts(h.store.db, text => alerts.push(text));
+		expect(alerts).toEqual([
+			expect.stringContaining("reported a blocker"),
+			expect.stringContaining("failed during execution after reporting done"),
+			expect.stringContaining("needs your help"),
+		]);
+		expect(alerts.join(" ")).not.toContain("private details");
+	});
+
 	test("a deleted app destination cannot count as a submitted schedule", () => {
 		const h = harness();
 		const program = h.deps.programs.create({
@@ -1562,6 +1633,7 @@ describe("schedule fire retry ladder", () => {
 				"retry failure lands in the log",
 			);
 			expect(h.submitted).toHaveLength(1);
+			expect(h.deps.programs.runs.latest(program.id)?.status).toBe("interrupted");
 			expect(lines(captured).find((l) => l.msg === "schedule fire retry failed")).toMatchObject({
 				program: program.id,
 				name: "ladder",

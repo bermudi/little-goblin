@@ -20,7 +20,8 @@ function executionView(run: ProgramRun) {
 		started_at: run.startedAt,
 		updated_at: run.updatedAt,
 		status: run.status,
-		task_outcome: "unconfirmed",
+		task_outcome: run.outcome ?? "unconfirmed",
+		...(run.reason === null ? {} : { reason: run.reason }),
 	};
 }
 
@@ -53,6 +54,7 @@ function proposalView(proposal: ProgramProposal): Record<string, unknown> {
 
 export type ProgramToolDeps = {
 	programs: ProgramsStore;
+	ownsScheduledRun?(id: number): boolean;
 	target?: string;
 	chatId?: number;
 	threadId?: number | null;
@@ -126,8 +128,15 @@ const hookSchema = z.object({
 	op: z.enum(["enable", "rotate", "disable"]),
 });
 const reviewSchema = z.object({ action: z.literal("review"), id: z.number().int().positive() });
+const reportSchema = z.object({
+	action: z.literal("report"),
+	runId: z.number().int().positive(),
+	outcome: z.enum(["done", "no_change", "blocked", "needs_operator"]),
+	reason: z.string().trim().min(1).max(500).optional(),
+});
 const actionSchema = z.discriminatedUnion("action", [
 	listSchema,
+	reportSchema,
 	createSchema,
 	updateSchema,
 	deleteSchema,
@@ -138,7 +147,10 @@ const actionSchema = z.discriminatedUnion("action", [
 
 export const programInputSchema = z
 	.object({
-		action: z.enum(["list", "create", "update", "delete", "toggle", "hook", "review"]),
+		action: z.enum(["list", "create", "update", "delete", "toggle", "hook", "review", "report"]),
+		runId: reportSchema.shape.runId.optional(),
+		outcome: reportSchema.shape.outcome.optional(),
+		reason: reportSchema.shape.reason,
 		name: createSchema.shape.name.optional(),
 		charter: createSchema.shape.charter.optional(),
 		cron: updateSchema.shape.cron,
@@ -170,7 +182,7 @@ export const programTool = (deps: ProgramToolDeps) => {
 	});
 	return defineTool({
 		description:
-			"Manage programs. List with an id for scheduled execution history. A completed turn does not verify task success. A program is standing authority for one concern. Its charter says what it owns: scope, what needs the operator's OK, when to escalate, what not to do, and the steps — write that, not a one-line instruction. A cron is 5 fields (minute hour day month weekday) in server local time; translate the operator's wording into cron yourself (e.g. \"weekdays 8:30\" → \"30 8 * * 1-5\") and confirm the cron with them if ambiguous. Optional maxLatenessMinutes limits how late a scheduled fire may run; omitted means unlimited (fire once on wake). On update, null clears the limit. A late catch-up coalesces missed occurrences into at most one fire based on the latest missed occurrence. The 'hook' action gives a program a secret URL that external services POST to wake it — the URL is sent to the operator privately and never appears in you. A mail filter (Gmail query syntax, e.g. from:bank is:important) wakes the program when new matching mail arrives. Grant-shaped changes are proposals, never self-grants: 'create', any charter text change, adding a trigger kind (a cron where none existed, a new or changed mail filter, a hook on a program that lacks one) all stage a pending proposal the operator approves on the originating approval surface — the request activates only on their decision. Rescheduling an existing cron, renaming, lateness edits, toggling, deleting, removing a trigger and rotating an existing hook apply directly. 'review' re-posts a pending proposal's approval after a delivery failure.",
+			"Manage programs. For scheduled work report once with the runId and outcome before finishing. Give a brief reason unless no_change. List with an id for scheduled execution history. A completed turn does not verify task success. A program is standing authority for one concern. Its charter says what it owns: scope, what needs the operator's OK, when to escalate, what not to do, and the steps — write that, not a one-line instruction. A cron is 5 fields (minute hour day month weekday) in server local time; translate the operator's wording into cron yourself (e.g. \"weekdays 8:30\" → \"30 8 * * 1-5\") and confirm the cron with them if ambiguous. Optional maxLatenessMinutes limits how late a scheduled fire may run; omitted means unlimited (fire once on wake). On update, null clears the limit. A late catch-up coalesces missed occurrences into at most one fire based on the latest missed occurrence. The 'hook' action gives a program a secret URL that external services POST to wake it — the URL is sent to the operator privately and never appears in you. A mail filter (Gmail query syntax, e.g. from:bank is:important) wakes the program when new matching mail arrives. Grant-shaped changes are proposals, never self-grants: 'create', any charter text change, adding a trigger kind (a cron where none existed, a new or changed mail filter, a hook on a program that lacks one) all stage a pending proposal the operator approves on the originating approval surface — the request activates only on their decision. Rescheduling an existing cron, renaming, lateness edits, toggling, deleting, removing a trigger and rotating an existing hook apply directly. 'review' re-posts a pending proposal's approval after a delivery failure.",
 		input: programInputSchema,
 		policyContext: (raw) => {
 			const parsed = actionSchema.safeParse(raw);
@@ -213,6 +225,18 @@ export const programTool = (deps: ProgramToolDeps) => {
 			// carried through every staging op below.
 			const signal = options?.abortSignal;
 			switch (input.action) {
+				case "report": {
+					if (options?.abortSignal?.aborted || !deps.ownsScheduledRun?.(input.runId)) {
+						return { error: "This scheduled run does not belong to the active turn." };
+					}
+					if (input.outcome !== "no_change" && input.reason === undefined) {
+						return { error: "Give a brief reason for this outcome." };
+					}
+					const accepted = deps.programs.runs.report(input.runId, input.outcome, input.reason ?? null, new Date());
+					if (!accepted) return { error: "Run already reported, closed, or disabled." };
+					log.info("scheduled outcome reported", { runId: input.runId, outcome: input.outcome });
+					return { reported: input.outcome, runId: input.runId };
+				}
 				case "list":
 					if (input.id !== undefined) {
 						const program = deps.programs.get(input.id);

@@ -158,6 +158,35 @@ describe("noteCompletedCall", () => {
 		expect(state.decidedCut()).toBeNull();
 	});
 
+	test("timed-out results count as failures for the failed-cycle check", () => {
+		const state = new TurnState(deps);
+		const call = (i: number) => {
+			const command = i % 2 === 0 ? "sleep 60" : "sleep 61";
+			state.noteCompletedCall(
+				"bash",
+				{ command },
+				{ exit_code: null, timed_out: true, output: `timed out: ${command}` },
+				false,
+			);
+		};
+		for (let i = 0; i < 6; i++) call(i);
+		const warnings = state.drainWarnings();
+		expect(warnings.some((w) => w.includes("same sequence of 2 failed tool calls"))).toBe(true);
+		expect(state.decidedCut()).toBeNull();
+		for (let i = 6; i < 10; i++) call(i);
+		expect(state.decidedCut()).toBe("repeat");
+	});
+
+	test("zero-exit successes stay successes", () => {
+		const state = new TurnState(deps);
+		for (let i = 0; i < 10; i++) {
+			const command = i % 2 === 0 ? "true" : "echo ok";
+			state.noteCompletedCall("bash", { command }, { exit_code: 0, output: command }, false);
+		}
+		expect(state.drainWarnings()).toStrictEqual([]);
+		expect(state.decidedCut()).toBeNull();
+	});
+
 	test("the watchdog ring is bounded and shaped per call", () => {
 		const decide: System1Client["decide"] = async () => decision(0);
 		const state = new TurnState({ convId: "c1", watchdog: { decide, every: 1000 }, request: "r" });

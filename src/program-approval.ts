@@ -9,7 +9,7 @@ import { hookTokenHash, hookUrl, newHookToken } from "./program-hook.ts";
 import { log } from "./log.ts";
 import { programFingerprint, snapshotProgram } from './program-proposals.ts';
 import type { ProgramProposal, ProposalRefusal } from './program-proposals.ts';
-import type { Program, ProgramsStore } from "./programs.ts";
+import type { Program, ProgramsStore, ProgramRunMode } from "./programs.ts";
 import type { DecisionActor } from "./targets.ts";
 
 export type ProgramDecision = "approve" | "reject";
@@ -147,6 +147,7 @@ export interface ProgramCandidate {
 	maxLatenessMinutes: number | null;
 	hook: boolean;
 	mailFilter: string | null;
+	runMode: ProgramRunMode;
 }
 
 // The complete candidate: a create's draft, or the patch merged onto the
@@ -186,6 +187,7 @@ export function proposalCandidate(
 					maxLatenessMinutes: draft.maxLatenessMinutes,
 					hook: draft.hook,
 					mailFilter: draft.mailFilter,
+					runMode: draft.runMode,
 				};
 	}
 	const base = proposalBase(programs, proposal);
@@ -200,6 +202,7 @@ export function proposalCandidate(
 			patch.maxLatenessMinutes !== undefined ? patch.maxLatenessMinutes : base.maxLatenessMinutes,
 		hook: patch.hook === true ? true : base.hook,
 		mailFilter: patch.mailFilter !== undefined ? patch.mailFilter : base.mailFilter,
+		runMode: patch.runMode !== undefined ? patch.runMode : base.runMode,
 	};
 }
 

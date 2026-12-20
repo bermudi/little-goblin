@@ -29,6 +29,7 @@ function program(over: Partial<OperatorProgramItem>): OperatorProgramItem {
 		maxLatenessMinutes: 30,
 		hasHook: false,
 		mailFilter: null,
+		runMode: "chat",
 		enabled: true,
 		target: "dm:1",
 		chatId: 1,
@@ -52,6 +53,7 @@ function run(over: Partial<OperatorProgramRun> = {}): OperatorProgramRun {
 		status: "turn_completed",
 		outcome: null,
 		reason: null,
+		conversationId: null,
 		...over,
 	};
 }
@@ -169,6 +171,19 @@ beforeEach(() => {
 		["window", win],
 		["document", win.document],
 		["navigator", win.navigator],
+		["HTMLFieldSetElement", win.HTMLFieldSetElement],
+		["HTMLInputElement", win.HTMLInputElement],
+		["HTMLButtonElement", win.HTMLButtonElement],
+		["HTMLSelectElement", win.HTMLSelectElement],
+		["HTMLTextAreaElement", win.HTMLTextAreaElement],
+		["HTMLMeterElement", win.HTMLMeterElement],
+		["HTMLOutputElement", win.HTMLOutputElement],
+		["HTMLProgressElement", win.HTMLProgressElement],
+		["getComputedStyle", win.getComputedStyle],
+		["Event", win.Event],
+		["MouseEvent", win.MouseEvent],
+		["KeyboardEvent", win.KeyboardEvent],
+		["CustomEvent", win.CustomEvent],
 		["IS_REACT_ACT_ENVIRONMENT", true],
 	] as const) {
 		globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
@@ -192,13 +207,23 @@ function fakeServer(
 	programs: OperatorProgramItem[],
 	approvals: AppApprovalsResponse,
 	serverTimeZone = "America/Mexico_City",
+	patches?: Array<{ id: number; body: Record<string, unknown> }>,
 ) {
 	globalThis.fetch = Object.assign(
-		async (input: string | URL | Request) => {
+		async (input: string | URL | Request, init?: RequestInit) => {
 			const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
 			if (url.pathname === "/api/app/programs")
 				return Response.json({ programs, serverTimeZone });
 			if (url.pathname === "/api/app/approvals") return Response.json(approvals);
+			const match = /^\/api\/app\/programs\/(\d+)$/.exec(url.pathname);
+			if (match !== null && init?.method === "PATCH") {
+				const id = Number(match[1]);
+				const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+				patches?.push({ id, body });
+				const current = programs.find((item) => item.id === id);
+				if (current !== undefined) Object.assign(current, body);
+				return Response.json({ status: "updated", message: "program updated" });
+			}
 			throw new Error(`unexpected request: ${url.pathname}`);
 		},
 		{ preconnect: realFetch.preconnect },
@@ -455,4 +480,114 @@ test("a skipped occurrence shows its stamp in the detail view", async () => {
 	);
 	expect(container.textContent).toContain("last skip");
 	expect(container.textContent).toContain("beyond lateness grace");
+});
+
+test("the detail shows the run mode and links each run to its chat", async () => {
+	const opened: string[] = [];
+	fakeServer(
+		[
+			program({
+				id: 1,
+				name: "Fresh check",
+				runMode: "fresh",
+				recentRuns: [run({ id: 31, conversationId: "app/run-chat" })],
+			}),
+			program({ id: 2, name: "Reminder", runMode: "chat", recentRuns: [run({ id: 32 })] }),
+		],
+		{ programs: [], bots: [], mail: [], actions: [], serverTimeZone: "UTC" },
+		"UTC",
+	);
+	root = createRoot(container);
+	await act(async () =>
+		root?.render(
+			withLive(
+				<ProgramsView
+					token={null}
+					now={NOW}
+					onOpenConversation={(id) => opened.push(id)}
+				/>,
+			),
+		),
+	);
+	await act(async () => (container.querySelector(".dtable .dt-row") as HTMLElement).click());
+	const facts = () =>
+		[...container.querySelectorAll(".prog-facts .kv")].map((kv) => [
+			kv.querySelector(".kv-k")?.textContent,
+			kv.querySelector(".kv-v")?.textContent,
+		]);
+	expect(facts()).toContainEqual(["Runs in", "a fresh chat each time"]);
+	const link = container.querySelector(".prog-run-chat");
+	expect(link?.textContent).toBe("Open run chat");
+	expect(link?.getAttribute("href")).toBe("/app/c/run-chat");
+	const clickEvent = new win.MouseEvent("click", { bubbles: true, cancelable: true });
+	await act(async () => link?.dispatchEvent(clickEvent as unknown as Event));
+	expect(clickEvent.defaultPrevented).toBe(true);
+	expect(opened).toEqual(["app/run-chat"]);
+
+	await act(async () => (container.querySelector(".ops-back button") as HTMLElement).click());
+	const rows = [...container.querySelectorAll(".dtable .dt-row")];
+	await act(async () => (rows[1] as HTMLElement).click());
+	expect(facts()).toContainEqual(["Runs in", "this chat"]);
+	expect(container.querySelector(".prog-run-chat")).toBeNull();
+});
+
+test("the editor switches an app program's run mode and hides the choice for Telegram", async () => {
+	const patches: Array<{ id: number; body: Record<string, unknown> }> = [];
+	fakeServer(
+		[
+			program({ id: 1, name: "Fresh check", target: "app/chat-01", runMode: "fresh" }),
+			program({ id: 2, name: "DM reminder", target: "dm:1", runMode: "chat" }),
+		],
+		{ programs: [], bots: [], mail: [], actions: [], serverTimeZone: "UTC" },
+		"UTC",
+		patches,
+	);
+	const waitFor = async (pred: () => boolean, label: string) => {
+		for (let i = 0; i < 100; i++) {
+			if (pred()) return;
+			await act(async () => {
+				await new Promise((r) => setTimeout(r, 10));
+			});
+		}
+		throw new Error(`timed out waiting for ${label}`);
+	};
+	const facts = () =>
+		[...container.querySelectorAll(".prog-facts .kv")].map((kv) => [
+			kv.querySelector(".kv-k")?.textContent,
+			kv.querySelector(".kv-v")?.textContent,
+		]);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<ProgramsView token={null} now={NOW} />)));
+	await act(async () => (container.querySelector(".dtable .dt-row") as HTMLElement).click());
+	const edit = [...container.querySelectorAll("button")].find((b) => b.textContent === "Edit");
+	await act(async () => (edit as HTMLElement).click());
+	const editor = container.querySelector(".program-editor");
+	expect(editor?.textContent).toContain("Runs in");
+	const items = () => [...(editor?.querySelectorAll('[data-slot="segmented-control-item"]') ?? [])];
+	expect(items().map((item) => item.textContent)).toEqual(["Fresh chat each run", "This chat"]);
+	expect(items()[0]?.getAttribute("aria-checked")).toBe("true");
+	expect(items()[1]?.getAttribute("aria-checked")).toBe("false");
+	await act(async () => (items()[1] as HTMLElement).click());
+	expect(items()[0]?.getAttribute("aria-checked")).toBe("false");
+	expect(items()[1]?.getAttribute("aria-checked")).toBe("true");
+	const save = [...(editor?.querySelectorAll("button") ?? [])].find(
+		(b) => b.textContent === "Save changes",
+	);
+	await act(async () => (save as HTMLElement).click());
+	await waitFor(() => patches.length === 1, "run mode patch");
+	expect(patches[0]).toMatchObject({ id: 1, body: { runMode: "chat" } });
+	await waitFor(
+		() => facts().some(([k, v]) => k === "Runs in" && v === "this chat"),
+		"refreshed detail",
+	);
+
+	await act(async () => (container.querySelector(".ops-back button") as HTMLElement).click());
+	const rows = [...container.querySelectorAll(".dtable .dt-row")];
+	await act(async () => (rows[1] as HTMLElement).click());
+	const dmEdit = [...container.querySelectorAll("button")].find((b) => b.textContent === "Edit");
+	await act(async () => (dmEdit as HTMLElement).click());
+	const dmEditor = container.querySelector(".program-editor");
+	expect(dmEditor).not.toBeNull();
+	expect(dmEditor?.textContent).not.toContain("Runs in");
+	expect(dmEditor?.querySelector('[data-slot="segmented-control"]')).toBeNull();
 });

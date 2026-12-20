@@ -29,6 +29,7 @@ const proposal: ProgramProposal = {
 		maxLatenessMinutes: null,
 		hook: false,
 		mailFilter: null,
+		runMode: "chat",
 	},
 	patch: null,
 	base: null,

@@ -53,6 +53,7 @@ export function ensureConversationSchema(db: Database): void {
 				outside_mark_seq INTEGER,
 				outside_mark_origins TEXT,
 				sources_tracked INTEGER NOT NULL DEFAULT 1,
+				program_run_id INTEGER,
 				created_at TEXT NOT NULL
 			)`);
 	// Must precede the column migrations — project_id below REFERENCES
@@ -133,6 +134,9 @@ export function ensureConversationSchema(db: Database): void {
 	}
 	if (!convCols.has("agent_type")) {
 		db.run("ALTER TABLE conversations ADD COLUMN agent_type TEXT");
+	}
+	if (!convCols.has("program_run_id")) {
+		db.run("ALTER TABLE conversations ADD COLUMN program_run_id INTEGER");
 	}
 	// The epoch high-water mark outlives its conversation row: a deleted
 	// id's final epoch is recorded on delete, and every later mint of the

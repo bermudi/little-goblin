@@ -59,7 +59,7 @@ export interface ProgramOps {
 
 export type EditableProgramPatch = Pick<
 	ProgramPatchRequest,
-	"name" | "charter" | "cron" | "maxLatenessMinutes" | "mailFilter"
+	"name" | "charter" | "cron" | "maxLatenessMinutes" | "mailFilter" | "runMode"
 >;
 
 export function startProgramOps(deps: ProgramOpsDeps): ProgramOps {
@@ -248,6 +248,7 @@ function storePatch(patch: EditableProgramPatch): ProgramPatch {
 	if (patch.cron !== undefined) out.cron = patch.cron;
 	if (patch.maxLatenessMinutes !== undefined) out.maxLatenessMinutes = patch.maxLatenessMinutes;
 	if (patch.mailFilter !== undefined) out.mailFilter = patch.mailFilter;
+	if (patch.runMode !== undefined) out.runMode = patch.runMode;
 	return out;
 }
 

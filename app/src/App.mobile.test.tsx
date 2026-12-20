@@ -59,6 +59,7 @@ describe("mobile: chats screen and navigation", () => {
 	let threadMessages: AppMessageList["messages"];
 	let rollingChain: AppConversationList["rolling"]["chain"];
 	let rollingHistories: Map<string, AppMessageList["messages"]>;
+	let hiddenConversations: Map<string, { id: string; title: string | null }>;
 	let rollingRequests: { body: { rolling?: boolean; conversationId?: unknown; message?: { parts?: { text?: string }[] } } }[];
 	let rollingReply: { status: number; conversationId: string; rolled: boolean; chain: AppConversationList["rolling"]["chain"] } | null;
 	let rollingRollRequests: { method: string; url: string }[];
@@ -89,6 +90,7 @@ describe("mobile: chats screen and navigation", () => {
 		threadMessages = [];
 		rollingChain = [];
 		rollingHistories = new Map();
+		hiddenConversations = new Map();
 		rollingRequests = [];
 		rollingReply = null;
 		rollingRollRequests = [];
@@ -183,6 +185,15 @@ describe("mobile: chats screen and navigation", () => {
 				return Promise.resolve(json(reply.body, reply.status));
 			}
 			const patchMatch = /^\/api\/app\/conversations\/([^/]+)$/.exec(url);
+			if (patchMatch !== null && method === "GET") {
+				const id = `app/${decodeURIComponent(patchMatch[1]!)}`;
+				const hidden = hiddenConversations.get(id);
+				if (hidden !== undefined) return Promise.resolve(json(hidden));
+				const listed = conversations.find((item) => item.id === id);
+				if (listed !== undefined)
+					return Promise.resolve(json({ id: listed.id, title: listed.title }));
+				return Promise.resolve(json({ error: "no such conversation" }, 404));
+			}
 			if (patchMatch !== null && method === "PATCH") {
 				const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
 				patches.push({ id: patchMatch[1]!, body });
@@ -937,6 +948,37 @@ describe("mobile: chats screen and navigation", () => {
 		});
 		await waitFor(() => win.location.pathname === "/app/rolling", "rolling deep-link normalization");
 		expect(container.querySelector(".transcript")?.textContent).toContain("older roll text");
+
+		await act(async () => {
+			root?.unmount();
+		});
+		root = null;
+		win.history.replaceState(null, "", "/app/c/unknown");
+		root = createRoot(container);
+		await act(async () => {
+			root?.render(<App />);
+		});
+		await waitFor(() => win.location.pathname === "/app/", "unknown-link normalization");
+	});
+
+	test("a hidden run chat cold-loads by URL while an unknown id still normalizes home", async () => {
+		const runChat = { id: "app/run-chat", title: "fantasy check · 2026-12-20T09:00" };
+		hiddenConversations.set(runChat.id, runChat);
+		rollingHistories.set(runChat.id, [
+			{ id: "run-message", role: "assistant", parts: [{ type: "text", text: "run reply text" }] } as AppMessageList["messages"][number],
+		]);
+		win.history.replaceState(null, "", "/app/c/run-chat");
+		root = createRoot(container);
+		await act(async () => {
+			root?.render(<App />);
+		});
+		await waitFor(() => win.location.pathname === "/app/c/run-chat", "hidden chat opens");
+		await waitFor(
+			() => (container.querySelector(".transcript")?.textContent ?? "").includes("run reply text"),
+			"run transcript",
+		);
+		expect(container.querySelector("main > header .header-title")?.textContent).toBe(runChat.title);
+		expect(container.querySelector("form.composer")).not.toBeNull();
 
 		await act(async () => {
 			root?.unmount();

@@ -20,6 +20,7 @@ const patchBody = z
 			.nullable()
 			.optional(),
 		mailFilter: z.string().min(1).max(500).nullable().optional(),
+		runMode: z.enum(["chat", "fresh"]).optional(),
 	})
 	.strict();
 

@@ -21,7 +21,7 @@
 import type { Database } from "bun:sqlite";
 import { z } from "zod";
 import { log } from "./log.ts";
-import type { CreateProgram, Program, ProgramAddress, ProgramPatch } from "./programs.ts";
+import type { CreateProgram, Program, ProgramAddress, ProgramPatch, ProgramRunMode } from "./programs.ts";
 import { telegramActor, telegramAddressOf, telegramTarget, validTarget } from './targets.ts';
 import type { ConversationTarget } from './targets.ts';
 
@@ -40,6 +40,7 @@ export interface ProgramDraft {
 	maxLatenessMinutes: number | null;
 	hook: boolean;
 	mailFilter: string | null;
+	runMode: ProgramRunMode;
 }
 
 /** An update proposal's requested patch — only the fields the requester
@@ -55,6 +56,7 @@ export interface ProgramPatchRequest {
 	maxLatenessMinutes?: number | null | undefined;
 	hook?: true | undefined;
 	mailFilter?: string | null | undefined;
+	runMode?: ProgramRunMode | undefined;
 }
 
 export type ProposalState = "pending" | "approved" | "rejected" | "superseded";
@@ -71,6 +73,7 @@ export interface ProgramBaseSnapshot {
 	maxLatenessMinutes: number | null;
 	hook: boolean;
 	mailFilter: string | null;
+	runMode: ProgramRunMode;
 }
 
 export interface ProgramProposal {
@@ -170,7 +173,7 @@ export interface ProgramProposalsDeps {
 	core: ProposalCore;
 	/** Full-candidate validation for a create draft — trigger
 	 *  invariant, lateness bound, cron parse. Throws on violation. */
-	validateCreate(draft: ProgramDraft): void;
+	validateCreate(draft: ProgramDraft, target: ConversationTarget): void;
 	/** The same validation over the candidate the patch would produce
 	 *  when merged onto the live row. Throws on violation. */
 	validateUpdate(current: Program, patch: ProgramPatchRequest): void;
@@ -194,6 +197,7 @@ export function programFingerprint(p: Program): string {
 		maxLatenessMinutes: p.maxLatenessMinutes,
 		hookHash: p.hookHash,
 		mailFilter: p.mailFilter,
+		...(p.runMode === "fresh" ? { runMode: p.runMode } : {}),
 		enabled: p.enabled,
 	});
 }
@@ -208,8 +212,11 @@ export function snapshotProgram(p: Program): ProgramBaseSnapshot {
 		maxLatenessMinutes: p.maxLatenessMinutes,
 		hook: p.hookHash !== null,
 		mailFilter: p.mailFilter,
+		runMode: p.runMode,
 	};
 }
+
+const runModeSchema = z.enum(["chat", "fresh"]);
 
 const draftSchema = z
 	.object({
@@ -219,11 +226,15 @@ const draftSchema = z
 		maxLatenessMinutes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).nullable(),
 		hook: z.boolean(),
 		mailFilter: z.string().min(1).max(500).nullable(),
+		runMode: runModeSchema,
 	})
 	.strict();
 
 const storedDraftSchema = draftSchema
-	.extend({ responsibilityId: z.null().optional() })
+	.extend({
+		runMode: runModeSchema.default("chat"),
+		responsibilityId: z.null().optional(),
+	})
 	.strict()
 	.transform(({ responsibilityId: _legacy, ...draft }) => draft);
 
@@ -241,6 +252,7 @@ const patchSchema = z
 			.optional(),
 		hook: z.literal(true).optional(),
 		mailFilter: z.string().min(1).max(500).nullable().optional(),
+		runMode: runModeSchema.optional(),
 	})
 	.strict()
 	.refine((patch) => Object.keys(patch).length > 0, {
@@ -282,6 +294,7 @@ const baseSnapshotSchema = z
 		maxLatenessMinutes: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).nullable(),
 		hook: z.boolean(),
 		mailFilter: z.string().nullable(),
+		runMode: runModeSchema.default("chat"),
 	})
 	.strict();
 
@@ -453,6 +466,7 @@ export function openProgramProposals(db: Database, deps: ProgramProposalsDeps): 
 					// oxlint-disable-next-line typescript/no-non-null-assertion -- the hook-unsatisfied return just above covers draft.hook with no hookHash
 					hookHash: draft.hook ? hookHash! : null,
 					mailFilter: draft.mailFilter,
+					runMode: draft.runMode,
 					address: { target: proposal.target },
 				};
 				const program = deps.core.create(createInput, now);
@@ -480,6 +494,7 @@ export function openProgramProposals(db: Database, deps: ProgramProposalsDeps): 
 			if (patch.maxLatenessMinutes !== undefined)
 				applied.maxLatenessMinutes = patch.maxLatenessMinutes;
 			if (patch.mailFilter !== undefined) applied.mailFilter = patch.mailFilter;
+			if (patch.runMode !== undefined) applied.runMode = patch.runMode;
 			// oxlint-disable-next-line typescript/no-non-null-assertion -- the hook-unsatisfied return above covers patch.hook with no hookHash
 			if (patch.hook === true) applied.hookHash = hookHash!;
 			const program = deps.core.update(target.id, applied, now);
@@ -509,11 +524,11 @@ export function openProgramProposals(db: Database, deps: ProgramProposalsDeps): 
 	return {
 		proposeCreate(draft, address, now = new Date()) {
 			const validated = draftSchema.parse(draft);
-			deps.validateCreate(validated);
 			const destination = proposalTarget(address);
 			if (!validTarget(destination)) {
 				throw new Error(`invalid proposal destination "${destination}"`);
 			}
+			deps.validateCreate(validated, destination);
 			const telegram = telegramAddressOf(destination);
 			const res = qInsert.run(
 				"create",

@@ -142,7 +142,7 @@ export const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
 			}).passthrough().safeParse(input);
 			if (!parsed.success) return FAIL_CLOSED;
 			if (parsed.data.action === "list") return untrustedRead;
-			if (parsed.data.action === "report") return NONE;
+			if (parsed.data.action === "report") return "message" in parsed.data ? action : NONE;
 			if (
 				(parsed.data.action === "create" || parsed.data.action === "update") &&
 				context?.approvalOnly === true

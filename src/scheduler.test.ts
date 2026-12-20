@@ -78,6 +78,7 @@ interface Harness {
 	submitted: Array<{ conv: string; parts: Message["parts"]; sink: TurnSink }>;
 	apiCalls: Array<{ method: string; text?: string }>;
 	store: ConversationStore;
+	bellConversations: string[];
 }
 
 function harness(): Harness {
@@ -87,6 +88,7 @@ function harness(): Harness {
 	const store = openStore(join(dir, "goblin.sqlite"));
 	const submitted: Harness["submitted"] = [];
 	const apiCalls: Harness["apiCalls"] = [];
+	const bellConversations: Harness["bellConversations"] = [];
 	const api = {
 		sendMessage: (_chat: unknown, text: string) => {
 			apiCalls.push({ method: "sendMessage", text });
@@ -122,15 +124,18 @@ function harness(): Harness {
 		// Private-chat fires roll like intake.
 		roll: { store, runtime, gapMinutes: () => config.telegram.dmGapMinutes },
 		// Wired because WakeDeps requires it — fires never take the app path.
-		bell: () => ({
-			delivery: "headless" as const,
-			onTextDelta: () => {},
-			onReasoningDelta: () => {},
-			onToolCall: () => {},
-			onDone: () => {},
-		}),
+		bell: (conv) => {
+			bellConversations.push(conv.id);
+			return {
+				delivery: "headless" as const,
+				onTextDelta: () => {},
+				onReasoningDelta: () => {},
+				onToolCall: () => {},
+				onDone: () => {},
+			};
+		},
 	};
-	return { deps, submitted, apiCalls, store };
+	return { deps, submitted, apiCalls, store, bellConversations };
 }
 
 // Close every sink the fake runtime captured — they run typing
@@ -1732,6 +1737,442 @@ describe("schedule fire retry ladder", () => {
 		} finally {
 			s.stop();
 		}
+	});
+});
+
+describe("fresh program runs", () => {
+	function freshProgram(
+		h: Harness,
+		overrides: Partial<{
+			runMode: "chat" | "fresh";
+			mailFilter: string | null;
+			hookHash: string | null;
+		}> = {},
+	) {
+		const pinned = h.store.resolve(appAddress("pinned"), "/w");
+		const program = h.deps.programs.create(
+			{
+				name: "fantasy check",
+				cron: "* * * * *",
+				charter: "Check the fantasy league.",
+				address: { target: pinned.id },
+				runMode: "fresh",
+				...overrides,
+			},
+			new Date(Date.now() - 5 * 60_000),
+		);
+		return { pinned, program };
+	}
+
+	test("a late skip of a fresh program creates no run chat", () => {
+		const h = harness();
+		const pinned = h.store.resolve(appAddress("pinned"), "/w");
+		const program = h.deps.programs.create(
+			{
+				name: "late check",
+				cron: "0 9 * * *",
+				charter: "Check late.",
+				maxLatenessMinutes: 1,
+				address: { target: pinned.id },
+				runMode: "fresh",
+			},
+			new Date("2026-09-20T10:00:00"),
+		);
+		fireScheduled(h.deps, program, new Date("2026-09-21T09:02:00"));
+		expect(h.submitted).toEqual([]);
+		expect(h.deps.programs.runs.latest(program.id)).toMatchObject({
+			status: "skipped_late",
+			conversationId: null,
+		});
+		expect(h.store.listAppConversationIds()).toEqual([pinned.id]);
+	});
+
+	test("a fresh run joins the pinned chat's bot as a side chat and falls back to app defaults", async () => {
+		const h = harness();
+		const bot = h.store.bots.create(
+			{
+				id: "11111111-1111-4111-8111-111111111111",
+				name: "Work",
+				instructions: "",
+				folder: "/tmp",
+				model: null,
+				thinking: null,
+				createdAt: new Date(),
+			},
+			{ model: "zai/m", thinking: "medium" },
+		);
+		h.store.setMeta(bot.mainConversationId, { model: "zai/m2", thinking: "low" });
+		const botProgram = h.deps.programs.create(
+			{
+				name: "bot check",
+				cron: "* * * * *",
+				charter: "Check bot work.",
+				address: { target: bot.mainConversationId },
+				runMode: "fresh",
+			},
+			new Date(Date.now() - 5 * 60_000),
+		);
+		fireScheduled(h.deps, botProgram, new Date());
+		const botRunConv = h.submitted[0]!.conv;
+		expect(h.store.bots.membership(botRunConv)).toEqual({ botId: bot.id, mainOrdinal: null });
+		expect(h.store.get(botRunConv)).toMatchObject({ model: "zai/m2", thinking: "low" });
+		await h.submitted[0]!.sink.onDone({ kind: "completed" });
+
+		const pinned = h.store.resolve(appAddress("gone-pinned"), "/w");
+		const goneProgram = h.deps.programs.create(
+			{
+				name: "gone check",
+				cron: "* * * * *",
+				charter: "Check gone.",
+				address: { target: pinned.id },
+				runMode: "fresh",
+			},
+			new Date(Date.now() - 5 * 60_000),
+		);
+		h.store.deleteConversation(pinned.id);
+		fireScheduled(h.deps, goneProgram, new Date());
+		const defaultsConv = h.store.get(h.submitted[1]!.conv)!;
+		expect(defaultsConv).toMatchObject({
+			model: null,
+			thinking: null,
+			persona: "personal",
+		});
+		await h.submitted[1]!.sink.onDone({ kind: "completed" });
+	});
+
+	test("a fresh schedule fire runs in a new hidden chat with the charter and no previous run", async () => {
+		const h = harness();
+		const pinned = h.store.resolve(appAddress("pinned"), "/w");
+		h.store.setMeta(pinned.id, { model: "zai/m2", thinking: "high", persona: "guest" });
+		const program = h.deps.programs.create(
+			{
+				name: "fantasy check",
+				cron: "* * * * *",
+				charter: "Check the fantasy league.",
+				address: { target: pinned.id },
+				runMode: "fresh",
+			},
+			new Date(Date.now() - 5 * 60_000),
+		);
+		fireScheduled(h.deps, program, new Date());
+		expect(h.submitted).toHaveLength(1);
+		const runConv = h.submitted[0]!.conv;
+		expect(runConv).not.toBe(pinned.id);
+		expect(runConv.startsWith("app/")).toBe(true);
+		const text = (h.submitted[0]!.parts[0] as { text: string }).text;
+		expect(text).toContain("Check the fantasy league.");
+		expect(text).toContain("Previous run: none");
+		expect(text).toContain("This run has its own chat.");
+		expect(h.store.history(pinned.id)).toEqual([]);
+		expect(h.store.listAppConversations().map((c) => c.id)).not.toContain(runConv);
+		const run = h.deps.programs.runs.latest(program.id)!;
+		expect(run.conversationId).toBe(runConv);
+		const conv = h.store.get(runConv)!;
+		expect(conv.title).toBe(`fantasy check · ${run.scheduledFor.slice(0, 16)}`);
+		expect(conv.model).toBe("zai/m2");
+		expect(conv.thinking).toBe("high");
+		expect(conv.persona).toBe("guest");
+		const linked = h.store.db
+			.query<{ program_run_id: number | null }, [string]>(
+				"SELECT program_run_id FROM conversations WHERE id = ?",
+			)
+			.get(runConv);
+		expect(linked?.program_run_id).toBe(run.id);
+		await h.submitted[0]!.sink.onDone({ kind: "completed" });
+	});
+
+	test("a fresh schedule fire carries the previous run's reported outcome and reason", async () => {
+		const h = harness();
+		const { program } = freshProgram(h);
+		fireScheduled(h.deps, program, new Date());
+		const firstRun = h.deps.programs.runs.latest(program.id)!;
+		expect(h.deps.programs.runs.report(firstRun.id, "blocked", "Missing access", new Date())).toBe(true);
+		await h.submitted[0]!.sink.onDone({ kind: "completed" });
+		const next = h.deps.programs.get(program.id)!;
+		fireScheduled(h.deps, next, new Date(next.nextRun!));
+		expect(h.submitted).toHaveLength(2);
+		const text = (h.submitted[1]!.parts[0] as { text: string }).text;
+		expect(text).toContain(
+			`Previous run (scheduled ${firstRun.scheduledFor}): blocked — Missing access`,
+		);
+		expect(h.submitted[1]!.conv).not.toBe(h.submitted[0]!.conv);
+		await h.submitted[1]!.sink.onDone({ kind: "completed" });
+	});
+
+	test("a retry does not receive a later occurrence as its previous run", async () => {
+		const h = harness();
+		const pinned = h.store.resolve(appAddress("pinned"), "/w");
+		const program = h.deps.programs.create(
+			{
+				name: "retry context",
+				cron: "* * * * *",
+				charter: "Check the schedule.",
+				address: { target: pinned.id },
+				runMode: "fresh",
+			},
+			new Date("2026-09-20T09:59:30"),
+		);
+		fireScheduled(h.deps, program, new Date("2026-09-20T10:00:10"), { retryDelaysMs: [100] });
+		expect(h.submitted).toHaveLength(1);
+		await h.submitted[0]!.sink.onDone({
+			kind: "error",
+			message: "fetch failed",
+			modelCalls: 0,
+			transient: true,
+		});
+		const next = h.deps.programs.get(program.id);
+		if (next === null) throw new Error("program missing");
+		fireScheduled(h.deps, next, new Date("2026-09-20T10:01:10"));
+		expect(h.submitted).toHaveLength(2);
+		const laterRun = h.deps.programs.runs.latest(program.id);
+		if (laterRun === null) throw new Error("later run missing");
+		expect(h.deps.programs.runs.report(laterRun.id, "done", null, new Date("2026-09-20T10:01:20"))).toBe(true);
+		await h.submitted[1]!.sink.onDone({ kind: "completed" });
+		await waitUntil(() => h.submitted.length >= 3, "10:00 retry submits");
+		const retryText = (h.submitted[2]!.parts[0] as { text: string }).text;
+		expect(retryText).toContain("Previous run: none");
+		expect(retryText).not.toContain(laterRun.scheduledFor);
+		await h.submitted[2]!.sink.onDone({ kind: "completed" });
+	});
+
+	test("a retry stays in its run chat after the program switches to chat mode", async () => {
+		const h = harness();
+		const { pinned, program } = freshProgram(h);
+		fireScheduled(h.deps, program, new Date(), { retryDelaysMs: [2] });
+		expect(h.submitted).toHaveLength(1);
+		const runChat = h.submitted[0]!.conv;
+		expect(runChat).not.toBe(pinned.id);
+		h.deps.programs.update(program.id, { runMode: "chat" });
+		await h.submitted[0]!.sink.onDone({
+			kind: "error",
+			message: "fetch failed",
+			modelCalls: 0,
+			transient: true,
+		});
+		await waitUntil(() => h.submitted.length >= 2, "retry submits");
+		expect(h.submitted[1]!.conv).toBe(runChat);
+		expect(h.submitted[1]!.sink.delivery).toBe("headless");
+		expect(h.bellConversations).toEqual([]);
+		expect(h.deps.programs.get(program.id)!.runMode).toBe("chat");
+		await h.submitted[1]!.sink.onDone({ kind: "completed" });
+	});
+
+	test("a retry whose run chat is gone follows the current mode", async () => {
+		const h = harness();
+		const { pinned, program } = freshProgram(h);
+		fireScheduled(h.deps, program, new Date(), { retryDelaysMs: [2] });
+		expect(h.submitted).toHaveLength(1);
+		h.store.deleteConversation(h.submitted[0]!.conv);
+		h.deps.programs.update(program.id, { runMode: "chat" });
+		await h.submitted[0]!.sink.onDone({
+			kind: "error",
+			message: "fetch failed",
+			modelCalls: 0,
+			transient: true,
+		});
+		await waitUntil(() => h.submitted.length >= 2, "retry submits");
+		expect(h.submitted[1]!.conv).toBe(pinned.id);
+		await h.submitted[1]!.sink.onDone({ kind: "completed" });
+
+		const h2 = harness();
+		const { program: program2 } = freshProgram(h2);
+		fireScheduled(h2.deps, program2, new Date(), { retryDelaysMs: [2] });
+		const oldChat = h2.submitted[0]!.conv;
+		h2.store.deleteConversation(oldChat);
+		await h2.submitted[0]!.sink.onDone({
+			kind: "error",
+			message: "fetch failed",
+			modelCalls: 0,
+			transient: true,
+		});
+		await waitUntil(() => h2.submitted.length >= 2, "fresh retry submits");
+		const retryChat = h2.submitted[1]!.conv;
+		expect(retryChat).not.toBe(oldChat);
+		expect(h2.deps.programs.runs.latest(program2.id)!.conversationId).toBe(retryChat);
+		await h2.submitted[1]!.sink.onDone({ kind: "completed" });
+	});
+
+	test("a retry of a fresh occurrence reuses its run chat", async () => {
+		const h = harness();
+		const { pinned, program } = freshProgram(h);
+		fireScheduled(h.deps, program, new Date(), { retryDelaysMs: [2] });
+		expect(h.submitted).toHaveLength(1);
+		const firstConv = h.submitted[0]!.conv;
+		const run = h.deps.programs.runs.latest(program.id)!;
+		expect(run.conversationId).toBe(firstConv);
+		await h.submitted[0]!.sink.onDone({
+			kind: "error",
+			message: "fetch failed",
+			modelCalls: 0,
+			transient: true,
+		});
+		await waitUntil(() => h.submitted.length >= 2, "fresh retry submits");
+		expect(h.submitted).toHaveLength(2);
+		expect(h.submitted[1]!.conv).toBe(firstConv);
+		expect(h.store.listAppConversationIds().sort()).toEqual([pinned.id, firstConv].sort());
+		expect(h.deps.programs.runs.latest(program.id)!.conversationId).toBe(firstConv);
+		await h.submitted[1]!.sink.onDone({ kind: "completed" });
+	});
+
+	test("webhook and mail fires of a fresh program still land in the pinned chat", async () => {
+		const h = harness();
+		const pinned = h.store.resolve(appAddress("pinned"), "/w");
+		const hooked = h.deps.programs.create(
+			{
+				name: "hooked",
+				charter: "check hooks",
+				cron: "0 9 * * *",
+				hookHash: "hash-1",
+				address: { target: pinned.id },
+				runMode: "fresh",
+			},
+			new Date(),
+		);
+		expect(fireWebhook(h.deps, hooked, "payload", new Date())).toBe(true);
+		expect(h.submitted).toHaveLength(1);
+		expect(h.submitted[0]!.conv).toBe(pinned.id);
+		const hookedText = (h.submitted[0]!.parts[0] as { text: string }).text;
+		expect(hookedText).not.toContain("This run has its own chat.");
+		expect(hookedText).not.toContain("Previous run");
+		const mail = h.deps.programs.create(
+			{
+				name: "mail check",
+				charter: "check mail",
+				mailFilter: "from:bank",
+				address: { target: pinned.id },
+				runMode: "fresh",
+			},
+			new Date(),
+		);
+		await fireMail(h.deps, mail, [hit("m1")], "cp-1", new Date());
+		expect(h.submitted).toHaveLength(2);
+		expect(h.submitted[1]!.conv).toBe(pinned.id);
+		const mailText = (h.submitted[1]!.parts[0] as { text: string }).text;
+		expect(mailText).not.toContain("This run has its own chat.");
+		expect(h.store.listAppConversationIds()).toEqual([pinned.id]);
+		await closeSinks(h);
+	});
+
+	test("a chat-mode app program still fires into its pinned chat", async () => {
+		const h = harness();
+		const { pinned, program } = freshProgram(h, { runMode: "chat" });
+		fireScheduled(h.deps, program, new Date());
+		expect(h.submitted).toHaveLength(1);
+		expect(h.submitted[0]!.conv).toBe(pinned.id);
+		const text = (h.submitted[0]!.parts[0] as { text: string }).text;
+		expect(text).toContain("Check the fantasy league.");
+		expect(text).not.toContain("This run has its own chat.");
+		expect(text).not.toContain("Previous run");
+		expect(h.store.listAppConversationIds()).toEqual([pinned.id]);
+		expect(h.deps.programs.runs.latest(program.id)!.conversationId).toBeNull();
+		await closeSinks(h);
+	});
+
+	test("a fresh run never takes the bell sink", async () => {
+		const h = harness();
+		const { program } = freshProgram(h);
+		fireScheduled(h.deps, program, new Date());
+		expect(h.submitted).toHaveLength(1);
+		expect(h.bellConversations).toEqual([]);
+		expect(h.submitted[0]!.sink.delivery).toBe("headless");
+		await closeSinks(h);
+	});
+
+	test("fresh runs post notices only for problems and reported messages", async () => {
+		const h = harness();
+		const alerts: string[] = [];
+		const flush = () => flushProgramAlerts(h.store.db, (text) => alerts.push(text));
+		const { program } = freshProgram(h);
+
+		fireScheduled(h.deps, program, new Date());
+		const first = h.deps.programs.runs.latest(program.id)!;
+		expect(h.deps.programs.runs.report(first.id, "done", null, new Date(), "All clear today")).toBe(true);
+		await h.submitted[0]!.sink.onDone({ kind: "completed" });
+		flush();
+		expect(alerts).toEqual([expect.stringContaining(`Program #${program.id} says: All clear today`)]);
+		alerts.length = 0;
+
+		const next1 = h.deps.programs.get(program.id)!;
+		fireScheduled(h.deps, next1, new Date(next1.nextRun!));
+		const second = h.deps.programs.runs.latest(program.id)!;
+		expect(h.deps.programs.runs.report(second.id, "done", null, new Date())).toBe(true);
+		await h.submitted[1]!.sink.onDone({ kind: "completed" });
+		flush();
+		expect(alerts).toEqual([]);
+
+		const next2 = h.deps.programs.get(program.id)!;
+		fireScheduled(h.deps, next2, new Date(next2.nextRun!));
+		const third = h.deps.programs.runs.latest(program.id)!;
+		expect(
+			h.deps.programs.runs.report(third.id, "blocked", "Missing access", new Date(), "Need the login"),
+		).toBe(true);
+		await h.submitted[2]!.sink.onDone({ kind: "completed" });
+		flush();
+		expect(alerts).toHaveLength(1);
+		expect(alerts[0]).toContain("reported a blocker: Need the login");
+		alerts.length = 0;
+
+		const pinned = h.store.resolve(appAddress("chat-mode"), "/w");
+		const chatProgram = h.deps.programs.create(
+			{
+				name: "reminder",
+				cron: "* * * * *",
+				charter: "Remind me.",
+				address: { target: pinned.id },
+				runMode: "chat",
+			},
+			new Date(Date.now() - 5 * 60_000),
+		);
+		fireScheduled(h.deps, chatProgram, new Date());
+		const chatRun = h.deps.programs.runs.latest(chatProgram.id)!;
+		expect(chatRun.conversationId).toBeNull();
+		expect(h.deps.programs.runs.report(chatRun.id, "done", null, new Date(), "Chat message")).toBe(true);
+		await h.submitted[3]!.sink.onDone({ kind: "completed" });
+		flush();
+		expect(alerts).toEqual([]);
+	});
+
+	test("chat-mode and Telegram problem notices never forward model message text", async () => {
+		const h = harness();
+		const alerts: string[] = [];
+		const flush = () => flushProgramAlerts(h.store.db, (text) => alerts.push(text));
+		const { program: chatProgram } = freshProgram(h, { runMode: "chat" });
+		fireScheduled(h.deps, chatProgram, new Date());
+		const chatRun = h.deps.programs.runs.latest(chatProgram.id);
+		if (chatRun === null) throw new Error("chat run missing");
+		expect(chatRun.conversationId).toBeNull();
+		expect(
+			h.deps.programs.runs.report(chatRun.id, "blocked", "Missing access", new Date(), "Need the login"),
+		).toBe(true);
+		await h.submitted[0]!.sink.onDone({ kind: "completed" });
+		flush();
+		expect(alerts).toHaveLength(1);
+		expect(alerts[0]).toContain("reported a blocker");
+		expect(alerts[0]).not.toContain("Need the login");
+		alerts.length = 0;
+
+		const telegram = h.deps.programs.create(
+			{
+				name: "tg reminder",
+				cron: "* * * * *",
+				charter: "Remind me.",
+				address: { chatId: -100, threadId: 7 },
+				runMode: "chat",
+			},
+			new Date(Date.now() - 5 * 60_000),
+		);
+		fireScheduled(h.deps, telegram, new Date());
+		const tgRun = h.deps.programs.runs.latest(telegram.id);
+		if (tgRun === null) throw new Error("telegram run missing");
+		expect(tgRun.conversationId).toBeNull();
+		expect(
+			h.deps.programs.runs.report(tgRun.id, "needs_operator", "Check", new Date(), "Please confirm"),
+		).toBe(true);
+		await h.submitted[1]!.sink.onDone({ kind: "completed" });
+		flush();
+		expect(alerts).toHaveLength(1);
+		expect(alerts[0]).toContain("needs your help");
+		expect(alerts[0]).not.toContain("Please confirm");
 	});
 });
 

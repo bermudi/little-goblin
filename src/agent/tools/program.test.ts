@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openStore } from "../../conversation.ts";
+import { appAddress } from "../../conversation-address.ts";
 import { z } from "zod";
 import { hookTokenHash } from "../../program-hook.ts";
 import type { ProgramProposal } from "../../program-proposals.ts";
@@ -455,6 +456,7 @@ describe("program tool", () => {
 				"max_lateness_minutes",
 				"name",
 				"next_run",
+				"run_in",
 			]);
 		}
 
@@ -844,6 +846,238 @@ describe("program tool", () => {
 		expect(signals[0]).toBe(controller.signal);
 		expect(out.proposal.state).toBe("pending");
 		expect(out.error).toContain("review");
+	});
+
+	test("create defaults run mode by target and rejects fresh on Telegram", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "goblin-programtool-"));
+		dirs.push(dir);
+		const programs = openPrograms(join(dir, "goblin.sqlite"));
+		const appTool = programTool({
+			programs,
+			target: "app/chat-01",
+			publicUrl: () => undefined,
+			requestApproval: async () => {},
+		});
+		const appCreated = (await exec(appTool, {
+			action: "create",
+			name: "app brief",
+			charter: "brief",
+			cron: "0 9 * * *",
+		})) as { proposal: { id: number } };
+		expect(grant(programs, appCreated.proposal)!.runMode).toBe("fresh");
+		const appChat = (await exec(appTool, {
+			action: "create",
+			name: "reminder",
+			charter: "remind",
+			cron: "0 9 * * *",
+			runIn: "chat",
+		})) as { proposal: { id: number } };
+		expect(grant(programs, appChat.proposal)!.runMode).toBe("chat");
+
+		const telegram = toolFor();
+		const dm = (await exec(telegram.tool, {
+			action: "create",
+			name: "dm brief",
+			charter: "brief",
+			cron: "0 9 * * *",
+		})) as { proposal: { id: number } };
+		expect(grant(telegram.programs, dm.proposal)!.runMode).toBe("chat");
+		const rejected = (await exec(telegram.tool, {
+			action: "create",
+			name: "dm fresh",
+			charter: "brief",
+			cron: "0 9 * * *",
+			runIn: "fresh",
+		})) as { error: string };
+		expect(rejected.error).toContain("fresh runs need an app target");
+		expect(telegram.programs.list()).toHaveLength(1);
+		programs.close();
+		telegram.programs.close();
+	});
+
+	test("update runIn applies directly and Telegram refuses fresh", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "goblin-programtool-"));
+		dirs.push(dir);
+		const programs = openPrograms(join(dir, "goblin.sqlite"));
+		const approvals: ProgramProposal[] = [];
+		const tool = programTool({
+			programs,
+			target: "app/chat-01",
+			publicUrl: () => undefined,
+			requestApproval: async (proposal) => {
+				approvals.push(proposal);
+			},
+		});
+		const seeded = programs.create({
+			name: "app",
+			charter: "c",
+			cron: "0 9 * * *",
+			address: { target: "app/chat-01" },
+		});
+		const out = (await exec(tool, {
+			action: "update",
+			id: seeded.id,
+			runIn: "fresh",
+		})) as { program: { run_in: string } };
+		expect(out.program.run_in).toBe("fresh");
+		expect(programs.get(seeded.id)!.runMode).toBe("fresh");
+		expect(approvals).toEqual([]);
+		const back = (await exec(tool, {
+			action: "update",
+			id: seeded.id,
+			runIn: "chat",
+		})) as { program: { run_in: string } };
+		expect(back.program.run_in).toBe("chat");
+
+		const telegram = toolFor();
+		const dm = telegram.programs.create({
+			name: "dm",
+			charter: "c",
+			cron: "0 9 * * *",
+			address: { chatId: -100, threadId: 7 },
+		});
+		const refused = (await exec(telegram.tool, {
+			action: "update",
+			id: dm.id,
+			runIn: "fresh",
+		})) as { error: string };
+		expect(refused.error).toContain("fresh runs need an app target");
+		expect(telegram.programs.get(dm.id)!.runMode).toBe("chat");
+		programs.close();
+		telegram.programs.close();
+	});
+
+	test("report stores an optional message and execution views carry conversation ids", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "goblin-programtool-"));
+		dirs.push(dir);
+		const path = join(dir, "goblin.sqlite");
+		const store = openStore(path);
+		const programs = openPrograms(path);
+		const runChat = store.resolve(appAddress("run-1"), "/w");
+		const tool = programTool({
+			programs,
+			target: "app/chat-01",
+			publicUrl: () => undefined,
+			ownsScheduledRun: () => true,
+		});
+		const program = programs.create({
+			name: "check",
+			charter: "c",
+			cron: "0 9 * * *",
+			address: { target: "app/chat-01" },
+			runMode: "fresh",
+		});
+		const now = new Date();
+		const runId = programs.runs.start(program.id, now, now);
+		programs.runs.attachConversation(runId, runChat.id);
+		expect(
+			await exec(tool, {
+				action: "report",
+				runId,
+				outcome: "done",
+				reason: "Checked",
+				message: "All clear",
+			}),
+		).toEqual({ reported: "done", runId });
+		expect(programs.runs.get(runId)).toMatchObject({
+			outcome: "done",
+			message: "All clear",
+			conversationId: runChat.id,
+		});
+		const listed = (await exec(tool, { action: "list", id: program.id })) as {
+			program: { run_in: string };
+			scheduled_executions: Array<{ conversation_id: string | null }>;
+		};
+		expect(listed.program.run_in).toBe("fresh");
+		expect(listed.scheduled_executions[0]!.conversation_id).toBe(runChat.id);
+		programs.close();
+		store.close();
+	});
+
+	test("report refuses a message when the run has no run chat", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "goblin-programtool-"));
+		dirs.push(dir);
+		const path = join(dir, "goblin.sqlite");
+		const store = openStore(path);
+		const programs = openPrograms(path);
+		const tool = programTool({
+			programs,
+			target: "app/chat-01",
+			publicUrl: () => undefined,
+			ownsScheduledRun: () => true,
+		});
+		const program = programs.create({
+			name: "check",
+			charter: "c",
+			cron: "0 9 * * *",
+			address: { target: "app/chat-01" },
+			runMode: "chat",
+		});
+		const now = new Date();
+		const runId = programs.runs.start(program.id, now, now);
+		const refused = await exec(tool, {
+			action: "report",
+			runId,
+			outcome: "blocked",
+			reason: "Missing access",
+			message: "Need the login",
+		});
+		expect(refused).toMatchObject({ error: expect.stringContaining("fresh runs only") });
+		expect(programs.runs.get(runId)).toMatchObject({ outcome: null, message: null });
+		expect(
+			await exec(tool, { action: "report", runId, outcome: "blocked", reason: "Missing access" }),
+		).toEqual({ reported: "blocked", runId });
+		programs.close();
+		store.close();
+	});
+
+	test("a run chat cannot create programs but keeps other program actions", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "goblin-programtool-"));
+		dirs.push(dir);
+		const path = join(dir, "goblin.sqlite");
+		const store = openStore(path);
+		const programs = openPrograms(path);
+		const runChat = store.resolve(appAddress("run-chat"), "/w");
+		store.db.run("UPDATE conversations SET program_run_id = ? WHERE id = ?", [9, runChat.id]);
+		expect(store.get(runChat.id)!.programRunId).toBe(9);
+		const existing = programs.create({
+			name: "check",
+			charter: "c",
+			cron: "0 9 * * *",
+			address: { target: "app/chat-01" },
+		});
+		const approvals: ProgramProposal[] = [];
+		const tool = programTool({
+			programs,
+			target: runChat.id,
+			programRunId: store.get(runChat.id)!.programRunId,
+			publicUrl: () => undefined,
+			ownsScheduledRun: () => true,
+			requestApproval: async (proposal) => {
+				approvals.push(proposal);
+			},
+		});
+		expect(
+			await exec(tool, { action: "create", name: "new one", charter: "c", cron: "0 9 * * *" }),
+		).toEqual({
+			error: "Create programs from the operator's chat, not from a scheduled run's chat.",
+		});
+		expect(programs.proposals.list()).toEqual([]);
+		expect(approvals).toEqual([]);
+		const listed = (await exec(tool, { action: "list" })) as { programs: Array<{ id: number }> };
+		expect(listed.programs.map((p) => p.id)).toEqual([existing.id]);
+		const updated = (await exec(tool, { action: "update", id: existing.id, name: "renamed" })) as {
+			program: { name: string };
+		};
+		expect(updated.program.name).toBe("renamed");
+		const now = new Date();
+		const runId = programs.runs.start(existing.id, now, now);
+		expect(await exec(tool, { action: "report", runId, outcome: "done", reason: "Checked" })).toEqual({
+			reported: "done",
+			runId,
+		});
+		programs.close();
+		store.close();
 	});
 
 	test("review on a decided proposal reports its state without reposting", async () => {

@@ -465,6 +465,81 @@ describe("programs store", () => {
 		s.close();
 	});
 
+	test("run_mode migration moves app programs to fresh once and keeps Telegram on chat", () => {
+		const path = tmpDb("goblin-programs-");
+		const db = new Database(path);
+		db.exec(`CREATE TABLE programs (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			name TEXT NOT NULL,
+			charter TEXT NOT NULL,
+			cron TEXT,
+			hook_hash TEXT,
+			target TEXT NOT NULL,
+			chat_id INTEGER NOT NULL DEFAULT 0,
+			thread_id INTEGER,
+			enabled INTEGER NOT NULL DEFAULT 1,
+			created_at TEXT NOT NULL,
+			last_run TEXT,
+			next_run TEXT
+		)`);
+		db.query(`INSERT INTO programs (name, charter, cron, target, chat_id, created_at)
+			VALUES (?, ?, ?, ?, ?, ?)`).run("app check", "c", "0 9 * * *", "app/chat-01", 0, NOW.toISOString());
+		db.query(`INSERT INTO programs (name, charter, cron, target, chat_id, created_at)
+			VALUES (?, ?, ?, ?, ?, ?)`).run("dm reminder", "c", "0 9 * * *", "dm:42", 42, NOW.toISOString());
+		db.close();
+
+		const first = openPrograms(path);
+		const [app, telegram] = first.list();
+		expect(app!.runMode).toBe("fresh");
+		expect(telegram!.runMode).toBe("chat");
+		expect(first.update(app!.id, { runMode: "chat" })!.runMode).toBe("chat");
+		first.close();
+
+		const reopened = openPrograms(path);
+		expect(reopened.get(app!.id)!.runMode).toBe("chat");
+		expect(reopened.get(telegram!.id)!.runMode).toBe("chat");
+		reopened.close();
+	});
+
+	test("the store rejects fresh runs on a Telegram target", () => {
+		const s = store();
+		expect(() =>
+			s.create({
+				name: "dm",
+				charter: "c",
+				cron: "0 9 * * *",
+				address: ADDRESS,
+				runMode: "fresh",
+			}),
+		).toThrow(ProgramRuleError);
+		expect(() =>
+			s.create({
+				name: "dm",
+				charter: "c",
+				cron: "0 9 * * *",
+				address: ADDRESS,
+				runMode: "fresh",
+			}),
+		).toThrow(/fresh runs need an app target/);
+		const telegram = s.create({ name: "dm", charter: "c", cron: "0 9 * * *", address: ADDRESS }, NOW);
+		expect(telegram.runMode).toBe("chat");
+		expect(() => s.update(telegram.id, { runMode: "fresh" })).toThrow(/fresh runs need an app target/);
+		expect(s.get(telegram.id)!.runMode).toBe("chat");
+		const app = s.create(
+			{
+				name: "app",
+				charter: "c",
+				cron: "0 9 * * *",
+				address: { target: "app/chat-01" },
+				runMode: "fresh",
+			},
+			NOW,
+		);
+		expect(app.runMode).toBe("fresh");
+		expect(s.update(app.id, { runMode: "chat" })!.runMode).toBe("chat");
+		s.close();
+	});
+
 	// The two timer-driven scans tolerate a row the schema rejects: it is
 	// an error line per scan, never a throw that takes every other
 	// program's fire down with it (the scheduler scan runs from a

@@ -23,6 +23,8 @@ import { telegramAddressOf, telegramTarget, validTarget } from './targets.ts';
 import type { ConversationTarget } from './targets.ts';
 import { errorMessage, isObject } from "./narrow.ts";
 
+export type ProgramRunMode = "chat" | "fresh";
+
 export interface Program {
 	id: number;
 	name: string;
@@ -40,6 +42,7 @@ export interface Program {
 	mailRevision: number;
 	/** Canonical conversation address — replies land where the program was born. */
 	target: string;
+	runMode: ProgramRunMode;
 	chatId: number;
 	threadId: number | null;
 	enabled: boolean;
@@ -78,6 +81,7 @@ export interface CreateProgram {
 	maxLatenessMinutes?: number | null;
 	hookHash?: string | null;
 	mailFilter?: string | null;
+	runMode?: ProgramRunMode;
 	address: ProgramAddress;
 }
 
@@ -90,6 +94,7 @@ export interface ProgramPatch {
 	maxLatenessMinutes?: number | null;
 	hookHash?: string | null;
 	mailFilter?: string | null;
+	runMode?: ProgramRunMode;
 	enabled?: boolean;
 }
 
@@ -266,6 +271,14 @@ function parseCron(cron: string, currentDate: Date): CronExpression {
 	}
 }
 
+export function validateRunMode(runMode: ProgramRunMode, target: ConversationTarget): void {
+	if (runMode === "fresh" && telegramAddressOf(target) !== null) {
+		throw new ProgramRuleError(
+			`fresh runs need an app target — "${target}" is a Telegram chat`,
+		);
+	}
+}
+
 function validateLateness(cron: string | null, minutes: number | null): void {
 	if (minutes !== null && (!Number.isSafeInteger(minutes) || minutes < 1)) {
 		throw new ProgramRuleError("maxLatenessMinutes must be a positive safe integer or null");
@@ -300,6 +313,7 @@ const programSchema = z.object({
 	mail_history_id: z.string().nullable(),
 	mail_revision: z.number().int().nonnegative(),
 	target: z.string().refine(validTarget),
+	run_mode: z.enum(["chat", "fresh"]),
 	chat_id: z.number(),
 	thread_id: z.number().nullable(),
 	enabled: z.number(),
@@ -347,6 +361,7 @@ function rowToProgram(row: unknown): Program {
 		mailHistoryId: parsed.mail_history_id,
 		mailRevision: parsed.mail_revision,
 		target: parsed.target,
+		runMode: parsed.run_mode,
 		chatId: telegram?.chatId ?? 0,
 		threadId: telegram?.threadId ?? null,
 		enabled: parsed.enabled === 1,
@@ -381,6 +396,7 @@ export function openPrograms(dbPath: string): ProgramsStore {
 			name TEXT NOT NULL,
 			charter TEXT NOT NULL,
 			kind TEXT NOT NULL DEFAULT 'custom',
+			run_mode TEXT NOT NULL DEFAULT 'chat',
 			cron TEXT,
 			max_lateness_minutes INTEGER,
 			hook_hash TEXT,
@@ -428,6 +444,10 @@ export function openPrograms(dbPath: string): ProgramsStore {
 			db.exec("ALTER TABLE programs ADD COLUMN last_skipped_at TEXT");
 			db.exec("ALTER TABLE programs ADD COLUMN last_skip_reason TEXT");
 		}
+		if (!progCols.has("run_mode")) {
+			db.exec("ALTER TABLE programs ADD COLUMN run_mode TEXT NOT NULL DEFAULT 'chat'");
+			db.exec("UPDATE programs SET run_mode = 'fresh' WHERE target LIKE 'app/%'");
+		}
 		const jobsTable = db
 			.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'jobs'")
 			.get();
@@ -456,10 +476,10 @@ export function openPrograms(dbPath: string): ProgramsStore {
 		`SELECT * FROM programs WHERE enabled = 1 AND cron IS NOT NULL AND next_run <= ? AND ${LIVE} ORDER BY next_run`,
 	);
 	const qInsert = db.query(`INSERT INTO programs
-		(name, charter, kind, cron, max_lateness_minutes, hook_hash, mail_filter, mail_history_id, target, chat_id, thread_id, enabled, created_at, last_run, next_run)
-		VALUES (?, ?, 'custom', ?, ?, ?, ?, NULL, ?, ?, ?, 1, ?, NULL, ?)`);
+		(name, charter, kind, run_mode, cron, max_lateness_minutes, hook_hash, mail_filter, mail_history_id, target, chat_id, thread_id, enabled, created_at, last_run, next_run)
+		VALUES (?, ?, 'custom', ?, ?, ?, ?, ?, NULL, ?, ?, ?, 1, ?, NULL, ?)`);
 	const qUpdate = db.query(
-		"UPDATE programs SET name = ?, charter = ?, cron = ?, max_lateness_minutes = ?, hook_hash = ?, mail_filter = ?, mail_history_id = ?, mail_revision = mail_revision + ?, enabled = ?, next_run = ? WHERE id = ?",
+		"UPDATE programs SET name = ?, charter = ?, cron = ?, max_lateness_minutes = ?, hook_hash = ?, mail_filter = ?, mail_history_id = ?, mail_revision = mail_revision + ?, enabled = ?, next_run = ?, run_mode = ? WHERE id = ?",
 	);
 	const qMark = db.query("UPDATE programs SET last_run = ?, next_run = ? WHERE id = ?");
 	const qAdvance = db.query("UPDATE programs SET next_run = ? WHERE id = ?");
@@ -496,7 +516,9 @@ export function openPrograms(dbPath: string): ProgramsStore {
 			patch.maxLatenessMinutes !== undefined ? patch.maxLatenessMinutes : before.maxLatenessMinutes;
 		const hookHash = patch.hookHash !== undefined ? patch.hookHash : before.hookHash;
 		const mailFilter = patch.mailFilter !== undefined ? patch.mailFilter : before.mailFilter;
+		const runMode = patch.runMode !== undefined ? patch.runMode : before.runMode;
 		requireTrigger(cron, hookHash, mailFilter);
+		validateRunMode(runMode, before.target);
 		// A stored lateness is inert once the cron is gone — removing a
 		// trigger must not trip on it. The requires-cron rule binds a
 		// write that SETS the field; the merged value is checked whenever
@@ -531,6 +553,7 @@ export function openPrograms(dbPath: string): ProgramsStore {
 			invalidated ? 1 : 0,
 			enabled ? 1 : 0,
 			next,
+			runMode,
 			id,
 		);
 		return rowToProgram(qGet.get(id));
@@ -563,6 +586,7 @@ export function openPrograms(dbPath: string): ProgramsStore {
 				maxLatenessMinutes = null,
 				hookHash = null,
 				mailFilter = null,
+				runMode = "chat",
 				address,
 			},
 			now = new Date(),
@@ -573,11 +597,13 @@ export function openPrograms(dbPath: string): ProgramsStore {
 			if (!validTarget(destination)) {
 				throw new ProgramRuleError(`invalid program destination "${destination}"`);
 			}
+			validateRunMode(runMode, destination);
 			const telegram = telegramAddressOf(destination);
 			const next = cron === null ? null : nextFire(cron, now).toISOString();
 			const res = qInsert.run(
 				name,
 				charter,
+				runMode,
 				cron,
 				maxLatenessMinutes,
 				hookHash,
@@ -596,16 +622,19 @@ export function openPrograms(dbPath: string): ProgramsStore {
 	};
 	const proposals = openProgramProposals(db, {
 		core,
-		validateCreate(draft: ProgramDraft) {
+		validateCreate(draft: ProgramDraft, target: ConversationTarget) {
 			requireTrigger(draft.cron, draft.hook ? "proposed" : null, draft.mailFilter);
 			validateLateness(draft.cron, draft.maxLatenessMinutes);
+			validateRunMode(draft.runMode, target);
 			if (draft.cron !== null) nextFire(draft.cron, new Date());
 		},
 		validateUpdate(current: Program, patch: ProgramPatchRequest) {
 			const cron = patch.cron !== undefined ? patch.cron : current.cron;
 			const hook = patch.hook === true || current.hookHash !== null;
 			const mailFilter = patch.mailFilter !== undefined ? patch.mailFilter : current.mailFilter;
+			const runMode = patch.runMode !== undefined ? patch.runMode : current.runMode;
 			requireTrigger(cron, hook ? "proposed" : null, mailFilter);
+			validateRunMode(runMode, current.target);
 			// Same inert-lateness rule as update(): only a patch that sets
 			// the field must still have a cron.
 			if (patch.maxLatenessMinutes !== undefined) validateLateness(cron, patch.maxLatenessMinutes);

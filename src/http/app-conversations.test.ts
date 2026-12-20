@@ -210,6 +210,39 @@ describe("app conversations", () => {
 		}
 	});
 
+	test("a program run chat is hidden from the list but still fetchable by id", async () => {
+		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const visible = store.resolve(appAddress("visible"), "/w");
+			const runChat = store.resolve(appAddress("run-chat"), "/w");
+			store.setMeta(runChat.id, { title: "fantasy check · 2026-12-20T09:00", titleImplicit: false });
+			store.append(runChat.id, [
+				{ id: "m1", role: "assistant", parts: [{ type: "text", text: "run reply" }] },
+			]);
+			store.db.run("UPDATE conversations SET program_run_id = ? WHERE id = ?", [7, runChat.id]);
+			const list = (await (await call("/api/app/conversations")).json()) as {
+				conversations: { id: string }[];
+			};
+			expect(list.conversations.map((c) => c.id)).toEqual([visible.id]);
+			const item = await call("/api/app/conversations/run-chat");
+			expect(item.status).toBe(200);
+			expect(await item.json()).toEqual({
+				id: runChat.id,
+				title: "fantasy check · 2026-12-20T09:00",
+			});
+			expect((await call("/api/app/conversations/unknown-chat")).status).toBe(404);
+			const messages = await call("/api/app/conversations/run-chat/messages");
+			expect(messages.status).toBe(200);
+			const body = (await messages.json()) as {
+				messages: { parts: { type: string; text?: string }[] }[];
+			};
+			expect(body.messages).toHaveLength(1);
+			expect(body.messages[0]?.parts[0]?.text).toBe("run reply");
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("read route clears an unread reply, is idempotent, and validates the request", async () => {
 		const { http, call, store, configRef } = setup({ token: APP_TOKEN_NAME });
 		try {

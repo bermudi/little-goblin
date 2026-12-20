@@ -30,6 +30,8 @@ describe("program runs", () => {
 				status: "starting",
 				outcome: null,
 				reason: null,
+				conversationId: null,
+				message: null,
 			});
 			expect(runs.latest(8)).toBeNull();
 		} finally {
@@ -54,6 +56,8 @@ describe("program runs", () => {
 				status: "submitted",
 				outcome: null,
 				reason: null,
+				conversationId: null,
+				message: null,
 			});
 			expect(db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM program_runs").get()?.n).toBe(1);
 		} finally {
@@ -105,6 +109,8 @@ describe("program runs", () => {
 					status: outcome,
 					outcome: null,
 					reason: null,
+					conversationId: null,
+					message: null,
 				});
 			}
 		} finally {
@@ -138,6 +144,8 @@ describe("program runs", () => {
 					status: outcome,
 					outcome: null,
 					reason: null,
+					conversationId: null,
+					message: null,
 				});
 			}
 			const submittedId = runs.start(7, new Date(SCHEDULED.getTime() + 600_000), STARTED);
@@ -238,7 +246,11 @@ describe("program runs", () => {
 						"SELECT run_id, problem FROM program_run_alerts ORDER BY run_id",
 					)
 					.all();
+			db.exec("CREATE TABLE conversations (id TEXT PRIMARY KEY, program_run_id INTEGER)");
+			db.run("INSERT INTO conversations (id) VALUES ('app/run-chat')");
 			const id = runs.start(7, SCHEDULED, STARTED);
+			runs.attachConversation(id, "app/run-chat");
+			expect(runs.report(id, "done", "checked", STARTED, "All clear")).toBe(true);
 			runs.finish(id, "submitted", STARTED);
 			expect(runs.interruptPending(new Date(STARTED.getTime() + 1_000))).toBe(1);
 			expect(alerts()).toEqual([{ run_id: id, problem: "interrupted" }]);
@@ -252,6 +264,8 @@ describe("program runs", () => {
 				status: "starting",
 				outcome: null,
 				reason: null,
+				conversationId: "app/run-chat",
+				message: null,
 			});
 			const reportedAt = new Date(STARTED.getTime() + 3_000);
 			expect(runs.report(id, "blocked", "Missing access", reportedAt)).toBe(true);
@@ -335,6 +349,8 @@ describe("program runs", () => {
 				status: "interrupted",
 				outcome: null,
 				reason: null,
+				conversationId: null,
+				message: null,
 			});
 		} finally {
 			second.close();
@@ -374,6 +390,8 @@ describe("program runs", () => {
 					status: index % 2 === 1 ? "submitted" : "starting",
 					outcome,
 					reason: `why ${outcome}`,
+					conversationId: null,
+					message: null,
 				});
 			}
 			const finished = runs.start(7, new Date(SCHEDULED.getTime() + 600_000), STARTED);
@@ -388,6 +406,8 @@ describe("program runs", () => {
 				status: "turn_completed",
 				outcome: "done",
 				reason: null,
+				conversationId: null,
+				message: null,
 			});
 		} finally {
 			db.close();
@@ -412,6 +432,8 @@ describe("program runs", () => {
 				status: "starting",
 				outcome: null,
 				reason: null,
+				conversationId: null,
+				message: null,
 			});
 			db.run("UPDATE programs SET enabled = 1 WHERE id = 7");
 			expect(runs.report(id, "blocked", "waiting", at)).toBe(true);
@@ -437,6 +459,8 @@ describe("program runs", () => {
 				status: "turn_completed",
 				outcome: null,
 				reason: null,
+				conversationId: null,
+				message: null,
 			});
 		} finally {
 			db.close();
@@ -471,6 +495,8 @@ describe("program runs", () => {
 				status: "submitted",
 				outcome: null,
 				reason: null,
+				conversationId: null,
+				message: null,
 			});
 			const at = new Date(STARTED.getTime() + 60_000);
 			expect(runs.report(1, "needs_operator", "approve", at)).toBe(true);
@@ -482,6 +508,8 @@ describe("program runs", () => {
 				status: "submitted",
 				outcome: "needs_operator",
 				reason: "approve",
+				conversationId: null,
+				message: null,
 			});
 			createProgramRuns(db);
 			expect(runs.get(1)?.outcome).toBe("needs_operator");
@@ -523,6 +551,8 @@ describe("program runs", () => {
 				status: "starting",
 				outcome: null,
 				reason: null,
+				conversationId: null,
+				message: null,
 			});
 			first.run("UPDATE programs SET enabled = 1 WHERE id = 7");
 			const raced = runs.start(7, new Date(SCHEDULED.getTime() + 60_000), STARTED);

@@ -307,6 +307,7 @@ test("a program approval shows its changes open and approves from the card", asy
 						maxLatenessMinutes: 60,
 						hook: false,
 						mailFilter: null,
+						runMode: "chat",
 					},
 					changes: [
 						{

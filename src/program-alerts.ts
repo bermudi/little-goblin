@@ -10,6 +10,7 @@ const problemSchema = z.enum([
 	"blocked",
 	"needs_operator",
 	"unconfirmed",
+	"message",
 ]);
 
 const descriptions: Record<z.infer<typeof problemSchema>, string> = {
@@ -20,6 +21,7 @@ const descriptions: Record<z.infer<typeof problemSchema>, string> = {
 	blocked: "reported a blocker",
 	needs_operator: "needs your help",
 	unconfirmed: "finished without confirming the task",
+	message: "says",
 };
 
 const alertSchema = z.object({
@@ -28,6 +30,8 @@ const alertSchema = z.object({
 	scheduled_for: z.iso.datetime(),
 	outcome: z.enum(["done", "no_change", "blocked", "needs_operator"]).nullable(),
 	problem: problemSchema,
+	message: z.string().nullable(),
+	conversation_id: z.string().nullable(),
 });
 
 export function installProgramAlerts(db: Database): void {
@@ -42,11 +46,16 @@ export function installProgramAlerts(db: Database): void {
 	AFTER UPDATE OF status ON program_runs
 	WHEN OLD.status IN ('starting', 'submitted')
 	AND (NEW.status IN ('submit_failed', 'skipped_late', 'turn_failed', 'interrupted')
-		OR (NEW.status = 'turn_completed' AND COALESCE(NEW.outcome, 'unconfirmed') NOT IN ('done', 'no_change')))
+		OR (NEW.status = 'turn_completed' AND COALESCE(NEW.outcome, 'unconfirmed') NOT IN ('done', 'no_change'))
+		OR (NEW.status = 'turn_completed' AND NEW.message IS NOT NULL AND NEW.conversation_id IS NOT NULL AND NEW.outcome IN ('done', 'no_change')))
 	BEGIN
 		INSERT OR REPLACE INTO program_run_alerts (run_id, program_id, scheduled_for, problem)
 		VALUES (NEW.id, NEW.program_id, NEW.scheduled_for,
-			CASE WHEN NEW.status = 'turn_completed' THEN COALESCE(NEW.outcome, 'unconfirmed') ELSE NEW.status END);
+			CASE
+				WHEN NEW.status = 'turn_completed' AND NEW.message IS NOT NULL AND NEW.conversation_id IS NOT NULL AND NEW.outcome IN ('done', 'no_change') THEN 'message'
+				WHEN NEW.status = 'turn_completed' THEN COALESCE(NEW.outcome, 'unconfirmed')
+				ELSE NEW.status
+			END);
 	END;
 	DROP TRIGGER IF EXISTS program_run_reopen_clears_alert;
 	CREATE TRIGGER program_run_reopen_clears_alert
@@ -62,7 +71,7 @@ export function flushProgramAlerts(db: Database, notify: (text: string) => void)
 		"SELECT run_id FROM program_run_alerts ORDER BY run_id LIMIT 25",
 	);
 	const detail = db.query<unknown, [number]>(
-		`SELECT a.*, r.outcome FROM program_run_alerts a
+		`SELECT a.*, r.outcome, r.message, r.conversation_id FROM program_run_alerts a
 		 LEFT JOIN program_runs r ON r.id = a.run_id WHERE a.run_id = ?`,
 	);
 	const acknowledge = db.query("DELETE FROM program_run_alerts WHERE run_id = ?");
@@ -74,9 +83,13 @@ export function flushProgramAlerts(db: Database, notify: (text: string) => void)
 			log.error("invalid scheduled alert", parsed.error, { runId: id });
 			notify(`Scheduled run #${id} has an unreadable result. Check Programs for details.`);
 		} else {
-			const { problem, program_id, scheduled_for, outcome } = parsed.data;
-			const prior = outcome && outcome !== problem ? ` after reporting ${outcome.replaceAll("_", " ")}` : "";
-			notify(`Program #${program_id} ${descriptions[problem]}${prior} (scheduled for ${scheduled_for}). Check Programs for details.`);
+			const { problem, program_id, scheduled_for, outcome, message, conversation_id } = parsed.data;
+			const prior =
+				problem !== "message" && outcome && outcome !== problem
+					? ` after reporting ${outcome.replaceAll("_", " ")}`
+					: "";
+			const said = message === null || conversation_id === null ? "" : `: ${message}`;
+			notify(`Program #${program_id} ${descriptions[problem]}${prior}${said} (scheduled for ${scheduled_for}). Check Programs for details.`);
 		}
 		acknowledge.run(id);
 	});

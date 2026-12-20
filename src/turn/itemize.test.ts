@@ -23,6 +23,7 @@ const conv = {
 	projectId: null,
 	parentId: null,
 	agentType: null,
+	programRunId: null,
 	persona: "personal" as const,
 	archivedAt: null,
 	pinnedAt: null,

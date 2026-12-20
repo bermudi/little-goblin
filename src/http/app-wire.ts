@@ -94,6 +94,11 @@ export interface AppConversationCreate {
 	createdAt: string;
 }
 
+export interface AppConversationItem {
+	id: string;
+	title: string | null;
+}
+
 // A branch is a fresh app conversation copied through one durable
 // message — the same shape create returns, so the client navigates with
 // one code path.
@@ -560,6 +565,7 @@ export interface AppProgramCandidate {
 	maxLatenessMinutes: number | null;
 	hook: boolean;
 	mailFilter: string | null;
+	runMode: "chat" | "fresh";
 }
 
 /** One field an update proposal changes. `lines` is a line diff (unchanged

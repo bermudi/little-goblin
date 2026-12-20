@@ -470,6 +470,9 @@ function CandidateFacts({ candidate, serverTimeZone = "" }: { candidate: Candida
 			)}
 			{candidate.hook && <span>webhook</span>}
 			{candidate.mailFilter !== null && <span>mail {candidate.mailFilter}</span>}
+			<span>
+				Runs in: {candidate.runMode === "fresh" ? "Fresh chat each run" : "This chat"}
+			</span>
 		</>
 	);
 }

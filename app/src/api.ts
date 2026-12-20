@@ -40,6 +40,7 @@ import type {
 	AppConversationBranch,
 	AppConversationCreate,
 	AppConversationCreateRequest,
+	AppConversationItem,
 	AppConversationList,
 	AppConversationMemoryResponse,
 	AppConversationMemoryView,
@@ -166,6 +167,11 @@ function errorDetail(body: unknown, fallback: string): string {
 	const parsed = errorBodySchema.safeParse(body);
 	return parsed.success && parsed.data.error !== undefined ? parsed.data.error : fallback;
 }
+
+const appConversationItemSchema = z.object({
+	id: z.string(),
+	title: z.string().nullable(),
+});
 
 export const appNoteSchema = z
 	.looseObject({
@@ -335,6 +341,10 @@ async function request<T>(
 
 export function listConversations(token: string | null): Promise<AppConversationList> {
 	return request(token, "/api/app/conversations");
+}
+
+export function getConversation(token: string | null, id: string): Promise<AppConversationItem> {
+	return request(token, `/api/app/conversations/${seg(id)}`, undefined, appConversationItemSchema);
 }
 
 export function requestBot(token: string | null, id: string, text: string): Promise<AppChatResponse> {
@@ -1279,6 +1289,7 @@ export function updateProgram(
 		cron?: string | null;
 		maxLatenessMinutes?: number | null;
 		mailFilter?: string | null;
+		runMode?: "chat" | "fresh";
 	},
 ): Promise<AppProgramMutationResponse> {
 	return request(token, `/api/app/programs/${id}`, {

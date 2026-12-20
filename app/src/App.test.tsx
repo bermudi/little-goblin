@@ -3059,6 +3059,15 @@ describe("app notes and chat navigation", () => {
 						: Promise.resolve(jsonResponse({ hits: script?.hits ?? [] }));
 				return script?.hold !== undefined ? script.hold.then(reply) : reply();
 			}
+			const conversationItem = /^\/api\/app\/conversations\/([^/]+)$/.exec(url);
+			if (conversationItem !== null && method === "GET") {
+				const id = `app/${decodeURIComponent(conversationItem[1]!)}`;
+				const listed =
+					convs.find((item) => item.id === id) ?? rollingRows.find((item) => item.id === id);
+				if (listed !== undefined)
+					return Promise.resolve(jsonResponse({ id: listed.id, title: listed.title }));
+				return Promise.resolve(jsonResponse({ error: "no such conversation" }, 404));
+			}
 			const conversationPatch = /^\/api\/app\/conversations\/([^/]+)$/.exec(url);
 			if (conversationPatch !== null && method === "PATCH") {
 				posts.push({ url, body });

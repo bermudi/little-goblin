@@ -33,6 +33,7 @@ export interface Row {
 	// and the agent-type mark — non-null agent_type = child conversation.
 	parent_conversation_id: string | null;
 	agent_type: string | null;
+	program_run_id: number | null;
 }
 
 // The causal key the events_causal index is keyed on (the DDL lives in
@@ -356,7 +357,7 @@ export function prepareConversationQueries(db: Database) {
 				ORDER BY e.seq DESC LIMIT 1) AS last_event_id,
 			${NEW_REPLY_SEQ_SQL} AS new_reply
 			FROM conversations
-			WHERE id LIKE 'app/%' AND NOT EXISTS (
+			WHERE id LIKE 'app/%' AND program_run_id IS NULL AND NOT EXISTS (
 				SELECT 1 FROM app_rolls WHERE app_rolls.conversation_id = conversations.id
 			) ORDER BY created_at, rowid`,
 	);

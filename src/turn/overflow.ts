@@ -144,7 +144,10 @@ export function transportFailureCode(err: unknown): string | null {
 	return null;
 }
 
+const TRANSPORT_TEXT = /^The model connection dropped \([^)]*\)\. Check what finished before retrying\.$/;
+
 export function transportFailureText(err: unknown): string | null {
+	if (err instanceof Error && TRANSPORT_TEXT.test(err.message)) return err.message;
 	const code = transportFailureCode(err);
 	if (code === null) return null;
 	return `The model connection dropped (${code}). Check what finished before retrying.`;

@@ -9,6 +9,7 @@
 // archive (never reactivate) and the table drops either way. One
 // transaction, a re-run a no-op.
 
+import { createProgramRuns } from "./program-runs.ts";
 import { Database } from "bun:sqlite";
 import type { CronExpression} from "cron-parser";
 import { CronExpressionParser } from "cron-parser";
@@ -92,6 +93,7 @@ export interface ProgramPatch {
 }
 
 export interface ProgramsStore {
+	runs: ReturnType<typeof createProgramRuns>;
 	create(input: CreateProgram, now?: Date): Program;
 	update(id: number, patch: ProgramPatch, now?: Date): Program | null;
 	remove(id: number): boolean;
@@ -611,6 +613,7 @@ export function openPrograms(dbPath: string): ProgramsStore {
 	});
 
 	return {
+		runs: createProgramRuns(db),
 		create: core.create,
 		update: core.update,
 		remove(id) {

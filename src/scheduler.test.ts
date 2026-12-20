@@ -346,6 +346,7 @@ describe("scheduler", () => {
 		expect(h.submitted).toHaveLength(0);
 		const after = h.deps.programs.get(program.id)!;
 		expect(after.lastRun).toBeNull();
+		expect(h.deps.programs.runs.latest(program.id)?.status).toBe("skipped_late");
 		expect(new Date(after.nextRun!).getTime()).toBeGreaterThan(scanAt.getTime());
 		expect(h.deps.programs.due(scanAt)).toEqual([]);
 		// The skip is stamped on the row so the Programs page can show it.
@@ -765,6 +766,7 @@ describe("scheduler", () => {
 		// Marked ran — not due again this minute.
 		expect(h.deps.programs.due(new Date()).map((j) => j.id)).not.toContain(job.id);
 		await closeSinks(h);
+		expect(h.deps.programs.runs.latest(job.id)?.status).toBe("turn_completed");
 	});
 
 	test("nothing due → nothing fires", () => {
@@ -807,6 +809,7 @@ describe("scheduler", () => {
 		);
 		const s = startScheduler(h.deps); // boot scan: submit throws
 		s.stop();
+		expect(h.deps.programs.runs.latest(job.id)?.status).toBe("submit_failed");
 		await waitUntil(
 			() => h.apiCalls.some((c) => c.method === "sendMessage" && c.text?.includes("queue closed")),
 			"queue-closed notice lands",
@@ -1380,6 +1383,28 @@ describe("schedule fire retry ladder", () => {
 		return captured.map((l) => JSON.parse(l) as Record<string, unknown>);
 	}
 
+	test("a deleted app destination cannot count as a submitted schedule", () => {
+		const h = harness();
+		const program = h.deps.programs.create({
+			name: "gone",
+			cron: "* * * * *",
+			charter: "check",
+			address: { target: "app/missing" },
+		}, new Date(Date.now() - 300_000));
+		fireScheduled(h.deps, program, new Date());
+		expect(h.submitted).toHaveLength(0);
+		expect(h.deps.programs.runs.latest(program.id)?.status).toBe("submit_failed");
+	});
+
+	test("a forced completion is an interrupted schedule", async () => {
+		const h = harness();
+		const program = ladderProgram(h);
+		fireScheduled(h.deps, program, new Date());
+		expect(h.deps.programs.runs.latest(program.id)?.status).toBe("submitted");
+		await h.submitted[0]!.sink.onDone({ kind: "completed", forced: "watchdog" });
+		expect(h.deps.programs.runs.latest(program.id)?.status).toBe("interrupted");
+	});
+
 	test("a transient zero-call failure re-fires on the ordinary path, cursor untouched", async () => {
 		const h = harness();
 		// Real clock — the program's nextRun is derived from Date.now(),
@@ -1411,6 +1436,7 @@ describe("schedule fire retry ladder", () => {
 				reason: "fetch failed",
 			});
 			await h.submitted[1]!.sink.onDone({ kind: "completed" });
+			expect(h.deps.programs.runs.latest(program.id)?.status).toBe("turn_completed");
 		} finally {
 			release();
 		}
@@ -1429,6 +1455,7 @@ describe("schedule fire retry ladder", () => {
 			await waitUntil(() => h.submitted.length >= 3, "submit #3 lands");
 			expect(h.submitted).toHaveLength(3);
 			await h.submitted[2]!.sink.onDone(transientDone);
+			expect(h.deps.programs.runs.latest(program.id)?.status).toBe("turn_failed");
 			await Bun.sleep(10); // negative window: 5× the 2ms retry delay — no 4th submit may land
 			expect(h.submitted).toHaveLength(3);
 			const exhausted = lines(captured).filter((l) => l.msg === "schedule fire retries exhausted");
@@ -1627,6 +1654,7 @@ describe("schedule fire retry ladder", () => {
 			fireScheduled(h.deps, program, new Date(), { retryDelaysMs: DELAYS });
 			await h.submitted[0]!.sink.onDone(transientDone);
 			s.stop();
+			expect(h.deps.programs.runs.latest(program.id)?.status).toBe("interrupted");
 			await Bun.sleep(10); // negative window: 5× the 2ms retry delay — no retry may land
 			expect(h.submitted).toHaveLength(1);
 		} finally {

@@ -361,6 +361,15 @@ describe("program tool", () => {
 			cron: "0 9 * * *",
 			address: { chatId: -100, threadId: 7 },
 		});
+		const now = new Date();
+		const earlier = new Date(now.getTime() - 86_400_000);
+		const previous = programs.runs.start(seeded.id, earlier, earlier);
+		const run = programs.runs.start(seeded.id, now, now);
+		programs.runs.finish(run, "turn_completed", now);
+		programs.runs.finish(previous, "turn_failed", now);
+		expect(await exec(tool, { action: "list", id: seeded.id })).toMatchObject({
+			scheduled_executions: [{ status: "turn_completed" }, { status: "turn_failed" }],
+		});
 		const staged = (await exec(tool, {
 			action: "create",
 			name: "pending one",
@@ -372,6 +381,13 @@ describe("program tool", () => {
 			proposals: Array<{ id: number; name?: string; state: string }>;
 		};
 		expect(listed.programs.map((p) => p.id)).toEqual([seeded.id]);
+		expect(listed.programs[0]).toMatchObject({
+			last_scheduled_execution: {
+				status: "turn_completed",
+				task_outcome: "unconfirmed",
+				scheduled_for: now.toISOString(),
+			},
+		});
 		expect(listed.proposals.map((p) => p.id)).toEqual([staged.proposal.id]);
 		// Decided proposals leave the pending list.
 		grant(programs, staged.proposal);

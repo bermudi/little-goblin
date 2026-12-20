@@ -250,6 +250,8 @@ async function boot() {
 	for (const id of store.listAppConversationIds()) store.initializeAppSettings(id, config);
 	const programs = openPrograms(paths.db());
 	programs.rePinDmTopics();
+	const interruptedRuns = programs.runs.interruptPending(new Date());
+	if (interruptedRuns > 0) log.warn("scheduled executions interrupted at restart", { count: interruptedRuns });
 	// The outbox opens unconditionally — drafts stay readable and
 	// cancellable without the mail block; only the clients gate on it.
 	const outbox = openOutbox(paths.db());

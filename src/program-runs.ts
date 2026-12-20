@@ -1,0 +1,124 @@
+import type { Database } from "bun:sqlite";
+import { z } from "zod";
+
+export const PROGRAM_RUNS_KEPT = 100;
+
+const statuses = [
+	"starting",
+	"submitted",
+	"submit_failed",
+	"skipped_late",
+	"turn_completed",
+	"turn_failed",
+	"interrupted",
+] as const;
+
+export type ProgramRunStatus = (typeof statuses)[number];
+export type ProgramRunFinishStatus = Exclude<ProgramRunStatus, "starting">;
+
+export interface ProgramRun {
+	id: number;
+	scheduledFor: string;
+	startedAt: string;
+	updatedAt: string;
+	status: ProgramRunStatus;
+}
+
+export interface ProgramRuns {
+	interruptPending(now: Date): number;
+	start(programId: number, scheduledFor: Date, now: Date): number;
+	finish(id: number, status: ProgramRunFinishStatus, now: Date): void;
+	recent(programId: number): ProgramRun[];
+	latest(programId: number): ProgramRun | null;
+}
+
+const rowSchema = z.object({
+	id: z.number(),
+	scheduled_for: z.string(),
+	started_at: z.string(),
+	updated_at: z.string(),
+	status: z.enum(statuses),
+});
+
+function parseRun(row: unknown): ProgramRun {
+	const r = rowSchema.parse(row);
+	return {
+		id: r.id,
+		scheduledFor: r.scheduled_for,
+		startedAt: r.started_at,
+		updatedAt: r.updated_at,
+		status: r.status,
+	};
+}
+
+export function createProgramRuns(db: Database): ProgramRuns {
+	db.run(`CREATE TABLE IF NOT EXISTS program_runs (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		program_id INTEGER NOT NULL,
+		scheduled_for TEXT NOT NULL,
+		started_at TEXT NOT NULL,
+		updated_at TEXT NOT NULL,
+		status TEXT NOT NULL CHECK (status IN (${statuses.map((s) => `'${s}'`).join(", ")})),
+		UNIQUE (program_id, scheduled_for)
+	)`);
+	const insert = db.query<{ id: number }, [number, string, string]>(
+		`INSERT INTO program_runs (program_id, scheduled_for, started_at, updated_at, status)
+		 VALUES (?1, ?2, ?3, ?3, 'starting')
+		 ON CONFLICT(program_id, scheduled_for) DO NOTHING
+		 RETURNING id`,
+	);
+	const existing = db.query<{ id: number }, [number, string]>(
+		"SELECT id FROM program_runs WHERE program_id = ? AND scheduled_for = ?",
+	);
+	const prune = db.query<null, [number, number]>(
+		`DELETE FROM program_runs
+		 WHERE program_id = ?1
+		   AND id NOT IN (
+		       SELECT id FROM program_runs WHERE program_id = ?1 ORDER BY id DESC LIMIT ?2
+		   )`,
+	);
+	const finishRow = db.query<null, [ProgramRunFinishStatus, string, number]>(
+		`UPDATE program_runs
+		 SET status = ?1, updated_at = ?2
+		 WHERE id = ?3
+		   AND status IN ('starting', 'submitted')
+		   AND (?1 <> 'submitted' OR status = 'starting')`,
+	);
+	const recentRows = db.query<unknown, [number, number]>(
+		`SELECT id, scheduled_for, started_at, updated_at, status
+		 FROM program_runs
+		 WHERE program_id = ?
+		 ORDER BY scheduled_for DESC
+		 LIMIT ?`,
+	);
+	return {
+		interruptPending(now) {
+			return db.query(
+				"UPDATE program_runs SET status = 'interrupted', updated_at = ? WHERE status IN ('starting', 'submitted')",
+			).run(now.toISOString()).changes;
+		},
+		start(programId, scheduledFor, now) {
+			return db.transaction(() => {
+				const scheduled = scheduledFor.toISOString();
+				const inserted = insert.get(programId, scheduled, now.toISOString());
+				if (inserted !== null) {
+					prune.run(programId, PROGRAM_RUNS_KEPT);
+					return inserted.id;
+				}
+				const found = existing.get(programId, scheduled);
+				if (found === null) throw new Error("program run missing after conflict");
+				return found.id;
+			}).immediate();
+		},
+		finish(id, status, now) {
+			finishRow.run(status, now.toISOString(), id);
+		},
+		recent(programId) {
+			return recentRows.all(programId, PROGRAM_RUNS_KEPT).map(parseRun);
+		},
+		latest(programId) {
+			const row = recentRows.get(programId, 1);
+			return row === null ? null : parseRun(row);
+		},
+	};
+}

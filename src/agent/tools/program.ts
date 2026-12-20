@@ -11,7 +11,18 @@ import {
 	type ProgramStaged,
 } from "../../program-ops.ts";
 import { appConversationOf } from "../../targets.ts";
+import type { ProgramRun } from "../../program-runs.ts";
 import type { Program, ProgramsStore } from "../../programs.ts";
+
+function executionView(run: ProgramRun) {
+	return {
+		scheduled_for: run.scheduledFor,
+		started_at: run.startedAt,
+		updated_at: run.updatedAt,
+		status: run.status,
+		task_outcome: "unconfirmed",
+	};
+}
 
 function programView(program: Program): Record<string, unknown> {
 	return {
@@ -82,7 +93,7 @@ export function makePrivateSender(
 	};
 }
 
-const listSchema = z.object({ action: z.literal("list") });
+const listSchema = z.object({ action: z.literal("list"), id: z.number().int().positive().optional() });
 const createSchema = z.object({
 	action: z.literal("create"),
 	name: z.string().min(1).max(100),
@@ -159,7 +170,7 @@ export const programTool = (deps: ProgramToolDeps) => {
 	});
 	return defineTool({
 		description:
-			"Manage programs — a program is standing authority for one concern. Its charter says what it owns: scope, what needs the operator's OK, when to escalate, what not to do, and the steps — write that, not a one-line instruction. A cron is 5 fields (minute hour day month weekday) in server local time; translate the operator's wording into cron yourself (e.g. \"weekdays 8:30\" → \"30 8 * * 1-5\") and confirm the cron with them if ambiguous. Optional maxLatenessMinutes limits how late a scheduled fire may run; omitted means unlimited (fire once on wake). On update, null clears the limit. A late catch-up coalesces missed occurrences into at most one fire based on the latest missed occurrence. The 'hook' action gives a program a secret URL that external services POST to wake it — the URL is sent to the operator privately and never appears in you. A mail filter (Gmail query syntax, e.g. from:bank is:important) wakes the program when new matching mail arrives. Grant-shaped changes are proposals, never self-grants: 'create', any charter text change, adding a trigger kind (a cron where none existed, a new or changed mail filter, a hook on a program that lacks one) all stage a pending proposal the operator approves on the originating approval surface — the request activates only on their decision. Rescheduling an existing cron, renaming, lateness edits, toggling, deleting, removing a trigger and rotating an existing hook apply directly. 'review' re-posts a pending proposal's approval after a delivery failure.",
+			"Manage programs. List with an id for scheduled execution history. A completed turn does not verify task success. A program is standing authority for one concern. Its charter says what it owns: scope, what needs the operator's OK, when to escalate, what not to do, and the steps — write that, not a one-line instruction. A cron is 5 fields (minute hour day month weekday) in server local time; translate the operator's wording into cron yourself (e.g. \"weekdays 8:30\" → \"30 8 * * 1-5\") and confirm the cron with them if ambiguous. Optional maxLatenessMinutes limits how late a scheduled fire may run; omitted means unlimited (fire once on wake). On update, null clears the limit. A late catch-up coalesces missed occurrences into at most one fire based on the latest missed occurrence. The 'hook' action gives a program a secret URL that external services POST to wake it — the URL is sent to the operator privately and never appears in you. A mail filter (Gmail query syntax, e.g. from:bank is:important) wakes the program when new matching mail arrives. Grant-shaped changes are proposals, never self-grants: 'create', any charter text change, adding a trigger kind (a cron where none existed, a new or changed mail filter, a hook on a program that lacks one) all stage a pending proposal the operator approves on the originating approval surface — the request activates only on their decision. Rescheduling an existing cron, renaming, lateness edits, toggling, deleting, removing a trigger and rotating an existing hook apply directly. 'review' re-posts a pending proposal's approval after a delivery failure.",
 		input: programInputSchema,
 		policyContext: (raw) => {
 			const parsed = actionSchema.safeParse(raw);
@@ -203,8 +214,23 @@ export const programTool = (deps: ProgramToolDeps) => {
 			const signal = options?.abortSignal;
 			switch (input.action) {
 				case "list":
+					if (input.id !== undefined) {
+						const program = deps.programs.get(input.id);
+						if (program === null) return { error: "program not found" };
+						return {
+							program: programView(program),
+							scheduled_executions: deps.programs.runs.recent(program.id).map(executionView),
+						};
+					}
 					return {
-						programs: deps.programs.list().map(programView),
+						programs: deps.programs.list().map((program) => {
+							const run = deps.programs.runs.latest(program.id);
+							if (run === null) return programView(program);
+							return {
+								...programView(program),
+								last_scheduled_execution: executionView(run),
+							};
+						}),
 						proposals: deps.programs.proposals.pending().map(proposalView),
 					};
 				case "create": {

@@ -48,7 +48,7 @@ export function installProgramAlerts(db: Database): void {
 		OR (NEW.status = 'turn_completed' AND COALESCE(NEW.outcome, 'unconfirmed') NOT IN ('done', 'no_change'))
 		OR (NEW.status = 'turn_completed' AND NEW.message IS NOT NULL AND NEW.conversation_id IS NOT NULL AND NEW.outcome IN ('done', 'no_change')))
 	BEGIN
-		INSERT INTO program_run_alerts (run_id, program_id, scheduled_for, problem)
+		INSERT OR REPLACE INTO program_run_alerts (run_id, program_id, scheduled_for, problem)
 		VALUES (NEW.id, NEW.program_id, NEW.scheduled_for,
 			CASE
 				WHEN NEW.status = 'turn_completed' AND NEW.message IS NOT NULL AND NEW.conversation_id IS NOT NULL AND NEW.outcome IN ('done', 'no_change') THEN 'message'

@@ -116,12 +116,18 @@ export function createProgramRuns(db: Database): ProgramRuns {
 		 ON CONFLICT(program_id, scheduled_for) DO NOTHING
 		 RETURNING id`,
 	);
-	const existing = db.query<{ id: number }, [number, string]>(
-		"SELECT id FROM program_runs WHERE program_id = ? AND scheduled_for = ?",
+	const existing = db.query<{ id: number; status: string }, [number, string]>(
+		"SELECT id, status FROM program_runs WHERE program_id = ? AND scheduled_for = ?",
+	);
+	const reopen = db.query<null, [string, number]>(
+		`UPDATE program_runs
+		 SET status = 'starting', outcome = NULL, reason = NULL, started_at = ?1, updated_at = ?1
+		 WHERE id = ?2`,
 	);
 	const prune = db.query<null, [number, number]>(
 		`DELETE FROM program_runs
 		 WHERE program_id = ?1
+		   AND status NOT IN ('starting', 'submitted')
 		   AND id NOT IN (
 		       SELECT id FROM program_runs WHERE program_id = ?1 ORDER BY id DESC LIMIT ?2
 		   )`,
@@ -189,6 +195,8 @@ export function createProgramRuns(db: Database): ProgramRuns {
 				}
 				const found = existing.get(programId, scheduled);
 				if (found === null) throw new Error("program run missing after conflict");
+				if (found.status === "starting" || found.status === "submitted") return found.id;
+				reopen.run(now.toISOString(), found.id);
 				return found.id;
 			}).immediate();
 		},

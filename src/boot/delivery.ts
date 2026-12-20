@@ -12,6 +12,7 @@ import { isHandoverCard } from "../handover-message.ts";
 import type { ProgramsStore } from "../programs.ts";
 import type { Runtime } from "../runtime.ts";
 import type { SchedulerDeps } from "../scheduler.ts";
+import type { SourceStore } from "../sources.ts";
 import type { System1Client } from "../system1.ts";
 import { openPings } from "../tg/pings.ts";
 import { makeWakeDeps } from '../tg/wake.ts';
@@ -35,6 +36,7 @@ export interface DeliveryDeps {
 	 *  unscored absent) the watcher-event scorer on the firing deps. */
 	gate: System1Client | null;
 	programs: ProgramsStore;
+	sources?: SourceStore;
 }
 
 /** The wake path once its dispatcher is built. */
@@ -96,6 +98,7 @@ export function wireDelivery(deps: DeliveryDeps): Delivery {
 	// would snapshot delivery/bell before the telegram attach lands.
 	const firingDeps: SchedulerDeps = Object.assign(wakeDeps, {
 		programs: deps.programs,
+		...(deps.sources === undefined ? {} : { sources: deps.sources }),
 		// The System One gate doubles as the watcher-event scorer
 		// (fail-open) — unscored absent.
 		...(deps.gate ? { checkMail: deps.gate } : {}),

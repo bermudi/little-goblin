@@ -7,6 +7,7 @@ import { join } from "node:path";
 import type { DeliveryApi } from "./tg/delivery.ts";
 import type { Message, MessageChunk } from "./message.ts";
 import { openStore } from "./conversation.ts";
+import { openSources } from "./sources.ts";
 import { appAddress } from "./conversation-address.ts";
 import type { ConversationStore } from "./conversation.ts";
 import type { Runtime } from "./runtime.ts";
@@ -79,6 +80,7 @@ interface Harness {
 	apiCalls: Array<{ method: string; text?: string }>;
 	store: ConversationStore;
 	bellConversations: string[];
+	sources: ReturnType<typeof openSources>;
 }
 
 function harness(): Harness {
@@ -86,6 +88,7 @@ function harness(): Harness {
 	const dir = tmpdirPath();
 	const programs = openPrograms(join(dir, "goblin.sqlite"));
 	const store = openStore(join(dir, "goblin.sqlite"));
+	const sources = openSources(store.db);
 	const submitted: Harness["submitted"] = [];
 	const apiCalls: Harness["apiCalls"] = [];
 	const bellConversations: Harness["bellConversations"] = [];
@@ -115,6 +118,7 @@ function harness(): Harness {
 		programs,
 		store,
 		runtime,
+		sources,
 		...makeWakeDelivery({
 			api,
 			store,
@@ -135,7 +139,7 @@ function harness(): Harness {
 			};
 		},
 	};
-	return { deps, submitted, apiCalls, store, bellConversations };
+	return { deps, submitted, apiCalls, store, bellConversations, sources };
 }
 
 // Close every sink the fake runtime captured — they run typing
@@ -1764,6 +1768,23 @@ describe("fresh program runs", () => {
 		return { pinned, program };
 	}
 
+	function submittedText(h: Harness, index: number): string {
+		const part = h.submitted[index]?.parts[0];
+		return part?.type === "text" ? part.text : "";
+	}
+
+	function submittedSink(h: Harness, index: number): TurnSink {
+		const item = h.submitted[index];
+		if (item === undefined) throw new Error(`missing submit ${index}`);
+		return item.sink;
+	}
+
+	function nextRunDate(h: Harness, programId: number): Date {
+		const next = h.deps.programs.get(programId);
+		if (next === null || next.nextRun === null) throw new Error("program has no next run");
+		return new Date(next.nextRun);
+	}
+
 	test("a late skip of a fresh program creates no run chat", () => {
 		const h = harness();
 		const pinned = h.store.resolve(appAddress("pinned"), "/w");
@@ -1897,6 +1918,68 @@ describe("fresh program runs", () => {
 		);
 		expect(h.submitted[1]!.conv).not.toBe(h.submitted[0]!.conv);
 		await h.submitted[1]!.sink.onDone({ kind: "completed" });
+	});
+
+	test("a fresh run withholds the previous reason when that run's chat was marked", async () => {
+		const h = harness();
+		const { program } = freshProgram(h);
+		fireScheduled(h.deps, program, new Date());
+		const firstRun = h.deps.programs.runs.latest(program.id);
+		if (firstRun === null) throw new Error("first run missing");
+		expect(h.deps.programs.runs.report(firstRun.id, "blocked", "Missing access", new Date())).toBe(true);
+		await submittedSink(h, 0).onDone({ kind: "completed" });
+		const firstChat = firstRun.conversationId;
+		if (firstChat === null) throw new Error("first fresh run has no chat");
+		h.sources.markConversation(firstChat, ["fetch"]);
+		const next = h.deps.programs.get(program.id);
+		if (next === null) throw new Error("program missing");
+		fireScheduled(h.deps, next, nextRunDate(h, program.id));
+		expect(h.submitted).toHaveLength(2);
+		const text = submittedText(h, 1);
+		expect(text).toContain(
+			`Previous run (scheduled ${firstRun.scheduledFor}): blocked — (reason withheld: that run read outside content)`,
+		);
+		expect(text).not.toContain("Missing access");
+		await submittedSink(h, 1).onDone({ kind: "completed" });
+	});
+
+	test("a fresh run withholds the previous reason when the previous run has no chat", async () => {
+		const h = harness();
+		const { program } = freshProgram(h);
+		const priorId = h.deps.programs.runs.start(
+			program.id,
+			new Date("2026-01-01T00:00:00Z"),
+			new Date("2026-01-01T00:00:01Z"),
+		);
+		expect(h.deps.programs.runs.report(priorId, "blocked", "Missing access", new Date())).toBe(true);
+		h.deps.programs.runs.finish(priorId, "submitted", new Date());
+		fireScheduled(h.deps, program, new Date());
+		expect(h.submitted).toHaveLength(1);
+		const text = submittedText(h, 0);
+		expect(text).toContain("blocked — (reason withheld: that run's chat can't be checked)");
+		expect(text).not.toContain("Missing access");
+		await submittedSink(h, 0).onDone({ kind: "completed" });
+	});
+
+	test("a fresh run withholds the previous reason when the previous chat is gone", async () => {
+		const h = harness();
+		const { program } = freshProgram(h);
+		fireScheduled(h.deps, program, new Date());
+		const firstRun = h.deps.programs.runs.latest(program.id);
+		if (firstRun === null) throw new Error("first run missing");
+		expect(h.deps.programs.runs.report(firstRun.id, "blocked", "Missing access", new Date())).toBe(true);
+		await submittedSink(h, 0).onDone({ kind: "completed" });
+		const firstChat = firstRun.conversationId;
+		if (firstChat === null) throw new Error("first fresh run has no chat");
+		h.store.deleteConversation(firstChat);
+		const next = h.deps.programs.get(program.id);
+		if (next === null) throw new Error("program missing");
+		fireScheduled(h.deps, next, nextRunDate(h, program.id));
+		expect(h.submitted).toHaveLength(2);
+		const text = submittedText(h, 1);
+		expect(text).toContain("blocked — (reason withheld: that run's chat can't be checked)");
+		expect(text).not.toContain("Missing access");
+		await submittedSink(h, 1).onDone({ kind: "completed" });
 	});
 
 	test("a retry does not receive a later occurrence as its previous run", async () => {

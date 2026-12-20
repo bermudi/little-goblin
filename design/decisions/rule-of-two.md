@@ -193,6 +193,24 @@ to another destination unchecked. Automatic [memory retention and review](../../
 also need the source record; do not pass outside text on to them as a trusted
 instruction or silently send it to a new processor.
 
+### Scheduled fires and wakes ([#1181](https://github.com/bermudi/little-goblin/issues/1181), operator, 2026-12-20)
+
+A scheduled program fire's text is the operator-approved charter and
+code-built lines, so it does not mark the chat. A fire with trigger
+`schedule` marks nothing on any wake path: fresh run chat, pinned app
+chat or Telegram. Webhook and mail fires still mark `webhook` and `mail`
+because their event payload is outside content, before the message is
+appended. Metadata `goblinOrigin` still records where a wake came from.
+
+`HANDOVER_WORK_PART` holds only code-built chain ids (`program:<id>`,
+watch roots) and never shows as text, so view admission no longer marks
+`handover` for it. A received handover card (`HANDOVER_PART`, another
+bot's text) still marks `handover`.
+
+A fresh run's previous-run line includes the previous run's model-written
+reason only when that run has a conversation and its chat is not marked.
+A marked, missing or unknown chat withholds the reason.
+
 ### Enforce it at the boundary, in either order
 
 Have one turn owner track private access, untrusted input and effect

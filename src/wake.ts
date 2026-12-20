@@ -49,7 +49,7 @@ export function wake(
 	deps: WakeDeps,
 	address: WakeAddress,
 	text: string,
-	opts?: { dmTrigger?: "fire" | "current"; origin?: string },
+	opts?: { dmTrigger?: "fire" | "current"; origin?: string; markOrigins?: readonly string[] },
 ): boolean {
 	const delivery = deps.delivery;
 	if (delivery === undefined) {
@@ -74,11 +74,13 @@ export function wake(
 				: { kind: "topic", chatId: address.chatId, threadId: address.threadId };
 		conv = deps.store.resolve(addr, paths.workspace());
 	}
+	const origin = opts?.origin ?? "wake";
+	const markOrigins = opts?.markOrigins ?? [origin];
 	const sink = delivery(conv);
 	try {
-		deps.runtime.markOutside(conv.id, [opts?.origin ?? "wake"]);
+		if (markOrigins.length > 0) deps.runtime.markOutside(conv.id, [...markOrigins]);
 		const message = userMessage([{ type: "text", text }]);
-		message.metadata = { goblinOrigin: opts?.origin ?? "wake" };
+		message.metadata = { goblinOrigin: origin };
 		const admitted = deps.runtime.submit(conv, message, sink);
 		if (!admitted) {
 			log.warn("wake history only — runtime closed", { conversation: conv.id });
@@ -103,6 +105,7 @@ export function wakeApp(
 	text: string,
 	kind?: "program",
 	origin = "wake",
+	markOrigins: readonly string[] = [origin],
 ): boolean {
 	if (!deps.runtime.accepting()) return false;
 	const destination = deps.store.appRollDestination(conversationId);
@@ -118,7 +121,7 @@ export function wakeApp(
 	}
 	const sink = deps.bell(conv);
 	try {
-		deps.runtime.markOutside(conv.id, [origin]);
+		if (markOrigins.length > 0) deps.runtime.markOutside(conv.id, [...markOrigins]);
 		const message = userMessage([{ type: "text", text }]);
 		message.metadata = { goblinOrigin: kind ?? origin };
 		if (kind === "program") message.parts.push({ type: HANDOVER_WORK_PART, data: [`program:${message.id}`] });
@@ -142,14 +145,14 @@ export function wakeFreshRun(
 	deps: WakeDeps,
 	conv: Conversation,
 	text: string,
-	origin = "schedule",
+	markOrigins: readonly string[] = [],
 ): boolean {
 	if (!deps.runtime.accepting()) return false;
 	const sink = appMediaSink(conv.id, {
 		append: (messages, opts) => deps.store.append(conv.id, messages, opts),
 	});
 	try {
-		deps.runtime.markOutside(conv.id, [origin]);
+		if (markOrigins.length > 0) deps.runtime.markOutside(conv.id, [...markOrigins]);
 		const message = userMessage([{ type: "text", text }]);
 		message.metadata = { goblinOrigin: "program" };
 		message.parts.push({ type: HANDOVER_WORK_PART, data: [`program:${message.id}`] });
@@ -174,11 +177,19 @@ export function wakeTarget(
 	target: ConversationTarget,
 	text: string,
 	origin = "wake",
+	markOrigins?: readonly string[],
 ): boolean {
 	const telegram = telegramAddressOf(target);
-	if (telegram !== null) return wake(deps, telegram, text, { origin });
+	if (telegram !== null) {
+		return wake(deps, telegram, text, {
+			origin,
+			...(markOrigins === undefined ? {} : { markOrigins }),
+		});
+	}
 	const appConversation = appConversationOf(target);
-	if (appConversation !== null) return wakeApp(deps, appConversation, text, "program", origin);
+	if (appConversation !== null) {
+		return wakeApp(deps, appConversation, text, "program", origin, markOrigins);
+	}
 	log.error("program wake dropped — invalid target", { target });
 	return false;
 }

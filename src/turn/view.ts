@@ -118,10 +118,11 @@ function admitModelInput(ctx: ViewContext, message: Message): void {
 			ctx.markUntrustedInput?.(["attachment"]);
 			continue;
 		}
-		if (part.type === HANDOVER_PART || part.type === HANDOVER_WORK_PART) {
+		if (part.type === HANDOVER_PART) {
 			ctx.markUntrustedInput?.(["handover"]);
 			continue;
 		}
+		if (part.type === HANDOVER_WORK_PART) continue;
 		if (
 			part.type === "file" ||
 			part.type === "reasoning-file" ||

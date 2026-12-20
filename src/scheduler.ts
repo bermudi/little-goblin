@@ -12,12 +12,14 @@ import type { Conversation } from "./conversation-read.ts";
 import { appAddress } from "./conversation-address.ts";
 import { paths } from "./home-layout.ts";
 import type { Runtime } from "./runtime.ts";
+import type { SourceStore } from "./sources.ts";
 import type { TurnDone, TurnSink } from "./turn/sink.ts";
 import { fenceUntrusted } from "./agent/tools/web.ts";
 import { after, every, type Timer } from "./timing.ts";
 
 export interface SchedulerDeps extends WakeDeps {
 	programs: ProgramsStore;
+	sources?: SourceStore;
 	flushScheduleAlerts?(): void;
 	/** Scores fired event text before the turn lands. Absent = no
 	 *  check; a gate outage fails open, never a held fire. */
@@ -434,11 +436,17 @@ export function formatMailEvent(hits: readonly MailHit[]): string {
 const FRESH_RUN_NOTE =
 	"This run has its own chat. The operator sees it only if you report blocked or needs_operator, the run fails, or you pass a message with your report.";
 
-function previousRunLine(previous: ProgramRun | null): string {
+const WITHHELD_MARKED = "(reason withheld: that run read outside content)";
+const WITHHELD_UNKNOWN = "(reason withheld: that run's chat can't be checked)";
+
+function previousRunLine(previous: ProgramRun | null, deps: SchedulerDeps): string {
 	if (previous === null) return "Previous run: none";
 	const what = previous.outcome ?? previous.status;
-	const reason = previous.reason === null ? "" : ` — ${previous.reason}`;
-	return `Previous run (scheduled ${previous.scheduledFor}): ${what}${reason}`;
+	if (previous.reason === null) return `Previous run (scheduled ${previous.scheduledFor}): ${what}`;
+	const chat = previous.conversationId === null ? null : deps.store.get(previous.conversationId);
+	const marked = chat === null ? undefined : deps.sources?.isMarked(chat.id);
+	const reason = marked === false ? previous.reason : marked === true ? WITHHELD_MARKED : WITHHELD_UNKNOWN;
+	return `Previous run (scheduled ${previous.scheduledFor}): ${what} — ${reason}`;
 }
 
 function freshRunChat(
@@ -534,7 +542,7 @@ function fireProgram(
 			: 0;
 	const report = runId === undefined ? "" :
 		`\nBefore finishing, call program with action "report", runId ${runId}, outcome done, no_change, blocked or needs_operator, and a brief reason. Report done only after checking the result.`;
-	const freshText = fresh ? `\n${previousRunLine(previous)}\n${FRESH_RUN_NOTE}` : "";
+	const freshText = fresh ? `\n${previousRunLine(previous, deps)}\n${FRESH_RUN_NOTE}` : "";
 	const text = `${programFireTag(program.name, trigger, { occurrence: scheduledFor, missed })}\n${program.charter}${eventText(trigger, event)}${report}${freshText}`;
 	// wake() builds the delivery sink itself; a decorator rides in on a
 	// runtime shim whose submit wraps the sink before the real runtime
@@ -543,9 +551,10 @@ function fireProgram(
 		decorateSink === undefined
 			? deps
 			: { ...deps, runtime: sinkDecoratingRuntime(deps.runtime, decorateSink) };
+	const markOrigins: string[] = trigger === "schedule" ? [] : [trigger];
 	const landed = runChat !== null
-		? wakeFreshRun(firing, runChat, text, trigger)
-		: wakeTarget(firing, program.target, text, trigger);
+		? wakeFreshRun(firing, runChat, text, markOrigins)
+		: wakeTarget(firing, program.target, text, trigger, markOrigins);
 	if (!landed) {
 		log.error("program submit failed", undefined, {
 			program: program.id,

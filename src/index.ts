@@ -531,6 +531,7 @@ async function boot() {
 		push: appPush,
 		gate: system1Gate,
 		programs,
+		sources,
 	});
 	const appendRollingNotice = (text: string) => {
 		const conversation = store.currentAppRoll() ?? store.rollApp(configRef.current);

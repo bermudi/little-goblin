@@ -121,7 +121,7 @@ export function createProgramRuns(db: Database): ProgramRuns {
 	);
 	const reopen = db.query<null, [string, number]>(
 		`UPDATE program_runs
-		 SET status = 'starting', outcome = NULL, reason = NULL, started_at = ?1, updated_at = ?1
+		 SET status = 'starting', outcome = NULL, reason = NULL, message = NULL, started_at = ?1, updated_at = ?1
 		 WHERE id = ?2`,
 	);
 	const prune = db.query<null, [number, number]>(

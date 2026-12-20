@@ -2,6 +2,12 @@
 // strip, pending approvals with their evidence open, programs as a table.
 // Opening a program replaces the list with its detail and a back link.
 import { useState } from "react";
+import { Field, FieldLabel } from "@ui-sdk/react/field";
+import {
+	SegmentedControl,
+	SegmentedControlIndicator,
+	SegmentedControlItem,
+} from "@ui-sdk/react/segmented-control";
 import { cssVars } from "./cssVars.ts";
 import { cronWords } from "../../src/cron-words.ts";
 import type { AppProgramMutationResponse } from "../../src/http/app-wire.ts";
@@ -330,6 +336,8 @@ function ProgramDetail({
 		program.maxLatenessMinutes === null ? "" : String(program.maxLatenessMinutes),
 	);
 	const [mailFilter, setMailFilter] = useState(program.mailFilter ?? "");
+	const [runMode, setRunMode] = useState(program.runMode);
+	const appTarget = program.target.startsWith("app/");
 	const confirm = useConfirm();
 
 	const run = async (action: () => Promise<AppProgramMutationResponse>) => {
@@ -361,6 +369,7 @@ function ProgramDetail({
 				cron: cron.trim() === "" ? null : cron.trim(),
 				maxLatenessMinutes: parsed,
 				mailFilter: mailFilter.trim() === "" ? null : mailFilter.trim(),
+				...(appTarget ? { runMode } : {}),
 			}),
 		);
 	};
@@ -496,6 +505,21 @@ function ProgramDetail({
 							placeholder="blank clears the filter"
 						/>
 					</label>
+					{appTarget && (
+						<Field>
+							<FieldLabel>Runs in</FieldLabel>
+							<SegmentedControl
+								value={runMode}
+								onValueChange={(next) => {
+									if (next === "chat" || next === "fresh") setRunMode(next);
+								}}
+							>
+								<SegmentedControlIndicator />
+								<SegmentedControlItem value="fresh">Fresh chat each run</SegmentedControlItem>
+								<SegmentedControlItem value="chat">This chat</SegmentedControlItem>
+							</SegmentedControl>
+						</Field>
+					)}
 					<div className="approval-actions">
 						<button type="button" disabled={busy} onClick={() => void save()}>
 							Save changes

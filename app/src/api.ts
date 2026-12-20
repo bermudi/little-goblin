@@ -1289,6 +1289,7 @@ export function updateProgram(
 		cron?: string | null;
 		maxLatenessMinutes?: number | null;
 		mailFilter?: string | null;
+		runMode?: "chat" | "fresh";
 	},
 ): Promise<AppProgramMutationResponse> {
 	return request(token, `/api/app/programs/${id}`, {

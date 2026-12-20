@@ -246,7 +246,11 @@ describe("program runs", () => {
 						"SELECT run_id, problem FROM program_run_alerts ORDER BY run_id",
 					)
 					.all();
+			db.exec("CREATE TABLE conversations (id TEXT PRIMARY KEY, program_run_id INTEGER)");
+			db.run("INSERT INTO conversations (id) VALUES ('app/run-chat')");
 			const id = runs.start(7, SCHEDULED, STARTED);
+			runs.attachConversation(id, "app/run-chat");
+			expect(runs.report(id, "done", "checked", STARTED, "All clear")).toBe(true);
 			runs.finish(id, "submitted", STARTED);
 			expect(runs.interruptPending(new Date(STARTED.getTime() + 1_000))).toBe(1);
 			expect(alerts()).toEqual([{ run_id: id, problem: "interrupted" }]);
@@ -260,6 +264,8 @@ describe("program runs", () => {
 				status: "starting",
 				outcome: null,
 				reason: null,
+				conversationId: "app/run-chat",
+				message: null,
 			});
 			const reportedAt = new Date(STARTED.getTime() + 3_000);
 			expect(runs.report(id, "blocked", "Missing access", reportedAt)).toBe(true);

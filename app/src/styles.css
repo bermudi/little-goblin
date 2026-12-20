@@ -5611,6 +5611,44 @@ button.pathchip:hover svg {
 	font-family: var(--font-mono);
 	resize: vertical;
 }
+.program-editor [data-slot="field"] {
+	display: flex;
+	flex-direction: column;
+	gap: 0.25rem;
+}
+.program-editor [data-slot="segmented-control"] {
+	position: relative;
+	display: inline-flex;
+	align-self: flex-start;
+	isolation: isolate;
+	gap: 0.15rem;
+	padding: 0.15rem;
+	border: 1px solid var(--app-control-border);
+	border-radius: 8px;
+	background-color: var(--app-control-bg);
+}
+.program-editor [data-slot="segmented-control-indicator"] {
+	position: absolute;
+	z-index: -1;
+	top: var(--segmented-control-indicator-top);
+	left: var(--segmented-control-indicator-left);
+	width: var(--segmented-control-indicator-width);
+	height: var(--segmented-control-indicator-height);
+	border-radius: 6px;
+	background: var(--app-active);
+}
+.program-editor [data-slot="segmented-control-item"] {
+	padding: 0.3rem 0.65rem;
+	border-radius: 6px;
+	font-size: 12.5px;
+	color: var(--app-fg-muted);
+}
+.program-editor [data-slot="segmented-control-item"]:hover {
+	color: var(--app-fg);
+}
+.program-editor [data-slot="segmented-control-item"][data-checked] {
+	color: var(--app-fg);
+}
 
 /* ---------- intelligent ui ---------- */
 

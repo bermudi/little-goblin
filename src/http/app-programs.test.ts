@@ -208,6 +208,39 @@ describe("app program operations", () => {
 		}
 	});
 
+	test("the run mode switches directly and fresh on Telegram is refused", async () => {
+		const { http, call, programs, posted } = wired();
+		try {
+			const program = seed(programs);
+			expect(program.runMode).toBe("chat");
+			const fresh = await patch(call, program.id, { runMode: "fresh" });
+			expect(fresh.status).toBe(200);
+			expect((await fresh.json()) as { status: string }).toMatchObject({ status: "updated" });
+			expect(programs.get(program.id)?.runMode).toBe("fresh");
+			expect(posted).toEqual([]);
+			const chat = await patch(call, program.id, { runMode: "chat" });
+			expect(chat.status).toBe(200);
+			expect(programs.get(program.id)?.runMode).toBe("chat");
+
+			const telegram = programs.create({
+				name: "dm reminder",
+				charter: "remind me",
+				cron: "0 9 * * *",
+				address: { chatId: -100, threadId: 7 },
+			});
+			const refused = await patch(call, telegram.id, { runMode: "fresh" });
+			expect(refused.status).toBe(422);
+			const refusedBody = (await refused.json()) as { status: string; message: string };
+			expect(refusedBody.status).toBe("error");
+			expect(refusedBody.message).toContain("fresh runs need an app target");
+			expect(programs.get(telegram.id)?.runMode).toBe("chat");
+			expect(posted).toEqual([]);
+		} finally {
+			http.stop();
+			programs.close();
+		}
+	});
+
 	test("missing program operation wiring answers 503", async () => {
 		const { http, call } = setup();
 		try {

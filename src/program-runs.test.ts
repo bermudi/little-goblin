@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { createProgramRuns, PROGRAM_RUNS_KEPT } from "./program-runs.ts";
 import type { ProgramOutcome, ProgramRunFinishStatus } from "./program-runs.ts";
+import { installProgramAlerts } from "./program-alerts.ts";
 import { tmpDb } from "./testkit.ts";
 
 const SCHEDULED = new Date("2026-12-20T09:00:00.000Z");
@@ -156,7 +157,8 @@ describe("program runs", () => {
 			const keptOther = runs.start(2, SCHEDULED, STARTED);
 			for (let index = 0; index < PROGRAM_RUNS_KEPT + 5; index += 1) {
 				const scheduled = new Date(SCHEDULED.getTime() + index * 60_000);
-				runs.start(1, scheduled, scheduled);
+				const id = runs.start(1, scheduled, scheduled);
+				runs.finish(id, "turn_completed", scheduled);
 			}
 			expect(
 				db.query<{ n: number }, [number]>("SELECT COUNT(*) AS n FROM program_runs WHERE program_id = ?").get(1)?.n,
@@ -168,6 +170,93 @@ describe("program runs", () => {
 			expect(runs.latest(1)?.scheduledFor).toBe(
 				new Date(SCHEDULED.getTime() + (PROGRAM_RUNS_KEPT + 4) * 60_000).toISOString(),
 			);
+		} finally {
+			db.close();
+		}
+	});
+
+	test("pruning keeps active runs and deletes only old terminal runs", () => {
+		const db = new Database(":memory:");
+		try {
+			const runs = createProgramRuns(db);
+			const oldest = runs.start(1, SCHEDULED, STARTED);
+			runs.finish(oldest, "submitted", STARTED);
+			const firstTerminal = runs.start(1, new Date(SCHEDULED.getTime() + 60_000), STARTED);
+			runs.finish(firstTerminal, "turn_completed", STARTED);
+			for (let index = 2; index < PROGRAM_RUNS_KEPT + 1; index += 1) {
+				const scheduled = new Date(SCHEDULED.getTime() + index * 60_000);
+				const id = runs.start(1, scheduled, scheduled);
+				runs.finish(id, "turn_completed", scheduled);
+			}
+			const next = runs.start(
+				1,
+				new Date(SCHEDULED.getTime() + (PROGRAM_RUNS_KEPT + 1) * 60_000),
+				STARTED,
+			);
+			runs.finish(next, "turn_completed", STARTED);
+			expect(runs.get(oldest)?.status).toBe("submitted");
+			expect(runs.get(firstTerminal)).toBeNull();
+			const at = new Date(STARTED.getTime() + 60_000);
+			runs.finish(oldest, "turn_completed", at);
+			expect(runs.get(oldest)?.status).toBe("turn_completed");
+			expect(
+				db
+					.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM program_runs WHERE program_id = 1")
+					.get()?.n,
+			).toBe(PROGRAM_RUNS_KEPT + 1);
+		} finally {
+			db.close();
+		}
+	});
+
+	test("a re-offered terminal occurrence reopens instead of reusing a closed run", () => {
+		const db = new Database(":memory:");
+		try {
+			createPrograms(db);
+			db.run("INSERT INTO programs (id, enabled) VALUES (7, 1)");
+			const runs = createProgramRuns(db);
+			db.exec(`CREATE TABLE program_run_alerts (
+				run_id INTEGER PRIMARY KEY,
+				program_id INTEGER NOT NULL,
+				scheduled_for TEXT NOT NULL,
+				problem TEXT NOT NULL
+			);
+			CREATE TRIGGER program_run_terminal_alert
+			AFTER UPDATE OF status ON program_runs
+			WHEN OLD.status IN ('starting', 'submitted')
+			AND (NEW.status IN ('submit_failed', 'skipped_late', 'turn_failed', 'interrupted')
+				OR (NEW.status = 'turn_completed' AND COALESCE(NEW.outcome, 'unconfirmed') NOT IN ('done', 'no_change')))
+			BEGIN
+				INSERT INTO program_run_alerts (run_id, program_id, scheduled_for, problem)
+				VALUES (NEW.id, NEW.program_id, NEW.scheduled_for,
+					CASE WHEN NEW.status = 'turn_completed' THEN COALESCE(NEW.outcome, 'unconfirmed') ELSE NEW.status END);
+			END;`);
+			installProgramAlerts(db);
+			const alerts = () =>
+				db
+					.query<{ run_id: number; problem: string }, []>(
+						"SELECT run_id, problem FROM program_run_alerts ORDER BY run_id",
+					)
+					.all();
+			const id = runs.start(7, SCHEDULED, STARTED);
+			runs.finish(id, "submitted", STARTED);
+			expect(runs.interruptPending(new Date(STARTED.getTime() + 1_000))).toBe(1);
+			expect(alerts()).toEqual([{ run_id: id, problem: "interrupted" }]);
+			const reopenedAt = new Date(STARTED.getTime() + 2_000);
+			expect(runs.start(7, SCHEDULED, reopenedAt)).toBe(id);
+			expect(runs.get(id)).toEqual({
+				id,
+				scheduledFor: SCHEDULED.toISOString(),
+				startedAt: reopenedAt.toISOString(),
+				updatedAt: reopenedAt.toISOString(),
+				status: "starting",
+				outcome: null,
+				reason: null,
+			});
+			const reportedAt = new Date(STARTED.getTime() + 3_000);
+			expect(runs.report(id, "blocked", "Missing access", reportedAt)).toBe(true);
+			runs.finish(id, "turn_completed", reportedAt);
+			expect(alerts()).toEqual([{ run_id: id, problem: "blocked" }]);
 		} finally {
 			db.close();
 		}

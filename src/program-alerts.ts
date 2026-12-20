@@ -37,13 +37,14 @@ export function installProgramAlerts(db: Database): void {
 		scheduled_for TEXT NOT NULL,
 		problem TEXT NOT NULL
 	);
-	CREATE TRIGGER IF NOT EXISTS program_run_terminal_alert
+	DROP TRIGGER IF EXISTS program_run_terminal_alert;
+	CREATE TRIGGER program_run_terminal_alert
 	AFTER UPDATE OF status ON program_runs
 	WHEN OLD.status IN ('starting', 'submitted')
 	AND (NEW.status IN ('submit_failed', 'skipped_late', 'turn_failed', 'interrupted')
 		OR (NEW.status = 'turn_completed' AND COALESCE(NEW.outcome, 'unconfirmed') NOT IN ('done', 'no_change')))
 	BEGIN
-		INSERT INTO program_run_alerts (run_id, program_id, scheduled_for, problem)
+		INSERT OR REPLACE INTO program_run_alerts (run_id, program_id, scheduled_for, problem)
 		VALUES (NEW.id, NEW.program_id, NEW.scheduled_for,
 			CASE WHEN NEW.status = 'turn_completed' THEN COALESCE(NEW.outcome, 'unconfirmed') ELSE NEW.status END);
 	END;`);

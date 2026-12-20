@@ -26,13 +26,23 @@ export interface ProgramRun {
 	status: ProgramRunStatus;
 	outcome: ProgramOutcome | null;
 	reason: string | null;
+	conversationId: string | null;
+	message: string | null;
 }
 
 export interface ProgramRuns {
 	interruptPending(now: Date): number;
 	start(programId: number, scheduledFor: Date, now: Date): number;
 	finish(id: number, status: ProgramRunFinishStatus, now: Date): void;
-	report(id: number, outcome: ProgramOutcome, reason: string | null, now: Date): boolean;
+	report(
+		id: number,
+		outcome: ProgramOutcome,
+		reason: string | null,
+		now: Date,
+		message?: string | null,
+	): boolean;
+	attachConversation(runId: number, conversationId: string): void;
+	previousOutcome(programId: number, excludeRunId: number): ProgramRun | null;
 	get(id: number): ProgramRun | null;
 	recent(programId: number, limit?: number): ProgramRun[];
 	latest(programId: number): ProgramRun | null;
@@ -46,6 +56,8 @@ const rowSchema = z.object({
 	status: z.enum(statuses),
 	outcome: z.enum(outcomes).nullable(),
 	reason: z.string().nullable(),
+	conversation_id: z.string().nullable(),
+	message: z.string().nullable(),
 });
 
 function parseRun(row: unknown): ProgramRun {
@@ -58,6 +70,8 @@ function parseRun(row: unknown): ProgramRun {
 		status: r.status,
 		outcome: r.outcome,
 		reason: r.reason,
+		conversationId: r.conversation_id,
+		message: r.message,
 	};
 }
 
@@ -73,6 +87,8 @@ export function createProgramRuns(db: Database): ProgramRuns {
 			status TEXT NOT NULL CHECK (status IN (${statuses.map((s) => `'${s}'`).join(", ")})),
 			outcome TEXT CHECK (outcome IN (${outcomeCheck})),
 			reason TEXT,
+			conversation_id TEXT,
+			message TEXT,
 			UNIQUE (program_id, scheduled_for)
 		)`);
 		const columns = new Set(
@@ -86,6 +102,12 @@ export function createProgramRuns(db: Database): ProgramRuns {
 		}
 		if (!columns.has("reason")) {
 			db.exec("ALTER TABLE program_runs ADD COLUMN reason TEXT");
+		}
+		if (!columns.has("conversation_id")) {
+			db.exec("ALTER TABLE program_runs ADD COLUMN conversation_id TEXT");
+		}
+		if (!columns.has("message")) {
+			db.exec("ALTER TABLE program_runs ADD COLUMN message TEXT");
 		}
 	}).immediate();
 	const insert = db.query<{ id: number }, [number, string, string]>(
@@ -112,10 +134,10 @@ export function createProgramRuns(db: Database): ProgramRuns {
 		   AND (?1 <> 'submitted' OR status = 'starting')`,
 	);
 	const prepareReport = () =>
-		db.query<null, [ProgramOutcome, string | null, string, number]>(
+		db.query<null, [ProgramOutcome, string | null, string | null, string, number]>(
 			`UPDATE program_runs
-			 SET outcome = ?1, reason = ?2, updated_at = ?3
-			 WHERE id = ?4
+			 SET outcome = ?1, reason = ?2, message = ?3, updated_at = ?4
+			 WHERE id = ?5
 			   AND status IN ('starting', 'submitted')
 			   AND outcome IS NULL
 			   AND EXISTS (
@@ -125,17 +147,32 @@ export function createProgramRuns(db: Database): ProgramRuns {
 		);
 	let reportRow: ReturnType<typeof prepareReport> | null = null;
 	const recentRows = db.query<unknown, [number, number]>(
-		`SELECT id, scheduled_for, started_at, updated_at, status, outcome, reason
+		`SELECT id, scheduled_for, started_at, updated_at, status, outcome, reason, conversation_id, message
 		 FROM program_runs
 		 WHERE program_id = ?
 		 ORDER BY scheduled_for DESC
 		 LIMIT ?`,
 	);
+	const previousRow = db.query<unknown, [number, number]>(
+		`SELECT id, scheduled_for, started_at, updated_at, status, outcome, reason, conversation_id, message
+		 FROM program_runs
+		 WHERE program_id = ?1
+		   AND id <> ?2
+		   AND (outcome IS NOT NULL OR status IN ('submit_failed', 'skipped_late', 'turn_completed', 'turn_failed', 'interrupted'))
+		 ORDER BY scheduled_for DESC, id DESC
+		 LIMIT 1`,
+	);
 	const getRow = db.query<unknown, [number]>(
-		`SELECT id, scheduled_for, started_at, updated_at, status, outcome, reason
+		`SELECT id, scheduled_for, started_at, updated_at, status, outcome, reason, conversation_id, message
 		 FROM program_runs
 		 WHERE id = ?`,
 	);
+	const prepareLinkConversation = () =>
+		db.query("UPDATE conversations SET program_run_id = ?1 WHERE id = ?2");
+	const prepareLinkRun = () =>
+		db.query("UPDATE program_runs SET conversation_id = ?1 WHERE id = ?2");
+	let linkConversationRow: ReturnType<typeof prepareLinkConversation> | null = null;
+	let linkRunRow: ReturnType<typeof prepareLinkRun> | null = null;
 	return {
 		interruptPending(now) {
 			return db.query(
@@ -158,9 +195,25 @@ export function createProgramRuns(db: Database): ProgramRuns {
 		finish(id, status, now) {
 			finishRow.run(status, now.toISOString(), id);
 		},
-		report(id, outcome, reason, now) {
+		report(id, outcome, reason, now, message = null) {
 			reportRow ??= prepareReport();
-			return reportRow.run(outcome, reason, now.toISOString(), id).changes > 0;
+			return reportRow.run(outcome, reason, message, now.toISOString(), id).changes > 0;
+		},
+		attachConversation(runId, conversationId) {
+			db.transaction(() => {
+				linkConversationRow ??= prepareLinkConversation();
+				linkRunRow ??= prepareLinkRun();
+				if (linkConversationRow.run(runId, conversationId).changes !== 1) {
+					throw new Error(`program run ${runId}: conversation ${conversationId} not found`);
+				}
+				if (linkRunRow.run(conversationId, runId).changes !== 1) {
+					throw new Error(`program run ${runId} not found for conversation ${conversationId}`);
+				}
+			}).immediate();
+		},
+		previousOutcome(programId, excludeRunId) {
+			const row = previousRow.get(programId, excludeRunId);
+			return row === null ? null : parseRun(row);
 		},
 		get(id) {
 			const row = getRow.get(id);

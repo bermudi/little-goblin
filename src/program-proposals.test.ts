@@ -33,6 +33,7 @@ function draft(overrides: Partial<ProgramDraft> = {}): ProgramDraft {
 		maxLatenessMinutes: 60,
 		hook: false,
 		mailFilter: null,
+		runMode: "chat",
 		...overrides,
 	};
 }
@@ -395,6 +396,7 @@ describe("program proposals — update", () => {
 			maxLatenessMinutes: null,
 			hook: false,
 			mailFilter: null,
+			runMode: "chat",
 		});
 		// The live row moving never rewrites the stored snapshot.
 		programs.update(program.id, { cron: "0 10 * * *" });
@@ -473,6 +475,44 @@ describe("program proposals — update", () => {
 		programs.close();
 	});
 
+	test("a run mode change makes a pending proposal stale", () => {
+		const programs = store();
+		const program = programs.create(
+			{ name: "p", charter: "c", cron: "0 9 * * *", address: { target: "app/chat-01" } },
+			NOW,
+		);
+		const proposal = programs.proposals.proposeUpdate(
+			program.id,
+			{ charter: "wider" },
+			{ target: "app/chat-01" },
+		);
+		programs.update(program.id, { runMode: "fresh" });
+		const outcome = programs.proposals.approve(proposal.id, 42);
+		expect(outcome.kind).toBe("refused");
+		if (outcome.kind !== "refused") throw new Error("unreachable");
+		expect(outcome.refusal).toBe("stale");
+		expect(programs.get(program.id)!.runMode).toBe("fresh");
+		programs.close();
+	});
+
+	test("a create proposal carries run mode and refuses fresh on Telegram", () => {
+		const programs = store();
+		expect(() =>
+			programs.proposals.proposeCreate(draft({ runMode: "fresh" }), ADDRESS, NOW),
+		).toThrow(ProgramRuleError);
+		const proposal = programs.proposals.proposeCreate(
+			draft({ runMode: "fresh" }),
+			{ target: "app/chat-01" },
+			NOW,
+		);
+		expect(proposal.draft?.runMode).toBe("fresh");
+		const outcome = programs.proposals.approve(proposal.id, 42);
+		expect(outcome.kind).toBe("activated");
+		if (outcome.kind !== "activated") throw new Error("unreachable");
+		expect(outcome.program.runMode).toBe("fresh");
+		programs.close();
+	});
+
 	test("a snapshot the schema rejects aborts staging — no committed row, no supersede", () => {
 		const db = new Database(":memory:");
 		// Store drift only the schema sees — the trusted read-side can
@@ -489,6 +529,7 @@ describe("program proposals — update", () => {
 			mailHistoryId: null,
 			mailRevision: 0,
 			target: `topic:${ADDRESS.chatId}:${ADDRESS.threadId}`,
+			runMode: "chat",
 			chatId: ADDRESS.chatId,
 			threadId: ADDRESS.threadId,
 			enabled: true,

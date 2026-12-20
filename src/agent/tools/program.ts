@@ -21,6 +21,7 @@ function executionView(run: ProgramRun) {
 		updated_at: run.updatedAt,
 		status: run.status,
 		task_outcome: run.outcome ?? "unconfirmed",
+		conversation_id: run.conversationId,
 		...(run.reason === null ? {} : { reason: run.reason }),
 	};
 }
@@ -34,6 +35,7 @@ function programView(program: Program): Record<string, unknown> {
 		max_lateness_minutes: program.maxLatenessMinutes,
 		has_hook: program.hookHash !== null,
 		mail_filter: program.mailFilter,
+		run_in: program.runMode,
 		enabled: program.enabled,
 		last_run: program.lastRun,
 		next_run: program.nextRun,
@@ -56,6 +58,7 @@ export type ProgramToolDeps = {
 	programs: ProgramsStore;
 	ownsScheduledRun?(id: number): boolean;
 	target?: string;
+	programRunId?: number | null;
 	chatId?: number;
 	threadId?: number | null;
 	publicUrl(): string | undefined;
@@ -105,6 +108,7 @@ const createSchema = z.object({
 	maxLatenessMinutes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
 	hook: z.boolean().optional(),
 	mailFilter: z.string().min(1).max(500).optional(),
+	runIn: z.enum(["chat", "fresh"]).optional(),
 });
 const updateSchema = z.object({
 	action: z.literal("update"),
@@ -120,6 +124,7 @@ const updateSchema = z.object({
 		.nullable()
 		.optional(),
 	mailFilter: z.string().min(1).max(500).nullable().optional(),
+	runIn: z.enum(["chat", "fresh"]).optional(),
 });
 const deleteSchema = z.object({ action: z.literal("delete"), id: z.number().int().positive() });
 const toggleSchema = z.object({ action: z.literal("toggle"), id: z.number().int().positive() });
@@ -134,6 +139,7 @@ const reportSchema = z.object({
 	runId: z.number().int().positive(),
 	outcome: z.enum(["done", "no_change", "blocked", "needs_operator"]),
 	reason: z.string().trim().min(1).max(500).optional(),
+	message: z.string().trim().min(1).max(1000).optional(),
 });
 const actionSchema = z.discriminatedUnion("action", [
 	listSchema,
@@ -152,12 +158,14 @@ export const programInputSchema = z
 		runId: reportSchema.shape.runId.optional(),
 		outcome: reportSchema.shape.outcome.optional(),
 		reason: reportSchema.shape.reason,
+		message: reportSchema.shape.message,
 		name: createSchema.shape.name.optional(),
 		charter: createSchema.shape.charter.optional(),
 		cron: updateSchema.shape.cron,
 		maxLatenessMinutes: updateSchema.shape.maxLatenessMinutes,
 		hook: createSchema.shape.hook,
 		mailFilter: updateSchema.shape.mailFilter,
+		runIn: updateSchema.shape.runIn,
 		id: updateSchema.shape.id.optional(),
 		op: hookSchema.shape.op.optional(),
 	})
@@ -183,7 +191,7 @@ export const programTool = (deps: ProgramToolDeps) => {
 	});
 	return defineTool({
 		description:
-			"Manage programs. For scheduled work report once with the runId and outcome before finishing. Give a brief reason unless no_change. List with an id for scheduled execution history. A completed turn does not verify task success. A program is standing authority for one concern. Its charter says what it owns: scope, what needs the operator's OK, when to escalate, what not to do, and the steps — write that, not a one-line instruction. A cron is 5 fields (minute hour day month weekday) in server local time; translate the operator's wording into cron yourself (e.g. \"weekdays 8:30\" → \"30 8 * * 1-5\") and confirm the cron with them if ambiguous. Optional maxLatenessMinutes limits how late a scheduled fire may run; omitted means unlimited (fire once on wake). On update, null clears the limit. A late catch-up coalesces missed occurrences into at most one fire based on the latest missed occurrence. The 'hook' action gives a program a secret URL that external services POST to wake it — the URL is sent to the operator privately and never appears in you. A mail filter (Gmail query syntax, e.g. from:bank is:important) wakes the program when new matching mail arrives. Grant-shaped changes are proposals, never self-grants: 'create', any charter text change, adding a trigger kind (a cron where none existed, a new or changed mail filter, a hook on a program that lacks one) all stage a pending proposal the operator approves on the originating approval surface — the request activates only on their decision. Rescheduling an existing cron, renaming, lateness edits, toggling, deleting, removing a trigger and rotating an existing hook apply directly. 'review' re-posts a pending proposal's approval after a delivery failure.",
+			"Manage programs. For scheduled work report once with the runId and outcome before finishing. Give a brief reason unless no_change. List with an id for scheduled execution history. A completed turn does not verify task success. A program is standing authority for one concern. Its charter says what it owns: scope, what needs the operator's OK, when to escalate, what not to do, and the steps — write that, not a one-line instruction. A cron is 5 fields (minute hour day month weekday) in server local time; translate the operator's wording into cron yourself (e.g. \"weekdays 8:30\" → \"30 8 * * 1-5\") and confirm the cron with them if ambiguous. Optional maxLatenessMinutes limits how late a scheduled fire may run; omitted means unlimited (fire once on wake). On update, null clears the limit. A late catch-up coalesces missed occurrences into at most one fire based on the latest missed occurrence. The 'hook' action gives a program a secret URL that external services POST to wake it — the URL is sent to the operator privately and never appears in you. A mail filter (Gmail query syntax, e.g. from:bank is:important) wakes the program when new matching mail arrives. New app programs run in a fresh chat by default (runIn \"fresh\"): each scheduled run gets its own new chat and the operator hears only about blocked or needs_operator reports, failures, or a message passed with the report. Reminder-type programs whose point is a message in this chat use runIn \"chat\". Telegram programs always run in their chat. Grant-shaped changes are proposals, never self-grants: 'create', any charter text change, adding a trigger kind (a cron where none existed, a new or changed mail filter, a hook on a program that lacks one) all stage a pending proposal the operator approves on the originating approval surface — the request activates only on their decision. Rescheduling an existing cron, renaming, lateness edits, toggling, deleting, removing a trigger and rotating an existing hook apply directly. 'review' re-posts a pending proposal's approval after a delivery failure.",
 		input: programInputSchema,
 		policyContext: (raw) => {
 			const parsed = actionSchema.safeParse(raw);
@@ -202,6 +210,7 @@ export const programTool = (deps: ProgramToolDeps) => {
 					? {}
 					: { maxLatenessMinutes: parsed.data.maxLatenessMinutes }),
 				...(parsed.data.mailFilter === undefined ? {} : { mailFilter: parsed.data.mailFilter }),
+				...(parsed.data.runIn === undefined ? {} : { runMode: parsed.data.runIn }),
 			};
 			return requiresApproval(current, patch) ? { approvalOnly: true } : {};
 		},
@@ -233,7 +242,7 @@ export const programTool = (deps: ProgramToolDeps) => {
 					if (input.outcome !== "no_change" && input.reason === undefined) {
 						return { error: "Give a brief reason for this outcome." };
 					}
-					const accepted = deps.programs.runs.report(input.runId, input.outcome, input.reason ?? null, new Date((deps.now ?? Date.now)()));
+					const accepted = deps.programs.runs.report(input.runId, input.outcome, input.reason ?? null, new Date((deps.now ?? Date.now)()), input.message ?? null);
 					if (!accepted) return { error: "Run already reported, closed, or disabled." };
 					log.info("scheduled outcome reported", { runId: input.runId, outcome: input.outcome });
 					return { reported: input.outcome, runId: input.runId };
@@ -259,12 +268,19 @@ export const programTool = (deps: ProgramToolDeps) => {
 						proposals: deps.programs.proposals.pending().map(proposalView),
 					};
 				case "create": {
+					if (deps.programRunId != null) {
+						return {
+							error: "Create programs from the operator's chat, not from a scheduled run's chat.",
+						};
+					}
 					if (address === undefined) {
 						return {
 							error:
 								"no destination — this turn has no conversation address",
 						};
 					}
+					const appTarget =
+						"target" in address && appConversationOf(address.target) !== null;
 					return opResult(
 						await ops.create(
 							{
@@ -274,6 +290,7 @@ export const programTool = (deps: ProgramToolDeps) => {
 								maxLatenessMinutes: input.maxLatenessMinutes ?? null,
 								hook: input.hook === true,
 								mailFilter: input.mailFilter ?? null,
+								runMode: input.runIn ?? (appTarget ? "fresh" : "chat"),
 							},
 							address,
 							signal,
@@ -287,6 +304,7 @@ export const programTool = (deps: ProgramToolDeps) => {
 						cron?: string | null;
 						maxLatenessMinutes?: number | null;
 						mailFilter?: string | null;
+						runMode?: "chat" | "fresh";
 					} = {};
 					if (input.name !== undefined) patch.name = input.name;
 					if (input.charter !== undefined) patch.charter = input.charter;
@@ -294,6 +312,7 @@ export const programTool = (deps: ProgramToolDeps) => {
 					if (input.maxLatenessMinutes !== undefined)
 						patch.maxLatenessMinutes = input.maxLatenessMinutes;
 					if (input.mailFilter !== undefined) patch.mailFilter = input.mailFilter;
+					if (input.runIn !== undefined) patch.runMode = input.runIn;
 					// No address gate here: direct edits apply without a
 					// destination; ops.update refuses only the grant-shaped
 					// patches that would have to stage one.

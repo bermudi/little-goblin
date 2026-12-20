@@ -26,6 +26,7 @@ const conv: Conversation = {
 	projectId: null,
 	parentId: null,
 	agentType: null,
+	programRunId: null,
 	persona: "personal",
 	archivedAt: null,
 	pinnedAt: null,

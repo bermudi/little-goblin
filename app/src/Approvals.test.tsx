@@ -65,6 +65,7 @@ const PROPOSAL: AppProgramProposal = {
 		maxLatenessMinutes: null,
 		hook: true,
 		mailFilter: null,
+		runMode: "fresh",
 	},
 	changes: null,
 };
@@ -530,6 +531,30 @@ test("a public lookup card settled by a 409 mismatch says nothing ran", async ()
 	expect(container.querySelector("h3")?.textContent).toBe("Public lookup · This request changed. Nothing ran.");
 	expect(cardButton("Approve lookup")).toBeUndefined();
 	expect(cardButton("Decline")).toBeUndefined();
+});
+
+test("a create card shows the run mode", async () => {
+	globalThis.fetch = Object.assign(
+		async (input: string | URL | Request) => {
+			const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
+			if (url.pathname === "/api/app/approvals") {
+				return Response.json({
+					programs: [PROPOSAL],
+					bots: [],
+					mail: [],
+					actions: [],
+					serverTimeZone: "UTC",
+				});
+			}
+			throw new Error(`unexpected request: ${url.pathname}`);
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<Page />)));
+	const facts = container.querySelector(".approval-facts")?.textContent ?? "";
+	expect(facts).toContain("Runs in");
+	expect(facts).toContain("Fresh chat each run");
 });
 
 test("an update card shows old → new per changed field and a line diff for instructions", async () => {

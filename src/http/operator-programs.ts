@@ -3,6 +3,7 @@
 
 import { log } from "../log.ts";
 import type { Delegation } from "../delegations.ts";
+import type { ProgramRun } from "../program-runs.ts";
 import type { Program, ProgramsStore } from "../programs.ts";
 import type { OperatorDeps, OperatorRequest } from "./operator-deps.ts";
 import { fail, methodNotAllowed, NO_STORE } from "./operator-http.ts";
@@ -29,10 +30,23 @@ export function programsBody(deps: { programs?: ProgramListing }): OperatorProgr
 		programs: programs.list().map((program) =>
 			programItem(
 				program,
-				programs.runs?.recent(program.id, RECENT_RUNS) ?? [],
+				(programs.runs?.recent(program.id, RECENT_RUNS) ?? []).map(runItem),
 			),
 		),
 		serverTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+	};
+}
+
+function runItem(run: ProgramRun): OperatorProgramRun {
+	return {
+		id: run.id,
+		scheduledFor: run.scheduledFor,
+		startedAt: run.startedAt,
+		updatedAt: run.updatedAt,
+		status: run.status,
+		outcome: run.outcome,
+		reason: run.reason,
+		conversationId: run.conversationId,
 	};
 }
 
@@ -102,6 +116,7 @@ function programItem(
 		maxLatenessMinutes: program.maxLatenessMinutes,
 		hasHook: program.hookHash !== null,
 		mailFilter: program.mailFilter,
+		runMode: program.runMode,
 		enabled: program.enabled,
 		target: program.target,
 		chatId: program.chatId,

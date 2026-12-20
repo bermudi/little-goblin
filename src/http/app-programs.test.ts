@@ -171,6 +171,7 @@ describe("app program operations", () => {
 						status: string;
 						outcome: string | null;
 						reason: string | null;
+						conversationId: string | null;
 					}>;
 				}>;
 			};
@@ -184,6 +185,7 @@ describe("app program operations", () => {
 				status: "turn_failed",
 				outcome: null,
 				reason: null,
+				conversationId: null,
 			});
 			expect(runs[2]).toMatchObject({
 				status: "turn_completed",

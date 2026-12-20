@@ -389,6 +389,7 @@ describe("app live feed", () => {
 					maxLatenessMinutes: null,
 					hasHook: false,
 					mailFilter: null,
+					runMode: "chat",
 					enabled: true,
 					target: "program/nightly",
 					chatId: 0,
@@ -747,6 +748,72 @@ describe("app live feed", () => {
 		await waitFor(() => win.location.pathname === "/app/c/branched", "the branch open");
 		await waitFor(() => requestsTo("/api/app/conversations") > before, "the branch refresh");
 		expect(rowErrorText()).not.toContain("Couldn't archive");
+	});
+
+	test("C11: a run chat opened from Programs renders its transcript, title and composer", async () => {
+		await mount();
+		await emit({ conversations: "v1", notes: "v1" });
+		bump("/api/app/conversations/run-chat", {
+			id: "app/run-chat",
+			title: "nightly · 2026-12-20T09:00",
+		});
+		bodies.set("/api/app/conversations/run-chat/messages", {
+			...emptyMessages,
+			messages: [
+				{ id: "run-1", role: "assistant", parts: [{ type: "text", text: "run reply text" }] },
+			],
+		});
+		bump("/api/app/programs", {
+			programs: [
+				{
+					id: 1,
+					name: "nightly",
+					charter: "run the nightly",
+					cron: "0 3 * * *",
+					maxLatenessMinutes: null,
+					hasHook: false,
+					mailFilter: null,
+					runMode: "fresh",
+					enabled: true,
+					target: "app/one",
+					chatId: 0,
+					threadId: null,
+					createdAt: "2026-11-01T00:00:00Z",
+					lastRun: "2026-12-20T09:00:00Z",
+					nextRun: "2026-12-21T03:00:00Z",
+					lastSkippedAt: null,
+					lastSkipReason: null,
+					recentRuns: [
+						{
+							id: 41,
+							scheduledFor: "2026-12-20T09:00:00Z",
+							startedAt: "2026-12-20T09:00:05Z",
+							updatedAt: "2026-12-20T09:01:00Z",
+							status: "turn_completed",
+							outcome: "done",
+							reason: "checked",
+							conversationId: "app/run-chat",
+						},
+					],
+				},
+			],
+			serverTimeZone: "UTC",
+		});
+		await announce("/api/app/programs", "programs");
+		await openDesktopPage(container, click, "Programs");
+		await waitFor(() => container.querySelector(".dtable .dt-row") !== null, "the programs table");
+		await click(container.querySelector(".dtable .dt-row"));
+		await waitFor(() => container.querySelector(".prog-run-chat") !== null, "the run chat link");
+		await click(container.querySelector(".prog-run-chat"));
+		await waitFor(() => win.location.pathname === "/app/c/run-chat", "the run chat open");
+		await waitFor(
+			() => (container.querySelector(".transcript")?.textContent ?? "").includes("run reply text"),
+			"the run transcript",
+		);
+		expect(container.querySelector("main > header .header-title")?.textContent).toBe(
+			"nightly · 2026-12-20T09:00",
+		);
+		expect(container.querySelector("form.composer")).not.toBeNull();
 	});
 
 	test(

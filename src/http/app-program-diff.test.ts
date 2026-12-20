@@ -9,6 +9,7 @@ const BASE: AppProgramCandidate = {
 	maxLatenessMinutes: 30,
 	hook: false,
 	mailFilter: null,
+	runMode: "chat",
 };
 
 test("unchanged fields are omitted; changed ones read old and new", () => {
@@ -36,4 +37,18 @@ test("unchanged fields are omitted; changed ones read old and new", () => {
 
 test("an identical candidate has no changes", () => {
 	expect(programChanges(BASE, { ...BASE })).toEqual([]);
+});
+
+test("a run mode change reads Runs in with its two labels", () => {
+	const changes = programChanges(BASE, { ...BASE, runMode: "fresh" });
+	expect(changes).toEqual([
+		{
+			field: "runMode",
+			label: "Runs in",
+			before: "This chat",
+			after: "Fresh chat each run",
+			lines: null,
+		},
+	]);
+	expect(changesSummary(changes)).toBe("changes runs in");
 });

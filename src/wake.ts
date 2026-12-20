@@ -12,6 +12,7 @@ import { isRollingChat, routeDm, type RollDeps } from "./rolling.ts";
 import { appConversationOf, telegramAddressOf, type ConversationTarget } from "./targets.ts";
 import { log } from "./log.ts";
 import { HANDOVER_WORK_PART } from "./handover-message.ts";
+import { appMediaSink } from "./app-media.ts";
 
 export interface WakeDeps {
 	store: ConversationStore;
@@ -132,6 +133,37 @@ export function wakeApp(
 			message: err instanceof Error ? err.message : String(err),
 		});
 		log.error("app wake submit failed", err, { conversation: conv.id });
+		return false;
+	}
+	return true;
+}
+
+export function wakeFreshRun(
+	deps: WakeDeps,
+	conv: Conversation,
+	text: string,
+	origin = "schedule",
+): boolean {
+	if (!deps.runtime.accepting()) return false;
+	const sink = appMediaSink(conv.id, {
+		append: (messages, opts) => deps.store.append(conv.id, messages, opts),
+	});
+	try {
+		deps.runtime.markOutside(conv.id, [origin]);
+		const message = userMessage([{ type: "text", text }]);
+		message.metadata = { goblinOrigin: "program" };
+		message.parts.push({ type: HANDOVER_WORK_PART, data: [`program:${message.id}`] });
+		const admitted = deps.runtime.submit(conv, message, sink);
+		if (!admitted) {
+			log.warn("fresh run history only — runtime closed", { conversation: conv.id });
+			return false;
+		}
+	} catch (err) {
+		void sink.onDone({
+			kind: "error",
+			message: err instanceof Error ? err.message : String(err),
+		});
+		log.error("fresh run submit failed", err, { conversation: conv.id });
 		return false;
 	}
 	return true;

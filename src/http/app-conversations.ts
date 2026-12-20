@@ -37,6 +37,7 @@ import type {
 	AppConversationBranch,
 	AppConversationCreate,
 	AppConversationCreateRequest,
+	AppConversationItem,
 	AppConversationList,
 	AppConversationListItem,
 	AppConversationReadRequest,
@@ -1146,8 +1147,13 @@ export async function handleConversationsRoute(
 	if (convItemMatch) {
 		const convId = conversationFromSegment(matchGroup(convItemMatch, 1));
 		if (convId instanceof Response) return convId;
-		if (store.get(convId.id) === null) {
+		const item = store.get(convId.id);
+		if (item === null) {
 			return Response.json({ error: "no such conversation" }, { status: 404, headers: NO_STORE });
+		}
+		if (req.method === "GET") {
+			const body: AppConversationItem = { id: item.id, title: item.title };
+			return Response.json(body, { headers: NO_STORE });
 		}
 		if (req.method === "PATCH") {
 			const refusedJson = jsonBodyRefusal(req);

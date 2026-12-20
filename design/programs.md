@@ -132,6 +132,24 @@ turn. Each can report once while its program remains enabled. A completed
 turn without a report stays unconfirmed. A reported result is the agent's
 assessment. The skill owns any check against the outside world.
 
+**Fresh runs** (2026-12-20, #1178). A scheduled fire of an app-targeted
+program can run in its own new, hidden chat instead of the program's pinned
+chat, so each run starts clean and run work stays out of the operator's
+chat. The program setting `runMode` is `chat` or `fresh`; app programs
+switched to `fresh` at deploy, new app programs default to it unless they
+are reminders, and Telegram targets stay on `chat`. A fresh run's chat is
+hidden from the chat list, copies model, thinking and persona from the
+pinned chat (or app defaults), joins the pinned chat's bot as a side chat,
+and is titled `<program name> · <scheduled minute>`. Its fire text carries
+the charter, the previous run's outcome (or none), and says the run has its
+own chat. Webhook and mail fires still land in the pinned chat. A retry of
+the same occurrence reuses the run's chat; a late skip creates none. The
+operator hears about a fresh run only when it is blocked, fails, is
+unconfirmed, needs the operator, or passes a message with its report; a
+reported message posts a notice that says what the run says. The program's
+run history links each run to its chat, and the approval card shows the
+run mode.
+
 **Rolling chat alerts** cover failed submissions, missed grace windows,
 interrupted or failed turns, blockers, requests for help and unconfirmed
 completion. The terminal transition queues the alert. The scheduler

@@ -15,6 +15,7 @@ const LABEL: Record<AppProgramChange["field"], string> = {
 	maxLatenessMinutes: "Allowed lateness",
 	hook: "Webhook",
 	mailFilter: "Mail filter",
+	runMode: "Runs in",
 };
 
 function show(field: AppProgramChange["field"], c: AppProgramCandidate): string {
@@ -31,6 +32,8 @@ function show(field: AppProgramChange["field"], c: AppProgramCandidate): string 
 			return c.hook ? "on" : "off";
 		case "mailFilter":
 			return c.mailFilter ?? "none";
+		case "runMode":
+			return c.runMode === "fresh" ? "Fresh chat each run" : "This chat";
 	}
 }
 

@@ -1,11 +1,16 @@
+import { randomUUID } from "node:crypto";
 import { checkInjection, verdictLine } from "./injection.ts";
 import type { System1Client } from "./system1.ts";
 import { log } from "./log.ts";
 import type { MailHit } from "./mail.ts";
 import { programFireTag } from "./tags.ts";
-import { telegramAddressOf } from "./targets.ts";
-import { wakeTarget, type WakeDeps } from "./wake.ts";
+import { appConversationOf, telegramAddressOf } from "./targets.ts";
+import { wakeFreshRun, wakeTarget, type WakeDeps } from "./wake.ts";
 import { latestFireAtOrBefore, missedCount, type Program, type ProgramsStore } from "./programs.ts";
+import type { ProgramRun } from "./program-runs.ts";
+import type { Conversation } from "./conversation-read.ts";
+import { appAddress } from "./conversation-address.ts";
+import { paths } from "./home-layout.ts";
 import type { Runtime } from "./runtime.ts";
 import type { TurnDone, TurnSink } from "./turn/sink.ts";
 import { fenceUntrusted } from "./agent/tools/web.ts";
@@ -426,6 +431,55 @@ export function formatMailEvent(hits: readonly MailHit[]): string {
 		.join("\n---\n");
 }
 
+const FRESH_RUN_NOTE =
+	"This run has its own chat. The operator sees it only if you report blocked or needs_operator, the run fails, or you pass a message with your report.";
+
+function previousRunLine(previous: ProgramRun | null): string {
+	if (previous === null) return "Previous run: none";
+	const what = previous.outcome ?? previous.status;
+	const reason = previous.reason === null ? "" : ` — ${previous.reason}`;
+	return `Previous run (scheduled ${previous.scheduledFor}): ${what}${reason}`;
+}
+
+function freshRunChat(
+	deps: SchedulerDeps,
+	program: Program,
+	runId: number,
+	scheduledFor: Date,
+): Conversation | null {
+	const run = deps.programs.runs.get(runId);
+	if (run?.conversationId != null) {
+		const existing = deps.store.get(run.conversationId);
+		if (existing === null) {
+			log.error("fresh run chat missing", undefined, {
+				program: program.id,
+				run: runId,
+				conversation: run.conversationId,
+			});
+			return null;
+		}
+		return existing;
+	}
+	const pinned = deps.store.get(program.target);
+	const created = deps.store.db.transaction(() => {
+		const conv = deps.store.resolve(appAddress(randomUUID()), paths.workspace());
+		deps.store.setMeta(conv.id, {
+			title: `${program.name} · ${scheduledFor.toISOString().slice(0, 16)}`,
+			titleImplicit: false,
+			...(pinned === null
+				? {}
+				: { model: pinned.model, thinking: pinned.thinking, persona: pinned.persona }),
+		});
+		if (pinned !== null) {
+			const membership = deps.store.bots.membership(pinned.id);
+			if (membership !== null) deps.store.bots.attachSideChat(conv.id, membership.botId);
+		}
+		return conv;
+	})();
+	deps.programs.runs.attachConversation(runId, created.id);
+	return deps.store.get(created.id);
+}
+
 // The shared core — no state writes here; the entry points own what
 // the verdict costs. A schedule fire hands in a sink decorator for
 // the retry ladder; webhook and mail pass none.
@@ -440,11 +494,25 @@ function fireProgram(
 	runId?: number,
 ): boolean {
 	const lateMs = scheduledFor === undefined ? 0 : now.getTime() - scheduledFor.getTime();
+	const fresh =
+		trigger === "schedule" &&
+		program.runMode === "fresh" &&
+		appConversationOf(program.target) !== null &&
+		scheduledFor !== undefined &&
+		runId !== undefined;
+	let runChat: Conversation | null = null;
+	let previous: ProgramRun | null = null;
+	if (fresh && scheduledFor !== undefined && runId !== undefined) {
+		previous = deps.programs.runs.previousOutcome(program.id, runId);
+		runChat = freshRunChat(deps, program, runId, scheduledFor);
+		if (runChat === null) return false;
+	}
 	log.info("program fired", {
 		program: program.id,
 		name: program.name,
 		trigger,
-		conversation: program.target,
+		conversation: runChat?.id ?? program.target,
+		...(fresh ? { runMode: program.runMode } : {}),
 		...(scheduledFor === undefined
 			? {}
 			: {
@@ -466,7 +534,8 @@ function fireProgram(
 			: 0;
 	const report = runId === undefined ? "" :
 		`\nBefore finishing, call program with action "report", runId ${runId}, outcome done, no_change, blocked or needs_operator, and a brief reason. Report done only after checking the result.`;
-	const text = `${programFireTag(program.name, trigger, { occurrence: scheduledFor, missed })}\n${program.charter}${eventText(trigger, event)}${report}`;
+	const freshText = fresh ? `\n${previousRunLine(previous)}\n${FRESH_RUN_NOTE}` : "";
+	const text = `${programFireTag(program.name, trigger, { occurrence: scheduledFor, missed })}\n${program.charter}${eventText(trigger, event)}${report}${freshText}`;
 	// wake() builds the delivery sink itself; a decorator rides in on a
 	// runtime shim whose submit wraps the sink before the real runtime
 	// sees it — every other member delegates through the prototype.
@@ -474,7 +543,9 @@ function fireProgram(
 		decorateSink === undefined
 			? deps
 			: { ...deps, runtime: sinkDecoratingRuntime(deps.runtime, decorateSink) };
-	const landed = wakeTarget(firing, program.target, text, trigger);
+	const landed = runChat !== null
+		? wakeFreshRun(firing, runChat, text, trigger)
+		: wakeTarget(firing, program.target, text, trigger);
 	if (!landed) {
 		log.error("program submit failed", undefined, {
 			program: program.id,

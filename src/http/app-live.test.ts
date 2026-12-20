@@ -217,6 +217,7 @@ describe("app live feed", () => {
 					maxLatenessMinutes: 60,
 					hook: false,
 					mailFilter: null,
+					runMode: "chat",
 				},
 				{ target: "app/chat-01" },
 			);

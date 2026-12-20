@@ -29,6 +29,7 @@ function program(over: Partial<OperatorProgramItem>): OperatorProgramItem {
 		maxLatenessMinutes: 30,
 		hasHook: false,
 		mailFilter: null,
+		runMode: "chat",
 		enabled: true,
 		target: "dm:1",
 		chatId: 1,
@@ -52,6 +53,7 @@ function run(over: Partial<OperatorProgramRun> = {}): OperatorProgramRun {
 		status: "turn_completed",
 		outcome: null,
 		reason: null,
+		conversationId: null,
 		...over,
 	};
 }
@@ -455,4 +457,53 @@ test("a skipped occurrence shows its stamp in the detail view", async () => {
 	);
 	expect(container.textContent).toContain("last skip");
 	expect(container.textContent).toContain("beyond lateness grace");
+});
+
+test("the detail shows the run mode and links each run to its chat", async () => {
+	const opened: string[] = [];
+	fakeServer(
+		[
+			program({
+				id: 1,
+				name: "Fresh check",
+				runMode: "fresh",
+				recentRuns: [run({ id: 31, conversationId: "app/run-chat" })],
+			}),
+			program({ id: 2, name: "Reminder", runMode: "chat", recentRuns: [run({ id: 32 })] }),
+		],
+		{ programs: [], bots: [], mail: [], actions: [], serverTimeZone: "UTC" },
+		"UTC",
+	);
+	root = createRoot(container);
+	await act(async () =>
+		root?.render(
+			withLive(
+				<ProgramsView
+					token={null}
+					now={NOW}
+					onOpenConversation={(id) => opened.push(id)}
+				/>,
+			),
+		),
+	);
+	await act(async () => (container.querySelector(".dtable .dt-row") as HTMLElement).click());
+	const facts = () =>
+		[...container.querySelectorAll(".prog-facts .kv")].map((kv) => [
+			kv.querySelector(".kv-k")?.textContent,
+			kv.querySelector(".kv-v")?.textContent,
+		]);
+	expect(facts()).toContainEqual(["Runs in", "a fresh chat each time"]);
+	const link = container.querySelector(".prog-run-chat");
+	expect(link?.textContent).toBe("Open run chat");
+	expect(link?.getAttribute("href")).toBe("/app/c/run-chat");
+	const clickEvent = new win.MouseEvent("click", { bubbles: true, cancelable: true });
+	await act(async () => link?.dispatchEvent(clickEvent as unknown as Event));
+	expect(clickEvent.defaultPrevented).toBe(true);
+	expect(opened).toEqual(["app/run-chat"]);
+
+	await act(async () => (container.querySelector(".ops-back button") as HTMLElement).click());
+	const rows = [...container.querySelectorAll(".dtable .dt-row")];
+	await act(async () => (rows[1] as HTMLElement).click());
+	expect(facts()).toContainEqual(["Runs in", "this chat"]);
+	expect(container.querySelector(".prog-run-chat")).toBeNull();
 });

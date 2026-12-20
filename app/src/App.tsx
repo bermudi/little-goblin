@@ -12,6 +12,7 @@ import {
 import type { AppPageKey } from "../../src/http/app-routes.ts";
 import { DesktopPane, DesktopPaneProvider, useDesktopPaneState } from "./DesktopPane.tsx";
 import type {
+	AppConversationItem,
 	AppConversationList,
 	AppChatResponse,
 	AppModelSettings,
@@ -33,6 +34,7 @@ import {
 	requestBot,
 	createConversation,
 	deleteConversation,
+	getConversation,
 	listConversations,
 	loadToken,
 	patchConversation,
@@ -434,6 +436,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	// The deep link applies once — after the first list load — so an
 	// operator's own navigation is never overridden later.
 	const deepApplied = useRef(false);
+	const [fetchedConversation, setFetchedConversation] = useState<AppConversationItem | null>(null);
 	const [skillFocus, setSkillFocus] = useState<{ name: string } | null>(null);
 	const [route, setRoute] = useState<Route>(() =>
 		openingRoute(window.location.pathname, window.history.state)
@@ -618,9 +621,40 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 			window.history.replaceState(window.history.state, "", "/app/rolling");
 		} else {
 			// A dead link must not masquerade — normalize to the root.
-			window.history.replaceState(window.history.state, "", "/app/");
+			const stillHome = () =>
+				routeRef.current.kind === "home" && !routeRef.current.composing;
+			void getConversation(token, initial.id).then(
+				(conv) => {
+					if (!stillHome()) return;
+					setFetchedConversation(conv);
+					routeRef.current = initial;
+					setRoute(initial);
+				},
+				(err: unknown) => {
+					if (!stillHome()) return;
+					if (!(err instanceof ApiError) || err.status !== 404) return;
+					window.history.replaceState(window.history.state, "", "/app/");
+				},
+			);
 		}
-	}, [conversations, rollingChain]);
+	}, [conversations, rollingChain, token]);
+
+	useEffect(() => {
+		if (current === null || conversations === null) return;
+		if (conversations.some((c) => c.id === current)) return;
+		if (rollingChain.some((c) => c.id === current)) return;
+		if (fetchedConversation?.id === current) return;
+		let live = true;
+		void getConversation(token, current).then(
+			(conv) => {
+				if (live) setFetchedConversation(conv);
+			},
+			() => {},
+		);
+		return () => {
+			live = false;
+		};
+	}, [current, conversations, rollingChain, fetchedConversation, token]);
 
 	useEffect(() => {
 		const applyPop = (next: Route, nextPosition: { index: number; segment: string } | null) => {
@@ -1061,7 +1095,10 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const reportStartRefusal = (err: unknown) =>
 		setRowError(err instanceof Error ? err.message : String(err));
 
-	const currentTitle = currentMainBot?.name ?? conversations?.find((c) => c.id === current)?.title ?? null;
+	const currentTitle =
+		currentMainBot?.name ??
+		conversations?.find((c) => c.id === current)?.title ??
+		(fetchedConversation?.id === current ? fetchedConversation.title : null);
 
 	const archived = all
 		.flatMap((c) =>
@@ -1601,7 +1638,9 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 				{page === "delegations" && (
 					<DelegationsView token={token} onOpenConversation={openConversation} />
 				)}
-				{page === "programs" && <ProgramsView token={token} />}
+				{page === "programs" && (
+					<ProgramsView token={token} onOpenConversation={openConversation} />
+				)}
 				{page === "status" && <StatusView token={token} onPage={openPage} />}
 				{page === "skills" && <SkillsView token={token} focus={skillFocus} />}
 				{page === "files" && <FilesView token={token} />}

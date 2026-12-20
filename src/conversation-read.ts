@@ -47,6 +47,7 @@ export interface Conversation {
 	// names its origin (null after the parent's delete).
 	parentId: string | null;
 	agentType: string | null;
+	programRunId: number | null;
 	epoch: number;
 	createdAt: string;
 }
@@ -82,6 +83,7 @@ export function toConversation(r: Row): Conversation {
 		projectId: r.project_id,
 		parentId: r.parent_conversation_id,
 		agentType: r.agent_type,
+		programRunId: r.program_run_id,
 		epoch: r.epoch,
 		createdAt: r.created_at,
 	};

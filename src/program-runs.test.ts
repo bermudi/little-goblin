@@ -29,6 +29,8 @@ describe("program runs", () => {
 				status: "starting",
 				outcome: null,
 				reason: null,
+				conversationId: null,
+				message: null,
 			});
 			expect(runs.latest(8)).toBeNull();
 		} finally {
@@ -53,6 +55,8 @@ describe("program runs", () => {
 				status: "submitted",
 				outcome: null,
 				reason: null,
+				conversationId: null,
+				message: null,
 			});
 			expect(db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM program_runs").get()?.n).toBe(1);
 		} finally {
@@ -104,6 +108,8 @@ describe("program runs", () => {
 					status: outcome,
 					outcome: null,
 					reason: null,
+					conversationId: null,
+					message: null,
 				});
 			}
 		} finally {
@@ -137,6 +143,8 @@ describe("program runs", () => {
 					status: outcome,
 					outcome: null,
 					reason: null,
+					conversationId: null,
+					message: null,
 				});
 			}
 			const submittedId = runs.start(7, new Date(SCHEDULED.getTime() + 600_000), STARTED);
@@ -214,6 +222,8 @@ describe("program runs", () => {
 				status: "interrupted",
 				outcome: null,
 				reason: null,
+				conversationId: null,
+				message: null,
 			});
 		} finally {
 			second.close();
@@ -253,6 +263,8 @@ describe("program runs", () => {
 					status: index % 2 === 1 ? "submitted" : "starting",
 					outcome,
 					reason: `why ${outcome}`,
+					conversationId: null,
+					message: null,
 				});
 			}
 			const finished = runs.start(7, new Date(SCHEDULED.getTime() + 600_000), STARTED);
@@ -267,6 +279,8 @@ describe("program runs", () => {
 				status: "turn_completed",
 				outcome: "done",
 				reason: null,
+				conversationId: null,
+				message: null,
 			});
 		} finally {
 			db.close();
@@ -291,6 +305,8 @@ describe("program runs", () => {
 				status: "starting",
 				outcome: null,
 				reason: null,
+				conversationId: null,
+				message: null,
 			});
 			db.run("UPDATE programs SET enabled = 1 WHERE id = 7");
 			expect(runs.report(id, "blocked", "waiting", at)).toBe(true);
@@ -316,6 +332,8 @@ describe("program runs", () => {
 				status: "turn_completed",
 				outcome: null,
 				reason: null,
+				conversationId: null,
+				message: null,
 			});
 		} finally {
 			db.close();
@@ -350,6 +368,8 @@ describe("program runs", () => {
 				status: "submitted",
 				outcome: null,
 				reason: null,
+				conversationId: null,
+				message: null,
 			});
 			const at = new Date(STARTED.getTime() + 60_000);
 			expect(runs.report(1, "needs_operator", "approve", at)).toBe(true);
@@ -361,6 +381,8 @@ describe("program runs", () => {
 				status: "submitted",
 				outcome: "needs_operator",
 				reason: "approve",
+				conversationId: null,
+				message: null,
 			});
 			createProgramRuns(db);
 			expect(runs.get(1)?.outcome).toBe("needs_operator");
@@ -402,6 +424,8 @@ describe("program runs", () => {
 				status: "starting",
 				outcome: null,
 				reason: null,
+				conversationId: null,
+				message: null,
 			});
 			first.run("UPDATE programs SET enabled = 1 WHERE id = 7");
 			const raced = runs.start(7, new Date(SCHEDULED.getTime() + 60_000), STARTED);

@@ -32,6 +32,7 @@ function conversation(): Conversation {
 		projectId: null,
 		parentId: null,
 		agentType: null,
+		programRunId: null,
 		epoch: 0,
 		createdAt: "2026-12-14T00:00:00.000Z",
 	};

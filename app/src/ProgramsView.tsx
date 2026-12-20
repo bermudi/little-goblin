@@ -14,6 +14,7 @@ import { ApprovalsPanel, SecretReveal, useApprovals } from "./Approvals.tsx";
 import { deleteProgram, programHook, toggleProgram, updateProgram } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
 import { describe, KV, ts, tzAbbrev } from "./opsShared.tsx";
+import { pathOfRoute } from "./routing.ts";
 import { useLive } from "./useLive.tsx";
 
 // The scheduler scans every 30 s (src/scheduler.ts TICK_MS); a program is
@@ -148,9 +149,11 @@ function RunPill({ view }: { view: RunStatusView }) {
 export function ProgramsView({
 	token,
 	now = Date.now(),
+	onOpenConversation,
 }: {
 	token: string | null;
 	now?: number;
+	onOpenConversation?: ((id: string) => void) | undefined;
 }) {
 	const { data, error, refresh } = useLive("programs");
 	const approvals = useApprovals();
@@ -179,6 +182,7 @@ export function ProgramsView({
 					timeZone={timeZone}
 					onBack={() => setOpenId(null)}
 					onChanged={reload}
+					onOpenConversation={onOpenConversation}
 				/>
 			</>
 		);
@@ -305,6 +309,7 @@ function ProgramDetail({
 	timeZone,
 	onBack,
 	onChanged,
+	onOpenConversation,
 }: {
 	token: string | null;
 	program: OperatorProgramItem;
@@ -312,6 +317,7 @@ function ProgramDetail({
 	timeZone: string;
 	onBack: () => void;
 	onChanged: () => void;
+	onOpenConversation?: ((id: string) => void) | undefined;
 }) {
 	const [editing, setEditing] = useState(false);
 	const [busy, setBusy] = useState(false);
@@ -401,9 +407,17 @@ function ProgramDetail({
 				)}
 				{program.hasHook && <KV k="hook" v="attached" mono />}
 				{program.mailFilter !== null && <KV k="mail filter" v={program.mailFilter} mono />}
+				<KV
+					k="Runs in"
+					v={program.runMode === "fresh" ? "a fresh chat each time" : "this chat"}
+				/>
 				<KV k="pinned to" v={program.target} mono />
 			</div>
-			<RecentExecutions runs={program.recentRuns ?? []} timeZone={timeZone} />
+			<RecentExecutions
+				runs={program.recentRuns ?? []}
+				timeZone={timeZone}
+				onOpenConversation={onOpenConversation}
+			/>
 			<h2 className="ops-h2">Instructions</h2>
 			{program.charter === "" ? (
 				<p className="empty">No instructions.</p>
@@ -505,9 +519,11 @@ function ProgramDetail({
 function RecentExecutions({
 	runs,
 	timeZone,
+	onOpenConversation,
 }: {
 	runs: OperatorProgramRun[];
 	timeZone: string;
+	onOpenConversation?: ((id: string) => void) | undefined;
 }) {
 	const recent = runs.slice(0, RECENT_RUNS);
 	return (
@@ -523,6 +539,7 @@ function RecentExecutions({
 					{recent.map((run) => {
 						const execution = executionStatus(run);
 						const reported = reportedOutcome(run);
+						const runChat = run.conversationId;
 						return (
 							<li className="prog-run" key={run.id}>
 								<div className="prog-run-head">
@@ -530,6 +547,27 @@ function RecentExecutions({
 										{ts(run.scheduledFor, timeZone)}
 									</time>
 									<RunPill view={execution} />
+									{runChat !== null && (
+										<a
+											className="prog-run-chat"
+											href={pathOfRoute({ kind: "conversation", id: runChat })}
+											onClick={(event) => {
+												if (
+													onOpenConversation === undefined ||
+													event.metaKey ||
+													event.ctrlKey ||
+													event.shiftKey ||
+													event.altKey ||
+													event.button !== 0
+												)
+													return;
+												event.preventDefault();
+												onOpenConversation(runChat);
+											}}
+										>
+											Open run chat
+										</a>
+									)}
 								</div>
 								{run.outcome !== null ? (
 									<div

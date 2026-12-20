@@ -328,6 +328,7 @@ export interface OperatorProgramRun {
 	status: OperatorProgramRunStatus;
 	outcome: OperatorProgramRunOutcome | null;
 	reason: string | null;
+	conversationId: string | null;
 }
 
 export interface OperatorProgramItem {
@@ -338,6 +339,7 @@ export interface OperatorProgramItem {
 	maxLatenessMinutes: number | null;
 	hasHook: boolean;
 	mailFilter: string | null;
+	runMode: "chat" | "fresh";
 	enabled: boolean;
 	target: string;
 	chatId: number;

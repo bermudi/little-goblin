@@ -241,6 +241,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 					? {
 							programs,
 							target: targetOf(conv),
+							programRunId: conv.programRunId,
 							...(context?.ownsScheduledRun ? { ownsScheduledRun: context.ownsScheduledRun } : {}),
 							publicUrl: () => configRef.current.publicUrl,
 							...(sendPrivate === undefined ? {} : { sendPrivate }),

@@ -495,6 +495,63 @@ describe("program proposals — update", () => {
 		programs.close();
 	});
 
+	test("a legacy chat-mode fingerprint still approves a Telegram update", () => {
+		const path = tmpDb("goblin-proposals-");
+		const programs = store(path);
+		const program = programs.create(
+			{ name: "p", charter: "c", cron: "0 9 * * *", address: ADDRESS },
+			NOW,
+		);
+		const proposal = programs.proposals.proposeUpdate(program.id, { charter: "wider" }, ADDRESS);
+		const legacy = JSON.stringify({
+			id: program.id,
+			chatId: ADDRESS.chatId,
+			threadId: ADDRESS.threadId,
+			name: program.name,
+			charter: program.charter,
+			cron: program.cron,
+			maxLatenessMinutes: program.maxLatenessMinutes,
+			hookHash: program.hookHash,
+			mailFilter: program.mailFilter,
+			enabled: program.enabled,
+		});
+		const db = new Database(path);
+		db.query("UPDATE program_proposals SET base = ? WHERE id = ?").run(legacy, proposal.id);
+		db.close();
+		const outcome = programs.proposals.approve(proposal.id, 42);
+		expect(outcome.kind).toBe("activated");
+		if (outcome.kind !== "activated") throw new Error("unreachable");
+		expect(outcome.program.charter).toBe("wider");
+		programs.close();
+	});
+
+	test("a run mode change in either direction makes a pending proposal stale", () => {
+		const programs = store();
+		const app = { target: "app/chat-01" };
+		const fresh = programs.create(
+			{ name: "p", charter: "c", cron: "0 9 * * *", address: app, runMode: "fresh" },
+			NOW,
+		);
+		const freshProposal = programs.proposals.proposeUpdate(fresh.id, { charter: "wider" }, app);
+		programs.update(fresh.id, { runMode: "chat" });
+		const freshOutcome = programs.proposals.approve(freshProposal.id, 42);
+		expect(freshOutcome.kind).toBe("refused");
+		if (freshOutcome.kind !== "refused") throw new Error("unreachable");
+		expect(freshOutcome.refusal).toBe("stale");
+
+		const chat = programs.create(
+			{ name: "q", charter: "c", cron: "0 9 * * *", address: app, runMode: "chat" },
+			NOW,
+		);
+		const chatProposal = programs.proposals.proposeUpdate(chat.id, { charter: "wider" }, app);
+		programs.update(chat.id, { runMode: "fresh" });
+		const chatOutcome = programs.proposals.approve(chatProposal.id, 42);
+		expect(chatOutcome.kind).toBe("refused");
+		if (chatOutcome.kind !== "refused") throw new Error("unreachable");
+		expect(chatOutcome.refusal).toBe("stale");
+		programs.close();
+	});
+
 	test("a create proposal carries run mode and refuses fresh on Telegram", () => {
 		const programs = store();
 		expect(() =>

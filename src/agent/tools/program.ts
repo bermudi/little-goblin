@@ -242,6 +242,12 @@ export const programTool = (deps: ProgramToolDeps) => {
 					if (input.outcome !== "no_change" && input.reason === undefined) {
 						return { error: "Give a brief reason for this outcome." };
 					}
+					if (input.message !== undefined) {
+						const run = deps.programs.runs.get(input.runId);
+						if (run === null || run.conversationId === null) {
+							return { error: "The message is for fresh runs only; the report should go without it." };
+						}
+					}
 					const accepted = deps.programs.runs.report(input.runId, input.outcome, input.reason ?? null, new Date((deps.now ?? Date.now)()), input.message ?? null);
 					if (!accepted) return { error: "Run already reported, closed, or disabled." };
 					log.info("scheduled outcome reported", { runId: input.runId, outcome: input.outcome });

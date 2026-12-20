@@ -31,6 +31,7 @@ const alertSchema = z.object({
 	outcome: z.enum(["done", "no_change", "blocked", "needs_operator"]).nullable(),
 	problem: problemSchema,
 	message: z.string().nullable(),
+	conversation_id: z.string().nullable(),
 });
 
 export function installProgramAlerts(db: Database): void {
@@ -63,7 +64,7 @@ export function flushProgramAlerts(db: Database, notify: (text: string) => void)
 		"SELECT run_id FROM program_run_alerts ORDER BY run_id LIMIT 25",
 	);
 	const detail = db.query<unknown, [number]>(
-		`SELECT a.*, r.outcome, r.message FROM program_run_alerts a
+		`SELECT a.*, r.outcome, r.message, r.conversation_id FROM program_run_alerts a
 		 LEFT JOIN program_runs r ON r.id = a.run_id WHERE a.run_id = ?`,
 	);
 	const acknowledge = db.query("DELETE FROM program_run_alerts WHERE run_id = ?");
@@ -75,12 +76,12 @@ export function flushProgramAlerts(db: Database, notify: (text: string) => void)
 			log.error("invalid scheduled alert", parsed.error, { runId: id });
 			notify(`Scheduled run #${id} has an unreadable result. Check Programs for details.`);
 		} else {
-			const { problem, program_id, scheduled_for, outcome, message } = parsed.data;
+			const { problem, program_id, scheduled_for, outcome, message, conversation_id } = parsed.data;
 			const prior =
 				problem !== "message" && outcome && outcome !== problem
 					? ` after reporting ${outcome.replaceAll("_", " ")}`
 					: "";
-			const said = message === null ? "" : `: ${message}`;
+			const said = message === null || conversation_id === null ? "" : `: ${message}`;
 			notify(`Program #${program_id} ${descriptions[problem]}${prior}${said} (scheduled for ${scheduled_for}). Check Programs for details.`);
 		}
 		acknowledge.run(id);

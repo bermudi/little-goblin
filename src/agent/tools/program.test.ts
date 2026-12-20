@@ -994,6 +994,43 @@ describe("program tool", () => {
 		store.close();
 	});
 
+	test("report refuses a message when the run has no run chat", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "goblin-programtool-"));
+		dirs.push(dir);
+		const path = join(dir, "goblin.sqlite");
+		const store = openStore(path);
+		const programs = openPrograms(path);
+		const tool = programTool({
+			programs,
+			target: "app/chat-01",
+			publicUrl: () => undefined,
+			ownsScheduledRun: () => true,
+		});
+		const program = programs.create({
+			name: "check",
+			charter: "c",
+			cron: "0 9 * * *",
+			address: { target: "app/chat-01" },
+			runMode: "chat",
+		});
+		const now = new Date();
+		const runId = programs.runs.start(program.id, now, now);
+		const refused = await exec(tool, {
+			action: "report",
+			runId,
+			outcome: "blocked",
+			reason: "Missing access",
+			message: "Need the login",
+		});
+		expect(refused).toMatchObject({ error: expect.stringContaining("fresh runs only") });
+		expect(programs.runs.get(runId)).toMatchObject({ outcome: null, message: null });
+		expect(
+			await exec(tool, { action: "report", runId, outcome: "blocked", reason: "Missing access" }),
+		).toEqual({ reported: "blocked", runId });
+		programs.close();
+		store.close();
+	});
+
 	test("a run chat cannot create programs but keeps other program actions", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "goblin-programtool-"));
 		dirs.push(dir);

@@ -457,15 +457,12 @@ function freshRunChat(
 	const run = deps.programs.runs.get(runId);
 	if (run?.conversationId != null) {
 		const existing = deps.store.get(run.conversationId);
-		if (existing === null) {
-			log.error("fresh run chat missing", undefined, {
-				program: program.id,
-				run: runId,
-				conversation: run.conversationId,
-			});
-			return null;
-		}
-		return existing;
+		if (existing !== null) return existing;
+		log.error("fresh run chat missing", undefined, {
+			program: program.id,
+			run: runId,
+			conversation: run.conversationId,
+		});
 	}
 	const pinned = deps.store.get(program.target);
 	const created = deps.store.db.transaction(() => {
@@ -501,17 +498,20 @@ function fireProgram(
 	runId?: number,
 ): boolean {
 	const lateMs = scheduledFor === undefined ? 0 : now.getTime() - scheduledFor.getTime();
-	const fresh =
+	const scheduleAppRun =
 		trigger === "schedule" &&
-		program.runMode === "fresh" &&
 		appConversationOf(program.target) !== null &&
 		scheduledFor !== undefined &&
 		runId !== undefined;
-	let runChat: Conversation | null = null;
+	const run = runId === undefined ? null : deps.programs.runs.get(runId);
+	const attachedRunChat =
+		scheduleAppRun && run?.conversationId != null ? deps.store.get(run.conversationId) : null;
+	const fresh = scheduleAppRun && (attachedRunChat !== null || program.runMode === "fresh");
+	let runChat: Conversation | null = attachedRunChat;
 	let previous: ProgramRun | null = null;
 	if (fresh && scheduledFor !== undefined && runId !== undefined) {
 		previous = deps.programs.runs.previousOutcome(program.id, runId);
-		runChat = freshRunChat(deps, program, runId, scheduledFor);
+		if (runChat === null) runChat = freshRunChat(deps, program, runId, scheduledFor);
 		if (runChat === null) return false;
 	}
 	log.info("program fired", {

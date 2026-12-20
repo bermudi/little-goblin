@@ -164,6 +164,7 @@ export function createProgramRuns(db: Database): ProgramRuns {
 		 FROM program_runs
 		 WHERE program_id = ?1
 		   AND id <> ?2
+		   AND scheduled_for < (SELECT scheduled_for FROM program_runs WHERE id = ?2)
 		   AND (outcome IS NOT NULL OR status IN ('submit_failed', 'skipped_late', 'turn_completed', 'turn_failed', 'interrupted'))
 		 ORDER BY scheduled_for DESC, id DESC
 		 LIMIT 1`,

@@ -1476,6 +1476,8 @@ test("a marked chat still lets a scheduled turn report its outcome, but not chan
 	try {
 		expect(await execute(fenced, "program", { action: "report", runId: 1, outcome: "blocked", reason: "no access" }, "r"))
 			.toEqual({ ok: true });
+		expect(await execute(fenced, "program", { action: "report", runId: 2, outcome: "done", reason: "ok", message: "read this" }, "m"))
+			.toMatchObject({ error: expect.stringContaining("Approval can't unblock it") });
 		expect(await execute(fenced, "program", { action: "toggle", id: 1 }, "t"))
 			.toMatchObject({ error: expect.stringContaining("Approval can't unblock it") });
 		expect(ran).toEqual(["report"]);

@@ -8,7 +8,7 @@ import { GoblinAvatar } from "./GoblinAvatar.tsx";
 import { BotAvatar } from "./BotAvatar.tsx";
 import { relTime } from "./memoryShared.tsx";
 import { ts } from "./opsShared.tsx";
-import { triggerWords } from "./ProgramsView.tsx";
+import { runSummary, triggerWords } from "./ProgramsView.tsx";
 import type { useGoblinActivity } from "./useGoblinActivity.ts";
 import { flatLine, flatTitle } from "./flatText.ts";
 import { newestFirst } from "./homeList.ts";
@@ -403,18 +403,23 @@ export function activityRows(
 				tone: d.status === "failed" ? "failed" : "quiet",
 				action: openDelegation(d),
 			})),
-		...(data.programs ?? [])
-			.filter((p): p is typeof p & { lastRun: string } => p.lastRun !== null)
-			.map((p) => ({
+		...(data.programs ?? []).flatMap((p): ActivityItem[] => {
+			const run = p.recentRuns?.[0];
+			const latest = run && (p.lastRun === null || run.startedAt >= p.lastRun) ? run : null;
+			const iso = latest?.updatedAt ?? p.lastRun;
+			if (iso === null) return [];
+			const summary = latest && runSummary(latest);
+			return [{
 				key: `program:${p.id}`,
-				at: at(p.lastRun),
+				at: at(iso),
 				label: oneLine(p.name),
-				detail: "Program ran",
-				time: activityTime(p.lastRun),
-				iso: p.lastRun,
-				tone: "quiet" as const,
+				detail: summary?.label ?? "Program triggered",
+				time: activityTime(iso),
+				iso,
+				tone: summary?.problem ? "failed" : "quiet",
 				action: () => open.onOpenPage("programs"),
-			})),
+			}];
+		}),
 		...posts.map((post): ActivityItem => {
 			const source = post.conversation;
 			return {

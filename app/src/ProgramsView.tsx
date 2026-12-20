@@ -5,7 +5,11 @@ import { useState } from "react";
 import { cssVars } from "./cssVars.ts";
 import { cronWords } from "../../src/cron-words.ts";
 import type { AppProgramMutationResponse } from "../../src/http/app-wire.ts";
-import type { OperatorProgramItem } from "../../src/http/operator-wire.ts";
+import type {
+	OperatorProgramItem,
+	OperatorProgramRun,
+	OperatorProgramRunOutcome,
+} from "../../src/http/operator-wire.ts";
 import { ApprovalsPanel, SecretReveal, useApprovals } from "./Approvals.tsx";
 import { deleteProgram, programHook, toggleProgram, updateProgram } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
@@ -15,14 +19,88 @@ import { useLive } from "./useLive.tsx";
 // The scheduler scans every 30 s (src/scheduler.ts TICK_MS); a program is
 // only "late" once a few scans have passed its due time.
 const LATE_AFTER_MS = 90_000;
+const RECENT_RUNS = 5;
+
+type RunTone = "neutral" | "active" | "reported" | "unconfirmed" | "warn" | "bad";
+
+interface RunStatusView {
+	label: string;
+	tone: RunTone;
+	problem: boolean;
+}
+
+const OUTCOME_WORDS: Record<OperatorProgramRunOutcome, string> = {
+	done: "done",
+	no_change: "no change",
+	blocked: "blocked",
+	needs_operator: "needs operator",
+};
+
+export function executionStatus(run: OperatorProgramRun): RunStatusView {
+	switch (run.status) {
+		case "starting":
+			return { label: "starting", tone: "active", problem: false };
+		case "submitted":
+			return { label: "submitted", tone: "active", problem: false };
+		case "submit_failed":
+			return { label: "submit failed", tone: "bad", problem: true };
+		case "skipped_late":
+			return { label: "skipped (late)", tone: "warn", problem: true };
+		case "turn_completed":
+			return { label: "completed", tone: "neutral", problem: false };
+		case "turn_failed":
+			return { label: "turn failed", tone: "bad", problem: true };
+		case "interrupted":
+			return { label: "interrupted", tone: "warn", problem: true };
+	}
+}
+
+export function reportedOutcome(run: OperatorProgramRun): RunStatusView | null {
+	if (run.outcome === null) return null;
+	const problem = run.outcome === "blocked" || run.outcome === "needs_operator";
+	return {
+		label: problem ? (run.outcome === "blocked" ? "blocked" : "needs you") : `reported ${OUTCOME_WORDS[run.outcome]}`,
+		tone: problem ? "warn" : "reported",
+		problem,
+	};
+}
+
+export function runSummary(run: OperatorProgramRun): RunStatusView {
+	const execution = executionStatus(run);
+	if (execution.problem) return execution;
+	const reported = reportedOutcome(run);
+	if (run.status === "turn_completed") {
+		if (reported !== null) return reported;
+		return { label: "unconfirmed", tone: "unconfirmed", problem: true };
+	}
+	if (reported?.problem === true) return reported;
+	return execution;
+}
+
+function runNote(run: OperatorProgramRun): string {
+	switch (run.status) {
+		case "starting":
+			return "Starting the run.";
+		case "submitted":
+			return "Waiting for the turn to finish.";
+		case "submit_failed":
+			return "Could not submit the run to the conversation.";
+		case "skipped_late":
+			return "Skipped because it was beyond the lateness grace.";
+		case "turn_completed":
+			return "Goblin finished the turn without reporting a result.";
+		case "turn_failed":
+			return "The turn failed before completion.";
+		case "interrupted":
+			return "Interrupted before completion.";
+	}
+}
 
 export type ProgramStatus =
 	| { kind: "disabled" }
 	| { kind: "late"; minutes: number }
 	| { kind: "enabled" };
 
-/** What the stored row can say: whether it runs, and whether its next run is
- *  overdue. Run outcomes (failed) are not recorded, so none is shown. */
 export function programStatus(p: OperatorProgramItem, now: number): ProgramStatus {
 	if (!p.enabled) return { kind: "disabled" };
 	if (p.cron !== null && p.nextRun !== null) {
@@ -61,6 +139,10 @@ function StatusPill({ status }: { status: ProgramStatus }) {
 		case "enabled":
 			return <span className="pill on">enabled</span>;
 	}
+}
+
+function RunPill({ view }: { view: RunStatusView }) {
+	return <span className={`pill run-${view.tone}`}>{view.label}</span>;
 }
 
 export function ProgramsView({
@@ -107,6 +189,12 @@ export function ProgramsView({
 		(approvals.data?.actions?.length ?? 0);
 	const enabled = data.programs.filter((p) => p.enabled).length;
 	const late = data.programs.filter((p) => programStatus(p, now).kind === "late").length;
+	const runViews = data.programs.map((p) => {
+		const latest = p.recentRuns?.[0];
+		return latest === undefined ? null : runSummary(latest);
+	});
+	const problems = runViews.filter((v) => v?.problem === true).length;
+	const badRun = runViews.some((v) => v?.problem === true && v.tone === "bad");
 	return (
 		<div className="ops programs-page">
 			{error !== null && <p className="error">{describe(error)}</p>}
@@ -114,6 +202,7 @@ export function ProgramsView({
 				<Tile n={waiting} label="awaiting approval" warn={waiting > 0} />
 				<Tile n={`${enabled}/${data.programs.length}`} label="enabled" />
 				<Tile n={late} label="late" warn={late > 0} />
+				<Tile n={problems} label="run problems" bad={badRun} warn={problems > 0 && !badRun} />
 			</div>
 			<h2 className="ops-h2">Pending approvals ({waiting})</h2>
 			<ApprovalsPanel token={token} approvals={approvals} />
@@ -127,9 +216,19 @@ export function ProgramsView({
 	);
 }
 
-function Tile({ n, label, warn }: { n: number | string; label: string; warn?: boolean }) {
+function Tile({
+	n,
+	label,
+	warn,
+	bad,
+}: {
+	n: number | string;
+	label: string;
+	warn?: boolean;
+	bad?: boolean;
+}) {
 	return (
-		<div className={warn === true ? "sumtile warn" : "sumtile"}>
+		<div className={bad === true ? "sumtile bad" : warn === true ? "sumtile warn" : "sumtile"}>
 			<b>{n}</b>
 			<span>{label}</span>
 		</div>
@@ -138,7 +237,7 @@ function Tile({ n, label, warn }: { n: number | string; label: string; warn?: bo
 
 const PROGRAM_COLS = cssVars({
 	"--dt-cols":
-		"minmax(11rem, 2.2fr) minmax(9rem, 1.4fr) 6.5rem minmax(8rem, 1.2fr) minmax(8rem, 1.2fr) 6.5rem",
+		"minmax(0, 1.4fr) minmax(0, 1fr) 5rem 7.5rem 7.5rem 8rem 5rem",
 });
 
 function ProgramTable({
@@ -158,28 +257,43 @@ function ProgramTable({
 				<span>Program</span>
 				<span>Schedule</span>
 				<span>Max lateness</span>
-				<span>Last run</span>
+				<span>Last trigger</span>
 				<span>Next run</span>
+				<span>Latest execution</span>
 				<span>Status</span>
 			</div>
-			{programs.map((p) => (
-				<button type="button" className="dt-row" key={p.id} onClick={() => onOpen(p.id)}>
-					<span className="dt-cell dt-main">{p.name}</span>
-					<span className="dt-cell" data-label="Schedule">
-						{scheduleLabel(p, timeZone)}
-					</span>
-					<span className="dt-cell dt-hide-m">{lateness(p)}</span>
-					<span className="dt-cell" data-label="Last run">
-						{p.lastRun === null ? "never" : ts(p.lastRun, timeZone)}
-					</span>
-					<span className="dt-cell" data-label="Next run">
-						{ts(p.nextRun, timeZone)}
-					</span>
-					<span className="dt-cell dt-status">
-						<StatusPill status={programStatus(p, now)} />
-					</span>
-				</button>
-			))}
+			{programs.map((p) => {
+				const latest = p.recentRuns?.[0];
+				const summary = latest === undefined ? null : runSummary(latest);
+				return (
+					<button
+						type="button"
+						className={
+							summary?.problem === true ? `dt-row run-${summary.tone}` : "dt-row"
+						}
+						key={p.id}
+						onClick={() => onOpen(p.id)}
+					>
+						<span className="dt-cell dt-main">{p.name}<small>#{p.id}</small></span>
+						<span className="dt-cell" data-label="Schedule">
+							{scheduleLabel(p, timeZone)}
+						</span>
+						<span className="dt-cell dt-hide-m">{lateness(p)}</span>
+						<span className="dt-cell" data-label="Last trigger">
+							{p.lastRun === null ? "never" : ts(p.lastRun, timeZone)}
+						</span>
+						<span className="dt-cell" data-label="Next run">
+							{ts(p.nextRun, timeZone)}
+						</span>
+						<span className="dt-cell dt-run" data-label="Latest execution">
+							{summary === null ? "—" : <RunPill view={summary} />}
+						</span>
+						<span className="dt-cell dt-status">
+							<StatusPill status={programStatus(p, now)} />
+						</span>
+					</button>
+				);
+			})}
 		</div>
 	);
 }
@@ -266,7 +380,7 @@ function ProgramDetail({
 				</button>
 			</div>
 			<div className="prog-title">
-				<h2>{program.name}</h2>
+				<h2>{program.name} <small>#{program.id}</small></h2>
 				<StatusPill status={programStatus(program, now)} />
 			</div>
 			<h2 className="ops-h2">Facts</h2>
@@ -275,7 +389,7 @@ function ProgramDetail({
 				{words !== null && program.cron !== null && <KV k="cron" v={program.cron} mono />}
 				<KV k="max lateness" v={lateness(program)} />
 				<KV
-					k="last run"
+					k="last trigger"
 					v={program.lastRun === null ? "never" : ts(program.lastRun, timeZone)}
 				/>
 				<KV k="next run" v={ts(program.nextRun, timeZone)} />
@@ -289,6 +403,7 @@ function ProgramDetail({
 				{program.mailFilter !== null && <KV k="mail filter" v={program.mailFilter} mono />}
 				<KV k="pinned to" v={program.target} mono />
 			</div>
+			<RecentExecutions runs={program.recentRuns ?? []} timeZone={timeZone} />
 			<h2 className="ops-h2">Instructions</h2>
 			{program.charter === "" ? (
 				<p className="empty">No instructions.</p>
@@ -384,5 +499,61 @@ function ProgramDetail({
 			)}
 			{confirm.view}
 		</div>
+	);
+}
+
+function RecentExecutions({
+	runs,
+	timeZone,
+}: {
+	runs: OperatorProgramRun[];
+	timeZone: string;
+}) {
+	const recent = runs.slice(0, RECENT_RUNS);
+	return (
+		<>
+			<h2 className="ops-h2">Recent executions</h2>
+			<p className="prog-runs-note">
+				The last {RECENT_RUNS} scheduled runs show how each turn ended and what Goblin reported.
+			</p>
+			{recent.length === 0 ? (
+				<p className="empty">No executions recorded.</p>
+			) : (
+				<ol className="prog-runs">
+					{recent.map((run) => {
+						const execution = executionStatus(run);
+						const reported = reportedOutcome(run);
+						return (
+							<li className="prog-run" key={run.id}>
+								<div className="prog-run-head">
+									<time className="prog-run-time" dateTime={run.scheduledFor}>
+										{ts(run.scheduledFor, timeZone)}
+									</time>
+									<RunPill view={execution} />
+								</div>
+								{run.outcome !== null ? (
+									<div
+										className={
+											reported?.problem === true
+												? "prog-run-reported warn"
+												: "prog-run-reported"
+										}
+									>
+										<b>Goblin reported {OUTCOME_WORDS[run.outcome]}</b>
+										{run.reason !== null && <span> — {run.reason}</span>}
+									</div>
+								) : (
+									<div className="prog-run-note">{runNote(run)}</div>
+								)}
+								<div className="prog-run-meta">
+									started {ts(run.startedAt, timeZone)} · updated{" "}
+									{ts(run.updatedAt, timeZone)}
+								</div>
+							</li>
+						);
+					})}
+				</ol>
+			)}
+		</>
 	);
 }

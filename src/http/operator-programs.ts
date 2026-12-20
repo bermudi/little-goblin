@@ -3,7 +3,7 @@
 
 import { log } from "../log.ts";
 import type { Delegation } from "../delegations.ts";
-import type { Program } from "../programs.ts";
+import type { Program, ProgramsStore } from "../programs.ts";
 import type { OperatorDeps, OperatorRequest } from "./operator-deps.ts";
 import { fail, methodNotAllowed, NO_STORE } from "./operator-http.ts";
 import type {
@@ -11,16 +11,27 @@ import type {
 	OperatorDelegationStopResponse,
 	OperatorDelegationsResponse,
 	OperatorProgramItem,
+	OperatorProgramRun,
 	OperatorProgramsResponse,
 } from "./operator-wire.ts";
 import { versionedJson } from "./live-version.ts";
 
-export function programsBody(
-	deps: Pick<OperatorDeps, "programs">,
-): OperatorProgramsResponse | null {
-	if (!deps.programs) return null;
+const RECENT_RUNS = 5;
+
+type ProgramListing = Pick<ProgramsStore, "list"> & {
+	runs?: Pick<ProgramsStore["runs"], "recent">;
+};
+
+export function programsBody(deps: { programs?: ProgramListing }): OperatorProgramsResponse | null {
+	if (deps.programs === undefined) return null;
+	const programs = deps.programs;
 	return {
-		programs: deps.programs.list().map(programItem),
+		programs: programs.list().map((program) =>
+			programItem(
+				program,
+				programs.runs?.recent(program.id, RECENT_RUNS) ?? [],
+			),
+		),
 		serverTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
 	};
 }
@@ -79,7 +90,10 @@ export async function programsRoute(r: OperatorRequest): Promise<Response | null
 	return null;
 }
 
-function programItem(program: Program): OperatorProgramItem {
+function programItem(
+	program: Program,
+	recentRuns: OperatorProgramRun[],
+): OperatorProgramItem {
 	return {
 		id: program.id,
 		name: program.name,
@@ -97,6 +111,7 @@ function programItem(program: Program): OperatorProgramItem {
 		nextRun: program.nextRun,
 		lastSkippedAt: program.lastSkippedAt,
 		lastSkipReason: program.lastSkipReason,
+		recentRuns,
 	};
 }
 

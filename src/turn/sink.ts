@@ -9,6 +9,7 @@ export type TurnDone =
 	| { kind: "error"; message: string; modelCalls?: number; transient?: boolean };
 
 interface SinkCore {
+	scheduledRunId?: number;
 	onTextDelta(delta: string): void;
 	onReasoningDelta(delta: string): void;
 	onToolCall(toolName: string, input: unknown): void;

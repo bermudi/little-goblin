@@ -7,8 +7,15 @@ import { Window } from "happy-dom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { AppApprovalsResponse } from "../../src/http/app-wire.ts";
-import type { OperatorProgramItem } from "../../src/http/operator-wire.ts";
-import { ProgramsView, programStatus, triggerWords } from "./ProgramsView.tsx";
+import type { OperatorProgramItem, OperatorProgramRun } from "../../src/http/operator-wire.ts";
+import {
+	executionStatus,
+	ProgramsView,
+	programStatus,
+	reportedOutcome,
+	runSummary,
+	triggerWords,
+} from "./ProgramsView.tsx";
 import { withLive } from "./testkit.ts";
 
 const NOW = Date.parse("2026-11-07T12:00:00Z");
@@ -31,6 +38,20 @@ function program(over: Partial<OperatorProgramItem>): OperatorProgramItem {
 		nextRun: "2026-11-08T07:00:00Z",
 		lastSkippedAt: null,
 		lastSkipReason: null,
+		recentRuns: [],
+		...over,
+	};
+}
+
+function run(over: Partial<OperatorProgramRun> = {}): OperatorProgramRun {
+	return {
+		id: 1,
+		scheduledFor: "2026-11-07T07:00:00Z",
+		startedAt: "2026-11-07T07:00:05Z",
+		updatedAt: "2026-11-07T07:01:00Z",
+		status: "turn_completed",
+		outcome: null,
+		reason: null,
 		...over,
 	};
 }
@@ -52,6 +73,85 @@ test("trigger words: cron in words, raw cron when not covered, else how it start
 	expect(triggerWords(program({ cron: null, hasHook: true }))).toBe("Webhook");
 	expect(triggerWords(program({ cron: null, mailFilter: "from:a" }))).toBe("On new mail");
 	expect(triggerWords(program({ cron: null }))).toBe("Manual");
+});
+
+test("execution status separates failures, skips, interruptions, reported results and unconfirmed completion", () => {
+	expect(executionStatus(run({ status: "starting" }))).toEqual({
+		label: "starting",
+		tone: "active",
+		problem: false,
+	});
+	expect(executionStatus(run({ status: "submitted" }))).toEqual({
+		label: "submitted",
+		tone: "active",
+		problem: false,
+	});
+	expect(executionStatus(run({ status: "submit_failed" }))).toEqual({
+		label: "submit failed",
+		tone: "bad",
+		problem: true,
+	});
+	expect(executionStatus(run({ status: "skipped_late" }))).toEqual({
+		label: "skipped (late)",
+		tone: "warn",
+		problem: true,
+	});
+	expect(executionStatus(run({ status: "turn_completed" }))).toEqual({
+		label: "completed",
+		tone: "neutral",
+		problem: false,
+	});
+	expect(executionStatus(run({ status: "turn_failed" }))).toEqual({
+		label: "turn failed",
+		tone: "bad",
+		problem: true,
+	});
+	expect(executionStatus(run({ status: "interrupted" }))).toEqual({
+		label: "interrupted",
+		tone: "warn",
+		problem: true,
+	});
+	expect(reportedOutcome(run({ outcome: null }))).toBeNull();
+	expect(reportedOutcome(run({ outcome: "done" }))).toEqual({
+		label: "reported done",
+		tone: "reported",
+		problem: false,
+	});
+	expect(runSummary(run({ status: "turn_completed", outcome: null }))).toEqual({
+		label: "unconfirmed",
+		tone: "unconfirmed",
+		problem: true,
+	});
+	expect(runSummary(run({ status: "turn_completed", outcome: "no_change" }))).toEqual({
+		label: "reported no change",
+		tone: "reported",
+		problem: false,
+	});
+	expect(runSummary(run({ status: "turn_completed", outcome: "blocked" }))).toEqual({
+		label: "blocked",
+		tone: "warn",
+		problem: true,
+	});
+	expect(runSummary(run({ status: "turn_completed", outcome: "needs_operator" }))).toEqual({
+		label: "needs you",
+		tone: "warn",
+		problem: true,
+	});
+	expect(runSummary(run({ status: "turn_failed", outcome: "done" }))).toEqual({
+		label: "turn failed",
+		tone: "bad",
+		problem: true,
+	});
+	expect(runSummary(run({ status: "submitted", outcome: "needs_operator" }))).toEqual({
+		label: "needs you",
+		tone: "warn",
+		problem: true,
+	});
+	expect(runSummary(run({ status: "submitted", outcome: "done" }))).toEqual({
+		label: "submitted",
+		tone: "active",
+		problem: false,
+	});
 });
 
 let win: Window;
@@ -151,7 +251,7 @@ test("the list is a table; opening a row replaces it with the detail and a back 
 	await act(async () => root?.render(withLive(<ProgramsView token={null} now={NOW} />)));
 
 	const rows = [...container.querySelectorAll(".dtable .dt-row")];
-	expect(rows.map((r) => r.querySelector(".dt-main")?.textContent)).toEqual([
+	expect(rows.map((r) => r.querySelector(".dt-main")?.firstChild?.textContent)).toEqual([
 		"Morning digest",
 		"Link scan",
 		"Old invoice sweep",
@@ -162,7 +262,7 @@ test("the list is a table; opening a row replaces it with the detail and a back 
 	// the mail approval still renders with its Send button
 	expect(container.textContent).toContain("Mail draft #5");
 	const tiles = [...container.querySelectorAll(".sumtile")].map((t) => t.textContent);
-	expect(tiles).toEqual(["2awaiting approval", "2/3enabled", "1late"]);
+	expect(tiles).toEqual(["2awaiting approval", "2/3enabled", "1late", "0run problems"]);
 
 	await act(async () => (rows[0] as HTMLElement).click());
 	expect(container.querySelector(".dtable")).toBeNull();
@@ -188,7 +288,153 @@ test("schedule and run times share the server's zone (#187)", async () => {
 	const row = container.querySelector(".dtable .dt-row");
 	expect(row?.textContent).toContain("Daily 07:00 UTC");
 	expect(row?.querySelector('[data-label="Next run"]')?.textContent).toContain("07:00");
-	expect(row?.querySelector('[data-label="Last run"]')?.textContent).toContain("07:00");
+	expect(row?.querySelector('[data-label="Last trigger"]')?.textContent).toContain("07:00");
+});
+
+test("the list highlights problem runs and keeps reported results distinct from unconfirmed completion", async () => {
+	fakeServer(
+		[
+			program({
+				id: 1,
+				name: "Done digest",
+				recentRuns: [run({ id: 11, outcome: "done", reason: "sent the digest" })],
+			}),
+			program({
+				id: 2,
+				name: "Failed sweep",
+				recentRuns: [run({ id: 12, status: "turn_failed" })],
+			}),
+			program({
+				id: 3,
+				name: "Needs key",
+				recentRuns: [run({ id: 13, outcome: "needs_operator", reason: "needs a login" })],
+			}),
+			program({
+				id: 4,
+				name: "Quiet run",
+				recentRuns: [run({ id: 14 })],
+			}),
+			program({ id: 5, name: "No runs", recentRuns: [] }),
+		],
+		{ programs: [], bots: [], mail: [], actions: [], serverTimeZone: "UTC" },
+		"UTC",
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<ProgramsView token={null} now={NOW} />)));
+
+	const rows = [...container.querySelectorAll(".dtable .dt-row")];
+	expect(rows.map((row) => row.querySelector(".dt-main")?.firstChild?.textContent)).toEqual([
+		"Done digest",
+		"Failed sweep",
+		"Needs key",
+		"Quiet run",
+		"No runs",
+	]);
+	expect(rows[0]?.querySelector('[data-label="Latest execution"] .pill')?.textContent).toBe(
+		"reported done",
+	);
+	expect(rows[0]?.classList.contains("run-bad")).toBe(false);
+	expect(rows[0]?.classList.contains("run-warn")).toBe(false);
+	expect(rows[1]?.querySelector('[data-label="Latest execution"] .pill')?.textContent).toBe(
+		"turn failed",
+	);
+	expect(rows[1]?.classList.contains("run-bad")).toBe(true);
+	expect(rows[2]?.querySelector('[data-label="Latest execution"] .pill')?.textContent).toBe(
+		"needs you",
+	);
+	expect(rows[2]?.classList.contains("run-warn")).toBe(true);
+	expect(rows[3]?.querySelector('[data-label="Latest execution"] .pill')?.textContent).toBe(
+		"unconfirmed",
+	);
+	expect(rows[3]?.classList.contains("run-warn")).toBe(false);
+	expect(rows[4]?.querySelector('[data-label="Latest execution"]')?.textContent).toBe("—");
+	const tiles = [...container.querySelectorAll(".sumtile")].map((t) => t.textContent);
+	expect(tiles).toEqual(["0awaiting approval", "5/5enabled", "0late", "3run problems"]);
+	expect(container.querySelector(".sumtile.bad")).not.toBeNull();
+});
+
+test("the detail shows the latest five executions with reported results, failures and unconfirmed completion", async () => {
+	fakeServer(
+		[
+			program({
+				recentRuns: [
+					run({
+						id: 26,
+						scheduledFor: "2026-11-07T11:00:00Z",
+						startedAt: "2026-11-07T11:00:05Z",
+						updatedAt: "2026-11-07T11:00:10Z",
+						status: "turn_failed",
+					}),
+					run({
+						id: 25,
+						scheduledFor: "2026-11-07T10:00:00Z",
+						status: "turn_completed",
+						outcome: "needs_operator",
+						reason: "needs a login",
+					}),
+					run({
+						id: 24,
+						scheduledFor: "2026-11-07T09:00:00Z",
+						status: "turn_completed",
+						outcome: null,
+					}),
+					run({
+						id: 23,
+						scheduledFor: "2026-11-07T08:00:00Z",
+						status: "turn_completed",
+						outcome: "done",
+						reason: "sent the digest",
+					}),
+					run({
+						id: 22,
+						scheduledFor: "2026-11-07T07:00:00Z",
+						status: "skipped_late",
+					}),
+					run({
+						id: 21,
+						scheduledFor: "2026-11-07T06:00:00Z",
+						status: "interrupted",
+					}),
+				],
+			}),
+		],
+		{ programs: [], bots: [], mail: [], actions: [], serverTimeZone: "UTC" },
+		"UTC",
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<ProgramsView token={null} now={NOW} />)));
+	await act(async () => (container.querySelector(".dtable .dt-row") as HTMLElement).click());
+
+	expect(container.textContent).toContain("Recent executions");
+	expect(container.textContent).toContain("what Goblin reported");
+	expect(container.textContent?.toLowerCase()).not.toContain("success");
+	const items = [...container.querySelectorAll(".prog-run")];
+	expect(items).toHaveLength(5);
+	expect(items.map((item) => item.querySelector("time")?.getAttribute("datetime"))).toEqual([
+		"2026-11-07T11:00:00Z",
+		"2026-11-07T10:00:00Z",
+		"2026-11-07T09:00:00Z",
+		"2026-11-07T08:00:00Z",
+		"2026-11-07T07:00:00Z",
+	]);
+	expect(items[0]?.querySelector(".pill")?.textContent).toBe("turn failed");
+	expect(items[0]?.textContent).toContain("The turn failed before completion.");
+	expect(items[1]?.querySelector(".pill")?.textContent).toBe("completed");
+	expect(items[1]?.querySelector(".prog-run-reported")?.textContent).toContain(
+		"Goblin reported needs operator",
+	);
+	expect(items[1]?.textContent).toContain("needs a login");
+	expect(items[1]?.querySelector(".prog-run-reported.warn")).not.toBeNull();
+	expect(items[2]?.querySelector(".pill")?.textContent).toBe("completed");
+	expect(items[2]?.textContent).toContain(
+		"Goblin finished the turn without reporting a result.",
+	);
+	expect(items[2]?.querySelector(".prog-run-reported")).toBeNull();
+	expect(items[3]?.querySelector(".prog-run-reported")?.textContent).toContain("Goblin reported done");
+	expect(items[3]?.textContent).toContain("sent the digest");
+	expect(items[4]?.querySelector(".pill")?.textContent).toBe("skipped (late)");
+	expect(items[4]?.textContent).toContain("beyond the lateness grace");
+	expect(container.textContent).not.toContain("Interrupted before completion.");
 });
 
 test("a skipped occurrence shows its stamp in the detail view", async () => {

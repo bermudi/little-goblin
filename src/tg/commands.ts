@@ -11,6 +11,7 @@ import { memoryStatus } from '../memory/mod.ts';
 import type { MemoryContexts, MemoryWorker } from '../memory/mod.ts';
 import type { MemoryQueue } from "../memory/queue.ts";
 import type { Runtime } from "../runtime.ts";
+import { compactFailureMessage } from "../turn/compact-failure.ts";
 
 import { withTimeout } from "./deadline.ts";
 import { ForgetListings, renderNumberedListing } from './forget-listings.ts';
@@ -132,7 +133,7 @@ export function handleCommand(deps: CommandDeps, conv: Conversation, text: strin
 					);
 				} catch (err) {
 					log.error("compact failed", err, { conversation: conv.id });
-					reply(deps, conv, `compact failed: ${err instanceof Error ? err.message : String(err)}`);
+					reply(deps, conv, `compact failed: ${compactFailureMessage(err)}`);
 				}
 			})();
 			return true;

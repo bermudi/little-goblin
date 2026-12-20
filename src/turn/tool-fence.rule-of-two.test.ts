@@ -621,7 +621,10 @@ test("clean host bash marks the chat before running; marked bash is refused", as
 	try {
 		await h.call("bash");
 		expect(h.effects).toEqual(["marked-before-bash"]);
-		expect(await h.call("bash")).toMatchObject({ error: expect.stringContaining("can't run in a chat that read outside content") });
+		const refused = await h.call("bash") as { error: string };
+		expect(refused.error).toContain("can't run in a chat that read untrusted content");
+		expect(refused.error).toContain("Approval can't unblock it");
+		expect(refused.error).not.toContain("needs the operator's approval");
 		expect(h.effects).toEqual(["marked-before-bash"]);
 	} finally {
 		h.db.close();
@@ -847,9 +850,9 @@ test("a computer child can observe once; marked act and launch are refused, ask_
 			.toMatchObject({ text: "screen contents" });
 		expect(h.sources.isMarked("c")).toBe(true);
 		expect(await execute(tools, "act", {}, "act"))
-			.toMatchObject({ error: expect.stringContaining("can't run in a chat that read outside content") });
+			.toMatchObject({ error: expect.stringContaining("can't run in a chat that read untrusted content") });
 		expect(await execute(tools, "launch", {}, "launch"))
-			.toMatchObject({ error: expect.stringContaining("can't run in a chat that read outside content") });
+			.toMatchObject({ error: expect.stringContaining("can't run in a chat that read untrusted content") });
 		expect(await execute(tools, "ask_operator", { question: "blocked?" }, "ask"))
 			.toMatchObject({ ok: true });
 		expect(await execute(tools, "request_login", {}, "login"))
@@ -1441,5 +1444,42 @@ test("with the rule of two off, a call skipped for a waiting steer logs no bypas
 	} finally {
 		info.mockRestore();
 		h.db.close();
+	}
+});
+
+test("a marked chat still lets a scheduled turn report its outcome, but not change programs", async () => {
+	const db = new Database(":memory:");
+	db.run(`CREATE TABLE conversations (id TEXT PRIMARY KEY, outside_mark_seq INTEGER, outside_mark_origins TEXT, sources_tracked INTEGER NOT NULL DEFAULT 0)`);
+	db.run("CREATE TABLE events (conversation_id TEXT, seq INTEGER)");
+	db.run("INSERT INTO conversations(id, sources_tracked) VALUES ('c', 1)");
+	const sources = openSources(db);
+	sources.markConversation("c", ["schedule"]);
+	const ran: string[] = [];
+	const fenced = fenceTools({
+		tools: {
+			program: defineTool({
+				description: "program",
+				input: z.object({ action: z.string() }).passthrough(),
+				execute: (input: { action: string }) => {
+					ran.push(input.action);
+					return { ok: true };
+				},
+			}),
+		},
+		convId: "c",
+		epoch: 1,
+		journal: undefined,
+		checkAuthority: () => {},
+		sources,
+		enforceRuleOfTwo: () => true,
+	});
+	try {
+		expect(await execute(fenced, "program", { action: "report", runId: 1, outcome: "blocked", reason: "no access" }, "r"))
+			.toEqual({ ok: true });
+		expect(await execute(fenced, "program", { action: "toggle", id: 1 }, "t"))
+			.toMatchObject({ error: expect.stringContaining("Approval can't unblock it") });
+		expect(ran).toEqual(["report"]);
+	} finally {
+		db.close();
 	}
 });

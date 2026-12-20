@@ -269,3 +269,34 @@ export function isTransientTurnFailure(err: unknown): boolean {
 	if (collected.texts.some((t) => t.trim().toLowerCase() === "terminated")) return true;
 	return false;
 }
+
+const QUOTA_FAILURE_MESSAGE =
+	"The provider quota is exhausted. Wait for it to reset, check the account plan or balance, or switch models.";
+const CONTENT_FILTER_FAILURE_MESSAGE =
+	"The provider's content filter blocked this request again. Rephrase the message or switch models.";
+
+export function providerFailureMessage(
+	err: unknown,
+	retry: "send" | "compact" = "send",
+): string | null {
+	const collected = collectAll(err);
+	const again = retry === "compact" ? "compact again" : "send again";
+	if (contentFilterDetected(collected)) return CONTENT_FILTER_FAILURE_MESSAGE;
+	const text = collected.texts.join("\n").toLowerCase();
+	if (collected.quotaWall || quotaByPhrases(text)) return QUOTA_FAILURE_MESSAGE;
+	if (collected.statuses.some((status) => status === 401 || status === 403)) {
+		return `The provider denied access to this model. Check the provider's key or sign-in, then ${again}.`;
+	}
+	if (collected.rateLimited || RATE_LIMIT_TEXT.test(text)) {
+		return `The provider rate-limited this request. Wait a minute and ${again}, or switch models.`;
+	}
+	if (overflowByPhrases(text)) return null;
+	if (
+		collected.transientVerdict ||
+		collected.statuses.some((status) => status === 408 || status >= 500) ||
+		text.includes("server_is_overloaded")
+	) {
+		return `The provider is overloaded or temporarily unavailable. Wait a moment and ${again}.`;
+	}
+	return null;
+}

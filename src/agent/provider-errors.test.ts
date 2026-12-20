@@ -6,6 +6,7 @@ import {
 	isContentFilter as sortContentFilter,
 	isContextOverflow as sortContextOverflow,
 	isTransientTurnFailure as sortTransientTurnFailure,
+	providerFailureMessage,
 	quotaExhausted as sortQuotaExhausted,
 	ProviderContentFilterError,
 	ProviderError,
@@ -472,5 +473,105 @@ describe("isTransientTurnFailure", () => {
 		expect(isTransientTurnFailure(new Error("Authentication Failed"))).toBe(false);
 		expect(isTransientTurnFailure(undefined)).toBe(false);
 		expect(isTransientTurnFailure(null)).toBe(false);
+	});
+});
+
+describe("providerFailureMessage", () => {
+	const secret = "sk-live-secret-value";
+	const html = `<html><body>upstream failure ${secret}</body></html>`;
+
+	test("auth statuses give safe guidance without provider text", () => {
+		for (const status of [401, 403]) {
+			const msg = providerFailureMessage(new ProviderError(html, { status, body: html }));
+			expect(msg).toContain("denied access");
+			expect(msg).toContain("send again");
+			expect(msg).not.toContain("html");
+			expect(msg).not.toContain(secret);
+		}
+		const sdk = new APICallError({
+			message: html,
+			url: "https://api.example.com",
+			requestBodyValues: {},
+			statusCode: 401,
+			responseBody: html,
+		});
+		const converted = providerFailureMessage(fromSdkError(sdk));
+		expect(converted).toContain("denied access");
+		expect(converted).not.toContain(secret);
+	});
+
+	test("rate limits give wait or switch guidance without provider text", () => {
+		const msg = providerFailureMessage(new ProviderError(html, { status: 429, body: html }));
+		expect(msg).toContain("rate-limited");
+		expect(msg).toContain("switch models");
+		expect(msg).not.toContain(secret);
+		expect(providerFailureMessage(new Error("Rate limit reached for requests"))).toContain(
+			"rate-limited",
+		);
+	});
+
+	test("quota walls win over a 429 and stay safe", () => {
+		for (const error of [
+			new ProviderError(html, { status: 402, body: html }),
+			new ProviderError(html, { status: 429, verdict: "quota", body: html }),
+			new Error("Weekly/Monthly Limit Exhausted. Your limit will reset at 2026-10-28 08:50:34"),
+		]) {
+			const msg = providerFailureMessage(error);
+			expect(msg).toContain("quota is exhausted");
+			expect(msg).not.toContain(secret);
+			expect(msg).not.toContain("2026-10-28");
+		}
+	});
+
+	test("timeout and overload facts give retry guidance without provider text", () => {
+		for (const error of [
+			new ProviderError(html, { status: 408, body: html }),
+			new ProviderError(html, { status: 503, body: html }),
+			new ProviderError(html, { status: 529, body: html }),
+			new ProviderError(html, { verdict: "transient", body: html }),
+			new Error('{"code":"server_is_overloaded"}'),
+		]) {
+			const msg = providerFailureMessage(error);
+			expect(msg).toContain("overloaded");
+			expect(msg).toContain("send again");
+			expect(msg).not.toContain(secret);
+		}
+	});
+
+	test("content filter guidance hides the warning and any provider body", () => {
+		const error = new Error("request failed", {
+			cause: new ProviderContentFilterError(
+				new Error(`System detected potentially unsafe or sensitive content. ${secret}`),
+			),
+		});
+		const msg = providerFailureMessage(error);
+		expect(msg).toContain("content filter");
+		expect(msg).toContain("Rephrase");
+		expect(msg).not.toContain(secret);
+		expect(msg).not.toContain("potentially unsafe");
+		expect(
+			providerFailureMessage(
+				new Error("request failed", {
+					cause: new ProviderContentFilterError(
+						new ProviderError(html, { status: 503, body: html }),
+					),
+				}),
+			),
+		).toContain("content filter");
+	});
+
+	test("unrelated errors and plain overflow keep no provider guidance", () => {
+		expect(providerFailureMessage(new Error("Authentication Failed"))).toBeNull();
+		expect(providerFailureMessage(new Error("plain boom"))).toBeNull();
+		expect(providerFailureMessage(new Error("maximum context length"))).toBeNull();
+		expect(
+			providerFailureMessage(
+				new ProviderError("prompt is too long: 208423 tokens > 200000 maximum", {
+					status: 500,
+				}),
+			),
+		).toBeNull();
+		expect(providerFailureMessage("plain string")).toBeNull();
+		expect(providerFailureMessage(null)).toBeNull();
 	});
 });

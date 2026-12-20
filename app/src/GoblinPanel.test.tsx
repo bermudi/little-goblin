@@ -436,7 +436,7 @@ test("activity shows short times and program rows open Programs", async () => {
 	const data = {
 		...baseData(0),
 		activity: { busy: [{ id: "chat", title: null, parentId: null, rolling: true }], otherBusy: 0, posts: [] },
-		programs: [{ id: 1, name: "nightly backup", enabled: true, cron: "0 1 * * *", hasHook: false, maxLatenessMinutes: null, mailFilter: null, target: "default", chatId: 1, threadId: null, createdAt: new Date().toISOString(), nextRun: null, lastRun: twoHoursAgo, lastSkippedAt: null, lastSkipReason: null }],
+		programs: [{ id: 1, name: "nightly backup", enabled: true, cron: "0 1 * * *", hasHook: false, maxLatenessMinutes: null, mailFilter: null, target: "default", chatId: 1, threadId: null, createdAt: new Date().toISOString(), nextRun: null, lastRun: twoHoursAgo, recentRuns: [{ id: 1, startedAt: twoHoursAgo, updatedAt: twoHoursAgo, scheduledFor: twoHoursAgo, status: "turn_completed", outcome: "blocked", reason: "Unavailable" }], lastSkippedAt: null, lastSkipReason: null }],
 		delegations: [{ id: 2, name: "older", harness: "pi", task: "secret", status: "done", createdAt: oldIso, finishedAt: oldIso, appConversation: null }],
 	} as unknown as Parameters<typeof GoblinPanel>[0]["data"];
 	const pages: string[] = [];
@@ -447,6 +447,8 @@ test("activity shows short times and program rows open Programs", async () => {
 	const program = rows.find((el) => el.querySelector("strong")?.textContent === "nightly backup");
 	const older = rows.find((el) => el.querySelector("strong")?.textContent === "older");
 	expect(rolling?.querySelector(".activity-time")?.textContent).toBe("now");
+	expect(program?.querySelector(".activity-detail")?.textContent).toBe("blocked");
+	expect(program?.querySelector(".mark-failed")).toBeTruthy();
 	expect(program?.querySelector(".activity-time")?.textContent).toBe("2h");
 	expect(older?.querySelector(".activity-time")?.textContent).toBe(old.toLocaleDateString(undefined, { month: "short", day: "numeric" }));
 	expect(older?.querySelector(".activity-time")?.textContent).not.toContain(":");

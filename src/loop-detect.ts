@@ -8,6 +8,7 @@ export const LOOP_DETECT_CUT = 20;
 interface Pair {
 	argsHash: string;
 	resultHash: string;
+	failed?: boolean;
 }
 
 export interface LoopDetectorState {
@@ -15,7 +16,31 @@ export interface LoopDetectorState {
 	warned: string[];
 }
 
-export type LoopVerdict = { action: "none" | "warn" | "cut"; count: number };
+export type LoopVerdict = { action: "none" | "warn" | "cut"; count: number; period?: number };
+
+function failedCycle(records: Pair[]): LoopVerdict | null {
+	const end = records.length;
+	for (const period of [2, 3, 4]) {
+		let start = end;
+		while (start > 0) {
+			const current = records[start - 1];
+			if (current?.failed !== true) break;
+			const next = records[start - 1 + period];
+			if (next && (current.argsHash !== next.argsHash || current.resultHash !== next.resultHash)) break;
+			start--;
+		}
+		const length = end - start;
+		if (length < 3 * period) continue;
+		const lap = records.slice(-period);
+		const first = lap[0];
+		if (first === undefined || lap.every(call => call.argsHash === first.argsHash)) continue;
+		const count = Math.floor(length / period);
+		if (count >= 5) return { action: "cut", count, period };
+		if (length === 3 * period) return { action: "warn", count, period };
+		return null;
+	}
+	return null;
+}
 
 export function stableStringify(value: unknown): string {
 	try {
@@ -56,10 +81,11 @@ export class LoopDetector {
 		return { records: [...this.records], warned: [...this.warned] };
 	}
 
-	record(tool: string, input: unknown, result: unknown): LoopVerdict {
+	record(tool: string, input: unknown, result: unknown, failed = false): LoopVerdict {
 		const pair: Pair = {
 			argsHash: sha(tool + stableStringify(input)),
 			resultHash: sha(stableStringify(result)),
+			...(failed ? { failed: true } : {}),
 		};
 		this.records.push(pair);
 		if (this.records.length > LOOP_DETECT_WINDOW) this.records.shift();
@@ -68,6 +94,10 @@ export class LoopDetector {
 			if (r.argsHash === pair.argsHash && r.resultHash === pair.resultHash) count++;
 		}
 		if (count >= LOOP_DETECT_CUT) return { action: "cut", count };
+		if (failed) {
+			const cycle = failedCycle(this.records);
+			if (cycle) return cycle;
+		}
 		const key = `${pair.argsHash}:${pair.resultHash}`;
 		if (count >= LOOP_DETECT_WARN && !this.warned.has(key)) {
 			this.warned.add(key);

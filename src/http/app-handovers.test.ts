@@ -148,14 +148,14 @@ test("scheduled and watch actions are refused after an outside handover enters t
 		await waitUntil(done, "scheduled work settles");
 		expect(received()).not.toContain("Scheduled work 1");
 		expect(received()).not.toContain("Scheduled work 6");
-		expect(model.requests().at(-1)).toContain("needs the operator's approval");
+		expect(model.requests().at(-1)).toContain("handover can't run in a chat that read untrusted content");
 
 		model.script({ kind: "reply", parts: [send("Watch work")] }, reply(), reply());
 		now = new Date(future);
 		await observer.observe();
 		await waitUntil(done, "watch work settles");
 		expect(received()).not.toContain("Watch work");
-		expect(model.requests().at(-1)).toContain("needs the operator's approval");
+		expect(model.requests().at(-1)).toContain("handover can't run in a chat that read untrusted content");
 
 		expect(asks.openForAttention()).toEqual([]);
 	} finally {

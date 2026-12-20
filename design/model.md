@@ -564,7 +564,10 @@ eight-detector taxonomy. Same call *and* same result is no progress (a
 changed result is progress; an A↔B ping-pong with stable results trips it
 too); it needs no model, so it works when system1 is down. Deliberate
 polling with an unchanging result is the known false positive — the
-warning says to wait longer between checks.
+warning says to wait longer between checks. A sequence of two to four
+calls with distinct inputs and unchanged failures warns after three
+consecutive cycles and cuts after five. Any successful step or changed
+result breaks that sequence. Single-call repeats keep their own limits.
 
 **2. The loop watchdog (system1, for what a hash can't see).** system1
 periodically scores the operator's request plus the recent calls against

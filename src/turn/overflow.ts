@@ -1,7 +1,7 @@
 import type { Message } from "../message.ts";
 import type { CompactionOutcome } from "../agent/compaction.ts";
 import type { FallbackTrail } from "../agent/model-fallback.ts";
-import { isContextOverflow } from "../agent/provider-errors.ts";
+import { isContextOverflow, providerFailureMessage } from "../agent/provider-errors.ts";
 import type { Conversation } from "../conversation-read.ts";
 import { log } from "../log.ts";
 import type { RecallContext } from "../memory/mod.ts";
@@ -144,17 +144,20 @@ export function transportFailureCode(err: unknown): string | null {
 	return null;
 }
 
+const TRANSPORT_TEXT = /^The model connection dropped \([^)]*\)\. Check what finished before retrying\.$/;
+
 export function transportFailureText(err: unknown): string | null {
+	if (err instanceof Error && TRANSPORT_TEXT.test(err.message)) return err.message;
 	const code = transportFailureCode(err);
 	if (code === null) return null;
-	return `The model connection dropped (${code}). Nothing was lost — send again.`;
+	return `The model connection dropped (${code}). Check what finished before retrying.`;
 }
 
 export function terminalFailureMessage(err: unknown, continued: boolean): string {
 	if (continued && isContextOverflow(err)) return STILL_FULL;
 	const transport = transportFailureText(err);
 	if (transport !== null) return transport;
-	return err instanceof Error ? err.message : String(err);
+	return providerFailureMessage(err) ?? (err instanceof Error ? err.message : String(err));
 }
 
 export type OverflowOutcome<M> =
@@ -211,7 +214,7 @@ export async function recoverFromOverflow<M>(deps: OverflowDeps<M>): Promise<Ove
 		}
 		if (preempt === null) {
 			log.warn("overflow compaction failed — turn ends", compactErr, { conversation: convId });
-			const msg = compactErr instanceof Error ? compactErr.message : String(compactErr);
+			const msg = terminalFailureMessage(compactErr, false);
 			return {
 				kind: "error",
 				message: `context window full and compacting failed: ${msg.slice(0, 120)}`,

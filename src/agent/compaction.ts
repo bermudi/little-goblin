@@ -8,6 +8,8 @@ import { withoutReasoningCipher } from "./codex/replay-state.ts";
 import {
 	AUDIT_RETRIES,
 	auditSummary,
+	CompactionSummaryAuditError,
+	EmptySummaryError,
 	composeSummary,
 	correctiveInstruction,
 	extractIdentifiers,
@@ -792,13 +794,13 @@ export async function runCompaction(
 			)).trim();
 			signal.throwIfAborted();
 			opts.assertAuthority?.();
-			if (out === "") throw new Error("summarizer returned an empty summary");
+			if (out === "") throw new EmptySummaryError("summarizer returned an empty summary");
 			const ask = [...span].reverse().map((e) => operatorText(e.message)).find((text) => text !== null) ?? null;
 			for (let attempt = 0; ; attempt++) {
 				const reasons = auditSummary(out);
 				if (reasons.length === 0) break;
 				log.warn("compaction summary failed audit", { conversation: id, chunk: 1, attempt, reasons });
-				if (attempt >= AUDIT_RETRIES) throw new Error(`compaction summary failed the quality audit after ${AUDIT_RETRIES} retries: ${reasons.join("; ")}`);
+				if (attempt >= AUDIT_RETRIES) throw new CompactionSummaryAuditError(reasons);
 				opts.assertAuthority?.();
 				prefixTurns = [...prefixTurns, { role: "assistant", text: out }, { role: "user", text: correctiveInstruction(reasons, ask) }];
 				out = (await attemptPrefixSummary(
@@ -812,7 +814,7 @@ export async function runCompaction(
 				)).trim();
 				signal.throwIfAborted();
 				opts.assertAuthority?.();
-				if (out === "") throw new Error("summarizer returned an empty summary");
+				if (out === "") throw new EmptySummaryError("summarizer returned an empty summary");
 			}
 			summary = out;
 			summarized = true;
@@ -845,7 +847,7 @@ export async function runCompaction(
 		signal.throwIfAborted();
 		opts.assertAuthority?.();
 		const out = raw.trim();
-		if (out === "") throw new Error(`summarizer returned an empty summary (call ${calls})`);
+		if (out === "") throw new EmptySummaryError(`summarizer returned an empty summary (call ${calls})`);
 		return out;
 	};
 
@@ -871,9 +873,7 @@ export async function runCompaction(
 				reasons,
 			});
 			if (attempt >= AUDIT_RETRIES) {
-				throw new Error(
-					`compaction summary failed the quality audit after ${AUDIT_RETRIES} retries: ${reasons.join("; ")}`,
-				);
+				throw new CompactionSummaryAuditError(reasons);
 			}
 			opts.assertAuthority?.();
 			out = await call(

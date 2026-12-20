@@ -52,6 +52,41 @@ describe("loop detector", () => {
 		expect(firstCut).toBe(2 * (LOOP_DETECT_CUT - 1));
 	});
 
+	for (const period of [2, 3, 4]) {
+		test(`a failed ${period}-call cycle survives restore without warning on each rotation`, () => {
+			let detector = new LoopDetector();
+			for (let i = 1; i <= 5 * period; i++) {
+				const verdict = detector.record("read", i % period, { error: "missing" }, true);
+				expect(verdict.action).toBe(i === period * 3 ? "warn" : i === period * 5 ? "cut" : "none");
+				if (i === period * 3) detector = LoopDetector.restore(detector.snapshot());
+			}
+		});
+	}
+
+	test("successful steps or changing failures break the short cycle", () => {
+		const mixed = new LoopDetector();
+		const changing = new LoopDetector();
+		for (let i = 0; i < 16; i++) {
+			expect(mixed.record("read", i % 2, "same", i % 2 === 0).action).toBe("none");
+			expect(changing.record("read", i % 2, i, true).action).toBe("none");
+		}
+	});
+
+	test("an exact-pair cut is not pre-empted by a failed-cycle warning", () => {
+		const d = new LoopDetector();
+		for (let i = 0; i < 17; i++) {
+			d.record("probe", { n: "b" }, "b fail", true);
+			d.record("work", { i }, `ok ${i}`, false);
+		}
+		let last = d.record("probe", { n: "a" }, "a fail", true);
+		for (let i = 0; i < 3; i++) {
+			if (i > 0) d.record("probe", { n: "a" }, "a fail", true);
+			last = d.record("probe", { n: "b" }, "b fail", true);
+		}
+		expect(last.action).toBe("cut");
+		expect(last.count).toBe(LOOP_DETECT_CUT);
+	});
+
 	test("spread-out repeats beyond the window never trip", () => {
 		const d = new LoopDetector();
 		// The looped call every 5th record: inside any 40-window it

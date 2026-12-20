@@ -138,10 +138,11 @@ export const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
 		guestChannel: false, command: true, approvable: false,
 		rule: (input, context) => {
 			const parsed = z.object({
-				action: z.enum(["list", "create", "update", "delete", "toggle", "hook", "review"]),
+				action: z.enum(["list", "create", "update", "delete", "toggle", "hook", "review", "report"]),
 			}).passthrough().safeParse(input);
 			if (!parsed.success) return FAIL_CLOSED;
 			if (parsed.data.action === "list") return untrustedRead;
+			if (parsed.data.action === "report") return NONE;
 			if (
 				(parsed.data.action === "create" || parsed.data.action === "update") &&
 				context?.approvalOnly === true

@@ -722,6 +722,16 @@ describe("driveClaude — tool round-trip through the real bridge", () => {
 });
 
 describe("driveClaude — failures and recovery", () => {
+	test("an auth refusal keeps the provider body off the wire", async () => {
+		const { outcome, members } = await run([
+			{ kind: "error", resultText: "<html>private upstream body</html>", apiErrorStatus: 401 },
+		]);
+		if (outcome.kind !== "failed") throw new Error("expected failed");
+		expect(outcome.errorText).toContain("denied access");
+		expect(members[0]!.chunks).toContainEqual({ type: "error", errorText: outcome.errorText });
+		expect(JSON.stringify(members[0]!.chunks)).not.toContain("private upstream body");
+	});
+
 	test("an api_retry 503 carries transient status to a bland error result", async () => {
 		const { outcome } = await run([
 			{ kind: "error", resultText: "upstream said no", retryStatus: 503 },
@@ -752,7 +762,7 @@ describe("driveClaude — failures and recovery", () => {
 		expect(types(members[0]!.chunks)).toContain("error");
 	});
 
-	test("an auth-flavored result names the record to rotate", async () => {
+	test("an auth-flavored result explains which sign-in to check", async () => {
 		const { outcome } = await run([
 			{
 				kind: "error",

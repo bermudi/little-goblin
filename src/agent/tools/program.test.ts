@@ -82,7 +82,7 @@ describe("program tool", () => {
 		expect(wire.type).toBe("object");
 		expect(wire.properties?.action).toEqual({
 			type: "string",
-			enum: ["list", "create", "update", "delete", "toggle", "hook", "review"],
+			enum: ["list", "create", "update", "delete", "toggle", "hook", "review", "report"],
 		});
 		expect(wire.required).toContain("action");
 		expect(programInputSchema.safeParse({}).success).toBe(false);
@@ -353,6 +353,28 @@ describe("program tool", () => {
 		expect(program.threadId).toBeNull();
 	});
 
+	test("scheduled reports require active turn ownership and an enabled program", async () => {
+		const { programs, tool } = toolFor();
+		const program = programs.create({
+			name: "check",
+			charter: "check",
+			cron: "0 9 * * *",
+			address: { chatId: -100, threadId: 7 },
+		});
+		const now = new Date();
+		const runId = programs.runs.start(program.id, now, now);
+		const report = { action: "report", runId, outcome: "blocked", reason: "Missing access" };
+		expect(await exec(tool, report)).toHaveProperty("error");
+		const owned = programTool({ programs, publicUrl: () => undefined, ownsScheduledRun: id => id === runId });
+		expect(await exec(owned, { ...report, runId: runId + 1 })).toHaveProperty("error");
+		expect(await exec(owned, { ...report, reason: " " })).toHaveProperty("error");
+		expect(await exec(owned, report)).toEqual({ reported: "blocked", runId });
+		expect(await exec(owned, { ...report, outcome: "done" })).toHaveProperty("error");
+		programs.update(program.id, { enabled: false });
+		expect(await exec(owned, { ...report, outcome: "done" })).toHaveProperty("error");
+		expect(programs.runs.get(runId)).toMatchObject({ outcome: "blocked", reason: "Missing access" });
+	});
+
 	test("list shows active programs and pending proposals separately", async () => {
 		const { tool, programs } = toolFor();
 		const seeded = programs.create({
@@ -360,6 +382,15 @@ describe("program tool", () => {
 			charter: "c",
 			cron: "0 9 * * *",
 			address: { chatId: -100, threadId: 7 },
+		});
+		const now = new Date();
+		const earlier = new Date(now.getTime() - 86_400_000);
+		const previous = programs.runs.start(seeded.id, earlier, earlier);
+		const run = programs.runs.start(seeded.id, now, now);
+		programs.runs.finish(run, "turn_completed", now);
+		programs.runs.finish(previous, "turn_failed", now);
+		expect(await exec(tool, { action: "list", id: seeded.id })).toMatchObject({
+			scheduled_executions: [{ status: "turn_completed" }, { status: "turn_failed" }],
 		});
 		const staged = (await exec(tool, {
 			action: "create",
@@ -372,6 +403,13 @@ describe("program tool", () => {
 			proposals: Array<{ id: number; name?: string; state: string }>;
 		};
 		expect(listed.programs.map((p) => p.id)).toEqual([seeded.id]);
+		expect(listed.programs[0]).toMatchObject({
+			last_scheduled_execution: {
+				status: "turn_completed",
+				task_outcome: "unconfirmed",
+				scheduled_for: now.toISOString(),
+			},
+		});
 		expect(listed.proposals.map((p) => p.id)).toEqual([staged.proposal.id]);
 		// Decided proposals leave the pending list.
 		grant(programs, staged.proposal);

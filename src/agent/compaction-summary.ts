@@ -19,6 +19,15 @@ export const VERBATIM_TOKEN_BUDGET = 4_000;
 export const IDENTIFIER_TOKEN_BUDGET = 1_000;
 export const AUDIT_RETRIES = 2;
 
+export class CompactionSummaryAuditError extends Error {
+	constructor(reasons: readonly string[]) {
+		super(`compaction summary failed the quality audit after ${AUDIT_RETRIES} retries: ${reasons.join("; ")}`);
+		this.name = "CompactionSummaryAuditError";
+	}
+}
+
+export class EmptySummaryError extends Error {}
+
 // Everything after this line is code-made and carried forward by code.
 const CODE_MADE_MARKER = "<!-- code-made below: carried verbatim across folds, never summarized -->";
 const QUOTES_HEADING = "## Operator messages, verbatim (newest first)";

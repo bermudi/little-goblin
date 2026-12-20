@@ -1080,6 +1080,8 @@ function Chat({
   // them onto displayed; marks deeper than the loaded range hold
   // until their page arrives.
   const displayed = useMemo(() => [...older, ...messages], [older, messages]);
+  const lastMessage = displayed.at(-1);
+  const recordedFailure = lastMessage?.role === "system" ? unlandedMeta(lastMessage)?.failure : undefined;
   const placedMedia = useMemo(() => placeSentMedia(displayed), [displayed]);
   const visible = useMemo(
     () => displayed.filter((m) => !placedMedia.hidden.has(m)),
@@ -1367,20 +1369,25 @@ function Chat({
                         ? "Failed"
                         : "Interrupted";
                   const note = (
-                    <details className="unlanded-note">
-                      <summary>
-                        {unlanded.reply !== null
-                          ? "What the next turn is told"
-                          : `Turn ${label.toLowerCase()} — record`}
-                      </summary>
-                      <MessageParts
-                        parts={m.parts}
-                        token={token}
-                        conversationId={conversationId}
-                        messages={hasUiPart(m.parts) ? displayed : undefined}
-                        onOpenNote={onOpenNote}
-                      />
-                    </details>
+                    <>
+                      {unlanded.failure && (
+                        <div className="turn-failure">{unlanded.failure}</div>
+                      )}
+                      <details className="unlanded-note">
+                        <summary>
+                          {unlanded.reply !== null
+                            ? "What the next turn is told"
+                            : `Turn ${label.toLowerCase()} — record`}
+                        </summary>
+                        <MessageParts
+                          parts={m.parts}
+                          token={token}
+                          conversationId={conversationId}
+                          messages={hasUiPart(m.parts) ? displayed : undefined}
+                          onOpenNote={onOpenNote}
+                        />
+                      </details>
+                    </>
                   );
                   if (unlanded.reply !== null) {
                     const at = messageCreatedAt(m);
@@ -1520,8 +1527,8 @@ function Chat({
                 {notSentItems.map(pendingRow)}
               </section>
             )}
-          {error !== undefined && (
-            <div className="error">The turn failed: {error.message}</div>
+          {error !== undefined && recordedFailure !== error.message.slice(0, 400) && (
+            <div className="error" role="alert">{error.message}</div>
           )}
           {sendFailure !== null && (
             <div className="error" role="alert">{sendFailure}</div>

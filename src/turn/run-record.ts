@@ -109,6 +109,7 @@ export function openRunRecord(deps: RunRecordDeps): RunRecord {
 			}
 			const event = unlandedProgressEvent(rendered.text, {
 				kind: outcome.kind,
+				...(outcome.kind === "failed" ? { failure: outcome.failure } : {}),
 				runId: id,
 				reply,
 			});

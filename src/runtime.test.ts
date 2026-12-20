@@ -1529,7 +1529,8 @@ describe("provider-filter retry", () => {
 		const sink = submit(r, "test");
 		expect(await sink.done).toEqual({
 			kind: "error",
-			message: "Provider blocked this request again after one retry.",
+			message:
+				"The provider's content filter blocked this request again. Rephrase the message or switch models.",
 			modelCalls: 1,
 			transient: false,
 		});
@@ -3071,7 +3072,8 @@ describe("context overflow recovery", () => {
 		const sink = submit(r, "hi");
 		expect(await sink.done).toEqual({
 			kind: "error",
-			message: "Authentication Failed",
+			message:
+				"The provider denied access to this model. Check the provider's key or sign-in, then send again.",
 			modelCalls: 0,
 			transient: false,
 		});
@@ -3093,7 +3095,8 @@ describe("context overflow recovery", () => {
 		const sink = submit(r, "hi");
 		expect(await sink.done).toEqual({
 			kind: "error",
-			message: "Rate limit reached for requests",
+			message:
+				"The provider rate-limited this request. Wait a minute and send again, or switch models.",
 			modelCalls: 0,
 			transient: true,
 		});
@@ -4990,6 +4993,23 @@ describe("loop landings", () => {
 			| undefined;
 		expect(md?.forcedCompletion).toBeUndefined();
 		store.close();
+	});
+
+	test("alternating failed probes warn after three cycles and land after five", async () => {
+		const { model, requests } = loopModel({ calls: 12, input: n => ({ path: n % 2 ? "a" : "b" }) });
+		const { store, conv, runtime, executions } = loopSetup(model, { execute: () => ({ error: "missing" }) });
+		const sink = new RecordingSink();
+		runtime.submit(conv, userMessage([{ type: "text", text: "find the report" }]), sink);
+		const done = await sink.done;
+		await runtime.shutdown();
+		store.close();
+		expect(done).toEqual({ kind: "completed", forced: "repeat" });
+		expect(executions()).toBe(10);
+		const warning = "same sequence of 2 failed tool calls";
+		expect(requests.slice(0, 6).every(r => !r.prompt.includes(warning))).toBe(true);
+		for (const request of requests.slice(6)) expect(occurrences(request.prompt, warning)).toBe(1);
+		expect(requests[10]?.toolChoice).toBe("none");
+		expect(sink.text).toBe("the wrapped answer");
 	});
 
 	test("repeat detector: identical call+result warns once at 10, cuts at 20", async () => {
@@ -7433,8 +7453,9 @@ describe("unlanded-turn progress — error rail", () => {
 			await waitUntil(() => !runtime.busy(conv.id), "lane drains");
 			const events = systemEvents(store, conv.id);
 			expect(events).toHaveLength(1);
-			const meta = events[0]!.metadata as { unlanded?: { kind?: string } };
+			const meta = events[0]!.metadata as { unlanded?: { kind?: string; failure?: string } };
 			expect(meta.unlanded?.kind).toBe("failed");
+			expect(meta.unlanded?.failure).toContain("boom straight away");
 			expect(eventText(events[0]!)).toContain("The previous turn did not finish");
 			const good = new RecordingSink();
 			runtime.submit(conv, userMessage([{ type: "text", text: "hi again" }]), good);

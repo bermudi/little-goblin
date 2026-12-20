@@ -13,10 +13,14 @@ import { after, every, type Timer } from "./timing.ts";
 
 export interface SchedulerDeps extends WakeDeps {
 	programs: ProgramsStore;
+	flushScheduleAlerts?(): void;
 	/** Scores fired event text before the turn lands. Absent = no
 	 *  check; a gate outage fails open, never a held fire. */
 	checkMail?: Pick<System1Client, "decide">;
+	now?: () => number;
 }
+
+const wallClock = (deps: SchedulerDeps): Date => new Date((deps.now ?? Date.now)());
 
 export interface Scheduler {
 	/** One scan now; after stop this only joins existing work. */
@@ -46,6 +50,13 @@ export function startScheduler(deps: SchedulerDeps, tickMs = TICK_MS): Scheduler
 		if (stopped) return;
 		const now = new Date();
 		reconcilePendingMarks(deps);
+		if (deps.flushScheduleAlerts) {
+			try {
+				deps.flushScheduleAlerts();
+			} catch (err) {
+				log.error("scheduled execution alert pending until next scan", err, {});
+			}
+		}
 		// The due query runs from a synchronous interval callback: a throw
 		// here (an I/O error on the programs file) would be an uncaught
 		// exception — exit(1), and the same throw again five seconds into
@@ -81,7 +92,14 @@ export function startScheduler(deps: SchedulerDeps, tickMs = TICK_MS): Scheduler
 			activeSchedulers.delete(deps.programs);
 			timer.cancel();
 			ladder.stopped = true;
-			for (const t of ladder.timers.values()) t.cancel();
+			for (const { timer, runId } of ladder.timers.values()) {
+				timer.cancel();
+				try {
+					deps.programs.runs.finish(runId, "interrupted", wallClock(deps));
+				} catch (err) {
+					log.error("schedule retry cancellation record failed", err, { runId });
+				}
+			}
 			ladder.timers.clear();
 		},
 	};
@@ -96,7 +114,7 @@ export function startScheduler(deps: SchedulerDeps, tickMs = TICK_MS): Scheduler
 // is the no-ladder behavior — the cursor already advanced.
 const RETRY_DELAYS_MS = [5, 15, 30].map((m) => m * 60_000);
 interface RetryLadder {
-	timers: Map<string, Timer>;
+	timers: Map<string, { timer: Timer; runId: number }>;
 	stopped: boolean;
 }
 const ladders = new WeakMap<SchedulerDeps, RetryLadder>();
@@ -220,11 +238,13 @@ export function fireScheduled(
 	const scheduledFor = latestFireAtOrBefore(program.cron, new Date(program.nextRun), now);
 	const lateMs = Math.max(0, now.getTime() - scheduledFor.getTime());
 	const graceMinutes = program.maxLatenessMinutes;
+	const runId = deps.programs.runs.start(program.id, scheduledFor, now);
 	if (graceMinutes !== null && lateMs > graceMinutes * 60_000) {
 		const nextRun = deps.programs.advancePastDue(program.id, now);
 		// The skip must be inspectable without log access — the row
 		// carries its own last-skip stamp (#493-L19).
 		deps.programs.markSkipped(program.id, now, "beyond lateness grace");
+		deps.programs.runs.finish(runId, "skipped_late", now);
 		log.warn("program skipped — beyond lateness grace", {
 			program: program.id,
 			name: program.name,
@@ -239,15 +259,7 @@ export function fireScheduled(
 	let fireFailed = false;
 	let fireErr: unknown;
 	try {
-		fireProgram(
-			deps,
-			program,
-			"schedule",
-			undefined,
-			now,
-			scheduledFor,
-			scheduleRetrySink(deps, program, scheduledFor, opts?.retryDelaysMs ?? RETRY_DELAYS_MS, 0),
-		);
+		attemptSchedule(deps, program, scheduledFor, now, opts?.retryDelaysMs ?? RETRY_DELAYS_MS, 0, runId);
 	} catch (err) {
 		fireFailed = true;
 		fireErr = err;
@@ -425,6 +437,7 @@ function fireProgram(
 	now: Date,
 	scheduledFor?: Date,
 	decorateSink?: (base: TurnSink) => TurnSink,
+	runId?: number,
 ): boolean {
 	const lateMs = scheduledFor === undefined ? 0 : now.getTime() - scheduledFor.getTime();
 	log.info("program fired", {
@@ -451,7 +464,9 @@ function fireProgram(
 		program.nextRun !== null
 			? missedCount(program.cron, new Date(program.nextRun), scheduledFor)
 			: 0;
-	const text = `${programFireTag(program.name, trigger, { occurrence: scheduledFor, missed })}\n${program.charter}${eventText(trigger, event)}`;
+	const report = runId === undefined ? "" :
+		`\nBefore finishing, call program with action "report", runId ${runId}, outcome done, no_change, blocked or needs_operator, and a brief reason. Report done only after checking the result.`;
+	const text = `${programFireTag(program.name, trigger, { occurrence: scheduledFor, missed })}\n${program.charter}${eventText(trigger, event)}${report}`;
 	// wake() builds the delivery sink itself; a decorator rides in on a
 	// runtime shim whose submit wraps the sink before the real runtime
 	// sees it — every other member delegates through the prototype.
@@ -484,6 +499,28 @@ function sinkDecoratingRuntime(runtime: Runtime, decorate: (base: TurnSink) => T
 	return shim;
 }
 
+function attemptSchedule(
+	deps: SchedulerDeps,
+	program: Program,
+	scheduledFor: Date,
+	now: Date,
+	delays: number[],
+	attempt: number,
+	runId: number,
+): void {
+	let submitted = false;
+	let decorated = false;
+	const decorate = scheduleRetrySink(deps, program, scheduledFor, delays, attempt, runId);
+	try {
+		submitted = fireProgram(deps, program, "schedule", undefined, now, scheduledFor, (sink) => {
+			decorated = true;
+			return decorate(sink);
+		}, runId) && decorated;
+	} finally {
+		deps.programs.runs.finish(runId, submitted ? "submitted" : "submit_failed", now);
+	}
+}
+
 // The per-attempt sink decorator behind the schedule retry ladder.
 // Tracks whether the attempt produced any model output and inspects
 // the terminal status — a transient, zero-call error schedules the
@@ -496,12 +533,14 @@ function scheduleRetrySink(
 	scheduledFor: Date,
 	delays: number[],
 	attempt: number,
+	runId: number,
 ): (base: TurnSink) => TurnSink {
 	const ladder = ladderFor(deps);
 	return (base) => {
 		let sawModelOutput = false;
 		const wrappedCallbacks = {
 			...base,
+			scheduledRunId: runId,
 			onTextDelta: (delta: string) => {
 				sawModelOutput = true;
 				base.onTextDelta(delta);
@@ -522,7 +561,11 @@ function scheduleRetrySink(
 				try {
 					return base.onDone(done);
 				} finally {
-					considerRetry(deps, ladder, program, scheduledFor, delays, attempt, done, output);
+					if (!considerRetry(deps, ladder, program, scheduledFor, delays, attempt, done, output, runId)) {
+						const status = done.kind === "error" ? "turn_failed"
+							: done.kind === "fenced" || done.forced ? "interrupted" : "turn_completed";
+						deps.programs.runs.finish(runId, status, wallClock(deps));
+					}
 				}
 			},
 		};
@@ -556,11 +599,12 @@ function considerRetry(
 	attempt: number,
 	done: TurnDone,
 	sawModelOutput: boolean,
-): void {
+	runId: number,
+): boolean {
 	// Unknown flags mean the runtime could not classify the failure —
 	// unknown is not retryable.
 	if (done.kind !== "error" || done.transient !== true || done.modelCalls !== 0 || sawModelOutput) {
-		return;
+		return false;
 	}
 	if (attempt >= delays.length) {
 		log.warn("schedule fire retries exhausted", {
@@ -568,14 +612,14 @@ function considerRetry(
 			name: program.name,
 			attempts: delays.length + 1,
 		});
-		return;
+		return false;
 	}
 	if (ladder.stopped) {
 		log.info("schedule fire retry dropped — scheduler stopped", {
 			program: program.id,
 			name: program.name,
 		});
-		return;
+		return false;
 	}
 	const delayMs = delays[attempt]!;
 	log.info("schedule fire retry scheduled", {
@@ -589,21 +633,27 @@ function considerRetry(
 	// must not cancel the previous occurrence's pending rung.
 	const key = `${program.id}:${scheduledFor.getTime()}`;
 	const prior = ladder.timers.get(key);
-	if (prior !== undefined) prior.cancel();
+	if (prior !== undefined) prior.timer.cancel();
 	const timer = after(delayMs, "schedule fire retry", () => {
 		ladder.timers.delete(key);
 		// The timer callback has no caller left to fail into — a storage
 		// or resolution error here is an error line, not a process exit.
 		try {
-			refire(deps, program.id, program.name, scheduledFor, delays, attempt + 1);
+			refire(deps, program.id, program.name, scheduledFor, delays, attempt + 1, runId);
 		} catch (err) {
+			try {
+				deps.programs.runs.finish(runId, "interrupted", wallClock(deps));
+			} catch (recordError) {
+				log.error("schedule retry interruption record failed", recordError, { runId });
+			}
 			log.error("schedule fire retry failed", err, {
 				program: program.id,
 				name: program.name,
 			});
 		}
 	}, { unref: true });
-	ladder.timers.set(key, timer);
+	ladder.timers.set(key, { timer, runId });
+	return true;
 }
 
 // Re-read the row — it can change across the delay. markRan is NOT
@@ -617,23 +667,18 @@ function refire(
 	scheduledFor: Date,
 	delays: number[],
 	attempt: number,
+	runId: number,
 ): void {
 	const fresh = deps.programs.get(id);
 	if (fresh === null) {
 		log.info("schedule fire retry dropped — program deleted", { program: id, name });
+		deps.programs.runs.finish(runId, "interrupted", wallClock(deps));
 		return;
 	}
 	if (!fresh.enabled) {
 		log.info("schedule fire retry dropped — program disabled", { program: id, name });
+		deps.programs.runs.finish(runId, "interrupted", wallClock(deps));
 		return;
 	}
-	fireProgram(
-		deps,
-		fresh,
-		"schedule",
-		undefined,
-		new Date(),
-		scheduledFor,
-		scheduleRetrySink(deps, fresh, scheduledFor, delays, attempt),
-	);
+	attemptSchedule(deps, fresh, scheduledFor, new Date(), delays, attempt, runId);
 }

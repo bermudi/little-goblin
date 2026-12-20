@@ -52,7 +52,7 @@ import { admitSteers, claimSteerBatch, emitChunk, returnSteers } from '../../tur
 import type { StreamDeps, SteerBatch, WireMember } from '../../turn/stream.ts';
 import { serializeToolDefs } from '../../window-capture.ts';
 import type { WindowCapture } from '../../window-capture.ts';
-import { isContextOverflow, ProviderError } from '../provider-errors.ts';
+import { isContextOverflow, providerFailureMessage, ProviderError } from '../provider-errors.ts';
 import type { ProviderVerdict } from '../provider-errors.ts';
 import { cacheRouteFor, cacheRouteKey, callHashes, hashCacheSettings } from '../providers.ts';
 import type { CacheRoute } from '../providers.ts';
@@ -89,6 +89,7 @@ export function claudeProviderError(
 	// The CLI retries throttles and overloads itself; a surfaced rate_limit is the subscription window.
 	return new ProviderError(message, {
 		status: result?.apiErrorStatus ?? retryStatus ?? undefined,
+		body: result?.result,
 		verdict: assistantError === undefined ? undefined : CLAUDE_VERDICTS.get(assistantError),
 	}, { cause });
 }
@@ -195,20 +196,20 @@ export function resultErrorText(text: string, assistantError: string | undefined
 	const base = text || "claude code returned an error result";
 	// Typed SDK error codes first; text matching is only the fallback.
 	if (assistantError === "account_on_hold") {
-		return `Claude Code account is on hold — no retry; resolve it with Anthropic. (${base})`;
+		return "Claude Code account is on hold. Check your account with Anthropic.";
 	}
 	if (
 		assistantError === "authentication_failed" ||
 		assistantError === "oauth_org_not_allowed" ||
 		assistantError === "billing_error"
 	) {
-		return `Claude Code auth failed — the subscription token is missing, expired or not allowed; rotate the claude-code auth record. (${assistantError}: ${base})`;
+		return "Claude Code auth failed. Check the claude-code sign-in and account access.";
 	}
 	if (assistantError === "rate_limit" || isRateLimitText(base)) {
-		return `Claude Code subscription limit hit — no retry; switch this conversation to an API model or wait for the window to reset. (${base})`;
+		return "Claude Code subscription limit hit. Wait for the window to reset or switch models.";
 	}
 	if (/not logged in|authentication|oauth|credential|token\b(?!s)/i.test(base)) {
-		return `Claude Code auth failed — the subscription token is missing or expired; rotate the claude-code auth record. (${base})`;
+		return "Claude Code auth failed. Check the claude-code sign-in and account access.";
 	}
 	return base;
 }
@@ -1056,9 +1057,10 @@ export async function driveClaude<M extends WireMember>(
 		// too (design/model.md → Model fallback list); the runtime emits
 		// it if the turn ends here.
 		const errorHeld = recorder.holdsError();
-		if (!recorder.holding && !errorHeld) emit({ type: "error", errorText: engineState.streamError });
+		const errorText = providerFailureMessage(failure) ?? engineState.streamError;
+		if (!recorder.holding && !errorHeld) emit({ type: "error", errorText });
 		return recorder.failed({
-			errorText: engineState.streamError,
+			errorText,
 			rawError: failure,
 			partial: run.parts.length > 0 ? { id: messageId, role: "assistant", parts: run.parts } : null,
 			window: windowCapture(),

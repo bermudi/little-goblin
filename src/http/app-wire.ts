@@ -276,6 +276,7 @@ export type AppConversationEvent =
 export interface UnlandedTurnMetadata {
 	unlanded: {
 		kind: "failed" | "aborted" | "interrupted";
+		failure?: string;
 		runId: string;
 		// The reply as the wire streamed it, for display. Absent when no wire log exists or nothing was streamed.
 		reply?: Message["parts"];

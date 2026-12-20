@@ -25,7 +25,7 @@ function wired(opts: { publicUrl?: string } = {}) {
 			posted.push(proposal.id);
 		},
 	});
-	const { http, call } = setup({ programOps: ops });
+	const { http, call } = setup({ programOps: ops, operator: { programs } });
 	return { http, call, programs, posted };
 }
 
@@ -126,6 +126,80 @@ describe("app program operations", () => {
 			expect(programs.get(program.id)?.hookHash).toBe(hookTokenHash(token));
 			const detail = await call(`/api/app/programs/${program.id}`);
 			expect(JSON.stringify(await detail.json())).not.toContain(token);
+		} finally {
+			http.stop();
+			programs.close();
+		}
+	});
+
+	test("the app programs list carries the newest five executions with reported outcomes", async () => {
+		const { http, call, programs } = wired();
+		try {
+			const program = seed(programs);
+			const base = Date.parse("2026-12-20T09:00:00.000Z");
+			const ids: number[] = [];
+			for (let i = 0; i < 7; i += 1) {
+				const at = new Date(base + i * 60_000);
+				const id = programs.runs.start(program.id, at, at);
+				ids.push(id);
+				const reportedAt = new Date(at.getTime() + 1_000);
+				const finishedAt = new Date(at.getTime() + 5_000);
+				if (i === 2) {
+					programs.runs.report(id, "done", "sent the report", reportedAt);
+					programs.runs.finish(id, "turn_completed", finishedAt);
+				} else if (i === 3) {
+					programs.runs.report(id, "needs_operator", "needs a login", reportedAt);
+					programs.runs.finish(id, "turn_completed", finishedAt);
+				} else if (i === 4) {
+					programs.runs.finish(id, "turn_completed", finishedAt);
+				} else if (i === 5) {
+					programs.runs.finish(id, "skipped_late", finishedAt);
+				} else if (i === 6) {
+					programs.runs.finish(id, "turn_failed", finishedAt);
+				}
+			}
+			const res = await call("/api/app/programs");
+			expect(res.status).toBe(200);
+			const body = (await res.json()) as {
+				programs: Array<{
+					id: number;
+					recentRuns: Array<{
+						id: number;
+						scheduledFor: string;
+						startedAt: string;
+						updatedAt: string;
+						status: string;
+						outcome: string | null;
+						reason: string | null;
+					}>;
+				}>;
+			};
+			const runs = body.programs[0]!.recentRuns;
+			expect(runs.map((run) => run.id)).toEqual(ids.slice(2).reverse());
+			expect(runs[0]).toEqual({
+				id: ids[6]!,
+				scheduledFor: new Date(base + 6 * 60_000).toISOString(),
+				startedAt: new Date(base + 6 * 60_000).toISOString(),
+				updatedAt: new Date(base + 6 * 60_000 + 5_000).toISOString(),
+				status: "turn_failed",
+				outcome: null,
+				reason: null,
+			});
+			expect(runs[2]).toMatchObject({
+				status: "turn_completed",
+				outcome: null,
+				reason: null,
+			});
+			expect(runs[3]).toMatchObject({
+				status: "turn_completed",
+				outcome: "needs_operator",
+				reason: "needs a login",
+			});
+			expect(runs[4]).toMatchObject({
+				status: "turn_completed",
+				outcome: "done",
+				reason: "sent the report",
+			});
 		} finally {
 			http.stop();
 			programs.close();

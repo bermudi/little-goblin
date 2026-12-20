@@ -166,7 +166,7 @@ describe("model fallback list", () => {
 			expect(done).toMatchObject({
 				kind: "error",
 				message:
-					"every model failed — zai/glm-5.3: quota exhausted; codex/gpt-6.1-terra: server_is_overloaded",
+					"every model failed — zai/glm-5.3: quota exhausted; codex/gpt-6.1-terra: The provider is overloaded or temporarily unavailable. Wait a moment and send again.",
 				modelCalls: 0,
 				transient: false,
 			});
@@ -192,7 +192,8 @@ describe("model fallback list", () => {
 			const { done, sink } = await r.turn("hello");
 			expect(done).toMatchObject({
 				kind: "error",
-				message: "Provider blocked this request again after one retry.",
+				message:
+					"The provider's content filter blocked this request again. Rephrase the message or switch models.",
 				modelCalls: 0,
 			});
 			expect(models["zai/glm-5.3"]!.calls()).toBe(2);
@@ -220,13 +221,13 @@ describe("model fallback list", () => {
 		}
 	});
 
-	test("an empty list keeps today's behavior: the error reaches the wire unchanged", async () => {
+	test("an empty list still ends the turn with safe quota guidance", async () => {
 		const models = lanes({ "zai/glm-5.3": [quotaWall()] });
 		const r = rig({ model: "zai/glm-5.3", fallbacks: [], models });
 		try {
 			const { done, sink } = await r.turn("hello");
 			expect(done).toMatchObject({ kind: "error", transient: false, modelCalls: 0 });
-			expect((done as { message: string }).message).toContain("Limit Exhausted");
+			expect((done as { message: string }).message).toContain("quota is exhausted");
 			expect(sink.chunkTypes).toContain("error");
 			expect(r.lastRun().convSnapshot).toEqual({
 				model: "zai/glm-5.3",
@@ -607,7 +608,7 @@ describe("compaction during a fallback-served turn", () => {
 		try {
 			const { done } = await r.turn("hello");
 			expect(done).toMatchObject({ kind: "error" });
-			expect((done as { message: string }).message).toContain("compacting failed: Weekly/Monthly Limit Exhausted");
+			expect((done as { message: string }).message).toContain("compacting failed: The provider quota is exhausted");
 			expect(r.asked).toEqual([FB]);
 			expect(r.store.listCompactions(r.conv.id)).toHaveLength(0);
 		} finally {

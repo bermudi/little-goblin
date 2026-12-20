@@ -309,6 +309,27 @@ export interface ThreadSkillsResponse {
 	items: ThreadSkillItem[];
 }
 
+export type OperatorProgramRunStatus =
+	| "starting"
+	| "submitted"
+	| "submit_failed"
+	| "skipped_late"
+	| "turn_completed"
+	| "turn_failed"
+	| "interrupted";
+
+export type OperatorProgramRunOutcome = "done" | "no_change" | "blocked" | "needs_operator";
+
+export interface OperatorProgramRun {
+	id: number;
+	scheduledFor: string;
+	startedAt: string;
+	updatedAt: string;
+	status: OperatorProgramRunStatus;
+	outcome: OperatorProgramRunOutcome | null;
+	reason: string | null;
+}
+
 export interface OperatorProgramItem {
 	id: number;
 	name: string;
@@ -326,6 +347,7 @@ export interface OperatorProgramItem {
 	nextRun: string | null;
 	lastSkippedAt: string | null;
 	lastSkipReason: string | null;
+	recentRuns?: OperatorProgramRun[];
 }
 
 export interface OperatorProgramsResponse {

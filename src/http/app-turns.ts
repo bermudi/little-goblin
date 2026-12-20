@@ -9,6 +9,7 @@ import { conversationFromSegment, NO_STORE, parsedJson } from './app-shared.ts';
 import type { AppChannelDeps } from './app-shared.ts';
 import type { AppCompactResponse, AppStopResponse } from "./app-wire.ts";
 import type { AppConversationEvent } from "./app-wire.ts";
+import { compactFailureMessage } from "../turn/compact-failure.ts";
 import { matchGroup } from "../match-group.ts";
 
 const EVENT_KEEPALIVE_MS = 25_000;
@@ -189,7 +190,7 @@ export async function handleTurnsRoute(
 		} catch (err) {
 			log.error("app compact failed", err, { conversation: convId.id });
 			return Response.json(
-				{ error: `compact failed: ${err instanceof Error ? err.message : String(err)}` },
+				{ error: compactFailureMessage(err) },
 				{ status: 500, headers: NO_STORE },
 			);
 		}

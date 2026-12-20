@@ -1446,3 +1446,40 @@ test("with the rule of two off, a call skipped for a waiting steer logs no bypas
 		h.db.close();
 	}
 });
+
+test("a marked chat still lets a scheduled turn report its outcome, but not change programs", async () => {
+	const db = new Database(":memory:");
+	db.run(`CREATE TABLE conversations (id TEXT PRIMARY KEY, outside_mark_seq INTEGER, outside_mark_origins TEXT, sources_tracked INTEGER NOT NULL DEFAULT 0)`);
+	db.run("CREATE TABLE events (conversation_id TEXT, seq INTEGER)");
+	db.run("INSERT INTO conversations(id, sources_tracked) VALUES ('c', 1)");
+	const sources = openSources(db);
+	sources.markConversation("c", ["schedule"]);
+	const ran: string[] = [];
+	const fenced = fenceTools({
+		tools: {
+			program: defineTool({
+				description: "program",
+				input: z.object({ action: z.string() }).passthrough(),
+				execute: (input: { action: string }) => {
+					ran.push(input.action);
+					return { ok: true };
+				},
+			}),
+		},
+		convId: "c",
+		epoch: 1,
+		journal: undefined,
+		checkAuthority: () => {},
+		sources,
+		enforceRuleOfTwo: () => true,
+	});
+	try {
+		expect(await execute(fenced, "program", { action: "report", runId: 1, outcome: "blocked", reason: "no access" }, "r"))
+			.toEqual({ ok: true });
+		expect(await execute(fenced, "program", { action: "toggle", id: 1 }, "t"))
+			.toMatchObject({ error: expect.stringContaining("Approval can't unblock it") });
+		expect(ran).toEqual(["report"]);
+	} finally {
+		db.close();
+	}
+});

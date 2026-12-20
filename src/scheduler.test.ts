@@ -325,7 +325,7 @@ describe("scheduler", () => {
 		const tag = (h.submitted[0]!.parts as { type: string; text?: string }[])
 			.map((p) => p.text)
 			.find((t) => t?.startsWith("[program:"));
-		expect(tag).toContain("occurrence: 2026-09-20T10:00:00.000Z");
+		expect(tag).toContain(`occurrence: ${new Date("2026-09-20T10:00:00").toISOString()}`);
 		expect(tag).toContain("coalesced: 6");
 		await closeSinks(h);
 	});

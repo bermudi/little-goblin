@@ -17,7 +17,10 @@ export interface SchedulerDeps extends WakeDeps {
 	/** Scores fired event text before the turn lands. Absent = no
 	 *  check; a gate outage fails open, never a held fire. */
 	checkMail?: Pick<System1Client, "decide">;
+	now?: () => number;
 }
+
+const wallClock = (deps: SchedulerDeps): Date => new Date((deps.now ?? Date.now)());
 
 export interface Scheduler {
 	/** One scan now; after stop this only joins existing work. */
@@ -92,7 +95,7 @@ export function startScheduler(deps: SchedulerDeps, tickMs = TICK_MS): Scheduler
 			for (const { timer, runId } of ladder.timers.values()) {
 				timer.cancel();
 				try {
-					deps.programs.runs.finish(runId, "interrupted", new Date());
+					deps.programs.runs.finish(runId, "interrupted", wallClock(deps));
 				} catch (err) {
 					log.error("schedule retry cancellation record failed", err, { runId });
 				}
@@ -561,7 +564,7 @@ function scheduleRetrySink(
 					if (!considerRetry(deps, ladder, program, scheduledFor, delays, attempt, done, output, runId)) {
 						const status = done.kind === "error" ? "turn_failed"
 							: done.kind === "fenced" || done.forced ? "interrupted" : "turn_completed";
-						deps.programs.runs.finish(runId, status, new Date());
+						deps.programs.runs.finish(runId, status, wallClock(deps));
 					}
 				}
 			},
@@ -639,7 +642,7 @@ function considerRetry(
 			refire(deps, program.id, program.name, scheduledFor, delays, attempt + 1, runId);
 		} catch (err) {
 			try {
-				deps.programs.runs.finish(runId, "interrupted", new Date());
+				deps.programs.runs.finish(runId, "interrupted", wallClock(deps));
 			} catch (recordError) {
 				log.error("schedule retry interruption record failed", recordError, { runId });
 			}
@@ -669,12 +672,12 @@ function refire(
 	const fresh = deps.programs.get(id);
 	if (fresh === null) {
 		log.info("schedule fire retry dropped — program deleted", { program: id, name });
-		deps.programs.runs.finish(runId, "interrupted", new Date());
+		deps.programs.runs.finish(runId, "interrupted", wallClock(deps));
 		return;
 	}
 	if (!fresh.enabled) {
 		log.info("schedule fire retry dropped — program disabled", { program: id, name });
-		deps.programs.runs.finish(runId, "interrupted", new Date());
+		deps.programs.runs.finish(runId, "interrupted", wallClock(deps));
 		return;
 	}
 	attemptSchedule(deps, fresh, scheduledFor, new Date(), delays, attempt, runId);

@@ -22,8 +22,9 @@ function failedCycle(records: Pair[]): LoopVerdict | null {
 	const end = records.length;
 	for (const period of [2, 3, 4]) {
 		let start = end;
-		while (start > 0 && records[start - 1]!.failed) {
-			const current = records[start - 1]!;
+		while (start > 0) {
+			const current = records[start - 1];
+			if (current?.failed !== true) break;
 			const next = records[start - 1 + period];
 			if (next && (current.argsHash !== next.argsHash || current.resultHash !== next.resultHash)) break;
 			start--;
@@ -31,7 +32,8 @@ function failedCycle(records: Pair[]): LoopVerdict | null {
 		const length = end - start;
 		if (length < 3 * period) continue;
 		const lap = records.slice(-period);
-		if (lap.every(call => call.argsHash === lap[0]!.argsHash)) continue;
+		const first = lap[0];
+		if (first === undefined || lap.every(call => call.argsHash === first.argsHash)) continue;
 		const count = Math.floor(length / period);
 		if (count >= 5) return { action: "cut", count, period };
 		if (length === 3 * period) return { action: "warn", count, period };

@@ -68,6 +68,7 @@ export type ProgramToolDeps = {
 	 *  fences the posting chunk by chunk; the proposal stays pending either
 	 *  way. Absent only on bare listings. */
 	requestApproval?(proposal: ProgramProposal, signal?: AbortSignal): Promise<void>;
+	now?: () => number;
 };
 
 export function makePrivateSender(
@@ -232,7 +233,7 @@ export const programTool = (deps: ProgramToolDeps) => {
 					if (input.outcome !== "no_change" && input.reason === undefined) {
 						return { error: "Give a brief reason for this outcome." };
 					}
-					const accepted = deps.programs.runs.report(input.runId, input.outcome, input.reason ?? null, new Date());
+					const accepted = deps.programs.runs.report(input.runId, input.outcome, input.reason ?? null, new Date((deps.now ?? Date.now)()));
 					if (!accepted) return { error: "Run already reported, closed, or disabled." };
 					log.info("scheduled outcome reported", { runId: input.runId, outcome: input.outcome });
 					return { reported: input.outcome, runId: input.runId };

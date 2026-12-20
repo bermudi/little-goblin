@@ -2,7 +2,17 @@ import type { Database } from "bun:sqlite";
 import { z } from "zod";
 import { log } from "./log.ts";
 
-const descriptions = {
+const problemSchema = z.enum([
+	"submit_failed",
+	"skipped_late",
+	"turn_failed",
+	"interrupted",
+	"blocked",
+	"needs_operator",
+	"unconfirmed",
+]);
+
+const descriptions: Record<z.infer<typeof problemSchema>, string> = {
 	submit_failed: "could not start",
 	skipped_late: "missed its allowed time window",
 	turn_failed: "failed during execution",
@@ -17,7 +27,7 @@ const alertSchema = z.object({
 	program_id: z.number().int().positive(),
 	scheduled_for: z.iso.datetime(),
 	outcome: z.enum(["done", "no_change", "blocked", "needs_operator"]).nullable(),
-	problem: z.enum(Object.keys(descriptions) as (keyof typeof descriptions)[]),
+	problem: problemSchema,
 });
 
 export function installProgramAlerts(db: Database): void {

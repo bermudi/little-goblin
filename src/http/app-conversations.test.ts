@@ -7,6 +7,7 @@ import {
 	_primeOpenRouterCatalog,
 	_resetModelsDevForTest,
 } from "../agent/models-dev.ts";
+import { ProviderError } from "../agent/provider-errors.ts";
 import { openStore } from "../conversation.ts";
 import { defineTool } from "../tool.ts";
 import { appAddress } from "../conversation-address.ts";
@@ -920,6 +921,91 @@ describe("app conversations", () => {
 				404,
 			);
 			expect((await call("/api/app/conversations/chat-02/compact")).status).toBe(405);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("compact reports heading validation failure and writes no pointer", async () => {
+		let calls = 0;
+		const { http, call, store } = setup({
+			token: APP_TOKEN_NAME,
+			compaction: {
+				modelRef: () => "m",
+				contextWindow: () => null,
+				summarize: async () => {
+					calls++;
+					return "free prose";
+				},
+			},
+		});
+		try {
+			await call("/api/app/conversations", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ id: "chat-audit" }),
+			});
+			const big = "past ".repeat(25000);
+			for (let i = 0; i < 4; i++) {
+				store.append("app/chat-audit", [
+					{ id: "u" + i, role: "user", parts: [{ type: "text", text: big + i }] },
+				]);
+				store.append("app/chat-audit", [
+					{ id: "a" + i, role: "assistant", parts: [{ type: "text", text: "done" }] },
+				]);
+			}
+			const res = await call("/api/app/conversations/chat-audit/compact", { method: "POST" });
+			expect(res.status).toBe(500);
+			const body = (await res.json()) as { error: string };
+			expect(body.error).toContain("No new summary was saved");
+			expect(body.error).toContain("required headings");
+			expect(body.error).toContain("Try compacting again");
+			expect(body.error).not.toContain("compact failed:");
+			expect(body.error).not.toContain("## Decisions");
+			expect(calls).toBe(3);
+			expect(store.listCompactions("app/chat-audit")).toEqual([]);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("compact reports safe provider guidance without provider body", async () => {
+		const secret = "sk-live-secret-value";
+		const { http, call, store } = setup({
+			token: APP_TOKEN_NAME,
+			compaction: {
+				modelRef: () => "m",
+				contextWindow: () => null,
+				summarize: async () => {
+					throw new ProviderError("<html>" + secret + "</html>", {
+						status: 429,
+						body: "<html>" + secret + "</html>",
+					});
+				},
+			},
+		});
+		try {
+			await call("/api/app/conversations", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ id: "chat-provider-fail" }),
+			});
+			const big = "past ".repeat(25000);
+			for (let i = 0; i < 4; i++) {
+				store.append("app/chat-provider-fail", [
+					{ id: "u" + i, role: "user", parts: [{ type: "text", text: big + i }] },
+				]);
+				store.append("app/chat-provider-fail", [
+					{ id: "a" + i, role: "assistant", parts: [{ type: "text", text: "done" }] },
+				]);
+			}
+			const res = await call("/api/app/conversations/chat-provider-fail/compact", { method: "POST" });
+			expect(res.status).toBe(500);
+			const body = (await res.json()) as { error: string };
+			expect(body.error).toContain("rate-limited");
+			expect(body.error).not.toContain(secret);
+			expect(body.error).not.toContain("html");
+			expect(store.listCompactions("app/chat-provider-fail")).toEqual([]);
 		} finally {
 			http.stop();
 		}

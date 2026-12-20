@@ -7,6 +7,8 @@ import { openStore } from "../conversation.ts";
 import { log } from "../log.ts";
 import { HindsightClient } from "../memory/hindsight.ts";
 import { startMemoryWorker } from "../memory/mod.ts";
+import { CompactionSummaryAuditError } from "../agent/compaction-summary.ts";
+import { ProviderError } from "../agent/provider-errors.ts";
 import type { Conversation } from "../conversation-read.ts";
 import { Runtime, userMessage } from "../runtime.ts";
 import { fakeApi } from "../testkit/fake-api.ts";
@@ -119,6 +121,61 @@ describe("commands", () => {
 		await tick();
 		expect(failing.sent[0]).toContain("compact failed: summarizer exploded");
 		failing.store.close();
+	});
+
+	test("/compact reports heading validation failure without raw detail", async () => {
+		const { store, conv, sent, deps } = setup({
+			compact: async () => {
+				throw new CompactionSummaryAuditError(["missing section ## Decisions"]);
+			},
+		});
+		expect(handleCommand(deps, conv, "/compact")).toBe(true);
+		await tick();
+		expect(sent[0]).toContain("compact failed: The summary was missing required headings");
+		expect(sent[0]).toContain("No new summary was saved");
+		expect(sent[0]).toContain("Try compacting again");
+		expect(sent[0]).not.toContain("## Decisions");
+		store.close();
+	});
+
+	test("/compact hides provider text and keeps safe guidance", async () => {
+		const secret = "sk-live-secret-value";
+		const { store, conv, sent, deps } = setup({
+			compact: async () => {
+				throw new ProviderError(`<html>${secret}</html>`, {
+					status: 429,
+					body: `<html>${secret}</html>`,
+				});
+			},
+		});
+		expect(handleCommand(deps, conv, "/compact")).toBe(true);
+		await tick();
+		expect(sent[0]).toContain("rate-limited");
+		expect(sent[0]).not.toContain("No new summary was saved");
+		expect(sent[0]).not.toContain(secret);
+		expect(sent[0]).not.toContain("html");
+		store.close();
+	});
+
+	test("/compact omits history-intact claim when a pointer landed", async () => {
+		const { store, conv, sent, deps } = setup({
+			compact: async (c) => {
+				store.setCompaction(c.id, {
+					boundarySeq: 1,
+					summary: "folded",
+					tokensBefore: 10,
+					model: "m",
+					createdAt: new Date().toISOString(),
+					tailEvents: 0,
+				});
+				throw new Error("reporting failed");
+			},
+		});
+		expect(handleCommand(deps, conv, "/compact")).toBe(true);
+		await tick();
+		expect(sent[0]).toContain("reporting failed");
+		expect(sent[0]).not.toContain("No new summary was saved");
+		store.close();
 	});
 
 	test("/model and /think are retired — they are no longer commands", () => {

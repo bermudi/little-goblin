@@ -216,7 +216,7 @@ describe("runtime action requests", () => {
 		try {
 			await submitTool(r, { root: "pick", elements: { pick: { type: "choices", props: { options: ["x"] } } } }, "ui-call", "ui");
 			expect(pending(r)).toHaveLength(0);
-			expect(JSON.stringify(r.store.history(r.conv.id))).toContain("this tool can't run in a chat that read outside content");
+			expect(JSON.stringify(r.store.history(r.conv.id))).toContain("ui can't run in a chat that read untrusted content");
 		} finally {
 			await r.runtime.shutdown();
 			r.store.close();

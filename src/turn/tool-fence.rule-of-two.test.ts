@@ -621,7 +621,10 @@ test("clean host bash marks the chat before running; marked bash is refused", as
 	try {
 		await h.call("bash");
 		expect(h.effects).toEqual(["marked-before-bash"]);
-		expect(await h.call("bash")).toMatchObject({ error: expect.stringContaining("can't run in a chat that read outside content") });
+		const refused = await h.call("bash") as { error: string };
+		expect(refused.error).toContain("can't run in a chat that read untrusted content");
+		expect(refused.error).toContain("Approval can't unblock it");
+		expect(refused.error).not.toContain("needs the operator's approval");
 		expect(h.effects).toEqual(["marked-before-bash"]);
 	} finally {
 		h.db.close();
@@ -847,9 +850,9 @@ test("a computer child can observe once; marked act and launch are refused, ask_
 			.toMatchObject({ text: "screen contents" });
 		expect(h.sources.isMarked("c")).toBe(true);
 		expect(await execute(tools, "act", {}, "act"))
-			.toMatchObject({ error: expect.stringContaining("can't run in a chat that read outside content") });
+			.toMatchObject({ error: expect.stringContaining("can't run in a chat that read untrusted content") });
 		expect(await execute(tools, "launch", {}, "launch"))
-			.toMatchObject({ error: expect.stringContaining("can't run in a chat that read outside content") });
+			.toMatchObject({ error: expect.stringContaining("can't run in a chat that read untrusted content") });
 		expect(await execute(tools, "ask_operator", { question: "blocked?" }, "ask"))
 			.toMatchObject({ ok: true });
 		expect(await execute(tools, "request_login", {}, "login"))

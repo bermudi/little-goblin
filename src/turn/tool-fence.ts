@@ -131,18 +131,27 @@ export function fenceTools(opts: {
 			waived = wouldFile ? "file" : "refuse";
 		}
 		if (markedAction && !shouldFileAction) {
-			const refusal = options.viaScript !== undefined
+			const taint = access.kind === "private-analysis"
+				? `this chat has read untrusted content (${access.origins.join(", ")})`
+				: null;
+			if (policy.approvable === false && taint !== null) {
+				return refuse(
+					name,
+					options,
+					`blocked: ${name} can't run in a chat that read untrusted content, and ${taint}. Approval can't unblock it. Nothing ran; say so plainly.`,
+					input,
+				);
+			}
+			const refusal = options.viaScript !== undefined || nestedCommand
 				? "call the tool directly so it can be filed for approval"
-				: nestedCommand
-					? "call the tool directly so it can be filed for approval"
-					: policy.approvable === false
-						? "this tool can't run in a chat that read outside content; start a new chat"
-						: "this action needs approval; start an app chat to request it";
+				: policy.approvable === false
+					? "this tool can't be filed for approval"
+					: "this action needs approval; start an app chat to request it";
 			return refuse(
 				name,
 				options,
-				access.kind === "private-analysis"
-					? `needs the operator's approval: this chat has read outside content (${access.origins.join(", ")}); ${refusal}`
+				taint !== null
+					? `needs the operator's approval: ${taint}; ${refusal}`
 					: `needs the operator's approval in the app; ${refusal}`,
 				input,
 			);

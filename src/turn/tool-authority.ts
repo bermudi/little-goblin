@@ -60,6 +60,7 @@ export interface ToolAuthorityDeps {
 	fileActionRequest?: NonNullable<Parameters<typeof fenceTools>[0]["fileActionRequest"]>;
 	onActionRequested?: () => void;
 	publicLookupState?(conv: Conversation): "withheld" | "unavailable";
+	enforceRuleOfTwo?: () => boolean;
 }
 
 export interface ToolAuthority {
@@ -138,6 +139,7 @@ export function openToolAuthority(deps: ToolAuthorityDeps): ToolAuthority {
 			...(deps.fileActionRequest === undefined ? {} : { fileActionRequest: deps.fileActionRequest }),
 			...(deps.onActionRequested === undefined ? {} : { onActionRequested: deps.onActionRequested }),
 			...(deps.policyOf === undefined ? {} : { policyOf: deps.policyOf }),
+			...(deps.enforceRuleOfTwo === undefined ? {} : { enforceRuleOfTwo: deps.enforceRuleOfTwo }),
 			refusalHint: (tool, input) => {
 				const state: PublicLookupHintState = Object.hasOwn(rawTools, "public_lookup")
 					? "mounted"

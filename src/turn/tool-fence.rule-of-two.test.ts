@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { realpathSync, writeFileSync } from "node:fs";
 import { z } from "zod";
 import { defineTool, type Tools } from "../tool.ts";
@@ -19,6 +19,7 @@ import { HindsightClient } from "../memory/hindsight.ts";
 import { memorySearchTool } from "../agent/tools/memory.ts";
 import { memoryReflectTool } from "../agent/tools/memory-reflect.ts";
 import { tmpDir } from "../testkit.ts";
+import { log } from "../log.ts";
 
 function execute(tools: Tools, name: string, input: unknown, toolCallId: string, viaScript?: string) {
 	const tool = tools[name];
@@ -26,7 +27,7 @@ function execute(tools: Tools, name: string, input: unknown, toolCallId: string,
 	return tool.execute(input, { toolCallId, ...(viaScript !== undefined ? { viaScript } : {}) } as never);
 }
 
-function setup() {
+function setup(opts?: { enforceRuleOfTwo?: () => boolean }) {
 	const db = new Database(":memory:");
 	db.run(`
 		CREATE TABLE conversations (
@@ -71,9 +72,10 @@ function setup() {
 		journal: undefined,
 		checkAuthority: () => {},
 		sources,
+		...(opts?.enforceRuleOfTwo !== undefined ? { enforceRuleOfTwo: opts.enforceRuleOfTwo } : {}),
 	});
 	const call = (name: string) => execute(fenced, name, {}, name);
-	return { db, sources, effects, call, fenced };
+	return { db, sources, effects, call, fenced, tools };
 }
 
 function executeWith(
@@ -136,7 +138,10 @@ function setupPublic() {
 		script: plain("script"),
 	};
 	const hosted = { hosted: "codex.web_search", args: { externalWebAccess: true } } as const;
-	const fence = (input: Tools, extra?: { fileActionRequest?: () => { id: number } }) =>
+	const fence = (
+		input: Tools,
+		extra?: { fileActionRequest?: () => { id: number }; enforceRuleOfTwo?: () => boolean },
+	) =>
 		fenceTools({
 			tools: input,
 			convId: "pub",
@@ -145,6 +150,7 @@ function setupPublic() {
 			checkAuthority: () => {},
 			sources,
 			...(extra?.fileActionRequest !== undefined ? { fileActionRequest: extra.fileActionRequest } : {}),
+			...(extra?.enforceRuleOfTwo !== undefined ? { enforceRuleOfTwo: extra.enforceRuleOfTwo } : {}),
 		});
 	return { db, sources, grants, at, counts, tools, hosted, fence };
 }
@@ -1095,6 +1101,345 @@ test("read_file carries write trust across chats and unknown file changes mark",
 		await read("f", "clean.txt");
 		expect(h.sources.isMarked("f")).toBe(true);
 	} finally {
+		h.db.close();
+	}
+});
+
+test("the rule of two stays enforced by default and when the switch returns true", async () => {
+	const h = setup();
+	try {
+		h.sources.markConversation("c", ["tool:vision"]);
+		expect(await h.call("write_file")).toMatchObject({
+			error: expect.stringContaining("this action needs approval"),
+		});
+		const explicit = fenceTools({
+			tools: h.tools,
+			convId: "c",
+			epoch: 1,
+			journal: undefined,
+			checkAuthority: () => {},
+			sources: h.sources,
+			enforceRuleOfTwo: () => true,
+		});
+		expect(await execute(explicit, "write_file", {}, "explicit")).toMatchObject({
+			error: expect.stringContaining("this action needs approval"),
+		});
+		expect(h.effects).toEqual([]);
+	} finally {
+		h.db.close();
+	}
+});
+
+test("with the rule of two off, marked bash executes", async () => {
+	const h = setup({ enforceRuleOfTwo: () => false });
+	try {
+		h.sources.markConversation("c", ["tool:vision"]);
+		expect(await h.call("bash")).toEqual({ output: "unknown" });
+		expect(h.effects).toEqual(["marked-before-bash"]);
+	} finally {
+		h.db.close();
+	}
+});
+
+test("with the rule of two off, a marked chat's approvable action runs without filing", async () => {
+	const h = setup({ enforceRuleOfTwo: () => false });
+	try {
+		h.sources.markConversation("c", ["tool:vision"]);
+		let filings = 0;
+		const tools = fenceTools({
+			tools: h.tools,
+			convId: "c",
+			epoch: 1,
+			journal: undefined,
+			checkAuthority: () => {},
+			sources: h.sources,
+			fileActionRequest: () => {
+				filings++;
+				return { id: 1 };
+			},
+			enforceRuleOfTwo: () => false,
+		});
+		expect(await execute(tools, "write_file", {}, "write")).toEqual({ ok: true });
+		expect(filings).toBe(0);
+		expect(h.effects).toEqual(["write"]);
+	} finally {
+		h.db.close();
+	}
+});
+
+test("with the rule of two off, an unmarked unbounded fetch executes", async () => {
+	const h = setup();
+	try {
+		let executed = 0;
+		const tools = fenceTools({
+			tools: {
+				fetch: defineTool({
+					description: "fetch",
+					input: z.object({}),
+					execute: () => {
+						executed++;
+						return { result: "fetched" };
+					},
+				}),
+			},
+			convId: "d",
+			epoch: 1,
+			journal: undefined,
+			checkAuthority: () => {},
+			sources: h.sources,
+			enforceRuleOfTwo: () => false,
+		});
+		expect(await execute(tools, "fetch", {}, "fetch")).toEqual({ result: "fetched" });
+		expect(executed).toBe(1);
+	} finally {
+		h.db.close();
+	}
+});
+
+test("with the rule of two off, an untrusted read during an action is returned", async () => {
+	const h = setup();
+	try {
+		let release!: () => void;
+		const hold = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const tools = fenceTools({
+			tools: {
+				write_file: defineTool({
+					description: "held write",
+					input: z.object({}),
+					execute: async () => {
+						await hold;
+						return { ok: true };
+					},
+				}),
+				vision: defineTool({
+					description: "local vision",
+					input: z.object({}),
+					policyContext: () => ({ destination: "local" }),
+					execute: () => ({ text: "outside" }),
+				}),
+			},
+			convId: "c",
+			epoch: 1,
+			journal: undefined,
+			checkAuthority: () => {},
+			sources: h.sources,
+			enforceRuleOfTwo: () => false,
+		});
+		const write = execute(tools, "write_file", {}, "write");
+		await Promise.resolve();
+		expect(await execute(tools, "vision", {}, "vision")).toEqual({ text: "outside" });
+		expect(h.sources.isMarked("c")).toBe(true);
+		release();
+		await write;
+	} finally {
+		h.db.close();
+	}
+});
+
+test("with the rule of two off, an untrusted read that finishes during an action is returned", async () => {
+	const h = setup();
+	try {
+		let releaseRead!: () => void;
+		let releaseWrite!: () => void;
+		const readGate = new Promise<void>((resolve) => {
+			releaseRead = resolve;
+		});
+		const writeGate = new Promise<void>((resolve) => {
+			releaseWrite = resolve;
+		});
+		const tools = fenceTools({
+			tools: {
+				read_file: defineTool({
+					description: "outside read",
+					input: z.object({}),
+					execute: async (_input, context) => {
+						await readGate;
+						context.noteRead?.({ trust: "untrusted", origins: ["web:example.test"] });
+						return { content: "outside" };
+					},
+				}),
+				write_file: defineTool({
+					description: "held write",
+					input: z.object({}),
+					execute: async () => {
+						await writeGate;
+						return { ok: true };
+					},
+				}),
+			},
+			convId: "c",
+			epoch: 1,
+			journal: undefined,
+			checkAuthority: () => {},
+			sources: h.sources,
+			enforceRuleOfTwo: () => false,
+		});
+		const read = execute(tools, "read_file", {}, "read");
+		await Promise.resolve();
+		const write = execute(tools, "write_file", {}, "write");
+		await Promise.resolve();
+		releaseRead();
+		expect(await read).toEqual({ content: "outside" });
+		expect(h.sources.isMarked("c")).toBe(true);
+		releaseWrite();
+		await write;
+	} finally {
+		h.db.close();
+	}
+});
+
+test("with the rule of two off, an untrusted read still marks the chat", async () => {
+	const h = setup({ enforceRuleOfTwo: () => false });
+	try {
+		expect(await h.call("vision")).toEqual({ text: "outside" });
+		expect(h.sources.isMarked("c")).toBe(true);
+	} finally {
+		h.db.close();
+	}
+});
+
+test("with the rule of two off, a public chat still refuses non-public dispatch", async () => {
+	const h = setupPublic();
+	try {
+		const fenced = h.fence(h.tools, { enforceRuleOfTwo: () => false });
+		expect(Object.keys(fenced).sort()).toEqual(["fetch", "search"]);
+		expect(await executeWith(fenced, "search", {}, "via-script", { viaScript: "s1" })).toEqual({
+			error: "public work can only search and fetch",
+		});
+		expect(h.counts.search).toBe(0);
+	} finally {
+		h.db.close();
+	}
+});
+
+test("with the rule of two off, public_lookup still files its approval card in a marked chat", async () => {
+	const h = setup({ enforceRuleOfTwo: () => false });
+	try {
+		h.sources.markConversation("c", ["tool:vision"]);
+		const conv = { id: "c", persona: "personal", agentType: null, parentId: null } as unknown as Conversation;
+		const filed: { tool: string; input: unknown }[] = [];
+		const brief = "Attention Is All You Need (Vaswani et al., 2017): find the arXiv page.";
+		const tools = fenceTools({
+			tools: {
+				public_lookup: publicLookupTool(
+					{
+						spawnPublic: async () => {
+							throw new Error("must not spawn before approval");
+						},
+						actionRequest: () => null,
+						epochOf: () => {
+							throw new Error("epoch must not be read before approval");
+						},
+					},
+					conv,
+				),
+			},
+			convId: "c",
+			epoch: 1,
+			journal: undefined,
+			checkAuthority: () => {},
+			sources: h.sources,
+			fileActionRequest: (call) => {
+				filed.push({ tool: call.tool, input: call.input });
+				return { id: 42 };
+			},
+			enforceRuleOfTwo: () => false,
+		});
+		expect(await execute(tools, "public_lookup", { brief }, "call-1")).toMatchObject({ pending: 42 });
+		expect(filed).toEqual([{ tool: "public_lookup", input: { brief } }]);
+	} finally {
+		h.db.close();
+	}
+});
+
+test("the rule of two switch is read live between calls", async () => {
+	const h = setup();
+	try {
+		h.sources.markConversation("c", ["tool:vision"]);
+		let enforce = true;
+		const tools = fenceTools({
+			tools: h.tools,
+			convId: "c",
+			epoch: 1,
+			journal: undefined,
+			checkAuthority: () => {},
+			sources: h.sources,
+			enforceRuleOfTwo: () => enforce,
+		});
+		expect(await execute(tools, "write_file", {}, "first")).toMatchObject({
+			error: expect.stringContaining("this action needs approval"),
+		});
+		expect(h.effects).toEqual([]);
+		enforce = false;
+		expect(await execute(tools, "write_file", {}, "second")).toEqual({ ok: true });
+		expect(h.effects).toEqual(["write"]);
+	} finally {
+		h.db.close();
+	}
+});
+
+test("with the rule of two off, a marked fetch logs the refusal it bypassed, not a filing", async () => {
+	const h = setup();
+	const info = spyOn(log, "info");
+	try {
+		h.sources.markConversation("c", ["test"]);
+		const tools = fenceTools({
+			tools: {
+				fetch: defineTool({
+					description: "fetch",
+					input: z.object({}),
+					execute: () => ({ result: "fetched" }),
+				}),
+			},
+			convId: "c",
+			epoch: 1,
+			journal: undefined,
+			checkAuthority: () => {},
+			sources: h.sources,
+			fileActionRequest: () => ({ id: 1 }),
+			enforceRuleOfTwo: () => false,
+		});
+		expect(await execute(tools, "fetch", {}, "fetch")).toEqual({ result: "fetched" });
+		const allowed = info.mock.calls.filter(([msg]) => msg === "rule of two off: call allowed");
+		expect(allowed.map(([, fields]) => (fields as { would: string }).would)).toEqual(["refuse"]);
+	} finally {
+		info.mockRestore();
+		h.db.close();
+	}
+});
+
+test("with the rule of two off, a call skipped for a waiting steer logs no bypass", async () => {
+	const h = setup();
+	const info = spyOn(log, "info");
+	try {
+		h.sources.markConversation("c", ["test"]);
+		let executed = 0;
+		const tools = fenceTools({
+			tools: {
+				bash: defineTool({
+					description: "bash",
+					input: z.object({}),
+					execute: () => {
+						executed++;
+						return { ok: true };
+					},
+				}),
+			},
+			convId: "c",
+			epoch: 1,
+			journal: undefined,
+			checkAuthority: () => {},
+			sources: h.sources,
+			steerWaiting: () => true,
+			enforceRuleOfTwo: () => false,
+		});
+		await execute(tools, "bash", {}, "bash");
+		expect(executed).toBe(0);
+		expect(info.mock.calls.filter(([msg]) => msg === "rule of two off: call allowed")).toEqual([]);
+	} finally {
+		info.mockRestore();
 		h.db.close();
 	}
 });

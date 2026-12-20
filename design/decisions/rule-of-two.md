@@ -1,6 +1,6 @@
 # Code enforces the Rule of Two
 
-**Status:** Decided by the operator, 2026-12-01 ([rulings][rulings]); build rulings 2026-12-02, 2026-12-12 and 2026-12-13 ([build rulings][build-rulings], [sign-off][signoff]); access contexts 2026-12-15 (#1105). Not shipped.
+**Status:** Decided by the operator, 2026-12-01 ([rulings][rulings]); build rulings 2026-12-02, 2026-12-12 and 2026-12-13 ([build rulings][build-rulings], [sign-off][signoff]); access contexts 2026-12-15 (#1105); off switch 2026-12-19 (#1172). Not shipped.
 
 ## Context
 
@@ -698,6 +698,22 @@ chat that owns the Browser card and ends the child's turn.
    fill is refused. Move focus away and show code still fills only the
    bound fields and presses Enter in the bound password field. Show a failed sign-in page that keeps the password filled
    blocks captures.
+
+### Off switch (#1172, operator, 2026-12-19)
+
+`ruleOfTwo: { enforce: false }` in `goblin.json5` turns the gate off.
+Absent or `enforce: true` keeps today's behaviour. Marks and source
+records are still written, so turning the gate back on keeps full
+history. Public lookup children stay locked to their brief, and the
+approval card for `public_lookup` still shows.
+
+Why: every chat was marked (unreviewed prompt inputs, wakes mark their
+chat, and the first host `bash` call marks the chat). Marked chats
+could not run `bash` or agents, so scheduled programs did nothing.
+
+Accepted risk: a chat that read outside content can act on its own
+again, as before #1107. Turn the gate back on when the sealed scratch
+shell, browser approval cards and typed read adapters exist.
 
 ## Consequences
 

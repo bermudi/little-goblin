@@ -140,6 +140,7 @@ export interface RuntimeDeps {
 	actionRequests?: ReturnType<typeof openActionRequests>;
 	noteRevision?: (id: string) => number | null;
 	policyOf?: (name: string) => ToolPolicy;
+	enforceRuleOfTwo?: () => boolean;
 	buildStep(
 		conv: Conversation,
 		tools: Tools,
@@ -1371,6 +1372,9 @@ export class Runtime {
 						},
 					}),
 			...(this.deps.policyOf === undefined ? {} : { policyOf: this.deps.policyOf }),
+			...(this.deps.enforceRuleOfTwo === undefined
+				? {}
+				: { enforceRuleOfTwo: this.deps.enforceRuleOfTwo }),
 			publicLookupState: (lookupConv) => {
 				const eligible =
 					channelOf(lookupConv.id) === "app" &&

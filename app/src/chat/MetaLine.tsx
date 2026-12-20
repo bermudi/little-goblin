@@ -143,6 +143,7 @@ function isReplyPart(v: unknown): v is NonNullable<UnlandedTurnMetadata["unlande
 
 export function unlandedMeta(m: UIMessage): {
 	kind: Unlanded["kind"];
+	failure?: string;
 	runId: string;
 	reply: NonNullable<Unlanded["reply"]> | null;
 } | null {
@@ -161,6 +162,7 @@ export function unlandedMeta(m: UIMessage): {
 		Array.isArray(reply) && reply.every(isReplyPart) ? reply : null;
 	return {
 		kind: u.kind,
+		...(u.kind === "failed" && typeof u.failure === "string" ? { failure: u.failure } : {}),
 		runId: u.runId,
 		reply: replyParts,
 	};

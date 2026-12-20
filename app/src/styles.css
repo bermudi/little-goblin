@@ -2045,6 +2045,13 @@ h6.md-h {
 	font-variant-numeric: tabular-nums;
 }
 
+.turn-failure {
+	color: var(--app-danger);
+	margin-top: 0.4rem;
+	font-size: 13px;
+	overflow-wrap: anywhere;
+}
+
 /* The unlanded record's foldable model-facing text — muted, small, no
    marker; the card's label line already names the outcome. */
 .unlanded-note {

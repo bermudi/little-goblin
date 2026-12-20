@@ -1211,10 +1211,12 @@ describe("unlanded turn records (issue #408)", () => {
               text: "[system event: The previous turn did not finish (run r2): provider exploded]",
             },
           ],
-          metadata: { unlanded: { kind: "failed", runId: "r2", reply: [] } },
+          metadata: { unlanded: { kind: "failed", runId: "r2", reply: [], failure: "Check the model account." } },
         },
       ]);
       await mount();
+      expect(dom.container.querySelector(".turn-failure")?.textContent).toBe("Check the model account.");
+      expect(dom.container.querySelector("details .turn-failure")).toBeNull();
       expect(
         dom.container.querySelector(".msg.assistant.unlanded"),
       ).not.toBeNull();

@@ -614,7 +614,7 @@ describe("driveStream — tool and model errors keep their source", () => {
 
 		expect(outcome.kind).toBe("failed");
 		if (outcome.kind !== "failed") return;
-		const message = "The model connection dropped (fetch failed). Nothing was lost — send again.";
+		const message = "The model connection dropped (fetch failed). Check what finished before retrying.";
 		expect(outcome.errorText).toBe(message);
 		expect(r.live.chunks).toContainEqual({ type: "error", errorText: message });
 	});

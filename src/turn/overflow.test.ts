@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Message } from "../message.ts";
 import type { Conversation } from "../conversation-read.ts";
+import { ProviderContentFilterError, ProviderError } from "../agent/provider-errors.ts";
 import {
 	ContextOverflowError,
 	failureFromStream,
@@ -254,6 +255,66 @@ describe("terminalFailureMessage", () => {
 			"Authentication Failed",
 		);
 		expect(terminalFailureMessage("plain string", false)).toBe("plain string");
+		expect(
+			terminalFailureMessage(
+				new ProviderError("prompt is too long: 208423 tokens > 200000 maximum", {
+					status: 500,
+				}),
+				false,
+			),
+		).toBe("prompt is too long: 208423 tokens > 200000 maximum");
+	});
+
+	test("known structured provider failures get safe next steps", () => {
+		const secret = "sk-live-secret-value";
+		const html = `<html><body>${secret}</body></html>`;
+		const auth = terminalFailureMessage(
+			new ProviderError(html, { status: 401, body: html }),
+			false,
+		);
+		expect(auth).toContain("denied access");
+		expect(auth).not.toContain(secret);
+		expect(auth).not.toContain("html");
+		const rate = terminalFailureMessage(
+			new ProviderError(html, { status: 429, body: html }),
+			false,
+		);
+		expect(rate).toContain("rate-limited");
+		expect(rate).not.toContain(secret);
+		const quota = terminalFailureMessage(
+			new ProviderError(html, { status: 402, body: html }),
+			false,
+		);
+		expect(quota).toContain("quota is exhausted");
+		expect(quota).not.toContain(secret);
+		const overload = terminalFailureMessage(
+			new ProviderError(html, { status: 529, body: html }),
+			false,
+		);
+		expect(overload).toContain("overloaded");
+		expect(overload).not.toContain(secret);
+		const filtered = terminalFailureMessage(
+			new ProviderContentFilterError(new Error(html)),
+			false,
+		);
+		expect(filtered).toContain("content filter");
+		expect(filtered).not.toContain(secret);
+		expect(terminalFailureMessage(new ProviderError("model not found", { status: 404 }), false)).toBe(
+			"model not found",
+		);
+	});
+
+	test("transport and continued overflow still take precedence over provider guidance", () => {
+		const dropped = terminalFailureMessage(
+			new Error("read ECONNRESET", { cause: new ProviderError("x", { status: 401 }) }),
+			false,
+		);
+		expect(dropped).toContain("connection dropped");
+		const stillFull = terminalFailureMessage(
+			new ProviderError("maximum context length is 4096 tokens", { status: 400 }),
+			true,
+		);
+		expect(stillFull).toContain("still full after compacting once");
 	});
 });
 
@@ -396,18 +457,18 @@ describe("recoverFromOverflow", () => {
 describe("transport failure classification", () => {
 	test("transport-shaped failures compose the drop line and keep the code", () => {
 		expect(terminalFailureMessage(new Error("read ECONNRESET"), false)).toBe(
-			"The model connection dropped (ECONNRESET). Nothing was lost — send again.",
+			"The model connection dropped (ECONNRESET). Check what finished before retrying.",
 		);
 		const viaFetch = new TypeError("fetch failed", {
 			cause: Object.assign(new Error("socket closed"), { code: "ECONNRESET" }),
 		});
 		expect(terminalFailureMessage(viaFetch, false)).toBe(
-			"The model connection dropped (ECONNRESET). Nothing was lost — send again.",
+			"The model connection dropped (ECONNRESET). Check what finished before retrying.",
 		);
 		expect(
 			terminalFailureMessage(new Error("Failed to process successful response"), false),
 		).toBe(
-			"The model connection dropped (Failed to process successful response). Nothing was lost — send again.",
+			"The model connection dropped (Failed to process successful response). Check what finished before retrying.",
 		);
 		expect(
 			terminalFailureMessage(

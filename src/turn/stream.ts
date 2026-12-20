@@ -20,7 +20,11 @@ import {
 	ToolExecuteError,
 } from "./ai-sdk-tools.ts";
 import { filterErrorStream, streamSurfaceErrors } from "../agent/filter-stream.ts";
-import { isContentFilter, isContextOverflow } from "../agent/provider-errors.ts";
+import {
+	isContentFilter,
+	isContextOverflow,
+	providerFailureMessage,
+} from "../agent/provider-errors.ts";
 import { fromSdkError } from "../agent/sdk-errors.ts";
 import { makeToolCallRepair } from "../agent/tool-repair.ts";
 import { log } from "../log.ts";
@@ -635,13 +639,21 @@ export async function driveStream<M extends WireMember>(
 				promptChars: attempt.lastPromptChars,
 			});
 		},
-		onError: (error) =>
-			error instanceof ToolExecuteError
-				? error.message
-				: isContentFilter(fromSdkError(error))
-					? "Provider blocked this request again after one retry."
-					: (transportFailureText(error) ??
-						(error instanceof Error ? error.message : String(error))),
+		onError: (error) => {
+			if (error instanceof ToolExecuteError) return error.message;
+			const converted = fromSdkError(error);
+			if (isContentFilter(converted)) {
+				return (
+					providerFailureMessage(converted) ??
+					"Provider blocked this request again after one retry."
+				);
+			}
+			return (
+				transportFailureText(error) ??
+				providerFailureMessage(converted) ??
+				(error instanceof Error ? error.message : String(error))
+			);
+		},
 		onFinish: ({ responseMessage: rm, isAborted, outcome }) => {
 			if (isAborted) return;
 			if (outcome.status === "failed") {

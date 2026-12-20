@@ -163,6 +163,7 @@ function renderCallHead(call: TurnToolCall): string {
 
 export interface UnlandedProgressEventMeta {
 	kind: UnlandedOutcome["kind"];
+	failure?: string;
 	runId: string;
 	reply: Message | null;
 }
@@ -171,6 +172,7 @@ export function unlandedProgressEvent(text: string, meta: UnlandedProgressEventM
 	const metadata = {
 		unlanded: {
 			kind: meta.kind,
+			...(meta.kind === "failed" && meta.failure ? { failure: meta.failure.slice(0, 400) } : {}),
 			runId: meta.runId,
 			...(meta.reply !== null ? { reply: meta.reply.parts } : {}),
 		},

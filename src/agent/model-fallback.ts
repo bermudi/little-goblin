@@ -3,7 +3,7 @@
 // notice. The runtime owns when to advance (zero-effect failures only);
 // this module owns what "next" and "why" mean.
 
-import { isTransientTurnFailure, quotaExhausted } from "./provider-errors.ts";
+import { isTransientTurnFailure, providerFailureMessage, quotaExhausted } from "./provider-errors.ts";
 
 // One candidate that failed before doing anything.
 export interface FallbackMiss {
@@ -48,7 +48,7 @@ const REASON_MAX = 120;
 // rest as the error's first line, capped.
 export function missReason(err: unknown): string {
 	if (quotaExhausted(err) !== null) return "quota exhausted";
-	const text = err instanceof Error ? err.message : String(err);
+	const text = providerFailureMessage(err) ?? (err instanceof Error ? err.message : String(err));
 	const line = (text.split("\n")[0] ?? "").trim();
 	if (line === "") return "failed";
 	return line.length > REASON_MAX ? `${line.slice(0, REASON_MAX - 1)}…` : line;

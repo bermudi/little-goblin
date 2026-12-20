@@ -1529,7 +1529,8 @@ describe("provider-filter retry", () => {
 		const sink = submit(r, "test");
 		expect(await sink.done).toEqual({
 			kind: "error",
-			message: "Provider blocked this request again after one retry.",
+			message:
+				"The provider's content filter blocked this request again. Rephrase the message or switch models.",
 			modelCalls: 1,
 			transient: false,
 		});
@@ -3071,7 +3072,8 @@ describe("context overflow recovery", () => {
 		const sink = submit(r, "hi");
 		expect(await sink.done).toEqual({
 			kind: "error",
-			message: "Authentication Failed",
+			message:
+				"The provider denied access to this model. Check the provider's key or sign-in, then send again.",
 			modelCalls: 0,
 			transient: false,
 		});
@@ -3093,7 +3095,8 @@ describe("context overflow recovery", () => {
 		const sink = submit(r, "hi");
 		expect(await sink.done).toEqual({
 			kind: "error",
-			message: "Rate limit reached for requests",
+			message:
+				"The provider rate-limited this request. Wait a minute and send again, or switch models.",
 			modelCalls: 0,
 			transient: true,
 		});
@@ -7450,8 +7453,9 @@ describe("unlanded-turn progress — error rail", () => {
 			await waitUntil(() => !runtime.busy(conv.id), "lane drains");
 			const events = systemEvents(store, conv.id);
 			expect(events).toHaveLength(1);
-			const meta = events[0]!.metadata as { unlanded?: { kind?: string } };
+			const meta = events[0]!.metadata as { unlanded?: { kind?: string; failure?: string } };
 			expect(meta.unlanded?.kind).toBe("failed");
+			expect(meta.unlanded?.failure).toContain("boom straight away");
 			expect(eventText(events[0]!)).toContain("The previous turn did not finish");
 			const good = new RecordingSink();
 			runtime.submit(conv, userMessage([{ type: "text", text: "hi again" }]), good);

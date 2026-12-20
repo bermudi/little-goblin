@@ -12,7 +12,7 @@ import type { Conversation } from "./conversation-read.ts";
 import { appAddress } from "./conversation-address.ts";
 import { paths } from "./home-layout.ts";
 import type { Runtime } from "./runtime.ts";
-import { openSources, type SourceStore } from "./sources.ts";
+import type { SourceStore } from "./sources.ts";
 import type { TurnDone, TurnSink } from "./turn/sink.ts";
 import { fenceUntrusted } from "./agent/tools/web.ts";
 import { after, every, type Timer } from "./timing.ts";
@@ -443,7 +443,7 @@ function previousRunLine(previous: ProgramRun | null, deps: SchedulerDeps): stri
 	const what = previous.outcome ?? previous.status;
 	if (previous.reason === null) return `Previous run (scheduled ${previous.scheduledFor}): ${what}`;
 	const chat = previous.conversationId === null ? null : deps.store.get(previous.conversationId);
-	const trusted = chat !== null && !(deps.sources ?? openSources(deps.store.db)).isMarked(chat.id);
+	const trusted = chat !== null && deps.sources?.isMarked(chat.id) === false;
 	const reason = trusted ? ` — ${previous.reason}` : ` — ${WITHHELD_REASON}`;
 	return `Previous run (scheduled ${previous.scheduledFor}): ${what}${reason}`;
 }

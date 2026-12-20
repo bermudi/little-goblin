@@ -2131,6 +2131,49 @@ describe("fresh program runs", () => {
 		flush();
 		expect(alerts).toEqual([]);
 	});
+
+	test("chat-mode and Telegram problem notices never forward model message text", async () => {
+		const h = harness();
+		const alerts: string[] = [];
+		const flush = () => flushProgramAlerts(h.store.db, (text) => alerts.push(text));
+		const { program: chatProgram } = freshProgram(h, { runMode: "chat" });
+		fireScheduled(h.deps, chatProgram, new Date());
+		const chatRun = h.deps.programs.runs.latest(chatProgram.id);
+		if (chatRun === null) throw new Error("chat run missing");
+		expect(chatRun.conversationId).toBeNull();
+		expect(
+			h.deps.programs.runs.report(chatRun.id, "blocked", "Missing access", new Date(), "Need the login"),
+		).toBe(true);
+		await h.submitted[0]!.sink.onDone({ kind: "completed" });
+		flush();
+		expect(alerts).toHaveLength(1);
+		expect(alerts[0]).toContain("reported a blocker");
+		expect(alerts[0]).not.toContain("Need the login");
+		alerts.length = 0;
+
+		const telegram = h.deps.programs.create(
+			{
+				name: "tg reminder",
+				cron: "* * * * *",
+				charter: "Remind me.",
+				address: { chatId: -100, threadId: 7 },
+				runMode: "chat",
+			},
+			new Date(Date.now() - 5 * 60_000),
+		);
+		fireScheduled(h.deps, telegram, new Date());
+		const tgRun = h.deps.programs.runs.latest(telegram.id);
+		if (tgRun === null) throw new Error("telegram run missing");
+		expect(tgRun.conversationId).toBeNull();
+		expect(
+			h.deps.programs.runs.report(tgRun.id, "needs_operator", "Check", new Date(), "Please confirm"),
+		).toBe(true);
+		await h.submitted[1]!.sink.onDone({ kind: "completed" });
+		flush();
+		expect(alerts).toHaveLength(1);
+		expect(alerts[0]).toContain("needs your help");
+		expect(alerts[0]).not.toContain("Please confirm");
+	});
 });
 
 test("scheduler rejects duplicate owners and stopped handles cannot scan or stop a new owner", () => {

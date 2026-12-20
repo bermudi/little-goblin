@@ -794,6 +794,7 @@ export const configSchema = z
 			.union([commandsConfigSchema, z.literal("")])
 			.transform((v) => (v === "" ? undefined : v))
 			.optional(),
+		ruleOfTwo: z.object({ enforce: z.boolean() }).strict().optional(),
 		// auth.jsonl record NAME — the token value never sits in this
 		// file. Absent = trust mode: /api/app/* unauthenticated, the
 		// tailnet is the only lock. Boot-pinned; a flip needs a restart.

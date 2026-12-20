@@ -28,6 +28,7 @@ export function fenceTools(opts: {
 		{ id: number } | { refused: string } | Promise<{ id: number } | { refused: string }>;
 	onActionRequested?: () => void;
 	refusalHint?: (tool: string, input: unknown) => string | null;
+	enforceRuleOfTwo?: () => boolean;
 }): Tools {
 	const { tools, convId, journal, checkAuthority, runId, guard, journalFault, onJournalFault } =
 		opts;
@@ -67,6 +68,22 @@ export function fenceTools(opts: {
 		checkAuthority();
 		if (journalFault?.current !== undefined) throw journalFault.current;
 		const access = opts.sources.accessOf(convId);
+		const ruleOfTwoOff = !(opts.enforceRuleOfTwo ?? (() => true))() && access.kind !== "public";
+		let suppressionLogged = false;
+		const logAllowed = (
+			name: string,
+			options: ToolCallContext,
+			would: "refuse" | "file" | "withhold",
+		): void => {
+			if (suppressionLogged) return;
+			suppressionLogged = true;
+			log.info("rule of two off: call allowed", {
+				conversation: convId,
+				tool: name,
+				toolCallId: options.toolCallId,
+				would,
+			});
+		};
 		if (access.kind === "public") {
 			const allowed =
 				access.active &&
@@ -86,7 +103,9 @@ export function fenceTools(opts: {
 		const declaredRule: ToolRule = policy.rule(input, policyContext);
 		const rule: ToolRule =
 			access.kind === "public" ? { read: "untrusted", acts: false } : declaredRule;
-		const markedAction = rule.acts && (policy.alwaysApprove === true || access.kind === "private-analysis");
+		const markedAction =
+			rule.acts &&
+			(policy.alwaysApprove === true || (!ruleOfTwoOff && access.kind === "private-analysis"));
 		const nestedCommand =
 			policy.command &&
 			options.viaBash !== undefined &&
@@ -101,6 +120,14 @@ export function fenceTools(opts: {
 			options.viaScript === undefined &&
 			policy.approvable !== false &&
 			opts.fileActionRequest !== undefined;
+		if (ruleOfTwoOff && rule.acts && access.kind === "private-analysis" && policy.alwaysApprove !== true) {
+			const wouldFile =
+				!nestedCommand &&
+				options.viaScript === undefined &&
+				policy.approvable !== false &&
+				opts.fileActionRequest !== undefined;
+			logAllowed(name, options, wouldFile ? "file" : "refuse");
+		}
 		if (markedAction && !shouldFileAction) {
 			const refusal = options.viaScript !== undefined
 				? "call the tool directly so it can be filed for approval"
@@ -124,12 +151,16 @@ export function fenceTools(opts: {
 			rule.read === "untrusted" &&
 			name !== "bash"
 		) {
-			return refuse(
-				name,
-				options,
-				"this call's effects can't be bounded; the operator must do it",
-				input,
-			);
+			if (ruleOfTwoOff) {
+				logAllowed(name, options, "refuse");
+			} else {
+				return refuse(
+					name,
+					options,
+					"this call's effects can't be bounded; the operator must do it",
+					input,
+				);
+			}
 		}
 		let observedRead: { trust: "trusted" | "untrusted"; origins: string[] } | null = null;
 		const callOptions = {
@@ -217,19 +248,18 @@ export function fenceTools(opts: {
 			}
 		}
 		if (!nestedCommand && rule.read === "untrusted") {
-			if (actionsInFlight > 0) {
-				return refuse(
-					name,
-					options,
-					"untrusted content was withheld because an action is in flight; re-issue after it ends",
-				);
-			}
-			if (options.viaScript !== undefined && actedScripts.has(options.viaScript)) {
-				return refuse(
-					name,
-					options,
-					"untrusted content was withheld because this script already acted; read it in a separate call",
-				);
+			const scriptActed = options.viaScript !== undefined && actedScripts.has(options.viaScript);
+			if (actionsInFlight > 0 || scriptActed) {
+				if (!ruleOfTwoOff) {
+					return refuse(
+						name,
+						options,
+						actionsInFlight > 0
+							? "untrusted content was withheld because an action is in flight; re-issue after it ends"
+							: "untrusted content was withheld because this script already acted; read it in a separate call",
+					);
+				}
+				logAllowed(name, options, "withhold");
 			}
 			opts.sources.markConversation(convId, [`tool:${name}`]);
 		}
@@ -259,14 +289,15 @@ export function fenceTools(opts: {
 			}
 			if (observedRead?.trust === "untrusted") {
 				opts.sources.markConversation(convId, observedRead.origins);
-				if (!nestedCommand && actionsInFlight > (trackedAction ? 1 : 0)) {
-					value = {
-						error: "untrusted content was withheld because an action is in flight; re-issue after it ends",
-					};
-				} else if (options.viaScript !== undefined && actedScripts.has(options.viaScript)) {
-					value = {
-						error: "untrusted content was withheld because this script already acted; read it in a separate call",
-					};
+				const withheld =
+					!nestedCommand && actionsInFlight > (trackedAction ? 1 : 0)
+						? "untrusted content was withheld because an action is in flight; re-issue after it ends"
+						: options.viaScript !== undefined && actedScripts.has(options.viaScript)
+							? "untrusted content was withheld because this script already acted; read it in a separate call"
+							: null;
+				if (withheld !== null) {
+					if (ruleOfTwoOff) logAllowed(name, options, "withhold");
+					else value = { error: withheld };
 				}
 			}
 			if (journal !== undefined && runId !== undefined) {

@@ -332,5 +332,10 @@
   // Requires an operator-provisioned goblin-dev session for the form.
   // taskSecretVaultShareId: "YOUR_GOBLIN_VAULT_SHARE_ID",
 
+  // --- Rule of Two gate ---
+  // Absent = enforce (default). `ruleOfTwo: { enforce: false }` turns the
+  // gate off: marks are still recorded and public lookup keeps its card.
+  // ruleOfTwo: { enforce: false },
+
   logLevel: "info", // debug | info | warn | error
 }

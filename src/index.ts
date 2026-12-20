@@ -151,6 +151,9 @@ async function boot() {
 	}
 	setLogLevel(config.logLevel);
 	warnOnExampleOperator(config);
+	if (config.ruleOfTwo?.enforce === false) {
+		log.warn("rule of two gate is off", { setting: "ruleOfTwo.enforce" });
+	}
 	const delegationBoot = config.delegation;
 	// Shared ref: the mini app swaps this in place on save; everything
 	// reads .current at point of use.
@@ -374,6 +377,7 @@ async function boot() {
 		actionRequests,
 		noteRevision: (id) => notes.get(id)?.rev ?? null,
 		sources,
+		enforceRuleOfTwo: () => configRef.current.ruleOfTwo?.enforce !== false,
 		turnJournal,
 		// First match wins: the claude engine accepts ClaudeSteps, the
 		// ai-sdk engine everything else (turn/engine.ts pickEngine).

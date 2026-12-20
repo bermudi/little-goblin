@@ -78,6 +78,7 @@ export function makeStepBuilder(
 			journal: undefined,
 			checkAuthority,
 			sources,
+			enforceRuleOfTwo: () => configRef.current.ruleOfTwo?.enforce !== false,
 		}).note!;
 	// Both a turn and a cache-prefix summary use this one API-lane
 	// construction, so model setup cannot drift between their requests.

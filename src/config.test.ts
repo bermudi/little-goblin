@@ -99,6 +99,13 @@ const parseValues: [string, unknown, (c: Config) => unknown, unknown][] = [
 		(c) => [c.sandbox?.image, c.sandbox?.idleHours],
 		["docker.io/library/debian:stable-slim", 0],
 	],
+	[
+		"ruleOfTwo enforce false parses",
+		{ ...objBase, ruleOfTwo: { enforce: false } },
+		(c) => c.ruleOfTwo,
+		{ enforce: false },
+	],
+	["ruleOfTwo absent is undefined", objBase, (c) => c.ruleOfTwo, undefined],
 ];
 for (const [name, input, pick, expected] of parseValues) {
 	test(name, () => {
@@ -120,6 +127,7 @@ parseThrows.push(
 	["sandbox flag-shaped image refs fail loud", { ...objBase, sandbox: { image: "--privileged" } }],
 	["sandbox small pids fail loud", { ...objBase, sandbox: { pids: 4 } }],
 	["sandbox negative idleHours fail loud", { ...objBase, sandbox: { idleHours: -1 } }],
+	["ruleOfTwo rejects unknown keys", { ...objBase, ruleOfTwo: { enforce: false, extra: 1 } }],
 );
 for (const [name, input] of parseThrows) {
 	test(name, () => {

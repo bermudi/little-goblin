@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { createProgramRuns, PROGRAM_RUNS_KEPT } from "./program-runs.ts";
 import type { ProgramOutcome, ProgramRunFinishStatus } from "./program-runs.ts";
-import { installProgramAlerts } from "./program-alerts.ts";
+import { flushProgramAlerts, installProgramAlerts } from "./program-alerts.ts";
 import { tmpDb } from "./testkit.ts";
 
 const SCHEDULED = new Date("2026-12-20T09:00:00.000Z");
@@ -271,6 +271,38 @@ describe("program runs", () => {
 			expect(runs.report(id, "blocked", "Missing access", reportedAt)).toBe(true);
 			runs.finish(id, "turn_completed", reportedAt);
 			expect(alerts()).toEqual([{ run_id: id, problem: "blocked" }]);
+		} finally {
+			db.close();
+		}
+	});
+
+	test("reopening clears a pending alert so an earlier problem is not joined to a later outcome", () => {
+		const db = new Database(":memory:");
+		try {
+			createPrograms(db);
+			db.run("INSERT INTO programs (id, enabled) VALUES (7, 1)");
+			const runs = createProgramRuns(db);
+			installProgramAlerts(db);
+			const pending = () =>
+				db
+					.query<{ run_id: number; problem: string }, []>(
+						"SELECT run_id, problem FROM program_run_alerts ORDER BY run_id",
+					)
+					.all();
+			const id = runs.start(7, SCHEDULED, STARTED);
+			runs.finish(id, "submitted", STARTED);
+			expect(runs.interruptPending(new Date(STARTED.getTime() + 1_000))).toBe(1);
+			expect(pending()).toEqual([{ run_id: id, problem: "interrupted" }]);
+			const reopenedAt = new Date(STARTED.getTime() + 2_000);
+			expect(runs.start(7, SCHEDULED, reopenedAt)).toBe(id);
+			expect(pending()).toEqual([]);
+			const reportedAt = new Date(STARTED.getTime() + 3_000);
+			expect(runs.report(id, "done", null, reportedAt)).toBe(true);
+			runs.finish(id, "turn_completed", reportedAt);
+			expect(pending()).toEqual([]);
+			const notices: string[] = [];
+			flushProgramAlerts(db, (text) => notices.push(text));
+			expect(notices).toEqual([]);
 		} finally {
 			db.close();
 		}

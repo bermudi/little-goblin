@@ -56,6 +56,13 @@ export function installProgramAlerts(db: Database): void {
 				WHEN NEW.status = 'turn_completed' THEN COALESCE(NEW.outcome, 'unconfirmed')
 				ELSE NEW.status
 			END);
+	END;
+	DROP TRIGGER IF EXISTS program_run_reopen_clears_alert;
+	CREATE TRIGGER program_run_reopen_clears_alert
+	AFTER UPDATE OF status ON program_runs
+	WHEN NEW.status = 'starting' AND OLD.status NOT IN ('starting', 'submitted')
+	BEGIN
+		DELETE FROM program_run_alerts WHERE run_id = NEW.id;
 	END;`);
 }
 

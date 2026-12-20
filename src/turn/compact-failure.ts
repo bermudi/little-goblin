@@ -12,7 +12,7 @@ export function compactFailureMessage(err: unknown): string {
 	if (err instanceof EmptySummaryError) {
 		return "The model returned an empty summary. No new summary was saved. Try compacting again.";
 	}
-	const guidance = providerFailureMessage(err);
+	const guidance = providerFailureMessage(err, "compact");
 	if (guidance) return guidance;
 	if (err instanceof ProviderError) return "The model could not summarize this chat. Check the model and try again.";
 	const detail = errorMessage(err).trim().replace(/[.!?]+$/, "");

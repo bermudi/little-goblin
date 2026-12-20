@@ -72,6 +72,21 @@ describe("loop detector", () => {
 		}
 	});
 
+	test("an exact-pair cut is not pre-empted by a failed-cycle warning", () => {
+		const d = new LoopDetector();
+		for (let i = 0; i < 17; i++) {
+			d.record("probe", { n: "b" }, "b fail", true);
+			d.record("work", { i }, `ok ${i}`, false);
+		}
+		let last = d.record("probe", { n: "a" }, "a fail", true);
+		for (let i = 0; i < 3; i++) {
+			if (i > 0) d.record("probe", { n: "a" }, "a fail", true);
+			last = d.record("probe", { n: "b" }, "b fail", true);
+		}
+		expect(last.action).toBe("cut");
+		expect(last.count).toBe(LOOP_DETECT_CUT);
+	});
+
 	test("spread-out repeats beyond the window never trip", () => {
 		const d = new LoopDetector();
 		// The looped call every 5th record: inside any 40-window it

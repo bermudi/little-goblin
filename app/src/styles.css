@@ -5498,7 +5498,7 @@ button.pathchip:hover svg {
 }
 .prog-run-meta {
 	font-size: 11px;
-	color: var(--app-fg-subtle);
+	color: var(--app-fg-muted);
 }
 .approval-list.ap-list {
 	container-type: inline-size;

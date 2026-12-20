@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { realpathSync, writeFileSync } from "node:fs";
 import { z } from "zod";
 import { defineTool, type Tools } from "../tool.ts";
@@ -19,6 +19,7 @@ import { HindsightClient } from "../memory/hindsight.ts";
 import { memorySearchTool } from "../agent/tools/memory.ts";
 import { memoryReflectTool } from "../agent/tools/memory-reflect.ts";
 import { tmpDir } from "../testkit.ts";
+import { log } from "../log.ts";
 
 function execute(tools: Tools, name: string, input: unknown, toolCallId: string, viaScript?: string) {
 	const tool = tools[name];
@@ -1375,6 +1376,36 @@ test("the rule of two switch is read live between calls", async () => {
 		expect(await execute(tools, "write_file", {}, "second")).toEqual({ ok: true });
 		expect(h.effects).toEqual(["write"]);
 	} finally {
+		h.db.close();
+	}
+});
+
+test("with the rule of two off, a marked fetch logs the refusal it bypassed, not a filing", async () => {
+	const h = setup();
+	const info = spyOn(log, "info");
+	try {
+		h.sources.markConversation("c", ["test"]);
+		const tools = fenceTools({
+			tools: {
+				fetch: defineTool({
+					description: "fetch",
+					input: z.object({}),
+					execute: () => ({ result: "fetched" }),
+				}),
+			},
+			convId: "c",
+			epoch: 1,
+			journal: undefined,
+			checkAuthority: () => {},
+			sources: h.sources,
+			fileActionRequest: () => ({ id: 1 }),
+			enforceRuleOfTwo: () => false,
+		});
+		expect(await execute(tools, "fetch", {}, "fetch")).toEqual({ result: "fetched" });
+		const allowed = info.mock.calls.filter(([msg]) => msg === "rule of two off: call allowed");
+		expect(allowed.map(([, fields]) => (fields as { would: string }).would)).toEqual(["refuse"]);
+	} finally {
+		info.mockRestore();
 		h.db.close();
 	}
 });

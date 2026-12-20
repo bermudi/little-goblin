@@ -125,7 +125,8 @@ export function fenceTools(opts: {
 				!nestedCommand &&
 				options.viaScript === undefined &&
 				policy.approvable !== false &&
-				opts.fileActionRequest !== undefined;
+				opts.fileActionRequest !== undefined &&
+				!(rule.read === "untrusted" && name !== "bash");
 			logAllowed(name, options, wouldFile ? "file" : "refuse");
 		}
 		if (markedAction && !shouldFileAction) {

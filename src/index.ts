@@ -542,7 +542,7 @@ async function boot() {
 		let changed: string | undefined;
 		flushProgramAlerts(store.db, text => {
 			changed = appendRollingNotice(text);
-		});
+		}, configRef.current.publicUrl || undefined);
 		if (changed !== undefined) runtime.emitConversationHistory(changed);
 	};
 	const mailboxWatcher = startMailboxWatcher({

@@ -1,5 +1,8 @@
 import type { Database } from "bun:sqlite";
 import { z } from "zod";
+import { appLink } from "./app-link.ts";
+import { appIdOf } from "./conversation-address.ts";
+import { tzAbbrev } from "./cron-words.ts";
 import { log } from "./log.ts";
 
 const problemSchema = z.enum([
@@ -32,7 +35,34 @@ const alertSchema = z.object({
 	problem: problemSchema,
 	message: z.string().nullable(),
 	conversation_id: z.string().nullable(),
+	reason: z.string().nullable(),
+	has_reason: z.number(),
+	run_chat_exists: z.number(),
+	program_exists: z.number(),
+	program_name: z.string().nullable(),
 });
+
+type AlertRow = z.infer<typeof alertSchema>;
+
+const ALERT_DETAIL = `WITH alert AS (
+		SELECT a.*, p.name, p.id IS NOT NULL AS program_exists,
+			(SELECT MAX(c.memory_excluded) FROM conversations c
+			 WHERE c.id = p.target OR c.id GLOB p.target || ':*') IS 0 AS on_record
+		FROM program_run_alerts a
+		LEFT JOIN programs p ON p.id = a.program_id
+		WHERE a.run_id = ?
+	)
+	SELECT a.run_id, a.program_id, a.scheduled_for, a.problem, a.program_exists,
+		r.outcome, r.message, r.conversation_id,
+		CASE WHEN a.on_record THEN a.name END AS program_name,
+		r.reason IS NOT NULL AS has_reason,
+		CASE WHEN a.on_record AND c.sources_tracked = 1
+			AND c.outside_mark_seq IS NULL AND c.memory_excluded = 0
+			THEN r.reason END AS reason,
+		c.id IS NOT NULL AS run_chat_exists
+	FROM alert a
+	LEFT JOIN program_runs r ON r.id = a.run_id
+	LEFT JOIN conversations c ON c.id = r.conversation_id`;
 
 export function installProgramAlerts(db: Database): void {
 	db.exec(`CREATE TABLE IF NOT EXISTS program_run_alerts (
@@ -66,30 +96,61 @@ export function installProgramAlerts(db: Database): void {
 	END;`);
 }
 
-export function flushProgramAlerts(db: Database, notify: (text: string) => void): void {
+function oneLine(text: string): string {
+	return text.replace(/[\s\p{Cc}\p{Co}\u202A-\u202E\u2066-\u2069]+/gu, " ").trim();
+}
+
+function programLabel(row: AlertRow): string {
+	if (row.program_exists === 0) return `Deleted program #${row.program_id}`;
+	const name = oneLine(row.program_name ?? "")
+		.replace(/[[\]`*_~<>]/g, "")
+		.replaceAll('"', "'")
+		.trim();
+	return name === "" ? `Program #${row.program_id}` : `Program "${name}" (#${row.program_id})`;
+}
+
+function alertText(row: AlertRow, publicUrl: string | undefined): string {
+	const { problem, outcome, message, conversation_id } = row;
+	const prior =
+		problem !== "message" && outcome && outcome !== problem
+			? ` after reporting ${outcome.replaceAll("_", " ")}`
+			: "";
+	const stuck = outcome === "blocked" || outcome === "needs_operator";
+	const said = conversation_id === null ? null : message;
+	const wantsReason = said === null && row.has_reason === 1 && (outcome === "blocked" || outcome === "needs_operator");
+	const detail = said ?? (wantsReason && row.reason !== null ? oneLine(row.reason) : null);
+	const at = new Date(row.scheduled_for);
+	const when = at.toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
+	const zone = tzAbbrev(Intl.DateTimeFormat().resolvedOptions().timeZone, at);
+	const appId = conversation_id !== null && row.run_chat_exists === 1 ? appIdOf(conversation_id) : null;
+	const next = [`Scheduled for ${when} ${zone}.`];
+	if (appId !== null && publicUrl !== undefined) {
+		next.push(`[Open the run's chat](${appLink(publicUrl, appId)}).`);
+	}
+	if (row.program_exists === 0) next.push("It will not run again.");
+	else if (wantsReason && detail === null) next.push("Open Programs to read the reason.");
+	else next.push("Open Programs for its run history.");
+	return `${programLabel(row)} ${descriptions[problem]}${prior}${detail === null ? "." : `: ${detail}`}\n\n${next.join(" ")}`;
+}
+
+export function flushProgramAlerts(
+	db: Database,
+	notify: (text: string) => void,
+	publicUrl?: string,
+): void {
 	const pending = db.query<{ run_id: number }, []>(
 		"SELECT run_id FROM program_run_alerts ORDER BY run_id LIMIT 25",
 	);
-	const detail = db.query<unknown, [number]>(
-		`SELECT a.*, r.outcome, r.message, r.conversation_id FROM program_run_alerts a
-		 LEFT JOIN program_runs r ON r.id = a.run_id WHERE a.run_id = ?`,
-	);
 	const acknowledge = db.query("DELETE FROM program_run_alerts WHERE run_id = ?");
 	const deliver = db.transaction((id: number) => {
-		const row = detail.get(id);
+		const row = db.query<unknown, [number]>(ALERT_DETAIL).get(id);
 		if (row === null) return;
 		const parsed = alertSchema.safeParse(row);
 		if (!parsed.success) {
 			log.error("invalid scheduled alert", parsed.error, { runId: id });
 			notify(`Scheduled run #${id} has an unreadable result. Check Programs for details.`);
 		} else {
-			const { problem, program_id, scheduled_for, outcome, message, conversation_id } = parsed.data;
-			const prior =
-				problem !== "message" && outcome && outcome !== problem
-					? ` after reporting ${outcome.replaceAll("_", " ")}`
-					: "";
-			const said = message === null || conversation_id === null ? "" : `: ${message}`;
-			notify(`Program #${program_id} ${descriptions[problem]}${prior}${said} (scheduled for ${scheduled_for}). Check Programs for details.`);
+			notify(alertText(parsed.data, publicUrl));
 		}
 		acknowledge.run(id);
 	});

@@ -14,6 +14,8 @@ import { QuoteFab, quoteSpeaker } from "./chat/QuoteFab.tsx";
 import { ContextGauge, contextCount } from "./chat/ContextGauge.tsx";
 import { Composer } from "./chat/Composer.tsx";
 import { boxView } from "./chat/MessageBox.tsx";
+import { textDraft } from "./chat/draft.ts";
+import { loadComposerDraft } from "./composerDraft.ts";
 import {
   ChatView,
   isConnectionDrop,
@@ -3994,6 +3996,76 @@ describe("ChatView seed send (issue #412)", () => {
     expect(streamGets).toBe(0);
   });
 
+  const mountFailedSeed = async (historyUp: boolean, answer = Promise.resolve()) => {
+    const server = { up: false, posts: 0, stored: [] as UIMessage[] };
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages")) {
+          if (!historyUp && !server.up) throw new TypeError("Failed to fetch");
+          return jsonResponse({ messages: server.stored, ratings: [], rateableMessageIds: [] });
+        }
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url === "/api/app/chat") {
+          server.posts++;
+          await answer;
+          if (!server.up) throw new TypeError("Failed to fetch");
+          server.stored = [(JSON.parse(String(init?.body)) as { message: UIMessage }).message];
+          return jsonResponse({ submitted: true }, 202);
+        }
+        return jsonResponse({ model: "prov/model", thinking: "off", favorites: [], catalog: [], thinkingLevels: ["off"] });
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    dom.root = createRoot(dom.container);
+    await act(async () =>
+      dom.root?.render(
+        <ChatView token={null} conversationId="app/seed-lost" title={null} seed={[{ type: "text", text: "keep my words" }]} onSeeded={() => {}} />,
+      ),
+    );
+    return server;
+  };
+  const until = async (check: () => boolean) => {
+    for (let i = 0; i < 100 && !check(); i++)
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 15)));
+    expect(check()).toBe(true);
+  };
+  const composerWords = () => boxView(dom.container.querySelector(".composer"))?.state.doc.textContent;
+
+  for (const historyUp of [true, false]) {
+    test(`a first message that cannot be sent returns to the composer when history is ${historyUp ? "reachable" : "unreachable"}`, async () => {
+      const server = await mountFailedSeed(historyUp);
+      await until(() => composerWords() === "keep my words");
+      expect(loadComposerDraft("app/seed-lost")).toEqual(textDraft("keep my words"));
+      expect(dom.container.querySelector('.error[role="alert"]')?.textContent).toContain("Couldn’t confirm delivery");
+      expect(dom.container.querySelectorAll(".msg.user")).toHaveLength(0);
+      expect(server.posts).toBe(1);
+
+      server.up = true;
+      await act(async () => dom.container.querySelector<HTMLButtonElement>(".send-btn")!.click());
+      await until(() => composerWords() === "");
+      expect(server.posts).toBe(2);
+      expect(loadComposerDraft("app/seed-lost")).toBeNull();
+      expect(dom.container.querySelectorAll(".msg.user")).toHaveLength(1);
+    });
+  }
+
+  test("words typed while the first message is failing stay after it", async () => {
+    const answer = Promise.withResolvers<void>();
+    const server = await mountFailedSeed(true, answer.promise);
+    await until(() => server.posts === 1);
+    const editor = boxView(dom.container.querySelector(".composer"))!;
+    await act(async () => editor.dispatch(editor.state.tr.insertText("typed later")));
+    const savedWords = () =>
+      loadComposerDraft("app/seed-lost")?.items.map((item) => (item.type === "text" ? item.text : "")).join("");
+    expect(savedWords()).toBe("keep my words\n\ntyped later");
+    await act(async () => dom.container.querySelector<HTMLFormElement>(".composer")!.requestSubmit());
+    expect(server.posts).toBe(1);
+    await act(async () => answer.resolve());
+    await until(() => composerWords() === "keep my wordstyped later");
+    expect(savedWords()).toBe("keep my words\n\ntyped later");
+  });
+
   test("a non-seeded mount still probes /stream", async () => {
     let streamGets = 0;
     globalThis.fetch = Object.assign(
@@ -4740,12 +4812,116 @@ describe("ChatView edit and branch", () => {
         (dom.container.textContent?.includes("hi there") ?? false),
     );
     expect(dom.container.textContent).toContain("hi there");
-    // The refresh REPLACES, it does not merge: the optimistic
-    // replacement (an id the store never saw) must not sit beside the
-    // original it failed to replace — editing it would target a
-    // message that does not exist durably.
-    expect(dom.container.textContent).not.toContain("hello, edited");
+    expect(boxView(dom.container.querySelector(".msg-edit"))?.state.doc.textContent).toBe("hello, edited");
     expect(dom.container.querySelectorAll(".msg.user")).toHaveLength(1);
+  });
+
+  const mountOfflineEdit = async (lands: boolean) => {
+    const server = {
+      up: true,
+      stored: [userMsg("u1", "hello"), assistantMsg("a1", "hi there")],
+      edits: [] as { editMessageId?: string; message: UIMessage }[],
+    };
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url === "/api/app/chat") {
+          const body = JSON.parse(String(init?.body)) as { editMessageId?: string; message: UIMessage };
+          server.edits.push(body);
+          const reached = server.up || lands;
+          if (reached) {
+            if (!server.stored.some((row) => row.id === body.editMessageId))
+              return jsonResponse({ error: "no such message" }, 404);
+            server.stored = [body.message, assistantMsg(`reply-${body.message.id}`, "new reply")];
+          }
+          if (!server.up) throw new TypeError("Failed to fetch");
+          return jsonResponse({ submitted: true }, 202);
+        }
+        if (!server.up) throw new TypeError("Failed to fetch");
+        if (url.endsWith("/messages"))
+          return jsonResponse({ messages: server.stored, ratings: [], rateableMessageIds: [] });
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url.endsWith("/events"))
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start: (c) => c.enqueue(new TextEncoder().encode('data: {"type":"state","live":false}\n\n')),
+            }),
+            { headers: { "content-type": "text/event-stream" } },
+          );
+        return jsonResponse(configFallback());
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    await mountChat();
+    await settle(() => dom.container.textContent?.includes("hi there") ?? false);
+    server.up = false;
+    await editFirstMessage("my new words");
+    await approveEdit();
+    await settle(() => editWords() === "my new words");
+    expect(editWords()).toBe("my new words");
+    expect(dom.container.textContent).toContain("Couldn’t confirm delivery");
+    expect(dom.container.textContent).not.toContain("Failed to fetch");
+    return server;
+  };
+  const editWords = () => boxView(dom.container.querySelector(".msg-edit"))?.state.doc.textContent;
+  const reconnect = () =>
+    act(async () => {
+      dom.win.document.dispatchEvent(new dom.win.Event("visibilitychange"));
+    });
+  const saveAgain = async () => {
+    await act(async () => dom.container.querySelector<HTMLButtonElement>(".msg-edit-actions .primary")!.click());
+    if (confirmSheet(dom.container) !== null) await approveEdit();
+  };
+
+  test("an offline edit keeps its new text and resends it once", async () => {
+    const server = await mountOfflineEdit(false);
+    server.up = true;
+    await reconnect();
+    expect(editWords()).toBe("my new words");
+    await saveAgain();
+    await settle(() => server.edits.length === 2);
+    expect(server.edits.map((edit) => edit.editMessageId)).toEqual(["u1", "u1"]);
+    await reconnect();
+    await settle(() => dom.container.textContent?.includes("new reply") ?? false);
+    expect(editWords()).toBeUndefined();
+    expect(dom.container.querySelectorAll(".msg.user")).toHaveLength(1);
+    expect(dom.container.textContent).not.toContain("Couldn’t confirm delivery");
+  });
+
+  test("an edit that landed without an answer closes its box and shows once", async () => {
+    const server = await mountOfflineEdit(true);
+    server.up = true;
+    await reconnect();
+    await settle(() => editWords() === undefined);
+    expect(editWords()).toBeUndefined();
+    expect(server.edits).toHaveLength(1);
+    expect(dom.container.querySelectorAll(".msg.user")).toHaveLength(1);
+    expect(dom.container.textContent).toContain("my new words");
+    expect(dom.container.textContent).not.toContain("hi there");
+    expect(dom.container.textContent).not.toContain("Couldn’t confirm delivery");
+  });
+
+  test("words changed after a landed edit stay open and replace that edit", async () => {
+    const server = await mountOfflineEdit(true);
+    await setText(dom.container.querySelector<HTMLElement>(".msg-edit .message-box")!, "newer words");
+    server.up = true;
+    await reconnect();
+    await settle(() => !(dom.container.textContent?.includes("Couldn’t confirm delivery") ?? true));
+    expect(editWords()).toBe("newer words");
+    await saveAgain();
+    await settle(() => server.edits.length === 2);
+    expect(server.edits[1]?.editMessageId).toBe(server.edits[0]!.message.id);
+    expect(server.stored[0]?.parts).toEqual([{ type: "text", text: "newer words" }]);
+  });
+
+  test("words move to the composer when their message is gone", async () => {
+    const server = await mountOfflineEdit(false);
+    server.stored = [userMsg("other", "changed elsewhere")];
+    server.up = true;
+    await saveAgain();
+    await settle(() => editWords() === undefined);
+    expect(editWords()).toBeUndefined();
+    expect(boxView(dom.container.querySelector(".composer"))?.state.doc.textContent).toBe("my new words");
   });
 
   test("an edit that fails while history is unreachable restores the pre-edit view from the backup", async () => {

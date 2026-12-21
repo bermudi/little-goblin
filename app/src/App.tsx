@@ -42,7 +42,8 @@ import {
 	setChatNotePin,
 	telegramDoor,
 } from "./api.ts";
-import { composerDraftStorageKey, loadStagedPins, moveComposerDraft, saveStagedPins } from "./composerDraft.ts";
+import { composerDraftStorageKey, loadStagedPins, moveComposerDraft, saveComposerDraft, saveStagedPins } from "./composerDraft.ts";
+import { draftFromMessages } from "./chat/draft.ts";
 import { LiveStore } from "./live.ts";
 import { LiveProvider, useLive, useLiveStatus, useLiveStore } from "./useLive.tsx";
 import { ChatView, DELIVERY_UNCONFIRMED } from "./ChatView.tsx";
@@ -1065,6 +1066,11 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 				return false;
 			}
 			const pinsSaved = removeStagedPins(composerScope, pinned.map((pin) => pin.id));
+			try {
+				saveComposerDraft(created.id, draftFromMessages([parts]));
+			} catch (err) {
+				console.error("Couldn't save the first message as a draft", err);
+			}
 			setSeed({ id: created.id, parts });
 			// The guard above already asked — select's own check would
 			// confirm the still-dirty page a second time.

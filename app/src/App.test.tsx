@@ -21,7 +21,7 @@ import type {
 } from "../../src/http/app-wire.ts";
 import type { ConfigPostBody } from "../../src/http/operator-wire.ts";
 import { App } from "./App.tsx";
-import { loadStagedPins, saveStagedPins } from "./composerDraft.ts";
+import { loadComposerDraft, loadStagedPins, saveStagedPins } from "./composerDraft.ts";
 import { boxView } from "./chat/MessageBox.tsx";
 import { flatLine } from "./flatText.ts";
 import { ALWAYS_ROLLING_SHARE_KEY } from "./share.ts";
@@ -2874,6 +2874,7 @@ describe("app notes and chat navigation", () => {
 	let restoreChatLayout: () => void;
 	// A held conversation create answers only once this gate resolves.
 	let createHold: Promise<void> | null;
+	let failChat: boolean;
 	let rollingHold: Promise<void> | null;
 	// Same for a note PATCH — the stored row still mutates at request
 	// time (the restore ruling); only the reply is held.
@@ -2967,6 +2968,7 @@ describe("app notes and chat navigation", () => {
 		rollingEventsControllers = [];
 		restoreChatLayout = () => {};
 		createHold = null;
+		failChat = false;
 		rollingHold = null;
 		notePatchHold = null;
 		noteCreateHold = null;
@@ -3299,6 +3301,7 @@ describe("app notes and chat navigation", () => {
 			}
 			if (url.endsWith("/chat")) {
 				posts.push({ url, body });
+				if (failChat) return Promise.reject(new TypeError("Failed to fetch"));
 				const request = body as { rolling?: unknown; message?: UIMessage };
 				if (request.rolling === true && rollingHold !== null) {
 					const gate = rollingHold;
@@ -5419,6 +5422,33 @@ describe("app notes and chat navigation", () => {
 		await settle();
 		expect(win.location.pathname).toBe("/app/notes");
 		expect(startAlert()).toBeNull();
+	});
+
+	test("a first message that fails after its chat was created survives a reload and sends into that chat", async () => {
+		failChat = true;
+		await mount();
+		await openNewChat();
+		await sendComposer("do not lose this");
+		for (let i = 0; i < 20 && composerText() !== "do not lose this"; i++) await settle();
+		expect(win.location.pathname).toBe("/app/c/minted");
+		expect(composerText()).toBe("do not lose this");
+		expect(loadComposerDraft("new")).toBeNull();
+
+		expect(loadComposerDraft("app/minted")).not.toBeNull();
+		convs = [convRow("minted", { id: "app/minted" })];
+		act(() => root?.unmount());
+		container.replaceChildren();
+		await mount();
+		for (let i = 0; i < 20 && composerText() !== "do not lose this"; i++) await settle();
+		expect(composerText()).toBe("do not lose this");
+		expect(posts.filter((p) => p.url === "/api/app/chat")).toHaveLength(1);
+
+		failChat = false;
+		await act(async () => container.querySelector<HTMLButtonElement>(".send-btn")!.click());
+		for (let i = 0; i < 20 && composerText() !== ""; i++) await settle();
+		expect(composerText()).toBe("");
+		expect(posts.filter((p) => p.url === "/api/app/conversations")).toHaveLength(1);
+		expect(posts.filter((p) => p.url === "/api/app/chat")).toHaveLength(2);
 	});
 
 	test("a create that fails after navigating away can't post its alert on the destination", async () => {

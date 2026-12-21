@@ -80,6 +80,15 @@ remains and the app says it could not confirm delivery. Use `set offline off`,
 check the chat, then send if the message is missing. Verify one user event
 and one reply. Repeat in an existing chat.
 
+To fail only the first send of a new chat, use
+`network route "**/api/app/chat" --abort` before you press Send. The chat
+opens with the text back in its composer. Reload: the text stays. Run
+`network unroute` and send: one chat, one user event.
+
+Edit a sent message, use `set offline on` and press **save & resend**. The
+edit box stays open with the new text. Use `set offline off` and save again:
+the message is replaced once.
+
 `set offline on` does not cut a stream that is already open. Put a small
 TCP proxy in front of the instance, open the app through the proxy's port,
 and destroy its sockets to cut the connection.

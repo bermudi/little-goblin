@@ -239,7 +239,8 @@ costs nothing once nothing can be lost, and the settings/note
 beforeunload prompts exist precisely because those edits have no such
 persistence. Storage always holds the latest local draft, so a restore
 can never land over newer text; the one-shot restore rulings stand
-unchanged beside it. An unreadable record stays in place behind an
+unchanged beside it. The message that starts a chat is saved as that chat's
+draft before it is sent, so a failed first send returns it to the composer. An unreadable record stays in place behind an
 error line until the first write replaces it. The draft holds its chips
 too (below).
 
@@ -845,6 +846,11 @@ After a Retry or Edit commits its rewind, the conversation event stream
 sends `rewound` with the cut message id and its replacement id. Other open
 views drop the deleted tail and reload history, so the old reply does not
 remain visible until a full reload.
+
+A failed edit keeps its box open with the new text. If the answer was lost
+but history shows that the edit landed, the box closes; if the text changed
+since, the box moves to the landed message. If the message is gone, the text
+goes to the composer. The open box is not saved, so a reload drops it.
 
 **The cut is causal, not positional.** Events are cut at
 `COALESCE(anchor_seq, seq)`: a late answer to an earlier question belongs to

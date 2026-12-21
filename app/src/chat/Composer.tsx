@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { UIMessage } from "ai";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui-sdk/react/menu";
 import {
@@ -66,6 +66,8 @@ export function Composer({
 	onDraftRestored,
 	placeholder,
 	newBotId,
+	seed,
+	onSeeded,
 }: {
 	token: string | null;
 	conversationId?: string;
@@ -106,7 +108,12 @@ export function Composer({
 	stealFocus?: boolean;
 	draftRestore?: { messages: UIMessage["parts"][]; source?: "pending-edit" } | null;
 	onDraftRestored?: () => void;
+	seed?: UIMessage["parts"] | null | undefined;
+	onSeeded?: (() => void) | undefined;
 }) {
+	const [firstSend] = useState(() => (seed != null && seed.length > 0 ? seed : null));
+	const [firstDraft] = useState(() => (firstSend === null ? null : draftFromMessages([firstSend])));
+	const pendingSeed = useRef(firstDraft);
 	const phoneWidth = usePhoneWidth();
 	const coarsePointer = useMediaQuery("(pointer: coarse)");
 	const [notesOpen, setNotesOpen] = useState(false);
@@ -136,6 +143,7 @@ export function Composer({
 	// would brick crash recovery over bytes nothing can parse.
 	let draftLoadFailure: string | null = null;
 	const [draft, setDraft] = useState<Draft>(() => {
+		if (firstSend !== null) return emptyDraft();
 		try {
 			return loadComposerDraft(draftScope) ?? emptyDraft();
 		} catch (e) {
@@ -153,17 +161,17 @@ export function Composer({
 	useEffect(() => {
 		if (!draftPersisted.current) {
 			draftPersisted.current = true;
-			return;
+			if (firstSend === null) return;
 		}
 		try {
-			saveComposerDraft(draftScope, draft);
+			saveComposerDraft(draftScope, pendingSeed.current === null ? draft : joinDrafts(pendingSeed.current, draft));
 			setDraftError(null);
 		} catch (e) {
 			setDraftError(
 				`Couldn't save the draft locally (${e instanceof Error ? e.message : String(e)}) — closing the tab loses it.`,
 			);
 		}
-	}, [draft, draftScope]);
+	}, [draft, draftScope, firstSend]);
 	const [cfg, setCfg] = useState<AppConfigView | null>(null);
 	const [configError, setConfigError] = useState<string | null>(null);
 	const [configNote, setConfigNote] = useState<string | null>(null);
@@ -362,7 +370,7 @@ export function Composer({
 		onSend: sendWithModelSettings,
 		insertChips,
 	});
-	const { send, sendError, sendNote, clearSendNote, editedAfterSend } = useSubmit({
+	const { send, sendSeed, sendError, sendNote, clearSendNote, editedAfterSend } = useSubmit({
 		busy,
 		onStop,
 		configSaving,
@@ -371,7 +379,18 @@ export function Composer({
 		setBoxDraft: (next) => runBox(() => boxRef.current?.setDraft(next)),
 		onSend: sendWithModelSettings,
 		onSent: clearUploadErrors,
+		pendingSeed,
 	});
+	const firstSendStarted = useRef(false);
+	const startFirstSend = useEffectEvent((parts: UIMessage["parts"]) => {
+		onSeeded?.();
+		sendSeed(parts);
+	});
+	useEffect(() => {
+		if (firstSend === null || firstSendStarted.current) return;
+		firstSendStarted.current = true;
+		startFirstSend(firstSend);
+	}, [firstSend]);
 	const lastShared = useRef<number | null>(null);
 	useEffect(() => {
 		if (shared == null || shared.n === 0 || lastShared.current === shared.n) return;

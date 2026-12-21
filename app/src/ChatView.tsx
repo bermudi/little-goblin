@@ -21,7 +21,7 @@ import { QuoteFab } from './chat/QuoteFab.tsx';
 import type { QuoteSpeaker } from './chat/QuoteFab.tsx';
 import { Composer } from "./chat/Composer.tsx";
 import { SkillPickerSheet } from "./SkillPickerSheet.tsx";
-import { draftFromMessages, draftToParts, isEmptyDraft, uploadState } from './chat/draft.ts';
+import { draftFromMessages, draftToParts, isEmptyDraft, sameDraft, uploadState } from './chat/draft.ts';
 import type { Chip, Draft } from './chat/draft.ts';
 import { MessageBox } from './chat/MessageBox.tsx';
 import type { MessageBoxHandle } from './chat/MessageBox.tsx';
@@ -145,6 +145,11 @@ export function isConnectionDrop(error: unknown): boolean {
   return error instanceof TypeError && /fetch|network|load failed|input stream/i.test(error.message);
 }
 
+function sendFailureText(error: unknown, fallback: string): string {
+  if (isConnectionDrop(error)) return DELIVERY_UNCONFIRMED;
+  return error instanceof Error ? error.message : fallback;
+}
+
 // ---------- the chat ----------
 
 // A finished turn pings the OS only when the window isn't looking —
@@ -234,6 +239,12 @@ export function rewindTranscript(
   const index = messages.findIndex((message) => message.id === event.messageId);
   if (index === -1) return messages;
   return messages.slice(0, index + (event.replacedBy === event.messageId ? 1 : 0));
+}
+
+interface EditAttempt {
+  id: string;
+  draft: Draft;
+  replaces: Set<string>;
 }
 
 interface EditingMessage {
@@ -417,6 +428,20 @@ export function ChatView({
   useEffect(() => {
     if (initial !== null && focusOnce !== 0) setFocusOnce(0);
   }, [initial, focusOnce]);
+  const onLoadFailed = useEffectEvent((err: unknown) => {
+    if (seed !== null && seed.length > 0) {
+      setInitial({
+        messages: [],
+        start: 0,
+        olderCursor: null,
+        ratings: [],
+        rateableMessageIds: [],
+        compactions: [],
+      });
+      return;
+    }
+    setLoadError(err instanceof Error ? err.message : "history failed to load");
+  });
   useEffect(() => {
     let live = true;
     getMessages(token, conversationId).then(
@@ -430,11 +455,9 @@ export function ChatView({
           rateableMessageIds: r.rateableMessageIds,
           compactions: r.compactions ?? [],
         }),
-      (err: unknown) =>
-        live &&
-        setLoadError(
-          err instanceof Error ? err.message : "history failed to load",
-        ),
+      (err: unknown) => {
+        if (live) onLoadFailed(err);
+      },
     );
     return () => {
       live = false;
@@ -614,6 +637,7 @@ function Chat({
     null,
   );
   const editBackup = useRef<UIMessage[] | null>(null);
+  const [editAttempts, setEditAttempts] = useState<EditAttempt[]>([]);
   const confirm = useConfirm();
   // A branch is a copy in a new chat; the click opens it via the host's
   // navigation. Errors stay on the reply's action row.
@@ -1045,11 +1069,7 @@ function Chat({
       setMessages((current) => current.filter((item) => item.id !== optimistic.id));
       setPendingItems((current) => current.filter((item) => item.id !== optimisticPendingId));
       turnStore.dispatch({ type: "send-failed" });
-      setSendFailure(
-        isConnectionDrop(err)
-          ? DELIVERY_UNCONFIRMED
-          : err instanceof Error ? err.message : "send failed",
-      );
+      setSendFailure(sendFailureText(err, "send failed"));
       return false;
     }
   };
@@ -1113,16 +1133,8 @@ function Chat({
   const { stick } = follow;
   useLayoutEffect(stick, [stick, messages, busy]);
 
-  // A seed arrives once (empty-state send → conversation created → this view mounts).
-  const seeded = useRef(false);
+  const [firstSend] = useState(seed);
   const followStarted = useRef(false);
-  const submitSeed = useEffectEvent((parts: UIMessage["parts"]) => submit({ parts }));
-  useEffect(() => {
-    if (seeded.current || seed === null || seed.length === 0) return;
-    seeded.current = true;
-    onSeeded();
-    void submitSeed(seed).catch((err: unknown) => console.error("Couldn't submit seeded message", err));
-  }, [seed, onSeeded]);
   useEffect(() => {
     if (followAfter === undefined || followStarted.current) return;
     followStarted.current = true;
@@ -1206,6 +1218,25 @@ function Chat({
     });
   };
   const cancelEdit = () => setEditing(null);
+  const settleEditAttempts = useEffectEvent(() => {
+    const landed = editAttempts.findLast((attempt) => messages.some((m) => m.id === attempt.id));
+    if (landed !== undefined) {
+      setEditAttempts([]);
+      setSendFailure(null);
+      setMessages((current) => current.filter((m) => !landed.replaces.has(m.id)));
+      if (editing !== null && landed.replaces.has(editing.id))
+        setEditing(sameDraft(editing.draft, landed.draft) ? null : { ...editing, id: landed.id });
+      refreshTranscript();
+      return;
+    }
+    if (editing === null || displayed.some((m) => m.id === editing.id)) return;
+    setEditAttempts([]);
+    setEditing(null);
+    mergeDraftRestore(draftToParts(editing.draft), []);
+  });
+  useEffect(() => {
+    if (editAttempts.length > 0) settleEditAttempts();
+  }, [messages, editAttempts]);
   const saveEdit = async (m: UIMessage) => {
     if (busy || editing === null || editing.id !== m.id) return;
     const index = messages.findIndex((x) => x.id === m.id);
@@ -1231,6 +1262,7 @@ function Chat({
     editBackup.current = messages;
     setEditing(null);
     setLiveCtx(null);
+    setSendFailure(null);
     setMessages(messages.slice(0, index));
     const optimistic: UIMessage = {
       id: crypto.randomUUID(),
@@ -1240,12 +1272,25 @@ function Chat({
     follow.followReply(optimistic.id);
     setMessages([...messages.slice(0, index), optimistic]);
     turnStore.dispatch({ type: "send" });
-    void postChat({ message: optimistic, editMessageId: m.id }).catch((err: unknown) => {
-      editBackup.current = null;
-      reloadTranscript("replace", messages);
-      turnStore.dispatch({ type: "send-failed" });
-      setSendFailure(err instanceof Error ? err.message : "edit failed");
-    });
+    void postChat({ message: optimistic, editMessageId: m.id }).then(
+      () => setEditAttempts([]),
+      (err: unknown) => {
+        editBackup.current = null;
+        setMessages(messages);
+        setEditing(editing);
+        setEditAttempts((attempts) => [
+          ...attempts,
+          {
+            id: optimistic.id,
+            draft: editing.draft,
+            replaces: new Set(messages.slice(index).map((row) => row.id)),
+          },
+        ]);
+        reloadTranscript("replace");
+        turnStore.dispatch({ type: "send-failed" });
+        setSendFailure(sendFailureText(err, "edit failed"));
+      },
+    );
   };
   const branch = (m: UIMessage) => {
     if (busy || branchPending !== null) return;
@@ -1639,6 +1684,8 @@ function Chat({
             return true;
           }}
           quote={quote}
+          seed={seed}
+          onSeeded={onSeeded}
           draftRestore={draftRestore}
           onDraftRestored={() => {
             const ids = draftRestore?.ids ?? [];
@@ -1656,7 +1703,7 @@ function Chat({
           focusSignal={focusSignal ?? 0}
           rollDisabled={displayed.length === 0 || rollDisabled === true}
           onSend={(parts, whenBusy) => {
-            askNotifyPermission();
+            if (parts !== firstSend) askNotifyPermission();
             return submit({ parts }, whenBusy);
           }}
           onStop={() => {

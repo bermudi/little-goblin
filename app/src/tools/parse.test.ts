@@ -44,10 +44,24 @@ describe("parseSearchOutput", () => {
 	test("the fallback note surfaces, the standing fence note does not", () => {
 		const r = parseSearchOutput(`${SEARCH_FENCED}\n\n(via ddg — brave: HTTP 429)`);
 		expect(r!.note).toBe("(via ddg — brave: HTTP 429)");
+		const partly = "Part of the search was blocked or failed, so matches may be missing.";
+		expect(parseSearchOutput(`${SEARCH_FENCED}\n${partly}`)!.note).toBe(partly);
 	});
 
-	test('"No results." is a valid empty answer', () => {
-		expect(parseSearchOutput("No results.")).toEqual({ hits: [], note: null });
+	test("an empty answer keeps the words that say what was searched", () => {
+		expect(parseSearchOutput("No results.")).toEqual({ hits: [], empty: "No results.", note: null });
+		expect(parseSearchOutput("No matches. brave, ddg searched and found nothing.")).toEqual({
+			hits: [],
+			empty: "No matches. brave, ddg searched and found nothing.",
+			note: null,
+		});
+		expect(
+			parseSearchOutput("No matches. brave searched and found nothing.\nPart of the search was blocked."),
+		).toEqual({
+			hits: [],
+			empty: "No matches. brave searched and found nothing.",
+			note: "Part of the search was blocked.",
+		});
 	});
 
 	test("unfenced text yields null (generic fallback)", () => {

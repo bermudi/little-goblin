@@ -3,12 +3,15 @@ import { defineTool } from "../../tool.ts";
 import type { AuthStore } from "../../auth.ts";
 import type { Config } from "../../config-schema.ts";
 import { log } from "../../log.ts";
-import { clampChars, fetchOk, fenceUntrusted, postJson, readJson, readTextCapped, renderHits, str, ProviderError } from './web.ts';
+import { abortedError, clampChars, fetchOk, fenceUntrusted, postJson, readJson, readTextCapped, renderHits, str, ProviderError, VENDOR_ERROR_LOGGED } from './web.ts';
 import type { SearchHit, WebToolDeps, WebControl } from './web.ts';
 import { errorMessage, isObject } from "../../narrow.ts";
 
 const TIMEOUT_MS = 15_000;
 const DDG_HTML_CAP = 8 * 1024 * 1024;
+const FAILURES_SHOWN = 300;
+
+export const SEARCH_INCOMPLETE = "Part of the search was blocked or failed, so matches may be missing";
 
 function fenceHits(rendered: string): string {
 	return fenceUntrusted(
@@ -69,6 +72,7 @@ const braveSearch: SearchAdapter = async (opts) => {
 		Accept: "application/json",
 		"X-Subscription-Token": opts.key ?? "",
 	}, opts.control);
+	if (isBraveNoMatches(data)) return { hits: [], status };
 	const body = z.object({ web: z.object({ results: z.array(z.unknown()) }) }).safeParse(data);
 	if (!body.success)
 		throw new ProviderError("brave", "invalid search response (missing web.results)");
@@ -77,6 +81,11 @@ const braveSearch: SearchAdapter = async (opts) => {
 		status,
 	};
 };
+
+function isBraveNoMatches(data: unknown): boolean {
+	if (!isObject(data) || "web" in data || "error" in data) return false;
+	return data.type === "search" || isObject(data.query);
+}
 
 const exaSearch: SearchAdapter = async (opts) => {
 	const { data, status } = await postJson(
@@ -146,6 +155,7 @@ const firecrawlSearch: SearchAdapter = async (opts) => {
 	const body = z
 		.object({
 			success: z.boolean().optional(),
+			data: z.object({ web: z.array(z.unknown()).optional() }).optional(),
 			search: z.array(z.unknown()).optional(),
 			error: z.string().optional(),
 		})
@@ -154,9 +164,16 @@ const firecrawlSearch: SearchAdapter = async (opts) => {
 		throw new ProviderError("firecrawl", z.prettifyError(body.error));
 	}
 	if (body.data.success === false) {
-		throw new ProviderError("firecrawl", body.data.error ?? "search failed");
+		log.warn("web provider refused the search", {
+			provider: "firecrawl",
+			error: (body.data.error ?? "").slice(0, VENDOR_ERROR_LOGGED),
+		});
+		throw new ProviderError("firecrawl", "the service refused the search");
 	}
-	return { hits: (body.data.search ?? []).flatMap(toHit("description")), status };
+	const rows = body.data.data?.web ?? body.data.search;
+	if (rows === undefined)
+		throw new ProviderError("firecrawl", "invalid search response (missing data.web)");
+	return { hits: rows.flatMap(toHit("description")), status };
 };
 
 const parallelSearch: SearchAdapter = async (opts) => {
@@ -199,6 +216,7 @@ const ddgSearch: SearchAdapter = async (opts) => {
 	);
 	const status = res.status;
 	const { tooLarge, text: html } = await readTextCapped(res, DDG_HTML_CAP);
+	if (status === 202) throw ddgBlocked(status);
 	if (tooLarge) {
 		throw new ProviderError("ddg", "html response exceeds the 8 MiB download cap");
 	}
@@ -227,8 +245,20 @@ const ddgSearch: SearchAdapter = async (opts) => {
 			}
 		}
 	}
+	if (hits.length === 0) {
+		if (DDG_CHALLENGE.test(html)) throw ddgBlocked(status);
+		if (!DDG_NO_MATCHES.test(html))
+			throw new ProviderError("ddg", "the page had no results and no \"no results\" message", status);
+	}
 	return { hits, status };
 };
+
+const DDG_CHALLENGE = /<[^>]+(?:\bid="challenge-form"|\bclass="[^"]*\banomaly-modal)/;
+const DDG_NO_MATCHES = /<[^>]+\bclass="(?:[^"]*\s)?no-results__message[\s"]/;
+
+function ddgBlocked(status: number): ProviderError {
+	return new ProviderError("ddg", `search was blocked by a bot check (HTTP ${status})`, status);
+}
 
 function searchRows(data: unknown, provider: string, key: string): unknown[] {
 	const parsed = z.object({ [key]: z.array(z.unknown()) }).safeParse(data);
@@ -280,14 +310,8 @@ const ADAPTERS: Record<SearchKind, SearchAdapter> = {
 	ddg: ddgSearch,
 };
 
-function abortedError(): Error {
-	const err = new Error("search aborted");
-	err.name = "AbortError";
-	return err;
-}
-
 function assertNotAborted(control?: WebControl): void {
-	if (control?.signal?.aborted === true) throw abortedError();
+	if (control?.signal?.aborted === true) throw abortedError("search");
 }
 
 export interface BoundSearch {
@@ -321,6 +345,7 @@ export interface ChainOutcome {
 	status: number;
 	servedBy: SearchKind;
 	failures: ChainFailure[];
+	empty: SearchKind[];
 }
 
 export async function runSearchChain(
@@ -330,15 +355,27 @@ export async function runSearchChain(
 	control?: WebControl,
 ): Promise<ChainOutcome> {
 	const failures: ChainFailure[] = [];
+	const empty: SearchKind[] = [];
+	let firstEmpty: { servedBy: SearchKind; status: number } | undefined;
 	for (const entry of entries) {
 		const started = Date.now();
+		const elapsed = (): number => Date.now() - started;
 		try {
 			const key = entry.auth ? await auth.resolve(entry.auth) : undefined;
 			assertNotAborted(control);
 			const { hits, status } = await ADAPTERS[entry.kind]({ ...opts, key, control });
-			return { hits, status, servedBy: entry.kind, failures };
+			log.info("web search provider answered", {
+				provider: entry.kind,
+				query: opts.query,
+				results: hits.length,
+				status,
+				ms: elapsed(),
+			});
+			if (hits.length > 0) return { hits, status, servedBy: entry.kind, failures, empty };
+			empty.push(entry.kind);
+			firstEmpty ??= { servedBy: entry.kind, status };
 		} catch (err) {
-			if (control?.signal?.aborted === true) throw err instanceof Error && err.name === "AbortError" ? err : abortedError();
+			if (control?.signal?.aborted === true) throw err instanceof Error && err.name === "AbortError" ? err : abortedError("search");
 			const raw = errorMessage(err);
 			const error = raw.startsWith(`${entry.kind}:`) ? raw : `${entry.kind}: ${raw}`;
 			failures.push({ provider: entry.kind, error });
@@ -346,17 +383,28 @@ export async function runSearchChain(
 				provider: entry.kind,
 				query: opts.query,
 				count: opts.count,
-				ms: Date.now() - started,
+				ms: elapsed(),
 			});
 		}
 	}
-	throw new Error(`search failed — ${failures.map((f) => f.error).join("; ")}`);
+	if (firstEmpty !== undefined) return { hits: [], ...firstEmpty, failures, empty };
+	throw new Error(`search was blocked or failed — ${clampChars(failures.map((f) => f.error).join("; "), FAILURES_SHOWN)}`);
 }
 
 export function withFallbackNote(result: string, outcome: ChainOutcome): string {
-	if (outcome.failures.length === 0) return result;
+	const why = [
+		...outcome.failures.map((f) => f.error),
+		...outcome.empty.map((kind) => `${kind}: no matches`),
+	].join("; ");
+	if (why === "") return result;
+	return `${result}\n\n(via ${outcome.servedBy} — ${clampChars(why, FAILURES_SHOWN)})`;
+}
+
+export function renderNoMatches(outcome: ChainOutcome): string {
+	const searched = `No matches. ${outcome.empty.join(", ")} searched and found nothing.`;
+	if (outcome.failures.length === 0) return searched;
 	const why = outcome.failures.map((f) => f.error).join("; ");
-	return `${result}\n\n(via ${outcome.servedBy} — ${clampChars(why, 300)})`;
+	return `${searched}\n${SEARCH_INCOMPLETE} — ${clampChars(why, FAILURES_SHOWN)}`;
 }
 
 export const searchTool = (deps: WebToolDeps) =>
@@ -367,7 +415,7 @@ export const searchTool = (deps: WebToolDeps) =>
 			query: z.string().min(1).max(400),
 			count: z.number().int().min(1).max(10).default(5),
 		}),
-		execute: async (input) => {
+		execute: async (input, options) => {
 			const entries = deps.configRef.current.search;
 			if (!entries) {
 				return {
@@ -376,20 +424,22 @@ export const searchTool = (deps: WebToolDeps) =>
 				};
 			}
 			const started = Date.now();
-			const outcome = await runSearchChain(entries, deps.auth, {
-				query: input.query,
-				count: input.count,
-			});
+			const outcome = await runSearchChain(
+				entries,
+				deps.auth,
+				{ query: input.query, count: input.count },
+				{ signal: options.abortSignal },
+			);
 			log.info("web search", {
 				provider: outcome.servedBy,
 				query: input.query,
 				count: input.count,
 				results: outcome.hits.length,
 				status: outcome.status,
-				fallback: outcome.failures.length > 0,
+				fallback: outcome.failures.length > 0 || outcome.empty.length > 0,
 				ms: Date.now() - started,
 			});
-			const rendered = renderHits(outcome.hits);
-			return withFallbackNote(outcome.hits.length === 0 ? rendered : fenceHits(rendered), outcome);
+			if (outcome.hits.length === 0) return renderNoMatches(outcome);
+			return withFallbackNote(fenceHits(renderHits(outcome.hits)), outcome);
 		},
 	});

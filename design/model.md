@@ -254,8 +254,7 @@
     2026-11-02: "advance on a fallback's overflow" would end a mid-loop
     overflow outright, which is worse than compacting.)
   - **Per-candidate binding.** For one attempt, the candidate stands in
-    for `conv.model` everywhere the turn reads it: tools (codex's hosted
-    search), view gates (modalities, carries, provider-executed parts),
+    for `conv.model` everywhere the turn reads it: tools, view gates (modalities, carries, provider-executed parts),
     thinking clamp (the stored level clamps per ref through the existing
     profile), `maxRetries`, context window, engine fork, and any fold
     inside the turn (Compaction, below). The stored selection is never

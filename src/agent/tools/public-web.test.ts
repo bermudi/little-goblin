@@ -98,6 +98,40 @@ describe("child search", () => {
 		expect(JSON.stringify(out)).not.toContain("brave");
 	});
 
+	test("hits from a search that partly failed say matches may be missing", async () => {
+		const config = {
+			providers: {},
+			model: "test/model",
+			search: [{ kind: "brave" }, { kind: "ddg" }],
+		} as unknown as Config;
+		globalThis.fetch = Object.assign(async (input: string | URL | Request) =>
+			String(input).includes("duckduckgo")
+				? new Response('<a class="result__a" href="https://example.org">Found</a>')
+				: new Response("", { status: 503 }), { preconnect: realFetch.preconnect });
+		const tools = makePublicWebTools(deps({ configRef: { current: config } }));
+		const out = String(await exec(tools.search, { query: "vaswani" }));
+		expect(out).toContain("https://example.org");
+		expect(out).toEndWith("Part of the search was blocked or failed, so matches may be missing.");
+		expect(out).not.toContain("brave");
+	});
+
+	test("a blocked search is not reported as no matches, and names no provider", async () => {
+		const config = {
+			providers: {},
+			model: "test/model",
+			search: [{ kind: "brave" }, { kind: "ddg" }],
+		} as unknown as Config;
+		globalThis.fetch = Object.assign(async (input: string | URL | Request) =>
+			String(input).includes("duckduckgo")
+				? new Response("", { status: 202 })
+				: Response.json({ type: "search" }), { preconnect: realFetch.preconnect });
+		const tools = makePublicWebTools(deps({ configRef: { current: config } }));
+		const out = String(await exec(tools.search, { query: "vaswani" }));
+		expect(out).toContain("blocked or failed");
+		expect(out).not.toContain("brave");
+		expect(out).not.toContain("ddg");
+	});
+
 	test("vendor calls use redirect error mode", async () => {
 		const config = {
 			providers: {},

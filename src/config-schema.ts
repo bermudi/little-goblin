@@ -68,9 +68,6 @@ export const providerSchema = z.discriminatedUnion("kind", [
 			// Codex CLI OAuth file (~/.codex/auth.json when unset) — read and
 			// refreshed in-process; it is not an auth.jsonl record.
 			authFile: z.string().min(1).optional(),
-			// Hosted web_search replaces the local search tool on codex
-			// conversations: live allows live fetches, cached is backend
-			// cache only, off keeps local search.
 			webSearch: z.enum(["off", "cached", "live"]).default("live"),
 		})
 		.strict(),
@@ -686,9 +683,6 @@ export const configSchema = z
 			.union([imageConfigSchema, z.literal("")])
 			.transform((v) => (v === "" ? undefined : v))
 			.optional(),
-		// One entry or an ordered fallback chain (first is primary). Only
-		// transport/HTTP/auth failures advance the chain — an empty result
-		// set is an answer.
 		search: z
 			.union([searchEntrySchema, z.array(searchEntrySchema).min(1), z.literal("")])
 			.transform((v) => (v === "" ? undefined : Array.isArray(v) ? v : [v]))

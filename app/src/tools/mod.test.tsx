@@ -84,6 +84,20 @@ describe("ToolRun", () => {
     expect(html).toContain("A snippet.");
   });
 
+  test("an empty search shows which services found nothing", () => {
+    const html = renderToStaticMarkup(
+      <ToolRun
+        part={part({
+          type: "tool-search",
+          state: "output-available",
+          input: { query: "weather" },
+          output: "No matches. brave, ddg searched and found nothing.",
+        })}
+      />,
+    );
+    expect(html).toContain("No matches. brave, ddg searched and found nothing.");
+  });
+
   test("fetch renders the source link and size", () => {
     const html = renderToStaticMarkup(
       <ToolRun

@@ -60,6 +60,14 @@ export async function readCapped(
 	return { tooLarge: seen > cap, bytes, seen };
 }
 
+export const VENDOR_ERROR_LOGGED = 300;
+
+export function abortedError(what: string): Error {
+	const err = new Error(`${what} aborted`);
+	err.name = "AbortError";
+	return err;
+}
+
 export interface WebControl {
 	signal?: AbortSignal | undefined;
 	redirect?: NonNullable<RequestInit["redirect"]> | undefined;
@@ -150,7 +158,8 @@ export async function readJson(
 	try {
 		data = JSON.parse(text) as unknown;
 	} catch (err) {
-		throw new ProviderError(provider, `non-JSON response — ${errorMessage(err)}`);
+		log.warn("web provider sent a non-JSON response", { provider, error: errorMessage(err).slice(0, BODY_HEAD) });
+		throw new ProviderError(provider, "non-JSON response");
 	}
 	return { data, bytes: Buffer.byteLength(text) };
 }
@@ -184,7 +193,7 @@ export function clampChars(text: string, max: number): string {
 }
 
 export function renderHits(hits: SearchHit[]): string {
-	if (hits.length === 0) return "No results.";
+	if (hits.length === 0) return "No matches.";
 	return hits
 		.map((hit, i) => {
 			const snippet = clampChars(hit.snippet.replace(/\s+/g, " "), 300);

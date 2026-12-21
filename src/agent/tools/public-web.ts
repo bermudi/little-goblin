@@ -9,7 +9,7 @@ import { log } from "../../log.ts";
 import { extractReadable } from "./fetch.ts";
 import { guardedGet } from "./public-egress.ts";
 import type { EgressFailureKind, PublicEgressDeps } from "./public-egress.ts";
-import { runSearchChain } from "./search.ts";
+import { runSearchChain, SEARCH_INCOMPLETE } from "./search.ts";
 import { windowText } from "./truncate.ts";
 import { clampChars, fenceUntrusted, renderHits } from "./web.ts";
 import type { SearchHit } from "./web.ts";
@@ -139,7 +139,8 @@ export function makePublicWebTools(deps: PublicWebDeps): Tools {
 				);
 				if (isAborted(signal)) return cancelledError;
 				const rendered = renderHits(outcome.hits.slice(0, input.count));
-				return outcome.hits.length === 0 ? rendered : fenceHits(rendered);
+				const found = outcome.hits.length === 0 ? rendered : fenceHits(rendered);
+				return outcome.failures.length === 0 ? found : `${found}\n${SEARCH_INCOMPLETE}.`;
 			} catch (err) {
 				log.warn("public search failed", { error: errorMessage(err) });
 				if (isAborted(signal)) return cancelledError;

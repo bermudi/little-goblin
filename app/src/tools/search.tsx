@@ -82,7 +82,7 @@ export const searchView: ToolView = {
               ))}
             </ul>
           )}
-          {n === 0 && <span className="tool-meta">No results.</span>}
+          {n === 0 && <span className="tool-meta">{parsed.empty ?? "No matches."}</span>}
           {parsed.note !== null && (
             <span className="tool-meta">{parsed.note}</span>
           )}

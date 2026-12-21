@@ -548,15 +548,23 @@ describe("hosted web_search remains unmounted", () => {
 		expect("search" in other).toBe(true);
 	});
 
-	test("bash skill writes retain the conversation id", async () => {
+	test("bash skill writes reach the turn and retain the conversation id", async () => {
 		useHome("goblin-skill-write-");
 		const writes: [string, string][] = [];
+		const turnWrites: string[] = [];
 		mkdirSync(join(paths.skills(), "demo"), { recursive: true });
 		writeFileSync(join(paths.skills(), "demo", "SKILL.md"), "x\n");
 		const convValue = conv("codex/gpt-6.1-sol");
 		const tools = rigTools(cfgFor("off"), convValue, null, (conversationId, skill) =>
 			writes.push([conversationId, skill]),
-		)(convValue);
+		)(convValue, undefined, undefined, undefined, {
+			runId: "run-1",
+			sourceMessageId: () => "m1",
+			sourceInputSeq: () => null,
+			inputSeqs: () => new Set(),
+			contextFill: () => null,
+			noteSkillWrite: (skill) => turnWrites.push(skill),
+		});
 		const bash = tools.bash;
 		if (bash === undefined || !("execute" in bash)) throw new Error("Expected bash");
 		await bash.execute(
@@ -564,6 +572,7 @@ describe("hosted web_search remains unmounted", () => {
 			{ toolCallId: "skill-write" },
 		);
 		expect(writes).toEqual([[convValue.id, "demo"], [convValue.id, "draft"]]);
+		expect(turnWrites).toEqual(["demo", "draft"]);
 	});
 
 	test("default Codex declarations fit in a stored part and test conversation", () => {

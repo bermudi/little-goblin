@@ -210,6 +210,12 @@ job (tune it, don't duplicate it).
   logs both probabilities, thresholds, trigger, decision, tokens, cost,
   and latency so cost, hit rate, and outage drift are answerable from
   the log alone.
+- **A turn that wrote a skill is not reviewed (#682).** When a turn itself
+  created or edited a skill or a draft, its lesson is already saved: no
+  gate call, no review, and the log names the skills. The next turn gates
+  as usual, and a correction there still sees this turn. The idea is
+  hermes-agent's, which counts tool steps only since the last skill write.
+  Accepted: a second lesson in the same turn is missed.
 - **Evidence: the turn's tool digest and built-in tool inventory.** A
   procedure a built-in tool already performs is not a skill — a
   `transcribe`/`bash` recovery is config or a tool call, never a new

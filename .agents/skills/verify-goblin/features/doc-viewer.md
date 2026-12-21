@@ -20,7 +20,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openStore } from "./src/conversation.ts";
 import { appAddress } from "./src/conversation-address.ts";
-import { paths } from "./src/config.ts";
+import { paths } from "./src/home-layout.ts";
 const text = "# Copy sample\n\n**Raw** markdown.\n\n[Plain](plain.txt) [HTML](page.html) [PDF](sample.pdf) [Large](large.txt)\n";
 mkdirSync(paths.attachments(), { recursive: true });
 for (const [name, body] of [

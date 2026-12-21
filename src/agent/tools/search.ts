@@ -238,11 +238,16 @@ const ddgSearch: SearchAdapter = async (opts) => {
 			}
 		}
 	}
-	if (hits.length === 0 && DDG_CHALLENGE.test(html)) throw ddgBlocked(status);
+	if (hits.length === 0) {
+		if (DDG_CHALLENGE.test(html)) throw ddgBlocked(status);
+		if (!DDG_NO_MATCHES.test(html))
+			throw new ProviderError("ddg", "the page had no results and no \"no results\" message", status);
+	}
 	return { hits, status };
 };
 
 const DDG_CHALLENGE = /<[^>]+(?:\bid="challenge-form"|\bclass="[^"]*\banomaly-modal)/;
+const DDG_NO_MATCHES = /<[^>]+\bclass="[^"]*\bno-results/;
 
 function ddgBlocked(status: number): ProviderError {
 	return new ProviderError("ddg", `search was blocked by a bot check (HTTP ${status})`, status);

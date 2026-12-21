@@ -201,10 +201,17 @@ describe("search tool", () => {
 		);
 	});
 
-	test("ddg: a page without result links or a bot check is zero matches", async () => {
-		const base = serve(() => new Response('<div class="no-results">No results.</div>'));
+	test("ddg: only its own no-results page is zero matches", async () => {
+		const pages = [
+			'<div class="no-results__container result__title"><div class="no-results__message">No results</div></div>',
+			"<html><body>Something else</body></html>",
+		];
+		const base = serve(() => new Response(pages.shift()));
 		const run = bindSearch({ kind: "ddg" }, fakeAuth);
 		expect((await run({ query: "q", count: 5, baseUrl: base })).hits).toEqual([]);
+		await expect(run({ query: "q", count: 5, baseUrl: base })).rejects.toThrow(
+			'ddg: the page had no results and no "no results" message',
+		);
 	});
 
 	test.each([
@@ -404,7 +411,7 @@ describe("search fallback chain", () => {
 	});
 
 	test("the model reads no matches when every provider that worked found nothing", async () => {
-		const base = serveBraveThenDdg(noMatches, () => new Response("<div>No results.</div>"));
+		const base = serveBraveThenDdg(noMatches, () => new Response('<div class="no-results__message">No results</div>'));
 		const tool = searchTool(depsWith(braveThenDdg));
 		const realFetch = globalThis.fetch;
 		redirectVendors(base);

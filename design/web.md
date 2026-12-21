@@ -34,9 +34,9 @@ not a native tool. MCP stays out, with its return conditions on record
   nothing, the model reads "No matches", plus the providers that were
   blocked or failed. When all of them failed, it is an error. A blocked
   search is a failure, never zero matches: DuckDuckGo answers a bot
-  check with HTTP 202 or a challenge page. Any other page without result
-  links counts as zero matches, because DuckDuckGo documents no marker
-  for its empty page. Borrowed from hermes' `search_with_failover`; not its
+  check with HTTP 202 or a challenge page. Its real empty page carries a
+  `no-results` block (seen live 2026-12-21); a page with neither links nor
+  that block is an error, not zero matches. Borrowed from hermes' `search_with_failover`; not its
   round-robin ring, seeded cursor, or fleet-spreading — no vendor the
   operator didn't write, and deterministic config order for one operator.
   No health checks, no cooldowns, no pinning: try-next-on-error is the

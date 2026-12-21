@@ -154,7 +154,15 @@ export interface ProgramsStore {
 // Validate + compute. Throws with cron-parser's own message — the tool
 // boundary surfaces it to the model, so it must be human-readable.
 export function nextFire(cron: string, from: Date): Date {
-	return parseCron(cron, from).next().toDate();
+	const expression = parseCron(cron, from);
+	const next = expression.next().toDate();
+	if (next.getTime() > from.getTime()) return next;
+	const firstMinute = (Math.floor(from.getTime() / 60_000) + 1) * 60_000;
+	for (let minute = 0; minute < STEP_BACK_SCAN_MINUTES; minute++) {
+		const at = new Date(firstMinute + minute * 60_000);
+		if (expression.includesDate(at)) return at;
+	}
+	return nextFire(cron, new Date(firstMinute + STEP_BACK_SCAN_MINUTES * 60_000));
 }
 
 // The latest occurrence at or before `through`, walked forward from
@@ -186,6 +194,7 @@ export function nextFire(cron: string, from: Date): Date {
 // across a fall-back boundary (it starts producing the repeat the
 // pure-forward sequence never yields).
 const MAX_CATCHUP_STEPS = 10_000;
+const STEP_BACK_SCAN_MINUTES = 180;
 
 // Occurrences in [firstMissed, through] inclusive — the coalesced count
 // a catch-up fire reports. Bounded like the catch-up scan itself.
@@ -193,9 +202,7 @@ export function missedCount(cron: string, firstMissed: Date, through: Date): num
 	let n = 0;
 	for (let at = firstMissed; at.getTime() <= through.getTime() && n < MAX_CATCHUP_STEPS; ) {
 		n++;
-		const next = parseCron(cron, at).next().toDate();
-		if (next.getTime() <= at.getTime()) break;
-		at = next;
+		at = nextFire(cron, at);
 	}
 	return n;
 }
@@ -215,11 +222,11 @@ export function latestFireAtOrBefore(cron: string, firstMissed: Date, through: D
 		const cand = parseCron(cron, new Date(through.getTime() + 1))
 			.prev()
 			.toDate();
-		if (cand.getTime() >= firstMissed.getTime()) {
+		if (cand.getTime() >= firstMissed.getTime() && cand.getTime() <= through.getTime()) {
 			const back = parseCron(cron, cand).prev().toDate();
 			if (
-				parseCron(cron, back).next().getTime() === cand.getTime() &&
-				parseCron(cron, cand).next().getTime() > through.getTime()
+				nextFire(cron, back).getTime() === cand.getTime() &&
+				nextFire(cron, cand).getTime() > through.getTime()
 			) {
 				return cand;
 			}
@@ -238,7 +245,7 @@ export function latestFireAtOrBefore(cron: string, firstMissed: Date, through: D
 	let latest = firstMissed.getTime();
 	let at = firstMissed;
 	for (let steps = 0; ; steps++) {
-		const next = parseCron(cron, at).next();
+		const next = nextFire(cron, at);
 		const nextMs = next.getTime();
 		if (nextMs > through.getTime()) return new Date(latest);
 		if (steps >= MAX_CATCHUP_STEPS) {
@@ -250,10 +257,7 @@ export function latestFireAtOrBefore(cron: string, firstMissed: Date, through: D
 			return new Date(latest);
 		}
 		latest = nextMs;
-		// A plain Date, never the returned CronDate: the CronDate copy
-		// constructor carries the previous search's DST flags into the
-		// next one, and only a fresh start reproduces nextFire's steps.
-		at = next.toDate();
+		at = next;
 	}
 }
 

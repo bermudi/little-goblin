@@ -102,7 +102,10 @@ Rulings:
   the scheduler's own forward sequence (ruling 2026-10-12: a backward
   `.prev()` is a *different* sequence across DST — it skips the
   spring-forward landing hour and admits the fall-back repeated hour,
-  so catch-up lateness would lie late and on-time respectively). `null`
+  so catch-up lateness would lie late and on-time respectively). The
+  next occurrence is always later than the time it is computed from:
+  where the cron library steps back (the autumn change in a 45-minute
+  zone), the first matching minute after that time stands. `null`
   (the default) means unlimited lateness: fire once on wake. Missed
   occurrences coalesce — at most one fire per scan, advancing past
   every missed instance to the next future occurrence. Beyond grace:

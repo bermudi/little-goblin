@@ -18,20 +18,17 @@ export interface FakeApi {
 
 type Handler = (...args: never[]) => unknown;
 
-// send*/answer* shapes the tests' code under test consumes; everything
-// else is an ack. message_id bases can be overridden per suite.
 export function fakeApi(
 	opts: {
 		handlers?: Record<string, Handler>;
 		before?: (method: string, args: unknown[]) => void | Promise<void>;
 		failOn?: (method: string, args: unknown[]) => boolean;
-		messageIdBase?: number;
 	} = {},
 ): FakeApi {
 	const calls: RecordedCall[] = [];
 	const texts: string[] = [];
 	let seq = 0;
-	const nextId = () => (opts.messageIdBase ?? 0) + ++seq;
+	const nextId = () => ++seq;
 	const target = new Map<string, Handler>(Object.entries(opts.handlers ?? {}));
 	const defaultReply = (method: string, args: unknown[]): unknown => {
 		switch (method) {

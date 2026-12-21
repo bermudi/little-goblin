@@ -82,7 +82,7 @@ afterEach(() => {
 });
 
 /** Fixture dirs older than this are assumed abandoned and swept. */
-export const STALE_MS = 60 * 60 * 1000;
+const STALE_MS = 60 * 60 * 1000;
 
 export function policyForTestTools(names: readonly string[]): (name: string) => ToolPolicy {
 	const testTools = new Set(names);

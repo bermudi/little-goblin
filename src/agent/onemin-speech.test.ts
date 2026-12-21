@@ -514,8 +514,9 @@ describe("onemin STT (SPEECH_TO_TEXT)", () => {
 			auth,
 			{ fetchFn: d.fetchFn, pollIntervalMs: 5 },
 		);
-		expect(engine.transcribe(await speechFile())).rejects.toThrow(
-			/no such result record \(uuid uuid-7\) — deleted, expired, or another key's record/,
+		const error = await engine.transcribe(await speechFile()).catch((err: unknown) => err);
+		expect((error as Error).message).toBe(
+			"onemin: no such result record (uuid uuid-7) — deleted, expired, or another key's record",
 		);
 	});
 	test("an asset answer without any storage path fails loud", async () => {

@@ -219,6 +219,25 @@ describe("app push owner", () => {
 		expect((await retained.status()).subscriptions).toHaveLength(1);
 	});
 
+	test("a delivered push that could not be recorded does not ring again", async () => {
+		let sends = 0;
+		const { store, push } = fixture({
+			send: () => {
+				sends++;
+				return Promise.resolve(OK);
+			},
+		});
+		const conv = seedReply(store);
+		await push.register(SUBSCRIPTION, null);
+		store.db.run(
+			"CREATE TRIGGER no_marks BEFORE INSERT ON app_push_deliveries BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+		);
+		const done: TurnDone = { kind: "completed" };
+		await push.notifyDone(conv, done);
+		await push.notifyDone(conv, done);
+		expect(sends).toBe(1);
+	});
+
 	test("old delivery records are pruned and the newest stay", async () => {
 		const { store, push } = fixture({ send: () => Promise.resolve(OK) });
 		const conv = seedReply(store);

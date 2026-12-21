@@ -177,6 +177,17 @@ button {
 button:disabled {
 	cursor: default;
 }
+@media (hover: hover) {
+	button:where(:hover:not(:disabled)) {
+		background-color: var(--app-hover);
+	}
+}
+button:where(:active:not(:disabled)) {
+	filter: brightness(0.85);
+}
+button:where(:disabled) {
+	opacity: 0.55;
+}
 button:focus-visible,
 input:focus-visible,
 textarea:focus-visible,

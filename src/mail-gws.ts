@@ -69,7 +69,7 @@ export interface GwsMailReader extends MailPoller {}
 
 const historyMessageSchema = z
 	.object({
-		message: z.object({ id: z.string(), threadId: z.string().optional() }).passthrough(),
+		message: z.object({ id: z.string().min(1), threadId: z.string().min(1).optional() }).passthrough(),
 	})
 	.passthrough();
 
@@ -93,7 +93,7 @@ const historyPageSchema = z
 const messagesListSchema = z
 	.object({
 		messages: z
-			.array(z.object({ id: z.string(), threadId: z.string().optional() }).passthrough())
+			.array(z.object({ id: z.string().min(1), threadId: z.string().min(1).optional() }).passthrough())
 			.optional(),
 		nextPageToken: z.string().optional(),
 		resultSizeEstimate: z.unknown().optional(),
@@ -102,8 +102,8 @@ const messagesListSchema = z
 
 const messageGetSchema = z
 	.object({
-		id: z.string(),
-		threadId: z.string(),
+		id: z.string().min(1),
+		threadId: z.string().min(1),
 		snippet: z.string().optional(),
 		payload: z
 			.object({

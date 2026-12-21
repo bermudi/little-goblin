@@ -1,0 +1,110 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import JSON5 from "json5";
+import { z } from "zod";
+import { paths } from "../src/home-layout.ts";
+import { checkMcpConfig } from "./check-mcp-config.ts";
+
+const MAX_TEXT = 200;
+const MAX_CHECKS = 3;
+const MAX_TOOLS = 40;
+const CHECK_TIMEOUT_MS = 20_000;
+
+const configSchema = z.object({ mcpServers: z.record(z.string(), z.unknown()) });
+const entrySchema = z.object({ description: z.string().optional() });
+const checkSchema = z.object({
+	status: z.string(),
+	issue: z.object({ rawMessage: z.string().optional() }).optional(),
+	error: z.string().optional(),
+	tools: z.array(z.object({ name: z.string() })).default([]),
+});
+
+export interface McpServer {
+	name: string;
+	line: string;
+}
+
+export type McpServerList = { ok: true; servers: McpServer[] } | { ok: false; reason: string };
+
+function oneLine(value: string): string {
+	const flat = value.replace(/[\s\p{Cc}\p{Cf}]+/gu, " ").trim();
+	return flat.length <= MAX_TEXT ? flat : `${flat.slice(0, MAX_TEXT)}…`;
+}
+
+export function listMcpServers(config: string): McpServerList {
+	const checked = checkMcpConfig(config);
+	if (!checked.ok) return checked;
+	const parsed = configSchema.safeParse(JSON5.parse(config));
+	if (!parsed.success) return { ok: false, reason: "mcporter.json must carry an mcpServers object" };
+	const servers = Object.entries(parsed.data.mcpServers).map(([name, raw]) => {
+		const entry = entrySchema.safeParse(raw);
+		if (!entry.success) return { name, line: `${oneLine(name)} (malformed entry)` };
+		const description = oneLine(entry.data.description ?? "");
+		return { name, line: `${oneLine(name)} — ${description === "" ? "no description" : description}` };
+	});
+	return { ok: true, servers };
+}
+
+export function matchServers(servers: readonly McpServer[], words: readonly string[]): McpServer[] {
+	const wanted = words.flatMap((word) => word.toLowerCase().split(/\s+/)).filter((word) => word !== "");
+	return servers
+		.filter((server) => !server.name.startsWith("-"))
+		.filter((server) => wanted.some((word) => server.line.toLowerCase().includes(word)))
+		.slice(0, MAX_CHECKS);
+}
+
+export function describeCheck(server: string, stdout: string, stderr: string): string {
+	let raw: unknown = null;
+	try {
+		raw = JSON.parse(stdout);
+	} catch {
+		raw = null;
+	}
+	const parsed = checkSchema.safeParse(raw);
+	const name = oneLine(server);
+	if (!parsed.success) {
+		return `Check of ${name} failed: ${oneLine(stderr) || "mcporter gave no readable result"}`;
+	}
+	const { status, issue, error, tools } = parsed.data;
+	if (status !== "ok") return `Check of ${name} failed: ${status} — ${oneLine(issue?.rawMessage ?? error ?? "no reason given")}`;
+	const names = tools.slice(0, MAX_TOOLS).map((tool) => oneLine(tool.name));
+	const more = tools.length > MAX_TOOLS ? `, and ${tools.length - MAX_TOOLS} more` : "";
+	return [
+		`Check of ${name} passed: it connected and offers ${names.length === 0 ? "no tools" : `${names.join(", ")}${more}`}.`,
+		`To use it: ${JSON.stringify(paths.mcpShim())} call <server>.<tool>`,
+	].join("\n");
+}
+
+async function check(server: McpServer): Promise<string> {
+	const child = Bun.spawn(
+		[join(import.meta.dir, "mcp"), "list", server.name, "--json", "--timeout", String(CHECK_TIMEOUT_MS)],
+		{ stdin: "ignore", stdout: "pipe", stderr: "pipe" },
+	);
+	const [out, err] = await Promise.all([
+		new Response(child.stdout).text(),
+		new Response(child.stderr).text(),
+		child.exited,
+	]);
+	return describeCheck(server.name, out, err);
+}
+
+if (import.meta.main) {
+	const listed = listMcpServers(readFileSync(paths.mcporter(), "utf8"));
+	if (!listed.ok) {
+		process.stderr.write(`${listed.reason}\n`);
+		process.exit(1);
+	}
+	const words = process.argv.slice(2);
+	const lines = listed.servers.length === 0
+		? ["No MCP servers are set up."]
+		: ["MCP servers set up:", ...listed.servers.map((server) => `- ${server.line}`)];
+	process.stdout.write(`${lines.join("\n")}\n`);
+	const matches = matchServers(listed.servers, words);
+	if (matches.length > 0) {
+		process.stdout.write(`\n${(await Promise.all(matches.map(check))).join("\n\n")}\n`);
+	} else if (listed.servers.length > 0) {
+		process.stdout.write(
+			`${words.length === 0 ? "None was checked" : "None matches by name or description, so none was checked"}. To check one: ${JSON.stringify(paths.mcpShim())} list <name>\n`,
+		);
+	}
+}

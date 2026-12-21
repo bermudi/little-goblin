@@ -324,6 +324,34 @@ query-generation model initially — with
 explicit time/search/output bounds and source references; a validated
 memory-search tool exposes deeper searches.
 
+**Automatic recall relevance trial (2026-12-20).** A vague follow-up
+such as “any updates?” can match an unrelated request for updates. The
+same semantic score can also identify a useful answer to a direct
+question. Raising the global floor loses some of those answers. Adding
+the title on every turn retrieved more off-topic facts in a synthetic
+trial and can expose text derived from an excluded chat.
+
+`memory.recallRelevance` defaults to `observe`. The existing recall log
+records whether a query would be skipped and how many candidates would
+remain before the findings cap. It adds no query or fact text. The
+request, saved evidence and model input stay unchanged. Use `off` to
+disable the trial or `filter` to apply it to new automatic recalls.
+
+In filter mode a message made entirely of generic English or Spanish
+words skips the request and adds no evidence block. Otherwise retain
+facts within 0.10 of the highest semantic score, in service order.
+Unscored facts that passed the configured floors stay eligible. The
+margin cannot reject an isolated bad match. Short meaningful phrases
+can also be misclassified. Evaluate skips and lost useful facts before
+enabling filtering broadly. Explicit memory search, reflection, history
+search and persisted blocks are unchanged.
+
+Run `bun --no-install --no-env-file scripts/recall-policy-eval.ts` for the
+development cases and add `--mobile` for the second sample. These synthetic
+checks measure only the decision to search. The initial mobile trial kept
+all 40 named or personal queries but skipped only 12 of 40 vague messages.
+The samples are now known. Use fresh examples to judge future changes.
+
 **On-demand reflection is approved:** cross-session investigation by
 the configured service — a bounded specialist, not a replacement turn
 loop (Goblin owns the final answer; automatic injection continues to

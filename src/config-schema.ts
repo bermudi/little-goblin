@@ -113,6 +113,7 @@ export const memoryConfigSchema = z
 			.min(0)
 			.max(100)
 			.default(MEMORY_DEFAULTS.maxGoblinFoundFacts),
+		recallRelevance: z.enum(["off", "observe", "filter"]).optional(),
 		minScores: minScoresSchema.default(() => ({ ...MEMORY_DEFAULTS.minScores })),
 		searchMaxTokens: z.number().int().min(1).max(8192).default(MEMORY_DEFAULTS.searchMaxTokens),
 		searchBudget: z.enum(["low", "mid", "high"]).default(MEMORY_DEFAULTS.searchBudget),

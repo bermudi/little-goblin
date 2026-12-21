@@ -253,6 +253,67 @@ describe("Goblin found cap (#1147)", () => {
 	});
 });
 
+test("automatic recall observes by default and filters before the finding cap without rewriting sources", async () => {
+	const results = [
+		{ id: "low", text: "Goblin found unrelated", document_id: "a", scores: { semantic: 0.49, final: 1 } },
+		{ id: "tie", text: "Close match", document_id: "b", scores: { semantic: 0.5, final: 1 } },
+		{ id: "best", text: "Goblin found the parcel", document_id: "c", scores: { semantic: 0.6, final: 1 } },
+		{ id: "unknown", text: "No score" },
+	];
+	const queries: string[] = [];
+	const server = Bun.serve({
+		hostname: "127.0.0.1",
+		port: 0,
+		async fetch(request) {
+			const body: unknown = await request.json();
+			if (typeof body !== "object" || !body || !("query" in body) || typeof body.query !== "string") {
+				return new Response(null, { status: 400 });
+			}
+			queries.push(body.query);
+			return Response.json({ results });
+		},
+	});
+	try {
+		const baseUrl = `http://127.0.0.1:${server.port}`;
+		const run = async (query: string, recallRelevance?: "observe" | "filter" | "off") => {
+			const contexts = new MemoryContexts(memdb());
+			const { current } = await recallMemory({
+				conv: { id: "dm:1" } as never,
+				anchorSeq: 1,
+				history: [user("u1", query)],
+				signal: new AbortController().signal,
+				assertAuthority: () => {},
+				isExcluded: () => false,
+				recallNew: true,
+				memory: {
+					client: new HindsightClient({ baseUrl, bankId: "g" }),
+					config: memoryConfigSchema.parse({
+						baseUrl, bankId: "g", recallRelevance, minScores: {},
+						limitGoblinFoundFacts: true, maxGoblinFoundFacts: 1,
+					}),
+					contexts,
+					noteRecall: () => {},
+				},
+			});
+			expect(contexts.load("dm:1")).toEqual(current ? [current] : []);
+			return current;
+		};
+		const baseline = await run("any updates?", "off");
+		expect(baseline?.sourceIds).toEqual(["a", "b", ""]);
+		expect(await run("any updates?")).toEqual(baseline);
+		expect(await run("any updates?", "observe")).toEqual(baseline);
+		for (const query of ["any updates?", "¿Alguna novedad?", "is it fixed now?", "did he reply?", "status?"]) {
+			expect(await run(query, "filter")).toBeNull();
+		}
+		for (const query of ["any updates on the missing parcel?", "where do I work?", "¿y el dentista?", "QX-77", "what do I like?", "what do you know about me?"]) {
+			expect((await run(query, "filter"))?.sourceIds).toEqual(["b", "c", ""]);
+		}
+		expect(queries).toHaveLength(9);
+	} finally {
+		await server.stop(true);
+	}
+});
+
 test("automatic recall keeps a missing document id beside known sources", async () => {
 	const server = Bun.serve({
 		hostname: "127.0.0.1",

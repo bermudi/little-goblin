@@ -579,6 +579,51 @@ describe("memory turn integration", () => {
 		}
 	});
 
+	test("a vague follow-up skips automatic recall without changing the earlier prompt or searching the title", async () => {
+		const h = harness({ factText: "LANTERN useful context" });
+		try {
+			const model = scripted(reply("First answer"), reply("Second answer"), reply("Third answer"));
+			const runtime = new Runtime({
+				engines: model.engines,
+				store: h.store,
+				buildStep: model.step,
+				memory: {
+					client: h.client,
+					config: { ...memConfig, recallRelevance: "filter" },
+					contexts: h.store.memoryContexts,
+					noteRecall: () => {},
+				},
+			});
+			runtime.mount({ makeTools: () => ({}) });
+			const chat = h.store.resolve(appAddress("fantasy"), "/w");
+			h.store.setMeta(chat.id, { title: "Fantasy Team" });
+			const send = async (text: string) => {
+				const sink = new RecordingSink();
+				runtime.submit(h.store.get(chat.id)!, userMessage([{ type: "text", text }]), sink);
+				expect(await sink.done).toEqual({ kind: "completed" });
+				await waitUntil(() => !runtime.busy(chat.id), "memory turn settled");
+			};
+			await send("fantasy lineup");
+			const prior = h.store.memoryContexts.load(chat.id);
+			expect(prior).toHaveLength(1);
+			await send("any updates?");
+			expect(h.recallQueries()).toEqual(["fantasy lineup"]);
+			expect(h.store.memoryContexts.load(chat.id)).toEqual(prior);
+			const [first, second] = model.requests();
+			if (!first || !second) throw new Error("missing model requests");
+			const idx = promptPartIndex(first, "LANTERN");
+			expect(idx).toBeGreaterThanOrEqual(0);
+			const firstParts = z.array(z.unknown()).parse(JSON.parse(first));
+			const secondParts = z.array(z.unknown()).parse(JSON.parse(second));
+			expect(JSON.stringify(secondParts.slice(0, idx + 1))).toBe(JSON.stringify(firstParts.slice(0, idx + 1)));
+			expect(second).not.toContain("no relevant memories found");
+			await send("encryption?");
+			expect(h.recallQueries()).toEqual(["fantasy lineup", "encryption?"]);
+		} finally {
+			h.store.close();
+		}
+	});
+
 	test("completed turns recall, persist the block, and queue retention", async () => {
 		const h = harness({ factText: "Quiet mornings preferred." });
 		const sink = new RecordingSink();

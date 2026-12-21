@@ -1,0 +1,55 @@
+{
+	"rule": "Judge the message alone, with no chat history. skip: it names nothing to look up, so only the previous messages can give it meaning. keep: it names a person, thing, place, activity or subject, or it asks what is known about the user. unscored: reasonable people would disagree. Labels were fixed before any policy was seen or run.",
+	"groups": {
+		"acknowledgement": {
+			"label": "skip",
+			"en": ["ok", "got it, cheers", "yep that works", "sounds good to me", "fair enough", "alright then", "nah, leave it", "perfect, thank you so much", "k thx", "👍", "makes sense now", "no worries at all", "sure, why not", "yes to both"],
+			"es": ["vale", "de acuerdo", "perfecto, mil gracias", "ah ya, entiendo", "me parece bien", "no, déjalo así", "bueno, está bien", "dale", "claro que sí", "listo, gracias", "okis", "sí a las dos", "tiene sentido", "ta bien"]
+		},
+		"continuation": {
+			"label": "skip",
+			"en": ["go on", "keep going please", "and then?", "do the next one", "try again", "one more time", "carry on from there", "what else?", "finish it", "ok now the second one", "yes, proceed", "give me a few more", "you can start now", "wait, not yet"],
+			"es": ["sigue", "continúa por favor", "¿y luego?", "haz el siguiente", "inténtalo otra vez", "una vez más", "¿qué más?", "termínalo", "ahora el segundo", "sí, adelante", "dame otros dos", "ya puedes empezar", "espera, todavía no", "y despues que"]
+		},
+		"bare_reference": {
+			"label": "skip",
+			"en": ["can you fix that?", "what does it mean?", "send it to them", "why did you do this", "is that the right one?", "make it a bit shorter", "how does this work", "put those back where they were", "I meant the other one", "which of these is better?", "could you explain that more simply", "how long will it take?", "did it go through?", "undo what you just did"],
+			"es": ["¿puedes arreglar eso?", "¿qué significa?", "mándaselo", "por qué hiciste eso", "¿ese es el correcto?", "hazlo un poco más corto", "¿cómo funciona esto?", "me refería al otro", "¿cuál de estos es mejor?", "explícamelo más fácil", "¿cuánto va a tardar?", "¿ya quedó?", "deshaz lo que acabas de hacer", "no era ese sino el de arriba"]
+		},
+		"social": {
+			"label": "skip",
+			"en": ["hey", "good morning!", "how's it going?", "you there?", "good night, talk tomorrow", "lol", "hahaha that's great", "hope you're well", "long time no see", "hi again", "brb", "bye for now"],
+			"es": ["buenas", "¡buenos días!", "¿qué tal todo?", "¿estás ahí?", "buenas noches, hasta mañana", "jajaja", "jeje qué bueno", "hola de nuevo", "¿cómo andas?", "ahora vuelvo", "nos vemos", "cuánto tiempo sin hablar"]
+		},
+		"feedback": {
+			"label": "skip",
+			"en": ["that's not what I asked for", "hmm not quite", "still broken", "wrong again", "I don't get it", "this is really good", "it didn't work", "ugh, seriously?", "are you sure about that?", "you missed something", "much better", "not sure what you mean"],
+			"es": ["eso no es lo que pedí", "mmm no exactamente", "sigue sin funcionar", "otra vez mal", "no entiendo nada", "te quedó muy bien", "no funcionó", "uf, ¿en serio?", "¿estás seguro de eso?", "te faltó algo", "mucho mejor así", "no sé a qué te refieres"]
+		},
+		"short_topic": {
+			"label": "keep",
+			"en": ["dentist", "flat tyre", "passport renewal", "sourdough", "Lisbon", "mum's surgery", "guitar lessons", "rent", "Tax return?", "knee pain", "Marta", "wedding gift ideas", "vitamin D", "router", "chess", "the cat"],
+			"es": ["dentista", "llanta ponchada", "renovar pasaporte", "masa madre", "Bogotá", "la operación de papá", "clases de piano", "alquiler", "¿Impuestos?", "dolor de espalda", "Julián", "regalo de bodas", "hierro", "lavadora", "ajedrez", "el perro"]
+		},
+		"personal_query": {
+			"label": "keep",
+			"en": ["what do you know about me?", "where do I live?", "how old am I?", "what do I like?", "who are my friends?", "am I allergic to anything?", "what did I tell you about myself", "what's my name?", "do you remember what I do?", "when was I born", "what am I bad at?", "what's my shoe size", "who do I work for?", "remember me?"],
+			"es": ["¿qué sabes de mí?", "¿dónde vivo?", "¿cuántos años tengo?", "¿qué me gusta?", "¿quiénes son mis amigos?", "¿soy alérgico a algo?", "que te he contado sobre mi", "¿cómo me llamo?", "¿te acuerdas de a qué me dedico?", "cuando naci", "¿qué se me da mal?", "¿qué talla uso?", "¿para quién trabajo?", "¿te acuerdas de mí?"]
+		},
+		"topic_switch": {
+			"label": "keep",
+			"en": ["anyway, the boiler", "new topic: running shoes", "ok forget that, my visa", "by the way, Omar called", "switching gears, dinner", "thanks! now about the lease", "actually let's do the budget", "never mind that. swimming?", "one more thing: insurance", "good, next: the garden", "hey, quick one on bikes", "yes. also, Nina"],
+			"es": ["en fin, la caldera", "cambiando de tema: zapatillas", "olvida eso, mi visado", "por cierto, llamó Irene", "otra cosa, la cena", "¡gracias! ahora lo del contrato", "mejor veamos el presupuesto", "déjalo. ¿natación?", "una cosa más: el seguro", "bien, ahora el jardín", "oye, una duda de bicis", "sí. y también Tomás"]
+		},
+		"vague_frame_with_topic": {
+			"label": "keep",
+			"en": ["and the dentist?", "do the laundry one", "what about Peru?", "can you fix the printer?", "is it the car?", "send it to Priya", "same for the piano", "why coffee though", "tell me more about yoga", "how's the roof?", "it's for my sister", "go on about Rome", "not that, the bank", "try oat milk"],
+			"es": ["¿y el dentista?", "haz lo de la ropa", "¿y Perú?", "¿puedes arreglar la impresora?", "¿es el coche?", "mándaselo a Lucía", "igual para el piano", "¿pero por qué café?", "cuéntame más del yoga", "¿cómo va el techo?", "es para mi hermana", "sigue con lo de Roma", "eso no, el banco", "prueba con avena"]
+		},
+		"debatable": {
+			"label": "unscored",
+			"en": ["what was I saying?", "the usual", "remind me later", "let's talk about something else", "same as last time", "where did we leave off?", "what about tomorrow?", "anything new?", "I'm tired", "surprise me"],
+			"es": ["¿qué te estaba diciendo?", "lo de siempre", "recuérdamelo luego", "hablemos de otra cosa", "igual que la última vez", "¿en qué quedamos?", "¿y mañana?", "¿alguna novedad?", "estoy cansado", "sorpréndeme"]
+		}
+	}
+}

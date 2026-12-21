@@ -16,6 +16,7 @@ import { OutageTracker } from "./outage.ts";
 import { invalidateWindowCaptures } from "../window-capture.ts";
 import { MemoryQueueWorker } from './queue.ts';
 import type { BlockedRetention, MemoryQueue, MemoryQueueCounts, WorkerOutcome } from './queue.ts';
+import { nearBestFacts, shouldSkipAutomaticRecall } from "./recall-policy.ts";
 import { screenMemoryText } from "./screen.ts";
 import { every } from "../timing.ts";
 import { isObject } from "../narrow.ts";
@@ -268,6 +269,12 @@ export async function recallMemory(options: {
 		log.debug("memory recall skipped — no text to query", { conversation: conv.id });
 		return { prior, current: null };
 	}
+	const mode = mem.config.recallRelevance ?? "observe";
+	const skip = mode !== "off" && shouldSkipAutomaticRecall(query);
+	if (mode === "filter" && skip) {
+		log.info("automatic recall skipped", { conversation: conv.id, anchor: anchorSeq, reason: "no topic" });
+		return { prior, current: null };
+	}
 	try {
 		const facts = await mem.client.recall(query, {
 			signal,
@@ -284,9 +291,11 @@ export async function recallMemory(options: {
 			});
 			return { prior, current: null };
 		}
+		const candidates = mode === "off" ? facts : skip ? [] : nearBestFacts(facts);
+		const selected = mode === "filter" ? candidates : facts;
 		const visible = mem.config.limitGoblinFoundFacts
-			? capGoblinFoundFacts(facts, mem.config.maxGoblinFoundFacts)
-			: facts;
+			? capGoblinFoundFacts(selected, mem.config.maxGoblinFoundFacts)
+			: selected;
 		const rendered = renderRecallEvidence(
 			visible,
 			visible.length > 0 ? "results" : "empty",
@@ -312,6 +321,7 @@ export async function recallMemory(options: {
 			conversation: conv.id,
 			anchor: anchorSeq,
 			facts: facts.length,
+			...(mode === "off" ? {} : { recallRelevance: mode, wouldSkip: skip, candidates: candidates.length }),
 		});
 		return { prior, current };
 	} catch (err) {

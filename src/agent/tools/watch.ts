@@ -33,11 +33,15 @@ export interface WatchToolDeps {
 
 export function watchTool(deps: WatchToolDeps) {
 	return defineTool({
-		description: "Wake this conversation once when something outside changes: a T3 Code thread (when its current run ends, it waits for input, or it is gone), a GitHub PR (when it merges or closes, or its checks finish with a different result), or a time. Each watch fires once, then ends; add another to keep following. The wake arrives as a [watch #id fired] message with your reason and what changed. Read the details yourself (t3 thread show, gh pr view). Actions — add {thread | pr {repository, number} | at, reason}; list {}; cancel {id}.",
+		description: "Set a one-time reminder, or wake this conversation once when something outside changes. One-time reminders live here and need no approval; repeating ones are programs. Asked what is scheduled or which reminders exist, list both. Targets: a T3 Code thread (when its current run ends, it waits for input, or it is gone), a GitHub PR (when it merges or closes, or its checks finish with a different result), or a time. Each watch fires once, then ends; add another to keep following. The wake arrives as a [watch #id fired] message with your reason and what changed. Read the details yourself (t3 thread show, gh pr view). Actions — add {thread | pr {repository, number} | at, reason}; list {}; cancel {id}.",
 		input: schema,
 		execute: async (input) => {
 			const parsed = schema.parse(input);
-			if (parsed.action === "list") return { watches: deps.watches.forConversation(deps.conversationId) };
+			if (parsed.action === "list") {
+				const watches = deps.watches.forConversation(deps.conversationId);
+				const elsewhere = deps.watches.active().length - watches.length;
+				return { watches, ...(elsewhere > 0 ? { set_in_other_chats: elsewhere } : {}) };
+			}
 			if (parsed.action === "cancel") {
 				// oxlint-disable-next-line typescript/no-non-null-assertion -- the schema superRefine rejects a cancel without an id at parse time above
 				const cancelled = deps.watches.cancel(parsed.id!, deps.conversationId);

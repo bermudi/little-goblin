@@ -59,6 +59,24 @@ describe("speak", () => {
 		expect(out).toEqual({ error: "stopped after 1 of 3 voice notes" });
 	});
 
+	test("a delivery failure mid-batch says how many arrived, not that synthesis failed", async () => {
+		let calls = 0;
+		const t = speakTool(
+			"/tmp",
+			async () => [new Uint8Array([1]), new Uint8Array([2]), new Uint8Array([3])],
+			async () => {
+				calls += 1;
+				if (calls === 2) throw new Error("telegram said no");
+			},
+		);
+		const out = (await t.execute!({ text: "three parts" }, opts)) as { error?: string };
+		expect(out.error).not.toContain("synthesis");
+		expect(out.error).toContain("telegram said no");
+		expect(out.error).toContain("voice note 2 of 3");
+		expect(out.error).toContain("1 already arrived");
+		expect(calls).toBe(2);
+	});
+
 	test("surfaces synthesis failure as a tool result", async () => {
 		const t = speakTool(
 			"/tmp",

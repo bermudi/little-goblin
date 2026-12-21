@@ -298,6 +298,36 @@ describe("partial matches keep the limits of a search", () => {
 		}
 	});
 
+	test("an answer is found behind many differently worded repeats", async () => {
+		const store = openStore(tmpDb("goblin-history-recall-"));
+		try {
+			store.append(store.resolve(appAddress("old"), "/w").id, [message(["assistant", ANSWER])]);
+			const greetings = Array.from({ length: 150 }, (_, i) => `${"abcdefghij"[i % 10]}${"klmnopqrstuvwxy"[Math.floor(i / 10)]}`);
+			store.append(
+				store.resolve(appAddress("asked"), "/w").id,
+				[...greetings, ...greetings].map((word) => message(["user", `${word}, ${DISHWASHER}`])),
+			);
+			const result = await toolFor(store, store.resolve(appAddress("new"), "/w").id)(DISHWASHER, 3);
+			expect(result).toMatch(/^1\. .*\n {3}Bosch dishwasher/m);
+			expect(result.match(/^\d+\. /gm)).toHaveLength(3);
+		} finally {
+			store.close();
+		}
+	});
+
+	test("the message with the most topic words leads hundreds of weaker matches", async () => {
+		const store = openStore(tmpDb("goblin-history-recall-"));
+		try {
+			store.append(store.resolve(appAddress("noise"), "/w").id, Array.from({ length: 400 }, (_, i) =>
+				message(["assistant", i % 2 ? "Lisbon Lisbon" : "hotel hotel"])));
+			store.append(store.resolve(appAddress("old"), "/w").id, [message(["assistant", `${FILLER}The Lisbon hotel is Casa Aurora.`])]);
+			const search = toolFor(store, store.resolve(appAddress("new"), "/w").id);
+			expect(await search("Lisbon hotel zeppelin", 1)).toContain("(app/old)");
+		} finally {
+			store.close();
+		}
+	});
+
 	test("a repeated question is still found when nothing answers it", async () => {
 		const store = openStore(tmpDb("goblin-history-recall-"));
 		try {

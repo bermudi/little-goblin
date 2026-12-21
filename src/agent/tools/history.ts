@@ -23,6 +23,7 @@ const SUBJECTS = new Set("i we you they he she it".split(" "));
 const OPENER_WINDOW = 4;
 const FRAMING_WORDS = 2;
 const RESTATED_SHARE = 2 / 3;
+const REMEMBERED_TEXTS = 64;
 
 const wordsOf = (text: string): string[] =>
 	text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
@@ -36,7 +37,7 @@ export function restatementOf(query: string): (text: string) => boolean {
 	const queryWords = wordsOf(query);
 	const asked = new Set(queryWords);
 	const queryAsks = /[?？؟]/.test(query) || questionStart(queryWords) !== -1;
-	return (text) => {
+	const restates = (text: string): boolean => {
 		const words = wordsOf(text);
 		if (words.length === 0) return false;
 		if (queryAsks && words.join(" ") === queryWords.join(" ")) return true;
@@ -50,6 +51,15 @@ export function restatementOf(query: string): (text: string) => boolean {
 		if (added.length === 0) return true;
 		if (added.length > FRAMING_WORDS || added.some((word) => /\p{N}/u.test(word))) return false;
 		return (said.size - added.length) / (asked.size + added.length) >= RESTATED_SHARE;
+	};
+	const remembered = new Map<string, boolean>();
+	return (text) => {
+		const known = remembered.get(text);
+		if (known !== undefined) return known;
+		if (remembered.size >= REMEMBERED_TEXTS) remembered.clear();
+		const verdict = restates(text);
+		remembered.set(text, verdict);
+		return verdict;
 	};
 }
 

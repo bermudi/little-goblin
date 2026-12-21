@@ -340,7 +340,7 @@ export function prepareConversationQueries(db: Database) {
 		`SELECT COUNT(*) AS n ${searchScope}`,
 	);
 	const qMatching = db.query<{ id: number }, [string, string]>(
-		"SELECT rowid AS id FROM events_fts WHERE events_fts MATCH ?1 AND rowid IN (SELECT value FROM json_each(?2))",
+		"SELECT rowid AS id FROM events_fts WHERE events_fts MATCH ?1 AND rowid + 0 IN (SELECT value FROM json_each(?2))",
 	);
 	const qSearchable = db.query<{ n: number }, [string | null, string | null, string | null, number, number | null, string]>(
 		`SELECT COUNT(*) AS n FROM events e JOIN conversations c ON c.id = e.conversation_id

@@ -340,7 +340,9 @@ month?".
   with only that word fill places left at the end. Example: "Lisbon hotel
   shortlist" puts a message about a Lisbon hotel before a job shortlist, even
   when 200 messages mention Lisbon. Only the best 512 matches are scored this
-  way. The limit: rarity cannot tell a topic from a question word, so a
+  way. That lookup compares `rowid + 0` on purpose: with a bare `rowid`,
+  SQLite runs one full-text lookup per match, which took 140 ms of a 235 ms
+  search over 12,000 messages. The limit: rarity cannot tell a topic from a question word, so a
   "which" rarer than "Lisbon" can still put the wrong chat first. The cost:
   a search returns more loosely related messages, each under the trust rules.
   Messages the calling chat can still see are left out; they filled the

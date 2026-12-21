@@ -1,5 +1,5 @@
 import type { UIMessage } from "ai";
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Drawer, DrawerBackdrop, DrawerContent, DrawerTitle } from "@ui-sdk/react/drawer";
 import { Dialog, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
 import {
@@ -44,6 +44,7 @@ import {
 } from "./api.ts";
 import { composerDraftStorageKey, loadStagedPins, moveComposerDraft, saveComposerDraft, saveStagedPins } from "./composerDraft.ts";
 import { draftFromMessages } from "./chat/draft.ts";
+import { handOffComposerDraft } from "./chat/useSubmit.ts";
 import { LiveStore } from "./live.ts";
 import { LiveProvider, useLive, useLiveStatus, useLiveStore } from "./useLive.tsx";
 import { ChatView, DELIVERY_UNCONFIRMED } from "./ChatView.tsx";
@@ -450,6 +451,22 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const current = route.kind === "conversation" ? route.id : null;
 	const rollingCurrent = rollingChain[0] ?? null;
 	const rollingId = rollingViewing ?? rollingRouted ?? rollingCurrent?.id ?? null;
+	const rollingDraftTarget =
+		route.kind === "page" && route.page === "rolling" ? (rollingRouted ?? rollingCurrent?.id ?? null) : null;
+	const [starterDraftMoved, setStarterDraftMoved] = useState(false);
+	useLayoutEffect(() => {
+		if (rollingDraftTarget === null) {
+			setStarterDraftMoved(false);
+			return;
+		}
+		if (starterDraftMoved) return;
+		try {
+			handOffComposerDraft("rolling", rollingDraftTarget);
+		} catch (err) {
+			setRowError(`Couldn't move your draft into the new chat: ${err instanceof Error ? err.message : String(err)}`);
+		}
+		setStarterDraftMoved(true);
+	}, [rollingDraftTarget, starterDraftMoved]);
 	useEffect(() => {
 		if (!(route.kind === "page" && route.page === "rolling")) {
 			setRollingViewing(null);
@@ -1923,8 +1940,11 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 										});
 										setPinLock("rolling", false);
 										pinLockHeld = false;
-										await acted("conversations").catch(() => setRowError("The chat started, but the conversation list couldn't refresh."));
-										if (!pinsSaved) setRowError("The chat started, but its saved note selection could not be cleared locally.");
+										void acted("conversations")
+											.catch(() => setRowError("The chat started, but the conversation list couldn't refresh."))
+											.then(() => {
+												if (!pinsSaved) setRowError("The chat started, but its saved note selection could not be cleared locally.");
+											});
 										return true;
 									} catch {
 										setRollingUnconfirmed(true);
@@ -1935,7 +1955,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 								}}
 							/>
 						</div>
-					) : (
+					) : !starterDraftMoved ? null : (
 						<ChatView
 							key={`rolling:${rollingId}`}
 							token={token}

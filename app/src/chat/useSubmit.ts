@@ -1,12 +1,23 @@
 import { useCallback, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import type { UIMessage } from "ai";
-import { loadComposerDraft, saveComposerDraft } from "../composerDraft.ts";
+import { loadComposerDraft, mergeComposerDraft, saveComposerDraft } from "../composerDraft.ts";
 import { draftToParts, emptyDraft, joinDrafts, unsentRemainder, uploadState } from './draft.ts';
 import type { Draft } from './draft.ts';
 import type { MessageBoxHandle } from "./MessageBox.tsx";
 
-const inFlight = new Map<string, { onReturn?: (accepted: Draft | null) => void }>();
+type PendingSend = { scope: string; onReturn?: (accepted: Draft | null) => void };
+
+const inFlight = new Map<string, PendingSend>();
+
+export function handOffComposerDraft(from: string, to: string): void {
+	mergeComposerDraft(from, to);
+	const pending = inFlight.get(from);
+	if (pending === undefined || inFlight.has(to)) return;
+	inFlight.delete(from);
+	pending.scope = to;
+	inFlight.set(to, pending);
+}
 
 export function useSubmit({
 	busy,
@@ -83,7 +94,7 @@ export function useSubmit({
 			pendingSeed.current = null;
 			setBoxDraft(joinDrafts(draft, boxRef.current?.getDraft() ?? emptyDraft()));
 		};
-		const pending: { onReturn?: (accepted: Draft | null) => void } = {};
+		const pending: PendingSend = { scope: draftScope };
 		inFlight.set(draftScope, pending);
 		let delivered = false;
 		setSendError(null);
@@ -99,8 +110,8 @@ export function useSubmit({
 				if (seeded) pendingSeed.current = null;
 				const current = boxRef.current?.getDraft() ?? draft;
 				try {
-					const stored = loadComposerDraft(draftScope) ?? emptyDraft();
-					saveComposerDraft(draftScope, unsentRemainder(stored, draft));
+					const stored = loadComposerDraft(pending.scope) ?? emptyDraft();
+					saveComposerDraft(pending.scope, unsentRemainder(stored, draft));
 				} catch (e) {
 					setSendError(
 						`Sent, but the saved draft could not be updated: ${e instanceof Error ? e.message : String(e)}`,
@@ -114,7 +125,7 @@ export function useSubmit({
 				setSendError(`Could not send: ${err instanceof Error ? err.message : String(err)}`);
 			})
 			.finally(() => {
-				inFlight.delete(draftScope);
+				inFlight.delete(pending.scope);
 				pending.onReturn?.(delivered ? draft : null);
 			});
 	};

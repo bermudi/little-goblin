@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { draftSchema, emptyDraft, isEmptyDraft, sameDraft, textDraft } from './chat/draft.ts';
+import { draftSchema, emptyDraft, isEmptyDraft, joinDrafts, sameDraft, textDraft } from './chat/draft.ts';
 import type { Draft } from './chat/draft.ts';
 
 const PIN_SCHEMA = z.object({
@@ -139,6 +139,14 @@ export function moveComposerDraft(from: string, to: string): boolean {
 		return false;
 	}
 	return true;
+}
+
+export function mergeComposerDraft(from: string, to: string): void {
+	const draft = loadComposerDraft(from);
+	if (draft === null) return;
+	const kept = loadComposerDraft(to) ?? emptyDraft();
+	if (!sameDraft(draft, kept)) saveComposerDraft(to, joinDrafts(draft, kept));
+	saveComposerDraft(from, emptyDraft());
 }
 
 export function rewriteComposerDrafts(map: (draft: Draft) => Draft): void {

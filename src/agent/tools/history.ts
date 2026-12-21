@@ -1,13 +1,15 @@
 import { z } from "zod";
 import { defineTool } from "../../tool.ts";
+import type { HistoryHit } from "../../conversation-history.ts";
 import type { ConversationReads } from "../../conversation-read.ts";
 import { log } from "../../log.ts";
+import { formatArrival } from "../../message-context.ts";
 import { renderEventText } from "../compaction.ts";
 import { windowText } from "./truncate.ts";
 import { fenceUntrusted } from "./web.ts";
 
 export interface HistorySearchDeps {
-	store: Pick<ConversationReads, "searchHistory" | "eventContext" | "get">;
+	store: Pick<ConversationReads, "searchHistory" | "saidBetween" | "eventContext" | "get">;
 	conversationId: string;
 	isExcluded: () => boolean;
 	botIdFor(conversationId: string): string | null;
@@ -102,10 +104,48 @@ function hitLine(
 	return `${head}\n   ${excerpt(h.text, query)}`;
 }
 
+const DAYS_MESSAGES = 200;
+const DAYS_CHARS = 16_000;
+const EXCERPT_MIN = 80;
+const EXCERPT_MAX = 300;
+
+function dayStart(day: string, plusDays = 0): Date {
+	const [y = 0, m = 1, d = 1] = day.split("-").map(Number);
+	return new Date(y, m - 1, d + plusDays);
+}
+
+export function dayLines(said: readonly HistoryHit[]): string {
+	const budget = Math.min(EXCERPT_MAX, Math.max(EXCERPT_MIN, Math.floor(DAYS_CHARS / Math.max(1, said.length))));
+	const lines: string[] = [];
+	let day = "";
+	let chat = "";
+	for (const hit of said.toReversed()) {
+		const at = new Date(hit.createdAt);
+		const [date = "", clock = ""] = formatArrival(at).split(" ");
+		if (date !== day) {
+			lines.push(`${lines.length === 0 ? "" : "\n"}${at.toLocaleDateString("en-US", { weekday: "long" })} ${date}`);
+			day = date;
+			chat = "";
+		}
+		if (hit.conversationId !== chat) {
+			lines.push(`  ${hit.title ?? "(untitled)"} (${hit.conversationId})`);
+			chat = hit.conversationId;
+		}
+		lines.push(`    ${clock} · seq ${hit.seq} · ${excerpt(hit.text, "", budget)}`);
+	}
+	return lines.join("\n");
+}
+
 const searchSchema = z.object({
 	action: z.literal("search"),
 	query: z.string().min(1).max(400),
 	limit: z.number().int().min(1).max(20).optional(),
+});
+const daySchema = z.iso.date();
+const daysSchema = z.object({
+	action: z.literal("days"),
+	from: daySchema.describe("First day to list, YYYY-MM-DD in the operator's timezone"),
+	to: daySchema.optional().describe("Last day to list, included. Leave it out for one day"),
 });
 const contextSchema = z.object({
 	action: z.literal("context"),
@@ -115,13 +155,15 @@ const contextSchema = z.object({
 	toolCallId: z.string().min(1).max(200).optional(),
 	offset: z.number().int().min(0).optional(),
 });
-const actionSchema = z.discriminatedUnion("action", [searchSchema, contextSchema]);
+const actionSchema = z.discriminatedUnion("action", [searchSchema, daysSchema, contextSchema]);
 
 export const historyInputSchema = z
 	.object({
-		action: z.enum(["search", "context"]),
+		action: z.enum(["search", "days", "context"]),
 		query: searchSchema.shape.query.optional(),
 		limit: searchSchema.shape.limit,
+		from: daysSchema.shape.from.optional(),
+		to: daysSchema.shape.to,
 		conversation: contextSchema.shape.conversation.optional(),
 		seq: contextSchema.shape.seq.optional(),
 		window: contextSchema.shape.window,
@@ -141,7 +183,9 @@ export const historySearchTool = (deps: HistorySearchDeps) =>
 		description:
 			'Search goblin\'s own past conversations across every topic ("what did we decide about X?"). ' +
 			"Search returns topic · role · date · snippet lines, each with its conversation id and event seq — " +
-			"page context around a hit with the context action. Topics excluded from memory are never searched. " +
+			"page context around a hit with the context action. " +
+			'The days action needs no words: it lists what the operator said from one day to another ("what did we talk about last week?"). ' +
+			"Topics excluded from memory are never searched. " +
 			"Context on this conversation's own id always works, including reading back history folded by compaction (the compaction marker names the id and seq).",
 		input: historyInputSchema,
 		execute: async (raw, options) => {
@@ -160,6 +204,13 @@ export const historySearchTool = (deps: HistorySearchDeps) =>
 				return { error: "memory is excluded in this conversation" };
 			}
 			const botId = deps.botIdFor(deps.conversationId);
+			const noteHits = (hits: readonly HistoryHit[]) => {
+				if (hits.length === 0) options?.noteRead?.({ trust: "trusted", origins: [] });
+				for (const hit of hits) {
+					const trusted = deps.historyTrusted?.(hit.conversationId, hit.seq) === true;
+					options?.noteRead?.({ trust: trusted ? "trusted" : "untrusted", origins: trusted ? [] : ["history"] });
+				}
+			};
 			switch (input.action) {
 				case "search": {
 					const started = Date.now();
@@ -187,25 +238,33 @@ export const historySearchTool = (deps: HistorySearchDeps) =>
 						repeats,
 						ms: Date.now() - started,
 					});
-					if (hits.length === 0) {
-						options?.noteRead?.({ trust: "trusted", origins: [] });
-						return "No past conversations match.";
-					}
-					for (const hit of hits) {
-						options?.noteRead?.({
-							trust: deps.historyTrusted?.(hit.conversationId, hit.seq) === true
-								? "trusted"
-								: "untrusted",
-							origins: deps.historyTrusted?.(hit.conversationId, hit.seq) === true
-								? []
-								: ["history"],
-						});
-					}
+					noteHits(hits);
+					if (hits.length === 0) return "No past conversations match.";
 					const lines = hits.map((h, i) => hitLine(i, h, input.query)).join("\n");
 					const note = !partial ? "" : repeats > 0
 						? "Earlier messages ask the same question. Related messages that may contain the answer come first:\n"
 						: "No message has every word of the query. These share some of its words, best match first, and may be about something else:\n";
 					return `${note}${lines}\n\nPage context around a hit with action="context", its conversation id, and its seq.`;
+				}
+				case "days": {
+					const to = input.to ?? input.from;
+					if (to < input.from) return { error: `to: ${to} is before from: ${input.from}` };
+					const said = deps.store.saidBetween(dayStart(input.from), dayStart(to, 1), {
+						viewedBy: deps.conversationId,
+						...(botId === null ? {} : { botId }),
+					});
+					const shown = said.slice(0, DAYS_MESSAGES);
+					log.info("history days", { from: input.from, to, messages: said.length, shown: shown.length });
+					noteHits(shown);
+					const here = "Messages you can still see in this chat are not listed.";
+					if (shown.length === 0) {
+						return `The operator said nothing in other chats from ${input.from} to ${to}. ${here}`;
+					}
+					const oldest = shown.at(-1);
+					const cut = oldest !== undefined && said.length > shown.length
+						? `Only the newest ${shown.length} of ${said.length} messages fit. For the earlier ones, ask again with to="${formatArrival(new Date(oldest.createdAt)).slice(0, 10)}".\n\n`
+						: "";
+					return `${cut}What the operator said from ${input.from} to ${to}, oldest first. ${here}\n\n${dayLines(shown)}\n\nRead the replies with action="context", the conversation id and a seq.`;
 				}
 				case "context": {
 					if (botId !== null && !own && deps.botIdFor(input.conversation) !== botId) {

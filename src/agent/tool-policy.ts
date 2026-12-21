@@ -208,7 +208,7 @@ export const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
 	web_search: P({ output: "untrusted", guestSandbox: true, rule: fixedRule(untrustedRead) }),
 	history_search: P({
 		replay: "safe", scriptable: true, guestChannel: false, command: true,
-		rule: actionRule({ search: sourceLookup, context: sourceLookup }),
+		rule: actionRule({ search: sourceLookup, days: sourceLookup, context: sourceLookup }),
 	}),
 	note: P({
 		guestChannel: false, command: true,

@@ -346,6 +346,17 @@ export function prepareConversationQueries(db: Database) {
 		`SELECT COUNT(*) AS n FROM events e JOIN conversations c ON c.id = e.conversation_id
 		 WHERE e.role IN ('user','assistant') AND ${visibleHistory}`,
 	);
+	const qSaidBetween = db.query<
+		{ cid: string; seq: number; role: string; data: string; created_at: string; title: string | null },
+		[string | null, string | null, string | null, number, number | null, string, string, string]
+	>(
+		`SELECT e.conversation_id AS cid, e.seq AS seq, e.role AS role, e.data AS data,
+				e.created_at AS created_at, c.title AS title
+			FROM events e JOIN conversations c ON c.id = e.conversation_id
+			WHERE e.role = 'user' AND e.created_at >= ?7 AND e.created_at < ?8
+			AND c.agent_type IS NULL AND ${visibleHistory}
+			ORDER BY e.created_at DESC, e.id DESC`,
+	);
 	const qContext = db.query<
 		{ seq: number; role: string; data: string; created_at: string },
 		[string, number, number]
@@ -506,6 +517,7 @@ export function prepareConversationQueries(db: Database) {
 		qSearchCount,
 		qMatching,
 		qSearchable,
+		qSaidBetween,
 		qContext,
 		qListApp,
 		qListAppIds,

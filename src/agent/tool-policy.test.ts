@@ -224,7 +224,7 @@ test("every action value in each multi-action policy has a bounded classificatio
 		{ tool: "delegate", actions: ["start", "list", "read", "send", "answer", "stop"] },
 		{ tool: "desktop", actions: ["new", "list", "shot", "claim", "release", "handoff", "reserve", "network", "import", "export", "destroy"] },
 		{ tool: "handover", actions: ["list", "send"] },
-		{ tool: "history_search", actions: ["search", "context"] },
+		{ tool: "history_search", actions: ["search", "days", "context"] },
 		{ tool: "mail", actions: ["send"] },
 		{ tool: "mailbox", actions: ["search", "read", "watch", "draft"] },
 		{ tool: "note", actions: ["list", "read", "create", "append", "replace", "replace_range", "history", "diff"] },

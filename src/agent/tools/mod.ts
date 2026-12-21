@@ -172,6 +172,7 @@ export function makeTools(options: MakeToolsOptions): Tools {
 	const onWrite = skillWrites === undefined ? undefined : (abs: string) => {
 		const skill = skillUnderPath(skillWrites.dirs, abs);
 		if (skill === null) return;
+		skillWrites.wroteByCall?.(skill);
 		try {
 			skillWrites.record(skill);
 		} catch (err) {

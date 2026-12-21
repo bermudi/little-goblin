@@ -212,10 +212,8 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 						skillWrites: {
 							dirs: [paths.skills(), paths.skillsProposed()],
 							conversation: conv.id,
-							record: (skill: string) => {
-								context?.noteSkillWrite?.(skill);
-								deps.noteSkillWrite?.(conv.id, skill);
-							},
+							record: (skill: string) => deps.noteSkillWrite?.(conv.id, skill),
+							wroteByCall: (skill: string) => context?.noteSkillWrite?.(skill),
 						},
 					}
 				: {}),

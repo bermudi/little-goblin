@@ -5,7 +5,7 @@
 // stage as proposals.
 
 import { log } from "./log.ts";
-import { hookUrl, newHookToken } from "./program-hook.ts";
+import { hookTokenHash, hookUrl, newHookToken } from "./program-hook.ts";
 import type { ProgramDraft, ProgramPatchRequest, ProgramProposal } from "./program-proposals.ts";
 import { nextFire, ProgramRuleError } from './programs.ts';
 import type { Program, ProgramAddress, ProgramPatch, ProgramsStore } from './programs.ts';
@@ -176,7 +176,7 @@ export function startProgramOps(deps: ProgramOpsDeps): ProgramOps {
 				return { kind: "error", message: "publicUrl is not set — set it in the mini app first" };
 			}
 			const token = newHookToken();
-			deps.programs.setHook(id, hookHash(token));
+			deps.programs.setHook(id, hookTokenHash(token));
 			return { kind: "rotated", url: hookUrl(base, token) };
 		},
 
@@ -250,8 +250,4 @@ function storePatch(patch: EditableProgramPatch): ProgramPatch {
 	if (patch.mailFilter !== undefined) out.mailFilter = patch.mailFilter;
 	if (patch.runMode !== undefined) out.runMode = patch.runMode;
 	return out;
-}
-
-function hookHash(token: string): string {
-	return new Bun.CryptoHasher("sha256").update(token).digest("hex");
 }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openStore } from "../src/conversation.ts";
@@ -23,6 +23,7 @@ function fixture(systemctl: string | null, withDb = false): string {
 	dirs.push(dir);
 	const bin = join(dir, "bin");
 	mkdirSync(bin);
+	mkdirSync(join(dir, "tmp"));
 	if (systemctl !== null) {
 		writeFileSync(join(bin, "systemctl"), `#!/bin/sh\n${systemctl}\n`, { mode: 0o755 });
 		chmodSync(join(bin, "systemctl"), 0o755);
@@ -43,6 +44,7 @@ async function run(dir: string): Promise<{ code: number | null; stdout: string; 
 				PATH: `${join(dir, "bin")}:/usr/bin:/bin`,
 				HOME: dir,
 				GOBLIN_HOME: join(dir, "home"),
+				TMPDIR: join(dir, "tmp"),
 			},
 			stdout: "pipe",
 			stderr: "pipe",
@@ -97,5 +99,6 @@ describe("replay-v7-history refuses a running service before copying", () => {
 		const { code, stdout } = await run(dir);
 		expect(code).toBe(0);
 		expect(stdout).toContain("0 conversations, 0 messages, 0 failures");
+		expect(readdirSync(join(dir, "tmp"))).toEqual([]);
 	});
 });

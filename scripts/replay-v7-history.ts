@@ -8,7 +8,7 @@
 // them, and the copy is what gets opened.
 
 import { convertToModelMessages, safeValidateUIMessages } from "ai";
-import { cpSync, mkdtempSync } from "node:fs";
+import { cpSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { paths } from "../src/home-layout.ts";
@@ -79,5 +79,6 @@ for (const id of ids) {
 	}
 }
 store.close();
+rmSync(dir, { recursive: true, force: true });
 console.log(`\n${ids.length} conversations, ${messages} messages, ${failures} failures`);
 process.exit(failures > 0 ? 1 : 0);

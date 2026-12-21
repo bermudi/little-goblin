@@ -130,7 +130,7 @@ describe("mcp servers", () => {
 
 	test("a malformed server gives a safe configuration error", () => {
 		for (const entry of [{}, { command: 123 }]) {
-			const run = shim(["servers", "bridge"], config({ bridge: { command: "fixture" }, broken: entry }), 'shift 2\nexec "$@"');
+			const run = shim(["servers", "bridge"], config({ bridge: { command: "fixture" }, broken: entry }), 'shift 3\nexec "$@"');
 			expect(run.out).toContain("Could not check bridge: MCP configuration error — invalid entry for broken");
 		}
 	}, 30_000);
@@ -140,7 +140,7 @@ describe("mcp servers", () => {
 			unrelated: { baseUrl: "https://example.test/${PRIVATE_KEY_NAME}" },
 			bridge: { command: "bun", args: ["-e", STDIO_SERVER] },
 		});
-		const run = shim(["servers", "bridge"], text, 'shift 2\nexec "$@"');
+		const run = shim(["servers", "bridge"], text, 'shift 3\nexec "$@"');
 		expect(run.out).toContain("Could not check bridge: a configured key is not set");
 		expect(run.out).not.toContain("PRIVATE_KEY_NAME");
 	}, 30_000);
@@ -150,7 +150,7 @@ describe("mcp servers", () => {
 			"wa-good": { command: "bun", args: ["-e", STDIO_SERVER] },
 			"wa-bad": { command: "no-such-program-here" },
 		});
-		const run = shim(["servers", "wa"], text, 'shift 2\nexec "$@"');
+		const run = shim(["servers", "wa"], text, 'shift 3\nexec "$@"');
 		expect(run.out).toContain("Check of wa-good passed: it connected and offers list_chats.");
 		expect(run.out).toContain("Account access has not been verified");
 		expect(run.out).toContain("Check of wa-bad failed: offline");

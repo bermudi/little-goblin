@@ -42,8 +42,11 @@ Every new draft requires its own operator approval. A correction cannot
 recall mail already sent.
 
 Editing or retrying a chat message also withdraws pending mail drafts
-from the discarded part of the exchange. Unrelated drafts and sends
-already in progress remain untouched.
+whose approval cards are in the discarded part of the exchange. An edit
+cannot interrupt a send already in progress. If that send fails definitively
+or asks for another approval, the removed draft becomes cancelled instead of
+returning to Needs you. A successful send stays sent. An unknown outcome
+still requires the operator to check the mailbox before trying again.
 
 ### Send
 

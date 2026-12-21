@@ -252,3 +252,33 @@ test("an open Gmail approval form cannot send after the edit", async () => {
 		await h.close();
 	}
 });
+
+for (const outcome of ["form", "failure"]) {
+	test(`a removed mail card stays withdrawn when a send returns a ${outcome}`, async () => {
+		const h = harness();
+		const entered = deferred<void>();
+		const release = deferred<void>();
+		h.gate.form = outcome === "form";
+		h.gate.afterClaim = async () => {
+			entered.resolve();
+			await release.promise;
+			if (outcome === "failure") throw new Error("rejected by fixture");
+		};
+		try {
+			h.seed();
+			const id = await h.draft("obsolete");
+			const tap = h.approval.decide(id, "send", APP_ACTOR);
+			await entered.promise;
+			h.store.editUserMessage(CHAT, "u1", user("changed"));
+			expect(h.outbox.get(id)?.status).toBe("sending");
+			release.resolve();
+			await tap;
+			expect(h.outbox.get(id)?.status).toBe("cancelled");
+			expect((await h.approval.decide(id, "send", APP_ACTOR)).kind).toBe("settled");
+			expect(h.sent).toEqual([]);
+		} finally {
+			release.resolve();
+			await h.close();
+		}
+	});
+}

@@ -43,11 +43,14 @@ function cancelRemovedMailDrafts(db: Database, conversationId: string, cut: numb
 	const tables = db.query<{ name: string }, []>(
 		"SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('mail_outbox', 'smtp_outbox')",
 	).all();
-	return tables.flatMap(({ name }) =>
-		db.query<{ id: number }, [string, number, string]>(
+	return tables.flatMap(({ name }) => {
+		db.run(`UPDATE ${name} SET cancel_on_release = 1
+			WHERE status = 'sending' AND target = ?1 AND id IN (${REMOVED_MAIL_DRAFTS_SQL})`, [conversationId, cut]);
+		return db.query<{ id: number }, [string, number, string]>(
 			`UPDATE ${name} SET status = 'cancelled', decided_at = ?3
 			 WHERE status = 'pending' AND target = ?1 AND id IN (${REMOVED_MAIL_DRAFTS_SQL}) RETURNING id`,
-		).all(conversationId, cut, new Date().toISOString()).map((row) => row.id));
+		).all(conversationId, cut, new Date().toISOString()).map((row) => row.id);
+	});
 }
 
 export function makeConversationTranscript(

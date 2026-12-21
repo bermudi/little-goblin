@@ -508,10 +508,10 @@ async function sendApproved(
 			const fresh = deps.outbox.get(row.id);
 			return fresh === null ? { kind: "gone" } : { kind: "unknown", row: fresh };
 		}
-		// Definitive failure — release the claim so the draft is
-		// pending and re-tappable, exactly as before the claim existed.
 		if (claimed && !deps.outbox.releaseSend(row.id)) {
 			log.warn("mail send failed and its claim was already settled", { outbox: row.id });
+			const fresh = deps.outbox.get(row.id);
+			return fresh === null ? { kind: "gone" } : { kind: "conflict", row: fresh };
 		}
 		log.error("mail send failed — draft stays pending for a retry", err, {
 			outbox: row.id,

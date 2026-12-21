@@ -40,8 +40,8 @@ export function listMcpServers(config: string): McpServerList {
 	const servers = Object.entries(parsed.data.mcpServers).map(([name, raw]) => {
 		const entry = entrySchema.safeParse(raw);
 		if (!entry.success) return { name, description: "", line: `${oneLine(name)} (malformed entry)` };
-		const description = oneLine(entry.data.description ?? "");
-		return { name, description, line: `${oneLine(name)} — ${description === "" ? "no description" : description}` };
+		const description = entry.data.description ?? "";
+		return { name, description, line: `${oneLine(name)} — ${oneLine(description) || "no description"}` };
 	});
 	return { ok: true, servers };
 }

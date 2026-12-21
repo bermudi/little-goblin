@@ -16,8 +16,8 @@ import { useState } from "react";
 import { Composer } from "./Composer.tsx";
 import type { NotesTarget, StagedPin } from "./ComposerNotes.tsx";
 import { boxView } from "./MessageBox.tsx";
-import { draftText } from "./draft.ts";
-import { saveComposerDraft } from "../composerDraft.ts";
+import { draftText, emptyDraft } from "./draft.ts";
+import { loadComposerDraft, saveComposerDraft } from "../composerDraft.ts";
 
 // The server's side of the contract: each upload lands on its own
 // UUID-stemmed path (persistAttachment), so distinct uploads NEVER share
@@ -1204,6 +1204,21 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		await act(async () => pending.resolve(true));
 		expect(posts).toBe(1);
 		expect(textareaValue()).toBe("");
+	});
+
+	test.each([true, false])("a first message keeps text another tab added to its chat (accepted: %s)", async (accepted) => {
+		const pending = Promise.withResolvers<boolean>();
+		saveComposerDraft("test", { items: [{ type: "text", text: "first message, typed later" }], shelf: [] });
+		root = createRoot(container);
+		await act(async () => {
+			root?.render(<ComposerHarness onSend={() => pending.promise} seed={[{ type: "text", text: "first message" }]} />);
+		});
+		await act(async () => root?.render(<ComposerHarness key="reopened" onSend={() => false} />));
+		expect(textareaValue()).toBe("first message\n\n, typed later");
+		await act(async () => pending.resolve(accepted));
+		const kept = accepted ? ", typed later" : "first message\n\n, typed later";
+		expect(textareaValue()).toBe(kept);
+		expect(draftText(loadComposerDraft("test") ?? emptyDraft())).toBe(kept);
 	});
 
 	test.each([true, false])("remount during delivery keeps newer text (accepted: %s)", async (accepted) => {

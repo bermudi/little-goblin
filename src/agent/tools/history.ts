@@ -41,7 +41,7 @@ export function restatementOf(query: string): (text: string) => boolean {
 		const words = wordsOf(text);
 		if (words.length === 0) return false;
 		if (queryAsks && words.join(" ") === queryWords.join(" ")) return true;
-		const mark = Math.max(...["?", "？", "؟"].map((m) => text.lastIndexOf(m)));
+		const mark = text.search(/[?？؟]/);
 		const start = questionStart(words);
 		if (mark === -1 && start === -1) return false;
 		const answerSpace = mark === -1 ? words.slice(start) : wordsOf(text.slice(mark + 1));

@@ -47,8 +47,9 @@ Editing or retrying a chat message also withdraws pending mail drafts
 whose approval cards are in the discarded part of the exchange. An edit
 cannot interrupt a send already in progress. If that send fails definitively
 or asks for another approval, the removed draft becomes cancelled instead of
-returning to Needs you. A successful send stays sent. An unknown outcome
-still requires the operator to check the mailbox before trying again.
+returning to Needs you. A successful send stays sent. After an unknown
+outcome the operator checks before trying again: Sent mail for Gmail, or
+the recipient or mail host for Goblin's own mailbox, which keeps no Sent copy.
 
 ### Send
 

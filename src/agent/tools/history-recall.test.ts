@@ -284,6 +284,7 @@ describe("partial matches keep the limits of a search", () => {
 		["did we order the Bosch dishwasher?", "order the Bosch dishwasher"],
 		["did we order the Bosch dishwasher?", "can you order the Bosch dishwasher?"],
 		[DISHWASHER, "what did we decide about the dishwasher? Miele"],
+		[DISHWASHER, "what did we decide about the dishwasher? Miele?"],
 		[BARE, "what did we decide about the dishwasher: Miele"],
 		[DISHWASHER, "about the dishwasher, what we did decide: Miele"],
 		[DISHWASHER, "we went with Miele, what did we decide about the dishwasher delivery?"],

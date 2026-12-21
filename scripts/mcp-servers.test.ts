@@ -53,6 +53,8 @@ test("matchServers finds any word in a name or description, and never a flag-lik
 	expect(names("WEATHER", "bridge")).toEqual(["weather", "wa-bridge"]);
 	expect(names("description")).toEqual([]);
 	expect(names("calendar")).toEqual([]);
+	const long = servers(config({ bridge: { description: `${"x".repeat(201)} WhatsApp` } }));
+	expect(matchServers(long, ["whatsapp"]).map((server) => server.name)).toEqual(["bridge"]);
 	expect(names("", " ")).toEqual([]);
 });
 

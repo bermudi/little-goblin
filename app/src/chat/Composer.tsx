@@ -13,7 +13,7 @@ import {
 } from "../api.ts";
 import { loadComposerDraft, saveComposerDraft } from "../composerDraft.ts";
 import { nodeOf } from "../domTarget.ts";
-import { draftFromMessages, emptyDraft, isEmptyDraft, joinDrafts, textDraft, uploadState } from './draft.ts';
+import { draftFromMessages, emptyDraft, isEmptyDraft, joinDrafts, textDraft, unsentRemainder, uploadState } from './draft.ts';
 import type { Chip, Draft } from './draft.ts';
 import { ModelPicker } from "../ModelPicker.tsx";
 import { SkillPickerSheet } from "../SkillPickerSheet.tsx";
@@ -143,9 +143,9 @@ export function Composer({
 	// would brick crash recovery over bytes nothing can parse.
 	let draftLoadFailure: string | null = null;
 	const [draft, setDraft] = useState<Draft>(() => {
-		if (firstSend !== null) return emptyDraft();
 		try {
-			return loadComposerDraft(draftScope) ?? emptyDraft();
+			const saved = loadComposerDraft(draftScope) ?? emptyDraft();
+			return firstDraft === null ? saved : unsentRemainder(saved, firstDraft);
 		} catch (e) {
 			draftLoadFailure = `A saved draft couldn't be read (${e instanceof Error ? e.message : String(e)}) — typing here replaces it.`;
 			return emptyDraft();

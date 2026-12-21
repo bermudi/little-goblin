@@ -151,6 +151,10 @@ test("Rule of Two classifications distinguish reads, lookups, actions, and inval
 		read: "none",
 		acts: true,
 	});
+	expect(policyOf("watch").rule({ action: "add", cron: "0 8 * * 1-5", until: "2026-12-31T23:00:00Z" })).toEqual({
+		read: "none",
+		acts: true,
+	});
 	expect(policyOf("watch").rule({ action: "add", pr: { repository: "org/repo", number: 1 } })).toEqual({
 		read: "untrusted",
 		acts: true,

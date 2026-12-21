@@ -160,8 +160,8 @@ export const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
 			if (parsed.data.action === "list") return untrustedRead;
 			if (parsed.data.action === "cancel") return action;
 			if (parsed.data.action === "add") {
-				const details = z.object({ at: z.string().optional() }).passthrough().safeParse(input);
-				return details.success && details.data.at !== undefined ? action : boundedOutsideAction;
+				const details = z.object({ at: z.string().optional(), cron: z.string().optional() }).passthrough().safeParse(input);
+				return details.success && (details.data.at !== undefined || details.data.cron !== undefined) ? action : boundedOutsideAction;
 			}
 			return FAIL_CLOSED;
 		},

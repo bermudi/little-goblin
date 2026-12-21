@@ -21,6 +21,7 @@ import type { Desktops } from "../desktops.ts";
 import type { T3, T3Thread } from "../t3.ts";
 import type { GitHub } from "../github.ts";
 import { makeWatches, type Watches } from "../watches.ts";
+import type { Reminders } from "../reminders.ts";
 import { log, setLogFile, setLogWriter } from "../log.ts";
 import type { MailApproval } from "../mail-approval.ts";
 import { mailboxHash, type MailboxMessage, type MailboxReader } from "../mailbox.ts";
@@ -158,6 +159,7 @@ describe("hosted web_search remains unmounted", () => {
 			t3: fakeT3(() => []).t3,
 			now: () => new Date(0),
 			watches: {} as unknown as Watches,
+			reminders: {} as unknown as Reminders,
 			posts: { add: () => { throw new Error("unused"); } },
 			asks: { open: () => ({ error: "unused" }), listOpen: () => [], close: () => "missing" },
 			github: {} as unknown as GitHub,
@@ -708,6 +710,7 @@ describe("agent tool mount", () => {
 			t3: {} as unknown as T3,
 			now: () => new Date(0),
 			watches: {} as unknown as Watches,
+			reminders: {} as unknown as Reminders,
 			posts: { add: () => { throw new Error("unused"); } },
 			asks: { open: () => ({ error: "unused" }), listOpen: () => [], close: () => "missing" },
 			github: {} as unknown as GitHub,
@@ -906,6 +909,7 @@ describe("computer child mount", () => {
 			t3: {} as unknown as T3,
 			now: () => new Date(0),
 			watches: {} as unknown as Watches,
+			reminders: {} as unknown as Reminders,
 			posts: { add: () => { throw new Error("unused"); } },
 			asks: { open: () => ({ error: "unused" }), listOpen: () => [], close: () => "missing" },
 			github: {} as unknown as GitHub,
@@ -1048,6 +1052,7 @@ describe("public lookup tool mount", () => {
 				t3: {} as unknown as T3,
 				now: () => new Date(0),
 				watches: {} as unknown as Watches,
+			reminders: {} as unknown as Reminders,
 				posts: { add: () => { throw new Error("unused"); } },
 				asks: { open: () => ({ error: "unused" }), listOpen: () => [], close: () => "missing" },
 				github: {} as unknown as GitHub,

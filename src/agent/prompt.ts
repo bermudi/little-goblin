@@ -424,9 +424,14 @@ export function buildSystemPrompt(
 					`  Keep bulk reading out of your own context. Large files, long command or fetch output, transcripts, and questions over many documents go to a child: agent spawn with background: false and a self-contained task (the paths plus your question); keep only its answer. Several spawns in one step run in parallel. A truncated result names its saved file: page it with bash (sed -n) only for a few specific parts, otherwise hand the path to a child.`,
 				]
 			: []),
+		...(has("watch")
+			? [
+					`- ${ref("watch")} sets reminders, one-time or repeating, with no approval. A [system event: Reminder: …] line is one you set, now posted; it is not a message from them. "Snooze" or "done" on it: cancel or reset it with ${ref("watch")}.`,
+				]
+			: []),
 		...(has("program")
 			? [
-					`- ${ref("program")} manages standing orders — create one only when explicitly asked.`,
+					`- ${ref("program")} manages standing orders, for work to do each time — create one only when explicitly asked.`,
 					`  Fresh runs report problems and explicit messages to Rolling. Chat runs reply in their own chat.`,
 				]
 			: []),

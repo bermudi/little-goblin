@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
+import { appAddress } from "../../conversation-address.ts";
 import { openStore } from "../../conversation.ts";
 import { tmpDb } from "../../testkit.ts";
 import { makeWatches } from "../../watches.ts";
+import { makeReminders } from "../../reminders.ts";
 import { watchTool } from "./watch.ts";
 
 const now = () => new Date("2026-12-21T17:00:00.000Z");
@@ -13,6 +15,7 @@ test("a list counts the reminders set in other chats without showing them", asyn
 	const watches = makeWatches(store.db, now);
 	const tool = watchTool({
 		watches,
+		reminders: makeReminders(store.db, watches, now),
 		conversationId: here.id,
 		showThread: async () => null,
 		readPr: async () => { throw new Error("offline"); },
@@ -27,4 +30,67 @@ test("a list counts the reminders set in other chats without showing them", asyn
 	await run({ action: "add", at: "2026-12-22T09:00:00-06:00", reason: "Water the plants" });
 	expect(await run({ action: "list" })).toMatchObject({ watches: [{ reason: "Water the plants" }], set_in_other_chats: 1 });
 	store.close();
+});
+
+function cronRig() {
+	const store = openStore(tmpDb("goblin-watch-cron-"));
+	const app = store.resolve(appAddress("main"), "/tmp");
+	const dm = store.resolve({ kind: "dm", chatId: 15 }, "/tmp");
+	const watches = makeWatches(store.db, now);
+	const reminders = makeReminders(store.db, watches, now);
+	const toolFor = (conversationId: string) => {
+		const tool = watchTool({
+			watches,
+			reminders,
+			conversationId,
+			showThread: async () => null,
+			readPr: async () => { throw new Error("offline"); },
+			now,
+		});
+		return (input: unknown): Promise<unknown> =>
+			(tool as unknown as { execute: (value: unknown) => Promise<unknown> }).execute(input);
+	};
+	return { store, app, dm, watches, reminders, toolFor };
+}
+
+test("a cron add in an app chat sets a repeating reminder that list and cancel cover", async () => {
+	const r = cronRig();
+	const run = r.toolFor(r.app.id);
+	const added = await run({ action: "add", cron: "0 8 * * 1-5", until: "2026-12-31T23:59:00Z", reason: "Take your pills" });
+	const id = (added as { id: number }).id;
+	expect(added).toEqual({ id, target: { kind: "cron", cron: "0 8 * * 1-5", until: "2026-12-31T23:59:00Z" }, nextFire: expect.any(String) });
+	const once = await run({ action: "add", at: "2026-12-22T09:00:00-06:00", reason: "Water the plants" });
+	expect((once as { id: number }).id).not.toBe(id);
+	const listed = (await run({ action: "list" })) as { watches: { id: number; reason: string }[] };
+	expect(listed.watches.map((w) => w.reason)).toEqual(["Take your pills", "Water the plants"]);
+	expect(await run({ action: "cancel", id })).toEqual({ cancelled: id });
+	expect(await run({ action: "cancel", id })).toEqual({ error: "active watch not found in this conversation" });
+	expect(r.reminders.active()).toEqual([]);
+	r.store.close();
+});
+
+test("a Telegram chat is told to use a program for a repeating schedule", async () => {
+	const r = cronRig();
+	const refused = await r.toolFor(r.dm.id)({ action: "add", cron: "0 8 * * *", reason: "Take your pills" });
+	expect(refused).toEqual({ error: "Repeating reminders work in the app only. In this chat, use a program for a repeating schedule." });
+	expect(r.reminders.active()).toEqual([]);
+	r.store.close();
+});
+
+test("a cron add refuses a bad cron, a too frequent one and an end time in the past with plain errors", async () => {
+	const r = cronRig();
+	const run = r.toolFor(r.app.id);
+	expect(await run({ action: "add", cron: "nope", reason: "x" })).toMatchObject({ error: expect.stringContaining("not valid") });
+	expect(await run({ action: "add", cron: "*/5 * * * *", reason: "x" })).toMatchObject({ error: expect.stringContaining("every 15 minutes") });
+	expect(await run({ action: "add", cron: "0 8 * * *", until: "2026-12-01T00:00:00Z", reason: "x" })).toMatchObject({ error: expect.stringContaining("in the past") });
+	expect(r.reminders.active()).toEqual([]);
+	r.store.close();
+});
+
+test("a cron add needs exactly one target and until only goes with cron", async () => {
+	const r = cronRig();
+	const run = r.toolFor(r.app.id);
+	await expect(run({ action: "add", cron: "0 8 * * *", at: "2026-12-22T09:00:00Z", reason: "x" })).rejects.toThrow("exactly one target");
+	await expect(run({ action: "add", at: "2026-12-22T09:00:00Z", until: "2026-12-31T00:00:00Z", reason: "x" })).rejects.toThrow("until only goes with cron");
+	r.store.close();
 });

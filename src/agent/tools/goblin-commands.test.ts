@@ -8,6 +8,7 @@ import { appAddress } from "../../conversation-address.ts";
 import { openStore } from "../../conversation.ts";
 import { openNotes } from "../../notes.ts";
 import type { Watches } from "../../watches.ts";
+import type { Reminders } from "../../reminders.ts";
 import type { T3 } from "../../t3.ts";
 import type { GitHub } from "../../github.ts";
 import type { MailApproval } from "../../mail-approval.ts";
@@ -144,6 +145,7 @@ describe("assembled Goblin commands at the bash boundary", () => {
 				showThread: async () => null,
 			} as unknown as T3,
 			watches: fakeWatches,
+			reminders: {} as unknown as Reminders,
 			posts: {
 				add: (input: { conversationId: string; text: string }) => {
 					received.post = input;

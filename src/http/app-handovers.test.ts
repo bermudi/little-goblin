@@ -4,6 +4,7 @@ import { LITTLE_GOBLIN_BOT_ID } from "../bots.ts";
 import { appAddress } from "../conversation-address.ts";
 import { HANDOVER_OPERATOR_PART, HANDOVER_PART, HANDOVER_WORK_PART, handoverCard } from "../handover-message.ts";
 import { makeWatches } from "../watches.ts";
+import { makeReminders } from "../reminders.ts";
 import { makeWatchObserver } from "../watch-observer.ts";
 import { HeadlessSink, waitUntil } from "../testkit.ts";
 import type { ScriptCall } from "../testkit/turn-script.ts";
@@ -121,7 +122,7 @@ test("scheduled and watch actions are refused after an outside handover enters t
 
 		const seq = store.lastEntry(draft.id, "user")!.seq;
 		const watch = watchTool({
-			watches, conversationId: draft.id, now: () => now,
+			watches, reminders: makeReminders(store.db, watches, () => now), conversationId: draft.id, now: () => now,
 			showThread: async () => null,
 			readPr: async () => { throw new Error("unexpected PR probe"); },
 			handoverRoots: () => handovers!.rootsOf({

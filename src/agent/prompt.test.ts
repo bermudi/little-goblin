@@ -122,6 +122,18 @@ describe("buildSystemPrompt", () => {
 			delete process.env.GOBLIN_HOME;
 		}
 	});
+	test("the watch tool's reminder line is explained, and only when the tool is mounted", () => {
+		const home = useHome("goblin-prompt-reminders-");
+		process.env.GOBLIN_HOME = home;
+		try {
+			const withWatch = buildSystemPrompt(conv, ["bash", "watch", "program"]).text;
+			expect(withWatch).toContain("A [system event: Reminder: …] line is one you set, now posted; it is not a message from them.");
+			expect(withWatch).toContain("manages standing orders, for work to do each time");
+			expect(buildSystemPrompt(conv, ["bash", "program"]).text).not.toContain("Reminder: …");
+		} finally {
+			delete process.env.GOBLIN_HOME;
+		}
+	});
 	test("tools reached only as goblin commands are named as commands, not tools", () => {
 		const home = useHome("goblin-prompt-commands-");
 		process.env.GOBLIN_HOME = home;

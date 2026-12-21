@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { defineTool } from "../../tool.ts";
 import { log } from "../../log.ts";
+import { channelOf } from "../../conversation-address.ts";
+import { ReminderRefusal } from "../../reminders.ts";
+import type { Reminder, Reminders } from "../../reminders.ts";
 import type { PrSnapshot, Watches, WatchTarget } from "../../watches.ts";
 import { threadCursor } from "../../watch-observer.ts";
 import type { T3ShowResult } from "../../t3.ts";
@@ -10,12 +13,15 @@ const schema = z.object({
 	thread: z.string().min(1).optional(),
 	pr: z.object({ repository: z.string().min(1), number: z.number().int().positive() }).strict().optional(),
 	at: z.string().datetime({ offset: true }).optional(),
+	cron: z.string().min(1).max(100).optional(),
+	until: z.string().datetime({ offset: true }).optional(),
 	reason: z.string().min(1).max(500).optional(),
 	id: z.number().int().positive().optional(),
 }).strict().superRefine((input, ctx) => {
 	if (input.action === "add") {
-		const count = Number(input.thread !== undefined) + Number(input.pr !== undefined) + Number(input.at !== undefined);
-		if (count !== 1) ctx.addIssue({ code: "custom", message: "add needs exactly one target: thread, pr, or at" });
+		const count = Number(input.thread !== undefined) + Number(input.pr !== undefined) + Number(input.at !== undefined) + Number(input.cron !== undefined);
+		if (count !== 1) ctx.addIssue({ code: "custom", message: "add needs exactly one target: thread, pr, at, or cron" });
+		if (input.until !== undefined && input.cron === undefined) ctx.addIssue({ code: "custom", path: ["until"], message: "until only goes with cron" });
 		if (input.reason === undefined) ctx.addIssue({ code: "custom", path: ["reason"], message: "add needs a reason" });
 	} else if (input.action === "cancel" && input.id === undefined) {
 		ctx.addIssue({ code: "custom", path: ["id"], message: "cancel needs an id" });
@@ -24,6 +30,7 @@ const schema = z.object({
 
 export interface WatchToolDeps {
 	watches: Watches;
+	reminders: Reminders;
 	conversationId: string;
 	showThread(thread: string, messages: number): Promise<T3ShowResult | null>;
 	readPr(repository: string, number: number): Promise<PrSnapshot>;
@@ -31,21 +38,49 @@ export interface WatchToolDeps {
 	handoverRoots?(): readonly string[];
 }
 
+function reminderItem(reminder: Reminder) {
+	return {
+		id: reminder.id,
+		conversationId: reminder.conversationId,
+		reason: reminder.text,
+		state: reminder.state,
+		createdAt: reminder.createdAt,
+		target: { kind: "cron", cron: reminder.cron, until: reminder.until },
+		nextFire: reminder.nextFire,
+	};
+}
+
 export function watchTool(deps: WatchToolDeps) {
 	return defineTool({
-		description: "Set a one-time reminder, or wake this conversation once when something outside changes. One-time reminders live here and need no approval; repeating ones are programs. Asked what is scheduled or which reminders exist, list both. Targets: a T3 Code thread (when its current run ends, it waits for input, or it is gone), a GitHub PR (when it merges or closes, or its checks finish with a different result), or a time. Each watch fires once, then ends; add another to keep following. The wake arrives as a [watch #id fired] message with your reason and what changed. Read the details yourself (t3 thread show, gh pr view). Actions — add {thread | pr {repository, number} | at, reason}; list {}; cancel {id}.",
+		description: "Reminders, one-time or repeating, live here and need no approval. Anything that must look something up or do work each time is a program. Asked what is scheduled or which reminders exist, list both. Targets: a T3 Code thread (when its current run ends, it waits for input, or it is gone), a GitHub PR (when it merges or closes, or its checks finish with a different result), a time, or cron (app chats only: every time it matches, Goblin posts reason as the reminder with no model turn, so reason is the exact text the operator reads; cron is 5 fields in server local time, at most every 15 minutes; optional until is an end time). A cron reminder only posts its text. Other watches fire once, then end; the wake arrives as a [watch #id fired] message with your reason and what changed. Read the details yourself (t3 thread show, gh pr view). Actions — add {thread | pr {repository, number} | at | cron [until], reason}; list {}; cancel {id}.",
 		input: schema,
 		execute: async (input) => {
 			const parsed = schema.parse(input);
 			if (parsed.action === "list") {
 				const watches = deps.watches.forConversation(deps.conversationId);
-				const elsewhere = deps.watches.active().length - watches.length;
-				return { watches, ...(elsewhere > 0 ? { set_in_other_chats: elsewhere } : {}) };
+				const reminders = deps.reminders.forConversation(deps.conversationId);
+				const elsewhere = deps.watches.active().length + deps.reminders.active().length - watches.length - reminders.length;
+				const listed = [...watches, ...reminders.map(reminderItem)].sort((a, b) => a.id - b.id);
+				return { watches: listed, ...(elsewhere > 0 ? { set_in_other_chats: elsewhere } : {}) };
 			}
 			if (parsed.action === "cancel") {
 				// oxlint-disable-next-line typescript/no-non-null-assertion -- the schema superRefine rejects a cancel without an id at parse time above
-				const cancelled = deps.watches.cancel(parsed.id!, deps.conversationId);
-				return cancelled ? { cancelled: parsed.id } : { error: "active watch not found in this conversation" };
+				const id = parsed.id!;
+				const cancelled = deps.watches.cancel(id, deps.conversationId) || deps.reminders.cancel(id, deps.conversationId);
+				return cancelled ? { cancelled: id } : { error: "active watch not found in this conversation" };
+			}
+			if (parsed.cron !== undefined) {
+				if (channelOf(deps.conversationId) !== "app") {
+					return { error: "Repeating reminders work in the app only. In this chat, use a program for a repeating schedule." };
+				}
+				try {
+					// oxlint-disable-next-line typescript/no-non-null-assertion -- the schema superRefine rejects an add without a reason at parse time above
+					const reminder = deps.reminders.add({ conversationId: deps.conversationId, cron: parsed.cron, text: parsed.reason!, until: parsed.until ?? null });
+					return { id: reminder.id, target: { kind: "cron", cron: reminder.cron, until: reminder.until }, nextFire: reminder.nextFire };
+				} catch (err) {
+					if (err instanceof ReminderRefusal) return { error: err.message };
+					throw err;
+				}
 			}
 			let target: WatchTarget;
 			let baseline: unknown;

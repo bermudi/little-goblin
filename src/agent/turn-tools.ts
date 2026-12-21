@@ -45,6 +45,7 @@ import { publicLookupTool, type PublicLookupDeps } from "./tools/public-lookup.t
 import { requestSecretTool } from "./tools/request-secret.ts";
 import { frozenToolsFor } from "./frozen-tools.ts";
 import type { T3 } from "../t3.ts";
+import type { Reminders } from "../reminders.ts";
 import type { Watches } from "../watches.ts";
 import type { Posts } from "../posts.ts";
 import type { Asks } from "../asks.ts";
@@ -95,6 +96,7 @@ export interface TurnToolsDeps {
 	desktops: Desktops | null;
 	t3: T3;
 	watches: Watches;
+	reminders: Reminders;
 	posts: Pick<Posts, "add">;
 	asks: Pick<Asks, "open" | "listOpen" | "close">;
 	taskSecrets?: Pick<TaskSecrets, "open">;
@@ -188,6 +190,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 		const tools = makeTools({
 			watch: {
 				watches: deps.watches,
+				reminders: deps.reminders,
 				conversationId: conv.id,
 				showThread: (thread, messages) => deps.t3.showThread(thread, messages),
 				readPr: (repository, number) => deps.github.readPr(repository, number),

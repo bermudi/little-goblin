@@ -18,6 +18,7 @@ import { sdkScript } from "./testkit/turn-script-sdk.ts";
 import type { ScriptCall, ScriptedModel } from "./testkit/turn-script.ts";
 import type { TurnSink } from "./turn/sink.ts";
 import type { Watches } from "./watches.ts";
+import type { Reminders } from "./reminders.ts";
 import type { DevelopmentInput } from "./wake-store.ts";
 import type { ProgramApproval } from "./program-approval.ts";
 
@@ -102,6 +103,7 @@ function createFlowRig() {
 		delegateDeps: () => undefined,
 		t3,
 		watches: {} as unknown as Watches,
+		reminders: {} as unknown as Reminders,
 		posts: { add: () => { throw new Error("unused"); } },
 		asks: { open: () => ({ error: "unused" }), listOpen: () => [], close: () => "missing" },
 		github: {} as unknown as GitHub,

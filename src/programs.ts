@@ -574,6 +574,36 @@ export function openPrograms(dbPath: string): ProgramsStore {
 		return rowToProgram(qGet.get(id));
 	});
 
+	const markRan = db.transaction((id: number, now: Date): void => {
+		// The program row is the source of truth for cron — read it fresh
+		// so an edit that landed between fire and mark still advances on
+		// the *current* expression. Hook-only programs stamp last_run and
+		// keep their null next_run.
+		const row = qGet.get(id);
+		if (row === null) return;
+		const program = rowToProgram(row);
+		const next =
+			program.cron === null ? program.nextRun : nextFire(program.cron, now).toISOString();
+		qMark.run(now.toISOString(), next, id);
+	});
+	const advancePastDue = db.transaction((id: number, now: Date): string | null => {
+		const row = qGet.get(id);
+		if (row === null) return null;
+		const program = rowToProgram(row);
+		if (program.cron === null) return null;
+		const next = nextFire(program.cron, now).toISOString();
+		qAdvance.run(next, id);
+		return next;
+	});
+	const setHook = db.transaction((id: number, hash: string | null): Program | null => {
+		const row = qGet.get(id);
+		if (row === null) return null;
+		const program = rowToProgram(row);
+		requireTrigger(program.cron, hash, program.mailFilter);
+		qHook.run(hash, id);
+		return rowToProgram(qGet.get(id));
+	});
+
 	// The one create path — fixtures, the proposal store's activation,
 	// and any trusted caller all land here so the same validation
 	// holds; the model-facing tool no longer reaches it directly.
@@ -663,25 +693,10 @@ export function openPrograms(dbPath: string): ProgramsStore {
 			return decodeScan(qDue.all(now.toISOString()), "due");
 		},
 		markRan(id, now) {
-			// The program row is the source of truth for cron — read it fresh
-			// so an edit that landed between fire and mark still advances on
-			// the *current* expression. Hook-only programs stamp last_run and
-			// keep their null next_run.
-			const row = qGet.get(id);
-			if (row === null) return;
-			const program = rowToProgram(row);
-			const next =
-				program.cron === null ? program.nextRun : nextFire(program.cron, now).toISOString();
-			qMark.run(now.toISOString(), next, id);
+			markRan.immediate(id, now);
 		},
 		advancePastDue(id, now) {
-			const row = qGet.get(id);
-			if (row === null) return null;
-			const program = rowToProgram(row);
-			if (program.cron === null) return null;
-			const next = nextFire(program.cron, now).toISOString();
-			qAdvance.run(next, id);
-			return next;
+			return advancePastDue.immediate(id, now);
 		},
 		markFired(id, now) {
 			qFired.run(now.toISOString(), id);
@@ -690,12 +705,7 @@ export function openPrograms(dbPath: string): ProgramsStore {
 			qSkipped.run(at.toISOString(), reason, id);
 		},
 		setHook(id, hash) {
-			const row = qGet.get(id);
-			if (row === null) return null;
-			const program = rowToProgram(row);
-			requireTrigger(program.cron, hash, program.mailFilter);
-			qHook.run(hash, id);
-			return rowToProgram(qGet.get(id));
+			return setHook.immediate(id, hash);
 		},
 		setMailFilter(id, filter) {
 			return setMailFilter.immediate(id, filter);

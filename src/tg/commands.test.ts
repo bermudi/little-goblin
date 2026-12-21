@@ -687,6 +687,33 @@ describe("memory commands", () => {
 		}
 	});
 
+	for (const [status, expected] of [
+		[401, ["HTTP 401", "retrying won't help"]],
+		[503, ["try again later"]],
+	] as const) {
+		test(`/forget <query> says what a ${status} from memory means`, async () => {
+			const { store, conv, sent, deps } = setupMemory();
+			const server = Bun.serve({
+				hostname: "127.0.0.1",
+				port: 0,
+				fetch: () => new Response("no", { status }),
+			});
+			try {
+				deps.memory = {
+					...deps.memory!,
+					client: new HindsightClient({ baseUrl: `http://127.0.0.1:${server.port}`, bankId: "g" }),
+				};
+				expect(handleCommand(deps, conv, "/forget lighthouse")).toBe(true);
+				await waitFor(sent, 1);
+				for (const part of expected) expect(sent[0]).toContain(part);
+				if (status === 401) expect(sent[0]).not.toContain("try again later");
+			} finally {
+				await server.stop(true);
+				store.close();
+			}
+		});
+	}
+
 	test("/forget delete <n> resolves the cached listing and deletes that document", async () => {
 		const { store, conv, sent, deps } = setupMemory();
 		const deleted: string[] = [];

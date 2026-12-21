@@ -148,6 +148,20 @@ describe("diagnostic boundary and phases", () => {
 		expect(JSON.stringify(report)).not.toContain(secret);
 		expect(existsSync(join(f.home, "state"))).toBe(false);
 	});
+	test("a missing auth.jsonl passes when the config references no auth, and fails when it does", async () => {
+		const f = fixture();
+		rmSync(join(f.home, "auth.jsonl"));
+		const needs = finding(await runHealth(f.options), "auth.metadata");
+		expect(needs.status).toBe("fail");
+		expect(needs.detail).toContain("1 referenced auth records missing");
+		writeFileSync(
+			join(f.home, "goblin.json5"),
+			JSON.stringify({ ...f.config, telegram: { enabled: false } }),
+		);
+		const none = finding(await runHealth(f.options), "auth.metadata");
+		expect(none.status).toBe("pass");
+		expect(none.detail).toContain("No auth.jsonl");
+	});
 	test("installed missing prerequisites fail without blocking unrelated checks or scaffolding", async () => {
 		const f = fixture();
 		const report = await runHealth({ ...f.options, phase: "installed" });

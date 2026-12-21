@@ -32,7 +32,7 @@ export function buildMemoryClient(
 	return new HindsightClient({
 		baseUrl: cfg.baseUrl,
 		bankId: cfg.bankId,
-		...(authName ? { auth: () => auth.resolve(authName) } : {}),
+		...(authName ? { auth: () => auth.resolve(authName), authRecord: authName } : {}),
 	});
 }
 
@@ -44,7 +44,7 @@ export function buildDestinationClient(
 	return new HindsightClient({
 		baseUrl: destination.baseUrl,
 		bankId: destination.bankId,
-		...(authName !== null ? { auth: () => auth.resolve(authName) } : {}),
+		...(authName !== null ? { auth: () => auth.resolve(authName), authRecord: authName } : {}),
 	});
 }
 

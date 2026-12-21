@@ -1709,6 +1709,19 @@ describe("idle sweep vs in-flight lane op", () => {
 	});
 });
 
+describe("desktops shutdown", () => {
+	test("close() releases the store handle", () => {
+		const store = openDesktops(tmpdb());
+		const desktops = makeDesktops({
+			podman: fakeEngine().podman,
+			store,
+			config: () => ({ ...desktopsConfigSchema.parse({}), image: IMAGE }),
+		});
+		desktops.close();
+		expect(() => store.list()).toThrow();
+	});
+});
+
 describe("fail-closed desktop network", () => {
 	// Row intent on + container attached — setNetwork(false) must run
 	// its own verifies.

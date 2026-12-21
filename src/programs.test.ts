@@ -649,6 +649,41 @@ describe("mail trigger", () => {
 		expect(s.get(p.id)!.mailRevision).toBe(2);
 	});
 
+	for (const op of ["markRan", "advancePastDue"] as const) {
+		test(`${op} reserves the writer before it reads the row`, () => {
+			const path = tmpDb("goblin-programs-");
+			const a = openPrograms(path);
+			const b = openPrograms(path);
+			const p = a.create({ name: "w", charter: "c", cron: "0 9 * * *", address: ADDRESS }, NOW);
+			let intruder: unknown = null;
+			const intrude = (): void => {
+				if (intruder !== null) return;
+				try {
+					b.update(p.id, { cron: "0 5 * * *" });
+				} catch (err) {
+					intruder = err;
+				}
+			};
+			const now = new (class extends Date {
+				override getTime(): number {
+					intrude();
+					return super.getTime();
+				}
+				override valueOf(): number {
+					intrude();
+					return super.valueOf();
+				}
+				override toISOString(): string {
+					intrude();
+					return super.toISOString();
+				}
+			})(NOW);
+			a[op](p.id, now);
+			expect(String(intruder)).toMatch(/locked|busy/i);
+			expect(a.get(p.id)!.cron).toBe("0 9 * * *");
+		});
+	}
+
 	test("a second connection cannot change the filter between an edit's read and write", () => {
 		const path = tmpDb("goblin-programs-");
 		const a = openPrograms(path);

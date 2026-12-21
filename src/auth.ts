@@ -144,7 +144,7 @@ export function loadAuthFile(file: string): WritableAuthStore {
 		if (rec.value.startsWith("!") && invokesPassCliDirectly(rec.value.slice(1))) {
 			poisoned.add(rec.name);
 			log.error(
-				"auth.jsonl: secret invokes pass-cli directly — it would run as the owner session; route it through pass-keys (DESIGN.md: Proton Pass)",
+				"auth.jsonl: secret invokes pass-cli directly — it would run as the owner session; route it through pass-keys (design/auth.md: Proton Pass)",
 				undefined,
 				{ name: rec.name, line: rec.line },
 			);
@@ -188,13 +188,14 @@ function makeStore(entries: Map<string, string>, poisoned: Set<string>): Writabl
 			if (cached !== undefined) return cached;
 			const value = entries.get(name);
 			if (value === undefined) {
-				return Promise.reject(new Error(`auth.jsonl: no secret named "${name}"`));
+				return Promise.reject(new AuthRecordError("missing", `auth.jsonl: no secret named "${name}"`));
 			}
 			// Poisoned records reject without ever spawning their command.
 			const resolved = poisoned.has(name)
 				? Promise.reject(
-						new Error(
-							`auth.jsonl: "${name}" invokes pass-cli directly — that runs as the owner session; route it through pass-keys (DESIGN.md: Proton Pass)`,
+						new AuthRecordError(
+							"poisoned",
+							`auth.jsonl: "${name}" invokes pass-cli directly — that runs as the owner session; route it through pass-keys (design/auth.md: Proton Pass)`,
 						),
 					)
 				: value.startsWith("!")
@@ -205,6 +206,25 @@ function makeStore(entries: Map<string, string>, poisoned: Set<string>): Writabl
 			return resolved;
 		},
 	};
+}
+
+export type AuthFailureReason =
+	| "missing"
+	| "poisoned"
+	| "spawn"
+	| "timeout"
+	| "oversized"
+	| "exit"
+	| "no-output";
+
+export class AuthRecordError extends Error {
+	constructor(
+		readonly reason: AuthFailureReason,
+		message: string,
+	) {
+		super(message);
+		this.name = "AuthRecordError";
+	}
 }
 
 const RESOLVE_TIMEOUT_MS = 15_000;
@@ -219,7 +239,8 @@ async function resolveCommand(argv: string[], name: string, snapshot = false): P
 	try {
 		proc = spawnProc(argv);
 	} catch (err) {
-		throw new Error(
+		throw new AuthRecordError(
+			"spawn",
 			`auth.jsonl: command for "${name}" failed to spawn — ${errorMessage(err)}`,
 		);
 	}
@@ -228,22 +249,22 @@ async function resolveCommand(argv: string[], name: string, snapshot = false): P
 		maxOutput: MAX_OUTPUT,
 	});
 	if (result.timedOut) {
-		throw new Error(`auth.jsonl: command for "${name}" timed out after ${RESOLVE_TIMEOUT_MS}ms`);
+		throw new AuthRecordError("timeout", `auth.jsonl: command for "${name}" timed out after ${RESOLVE_TIMEOUT_MS}ms`);
 	}
 	if (result.truncated) {
 		// Cut or capped output may be an incomplete credential — refuse
 		// rather than fail downstream confusingly.
-		throw new Error(`auth.jsonl: command for "${name}" produced oversized or cut-off output`);
+		throw new AuthRecordError("oversized", `auth.jsonl: command for "${name}" produced oversized or cut-off output`);
 	}
 	if (result.exitCode !== 0) {
 		// stderr stays out of the error — a failing credential command can
 		// echo the secret it was fed, and errors travel to logs and the
 		// model context.
-		throw new Error(`auth.jsonl: command for "${name}" exited ${result.exitCode}`);
+		throw new AuthRecordError("exit", `auth.jsonl: command for "${name}" exited ${result.exitCode}`);
 	}
 	const out = snapshot ? result.stdout.replace(/\r?\n$/, "") : result.stdout.trim();
 	if (out === "") {
-		throw new Error(`auth.jsonl: command for "${name}" produced no output`);
+		throw new AuthRecordError("no-output", `auth.jsonl: command for "${name}" produced no output`);
 	}
 	if (snapshot && /[\r\n\0]/.test(out)) throw new Error("mailbox key must be one line");
 	return out;

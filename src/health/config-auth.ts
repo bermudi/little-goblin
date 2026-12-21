@@ -7,6 +7,7 @@ import { cacheContractFor, cacheContractFresh } from '../agent/cache-contracts.t
 import type { CacheContract } from '../agent/cache-contracts.ts';
 import { authReferences, EXAMPLE_OPERATOR_ID, parseConfigValue } from "../config.ts";
 import type { Config } from '../config-schema.ts';
+import { isErrno } from "../errno.ts";
 import { failure, ProbeError, readBounded, result } from './shared.ts';
 import type { HealthResult } from './shared.ts';
 
@@ -145,7 +146,15 @@ export function authCheck(
 		profiles = new Map<string, Set<string>>(),
 		names = new Set<string>();
 	try {
-		const raw = readBounded(join(home, "auth.jsonl"));
+		let absent = false;
+		let raw: { text: string; mode: number };
+		try {
+			raw = readBounded(join(home, "auth.jsonl"));
+		} catch (error) {
+			if (!isErrno(error) || error.code !== "ENOENT") throw error;
+			absent = true;
+			raw = { text: "", mode: 0o600 };
+		}
 		if ((raw.mode & 0o077) !== 0) throw new ProbeError("insecure-mode:clear-group-world-bits");
 		let records: AuthRecord[];
 		try {
@@ -205,7 +214,9 @@ export function authCheck(
 					missing ? "fail" : "pass",
 					missing
 						? `${missing} referenced auth records missing; no resolution attempted`
-						: `Secure mode, record shapes and all-record poison lint valid; ${records.length} records inspected`,
+						: absent
+							? "No auth.jsonl, and the config references no auth records"
+							: `Secure mode, record shapes and all-record poison lint valid; ${records.length} records inspected`,
 					start,
 				),
 				result(

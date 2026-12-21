@@ -144,7 +144,7 @@ export function loadAuthFile(file: string): WritableAuthStore {
 		if (rec.value.startsWith("!") && invokesPassCliDirectly(rec.value.slice(1))) {
 			poisoned.add(rec.name);
 			log.error(
-				"auth.jsonl: secret invokes pass-cli directly — it would run as the owner session; route it through pass-keys (DESIGN.md: Proton Pass)",
+				"auth.jsonl: secret invokes pass-cli directly — it would run as the owner session; route it through pass-keys (design/auth.md: Proton Pass)",
 				undefined,
 				{ name: rec.name, line: rec.line },
 			);
@@ -195,7 +195,7 @@ function makeStore(entries: Map<string, string>, poisoned: Set<string>): Writabl
 				? Promise.reject(
 						new AuthRecordError(
 							"poisoned",
-							`auth.jsonl: "${name}" invokes pass-cli directly — that runs as the owner session; route it through pass-keys (DESIGN.md: Proton Pass)`,
+							`auth.jsonl: "${name}" invokes pass-cli directly — that runs as the owner session; route it through pass-keys (design/auth.md: Proton Pass)`,
 						),
 					)
 				: value.startsWith("!")

@@ -28,6 +28,7 @@ export function fakeApi(
 	const calls: RecordedCall[] = [];
 	const texts: string[] = [];
 	let seq = 0;
+	const textIndexById = new Map<number, number>();
 	const nextId = () => ++seq;
 	const target = new Map<string, Handler>(Object.entries(opts.handlers ?? {}));
 	const defaultReply = (method: string, args: unknown[]): unknown => {
@@ -39,11 +40,13 @@ export function fakeApi(
 						? args[1]
 						: String((args[1] as { markdown?: string })?.markdown ?? ""),
 				);
-				return { message_id: nextId() };
+				const id = nextId();
+				textIndexById.set(id, texts.length - 1);
+				return { message_id: id };
 			case "editMessageText": {
 				const id = args[1];
-				if (typeof id === "number" && id - 1 < texts.length && typeof args[2] === "string")
-					texts[id - 1] = args[2];
+				const at = typeof id === "number" ? textIndexById.get(id) : undefined;
+				if (at !== undefined && typeof args[2] === "string") texts[at] = args[2];
 				return { message_id: id };
 			}
 			case "sendVoice":

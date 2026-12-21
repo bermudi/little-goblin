@@ -382,7 +382,13 @@ export function handleCommand(deps: CommandDeps, conv: Conversation, text: strin
 				} catch (err) {
 					if (err instanceof HindsightError) {
 						log.warn("forget search failed", { conversation: conv.id, kind: err.kind });
-						reply(deps, conv, "memory unavailable — try again later");
+						reply(
+							deps,
+							conv,
+							err.retryable
+								? "memory unavailable — try again later"
+								: `memory failed: ${err.message} — retrying won't help; check memory's key, address and log`,
+						);
 						return;
 					}
 					log.error("forget search failed", err, { conversation: conv.id });

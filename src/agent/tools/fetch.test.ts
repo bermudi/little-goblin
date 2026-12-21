@@ -210,6 +210,14 @@ describe("fetch tool — local", () => {
 		expect(readFileSync(file, "utf8")).toContain("line 200 ");
 	});
 
+	test("the truncation footer counts the characters in the saved file", async () => {
+		const long = Array.from({ length: 400 }, (_, i) => `line ${i} ${"x".repeat(40)}`).join("\n");
+		const base = serve(() => new Response(long, { headers: { "content-type": "text/plain" } }));
+		const out = (await exec(fetchTool(depsWith(undefined)), { url: `${base}/big` })) as string;
+		const match = /full text \((\d+) chars\) saved to: (\S+)/.exec(out);
+		expect(Number(match?.[1])).toBe(readFileSync(match?.[2] ?? "", "utf8").length);
+	});
+
 	test("a failed webcache write still returns the window — the footer reports the lost save", async () => {
 		mkdirSync(join(home, "state"), { recursive: true });
 		writeFileSync(join(home, "state", "webcache"), "x");

@@ -8935,6 +8935,9 @@ button.link:hover {
 		align-items: stretch;
 		gap: 0.5rem;
 	}
+	.settings .row.col .rstack {
+		flex-basis: auto;
+	}
 	.settings .row:has(> .switch) {
 		flex-direction: row;
 		align-items: center;

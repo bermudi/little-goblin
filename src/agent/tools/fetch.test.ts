@@ -489,6 +489,33 @@ describe("fetch tool — thin results fall through", () => {
 		}
 	});
 
+	test("a slow jina reader that returns no text falls through to the next provider", async () => {
+		const restoreJina = routeVendor("r.jina.ai", () => Response.json({ code: 200, data: { title: "", content: "" } }));
+		const slow = globalThis.fetch;
+		globalThis.fetch = Object.assign(
+			async (input: string | URL | Request, init?: RequestInit) => {
+				if (new URL(input instanceof Request ? input.url : input.toString()).host === "r.jina.ai") {
+					await Bun.sleep(300);
+				}
+				return slow(input, init);
+			},
+			{ preconnect: slow.preconnect },
+		);
+		const restoreParallel = routeVendor("api.parallel.ai", () =>
+			Response.json({ results: [{ title: "Rendered", full_content: "Real article body. ".repeat(30) }], errors: [] }),
+		);
+		try {
+			const tool = fetchTool(depsWith([{ kind: "jina" }, { kind: "parallel", auth: "parallel" }]));
+			const out = (await exec(tool, { url: "https://news.example/story" })) as string;
+			expect(out).toContain("Real article body.");
+			expect(out).toContain("(extracted via parallel — jina: almost no text (0 chars))");
+		} finally {
+			restoreParallel();
+			globalThis.fetch = slow;
+			restoreJina();
+		}
+	});
+
 	test("thin everywhere: empty-extraction names each provider and says browser access is unavailable", async () => {
 		const page = serve(() => new Response(SHELL_HTML, { headers: { "content-type": "text/html" } }));
 		const restore = routeVendor("api.parallel.ai", () =>

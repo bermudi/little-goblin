@@ -91,16 +91,20 @@ export function reminderNotice(text: string, scheduledFor: Date, now: Date): str
 }
 
 export function checkSchedule(cron: string, until: string | null, now: Date): { first: Date } {
-	const fires: Date[] = [];
+	let first: Date;
+	let tooOften = false;
 	try {
-		for (let at = now; fires.length < GAPS_CHECKED; fires.push(at)) at = nextFire(cron, at);
+		first = nextFire(cron, now);
+		for (let i = 1, at = first; i < GAPS_CHECKED; i++) {
+			const next = nextFire(cron, at);
+			if (next.getTime() - at.getTime() < MIN_GAP_MS) tooOften = true;
+			at = next;
+		}
 	} catch (err) {
 		const detail = err instanceof Error ? err.message : String(err);
 		throw new ReminderRefusal(`That schedule is not valid: ${detail}. Use five fields: minute hour day month weekday.`);
 	}
-	// oxlint-disable-next-line typescript/no-non-null-assertion -- the loop above filled GAPS_CHECKED fires or threw
-	const first = fires[0]!;
-	if (fires.some((at, i) => i > 0 && at.getTime() - fires[i - 1]!.getTime() < MIN_GAP_MS)) {
+	if (tooOften) {
 		throw new ReminderRefusal("That repeats more often than every 15 minutes. Pick a slower schedule, or use a program for frequent work.");
 	}
 	if (until !== null) {

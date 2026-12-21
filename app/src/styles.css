@@ -749,6 +749,12 @@ p code,
 	flex: none;
 	color: var(--app-fg-subtle);
 }
+.title-label {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
 .title-menu {
 	z-index: 80;
 	min-width: 10rem;
@@ -1253,6 +1259,12 @@ header h1 {
 .header-action:hover {
 	background: var(--app-hover);
 	color: var(--app-fg);
+}
+.header-action.bot-page-link {
+	width: auto;
+	padding: 0 0.5rem;
+	font-size: 12px;
+	white-space: nowrap;
 }
 .nav-toggle {
 	display: none;

@@ -1480,7 +1480,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 								}}
 							>
 								<MenuTrigger className={`header-title title-trigger${page === "chat" ? " main-title" : ""}`}>
-									{currentMainBot?.name ?? rowLabel(currentConv)}
+									<span className="title-label">{currentMainBot?.name ?? rowLabel(currentConv)}</span>
 									<ChevronDownGlyph />
 								</MenuTrigger>
 								<MenuContent className="title-menu">
@@ -1526,9 +1526,6 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							↑ {flatTitle(parentConv.title) ?? "parent conversation"}
 						</a>
 					)}
-					{(page === "rolling" || page === "chat") && (
-						<button type="button" className="header-action bot-page-link" onClick={() => void openPanelProfile()}>Bot page</button>
-					)}
 					{page === "window" && <span className="header-title">Context window</span>}
 					{page === "archive" && <span className="header-title">Archive</span>}
 									{page === "rolling" && <span className="header-title main-title">Little Goblin</span>}
@@ -1539,6 +1536,9 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 						<span className="header-title">{PAGES.find((p) => p.key === page)?.label}</span>
 					)}
 					<div className="header-tools">
+					{(page === "rolling" || page === "chat") && (
+						<button type="button" className="header-action bot-page-link" onClick={() => void openPanelProfile()}>Bot page</button>
+					)}
 					{chatTools && (
 						<Menu onAction={(value) => {
 							if (chatToolsId === null) return;

@@ -140,7 +140,12 @@ export function cacheContracts(config: Config | undefined, home: string): Health
 export function authCheck(
 	home: string,
 	config?: Config,
-): { findings: HealthResult[]; profiles: Map<string, Set<string>>; names: Set<string> } {
+): {
+	findings: HealthResult[];
+	profiles: Map<string, Set<string>>;
+	names: Set<string>;
+	blocked: boolean;
+} {
 	const start = performance.now(),
 		scope = `caller-home:${home}`,
 		profiles = new Map<string, Set<string>>(),
@@ -203,6 +208,7 @@ export function authCheck(
 		return {
 			profiles,
 			names,
+			blocked: false,
 			findings: [
 				result(
 					"auth.metadata",
@@ -230,6 +236,7 @@ export function authCheck(
 		return {
 			profiles,
 			names,
+			blocked: true,
 			findings: [
 				failure("auth.metadata", scope, error, start, "Inspect auth.jsonl"),
 				result("auth.coverage", scope, "skip", "Blocked by auth.metadata; no auth values resolved"),

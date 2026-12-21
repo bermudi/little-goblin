@@ -609,6 +609,14 @@ describe("pass-keys status source contract (fixtures, not a live wallet)", () =>
 		expect(finding(report, "keys.snapshots").detail).toContain("9 referenced pass-keys profiles");
 		expect(existsSync(calls)).toBe(false);
 	});
+	test("a failed auth check names itself as the reason snapshots were skipped", async () => {
+		const f = fixture();
+		writeFileSync(join(f.home, "auth.jsonl"), "{not json", { mode: 0o600 });
+		const report = await runHealth(f.options);
+		expect(finding(report, "auth.metadata").status).toBe("fail");
+		expect(finding(report, "keys.snapshots").status).toBe("skip");
+		expect(finding(report, "keys.snapshots").detail).toContain("Blocked by auth.metadata");
+	});
 	test("a required digit-leading vault key is inspected, not treated as an arbitrary command", async () => {
 		const f = fixture();
 		writeFileSync(

@@ -35,7 +35,17 @@ export async function snapshots(
 	profiles: Map<string, Set<string>>,
 	phase: HealthReport["phase"],
 	probe: ProbeContext = {},
+	authBlocked = false,
 ): Promise<HealthResult[]> {
+	if (authBlocked)
+		return [
+			result(
+				"keys.snapshots",
+				"caller-home",
+				"skip",
+				"Blocked by auth.metadata; which pass-keys profiles are referenced is unknown",
+			),
+		];
 	if (profiles.size > MAX_PROFILES)
 		return [
 			result(

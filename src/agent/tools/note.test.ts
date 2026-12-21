@@ -38,7 +38,7 @@ describe("note tool input schema", () => {
 		expect(wire.type).toBe("object");
 		expect(wire.properties?.action).toEqual({
 			type: "string",
-			enum: ["list", "read", "create", "append", "replace", "replace_range"],
+			enum: ["list", "read", "create", "append", "replace", "replace_range", "archive", "restore"],
 		});
 		expect(noteInputSchema.safeParse({}).success).toBe(false);
 		expect(noteInputSchema.safeParse({ action: "read" }).success).toBe(false);
@@ -57,6 +57,21 @@ describe("note tool input schema", () => {
 });
 
 describe("note tool actions", () => {
+	test("archive puts a note away with its text, and restore brings it back", async () => {
+		const { tool, deps } = setup();
+		const { id } = deps.notes.create({ title: "Shopping", body: "- milk" });
+		const titles = async (input: object) =>
+			((await exec(tool, { action: "list", ...input })) as { notes: { title: string }[] }).notes.map(({ title }) => title);
+		expect(await exec(tool, { action: "archive", id })).toMatchObject({ archived: true, note: { id } });
+		expect(await titles({})).toEqual([]);
+		expect(await titles({ archived: true })).toEqual(["Shopping"]);
+		expect(await exec(tool, { action: "append", id, text: "- eggs" })).toEqual({ error: "note is archived" });
+		expect(await exec(tool, { action: "archive", id })).toMatchObject({ archived: true });
+		expect(await exec(tool, { action: "restore", id })).toMatchObject({ archived: false });
+		expect(deps.notes.get(id)?.body).toBe("- milk");
+		expect(await titles({})).toEqual(["Shopping"]);
+	});
+
 	test("partial note writes retain the prior revision's trust", async () => {
 		const { deps, store } = setup();
 		const sources = openSources(store.db);
@@ -431,6 +446,9 @@ describe("note tool access by bot", () => {
 			});
 			expect(await exec(goblinTool, { action: "append", id: other.id, text: "x", what: "Added x", reason: "Test" }))
 				.toEqual({ error: `note ${other.id} belongs to Desk; this chat can read it but not edit it` });
+			expect(await exec(goblinTool, { action: "archive", id: other.id }))
+				.toEqual({ error: `note ${other.id} belongs to Desk; this chat can read it but not edit it` });
+			expect(notes.get(other.id)?.archivedAt).toBeNull();
 			expect(await exec(goblinTool, { action: "append", id: local.id, text: "Dune", what: "Added a book", reason: "Asked" }))
 				.toMatchObject({ note: { rev: 2 } });
 

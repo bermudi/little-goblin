@@ -134,7 +134,7 @@ describe("assembled Goblin commands at the bash boundary", () => {
 					received.mail = input;
 					return { queued: 1, status: "awaiting approval" };
 				},
-			} as unknown as Pick<MailApproval, "requestDraft" | "withdrawDraft">,
+			} as unknown as Pick<MailApproval, "requestDraft" | "withdrawDraft" | "waitingDrafts">,
 			programApproval: {
 				requestApproval: async () => {},
 			} as Pick<ProgramApproval, "requestApproval">,

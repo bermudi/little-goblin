@@ -88,8 +88,8 @@ export interface TurnToolsDeps {
 	): DelegateToolDeps | undefined;
 	// Only the approval gate's request closure — the send credential
 	// lives behind the taps.
-	mail: Pick<MailApproval, "requestDraft" | "withdrawDraft">;
-	mailbox?: Omit<MailboxToolDeps, "conversationId" | "requestDraft" | "withdrawDraft" | "handoverRoots">;
+	mail: Pick<MailApproval, "requestDraft" | "withdrawDraft" | "waitingDrafts">;
+	mailbox?: Omit<MailboxToolDeps, "conversationId" | "requestDraft" | "withdrawDraft" | "waitingDrafts" | "handoverRoots">;
 	programApproval: Pick<ProgramApproval, "requestApproval">;
 	visionDepsFor(conv: Conversation): VisionToolDeps | undefined;
 	sandboxes: Sandboxes;
@@ -309,12 +309,13 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 								return mail.requestDraft(input, { target: targetOf(conv) });
 							},
 							withdrawDraft: (id) => mail.withdrawDraft(id, "gmail", { target: targetOf(conv) }),
+							waitingDrafts: () => mail.waitingDrafts("gmail", { target: targetOf(conv) }),
 						}
 					: undefined,
 			mailbox: channel === "app" && conv.persona === "personal" && conv.agentType === null &&
 				deps.mailbox !== undefined &&
 				(frozen.mailbox === "kept" || (frozen.mailbox === "open" && deps.mailbox.reader() !== null))
-				? { ...deps.mailbox, conversationId: conv.id, requestDraft: mail.requestDraft, withdrawDraft: mail.withdrawDraft, ...watchHandover }
+				? { ...deps.mailbox, conversationId: conv.id, requestDraft: mail.requestDraft, withdrawDraft: mail.withdrawDraft, waitingDrafts: mail.waitingDrafts, ...watchHandover }
 				: undefined,
 			history: {
 				store,

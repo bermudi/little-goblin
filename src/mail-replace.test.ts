@@ -360,3 +360,26 @@ test("a cancel that lands before Send claims the draft stops that send", async (
 	expect(f.sent).toEqual([]);
 	expect(f.outbox.get(id)?.status).toBe("cancelled");
 });
+
+test("the waiting list shows this chat's open drafts, and not decided, expired or other chats' ones", async () => {
+	const f = fixture();
+	const first = await f.draft(mail("15:00"));
+	const second = await f.draft(mail("16:00"));
+	expect(f.approval.waitingDrafts("gmail", CHAT).drafts).toEqual([
+		expect.objectContaining({ number: first, body: "Dinner at 15:00", state: expect.stringContaining("waiting for the operator") }),
+		expect.objectContaining({ number: second, body: "Dinner at 16:00" }),
+	]);
+	expect(f.approval.waitingDrafts("gmail", { target: "app/other" })).toEqual({ drafts: [] });
+	expect(f.approval.waitingDrafts("mailbox", CHAT)).toEqual({ drafts: [] });
+	await f.approval.withdrawDraft(first, "gmail", CHAT);
+	const held = gate();
+	f.control.afterClaim = held.hold;
+	const tap = f.approval.decide(second, "send", APP_ACTOR);
+	await held.entered;
+	expect(f.approval.waitingDrafts("gmail", CHAT).drafts).toEqual([
+		expect.objectContaining({ number: second, state: expect.stringContaining("not known yet") }),
+	]);
+	held.resume();
+	await tap;
+	expect(f.approval.waitingDrafts("gmail", CHAT)).toEqual({ drafts: [] });
+});

@@ -92,6 +92,7 @@ function fixture(
 			reader: () => configured ? reader : null, conversationId: conv.id, addWatch: owner.addWatch,
 			async requestDraft() { throw new Error("unexpected draft"); },
 			async withdrawDraft() { throw new Error("unexpected cancel"); },
+			waitingDrafts() { throw new Error("unexpected waiting"); },
 		});
 		return tool.execute({ action: "watch", filter: { subject }, reason: "notify me" },
 			{ toolCallId: "watch", ...(abortSignal === undefined ? {} : { abortSignal }) });

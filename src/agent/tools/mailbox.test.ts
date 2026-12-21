@@ -28,6 +28,7 @@ test("a search ref cannot read a new account with the same UIDVALIDITY and UID",
 		async addWatch() { throw new Error("unexpected watch"); },
 		async requestDraft() { throw new Error("unexpected draft"); },
 		async withdrawDraft() { throw new Error("unexpected cancel"); },
+		waitingDrafts() { throw new Error("unexpected waiting"); },
 	});
 	const search = async () => {
 		const result = await tool.execute({ action: "search" }, { toolCallId: "search" });
@@ -61,6 +62,10 @@ test("draft and cancel use this chat's address", async () => {
 			seen.push([id, route, address]);
 			return { cancelled: id, status: "cancelled" };
 		},
+		waitingDrafts(route, address) {
+			seen.push([route, address]);
+			return { drafts: [] };
+		},
 	});
 	const draft = { action: "draft" as const, to: ["b@example.test"], body: "Hello" };
 	await tool.execute({ ...draft, replaces: 7 }, { toolCallId: "draft" });
@@ -73,4 +78,6 @@ test("draft and cancel use this chat's address", async () => {
 	expect(await tool.execute({ action: "cancel" }, { toolCallId: "no-number" })).toEqual({ error: "cancel needs the draft number" });
 	expect(await tool.execute({ action: "cancel", draft: 8 }, { toolCallId: "cancel" })).toMatchObject({ cancelled: 8 });
 	expect(seen[1]).toEqual([8, "mailbox", { target: "app/mail-test" }]);
+	expect(await tool.execute({ action: "waiting" }, { toolCallId: "waiting" })).toEqual({ drafts: [] });
+	expect(seen[2]).toEqual(["mailbox", { target: "app/mail-test" }]);
 });

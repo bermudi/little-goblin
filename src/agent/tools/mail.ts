@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { WaitingDraft } from "../../mail-approval.ts";
 import { defineTool } from "../../tool.ts";
 
 const addressSchema = z.email().max(320);
@@ -23,6 +24,7 @@ export interface MailToolDeps {
 		input: MailDraftInput,
 	): Promise<{ queued: number; status: string } | { error: string }>;
 	withdrawDraft(id: number): Promise<{ cancelled: number; status: string } | { error: string }>;
+	waitingDrafts(): { drafts: WaitingDraft[] };
 }
 
 const sendSchema = z.object({
@@ -40,11 +42,13 @@ const cancelSchema = z.object({
 	id: z.number().int().positive(),
 });
 
-const actionSchema = z.discriminatedUnion("action", [sendSchema, cancelSchema]);
+const waitingSchema = z.object({ action: z.literal("waiting") });
+
+const actionSchema = z.discriminatedUnion("action", [sendSchema, cancelSchema, waitingSchema]);
 
 export const mailInputSchema = z
 	.object({
-		action: z.enum(["send", "cancel"]),
+		action: z.enum(["send", "cancel", "waiting"]),
 		id: cancelSchema.shape.id.optional(),
 		to: sendSchema.shape.to.optional(),
 		cc: sendSchema.shape.cc,
@@ -64,7 +68,7 @@ export const mailInputSchema = z
 export const mailTool = (deps: MailToolDeps) =>
 	defineTool({
 		description:
-			"Draft a mail for the operator to send. Send never sends directly: it queues a draft, and the operator gets a card with a Send button. The result tells you it is awaiting approval, and you wait for the operator instead of announcing a sent mail. The queued number in the result is the draft's number. To change a draft that is still waiting, send the new version with that number in replaces: the old draft is cancelled and the new one waits for approval. When the operator no longer wants it, use cancel with that number as id. Never guess a number.",
+			"Draft a mail for the operator to send. Send never sends directly: it queues a draft, and the operator gets a card with a Send button. The result tells you it is awaiting approval, and you wait for the operator instead of announcing a sent mail. The queued number in the result is the draft's number. To change a draft that is still waiting, send the new version with that number in replaces: the old draft is cancelled and the new one waits for approval. When the operator no longer wants it, use cancel with that number as id. Use waiting to see the drafts that still wait for the operator, with their numbers. Never guess a number.",
 		input: mailInputSchema,
 		execute: async (raw) => {
 			const parsed = actionSchema.safeParse(raw);
@@ -78,6 +82,7 @@ export const mailTool = (deps: MailToolDeps) =>
 			}
 			const input = parsed.data;
 			if (input.action === "cancel") return deps.withdrawDraft(input.id);
+			if (input.action === "waiting") return deps.waitingDrafts();
 			return deps.requestDraft({
 				to: input.to,
 				...(input.cc !== undefined ? { cc: input.cc } : {}),

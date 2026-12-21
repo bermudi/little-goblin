@@ -8,7 +8,7 @@ import type { System1Client } from "../../system1.ts";
 import { defineTool } from "../../tool.ts";
 
 const schema = z.strictObject({
-	action: z.enum(["search", "read", "watch", "draft", "cancel"]),
+	action: z.enum(["search", "read", "watch", "draft", "cancel", "waiting"]),
 	filter: mailboxFilterSchema.optional(),
 	id: mailboxMessageIdSchema.optional(),
 	limit: z.number().int().min(1).max(20).optional(),
@@ -26,6 +26,7 @@ export interface MailboxToolDeps {
 	conversationId: string;
 	requestDraft: MailApproval["requestDraft"];
 	withdrawDraft: MailApproval["withdrawDraft"];
+	waitingDrafts: MailApproval["waitingDrafts"];
 	addWatch: ReturnType<typeof startMailboxWatcher>["addWatch"];
 	gate?: Pick<System1Client, "decide">;
 	handoverRoots?(): readonly string[];
@@ -33,7 +34,7 @@ export interface MailboxToolDeps {
 
 export function mailboxTool(deps: MailboxToolDeps) {
 	return defineTool({
-		description: "Use Goblin's dedicated address, not Gmail. search: {filter?: {from?, subject?}, limit?} returns newest inbox headers. read: {id} opens the inline text and headers of an inbox message; use the exact id from search. watch: {filter?: {from?, subject?}, reason} wakes this app chat once when new matching mail arrives; list or cancel it with watch. From and subject filters match substrings; both must match if given. draft: {to, cc?, subject?, body, replaces?} stages a plain-text message from Goblin's address. The queued number in the result is the draft's number. To change a draft that is still waiting, pass that number in replaces: the old draft is cancelled and the new one waits for approval. cancel: {draft} withdraws a waiting draft the operator no longer wants. Never guess a number. Only the operator can send by tapping Send on the app card. Never say a draft was sent.",
+		description: "Use Goblin's dedicated address, not Gmail. search: {filter?: {from?, subject?}, limit?} returns newest inbox headers. read: {id} opens the inline text and headers of an inbox message; use the exact id from search. watch: {filter?: {from?, subject?}, reason} wakes this app chat once when new matching mail arrives; list or cancel it with watch. From and subject filters match substrings; both must match if given. draft: {to, cc?, subject?, body, replaces?} stages a plain-text message from Goblin's address. The queued number in the result is the draft's number. To change a draft that is still waiting, pass that number in replaces: the old draft is cancelled and the new one waits for approval. cancel: {draft} withdraws a waiting draft the operator no longer wants. waiting: {} lists the drafts that still wait, with their numbers. Never guess a number. Only the operator can send by tapping Send on the app card. Never say a draft was sent.",
 		input: schema,
 		async execute(raw, { abortSignal }) {
 			const args = schema.safeParse(raw);
@@ -43,6 +44,7 @@ export function mailboxTool(deps: MailboxToolDeps) {
 				if (input.draft === undefined) return { error: "cancel needs the draft number" };
 				return deps.withdrawDraft(input.draft, "mailbox", { target: deps.conversationId });
 			}
+			if (input.action === "waiting") return deps.waitingDrafts("mailbox", { target: deps.conversationId });
 			const reader = deps.reader();
 			if (reader === null) return { error: "the dedicated mailbox is not configured" };
 			if (input.action === "draft") {

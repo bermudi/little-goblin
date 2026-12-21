@@ -178,7 +178,7 @@ export const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
 			stop: action,
 		}),
 	}),
-	mail: P({ guestChannel: false, command: true, approvable: false, rule: actionRule({ send: NONE, cancel: NONE }) }),
+	mail: P({ guestChannel: false, command: true, approvable: false, rule: actionRule({ send: NONE, cancel: NONE, waiting: untrustedRead }) }),
 	mailbox: P({
 		guestChannel: false, output: "untrusted",
 		rule: actionRule({
@@ -187,6 +187,7 @@ export const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
 			watch: action,
 			draft: NONE,
 			cancel: NONE,
+			waiting: untrustedRead,
 		}),
 	}),
 	send_file: P({ guestChannel: false, approvable: false, rule: fixedRule(action) }),
@@ -217,6 +218,7 @@ export const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
 		rule: actionRule({
 			list: sourceLookup, read: sourceLookup, history: sourceLookup, diff: sourceLookup,
 			create: action, append: action, replace: action, replace_range: action,
+			archive: action, restore: action,
 		}),
 	}),
 	sandbox: P({

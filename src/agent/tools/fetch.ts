@@ -214,7 +214,8 @@ async function localExtract(
 	if (looksHtml) {
 		return { ...extractReadable(url, text), meta };
 	}
-	if (TEXTUAL.test(contentType) || contentType === "") {
+	const untypedBinary = contentType === "" && body.bytes.includes(0);
+	if (TEXTUAL.test(contentType) || (contentType === "" && !untypedBinary)) {
 		return { title: "", text, meta };
 	}
 	if (contentType === "application/pdf") {
@@ -232,10 +233,13 @@ async function localExtract(
 		...(hasBash ? ["fetch it via bash to a file"] : []),
 		...(hasSendFile ? ["send_file to hand it to the operator"] : []),
 	].join(", or ");
+	const what = untypedBinary
+		? "unsupported content: binary data with no content type"
+		: `unsupported content type "${contentType}"`;
 	return {
 		error: recovery
-			? `unsupported content type "${contentType}" (${body.bytes.byteLength} bytes) — ${recovery}`
-			: `unsupported content type "${contentType}" (${body.bytes.byteLength} bytes)`,
+			? `${what} (${body.bytes.byteLength} bytes) — ${recovery}`
+			: `${what} (${body.bytes.byteLength} bytes)`,
 		kind: "binary",
 		meta,
 	};

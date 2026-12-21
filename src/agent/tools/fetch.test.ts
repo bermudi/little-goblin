@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -45,6 +45,26 @@ const exec = (t: ReturnType<typeof fetchTool>, input: unknown) =>
 const ARTICLE_HTML = `<!doctype html>
 <html><head><title>The Title</title></head>
 <body><article><h1>The Title</h1>${"<p>Sentence about the subject matter. </p>".repeat(30)}</article></body></html>`;
+
+function serveUntyped(body: Uint8Array): string {
+	const server = Bun.listen({
+		hostname: "127.0.0.1",
+		port: 0,
+		socket: {
+			data(socket) {
+				socket.write(`HTTP/1.1 200 OK\r\ncontent-length: ${body.length}\r\nconnection: close\r\n\r\n`);
+				socket.end(body);
+			},
+		},
+	});
+	untyped.push(server);
+	return `http://127.0.0.1:${server.port}`;
+}
+
+const untyped: { stop(force: boolean): void }[] = [];
+afterAll(() => {
+	for (const server of untyped) server.stop(true);
+});
 
 describe("fetch tool — local", () => {
 	test("HTML extracts to readable text with title header", async () => {
@@ -208,6 +228,25 @@ describe("fetch tool — local", () => {
 		const file = match?.[1] ?? "";
 		expect(existsSync(file)).toBe(true);
 		expect(readFileSync(file, "utf8")).toContain("line 200 ");
+	});
+
+	test("a binary body with no content type is refused, not decoded as text", async () => {
+		const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+		const base = serveUntyped(png);
+		const out = (await exec(fetchTool(depsWith(undefined)), { url: `${base}/blob` })) as {
+			error: string;
+			kind: string;
+		};
+		expect(out.kind).toBe("binary");
+		expect(out.error).toContain("binary data with no content type (12 bytes)");
+		expect(out.error).toContain("fetch it via bash to a file");
+	});
+
+	test("a text body with no content type still reads as text", async () => {
+		const body = new TextEncoder().encode("plain words without a type. ".repeat(20));
+		const base = serveUntyped(body);
+		const out = (await exec(fetchTool(depsWith(undefined)), { url: `${base}/words` })) as string;
+		expect(out).toContain("plain words without a type.");
 	});
 
 	test("the truncation footer counts the characters in the saved file", async () => {

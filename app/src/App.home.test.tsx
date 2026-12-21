@@ -543,6 +543,18 @@ describe("home screen", () => {
 		expect(loadComposerDraft("bot-chat:bot-2")).toEqual(textDraft("Warehouse draft"));
 	});
 
+	test("a bot chat's message box names the bot", async () => {
+		conversations = [conv("workshop"), conv("side"), conv("plain")];
+		bots = [workshopBot({ sideConversationIds: ["app/side"] })];
+		const placeholder = () => container.querySelector(".box-placeholder")?.textContent;
+		await open("/app/c/workshop");
+		expect(placeholder()).toBe("Message Workshop");
+		await goTo("/app/c/side");
+		expect(placeholder()).toBe("Message Workshop");
+		await goTo("/app/c/plain");
+		expect(placeholder()).toBe("Message goblin");
+	});
+
 	test("the open bot side chat and its descendants keep their row beyond the first page", async () => {
 		const sideChats = Array.from({ length: 6 }, (_, index) => conv(`side-${index}`));
 		conversations = [conv("workshop"), ...sideChats, conv("descendant", { parentId: "app/side-5" })];

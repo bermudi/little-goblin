@@ -401,6 +401,7 @@ export function ChatView({
   onRollingAccepted,
   onFollowStarted,
   header,
+  placeholder,
   now = Date.now(),
 }: {
   token: string | null;
@@ -427,6 +428,7 @@ export function ChatView({
   onRollingAccepted?: ((id: string, rolled: boolean, messageId: string) => void) | undefined;
   onFollowStarted?: (() => void) | undefined;
   header?: ReactNode;
+  placeholder?: string | undefined;
   now?: number;
 }) {
   const [initial, setInitial] = useState<{
@@ -510,6 +512,7 @@ export function ChatView({
         onRollingAccepted={onRollingAccepted}
         onFollowStarted={onFollowStarted}
         header={header}
+        placeholder={placeholder}
         now={now}
       />
     </NoteConversationContext>
@@ -543,6 +546,7 @@ function Chat({
   onRollingAccepted,
   onFollowStarted,
   header,
+  placeholder,
   now,
 }: {
   token: string | null;
@@ -575,6 +579,7 @@ function Chat({
   onRollingAccepted?: ((id: string, rolled: boolean, messageId: string) => void) | undefined;
   onFollowStarted?: (() => void) | undefined;
   header?: ReactNode;
+  placeholder?: string | undefined;
   now: number;
 }) {
   // The transport only reconnects; sends go through postChat. token
@@ -1777,6 +1782,7 @@ function Chat({
           </div>
         )}
         <Composer
+          {...(placeholder === undefined ? {} : { placeholder })}
           token={token}
           conversationId={conversationId}
           shared={shared}

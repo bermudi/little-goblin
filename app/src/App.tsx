@@ -1850,6 +1850,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 								shared={sharedFor({ kind: "conversation", id: current })}
 								onSharedApplied={sharedApplied}
 								title={flatTitle(currentTitle)}
+								placeholder={currentBot === undefined ? undefined : `Message ${currentBot.name}`}
 								seed={seed !== null && seed.id === current ? seed.parts : null}
 								onSeeded={() => setSeed(null)}
 								onSendAccepted={() => void acted("conversations")}

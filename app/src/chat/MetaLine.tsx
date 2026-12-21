@@ -321,7 +321,7 @@ export function ActionBar({
 					aria-label={failed ? "Copy failed" : copied ? "Copied" : "Copy"}
 					aria-live="polite"
 				>
-					{copied ? "✓ copied" : failed ? "✗ copy failed" : "copy"}
+					{copied ? "✓ Copied" : failed ? "✗ Copy failed" : "Copy"}
 				</button>
 				{text !== "" && (
 					<button
@@ -419,7 +419,7 @@ export function UserActions({
 				aria-live="polite"
 				disabled={text === ""}
 			>
-				{copied ? "✓ copied" : failed ? "✗ copy failed" : "copy"}
+				{copied ? "✓ Copied" : failed ? "✗ Copy failed" : "Copy"}
 			</button>
 			{onEdit !== undefined && (
 				<button type="button" onClick={onEdit} aria-label="Edit message" disabled={disabled}>

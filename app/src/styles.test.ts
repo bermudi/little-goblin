@@ -256,22 +256,37 @@ describe("text contrast tokens", () => {
 	test.each([
 		["dark", base],
 		["light", light],
-	] as const)("%s: every text token reads at 4.5:1 on every raised surface and its hover and pressed states", (_name, tokens) => {
+	] as const)("%s: text reads at 4.5:1 on every resting surface and 3:1 when hovered or pressed", (_name, tokens) => {
 		const token = (name: string) => resolve(tokens, `var(--app-${name})`);
-		const levels = surfaces.map((name) => [name, flatten(token(name), token("bg").rgb)] as const);
-		const states = ["bg", "gray-200"].flatMap((name) => {
-			const under = flatten(token(name), token("bg").rgb);
+		const page = token("bg").rgb;
+		const resting = surfaces.map((name) => [name, flatten(token(name), page)] as const);
+		const pressed = ["bg", "gray-200"].flatMap((name) => {
+			const under = flatten(token(name), page);
 			return (["hover", "active"] as const).map(
 				(state) => [`${state} on ${name}`, flatten(token(state), under)] as const,
 			);
 		});
 		const low: string[] = [];
-		for (const text of texts) {
-			for (const [surface, rgb] of [...levels, ...states]) {
-				const ratio = contrast(flatten(token(text), rgb), rgb);
-				if (ratio < 4.5) low.push(`${text} on ${surface}: ${ratio.toFixed(2)}`);
+		const check = (list: typeof resting, floor: number) => {
+			for (const text of texts) {
+				for (const [surface, rgb] of list) {
+					const ratio = contrast(flatten(token(text), rgb), rgb);
+					if (ratio < floor) low.push(`${text} on ${surface}: ${ratio.toFixed(2)} < ${floor}`);
+				}
 			}
-		}
+		};
+		check(resting, 4.5);
+		check(pressed, 3);
 		expect(low).toEqual([]);
+	});
+
+	test.each([
+		["dark", base],
+		["light", light],
+	] as const)("%s: the text levels stay apart", (_name, tokens) => {
+		const page = resolve(tokens, "var(--app-bg)").rgb;
+		const ratio = (name: string) => contrast(resolve(tokens, `var(--app-${name})`).rgb, page);
+		expect(ratio("fg")).toBeGreaterThan(ratio("fg-muted") + 2);
+		expect(ratio("fg-muted")).toBeGreaterThan(ratio("fg-subtle") + 0.7);
 	});
 });

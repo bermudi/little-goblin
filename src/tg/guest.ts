@@ -512,7 +512,7 @@ export async function handleGuestUpdate(
 				inlineMessageId,
 				freshCfg.outputChars,
 				GUEST_EDIT_INTERVAL_MS,
-				env.configRef.current.telegram.richReplies ?? false,
+				env.configRef.current.telegram.richReplies,
 			),
 		);
 		log.info("guest summons", {

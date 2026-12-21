@@ -40,6 +40,7 @@ export function ModelPicker({
 	onPick,
 	onToggleFavorite,
 	onClose,
+	openedBy,
 }: {
 	title: string;
 	current: string;
@@ -53,6 +54,7 @@ export function ModelPicker({
 	onPick: (ref: string) => void;
 	onToggleFavorite: (ref: string, on: boolean) => void;
 	onClose: () => void;
+	openedBy?: Element | null;
 }) {
 	const [query, setQuery] = useState("");
 	const [scope, setScope] = useState("");
@@ -60,7 +62,7 @@ export function ModelPicker({
 	// never curated, not an empty sheet.
 	const curatedList = pickerModels ?? null;
 	const q = query.trim().toLowerCase();
-	useSheet(onClose);
+	useSheet(onClose, openedBy);
 	const meta = new Map<string, ModelOption>();
 	for (const group of catalog)
 		for (const model of group.models) meta.set(`${group.provider}/${model.id}`, model);

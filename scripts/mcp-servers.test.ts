@@ -125,6 +125,13 @@ describe("mcp servers", () => {
 		expect(shim(["servers", "calendar"], text).out).toContain("None matches");
 	});
 
+	test("a malformed server gives a safe configuration error", () => {
+		for (const entry of [{}, { command: 123 }]) {
+			const run = shim(["servers", "bridge"], config({ bridge: entry }), 'shift 2\nexec "$@"');
+			expect(run.out).toContain("Could not check bridge: invalid server entry in MCP configuration");
+		}
+	}, 30_000);
+
 	test("an unresolved URL prevents checking even another entry without exposing key names", () => {
 		const text = config({
 			unrelated: { baseUrl: "https://example.test/${PRIVATE_KEY_NAME}" },

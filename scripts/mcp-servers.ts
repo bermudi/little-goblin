@@ -67,6 +67,9 @@ export function describeCheck(server: string, stdout: string, stderr: string): s
 	const name = oneLine(server);
 	if (!parsed.success) {
 		if (MISSING_KEY.test(stderr)) return `Could not check ${name}: a configured key is not set`;
+		if (/missing a baseUrl\/url or command definition|"code"\s*:\s*"invalid_(type|union)"/i.test(stderr)) {
+			return `Could not check ${name}: invalid server entry in MCP configuration`;
+		}
 		const reason = /pass-keys.*locked/i.test(stderr) ? "pass-keys: locked" : "no readable connection result";
 		return `Check of ${name} failed: ${reason}`;
 	}

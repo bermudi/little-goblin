@@ -10,7 +10,8 @@ import type { MailApprovalLane } from "./mail-approval.ts";
 import type { OutboxEntry } from "./mail-outbox.ts";
 import type { ProgramProposal } from "./program-proposals.ts";
 import { appConversationOf } from "./targets.ts";
-import { APPROVAL_PART, type ApprovalPartKind } from "./approval-part.ts";
+import { APPROVAL_PART } from "./approval-part.ts";
+import type { ApprovalPartKind } from "./approval-part.ts";
 
 export { APPROVAL_PART, type ApprovalPartData, type ApprovalPartKind } from "./approval-part.ts";
 

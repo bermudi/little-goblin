@@ -335,6 +335,14 @@ month?".
   common than the query's rarest word are dropped, because questions share
   phrasing: ranking by any word put other "what did we decide" chats first.
   A stop-word list was rejected, since the operator mixes languages.
+  The rarest dropped word still counts, unless half of all messages have it.
+  It adds to the score of a message that also has a rarer word, and messages
+  with only that word fill places left at the end. Example: "Lisbon hotel
+  shortlist" puts a message about a Lisbon hotel before a job shortlist, even
+  when 200 messages mention Lisbon. Only the best 512 matches are scored this
+  way. The limit: rarity cannot tell a topic from a question word, so a
+  "which" rarer than "Lisbon" can still put the wrong chat first. The cost:
+  a search returns more loosely related messages, each under the trust rules.
   Messages the calling chat can still see are left out; they filled the
   results with the question itself. A reply anchored to a folded turn stays
   searchable, including a reply split across the boundary. An earlier user

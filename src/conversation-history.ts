@@ -58,6 +58,12 @@ interface RowHit {
 	hit: HistoryHit;
 }
 
+interface WeighedTerm {
+	term: string;
+	rarity: number;
+	weight: number;
+}
+
 type SearchScope = readonly [string | null, string | null, string | null, number, number | null, string];
 
 export function makeConversationHistory(
@@ -170,9 +176,9 @@ export function makeConversationHistory(
 		return { ids, hits };
 	}
 
-	function distinctiveTerms(unique: readonly string[], scope: SearchScope) {
+	function weighTerms(unique: readonly string[], scope: SearchScope) {
 		const searchable = qSearchable.get(...scope)?.n ?? 0;
-		const terms = unique.flatMap((term) => {
+		const terms = unique.flatMap((term): WeighedTerm[] => {
 			const n = qSearchCount.get(...scope, term)?.n ?? 0;
 			return n === 0 ? [] : [{
 				term,
@@ -181,11 +187,15 @@ export function makeConversationHistory(
 			}];
 		});
 		const floor = Math.max(...terms.map((t) => t.rarity)) * DISTINCTIVE_SHARE;
-		return terms.filter((t) => t.rarity >= floor);
+		const common = terms.filter((t) => t.rarity < floor && t.weight > MIN_WEIGHT);
+		return {
+			distinctive: terms.filter((t) => t.rarity >= floor),
+			support: common.toSorted((a, b) => b.rarity - a.rarity)[0],
+		};
 	}
 
-	function byWeight(rows: readonly RowHit[], terms: ReturnType<typeof distinctiveTerms>, repeatId: number): RowHit[] {
-		const ids = JSON.stringify([repeatId, ...rows.map((r) => r.id)]);
+	function byWeight(rows: readonly RowHit[], terms: readonly WeighedTerm[], repeatId: number | undefined): RowHit[] {
+		const ids = JSON.stringify([...(repeatId === undefined ? [] : [repeatId]), ...rows.map((r) => r.id)]);
 		const scores = new Map<number, number>();
 		const shared = new Set<number>();
 		for (const { term, weight } of terms) {
@@ -205,13 +215,17 @@ export function makeConversationHistory(
 		if (unique.length < 2) return [];
 		const repeats = findRepeats(unique.join(" OR "), scope, demote);
 		const [prefix, bot, viewer, folded, split] = scope;
-		const rest: SearchScope = [prefix, bot, viewer, folded, split, JSON.stringify(repeats.ids)];
-		const terms = distinctiveTerms(unique, rest);
-		if (terms.length === 0) return repeats.hits;
-		const repeatId = repeats.ids[0];
-		const match = terms.map((t) => t.term).join(" OR ");
-		const { kept, demoted } = rankedHits(match, rest, repeatId === undefined ? wanted : RERANK_PAGE, demote);
-		return [...(repeatId === undefined ? kept : byWeight(kept, terms, repeatId)), ...repeats.hits, ...demoted];
+		const without = (ids: readonly number[]): SearchScope => [prefix, bot, viewer, folded, split, JSON.stringify(ids)];
+		const rest = without(repeats.ids);
+		const { distinctive, support } = weighTerms(unique, rest);
+		if (distinctive.length === 0) return repeats.hits;
+		const match = distinctive.map((t) => t.term).join(" OR ");
+		const scored = support === undefined ? distinctive : [...distinctive, support];
+		const { kept, demoted } = rankedHits(match, rest, scored.length === 1 ? wanted : RERANK_PAGE, demote);
+		const found = [...byWeight(kept, scored, repeats.ids[0]), ...repeats.hits, ...demoted];
+		if (support === undefined || found.length >= wanted) return found;
+		const seen = without([...repeats.ids, ...found.map((r) => r.id)]);
+		return [...found, ...rankedHits(support.term, seen, wanted - found.length, demote).kept];
 	}
 
 	function searchHistory(query: string, limit: number, options: HistorySearchOptions = {}): HistoryHit[] {

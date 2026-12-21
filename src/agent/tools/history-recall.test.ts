@@ -388,3 +388,53 @@ describe("partial matches keep the limits of a search", () => {
 		}
 	});
 });
+
+describe("a topic word used often still counts beside a rarer one", () => {
+	let store: ConversationStore;
+
+	beforeAll(() => {
+		store = openStore(tmpDb("goblin-history-recall-"));
+		const add = (name: string, lines: readonly Line[]) =>
+			store.append(store.resolve(appAddress(name), "/w").id, lines.map(message));
+		const talk = BACKGROUND.flatMap((topic): Line[] => [
+			...SMALL_TALK.flatMap((lines) => lines(topic)),
+			["user", `which ${topic} did we like best?`],
+		]);
+		for (let i = 0; i < 15; i++) add(`talk-${i}`, talk);
+		add("days", Array.from({ length: 201 }, (_, i): Line => ["user", `Lisbon weather on day ${i}`]));
+		add("hotel", [["assistant", `${FILLER}For Lisbon we picked the hotel Casa Aurora.`]]);
+		add("job", [
+			["user", "Which candidates did we put on the shortlist?"],
+			["assistant", "The shortlist has three candidates."],
+			["user", "Send the shortlist to the recruiter."],
+		]);
+	});
+
+	afterAll(() => {
+		store.close();
+	});
+
+	const search = (query: string, limit: number) =>
+		toolFor(store, store.resolve(appAddress("new"), "/w").id)(query, limit);
+
+	test.each(["Lisbon hotel shortlist", "which Lisbon hotel did we shortlist"])("%s puts the message with two topic words first", async (query) => {
+		expect(await search(query, 1)).toContain("(app/hotel)");
+	});
+
+	test("a lone rare word does not hide the other topic word", async () => {
+		const result = await search("Lisbon shortlist", 5);
+		expect(result).toMatch(/^1\. .*\(app\/job\)/m);
+		expect(result).toContain("Lisbon");
+		expect(result.match(/^\d+\. /gm)).toHaveLength(5);
+	});
+
+	test("results added for the common word respect exclusion", async () => {
+		const days = store.resolve(appAddress("days"), "/w").id;
+		store.setMeta(days, { memoryExcluded: true });
+		try {
+			expect(await search("Lisbon shortlist", 5)).not.toContain(`(${days})`);
+		} finally {
+			store.setMeta(days, { memoryExcluded: false });
+		}
+	});
+});

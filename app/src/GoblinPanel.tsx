@@ -78,7 +78,7 @@ export function GoblinProfileHeader({ page, working, onPage, onSettings, onMain 
 			<GoblinAvatar size="md" working={working > 0} />
 			<strong>Little Goblin</strong>
 			<span>{goblinStatusText(working)}</span>
-			<a href="/app/rolling" onClick={(event) => {
+			<a className="addbtn" href="/app/rolling" onClick={(event) => {
 				if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
 				event.preventDefault();
 				onMain();

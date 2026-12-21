@@ -229,6 +229,9 @@ describe("history_search tool", () => {
 				expect(out).toContain('Only the newest 200 of 230 messages fit. For the earlier ones, ask again with to="2026-12-14".');
 				expect(out.match(/seq \d+/g)).toHaveLength(200);
 				expect(out.length).toBeLessThan(30_000);
+				store.db.run("UPDATE events SET created_at = ?", [local(15, 9)]);
+				expect(await exec(historySearchTool(deps(store)), { action: "days", from: "2026-12-14", to: "2026-12-15" }))
+					.toContain('For the earlier ones, search by words with action="search".');
 			} finally {
 				store.close();
 			}

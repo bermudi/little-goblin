@@ -260,9 +260,10 @@ export const historySearchTool = (deps: HistorySearchDeps) =>
 					if (shown.length === 0) {
 						return `The operator said nothing in other chats from ${input.from} to ${to}. ${here}`;
 					}
-					const oldest = shown.at(-1);
-					const cut = oldest !== undefined && said.length > shown.length
-						? `Only the newest ${shown.length} of ${said.length} messages fit. For the earlier ones, ask again with to="${formatArrival(new Date(oldest.createdAt)).slice(0, 10)}".\n\n`
+					const oldest = formatArrival(new Date(shown.at(-1)?.createdAt ?? to)).slice(0, 10);
+					const rest = oldest === to ? `search by words with action="search"` : `ask again with to="${oldest}"`;
+					const cut = said.length > shown.length
+						? `Only the newest ${shown.length} of ${said.length} messages fit. For the earlier ones, ${rest}.\n\n`
 						: "";
 					return `${cut}What the operator said from ${input.from} to ${to}, oldest first. ${here}\n\n${dayLines(shown)}\n\nRead the replies with action="context", the conversation id and a seq.`;
 				}

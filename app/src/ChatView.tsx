@@ -380,6 +380,37 @@ function EditMessageBox({
   );
 }
 
+const LOADING_SHAPE_AFTER_MS = 200;
+
+function ChatLoading() {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setShown(true), LOADING_SHAPE_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  return (
+    <div className="chat chat-loading">
+      <div className="transcript">
+        {shown && (
+          <div className="transcript-inner">
+            <span className="sr-only" role="status">Loading chat</span>
+            <div className="chat-loading-shape" aria-hidden="true">
+              <div className="skel chat-loading-asked" />
+              <div className="skel" />
+              <div className="skel skel-a" />
+              <div className="skel chat-loading-asked" />
+              <div className="skel" />
+              <div className="skel" />
+              <div className="skel skel-b" />
+            </div>
+          </div>
+        )}
+      </div>
+      <div className="composer chat-loading-composer" aria-hidden="true" />
+    </div>
+  );
+}
+
 export function ChatView({
   token,
   conversationId,
@@ -482,7 +513,7 @@ export function ChatView({
 
   if (loadError !== null)
     return <div className="error">History failed to load: {loadError}</div>;
-  if (initial === null) return <div className="loading">…</div>;
+  if (initial === null) return <ChatLoading />;
   return (
     <NoteConversationContext value={conversationId}>
       <Chat

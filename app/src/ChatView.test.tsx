@@ -8060,3 +8060,25 @@ describe("wire parsers reject bad shapes", () => {
     expect(() => parseDequeueParts({ message: { ...validMessage, parts: [{ text: "no type" }] } })).toThrow("bad dequeue response");
   });
 });
+
+describe("a chat that is still loading", () => {
+  const dom = mountDom();
+
+  test("shows message shapes only when the history takes a while", async () => {
+    globalThis.fetch = Object.assign(
+      async () => new Promise<Response>(() => {}),
+      { preconnect: dom.realFetch.preconnect },
+    );
+    dom.root = createRoot(dom.container);
+    await act(async () => {
+      dom.root?.render(
+        <ChatView token={null} conversationId="app/slow-01" title={null} seed={null} onSeeded={() => {}} />,
+      );
+    });
+    expect(dom.container.querySelector(".chat-loading-shape")).toBeNull();
+    expect(dom.container.textContent).toBe("");
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 260)));
+    expect(dom.container.querySelector(".chat-loading-shape")).not.toBeNull();
+    expect(dom.container.querySelector('[role="status"]')?.textContent).toBe("Loading chat");
+  });
+});

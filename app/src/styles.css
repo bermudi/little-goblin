@@ -1293,6 +1293,22 @@ header h1 {
 	color: var(--app-danger);
 	padding: 0.75rem 1rem;
 }
+.chat-loading-shape {
+	display: flex;
+	flex-direction: column;
+	gap: 0.7rem;
+	padding-bottom: 1.25rem;
+}
+.chat-loading-shape .chat-loading-asked {
+	align-self: flex-end;
+	width: 45%;
+	height: 2.25rem;
+	border-radius: 16px;
+	margin-block: 0.5rem;
+}
+.chat-loading-composer {
+	height: 6.25rem;
+}
 .chat .error {
 	margin: 0 1rem;
 }

@@ -334,7 +334,7 @@ export function ActionBar({
 						aria-label={speech.phase === "open" ? "Stop reading aloud" : "Read aloud"}
 						disabled={speech.phase === "loading"}
 					>
-						{speech.phase === "open" ? "■ stop" : speech.phase === "loading" ? "…" : "▶ read"}
+						{speech.phase === "open" ? "■ stop" : speech.phase === "loading" ? "loading…" : "▶ read"}
 					</button>
 				)}
 				{rateable && (

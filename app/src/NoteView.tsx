@@ -114,7 +114,7 @@ function VersionsPanel({
 				</p>
 			)}
 			{versions === null ? (
-				<p className="loading">…</p>
+				<p className="loading">Loading versions…</p>
 			) : versions.length === 0 ? (
 				<p className="empty">No versions yet.</p>
 			) : (
@@ -514,7 +514,7 @@ export function NoteView({
 			setLoadAttempt((n) => n + 1);
 		}} />;
 	}
-	if (note === null) return <div className="loading">…</div>;
+	if (note === null) return <div className="loading">Loading note…</div>;
 
 	const flag = (
 		patch: { pinned?: boolean; archived?: boolean },

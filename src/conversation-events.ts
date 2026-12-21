@@ -4,6 +4,7 @@
 // row must not kill every future turn.
 
 import { toMessage } from './message.ts';
+import { messagePartSchema } from "./message-schema.ts";
 import type { Message } from './message.ts';
 import { z } from "zod";
 import { log } from "./log.ts";
@@ -63,14 +64,10 @@ export interface CompactionMark {
 	split: CompactionSplit | null;
 }
 
-// Disk state is a boundary: validated on read, loosely (the runtime's
-// converters own per-part semantics). A row that isn't an envelope degrades
-// to a placeholder, never a throw — one malformed row must not kill every
-// future turn.
 const uiMessageSchema = z.looseObject({
 	id: z.string(),
 	role: z.enum(["system", "user", "assistant"]),
-	parts: z.array(z.looseObject({ type: z.string() })),
+	parts: z.array(messagePartSchema),
 });
 
 const roleSchema = z.enum(["system", "user", "assistant"]);

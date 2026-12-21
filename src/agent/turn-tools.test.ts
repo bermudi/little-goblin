@@ -696,9 +696,9 @@ describe("agent tool mount", () => {
 		lastTurnTools: () => null,
 		fixedWorkdir: () => null,
 		bots: { membership: () => null },
-	} as unknown as ConversationStore) =>
+	} as unknown as ConversationStore, config = {} as Config) =>
 		makeTurnTools({
-			configRef: { current: {} as Config, ttsDown: false },
+			configRef: { current: config, ttsDown: false },
 			auth: {} as unknown as AuthStore,
 			store,
 			sources: testSourcesFor(parentConv.id, childConv.id),
@@ -746,6 +746,41 @@ describe("agent tool mount", () => {
 		for (const banned of ["agent", "delegate", "speak", "memory_search", "note", "ui", "ask"]) {
 			expect(names).not.toContain(banned);
 		}
+	});
+
+	test("a child gets script only when its allowlist names it", () => {
+		const scripting = { scripting: { maxCalls: 5 } } as unknown as Config;
+		const mounted = (allow: string[]) => {
+			const engine = { allowlistFor: () => allow, desktopFor: () => null } as unknown as AgentChildren;
+			return Object.keys(rigTools(engine, undefined, scripting)(childConv));
+		};
+		expect(mounted(["fetch"])).toEqual(["fetch"]);
+		expect(mounted(["fetch", "script"])).toEqual(["fetch", "script"]);
+		expect(Object.keys(rigTools(null, undefined, scripting)(parentConv))).toContain("script");
+	});
+
+	test("a spawn passes script on to the default type and to a type that names it", async () => {
+		useHome("goblin-child-script-");
+		mkdirSync(paths.agentTypes(), { recursive: true });
+		writeFileSync(join(paths.agentTypes(), "narrow.md"), "---\ndescription: d\ntools: [fetch]\n---\nBody.\n");
+		writeFileSync(join(paths.agentTypes(), "scripted.md"), "---\ndescription: d\ntools: [fetch, script]\n---\nBody.\n");
+		const spawned: Record<string, readonly string[]> = {};
+		const engine = {
+			spawn: async (input: { type: { name: string }; tools: readonly string[] }) => {
+				spawned[input.type.name] = input.tools;
+				const child = { conversationId: "app/agent-2", type: input.type.name, status: "failed", task: "t", desktop: null };
+				return { child, queued: false, spawnError: "stop here" };
+			},
+		} as unknown as AgentChildren;
+		const config = { scripting: { maxCalls: 5 } } as unknown as Config;
+		const agent = rigTools(engine, undefined, config)(parentConv).agent;
+		if (agent === undefined || isHosted(agent)) throw new Error("agent not mounted");
+		for (const type of ["general", "narrow", "scripted"]) {
+			await agent.execute({ action: "spawn", type, task: "t" }, { toolCallId: type });
+		}
+		expect(spawned.general).toContain("script");
+		expect(spawned.narrow).toEqual(["fetch"]);
+		expect(spawned.scripted).toEqual(["fetch", "script"]);
 	});
 
 	test("a fetch-only child gets a no-bash truncation footer; a parent with bash keeps bash paging", async () => {

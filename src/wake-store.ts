@@ -75,10 +75,7 @@ export interface ReconcilePlan {
 	waitingBackoff: WakeRecord[];
 	/** The journal run completed — settle the disposition. */
 	toSettle: WakeRecord[];
-	/** The journal run ended error/fenced/abandoned — fail the disposition. */
 	toFail: WakeRecord[];
-	/** Interrupted or live runs — the resume machinery owns them; never
-	 *  resubmitted as a fresh assignment. */
 	preserved: WakeRecord[];
 }
 
@@ -675,7 +672,7 @@ export function openWakeStore(db: Database): WakeStore {
 					continue;
 				}
 				if (status === "completed") plan.toSettle.push(rec);
-				else if (status === "error" || status === "fenced" || status === "abandoned") {
+				else if (status === "error" || status === "fenced" || status === "abandoned" || status === "interrupted") {
 					plan.toFail.push(rec);
 				} else plan.preserved.push(rec);
 			}

@@ -836,6 +836,31 @@ describe("app chat", () => {
 		}
 	});
 
+	test("a part without the fields its type needs is refused, not stored", async () => {
+		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
+		try {
+			await call("/api/app/conversations", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ id: "part-fields-01" }),
+			});
+			for (const part of [{ type: "reasoning" }, { type: "tool-bash", state: "output-available" }]) {
+				const res = await call("/api/app/chat", {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({
+						conversationId: "app/part-fields-01",
+						message: { id: "m1", role: "user", parts: [part] },
+					}),
+				});
+				expect(res.status).toBe(422);
+			}
+			expect(store.history("app/part-fields-01")).toEqual([]);
+		} finally {
+			await http.stop();
+		}
+	});
+
 	test("a client file part is refused at the boundary, not stored", async () => {
 		const { http, call, store, configRef } = setup({ token: APP_TOKEN_NAME });
 		const filePart = (url: string, extra: Record<string, unknown> = {}) => ({

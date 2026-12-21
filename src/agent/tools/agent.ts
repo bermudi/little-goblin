@@ -282,9 +282,13 @@ export const agentTool = (deps: AgentToolDeps) =>
 
 /** Mount the agent tool onto a mounted set. Returns the set plus
  * `agent`; the parent's names are captured as the child tool source. */
-export function withAgent<T extends Tools>(tools: T, deps: Omit<AgentToolDeps, "parentTools">): T & { agent: Tool } {
+export function withAgent<T extends Tools>(
+	tools: T,
+	deps: Omit<AgentToolDeps, "parentTools">,
+	mountedLater: readonly string[] = [],
+): T & { agent: Tool } {
 	return {
 		...tools,
-		agent: agentTool({ ...deps, parentTools: Object.keys(tools) }),
+		agent: agentTool({ ...deps, parentTools: [...Object.keys(tools), ...mountedLater] }),
 	};
 }

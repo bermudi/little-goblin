@@ -175,7 +175,7 @@ export function makePublicWebTools(deps: PublicWebDeps): Tools {
 				const readable = extractReadable(result.url, text);
 				return shapePublic(result.url, result.hops[0] ?? input.url, result.hops.length, readable.title, readable.text, input.maxChars);
 			}
-			if (TEXTUAL.test(contentType) || contentType === "") {
+			if (TEXTUAL.test(contentType) || (contentType === "" && !result.body.includes(0))) {
 				return shapePublic(result.url, result.hops[0] ?? input.url, result.hops.length, "", text, input.maxChars);
 			}
 			return {

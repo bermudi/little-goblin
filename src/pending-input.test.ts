@@ -99,3 +99,22 @@ test("a failed history append rolls the pending-row delete back with it", () => 
 		store.close();
 	}
 });
+
+test("a stored queued message with a broken part lists with a placeholder", () => {
+	const store = openStore(join(useHome("goblin-pending-broken-"), "state.sqlite"));
+	try {
+		store.resolve({ kind: "app", appId: "broken-test", chatId: 0, threadId: 0 }, "/unused");
+		const pending = new PendingInputs(store.db);
+		const row = pending.add("app/broken-test", { id: "m", role: "user", parts: [{ type: "text", text: "kept" }] }, "steer");
+		store.db.run("UPDATE app_pending_input SET message = ? WHERE id = ?", [
+			JSON.stringify({ id: "m", role: "user", parts: [{ type: "text", text: "kept" }, { type: "text" }] }),
+			row.id,
+		]);
+		expect(pending.list("app/broken-test")[0]?.message.parts).toEqual([
+			{ type: "text", text: "kept" },
+			{ type: "text", text: "[part of this queued message could not be read]" },
+		]);
+	} finally {
+		store.close();
+	}
+});

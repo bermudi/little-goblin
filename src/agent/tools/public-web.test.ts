@@ -143,6 +143,13 @@ describe("child search", () => {
 });
 
 describe("child fetch", () => {
+	test("a binary body with no content type is refused", async () => {
+		const tools = makePublicWebTools(
+			deps({ egress: egressReturning({ status: 200, headers: {}, body: Buffer.from([0x89, 0x50, 0x00, 0x01]) }) }),
+		);
+		expect(await exec(tools.fetch, { url: "https://example.com/blob" })).toMatchObject({ kind: "unsupported" });
+	});
+
 	test("reads HTML to a Source line with fenced readable text", async () => {
 		const tools = makePublicWebTools(
 			deps({

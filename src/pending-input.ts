@@ -2,6 +2,8 @@ import type { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { toMessage } from './message.ts';
+import { log } from "./log.ts";
+import { messagePartSchema } from "./message-schema.ts";
 import type { Message } from './message.ts';
 
 const rowSchema = z.object({
@@ -82,11 +84,21 @@ export class PendingInputs {
 		} catch (err) {
 			throw new Error(`corrupt pending input JSON ${row.id}`, { cause: err });
 		}
+		const message = messageSchema.parse(raw);
+		const parts = message.parts.map((part) => {
+			const checked = messagePartSchema.safeParse(part);
+			if (checked.success) return part;
+			log.warn("corrupt pending input part — degrading to placeholder", checked.error, {
+				conversation: row.conversation,
+				pendingId: row.id,
+			});
+			return { type: "text", text: "[part of this queued message could not be read]" };
+		});
 		return {
 			id: row.id,
 			conversation: row.conversation,
 			mode: row.mode,
-			message: toMessage(messageSchema.parse(raw)),
+			message: toMessage({ ...message, parts }),
 			createdAt: row.created_at,
 		};
 	}

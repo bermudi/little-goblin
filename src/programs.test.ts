@@ -178,6 +178,36 @@ describe("nextFire", () => {
 		});
 	});
 
+	describe("a 45-minute-offset clock change (Pacific/Chatham)", () => {
+		const cron = "*/5 * * * *";
+
+		test("the schedule never steps back into the past around the autumn change", () => {
+			inZone("Pacific/Chatham", () => {
+				let at = new Date("2026-04-04T13:00:00Z");
+				for (let tick = 0; tick < 6; tick++) {
+					const now = new Date(at.getTime() + 30_000);
+					const next = nextFire(cron, now);
+					expect(next.getTime()).toBeGreaterThan(now.getTime());
+					at = next;
+				}
+				expect(nextFire(cron, new Date("2026-04-04T13:10:30Z")).toISOString()).toBe(
+					"2026-04-04T13:15:00.000Z",
+				);
+			});
+		});
+
+		test("a catch-up across the change counts each occurrence once", () => {
+			inZone("Pacific/Chatham", () => {
+				const first = new Date("2026-04-04T13:00:00Z");
+				const scan = new Date("2026-04-04T13:32:00Z");
+				expect(latestFireAtOrBefore(cron, first, scan).toISOString()).toBe(
+					"2026-04-04T13:30:00.000Z",
+				);
+				expect(missedCount(cron, first, scan)).toBe(7);
+			});
+		});
+	});
+
 	test("rejects a garbage expression with cron-parser's message", () => {
 		expect(() => nextFire("not a cron", NOW)).toThrow("invalid cron");
 		expect(() => nextFire("61 * * * *", NOW)).toThrow("invalid cron");

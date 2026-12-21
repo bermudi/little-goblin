@@ -112,6 +112,7 @@ export function makeWakeDispatcher(deps: WakeDispatcherDeps): WakeDispatcher {
 					)
 			)
 				return "running";
+			if (run.status === "interrupted" && run.replyLanded) return "completed";
 			if (run.status !== "resumed") return run.status;
 			const next = journal.successorOf(cur);
 			if (next === null) return "error"; // resumed with no successor — corrupt

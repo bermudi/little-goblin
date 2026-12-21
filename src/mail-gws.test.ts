@@ -4,6 +4,9 @@
 // exit code + stderr on failure.
 
 import { describe, expect, spyOn, test } from "bun:test";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { log, setLogFile, setLogWriter } from "./log.ts";
 import { HistoryExpiredError, type MailHit } from "./mail.ts";
 import { GwsApiError, makeGwsReader, type GwsRunner } from "./mail-gws.ts";
@@ -123,6 +126,39 @@ describe("gws mail reader", () => {
 		const out = await makeGwsReader(run).history("100");
 		expect(seen).toEqual(["", "more"]);
 		expect(out).toEqual({ records: [{ id: "120", ids: ["late"] }], historyId: "150" });
+	});
+
+	test("one message listed in two history records fires once", async () => {
+		const record = (id: string, messages: string[]) => ({
+			id,
+			messagesAdded: messages.map((m) => ({ message: { id: m } })),
+		});
+		const { run } = fakeGws({
+			history: () => ({
+				history: [record("110", ["m1"]), record("111", ["m1", "m2"])],
+				historyId: "120",
+			}),
+			list: () => ({ messages: [{ id: "m2" }, { id: "m1" }] }),
+		});
+		const out = await poll(run, "is:unread", "100");
+		expect(out.hits.map((hit) => hit.id)).toEqual(["m1", "m2"]);
+	});
+
+	test("a full batch does not leave a repeated message to fire on the next poll", async () => {
+		const ids = Array.from({ length: 11 }, (_, i) => `m${i + 1}`);
+		const history = [
+			...ids.slice(0, 10).map((m, i) => ({ id: String(101 + i), m })),
+			{ id: "111", m: "m1" },
+			{ id: "112", m: "m11" },
+		].map(({ id, m }) => ({ id, messagesAdded: [{ message: { id: m } }] }));
+		const { run } = fakeGws({
+			history: () => ({ history, historyId: "120" }),
+			list: () => ({ messages: ids.toReversed().map((id) => ({ id })) }),
+		});
+		const first = await poll(run, "is:unread", "100");
+		expect(first.hits.map((hit) => hit.id)).toEqual(ids.slice(0, 10));
+		const second = await poll(run, "is:unread", first.historyId);
+		expect(second.hits.map((hit) => hit.id)).toEqual(["m11"]);
 	});
 
 	test("matches offers each cursor only the records after it", async () => {
@@ -599,5 +635,19 @@ describe("gws mail reader", () => {
 			throw new Error("spawn gws ENOENT");
 		};
 		await expect(makeGwsReader(run).profileHistoryId()).rejects.toThrow("could not spawn gws");
+	});
+
+	test("output past the size limit is reported as such, not as bad JSON", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "goblin-gws-"));
+		writeFileSync(join(dir, "gws"), "#!/bin/sh\nhead -c 3000000 /dev/zero | tr '\\0' a\n", { mode: 0o755 });
+		const path = process.env.PATH;
+		process.env.PATH = `${dir}:/usr/bin:/bin`;
+		try {
+			const err = await makeGwsReader().profileHistoryId().catch((e: unknown) => e);
+			expect(err).toMatchObject({ kind: "fatal", boundary: "gws" });
+			expect(String(err)).toContain("more than 1 MiB");
+		} finally {
+			process.env.PATH = path;
+		}
 	});
 });

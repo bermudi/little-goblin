@@ -592,8 +592,8 @@ describe("wake store", () => {
 		expect(plan.toResubmit.map((w) => w.wakeId).sort()).toEqual([wResubmit, wDue].sort());
 		expect(plan.waitingBackoff.map((w) => w.wakeId)).toEqual([wBackoff]);
 		expect(plan.toSettle.map((w) => w.wakeId)).toEqual([wDone]);
-		expect(plan.toFail.map((w) => w.wakeId)).toEqual([wErr]);
-		expect(plan.preserved.map((w) => w.wakeId).sort()).toEqual([wInt, wRes].sort());
+		expect(plan.toFail.map((w) => w.wakeId).sort()).toEqual([wErr, wInt].sort());
+		expect(plan.preserved.map((w) => w.wakeId)).toEqual([wRes]);
 		expect(plan.toSettle[0]!.runId).toBe("run-done");
 	});
 

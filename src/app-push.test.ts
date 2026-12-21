@@ -238,6 +238,43 @@ describe("app push owner", () => {
 		expect((await retained.status()).subscriptions).toHaveLength(1);
 	});
 
+	test("a delivered push that could not be recorded does not ring again", async () => {
+		let sends = 0;
+		const { store, push } = fixture({
+			send: () => {
+				sends++;
+				return Promise.resolve(OK);
+			},
+		});
+		const conv = seedReply(store);
+		await push.register(SUBSCRIPTION, null);
+		store.db.run(
+			"CREATE TRIGGER no_marks BEFORE INSERT ON app_push_deliveries BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+		);
+		const done: TurnDone = { kind: "completed" };
+		await push.notifyDone(conv, done);
+		await push.notifyDone(conv, done);
+		expect(sends).toBe(1);
+	});
+
+	test("old delivery records are pruned and the newest stay", async () => {
+		const { store, push } = fixture({ send: () => Promise.resolve(OK) });
+		const conv = seedReply(store);
+		const { endpointHash } = await push.register(SUBSCRIPTION, null);
+		const insert = store.db.query(
+			"INSERT INTO app_push_deliveries (notification_key, endpoint_hash, sent_at) VALUES (?, ?, ?)",
+		);
+		for (let i = 0; i < 1200; i++) insert.run(`old:${i}`, endpointHash, "2026-01-01T00:00:00.000Z");
+		await push.notifyDone(conv, { kind: "completed" });
+		const keys = store.db
+			.query<{ key: string }, []>("SELECT notification_key AS key FROM app_push_deliveries ORDER BY rowid")
+			.all()
+			.map((row) => row.key);
+		expect(keys).toHaveLength(1000);
+		expect(keys[0]).toBe("old:201");
+		expect(keys.at(-1)).toBe(`completed:${conv.id}:2`);
+	});
+
 	test("agent child turns never push", async () => {
 		const calls: string[] = [];
 		const { store, push } = fixture({

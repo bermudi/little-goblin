@@ -37,6 +37,8 @@ export interface GwsRunResult {
 	code: number;
 	stdout: string;
 	stderr: string;
+	truncated?: boolean;
+	outputCapped?: boolean;
 }
 export type GwsRunner = (args: string[]) => Promise<GwsRunResult>;
 
@@ -51,6 +53,8 @@ const defaultRunner: GwsRunner = async (args) => {
 		stdout: r.stdout,
 		// A killed run's real story is the timeout, not partial stderr.
 		stderr: r.timedOut ? `gws timed out after ${GWS_TIMEOUT_MS}ms` : r.stderr,
+		truncated: r.truncated,
+		outputCapped: r.outputCapped ?? false,
 	};
 };
 
@@ -215,6 +219,13 @@ export function makeGwsReader(run: GwsRunner = defaultRunner): GwsMailReader {
 			throw new BoundaryError("gws", "transient", `${action} could not spawn gws`, { cause: err });
 		}
 		const ms = Date.now() - started;
+		const cutOff = (kind: BoundaryKind, why: string, cause?: unknown): BoundaryError => {
+			log[kind === "fatal" ? "error" : "warn"]("gws mail output incomplete", undefined, {
+				action, ...fields, status: r.code, ms, boundary: "gws", kind, why,
+			});
+			return new BoundaryError("gws", kind, `${action} failed — ${why}`, { cause });
+		};
+		if (r.outputCapped) throw cutOff("fatal", "gws printed more than 1 MiB and was stopped");
 		if (r.code !== 0) {
 			const code = apiCode(r.stdout);
 			const detail = (r.stderr || "").replace(/\s+/g, " ").trim().slice(0, 300);
@@ -233,6 +244,7 @@ export function makeGwsReader(run: GwsRunner = defaultRunner): GwsMailReader {
 		try {
 			data = JSON.parse(r.stdout) as unknown;
 		} catch (err) {
+			if (r.truncated) throw cutOff("transient", "gws output was cut off before the end", err);
 			log.error("gws mail response was not JSON", err, { action, boundary: "gws", kind: "fatal" });
 			throw new BoundaryError("gws", "fatal", `${action} returned non-JSON`, { cause: err });
 		}
@@ -384,14 +396,19 @@ export function makeGwsReader(run: GwsRunner = defaultRunner): GwsMailReader {
 		// the cap — that record re-arrives on the next poll from the
 		// record-boundary checkpoint below.
 		const batch: string[] = [];
+		const taken = new Set<string>();
 		let lastIncluded = "";
 		let truncated = false;
 		for (const rec of records) {
-			const recMatched = rec.ids
-				.filter((id) => order.has(id))
+			const recListed = rec.ids.filter((id) => order.has(id));
+			const recMatched = [...new Set(recListed)]
+				.filter((id) => !taken.has(id))
 				// oxlint-disable-next-line typescript/no-non-null-assertion -- the filter just above kept only ids order.has(id) holds
 				.sort((a, b) => order.get(a)! - order.get(b)!);
-			if (recMatched.length === 0) continue;
+			if (recMatched.length === 0) {
+				if (recListed.length > 0 && recListed.length === rec.ids.length) lastIncluded = rec.id;
+				continue;
+			}
 			if (batch.length + recMatched.length > POLL_BATCH_CAP) {
 				if (batch.length === 0) {
 					// A single record's burst alone exceeds the cap — a record
@@ -409,6 +426,7 @@ export function makeGwsReader(run: GwsRunner = defaultRunner): GwsMailReader {
 				break;
 			}
 			batch.push(...recMatched);
+			for (const id of recMatched) taken.add(id);
 			lastIncluded = rec.id;
 		}
 		const hits: MailHit[] = [];

@@ -189,6 +189,12 @@ test("excluded tools are absent from Callable and unreachable inside the VM; scr
 	expect(out.text).toContain("Script failed (script)");
 });
 
+test("the description says extra concurrent calls wait, not that they fail", () => {
+	const description = descriptionOf(composed({ bash: counter(() => "ok") }, 3));
+	expect(description).toContain("Up to 8 calls run at once; extra calls wait their turn");
+	expect(description).toContain("At most 3 tool calls per script");
+});
+
 test("the call cap fails the whole script — the worker never forwards the over-limit calls", async () => {
 	let ran = 0;
 	const tools = composed(

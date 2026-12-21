@@ -79,6 +79,9 @@ message from owning a reply or acknowledging scheduled work. See the
 [journal](../src/turn-journal.ts), [crash tests](../src/turn-journal.crash.test.ts)
 and [scheduled delivery tests](../src/wake-dispatcher.crash.test.ts).
 
+Nothing resumes a turn that a crash interrupted, so its wake ends at the next
+start: settled when the reply had landed, failed when it had not.
+
 Announce a scheduled turn's failure before it has a run record. Without a
 record or a failure notice, the dispatcher can re-admit the same trigger.
 Store the reply and its landed flag atomically, so a crash cannot leave a

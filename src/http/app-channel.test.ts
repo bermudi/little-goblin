@@ -31,6 +31,26 @@ import type {
 	ThreadSkillItem,
 } from "./operator-wire.ts";
 
+describe("app JSON body cap", () => {
+	test("a JSON body past the shared cap is refused with 413 before any route reads it", async () => {
+		const { http, call } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const post = (ref: string) =>
+				call("/api/app/favorites", {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ ref, on: false }),
+				});
+			expect((await post("zai/m")).status).toBe(200);
+			const big = await post("x".repeat(17 * 1024 * 1024));
+			expect(big.status).toBe(413);
+			expect(await big.json()).toEqual({ error: "request body too large" });
+		} finally {
+			http.stop();
+		}
+	});
+});
+
 describe("app channel http", () => {
 	test("boot resolution logs the auth mode — trust mode warns about funnel", () => {
 		const home = useHome("goblin-app-");

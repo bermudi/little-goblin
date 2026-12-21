@@ -305,10 +305,10 @@ test("automatic recall observes by default and filters before the finding cap wi
 		for (const query of ["any updates?", "¿Alguna novedad?", "is it fixed now?", "did he reply?", "status?"]) {
 			expect(await run(query, "filter")).toBeNull();
 		}
-		for (const query of ["any updates on the missing parcel?", "where do I work?", "¿y el dentista?", "QX-77", "what do I like?", "what do you know about me?", "what have I got on today?", "who will I see?", "what can I have?"]) {
+		for (const query of ["any updates on the missing parcel?", "where do I work?", "¿y el dentista?", "QX-77", "what do I like?", "what do you know about me?", "what have I got on today?", "who will I see?", "what can I have?", "what works for me?", "¿qué me funciona?", "¿qué me queda mejor?"]) {
 			expect((await run(query, "filter"))?.sourceIds).toEqual(["b", "c", ""]);
 		}
-		expect(queries).toHaveLength(12);
+		expect(queries).toHaveLength(15);
 	} finally {
 		await server.stop(true);
 	}

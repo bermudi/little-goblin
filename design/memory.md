@@ -367,8 +367,9 @@ today?” use only generic words but ask about the operator, so a question
 word followed by a helper verb and “I” now always searches. That moved
 wrong skips on the third sample from 1 to 0 of 72 and changed no other
 result. The case was written by the same author, so this is a regression
-check, not a blind estimate. Questions such as “what works for me?” are
-still skipped. All three samples are now known. Judge the next change on
+check, not a blind estimate. A follow-up check found that “what works for me?” and
+“¿qué me funciona?” were both skipped. Personal questions with these
+forms now search as well. All three samples are now known. Judge the next change on
 fresh examples, preferably from another author, and try a different kind
 of signal instead of more words.
 

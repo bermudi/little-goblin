@@ -135,6 +135,7 @@ export function parseConversationEvent(data: string): AppConversationEvent {
   return parsed.data;
 }
 
+export const DELIVERY_UNCONFIRMED = "Couldn’t confirm delivery. Check the chat before sending again.";
 const EVENTS_RETRY_MS = 250;
 const EVENTS_RETRY_MAX_MS = 3_000;
 const READER_RETRY_MS = 1_000;
@@ -1041,7 +1042,11 @@ function Chat({
       setMessages((current) => current.filter((item) => item.id !== optimistic.id));
       setPendingItems((current) => current.filter((item) => item.id !== optimisticPendingId));
       turnStore.dispatch({ type: "send-failed" });
-      setSendFailure(err instanceof Error ? err.message : "send failed");
+      setSendFailure(
+        isConnectionDrop(err)
+          ? DELIVERY_UNCONFIRMED
+          : err instanceof Error ? err.message : "send failed",
+      );
       return false;
     }
   };

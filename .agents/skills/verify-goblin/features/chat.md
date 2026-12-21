@@ -75,6 +75,11 @@ phone width. Send `[think]` and check the settled reply has no timer.
 
 ### Dropped connection
 
+Before sending, use `set offline on` and press Send. Check that the draft
+remains and the app says it could not confirm delivery. Use `set offline off`,
+check the chat, then send if the message is missing. Verify one user event
+and one reply. Repeat in an existing chat.
+
 `set offline on` does not cut a stream that is already open. Put a small
 TCP proxy in front of the instance, open the app through the proxy's port,
 and destroy its sockets to cut the connection.

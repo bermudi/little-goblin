@@ -999,6 +999,7 @@ describe("mobile: chats screen and navigation", () => {
 		await click(container.querySelector('button[aria-label="Send"]'));
 		await waitFor(() => container.querySelector(".chat .error") !== null, "empty send error");
 		expect(draftText()).toBe("keep empty draft");
+		expect(container.querySelector('.chat .error[role="alert"]')?.textContent).toContain("Check the chat before sending again");
 
 		rollingChain = [roll("current")];
 		rollingHistories.set("app/current", []);

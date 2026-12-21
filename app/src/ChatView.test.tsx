@@ -2129,6 +2129,22 @@ describe("ChatView reload window (issue #79)", () => {
     };
     const note = () => dom.container.querySelector(".chat-behind");
 
+    test("a send without confirmation keeps the draft and warns against sending twice", async () => {
+      const server = await mountLiveReply();
+      server.up = false;
+      const editor = boxView(dom.container.querySelector(".message-box-wrap")!);
+      if (!editor) throw new Error("composer missing");
+      await act(async () => {
+        editor.dispatch(editor.state.tr.insertText("please wait"));
+      });
+      await act(async () => {
+        dom.container.querySelector<HTMLButtonElement>(".send-btn")!.click();
+      });
+      await waitUntil(() => dom.container.textContent?.includes("Couldn’t confirm delivery") === true);
+      expect(editor.state.doc.textContent).toContain("please wait");
+      expect(dom.container.textContent).not.toContain("Failed to fetch");
+    });
+
     test("the replayed reply replaces the partial one instead of repeating it", async () => {
       const server = await mountLiveReply();
       server.replay = replyChunks("alpha ", "beta ");

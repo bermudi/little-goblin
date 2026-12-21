@@ -45,7 +45,7 @@ import {
 import { composerDraftStorageKey, loadStagedPins, moveComposerDraft, saveStagedPins } from "./composerDraft.ts";
 import { LiveStore } from "./live.ts";
 import { LiveProvider, useLive, useLiveStatus, useLiveStore } from "./useLive.tsx";
-import { ChatView } from "./ChatView.tsx";
+import { ChatView, DELIVERY_UNCONFIRMED } from "./ChatView.tsx";
 import { GoblinAvatar } from "./GoblinAvatar.tsx";
 import { GoblinPanel, GoblinProfileHeader, loadPanelOpen, savePanelOpen } from "./GoblinPanel.tsx";
 import { useGoblinActivity, workingCount } from "./useGoblinActivity.ts";
@@ -1855,7 +1855,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							<div className="transcript">
 								<div className="transcript-inner">
 									<p className="empty">Send a message — your chat with Little Goblin starts here.</p>
-									{startFailed && <p className="error">Couldn't send — check the tailnet, then resend.</p>}
+									{startFailed && <p className="error" role="alert">{DELIVERY_UNCONFIRMED}</p>}
 									{pinRefusal !== null && <p className="error" role="alert">{pinRefusal}</p>}
 								</div>
 							</div>

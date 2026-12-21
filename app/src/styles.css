@@ -1308,10 +1308,6 @@ header h1 {
 	display: flex;
 	flex-direction: column;
 }
-/* Bottom-anchored: margin-top:auto on the stack absorbs spare room, so
-   a short transcript rests on the composer and a tall one scrolls
-   normally (unlike justify-content, the auto margin can't clip the top
-   once the column overflows). */
 .chat-behind {
 	align-self: center;
 	width: min(46rem, calc(100% - 2rem));
@@ -1322,6 +1318,10 @@ header h1 {
 .chat-wide .chat-behind {
 	width: min(72rem, calc(100% - 2rem));
 }
+/* Bottom-anchored: margin-top:auto on the stack absorbs spare room, so
+   a short transcript rests on the composer and a tall one scrolls
+   normally (unlike justify-content, the auto margin can't clip the top
+   once the column overflows). */
 .transcript-inner {
 	margin-top: auto;
 	margin-inline: auto;

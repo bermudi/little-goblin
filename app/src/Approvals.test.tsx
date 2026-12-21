@@ -123,6 +123,8 @@ test("a granted hook URL stays after its card leaves the list, until the operato
 	expect(container.querySelector(".approval-card")).toBeNull();
 	expect(container.textContent).toContain("No pending approvals.");
 	const notice = container.querySelector('[role="dialog"][aria-label="Webhook URL"]');
+	const copy = [...container.querySelectorAll("button")].find((el) => el.textContent === "Copy URL");
+	expect(copy).toBeDefined();
 	expect(notice?.querySelector("pre")?.textContent).toBe("https://goblin.example/hooks/once");
 	expect(notice?.textContent).toContain("nightly");
 	await act(async () => root?.render(withLive(<HookUrlReveals />, store)));
@@ -131,6 +133,28 @@ test("a granted hook URL stays after its card leaves the list, until the operato
 	const done = [...container.querySelectorAll("button")].find((el) => el.textContent === "Done");
 	await act(async () => done?.click());
 	expect(container.querySelector(".secret-reveal")).toBeNull();
+});
+
+test("an approval the server cannot apply shows the server's reason, not the status code", async () => {
+	globalThis.fetch = Object.assign(
+		async (input: string | URL | Request, init?: RequestInit) => {
+			const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
+			if (url.pathname === "/api/app/approvals") return Response.json({ programs: [PROPOSAL], mail: [] });
+			if (url.pathname === "/api/app/approvals/program/7" && init?.method === "POST") {
+				return Response.json(
+					{ status: "needs-public-url", message: "publicUrl isn't set — set it in settings, then approve again" },
+					{ status: 422 },
+				);
+			}
+			throw new Error(`unexpected request: ${url.pathname}`);
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<Page />)));
+	await act(async () => cardButton("Approve")?.click());
+	expect(container.textContent).toContain("publicUrl isn't set");
+	expect(container.textContent).not.toContain("http 422");
 });
 
 test("an action card shows exact arguments and posts one approval decision", async () => {

@@ -384,14 +384,19 @@ export function makeGwsReader(run: GwsRunner = defaultRunner): GwsMailReader {
 		// the cap — that record re-arrives on the next poll from the
 		// record-boundary checkpoint below.
 		const batch: string[] = [];
+		const taken = new Set<string>();
 		let lastIncluded = "";
 		let truncated = false;
 		for (const rec of records) {
-			const recMatched = rec.ids
-				.filter((id) => order.has(id))
+			const recListed = rec.ids.filter((id) => order.has(id));
+			const recMatched = [...new Set(recListed)]
+				.filter((id) => !taken.has(id))
 				// oxlint-disable-next-line typescript/no-non-null-assertion -- the filter just above kept only ids order.has(id) holds
 				.sort((a, b) => order.get(a)! - order.get(b)!);
-			if (recMatched.length === 0) continue;
+			if (recMatched.length === 0) {
+				if (recListed.length > 0 && recListed.length === rec.ids.length) lastIncluded = rec.id;
+				continue;
+			}
 			if (batch.length + recMatched.length > POLL_BATCH_CAP) {
 				if (batch.length === 0) {
 					// A single record's burst alone exceeds the cap — a record
@@ -409,6 +414,7 @@ export function makeGwsReader(run: GwsRunner = defaultRunner): GwsMailReader {
 				break;
 			}
 			batch.push(...recMatched);
+			for (const id of recMatched) taken.add(id);
 			lastIncluded = rec.id;
 		}
 		const hits: MailHit[] = [];

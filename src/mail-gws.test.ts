@@ -125,6 +125,39 @@ describe("gws mail reader", () => {
 		expect(out).toEqual({ records: [{ id: "120", ids: ["late"] }], historyId: "150" });
 	});
 
+	test("one message listed in two history records fires once", async () => {
+		const record = (id: string, messages: string[]) => ({
+			id,
+			messagesAdded: messages.map((m) => ({ message: { id: m } })),
+		});
+		const { run } = fakeGws({
+			history: () => ({
+				history: [record("110", ["m1"]), record("111", ["m1", "m2"])],
+				historyId: "120",
+			}),
+			list: () => ({ messages: [{ id: "m2" }, { id: "m1" }] }),
+		});
+		const out = await poll(run, "is:unread", "100");
+		expect(out.hits.map((hit) => hit.id)).toEqual(["m1", "m2"]);
+	});
+
+	test("a full batch does not leave a repeated message to fire on the next poll", async () => {
+		const ids = Array.from({ length: 11 }, (_, i) => `m${i + 1}`);
+		const history = [
+			...ids.slice(0, 10).map((m, i) => ({ id: String(101 + i), m })),
+			{ id: "111", m: "m1" },
+			{ id: "112", m: "m11" },
+		].map(({ id, m }) => ({ id, messagesAdded: [{ message: { id: m } }] }));
+		const { run } = fakeGws({
+			history: () => ({ history, historyId: "120" }),
+			list: () => ({ messages: ids.toReversed().map((id) => ({ id })) }),
+		});
+		const first = await poll(run, "is:unread", "100");
+		expect(first.hits.map((hit) => hit.id)).toEqual(ids.slice(0, 10));
+		const second = await poll(run, "is:unread", first.historyId);
+		expect(second.hits.map((hit) => hit.id)).toEqual(["m11"]);
+	});
+
 	test("matches offers each cursor only the records after it", async () => {
 		const { run, calls } = fakeGws({
 			history: () => ({

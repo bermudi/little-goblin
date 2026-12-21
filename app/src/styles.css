@@ -6294,9 +6294,32 @@ select.ui-input option {
 	:is(.win-page, .bot-settings, .goblin-panel) [data-slot="tabs-tab"] {
 		min-height: 2.25rem;
 	}
-	.chain-btns button {
+	.chain-btns button,
+	.seg-btn,
+	.pk-star,
+	.chip button,
+	.ghost-inline {
 		min-width: 2.25rem;
 		min-height: 2.25rem;
+	}
+	.valuebtn,
+	.keylink,
+	.pk-toolbtn,
+	.knob-btn,
+	.knob select,
+	.ctx-btn,
+	:is(.settings, .win-page, .note-filters) :is(select, input:not([type="checkbox"], [type="radio"])) {
+		min-height: 2.25rem;
+	}
+	.switch::before {
+		content: "";
+		position: absolute;
+		inset: -0.5rem -0.3rem;
+	}
+	.send-btn,
+	.stop-btn {
+		width: 2.25rem;
+		height: 2.25rem;
 	}
 	.msg-actions button {
 		position: relative;

@@ -4292,6 +4292,7 @@ describe("ChatView seed send (issue #412)", () => {
           return jsonResponse({ messages: server.stored, ratings: [], rateableMessageIds: [] });
         }
         if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url.endsWith("/pending")) return jsonResponse({ items: [] });
         if (url === "/api/app/chat") {
           server.posts++;
           await answer;
@@ -4503,7 +4504,7 @@ describe("ChatView edit and branch", () => {
     )!;
     await setText(ta, text);
     const save = [...dom.container.querySelectorAll("button")].find((b) =>
-      b.textContent?.includes("save & resend"),
+      b.textContent?.includes("Save and resend"),
     )!;
     await act(async () => {
       save.dispatchEvent(
@@ -4880,7 +4881,7 @@ describe("ChatView edit and branch", () => {
     const editBtn = dom.container.querySelector<HTMLButtonElement>(
       'button[aria-label="Edit message"]',
     )!;
-    expect(editBtn.textContent).toBe("edit");
+    expect(editBtn.textContent).toBe("Edit");
     await act(async () => {
       editBtn.dispatchEvent(
         new dom.win.Event("click", { bubbles: true }) as unknown as Event,
@@ -4892,7 +4893,7 @@ describe("ChatView edit and branch", () => {
     expect(ta.textContent).toBe("hello");
     await setText(ta, "hello, edited");
     const save = [...dom.container.querySelectorAll("button")].find((b) =>
-      b.textContent?.includes("save & resend"),
+      b.textContent?.includes("Save and resend"),
     )!;
     await act(async () => {
       save.dispatchEvent(
@@ -5473,7 +5474,7 @@ describe("ChatView edit and branch", () => {
     )!;
     await setText(ta, "only message, edited");
     const save = [...dom.container.querySelectorAll("button")].find((b) =>
-      b.textContent?.includes("save & resend"),
+      b.textContent?.includes("Save and resend"),
     )!;
     await act(async () => {
       save.dispatchEvent(
@@ -5708,6 +5709,7 @@ describe("ChatView paged history", () => {
         });
       }
       if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+      if (url.endsWith("/pending")) return jsonResponse({ items: [] });
       return jsonResponse(configFallback());
     }) as typeof fetch;
 

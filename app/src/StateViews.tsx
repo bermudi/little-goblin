@@ -123,7 +123,7 @@ function AttachmentDetail({ file, token }: { file: OperatorAttachmentItem; token
 			</div>
 			{url === null && kind === "other" && (
 				<button type="button" className="pill" onClick={open} disabled={busy}>
-					fetch file
+					Fetch file
 				</button>
 			)}
 			{busy && <p className="empty">Loading…</p>}
@@ -131,7 +131,7 @@ function AttachmentDetail({ file, token }: { file: OperatorAttachmentItem; token
 				<>
 					<p className="error">{err}</p>
 					<button type="button" className="pill" onClick={open}>
-						retry
+						Retry
 					</button>
 				</>
 			)}
@@ -142,7 +142,7 @@ function AttachmentDetail({ file, token }: { file: OperatorAttachmentItem; token
 			{url !== null && kind === "video" && <video className="attach-preview" src={url} controls />}
 			{url !== null && (
 				<a className="attach-download" href={url} download={file.name}>
-					{kind === "other" ? "download" : "open raw"}
+					{kind === "other" ? "Download" : "Open raw"}
 				</a>
 			)}
 		</div>

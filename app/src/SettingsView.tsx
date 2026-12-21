@@ -864,7 +864,7 @@ export function SettingsView({
 							void save();
 						}}
 					>
-						retry
+						Retry
 					</button>
 				)}
 			</div>

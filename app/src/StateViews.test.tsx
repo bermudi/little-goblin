@@ -107,13 +107,13 @@ test("non-media attachments fetch on demand and expose a download link", async (
 		expect(requests.filter((u) => u.startsWith("/api/app/attachments/file")).length).toBeLessThan(
 			files.length,
 		);
-		const button = cardButton(card, "fetch file");
+		const button = cardButton(card, "Fetch file");
 		expect(button, name).toBeDefined();
 		await act(async () => button?.click());
 		const link = card.querySelector("a.attach-download");
 		expect(link?.getAttribute("href")?.startsWith("blob:")).toBe(true);
 		expect(link?.getAttribute("download")).toBe(name);
-		expect(link?.textContent).toBe("download");
+		expect(link?.textContent).toBe("Download");
 		expect(card.querySelector("img, audio, video")).toBeNull();
 		await back();
 	}
@@ -132,10 +132,10 @@ test("a failed file fetch says whether goblin was unreachable or refused it", as
 	root = createRoot(container);
 	await act(async () => root?.render(<FilesView token={null} />));
 	const card = await openRow("report.pdf");
-	await act(async () => cardButton(card, "fetch file")?.click());
+	await act(async () => cardButton(card, "Fetch file")?.click());
 	expect(card.querySelector(".error")?.textContent).toContain("Can't reach goblin");
 	answer = async () => Response.json({ error: "the file was deleted" }, { status: 404 });
-	await act(async () => cardButton(card, "retry")?.click());
+	await act(async () => cardButton(card, "Retry")?.click());
 	expect(card.querySelector(".error")?.textContent).toBe("the file was deleted");
 });
 
@@ -186,7 +186,7 @@ test("a fetch resolving after unmount mints no blob url", async () => {
 		root = createRoot(container);
 		await act(async () => root?.render(<FilesView token={null} />));
 		const card = await openRow("report.pdf");
-		await act(async () => cardButton(card, "fetch file")?.click());
+		await act(async () => cardButton(card, "Fetch file")?.click());
 		expect(pending.size).toBe(1);
 		await act(async () => root?.unmount());
 		root = null;
@@ -209,7 +209,7 @@ test("opening an image fetches it once and shows the preview", async () => {
 	await act(async () => root?.render(<FilesView token={null} />));
 	const card = await openRow("pic.png");
 	// Media previews load on open; nothing to click, no second request.
-	expect(cardButton(card, "fetch file")).toBeUndefined();
+	expect(cardButton(card, "Fetch file")).toBeUndefined();
 	expect(requests).toEqual(["pic.png"]);
 	expect(pending.size).toBe(1);
 	await act(async () => {
@@ -247,9 +247,9 @@ test("a failed fetch reports the error and the retry refetches", async () => {
 	root = createRoot(container);
 	await act(async () => root?.render(<FilesView token={null} />));
 	const card = await openRow("report.pdf");
-	await act(async () => cardButton(card, "fetch file")?.click());
+	await act(async () => cardButton(card, "Fetch file")?.click());
 	expect(card.querySelector(".error")?.textContent).toBe("nope");
-	await act(async () => cardButton(card, "retry")?.click());
+	await act(async () => cardButton(card, "Retry")?.click());
 	expect(requests).toEqual(["report.pdf", "report.pdf"]);
 	expect(card.querySelector("a.attach-download")?.getAttribute("href")?.startsWith("blob:")).toBe(
 		true,
@@ -263,7 +263,7 @@ test("a failed fetch shows the error; the blob is revoked on unmount", async () 
 	root = createRoot(container);
 	await act(async () => root?.render(<FilesView token={null} />));
 	const card = await openRow("report.pdf");
-	await act(async () => cardButton(card, "fetch file")?.click());
+	await act(async () => cardButton(card, "Fetch file")?.click());
 	expect(card.querySelector(".error")?.textContent).toBe("nope");
 	// Now a healthy render whose blob must be released at unmount.
 	await act(async () => root?.unmount());
@@ -274,7 +274,7 @@ test("a failed fetch shows the error; the blob is revoked on unmount", async () 
 	try {
 		root = createRoot(container);
 		await act(async () => root?.render(<FilesView token={null} />));
-		await act(async () => cardButton(await openRow("report.pdf"), "fetch file")?.click());
+		await act(async () => cardButton(await openRow("report.pdf"), "Fetch file")?.click());
 		await act(async () => root?.unmount());
 		root = null;
 		expect(revoked.length).toBe(1);

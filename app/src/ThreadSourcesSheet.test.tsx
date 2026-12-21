@@ -159,8 +159,8 @@ describe("ThreadSourcesSheet", () => {
 		const installed = skillRows.find((r) => r.textContent?.includes("open-source-check"))!;
 		expect(installed.querySelector("button")).toBeNull();
 		expect([...proposed.querySelectorAll("button")].map((b) => b.textContent)).toEqual([
-			"install",
-			"discard",
+			"Install",
+			"Discard",
 		]);
 
 		// Exchanges: this conversation's documents. The row reads as a
@@ -223,7 +223,7 @@ describe("ThreadSourcesSheet", () => {
 			r.textContent?.includes("weather"),
 		);
 		const discard = [...proposed!.querySelectorAll("button")].find(
-			(b) => b.textContent === "discard",
+			(b) => b.textContent === "Discard",
 		);
 		await click(discard);
 		await flush();

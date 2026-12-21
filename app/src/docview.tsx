@@ -328,7 +328,7 @@ function DocModal({
 							aria-live="polite"
 							onClick={() => copy(text)}
 						>
-							{copied ? "✓" : failed ? "copy failed" : "copy"}
+							{copied ? "✓" : failed ? "Copy failed" : "Copy"}
 						</button>
 					)}
 					<button type="button" aria-label="Close" onClick={onClose}>

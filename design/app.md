@@ -1201,6 +1201,9 @@ feed and one copy of each list. It starts after the auth gate passes.
   keeps the old data, shows the error above it, and tries again every 10 s
   while the page is visible. A page whose own load failed says what did not
   load and offers **Try again**.
+- **Words and dates.** Buttons use sentence case ("Try again", "Fetch file").
+  A date with a time reads like "Nov 7, 04:04 PM" (`ts` in `opsShared.tsx`);
+  the user's locale picks the clock.
 - **Own actions do not wait for the feed.** After an action the client
   re-reads the lists the action changed, so it works with the feed down.
   Only an own action clears a row error; a background re-read does not.

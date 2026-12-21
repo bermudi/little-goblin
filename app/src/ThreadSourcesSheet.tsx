@@ -74,10 +74,10 @@ function SkillRow({
 					    the labels name it so "discard" can't read as removing the
 					    installed copy. */}
 					<button type="button" className="pill" disabled={busy} onClick={() => decide("install")}>
-						{skill.state === "installed" ? "Install update" : "install"}
+						{skill.state === "installed" ? "Install update" : "Install"}
 					</button>
 					<button type="button" className="pill" disabled={busy} onClick={() => decide("discard")}>
-						{skill.state === "installed" ? "Discard update" : "discard"}
+						{skill.state === "installed" ? "Discard update" : "Discard"}
 					</button>
 				</span>
 			)}

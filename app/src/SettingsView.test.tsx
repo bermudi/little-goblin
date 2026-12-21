@@ -737,11 +737,11 @@ describe("main branch regressions", () => {
 		await waitFor(() => savedBodies.length > 0, "the refused rename save");
 		expect(savedBodies.at(-1)?.renamedProviders).toEqual({ main: "primary" });
 		await waitFor(
-			() => [...container.querySelectorAll("button")].some((b) => b.textContent === "retry"),
+			() => [...container.querySelectorAll("button")].some((b) => b.textContent === "Retry"),
 			"the retry button",
 		);
 		saveStatus = 200;
-		await click([...container.querySelectorAll("button")].find((b) => b.textContent === "retry"));
+		await click([...container.querySelectorAll("button")].find((b) => b.textContent === "Retry"));
 		await waitFor(() => savedBodies.length > 1, "the retry save");
 		expect(savedBodies.at(-1)?.renamedProviders).toEqual({ main: "primary" });
 		await waitFor(() => lastDirty() === false, "the guard to clear after the ack");
@@ -1268,7 +1268,7 @@ describe("quiet harbor regressions", () => {
 
 		const savebar = () => container.querySelector(".savebar-msg")?.textContent ?? "";
 		const retryButton = () =>
-			[...container.querySelectorAll("button")].find((b) => b.textContent === "retry");
+			[...container.querySelectorAll("button")].find((b) => b.textContent === "Retry");
 
 		// Log level lives in System; the seg flips an ordinary autosaved field.
 		async function editLogLevel(): Promise<void> {

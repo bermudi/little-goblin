@@ -358,7 +358,7 @@ function EditMessageBox({
         </div>
       )}
       <div className="msg-edit-actions">
-        <button type="button" onClick={onCancel}>cancel</button>
+        <button type="button" onClick={onCancel}>Cancel</button>
         <button
           type="button"
           className="primary"
@@ -369,7 +369,7 @@ function EditMessageBox({
             currentUploadState !== "ready"
           }
         >
-          save &amp; resend
+          Save and resend
         </button>
       </div>
       {skillPickerOpen && (
@@ -1794,7 +1794,7 @@ function Chat({
                   <summary><LiveWork /></summary>
                 </details>
                 <div className="msg-actions pending-actions" aria-hidden="true">
-                  <button tabIndex={-1}>copy</button>
+                  <button tabIndex={-1}>Copy</button>
                 </div>
               </div>
             )}

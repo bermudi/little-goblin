@@ -143,8 +143,8 @@ export function setup(
 		} as Config,
 		ttsDown: false,
 	};
-	const watches = makeWatches(store.db, (opts.reminders === false ? undefined : opts.reminders)?.now ?? (() => new Date()));
-	const reminders = makeReminders(store.db, watches, (opts.reminders === false ? undefined : opts.reminders)?.now ?? (() => new Date()));
+	const watches = makeWatches(store.db, (opts.reminders === false ? undefined : opts.reminders)?.now ?? (() => new Date("2026-11-22T08:00:00.000Z")));
+	const reminders = makeReminders(store.db, watches, (opts.reminders === false ? undefined : opts.reminders)?.now ?? (() => new Date("2026-11-22T08:00:00.000Z")));
 	const wakes = opts.handovers === true || opts.taskSecrets !== undefined ? openWakeStore(store.db) : null;
 	const dispatcher = wakes === null ? null : makeWakeDispatcher({
 		store, journal: turnJournal, wakes, runtime, sinkFor: () => new HeadlessSink(),

@@ -64,7 +64,7 @@ function CancelButton({ item, token, onDone }: { item: AppReminderItem; token: s
 	);
 }
 
-export function RemindersSection({ token, now = Date.now() }: { token: string | null; now?: number }) {
+export function RemindersSection({ token, now }: { token: string | null; now: number }) {
 	const { data, refresh } = useLive("reminders");
 	if (data === null || data.reminders.length === 0) return null;
 	const reload = () => void refresh();

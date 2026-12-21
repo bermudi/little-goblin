@@ -1,5 +1,3 @@
-// Reminders on the Programs page: one row per reminder with its words and a
-// Cancel that works at once; hidden when there are none.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";

@@ -181,6 +181,30 @@ describe("search tool", () => {
 		expect(hits).toEqual([{ title: "One", url: "https://one.example/a", snippet: "" }]);
 	});
 
+	test.each([
+		["type search", { type: "search" }],
+		["a query object", { query: { original: "q" } }],
+	])("brave: a reply with %s and no web key is zero matches", async (_name, body) => {
+		const base = serve(() => Response.json(body));
+		const run = bindSearch({ kind: "brave", auth: "brave" }, fakeAuth);
+		expect((await run({ query: "q", count: 5, baseUrl: base })).hits).toEqual([]);
+	});
+
+	test.each([
+		["a web key of the wrong shape", { type: "search", web: {} }],
+		["a null web key", { type: "search", web: null }],
+		["an error envelope", { type: "ErrorResponse", error: { code: "RATE_LIMITED" } }],
+		["an error beside a query", { query: {}, error: { code: "X" } }],
+		["no envelope", {}],
+		["a non-object", ["search"]],
+	])("brave: a 200 reply with %s is a provider error", async (_name, body) => {
+		const base = serve(() => Response.json(body));
+		const run = bindSearch({ kind: "brave", auth: "brave" }, fakeAuth);
+		await expect(run({ query: "q", count: 5, baseUrl: base })).rejects.toThrow(
+			"brave: invalid search response",
+		);
+	});
+
 	test("ddg: an oversized html response fails at the cap instead of buffering forever", async () => {
 		const stream = new ReadableStream<Uint8Array>({
 			pull(controller) {

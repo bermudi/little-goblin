@@ -69,6 +69,7 @@ const braveSearch: SearchAdapter = async (opts) => {
 		Accept: "application/json",
 		"X-Subscription-Token": opts.key ?? "",
 	}, opts.control);
+	if (isBraveNoMatches(data)) return { hits: [], status };
 	const body = z.object({ web: z.object({ results: z.array(z.unknown()) }) }).safeParse(data);
 	if (!body.success)
 		throw new ProviderError("brave", "invalid search response (missing web.results)");
@@ -77,6 +78,11 @@ const braveSearch: SearchAdapter = async (opts) => {
 		status,
 	};
 };
+
+function isBraveNoMatches(data: unknown): boolean {
+	if (!isObject(data) || "web" in data || "error" in data) return false;
+	return data.type === "search" || isObject(data.query);
+}
 
 const exaSearch: SearchAdapter = async (opts) => {
 	const { data, status } = await postJson(

@@ -560,7 +560,7 @@ export function Composer({
 					<span className="rec-time">
 						{Math.floor(recSec / 60)}:{String(recSec % 60).padStart(2, "0")}
 					</span>
-					<span className="rec-hint">recording — release sends</span>
+					<span className="rec-hint">recording — press the mic again to send</span>
 					<button type="button" className="rec-cancel" onClick={() => stopRecording(true)}>
 						cancel
 					</button>

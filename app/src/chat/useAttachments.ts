@@ -27,9 +27,6 @@ export function useAttachments({
 	}, []);
 	const clearUploadErrors = useCallback(() => setUploadErrors([]), []);
 
-	// Voice notes: hold-to-record is MediaRecorder + upload; the server
-	// transcribes speech:true attachments at intake. Release sends —
-	// the same shape Telegram voice notes take in this channel.
 	const [recording, setRecording] = useState(false);
 	const [recSec, setRecSec] = useState(0);
 	const recorder = useRef<MediaRecorder | null>(null);

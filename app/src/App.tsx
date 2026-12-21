@@ -42,6 +42,7 @@ import {
 	setChatNotePin,
 	telegramDoor,
 } from "./api.ts";
+import { describe } from "./opsShared.tsx";
 import { composerDraftStorageKey, loadStagedPins, moveComposerDraft, saveComposerDraft, saveStagedPins } from "./composerDraft.ts";
 import { draftFromMessages } from "./chat/draft.ts";
 import { handOffComposerDraft } from "./chat/useSubmit.ts";
@@ -169,7 +170,7 @@ function AppShell() {
 							? err.status === 0
 								? err.message
 								: `The app channel answered ${err.status} — check goblin's log.`
-							: "Couldn't reach goblin — check the tailnet.",
+							: describe(err),
 					);
 				}
 				setGate("shown");
@@ -1941,9 +1942,9 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 												return false;
 											}
 											const why = typeof body === "object" && body !== null && "error" in body && typeof body.error === "string"
-												? body.error
-												: `status ${response.status}`;
-											setStartFailure(`Message rejected: ${why}. Your draft is still here.`);
+												? `: ${body.error}`
+												: ` (${response.status})`;
+											setStartFailure(`Message rejected${why}. Your draft is still here.`);
 											return false;
 										}
 										if (response.status !== 202) throw new Error(`send failed (${response.status})`);

@@ -296,6 +296,31 @@ test("a settled action marker reloads its artifact card", async () => {
 	expect(container.textContent).toContain("Weekly report");
 });
 
+test("a settled action that cannot be read says why, and only a missing one is gone", async () => {
+	let status = 500;
+	globalThis.fetch = Object.assign(
+		async (input: string | URL | Request) => {
+			const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
+			if (url.pathname === "/api/app/approvals") {
+				return Response.json({ programs: [], bots: [], mail: [], actions: [], serverTimeZone: "UTC" });
+			}
+			if (url.pathname === "/api/app/approvals/action/12") {
+				return Response.json({ error: status === 500 ? "store is busy" : "action request not found" }, { status });
+			}
+			throw new Error(`unexpected request: ${url.pathname}`);
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<ApprovalCard token={null} kind="action" id={12} />)));
+	expect(container.textContent).toContain("Couldn't load approval #12: store is busy");
+	expect(container.textContent).not.toContain("no longer available");
+	status = 404;
+	const retry = [...container.querySelectorAll("button")].find((el) => el.textContent === "Try again");
+	await act(async () => retry?.click());
+	expect(container.textContent).toContain("Approval #12 is no longer available.");
+});
+
 test("an action card posts a decline and settles without running the action", async () => {
 	let posted: unknown;
 	let decided = false;

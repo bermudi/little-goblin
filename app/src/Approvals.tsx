@@ -13,7 +13,7 @@ import type {
 	AppBotProposal,
 	AppActionRequest,
 } from "../../src/http/app-wire.ts";
-import { decideActionApproval, getActionApproval, decideBotApproval, decideMailApproval, decideProgramApproval } from "./api.ts";
+import { ApiError, decideActionApproval, getActionApproval, decideBotApproval, decideMailApproval, decideProgramApproval } from "./api.ts";
 import { DiffView } from "./DiffView.tsx";
 import { revealHookUrl } from "./hookReveals.tsx";
 import { ArtifactCard, artifactOf, DocViewerProvider } from "./docview.tsx";
@@ -74,13 +74,29 @@ export function ApprovalCard({
 
 function SettledActionApprovalCard({ token, id }: { token: string | null; id: number }) {
 	const [request, setRequest] = useState<AppActionRequest | null | undefined>(undefined);
+	const [failure, setFailure] = useState<string | null>(null);
+	const [attempt, setAttempt] = useState(0);
 	useEffect(() => {
 		let live = true;
+		setFailure(null);
 		getActionApproval(token, id)
 			.then((value) => { if (live) setRequest(value); })
-			.catch(() => { if (live) setRequest(null); });
+			.catch((err: unknown) => {
+				if (!live) return;
+				if (err instanceof ApiError && err.status === 404) setRequest(null);
+				else setFailure(describe(err));
+			});
 		return () => { live = false; };
-	}, [id, token]);
+	}, [id, token, attempt]);
+	if (failure !== null)
+		return (
+			<div className="approval-card error">
+				Couldn't load approval #{id}: {failure}{" "}
+				<button type="button" className="pill" onClick={() => setAttempt((n) => n + 1)}>
+					Try again
+				</button>
+			</div>
+		);
 	if (request === undefined) return <div className="approval-card empty">Loading action result…</div>;
 	if (request === null) return <div className="approval-card settled">Approval #{id} is no longer available.</div>;
 	return <ActionApprovalCard token={token} request={request} />;

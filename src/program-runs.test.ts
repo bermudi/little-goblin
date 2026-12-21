@@ -308,6 +308,51 @@ describe("program runs", () => {
 		}
 	});
 
+	test("a database from before replies gains the column and queues reports", () => {
+		const db = new Database(":memory:");
+		try {
+			createPrograms(db);
+			db.run("INSERT INTO programs (id, enabled) VALUES (7, 1)");
+			db.exec(`CREATE TABLE program_runs (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				program_id INTEGER NOT NULL,
+				scheduled_for TEXT NOT NULL,
+				started_at TEXT NOT NULL,
+				updated_at TEXT NOT NULL,
+				status TEXT NOT NULL,
+				outcome TEXT,
+				reason TEXT,
+				conversation_id TEXT,
+				message TEXT,
+				UNIQUE (program_id, scheduled_for)
+			)`);
+			db.run(
+				"INSERT INTO program_runs (program_id, scheduled_for, started_at, updated_at, status, outcome) VALUES (7, ?, ?, ?, 'turn_completed', 'done')",
+				[SCHEDULED.toISOString(), STARTED.toISOString(), STARTED.toISOString()],
+			);
+			const runs = createProgramRuns(db);
+			installProgramAlerts(db);
+			installProgramAlerts(db);
+			const columns = db.query<{ name: string }, []>("PRAGMA table_info(program_runs)").all().map((c) => c.name);
+			expect(columns).toContain("reply");
+			expect(runs.latest(7)?.status).toBe("turn_completed");
+			const later = new Date(SCHEDULED.getTime() + 60_000);
+			const id = runs.start(7, later, STARTED);
+			expect(runs.report(id, "done", null, STARTED)).toBe(true);
+			runs.finish(id, "turn_completed", STARTED, "Words.");
+			const blank = runs.start(7, new Date(later.getTime() + 60_000), STARTED);
+			runs.finish(blank, "turn_completed", STARTED);
+			expect(
+				db.query<{ run_id: number; problem: string }, []>("SELECT run_id, problem FROM program_run_alerts ORDER BY run_id").all(),
+			).toEqual([
+				{ run_id: id, problem: "report" },
+				{ run_id: blank, problem: "unconfirmed" },
+			]);
+		} finally {
+			db.close();
+		}
+	});
+
 	test("only service startup interrupts unfinished occurrences", () => {
 		const db = new Database(":memory:");
 		try {

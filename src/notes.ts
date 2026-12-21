@@ -409,6 +409,8 @@ function toVersionMeta(r: VersionRow): NoteVersionMeta {
 	};
 }
 
+const LIST_ITEM = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]/;
+
 export function openNotes(
 	store: ConversationStore,
 	deps: {
@@ -721,7 +723,10 @@ export function openNotes(
 		},
 		append(id, text, source, conversation, message) {
 			const current = mustGet(id);
-			const body = current.body === "" ? text : `${current.body.replace(/\n+$/, "")}\n\n${text}`;
+			const kept = current.body.replace(/\n+$/, "");
+			const added = text.replace(/^\n+/, "");
+			const gap = LIST_ITEM.test(kept.slice(kept.lastIndexOf("\n") + 1)) && LIST_ITEM.test(added) ? "\n" : "\n\n";
+			const body = current.body === "" ? text : `${kept}${gap}${added}`;
 			return write(id, { body }, source, { ...message, conversation, expectedRev: current.rev });
 		},
 		replaceRanges(id, edits, conversation, message) {

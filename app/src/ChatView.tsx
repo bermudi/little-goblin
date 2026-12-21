@@ -638,6 +638,7 @@ function Chat({
   );
   const editBackup = useRef<UIMessage[] | null>(null);
   const [editAttempts, setEditAttempts] = useState<EditAttempt[]>([]);
+  const ownEditIds = useRef(new Set<string>());
   const confirm = useConfirm();
   // A branch is a copy in a new chat; the click opens it via the host's
   // navigation. Errors stay on the reply's action row.
@@ -971,7 +972,8 @@ function Chat({
         refreshPending();
         if (live !== null && live.status() !== "live") void live.refresh("conversations");
       } else if (event.type === "rewound") {
-        setMessages((current) => rewindTranscript(current, event));
+        if (!ownEditIds.current.has(event.replacedBy))
+          setMessages((current) => rewindTranscript(current, event));
         refreshTranscript();
       } else if (event.type === "history") {
         refreshTranscript();
@@ -1272,6 +1274,7 @@ function Chat({
     follow.followReply(optimistic.id);
     setMessages([...messages.slice(0, index), optimistic]);
     turnStore.dispatch({ type: "send" });
+    ownEditIds.current.add(optimistic.id);
     void postChat({ message: optimistic, editMessageId: m.id }).then(
       () => setEditAttempts([]),
       (err: unknown) => {

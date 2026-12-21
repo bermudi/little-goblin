@@ -4901,6 +4901,60 @@ describe("ChatView edit and branch", () => {
     expect(dom.container.textContent).not.toContain("Couldn’t confirm delivery");
   });
 
+  test("a late rewind event for a landed edit does not copy its words to the composer", async () => {
+    let events!: ReadableStreamDefaultController<Uint8Array>;
+    const historyAnswer = Promise.withResolvers<void>();
+    let stored = [userMsg("u1", "hello")];
+    let held = false;
+    let edit: UIMessage | undefined;
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url === "/api/app/chat") {
+          edit = (JSON.parse(String(init?.body)) as { message: UIMessage }).message;
+          stored = [edit];
+          held = true;
+          throw new TypeError("Failed to fetch");
+        }
+        if (url.endsWith("/messages")) {
+          if (held) await historyAnswer.promise;
+          return jsonResponse({ messages: stored, ratings: [], rateableMessageIds: [] });
+        }
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url.endsWith("/events"))
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start: (c) => {
+                events = c;
+                c.enqueue(new TextEncoder().encode('data: {"type":"state","live":false}\n\n'));
+              },
+            }),
+            { headers: { "content-type": "text/event-stream" } },
+          );
+        return jsonResponse(configFallback());
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    await mountChat();
+    await settle(() => dom.container.textContent?.includes("hello") ?? false);
+    await editFirstMessage("landed words");
+    await settle(() => editWords() === "landed words");
+    await act(async () => {
+      events.enqueue(
+        new TextEncoder().encode(
+          `data: ${JSON.stringify({ type: "rewound", messageId: "u1", replacedBy: edit!.id })}\n\n`,
+        ),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    });
+    await act(async () => historyAnswer.resolve());
+    await settle(() => editWords() === undefined);
+    expect(editWords()).toBeUndefined();
+    expect(boxView(dom.container.querySelector(".composer"))?.state.doc.textContent).toBe("");
+    expect(dom.container.querySelectorAll(".msg.user")).toHaveLength(1);
+    expect(dom.container.textContent).not.toContain("Couldn’t confirm delivery");
+  });
+
   test("words changed after a landed edit stay open and replace that edit", async () => {
     const server = await mountOfflineEdit(true);
     await setText(dom.container.querySelector<HTMLElement>(".msg-edit .message-box")!, "newer words");

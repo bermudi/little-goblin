@@ -89,6 +89,7 @@ export function ConversationTitleEditor({
 		>
 			<input
 				ref={editRef}
+				aria-label="Chat title"
 				value={draft}
 				onChange={(event) => {
 					draftRevision.current += 1;

@@ -137,6 +137,7 @@ export function ActionApprovalCard({ token, request, onDone, onSettled }: {
 			<p role="alert">This request can't be shown safely ({publicParsed.reason}). Decline it.</p>
 			{!settled && <div className="approval-actions">
 				<button type="button" className="danger" disabled={busy} onClick={() => void decide("decline")}>Decline</button>
+				{busy && <span className="cap" role="status">Working…</span>}
 			</div>}
 			{settled && onDone !== undefined && <button type="button" onClick={() => void onDone()}>Done</button>}
 			<p className="cap">Chat: {request.conversationTitle ?? request.conversationId}</p>
@@ -153,6 +154,7 @@ export function ActionApprovalCard({ token, request, onDone, onSettled }: {
 			{!settled && <div className="approval-actions">
 				<button type="button" disabled={busy} onClick={() => void decide("approve")}>Approve lookup</button>
 				<button type="button" className="danger" disabled={busy} onClick={() => void decide("decline")}>Decline</button>
+				{busy && <span className="cap" role="status">Working…</span>}
 			</div>}
 			{settled && onDone !== undefined && <button type="button" onClick={() => void onDone()}>Done</button>}
 			<p className="cap">Chat: {request.conversationTitle ?? request.conversationId}</p>
@@ -175,6 +177,7 @@ export function ActionApprovalCard({ token, request, onDone, onSettled }: {
 		{!settled && <div className="approval-actions">
 			<button type="button" disabled={busy} onClick={() => void decide("approve")}>Approve</button>
 			<button type="button" className="danger" disabled={busy} onClick={() => void decide("decline")}>Decline</button>
+			{busy && <span className="cap" role="status">Working…</span>}
 		</div>}
 		{settled && onDone !== undefined && <button type="button" onClick={() => void onDone()}>Done</button>}
 		{error !== null && <p role="alert" className="error">{error}</p>}
@@ -212,6 +215,7 @@ export function BotApprovalCard({ token, proposal, onDone }: {
 		{decision === null && <div className="approval-actions">
 			<button type="button" disabled={busy} onClick={() => void act("approve")}>Approve</button>
 			<button type="button" className="danger" disabled={busy} onClick={() => void act("decline")}>Decline</button>
+			{busy && <span className="cap" role="status">Working…</span>}
 		</div>}
 		{error !== null && <p className="error" role="alert">{error}</p>}
 	</article>;
@@ -396,6 +400,7 @@ export function ProgramApprovalCard({
 					Reject
 				</button>
 			</div>
+			{decision.busy && <p className="cap" role="status">Working…</p>}
 			<DecisionResult decision={decision} />
 		</>
 	);
@@ -657,6 +662,7 @@ export function MailApprovalCard({
 					</button>
 				</div>
 			)}
+			{decision.busy && <p className="cap" role="status">Working…</p>}
 			<DecisionResult decision={decision} />
 		</>
 	);

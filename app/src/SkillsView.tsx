@@ -228,6 +228,7 @@ export function ProposalCard({
 						<button type="button" disabled={deciding} onClick={() => decide("discard")}>
 							Discard
 						</button>
+						{deciding && <span className="cap" role="status">Working…</span>}
 					</div>
 					{err !== null && <p className="error">{err}</p>}
 				</>
@@ -252,6 +253,7 @@ export function ProposalCard({
 						<button type="button" disabled={deciding} onClick={() => decide("discard")}>
 							{isUpdate ? "Discard update" : "Discard"}
 						</button>
+						{deciding && <span className="cap" role="status">Working…</span>}
 					</div>
 					{err !== null && <p className="error">{err}</p>}
 				</>

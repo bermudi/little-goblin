@@ -1610,6 +1610,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							className="rail-search chatlist-search"
 							type="search"
 							placeholder="Search history"
+							aria-label="Search history"
 							value={query}
 							onChange={(e) => setQuery(e.target.value)}
 							onKeyDown={(e) => {
@@ -1820,7 +1821,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 										Pick a conversation, or say something — a new one starts here.
 									</p>
 									{startFailure && (
-										<p className="error">
+										<p className="error" role="alert">
 											{startFailure}
 										</p>
 									)}

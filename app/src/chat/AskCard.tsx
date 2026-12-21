@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { DynamicToolUIPart, ToolUIPart } from "ai";
 import { closeAsk } from "../api.ts";
 import { isObject } from "../../../src/narrow.ts";
@@ -53,10 +53,15 @@ export function OperatorQuestionCard({
 	const live = useLive("attention");
 	const store = useLiveStore();
 	const [error, setError] = useState(false);
+	const closing = useRef(false);
+	const [sending, setSending] = useState(false);
 	const itemId = `ask:${id}`;
 	const isOpen = live.data?.items.some((item) => item.id === itemId) ?? false;
 	const known = live.data !== null && live.error === null;
 	const close = async (by: "tap" | "dismiss", label?: string) => {
+		if (closing.current) return;
+		closing.current = true;
+		setSending(true);
 		setError(false);
 		if (by === "tap" && label !== undefined) onAction?.(`[ask] ${question} → ${label}`);
 		try {
@@ -64,6 +69,9 @@ export function OperatorQuestionCard({
 			await store.refresh("attention");
 		} catch {
 			setError(true);
+		} finally {
+			closing.current = false;
+			setSending(false);
 		}
 	};
 	return (
@@ -75,13 +83,13 @@ export function OperatorQuestionCard({
 					{options !== undefined && options.length > 0 && (
 						<div className="ui-choice-row">
 							{options.map((option) => (
-								<button key={option} className="ui-choice" disabled={busy || !known} onClick={() => void close("tap", option)}>
+								<button key={option} className="ui-choice" disabled={busy || sending || !known} onClick={() => void close("tap", option)}>
 									{option}
 								</button>
 							))}
 						</div>
 					)}
-					<button className="ask-dismiss" onClick={() => void close("dismiss")}>No answer needed</button>
+					<button className="ask-dismiss" disabled={sending} onClick={() => void close("dismiss")}>No answer needed</button>
 				</>
 			) : known ? (
 				<div className="ask-closed">Closed</div>

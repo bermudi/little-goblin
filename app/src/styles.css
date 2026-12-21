@@ -290,6 +290,10 @@ p code,
 	color: var(--app-fg-muted);
 	margin: 0;
 }
+.gate :is(.gate-hint, .error) {
+	max-width: 24rem;
+	text-align: center;
+}
 
 /* ---------- render-error boundary (ErrorBoundary.tsx, #281) ----------
    The root boundary's fallback — a full-viewport takeover like the

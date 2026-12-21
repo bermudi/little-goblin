@@ -180,6 +180,10 @@ function AppShell() {
 		return (
 			<TokenGate
 				hint={probeHint}
+				onRetry={() => {
+					setProbeHint(null);
+					setGate("probing");
+				}}
 				onToken={(t) => {
 					setToken(t);
 					setGate("passed");

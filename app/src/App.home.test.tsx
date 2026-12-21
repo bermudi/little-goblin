@@ -991,4 +991,20 @@ describe("home screen", () => {
 		expect(win.location.pathname).toBe("/app/");
 		expect(container.querySelector(".chatlist-screen")).not.toBeNull();
 	});
+
+	test("an unanswered first load offers a retry, not only a token box", async () => {
+		const answer = globalThis.fetch;
+		globalThis.fetch = (async () => {
+			throw new TypeError("Failed to fetch");
+		}) as unknown as typeof fetch;
+		win.history.replaceState(LIST_ENTRY, "", "/app/");
+		root = createRoot(container);
+		await act(async () => root?.render(<App />));
+		const retry = () => [...container.querySelectorAll("button")].find((b) => b.textContent === "Try again");
+		await waitFor(() => retry() !== undefined, "the retry button");
+		expect(container.querySelector('[role="alert"]')?.textContent).toContain("Can't reach goblin");
+		globalThis.fetch = answer;
+		await act(async () => retry()?.click());
+		await waitFor(() => container.querySelector(".rail-body, .chatlist-screen") !== null, "the app");
+	});
 });

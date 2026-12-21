@@ -28,12 +28,12 @@ try {
 	const result = await boundedRun(proc, { timeoutMs: 5000, maxOutput: 64 * 1024 });
 	state = result.stdout.trim();
 } catch (error) {
-	console.error(`replay-v7-history: cannot verify goblin.service is stopped: ${String(error)}`);
+	process.stderr.write(`replay-v7-history: cannot verify goblin.service is stopped: ${String(error)}\n`);
 	process.exit(2);
 }
 if (state !== "inactive") {
-	console.error(
-		`replay-v7-history: goblin.service is ${state === "" ? "unreportable" : state} — stop it first; a raw copy taken while it runs can tear the database (docs/operations.md → Backups)`,
+	process.stderr.write(
+		`replay-v7-history: goblin.service is ${state === "" ? "unreportable" : state} — stop it first; a raw copy taken while it runs can tear the database (docs/operations.md → Backups)\n`,
 	);
 	process.exit(2);
 }
@@ -63,7 +63,7 @@ for (const id of ids) {
 	const validated = await safeValidateUIMessages({ messages: history });
 	if (!validated.success) {
 		failures++;
-		console.error(`[strict] ${id}: ${validated.error.message.slice(0, 200)}`);
+		process.stderr.write(`[strict] ${id}: ${validated.error.message.slice(0, 200)}\n`);
 		continue;
 	}
 	try {
@@ -72,13 +72,13 @@ for (const id of ids) {
 		const model = await convertToModelMessages(validated.data, {
 			ignoreIncompleteToolCalls: true,
 		});
-		console.log(`ok ${id}: ${history.length} ui → ${model.length} model messages`);
+		process.stdout.write(`ok ${id}: ${history.length} ui → ${model.length} model messages\n`);
 	} catch (err) {
 		failures++;
-		console.error(`[convert] ${id}: ${String(err).slice(0, 300)}`);
+		process.stderr.write(`[convert] ${id}: ${String(err).slice(0, 300)}\n`);
 	}
 }
 store.close();
 rmSync(dir, { recursive: true, force: true });
-console.log(`\n${ids.length} conversations, ${messages} messages, ${failures} failures`);
+process.stdout.write(`\n${ids.length} conversations, ${messages} messages, ${failures} failures\n`);
 process.exit(failures > 0 ? 1 : 0);

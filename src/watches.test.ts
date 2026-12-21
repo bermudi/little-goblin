@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { z } from "zod";
+import { appAddress } from "./conversation-address.ts";
 import { openStore } from "./conversation.ts";
 import { tmpDb } from "./testkit.ts";
 import { openWakeStore } from "./wake-store.ts";
@@ -151,6 +152,41 @@ describe("watches store", () => {
 			expect(watches.fire(row.id, wakes, development)).toBe(true);
 			expect(watches.fire(row.id, wakes, development)).toBe(false);
 			expect(store.db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM work_events").get()?.n).toBe(1);
+		} finally {
+			store.close();
+		}
+	});
+
+	test("rolling chats share active watches and their limit without sharing with side chats", () => {
+		const store = openStore(":memory:");
+		try {
+			const first = store.rollApp(appConfig);
+			const watches = makeWatches(store.db, () => new Date("2026-11-21T00:00:00.000Z"));
+			const at = "2026-11-21T17:00:00.000Z";
+			const add = (conversationId: string) => watches.add({
+				conversationId, target: { kind: "time", at }, reason: "call Ana", baseline: { at },
+			});
+			const original = add(first.id);
+			const mail = watches.add({
+				conversationId: first.id, reason: "mail",
+				target: { kind: "mailbox", mailbox: "goblin@example.test", mailboxId: "fixture", filter: {} },
+				baseline: { validity: "101", uidNext: 2 },
+			});
+			const next = store.rollApp(appConfig);
+			const side = store.resolve(appAddress("side"), "/tmp", appConfig);
+			expect(watches.forConversation(next.id)).toEqual([original, mail]);
+			expect(watches.forConversation(side.id)).toEqual([]);
+			expect(watches.cancel(original.id, side.id)).toBe(false);
+			for (let i = 0; i < 30; i++) add(next.id);
+			expect(() => add(next.id)).toThrow("32 active watches");
+			add(side.id);
+			expect(watches.cancel(original.id, next.id)).toBe(true);
+			expect(watches.cancel(mail.id, next.id)).toBe(true);
+			expect(watches.fire(original.id, openWakeStore(store.db), {
+				conversationId: first.id, text: "old time", facts: {}, origin: "watch",
+			})).toBe(false);
+			expect(watches.forConversation(next.id)).toHaveLength(30);
+			add(next.id);
 		} finally {
 			store.close();
 		}

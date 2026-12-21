@@ -218,8 +218,11 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 	const qInsert = store.db.prepare(
 		"INSERT INTO agent_children (conversation_id, parent_conversation_id, type, status, task, tools_json, created_at, desktop) VALUES (?, ?, ?, 'queued', ?, ?, ?, ?)",
 	);
+	const qParents = store.db.query<{ id: string }, []>(
+		"SELECT DISTINCT parent_conversation_id AS id FROM agent_children WHERE parent_conversation_id IS NOT NULL",
+	);
 	const qByParent = store.db.query<z.infer<typeof rowSchema>, [string]>(
-		"SELECT * FROM agent_children WHERE parent_conversation_id = ? ORDER BY created_at, rowid",
+		"SELECT * FROM agent_children WHERE parent_conversation_id IN (SELECT value FROM json_each(?)) ORDER BY created_at, rowid",
 	);
 	const qRunningCount = store.db.query<{ n: number }, []>(
 		"SELECT COUNT(*) AS n FROM agent_children WHERE status = 'running'",
@@ -726,7 +729,11 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 		},
 
 		list(parentConversationId) {
-			return qByParent.all(parentConversationId).map(toChild);
+			return store.db.transaction(() => {
+				const destination = store.appRollDestination(parentConversationId);
+				const parents = qParents.all().map(row => row.id).filter(id => store.appRollDestination(id) === destination);
+				return qByParent.all(JSON.stringify(parents)).map(toChild);
+			})();
 		},
 
 		get,

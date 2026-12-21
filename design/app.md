@@ -482,6 +482,10 @@ stays where its trigger is, so a later roll cannot run it twice. Mail and
 program approval notices stay beside their card, because
 they start no turn. Ordinary app chats keep their own wakes.
 
+Rolls with the same wake destination share the active watch list, cancellation
+rights, the 32-watch limit and the list of agent children. The original
+conversation still owns each record. Side chats remain separate (#927).
+
 **Starting a new conversation by hand (2026-11-26, #957).** `/new` and
 `/back` are Telegram commands; the app's send path parses none. The Rolling
 chat's context gauge offers "New conversation" beside "Compact now" on the

@@ -101,6 +101,12 @@ Restore while the reply still runs: each word shows once. Do it again and
 wake the page while still offline with `document.dispatchEvent(new Event("visibilitychange"))`, then restore after the turn ended (16 seconds): within about 3 seconds the full
 reply shows, the timer and the line are gone, and no error is left.
 
+A fast turn can end while the event connection is away (#1123). Use an HTTP
+proxy that cuts `/events` just before it forwards the POST to
+`/api/app/chat`, then refuses connections for 4 seconds. Also hold the first
+`/events` request of a new side chat for 3 seconds. In both cases the reply
+shows and **Stop** goes away soon after the connection returns, with no reload.
+
 ## Gotchas
 
 The fake model takes the rail title from its own reply, so the title starts with `verify-reply:`. Tool calls can be exercised through the markers: `[agent <task>]`, `[delegate <harness> <cwd> <task>]`, `[post <text>]` (see [posts.md](posts.md)) — see [delegation.md](delegation.md).

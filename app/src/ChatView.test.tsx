@@ -2296,6 +2296,114 @@ describe("ChatView reload window (issue #79)", () => {
     expect(dom.container.textContent).toContain("seed reply streams");
   });
 
+  describe("a turn that ends while the events are away (issue #1123)", () => {
+    const encoder = new TextEncoder();
+    const sse = (value: unknown) => encoder.encode(`data: ${JSON.stringify(value)}\n\n`);
+    const waitUntil = async (done: () => boolean) => {
+      for (let i = 0; i < 200 && !done(); i++)
+        await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+      expect(done()).toBe(true);
+    };
+    const text = () => dom.container.textContent ?? "";
+    const working = () => dom.container.querySelector('button[aria-label="Stop"]') !== null;
+
+    const mount = async (seed: UIMessage["parts"] | null) => {
+      const post = Promise.withResolvers<Response>();
+      const server = {
+        stored: [] as UIMessage[],
+        posted: null as UIMessage | null,
+        connections: [] as { state: () => void; drop: () => void }[],
+        finishTurn: () => {
+          if (server.posted === null) throw new Error("nothing was sent");
+          server.stored = [server.posted, assistantMsg("a1", "complete reply")];
+        },
+        accept: () => post.resolve(jsonResponse({ submitted: true }, 202)),
+      };
+      globalThis.fetch = Object.assign(
+        async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+          if (url === "/api/app/chat") {
+            server.posted = (JSON.parse(String(init?.body)) as { message: UIMessage }).message;
+            return post.promise;
+          }
+          if (url.endsWith("/messages"))
+            return jsonResponse({ messages: server.stored, ratings: [], rateableMessageIds: [] });
+          if (url.endsWith("/pending")) return jsonResponse({ items: [] });
+          if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+          if (url.endsWith("/events"))
+            return new Response(
+              new ReadableStream<Uint8Array>({
+                start(controller) {
+                  init?.signal?.addEventListener("abort", () =>
+                    controller.error(new DOMException("aborted", "AbortError")),
+                  );
+                  server.connections.push({
+                    state: () => controller.enqueue(sse({ type: "state", live: false })),
+                    drop: () => controller.error(new TypeError("network error")),
+                  });
+                },
+              }),
+              { headers: { "content-type": "text/event-stream" } },
+            );
+          return jsonResponse({ model: "prov/model", thinking: "off", favorites: [], catalog: [], thinkingLevels: ["off"] });
+        },
+        { preconnect: dom.realFetch.preconnect },
+      );
+      dom.root = createRoot(dom.container);
+      await act(async () =>
+        dom.root?.render(
+          <ChatView token={null} conversationId="app/chat-01" title={null} seed={seed} onSeeded={() => {}} />,
+        ),
+      );
+      await waitUntil(() => server.connections.length === 1);
+      return server;
+    };
+    const seed: UIMessage["parts"] = [{ type: "text", text: "hello" }];
+
+    test("a drop before turn-start settles on the next connection", async () => {
+      const server = await mount(null);
+      await act(async () => server.connections[0]!.state());
+      const editor = boxView(dom.container.querySelector(".message-box-wrap")!);
+      if (!editor) throw new Error("composer missing");
+      await act(async () => editor.dispatch(editor.state.tr.insertText("hello")));
+      await act(async () => dom.container.querySelector<HTMLButtonElement>(".send-btn")!.click());
+      await act(async () => server.accept());
+      expect(working()).toBe(true);
+      server.finishTurn();
+      await act(async () => server.connections[0]!.drop());
+      await waitUntil(() => server.connections.length === 2);
+      await act(async () => server.connections[1]!.state());
+      await waitUntil(() => !working() && text().includes("complete reply"));
+      expect(server.connections).toHaveLength(2);
+    });
+
+    test("a seed that finished before the first state reconnects and shows the reply", async () => {
+      const server = await mount(seed);
+      await waitUntil(() => server.posted !== null);
+      await act(async () => server.accept());
+      server.finishTurn();
+      await act(async () => server.connections[0]!.state());
+      await waitUntil(() => server.connections.length === 2);
+      await act(async () => server.connections[1]!.state());
+      await waitUntil(() => !working() && text().includes("complete reply"));
+      expect(server.connections).toHaveLength(2);
+    });
+
+    test("an idle state during the request keeps the send working until it is accepted", async () => {
+      const server = await mount(seed);
+      await waitUntil(() => server.posted !== null);
+      await act(async () => server.connections[0]!.state());
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 300)));
+      expect(working()).toBe(true);
+      expect(server.connections).toHaveLength(1);
+      server.finishTurn();
+      await act(async () => server.accept());
+      await waitUntil(() => server.connections.length === 2);
+      await act(async () => server.connections[1]!.state());
+      await waitUntil(() => !working() && text().includes("complete reply"));
+    });
+  });
+
   test("a rejected event frame closes its stream before the next connection", async () => {
     const encoder = new TextEncoder();
     const signals: AbortSignal[] = [];

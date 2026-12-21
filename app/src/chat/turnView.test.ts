@@ -3,6 +3,7 @@ import type { UIMessage } from "ai";
 import {
   initialTurnView,
   isBusy,
+  needsFreshConnection,
   reduceTurn,
   replyStarted,
   type TurnEvent,
@@ -85,7 +86,7 @@ describe("replyStarted (issue #415)", () => {
 describe("reduceTurn stop rules", () => {
   test("a stop that fails while busy sets the alert", () => {
     const view = replay([
-      [{ type: "send" }, 100],
+      [{ type: "send", sendId: 1 }, 100],
       [{ type: "stop-sent", stopId: 1 }, 200],
       [{ type: "stop-failed", stopId: 1, message: "boom" }, 300],
     ]);
@@ -112,14 +113,14 @@ describe("reduceTurn stop rules", () => {
 
   test("(146c9b1e) a failed stop alert raised right after send stays through turn-start", () => {
     const prefix: Step[] = [
-      [{ type: "send" }, 100],
+      [{ type: "send", sendId: 1 }, 100],
       [{ type: "stop-sent", stopId: 1 }, 200],
       [{ type: "stop-failed", stopId: 1, message: "boom" }, 300],
     ];
     expect(replay(prefix).stopError).toBe("boom");
     const view = replay([
       ...prefix,
-      [{ type: "send" }, 400],
+      [{ type: "send", sendId: 1 }, 400],
       [{ type: "turn-start", elapsedMs: 0, messages: [] }, 500],
     ]);
     expect(view.stopError).toBe("boom");
@@ -168,7 +169,7 @@ describe("reduceTurn stop rules", () => {
 
   test("(144961d1) two stops sent, the first ok and the second failed, leave no alert", () => {
     const view = replay([
-      [{ type: "send" }, 100],
+      [{ type: "send", sendId: 1 }, 100],
       [{ type: "stop-sent", stopId: 1 }, 200],
       [{ type: "stop-sent", stopId: 2 }, 300],
       [{ type: "stop-ok", stopId: 1 }, 400],
@@ -176,6 +177,45 @@ describe("reduceTurn stop rules", () => {
     ]);
     expect(view.stopError).toBeNull();
     expect(view.stopsInFlight).toEqual({});
+  });
+});
+
+describe("reduceTurn send settlement (issue #1123)", () => {
+  const connect: Step = [{ type: "connect" }, 0];
+  const idle: Step = [{ type: "server-state", live: false, messages: [] }, 0];
+  const send = (sendId: number): Step => [{ type: "send", sendId }, 0];
+  const accepted = (sendId: number): Step => [{ type: "send-accepted", sendId }, 0];
+
+  test("an idle state settles a send only from a connection opened after acceptance", () => {
+    const early = replay([connect, send(1), accepted(1), idle]);
+    expect(isBusy(early)).toBe(true);
+    expect(needsFreshConnection(early)).toBe(true);
+    const fresh = replay([connect, send(1), accepted(1), idle, connect, idle]);
+    expect(isBusy(fresh)).toBe(false);
+    expect(needsFreshConnection(fresh)).toBe(false);
+  });
+
+  test("an idle state never settles a send that is still in flight", () => {
+    const inFlight: Step[] = [connect, idle, send(1), connect, idle];
+    expect(isBusy(replay(inFlight))).toBe(true);
+    expect(needsFreshConnection(replay(inFlight))).toBe(false);
+    const landed = replay([...inFlight, accepted(1)]);
+    expect(isBusy(landed)).toBe(true);
+    expect(needsFreshConnection(landed)).toBe(true);
+  });
+
+  test("a connection that was in step before the send needs no fresh one", () => {
+    const view = replay([connect, idle, send(1), accepted(1)]);
+    expect(isBusy(view)).toBe(true);
+    expect(needsFreshConnection(view)).toBe(false);
+  });
+
+  test("settling or failing one send leaves the other pending", () => {
+    const both: Step[] = [connect, idle, send(1), accepted(1), send(2)];
+    expect(replay([...both, connect, idle]).sends.map((s) => s.id)).toEqual([2]);
+    const failed: Step = [{ type: "send-failed", sendId: 2 }, 0];
+    expect(replay([...both, failed]).sends.map((s) => s.id)).toEqual([1]);
+    expect(isBusy(replay([...both, failed, connect, idle]))).toBe(false);
   });
 });
 
@@ -204,10 +244,10 @@ describe("reduceTurn work timer", () => {
   });
 
   test("send while idle starts the work timer and send while busy leaves it", () => {
-    expect(replay([[{ type: "send" }, 100]]).workStartedAt).toBe(100);
+    expect(replay([[{ type: "send", sendId: 1 }, 100]]).workStartedAt).toBe(100);
     const view = replay([
-      [{ type: "send" }, 100],
-      [{ type: "send" }, 500],
+      [{ type: "send", sendId: 1 }, 100],
+      [{ type: "send", sendId: 1 }, 500],
     ]);
     expect(view.workStartedAt).toBe(100);
     expect(isBusy(view)).toBe(true);

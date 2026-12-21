@@ -50,7 +50,7 @@ import type {
   AppRatedReply,
 } from "../../src/http/app-wire.ts";
 import { ResumeGate } from "./chat/resumeGate.ts";
-import { createTurnStore, isBusy, replyStarted, useTurnView } from "./chat/turnView.ts";
+import { createTurnStore, isBusy, needsFreshConnection, replyStarted, useTurnView } from "./chat/turnView.ts";
 import { makeSseParser } from "./sse.ts";
 import { useLiveStoreOrNull } from "./useLive.tsx";
 import { useReplyRatings } from "./chat/useReplyRatings.ts";
@@ -647,7 +647,7 @@ function Chat({
   const nativePush = androidPushBridge() !== undefined;
   const streamScope = useRef(new AbortController());
   const eventsScope = useRef<AbortController | null>(null);
-  const retryReader = useRef<(() => void) | null>(null);
+  const reopenEvents = useRef<((delayMs: number) => void) | null>(null);
   const [eventsUp, setEventsUp] = useState(true);
   const transport = useMemo<ChatTransport<UIMessage>>(() => {
     const base = new DefaultChatTransport({
@@ -742,7 +742,7 @@ function Chat({
     },
     onError: (err) => {
       gate.readerEnded();
-      if (isConnectionDrop(err)) retryReader.current?.();
+      if (isConnectionDrop(err)) reopenEvents.current?.(READER_RETRY_MS);
       // The durable transcript is the truth in every failure mode: a
       // refused request never reached the store (the tail stands
       // there), and a post-commit failure already deleted it — only
@@ -806,6 +806,7 @@ function Chat({
     setMarks(initialCompactions);
   }, [initialCompactions]);
 
+  const [turnStore] = useState(() => createTurnStore());
   const [resumed, setResumed] = useState(0);
   const onResume = useEffectEvent(() => {
     if (document.visibilityState !== "visible") {
@@ -842,17 +843,18 @@ function Chat({
       attempt.abort();
       wake();
     };
-    const onReaderDrop = () => {
+    const reopen = (delayMs: number) => {
       if (!connected) return;
-      retry = READER_RETRY_MS;
+      retry = delayMs;
       attempt.abort();
     };
     window.addEventListener("online", onOnline);
-    retryReader.current = onReaderDrop;
+    reopenEvents.current = reopen;
     const run = async () => {
       while (!controller.signal.aborted) {
         attempt = new AbortController();
         setEventsUp(false);
+        turnStore.dispatch({ type: "connect" });
         try {
           const response = await fetch(
             `/api/app/conversations/${encodeURIComponent(conversationId.slice(4))}/events`,
@@ -873,6 +875,7 @@ function Chat({
           const reader = response.body.getReader();
           while (!controller.signal.aborted) {
             const { value, done } = await reader.read();
+            if (controller.signal.aborted) return;
             if (done) break;
             parse(value);
           }
@@ -894,10 +897,10 @@ function Chat({
     return () => {
       controller.abort();
       window.removeEventListener("online", onOnline);
-      if (retryReader.current === onReaderDrop) retryReader.current = null;
+      if (reopenEvents.current === reopen) reopenEvents.current = null;
       eventsScope.current = null;
     };
-  }, [token, conversationId, resumed, nativePush]);
+  }, [token, conversationId, resumed, nativePush, turnStore]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   // The outline rail is a pointer/keyboard affordance — phones don't
@@ -916,7 +919,6 @@ function Chat({
   });
   const contentRef = useRef<HTMLDivElement>(null);
   const follow = useTranscriptFollow(scrollRef, contentRef, followAfter);
-  const [turnStore] = useState(() => createTurnStore());
   const turn = useTurnView(turnStore);
   const busy = isBusy(turn);
   const readerDropped = isConnectionDrop(error);
@@ -942,21 +944,27 @@ function Chat({
         console.error("Couldn't resume stream", err),
       );
   };
+  const reopenForSend = () => {
+    if (needsFreshConnection(turnStore.get())) reopenEvents.current?.(EVENTS_RETRY_MS);
+  };
   const live = useLiveStoreOrNull();
   const onConversationEvent = useEffectEvent(
     (event: AppConversationEvent, firstState: boolean) => {
       const activeReader = gate.readerAttached;
       if (event.type === "state") {
+        const sendsBefore = turnStore.get().sends.length;
         turnStore.dispatch({
           type: "server-state",
           live: event.live,
           ...(event.live ? { elapsedMs: event.elapsedMs } : {}),
           messages: displayed,
         });
-        if (!firstState) {
+        const sendSettled = !event.live && turnStore.get().sends.length < sendsBefore;
+        if (!firstState || sendSettled) {
           refreshTranscript();
           refreshPending();
         }
+        reopenForSend();
         if (event.live && !activeReader) resumeFromEvents();
       } else if (event.type === "turn-start") {
         turnStore.dispatch({
@@ -998,6 +1006,20 @@ function Chat({
     [gate],
   );
 
+  const sendCounter = useRef(0);
+  const trackSend = async <T,>(post: Promise<T>): Promise<T> => {
+    const sendId = ++sendCounter.current;
+    turnStore.dispatch({ type: "send", sendId });
+    try {
+      const result = await post;
+      turnStore.dispatch({ type: "send-accepted", sendId });
+      reopenForSend();
+      return result;
+    } catch (err) {
+      turnStore.dispatch({ type: "send-failed", sendId });
+      throw err;
+    }
+  };
   const postChat = async (
     body: Record<string, unknown>,
     routeRolling = false,
@@ -1055,9 +1077,8 @@ function Chat({
     } else {
       setMessages((current) => [...current, optimistic]);
     }
-    turnStore.dispatch({ type: "send" });
     try {
-      const result = await postChat({ message: optimistic, whenBusy }, rolling, optimistic.id);
+      const result = await trackSend(postChat({ message: optimistic, whenBusy }, rolling, optimistic.id));
       const pendingId = result.pendingId;
       if (typeof pendingId === "string") {
         setMessages((current) => current.filter((item) => item.id !== optimistic.id));
@@ -1070,7 +1091,6 @@ function Chat({
     } catch (err) {
       setMessages((current) => current.filter((item) => item.id !== optimistic.id));
       setPendingItems((current) => current.filter((item) => item.id !== optimisticPendingId));
-      turnStore.dispatch({ type: "send-failed" });
       setSendFailure(sendFailureText(err, "send failed"));
       return false;
     }
@@ -1165,7 +1185,7 @@ function Chat({
     ? lastAssistantId
     : undefined;
   const idleWithReply =
-    !turn.eventsLive && !turn.submitPending && displayed.at(-1)?.role === "assistant";
+    !turn.eventsLive && turn.sends.length === 0 && displayed.at(-1)?.role === "assistant";
   useEffect(() => {
     if (idleWithReply) follow.endTurn();
   }, [idleWithReply, follow]);
@@ -1273,9 +1293,8 @@ function Chat({
     };
     follow.followReply(optimistic.id);
     setMessages([...messages.slice(0, index), optimistic]);
-    turnStore.dispatch({ type: "send" });
     ownEditIds.current.add(optimistic.id);
-    void postChat({ message: optimistic, editMessageId: m.id }).then(
+    void trackSend(postChat({ message: optimistic, editMessageId: m.id })).then(
       () => setEditAttempts([]),
       (err: unknown) => {
         editBackup.current = null;
@@ -1290,7 +1309,6 @@ function Chat({
           },
         ]);
         reloadTranscript("replace");
-        turnStore.dispatch({ type: "send-failed" });
         setSendFailure(sendFailureText(err, "edit failed"));
       },
     );
@@ -1571,10 +1589,8 @@ function Chat({
                         // oxlint-disable-next-line typescript/no-non-null-assertion -- lastUserIndex is a found index (checked >= 0 just above), so it is in bounds
                         follow.followReply(messages[lastUserIndex]!.id);
                         setMessages(messages.slice(0, lastUserIndex + 1));
-                        turnStore.dispatch({ type: "send" });
-                        void postChat({ retry: true }).catch((err: unknown) => {
+                        void trackSend(postChat({ retry: true })).catch((err: unknown) => {
                           refreshTranscript();
-                          turnStore.dispatch({ type: "send-failed" });
                           setSendFailure(err instanceof Error ? err.message : "retry failed");
                         });
                       }}

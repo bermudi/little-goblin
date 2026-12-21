@@ -583,6 +583,12 @@ a finished-looking chat whose next send steered a ghost turn (#43).
   preserving #79/#408 merge rules. A dropped event connection reconnects
   with backoff and its state event resynchronizes the reader. Sending never
   owns or replaces that reader.
+- **An idle state settles a send only from a newer connection (#1123).** The
+  server emits turn-start before it answers 202, so an idle state from a
+  connection opened after the 202 proves the turn ended: the chat stops
+  Working and re-reads history. An idle state from an older connection
+  proves nothing. If that connection was not in step before the send, the
+  client opens a new one after the 202. A send without its 202 stays Working.
 - **Pending input (#678 PR2).** Every app submit names `whenBusy:
   "steer" | "followUp"` (default `steer`; ignored on an idle lane). A busy
   send writes an `app_pending_input` row, not a history event, and appears

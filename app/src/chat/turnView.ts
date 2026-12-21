@@ -5,10 +5,18 @@ import { placeSentMedia } from "./sentMedia.ts";
 
 export type StreamStatus = ChatStatus;
 
+interface PendingSend {
+  id: number;
+  syncedOn: number | null;
+  acceptedOn: number | null;
+}
+
 export interface TurnView {
   streamStatus: StreamStatus;
   eventsLive: boolean;
-  submitPending: boolean;
+  connection: number;
+  syncedConnection: number | null;
+  sends: readonly PendingSend[];
   serverLive: boolean;
   busyEpoch: number;
   stopsInFlight: Readonly<Record<number, number>>;
@@ -21,8 +29,10 @@ export interface TurnView {
 
 export type TurnEvent =
   | { type: "stream"; status: StreamStatus }
-  | { type: "send" }
-  | { type: "send-failed" }
+  | { type: "connect" }
+  | { type: "send"; sendId: number }
+  | { type: "send-accepted"; sendId: number }
+  | { type: "send-failed"; sendId: number }
   | { type: "server-state"; live: boolean; elapsedMs?: number; messages: readonly UIMessage[] }
   | { type: "turn-start"; elapsedMs?: number; messages: readonly UIMessage[] }
   | { type: "turn-end"; messages: readonly UIMessage[] }
@@ -41,7 +51,9 @@ export function initialTurnView(now: number): TurnView {
   return {
     streamStatus: "ready",
     eventsLive: false,
-    submitPending: false,
+    connection: 0,
+    syncedConnection: null,
+    sends: [],
     serverLive: false,
     busyEpoch: 0,
     stopsInFlight: {},
@@ -56,9 +68,18 @@ export function initialTurnView(now: number): TurnView {
 export function isBusy(view: TurnView): boolean {
   return (
     view.eventsLive ||
-    view.submitPending ||
+    view.sends.length > 0 ||
     view.streamStatus === "submitted" ||
     view.streamStatus === "streaming"
+  );
+}
+
+export function needsFreshConnection(view: TurnView): boolean {
+  return (
+    view.syncedConnection === view.connection &&
+    view.sends.some(
+      (send) => send.acceptedOn === view.connection && send.syncedOn !== view.connection,
+    )
   );
 }
 
@@ -100,6 +121,10 @@ export function reduceTurn(view: TurnView, event: TurnEvent, now: number): TurnV
       next.streamStatus = event.status;
       break;
     }
+    case "connect": {
+      next.connection += 1;
+      break;
+    }
     case "send": {
       next.settledTailId = null;
       if (!wasBusy) {
@@ -107,11 +132,20 @@ export function reduceTurn(view: TurnView, event: TurnEvent, now: number): TurnV
         next.workStartedAt = now;
         next.finishedWork = null;
       }
-      next.submitPending = true;
+      next.sends = [
+        ...view.sends,
+        { id: event.sendId, syncedOn: view.syncedConnection, acceptedOn: null },
+      ];
+      break;
+    }
+    case "send-accepted": {
+      next.sends = view.sends.map((send) =>
+        send.id === event.sendId ? { ...send, acceptedOn: view.connection } : send,
+      );
       break;
     }
     case "send-failed": {
-      next.submitPending = false;
+      next.sends = view.sends.filter((send) => send.id !== event.sendId);
       break;
     }
     case "server-state": {
@@ -124,7 +158,12 @@ export function reduceTurn(view: TurnView, event: TurnEvent, now: number): TurnV
       }
       next.serverLive = event.live;
       next.eventsLive = event.live;
-      if (event.live) next.submitPending = false;
+      next.syncedConnection = view.connection;
+      next.sends = event.live
+        ? []
+        : view.sends.filter(
+            (send) => send.acceptedOn === null || send.acceptedOn >= view.connection,
+          );
       break;
     }
     case "turn-start": {
@@ -135,7 +174,7 @@ export function reduceTurn(view: TurnView, event: TurnEvent, now: number): TurnV
       if (tail?.role === "assistant") next.settledTailId = tail.id;
       next.serverLive = true;
       next.eventsLive = true;
-      next.submitPending = false;
+      next.sends = [];
       break;
     }
     case "turn-end": {
@@ -146,11 +185,11 @@ export function reduceTurn(view: TurnView, event: TurnEvent, now: number): TurnV
       next.settledTailId = null;
       next.serverLive = false;
       next.eventsLive = false;
-      next.submitPending = false;
+      next.sends = [];
       break;
     }
     case "pending": {
-      next.submitPending = false;
+      next.sends = [];
       break;
     }
     case "stop-sent": {

@@ -506,6 +506,19 @@ describe("gws mail reader", () => {
 		);
 	});
 
+	test("failure output that is not the API error envelope names itself and falls back to the exit code", async () => {
+		const warning = spyOn(log, "warn").mockImplementation(() => {});
+		try {
+			for (const stdout of ['{"error":"boom"}', '{"error":{"code":"  "}}', "<html>bad gateway</html>"]) {
+				const { run } = fakeGws({ fail: { code: 2, stdout, stderr: "boom" } });
+				await expect(makeGwsReader(run).history("1")).rejects.toThrow("poll.history failed — exit 2");
+			}
+			expect(warning.mock.calls.filter((c) => String(c[0]).startsWith("gws failure output"))).toHaveLength(3);
+		} finally {
+			warning.mockRestore();
+		}
+	});
+
 	test("a repeated history page token fails loud with the cursor unchanged", async () => {
 		const { run } = fakeGws({
 			history: () => ({ history: [], historyId: "150", nextPageToken: "loop" }),

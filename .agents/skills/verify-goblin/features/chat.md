@@ -88,6 +88,12 @@ remains and the app says it could not confirm delivery. Use `set offline off`,
 check the chat, then send if the message is missing. Verify one user event
 and one reply. Repeat in an existing chat.
 
+For a lost confirmation, let the server accept the first message but
+drop the 202 response in the browser. Hold the event connection and
+fail history reads until the reply is saved. Restore reads and release
+the connection. The saved exchange should appear without another POST.
+The warning and draft stay available for the operator to check.
+
 To fail only the first send of a new chat, use
 `network route "**/api/app/chat" --abort` before you press Send. The chat
 opens with the text back in its composer. Reload: the text stays. Run

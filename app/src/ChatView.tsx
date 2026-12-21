@@ -936,6 +936,7 @@ function Chat({
   useLayoutEffect(() => {
     turnStore.dispatch({ type: "stream", status });
   }, [status, turnStore]);
+  const unconfirmedSend = useRef(false);
   const [sendFailure, setSendFailure] = useState<string | null>(null);
   const resumeFromEvents = () => {
     if (nativePush && document.visibilityState === "hidden") return;
@@ -960,7 +961,8 @@ function Chat({
           messages: displayed,
         });
         const sendSettled = !event.live && turnStore.get().sends.length < sendsBefore;
-        if (!firstState || sendSettled) {
+        if (!firstState || sendSettled || unconfirmedSend.current) {
+          unconfirmedSend.current = false;
           refreshTranscript();
           refreshPending();
         }
@@ -1091,6 +1093,11 @@ function Chat({
     } catch (err) {
       setMessages((current) => current.filter((item) => item.id !== optimistic.id));
       setPendingItems((current) => current.filter((item) => item.id !== optimisticPendingId));
+      if (isConnectionDrop(err)) {
+        unconfirmedSend.current = true;
+        refreshTranscript();
+        refreshPending();
+      }
       setSendFailure(sendFailureText(err, "send failed"));
       return false;
     }

@@ -2318,6 +2318,7 @@ describe("ChatView reload window (issue #79)", () => {
           server.stored = [server.posted, assistantMsg("a1", "complete reply")];
         },
         accept: () => post.resolve(jsonResponse({ submitted: true }, 202)),
+        loseResponse: () => post.reject(new TypeError("Failed to fetch")),
       };
       globalThis.fetch = Object.assign(
         async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -2374,6 +2375,19 @@ describe("ChatView reload window (issue #79)", () => {
       await waitUntil(() => server.connections.length === 2);
       await act(async () => server.connections[1]!.state());
       await waitUntil(() => !working() && text().includes("complete reply"));
+      expect(server.connections).toHaveLength(2);
+    });
+
+    test("a lost confirmation recovers the saved reply on the first available state", async () => {
+      const server = await mount(seed);
+      await waitUntil(() => server.posted !== null);
+      await act(async () => server.connections[0]!.drop());
+      await act(async () => server.loseResponse());
+      await waitUntil(() => server.connections.length === 2);
+      server.finishTurn();
+      await act(async () => server.connections[1]!.state());
+      await waitUntil(() => !working() && text().includes("complete reply"));
+      expect(text()).toContain("Couldn’t confirm delivery");
       expect(server.connections).toHaveLength(2);
     });
 

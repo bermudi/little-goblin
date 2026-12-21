@@ -34,13 +34,18 @@ not a native tool. MCP stays out, with its return conditions on record
   without a `type` drops with a warning instead of replaying.
 - **Fallback chains are explicit config, never implicit.** List order is
   the walk order: first is primary, the rest are fallbacks. Transport,
-  HTTP, and auth failures advance to the next entry; an EMPTY result set
-  (or a structured refusal on the fetch side) is an answer from that
-  provider and stops the walk — "no results" must never silently mean
-  "results from whoever has any". When a non-primary answers, the result
-  says so (`(via ddg — brave: HTTP 402 …)` — hermes' `served_by`,
-  adopted) so the model can report it and the operator can fix the
-  primary. Borrowed from hermes' `search_with_failover`; not its
+  HTTP, and auth failures advance to the next entry. So does a search
+  with zero matches: one provider finding nothing is not proof that
+  nothing exists. A structured refusal on the fetch side stops the walk.
+  The result never hides who answered: hits from a non-primary say why
+  (`(via ddg — brave: HTTP 402 …)`, `(via ddg — brave: no matches)` —
+  hermes' `served_by`, adopted). When every provider that worked found
+  nothing, the model reads "No matches", plus the providers that were
+  blocked or failed. When all of them failed, it is an error. A blocked
+  search is a failure, never zero matches: DuckDuckGo answers a bot
+  check with HTTP 202 or a challenge page. Any other page without result
+  links counts as zero matches, because DuckDuckGo documents no marker
+  for its empty page. Borrowed from hermes' `search_with_failover`; not its
   round-robin ring, seeded cursor, or fleet-spreading — no vendor the
   operator didn't write, and deterministic config order for one operator.
   No health checks, no cooldowns, no pinning: try-next-on-error is the

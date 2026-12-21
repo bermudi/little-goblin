@@ -43,6 +43,14 @@ function depsWith(search: unknown) {
 	};
 }
 
+function redirectVendors(base: string): void {
+	const realFetch = globalThis.fetch;
+	globalThis.fetch = ((url: string, init?: RequestInit) => {
+		const target = new URL(url);
+		return realFetch(`${base}${target.pathname}${target.search}`, init);
+	}) as typeof fetch;
+}
+
 const exec = (t: ReturnType<typeof searchTool>, input: unknown) =>
 	(t as unknown as { execute: (i: unknown) => Promise<unknown> }).execute(input);
 
@@ -373,24 +381,72 @@ describe("search fallback chain", () => {
 		expect(outcome.failures[0]?.error).toContain("missing web.results");
 	});
 
-	test("an empty result set is an answer — the walk stops, no fallback attempt", async () => {
-		const base = serve((req) =>
-			new URL(req.url).pathname.startsWith("/res/v1/web/search")
-				? Response.json({ web: { results: [] } })
-				: new Response("no route", { status: 404 }),
+	function serveBraveThenDdg(brave: unknown, ddg: () => Response) {
+		return serve((req) =>
+			new URL(req.url).pathname === "/html/" ? ddg() : Response.json(brave),
 		);
-		let ddgServed = false;
-		const second = serve(() => {
-			ddgServed = true;
-			return Response.json({});
+	}
+	const braveThenDdg = [{ kind: "brave" as const, auth: "brave" }, { kind: "ddg" as const }];
+	const noMatches = { type: "search", query: { original: "quiet topic" } };
+
+	test("zero matches from the first provider asks the next one, and the hits say so", async () => {
+		const base = serveBraveThenDdg(
+			noMatches,
+			() => new Response('<a class="result__a" href="https://example.org">Found</a>'),
+		);
+		const outcome = await runSearchChain(braveThenDdg, fakeAuth, {
+			query: "quiet topic",
+			count: 5,
+			baseUrl: base,
 		});
-		const outcome = await runSearchChain(
-			[{ kind: "brave", auth: "brave" }, { kind: "ddg" }],
-			fakeAuth,
-			{ query: "quiet topic", count: 5, baseUrl: base },
+		expect(outcome).toMatchObject({ servedBy: "ddg", empty: ["brave"], failures: [] });
+		expect(withFallbackNote("hits", outcome)).toBe("hits\n\n(via ddg — brave: no matches)");
+	});
+
+	test("the model reads no matches when every provider that worked found nothing", async () => {
+		const base = serveBraveThenDdg(noMatches, () => new Response("<div>No results.</div>"));
+		const tool = searchTool(depsWith(braveThenDdg));
+		const realFetch = globalThis.fetch;
+		redirectVendors(base);
+		try {
+			const out = String(await exec(tool, { query: "quiet topic", count: 5 }));
+			expect(out).toBe("No matches. brave, ddg searched and found nothing.");
+		} finally {
+			globalThis.fetch = realFetch;
+		}
+	});
+
+	test("the model reads that a blocked provider was blocked, not that nothing exists", async () => {
+		const base = serveBraveThenDdg(noMatches, () => new Response("<html></html>", { status: 202 }));
+		const tool = searchTool(depsWith(braveThenDdg));
+		const realFetch = globalThis.fetch;
+		redirectVendors(base);
+		try {
+			const out = String(await exec(tool, { query: "quiet topic", count: 5 }));
+			expect(out).toContain("No matches. brave searched and found nothing.");
+			expect(out).toContain("search was blocked or failed");
+			expect(out).toContain("ddg: search was blocked");
+		} finally {
+			globalThis.fetch = realFetch;
+		}
+	});
+
+	test("the log shows which provider returned what", async () => {
+		logDir = mkdtempSync(join(tmpdir(), "goblin-searchlog-"));
+		const target = join(logDir, "goblin.log");
+		setLogFile(target);
+		const base = serveBraveThenDdg(noMatches, () => new Response("<html></html>", { status: 202 }));
+		await runSearchChain(braveThenDdg, fakeAuth, { query: "quiet topic", count: 5, baseUrl: base });
+		const entries = readFileSync(target, "utf8")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line) as Record<string, unknown>);
+		expect(entries).toContainEqual(
+			expect.objectContaining({ msg: "web search provider answered", provider: "brave", results: 0 }),
 		);
-		expect(outcome).toMatchObject({ servedBy: "brave", hits: [], failures: [] });
-		expect(second && ddgServed).toBe(false);
+		expect(entries).toContainEqual(
+			expect.objectContaining({ msg: "web search failed", provider: "ddg" }),
+		);
 	});
 
 	test("exhaustion throws with every provider's error", async () => {
@@ -403,7 +459,7 @@ describe("search fallback chain", () => {
 			});
 			expect.unreachable();
 		} catch (err) {
-			expect((err as Error).message).toContain("search failed");
+			expect((err as Error).message).toContain("search was blocked or failed");
 			expect((err as Error).message).toContain("402");
 			expect((err as Error).message).toContain("503");
 		}

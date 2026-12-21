@@ -138,6 +138,8 @@ export function makePublicWebTools(deps: PublicWebDeps): Tools {
 					{ signal, redirect: "error" },
 				);
 				if (isAborted(signal)) return cancelledError;
+				if (outcome.hits.length === 0 && outcome.failures.length > 0)
+					return "No matches.\nPart of the search was blocked or failed, so matches may be missing.";
 				const rendered = renderHits(outcome.hits.slice(0, input.count));
 				return outcome.hits.length === 0 ? rendered : fenceHits(rendered);
 			} catch (err) {

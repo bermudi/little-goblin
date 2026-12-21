@@ -339,6 +339,7 @@ export interface ChainOutcome {
 	status: number;
 	servedBy: SearchKind;
 	failures: ChainFailure[];
+	empty: SearchKind[];
 }
 
 export async function runSearchChain(
@@ -348,13 +349,24 @@ export async function runSearchChain(
 	control?: WebControl,
 ): Promise<ChainOutcome> {
 	const failures: ChainFailure[] = [];
+	const empty: SearchKind[] = [];
+	let firstEmpty: { servedBy: SearchKind; status: number } | undefined;
 	for (const entry of entries) {
 		const started = Date.now();
 		try {
 			const key = entry.auth ? await auth.resolve(entry.auth) : undefined;
 			assertNotAborted(control);
 			const { hits, status } = await ADAPTERS[entry.kind]({ ...opts, key, control });
-			return { hits, status, servedBy: entry.kind, failures };
+			log.info("web search provider answered", {
+				provider: entry.kind,
+				query: opts.query,
+				results: hits.length,
+				status,
+				ms: Date.now() - started,
+			});
+			if (hits.length > 0) return { hits, status, servedBy: entry.kind, failures, empty };
+			empty.push(entry.kind);
+			firstEmpty ??= { servedBy: entry.kind, status };
 		} catch (err) {
 			if (control?.signal?.aborted === true) throw err instanceof Error && err.name === "AbortError" ? err : abortedError();
 			const raw = errorMessage(err);
@@ -368,13 +380,24 @@ export async function runSearchChain(
 			});
 		}
 	}
-	throw new Error(`search failed — ${failures.map((f) => f.error).join("; ")}`);
+	if (firstEmpty !== undefined) return { hits: [], ...firstEmpty, failures, empty };
+	throw new Error(`search was blocked or failed — ${failures.map((f) => f.error).join("; ")}`);
 }
 
 export function withFallbackNote(result: string, outcome: ChainOutcome): string {
-	if (outcome.failures.length === 0) return result;
-	const why = outcome.failures.map((f) => f.error).join("; ");
+	const why = [
+		...outcome.failures.map((f) => f.error),
+		...outcome.empty.map((kind) => `${kind}: no matches`),
+	].join("; ");
+	if (why === "") return result;
 	return `${result}\n\n(via ${outcome.servedBy} — ${clampChars(why, 300)})`;
+}
+
+export function renderNoMatches(outcome: ChainOutcome): string {
+	const searched = `No matches. ${outcome.empty.join(", ")} searched and found nothing.`;
+	if (outcome.failures.length === 0) return searched;
+	const why = outcome.failures.map((f) => f.error).join("; ");
+	return `${searched}\nPart of the search was blocked or failed, so matches may be missing — ${clampChars(why, 300)}`;
 }
 
 export const searchTool = (deps: WebToolDeps) =>
@@ -404,10 +427,10 @@ export const searchTool = (deps: WebToolDeps) =>
 				count: input.count,
 				results: outcome.hits.length,
 				status: outcome.status,
-				fallback: outcome.failures.length > 0,
+				fallback: outcome.failures.length > 0 || outcome.empty.length > 0,
 				ms: Date.now() - started,
 			});
-			const rendered = renderHits(outcome.hits);
-			return withFallbackNote(outcome.hits.length === 0 ? rendered : fenceHits(rendered), outcome);
+			if (outcome.hits.length === 0) return renderNoMatches(outcome);
+			return withFallbackNote(fenceHits(renderHits(outcome.hits)), outcome);
 		},
 	});

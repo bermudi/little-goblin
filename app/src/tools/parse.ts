@@ -53,6 +53,8 @@ export function stripHtml(html: string): string {
 export function parseSearchOutput(text: string): SearchResult | null {
 	const trimmed = text.trim();
 	if (trimmed === "No results.") return { hits: [], note: null };
+	const none = /^No matches\.[^\n]*(?:\n([\s\S]*))?$/.exec(trimmed);
+	if (none !== null) return { hits: [], note: none[1] === undefined ? null : stripHtml(none[1]) };
 	const fence = /^<web>\n([\s\S]*?)\n<\/web>\n?([\s\S]*)$/.exec(trimmed);
 	if (fence === null) return null;
 	const hits: SearchHit[] = [];

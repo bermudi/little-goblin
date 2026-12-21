@@ -48,6 +48,13 @@ describe("parseSearchOutput", () => {
 
 	test('"No results." is a valid empty answer', () => {
 		expect(parseSearchOutput("No results.")).toEqual({ hits: [], note: null });
+		expect(parseSearchOutput("No matches. brave, ddg searched and found nothing.")).toEqual({
+			hits: [],
+			note: null,
+		});
+		expect(
+			parseSearchOutput("No matches. brave searched and found nothing.\nPart of the search was blocked."),
+		).toEqual({ hits: [], note: "Part of the search was blocked." });
 	});
 
 	test("unfenced text yields null (generic fallback)", () => {

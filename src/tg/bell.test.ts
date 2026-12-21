@@ -96,6 +96,18 @@ describe("makeBellSink", () => {
 		h.store.close();
 	});
 
+	test("a long reply cut at an emoji never sends half of it", async () => {
+		const h = harness({ allowedUsers: [1] });
+		const conv = appConv(h.store);
+		const sink = makeBellSink(h.deps, conv);
+		reply(h.store, conv.id, `${"a".repeat(199)}😀 tail`);
+		await sink.onDone({ kind: "completed" });
+		expect(h.sent).toHaveLength(1);
+		expect(h.sent[0]!.text.isWellFormed()).toBe(true);
+		expect(h.sent[0]!.text.endsWith("…")).toBe(true);
+		h.store.close();
+	});
+
 	test("a bell that merged behind another head still pings the stored reply", async () => {
 		const h = harness({ allowedUsers: [1] });
 		const conv = appConv(h.store);

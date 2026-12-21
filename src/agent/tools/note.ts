@@ -46,6 +46,7 @@ const createSchema = z.object({
 	action: z.literal("create"),
 	title: z.string().min(1).max(200),
 	body: z.string().max(NOTE_BODY_MAX).optional(),
+	text: z.undefined({ error: "create takes the content in body, not text" }).optional(),
 });
 const appendSchema = z.object({
 	action: z.literal("append"),

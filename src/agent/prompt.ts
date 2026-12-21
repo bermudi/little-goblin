@@ -473,6 +473,18 @@ export function buildSystemPrompt(
 					`  taps come back as [ui] messages.`,
 				]
 			: []),
+		...(has("note")
+			? [
+					`- This chat does not keep what the operator needs to buy, do or remember.`,
+					`  When they mention such a thing (an errand, a to-do, an idea), save it`,
+					`  with ${ref("note")} at once, without asking first: add it to the list that`,
+					`  fits, or start one (Shopping, To-do, Ideas). Say where it is. When they`,
+					`  say one is done or bought, tick it off there. Never say "noted" or`,
+					`  "on the list" about something you did not save. A passing thought`,
+					`  ("maybe I need a new phone") is not a task, and a thing with a`,
+					`  reminder set needs no list too.`,
+				]
+			: []),
 		...(has("note") && onApp
 			? [
 					`- Note-ready content can ride a four-backtick fence with info`,

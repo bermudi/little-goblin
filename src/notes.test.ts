@@ -153,6 +153,20 @@ describe("the write path", () => {
 		expect(versions[99]!.rev).toBe(6);
 	});
 
+	test.each([
+		["- [ ] rice\n- [x] beans\n", "- [ ] olive oil\n", "- [ ] rice\n- [x] beans\n- [ ] olive oil\n"],
+		["1. one\n2. two", "3. three", "1. one\n2. two\n3. three"],
+		["- rice", "\n- olive oil", "- rice\n- olive oil"],
+		["- rice", "Buy it on Friday.", "- rice\n\nBuy it on Friday."],
+		["A paragraph.", "- rice", "A paragraph.\n\n- rice"],
+		["-5 degrees", "-6 degrees", "-5 degrees\n\n-6 degrees"],
+		["", "- rice", "- rice"],
+	])("append to %j joins lists without a blank line and keeps paragraphs apart", (body, text, expected) => {
+		const { notes } = setup();
+		const n = notes.create({ title: "Shopping", body });
+		expect(notes.append(n.id, text, "agent").body).toBe(expected);
+	});
+
 	test("the body cap is enforced at the store — create, write, and accreting appends", () => {
 		const { notes } = setup();
 		const over = "x".repeat(NOTE_BODY_MAX + 1);

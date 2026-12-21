@@ -21,6 +21,12 @@ test("one-time reminders read as a day and a time", () => {
 	expect(scheduleWords(item({}), NOW, ZONE)).toEqual({ main: "Tomorrow at 08:00", next: null });
 });
 
+test("a day in another year names the year, for a start far ahead and for an end date", () => {
+	expect(momentWords("2028-02-14T08:00:00Z", NOW, ZONE)).toBe("Mon, Feb 14, 2028 at 08:00");
+	const later = item({ id: 3, kind: "repeating", cron: "0 8 * * 1-5", until: "2027-03-01T23:59:00Z", at: "2027-01-04T08:00:00Z" });
+	expect(scheduleWords(later, NOW, ZONE)).toEqual({ main: "Weekdays 08:00 UTC, until Mar 1, 2027", next: "Next: Mon, Jan 4, 2027 at 08:00" });
+});
+
 test("repeating reminders read as their schedule, the end date and the next time", () => {
 	const weekdays = item({ id: 2, kind: "repeating", cron: "0 8 * * 1-5", until: "2026-12-31T23:59:00Z", at: "2026-12-22T08:00:00Z" });
 	expect(scheduleWords(weekdays, NOW, ZONE)).toEqual({ main: "Weekdays 08:00 UTC, until Dec 31", next: "Next: Tomorrow at 08:00" });

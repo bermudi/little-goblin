@@ -46,7 +46,7 @@
 	--app-bg: #0d0d0d;
 	--app-fg: #e8e8ea;
 	--app-fg-muted: color-mix(in oklab, var(--app-fg) 62%, var(--app-bg));
-	--app-fg-subtle: color-mix(in oklab, var(--app-fg) 48%, var(--app-bg));
+	--app-fg-subtle: color-mix(in oklab, var(--app-fg) 55%, var(--app-bg));
 	/* Decorative hairline for cards and separators. */
 	--app-border: color-mix(in oklab, var(--app-fg) 10%, transparent);
 	/* Controls (fields, selects, buttons) must read at rest in both themes.
@@ -98,6 +98,7 @@
 		--app-danger: #dc2626;
 		--app-success: #15803d;
 		--app-warning: #b45309;
+		--app-fg-subtle: color-mix(in oklab, var(--app-fg) 58%, var(--app-bg));
 		color-scheme: light;
 	}
 }
@@ -2810,7 +2811,7 @@ button.pathchip:hover svg {
 	field-sizing: content;
 }
 .composer textarea::placeholder {
-	color: var(--app-fg-subtle);
+	color: var(--app-fg-muted);
 }
 
 /* ---------- message box ---------- */
@@ -2848,7 +2849,7 @@ button.pathchip:hover svg {
 	left: 0.6rem;
 	font-size: 15px;
 	line-height: 1.5;
-	color: var(--app-fg-subtle);
+	color: var(--app-fg-muted);
 	pointer-events: none;
 }
 .goblin-chip {
@@ -5318,6 +5319,9 @@ button.pathchip:hover svg {
 .prompt-review-badge.trusted {
 	background: color-mix(in oklab, var(--app-success) 20%, var(--app-bg));
 	color: var(--app-success);
+}
+.prompt-review button {
+	align-self: flex-start;
 }
 .prompt-review [data-slot="collapsible-trigger"] {
 	text-align: left;

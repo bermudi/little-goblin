@@ -47,12 +47,13 @@ function row(name: string, rows: Result[]): string {
 const { values } = parseArgs({
 	options: {
 		policy: { type: "string", default: resolve(import.meta.dir, "../src/memory/recall-policy.ts") },
-		mobile: { type: "boolean", default: false },
+		sample: { type: "string", default: "cases" },
 		misses: { type: "boolean", default: false },
 	},
 });
 
-const casesPath = resolve(import.meta.dir, values.mobile ? "recall-policy-eval.mobile.json" : "recall-policy-eval.cases.json");
+const sample = z.enum(["cases", "mobile", "holdout"]).parse(values.sample);
+const casesPath = resolve(import.meta.dir, `recall-policy-eval.${sample}.json`);
 const source = readFileSync(casesPath, "utf8");
 const fixture = fixtureSchema.parse(JSON.parse(source));
 const seen = new Set<string>();

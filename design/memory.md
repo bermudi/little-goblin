@@ -347,7 +347,7 @@ enabling filtering broadly. Explicit memory search, reflection, history
 search and persisted blocks are unchanged.
 
 Run `bun --no-install --no-env-file scripts/recall-policy-eval.ts` for the
-development cases and add `--mobile` for the second sample. These synthetic
+development cases and add `--sample mobile` for the second sample. These synthetic
 checks measure only the decision to search. The initial mobile trial kept
 all 40 named or personal queries but skipped only 12 of 40 vague messages.
 The samples are now known. Use fresh examples to judge future changes.

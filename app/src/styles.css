@@ -4004,7 +4004,7 @@ button.pathchip:hover svg {
 }
 .del-harness {
 	border-top: 1px solid var(--app-border);
-	padding: 0.7rem 0;
+	padding-block: 0.7rem;
 	display: flex;
 	flex-direction: column;
 	gap: 0.55rem;

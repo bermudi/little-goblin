@@ -74,6 +74,7 @@ export function PromptReview({
 	}
 
 	if (loading && data === null) return <p className="empty">Loading prompt inputs…</p>;
+	const untrusted = data === null ? 0 : data.inputs.filter((input) => input.trust !== "trusted").length;
 	return (
 		<section className="prompt-review">
 			<h2>Prompt review</h2>
@@ -83,7 +84,7 @@ export function PromptReview({
 			</p>
 			{data !== null && (
 				<p className="prompt-review-count" aria-live="polite">
-					{data.inputs.filter((input) => input.trust !== "trusted").length} inputs not trusted
+					{untrusted} {untrusted === 1 ? "input" : "inputs"} not trusted
 				</p>
 			)}
 			{error !== null && <p className="error" role="alert">{error}</p>}

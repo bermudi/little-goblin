@@ -22,6 +22,12 @@ Rulings:
   credentials out of model history and logs. See the
   [program proposal store](../src/program-proposals.ts) and
   [app approval tests](../src/http/app-approvals.test.ts).
+- **A repeating reminder with fixed text needs no card** (proposed
+  2026-12-21, #1195; needs the operator's yes at merge). `watch` with
+  `cron` posts the text the operator asked for. No model runs and nothing
+  is submitted, so nothing gains authority. Work that looks, searches or
+  reports each time stays a program. App chats only. See
+  [Reminders](#reminders).
 - **Firing is one path for every trigger.** Cron tick, webhook hit, or
   anything later: the charter is submitted as an ordinary user message
   into the program's pinned conversation — one shared core, per-trigger
@@ -155,7 +161,7 @@ reported message posts a notice that reads as a chat message: the program's
 name, the run's own words, and one link to its chat. The program's
 run history links each run to its chat, and the approval card shows the
 run mode. The model picks the mode when it drafts a program: `chat` when
-every run should bring a message (a reminder, a daily digest), `fresh` when
+every run should bring a message (a daily digest), `fresh` when
 the operator should hear only if something happens ("tell me if the price
 drops").
 
@@ -180,6 +186,21 @@ stays in Programs; if the program's chat is excluded or gone, the name does
 too. The checks read live state in the delivery transaction, so a late
 mark, exclusion, rename or delete applies. A delivered notice is history
 and is never rewritten.
+
+## Reminders
+
+A repeating reminder is a row in its own table, `repeating_reminders`,
+never in `watches`, so an older release still reads `watches` as it was.
+Its ids come from the `watches` id counter, so a reminder and a watch
+never share an id. It counts toward the 32 per chat with watches, and a
+rolled chat's reminders follow the newest roll like watches do. It must
+repeat no more often than every 15 minutes and have a fire before its
+`until`. After downtime the missed fires collapse into one notice; over
+an hour late it says when it was due. The chat notice reaches the model
+as a `[system event: Reminder: …]` line, and the prompt says it is a
+reminder the model set, not a message from the operator. A deleted chat
+takes its reminders with it. The Programs page lists every active
+reminder, one-time and repeating, and cancels each.
 
 **Programs page** shows the latest five scheduled executions, including
 any report alongside the turn status. Layout lives in design/app.md.

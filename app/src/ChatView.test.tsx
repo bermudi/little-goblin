@@ -6,6 +6,7 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { AppCompactionMark } from "../../src/http/app-wire.ts";
+import { sdkDomGlobals } from "./sdkDom.ts";
 import { clickConfirm, confirmSheet, confirmText, withLive } from "./testkit.ts";
 import { MessageParts } from "./chat/MessageParts.tsx";
 import { placeSentMedia } from "./chat/sentMedia.ts";
@@ -462,6 +463,7 @@ function mountDom() {
     // The command primitive's typeahead walks item text through the DOM
     // global NodeFilter; browsers have it, bare bun:test doesn't.
     install("NodeFilter", (dom.win as unknown as { NodeFilter: unknown }).NodeFilter);
+    for (const [name, value] of sdkDomGlobals(dom.win)) install(name, value);
     install("IS_REACT_ACT_ENVIRONMENT", true);
   });
 
@@ -1266,6 +1268,53 @@ describe("unlanded turn records (issue #408)", () => {
       expect(sys).not.toBeNull();
       expect(sys?.textContent).toContain("plain service notice");
       expect(dom.container.querySelector("details.unlanded-note")).toBeNull();
+    });
+
+    test("a system message that says something is drawn as a notice, with its markdown", async () => {
+      fakeFetch([
+        {
+          id: "n1",
+          role: "system",
+          parts: [{ type: "text", text: "Time to stretch." }],
+        },
+        {
+          id: "n2",
+          role: "system",
+          parts: [
+            {
+              type: "text",
+              text: "**Price check:** two shops moved.\n\n- Shop A: $5\n- Shop B: $6\n\n| Shop | Price |\n| --- | --- |\n| A | 5 |\n\n[See the run](https://example.test/app/c/x)",
+            },
+          ],
+        },
+      ]);
+      await mount();
+      const notices = dom.container.querySelectorAll(".msg.system.notice");
+      expect(notices.length).toBe(2);
+      expect(notices[0]?.textContent).toBe("Time to stretch.");
+      const long = notices[1];
+      expect(long?.querySelectorAll("ul.md-list li").length).toBe(2);
+      expect(long?.querySelector("table.md-table")).not.toBeNull();
+      expect(long?.querySelector("a")?.getAttribute("href")).toBe("https://example.test/app/c/x");
+    });
+
+    test("an event line with no text of its own is not a notice", async () => {
+      fakeFetch([
+        {
+          id: "c1",
+          role: "system",
+          parts: [{ type: "step-start" }],
+        },
+        {
+          id: "a4",
+          role: "system",
+          parts: [{ type: "text", text: "[system event: record]" }],
+          metadata: { unlanded: { kind: "aborted", runId: "r4" } },
+        },
+      ]);
+      await mount();
+      expect(dom.container.querySelectorAll(".msg.system").length).toBe(2);
+      expect(dom.container.querySelector(".msg.system.notice")).toBeNull();
     });
   });
 });
@@ -7526,9 +7575,9 @@ describe("composer model knob (happy-dom)", () => {
     expect(dom.container.querySelector(".model-pop")).toBeNull();
     const sheet = dom.container.querySelector(".msheet");
     expect(sheet).not.toBeNull();
-    expect(sheet?.getAttribute("aria-label")).toBe(
-      "Model for this conversation",
-    );
+    expect(
+      dom.win.document.getElementById(sheet?.getAttribute("aria-labelledby") ?? "")?.textContent,
+    ).toBe("Model for this conversation");
     expect(sheet?.textContent).toContain("Other Model");
     const row = [...sheet!.querySelectorAll("button.mrow")].find((b) =>
       b.textContent?.includes("Other Model"),

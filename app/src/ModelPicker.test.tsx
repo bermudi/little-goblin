@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { Window } from "happy-dom";
 import type { ProviderModelCatalog } from "../../src/http/app-wire.ts";
 import { ModelPicker } from "./ModelPicker.tsx";
+import { sdkDomGlobals } from "./sdkDom.ts";
 
 // happy-dom mount — no fetch: the picker is a pure component.
 const CATALOG: ProviderModelCatalog[] = [
@@ -39,6 +40,7 @@ describe("ModelPicker", () => {
 		install("window", win);
 		install("document", win.document);
 		install("navigator", win.navigator);
+		for (const [name, value] of sdkDomGlobals(win)) install(name, value);
 		// The command primitive walks item text (NodeFilter) and reveals
 		// the highlighted row (getComputedStyle); browsers have both,
 		// bare bun:test doesn't.

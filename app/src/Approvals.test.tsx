@@ -9,6 +9,7 @@ import type { AppActionRequest } from "../../src/http/app-wire.ts";
 import { ActionApprovalCard, ApprovalCard, ApprovalsPanel, useApprovals } from "./Approvals.tsx";
 import { HookUrlReveals } from "./hookReveals.tsx";
 import { LiveStore } from "./live.ts";
+import { sdkDomGlobals } from "./sdkDom.ts";
 
 let win: Window;
 let container: HTMLElement;
@@ -27,6 +28,10 @@ beforeEach(() => {
 		["navigator", win.navigator],
 		["IS_REACT_ACT_ENVIRONMENT", true],
 	] as const) {
+		globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+		Reflect.set(globalThis, name, value);
+	}
+	for (const [name, value] of sdkDomGlobals(win)) {
 		globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
 		Reflect.set(globalThis, name, value);
 	}

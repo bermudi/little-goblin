@@ -20,7 +20,7 @@ import {
 import { useConfirm } from "./confirm.tsx";
 import { MemoryDocDetail, MemoryDocRow, relTime, useMemoryDocSheet } from "./memoryShared.tsx";
 import { describe, LoadFailed } from "./opsShared.tsx";
-import { useSheet } from "./useSheet.ts";
+import { Sheet, SheetTitle } from "./Sheet.tsx";
 
 const PAGE = 20;
 
@@ -97,7 +97,6 @@ export function ThreadSourcesSheet({
 	title: string | null;
 	onClose: () => void;
 }) {
-	useSheet(onClose);
 	const [skills, setSkills] = useState<ThreadSkillItem[] | null>(null);
 	const [skillsErr, setSkillsErr] = useState<string | null>(null);
 	const [items, setItems] = useState<MemoryDocListItem[]>([]);
@@ -260,10 +259,10 @@ export function ThreadSourcesSheet({
 	};
 
 	return (
-		<div className="veil on" onClick={(e) => e.target === e.currentTarget && onClose()}>
-			<div className="msheet thread-sources" role="dialog" aria-label="From this conversation">
+		<>
+			<Sheet onClose={onClose} className="thread-sources">
 				<div className="msheet-head">
-					<h3>From this thread{title !== null ? ` — ${title}` : ""}</h3>
+					<SheetTitle>From this thread{title !== null ? ` — ${title}` : ""}</SheetTitle>
 					<button type="button" aria-label="Close" title="Close" autoFocus onClick={onClose}>
 						×
 					</button>
@@ -352,9 +351,9 @@ export function ThreadSourcesSheet({
 						</>
 					)}
 				</div>
-			</div>
+			</Sheet>
 			{confirm.view}
 			{sheet.view}
-		</div>
+		</>
 	);
 }

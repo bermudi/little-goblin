@@ -736,7 +736,7 @@ describe("MessageBox", () => {
 			click(".box-shelf-thumb button");
 		});
 		await act(async () => {});
-		expect(container.querySelector(".confirm-veil")).toBeNull();
+		expect(container.querySelector('[role="alertdialog"]')).toBeNull();
 		expect(container.querySelectorAll(".box-shelf-thumb").length).toBe(0);
 		void box;
 	});
@@ -753,7 +753,7 @@ describe("MessageBox", () => {
 			click(".box-shelf-thumb button");
 		});
 		await act(async () => {});
-		expect(container.querySelector(".confirm-veil")).not.toBeNull();
+		expect(container.querySelector('[role="alertdialog"]')).not.toBeNull();
 		expect(container.querySelector(".confirm-msg")?.textContent).toContain("a.png");
 		await act(async () => {
 			click(".confirm-cancel");
@@ -787,7 +787,7 @@ describe("MessageBox", () => {
 			click(".box-shelf-thumb button");
 		});
 		await act(async () => {});
-		expect(container.querySelector(".confirm-veil")).toBeNull();
+		expect(container.querySelector('[role="alertdialog"]')).toBeNull();
 		expect(container.querySelectorAll(".box-shelf-thumb").length).toBe(0);
 	});
 

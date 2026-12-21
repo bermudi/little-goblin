@@ -13,6 +13,7 @@ import { boxView } from "./chat/MessageBox.tsx";
 import { MessageParts } from "./chat/MessageParts.tsx";
 import { SkillPickerSheet } from "./SkillPickerSheet.tsx";
 import type { SkillPreviewResponse } from "../../src/http/operator-wire.ts";
+import { sdkDomGlobals } from "./sdkDom.ts";
 
 const jsonResponse = (body: unknown, status = 200): Response =>
 	new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -89,6 +90,7 @@ describe("Composer skill staging", () => {
 		installGlobal("window", win);
 		installGlobal("document", win.document);
 		installGlobal("navigator", win.navigator);
+		for (const [name, value] of sdkDomGlobals(win)) installGlobal(name, value);
 		installGlobal("localStorage", win.localStorage);
 		installGlobal("Event", win.Event);
 		installGlobal("CustomEvent", win.CustomEvent);

@@ -20,7 +20,7 @@ import { Markdown } from "./markdown.tsx";
 import { bytes } from "./opsShared.tsx";
 import { srcdoc } from "./ui/HtmlFrame.tsx";
 import { useCopy } from "./useCopy.ts";
-import { useSheet } from "./useSheet.ts";
+import { Sheet, SheetTitle } from "./Sheet.tsx";
 
 export type DocRef = { kind: "file"; path: string } | { kind: "artifact"; artifact: Artifact };
 
@@ -284,68 +284,60 @@ function DocModal({
 		}
 		window.open(url, "_blank", "noopener");
 	};
-	useSheet(onClose);
 	return (
-		<div className="veil doc-veil" onClick={onClose}>
-			<div
-				className={expanded ? "msheet doc doc-full" : "msheet doc"}
-				role="dialog"
-				aria-label={title}
-				onClick={(e) => e.stopPropagation()}
-			>
-				<header className="msheet-head doc-head">
-					{stack.length > 1 && (
-						<button type="button" className="doc-back" aria-label="Back" onClick={onBack}>
-							←
-						</button>
-					)}
-					<h3>{title}</h3>
+		<Sheet onClose={onClose} className={expanded ? "doc doc-full" : "doc"}>
+			<header className="msheet-head doc-head">
+				{stack.length > 1 && (
+					<button type="button" className="doc-back" aria-label="Back" onClick={onBack}>
+						←
+					</button>
+				)}
+				<SheetTitle>{title}</SheetTitle>
+				<button
+					type="button"
+					className="doc-expand"
+					aria-label={expanded ? "Restore size" : "Expand"}
+					aria-pressed={expanded}
+					onClick={() => setExpanded((e) => !e)}
+				>
+					{expanded ? "⤡" : "⤢"}
+				</button>
+				{tab !== null && (
 					<button
 						type="button"
-						className="doc-expand"
-						aria-label={expanded ? "Restore size" : "Expand"}
-						aria-pressed={expanded}
-						onClick={() => setExpanded((e) => !e)}
+						className="doc-tab"
+						aria-label="Open in new tab"
+						title="Open in new tab"
+						onClick={openTab}
 					>
-						{expanded ? "⤡" : "⤢"}
+						↗
 					</button>
-					{tab !== null && (
-						<button
-							type="button"
-							className="doc-tab"
-							aria-label="Open in new tab"
-							title="Open in new tab"
-							onClick={openTab}
-						>
-							↗
-						</button>
-					)}
-					{text !== null && (
-						<button
-							type="button"
-							className="doc-copy"
-							aria-label={failed ? "Copy failed" : copied ? "Copied" : "Copy"}
-							aria-live="polite"
-							onClick={() => copy(text)}
-						>
-							{copied ? "✓" : failed ? "Copy failed" : "Copy"}
-						</button>
-					)}
-					<button type="button" aria-label="Close" onClick={onClose}>
-						×
+				)}
+				{text !== null && (
+					<button
+						type="button"
+						className="doc-copy"
+						aria-label={failed ? "Copy failed" : copied ? "Copied" : "Copy"}
+						aria-live="polite"
+						onClick={() => copy(text)}
+					>
+						{copied ? "✓" : failed ? "Copy failed" : "Copy"}
 					</button>
-				</header>
-				<div className="doc-body">
-					<DocBody
-						doc={top}
-						title={title}
-						fetchDoc={fetchDoc}
-						onFileLink={base === null ? undefined : onNavigate}
-						onReady={setReady}
-					/>
-				</div>
+				)}
+				<button type="button" aria-label="Close" onClick={onClose}>
+					×
+				</button>
+			</header>
+			<div className="doc-body">
+				<DocBody
+					doc={top}
+					title={title}
+					fetchDoc={fetchDoc}
+					onFileLink={base === null ? undefined : onNavigate}
+					onReady={setReady}
+				/>
 			</div>
-		</div>
+		</Sheet>
 	);
 }
 

@@ -2,6 +2,10 @@ import { useEffect, useRef, useState } from "react";
 
 const openSheets: symbol[] = [];
 
+function canTakeFocus(el: Element | null): el is HTMLElement {
+	return el?.isConnected === true && "focus" in el && typeof el.focus === "function";
+}
+
 export function useSheet(onClose: () => void, openedBy?: Element | null): void {
 	const [opener] = useState(() => openedBy ?? document.activeElement);
 	const close = useRef(onClose);
@@ -21,8 +25,7 @@ export function useSheet(onClose: () => void, openedBy?: Element | null): void {
 			window.removeEventListener("keydown", onKey);
 			openSheets.splice(openSheets.indexOf(me), 1);
 			const lost = document.activeElement === null || document.activeElement === document.body;
-			if (lost && opener?.isConnected === true && "focus" in opener && typeof opener.focus === "function")
-				opener.focus();
+			if (lost && canTakeFocus(opener)) opener.focus();
 		};
 	}, [opener]);
 }

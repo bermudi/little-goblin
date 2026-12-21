@@ -263,7 +263,7 @@ function actorOf(actor: string | number): string {
 	return typeof actor === "number" ? telegramActor(actor) : actor;
 }
 
-function proposalTarget(address: ProgramAddress): ConversationTarget {
+export function proposalTarget(address: ProgramAddress): ConversationTarget {
 	return "target" in address ? address.target : telegramTarget(address.chatId, address.threadId);
 }
 

@@ -16,6 +16,7 @@ import { log } from "./log.ts";
 import type { TurnDone, TurnSink } from "./turn/sink.ts";
 
 export const APP_PUSH_VAPID = "app-push-vapid";
+const DELIVERIES_KEPT = 1000;
 
 const vapidSchema = z.object({
 	publicKey: z.string().min(1),
@@ -157,6 +158,12 @@ export function openAppPush(db: Database, deps: AppPushDeps): AppPush {
 	const qMarkDelivered = db.query(
 		"INSERT OR IGNORE INTO app_push_deliveries (notification_key, endpoint_hash, sent_at) VALUES (?, ?, ?)",
 	);
+	const qPruneDelivered = db.query(
+		"DELETE FROM app_push_deliveries WHERE rowid <= (SELECT rowid FROM app_push_deliveries ORDER BY rowid DESC LIMIT 1 OFFSET ?)",
+	);
+	const qPruneAndroidDelivered = db.query(
+		"DELETE FROM app_android_push_deliveries WHERE rowid <= (SELECT rowid FROM app_android_push_deliveries ORDER BY rowid DESC LIMIT 1 OFFSET ?)",
+	);
 	const qAndroidGet = db.query<{ token: string }, [string]>(
 		"SELECT token FROM app_android_push_devices WHERE installation_id = ?",
 	);
@@ -285,6 +292,7 @@ export function openAppPush(db: Database, deps: AppPushDeps): AppPush {
 			);
 			if (result === "sent") {
 				qAndroidDelivered.run(message.tag, installationId);
+				qPruneAndroidDelivered.run(DELIVERIES_KEPT);
 				log.info("app Android push sent", fields);
 			} else if (result === "gone") {
 				if (qAndroidPrune.run(installationId, token).changes !== 0) {
@@ -331,6 +339,7 @@ export function openAppPush(db: Database, deps: AppPushDeps): AppPush {
 					topic: createHash("sha256").update(key).digest("base64url").slice(0, 32),
 				});
 				qMarkDelivered.run(key, row.endpoint_hash, new Date().toISOString());
+				qPruneDelivered.run(DELIVERIES_KEPT);
 				log.info("app push sent", { ...opts.fields, endpointHash: row.endpoint_hash });
 			} catch (err) {
 				const status = statusCodeOf(err);

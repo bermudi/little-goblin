@@ -777,12 +777,9 @@ export function openNotes(
 		},
 		setPinned: (id, pinned) => patch(id, { pinned }, "app"),
 		setArchived(id, archived, conversation) {
-			return db.transaction(() => {
-				const current = mustGet(id);
-				if (conversation !== undefined) checkAgentWrite(current, conversation);
-				if ((current.archivedAt !== null) !== archived) applyArchive(id, archived);
-				return mustGet(id);
-			})();
+			const current = mustGet(id);
+			if (conversation !== undefined) checkAgentWrite(current, conversation);
+			return (current.archivedAt !== null) === archived ? current : patch(id, { archived }, "app");
 		},
 		listVersions(id) {
 			mustGet(id);

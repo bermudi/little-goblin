@@ -215,6 +215,14 @@ describe("note tool actions", () => {
 		expect(versions[0]?.conversation).toBe("app/c1");
 	});
 
+	test("create with its content in the wrong field refuses instead of making an empty note", async () => {
+		const { tool, deps } = setup();
+		expect(await exec(tool, { action: "create", title: "Wifi", text: "on the shelf" })).toEqual({
+			error: expect.stringContaining("body, not text"),
+		});
+		expect(deps.notes.list({ limit: 5 })).toEqual([]);
+	});
+
 	test("project-era scope inputs parse but cannot create or select a project scope", async () => {
 		const { tool, deps, store } = setup();
 		const project = seedLegacyProject(store.db, { name: "proj one" });

@@ -637,6 +637,13 @@ test("a bot's folder keeps workspace identity and skill links absolute", () => {
 	expect(sources).toContain(`chat-workdir:${workdir}`);
 });
 
+test("the rule to save what the operator mentions rides the note tool", () => {
+	useHome("goblin-prompt-");
+	mkdirSync(paths.workspace(), { recursive: true });
+	expect(buildSystemPrompt(conv, [...tools, "note"]).text).toContain("something you did not save");
+	expect(buildSystemPrompt(conv, tools).text).not.toContain("something you did not save");
+});
+
 describe("the app fence convention", () => {
 	test("the bullet rides the note tool on app — nowhere else", () => {
 		const home = useHome("goblin-prompt-");

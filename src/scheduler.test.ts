@@ -2557,6 +2557,24 @@ describe("bot reports", () => {
 		expect(flush(h).map((n) => n.text)[0]).toStartWith("**Gardener · watering:** Final words.");
 	});
 
+	test("words written before the run marks itself done stay in the report, earlier working notes do not", async () => {
+		const h = harness();
+		const { program } = botProgram(h);
+		fireScheduled(h.deps, program, new Date());
+		const sink = h.submitted.at(-1)!.sink;
+		const runId = h.deps.programs.runs.latest(program.id)!.id;
+		sink.onTextDelta("Checking the forecast.");
+		sink.onToolCall("search", { query: "forecast" });
+		sink.onTextDelta("Water the basil tonight.");
+		sink.onToolCall("program", { action: "report", runId, outcome: "done" });
+		expect(h.deps.programs.runs.report(runId, "done", null, new Date())).toBe(true);
+		sink.onTextDelta("The advice is above.");
+		await sink.onDone({ kind: "completed" });
+		expect(flush(h, null).map((n) => n.text)).toEqual([
+			"**Gardener · watering:** Water the basil tonight.\n\nThe advice is above.",
+		]);
+	});
+
 	test.each(["no_change", undefined] as const)("a %s run, or an empty reply, shows nothing", async (outcome) => {
 		const h = harness();
 		const { program } = botProgram(h);

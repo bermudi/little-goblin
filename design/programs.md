@@ -185,7 +185,9 @@ and is never rewritten.
 scheduled report shows in the Rolling chat as written, with the bot's name,
 and Goblin does not run again to relay it). A scheduled `chat`-mode
 occurrence whose pinned chat belongs to a custom bot, and whose turn
-completed with a final reply (the text after the turn's last tool call),
+completed with a final reply (the text after the turn's last tool call; the
+run's own report call does not count, because a model may write its answer
+first and mark the run done after it),
 posts one notice in the newest Rolling chat: `**<bot> · <program>:**`, the
 reply as written (cut at a paragraph or line end past 4000 characters, with
 a pointer to the bot's chat) and an "Open <bot>'s chat" link when

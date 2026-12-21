@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { checkInjection, verdictLine } from "./injection.ts";
 import type { System1Client } from "./system1.ts";
 import { log } from "./log.ts";
+import { isObject } from "./narrow.ts";
 import type { MailHit } from "./mail.ts";
 import { programFireTag } from "./tags.ts";
 import { appConversationOf, telegramAddressOf } from "./targets.ts";
@@ -639,7 +640,7 @@ function scheduleRetrySink(
 			},
 			onToolCall: (toolName: string, input: unknown) => {
 				sawModelOutput = true;
-				finalText = "";
+				finalText = isRunReport(toolName, input) && finalText.trim() !== "" ? `${finalText.trimEnd()}\n\n` : "";
 				base.onToolCall(toolName, input);
 			},
 			onDone: (done: TurnDone) => {
@@ -675,6 +676,10 @@ function scheduleRetrySink(
 }
 
 const REPLY_KEPT = 16_000;
+
+function isRunReport(toolName: string, input: unknown): boolean {
+	return toolName === "program" && isObject(input) && input.action === "report";
+}
 
 function chatRunReply(deps: SchedulerDeps, program: Program, runId: number, text: string): string | null {
 	if (appConversationOf(program.target) === null) return null;

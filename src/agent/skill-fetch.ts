@@ -28,7 +28,6 @@ import {
 	renameSync,
 	rmSync,
 	mkdtempSync,
-	statSync,
 } from "node:fs";
 import { basename, join } from "node:path";
 import { z } from "zod";
@@ -42,6 +41,7 @@ import { paths } from "../home-layout.ts";
 import { matchGroup } from "../match-group.ts";
 import { after } from "../timing.ts";
 import { isErrno } from "../errno.ts";
+import { statOrNull } from "../stat-or-null.ts";
 
 // Bounds enforced from the listing BEFORE any extraction write —
 // resource refusal is a typed oversized/invalid, never a disk event.
@@ -200,7 +200,7 @@ export async function fetchSkill(rawUrl: string, deps: SkillFetchDeps = {}): Pro
 	const digest = sha256hex(`${archiveDigest}\0${canonicalSourceUrl(source)}`);
 	const finalDir = join(cacheRoot, digest);
 
-	const incumbentStat = statSyncOrNull(finalDir);
+	const incumbentStat = statOrNull(finalDir);
 	if (incumbentStat != null && !incumbentStat.isDirectory()) {
 		throw new SkillFetchError(
 			`cache entry ${finalDir} is not a directory — broken cache`,
@@ -838,15 +838,6 @@ async function sizeCapped(
 		at += c.length;
 	}
 	return out;
-}
-
-function statSyncOrNull(path: string): ReturnType<typeof statSync> | null {
-	try {
-		return statSync(path);
-	} catch (err) {
-		if (isErrno(err) && err.code === "ENOENT") return null;
-		throw err;
-	}
 }
 
 function cachedCleanup(path: string): void {

@@ -2,10 +2,10 @@
 // at read time so approve/discard dir moves can never desync it.
 
 import type { Database } from 'bun:sqlite';
-import { statSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { NAME_MAX, NAME_RE } from "./agent/skills.ts";
+import { statOrNull } from "./stat-or-null.ts";
 
 // The catalog's name rule: 1–64 chars, a-z0-9 and hyphens, no
 // leading/trailing or consecutive hyphen.
@@ -197,17 +197,7 @@ export function skillDiskPresence(
 	proposedDir: string,
 	skill: string,
 ): SkillDiskPresence {
-	const has = (dir: string): boolean => {
-		try {
-			statSync(join(dir, skill));
-			return true;
-		} catch (err) {
-			// Only absence is a live state; other filesystem errors retain
-			// their syscall/path context and must fail the read.
-			if (!(err instanceof Error && "code" in err && err.code === "ENOENT")) throw err;
-			return false;
-		}
-	};
+	const has = (dir: string): boolean => statOrNull(join(dir, skill)) !== null;
 	return { installed: has(skillsDir), proposed: has(proposedDir) };
 }
 

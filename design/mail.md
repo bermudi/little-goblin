@@ -26,6 +26,25 @@ approval can trigger a send through the separate send credential. This
 protects against a tricked model, not hostile same-user code with full bash.
 An app password was rejected because it would combine read and send authority.
 
+### Correcting drafts
+
+Goblin may withdraw its own pending draft when the operator corrects a
+message. Both Gmail and the dedicated mailbox accept an explicit
+`replaces` draft ID. The sending account and chat must match. Earlier
+rolls of the same main chat count as that chat. Other bots and side chats
+stay separate. Two drafts to the same recipient can both be intentional,
+so a matching address or subject never implies replacement.
+
+Replacement cancels the old row and queues a new ID in one transaction.
+An approval for the old ID cannot send the revised text. If Send has
+already claimed the old draft, replacement fails and queues nothing.
+Every new draft requires its own operator approval. A correction cannot
+recall mail already sent.
+
+Editing or retrying a chat message also withdraws pending mail drafts
+from the discarded part of the exchange. Unrelated drafts and sends
+already in progress remain untouched.
+
 ### Send
 
 In the app and in Telegram, **Send** calls Google's official Gmail MCP

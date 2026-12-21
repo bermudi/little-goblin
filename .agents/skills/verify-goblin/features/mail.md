@@ -26,6 +26,28 @@ sqlite3 -readonly /tmp/goblin-verify/gmail-mcp/state/goblin.sqlite \
 Stop the instance with `bun run try down gmail-mcp`. The fake checks the
 wire shape and decision flow, not Google OAuth provisioning or delivery.
 
+## Corrections
+
+Use the loopback Gmail fixture above. Start a new chat and send
+`[mail Dinner at 15]`. Note the pending draft ID. Tap **Send** to open
+the form and leave it unanswered. In the same chat, substitute that ID
+for 1 in the following message.
+
+```text
+[tool mail {"action":"send","replaces":1,"to":["recipient@example.test"],"subject":"Dinner at 16","body":"See you at 16."}]
+```
+
+The first card should have no active approval controls. Check the old
+row is cancelled, the new row has a different ID and is pending, and the
+fixture has no completed send. Approve the correction. Only the new ID
+should be sent. Repeat with a new pair of drafts to the same recipient
+without `replaces` and check both stay pending.
+
+Edit the message that requested the second draft to plain text and
+resend. Verify the second draft disappears from Needs you and the first
+one stays pending. Retry a turn that asks for a draft and check the
+discarded attempt no longer has a pending approval.
+
 ## Goblin's own address
 
 Run `GOBLIN_VERIFY_MAILBOX=1 bun run try mailbox-1075`. The fixture binds

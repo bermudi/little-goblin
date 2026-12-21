@@ -7549,11 +7549,11 @@ describe("composer model knob (happy-dom)", () => {
     expect(dom.container.querySelector(".msheet")).not.toBeNull();
     await act(async () => {
       dom.win.dispatchEvent(
-        new dom.win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }) as unknown as Event,
+        new dom.win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
       );
     });
     expect(dom.container.querySelector(".msheet")).toBeNull();
-    expect(dom.win.document.activeElement).toBe(button);
+    expect(dom.win.document.activeElement).toBe(button as never);
   });
 
   test("a star in the sheet POSTs the toggle and refreshes favorites", async () => {

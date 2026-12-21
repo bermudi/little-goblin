@@ -54,6 +54,8 @@ export type ReplaceRefusal = "missing" | "other-chat" | "other-sender" | Exclude
 
 export type ReplaceResult = { row: OutboxEntry; replaced: OutboxEntry } | { refused: ReplaceRefusal };
 
+export type WithdrawResult = { withdrawn: OutboxEntry } | { refused: ReplaceRefusal };
+
 export interface OutboxStore {
 	queue(input: QueueDraft, now?: Date): OutboxEntry;
 	replace(
@@ -62,6 +64,12 @@ export interface OutboxStore {
 		isReachable: (target: ConversationTarget) => boolean,
 		now: Date,
 	): ReplaceResult;
+	withdraw(
+		id: number,
+		route: "gmail" | "mailbox",
+		isReachable: (target: ConversationTarget) => boolean,
+		now: Date,
+	): WithdrawResult;
 	bindDraft(id: number, messageId: number): void;
 	get(id: number): OutboxEntry | null;
 	/** Compare-and-set decision: applies only while the row is still
@@ -312,6 +320,26 @@ export function openOutbox(dbPath: string): OutboxStore {
 			...(entry.replyToId ? { reply: true } : {}),
 		});
 	};
+	const withdrawDraft = db.transaction((
+		id: number,
+		route: "gmail" | "mailbox",
+		isReachable: (target: ConversationTarget) => boolean,
+		now: Date,
+	): WithdrawResult => {
+		const table = tableFor(id);
+		const found = table.get.get(id);
+		if (found === null) return { refused: "missing" };
+		const old = rowToEntry(found);
+		if (!isReachable(old.target)) return { refused: "other-chat" };
+		if ((old.sender === null ? "gmail" : "mailbox") !== route) return { refused: "other-sender" };
+		if (old.status !== "pending") return { refused: old.status };
+		if (now.getTime() >= Date.parse(old.expiresAt)) return { refused: "expired" };
+		if (table.decide.run("cancelled", now.toISOString(), null, "goblin", id).changes !== 1) {
+			throw new Error(`mail outbox row ${id}: pending draft changed inside its withdrawal`);
+		}
+		return { withdrawn: rowToEntry(table.get.get(id)) };
+	});
+
 	const replaceDraft = db.transaction((
 		id: number,
 		input: QueueDraft,
@@ -353,6 +381,20 @@ export function openOutbox(dbPath: string): OutboxStore {
 				replacedBy: result.row.id,
 			});
 			logQueued(result.row);
+			return result;
+		},
+
+		withdraw(id, route, isReachable, now) {
+			const result = withdrawDraft.immediate(id, route, isReachable, now);
+			if ("refused" in result) {
+				log.info("mail outbox withdrawal refused", { outbox: id, reason: result.refused });
+			} else {
+				log.info("mail outbox cancelled", {
+					outbox: id,
+					to: result.withdrawn.to.map(domainOf),
+					decidedBy: "goblin",
+				});
+			}
 			return result;
 		},
 

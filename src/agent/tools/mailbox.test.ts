@@ -27,6 +27,7 @@ test("a search ref cannot read a new account with the same UIDVALIDITY and UID",
 		reader: () => reader, conversationId: "app/mail-test",
 		async addWatch() { throw new Error("unexpected watch"); },
 		async requestDraft() { throw new Error("unexpected draft"); },
+		async withdrawDraft() { throw new Error("unexpected cancel"); },
 	});
 	const search = async () => {
 		const result = await tool.execute({ action: "search" }, { toolCallId: "search" });
@@ -46,7 +47,7 @@ test("a search ref cannot read a new account with the same UIDVALIDITY and UID",
 	expect(await read(await search())).toMatchObject({ text: expect.stringContaining("mail for new@example.test") });
 });
 
-test("draft passes replaces with this chat's address", async () => {
+test("draft and cancel use this chat's address", async () => {
 	const seen: unknown[] = [];
 	const tool = mailboxTool({
 		reader: () => ({ id: mailboxHash("a"), address: "a@example.test", async open() { throw new Error("unexpected open"); } }),
@@ -55,6 +56,10 @@ test("draft passes replaces with this chat's address", async () => {
 		async requestDraft(input, address) {
 			seen.push([input, address]);
 			return { queued: 8, status: "awaiting operator approval" };
+		},
+		async withdrawDraft(id, route, address) {
+			seen.push([id, route, address]);
+			return { cancelled: id, status: "cancelled" };
 		},
 	});
 	const draft = { action: "draft" as const, to: ["b@example.test"], body: "Hello" };
@@ -65,4 +70,7 @@ test("draft passes replaces with this chat's address", async () => {
 	]]);
 	expect(await tool.execute({ ...draft, replaces: 0 }, { toolCallId: "bad" })).toEqual({ error: "invalid mailbox arguments" });
 	expect(seen).toHaveLength(1);
+	expect(await tool.execute({ action: "cancel" }, { toolCallId: "no-number" })).toEqual({ error: "cancel needs the draft number" });
+	expect(await tool.execute({ action: "cancel", draft: 8 }, { toolCallId: "cancel" })).toMatchObject({ cancelled: 8 });
+	expect(seen[1]).toEqual([8, "mailbox", { target: "app/mail-test" }]);
 });

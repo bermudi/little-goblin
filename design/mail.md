@@ -40,6 +40,12 @@ so a matching address or subject never implies replacement.
 Replacement cancels the old row and queues a new ID in one transaction.
 An approval for the old ID cannot send the revised text. If Send has
 already claimed the old draft, replacement fails and queues nothing.
+
+When the operator no longer wants a draft, Goblin cancels it with the
+draft's number and queues nothing. The same chat, route and Send rules
+apply. Without this, "forget it, don't send anything" left a draft that
+one tap could still send.
+
 Every new draft requires its own operator approval. A correction cannot
 recall mail already sent.
 

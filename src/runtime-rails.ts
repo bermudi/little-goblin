@@ -70,10 +70,12 @@ export async function journalFaultRail(a: AttemptScope, fault: unknown): Promise
 		epoch: a.snapshot.epoch,
 	});
 	a.announcePreRunFailure(fault);
+	const message = terminalFailureMessage(fault, a.recovery !== undefined);
+	a.record.recordUnlandedProgress({ kind: "failed", failure: message }, await replyFromWire(a.live.chunks));
 	a.record.stampRun("error", "failed");
 	await a.notifyAll({
 		kind: "error",
-		message: terminalFailureMessage(fault, a.recovery !== undefined),
+		message,
 		modelCalls: a.state.snapshot().modelCalls,
 	});
 	return { kind: "done" };

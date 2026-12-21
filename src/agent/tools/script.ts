@@ -94,7 +94,7 @@ function scriptDescription(callable: string[], maxCalls: number): string {
 		...(callable.includes("transcribe")
 			? ["- Call tools.transcribe from a script only to transcribe several files at once; it spends paid speech-to-text quota."]
 			: []),
-		`- At most ${maxCalls} tool calls per script and 8 running at once; a call's serialized arguments are capped at 1 MiB. Exceeding any of these fails the whole script immediately — it is not a catchable rejection. timeout_ms defaults to 120000 (max 600000) and stops the whole script. The script's memory is capped at 256 MB.`,
+		`- At most ${maxCalls} tool calls per script, and a call's serialized arguments are capped at 1 MiB. Exceeding either fails the whole script immediately — it is not a catchable rejection. Up to 8 calls run at once; extra calls wait their turn and resolve normally. timeout_ms defaults to 120000 (max 600000) and stops the whole script. The script's memory is capped at 256 MB.`,
 		"- text(value) and console.log(...) add output; a top-level return value is added last. Output over 15000 characters keeps its head and tail, and the full text is saved to a file the result names.",
 	];
 	return `Run a JavaScript script that calls your other tools and returns only what you keep. Use it for mechanical fan-out — fetch many URLs, run a command per file, filter a large result — when you don't need to read each intermediate result yourself. It does not think between steps: if a later step depends on judging an earlier result, call the tools directly.

@@ -273,7 +273,7 @@ describe("partial matches keep the limits of a search", () => {
 				store.append(store.resolve(appAddress(topic), "/w").id, SMALL_TALK.flatMap((talk) => talk(topic).map(message)));
 			}
 			store.append(store.resolve(appAddress("asked"), "/w").id, Array.from({ length: 60 }, () => message(["user", DISHWASHER])));
-			expect(await toolFor(store, store.resolve(appAddress("new"), "/w").id)(HEY, 3)).toContain(ANSWER);
+			expect(await toolFor(store, store.resolve(appAddress("new"), "/w").id)(HEY, 1)).toContain(ANSWER);
 		} finally {
 			store.close();
 		}

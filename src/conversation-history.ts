@@ -50,7 +50,6 @@ export interface HistorySlimEntry {
 const DISTINCTIVE_SHARE = 0.5;
 const SEARCH_LIMIT_MAX = 50;
 const DEMOTED_PAGE = 64;
-const DEMOTED_PAGE_GROWTH = 8;
 const RERANK_PAGE = 512;
 const MIN_WEIGHT = 1e-6;
 
@@ -123,12 +122,11 @@ export function makeConversationHistory(
 		return found === null ? null : { seq: found.seq, role: found.role };
 	}
 
-	function searchPage(match: string, scope: SearchScope, size: number) {
-		const rows = qSearch.all(...scope, match, size);
-		const hits = rows.flatMap((r): RowHit[] => {
+	function* searchRows(match: string, scope: SearchScope, limit: number): Generator<RowHit> {
+		for (const r of qSearch.iterate(...scope, match, limit)) {
 			const message = parseEvent(r.cid, r.seq, r.role, r.data);
-			if (message === null) return [];
-			return [{
+			if (message === null) continue;
+			yield {
 				id: r.id,
 				hit: {
 					conversationId: r.cid,
@@ -138,26 +136,38 @@ export function makeConversationHistory(
 					text: messageText(message),
 					createdAt: r.created_at,
 				},
-			}];
-		});
-		return { hits, exhausted: rows.length < size };
+			};
+		}
 	}
 
 	function rankedHits(match: string, scope: SearchScope, wanted: number, demote: HistorySearchOptions["demote"]) {
-		for (let size = wanted; ; size = Math.max(DEMOTED_PAGE, size * DEMOTED_PAGE_GROWTH)) {
-			const page = searchPage(match, scope, size);
-			if (demote === undefined) return { kept: page.hits, demoted: [] };
-			const { kept = [], demoted = [] } = Object.groupBy(page.hits, ({ hit }) => demote(hit) ? "demoted" : "kept");
-			if (page.exhausted || demoted.length === 0 || kept.length >= wanted) return { kept, demoted };
+		const kept: RowHit[] = [];
+		const demoted: RowHit[] = [];
+		for (const row of searchRows(match, scope, demote ? -1 : wanted)) {
+			if (demote?.(row.hit)) {
+				if (demoted.length < SEARCH_LIMIT_MAX) demoted.push(row);
+			} else {
+				kept.push(row);
+				if (kept.length === wanted) break;
+			}
 		}
+		return { kept, demoted };
 	}
 
-	function demotedHits(match: string, scope: SearchScope, demote: (hit: HistoryHit) => boolean): RowHit[] {
-		for (let size = DEMOTED_PAGE; ; size *= DEMOTED_PAGE_GROWTH) {
-			const page = searchPage(match, scope, size);
-			const demoted = page.hits.filter(({ hit }) => demote(hit));
-			if (page.exhausted || demoted.length < size / 2) return demoted;
+	function findRepeats(match: string, scope: SearchScope, demote: HistorySearchOptions["demote"]) {
+		const ids: number[] = [];
+		const hits: RowHit[] = [];
+		if (demote) {
+			let seen = 0;
+			for (const row of searchRows(match, scope, -1)) {
+				if (demote(row.hit)) {
+					ids.push(row.id);
+					if (hits.length < SEARCH_LIMIT_MAX) hits.push(row);
+				}
+				if (++seen >= DEMOTED_PAGE && ids.length < seen / 2) break;
+			}
 		}
+		return { ids, hits };
 	}
 
 	function distinctiveTerms(unique: readonly string[], scope: SearchScope) {
@@ -174,26 +184,34 @@ export function makeConversationHistory(
 		return terms.filter((t) => t.rarity >= floor);
 	}
 
-	function byWeight(rows: readonly RowHit[], terms: ReturnType<typeof distinctiveTerms>): RowHit[] {
-		const ids = JSON.stringify(rows.map((r) => r.id));
+	function byWeight(rows: readonly RowHit[], terms: ReturnType<typeof distinctiveTerms>, repeatId: number): RowHit[] {
+		const ids = JSON.stringify([repeatId, ...rows.map((r) => r.id)]);
 		const scores = new Map<number, number>();
+		const shared = new Set<number>();
 		for (const { term, weight } of terms) {
-			for (const { id } of qMatching.all(term, ids)) scores.set(id, (scores.get(id) ?? 0) + weight);
+			const matches = qMatching.all(term, ids);
+			const repeated = matches.some(({ id }) => id === repeatId);
+			for (const { id } of matches) {
+				scores.set(id, (scores.get(id) ?? 0) + weight);
+				if (repeated) shared.add(id);
+			}
 		}
-		return rows.toSorted((a, b) => (scores.get(b.id) ?? 0) - (scores.get(a.id) ?? 0));
+		return rows.toSorted((a, b) => (scores.get(b.id) ?? 0) - (scores.get(a.id) ?? 0) ||
+			Number(shared.has(b.id)) - Number(shared.has(a.id)));
 	}
 
 	function relatedHits(query: string, scope: SearchScope, wanted: number, demote: HistorySearchOptions["demote"]): RowHit[] {
 		const unique = [...new Set(ftsTerms(query.toLowerCase()))];
 		if (unique.length < 2) return [];
-		const repeats = demote === undefined ? [] : demotedHits(unique.join(" OR "), scope, demote);
+		const repeats = findRepeats(unique.join(" OR "), scope, demote);
 		const [prefix, bot, viewer, folded, split] = scope;
-		const rest: SearchScope = [prefix, bot, viewer, folded, split, JSON.stringify(repeats.map((r) => r.id))];
+		const rest: SearchScope = [prefix, bot, viewer, folded, split, JSON.stringify(repeats.ids)];
 		const terms = distinctiveTerms(unique, rest);
-		if (terms.length === 0) return repeats;
+		if (terms.length === 0) return repeats.hits;
+		const repeatId = repeats.ids[0];
 		const match = terms.map((t) => t.term).join(" OR ");
-		const { kept, demoted } = rankedHits(match, rest, repeats.length === 0 ? wanted : RERANK_PAGE, demote);
-		return [...(repeats.length === 0 ? kept : byWeight(kept, terms)), ...repeats, ...demoted];
+		const { kept, demoted } = rankedHits(match, rest, repeatId === undefined ? wanted : RERANK_PAGE, demote);
+		return [...(repeatId === undefined ? kept : byWeight(kept, terms, repeatId)), ...repeats.hits, ...demoted];
 	}
 
 	function searchHistory(query: string, limit: number, options: HistorySearchOptions = {}): HistoryHit[] {

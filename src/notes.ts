@@ -765,13 +765,18 @@ export function openNotes(
 			return db.transaction(() => {
 				const version = qVersion.get(id, rev);
 				if (version === null) throw new NoteInputError(`note ${id} has no rev ${rev}`);
+				const before = mustGet(id);
 				const restored = applyWrite(
 					id,
 					{ title: version.title, body: version.body_md },
 					"restore",
 					{ expectedRev, what: `Restored revision ${rev}` },
 				);
-				log.info("note restored", { note: id, fromRev: rev, newRev: restored.rev });
+				if (restored.rev === before.rev) {
+					log.info("note restore changed nothing", { note: id, fromRev: rev, rev: restored.rev });
+				} else {
+					log.info("note restored", { note: id, fromRev: rev, newRev: restored.rev });
+				}
 				return restored;
 			})();
 		},

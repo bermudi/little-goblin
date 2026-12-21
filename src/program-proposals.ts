@@ -298,18 +298,6 @@ const baseSnapshotSchema = z
 	})
 	.strict();
 
-function readable(rows: unknown[]): ProgramProposal[] {
-	const proposals: ProgramProposal[] = [];
-	for (const row of rows) {
-		try {
-			proposals.push(rowToProposal(row));
-		} catch (err) {
-			log.error("program proposal skipped — unreadable row", err);
-		}
-	}
-	return proposals;
-}
-
 // Stored payloads are validated JSON, parsed at read — corruption
 // names itself with the row instead of surfacing downstream as a
 // mislabeled failure.
@@ -586,10 +574,10 @@ export function openProgramProposals(db: Database, deps: ProgramProposalsDeps): 
 			return row === null ? null : rowToProposal(row);
 		},
 		list() {
-			return readable(qList.all());
+			return qList.all().map(rowToProposal);
 		},
 		pending() {
-			return readable(qPending.all());
+			return qPending.all().map(rowToProposal);
 		},
 		approve(id, decidedBy, opts = {}) {
 			const actor = actorOf(decidedBy);

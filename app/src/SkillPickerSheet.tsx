@@ -13,6 +13,7 @@ import { Command, CommandInput, CommandItem, CommandList } from "@ui-sdk/react/c
 import { listSkills, previewSkill } from "./api.ts";
 import { bytes, describe } from "./opsShared.tsx";
 import { tagNameOf } from "./domTarget.ts";
+import { useSheet } from "./useSheet.ts";
 
 const VERDICT_LABEL: Record<SkillPreviewResponse["verdict"]["status"], string> = {
 	clean: "injection check: clean",
@@ -35,6 +36,7 @@ export function SkillPickerSheet({
 	onClose: () => void;
 	onStage: (picked: PickedSkill) => void;
 }) {
+	useSheet(onClose);
 	const [catalog, setCatalog] = useState<SkillsResponse["catalog"] | null>(null);
 	const [loadErr, setLoadErr] = useState<string | null>(null);
 	const [query, setQuery] = useState("");
@@ -101,12 +103,6 @@ export function SkillPickerSheet({
 				role="dialog"
 				aria-label="Invoke a skill"
 				onClick={(e) => e.stopPropagation()}
-				onKeyDown={(e) => {
-					// Escape closes from wherever focus sits — the from-link
-					// input included; the command's own capture already owns
-					// the filter's keys.
-					if (e.key === "Escape") onClose();
-				}}
 			>
 				<header className="msheet-head">
 					<h3>Invoke a skill</h3>

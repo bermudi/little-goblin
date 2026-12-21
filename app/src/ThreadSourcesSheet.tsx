@@ -20,6 +20,7 @@ import {
 import { useConfirm } from "./confirm.tsx";
 import { MemoryDocDetail, MemoryDocRow, relTime, useMemoryDocSheet } from "./memoryShared.tsx";
 import { describe } from "./opsShared.tsx";
+import { useSheet } from "./useSheet.ts";
 
 const PAGE = 20;
 
@@ -91,6 +92,7 @@ export function ThreadSourcesSheet({
 	title: string | null;
 	onClose: () => void;
 }) {
+	useSheet(onClose);
 	const [skills, setSkills] = useState<ThreadSkillItem[] | null>(null);
 	const [skillsErr, setSkillsErr] = useState<string | null>(null);
 	const [items, setItems] = useState<MemoryDocListItem[]>([]);
@@ -257,7 +259,7 @@ export function ThreadSourcesSheet({
 			<div className="msheet thread-sources" role="dialog" aria-label="From this conversation">
 				<div className="msheet-head">
 					<h3>From this thread{title !== null ? ` — ${title}` : ""}</h3>
-					<button type="button" aria-label="Close" title="Close" onClick={onClose}>
+					<button type="button" aria-label="Close" title="Close" autoFocus onClick={onClose}>
 						×
 					</button>
 				</div>

@@ -22,6 +22,7 @@ import {
 	CommandList,
 } from "@ui-sdk/react/command";
 import type { ModelOption, ProviderModelCatalog } from "../../src/http/app-wire.ts";
+import { useSheet } from "./useSheet.ts";
 
 // The Off row's item value. Item values double as model refs, and every
 // pickable ref carries a provider slash, so this spelling is one no ref
@@ -59,6 +60,7 @@ export function ModelPicker({
 	// never curated, not an empty sheet.
 	const curatedList = pickerModels ?? null;
 	const q = query.trim().toLowerCase();
+	useSheet(onClose);
 	const meta = new Map<string, ModelOption>();
 	for (const group of catalog)
 		for (const model of group.models) meta.set(`${group.provider}/${model.id}`, model);

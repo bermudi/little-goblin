@@ -20,6 +20,7 @@ import { Markdown } from "./markdown.tsx";
 import { bytes } from "./opsShared.tsx";
 import { srcdoc } from "./ui/HtmlFrame.tsx";
 import { useCopy } from "./useCopy.ts";
+import { useSheet } from "./useSheet.ts";
 
 export type DocRef = { kind: "file"; path: string } | { kind: "artifact"; artifact: Artifact };
 
@@ -283,13 +284,7 @@ function DocModal({
 		}
 		window.open(url, "_blank", "noopener");
 	};
-	useEffect(() => {
-		const onKey = (e: KeyboardEvent) => {
-			if (e.key === "Escape") onClose();
-		};
-		window.addEventListener("keydown", onKey);
-		return () => window.removeEventListener("keydown", onKey);
-	}, [onClose]);
+	useSheet(onClose);
 	return (
 		<div className="veil doc-veil" onClick={onClose}>
 			<div

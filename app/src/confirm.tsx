@@ -4,6 +4,7 @@
 // useUndoToast.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { useSheet } from "./useSheet.ts";
 
 export type ConfirmRequest = {
 	message: string;
@@ -15,7 +16,7 @@ export type ConfirmRequest = {
 	danger?: boolean;
 };
 
-type Shown = { id: number; req: ConfirmRequest };
+type Shown = { id: number; req: ConfirmRequest; opener: Element | null };
 
 export function useConfirm(): {
 	ask: (req: ConfirmRequest) => Promise<boolean>;
@@ -36,21 +37,12 @@ export function useConfirm(): {
 		// One question at a time: a newer ask declines the one showing.
 		pending.current?.(false);
 		seq.current += 1;
-		setShown({ id: seq.current, req });
+		setShown({ id: seq.current, req, opener: document.activeElement });
 		return new Promise<boolean>((resolve) => {
 			pending.current = resolve;
 		});
 	}, []);
 
-	// Escape declines wherever focus sits — the sheet doesn't trap it.
-	useEffect(() => {
-		if (shown === null) return;
-		const onKey = (e: KeyboardEvent) => {
-			if (e.key === "Escape") answer(false);
-		};
-		window.addEventListener("keydown", onKey);
-		return () => window.removeEventListener("keydown", onKey);
-	}, [shown, answer]);
 
 	// A host unmounting with a question open must not hang its caller —
 	// every call site treats unresolved as a decline.
@@ -58,7 +50,7 @@ export function useConfirm(): {
 
 	const view =
 		shown === null ? null : (
-			<div className="veil confirm-veil" key={shown.id} onClick={() => answer(false)}>
+			<ConfirmSheet key={shown.id} opener={shown.opener} onDismiss={() => answer(false)}>
 				<div
 					className="msheet confirm-sheet"
 					role="alertdialog"
@@ -86,7 +78,16 @@ export function useConfirm(): {
 						</div>
 					</div>
 				</div>
-			</div>
+			</ConfirmSheet>
 		);
 	return { ask, view };
+}
+
+function ConfirmSheet({ opener, onDismiss, children }: {
+	opener: Element | null;
+	onDismiss: () => void;
+	children: ReactNode;
+}) {
+	useSheet(onDismiss, opener);
+	return <div className="veil confirm-veil" onClick={onDismiss}>{children}</div>;
 }

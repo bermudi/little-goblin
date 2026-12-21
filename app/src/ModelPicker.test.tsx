@@ -106,6 +106,32 @@ describe("ModelPicker", () => {
 			(r.querySelector(".ref")?.textContent ?? r.textContent ?? "").trim(),
 		);
 
+	test("Escape closes the sheet, and focus goes back to what opened it", async () => {
+		const opener = win.document.createElement("button");
+		win.document.body.appendChild(opener);
+		opener.focus();
+		let closed = 0;
+		root = createRoot(container);
+		await act(async () => {
+			root?.render(
+				<ModelPicker
+					title="Pick a model" current="prov/a" allowOff={false} favorites={[]} pickerModels={null}
+					catalog={CATALOG} provNames={["prov", "other"]} onPick={() => {}}
+					onToggleFavorite={() => {}} onClose={() => closed++}
+				/>,
+			);
+		});
+		const close = container.querySelector<HTMLButtonElement>('[aria-label="Close"]');
+		close?.focus();
+		await act(async () => {
+			close?.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }) as unknown as Event);
+		});
+		expect(closed).toBe(1);
+		await act(async () => root?.unmount());
+		root = null;
+		expect(win.document.activeElement).toBe(opener);
+	});
+
 	test("the star toggles the favorite without picking the row", async () => {
 		const picked: string[] = [];
 		const toggled: [string, boolean][] = [];

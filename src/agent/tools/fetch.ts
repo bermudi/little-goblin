@@ -185,6 +185,7 @@ async function localExtract(
 		(res.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
 	const length = Number(res.headers.get("content-length") ?? 0);
 	if (length > DOWNLOAD_CAP) {
+		await res.body?.cancel().catch(() => {});
 		return {
 			error: hasBash
 				? `page is ${Math.round(length / 1024 / 1024)} MiB (cap 8 MiB) — use bash + curl for oversized fetches`

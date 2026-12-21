@@ -15,6 +15,7 @@ import type {
 } from "../../src/http/app-wire.ts";
 import { decideActionApproval, getActionApproval, decideBotApproval, decideMailApproval, decideProgramApproval } from "./api.ts";
 import { DiffView } from "./DiffView.tsx";
+import { revealHookUrl } from "./hookReveals.tsx";
 import { ArtifactCard, artifactOf, DocViewerProvider } from "./docview.tsx";
 import { Markdown } from "./markdown.tsx";
 import { describe } from "./opsShared.tsx";
@@ -287,12 +288,11 @@ export function ApprovalsPanel({
 	);
 }
 
-function useDecision<T extends AppMailDecisionResponse = AppApprovalDecisionResponse>(onDone: () => Promise<void>): {
+function useDecision<T extends AppMailDecisionResponse = AppApprovalDecisionResponse>(onDone: () => Promise<void>, name: string | null = null): {
 	busy: boolean;
 	result: T | null;
 	err: string | null;
 	run(action: () => Promise<T>): Promise<void>;
-	dismiss(): Promise<void>;
 } {
 	const [busy, setBusy] = useState(false);
 	const [result, setResult] = useState<T | null>(null);
@@ -305,41 +305,17 @@ function useDecision<T extends AppMailDecisionResponse = AppApprovalDecisionResp
 			try {
 				const res = await action();
 				setResult(res);
-				// A granted hook URL is revealed once and never refetchable,
-				// so the refresh that drops this settled card waits for the
-				// operator to dismiss the result.
-				if (res.hookUrl === undefined && res.status !== "form") await onDone();
+				if (res.hookUrl !== undefined) revealHookUrl({ url: res.hookUrl, name });
+				if (res.status !== "form") await onDone();
 			} catch (e) {
 				setErr(e instanceof Error ? e.message : String(e));
 			} finally {
 				setBusy(false);
 			}
 		},
-		[onDone],
+		[onDone, name],
 	);
-	const dismiss = useCallback(() => onDone(), [onDone]);
-	return { busy, result, err, run, dismiss };
-}
-
-export function SecretReveal({ url }: { url: string }) {
-	const [copied, setCopied] = useState(false);
-	return (
-		<div className="secret-reveal">
-			<div className="cap">Webhook URL — shown once; keep it secret.</div>
-			<pre>{url}</pre>
-			<button
-				type="button"
-				onClick={() => {
-					void navigator.clipboard
-						.writeText(url)
-						.then(() => setCopied(true))
-						.catch(() => setCopied(false));
-				}}
-			>
-				{copied ? "copied" : "copy URL"}
-			</button>
-		</div>
-	);
+	return { busy, result, err, run };
 }
 
 export function ProgramApprovalCard({
@@ -357,8 +333,8 @@ export function ProgramApprovalCard({
 	children?: ReactNode;
 	serverTimeZone?: string;
 }) {
-	const decision = useDecision(onDone);
 	const candidate = proposal.candidate;
+	const decision = useDecision(onDone, candidate?.name ?? null);
 	const head = (
 		<div className="op-item-head">
 			<span className="op-item-title">
@@ -376,7 +352,7 @@ export function ProgramApprovalCard({
 			<div className="approval-actions">
 				<button
 					type="button"
-					disabled={decision.busy || candidate === null || decision.result?.hookUrl !== undefined}
+					disabled={decision.busy || candidate === null}
 					onClick={() =>
 						void decision.run(() => decideProgramApproval(token, proposal.id, "approve"))
 					}
@@ -386,7 +362,7 @@ export function ProgramApprovalCard({
 				<button
 					type="button"
 					className="danger"
-					disabled={decision.busy || decision.result?.hookUrl !== undefined}
+					disabled={decision.busy}
 					onClick={() =>
 						void decision.run(() => decideProgramApproval(token, proposal.id, "reject"))
 					}
@@ -691,7 +667,6 @@ function DecisionResult({
 		busy: boolean;
 		result: AppMailDecisionResponse | null;
 		err: string | null;
-		dismiss(): Promise<void>;
 	};
 }) {
 	return (
@@ -701,14 +676,6 @@ function DecisionResult({
 			{decision.result !== null && decision.result.status !== "form" && (
 				<div className={`approval-result st-${decision.result.status}`}>
 					{decision.result.message}
-					{decision.result.hookUrl !== undefined && (
-						<>
-							<SecretReveal url={decision.result.hookUrl} />
-							<button type="button" onClick={() => void decision.dismiss()}>
-								Done
-							</button>
-						</>
-					)}
 				</div>
 			)}
 		</>

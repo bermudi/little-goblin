@@ -10033,3 +10033,42 @@ button.goblin-panel-row:hover {
 .desktop-pane-sheet .desktop-pane-actions {
 	flex-wrap: wrap;
 }
+
+.hook-reveals {
+	position: fixed;
+	left: 50%;
+	bottom: calc(1rem + env(safe-area-inset-bottom));
+	transform: translateX(-50%);
+	z-index: 90;
+	width: min(34rem, calc(100vw - 2rem));
+	max-height: 70dvh;
+	overflow-y: auto;
+	display: flex;
+	flex-direction: column;
+	gap: 0.6rem;
+}
+.hook-reveal {
+	display: flex;
+	flex-direction: column;
+	gap: 0.55rem;
+	padding: 0.75rem;
+	border: 1px solid var(--app-control-border);
+	border-radius: 10px;
+	background: var(--app-gray-100);
+	color: var(--app-fg);
+	font-size: 13px;
+	box-shadow: 0 6px 24px rgb(0 0 0 / 0.25);
+}
+.hook-reveal pre {
+	margin: 0;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	user-select: all;
+}
+.hook-reveal > button {
+	align-self: flex-end;
+	padding: 0.4rem 0.9rem;
+	border: 1px solid var(--app-control-border);
+	border-radius: 8px;
+	background: var(--app-control-bg);
+}

@@ -1,9 +1,3 @@
-// Approval decisions: a granted hook URL is revealed once and never
-// refetchable, so the refresh that drops the settled card must wait for
-// the operator's dismiss — a card that unmounts on the response takes
-// the only copy of the URL with it. happy-dom mount, fetch faked at
-// globalThis.fetch.
-
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
@@ -13,6 +7,8 @@ import { tzAbbrev } from "../../src/cron-words.ts";
 import type { AppProgramProposal } from "../../src/http/app-wire.ts";
 import type { AppActionRequest } from "../../src/http/app-wire.ts";
 import { ActionApprovalCard, ApprovalCard, ApprovalsPanel, useApprovals } from "./Approvals.tsx";
+import { HookUrlReveals } from "./hookReveals.tsx";
+import { LiveStore } from "./live.ts";
 
 let win: Window;
 let container: HTMLElement;
@@ -93,14 +89,13 @@ const cardButton = (label: string) =>
 		| HTMLButtonElement
 		| undefined;
 
-test("a granted hook URL stays on screen until the operator dismisses it", async () => {
-	let lists = 0;
+test("a granted hook URL stays after its card leaves the list, until the operator dismisses it", async () => {
 	let decided = false;
+	const stored: string[] = [];
 	globalThis.fetch = Object.assign(
 		async (input: string | URL | Request, init?: RequestInit) => {
 			const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
 			if (url.pathname === "/api/app/approvals") {
-				lists++;
 				return Response.json({ programs: decided ? [] : [PROPOSAL], mail: [] });
 			}
 			if (url.pathname === "/api/app/approvals/program/7" && init?.method === "POST") {
@@ -111,32 +106,31 @@ test("a granted hook URL stays on screen until the operator dismisses it", async
 					hookUrl: "https://goblin.example/hooks/once",
 				});
 			}
+			if (url.pathname === "/api/app/attention" || url.pathname === "/api/app/programs" || url.pathname === "/api/app/conversations") {
+				return Response.json({});
+			}
 			throw new Error(`unexpected request: ${url.pathname}`);
 		},
 		{ preconnect: realFetch.preconnect },
 	);
+	win.localStorage.setItem = (key: string, value: string) => { stored.push(`${key}=${value}`); };
+	win.sessionStorage.setItem = (key: string, value: string) => { stored.push(`${key}=${value}`); };
+	const store = new LiveStore(null);
 	root = createRoot(container);
-	await act(async () => root?.render(withLive(<Page />)));
-	const approve = cardButton("Approve");
-	expect(approve).toBeDefined();
-	await act(async () => approve?.click());
-	// The settle is in, but the card holds: the reveal is the only copy
-	// of the URL, so the refetch that would drop the row waits — the
-	// panel still reads from the pre-decision list.
-	expect(container.querySelector(".secret-reveal pre")?.textContent).toBe(
-		"https://goblin.example/hooks/once",
-	);
-	expect(container.querySelector(".approval-card")).not.toBeNull();
-	expect(lists).toBe(1);
-	// A settled card's decide buttons are dead — a second click would
-	// fire the deferred refresh and take the URL with it.
-	expect(cardButton("Approve")?.hasAttribute("disabled")).toBe(true);
-	const done = cardButton("Done");
-	expect(done).toBeDefined();
-	await act(async () => done?.click());
-	expect(lists).toBe(2);
+	await act(async () => root?.render(withLive(<><Page /><HookUrlReveals /></>, store)));
+	await act(async () => cardButton("Approve")?.click());
+	await act(async () => store.refresh("approvals"));
 	expect(container.querySelector(".approval-card")).toBeNull();
 	expect(container.textContent).toContain("No pending approvals.");
+	const notice = container.querySelector('[role="dialog"][aria-label="Webhook URL"]');
+	expect(notice?.querySelector("pre")?.textContent).toBe("https://goblin.example/hooks/once");
+	expect(notice?.textContent).toContain("nightly");
+	await act(async () => root?.render(withLive(<HookUrlReveals />, store)));
+	expect(container.querySelector(".secret-reveal pre")?.textContent).toBe("https://goblin.example/hooks/once");
+	expect(stored).toEqual([]);
+	const done = [...container.querySelectorAll("button")].find((el) => el.textContent === "Done");
+	await act(async () => done?.click());
+	expect(container.querySelector(".secret-reveal")).toBeNull();
 });
 
 test("an action card shows exact arguments and posts one approval decision", async () => {

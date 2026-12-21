@@ -26,7 +26,7 @@ function whenShort(ts: string | null, now: Date): string {
 	if (ts === null) return "—";
 	const t = new Date(ts);
 	if (Number.isNaN(t.getTime())) return ts;
-	const clock = t.toLocaleTimeString(undefined, { hour12: false });
+	const clock = t.toLocaleTimeString();
 	if (sameDay(t, now)) return clock;
 	return `${t.toLocaleDateString(undefined, { month: "short", day: "numeric" })} ${clock}`;
 }
@@ -35,7 +35,7 @@ function whenFull(ts: string | null): string {
 	if (ts === null) return "no timestamp";
 	const t = new Date(ts);
 	if (Number.isNaN(t.getTime())) return ts;
-	return t.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium", hour12: false });
+	return t.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
 }
 
 function scalar(v: unknown): string | null {

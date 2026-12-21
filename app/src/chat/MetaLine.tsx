@@ -5,6 +5,7 @@ import type { UIMessage } from "ai";
 import { isObject } from "../../../src/narrow.ts";
 import { hasInlineParts, proseOf } from "../../../src/inline-parts.ts";
 import { Markdown } from "../markdown.tsx";
+import { ts } from "../opsShared.tsx";
 import { Age } from "./messageAge.tsx";
 import { SpeechPlayer, useSpeech } from "../speech.tsx";
 import { useCopy } from "../useCopy.ts";
@@ -256,12 +257,7 @@ export function FoldMark({
 	const line =
 		`folded ${mark.eventsCompacted} messages (~${Math.round(mark.tokensBefore / 1000)}k tok)` +
 		(mark.tailEvents === null ? "" : ` — kept the last ${mark.tailEvents}`);
-	const when = new Date(mark.createdAt).toLocaleString(undefined, {
-		month: "short",
-		day: "numeric",
-		hour: "numeric",
-		minute: "2-digit",
-	});
+	const when = ts(mark.createdAt);
 	return (
 		<div className="fold-mark">
 			<details className={live ? "fold-pill live" : "fold-pill"}>
@@ -427,7 +423,7 @@ export function UserActions({
 			</button>
 			{onEdit !== undefined && (
 				<button type="button" onClick={onEdit} aria-label="Edit message" disabled={disabled}>
-					edit
+					Edit
 				</button>
 			)}
 		</div>

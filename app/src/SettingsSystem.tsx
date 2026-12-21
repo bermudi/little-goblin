@@ -4,12 +4,12 @@
 import { Row, SectionHead, Seg, Switch } from './settingsKit.tsx';
 import type { SettingsCtx } from './settingsKit.tsx';
 import { useState } from "react";
+import { ts } from "./opsShared.tsx";
 import { goblinSharePlugin, loadAlwaysRollingShare, saveAlwaysRollingShare } from "./share.ts";
 
 export function SettingsSystem({ ctx }: { ctx: SettingsCtx }) {
 	const { draft, patchDraft, status } = ctx;
 	const [alwaysRolling, setAlwaysRolling] = useState(loadAlwaysRollingShare);
-	const started = status === null ? null : new Date(status.startedAt);
 	return (
 		<>
 			<SectionHead title="System" purpose="What is running, and how much it writes to the log. Read-only facts are set in goblin.json5." />
@@ -17,7 +17,7 @@ export function SettingsSystem({ ctx }: { ctx: SettingsCtx }) {
 				{status !== null && (
 					<Row
 						label="Version"
-						cap={started === null ? undefined : `Started ${started.toLocaleString()}`}
+						cap={`Started ${ts(status.startedAt)}`}
 					>
 						<span className="cap">v{status.version}</span>
 					</Row>

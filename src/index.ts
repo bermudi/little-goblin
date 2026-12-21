@@ -44,6 +44,7 @@ import { captureConversationSettings, openStore } from "./conversation.ts";
 import { delegationWake, makeDelegateDeps, wireDelegation } from "./delegation-lifecycle.ts";
 import { makeT3 } from "./t3.ts";
 import { makeGitHub } from "./github.ts";
+import { makeReminders } from "./reminders.ts";
 import { makeWatches } from "./watches.ts";
 import { makePosts } from "./posts.ts";
 import { makeAsks } from "./asks.ts";
@@ -184,6 +185,7 @@ async function boot() {
 	const sources = openSources(store.db);
 	requireRetiredProjects(store.db);
 	const watches = makeWatches(store.db, wallClock);
+	const reminders = makeReminders(store.db, watches, wallClock);
 	const posts = makePosts(store.db, wallClock);
 	const asks = makeAsks(store.db, wallClock);
 	// Browser push is an app-owned device registry. Its VAPID pair is an
@@ -554,6 +556,18 @@ async function boot() {
 			});
 		}
 	};
+	delivery.firingDeps.flushReminders = () => {
+		const fired = reminders.deliverDue({
+			exists: (id) => store.get(id) !== null,
+			append: (id, text) => void store.append(id, [noticeMessage(text)]),
+		});
+		for (const { id, conversationId, scheduledFor } of fired) {
+			runtime.emitConversationHistory(conversationId);
+			appPush.notifyNotice(conversationId, { key: `reminder:${id}:${scheduledFor}`, body: "A reminder is due" }).catch((err: unknown) => {
+				log.warn("reminder push failed", err, { reminder: id });
+			});
+		}
+	};
 	const mailboxWatcher = startMailboxWatcher({
 		reader: mailboxReader,
 		stateDir: paths.state(),
@@ -667,6 +681,7 @@ async function boot() {
 		delegateDeps,
 		t3,
 		watches,
+		reminders,
 		posts,
 		asks,
 		taskSecrets,
@@ -811,6 +826,7 @@ async function boot() {
 		// supplies the authenticated app actor, never transport authority.
 		approvals: { program: programApproval, mail: mailApproval, bot: botProposals, action: actionRequests },
 		programOps,
+		reminders: { watches, repeating: reminders },
 		push: appPush,
 		// Same intake seam as the tg lane — speech uploads transcribe before submit.
 		transcribe: transcribeFile,

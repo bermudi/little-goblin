@@ -591,6 +591,9 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 				conv,
 			);
 			opts?.abortSignal?.throwIfAborted();
+			if (probe.timedOut) {
+				throw new SandboxError(`could not check ${path} — the sandbox did not answer in time`);
+			}
 			if (probe.exitCode !== 0) {
 				throw new SandboxError(`${path} is not a regular file in the sandbox`);
 			}

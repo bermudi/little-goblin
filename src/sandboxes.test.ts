@@ -913,6 +913,21 @@ describe("catFile regular-file contract", () => {
 		const { sandboxes } = await seeded();
 		await expect(sandboxes.catFile(CONV, "/work/nope")).rejects.toThrow(/not a regular file/);
 	});
+
+	test("a probe that times out is not reported as a wrong file shape", async () => {
+		const { engine, sandboxes } = await seeded();
+		engine.flags.execResult = {
+			stdout: "",
+			stderr: "",
+			exitCode: null,
+			timedOut: true,
+			truncated: false,
+			killed: true,
+		};
+		const err = await sandboxes.catFile(CONV, "/work/ok.txt").catch((e: unknown) => e);
+		expect((err as Error).message).toContain("did not answer in time");
+		expect((err as Error).message).not.toContain("not a regular file");
+	});
 });
 
 describe("lifecycle notes reach the caller", () => {

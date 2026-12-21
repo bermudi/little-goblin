@@ -1,0 +1,137 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { Window } from "happy-dom";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import type { AppReminderItem } from "../../src/http/app-wire.ts";
+import { ProgramsView } from "./ProgramsView.tsx";
+import { momentWords, scheduleWords } from "./RemindersSection.tsx";
+import { withLive } from "./testkit.ts";
+
+const NOW = Date.parse("2026-12-21T12:00:00Z");
+const ZONE = "UTC";
+
+function item(over: Partial<AppReminderItem>): AppReminderItem {
+	return { id: 1, kind: "once", text: "Water the plants", at: "2026-12-22T08:00:00Z", cron: null, until: null, ...over };
+}
+
+test("one-time reminders read as a day and a time", () => {
+	expect(momentWords("2026-12-21T18:30:00Z", NOW, ZONE)).toBe("Today at 18:30");
+	expect(momentWords("2026-12-22T08:00:00Z", NOW, ZONE)).toBe("Tomorrow at 08:00");
+	expect(momentWords("2026-12-30T08:00:00Z", NOW, ZONE)).toBe("Wed, Dec 30 at 08:00");
+	expect(scheduleWords(item({}), NOW, ZONE)).toEqual({ main: "Tomorrow at 08:00", next: null });
+});
+
+test("repeating reminders read as their schedule, the end date and the next time", () => {
+	const weekdays = item({ id: 2, kind: "repeating", cron: "0 8 * * 1-5", until: "2026-12-31T23:59:00Z", at: "2026-12-22T08:00:00Z" });
+	expect(scheduleWords(weekdays, NOW, ZONE)).toEqual({ main: "Weekdays 08:00 UTC, until Dec 31", next: "Next: Tomorrow at 08:00" });
+	expect(scheduleWords(item({ cron: "7 3 5 2 *" }), NOW, ZONE).main).toBe("7 3 5 2 * UTC");
+});
+
+let win: Window;
+let container: HTMLElement;
+let root: Root | null = null;
+const realFetch = globalThis.fetch;
+const globals = new Map<string, PropertyDescriptor | undefined>();
+
+beforeEach(() => {
+	win = new Window({ url: "http://localhost/app" });
+	const div = win.document.createElement("div");
+	win.document.body.appendChild(div);
+	container = div as unknown as HTMLElement;
+	for (const [name, value] of [
+		["window", win],
+		["document", win.document],
+		["navigator", win.navigator],
+		["HTMLFieldSetElement", win.HTMLFieldSetElement],
+		["HTMLInputElement", win.HTMLInputElement],
+		["HTMLButtonElement", win.HTMLButtonElement],
+		["HTMLSelectElement", win.HTMLSelectElement],
+		["HTMLTextAreaElement", win.HTMLTextAreaElement],
+		["HTMLMeterElement", win.HTMLMeterElement],
+		["HTMLOutputElement", win.HTMLOutputElement],
+		["HTMLProgressElement", win.HTMLProgressElement],
+		["getComputedStyle", win.getComputedStyle],
+		["Event", win.Event],
+		["MouseEvent", win.MouseEvent],
+		["KeyboardEvent", win.KeyboardEvent],
+		["CustomEvent", win.CustomEvent],
+		["IS_REACT_ACT_ENVIRONMENT", true],
+	] as const) {
+		globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+		Reflect.set(globalThis, name, value);
+	}
+});
+
+afterEach(async () => {
+	await act(async () => root?.unmount());
+	root = null;
+	await win.happyDOM.close();
+	globalThis.fetch = realFetch;
+	for (const [name, descriptor] of globals) {
+		if (descriptor === undefined) Reflect.deleteProperty(globalThis, name);
+		else Object.defineProperty(globalThis, name, descriptor);
+	}
+	globals.clear();
+});
+
+function fakeServer(reminders: AppReminderItem[], cancelled: number[], gone: Set<number> = new Set()) {
+	globalThis.fetch = Object.assign(
+		async (input: string | URL | Request, init?: RequestInit) => {
+			const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
+			if (url.pathname === "/api/app/programs") return Response.json({ programs: [], serverTimeZone: ZONE });
+			if (url.pathname === "/api/app/approvals") return Response.json({ programs: [], bots: [], actions: [], mail: [], serverTimeZone: ZONE });
+			if (url.pathname === "/api/app/reminders") return Response.json({ reminders, serverTimeZone: ZONE });
+			const match = /^\/api\/app\/reminders\/(\d+)$/.exec(url.pathname);
+			if (match !== null && init?.method === "DELETE") {
+				const id = Number(match[1]);
+				cancelled.push(id);
+				const at = reminders.findIndex((r) => r.id === id);
+				if (gone.has(id) || at < 0) return Response.json({ error: "That reminder is already cancelled or has finished." }, { status: 404 });
+				reminders.splice(at, 1);
+				return Response.json({ cancelled: id });
+			}
+			throw new Error(`unexpected request: ${url.pathname}`);
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+}
+
+const buttons = () => [...container.querySelectorAll<HTMLButtonElement>(".reminders-table button")];
+
+test("the section lists every reminder with its words and a Cancel that removes the row", async () => {
+	const cancelled: number[] = [];
+	fakeServer([item({}), item({ id: 2, kind: "repeating", text: "Take your pills", cron: "0 8 * * 1-5", until: "2026-12-31T23:59:00Z" })], cancelled);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<ProgramsView token={null} now={NOW} />)));
+	expect(container.querySelector(".ops-h2")?.textContent).toContain("Pending approvals");
+	const heading = [...container.querySelectorAll(".ops-h2")].find((h) => h.textContent?.startsWith("Reminders"));
+	expect(heading?.textContent).toBe("Reminders (2)");
+	const rows = [...container.querySelectorAll(".reminders-table .dt-row")];
+	expect(rows.map((r) => r.querySelector(".dt-main")?.textContent)).toEqual(["Water the plants", "Take your pills"]);
+	expect(rows[0]?.textContent).toContain("Tomorrow at 08:00");
+	expect(rows[1]?.textContent).toContain("Weekdays 08:00 UTC, until Dec 31");
+	expect(rows[1]?.textContent).toContain("Next: Tomorrow at 08:00");
+
+	await act(async () => buttons()[1]?.click());
+	expect(cancelled).toEqual([2]);
+	expect([...container.querySelectorAll(".reminders-table .dt-row .dt-main")].map((n) => n.textContent)).toEqual(["Water the plants"]);
+});
+
+test("a second click on a reminder the chat already cancelled shows the plain reason and refreshes the list", async () => {
+	const cancelled: number[] = [];
+	fakeServer([item({ id: 7 })], cancelled, new Set([7]));
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<ProgramsView token={null} now={NOW} />)));
+	await act(async () => buttons()[0]?.click());
+	expect(cancelled).toEqual([7]);
+	expect(container.textContent).toContain("That reminder is already cancelled or has finished.");
+	expect(buttons()[0]?.disabled).toBe(false);
+});
+
+test("there is no Reminders section when there is nothing to remind", async () => {
+	fakeServer([], []);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<ProgramsView token={null} now={NOW} />)));
+	expect(container.querySelector(".reminders-table")).toBeNull();
+	expect([...container.querySelectorAll(".ops-h2")].some((h) => h.textContent?.startsWith("Reminders"))).toBe(false);
+});

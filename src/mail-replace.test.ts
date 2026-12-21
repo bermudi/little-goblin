@@ -121,7 +121,7 @@ test("a replacement cancels the old draft, sends nothing, and only the new draft
 	const old = await f.draft(mail("15:00"));
 	const result = await f.approval.requestDraft(mail("16:00", old), CHAT);
 	if ("error" in result) throw new Error(result.error);
-	expect(result.status).toContain("awaiting operator approval");
+	expect(result.status).toContain(`awaiting operator approval — draft #${result.queued} is in the app`);
 	expect(result.status).toContain(`draft #${old} was replaced and never sent`);
 	expect(f.sent).toEqual([]);
 	expect(f.outbox.get(old)?.status).toBe("cancelled");
@@ -313,4 +313,50 @@ test("a failed stamp on the old card does not fail the replacement", async () =>
 	f.control.settle = async () => { throw new Error("old chat deleted"); };
 	const next = await f.draft(mail("16:00", old));
 	expect(f.approval.pending().map((row) => row.id)).toEqual([next]);
+});
+
+test("a cancelled draft leaves its card, cannot be sent, and cannot be cancelled twice", async () => {
+	const f = fixture();
+	const id = await f.draft(mail("15:00"));
+	expect(await f.approval.withdrawDraft(id, "gmail", CHAT)).toEqual({
+		cancelled: id, status: `draft #${id} is cancelled and was never sent`,
+	});
+	expect(f.outbox.get(id)?.status).toBe("cancelled");
+	expect(f.approval.pending()).toEqual([]);
+	expect(f.settled).toEqual([{ id, text: `🚫 Draft #${id} cancelled — never sent.` }]);
+	expect((await f.approval.decide(id, "send", APP_ACTOR)).kind).toBe("settled");
+	expect(f.sent).toEqual([]);
+	expect(await f.approval.withdrawDraft(id, "gmail", CHAT)).toMatchObject({ error: expect.stringContaining("already cancelled") });
+	expect(await f.approval.withdrawDraft(9_999, "gmail", CHAT)).toMatchObject({ error: expect.stringContaining("does not belong to this chat") });
+});
+
+test("cancelling is refused from another chat, the other mail tool, and once Send claimed the draft", async () => {
+	const f = fixture();
+	const id = await f.draft(mail("15:00"));
+	expect(await f.approval.withdrawDraft(id, "gmail", { target: "app/other" })).toMatchObject({ error: expect.stringContaining("does not belong to this chat") });
+	expect(await f.approval.withdrawDraft(id, "mailbox", CHAT)).toMatchObject({ error: expect.stringContaining("other mail tool") });
+	expect(f.outbox.get(id)?.status).toBe("pending");
+	const held = gate();
+	f.control.afterClaim = held.hold;
+	const tap = f.approval.decide(id, "send", APP_ACTOR);
+	await held.entered;
+	expect(await f.approval.withdrawDraft(id, "gmail", CHAT)).toMatchObject({ error: expect.stringContaining("was not cancelled") });
+	held.resume();
+	expect((await tap).kind).toBe("sent");
+	expect(await f.approval.withdrawDraft(id, "gmail", CHAT)).toMatchObject({ error: expect.stringContaining("already sent") });
+	expect(f.sent).toEqual(["Dinner at 15:00"]);
+});
+
+test("a cancel that lands before Send claims the draft stops that send", async () => {
+	const f = fixture();
+	const held = gate();
+	const id = await f.draft(mail("15:00"));
+	f.control.beforeClaim = held.hold;
+	const tap = f.approval.decide(id, "send", APP_ACTOR);
+	await held.entered;
+	expect(await f.approval.withdrawDraft(id, "gmail", CHAT)).toMatchObject({ cancelled: id });
+	held.resume();
+	expect((await tap).kind).not.toBe("sent");
+	expect(f.sent).toEqual([]);
+	expect(f.outbox.get(id)?.status).toBe("cancelled");
 });

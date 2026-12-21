@@ -1,0 +1,290 @@
+import { Database } from "bun:sqlite";
+import { describe, expect, test } from "bun:test";
+import { noticeMessage } from "./app-approvals.ts";
+import type { Config } from "./config-schema.ts";
+import { appAddress } from "./conversation-address.ts";
+import { openStore } from "./conversation.ts";
+import { makeReminders, type ReminderDelivery } from "./reminders.ts";
+import { tmpDb } from "./testkit.ts";
+import { makeWatches } from "./watches.ts";
+
+const appConfig = {
+	model: "unused/m",
+	thinking: "medium",
+	providers: {},
+	tts: false,
+	favorites: [],
+	modelFallbacks: [],
+	operators: [],
+	allowedUsers: [],
+	telegram: { enabled: false, dmGapMinutes: 45, richReplies: true, showReasoning: false },
+	http: { port: 8787 },
+	logLevel: "info",
+} as unknown as Config;
+
+function inZone<T>(zone: string, fn: () => T): T {
+	const effective = Intl.DateTimeFormat().resolvedOptions().timeZone;
+	process.env.TZ = zone;
+	try {
+		expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBe(zone);
+		return fn();
+	} finally {
+		process.env.TZ = effective;
+	}
+}
+
+function rig(start: string) {
+	const path = tmpDb("goblin-reminders-");
+	const store = openStore(path);
+	const clock = { at: new Date(start) };
+	const now = () => clock.at;
+	const watches = makeWatches(store.db, now);
+	const reminders = makeReminders(store.db, watches, now);
+	const conv = store.resolve(appAddress("main"), "/tmp");
+	const delivery: ReminderDelivery = {
+		exists: (id) => store.get(id) !== null,
+		append: (id, text) => void store.append(id, [noticeMessage(text)]),
+	};
+	const texts = (id: string): string[] =>
+		store.db
+			.query<{ data: string }, [string]>("SELECT data FROM events WHERE conversation_id = ? ORDER BY seq")
+			.all(id)
+			.map((row) => (JSON.parse(row.data) as { message: { parts: { text: string }[] } }).message.parts[0]!.text);
+	return { path, store, clock, watches, reminders, conv, delivery, texts };
+}
+
+describe("repeating reminders", () => {
+	test("a weekday reminder posts its text each weekday and ends itself after until", () => {
+		inZone("Europe/Berlin", () => {
+			const r = rig("2026-12-21T09:00:00Z");
+			const added = r.reminders.add({ conversationId: r.conv.id, cron: "0 8 * * 1-5", text: "Take your pills", until: "2026-12-24T23:00:00+01:00" });
+			expect(added.nextFire).toBe("2026-12-22T07:00:00.000Z");
+			r.clock.at = new Date("2026-12-22T07:00:10Z");
+			expect(r.reminders.deliverDue(r.delivery)).toHaveLength(1);
+			expect(r.reminders.deliverDue(r.delivery)).toHaveLength(0);
+			expect(r.reminders.get(added.id)!.nextFire).toBe("2026-12-23T07:00:00.000Z");
+			r.clock.at = new Date("2026-12-23T07:00:10Z");
+			r.reminders.deliverDue(r.delivery);
+			r.clock.at = new Date("2026-12-24T07:00:10Z");
+			r.reminders.deliverDue(r.delivery);
+			expect(r.reminders.get(added.id)!.state).toBe("ended");
+			expect(r.texts(r.conv.id)).toEqual(["Reminder: Take your pills", "Reminder: Take your pills", "Reminder: Take your pills"]);
+			r.clock.at = new Date("2026-12-25T07:00:10Z");
+			expect(r.reminders.deliverDue(r.delivery)).toHaveLength(0);
+			expect(r.reminders.active()).toEqual([]);
+			r.store.close();
+		});
+	});
+
+	test("a weekend skips to Monday", () => {
+		inZone("Europe/Berlin", () => {
+			const r = rig("2026-12-25T09:00:00Z");
+			const added = r.reminders.add({ conversationId: r.conv.id, cron: "0 8 * * 1-5", text: "Stand up", until: null });
+			expect(added.nextFire).toBe("2026-12-28T07:00:00.000Z");
+			r.store.close();
+		});
+	});
+
+	test("the next fire follows local time across a daylight-saving change", () => {
+		inZone("America/New_York", () => {
+			const r = rig("2026-03-07T10:00:00Z");
+			const added = r.reminders.add({ conversationId: r.conv.id, cron: "0 8 * * *", text: "Check in", until: null });
+			expect(added.nextFire).toBe("2026-03-07T13:00:00.000Z");
+			r.clock.at = new Date("2026-03-07T13:00:05Z");
+			r.reminders.deliverDue(r.delivery);
+			expect(r.reminders.get(added.id)!.nextFire).toBe("2026-03-08T12:00:00.000Z");
+			r.clock.at = new Date("2026-03-08T12:00:05Z");
+			r.reminders.deliverDue(r.delivery);
+			expect(r.reminders.get(added.id)!.nextFire).toBe("2026-03-09T12:00:00.000Z");
+			expect(r.texts(r.conv.id)).toHaveLength(2);
+			r.store.close();
+		});
+	});
+
+	test("a crash between the post and the advance neither loses nor repeats a reminder", () => {
+		inZone("Europe/Berlin", () => {
+			const r = rig("2026-12-21T09:00:00Z");
+			const added = r.reminders.add({ conversationId: r.conv.id, cron: "0 8 * * *", text: "Hydrate", until: null });
+			r.clock.at = new Date("2026-12-22T07:00:05Z");
+			const crashing: ReminderDelivery = {
+				exists: r.delivery.exists,
+				append: (id, text) => {
+					r.delivery.append(id, text);
+					throw new Error("process died after the post");
+				},
+			};
+			expect(r.reminders.deliverDue(crashing)).toEqual([]);
+			expect(r.texts(r.conv.id)).toEqual([]);
+			expect(r.reminders.get(added.id)!.nextFire).toBe("2026-12-22T07:00:00.000Z");
+			expect(r.reminders.deliverDue(r.delivery)).toHaveLength(1);
+			expect(r.reminders.deliverDue(r.delivery)).toHaveLength(0);
+			expect(r.texts(r.conv.id)).toEqual(["Reminder: Hydrate"]);
+			r.store.close();
+		});
+	});
+
+	test("a reminder committed before a restart is not posted again after it", () => {
+		inZone("Europe/Berlin", () => {
+			const r = rig("2026-12-21T09:00:00Z");
+			r.reminders.add({ conversationId: r.conv.id, cron: "0 8 * * *", text: "Hydrate", until: null });
+			r.clock.at = new Date("2026-12-22T07:00:05Z");
+			r.reminders.deliverDue(r.delivery);
+			r.store.close();
+			const again = openStore(r.path);
+			const watches = makeWatches(again.db, () => r.clock.at);
+			const reminders = makeReminders(again.db, watches, () => r.clock.at);
+			expect(reminders.deliverDue({ exists: () => true, append: () => { throw new Error("posted twice"); } })).toEqual([]);
+			again.close();
+		});
+	});
+
+	test("downtime collapses many missed fires into one that says when it was due", () => {
+		inZone("Europe/Berlin", () => {
+			const r = rig("2026-12-01T09:00:00Z");
+			const added = r.reminders.add({ conversationId: r.conv.id, cron: "0 8 * * *", text: "Take your pills", until: null });
+			r.clock.at = new Date("2026-12-10T10:30:00Z");
+			expect(r.reminders.deliverDue(r.delivery)).toHaveLength(1);
+			expect(r.texts(r.conv.id)).toEqual(["Reminder: Take your pills (was due 08:00)"]);
+			expect(r.reminders.get(added.id)!.nextFire).toBe("2026-12-11T07:00:00.000Z");
+			expect(r.reminders.deliverDue(r.delivery)).toHaveLength(0);
+			r.store.close();
+		});
+	});
+
+	test("a fire from an earlier day names its date, and a fire under an hour late has no note", () => {
+		inZone("Europe/Berlin", () => {
+			const r = rig("2026-12-01T09:00:00Z");
+			r.reminders.add({ conversationId: r.conv.id, cron: "0 8 * * *", text: "Pills", until: null });
+			r.clock.at = new Date("2026-12-02T07:30:00Z");
+			r.reminders.deliverDue(r.delivery);
+			r.clock.at = new Date("2026-12-04T05:00:00Z");
+			r.reminders.deliverDue(r.delivery);
+			expect(r.texts(r.conv.id)).toEqual(["Reminder: Pills", "Reminder: Pills (was due Dec 3, 08:00)"]);
+			r.store.close();
+		});
+	});
+
+	test("a reminder whose end time passed while down posts once and ends", () => {
+		inZone("Europe/Berlin", () => {
+			const r = rig("2026-12-01T09:00:00Z");
+			const added = r.reminders.add({ conversationId: r.conv.id, cron: "0 8 * * *", text: "Pills", until: "2026-12-05T23:00:00+01:00" });
+			r.clock.at = new Date("2026-12-20T10:00:00Z");
+			expect(r.reminders.deliverDue(r.delivery)).toHaveLength(1);
+			expect(r.texts(r.conv.id)).toEqual(["Reminder: Pills (was due Dec 5, 08:00)"]);
+			expect(r.reminders.get(added.id)!.state).toBe("ended");
+			r.store.close();
+		});
+	});
+
+	test("a reminder follows the chat when it has rolled since it was set", () => {
+		inZone("Europe/Berlin", () => {
+			const r = rig("2026-12-21T09:00:00Z");
+			const first = r.store.rollApp(appConfig);
+			r.reminders.add({ conversationId: first.id, cron: "0 8 * * *", text: "Pills", until: null });
+			const second = r.store.rollApp(appConfig);
+			r.clock.at = new Date("2026-12-22T07:00:05Z");
+			const fired = r.reminders.deliverDue(r.delivery);
+			expect(fired.map((f) => f.conversationId)).toEqual([second.id]);
+			expect(r.texts(second.id)).toEqual(["Reminder: Pills"]);
+			expect(r.texts(first.id)).toEqual([]);
+			expect(r.reminders.forConversation(second.id)).toHaveLength(1);
+			r.store.close();
+		});
+	});
+
+	test("deleting the chat removes its reminders, and a stray row is cancelled instead of posted", () => {
+		inZone("Europe/Berlin", () => {
+			const r = rig("2026-12-21T09:00:00Z");
+			const doomed = r.store.resolve(appAddress("doomed"), "/tmp");
+			r.reminders.add({ conversationId: doomed.id, cron: "0 8 * * *", text: "Pills", until: null });
+			r.store.deleteConversation(doomed.id);
+			expect(r.reminders.active()).toEqual([]);
+
+			const stray = r.store.resolve(appAddress("stray"), "/tmp");
+			const added = r.reminders.add({ conversationId: stray.id, cron: "0 8 * * *", text: "Pills", until: null });
+			r.store.db.run("PRAGMA foreign_keys = OFF");
+			r.store.db.run("DELETE FROM conversations WHERE id = ?", [stray.id]);
+			r.store.db.run("PRAGMA foreign_keys = ON");
+			r.clock.at = new Date("2026-12-22T07:00:05Z");
+			expect(r.reminders.deliverDue(r.delivery)).toEqual([]);
+			expect(r.reminders.get(added.id)!.state).toBe("cancelled");
+			r.store.close();
+		});
+	});
+
+	test("cancel works from the chat and from the app, and a second cancel does nothing", () => {
+		const r = rig("2026-12-21T09:00:00Z");
+		const other = r.store.resolve(appAddress("other"), "/tmp");
+		const one = r.reminders.add({ conversationId: r.conv.id, cron: "0 8 * * *", text: "One", until: null });
+		const two = r.reminders.add({ conversationId: r.conv.id, cron: "0 9 * * *", text: "Two", until: null });
+		expect(r.reminders.cancel(one.id, other.id)).toBe(false);
+		expect(r.reminders.cancel(one.id, r.conv.id)).toBe(true);
+		expect(r.reminders.cancel(one.id, r.conv.id)).toBe(false);
+		expect(r.reminders.cancelAny(two.id)).toBe(true);
+		expect(r.reminders.cancelAny(two.id)).toBe(false);
+		expect(r.reminders.active()).toEqual([]);
+		r.clock.at = new Date("2026-12-23T12:00:00Z");
+		expect(r.reminders.deliverDue(r.delivery)).toEqual([]);
+		r.store.close();
+	});
+
+	test("a schedule that is not valid, too frequent, or ends before it starts is refused with a plain reason", () => {
+		inZone("Europe/Berlin", () => {
+			const r = rig("2026-12-21T09:00:00Z");
+			const add = (cron: string, until: string | null = null) =>
+				r.reminders.add({ conversationId: r.conv.id, cron, text: "x", until });
+			expect(() => add("not a cron")).toThrow("not valid");
+			expect(() => add("0 8 * *")).toThrow("five fields");
+			expect(() => add("*/10 * * * *")).toThrow("every 15 minutes");
+			expect(() => add("0,10 8 * * *")).toThrow("every 15 minutes");
+			expect(() => add("0 8 * * *", "2026-12-20T00:00:00Z")).toThrow("in the past");
+			expect(() => add("0 8 * * *", "2026-12-22T00:00:00+01:00")).toThrow("no reminder before the end time");
+			r.clock.at = new Date("2026-12-21T08:52:00Z");
+			expect(() => add("*/5 9 * * *")).toThrow("every 15 minutes");
+			expect(add("*/15 * * * *").cron).toBe("*/15 * * * *");
+			r.store.close();
+		});
+	});
+
+	test("repeating reminders and watches share one cap of 32 per chat, and their ids never collide", () => {
+		const r = rig("2026-12-21T09:00:00Z");
+		const at = "2027-01-01T00:00:00.000Z";
+		const seen = new Set<number>();
+		for (let i = 0; i < 16; i++) {
+			const reminder = r.reminders.add({ conversationId: r.conv.id, cron: "0 8 * * *", text: `r${i}`, until: null });
+			const watch = r.watches.add({ conversationId: r.conv.id, reason: `w${i}`, target: { kind: "time", at }, baseline: { at } });
+			seen.add(reminder.id);
+			seen.add(watch.id);
+		}
+		expect(seen.size).toBe(32);
+		expect(() => r.reminders.add({ conversationId: r.conv.id, cron: "0 8 * * *", text: "one too many", until: null })).toThrow("32");
+		expect(() => r.watches.add({ conversationId: r.conv.id, reason: "one too many", target: { kind: "time", at }, baseline: { at } })).toThrow("at most 32");
+		r.store.close();
+	});
+
+	test("a database from before reminders opens, gains the table, and keeps its watches readable by the older release", () => {
+		const r = rig("2026-12-21T09:00:00Z");
+		const at = "2027-01-01T00:00:00.000Z";
+		const watch = r.watches.add({ conversationId: r.conv.id, reason: "old", target: { kind: "time", at }, baseline: { at } });
+		r.store.db.run("DROP TABLE repeating_reminders");
+		r.store.close();
+
+		const reopened = openStore(r.path);
+		const table = reopened.db.query("SELECT name FROM sqlite_schema WHERE name = 'repeating_reminders'").get();
+		expect(table).not.toBeNull();
+		const reminders = makeReminders(reopened.db, makeWatches(reopened.db, () => r.clock.at), () => r.clock.at);
+		const added = reminders.add({ conversationId: r.conv.id, cron: "0 8 * * *", text: "new", until: null });
+		expect(added.id).toBeGreaterThan(watch.id);
+		reopened.close();
+
+		const older = new Database(r.path);
+		try {
+			const rows = older.query<{ id: number; reason: string }, []>("SELECT id, reason FROM watches WHERE state = 'active' ORDER BY id").all();
+			expect(rows).toEqual([{ id: watch.id, reason: "old" }]);
+			const next = older.query("INSERT INTO watches (conversation_id, target_json, reason, baseline_json, state, created_at) VALUES (?, '{\"kind\":\"time\",\"at\":\"x\"}', 'later', '{}', 'active', 'now') RETURNING id").get(r.conv.id) as { id: number };
+			expect(next.id).toBeGreaterThan(added.id);
+		} finally {
+			older.close();
+		}
+	});
+});

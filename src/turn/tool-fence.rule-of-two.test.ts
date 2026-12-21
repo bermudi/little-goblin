@@ -597,6 +597,7 @@ test("a marked chat can stage a mail approval card", async () => {
 						staged++;
 						return { queued: 1, status: "awaiting operator approval" };
 					},
+					withdrawDraft: async () => ({ error: "unused" }),
 				}),
 			},
 			convId: "c",
@@ -990,8 +991,10 @@ test("time watches remain actions; watches with outside baselines are refused", 
 			watches: {
 				add: (input: { at?: string; reason: string }) => ({ id: ++added, ...input }),
 				forConversation: () => [],
+				active: () => [],
 				cancel: () => false,
 			} as never,
+			reminders: { active: () => [], forConversation: () => [], cancel: () => false } as never,
 			conversationId: "c",
 			showThread: async () => null,
 			readPr: async () => {

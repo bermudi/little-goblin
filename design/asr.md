@@ -117,6 +117,10 @@ ogg file on the wire (`/api/app/tts`, base64). Up to three chunks run in
 parallel; on the first failure no new chunk starts, and in-flight work is
 joined before the original failure is reported.
 
+The `speak` tool joins those parts into one ogg, so a long text arrives as
+one voice note with one seek bar. If the join fails or the parts pass 45 MB
+(Telegram bots may upload 50 MB), the parts go out one by one.
+
 **Every door strips reply markdown to spoken text before its speaker
 (ruling 2026-10-19).** The tg doors did this from the start (`speakable`,
 `speechContent`); the app `/api/app/tts` route now strips too — the client

@@ -8,6 +8,7 @@ import {
 	startProgramOps,
 	type EditableProgramPatch,
 	type ProgramOpResult,
+	type ProgramOps,
 	type ProgramStaged,
 } from "../../program-ops.ts";
 import { appConversationOf } from "../../targets.ts";
@@ -109,6 +110,7 @@ const createSchema = z.object({
 	hook: z.boolean().optional(),
 	mailFilter: z.string().min(1).max(500).optional(),
 	runIn: z.enum(["chat", "fresh"]).optional(),
+	replaces: z.number().int().positive().optional(),
 });
 const updateSchema = z.object({
 	action: z.literal("update"),
@@ -134,6 +136,7 @@ const hookSchema = z.object({
 	op: z.enum(["enable", "rotate", "disable"]),
 });
 const reviewSchema = z.object({ action: z.literal("review"), id: z.number().int().positive() });
+const withdrawSchema = z.object({ action: z.literal("withdraw"), id: z.number().int().positive() });
 const reportSchema = z.object({
 	action: z.literal("report"),
 	runId: z.number().int().positive(),
@@ -150,11 +153,12 @@ const actionSchema = z.discriminatedUnion("action", [
 	toggleSchema,
 	hookSchema,
 	reviewSchema,
+	withdrawSchema,
 ]);
 
 export const programInputSchema = z
 	.object({
-		action: z.enum(["list", "create", "update", "delete", "toggle", "hook", "review", "report"]),
+		action: z.enum(["list", "create", "update", "delete", "toggle", "hook", "review", "withdraw", "report"]),
 		runId: reportSchema.shape.runId.optional(),
 		outcome: reportSchema.shape.outcome.optional(),
 		reason: reportSchema.shape.reason,
@@ -168,6 +172,7 @@ export const programInputSchema = z
 		runIn: updateSchema.shape.runIn,
 		id: updateSchema.shape.id.optional(),
 		op: hookSchema.shape.op.optional(),
+		replaces: createSchema.shape.replaces,
 	})
 	.strict()
 	.superRefine((value, ctx) => {
@@ -191,7 +196,7 @@ export const programTool = (deps: ProgramToolDeps) => {
 	});
 	return defineTool({
 		description:
-			"Manage programs. For scheduled work report once with the runId and outcome before finishing. Give a brief reason unless no_change. List with an id for scheduled execution history. A completed turn does not verify task success. A program is standing authority for one concern. Its charter says what it owns: scope, what needs the operator's OK, when to escalate, what not to do, and the steps — write that, not a one-line instruction. A cron is 5 fields (minute hour day month weekday) in server local time; translate the operator's wording into cron yourself (e.g. \"weekdays 8:30\" → \"30 8 * * 1-5\") and confirm the cron with them if ambiguous. Optional maxLatenessMinutes limits how late a scheduled fire may run; omitted means unlimited (fire once on wake). On update, null clears the limit. A late catch-up coalesces missed occurrences into at most one fire based on the latest missed occurrence. The 'hook' action gives a program a secret URL that external services POST to wake it — the URL is sent to the operator privately and never appears in you. A mail filter (Gmail query syntax, e.g. from:bank is:important) wakes the program when new matching mail arrives. New app programs run in a fresh chat by default (runIn \"fresh\"): each scheduled run gets its own new chat and the operator hears only about blocked or needs_operator reports, failures, or a message passed with the report. Reminder-type programs whose point is a message in this chat use runIn \"chat\". Telegram programs always run in their chat. Grant-shaped changes are proposals, never self-grants: 'create', any charter text change, adding a trigger kind (a cron where none existed, a new or changed mail filter, a hook on a program that lacks one) all stage a pending proposal the operator approves on the originating approval surface — the request activates only on their decision. Rescheduling an existing cron, renaming, lateness edits, toggling, deleting, removing a trigger and rotating an existing hook apply directly. 'review' re-posts a pending proposal's approval after a delivery failure.",
+			"Manage programs. For scheduled work report once with the runId and outcome before finishing. Give a brief reason unless no_change. List with an id for scheduled execution history. A completed turn does not verify task success. A program is standing authority for one concern. Its charter says what it owns: scope, what needs the operator's OK, when to escalate, what not to do, and the steps — write that, not a one-line instruction. A cron is 5 fields (minute hour day month weekday) in server local time; translate the operator's wording into cron yourself (e.g. \"weekdays 8:30\" → \"30 8 * * 1-5\") and confirm the cron with them if ambiguous. Optional maxLatenessMinutes limits how late a scheduled fire may run; omitted means unlimited (fire once on wake). On update, null clears the limit. A late catch-up coalesces missed occurrences into at most one fire based on the latest missed occurrence. The 'hook' action gives a program a secret URL that external services POST to wake it — the URL is sent to the operator privately and never appears in you. A mail filter (Gmail query syntax, e.g. from:bank is:important) wakes the program when new matching mail arrives. In the app, choose runIn by when the operator wants to hear. \"chat\": every run sends a message in this chat, as for a daily digest. A repeating reminder that only posts fixed text is not a program: set it with watch and cron, which needs no approval. \"fresh\" (the default): they only want to hear if something happens, as in \"tell me if the price drops\". Each fresh run gets its own chat and stays silent; they hear only about blocked or needs_operator reports, failures, or a message passed with the report. Telegram programs always run in their chat. Grant-shaped changes are proposals, never self-grants: 'create', any charter text change, adding a trigger kind (a cron where none existed, a new or changed mail filter, a hook on a program that lacks one) all stage a pending proposal: the operator gets a card with an Approve button in this chat, and nothing is active until they approve it. Tell them that in those words. Rescheduling an existing cron, renaming, lateness edits, toggling, deleting, removing a trigger and rotating an existing hook apply directly. 'review' re-posts a pending proposal's approval after a delivery failure. To change a new program that is still waiting, create it again with the waiting proposal's id in replaces: the old card is cancelled, so the operator sees one card. 'withdraw' with a proposal's id cancels a waiting request the operator no longer wants.",
 		input: programInputSchema,
 		policyContext: (raw) => {
 			const parsed = actionSchema.safeParse(raw);
@@ -300,6 +305,7 @@ export const programTool = (deps: ProgramToolDeps) => {
 							},
 							address,
 							signal,
+							input.replaces,
 						),
 					);
 				}
@@ -359,6 +365,8 @@ export const programTool = (deps: ProgramToolDeps) => {
 				case "review": {
 					return reviewResult(await ops.review(input.id, signal));
 				}
+				case "withdraw":
+					return withdrawResult(ops.withdraw(input.id));
 			}
 		},
 	});
@@ -379,6 +387,12 @@ function opResult(result: ProgramOpResult): Record<string, unknown> {
 	}
 }
 
+function withdrawResult(result: ReturnType<ProgramOps["withdraw"]>): Record<string, unknown> {
+	return result.kind === "error"
+		? { error: result.message }
+		: { withdrawn: result.id, status: "cancelled before approval: it was never active and its card can no longer be approved" };
+}
+
 function reviewResult(result: ProgramOpResult): Record<string, unknown> {
 	if (result.kind === "proposal" && result.proposal.state !== "pending") {
 		return {
@@ -393,7 +407,7 @@ function stagedResult(result: ProgramStaged): Record<string, unknown> {
 	if (!result.posted) return { proposal: proposalView(result.proposal), error: result.error };
 	return {
 		proposal: proposalView(result.proposal),
-		status: "pending operator approval — nothing is active until they approve it",
+		status: "pending approval: the operator has a card with an Approve button in this chat; nothing is active until they approve it",
 	};
 }
 

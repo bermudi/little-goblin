@@ -1,9 +1,12 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import WebSocket from 'ws';
 import type { RawData } from 'ws';
 import type { AuthStore } from "../auth.ts";
 import type { ConfigRef } from "../config.ts";
 import type { TtsConfig } from "../config-schema.ts";
+import { tempDir } from "../dispose.ts";
 import { log } from "../log.ts";
 import { after } from "../timing.ts";
 import { boundedRunBinary, spawnProc } from "../proc.ts";
@@ -775,6 +778,39 @@ export async function synthesizeSpeech(
 		bytes: done.reduce((sum, chunk) => sum + chunk.byteLength, 0),
 	});
 	return done;
+}
+
+const JOIN_MAX_BYTES = 45 * 1024 * 1024;
+
+export async function joinSpeech(parts: Uint8Array[]): Promise<Uint8Array[]> {
+	const bytes = parts.reduce((sum, part) => sum + part.byteLength, 0);
+	if (parts.length < 2 || bytes > JOIN_MAX_BYTES) return parts;
+	try {
+		await using scratch = await tempDir("goblin-speech-");
+		const dir = scratch.path;
+		const names = parts.map((part, i) => {
+			const name = `${i}.ogg`;
+			writeFileSync(join(dir, name), part);
+			return `file '${name}'`;
+		});
+		writeFileSync(join(dir, "list.txt"), names.join("\n"));
+		const result = await boundedRunBinary(
+			spawnProc(
+				["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "concat", "-i", "list.txt", "-c", "copy", "-f", "ogg", "pipe:1"],
+				dir,
+			),
+			{ timeoutMs: REMUX_TIMEOUT_MS, maxOutput: JOIN_MAX_BYTES + 5 * 1024 * 1024 },
+		);
+		const head = new TextDecoder().decode(result.stdout.subarray(0, 4));
+		if (result.timedOut || result.truncated || result.exitCode !== 0 || head !== "OggS") {
+			throw new Error(`ffmpeg speech join exited ${result.exitCode ?? "unreaped"}: ${result.stderr.trim().slice(0, 500)}`);
+		}
+		log.info("speech parts joined", { parts: parts.length, bytes: result.stdout.byteLength });
+		return [result.stdout];
+	} catch (err) {
+		log.warn("speech join failed, keeping separate parts", err, { parts: parts.length, bytes });
+		return parts;
+	}
 }
 
 // null answers 503 rather than failing mid-synthesis — gated on the

@@ -40,6 +40,7 @@ export function goblinFeedResponse(url: string): Response | null {
 	if (url === "/api/app/activity") return Response.json({ busy: [], otherBusy: 0, posts: [] });
 	if (url === "/api/app/delegations") return Response.json({ delegations: [] });
 	if (url === "/api/app/programs") return Response.json({ programs: [] });
+	if (url === "/api/app/reminders") return Response.json({ reminders: [], serverTimeZone: "UTC" });
 	if (url === "/api/app/live") {
 		return new Response(
 			new ReadableStream({

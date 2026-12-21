@@ -83,7 +83,7 @@ describe("program tool", () => {
 		expect(wire.type).toBe("object");
 		expect(wire.properties?.action).toEqual({
 			type: "string",
-			enum: ["list", "create", "update", "delete", "toggle", "hook", "review", "report"],
+			enum: ["list", "create", "update", "delete", "toggle", "hook", "review", "withdraw", "report"],
 		});
 		expect(wire.required).toContain("action");
 		expect(programInputSchema.safeParse({}).success).toBe(false);
@@ -169,6 +169,36 @@ describe("program tool", () => {
 			enabled: true,
 		});
 		expect(program.nextRun).not.toBeNull();
+	});
+
+	test("replacing a waiting request leaves one card, and the old one can no longer be approved", async () => {
+		const { tool, programs, approvals } = toolFor();
+		const first = { action: "create", name: "weather", charter: "Send the weather.", cron: "0 7 * * 1-5" };
+		const old = (await exec(tool, first)) as { proposal: { id: number } };
+		const next = (await exec(tool, { ...first, cron: "30 6 * * 1-5", replaces: old.proposal.id })) as { proposal: { id: number } };
+		expect(programs.proposals.pending().map((p) => p.id)).toEqual([next.proposal.id]);
+		expect(approvals.map((p) => p.id)).toEqual([old.proposal.id, next.proposal.id]);
+		expect(programs.proposals.approve(old.proposal.id, 42)).toMatchObject({ kind: "refused", refusal: "superseded" });
+		expect(grant(programs, next.proposal)).toMatchObject({ cron: "30 6 * * 1-5" });
+
+		expect(await exec(tool, { ...first, replaces: next.proposal.id })).toMatchObject({
+			error: expect.stringContaining("not a waiting request"),
+		});
+		expect(programs.proposals.pending()).toEqual([]);
+		expect(programs.list()).toHaveLength(1);
+	});
+
+	test("withdraw cancels a waiting request once and activates nothing", async () => {
+		const { tool, programs } = toolFor();
+		const { proposal } = (await exec(tool, {
+			action: "create", name: "weather", charter: "Send the weather.", cron: "0 7 * * 1-5",
+		})) as { proposal: { id: number } };
+		expect(await exec(tool, { action: "withdraw", id: proposal.id })).toMatchObject({ withdrawn: proposal.id });
+		expect(programs.proposals.get(proposal.id)).toMatchObject({ state: "rejected", decidedBy: "goblin" });
+		expect(programs.proposals.approve(proposal.id, 42)).toMatchObject({ kind: "refused", refusal: "decided" });
+		expect(await exec(tool, { action: "withdraw", id: proposal.id })).toMatchObject({ error: expect.stringContaining("already rejected") });
+		expect(await exec(tool, { action: "withdraw", id: 999 })).toMatchObject({ error: "no proposal 999" });
+		expect(programs.list()).toEqual([]);
 	});
 
 	test("a charter update leaves the live charter intact until approved", async () => {

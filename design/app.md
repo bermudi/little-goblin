@@ -193,6 +193,15 @@ column:
   helps, e.g. Programs, Memory, Status.
 - Chat stays as it is.
 
+**Reminders on the Programs page (2026-12-21, #1195).** A "Reminders" table
+sits above the programs, only when one exists. It lists every active
+reminder, one-time and repeating, with its text, when it comes next in words
+and Cancel. Cancel acts at once; it has no Undo, as the page has none. The
+list is the `reminders` live topic, so a reminder the chat sets or cancels
+appears or goes while the page is open. Routes: `GET /api/app/reminders` and
+`DELETE /api/app/reminders/<id>`; a second cancel answers 404 with a plain
+reason.
+
 Restoring dropped memory exchanges ("Save them now") is design only; it
 waits for memory tuning and is not built. Dropping them cannot be undone.
 

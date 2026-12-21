@@ -21,6 +21,7 @@ import type { Desktops } from "./desktops.ts";
 import { openNotes } from "./notes.ts";
 import { makePosts } from "./posts.ts";
 import { makeWatches } from "./watches.ts";
+import { makeReminders } from "./reminders.ts";
 import { appAddress } from "./conversation-address.ts";
 import { openStore } from "./conversation.ts";
 import { paths } from "./home-layout.ts";
@@ -667,7 +668,7 @@ describe("runtime action requests", () => {
 				note: noteTool({ notes: openNotes(store), conversation: conversationId, sources }),
 				post: postTool({ posts: makePosts(store.db, () => now), conversationId }),
 				watch: watchTool({
-					watches: makeWatches(store.db, () => now), conversationId,
+					watches: makeWatches(store.db, () => now), reminders: makeReminders(store.db, makeWatches(store.db, () => now), () => now), conversationId,
 					showThread: async () => null,
 					readPr: async () => ({ state: "OPEN", headSha: "head", checks: [] }),
 					now: () => now,
@@ -676,6 +677,7 @@ describe("runtime action requests", () => {
 					reader: () => reader,
 					conversationId,
 					requestDraft: async () => ({ error: "unused" }),
+					withdrawDraft: async () => ({ error: "unused" }),
 					addWatch: async () => {
 						mailboxWatches++;
 						return { id: 1, mailbox: reader.address, state: "active" };

@@ -8,6 +8,7 @@ import { appAddress } from "../../conversation-address.ts";
 import { openStore } from "../../conversation.ts";
 import { openNotes } from "../../notes.ts";
 import type { Watches } from "../../watches.ts";
+import type { Reminders } from "../../reminders.ts";
 import type { T3 } from "../../t3.ts";
 import type { GitHub } from "../../github.ts";
 import type { MailApproval } from "../../mail-approval.ts";
@@ -98,6 +99,7 @@ describe("assembled Goblin commands at the bash boundary", () => {
 				received.watch = { action: "list" };
 				return [];
 			},
+			active: () => [],
 		} as unknown as Watches;
 		const conv = store.resolve(appAddress("commands-test"), "/work") as Conversation;
 		const tools = makeTurnTools({
@@ -132,7 +134,7 @@ describe("assembled Goblin commands at the bash boundary", () => {
 					received.mail = input;
 					return { queued: 1, status: "awaiting approval" };
 				},
-			} as unknown as Pick<MailApproval, "requestDraft">,
+			} as unknown as Pick<MailApproval, "requestDraft" | "withdrawDraft">,
 			programApproval: {
 				requestApproval: async () => {},
 			} as Pick<ProgramApproval, "requestApproval">,
@@ -143,6 +145,7 @@ describe("assembled Goblin commands at the bash boundary", () => {
 				showThread: async () => null,
 			} as unknown as T3,
 			watches: fakeWatches,
+			reminders: { forConversation: () => [], active: () => [] } as unknown as Reminders,
 			posts: {
 				add: (input: { conversationId: string; text: string }) => {
 					received.post = input;

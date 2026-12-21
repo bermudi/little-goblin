@@ -382,6 +382,8 @@ const REVIEW_SYSTEM =
 	"a procedure one of them performs (or one config line would enable) is not a skill.\n" +
 	"- Otherwise do nothing: make no tool calls and say so briefly.\n" +
 	"SKILL.md frontmatter needs `name` (exactly its directory name) and `description`. " +
+	"It is YAML: put the description in double quotes, because a bare colon or # breaks it. " +
+	"A write that returns a warning is not usable yet: fix the file before you finish. " +
 	"Keep skills small and concrete — steps the future turn can follow, not essays.";
 
 function digestLines(digest: ToolCallDigest[]): string[] {

@@ -32,6 +32,8 @@ import type { LanguageModel } from "ai";
 import { type AppChannelDeps, handleAppApi, resolveAppAuth } from "./app-channel.ts";
 import { openAppLive } from "./app-live.ts";
 import { startHttp } from "./mod.ts";
+import { makeReminders } from "../reminders.ts";
+import { makeWatches } from "../watches.ts";
 
 export const APP_TOKEN_NAME = "app-token";
 export const APP_TOKEN_VALUE = "sekret-app-token";
@@ -61,6 +63,7 @@ export function setup(
 		policyOf?: ConstructorParameters<typeof Runtime>[0]["policyOf"];
 		compaction?: ConstructorParameters<typeof Runtime>[0]["compaction"];
 		ask?: { now: () => Date };
+		reminders?: { now: () => Date } | false;
 		handovers?: true;
 		taskSecrets?: { pass(home: string): TaskPass; shareId: string };
 	} = {},
@@ -140,6 +143,8 @@ export function setup(
 		} as Config,
 		ttsDown: false,
 	};
+	const watches = makeWatches(store.db, (opts.reminders === false ? undefined : opts.reminders)?.now ?? (() => new Date("2026-11-22T08:00:00.000Z")));
+	const reminders = makeReminders(store.db, watches, (opts.reminders === false ? undefined : opts.reminders)?.now ?? (() => new Date("2026-11-22T08:00:00.000Z")));
 	const wakes = opts.handovers === true || opts.taskSecrets !== undefined ? openWakeStore(store.db) : null;
 	const dispatcher = wakes === null ? null : makeWakeDispatcher({
 		store, journal: turnJournal, wakes, runtime, sinkFor: () => new HeadlessSink(),
@@ -193,6 +198,7 @@ export function setup(
 		...(opts.programOps !== undefined ? { programOps: opts.programOps } : {}),
 		...(opts.push !== undefined ? { push: opts.push } : {}),
 		...(opts.agents !== undefined ? { agents: opts.agents } : {}),
+		...(opts.reminders === false ? {} : { reminders: { watches, repeating: reminders } }),
 	};
 	const appDeps = appDepsBase as AppChannelDeps;
 	appDeps.live = openAppLive(appDepsBase, {
@@ -222,6 +228,8 @@ export function setup(
 		notes,
 		posts,
 		asks,
+		watches,
+		reminders,
 		dispatcher,
 		handovers,
 		stopWakes,

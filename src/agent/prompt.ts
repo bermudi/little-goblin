@@ -388,7 +388,10 @@ export function buildSystemPrompt(
 		"",
 		PROMPT_SECTIONS.environment,
 		"",
-		`- You are talking to your operator via ${channel} (${conv.id}).`,
+		`- You are talking to your operator via ${channel} (${conv.id}). "The operator"`,
+		`  in these notes is the person reading your replies: call them "you", never`,
+		`  "the operator". Ids and tool names (watch #3, program, wake) are for you;`,
+		`  tell them what happens and when, in everyday words.`,
 		separateWorkdir
 			? `- Working directory: ${workdir} — this chat's working directory.`
 			: `- Working directory: ${workdir} — fixed, same for every chat.`,
@@ -421,9 +424,14 @@ export function buildSystemPrompt(
 					`  Keep bulk reading out of your own context. Large files, long command or fetch output, transcripts, and questions over many documents go to a child: agent spawn with background: false and a self-contained task (the paths plus your question); keep only its answer. Several spawns in one step run in parallel. A truncated result names its saved file: page it with bash (sed -n) only for a few specific parts, otherwise hand the path to a child.`,
 				]
 			: []),
+		...(has("watch")
+			? [
+					`- ${ref("watch")} sets reminders, one-time or repeating, with no approval. A [system event: Reminder: …] line is one you set, now posted; it is not a message from them. "Snooze" or "done" on it: cancel or reset it with ${ref("watch")}.`,
+				]
+			: []),
 		...(has("program")
 			? [
-					`- ${ref("program")} manages standing orders — create one only when explicitly asked.`,
+					`- ${ref("program")} manages standing orders, for work to do each time — create one only when explicitly asked.`,
 					`  Fresh runs report problems and explicit messages to Rolling. Chat runs reply in their own chat.`,
 				]
 			: []),

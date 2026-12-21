@@ -22,6 +22,12 @@ Rulings:
   credentials out of model history and logs. See the
   [program proposal store](../src/program-proposals.ts) and
   [app approval tests](../src/http/app-approvals.test.ts).
+- **A repeating reminder with fixed text needs no card** (proposed
+  2026-12-21, #1195; needs the operator's yes at merge). `watch` with
+  `cron` posts the text the operator asked for. No model runs and nothing
+  is submitted, so nothing gains authority. Work that looks, searches or
+  reports each time stays a program. App chats only. See
+  [Reminders](#reminders).
 - **Firing is one path for every trigger.** Cron tick, webhook hit, or
   anything later: the charter is submitted as an ordinary user message
   into the program's pinned conversation — one shared core, per-trigger
@@ -94,6 +100,11 @@ Rulings:
   action: `list` also surfaces pending proposals, and `review` re-posts
   a pending proposal's approval after a delivery failure — there is no
   model-side approve.
+  A model may only take a waiting proposal away: `create` with
+  `replaces` swaps one waiting new program for another in one
+  transaction, and `withdraw` cancels a waiting proposal. Both leave
+  one card or none, so "make it 6:30 instead" cannot leave two
+  approvable schedules.
 - **The scheduler is an in-process ticker** — systemd covers crashes;
   one owner per store, stop terminal, a restarted owner gets a fresh
   retry generation (late completions from a dead one cannot arm retries
@@ -146,15 +157,22 @@ own chat. Webhook and mail fires still land in the pinned chat. A retry of
 the same occurrence reuses the run's chat; a late skip creates none. The
 operator hears about a fresh run only when it is blocked, fails, is
 unconfirmed, needs the operator, or passes a message with its report; a
-reported message posts a notice that says what the run says. The program's
+reported message posts a notice that reads as a chat message: the program's
+name, the run's own words, and one link to its chat. The program's
 run history links each run to its chat, and the approval card shows the
-run mode.
+run mode. The model picks the mode when it drafts a program: `chat` when
+every run should bring a message (a daily digest), `fresh` when
+the operator should hear only if something happens ("tell me if the price
+drops").
 
 **Rolling chat alerts** cover failed submissions, missed grace windows,
 interrupted or failed turns, blockers, requests for help and unconfirmed
 completion. The terminal transition queues the alert. The scheduler
 delivers it on a subsequent scan and acknowledges it in the same database
-transaction as the chat entry. Retrying a notice cannot rerun the task.
+transaction as the chat entry. A delivered alert rings
+the operator's devices with generic text (2026-12-21, #1191), so a quiet
+run's news arrives with the app closed. A chat run that finished its turn
+already rang, so its alert does not ring again. Retrying a notice cannot rerun the task.
 The notice names the program (its name when the notice is delivered, plus
 its id), gives the scheduled time in the server zone, and links the run's
 chat when `publicUrl` is set. A program deleted before delivery is called
@@ -169,8 +187,48 @@ too. The checks read live state in the delivery transaction, so a late
 mark, exclusion, rename or delete applies. A delivered notice is history
 and is never rewritten.
 
+**Bot reports** (2026-12-21, #1111; operator ruling 2026-11-24, #926: a
+scheduled report shows in the Rolling chat as written, with the bot's name,
+and Goblin does not run again to relay it). A scheduled `chat`-mode
+occurrence whose pinned chat belongs to a custom bot, and whose turn
+completed with a final reply (the text after the turn's last tool call; the
+run's own report call does not count, because a model may write its answer
+first and mark the run done after it),
+posts one notice in the newest Rolling chat: `**<bot> · <program>:**`, the
+reply as written (cut at a paragraph or line end past 4000 characters, with
+a pointer to the bot's chat) and an "Open <bot>'s chat" link when
+`publicUrl` is set. It uses the same queue as the alerts above, keeps the
+reply on the run row so a restart cannot lose it, and posts no model turn
+and no second ring (the bot's own turn already rang). Nothing shows for
+`no_change`, an empty reply, webhook and mail fires, fresh runs, Telegram,
+the Rolling chat, Little Goblin's own chats, a bot that no longer owns the
+chat, a deleted program or chat, or a chat kept off the record. Blocked,
+needs-operator, failed and interrupted runs keep their alert, which now
+names the bot; an `unconfirmed` run with a reply posts the report instead of
+"finished without confirming". If the bot's chat has read outside content or
+has untracked sources, the delivery transaction also marks the Rolling chat
+([rule of two](decisions/rule-of-two.md)), with origin `bot-report` plus the
+chat's own origins. **Proposed 2026-12-21, #1111; needs the operator's yes at
+merge:** the notice carries the reply as plain notice text with that mark and
+nothing else for the model, and it reads as above (name line, reply, link).
+
 **Programs page** shows the latest five scheduled executions, including
 any report alongside the turn status. Layout lives in design/app.md.
+
+## Reminders
+
+A repeating reminder is a row in its own table, `repeating_reminders`,
+never in `watches`, so an older release still reads `watches` as it was.
+Its ids come from the `watches` id counter, so a reminder and a watch
+never share an id. It counts toward the 32 per chat with watches, and a
+rolled chat's reminders follow the newest roll like watches do. It must
+repeat no more often than every 15 minutes and have a fire before its
+`until`. After downtime the missed fires collapse into one notice; over
+an hour late it says when it was due. The chat notice reaches the model
+as a `[system event: Reminder: …]` line, and the prompt says it is a
+reminder the model set, not a message from the operator. A deleted chat
+takes its reminders with it. The Programs page lists every active
+reminder, one-time and repeating, and cancels each.
 
 Still out (machinery): proactive monitoring/heartbeat (programs are
 authority the operator granted, woken by a clock or an event — not an

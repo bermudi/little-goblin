@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { checkInjection, verdictLine } from "./injection.ts";
 import type { System1Client } from "./system1.ts";
 import { log } from "./log.ts";
+import { isObject } from "./narrow.ts";
 import type { MailHit } from "./mail.ts";
 import { programFireTag } from "./tags.ts";
 import { appConversationOf, telegramAddressOf } from "./targets.ts";
@@ -21,6 +22,7 @@ export interface SchedulerDeps extends WakeDeps {
 	programs: ProgramsStore;
 	sources?: SourceStore;
 	flushScheduleAlerts?(): void;
+	flushReminders?(): void;
 	/** Scores fired event text before the turn lands. Absent = no
 	 *  check; a gate outage fails open, never a held fire. */
 	checkMail?: Pick<System1Client, "decide">;
@@ -62,6 +64,13 @@ export function startScheduler(deps: SchedulerDeps, tickMs = TICK_MS): Scheduler
 				deps.flushScheduleAlerts();
 			} catch (err) {
 				log.error("scheduled execution alert pending until next scan", err, {});
+			}
+		}
+		if (deps.flushReminders) {
+			try {
+				deps.flushReminders();
+			} catch (err) {
+				log.error("repeating reminders pending until next scan", err, {});
 			}
 		}
 		// The due query runs from a synchronous interval callback: a throw
@@ -434,7 +443,7 @@ export function formatMailEvent(hits: readonly MailHit[]): string {
 }
 
 const FRESH_RUN_NOTE =
-	"This run has its own chat. The operator sees it only if you report blocked or needs_operator, the run fails, or you pass a message with your report.";
+	"This run has its own chat. The operator sees it only if you report blocked or needs_operator, the run fails, or you pass a message with your report. When you have something to tell them, always pass that message: it is the text they read, so write it as a chat message, in the language they use. With no news, pass none.";
 
 const WITHHELD_MARKED = "(reason withheld: that run read outside content)";
 const WITHHELD_UNKNOWN = "(reason withheld: that run's chat can't be checked)";
@@ -624,11 +633,13 @@ function scheduleRetrySink(
 	const ladder = ladderFor(deps);
 	return (base) => {
 		let sawModelOutput = false;
+		let finalText = "";
 		const wrappedCallbacks = {
 			...base,
 			scheduledRunId: runId,
 			onTextDelta: (delta: string) => {
 				sawModelOutput = true;
+				finalText += delta;
 				base.onTextDelta(delta);
 			},
 			onReasoningDelta: (delta: string) => {
@@ -637,6 +648,7 @@ function scheduleRetrySink(
 			},
 			onToolCall: (toolName: string, input: unknown) => {
 				sawModelOutput = true;
+				finalText = isRunReport(toolName, input) && finalText.trim() !== "" ? `${finalText.trimEnd()}\n\n` : "";
 				base.onToolCall(toolName, input);
 			},
 			onDone: (done: TurnDone) => {
@@ -650,7 +662,8 @@ function scheduleRetrySink(
 					if (!considerRetry(deps, ladder, program, scheduledFor, delays, attempt, done, output, runId)) {
 						const status = done.kind === "error" ? "turn_failed"
 							: done.kind === "fenced" || done.forced ? "interrupted" : "turn_completed";
-						deps.programs.runs.finish(runId, status, wallClock(deps));
+						const reply = status === "turn_completed" ? chatRunReply(deps, program, runId, finalText) : null;
+						deps.programs.runs.finish(runId, status, wallClock(deps), reply);
 					}
 				}
 			},
@@ -668,6 +681,19 @@ function scheduleRetrySink(
 		const { onStreamChunk: _onStreamChunk, ...headlessBase } = wrappedCallbacks;
 		return { ...headlessBase, delivery: "headless" };
 	};
+}
+
+const REPLY_KEPT = 16_000;
+
+function isRunReport(toolName: string, input: unknown): boolean {
+	return toolName === "program" && isObject(input) && input.action === "report";
+}
+
+function chatRunReply(deps: SchedulerDeps, program: Program, runId: number, text: string): string | null {
+	if (appConversationOf(program.target) === null) return null;
+	if (deps.programs.runs.get(runId)?.conversationId != null) return null;
+	const reply = text.trim();
+	return reply === "" ? null : reply.slice(0, REPLY_KEPT);
 }
 
 // The ladder decision, from the terminal status: retry only a transient

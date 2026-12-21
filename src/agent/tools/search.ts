@@ -57,7 +57,7 @@ async function getJson(
 	control?: WebControl,
 ): Promise<{ data: unknown; status: number }> {
 	const res = await fetchOk(provider, url, { headers }, TIMEOUT_MS, control);
-	return { ...(await readJson(provider, res)), status: res.status };
+	return { ...(await readJson(provider, res, { logBody: true })), status: res.status };
 }
 
 function bearer(key?: string): Record<string, string> {

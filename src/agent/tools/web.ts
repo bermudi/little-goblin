@@ -146,6 +146,7 @@ export async function readTextCapped(
 export async function readJson(
 	provider: string,
 	res: Response,
+	opts: { logBody?: boolean } = {},
 ): Promise<{ data: unknown; bytes: number }> {
 	const { tooLarge, text } = await readTextCapped(res, JSON_CAP);
 	if (tooLarge) {
@@ -160,8 +161,10 @@ export async function readJson(
 	} catch (err) {
 		log.warn("web provider sent a non-JSON response", {
 			provider,
-			error: errorMessage(err).slice(0, BODY_HEAD),
-			bodyHead: text.slice(0, BODY_HEAD),
+			chars: text.length,
+			...(opts.logBody === true
+				? { error: errorMessage(err).slice(0, BODY_HEAD), bodyHead: text.slice(0, BODY_HEAD) }
+				: {}),
 		});
 		throw new ProviderError(provider, "non-JSON response");
 	}
@@ -187,7 +190,7 @@ export async function postJson(
 		timeoutMs,
 		control,
 	);
-	const { data, bytes } = await readJson(provider, res);
+	const { data, bytes } = await readJson(provider, res, { logBody: true });
 	return { data, status: res.status, meta: resMeta(res, bytes) };
 }
 

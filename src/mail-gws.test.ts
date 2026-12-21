@@ -4,6 +4,9 @@
 // exit code + stderr on failure.
 
 import { describe, expect, spyOn, test } from "bun:test";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { log, setLogFile, setLogWriter } from "./log.ts";
 import { HistoryExpiredError, type MailHit } from "./mail.ts";
 import { GwsApiError, makeGwsReader, type GwsRunner } from "./mail-gws.ts";
@@ -632,5 +635,19 @@ describe("gws mail reader", () => {
 			throw new Error("spawn gws ENOENT");
 		};
 		await expect(makeGwsReader(run).profileHistoryId()).rejects.toThrow("could not spawn gws");
+	});
+
+	test("output past the size limit is reported as such, not as bad JSON", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "goblin-gws-"));
+		writeFileSync(join(dir, "gws"), "#!/bin/sh\nhead -c 3000000 /dev/zero | tr '\\0' a\n", { mode: 0o755 });
+		const path = process.env.PATH;
+		process.env.PATH = `${dir}:/usr/bin:/bin`;
+		try {
+			const err = await makeGwsReader().profileHistoryId().catch((e: unknown) => e);
+			expect(err).toMatchObject({ kind: "fatal", boundary: "gws" });
+			expect(String(err)).toContain("more than 1 MiB");
+		} finally {
+			process.env.PATH = path;
+		}
 	});
 });

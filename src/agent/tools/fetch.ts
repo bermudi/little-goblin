@@ -153,7 +153,7 @@ const extractors: Record<
 			},
 			TIMEOUT_MS,
 		);
-		const { data, bytes } = await readJson("jina", res);
+		const { data, bytes } = await readJson("jina", res, { logBody: true });
 		const row = (data as { data?: Record<string, unknown> }).data;
 		return { title: str(row?.title), text: str(row?.content), meta: resMeta(res, bytes) };
 	},

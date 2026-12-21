@@ -439,13 +439,20 @@ const FRESH_RUN_NOTE =
 const WITHHELD_MARKED = "(reason withheld: that run read outside content)";
 const WITHHELD_UNKNOWN = "(reason withheld: that run's chat can't be checked)";
 
+function attachedChat(deps: SchedulerDeps, run: ProgramRun | null): Conversation | null {
+	if (run?.conversationId == null) return null;
+	const chat = deps.store.get(run.conversationId);
+	return chat?.programRunId === run.id ? chat : null;
+}
+
 function previousRunLine(previous: ProgramRun | null, deps: SchedulerDeps): string {
 	if (previous === null) return "Previous run: none";
 	const what = previous.outcome ?? previous.status;
 	if (previous.reason === null) return `Previous run (scheduled ${previous.scheduledFor}): ${what}`;
-	const chat = previous.conversationId === null ? null : deps.store.get(previous.conversationId);
-	const marked = chat === null ? undefined : deps.sources?.isMarked(chat.id);
-	const reason = marked === false ? previous.reason : marked === true ? WITHHELD_MARKED : WITHHELD_UNKNOWN;
+	const chat = attachedChat(deps, previous);
+	const marked = chat === null || chat.memoryExcluded ? undefined : deps.sources?.isMarked(chat.id);
+	const trusted = chat !== null && marked === false && deps.sources?.historyTrusted(chat.id, Number.MAX_SAFE_INTEGER);
+	const reason = trusted ? previous.reason : marked === true ? WITHHELD_MARKED : WITHHELD_UNKNOWN;
 	return `Previous run (scheduled ${previous.scheduledFor}): ${what} — ${reason}`;
 }
 
@@ -457,7 +464,7 @@ function freshRunChat(
 ): Conversation | null {
 	const run = deps.programs.runs.get(runId);
 	if (run?.conversationId != null) {
-		const existing = deps.store.get(run.conversationId);
+		const existing = attachedChat(deps, run);
 		if (existing !== null) return existing;
 		log.error("fresh run chat missing", undefined, {
 			program: program.id,
@@ -505,8 +512,7 @@ function fireProgram(
 		scheduledFor !== undefined &&
 		runId !== undefined;
 	const run = runId === undefined ? null : deps.programs.runs.get(runId);
-	const attachedRunChat =
-		scheduleAppRun && run?.conversationId != null ? deps.store.get(run.conversationId) : null;
+	const attachedRunChat = scheduleAppRun ? attachedChat(deps, run) : null;
 	const fresh = scheduleAppRun && (attachedRunChat !== null || program.runMode === "fresh");
 	let runChat: Conversation | null = attachedRunChat;
 	let previous: ProgramRun | null = null;

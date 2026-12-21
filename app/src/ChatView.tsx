@@ -21,7 +21,7 @@ import { QuoteFab } from './chat/QuoteFab.tsx';
 import type { QuoteSpeaker } from './chat/QuoteFab.tsx';
 import { Composer } from "./chat/Composer.tsx";
 import { SkillPickerSheet } from "./SkillPickerSheet.tsx";
-import { draftFromMessages, draftToParts, isEmptyDraft, uploadState } from './chat/draft.ts';
+import { draftFromMessages, draftToParts, isEmptyDraft, sameDraft, uploadState } from './chat/draft.ts';
 import type { Chip, Draft } from './chat/draft.ts';
 import { MessageBox } from './chat/MessageBox.tsx';
 import type { MessageBoxHandle } from './chat/MessageBox.tsx';
@@ -50,7 +50,7 @@ import type {
   AppRatedReply,
 } from "../../src/http/app-wire.ts";
 import { ResumeGate } from "./chat/resumeGate.ts";
-import { createTurnStore, isBusy, replyStarted, useTurnView } from "./chat/turnView.ts";
+import { createTurnStore, isBusy, needsFreshConnection, replyStarted, useTurnView } from "./chat/turnView.ts";
 import { makeSseParser } from "./sse.ts";
 import { useLiveStoreOrNull } from "./useLive.tsx";
 import { useReplyRatings } from "./chat/useReplyRatings.ts";
@@ -135,6 +135,22 @@ export function parseConversationEvent(data: string): AppConversationEvent {
   return parsed.data;
 }
 
+export const DELIVERY_UNCONFIRMED = "Couldn’t confirm delivery. Check the chat before sending again.";
+const deliveryWarnings = new Map<string, (() => void) | null>();
+const EVENTS_RETRY_MS = 250;
+const EVENTS_RETRY_MAX_MS = 3_000;
+const READER_RETRY_MS = 1_000;
+const BEHIND_NOTE_MS = 3_000;
+
+export function isConnectionDrop(error: unknown): boolean {
+  return error instanceof TypeError && /fetch|network|load failed|input stream/i.test(error.message);
+}
+
+function sendFailureText(error: unknown, fallback: string): string {
+  if (isConnectionDrop(error)) return DELIVERY_UNCONFIRMED;
+  return error instanceof Error ? error.message : fallback;
+}
+
 // ---------- the chat ----------
 
 // A finished turn pings the OS only when the window isn't looking —
@@ -165,56 +181,67 @@ function askNotifyPermission() {
   void Notification.requestPermission().catch(() => {});
 }
 
-// Union of the view and durable history by message id — the reconcile
-// merge for an idle reconnect. History is the truth for finished
-// messages; the view may additionally hold a live tail the store has
-// not seen yet (a just-sent user message, the assistant mid-stream),
-// and that tail must survive: the store's interleaving stands whole
-// and the tail appends after it — nothing local is ever dropped.
 export function mergeTranscript(
   current: UIMessage[],
   history: UIMessage[],
+  discarded: (id: string) => boolean = () => false,
 ): UIMessage[] {
-  const currentIds = new Set(current.map((m) => m.id));
+  const held = new Map(current.map((m) => [m.id, m]));
   const historyIds = new Set(history.map((m) => m.id));
-  // Everything the view holds is durable — the store's causal order
-  // wins outright, arrivals or not. A steered message sorts before the
-  // reply that folded it in, which the optimistic tail-append gets
-  // backwards.
-  if (current.every((m) => historyIds.has(m.id))) {
-    // Same id AND role — a stopped turn's streamed assistant partial and
-    // its durable system record share an id; the durable role wins so
-    // the local partial is replaced, not kept beside the record. Same
-    // order still takes history's content: a reader dropped mid-reply
-    // (the mid-turn send handoff) leaves a partial the store has
-    // finished (#658); unchanged messages keep their reference.
-    const sameOrder =
-      current.length === history.length &&
-      current.every(
-        // oxlint-disable-next-line typescript/no-non-null-assertion -- sameOrder has already checked current.length === history.length, so i is in bounds
-        (m, i) => m.id === history[i]!.id && m.role === history[i]!.role,
-      );
-    if (!sameOrder) return history;
-    // oxlint-disable-next-line typescript/no-non-null-assertion -- sameOrder above proved the lengths equal and returned otherwise, so i is in bounds
-    const merged = current.map((message, i) =>
-      JSON.stringify(message) === JSON.stringify(history[i])
-        ? message
-        // oxlint-disable-next-line typescript/no-non-null-assertion -- i is in bounds (see the sameOrder length check above)
-        : history[i]!,
-    );
-    return merged.every((message, i) => message === current[i])
-      ? current
-      : merged;
+  const merged = [
+    ...history.map((message) => {
+      const shown = held.get(message.id);
+      return shown !== undefined && JSON.stringify(shown) === JSON.stringify(message)
+        ? shown
+        : message;
+    }),
+    ...current.filter((m) => !historyIds.has(m.id) && !discarded(m.id)),
+  ];
+  return merged.length === current.length && merged.every((m, i) => m === current[i])
+    ? current
+    : merged;
+}
+
+export interface OlderPages {
+  messages: UIMessage[];
+  start: number;
+  cursor: string | null;
+}
+
+export function reconcileHistory(
+  older: OlderPages,
+  current: UIMessage[],
+  history: OlderPages,
+  stored: (id: string) => boolean,
+  discarded: (id: string) => boolean,
+): { older: OlderPages; messages: UIMessage[] } {
+  const loaded = [...older.messages, ...current.filter((m) => stored(m.id))];
+  const above = history.start - older.start;
+  const first = history.messages[0];
+  const intact = above > 0 && first !== undefined && loaded[above]?.id === first.id;
+  if (!intact) {
+    return {
+      older:
+        older.messages.length === 0 &&
+        older.start === history.start &&
+        older.cursor === history.cursor
+          ? older
+          : { messages: [], start: history.start, cursor: history.cursor },
+      messages: mergeTranscript(current, history.messages, discarded),
+    };
   }
-  const arrivals = history.filter((m) => !currentIds.has(m.id));
-  // Nothing new durably — the view stands (a shrunk history is an
-  // anomaly; the live view wins).
-  if (arrivals.length === 0) return current;
-  // The store owns the interleaving of every message it holds — an
-  // answer belongs between its question and the next one, not below
-  // both. The view's contribution is only the messages the store
-  // hasn't seen, appended after it as the tail.
-  return [...history, ...current.filter((m) => !historyIds.has(m.id))];
+  const paged = Math.min(older.messages.length, above);
+  return {
+    older:
+      paged === older.messages.length
+        ? older
+        : { ...older, messages: older.messages.slice(0, paged) },
+    messages: mergeTranscript(
+      current,
+      [...loaded.slice(paged, above), ...history.messages],
+      discarded,
+    ),
+  };
 }
 
 export function rewindTranscript(
@@ -224,6 +251,12 @@ export function rewindTranscript(
   const index = messages.findIndex((message) => message.id === event.messageId);
   if (index === -1) return messages;
   return messages.slice(0, index + (event.replacedBy === event.messageId ? 1 : 0));
+}
+
+interface EditAttempt {
+  id: string;
+  draft: Draft;
+  replaces: Set<string>;
 }
 
 interface EditingMessage {
@@ -356,6 +389,7 @@ export function ChatView({
   seed,
   followAfter,
   onSeeded,
+  firstSendUnconfirmed,
   onSendAccepted,
   onOpenNote,
   onBranched,
@@ -379,6 +413,7 @@ export function ChatView({
   seed: UIMessage["parts"] | null;
   followAfter?: string | undefined;
   onSeeded: () => void;
+  firstSendUnconfirmed?: boolean | undefined;
   onSendAccepted?: (() => void) | undefined;
   // Note chips + fenced note cards navigate to the note page in-app.
   onOpenNote?: ((id: string) => void) | undefined;
@@ -407,6 +442,20 @@ export function ChatView({
   useEffect(() => {
     if (initial !== null && focusOnce !== 0) setFocusOnce(0);
   }, [initial, focusOnce]);
+  const onLoadFailed = useEffectEvent((err: unknown) => {
+    if (seed !== null && seed.length > 0) {
+      setInitial({
+        messages: [],
+        start: 0,
+        olderCursor: null,
+        ratings: [],
+        rateableMessageIds: [],
+        compactions: [],
+      });
+      return;
+    }
+    setLoadError(err instanceof Error ? err.message : "history failed to load");
+  });
   useEffect(() => {
     let live = true;
     getMessages(token, conversationId).then(
@@ -420,11 +469,9 @@ export function ChatView({
           rateableMessageIds: r.rateableMessageIds,
           compactions: r.compactions ?? [],
         }),
-      (err: unknown) =>
-        live &&
-        setLoadError(
-          err instanceof Error ? err.message : "history failed to load",
-        ),
+      (err: unknown) => {
+        if (live) onLoadFailed(err);
+      },
     );
     return () => {
       live = false;
@@ -451,6 +498,7 @@ export function ChatView({
         onSharedApplied={onSharedApplied}
         followAfter={followAfter}
         onSeeded={onSeeded}
+        firstSendUnconfirmed={firstSendUnconfirmed}
         onSendAccepted={onSendAccepted}
         onOpenNote={onOpenNote}
         onBranched={onBranched}
@@ -483,6 +531,7 @@ function Chat({
   seed,
   followAfter,
   onSeeded,
+  firstSendUnconfirmed,
   onSendAccepted,
   onOpenNote,
   onBranched,
@@ -513,6 +562,7 @@ function Chat({
   seed: UIMessage["parts"] | null;
   followAfter?: string | undefined;
   onSeeded: () => void;
+  firstSendUnconfirmed?: boolean | undefined;
   onSendAccepted?: (() => void) | undefined;
   onOpenNote?: ((id: string) => void) | undefined;
   // A branch exists now — the host refreshes the rail and opens it.
@@ -549,32 +599,50 @@ function Chat({
   // ran, after the last message that existed then. Replaced wholesale
   // on every history read; a rewind's deleted marks must not linger.
   const [marks, setMarks] = useState<AppCompactionMark[]>(initialCompactions);
-  // History older than the live window, paged in from the top. It is
-  // durable-only — mergeTranscript never reconciles it, so it stays a
-  // separate prefix rather than riding useChat's array (the merge
-  // would park it after the newest page). `loadedStart` tracks the
-  // absolute index of the oldest loaded entry for mark mapping.
-  const [older, setOlder] = useState<UIMessage[]>([]);
-  const [loadedStart, setLoadedStart] = useState(initialStart);
-  const [olderCursor, setOlderCursor] = useState<string | null>(
-    initialOlderCursor,
-  );
+  const [older, setOlderState] = useState<OlderPages>({
+    messages: [],
+    start: initialStart,
+    cursor: initialOlderCursor,
+  });
+  const olderNow = useRef(older);
+  const setOlder = (next: OlderPages) => {
+    olderNow.current = next;
+    setOlderState(next);
+  };
+  const reads = useRef({ issued: 0, applied: 0 });
+  const [storedAsOf] = useState(() => new Map(initial.map((m) => [m.id, 0])));
+  const markStored = (ids: string[], read = reads.current.issued) => {
+    for (const id of ids) storedAsOf.set(id, Math.max(read, storedAsOf.get(id) ?? 0));
+  };
   const [olderLoading, setOlderLoading] = useState(false);
   const [olderError, setOlderError] = useState<string | null>(null);
   const loadOlder = () => {
-    if (olderCursor === null || olderLoading) return;
+    const from = olderNow.current;
+    if (from.cursor === null || olderLoading) return;
+    const revision = transcriptRevision.current;
+    const read = ++reads.current.issued;
     setOlderLoading(true);
     setOlderError(null);
     anchorScroll.current = scrollRef.current?.scrollHeight ?? null;
-    void getMessages(token, conversationId, olderCursor)
+    void getMessages(token, conversationId, from.cursor)
       .then(
         (r) => {
-          setOlder((current) => {
-            const held = new Set(current.map((m) => m.id));
-            return [...r.messages.filter((m) => !held.has(m.id)), ...current];
+          if (
+            revision !== transcriptRevision.current ||
+            olderNow.current !== from ||
+            r.start + r.messages.length !== from.start
+          ) {
+            anchorScroll.current = null;
+            refreshTranscript();
+            return;
+          }
+          markStored(r.messages.map((m) => m.id), read);
+          setOlder({
+            messages: [...r.messages, ...from.messages],
+            start: r.start,
+            cursor: r.olderCursor,
           });
-          setLoadedStart(r.start);
-          setOlderCursor(r.olderCursor);
+          if (read < reads.current.applied) return;
           setMarks(r.compactions ?? []);
           applyRatingSnapshot(r.ratings, r.rateableMessageIds);
         },
@@ -594,7 +662,7 @@ function Chat({
       el.scrollTop += el.scrollHeight - anchorScroll.current;
       anchorScroll.current = null;
     }
-  }, [older.length]);
+  }, [older.messages.length]);
   // Rewriting a prompt is a rewind: everything from that message onward
   // is dropped on the server before the edited text becomes the next
   // turn. The backup exists only for an edit that fails while the
@@ -604,6 +672,8 @@ function Chat({
     null,
   );
   const editBackup = useRef<UIMessage[] | null>(null);
+  const [editAttempts, setEditAttempts] = useState<EditAttempt[]>([]);
+  const transcriptRevision = useRef(0);
   const confirm = useConfirm();
   // A branch is a copy in a new chat; the click opens it via the host's
   // navigation. Errors stay on the reply's action row.
@@ -612,6 +682,8 @@ function Chat({
   const nativePush = androidPushBridge() !== undefined;
   const streamScope = useRef(new AbortController());
   const eventsScope = useRef<AbortController | null>(null);
+  const reopenEvents = useRef<((delayMs: number) => void) | null>(null);
+  const [eventsUp, setEventsUp] = useState(true);
   const transport = useMemo<ChatTransport<UIMessage>>(() => {
     const base = new DefaultChatTransport({
       api: "/api/app/chat",
@@ -637,6 +709,7 @@ function Chat({
       }),
     });
     return {
+      resumeStreamIsReplay: base.resumeStreamIsReplay,
       sendMessages: (options) => base.sendMessages(options),
       reconnectToStream: async (options) => {
         if (nativePush && document.visibilityState === "hidden") return null;
@@ -702,8 +775,9 @@ function Chat({
       if (!isAbort && !isError) notifyDone(title ?? "", messageText(message));
       // Durable history is reconciled by the independent turn-end event.
     },
-    onError: () => {
+    onError: (err) => {
       gate.readerEnded();
+      if (isConnectionDrop(err)) reopenEvents.current?.(READER_RETRY_MS);
       // The durable transcript is the truth in every failure mode: a
       // refused request never reached the store (the tail stands
       // there), and a post-commit failure already deleted it — only
@@ -719,11 +793,24 @@ function Chat({
     },
   });
   const reloadTranscript = (mode: "merge" | "replace", fallback?: UIMessage[]) => {
+    const revision = transcriptRevision.current;
+    const read = ++reads.current.issued;
     void getMessages(token, conversationId).then(
       (r) => {
-        setMessages((current) =>
-          mode === "merge" ? mergeTranscript(current, r.messages) : r.messages,
-        );
+        if (revision !== transcriptRevision.current || read < reads.current.applied) return;
+        reads.current.applied = read;
+        setMessages((current) => {
+          const next = reconcileHistory(
+            olderNow.current,
+            current,
+            { messages: r.messages, start: r.start ?? 0, cursor: r.olderCursor ?? null },
+            (id) => storedAsOf.has(id),
+            (id) => mode === "replace" || (storedAsOf.get(id) ?? read) < read,
+          );
+          setOlder(next.older);
+          return next.messages;
+        });
+        markStored(r.messages.map((m) => m.id), read);
         applyRatingSnapshot(r.ratings, r.rateableMessageIds);
         setMarks(r.compactions ?? []);
       },
@@ -733,6 +820,17 @@ function Chat({
     );
   };
   const refreshTranscript = () => reloadTranscript("merge");
+  const unstoredReplies = (rows: UIMessage[]) =>
+    rows.filter((m) => m.role === "assistant" && !storedAsOf.has(m.id)).map((m) => m.id);
+  const settleEarlierReplies = useEffectEvent(() => {
+    if (status !== "streaming" || messages.at(-1)?.role !== "assistant") return;
+    const earlier = unstoredReplies(messages.slice(0, -1));
+    if (earlier.length === 0) return;
+    markStored(earlier);
+    refreshTranscript();
+  });
+  const newestId = messages.at(-1)?.id;
+  useEffect(() => settleEarlierReplies(), [newestId, status]);
   const [pendingItems, setPendingItems] = useState<AppPendingInput[]>([]);
   const [draftRestore, setDraftRestore] = useState<{
     messages: UIMessage["parts"][];
@@ -767,6 +865,7 @@ function Chat({
     setMarks(initialCompactions);
   }, [initialCompactions]);
 
+  const [turnStore] = useState(() => createTurnStore());
   const [resumed, setResumed] = useState(0);
   const onResume = useEffectEvent(() => {
     if (document.visibilityState !== "visible") {
@@ -793,11 +892,28 @@ function Chat({
     if (nativePush && document.visibilityState === "hidden") return;
     const controller = new AbortController();
     eventsScope.current = controller;
-    let retry = 250;
-    let firstState = true;
+    let retry = EVENTS_RETRY_MS;
+    let firstState = resumed === 0;
+    let connected = false;
+    let attempt = new AbortController();
+    let wake = () => {};
+    const onOnline = () => {
+      retry = EVENTS_RETRY_MS;
+      attempt.abort();
+      wake();
+    };
+    const reopen = (delayMs: number) => {
+      if (!connected) return;
+      retry = delayMs;
+      attempt.abort();
+    };
+    window.addEventListener("online", onOnline);
+    reopenEvents.current = reopen;
     const run = async () => {
       while (!controller.signal.aborted) {
-        const attempt = new AbortController();
+        attempt = new AbortController();
+        setEventsUp(false);
+        turnStore.dispatch({ type: "connect" });
         try {
           const response = await fetch(
             `/api/app/conversations/${encodeURIComponent(conversationId.slice(4))}/events`,
@@ -809,13 +925,16 @@ function Chat({
           if (!response.ok || response.body === null) throw new Error(`events failed (${response.status})`);
           const parse = makeSseParser((data) => {
             const event = parseConversationEvent(data);
-            retry = 250;
+            retry = EVENTS_RETRY_MS;
+            connected = true;
+            setEventsUp(true);
             onConversationEvent(event, firstState);
             if (event.type === "state" && firstState) firstState = false;
           });
           const reader = response.body.getReader();
           while (!controller.signal.aborted) {
             const { value, done } = await reader.read();
+            if (controller.signal.aborted) return;
             if (done) break;
             parse(value);
           }
@@ -824,18 +943,24 @@ function Chat({
           if (controller.signal.aborted) return;
           console.warn("conversation events disconnected", err);
         }
-        await new Promise((resolve) => {
+        connected = false;
+        firstState = false;
+        setEventsUp(false);
+        await new Promise<void>((resolve) => {
+          wake = resolve;
           setTimeout(resolve, retry);
         });
-        retry = Math.min(retry * 2, 10_000);
+        retry = Math.min(retry * 2, EVENTS_RETRY_MAX_MS);
       }
     };
     void run();
     return () => {
       controller.abort();
+      window.removeEventListener("online", onOnline);
+      if (reopenEvents.current === reopen) reopenEvents.current = null;
       eventsScope.current = null;
     };
-  }, [token, conversationId, resumed, nativePush]);
+  }, [token, conversationId, resumed, nativePush, turnStore]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   // The outline rail is a pointer/keyboard affordance — phones don't
@@ -854,13 +979,24 @@ function Chat({
   });
   const contentRef = useRef<HTMLDivElement>(null);
   const follow = useTranscriptFollow(scrollRef, contentRef, followAfter);
-  const [turnStore] = useState(() => createTurnStore());
   const turn = useTurnView(turnStore);
   const busy = isBusy(turn);
+  const readerDropped = isConnectionDrop(error);
+  const behind = !eventsUp || (readerDropped && busy);
+  const [showBehind, setShowBehind] = useState(false);
+  useEffect(() => {
+    if (!behind) return;
+    const timer = setTimeout(() => setShowBehind(true), BEHIND_NOTE_MS);
+    return () => {
+      clearTimeout(timer);
+      setShowBehind(false);
+    };
+  }, [behind]);
   const stopCounter = useRef(0);
   useLayoutEffect(() => {
     turnStore.dispatch({ type: "stream", status });
   }, [status, turnStore]);
+  const unconfirmedSend = useRef(false);
   const [sendFailure, setSendFailure] = useState<string | null>(null);
   const resumeFromEvents = () => {
     if (nativePush && document.visibilityState === "hidden") return;
@@ -869,18 +1005,29 @@ function Chat({
         console.error("Couldn't resume stream", err),
       );
   };
+  const reopenForSend = () => {
+    if (needsFreshConnection(turnStore.get())) reopenEvents.current?.(EVENTS_RETRY_MS);
+  };
   const live = useLiveStoreOrNull();
   const onConversationEvent = useEffectEvent(
     (event: AppConversationEvent, firstState: boolean) => {
       const activeReader = gate.readerAttached;
       if (event.type === "state") {
+        const sendsBefore = turnStore.get().sends.length;
         turnStore.dispatch({
           type: "server-state",
           live: event.live,
           ...(event.live ? { elapsedMs: event.elapsedMs } : {}),
           messages: displayed,
         });
-        if (!firstState) refreshTranscript();
+        if (!event.live) markStored(unstoredReplies(messages));
+        const sendSettled = !event.live && turnStore.get().sends.length < sendsBefore;
+        if (!firstState || sendSettled || unconfirmedSend.current) {
+          unconfirmedSend.current = false;
+          refreshTranscript();
+          refreshPending();
+        }
+        reopenForSend();
         if (event.live && !activeReader) resumeFromEvents();
       } else if (event.type === "turn-start") {
         turnStore.dispatch({
@@ -892,11 +1039,14 @@ function Chat({
       } else if (event.type === "turn-end") {
         turnStore.dispatch({ type: "turn-end", messages: displayed });
         follow.endTurn();
+        markStored(unstoredReplies(messages));
         refreshTranscript();
         refreshPending();
         if (live !== null && live.status() !== "live") void live.refresh("conversations");
       } else if (event.type === "rewound") {
-        setMessages((current) => rewindTranscript(current, event));
+        transcriptRevision.current++;
+        if (event.messageId === event.replacedBy || !editAttempts.some(attempt => attempt.id === event.replacedBy))
+          setMessages((current) => rewindTranscript(current, event));
         refreshTranscript();
       } else if (event.type === "history") {
         refreshTranscript();
@@ -921,6 +1071,35 @@ function Chat({
     [gate],
   );
 
+  const warnUnconfirmed = useEffectEvent(() => {
+    unconfirmedSend.current = true;
+    setSendFailure(DELIVERY_UNCONFIRMED);
+    refreshTranscript();
+    refreshPending();
+  });
+  useLayoutEffect(() => {
+    const warn = () => warnUnconfirmed();
+    if (deliveryWarnings.get(conversationId) === null) warn();
+    deliveryWarnings.set(conversationId, warn);
+    return () => {
+      if (deliveryWarnings.get(conversationId) === warn) deliveryWarnings.delete(conversationId);
+    };
+  }, [conversationId]);
+
+  const sendCounter = useRef(0);
+  const trackSend = async <T,>(post: Promise<T>): Promise<T> => {
+    const sendId = ++sendCounter.current;
+    turnStore.dispatch({ type: "send", sendId });
+    try {
+      const result = await post;
+      turnStore.dispatch({ type: "send-accepted", sendId });
+      reopenForSend();
+      return result;
+    } catch (err) {
+      turnStore.dispatch({ type: "send-failed", sendId });
+      throw err;
+    }
+  };
   const postChat = async (
     body: Record<string, unknown>,
     routeRolling = false,
@@ -978,9 +1157,8 @@ function Chat({
     } else {
       setMessages((current) => [...current, optimistic]);
     }
-    turnStore.dispatch({ type: "send" });
     try {
-      const result = await postChat({ message: optimistic, whenBusy }, rolling, optimistic.id);
+      const result = await trackSend(postChat({ message: optimistic, whenBusy }, rolling, optimistic.id));
       const pendingId = result.pendingId;
       if (typeof pendingId === "string") {
         setMessages((current) => current.filter((item) => item.id !== optimistic.id));
@@ -988,13 +1166,18 @@ function Chat({
           current.map((item) => (item.id === optimisticPendingId ? { ...item, id: pendingId } : item)),
         );
         refreshPending();
+      } else if (!("conversationId" in result) || result.conversationId === conversationId) {
+        markStored([optimistic.id]);
       }
       return true;
     } catch (err) {
       setMessages((current) => current.filter((item) => item.id !== optimistic.id));
       setPendingItems((current) => current.filter((item) => item.id !== optimisticPendingId));
-      turnStore.dispatch({ type: "send-failed" });
-      setSendFailure(err instanceof Error ? err.message : "send failed");
+      if (isConnectionDrop(err)) {
+        const warn = deliveryWarnings.get(conversationId);
+        if (warn) warn();
+        else deliveryWarnings.set(conversationId, null);
+      } else setSendFailure(sendFailureText(err, "send failed"));
       return false;
     }
   };
@@ -1058,28 +1241,15 @@ function Chat({
   const { stick } = follow;
   useLayoutEffect(stick, [stick, messages, busy]);
 
-  // A seed arrives once (empty-state send → conversation created → this view mounts).
-  const seeded = useRef(false);
+  const [firstSend] = useState(seed);
   const followStarted = useRef(false);
-  const submitSeed = useEffectEvent((parts: UIMessage["parts"]) => submit({ parts }));
-  useEffect(() => {
-    if (seeded.current || seed === null || seed.length === 0) return;
-    seeded.current = true;
-    onSeeded();
-    void submitSeed(seed).catch((err: unknown) => console.error("Couldn't submit seeded message", err));
-  }, [seed, onSeeded]);
   useEffect(() => {
     if (followAfter === undefined || followStarted.current) return;
     followStarted.current = true;
     onFollowStarted?.();
   }, [followAfter, onFollowStarted]);
 
-  // The rendered transcript: paged-in durable prefix, then the live
-  // window (newest durable page plus any optimistic tail). Fold-mark
-  // indexes are transcript-absolute — subtracting loadedStart maps
-  // them onto displayed; marks deeper than the loaded range hold
-  // until their page arrives.
-  const displayed = useMemo(() => [...older, ...messages], [older, messages]);
+  const displayed = useMemo(() => [...older.messages, ...messages], [older, messages]);
   const lastMessage = displayed.at(-1);
   const recordedFailure = lastMessage?.role === "system" ? unlandedMeta(lastMessage)?.failure : undefined;
   const placedMedia = useMemo(() => placeSentMedia(displayed), [displayed]);
@@ -1096,7 +1266,7 @@ function Chat({
     ? lastAssistantId
     : undefined;
   const idleWithReply =
-    !turn.eventsLive && !turn.submitPending && displayed.at(-1)?.role === "assistant";
+    !turn.eventsLive && turn.sends.length === 0 && displayed.at(-1)?.role === "assistant";
   useEffect(() => {
     if (idleWithReply) follow.endTurn();
   }, [idleWithReply, follow]);
@@ -1105,11 +1275,11 @@ function Chat({
       marks
         .map((mark) => ({
           ...mark,
-          afterIndex: mark.afterIndex - loadedStart,
-          firstKeptIndex: mark.firstKeptIndex - loadedStart,
+          afterIndex: mark.afterIndex - older.start,
+          firstKeptIndex: mark.firstKeptIndex - older.start,
         }))
         .filter((mark) => mark.afterIndex >= -1),
-    [marks, loadedStart],
+    [marks, older.start],
   );
   // Fold marks interleave by display index — the pill sits where the
   // fold ran, after the last message that existed then; afterIndex -1
@@ -1151,6 +1321,25 @@ function Chat({
     });
   };
   const cancelEdit = () => setEditing(null);
+  const settleEditAttempts = useEffectEvent(() => {
+    const landed = editAttempts.findLast((attempt) => messages.some((m) => m.id === attempt.id));
+    if (landed !== undefined) {
+      setEditAttempts([]);
+      setSendFailure(null);
+      setMessages((current) => current.filter((m) => !landed.replaces.has(m.id)));
+      if (editing !== null && landed.replaces.has(editing.id))
+        setEditing(sameDraft(editing.draft, landed.draft) ? null : { ...editing, id: landed.id });
+      refreshTranscript();
+      return;
+    }
+    if (editing === null || displayed.some((m) => m.id === editing.id)) return;
+    setEditAttempts([]);
+    setEditing(null);
+    mergeDraftRestore(draftToParts(editing.draft), []);
+  });
+  useEffect(() => {
+    if (editAttempts.length > 0) settleEditAttempts();
+  }, [messages, editAttempts]);
   const saveEdit = async (m: UIMessage) => {
     if (busy || editing === null || editing.id !== m.id) return;
     const index = messages.findIndex((x) => x.id === m.id);
@@ -1176,6 +1365,7 @@ function Chat({
     editBackup.current = messages;
     setEditing(null);
     setLiveCtx(null);
+    setSendFailure(null);
     setMessages(messages.slice(0, index));
     const optimistic: UIMessage = {
       id: crypto.randomUUID(),
@@ -1184,13 +1374,28 @@ function Chat({
     };
     follow.followReply(optimistic.id);
     setMessages([...messages.slice(0, index), optimistic]);
-    turnStore.dispatch({ type: "send" });
-    void postChat({ message: optimistic, editMessageId: m.id }).catch((err: unknown) => {
-      editBackup.current = null;
-      reloadTranscript("replace", messages);
-      turnStore.dispatch({ type: "send-failed" });
-      setSendFailure(err instanceof Error ? err.message : "edit failed");
-    });
+    transcriptRevision.current++;
+    void trackSend(postChat({ message: optimistic, editMessageId: m.id })).then(
+      () => {
+        markStored([optimistic.id]);
+        setEditAttempts([]);
+      },
+      (err: unknown) => {
+        editBackup.current = null;
+        setMessages(messages);
+        setEditing(editing);
+        setEditAttempts((attempts) => [
+          ...attempts,
+          {
+            id: optimistic.id,
+            draft: editing.draft,
+            replaces: new Set(messages.slice(index).map((row) => row.id)),
+          },
+        ]);
+        reloadTranscript("replace");
+        setSendFailure(sendFailureText(err, "edit failed"));
+      },
+    );
   };
   const branch = (m: UIMessage) => {
     if (busy || branchPending !== null) return;
@@ -1258,7 +1463,7 @@ function Chat({
         <div className="transcript" ref={scrollRef}>
           <div className="transcript-inner" ref={contentRef}>
             {displayed.length === 0 && <p className="empty">Say something.</p>}
-            {olderCursor !== null && (
+            {older.cursor !== null && (
               <button
                 type="button"
                 className="load-older"
@@ -1336,7 +1541,7 @@ function Chat({
                           message={m}
                           disabled={busy}
                           onEdit={
-                            i >= older.length ? () => beginEdit(m) : undefined
+                            i >= older.messages.length ? () => beginEdit(m) : undefined
                           }
                         />
                       </>
@@ -1468,11 +1673,9 @@ function Chat({
                         // oxlint-disable-next-line typescript/no-non-null-assertion -- lastUserIndex is a found index (checked >= 0 just above), so it is in bounds
                         follow.followReply(messages[lastUserIndex]!.id);
                         setMessages(messages.slice(0, lastUserIndex + 1));
-                        turnStore.dispatch({ type: "send" });
-                        void postChat({ retry: true }).catch((err: unknown) => {
+                        void trackSend(postChat({ retry: true })).catch((err: unknown) => {
                           refreshTranscript();
-                          turnStore.dispatch({ type: "send-failed" });
-                          setSendFailure(err instanceof Error ? err.message : "retry failed");
+                          setSendFailure(sendFailureText(err, "retry failed"));
                         });
                       }}
                       token={token}
@@ -1527,11 +1730,11 @@ function Chat({
                 {notSentItems.map(pendingRow)}
               </section>
             )}
-          {error !== undefined && recordedFailure !== error.message.slice(0, 400) && (
+          {error !== undefined && !readerDropped && recordedFailure !== error.message.slice(0, 400) && (
             <div className="error" role="alert">{error.message}</div>
           )}
-          {sendFailure !== null && (
-            <div className="error" role="alert">{sendFailure}</div>
+          {(sendFailure !== null || firstSendUnconfirmed) && (
+            <div className="error" role="alert">{sendFailure ?? DELIVERY_UNCONFIRMED}</div>
           )}
           </div>
           {follow.below && (
@@ -1553,6 +1756,11 @@ function Chat({
             setQuote((q) => ({ text, speaker, messageId, n: q.n + 1 }))
           }
         />
+        {showBehind && (
+          <p className="chat-behind" role="status">
+            Reconnecting. This chat may be behind.
+          </p>
+        )}
         {turn.stopError !== null && (
           <div className="error" role="alert">
             Stop request failed — the turn keeps running server-side:{" "}
@@ -1579,6 +1787,8 @@ function Chat({
             return true;
           }}
           quote={quote}
+          seed={seed}
+          onSeeded={onSeeded}
           draftRestore={draftRestore}
           onDraftRestored={() => {
             const ids = draftRestore?.ids ?? [];
@@ -1596,7 +1806,7 @@ function Chat({
           focusSignal={focusSignal ?? 0}
           rollDisabled={displayed.length === 0 || rollDisabled === true}
           onSend={(parts, whenBusy) => {
-            askNotifyPermission();
+            if (parts !== firstSend) askNotifyPermission();
             return submit({ parts }, whenBusy);
           }}
           onStop={() => {

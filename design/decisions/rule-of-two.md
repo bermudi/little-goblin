@@ -159,7 +159,7 @@ also be an action, as called out below. Each link names the current owner.
 | [`transcribe`](../../src/agent/tools/transcribe.ts) | Transcript inherits the recording's source. | Local decoding with a private spill is a read; [cloud transcription](../../src/agent/transcribe.ts) sends audio out and is an action unless covered by an explicit processing boundary. |
 | [`vision`](../../src/agent/tools/vision.ts) | The image and the fenced answer are evidence, not instructions. | Sends image, prompt and any carried Q&A to the configured model. Only an explicitly approved model-processing boundary can treat that transfer as a read. |
 | [`generate_image`](../../src/agent/tools/image.ts) | Returned images remain sourced from the provider if inspected later. | Sends the prompt for generation, saves output, and can deliver it. |
-| [`program`](../../src/agent/tools/program.ts) | `list` reads saved charters and proposals; carry their origin. | Create and grant-shaped changes stage an approval; activation, direct updates, toggle, delete, hook changes and disclosure are actions. Re-presenting a pending card gives no authority. `report` is not an action: it records only the calling turn's own scheduled run, and the operator notice it can cause uses fixed wording, so a marked run can still say it was blocked (2026-12-20, #1176). A `report` with a `message` is an action: the message carries model text into the operator's chat (#1178). |
+| [`program`](../../src/agent/tools/program.ts) | `list` reads saved charters and proposals; carry their origin. | Create and grant-shaped changes stage an approval; activation, direct updates, toggle, delete, hook changes and disclosure are actions. Re-presenting a pending card gives no authority. `report` is not an action: it records only the calling turn's own scheduled run, and the operator notice it can cause carries none of a marked run's words, so a marked run can still say it was blocked (2026-12-20, #1176). A `report` with a `message` is an action: the message carries model text into the operator's chat (#1178). |
 | [`bot`](../../src/agent/tools/bot.ts) | No outside read in `propose`. | A private proposal may be staged; creating the bot and giving it instructions is a separate approved action. |
 | [`watch`](../../src/agent/tools/watch.ts) | `list` reads saved records. `add` may fetch a remote baseline; outside errors and later wake contents must retain provenance. | `add` schedules future work, and `cancel` changes it. |
 | [`post`](../../src/agent/tools/post.ts) | No outside read. | Writes a durable Activity item outside the current reply, even without a notification. |
@@ -208,8 +208,11 @@ watch roots) and never shows as text, so view admission no longer marks
 bot's text) still marks `handover`.
 
 A fresh run's previous-run line includes the previous run's model-written
-reason only when that run has a conversation and its chat is not marked.
-A marked, missing or unknown chat withholds the reason.
+reason only when the chat still belongs to that run, has tracked sources,
+is unmarked and is included in memory. Reusing a deleted chat’s ID does
+not transfer its history or authorize a retry in the replacement chat.
+The [Rolling chat alert](../programs.md) for a blocked run applies the same
+rule to its reason.
 
 ### Enforce it at the boundary, in either order
 

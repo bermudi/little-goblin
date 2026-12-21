@@ -45,3 +45,24 @@ test("a search ref cannot read a new account with the same UIDVALIDITY and UID",
 	expect(reads).toBe(1);
 	expect(await read(await search())).toMatchObject({ text: expect.stringContaining("mail for new@example.test") });
 });
+
+test("draft passes replaces with this chat's address", async () => {
+	const seen: unknown[] = [];
+	const tool = mailboxTool({
+		reader: () => ({ id: mailboxHash("a"), address: "a@example.test", async open() { throw new Error("unexpected open"); } }),
+		conversationId: "app/mail-test",
+		async addWatch() { throw new Error("unexpected watch"); },
+		async requestDraft(input, address) {
+			seen.push([input, address]);
+			return { queued: 8, status: "awaiting operator approval" };
+		},
+	});
+	const draft = { action: "draft" as const, to: ["b@example.test"], body: "Hello" };
+	await tool.execute({ ...draft, replaces: 7 }, { toolCallId: "draft" });
+	expect(seen).toEqual([[
+		{ mailbox: true, to: draft.to, subject: "", body: "Hello", replaces: 7 },
+		{ target: "app/mail-test" },
+	]]);
+	expect(await tool.execute({ ...draft, replaces: 0 }, { toolCallId: "bad" })).toEqual({ error: "invalid mailbox arguments" });
+	expect(seen).toHaveLength(1);
+});

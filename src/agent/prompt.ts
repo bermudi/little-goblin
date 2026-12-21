@@ -401,6 +401,20 @@ export function buildSystemPrompt(
 		...(commands.length > 0
 			? [`- Goblin commands, run through bash as \`goblin <name>\`: ${commands.join(", ")}.`]
 			: []),
+		...(tools.includes("bash")
+			? [
+					`- When asked whether you can reach a service, account or app, answer from`,
+					`  what is set up: your tools and commands above, the skills below, and`,
+					`  your MCP servers. If no tool, command or skill covers it, run this in`,
+					`  bash, with the service's name, before you say no:`,
+					`  \`${JSON.stringify(paths.mcpShim())} servers <service>\`. It lists every`,
+					`  MCP server and checks up to three matches. Do not search the disk or`,
+					`  guess program names. Set up is not the same as working: say you have`,
+					`  access only after a read-only check passed. A server connection alone does`,
+					`  not verify the account. Say which it is: working,`,
+					`  set up but failing and why, set up but not checked, or not set up.`,
+				]
+			: []),
 		...(has("agent")
 			? [
 					`- Context: your context window is finite and every step re-sends all of it, so what you read stays costly for the rest of the conversation. A [context: …] note tells you the fill at the start of each turn, and on every step once it is past half.`,
@@ -409,8 +423,8 @@ export function buildSystemPrompt(
 			: []),
 		...(has("program")
 			? [
-					`- ${ref("program")} manages standing orders — charters on a cron, replies`,
-					`  landing in this chat; create one only when explicitly asked.`,
+					`- ${ref("program")} manages standing orders — create one only when explicitly asked.`,
+					`  Fresh runs report problems and explicit messages to Rolling. Chat runs reply in their own chat.`,
 				]
 			: []),
 		...(has("mail")

@@ -456,6 +456,7 @@ async function boot() {
 		reader: mailPoller,
 		smtpSender,
 		lanes: mailLanes,
+		appRollDestination: store.appRollDestination,
 	});
 
 	// The shared program grant owner — the durable decision path is one
@@ -542,7 +543,7 @@ async function boot() {
 		let changed: string | undefined;
 		flushProgramAlerts(store.db, text => {
 			changed = appendRollingNotice(text);
-		});
+		}, configRef.current.publicUrl || undefined);
 		if (changed !== undefined) runtime.emitConversationHistory(changed);
 	};
 	const mailboxWatcher = startMailboxWatcher({

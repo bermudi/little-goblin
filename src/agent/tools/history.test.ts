@@ -9,6 +9,14 @@ import { tmpDb } from "../../testkit.ts";
 import { fenceUntrusted } from "./web.ts";
 import { openSources } from "../../sources.ts";
 import { fenceTools } from "../../turn/tool-fence.ts";
+import { configSchema } from "../../config-schema.ts";
+
+const rollConfig = configSchema.parse({
+	providers: { claude: { kind: "claude-code", auth: "claude-code" } },
+	model: "claude/claude-sonnet-4-5",
+	operators: [],
+	telegram: { enabled: false },
+});
 
 const exec = (t: ReturnType<typeof historySearchTool>, input: unknown) =>
 	// the tool's execute is the boundary under test
@@ -121,7 +129,10 @@ describe("history_search tool", () => {
 			expect(await exec(tool, search)).toContain("workshop unrelated");
 
 			expect(store.bots.convertSideChat(chat.id, "Workshop", 0, () => false).kind).toBe("converted");
-			const result = await exec(tool, search);
+			const bot = store.bots.membership(chat.id);
+			if (bot === null) throw new Error("the converted chat has no bot");
+			const next = store.rollBotMain(bot.botId, rollConfig);
+			const result = await exec(historySearchTool(deps(store, false, next.id)), search);
 			expect(result).toContain("workshop supplies");
 			expect(result).not.toContain("workshop unrelated");
 			expect(await exec(tool, { action: "context", conversation: loose.id, seq: 1 })).toEqual({

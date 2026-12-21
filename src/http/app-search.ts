@@ -23,7 +23,7 @@ export async function handleSearchRoute(
 	const limitParam = Number(url.searchParams.get("limit") ?? "");
 	const limit =
 		Number.isFinite(limitParam) && limitParam >= 1 ? Math.min(25, Math.floor(limitParam)) : 10;
-	const hits = deps.store.searchHistory(q.data, limit, "app/%");
+	const hits = deps.store.searchHistory(q.data, limit, { channelPrefix: "app/%" });
 	log.debug("app history search", { q: q.data, hits: hits.length });
 	const body: AppSearchResponse = { hits };
 	return Response.json(body, { headers: NO_STORE });

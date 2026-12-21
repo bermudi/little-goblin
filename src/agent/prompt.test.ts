@@ -46,6 +46,19 @@ const conv: Conversation = {
 const tools = ["read_file", "write_file", "edit_file", "bash", "program", "send_file"];
 
 describe("buildSystemPrompt", () => {
+	test("names the live server listing for access questions, never the servers", () => {
+		const home = useHome("goblin-prompt-access-");
+		process.env.GOBLIN_HOME = home;
+		mkdirSync(paths.workspace(), { recursive: true });
+		writeFileSync(paths.mcporter(), '{"mcpServers": {}, "imports": []}');
+		const before = buildSystemPrompt(conv, tools);
+		expect(before.text).toContain(`\`${JSON.stringify(paths.mcpShim())} servers <service>\``);
+		writeFileSync(paths.mcporter(), '{"mcpServers": {"wa-bridge": {"command": "wa"}}, "imports": []}');
+		expect(buildSystemPrompt(conv, tools)).toEqual(before);
+		expect(buildSystemPrompt(conv, ["search"]).text).not.toContain(paths.mcpShim());
+		expect(buildSystemPrompt({ ...conv, persona: "guest" }, tools).text).not.toContain(paths.mcpShim());
+	});
+
 	test("trusted prompt hashes admit a clean chat, but changed USER.md marks a new chat", () => {
 		const home = useHome("goblin-prompt-admission-");
 		process.env.GOBLIN_HOME = home;
@@ -308,6 +321,8 @@ describe("buildSystemPrompt", () => {
 					"Tools: read_file, write_file, edit_file, bash, speak, program, send_file.",
 				);
 				expect(full.text).toContain("create one only when");
+				expect(full.text).toContain("Fresh runs report problems and explicit messages to Rolling.");
+				expect(full.text).not.toContain("landing in this chat");
 
 				const bare = buildSystemPrompt(conv, ["read_file", "bash"]);
 				expect(bare.text).toContain("Tools: read_file, bash.");

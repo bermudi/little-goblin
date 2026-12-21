@@ -324,6 +324,55 @@ query-generation model initially — with
 explicit time/search/output bounds and source references; a validated
 memory-search tool exposes deeper searches.
 
+**Automatic recall relevance trial (2026-12-20).** A vague follow-up
+such as “any updates?” can match an unrelated request for updates. The
+same semantic score can also identify a useful answer to a direct
+question. Raising the global floor loses some of those answers. Adding
+the title on every turn retrieved more off-topic facts in a synthetic
+trial and can expose text derived from an excluded chat.
+
+`memory.recallRelevance` defaults to `observe`. The existing recall log
+records whether a query would be skipped and how many candidates would
+remain before the findings cap. It adds no query or fact text. The
+request, saved evidence and model input stay unchanged. Use `off` to
+disable the trial or `filter` to apply it to new automatic recalls.
+
+In filter mode a message made entirely of generic English or Spanish
+words skips the request and adds no evidence block. Otherwise retain
+facts within 0.10 of the highest semantic score, in service order.
+Unscored facts that passed the configured floors stay eligible. The
+margin cannot reject an isolated bad match. Short meaningful phrases
+can also be misclassified. Evaluate skips and lost useful facts before
+enabling filtering broadly. Explicit memory search, reflection, history
+search and persisted blocks are unchanged.
+
+Run `bun --no-install --no-env-file scripts/recall-policy-eval.ts` for the
+development cases and add `--sample mobile` for the second sample. These synthetic
+checks measure only the decision to search. The initial mobile trial kept
+all 40 named or personal queries but skipped only 12 of 40 vague messages.
+
+**Do not grow the word list (2026-12-20).** A third sample
+(`--sample holdout`) was committed before tuning. A candidate with about
+50 more words, about 35 phrase patterns and Spanish verb forms, tuned on the
+first two samples, raised their skip rates from 77 to 130 of 132 and from
+12 to 40 of 40. On the third sample it moved only from 16 to 18 of 70,
+both Spanish. It memorised its examples, so it was rejected. The author
+of that sample also wrote the candidate and left out words remembered
+from it, so the exact gain is uncertain. The low rate is the safe
+failure: an unskipped vague message still searches and may add off-topic
+facts, as before, but no wanted recall is lost.
+
+One narrow fix was kept. English questions such as “what have I got on
+today?” use only generic words but ask about the operator, so a question
+word followed by a helper verb and “I” now always searches. That moved
+wrong skips on the third sample from 1 to 0 of 72 and changed no other
+result. The case was written by the same author, so this is a regression
+check, not a blind estimate. A follow-up check found that “what works for me?” and
+“¿qué me funciona?” were both skipped. Personal questions with these
+forms now search as well. All three samples are now known. Judge the next change on
+fresh examples, preferably from another author, and try a different kind
+of signal instead of more words.
+
 **On-demand reflection is approved:** cross-session investigation by
 the configured service — a bounded specialist, not a replacement turn
 loop (Goblin owns the final answer; automatic injection continues to

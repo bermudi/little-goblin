@@ -259,7 +259,7 @@ export function unsentRemainder(current: Draft, sent: Draft): Draft {
 				continue;
 			}
 			if (last && c.text.startsWith(s.text)) {
-				tail = c.text.slice(s.text.length);
+				tail = c.text.slice(s.text.length).replace(/^\n\n/, "");
 				consumed = i + 1;
 				continue;
 			}

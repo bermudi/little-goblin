@@ -69,14 +69,14 @@ export function cronWords(cron: string): string | null {
 }
 
 /** Short zone label ("CST") for an IANA name; falls back to the name itself. */
-export function tzAbbrev(timeZone: string): string {
+export function tzAbbrev(timeZone: string, at?: Date): string {
 	try {
 		const part = new Intl.DateTimeFormat("en-US", {
 			hour: "2-digit",
 			timeZone,
 			timeZoneName: "short",
 		})
-			.formatToParts()
+			.formatToParts(at)
 			.find((p) => p.type === "timeZoneName");
 		return part?.value ?? timeZone;
 	} catch {

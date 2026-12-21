@@ -14,6 +14,55 @@ export interface HistorySearchDeps {
 	historyTrusted?(conversationId: string, seq: number): boolean;
 }
 
+const INTERROGATIVES = new Set((
+	"what which who whom whose when where why how " +
+	"que cual cuales quien quienes cuando donde como cuanto cuanta cuantos cuantas"
+).split(" "));
+const AUXILIARIES = new Set("do does did have has had are is was were should".split(" "));
+const SUBJECTS = new Set("i we you they he she it".split(" "));
+const OPENER_WINDOW = 4;
+const FRAMING_WORDS = 2;
+const RESTATED_SHARE = 2 / 3;
+const REMEMBERED_TEXTS = 64;
+
+const wordsOf = (text: string): string[] =>
+	text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+function questionStart(words: readonly string[]): number {
+	return words.slice(0, OPENER_WINDOW).findIndex((word, i) =>
+		INTERROGATIVES.has(word) || (AUXILIARIES.has(word) && SUBJECTS.has(words[i + 1] ?? "")));
+}
+
+export function restatementOf(query: string): (text: string) => boolean {
+	const queryWords = wordsOf(query);
+	const asked = new Set(queryWords);
+	const queryAsks = /[?？؟]/.test(query) || questionStart(queryWords) !== -1;
+	const restates = (text: string): boolean => {
+		const words = wordsOf(text);
+		if (words.length === 0) return false;
+		if (queryAsks && words.join(" ") === queryWords.join(" ")) return true;
+		const mark = text.search(/[?？؟]/);
+		const start = questionStart(words);
+		if (mark === -1 && start === -1) return false;
+		const answerSpace = mark === -1 ? words.slice(start) : wordsOf(text.slice(mark + 1));
+		if (answerSpace.some((word) => !asked.has(word))) return false;
+		const said = new Set(words);
+		const added = [...said].filter((word) => !asked.has(word));
+		if (added.length === 0) return true;
+		if (added.length > FRAMING_WORDS || added.some((word) => /\p{N}/u.test(word))) return false;
+		return (said.size - added.length) / (asked.size + added.length) >= RESTATED_SHARE;
+	};
+	const remembered = new Map<string, boolean>();
+	return (text) => {
+		const known = remembered.get(text);
+		if (known !== undefined) return known;
+		if (remembered.size >= REMEMBERED_TEXTS) remembered.clear();
+		const verdict = restates(text);
+		remembered.set(text, verdict);
+		return verdict;
+	};
+}
+
 export function excerpt(text: string, query: string, budget = 360): string {
 	const flat = text.replace(/\s+/g, " ").trim();
 	if (flat.length <= budget) return flat;
@@ -21,12 +70,15 @@ export function excerpt(text: string, query: string, budget = 360): string {
 	const terms = query
 		.toLowerCase()
 		.split(/\s+/)
-		.map((t) => t.replace(/"/g, ""))
+		.map((t) => t.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""))
 		.filter((t) => t !== "");
 	let at = -1;
+	let anchor = 0;
 	for (const t of terms) {
 		const i = lower.indexOf(t);
-		if (i !== -1 && (at === -1 || i < at)) at = i;
+		if (i === -1 || t.length < anchor || (t.length === anchor && i >= at)) continue;
+		at = i;
+		anchor = t.length;
 	}
 	if (at === -1) return `${flat.slice(0, budget).trimEnd()}…`;
 	const start = Math.max(0, at - Math.floor(budget / 3));
@@ -111,12 +163,28 @@ export const historySearchTool = (deps: HistorySearchDeps) =>
 			switch (input.action) {
 				case "search": {
 					const started = Date.now();
-					const hits = botId === null
-						? deps.store.searchHistory(input.query, input.limit ?? 8)
-						: deps.store.searchHistory(input.query, input.limit ?? 8, undefined, botId);
+					const limit = input.limit ?? 8;
+					const restates = restatementOf(input.query);
+					const demote = (h: { role: string; text: string }) => h.role === "user" && restates(h.text);
+					const search = (match: "all" | "any") => {
+						const hits = deps.store.searchHistory(input.query, limit, {
+							match,
+							viewedBy: deps.conversationId,
+							demote,
+							...(botId === null ? {} : { botId }),
+						});
+						return { hits, answers: hits.filter((h) => !demote(h)).length };
+					};
+					const exact = search("all");
+					const related = exact.answers > 0 ? null : search("any");
+					const partial = related !== null && (related.answers > 0 || exact.hits.length === 0) && related.hits.length > 0;
+					const { hits, answers } = partial ? related : exact;
+					const repeats = Math.max(exact.hits.length - exact.answers, hits.length - answers);
 					log.info("history searched", {
 						query: input.query,
 						results: hits.length,
+						match: partial ? "any" : "all",
+						repeats,
 						ms: Date.now() - started,
 					});
 					if (hits.length === 0) {
@@ -134,7 +202,10 @@ export const historySearchTool = (deps: HistorySearchDeps) =>
 						});
 					}
 					const lines = hits.map((h, i) => hitLine(i, h, input.query)).join("\n");
-					return `${lines}\n\nPage context around a hit with action="context", its conversation id, and its seq.`;
+					const note = !partial ? "" : repeats > 0
+						? "Earlier messages ask the same question. Related messages that may contain the answer come first:\n"
+						: "No message has every word of the query. These share some of its words, best match first, and may be about something else:\n";
+					return `${note}${lines}\n\nPage context around a hit with action="context", its conversation id, and its seq.`;
 				}
 				case "context": {
 					if (botId !== null && !own && deps.botIdFor(input.conversation) !== botId) {

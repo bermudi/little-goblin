@@ -17,6 +17,7 @@ const schema = z.strictObject({
 	cc: z.array(z.email().max(320)).max(10).optional(),
 	subject: z.string().max(500).regex(/^[^\r\n\0]*$/).optional(),
 	body: z.string().min(1).max(200_000).optional(),
+	replaces: z.number().int().positive().optional(),
 });
 
 export interface MailboxToolDeps {
@@ -30,7 +31,7 @@ export interface MailboxToolDeps {
 
 export function mailboxTool(deps: MailboxToolDeps) {
 	return defineTool({
-		description: "Use Goblin's dedicated address, not Gmail. search: {filter?: {from?, subject?}, limit?} returns newest inbox headers. read: {id} opens the inline text and headers of an inbox message; use the exact id from search. watch: {filter?: {from?, subject?}, reason} wakes this app chat once when new matching mail arrives; list or cancel it with watch. From and subject filters match substrings; both must match if given. draft: {to, cc?, subject?, body} stages a plain-text message from Goblin's address. Only the operator can send by tapping Send on the app card. Never say a draft was sent.",
+		description: "Use Goblin's dedicated address, not Gmail. search: {filter?: {from?, subject?}, limit?} returns newest inbox headers. read: {id} opens the inline text and headers of an inbox message; use the exact id from search. watch: {filter?: {from?, subject?}, reason} wakes this app chat once when new matching mail arrives; list or cancel it with watch. From and subject filters match substrings; both must match if given. draft: {to, cc?, subject?, body, replaces?} stages a plain-text message from Goblin's address. To change a draft that is still waiting, pass its number in replaces: the old draft is cancelled and the new one waits for approval. Use the exact number from the earlier result; never guess it. Only the operator can send by tapping Send on the app card. Never say a draft was sent.",
 		input: schema,
 		async execute(raw, { abortSignal }) {
 			const args = schema.safeParse(raw);
@@ -46,6 +47,7 @@ export function mailboxTool(deps: MailboxToolDeps) {
 					...(input.cc === undefined ? {} : { cc: input.cc }),
 					subject: input.subject ?? "",
 					body: input.body,
+					...(input.replaces === undefined ? {} : { replaces: input.replaces }),
 				}, { target: deps.conversationId });
 			}
 			if (input.action === "watch") {

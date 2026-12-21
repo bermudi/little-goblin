@@ -119,6 +119,19 @@ not a native tool. MCP stays out, with its return conditions on record
   `scripts/mcp` reads the local snapshot: no Pass/network fallback;
   missing or locked snapshots fail loud; no auto-unlock assumed for the
   persistent wallet. See [Auth](auth.md#proton-pass-2026-09-26).
+- **What is set up is answerable without keys** (2026-12-20). `mcp list`
+  connects to every server and needs the key snapshot, so it hung for 30 s
+  on one dead server and said nothing while the keys were locked. Asked "do
+  you have access to my WhatsApp?", `claude-haiku-5-5` denied a configured
+  server in 3 of 6 runs after it searched the workspace. `mcp servers`
+  prints names and descriptions from the config alone. `mcp servers <word>`
+  then connects to the matching servers, and the system prompt names that
+  form: under the [Rule of Two](decisions/rule-of-two.md) a chat's first
+  `bash` result blocks its next `bash` call, so one call must list and
+  check. The listing never prints URLs, commands or environment values:
+  they can hold keys. The names stay out of the prompt on purpose. A frozen
+  list goes stale inside a chat, and prompt text from `mcporter.json` would
+  need operator review or would mark every new chat as untrusted.
 - **Known limits, accepted**: MCP 2.0 elicitation (a server pausing a
   call to ask) is declined from a non-TTY; sampling and server
   notifications aren't bridged; a spawn per call without the daemon. A

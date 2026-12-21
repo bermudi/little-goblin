@@ -6,8 +6,8 @@
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
-import { loadComposerDraft, loadStagedPins, moveComposerDraft, saveComposerDraft, saveStagedPins } from "./composerDraft.ts";
-import { emptyDraft, textDraft, unsentRemainder, type Draft } from "./chat/draft.ts";
+import { loadComposerDraft, loadStagedPins, mergeComposerDraft, moveComposerDraft, saveComposerDraft, saveStagedPins } from "./composerDraft.ts";
+import { draftText, emptyDraft, textDraft, unsentRemainder, type Draft } from "./chat/draft.ts";
 
 const win = new Window();
 const storage = win.localStorage;
@@ -124,6 +124,27 @@ describe("composerDraft", () => {
 		saveComposerDraft("a", textDraft("typed text"));
 		storage.setItem("goblin.composer-draft.v1:b", "{not json");
 		expect(moveComposerDraft("a", "b")).toBe(false);
+		expect(loadComposerDraft("a")).toEqual(textDraft("typed text"));
+		expect(storage.getItem("goblin.composer-draft.v1:b")).toBe("{not json");
+	});
+
+	test("mergeComposerDraft keeps both drafts and never doubles an identical one", () => {
+		saveComposerDraft("a", textDraft("first"));
+		saveComposerDraft("b", textDraft("newer"));
+		mergeComposerDraft("a", "b");
+		expect(draftText(loadComposerDraft("b") ?? emptyDraft())).toBe("first\n\nnewer");
+		expect(loadComposerDraft("a")).toBeNull();
+		saveComposerDraft("a", textDraft("first\n\nnewer"));
+		saveComposerDraft("b", textDraft("first\n\nnewer"));
+		mergeComposerDraft("a", "b");
+		expect(loadComposerDraft("b")).toEqual(textDraft("first\n\nnewer"));
+		expect(loadComposerDraft("a")).toBeNull();
+	});
+
+	test("mergeComposerDraft leaves both records alone when the destination is unreadable", () => {
+		saveComposerDraft("a", textDraft("typed text"));
+		storage.setItem("goblin.composer-draft.v1:b", "{not json");
+		expect(() => mergeComposerDraft("a", "b")).toThrow("not valid JSON");
 		expect(loadComposerDraft("a")).toEqual(textDraft("typed text"));
 		expect(storage.getItem("goblin.composer-draft.v1:b")).toBe("{not json");
 	});

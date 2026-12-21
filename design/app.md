@@ -75,6 +75,18 @@ the end of the turn can move the text when the fold goes away.
 When the turn ends, the header stays as "Worked for Ns" if the reply used
 a tool.
 
+**A dropped connection is not a failed reply** (2026-12-20, lead's pick;
+the operator has not ruled on it yet). The turn runs on the server, so a
+phone that loses its connection loses only the view. The chat shows no
+error for it. After 3 seconds, the same delay as the chat list's line, it
+says "Reconnecting. This chat may be behind." above the composer. It does
+not say that Goblin still works, because the page cannot know that. A
+turn that fails on the server still shows its error. Reconnecting waits at
+most 3 seconds between tries, and tries at once when the browser reports
+that it is online; the old 10 second limit left a finished reply
+"Working". A resumed stream replays the turn from its start, so the replay
+replaces the partial reply.
+
 **Sent files (ruling 2026-11-21, #866).** Files sent by `send_file`,
 `generate_image`, and `speak` are openable immediately below the collapsed
 tool activity that sent them. Each new media message records the reply and
@@ -222,12 +234,16 @@ in same-origin localStorage beside the note draft:
 restored on mount, stored on every change (no debounce — a close at
 any instant has the last keystroke), removed by an accepted send; a
 declined or fenced send keeps it, so it survives navigation and
-remount until sent or typed over. No close guard rides on it: closing
+remount until sent or typed over. Returning in the same tab while a
+send awaits confirmation keeps that draft editable and blocks a duplicate
+send. Acceptance removes the sent prefix and preserves later edits.
+No close guard rides on it: closing
 costs nothing once nothing can be lost, and the settings/note
 beforeunload prompts exist precisely because those edits have no such
 persistence. Storage always holds the latest local draft, so a restore
 can never land over newer text; the one-shot restore rulings stand
-unchanged beside it. An unreadable record stays in place behind an
+unchanged beside it. The message that starts a chat is saved as that chat's
+draft before it is sent, so a failed first send returns it to the composer. An unreadable record stays in place behind an
 error line until the first write replaces it. The draft holds its chips
 too (below).
 
@@ -466,6 +482,10 @@ stays where its trigger is, so a later roll cannot run it twice. Mail and
 program approval notices stay beside their card, because
 they start no turn. Ordinary app chats keep their own wakes.
 
+Rolls with the same wake destination share the active watch list, cancellation
+rights, the 32-watch limit and the list of agent children. The original
+conversation still owns each record. Side chats remain separate (#927).
+
 **Starting a new conversation by hand (2026-11-26, #957).** `/new` and
 `/back` are Telegram commands; the app's send path parses none. The Rolling
 chat's context gauge offers "New conversation" beside "Compact now" on the
@@ -570,6 +590,22 @@ a finished-looking chat whose next send steered a ghost turn (#43).
   preserving #79/#408 merge rules. A dropped event connection reconnects
   with backoff and its state event resynchronizes the reader. Sending never
   owns or replaces that reader.
+- **A missed rewind reconciles from the history window (#1183).** An edit
+  or retry can happen while the event connection is down, and the state
+  event does not replay it. The client remembers which rows the server is
+  known to store, and since which history read. A later read that lacks
+  such a row discards it. A row the server is not known to store, such as
+  a pending send or a live reply, stays after the history. When a turn
+  ends, or a newer reply starts, earlier streamed replies count as stored.
+  Rows above the window stay only while the window's first row sits at the
+  same absolute index in the loaded rows; otherwise the client starts over
+  from the newest page. A read older than the last applied one is ignored.
+- **An idle state settles a send only from a newer connection (#1123).** The
+  server emits turn-start before it answers 202, so an idle state from a
+  connection opened after the 202 proves the turn ended: the chat stops
+  Working and re-reads history. An idle state from an older connection
+  proves nothing. If that connection was not in step before the send, the
+  client opens a new one after the 202. A send without its 202 stays Working.
 - **Pending input (#678 PR2).** Every app submit names `whenBusy:
   "steer" | "followUp"` (default `steer`; ignored on an idle lane). A busy
   send writes an `app_pending_input` row, not a history event, and appears
@@ -833,6 +869,11 @@ After a Retry or Edit commits its rewind, the conversation event stream
 sends `rewound` with the cut message id and its replacement id. Other open
 views drop the deleted tail and reload history, so the old reply does not
 remain visible until a full reload.
+
+A failed edit keeps its box open with the new text. If the answer was lost
+but history shows that the edit landed, the box closes; if the text changed
+since, the box moves to the landed message. If the message is gone, the text
+goes to the composer. The open box is not saved, so a reload drops it.
 
 **The cut is causal, not positional.** Events are cut at
 `COALESCE(anchor_seq, seq)`: a late answer to an earlier question belongs to

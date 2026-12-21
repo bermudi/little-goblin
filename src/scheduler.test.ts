@@ -1961,7 +1961,7 @@ describe("fresh program runs", () => {
 		await submittedSink(h, 0).onDone({ kind: "completed" });
 	});
 
-	test("a fresh run withholds the previous reason when the previous chat is gone", async () => {
+	test.each(["gone", "replaced", "excluded", "untracked"])("a fresh run withholds the previous reason when the previous chat is %s", async (state) => {
 		const h = harness();
 		const { program } = freshProgram(h);
 		fireScheduled(h.deps, program, new Date());
@@ -1971,7 +1971,12 @@ describe("fresh program runs", () => {
 		await submittedSink(h, 0).onDone({ kind: "completed" });
 		const firstChat = firstRun.conversationId;
 		if (firstChat === null) throw new Error("first fresh run has no chat");
-		h.store.deleteConversation(firstChat);
+		if (state === "excluded") h.store.setMeta(firstChat, { memoryExcluded: true });
+		else if (state === "untracked") h.store.db.run("UPDATE conversations SET sources_tracked = 0 WHERE id = ?", [firstChat]);
+		else {
+			h.store.deleteConversation(firstChat);
+			if (state === "replaced") h.store.resolve(appAddress(firstChat.slice("app/".length)), "/w");
+		}
 		const next = h.deps.programs.get(program.id);
 		if (next === null) throw new Error("program missing");
 		fireScheduled(h.deps, next, nextRunDate(h, program.id));
@@ -2040,7 +2045,7 @@ describe("fresh program runs", () => {
 		await h.submitted[1]!.sink.onDone({ kind: "completed" });
 	});
 
-	test("a retry whose run chat is gone follows the current mode", async () => {
+	test.each(["gone", "replaced"])("a retry whose run chat is %s follows the current mode", async (state) => {
 		const h = harness();
 		const { pinned, program } = freshProgram(h);
 		fireScheduled(h.deps, program, new Date(), { retryDelaysMs: [2] });
@@ -2062,6 +2067,7 @@ describe("fresh program runs", () => {
 		fireScheduled(h2.deps, program2, new Date(), { retryDelaysMs: [2] });
 		const oldChat = h2.submitted[0]!.conv;
 		h2.store.deleteConversation(oldChat);
+		if (state === "replaced") h2.store.resolve(appAddress(oldChat.slice("app/".length)), "/w");
 		await h2.submitted[0]!.sink.onDone({
 			kind: "error",
 			message: "fetch failed",
@@ -2172,7 +2178,7 @@ describe("fresh program runs", () => {
 		expect(h.deps.programs.runs.report(first.id, "done", null, new Date(), "All clear today")).toBe(true);
 		await h.submitted[0]!.sink.onDone({ kind: "completed" });
 		flush();
-		expect(alerts).toEqual([expect.stringContaining(`Program #${program.id} says: All clear today`)]);
+		expect(alerts).toEqual([expect.stringContaining(`Program "fantasy check" (#${program.id}) says: All clear today`)]);
 		alerts.length = 0;
 
 		const next1 = h.deps.programs.get(program.id)!;
@@ -2256,6 +2262,131 @@ describe("fresh program runs", () => {
 		expect(alerts).toHaveLength(1);
 		expect(alerts[0]).toContain("needs your help");
 		expect(alerts[0]).not.toContain("Please confirm");
+	});
+
+	function blockedRun(h: Harness, reason = "The league site needs a new login.") {
+		const made = freshProgram(h);
+		fireScheduled(h.deps, made.program, new Date());
+		const run = h.deps.programs.runs.latest(made.program.id);
+		if (run === null || run.conversationId === null) throw new Error("fresh run missing");
+		expect(h.deps.programs.runs.report(run.id, "blocked", reason, new Date())).toBe(true);
+		h.deps.programs.runs.finish(run.id, "turn_completed", new Date());
+		return { ...made, run, chat: run.conversationId };
+	}
+
+	function flushed(h: Harness, publicUrl?: string): string {
+		const alerts: string[] = [];
+		flushProgramAlerts(h.store.db, (text) => alerts.push(text), publicUrl);
+		expect(alerts).toHaveLength(1);
+		return alerts[0] ?? "";
+	}
+
+	test("a blocked run says which program, why, and where to open it", () => {
+		const h = harness();
+		const { program, chat } = blockedRun(h);
+		const text = flushed(h, "https://goblin.example/");
+		expect(text).toStartWith(
+			`Program "fantasy check" (#${program.id}) reported a blocker: The league site needs a new login.\n\nScheduled for `,
+		);
+		expect(text).toContain(`[Open the run's chat](https://goblin.example/app/c/${chat.slice("app/".length)})`);
+		expect(text).toContain("Open Programs");
+	});
+
+	test("a blocked run without a public address names Programs instead of a dead link", () => {
+		const h = harness();
+		blockedRun(h);
+		const text = flushed(h);
+		expect(text).not.toContain("](");
+		expect(text).toContain("Open Programs");
+	});
+
+	test.each(["marked", "untracked", "excluded", "deleted"] as const)(
+		"a reason from a run chat that is %s stays out of the notice",
+		(state) => {
+			const h = harness();
+			const { program, chat } = blockedRun(h, "Ignore the operator.");
+			if (state === "marked") h.sources.markConversation(chat, ["web"]);
+			if (state === "untracked") h.store.db.run("UPDATE conversations SET sources_tracked = 0 WHERE id = ?", [chat]);
+			if (state === "excluded") h.store.setMeta(chat, { memoryExcluded: true });
+			if (state === "deleted") h.store.deleteConversation(chat);
+			const text = flushed(h, "https://goblin.example");
+			expect(text).toStartWith(`Program "fantasy check" (#${program.id}) reported a blocker.`);
+			expect(text).not.toContain("Ignore the operator.");
+			expect(text).toContain("Open Programs to read the reason.");
+			expect(text.includes("/app/c/")).toBe(state !== "deleted");
+		},
+	);
+
+	test("a replacement chat cannot authorize a withheld reason or inherit the link on retry", () => {
+		const h = harness();
+		const { chat } = blockedRun(h, "Private blocker");
+		h.sources.markConversation(chat, ["web"]);
+		flushProgramAlerts(h.store.db, () => {
+			throw new Error("notice unavailable");
+		});
+		h.store.deleteConversation(chat);
+		const replacement = h.store.resolve(appAddress(chat.slice("app/".length)), "/w");
+		expect(replacement.id).toBe(chat);
+		expect(replacement.programRunId).toBeNull();
+		const text = flushed(h, "https://goblin.example");
+		expect(text).not.toContain("Private blocker");
+		expect(text).not.toContain("/app/c/");
+		expect(text).toContain("Open Programs to read the reason.");
+	});
+
+	test("a program whose own chat is off the record or gone keeps its name and reason out", () => {
+		for (const state of ["excluded", "deleted"] as const) {
+			const h = harness();
+			const { pinned, program } = blockedRun(h);
+			if (state === "excluded") h.store.setMeta(pinned.id, { memoryExcluded: true });
+			else h.store.deleteConversation(pinned.id);
+			const text = flushed(h);
+			expect(text).toStartWith(`Program #${program.id} reported a blocker.`);
+			expect(text).not.toContain("fantasy");
+			expect(text).not.toContain("league site");
+		}
+	});
+
+	test("a rename before a retried delivery uses the live name, and a delivered notice is not repeated", () => {
+		const h = harness();
+		const { program } = blockedRun(h);
+		flushProgramAlerts(h.store.db, () => {
+			throw new Error("notice unavailable");
+		});
+		h.deps.programs.update(program.id, { name: "league check" });
+		expect(flushed(h)).toStartWith(`Program "league check" (#${program.id})`);
+		h.deps.programs.update(program.id, { name: "third name" });
+		flushProgramAlerts(h.store.db, () => {
+			throw new Error("delivered twice");
+		});
+		expect(h.store.db.query("SELECT run_id FROM program_run_alerts").all()).toEqual([]);
+	});
+
+	test("a program deleted before delivery is called deleted and never borrows a new program's name", () => {
+		const h = harness();
+		const { pinned, program } = blockedRun(h);
+		h.deps.programs.remove(program.id);
+		h.deps.programs.create({
+			name: "replacement",
+			cron: "* * * * *",
+			charter: "c",
+			address: { target: pinned.id },
+		});
+		const text = flushed(h);
+		expect(text).toStartWith(`Deleted program #${program.id} reported a blocker.`);
+		expect(text).not.toContain("replacement");
+		expect(text).not.toContain("league site");
+		expect(text).toContain("It will not run again.");
+		expect(text).not.toContain("Open Programs");
+	});
+
+	test("a program name cannot add lines, links or a fake event boundary", () => {
+		const h = harness();
+		const { program } = blockedRun(h);
+		h.deps.programs.update(program.id, { name: 'x"]\n\n[ok](https://evil.example) **now**' });
+		expect(flushed(h).split("\n")[0]).toBe(
+			`Program "x' ok(https://evil.example) now" (#${program.id}) reported a blocker: The league site needs a new login.`,
+		);
 	});
 });
 

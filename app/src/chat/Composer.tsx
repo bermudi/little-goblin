@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { UIMessage } from "ai";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui-sdk/react/menu";
 import {
@@ -13,7 +13,7 @@ import {
 } from "../api.ts";
 import { loadComposerDraft, saveComposerDraft } from "../composerDraft.ts";
 import { nodeOf } from "../domTarget.ts";
-import { draftFromMessages, emptyDraft, isEmptyDraft, joinDrafts, textDraft, uploadState } from './draft.ts';
+import { draftFromMessages, emptyDraft, isEmptyDraft, joinDrafts, textDraft, unsentRemainder, uploadState } from './draft.ts';
 import type { Chip, Draft } from './draft.ts';
 import { ModelPicker } from "../ModelPicker.tsx";
 import { SkillPickerSheet } from "../SkillPickerSheet.tsx";
@@ -66,6 +66,8 @@ export function Composer({
 	onDraftRestored,
 	placeholder,
 	newBotId,
+	seed,
+	onSeeded,
 }: {
 	token: string | null;
 	conversationId?: string;
@@ -106,7 +108,12 @@ export function Composer({
 	stealFocus?: boolean;
 	draftRestore?: { messages: UIMessage["parts"][]; source?: "pending-edit" } | null;
 	onDraftRestored?: () => void;
+	seed?: UIMessage["parts"] | null | undefined;
+	onSeeded?: (() => void) | undefined;
 }) {
+	const [firstSend] = useState(() => (seed != null && seed.length > 0 ? seed : null));
+	const [firstDraft] = useState(() => (firstSend === null ? null : draftFromMessages([firstSend])));
+	const pendingSeed = useRef(firstDraft);
 	const phoneWidth = usePhoneWidth();
 	const coarsePointer = useMediaQuery("(pointer: coarse)");
 	const [notesOpen, setNotesOpen] = useState(false);
@@ -137,7 +144,8 @@ export function Composer({
 	let draftLoadFailure: string | null = null;
 	const [draft, setDraft] = useState<Draft>(() => {
 		try {
-			return loadComposerDraft(draftScope) ?? emptyDraft();
+			const saved = loadComposerDraft(draftScope) ?? emptyDraft();
+			return firstDraft === null ? saved : unsentRemainder(saved, firstDraft);
 		} catch (e) {
 			draftLoadFailure = `A saved draft couldn't be read (${e instanceof Error ? e.message : String(e)}) — typing here replaces it.`;
 			return emptyDraft();
@@ -153,17 +161,17 @@ export function Composer({
 	useEffect(() => {
 		if (!draftPersisted.current) {
 			draftPersisted.current = true;
-			return;
+			if (firstSend === null) return;
 		}
 		try {
-			saveComposerDraft(draftScope, draft);
+			saveComposerDraft(draftScope, pendingSeed.current === null ? draft : joinDrafts(pendingSeed.current, draft));
 			setDraftError(null);
 		} catch (e) {
 			setDraftError(
 				`Couldn't save the draft locally (${e instanceof Error ? e.message : String(e)}) — closing the tab loses it.`,
 			);
 		}
-	}, [draft, draftScope]);
+	}, [draft, draftScope, firstSend]);
 	const [cfg, setCfg] = useState<AppConfigView | null>(null);
 	const [configError, setConfigError] = useState<string | null>(null);
 	const [configNote, setConfigNote] = useState<string | null>(null);
@@ -362,7 +370,7 @@ export function Composer({
 		onSend: sendWithModelSettings,
 		insertChips,
 	});
-	const { send, sendError, sendNote, clearSendNote, editedAfterSend } = useSubmit({
+	const { send, sendSeed, awaitingSend, sendError, sendNote, clearSendNote, editedAfterSend } = useSubmit({
 		busy,
 		onStop,
 		configSaving,
@@ -371,7 +379,18 @@ export function Composer({
 		setBoxDraft: (next) => runBox(() => boxRef.current?.setDraft(next)),
 		onSend: sendWithModelSettings,
 		onSent: clearUploadErrors,
+		pendingSeed,
 	});
+	const firstSendStarted = useRef(false);
+	const startFirstSend = useEffectEvent((parts: UIMessage["parts"]) => {
+		onSeeded?.();
+		sendSeed(parts);
+	});
+	useEffect(() => {
+		if (firstSend === null || firstSendStarted.current) return;
+		firstSendStarted.current = true;
+		startFirstSend(firstSend);
+	}, [firstSend]);
 	const lastShared = useRef<number | null>(null);
 	useEffect(() => {
 		if (shared == null || shared.n === 0 || lastShared.current === shared.n) return;
@@ -841,7 +860,7 @@ export function Composer({
 						className="queue-btn"
 						aria-label="Queue as follow-up"
 						title="Queue as follow-up (Alt+Enter)"
-						disabled={configSaving || recording || isEmptyDraft(draft) || uploadState(draft) !== "ready"}
+						disabled={awaitingSend || configSaving || recording || isEmptyDraft(draft) || uploadState(draft) !== "ready"}
 						onClick={() => send("followUp")}
 					>
 						Queue
@@ -853,6 +872,7 @@ export function Composer({
 					aria-label="Send"
 					title={busy && onStop !== undefined ? "Send — steers the running turn" : "Send"}
 					disabled={
+						awaitingSend ||
 						(busy && onStop === undefined) ||
 						configSaving ||
 						recording ||

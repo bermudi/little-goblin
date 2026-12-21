@@ -21,7 +21,8 @@ import type {
 } from "../../src/http/app-wire.ts";
 import type { ConfigPostBody } from "../../src/http/operator-wire.ts";
 import { App } from "./App.tsx";
-import { loadStagedPins, saveStagedPins } from "./composerDraft.ts";
+import { textDraft } from "./chat/draft.ts";
+import { loadComposerDraft, loadStagedPins, saveComposerDraft, saveStagedPins } from "./composerDraft.ts";
 import { boxView } from "./chat/MessageBox.tsx";
 import { flatLine } from "./flatText.ts";
 import { ALWAYS_ROLLING_SHARE_KEY } from "./share.ts";
@@ -2874,6 +2875,7 @@ describe("app notes and chat navigation", () => {
 	let restoreChatLayout: () => void;
 	// A held conversation create answers only once this gate resolves.
 	let createHold: Promise<void> | null;
+	let failChat: boolean;
 	let rollingHold: Promise<void> | null;
 	// Same for a note PATCH — the stored row still mutates at request
 	// time (the restore ruling); only the reply is held.
@@ -2967,6 +2969,7 @@ describe("app notes and chat navigation", () => {
 		rollingEventsControllers = [];
 		restoreChatLayout = () => {};
 		createHold = null;
+		failChat = false;
 		rollingHold = null;
 		notePatchHold = null;
 		noteCreateHold = null;
@@ -3299,11 +3302,13 @@ describe("app notes and chat navigation", () => {
 			}
 			if (url.endsWith("/chat")) {
 				posts.push({ url, body });
+				if (failChat) return Promise.reject(new TypeError("Failed to fetch"));
 				const request = body as { rolling?: unknown; message?: UIMessage };
 				if (request.rolling === true && rollingHold !== null) {
 					const gate = rollingHold;
 					rollingHold = null;
 					return gate.then(() => {
+						if (failChat) throw new TypeError("Failed to fetch");
 						if (createRefusedNotes !== null) return jsonResponse({ error: "Some notes can't be pinned in this chat", noteIds: createRefusedNotes }, 409);
 						return jsonResponse({ submitted: true, ...rollingReply }, 202);
 					});
@@ -5264,6 +5269,88 @@ describe("app notes and chat navigation", () => {
 		expect((container.querySelector(".transcript") as HTMLElement).scrollTop).toBe(2200);
 	});
 
+	test("the first rolling send keeps its delivery warning when the chat appears", async () => {
+		rollingRows = [];
+		win.history.replaceState(null, "", "/app/rolling");
+		await mount();
+		failChat = true;
+		await sendComposer("check once");
+		expect(container.textContent).toContain("Couldn’t confirm delivery");
+		rollingRows = [convRow("roll one", { id: "app/roll-1" })];
+		stored = [textMessage("first", "user", "check once"), textMessage("answer", "assistant", "already saved")];
+		await resume();
+		expect(container.textContent).toContain("already saved");
+		expect(container.textContent).toContain("Couldn’t confirm delivery");
+		expect(composerText()).toBe("check once");
+		expect(loadComposerDraft("app/roll-1")).toEqual(textDraft("check once"));
+		expect(loadComposerDraft("rolling")).toBeNull();
+		expect(posts.filter(p => p.url.endsWith("/chat"))).toHaveLength(1);
+
+		failChat = false;
+		rollingReply = { conversationId: "app/roll-1", rolled: false };
+		await act(async () => container.querySelector<HTMLButtonElement>(".send-btn")!.click());
+		for (let i = 0; i < 20 && composerText() !== ""; i++) await settle();
+		expect(composerText()).toBe("");
+		expect(loadComposerDraft("app/roll-1")).toBeNull();
+	});
+
+	for (const listFirst of [true, false]) {
+		for (const confirmed of [true, false]) {
+			test(`text typed during a ${confirmed ? "confirmed" : "lost"} first rolling send survives when the chat appears ${listFirst ? "before" : "after"} the POST settles`, async () => {
+				rollingRows = [];
+				rollingReply = { conversationId: "app/roll-1", rolled: false };
+				win.history.replaceState(null, "", "/app/rolling");
+				await mount();
+				const gate = Promise.withResolvers<void>();
+				rollingHold = gate.promise;
+				await sendComposer("first");
+				const type = (text: string) =>
+					typeInto(container.querySelector("form.composer .message-box")!, text, win.HTMLTextAreaElement.prototype);
+				await type("first and more");
+				const showChat = async () => {
+					rollingRows = [convRow("roll one", { id: "app/roll-1" })];
+					stored = [textMessage("first", "user", "first")];
+					await resume();
+				};
+				if (listFirst) {
+					await showChat();
+					expect(composerText()).toBe("first and more");
+					await type("first and more, later");
+					await act(async () => container.querySelector("form.composer")!.dispatchEvent(
+						new win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event,
+					));
+					await settle();
+					expect(posts.filter((p) => p.url.endsWith("/chat"))).toHaveLength(1);
+				}
+				await act(async () => {
+					failChat = !confirmed;
+					gate.resolve();
+				});
+				await settle();
+				if (!listFirst) await showChat();
+				const typed = listFirst ? "first and more, later" : "first and more";
+				const kept = confirmed ? typed.slice("first".length) : typed;
+				expect(composerText()).toBe(kept);
+				expect(loadComposerDraft("app/roll-1")).toEqual(textDraft(kept));
+				expect(loadComposerDraft("rolling")).toBeNull();
+				expect(container.textContent?.includes("Couldn’t confirm delivery")).toBe(!confirmed);
+			});
+		}
+	}
+
+	test("an unconfirmed first rolling send joins a draft already kept for the new chat", async () => {
+		rollingRows = [];
+		win.history.replaceState(null, "", "/app/rolling");
+		await mount();
+		failChat = true;
+		await sendComposer("check once");
+		saveComposerDraft("app/roll-1", textDraft("newer words"));
+		rollingRows = [convRow("roll one", { id: "app/roll-1" })];
+		await resume();
+		expect(composerText()).toBe("check once\n\nnewer words");
+		expect(loadComposerDraft("rolling")).toBeNull();
+	});
+
 	test("the rolling starter transfers reply-head follow into its new conversation", async () => {
 		rollingRows = [];
 		rollingReply = { conversationId: "app/roll-first", rolled: true };
@@ -5419,6 +5506,33 @@ describe("app notes and chat navigation", () => {
 		await settle();
 		expect(win.location.pathname).toBe("/app/notes");
 		expect(startAlert()).toBeNull();
+	});
+
+	test("a first message that fails after its chat was created survives a reload and sends into that chat", async () => {
+		failChat = true;
+		await mount();
+		await openNewChat();
+		await sendComposer("do not lose this");
+		for (let i = 0; i < 20 && composerText() !== "do not lose this"; i++) await settle();
+		expect(win.location.pathname).toBe("/app/c/minted");
+		expect(composerText()).toBe("do not lose this");
+		expect(loadComposerDraft("new")).toBeNull();
+
+		expect(loadComposerDraft("app/minted")).not.toBeNull();
+		convs = [convRow("minted", { id: "app/minted" })];
+		act(() => root?.unmount());
+		container.replaceChildren();
+		await mount();
+		for (let i = 0; i < 20 && composerText() !== "do not lose this"; i++) await settle();
+		expect(composerText()).toBe("do not lose this");
+		expect(posts.filter((p) => p.url === "/api/app/chat")).toHaveLength(1);
+
+		failChat = false;
+		await act(async () => container.querySelector<HTMLButtonElement>(".send-btn")!.click());
+		for (let i = 0; i < 20 && composerText() !== ""; i++) await settle();
+		expect(composerText()).toBe("");
+		expect(posts.filter((p) => p.url === "/api/app/conversations")).toHaveLength(1);
+		expect(posts.filter((p) => p.url === "/api/app/chat")).toHaveLength(2);
 	});
 
 	test("a create that fails after navigating away can't post its alert on the destination", async () => {

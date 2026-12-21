@@ -125,7 +125,7 @@ const FROZEN: Readonly<Record<string, number>> = {
 	"src/conversation-history.ts": 1,
 	"src/conversation-rolling.ts": 2,
 	"src/conversation-settings.ts": 2,
-	"src/conversation-transcript.ts": 3,
+	"src/conversation-transcript.ts": 2,
 	"src/conversation.ts": 3,
 	"src/delegation-actions.ts": 2,
 	"src/delegation-watcher.ts": 1,

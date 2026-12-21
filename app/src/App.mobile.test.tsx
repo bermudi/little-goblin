@@ -992,6 +992,16 @@ describe("mobile: chats screen and navigation", () => {
 		await waitFor(() => win.location.pathname === "/app/", "unknown-link normalization");
 	});
 
+	test("a first rolling refusal reports the rejection and keeps the draft", async () => {
+		rollingReply = { status: 403, conversationId: "app/nope", rolled: false, chain: [] };
+		await openRolling();
+		await typeDraft("keep this draft");
+		await click(container.querySelector('button[aria-label="Send"]'));
+		await waitFor(() => container.querySelector(".chat .error") !== null, "empty send refusal");
+		expect(container.querySelector(".chat .error")?.textContent).toContain("rejected (403)");
+		expect(draftText()).toBe("keep this draft");
+	});
+
 	test("T8: failed rolling sends keep the draft and show an error on empty and open pages", async () => {
 		rollingReply = { status: 500, conversationId: "app/nope", rolled: false, chain: [] };
 		await openRolling();
@@ -999,6 +1009,7 @@ describe("mobile: chats screen and navigation", () => {
 		await click(container.querySelector('button[aria-label="Send"]'));
 		await waitFor(() => container.querySelector(".chat .error") !== null, "empty send error");
 		expect(draftText()).toBe("keep empty draft");
+		expect(container.querySelector('.chat .error[role="alert"]')?.textContent).toContain("Check the chat before sending again");
 
 		rollingChain = [roll("current")];
 		rollingHistories.set("app/current", []);

@@ -7,7 +7,7 @@
 import type { Database } from "bun:sqlite";
 import type { Message } from "./message.ts";
 import { log } from "./log.ts";
-import { corruptPlaceholder, parseEvent, projectionKey, summaryMessage, toFtsQuery } from './conversation-events.ts';
+import { corruptPlaceholder, parseEvent, projectionKey, ftsTerms, summaryMessage, toFtsQuery } from './conversation-events.ts';
 import type { Compaction } from './conversation-events.ts';
 import { corruptRowId } from "./tags.ts";
 import type { ConversationQueries } from "./conversation-queries.ts";
@@ -20,6 +20,14 @@ export interface HistoryHit {
 	role: string;
 	text: string;
 	createdAt: string;
+}
+
+export interface HistorySearchOptions {
+	channelPrefix?: string;
+	botId?: string;
+	match?: "all" | "any";
+	viewedBy?: string;
+	demote?: (hit: HistoryHit) => boolean;
 }
 
 export interface HistoryContextRow {
@@ -39,6 +47,25 @@ export interface HistorySlimEntry {
 	createdAt: string;
 }
 
+const DISTINCTIVE_SHARE = 0.5;
+const SEARCH_LIMIT_MAX = 50;
+const DEMOTED_PAGE = 64;
+const RERANK_PAGE = 512;
+const MIN_WEIGHT = 1e-6;
+
+interface RowHit {
+	id: number;
+	hit: HistoryHit;
+}
+
+interface WeighedTerm {
+	term: string;
+	rarity: number;
+	weight: number;
+}
+
+type SearchScope = readonly [string | null, string | null, string | null, number, number | null, string];
+
 export function makeConversationHistory(
 	db: Database,
 	queries: Pick<
@@ -54,6 +81,9 @@ export function makeConversationHistory(
 		| "qProjections"
 		| "qInsertProjection"
 		| "qSearch"
+		| "qSearchCount"
+		| "qMatching"
+		| "qSearchable"
 		| "qContext"
 	>,
 	getCompaction: (id: string) => Compaction | null,
@@ -70,6 +100,9 @@ export function makeConversationHistory(
 		qProjections,
 		qInsertProjection,
 		qSearch,
+		qSearchCount,
+		qMatching,
+		qSearchable,
 		qContext,
 	} = queries;
 
@@ -95,23 +128,121 @@ export function makeConversationHistory(
 		return found === null ? null : { seq: found.seq, role: found.role };
 	}
 
-	function searchHistory(query: string, limit: number, channelPrefix?: string, botId?: string) {
-		const match = toFtsQuery(query);
-		if (match === null) return [];
-		const hits: HistoryHit[] = [];
-		for (const r of qSearch.all(match, channelPrefix ?? null, Math.max(1, Math.min(limit, 50)), botId ?? null)) {
+	function* searchRows(match: string, scope: SearchScope, limit: number): Generator<RowHit> {
+		for (const r of qSearch.iterate(...scope, match, limit)) {
 			const message = parseEvent(r.cid, r.seq, r.role, r.data);
 			if (message === null) continue;
-			hits.push({
-				conversationId: r.cid,
-				title: r.title,
-				seq: r.seq,
-				role: r.role,
-				text: messageText(message),
-				createdAt: r.created_at,
-			});
+			yield {
+				id: r.id,
+				hit: {
+					conversationId: r.cid,
+					title: r.title,
+					seq: r.seq,
+					role: r.role,
+					text: messageText(message),
+					createdAt: r.created_at,
+				},
+			};
 		}
-		return hits;
+	}
+
+	function rankedHits(match: string, scope: SearchScope, wanted: number, demote: HistorySearchOptions["demote"]) {
+		const kept: RowHit[] = [];
+		const demoted: RowHit[] = [];
+		for (const row of searchRows(match, scope, demote ? -1 : wanted)) {
+			if (demote?.(row.hit)) {
+				if (demoted.length < SEARCH_LIMIT_MAX) demoted.push(row);
+			} else {
+				kept.push(row);
+				if (kept.length === wanted) break;
+			}
+		}
+		return { kept, demoted };
+	}
+
+	function findRepeats(match: string, scope: SearchScope, demote: HistorySearchOptions["demote"]) {
+		const ids: number[] = [];
+		const hits: RowHit[] = [];
+		if (demote) {
+			let seen = 0;
+			for (const row of searchRows(match, scope, -1)) {
+				if (demote(row.hit)) {
+					ids.push(row.id);
+					if (hits.length < SEARCH_LIMIT_MAX) hits.push(row);
+				}
+				if (++seen >= DEMOTED_PAGE && ids.length < seen / 2) break;
+			}
+		}
+		return { ids, hits };
+	}
+
+	function weighTerms(unique: readonly string[], scope: SearchScope) {
+		const searchable = qSearchable.get(...scope)?.n ?? 0;
+		const terms = unique.flatMap((term): WeighedTerm[] => {
+			const n = qSearchCount.get(...scope, term)?.n ?? 0;
+			return n === 0 ? [] : [{
+				term,
+				rarity: Math.log(1 + searchable / n),
+				weight: Math.max(MIN_WEIGHT, Math.log((searchable - n + 0.5) / (n + 0.5))),
+			}];
+		});
+		const floor = Math.max(...terms.map((t) => t.rarity)) * DISTINCTIVE_SHARE;
+		const common = terms.filter((t) => t.rarity < floor && t.weight > MIN_WEIGHT);
+		return {
+			distinctive: terms.filter((t) => t.rarity >= floor),
+			support: common.toSorted((a, b) => b.rarity - a.rarity)[0],
+		};
+	}
+
+	function byWeight(rows: readonly RowHit[], terms: readonly WeighedTerm[], repeatId: number | undefined): RowHit[] {
+		const ids = JSON.stringify([...(repeatId === undefined ? [] : [repeatId]), ...rows.map((r) => r.id)]);
+		const scores = new Map<number, number>();
+		const shared = new Set<number>();
+		for (const { term, weight } of terms) {
+			const matches = qMatching.all(term, ids);
+			const repeated = matches.some(({ id }) => id === repeatId);
+			for (const { id } of matches) {
+				scores.set(id, (scores.get(id) ?? 0) + weight);
+				if (repeated) shared.add(id);
+			}
+		}
+		return rows.toSorted((a, b) => (scores.get(b.id) ?? 0) - (scores.get(a.id) ?? 0) ||
+			Number(shared.has(b.id)) - Number(shared.has(a.id)));
+	}
+
+	function relatedHits(query: string, scope: SearchScope, wanted: number, demote: HistorySearchOptions["demote"]): RowHit[] {
+		const unique = [...new Set(ftsTerms(query.toLowerCase()))];
+		if (unique.length < 2) return [];
+		const repeats = findRepeats(unique.join(" OR "), scope, demote);
+		const [prefix, bot, viewer, folded, split] = scope;
+		const without = (ids: readonly number[]): SearchScope => [prefix, bot, viewer, folded, split, JSON.stringify(ids)];
+		const rest = without(repeats.ids);
+		const { distinctive, support } = weighTerms(unique, rest);
+		if (distinctive.length === 0) return repeats.hits;
+		const match = distinctive.map((t) => t.term).join(" OR ");
+		const scored = support === undefined ? distinctive : [...distinctive, support];
+		const { kept, demoted } = rankedHits(match, rest, scored.length === 1 ? wanted : RERANK_PAGE, demote);
+		const found = byWeight(kept, scored, repeats.ids[0]);
+		if (support !== undefined && found.length < wanted) {
+			const seen = without([...repeats.ids, ...found.map(r => r.id), ...demoted.map(r => r.id)]);
+			const extra = rankedHits(support.term, seen, wanted - found.length, demote);
+			found.push(...extra.kept);
+			demoted.push(...extra.demoted);
+		}
+		return [...found, ...repeats.hits, ...demoted];
+	}
+
+	function searchHistory(query: string, limit: number, options: HistorySearchOptions = {}): HistoryHit[] {
+		const { channelPrefix, botId, viewedBy, demote } = options;
+		const fold = viewedBy === undefined ? null : getCompaction(viewedBy);
+		const scope: SearchScope = [channelPrefix ?? null, botId ?? null, viewedBy ?? null, fold?.boundarySeq ?? 0, fold?.split?.seq ?? null, "[]"];
+		const wanted = Math.max(1, Math.min(limit, SEARCH_LIMIT_MAX));
+		const top = (rows: readonly RowHit[]) => rows.slice(0, wanted).map((r) => r.hit);
+		if (options.match === "any") return top(relatedHits(query, scope, wanted, demote));
+		const match = toFtsQuery(query);
+		if (match === null) return [];
+		const { kept, demoted } = rankedHits(match, scope, wanted, demote);
+		return top([...kept, ...demoted]);
 	}
 
 	function eventContext(id: string, seq: number, window: number) {

@@ -20,7 +20,9 @@ host's, with the operator's servers):
 
 ```bash
 GOBLIN_HOME="${GOBLIN_HOME:-$HOME/goblin}"
-"$GOBLIN_HOME/mcp" list                  # goblin's servers, nothing else
+"$GOBLIN_HOME/mcp" servers               # what is set up; needs no keys, connects to nothing
+"$GOBLIN_HOME/mcp" servers <word>        # same list, then checks the servers that match
+"$GOBLIN_HOME/mcp" list                  # connects to every server; slow if one is down
 "$GOBLIN_HOME/mcp" list <server> --schema  # tool docs before the first call
 "$GOBLIN_HOME/mcp" call <server>.<tool> key=value --timeout 120000
 ```

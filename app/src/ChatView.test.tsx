@@ -14,8 +14,11 @@ import { QuoteFab, quoteSpeaker } from "./chat/QuoteFab.tsx";
 import { ContextGauge, contextCount } from "./chat/ContextGauge.tsx";
 import { Composer } from "./chat/Composer.tsx";
 import { boxView } from "./chat/MessageBox.tsx";
+import { textDraft } from "./chat/draft.ts";
+import { loadComposerDraft } from "./composerDraft.ts";
 import {
   ChatView,
+  isConnectionDrop,
   mergeTranscript,
   parseConversationEvent,
   parseDequeueParts,
@@ -422,10 +425,10 @@ function mountDom() {
     root: null as Root | null,
     realFetch: globalThis.fetch,
   };
-  const installed: string[] = [];
+  const installed = new Map<string, PropertyDescriptor | undefined>();
   const install = (name: string, value: unknown) => {
+    installed.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
     Reflect.set(globalThis, name, value);
-    installed.push(name);
   };
 
   beforeEach(() => {
@@ -434,7 +437,6 @@ function mountDom() {
     const div = dom.win.document.createElement("div");
     dom.win.document.body.appendChild(div);
     dom.container = div as unknown as HTMLElement;
-    installed.length = 0;
     install("window", dom.win);
     install("document", dom.win.document);
     install("navigator", dom.win.navigator);
@@ -460,7 +462,7 @@ function mountDom() {
     // The command primitive's typeahead walks item text through the DOM
     // global NodeFilter; browsers have it, bare bun:test doesn't.
     install("NodeFilter", (dom.win as unknown as { NodeFilter: unknown }).NodeFilter);
-    Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
+    install("IS_REACT_ACT_ENVIRONMENT", true);
   });
 
   afterEach(async () => {
@@ -472,9 +474,11 @@ function mountDom() {
     }
     await dom.win.happyDOM.close();
     globalThis.fetch = dom.realFetch;
-    Reflect.deleteProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT");
-    for (const name of installed) Reflect.deleteProperty(globalThis, name);
-    installed.length = 0;
+    for (const [name, descriptor] of installed) {
+      if (descriptor === undefined) Reflect.deleteProperty(globalThis, name);
+      else Object.defineProperty(globalThis, name, descriptor);
+    }
+    installed.clear();
   });
   return dom;
 }
@@ -2036,6 +2040,187 @@ describe("ChatView reload window (issue #79)", () => {
     expect(dom.container.textContent).toContain("settled after reconnect");
   });
 
+  describe("a dropped connection during a reply", () => {
+    const encoder = new TextEncoder();
+    const sse = (value: unknown) => encoder.encode(`data: ${JSON.stringify(value)}\n\n`);
+    const replyChunks = (...deltas: string[]) => [
+      { type: "start", messageId: "a1" },
+      { type: "text-start", id: "t1" },
+      ...deltas.map((delta) => ({ type: "text-delta", id: "t1", delta })),
+    ];
+    const waitUntil = async (done: () => boolean, ms = 2_000) => {
+      for (let i = 0; i < ms / 10 && !done(); i++)
+        await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+      expect(done()).toBe(true);
+    };
+
+    const mountLiveReply = async () => {
+      const server = {
+        up: true,
+        live: true,
+        stored: [userMsg("u1", "hello")],
+        replay: replyChunks("alpha "),
+        eventRequests: 0,
+        events: undefined as ReadableStreamDefaultController<Uint8Array> | undefined,
+        reader: undefined as ReadableStreamDefaultController<Uint8Array> | undefined,
+      };
+      const streamOf = (
+        signal: AbortSignal | null | undefined,
+        start: (controller: ReadableStreamDefaultController<Uint8Array>) => void,
+      ) =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              signal?.addEventListener("abort", () => {
+                controller.error(new DOMException("aborted", "AbortError"));
+              });
+              start(controller);
+            },
+          }),
+          { headers: { "content-type": "text/event-stream" } },
+        );
+      globalThis.fetch = Object.assign(
+        async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+          if (url.endsWith("/events")) server.eventRequests++;
+          if (!server.up) throw new TypeError("Failed to fetch");
+          if (url.endsWith("/messages"))
+            return jsonResponse({ messages: server.stored, ratings: [], rateableMessageIds: [] });
+          if (url.endsWith("/pending")) return jsonResponse({ items: [] });
+          if (url.endsWith("/events"))
+            return streamOf(init?.signal, (controller) => {
+              server.events = controller;
+              controller.enqueue(
+                sse(server.live ? { type: "state", live: true, elapsedMs: 0 } : { type: "state", live: false }),
+              );
+            });
+          if (url.endsWith("/stream")) {
+            if (!server.live) return new Response(null, { status: 204 });
+            return streamOf(init?.signal, (controller) => {
+              server.reader = controller;
+              for (const chunk of server.replay) controller.enqueue(sse(chunk));
+            });
+          }
+          return jsonResponse({ model: "prov/model", thinking: "off", favorites: [], catalog: [], thinkingLevels: ["off"] });
+        },
+        { preconnect: dom.realFetch.preconnect },
+      );
+      dom.root = createRoot(dom.container);
+      await act(async () =>
+        dom.root?.render(
+          <ChatView token={null} conversationId="app/chat-01" title={null} seed={null} onSeeded={() => {}} />,
+        ),
+      );
+      await waitUntil(() => replyText().includes("alpha"));
+      return server;
+    };
+    const replyText = () =>
+      [...dom.container.querySelectorAll(".msg.assistant:not(.pending)")].map((el) => el.textContent).join("|");
+    const count = (word: string) => replyText().split(word).length - 1;
+    const dropReader = (server: Awaited<ReturnType<typeof mountLiveReply>>) =>
+      act(async () => server.reader?.error(new TypeError("network error")));
+    const dropAll = async (server: Awaited<ReturnType<typeof mountLiveReply>>) => {
+      server.up = false;
+      await dropReader(server);
+      await act(async () => {
+        server.events?.error(new TypeError("network error"));
+      });
+    };
+    const note = () => dom.container.querySelector(".chat-behind");
+
+    test("a send without confirmation keeps the draft and warns against sending twice", async () => {
+      const server = await mountLiveReply();
+      server.up = false;
+      const editor = boxView(dom.container.querySelector(".message-box-wrap")!);
+      if (!editor) throw new Error("composer missing");
+      await act(async () => {
+        editor.dispatch(editor.state.tr.insertText("please wait"));
+      });
+      await act(async () => {
+        dom.container.querySelector<HTMLButtonElement>(".send-btn")!.click();
+      });
+      await waitUntil(() => dom.container.textContent?.includes("Couldn’t confirm delivery") === true);
+      expect(editor.state.doc.textContent).toContain("please wait");
+      expect(dom.container.textContent).not.toContain("Failed to fetch");
+    });
+
+    test("the replayed reply replaces the partial one instead of repeating it", async () => {
+      const server = await mountLiveReply();
+      server.replay = replyChunks("alpha ", "beta ");
+      await dropAll(server);
+      server.up = true;
+      await waitUntil(() => replyText().includes("beta"), 4_000);
+      expect(count("alpha")).toBe(1);
+      expect(count("beta")).toBe(1);
+    });
+
+    test("a reply that finished during the outage shows no error", async () => {
+      const server = await mountLiveReply();
+      await dropAll(server);
+      expect(dom.container.querySelector(".error")).toBeNull();
+      server.live = false;
+      server.stored = [userMsg("u1", "hello"), assistantMsg("a1", "alpha omega")];
+      server.up = true;
+      await waitUntil(() => replyText().includes("omega"), 4_000);
+      expect(dom.container.querySelector(".error")).toBeNull();
+      expect(note()).toBeNull();
+      expect(dom.container.querySelector('button[aria-label="Stop"]')).toBeNull();
+    });
+
+    test("waking offline recovers the complete reply on the first idle state", async () => {
+      const server = await mountLiveReply();
+      await dropAll(server);
+      const before = server.eventRequests;
+      await act(async () => {
+        dom.win.document.dispatchEvent(new dom.win.Event("visibilitychange"));
+      });
+      expect(server.eventRequests).toBeGreaterThan(before);
+      server.live = false;
+      server.stored = [userMsg("u1", "hello"), assistantMsg("a1", "alpha omega")];
+      server.up = true;
+      await act(async () => window.dispatchEvent(new window.Event("online")));
+      await waitUntil(() => replyText().includes("omega"));
+      expect(count("alpha")).toBe(1);
+      expect(note()).toBeNull();
+    });
+
+    test("losing only the reply reader attaches it again", async () => {
+      const server = await mountLiveReply();
+      server.replay = replyChunks("alpha ", "gamma ");
+      await dropReader(server);
+      await waitUntil(() => replyText().includes("gamma"), 4_000);
+      expect(count("alpha")).toBe(1);
+    });
+
+    test("a long outage says the chat is reconnecting, and online retries at once", async () => {
+      const server = await mountLiveReply();
+      await dropAll(server);
+      expect(note()).toBeNull();
+      await waitUntil(() => note() !== null, 4_000);
+      expect(note()?.textContent?.trim()).toBe("Reconnecting. This chat may be behind.");
+      const before = server.eventRequests;
+      server.up = true;
+      await act(async () => window.dispatchEvent(new window.Event("online")));
+      expect(server.eventRequests).toBe(before + 1);
+      await waitUntil(() => note() === null);
+    }, 10_000);
+
+    test("a turn that fails on the server still shows its error", async () => {
+      const server = await mountLiveReply();
+      await act(async () => server.reader?.enqueue(sse({ type: "error", errorText: "provider refused the request" })));
+      await waitUntil(() => dom.container.querySelector(".error") !== null);
+      expect(dom.container.querySelector(".error")?.textContent).toBe("provider refused the request");
+    });
+
+    test("only transport errors count as a drop", () => {
+      for (const message of ["network error", "Failed to fetch", "Load failed", "Error in input stream"])
+        expect(isConnectionDrop(new TypeError(message))).toBe(true);
+      expect(isConnectionDrop(new Error("network error"))).toBe(false);
+      expect(isConnectionDrop(new TypeError("x is undefined"))).toBe(false);
+      expect(isConnectionDrop(undefined)).toBe(false);
+    });
+  });
+
   test("a seeded turn-start during the mount probe resumes after its idle answer", async () => {
     const encoder = new TextEncoder();
     let streamRequests = 0;
@@ -2109,6 +2294,128 @@ describe("ChatView reload window (issue #79)", () => {
     ]);
     expect(streamRequests).toBe(1);
     expect(dom.container.textContent).toContain("seed reply streams");
+  });
+
+  describe("a turn that ends while the events are away (issue #1123)", () => {
+    const encoder = new TextEncoder();
+    const sse = (value: unknown) => encoder.encode(`data: ${JSON.stringify(value)}\n\n`);
+    const waitUntil = async (done: () => boolean) => {
+      for (let i = 0; i < 200 && !done(); i++)
+        await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+      expect(done()).toBe(true);
+    };
+    const text = () => dom.container.textContent ?? "";
+    const working = () => dom.container.querySelector('button[aria-label="Stop"]') !== null;
+
+    const mount = async (seed: UIMessage["parts"] | null) => {
+      const post = Promise.withResolvers<Response>();
+      const server = {
+        stored: [] as UIMessage[],
+        posted: null as UIMessage | null,
+        connections: [] as { state: () => void; drop: () => void }[],
+        finishTurn: () => {
+          if (server.posted === null) throw new Error("nothing was sent");
+          server.stored = [server.posted, assistantMsg("a1", "complete reply")];
+        },
+        accept: () => post.resolve(jsonResponse({ submitted: true }, 202)),
+        loseResponse: () => post.reject(new TypeError("Failed to fetch")),
+      };
+      globalThis.fetch = Object.assign(
+        async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+          if (url === "/api/app/chat") {
+            server.posted = (JSON.parse(String(init?.body)) as { message: UIMessage }).message;
+            return post.promise;
+          }
+          if (url.endsWith("/messages"))
+            return jsonResponse({ messages: server.stored, ratings: [], rateableMessageIds: [] });
+          if (url.endsWith("/pending")) return jsonResponse({ items: [] });
+          if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+          if (url.endsWith("/events"))
+            return new Response(
+              new ReadableStream<Uint8Array>({
+                start(controller) {
+                  init?.signal?.addEventListener("abort", () =>
+                    controller.error(new DOMException("aborted", "AbortError")),
+                  );
+                  server.connections.push({
+                    state: () => controller.enqueue(sse({ type: "state", live: false })),
+                    drop: () => controller.error(new TypeError("network error")),
+                  });
+                },
+              }),
+              { headers: { "content-type": "text/event-stream" } },
+            );
+          return jsonResponse({ model: "prov/model", thinking: "off", favorites: [], catalog: [], thinkingLevels: ["off"] });
+        },
+        { preconnect: dom.realFetch.preconnect },
+      );
+      dom.root = createRoot(dom.container);
+      await act(async () =>
+        dom.root?.render(
+          <ChatView token={null} conversationId="app/chat-01" title={null} seed={seed} onSeeded={() => {}} />,
+        ),
+      );
+      await waitUntil(() => server.connections.length === 1);
+      return server;
+    };
+    const seed: UIMessage["parts"] = [{ type: "text", text: "hello" }];
+
+    test("a drop before turn-start settles on the next connection", async () => {
+      const server = await mount(null);
+      await act(async () => server.connections[0]!.state());
+      const editor = boxView(dom.container.querySelector(".message-box-wrap")!);
+      if (!editor) throw new Error("composer missing");
+      await act(async () => editor.dispatch(editor.state.tr.insertText("hello")));
+      await act(async () => dom.container.querySelector<HTMLButtonElement>(".send-btn")!.click());
+      await act(async () => server.accept());
+      expect(working()).toBe(true);
+      server.finishTurn();
+      await act(async () => server.connections[0]!.drop());
+      await waitUntil(() => server.connections.length === 2);
+      await act(async () => server.connections[1]!.state());
+      await waitUntil(() => !working() && text().includes("complete reply"));
+      expect(server.connections).toHaveLength(2);
+    });
+
+    test("a lost confirmation recovers the saved reply on the first available state", async () => {
+      const server = await mount(seed);
+      await waitUntil(() => server.posted !== null);
+      await act(async () => server.connections[0]!.drop());
+      await act(async () => server.loseResponse());
+      await waitUntil(() => server.connections.length === 2);
+      server.finishTurn();
+      await act(async () => server.connections[1]!.state());
+      await waitUntil(() => !working() && text().includes("complete reply"));
+      expect(text()).toContain("Couldn’t confirm delivery");
+      expect(server.connections).toHaveLength(2);
+    });
+
+    test("a seed that finished before the first state reconnects and shows the reply", async () => {
+      const server = await mount(seed);
+      await waitUntil(() => server.posted !== null);
+      await act(async () => server.accept());
+      server.finishTurn();
+      await act(async () => server.connections[0]!.state());
+      await waitUntil(() => server.connections.length === 2);
+      await act(async () => server.connections[1]!.state());
+      await waitUntil(() => !working() && text().includes("complete reply"));
+      expect(server.connections).toHaveLength(2);
+    });
+
+    test("an idle state during the request keeps the send working until it is accepted", async () => {
+      const server = await mount(seed);
+      await waitUntil(() => server.posted !== null);
+      await act(async () => server.connections[0]!.state());
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 300)));
+      expect(working()).toBe(true);
+      expect(server.connections).toHaveLength(1);
+      server.finishTurn();
+      await act(async () => server.accept());
+      await waitUntil(() => server.connections.length === 2);
+      await act(async () => server.connections[1]!.state());
+      await waitUntil(() => !working() && text().includes("complete reply"));
+    });
   });
 
   test("a rejected event frame closes its stream before the next connection", async () => {
@@ -3597,18 +3904,12 @@ describe("ChatView seed send (issue #412)", () => {
       status,
       headers: { "content-type": "application/json" },
     });
-  const sseHeaders = {
-    "content-type": "text/event-stream",
-    "x-vercel-ai-ui-message-stream": "v1",
-  };
-
   test("a held first turn shows Stop; clicking it fires the same stop request", async () => {
     // The seed send races the mount-time resume probe: the GET
     // /stream resolves 204 after the seed's POST already set
     // "submitted", and the SDK's null-reconnect path flips status
     // back to "ready" — no Stop, no in-flight shimmer, for the whole
     // (held) turn. The turn's wire opens but never produces.
-    const liveStream = new ReadableStream<Uint8Array>({ start() {} });
     const chatPosts: { conversationId?: string; message?: UIMessage }[] = [];
     const stopCalls: string[] = [];
     globalThis.fetch = Object.assign(
@@ -3628,7 +3929,7 @@ describe("ChatView seed send (issue #412)", () => {
         if (url.endsWith("/stream")) return new Response(null, { status: 204 });
         if (url === "/api/app/chat") {
           chatPosts.push(JSON.parse(String(init?.body)));
-          return new Response(liveStream, { headers: sseHeaders });
+          return jsonResponse({ submitted: true }, 202);
         }
         if (url.endsWith("/stop")) {
           stopCalls.push(`${init?.method ?? "GET"} ${url}`);
@@ -3686,7 +3987,6 @@ describe("ChatView seed send (issue #412)", () => {
     // seeded mount whose GET /stream never answers must still send.
     // A seeded mount is a conversation created moments ago — nothing
     // can be live — so its probe never reaches the network at all.
-    const liveStream = new ReadableStream<Uint8Array>({ start() {} });
     const chatPosts: { conversationId?: string; message?: UIMessage }[] = [];
     let streamGets = 0;
     globalThis.fetch = Object.assign(
@@ -3710,7 +4010,7 @@ describe("ChatView seed send (issue #412)", () => {
         }
         if (url === "/api/app/chat") {
           chatPosts.push(JSON.parse(String(init?.body)));
-          return new Response(liveStream, { headers: sseHeaders });
+          return jsonResponse({ submitted: true }, 202);
         }
         return jsonResponse({
           model: "prov/model",
@@ -3751,7 +4051,6 @@ describe("ChatView seed send (issue #412)", () => {
   });
 
   test("a seeded mount makes no GET to /stream — even one that would answer", async () => {
-    const liveStream = new ReadableStream<Uint8Array>({ start() {} });
     let chatPosts = 0;
     let streamGets = 0;
     globalThis.fetch = Object.assign(
@@ -3774,7 +4073,7 @@ describe("ChatView seed send (issue #412)", () => {
         }
         if (url === "/api/app/chat") {
           chatPosts += 1;
-          return new Response(liveStream, { headers: sseHeaders });
+          return jsonResponse({ submitted: true }, 202);
         }
         return jsonResponse({
           model: "prov/model",
@@ -3806,6 +4105,76 @@ describe("ChatView seed send (issue #412)", () => {
     // The seed sent — the mount had its one send — and never probed.
     expect(chatPosts).toBe(1);
     expect(streamGets).toBe(0);
+  });
+
+  const mountFailedSeed = async (historyUp: boolean, answer = Promise.resolve()) => {
+    const server = { up: false, posts: 0, stored: [] as UIMessage[] };
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages")) {
+          if (!historyUp && !server.up) throw new TypeError("Failed to fetch");
+          return jsonResponse({ messages: server.stored, ratings: [], rateableMessageIds: [] });
+        }
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url === "/api/app/chat") {
+          server.posts++;
+          await answer;
+          if (!server.up) throw new TypeError("Failed to fetch");
+          server.stored = [(JSON.parse(String(init?.body)) as { message: UIMessage }).message];
+          return jsonResponse({ submitted: true }, 202);
+        }
+        return jsonResponse({ model: "prov/model", thinking: "off", favorites: [], catalog: [], thinkingLevels: ["off"] });
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    dom.root = createRoot(dom.container);
+    await act(async () =>
+      dom.root?.render(
+        <ChatView token={null} conversationId="app/seed-lost" title={null} seed={[{ type: "text", text: "keep my words" }]} onSeeded={() => {}} />,
+      ),
+    );
+    return server;
+  };
+  const until = async (check: () => boolean) => {
+    for (let i = 0; i < 100 && !check(); i++)
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 15)));
+    expect(check()).toBe(true);
+  };
+  const composerWords = () => boxView(dom.container.querySelector(".composer"))?.state.doc.textContent;
+
+  for (const historyUp of [true, false]) {
+    test(`a first message that cannot be sent returns to the composer when history is ${historyUp ? "reachable" : "unreachable"}`, async () => {
+      const server = await mountFailedSeed(historyUp);
+      await until(() => composerWords() === "keep my words");
+      expect(loadComposerDraft("app/seed-lost")).toEqual(textDraft("keep my words"));
+      expect(dom.container.querySelector('.error[role="alert"]')?.textContent).toContain("Couldn’t confirm delivery");
+      expect(dom.container.querySelectorAll(".msg.user")).toHaveLength(0);
+      expect(server.posts).toBe(1);
+
+      server.up = true;
+      await act(async () => dom.container.querySelector<HTMLButtonElement>(".send-btn")!.click());
+      await until(() => composerWords() === "");
+      expect(server.posts).toBe(2);
+      expect(loadComposerDraft("app/seed-lost")).toBeNull();
+      expect(dom.container.querySelectorAll(".msg.user")).toHaveLength(1);
+    });
+  }
+
+  test("words typed while the first message is failing stay after it", async () => {
+    const answer = Promise.withResolvers<void>();
+    const server = await mountFailedSeed(true, answer.promise);
+    await until(() => server.posts === 1);
+    const editor = boxView(dom.container.querySelector(".composer"))!;
+    await act(async () => editor.dispatch(editor.state.tr.insertText("typed later")));
+    const savedWords = () =>
+      loadComposerDraft("app/seed-lost")?.items.map((item) => (item.type === "text" ? item.text : "")).join("");
+    expect(savedWords()).toBe("keep my words\n\ntyped later");
+    await act(async () => dom.container.querySelector<HTMLFormElement>(".composer")!.requestSubmit());
+    expect(server.posts).toBe(1);
+    await act(async () => answer.resolve());
+    await until(() => composerWords() === "keep my wordstyped later");
+    expect(savedWords()).toBe("keep my words\n\ntyped later");
   });
 
   test("a non-seeded mount still probes /stream", async () => {
@@ -4554,12 +4923,262 @@ describe("ChatView edit and branch", () => {
         (dom.container.textContent?.includes("hi there") ?? false),
     );
     expect(dom.container.textContent).toContain("hi there");
-    // The refresh REPLACES, it does not merge: the optimistic
-    // replacement (an id the store never saw) must not sit beside the
-    // original it failed to replace — editing it would target a
-    // message that does not exist durably.
-    expect(dom.container.textContent).not.toContain("hello, edited");
+    expect(boxView(dom.container.querySelector(".msg-edit"))?.state.doc.textContent).toBe("hello, edited");
     expect(dom.container.querySelectorAll(".msg.user")).toHaveLength(1);
+  });
+
+  const mountOfflineEdit = async (lands: boolean) => {
+    const server = {
+      up: true,
+      stored: [userMsg("u1", "hello"), assistantMsg("a1", "hi there")],
+      edits: [] as { editMessageId?: string; message: UIMessage }[],
+    };
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url === "/api/app/chat") {
+          const body = JSON.parse(String(init?.body)) as { editMessageId?: string; message: UIMessage };
+          server.edits.push(body);
+          const reached = server.up || lands;
+          if (reached) {
+            if (!server.stored.some((row) => row.id === body.editMessageId))
+              return jsonResponse({ error: "no such message" }, 404);
+            server.stored = [body.message, assistantMsg(`reply-${body.message.id}`, "new reply")];
+          }
+          if (!server.up) throw new TypeError("Failed to fetch");
+          return jsonResponse({ submitted: true }, 202);
+        }
+        if (!server.up) throw new TypeError("Failed to fetch");
+        if (url.endsWith("/messages"))
+          return jsonResponse({ messages: server.stored, ratings: [], rateableMessageIds: [] });
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url.endsWith("/events"))
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start: (c) => c.enqueue(new TextEncoder().encode('data: {"type":"state","live":false}\n\n')),
+            }),
+            { headers: { "content-type": "text/event-stream" } },
+          );
+        return jsonResponse(configFallback());
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    await mountChat();
+    await settle(() => dom.container.textContent?.includes("hi there") ?? false);
+    server.up = false;
+    await editFirstMessage("my new words");
+    await approveEdit();
+    await settle(() => editWords() === "my new words");
+    expect(editWords()).toBe("my new words");
+    expect(dom.container.textContent).toContain("Couldn’t confirm delivery");
+    expect(dom.container.textContent).not.toContain("Failed to fetch");
+    return server;
+  };
+  const editWords = () => boxView(dom.container.querySelector(".msg-edit"))?.state.doc.textContent;
+  const reconnect = () =>
+    act(async () => {
+      dom.win.document.dispatchEvent(new dom.win.Event("visibilitychange"));
+    });
+  const saveAgain = async () => {
+    await act(async () => dom.container.querySelector<HTMLButtonElement>(".msg-edit-actions .primary")!.click());
+    if (confirmSheet(dom.container) !== null) await approveEdit();
+  };
+
+  test("an offline edit keeps its new text and resends it once", async () => {
+    const server = await mountOfflineEdit(false);
+    server.up = true;
+    await reconnect();
+    expect(editWords()).toBe("my new words");
+    await saveAgain();
+    await settle(() => server.edits.length === 2);
+    expect(server.edits.map((edit) => edit.editMessageId)).toEqual(["u1", "u1"]);
+    await reconnect();
+    await settle(() => dom.container.textContent?.includes("new reply") ?? false);
+    expect(editWords()).toBeUndefined();
+    expect(dom.container.querySelectorAll(".msg.user")).toHaveLength(1);
+    expect(dom.container.textContent).not.toContain("Couldn’t confirm delivery");
+  });
+
+  test("an edit that landed without an answer closes its box and shows once", async () => {
+    const server = await mountOfflineEdit(true);
+    server.up = true;
+    await reconnect();
+    await settle(() => editWords() === undefined);
+    expect(editWords()).toBeUndefined();
+    expect(server.edits).toHaveLength(1);
+    expect(dom.container.querySelectorAll(".msg.user")).toHaveLength(1);
+    expect(dom.container.textContent).toContain("my new words");
+    expect(dom.container.textContent).not.toContain("hi there");
+    expect(dom.container.textContent).not.toContain("Couldn’t confirm delivery");
+  });
+
+  for (const staleFirst of [true, false]) test(`stale history cannot restore an edited exchange ${staleFirst ? "before" : "after"} rewound`, async () => {
+    let events!: ReadableStreamDefaultController<Uint8Array>;
+    const stale = Promise.withResolvers<void>();
+    const post = Promise.withResolvers<void>();
+    let hold = false;
+    let stored: UIMessage[] = [userMsg("u1", "hello"), assistantMsg("a1", "hi there")];
+    let edit: UIMessage | undefined;
+    const emit = (v: unknown) => act(async () => {
+      events.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(v)}\n\n`));
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url === "/api/app/chat") {
+          edit = (JSON.parse(String(init?.body)) as { message: UIMessage }).message;
+          await post.promise;
+          return jsonResponse({ submitted: true }, 202);
+        }
+        if (url.endsWith("/messages")) {
+          const snapshot = stored;
+          if (hold) { hold = false; await stale.promise; }
+          return jsonResponse({ messages: snapshot, ratings: [], rateableMessageIds: [] });
+        }
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url.endsWith("/events"))
+          return new Response(new ReadableStream<Uint8Array>({ start: (c) => { events = c; c.enqueue(new TextEncoder().encode('data: {"type":"state","live":false}\n\n')); } }), { headers: { "content-type": "text/event-stream" } });
+        return jsonResponse(configFallback());
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    await mountChat();
+    await settle(() => dom.container.textContent?.includes("hi there") ?? false);
+    hold = true;
+    await emit({ type: "turn-end" });
+    await editFirstMessage("edited words");
+    await approveEdit();
+    await settle(() => edit !== undefined);
+    const release = async () => act(async () => { stale.resolve(); await new Promise((r) => setTimeout(r, 20)); });
+    if (staleFirst) await release();
+    stored = [edit!];
+    await emit({ type: "rewound", messageId: "u1", replacedBy: edit!.id });
+    if (!staleFirst) await release();
+    await act(async () => post.resolve());
+    await emit({ type: "turn-start", elapsedMs: 0 });
+    stored = [edit!, assistantMsg("a2", "new answer")];
+    await emit({ type: "turn-end" });
+    await settle(() => dom.container.textContent?.includes("new answer") ?? false);
+    expect(dom.container.textContent).not.toContain("hi there");
+  });
+
+  for (const timing of ["stay", "return before", "return after"]) test(`lost send confirmation warns on drop — ${timing}`, async () => {
+    const post = Promise.withResolvers<void>();
+    let posts = 0;
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url === "/api/app/chat") { posts++; await post.promise; throw new TypeError("Failed to fetch"); }
+        if (url.endsWith("/messages")) return jsonResponse({ messages: [userMsg("u1", "hello"), assistantMsg("a1", "hi there")], ratings: [], rateableMessageIds: [] });
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url.endsWith("/events"))
+          return new Response(new ReadableStream<Uint8Array>({ start: (c) => { c.enqueue(new TextEncoder().encode('data: {"type":"state","live":false}\n\n')); } }), { headers: { "content-type": "text/event-stream" } });
+        return jsonResponse(configFallback());
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    await mountChat();
+    await settle(() => dom.container.textContent?.includes("hi there") ?? false);
+    await setText(dom.container.querySelector<HTMLElement>(".composer .message-box")!, "call Ana");
+    await act(async () => dom.container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.click());
+    await settle(() => posts === 1);
+    if (timing !== "stay") await act(async () => dom.root?.unmount());
+    if (timing === "return after") await act(async () => post.resolve());
+    if (timing !== "stay") {
+      await mountChat();
+      await settle(() => dom.container.textContent?.includes("hi there") ?? false);
+    }
+    if (timing !== "return after") await act(async () => post.resolve());
+    expect(posts).toBe(1);
+    expect(dom.container.textContent).toContain("confirm delivery");
+  });
+
+  test("a late rewind event for a landed edit does not copy its words to the composer", async () => {
+    let events!: ReadableStreamDefaultController<Uint8Array>;
+    const historyAnswer = Promise.withResolvers<void>();
+    let stored = [userMsg("u1", "hello")];
+    let held = false;
+    let edit: UIMessage | undefined;
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url === "/api/app/chat") {
+          edit = (JSON.parse(String(init?.body)) as { message: UIMessage }).message;
+          stored = [edit, assistantMsg("first-reply", "superseded reply")];
+          held = true;
+          throw new TypeError("Failed to fetch");
+        }
+        if (url.endsWith("/messages")) {
+          if (held) await historyAnswer.promise;
+          return jsonResponse({ messages: stored, ratings: [], rateableMessageIds: [] });
+        }
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url.endsWith("/events"))
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start: (c) => {
+                events = c;
+                c.enqueue(new TextEncoder().encode('data: {"type":"state","live":false}\n\n'));
+              },
+            }),
+            { headers: { "content-type": "text/event-stream" } },
+          );
+        return jsonResponse(configFallback());
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    await mountChat();
+    await settle(() => dom.container.textContent?.includes("hello") ?? false);
+    await editFirstMessage("landed words");
+    await settle(() => editWords() === "landed words");
+    await act(async () => {
+      events.enqueue(
+        new TextEncoder().encode(
+          `data: ${JSON.stringify({ type: "rewound", messageId: "u1", replacedBy: edit!.id })}\n\n`,
+        ),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    });
+    await act(async () => historyAnswer.resolve());
+    await settle(() => editWords() === undefined);
+    expect(editWords()).toBeUndefined();
+    expect(boxView(dom.container.querySelector(".composer"))?.state.doc.textContent).toBe("");
+    expect(dom.container.querySelectorAll(".msg.user")).toHaveLength(1);
+    expect(dom.container.textContent).not.toContain("Couldn’t confirm delivery");
+    await settle(() => dom.container.textContent?.includes("superseded reply") === true);
+    if (edit === undefined) throw new Error("missing edit");
+    const id = edit.id;
+    stored = [edit, assistantMsg("retry", "retried elsewhere")];
+    await act(async () => {
+      const retry = { type: "rewound", messageId: id, replacedBy: id };
+      events.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(retry)}\n\n`));
+    });
+    await settle(() => dom.container.textContent?.includes("retried elsewhere") === true);
+    expect(dom.container.textContent).not.toContain("superseded reply");
+  });
+
+  test("words changed after a landed edit stay open and replace that edit", async () => {
+    const server = await mountOfflineEdit(true);
+    await setText(dom.container.querySelector<HTMLElement>(".msg-edit .message-box")!, "newer words");
+    server.up = true;
+    await reconnect();
+    await settle(() => !(dom.container.textContent?.includes("Couldn’t confirm delivery") ?? true));
+    expect(editWords()).toBe("newer words");
+    await saveAgain();
+    await settle(() => server.edits.length === 2);
+    expect(server.edits[1]?.editMessageId).toBe(server.edits[0]!.message.id);
+    expect(server.stored[0]?.parts).toEqual([{ type: "text", text: "newer words" }]);
+  });
+
+  test("words move to the composer when their message is gone", async () => {
+    const server = await mountOfflineEdit(false);
+    server.stored = [userMsg("other", "changed elsewhere")];
+    server.up = true;
+    await saveAgain();
+    await settle(() => editWords() === undefined);
+    expect(editWords()).toBeUndefined();
+    expect(boxView(dom.container.querySelector(".composer"))?.state.doc.textContent).toBe("my new words");
   });
 
   test("an edit that fails while history is unreachable restores the pre-edit view from the backup", async () => {
@@ -4978,6 +5597,281 @@ describe("ChatView paged history", () => {
     await mountChat();
     await settle(() => msgTexts().join(" ").includes("only question"));
     expect(dom.container.querySelector(".load-older")).toBeNull();
+  });
+});
+
+describe("ChatView missed rewind", () => {
+  const dom = mountDom();
+  const encoder = new TextEncoder();
+  const sse = (value: unknown) => encoder.encode(`data: ${JSON.stringify(value)}\n\n`);
+  const row = (id: string, text = `text ${id}`): UIMessage => ({
+    id,
+    role: id.startsWith("a") ? "assistant" : "user",
+    parts: [{ type: "text", text }],
+  });
+  const rows = (...ids: string[]) => ids.map((id) => row(id));
+  const tick = (ms = 15) => act(async () => new Promise((resolve) => setTimeout(resolve, ms)));
+  const settle = async (check: () => boolean) => {
+    for (let i = 0; i < 200 && !check(); i++) await tick();
+    expect(check()).toBe(true);
+  };
+  const shown = () =>
+    [...dom.container.querySelectorAll(".msg:not(.pending)")].flatMap(
+      (el) => /text [au]\d+/.exec(el.textContent ?? "")?.[0].slice(5) ?? [],
+    );
+
+  const mount = async (initial: UIMessage[], pageSize = 200) => {
+    const server = {
+      stored: initial,
+      live: false,
+      up: true,
+      stream: null as ReadableStream<Uint8Array> | null,
+      events: null as ReadableStreamDefaultController<Uint8Array> | null,
+      reads: 0,
+      pages: 0,
+      posts: [] as { message?: UIMessage }[],
+      hold: null as Promise<void> | null,
+    };
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url === "/api/app/chat") {
+          server.posts.push(JSON.parse(String(init?.body)) as { message?: UIMessage });
+          return json({ submitted: true }, 202);
+        }
+        if (url.includes("/messages")) {
+          const before = /before=(\d+)/.exec(url)?.[1];
+          if (before === undefined) server.reads++;
+          else server.pages++;
+          const end = Math.min(before === undefined ? Infinity : Number(before), server.stored.length);
+          const start = Math.max(0, end - pageSize);
+          const body = {
+            messages: server.stored.slice(start, end),
+            start,
+            olderCursor: start > 0 ? `${start}:${start}` : null,
+            ratings: [],
+            rateableMessageIds: [],
+            compactions: [],
+          };
+          const { hold } = server;
+          server.hold = null;
+          await hold;
+          return json(body);
+        }
+        if (url.endsWith("/events")) {
+          if (!server.up) throw new TypeError("Failed to fetch");
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start: (controller) => {
+                server.events = controller;
+                controller.enqueue(
+                  sse(server.live ? { type: "state", live: true, elapsedMs: 0 } : { type: "state", live: false }),
+                );
+              },
+            }),
+            { headers: { "content-type": "text/event-stream" } },
+          );
+        }
+        if (url.endsWith("/stream")) {
+          const { stream } = server;
+          server.stream = null;
+          return stream === null
+            ? new Response(null, { status: 204 })
+            : new Response(stream, {
+                headers: { "content-type": "text/event-stream", "x-vercel-ai-ui-message-stream": "v1" },
+              });
+        }
+        return json({ model: "prov/model", thinking: "off", favorites: [], catalog: [], thinkingLevels: ["off"] });
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    dom.root = createRoot(dom.container);
+    await act(async () =>
+      dom.root?.render(
+        <ChatView token={null} conversationId="app/missed-01" title={null} seed={null} onSeeded={() => {}} />,
+      ),
+    );
+    await settle(() => server.reads >= 2 && server.events !== null);
+    await tick();
+    return {
+      server,
+      emit: (event: unknown) => act(async () => server.events!.enqueue(sse(event))),
+      disconnect: async () => {
+        server.up = false;
+        await act(async () => server.events!.close());
+      },
+      reconnect: async () => {
+        const reads = server.reads;
+        server.up = true;
+        await act(async () => dom.win.dispatchEvent(new dom.win.Event("online")));
+        await settle(() => server.reads > reads);
+        await tick();
+      },
+    };
+  };
+  const reply = (id: string) => {
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const stream = new ReadableStream<Uint8Array>({
+      start: (c) => {
+        controller = c;
+        for (const chunk of [
+          { type: "start", messageId: id },
+          { type: "text-start", id: "t" },
+          { type: "text-delta", id: "t", delta: `text ${id}` },
+        ]) c.enqueue(sse(chunk));
+      },
+    });
+    return { stream, drop: () => act(async () => controller.error(new TypeError("network error"))) };
+  };
+  const send = async (text: string) => {
+    const editor = boxView(dom.container.querySelector<HTMLElement>(".composer .message-box"))!;
+    await act(async () => {
+      editor.focus();
+      editor.dispatch(editor.state.tr.insertText(text));
+    });
+    await act(async () => dom.container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.click());
+  };
+
+  test.each([
+    ["a retry with the same question id", ["u1", "a1", "u2", "a3"]],
+    ["an edit of the last question", ["u1", "a1", "u3", "a3"]],
+    ["an edit of the first question", ["u3", "a3"]],
+    ["a retry whose answer has not landed", ["u1", "a1", "u2"]],
+  ])("reconnect drops the exchange replaced by %s", async (_name, after) => {
+    const chat = await mount(rows("u1", "a1", "u2", "a2"));
+    expect(shown()).toEqual(["u1", "a1", "u2", "a2"]);
+    await chat.disconnect();
+    chat.server.stored = rows(...after);
+    await chat.reconnect();
+    expect(shown()).toEqual(after);
+  });
+
+  test("reconnect during a retry shows only the new live answer", async () => {
+    const chat = await mount(rows("u1", "a1"));
+    await chat.disconnect();
+    chat.server.stored = rows("u1");
+    chat.server.live = true;
+    chat.server.stream = reply("a2").stream;
+    await chat.reconnect();
+    await settle(() => shown().includes("a2"));
+    expect(shown()).toEqual(["u1", "a2"]);
+  });
+
+  test.each([true, false])("a partial reply replaced while away goes, retry still live: %p", async (live) => {
+    const chat = await mount(rows("u1"));
+    const partial = reply("a1");
+    chat.server.stream = partial.stream;
+    await chat.emit({ type: "turn-start", elapsedMs: 0 });
+    await settle(() => shown().includes("a1"));
+    await chat.disconnect();
+    await partial.drop();
+    expect(shown()).toEqual(["u1", "a1"]);
+    chat.server.live = live;
+    chat.server.stored = live ? rows("u1") : rows("u1", "a2");
+    if (live) {
+      await tick(1000);
+      chat.server.stream = reply("a2").stream;
+    }
+    await chat.reconnect();
+    await settle(() => shown().includes("a2") && !shown().includes("a1"));
+    expect(shown()).toEqual(["u1", "a2"]);
+  });
+
+  test("a live reply the store has not seen survives reconnect", async () => {
+    const chat = await mount(rows("u1"));
+    chat.server.stream = reply("a1").stream;
+    await chat.emit({ type: "turn-start", elapsedMs: 0 });
+    await settle(() => shown().includes("a1"));
+    await chat.disconnect();
+    chat.server.live = true;
+    await chat.reconnect();
+    expect(shown()).toEqual(["u1", "a1"]);
+  });
+
+  test("a send survives a read taken before it, and goes when a later read lacks it", async () => {
+    const chat = await mount(rows("u1", "a1"));
+    const held = Promise.withResolvers<void>();
+    chat.server.hold = held.promise;
+    await chat.emit({ type: "history" });
+    await send("text u2");
+    await settle(() => chat.server.posts.length === 1);
+    await act(async () => held.resolve());
+    await tick();
+    expect(shown()).toEqual(["u1", "a1", "u2"]);
+    await chat.disconnect();
+    chat.server.stored = rows("u1", "a1", "u3", "a3");
+    await chat.reconnect();
+    expect(shown()).toEqual(["u1", "a1", "u3", "a3"]);
+  });
+
+  test("a slow read cannot restore the replaced exchange over a newer read", async () => {
+    const chat = await mount(rows("u1", "a1"));
+    const held = Promise.withResolvers<void>();
+    chat.server.hold = held.promise;
+    await chat.emit({ type: "history" });
+    await chat.disconnect();
+    chat.server.stored = rows("u1", "a2");
+    await chat.reconnect();
+    expect(shown()).toEqual(["u1", "a2"]);
+    await act(async () => held.resolve());
+    await tick();
+    expect(shown()).toEqual(["u1", "a2"]);
+  });
+
+  const loadOlder = async (chat: Awaited<ReturnType<typeof mount>>) => {
+    const pages = chat.server.pages;
+    await act(async () => dom.container.querySelector<HTMLButtonElement>(".load-older")!.click());
+    await settle(() => chat.server.pages > pages);
+    await tick();
+  };
+
+  test("rows pushed out of the newest page keep their place", async () => {
+    const chat = await mount(rows("u1", "a1", "u2", "a2"), 2);
+    await loadOlder(chat);
+    expect(shown()).toEqual(["u1", "a1", "u2", "a2"]);
+    await chat.disconnect();
+    chat.server.stored = rows("u1", "a1", "u2", "a2", "u3");
+    await chat.reconnect();
+    expect(shown()).toEqual(["u1", "a1", "u2", "a2", "u3"]);
+    chat.server.stored = rows("u1", "a1", "u2", "a4");
+    await chat.disconnect();
+    await chat.reconnect();
+    expect(shown()).toEqual(["u1", "a1", "u2", "a4"]);
+  });
+
+  test("a rewind into a loaded older page drops the rows after the cut", async () => {
+    const chat = await mount(rows("u1", "a1", "u2", "a2", "u3", "a3"), 2);
+    await loadOlder(chat);
+    await loadOlder(chat);
+    expect(shown()).toEqual(["u1", "a1", "u2", "a2", "u3", "a3"]);
+    await chat.disconnect();
+    chat.server.stored = rows("u1", "a1", "u4");
+    await chat.reconnect();
+    expect(shown()).toEqual(["u1", "a1", "u4"]);
+    expect(dom.container.querySelector(".load-older")).toBeNull();
+  });
+
+  test("a gap wider than one page starts over from the newest page", async () => {
+    const chat = await mount(rows("u1", "a1", "u2", "a2"), 2);
+    await loadOlder(chat);
+    await chat.disconnect();
+    chat.server.stored = rows("u1", "a5", "u6", "a6", "u7", "a7");
+    await chat.reconnect();
+    expect(shown()).toEqual(["u7", "a7"]);
+    await loadOlder(chat);
+    await loadOlder(chat);
+    expect(shown()).toEqual(["u1", "a5", "u6", "a6", "u7", "a7"]);
+  });
+
+  test("an older page read across a missed rewind is not joined to stale rows", async () => {
+    const chat = await mount(rows("u1", "a1", "u2", "a2"), 2);
+    await chat.disconnect();
+    chat.server.stored = rows("u3");
+    await loadOlder(chat);
+    await settle(() => shown().includes("u3"));
+    expect(shown()).toEqual(["u3"]);
   });
 });
 

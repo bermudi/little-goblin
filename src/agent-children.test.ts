@@ -414,11 +414,14 @@ describe(`agent children engine — ${engineName(make)}`, () => {
 			tools: ["read_file"],
 		});
 		const second = store.rollApp(config);
+		expect(engine.list(second.id).map(c => c.conversationId)).toEqual([child.conversationId]);
+		expect(engine.list(child.conversationId)).toEqual([]);
 		queue.push(reply("HEARD FIRST"));
 		held.release();
 		await waitUntil(() => texts(second.id).includes("HEARD FIRST"), "second roll answered");
 		expect(texts(second.id)).toContain("FIRST RESULT");
 		const third = store.rollApp(config);
+		expect(engine.list(third.id).map(c => c.conversationId)).toEqual([child.conversationId]);
 		queue.push(reply("SECOND RESULT"), reply("HEARD SECOND"));
 		childOf(engine.send(child.conversationId, "go again"));
 		await waitUntil(() => texts(third.id).includes("HEARD SECOND"), "third roll answered");

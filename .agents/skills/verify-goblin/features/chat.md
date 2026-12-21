@@ -73,6 +73,68 @@ calls uses the present tense. Check that the final reply has a Worked timer
 and closed activity folds. Repeat on
 phone width. Send `[think]` and check the settled reply has no timer.
 
+### Return before confirmation
+
+Hold the successful response to POST `/api/app/chat` in the browser.
+Open another chat and return in the same tab. The draft stays visible
+with Send disabled. Append text and release the response. Only the new
+text should remain, including after reload. Check for one user event
+and one reply. Repeat with the first message in a new chat.
+
+### Dropped connection
+
+Before sending, use `set offline on` and press Send. Check that the draft
+remains and the app says it could not confirm delivery. Use `set offline off`,
+check the chat, then send if the message is missing. Verify one user event
+and one reply. Repeat in an existing chat.
+
+For a lost confirmation, let the server accept the first message but
+drop the 202 response in the browser. Hold the event connection and
+fail history reads until the reply is saved. Restore reads and release
+the connection. The saved exchange should appear without another POST.
+The warning and draft stay available for the operator to check.
+
+At phone width, repeat with a side chat. Leave and return before dropping
+the confirmation. Verify the warning, draft and one POST. For an empty
+Rolling chat, let the new chat appear before dropping the confirmation.
+The warning should stay with the chat until the next accepted send.
+
+Hold a history response across **save & resend**. Release it after the
+edited reply appears. Only the corrected exchange should be visible.
+
+To fail only the first send of a new chat, use
+`network route "**/api/app/chat" --abort` before you press Send. The chat
+opens with the text back in its composer. Reload: the text stays. Run
+`network unroute` and send: one chat, one user event.
+
+Edit a sent message, use `set offline on` and press **save & resend**. The
+edit box stays open with the new text. Use `set offline off` and save again:
+the message is replaced once. Open the same chat in a second browser
+session and retry the answer there. Check that the first session shows
+one revised message and one reply after the retry settles.
+
+`set offline on` does not cut a stream that is already open. Put a small
+TCP proxy in front of the instance, open the app through the proxy's port,
+and destroy its sockets to cut the connection.
+
+Send `[slow]` and cut after about 4 seconds. No error shows; after 3 more
+seconds "Reconnecting. This chat may be behind." shows above the composer.
+Restore while the reply still runs: each word shows once. Do it again and
+wake the page while still offline with `document.dispatchEvent(new Event("visibilitychange"))`, then restore after the turn ended (16 seconds): within about 3 seconds the full
+reply shows, the timer and the line are gone, and no error is left.
+
+A fast turn can end while the event connection is away (#1123). Use an HTTP
+proxy that cuts `/events` just before it forwards the POST to
+`/api/app/chat`, then refuses connections for 4 seconds. Also hold the first
+`/events` request of a new side chat for 3 seconds. In both cases the reply
+shows and **Stop** goes away soon after the connection returns, with no reload.
+
+To miss a rewind, send two messages through the proxy, then cut its sockets
+and refuse new ones. In a second session, retry or edit the last message.
+Let the proxy connect again: the first session shows each question once, in
+order, with only the new answer. Repeat with `[slow]` in the edit and let the
+proxy connect while the new answer still runs.
+
 ## Gotchas
 
 The fake model takes the rail title from its own reply, so the title starts with `verify-reply:`. Tool calls can be exercised through the markers: `[agent <task>]`, `[delegate <harness> <cwd> <task>]`, `[post <text>]` (see [posts.md](posts.md)) — see [delegation.md](delegation.md).

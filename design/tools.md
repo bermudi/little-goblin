@@ -327,6 +327,40 @@ month?".
   recalls nothing from another topic, and without it a compacted excluded
   topic could never get its folded span back. Search and `context` on any
   other id stay refused.
+- **A question still finds its answer (2026-12-20).** Search first wants
+  every word in one message. If no message has them all, it returns messages
+  that share the query's rarer words and says the match is partial. Example:
+  in a new roll, "what did we decide about the dishwasher?" used to return
+  nothing, although the roll before it had settled on one. Words much more
+  common than the query's rarest word are dropped, because questions share
+  phrasing: ranking by any word put other "what did we decide" chats first.
+  A stop-word list was rejected, since the operator mixes languages.
+  The rarest dropped word still counts, unless half of all messages have it.
+  It adds to the score of a message that also has a rarer word, and messages
+  with only that word fill places left at the end. Example: "Lisbon hotel
+  shortlist" puts a message about a Lisbon hotel before a job shortlist, even
+  when 200 messages mention Lisbon. Only the best 512 matches are scored this
+  way. That lookup compares `rowid + 0` on purpose: with a bare `rowid`,
+  SQLite runs one full-text lookup per match, which took 140 ms of a 235 ms
+  search over 12,000 messages. The limit: rarity cannot tell a topic from a question word, so a
+  "which" rarer than "Lisbon" can still put the wrong chat first. The cost:
+  a search returns more loosely related messages, each under the trust rules.
+  Messages the calling chat can still see are left out; they filled the
+  results with the question itself. A reply anchored to a folded turn stays
+  searchable, including a reply split across the boundary. An earlier user
+  question that only restates the query ranks after every other match, and
+  does not count when search weighs how rare each word is. So 60 repeats
+  cannot push the answer out, even at a limit of one. Such a question is
+  still listed when there is room, because its chat may hold the answer. It
+  is a restatement only if it has a question mark, opens like an English or
+  Spanish question, or repeats a question word for word, and adds at most
+  two words of framing ("hey"). A number, or a new word after the question,
+  keeps it in place: it may be the answer. The cost: an unpunctuated repeat
+  still ranks as a normal match if it ends with a new word or is a
+  paraphrase in another language. Partial hits keep the exclusion, bot scope
+  and trust rules, so an untrusted one marks the chat. The cost: a search
+  that found nothing before can now mark it. The app's own search box still
+  needs every word.
 - Recovered content is rendered with the compaction serializer's
   projection — the tool evidence a compaction folded is exactly what
   recovery has to give back (Compaction, design/model.md) — windowed per

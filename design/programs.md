@@ -155,7 +155,19 @@ interrupted or failed turns, blockers, requests for help and unconfirmed
 completion. The terminal transition queues the alert. The scheduler
 delivers it on a subsequent scan and acknowledges it in the same database
 transaction as the chat entry. Retrying a notice cannot rerun the task.
-The notice uses the program id and keeps the report text in Programs.
+The notice names the program (its name when the notice is delivered, plus
+its id), gives the scheduled time in the server zone, and links the run's
+chat when `publicUrl` is set. A program deleted before delivery is called
+deleted, by id only. The name is flattened to one plain line.
+
+A blocked or needs-operator notice adds the run's reason only under the
+[previous-run rule](decisions/rule-of-two.md#scheduled-fires-and-wakes-1181-operator-2026-12-20):
+the run has its own chat, and that chat is tracked and not marked. The
+memory exclusion also holds: if the run's chat is excluded, the reason
+stays in Programs; if the program's chat is excluded or gone, the name does
+too. The checks read live state in the delivery transaction, so a late
+mark, exclusion, rename or delete applies. A delivered notice is history
+and is never rewritten.
 
 **Programs page** shows the latest five scheduled executions, including
 any report alongside the turn status. Layout lives in design/app.md.

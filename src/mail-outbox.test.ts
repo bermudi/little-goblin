@@ -239,9 +239,9 @@ describe("mail outbox", () => {
 		const s = store();
 		const row = s.queue({ to: ["a@x.com"], subject: "h", body: "b", address: ADDRESS }, NOW);
 		expect(s.claimSend(row.id)).toBe(true);
-		expect(s.releaseSend(row.id)).toBe(true);
+		expect(s.releaseSend(row.id, NOW)).toBe(true);
 		expect(s.get(row.id)!.status).toBe("pending");
-		expect(s.releaseSend(row.id)).toBe(false); // no claim to release
+		expect(s.releaseSend(row.id, NOW)).toBe(false); // no claim to release
 	});
 
 	test("expireDue never takes a sending row — a claimed send is not 'never sent'", () => {

@@ -1314,6 +1314,7 @@ describe("editUserMessage (rewind)", () => {
 			projections: 1,
 			ratings: 1,
 			asks: 0,
+			mailDrafts: 0,
 		});
 		expect(store.historyDetail(c.id).map((e) => [e.seq, e.message.id, e.anchorSeq])).toEqual([
 			[1, "q1", null],

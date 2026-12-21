@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { makeAppRollDestination } from "./conversation-app-rolling.ts";
 import { z } from "zod";
 import { handoverWorkSchema } from "./handover-message.ts";
 import type { WakeStore } from "./wake-store.ts";
@@ -143,11 +144,19 @@ export interface Watches {
 export function makeWatches(db: Database, now: () => Date): Watches {
 	const all = `(SELECT ${watchFields} FROM watches UNION ALL SELECT ${watchFields} FROM mailbox_watches)`;
 	const select = db.query<Row, [number]>(`SELECT * FROM ${all} WHERE id = ?`);
+	let destination: ReturnType<typeof makeAppRollDestination> | undefined;
+	function sameChat(left: string, right: string): boolean {
+		if (left === right) return true;
+		destination ??= makeAppRollDestination(db);
+		return destination(left) === destination(right);
+	}
+	const activeRows = db.query<Row, []>(`SELECT * FROM ${all} WHERE state = 'active' ORDER BY id`);
+	function scopedRows(id: string) {
+		return activeRows.all().filter(row => sameChat(row.conversation_id, id));
+	}
 	function add(input: Parameters<Watches["add"]>[0]): Watch {
 		const result = db.transaction(() => {
-			const n = db.query<{ n: number }, [string]>(
-				`SELECT COUNT(*) AS n FROM ${all} WHERE conversation_id = ? AND state = 'active'`,
-			).get(input.conversationId)?.n ?? 0;
+			const n = scopedRows(input.conversationId).length;
 			if (n >= 32) throw new Error("a conversation can have at most 32 active watches");
 			const createdAt = now().toISOString();
 			const mailbox = input.target.kind === "mailbox";
@@ -171,14 +180,18 @@ export function makeWatches(db: Database, now: () => Date): Watches {
 		add,
 		get(id) { const row = select.get(id); return row === null ? null : parseWatch(row); },
 		active() {
-			return db.query<Row, []>(`SELECT * FROM ${all} WHERE state = 'active' ORDER BY id`).all().map(parseWatch);
+			return activeRows.all().map(parseWatch);
 		},
 		forConversation(id) {
-			return db.query<Row, [string]>(`SELECT * FROM ${all} WHERE conversation_id = ? AND state = 'active' ORDER BY id`).all(id).map(parseWatch);
+			return db.transaction(() => scopedRows(id).map(parseWatch))();
 		},
 		cancel(id, conversationId) {
 			const at = now().toISOString();
-			const changed = cancelIn("watches", id, conversationId, at) || cancelIn("mailbox_watches", id, conversationId, at);
+			const changed = db.transaction(() => {
+				const row = select.get(id);
+				if (!row || row.state !== "active" || !sameChat(row.conversation_id, conversationId)) return false;
+				return cancelIn("watches", id, row.conversation_id, at) || cancelIn("mailbox_watches", id, row.conversation_id, at);
+			}).immediate();
 			if (changed) log.info("watch cancelled", { watch: id, conversation: conversationId });
 			return changed;
 		},

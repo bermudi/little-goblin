@@ -14,10 +14,19 @@ fail() { echo "mcp: $*" >&2; exit 1; }
 
 # Prerequisites, each with its recovery — a missing piece is a loud
 # error naming the fix, never a silent fallback onto host state.
-[ -x "$mcporter_bin" ] || fail "pinned mcporter is missing — run: (cd $repo_root && bun install)"
-command -v pass-keys >/dev/null || fail "pass-keys is not in PATH — install it first (~/build/pass-keys)"
 command -v bun >/dev/null || fail "bun is not in PATH — the config gate needs it"
 GOBLIN_HOME="$goblin_home" bun "$repo_root/scripts/check-mcp-config.ts" || exit 1
+
+# `servers` lists what is set up from the config alone: no keys, no
+# connections, so it still works while pass-keys is locked or a server hangs.
+# `servers <word>` also connects to the servers that match the word.
+if [ "${1:-}" = servers ]; then
+	shift
+	GOBLIN_HOME="$goblin_home" exec bun "$repo_root/scripts/mcp-servers.ts" "$@"
+fi
+
+[ -x "$mcporter_bin" ] || fail "pinned mcporter is missing — run: (cd $repo_root && bun install)"
+command -v pass-keys >/dev/null || fail "pass-keys is not in PATH — install it first (~/build/pass-keys)"
 
 # Isolation, by mechanism:
 # - MCPORTER_DISABLE_KEEPALIVE=* keeps every server ephemeral, so the

@@ -1,5 +1,5 @@
 import type { UIMessage } from "ai";
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Drawer, DrawerBackdrop, DrawerContent, DrawerTitle } from "@ui-sdk/react/drawer";
 import { Dialog, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
 import {
@@ -42,10 +42,12 @@ import {
 	setChatNotePin,
 	telegramDoor,
 } from "./api.ts";
-import { composerDraftStorageKey, loadStagedPins, moveComposerDraft, saveStagedPins } from "./composerDraft.ts";
+import { composerDraftStorageKey, loadStagedPins, moveComposerDraft, saveComposerDraft, saveStagedPins } from "./composerDraft.ts";
+import { draftFromMessages } from "./chat/draft.ts";
+import { handOffComposerDraft } from "./chat/useSubmit.ts";
 import { LiveStore } from "./live.ts";
 import { LiveProvider, useLive, useLiveStatus, useLiveStore } from "./useLive.tsx";
-import { ChatView } from "./ChatView.tsx";
+import { ChatView, DELIVERY_UNCONFIRMED } from "./ChatView.tsx";
 import { GoblinAvatar } from "./GoblinAvatar.tsx";
 import { GoblinPanel, GoblinProfileHeader, loadPanelOpen, savePanelOpen } from "./GoblinPanel.tsx";
 import { useGoblinActivity, workingCount } from "./useGoblinActivity.ts";
@@ -406,7 +408,8 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		removeStagedPins(scope, refused);
 		setPinRefusal(`This chat can't use ${titles.join(", ")}, so ${titles.length === 1 ? "it was" : "they were"} unpinned. Send again to start without ${titles.length === 1 ? "it" : "them"}.`);
 	};
-	const [startFailed, setStartFailed] = useState(false);
+	const [rollingUnconfirmed, setRollingUnconfirmed] = useState(false);
+	const [startFailure, setStartFailure] = useState<string | null>(null);
 	// A cancelled send belongs only to the composer that dispatched it.
 	const [draftRestores, setDraftRestores] = useState<
 		Record<string, { messages: UIMessage["parts"][] }>
@@ -425,7 +428,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const startBusyRef = useRef(false);
 	const clearStartFailure = () => {
 		startSeq.current += 1;
-		setStartFailed(false);
+		setStartFailure(null);
 	};
 	const undoToast = useUndoToast();
 	const confirm = useConfirm();
@@ -448,6 +451,22 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const current = route.kind === "conversation" ? route.id : null;
 	const rollingCurrent = rollingChain[0] ?? null;
 	const rollingId = rollingViewing ?? rollingRouted ?? rollingCurrent?.id ?? null;
+	const rollingDraftTarget =
+		route.kind === "page" && route.page === "rolling" ? (rollingRouted ?? rollingCurrent?.id ?? null) : null;
+	const [starterDraftMoved, setStarterDraftMoved] = useState(false);
+	useLayoutEffect(() => {
+		if (rollingDraftTarget === null) {
+			setStarterDraftMoved(false);
+			return;
+		}
+		if (starterDraftMoved) return;
+		try {
+			handOffComposerDraft("rolling", rollingDraftTarget);
+		} catch (err) {
+			setRowError(`Couldn't move your draft into the new chat: ${err instanceof Error ? err.message : String(err)}`);
+		}
+		setStarterDraftMoved(true);
+	}, [rollingDraftTarget, starterDraftMoved]);
 	useEffect(() => {
 		if (!(route.kind === "page" && route.page === "rolling")) {
 			setRollingViewing(null);
@@ -1037,7 +1056,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		}
 		startBusyRef.current = true;
 		const seq = ++startSeq.current;
-		setStartFailed(false);
+		setStartFailure(null);
 		setPinRefusal(null);
 		const pinned = [...(stagedPinsRef.current[composerScope] ?? [])];
 		setPinLock(composerScope, true);
@@ -1065,6 +1084,11 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 				return false;
 			}
 			const pinsSaved = removeStagedPins(composerScope, pinned.map((pin) => pin.id));
+			try {
+				saveComposerDraft(created.id, draftFromMessages([parts]));
+			} catch (err) {
+				console.error("Couldn't save the first message as a draft", err);
+			}
 			setSeed({ id: created.id, parts });
 			// The guard above already asked — select's own check would
 			// confirm the still-dirty page a second time.
@@ -1080,7 +1104,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 			if (refused !== null) {
 				unpinRefused(composerScope, pinned, refused);
 			} else {
-				setStartFailed(true);
+				setStartFailure("Couldn't start a conversation — check the tailnet, then resend.");
 			}
 			return false;
 		} finally {
@@ -1731,9 +1755,9 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 										noteDirty.current = d;
 									}}
 								/>
-								{startFailed && (
+								{startFailure && (
 									<p className="error" role="alert">
-										Couldn't start a conversation — check the tailnet, then resend.
+										{startFailure}
 									</p>
 								)}
 								{pinRefusal !== null && <p className="error" role="alert">{pinRefusal}</p>}
@@ -1782,9 +1806,9 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 									<p className="empty">
 										Pick a conversation, or say something — a new one starts here.
 									</p>
-									{startFailed && (
+									{startFailure && (
 										<p className="error">
-											Couldn't start a conversation — check the tailnet, then resend.
+											{startFailure}
 										</p>
 									)}
 									{pinRefusal !== null && <p className="error" role="alert">{pinRefusal}</p>}
@@ -1855,7 +1879,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							<div className="transcript">
 								<div className="transcript-inner">
 									<p className="empty">Send a message — your chat with Little Goblin starts here.</p>
-									{startFailed && <p className="error">Couldn't send — check the tailnet, then resend.</p>}
+									{(startFailure || rollingUnconfirmed) && <p className="error" role="alert">{startFailure ?? DELIVERY_UNCONFIRMED}</p>}
 									{pinRefusal !== null && <p className="error" role="alert">{pinRefusal}</p>}
 								</div>
 							</div>
@@ -1871,7 +1895,8 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 								onOpenNote={openNote}
 								onSend={async (parts, _whenBusy, initialModelSettings) => {
 									if (lockedPinsRef.current.has("rolling")) return false;
-									setStartFailed(false);
+									setRollingUnconfirmed(false);
+									setStartFailure(null);
 									setPinRefusal(null);
 									const pinned = [...(stagedPinsRef.current.rolling ?? [])];
 									setPinLock("rolling", true);
@@ -1898,6 +1923,10 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 												return false;
 											}
 										}
+										if (response.status >= 400 && response.status < 500) {
+											setStartFailure(`Message rejected (${response.status}). Your draft is still here.`);
+											return false;
+										}
 										if (response.status !== 202) throw new Error(`send failed (${response.status})`);
 										const result = parseAppChatResponse(await response.json());
 										if (!("conversationId" in result))
@@ -1911,11 +1940,14 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 										});
 										setPinLock("rolling", false);
 										pinLockHeld = false;
-										await acted("conversations").catch(() => setRowError("The chat started, but the conversation list couldn't refresh."));
-										if (!pinsSaved) setRowError("The chat started, but its saved note selection could not be cleared locally.");
+										void acted("conversations")
+											.catch(() => setRowError("The chat started, but the conversation list couldn't refresh."))
+											.then(() => {
+												if (!pinsSaved) setRowError("The chat started, but its saved note selection could not be cleared locally.");
+											});
 										return true;
 									} catch {
-										setStartFailed(true);
+										setRollingUnconfirmed(true);
 										return false;
 									} finally {
 										if (pinLockHeld) setPinLock("rolling", false);
@@ -1923,7 +1955,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 								}}
 							/>
 						</div>
-					) : (
+					) : !starterDraftMoved ? null : (
 						<ChatView
 							key={`rolling:${rollingId}`}
 							token={token}
@@ -1938,7 +1970,11 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							focusSignal={rollFocus}
 							rollDisabled={rollingCurrent?.busy === true}
 							onSeeded={() => {}}
-							onSendAccepted={() => void acted("conversations")}
+							firstSendUnconfirmed={rollingUnconfirmed && rollingId === rollingCurrent?.id}
+							onSendAccepted={() => {
+								setRollingUnconfirmed(false);
+								void acted("conversations");
+							}}
 							onRollingAccepted={(id, _rolled, messageId) => {
 								if (id === rollingId) return;
 								setRollingViewing(null);

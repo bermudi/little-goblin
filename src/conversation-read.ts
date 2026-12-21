@@ -9,6 +9,7 @@ import type { Compaction, CompactionMark } from "./conversation-events.ts";
 import type {
 	HistoryContextRow,
 	HistoryHit,
+	HistorySearchOptions,
 	HistorySlimEntry,
 } from "./conversation-history.ts";
 import type { Row } from "./conversation-queries.ts";
@@ -195,7 +196,7 @@ export interface ConversationReads {
 	// conversations filter at query time against the live flag —
 	// retroactive, unlike the event stamps. channelPrefix is a LIKE
 	// pattern ("app/%").
-	searchHistory(query: string, limit: number, channelPrefix?: string, botId?: string): HistoryHit[];
+	searchHistory(query: string, limit: number, options?: HistorySearchOptions): HistoryHit[];
 	// Arrival-ordered window around one event. No exclusion check here —
 	// the tool owns exclusion (with its own-conversation exception).
 	eventContext(id: string, seq: number, window: number): HistoryContextRow[];

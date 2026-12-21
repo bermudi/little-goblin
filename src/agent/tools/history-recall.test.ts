@@ -203,16 +203,129 @@ describe("partial matches keep the limits of a search", () => {
 		}
 	});
 
-	test("a repeated question still finds the decision at a one-hit limit", async () => {
+	const DISHWASHER = "what did we decide about the dishwasher?";
+	const BARE = "what did we decide about the dishwasher";
+	const HEY = `hey, ${DISHWASHER}`;
+	const ANSWER = "Bosch dishwasher for 549 euros";
+
+	test.each([
+		[DISHWASHER, DISHWASHER, 1],
+		[HEY, DISHWASHER, 1],
+		[DISHWASHER, HEY, 1],
+		[HEY, HEY, 1],
+		[BARE, BARE, 1],
+		[BARE, DISHWASHER, 1],
+		[DISHWASHER, BARE, 1],
+		[HEY, BARE, 1],
+		["did we pick a dishwasher", "hey did we pick a dishwasher", 1],
+		["¿qué dishwasher elegimos?", "que dishwasher elegimos", 1],
+		["welke dishwasher kiezen we?", "welke dishwasher kiezen we", 1],
+		[DISHWASHER, DISHWASHER, 60],
+		[HEY, DISHWASHER, 60],
+		[BARE, HEY, 60],
+		[HEY, BARE, 700],
+	] as const)("%s finds the answer behind %s asked %i times", async (query, earlier, times) => {
+		for (const busy of [false, true]) {
+			const store = openStore(tmpDb("goblin-history-recall-"));
+			try {
+				store.append(store.resolve(appAddress("old"), "/w").id, [message(["assistant", ANSWER])]);
+				if (busy) {
+					for (const topic of BACKGROUND) {
+						store.append(store.resolve(appAddress(topic), "/w").id, SMALL_TALK.flatMap((talk) => talk(topic).map(message)));
+					}
+				}
+				store.append(
+					store.resolve(appAddress("asked"), "/w").id,
+					Array.from({ length: times }, () => message(["user", earlier])),
+				);
+				const search = toolFor(store, store.resolve(appAddress("new"), "/w").id);
+				const one = await search(query, 1);
+				expect(one).toContain("Bosch dishwasher");
+				expect(one).not.toContain(earlier);
+				const several = await search(query, 3);
+				expect(several).toMatch(/^1\. .*\n {3}Bosch dishwasher/m);
+			} finally {
+				store.close();
+			}
+		}
+	});
+
+	test.each([0, 1, 60])("%i repeats do not lift a chat that shares only the phrasing", async (times) => {
 		const store = openStore(tmpDb("goblin-history-recall-"));
 		try {
-			const question = "what did we decide about the dishwasher?";
-			store.append(store.resolve(appAddress("old"), "/w").id, [message(["assistant", "Bosch dishwasher for 549 euros"])]);
-			store.append(store.resolve(appAddress("middle"), "/w").id, [message(["user", question])]);
+			for (const topic of ["boiler", "sofa", "piano"]) {
+				store.append(store.resolve(appAddress(topic), "/w").id, [message(["assistant", `We decided about the ${topic}`])]);
+			}
+			store.append(store.resolve(appAddress("old"), "/w").id, [message(["assistant", `${FILLER} ${ANSWER}`])]);
+			store.append(store.resolve(appAddress("asked"), "/w").id, Array.from({ length: times }, () => message(["user", BARE])));
+			expect(await toolFor(store, store.resolve(appAddress("new"), "/w").id)(HEY, 1)).toContain("(app/old)");
+		} finally {
+			store.close();
+		}
+	});
+
+	test("a repeat does not hide a topic behind a rarer greeting", async () => {
+		const store = openStore(tmpDb("goblin-history-recall-"));
+		try {
+			store.append(store.resolve(appAddress("old"), "/w").id, [message(["assistant", ANSWER])]);
+			store.append(store.resolve(appAddress("greeting"), "/w").id, [message(["user", "hey there, good morning to you and to everybody else in the house"])]);
+			for (const topic of BACKGROUND) {
+				store.append(store.resolve(appAddress(topic), "/w").id, SMALL_TALK.flatMap((talk) => talk(topic).map(message)));
+			}
+			store.append(store.resolve(appAddress("asked"), "/w").id, Array.from({ length: 60 }, () => message(["user", DISHWASHER])));
+			expect(await toolFor(store, store.resolve(appAddress("new"), "/w").id)(HEY, 3)).toContain(ANSWER);
+		} finally {
+			store.close();
+		}
+	});
+
+	test.each([
+		["order the Bosch dishwasher", "order the Bosch dishwasher"],
+		["did we order the Bosch dishwasher?", "order the Bosch dishwasher"],
+		["did we order the Bosch dishwasher?", "can you order the Bosch dishwasher?"],
+		[DISHWASHER, "what did we decide about the dishwasher? Miele"],
+		[BARE, "what did we decide about the dishwasher: Miele"],
+		[DISHWASHER, "about the dishwasher, what we did decide: Miele"],
+		[DISHWASHER, "we went with Miele, what did we decide about the dishwasher delivery?"],
+	])("%s keeps the user's own words first: %s", async (query, decision) => {
+		const store = openStore(tmpDb("goblin-history-recall-"));
+		try {
+			store.append(store.resolve(appAddress("decided"), "/w").id, [message(["user", decision])]);
+			store.append(store.resolve(appAddress("quote"), "/w").id, [message(["assistant", `${FILLER} The dishwasher costs 549 euros.`])]);
+			expect(await toolFor(store, store.resolve(appAddress("new"), "/w").id)(query, 1)).toContain(decision);
+		} finally {
+			store.close();
+		}
+	});
+
+	test("a repeated question is still found when nothing answers it", async () => {
+		const store = openStore(tmpDb("goblin-history-recall-"));
+		try {
+			store.append(store.resolve(appAddress("asked"), "/w").id, [message(["user", DISHWASHER])]);
 			const search = toolFor(store, store.resolve(appAddress("new"), "/w").id);
-			const result = await search(question, 1);
-			expect(result).toContain("Bosch dishwasher");
-			expect(result).not.toContain(question);
+			expect(await search(DISHWASHER, 1)).toContain(DISHWASHER);
+			expect(await search(HEY, 1)).toContain(DISHWASHER);
+		} finally {
+			store.close();
+		}
+	});
+
+	test("an answer behind a repeat stays out when its chat is excluded or outside the bot", async () => {
+		const store = openStore(tmpDb("goblin-history-recall-"));
+		try {
+			const old = store.resolve(appAddress("old"), "/w");
+			store.append(old.id, [message(["assistant", ANSWER])]);
+			const bot = store.resolve(appAddress("bot-main"), "/w");
+			store.append(bot.id, [message(["user", "sharpen the chisel"])]);
+			expect(store.bots.convertSideChat(bot.id, "Workshop", 0, () => false).kind).toBe("converted");
+			const asked = store.resolve(appAddress("asked"), "/w");
+			store.append(asked.id, [message(["user", DISHWASHER])]);
+			const fresh = store.resolve(appAddress("new"), "/w");
+			expect(await toolFor(store, fresh.id)(HEY)).toContain(ANSWER);
+			expect(await toolFor(store, bot.id)(HEY)).toBe("No past conversations match.");
+			store.setMeta(old.id, { memoryExcluded: true });
+			expect(await toolFor(store, fresh.id)(HEY)).not.toContain(ANSWER);
+			expect(store.searchHistory(DISHWASHER, 1, { channelPrefix: "app/%" }).map((h) => h.text)).toEqual([DISHWASHER]);
 		} finally {
 			store.close();
 		}

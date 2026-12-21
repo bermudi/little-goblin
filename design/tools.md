@@ -337,12 +337,20 @@ month?".
   A stop-word list was rejected, since the operator mixes languages.
   Messages the calling chat can still see are left out; they filled the
   results with the question itself. A reply anchored to a folded turn stays
-  searchable, including a reply split across the boundary. If the only exact
-  hits repeat the same user question ending in a question mark, prefer
-  related messages when available. Partial hits keep the exclusion, bot
-  scope and trust rules, so an untrusted one marks the chat. The cost: a
-  search that found nothing before can now mark it. The app's own search box
-  still needs every word.
+  searchable, including a reply split across the boundary. An earlier user
+  question that only restates the query ranks after every other match, and
+  does not count when search weighs how rare each word is. So 60 repeats
+  cannot push the answer out, even at a limit of one. Such a question is
+  still listed when there is room, because its chat may hold the answer. It
+  is a restatement only if it has a question mark, opens like an English or
+  Spanish question, or repeats a question word for word, and adds at most
+  two words of framing ("hey"). A number, or a new word after the question,
+  keeps it in place: it may be the answer. The cost: an unpunctuated repeat
+  still ranks as a normal match if it ends with a new word or is a
+  paraphrase in another language. Partial hits keep the exclusion, bot scope
+  and trust rules, so an untrusted one marks the chat. The cost: a search
+  that found nothing before can now mark it. The app's own search box still
+  needs every word.
 - Recovered content is rendered with the compaction serializer's
   projection — the tool evidence a compaction folded is exactly what
   recovery has to give back (Compaction, design/model.md) — windowed per

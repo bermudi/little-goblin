@@ -1961,7 +1961,7 @@ describe("fresh program runs", () => {
 		await submittedSink(h, 0).onDone({ kind: "completed" });
 	});
 
-	test("a fresh run withholds the previous reason when the previous chat is gone", async () => {
+	test.each(["gone", "replaced", "excluded", "untracked"])("a fresh run withholds the previous reason when the previous chat is %s", async (state) => {
 		const h = harness();
 		const { program } = freshProgram(h);
 		fireScheduled(h.deps, program, new Date());
@@ -1971,7 +1971,12 @@ describe("fresh program runs", () => {
 		await submittedSink(h, 0).onDone({ kind: "completed" });
 		const firstChat = firstRun.conversationId;
 		if (firstChat === null) throw new Error("first fresh run has no chat");
-		h.store.deleteConversation(firstChat);
+		if (state === "excluded") h.store.setMeta(firstChat, { memoryExcluded: true });
+		else if (state === "untracked") h.store.db.run("UPDATE conversations SET sources_tracked = 0 WHERE id = ?", [firstChat]);
+		else {
+			h.store.deleteConversation(firstChat);
+			if (state === "replaced") h.store.resolve(appAddress(firstChat.slice("app/".length)), "/w");
+		}
 		const next = h.deps.programs.get(program.id);
 		if (next === null) throw new Error("program missing");
 		fireScheduled(h.deps, next, nextRunDate(h, program.id));
@@ -2040,7 +2045,7 @@ describe("fresh program runs", () => {
 		await h.submitted[1]!.sink.onDone({ kind: "completed" });
 	});
 
-	test("a retry whose run chat is gone follows the current mode", async () => {
+	test.each(["gone", "replaced"])("a retry whose run chat is %s follows the current mode", async (state) => {
 		const h = harness();
 		const { pinned, program } = freshProgram(h);
 		fireScheduled(h.deps, program, new Date(), { retryDelaysMs: [2] });
@@ -2062,6 +2067,7 @@ describe("fresh program runs", () => {
 		fireScheduled(h2.deps, program2, new Date(), { retryDelaysMs: [2] });
 		const oldChat = h2.submitted[0]!.conv;
 		h2.store.deleteConversation(oldChat);
+		if (state === "replaced") h2.store.resolve(appAddress(oldChat.slice("app/".length)), "/w");
 		await h2.submitted[0]!.sink.onDone({
 			kind: "error",
 			message: "fetch failed",
@@ -2310,6 +2316,23 @@ describe("fresh program runs", () => {
 			expect(text.includes("/app/c/")).toBe(state !== "deleted");
 		},
 	);
+
+	test("a replacement chat cannot authorize a withheld reason or inherit the link on retry", () => {
+		const h = harness();
+		const { chat } = blockedRun(h, "Private blocker");
+		h.sources.markConversation(chat, ["web"]);
+		flushProgramAlerts(h.store.db, () => {
+			throw new Error("notice unavailable");
+		});
+		h.store.deleteConversation(chat);
+		const replacement = h.store.resolve(appAddress(chat.slice("app/".length)), "/w");
+		expect(replacement.id).toBe(chat);
+		expect(replacement.programRunId).toBeNull();
+		const text = flushed(h, "https://goblin.example");
+		expect(text).not.toContain("Private blocker");
+		expect(text).not.toContain("/app/c/");
+		expect(text).toContain("Open Programs to read the reason.");
+	});
 
 	test("a program whose own chat is off the record or gone keeps its name and reason out", () => {
 		for (const state of ["excluded", "deleted"] as const) {

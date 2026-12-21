@@ -62,7 +62,7 @@ const ALERT_DETAIL = `WITH alert AS (
 		c.id IS NOT NULL AS run_chat_exists
 	FROM alert a
 	LEFT JOIN program_runs r ON r.id = a.run_id
-	LEFT JOIN conversations c ON c.id = r.conversation_id`;
+	LEFT JOIN conversations c ON c.id = r.conversation_id AND c.program_run_id = r.id`;
 
 export function installProgramAlerts(db: Database): void {
 	db.exec(`CREATE TABLE IF NOT EXISTS program_run_alerts (
@@ -117,7 +117,7 @@ function alertText(row: AlertRow, publicUrl: string | undefined): string {
 			: "";
 	const stuck = outcome === "blocked" || outcome === "needs_operator";
 	const said = conversation_id === null ? null : message;
-	const wantsReason = said === null && row.has_reason === 1 && (outcome === "blocked" || outcome === "needs_operator");
+	const wantsReason = said === null && row.has_reason === 1 && stuck;
 	const detail = said ?? (wantsReason && row.reason !== null ? oneLine(row.reason) : null);
 	const at = new Date(row.scheduled_for);
 	const when = at.toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });

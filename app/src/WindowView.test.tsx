@@ -211,6 +211,22 @@ describe("WindowView", () => {
 		expect(summaries.some((summary) => summary.textContent?.includes("Model calls"))).toBe(false);
 	};
 
+	test("a failed refresh keeps the captured window and offers Try again", async () => {
+		const page = mount();
+		await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+		const served = globalThis.fetch;
+		globalThis.fetch = (() => Promise.resolve(json({ error: "database busy" }, 500))) as unknown as typeof fetch;
+		await page.click(button("Refresh"));
+		await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+		expect(container.textContent).toContain("Couldn't load the context window. database busy");
+		expect(button("Refresh")).toBeDefined();
+		expect(container.textContent).toContain("glm-5.3-flash");
+		globalThis.fetch = served;
+		await page.click(button("Try again"));
+		await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+		expect(container.textContent).not.toContain("Couldn't load");
+	});
+
 	test("renders the captured window and defaults to raw parts", async () => {
 		mount();
 		await act(async () => {});

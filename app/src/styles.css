@@ -3604,6 +3604,22 @@ button.pathchip:hover svg {
 	padding: 0.5rem 0.4rem;
 	font-size: 12.5px;
 }
+.load-failed {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.25rem 0.75rem;
+}
+.load-failed .error {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+.load-failed .ghost {
+	margin-inline-start: 1rem;
+}
+.ops .load-failed .ghost {
+	margin-inline-start: 0.4rem;
+}
 
 /* ---------- non-chat page building blocks (#168, option B) ----------
    Lists of like things are a data table; long text is a prose block;

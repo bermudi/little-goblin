@@ -18,6 +18,7 @@ import {
 	saveOperatorConfig,
 	telegramDoor,
 } from "./api.ts";
+import { LoadFailed } from "./opsShared.tsx";
 import { PromptReview } from "./PromptReview.tsx";
 import { SettingsAccess } from "./SettingsAccess.tsx";
 import { SettingsAccounts } from "./SettingsAccounts.tsx";
@@ -604,7 +605,10 @@ export function SettingsView({
 	if (loadErr !== null) {
 		return (
 			<div className="ops settings">
-				<p className="error">{loadErr}</p>
+				<LoadFailed what="settings" reason={loadErr} onRetry={() => {
+					setLoadErr(null);
+					setReloadTick((t) => t + 1);
+				}} />
 			</div>
 		);
 	}
@@ -812,7 +816,8 @@ export function SettingsView({
 			{statusErr !== null && (
 				<div className="card error" role="alert">
 					Couldn't check service status: {statusErr} Restart requirements are unconfirmed
-					{status !== null ? "; any restart hints shown are from the last successful check." : "."}
+					{status !== null ? "; any restart hints shown are from the last successful check." : "."}{" "}
+					<button type="button" className="ghost" onClick={() => void refreshStatus()}>Try again</button>
 				</div>
 			)}
 

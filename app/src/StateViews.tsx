@@ -24,12 +24,12 @@ import {
 	listSkills,
 } from "./api.ts";
 import { DiffView } from "./DiffView.tsx";
-import { bytes, describe, KV, ts, useLoad } from "./opsShared.tsx";
+import { bytes, describe, KV, LoadFailed, ts, useLoad } from "./opsShared.tsx";
 
-function OpsError({ err }: { err: string }) {
+function OpsError({ err, onRetry }: { err: string; onRetry: () => void }) {
 	return (
 		<div className="ops">
-			<p className="error">{err}</p>
+			<LoadFailed what="files" reason={err} onRetry={onRetry} />
 		</div>
 	);
 }
@@ -186,8 +186,12 @@ export function FilesView({ token }: { token: string | null }) {
 	useEffect(() => {
 		if (page.current !== null) page.current.scrollTop = 0;
 	}, [opened]);
-	if (identity.err !== null) return <OpsError err={identity.err} />;
-	if (attachments.err !== null) return <OpsError err={attachments.err} />;
+	const loadError = identity.err ?? attachments.err;
+	if (loadError !== null)
+		return <OpsError err={loadError} onRetry={() => {
+			identity.reload();
+			attachments.reload();
+		}} />;
 	if (identity.data === null || attachments.data === null) return <OpsLoading />;
 	const id: IdentityResponse = identity.data;
 	const att: AttachmentsResponse = attachments.data;

@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { cssVars } from "./cssVars.ts";
 import { tailLog } from "./api.ts";
-import { describe } from "./opsShared.tsx";
+import { describe, LoadFailed } from "./opsShared.tsx";
 import type { LogTailItem, LogTailResponse } from "../../src/http/operator-wire.ts";
 
 const LIMITS = [100, 200, 500, 1000] as const;
@@ -319,7 +319,7 @@ export function LogView({ token }: { token: string | null }) {
 					Refresh
 				</button>
 			</div>
-			{err !== null && <p className="error">{err}</p>}
+			{err !== null && <LoadFailed what="the log" reason={err} onRetry={load} />}
 			{data !== null && (
 				<p className="log-summary">
 					{data.lines.length} {data.lines.length === 1 ? "line" : "lines"}, newest first

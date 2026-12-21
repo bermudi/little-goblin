@@ -182,6 +182,30 @@ describe("main branch regressions", () => {
 	const alertText = (): string | null =>
 		container.querySelector('p.error[role="alert"]')?.textContent ?? null;
 
+	test("a note that failed to load offers Try again", async () => {
+		const pageFetch = globalThis.fetch;
+		let down = true;
+		globalThis.fetch = Object.assign(
+			(input: RequestInfo | URL, init?: RequestInit) => {
+				if (down && String(input).includes(`/api/app/notes/${note.id}`)) {
+					down = false;
+					return Promise.resolve(new Response(JSON.stringify({ error: "database busy" }), { status: 500 }));
+				}
+				return pageFetch(input, init);
+			},
+			{ preconnect: realFetch.preconnect },
+		);
+		root = createRoot(container);
+		await act(async () => {
+			root!.render(withLive(<NoteView token={null} noteId={note.id} onChat={async () => {}} onDeleted={() => {}} />));
+		});
+		await settle();
+		expect(container.textContent).toContain("Couldn't load the note. database busy");
+		await click([...container.querySelectorAll("button")].find((b) => b.textContent === "Try again")!);
+		for (let i = 0; i < 30 && container.querySelector(".ProseMirror") === null; i++) await settle();
+		expect(container.querySelector(".ProseMirror")).not.toBeNull();
+	});
+
 	test("discard retires the owned durable draft and a late ack or unload cannot revive it", async () => {
 		const discard = createRef<(() => void) | null>();
 		const gate = Promise.withResolvers<void>();
@@ -864,7 +888,7 @@ describe("quiet harbor regressions", () => {
 				root?.render(withLive(<NotesIndex token={null} onOpen={() => {}} />, store));
 			});
 			await waitFor(() => container.querySelector('[role="alert"]') !== null, "the list error");
-			expect(container.querySelector('[role="alert"]')?.textContent).toContain("Couldn't list notes");
+			expect(container.querySelector('[role="alert"]')?.textContent).toContain("Couldn't load notes");
 
 			failList = false;
 			goblinLive.feed = null;

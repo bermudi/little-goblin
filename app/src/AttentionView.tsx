@@ -10,7 +10,7 @@ import { BotApprovalCard, MailApprovalCard, ProgramApprovalCard, useApprovals } 
 import { decideBlockedMemory, getMemoryStatus } from "./api.ts";
 import { newestFirst } from "./homeList.ts";
 import { RetryCard } from "./MemoryView.tsx";
-import { describe } from "./opsShared.tsx";
+import { describe, LoadFailed } from "./opsShared.tsx";
 import { PushControls } from "./PushControls.tsx";
 import { ProposalCard } from "./SkillsView.tsx";
 import { useLive } from "./useLive.tsx";
@@ -259,7 +259,7 @@ export function AttentionView({
 		return (
 			<div className="ops">
 				{attention.error !== null ? (
-					<p className="error">{describe(attention.error)}</p>
+					<LoadFailed what="what needs you" reason={describe(attention.error)} onRetry={attention.refresh} />
 				) : (
 					<p className="empty">Loading…</p>
 				)}
@@ -335,7 +335,7 @@ export function AttentionView({
 	return (
 		<div className="ops attn-page">
 			<h1 className="attn-title">Attention</h1>
-			{attention.error !== null && <p className="error">{describe(attention.error)}</p>}
+			{attention.error !== null && <LoadFailed what="what needs you" reason={describe(attention.error)} onRetry={attention.refresh} />}
 			{memoryStatusErr !== null && <p className="error">{memoryStatusErr}</p>}
 			<p className="attn-summary" aria-live="polite">
 				{summaryLine(broken.length, decisions.length, others.length)}

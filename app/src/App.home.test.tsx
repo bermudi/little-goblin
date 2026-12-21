@@ -60,6 +60,7 @@ describe("home screen", () => {
 	let listVersion: number;
 	let listGets: number;
 	let tokenDead: boolean;
+	let listDown = false;
 	let messageGets: string[];
 	let posts: string[];
 	let botRequests: unknown[];
@@ -111,6 +112,7 @@ describe("home screen", () => {
 		if (feed !== null) return feed;
 		if (path === "/api/app/conversations") {
 			listGets++;
+			if (listDown && listGets > 1) return Response.json({ error: "database busy" }, { status: 500 });
 			if (tokenDead) return Response.json({ error: "unauthorized" }, { status: 401 });
 			return Response.json(
 				{ conversations, rolling: { chain }, bots } satisfies AppConversationList,
@@ -218,6 +220,7 @@ describe("home screen", () => {
 		listVersion = 1;
 		listGets = 0;
 		tokenDead = false;
+		listDown = false;
 		messageGets = [];
 		posts = [];
 		botRequests = [];
@@ -559,10 +562,27 @@ describe("home screen", () => {
 		conversations = [conv("workshop")];
 		bots = [workshopBot()];
 		const title = () => container.querySelector("main > header .header-title")?.textContent;
-		await open("/app/new");
+		await open("/app/c/workshop");
+		await click('.rail-body [aria-label="New side chat"]');
 		expect(title()).toBe("New side chat");
 		await goTo("/app/b/bot-1/new");
 		expect(title()).toBe("New side chat with Workshop");
+	});
+
+	test("an archive that did not load says so and offers Try again", async () => {
+		conversations = [conv("shelved", { archivedAt: "2026-11-01T00:00:00Z" })];
+		listDown = true;
+		win.history.replaceState(LIST_ENTRY, "", "/app/archive");
+		root = createRoot(container);
+		await act(async () => root?.render(<App />));
+		await waitFor(() => container.querySelector("main .load-failed") !== null, "the archive failure");
+		const page = () => container.querySelector("main .ops")?.textContent ?? "";
+		expect(page()).toContain("Couldn't load the archive.");
+		expect(page()).not.toContain("Nothing archived");
+		listDown = false;
+		await click("main .ops .load-failed button");
+		await waitFor(() => container.querySelector("main .archive-table .dt-row") !== null, "the archived chat");
+		expect(page()).not.toContain("Couldn't load");
 	});
 
 	test("the open bot side chat and its descendants keep their row beyond the first page", async () => {

@@ -5,7 +5,7 @@ import { useState } from "react";
 import { cssVars } from "./cssVars.ts";
 import { ApiError, stopDelegation } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
-import { describe, ts } from "./opsShared.tsx";
+import { describe, LoadFailed, ts } from "./opsShared.tsx";
 import { useLive, useLiveStore } from "./useLive.tsx";
 import type { OperatorDelegationItem } from "../../src/http/operator-wire.ts";
 
@@ -196,7 +196,7 @@ export function DelegationsView({
 	onOpenConversation?: ((id: string) => void) | undefined;
 }) {
 	const store = useLiveStore();
-	const { data, error } = useLive("delegations");
+	const { data, error, refresh } = useLive("delegations");
 	const [openId, setOpenId] = useState<number | null>(null);
 	const [shown, setShown] = useState(PAGE);
 	// Stop warnings outlive the row's move to Earlier: "stopped" with notes
@@ -221,7 +221,7 @@ export function DelegationsView({
 						</div>
 					</div>
 				) : (
-					<p className="error" role="alert">{describe(error)}</p>
+					<LoadFailed what="delegations" reason={describe(error)} onRetry={refresh} />
 				)}
 			</div>
 		);
@@ -230,7 +230,7 @@ export function DelegationsView({
 	if (opened !== undefined) {
 		return (
 			<>
-				{error !== null && <p className="error">{describe(error)}</p>}
+				{error !== null && <LoadFailed what="delegations" reason={describe(error)} onRetry={refresh} />}
 				<Detail
 					d={opened}
 					token={token}
@@ -252,7 +252,7 @@ export function DelegationsView({
 
 	return (
 		<div className="ops">
-			{error !== null && <p className="error">{describe(error)}</p>}
+			{error !== null && <LoadFailed what="delegations" reason={describe(error)} onRetry={refresh} />}
 			<h2 className="ops-h2">Delegations ({data.delegations.length})</h2>
 			{warn !== null && (
 				<div className="error deleg-stop-warn" role="alert">

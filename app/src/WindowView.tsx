@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getContext, getWindow } from "./api.ts";
 import { Markdown } from "./markdown.tsx";
-import { bytes, describe, ts } from "./opsShared.tsx";
+import { bytes, describe, LoadFailed, ts } from "./opsShared.tsx";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { TrajectoryChart } from "./TrajectoryChart.tsx";
 import { buildTrajectory } from "./trajectory.ts";
@@ -462,13 +462,11 @@ export function WindowView({
 		[view],
 	);
 
-	if (err !== null) {
+	if (err !== null && view === null) {
 		return (
 			<div className="ops">
 				<h2 className="ops-h2">Context window</h2>
-				<p className="error" role="alert">
-					{err}
-				</p>
+				<LoadFailed what="the context window" reason={err} onRetry={load} />
 				<div className="ops-back">
 					<button type="button" className="ghost" onClick={onBack}>
 						‹ Back to {title ?? "the conversation"}
@@ -513,6 +511,7 @@ export function WindowView({
 					Refresh
 				</button>
 			</div>
+			{err !== null && <LoadFailed what="the context window" reason={err} onRetry={load} />}
 			<p className="lead">
 				{view.capturedAt === null ? (
 					view.calls.length === 0 ? (

@@ -45,6 +45,7 @@ import {
 import { composerDraftStorageKey, loadStagedPins, moveComposerDraft, saveComposerDraft, saveStagedPins } from "./composerDraft.ts";
 import { draftFromMessages } from "./chat/draft.ts";
 import { handOffComposerDraft } from "./chat/useSubmit.ts";
+import { LoadFailed } from "./opsShared.tsx";
 import { LiveStore } from "./live.ts";
 import { LiveProvider, useLive, useLiveStatus, useLiveStore } from "./useLive.tsx";
 import { ChatView, DELIVERY_UNCONFIRMED } from "./ChatView.tsx";
@@ -1457,7 +1458,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 						</button>
 					)}
 					<h1 className={page === "chat" || page === "rolling" ? "sr-only" : undefined}>goblin</h1>
-					{page === "chat" && current === null && !chatListMode && (
+					{composeStaged && (
 						<span className="header-title main-title">
 							{stagedBot === undefined ? "New side chat" : `New side chat with ${stagedBot.name}`}
 						</span>
@@ -1700,6 +1701,9 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							updatedAt: c.updatedAt,
 						}))}
 						error={rowError}
+						loaded={conversations !== null}
+						loadFailed={convError !== null}
+						onRetry={conversationsLive.refresh}
 						onOpen={openConversation}
 						onUnarchive={(id) => {
 							const c = archived.find((x) => x.id === id);
@@ -1802,7 +1806,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 					) : (
 						<div className="ops">
 							{convError !== null
-								? <p className="error" role="alert">Couldn't load bot settings.</p>
+								? <LoadFailed what="bot settings" onRetry={conversationsLive.refresh} />
 								: <p className="empty">{conversations === null ? "Loading bot…" : "No such bot."}</p>}
 						</div>
 					)

@@ -22,6 +22,7 @@ import { LITTLE_GOBLIN_NOTE_OWNER } from '../../src/note-owner.ts';
 import type { NoteBatchAction } from '../../src/note-owner.ts';
 import { batchNotes, createNote, listNotes } from "./api.ts";
 import { relTime } from "./memoryShared.tsx";
+import { LoadFailed } from "./opsShared.tsx";
 import { useLiveVersion } from "./useLive.tsx";
 
 function OwnerOptions({ bots }: { bots: AppBot[] }) {
@@ -102,9 +103,7 @@ export function NotesIndex({
 				},
 				(err: unknown) => {
 					if (cancelled) return;
-					setListError(
-						`Couldn't list notes. ${err instanceof Error ? err.message : String(err)}`,
-					);
+					setListError(err instanceof Error ? err.message : String(err));
 				},
 			);
 		}, 200);
@@ -320,9 +319,7 @@ export function NotesIndex({
 				</p>
 			)}
 			{listError !== null && (
-				<p className="error" role="alert">
-					{listError}
-				</p>
+				<LoadFailed what="notes" reason={listError} onRetry={() => refresh((v) => v + 1)} />
 			)}
 			{status !== "" && (
 				<p className="empty" role="status">

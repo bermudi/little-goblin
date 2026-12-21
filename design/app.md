@@ -1186,7 +1186,8 @@ feed and one copy of each list. It starts after the auth gate passes.
   changed since its last read began and is not the version it holds. While
   the feed is down, opening a page re-reads that page's lists. A failed read
   keeps the old data, shows the error above it, and tries again every 10 s
-  while the page is visible.
+  while the page is visible. A page whose own load failed says what did not
+  load and offers **Try again**.
 - **Own actions do not wait for the feed.** After an action the client
   re-reads the lists the action changed, so it works with the feed down.
   Only an own action clears a row error; a background re-read does not.

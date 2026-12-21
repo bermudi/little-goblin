@@ -18,7 +18,7 @@ import { decideActionApproval, getActionApproval, decideBotApproval, decideMailA
 import { DiffView } from "./DiffView.tsx";
 import { ArtifactCard, artifactOf, DocViewerProvider } from "./docview.tsx";
 import { Markdown } from "./markdown.tsx";
-import { describe } from "./opsShared.tsx";
+import { describe, LoadFailed } from "./opsShared.tsx";
 import { useLive, useLiveStore } from "./useLive.tsx";
 
 export interface ApprovalState {
@@ -237,7 +237,8 @@ export function ApprovalsPanel({
 		await approvals.refresh();
 	}, [approvals]);
 	if (approvals.loading) return <p className="empty">Loading approvals…</p>;
-	if (approvals.err !== null) return <p className="error">{approvals.err}</p>;
+	if (approvals.err !== null)
+		return <LoadFailed what="approvals" reason={approvals.err} onRetry={approvals.refresh} />;
 	const programs = approvals.data?.programs ?? [];
 	const mail = approvals.data?.mail ?? [];
 	const actions = approvals.data?.actions ?? [];

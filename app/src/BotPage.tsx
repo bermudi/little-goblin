@@ -5,6 +5,7 @@ import { getBotMemory, getConfig, moveBotChatBack, patchBot, previewConfig } fro
 import { BotAvatar } from "./BotAvatar.tsx";
 import { goblinStatusText } from "./GoblinPanel.tsx";
 import { Markdown } from "./markdown.tsx";
+import { LoadFailed } from "./opsShared.tsx";
 
 export function BotPage({ token, bot, tab, working, onOpenMain, onChanged, onDirtyChange, onBeforeMoveBack, onMovedBack, onTab }: {
 	token: string | null;
@@ -33,17 +34,21 @@ export function BotPage({ token, bot, tab, working, onOpenMain, onChanged, onDir
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [memoryError, setMemoryError] = useState<string | null>(null);
+	const [memoryAttempt, setMemoryAttempt] = useState(0);
+	const [configError, setConfigError] = useState<string | null>(null);
+	const [configAttempt, setConfigAttempt] = useState(0);
 	useEffect(() => {
 		setDraft({ name, instructions, model, thinking });
 	}, [name, instructions, model, thinking]);
 	useEffect(() => {
 		let active = true;
+		setConfigError(null);
 		void getConfig(token).then(
 			(value) => { if (active) setConfig(value); },
-			(err: unknown) => { if (active) setError(err instanceof Error ? err.message : String(err)); },
+			(err: unknown) => { if (active) setConfigError(err instanceof Error ? err.message : String(err)); },
 		);
 		return () => { active = false; };
-	}, [token]);
+	}, [token, configAttempt]);
 	const selectedModel = draft.model || config?.model;
 	const requestedThinking = draft.thinking || config?.thinking;
 	const needsPreview = config !== null && (
@@ -84,7 +89,7 @@ export function BotPage({ token, bot, tab, working, onOpenMain, onChanged, onDir
 			(err: unknown) => { if (active) setMemoryError(err instanceof Error ? err.message : String(err)); },
 		);
 		return () => { active = false; };
-	}, [token, bot.id, bot.folder, tab]);
+	}, [token, bot.id, bot.folder, tab, memoryAttempt]);
 	const models = [...new Set([
 		...(model === "" ? [] : [model]),
 		...(config?.pickerModels ?? config?.catalog.flatMap((group) => group.models.map((entry) => `${group.provider}/${entry.id}`)) ?? []),
@@ -137,11 +142,12 @@ export function BotPage({ token, bot, tab, working, onOpenMain, onChanged, onDir
 				{bot.canMoveBack && <section className="card bot-settings-move"><div><p>The main chat returns to Little Goblin’s side chats with its history intact.</p><button type="button" className="danger" disabled={pending} onClick={() => void moveBack()}>Move back to Little Goblin</button></div></section>}
 			</TabsPanel>
 			<TabsPanel value="memory">
-				{memoryError !== null ? <p role="alert">Couldn't load memory: {memoryError}</p> : memory === null ? <p>Loading memory…</p> : memory.path === null ? <p>This bot has no folder, so it has no memory file.</p> : memory.text === null ? <p>No MEMORY.md yet. The bot writes it as it learns.</p> : <Markdown text={memory.text} token={token} />}
+				{memoryError !== null ? <LoadFailed what="memory" reason={memoryError} onRetry={() => setMemoryAttempt((n) => n + 1)} /> : memory === null ? <p>Loading memory…</p> : memory.path === null ? <p>This bot has no folder, so it has no memory file.</p> : memory.text === null ? <p>No MEMORY.md yet. The bot writes it as it learns.</p> : <Markdown text={memory.text} token={token} />}
 				{memory?.path !== null && memory !== null && <p className="bot-memory-path">{memory.path}</p>}
 				{memory?.truncated && <p>Preview shortened. Read the file for the rest.</p>}
 			</TabsPanel>
 		</Tabs>
+		{configError !== null && <LoadFailed what="the model settings" reason={configError} onRetry={() => setConfigAttempt((n) => n + 1)} />}
 		{error !== null && <p className="err-inline" role="alert">{error}</p>}
 		{needsPreview && typeof preview === "string" && <p className="err-inline" role="alert">{preview}</p>}
 	</div>;
@@ -153,20 +159,25 @@ export function LittleGoblinSettings({ token, openSettings, openFiles }: {
 	openFiles: () => void;
 }) {
 	const [config, setConfig] = useState<AppConfigView | null>(null);
-	const [failed, setFailed] = useState(false);
+	const [failed, setFailed] = useState<string | null>(null);
+	const [attempt, setAttempt] = useState(0);
 	useEffect(() => {
 		let active = true;
+		setFailed(null);
 		void getConfig(token).then(
 			(value) => { if (active) setConfig(value); },
-			() => { if (active) setFailed(true); },
+			(err: unknown) => { if (active) setFailed(err instanceof Error ? err.message : String(err)); },
 		);
 		return () => { active = false; };
-	}, [token]);
-	return <dl className="bot-settings-fields">
+	}, [token, attempt]);
+	return <>
+	{failed !== null && <LoadFailed what="the model settings" reason={failed} onRetry={() => setAttempt((n) => n + 1)} />}
+	<dl className="bot-settings-fields">
 		<dt>Name</dt><dd>Little Goblin</dd>
-		<dt>Default model</dt><dd>{config?.model ?? (failed ? "Unavailable" : "Loading…")}</dd>
-		<dt>Thinking</dt><dd>{config?.thinking ?? (failed ? "Unavailable" : "Loading…")} · <button type="button" className="link" onClick={openSettings}>App settings</button></dd>
+		<dt>Default model</dt><dd>{config?.model ?? (failed !== null ? "Unavailable" : "Loading…")}</dd>
+		<dt>Thinking</dt><dd>{config?.thinking ?? (failed !== null ? "Unavailable" : "Loading…")} · <button type="button" className="link" onClick={openSettings}>App settings</button></dd>
 		<dt>Instructions</dt><dd>SOUL.md, AGENTS.md, USER.md · <button type="button" className="link" onClick={openFiles}>Open files</button></dd>
 		<dt>Folder</dt><dd>workspace/</dd>
-	</dl>;
+	</dl>
+	</>;
 }

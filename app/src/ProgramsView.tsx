@@ -20,7 +20,7 @@ import type {
 import { ApprovalsPanel, SecretReveal, useApprovals } from "./Approvals.tsx";
 import { deleteProgram, programHook, toggleProgram, updateProgram } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
-import { describe, KV, ts, tzAbbrev } from "./opsShared.tsx";
+import { describe, KV, LoadFailed, ts, tzAbbrev } from "./opsShared.tsx";
 import { pathOfRoute } from "./routing.ts";
 import { useLive } from "./useLive.tsx";
 
@@ -169,7 +169,7 @@ export function ProgramsView({
 		return (
 			<div className="ops">
 				{error !== null ? (
-					<p className="error">{describe(error)}</p>
+					<LoadFailed what="programs" reason={describe(error)} onRetry={refresh} />
 				) : (
 					<p className="empty">Loading…</p>
 				)}
@@ -181,7 +181,7 @@ export function ProgramsView({
 	if (open !== null) {
 		return (
 			<>
-				{error !== null && <p className="error">{describe(error)}</p>}
+				{error !== null && <LoadFailed what="programs" reason={describe(error)} onRetry={refresh} />}
 				<ProgramDetail
 					token={token}
 					program={open}
@@ -208,7 +208,7 @@ export function ProgramsView({
 	const badRun = runViews.some((v) => v?.problem === true && v.tone === "bad");
 	return (
 		<div className="ops programs-page">
-			{error !== null && <p className="error">{describe(error)}</p>}
+			{error !== null && <LoadFailed what="programs" reason={describe(error)} onRetry={refresh} />}
 			<div className="sumstrip">
 				<Tile n={waiting} label="awaiting approval" warn={waiting > 0} />
 				<Tile n={`${enabled}/${data.programs.length}`} label="enabled" />

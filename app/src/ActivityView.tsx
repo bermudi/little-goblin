@@ -4,7 +4,7 @@ import type { AppPageKey } from "../../src/http/app-routes.ts";
 import { listPosts } from "./api.ts";
 import { ActivityRow, activityRows, otherBusyRow } from './GoblinPanel.tsx';
 import type { ActivityData } from './GoblinPanel.tsx';
-import { describe } from "./opsShared.tsx";
+import { describe, LoadFailed } from "./opsShared.tsx";
 
 interface Paged {
 	posts: AppPost[];
@@ -91,7 +91,9 @@ export function ActivityView({ token, data, conversations, rollingConversationId
 	if (paged === null)
 		return (
 			<div className="ops activity-page">
-				<p className={err === null ? "empty" : "error"}>{err ?? "Loading…"}</p>
+				{err === null
+					? <p className="empty">Loading…</p>
+					: <LoadFailed what="activity" reason={err} onRetry={() => loadPage(null)} />}
 			</div>
 		);
 

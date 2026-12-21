@@ -72,3 +72,23 @@ export function useLoad<T>(load: () => Promise<T>) {
 	}, [nonce]);
 	return { data, err, reload: () => setNonce((n) => n + 1) };
 }
+
+export function LoadFailed({ what, reason, onRetry }: {
+	what: string;
+	reason?: string | null | undefined;
+	onRetry: () => unknown;
+}) {
+	const [retrying, setRetrying] = useState(false);
+	const retry = () => {
+		setRetrying(true);
+		void Promise.resolve(onRetry()).finally(() => setRetrying(false));
+	};
+	return (
+		<div className="load-failed">
+			<p className="error" role="alert">
+				Couldn't load {what}.{reason ? ` ${reason}` : ""}
+			</p>
+			<button type="button" className="ghost" disabled={retrying} onClick={retry}>Try again</button>
+		</div>
+	);
+}

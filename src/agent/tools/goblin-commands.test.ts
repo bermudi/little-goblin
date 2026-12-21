@@ -145,7 +145,7 @@ describe("assembled Goblin commands at the bash boundary", () => {
 				showThread: async () => null,
 			} as unknown as T3,
 			watches: fakeWatches,
-			reminders: {} as unknown as Reminders,
+			reminders: { forConversation: () => [], active: () => [] } as unknown as Reminders,
 			posts: {
 				add: (input: { conversationId: string; text: string }) => {
 					received.post = input;

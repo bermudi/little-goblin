@@ -994,6 +994,7 @@ test("time watches remain actions; watches with outside baselines are refused", 
 				active: () => [],
 				cancel: () => false,
 			} as never,
+			reminders: { active: () => [], forConversation: () => [], cancel: () => false } as never,
 			conversationId: "c",
 			showThread: async () => null,
 			readPr: async () => {

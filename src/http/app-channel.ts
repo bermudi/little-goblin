@@ -12,6 +12,7 @@ import { handleConversationsRoute } from "./app-conversations.ts";
 import { handleLiveRoute } from "./app-live.ts";
 import { handleNotesRoute } from "./app-notes.ts";
 import { handleProgramRoutes } from "./app-programs.ts";
+import { handleReminderRoutes } from "./app-reminders.ts";
 import { handleAppPushRoute } from "./app-push.ts";
 import { handleDesktopsRoute } from "./app-desktops.ts";
 import { handleSearchRoute } from "./app-search.ts";
@@ -104,6 +105,7 @@ export async function handleAppApi(
 		(await handleApprovalsRoute(req, url, deps)) ??
 		(await handlePromptReviewRoute(req, url, deps)) ??
 		(await handleProgramRoutes(req, url, deps)) ??
+		(await handleReminderRoutes(req, url, deps)) ??
 		(await handleAttentionRoute(req, url, deps)) ??
 		(await handleActivityRoute(req, url, deps)) ??
 		(await handleAppPushRoute(req, url, deps)) ??

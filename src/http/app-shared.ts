@@ -26,6 +26,8 @@ import type { BotProposals } from "../bot-proposals.ts";
 import type { openActionRequests } from "../action-requests.ts";
 import type { ProgramApproval } from "../program-approval.ts";
 import type { ProgramOps } from "../program-ops.ts";
+import type { Reminders } from "../reminders.ts";
+import type { Watches } from "../watches.ts";
 import type { AppPush } from "../app-push.ts";
 import type { AppConfigPatchResponse, AppConfigView, AppNoteRewriteRequest } from "./app-wire.ts";
 import type { AppLive } from "./live-version.ts";
@@ -121,6 +123,10 @@ export interface AppChannelDeps {
 		action?: ReturnType<typeof openActionRequests>;
 	};
 	programOps?: ProgramOps;
+	reminders?: {
+		watches: Pick<Watches, "active" | "get" | "cancel">;
+		repeating: Pick<Reminders, "active" | "cancelAny">;
+	};
 	push?: AppPush;
 	desktops?: AppDesktopsDeps;
 }

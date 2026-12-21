@@ -6,6 +6,7 @@ import type { WakeStore } from "./wake-store.ts";
 import { log } from "./log.ts";
 import { mailboxFilterSchema, mailboxPositionSchema } from './mailbox.ts';
 import type { MailboxFilter, MailboxPosition } from './mailbox.ts';
+import { ensureRemindersSchema } from "./reminders-schema.ts";
 import { reserveSiblingRowId } from "./sqlite.ts";
 
 export const prSnapshotSchema = z.object({
@@ -98,6 +99,7 @@ const watchFields = `id, conversation_id, target_json, reason, baseline_json, st
 
 export function ensureWatchesSchema(db: Database): void {
 	db.transaction(() => {
+		ensureRemindersSchema(db);
 		const needsMigration = db.query("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'mailbox_watches'").get() === null;
 		for (const table of ["watches", "mailbox_watches"] as const) {
 			const legacy = table === "watches";

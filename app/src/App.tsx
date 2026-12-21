@@ -407,6 +407,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		removeStagedPins(scope, refused);
 		setPinRefusal(`This chat can't use ${titles.join(", ")}, so ${titles.length === 1 ? "it was" : "they were"} unpinned. Send again to start without ${titles.length === 1 ? "it" : "them"}.`);
 	};
+	const [rollingUnconfirmed, setRollingUnconfirmed] = useState(false);
 	const [startFailure, setStartFailure] = useState<string | null>(null);
 	// A cancelled send belongs only to the composer that dispatched it.
 	const [draftRestores, setDraftRestores] = useState<
@@ -1861,7 +1862,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							<div className="transcript">
 								<div className="transcript-inner">
 									<p className="empty">Send a message — your chat with Little Goblin starts here.</p>
-									{startFailure && <p className="error" role="alert">{startFailure}</p>}
+									{(startFailure || rollingUnconfirmed) && <p className="error" role="alert">{startFailure ?? DELIVERY_UNCONFIRMED}</p>}
 									{pinRefusal !== null && <p className="error" role="alert">{pinRefusal}</p>}
 								</div>
 							</div>
@@ -1877,6 +1878,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 								onOpenNote={openNote}
 								onSend={async (parts, _whenBusy, initialModelSettings) => {
 									if (lockedPinsRef.current.has("rolling")) return false;
+									setRollingUnconfirmed(false);
 									setStartFailure(null);
 									setPinRefusal(null);
 									const pinned = [...(stagedPinsRef.current.rolling ?? [])];
@@ -1925,7 +1927,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 										if (!pinsSaved) setRowError("The chat started, but its saved note selection could not be cleared locally.");
 										return true;
 									} catch {
-										setStartFailure(DELIVERY_UNCONFIRMED);
+										setRollingUnconfirmed(true);
 										return false;
 									} finally {
 										if (pinLockHeld) setPinLock("rolling", false);
@@ -1948,7 +1950,11 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							focusSignal={rollFocus}
 							rollDisabled={rollingCurrent?.busy === true}
 							onSeeded={() => {}}
-							onSendAccepted={() => void acted("conversations")}
+							firstSendUnconfirmed={rollingUnconfirmed && rollingId === rollingCurrent?.id}
+							onSendAccepted={() => {
+								setRollingUnconfirmed(false);
+								void acted("conversations");
+							}}
 							onRollingAccepted={(id, _rolled, messageId) => {
 								if (id === rollingId) return;
 								setRollingViewing(null);

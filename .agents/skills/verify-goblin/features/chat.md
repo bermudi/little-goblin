@@ -94,6 +94,14 @@ fail history reads until the reply is saved. Restore reads and release
 the connection. The saved exchange should appear without another POST.
 The warning and draft stay available for the operator to check.
 
+At phone width, repeat with a side chat. Leave and return before dropping
+the confirmation. Verify the warning, draft and one POST. For an empty
+Rolling chat, let the new chat appear before dropping the confirmation.
+The warning should stay with the chat until the next accepted send.
+
+Hold a history response across **save & resend**. Release it after the
+edited reply appears. Only the corrected exchange should be visible.
+
 To fail only the first send of a new chat, use
 `network route "**/api/app/chat" --abort` before you press Send. The chat
 opens with the text back in its composer. Reload: the text stays. Run

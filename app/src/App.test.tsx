@@ -5267,6 +5267,21 @@ describe("app notes and chat navigation", () => {
 		expect((container.querySelector(".transcript") as HTMLElement).scrollTop).toBe(2200);
 	});
 
+	test("the first rolling send keeps its delivery warning when the chat appears", async () => {
+		rollingRows = [];
+		win.history.replaceState(null, "", "/app/rolling");
+		await mount();
+		failChat = true;
+		await sendComposer("check once");
+		expect(container.textContent).toContain("Couldn’t confirm delivery");
+		rollingRows = [convRow("roll one", { id: "app/roll-1" })];
+		stored = [textMessage("first", "user", "check once"), textMessage("answer", "assistant", "already saved")];
+		await resume();
+		expect(container.textContent).toContain("already saved");
+		expect(container.textContent).toContain("Couldn’t confirm delivery");
+		expect(posts.filter(p => p.url.endsWith("/chat"))).toHaveLength(1);
+	});
+
 	test("the rolling starter transfers reply-head follow into its new conversation", async () => {
 		rollingRows = [];
 		rollingReply = { conversationId: "app/roll-first", rolled: true };

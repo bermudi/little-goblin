@@ -136,6 +136,7 @@ export function parseConversationEvent(data: string): AppConversationEvent {
 }
 
 export const DELIVERY_UNCONFIRMED = "Couldn’t confirm delivery. Check the chat before sending again.";
+const deliveryWarnings = new Map<string, (() => void) | null>();
 const EVENTS_RETRY_MS = 250;
 const EVENTS_RETRY_MAX_MS = 3_000;
 const READER_RETRY_MS = 1_000;
@@ -377,6 +378,7 @@ export function ChatView({
   seed,
   followAfter,
   onSeeded,
+  firstSendUnconfirmed,
   onSendAccepted,
   onOpenNote,
   onBranched,
@@ -400,6 +402,7 @@ export function ChatView({
   seed: UIMessage["parts"] | null;
   followAfter?: string | undefined;
   onSeeded: () => void;
+  firstSendUnconfirmed?: boolean | undefined;
   onSendAccepted?: (() => void) | undefined;
   // Note chips + fenced note cards navigate to the note page in-app.
   onOpenNote?: ((id: string) => void) | undefined;
@@ -484,6 +487,7 @@ export function ChatView({
         onSharedApplied={onSharedApplied}
         followAfter={followAfter}
         onSeeded={onSeeded}
+        firstSendUnconfirmed={firstSendUnconfirmed}
         onSendAccepted={onSendAccepted}
         onOpenNote={onOpenNote}
         onBranched={onBranched}
@@ -516,6 +520,7 @@ function Chat({
   seed,
   followAfter,
   onSeeded,
+  firstSendUnconfirmed,
   onSendAccepted,
   onOpenNote,
   onBranched,
@@ -546,6 +551,7 @@ function Chat({
   seed: UIMessage["parts"] | null;
   followAfter?: string | undefined;
   onSeeded: () => void;
+  firstSendUnconfirmed?: boolean | undefined;
   onSendAccepted?: (() => void) | undefined;
   onOpenNote?: ((id: string) => void) | undefined;
   // A branch exists now — the host refreshes the rail and opens it.
@@ -638,7 +644,7 @@ function Chat({
   );
   const editBackup = useRef<UIMessage[] | null>(null);
   const [editAttempts, setEditAttempts] = useState<EditAttempt[]>([]);
-  const ownEditIds = useRef(new Set<string>());
+  const transcriptRevision = useRef(0);
   const confirm = useConfirm();
   // A branch is a copy in a new chat; the click opens it via the host's
   // navigation. Errors stay on the reply's action row.
@@ -758,8 +764,10 @@ function Chat({
     },
   });
   const reloadTranscript = (mode: "merge" | "replace", fallback?: UIMessage[]) => {
+    const revision = transcriptRevision.current;
     void getMessages(token, conversationId).then(
       (r) => {
+        if (revision !== transcriptRevision.current) return;
         setMessages((current) =>
           mode === "merge" ? mergeTranscript(current, r.messages) : r.messages,
         );
@@ -982,7 +990,8 @@ function Chat({
         refreshPending();
         if (live !== null && live.status() !== "live") void live.refresh("conversations");
       } else if (event.type === "rewound") {
-        if (event.messageId === event.replacedBy || !ownEditIds.current.delete(event.replacedBy))
+        transcriptRevision.current++;
+        if (event.messageId === event.replacedBy || !editAttempts.some(attempt => attempt.id === event.replacedBy))
           setMessages((current) => rewindTranscript(current, event));
         refreshTranscript();
       } else if (event.type === "history") {
@@ -1007,6 +1016,21 @@ function Chat({
     () => gate.subscribe({ idle: onIdle, settled: onSettled }),
     [gate],
   );
+
+  const warnUnconfirmed = useEffectEvent(() => {
+    unconfirmedSend.current = true;
+    setSendFailure(DELIVERY_UNCONFIRMED);
+    refreshTranscript();
+    refreshPending();
+  });
+  useLayoutEffect(() => {
+    const warn = () => warnUnconfirmed();
+    if (deliveryWarnings.get(conversationId) === null) warn();
+    deliveryWarnings.set(conversationId, warn);
+    return () => {
+      if (deliveryWarnings.get(conversationId) === warn) deliveryWarnings.delete(conversationId);
+    };
+  }, [conversationId]);
 
   const sendCounter = useRef(0);
   const trackSend = async <T,>(post: Promise<T>): Promise<T> => {
@@ -1094,11 +1118,10 @@ function Chat({
       setMessages((current) => current.filter((item) => item.id !== optimistic.id));
       setPendingItems((current) => current.filter((item) => item.id !== optimisticPendingId));
       if (isConnectionDrop(err)) {
-        unconfirmedSend.current = true;
-        refreshTranscript();
-        refreshPending();
-      }
-      setSendFailure(sendFailureText(err, "send failed"));
+        const warn = deliveryWarnings.get(conversationId);
+        if (warn) warn();
+        else deliveryWarnings.set(conversationId, null);
+      } else setSendFailure(sendFailureText(err, "send failed"));
       return false;
     }
   };
@@ -1300,7 +1323,7 @@ function Chat({
     };
     follow.followReply(optimistic.id);
     setMessages([...messages.slice(0, index), optimistic]);
-    ownEditIds.current.add(optimistic.id);
+    transcriptRevision.current++;
     void trackSend(postChat({ message: optimistic, editMessageId: m.id })).then(
       () => setEditAttempts([]),
       (err: unknown) => {
@@ -1598,7 +1621,7 @@ function Chat({
                         setMessages(messages.slice(0, lastUserIndex + 1));
                         void trackSend(postChat({ retry: true })).catch((err: unknown) => {
                           refreshTranscript();
-                          setSendFailure(err instanceof Error ? err.message : "retry failed");
+                          setSendFailure(sendFailureText(err, "retry failed"));
                         });
                       }}
                       token={token}
@@ -1656,8 +1679,8 @@ function Chat({
           {error !== undefined && !readerDropped && recordedFailure !== error.message.slice(0, 400) && (
             <div className="error" role="alert">{error.message}</div>
           )}
-          {sendFailure !== null && (
-            <div className="error" role="alert">{sendFailure}</div>
+          {(sendFailure !== null || firstSendUnconfirmed) && (
+            <div className="error" role="alert">{sendFailure ?? DELIVERY_UNCONFIRMED}</div>
           )}
           </div>
           {follow.below && (

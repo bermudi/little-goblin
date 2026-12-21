@@ -5012,6 +5012,88 @@ describe("ChatView edit and branch", () => {
     expect(dom.container.textContent).not.toContain("Couldn’t confirm delivery");
   });
 
+  for (const staleFirst of [true, false]) test(`stale history cannot restore an edited exchange ${staleFirst ? "before" : "after"} rewound`, async () => {
+    let events!: ReadableStreamDefaultController<Uint8Array>;
+    const stale = Promise.withResolvers<void>();
+    const post = Promise.withResolvers<void>();
+    let hold = false;
+    let stored: UIMessage[] = [userMsg("u1", "hello"), assistantMsg("a1", "hi there")];
+    let edit: UIMessage | undefined;
+    const emit = (v: unknown) => act(async () => {
+      events.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(v)}\n\n`));
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url === "/api/app/chat") {
+          edit = (JSON.parse(String(init?.body)) as { message: UIMessage }).message;
+          await post.promise;
+          return jsonResponse({ submitted: true }, 202);
+        }
+        if (url.endsWith("/messages")) {
+          const snapshot = stored;
+          if (hold) { hold = false; await stale.promise; }
+          return jsonResponse({ messages: snapshot, ratings: [], rateableMessageIds: [] });
+        }
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url.endsWith("/events"))
+          return new Response(new ReadableStream<Uint8Array>({ start: (c) => { events = c; c.enqueue(new TextEncoder().encode('data: {"type":"state","live":false}\n\n')); } }), { headers: { "content-type": "text/event-stream" } });
+        return jsonResponse(configFallback());
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    await mountChat();
+    await settle(() => dom.container.textContent?.includes("hi there") ?? false);
+    hold = true;
+    await emit({ type: "turn-end" });
+    await editFirstMessage("edited words");
+    await approveEdit();
+    await settle(() => edit !== undefined);
+    const release = async () => act(async () => { stale.resolve(); await new Promise((r) => setTimeout(r, 20)); });
+    if (staleFirst) await release();
+    stored = [edit!];
+    await emit({ type: "rewound", messageId: "u1", replacedBy: edit!.id });
+    if (!staleFirst) await release();
+    await act(async () => post.resolve());
+    await emit({ type: "turn-start", elapsedMs: 0 });
+    stored = [edit!, assistantMsg("a2", "new answer")];
+    await emit({ type: "turn-end" });
+    await settle(() => dom.container.textContent?.includes("new answer") ?? false);
+    expect(dom.container.textContent).not.toContain("hi there");
+  });
+
+  for (const timing of ["stay", "return before", "return after"]) test(`lost send confirmation warns on drop — ${timing}`, async () => {
+    const post = Promise.withResolvers<void>();
+    let posts = 0;
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url === "/api/app/chat") { posts++; await post.promise; throw new TypeError("Failed to fetch"); }
+        if (url.endsWith("/messages")) return jsonResponse({ messages: [userMsg("u1", "hello"), assistantMsg("a1", "hi there")], ratings: [], rateableMessageIds: [] });
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url.endsWith("/events"))
+          return new Response(new ReadableStream<Uint8Array>({ start: (c) => { c.enqueue(new TextEncoder().encode('data: {"type":"state","live":false}\n\n')); } }), { headers: { "content-type": "text/event-stream" } });
+        return jsonResponse(configFallback());
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    await mountChat();
+    await settle(() => dom.container.textContent?.includes("hi there") ?? false);
+    await setText(dom.container.querySelector<HTMLElement>(".composer .message-box")!, "call Ana");
+    await act(async () => dom.container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.click());
+    await settle(() => posts === 1);
+    if (timing !== "stay") await act(async () => dom.root?.unmount());
+    if (timing === "return after") await act(async () => post.resolve());
+    if (timing !== "stay") {
+      await mountChat();
+      await settle(() => dom.container.textContent?.includes("hi there") ?? false);
+    }
+    if (timing !== "return after") await act(async () => post.resolve());
+    expect(posts).toBe(1);
+    expect(dom.container.textContent).toContain("confirm delivery");
+  });
+
   test("a late rewind event for a landed edit does not copy its words to the composer", async () => {
     let events!: ReadableStreamDefaultController<Uint8Array>;
     const historyAnswer = Promise.withResolvers<void>();

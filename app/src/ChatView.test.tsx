@@ -8141,6 +8141,60 @@ describe("wire parsers reject bad shapes", () => {
 describe("a chat that is still loading", () => {
   const dom = mountDom();
 
+  const historyFetch = (state: { down: boolean; pendingDown?: boolean }) =>
+    Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages")) {
+          if (state.down)
+            return new Response(JSON.stringify({ error: "database busy" }), { status: 500, headers: { "content-type": "application/json" } });
+          return new Response(JSON.stringify({ messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: "hello there" }] }], ratings: [], rateableMessageIds: [] }), { headers: { "content-type": "application/json" } });
+        }
+        if (url.endsWith("/pending")) {
+          if (state.pendingDown) return new Response("{}", { status: 500 });
+          return new Response(JSON.stringify({ items: [] }), { headers: { "content-type": "application/json" } });
+        }
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        return new Response(JSON.stringify({ model: "prov/model", thinking: "off", favorites: [], catalog: [], thinkingLevels: ["off"] }), { headers: { "content-type": "application/json" } });
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+  const mountSlow = async () => {
+    dom.root = createRoot(dom.container);
+    await act(async () => {
+      dom.root?.render(
+        <ChatView token={null} conversationId="app/retry-01" title={null} seed={null} onSeeded={() => {}} />,
+      );
+    });
+  };
+  const tryAgain = () =>
+    [...dom.container.querySelectorAll("button")].find((b) => b.textContent === "Try again");
+
+  test("a history that fails to load says so and Try again loads it", async () => {
+    const state = { down: true };
+    globalThis.fetch = historyFetch(state);
+    await mountSlow();
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(dom.container.textContent).toContain("Couldn't load this chat.");
+    state.down = false;
+    await act(async () => tryAgain()!.click());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(dom.container.textContent).toContain("hello there");
+    expect(dom.container.textContent).not.toContain("Couldn't load this chat.");
+  });
+
+  test("a queued-messages read that fails offers Try again", async () => {
+    const state = { down: false, pendingDown: true };
+    globalThis.fetch = historyFetch(state);
+    await mountSlow();
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(dom.container.textContent).toContain("Couldn't load your queued messages.");
+    state.pendingDown = false;
+    await act(async () => tryAgain()!.click());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(dom.container.textContent).not.toContain("Couldn't load your queued messages.");
+  });
+
   test("shows message shapes only when the history takes a while", async () => {
     globalThis.fetch = Object.assign(
       async () => new Promise<Response>(() => {}),

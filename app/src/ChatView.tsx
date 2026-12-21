@@ -50,6 +50,7 @@ import type {
   AppRatedReply,
 } from "../../src/http/app-wire.ts";
 import { ResumeGate } from "./chat/resumeGate.ts";
+import { LoadFailed } from "./opsShared.tsx";
 import { createTurnStore, isBusy, needsFreshConnection, replyStarted, useTurnView } from "./chat/turnView.ts";
 import { makeSseParser } from "./sse.ts";
 import { useLiveStoreOrNull } from "./useLive.tsx";
@@ -473,6 +474,7 @@ export function ChatView({
     compactions: AppCompactionMark[];
   } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [focusOnce, setFocusOnce] = useState(focusSignal ?? 0);
   useEffect(() => {
     if (initial !== null && focusOnce !== 0) setFocusOnce(0);
@@ -511,10 +513,19 @@ export function ChatView({
     return () => {
       live = false;
     };
-  }, [token, conversationId]);
+  }, [token, conversationId, loadAttempt]);
 
   if (loadError !== null)
-    return <div className="error">History failed to load: {loadError}</div>;
+    return (
+      <div className="chat">
+        <div className="transcript">
+          <LoadFailed what="this chat" reason={loadError} onRetry={() => {
+            setLoadError(null);
+            setLoadAttempt((n) => n + 1);
+          }} />
+        </div>
+      </div>
+    );
   if (initial === null) return <ChatLoading />;
   return (
     <NoteConversationContext value={conversationId}>
@@ -893,6 +904,7 @@ function Chat({
   const newestId = messages.at(-1)?.id;
   useEffect(() => settleEarlierReplies(), [newestId, status]);
   const [pendingItems, setPendingItems] = useState<AppPendingInput[]>([]);
+  const [pendingReadFailed, setPendingReadFailed] = useState(false);
   const [draftRestore, setDraftRestore] = useState<{
     messages: UIMessage["parts"][];
     source?: "pending-edit";
@@ -915,8 +927,12 @@ function Chat({
         if (!response.ok) throw new Error(`pending input failed (${response.status})`);
         const value: unknown = await response.json();
         setPendingItems(parsePendingItems(value));
+        setPendingReadFailed(false);
       })
-      .catch((err: unknown) => console.warn("pending input read failed", err));
+      .catch((err: unknown) => {
+        console.warn("pending input read failed", err);
+        setPendingReadFailed(true);
+      });
   };
   const refreshPendingOnMount = useEffectEvent(() => refreshPending());
   useEffect(() => {
@@ -1781,6 +1797,9 @@ function Chat({
                   <button tabIndex={-1}>copy</button>
                 </div>
               </div>
+            )}
+            {pendingReadFailed && (
+              <LoadFailed what="your queued messages" onRetry={refreshPending} />
             )}
             {waitingItems.length > 0 && (
               <section className="pending-inputs" aria-label="Pending input">

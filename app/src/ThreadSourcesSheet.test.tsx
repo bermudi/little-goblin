@@ -308,6 +308,28 @@ describe("ThreadSourcesSheet", () => {
 		expect(text).toContain("Exchange 2");
 	});
 
+	test("a section that failed to load offers Try again", async () => {
+		let down = true;
+		globalThis.fetch = ((input: RequestInfo | URL) => {
+			const url = new URL(String(input), "https://x");
+			if (url.pathname === "/api/app/skills/from")
+				return Promise.resolve(down ? json({ error: "skill provenance unavailable" }, 503) : json({ items: [] }));
+			if (url.pathname === "/api/app/memory/documents")
+				return Promise.resolve(json({ items: [DOC], total: 1, limit: 20, offset: 0 }));
+			return Promise.resolve(json({ error: "unexpected" }, 500));
+		}) as typeof fetch;
+
+		mount();
+		await flush();
+		expect(container.textContent).toContain("Couldn't load the skills from this thread.");
+		down = false;
+		const retry = [...container.querySelectorAll("button")].find((b) => b.textContent === "Try again");
+		await act(async () => (retry as HTMLElement).click());
+		await flush();
+		expect(container.textContent).toContain("No skills generated from this conversation.");
+		expect(container.textContent).not.toContain("Couldn't load the skills");
+	});
+
 	test("empty sections say so — absence of provenance is not an error", async () => {
 		globalThis.fetch = ((input: RequestInfo | URL) => {
 			const url = new URL(String(input), "https://x");

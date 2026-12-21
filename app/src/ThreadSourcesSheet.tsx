@@ -19,7 +19,7 @@ import {
 } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
 import { MemoryDocDetail, MemoryDocRow, relTime, useMemoryDocSheet } from "./memoryShared.tsx";
-import { describe } from "./opsShared.tsx";
+import { describe, LoadFailed } from "./opsShared.tsx";
 import { useSheet } from "./useSheet.ts";
 
 const PAGE = 20;
@@ -286,7 +286,7 @@ export function ThreadSourcesSheet({
 					) : (
 						<>
 							<h4 className="ops-h2">Skills generated here</h4>
-							{skillsErr !== null && <p className="error">{skillsErr}</p>}
+							{skillsErr !== null && <LoadFailed what="the skills from this thread" reason={skillsErr} onRetry={() => loadSkills()} />}
 							{skills === null && skillsErr === null && <p className="empty">Loading…</p>}
 							{skills !== null && skills.length === 0 && (
 								<p className="empty">No skills generated from this conversation.</p>
@@ -305,7 +305,7 @@ export function ThreadSourcesSheet({
 							)}
 							<h4 className="ops-h2">Retained exchanges</h4>
 							{sheet.detailErr !== null && <p className="error">{sheet.detailErr}</p>}
-							{listErr !== null && <p className="error">{listErr}</p>}
+							{listErr !== null && <LoadFailed what="the retained exchanges" reason={listErr} onRetry={() => loadDocs(0, false)} />}
 							<div className="card">
 								{items.length === 0 && !listLoading && <p className="empty">Nothing retained.</p>}
 								{items.map((d) => (

@@ -406,7 +406,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		removeStagedPins(scope, refused);
 		setPinRefusal(`This chat can't use ${titles.join(", ")}, so ${titles.length === 1 ? "it was" : "they were"} unpinned. Send again to start without ${titles.length === 1 ? "it" : "them"}.`);
 	};
-	const [startFailed, setStartFailed] = useState(false);
+	const [startFailure, setStartFailure] = useState<string | null>(null);
 	// A cancelled send belongs only to the composer that dispatched it.
 	const [draftRestores, setDraftRestores] = useState<
 		Record<string, { messages: UIMessage["parts"][] }>
@@ -425,7 +425,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const startBusyRef = useRef(false);
 	const clearStartFailure = () => {
 		startSeq.current += 1;
-		setStartFailed(false);
+		setStartFailure(null);
 	};
 	const undoToast = useUndoToast();
 	const confirm = useConfirm();
@@ -1037,7 +1037,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		}
 		startBusyRef.current = true;
 		const seq = ++startSeq.current;
-		setStartFailed(false);
+		setStartFailure(null);
 		setPinRefusal(null);
 		const pinned = [...(stagedPinsRef.current[composerScope] ?? [])];
 		setPinLock(composerScope, true);
@@ -1080,7 +1080,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 			if (refused !== null) {
 				unpinRefused(composerScope, pinned, refused);
 			} else {
-				setStartFailed(true);
+				setStartFailure("Couldn't start a conversation — check the tailnet, then resend.");
 			}
 			return false;
 		} finally {
@@ -1731,9 +1731,9 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 										noteDirty.current = d;
 									}}
 								/>
-								{startFailed && (
+								{startFailure && (
 									<p className="error" role="alert">
-										Couldn't start a conversation — check the tailnet, then resend.
+										{startFailure}
 									</p>
 								)}
 								{pinRefusal !== null && <p className="error" role="alert">{pinRefusal}</p>}
@@ -1782,9 +1782,9 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 									<p className="empty">
 										Pick a conversation, or say something — a new one starts here.
 									</p>
-									{startFailed && (
+									{startFailure && (
 										<p className="error">
-											Couldn't start a conversation — check the tailnet, then resend.
+											{startFailure}
 										</p>
 									)}
 									{pinRefusal !== null && <p className="error" role="alert">{pinRefusal}</p>}
@@ -1855,7 +1855,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							<div className="transcript">
 								<div className="transcript-inner">
 									<p className="empty">Send a message — your chat with Little Goblin starts here.</p>
-									{startFailed && <p className="error" role="alert">{DELIVERY_UNCONFIRMED}</p>}
+									{startFailure && <p className="error" role="alert">{startFailure}</p>}
 									{pinRefusal !== null && <p className="error" role="alert">{pinRefusal}</p>}
 								</div>
 							</div>
@@ -1871,7 +1871,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 								onOpenNote={openNote}
 								onSend={async (parts, _whenBusy, initialModelSettings) => {
 									if (lockedPinsRef.current.has("rolling")) return false;
-									setStartFailed(false);
+									setStartFailure(null);
 									setPinRefusal(null);
 									const pinned = [...(stagedPinsRef.current.rolling ?? [])];
 									setPinLock("rolling", true);
@@ -1898,6 +1898,10 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 												return false;
 											}
 										}
+										if (response.status >= 400 && response.status < 500) {
+											setStartFailure(`Message rejected (${response.status}). Your draft is still here.`);
+											return false;
+										}
 										if (response.status !== 202) throw new Error(`send failed (${response.status})`);
 										const result = parseAppChatResponse(await response.json());
 										if (!("conversationId" in result))
@@ -1915,7 +1919,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 										if (!pinsSaved) setRowError("The chat started, but its saved note selection could not be cleared locally.");
 										return true;
 									} catch {
-										setStartFailed(true);
+										setStartFailure(DELIVERY_UNCONFIRMED);
 										return false;
 									} finally {
 										if (pinLockHeld) setPinLock("rolling", false);

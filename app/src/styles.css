@@ -1335,6 +1335,15 @@ header h1 {
 .chat-wide .chat-behind {
 	width: min(72rem, calc(100% - 2rem));
 }
+.chat-behind button {
+	padding: 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	text-decoration: underline;
+	cursor: pointer;
+}
 /* Bottom-anchored: margin-top:auto on the stack absorbs spare room, so
    a short transcript rests on the composer and a tall one scrolls
    normally (unlike justify-content, the auto margin can't clip the top

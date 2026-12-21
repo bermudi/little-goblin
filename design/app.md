@@ -90,6 +90,11 @@ that it is online; the old 10 second limit left a finished reply
 "Working". A resumed stream replays the turn from its start, so the replay
 replaces the partial reply.
 
+**A failed history re-read** (#277) retries by itself, after 1 second and
+then at growing gaps up to 30 seconds. One failure that the retry fixes
+shows nothing. If the retry fails too, the chat says it may be out of date
+and offers "Try again". The next successful read clears the line.
+
 **Sent files (ruling 2026-11-21, #866).** Files sent by `send_file`,
 `generate_image`, and `speak` are openable immediately below the collapsed
 tool activity that sent them. Each new media message records the reply and

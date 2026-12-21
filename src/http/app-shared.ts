@@ -35,8 +35,23 @@ import type { OperatorDeps } from "./operator-deps.ts";
 import type { Desktops } from "../desktops.ts";
 import type { DevelopmentInput } from "../wake-store.ts";
 import type { DesktopStreams } from "./desktop-streams.ts";
+import { readBodyBytesCapped } from "./check.ts";
 
 export const NO_STORE = { "cache-control": "no-store" };
+
+export const JSON_BODY_CAP = 16 * 1024 * 1024;
+
+export async function capJsonBody(req: Request): Promise<Request | Response> {
+	const mediaType = (req.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase();
+	if (mediaType !== "application/json" || req.body === null) return req;
+	const bytes = await readBodyBytesCapped(req, JSON_BODY_CAP);
+	if (bytes === null) {
+		return Response.json({ error: "request body too large" }, { status: 413, headers: NO_STORE });
+	}
+	const headers = new Headers(req.headers);
+	headers.delete("content-length");
+	return new Request(req.url, { method: req.method, headers, body: bytes, signal: req.signal });
+}
 
 export function jsonBodyRefusal(req: Request): Response | null {
 	const mediaType = (req.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase();

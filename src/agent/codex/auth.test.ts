@@ -124,6 +124,21 @@ describe("codexCredentials — oauth refresh write-back", () => {
 		expect(onDisk.tokens.refresh_token).toBe("login-rt");
 	});
 
+	test("a corrupt tokens field is replaced by the new pair, never spread into garbage keys", async () => {
+		const path = authDir({ access_token: jwt(PAST), refresh_token: "old-rt" });
+		const auth = await codexCredentials(path, async () => {
+			writeFileSync(path, JSON.stringify({ tokens: ["a", "b"], auth_mode: "chatgpt" }));
+			return new Response(JSON.stringify({ access_token: jwt(FUTURE), refresh_token: "new-rt" }));
+		});
+		expect(auth.tokens.refresh_token).toBe("new-rt");
+		const onDisk = JSON.parse(readFileSync(path, "utf8")) as {
+			tokens: Record<string, unknown>;
+			auth_mode?: string;
+		};
+		expect(Object.keys(onDisk.tokens).sort()).toEqual(["access_token", "refresh_token"]);
+		expect(onDisk.auth_mode).toBe("chatgpt");
+	});
+
 	test("a merge read that stays unreadable still persists the rotated pair — loudly", async () => {
 		const path = authDir(
 			{ access_token: jwt(PAST), refresh_token: "old-rt" },

@@ -147,15 +147,16 @@ cmd="$1"
 shift
 case "$cmd" in
 search)
-	[ $# -ge 1 ] || fail "usage: goblin-mail search <query> [max]"
+	[ $# -ge 1 ] && [ $# -le 2 ] || fail "usage: goblin-mail search <query> [max]"
 	max="${2:-20}"
 	case "$max" in
 	'' | *[!0-9]*) fail "max must be a positive integer, got '$max'" ;;
 	esac
+	[ "$max" -ge 1 ] 2>/dev/null || fail "max must be a positive integer, got '$max'"
 	cmd_search "$1" "$max"
 	;;
 read)
-	[ $# -ge 1 ] || fail "usage: goblin-mail read <id>"
+	[ $# -eq 1 ] || fail "usage: goblin-mail read <id>"
 	cmd_read "$1"
 	;;
 *) usage ;;

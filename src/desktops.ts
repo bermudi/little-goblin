@@ -142,6 +142,7 @@ export interface Desktops {
 		path: string,
 		opts?: DesktopOpOpts,
 	): Promise<{ data: Uint8Array; note?: string }>;
+	close(): void;
 }
 
 export function makeDesktops(deps: DesktopsDeps): Desktops {
@@ -265,6 +266,7 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 	}
 
 	return {
+		close: () => store.close(),
 		async allocate(name, opts) {
 			sweepOnce(name, "allocate");
 			if (opts?.image !== undefined && !imageRefSchema.safeParse(opts.image).success) {

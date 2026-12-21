@@ -7,6 +7,7 @@ import {
 	readdirSync,
 	rmSync,
 	statSync,
+	utimesSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -201,6 +202,26 @@ describe("fetchSkill", () => {
 		expect(readDescriptor(digestDir)?.name).toBe("demo");
 		// No stray staging dirs left behind.
 		expect(readdirSync(cache).every((n) => n === fetched.digest)).toBe(true);
+	});
+
+	test("a fetch sweeps staging dirs a killed fetch stranded, and leaves a recent one alone", async () => {
+		const cache = useCache();
+		const stranded = join(cache, ".fetch-dead01");
+		const running = join(cache, ".fetch-live01");
+		for (const dir of [stranded, running]) {
+			mkdirSync(dir, { recursive: true });
+			writeFileSync(join(dir, "partial.tgz"), "x");
+		}
+		const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+		utimesSync(stranded, old, old);
+		const ball = await makeTarball({
+			"r-main/skills/demo/SKILL.md": "---\nname: demo\ndescription: d\n---\nbody",
+		});
+		const fetched = await fetchSkill("https://github.com/o/r/tree/main/skills/demo", {
+			fetchImpl: tarballFetch(ball),
+			cacheRoot: cache,
+		});
+		expect(readdirSync(cache).sort()).toEqual([".fetch-live01", fetched.digest].sort());
 	});
 
 	test("sibling subtrees of one tarball cache apart; equivalent URLs share", async () => {

@@ -192,6 +192,7 @@ export async function fetchSkill(rawUrl: string, deps: SkillFetchDeps = {}): Pro
 	const fetchImpl = deps.fetchImpl ?? fetch;
 	const now = deps.now ?? (() => new Date());
 	mkdirSync(cacheRoot, { recursive: true });
+	sweepStrandedStaging(cacheRoot, now().getTime());
 
 	// One download serves both the identity digest and the extraction —
 	// never a second fetch that could race a changed upstream.
@@ -846,6 +847,23 @@ function statSyncOrNull(path: string): ReturnType<typeof statSync> | null {
 	} catch (err) {
 		if (isErrno(err) && err.code === "ENOENT") return null;
 		throw err;
+	}
+}
+
+const STRANDED_STAGING_MS = 60 * 60 * 1000;
+
+function sweepStrandedStaging(cacheRoot: string, nowMs: number): void {
+	for (const name of readdirSync(cacheRoot)) {
+		if (!name.startsWith(".fetch-")) continue;
+		const path = join(cacheRoot, name);
+		try {
+			if (nowMs - lstatSync(path).mtimeMs < STRANDED_STAGING_MS) continue;
+		} catch (err) {
+			if (isErrno(err) && err.code === "ENOENT") continue;
+			throw err;
+		}
+		log.info("skill fetch staging swept — a killed fetch left it behind", { path });
+		cachedCleanup(path);
 	}
 }
 

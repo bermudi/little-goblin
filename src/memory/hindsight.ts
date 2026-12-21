@@ -2,6 +2,7 @@
 
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { AuthRecordError } from "../auth.ts";
 import { log } from "../log.ts";
 import { ownedReader } from "../dispose.ts";
 import { MEMORY_DEFAULTS, REFLECTION_LIMITS } from "./policy.ts";
@@ -295,12 +296,14 @@ export class HindsightClient {
 	private readonly bankId: string;
 	private readonly timeoutMs: number;
 	private readonly auth: (() => Promise<string>) | undefined;
+	private readonly authRecord: string | undefined;
 
 	constructor(options: {
 		baseUrl: string;
 		bankId: string;
 		timeoutMs?: number;
 		auth?: () => Promise<string>;
+		authRecord?: string;
 	}) {
 		const parsed = hindsightConnectionSchema.safeParse(options);
 		if (!parsed.success) throw new Error("Invalid Hindsight connection configuration");
@@ -310,6 +313,7 @@ export class HindsightClient {
 		this.bankId = parsed.data.bankId;
 		this.timeoutMs = parsed.data.timeoutMs;
 		this.auth = options.auth;
+		this.authRecord = options.authRecord;
 	}
 
 	private async request<T>(
@@ -352,7 +356,12 @@ export class HindsightClient {
 					try {
 						token = await this.auth();
 						if (!token.trim() || /[\r\n]/.test(token)) throw new Error("invalid auth");
-					} catch {
+					} catch (err) {
+						log.warn("memory auth record failed", {
+							...fields,
+							record: this.authRecord,
+							reason: err instanceof AuthRecordError ? err.reason : "invalid-or-unknown",
+						});
 						throw new HindsightError("auth");
 					}
 				}

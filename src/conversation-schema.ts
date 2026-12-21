@@ -9,6 +9,7 @@ import { ensureChatNotePinsSchema } from "./chat-note-pins.ts";
 import { ensureProjectsSchema } from "./projects.ts";
 import { ensureRatingsSchema } from "./reply-ratings.ts";
 import { ensureWakeSchema } from "./wake-store.ts";
+import { ensureRemindersSchema } from "./reminders.ts";
 import { ensureWatchesSchema } from "./watches.ts";
 import { ensureWindowSchema } from "./window-capture.ts";
 import { ensureSourcesSchema } from "./sources.ts";
@@ -68,6 +69,7 @@ export function ensureConversationSchema(db: Database): void {
 	// sweep's delete unconditional on every handle.
 	ensureWakeSchema(db);
 	ensureWatchesSchema(db);
+	ensureRemindersSchema(db);
 	ensureWindowSchema(db);
 	const convCols = new Set(
 		db

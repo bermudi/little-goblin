@@ -4,6 +4,7 @@ import { openStore } from "../../conversation.ts";
 import { tmpDb } from "../../testkit.ts";
 import { makeWatches } from "../../watches.ts";
 import { makeReminders } from "../../reminders.ts";
+import { localTime } from "../../local-time.ts";
 import { watchTool } from "./watch.ts";
 
 const now = () => new Date("2026-12-21T17:00:00.000Z");
@@ -58,7 +59,7 @@ test("a cron add in an app chat sets a repeating reminder that list and cancel c
 	const run = r.toolFor(r.app.id);
 	const added = await run({ action: "add", cron: "0 8 * * 1-5", until: "2026-12-31T23:59:00Z", reason: "Take your pills" });
 	const id = (added as { id: number }).id;
-	expect(added).toEqual({ id, target: { kind: "cron", cron: "0 8 * * 1-5", until: "2026-12-31T23:59:00Z" }, nextFire: expect.any(String) });
+	expect(added).toEqual({ id, target: { kind: "cron", cron: "0 8 * * 1-5", until: localTime("2026-12-31T23:59:00Z") }, nextFire: expect.any(String) });
 	const once = await run({ action: "add", at: "2026-12-22T09:00:00-06:00", reason: "Water the plants" });
 	expect((once as { id: number }).id).not.toBe(id);
 	const listed = (await run({ action: "list" })) as { watches: { id: number; reason: string }[] };
@@ -67,6 +68,28 @@ test("a cron add in an app chat sets a repeating reminder that list and cancel c
 	expect(await run({ action: "cancel", id })).toEqual({ error: "active watch not found in this conversation" });
 	expect(r.reminders.active()).toEqual([]);
 	r.store.close();
+});
+
+test("times in results are on the operator's clock, not UTC", async () => {
+	const effective = Intl.DateTimeFormat().resolvedOptions().timeZone;
+	process.env.TZ = "America/Monterrey";
+	const r = cronRig();
+	try {
+		const run = r.toolFor(r.app.id);
+		expect(await run({ action: "add", cron: "0 8,22 * * *", reason: "Take your pills" })).toMatchObject({
+			nextFire: "Mon 2026-12-21 22:00 -06:00",
+		});
+		expect(await run({ action: "add", at: "2026-12-26T02:00:00Z", reason: "Pick up the dry cleaning" })).toMatchObject({
+			target: { kind: "time", at: "Fri 2026-12-25 20:00 -06:00" },
+		});
+		const listed = JSON.stringify(await run({ action: "list" }));
+		expect(listed).toContain("Mon 2026-12-21 22:00 -06:00");
+		expect(listed).toContain("Fri 2026-12-25 20:00 -06:00");
+		expect(listed).not.toMatch(/\d{4}-\d{2}-\d{2}T/);
+	} finally {
+		process.env.TZ = effective;
+		r.store.close();
+	}
 });
 
 test("a Telegram chat is told to use a program for a repeating schedule", async () => {

@@ -4,7 +4,8 @@ import { log } from "../../log.ts";
 import { channelOf } from "../../conversation-address.ts";
 import { ReminderRefusal } from "../../reminders.ts";
 import type { Reminder, Reminders } from "../../reminders.ts";
-import type { PrSnapshot, Watches, WatchTarget } from "../../watches.ts";
+import { localTime } from "../../local-time.ts";
+import type { PrSnapshot, Watch, Watches, WatchTarget } from "../../watches.ts";
 import { threadCursor } from "../../watch-observer.ts";
 import type { T3ShowResult } from "../../t3.ts";
 
@@ -44,15 +45,27 @@ function reminderItem(reminder: Reminder) {
 		conversationId: reminder.conversationId,
 		reason: reminder.text,
 		state: reminder.state,
-		createdAt: reminder.createdAt,
-		target: { kind: "cron", cron: reminder.cron, until: reminder.until },
-		nextFire: reminder.nextFire,
+		createdAt: localTime(reminder.createdAt),
+		target: cronTarget(reminder),
+		nextFire: localTime(reminder.nextFire),
 	};
+}
+
+function cronTarget(reminder: Reminder) {
+	return { kind: "cron", cron: reminder.cron, until: reminder.until === null ? null : localTime(reminder.until) };
+}
+
+function watchItem(watch: Watch) {
+	const { firedAt: _fired, cancelledAt: _cancelled, ...item } = watch;
+	const createdAt = localTime(watch.createdAt);
+	if (watch.target.kind !== "time") return { ...item, createdAt };
+	const { baseline: _baseline, ...rest } = item;
+	return { ...rest, createdAt, target: { kind: "time", at: localTime(watch.target.at) } };
 }
 
 export function watchTool(deps: WatchToolDeps) {
 	return defineTool({
-		description: "Reminders, one-time or repeating, live here and need no approval. Anything that must look something up or do work each time is a program. Asked what is scheduled or which reminders exist, list both. Targets: a T3 Code thread (when its current run ends, it waits for input, or it is gone), a GitHub PR (when it merges or closes, or its checks finish with a different result), a time, or cron (app chats only: every time it matches, Goblin posts reason as the reminder with no model turn, so reason is the exact text the operator reads; cron is 5 fields in server local time, at most every 15 minutes; optional until is an end time). A cron reminder only posts its text. Other watches fire once, then end; the wake arrives as a [watch #id fired] message with your reason and what changed. Read the details yourself (t3 thread show, gh pr view). Actions — add {thread | pr {repository, number} | at | cron [until], reason}; list {}; cancel {id}.",
+		description: "Reminders, one-time or repeating, live here and need no approval. Anything that must look something up or do work each time is a program. Asked what is scheduled or which reminders exist, list both. Targets: a T3 Code thread (when its current run ends, it waits for input, or it is gone), a GitHub PR (when it merges or closes, or its checks finish with a different result), a time, or cron (app chats only: every time it matches, Goblin posts reason as the reminder with no model turn, so reason is the exact text the operator reads; cron is 5 fields in the operator's local time, at most every 15 minutes; optional until is an end time). A cron reminder only posts its text. Other watches fire once, then end; the wake arrives as a [watch #id fired] message with your reason and what changed. Read the details yourself (t3 thread show, gh pr view). Times in results are already the operator's local time: say them as they are, without a time zone. Actions — add {thread | pr {repository, number} | at | cron [until], reason}; list {}; cancel {id}.",
 		input: schema,
 		execute: async (input) => {
 			const parsed = schema.parse(input);
@@ -60,7 +73,7 @@ export function watchTool(deps: WatchToolDeps) {
 				const watches = deps.watches.forConversation(deps.conversationId);
 				const reminders = deps.reminders.forConversation(deps.conversationId);
 				const elsewhere = deps.watches.active().length + deps.reminders.active().length - watches.length - reminders.length;
-				const listed = [...watches, ...reminders.map(reminderItem)].sort((a, b) => a.id - b.id);
+				const listed = [...watches.map(watchItem), ...reminders.map(reminderItem)].sort((a, b) => a.id - b.id);
 				return { watches: listed, ...(elsewhere > 0 ? { set_in_other_chats: elsewhere } : {}) };
 			}
 			if (parsed.action === "cancel") {
@@ -76,7 +89,7 @@ export function watchTool(deps: WatchToolDeps) {
 				try {
 					// oxlint-disable-next-line typescript/no-non-null-assertion -- the schema superRefine rejects an add without a reason at parse time above
 					const reminder = deps.reminders.add({ conversationId: deps.conversationId, cron: parsed.cron, text: parsed.reason!, until: parsed.until ?? null });
-					return { id: reminder.id, target: { kind: "cron", cron: reminder.cron, until: reminder.until }, nextFire: reminder.nextFire };
+					return { id: reminder.id, target: cronTarget(reminder), nextFire: localTime(reminder.nextFire) };
 				} catch (err) {
 					if (err instanceof ReminderRefusal) return { error: err.message };
 					throw err;
@@ -114,6 +127,7 @@ export function watchTool(deps: WatchToolDeps) {
 				baseline,
 				...(deps.handoverRoots === undefined ? {} : { handoverRoots: deps.handoverRoots() }),
 			});
+			if (watch.target.kind === "time") return { id: watch.id, target: { kind: "time", at: localTime(watch.target.at) } };
 			return { id: watch.id, target: watch.target, baseline: watch.baseline };
 		},
 	});

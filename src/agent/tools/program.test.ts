@@ -1,3 +1,4 @@
+import { localTime } from "../../local-time.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -438,7 +439,7 @@ describe("program tool", () => {
 			last_scheduled_execution: {
 				status: "turn_completed",
 				task_outcome: "unconfirmed",
-				scheduled_for: now.toISOString(),
+				scheduled_for: localTime(now.toISOString()),
 			},
 		});
 		expect(listed.proposals.map((p) => p.id)).toEqual([staged.proposal.id]);

@@ -60,6 +60,7 @@ describe("home screen", () => {
 	let listVersion: number;
 	let listGets: number;
 	let tokenDead: boolean;
+	let listDown = false;
 	let messageGets: string[];
 	let posts: string[];
 	let botRequests: unknown[];
@@ -111,6 +112,7 @@ describe("home screen", () => {
 		if (feed !== null) return feed;
 		if (path === "/api/app/conversations") {
 			listGets++;
+			if (listDown && listGets > 1) return Response.json({ error: "database busy" }, { status: 500 });
 			if (tokenDead) return Response.json({ error: "unauthorized" }, { status: 401 });
 			return Response.json(
 				{ conversations, rolling: { chain }, bots } satisfies AppConversationList,
@@ -218,6 +220,7 @@ describe("home screen", () => {
 		listVersion = 1;
 		listGets = 0;
 		tokenDead = false;
+		listDown = false;
 		messageGets = [];
 		posts = [];
 		botRequests = [];
@@ -541,6 +544,45 @@ describe("home screen", () => {
 		expect(editor()).toBe("Warehouse draft");
 		expect(loadComposerDraft("bot-chat:bot-1")).toEqual(textDraft("Workshop draft"));
 		expect(loadComposerDraft("bot-chat:bot-2")).toEqual(textDraft("Warehouse draft"));
+	});
+
+	test("a bot chat's message box names the bot", async () => {
+		conversations = [conv("workshop"), conv("side"), conv("plain")];
+		bots = [workshopBot({ sideConversationIds: ["app/side"] })];
+		const placeholder = () => container.querySelector(".box-placeholder")?.textContent;
+		await open("/app/c/workshop");
+		expect(placeholder()).toBe("Message Workshop");
+		await goTo("/app/c/side");
+		expect(placeholder()).toBe("Message Workshop");
+		await goTo("/app/c/plain");
+		expect(placeholder()).toBe("Message goblin");
+	});
+
+	test("a new side chat's header says what it is", async () => {
+		conversations = [conv("workshop")];
+		bots = [workshopBot()];
+		const title = () => container.querySelector("main > header .header-title")?.textContent;
+		await open("/app/c/workshop");
+		await click('.rail-body [aria-label="New side chat"]');
+		expect(title()).toBe("New side chat");
+		await goTo("/app/b/bot-1/new");
+		expect(title()).toBe("New side chat with Workshop");
+	});
+
+	test("an archive that did not load says so and offers Try again", async () => {
+		conversations = [conv("shelved", { archivedAt: "2026-11-01T00:00:00Z" })];
+		listDown = true;
+		win.history.replaceState(LIST_ENTRY, "", "/app/archive");
+		root = createRoot(container);
+		await act(async () => root?.render(<App />));
+		await waitFor(() => container.querySelector("main .load-failed") !== null, "the archive failure");
+		const page = () => container.querySelector("main .ops")?.textContent ?? "";
+		expect(page()).toContain("Couldn't load the archive.");
+		expect(page()).not.toContain("Nothing archived");
+		listDown = false;
+		await click("main .ops .load-failed button");
+		await waitFor(() => container.querySelector("main .archive-table .dt-row") !== null, "the archived chat");
+		expect(page()).not.toContain("Couldn't load");
 	});
 
 	test("the open bot side chat and its descendants keep their row beyond the first page", async () => {
@@ -990,5 +1032,49 @@ describe("home screen", () => {
 		await quiet();
 		expect(win.location.pathname).toBe("/app/");
 		expect(container.querySelector(".chatlist-screen")).not.toBeNull();
+	});
+
+	test("the token screen says a token was rejected only when goblin rejected it", async () => {
+		let answer: () => Response = () => Response.json({ error: "unauthorized" }, { status: 401 });
+		globalThis.fetch = (async () => answer()) as unknown as typeof fetch;
+		win.history.replaceState(LIST_ENTRY, "", "/app/");
+		root = createRoot(container);
+		await act(async () => root?.render(<App />));
+		await waitFor(() => container.querySelector(".gate input") !== null, "the token box");
+		const input = container.querySelector<HTMLInputElement>(".gate input")!;
+		await act(async () => {
+			input.focus();
+			Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!.call(input, "a-token");
+			input.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+			input.dispatchEvent(new win.KeyboardEvent("keyup", { bubbles: true, key: "n" }) as unknown as Event);
+		});
+		const said = async () => {
+			await act(async () => {
+				container.querySelector("form")!.dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event);
+			});
+			await quiet();
+			return container.querySelector('.gate [role="alert"]')?.textContent;
+		};
+		expect(await said()).toBe("That token wasn't accepted.");
+		answer = () => { throw new TypeError("Failed to fetch"); };
+		expect(await said()).toBe("Couldn't reach goblin, so the token wasn't checked. Check the connection, then try again.");
+		answer = () => Response.json({ error: "boom" }, { status: 500 });
+		expect(await said()).toBe("Goblin answered 500, so the token wasn't checked. Check goblin's log.");
+	});
+
+	test("an unanswered first load offers a retry, not only a token box", async () => {
+		const answer = globalThis.fetch;
+		globalThis.fetch = (async () => {
+			throw new TypeError("Failed to fetch");
+		}) as unknown as typeof fetch;
+		win.history.replaceState(LIST_ENTRY, "", "/app/");
+		root = createRoot(container);
+		await act(async () => root?.render(<App />));
+		const retry = () => [...container.querySelectorAll("button")].find((b) => b.textContent === "Try again");
+		await waitFor(() => retry() !== undefined, "the retry button");
+		expect(container.querySelector('[role="alert"]')?.textContent).toContain("Can't reach goblin");
+		globalThis.fetch = answer;
+		await act(async () => retry()?.click());
+		await waitFor(() => container.querySelector(".rail-body, .chatlist-screen") !== null, "the app");
 	});
 });

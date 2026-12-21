@@ -12,6 +12,7 @@ import type {
 	ProviderPreset,
 } from "../../src/http/operator-wire.ts";
 import { ApiError, storeSecret } from "./api.ts";
+import { describe } from "./opsShared.tsx";
 import type {
 	ChainEntry,
 	DelegationDraft,
@@ -422,7 +423,7 @@ function KeyPaste({
 			setOpen(false);
 			onStored(res.name);
 		} catch (e) {
-			setErr(e instanceof ApiError ? e.message : "Couldn't reach goblin — check the tailnet.");
+			setErr(describe(e));
 		} finally {
 			setBusy(false);
 		}

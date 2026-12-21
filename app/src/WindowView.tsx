@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getContext, getWindow } from "./api.ts";
 import { Markdown } from "./markdown.tsx";
-import { bytes, describe, ts } from "./opsShared.tsx";
+import { bytes, describe, LoadFailed, ts } from "./opsShared.tsx";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { TrajectoryChart } from "./TrajectoryChart.tsx";
 import { buildTrajectory } from "./trajectory.ts";
@@ -286,9 +286,11 @@ function Breakdown({
 	);
 }
 
-function nextTurnNote(ctx: AppContextView | null, stale: boolean): string | null {
+function nextTurnNote(ctx: AppContextView | null, stale: boolean, ctxErr: string | null): string | null {
 	if (stale) return "The model changed since this capture: the next turn rebuilds the window.";
-	if (ctx === null || ctx.input === null || ctx.limit === null || ctx.limit <= 0) {
+	if (ctxErr !== null) return `Couldn't read the token count: ${ctxErr}. Press Refresh to try again.`;
+	if (ctx === null) return null;
+	if (ctx.input === null || ctx.limit === null || ctx.limit <= 0) {
 		return "No token count for this window: the provider reported no usage, so the fill and the room before compaction are unknown.";
 	}
 	const model =
@@ -304,16 +306,18 @@ function nextTurnNote(ctx: AppContextView | null, stale: boolean): string | null
 function WindowSummary({
 	view,
 	ctx,
+	ctxErr,
 	stale,
 }: {
 	view: AppWindowView;
 	ctx: AppContextView | null;
+	ctxErr: string | null;
 	stale: boolean;
 }) {
 	const used = ctx?.input ?? null;
 	const limit = ctx?.limit ?? null;
 	const pct = ctx?.pct ?? null;
-	const note = nextTurnNote(ctx, stale);
+	const note = nextTurnNote(ctx, stale, ctxErr);
 	const nearing = pct !== null && pct >= 100;
 	return (
 		<section className="win-summary">
@@ -417,20 +421,25 @@ export function WindowView({
 	const [tab, setTab] = useState<"window" | "trajectory">("window");
 	const [query, setQuery] = useState("");
 	const [ctx, setCtx] = useState<AppContextView | null>(null);
+	const [ctxErr, setCtxErr] = useState<string | null>(null);
 	const seq = useRef(0);
 	const opened = useRef(false);
 
 	const load = useCallback(() => {
 		const n = ++seq.current;
 		setErr(null);
+		setCtxErr(null);
 		// Tokens and the limit come from the gauge's read; without it the
 		// page still shows the capture in characters.
 		getContext(token, conversationId).then(
 			(c) => {
 				if (n === seq.current) setCtx(c);
 			},
-			() => {
-				if (n === seq.current) setCtx(null);
+			(e: unknown) => {
+				if (n !== seq.current) return;
+				console.error("context read failed", e);
+				setCtx(null);
+				setCtxErr(describe(e));
 			},
 		);
 		getWindow(token, conversationId).then(
@@ -462,13 +471,11 @@ export function WindowView({
 		[view],
 	);
 
-	if (err !== null) {
+	if (err !== null && view === null) {
 		return (
 			<div className="ops">
 				<h2 className="ops-h2">Context window</h2>
-				<p className="error" role="alert">
-					{err}
-				</p>
+				<LoadFailed what="the context window" reason={err} onRetry={load} />
 				<div className="ops-back">
 					<button type="button" className="ghost" onClick={onBack}>
 						‹ Back to {title ?? "the conversation"}
@@ -513,6 +520,7 @@ export function WindowView({
 					Refresh
 				</button>
 			</div>
+			{err !== null && <LoadFailed what="the context window" reason={err} onRetry={load} />}
 			<p className="lead">
 				{view.capturedAt === null ? (
 					view.calls.length === 0 ? (
@@ -534,7 +542,7 @@ export function WindowView({
 				)}
 			</p>
 
-			{view.capturedAt !== null && <WindowSummary view={view} ctx={ctx} stale={stale} />}
+			{view.capturedAt !== null && <WindowSummary view={view} ctx={ctx} ctxErr={ctxErr} stale={stale} />}
 			{(view.capturedAt !== null || view.calls.length > 0) && (
 				<Tabs
 					value={tab}

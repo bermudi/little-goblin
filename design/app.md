@@ -27,6 +27,9 @@ conversation by hand (2026-11-26, #957): the app has no `/new` command.
 steps once showed 223k tokens in a 37k window. Only the last call measures
 occupancy; itemized shares are estimates. Show the last settled measure
 rather than flashing an empty state while the next call is in progress.
+A failed read says it failed, with the server's reason, and offers a
+retry; kept figures are marked as possibly out of date (#236). Only a
+successful read with no usage is blamed on the provider.
 The denominator is goblin's compaction limit, not the model's window
 (2026-11-21): a 1.1M model compacts at 272k, so 100% means "the next
 fold" ([triggers](compaction.md#triggers)). The model's per-step context
@@ -86,6 +89,11 @@ most 3 seconds between tries, and tries at once when the browser reports
 that it is online; the old 10 second limit left a finished reply
 "Working". A resumed stream replays the turn from its start, so the replay
 replaces the partial reply.
+
+**A failed history re-read** (#277) retries by itself, after 1 second and
+then at growing gaps up to 30 seconds. One failure that the retry fixes
+shows nothing. If the retry fails too, the chat says it may be out of date
+and offers "Try again". The next successful read clears the line.
 
 **Sent files (ruling 2026-11-21, #866).** Files sent by `send_file`,
 `generate_image`, and `speak` are openable immediately below the collapsed
@@ -431,6 +439,10 @@ first line reaches the top of the transcript, then holds there; the
 rest arrives below, and a "↓" button jumps to the end. Scrolling to the
 end by hand follows the tail again; any upward scroll lets go.
 
+A queued follow-up is held the same way when its message reaches the
+transcript, unless the operator has scrolled up (#855). A steer joins the
+running turn and keeps following the tail.
+
 The follow mode changes only on the operator's input, a mechanism
 borrowed from t3code's chat scroll: wheel, touch and page keys release it
 at once, and any upward scroll the app did not make is the backstop
@@ -685,6 +697,11 @@ Changes apply at the next admitted turn, not the next model step — no epoch
 bump, abort, or interrupted answer. Running turns keep their captured
 settings, queued successors use the latest, manual compaction resolves at
 its lane job; a model change legitimately makes the next turn's cache cold.
+
+An open composer follows a change made elsewhere (#1115): the live chat
+list carries each chat's stored model and thinking level, and the composer
+re-reads its config when they change. It waits while the operator's own
+change is saving.
 
 **Switch feedback rides the wire, not just the log (ruling 2026-11-13, #529).**
 The config PATCH response adds `appliesFrom: "next-turn"` whenever a turn is
@@ -1191,7 +1208,11 @@ feed and one copy of each list. It starts after the auth gate passes.
   changed since its last read began and is not the version it holds. While
   the feed is down, opening a page re-reads that page's lists. A failed read
   keeps the old data, shows the error above it, and tries again every 10 s
-  while the page is visible.
+  while the page is visible. A page whose own load failed says what did not
+  load and offers **Try again**.
+- **Words and dates.** Buttons use sentence case ("Try again", "Fetch file").
+  A date with a time reads like "Nov 7, 04:04 PM" (`ts` in `opsShared.tsx`);
+  the user's locale picks the clock.
 - **Own actions do not wait for the feed.** After an action the client
   re-reads the lists the action changed, so it works with the feed down.
   Only an own action clears a row error; a background re-read does not.

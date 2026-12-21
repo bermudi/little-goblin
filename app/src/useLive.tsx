@@ -46,7 +46,7 @@ export function useLiveVersion(topic: Topic): string | null {
 	return useSyncExternalStore(store.subscribe, snap, snap);
 }
 
-const noSubscribe = () => () => {};
+export const noSubscribe = () => () => {};
 
 export function useLiveVersionIfLive(topic: Topic): string | null {
 	const store = useLiveStoreOrNull();

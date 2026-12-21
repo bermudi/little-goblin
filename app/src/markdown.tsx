@@ -248,7 +248,7 @@ function CodeBlock({
 						) : failed ? (
 							<>
 								<X key="no" size={13} strokeWidth={2} aria-hidden />
-								<span className="codeblock-copy-err">copy failed</span>
+								<span className="codeblock-copy-err">Copy failed</span>
 							</>
 						) : (
 							<Copy key="cp" size={13} strokeWidth={1.75} aria-hidden />

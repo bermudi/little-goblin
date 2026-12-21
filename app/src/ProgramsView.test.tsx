@@ -16,6 +16,7 @@ import {
 	runSummary,
 	triggerWords,
 } from "./ProgramsView.tsx";
+import { LiveStore } from "./live.ts";
 import { withLive } from "./testkit.ts";
 
 const NOW = Date.parse("2026-11-07T12:00:00Z");
@@ -590,4 +591,72 @@ test("the editor switches an app program's run mode and hides the choice for Tel
 	expect(dmEditor).not.toBeNull();
 	expect(dmEditor?.textContent).not.toContain("Runs in");
 	expect(dmEditor?.querySelector('[data-slot="segmented-control"]')).toBeNull();
+});
+
+test("a program and its proposal name the chat instead of showing its ID", async () => {
+	fakeServer(
+		[program({ id: 1, name: "Morning briefing", target: "app/boiler" })],
+		{
+			programs: [{
+				id: 7, kind: "create", target: "app/boiler", targetId: null, state: "pending", changes: null,
+				candidate: {
+					name: "Price watch", charter: "Watch the price.", cron: "0 9 * * *",
+					maxLatenessMinutes: null, hook: false, mailFilter: null, runMode: "fresh",
+				},
+				createdAt: "2026-11-07T10:00:00Z", decidedAt: null, decidedBy: null, activatedId: null,
+			}],
+			bots: [], mail: [], actions: [], serverTimeZone: "UTC",
+		},
+		"UTC",
+	);
+	const served = globalThis.fetch;
+	const chat = { id: "app/boiler", title: "Boiler service", preview: "", busy: false };
+	globalThis.fetch = Object.assign(
+		async (input: string | URL | Request, init?: RequestInit) =>
+			String(input).endsWith("/api/app/conversations")
+				? Response.json({ conversations: [chat], rolling: { chain: [] }, bots: [] })
+				: served(input, init),
+		{ preconnect: realFetch.preconnect },
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<ProgramsView token={null} now={NOW} />)));
+	for (let i = 0; i < 100 && !container.textContent?.includes("Chat: Boiler service"); i++)
+		await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+	expect(container.textContent).toContain("Chat: Boiler service");
+	await act(async () => (container.querySelector(".dtable .dt-row") as HTMLElement).click());
+	expect(container.querySelector(".prog-facts")?.textContent).toContain("chatBoiler service");
+	expect(container.textContent).not.toContain("app/boiler");
+});
+
+test("a failed load offers Try again, and a failed refresh keeps the table", async () => {
+	fakeServer([program({ id: 1 })], { programs: [], bots: [], mail: [], actions: [], serverTimeZone: "UTC" }, "UTC");
+	const served = globalThis.fetch;
+	let down = true;
+	globalThis.fetch = Object.assign(
+		async (input: string | URL | Request, init?: RequestInit) =>
+			down && String(input).endsWith("/api/app/programs")
+				? Response.json({ error: "database busy" }, { status: 500 })
+				: served(input, init),
+		{ preconnect: realFetch.preconnect },
+	);
+	const retry = async () => {
+		const button = [...container.querySelectorAll("button")].find((b) => b.textContent === "Try again");
+		expect(button).toBeDefined();
+		await act(async () => (button as HTMLElement).click());
+		for (let i = 0; i < 5; i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 5)));
+	};
+	const store = new LiveStore(null);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<ProgramsView token={null} now={NOW} />, store)));
+	for (let i = 0; i < 100 && !container.textContent?.includes("Couldn't load programs."); i++)
+		await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+	expect(container.textContent).toContain("Couldn't load programs.");
+	down = false;
+	await retry();
+	expect(container.querySelector(".dtable .dt-row")).not.toBeNull();
+	expect(container.textContent).not.toContain("Couldn't load programs.");
+	down = true;
+	await act(async () => store.refresh("programs"));
+	expect(container.textContent).toContain("Couldn't load programs.");
+	expect(container.querySelector(".dtable .dt-row")).not.toBeNull();
 });

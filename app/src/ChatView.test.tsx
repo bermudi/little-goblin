@@ -1762,6 +1762,83 @@ describe("ChatView reload window (issue #79)", () => {
     expect(historyFetches).toBe(2);
     expect(reconnects).toBe(1);
   });
+  test("a failed re-read retries quietly, then says the chat may be out of date until a read works", async () => {
+    let failures = 0;
+    let historyFetches = 0;
+    let stored: UIMessage[] = [userMsg("u1", "run the thing")];
+    let answerIdle!: () => void;
+    const idle = new Promise<Response>((res) => {
+      answerIdle = () => res(new Response(null, { status: 204 }));
+    });
+    globalThis.fetch = ((input: RequestInfo | URL) => {
+      const url =
+        typeof input === "string"
+          ? input
+          : input instanceof URL
+            ? input.href
+            : input.url;
+      if (url === "/api/app/conversations/chat-01/messages") {
+        historyFetches++;
+        if (failures > 0) {
+          failures--;
+          return Promise.resolve(jsonResponse({ error: "down" }, 500));
+        }
+        return Promise.resolve(jsonResponse({ messages: stored, ratings: [], rateableMessageIds: [] }));
+      }
+      if (url === "/api/app/conversations/chat-01/stream") return idle;
+      if (url === "/api/app/conversations/chat-01/events")
+        return Promise.resolve(
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start: (controller) =>
+                controller.enqueue(new TextEncoder().encode('data: {"type":"state","live":false}\n\n')),
+            }),
+          ),
+        );
+      return Promise.resolve(
+        jsonResponse({ model: "prov/model", thinking: "off", favorites: [], catalog: [], thinkingLevels: ["off"] }),
+      );
+    }) as typeof fetch;
+    const note = () => dom.container.querySelector(".chat-behind");
+    const waitUntil = async (done: () => boolean) => {
+      for (let i = 0; i < 400 && !done(); i++)
+        await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+      expect(done()).toBe(true);
+    };
+
+    dom.root = createRoot(dom.container);
+    act(() => {
+      dom.root?.render(
+        <ChatView token={null} conversationId="app/chat-01" title={null} seed={null} onSeeded={() => {}} />,
+      );
+    });
+    await act(async () => {});
+    stored = [stored[0]!, assistantMsg("a1", "COMPLETED ANSWER")];
+    failures = 2;
+    await act(async () => {
+      answerIdle();
+      await idle;
+    });
+    await act(async () => {});
+    expect(historyFetches).toBe(2);
+    expect(note()).toBeNull();
+
+    await waitUntil(() => note() !== null);
+    expect(note()?.textContent).toContain("This chat may be out of date.");
+    expect(dom.container.textContent).not.toContain("COMPLETED ANSWER");
+    await act(async () => note()?.querySelector("button")?.click());
+    await waitUntil(() => dom.container.textContent?.includes("COMPLETED ANSWER") === true);
+    expect(note()).toBeNull();
+
+    failures = 1;
+    const before = historyFetches;
+    await act(async () => {
+      dom.win.document.dispatchEvent(new dom.win.Event("visibilitychange"));
+    });
+    await waitUntil(() => historyFetches >= before + 2);
+    expect(note()).toBeNull();
+  }, 15_000);
+
   test("resuming a live reply keeps historical unclosed note cards actionable", async () => {
     const stored: UIMessage[] = [
       userMsg("u1", "first note"),
@@ -2716,6 +2793,104 @@ describe("ChatView mid-turn steer", () => {
     }
     expect(chatPosts[1]?.whenBusy).toBe("followUp");
     expect(chatPosts[1]?.message?.parts).toEqual([{ type: "text", text: "queue this" }]);
+  });
+
+  test("a queued message's long reply holds its start in view (#855)", async () => {
+    const proto = dom.win.HTMLElement.prototype;
+    const names = ["scrollHeight", "clientHeight", "scrollTop", "getBoundingClientRect"] as const;
+    const real = names.map((name) => [name, Object.getOwnPropertyDescriptor(proto, name)] as const);
+    const layout = { top: 0 };
+    const height = () => dom.container.textContent?.includes("long answer") ? 3000 : 600;
+    type Box = { classList: DOMTokenList; textContent: string | null };
+    Object.defineProperties(proto, {
+      scrollHeight: { configurable: true, get: height },
+      clientHeight: { configurable: true, get: () => 400 },
+      scrollTop: {
+        configurable: true,
+        get: () => layout.top,
+        set: (top: number) => { layout.top = Math.max(0, Math.min(top, height() - 400)); },
+      },
+      getBoundingClientRect: {
+        configurable: true,
+        value(this: Box) {
+          return { top: this.textContent?.includes("long answer") && this.classList.contains("msg") ? 900 - layout.top : 0 };
+        },
+      },
+    });
+    const encoder = new TextEncoder();
+    const until = async (condition: () => boolean) => {
+      for (let i = 0; i < 100 && !condition(); i++)
+        await act(async () => new Promise((resolve) => setTimeout(resolve, 15)));
+      expect(condition()).toBe(true);
+    };
+    let send: (event: string) => void = () => {};
+    const eventsStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"type":"state","live":true,"elapsedMs":0}\n\n'));
+        send = (event) => controller.enqueue(encoder.encode(`data: ${event}\n\n`));
+      },
+    });
+    let history = [userMsg("u1", "run the thing")];
+    let queued: UIMessage | undefined;
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages"))
+          return jsonResponse({ messages: history, ratings: [], rateableMessageIds: [] });
+        if (url.endsWith("/events"))
+          return new Response(eventsStream, { headers: { "content-type": "text/event-stream" } });
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url.endsWith("/pending")) return jsonResponse({ items: [] });
+        if (url === "/api/app/chat") {
+          queued = (JSON.parse(String(init?.body)) as { message: UIMessage }).message;
+          return jsonResponse({ submitted: true, pendingId: "pending-1" }, 202);
+        }
+        return jsonResponse({
+          model: "prov/model", thinking: "off", favorites: [], catalog: [], thinkingLevels: ["off"],
+        });
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    try {
+      dom.root = createRoot(dom.container);
+      await act(async () =>
+        dom.root?.render(
+          <ChatView token={null} conversationId="app/chat-01" title={null} seed={null} onSeeded={() => {}} />,
+        ),
+      );
+      await until(() => dom.container.querySelector(".stop-btn") !== null);
+      const box = () => boxView(dom.container.querySelector(".message-box-wrap")!)!;
+      await act(async () => {
+        box().focus();
+        box().dispatch(box().state.tr.insertText("queue this"));
+      });
+      await act(async () => {
+        box().dom.dispatchEvent(
+          new dom.win.KeyboardEvent("keydown", {
+            bubbles: true, cancelable: true, key: "Enter", altKey: true,
+          }) as unknown as Event,
+        );
+      });
+      await until(() => queued !== undefined);
+      history = [
+        ...history,
+        { id: "a1", role: "assistant", parts: [{ type: "text", text: "done" }] },
+        queued!,
+        { id: "a2", role: "assistant", parts: [{ type: "text", text: "long answer" }] },
+      ];
+      await act(async () => {
+        send('{"type":"turn-end"}');
+        send('{"type":"turn-start","elapsedMs":0}');
+      });
+      await until(() => dom.container.textContent?.includes("long answer") === true);
+      expect(layout.top).toBe(876);
+    } finally {
+      for (const [name, descriptor] of real) {
+        if (descriptor === undefined) Reflect.deleteProperty(proto, name);
+        else Object.defineProperty(proto, name, descriptor);
+      }
+    }
   });
 
   test("pending input can be edited back into the composer or removed", async () => {
@@ -4117,6 +4292,7 @@ describe("ChatView seed send (issue #412)", () => {
           return jsonResponse({ messages: server.stored, ratings: [], rateableMessageIds: [] });
         }
         if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url.endsWith("/pending")) return jsonResponse({ items: [] });
         if (url === "/api/app/chat") {
           server.posts++;
           await answer;
@@ -4328,7 +4504,7 @@ describe("ChatView edit and branch", () => {
     )!;
     await setText(ta, text);
     const save = [...dom.container.querySelectorAll("button")].find((b) =>
-      b.textContent?.includes("save & resend"),
+      b.textContent?.includes("Save and resend"),
     )!;
     await act(async () => {
       save.dispatchEvent(
@@ -4705,7 +4881,7 @@ describe("ChatView edit and branch", () => {
     const editBtn = dom.container.querySelector<HTMLButtonElement>(
       'button[aria-label="Edit message"]',
     )!;
-    expect(editBtn.textContent).toBe("edit");
+    expect(editBtn.textContent).toBe("Edit");
     await act(async () => {
       editBtn.dispatchEvent(
         new dom.win.Event("click", { bubbles: true }) as unknown as Event,
@@ -4717,7 +4893,7 @@ describe("ChatView edit and branch", () => {
     expect(ta.textContent).toBe("hello");
     await setText(ta, "hello, edited");
     const save = [...dom.container.querySelectorAll("button")].find((b) =>
-      b.textContent?.includes("save & resend"),
+      b.textContent?.includes("Save and resend"),
     )!;
     await act(async () => {
       save.dispatchEvent(
@@ -5298,7 +5474,7 @@ describe("ChatView edit and branch", () => {
     )!;
     await setText(ta, "only message, edited");
     const save = [...dom.container.querySelectorAll("button")].find((b) =>
-      b.textContent?.includes("save & resend"),
+      b.textContent?.includes("Save and resend"),
     )!;
     await act(async () => {
       save.dispatchEvent(
@@ -5533,6 +5709,7 @@ describe("ChatView paged history", () => {
         });
       }
       if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+      if (url.endsWith("/pending")) return jsonResponse({ items: [] });
       return jsonResponse(configFallback());
     }) as typeof fetch;
 
@@ -7960,5 +8137,81 @@ describe("wire parsers reject bad shapes", () => {
   test("a dequeue body whose message parts are not parts throws", () => {
     expect(() => parseDequeueParts({ message: { ...validMessage, parts: "nope" } })).toThrow("bad dequeue response");
     expect(() => parseDequeueParts({ message: { ...validMessage, parts: [{ text: "no type" }] } })).toThrow("bad dequeue response");
+  });
+});
+
+describe("a chat that is still loading", () => {
+  const dom = mountDom();
+
+  const historyFetch = (state: { down: boolean; pendingDown?: boolean }) =>
+    Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages")) {
+          if (state.down)
+            return new Response(JSON.stringify({ error: "database busy" }), { status: 500, headers: { "content-type": "application/json" } });
+          return new Response(JSON.stringify({ messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: "hello there" }] }], ratings: [], rateableMessageIds: [] }), { headers: { "content-type": "application/json" } });
+        }
+        if (url.endsWith("/pending")) {
+          if (state.pendingDown) return new Response("{}", { status: 500 });
+          return new Response(JSON.stringify({ items: [] }), { headers: { "content-type": "application/json" } });
+        }
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        return new Response(JSON.stringify({ model: "prov/model", thinking: "off", favorites: [], catalog: [], thinkingLevels: ["off"] }), { headers: { "content-type": "application/json" } });
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+  const mountSlow = async () => {
+    dom.root = createRoot(dom.container);
+    await act(async () => {
+      dom.root?.render(
+        <ChatView token={null} conversationId="app/retry-01" title={null} seed={null} onSeeded={() => {}} />,
+      );
+    });
+  };
+  const tryAgain = () =>
+    [...dom.container.querySelectorAll("button")].find((b) => b.textContent === "Try again");
+
+  test("a history that fails to load says so and Try again loads it", async () => {
+    const state = { down: true };
+    globalThis.fetch = historyFetch(state);
+    await mountSlow();
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(dom.container.textContent).toContain("Couldn't load this chat.");
+    state.down = false;
+    await act(async () => tryAgain()!.click());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(dom.container.textContent).toContain("hello there");
+    expect(dom.container.textContent).not.toContain("Couldn't load this chat.");
+  });
+
+  test("a queued-messages read that fails offers Try again", async () => {
+    const state = { down: false, pendingDown: true };
+    globalThis.fetch = historyFetch(state);
+    await mountSlow();
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(dom.container.textContent).toContain("Couldn't load your queued messages.");
+    state.pendingDown = false;
+    await act(async () => tryAgain()!.click());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(dom.container.textContent).not.toContain("Couldn't load your queued messages.");
+  });
+
+  test("shows message shapes only when the history takes a while", async () => {
+    globalThis.fetch = Object.assign(
+      async () => new Promise<Response>(() => {}),
+      { preconnect: dom.realFetch.preconnect },
+    );
+    dom.root = createRoot(dom.container);
+    await act(async () => {
+      dom.root?.render(
+        <ChatView token={null} conversationId="app/slow-01" title={null} seed={null} onSeeded={() => {}} />,
+      );
+    });
+    expect(dom.container.querySelector(".chat-loading-shape")).toBeNull();
+    expect(dom.container.textContent).toBe("");
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 260)));
+    expect(dom.container.querySelector(".chat-loading-shape")).not.toBeNull();
+    expect(dom.container.querySelector('[role="status"]')?.textContent).toBe("Loading chat");
   });
 });

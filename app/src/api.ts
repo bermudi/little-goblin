@@ -277,7 +277,7 @@ async function rawRequest(
 	}).catch((err: unknown) => {
 		if (init?.signal?.aborted === true) throw err;
 		const why = err instanceof Error ? ` (${err.message})` : "";
-		throw new ApiError(0, `can't reach goblin — offline or connection dropped${why}`);
+		throw new ApiError(0, `Can't reach goblin — offline or connection dropped${why}`);
 	});
 }
 
@@ -817,12 +817,9 @@ export async function restoreNoteVersion(
 	rev: number,
 	expectedRev: number,
 ): Promise<AppNote> {
-	const res = await fetch(`/api/app/notes/${encodeURIComponent(id)}/versions/${rev}/restore`, {
+	const res = await rawRequest(token, `/api/app/notes/${encodeURIComponent(id)}/versions/${rev}/restore`, {
 		method: "POST",
-		headers: {
-			...(token === null ? {} : { authorization: `Bearer ${token}` }),
-			"if-match": `"${expectedRev}"`,
-		},
+		headers: { "if-match": `"${expectedRev}"` },
 	});
 	return (await decodeNoteMutation(res)).data;
 }
@@ -1403,17 +1400,16 @@ export function tailLog(
 // Attachments are bytes, not JSON — same door rewrite and auth headers
 // as requestMeta, but a blob body. Only the PWA's Files view calls it.
 export async function fetchAttachment(token: string | null, name: string): Promise<Blob> {
-	const telegram = telegramDoor();
-	const tail = telegram
-		? `/api/attachments/file?name=${encodeURIComponent(name)}`
-		: `/api/app/attachments/file?name=${encodeURIComponent(name)}`;
-	const res = await fetch(tail, {
-		headers: telegram
-			? { "x-init-data": window.Telegram?.WebApp.initData ?? "" }
-			: token === null
-				? {}
-				: { authorization: `Bearer ${token}` },
-	});
-	if (!res.ok) throw new ApiError(res.status, `http ${res.status}`);
+	const res = await rawRequest(token, `/api/app/attachments/file?name=${encodeURIComponent(name)}`);
+	if (!res.ok) {
+		let detail = `http ${res.status}`;
+		try {
+			const raw: unknown = await res.json();
+			detail = errorDetail(raw, detail);
+		} catch (err) {
+			console.warn("attachment error body was not json", err);
+		}
+		throw new ApiError(res.status, detail);
+	}
 	return res.blob();
 }

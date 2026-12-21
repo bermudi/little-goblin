@@ -210,6 +210,39 @@ export async function replyFromWire(chunks: readonly MessageChunk[]): Promise<Me
 	}
 }
 
+export function appendUnrecordedFailure(
+	store: ConversationStore,
+	convId: string,
+	anchorSeq: number,
+	failure: string,
+): void {
+	try {
+		const answered = store.historyDetail(convId).some(
+			(entry) =>
+				entry.seq > anchorSeq &&
+				(entry.message.role === "assistant" ||
+					(typeof entry.message.metadata === "object" &&
+						entry.message.metadata !== null &&
+						"unlanded" in entry.message.metadata)),
+		);
+		if (answered) return;
+		const event = unlandedProgressEvent(
+			`The previous turn did not finish: ${failure}\nNothing else was recorded. Check current state before repeating any action with side effects.`,
+			{ kind: "failed", failure, runId: "", reply: null },
+		);
+		store.append(convId, [event], { anchorSeq });
+		log.info("turn failure recorded without a run record", {
+			conversation: convId,
+			anchorSeq,
+			eventId: event.id,
+		});
+	} catch (err) {
+		log.error("turn failure could not be recorded — outcome still delivered", err, {
+			conversation: convId,
+		});
+	}
+}
+
 export function appendInterruptedProgress(
 	store: ConversationStore,
 	run: TurnRun,

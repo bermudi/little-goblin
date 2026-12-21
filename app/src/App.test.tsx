@@ -1845,7 +1845,7 @@ describe("browser back/forward and the unsaved settings editor", () => {
 				(b) => b.textContent === name,
 			);
 		const retry = () =>
-			[...container.querySelectorAll(".savebar button")].find((b) => b.textContent === "retry");
+			[...container.querySelectorAll(".savebar button")].find((b) => b.textContent === "Retry");
 		await click(level("debug"));
 		await waitFor(() => savedBodies.length > 0, "the edit to post");
 		await waitFor(
@@ -5460,6 +5460,27 @@ describe("app notes and chat navigation", () => {
 		});
 	}
 
+	test("a refused start says why instead of blaming the tailnet", async () => {
+		failCreate = true;
+		await mount();
+		await openNewChat();
+		await sendComposer("hi");
+		expect(startAlert()).toContain("Couldn't start a conversation: mint down");
+		expect(startAlert()).not.toContain("tailnet");
+	});
+
+	test("a rejected first Rolling message says why", async () => {
+		const answer = globalThis.fetch;
+		globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
+			input === "/api/app/chat"
+				? Promise.resolve(jsonResponse({ error: "a public lookup takes no chat input" }, 409))
+				: answer(input, init)) as typeof fetch;
+		win.history.replaceState(null, "", "/app/rolling");
+		await mount();
+		await sendComposer("hi");
+		expect(container.textContent).toContain("Message rejected: a public lookup takes no chat input. Your draft is still here.");
+	});
+
 	test("a cleared start failure stays gone through index and operator pages, and reopening the source", async () => {
 		notes = [noteRow("Shopping")];
 		failCreate = true;
@@ -5804,8 +5825,49 @@ describe("a stale refresh failure does not clobber a newer refresh", () => {
 			),
 		);
 		await settle();
-		expect(container.textContent).not.toContain("Couldn't refresh the list.");
+		expect(container.textContent).not.toContain("Couldn't load the chat list.");
 		expect(container.textContent).toContain("kept chat");
+	});
+
+	test("a chat list that fails to refresh says so and Try again reloads it", async () => {
+		root = createRoot(container);
+		await act(async () => {
+			root?.render(<App />);
+		});
+		await settle();
+		await act(async () =>
+			gets[0]!.resolve(jsonResponse({ conversations: [], rolling: { chain: [] } })),
+		);
+		await settle();
+		await act(async () => {
+			const editor = boxView(container.querySelector("form.composer .message-box"));
+			editor?.dispatch(editor.state.tr.insertText("hi", 1));
+		});
+		await act(async () => {
+			container
+				.querySelector("form.composer")!
+				.dispatchEvent(
+					new win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event,
+				);
+		});
+		await settle();
+		await act(async () =>
+			gets[gets.length - 1]!.resolve(
+				new Response(JSON.stringify({ error: "boom" }), {
+					status: 500,
+					headers: { "content-type": "application/json" },
+				}),
+			),
+		);
+		await settle();
+		expect(container.textContent).toContain("Couldn't load the chat list.");
+		const before = gets.length;
+		const tryAgain = [...container.querySelectorAll(".load-failed button")].find(
+			(b) => b.textContent === "Try again",
+		) as HTMLElement | undefined;
+		await act(async () => tryAgain?.click());
+		await settle();
+		expect(gets.length).toBeGreaterThan(before);
 	});
 });
 

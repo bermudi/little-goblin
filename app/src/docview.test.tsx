@@ -544,7 +544,7 @@ describe("doc viewer journey (happy-dom)", () => {
 			});
 			await settle();
 			const btn = dom.container.querySelector(".doc-head .doc-copy");
-			expect(btn?.textContent).toBe("copy");
+			expect(btn?.textContent).toBe("Copy");
 			await act(async () => {
 				click(dom, btn!);
 			});
@@ -660,7 +660,7 @@ describe("doc viewer journey (happy-dom)", () => {
 		await act(async () => {
 			click(dom, dom.container.querySelector(".doc-copy")!);
 		});
-		expect(dom.container.querySelector(".doc-copy")?.textContent).toBe("copy failed");
+		expect(dom.container.querySelector(".doc-copy")?.textContent).toBe("Copy failed");
 		expect(dom.container.querySelector(".doc-copy")?.getAttribute("aria-label")).toBe("Copy failed");
 		await act(async () => {
 			click(dom, dom.container.querySelector(".doc-copy")!);

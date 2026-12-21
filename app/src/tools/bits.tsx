@@ -73,7 +73,7 @@ export function CopyBtn({ text }: { text: string }) {
       aria-live="polite"
       onClick={() => copy(text)}
     >
-      {copied ? "✓" : failed ? "copy failed" : "copy"}
+      {copied ? "✓" : failed ? "Copy failed" : "Copy"}
     </button>
   );
 }

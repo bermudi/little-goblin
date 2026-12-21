@@ -9,7 +9,7 @@
 // the thread's whole memory footprint, its skill-generation records,
 // or both at once.
 import { useEffect, useRef, useState } from "react";
-import type { MemoryDocListItem, ThreadSkillItem } from "../../src/http/operator-wire.ts";
+import type { MemoryDocListItem, MemoryForgetThreadResponse, ThreadSkillItem } from "../../src/http/operator-wire.ts";
 import {
 	decideSkill,
 	forgetThreadMemories,
@@ -19,9 +19,15 @@ import {
 } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
 import { MemoryDocDetail, MemoryDocRow, relTime, useMemoryDocSheet } from "./memoryShared.tsx";
-import { describe } from "./opsShared.tsx";
+import { describe, LoadFailed } from "./opsShared.tsx";
+import { useSheet } from "./useSheet.ts";
 
 const PAGE = 20;
+
+function forgetFailure(r: MemoryForgetThreadResponse): string {
+	const reasons = [...new Set(r.failed.map((f) => f.error))];
+	return `Forgot ${r.forgotten}; ${r.failed.length} failed: ${reasons.join(" · ")}`;
+}
 
 function SkillRow({
 	skill,
@@ -68,10 +74,10 @@ function SkillRow({
 					    the labels name it so "discard" can't read as removing the
 					    installed copy. */}
 					<button type="button" className="pill" disabled={busy} onClick={() => decide("install")}>
-						{skill.state === "installed" ? "Install update" : "install"}
+						{skill.state === "installed" ? "Install update" : "Install"}
 					</button>
 					<button type="button" className="pill" disabled={busy} onClick={() => decide("discard")}>
-						{skill.state === "installed" ? "Discard update" : "discard"}
+						{skill.state === "installed" ? "Discard update" : "Discard"}
 					</button>
 				</span>
 			)}
@@ -91,6 +97,7 @@ export function ThreadSourcesSheet({
 	title: string | null;
 	onClose: () => void;
 }) {
+	useSheet(onClose);
 	const [skills, setSkills] = useState<ThreadSkillItem[] | null>(null);
 	const [skillsErr, setSkillsErr] = useState<string | null>(null);
 	const [items, setItems] = useState<MemoryDocListItem[]>([]);
@@ -178,7 +185,7 @@ export function ThreadSourcesSheet({
 				// what's left instead of failing the whole action.
 				loadDocs(0, false);
 				if (r.failed.length > 0)
-					setForgetErr(`Forgot ${r.forgotten}; ${r.failed.length} failed — try again for the rest`);
+					setForgetErr(forgetFailure(r));
 			},
 			(e: unknown) => {
 				setForgetting(null);
@@ -228,7 +235,7 @@ export function ThreadSourcesSheet({
 		void forgetThreadMemories(token, conversationId).then(
 			(r) => {
 				if (r.failed.length > 0)
-					setForgetErr(`Forgot ${r.forgotten}; ${r.failed.length} failed — try again for the rest`);
+					setForgetErr(forgetFailure(r));
 				// Skills still run after a partial memory refusal — the
 				// provenance half of the pair shouldn't strand behind it.
 				void forgetThreadSkills(token, conversationId).then(
@@ -257,7 +264,7 @@ export function ThreadSourcesSheet({
 			<div className="msheet thread-sources" role="dialog" aria-label="From this conversation">
 				<div className="msheet-head">
 					<h3>From this thread{title !== null ? ` — ${title}` : ""}</h3>
-					<button type="button" aria-label="Close" title="Close" onClick={onClose}>
+					<button type="button" aria-label="Close" title="Close" autoFocus onClick={onClose}>
 						×
 					</button>
 				</div>
@@ -279,7 +286,7 @@ export function ThreadSourcesSheet({
 					) : (
 						<>
 							<h4 className="ops-h2">Skills generated here</h4>
-							{skillsErr !== null && <p className="error">{skillsErr}</p>}
+							{skillsErr !== null && <LoadFailed what="the skills from this thread" reason={skillsErr} onRetry={() => loadSkills()} />}
 							{skills === null && skillsErr === null && <p className="empty">Loading…</p>}
 							{skills !== null && skills.length === 0 && (
 								<p className="empty">No skills generated from this conversation.</p>
@@ -298,7 +305,7 @@ export function ThreadSourcesSheet({
 							)}
 							<h4 className="ops-h2">Retained exchanges</h4>
 							{sheet.detailErr !== null && <p className="error">{sheet.detailErr}</p>}
-							{listErr !== null && <p className="error">{listErr}</p>}
+							{listErr !== null && <LoadFailed what="the retained exchanges" reason={listErr} onRetry={() => loadDocs(0, false)} />}
 							<div className="card">
 								{items.length === 0 && !listLoading && <p className="empty">Nothing retained.</p>}
 								{items.map((d) => (

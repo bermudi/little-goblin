@@ -159,8 +159,8 @@ describe("ThreadSourcesSheet", () => {
 		const installed = skillRows.find((r) => r.textContent?.includes("open-source-check"))!;
 		expect(installed.querySelector("button")).toBeNull();
 		expect([...proposed.querySelectorAll("button")].map((b) => b.textContent)).toEqual([
-			"install",
-			"discard",
+			"Install",
+			"Discard",
 		]);
 
 		// Exchanges: this conversation's documents. The row reads as a
@@ -223,7 +223,7 @@ describe("ThreadSourcesSheet", () => {
 			r.textContent?.includes("weather"),
 		);
 		const discard = [...proposed!.querySelectorAll("button")].find(
-			(b) => b.textContent === "discard",
+			(b) => b.textContent === "Discard",
 		);
 		await click(discard);
 		await flush();
@@ -308,6 +308,28 @@ describe("ThreadSourcesSheet", () => {
 		expect(text).toContain("Exchange 2");
 	});
 
+	test("a section that failed to load offers Try again", async () => {
+		let down = true;
+		globalThis.fetch = ((input: RequestInfo | URL) => {
+			const url = new URL(String(input), "https://x");
+			if (url.pathname === "/api/app/skills/from")
+				return Promise.resolve(down ? json({ error: "skill provenance unavailable" }, 503) : json({ items: [] }));
+			if (url.pathname === "/api/app/memory/documents")
+				return Promise.resolve(json({ items: [DOC], total: 1, limit: 20, offset: 0 }));
+			return Promise.resolve(json({ error: "unexpected" }, 500));
+		}) as typeof fetch;
+
+		mount();
+		await flush();
+		expect(container.textContent).toContain("Couldn't load the skills from this thread.");
+		down = false;
+		const retry = [...container.querySelectorAll("button")].find((b) => b.textContent === "Try again");
+		await act(async () => (retry as HTMLElement).click());
+		await flush();
+		expect(container.textContent).toContain("No skills generated from this conversation.");
+		expect(container.textContent).not.toContain("Couldn't load the skills");
+	});
+
 	test("empty sections say so — absence of provenance is not an error", async () => {
 		globalThis.fetch = ((input: RequestInfo | URL) => {
 			const url = new URL(String(input), "https://x");
@@ -362,6 +384,26 @@ describe("ThreadSourcesSheet", () => {
 		// were not part of the action and did not re-fetch.
 		expect(container.textContent).toContain("Nothing retained.");
 		expect(seen.filter((s) => s.path.startsWith("/api/app/skills/from"))).toHaveLength(1);
+	});
+
+	test("a failed Forget memories shows the server's reason, once, instead of advising a retry", async () => {
+		const reason = "memory failed: Hindsight auth failure (HTTP 401) — retrying won't help; check memory's key, address and log";
+		globalThis.fetch = ((input: RequestInfo | URL) => {
+			const url = new URL(String(input), "https://x");
+			if (url.pathname === "/api/app/skills/from") return Promise.resolve(json(SKILLS));
+			if (url.pathname === "/api/app/memory/documents")
+				return Promise.resolve(json({ items: [DOC], total: 1, limit: 20, offset: 0 }));
+			if (url.pathname === "/api/app/memory/forget-thread")
+				return Promise.resolve(json({ ok: true, forgotten: 0, failed: [{ id: "a", error: reason }, { id: "b", error: reason }], remaining: 2 }));
+			return Promise.resolve(json({ error: "unexpected" }, 500));
+		}) as typeof fetch;
+
+		mount();
+		await flush();
+		await click(btn("Forget memories"));
+		await approveForget();
+		await flush();
+		expect(container.querySelector("p.error")?.textContent).toBe(`Forgot 0; 2 failed: ${reason}`);
 	});
 
 	test("Forget skills posts the conversation and the provenance list re-reads", async () => {
@@ -460,7 +502,7 @@ describe("ThreadSourcesSheet", () => {
 		await approveForget();
 		await flush();
 		expect(forgot).toBe(true);
-		expect(container.textContent).toContain("Forgot 2; 1 failed — try again for the rest");
+		expect(container.textContent).toContain("Forgot 2; 1 failed: memory for that document is still processing remotely — retry in a minute");
 		// The refused document is still listed after the reload.
 		expect(container.textContent).toContain("Exchange 2");
 	});

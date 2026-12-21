@@ -35,12 +35,15 @@ describe("DelegationsView", () => {
 	});
 
 	const mount = async (rows: OperatorDelegationItem[], open?: (id: string) => void) => {
-		globalThis.fetch = (() =>
-			Promise.resolve(
-				new Response(JSON.stringify({ delegations: rows }), {
-					headers: { "content-type": "application/json" },
-				}),
-			)) as unknown as typeof fetch;
+		globalThis.fetch = ((input: RequestInfo | URL) => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+			const body = url.includes("/conversations")
+				? { conversations: [], bots: [], rolling: { chain: [] } }
+				: { delegations: rows };
+			return Promise.resolve(
+				new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } }),
+			);
+		}) as unknown as typeof fetch;
 		root = createRoot(container);
 		await act(async () => {
 			root?.render(withLive(<DelegationsView token={null} onOpenConversation={open} />));
@@ -68,6 +71,22 @@ describe("DelegationsView", () => {
 		root = null;
 		globalThis.fetch = realFetch;
 		for (const k of installed) Reflect.deleteProperty(globalThis, k);
+	});
+
+	test("an unconfigured service reads as off, not as a failure", async () => {
+		globalThis.fetch = (() =>
+			Promise.resolve(
+				new Response(JSON.stringify({ error: "delegation is not configured" }), {
+					status: 503,
+					headers: { "content-type": "application/json" },
+				}),
+			)) as unknown as typeof fetch;
+		root = createRoot(container);
+		await act(async () => {
+			root?.render(withLive(<DelegationsView token={null} />));
+		});
+		expect(container.querySelector("h1")?.textContent).toBe("Delegation is off");
+		expect(container.querySelector('[role="alert"]')).toBeNull();
 	});
 
 	test("a stop with warnings keeps them on screen after the row moves", async () => {
@@ -159,6 +178,14 @@ describe("DelegationsView", () => {
 		);
 		await act(async () => back?.click());
 		expect(container.querySelector(".dtable")).not.toBeNull();
+	});
+
+	test("a detail names the chat, not its raw id", async () => {
+		await mount([item(1, "done", { target: "app/zz-raw-id" })]);
+		await act(async () => (container.querySelector("button.dt-row") as HTMLElement).click());
+		const facts = container.querySelector(".deleg-facts")!.textContent ?? "";
+		expect(facts).toContain("Chat");
+		expect(facts).not.toContain("app/zz-raw-id");
 	});
 
 	test("earlier rows page 15 at a time", async () => {

@@ -122,6 +122,15 @@ export function useTranscriptFollow(
 		[scrollRef, stick],
 	);
 
+	const followQueued = useCallback(
+		(afterMessageId: string) => {
+			if (follow.current.kind === "free") return;
+			follow.current = { kind: "reply", after: afterMessageId, stale: new Set() };
+			stick();
+		},
+		[stick],
+	);
+
 	const endTurn = useCallback(() => {
 		follow.current = endTurnFollow(follow.current);
 		stick();
@@ -187,5 +196,5 @@ export function useTranscriptFollow(
 		};
 	}, [scrollRef, contentRef, stick, gesture]);
 
-	return { stick, gesture, followReply, endTurn, jumpToEnd, below };
+	return { stick, gesture, followReply, followQueued, endTurn, jumpToEnd, below };
 }

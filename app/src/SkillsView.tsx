@@ -13,7 +13,7 @@ import type {
 } from "../../src/http/operator-wire.ts";
 import { decideSkill, getSkillFile } from "./api.ts";
 import { DiffView } from "./DiffView.tsx";
-import { bytes, describe, KV, ts } from "./opsShared.tsx";
+import { bytes, describe, KV, LoadFailed, ts } from "./opsShared.tsx";
 import { useLive, useLiveStore } from "./useLive.tsx";
 
 function plural(n: number, one: string): string {
@@ -228,6 +228,7 @@ export function ProposalCard({
 						<button type="button" disabled={deciding} onClick={() => decide("discard")}>
 							Discard
 						</button>
+						{deciding && <span className="cap" role="status">Working…</span>}
 					</div>
 					{err !== null && <p className="error">{err}</p>}
 				</>
@@ -252,6 +253,7 @@ export function ProposalCard({
 						<button type="button" disabled={deciding} onClick={() => decide("discard")}>
 							{isUpdate ? "Discard update" : "Discard"}
 						</button>
+						{deciding && <span className="cap" role="status">Working…</span>}
 					</div>
 					{err !== null && <p className="error">{err}</p>}
 				</>
@@ -371,7 +373,7 @@ export function SkillsView({
 	focus?: { name: string } | null;
 }) {
 	const store = useLiveStore();
-	const { data, error } = useLive("skills");
+	const { data, error, refresh } = useLive("skills");
 	const [openName, setOpenName] = useState<string | null>(null);
 	const cardRefs = useRef(new Map<string, HTMLDivElement>());
 	const handledFocus = useRef<{ name: string } | null>(null);
@@ -443,7 +445,7 @@ export function SkillsView({
 		return (
 			<div className="ops">
 				{error !== null ? (
-					<p className="error">{describe(error)}</p>
+					<LoadFailed what="skills" reason={describe(error)} onRetry={refresh} />
 				) : (
 					<p className="empty">Loading…</p>
 				)}
@@ -454,7 +456,7 @@ export function SkillsView({
 	if (open !== null) {
 		return (
 			<>
-				{error !== null && <p className="error">{describe(error)}</p>}
+				{error !== null && <LoadFailed what="skills" reason={describe(error)} onRetry={refresh} />}
 				<SkillDetail key={open.name} skill={open} token={token} onBack={() => setOpenName(null)} />
 			</>
 		);
@@ -464,7 +466,7 @@ export function SkillsView({
 	const stale = (d.usage ?? []).filter((u) => u.state === "stale").length;
 	return (
 		<div className="ops skills-page">
-			{error !== null && <p className="error">{describe(error)}</p>}
+			{error !== null && <LoadFailed what="skills" reason={describe(error)} onRetry={refresh} />}
 			<div className="sumstrip">
 				<Tile n={d.proposed.length} label="awaiting decision" warn={d.proposed.length > 0} />
 				<Tile n={updates} label="updates" />

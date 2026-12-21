@@ -18,7 +18,7 @@ export function saveFailure(err: unknown): SaveFailure {
 		};
 	}
 	if (err instanceof ApiError) return { text: err.message, retryable: true };
-	return { text: "Save failed — check the tailnet.", retryable: true };
+	return { text: "Save failed. Reload and try again.", retryable: true };
 }
 
 // The autosave gate: a dirty, valid, not-mid-write draft whose exact

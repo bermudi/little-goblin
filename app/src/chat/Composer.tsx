@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { UIMessage } from "ai";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui-sdk/react/menu";
 import {
@@ -27,6 +27,7 @@ import { useAttachments } from "./useAttachments.ts";
 import { useSkillStaging } from "./useSkillStaging.ts";
 import { useSubmit } from "./useSubmit.ts";
 import { useKeyboard } from "./useKeyboard.ts";
+import { noSubscribe, useLiveStoreOrNull } from "../useLive.tsx";
 import { useMediaQuery } from "../useMediaQuery.ts";
 import { usePhoneWidth } from "../usePhoneWidth.ts";
 import type {
@@ -182,6 +183,36 @@ export function Composer({
 	const [modelSheetOpen, setModelSheetOpen] = useState(false);
 	const modelKnobRef = useRef<HTMLSpanElement | null>(null);
 	const modelBtnRef = useRef<HTMLButtonElement | null>(null);
+	const liveStore = useLiveStoreOrNull();
+	const listedSettings = useSyncExternalStore(liveStore?.subscribe ?? noSubscribe, () => {
+		const list = liveStore?.topic("conversations").data;
+		const listed = [...(list?.conversations ?? []), ...(list?.rolling.chain ?? [])].find(
+			(c) => c.id === conversationId,
+		);
+		return listed === undefined ? null : `${listed.model ?? ""} ${listed.thinking ?? ""}`;
+	});
+	const settingsShown = useRef(listedSettings);
+	const [modelStale, setModelStale] = useState(false);
+	useEffect(() => {
+		if (conversationId === undefined || configSaving || listedSettings === null) return;
+		if (settingsShown.current === listedSettings) return;
+		let live = true;
+		void getConversationConfig(token, conversationId).then(
+			(c) => {
+				if (!live) return;
+				settingsShown.current = listedSettings;
+				setCfg(c);
+				setModelStale(false);
+			},
+			(err: unknown) => {
+				console.warn("Couldn't re-read the chat's model", err);
+				if (live) setModelStale(true);
+			},
+		);
+		return () => {
+			live = false;
+		};
+	}, [token, conversationId, listedSettings, configSaving]);
 	useEffect(() => {
 		let live = true;
 		const save = configSave.current;
@@ -493,6 +524,11 @@ export function Composer({
 					Model settings failed: {configError}
 				</div>
 			)}
+			{modelStale && (
+				<div className="error" role="alert">
+					This chat's model changed and couldn't be read. Reload to see it.
+				</div>
+			)}
 			{configNote !== null && (
 				<div className="composer-note" role="status">
 					{configNote}
@@ -524,7 +560,7 @@ export function Composer({
 					<span className="rec-time">
 						{Math.floor(recSec / 60)}:{String(recSec % 60).padStart(2, "0")}
 					</span>
-					<span className="rec-hint">recording — release sends</span>
+					<span className="rec-hint">recording — press the mic again to send</span>
 					<button type="button" className="rec-cancel" onClick={() => stopRecording(true)}>
 						cancel
 					</button>

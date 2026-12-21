@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { cssVars } from "./cssVars.ts";
 import { tailLog } from "./api.ts";
-import { describe } from "./opsShared.tsx";
+import { describe, LoadFailed } from "./opsShared.tsx";
 import type { LogTailItem, LogTailResponse } from "../../src/http/operator-wire.ts";
 
 const LIMITS = [100, 200, 500, 1000] as const;
@@ -26,7 +26,7 @@ function whenShort(ts: string | null, now: Date): string {
 	if (ts === null) return "—";
 	const t = new Date(ts);
 	if (Number.isNaN(t.getTime())) return ts;
-	const clock = t.toLocaleTimeString(undefined, { hour12: false });
+	const clock = t.toLocaleTimeString();
 	if (sameDay(t, now)) return clock;
 	return `${t.toLocaleDateString(undefined, { month: "short", day: "numeric" })} ${clock}`;
 }
@@ -35,7 +35,7 @@ function whenFull(ts: string | null): string {
 	if (ts === null) return "no timestamp";
 	const t = new Date(ts);
 	if (Number.isNaN(t.getTime())) return ts;
-	return t.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium", hour12: false });
+	return t.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
 }
 
 function scalar(v: unknown): string | null {
@@ -319,7 +319,7 @@ export function LogView({ token }: { token: string | null }) {
 					Refresh
 				</button>
 			</div>
-			{err !== null && <p className="error">{err}</p>}
+			{err !== null && <LoadFailed what="the log" reason={err} onRetry={load} />}
 			{data !== null && (
 				<p className="log-summary">
 					{data.lines.length} {data.lines.length === 1 ? "line" : "lines"}, newest first

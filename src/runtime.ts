@@ -100,7 +100,7 @@ import type { TurnJournal } from "./turn-journal.ts";
 import type { WindowCapture } from "./window-capture.ts";
 import { openSources } from "./sources.ts";
 import { checkPublicAdmission, PublicInputError, publicModelEntries } from "./public-input.ts";
-import { replyFromWire } from "./turn/unlanded-progress.ts";
+import { appendUnrecordedFailure, replyFromWire } from "./turn/unlanded-progress.ts";
 import type { SourceStore } from "./sources.ts";
 import type { openActionRequests } from "./action-requests.ts";
 import { channelOf } from "./conversation-address.ts";
@@ -975,8 +975,10 @@ export class Runtime {
 								message: err instanceof Error ? err.message : String(err),
 							};
 							const crashed = this.lanes.liveOf(convId);
+							this.keepFailure(convId, turns, done.message);
 							if (crashed !== null) endLive(crashed, done, convId);
 							for (const t of turns) await this.notifyDone(t, done);
+							this.lanes.emitConversation(convId, { type: "turn-end" });
 						}
 						this.lanes.registerController(convId, null);
 					} finally {
@@ -999,6 +1001,11 @@ export class Runtime {
 		} finally {
 			this.lanes.endDrain(convId);
 		}
+	}
+
+	private keepFailure(convId: string, turns: ClaimedTurn[], failure: string): void {
+		if (this.deps.turnJournal === undefined) return;
+		appendUnrecordedFailure(this.deps.store, convId, Math.max(...turns.map(queuedSeq)), failure);
 	}
 
 	private async runTurn(convId: string, turns: ClaimedTurn[]): Promise<void> {
@@ -1068,8 +1075,11 @@ export class Runtime {
 			recovery?.loop,
 		);
 		const sink = turns[0]!.sink;
+		let admittedEpoch: number | undefined;
 		const notifyAll = async (done: TurnDone) => {
 			const final = this.withCause(done);
+			if (final.kind === "error" && (admittedEpoch === undefined || store.get(convId)?.epoch === admittedEpoch))
+				this.keepFailure(convId, turns, final.message);
 			this.turnEndWatchers.set(convId, this.hasConversationWatchers(convId));
 			endLive(live, final, convId);
 			for (const t of turns) await this.notifyDone(t, final);
@@ -1136,6 +1146,7 @@ export class Runtime {
 		}
 		const { snapshot } = admitted;
 		const { conv, epoch, entries } = snapshot;
+		admittedEpoch = epoch;
 		const ownedInputSeqs = new Set([
 			...snapshot.ownedInputSeqs,
 			...(recovery?.ownedInputSeqs ?? []),

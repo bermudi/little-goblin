@@ -3,9 +3,10 @@
 // a paged table, a long brief only in the opened detail.
 import { useState } from "react";
 import { cssVars } from "./cssVars.ts";
-import { stopDelegation } from "./api.ts";
+import { ApiError, stopDelegation } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
-import { describe, ts } from "./opsShared.tsx";
+import { ChatName } from "./ChatName.tsx";
+import { describe, LoadFailed, ts } from "./opsShared.tsx";
 import { useLive, useLiveStore } from "./useLive.tsx";
 import type { OperatorDelegationItem } from "../../src/http/operator-wire.ts";
 
@@ -169,8 +170,8 @@ function Detail({
 				<dd>{d.harness}</dd>
 				{d.target !== null && (
 					<>
-						<dt>Target</dt>
-						<dd className="mono">{d.target}</dd>
+						<dt>Chat</dt>
+						<dd><ChatName target={d.target} /></dd>
 					</>
 				)}
 				<dt>Directory</dt>
@@ -196,7 +197,7 @@ export function DelegationsView({
 	onOpenConversation?: ((id: string) => void) | undefined;
 }) {
 	const store = useLiveStore();
-	const { data, error } = useLive("delegations");
+	const { data, error, refresh } = useLive("delegations");
 	const [openId, setOpenId] = useState<number | null>(null);
 	const [shown, setShown] = useState(PAGE);
 	// Stop warnings outlive the row's move to Earlier: "stopped" with notes
@@ -210,10 +211,18 @@ export function DelegationsView({
 	if (data === null)
 		return (
 			<div className="ops">
-				{error !== null ? (
-					<p className="error">{describe(error)}</p>
+				{error === null ? (
+					<p className="empty">Loading delegations…</p>
+				) : error instanceof ApiError && error.status === 503 && error.message.includes("not configured") ? (
+					<div className="mem-health">
+						<span className="mem-dot off" aria-hidden="true" />
+						<div>
+							<h1>Delegation is off</h1>
+							<p className="mem-summary">Add a coding agent in Settings → Delegation.</p>
+						</div>
+					</div>
 				) : (
-					<p className="empty">Loading…</p>
+					<LoadFailed what="delegations" reason={describe(error)} onRetry={refresh} />
 				)}
 			</div>
 		);
@@ -222,7 +231,7 @@ export function DelegationsView({
 	if (opened !== undefined) {
 		return (
 			<>
-				{error !== null && <p className="error">{describe(error)}</p>}
+				{error !== null && <LoadFailed what="delegations" reason={describe(error)} onRetry={refresh} />}
 				<Detail
 					d={opened}
 					token={token}
@@ -244,7 +253,7 @@ export function DelegationsView({
 
 	return (
 		<div className="ops">
-			{error !== null && <p className="error">{describe(error)}</p>}
+			{error !== null && <LoadFailed what="delegations" reason={describe(error)} onRetry={refresh} />}
 			<h2 className="ops-h2">Delegations ({data.delegations.length})</h2>
 			{warn !== null && (
 				<div className="error deleg-stop-warn" role="alert">

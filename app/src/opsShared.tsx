@@ -2,10 +2,13 @@
 // the KV row, and the reloadable load hook. Pure presentation — api.ts
 // owns the server conversation.
 import { useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { ApiError } from "./api.ts";
 
 export function describe(err: unknown): string {
-	return err instanceof ApiError ? err.message : "Couldn't reach goblin — check the tailnet.";
+	if (err instanceof ApiError) return err.message;
+	console.error("unexpected app error", err);
+	return "Something went wrong in the app. Reload and try again.";
 }
 
 export function ts(iso: string | null, timeZone?: string): string {
@@ -37,7 +40,7 @@ export function bytes(n: number): string {
 	return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function KV({ k, v, mono }: { k: string; v: string; mono?: boolean }) {
+export function KV({ k, v, mono }: { k: string; v: ReactNode; mono?: boolean }) {
 	return (
 		<div className="kv">
 			<span className="kv-k">{k}</span>
@@ -70,4 +73,24 @@ export function useLoad<T>(load: () => Promise<T>) {
 		// switch.
 	}, [nonce]);
 	return { data, err, reload: () => setNonce((n) => n + 1) };
+}
+
+export function LoadFailed({ what, reason, onRetry }: {
+	what: string;
+	reason?: string | null | undefined;
+	onRetry: () => unknown;
+}) {
+	const [retrying, setRetrying] = useState(false);
+	const retry = () => {
+		setRetrying(true);
+		void Promise.resolve(onRetry()).finally(() => setRetrying(false));
+	};
+	return (
+		<div className="load-failed">
+			<p className="error" role="alert">
+				Couldn't load {what}.{reason ? ` ${reason}` : ""}
+			</p>
+			<button type="button" className="ghost" disabled={retrying} onClick={retry}>Try again</button>
+		</div>
+	);
 }

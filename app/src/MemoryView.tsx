@@ -8,7 +8,7 @@ import {
 	listMemorySaves,
 } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
-import { describe } from "./opsShared.tsx";
+import { describe, LoadFailed } from "./opsShared.tsx";
 import { relTime } from "./memoryShared.tsx";
 import { useLiveStoreOrNull } from "./useLive.tsx";
 import type {
@@ -280,6 +280,14 @@ export function MemoryView({
 		};
 	}, [token, fast]);
 
+	const readStatus = () => getMemoryStatus(token).then(
+		(s) => {
+			setStatus(s);
+			setStatusErr(null);
+		},
+		(err: unknown) => setStatusErr(describe(err)),
+	);
+
 	const actOnBlocked = (action: "retry" | "dismiss") => {
 		setBlockedBusy(action);
 		setBlockedErr(null);
@@ -415,10 +423,10 @@ export function MemoryView({
 	return (
 		<div className="ops mem-page">
 			{confirm.view}
-			{statusErr !== null && <p className="error">{statusErr}</p>}
+			{statusErr !== null && <LoadFailed what="memory status" reason={statusErr} onRetry={readStatus} />}
 			{blockedErr !== null && <p className="error">{blockedErr}</p>}
 			{status === null ? (
-				<p className="empty">Loading…</p>
+				statusErr === null && <p className="empty">Loading…</p>
 			) : (
 				<HealthLine health={healthOf(status)} />
 			)}
@@ -453,10 +461,10 @@ export function MemoryView({
 						autoCapitalize="off"
 						aria-label="filter exchanges"
 					/>
-					{listErr !== null && <p className="error">{listErr}</p>}
+					{listErr !== null && <LoadFailed what="recent saves" reason={listErr} onRetry={() => loadSaves(0, latestFilter.current, false)} />}
 					{forgetErr !== null && <p className="error">{forgetErr}</p>}
 					{items.length === 0 ? (
-						<p className="empty">
+						listErr === null && <p className="empty">
 							{listLoading
 								? "Loading…"
 								: searching

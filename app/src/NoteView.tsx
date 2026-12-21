@@ -18,6 +18,7 @@ import {
 	restoreNoteVersion,
 } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
+import { LoadFailed, ts } from "./opsShared.tsx";
 import { useLiveVersion } from "./useLive.tsx";
 import type { NoteEditorHandle } from "./NoteEditor.tsx";
 import { relTime } from "./memoryShared.tsx";
@@ -28,19 +29,6 @@ import NoteEdits from "./NoteEdits.tsx";
 const Editor = lazy(() => import("./NoteEditor.tsx"));
 
 // ---------- /app/n/<id> ----------
-
-// "Nov 7, 16:04" — the raw ISO stamp is storage format, not for reading.
-function versionTime(iso: string): string {
-	const ts = Date.parse(iso);
-	if (Number.isNaN(ts)) return iso;
-	return new Date(ts).toLocaleString("en-US", {
-		month: "short",
-		day: "numeric",
-		hour: "2-digit",
-		minute: "2-digit",
-		hour12: false,
-	});
-}
 
 function VersionsPanel({
 	token,
@@ -105,7 +93,7 @@ function VersionsPanel({
 	};
 	return (
 		<div className="note-versions">
-			<NoteEdits key={note.id} token={token} id={note.id} rev={note.rev} formatTime={versionTime} />
+			<NoteEdits key={note.id} token={token} id={note.id} rev={note.rev} formatTime={ts} />
 			<strong>Restore versions</strong>
 			{error !== null && (
 				<p className="error" role="alert">
@@ -113,7 +101,7 @@ function VersionsPanel({
 				</p>
 			)}
 			{versions === null ? (
-				<p className="loading">…</p>
+				<p className="loading">Loading versions…</p>
 			) : versions.length === 0 ? (
 				<p className="empty">No versions yet.</p>
 			) : (
@@ -125,7 +113,7 @@ function VersionsPanel({
 								{v.conversation !== null ? " (chat)" : ""}
 							</button>
 							<small>
-								<time dateTime={v.at}>{versionTime(v.at)}</time> · {v.bytes} B
+								<time dateTime={v.at}>{ts(v.at)}</time> · {v.bytes} B
 							</small>
 						</li>
 					))}
@@ -267,7 +255,8 @@ export function NoteView({
 	discardRef?: RefObject<(() => void) | null> | undefined;
 }) {
 	const [note, setNote] = useState<AppNote | null>(null);
-	const [loadError, setLoadError] = useState<string | null>(null);
+	const [loadError, setLoadError] = useState<{ gone: boolean; reason: string } | null>(null);
+	const [loadAttempt, setLoadAttempt] = useState(0);
 	// Errors from a loaded page's operations render inline — a fatal
 	// return would unmount the editor and drop unsaved buffers.
 	const [opError, setOpError] = useState<string | null>(null);
@@ -447,17 +436,16 @@ export function NoteView({
 			},
 			(err: unknown) => {
 				if (!live) return;
-				setLoadError(
-					err instanceof ApiError && err.status === 404
-						? "That note doesn't exist."
-						: `Couldn't load the note: ${err instanceof Error ? err.message : String(err)}`,
-				);
+				setLoadError({
+					gone: err instanceof ApiError && err.status === 404,
+					reason: err instanceof Error ? err.message : String(err),
+				});
 			},
 		);
 		return () => {
 			live = false;
 		};
-	}, [token, noteId]);
+	}, [token, noteId, loadAttempt]);
 
 	// Refetch on window focus — refresh without push. stateRev orders
 	// the check: a flag flip moves it without touching rev/updatedAt, so
@@ -506,8 +494,14 @@ export function NoteView({
 		};
 	}, [versionsOpen]);
 
-	if (loadError !== null) return <div className="error">{loadError}</div>;
-	if (note === null) return <div className="loading">…</div>;
+	if (loadError !== null) {
+		if (loadError.gone) return <div className="error">That note doesn't exist.</div>;
+		return <LoadFailed what="the note" reason={loadError.reason} onRetry={() => {
+			setLoadError(null);
+			setLoadAttempt((n) => n + 1);
+		}} />;
+	}
+	if (note === null) return <div className="loading">Loading note…</div>;
 
 	const flag = (
 		patch: { pinned?: boolean; archived?: boolean },

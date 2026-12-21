@@ -24,12 +24,12 @@ import {
 	listSkills,
 } from "./api.ts";
 import { DiffView } from "./DiffView.tsx";
-import { bytes, describe, KV, ts, useLoad } from "./opsShared.tsx";
+import { bytes, describe, KV, LoadFailed, ts, useLoad } from "./opsShared.tsx";
 
-function OpsError({ err }: { err: string }) {
+function OpsError({ err, onRetry }: { err: string; onRetry: () => void }) {
 	return (
 		<div className="ops">
-			<p className="error">{err}</p>
+			<LoadFailed what="files" reason={err} onRetry={onRetry} />
 		</div>
 	);
 }
@@ -44,7 +44,7 @@ function OpsLoading() {
 
 function attachmentKind(name: string): "image" | "audio" | "video" | "other" {
 	const ext = name.slice(name.lastIndexOf(".") + 1).toLowerCase();
-	if (["png", "jpg", "jpeg", "gif", "webp", "svg"].includes(ext)) return "image";
+	if (["png", "jpg", "jpeg", "gif", "webp"].includes(ext)) return "image";
 	if (["ogg", "oga", "opus", "mp3", "wav"].includes(ext)) return "audio";
 	if (["mp4", "webm"].includes(ext)) return "video";
 	return "other";
@@ -123,7 +123,7 @@ function AttachmentDetail({ file, token }: { file: OperatorAttachmentItem; token
 			</div>
 			{url === null && kind === "other" && (
 				<button type="button" className="pill" onClick={open} disabled={busy}>
-					fetch file
+					Fetch file
 				</button>
 			)}
 			{busy && <p className="empty">Loading…</p>}
@@ -131,7 +131,7 @@ function AttachmentDetail({ file, token }: { file: OperatorAttachmentItem; token
 				<>
 					<p className="error">{err}</p>
 					<button type="button" className="pill" onClick={open}>
-						retry
+						Retry
 					</button>
 				</>
 			)}
@@ -142,7 +142,7 @@ function AttachmentDetail({ file, token }: { file: OperatorAttachmentItem; token
 			{url !== null && kind === "video" && <video className="attach-preview" src={url} controls />}
 			{url !== null && (
 				<a className="attach-download" href={url} download={file.name}>
-					{kind === "other" ? "download" : "open raw"}
+					{kind === "other" ? "Download" : "Open raw"}
 				</a>
 			)}
 		</div>
@@ -186,8 +186,12 @@ export function FilesView({ token }: { token: string | null }) {
 	useEffect(() => {
 		if (page.current !== null) page.current.scrollTop = 0;
 	}, [opened]);
-	if (identity.err !== null) return <OpsError err={identity.err} />;
-	if (attachments.err !== null) return <OpsError err={attachments.err} />;
+	const loadError = identity.err ?? attachments.err;
+	if (loadError !== null)
+		return <OpsError err={loadError} onRetry={() => {
+			identity.reload();
+			attachments.reload();
+		}} />;
 	if (identity.data === null || attachments.data === null) return <OpsLoading />;
 	const id: IdentityResponse = identity.data;
 	const att: AttachmentsResponse = attachments.data;

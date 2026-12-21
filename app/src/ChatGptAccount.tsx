@@ -14,6 +14,7 @@ import {
 } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
 import { useCopy } from "./useCopy.ts";
+import { LoadFailed } from "./opsShared.tsx";
 import { Row } from "./settingsKit.tsx";
 
 const POLL_MS = 3000;
@@ -59,6 +60,7 @@ export function ChatGptAccount({
 		if (completed) onSignedInRef.current?.();
 	};
 
+	const [attempt, setAttempt] = useState(0);
 	useEffect(() => {
 		let dead = false;
 		const load = () =>
@@ -82,7 +84,7 @@ export function ChatGptAccount({
 			dead = true;
 			clearInterval(t);
 		};
-	}, [token]);
+	}, [token, attempt]);
 
 	const act = async (fn: (t: string | null) => Promise<ChatGptStatus>) => {
 		setBusy(true);
@@ -103,7 +105,12 @@ export function ChatGptAccount({
 			<>
 				<h2 className="ops-h2">ChatGPT</h2>
 				<div className="card">
-					<div className="cap">{err ?? "Loading…"}</div>
+					{err === null
+						? <div className="cap">Loading…</div>
+						: <LoadFailed what="the ChatGPT account" reason={err} onRetry={() => {
+							setErr(null);
+							setAttempt((n) => n + 1);
+						}} />}
 				</div>
 			</>
 		);

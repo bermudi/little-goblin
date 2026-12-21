@@ -50,6 +50,7 @@ import type {
   AppRatedReply,
 } from "../../src/http/app-wire.ts";
 import { ResumeGate } from "./chat/resumeGate.ts";
+import { LoadFailed } from "./opsShared.tsx";
 import { createTurnStore, isBusy, needsFreshConnection, replyStarted, useTurnView } from "./chat/turnView.ts";
 import { makeSseParser } from "./sse.ts";
 import { useLiveStoreOrNull } from "./useLive.tsx";
@@ -141,6 +142,8 @@ const EVENTS_RETRY_MS = 250;
 const EVENTS_RETRY_MAX_MS = 3_000;
 const READER_RETRY_MS = 1_000;
 const BEHIND_NOTE_MS = 3_000;
+const READ_RETRY_MS = 1_000;
+const READ_RETRY_MAX_MS = 30_000;
 
 export function isConnectionDrop(error: unknown): boolean {
   return error instanceof TypeError && /fetch|network|load failed|input stream/i.test(error.message);
@@ -355,7 +358,7 @@ function EditMessageBox({
         </div>
       )}
       <div className="msg-edit-actions">
-        <button type="button" onClick={onCancel}>cancel</button>
+        <button type="button" onClick={onCancel}>Cancel</button>
         <button
           type="button"
           className="primary"
@@ -366,7 +369,7 @@ function EditMessageBox({
             currentUploadState !== "ready"
           }
         >
-          save &amp; resend
+          Save and resend
         </button>
       </div>
       {skillPickerOpen && (
@@ -376,6 +379,37 @@ function EditMessageBox({
           onStage={stageSkill}
         />
       )}
+    </div>
+  );
+}
+
+const LOADING_SHAPE_AFTER_MS = 200;
+
+function ChatLoading() {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setShown(true), LOADING_SHAPE_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  return (
+    <div className="chat chat-loading">
+      <div className="transcript">
+        {shown && (
+          <div className="transcript-inner">
+            <span className="sr-only" role="status">Loading chat</span>
+            <div className="chat-loading-shape" aria-hidden="true">
+              <div className="skel chat-loading-asked" />
+              <div className="skel" />
+              <div className="skel skel-a" />
+              <div className="skel chat-loading-asked" />
+              <div className="skel" />
+              <div className="skel" />
+              <div className="skel skel-b" />
+            </div>
+          </div>
+        )}
+      </div>
+      <div className="composer chat-loading-composer" aria-hidden="true" />
     </div>
   );
 }
@@ -401,6 +435,7 @@ export function ChatView({
   onRollingAccepted,
   onFollowStarted,
   header,
+  placeholder,
   now = Date.now(),
 }: {
   token: string | null;
@@ -427,6 +462,7 @@ export function ChatView({
   onRollingAccepted?: ((id: string, rolled: boolean, messageId: string) => void) | undefined;
   onFollowStarted?: (() => void) | undefined;
   header?: ReactNode;
+  placeholder?: string | undefined;
   now?: number;
 }) {
   const [initial, setInitial] = useState<{
@@ -438,6 +474,7 @@ export function ChatView({
     compactions: AppCompactionMark[];
   } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [focusOnce, setFocusOnce] = useState(focusSignal ?? 0);
   useEffect(() => {
     if (initial !== null && focusOnce !== 0) setFocusOnce(0);
@@ -476,11 +513,20 @@ export function ChatView({
     return () => {
       live = false;
     };
-  }, [token, conversationId]);
+  }, [token, conversationId, loadAttempt]);
 
   if (loadError !== null)
-    return <div className="error">History failed to load: {loadError}</div>;
-  if (initial === null) return <div className="loading">…</div>;
+    return (
+      <div className="chat">
+        <div className="transcript">
+          <LoadFailed what="this chat" reason={loadError} onRetry={() => {
+            setLoadError(null);
+            setLoadAttempt((n) => n + 1);
+          }} />
+        </div>
+      </div>
+    );
+  if (initial === null) return <ChatLoading />;
   return (
     <NoteConversationContext value={conversationId}>
       <Chat
@@ -510,6 +556,7 @@ export function ChatView({
         onRollingAccepted={onRollingAccepted}
         onFollowStarted={onFollowStarted}
         header={header}
+        placeholder={placeholder}
         now={now}
       />
     </NoteConversationContext>
@@ -543,6 +590,7 @@ function Chat({
   onRollingAccepted,
   onFollowStarted,
   header,
+  placeholder,
   now,
 }: {
   token: string | null;
@@ -575,6 +623,7 @@ function Chat({
   onRollingAccepted?: ((id: string, rolled: boolean, messageId: string) => void) | undefined;
   onFollowStarted?: (() => void) | undefined;
   header?: ReactNode;
+  placeholder?: string | undefined;
   now: number;
 }) {
   // The transport only reconnects; sends go through postChat. token
@@ -609,7 +658,8 @@ function Chat({
     olderNow.current = next;
     setOlderState(next);
   };
-  const reads = useRef({ issued: 0, applied: 0 });
+  const reads = useRef({ issued: 0, applied: 0, failed: 0, counted: 0, replace: false });
+  const [readFailures, setReadFailures] = useState(0);
   const [storedAsOf] = useState(() => new Map(initial.map((m) => [m.id, 0])));
   const markStored = (ids: string[], read = reads.current.issued) => {
     for (const id of ids) storedAsOf.set(id, Math.max(read, storedAsOf.get(id) ?? 0));
@@ -799,6 +849,10 @@ function Chat({
       (r) => {
         if (revision !== transcriptRevision.current || read < reads.current.applied) return;
         reads.current.applied = read;
+        if (read > reads.current.failed) {
+          reads.current.replace = false;
+          setReadFailures(0);
+        }
         setMessages((current) => {
           const next = reconcileHistory(
             olderNow.current,
@@ -814,11 +868,29 @@ function Chat({
         applyRatingSnapshot(r.ratings, r.rateableMessageIds);
         setMarks(r.compactions ?? []);
       },
-      () => {
+      (err: unknown) => {
+        console.warn("history re-read failed", err);
         if (fallback !== undefined) setMessages(fallback);
+        if (revision !== transcriptRevision.current || read < reads.current.applied) return;
+        if (mode === "replace") reads.current.replace = true;
+        reads.current.failed = Math.max(reads.current.failed, read);
+        if (read <= reads.current.counted) return;
+        reads.current.counted = reads.current.issued;
+        setReadFailures((n) => n + 1);
       },
     );
   };
+  const retryRead = useEffectEvent(() =>
+    reloadTranscript(reads.current.replace && status !== "streaming" && status !== "submitted" ? "replace" : "merge"),
+  );
+  useEffect(() => {
+    if (readFailures === 0) return;
+    const timer = setTimeout(
+      () => retryRead(),
+      Math.min(READ_RETRY_MS * 2 ** (readFailures - 1), READ_RETRY_MAX_MS),
+    );
+    return () => clearTimeout(timer);
+  }, [readFailures]);
   const refreshTranscript = () => reloadTranscript("merge");
   const unstoredReplies = (rows: UIMessage[]) =>
     rows.filter((m) => m.role === "assistant" && !storedAsOf.has(m.id)).map((m) => m.id);
@@ -832,6 +904,7 @@ function Chat({
   const newestId = messages.at(-1)?.id;
   useEffect(() => settleEarlierReplies(), [newestId, status]);
   const [pendingItems, setPendingItems] = useState<AppPendingInput[]>([]);
+  const [pendingReadFailed, setPendingReadFailed] = useState(false);
   const [draftRestore, setDraftRestore] = useState<{
     messages: UIMessage["parts"][];
     source?: "pending-edit";
@@ -854,8 +927,12 @@ function Chat({
         if (!response.ok) throw new Error(`pending input failed (${response.status})`);
         const value: unknown = await response.json();
         setPendingItems(parsePendingItems(value));
+        setPendingReadFailed(false);
       })
-      .catch(() => {});
+      .catch((err: unknown) => {
+        console.warn("pending input read failed", err);
+        setPendingReadFailed(true);
+      });
   };
   const refreshPendingOnMount = useEffectEvent(() => refreshPending());
   useEffect(() => {
@@ -1056,12 +1133,6 @@ function Chat({
       }
     },
   );
-  // Reload-window reconciliation: a turn that completed between the
-  // history snapshot and the idle reconnect is durably stored but
-  // missing from the snapshot — re-read history once and merge. A new
-  // turn that started meanwhile is accounted for by the merge (its
-  // persisted user message arrives; a live local tail is never
-  // dropped). A failed re-read leaves the snapshot standing.
   const onIdle = useEffectEvent(() => reloadTranscript("merge"));
   const onSettled = useEffectEvent(() => {
     if (turnStore.get().serverLive && !gate.readerAttached) resumeFromEvents();
@@ -1128,6 +1199,7 @@ function Chat({
       onRollingAccepted?.(result.conversationId, result.rolled, postedMessageId);
     return result;
   };
+  const queuedSends = useRef(new Set<string>());
   const submit = async (
     message: { parts?: UIMessage["parts"]; text?: string },
     whenBusy: "steer" | "followUp" = "steer",
@@ -1143,6 +1215,7 @@ function Chat({
     if (wasBusy) follow.jumpToEnd();
     else follow.followReply(optimistic.id);
     const optimisticPendingId = `optimistic-${optimistic.id}`;
+    if (wasBusy && whenBusy === "followUp") queuedSends.current.add(optimistic.id);
     if (wasBusy) {
       setPendingItems((current) => [
         ...current,
@@ -1171,6 +1244,7 @@ function Chat({
       }
       return true;
     } catch (err) {
+      queuedSends.current.delete(optimistic.id);
       setMessages((current) => current.filter((item) => item.id !== optimistic.id));
       setPendingItems((current) => current.filter((item) => item.id !== optimisticPendingId));
       if (isConnectionDrop(err)) {
@@ -1238,7 +1312,13 @@ function Chat({
     }
   };
 
-  const { stick } = follow;
+  const { stick, followQueued } = follow;
+  useLayoutEffect(() => {
+    const started = messages.findLast((m) => queuedSends.current.has(m.id));
+    if (started === undefined) return;
+    for (const m of messages) queuedSends.current.delete(m.id);
+    followQueued(started.id);
+  }, [followQueued, messages]);
   useLayoutEffect(stick, [stick, messages, busy]);
 
   const [firstSend] = useState(seed);
@@ -1714,9 +1794,12 @@ function Chat({
                   <summary><LiveWork /></summary>
                 </details>
                 <div className="msg-actions pending-actions" aria-hidden="true">
-                  <button tabIndex={-1}>copy</button>
+                  <button tabIndex={-1}>Copy</button>
                 </div>
               </div>
+            )}
+            {pendingReadFailed && (
+              <LoadFailed what="your queued messages" onRetry={refreshPending} />
             )}
             {waitingItems.length > 0 && (
               <section className="pending-inputs" aria-label="Pending input">
@@ -1761,6 +1844,14 @@ function Chat({
             Reconnecting. This chat may be behind.
           </p>
         )}
+        {readFailures > 1 && !behind && (
+          <p className="chat-behind" role="status">
+            Couldn't load the latest messages. This chat may be out of date.{" "}
+            <button type="button" onClick={() => reloadTranscript("merge")}>
+              Try again
+            </button>
+          </p>
+        )}
         {turn.stopError !== null && (
           <div className="error" role="alert">
             Stop request failed — the turn keeps running server-side:{" "}
@@ -1768,6 +1859,7 @@ function Chat({
           </div>
         )}
         <Composer
+          {...(placeholder === undefined ? {} : { placeholder })}
           token={token}
           conversationId={conversationId}
           shared={shared}

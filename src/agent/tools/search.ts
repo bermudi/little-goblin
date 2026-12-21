@@ -152,6 +152,7 @@ const firecrawlSearch: SearchAdapter = async (opts) => {
 	const body = z
 		.object({
 			success: z.boolean().optional(),
+			data: z.object({ web: z.array(z.unknown()).optional() }).optional(),
 			search: z.array(z.unknown()).optional(),
 			error: z.string().optional(),
 		})
@@ -162,7 +163,10 @@ const firecrawlSearch: SearchAdapter = async (opts) => {
 	if (body.data.success === false) {
 		throw new ProviderError("firecrawl", body.data.error ?? "search failed");
 	}
-	return { hits: (body.data.search ?? []).flatMap(toHit("description")), status };
+	const rows = body.data.data?.web ?? body.data.search;
+	if (rows === undefined)
+		throw new ProviderError("firecrawl", "invalid search response (missing data.web)");
+	return { hits: rows.flatMap(toHit("description")), status };
 };
 
 const parallelSearch: SearchAdapter = async (opts) => {

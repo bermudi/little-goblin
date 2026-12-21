@@ -223,6 +223,28 @@ describe("search tool", () => {
 		);
 	});
 
+	test.each([
+		["data.web", { success: true, data: { web: [{ title: "F", url: "https://example.com/f", description: "d" }] } }],
+		["a top-level search array", { success: true, search: [{ title: "F", url: "https://example.com/f", description: "d" }] }],
+	])("firecrawl: reads results from %s", async (_name, body) => {
+		const base = serve(() => Response.json(body));
+		const run = bindSearch({ kind: "firecrawl", auth: "firecrawl" }, fakeAuth);
+		expect((await run({ query: "q", count: 5, baseUrl: base })).hits).toEqual([
+			{ title: "F", url: "https://example.com/f", snippet: "d" },
+		]);
+	});
+
+	test.each([
+		["neither shape", { success: true }],
+		["data without web", { success: true, data: {} }],
+	])("firecrawl: a reply with %s is an error, not zero matches", async (_name, body) => {
+		const base = serve(() => Response.json(body));
+		const run = bindSearch({ kind: "firecrawl", auth: "firecrawl" }, fakeAuth);
+		await expect(run({ query: "q", count: 5, baseUrl: base })).rejects.toThrow(
+			"firecrawl: invalid search response",
+		);
+	});
+
 	test("ddg: an oversized html response fails at the cap instead of buffering forever", async () => {
 		const stream = new ReadableStream<Uint8Array>({
 			pull(controller) {

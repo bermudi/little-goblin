@@ -6246,6 +6246,9 @@ select.ui-input option {
 		min-width: 2.25rem;
 		min-height: 2.25rem;
 	}
+	:is(.win-page, .bot-settings, .goblin-panel) [data-slot="tabs-tab"] {
+		min-height: 2.25rem;
+	}
 	.conv-actions button {
 		min-width: 1.85rem;
 		min-height: 1.85rem;
@@ -8296,12 +8299,12 @@ button.link:hover {
 .win-fold .win-tools {
 	max-width: var(--code-col);
 }
-.win-page [data-slot="tabs-list"] {
+:is(.win-page, .bot-settings) [data-slot="tabs-list"] {
 	display: flex;
 	gap: 0.2rem;
 	margin: 0.9rem 0 0.4rem;
 }
-.win-page [data-slot="tabs-tab"] {
+:is(.win-page, .bot-settings) [data-slot="tabs-tab"] {
 	padding: 0.35rem 0.95rem;
 	border: 0;
 	border-radius: 999px;
@@ -8311,11 +8314,11 @@ button.link:hover {
 	font-weight: 500;
 	cursor: pointer;
 }
-.win-page [data-slot="tabs-tab"][data-selected] {
+:is(.win-page, .bot-settings) [data-slot="tabs-tab"][data-selected] {
 	background: var(--app-hover);
 	color: var(--app-fg);
 }
-.win-page [data-slot="tabs-panel"] {
+:is(.win-page, .bot-settings) [data-slot="tabs-panel"] {
 	padding-top: 0.5rem;
 }
 .win-traj {
@@ -9176,6 +9179,20 @@ button.link:hover {
 .bot-settings-fields p {
 	margin: 0;
 	overflow-wrap: anywhere;
+}
+.bot-settings [data-slot="tabs-list"] {
+	margin-top: 0;
+}
+.bot-settings [data-slot="tabs-panel"] > p {
+	overflow-wrap: anywhere;
+}
+.bot-settings-fields span,
+.bot-memory-path {
+	color: var(--app-fg-muted);
+	font-size: 12px;
+}
+a.addbtn {
+	text-decoration: none;
 }
 .bot-settings-fields input,
 .bot-settings-fields select,

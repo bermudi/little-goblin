@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 
-import { writeFileSync } from "node:fs";
+import { appendFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
@@ -16,6 +16,8 @@ const gmailApi = gmail === null ? null : makeFakeGmailApi((event) => process.std
 const mailbox = process.env.GOBLIN_VERIFY_MAILBOX === "1"
 	? await makeFakeMailbox(z.string().min(1).parse(process.env.GOBLIN_HOME))
 	: null;
+
+const requestsPath = process.env.GOBLIN_HOME === undefined ? null : join(process.env.GOBLIN_HOME, "model-requests.jsonl");
 
 const requestSchema = z.object({
 	stream: z.boolean().optional(),
@@ -430,7 +432,11 @@ const server = Bun.serve({
 			return Response.json({ object: "list", data: [{ id: "verify-model", object: "model" }] });
 		}
 		if (!pathname.endsWith("/chat/completions")) return new Response("not found", { status: 404 });
-		const parsed = requestSchema.safeParse(await req.json());
+		const raw: unknown = await req.json();
+		if (requestsPath !== null) {
+			appendFileSync(requestsPath, `${JSON.stringify({ at: new Date().toISOString(), path: pathname, body: raw })}\n`);
+		}
+		const parsed = requestSchema.safeParse(raw);
 		if (!parsed.success)
 			return Response.json({ error: { message: "bad request" } }, { status: 400 });
 		const lastUserIndex = parsed.data.messages.findLastIndex((message) => message.role === "user");

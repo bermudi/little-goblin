@@ -127,7 +127,24 @@ The [Rolling chat journey](features/rolling.md) shows how to continue a roll
 or start a new subject with `[new topic]`. Computer children on an isolated
 desktop are in [features/desktops.md](features/desktops.md).
 
-The database is at `/tmp/goblin-verify/<name>/state/goblin.sqlite`. Open it with `sqlite3 -readonly`. Logs are `state/goblin.log` and `goblin.stderr` in the same home, and `fake-model.log` lists every request the model got.
+The database is at `/tmp/goblin-verify/<name>/state/goblin.sqlite`. Open it with `sqlite3 -readonly`. Logs are `state/goblin.log` and `goblin.stderr` in the same home, and `fake-model.log` lists every request line the model got.
+
+### What the model received
+
+`/tmp/goblin-verify/<name>/model-requests.jsonl` keeps one line per chat
+request: `{"at", "path", "body"}`. `body` is the full request: `messages`
+(system prompt, history, tool results), `tools`, and settings. It has
+throwaway data only. It does not record the reply. Examples:
+
+```sh
+R=/tmp/goblin-verify/<name>/model-requests.jsonl
+wc -l < "$R"                                        # requests so far
+tail -n 1 "$R" | jq -r '.body.messages[] | "\(.role): \(.content|tostring|.[0:200])"'
+tail -n 1 "$R" | jq -r '[.body.tools[]?.function.name]|join(" ")'   # tools it saw
+jq -r 'select(.body.messages|tostring|contains("needle")) | .at' "$R"   # which requests had the text
+```
+
+The file survives `try restart`. A fresh `try <name>` starts it empty.
 
 ## Evidence
 

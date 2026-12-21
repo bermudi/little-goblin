@@ -370,3 +370,35 @@ test("fake System1 endpoint rejects a non-string or malformed state", async () =
 		expect(malformed.status).toBe(400);
 	});
 });
+
+test("every chat request body is kept in model-requests.jsonl under GOBLIN_HOME", async () => {
+	const dir = tmpDir("verify-fake-model-requests-");
+	const portFile = join(dir, "port");
+	const server = Bun.spawn(["bun", "--no-env-file", join(import.meta.dir, "fake-model.ts"), portFile], {
+		env: { PATH: process.env.PATH ?? "", GOBLIN_HOME: dir },
+		stdout: "ignore",
+		stderr: "ignore",
+	});
+	try {
+		for (let attempt = 0; attempt < 200 && !existsSync(portFile); attempt += 1) await Bun.sleep(10);
+		const baseUrl = `http://127.0.0.1:${Number(readFileSync(portFile, "utf8"))}`;
+		await fetch(`${baseUrl}/v1/chat/completions`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				stream: false,
+				tools: [{ type: "function", function: { name: "probe" } }],
+				messages: [{ role: "system", content: "S" }, { role: "user", content: "what do you get" }],
+			}),
+		});
+		const lines = readFileSync(join(dir, "model-requests.jsonl"), "utf8").trim().split("\n");
+		expect(lines).toHaveLength(1);
+		const entry = JSON.parse(lines[0] ?? "{}") as { path: string; body: { tools: unknown[]; messages: { role: string; content: string }[] } };
+		expect(entry.path).toBe("/v1/chat/completions");
+		expect(entry.body.messages.map((m) => m.role)).toEqual(["system", "user"]);
+		expect(entry.body.tools).toHaveLength(1);
+	} finally {
+		server.kill("SIGTERM");
+		await server.exited;
+	}
+});

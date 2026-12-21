@@ -4407,7 +4407,11 @@ button.pathchip:hover svg {
 	display: flex;
 	align-items: center;
 	flex-wrap: wrap;
-	row-gap: 0.35rem;
+	gap: 0.35rem 0.5rem;
+}
+.chain-head .fav-ref {
+	white-space: normal;
+	overflow-wrap: anywhere;
 }
 .chain-num {
 	font-family: var(--font-mono);
@@ -4721,8 +4725,9 @@ button.pathchip:hover svg {
    language as the picker sheet. */
 .pk-tools {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
-	gap: 0.6rem;
+	gap: 0.4rem 0.6rem;
 	margin-bottom: 0.4rem;
 }
 .pk-filter {
@@ -6258,6 +6263,18 @@ select.ui-input option {
 	}
 	:is(.win-page, .bot-settings, .goblin-panel) [data-slot="tabs-tab"] {
 		min-height: 2.25rem;
+	}
+	.chain-btns button {
+		min-width: 2.25rem;
+		min-height: 2.25rem;
+	}
+	.msg-actions button {
+		position: relative;
+	}
+	.msg-actions button::after {
+		content: "";
+		position: absolute;
+		inset: -0.6rem -0.4rem;
 	}
 	.conv-actions button {
 		min-width: 1.85rem;

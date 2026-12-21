@@ -598,20 +598,17 @@ export function openNotes(
 		log.info("note moved", { note: id, bot: botId });
 	}
 
-	function applyPin(id: string, pinned: boolean): void {
-		db.run("UPDATE notes SET pinned_at = ?, state_rev = state_rev + 1 WHERE id = ?", [
-			pinned ? now().toISOString() : null,
+	function applyFlag(
+		id: string,
+		column: "pinned_at" | "archived_at",
+		name: "pinned" | "archived",
+		on: boolean,
+	): void {
+		db.run(`UPDATE notes SET ${column} = ?, state_rev = state_rev + 1 WHERE id = ?`, [
+			on ? now().toISOString() : null,
 			id,
 		]);
-		log.info("note pinned", { note: id, pinned });
-	}
-
-	function applyArchive(id: string, archived: boolean): void {
-		db.run("UPDATE notes SET archived_at = ?, state_rev = state_rev + 1 WHERE id = ?", [
-			archived ? now().toISOString() : null,
-			id,
-		]);
-		log.info("note archived", { note: id, archived });
+		log.info(`note ${name}`, { note: id, [name]: on });
 	}
 
 	const create = db.transaction((input: NoteCreate, source: "app" | "agent" = "app"): Note => {
@@ -711,11 +708,11 @@ export function openNotes(
 		patch(id, next, source, opts = {}) {
 			return db.transaction(() => {
 				mustGet(id);
-				if (next.pinned !== undefined) applyPin(id, next.pinned);
+				if (next.pinned !== undefined) applyFlag(id, "pinned_at", "pinned", next.pinned);
 				if (next.title !== undefined || next.body !== undefined) {
 					applyWrite(id, next, source, opts);
 				}
-				if (next.archived !== undefined) applyArchive(id, next.archived);
+				if (next.archived !== undefined) applyFlag(id, "archived_at", "archived", next.archived);
 				return mustGet(id);
 			})();
 		},
@@ -771,12 +768,12 @@ export function openNotes(
 		},
 		setPinned(id, pinned) {
 			mustGet(id);
-			applyPin(id, pinned);
+			applyFlag(id, "pinned_at", "pinned", pinned);
 			return mustGet(id);
 		},
 		setArchived(id, archived) {
 			mustGet(id);
-			applyArchive(id, archived);
+			applyFlag(id, "archived_at", "archived", archived);
 			return mustGet(id);
 		},
 		listVersions(id) {
@@ -840,7 +837,7 @@ export function openNotes(
 						break;
 					case "archive":
 					case "restore":
-						applyArchive(id, batch.action === "archive");
+						applyFlag(id, "archived_at", "archived", batch.action === "archive");
 						break;
 					case "delete":
 						applyDelete(id);

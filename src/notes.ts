@@ -224,7 +224,7 @@ export interface NoteStore {
 	// or a stale panel rolls newer work back silently.
 	restore(id: string, rev: number, expectedRev: number): Note;
 	setPinned(id: string, pinned: boolean): Note;
-	setArchived(id: string, archived: boolean): Note;
+	setArchived(id: string, archived: boolean, conversation?: string): Note;
 	listVersions(id: string): NoteVersionMeta[];
 	getVersion(id: string, rev: number): NoteVersion | null;
 	listEdits(id: string, before?: number): NoteEditPage;
@@ -779,10 +779,13 @@ export function openNotes(
 			applyPin(id, pinned);
 			return mustGet(id);
 		},
-		setArchived(id, archived) {
-			mustGet(id);
-			applyArchive(id, archived);
-			return mustGet(id);
+		setArchived(id, archived, conversation) {
+			return db.transaction(() => {
+				const current = mustGet(id);
+				if (conversation !== undefined) checkAgentWrite(current, conversation);
+				if ((current.archivedAt !== null) !== archived) applyArchive(id, archived);
+				return mustGet(id);
+			})();
 		},
 		listVersions(id) {
 			mustGet(id);

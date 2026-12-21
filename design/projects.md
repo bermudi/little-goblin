@@ -104,7 +104,9 @@ on first boot with this change, without rewriting notes. It is not substring
 search, and chat-history search and the `note` tool's search are unchanged.
 Move, archive, restore, and delete work on the selection. A changed
 selection refuses the whole operation. Only archived notes can be deleted,
-after confirmation.
+after confirmation. In chat, Goblin can archive and restore a note, so
+"delete my shopping list" and "undo that" both work; deleting for good stays
+with the operator.
 
 **Bot access** (operator, 2026-11-28, #982). The `note` tool in a bot's
 chats reaches only that bot's notes and Global notes. Little Goblin's chats,

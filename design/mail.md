@@ -46,6 +46,10 @@ draft's number and queues nothing. The same chat, route and Send rules
 apply. Without this, "forget it, don't send anything" left a draft that
 one tap could still send.
 
+Goblin can list the drafts that still wait in the chat, with their numbers
+and text. Without this, "is anything pending?" got a "no" while a mail
+waited for a tap, and a draft from yesterday could not be changed.
+
 Every new draft requires its own operator approval. A correction cannot
 recall mail already sent.
 

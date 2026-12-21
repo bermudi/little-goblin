@@ -32,6 +32,7 @@ function harness() {
 			mail: mailTool({
 				requestDraft: (input) => approval.requestDraft(input, { target: conv.id }),
 				withdrawDraft: (id) => approval.withdrawDraft(id, "gmail", { target: conv.id }),
+				waitingDrafts: () => approval.waitingDrafts("gmail", { target: conv.id }),
 			}),
 		}),
 	});

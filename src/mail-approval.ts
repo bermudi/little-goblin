@@ -10,12 +10,14 @@ import type { MailboxSender } from "./mailbox.ts";
 import type { GmailMailChallenge, GmailMailChoice, GmailMailForm, GmailMcpSender } from "./mail-mcp.ts";
 import { mailDraftVersion, sameMailDraft } from './mail-outbox.ts';
 import type { OutboxEntry, OutboxStore, QueueDraft, ReplaceRefusal } from './mail-outbox.ts';
+import { localTime } from "./local-time.ts";
 import { log } from "./log.ts";
 import { APP_ACTOR, appConversationOf, telegramAddressOf, telegramTarget } from './targets.ts';
 import type { ConversationTarget, DecisionActor } from './targets.ts';
 import { every } from "./timing.ts";
 
 const SWEEP_TICK_MS = 5 * 60_000;
+const LISTED_BODY_CHARS = 2000;
 
 export interface MailDraftInput {
 	to: string[];
@@ -144,6 +146,16 @@ export function describeMailDecision(outcome: MailDecision): string {
 	}
 }
 
+export interface WaitingDraft {
+	number: number;
+	to: string[];
+	cc?: string[];
+	subject: string;
+	body: string;
+	state: string;
+	created: string;
+}
+
 export interface MailApproval {
 	requestDraft(
 		input: MailDraftInput,
@@ -154,6 +166,7 @@ export interface MailApproval {
 		route: "gmail" | "mailbox",
 		address: MailDraftAddress,
 	): Promise<{ cancelled: number; status: string } | { error: string }>;
+	waitingDrafts(route: "gmail" | "mailbox", address: MailDraftAddress): { drafts: WaitingDraft[] };
 	decide(
 		id: number,
 		action: MailAction,
@@ -247,6 +260,28 @@ export function startMailApproval(deps: MailApprovalDeps, tickMs = SWEEP_TICK_MS
 			log.warn("withdrawn mail draft stamp failed", err, { outbox: id });
 		}
 		return { cancelled: id, status: `draft #${id} is cancelled and was never sent` };
+	};
+
+	const waitingDrafts: MailApproval["waitingDrafts"] = (route, address) => {
+		const isReachable = reachableFrom(address);
+		return {
+			drafts: deps.outbox.pending()
+				.filter((row) => isReachable(row.target) && (row.sender === null ? "gmail" : "mailbox") === route)
+				.filter((row) => row.status === "sending" || clock().getTime() < Date.parse(row.expiresAt))
+				.map((row) => ({
+					number: row.id,
+					to: row.to,
+					...(row.cc.length > 0 ? { cc: row.cc } : {}),
+					subject: row.subject,
+					body: row.body.length <= LISTED_BODY_CHARS
+						? row.body
+						: `${row.body.slice(0, LISTED_BODY_CHARS).replace(/[\uD800-\uDBFF]$/, "")}… [cut]`,
+					state: row.status === "sending"
+						? "the operator tapped Send; whether it went out is not known yet"
+						: `waiting for the operator to tap Send until ${localTime(row.expiresAt)}`,
+					created: localTime(row.createdAt),
+				})),
+		};
 	};
 
 	const requestDraft = async (
@@ -495,6 +530,7 @@ export function startMailApproval(deps: MailApprovalDeps, tickMs = SWEEP_TICK_MS
 	return {
 		requestDraft,
 		withdrawDraft,
+		waitingDrafts,
 		decide,
 		pending: () => deps.outbox.pending(),
 		sweep,

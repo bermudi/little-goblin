@@ -830,6 +830,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 				});
 			};
 			await click("Record a voice note");
+			expect(container.querySelector(".rec-hint")?.textContent).toBe("recording — press the mic again to send");
 			await click("Stop and send");
 			expect(uploads.length).toBe(1);
 			const ref = {

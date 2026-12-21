@@ -150,7 +150,11 @@ export async function readJson(
 	try {
 		data = JSON.parse(text) as unknown;
 	} catch (err) {
-		log.warn("web provider sent a non-JSON response", { provider, error: errorMessage(err).slice(0, BODY_HEAD) });
+		log.warn("web provider sent a non-JSON response", {
+			provider,
+			error: errorMessage(err).slice(0, BODY_HEAD),
+			bodyHead: text.slice(0, BODY_HEAD),
+		});
 		throw new ProviderError(provider, "non-JSON response");
 	}
 	return { data, bytes: Buffer.byteLength(text) };

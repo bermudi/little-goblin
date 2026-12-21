@@ -6,6 +6,7 @@ import { log } from "../../log.ts";
 import { clampChars, fetchOk, fenceUntrusted, postJson, readJson, readTextCapped, renderHits, str, ProviderError } from './web.ts';
 import type { SearchHit, WebToolDeps, WebControl } from './web.ts';
 import { errorMessage, isObject } from "../../narrow.ts";
+import { parseHtmlDocument } from "../../linkedom.ts";
 
 const TIMEOUT_MS = 15_000;
 const DDG_HTML_CAP = 8 * 1024 * 1024;
@@ -247,15 +248,15 @@ const ddgSearch: SearchAdapter = async (opts) => {
 		}
 	}
 	if (hits.length === 0) {
-		if (DDG_CHALLENGE.test(html)) throw ddgBlocked(status);
-		if (!DDG_NO_MATCHES.test(html))
+		const page = parseHtmlDocument(html);
+		if (page.querySelectorAll(DDG_CHALLENGE).length > 0) throw ddgBlocked(status);
+		if (page.querySelectorAll(".no-results__message").length === 0)
 			throw new ProviderError("ddg", "the page had no results and no \"no results\" message", status);
 	}
 	return { hits, status };
 };
 
-const DDG_CHALLENGE = /<[^>]+(?:\bid="challenge-form"|\bclass="[^"]*\banomaly-modal)/;
-const DDG_NO_MATCHES = /<[^>]+\bclass="(?:[^"]*\s)?no-results__message[\s"]/;
+const DDG_CHALLENGE = '#challenge-form, [class*="anomaly-modal"]';
 
 function ddgBlocked(status: number): ProviderError {
 	return new ProviderError("ddg", `search was blocked by a bot check (HTTP ${status})`, status);

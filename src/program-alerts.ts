@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { z } from "zod";
 import { appLink } from "./app-link.ts";
+import { LITTLE_GOBLIN_BOT_ID } from "./bots.ts";
 import { appIdOf } from "./conversation-address.ts";
 import { tzAbbrev } from "./cron-words.ts";
 import { log } from "./log.ts";
@@ -14,7 +15,10 @@ const problemSchema = z.enum([
 	"needs_operator",
 	"unconfirmed",
 	"message",
+	"report",
 ]);
+
+const REPORT_SHOWN = 4000;
 
 const descriptions: Record<z.infer<typeof problemSchema>, string> = {
 	submit_failed: "could not start",
@@ -25,6 +29,7 @@ const descriptions: Record<z.infer<typeof problemSchema>, string> = {
 	needs_operator: "needs your help",
 	unconfirmed: "finished without confirming the task",
 	message: "says",
+	report: "says",
 };
 
 const alertSchema = z.object({
@@ -40,14 +45,21 @@ const alertSchema = z.object({
 	run_chat_exists: z.number(),
 	program_exists: z.number(),
 	program_name: z.string().nullable(),
+	bot_name: z.string().nullable(),
+	reply: z.string().nullable(),
+	target: z.string().nullable(),
+	target_outside: z.number(),
+	target_origins: z.string().nullable(),
 });
 
 type AlertRow = z.infer<typeof alertSchema>;
 
 const ALERT_DETAIL = `WITH alert AS (
-		SELECT a.*, p.name, p.id IS NOT NULL AS program_exists,
+		SELECT a.*, p.name, p.target, p.id IS NOT NULL AS program_exists,
 			(SELECT MAX(c.memory_excluded) FROM conversations c
-			 WHERE c.id = p.target OR c.id GLOB p.target || ':*') IS 0 AS on_record
+			 WHERE c.id = p.target OR c.id GLOB p.target || ':*') IS 0 AS on_record,
+			(SELECT b.name FROM bot_chats bc JOIN bots b ON b.id = bc.bot_id
+			 WHERE bc.conversation_id = p.target AND bc.bot_id <> '${LITTLE_GOBLIN_BOT_ID}') AS bot_name
 		FROM program_run_alerts a
 		LEFT JOIN programs p ON p.id = a.program_id
 		WHERE a.run_id = ?
@@ -55,6 +67,11 @@ const ALERT_DETAIL = `WITH alert AS (
 	SELECT a.run_id, a.program_id, a.scheduled_for, a.problem, a.program_exists,
 		r.outcome, r.message, r.conversation_id,
 		CASE WHEN a.on_record THEN a.name END AS program_name,
+		CASE WHEN a.on_record THEN a.bot_name END AS bot_name,
+		CASE WHEN a.on_record AND a.problem = 'report' AND r.conversation_id IS NULL THEN r.reply END AS reply,
+		CASE WHEN a.on_record THEN a.target END AS target,
+		COALESCE(t.sources_tracked = 0 OR t.outside_mark_seq IS NOT NULL, 0) AS target_outside,
+		t.outside_mark_origins AS target_origins,
 		r.reason IS NOT NULL AS has_reason,
 		CASE WHEN a.on_record AND c.sources_tracked = 1
 			AND c.outside_mark_seq IS NULL AND c.memory_excluded = 0
@@ -62,7 +79,8 @@ const ALERT_DETAIL = `WITH alert AS (
 		c.id IS NOT NULL AS run_chat_exists
 	FROM alert a
 	LEFT JOIN program_runs r ON r.id = a.run_id
-	LEFT JOIN conversations c ON c.id = r.conversation_id AND c.program_run_id = r.id`;
+	LEFT JOIN conversations c ON c.id = r.conversation_id AND c.program_run_id = r.id
+	LEFT JOIN conversations t ON t.id = a.target`;
 
 export function installProgramAlerts(db: Database): void {
 	db.exec(`CREATE TABLE IF NOT EXISTS program_run_alerts (
@@ -77,12 +95,14 @@ export function installProgramAlerts(db: Database): void {
 	WHEN OLD.status IN ('starting', 'submitted')
 	AND (NEW.status IN ('submit_failed', 'skipped_late', 'turn_failed', 'interrupted')
 		OR (NEW.status = 'turn_completed' AND COALESCE(NEW.outcome, 'unconfirmed') NOT IN ('done', 'no_change'))
-		OR (NEW.status = 'turn_completed' AND NEW.message IS NOT NULL AND NEW.conversation_id IS NOT NULL AND NEW.outcome IN ('done', 'no_change')))
+		OR (NEW.status = 'turn_completed' AND NEW.message IS NOT NULL AND NEW.conversation_id IS NOT NULL AND NEW.outcome IN ('done', 'no_change'))
+		OR (NEW.status = 'turn_completed' AND NEW.reply IS NOT NULL AND NEW.conversation_id IS NULL AND NEW.outcome = 'done'))
 	BEGIN
 		INSERT OR REPLACE INTO program_run_alerts (run_id, program_id, scheduled_for, problem)
 		VALUES (NEW.id, NEW.program_id, NEW.scheduled_for,
 			CASE
 				WHEN NEW.status = 'turn_completed' AND NEW.message IS NOT NULL AND NEW.conversation_id IS NOT NULL AND NEW.outcome IN ('done', 'no_change') THEN 'message'
+				WHEN NEW.status = 'turn_completed' AND NEW.reply IS NOT NULL AND NEW.conversation_id IS NULL AND COALESCE(NEW.outcome, 'unconfirmed') IN ('done', 'unconfirmed') THEN 'report'
 				WHEN NEW.status = 'turn_completed' THEN COALESCE(NEW.outcome, 'unconfirmed')
 				ELSE NEW.status
 			END);
@@ -100,22 +120,60 @@ function oneLine(text: string): string {
 	return text.replace(/[\s\p{Cc}\p{Co}\u202A-\u202E\u2066-\u2069]+/gu, " ").trim();
 }
 
-function programName(row: AlertRow): string {
-	if (row.program_exists === 0) return "";
-	return oneLine(row.program_name ?? "")
+function plainName(text: string): string {
+	return oneLine(text)
 		.replace(/[[\]`*_~<>]/g, "")
 		.replaceAll('"', "'")
 		.trim();
 }
 
+function programName(row: AlertRow): string {
+	if (row.program_exists === 0) return "";
+	return plainName(row.program_name ?? "");
+}
+
+function botName(row: AlertRow): string {
+	if (row.program_exists === 0) return "";
+	return plainName(row.bot_name ?? "");
+}
+
 function programLabel(row: AlertRow): string {
 	if (row.program_exists === 0) return `Deleted program #${row.program_id}`;
 	const name = programName(row);
-	return name === "" ? `Program #${row.program_id}` : `Program "${name}" (#${row.program_id})`;
+	const bot = botName(row);
+	const owner = bot === "" ? "Program" : `${bot}'s program`;
+	return name === "" ? `${owner} #${row.program_id}` : `${owner} "${name}" (#${row.program_id})`;
 }
 
-function alertText(row: AlertRow, publicUrl: string | undefined): string {
-	const { problem, outcome, message, conversation_id } = row;
+function cutReport(reply: string, bot: string): string {
+	if (reply.length <= REPORT_SHOWN) return reply;
+	const head = reply.slice(0, REPORT_SHOWN);
+	const at = Math.max(head.lastIndexOf("\n\n"), head.lastIndexOf("\n"));
+	const kept = (at > 0 ? head.slice(0, at) : head).trimEnd();
+	return `${kept}\n\n… The rest is in ${bot}'s chat.`;
+}
+
+function reportText(row: AlertRow, publicUrl: string | undefined): string | null {
+	const reply = row.reply?.trim() ?? "";
+	const bot = botName(row);
+	if (reply === "" || bot === "" || row.target === null) return null;
+	const appId = appIdOf(row.target);
+	const name = programName(row);
+	const link = appId !== null && publicUrl !== undefined
+		? `\n\n[Open ${bot}'s chat](${appLink(publicUrl, appId)})`
+		: "";
+	return `**${bot}${name === "" ? "" : ` · ${name}`}:** ${cutReport(reply, bot)}${link}`;
+}
+
+function alertText(row: AlertRow, publicUrl: string | undefined): string | null {
+	const { outcome, message, conversation_id } = row;
+	let problem = row.problem;
+	if (problem === "report") {
+		const report = reportText(row, publicUrl);
+		if (report !== null) return report;
+		if (outcome !== null) return null;
+		problem = "unconfirmed";
+	}
 	const prior =
 		problem !== "message" && outcome && outcome !== problem
 			? ` after reporting ${outcome.replaceAll("_", " ")}`
@@ -144,6 +202,19 @@ function alertText(row: AlertRow, publicUrl: string | undefined): string {
 	return `${programLabel(row)} ${descriptions[problem]}${prior}${detail === null ? "." : `: ${detail}`}\n\n${next.join(" ")}`;
 }
 
+const originsSchema = z.array(z.string());
+
+function outsideOrigins(row: AlertRow, publicUrl: string | undefined): string[] | null {
+	if (row.problem !== "report" || row.target_outside === 0 || reportText(row, publicUrl) === null) return null;
+	let known: string[] = [];
+	try {
+		known = originsSchema.parse(JSON.parse(row.target_origins ?? "[]"));
+	} catch (err) {
+		log.warn("bot report outside origins unreadable", err, { runId: row.run_id });
+	}
+	return ["bot-report", ...known, ...(known.length === 0 ? ["history:unknown"] : [])];
+}
+
 export interface AlertBell {
 	runId: number;
 	body: string;
@@ -162,7 +233,7 @@ function alertBell(row: AlertRow): AlertBell | null {
 
 export function flushProgramAlerts(
 	db: Database,
-	notify: (text: string, bell: AlertBell | null) => void,
+	notify: (text: string, bell: AlertBell | null, outside: string[] | null) => void,
 	publicUrl?: string,
 ): void {
 	const pending = db.query<{ run_id: number }, []>(
@@ -175,9 +246,10 @@ export function flushProgramAlerts(
 		const parsed = alertSchema.safeParse(row);
 		if (!parsed.success) {
 			log.error("invalid scheduled alert", parsed.error, { runId: id });
-			notify(`Scheduled run #${id} has an unreadable result. Check Programs for details.`, { runId: id, body: "A scheduled job had a problem" });
+			notify(`Scheduled run #${id} has an unreadable result. Check Programs for details.`, { runId: id, body: "A scheduled job had a problem" }, null);
 		} else {
-			notify(alertText(parsed.data, publicUrl), alertBell(parsed.data));
+			const text = alertText(parsed.data, publicUrl);
+			if (text !== null) notify(text, alertBell(parsed.data), outsideOrigins(parsed.data, publicUrl));
 		}
 		acknowledge.run(id);
 	});

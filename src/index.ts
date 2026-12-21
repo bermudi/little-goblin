@@ -76,8 +76,7 @@ import { openNotes } from "./notes.ts";
 import { makePodman } from "./podman.ts";
 import { startProgramApproval } from "./program-approval.ts";
 import { startProgramOps } from "./program-ops.ts";
-import { flushProgramAlerts } from "./program-alerts.ts";
-import type { AlertBell } from "./program-alerts.ts";
+import { deliverProgramAlerts } from "./program-alert-delivery.ts";
 import { openPrograms } from "./programs.ts";
 import { startAgentChildren } from "./agent-children.ts";
 import { requireRetiredProjects } from "./project-retirement.ts";
@@ -542,20 +541,13 @@ async function boot() {
 		store.append(conversation.id, [noticeMessage(text)]);
 		return conversation.id;
 	};
-	delivery.firingDeps.flushScheduleAlerts = () => {
-		let changed: string | undefined;
-		const bells: { conversationId: string; bell: AlertBell }[] = [];
-		flushProgramAlerts(store.db, (text, bell) => {
-			changed = appendRollingNotice(text);
-			if (bell !== null) bells.push({ conversationId: changed, bell });
-		}, configRef.current.publicUrl || undefined);
-		if (changed !== undefined) runtime.emitConversationHistory(changed);
-		for (const { conversationId, bell } of bells) {
-			appPush.notifyNotice(conversationId, { key: `program-run:${bell.runId}`, body: bell.body }).catch((err: unknown) => {
-				log.warn("scheduled alert push failed", err, { runId: bell.runId });
-			});
-		}
-	};
+	delivery.firingDeps.flushScheduleAlerts = () => deliverProgramAlerts({
+		store,
+		sources,
+		config: () => configRef.current,
+		emitHistory: (id) => runtime.emitConversationHistory(id),
+		push: appPush,
+	});
 	delivery.firingDeps.flushReminders = () => {
 		const fired = reminders.deliverDue({
 			exists: (id) => store.get(id) !== null,

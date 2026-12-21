@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { checkInjection, verdictLine } from "./injection.ts";
 import type { System1Client } from "./system1.ts";
 import { log } from "./log.ts";
+import { isObject } from "./narrow.ts";
 import type { MailHit } from "./mail.ts";
 import { programFireTag } from "./tags.ts";
 import { appConversationOf, telegramAddressOf } from "./targets.ts";
@@ -632,11 +633,13 @@ function scheduleRetrySink(
 	const ladder = ladderFor(deps);
 	return (base) => {
 		let sawModelOutput = false;
+		let finalText = "";
 		const wrappedCallbacks = {
 			...base,
 			scheduledRunId: runId,
 			onTextDelta: (delta: string) => {
 				sawModelOutput = true;
+				finalText += delta;
 				base.onTextDelta(delta);
 			},
 			onReasoningDelta: (delta: string) => {
@@ -645,6 +648,7 @@ function scheduleRetrySink(
 			},
 			onToolCall: (toolName: string, input: unknown) => {
 				sawModelOutput = true;
+				finalText = isRunReport(toolName, input) && finalText.trim() !== "" ? `${finalText.trimEnd()}\n\n` : "";
 				base.onToolCall(toolName, input);
 			},
 			onDone: (done: TurnDone) => {
@@ -658,7 +662,8 @@ function scheduleRetrySink(
 					if (!considerRetry(deps, ladder, program, scheduledFor, delays, attempt, done, output, runId)) {
 						const status = done.kind === "error" ? "turn_failed"
 							: done.kind === "fenced" || done.forced ? "interrupted" : "turn_completed";
-						deps.programs.runs.finish(runId, status, wallClock(deps));
+						const reply = status === "turn_completed" ? chatRunReply(deps, program, runId, finalText) : null;
+						deps.programs.runs.finish(runId, status, wallClock(deps), reply);
 					}
 				}
 			},
@@ -676,6 +681,19 @@ function scheduleRetrySink(
 		const { onStreamChunk: _onStreamChunk, ...headlessBase } = wrappedCallbacks;
 		return { ...headlessBase, delivery: "headless" };
 	};
+}
+
+const REPLY_KEPT = 16_000;
+
+function isRunReport(toolName: string, input: unknown): boolean {
+	return toolName === "program" && isObject(input) && input.action === "report";
+}
+
+function chatRunReply(deps: SchedulerDeps, program: Program, runId: number, text: string): string | null {
+	if (appConversationOf(program.target) === null) return null;
+	if (deps.programs.runs.get(runId)?.conversationId != null) return null;
+	const reply = text.trim();
+	return reply === "" ? null : reply.slice(0, REPLY_KEPT);
 }
 
 // The ladder decision, from the terminal status: retry only a transient

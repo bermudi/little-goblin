@@ -2481,3 +2481,345 @@ test("scheduler rejects duplicate owners and stopped handles cannot scan or stop
 		s.stop();
 	}
 });
+
+describe("bot reports", () => {
+	const URL = "https://goblin.example";
+
+	function botProgram(
+		h: Harness,
+		overrides: Partial<{ runMode: "chat" | "fresh"; name: string }> = {},
+	) {
+		const bot = h.store.bots.create(
+			{
+				id: "22222222-2222-4222-8222-222222222222",
+				name: "Gardener",
+				instructions: "",
+				folder: "/tmp",
+				model: null,
+				thinking: null,
+				createdAt: new Date(),
+			},
+			{ model: "zai/m", thinking: "medium" },
+		);
+		const program = h.deps.programs.create(
+			{
+				name: overrides.name ?? "watering",
+				cron: "* * * * *",
+				charter: "Water the plants.",
+				address: { target: bot.mainConversationId },
+				runMode: overrides.runMode ?? "chat",
+			},
+			new Date(Date.now() - 5 * 60_000),
+		);
+		return { bot, program, chat: bot.mainConversationId };
+	}
+
+	async function runWith(
+		h: Harness,
+		program: Program,
+		opts: {
+			reply?: string;
+			outcome?: "done" | "no_change" | "blocked" | "needs_operator";
+			done?: TurnDone;
+		} = {},
+	) {
+		const current = h.deps.programs.get(program.id)!;
+		fireScheduled(h.deps, current, current.lastRun === null ? new Date() : new Date(current.nextRun!));
+		const sink = h.submitted.at(-1)!.sink;
+		const runId = h.deps.programs.runs.latest(program.id)!.id;
+		sink.onTextDelta("Looking at the plants.");
+		sink.onToolCall("program", {});
+		if (opts.outcome !== undefined) {
+			expect(h.deps.programs.runs.report(runId, opts.outcome, "why", new Date())).toBe(true);
+		}
+		if (opts.reply !== undefined) sink.onTextDelta(opts.reply);
+		await sink.onDone(opts.done ?? { kind: "completed" });
+		return runId;
+	}
+
+	function flush(h: Harness, publicUrl: string | null = URL) {
+		const out: { text: string; bell: string | null; outside: string[] | null }[] = [];
+		flushProgramAlerts(h.store.db, (text, bell, outside) => out.push({ text, bell: bell?.body ?? null, outside }), publicUrl ?? undefined);
+		return out;
+	}
+
+	function pending(h: Harness): number {
+		return h.store.db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM program_run_alerts").get()!.n;
+	}
+
+	test("a chat-mode run in a bot's chat shows its last words, with the bot's name and a link", async () => {
+		const h = harness();
+		const { program, chat } = botProgram(h);
+		await runWith(h, program, { reply: "The tomatoes are fine.\n\nThe basil needs water.", outcome: "done" });
+		const [notice, ...rest] = flush(h);
+		expect(rest).toEqual([]);
+		expect(notice!.text).toBe(
+			`**Gardener · watering:** The tomatoes are fine.\n\nThe basil needs water.\n\n[Open Gardener's chat](${URL}/app/c/${chat.slice("app/".length)})`,
+		);
+		expect(notice!.bell).toBeNull();
+		expect(notice!.outside).toBeNull();
+		expect(pending(h)).toBe(0);
+		expect(flush(h)).toEqual([]);
+	});
+
+	test("without a public address the report has no link", async () => {
+		const h = harness();
+		const { program } = botProgram(h);
+		await runWith(h, program, { reply: "All good.", outcome: "done" });
+		expect(flush(h, null).map((n) => n.text)).toEqual(["**Gardener · watering:** All good."]);
+	});
+
+	test("only the text after the run's last tool call is the reply", async () => {
+		const h = harness();
+		const { program } = botProgram(h);
+		await runWith(h, program, { reply: "Final words.", outcome: "done" });
+		expect(flush(h).map((n) => n.text)[0]).toStartWith("**Gardener · watering:** Final words.");
+	});
+
+	test("words written before the run marks itself done stay in the report, earlier working notes do not", async () => {
+		const h = harness();
+		const { program } = botProgram(h);
+		fireScheduled(h.deps, program, new Date());
+		const sink = h.submitted.at(-1)!.sink;
+		const runId = h.deps.programs.runs.latest(program.id)!.id;
+		sink.onTextDelta("Checking the forecast.");
+		sink.onToolCall("search", { query: "forecast" });
+		sink.onTextDelta("Water the basil tonight.");
+		sink.onToolCall("program", { action: "report", runId, outcome: "done" });
+		expect(h.deps.programs.runs.report(runId, "done", null, new Date())).toBe(true);
+		sink.onTextDelta("The advice is above.");
+		await sink.onDone({ kind: "completed" });
+		expect(flush(h, null).map((n) => n.text)).toEqual([
+			"**Gardener · watering:** Water the basil tonight.\n\nThe advice is above.",
+		]);
+	});
+
+	test.each(["no_change", undefined] as const)("a %s run, or an empty reply, shows nothing", async (outcome) => {
+		const h = harness();
+		const { program } = botProgram(h);
+		await runWith(h, program, { reply: "Nothing new.", ...(outcome === undefined ? {} : { outcome }) });
+		if (outcome === undefined) expect(flush(h).map((n) => n.text)).toEqual([expect.stringContaining("**Gardener · watering:** Nothing new.")]);
+		else expect(flush(h)).toEqual([]);
+		await runWith(h, program, { reply: "  \n ", outcome: "done" });
+		await runWith(h, program, { outcome: "done" });
+		expect(flush(h)).toEqual([]);
+		expect(pending(h)).toBe(0);
+	});
+
+	test("webhook and mail fires of a bot's program make no report", async () => {
+		const h = harness();
+		const { program } = botProgram(h);
+		fireWebhook(h.deps, program, "hit", new Date());
+		await fireMail(h.deps, program, [hit("m1")], "9", new Date());
+		for (const submitted of h.submitted) {
+			submitted.sink.onTextDelta("Reply to an event.");
+			await submitted.sink.onDone({ kind: "completed" });
+		}
+		expect(h.submitted).toHaveLength(2);
+		expect(pending(h)).toBe(0);
+		expect(flush(h)).toEqual([]);
+	});
+
+	test("fresh runs, Telegram targets, chats without a bot and the Rolling chat make no report", async () => {
+		const h = harness();
+		const fresh = botProgram(h, { runMode: "fresh" });
+		await runWith(h, fresh.program, { reply: "Fresh words.", outcome: "done" });
+		const telegram = h.deps.programs.create(
+			{ name: "tg", cron: "* * * * *", charter: "c", address: { chatId: -100, threadId: 7 }, runMode: "chat" },
+			new Date(Date.now() - 5 * 60_000),
+		);
+		await runWith(h, telegram, { reply: "Telegram words.", outcome: "done" });
+		const loose = h.store.resolve(appAddress("loose"), "/w");
+		const rolling = h.store.rollApp(config);
+		const little = h.store.resolve(appAddress("little"), "/w");
+		h.store.bots.attachSideChat(little.id, "little-goblin");
+		for (const target of [loose.id, rolling.id, little.id]) {
+			const program = h.deps.programs.create(
+				{ name: `p-${target}`, cron: "* * * * *", charter: "c", address: { target }, runMode: "chat" },
+				new Date(Date.now() - 5 * 60_000),
+			);
+			await runWith(h, program, { reply: "Words.", outcome: "done" });
+		}
+		expect(flush(h)).toEqual([]);
+		expect(pending(h)).toBe(0);
+	});
+
+	test("a bot chat kept off the record makes no report, and its problems keep no names", async () => {
+		const h = harness();
+		const { program, chat } = botProgram(h);
+		h.store.setMeta(chat, { memoryExcluded: true });
+		await runWith(h, program, { reply: "Secret words.", outcome: "done" });
+		expect(flush(h)).toEqual([]);
+		await runWith(h, program, { reply: "More secret words." });
+		const [alert, ...rest] = flush(h);
+		expect(rest).toEqual([]);
+		expect(alert!.text).toStartWith(`Program #${program.id} finished without confirming the task.`);
+		expect(alert!.text).not.toContain("Gardener");
+		expect(alert!.text).not.toContain("secret");
+	});
+
+	test("problems keep their alert, name the bot, and never come with a report", async () => {
+		const h = harness();
+		const { program } = botProgram(h);
+		await runWith(h, program, { reply: "I could not log in.", outcome: "blocked" });
+		await runWith(h, program, { reply: "Which pot?", outcome: "needs_operator" });
+		await runWith(h, program, { done: { kind: "error", message: "boom", modelCalls: 1 } });
+		const alerts = flush(h);
+		expect(alerts.map((a) => a.text.split("\n")[0])).toEqual([
+			`Gardener's program "watering" (#${program.id}) reported a blocker.`,
+			`Gardener's program "watering" (#${program.id}) needs your help.`,
+			`Gardener's program "watering" (#${program.id}) failed during execution.`,
+		]);
+		expect(alerts.map((a) => a.outside)).toEqual([null, null, null]);
+		expect(alerts.map((a) => a.text).join(" ")).not.toContain("I could not log in");
+		expect(pending(h)).toBe(0);
+	});
+
+	test("an unconfirmed run with a reply shows the report, and without one keeps its alert", async () => {
+		const h = harness();
+		const { program } = botProgram(h);
+		await runWith(h, program, { reply: "Watered everything." });
+		await runWith(h, program, { reply: "" });
+		const alerts = flush(h);
+		expect(alerts).toHaveLength(2);
+		expect(alerts[0]!.text).toStartWith("**Gardener · watering:** Watered everything.");
+		expect(alerts[1]!.text).toStartWith(`Gardener's program "watering" (#${program.id}) finished without confirming the task.`);
+	});
+
+	test("a second turn in the bot's chat right after the run changes nothing", async () => {
+		const h = harness();
+		const { program, chat } = botProgram(h);
+		await runWith(h, program, { reply: "The run's own words.", outcome: "done" });
+		h.store.append(chat, [
+			{ id: "later", role: "assistant", parts: [{ type: "text", text: "A later turn's words." }] },
+		]);
+		const later = h.submitted[0]!.sink;
+		later.onTextDelta("Late text on the finished sink.");
+		const [notice] = flush(h);
+		expect(notice!.text).toContain("The run's own words.");
+		expect(notice!.text).not.toContain("later");
+		expect(notice!.text).not.toContain("Late text");
+	});
+
+	test("a rename before delivery uses the live name", async () => {
+		const h = harness();
+		const { bot, program } = botProgram(h);
+		await runWith(h, program, { reply: "One.", outcome: "done" });
+		h.store.bots.patch(bot.id, { name: "Greenhouse" });
+		expect(flush(h).map((n) => n.text)).toEqual([expect.stringContaining("**Greenhouse · watering:** One.")]);
+	});
+
+	test("a program deleted, a bot moved back or a chat deleted before delivery shows no report", async () => {
+		const h = harness();
+		const { bot, program } = botProgram(h);
+		await runWith(h, program, { reply: "Two.", outcome: "done" });
+		h.deps.programs.remove(program.id);
+		expect(flush(h)).toEqual([]);
+
+		const side = h.store.resolve(appAddress("side"), "/w");
+		h.store.bots.attachSideChat(side.id, bot.id);
+		const sideProgram = h.deps.programs.create(
+			{ name: "side", cron: "* * * * *", charter: "c", address: { target: side.id }, runMode: "chat" },
+			new Date(Date.now() - 5 * 60_000),
+		);
+		await runWith(h, sideProgram, { reply: "Three.", outcome: "done" });
+		h.store.deleteConversation(side.id);
+		expect(flush(h)).toEqual([]);
+
+		const mainProgram = h.deps.programs.create(
+			{ name: "main", cron: "* * * * *", charter: "c", address: { target: bot.mainConversationId }, runMode: "chat" },
+			new Date(Date.now() - 5 * 60_000),
+		);
+		await runWith(h, mainProgram, { reply: "Four.", outcome: "done" });
+		expect(h.store.bots.moveBack(bot.id, () => false).kind).toBe("moved");
+		expect(flush(h)).toEqual([]);
+		expect(pending(h)).toBe(0);
+	});
+
+	test("a program deleted before delivery leaves an unconfirmed run as a deleted-program alert", async () => {
+		const h = harness();
+		const { program } = botProgram(h);
+		await runWith(h, program, { reply: "Words." });
+		h.deps.programs.remove(program.id);
+		const [alert] = flush(h);
+		expect(alert!.text).toStartWith(`Deleted program #${program.id} finished without confirming the task.`);
+	});
+
+	test("a restart between the turn's end and delivery still delivers the same report", async () => {
+		const h = harness();
+		const { program } = botProgram(h);
+		await runWith(h, program, { reply: "Before the restart.", outcome: "done" });
+		flushProgramAlerts(h.store.db, () => {
+			throw new Error("down");
+		});
+		expect(pending(h)).toBe(1);
+		const path = h.store.db.filename;
+		const reopened = openStore(path);
+		openPrograms(path);
+		const out: string[] = [];
+		flushProgramAlerts(reopened.db, (text) => out.push(text));
+		expect(out).toEqual([expect.stringContaining("**Gardener · watering:** Before the restart.")]);
+		flushProgramAlerts(reopened.db, (text) => out.push(text));
+		expect(out).toHaveLength(1);
+	});
+
+	test("a long report is cut at a paragraph and points to the bot's chat", async () => {
+		const h = harness();
+		const { program } = botProgram(h);
+		const paragraph = "word ".repeat(150).trim();
+		const reply = Array.from({ length: 10 }, () => paragraph).join("\n\n");
+		await runWith(h, program, { reply, outcome: "done" });
+		const [notice] = flush(h, null);
+		const body = notice!.text.slice("**Gardener · watering:** ".length);
+		expect(body.endsWith("\n\n… The rest is in Gardener's chat.")).toBe(true);
+		const kept = body.slice(0, -"\n\n… The rest is in Gardener's chat.".length);
+		expect(kept.length).toBeLessThanOrEqual(4000);
+		expect(kept.split("\n\n").every((p) => p === paragraph)).toBe(true);
+		await runWith(h, program, { reply: "x".repeat(5000), outcome: "done" });
+		const [hard] = flush(h, null);
+		expect(hard!.text).toEndWith(`${"x".repeat(4000)}\n\n… The rest is in Gardener's chat.`);
+		await runWith(h, program, { reply: "y".repeat(4000), outcome: "done" });
+		expect(flush(h, null)[0]!.text).not.toContain("The rest is in");
+	});
+
+	test("a retried occurrence gives one notice", async () => {
+		const h = harness();
+		const { program } = botProgram(h);
+		fireScheduled(h.deps, program, new Date(), { retryDelaysMs: [2] });
+		await h.submitted[0]!.sink.onDone({ kind: "error", message: "fetch failed", modelCalls: 0, transient: true });
+		await waitUntil(() => h.submitted.length >= 2, "retry submits");
+		const sink = h.submitted[1]!.sink;
+		const runId = h.deps.programs.runs.latest(program.id)!.id;
+		expect(h.deps.programs.runs.report(runId, "done", null, new Date())).toBe(true);
+		sink.onTextDelta("After the retry.");
+		await sink.onDone({ kind: "completed" });
+		expect(flush(h).map((n) => n.text)).toEqual([expect.stringContaining("After the retry.")]);
+		expect(pending(h)).toBe(0);
+	});
+
+	test("a reopened occurrence replaces its undelivered report instead of adding one", async () => {
+		const h = harness();
+		const { program } = botProgram(h);
+		const runId = await runWith(h, program, { reply: "First.", outcome: "done" });
+		const run = h.deps.programs.runs.get(runId)!;
+		expect(pending(h)).toBe(1);
+		h.deps.programs.runs.start(program.id, new Date(run.scheduledFor), new Date());
+		expect(pending(h)).toBe(0);
+		h.deps.programs.runs.report(runId, "done", null, new Date());
+		h.deps.programs.runs.finish(runId, "turn_completed", new Date(), "Second.");
+		expect(flush(h).map((n) => n.text)).toEqual([expect.stringContaining("**Gardener · watering:** Second.")]);
+	});
+
+	test("a run's chat that read outside content hands the mark to the Rolling chat's notice", async () => {
+		const h = harness();
+		const { program, chat } = botProgram(h);
+		await runWith(h, program, { reply: "Clean.", outcome: "done" });
+		expect(flush(h)[0]!.outside).toBeNull();
+		h.sources.markConversation(chat, ["web:example.com"]);
+		await runWith(h, program, { reply: "Dirty.", outcome: "done" });
+		expect(flush(h)[0]!.outside).toEqual(["bot-report", "web:example.com"]);
+		h.store.db.run("UPDATE conversations SET sources_tracked = 0, outside_mark_seq = NULL, outside_mark_origins = NULL WHERE id = ?", [chat]);
+		await runWith(h, program, { reply: "Unknown.", outcome: "done" });
+		expect(flush(h)[0]!.outside).toEqual(["bot-report", "history:unknown"]);
+	});
+});

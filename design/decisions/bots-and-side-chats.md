@@ -135,6 +135,20 @@ Goblin and retires the bot ID. Converting the chat again creates a new bot ID.
 - A closed bot hides its side chats. The mark on its row is what keeps their
   work visible, so a missing mark is a bug, not a style issue.
 
+### Scheduled reports (#1111)
+
+Operator ruling, 2026-11-24 (#926): a scheduled report shows in the Rolling
+chat as written, with the bot's name; Goblin does not run again to relay it.
+Built 2026-12-21 for `chat`-mode programs in a custom bot's chat; see
+[bot reports](../programs.md). Only Goblin reads every bot, so the report is
+a notice in the Rolling chat, not a handover: it asks for no work and wakes
+no turn. The bot's chat stays the full record. A bot chat that is off the
+record posts no report, and one that read outside content marks the Rolling
+chat, as a received handover does. **Proposed 2026-12-21, #1111; needs the
+operator's yes at merge:** the mark rule (a notice from such a chat marks the
+Rolling chat; the model sees only the notice text) and the look
+(`**<bot> · <program>:**`, the reply, an "Open <bot>'s chat" link).
+
 ### Bot pages and new bots
 
 Operator rulings, 2026-11-28 (#1005). The chat header and right panel link

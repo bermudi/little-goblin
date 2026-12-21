@@ -353,6 +353,15 @@ spellings owned by src/tags.ts) at a block start renders fenced as
 `status`, not as a transcript paragraph — it is the event envelope, and
 the prose after it in the same paragraph continues as text.
 
+**System notices read like a message.** A system message that has words
+of its own (a bot report, a reminder, news from a quiet job, an alert) is
+drawn as a notice: a reply's size, colour and markdown, left aligned, with
+a thin rule on its left to tell it from Goblin's own replies. It is often
+the main thing the operator came to read, so it is not drawn small and
+muted. The client tells the two apart by the text part alone; the server
+has no notice kind. A system message with no text (a card) and the
+"turn stopped" record keep the small muted event line.
+
 **A cramped column drops the width selector (ruling 2026-11-22, #891).**
 The chat header never wraps. When the chat column is too narrow for it,
 the Chat tools menu drops its Wide column item; the stored choice is kept. "Too narrow"

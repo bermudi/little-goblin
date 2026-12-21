@@ -1269,6 +1269,53 @@ describe("unlanded turn records (issue #408)", () => {
       expect(sys?.textContent).toContain("plain service notice");
       expect(dom.container.querySelector("details.unlanded-note")).toBeNull();
     });
+
+    test("a system message that says something is drawn as a notice, with its markdown", async () => {
+      fakeFetch([
+        {
+          id: "n1",
+          role: "system",
+          parts: [{ type: "text", text: "Time to stretch." }],
+        },
+        {
+          id: "n2",
+          role: "system",
+          parts: [
+            {
+              type: "text",
+              text: "**Price check:** two shops moved.\n\n- Shop A: $5\n- Shop B: $6\n\n| Shop | Price |\n| --- | --- |\n| A | 5 |\n\n[See the run](https://example.test/app/c/x)",
+            },
+          ],
+        },
+      ]);
+      await mount();
+      const notices = dom.container.querySelectorAll(".msg.system.notice");
+      expect(notices.length).toBe(2);
+      expect(notices[0]?.textContent).toBe("Time to stretch.");
+      const long = notices[1];
+      expect(long?.querySelectorAll("ul.md-list li").length).toBe(2);
+      expect(long?.querySelector("table.md-table")).not.toBeNull();
+      expect(long?.querySelector("a")?.getAttribute("href")).toBe("https://example.test/app/c/x");
+    });
+
+    test("an event line with no text of its own is not a notice", async () => {
+      fakeFetch([
+        {
+          id: "c1",
+          role: "system",
+          parts: [{ type: "step-start" }],
+        },
+        {
+          id: "a4",
+          role: "system",
+          parts: [{ type: "text", text: "[system event: record]" }],
+          metadata: { unlanded: { kind: "aborted", runId: "r4" } },
+        },
+      ]);
+      await mount();
+      expect(dom.container.querySelectorAll(".msg.system").length).toBe(2);
+      expect(dom.container.querySelector(".msg.system.notice")).toBeNull();
+    });
   });
 });
 

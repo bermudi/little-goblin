@@ -138,3 +138,24 @@ describe("space table width", () => {
 		);
 	});
 });
+
+describe("system notices", () => {
+	const rule = (selector: string): string => {
+		const escaped = selector.replace(/[.\\]/g, "\\$&");
+		return new RegExp(`(?:^|\\n)${escaped} \\{([^}]*)\\}`).exec(css)?.[1] ?? "";
+	};
+
+	test("a notice reads at the size and colour of a reply, with a rule beside it", () => {
+		const notice = rule(".msg.system.notice");
+		expect(notice).toMatch(/font-size:\s*15px/);
+		expect(notice).toMatch(/color:\s*var\(--app-fg\)/);
+		expect(notice).toMatch(/text-align:\s*left/);
+		expect(notice).toMatch(/border-left:/);
+	});
+
+	test("an event line stays small and muted", () => {
+		const event = rule(".msg.system");
+		expect(event).toMatch(/font-size:\s*13px/);
+		expect(event).toMatch(/color:\s*var\(--app-fg-muted\)/);
+	});
+});

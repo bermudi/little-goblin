@@ -1631,8 +1631,9 @@ function Chat({
               } else if (m.role === "system") {
                 const unlanded = unlandedMeta(m);
                 if (unlanded === null) {
+                  const speaks = m.parts.some((part) => part.type === "text" && part.text.trim() !== "");
                   el = (
-                    <div className="msg system">
+                    <div className={speaks ? "msg system notice" : "msg system"}>
                       <MessageParts
                         parts={m.parts}
                         token={token}

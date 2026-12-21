@@ -5346,6 +5346,23 @@ button.pathchip:hover svg {
 	line-height: 1.5;
 	color: var(--app-fg-muted);
 }
+.msg.system.notice {
+	font-size: 15px;
+	line-height: 1.6;
+	color: var(--app-fg);
+	text-align: left;
+	padding-left: 0.75rem;
+	border-left: 2px solid var(--app-control-border);
+}
+.msg.system.notice p {
+	margin: 0.55em 0;
+}
+.msg.system.notice p:first-child {
+	margin-top: 0;
+}
+.msg.system.notice p:last-child {
+	margin-bottom: 0;
+}
 
 .approval-list {
 	display: flex;

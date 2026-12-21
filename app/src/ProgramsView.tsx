@@ -2,6 +2,7 @@
 // strip, pending approvals with their evidence open, programs as a table.
 // Opening a program replaces the list with its detail and a back link.
 import { useState } from "react";
+import { ChatName } from "./ChatName.tsx";
 import { Field, FieldLabel } from "@ui-sdk/react/field";
 import {
 	SegmentedControl,
@@ -420,7 +421,7 @@ function ProgramDetail({
 					k="Runs in"
 					v={program.runMode === "fresh" ? "a fresh chat each time" : "this chat"}
 				/>
-				<KV k="pinned to" v={program.target} mono />
+				<KV k="chat" v={<ChatName target={program.target} />} />
 			</div>
 			<RecentExecutions
 				runs={program.recentRuns ?? []}

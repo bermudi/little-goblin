@@ -2,6 +2,7 @@
 // the KV row, and the reloadable load hook. Pure presentation — api.ts
 // owns the server conversation.
 import { useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { ApiError } from "./api.ts";
 
 export function describe(err: unknown): string {
@@ -37,7 +38,7 @@ export function bytes(n: number): string {
 	return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function KV({ k, v, mono }: { k: string; v: string; mono?: boolean }) {
+export function KV({ k, v, mono }: { k: string; v: ReactNode; mono?: boolean }) {
 	return (
 		<div className="kv">
 			<span className="kv-k">{k}</span>

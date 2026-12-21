@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { ChatName } from "./ChatName.tsx";
 import { cronWords, tzAbbrev } from "../../src/cron-words.ts";
 import { parsePublicLookupArgs } from "../../src/public-brief.ts";
 import type {
@@ -431,7 +432,7 @@ export function ProgramApprovalCard({
 							<span>
 								{proposal.kind === "create" ? "New program" : `Update to “${candidate.name}”`}
 							</span>
-							<span>pinned to {proposal.target}</span>
+							<span>Chat: <ChatName target={proposal.target} /></span>
 							<CandidateFacts candidate={candidate} serverTimeZone={serverTimeZone} />
 						</div>
 					)}

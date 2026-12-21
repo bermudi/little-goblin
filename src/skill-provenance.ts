@@ -42,14 +42,16 @@ export interface SkillSourceItem extends SkillSourceRow {
 
 const rowColumns = "skill, conversation_id, kind, review_id, first_at, last_at";
 
-function rowToItem(row: {
+interface SourceRow {
 	skill: string;
 	conversation_id: string;
 	kind: string;
 	review_id: string | null;
 	first_at: string;
 	last_at: string;
-}): SkillSourceRow {
+}
+
+function rowToItem(row: SourceRow): SkillSourceRow {
 	return {
 		skill: row.skill,
 		conversationId: row.conversation_id,
@@ -102,14 +104,7 @@ export class SkillSources {
 	forConversation(conversationId: string): SkillSourceRow[] {
 		const rows = this.db
 			.query<
-				{
-					skill: string;
-					conversation_id: string;
-					kind: string;
-					review_id: string | null;
-					first_at: string;
-					last_at: string;
-				},
+				SourceRow,
 				[string]
 			>(
 				`SELECT ${rowColumns} FROM skill_sources WHERE conversation_id = ? ORDER BY last_at DESC, skill ASC`,
@@ -142,14 +137,7 @@ export class SkillSources {
 	forSkill(skill: string): SkillSourceRow[] {
 		const rows = this.db
 			.query<
-				{
-					skill: string;
-					conversation_id: string;
-					kind: string;
-					review_id: string | null;
-					first_at: string;
-					last_at: string;
-				},
+				SourceRow,
 				[string]
 			>(
 				`SELECT ${rowColumns} FROM skill_sources WHERE skill = ? ORDER BY last_at DESC, conversation_id ASC`,

@@ -2157,6 +2157,38 @@ describe("fresh program runs", () => {
 		await closeSinks(h);
 	});
 
+	test("a quiet run's news and problems ring once; a chat run's do not ring again", async () => {
+		const h = harness();
+		const bells: (string | null)[] = [];
+		const flush = () => flushProgramAlerts(h.store.db, (_text, bell) => bells.push(bell?.body ?? null));
+		const { program } = freshProgram(h);
+		const runs = h.deps.programs.runs;
+		const fire = async (outcome: "done" | "blocked" | "needs_operator" | "no_change", message?: string) => {
+			const current = h.deps.programs.get(program.id)!;
+			fireScheduled(h.deps, current, current.lastRun === null ? new Date() : new Date(current.nextRun!));
+			runs.report(runs.latest(program.id)!.id, outcome, null, new Date(), message ?? null);
+			await h.submitted.at(-1)!.sink.onDone({ kind: "completed" });
+			flush();
+		};
+		await fire("no_change");
+		expect(bells).toEqual([]);
+		await fire("done", "The price dropped");
+		await fire("needs_operator", "Which size?");
+		await fire("blocked", "The site is down");
+		expect(bells).toEqual([
+			"A scheduled job has news for you",
+			"A scheduled job needs your help",
+			"A scheduled job had a problem",
+		]);
+		bells.length = 0;
+		const { program: chat } = freshProgram(h, { runMode: "chat" });
+		const at = new Date();
+		runs.finish(runs.start(chat.id, at, at), "turn_failed", at);
+		runs.finish(runs.start(chat.id, new Date(at.getTime() + 60_000), at), "skipped_late", at);
+		flush();
+		expect(bells).toEqual([null, "A scheduled job had a problem"]);
+	});
+
 	test("a fresh run never takes the bell sink", async () => {
 		const h = harness();
 		const { program } = freshProgram(h);

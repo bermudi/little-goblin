@@ -73,6 +73,14 @@ calls uses the present tense. Check that the final reply has a Worked timer
 and closed activity folds. Repeat on
 phone width. Send `[think]` and check the settled reply has no timer.
 
+### Return before confirmation
+
+Hold the successful response to POST `/api/app/chat` in the browser.
+Open another chat and return in the same tab. The draft stays visible
+with Send disabled. Append text and release the response. Only the new
+text should remain, including after reload. Check for one user event
+and one reply. Repeat with the first message in a new chat.
+
 ### Dropped connection
 
 Before sending, use `set offline on` and press Send. Check that the draft

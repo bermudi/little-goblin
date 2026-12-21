@@ -215,6 +215,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 	});
 
 	function ComposerHarness({
+		seed,
 		onSend,
 		draftRestore = null,
 		draftScope = "test",
@@ -225,6 +226,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		notes,
 		onOpenNote,
 	}: {
+		seed?: UIMessage["parts"];
 		onSend: (
 			parts: UIMessage["parts"],
 			whenBusy?: "steer" | "followUp",
@@ -243,6 +245,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 			<Composer
 				token={null}
 				draftScope={draftScope}
+				seed={seed}
 				{...(notes === undefined ? {} : { notes })}
 				{...(onOpenNote === undefined ? {} : { onOpenNote })}
 				busy={busy}
@@ -1177,6 +1180,42 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		expect(container.querySelector('.goblin-chip[aria-label="Quote: quoted words"]')).not.toBeNull();
 		expect(win.localStorage.getItem("goblin.composer-draft.v1:test")).toContain('"kind":"quote"');
 		expect(win.localStorage.getItem("goblin.composer-draft.v1:test")).not.toContain("> quoted words");
+	});
+
+	test.each([true, false])("remount during a send reconciles only the accepted draft (seed: %s)", async (seeded) => {
+		const pending = Promise.withResolvers<boolean>();
+		const seed: UIMessage["parts"] = [{ type: "text", text: "sent once" }];
+		let posts = 0;
+		const send = () => {
+			posts++;
+			return pending.promise;
+		};
+		root = createRoot(container);
+		await act(async () => {
+			root?.render(<ComposerHarness key="initial" onSend={send} {...(seeded ? { seed } : {})} />);
+		});
+		if (!seeded) {
+			await type("sent once");
+			await submit();
+		}
+		await act(async () => root?.render(<ComposerHarness key="returned" onSend={send} />));
+		expect(textareaValue()).toBe("sent once");
+		await submit();
+		await act(async () => pending.resolve(true));
+		expect(posts).toBe(1);
+		expect(textareaValue()).toBe("");
+	});
+
+	test.each([true, false])("remount during delivery keeps newer text (accepted: %s)", async (accepted) => {
+		const pending = Promise.withResolvers<boolean>();
+		root = createRoot(container);
+		await act(async () => root?.render(<ComposerHarness key="initial" onSend={() => pending.promise} />));
+		await type("original");
+		await submit();
+		await act(async () => root?.render(<ComposerHarness key="returned" onSend={() => false} />));
+		await type("original plus more");
+		await act(async () => pending.resolve(accepted));
+		expect(textareaValue()).toBe(accepted ? " plus more" : "original plus more");
 	});
 
 	test("an accepted send clears the stored draft; a declined one keeps it", async () => {

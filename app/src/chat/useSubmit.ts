@@ -1,10 +1,12 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import type { UIMessage } from "ai";
 import { loadComposerDraft, saveComposerDraft } from "../composerDraft.ts";
 import { draftToParts, emptyDraft, joinDrafts, unsentRemainder, uploadState } from './draft.ts';
 import type { Draft } from './draft.ts';
 import type { MessageBoxHandle } from "./MessageBox.tsx";
+
+const inFlight = new Map<string, { onReturn?: (accepted: Draft | null) => void }>();
 
 export function useSubmit({
 	busy,
@@ -30,7 +32,20 @@ export function useSubmit({
 	onSent?: (() => void) | undefined;
 	pendingSeed: RefObject<Draft | null>;
 }) {
-	const sendingRef = useRef(false);
+	const [awaitingSend, setAwaitingSend] = useState(() => inFlight.has(draftScope));
+	const reconcile = useEffectEvent((accepted: Draft | null) => {
+		setAwaitingSend(false);
+		const current = boxRef.current?.getDraft();
+		if (accepted && current) setBoxDraft(unsentRemainder(current, accepted));
+	});
+	useLayoutEffect(() => {
+		const pending = inFlight.get(draftScope);
+		if (!pending) return;
+		pending.onReturn = (accepted) => reconcile(accepted);
+		return () => {
+			delete pending.onReturn;
+		};
+	}, [draftScope]);
 	const [sendError, setSendError] = useState<string | null>(null);
 	const [sendNote, setSendNote] = useState<"uploading" | null>(null);
 	const clearSendNote = useCallback(() => setSendNote(null), []);
@@ -41,7 +56,7 @@ export function useSubmit({
 		// reader first) — but without a stop path there is no steer
 		// lane, so a lazy create still refuses mid-flight: a second
 		// send must not fork a second conversation.
-		if ((busy && onStop === undefined) || configSaving || sendingRef.current) return;
+		if ((busy && onStop === undefined) || configSaving || inFlight.has(draftScope)) return;
 		const box = boxRef.current;
 		if (box === null) return;
 		const draft = box.getDraft();
@@ -58,7 +73,7 @@ export function useSubmit({
 
 	const sendSeed = (parts: UIMessage["parts"]) => {
 		const seed = pendingSeed.current;
-		if (seed !== null && !sendingRef.current) deliver(parts, seed, "steer");
+		if (seed !== null && !inFlight.has(draftScope)) deliver(parts, seed, "steer");
 	};
 
 	const deliver = (parts: UIMessage["parts"], draft: Draft, whenBusy: "steer" | "followUp") => {
@@ -68,7 +83,9 @@ export function useSubmit({
 			pendingSeed.current = null;
 			setBoxDraft(joinDrafts(draft, boxRef.current?.getDraft() ?? emptyDraft()));
 		};
-		sendingRef.current = true;
+		const pending: { onReturn?: (accepted: Draft | null) => void } = {};
+		inFlight.set(draftScope, pending);
+		let delivered = false;
 		setSendError(null);
 		setSendNote(null);
 		void Promise.resolve()
@@ -78,6 +95,7 @@ export function useSubmit({
 					restoreSeed();
 					return;
 				}
+				delivered = true;
 				if (seeded) pendingSeed.current = null;
 				const current = boxRef.current?.getDraft() ?? draft;
 				try {
@@ -96,9 +114,10 @@ export function useSubmit({
 				setSendError(`Could not send: ${err instanceof Error ? err.message : String(err)}`);
 			})
 			.finally(() => {
-				sendingRef.current = false;
+				inFlight.delete(draftScope);
+				pending.onReturn?.(delivered ? draft : null);
 			});
 	};
 
-	return { send, sendSeed, sendError, sendNote, clearSendNote, editedAfterSend };
+	return { send, sendSeed, awaitingSend, sendError, sendNote, clearSendNote, editedAfterSend };
 }

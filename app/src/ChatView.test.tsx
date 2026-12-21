@@ -3890,18 +3890,12 @@ describe("ChatView seed send (issue #412)", () => {
       status,
       headers: { "content-type": "application/json" },
     });
-  const sseHeaders = {
-    "content-type": "text/event-stream",
-    "x-vercel-ai-ui-message-stream": "v1",
-  };
-
   test("a held first turn shows Stop; clicking it fires the same stop request", async () => {
     // The seed send races the mount-time resume probe: the GET
     // /stream resolves 204 after the seed's POST already set
     // "submitted", and the SDK's null-reconnect path flips status
     // back to "ready" — no Stop, no in-flight shimmer, for the whole
     // (held) turn. The turn's wire opens but never produces.
-    const liveStream = new ReadableStream<Uint8Array>({ start() {} });
     const chatPosts: { conversationId?: string; message?: UIMessage }[] = [];
     const stopCalls: string[] = [];
     globalThis.fetch = Object.assign(
@@ -3921,7 +3915,7 @@ describe("ChatView seed send (issue #412)", () => {
         if (url.endsWith("/stream")) return new Response(null, { status: 204 });
         if (url === "/api/app/chat") {
           chatPosts.push(JSON.parse(String(init?.body)));
-          return new Response(liveStream, { headers: sseHeaders });
+          return jsonResponse({ submitted: true }, 202);
         }
         if (url.endsWith("/stop")) {
           stopCalls.push(`${init?.method ?? "GET"} ${url}`);
@@ -3979,7 +3973,6 @@ describe("ChatView seed send (issue #412)", () => {
     // seeded mount whose GET /stream never answers must still send.
     // A seeded mount is a conversation created moments ago — nothing
     // can be live — so its probe never reaches the network at all.
-    const liveStream = new ReadableStream<Uint8Array>({ start() {} });
     const chatPosts: { conversationId?: string; message?: UIMessage }[] = [];
     let streamGets = 0;
     globalThis.fetch = Object.assign(
@@ -4003,7 +3996,7 @@ describe("ChatView seed send (issue #412)", () => {
         }
         if (url === "/api/app/chat") {
           chatPosts.push(JSON.parse(String(init?.body)));
-          return new Response(liveStream, { headers: sseHeaders });
+          return jsonResponse({ submitted: true }, 202);
         }
         return jsonResponse({
           model: "prov/model",
@@ -4044,7 +4037,6 @@ describe("ChatView seed send (issue #412)", () => {
   });
 
   test("a seeded mount makes no GET to /stream — even one that would answer", async () => {
-    const liveStream = new ReadableStream<Uint8Array>({ start() {} });
     let chatPosts = 0;
     let streamGets = 0;
     globalThis.fetch = Object.assign(
@@ -4067,7 +4059,7 @@ describe("ChatView seed send (issue #412)", () => {
         }
         if (url === "/api/app/chat") {
           chatPosts += 1;
-          return new Response(liveStream, { headers: sseHeaders });
+          return jsonResponse({ submitted: true }, 202);
         }
         return jsonResponse({
           model: "prov/model",

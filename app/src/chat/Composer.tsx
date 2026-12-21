@@ -370,7 +370,7 @@ export function Composer({
 		onSend: sendWithModelSettings,
 		insertChips,
 	});
-	const { send, sendSeed, sendError, sendNote, clearSendNote, editedAfterSend } = useSubmit({
+	const { send, sendSeed, awaitingSend, sendError, sendNote, clearSendNote, editedAfterSend } = useSubmit({
 		busy,
 		onStop,
 		configSaving,
@@ -860,7 +860,7 @@ export function Composer({
 						className="queue-btn"
 						aria-label="Queue as follow-up"
 						title="Queue as follow-up (Alt+Enter)"
-						disabled={configSaving || recording || isEmptyDraft(draft) || uploadState(draft) !== "ready"}
+						disabled={awaitingSend || configSaving || recording || isEmptyDraft(draft) || uploadState(draft) !== "ready"}
 						onClick={() => send("followUp")}
 					>
 						Queue
@@ -872,6 +872,7 @@ export function Composer({
 					aria-label="Send"
 					title={busy && onStop !== undefined ? "Send — steers the running turn" : "Send"}
 					disabled={
+						awaitingSend ||
 						(busy && onStop === undefined) ||
 						configSaving ||
 						recording ||

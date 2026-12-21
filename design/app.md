@@ -234,7 +234,10 @@ in same-origin localStorage beside the note draft:
 restored on mount, stored on every change (no debounce — a close at
 any instant has the last keystroke), removed by an accepted send; a
 declined or fenced send keeps it, so it survives navigation and
-remount until sent or typed over. No close guard rides on it: closing
+remount until sent or typed over. Returning in the same tab while a
+send awaits confirmation keeps that draft editable and blocks a duplicate
+send. Acceptance removes the sent prefix and preserves later edits.
+No close guard rides on it: closing
 costs nothing once nothing can be lost, and the settings/note
 beforeunload prompts exist precisely because those edits have no such
 persistence. Storage always holds the latest local draft, so a restore

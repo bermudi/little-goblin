@@ -25,7 +25,7 @@ const ERROR_HEAD_LIMIT = 120;
 const pingedResponses = new Set<string>();
 const PINGED_CAP = 500;
 
-function headCut(text: string, limit: number): string {
+export function headCut(text: string, limit: number): string {
 	if (text.length <= limit) return text;
 	const high = text.charCodeAt(limit - 1);
 	const end = high >= 0xd800 && high <= 0xdbff ? limit - 1 : limit;

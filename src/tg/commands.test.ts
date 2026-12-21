@@ -707,6 +707,38 @@ describe("memory commands", () => {
 		}
 	});
 
+	test("/forget <query> never cuts a preview through an emoji", async () => {
+		const { store, conv, sent, deps } = setupMemory();
+		const server = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			fetch: () =>
+				Response.json({
+					results: [
+						{
+							id: "f1",
+							text: `${"x".repeat(119)}😀 and more words after it`,
+							document_id: "exchange/a",
+							occurred_start: "2026-02-01",
+						},
+					],
+				}),
+		});
+		try {
+			deps.memory = {
+				...deps.memory!,
+				client: new HindsightClient({ baseUrl: `http://127.0.0.1:${server.port}`, bankId: "g" }),
+			};
+			expect(handleCommand(deps, conv, "/forget lighthouse")).toBe(true);
+			await waitFor(sent, 1);
+			expect(/[\ud800-\udbff](?![\udc00-\udfff])/.test(sent[0]!)).toBe(false);
+			expect(sent[0]).toContain("…");
+		} finally {
+			await server.stop(true);
+			store.close();
+		}
+	});
+
 	for (const [status, expected] of [
 		[401, ["HTTP 401", "retrying won't help"]],
 		[503, ["try again later"]],

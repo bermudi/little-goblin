@@ -17,6 +17,7 @@ import { withTimeout } from "./deadline.ts";
 import { ForgetListings, renderNumberedListing } from './forget-listings.ts';
 import type { ForgetItem } from './forget-listings.ts';
 import { matchGroup } from "../match-group.ts";
+import { headCut } from "./bell.ts";
 
 export interface CommandMemoryDeps {
 	client: HindsightClient;
@@ -366,7 +367,7 @@ export function handleCommand(deps: CommandDeps, conv: Conversation, text: strin
 						if (!f.document_id || seen.has(f.document_id) || seen.size >= 5) continue;
 						seen.set(f.document_id, {
 							date: f.occurred_start ?? f.mentioned_at ?? f.occurred_end ?? "undated",
-							snippet: f.text.length > 120 ? `${f.text.slice(0, 120)}…` : f.text,
+							snippet: headCut(f.text, 120),
 						});
 					}
 					if (seen.size === 0) {

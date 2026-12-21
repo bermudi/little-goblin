@@ -438,3 +438,26 @@ describe("a topic word used often still counts beside a rarer one", () => {
 		}
 	});
 });
+
+test("a restatement cannot take the last slot from a supporting topic match", async () => {
+	const store = openStore(":memory:");
+	try {
+		const add = (name: string, lines: Line[]) =>
+			store.append(store.resolve(appAddress(name), "/w").id, lines.map(message));
+		add("background", Array.from({ length: 100 }, (_, i): Line => ["user", `weather report ${i}`]));
+		add("trip", Array.from({ length: 20 }, (_, i): Line => ["assistant", `Lisbon hotel option ${i}`]));
+		add("job", [["assistant", "We made a candidate shortlist."]]);
+		add("repeat", [["user", "Lisbon shortlist?"]]);
+		const search = toolFor(store, store.resolve(appAddress("new"), "/w").id);
+		const result = await search("Lisbon shortlist?", 2);
+		expect(result).toContain("(app/job)");
+		expect(result).toContain("(app/trip)");
+		expect(result).not.toContain("(app/repeat)");
+		store.setMeta("app/trip", { memoryExcluded: true });
+		const fallback = await search("Lisbon shortlist?", 2);
+		expect(fallback).toContain("(app/repeat)");
+		expect(fallback).not.toContain("(app/trip)");
+	} finally {
+		store.close();
+	}
+});

@@ -222,10 +222,14 @@ export function makeConversationHistory(
 		const match = distinctive.map((t) => t.term).join(" OR ");
 		const scored = support === undefined ? distinctive : [...distinctive, support];
 		const { kept, demoted } = rankedHits(match, rest, scored.length === 1 ? wanted : RERANK_PAGE, demote);
-		const found = [...byWeight(kept, scored, repeats.ids[0]), ...repeats.hits, ...demoted];
-		if (support === undefined || found.length >= wanted) return found;
-		const seen = without([...repeats.ids, ...found.map((r) => r.id)]);
-		return [...found, ...rankedHits(support.term, seen, wanted - found.length, demote).kept];
+		const found = byWeight(kept, scored, repeats.ids[0]);
+		if (support !== undefined && found.length < wanted) {
+			const seen = without([...repeats.ids, ...found.map(r => r.id), ...demoted.map(r => r.id)]);
+			const extra = rankedHits(support.term, seen, wanted - found.length, demote);
+			found.push(...extra.kept);
+			demoted.push(...extra.demoted);
+		}
+		return [...found, ...repeats.hits, ...demoted];
 	}
 
 	function searchHistory(query: string, limit: number, options: HistorySearchOptions = {}): HistoryHit[] {

@@ -3160,6 +3160,11 @@ button.pathchip:hover svg {
 	opacity: 0.5;
 	cursor: default;
 }
+.knob select:focus-visible,
+.knob-btn:focus-visible {
+	outline: 2px solid color-mix(in oklab, var(--app-fg) 50%, transparent);
+	outline-offset: -2px;
+}
 /* The model popover floats above the bar, right-anchored toward the knob. */
 .model-knob {
 	display: inline-flex;

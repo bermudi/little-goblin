@@ -10,6 +10,8 @@ import { after } from '../timing.ts';
 import type { Timer } from '../timing.ts';
 import { TelegramTimeoutError, withTimeout } from "./deadline.ts";
 
+const CHUNK_UNCERTAIN = "not sent — delivery stopped after an uncertain timeout";
+
 // The files/albums cluster of the Telegram delivery sink — photo
 // batching (the media-group window, sendMediaGroup with solo fallback)
 // and document sends — lifted out of makeDeliverySink (#458). delivery.ts
@@ -118,7 +120,7 @@ export function makeFileDelivery(
 	async function sendPhotoBatch(batch: QueuedPhoto[]): Promise<void> {
 		if (ctx.uncertain()) {
 			for (const q of batch) {
-				q.error = new Error("not sent — delivery stopped after an uncertain timeout");
+				q.error = new Error(CHUNK_UNCERTAIN);
 			}
 			return;
 		}
@@ -138,7 +140,7 @@ export function makeFileDelivery(
 			if (!ctx.uncertain()) return;
 			for (const q of sendable) {
 				if (!delivered.has(q) && q.error === undefined) {
-					q.error = new Error("not sent — delivery stopped after an uncertain timeout");
+					q.error = new Error(CHUNK_UNCERTAIN);
 				}
 			}
 		};
@@ -242,7 +244,7 @@ export function makeFileDelivery(
 		ctx.enqueue(async () => {
 			if (ctx.uncertain()) {
 				failure = {
-					err: new Error("not sent — delivery stopped after an uncertain timeout"),
+					err: new Error(CHUNK_UNCERTAIN),
 				};
 				return;
 			}

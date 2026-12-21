@@ -1,5 +1,3 @@
-// Test support only — only *.test.ts files import this directory.
-
 import type {
 	LanguageModelV4,
 	LanguageModelV4CallOptions,

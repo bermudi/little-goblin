@@ -2,6 +2,7 @@
 // and epoch fencing. A constructed sink must be released if submission throws.
 
 import type { Conversation } from "./conversation-read.ts";
+import type { Message } from "./message.ts";
 import type { ConversationStore } from "./conversation.ts";
 import { channelOf } from "./conversation-address.ts";
 import type { ConversationAddress } from "./conversation-address.ts";
@@ -44,6 +45,33 @@ export function sinkFor(
 	return deps.bell(conv);
 }
 
+function submitWake(
+	deps: WakeDeps,
+	conv: Conversation,
+	sink: TurnSink,
+	message: Message,
+	markOrigins: readonly string[],
+	closedMessage: string,
+	failedMessage: string,
+): boolean {
+	try {
+		if (markOrigins.length > 0) deps.runtime.markOutside(conv.id, [...markOrigins]);
+		const admitted = deps.runtime.submit(conv, message, sink);
+		if (!admitted) {
+			log.warn(closedMessage, { conversation: conv.id });
+			return false;
+		}
+	} catch (err) {
+		void sink.onDone({
+			kind: "error",
+			message: err instanceof Error ? err.message : String(err),
+		});
+		log.error(failedMessage, err, { conversation: conv.id });
+		return false;
+	}
+	return true;
+}
+
 // A rejected or failed submit returns false so delegation notices can retry.
 export function wake(
 	deps: WakeDeps,
@@ -77,24 +105,9 @@ export function wake(
 	const origin = opts?.origin ?? "wake";
 	const markOrigins = opts?.markOrigins ?? [origin];
 	const sink = delivery(conv);
-	try {
-		if (markOrigins.length > 0) deps.runtime.markOutside(conv.id, [...markOrigins]);
-		const message = userMessage([{ type: "text", text }]);
-		message.metadata = { goblinOrigin: origin };
-		const admitted = deps.runtime.submit(conv, message, sink);
-		if (!admitted) {
-			log.warn("wake history only — runtime closed", { conversation: conv.id });
-			return false;
-		}
-	} catch (err) {
-		void sink.onDone({
-			kind: "error",
-			message: err instanceof Error ? err.message : String(err),
-		});
-		log.error("wake submit failed", err, { conversation: conv.id });
-		return false;
-	}
-	return true;
+	const message = userMessage([{ type: "text", text }]);
+	message.metadata = { goblinOrigin: origin };
+	return submitWake(deps, conv, sink, message, markOrigins, "wake history only — runtime closed", "wake submit failed");
 }
 
 // The bell fires when the queued turn lands, not at submission. A rejected
@@ -120,25 +133,10 @@ export function wakeApp(
 		return true;
 	}
 	const sink = deps.bell(conv);
-	try {
-		if (markOrigins.length > 0) deps.runtime.markOutside(conv.id, [...markOrigins]);
-		const message = userMessage([{ type: "text", text }]);
-		message.metadata = { goblinOrigin: kind ?? origin };
-		if (kind === "program") message.parts.push({ type: HANDOVER_WORK_PART, data: [`program:${message.id}`] });
-		const admitted = deps.runtime.submit(conv, message, sink);
-		if (!admitted) {
-			log.warn("app wake history only — runtime closed", { conversation: conv.id });
-			return false;
-		}
-	} catch (err) {
-		void sink.onDone({
-			kind: "error",
-			message: err instanceof Error ? err.message : String(err),
-		});
-		log.error("app wake submit failed", err, { conversation: conv.id });
-		return false;
-	}
-	return true;
+	const message = userMessage([{ type: "text", text }]);
+	message.metadata = { goblinOrigin: kind ?? origin };
+	if (kind === "program") message.parts.push({ type: HANDOVER_WORK_PART, data: [`program:${message.id}`] });
+	return submitWake(deps, conv, sink, message, markOrigins, "app wake history only — runtime closed", "app wake submit failed");
 }
 
 export function wakeFreshRun(
@@ -151,25 +149,10 @@ export function wakeFreshRun(
 	const sink = appMediaSink(conv.id, {
 		append: (messages, opts) => deps.store.append(conv.id, messages, opts),
 	});
-	try {
-		if (markOrigins.length > 0) deps.runtime.markOutside(conv.id, [...markOrigins]);
-		const message = userMessage([{ type: "text", text }]);
-		message.metadata = { goblinOrigin: "program" };
-		message.parts.push({ type: HANDOVER_WORK_PART, data: [`program:${message.id}`] });
-		const admitted = deps.runtime.submit(conv, message, sink);
-		if (!admitted) {
-			log.warn("fresh run history only — runtime closed", { conversation: conv.id });
-			return false;
-		}
-	} catch (err) {
-		void sink.onDone({
-			kind: "error",
-			message: err instanceof Error ? err.message : String(err),
-		});
-		log.error("fresh run submit failed", err, { conversation: conv.id });
-		return false;
-	}
-	return true;
+	const message = userMessage([{ type: "text", text }]);
+	message.metadata = { goblinOrigin: "program" };
+	message.parts.push({ type: HANDOVER_WORK_PART, data: [`program:${message.id}`] });
+	return submitWake(deps, conv, sink, message, markOrigins, "fresh run history only — runtime closed", "fresh run submit failed");
 }
 
 export function wakeTarget(

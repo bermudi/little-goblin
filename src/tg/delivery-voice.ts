@@ -43,6 +43,9 @@ export interface VoiceDeliveryCtx {
 	refreshRichDrafts(): void;
 }
 
+const VOICE_UNCERTAIN =
+	"Telegram delivery uncertain — voice not sent again; check Telegram before retrying";
+
 export function makeVoiceDelivery(ctx: VoiceDeliveryCtx): {
 	sendVoice(audio: Uint8Array): Promise<void>;
 	sendRecording(): void;
@@ -54,9 +57,7 @@ export function makeVoiceDelivery(ctx: VoiceDeliveryCtx): {
 
 	async function sendVoice(audio: Uint8Array): Promise<void> {
 		if (ctx.uncertain()) {
-			throw new Error(
-				"Telegram delivery uncertain — voice not sent again; check Telegram before retrying",
-			);
+			throw new Error(VOICE_UNCERTAIN);
 		}
 		if (!ctx.mayDeliver()) return;
 		let failure: { error: unknown } | undefined;
@@ -84,9 +85,7 @@ export function makeVoiceDelivery(ctx: VoiceDeliveryCtx): {
 		if (failure) throw failure.error;
 		ctx.repingTyping();
 		if (ctx.uncertain()) {
-			throw new Error(
-				"Telegram delivery uncertain — voice not sent again; check Telegram before retrying",
-			);
+			throw new Error(VOICE_UNCERTAIN);
 		}
 	}
 

@@ -20,6 +20,9 @@ const MODE = process.env.MODE ?? "";
 if (DB_PATH === "" || MARKER_PATH === "" || MODE === "") {
 	throw new Error("DB_PATH/MARKER_PATH/MODE are required");
 }
+if (MODE !== "recorded" && MODE !== "committed") {
+	throw new Error(`unknown MODE ${MODE}; expected recorded or committed`);
+}
 setLogFile(null);
 
 const idle = () => new Promise<never>(() => {});

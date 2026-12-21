@@ -399,13 +399,16 @@ function toNote(r: NoteRow): Note {
 	};
 }
 
-function toVersionMeta(r: VersionRow): NoteVersionMeta {
+function toVersionMeta(
+	r: Pick<VersionRow, "rev" | "source" | "conversation" | "at">,
+	bytes: number,
+): NoteVersionMeta {
 	return {
 		rev: r.rev,
 		source: noteSource(r.source, "source"),
 		conversation: r.conversation,
 		at: r.at,
-		bytes: Buffer.byteLength(r.body_md),
+		bytes,
 	};
 }
 
@@ -598,21 +601,29 @@ export function openNotes(
 		log.info("note moved", { note: id, bot: botId });
 	}
 
-	function applyPin(id: string, pinned: boolean): void {
-		db.run("UPDATE notes SET pinned_at = ?, state_rev = state_rev + 1 WHERE id = ?", [
-			pinned ? now().toISOString() : null,
+	function applyFlag(
+		id: string,
+		column: "pinned_at" | "archived_at",
+		name: "pinned" | "archived",
+		on: boolean,
+	): void {
+		db.run(`UPDATE notes SET ${column} = ?, state_rev = state_rev + 1 WHERE id = ?`, [
+			on ? now().toISOString() : null,
 			id,
 		]);
-		log.info("note pinned", { note: id, pinned });
+		log.info(`note ${name}`, { note: id, [name]: on });
 	}
 
-	function applyArchive(id: string, archived: boolean): void {
-		db.run("UPDATE notes SET archived_at = ?, state_rev = state_rev + 1 WHERE id = ?", [
-			archived ? now().toISOString() : null,
-			id,
-		]);
-		log.info("note archived", { note: id, archived });
-	}
+	const patch: NoteStore["patch"] = (id, next, source, opts = {}) =>
+		db.transaction(() => {
+			mustGet(id);
+			if (next.pinned !== undefined) applyFlag(id, "pinned_at", "pinned", next.pinned);
+			if (next.title !== undefined || next.body !== undefined) {
+				applyWrite(id, next, source, opts);
+			}
+			if (next.archived !== undefined) applyFlag(id, "archived_at", "archived", next.archived);
+			return mustGet(id);
+		})();
 
 	const create = db.transaction((input: NoteCreate, source: "app" | "agent" = "app"): Note => {
 		const title = input.title.trim();
@@ -708,17 +719,7 @@ export function openNotes(
 			}));
 		},
 		write,
-		patch(id, next, source, opts = {}) {
-			return db.transaction(() => {
-				mustGet(id);
-				if (next.pinned !== undefined) applyPin(id, next.pinned);
-				if (next.title !== undefined || next.body !== undefined) {
-					applyWrite(id, next, source, opts);
-				}
-				if (next.archived !== undefined) applyArchive(id, next.archived);
-				return mustGet(id);
-			})();
-		},
+		patch,
 		append(id, text, source, conversation, message) {
 			const current = mustGet(id);
 			const body = current.body === "" ? text : `${current.body.replace(/\n+$/, "")}\n\n${text}`;
@@ -769,30 +770,16 @@ export function openNotes(
 				return restored;
 			})();
 		},
-		setPinned(id, pinned) {
-			mustGet(id);
-			applyPin(id, pinned);
-			return mustGet(id);
-		},
-		setArchived(id, archived) {
-			mustGet(id);
-			applyArchive(id, archived);
-			return mustGet(id);
-		},
+		setPinned: (id, pinned) => patch(id, { pinned }, "app"),
+		setArchived: (id, archived) => patch(id, { archived }, "app"),
 		listVersions(id) {
 			mustGet(id);
-			return qVersionMetas.all(id).map((r) => ({
-				rev: r.rev,
-				source: noteSource(r.source, "source"),
-				conversation: r.conversation,
-				at: r.at,
-				bytes: r.bytes,
-			}));
+			return qVersionMetas.all(id).map((r) => toVersionMeta(r, r.bytes));
 		},
 		getVersion(id, rev) {
 			mustGet(id);
 			const row = qVersion.get(id, rev);
-			return row === null ? null : { ...toVersionMeta(row), title: row.title, body: row.body_md };
+			return row === null ? null : { ...toVersionMeta(row, Buffer.byteLength(row.body_md)), title: row.title, body: row.body_md };
 		},
 		listEdits(id, before = Number.MAX_SAFE_INTEGER) {
 			if (qExists.get(id) === null) throw new NoteInputError(`no such note: ${id}`);
@@ -840,7 +827,7 @@ export function openNotes(
 						break;
 					case "archive":
 					case "restore":
-						applyArchive(id, batch.action === "archive");
+						applyFlag(id, "archived_at", "archived", batch.action === "archive");
 						break;
 					case "delete":
 						applyDelete(id);

@@ -94,7 +94,8 @@ jobs:
           "$bin/ffprobe" -version
           printf '%s\n' "$bin" >> "$GITHUB_PATH"
       - run: bun install --frozen-lockfile
-      - run: bun test --parallel --shard=${{ matrix.shard }}/4 --timings=.github/test-timings.json --update-timings
+      # Bare discovery skips dot-directories; the explicit ./.agents adds its tests to the shards.
+      - run: bun test --parallel --shard=${{ matrix.shard }}/4 --timings=.github/test-timings.json --update-timings . ./.agents
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -116,6 +116,13 @@ function refusedNoteIds(body: unknown): string[] | null {
 	return Array.isArray(ids) && ids.every((id) => typeof id === "string") ? ids : null;
 }
 
+function startFailureText(err: unknown): string {
+	if (err instanceof ApiError && err.status === 0)
+		return "Couldn't start a conversation — can't reach goblin. Check the connection, then resend.";
+	const why = err instanceof Error ? err.message : String(err);
+	return `Couldn't start a conversation: ${why}. Your message is still here.`;
+}
+
 function observeColumnWidth(column: HTMLElement | null, setCramped: (value: boolean) => void) {
 	if (column === null || typeof window.ResizeObserver !== "function") return;
 	const observer = new window.ResizeObserver((entries) => {
@@ -1114,7 +1121,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 			if (refused !== null) {
 				unpinRefused(composerScope, pinned, refused);
 			} else {
-				setStartFailure("Couldn't start a conversation — check the tailnet, then resend.");
+				setStartFailure(startFailureText(err));
 			}
 			return false;
 		} finally {
@@ -1926,15 +1933,17 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 												...(pinned.length === 0 ? {} : { pinnedNoteIds: pinned.map((pin) => pin.id) }),
 											}),
 										});
-										if (response.status === 409) {
-											const refused = refusedNoteIds(await response.json().catch(() => null));
+										if (response.status >= 400 && response.status < 500) {
+											const body: unknown = await response.json().catch(() => null);
+											const refused = response.status === 409 ? refusedNoteIds(body) : null;
 											if (refused !== null) {
 												unpinRefused("rolling", pinned, refused);
 												return false;
 											}
-										}
-										if (response.status >= 400 && response.status < 500) {
-											setStartFailure(`Message rejected (${response.status}). Your draft is still here.`);
+											const why = typeof body === "object" && body !== null && "error" in body && typeof body.error === "string"
+												? body.error
+												: `status ${response.status}`;
+											setStartFailure(`Message rejected: ${why}. Your draft is still here.`);
 											return false;
 										}
 										if (response.status !== 202) throw new Error(`send failed (${response.status})`);

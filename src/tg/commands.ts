@@ -7,7 +7,7 @@ import { log } from "../log.ts";
 import { forgetDocument } from "../memory/forget.ts";
 import type { HindsightClient} from "../memory/hindsight.ts";
 import { HindsightError } from "../memory/hindsight.ts";
-import { memoryStatus } from '../memory/mod.ts';
+import { memoryStatus, parkedForgetNote } from '../memory/mod.ts';
 import type { MemoryContexts, MemoryWorker } from '../memory/mod.ts';
 import type { MemoryQueue } from "../memory/queue.ts";
 import type { Runtime } from "../runtime.ts";
@@ -36,6 +36,11 @@ export interface CommandDeps {
 	runtime: Runtime;
 	botUsername: string;
 	memory?: CommandMemoryDeps;
+}
+
+function replyMemoryOff(deps: CommandDeps, conv: Conversation): void {
+	const note = parkedForgetNote(deps.store.memoryQueue.deletingCount(), true);
+	reply(deps, conv, `memory is not configured — see docs/memory.md${note === "" ? "" : `\n${note}`}`);
 }
 
 export function parseCommand(
@@ -161,7 +166,7 @@ export function handleCommand(deps: CommandDeps, conv: Conversation, text: strin
 		case "/memory": {
 			const mem = deps.memory && deps.configRef.current.memory ? deps.memory : null;
 			if (!mem) {
-				reply(deps, conv, "memory is not configured — see docs/memory.md");
+				replyMemoryOff(deps, conv);
 				return true;
 			}
 			if (conv.persona === "guest") {
@@ -263,7 +268,7 @@ export function handleCommand(deps: CommandDeps, conv: Conversation, text: strin
 		case "/forget": {
 			const mem = deps.memory && deps.configRef.current.memory ? deps.memory : null;
 			if (!mem) {
-				reply(deps, conv, "memory is not configured — see docs/memory.md");
+				replyMemoryOff(deps, conv);
 				return true;
 			}
 			if (conv.persona === "guest") {

@@ -412,6 +412,26 @@ describe("memory commands", () => {
 		store.close();
 	});
 
+	test("/memory and /forget still show parked forget rows when memory is off", () => {
+		const { store, conv, sent, deps } = setup();
+		store.memoryQueue.enqueue(new HindsightClient({ baseUrl: "http://127.0.0.1:1", bankId: "g" }).target, {
+			id: "exchange/dm:1/1/a",
+			content: "Operator: hi\nGoblin: hello",
+			timestamp: new Date().toISOString(),
+			conversationId: "dm:1",
+			sourceIds: ["u1", "a1"],
+		});
+		store.memoryQueue.markDocumentDeleting("exchange/dm:1/1/a");
+		expect(handleCommand(deps, conv, "/memory")).toBe(true);
+		expect(handleCommand(deps, conv, "/forget")).toBe(true);
+		for (const text of sent) {
+			expect(text).toContain("not configured");
+			expect(text).toContain("1 outbox row awaiting forget confirmation");
+			expect(text).toContain("retry /forget delete <documentId>");
+		}
+		store.close();
+	});
+
 	test("/memory status reports state and topic inclusion", () => {
 		const { store, conv, sent, deps } = setupMemory();
 		expect(handleCommand(deps, conv, "/memory")).toBe(true);

@@ -4,7 +4,7 @@ import { forgetDocument } from '../memory/forget.ts';
 import type { ForgetSource } from '../memory/forget.ts';
 import { HindsightError, identifier } from '../memory/hindsight.ts';
 import type { HindsightClient, MemoryDocPage, MemoryDocSummary, MemoryFact } from '../memory/hindsight.ts';
-import { memoryStatus } from "../memory/mod.ts";
+import { memoryStatus, parkedForgetNote } from "../memory/mod.ts";
 import { conversationOfDocId, splitSaves } from "../memory/saves.ts";
 import type { OperatorDeps, OperatorRequest } from "./operator-deps.ts";
 import { fail, json, methodNotAllowed, readBody } from "./operator-http.ts";
@@ -437,10 +437,11 @@ export function conversationName(mem: Memory, id: string | null): string | null 
 export function memoryStatusResponse(deps: OperatorDeps): MemoryStatusResponse {
 	const gate = memoryGate(deps);
 	if (typeof gate === "string") {
+		const deleting = deps.memoryParkedForgets?.() ?? 0;
 		return {
 			state: "disabled",
-			detail: gate,
-			deleting: 0,
+			detail: [gate, parkedForgetNote(deleting, true)].filter(Boolean).join("; "),
+			deleting,
 			completed: 0,
 			blocked: 0,
 			dismissed: 0,

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { APP_TOKEN_NAME, setup } from "./app-testing.ts";
 
@@ -85,6 +85,22 @@ describe("app attachments", () => {
 			}
 			expect((await call("/api/app/attachments/nope.png")).status).toBe(404);
 			expect((await call(`/api/app/attachments/${name}`, {}, null)).status).toBe(401);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("GET attachments/<name> never follows a symlink out of the dir", async () => {
+		const { http, call, home } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const dir = join(home, "workspace", "attachments");
+			mkdirSync(dir, { recursive: true });
+			const outside = join(home, "outside.txt");
+			writeFileSync(outside, "not an attachment");
+			symlinkSync(outside, join(dir, "planted.txt"));
+			const res = await call("/api/app/attachments/planted.txt");
+			expect(res.status).toBe(400);
+			expect(await res.text()).not.toContain("not an attachment");
 		} finally {
 			http.stop();
 		}

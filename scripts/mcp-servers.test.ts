@@ -94,6 +94,9 @@ describe("mcp servers", () => {
 		const home = mkdtempSync(join(tmpdir(), "goblin-mcp-servers-"));
 		const bin = mkdtempSync(join(tmpdir(), "goblin-mcp-bin-"));
 		symlinkSync(process.execPath, join(bin, "bun"));
+		const node = Bun.spawnSync(["node", "-p", "process.execPath"]);
+		if (node.exitCode !== 0) throw new Error("Cannot resolve Node for the pinned mcporter");
+		symlinkSync(node.stdout.toString().trim(), join(bin, "node"));
 		writeFileSync(join(bin, "pass-keys"), `#!/bin/sh\n${passKeys}\n`);
 		chmodSync(join(bin, "pass-keys"), 0o755);
 		writeFileSync(join(home, "mcporter.json"), text);

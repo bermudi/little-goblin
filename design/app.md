@@ -422,6 +422,10 @@ first line reaches the top of the transcript, then holds there; the
 rest arrives below, and a "↓" button jumps to the end. Scrolling to the
 end by hand follows the tail again; any upward scroll lets go.
 
+A queued follow-up is held the same way when its message reaches the
+transcript, unless the operator has scrolled up (#855). A steer joins the
+running turn and keeps following the tail.
+
 The follow mode changes only on the operator's input, a mechanism
 borrowed from t3code's chat scroll: wheel, touch and page keys release it
 at once, and any upward scroll the app did not make is the backstop

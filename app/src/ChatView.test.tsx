@@ -2718,6 +2718,104 @@ describe("ChatView mid-turn steer", () => {
     expect(chatPosts[1]?.message?.parts).toEqual([{ type: "text", text: "queue this" }]);
   });
 
+  test("a queued message's long reply holds its start in view (#855)", async () => {
+    const proto = dom.win.HTMLElement.prototype;
+    const names = ["scrollHeight", "clientHeight", "scrollTop", "getBoundingClientRect"] as const;
+    const real = names.map((name) => [name, Object.getOwnPropertyDescriptor(proto, name)] as const);
+    const layout = { top: 0 };
+    const height = () => dom.container.textContent?.includes("long answer") ? 3000 : 600;
+    type Box = { classList: DOMTokenList; textContent: string | null };
+    Object.defineProperties(proto, {
+      scrollHeight: { configurable: true, get: height },
+      clientHeight: { configurable: true, get: () => 400 },
+      scrollTop: {
+        configurable: true,
+        get: () => layout.top,
+        set: (top: number) => { layout.top = Math.max(0, Math.min(top, height() - 400)); },
+      },
+      getBoundingClientRect: {
+        configurable: true,
+        value(this: Box) {
+          return { top: this.textContent?.includes("long answer") && this.classList.contains("msg") ? 900 - layout.top : 0 };
+        },
+      },
+    });
+    const encoder = new TextEncoder();
+    const until = async (condition: () => boolean) => {
+      for (let i = 0; i < 100 && !condition(); i++)
+        await act(async () => new Promise((resolve) => setTimeout(resolve, 15)));
+      expect(condition()).toBe(true);
+    };
+    let send: (event: string) => void = () => {};
+    const eventsStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"type":"state","live":true,"elapsedMs":0}\n\n'));
+        send = (event) => controller.enqueue(encoder.encode(`data: ${event}\n\n`));
+      },
+    });
+    let history = [userMsg("u1", "run the thing")];
+    let queued: UIMessage | undefined;
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages"))
+          return jsonResponse({ messages: history, ratings: [], rateableMessageIds: [] });
+        if (url.endsWith("/events"))
+          return new Response(eventsStream, { headers: { "content-type": "text/event-stream" } });
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url.endsWith("/pending")) return jsonResponse({ items: [] });
+        if (url === "/api/app/chat") {
+          queued = (JSON.parse(String(init?.body)) as { message: UIMessage }).message;
+          return jsonResponse({ submitted: true, pendingId: "pending-1" }, 202);
+        }
+        return jsonResponse({
+          model: "prov/model", thinking: "off", favorites: [], catalog: [], thinkingLevels: ["off"],
+        });
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    try {
+      dom.root = createRoot(dom.container);
+      await act(async () =>
+        dom.root?.render(
+          <ChatView token={null} conversationId="app/chat-01" title={null} seed={null} onSeeded={() => {}} />,
+        ),
+      );
+      await until(() => dom.container.querySelector(".stop-btn") !== null);
+      const box = () => boxView(dom.container.querySelector(".message-box-wrap")!)!;
+      await act(async () => {
+        box().focus();
+        box().dispatch(box().state.tr.insertText("queue this"));
+      });
+      await act(async () => {
+        box().dom.dispatchEvent(
+          new dom.win.KeyboardEvent("keydown", {
+            bubbles: true, cancelable: true, key: "Enter", altKey: true,
+          }) as unknown as Event,
+        );
+      });
+      await until(() => queued !== undefined);
+      history = [
+        ...history,
+        { id: "a1", role: "assistant", parts: [{ type: "text", text: "done" }] },
+        queued!,
+        { id: "a2", role: "assistant", parts: [{ type: "text", text: "long answer" }] },
+      ];
+      await act(async () => {
+        send('{"type":"turn-end"}');
+        send('{"type":"turn-start","elapsedMs":0}');
+      });
+      await until(() => dom.container.textContent?.includes("long answer") === true);
+      expect(layout.top).toBe(876);
+    } finally {
+      for (const [name, descriptor] of real) {
+        if (descriptor === undefined) Reflect.deleteProperty(proto, name);
+        else Object.defineProperty(proto, name, descriptor);
+      }
+    }
+  });
+
   test("pending input can be edited back into the composer or removed", async () => {
     const encoder = new TextEncoder();
     const item = {

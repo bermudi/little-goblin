@@ -1128,6 +1128,7 @@ function Chat({
       onRollingAccepted?.(result.conversationId, result.rolled, postedMessageId);
     return result;
   };
+  const queuedSends = useRef(new Set<string>());
   const submit = async (
     message: { parts?: UIMessage["parts"]; text?: string },
     whenBusy: "steer" | "followUp" = "steer",
@@ -1143,6 +1144,7 @@ function Chat({
     if (wasBusy) follow.jumpToEnd();
     else follow.followReply(optimistic.id);
     const optimisticPendingId = `optimistic-${optimistic.id}`;
+    if (wasBusy && whenBusy === "followUp") queuedSends.current.add(optimistic.id);
     if (wasBusy) {
       setPendingItems((current) => [
         ...current,
@@ -1171,6 +1173,7 @@ function Chat({
       }
       return true;
     } catch (err) {
+      queuedSends.current.delete(optimistic.id);
       setMessages((current) => current.filter((item) => item.id !== optimistic.id));
       setPendingItems((current) => current.filter((item) => item.id !== optimisticPendingId));
       if (isConnectionDrop(err)) {
@@ -1238,7 +1241,13 @@ function Chat({
     }
   };
 
-  const { stick } = follow;
+  const { stick, followQueued } = follow;
+  useLayoutEffect(() => {
+    const started = messages.findLast((m) => queuedSends.current.has(m.id));
+    if (started === undefined) return;
+    for (const m of messages) queuedSends.current.delete(m.id);
+    followQueued(started.id);
+  }, [followQueued, messages]);
   useLayoutEffect(stick, [stick, messages, busy]);
 
   const [firstSend] = useState(seed);

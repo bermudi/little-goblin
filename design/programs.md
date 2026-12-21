@@ -151,9 +151,13 @@ own chat. Webhook and mail fires still land in the pinned chat. A retry of
 the same occurrence reuses the run's chat; a late skip creates none. The
 operator hears about a fresh run only when it is blocked, fails, is
 unconfirmed, needs the operator, or passes a message with its report; a
-reported message posts a notice that says what the run says. The program's
+reported message posts a notice that reads as a chat message: the program's
+name, the run's own words, and one link to its chat. The program's
 run history links each run to its chat, and the approval card shows the
-run mode.
+run mode. The model picks the mode when it drafts a program: `chat` when
+every run should bring a message (a reminder, a daily digest), `fresh` when
+the operator should hear only if something happens ("tell me if the price
+drops").
 
 **Rolling chat alerts** cover failed submissions, missed grace windows,
 interrupted or failed turns, blockers, requests for help and unconfirmed

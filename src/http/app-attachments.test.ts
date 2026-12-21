@@ -106,6 +106,21 @@ describe("app attachments", () => {
 		}
 	});
 
+	test("an svg attachment downloads instead of rendering inline", async () => {
+		const { http, call, home } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const dir = join(home, "workspace", "attachments");
+			mkdirSync(dir, { recursive: true });
+			writeFileSync(join(dir, "pic.svg"), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+			const res = await call("/api/app/attachments/pic.svg");
+			expect(res.status).toBe(200);
+			expect(res.headers.get("content-type")).toBe("application/octet-stream");
+			expect(res.headers.get("content-disposition")).toBe("attachment");
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("a recorder-broken audio upload is normalized to a seekable file", async () => {
 		if (Bun.which("ffmpeg") === null || Bun.which("ffprobe") === null) return;
 		const { http, call } = setup({ token: APP_TOKEN_NAME });

@@ -1457,6 +1457,11 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 						</button>
 					)}
 					<h1 className={page === "chat" || page === "rolling" ? "sr-only" : undefined}>goblin</h1>
+					{page === "chat" && current === null && !chatListMode && (
+						<span className="header-title main-title">
+							{stagedBot === undefined ? "New side chat" : `New side chat with ${stagedBot.name}`}
+						</span>
+					)}
 					{page === "chat" && current !== null && (
 						headerRenaming && currentConv !== undefined ? (
 							<div className="header-title-editor">

@@ -555,6 +555,16 @@ describe("home screen", () => {
 		expect(placeholder()).toBe("Message goblin");
 	});
 
+	test("a new side chat's header says what it is", async () => {
+		conversations = [conv("workshop")];
+		bots = [workshopBot()];
+		const title = () => container.querySelector("main > header .header-title")?.textContent;
+		await open("/app/new");
+		expect(title()).toBe("New side chat");
+		await goTo("/app/b/bot-1/new");
+		expect(title()).toBe("New side chat with Workshop");
+	});
+
 	test("the open bot side chat and its descendants keep their row beyond the first page", async () => {
 		const sideChats = Array.from({ length: 6 }, (_, index) => conv(`side-${index}`));
 		conversations = [conv("workshop"), ...sideChats, conv("descendant", { parentId: "app/side-5" })];

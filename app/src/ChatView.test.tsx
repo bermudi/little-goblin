@@ -6,6 +6,7 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { AppCompactionMark } from "../../src/http/app-wire.ts";
+import { sdkDomGlobals } from "./sdkDom.ts";
 import { clickConfirm, confirmSheet, confirmText, withLive } from "./testkit.ts";
 import { MessageParts } from "./chat/MessageParts.tsx";
 import { placeSentMedia } from "./chat/sentMedia.ts";
@@ -462,6 +463,7 @@ function mountDom() {
     // The command primitive's typeahead walks item text through the DOM
     // global NodeFilter; browsers have it, bare bun:test doesn't.
     install("NodeFilter", (dom.win as unknown as { NodeFilter: unknown }).NodeFilter);
+    for (const [name, value] of sdkDomGlobals(dom.win)) install(name, value);
     install("IS_REACT_ACT_ENVIRONMENT", true);
   });
 
@@ -7526,9 +7528,9 @@ describe("composer model knob (happy-dom)", () => {
     expect(dom.container.querySelector(".model-pop")).toBeNull();
     const sheet = dom.container.querySelector(".msheet");
     expect(sheet).not.toBeNull();
-    expect(sheet?.getAttribute("aria-label")).toBe(
-      "Model for this conversation",
-    );
+    expect(
+      dom.win.document.getElementById(sheet?.getAttribute("aria-labelledby") ?? "")?.textContent,
+    ).toBe("Model for this conversation");
     expect(sheet?.textContent).toContain("Other Model");
     const row = [...sheet!.querySelectorAll("button.mrow")].find((b) =>
       b.textContent?.includes("Other Model"),

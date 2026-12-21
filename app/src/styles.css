@@ -1319,7 +1319,12 @@ header h1 {
 	margin-block: 0.5rem;
 }
 .chat-loading-composer {
-	height: 6.25rem;
+	height: 5.03rem;
+}
+@media (max-width: 720px) {
+	.chat-loading-composer {
+		height: 5.37rem;
+	}
 }
 .chat .error {
 	margin: 0 1rem;
@@ -6365,7 +6370,10 @@ select.ui-input option {
 		min-height: 2.25rem;
 	}
 	.chain-btns button,
-	.seg-btn {
+	.seg-btn,
+	.pk-star,
+	.chip button,
+	.ghost-inline {
 		min-width: 2.25rem;
 		min-height: 2.25rem;
 	}

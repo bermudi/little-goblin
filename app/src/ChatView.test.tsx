@@ -7587,6 +7587,24 @@ describe("composer model knob (happy-dom)", () => {
     expect(dom.container.querySelector(".msheet")).toBeNull();
   });
 
+  test("Escape closes the picker sheet and focus returns to the model button", async () => {
+    await mount();
+    const button = knob() as HTMLElement;
+    button.focus();
+    await click(button);
+    const item = popItem("All models…") as HTMLElement;
+    item.focus();
+    await click(item);
+    expect(dom.container.querySelector(".msheet")).not.toBeNull();
+    await act(async () => {
+      (dom.win.document.activeElement as unknown as EventTarget | null)?.dispatchEvent(
+        new dom.win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }) as unknown as Event,
+      );
+    });
+    expect(dom.container.querySelector(".msheet")).toBeNull();
+    expect(dom.win.document.activeElement).toBe(button as never);
+  });
+
   test("a star in the sheet POSTs the toggle and refreshes favorites", async () => {
     await mount();
     await click(knob());

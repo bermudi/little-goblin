@@ -168,11 +168,11 @@ export function statusFailure(lead: string, status: number): string {
 
 export const UNREADABLE_ANSWER = "Goblin sent an answer the app can't read. Reload and try again.";
 
-const errorBodySchema = z.looseObject({ error: z.string().optional() });
+const errorBodySchema = z.looseObject({ error: z.string().optional(), message: z.string().optional() });
 
 function errorDetail(body: unknown, fallback: string): string {
 	const parsed = errorBodySchema.safeParse(body);
-	return parsed.success && parsed.data.error !== undefined ? parsed.data.error : fallback;
+	return parsed.success ? (parsed.data.error ?? parsed.data.message ?? fallback) : fallback;
 }
 
 const appConversationItemSchema = z.object({

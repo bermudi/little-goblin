@@ -40,6 +40,7 @@ export function ModelPicker({
 	onPick,
 	onToggleFavorite,
 	onClose,
+	openedBy,
 }: {
 	title: string;
 	current: string;
@@ -53,6 +54,7 @@ export function ModelPicker({
 	onPick: (ref: string) => void;
 	onToggleFavorite: (ref: string, on: boolean) => void;
 	onClose: () => void;
+	openedBy?: Element | null;
 }) {
 	const [query, setQuery] = useState("");
 	const [scope, setScope] = useState("");
@@ -198,7 +200,11 @@ export function ModelPicker({
 		);
 	};
 	return (
-		<Sheet onClose={onClose} initialFocus='input[aria-label="Search models"]'>
+		<Sheet
+			onClose={onClose}
+			initialFocus='input[aria-label="Search models"]'
+			returnFocusTo={openedBy ?? null}
+		>
 			<header className="msheet-head">
 				<SheetTitle>{title}</SheetTitle>
 				<button type="button" aria-label="Close" onClick={onClose}>

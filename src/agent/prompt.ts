@@ -423,8 +423,8 @@ export function buildSystemPrompt(
 			: []),
 		...(has("program")
 			? [
-					`- ${ref("program")} manages standing orders — charters on a cron, replies`,
-					`  landing in this chat; create one only when explicitly asked.`,
+					`- ${ref("program")} manages standing orders — create one only when explicitly asked.`,
+					`  Fresh runs report problems and explicit messages to Rolling. Chat runs reply in their own chat.`,
 				]
 			: []),
 		...(has("mail")

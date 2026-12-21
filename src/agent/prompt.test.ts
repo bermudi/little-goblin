@@ -321,6 +321,8 @@ describe("buildSystemPrompt", () => {
 					"Tools: read_file, write_file, edit_file, bash, speak, program, send_file.",
 				);
 				expect(full.text).toContain("create one only when");
+				expect(full.text).toContain("Fresh runs report problems and explicit messages to Rolling.");
+				expect(full.text).not.toContain("landing in this chat");
 
 				const bare = buildSystemPrompt(conv, ["read_file", "bash"]);
 				expect(bare.text).toContain("Tools: read_file, bash.");

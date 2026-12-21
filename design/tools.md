@@ -327,6 +327,19 @@ month?".
   recalls nothing from another topic, and without it a compacted excluded
   topic could never get its folded span back. Search and `context` on any
   other id stay refused.
+- **A question still finds its answer (2026-12-20).** Search first wants
+  every word in one message. If no message has them all, it returns messages
+  that share the query's rarer words and says the match is partial. Example:
+  in a new roll, "what did we decide about the dishwasher?" used to return
+  nothing, although the roll before it had settled on one. Words much more
+  common than the query's rarest word are dropped, because questions share
+  phrasing: ranking by any word put other "what did we decide" chats first.
+  A stop-word list was rejected, since the operator mixes languages.
+  Messages the calling chat can still see are left out; they filled the
+  results with the question itself. Partial hits keep the exclusion, bot
+  scope and trust rules, so an untrusted one marks the chat. The cost: a
+  search that found nothing before can now mark it. The app's own search box
+  still needs every word.
 - Recovered content is rendered with the compaction serializer's
   projection — the tool evidence a compaction folded is exactly what
   recovery has to give back (Compaction, design/model.md) — windowed per

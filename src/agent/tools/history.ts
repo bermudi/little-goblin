@@ -21,12 +21,15 @@ export function excerpt(text: string, query: string, budget = 360): string {
 	const terms = query
 		.toLowerCase()
 		.split(/\s+/)
-		.map((t) => t.replace(/"/g, ""))
+		.map((t) => t.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""))
 		.filter((t) => t !== "");
 	let at = -1;
+	let anchor = 0;
 	for (const t of terms) {
 		const i = lower.indexOf(t);
-		if (i !== -1 && (at === -1 || i < at)) at = i;
+		if (i === -1 || t.length < anchor || (t.length === anchor && i >= at)) continue;
+		at = i;
+		anchor = t.length;
 	}
 	if (at === -1) return `${flat.slice(0, budget).trimEnd()}…`;
 	const start = Math.max(0, at - Math.floor(budget / 3));
@@ -111,12 +114,19 @@ export const historySearchTool = (deps: HistorySearchDeps) =>
 			switch (input.action) {
 				case "search": {
 					const started = Date.now();
-					const hits = botId === null
-						? deps.store.searchHistory(input.query, input.limit ?? 8)
-						: deps.store.searchHistory(input.query, input.limit ?? 8, undefined, botId);
+					const search = (match: "all" | "any") =>
+						deps.store.searchHistory(input.query, input.limit ?? 8, {
+							match,
+							viewedBy: deps.conversationId,
+							...(botId === null ? {} : { botId }),
+						});
+					const exact = search("all");
+					const hits = exact.length > 0 ? exact : search("any");
+					const partial = exact.length === 0 && hits.length > 0;
 					log.info("history searched", {
 						query: input.query,
 						results: hits.length,
+						match: partial ? "any" : "all",
 						ms: Date.now() - started,
 					});
 					if (hits.length === 0) {
@@ -134,7 +144,10 @@ export const historySearchTool = (deps: HistorySearchDeps) =>
 						});
 					}
 					const lines = hits.map((h, i) => hitLine(i, h, input.query)).join("\n");
-					return `${lines}\n\nPage context around a hit with action="context", its conversation id, and its seq.`;
+					const note = partial
+						? "No message has every word of the query. These share some of its words, best match first, and may be about something else:\n"
+						: "";
+					return `${note}${lines}\n\nPage context around a hit with action="context", its conversation id, and its seq.`;
 				}
 				case "context": {
 					if (botId !== null && !own && deps.botIdFor(input.conversation) !== botId) {

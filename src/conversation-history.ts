@@ -7,7 +7,7 @@
 import type { Database } from "bun:sqlite";
 import type { Message } from "./message.ts";
 import { log } from "./log.ts";
-import { corruptPlaceholder, parseEvent, projectionKey, summaryMessage, toFtsQuery } from './conversation-events.ts';
+import { corruptPlaceholder, parseEvent, projectionKey, ftsTerms, summaryMessage, toFtsQuery } from './conversation-events.ts';
 import type { Compaction } from './conversation-events.ts';
 import { corruptRowId } from "./tags.ts";
 import type { ConversationQueries } from "./conversation-queries.ts";
@@ -20,6 +20,13 @@ export interface HistoryHit {
 	role: string;
 	text: string;
 	createdAt: string;
+}
+
+export interface HistorySearchOptions {
+	channelPrefix?: string;
+	botId?: string;
+	match?: "all" | "any";
+	viewedBy?: string;
 }
 
 export interface HistoryContextRow {
@@ -39,6 +46,8 @@ export interface HistorySlimEntry {
 	createdAt: string;
 }
 
+const DISTINCTIVE_SHARE = 0.5;
+
 export function makeConversationHistory(
 	db: Database,
 	queries: Pick<
@@ -54,6 +63,8 @@ export function makeConversationHistory(
 		| "qProjections"
 		| "qInsertProjection"
 		| "qSearch"
+		| "qSearchCount"
+		| "qSearchable"
 		| "qContext"
 	>,
 	getCompaction: (id: string) => Compaction | null,
@@ -70,6 +81,8 @@ export function makeConversationHistory(
 		qProjections,
 		qInsertProjection,
 		qSearch,
+		qSearchCount,
+		qSearchable,
 		qContext,
 	} = queries;
 
@@ -95,11 +108,30 @@ export function makeConversationHistory(
 		return found === null ? null : { seq: found.seq, role: found.role };
 	}
 
-	function searchHistory(query: string, limit: number, channelPrefix?: string, botId?: string) {
-		const match = toFtsQuery(query);
+	function distinctiveQuery(
+		query: string,
+		scope: readonly [string | null, string | null, string | null, number],
+	): string | null {
+		const unique = [...new Set(ftsTerms(query.toLowerCase()))];
+		if (unique.length < 2) return null;
+		const searchable = qSearchable.get(...scope)?.n ?? 0;
+		const terms = unique.flatMap((term) => {
+			const n = qSearchCount.get(...scope, term)?.n ?? 0;
+			return n === 0 ? [] : [{ term, rarity: Math.log(1 + searchable / n) }];
+		});
+		const floor = Math.max(...terms.map((t) => t.rarity)) * DISTINCTIVE_SHARE;
+		const kept = terms.filter((t) => t.rarity >= floor);
+		return kept.length === 0 ? null : kept.map((t) => t.term).join(" OR ");
+	}
+
+	function searchHistory(query: string, limit: number, options: HistorySearchOptions = {}) {
+		const { channelPrefix, botId, viewedBy } = options;
+		const foldedThrough = viewedBy === undefined ? 0 : getCompaction(viewedBy)?.boundarySeq ?? 0;
+		const scope = [channelPrefix ?? null, botId ?? null, viewedBy ?? null, foldedThrough] as const;
+		const match = options.match === "any" ? distinctiveQuery(query, scope) : toFtsQuery(query);
 		if (match === null) return [];
 		const hits: HistoryHit[] = [];
-		for (const r of qSearch.all(match, channelPrefix ?? null, Math.max(1, Math.min(limit, 50)), botId ?? null)) {
+		for (const r of qSearch.all(...scope, match, Math.max(1, Math.min(limit, 50)))) {
 			const message = parseEvent(r.cid, r.seq, r.role, r.data);
 			if (message === null) continue;
 			hits.push({

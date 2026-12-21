@@ -18,9 +18,15 @@ bun run try <name>      # defaults to "default"
 It installs dependencies and builds the app if needed, boots goblin, waits until the client and API both answer, and prints the URL on stdout. A cold start takes a few seconds. If your tool runner kills the process group when the command returns (the instance dies right after boot), launch it as `setsid bun run try <name>`. Names are lowercase letters, digits and dashes. Use your branch or issue as the name.
 
 An existing instance is reused only when its recorded checkout path, commit,
-and clean/dirty state match the current checkout. Otherwise `try` stops that
-instance and starts it from the current checkout. Starts with the same name are
-serialized; a lock held by a dead process is recovered. The command reports
+and clean/dirty state match the current checkout, **and** the mode flags in your
+shell (`GOBLIN_VERIFY_MAIL`, `GOBLIN_VERIFY_MAILBOX`, `GOBLIN_TRY_TASK_SECRETS`,
+`GOBLIN_TRY_DESKTOPS`, `GOBLIN_TRY_MODEL`, `GOBLIN_TRY_MAILBOX`) match the ones it
+started with. Otherwise `try` stops that instance and starts a new one **on an
+empty home: its chats, notes and data are gone**. The command prints which flag
+or checkout change caused it. To get the same instance back with its data, run
+`bun run try restart <name>` (it uses the flags saved in the instance, not your
+shell's) or read the URL with `bun run try url <name>`. Starts with the same name
+are serialized; a lock held by a dead process is recovered. The command reports
 whether it reused, restarted, or waited for the instance.
 
 Each instance gets:

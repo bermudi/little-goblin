@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { tmpDir } from "../../../../src/testkit.ts";
-import { isolatedEnv, readInstanceUrl, trustPromptInputs } from "./instance.ts";
+import { isolatedEnv, modeChanges, readInstanceUrl, trustPromptInputs } from "./instance.ts";
 
 const home = join(tmpdir(), "verify-mailbox-env");
 const source = {
@@ -102,4 +102,15 @@ test("trustPromptInputs fails on list or trust errors", async () => {
 	await expect(trustPromptInputs("http://127.0.0.1:1", home, trustFailure)).rejects.toThrow(
 		"POST /api/app/prompt-inputs/trust for ",
 	);
+});
+
+test("a mode that differs from the running instance is named with its flag", () => {
+	const modes = { fakeMail: true, fakeMailbox: false, fakeTaskPass: false, desktops: false, realModel: false, realMailbox: false };
+	expect(modeChanges(modes, modes)).toEqual([]);
+	expect(modeChanges(modes, { ...modes, fakeMail: false })).toEqual([
+		"fake mail mode changed: it started with GOBLIN_VERIFY_MAIL set, this shell does not set it",
+	]);
+	expect(modeChanges({ ...modes, fakeMail: false }, { ...modes, fakeMail: false, fakeTaskPass: true })).toEqual([
+		"fake Proton Pass mode changed: it started without GOBLIN_TRY_TASK_SECRETS, this shell sets it",
+	]);
 });

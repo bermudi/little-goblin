@@ -192,6 +192,25 @@ export function isolatedEnv(
 	};
 }
 
+const modeFlags = [
+	{ key: "fakeMail", env: "GOBLIN_VERIFY_MAIL", label: "fake mail mode" },
+	{ key: "fakeMailbox", env: "GOBLIN_VERIFY_MAILBOX", label: "mailbox fixture mode" },
+	{ key: "fakeTaskPass", env: "GOBLIN_TRY_TASK_SECRETS", label: "fake Proton Pass mode" },
+	{ key: "desktops", env: "GOBLIN_TRY_DESKTOPS", label: "desktop mode" },
+	{ key: "realModel", env: "GOBLIN_TRY_MODEL", label: "real model mode" },
+	{ key: "realMailbox", env: "GOBLIN_TRY_MAILBOX", label: "real mailbox opt-in" },
+] as const;
+type Modes = Record<(typeof modeFlags)[number]["key"], boolean>;
+
+export function modeChanges(recorded: Modes, wanted: Modes): string[] {
+	return modeFlags.flatMap(({ key, env, label }) =>
+		recorded[key] === wanted[key]
+			? []
+			: [recorded[key]
+				? `${label} changed: it started with ${env} set, this shell does not set it`
+				: `${label} changed: it started without ${env}, this shell sets it`]);
+}
+
 function seedHome(home: string, fakePort: number, realMailbox: boolean): void {
 	for (const dir of ["user-home", "tmp", "workspace", "state"]) {
 		mkdirSync(join(home, dir), { recursive: true });
@@ -551,15 +570,16 @@ async function upUnlocked(name: string, real: { conversation: string | null } | 
 	const existing = readState(name);
 	if (existing !== null) {
 		if (ownsPid(existing.goblinPid, `GOBLIN_VERIFY_INSTANCE=${name}`)) {
-			if (startupAction(existing, current) === "reuse" && existing.fakeMail === fakeMail &&
-				existing.fakeMailbox === fakeMailbox &&
-				existing.fakeTaskPass === fakeTaskPass && existing.desktops === desktops &&
-				existing.realModel === realModel && existing.realMailbox === realMailbox) {
+			const reasons = [
+				...(startupAction(existing, current) === "reuse" ? [] : ["checkout path, commit or dirty state changed"]),
+				...modeChanges(existing, { fakeMail, fakeMailbox, fakeTaskPass, desktops, realModel, realMailbox }),
+			];
+			if (reasons.length === 0) {
 				note(`${name} reused: same checkout, commit, and dirty state`);
 				process.stdout.write(`${existing.url}\n`);
 				return;
 			}
-			note(`${name} restarting: checkout identity or an instance mode changed`);
+			note(`${name} restarting on a new, empty home: ${reasons.join("; ")}. To keep the home and its data, run: bun run try restart ${name}`);
 			stop(existing.goblinPid, `GOBLIN_VERIFY_INSTANCE=${name}`);
 			stop(existing.fakePid, `GOBLIN_VERIFY_INSTANCE=${name}`);
 			if (existing.hcSession !== undefined) stopHc(existing.home);

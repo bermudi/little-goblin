@@ -45,7 +45,7 @@ export async function snapshots(
 		];
 	const findings = await Promise.all(
 		[...profiles]
-			.sort(([a], [b]) => a.localeCompare(b))
+			.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
 			.map(async ([profile, needed], index) => {
 				const start = performance.now(),
 					id = `keys.snapshot.${index + 1}`;

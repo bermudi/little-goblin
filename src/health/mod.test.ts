@@ -555,6 +555,34 @@ describe("pass-keys status source contract (fixtures, not a live wallet)", () =>
 			expect(readFileSync(calls, "utf8")).toBe("status fixture\n");
 			expect(JSON.stringify(report)).not.toContain(secret);
 		});
+	test("snapshot ids follow plain code-unit order, not the machine's collation", async () => {
+		const f = fixture();
+		const profiles = ["a_b", "a0", "a-b"];
+		writeFileSync(
+			join(f.home, "goblin.json5"),
+			JSON.stringify({
+				...f.config,
+				providers: Object.fromEntries(
+					profiles.map((p, i) => [`p${i}`, { kind: "openrouter", auth: `auth-${i}` }]),
+				),
+				model: "p0/model",
+			}),
+		);
+		writeFileSync(
+			join(f.home, "auth.jsonl"),
+			[
+				JSON.stringify({ name: "telegram", value: secret }),
+				...profiles.map((p, i) =>
+					JSON.stringify({ name: `auth-${i}`, value: `!pass-keys get ${p} KEY` }),
+				),
+			].join("\n"),
+		);
+		f.script("pass-keys", `printf '%s: READY  age=1s  keys=1  names=KEY\\n' "$2"`);
+		const report = await runHealth(f.options);
+		expect(
+			[1, 2, 3].map((n) => finding(report, `keys.snapshot.${n}`).scope.split("profile:")[1]),
+		).toEqual(["a-b", "a0", "a_b"]);
+	});
 	test("a required digit-leading vault key is inspected, not treated as an arbitrary command", async () => {
 		const f = fixture();
 		writeFileSync(

@@ -27,6 +27,7 @@ import { openGuestStore } from "../tg/guest.ts";
 import { openTelegramInbox } from "../tg/inbox.ts";
 import { openPings } from "../tg/pings.ts";
 import { openCacheObservation } from "../cache-observation.ts";
+import { SkillSources } from "../skill-provenance.ts";
 import { openTurnJournal } from "../turn-journal.ts";
 import { checkAppAssets } from "./app-assets.ts";
 import { runHealth } from "./mod.ts";
@@ -809,6 +810,7 @@ describe("delegation host, subsystem tables and configured sandbox", () => {
 		openTelegramInbox(store.db);
 		openGuestStore(store.db);
 		openTurnJournal(store.db);
+		new SkillSources(store.db);
 		return {
 			close() {
 				for (const extra of extras) extra.close();
@@ -834,6 +836,8 @@ describe("delegation host, subsystem tables and configured sandbox", () => {
 			"sandboxes",
 			"tg_inbox",
 			"guest_dedup",
+			"skill_sources",
+			"cache_pruning_suspensions",
 		])
 			expect(subsystems.detail).toContain(table);
 		// Wording is revision-scoped expectation drift, never a
@@ -868,6 +872,28 @@ describe("delegation host, subsystem tables and configured sandbox", () => {
 			complete.close();
 		}
 	});
+	test("a dropped wake or epoch table is named, not passed", async () => {
+		const f = fixture();
+		installLayout(f.home);
+		assets(f.checkout);
+		const path = join(f.home, "state/goblin.sqlite");
+		const boot = bootSchema(path);
+		const delegations = openDelegations(path);
+		boot.close();
+		delegations.close();
+		const db = new Database(path);
+		try {
+			db.run("DROP TABLE wake_events");
+			db.run("DROP TABLE conversation_epoch_hwm");
+		} finally {
+			db.close();
+		}
+		const report = await runHealth({ ...f.options, phase: "installed" });
+		const subsystems = finding(report, "sqlite.subsystems");
+		expect(subsystems.status).toBe("warn");
+		expect(subsystems.detail).toContain("wake_events");
+		expect(subsystems.detail).toContain("conversation_epoch_hwm");
+	});
 	test("telegram channel tables leave the expectation when the channel is disabled", async () => {
 		// tg_inbox/tg_inbox_archives/guest_dedup are created only by
 		// startBot, which runs only while telegram.enabled — a healthy
@@ -883,6 +909,7 @@ describe("delegation host, subsystem tables and configured sandbox", () => {
 			openCacheObservation(store.db);
 			openPings(store.db);
 			openTurnJournal(store.db);
+				new SkillSources(store.db);
 			return {
 				close() {
 					for (const extra of extras) extra.close();

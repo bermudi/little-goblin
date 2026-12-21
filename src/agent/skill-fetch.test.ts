@@ -643,8 +643,8 @@ describe("descriptor integrity", () => {
 			await fetchSkill(DEMO_URL, { fetchImpl: tarballFetch(ball), cacheRoot: cache });
 			expect.unreachable();
 		} catch (err) {
-			// Strict readDescriptor throws with the path — not a typed
-			// fetch refusal, never a silent re-extract.
+			expect(err).toBeInstanceOf(SkillFetchError);
+			expect((err as SkillFetchError).status).toBe("invalid");
 			expect((err as Error).message).toContain("skill.json");
 		}
 		expect(readFileSync(descPath, "utf8")).toBe("{corrupt");

@@ -135,6 +135,15 @@ export function parseConversationEvent(data: string): AppConversationEvent {
   return parsed.data;
 }
 
+const EVENTS_RETRY_MS = 250;
+const EVENTS_RETRY_MAX_MS = 3_000;
+const READER_RETRY_MS = 1_000;
+const BEHIND_NOTE_MS = 3_000;
+
+export function isConnectionDrop(error: unknown): boolean {
+  return error instanceof TypeError && /fetch|network|load failed|input stream/i.test(error.message);
+}
+
 // ---------- the chat ----------
 
 // A finished turn pings the OS only when the window isn't looking —
@@ -612,6 +621,8 @@ function Chat({
   const nativePush = androidPushBridge() !== undefined;
   const streamScope = useRef(new AbortController());
   const eventsScope = useRef<AbortController | null>(null);
+  const retryReader = useRef<(() => void) | null>(null);
+  const [eventsUp, setEventsUp] = useState(true);
   const transport = useMemo<ChatTransport<UIMessage>>(() => {
     const base = new DefaultChatTransport({
       api: "/api/app/chat",
@@ -637,6 +648,7 @@ function Chat({
       }),
     });
     return {
+      resumeStreamIsReplay: base.resumeStreamIsReplay,
       sendMessages: (options) => base.sendMessages(options),
       reconnectToStream: async (options) => {
         if (nativePush && document.visibilityState === "hidden") return null;
@@ -702,8 +714,9 @@ function Chat({
       if (!isAbort && !isError) notifyDone(title ?? "", messageText(message));
       // Durable history is reconciled by the independent turn-end event.
     },
-    onError: () => {
+    onError: (err) => {
       gate.readerEnded();
+      if (isConnectionDrop(err)) retryReader.current?.();
       // The durable transcript is the truth in every failure mode: a
       // refused request never reached the store (the tail stands
       // there), and a post-commit failure already deleted it — only
@@ -793,11 +806,27 @@ function Chat({
     if (nativePush && document.visibilityState === "hidden") return;
     const controller = new AbortController();
     eventsScope.current = controller;
-    let retry = 250;
+    let retry = EVENTS_RETRY_MS;
     let firstState = true;
+    let connected = false;
+    let attempt = new AbortController();
+    let wake = () => {};
+    const onOnline = () => {
+      retry = EVENTS_RETRY_MS;
+      attempt.abort();
+      wake();
+    };
+    const onReaderDrop = () => {
+      if (!connected) return;
+      retry = READER_RETRY_MS;
+      attempt.abort();
+    };
+    window.addEventListener("online", onOnline);
+    retryReader.current = onReaderDrop;
     const run = async () => {
       while (!controller.signal.aborted) {
-        const attempt = new AbortController();
+        attempt = new AbortController();
+        setEventsUp(false);
         try {
           const response = await fetch(
             `/api/app/conversations/${encodeURIComponent(conversationId.slice(4))}/events`,
@@ -809,7 +838,9 @@ function Chat({
           if (!response.ok || response.body === null) throw new Error(`events failed (${response.status})`);
           const parse = makeSseParser((data) => {
             const event = parseConversationEvent(data);
-            retry = 250;
+            retry = EVENTS_RETRY_MS;
+            connected = true;
+            setEventsUp(true);
             onConversationEvent(event, firstState);
             if (event.type === "state" && firstState) firstState = false;
           });
@@ -824,15 +855,20 @@ function Chat({
           if (controller.signal.aborted) return;
           console.warn("conversation events disconnected", err);
         }
-        await new Promise((resolve) => {
+        connected = false;
+        setEventsUp(false);
+        await new Promise<void>((resolve) => {
+          wake = resolve;
           setTimeout(resolve, retry);
         });
-        retry = Math.min(retry * 2, 10_000);
+        retry = Math.min(retry * 2, EVENTS_RETRY_MAX_MS);
       }
     };
     void run();
     return () => {
       controller.abort();
+      window.removeEventListener("online", onOnline);
+      if (retryReader.current === onReaderDrop) retryReader.current = null;
       eventsScope.current = null;
     };
   }, [token, conversationId, resumed, nativePush]);
@@ -857,6 +893,17 @@ function Chat({
   const [turnStore] = useState(() => createTurnStore());
   const turn = useTurnView(turnStore);
   const busy = isBusy(turn);
+  const readerDropped = isConnectionDrop(error);
+  const behind = !eventsUp || (readerDropped && busy);
+  const [showBehind, setShowBehind] = useState(false);
+  useEffect(() => {
+    if (!behind) return;
+    const timer = setTimeout(() => setShowBehind(true), BEHIND_NOTE_MS);
+    return () => {
+      clearTimeout(timer);
+      setShowBehind(false);
+    };
+  }, [behind]);
   const stopCounter = useRef(0);
   useLayoutEffect(() => {
     turnStore.dispatch({ type: "stream", status });
@@ -1527,7 +1574,7 @@ function Chat({
                 {notSentItems.map(pendingRow)}
               </section>
             )}
-          {error !== undefined && recordedFailure !== error.message.slice(0, 400) && (
+          {error !== undefined && !readerDropped && recordedFailure !== error.message.slice(0, 400) && (
             <div className="error" role="alert">{error.message}</div>
           )}
           {sendFailure !== null && (
@@ -1553,6 +1600,11 @@ function Chat({
             setQuote((q) => ({ text, speaker, messageId, n: q.n + 1 }))
           }
         />
+        {showBehind && (
+          <p className="chat-behind" role="status">
+            Reconnecting. This chat may be behind.
+          </p>
+        )}
         {turn.stopError !== null && (
           <div className="error" role="alert">
             Stop request failed — the turn keeps running server-side:{" "}

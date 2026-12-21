@@ -1312,6 +1312,16 @@ header h1 {
    a short transcript rests on the composer and a tall one scrolls
    normally (unlike justify-content, the auto margin can't clip the top
    once the column overflows). */
+.chat-behind {
+	align-self: center;
+	width: min(46rem, calc(100% - 2rem));
+	margin: 0;
+	font-size: 12px;
+	color: var(--app-fg-muted);
+}
+.chat-wide .chat-behind {
+	width: min(72rem, calc(100% - 2rem));
+}
 .transcript-inner {
 	margin-top: auto;
 	margin-inline: auto;

@@ -16,6 +16,7 @@ import { Composer } from "./chat/Composer.tsx";
 import { boxView } from "./chat/MessageBox.tsx";
 import {
   ChatView,
+  isConnectionDrop,
   mergeTranscript,
   parseConversationEvent,
   parseDequeueParts,
@@ -2034,6 +2035,158 @@ describe("ChatView reload window (issue #79)", () => {
     expect(eventRequests).toBe(2);
     expect(historyFetches).toBe(baselineHistoryFetches + 1);
     expect(dom.container.textContent).toContain("settled after reconnect");
+  });
+
+  describe("a dropped connection during a reply", () => {
+    const encoder = new TextEncoder();
+    const sse = (value: unknown) => encoder.encode(`data: ${JSON.stringify(value)}\n\n`);
+    const replyChunks = (...deltas: string[]) => [
+      { type: "start", messageId: "a1" },
+      { type: "text-start", id: "t1" },
+      ...deltas.map((delta) => ({ type: "text-delta", id: "t1", delta })),
+    ];
+    const waitUntil = async (done: () => boolean, ms = 2_000) => {
+      for (let i = 0; i < ms / 10 && !done(); i++)
+        await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+      expect(done()).toBe(true);
+    };
+
+    const mountLiveReply = async () => {
+      const server = {
+        up: true,
+        live: true,
+        stored: [userMsg("u1", "hello")],
+        replay: replyChunks("alpha "),
+        eventRequests: 0,
+        events: undefined as ReadableStreamDefaultController<Uint8Array> | undefined,
+        reader: undefined as ReadableStreamDefaultController<Uint8Array> | undefined,
+      };
+      const streamOf = (
+        signal: AbortSignal | null | undefined,
+        start: (controller: ReadableStreamDefaultController<Uint8Array>) => void,
+      ) =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              signal?.addEventListener("abort", () => {
+                try {
+                  controller.error(new DOMException("aborted", "AbortError"));
+                } catch {}
+              });
+              start(controller);
+            },
+          }),
+          { headers: { "content-type": "text/event-stream" } },
+        );
+      globalThis.fetch = Object.assign(
+        async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+          if (url.endsWith("/events")) server.eventRequests++;
+          if (!server.up) throw new TypeError("Failed to fetch");
+          if (url.endsWith("/messages"))
+            return jsonResponse({ messages: server.stored, ratings: [], rateableMessageIds: [] });
+          if (url.endsWith("/pending")) return jsonResponse({ items: [] });
+          if (url.endsWith("/events"))
+            return streamOf(init?.signal, (controller) => {
+              server.events = controller;
+              controller.enqueue(
+                sse(server.live ? { type: "state", live: true, elapsedMs: 0 } : { type: "state", live: false }),
+              );
+            });
+          if (url.endsWith("/stream")) {
+            if (!server.live) return new Response(null, { status: 204 });
+            return streamOf(init?.signal, (controller) => {
+              server.reader = controller;
+              for (const chunk of server.replay) controller.enqueue(sse(chunk));
+            });
+          }
+          return jsonResponse({ model: "prov/model", thinking: "off", favorites: [], catalog: [], thinkingLevels: ["off"] });
+        },
+        { preconnect: dom.realFetch.preconnect },
+      );
+      dom.root = createRoot(dom.container);
+      await act(async () =>
+        dom.root?.render(
+          <ChatView token={null} conversationId="app/chat-01" title={null} seed={null} onSeeded={() => {}} />,
+        ),
+      );
+      await waitUntil(() => replyText().includes("alpha"));
+      return server;
+    };
+    const replyText = () =>
+      [...dom.container.querySelectorAll(".msg.assistant:not(.pending)")].map((el) => el.textContent).join("|");
+    const count = (word: string) => replyText().split(word).length - 1;
+    const dropReader = (server: Awaited<ReturnType<typeof mountLiveReply>>) =>
+      act(async () => server.reader?.error(new TypeError("network error")));
+    const dropAll = async (server: Awaited<ReturnType<typeof mountLiveReply>>) => {
+      server.up = false;
+      await dropReader(server);
+      await act(async () => {
+        try {
+          server.events?.error(new TypeError("network error"));
+        } catch {}
+      });
+    };
+    const note = () => dom.container.querySelector(".chat-behind");
+
+    test("the replayed reply replaces the partial one instead of repeating it", async () => {
+      const server = await mountLiveReply();
+      server.replay = replyChunks("alpha ", "beta ");
+      await dropAll(server);
+      server.up = true;
+      await waitUntil(() => replyText().includes("beta"), 4_000);
+      expect(count("alpha")).toBe(1);
+      expect(count("beta")).toBe(1);
+    });
+
+    test("a reply that finished during the outage shows no error", async () => {
+      const server = await mountLiveReply();
+      await dropAll(server);
+      expect(dom.container.querySelector(".error")).toBeNull();
+      server.live = false;
+      server.stored = [userMsg("u1", "hello"), assistantMsg("a1", "alpha omega")];
+      server.up = true;
+      await waitUntil(() => replyText().includes("omega"), 4_000);
+      expect(dom.container.querySelector(".error")).toBeNull();
+      expect(note()).toBeNull();
+      expect(dom.container.querySelector('button[aria-label="Stop"]')).toBeNull();
+    });
+
+    test("losing only the reply reader attaches it again", async () => {
+      const server = await mountLiveReply();
+      server.replay = replyChunks("alpha ", "gamma ");
+      await dropReader(server);
+      await waitUntil(() => replyText().includes("gamma"), 4_000);
+      expect(count("alpha")).toBe(1);
+    });
+
+    test("a long outage says the chat is reconnecting, and online retries at once", async () => {
+      const server = await mountLiveReply();
+      await dropAll(server);
+      expect(note()).toBeNull();
+      await waitUntil(() => note() !== null, 4_000);
+      expect(note()?.textContent?.trim()).toBe("Reconnecting. This chat may be behind.");
+      const before = server.eventRequests;
+      server.up = true;
+      await act(async () => window.dispatchEvent(new window.Event("online")));
+      expect(server.eventRequests).toBe(before + 1);
+      await waitUntil(() => note() === null);
+    }, 10_000);
+
+    test("a turn that fails on the server still shows its error", async () => {
+      const server = await mountLiveReply();
+      await act(async () => server.reader?.enqueue(sse({ type: "error", errorText: "provider refused the request" })));
+      await waitUntil(() => dom.container.querySelector(".error") !== null);
+      expect(dom.container.querySelector(".error")?.textContent).toBe("provider refused the request");
+    });
+
+    test("only transport errors count as a drop", () => {
+      for (const message of ["network error", "Failed to fetch", "Load failed", "Error in input stream"])
+        expect(isConnectionDrop(new TypeError(message))).toBe(true);
+      expect(isConnectionDrop(new Error("network error"))).toBe(false);
+      expect(isConnectionDrop(new TypeError("x is undefined"))).toBe(false);
+      expect(isConnectionDrop(undefined)).toBe(false);
+    });
   });
 
   test("a seeded turn-start during the mount probe resumes after its idle answer", async () => {

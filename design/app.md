@@ -75,6 +75,18 @@ the end of the turn can move the text when the fold goes away.
 When the turn ends, the header stays as "Worked for Ns" if the reply used
 a tool.
 
+**A dropped connection is not a failed reply** (2026-12-20, lead's pick;
+the operator has not ruled on it yet). The turn runs on the server, so a
+phone that loses its connection loses only the view. The chat shows no
+error for it. After 3 seconds, the same delay as the chat list's line, it
+says "Reconnecting. This chat may be behind." above the composer. It does
+not say that Goblin still works, because the page cannot know that. A
+turn that fails on the server still shows its error. Reconnecting waits at
+most 3 seconds between tries, and tries at once when the browser reports
+that it is online; the old 10 second limit left a finished reply
+"Working". A resumed stream replays the turn from its start, so the replay
+replaces the partial reply.
+
 **Sent files (ruling 2026-11-21, #866).** Files sent by `send_file`,
 `generate_image`, and `speak` are openable immediately below the collapsed
 tool activity that sent them. Each new media message records the reply and

@@ -73,6 +73,18 @@ calls uses the present tense. Check that the final reply has a Worked timer
 and closed activity folds. Repeat on
 phone width. Send `[think]` and check the settled reply has no timer.
 
+### Dropped connection
+
+`set offline on` does not cut a stream that is already open. Put a small
+TCP proxy in front of the instance, open the app through the proxy's port,
+and destroy its sockets to cut the connection.
+
+Send `[slow]` and cut after about 4 seconds. No error shows; after 3 more
+seconds "Reconnecting. This chat may be behind." shows above the composer.
+Restore while the reply still runs: each word shows once. Do it again and
+restore after the turn ended (16 seconds): within about 3 seconds the full
+reply shows, the timer and the line are gone, and no error is left.
+
 ## Gotchas
 
 The fake model takes the rail title from its own reply, so the title starts with `verify-reply:`. Tool calls can be exercised through the markers: `[agent <task>]`, `[delegate <harness> <cwd> <task>]`, `[post <text>]` (see [posts.md](posts.md)) — see [delegation.md](delegation.md).

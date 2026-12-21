@@ -11,8 +11,6 @@ import { z } from "zod";
 import { paths } from "./home-layout.ts";
 import { NAME_RE as SKILL_NAME_RE } from "./agent/skills.ts";
 
-export { SKILL_NAME_RE };
-
 export const SKILL_PART = "data-skill";
 
 // A temp skill's cached copy: the fetch pipeline wrote it, keyed by

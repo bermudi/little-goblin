@@ -14,7 +14,7 @@ const configSchema = z.object({ mcpServers: z.record(z.string(), z.unknown()) })
 const entrySchema = z.object({ description: z.string().optional() });
 const checkSchema = z.object({
 	status: z.enum(["ok", "offline", "auth", "http", "error"]),
-	issue: z.object({ rawMessage: z.string().optional() }).optional(),
+	issue: z.object({ statusCode: z.number().int().min(100).max(599).optional(), rawMessage: z.string().optional() }).optional(),
 	error: z.string().optional(),
 	tools: z.array(z.object({ name: z.string() })).default([]),
 });
@@ -54,6 +54,8 @@ export function matchServers(servers: readonly McpServer[], words: readonly stri
 		.sort((a, b) => Number(wanted.includes(b.name.toLowerCase())) - Number(wanted.includes(a.name.toLowerCase())));
 }
 
+const MISSING_KEY = /unresolved env placeholder|environment variable\(s\).*must be set for MCP header substitution/i;
+
 export function describeCheck(server: string, stdout: string, stderr: string): string {
 	let raw: unknown = null;
 	try {
@@ -64,12 +66,15 @@ export function describeCheck(server: string, stdout: string, stderr: string): s
 	const parsed = checkSchema.safeParse(raw);
 	const name = oneLine(server);
 	if (!parsed.success) {
+		if (MISSING_KEY.test(stderr)) return `Could not check ${name}: a configured key is not set`;
 		const reason = /pass-keys.*locked/i.test(stderr) ? "pass-keys: locked" : "no readable connection result";
 		return `Check of ${name} failed: ${reason}`;
 	}
 	const { status, issue, error, tools } = parsed.data;
 	if (status !== "ok") {
 		const detail = issue?.rawMessage ?? error ?? "";
+		if (MISSING_KEY.test(detail)) return `Check of ${name} failed: a configured key is not set`;
+		if (status === "http" && issue?.statusCode !== undefined) return `Check of ${name} failed: HTTP ${issue.statusCode}`;
 		const hint = /\bENOENT\b/.test(detail) ? " — executable or path missing"
 			: /timeout|timed out/i.test(detail) ? " — timed out" : "";
 		return `Check of ${name} failed: ${status}${hint}`;

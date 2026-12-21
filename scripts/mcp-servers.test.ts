@@ -68,6 +68,16 @@ test("describeCheck reads the status, not the exit code, and hides the command l
 	expect(describeCheck("wa", JSON.stringify(many), "")).toContain("t39, and 5 more");
 });
 
+test("checks report safe HTTP and missing-key details", () => {
+	const http = JSON.stringify({ status: "http", issue: { statusCode: 503, rawMessage: "SECRET" } });
+	expect(describeCheck("wa", http, "")).toBe("Check of wa failed: HTTP 503");
+	const missing = "Environment variable(s) SECRET must be set for MCP header substitution.";
+	expect(describeCheck("wa", JSON.stringify({ status: "error", error: missing }), ""))
+		.toBe("Check of wa failed: a configured key is not set");
+	expect(describeCheck("wa", "", "unresolved env placeholder: " + missing))
+		.toBe("Could not check wa: a configured key is not set");
+});
+
 const STDIO_SERVER = `
 import { createInterface } from "node:readline";
 for await (const line of createInterface({ input: process.stdin })) {
@@ -114,6 +124,16 @@ describe("mcp servers", () => {
 		expect(run.out).not.toContain("Check of weather");
 		expect(shim(["servers", "calendar"], text).out).toContain("None matches");
 	});
+
+	test("an unresolved URL prevents checking even another entry without exposing key names", () => {
+		const text = config({
+			unrelated: { baseUrl: "https://example.test/${PRIVATE_KEY_NAME}" },
+			bridge: { command: "bun", args: ["-e", STDIO_SERVER] },
+		});
+		const run = shim(["servers", "bridge"], text, 'shift 2\nexec "$@"');
+		expect(run.out).toContain("Could not check bridge: a configured key is not set");
+		expect(run.out).not.toContain("PRIVATE_KEY_NAME");
+	}, 30_000);
 
 	test("the pinned mcporter reports a server that works and one that does not", () => {
 		const text = config({

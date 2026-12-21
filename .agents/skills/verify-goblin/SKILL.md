@@ -44,6 +44,11 @@ A real model turn needs a real key. Add it under Settings → Accounts & keys in
 
 ## Mailbox checks
 
+Use `GOBLIN_VERIFY_MAIL=1 bun run try <name>` to draft, approve and send a Gmail
+message, and to wake a program on new mail, with no real account. Gmail sends go
+to a loopback server and Gmail reads go to a fake `gws` placed first on the
+instance's `PATH`. See [features/mail.md](features/mail.md).
+
 Use `GOBLIN_VERIFY_MAILBOX=1 bun run try <name>` for the
 [loopback IMAP and SMTP fixture](features/mail.md#goblins-own-address).
 Without a fixture or operator configuration, mail is off. The fixture

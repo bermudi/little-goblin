@@ -5,12 +5,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { fakeGmailMcp } from "../../../../src/testkit/fake-gmail-mcp.ts";
+import { makeFakeGmailApi } from "./fake-gmail-api.ts";
 import { makeFakeMailbox } from "./fake-mailbox.ts";
 
 const portFile = z.string().min(1).parse(process.argv[2]);
 const gmail = process.env.GOBLIN_VERIFY_MAIL === "1"
 	? fakeGmailMcp({ onEvent: (event) => process.stdout.write(`gmail-mcp ${event}\n`) })
 	: null;
+const gmailApi = gmail === null ? null : makeFakeGmailApi((event) => process.stdout.write(`${event}\n`));
 const mailbox = process.env.GOBLIN_VERIFY_MAILBOX === "1"
 	? await makeFakeMailbox(z.string().min(1).parse(process.env.GOBLIN_HOME))
 	: null;
@@ -364,6 +366,17 @@ const server = Bun.serve({
 		process.stdout.write(`${req.method} ${pathname}\n`);
 		if (gmail !== null && (pathname === "/token" || pathname === "/mcp/v1")) return gmail.fetch(req);
 		if (mailbox !== null && pathname === "/fixture-mailbox") return mailbox.fetch(req);
+		if (gmailApi !== null && pathname === "/fixture-gws" && req.method === "POST") {
+			const body = z.object({ args: z.array(z.string()) }).safeParse(await req.json().catch(() => null));
+			return body.success ? Response.json(gmailApi.gws(body.data.args)) : Response.json({ error: "bad request" }, { status: 400 });
+		}
+		if (gmailApi !== null && pathname === "/fixture-gmail") {
+			if (req.method === "GET") return Response.json(gmailApi.list());
+			if (req.method === "POST") {
+				const query = new URL(req.url).searchParams;
+				return Response.json(gmailApi.add(query.get("from") ?? "Fixture Sender <sender@example.test>", query.get("subject") ?? "Fixture message", query.get("snippet") ?? "Fixture body"));
+			}
+		}
 		if (req.method === "POST" && pathname === "/api/alpha/decisions") {
 			const body = z
 				.object({

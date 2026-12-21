@@ -29,6 +29,7 @@ import { z } from "zod";
 import { nextLogName, startupAction, withNameLock } from "./coordination.ts";
 import { hcSessionForHome, stopHcCore } from "../../../../src/hc.ts";
 import { fakeTaskShare, prepareFakeTaskPass } from "../../../../src/testkit/prepare-fake-task-pass.ts";
+import { prepareFakeGws } from "./fake-gws-bin.ts";
 import { fakeMailboxAddress, fixtureCa, fixturePorts, fixturePortsSchema, prepareFakeMailbox } from "./fake-mailbox.ts";
 
 const REPO = resolve(import.meta.dir, "../../../..");
@@ -162,9 +163,12 @@ interface IsolationFlags {
 export function isolatedEnv(
 	home: string, name: string, flags: IsolationFlags, source: NodeJS.ProcessEnv = process.env,
 ): Record<string, string> {
-	const path = source.PATH ?? "/usr/bin";
+	const fakeBins = [
+		...(flags.fakeMail ? [join(home, "fake-gws-bin")] : []),
+		...(flags.fakeTaskPass ? [join(home, "fake-task-bin")] : []),
+	];
 	return {
-		PATH: flags.fakeTaskPass ? `${join(home, "fake-task-bin")}:${path}` : path,
+		PATH: [...fakeBins, source.PATH ?? "/usr/bin"].join(":"),
 		HOME: join(home, "user-home"),
 		GOBLIN_HOME: home,
 		GOBLIN_VERIFY_INSTANCE: name,
@@ -603,6 +607,7 @@ async function upUnlocked(name: string, real: { conversation: string | null } | 
 	const home = join(SCRATCH, name);
 	mkdirSync(home, { recursive: true });
 	if (fakeMailbox) prepareFakeMailbox(home);
+	if (fakeMail) prepareFakeGws(home);
 	mkdirSync(evidenceDir(name), { recursive: true });
 	const env = isolatedEnv(home, name, {
 		fakeMail,

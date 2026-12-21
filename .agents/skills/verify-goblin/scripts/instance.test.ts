@@ -114,3 +114,9 @@ test("a mode that differs from the running instance is named with its flag", () 
 		"fake Proton Pass mode changed: it started without GOBLIN_TRY_TASK_SECRETS, this shell sets it",
 	]);
 });
+
+test("fake mail mode puts the fake gws first on PATH, so no real Gmail account is reachable", () => {
+	const env = isolatedEnv(home, "mail-path", { ...flags, fakeMail: true, fakeTaskPass: true }, { PATH: "/usr/bin" });
+	expect(env.PATH).toBe(`${join(home, "fake-gws-bin")}:${join(home, "fake-task-bin")}:/usr/bin`);
+	expect(isolatedEnv(home, "mail-path", flags, { PATH: "/usr/bin" }).PATH).toBe("/usr/bin");
+});

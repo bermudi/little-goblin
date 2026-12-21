@@ -1400,7 +1400,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							</>
 						)}
 					</div>
-					{listError !== null && <p className="error">Couldn't refresh the list.</p>}
+					{listError !== null && <LoadFailed what="the chat list" onRetry={conversationsLive.refresh} />}
 					{rowError !== null && <p className="error" role="alert">{rowError}</p>}
 					{youMenu}
 				</nav>
@@ -1641,7 +1641,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 									home.list.bots.length === 0 && archived.length === 0 && (
 									<p className="empty">Nothing here yet — start a conversation.</p>
 								)}
-								{listError !== null && <p className="error">Couldn't refresh the list.</p>}
+								{listError !== null && <LoadFailed what="the chat list" onRetry={conversationsLive.refresh} />}
 								{rowError !== null && (
 									<p className="error" role="alert">
 										{rowError}

@@ -200,10 +200,6 @@ export function authCheck(
 			needed.add(parsed.key);
 			profiles.set(parsed.profile, needed);
 		}
-		if (profiles.size > 8) {
-			profiles.clear();
-			throw new ProbeError("too-many-required-profiles");
-		}
 		return {
 			profiles,
 			names,

@@ -583,6 +583,32 @@ describe("pass-keys status source contract (fixtures, not a live wallet)", () =>
 			[1, 2, 3].map((n) => finding(report, `keys.snapshot.${n}`).scope.split("profile:")[1]),
 		).toEqual(["a-b", "a0", "a_b"]);
 	});
+	test("more than 8 referenced profiles skip the snapshot check without failing auth", async () => {
+		const f = fixture();
+		const names = Array.from({ length: 9 }, (_, i) => `p${i}`);
+		writeFileSync(
+			join(f.home, "goblin.json5"),
+			JSON.stringify({
+				...f.config,
+				providers: Object.fromEntries(names.map((n) => [n, { kind: "openrouter", auth: `auth-${n}` }])),
+				model: "p0/model",
+			}),
+		);
+		writeFileSync(
+			join(f.home, "auth.jsonl"),
+			[
+				JSON.stringify({ name: "telegram", value: secret }),
+				...names.map((n) => JSON.stringify({ name: `auth-${n}`, value: `!pass-keys get ${n} KEY` })),
+			].join("\n"),
+		);
+		const calls = join(f.root, "argv");
+		f.script("pass-keys", `printf 'x\\n' > '${calls}'`);
+		const report = await runHealth(f.options);
+		expect(finding(report, "auth.metadata").status).toBe("pass");
+		expect(finding(report, "keys.snapshots").status).toBe("skip");
+		expect(finding(report, "keys.snapshots").detail).toContain("9 referenced pass-keys profiles");
+		expect(existsSync(calls)).toBe(false);
+	});
 	test("a required digit-leading vault key is inspected, not treated as an arbitrary command", async () => {
 		const f = fixture();
 		writeFileSync(

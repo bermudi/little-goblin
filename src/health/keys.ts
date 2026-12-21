@@ -29,11 +29,22 @@ function snapshotLine(
 		throw new ProbeError("invalid-unavailable-status");
 	return { state: match[2] ?? "BROKEN", ageSeconds, names };
 }
+const MAX_PROFILES = 8;
+
 export async function snapshots(
 	profiles: Map<string, Set<string>>,
 	phase: HealthReport["phase"],
 	probe: ProbeContext = {},
 ): Promise<HealthResult[]> {
+	if (profiles.size > MAX_PROFILES)
+		return [
+			result(
+				"keys.snapshots",
+				"caller-home",
+				"skip",
+				`${profiles.size} referenced pass-keys profiles; the doctor checks at most ${MAX_PROFILES} — none were checked`,
+			),
+		];
 	if (!profiles.size)
 		return [
 			result(

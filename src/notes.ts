@@ -594,6 +594,8 @@ export function openNotes(
 
 	function applyMove(id: string, owner: NoteOwner): void {
 		const botId = owner.botId;
+		const current = get(id);
+		if (current !== null && current.projectId === null && current.botId === botId) return;
 		db.run(
 			"UPDATE notes SET project_id = NULL, bot_id = ?, state_rev = state_rev + 1 WHERE id = ?",
 			[botId, id],
@@ -607,6 +609,9 @@ export function openNotes(
 		name: "pinned" | "archived",
 		on: boolean,
 	): void {
+		const current = get(id);
+		const already = column === "pinned_at" ? current?.pinnedAt : current?.archivedAt;
+		if (current !== null && (already !== null) === on) return;
 		db.run(`UPDATE notes SET ${column} = ?, state_rev = state_rev + 1 WHERE id = ?`, [
 			on ? now().toISOString() : null,
 			id,

@@ -369,6 +369,19 @@ describe("search and scope", () => {
 });
 
 describe("flags, moves, and delete", () => {
+	test("repeating a flag or a move that already holds changes nothing", () => {
+		const { notes } = setup();
+		const n = notes.create({ title: "t", body: "x" });
+		const pinned = notes.setPinned(n.id, true);
+		expect(notes.setPinned(n.id, true)).toEqual(pinned);
+		expect(notes.setArchived(n.id, false)).toEqual(pinned);
+		notes.batch([notes.get(n.id)!], { action: "move", owner: { botId: null } });
+		const moved = notes.get(n.id)!;
+		notes.batch([moved], { action: "move", owner: { botId: null } });
+		expect(notes.get(n.id)).toEqual(moved);
+		expect(moved.stateRev).toBe(pinned.stateRev + 1);
+	});
+
 	test("pin/archive/move never bump rev or write versions — state_rev moves", () => {
 		const { notes } = setup();
 		const n = notes.create({ title: "t", body: "x" });

@@ -2178,7 +2178,7 @@ describe("fresh program runs", () => {
 		expect(h.deps.programs.runs.report(first.id, "done", null, new Date(), "All clear today")).toBe(true);
 		await h.submitted[0]!.sink.onDone({ kind: "completed" });
 		flush();
-		expect(alerts).toEqual([expect.stringContaining(`Program "fantasy check" (#${program.id}) says: All clear today`)]);
+		expect(alerts).toEqual(["**fantasy check:** All clear today"]);
 		alerts.length = 0;
 
 		const next1 = h.deps.programs.get(program.id)!;
@@ -2290,6 +2290,19 @@ describe("fresh program runs", () => {
 		);
 		expect(text).toContain(`[Open the run's chat](https://goblin.example/app/c/${chat.slice("app/".length)})`);
 		expect(text).toContain("Open Programs");
+	});
+
+	test("a run's message reads as a message, with one link to its chat", () => {
+		const h = harness();
+		const { program } = freshProgram(h);
+		fireScheduled(h.deps, program, new Date());
+		const run = h.deps.programs.runs.latest(program.id);
+		if (run === null || run.conversationId === null) throw new Error("fresh run missing");
+		expect(h.deps.programs.runs.report(run.id, "done", null, new Date(), "Down to $5,900 at the shop.")).toBe(true);
+		h.deps.programs.runs.finish(run.id, "turn_completed", new Date());
+		expect(flushed(h, "https://goblin.example/")).toBe(
+			`**fantasy check:** Down to $5,900 at the shop.\n\n[See the run](https://goblin.example/app/c/${run.conversationId.slice("app/".length)})`,
+		);
 	});
 
 	test("a blocked run without a public address names Programs instead of a dead link", () => {

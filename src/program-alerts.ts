@@ -100,12 +100,17 @@ function oneLine(text: string): string {
 	return text.replace(/[\s\p{Cc}\p{Co}\u202A-\u202E\u2066-\u2069]+/gu, " ").trim();
 }
 
-function programLabel(row: AlertRow): string {
-	if (row.program_exists === 0) return `Deleted program #${row.program_id}`;
-	const name = oneLine(row.program_name ?? "")
+function programName(row: AlertRow): string {
+	if (row.program_exists === 0) return "";
+	return oneLine(row.program_name ?? "")
 		.replace(/[[\]`*_~<>]/g, "")
 		.replaceAll('"', "'")
 		.trim();
+}
+
+function programLabel(row: AlertRow): string {
+	if (row.program_exists === 0) return `Deleted program #${row.program_id}`;
+	const name = programName(row);
 	return name === "" ? `Program #${row.program_id}` : `Program "${name}" (#${row.program_id})`;
 }
 
@@ -119,14 +124,20 @@ function alertText(row: AlertRow, publicUrl: string | undefined): string {
 	const said = conversation_id === null ? null : message;
 	const wantsReason = said === null && row.has_reason === 1 && stuck;
 	const detail = said ?? (wantsReason && row.reason !== null ? oneLine(row.reason) : null);
+	const appId = conversation_id !== null && row.run_chat_exists === 1 ? appIdOf(conversation_id) : null;
+	const chatLink = (label: string): string | null =>
+		appId !== null && publicUrl !== undefined ? `[${label}](${appLink(publicUrl, appId)})` : null;
+	const name = programName(row);
+	if (problem === "message" && said !== null && name !== "") {
+		const link = chatLink("See the run");
+		return `**${name}:** ${said}${link === null ? "" : `\n\n${link}`}`;
+	}
 	const at = new Date(row.scheduled_for);
 	const when = at.toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
 	const zone = tzAbbrev(Intl.DateTimeFormat().resolvedOptions().timeZone, at);
-	const appId = conversation_id !== null && row.run_chat_exists === 1 ? appIdOf(conversation_id) : null;
 	const next = [`Scheduled for ${when} ${zone}.`];
-	if (appId !== null && publicUrl !== undefined) {
-		next.push(`[Open the run's chat](${appLink(publicUrl, appId)}).`);
-	}
+	const link = chatLink("Open the run's chat");
+	if (link !== null) next.push(`${link}.`);
 	if (row.program_exists === 0) next.push("It will not run again.");
 	else if (wantsReason && detail === null) next.push("Open Programs to read the reason.");
 	else next.push("Open Programs for its run history.");

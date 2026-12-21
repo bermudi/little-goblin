@@ -434,7 +434,7 @@ export function formatMailEvent(hits: readonly MailHit[]): string {
 }
 
 const FRESH_RUN_NOTE =
-	"This run has its own chat. The operator sees it only if you report blocked or needs_operator, the run fails, or you pass a message with your report.";
+	"This run has its own chat. The operator sees it only if you report blocked or needs_operator, the run fails, or you pass a message with your report. When you have something to tell them, always pass that message: it is the text they read, so write it as a chat message, in the language they use. With no news, pass none.";
 
 const WITHHELD_MARKED = "(reason withheld: that run read outside content)";
 const WITHHELD_UNKNOWN = "(reason withheld: that run's chat can't be checked)";

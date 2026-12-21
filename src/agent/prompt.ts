@@ -408,9 +408,10 @@ export function buildSystemPrompt(
 					`  your MCP servers. If no tool, command or skill covers it, run this in`,
 					`  bash, with the service's name, before you say no:`,
 					`  \`${JSON.stringify(paths.mcpShim())} servers <service>\`. It lists every`,
-					`  MCP server and checks the ones that match. Do not search the disk or`,
+					`  MCP server and checks up to three matches. Do not search the disk or`,
 					`  guess program names. Set up is not the same as working: say you have`,
-					`  access only after a read-only check passed. Say which it is: working,`,
+					`  access only after a read-only check passed. A server connection alone does`,
+					`  not verify the account. Say which it is: working,`,
 					`  set up but failing and why, set up but not checked, or not set up.`,
 				]
 			: []),

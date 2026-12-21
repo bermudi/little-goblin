@@ -50,15 +50,20 @@ test("matchServers finds any word in a name or description, and never a flag-lik
 	}));
 	const names = (...words: string[]) => matchServers(all, words).map((server) => server.name);
 	expect(names("my WhatsApp")).toEqual(["wa-bridge"]);
-	expect(names("WEATHER", "bridge")).toEqual(["wa-bridge", "weather"]);
+	expect(names("WEATHER", "bridge")).toEqual(["weather", "wa-bridge"]);
+	expect(names("description")).toEqual([]);
 	expect(names("calendar")).toEqual([]);
 	expect(names("", " ")).toEqual([]);
 });
 
 test("describeCheck reads the status, not the exit code, and hides the command line", () => {
 	const down = JSON.stringify({ status: "offline", transport: "STDIO wa --key SECRET", issue: { rawMessage: "spawn wa ENOENT" } });
-	expect(describeCheck("wa", down, "")).toBe("Check of wa failed: offline — spawn wa ENOENT");
+	expect(describeCheck("wa", down, "")).toBe("Check of wa failed: offline — executable or path missing");
 	expect(describeCheck("wa", "not json", "")).toContain("failed");
+	for (const stdout of ["", JSON.stringify({ status: "http", error: "https://SECRET" }),
+		JSON.stringify({ status: "SECRET" }), JSON.stringify({ status: "error", issue: { rawMessage: "SECRET" } })]) {
+		expect(describeCheck("wa", stdout, "stderr SECRET")).not.toContain("SECRET");
+	}
 	const many = { status: "ok", tools: Array.from({ length: 45 }, (_, i) => ({ name: `t${i}` })) };
 	expect(describeCheck("wa", JSON.stringify(many), "")).toContain("t39, and 5 more");
 });
@@ -117,9 +122,18 @@ describe("mcp servers", () => {
 		});
 		const run = shim(["servers", "wa"], text, 'shift 2\nexec "$@"');
 		expect(run.out).toContain("Check of wa-good passed: it connected and offers list_chats.");
+		expect(run.out).toContain("Account access has not been verified");
 		expect(run.out).toContain("Check of wa-bad failed: offline");
 		expect(run.out).not.toContain("jsonrpc");
 	}, 30_000);
+
+	test("prioritizes the named server and discloses unchecked matches", () => {
+		const text = config({ "wa-a": {}, "wa-b": {}, "wa-c": {}, wa: {} });
+		const run = shim(["servers", "wa"], text);
+		expect(run.out).toContain("Check of wa failed");
+		expect(run.out).not.toContain("Check of wa-c");
+		expect(run.out).toContain("Only 3 of 4 matches were checked");
+	});
 
 	test("an empty set says so", () => {
 		expect(shim(["servers", "whatsapp"], config({})).out).toBe("No MCP servers are set up.\n");

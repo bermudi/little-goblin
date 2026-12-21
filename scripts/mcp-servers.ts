@@ -13,7 +13,7 @@ const CHECK_TIMEOUT_MS = 20_000;
 const configSchema = z.object({ mcpServers: z.record(z.string(), z.unknown()) });
 const entrySchema = z.object({ description: z.string().optional() });
 const checkSchema = z.object({
-	status: z.string(),
+	status: z.enum(["ok", "offline", "auth", "http", "error"]),
 	issue: z.object({ rawMessage: z.string().optional() }).optional(),
 	error: z.string().optional(),
 	tools: z.array(z.object({ name: z.string() })).default([]),
@@ -21,6 +21,7 @@ const checkSchema = z.object({
 
 export interface McpServer {
 	name: string;
+	description: string;
 	line: string;
 }
 
@@ -38,9 +39,9 @@ export function listMcpServers(config: string): McpServerList {
 	if (!parsed.success) return { ok: false, reason: "mcporter.json must carry an mcpServers object" };
 	const servers = Object.entries(parsed.data.mcpServers).map(([name, raw]) => {
 		const entry = entrySchema.safeParse(raw);
-		if (!entry.success) return { name, line: `${oneLine(name)} (malformed entry)` };
+		if (!entry.success) return { name, description: "", line: `${oneLine(name)} (malformed entry)` };
 		const description = oneLine(entry.data.description ?? "");
-		return { name, line: `${oneLine(name)} — ${description === "" ? "no description" : description}` };
+		return { name, description, line: `${oneLine(name)} — ${description === "" ? "no description" : description}` };
 	});
 	return { ok: true, servers };
 }
@@ -49,8 +50,8 @@ export function matchServers(servers: readonly McpServer[], words: readonly stri
 	const wanted = words.flatMap((word) => word.toLowerCase().split(/\s+/)).filter((word) => word !== "");
 	return servers
 		.filter((server) => !server.name.startsWith("-"))
-		.filter((server) => wanted.some((word) => server.line.toLowerCase().includes(word)))
-		.slice(0, MAX_CHECKS);
+		.filter((server) => wanted.some((word) => (server.name.toLowerCase().includes(word) || server.description.toLowerCase().includes(word))))
+		.sort((a, b) => Number(wanted.includes(b.name.toLowerCase())) - Number(wanted.includes(a.name.toLowerCase())));
 }
 
 export function describeCheck(server: string, stdout: string, stderr: string): string {
@@ -63,15 +64,21 @@ export function describeCheck(server: string, stdout: string, stderr: string): s
 	const parsed = checkSchema.safeParse(raw);
 	const name = oneLine(server);
 	if (!parsed.success) {
-		return `Check of ${name} failed: ${oneLine(stderr) || "mcporter gave no readable result"}`;
+		const reason = /pass-keys.*locked/i.test(stderr) ? "pass-keys: locked" : "no readable connection result";
+		return `Check of ${name} failed: ${reason}`;
 	}
 	const { status, issue, error, tools } = parsed.data;
-	if (status !== "ok") return `Check of ${name} failed: ${status} — ${oneLine(issue?.rawMessage ?? error ?? "no reason given")}`;
+	if (status !== "ok") {
+		const detail = issue?.rawMessage ?? error ?? "";
+		const hint = /\bENOENT\b/.test(detail) ? " — executable or path missing"
+			: /timeout|timed out/i.test(detail) ? " — timed out" : "";
+		return `Check of ${name} failed: ${status}${hint}`;
+	}
 	const names = tools.slice(0, MAX_TOOLS).map((tool) => oneLine(tool.name));
 	const more = tools.length > MAX_TOOLS ? `, and ${tools.length - MAX_TOOLS} more` : "";
 	return [
 		`Check of ${name} passed: it connected and offers ${names.length === 0 ? "no tools" : `${names.join(", ")}${more}`}.`,
-		`To use it: ${JSON.stringify(paths.mcpShim())} call <server>.<tool>`,
+		`Account access has not been verified. To use it: ${JSON.stringify(paths.mcpShim())} call <server>.<tool>`,
 	].join("\n");
 }
 
@@ -101,7 +108,10 @@ if (import.meta.main) {
 	process.stdout.write(`${lines.join("\n")}\n`);
 	const matches = matchServers(listed.servers, words);
 	if (matches.length > 0) {
-		process.stdout.write(`\n${(await Promise.all(matches.map(check))).join("\n\n")}\n`);
+		process.stdout.write(`\n${(await Promise.all(matches.slice(0, MAX_CHECKS).map(check))).join("\n\n")}\n`);
+		if (matches.length > MAX_CHECKS) {
+			process.stdout.write(`Only ${MAX_CHECKS} of ${matches.length} matches were checked. The rest are unverified.\n`);
+		}
 	} else if (listed.servers.length > 0) {
 		process.stdout.write(
 			`${words.length === 0 ? "None was checked" : "None matches by name or description, so none was checked"}. To check one: ${JSON.stringify(paths.mcpShim())} list <name>\n`,

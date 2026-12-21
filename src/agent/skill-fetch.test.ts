@@ -650,6 +650,20 @@ describe("descriptor integrity", () => {
 		expect(readFileSync(descPath, "utf8")).toBe("{corrupt");
 	});
 
+	test("a cache hit over the directory cap is refused like a fresh fetch", async () => {
+		const cache = useCache();
+		const ball = await makeTarball({ "r-main/demo/SKILL.md": demoBody });
+		const first = await fetchSkill(DEMO_URL, { fetchImpl: tarballFetch(ball), cacheRoot: cache });
+		for (let i = 0; i <= DIRS_MAX; i++) mkdirSync(join(first.dir, `d${i}`));
+		try {
+			await fetchSkill(DEMO_URL, { fetchImpl: tarballFetch(ball), cacheRoot: cache });
+			expect.unreachable();
+		} catch (err) {
+			expect((err as SkillFetchError).status).toBe("oversized");
+			expect((err as SkillFetchError).message).toContain("directories");
+		}
+	});
+
 	test("a cache path that is a plain file is a broken cache, not an extract target", async () => {
 		const cache = useCache();
 		const ball = await makeTarball({ "r-main/demo/SKILL.md": demoBody });

@@ -755,12 +755,17 @@ function walkSubtree(root: string): Walked {
 	let bodyBytes = 0;
 	let fileCount = 0;
 	let dirBytes = 0;
+	let dirCount = 0;
 	const visit = (path: string): void => {
 		const stats = lstatSync(path);
 		if (stats.isSymbolicLink()) {
 			throw new SkillFetchError(`symlink inside fetched skill: ${basename(path)}`, "invalid");
 		}
 		if (stats.isDirectory()) {
+			dirCount++;
+			if (dirCount > DIRS_MAX) {
+				throw new SkillFetchError(`skill has over ${DIRS_MAX} directories`, "oversized");
+			}
 			for (const entry of readdirSync(path)) visit(join(path, entry));
 			return;
 		}

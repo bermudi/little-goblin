@@ -399,13 +399,16 @@ function toNote(r: NoteRow): Note {
 	};
 }
 
-function toVersionMeta(r: VersionRow): NoteVersionMeta {
+function toVersionMeta(
+	r: Pick<VersionRow, "rev" | "source" | "conversation" | "at">,
+	bytes: number,
+): NoteVersionMeta {
 	return {
 		rev: r.rev,
 		source: noteSource(r.source, "source"),
 		conversation: r.conversation,
 		at: r.at,
-		bytes: Buffer.byteLength(r.body_md),
+		bytes,
 	};
 }
 
@@ -771,18 +774,12 @@ export function openNotes(
 		setArchived: (id, archived) => patch(id, { archived }, "app"),
 		listVersions(id) {
 			mustGet(id);
-			return qVersionMetas.all(id).map((r) => ({
-				rev: r.rev,
-				source: noteSource(r.source, "source"),
-				conversation: r.conversation,
-				at: r.at,
-				bytes: r.bytes,
-			}));
+			return qVersionMetas.all(id).map((r) => toVersionMeta(r, r.bytes));
 		},
 		getVersion(id, rev) {
 			mustGet(id);
 			const row = qVersion.get(id, rev);
-			return row === null ? null : { ...toVersionMeta(row), title: row.title, body: row.body_md };
+			return row === null ? null : { ...toVersionMeta(row, Buffer.byteLength(row.body_md)), title: row.title, body: row.body_md };
 		},
 		listEdits(id, before = Number.MAX_SAFE_INTEGER) {
 			if (qExists.get(id) === null) throw new NoteInputError(`no such note: ${id}`);

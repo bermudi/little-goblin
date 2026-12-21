@@ -44,7 +44,7 @@ function OpsLoading() {
 
 function attachmentKind(name: string): "image" | "audio" | "video" | "other" {
 	const ext = name.slice(name.lastIndexOf(".") + 1).toLowerCase();
-	if (["png", "jpg", "jpeg", "gif", "webp", "svg"].includes(ext)) return "image";
+	if (["png", "jpg", "jpeg", "gif", "webp"].includes(ext)) return "image";
 	if (["ogg", "oga", "opus", "mp3", "wav"].includes(ext)) return "audio";
 	if (["mp4", "webm"].includes(ext)) return "video";
 	return "other";

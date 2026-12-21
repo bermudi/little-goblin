@@ -94,6 +94,7 @@ test("non-media attachments fetch on demand and expose a download link", async (
 		{ name: "report.pdf", bytes: new TextEncoder().encode("PDF") },
 		{ name: "notes.txt", bytes: new TextEncoder().encode("TXT") },
 		{ name: "bundle.zip", bytes: new TextEncoder().encode("ZIP") },
+		{ name: "logo.svg", bytes: new TextEncoder().encode("<svg/>") },
 	];
 	const requests = filesHarness(files);
 	root = createRoot(container);
@@ -116,7 +117,7 @@ test("non-media attachments fetch on demand and expose a download link", async (
 		expect(card.querySelector("img, audio, video")).toBeNull();
 		await back();
 	}
-	expect(requests.filter((u) => u.startsWith("/api/app/attachments/file")).length).toBe(3);
+	expect(requests.filter((u) => u.startsWith("/api/app/attachments/file")).length).toBe(4);
 });
 
 // Held-response harness for attachment bytes: the file request parks

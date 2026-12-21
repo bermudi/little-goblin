@@ -239,6 +239,8 @@ describe("repeating reminders", () => {
 			expect(() => add("0,10 8 * * *")).toThrow("every 15 minutes");
 			expect(() => add("0 8 * * *", "2026-12-20T00:00:00Z")).toThrow("in the past");
 			expect(() => add("0 8 * * *", "2026-12-22T00:00:00+01:00")).toThrow("no reminder before the end time");
+			r.clock.at = new Date("2026-12-21T08:52:00Z");
+			expect(() => add("*/5 9 * * *")).toThrow("every 15 minutes");
 			expect(add("*/15 * * * *").cron).toBe("*/15 * * * *");
 			r.store.close();
 		});

@@ -7,6 +7,7 @@ import { reserveSiblingRowId } from "./sqlite.ts";
 import type { Watches } from "./watches.ts";
 
 export const MIN_GAP_MS = 15 * 60_000;
+const GAPS_CHECKED = 100;
 export const LATE_NOTE_AFTER_MS = 60 * 60_000;
 export const MAX_ACTIVE_PER_CHAT = 32;
 
@@ -90,16 +91,16 @@ export function reminderNotice(text: string, scheduledFor: Date, now: Date): str
 }
 
 export function checkSchedule(cron: string, until: string | null, now: Date): { first: Date } {
-	let first: Date;
-	let second: Date;
+	const fires: Date[] = [];
 	try {
-		first = nextFire(cron, now);
-		second = nextFire(cron, first);
+		for (let at = now; fires.length < GAPS_CHECKED; fires.push(at)) at = nextFire(cron, at);
 	} catch (err) {
 		const detail = err instanceof Error ? err.message : String(err);
 		throw new ReminderRefusal(`That schedule is not valid: ${detail}. Use five fields: minute hour day month weekday.`);
 	}
-	if (second.getTime() - first.getTime() < MIN_GAP_MS) {
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- the loop above filled GAPS_CHECKED fires or threw
+	const first = fires[0]!;
+	if (fires.some((at, i) => i > 0 && at.getTime() - fires[i - 1]!.getTime() < MIN_GAP_MS)) {
 		throw new ReminderRefusal("That repeats more often than every 15 minutes. Pick a slower schedule, or use a program for frequent work.");
 	}
 	if (until !== null) {

@@ -199,9 +199,19 @@ export function BotApprovalCard({ token, proposal, onDone }: {
 		finally { setBusy(false); }
 	};
 	return <article className="approval-card">
-		<h3>New bot · {decision ?? "waiting for you"}</h3>
-		<dl><dt>Name</dt><dd>{proposal.name}</dd><dt>Instructions</dt><dd>{proposal.instructions}</dd><dt>Model</dt><dd>{proposal.model ?? "App default"}</dd><dt>Thinking</dt><dd>{proposal.thinking ?? "App default"}</dd></dl>
-		{decision === null && <div><button type="button" disabled={busy} onClick={() => void act("approve")}>Approve</button> <button type="button" disabled={busy} onClick={() => void act("decline")}>Decline</button></div>}
+		<div className="op-item-head">
+			<span className="op-item-title">New bot “{proposal.name}”</span>
+			<span className={`pill${decision === null ? " pending" : ""}`}>{decision ?? "pending"}</span>
+		</div>
+		<pre aria-label="Instructions">{proposal.instructions}</pre>
+		<div className="approval-facts">
+			<span>Model: {proposal.model ?? "App default"}</span>
+			<span>Thinking: {proposal.thinking ?? "App default"}</span>
+		</div>
+		{decision === null && <div className="approval-actions">
+			<button type="button" disabled={busy} onClick={() => void act("approve")}>Approve</button>
+			<button type="button" className="danger" disabled={busy} onClick={() => void act("decline")}>Decline</button>
+		</div>}
 		{error !== null && <p className="error" role="alert">{error}</p>}
 	</article>;
 }

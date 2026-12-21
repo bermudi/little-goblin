@@ -425,10 +425,10 @@ function mountDom() {
     root: null as Root | null,
     realFetch: globalThis.fetch,
   };
-  const installed: string[] = [];
+  const installed = new Map<string, PropertyDescriptor | undefined>();
   const install = (name: string, value: unknown) => {
+    installed.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
     Reflect.set(globalThis, name, value);
-    installed.push(name);
   };
 
   beforeEach(() => {
@@ -437,7 +437,6 @@ function mountDom() {
     const div = dom.win.document.createElement("div");
     dom.win.document.body.appendChild(div);
     dom.container = div as unknown as HTMLElement;
-    installed.length = 0;
     install("window", dom.win);
     install("document", dom.win.document);
     install("navigator", dom.win.navigator);
@@ -463,7 +462,7 @@ function mountDom() {
     // The command primitive's typeahead walks item text through the DOM
     // global NodeFilter; browsers have it, bare bun:test doesn't.
     install("NodeFilter", (dom.win as unknown as { NodeFilter: unknown }).NodeFilter);
-    Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
+    install("IS_REACT_ACT_ENVIRONMENT", true);
   });
 
   afterEach(async () => {
@@ -475,9 +474,11 @@ function mountDom() {
     }
     await dom.win.happyDOM.close();
     globalThis.fetch = dom.realFetch;
-    Reflect.deleteProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT");
-    for (const name of installed) Reflect.deleteProperty(globalThis, name);
-    installed.length = 0;
+    for (const [name, descriptor] of installed) {
+      if (descriptor === undefined) Reflect.deleteProperty(globalThis, name);
+      else Object.defineProperty(globalThis, name, descriptor);
+    }
+    installed.clear();
   });
   return dom;
 }
@@ -2071,9 +2072,7 @@ describe("ChatView reload window (issue #79)", () => {
           new ReadableStream<Uint8Array>({
             start(controller) {
               signal?.addEventListener("abort", () => {
-                try {
-                  controller.error(new DOMException("aborted", "AbortError"));
-                } catch {}
+                controller.error(new DOMException("aborted", "AbortError"));
               });
               start(controller);
             },
@@ -2124,9 +2123,7 @@ describe("ChatView reload window (issue #79)", () => {
       server.up = false;
       await dropReader(server);
       await act(async () => {
-        try {
-          server.events?.error(new TypeError("network error"));
-        } catch {}
+        server.events?.error(new TypeError("network error"));
       });
     };
     const note = () => dom.container.querySelector(".chat-behind");
@@ -4912,7 +4909,7 @@ describe("ChatView edit and branch", () => {
         const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
         if (url === "/api/app/chat") {
           edit = (JSON.parse(String(init?.body)) as { message: UIMessage }).message;
-          stored = [edit];
+          stored = [edit, assistantMsg("first-reply", "superseded reply")];
           held = true;
           throw new TypeError("Failed to fetch");
         }
@@ -4953,6 +4950,16 @@ describe("ChatView edit and branch", () => {
     expect(boxView(dom.container.querySelector(".composer"))?.state.doc.textContent).toBe("");
     expect(dom.container.querySelectorAll(".msg.user")).toHaveLength(1);
     expect(dom.container.textContent).not.toContain("Couldn’t confirm delivery");
+    await settle(() => dom.container.textContent?.includes("superseded reply") === true);
+    if (edit === undefined) throw new Error("missing edit");
+    const id = edit.id;
+    stored = [edit, assistantMsg("retry", "retried elsewhere")];
+    await act(async () => {
+      const retry = { type: "rewound", messageId: id, replacedBy: id };
+      events.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(retry)}\n\n`));
+    });
+    await settle(() => dom.container.textContent?.includes("retried elsewhere") === true);
+    expect(dom.container.textContent).not.toContain("superseded reply");
   });
 
   test("words changed after a landed edit stay open and replace that edit", async () => {

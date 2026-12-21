@@ -87,7 +87,9 @@ opens with the text back in its composer. Reload: the text stays. Run
 
 Edit a sent message, use `set offline on` and press **save & resend**. The
 edit box stays open with the new text. Use `set offline off` and save again:
-the message is replaced once.
+the message is replaced once. Open the same chat in a second browser
+session and retry the answer there. Check that the first session shows
+one revised message and one reply after the retry settles.
 
 `set offline on` does not cut a stream that is already open. Put a small
 TCP proxy in front of the instance, open the app through the proxy's port,

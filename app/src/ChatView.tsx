@@ -972,7 +972,7 @@ function Chat({
         refreshPending();
         if (live !== null && live.status() !== "live") void live.refresh("conversations");
       } else if (event.type === "rewound") {
-        if (!ownEditIds.current.has(event.replacedBy))
+        if (event.messageId === event.replacedBy || !ownEditIds.current.delete(event.replacedBy))
           setMessages((current) => rewindTranscript(current, event));
         refreshTranscript();
       } else if (event.type === "history") {

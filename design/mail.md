@@ -30,8 +30,10 @@ An app password was rejected because it would combine read and send authority.
 
 Goblin may withdraw its own pending draft when the operator corrects a
 message. Both Gmail and the dedicated mailbox accept an explicit
-`replaces` draft ID. The sending account and chat must match. Earlier
-rolls of the same main chat count as that chat. Other bots and side chats
+`replaces` draft ID. The sending route and chat must match. Dedicated
+mailbox drafts also bind the sender ID and address. Gmail drafts use the
+currently configured Gmail account and store no previous account identity.
+The current main chat can replace drafts from its earlier rolls. Other bots and side chats
 stay separate. Two drafts to the same recipient can both be intentional,
 so a matching address or subject never implies replacement.
 

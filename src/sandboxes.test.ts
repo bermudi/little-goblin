@@ -461,6 +461,16 @@ describe("sandboxes lifecycle", () => {
 		expect(store.get(conv)).toMatchObject({ container: name, image: IMAGE, network: true });
 	});
 
+	test("a failed cleanup removal after a failed create does not hide the network error", async () => {
+		const engine = fakeEngine();
+		const { sandboxes } = rig(engine);
+		engine.flags.failDisconnect = true;
+		engine.flags.failRm = true;
+		const err = await sandboxes.exec("dm:20", "true", execOpts).catch((e: unknown) => e);
+		expect((err as Error).message).toContain("disconnect");
+		expect((err as Error).message).not.toMatch(/^podman rm/);
+	});
+
 	test("an unverifiable off-state INSPECT — not just a lying one — also removes", async () => {
 		const engine = fakeEngine();
 		const { sandboxes, store } = rig(engine);

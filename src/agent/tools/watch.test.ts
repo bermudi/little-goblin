@@ -110,6 +110,15 @@ test("a cron add refuses a bad cron, a too frequent one and an end time in the p
 	r.store.close();
 });
 
+test("a one-time reminder may be months away, but not a mistyped year", async () => {
+	const r = cronRig();
+	const run = r.toolFor(r.app.id);
+	const at = "2027-07-01T15:00:00Z";
+	expect(await run({ action: "add", at, reason: "Renew your passport" })).toMatchObject({ target: { kind: "time", at: localTime(at) } });
+	expect(await run({ action: "add", at: "2072-07-01T15:00:00Z", reason: "x" })).toEqual({ error: "watch time must be within 5 years. Check the year" });
+	r.store.close();
+});
+
 test("a paused repeating reminder comes back on its start date", async () => {
 	const r = cronRig();
 	const run = r.toolFor(r.app.id);

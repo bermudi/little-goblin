@@ -54,6 +54,23 @@ function rig(start: string) {
 }
 
 describe("repeating reminders", () => {
+	test("a start date holds the first reminder back, and a past one changes nothing", () => {
+		inZone("America/Chicago", () => {
+			const r = rig("2026-12-21T22:00:00Z");
+			const add = (from: string, until: string | null = null) =>
+				r.reminders.add({ conversationId: r.conv.id, cron: "0 7 * * 1,3,5", text: "Run", from, until });
+			expect(add("2026-12-28T00:00:00-06:00").nextFire).toBe("2026-12-28T13:00:00.000Z");
+			expect(add("2026-12-28T07:00:00-06:00").nextFire).toBe("2026-12-28T13:00:00.000Z");
+			expect(add("2026-01-01T00:00:00-06:00").nextFire).toBe("2026-12-23T13:00:00.000Z");
+			expect(() => add("2026-12-28T00:00:00-06:00", "2026-12-25T00:00:00-06:00")).toThrow("no reminder before the end time");
+			r.clock.at = new Date("2026-12-28T12:59:00Z");
+			r.reminders.cancelAny(3);
+			expect(r.reminders.deliverDue(r.delivery)).toEqual([]);
+			r.clock.at = new Date("2026-12-28T13:00:10Z");
+			expect(r.reminders.deliverDue(r.delivery)).toHaveLength(2);
+		});
+	});
+
 	test("a weekday reminder posts its text each weekday and ends itself after until", () => {
 		inZone("Europe/Berlin", () => {
 			const r = rig("2026-12-21T09:00:00Z");

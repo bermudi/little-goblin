@@ -110,6 +110,19 @@ test("a cron add refuses a bad cron, a too frequent one and an end time in the p
 	r.store.close();
 });
 
+test("a paused repeating reminder comes back on its start date", async () => {
+	const r = cronRig();
+	const run = r.toolFor(r.app.id);
+	const from = "2027-02-01T12:00:00Z";
+	const added = await run({ action: "add", cron: "0 8 * * *", from, reason: "Take your pills" }) as { nextFire: string };
+	const wait = r.reminders.active()[0]!.nextFire;
+	expect(added.nextFire).toBe(localTime(wait));
+	expect(Date.parse(wait)).toBeGreaterThanOrEqual(Date.parse(from));
+	expect(Date.parse(wait) - Date.parse(from)).toBeLessThan(24 * 60 * 60_000);
+	await expect(run({ action: "add", at: "2026-12-22T09:00:00Z", from, reason: "x" })).rejects.toThrow("from only goes with cron");
+	r.store.close();
+});
+
 test("a cron add needs exactly one target and until only goes with cron", async () => {
 	const r = cronRig();
 	const run = r.toolFor(r.app.id);

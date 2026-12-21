@@ -11,6 +11,7 @@ import {
 	NoteConflictError,
 	NoteInputError,
 	NoteRangeError,
+	type NoteRangeEdit,
 	noteFence,
 	openNotes,
 	type NoteStore,
@@ -201,17 +202,23 @@ describe("replaceRanges", () => {
 		expect(notes.getVersion(n.id, 1)!.body).toBe("alpha beta gamma");
 	});
 
-	test("overlap, out-of-bounds, and expected-mismatch refuse with nothing written", () => {
+	test("overlap, missing or repeated text, and a blind insert refuse with nothing written", () => {
 		const { notes } = setup();
-		const n = notes.create({ title: "t", body: "abcdef" });
-		const cases: { start: number; end: number; expected: string; text: string }[][] = [
+		const n = notes.create({ title: "t", body: "abcdef ab" });
+		const cases: NoteRangeEdit[][] = [
 			[
 				{ start: 0, end: 3, expected: "abc", text: "x" },
 				{ start: 2, end: 4, expected: "cd", text: "y" },
 			],
-			[{ start: 4, end: 9, expected: "ef", text: "x" }],
+			[{ expected: "abc", text: "x" }, { expected: "cd", text: "y" }],
+			[{ expected: "def", text: "x" }, { expected: "xyz", text: "x" }],
 			[{ start: 0, end: 3, expected: "xyz", text: "x" }],
+			[{ expected: "ab", text: "x" }],
+			[{ start: 1, end: 3, expected: "ab", text: "x" }],
 			[{ start: -1, end: 2, expected: "ab", text: "x" }],
+			[{ expected: "", text: "x" }],
+			[{ start: 0, end: 3, expected: "", text: "x" }],
+			[{ start: 10, expected: "", text: "x" }],
 		];
 		for (const edits of cases) {
 			try {
@@ -222,8 +229,30 @@ describe("replaceRanges", () => {
 				expect((err as NoteRangeError).rev).toBe(1);
 			}
 		}
-		expect(notes.get(n.id)!.body).toBe("abcdef");
+		expect(notes.get(n.id)!.body).toBe("abcdef ab");
 		expect(notes.listVersions(n.id)).toHaveLength(0);
+	});
+
+	test("text that is in the note once needs no offset, and a wrong offset does no harm", () => {
+		const { notes } = setup();
+		const n = notes.create({ title: "t", body: "- milk\n- eggs\n- bread\n" });
+		const edit = (edits: NoteRangeEdit[]) => notes.replaceRanges(n.id, edits).body;
+		expect(edit([{ expected: "- eggs\n", text: "" }])).toBe("- milk\n- bread\n");
+		expect(edit([{ expected: "- milk\n", text: "- milk\n- eggs\n" }, { expected: "bread", text: "rye bread" }]))
+			.toBe("- milk\n- eggs\n- rye bread\n");
+		expect(edit([{ start: 3, end: 99, expected: "- rye bread\n", text: "" }])).toBe("- milk\n- eggs\n");
+		expect(edit([{ start: 0, end: 13, expected: "- milk\n- eggs\n", text: "" }])).toBe("");
+		expect(edit([{ expected: "", text: "- tea\n" }])).toBe("- tea\n");
+	});
+
+	test("repeated text names its places, and start picks one", () => {
+		const { notes } = setup();
+		const n = notes.create({ title: "t", body: "ab ab ab" });
+		expect(() => notes.replaceRanges(n.id, [{ expected: "ab", text: "x" }]))
+			.toThrow("edit 0: expected text is in the note more than once, at 0, 3, 6 — add more of the text around it, or give one of these as start");
+		expect(notes.replaceRanges(n.id, [{ start: 3, expected: "ab", text: "x" }]).body).toBe("ab x ab");
+		const many = notes.create({ title: "many", body: "a".repeat(100_000) });
+		expect(() => notes.replaceRanges(many.id, [{ expected: "a", text: "x" }])).toThrow("8, 9 and more —");
 	});
 
 	test("offsets are UTF-16 indices — an emoji before the edit shifts by two", () => {

@@ -65,8 +65,8 @@ const rangeSchema = z.object({
 	edits: z
 		.array(
 			z.object({
-				start: z.number().int().min(0),
-				end: z.number().int().min(0),
+				start: z.number().int().min(0).optional(),
+				end: z.number().int().min(0).optional(),
 				expected: z.string().max(NOTE_BODY_MAX),
 				text: z.string().max(NOTE_BODY_MAX),
 			}),
@@ -220,7 +220,7 @@ function unavailable(id: string): { error: string } {
 	return { error: `note ${id} belongs to another bot; this chat can't use it` };
 }
 
-const NOTE_DESCRIPTION = "Notes are the operator's own writing — persistent pages they can watch you edit. Use read before editing. Prefer append or replace_range over replace: replace_range edits by UTF-16 character offsets into the body exactly as read returned it, each guarded by the text currently there; a mismatch means the note changed — read it again. replace requires the rev read returned. read returns up to 64000 chars of body — page longer notes with offset; replace_range offsets always count into the full body. Bodies cap at 1,000,000 chars — writes past it refuse. Archived notes are read-only. List shows the notes this chat can use; create makes one owned by this chat's bot.";
+const NOTE_DESCRIPTION = "Notes are the operator's own writing — persistent pages they can watch you edit. Use read before editing. Prefer append or replace_range over replace: replace_range swaps expected, the exact text now in the body, for text. expected must be in the note once: include enough of the line, or give start, its character offset in the full body. To add a line, put the line next to it in expected and repeat it in text. To delete a line, put it and its line break in expected and leave text empty. If expected is not found, the note changed — read it again. replace requires the rev read returned. read returns up to 64000 chars of body — page longer notes with offset. Bodies cap at 1,000,000 chars — writes past it refuse. Archived notes are read-only. List shows the notes this chat can use; create makes one owned by this chat's bot.";
 const LEGACY_NOTE_DESCRIPTION = "Notes are the operator's own writing — persistent pages they can watch you edit. Use read before editing. Prefer append or replace_range over replace: replace_range edits by UTF-16 character offsets into the body exactly as read returned it, each guarded by the text currently there; a mismatch means the note changed — read it again. replace requires the rev read returned. read returns up to 64000 chars of body — page longer notes with offset; replace_range offsets always count into the full body. Bodies cap at 1,000,000 chars — writes past it refuse. Archived notes are read-only. `where`/scope \"here\" means this conversation's project (loose notes when unbound).";
 
 export const noteTool = (deps: NoteToolDeps) =>

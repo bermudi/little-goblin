@@ -288,7 +288,7 @@ describe("note tool actions", () => {
 			id: n.id,
 			edits: [{ start: 0, end: 5, expected: "nope", text: "x" }],
 		})) as { error?: string; rev?: number };
-		expect(bad.error).toContain("does not match");
+		expect(bad.error).toContain("not in the note");
 		expect(deps.notes.get(n.id)?.body).toBe("hello there");
 	});
 

@@ -13,7 +13,10 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { setLogFile } from "../log.ts";
+import { tmpDir } from "../testkit.ts";
 import type { AuthStore } from "../auth.ts";
 import { oneminEngine, oneminSpeech } from "./onemin-speech.ts";
 
@@ -427,6 +430,32 @@ describe("onemin STT (SPEECH_TO_TEXT)", () => {
 		);
 		const out = await engine.transcribe(await speechFile());
 		expect(out).toEqual({ text: "" });
+	});
+
+	test("extra resultObject entries are logged, not dropped silently", async () => {
+		const d = dispatcher([
+			(call) =>
+				call.url.endsWith("/api/assets")
+					? jsonRes(JSON.stringify({ fileContent: { path: "a" } }))
+					: undefined,
+			(call) =>
+				call.url.endsWith("/api/features")
+					? jsonRes(envelope("SUCCESS", ["first part", "second part"]))
+					: undefined,
+		]);
+		const engine = oneminEngine(
+			{ kind: "onemin", model: "whisper-1", auth: "onemin", language: undefined },
+			auth,
+			{ fetchFn: d.fetchFn },
+		);
+		const logPath = join(tmpDir("goblin-onemin-log-"), "goblin.log");
+		setLogFile(logPath);
+		try {
+			expect(await engine.transcribe(await speechFile())).toEqual({ text: "first part" });
+		} finally {
+			setLogFile(null);
+		}
+		expect(readFileSync(logPath, "utf8")).toContain('"results":2');
 	});
 
 	test("a SUCCESS record with no resultObject names the drift, never silence", async () => {

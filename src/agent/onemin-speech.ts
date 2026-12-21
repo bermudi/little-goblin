@@ -405,6 +405,13 @@ export function oneminEngine(
 					throw new Error(`onemin: SUCCESS without a resultObject array (uuid ${record.uuid})`);
 				}
 				const text = results[0] ?? "";
+				if (results.length > 1) {
+					log.warn("onemin transcription returned more than one result — using the first", {
+						model: cfg.model,
+						results: results.length,
+						uuid: record.uuid,
+					});
+				}
 				log.debug("onemin transcription complete", {
 					model: cfg.model,
 					file: file.filename,

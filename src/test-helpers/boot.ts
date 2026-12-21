@@ -174,6 +174,8 @@ export function bootChild(opts: {
 	const stderrDone = collectLines(child.stderr, stderrLines);
 
 	const port = { current: null as number | null };
+	let scanned = 0;
+	let listeningSeen = false;
 	const api: BootChild = {
 		home,
 		port: () => port.current,
@@ -182,16 +184,17 @@ export function bootChild(opts: {
 			const deadline = Date.now() + timeoutMs;
 			// stdout flushes through the pipe reader — poll until the line lands.
 			for (;;) {
-				const m = lines
-					.map((l) => {
-						try {
-							return JSON.parse(l) as { msg?: string; port?: number };
-						} catch {
-							return undefined;
+				for (; scanned < lines.length && !listeningSeen; scanned++) {
+					try {
+						const j = JSON.parse(lines[scanned] ?? "") as { msg?: string; port?: number };
+						if (j.msg === "http listening" && j.port !== undefined) {
+							port.current = j.port;
+							listeningSeen = true;
 						}
-					})
-					.find((j) => j?.msg === "http listening");
-				if (m?.port !== undefined) port.current = m.port;
+					} catch {
+						continue;
+					}
+				}
 				const hit = lines.find((l) => l.includes(fragment));
 				if (hit !== undefined) return hit;
 				if (Date.now() > deadline) {

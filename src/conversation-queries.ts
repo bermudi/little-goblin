@@ -311,11 +311,11 @@ export function prepareConversationQueries(db: Database) {
 			  AND (?2 IS NULL OR EXISTS (
 				SELECT 1 FROM bot_chats WHERE conversation_id = c.id AND bot_id = ?2
 			  ))
-			  AND (?3 IS NULL OR e.conversation_id <> ?3 OR e.seq <= ?4)`;
+			  AND (?3 IS NULL OR e.conversation_id <> ?3 OR COALESCE(e.anchor_seq, e.seq) <= ?4 OR e.seq = ?5)`;
 	const searchScope = `FROM events_fts
 			JOIN events e ON events_fts.rowid = e.id
 			JOIN conversations c ON c.id = e.conversation_id
-			WHERE events_fts MATCH ?5 AND ${visibleHistory}`;
+			WHERE events_fts MATCH ?6 AND ${visibleHistory}`;
 	// FTS rowids join to events for the hit and conversations for the
 	// title + live exclusion flag; FTS5's default rank is best-first.
 	const qSearch = db.query<
@@ -327,17 +327,17 @@ export function prepareConversationQueries(db: Database) {
 			created_at: string;
 			title: string | null;
 		},
-		[string | null, string | null, string | null, number, string, number]
+		[string | null, string | null, string | null, number, number | null, string, number]
 	>(
 		`SELECT e.conversation_id AS cid, e.seq AS seq, e.role AS role,
 				e.data AS data, e.created_at AS created_at, c.title AS title
 			${searchScope}
-			ORDER BY rank LIMIT ?6`,
+			ORDER BY rank LIMIT ?7`,
 	);
-	const qSearchCount = db.query<{ n: number }, [string | null, string | null, string | null, number, string]>(
+	const qSearchCount = db.query<{ n: number }, [string | null, string | null, string | null, number, number | null, string]>(
 		`SELECT COUNT(*) AS n ${searchScope}`,
 	);
-	const qSearchable = db.query<{ n: number }, [string | null, string | null, string | null, number]>(
+	const qSearchable = db.query<{ n: number }, [string | null, string | null, string | null, number, number | null]>(
 		`SELECT COUNT(*) AS n FROM events e JOIN conversations c ON c.id = e.conversation_id
 		 WHERE e.role IN ('user','assistant') AND ${visibleHistory}`,
 	);

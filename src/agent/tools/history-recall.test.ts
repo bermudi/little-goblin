@@ -180,6 +180,44 @@ describe("partial matches keep the limits of a search", () => {
 		}
 	});
 
+	test.each(["anchored", "split"])("the %s reply remains searchable after its start is folded", async (kind) => {
+		const store = openStore(tmpDb("goblin-history-recall-"));
+		try {
+			const chat = store.resolve(appAddress("fold"), "/w");
+			store.append(chat.id, [message(["user", "inspect the boiler"])]);
+			const reply = message(["assistant", "boiler serial QX-77"]);
+			reply.parts.push({ type: "step-start" }, { type: "text", text: "inspection complete" });
+			store.append(chat.id, [reply], { anchorSeq: 1 });
+			store.setCompaction(chat.id, {
+				boundarySeq: 1,
+				summary: "inspection",
+				tokensBefore: 42,
+				model: "fake/model",
+				createdAt: "2026-01-01T00:00:00Z",
+				split: kind === "split" ? { seq: 2, part: 1 } : null,
+			});
+			expect(JSON.stringify(store.modelEntries(chat.id))).not.toContain("QX-77");
+			expect(await toolFor(store, chat.id)("QX-77")).toContain("boiler serial");
+		} finally {
+			store.close();
+		}
+	});
+
+	test("a repeated question still finds the decision at a one-hit limit", async () => {
+		const store = openStore(tmpDb("goblin-history-recall-"));
+		try {
+			const question = "what did we decide about the dishwasher?";
+			store.append(store.resolve(appAddress("old"), "/w").id, [message(["assistant", "Bosch dishwasher for 549 euros"])]);
+			store.append(store.resolve(appAddress("middle"), "/w").id, [message(["user", question])]);
+			const search = toolFor(store, store.resolve(appAddress("new"), "/w").id);
+			const result = await search(question, 1);
+			expect(result).toContain("Bosch dishwasher");
+			expect(result).not.toContain(question);
+		} finally {
+			store.close();
+		}
+	});
+
 	test("a chat finds its own folded messages, not the ones it can still see", async () => {
 		const store = openStore(tmpDb("goblin-history-recall-"));
 		try {

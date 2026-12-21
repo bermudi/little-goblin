@@ -114,15 +114,25 @@ export const historySearchTool = (deps: HistorySearchDeps) =>
 			switch (input.action) {
 				case "search": {
 					const started = Date.now();
-					const search = (match: "all" | "any") =>
-						deps.store.searchHistory(input.query, input.limit ?? 8, {
+					const limit = input.limit ?? 8;
+					const search = (match: "all" | "any", count = limit) =>
+						deps.store.searchHistory(input.query, count, {
 							match,
 							viewedBy: deps.conversationId,
 							...(botId === null ? {} : { botId }),
 						});
 					const exact = search("all");
-					const hits = exact.length > 0 ? exact : search("any");
-					const partial = exact.length === 0 && hits.length > 0;
+					const normalized = input.query.trim().toLowerCase();
+					const isEcho = (h: (typeof exact)[number]) =>
+						h.role === "user" && h.text.trim().toLowerCase() === normalized;
+					const echoes = exact.length > 0 && /[?？]$/.test(normalized) && exact.every(isEcho);
+					const candidates = exact.length === 0 || echoes
+						? search("any", echoes ? 50 : limit)
+							.filter((h) => !echoes || !isEcho(h))
+							.slice(0, limit)
+						: [];
+					const partial = candidates.length > 0;
+					const hits = partial ? candidates : exact;
 					log.info("history searched", {
 						query: input.query,
 						results: hits.length,
@@ -144,9 +154,9 @@ export const historySearchTool = (deps: HistorySearchDeps) =>
 						});
 					}
 					const lines = hits.map((h, i) => hitLine(i, h, input.query)).join("\n");
-					const note = partial
-						? "No message has every word of the query. These share some of its words, best match first, and may be about something else:\n"
-						: "";
+					const note = !partial ? "" : echoes
+						? "Earlier questions matched. These related messages may contain the answer:\n"
+						: "No message has every word of the query. These share some of its words, best match first, and may be about something else:\n";
 					return `${note}${lines}\n\nPage context around a hit with action="context", its conversation id, and its seq.`;
 				}
 				case "context": {

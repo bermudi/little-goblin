@@ -110,7 +110,7 @@ export function makeConversationHistory(
 
 	function distinctiveQuery(
 		query: string,
-		scope: readonly [string | null, string | null, string | null, number],
+		scope: readonly [string | null, string | null, string | null, number, number | null],
 	): string | null {
 		const unique = [...new Set(ftsTerms(query.toLowerCase()))];
 		if (unique.length < 2) return null;
@@ -126,8 +126,8 @@ export function makeConversationHistory(
 
 	function searchHistory(query: string, limit: number, options: HistorySearchOptions = {}) {
 		const { channelPrefix, botId, viewedBy } = options;
-		const foldedThrough = viewedBy === undefined ? 0 : getCompaction(viewedBy)?.boundarySeq ?? 0;
-		const scope = [channelPrefix ?? null, botId ?? null, viewedBy ?? null, foldedThrough] as const;
+		const fold = viewedBy === undefined ? null : getCompaction(viewedBy);
+		const scope = [channelPrefix ?? null, botId ?? null, viewedBy ?? null, fold?.boundarySeq ?? 0, fold?.split?.seq ?? null] as const;
 		const match = options.match === "any" ? distinctiveQuery(query, scope) : toFtsQuery(query);
 		if (match === null) return [];
 		const hits: HistoryHit[] = [];

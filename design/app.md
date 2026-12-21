@@ -27,6 +27,9 @@ conversation by hand (2026-11-26, #957): the app has no `/new` command.
 steps once showed 223k tokens in a 37k window. Only the last call measures
 occupancy; itemized shares are estimates. Show the last settled measure
 rather than flashing an empty state while the next call is in progress.
+A failed read says it failed, with the server's reason, and offers a
+retry; kept figures are marked as possibly out of date (#236). Only a
+successful read with no usage is blamed on the provider.
 The denominator is goblin's compaction limit, not the model's window
 (2026-11-21): a 1.1M model compacts at 272k, so 100% means "the next
 fold" ([triggers](compaction.md#triggers)). The model's per-step context

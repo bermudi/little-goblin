@@ -475,6 +475,7 @@ export async function handleChatRoute(
 				projections: rewound.projections,
 				ratings: rewound.ratings,
 				asks: rewound.asks,
+				mailDrafts: rewound.mailDrafts,
 			});
 			const sink = appConversationSink(convId, media, notifyUnwatched);
 			try {
@@ -652,6 +653,7 @@ export async function handleChatRoute(
 				projections: edited.projections,
 				ratings: edited.ratings,
 				asks: edited.asks,
+				mailDrafts: edited.mailDrafts,
 			});
 			const sink = appConversationSink(convId, media, notifyUnwatched);
 			try {

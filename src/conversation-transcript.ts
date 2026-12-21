@@ -4,6 +4,7 @@
 // the history view and the epoch bump arrive as deps.
 
 import type { Database } from "bun:sqlite";
+import { APPROVAL_PART } from "./app-approvals.ts";
 import type { BotStore } from "./bots.ts";
 import type { ChatNotePins } from "./chat-note-pins.ts";
 import { parseEvent } from "./conversation-events.ts";
@@ -28,6 +29,25 @@ export interface MessageEdit {
 	projections: number;
 	ratings: number;
 	asks: number;
+	mailDrafts: number;
+}
+
+const REMOVED_MAIL_DRAFTS_SQL = `SELECT json_extract(data, '$.message.parts[0].data.id') FROM events
+	WHERE conversation_id = ?1 AND ${CAUSAL_KEY_SQL} >= ?2 AND role = 'system'
+	AND CASE WHEN json_valid(data) THEN
+		json_extract(data, '$.message.parts[0].type') = '${APPROVAL_PART}'
+		AND json_extract(data, '$.message.parts[0].data.kind') = 'mail'
+	ELSE 0 END`;
+
+function cancelRemovedMailDrafts(db: Database, conversationId: string, cut: number): number[] {
+	const tables = db.query<{ name: string }, []>(
+		"SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('mail_outbox', 'smtp_outbox')",
+	).all();
+	return tables.flatMap(({ name }) =>
+		db.query<{ id: number }, [string, number, string]>(
+			`UPDATE ${name} SET status = 'cancelled', decided_at = ?3
+			 WHERE status = 'pending' AND target = ?1 AND id IN (${REMOVED_MAIL_DRAFTS_SQL}) RETURNING id`,
+		).all(conversationId, cut, new Date().toISOString()).map((row) => row.id));
 }
 
 export function makeConversationTranscript(
@@ -75,6 +95,7 @@ export function makeConversationTranscript(
 
 	function editUserMessage(id: string, messageId: string, message: Message): MessageEdit | null {
 		let unarchived = false;
+		let cancelledDrafts: number[] = [];
 		const edit = db.transaction((): MessageEdit | null => {
 			const found = messageEvent(id, messageId);
 			if (found === null || found.role !== "user") return null;
@@ -97,6 +118,7 @@ export function makeConversationTranscript(
 			// The projection sweep reads the events it matches — it runs
 			// before the event delete empties them.
 			const projections = Number(qRewindProjections.run(id, cut).changes);
+			cancelledDrafts = cancelRemovedMailDrafts(db, id, cut);
 			const events = Number(qRewindEvents.run(id, cut).changes);
 			const asks = Number(db.run(
 				`DELETE FROM asks WHERE conversation_id = ?1 AND operator_only = 0 AND created_at >
@@ -141,9 +163,12 @@ export function makeConversationTranscript(
 			) {
 				unarchived = true;
 			}
-			return { seq, cutSeq: cut, events, compactions, contexts, projections, ratings, asks };
+			return { seq, cutSeq: cut, events, compactions, contexts, projections, ratings, asks, mailDrafts: cancelledDrafts.length };
 		})();
 		if (edit === null) return null;
+		if (cancelledDrafts.length > 0) {
+			log.info("mail drafts cancelled with edited tail", { conversation: id, outbox: cancelledDrafts });
+		}
 		// Queued retention follows the events out. The purge waits for
 		// the commit — cancelling first and then rolling back would
 		// strand rows forever — and an already-retained memory is out of

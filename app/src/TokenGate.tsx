@@ -11,7 +11,7 @@ function tokenFailure(err: unknown): string {
 	if (err.status === 401) return "That token wasn't accepted.";
 	if (err.status === 503) return "The app channel isn't configured on this goblin.";
 	if (err.status === 0) return "Couldn't reach goblin, so the token wasn't checked. Check the connection, then try again.";
-	return `Goblin answered ${err.status}, so the token wasn't checked. Check goblin's log.`;
+	return `Goblin had a problem (error ${err.status}), so the token wasn't checked. Check its log.`;
 }
 
 export function TokenGate({ hint, onToken, onRetry }: { hint: string | null; onToken: (token: string) => void; onRetry: () => void }) {

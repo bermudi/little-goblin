@@ -3,7 +3,7 @@ import type { NoteEdit, NoteEditMeta, NoteEditPage, NoteTextChange } from "../..
 import { getNoteEdit, listNoteEdits } from "./api.ts";
 
 function authorName(author: NoteEditMeta["author"]): string {
-	if (author === "operator") return "Operator";
+	if (author === "operator") return "You";
 	return author.name;
 }
 

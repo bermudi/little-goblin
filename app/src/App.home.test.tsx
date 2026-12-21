@@ -1059,7 +1059,7 @@ describe("home screen", () => {
 		answer = () => { throw new TypeError("Failed to fetch"); };
 		expect(await said()).toBe("Couldn't reach goblin, so the token wasn't checked. Check the connection, then try again.");
 		answer = () => Response.json({ error: "boom" }, { status: 500 });
-		expect(await said()).toBe("Goblin answered 500, so the token wasn't checked. Check goblin's log.");
+		expect(await said()).toBe("Goblin had a problem (error 500), so the token wasn't checked. Check its log.");
 	});
 
 	test("an unanswered first load offers a retry, not only a token box", async () => {

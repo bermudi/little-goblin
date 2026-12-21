@@ -634,3 +634,52 @@ describe("bad-shape 200 responses", () => {
 		expect(err).toBeInstanceOf(ApiError);
 	});
 });
+
+describe("plain failure texts", () => {
+	const stub = (handler: () => Response | Promise<Response>) => {
+		globalThis.fetch = Object.assign(async () => handler(), {
+			preconnect: originalFetch.preconnect,
+		});
+	};
+
+	test("a dropped connection names goblin, not the browser, and keeps the cause", async () => {
+		const dropped = new TypeError("Failed to fetch");
+		stub(() => {
+			throw dropped;
+		});
+		const err = await getContext("tok", "app/c").catch((e: unknown) => e);
+		expect(err).toBeInstanceOf(ApiError);
+		expect((err as ApiError).status).toBe(0);
+		expect((err as ApiError).message).toBe("Can't reach goblin — offline or connection dropped");
+		expect((err as ApiError).cause).toBe(dropped);
+	});
+
+	test("an unreadable answer says what to do and keeps the detail in the cause", async () => {
+		stub(() => new Response("<html>", { status: 200 }));
+		const err = await getContext("tok", "app/c").catch((e: unknown) => e);
+		expect((err as ApiError).message).toBe(
+			"Goblin sent an answer the app can't read. Reload and try again.",
+		);
+		expect((err as ApiError).cause).toBeDefined();
+	});
+
+	test("an answer of the wrong shape reads the same", async () => {
+		stub(() => Response.json({ nope: true }));
+		const err = await getNote("tok", "n1").catch((e: unknown) => e);
+		expect((err as ApiError).message).toBe(
+			"Goblin sent an answer the app can't read. Reload and try again.",
+		);
+	});
+
+	test("a bare error status gets a sentence with the number", async () => {
+		stub(() => new Response("boom", { status: 500 }));
+		const err = await getContext("tok", "app/c").catch((e: unknown) => e);
+		expect((err as ApiError).message).toBe("Goblin couldn't do that (error 500). Try again.");
+	});
+
+	test("a file that will not load says so", async () => {
+		stub(() => new Response("gone", { status: 404 }));
+		const err = await fetchAttachment("tok", "missing.png").catch((e: unknown) => e);
+		expect((err as ApiError).message).toBe("Couldn't load this file (error 404). Try again.");
+	});
+});

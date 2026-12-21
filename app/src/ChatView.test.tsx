@@ -6665,7 +6665,7 @@ describe("AttachmentChip download failure", () => {
     await act(async () => {});
     const err = dom.container.querySelector(".msg-err");
     expect(err).not.toBeNull();
-    expect(err?.textContent).toContain("http 404");
+    expect(err?.textContent).toBe("Download failed: Couldn't load this file (error 404). Try again.");
   });
 });
 
@@ -8184,8 +8184,8 @@ describe("wire parsers reject bad shapes", () => {
   });
 
   test("a dequeue body whose message parts are not parts throws", () => {
-    expect(() => parseDequeueParts({ message: { ...validMessage, parts: "nope" } })).toThrow("bad dequeue response");
-    expect(() => parseDequeueParts({ message: { ...validMessage, parts: [{ text: "no type" }] } })).toThrow("bad dequeue response");
+    expect(() => parseDequeueParts({ message: { ...validMessage, parts: "nope" } })).toThrow("Goblin sent an answer the app can't read. Reload and try again.");
+    expect(() => parseDequeueParts({ message: { ...validMessage, parts: [{ text: "no type" }] } })).toThrow("Goblin sent an answer the app can't read. Reload and try again.");
   });
 });
 

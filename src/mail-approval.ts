@@ -276,7 +276,7 @@ export function startMailApproval(deps: MailApprovalDeps, tickMs = SWEEP_TICK_MS
 				status: `draft #${row.id} delivery is uncertain — no automatic cancellation or retry; check the approval surface before retrying (${presented.detail})${replacedStatus}`,
 			};
 		}
-		if (!deps.outbox.decide(row.id, "cancelled", new Date())) {
+		if (!deps.outbox.decide(row.id, "cancelled", clock())) {
 			const status = deps.outbox.get(row.id)?.status ?? "gone";
 			log.warn("mail draft presentation failed after the draft was decided", {
 				outbox: row.id,

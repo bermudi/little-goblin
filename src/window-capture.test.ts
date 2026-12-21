@@ -111,7 +111,7 @@ describe("window capture", () => {
 		// Overwrite with valid gzip of a shapeless object.
 		const blob = Bun.gzipSync(new TextEncoder().encode(JSON.stringify({ nope: true })));
 		db.query("UPDATE context_windows SET payload = ? WHERE conversation_id = ?").run(blob, "app/a");
-		expect(() => store.read("app/a")).toThrow();
+		expect(() => store.read("app/a")).toThrow(/stored context window for app\/a has an unexpected shape/);
 	});
 
 	test("the row rides deleteConversation — a re-minted id inherits nothing", () => {

@@ -21,7 +21,7 @@ const GENERIC = new Set(`
 export function shouldSkipAutomaticRecall(query: string): boolean {
 	const words = query.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replace(/['’]/g, "")
 		.match(/[\p{L}\p{N}]+/gu) ?? [];
-	if (/\b(?:what|where|who|when|how) (?:do|did|am|was) i\b/.test(words.join(" "))) return false;
+	if (/\b(?:what|where|who|when|how) (?:do|did|am|was|have|had|can|could|should|will|would) i\b/.test(words.join(" "))) return false;
 	return words.every((word) => GENERIC.has(word));
 }
 

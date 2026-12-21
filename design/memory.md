@@ -350,7 +350,27 @@ Run `bun --no-install --no-env-file scripts/recall-policy-eval.ts` for the
 development cases and add `--sample mobile` for the second sample. These synthetic
 checks measure only the decision to search. The initial mobile trial kept
 all 40 named or personal queries but skipped only 12 of 40 vague messages.
-The samples are now known. Use fresh examples to judge future changes.
+
+**Do not grow the word list (2026-12-20).** A third sample
+(`--sample holdout`) was committed before tuning. A candidate with about
+50 more words, about 35 phrase patterns and Spanish verb forms, tuned on the
+first two samples, raised their skip rates from 77 to 130 of 132 and from
+12 to 40 of 40. On the third sample it moved only from 16 to 18 of 70,
+both Spanish. It memorised its examples, so it was rejected. The author
+of that sample also wrote the candidate and left out words remembered
+from it, so the exact gain is uncertain. The low rate is the safe
+failure: an unskipped vague message still searches and may add off-topic
+facts, as before, but no wanted recall is lost.
+
+One narrow fix was kept. English questions such as “what have I got on
+today?” use only generic words but ask about the operator, so a question
+word followed by a helper verb and “I” now always searches. That moved
+wrong skips on the third sample from 1 to 0 of 72 and changed no other
+result. The case was written by the same author, so this is a regression
+check, not a blind estimate. Questions such as “what works for me?” are
+still skipped. All three samples are now known. Judge the next change on
+fresh examples, preferably from another author, and try a different kind
+of signal instead of more words.
 
 **On-demand reflection is approved:** cross-session investigation by
 the configured service — a bounded specialist, not a replacement turn

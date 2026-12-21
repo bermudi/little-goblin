@@ -2,6 +2,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
+import { auditSummary } from "../../../../src/agent/compaction-summary.ts";
+import { isContextOverflow } from "../../../../src/agent/provider-errors.ts";
 import { tmpDir } from "../../../../src/testkit.ts";
 
 async function withFakeServer<T>(run: (baseUrl: string) => Promise<T>): Promise<T> {
@@ -401,4 +403,36 @@ test("every chat request body is kept in model-requests.jsonl under GOBLIN_HOME"
 		server.kill("SIGTERM");
 		await server.exited;
 	}
+});
+
+async function rawCall(baseUrl: string, messages: { role: string; content: string }[]) {
+	return fetch(`${baseUrl}/v1/chat/completions`, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ stream: false, tools: [{ type: "function", function: { name: "probe" } }], messages }),
+	});
+}
+
+test("[overflow] answers every request with a context-length error the runtime classifies as overflow", async () => {
+	await withFakeServer(async (baseUrl) => {
+		for (let attempt = 0; attempt < 2; attempt += 1) {
+			const response = await rawCall(baseUrl, [{ role: "user", content: "big [overflow]" }]);
+			expect(response.status).toBe(400);
+			const text = await response.text();
+			expect(isContextOverflow(new Error(text))).toBe(true);
+		}
+	});
+});
+
+test("[overflow-once] overflows the first request only, and a compaction request gets a summary that passes the audit", async () => {
+	await withFakeServer(async (baseUrl) => {
+		const marked = [{ role: "user", content: "big [overflow-once]" }];
+		expect((await rawCall(baseUrl, marked)).status).toBe(400);
+		const retry = await rawCall(baseUrl, marked);
+		expect(retry.status).toBe(200);
+		const summary = await rawCall(baseUrl, [{ role: "user", content: "[goblin compaction request — written by goblin, not by the operator]\nbig [overflow]" }]);
+		expect(summary.status).toBe(200);
+		const body = (await summary.json()) as { choices: { message: { content: string } }[] };
+		expect(auditSummary(body.choices[0]?.message.content ?? "")).toEqual([]);
+	});
 });

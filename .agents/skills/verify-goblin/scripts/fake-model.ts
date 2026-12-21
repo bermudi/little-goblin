@@ -21,6 +21,7 @@ const requestsPath = process.env.GOBLIN_HOME === undefined ? null : join(process
 
 const requestSchema = z.object({
 	stream: z.boolean().optional(),
+	tools: z.array(z.unknown()).optional(),
 	messages: z.array(
 		z.object({
 			role: z.string(),
@@ -100,6 +101,49 @@ function chunk(delta: object, finish: string | null): string {
 		choices: [{ index: 0, delta, finish_reason: finish }],
 	};
 	return `data: ${JSON.stringify(body)}\n\n`;
+}
+
+function plainCompletion(reply: string, stream: boolean): Response {
+	if (!stream) {
+		return Response.json({
+			id: "verify",
+			object: "chat.completion",
+			created: 0,
+			model: "verify-model",
+			choices: [{ index: 0, message: { role: "assistant", content: reply }, finish_reason: "stop" }],
+			usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+		});
+	}
+	const body = [chunk({ role: "assistant", content: reply }, null), chunk({}, "stop"), "data: [DONE]\n\n"].join("");
+	return new Response(body, { headers: { "content-type": "text/event-stream" } });
+}
+
+const COMPACTION_SUMMARY = [
+	"## Decisions",
+	"- verify: the fake model wrote this summary.",
+	"## Open TODOs",
+	"- none",
+	"## Constraints/Rules",
+	"- none",
+	"## Pending user asks",
+	"- see the messages that follow",
+	"## Exact identifiers",
+	"- none",
+].join("\n");
+
+const overflowedOnce = new Set<string>();
+
+function overflowResponse(): Response {
+	return Response.json(
+		{
+			error: {
+				message: "This model's maximum context length is 8192 tokens. However, your messages resulted in 9000 tokens. Please reduce the length of the messages.",
+				type: "invalid_request_error",
+				code: "context_length_exceeded",
+			},
+		},
+		{ status: 400 },
+	);
 }
 
 type Message = z.infer<typeof requestSchema>["messages"][number];
@@ -449,6 +493,15 @@ const server = Bun.serve({
 		const toolMarker = sendHandover === null ? rawToolMarker : toolMarkerPattern.exec(outsideHandover);
 		const markerText = toolMarker === null ? outsideHandover : outsideHandover.replace(toolMarker[0], "");
 		const system = textOf(parsed.data.messages.find((message) => message.role === "system")?.content);
+		if (lastUserText.includes("[goblin compaction request") || system.startsWith("You are summarizing your own conversation history")) {
+			return plainCompletion(COMPACTION_SUMMARY, parsed.data.stream === true);
+		}
+		const agentTurn = (parsed.data.tools?.length ?? 0) > 0;
+		if (agentTurn && lastUserText.includes("[overflow]")) return overflowResponse();
+		if (agentTurn && lastUserText.includes("[overflow-once]") && !overflowedOnce.has(lastUserText)) {
+			overflowedOnce.add(lastUserText);
+			return overflowResponse();
+		}
 		const review = system.startsWith("You are goblin's skill reviewer")
 			? reviewMarker(lastUserText)
 			: null;

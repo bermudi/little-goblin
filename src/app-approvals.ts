@@ -10,14 +10,9 @@ import type { MailApprovalLane } from "./mail-approval.ts";
 import type { OutboxEntry } from "./mail-outbox.ts";
 import type { ProgramProposal } from "./program-proposals.ts";
 import { appConversationOf } from "./targets.ts";
+import { APPROVAL_PART, type ApprovalPartKind } from "./approval-part.ts";
 
-export const APPROVAL_PART = "data-approval";
-export type ApprovalPartKind = "program" | "mail" | "bot" | "action";
-
-export interface ApprovalPartData {
-	kind: ApprovalPartKind;
-	id: number;
-}
+export { APPROVAL_PART, type ApprovalPartData, type ApprovalPartKind } from "./approval-part.ts";
 
 function approvalMessage(kind: ApprovalPartKind, id: number): Message {
 	return {

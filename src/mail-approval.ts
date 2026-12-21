@@ -578,7 +578,7 @@ async function sendApproved(
 			const fresh = deps.outbox.get(row.id);
 			return fresh === null ? { kind: "gone" } : { kind: "unknown", row: fresh };
 		}
-		if (claimed && !deps.outbox.releaseSend(row.id)) {
+		if (claimed && !deps.outbox.releaseSend(row.id, now)) {
 			log.warn("mail send failed and its claim was already settled", { outbox: row.id });
 			const fresh = deps.outbox.get(row.id);
 			return fresh === null ? { kind: "gone" } : { kind: "conflict", row: fresh };
@@ -591,7 +591,7 @@ async function sendApproved(
 		return retry(message);
 	}
 	if (result.kind === "form") {
-		if (deps.outbox.releaseSend(row.id)) return result;
+		if (deps.outbox.releaseSend(row.id, now)) return result;
 		const fresh = deps.outbox.get(row.id);
 		return fresh === null ? { kind: "gone" } : { kind: "conflict", row: fresh };
 	}

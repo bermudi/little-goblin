@@ -4,7 +4,7 @@
 // the history view and the epoch bump arrive as deps.
 
 import type { Database } from "bun:sqlite";
-import { APPROVAL_PART } from "./app-approvals.ts";
+import { APPROVAL_PART } from "./approval-part.ts";
 import type { BotStore } from "./bots.ts";
 import type { ChatNotePins } from "./chat-note-pins.ts";
 import { parseEvent } from "./conversation-events.ts";
@@ -39,7 +39,7 @@ const REMOVED_MAIL_DRAFTS_SQL = `SELECT json_extract(data, '$.message.parts[0].d
 		AND json_extract(data, '$.message.parts[0].data.kind') = 'mail'
 	ELSE 0 END`;
 
-function cancelRemovedMailDrafts(db: Database, conversationId: string, cut: number): number[] {
+function cancelRemovedMailDrafts(db: Database, conversationId: string, cut: number, now: Date): number[] {
 	const tables = db.query<{ name: string }, []>(
 		"SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('mail_outbox', 'smtp_outbox')",
 	).all();
@@ -49,7 +49,7 @@ function cancelRemovedMailDrafts(db: Database, conversationId: string, cut: numb
 		return db.query<{ id: number }, [string, number, string]>(
 			`UPDATE ${name} SET status = 'cancelled', decided_at = ?3
 			 WHERE status = 'pending' AND target = ?1 AND id IN (${REMOVED_MAIL_DRAFTS_SQL}) RETURNING id`,
-		).all(conversationId, cut, new Date().toISOString()).map((row) => row.id);
+		).all(conversationId, cut, now.toISOString()).map((row) => row.id);
 	});
 }
 
@@ -121,7 +121,8 @@ export function makeConversationTranscript(
 			// The projection sweep reads the events it matches — it runs
 			// before the event delete empties them.
 			const projections = Number(qRewindProjections.run(id, cut).changes);
-			cancelledDrafts = cancelRemovedMailDrafts(db, id, cut);
+			const now = new Date();
+			cancelledDrafts = cancelRemovedMailDrafts(db, id, cut, now);
 			const events = Number(qRewindEvents.run(id, cut).changes);
 			const asks = Number(db.run(
 				`DELETE FROM asks WHERE conversation_id = ?1 AND operator_only = 0 AND created_at >
@@ -132,7 +133,7 @@ export function makeConversationTranscript(
 			const contexts = Number(qRewindContexts.run(id, cut).changes);
 			const ratings = Number(qRewindRatings.run(id, cut).changes);
 			if (!sameInput) {
-				stampArrival(id, message, new Date());
+				stampArrival(id, message, now);
 			}
 			qInsertEvent.run(
 				id,
@@ -140,7 +141,7 @@ export function makeConversationTranscript(
 				message.role,
 				JSON.stringify({ v: 1, message }),
 				null,
-				new Date().toISOString(),
+				now.toISOString(),
 				conv.memory_excluded === 0 && bots.membership(id) === null ? 1 : 0,
 			);
 			// The rewind retires every pre-edit admission's authority: a

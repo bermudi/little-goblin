@@ -80,7 +80,7 @@ export interface OutboxStore {
 	claimSend(id: number, actor?: string, expected?: { row: OutboxEntry; now: () => Date }): boolean;
 	/** Settle a claimed row as sent with Gmail's message id. */
 	completeSend(id: number, sentId: string, now?: Date, actor?: string): boolean;
-	releaseSend(id: number): boolean;
+	releaseSend(id: number, now: Date): boolean;
 	/** Settle a claimed row as cancelled — the operator abandons a claim
 	 *  whose send outcome is unknown. */
 	cancelSending(id: number, now?: Date, actor?: string): boolean;
@@ -395,8 +395,8 @@ export function openOutbox(dbPath: string): OutboxStore {
 			return true;
 		},
 
-		releaseSend(id) {
-			const res = tableFor(id).release.get(new Date().toISOString(), id);
+		releaseSend(id, now) {
+			const res = tableFor(id).release.get(now.toISOString(), id);
 			if (!res) return false;
 			if (res.status === "cancelled") {
 				log.info("mail send claim released after edit — draft cancelled", { outbox: id });

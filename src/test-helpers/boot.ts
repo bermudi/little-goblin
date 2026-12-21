@@ -158,28 +158,26 @@ export function bootChild(opts: {
 	void child.exited.then(() => {
 		dead = true;
 	});
-	const stdoutDone = (async () => {
+	const collectLines = async (stream: ReadableStream<Uint8Array>, into: string[]): Promise<void> => {
 		const dec = new TextDecoder();
 		let buf = "";
-		for await (const chunk of child.stdout) {
+		for await (const chunk of stream) {
 			buf += dec.decode(chunk, { stream: true });
 			const parts = buf.split("\n");
 			buf = parts.pop() ?? "";
-			for (const l of parts) if (l.length > 0) lines.push(l);
+			for (const l of parts) if (l.length > 0) into.push(l);
 		}
-		if (buf.length > 0) lines.push(buf);
-	})();
-	const stderrChunks: string[] = [];
-	const stderrDone = (async () => {
-		const dec = new TextDecoder();
-		for await (const chunk of child.stderr) stderrChunks.push(dec.decode(chunk));
-	})();
+		if (buf.length > 0) into.push(buf);
+	};
+	const stdoutDone = collectLines(child.stdout, lines);
+	const stderrLines: string[] = [];
+	const stderrDone = collectLines(child.stderr, stderrLines);
 
 	const port = { current: null as number | null };
 	const api: BootChild = {
 		home,
 		port: () => port.current,
-		lines: () => [...lines, ...stderrChunks],
+		lines: () => [...lines, ...stderrLines],
 		async waitLog(fragment, timeoutMs = 15000) {
 			const deadline = Date.now() + timeoutMs;
 			// stdout flushes through the pipe reader — poll until the line lands.
@@ -198,13 +196,13 @@ export function bootChild(opts: {
 				if (hit !== undefined) return hit;
 				if (Date.now() > deadline) {
 					throw new Error(
-						`timed out waiting for log '${fragment}' — saw:\n${lines.join("\n")}\n${stderrChunks.join("\n")}`,
+						`timed out waiting for log '${fragment}' — saw:\n${lines.join("\n")}\n${stderrLines.join("\n")}`,
 					);
 				}
 				if (dead) {
 					// Process died — fail with everything we saw.
 					throw new Error(
-						`child exited while waiting for '${fragment}' — saw:\n${lines.join("\n")}\n${stderrChunks.join("\n")}`,
+						`child exited while waiting for '${fragment}' — saw:\n${lines.join("\n")}\n${stderrLines.join("\n")}`,
 					);
 				}
 				await sleep(25);

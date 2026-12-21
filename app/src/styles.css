@@ -6338,7 +6338,10 @@ select.ui-input option {
 		min-height: 2.25rem;
 	}
 	.chain-btns button,
-	.seg-btn {
+	.seg-btn,
+	.pk-star,
+	.chip button,
+	.ghost-inline {
 		min-width: 2.25rem;
 		min-height: 2.25rem;
 	}

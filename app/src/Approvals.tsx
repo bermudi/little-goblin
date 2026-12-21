@@ -14,8 +14,9 @@ import type {
 	AppBotProposal,
 	AppActionRequest,
 } from "../../src/http/app-wire.ts";
-import { decideActionApproval, getActionApproval, decideBotApproval, decideMailApproval, decideProgramApproval } from "./api.ts";
+import { ApiError, decideActionApproval, getActionApproval, decideBotApproval, decideMailApproval, decideProgramApproval } from "./api.ts";
 import { DiffView } from "./DiffView.tsx";
+import { revealHookUrl } from "./hookReveals.tsx";
 import { ArtifactCard, artifactOf, DocViewerProvider } from "./docview.tsx";
 import { Markdown } from "./markdown.tsx";
 import { describe, LoadFailed } from "./opsShared.tsx";
@@ -74,13 +75,29 @@ export function ApprovalCard({
 
 function SettledActionApprovalCard({ token, id }: { token: string | null; id: number }) {
 	const [request, setRequest] = useState<AppActionRequest | null | undefined>(undefined);
+	const [failure, setFailure] = useState<string | null>(null);
+	const [attempt, setAttempt] = useState(0);
 	useEffect(() => {
 		let live = true;
+		setFailure(null);
 		getActionApproval(token, id)
 			.then((value) => { if (live) setRequest(value); })
-			.catch(() => { if (live) setRequest(null); });
+			.catch((err: unknown) => {
+				if (!live) return;
+				if (err instanceof ApiError && err.status === 404) setRequest(null);
+				else setFailure(describe(err));
+			});
 		return () => { live = false; };
-	}, [id, token]);
+	}, [id, token, attempt]);
+	if (failure !== null)
+		return (
+			<div className="approval-card error">
+				Couldn't load approval #{id}: {failure}{" "}
+				<button type="button" className="pill" onClick={() => setAttempt((n) => n + 1)}>
+					Try again
+				</button>
+			</div>
+		);
 	if (request === undefined) return <div className="approval-card empty">Loading action result…</div>;
 	if (request === null) return <div className="approval-card settled">Approval #{id} is no longer available.</div>;
 	return <ActionApprovalCard token={token} request={request} />;
@@ -293,12 +310,11 @@ export function ApprovalsPanel({
 	);
 }
 
-function useDecision<T extends AppMailDecisionResponse = AppApprovalDecisionResponse>(onDone: () => Promise<void>): {
+function useDecision<T extends AppMailDecisionResponse = AppApprovalDecisionResponse>(onDone: () => Promise<void>, name: string | null = null): {
 	busy: boolean;
 	result: T | null;
 	err: string | null;
 	run(action: () => Promise<T>): Promise<void>;
-	dismiss(): Promise<void>;
 } {
 	const [busy, setBusy] = useState(false);
 	const [result, setResult] = useState<T | null>(null);
@@ -311,41 +327,17 @@ function useDecision<T extends AppMailDecisionResponse = AppApprovalDecisionResp
 			try {
 				const res = await action();
 				setResult(res);
-				// A granted hook URL is revealed once and never refetchable,
-				// so the refresh that drops this settled card waits for the
-				// operator to dismiss the result.
-				if (res.hookUrl === undefined && res.status !== "form") await onDone();
+				if (res.hookUrl !== undefined) revealHookUrl({ url: res.hookUrl, name });
+				if (res.status !== "form") await onDone();
 			} catch (e) {
 				setErr(e instanceof Error ? e.message : String(e));
 			} finally {
 				setBusy(false);
 			}
 		},
-		[onDone],
+		[onDone, name],
 	);
-	const dismiss = useCallback(() => onDone(), [onDone]);
-	return { busy, result, err, run, dismiss };
-}
-
-export function SecretReveal({ url }: { url: string }) {
-	const [copied, setCopied] = useState(false);
-	return (
-		<div className="secret-reveal">
-			<div className="cap">Webhook URL — shown once; keep it secret.</div>
-			<pre>{url}</pre>
-			<button
-				type="button"
-				onClick={() => {
-					void navigator.clipboard
-						.writeText(url)
-						.then(() => setCopied(true))
-						.catch(() => setCopied(false));
-				}}
-			>
-				{copied ? "copied" : "copy URL"}
-			</button>
-		</div>
-	);
+	return { busy, result, err, run };
 }
 
 export function ProgramApprovalCard({
@@ -363,8 +355,8 @@ export function ProgramApprovalCard({
 	children?: ReactNode;
 	serverTimeZone?: string;
 }) {
-	const decision = useDecision(onDone);
 	const candidate = proposal.candidate;
+	const decision = useDecision(onDone, candidate?.name ?? null);
 	const head = (
 		<div className="op-item-head">
 			<span className="op-item-title">
@@ -382,7 +374,7 @@ export function ProgramApprovalCard({
 			<div className="approval-actions">
 				<button
 					type="button"
-					disabled={decision.busy || candidate === null || decision.result?.hookUrl !== undefined}
+					disabled={decision.busy || candidate === null}
 					onClick={() =>
 						void decision.run(() => decideProgramApproval(token, proposal.id, "approve"))
 					}
@@ -392,7 +384,7 @@ export function ProgramApprovalCard({
 				<button
 					type="button"
 					className="danger"
-					disabled={decision.busy || decision.result?.hookUrl !== undefined}
+					disabled={decision.busy}
 					onClick={() =>
 						void decision.run(() => decideProgramApproval(token, proposal.id, "reject"))
 					}
@@ -699,7 +691,6 @@ function DecisionResult({
 		busy: boolean;
 		result: AppMailDecisionResponse | null;
 		err: string | null;
-		dismiss(): Promise<void>;
 	};
 }) {
 	return (
@@ -709,14 +700,6 @@ function DecisionResult({
 			{decision.result !== null && decision.result.status !== "form" && (
 				<div className={`approval-result st-${decision.result.status}`}>
 					{decision.result.message}
-					{decision.result.hookUrl !== undefined && (
-						<>
-							<SecretReveal url={decision.result.hookUrl} />
-							<button type="button" onClick={() => void decision.dismiss()}>
-								Done
-							</button>
-						</>
-					)}
 				</div>
 			)}
 		</>

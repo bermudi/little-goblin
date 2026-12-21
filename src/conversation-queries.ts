@@ -364,10 +364,12 @@ export function prepareConversationQueries(db: Database) {
 			parent_conversation_id: string | null;
 			last_event_id: number | null;
 			new_reply: number | null;
+			model: string | null;
+			thinking: string | null;
 		},
 		[]
 	>(
-		`SELECT id, title, created_at, archived_at, pinned_at, project_id, parent_conversation_id,
+		`SELECT id, title, created_at, archived_at, pinned_at, project_id, parent_conversation_id, model, thinking,
 			(SELECT e.id FROM events e WHERE e.conversation_id = conversations.id
 				ORDER BY e.seq DESC LIMIT 1) AS last_event_id,
 			${NEW_REPLY_SEQ_SQL} AS new_reply

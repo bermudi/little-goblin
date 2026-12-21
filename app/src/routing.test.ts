@@ -45,6 +45,18 @@ describe("route conversion", () => {
 		expect(routeFromPath("/app/c/abc/window")).toEqual({ kind: "window", id: "app/abc" });
 	});
 
+	test.each([
+		"/app/c/abc",
+		"/app/c/abc/window",
+		"/app/b/abc",
+		"/app/b/abc/memory",
+		"/app/b/abc/new",
+		"/app/n/abc",
+	])("a trailing slash opens the same page as %s", (path) => {
+		expect(routeFromPath(`${path}/`)).toEqual(routeFromPath(path));
+		expect(routeFromPath(path)).not.toEqual({ kind: "home", composing: false });
+	});
+
 	test("bot memory tab survives a direct URL and reload path", () => {
 		expect(routeFromPath("/app/b/abc/memory")).toEqual({ kind: "bot", id: "abc", tab: "memory" });
 		expect(pathOfRoute(routeFromPath("/app/b/abc/memory"))).toBe("/app/b/abc/memory");

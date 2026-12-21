@@ -18,7 +18,7 @@ import {
 	saveOperatorConfig,
 	telegramDoor,
 } from "./api.ts";
-import { LoadFailed } from "./opsShared.tsx";
+import { describe, LoadFailed } from "./opsShared.tsx";
 import { PromptReview } from "./PromptReview.tsx";
 import { SettingsAccess } from "./SettingsAccess.tsx";
 import { SettingsAccounts } from "./SettingsAccounts.tsx";
@@ -295,7 +295,7 @@ export function SettingsView({
 							? err.message
 							: err instanceof ApiError
 								? `The settings endpoint answered ${err.status}: ${err.message}`
-								: "Couldn't reach goblin — check the tailnet.",
+								: describe(err),
 					);
 			},
 		);

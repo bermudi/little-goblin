@@ -17,9 +17,10 @@ import type {
 	OperatorProgramRun,
 	OperatorProgramRunOutcome,
 } from "../../src/http/operator-wire.ts";
-import { ApprovalsPanel, SecretReveal, useApprovals } from "./Approvals.tsx";
+import { ApprovalsPanel, useApprovals } from "./Approvals.tsx";
 import { deleteProgram, programHook, toggleProgram, updateProgram } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
+import { revealHookUrl } from "./hookReveals.tsx";
 import { describe, KV, LoadFailed, ts, tzAbbrev } from "./opsShared.tsx";
 import { pathOfRoute } from "./routing.ts";
 import { useLive } from "./useLive.tsx";
@@ -347,6 +348,7 @@ function ProgramDetail({
 		try {
 			const out = await action();
 			setResult(out);
+			if (out.hookUrl !== undefined) revealHookUrl({ url: out.hookUrl, name: program.name, programId: program.id });
 			if (out.status === "deleted") onBack();
 			if (out.status !== "error") onChanged();
 		} catch (e) {
@@ -533,7 +535,6 @@ function ProgramDetail({
 			{result !== null && (
 				<div className={`approval-result st-${result.status}`}>
 					{result.message}
-					{result.hookUrl !== undefined && <SecretReveal url={result.hookUrl} />}
 				</div>
 			)}
 			{confirm.view}

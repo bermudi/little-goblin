@@ -370,6 +370,40 @@ describe("ContextGauge", () => {
 		expect(active).toBe(btn);
 	});
 
+	test("figures that could not be refreshed say so and can be read again", async () => {
+		let calls = 0;
+		globalThis.fetch = mockFetch(() => {
+			calls++;
+			return Promise.resolve(
+				calls === 2
+					? new Response(JSON.stringify({ error: "store is busy" }), { status: 500 })
+					: json(view({ input: 5000, limit: 10000, pct: 50, turns: 3 })),
+			);
+		});
+
+		root = createRoot(container);
+		const render = (busy: boolean) =>
+			act(async () => {
+				root?.render(<ContextGauge token={null} conversationId="app/aaa" busy={busy} />);
+			});
+		await render(false);
+		await render(true);
+		await render(false);
+		const btn = container.querySelector(".ctx-btn") as HTMLButtonElement;
+		expect(btn.title).toContain("may be out of date");
+
+		await act(async () => {
+			btn.click();
+		});
+		expect(container.textContent).toContain("Couldn't refresh these figures");
+		const retry = [...container.querySelectorAll("button")].find((b) => b.textContent === "Try again");
+		await act(async () => {
+			retry?.click();
+		});
+		expect(btn.title).not.toContain("may be out of date");
+		expect(container.textContent).not.toContain("Couldn't refresh these figures");
+	});
+
 	test("a failed read retries on click; the server's reason rides the tooltip", async () => {
 		const ctxA = view({ input: 5000, limit: 10000, pct: 50, turns: 3 });
 		let calls = 0;

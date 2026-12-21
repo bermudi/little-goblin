@@ -228,6 +228,7 @@ export function ContextGauge({
 	// the label carries it on wide screens, the reddened ring on narrow.
 	// The click becomes the retry, with the reason on the tooltip.
 	const failedRead = failed && ctx === null;
+	const oldFigures = failed && ctx !== null;
 	// The window itemization — a stacked strip plus receipt rows. The
 	// tool-share row is a subset of history, so it stays out of the
 	// strip's widths.
@@ -247,7 +248,7 @@ export function ContextGauge({
 							? `Context window: ${busyLabel}`
 							: ctx === null
 								? "Context window usage"
-								: `Context window: ${contextLabel(shown)} — ${ctx.model}`
+								: `Context window: ${contextLabel(shown)} — ${ctx.model}${oldFigures ? " — couldn't refresh, may be out of date" : ""}`
 				}
 				aria-expanded={open && ctx !== null}
 				title={
@@ -257,7 +258,7 @@ export function ContextGauge({
 							? `Context window: ${busyLabel} — turn in flight`
 							: ctx === null
 								? "Context window usage"
-								: `Context window: ${contextLabel(shown)} — ${ctx.model}`
+								: `Context window: ${contextLabel(shown)} — ${ctx.model}${oldFigures ? " — couldn't refresh, may be out of date" : ""}`
 				}
 				onClick={() => {
 					if (failedRead) {
@@ -294,6 +295,14 @@ export function ContextGauge({
 								: `${contextCount(shown.input)}/${contextCount(shown.limit)}`}
 						</span>
 					</div>
+					{oldFigures && (
+						<p className="error" role="alert">
+							Couldn't refresh these figures, so they may be out of date.{" "}
+							<button type="button" className="ctx-act" onClick={read}>
+								Try again
+							</button>
+						</p>
+					)}
 					<div className="ctx-hero">
 						{shown.limit === null
 							? shown.input === null

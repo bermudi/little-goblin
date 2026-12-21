@@ -45,8 +45,8 @@
 :root {
 	--app-bg: #0d0d0d;
 	--app-fg: #e8e8ea;
-	--app-fg-muted: color-mix(in oklab, var(--app-fg) 62%, var(--app-bg));
-	--app-fg-subtle: color-mix(in oklab, var(--app-fg) 55%, var(--app-bg));
+	--app-fg-muted: color-mix(in oklab, var(--app-fg) 76%, var(--app-bg));
+	--app-fg-subtle: color-mix(in oklab, var(--app-fg) 70%, var(--app-bg));
 	/* Decorative hairline for cards and separators. */
 	--app-border: color-mix(in oklab, var(--app-fg) 10%, transparent);
 	/* Controls (fields, selects, buttons) must read at rest in both themes.
@@ -74,8 +74,8 @@
 	--app-gray-950: color-mix(in oklab, var(--app-bg) 10%, var(--app-fg));
 
 	/* Links and filenames-in-prose only. */
-	--app-accent: #a78bfa;
-	--app-danger: #f87171;
+	--app-accent: #a98dfc;
+	--app-danger: #fc7474;
 	--app-success: #4ade80;
 	--app-warning: #facc15;
 
@@ -94,11 +94,11 @@
 	:root {
 		--app-bg: #ffffff;
 		--app-fg: #1f1f23;
-		--app-accent: #6d28d9;
-		--app-danger: #dc2626;
-		--app-success: #15803d;
-		--app-warning: #b45309;
-		--app-fg-subtle: color-mix(in oklab, var(--app-fg) 58%, var(--app-bg));
+		--app-accent: #6a27d2;
+		--app-danger: #a71d1d;
+		--app-success: #10632f;
+		--app-warning: #8b4007;
+		--app-fg-subtle: color-mix(in oklab, var(--app-fg) 72%, var(--app-bg));
 		color-scheme: light;
 	}
 }

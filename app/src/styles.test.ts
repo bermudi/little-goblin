@@ -159,3 +159,123 @@ describe("system notices", () => {
 		expect(event).toMatch(/color:\s*var\(--app-fg-muted\)/);
 	});
 });
+
+// Small-text contrast guard: every text token must read at 4.5:1 on every
+// surface it sits on, in both themes. The tokens are resolved from the
+// stylesheet itself (hex, var(), color-mix in oklab), so a changed shade
+// is measured, not assumed.
+describe("text contrast tokens", () => {
+	type Rgba = { rgb: [number, number, number]; a: number };
+	const lin = (c: number): number => {
+		const x = c / 255;
+		return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+	};
+	const unlin = (x: number): number => {
+		const c = Math.max(0, Math.min(1, x));
+		return 255 * (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055);
+	};
+	const toLab = ([r, g, b]: [number, number, number]): [number, number, number] => {
+		const [lr, lg, lb] = [lin(r), lin(g), lin(b)];
+		const l = Math.cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb);
+		const m = Math.cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb);
+		const s = Math.cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb);
+		return [
+			0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+			1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+			0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+		];
+	};
+	const fromLab = ([L, a, b]: [number, number, number]): [number, number, number] => {
+		const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+		const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+		const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+		return [
+			unlin(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
+			unlin(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
+			unlin(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s),
+		];
+	};
+	const luminance = ([r, g, b]: [number, number, number]): number =>
+		0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+	const contrast = (a: [number, number, number], b: [number, number, number]): number => {
+		const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+		return ((hi ?? 0) + 0.05) / ((lo ?? 0) + 0.05);
+	};
+
+	const block = (source: string): Map<string, string> => {
+		const tokens = new Map<string, string>();
+		for (const [, name, value] of source.matchAll(/(--app-[a-z0-9-]+):\s*([^;]+);/g)) {
+			if (name !== undefined && value !== undefined) tokens.set(name, value.trim());
+		}
+		return tokens;
+	};
+	const base = block(/(?:^|\n):root \{([^}]*)\}/.exec(css)?.[1] ?? "");
+	const light = new Map([
+		...base,
+		...block(/prefers-color-scheme: light\) \{\s*:root \{([^}]*)\}/.exec(css)?.[1] ?? ""),
+	]);
+
+	const split = (args: string): string[] => {
+		const parts: string[] = [];
+		let depth = 0;
+		let from = 0;
+		for (let i = 0; i < args.length; i++) {
+			if (args[i] === "(") depth++;
+			else if (args[i] === ")") depth--;
+			else if (args[i] === "," && depth === 0) {
+				parts.push(args.slice(from, i).trim());
+				from = i + 1;
+			}
+		}
+		parts.push(args.slice(from).trim());
+		return parts;
+	};
+	const resolve = (tokens: Map<string, string>, expr: string): Rgba => {
+		const hex = /^#([0-9a-f]{6})$/i.exec(expr);
+		if (hex?.[1] !== undefined) {
+			const n = Number.parseInt(hex[1], 16);
+			return { rgb: [(n >> 16) & 255, (n >> 8) & 255, n & 255], a: 1 };
+		}
+		if (expr === "transparent") return { rgb: [0, 0, 0], a: 0 };
+		const ref = /^var\((--app-[a-z0-9-]+)\)$/.exec(expr);
+		if (ref?.[1] !== undefined) return resolve(tokens, tokens.get(ref[1]) ?? "");
+		const mixed = /^color-mix\(in oklab,(.*)\)$/s.exec(expr);
+		if (mixed?.[1] === undefined) throw new Error(`cannot resolve ${expr}`);
+		const [first, second] = split(mixed[1]);
+		const [one, pct] = /^(.*)\s+(\d+)%$/s.exec(first ?? "")?.slice(1) ?? [];
+		const p = Number(pct) / 100;
+		const a = resolve(tokens, one ?? "");
+		const b = resolve(tokens, second ?? "");
+		const alpha = p * a.a + (1 - p) * b.a;
+		const [la, lb] = [toLab(a.rgb), toLab(b.rgb)];
+		const lab = la.map((x, i) => (p * a.a * x + (1 - p) * b.a * (lb[i] ?? 0)) / alpha);
+		return { rgb: fromLab(lab as [number, number, number]), a: alpha };
+	};
+	const flatten = (top: Rgba, under: [number, number, number]): [number, number, number] =>
+		top.rgb.map((c, i) => top.a * c + (1 - top.a) * (under[i] ?? 0)) as [number, number, number];
+
+	const texts = ["fg", "fg-muted", "fg-subtle", "accent", "danger", "success", "warning"];
+	const surfaces = ["bg", "gray-50", "gray-100", "gray-200", "control-bg"];
+
+	test.each([
+		["dark", base],
+		["light", light],
+	] as const)("%s: every text token reads at 4.5:1 on every raised surface and its hover and pressed states", (_name, tokens) => {
+		const token = (name: string) => resolve(tokens, `var(--app-${name})`);
+		const levels = surfaces.map((name) => [name, flatten(token(name), token("bg").rgb)] as const);
+		const states = ["bg", "gray-200"].flatMap((name) => {
+			const under = flatten(token(name), token("bg").rgb);
+			return (["hover", "active"] as const).map(
+				(state) => [`${state} on ${name}`, flatten(token(state), under)] as const,
+			);
+		});
+		const low: string[] = [];
+		for (const text of texts) {
+			for (const [surface, rgb] of [...levels, ...states]) {
+				const ratio = contrast(flatten(token(text), rgb), rgb);
+				if (ratio < 4.5) low.push(`${text} on ${surface}: ${ratio.toFixed(2)}`);
+			}
+		}
+		expect(low).toEqual([]);
+	});
+});

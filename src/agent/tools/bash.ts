@@ -25,6 +25,7 @@ export interface SkillWrites {
 	dirs: string[];
 	conversation: string;
 	record(skill: string): void;
+	wroteByCall?(skill: string): void;
 }
 
 type Fingerprint = string;
@@ -50,7 +51,7 @@ async function skillSnapshot(dirs: string[]): Promise<Map<string, Fingerprint>> 
 				if (isMissing(err)) continue;
 				throw err;
 			}
-			const files: [string, number, number][] = [];
+			const files: [string, number, number, number][] = [];
 			const walk = async (path: string): Promise<boolean> => {
 				let entries: string[];
 				try {
@@ -71,7 +72,7 @@ async function skillSnapshot(dirs: string[]): Promise<Map<string, Fingerprint>> 
 					if (stat.isSymbolicLink()) continue;
 					const rel = relative(root, abs).split(sep).join("/");
 					if (stat.isDirectory()) await walk(abs);
-					else if (stat.isFile()) files.push([rel, stat.size, stat.mtimeMs]);
+					else if (stat.isFile()) files.push([rel, stat.size, stat.mtimeMs, stat.ctimeMs]);
 				}
 				return true;
 			};
@@ -83,18 +84,25 @@ async function skillSnapshot(dirs: string[]): Promise<Map<string, Fingerprint>> 
 	return snapshot;
 }
 
+function namesSkill(command: string, skill: string): boolean {
+	return command.split(/[^a-z0-9-]+/i).includes(skill);
+}
+
 function recordSkillWrites(
 	before: Map<string, Fingerprint>,
 	after: Map<string, Fingerprint>,
 	writes: SkillWrites,
 	toolCallId: string,
+	command: string,
 ): void {
 	const names = new Set<string>();
 	for (const [key, fingerprint] of after) {
 		const previous = before.get(key);
 		if (previous === fingerprint) continue;
+		const name = key.slice(key.indexOf("/") + 1);
+		if (namesSkill(command, name)) writes.wroteByCall?.(name);
 		if (previous === undefined && key.startsWith("0/")) continue;
-		names.add(key.slice(key.indexOf("/") + 1));
+		names.add(name);
 	}
 	for (const name of names) {
 		try {
@@ -205,7 +213,7 @@ export const bashTool = (
 				}
 				if (before !== undefined && hooks.skillWrites !== undefined) {
 					try {
-						recordSkillWrites(before, await skillSnapshot(hooks.skillWrites.dirs), hooks.skillWrites, toolCallId);
+						recordSkillWrites(before, await skillSnapshot(hooks.skillWrites.dirs), hooks.skillWrites, toolCallId, command);
 					} catch (err) {
 						log.error("skill write snapshot or record failed", err, { tool: "bash", toolCallId, phase: "after" });
 					}

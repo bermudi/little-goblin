@@ -644,6 +644,14 @@ test("the rule to save what the operator mentions rides the note tool", () => {
 	expect(buildSystemPrompt(conv, tools).text).not.toContain("something you did not save");
 });
 
+test("an open detail is picked and said, and one question is the most", () => {
+	useHome("goblin-prompt-");
+	mkdirSync(paths.workspace(), { recursive: true });
+	const text = buildSystemPrompt(conv, tools).text;
+	expect(text).toContain("say what you picked");
+	expect(text).toContain("when a wrong pick costs money or reaches other people");
+});
+
 describe("the app fence convention", () => {
 	test("the bullet rides the note tool on app — nowhere else", () => {
 		const home = useHome("goblin-prompt-");

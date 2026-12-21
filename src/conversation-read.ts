@@ -10,6 +10,7 @@ import type {
 	HistoryContextRow,
 	HistoryHit,
 	HistorySearchOptions,
+	HistoryViewer,
 	HistorySlimEntry,
 } from "./conversation-history.ts";
 import type { Row } from "./conversation-queries.ts";
@@ -199,6 +200,7 @@ export interface ConversationReads {
 	// retroactive, unlike the event stamps. channelPrefix is a LIKE
 	// pattern ("app/%").
 	searchHistory(query: string, limit: number, options?: HistorySearchOptions): HistoryHit[];
+	saidBetween(from: Date, before: Date, viewer?: HistoryViewer): HistoryHit[];
 	// Arrival-ordered window around one event. No exclusion check here —
 	// the tool owns exclusion (with its own-conversation exception).
 	eventContext(id: string, seq: number, window: number): HistoryContextRow[];

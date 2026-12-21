@@ -327,6 +327,15 @@ month?".
   recalls nothing from another topic, and without it a compacted excluded
   topic could never get its folded span back. Search and `context` on any
   other id stay refused.
+- **Asking by day (2026-12-21).** "What did we talk about last week?" has no
+  word to search for, so search found nothing. The `days` action lists what
+  the operator said from one local day to another, grouped by day and chat,
+  under the same scope and trust rules as search. It lists the operator's
+  messages only: they name every topic, and replies are long. Left out are
+  messages the machinery wrote (program fires, reminders, notices) and
+  instructions to subagents. It shows the newest 200 and names the day to
+  continue from. A generated summary per day was rejected: it costs a model
+  call for a question nobody may ask.
 - **A question still finds its answer (2026-12-20).** Search first wants
   every word in one message. If no message has them all, it returns messages
   that share the query's rarer words and says the match is partial. Example:

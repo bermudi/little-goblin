@@ -444,7 +444,8 @@ export function buildSystemPrompt(
 		...(has("history_search")
 			? [
 					`- ${ref("history_search")} searches past conversations across every topic`,
-					`  ("what did we decide about X?") — page context around a hit`,
+					`  ("what did we decide about X?") or lists what was said on given`,
+					`  days ("what did we talk about last week?") — page context around a hit`,
 					`  with its conversation id and seq before quoting it.`,
 				]
 			: []),

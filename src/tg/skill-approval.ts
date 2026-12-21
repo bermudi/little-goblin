@@ -7,6 +7,7 @@ import {
 	proposalFingerprint,
 	skillResolutionText,
 } from "../skill-decisions.ts";
+import { NAME_RE } from "../agent/skills.ts";
 import { sleep } from "../timing.ts";
 import { withTimeout } from "./deadline.ts";
 import { matchGroup } from "../match-group.ts";
@@ -39,8 +40,6 @@ export function skillDiscardData(
 		? `skill:discard:${conversationId}:${skill}`
 		: `skill:discard:${conversationId}:${skill}#${fingerprint}`;
 }
-
-const NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 export function parseSkillCallback(data: string): {
 	op: "install" | "discard";

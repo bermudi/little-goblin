@@ -9,9 +9,7 @@
 import { relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import { paths } from "./home-layout.ts";
-import { NAME_RE as SKILL_NAME_RE } from "./agent/skills.ts";
-
-export { SKILL_NAME_RE };
+import { NAME_MAX, NAME_RE as SKILL_NAME_RE } from "./agent/skills.ts";
 
 export const SKILL_PART = "data-skill";
 
@@ -33,13 +31,13 @@ export function isCachedSkillPath(path: string): boolean {
 		// oxlint-disable-next-line typescript/no-non-null-assertion -- segs.length === 3 above bounds index 1
 		SKILL_NAME_RE.test(segs[1]!) &&
 		// oxlint-disable-next-line typescript/no-non-null-assertion -- segs.length === 3 above bounds index 1
-		segs[1]!.length <= 64 &&
+		segs[1]!.length <= NAME_MAX &&
 		segs[2] === "SKILL.md"
 	);
 }
 
 export const skillPartDataSchema = z.union([
-	z.object({ name: z.string().regex(SKILL_NAME_RE).max(64), inline: z.literal(true).optional() }),
+	z.object({ name: z.string().regex(SKILL_NAME_RE).max(NAME_MAX), inline: z.literal(true).optional() }),
 	z.object({
 		url: z.string().url().startsWith("https://"),
 		path: z.string().min(1).refine(isCachedSkillPath),

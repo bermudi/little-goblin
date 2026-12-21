@@ -36,7 +36,7 @@ import { log } from "../log.ts";
 import { ownedReader } from "../dispose.ts";
 import { boundedRun } from "../proc.ts";
 import { durableWriteBytes, durableWriteFile } from "../durable.ts";
-import { NAME_RE as SKILL_NAME_RE, parseSkill, readHead } from "./skills.ts";
+import { NAME_MAX, NAME_RE as SKILL_NAME_RE, parseSkill, readHead } from "./skills.ts";
 import type { CachedSkillDescriptor } from "../skill-part.ts";
 import { paths } from "../home-layout.ts";
 import { matchGroup } from "../match-group.ts";
@@ -333,7 +333,7 @@ export function stampVerdict(
 }
 
 const descriptorSchema = z.object({
-	name: z.string().regex(SKILL_NAME_RE).max(64),
+	name: z.string().regex(SKILL_NAME_RE).max(NAME_MAX),
 	description: z.string(),
 	sourceUrl: z.string(),
 	fetchedAt: z.string(),

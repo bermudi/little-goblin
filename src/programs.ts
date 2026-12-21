@@ -16,10 +16,10 @@ import type { CronExpression} from "cron-parser";
 import { CronExpressionParser } from "cron-parser";
 import { z } from "zod";
 import { log } from "./log.ts";
-import { openProgramProposals } from './program-proposals.ts';
+import { openProgramProposals, proposalTarget } from './program-proposals.ts';
 import type { ProgramDraft, ProgramPatchRequest, ProgramProposals, ProposalCore } from './program-proposals.ts';
 import { SQLITE_BUSY_TIMEOUT_MS } from "./sqlite.ts";
-import { telegramAddressOf, telegramTarget, validTarget } from './targets.ts';
+import { telegramAddressOf, validTarget } from './targets.ts';
 import type { ConversationTarget } from './targets.ts';
 import { errorMessage, isObject } from "./narrow.ts";
 
@@ -69,10 +69,6 @@ export class ProgramRuleError extends Error {
 export type ProgramAddress =
 	| { target: ConversationTarget }
 	| { chatId: number; threadId: number | null };
-
-export function programAddressTarget(address: ProgramAddress): ConversationTarget {
-	return "target" in address ? address.target : telegramTarget(address.chatId, address.threadId);
-}
 
 export interface CreateProgram {
 	name: string;
@@ -627,7 +623,7 @@ export function openPrograms(dbPath: string): ProgramsStore {
 		) {
 			requireTrigger(cron, hookHash, mailFilter);
 			validateLateness(cron, maxLatenessMinutes);
-			const destination = programAddressTarget(address);
+			const destination = proposalTarget(address);
 			if (!validTarget(destination)) {
 				throw new ProgramRuleError(`invalid program destination "${destination}"`);
 			}

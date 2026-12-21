@@ -63,7 +63,14 @@ function releaseFixtureRootIfEmpty(): void {
 }
 
 afterEach(() => {
-	for (const d of trackedDirs.splice(0)) rmSync(d, { recursive: true, force: true });
+	let failure: unknown;
+	for (const d of trackedDirs.splice(0)) {
+		try {
+			rmSync(d, { recursive: true, force: true });
+		} catch (err) {
+			failure ??= err;
+		}
+	}
 	releaseFixtureRootIfEmpty();
 	if (homeSaved) {
 		if (savedHome === undefined) delete process.env.GOBLIN_HOME;
@@ -71,10 +78,11 @@ afterEach(() => {
 		savedHome = undefined;
 		homeSaved = false;
 	}
+	if (failure !== undefined) throw failure;
 });
 
 /** Fixture dirs older than this are assumed abandoned and swept. */
-export const STALE_MS = 60 * 60 * 1000;
+const STALE_MS = 60 * 60 * 1000;
 
 export function policyForTestTools(names: readonly string[]): (name: string) => ToolPolicy {
 	const testTools = new Set(names);

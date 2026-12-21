@@ -126,13 +126,13 @@ for (const file of files) {
 flags.sort((a, b) => b.span - a.span);
 
 if (failures.length > 0) {
-	console.log("parse failures:");
-	for (const f of failures) console.log(`  ${f}`);
-	console.log("");
+	process.stdout.write("parse failures:\n");
+	for (const f of failures) process.stdout.write(`  ${f}\n`);
+	process.stdout.write("\n");
 }
 if (flags.length === 0) {
-	console.log(`no functions over ${BOUND} lines in ${files.length} files`);
+	process.stdout.write(`no functions over ${BOUND} lines in ${files.length} files\n`);
 } else {
-	console.log(`${flags.length} function(s) over ${BOUND} lines:`);
-	for (const f of flags) console.log(`  ${f.file}:${f.line} ${f.name} — ${f.span} lines`);
+	process.stdout.write(`${flags.length} function(s) over ${BOUND} lines:\n`);
+	for (const f of flags) process.stdout.write(`  ${f.file}:${f.line} ${f.name} — ${f.span} lines\n`);
 }

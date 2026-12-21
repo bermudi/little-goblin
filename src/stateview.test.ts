@@ -278,6 +278,20 @@ describe("listSkills", () => {
 		}
 	});
 
+	test("a skill too big to list is not diffed against a partial tree", () => {
+		const skills = join(home, "skills");
+		const proposed = join(home, "skills-proposed");
+		writeRel("skills-proposed/big/SKILL.md", "---\ndescription: big\n---\nnew");
+		writeRel("skills/big/SKILL.md", "---\ndescription: big\n---\nold");
+		for (let i = 0; i < 205; i++) writeRel(`skills/big/refs/f${String(i).padStart(3, "0")}.md`, "x");
+		writeRel("skills-proposed/small/SKILL.md", "---\ndescription: small\n---\nnew");
+		const res = listSkills(skills, proposed);
+		const big = res.proposed.find((p) => p.name === "big");
+		expect(big?.diff).toBeNull();
+		expect(big?.unreadable).toContain("can't be compared in full");
+		expect(res.proposed.find((p) => p.name === "small")?.diff?.kind).toBe("new");
+	});
+
 	test("an unreadable proposal logs once per problem, not per read", () => {
 		const skills = join(home, "skills");
 		const proposed = join(home, "skills-proposed");

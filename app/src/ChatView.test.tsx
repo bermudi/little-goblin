@@ -2168,6 +2168,23 @@ describe("ChatView reload window (issue #79)", () => {
       expect(dom.container.querySelector('button[aria-label="Stop"]')).toBeNull();
     });
 
+    test("waking offline recovers the complete reply on the first idle state", async () => {
+      const server = await mountLiveReply();
+      await dropAll(server);
+      const before = server.eventRequests;
+      await act(async () => {
+        dom.win.document.dispatchEvent(new dom.win.Event("visibilitychange"));
+      });
+      expect(server.eventRequests).toBeGreaterThan(before);
+      server.live = false;
+      server.stored = [userMsg("u1", "hello"), assistantMsg("a1", "alpha omega")];
+      server.up = true;
+      await act(async () => window.dispatchEvent(new window.Event("online")));
+      await waitUntil(() => replyText().includes("omega"));
+      expect(count("alpha")).toBe(1);
+      expect(note()).toBeNull();
+    });
+
     test("losing only the reply reader attaches it again", async () => {
       const server = await mountLiveReply();
       server.replay = replyChunks("alpha ", "gamma ");

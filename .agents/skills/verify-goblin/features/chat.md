@@ -87,7 +87,7 @@ and destroy its sockets to cut the connection.
 Send `[slow]` and cut after about 4 seconds. No error shows; after 3 more
 seconds "Reconnecting. This chat may be behind." shows above the composer.
 Restore while the reply still runs: each word shows once. Do it again and
-restore after the turn ended (16 seconds): within about 3 seconds the full
+wake the page while still offline with `document.dispatchEvent(new Event("visibilitychange"))`, then restore after the turn ended (16 seconds): within about 3 seconds the full
 reply shows, the timer and the line are gone, and no error is left.
 
 ## Gotchas

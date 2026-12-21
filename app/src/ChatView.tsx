@@ -808,7 +808,7 @@ function Chat({
     const controller = new AbortController();
     eventsScope.current = controller;
     let retry = EVENTS_RETRY_MS;
-    let firstState = true;
+    let firstState = resumed === 0;
     let connected = false;
     let attempt = new AbortController();
     let wake = () => {};
@@ -928,7 +928,10 @@ function Chat({
           ...(event.live ? { elapsedMs: event.elapsedMs } : {}),
           messages: displayed,
         });
-        if (!firstState) refreshTranscript();
+        if (!firstState) {
+          refreshTranscript();
+          refreshPending();
+        }
         if (event.live && !activeReader) resumeFromEvents();
       } else if (event.type === "turn-start") {
         turnStore.dispatch({

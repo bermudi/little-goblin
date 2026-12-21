@@ -35,8 +35,10 @@ not a native tool. MCP stays out, with its return conditions on record
   blocked or failed. When all of them failed, it is an error. A blocked
   search is a failure, never zero matches: DuckDuckGo answers a bot
   check with HTTP 202 or a challenge page. Its real empty page carries a
-  `no-results` block (seen live 2026-12-21); a page with neither links nor
-  that block is an error, not zero matches. Borrowed from hermes' `search_with_failover`; not its
+  `no-results__message` block (seen live 2026-12-21); a page with neither links nor
+  that block is an error, not zero matches. A failure is told in our own
+  words (`HTTP 402`, "the service refused the search"); what the service
+  wrote goes to the log, because the note sits outside the fence. Borrowed from hermes' `search_with_failover`; not its
   round-robin ring, seeded cursor, or fleet-spreading — no vendor the
   operator didn't write, and deterministic config order for one operator.
   No health checks, no cooldowns, no pinning: try-next-on-error is the

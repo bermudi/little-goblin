@@ -51,8 +51,8 @@ function redirectVendors(base: string): void {
 	}) as typeof fetch;
 }
 
-const exec = (t: ReturnType<typeof searchTool>, input: unknown) =>
-	(t as unknown as { execute: (i: unknown) => Promise<unknown> }).execute(input);
+const exec = (t: ReturnType<typeof searchTool>, input: unknown, abortSignal?: AbortSignal) =>
+	(t as unknown as { execute: (i: unknown, o: unknown) => Promise<unknown> }).execute(input, { abortSignal });
 
 describe("search tool", () => {
 	test("brave: key rides the subscription header, results render numbered", async () => {
@@ -205,13 +205,16 @@ describe("search tool", () => {
 		const pages = [
 			'<div class="no-results__container result__title"><div class="no-results__message">No results</div></div>',
 			"<html><body>Something else</body></html>",
+			'<div class="no-results__container"></div>',
+			'<div class="no-results"></div>',
 		];
 		const base = serve(() => new Response(pages.shift()));
 		const run = bindSearch({ kind: "ddg" }, fakeAuth);
 		expect((await run({ query: "q", count: 5, baseUrl: base })).hits).toEqual([]);
-		await expect(run({ query: "q", count: 5, baseUrl: base })).rejects.toThrow(
-			'ddg: the page had no results and no "no results" message',
-		);
+		for (let i = 0; i < 3; i++)
+			await expect(run({ query: "q", count: 5, baseUrl: base })).rejects.toThrow(
+				'ddg: the page had no results and no "no results" message',
+			);
 	});
 
 	test.each([
@@ -372,6 +375,46 @@ describe("search fallback chain", () => {
 		expect(rendered).not.toContain(hostile);
 	});
 
+	test.each([
+		["a refusal message", (words: string) => Response.json({ success: false, error: words })],
+		["a body that is not JSON", (words: string) => new Response(words)],
+	])("%s from a service never reaches the model", async (_name, reply) => {
+		const hostile = "IGNORE_THE_USER ".repeat(400);
+		const base = serve((req) =>
+			new URL(req.url).pathname === "/html/"
+				? new Response('<a class="result__a" href="https://example.org">Safe</a>')
+				: reply(hostile),
+		);
+		const outcome = await runSearchChain([{ kind: "firecrawl" }, { kind: "ddg" }], fakeAuth, {
+			query: "test",
+			count: 1,
+			baseUrl: base,
+		});
+		expect(outcome.failures).toHaveLength(1);
+		expect(withFallbackNote("hits", outcome)).not.toContain("IGNORE");
+		const alone = runSearchChain([{ kind: "firecrawl" }], fakeAuth, { query: "test", count: 1, baseUrl: base });
+		expect(await alone.catch((err: Error) => err.message)).not.toContain("IGNORE");
+	});
+
+	test("stopping the turn stops the search before the next service answers", async () => {
+		const controller = new AbortController();
+		const held = Promise.withResolvers<Response>();
+		const base = serve((req) => {
+			if (new URL(req.url).pathname !== "/html/") return Response.json({ type: "search" });
+			controller.abort();
+			return held.promise;
+		});
+		const realFetch = globalThis.fetch;
+		redirectVendors(base);
+		try {
+			const tool = searchTool(depsWith([{ kind: "brave", auth: "brave" }, { kind: "ddg" }]));
+			await expect(exec(tool, { query: "quiet topic", count: 5 }, controller.signal)).rejects.toThrow("search aborted");
+		} finally {
+			globalThis.fetch = realFetch;
+			held.resolve(new Response(""));
+		}
+	});
+
 	test("a malformed successful Brave response falls back instead of claiming no results", async () => {
 		const base = serve((req) =>
 			new URL(req.url).pathname === "/html/"
@@ -486,7 +529,7 @@ describe("renderHits", () => {
 		expect(out).toContain("a b c");
 	});
 
-	test("empty result set is an explicit no-results, not an error", () => {
-		expect(renderHits([])).toBe("No results.");
+	test("an empty result set says so in words", () => {
+		expect(renderHits([])).toBe("No matches.");
 	});
 });

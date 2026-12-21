@@ -9,6 +9,10 @@ import { errorMessage, isObject } from "../../narrow.ts";
 
 const TIMEOUT_MS = 15_000;
 const DDG_HTML_CAP = 8 * 1024 * 1024;
+const VENDOR_ERROR_LOGGED = 300;
+const FAILURES_SHOWN = 300;
+
+export const SEARCH_INCOMPLETE = "Part of the search was blocked or failed, so matches may be missing";
 
 function fenceHits(rendered: string): string {
 	return fenceUntrusted(
@@ -161,7 +165,11 @@ const firecrawlSearch: SearchAdapter = async (opts) => {
 		throw new ProviderError("firecrawl", z.prettifyError(body.error));
 	}
 	if (body.data.success === false) {
-		throw new ProviderError("firecrawl", body.data.error ?? "search failed");
+		log.warn("web provider refused the search", {
+			provider: "firecrawl",
+			error: (body.data.error ?? "").slice(0, VENDOR_ERROR_LOGGED),
+		});
+		throw new ProviderError("firecrawl", "the service refused the search");
 	}
 	const rows = body.data.data?.web ?? body.data.search;
 	if (rows === undefined)
@@ -247,7 +255,7 @@ const ddgSearch: SearchAdapter = async (opts) => {
 };
 
 const DDG_CHALLENGE = /<[^>]+(?:\bid="challenge-form"|\bclass="[^"]*\banomaly-modal)/;
-const DDG_NO_MATCHES = /<[^>]+\bclass="[^"]*\bno-results/;
+const DDG_NO_MATCHES = /<[^>]+\bclass="(?:[^"]*\s)?no-results__message[\s"]/;
 
 function ddgBlocked(status: number): ProviderError {
 	return new ProviderError("ddg", `search was blocked by a bot check (HTTP ${status})`, status);
@@ -387,7 +395,7 @@ export async function runSearchChain(
 		}
 	}
 	if (firstEmpty !== undefined) return { hits: [], ...firstEmpty, failures, empty };
-	throw new Error(`search was blocked or failed — ${failures.map((f) => f.error).join("; ")}`);
+	throw new Error(`search was blocked or failed — ${clampChars(failures.map((f) => f.error).join("; "), FAILURES_SHOWN)}`);
 }
 
 export function withFallbackNote(result: string, outcome: ChainOutcome): string {
@@ -396,14 +404,14 @@ export function withFallbackNote(result: string, outcome: ChainOutcome): string 
 		...outcome.empty.map((kind) => `${kind}: no matches`),
 	].join("; ");
 	if (why === "") return result;
-	return `${result}\n\n(via ${outcome.servedBy} — ${clampChars(why, 300)})`;
+	return `${result}\n\n(via ${outcome.servedBy} — ${clampChars(why, FAILURES_SHOWN)})`;
 }
 
 export function renderNoMatches(outcome: ChainOutcome): string {
 	const searched = `No matches. ${outcome.empty.join(", ")} searched and found nothing.`;
 	if (outcome.failures.length === 0) return searched;
 	const why = outcome.failures.map((f) => f.error).join("; ");
-	return `${searched}\nPart of the search was blocked or failed, so matches may be missing — ${clampChars(why, 300)}`;
+	return `${searched}\n${SEARCH_INCOMPLETE} — ${clampChars(why, FAILURES_SHOWN)}`;
 }
 
 export const searchTool = (deps: WebToolDeps) =>
@@ -414,7 +422,7 @@ export const searchTool = (deps: WebToolDeps) =>
 			query: z.string().min(1).max(400),
 			count: z.number().int().min(1).max(10).default(5),
 		}),
-		execute: async (input) => {
+		execute: async (input, options) => {
 			const entries = deps.configRef.current.search;
 			if (!entries) {
 				return {
@@ -423,10 +431,12 @@ export const searchTool = (deps: WebToolDeps) =>
 				};
 			}
 			const started = Date.now();
-			const outcome = await runSearchChain(entries, deps.auth, {
-				query: input.query,
-				count: input.count,
-			});
+			const outcome = await runSearchChain(
+				entries,
+				deps.auth,
+				{ query: input.query, count: input.count },
+				{ signal: options.abortSignal },
+			);
 			log.info("web search", {
 				provider: outcome.servedBy,
 				query: input.query,

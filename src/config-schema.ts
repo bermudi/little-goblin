@@ -683,9 +683,6 @@ export const configSchema = z
 			.union([imageConfigSchema, z.literal("")])
 			.transform((v) => (v === "" ? undefined : v))
 			.optional(),
-		// One entry or an ordered fallback chain (first is primary). Only
-		// transport/HTTP/auth failures advance the chain — an empty result
-		// set is an answer.
 		search: z
 			.union([searchEntrySchema, z.array(searchEntrySchema).min(1), z.literal("")])
 			.transform((v) => (v === "" ? undefined : Array.isArray(v) ? v : [v]))

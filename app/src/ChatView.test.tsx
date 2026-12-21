@@ -5600,6 +5600,281 @@ describe("ChatView paged history", () => {
   });
 });
 
+describe("ChatView missed rewind", () => {
+  const dom = mountDom();
+  const encoder = new TextEncoder();
+  const sse = (value: unknown) => encoder.encode(`data: ${JSON.stringify(value)}\n\n`);
+  const row = (id: string, text = `text ${id}`): UIMessage => ({
+    id,
+    role: id.startsWith("a") ? "assistant" : "user",
+    parts: [{ type: "text", text }],
+  });
+  const rows = (...ids: string[]) => ids.map((id) => row(id));
+  const tick = (ms = 15) => act(async () => new Promise((resolve) => setTimeout(resolve, ms)));
+  const settle = async (check: () => boolean) => {
+    for (let i = 0; i < 200 && !check(); i++) await tick();
+    expect(check()).toBe(true);
+  };
+  const shown = () =>
+    [...dom.container.querySelectorAll(".msg:not(.pending)")].flatMap(
+      (el) => /text [au]\d+/.exec(el.textContent ?? "")?.[0].slice(5) ?? [],
+    );
+
+  const mount = async (initial: UIMessage[], pageSize = 200) => {
+    const server = {
+      stored: initial,
+      live: false,
+      up: true,
+      stream: null as ReadableStream<Uint8Array> | null,
+      events: null as ReadableStreamDefaultController<Uint8Array> | null,
+      reads: 0,
+      pages: 0,
+      posts: [] as { message?: UIMessage }[],
+      hold: null as Promise<void> | null,
+    };
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url === "/api/app/chat") {
+          server.posts.push(JSON.parse(String(init?.body)) as { message?: UIMessage });
+          return json({ submitted: true }, 202);
+        }
+        if (url.includes("/messages")) {
+          const before = /before=(\d+)/.exec(url)?.[1];
+          if (before === undefined) server.reads++;
+          else server.pages++;
+          const end = Math.min(before === undefined ? Infinity : Number(before), server.stored.length);
+          const start = Math.max(0, end - pageSize);
+          const body = {
+            messages: server.stored.slice(start, end),
+            start,
+            olderCursor: start > 0 ? `${start}:${start}` : null,
+            ratings: [],
+            rateableMessageIds: [],
+            compactions: [],
+          };
+          const { hold } = server;
+          server.hold = null;
+          await hold;
+          return json(body);
+        }
+        if (url.endsWith("/events")) {
+          if (!server.up) throw new TypeError("Failed to fetch");
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start: (controller) => {
+                server.events = controller;
+                controller.enqueue(
+                  sse(server.live ? { type: "state", live: true, elapsedMs: 0 } : { type: "state", live: false }),
+                );
+              },
+            }),
+            { headers: { "content-type": "text/event-stream" } },
+          );
+        }
+        if (url.endsWith("/stream")) {
+          const { stream } = server;
+          server.stream = null;
+          return stream === null
+            ? new Response(null, { status: 204 })
+            : new Response(stream, {
+                headers: { "content-type": "text/event-stream", "x-vercel-ai-ui-message-stream": "v1" },
+              });
+        }
+        return json({ model: "prov/model", thinking: "off", favorites: [], catalog: [], thinkingLevels: ["off"] });
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    dom.root = createRoot(dom.container);
+    await act(async () =>
+      dom.root?.render(
+        <ChatView token={null} conversationId="app/missed-01" title={null} seed={null} onSeeded={() => {}} />,
+      ),
+    );
+    await settle(() => server.reads >= 2 && server.events !== null);
+    await tick();
+    return {
+      server,
+      emit: (event: unknown) => act(async () => server.events!.enqueue(sse(event))),
+      disconnect: async () => {
+        server.up = false;
+        await act(async () => server.events!.close());
+      },
+      reconnect: async () => {
+        const reads = server.reads;
+        server.up = true;
+        await act(async () => dom.win.dispatchEvent(new dom.win.Event("online")));
+        await settle(() => server.reads > reads);
+        await tick();
+      },
+    };
+  };
+  const reply = (id: string) => {
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const stream = new ReadableStream<Uint8Array>({
+      start: (c) => {
+        controller = c;
+        for (const chunk of [
+          { type: "start", messageId: id },
+          { type: "text-start", id: "t" },
+          { type: "text-delta", id: "t", delta: `text ${id}` },
+        ]) c.enqueue(sse(chunk));
+      },
+    });
+    return { stream, drop: () => act(async () => controller.error(new TypeError("network error"))) };
+  };
+  const send = async (text: string) => {
+    const editor = boxView(dom.container.querySelector<HTMLElement>(".composer .message-box"))!;
+    await act(async () => {
+      editor.focus();
+      editor.dispatch(editor.state.tr.insertText(text));
+    });
+    await act(async () => dom.container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.click());
+  };
+
+  test.each([
+    ["a retry with the same question id", ["u1", "a1", "u2", "a3"]],
+    ["an edit of the last question", ["u1", "a1", "u3", "a3"]],
+    ["an edit of the first question", ["u3", "a3"]],
+    ["a retry whose answer has not landed", ["u1", "a1", "u2"]],
+  ])("reconnect drops the exchange replaced by %s", async (_name, after) => {
+    const chat = await mount(rows("u1", "a1", "u2", "a2"));
+    expect(shown()).toEqual(["u1", "a1", "u2", "a2"]);
+    await chat.disconnect();
+    chat.server.stored = rows(...after);
+    await chat.reconnect();
+    expect(shown()).toEqual(after);
+  });
+
+  test("reconnect during a retry shows only the new live answer", async () => {
+    const chat = await mount(rows("u1", "a1"));
+    await chat.disconnect();
+    chat.server.stored = rows("u1");
+    chat.server.live = true;
+    chat.server.stream = reply("a2").stream;
+    await chat.reconnect();
+    await settle(() => shown().includes("a2"));
+    expect(shown()).toEqual(["u1", "a2"]);
+  });
+
+  test.each([true, false])("a partial reply replaced while away goes, retry still live: %p", async (live) => {
+    const chat = await mount(rows("u1"));
+    const partial = reply("a1");
+    chat.server.stream = partial.stream;
+    await chat.emit({ type: "turn-start", elapsedMs: 0 });
+    await settle(() => shown().includes("a1"));
+    await chat.disconnect();
+    await partial.drop();
+    expect(shown()).toEqual(["u1", "a1"]);
+    chat.server.live = live;
+    chat.server.stored = live ? rows("u1") : rows("u1", "a2");
+    if (live) {
+      await tick(1000);
+      chat.server.stream = reply("a2").stream;
+    }
+    await chat.reconnect();
+    await settle(() => shown().includes("a2") && !shown().includes("a1"));
+    expect(shown()).toEqual(["u1", "a2"]);
+  });
+
+  test("a live reply the store has not seen survives reconnect", async () => {
+    const chat = await mount(rows("u1"));
+    chat.server.stream = reply("a1").stream;
+    await chat.emit({ type: "turn-start", elapsedMs: 0 });
+    await settle(() => shown().includes("a1"));
+    await chat.disconnect();
+    chat.server.live = true;
+    await chat.reconnect();
+    expect(shown()).toEqual(["u1", "a1"]);
+  });
+
+  test("a send survives a read taken before it, and goes when a later read lacks it", async () => {
+    const chat = await mount(rows("u1", "a1"));
+    const held = Promise.withResolvers<void>();
+    chat.server.hold = held.promise;
+    await chat.emit({ type: "history" });
+    await send("text u2");
+    await settle(() => chat.server.posts.length === 1);
+    await act(async () => held.resolve());
+    await tick();
+    expect(shown()).toEqual(["u1", "a1", "u2"]);
+    await chat.disconnect();
+    chat.server.stored = rows("u1", "a1", "u3", "a3");
+    await chat.reconnect();
+    expect(shown()).toEqual(["u1", "a1", "u3", "a3"]);
+  });
+
+  test("a slow read cannot restore the replaced exchange over a newer read", async () => {
+    const chat = await mount(rows("u1", "a1"));
+    const held = Promise.withResolvers<void>();
+    chat.server.hold = held.promise;
+    await chat.emit({ type: "history" });
+    await chat.disconnect();
+    chat.server.stored = rows("u1", "a2");
+    await chat.reconnect();
+    expect(shown()).toEqual(["u1", "a2"]);
+    await act(async () => held.resolve());
+    await tick();
+    expect(shown()).toEqual(["u1", "a2"]);
+  });
+
+  const loadOlder = async (chat: Awaited<ReturnType<typeof mount>>) => {
+    const pages = chat.server.pages;
+    await act(async () => dom.container.querySelector<HTMLButtonElement>(".load-older")!.click());
+    await settle(() => chat.server.pages > pages);
+    await tick();
+  };
+
+  test("rows pushed out of the newest page keep their place", async () => {
+    const chat = await mount(rows("u1", "a1", "u2", "a2"), 2);
+    await loadOlder(chat);
+    expect(shown()).toEqual(["u1", "a1", "u2", "a2"]);
+    await chat.disconnect();
+    chat.server.stored = rows("u1", "a1", "u2", "a2", "u3");
+    await chat.reconnect();
+    expect(shown()).toEqual(["u1", "a1", "u2", "a2", "u3"]);
+    chat.server.stored = rows("u1", "a1", "u2", "a4");
+    await chat.disconnect();
+    await chat.reconnect();
+    expect(shown()).toEqual(["u1", "a1", "u2", "a4"]);
+  });
+
+  test("a rewind into a loaded older page drops the rows after the cut", async () => {
+    const chat = await mount(rows("u1", "a1", "u2", "a2", "u3", "a3"), 2);
+    await loadOlder(chat);
+    await loadOlder(chat);
+    expect(shown()).toEqual(["u1", "a1", "u2", "a2", "u3", "a3"]);
+    await chat.disconnect();
+    chat.server.stored = rows("u1", "a1", "u4");
+    await chat.reconnect();
+    expect(shown()).toEqual(["u1", "a1", "u4"]);
+    expect(dom.container.querySelector(".load-older")).toBeNull();
+  });
+
+  test("a gap wider than one page starts over from the newest page", async () => {
+    const chat = await mount(rows("u1", "a1", "u2", "a2"), 2);
+    await loadOlder(chat);
+    await chat.disconnect();
+    chat.server.stored = rows("u1", "a5", "u6", "a6", "u7", "a7");
+    await chat.reconnect();
+    expect(shown()).toEqual(["u7", "a7"]);
+    await loadOlder(chat);
+    await loadOlder(chat);
+    expect(shown()).toEqual(["u1", "a5", "u6", "a6", "u7", "a7"]);
+  });
+
+  test("an older page read across a missed rewind is not joined to stale rows", async () => {
+    const chat = await mount(rows("u1", "a1", "u2", "a2"), 2);
+    await chat.disconnect();
+    chat.server.stored = rows("u3");
+    await loadOlder(chat);
+    await settle(() => shown().includes("u3"));
+    expect(shown()).toEqual(["u3"]);
+  });
+});
+
 describe("contextCount", () => {
   test.each([
     [0, "0"],

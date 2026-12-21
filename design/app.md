@@ -590,6 +590,16 @@ a finished-looking chat whose next send steered a ghost turn (#43).
   preserving #79/#408 merge rules. A dropped event connection reconnects
   with backoff and its state event resynchronizes the reader. Sending never
   owns or replaces that reader.
+- **A missed rewind reconciles from the history window (#1183).** An edit
+  or retry can happen while the event connection is down, and the state
+  event does not replay it. The client remembers which rows the server is
+  known to store, and since which history read. A later read that lacks
+  such a row discards it. A row the server is not known to store, such as
+  a pending send or a live reply, stays after the history. When a turn
+  ends, or a newer reply starts, earlier streamed replies count as stored.
+  Rows above the window stay only while the window's first row sits at the
+  same absolute index in the loaded rows; otherwise the client starts over
+  from the newest page. A read older than the last applied one is ignored.
 - **An idle state settles a send only from a newer connection (#1123).** The
   server emits turn-start before it answers 202, so an idle state from a
   connection opened after the 202 proves the turn ended: the chat stops

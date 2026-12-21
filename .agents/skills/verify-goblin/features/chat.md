@@ -129,6 +129,12 @@ proxy that cuts `/events` just before it forwards the POST to
 `/events` request of a new side chat for 3 seconds. In both cases the reply
 shows and **Stop** goes away soon after the connection returns, with no reload.
 
+To miss a rewind, send two messages through the proxy, then cut its sockets
+and refuse new ones. In a second session, retry or edit the last message.
+Let the proxy connect again: the first session shows each question once, in
+order, with only the new answer. Repeat with `[slow]` in the edit and let the
+proxy connect while the new answer still runs.
+
 ## Gotchas
 
 The fake model takes the rail title from its own reply, so the title starts with `verify-reply:`. Tool calls can be exercised through the markers: `[agent <task>]`, `[delegate <harness> <cwd> <task>]`, `[post <text>]` (see [posts.md](posts.md)) — see [delegation.md](delegation.md).

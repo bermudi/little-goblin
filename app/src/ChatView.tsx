@@ -181,56 +181,67 @@ function askNotifyPermission() {
   void Notification.requestPermission().catch(() => {});
 }
 
-// Union of the view and durable history by message id — the reconcile
-// merge for an idle reconnect. History is the truth for finished
-// messages; the view may additionally hold a live tail the store has
-// not seen yet (a just-sent user message, the assistant mid-stream),
-// and that tail must survive: the store's interleaving stands whole
-// and the tail appends after it — nothing local is ever dropped.
 export function mergeTranscript(
   current: UIMessage[],
   history: UIMessage[],
+  discarded: (id: string) => boolean = () => false,
 ): UIMessage[] {
-  const currentIds = new Set(current.map((m) => m.id));
+  const held = new Map(current.map((m) => [m.id, m]));
   const historyIds = new Set(history.map((m) => m.id));
-  // Everything the view holds is durable — the store's causal order
-  // wins outright, arrivals or not. A steered message sorts before the
-  // reply that folded it in, which the optimistic tail-append gets
-  // backwards.
-  if (current.every((m) => historyIds.has(m.id))) {
-    // Same id AND role — a stopped turn's streamed assistant partial and
-    // its durable system record share an id; the durable role wins so
-    // the local partial is replaced, not kept beside the record. Same
-    // order still takes history's content: a reader dropped mid-reply
-    // (the mid-turn send handoff) leaves a partial the store has
-    // finished (#658); unchanged messages keep their reference.
-    const sameOrder =
-      current.length === history.length &&
-      current.every(
-        // oxlint-disable-next-line typescript/no-non-null-assertion -- sameOrder has already checked current.length === history.length, so i is in bounds
-        (m, i) => m.id === history[i]!.id && m.role === history[i]!.role,
-      );
-    if (!sameOrder) return history;
-    // oxlint-disable-next-line typescript/no-non-null-assertion -- sameOrder above proved the lengths equal and returned otherwise, so i is in bounds
-    const merged = current.map((message, i) =>
-      JSON.stringify(message) === JSON.stringify(history[i])
-        ? message
-        // oxlint-disable-next-line typescript/no-non-null-assertion -- i is in bounds (see the sameOrder length check above)
-        : history[i]!,
-    );
-    return merged.every((message, i) => message === current[i])
-      ? current
-      : merged;
+  const merged = [
+    ...history.map((message) => {
+      const shown = held.get(message.id);
+      return shown !== undefined && JSON.stringify(shown) === JSON.stringify(message)
+        ? shown
+        : message;
+    }),
+    ...current.filter((m) => !historyIds.has(m.id) && !discarded(m.id)),
+  ];
+  return merged.length === current.length && merged.every((m, i) => m === current[i])
+    ? current
+    : merged;
+}
+
+export interface OlderPages {
+  messages: UIMessage[];
+  start: number;
+  cursor: string | null;
+}
+
+export function reconcileHistory(
+  older: OlderPages,
+  current: UIMessage[],
+  history: OlderPages,
+  stored: (id: string) => boolean,
+  discarded: (id: string) => boolean,
+): { older: OlderPages; messages: UIMessage[] } {
+  const loaded = [...older.messages, ...current.filter((m) => stored(m.id))];
+  const above = history.start - older.start;
+  const first = history.messages[0];
+  const intact = above > 0 && first !== undefined && loaded[above]?.id === first.id;
+  if (!intact) {
+    return {
+      older:
+        older.messages.length === 0 &&
+        older.start === history.start &&
+        older.cursor === history.cursor
+          ? older
+          : { messages: [], start: history.start, cursor: history.cursor },
+      messages: mergeTranscript(current, history.messages, discarded),
+    };
   }
-  const arrivals = history.filter((m) => !currentIds.has(m.id));
-  // Nothing new durably — the view stands (a shrunk history is an
-  // anomaly; the live view wins).
-  if (arrivals.length === 0) return current;
-  // The store owns the interleaving of every message it holds — an
-  // answer belongs between its question and the next one, not below
-  // both. The view's contribution is only the messages the store
-  // hasn't seen, appended after it as the tail.
-  return [...history, ...current.filter((m) => !historyIds.has(m.id))];
+  const paged = Math.min(older.messages.length, above);
+  return {
+    older:
+      paged === older.messages.length
+        ? older
+        : { ...older, messages: older.messages.slice(0, paged) },
+    messages: mergeTranscript(
+      current,
+      [...loaded.slice(paged, above), ...history.messages],
+      discarded,
+    ),
+  };
 }
 
 export function rewindTranscript(
@@ -588,32 +599,50 @@ function Chat({
   // ran, after the last message that existed then. Replaced wholesale
   // on every history read; a rewind's deleted marks must not linger.
   const [marks, setMarks] = useState<AppCompactionMark[]>(initialCompactions);
-  // History older than the live window, paged in from the top. It is
-  // durable-only — mergeTranscript never reconciles it, so it stays a
-  // separate prefix rather than riding useChat's array (the merge
-  // would park it after the newest page). `loadedStart` tracks the
-  // absolute index of the oldest loaded entry for mark mapping.
-  const [older, setOlder] = useState<UIMessage[]>([]);
-  const [loadedStart, setLoadedStart] = useState(initialStart);
-  const [olderCursor, setOlderCursor] = useState<string | null>(
-    initialOlderCursor,
-  );
+  const [older, setOlderState] = useState<OlderPages>({
+    messages: [],
+    start: initialStart,
+    cursor: initialOlderCursor,
+  });
+  const olderNow = useRef(older);
+  const setOlder = (next: OlderPages) => {
+    olderNow.current = next;
+    setOlderState(next);
+  };
+  const reads = useRef({ issued: 0, applied: 0 });
+  const [storedAsOf] = useState(() => new Map(initial.map((m) => [m.id, 0])));
+  const markStored = (ids: string[], read = reads.current.issued) => {
+    for (const id of ids) storedAsOf.set(id, Math.max(read, storedAsOf.get(id) ?? 0));
+  };
   const [olderLoading, setOlderLoading] = useState(false);
   const [olderError, setOlderError] = useState<string | null>(null);
   const loadOlder = () => {
-    if (olderCursor === null || olderLoading) return;
+    const from = olderNow.current;
+    if (from.cursor === null || olderLoading) return;
+    const revision = transcriptRevision.current;
+    const read = ++reads.current.issued;
     setOlderLoading(true);
     setOlderError(null);
     anchorScroll.current = scrollRef.current?.scrollHeight ?? null;
-    void getMessages(token, conversationId, olderCursor)
+    void getMessages(token, conversationId, from.cursor)
       .then(
         (r) => {
-          setOlder((current) => {
-            const held = new Set(current.map((m) => m.id));
-            return [...r.messages.filter((m) => !held.has(m.id)), ...current];
+          if (
+            revision !== transcriptRevision.current ||
+            olderNow.current !== from ||
+            r.start + r.messages.length !== from.start
+          ) {
+            anchorScroll.current = null;
+            refreshTranscript();
+            return;
+          }
+          markStored(r.messages.map((m) => m.id), read);
+          setOlder({
+            messages: [...r.messages, ...from.messages],
+            start: r.start,
+            cursor: r.olderCursor,
           });
-          setLoadedStart(r.start);
-          setOlderCursor(r.olderCursor);
+          if (read < reads.current.applied) return;
           setMarks(r.compactions ?? []);
           applyRatingSnapshot(r.ratings, r.rateableMessageIds);
         },
@@ -633,7 +662,7 @@ function Chat({
       el.scrollTop += el.scrollHeight - anchorScroll.current;
       anchorScroll.current = null;
     }
-  }, [older.length]);
+  }, [older.messages.length]);
   // Rewriting a prompt is a rewind: everything from that message onward
   // is dropped on the server before the edited text becomes the next
   // turn. The backup exists only for an edit that fails while the
@@ -765,12 +794,23 @@ function Chat({
   });
   const reloadTranscript = (mode: "merge" | "replace", fallback?: UIMessage[]) => {
     const revision = transcriptRevision.current;
+    const read = ++reads.current.issued;
     void getMessages(token, conversationId).then(
       (r) => {
-        if (revision !== transcriptRevision.current) return;
-        setMessages((current) =>
-          mode === "merge" ? mergeTranscript(current, r.messages) : r.messages,
-        );
+        if (revision !== transcriptRevision.current || read < reads.current.applied) return;
+        reads.current.applied = read;
+        setMessages((current) => {
+          const next = reconcileHistory(
+            olderNow.current,
+            current,
+            { messages: r.messages, start: r.start ?? 0, cursor: r.olderCursor ?? null },
+            (id) => storedAsOf.has(id),
+            (id) => mode === "replace" || (storedAsOf.get(id) ?? read) < read,
+          );
+          setOlder(next.older);
+          return next.messages;
+        });
+        markStored(r.messages.map((m) => m.id), read);
         applyRatingSnapshot(r.ratings, r.rateableMessageIds);
         setMarks(r.compactions ?? []);
       },
@@ -780,6 +820,17 @@ function Chat({
     );
   };
   const refreshTranscript = () => reloadTranscript("merge");
+  const unstoredReplies = (rows: UIMessage[]) =>
+    rows.filter((m) => m.role === "assistant" && !storedAsOf.has(m.id)).map((m) => m.id);
+  const settleEarlierReplies = useEffectEvent(() => {
+    if (status !== "streaming" || messages.at(-1)?.role !== "assistant") return;
+    const earlier = unstoredReplies(messages.slice(0, -1));
+    if (earlier.length === 0) return;
+    markStored(earlier);
+    refreshTranscript();
+  });
+  const newestId = messages.at(-1)?.id;
+  useEffect(() => settleEarlierReplies(), [newestId, status]);
   const [pendingItems, setPendingItems] = useState<AppPendingInput[]>([]);
   const [draftRestore, setDraftRestore] = useState<{
     messages: UIMessage["parts"][];
@@ -893,6 +944,7 @@ function Chat({
           console.warn("conversation events disconnected", err);
         }
         connected = false;
+        firstState = false;
         setEventsUp(false);
         await new Promise<void>((resolve) => {
           wake = resolve;
@@ -968,6 +1020,7 @@ function Chat({
           ...(event.live ? { elapsedMs: event.elapsedMs } : {}),
           messages: displayed,
         });
+        if (!event.live) markStored(unstoredReplies(messages));
         const sendSettled = !event.live && turnStore.get().sends.length < sendsBefore;
         if (!firstState || sendSettled || unconfirmedSend.current) {
           unconfirmedSend.current = false;
@@ -986,6 +1039,7 @@ function Chat({
       } else if (event.type === "turn-end") {
         turnStore.dispatch({ type: "turn-end", messages: displayed });
         follow.endTurn();
+        markStored(unstoredReplies(messages));
         refreshTranscript();
         refreshPending();
         if (live !== null && live.status() !== "live") void live.refresh("conversations");
@@ -1112,6 +1166,8 @@ function Chat({
           current.map((item) => (item.id === optimisticPendingId ? { ...item, id: pendingId } : item)),
         );
         refreshPending();
+      } else if (!("conversationId" in result) || result.conversationId === conversationId) {
+        markStored([optimistic.id]);
       }
       return true;
     } catch (err) {
@@ -1193,12 +1249,7 @@ function Chat({
     onFollowStarted?.();
   }, [followAfter, onFollowStarted]);
 
-  // The rendered transcript: paged-in durable prefix, then the live
-  // window (newest durable page plus any optimistic tail). Fold-mark
-  // indexes are transcript-absolute — subtracting loadedStart maps
-  // them onto displayed; marks deeper than the loaded range hold
-  // until their page arrives.
-  const displayed = useMemo(() => [...older, ...messages], [older, messages]);
+  const displayed = useMemo(() => [...older.messages, ...messages], [older, messages]);
   const lastMessage = displayed.at(-1);
   const recordedFailure = lastMessage?.role === "system" ? unlandedMeta(lastMessage)?.failure : undefined;
   const placedMedia = useMemo(() => placeSentMedia(displayed), [displayed]);
@@ -1224,11 +1275,11 @@ function Chat({
       marks
         .map((mark) => ({
           ...mark,
-          afterIndex: mark.afterIndex - loadedStart,
-          firstKeptIndex: mark.firstKeptIndex - loadedStart,
+          afterIndex: mark.afterIndex - older.start,
+          firstKeptIndex: mark.firstKeptIndex - older.start,
         }))
         .filter((mark) => mark.afterIndex >= -1),
-    [marks, loadedStart],
+    [marks, older.start],
   );
   // Fold marks interleave by display index — the pill sits where the
   // fold ran, after the last message that existed then; afterIndex -1
@@ -1325,7 +1376,10 @@ function Chat({
     setMessages([...messages.slice(0, index), optimistic]);
     transcriptRevision.current++;
     void trackSend(postChat({ message: optimistic, editMessageId: m.id })).then(
-      () => setEditAttempts([]),
+      () => {
+        markStored([optimistic.id]);
+        setEditAttempts([]);
+      },
       (err: unknown) => {
         editBackup.current = null;
         setMessages(messages);
@@ -1409,7 +1463,7 @@ function Chat({
         <div className="transcript" ref={scrollRef}>
           <div className="transcript-inner" ref={contentRef}>
             {displayed.length === 0 && <p className="empty">Say something.</p>}
-            {olderCursor !== null && (
+            {older.cursor !== null && (
               <button
                 type="button"
                 className="load-older"
@@ -1487,7 +1541,7 @@ function Chat({
                           message={m}
                           disabled={busy}
                           onEdit={
-                            i >= older.length ? () => beginEdit(m) : undefined
+                            i >= older.messages.length ? () => beginEdit(m) : undefined
                           }
                         />
                       </>

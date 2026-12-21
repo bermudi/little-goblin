@@ -151,6 +151,25 @@ describe("app push owner", () => {
 		expect(JSON.stringify(calls[0]!.body)).not.toContain("secret reply text");
 	});
 
+	test("a chat notice rings once, without its text, and not for a deleted chat", async () => {
+		const bodies: Record<string, unknown>[] = [];
+		const { store, push } = fixture({
+			send: (_subscription, payload) => {
+				bodies.push(JSON.parse(payload) as Record<string, unknown>);
+				return Promise.resolve(OK);
+			},
+		});
+		const conv = seedReply(store);
+		await push.register(SUBSCRIPTION, null);
+		const notice = { key: "program-run:7", body: "A scheduled job has news for you" };
+		await push.notifyNotice(conv.id, notice);
+		await push.notifyNotice(conv.id, notice);
+		await push.notifyNotice("app/gone", { ...notice, key: "program-run:8" });
+		expect(bodies).toEqual([
+			{ title: "goblin", body: notice.body, url: "/app/c/push-room", tag: notice.key },
+		]);
+	});
+
 	test("a transient send failure stays retryable while a delivered endpoint stays deduped", async () => {
 		const calls: { endpoint: string; tag: unknown }[] = [];
 		let fail = true;

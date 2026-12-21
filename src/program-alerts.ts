@@ -144,9 +144,25 @@ function alertText(row: AlertRow, publicUrl: string | undefined): string {
 	return `${programLabel(row)} ${descriptions[problem]}${prior}${detail === null ? "." : `: ${detail}`}\n\n${next.join(" ")}`;
 }
 
+export interface AlertBell {
+	runId: number;
+	body: string;
+}
+
+function alertBell(row: AlertRow): AlertBell | null {
+	const ownTurnRang = row.conversation_id === null && !["submit_failed", "skipped_late", "interrupted"].includes(row.problem);
+	if (ownTurnRang) return null;
+	const body = row.problem === "message"
+		? "A scheduled job has news for you"
+		: row.problem === "needs_operator"
+			? "A scheduled job needs your help"
+			: "A scheduled job had a problem";
+	return { runId: row.run_id, body };
+}
+
 export function flushProgramAlerts(
 	db: Database,
-	notify: (text: string) => void,
+	notify: (text: string, bell: AlertBell | null) => void,
 	publicUrl?: string,
 ): void {
 	const pending = db.query<{ run_id: number }, []>(
@@ -159,9 +175,9 @@ export function flushProgramAlerts(
 		const parsed = alertSchema.safeParse(row);
 		if (!parsed.success) {
 			log.error("invalid scheduled alert", parsed.error, { runId: id });
-			notify(`Scheduled run #${id} has an unreadable result. Check Programs for details.`);
+			notify(`Scheduled run #${id} has an unreadable result. Check Programs for details.`, { runId: id, body: "A scheduled job had a problem" });
 		} else {
-			notify(alertText(parsed.data, publicUrl));
+			notify(alertText(parsed.data, publicUrl), alertBell(parsed.data));
 		}
 		acknowledge.run(id);
 	});

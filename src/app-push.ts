@@ -104,6 +104,7 @@ export interface AppPush {
 		done: TurnDone,
 		origin?: "foreground" | "background",
 	): Promise<void>;
+	notifyNotice(conversationId: string, notice: { key: string; body: string }): Promise<void>;
 }
 
 function endpointHash(endpoint: string): string {
@@ -255,18 +256,35 @@ export function openAppPush(db: Database, deps: AppPushDeps): AppPush {
 				: done.kind === "completed"
 					? "A background turn finished"
 					: "A background turn failed";
-		const message = { title: "goblin", body, url: `/app/c/${appId}`, tag: key };
-		const opts = { ttl: 3600, fields: { conversation: conv.id, outcome: done.kind } };
-		const prior = inFlight.get(key);
+		await ring(
+			{ title: "goblin", body, url: `/app/c/${appId}`, tag: key },
+			{ ttl: 3600, fields: { conversation: conv.id, outcome: done.kind } },
+		);
+	}
+
+	async function notifyNotice(conversationId: string, notice: { key: string; body: string }): Promise<void> {
+		const appId = appIdOf(conversationId);
+		if (appId === null || deps.store.get(conversationId) === null) return;
+		await ring(
+			{ title: "goblin", body: notice.body, url: `/app/c/${appId}`, tag: notice.key },
+			{ ttl: 3600, fields: { conversation: conversationId, outcome: "notice" } },
+		);
+	}
+
+	async function ring(
+		message: Parameters<typeof ringWeb>[0],
+		opts: { ttl: number; fields: Record<string, string> },
+	): Promise<void> {
+		const prior = inFlight.get(message.tag);
 		if (prior !== undefined) return prior;
 		const task = Promise.all([ringWeb(message, opts), ringAndroid(message, opts)]).then(
 			() => undefined,
 		);
-		inFlight.set(key, task);
+		inFlight.set(message.tag, task);
 		try {
 			await task;
 		} finally {
-			inFlight.delete(key);
+			inFlight.delete(message.tag);
 		}
 	}
 
@@ -404,6 +422,7 @@ export function openAppPush(db: Database, deps: AppPushDeps): AppPush {
 			return removed;
 		},
 		notifyDone,
+		notifyNotice,
 	};
 }
 

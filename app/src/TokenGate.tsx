@@ -6,6 +6,14 @@ import { ApiError, listConversations, saveToken } from "./api.ts";
 // Trust mode (appToken unset) has no credential — App probes
 // unauthenticated first so the gate never shows.
 
+function tokenFailure(err: unknown): string {
+	if (!(err instanceof ApiError)) return "Couldn't check the token. Try again.";
+	if (err.status === 401) return "That token wasn't accepted.";
+	if (err.status === 503) return "The app channel isn't configured on this goblin.";
+	if (err.status === 0) return "Couldn't reach goblin, so the token wasn't checked. Check the connection, then try again.";
+	return `Goblin answered ${err.status}, so the token wasn't checked. Check goblin's log.`;
+}
+
 export function TokenGate({ hint, onToken, onRetry }: { hint: string | null; onToken: (token: string) => void; onRetry: () => void }) {
 	const [draft, setDraft] = useState("");
 	const [error, setError] = useState<string | null>(hint);
@@ -21,11 +29,7 @@ export function TokenGate({ hint, onToken, onRetry }: { hint: string | null; onT
 			saveToken(token);
 			onToken(token);
 		} catch (err) {
-			setError(
-				err instanceof ApiError && err.status === 503
-					? "The app channel isn't configured on this goblin."
-					: "That token wasn't accepted.",
-			);
+			setError(tokenFailure(err));
 		} finally {
 			setBusy(false);
 		}

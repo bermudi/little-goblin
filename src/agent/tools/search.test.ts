@@ -182,6 +182,24 @@ describe("search tool", () => {
 	});
 
 	test.each([
+		["a 202 reply", 202, "<html><body></body></html>"],
+		["the challenge form", 200, '<form id="challenge-form" action="/anomaly.js"></form>'],
+		["the anomaly dialog", 200, '<div class="anomaly-modal__title">Are you a robot?</div>'],
+	])("ddg: %s is a blocked search, not zero matches", async (_name, status, html) => {
+		const base = serve(() => new Response(html, { status }));
+		const run = bindSearch({ kind: "ddg" }, fakeAuth);
+		await expect(run({ query: "q", count: 5, baseUrl: base })).rejects.toThrow(
+			"ddg: search was blocked",
+		);
+	});
+
+	test("ddg: a page without result links or a bot check is zero matches", async () => {
+		const base = serve(() => new Response('<div class="no-results">No results.</div>'));
+		const run = bindSearch({ kind: "ddg" }, fakeAuth);
+		expect((await run({ query: "q", count: 5, baseUrl: base })).hits).toEqual([]);
+	});
+
+	test.each([
 		["type search", { type: "search" }],
 		["a query object", { query: { original: "q" } }],
 	])("brave: a reply with %s and no web key is zero matches", async (_name, body) => {

@@ -205,6 +205,7 @@ const ddgSearch: SearchAdapter = async (opts) => {
 	);
 	const status = res.status;
 	const { tooLarge, text: html } = await readTextCapped(res, DDG_HTML_CAP);
+	if (status === 202) throw ddgBlocked(status);
 	if (tooLarge) {
 		throw new ProviderError("ddg", "html response exceeds the 8 MiB download cap");
 	}
@@ -233,8 +234,15 @@ const ddgSearch: SearchAdapter = async (opts) => {
 			}
 		}
 	}
+	if (hits.length === 0 && DDG_CHALLENGE.test(html)) throw ddgBlocked(status);
 	return { hits, status };
 };
+
+const DDG_CHALLENGE = /<[^>]+(?:\bid="challenge-form"|\bclass="[^"]*\banomaly-modal)/;
+
+function ddgBlocked(status: number): ProviderError {
+	return new ProviderError("ddg", `search was blocked by a bot check (HTTP ${status})`, status);
+}
 
 function searchRows(data: unknown, provider: string, key: string): unknown[] {
 	const parsed = z.object({ [key]: z.array(z.unknown()) }).safeParse(data);

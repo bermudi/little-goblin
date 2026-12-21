@@ -611,6 +611,17 @@ export function openNotes(
 		log.info(`note ${name}`, { note: id, [name]: on });
 	}
 
+	const patch: NoteStore["patch"] = (id, next, source, opts = {}) =>
+		db.transaction(() => {
+			mustGet(id);
+			if (next.pinned !== undefined) applyFlag(id, "pinned_at", "pinned", next.pinned);
+			if (next.title !== undefined || next.body !== undefined) {
+				applyWrite(id, next, source, opts);
+			}
+			if (next.archived !== undefined) applyFlag(id, "archived_at", "archived", next.archived);
+			return mustGet(id);
+		})();
+
 	const create = db.transaction((input: NoteCreate, source: "app" | "agent" = "app"): Note => {
 		const title = input.title.trim();
 		if (title === "") throw new NoteInputError("note title is empty");
@@ -705,17 +716,7 @@ export function openNotes(
 			}));
 		},
 		write,
-		patch(id, next, source, opts = {}) {
-			return db.transaction(() => {
-				mustGet(id);
-				if (next.pinned !== undefined) applyFlag(id, "pinned_at", "pinned", next.pinned);
-				if (next.title !== undefined || next.body !== undefined) {
-					applyWrite(id, next, source, opts);
-				}
-				if (next.archived !== undefined) applyFlag(id, "archived_at", "archived", next.archived);
-				return mustGet(id);
-			})();
-		},
+		patch,
 		append(id, text, source, conversation, message) {
 			const current = mustGet(id);
 			const body = current.body === "" ? text : `${current.body.replace(/\n+$/, "")}\n\n${text}`;
@@ -766,16 +767,8 @@ export function openNotes(
 				return restored;
 			})();
 		},
-		setPinned(id, pinned) {
-			mustGet(id);
-			applyFlag(id, "pinned_at", "pinned", pinned);
-			return mustGet(id);
-		},
-		setArchived(id, archived) {
-			mustGet(id);
-			applyFlag(id, "archived_at", "archived", archived);
-			return mustGet(id);
-		},
+		setPinned: (id, pinned) => patch(id, { pinned }, "app"),
+		setArchived: (id, archived) => patch(id, { archived }, "app"),
 		listVersions(id) {
 			mustGet(id);
 			return qVersionMetas.all(id).map((r) => ({

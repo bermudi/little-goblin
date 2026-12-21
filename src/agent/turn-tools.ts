@@ -425,6 +425,8 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 		// at this turn's start: a malformed type file fails the turn
 		// here, loud, naming the file.
 		let surfaced = tools;
+		const scripting = configRef.current.scripting;
+		let childAllows: readonly string[] | null = null;
 		if (conv.agentType !== null) {
 			if (agents === null) {
 				throw new Error(
@@ -442,6 +444,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 				const tool = tools[name];
 				if (tool !== undefined) picked[name] = tool;
 			}
+			childAllows = allow;
 			surfaced = picked as typeof tools;
 		} else if (agents !== null) {
 			surfaced = withAgent(tools, {
@@ -452,7 +455,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 				// carries — the computer type's desktop tools plus
 				// ask_operator (agent.ts childToolAllowlist).
 				intrinsicTools: agentChildToolNames(desktops !== null),
-			});
+			}, scripting ? ["script"] : []);
 		}
 		// Guest mode: hard toolset exclusion after assembly.
 		const guestFiltered = filterGuests(conv, surfaced);
@@ -460,8 +463,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 			? withGoblinCommands(guestFiltered, conv.id)
 			: guestFiltered;
 		// script composes the filtered set; refiltering keeps it out of the guest persona's allowlist.
-		const scripting = configRef.current.scripting;
-		const mountedTools = scripting
+		const mountedTools = scripting && (childAllows === null || childAllows.includes("script"))
 			? filterGuests(
 					conv,
 					withScript(filtered, {

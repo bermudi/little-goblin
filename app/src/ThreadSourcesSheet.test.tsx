@@ -364,6 +364,26 @@ describe("ThreadSourcesSheet", () => {
 		expect(seen.filter((s) => s.path.startsWith("/api/app/skills/from"))).toHaveLength(1);
 	});
 
+	test("a failed Forget memories shows the server's reason, once, instead of advising a retry", async () => {
+		const reason = "memory failed: Hindsight auth failure (HTTP 401) — retrying won't help; check memory's key, address and log";
+		globalThis.fetch = ((input: RequestInfo | URL) => {
+			const url = new URL(String(input), "https://x");
+			if (url.pathname === "/api/app/skills/from") return Promise.resolve(json(SKILLS));
+			if (url.pathname === "/api/app/memory/documents")
+				return Promise.resolve(json({ items: [DOC], total: 1, limit: 20, offset: 0 }));
+			if (url.pathname === "/api/app/memory/forget-thread")
+				return Promise.resolve(json({ ok: true, forgotten: 0, failed: [{ id: "a", error: reason }, { id: "b", error: reason }], remaining: 2 }));
+			return Promise.resolve(json({ error: "unexpected" }, 500));
+		}) as typeof fetch;
+
+		mount();
+		await flush();
+		await click(btn("Forget memories"));
+		await approveForget();
+		await flush();
+		expect(container.querySelector("p.error")?.textContent).toBe(`Forgot 0; 2 failed: ${reason}`);
+	});
+
 	test("Forget skills posts the conversation and the provenance list re-reads", async () => {
 		const seen: { method: string; path: string; body?: string }[] = [];
 		let forgotten = false;
@@ -460,7 +480,7 @@ describe("ThreadSourcesSheet", () => {
 		await approveForget();
 		await flush();
 		expect(forgot).toBe(true);
-		expect(container.textContent).toContain("Forgot 2; 1 failed — try again for the rest");
+		expect(container.textContent).toContain("Forgot 2; 1 failed: memory for that document is still processing remotely — retry in a minute");
 		// The refused document is still listed after the reload.
 		expect(container.textContent).toContain("Exchange 2");
 	});

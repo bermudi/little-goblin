@@ -677,6 +677,11 @@ bump, abort, or interrupted answer. Running turns keep their captured
 settings, queued successors use the latest, manual compaction resolves at
 its lane job; a model change legitimately makes the next turn's cache cold.
 
+An open composer follows a change made elsewhere (#1115): the live chat
+list carries each chat's stored model and thinking level, and the composer
+re-reads its config when they change. It waits while the operator's own
+change is saving.
+
 **Switch feedback rides the wire, not just the log (ruling 2026-11-13, #529).**
 The config PATCH response adds `appliesFrom: "next-turn"` whenever a turn is
 running on that conversation, and `thinkingClamped: {from, to}` whenever the

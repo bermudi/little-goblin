@@ -55,6 +55,13 @@ export function captureConversationSettings(
 	return { ...conv, ...settings };
 }
 
+function storedSettings(row: { model: string | null; thinking: string | null }): { model?: string; thinking?: string } {
+	return {
+		...(row.model === null ? {} : { model: row.model }),
+		...(row.thinking === null ? {} : { thinking: row.thinking }),
+	};
+}
+
 function configLanded(next: Config): boolean {
 	try {
 		return Bun.deepEquals(loadConfig(), next);
@@ -394,6 +401,7 @@ export function openStore(dbPath: string): ConversationStore {
 		const message = last === null ? null : parseEvent(id, last.seq, last.role, last.data);
 		return {
 			id,
+			...storedSettings(row),
 			title: row.title === null ? null : flatLine(row.title) || null,
 			createdAt: row.created_at,
 			updatedAt: last?.created_at ?? row.created_at,
@@ -702,6 +710,7 @@ export function openStore(dbPath: string): ConversationStore {
 				}
 				out.push({
 					id: r.id,
+					...storedSettings(r),
 					// Titles flatten too; reduced to nothing, they fall through
 					// to the preview.
 					title: r.title === null ? null : flatLine(r.title) || null,

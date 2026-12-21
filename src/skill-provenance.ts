@@ -5,16 +5,17 @@ import type { Database } from 'bun:sqlite';
 import { statSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import { NAME_MAX, NAME_RE } from "./agent/skills.ts";
 
 // The catalog's name rule: 1–64 chars, a-z0-9 and hyphens, no
 // leading/trailing or consecutive hyphen.
 export const skillNameSchema = z
 	.string()
 	.regex(
-		/^[a-z0-9]+(?:-[a-z0-9]+)*$/,
+		NAME_RE,
 		"expected a skill name: 1-64 chars of a-z0-9 and hyphens, no leading/trailing/consecutive hyphen",
 	)
-	.max(64);
+	.max(NAME_MAX);
 
 export const SKILL_KINDS = ["reviewer", "turn"] as const;
 export type SkillSourceKind = (typeof SKILL_KINDS)[number];

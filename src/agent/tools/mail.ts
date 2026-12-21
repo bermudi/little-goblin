@@ -15,6 +15,7 @@ export interface MailDraftInput {
 	subject: string;
 	body: string;
 	replyToId?: string;
+	replaces?: number;
 }
 
 export interface MailToolDeps {
@@ -30,6 +31,7 @@ const sendSchema = z.object({
 	subject: subjectSchema.optional(),
 	body: z.string().min(1).max(200_000),
 	replyToId: z.string().min(1).max(256).optional(),
+	replaces: z.number().int().positive().optional(),
 });
 
 export const mailInputSchema = z
@@ -40,6 +42,7 @@ export const mailInputSchema = z
 		subject: sendSchema.shape.subject,
 		body: sendSchema.shape.body.optional(),
 		replyToId: sendSchema.shape.replyToId,
+		replaces: sendSchema.shape.replaces,
 	})
 	.superRefine((value, ctx) => {
 		const result = sendSchema.safeParse(value);
@@ -52,7 +55,7 @@ export const mailInputSchema = z
 export const mailTool = (deps: MailToolDeps) =>
 	defineTool({
 		description:
-			"Draft a mail for the operator to send. Send never sends directly: it queues a draft the operator approves on the originating approval surface — the result tells you it is awaiting approval, and you wait for the operator instead of announcing a sent mail.",
+			"Draft a mail for the operator to send. Send never sends directly: it queues a draft the operator approves on the originating approval surface — the result tells you it is awaiting approval, and you wait for the operator instead of announcing a sent mail. To change a draft that is still waiting, pass its number in replaces: the old draft is cancelled and the new one waits for approval. Use the exact number from the earlier result; never guess it.",
 		input: mailInputSchema,
 		execute: async (raw) => {
 			const parsed = sendSchema.safeParse(raw);
@@ -71,6 +74,7 @@ export const mailTool = (deps: MailToolDeps) =>
 				subject: input.subject ?? "",
 				body: input.body,
 				...(input.replyToId !== undefined ? { replyToId: input.replyToId } : {}),
+				...(input.replaces !== undefined ? { replaces: input.replaces } : {}),
 			});
 		},
 	});

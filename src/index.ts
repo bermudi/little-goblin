@@ -456,6 +456,7 @@ async function boot() {
 		reader: mailPoller,
 		smtpSender,
 		lanes: mailLanes,
+		appRollDestination: store.appRollDestination,
 	});
 
 	// The shared program grant owner — the durable decision path is one

@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { z } from "zod";
+import { asSchema } from "ai";
+import { mergeFrozenDeclarations, persistableToolSet, toToolSet } from "../../turn/ai-sdk-tools.ts";
 import { mailInputSchema, mailTool, type MailDraftInput, type MailToolDeps } from "./mail.ts";
 
 // The gate's request closure is a passthrough unless a test overrides
@@ -127,3 +129,34 @@ describe("mail tool", () => {
 		expect(called).toBe(false);
 	});
 });
+
+test("replaces reaches the approval owner as a positive whole number", async () => {
+	const drafts: MailDraftInput[] = [];
+	const tool = toolFor(async (input) => {
+		drafts.push(input);
+		return { queued: 8, status: "awaiting operator approval" };
+	});
+	const input = { action: "send", to: ["a@x.com"], body: "hello" };
+	await exec(tool, { ...input, replaces: 7 });
+	await exec(tool, input);
+	expect(drafts.map((draft) => draft.replaces)).toEqual([7, undefined]);
+	for (const replaces of [0, -1, 1.5, "7"]) {
+		expect(await exec(tool, { ...input, replaces })).toMatchObject({ error: expect.stringContaining("replaces") });
+	}
+	expect(drafts).toHaveLength(2);
+});
+
+test("a chat frozen before replaces keeps its declaration bytes", async () => {
+	const live = { mail: toolFor() };
+	const old = { mail: { ...live.mail, description: "Old wording", input: z.object({ action: z.literal("send") }) } };
+	const frozen = await persistableToolSet(old);
+	if (!("json" in frozen)) throw new Error("unpersistable");
+	const merged = mergeFrozenDeclarations(frozen.json, toToolSet(live));
+	expect(await declaration(merged)).toEqual(await declaration(toToolSet(old)));
+});
+
+async function declaration(tools: ReturnType<typeof toToolSet>): Promise<string> {
+	const mail = tools.mail;
+	if (mail === undefined || mail.type === "provider") throw new Error("mail tool missing");
+	return JSON.stringify([mail.description, await asSchema(mail.inputSchema).jsonSchema]);
+}

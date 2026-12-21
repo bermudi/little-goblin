@@ -9,9 +9,9 @@ import type { MailDraft, MailPoller } from './mail.ts';
 import type { MailboxSender } from "./mailbox.ts";
 import type { GmailMailChallenge, GmailMailChoice, GmailMailForm, GmailMcpSender } from "./mail-mcp.ts";
 import { mailDraftVersion, sameMailDraft } from './mail-outbox.ts';
-import type { OutboxEntry, OutboxStore, QueueDraft } from './mail-outbox.ts';
+import type { OutboxEntry, OutboxStore, QueueDraft, ReplaceRefusal } from './mail-outbox.ts';
 import { log } from "./log.ts";
-import { APP_ACTOR, appConversationOf, telegramAddressOf } from './targets.ts';
+import { APP_ACTOR, appConversationOf, telegramAddressOf, telegramTarget } from './targets.ts';
 import type { ConversationTarget, DecisionActor } from './targets.ts';
 import { every } from "./timing.ts";
 
@@ -24,6 +24,7 @@ export interface MailDraftInput {
 	body: string;
 	replyToId?: string;
 	mailbox?: true;
+	replaces?: number;
 }
 
 export type MailDraftAddress =
@@ -92,6 +93,7 @@ export interface MailApprovalDeps {
 		telegram: MailApprovalLane;
 	};
 	now?(): Date;
+	appRollDestination?(conversationId: string): string;
 }
 
 export type MailDecision =
@@ -183,6 +185,23 @@ export function sendCheck(row: OutboxEntry, context: "unknown" | "cancelled" | "
 	return `${check} before ${context === "unresolved" ? "cancelling or re-queuing" : "re-queuing"}`;
 }
 
+function replaceRefusalText(id: number, refusal: ReplaceRefusal): string {
+	switch (refusal) {
+		case "missing":
+		case "other-chat":
+			return `draft #${id} does not belong to this chat — nothing was changed or queued`;
+		case "other-sender":
+			return `draft #${id} uses a different sending account — nothing was changed or queued`;
+		case "sending":
+			return `draft #${id} is being sent or its send outcome is unknown — nothing was changed or queued; ask the operator before drafting another`;
+		case "sent":
+			return `draft #${id} was already sent — nothing was changed or queued`;
+		case "cancelled":
+		case "expired":
+			return `draft #${id} is already ${refusal} — nothing was queued; leave out replaces to stage a separate draft`;
+	}
+}
+
 export function startMailApproval(deps: MailApprovalDeps, tickMs = SWEEP_TICK_MS): MailApproval {
 	const inFlight = new Map<number, Promise<void>>();
 	const forms = new Map<number, PendingMailForm>();
@@ -195,7 +214,7 @@ export function startMailApproval(deps: MailApprovalDeps, tickMs = SWEEP_TICK_MS
 		input: MailDraftInput,
 		address: MailDraftAddress,
 	): Promise<{ queued: number; status: string } | { error: string }> => {
-		const { mailbox, ...draft } = input;
+		const { mailbox, replaces, ...draft } = input;
 		let sender: QueueDraft["sender"];
 		if (mailbox === true) {
 			if (!("target" in address) || appConversationOf(address.target) === null) {
@@ -207,7 +226,32 @@ export function startMailApproval(deps: MailApprovalDeps, tickMs = SWEEP_TICK_MS
 			sender = { address: smtp.address, id: smtp.id };
 		}
 		const queued: QueueDraft = { ...draft, address, ...(sender ? { sender } : {}) };
-		const row = deps.outbox.queue(queued);
+		let row: OutboxEntry;
+		let replaced: OutboxEntry | null = null;
+		if (replaces === undefined) {
+			row = deps.outbox.queue(queued);
+		} else {
+			const here = "target" in address ? address.target : telegramTarget(address.chatId, address.threadId);
+			const result = deps.outbox.replace(
+				replaces,
+				queued,
+				(target) => target === here || deps.appRollDestination?.(target) === here,
+				clock(),
+			);
+			if ("refused" in result) return { error: replaceRefusalText(replaces, result.refused) };
+			({ row, replaced } = result);
+			forms.delete(replaces);
+		}
+		const settleReplaced = async (text: string): Promise<void> => {
+			if (replaced === null) return;
+			try {
+				await laneFor(replaced).settle(replaced, text);
+			} catch (err) {
+				log.warn("replaced mail draft stamp failed", err, { outbox: replaced.id, replacedBy: row.id });
+			}
+		};
+		const replacedText = `🔁 Draft #${replaces} replaced by #${row.id} — #${replaces} was never sent.`;
+		const replacedStatus = replaced === null ? "" : `; draft #${replaced.id} was replaced and never sent`;
 		let presented: MailPresentationResult;
 		try {
 			presented = await laneFor(row).present(row);
@@ -219,25 +263,45 @@ export function startMailApproval(deps: MailApprovalDeps, tickMs = SWEEP_TICK_MS
 		}
 		if (presented.kind === "posted") {
 			if (presented.messageId !== null) deps.outbox.bindDraft(row.id, presented.messageId);
+			await settleReplaced(replacedText);
 			return {
 				queued: row.id,
-				status: `awaiting operator approval — the draft is in ${presented.surface}`,
+				status: `awaiting operator approval — the draft is in ${presented.surface}${replacedStatus}`,
 			};
 		}
 		if (presented.kind === "uncertain") {
+			await settleReplaced(replacedText);
 			return {
 				queued: row.id,
-				status: `draft #${row.id} delivery is uncertain — no automatic cancellation or retry; check the approval surface before retrying (${presented.detail})`,
+				status: `draft #${row.id} delivery is uncertain — no automatic cancellation or retry; check the approval surface before retrying (${presented.detail})${replacedStatus}`,
 			};
 		}
-		deps.outbox.decide(row.id, "cancelled", new Date());
+		if (!deps.outbox.decide(row.id, "cancelled", new Date())) {
+			const status = deps.outbox.get(row.id)?.status ?? "gone";
+			log.warn("mail draft presentation failed after the draft was decided", {
+				outbox: row.id,
+				target: row.target,
+				status,
+				error: presented.detail,
+			});
+			await settleReplaced(replacedText);
+			return {
+				queued: row.id,
+				status: `posting draft #${row.id} failed (${presented.detail}), but it was already acted on and is ${status} — do not stage it again${replacedStatus}`,
+			};
+		}
 		log.warn("mail draft presentation failed — draft cancelled", {
 			outbox: row.id,
 			target: row.target,
 			error: presented.detail,
 		});
+		await settleReplaced(
+			`🚫 Draft #${replaces} cancelled — never sent. Its replacement #${row.id} could not be shown and was cancelled too.`,
+		);
 		return {
-			error: `posting draft #${row.id} failed — the draft was cancelled; retry when delivery recovers (${presented.detail})`,
+			error: `posting draft #${row.id} failed — the draft was cancelled; retry when delivery recovers (${presented.detail})${
+				replaced === null ? "" : `. Draft #${replaced.id} was also cancelled and never sent, so retry without replaces`
+			}`,
 		};
 	};
 
@@ -424,11 +488,20 @@ async function sendApproved(
 	sendMessage: GmailMcpSender["sendWithApproval"] | MailboxSender["send"] | null,
 	checkSender: () => void,
 ): Promise<SettledMailDecision | { kind: "form"; challenge: GmailMailChallenge }> {
+	const retry = async (message: string): Promise<SettledMailDecision> => {
+		const fresh = deps.outbox.get(row.id);
+		if (fresh === null) return { kind: "gone" };
+		if (fresh.status !== "pending") {
+			log.info("mail send stopped after the draft was decided", { outbox: row.id, status: fresh.status });
+			return { kind: "conflict", row: fresh };
+		}
+		await lane.notice(row, message);
+		return { kind: "retry", row, message };
+	};
 	if (sendMessage === null) {
 		const message = row.sender === null ? "⚠️ mail is not configured — the draft stays queued."
 			: "⚠️ the approved sending account is no longer configured — the draft stays queued.";
-		await lane.notice(row, message);
-		return { kind: "retry", row, message };
+		return retry(message);
 	}
 	let threadId: string | undefined;
 	if (row.replyToId !== null) {
@@ -436,8 +509,7 @@ async function sendApproved(
 		if (reader === null) {
 			const message =
 				"⚠️ mail reading is not configured — couldn't thread the reply — Send can retry.";
-			await lane.notice(row, message);
-			return { kind: "retry", row, message };
+			return retry(message);
 		}
 		let ctx: { threadId: string; messageId: string | null } | null;
 		try {
@@ -445,14 +517,12 @@ async function sendApproved(
 		} catch (err) {
 			log.error("mail send threading lookup failed", err, { outbox: row.id });
 			const message = `⚠️ couldn't reach Gmail to thread the reply (${err instanceof Error ? err.message : String(err)}) — Send can retry.`;
-			await lane.notice(row, message);
-			return { kind: "retry", row, message };
+			return retry(message);
 		}
 		if (ctx === null) {
 			const message =
 				"⚠️ the message this answers is gone — cancel and re-queue without a reply, or edit the draft.";
-			await lane.notice(row, message);
-			return { kind: "retry", row, message };
+			return retry(message);
 		}
 		threadId = ctx.threadId;
 	}
@@ -492,7 +562,7 @@ async function sendApproved(
 				await lane.settle(fresh, `⌛ Draft #${row.id} expired — never sent.`, opts);
 				return { kind: "expired", row: fresh };
 			}
-			if (err.outcome.kind === "retry") await lane.notice(row, err.outcome.message);
+			if (err.outcome.kind === "retry") return retry(err.outcome.message);
 			return err.outcome;
 		}
 		if (err instanceof AmbiguousSendError) {
@@ -518,8 +588,7 @@ async function sendApproved(
 			to: row.to.map(domainOf),
 		});
 		const message = `⚠️ send failed (${err instanceof Error ? err.message : String(err)}) — Send can retry.`;
-		await lane.notice(row, message);
-		return { kind: "retry", row, message };
+		return retry(message);
 	}
 	if (result.kind === "form") {
 		if (deps.outbox.releaseSend(row.id)) return result;

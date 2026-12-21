@@ -50,8 +50,18 @@ export interface QueueDraft {
 	sender?: NonNullable<OutboxEntry["sender"]>;
 }
 
+export type ReplaceRefusal = "missing" | "other-chat" | "other-sender" | Exclude<OutboxStatus, "pending">;
+
+export type ReplaceResult = { row: OutboxEntry; replaced: OutboxEntry } | { refused: ReplaceRefusal };
+
 export interface OutboxStore {
 	queue(input: QueueDraft, now?: Date): OutboxEntry;
+	replace(
+		id: number,
+		input: QueueDraft,
+		isReachable: (target: ConversationTarget) => boolean,
+		now: Date,
+	): ReplaceResult;
 	bindDraft(id: number, messageId: number): void;
 	get(id: number): OutboxEntry | null;
 	/** Compare-and-set decision: applies only while the row is still
@@ -269,38 +279,81 @@ export function openOutbox(dbPath: string): OutboxStore {
 		return claimSend(id, actor);
 	});
 
+	const insertDraft = (input: QueueDraft, now: Date): OutboxEntry => {
+		const created = now.toISOString();
+		const target =
+			"target" in input.address
+				? input.address.target
+				: telegramTarget(input.address.chatId, input.address.threadId);
+		if (!validTarget(target)) throw new Error(`invalid outbox destination "${target}"`);
+		const telegram = telegramAddressOf(target);
+		const fields = [
+			JSON.stringify(input.to),
+			input.cc?.length ? JSON.stringify(input.cc) : null,
+			input.subject,
+			input.body,
+			input.replyToId ?? null,
+			target,
+			telegram?.chatId ?? 0,
+			telegram?.threadId ?? null,
+			created,
+			new Date(now.getTime() + OUTBOX_TTL_MS).toISOString(),
+		];
+		const sender = input.sender;
+		return rowToEntry(sender === undefined
+			? gmail.insert.get(null, ...fields)
+			: db.transaction(() => smtp.insert.get(reserveSiblingRowId(db, "mail_outbox"), ...fields, sender.address, sender.id)).immediate());
+	};
+	const logQueued = (entry: OutboxEntry): void => {
+		log.info("mail outbox queued", {
+			outbox: entry.id,
+			to: entry.to.map(domainOf),
+			...(entry.cc.length ? { cc: entry.cc.map(domainOf) } : {}),
+			...(entry.replyToId ? { reply: true } : {}),
+		});
+	};
+	const replaceDraft = db.transaction((
+		id: number,
+		input: QueueDraft,
+		isReachable: (target: ConversationTarget) => boolean,
+		now: Date,
+	): ReplaceResult => {
+		const table = tableFor(id);
+		const found = table.get.get(id);
+		if (found === null) return { refused: "missing" };
+		const old = rowToEntry(found);
+		if (!isReachable(old.target)) return { refused: "other-chat" };
+		if (old.status !== "pending") return { refused: old.status };
+		if (now.getTime() >= Date.parse(old.expiresAt)) return { refused: "expired" };
+		if (old.sender?.id !== input.sender?.id || old.sender?.address !== input.sender?.address) {
+			return { refused: "other-sender" };
+		}
+		if (table.decide.run("cancelled", now.toISOString(), null, null, id).changes !== 1) {
+			throw new Error(`mail outbox row ${id}: pending draft changed inside its replacement`);
+		}
+		return { row: insertDraft(input, now), replaced: rowToEntry(table.get.get(id)) };
+	});
+
 	return {
 		queue(input, now = new Date()) {
-			const created = now.toISOString();
-			const target =
-				"target" in input.address
-					? input.address.target
-					: telegramTarget(input.address.chatId, input.address.threadId);
-			if (!validTarget(target)) throw new Error(`invalid outbox destination "${target}"`);
-			const telegram = telegramAddressOf(target);
-			const fields = [
-				JSON.stringify(input.to),
-				input.cc?.length ? JSON.stringify(input.cc) : null,
-				input.subject,
-				input.body,
-				input.replyToId ?? null,
-				target,
-				telegram?.chatId ?? 0,
-				telegram?.threadId ?? null,
-				created,
-				new Date(now.getTime() + OUTBOX_TTL_MS).toISOString(),
-			];
-			const sender = input.sender;
-			const entry = rowToEntry(sender === undefined
-				? gmail.insert.get(null, ...fields)
-				: db.transaction(() => smtp.insert.get(reserveSiblingRowId(db, "mail_outbox"), ...fields, sender.address, sender.id)).immediate());
-			log.info("mail outbox queued", {
-				outbox: entry.id,
-				to: input.to.map(domainOf),
-				...(input.cc?.length ? { cc: input.cc.map(domainOf) } : {}),
-				...(input.replyToId ? { reply: true } : {}),
-			});
+			const entry = insertDraft(input, now);
+			logQueued(entry);
 			return entry;
+		},
+
+		replace(id, input, isReachable, now) {
+			const result = replaceDraft.immediate(id, input, isReachable, now);
+			if ("refused" in result) {
+				log.info("mail outbox replacement refused", { outbox: id, reason: result.refused });
+				return result;
+			}
+			log.info("mail outbox cancelled", {
+				outbox: id,
+				to: result.replaced.to.map(domainOf),
+				replacedBy: result.row.id,
+			});
+			logQueued(result.row);
+			return result;
 		},
 
 		bindDraft(id, messageId) {

@@ -690,6 +690,7 @@ interface ReviewHarness {
 		exchangeExcluded: boolean;
 		seq: number;
 		prior: PriorTurnContext | undefined;
+		skillsWritten: string[];
 		forgotten: number;
 		remembered: PriorTurnContext[];
 	};
@@ -701,6 +702,7 @@ function reviewHarness(over: { reviewer?: Reviewer } = {}): ReviewHarness {
 		exchangeExcluded: false,
 		seq: 0,
 		prior: undefined,
+		skillsWritten: [],
 		forgotten: 0,
 		remembered: [],
 	};
@@ -724,6 +726,7 @@ function reviewHarness(over: { reviewer?: Reviewer } = {}): ReviewHarness {
 			reply: msg("a2", "assistant", text("done")),
 			toolCalls: ["bash"],
 			digestRing: [{ id: "c1", entry: digest }],
+			skillsWritten: state.skillsWritten,
 		});
 	};
 	const submit = (reviewer?: Reviewer) =>
@@ -749,6 +752,29 @@ describe("submitTurnReview", () => {
 		expect(h.state.remembered).toEqual([
 			{ operatorTexts: ["run it"], replyText: "done", toolDigest: [digest] },
 		]);
+	});
+
+	test("a turn that wrote a skill never gates — the skip logs and the chain keeps the turn", async () => {
+		const root = tmpdirPath();
+		setLogFile(join(root, "goblin.log"));
+		let gated = 0;
+		const h = reviewHarness({
+			reviewer: reviewerStub(async () => {
+				gated++;
+				return { answers: {}, inputTokens: null, cost: null };
+			}),
+		});
+		h.state.skillsWritten = ["weekly-report"];
+		h.submit();
+		await tick();
+		expect(gated).toBe(0);
+		expect(h.state.remembered).toHaveLength(1);
+		const skipped = logLines(root).find((e) => e.msg === "reviewer skipped — the turn wrote a skill");
+		expect(skipped).toMatchObject({ conversation: "dm:1", skills: ["weekly-report"] });
+		h.state.skillsWritten = [];
+		h.submit();
+		await tick();
+		expect(gated).toBe(1);
 	});
 
 	test("fire-and-forget: the chain advances before the gate resolves", async () => {
@@ -971,6 +997,7 @@ describe("submitTurnReview", () => {
 			reply: msg("a2", "assistant", text("done")),
 			toolCalls: [],
 			digestRing: [],
+			skillsWritten: [],
 			tools: {
 				zeta: defineTool({
 					description: "z".repeat(400),
@@ -1018,6 +1045,7 @@ describe("submitTurnReview", () => {
 			reply: msg("a2", "assistant", text("done")),
 			toolCalls: [],
 			digestRing: [],
+			skillsWritten: [],
 		});
 		await tick();
 		expect(seen[0]!.toolInventory).toEqual([]);

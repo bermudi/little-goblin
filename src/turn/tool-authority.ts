@@ -25,6 +25,7 @@ export type TurnToolMaker = (
 		sourceInputSeq(): number | null;
 		inputSeqs(): ReadonlySet<number>;
 		contextFill(): { used: number; limit: number } | null;
+		noteSkillWrite?(skill: string): void;
 	},
 ) => Tools;
 
@@ -57,6 +58,7 @@ export interface ToolAuthorityDeps {
 	checkAuthority(): void;
 	steerWaiting?: (() => boolean) | undefined;
 	contextFill?(): { used: number; limit: number } | null;
+	noteSkillWrite?(skill: string): void;
 	sources: SourceStore;
 	policyOf?: (name: string) => ToolPolicy;
 	fileActionRequest?: NonNullable<Parameters<typeof fenceTools>[0]["fileActionRequest"]>;
@@ -87,6 +89,7 @@ export function openToolAuthority(deps: ToolAuthorityDeps): ToolAuthority {
 			sourceInputSeq: record.sourceInputSeq,
 			inputSeqs: () => record.ownedInputSeqs,
 			contextFill: deps.contextFill ?? (() => null),
+			...(deps.noteSkillWrite ? { noteSkillWrite: deps.noteSkillWrite } : {}),
 		},
 	);
 	deps.journaled(() =>

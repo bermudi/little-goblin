@@ -29,6 +29,7 @@ export interface TurnRecovery {
 	ownedInputSeqs?: number[] | undefined;
 	admissionExchangeExcluded?: boolean | undefined;
 	fallback?: FallbackTrail | undefined;
+	skillsWritten?: string[] | undefined;
 }
 
 export class ContextOverflowError extends Error {

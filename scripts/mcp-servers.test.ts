@@ -127,8 +127,8 @@ describe("mcp servers", () => {
 
 	test("a malformed server gives a safe configuration error", () => {
 		for (const entry of [{}, { command: 123 }]) {
-			const run = shim(["servers", "bridge"], config({ bridge: entry }), 'shift 2\nexec "$@"');
-			expect(run.out).toContain("Could not check bridge: invalid server entry in MCP configuration");
+			const run = shim(["servers", "bridge"], config({ bridge: { command: "fixture" }, broken: entry }), 'shift 2\nexec "$@"');
+			expect(run.out).toContain("Could not check bridge: MCP configuration error — invalid entry for broken");
 		}
 	}, 30_000);
 

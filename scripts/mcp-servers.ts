@@ -56,7 +56,7 @@ export function matchServers(servers: readonly McpServer[], words: readonly stri
 
 const MISSING_KEY = /unresolved env placeholder|environment variable\(s\).*must be set for MCP header substitution/i;
 
-export function describeCheck(server: string, stdout: string, stderr: string): string {
+export function describeCheck(server: string, stdout: string, stderr: string, configured: readonly McpServer[] = []): string {
 	let raw: unknown = null;
 	try {
 		raw = JSON.parse(stdout);
@@ -68,7 +68,13 @@ export function describeCheck(server: string, stdout: string, stderr: string): s
 	if (!parsed.success) {
 		if (MISSING_KEY.test(stderr)) return `Could not check ${name}: a configured key is not set`;
 		if (/missing a baseUrl\/url or command definition|"code"\s*:\s*"invalid_(type|union)"/i.test(stderr)) {
-			return `Could not check ${name}: invalid server entry in MCP configuration`;
+			const pathName = /"path"\s*:\s*\[\s*"mcpServers"\s*,\s*("(?:[^"\\]|\\.)*")/.exec(stderr)?.[1];
+			const bad = configured.find(entry =>
+				stderr.includes(`Server '${entry.name}' is missing a baseUrl/url or command definition`) ||
+				pathName === JSON.stringify(entry.name),
+			);
+			const detail = bad ? `invalid entry for ${oneLine(bad.name)}` : "an invalid entry may affect every server";
+			return `Could not check ${name}: MCP configuration error — ${detail}`;
 		}
 		const reason = /pass-keys.*locked/i.test(stderr) ? "pass-keys: locked" : "no readable connection result";
 		return `Check of ${name} failed: ${reason}`;
@@ -90,7 +96,7 @@ export function describeCheck(server: string, stdout: string, stderr: string): s
 	].join("\n");
 }
 
-async function check(server: McpServer): Promise<string> {
+async function check(server: McpServer, configured: readonly McpServer[]): Promise<string> {
 	const child = Bun.spawn(
 		[join(import.meta.dir, "mcp"), "list", server.name, "--json", "--timeout", String(CHECK_TIMEOUT_MS)],
 		{ stdin: "ignore", stdout: "pipe", stderr: "pipe" },
@@ -100,7 +106,7 @@ async function check(server: McpServer): Promise<string> {
 		new Response(child.stderr).text(),
 		child.exited,
 	]);
-	return describeCheck(server.name, out, err);
+	return describeCheck(server.name, out, err, configured);
 }
 
 if (import.meta.main) {
@@ -116,7 +122,7 @@ if (import.meta.main) {
 	process.stdout.write(`${lines.join("\n")}\n`);
 	const matches = matchServers(listed.servers, words);
 	if (matches.length > 0) {
-		process.stdout.write(`\n${(await Promise.all(matches.slice(0, MAX_CHECKS).map(check))).join("\n\n")}\n`);
+		process.stdout.write(`\n${(await Promise.all(matches.slice(0, MAX_CHECKS).map(server => check(server, listed.servers)))).join("\n\n")}\n`);
 		if (matches.length > MAX_CHECKS) {
 			process.stdout.write(`Only ${MAX_CHECKS} of ${matches.length} matches were checked. The rest are unverified.\n`);
 		}

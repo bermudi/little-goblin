@@ -55,7 +55,7 @@ const appendSchema = z.object({
 const replaceSchema = z.object({
 	action: z.literal("replace"),
 	id: z.string().min(1),
-	body: z.string().max(NOTE_BODY_MAX),
+	body: z.string().max(NOTE_BODY_MAX).optional(),
 	title: z.string().min(1).max(200).optional(),
 	rev: z.number().int().positive(),
 });
@@ -220,7 +220,7 @@ function unavailable(id: string): { error: string } {
 	return { error: `note ${id} belongs to another bot; this chat can't use it` };
 }
 
-const NOTE_DESCRIPTION = "Notes are the operator's own writing — persistent pages they can watch you edit. Use read before editing. Prefer append or replace_range over replace: replace_range swaps expected, the exact text now in the body, for text. expected must be in the note once: include enough of the line, or give start, its character offset in the full body. To add a line, put the line next to it in expected and repeat it in text. To delete a line, put it and its line break in expected and leave text empty. If expected is not found, the note changed — read it again. replace requires the rev read returned. read returns up to 64000 chars of body — page longer notes with offset. Bodies cap at 1,000,000 chars — writes past it refuse. Archived notes are read-only. List shows the notes this chat can use; create makes one owned by this chat's bot.";
+const NOTE_DESCRIPTION = "Notes are the operator's own writing — persistent pages they can watch you edit. Use read before editing. Prefer append or replace_range over replace: replace_range swaps expected, the exact text now in the body, for text. expected must be in the note once: include enough of the line, or give start, its character offset in the full body. To add a line, put the line next to it in expected and repeat it in text. To delete a line, put it and its line break in expected and leave text empty. If expected is not found, the note changed — read it again. replace swaps the whole body, the title or both, and requires the rev read returned; to rename a note, give only title. read returns up to 64000 chars of body — page longer notes with offset. Bodies cap at 1,000,000 chars — writes past it refuse. Archived notes are read-only. List shows the notes this chat can use; create makes one owned by this chat's bot.";
 const LEGACY_NOTE_DESCRIPTION = "Notes are the operator's own writing — persistent pages they can watch you edit. Use read before editing. Prefer append or replace_range over replace: replace_range edits by UTF-16 character offsets into the body exactly as read returned it, each guarded by the text currently there; a mismatch means the note changed — read it again. replace requires the rev read returned. read returns up to 64000 chars of body — page longer notes with offset; replace_range offsets always count into the full body. Bodies cap at 1,000,000 chars — writes past it refuse. Archived notes are read-only. `where`/scope \"here\" means this conversation's project (loose notes when unbound).";
 
 export const noteTool = (deps: NoteToolDeps) =>
@@ -298,7 +298,7 @@ export const noteTool = (deps: NoteToolDeps) =>
 						const footer =
 							`\n[Showing chars ${offset}–${end} of ${note.body.length}.` +
 							(end < note.body.length ? ` Read again with offset=${end} to continue.` : "") +
-							` replace_range start/end are absolute character offsets into the full body — a character at position p in this window sits at offset ${offset} + p.]`;
+							` For replace_range, a character at position p in this window has start ${offset} + p.]`;
 						return {
 							note: noteView(note, deps, chatBot),
 							content: noteFence({ ...note, body: window }) + footer,
@@ -319,11 +319,12 @@ export const noteTool = (deps: NoteToolDeps) =>
 						return { note: noteView(note, deps, chatBot) };
 					}
 					case "replace": {
+						if (input.body === undefined && input.title === undefined) return { error: "give body, title or both" };
 						const prior = deps.notes.get(input.id);
 						const note = deps.notes.write(
 							input.id,
 							{
-								body: input.body,
+								...(input.body !== undefined ? { body: input.body } : {}),
 								...(input.title !== undefined ? { title: input.title } : {}),
 							},
 							"agent",
@@ -333,7 +334,7 @@ export const noteTool = (deps: NoteToolDeps) =>
 								expectedRev: input.rev,
 							},
 						);
-						recordNoteSource(note, deps, input.title === undefined ? prior ?? undefined : undefined);
+						recordNoteSource(note, deps, input.title === undefined || input.body === undefined ? prior ?? undefined : undefined);
 						return { note: noteView(note, deps, chatBot) };
 					}
 					case "replace_range": {

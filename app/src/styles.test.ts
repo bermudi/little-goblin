@@ -160,10 +160,6 @@ describe("system notices", () => {
 	});
 });
 
-// Small-text contrast guard: every text token must read at 4.5:1 on every
-// surface it sits on, in both themes. The tokens are resolved from the
-// stylesheet itself (hex, var(), color-mix in oklab), so a changed shade
-// is measured, not assumed.
 describe("text contrast tokens", () => {
 	type Rgba = { rgb: [number, number, number]; a: number };
 	const lin = (c: number): number => {

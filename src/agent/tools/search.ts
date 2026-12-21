@@ -358,6 +358,7 @@ export async function runSearchChain(
 	let firstEmpty: { servedBy: SearchKind; status: number } | undefined;
 	for (const entry of entries) {
 		const started = Date.now();
+		const elapsed = (): number => Date.now() - started;
 		try {
 			const key = entry.auth ? await auth.resolve(entry.auth) : undefined;
 			assertNotAborted(control);
@@ -367,7 +368,7 @@ export async function runSearchChain(
 				query: opts.query,
 				results: hits.length,
 				status,
-				ms: Date.now() - started,
+				ms: elapsed(),
 			});
 			if (hits.length > 0) return { hits, status, servedBy: entry.kind, failures, empty };
 			empty.push(entry.kind);
@@ -381,7 +382,7 @@ export async function runSearchChain(
 				provider: entry.kind,
 				query: opts.query,
 				count: opts.count,
-				ms: Date.now() - started,
+				ms: elapsed(),
 			});
 		}
 	}

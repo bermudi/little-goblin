@@ -393,7 +393,7 @@ describe("search fallback chain", () => {
 		expect(outcome.failures).toHaveLength(1);
 		expect(withFallbackNote("hits", outcome)).not.toContain("IGNORE");
 		const alone = runSearchChain([{ kind: "firecrawl" }], fakeAuth, { query: "test", count: 1, baseUrl: base });
-		expect(await alone.catch((err: Error) => err.message)).not.toContain("IGNORE");
+		expect(await alone.catch((err: unknown) => String(err))).not.toContain("IGNORE");
 	});
 
 	test("stopping the turn stops the search before the next service answers", async () => {

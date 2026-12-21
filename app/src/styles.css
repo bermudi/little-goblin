@@ -3588,6 +3588,14 @@ button.pathchip:hover svg {
 	align-items: center;
 	gap: 0.6rem;
 }
+.ops-back button {
+	display: inline-block;
+	min-width: 0;
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
 .ops-search {
 	margin: 0 0 0.5rem;
 }

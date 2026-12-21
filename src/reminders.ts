@@ -66,7 +66,7 @@ export interface FiredReminder {
 }
 
 export interface Reminders {
-	add(input: { conversationId: string; cron: string; text: string; until: string | null }): Reminder;
+	add(input: { conversationId: string; cron: string; text: string; from?: string | null; until: string | null }): Reminder;
 	get(id: number): Reminder | null;
 	active(): Reminder[];
 	forConversation(conversationId: string): Reminder[];
@@ -90,11 +90,12 @@ export function reminderNotice(text: string, scheduledFor: Date, now: Date): str
 	return `Reminder: ${text}${dueNote(scheduledFor, now)}`;
 }
 
-export function checkSchedule(cron: string, until: string | null, now: Date): { first: Date } {
+export function checkSchedule(cron: string, until: string | null, now: Date, from: string | null = null): { first: Date } {
+	const start = from === null ? now : new Date(Math.max(now.getTime(), Date.parse(from) - 1));
 	let first: Date;
 	let tooOften = false;
 	try {
-		first = nextFire(cron, now);
+		first = nextFire(cron, start);
 		for (let i = 1, at = first; i < GAPS_CHECKED; i++) {
 			const next = nextFire(cron, at);
 			if (next.getTime() - at.getTime() < MIN_GAP_MS) tooOften = true;
@@ -132,7 +133,7 @@ export function makeReminders(db: Database, watches: Pick<Watches, "forConversat
 
 	function add(input: Parameters<Reminders["add"]>[0]): Reminder {
 		const at = now();
-		const { first } = checkSchedule(input.cron, input.until, at);
+		const { first } = checkSchedule(input.cron, input.until, at, input.from ?? null);
 		return db.transaction(() => {
 			const used = watches.forConversation(input.conversationId).length + inChat(input.conversationId).length;
 			if (used >= MAX_ACTIVE_PER_CHAT) {

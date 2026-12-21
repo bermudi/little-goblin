@@ -45,7 +45,8 @@ not a native tool. MCP stays out, with its return conditions on record
   whole mechanism.
 - **Fetch fallback:** a local oversized or binary refusal can fall
   through to a configured provider; if none succeeds, the failure remains
-  visible. Keyless endpoints can rate-limit or break. Provider-specific
+  visible. As with search, the reason is in our own words plus the HTTP
+  status or error code; the service's words go to the log. Keyless endpoints can rate-limit or break. Provider-specific
   search knobs remain out.
 - **Search results and fetched page text ride fenced** like mail and
   event content (`fenceUntrusted`, tag `<web>`): provider words are

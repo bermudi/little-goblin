@@ -3,13 +3,12 @@ import { defineTool } from "../../tool.ts";
 import type { AuthStore } from "../../auth.ts";
 import type { Config } from "../../config-schema.ts";
 import { log } from "../../log.ts";
-import { clampChars, fetchOk, fenceUntrusted, postJson, readJson, readTextCapped, renderHits, str, ProviderError } from './web.ts';
+import { abortedError, clampChars, fetchOk, fenceUntrusted, postJson, readJson, readTextCapped, renderHits, str, ProviderError, VENDOR_ERROR_LOGGED } from './web.ts';
 import type { SearchHit, WebToolDeps, WebControl } from './web.ts';
 import { errorMessage, isObject } from "../../narrow.ts";
 
 const TIMEOUT_MS = 15_000;
 const DDG_HTML_CAP = 8 * 1024 * 1024;
-const VENDOR_ERROR_LOGGED = 300;
 const FAILURES_SHOWN = 300;
 
 export const SEARCH_INCOMPLETE = "Part of the search was blocked or failed, so matches may be missing";
@@ -311,14 +310,8 @@ const ADAPTERS: Record<SearchKind, SearchAdapter> = {
 	ddg: ddgSearch,
 };
 
-function abortedError(): Error {
-	const err = new Error("search aborted");
-	err.name = "AbortError";
-	return err;
-}
-
 function assertNotAborted(control?: WebControl): void {
-	if (control?.signal?.aborted === true) throw abortedError();
+	if (control?.signal?.aborted === true) throw abortedError("search");
 }
 
 export interface BoundSearch {
@@ -382,7 +375,7 @@ export async function runSearchChain(
 			empty.push(entry.kind);
 			firstEmpty ??= { servedBy: entry.kind, status };
 		} catch (err) {
-			if (control?.signal?.aborted === true) throw err instanceof Error && err.name === "AbortError" ? err : abortedError();
+			if (control?.signal?.aborted === true) throw err instanceof Error && err.name === "AbortError" ? err : abortedError("search");
 			const raw = errorMessage(err);
 			const error = raw.startsWith(`${entry.kind}:`) ? raw : `${entry.kind}: ${raw}`;
 			failures.push({ provider: entry.kind, error });

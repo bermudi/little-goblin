@@ -60,6 +60,14 @@ export async function readCapped(
 	return { tooLarge: seen > cap, bytes, seen };
 }
 
+export const VENDOR_ERROR_LOGGED = 300;
+
+export function abortedError(what: string): Error {
+	const err = new Error(`${what} aborted`);
+	err.name = "AbortError";
+	return err;
+}
+
 export interface WebControl {
 	signal?: AbortSignal | undefined;
 	redirect?: NonNullable<RequestInit["redirect"]> | undefined;

@@ -228,7 +228,9 @@ job (tune it, don't duplicate it).
   `..`-escapes refuse, every path resolves through realpath, a symlink
   inside the root pointing out is refused for read and write
   (superseding the lexical-only ruling). Any staging failure — model
-  call, abort, size budget, or validation — discards it: the live
+  call, abort, size budget, or validation — discards it. A write of an
+  invalid `SKILL.md` tells the reviewer what is wrong, so it
+  can fix the file in the same run. The live
   catalog is byte-identical either way. Each validated skill is proposed
   by a directory swap on the same filesystem into
   `skills-proposed/<name>/` — rollback on failure, never a half-updated

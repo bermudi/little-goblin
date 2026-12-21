@@ -388,7 +388,10 @@ export function buildSystemPrompt(
 		"",
 		PROMPT_SECTIONS.environment,
 		"",
-		`- You are talking to your operator via ${channel} (${conv.id}).`,
+		`- You are talking to your operator via ${channel} (${conv.id}). "The operator"`,
+		`  in these notes is the person reading your replies: call them "you", never`,
+		`  "the operator". Ids and tool names (watch #3, program, wake) are for you;`,
+		`  tell them what happens and when, in everyday words.`,
 		separateWorkdir
 			? `- Working directory: ${workdir} — this chat's working directory.`
 			: `- Working directory: ${workdir} — fixed, same for every chat.`,

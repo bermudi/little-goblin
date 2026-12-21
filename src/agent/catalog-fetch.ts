@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { durableWriteFile } from "../durable.ts";
 import { log } from "../log.ts";
 import { isErrno } from "../errno.ts";
+import { readTextCapped } from "./tools/web.ts";
 
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 // Backoff after any failure — an unreachable endpoint must not be hit on
@@ -13,6 +14,7 @@ const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 // it).
 const RETRY_MS = 10 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 10_000;
+const CATALOG_CAP = 32 * 1024 * 1024;
 
 export interface CatalogSpec<T> {
 	/** Log-line name — "models.dev", "openrouter catalog". */
@@ -91,7 +93,9 @@ export function createCachedCatalog<T>(spec: CatalogSpec<T>): CachedCatalog<T> {
 				signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
 			});
 			if (!res.ok) throw new Error(`${spec.name} HTTP ${res.status}`);
-			const parsed = spec.parseWire(await res.json());
+			const { tooLarge, text } = await readTextCapped(res, CATALOG_CAP);
+			if (tooLarge) throw new Error(`${spec.name} response over ${CATALOG_CAP} bytes`);
+			const parsed = spec.parseWire(JSON.parse(text) as unknown);
 			value = parsed;
 			nextFetchAt = Date.now() + CACHE_TTL_MS;
 			try {

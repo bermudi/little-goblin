@@ -1,0 +1,98 @@
+import { useState } from "react";
+import { cssVars } from "./cssVars.ts";
+import { cronWords } from "../../src/cron-words.ts";
+import type { AppReminderItem } from "../../src/http/app-wire.ts";
+import { cancelReminder } from "./api.ts";
+import { describe, tzAbbrev } from "./opsShared.tsx";
+import { useLive } from "./useLive.tsx";
+
+const REMINDER_COLS = cssVars({ "--dt-cols": "minmax(0, 2fr) minmax(0, 2fr) 6rem" });
+
+function dayKey(at: Date, timeZone: string): string {
+	return at.toLocaleDateString("en-CA", { timeZone });
+}
+
+function clockWords(at: Date, timeZone: string): string {
+	return at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone });
+}
+
+export function momentWords(iso: string, now: number, timeZone: string): string {
+	const at = new Date(iso);
+	const today = new Date(now);
+	const tomorrow = new Date(now + 24 * 60 * 60_000);
+	const key = dayKey(at, timeZone);
+	const day =
+		key === dayKey(today, timeZone)
+			? "Today"
+			: key === dayKey(tomorrow, timeZone)
+				? "Tomorrow"
+				: at.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone });
+	return `${day} at ${clockWords(at, timeZone)}`;
+}
+
+export function scheduleWords(item: AppReminderItem, now: number, timeZone: string): { main: string; next: string | null } {
+	if (item.cron === null) return { main: momentWords(item.at, now, timeZone), next: null };
+	const zone = tzAbbrev(timeZone);
+	const until = item.until === null
+		? ""
+		: `, until ${new Date(item.until).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone })}`;
+	return { main: `${cronWords(item.cron) ?? item.cron} ${zone}${until}`, next: `Next: ${momentWords(item.at, now, timeZone)}` };
+}
+
+function CancelButton({ item, token, onDone }: { item: AppReminderItem; token: string | null; onDone: () => void }) {
+	const [busy, setBusy] = useState(false);
+	const [err, setErr] = useState<string | null>(null);
+	const cancel = async () => {
+		setBusy(true);
+		setErr(null);
+		try {
+			await cancelReminder(token, item.id);
+		} catch (e) {
+			setErr(describe(e));
+		} finally {
+			setBusy(false);
+			onDone();
+		}
+	};
+	return (
+		<>
+			<button type="button" className="ghost danger" disabled={busy} onClick={() => void cancel()}>
+				{busy ? "Cancelling…" : "Cancel"}
+			</button>
+			{err !== null && <span className="error">{err}</span>}
+		</>
+	);
+}
+
+export function RemindersSection({ token, now = Date.now() }: { token: string | null; now?: number }) {
+	const { data, refresh } = useLive("reminders");
+	if (data === null || data.reminders.length === 0) return null;
+	const reload = () => void refresh();
+	return (
+		<>
+			<h2 className="ops-h2">Reminders ({data.reminders.length})</h2>
+			<div className="dtable reminders-table" style={REMINDER_COLS}>
+				<div className="dt-head" aria-hidden="true">
+					<span>Reminder</span>
+					<span>When</span>
+					<span />
+				</div>
+				{data.reminders.map((item) => {
+					const words = scheduleWords(item, now, data.serverTimeZone);
+					return (
+						<div className="dt-row dt-static" key={item.id}>
+							<span className="dt-cell dt-main">{item.text}</span>
+							<span className="dt-cell" data-label="When">
+								<span>{words.main}</span>
+								{words.next !== null && <small>{words.next}</small>}
+							</span>
+							<span className="dt-cell dt-status">
+								<CancelButton item={item} token={token} onDone={reload} />
+							</span>
+						</div>
+					);
+				})}
+			</div>
+		</>
+	);
+}

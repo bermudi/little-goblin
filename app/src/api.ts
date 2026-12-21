@@ -59,6 +59,7 @@ import type {
 	ChatNotePinCandidates,
 	ChatNotePinsView,
 	AppProgramMutationResponse,
+	AppReminderCancelResponse,
 	AppReplyRating,
 	AppReplyRatingResponse,
 	AppPushPublicKeyResponse,
@@ -1304,6 +1305,10 @@ export function toggleProgram(
 	id: number,
 ): Promise<AppProgramMutationResponse> {
 	return request(token, `/api/app/programs/${id}/toggle`, { method: "POST" });
+}
+
+export function cancelReminder(token: string | null, id: number): Promise<AppReminderCancelResponse> {
+	return request(token, `/api/app/reminders/${id}`, { method: "DELETE" });
 }
 
 export function deleteProgram(

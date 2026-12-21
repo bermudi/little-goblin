@@ -9953,3 +9953,21 @@ button.goblin-panel-row:hover {
 .desktop-pane-sheet .desktop-pane-actions {
 	flex-wrap: wrap;
 }
+
+.programs-page .reminders-table .dt-head,
+.programs-page .reminders-table .dt-row {
+	grid-template-columns: var(--dt-cols) 1rem;
+}
+.reminders-table .dt-cell {
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+.reminders-table .dt-cell[data-label] {
+	display: flex;
+	flex-direction: column;
+}
+@container (max-width: 40rem) {
+	.programs-page .reminders-table .dt-row {
+		grid-template-columns: minmax(0, 1fr) auto 1rem;
+	}
+}

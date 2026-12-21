@@ -998,7 +998,7 @@ describe("mobile: chats screen and navigation", () => {
 		await typeDraft("keep this draft");
 		await click(container.querySelector('button[aria-label="Send"]'));
 		await waitFor(() => container.querySelector(".chat .error") !== null, "empty send refusal");
-		expect(container.querySelector(".chat .error")?.textContent).toContain("rejected (403)");
+		expect(container.querySelector(".chat .error")?.textContent).toContain("Message rejected: scripted failure.");
 		expect(draftText()).toBe("keep this draft");
 	});
 

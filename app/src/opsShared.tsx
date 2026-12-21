@@ -5,7 +5,9 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError } from "./api.ts";
 
 export function describe(err: unknown): string {
-	return err instanceof ApiError ? err.message : "Couldn't reach goblin — check the tailnet.";
+	if (err instanceof ApiError) return err.message;
+	console.error("unexpected app error", err);
+	return "Something went wrong in the app. Reload and try again.";
 }
 
 export function ts(iso: string | null, timeZone?: string): string {

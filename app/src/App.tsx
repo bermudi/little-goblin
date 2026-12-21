@@ -81,6 +81,7 @@ import { SkillsView } from "./SkillsView.tsx";
 import { FilesView } from "./StateViews.tsx";
 import { StatusView } from "./StatusView.tsx";
 import { TelegramDoor } from "./TelegramDoor.tsx";
+import { HookUrlReveals } from "./hookReveals.tsx";
 import { ThreadSourcesSheet } from "./ThreadSourcesSheet.tsx";
 import { TokenGate } from "./TokenGate.tsx";
 import { useUndoToast } from "./undoToast.tsx";
@@ -97,7 +98,12 @@ import type { PendingShare } from './share.ts';
 // One bundle, two doors: /t/ the Telegram mini app, everything else the
 // PWA's app channel.
 export function App() {
-	return telegramDoor() ? <TelegramDoor /> : <AppShell />;
+	return (
+		<>
+			{telegramDoor() ? <TelegramDoor /> : <AppShell />}
+			<HookUrlReveals />
+		</>
+	);
 }
 
 const CRAMPED_COLUMN_PX = 400;

@@ -9,6 +9,8 @@ import type { PrSnapshot, Watch, Watches, WatchTarget } from "../../watches.ts";
 import { threadCursor } from "../../watch-observer.ts";
 import type { T3ShowResult } from "../../t3.ts";
 
+const MAX_AHEAD_MS = 5 * 366 * 24 * 60 * 60 * 1000;
+
 const schema = z.object({
 	action: z.enum(["add", "list", "cancel"]),
 	thread: z.string().min(1).optional(),
@@ -114,7 +116,7 @@ export function watchTool(deps: WatchToolDeps) {
 					const at = parsed.at!;
 					const ms = Date.parse(at);
 					if (ms <= deps.now().getTime()) return { error: "watch time must be in the future" };
-					if (ms > deps.now().getTime() + 90 * 24 * 60 * 60 * 1000) return { error: "watch time must be within 90 days" };
+					if (ms > deps.now().getTime() + MAX_AHEAD_MS) return { error: "watch time must be within 5 years. Check the year" };
 					target = { kind: "time", at: new Date(ms).toISOString() };
 					baseline = { at: target.at };
 				}

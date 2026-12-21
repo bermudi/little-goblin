@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { Window } from "happy-dom";
 import type { ChatGptStatus } from "../../src/http/operator-wire.ts";
 import { ChatGptAccount } from "./ChatGptAccount.tsx";
+import { sdkDomGlobals } from "./sdkDom.ts";
 
 // The card over a faked fetch: each test scripts the accounts/chatgpt
 // responses; calls are recorded to assert DELETE on Cancel and the
@@ -43,6 +44,10 @@ beforeEach(() => {
 		["navigator", win.navigator],
 		["IS_REACT_ACT_ENVIRONMENT", true],
 	] as const) {
+		globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+		Reflect.set(globalThis, name, value);
+	}
+	for (const [name, value] of sdkDomGlobals(win)) {
 		globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
 		Reflect.set(globalThis, name, value);
 	}

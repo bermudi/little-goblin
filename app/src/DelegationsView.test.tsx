@@ -5,6 +5,7 @@ import { Window } from "happy-dom";
 import { DelegationsView } from "./DelegationsView.tsx";
 import type { OperatorDelegationItem } from "../../src/http/operator-wire.ts";
 import { withLive } from "./testkit.ts";
+import { sdkDomGlobals } from "./sdkDom.ts";
 
 describe("DelegationsView", () => {
 	let win: Window;
@@ -61,6 +62,10 @@ describe("DelegationsView", () => {
 			["document", win.document],
 			["navigator", win.navigator],
 		] as const) {
+			Reflect.set(globalThis, k, v);
+			installed.push(k);
+		}
+		for (const [k, v] of sdkDomGlobals(win)) {
 			Reflect.set(globalThis, k, v);
 			installed.push(k);
 		}

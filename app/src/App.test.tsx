@@ -36,6 +36,7 @@ import {
 	goblinFeedResponse,
 	openDesktopPage,
 } from "./testkit.ts";
+import { sdkDomGlobals } from "./sdkDom.ts";
 
 // Stored titles predate store-side flattening — the sidebar row must
 // render them clean regardless of the server's vintage.
@@ -129,6 +130,7 @@ describe("App empty-state send keeps unfinished uploads (issue #118)", () => {
 		installGlobal("window", win);
 		installGlobal("document", win.document);
 		installGlobal("navigator", win.navigator);
+		for (const [name, value] of sdkDomGlobals(win)) installGlobal(name, value);
 		installGlobal("localStorage", win.localStorage);
 		win.localStorage.setItem("goblin.rail-side-chats-open.v1", "true");
 		installGlobal("sessionStorage", win.sessionStorage);
@@ -328,6 +330,7 @@ describe("rail row actions and the pinned pool", () => {
 		installGlobal("window", win);
 		installGlobal("document", win.document);
 		installGlobal("navigator", win.navigator);
+		for (const [name, value] of sdkDomGlobals(win)) installGlobal(name, value);
 		installGlobal("localStorage", win.localStorage);
 		win.localStorage.setItem("goblin.rail-side-chats-open.v1", "true");
 		installGlobal("sessionStorage", win.sessionStorage);
@@ -676,6 +679,7 @@ describe("rename editor with the AI button", () => {
 		installGlobal("window", win);
 		installGlobal("document", win.document);
 		installGlobal("navigator", win.navigator);
+		for (const [name, value] of sdkDomGlobals(win)) installGlobal(name, value);
 		installGlobal("localStorage", win.localStorage);
 		win.localStorage.setItem("goblin.rail-side-chats-open.v1", "true");
 		installGlobal("sessionStorage", win.sessionStorage);
@@ -998,6 +1002,7 @@ describe("browser back/forward and the unsaved settings editor", () => {
 		installGlobal("window", win);
 		installGlobal("document", win.document);
 		installGlobal("navigator", win.navigator);
+		for (const [name, value] of sdkDomGlobals(win)) installGlobal(name, value);
 		installGlobal("localStorage", win.localStorage);
 		win.localStorage.setItem("goblin.rail-side-chats-open.v1", "true");
 		installGlobal("sessionStorage", win.sessionStorage);
@@ -1380,7 +1385,8 @@ describe("browser back/forward and the unsaved settings editor", () => {
 		await chatTool("From this thread");
 		await settle();
 		const dialog = container.querySelector('[role="dialog"]');
-		expect(dialog?.getAttribute("aria-label")).toBe("From this conversation");
+		const titleId = dialog?.getAttribute("aria-labelledby") ?? "";
+		expect(container.ownerDocument.getElementById(titleId)?.textContent).toStartWith("From this thread");
 		expect(dialog?.textContent).toContain("ci-helper");
 		expect(dialog?.textContent).toContain("Retained exchanges");
 		await click(dialog?.querySelector(".msheet-head button"));
@@ -2580,6 +2586,7 @@ describe("App telegram door", () => {
 		installGlobal("window", win);
 		installGlobal("document", win.document);
 		installGlobal("navigator", win.navigator);
+		for (const [name, value] of sdkDomGlobals(win)) installGlobal(name, value);
 		installGlobal("localStorage", win.localStorage);
 		win.localStorage.setItem("goblin.rail-side-chats-open.v1", "true");
 		installGlobal("sessionStorage", win.sessionStorage);
@@ -2977,6 +2984,7 @@ describe("app notes and chat navigation", () => {
 		installGlobal("window", win);
 		installGlobal("document", win.document);
 		installGlobal("navigator", win.navigator);
+		for (const [name, value] of sdkDomGlobals(win)) installGlobal(name, value);
 		installGlobal("localStorage", win.localStorage);
 		win.localStorage.setItem("goblin.rail-side-chats-open.v1", "true");
 		installGlobal("sessionStorage", win.sessionStorage);
@@ -5682,6 +5690,7 @@ describe("a stale refresh failure does not clobber a newer refresh", () => {
 		installGlobal("window", win);
 		installGlobal("document", win.document);
 		installGlobal("navigator", win.navigator);
+		for (const [name, value] of sdkDomGlobals(win)) installGlobal(name, value);
 		installGlobal("localStorage", win.localStorage);
 		win.localStorage.setItem("goblin.rail-side-chats-open.v1", "true");
 		installGlobal("sessionStorage", win.sessionStorage);
@@ -5940,6 +5949,7 @@ describe("notes and attention load failures surface (issue #213)", () => {
 		installGlobal("window", win);
 		installGlobal("document", win.document);
 		installGlobal("navigator", win.navigator);
+		for (const [name, value] of sdkDomGlobals(win)) installGlobal(name, value);
 		installGlobal("localStorage", win.localStorage);
 		win.localStorage.setItem("goblin.rail-side-chats-open.v1", "true");
 		installGlobal("sessionStorage", win.sessionStorage);
@@ -6151,6 +6161,7 @@ describe("chat width selector", () => {
 		installGlobal("window", win);
 		installGlobal("document", win.document);
 		installGlobal("navigator", win.navigator);
+		for (const [name, value] of sdkDomGlobals(win)) installGlobal(name, value);
 		installGlobal("localStorage", win.localStorage);
 		win.localStorage.setItem("goblin.rail-side-chats-open.v1", "true");
 		installGlobal("sessionStorage", win.sessionStorage);

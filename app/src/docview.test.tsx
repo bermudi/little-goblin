@@ -11,6 +11,7 @@ import { MessageParts } from "./chat/MessageParts.tsx";
 import { ArtifactCard, DocViewerProvider, tabPage } from "./docview.tsx";
 import { Markdown, inline } from "./markdown.tsx";
 import { PathChip } from "./tools/bits.tsx";
+import { sdkDomGlobals } from "./sdkDom.ts";
 
 const artifact: Artifact = {
 	path: "/home/ws/attachments/abc-report.md",
@@ -190,6 +191,7 @@ function mountDom() {
 		install("window", dom.win);
 		install("document", dom.win.document);
 		install("navigator", dom.win.navigator);
+		for (const [name, value] of sdkDomGlobals(dom.win)) install(name, value);
 		install("localStorage", dom.win.localStorage);
 		install("Event", dom.win.Event);
 		install("MouseEvent", dom.win.MouseEvent);

@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Window } from "happy-dom";
 import { ThreadSourcesSheet } from "./ThreadSourcesSheet.tsx";
+import { sdkDomGlobals } from "./sdkDom.ts";
 
 // Mounted like MemoryView's tests: fetch faked at globalThis.fetch,
 // happy-dom, click-driven. The sheet is the thread panel's whole
@@ -69,6 +70,7 @@ describe("ThreadSourcesSheet", () => {
 		installGlobal("window", win);
 		installGlobal("document", win.document);
 		installGlobal("navigator", win.navigator);
+		for (const [name, value] of sdkDomGlobals(win)) installGlobal(name, value);
 		installGlobal("localStorage", win.localStorage);
 		installGlobal("Event", win.Event);
 		installGlobal("CustomEvent", win.CustomEvent);

@@ -12,6 +12,7 @@ import {
 } from "../../src/config-schema.ts";
 import { SettingsView } from "./SettingsView.tsx";
 import type { ConfigPostBody, ProviderModelCatalog } from "../../src/http/operator-wire.ts";
+import { sdkDomGlobals } from "./sdkDom.ts";
 
 describe("main branch regressions", () => {
 	// The pending service-name departure guard: a half-typed name sits in
@@ -81,6 +82,10 @@ describe("main branch regressions", () => {
 			["NodeFilter", (win as unknown as { NodeFilter: unknown }).NodeFilter],
 			["IS_REACT_ACT_ENVIRONMENT", true],
 		] as const) {
+			globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+			Reflect.set(globalThis, name, value);
+		}
+		for (const [name, value] of sdkDomGlobals(win)) {
 			globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
 			Reflect.set(globalThis, name, value);
 		}
@@ -1192,7 +1197,7 @@ describe("quiet harbor regressions", () => {
 			installGlobal("window", win);
 			installGlobal("document", win.document);
 			installGlobal("navigator", win.navigator);
-			installGlobal("HTMLFieldSetElement", win.HTMLFieldSetElement);
+			for (const [name, value] of sdkDomGlobals(win)) installGlobal(name, value);
 			installGlobal("localStorage", win.localStorage);
 			installGlobal("Event", win.Event);
 			installGlobal("CustomEvent", win.CustomEvent);

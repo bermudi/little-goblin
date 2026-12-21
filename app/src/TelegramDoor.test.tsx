@@ -10,6 +10,7 @@ import {
 } from "../../src/config-schema.ts";
 import { TelegramDoor } from "./TelegramDoor.tsx";
 import { clickConfirm, confirmText } from "./testkit.ts";
+import { sdkDomGlobals } from "./sdkDom.ts";
 
 // The mini app's settings door shares the PWA's leave ask (#802): its
 // in-app sheet doesn't block the page, so the editor's autosave must
@@ -54,6 +55,10 @@ describe("telegram door leave ask", () => {
 			["getComputedStyle", win.getComputedStyle],
 			["IS_REACT_ACT_ENVIRONMENT", true],
 		] as const) {
+			globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+			Reflect.set(globalThis, name, value);
+		}
+		for (const [name, value] of sdkDomGlobals(win)) {
 			globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
 			Reflect.set(globalThis, name, value);
 		}

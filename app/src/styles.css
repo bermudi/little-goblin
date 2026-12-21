@@ -4875,6 +4875,14 @@ button.pathchip:hover svg {
 	font-size: 12px;
 	color: var(--app-fg-muted);
 }
+[data-slot="dialog-content"].msheet,
+[data-slot="alert-dialog-content"].msheet {
+	position: fixed;
+	inset: 0;
+	margin: auto auto 0;
+	padding: 0;
+	color: var(--app-fg);
+}
 @media (min-width: 721px) {
 	.veil {
 		align-items: center;
@@ -4883,17 +4891,17 @@ button.pathchip:hover svg {
 		border-radius: 14px;
 		border-bottom: 1px solid var(--app-divider);
 	}
+	[data-slot="dialog-content"].msheet,
+	[data-slot="alert-dialog-content"].msheet {
+		margin: auto;
+	}
 }
 
 /* ---------- confirm sheet (confirm.tsx) ----------
-   window.confirm's replacement — a question in the app's own chrome.
-   It must stand over every sheet (they carry asks of their own) and the
-   undo toast: a pending question blocks work underneath. The neutral
-   skin is scoped :not(.danger) so a destructive confirm keeps the
-   shared .danger look declared further down. */
-.confirm-veil {
-	z-index: 70;
-}
+   window.confirm's replacement — a question in the app's own chrome. It
+   opens in the top layer, so it stands over every sheet and the undo
+   toast. The neutral skin is scoped :not(.danger) so a destructive
+   confirm keeps the shared .danger look declared further down. */
 .confirm-sheet {
 	max-width: 26rem;
 }
@@ -4905,6 +4913,7 @@ button.pathchip:hover svg {
 }
 .confirm-msg {
 	margin: 0;
+	font-weight: inherit;
 	font-size: 13px;
 	line-height: 1.5;
 }
@@ -6515,16 +6524,30 @@ select.ui-input option {
 }
 
 /* ---------- undo toast (design/app.md → Undo) ---------- */
-.undo-toast {
+.undo-region,
+.undo-toast.share-error {
 	position: fixed;
-	left: 50%;
-	top: 3.25rem;
+	inset: 3.25rem auto auto 50%;
+	width: max-content;
 	transform: translateX(-50%);
 	z-index: 60;
+	max-width: min(28rem, calc(100vw - 2rem));
+}
+.undo-region {
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background: none;
+	overflow: visible;
+	pointer-events: none;
+}
+.undo-region .undo-toast {
+	pointer-events: auto;
+}
+.undo-toast {
 	display: flex;
 	align-items: center;
 	gap: 0.5rem;
-	max-width: min(28rem, calc(100vw - 2rem));
 	padding: 0.45rem 0.5rem 0.45rem 0.85rem;
 	border: 1px solid var(--app-control-border);
 	border-radius: 10px;
@@ -6556,13 +6579,12 @@ select.ui-input option {
 	background: var(--app-hover);
 }
 @media (max-width: 720px) {
-	.undo-toast {
-		left: 0.75rem;
-		right: 0.75rem;
-		top: auto;
+	.undo-region,
+	.undo-toast.share-error {
+		inset: auto 0.75rem calc(4.5rem + env(safe-area-inset-bottom)) 0.75rem;
+		width: auto;
 		transform: none;
 		max-width: none;
-		bottom: calc(4.5rem + env(safe-area-inset-bottom));
 	}
 }
 

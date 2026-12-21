@@ -1453,7 +1453,8 @@ Options not taken: a capped rail list with "Show all", and search-only
 ### Undo (ruling 2026-11-07)
 
 Archiving a chat and deleting an archived chat both raise a six-second
-Undo toast (`undoToast.tsx`). Delete keeps its confirm first (operator,
+Undo toast (`undoToast.tsx`, a ui-sdk toast: announced to screen readers,
+never takes focus, Escape or a swipe dismisses it). Delete keeps its confirm first (operator,
 2026-11-07); the toast is a second chance, not a replacement. One toast at
 a time; a newer action settles the older one, so only the latest is
 undoable. Archive undo is an ordinary unarchive PATCH. Delete is
@@ -1722,6 +1723,13 @@ shapes, chosen by size and steps, never by taste:
 - Big or multi-step task → `.veil > .msheet` bottom sheet over the
   whole app — dim veil, tap-outside closes, centered card above
   721px (model sheet, the settings sheets, this skill sheet).
+
+Every sheet is a ui-sdk dialog through one component (`Sheet.tsx`):
+Tab stays inside, Escape closes only the top layer, and focus returns to
+what opened it. The confirm question (`confirm.tsx`) is a ui-sdk alert
+dialog: it opens on Cancel, Escape declines, and pressing outside it
+does nothing, so a question is never answered by a stray click (operator
+ruling 2026-11-16, #624).
 
 The skill sheet is the second kind. It had mounted bare inside the
 composer `<form>` — the model sheet's chrome without its veil, so the

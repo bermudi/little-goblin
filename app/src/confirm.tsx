@@ -1,22 +1,21 @@
-// window.confirm's in-app replacement: a question rendered in the app's
-// own sheet chrome, answered by a promise instead of a blocked thread.
-// The caller keeps `ask`, mounts `view` once — same shape as
-// useUndoToast.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { useSheet } from "./useSheet.ts";
+import {
+	AlertDialog,
+	AlertDialogBackdrop,
+	AlertDialogClose,
+	AlertDialogContent,
+	AlertDialogTitle,
+} from "@ui-sdk/react/alert-dialog";
 
 export type ConfirmRequest = {
 	message: string;
-	// The affirmative button's verb — "Delete", "Discard", "Forget".
-	// Unset reads as the native box's OK.
 	confirmLabel?: string;
 	cancelLabel?: string;
-	// Destructive asks put the confirm in .danger red.
 	danger?: boolean;
 };
 
-type Shown = { id: number; req: ConfirmRequest; opener: Element | null };
+type Shown = { id: number; req: ConfirmRequest };
 
 export function useConfirm(): {
 	ask: (req: ConfirmRequest) => Promise<boolean>;
@@ -34,60 +33,43 @@ export function useConfirm(): {
 	}, []);
 
 	const ask = useCallback((req: ConfirmRequest) => {
-		// One question at a time: a newer ask declines the one showing.
 		pending.current?.(false);
 		seq.current += 1;
-		setShown({ id: seq.current, req, opener: document.activeElement });
+		setShown({ id: seq.current, req });
 		return new Promise<boolean>((resolve) => {
 			pending.current = resolve;
 		});
 	}, []);
 
-
-	// A host unmounting with a question open must not hang its caller —
-	// every call site treats unresolved as a decline.
 	useEffect(() => () => pending.current?.(false), []);
 
 	const view =
 		shown === null ? null : (
-			<ConfirmSheet key={shown.id} opener={shown.opener} onDismiss={() => answer(false)}>
-				<div
-					className="msheet confirm-sheet"
-					role="alertdialog"
-					aria-label="Confirm"
-					onClick={(e) => e.stopPropagation()}
-				>
+			<AlertDialog
+				key={shown.id}
+				open
+				onOpenChange={(open, details) => {
+					if (!open) answer(details.returnValue === "confirm");
+				}}
+			>
+				<AlertDialogBackdrop className="veil" />
+				<AlertDialogContent className="msheet confirm-sheet">
 					<div className="confirm-body">
-						<p className="confirm-msg">{shown.req.message}</p>
+						<AlertDialogTitle className="confirm-msg">{shown.req.message}</AlertDialogTitle>
 						<div className="confirm-actions">
-							<button
-								type="button"
-								className="ghost confirm-cancel"
-								onClick={() => answer(false)}
-							>
+							<AlertDialogClose className="ghost confirm-cancel">
 								{shown.req.cancelLabel ?? "Cancel"}
-							</button>
-							<button
-								type="button"
+							</AlertDialogClose>
+							<AlertDialogClose
+								value="confirm"
 								className={shown.req.danger === true ? "danger confirm-ok" : "confirm-ok"}
-								autoFocus
-								onClick={() => answer(true)}
 							>
 								{shown.req.confirmLabel ?? "OK"}
-							</button>
+							</AlertDialogClose>
 						</div>
 					</div>
-				</div>
-			</ConfirmSheet>
+				</AlertDialogContent>
+			</AlertDialog>
 		);
 	return { ask, view };
-}
-
-function ConfirmSheet({ opener, onDismiss, children }: {
-	opener: Element | null;
-	onDismiss: () => void;
-	children: ReactNode;
-}) {
-	useSheet(onDismiss, opener);
-	return <div className="veil confirm-veil" onClick={onDismiss}>{children}</div>;
 }

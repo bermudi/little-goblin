@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { Window } from "happy-dom";
 import { MemoryView } from "./MemoryView.tsx";
 import { withLive } from "./testkit.ts";
+import { sdkDomGlobals } from "./sdkDom.ts";
 
 // Mounted like ChatView's reload-window tests: the network is faked at
 // globalThis.fetch, the DOM is happy-dom, and the test drives clicks.
@@ -92,6 +93,7 @@ describe("MemoryView", () => {
 		installGlobal("window", win);
 		installGlobal("document", win.document);
 		installGlobal("navigator", win.navigator);
+		for (const [name, value] of sdkDomGlobals(win)) installGlobal(name, value);
 		installGlobal("localStorage", win.localStorage);
 		installGlobal("Event", win.Event);
 		installGlobal("CustomEvent", win.CustomEvent);

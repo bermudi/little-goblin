@@ -22,7 +22,7 @@ import {
 	CommandList,
 } from "@ui-sdk/react/command";
 import type { ModelOption, ProviderModelCatalog } from "../../src/http/app-wire.ts";
-import { useSheet } from "./useSheet.ts";
+import { Sheet, SheetTitle } from "./Sheet.tsx";
 
 // The Off row's item value. Item values double as model refs, and every
 // pickable ref carries a provider slash, so this spelling is one no ref
@@ -60,7 +60,6 @@ export function ModelPicker({
 	// never curated, not an empty sheet.
 	const curatedList = pickerModels ?? null;
 	const q = query.trim().toLowerCase();
-	useSheet(onClose);
 	const meta = new Map<string, ModelOption>();
 	for (const group of catalog)
 		for (const model of group.models) meta.set(`${group.provider}/${model.id}`, model);
@@ -199,113 +198,111 @@ export function ModelPicker({
 		);
 	};
 	return (
-		<div className="veil on" onClick={onClose}>
-			<div className="msheet" role="dialog" aria-label={title} onClick={(e) => e.stopPropagation()}>
-				<header className="msheet-head">
-					<h3>{title}</h3>
-					<button type="button" aria-label="Close" onClick={onClose}>
-						×
-					</button>
-				</header>
-				<Command
-					className="msheet-command"
-					query={query}
-					onQueryChange={setQuery}
-					filter={(item, search) => {
-						const needle = search.trim().toLowerCase();
-						return hit(item.value === OFF ? "" : item.value, needle);
-					}}
-					onAction={(value) => onPick(value === OFF ? "" : value)}
-					onKeyDownCapture={(e) => {
-						// The pickers' keep-ruling, here too: Enter on an
-						// empty filter picks nothing — the highlighted
-						// first row cannot run by itself. With a query the
-						// command's own Enter runs the highlighted row.
-						// (tagName, not instanceof: happy-dom realms have
-						// their own element classes.)
-						if (e.key !== "Enter" || tagNameOf(e.target) !== "INPUT")
-							return;
-						if (query.trim() === "") {
-							e.preventDefault();
-							e.stopPropagation();
-						}
-					}}
-				>
-					<div className="msheet-filter">
-						<CommandInput
-							className="mono"
-							placeholder="Search models or type provider/model-id"
-							autoComplete="off"
-							spellCheck={false}
-							autoCapitalize="off"
-							aria-label="Search models"
-						/>
-						{provNames.length > 0 && (
-							<select
-								aria-label="Model provider"
-								value={scope}
-								onChange={(e) => setScope(e.target.value)}
-							>
-								<option value="">All providers</option>
-								{provNames.map((n) => (
-									<option key={n} value={n}>
-										{n}
-									</option>
-								))}
-							</select>
+		<Sheet onClose={onClose} initialFocus='input[aria-label="Search models"]'>
+			<header className="msheet-head">
+				<SheetTitle>{title}</SheetTitle>
+				<button type="button" aria-label="Close" onClick={onClose}>
+					×
+				</button>
+			</header>
+			<Command
+				className="msheet-command"
+				query={query}
+				onQueryChange={setQuery}
+				filter={(item, search) => {
+					const needle = search.trim().toLowerCase();
+					return hit(item.value === OFF ? "" : item.value, needle);
+				}}
+				onAction={(value) => onPick(value === OFF ? "" : value)}
+				onKeyDownCapture={(e) => {
+					// The pickers' keep-ruling, here too: Enter on an
+					// empty filter picks nothing — the highlighted
+					// first row cannot run by itself. With a query the
+					// command's own Enter runs the highlighted row.
+					// (tagName, not instanceof: happy-dom realms have
+					// their own element classes.)
+					if (e.key !== "Enter" || tagNameOf(e.target) !== "INPUT")
+						return;
+					if (query.trim() === "") {
+						e.preventDefault();
+						e.stopPropagation();
+					}
+				}}
+			>
+				<div className="msheet-filter">
+					<CommandInput
+						className="mono"
+						placeholder="Search models or type provider/model-id"
+						autoComplete="off"
+						spellCheck={false}
+						autoCapitalize="off"
+						aria-label="Search models"
+					/>
+					{provNames.length > 0 && (
+						<select
+							aria-label="Model provider"
+							value={scope}
+							onChange={(e) => setScope(e.target.value)}
+						>
+							<option value="">All providers</option>
+							{provNames.map((n) => (
+								<option key={n} value={n}>
+									{n}
+								</option>
+							))}
+						</select>
+					)}
+				</div>
+				<div className="msheet-body">
+					{q !== "" && <CommandEmpty className="mempty">No models match.</CommandEmpty>}
+					<CommandList>
+						{allowOff && row("", "Off")}
+						{favs.length > 0 && (
+							<CommandGroup>
+								<CommandGroupLabel className="mgroup">Favorites</CommandGroupLabel>
+								{favs.map((f) => row(f))}
+							</CommandGroup>
 						)}
-					</div>
-					<div className="msheet-body">
-						{q !== "" && <CommandEmpty className="mempty">No models match.</CommandEmpty>}
-						<CommandList>
-							{allowOff && row("", "Off")}
-							{favs.length > 0 && (
+						{showCurrent && (
+							<CommandGroup>
+								<CommandGroupLabel className="mgroup">Current</CommandGroupLabel>
+								{row(current)}
+							</CommandGroup>
+						)}
+						{showCustom && customRef !== null && (
+							<CommandGroup>
+								<CommandGroupLabel className="mgroup">Not in the catalog</CommandGroupLabel>
+								<CommandItem value={customRef} className="mline">
+									<button type="button" className="mrow">
+										<span className="mcell">
+											<span className="mname">Use “{customRef}”</span>
+										</span>
+									</button>
+								</CommandItem>
+							</CommandGroup>
+						)}
+						{curatedMode ? (
+							curatedRest.length > 0 && (
 								<CommandGroup>
-									<CommandGroupLabel className="mgroup">Favorites</CommandGroupLabel>
-									{favs.map((f) => row(f))}
+									{favs.length > 0 && (
+										<CommandGroupLabel className="mgroup">Models</CommandGroupLabel>
+									)}
+									{curatedRest.map((ref) => row(ref))}
 								</CommandGroup>
-							)}
-							{showCurrent && (
-								<CommandGroup>
-									<CommandGroupLabel className="mgroup">Current</CommandGroupLabel>
-									{row(current)}
+							)
+						) : (
+							groups.map((group) => (
+								<CommandGroup key={group.provider}>
+									<CommandGroupLabel className="mgroup">
+										{group.provider} models
+									</CommandGroupLabel>
+									{group.models.map((model) => row(model.ref))}
 								</CommandGroup>
-							)}
-							{showCustom && customRef !== null && (
-								<CommandGroup>
-									<CommandGroupLabel className="mgroup">Not in the catalog</CommandGroupLabel>
-									<CommandItem value={customRef} className="mline">
-										<button type="button" className="mrow">
-											<span className="mcell">
-												<span className="mname">Use “{customRef}”</span>
-											</span>
-										</button>
-									</CommandItem>
-								</CommandGroup>
-							)}
-							{curatedMode ? (
-								curatedRest.length > 0 && (
-									<CommandGroup>
-										{favs.length > 0 && (
-											<CommandGroupLabel className="mgroup">Models</CommandGroupLabel>
-										)}
-										{curatedRest.map((ref) => row(ref))}
-									</CommandGroup>
-								)
-							) : (
-								groups.map((group) => (
-									<CommandGroup key={group.provider}>
-										<CommandGroupLabel className="mgroup">
-											{group.provider} models
-										</CommandGroupLabel>
-										{group.models.map((model) => row(model.ref))}
-									</CommandGroup>
-								))
-							)}
-						</CommandList>
-					</div>
-				</Command>
-			</div>
-		</div>
+							))
+						)}
+					</CommandList>
+				</div>
+			</Command>
+		</Sheet>
 	);
 }

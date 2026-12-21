@@ -5,6 +5,7 @@ import { useState } from "react";
 import { cssVars } from "./cssVars.ts";
 import { ApiError, stopDelegation } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
+import { ChatName } from "./ChatName.tsx";
 import { describe, LoadFailed, ts } from "./opsShared.tsx";
 import { useLive, useLiveStore } from "./useLive.tsx";
 import type { OperatorDelegationItem } from "../../src/http/operator-wire.ts";
@@ -169,8 +170,8 @@ function Detail({
 				<dd>{d.harness}</dd>
 				{d.target !== null && (
 					<>
-						<dt>Target</dt>
-						<dd className="mono">{d.target}</dd>
+						<dt>Chat</dt>
+						<dd><ChatName target={d.target} /></dd>
 					</>
 				)}
 				<dt>Directory</dt>

@@ -992,6 +992,34 @@ describe("home screen", () => {
 		expect(container.querySelector(".chatlist-screen")).not.toBeNull();
 	});
 
+	test("the token screen says a token was rejected only when goblin rejected it", async () => {
+		let answer: () => Response = () => Response.json({ error: "unauthorized" }, { status: 401 });
+		globalThis.fetch = (async () => answer()) as unknown as typeof fetch;
+		win.history.replaceState(LIST_ENTRY, "", "/app/");
+		root = createRoot(container);
+		await act(async () => root?.render(<App />));
+		await waitFor(() => container.querySelector(".gate input") !== null, "the token box");
+		const input = container.querySelector<HTMLInputElement>(".gate input")!;
+		await act(async () => {
+			input.focus();
+			Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!.call(input, "a-token");
+			input.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+			input.dispatchEvent(new win.KeyboardEvent("keyup", { bubbles: true, key: "n" }) as unknown as Event);
+		});
+		const said = async () => {
+			await act(async () => {
+				container.querySelector("form")!.dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event);
+			});
+			await quiet();
+			return container.querySelector('.gate [role="alert"]')?.textContent;
+		};
+		expect(await said()).toBe("That token wasn't accepted.");
+		answer = () => { throw new TypeError("Failed to fetch"); };
+		expect(await said()).toBe("Couldn't reach goblin, so the token wasn't checked. Check the connection, then try again.");
+		answer = () => Response.json({ error: "boom" }, { status: 500 });
+		expect(await said()).toBe("Goblin answered 500, so the token wasn't checked. Check goblin's log.");
+	});
+
 	test("an unanswered first load offers a retry, not only a token box", async () => {
 		const answer = globalThis.fetch;
 		globalThis.fetch = (async () => {

@@ -82,11 +82,11 @@ describe("main branch regressions", () => {
 			["NodeFilter", (win as unknown as { NodeFilter: unknown }).NodeFilter],
 			["IS_REACT_ACT_ENVIRONMENT", true],
 		] as const) {
-			globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+			if (!globals.has(name)) globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
 			Reflect.set(globalThis, name, value);
 		}
 		for (const [name, value] of sdkDomGlobals(win)) {
-			globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+			if (!globals.has(name)) globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
 			Reflect.set(globalThis, name, value);
 		}
 		globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {

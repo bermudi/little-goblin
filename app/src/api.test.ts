@@ -10,6 +10,7 @@ import {
 	getContext,
 	getConversationConfig,
 	getMessages,
+	createNote,
 	getNote,
 	getOperatorConfig,
 	listMemoryDocuments,
@@ -669,6 +670,15 @@ describe("plain failure texts", () => {
 		expect((err as ApiError).message).toBe(
 			"Goblin sent an answer the app can't read. Reload and try again.",
 		);
+	});
+
+	test("an unreadable answer to a change says to check before trying again", async () => {
+		const check = "Goblin sent an answer the app can't read. It may have worked: reload and check before you try again.";
+		stub(() => new Response("{", { status: 201 }));
+		for (const change of [createNote("tok", { title: "Milk" }), patchNote("tok", "n1", { pinned: true })]) {
+			const err = await change.catch((e: unknown) => e);
+			expect((err as ApiError).message).toBe(check);
+		}
 	});
 
 	test("a bare error status gets a sentence with the number", async () => {

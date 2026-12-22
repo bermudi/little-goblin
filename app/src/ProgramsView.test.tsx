@@ -190,7 +190,7 @@ beforeEach(() => {
 		...sdkDomGlobals(win),
 		["IS_REACT_ACT_ENVIRONMENT", true],
 	] as const) {
-		globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+		if (!globals.has(name)) globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
 		Reflect.set(globalThis, name, value);
 	}
 });

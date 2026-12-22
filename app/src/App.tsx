@@ -43,7 +43,7 @@ import {
 	setChatNotePin,
 	statusFailure,
 	telegramDoor,
-	UNREADABLE_ANSWER,
+	UNREADABLE_AFTER_CHANGE,
 } from "./api.ts";
 import { describe } from "./opsShared.tsx";
 import { composerDraftStorageKey, loadStagedPins, moveComposerDraft, saveComposerDraft, saveStagedPins } from "./composerDraft.ts";
@@ -1240,7 +1240,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		const seq = navigationSeq.current;
 		const messageId = crypto.randomUUID();
 		const result = await requestBot(token, messageId, text);
-		if (!("conversationId" in result)) throw new Error(UNREADABLE_ANSWER);
+		if (!("conversationId" in result)) throw new Error(UNREADABLE_AFTER_CHANGE);
 		setBotRequestDraft((draft) => draft.trim() === text ? "" : draft);
 		if (seq === navigationSeq.current) {
 			setRollingViewing(null);
@@ -1964,7 +1964,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 										if (response.status !== 202) throw new Error(statusFailure("Couldn't send your message", response.status));
 										const result = parseAppChatResponse(await response.json());
 										if (!("conversationId" in result))
-											throw new Error(UNREADABLE_ANSWER);
+											throw new Error(UNREADABLE_AFTER_CHANGE);
 										const pinsSaved = removeStagedPins("rolling", pinned.map((pin) => pin.id));
 										setRollingViewing(null);
 										setRollingRouted(result.conversationId);

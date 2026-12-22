@@ -167,6 +167,8 @@ export function statusFailure(lead: string, status: number): string {
 }
 
 export const UNREADABLE_ANSWER = "Goblin sent an answer the app can't read. Reload and try again.";
+export const UNREADABLE_AFTER_CHANGE =
+	"Goblin sent an answer the app can't read. It may have worked: reload and check before you try again.";
 
 const errorBodySchema = z.looseObject({ error: z.string().optional(), message: z.string().optional() });
 
@@ -286,12 +288,12 @@ async function rawRequest(
 	});
 }
 
-async function jsonBody(res: Response): Promise<unknown> {
+async function jsonBody(res: Response, unreadable: string): Promise<unknown> {
 	try {
 		const raw: unknown = await res.json();
 		return raw;
 	} catch (err) {
-		throw new ApiError(res.status, UNREADABLE_ANSWER, undefined, err);
+		throw new ApiError(res.status, unreadable, undefined, err);
 	}
 }
 
@@ -313,11 +315,12 @@ export async function requestMeta<T>(
 		}
 		throw new ApiError(res.status, detail, body);
 	}
-	const raw = await jsonBody(res);
+	const unreadable = (init?.method ?? "GET") === "GET" ? UNREADABLE_ANSWER : UNREADABLE_AFTER_CHANGE;
+	const raw = await jsonBody(res, unreadable);
 	if (schema !== undefined) {
 		const parsed = schema.safeParse(raw);
 		if (!parsed.success) {
-			throw new ApiError(res.status, UNREADABLE_ANSWER, undefined, parsed.error);
+			throw new ApiError(res.status, unreadable, undefined, parsed.error);
 		}
 		return {
 			data: parsed.data,
@@ -739,7 +742,7 @@ export async function patchNote(
 // carries the live note so the page's conflict bar never refetches.
 async function decodeNoteMutation(res: Response): Promise<{ data: AppNote; etag: string | null }> {
 	if (res.status === 409) {
-		const raw = await jsonBody(res);
+		const raw = await jsonBody(res, UNREADABLE_ANSWER);
 		const parsed = z.looseObject({ note: appNoteSchema }).safeParse(raw);
 		if (!parsed.success)
 			throw new ApiError(409, UNREADABLE_ANSWER, undefined, parsed.error);
@@ -755,10 +758,10 @@ async function decodeNoteMutation(res: Response): Promise<{ data: AppNote; etag:
 		}
 		throw new ApiError(res.status, detail);
 	}
-	const raw = await jsonBody(res);
+	const raw = await jsonBody(res, UNREADABLE_AFTER_CHANGE);
 	const parsed = appNoteSchema.safeParse(raw);
 	if (!parsed.success)
-		throw new ApiError(res.status, UNREADABLE_ANSWER, undefined, parsed.error);
+		throw new ApiError(res.status, UNREADABLE_AFTER_CHANGE, undefined, parsed.error);
 	return { data: parsed.data, etag: res.headers.get("etag") };
 }
 

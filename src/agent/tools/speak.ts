@@ -65,8 +65,12 @@ export function speakTool(
 						await deliver(audio, toolCallId);
 					} catch (err) {
 						log.warn("speak delivery failed", { sent, total: chunks.length, error: String(err) });
+						const unsure = err instanceof Error && err.name.endsWith("TimeoutError");
+						const which = `voice note ${sent + 1} of ${chunks.length}`;
 						return {
-							error: `voice note ${sent + 1} of ${chunks.length} was not delivered: ${String(err)}. ${sent} already arrived — do not resend those.`,
+							error: unsure
+								? `${which} timed out and may have arrived: ${String(err)}. ${sent} arrived before it — do not resend those; ask the operator whether note ${sent + 1} arrived before sending it again.`
+								: `${which} was not delivered: ${String(err)}. ${sent} already arrived — do not resend those.`,
 						};
 					}
 					sent += 1;

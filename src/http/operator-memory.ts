@@ -372,6 +372,8 @@ async function conversationExchanges(
 	);
 }
 
+const DESTINATION_CHANGED = "memory destination changed — restart to apply";
+
 function memoryGate(deps: OperatorDeps): Memory | string {
 	const configured = deps.configRef.current.memory;
 	const targetChanged =
@@ -380,9 +382,7 @@ function memoryGate(deps: OperatorDeps): Memory | string {
 		(configured.baseUrl !== deps.memory.target.baseUrl ||
 			configured.bankId !== deps.memory.target.bankId);
 	if (!deps.memory || !configured || targetChanged) {
-		return targetChanged
-			? "memory destination changed — restart to apply"
-			: "memory is not configured";
+		return targetChanged ? DESTINATION_CHANGED : "memory is not configured";
 	}
 	return deps.memory;
 }
@@ -440,7 +440,7 @@ export function memoryStatusResponse(deps: OperatorDeps): MemoryStatusResponse {
 		const deleting = deps.memoryParkedForgets?.() ?? 0;
 		return {
 			state: "disabled",
-			detail: [gate, parkedForgetNote(deleting, true)].filter(Boolean).join("; "),
+			detail: [gate, parkedForgetNote(deleting, gate === DESTINATION_CHANGED ? "restart" : "off")].filter(Boolean).join("; "),
 			deleting,
 			completed: 0,
 			blocked: 0,

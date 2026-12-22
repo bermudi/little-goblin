@@ -43,6 +43,11 @@ export function relTime(iso: string | null, now = Date.now()): string {
 	});
 }
 
+export function relTimeAgo(iso: string | null, now = Date.now()): string {
+	const t = relTime(iso, now);
+	return /^\d+[mhd]$/.test(t) ? `${t} ago` : t;
+}
+
 export { tzAbbrev } from "../../src/cron-words.ts";
 
 export function uptime(sec: number): string {

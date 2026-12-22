@@ -31,11 +31,11 @@ import {
 } from "./settingsDraft.ts";
 
 describe("the client's copies of server vocabularies", () => {
-	const NOT_IN_SETTINGS = ["commands"];
+	const SWITCHED_ON_BY_HAND_IN_CONFIG_FILE = ["commands"];
 
 	test("capabilities: every server capability but the named ones, in the server's order", () => {
 		expect([...CAPABILITY_NAMES]).toEqual(
-			capabilityNames.filter((name) => !NOT_IN_SETTINGS.includes(name)),
+			capabilityNames.filter((name) => !SWITCHED_ON_BY_HAND_IN_CONFIG_FILE.includes(name)),
 		);
 	});
 

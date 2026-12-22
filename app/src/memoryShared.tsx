@@ -7,7 +7,7 @@ import type { ReactNode } from "react";
 import type { MemoryDocDetailResponse, MemoryDocListItem } from "../../src/http/operator-wire.ts";
 import { forgetMemoryDocument, getMemoryDocument } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
-import { describe, relTime } from "./opsShared.tsx";
+import { describe, relTime, relTimeAgo } from "./opsShared.tsx";
 
 // exchange/<conversation>/<n>/<uuid> → a human row label. The raw id is
 // server plumbing: in a thread sheet every row shares one conversation,
@@ -156,8 +156,8 @@ export function MemoryDocDetail({
 			</h2>
 			<div className="card">
 				<div className="doc-meta">
-					<span>retained {relTime(detail.document.createdAt)}</span>
-					<span>updated {relTime(detail.document.updatedAt)}</span>
+					<span>retained {relTimeAgo(detail.document.createdAt)}</span>
+					<span>updated {relTimeAgo(detail.document.updatedAt)}</span>
 					{detail.document.conversationId !== null && (
 						<span className="mono">{detail.document.conversationId}</span>
 					)}

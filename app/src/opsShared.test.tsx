@@ -7,7 +7,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Window } from "happy-dom";
 import { ApiError } from "./api.ts";
-import { bytes, relTime, useLoad } from "./opsShared.tsx";
+import { bytes, relTime, relTimeAgo, useLoad } from "./opsShared.tsx";
 
 let win: Window;
 let container: HTMLElement;
@@ -147,4 +147,16 @@ test("relTime reads now, minutes, hours, days, then the date", () => {
 	expect(ago(3 * 86_400_000)).toBe("3d");
 	expect(relTime(null, now)).toBe("—");
 	expect(relTime("not a date", now)).toBe("");
+});
+
+test("relTimeAgo adds ago to counts and leaves now, dates and blanks alone", () => {
+	const now = Date.parse("2026-12-20T12:00:00Z");
+	const ago = (ms: number) => relTimeAgo(new Date(now - ms).toISOString(), now);
+	expect(ago(5_000)).toBe("now");
+	expect(ago(3 * 60_000)).toBe("3m ago");
+	expect(ago(2 * 3_600_000)).toBe("2h ago");
+	expect(ago(4 * 86_400_000)).toBe("4d ago");
+	expect(ago(30 * 86_400_000)).toBe(relTime(new Date(now - 30 * 86_400_000).toISOString(), now));
+	expect(relTimeAgo(null, now)).toBe("—");
+	expect(relTimeAgo("not a date", now)).toBe("");
 });

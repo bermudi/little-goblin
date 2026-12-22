@@ -19,7 +19,7 @@ import {
 } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
 import { MemoryDocDetail, MemoryDocRow, useMemoryDocSheet } from "./memoryShared.tsx";
-import { relTime } from "./opsShared.tsx";
+import { relTimeAgo } from "./opsShared.tsx";
 import { describe, LoadFailed } from "./opsShared.tsx";
 import { Sheet, SheetTitle } from "./Sheet.tsx";
 
@@ -67,7 +67,7 @@ function SkillRow({
 					</>
 				)}
 				{" · "}
-				{skill.kind === "reviewer" ? "distilled" : "authored"} {relTime(skill.firstAt)}
+				{skill.kind === "reviewer" ? "distilled" : "authored"} {relTimeAgo(skill.firstAt)}
 			</span>
 			{skill.pending && (
 				<span className="skill-decide">

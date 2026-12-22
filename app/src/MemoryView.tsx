@@ -9,7 +9,7 @@ import {
 } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
 import { describe, LoadFailed } from "./opsShared.tsx";
-import { relTime } from "./opsShared.tsx";
+import { relTimeAgo } from "./opsShared.tsx";
 import { useLiveStoreOrNull } from "./useLive.tsx";
 import type {
 	MemoryDocDetailResponse,
@@ -40,7 +40,7 @@ type DocPanel =
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const when = (iso: string | null) => {
-	const t = relTime(iso);
+	const t = relTimeAgo(iso);
 	return t === "now" ? "just now" : t;
 };
 

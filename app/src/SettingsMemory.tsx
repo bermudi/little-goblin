@@ -2,7 +2,7 @@
 // installer-managed; the draft keeps every field opaque and the form
 // edits only the switch and the recall budget.
 
-import { relTime } from "./opsShared.tsx";
+import { relTimeAgo } from "./opsShared.tsx";
 import { Row, SectionHead, Seg, Switch } from './settingsKit.tsx';
 import type { SettingsCtx } from './settingsKit.tsx';
 
@@ -82,7 +82,7 @@ export function SettingsMemory({ ctx }: { ctx: SettingsCtx }) {
 							<span className="stat-val mono">
 								{memStatus.lastRecallAt === null
 									? "—"
-									: `${relTime(memStatus.lastRecallAt)}${
+									: `${relTimeAgo(memStatus.lastRecallAt)}${
 											memStatus.lastRecallOk === false ? " (failed)" : ""
 										}`}
 							</span>

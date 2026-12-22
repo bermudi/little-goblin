@@ -70,6 +70,22 @@ describe("DelegationsView", () => {
 		for (const k of installed) Reflect.deleteProperty(globalThis, k);
 	});
 
+	test("an unconfigured service reads as off, not as a failure", async () => {
+		globalThis.fetch = (() =>
+			Promise.resolve(
+				new Response(JSON.stringify({ error: "delegation is not configured" }), {
+					status: 503,
+					headers: { "content-type": "application/json" },
+				}),
+			)) as unknown as typeof fetch;
+		root = createRoot(container);
+		await act(async () => {
+			root?.render(withLive(<DelegationsView token={null} />));
+		});
+		expect(container.querySelector("h1")?.textContent).toBe("Delegation is off");
+		expect(container.querySelector('[role="alert"]')).toBeNull();
+	});
+
 	test("a stop with warnings keeps them on screen after the row moves", async () => {
 		let rows = [item(4, "running")];
 		globalThis.fetch = ((_input: string, init?: RequestInit) => {

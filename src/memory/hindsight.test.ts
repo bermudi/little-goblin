@@ -56,7 +56,7 @@ describe("Hindsight HTTP boundary", () => {
 			expect(await request.json()).toEqual({
 				query: "related",
 				max_tokens: 2048,
-				budget: "low",
+				budget: "mid",
 				prefer_observations: true,
 				min_scores: { semantic: 0.3 },
 			});
@@ -188,7 +188,7 @@ describe("Hindsight HTTP boundary", () => {
 				body: {
 					query: "notification preference",
 					max_tokens: 512,
-					budget: "low",
+					budget: "mid",
 					prefer_observations: true,
 				},
 			},

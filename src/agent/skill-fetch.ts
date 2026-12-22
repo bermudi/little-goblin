@@ -434,6 +434,38 @@ interface TarEntry {
 	size: number;
 }
 
+const ESCAPES: Record<string, number> = { a: 7, b: 8, f: 12, n: 10, r: 13, t: 9, v: 11, "\\": 92 };
+
+function unescapeTarName(raw: string): string {
+	if (!raw.includes("\\")) return raw;
+	const bytes: number[] = [];
+	const src = new TextEncoder().encode(raw);
+	for (let i = 0; i < src.length; ) {
+		const b = src[i] ?? 0;
+		if (b !== 92) {
+			bytes.push(b);
+			i += 1;
+			continue;
+		}
+		const octal = /^[0-7]{3}/.exec(new TextDecoder().decode(src.slice(i + 1, i + 4)));
+		const escaped = ESCAPES[String.fromCharCode(src[i + 1] ?? 0)];
+		if (octal !== null) {
+			bytes.push(parseInt(octal[0], 8));
+			i += 4;
+		} else if (escaped !== undefined) {
+			bytes.push(escaped);
+			i += 2;
+		} else {
+			throw new SkillFetchError(`unrecognized escape in tar listing: ${raw.slice(0, 120)}`, "invalid");
+		}
+	}
+	try {
+		return new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(bytes));
+	} catch {
+		throw new SkillFetchError(`tar listing name is not valid UTF-8: ${raw.slice(0, 120)}`, "invalid");
+	}
+}
+
 function parseListing(text: string): TarEntry[] {
 	const entries: TarEntry[] = [];
 	for (const line of text.split("\n")) {
@@ -462,7 +494,7 @@ function parseListing(text: string): TarEntry[] {
 				: m[1] === "-"
 					? "file"
 					: "other";
-		entries.push({ kind, path: raw, size });
+		entries.push({ kind, path: unescapeTarName(raw), size });
 	}
 	return entries;
 }

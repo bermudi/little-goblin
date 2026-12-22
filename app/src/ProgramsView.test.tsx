@@ -72,7 +72,7 @@ test("status: disabled wins, a past-due next run is late, otherwise enabled", ()
 
 test("trigger words: cron in words, raw cron when not covered, else how it starts", () => {
 	expect(triggerWords(program({}))).toBe("Daily 07:00");
-	expect(triggerWords(program({ cron: "7 3 5 2 *" }))).toBe("7 3 5 2 *");
+	expect(triggerWords(program({ cron: "7 3 5 2 1" }))).toBe("7 3 5 2 1");
 	expect(triggerWords(program({ cron: null, hasHook: true }))).toBe("Webhook");
 	expect(triggerWords(program({ cron: null, mailFilter: "from:a" }))).toBe("On new mail");
 	expect(triggerWords(program({ cron: null }))).toBe("Manual");

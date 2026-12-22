@@ -18,9 +18,15 @@ bun run try <name>      # defaults to "default"
 It installs dependencies and builds the app if needed, boots goblin, waits until the client and API both answer, and prints the URL on stdout. A cold start takes a few seconds. If your tool runner kills the process group when the command returns (the instance dies right after boot), launch it as `setsid bun run try <name>`. Names are lowercase letters, digits and dashes. Use your branch or issue as the name.
 
 An existing instance is reused only when its recorded checkout path, commit,
-and clean/dirty state match the current checkout. Otherwise `try` stops that
-instance and starts it from the current checkout. Starts with the same name are
-serialized; a lock held by a dead process is recovered. The command reports
+and clean/dirty state match the current checkout, **and** the mode flags in your
+shell (`GOBLIN_VERIFY_MAIL`, `GOBLIN_VERIFY_MAILBOX`, `GOBLIN_TRY_TASK_SECRETS`,
+`GOBLIN_TRY_DESKTOPS`, `GOBLIN_TRY_MODEL`, `GOBLIN_TRY_MAILBOX`) match the ones it
+started with. Otherwise `try` stops that instance and starts a new one **on an
+empty home: its chats, notes and data are gone**. The command prints which flag
+or checkout change caused it. To get the same instance back with its data, run
+`bun run try restart <name>` (it uses the flags saved in the instance, not your
+shell's) or read the URL with `bun run try url <name>`. Starts with the same name
+are serialized; a lock held by a dead process is recovered. The command reports
 whether it reused, restarted, or waited for the instance.
 
 Each instance gets:
@@ -37,6 +43,11 @@ Several instances can run side by side. It does still fetch public model catalog
 A real model turn needs a real key. Add it under Settings → Accounts & keys in the throwaway instance. Only the operator does this, and only if the change depends on it. Never copy keys or `auth.jsonl` from the real home.
 
 ## Mailbox checks
+
+Use `GOBLIN_VERIFY_MAIL=1 bun run try <name>` to draft, approve and send a Gmail
+message, and to wake a program on new mail, with no real account. Gmail sends go
+to a loopback server and Gmail reads go to a fake `gws` placed first on the
+instance's `PATH`. See [features/mail.md](features/mail.md).
 
 Use `GOBLIN_VERIFY_MAILBOX=1 bun run try <name>` for the
 [loopback IMAP and SMTP fixture](features/mail.md#goblins-own-address).
@@ -116,7 +127,24 @@ The [Rolling chat journey](features/rolling.md) shows how to continue a roll
 or start a new subject with `[new topic]`. Computer children on an isolated
 desktop are in [features/desktops.md](features/desktops.md).
 
-The database is at `/tmp/goblin-verify/<name>/state/goblin.sqlite`. Open it with `sqlite3 -readonly`. Logs are `state/goblin.log` and `goblin.stderr` in the same home, and `fake-model.log` lists every request the model got.
+The database is at `/tmp/goblin-verify/<name>/state/goblin.sqlite`. Open it with `sqlite3 -readonly`. Logs are `state/goblin.log` and `goblin.stderr` in the same home, and `fake-model.log` lists every request line the model got.
+
+### What the model received
+
+`/tmp/goblin-verify/<name>/model-requests.jsonl` keeps one line per chat
+request: `{"at", "path", "body"}`. `body` is the full request: `messages`
+(system prompt, history, tool results), `tools`, and settings. It has
+throwaway data only. It does not record the reply. Examples:
+
+```sh
+R=/tmp/goblin-verify/<name>/model-requests.jsonl
+wc -l < "$R"                                        # requests so far
+tail -n 1 "$R" | jq -r '.body.messages[] | "\(.role): \(.content|tostring|.[0:200])"'
+tail -n 1 "$R" | jq -r '[.body.tools[]?.function.name]|join(" ")'   # tools it saw
+jq -r 'select(.body.messages|tostring|contains("needle")) | .at' "$R"   # which requests had the text
+```
+
+The file survives `try restart`. A fresh `try <name>` starts it empty.
 
 ## Evidence
 

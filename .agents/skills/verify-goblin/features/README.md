@@ -5,7 +5,9 @@ How to reach and prove each feature from the user's point of view. Every entry h
 | Feature | File |
 | --- | --- |
 | Browser sign-in card: private card, manual entry, saved code, GET handover | [browser-signin.md](browser-signin.md) |
-| Chat: send a message, get a reply | [chat.md](chat.md) |
+| Attention page: what waits on you, and how to make each kind of item | [attention.md](attention.md) |
+| Chat: send a message, get a reply, overflow the context | [chat.md](chat.md) |
+| Context window page: what the model was sent, model-call trajectory | [context-window.md](context-window.md) |
 | Chat: ask for an API key without putting it in chat | [task-secrets.md](task-secrets.md) |
 | Delegation on Herdr: delegate start on a throwaway herdr server, watcher settle, done notice | [delegation.md](delegation.md) |
 | Desktops: live Browser card, side pane, take control and hand back | [desktops.md](desktops.md) |
@@ -14,7 +16,8 @@ How to reach and prove each feature from the user's point of view. Every entry h
 | Handovers: pass a request between two bots and stop a loop | [handovers.md](handovers.md) |
 | Home screen: marks, Active, subagent folds, Goblin's face, the start page | [home.md](home.md) |
 | Live app state: lists update on a feed announcement, reconnect line | [live.md](live.md) |
-| Mail: approve a Gmail form or send from Goblin's own address, search/read/watch its inbox | [mail.md](mail.md) |
+| Mail: approve a Gmail form, watch Gmail with a program's mail filter, send from Goblin's own address, search/read/watch its inbox | [mail.md](mail.md) |
+| Memories page: saved exchanges, blocked saves, forget; against a fake upstream | [memory.md](memory.md) |
 | Notes: create and rename | [notes.md](notes.md) |
 | Project retirement | [project-retirement.md](project-retirement.md) |
 | Rolling chat: continue and start a new conversation | [rolling.md](rolling.md) |
@@ -24,4 +27,4 @@ How to reach and prove each feature from the user's point of view. Every entry h
 | Status: service and memory state | [status.md](status.md) |
 | Voice notes: upload audio and prove transcription | [voice.md](voice.md) |
 
-Not yet mapped: search, attention, memories, programs, files, log, generic attachments, Telegram.
+Not yet mapped: search, programs (except a mail filter, in mail.md), files, log, generic attachments, Telegram.

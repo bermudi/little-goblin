@@ -30,6 +30,41 @@ conversation uses that model; Settings > Models > Default models > App chats
 must still show its prior value. An untouched composer must still use the
 current default.
 
+### Context overflow
+
+Drive the overflow rail (overflow, compaction, resume) with no real model.
+A marker in the last message makes the fake model answer an agent turn with a
+context-length error. A turn counts as an agent turn when its request lists
+tools. Side calls such as the chat title are not hit.
+
+- `[overflow-once]`: the first turn with that exact message overflows.
+  Goblin compacts and resumes, and the resumed turn gets a normal reply.
+- `[overflow]`: every turn overflows. Goblin compacts once, overflows again,
+  and ends with a notice that the context window is still full.
+
+Compaction needs old history to fold: it keeps the newest ~10,000 tokens
+verbatim. In a fresh chat, send one long message first (about 60,000
+characters), then a short one, then the marker. Without that, the log says
+`compaction skipped … nothing worth compacting` and the turn fails. With no
+browser, send each message with `POST /api/app/chat` (recipe in
+[voice.md](voice.md#driving-it-with-curl)) and wait a few seconds between them.
+
+```sh
+LONG=$(head -c 60000 /dev/zero | tr '\0' 'x' | fold -w 80 | head -c 60000)
+# send "$LONG", then "second", then "third [overflow-once]"
+```
+
+Proof for `[overflow-once]`: `goblin.log` has `context overflow — compacting
+and resuming turn`, `history compacted` and a later reply. In `turn_runs` the
+first run is `error` and `undelivered` and the resumed run is `completed`. The
+chat shows the reply to the marker message. Proof for `[overflow]`: the chat
+gets a system notice `context window still full after compacting once`.
+
+While compacting, the fake model answers any request that carries Goblin's
+compaction instruction with a five-heading summary that passes the audit (only
+the overflow path was driven; "Compact now" was not). The fake cannot fail a summary on purpose,
+cannot act as a fallback model, and no route injects a journal write fault.
+
 ### Sent files
 
 Send `[sent-media]` and wait for `verify-sent-media: sent both copies`.

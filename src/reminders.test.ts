@@ -367,6 +367,22 @@ describe("repeating reminders", () => {
 		expect(attempt("UTC", "2026-03-02T09:00:00Z", "0,50 0,23 * * 1,2", "2026-03-02T23:55:00Z").cron).toBe("0,50 0,23 * * 1,2");
 	});
 
+	test("a gap is judged on the days the rhythm keeps", () => {
+		inZone("UTC", () => {
+		const r = rig("2026-12-22T18:00:00Z");
+		try {
+			const add = (cron: string, every: { everyDays?: number; everyWeeks?: number }) =>
+				r.reminders.add({ conversationId: r.conv.id, cron, text: "x", until: null, ...every });
+			expect(add("0,50 0,23 * * *", { everyDays: 2 }).state).toBe("active");
+			expect(add("0,50 0,23 * * 0,1", { everyWeeks: 2 }).state).toBe("active");
+			expect(() => add("0,50 0,23 * * 1,2", { everyWeeks: 2 })).toThrow("every 15 minutes");
+			expect(() => add("0,10 9 * * *", { everyDays: 2 })).toThrow("every 15 minutes");
+		} finally {
+			r.store.close();
+		}
+		});
+	});
+
 	test("a busy schedule that is allowed is checked quickly", () => {
 		inZone("America/New_York", () => {
 			const r = rig("2026-03-01T00:00:00Z");

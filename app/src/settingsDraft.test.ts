@@ -2,12 +2,17 @@ import { describe, expect, test } from "bun:test";
 import { parseConfig } from "../../src/config.ts";
 import {
 	authDefaults,
+	capabilityNames,
 	type Config,
+	DEFAULT_TTS_VOICE,
 	delegationConfigSchema,
 	memoryConfigSchema,
+	thinkingLevels,
+	ttsCloudDefaults,
 } from "../../src/config-schema.ts";
 import {
 	bodyFromDraft,
+	CAPABILITY_NAMES,
 	capabilityFlags,
 	displayLevel,
 	draftFromConfig,
@@ -18,9 +23,37 @@ import {
 	switchTranscriptionKind,
 	switchTtsKind,
 	type TrKindStash,
+	THINKING_ORDER,
+	TTS_KINDS,
 	type TtsKindStash,
 	validateDraft,
+	VOICE_SUGGESTIONS,
 } from "./settingsDraft.ts";
+
+describe("the client's copies of server vocabularies", () => {
+	const NOT_IN_SETTINGS = ["commands"];
+
+	test("capabilities: every server capability but the named ones, in the server's order", () => {
+		expect([...CAPABILITY_NAMES]).toEqual(
+			capabilityNames.filter((name) => !NOT_IN_SETTINGS.includes(name)),
+		);
+	});
+
+	test("thinking levels: the server's list, weakest first", () => {
+		expect([...THINKING_ORDER]).toEqual([...thinkingLevels]);
+	});
+
+	test("speech kinds: edge plus every cloud kind the server defaults", () => {
+		const kinds: string[] = [...TTS_KINDS];
+		expect(kinds.sort()).toEqual(["edge", ...Object.keys(ttsCloudDefaults)].sort());
+	});
+
+	test("voice suggestions: the server's default voice leads and every entry is an edge voice name", () => {
+		expect(VOICE_SUGGESTIONS[0]).toBe(DEFAULT_TTS_VOICE);
+		expect(new Set(VOICE_SUGGESTIONS).size).toBe(VOICE_SUGGESTIONS.length);
+		for (const voice of VOICE_SUGGESTIONS) expect(voice).toMatch(/^[a-z]{2}-[A-Z]{2}-\w+Neural$/);
+	});
+});
 
 // A Config in its parsed shape — the same object the settings GET
 // ships inside ConfigResponse.

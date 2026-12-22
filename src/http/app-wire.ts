@@ -462,9 +462,6 @@ export interface AppContextView {
 	output: number | null;
 	cacheRead: number | null;
 	cacheWrite: number | null;
-	/** True when `input` is sized from the stored history, not read from
-	 *  a provider report — after a compaction, or a turn cut off before
-	 *  it reported. */
 	estimated: boolean;
 	cacheHitRate: number | null;
 	avgCacheHitRate: number | null;

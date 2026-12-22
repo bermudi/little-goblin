@@ -10,6 +10,7 @@ import type {
 	ThinkingLevel,
 	TranscriptionEntry,
 	transcriptionKinds,
+	TtsConfig,
 } from "../../src/config-schema.ts";
 import type { ConfigPostBody, ConfigResponse } from "../../src/http/operator-wire.ts";
 import { typedFromEntries } from "../../src/narrow.ts";
@@ -115,7 +116,8 @@ export interface ProvDraft {
 	// drops a hand-set "off"/"cached" (same widening rule as tts).
 	webSearch?: "off" | "cached" | "live";
 }
-export type TtsKind = "edge" | "openrouter" | "logfare" | "mimo" | "onemin";
+export type TtsKind = TtsConfig["kind"];
+export const TTS_KINDS: readonly TtsKind[] = ["edge", "openrouter", "logfare", "mimo", "onemin"];
 // Widened like TrDraft: edge-only fields (rate/voices) and cloud-only
 // fields (model/auth) all ride the draft so a save never drops a hand
 // edit; bodyFromDraft emits each kind's own arm.

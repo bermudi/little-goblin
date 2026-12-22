@@ -354,4 +354,26 @@ describe("MemoryView", () => {
 		await click(more());
 		expect(requests).toHaveLength(2);
 	});
+
+	test("Try again after a failed Load more asks for that page and keeps the rows", async () => {
+		const offsets: (string | null)[] = [];
+		globalThis.fetch = ((input: RequestInfo | URL) => {
+			const url = pathOf(input);
+			if (url.pathname.endsWith("/memory/status")) return Promise.resolve(json(STATUS));
+			offsets.push(url.searchParams.get("offset"));
+			if (offsets.length === 2) return Promise.resolve(json({ error: "page failed" }, 503));
+			const id = offsets.length === 1 ? "first-page" : "second-page";
+			return Promise.resolve(saves([{ ...DOC, id, conversationName: id }], 2));
+		}) as typeof fetch;
+		mount();
+		await flush();
+		await click(more());
+		await flush();
+		expect(container.textContent).toContain("page failed");
+		await click([...container.querySelectorAll("button")].find((b) => b.textContent === "Try again")!);
+		await flush();
+		expect(offsets).toEqual(["0", "1", "1"]);
+		expect(container.textContent).toContain("first-page");
+		expect(container.textContent).toContain("second-page");
+	});
 });

@@ -896,6 +896,7 @@ describe("app approval routes", () => {
 			const body = (await res.json()) as AppApprovalDecisionResponse;
 			expect(body.status).toBe("activated");
 			expect(body.hookUrl).toMatch(/^https:\/\/g\.ts\.net\/hook\//);
+			expect(body.programId).toBe(h.programs.list()[0]!.id);
 			expect(h.programs.list()).toHaveLength(1);
 			expect(h.programs.proposals.get(proposal.id)).toMatchObject({
 				state: "approved",

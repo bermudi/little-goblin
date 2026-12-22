@@ -314,18 +314,21 @@ for ddg); every other kind names an `auth.jsonl` record.
 
 Either tool also accepts an ordered **list** of entries — a fallback
 chain. First entry is primary; transport, HTTP, or auth failures advance
-to the next; an empty result set is a valid answer and stops the walk.
-When a fallback serves, the result says so (`(via ddg — brave: HTTP
-402 …)`) and each failed attempt gets its own log line. Chains are
+to the next, and so does a search with zero matches: one provider finding
+nothing is not proof that nothing exists, so the query goes to the next
+entry (and any usage charge of that service). When a fallback serves, the
+result says so (`(via ddg — brave: HTTP 402 …)`) and each failed attempt
+gets its own log line. Chains are
 explicit config — no provider is ever injected you didn't write.
 
 `fetch` selects the extraction provider behind the `fetch` tool — kinds
 `local` (default when unset: direct HTTP + readability, no key), `jina`,
 `tavily`, `firecrawl`, `parallel`, with the same list rule (`local` may
-appear in the chain). Unlike search, a fetch result with almost no text
-(under 200 chars: a JavaScript shell, or a site that blocks that
-provider's crawler) also advances the chain, because the next provider
-may still get the page. When no entry gets the page and at least one
+appear in the chain). A fetch result with almost no text (under 200
+chars: a JavaScript shell, or a site that blocks that provider's crawler)
+also advances the chain, because the next provider may still get the page.
+That is a separate rule from search's zero matches: a thin page is a weak
+answer, not an empty one. When no entry gets the page and at least one
 came back thin, the tool answers `empty-extraction` with the
 browser-skill hint; when every entry failed outright, it fails with each
 provider's error. Local `too-large` and `binary` refusals also advance to

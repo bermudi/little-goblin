@@ -1393,6 +1393,28 @@ describe("browser back/forward and the unsaved settings editor", () => {
 		expect(container.querySelector('[role="dialog"]')).toBeNull();
 	});
 
+	test("Escape on the thread-sources sheet puts focus back on Chat tools", async () => {
+		seedConversation();
+		await mount();
+		await selectFixture();
+		const tools = container.querySelector<HTMLElement>('main > header button[aria-label="Chat tools"]');
+		await chatTool("From this thread");
+		await settle();
+		expect(container.querySelector('[role="dialog"]')).not.toBeNull();
+		const focused = win.document.activeElement;
+		expect(
+			focused !== null &&
+				container.querySelector('[role="dialog"]')?.contains(focused as unknown as Node) === true,
+		).toBe(true);
+		await act(async () => {
+			(focused as unknown as EventTarget | null)?.dispatchEvent(
+				new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }) as unknown as Event,
+			);
+		});
+		expect(container.querySelector('[role="dialog"]')).toBeNull();
+		expect((win.document.activeElement as unknown) === (tools as unknown)).toBe(true);
+	});
+
 	test("subagents stay out of the chat list and their header links back to the parent", async () => {
 		seedConversation();
 		conversations.push({
@@ -5862,14 +5884,14 @@ describe("a stale refresh failure does not clobber a newer refresh", () => {
 		await settle();
 		await act(async () =>
 			gets[gets.length - 1]!.resolve(
-				new Response(JSON.stringify({ error: "boom" }), {
+				new Response(JSON.stringify({ error: "database busy for list" }), {
 					status: 500,
 					headers: { "content-type": "application/json" },
 				}),
 			),
 		);
 		await settle();
-		expect(container.textContent).toContain("Couldn't load the chat list.");
+		expect(container.textContent).toContain("Couldn't load the chat list. database busy for list");
 		const before = gets.length;
 		const tryAgain = [...container.querySelectorAll(".load-failed button")].find(
 			(b) => b.textContent === "Try again",

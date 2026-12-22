@@ -17,6 +17,8 @@ import {
 	triggerWords,
 } from "./ProgramsView.tsx";
 import { LiveStore } from "./live.ts";
+import { HookUrlReveals, revealHookUrl } from "./hookReveals.tsx";
+import { sdkDomGlobals } from "./sdkDom.ts";
 import { withLive } from "./testkit.ts";
 
 const NOW = Date.parse("2026-11-07T12:00:00Z");
@@ -185,6 +187,7 @@ beforeEach(() => {
 		["MouseEvent", win.MouseEvent],
 		["KeyboardEvent", win.KeyboardEvent],
 		["CustomEvent", win.CustomEvent],
+		...sdkDomGlobals(win),
 		["IS_REACT_ACT_ENVIRONMENT", true],
 	] as const) {
 		globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
@@ -659,4 +662,61 @@ test("a failed load offers Try again, and a failed refresh keeps the table", asy
 	await act(async () => store.refresh("programs"));
 	expect(container.textContent).toContain("Couldn't load programs.");
 	expect(container.querySelector(".dtable .dt-row")).not.toBeNull();
+});
+
+test("disabling a hook or deleting its program retires the URL still on offer, and only that program's", async () => {
+	const programs = [
+		program({ id: 1, name: "Hooked", hasHook: true }),
+		program({ id: 2, name: "Kept", hasHook: true }),
+	];
+	fakeServer(programs, { programs: [], bots: [], mail: [], actions: [], serverTimeZone: "UTC" }, "UTC");
+	const base = globalThis.fetch;
+	globalThis.fetch = Object.assign(
+		async (input: string | URL | Request, init?: RequestInit) => {
+			const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
+			if (url.pathname === "/api/app/programs/1/hook" && init?.method === "POST") {
+				programs[0]!.hasHook = false;
+				return Response.json({
+					status: "updated",
+					message: "hook disabled",
+					program: { ...programs[0]!, hasHook: false },
+				});
+			}
+			if (url.pathname === "/api/app/programs/2" && init?.method === "DELETE") {
+				programs.splice(1, 1);
+				return Response.json({ status: "deleted", message: "program #2 deleted" });
+			}
+			return base(input, init);
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	const waitFor = async (pred: () => boolean, label: string) => {
+		for (let i = 0; i < 100; i++) {
+			if (pred()) return;
+			await act(async () => {
+				await new Promise((r) => setTimeout(r, 10));
+			});
+		}
+		throw new Error(`timed out waiting for ${label}`);
+	};
+	const offered = () => [...container.querySelectorAll(".secret-reveal pre")].map((el) => el.textContent);
+	const button = (label: string) =>
+		[...container.querySelectorAll("button")].find((b) => b.textContent === label) as HTMLElement;
+	root = createRoot(container);
+	await act(async () =>
+		root?.render(withLive(<><ProgramsView token={null} now={NOW} /><HookUrlReveals /></>)),
+	);
+	await act(async () => {
+		revealHookUrl({ url: "https://goblin.example/hooks/one", name: "Hooked", programId: 1 });
+		revealHookUrl({ url: "https://goblin.example/hooks/two", name: "Kept", programId: 2 });
+	});
+	await act(async () => (container.querySelector(".dtable .dt-row") as HTMLElement).click());
+	await act(async () => button("Disable hook").click());
+	await waitFor(() => offered().length === 1, "first URL retired");
+	expect(offered()).toEqual(["https://goblin.example/hooks/two"]);
+	await act(async () => button("‹ Programs").click());
+	await act(async () => (container.querySelectorAll(".dtable .dt-row")[1] as HTMLElement).click());
+	await act(async () => button("Delete").click());
+	await act(async () => (container.querySelector(".confirm-ok") as HTMLElement).click());
+	await waitFor(() => offered().length === 0, "second URL retired");
 });

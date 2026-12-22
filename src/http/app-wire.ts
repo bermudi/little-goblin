@@ -743,6 +743,7 @@ export interface AppApprovalDecisionResponse {
 	/** One authenticated reveal for a newly granted webhook URL. Never
 	 *  persisted or repeated by a later GET. */
 	hookUrl?: string;
+	programId?: number;
 }
 
 export type AppMailDecisionInput =
@@ -756,6 +757,7 @@ export type AppMailDecisionResponse = AppApprovalDecisionResponse | {
 	formId: string;
 	form: GmailMailForm;
 	hookUrl?: never;
+	programId?: never;
 };
 
 export interface AppProgramView {

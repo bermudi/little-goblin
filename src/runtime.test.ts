@@ -7551,6 +7551,52 @@ describe("unlanded-turn progress — error rail", () => {
 		});
 	}
 
+	test("an early failure of a turn queued behind a running turn still leaves its error", async () => {
+		const store = openStore(tmpDb("goblin-rt-early-queued-"));
+		const conv = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+		const script = sdkScript();
+		const held = heldText(script, "first answer");
+		let makes = 0;
+		const runtime = new Runtime({
+			engines: script.engines,
+			store,
+			turnJournal: openTurnJournal(store.db),
+			buildStep: () => script.step(),
+		});
+		runtime.mount({
+			makeTools: () => {
+				makes += 1;
+				if (makes > 1) throw new Error("injected queued fault");
+				return {};
+			},
+		});
+		try {
+			const first = new RecordingSink();
+			runtime.submit(conv, userMessage([{ type: "text", text: "first" }]), first);
+			await held.entered;
+			const queued = new RecordingSink();
+			runtime.submit(conv, userMessage([{ type: "text", text: "queued" }]), queued);
+			held.release();
+			expect(await first.done).toEqual({ kind: "completed" });
+			expect((await queued.done).kind).toBe("error");
+			await waitUntil(() => !runtime.busy(conv.id), "lane drains");
+			expect(script.requests()).toHaveLength(1);
+			expect(store.history(conv.id).map((m) => m.role)).toEqual([
+				"user",
+				"assistant",
+				"user",
+				"system",
+			]);
+			expect(store.history(conv.id)[3]!.metadata).toMatchObject({
+				unlanded: { kind: "failed", failure: expect.stringContaining("injected queued fault") },
+			});
+		} finally {
+			held.release();
+			await runtime.shutdown();
+			store.close();
+		}
+	});
+
 	test("a failure raised after the reply landed appends no progress event", async () => {
 		const store = openStore(tmpDb("goblin-rt-fp4-"));
 		const conv = store.resolve({ kind: "dm", chatId: 1 }, "/w");

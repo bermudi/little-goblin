@@ -260,7 +260,7 @@ export function ContextGauge({
 							? `Context window: ${busyLabel} — turn in flight`
 							: ctx === null
 								? "Context window usage"
-								: `Context window: ${contextLabel(shown)} — ${ctx.model}${oldFigures ? " — couldn't refresh, may be out of date" : ""}`
+								: `Context window: ${contextLabel(shown)} — ${ctx.model}${oldFigures ? ` — couldn't refresh (${lastError ?? "unknown error"}), may be out of date` : ""}`
 				}
 				onClick={() => {
 					if (failedRead) {
@@ -299,7 +299,7 @@ export function ContextGauge({
 					</div>
 					{oldFigures && (
 						<p className="error" role="alert">
-							Couldn't refresh these figures, so they may be out of date.{" "}
+							Couldn't refresh these figures: {lastError ?? "unknown error"}. They may be out of date.{" "}
 							<button type="button" className="ctx-act" onClick={read}>
 								Try again
 							</button>

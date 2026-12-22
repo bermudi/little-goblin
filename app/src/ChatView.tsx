@@ -7,6 +7,7 @@ import {
   appSegment,
   branchConversation,
   getMessages,
+  getPendingInputs,
   parseAppChatResponse,
   statusFailure,
   stopConversation,
@@ -38,6 +39,7 @@ import {
   messageText,
   quotaOf,
   turnMeta,
+  isBotReport,
   unlandedMeta,
   UserActions,
 } from "./chat/MetaLine.tsx";
@@ -53,7 +55,7 @@ import type {
   AppRatedReply,
 } from "../../src/http/app-wire.ts";
 import { ResumeGate } from "./chat/resumeGate.ts";
-import { LoadFailed } from "./opsShared.tsx";
+import { describe, LoadFailed } from "./opsShared.tsx";
 import { createTurnStore, isBusy, needsFreshConnection, replyStarted, useTurnView } from "./chat/turnView.ts";
 import { makeSseParser } from "./sse.ts";
 import { useLiveStoreOrNull } from "./useLive.tsx";
@@ -344,10 +346,10 @@ function EditMessageBox({
       />
       <div className="msg-edit-tools">
         <button type="button" aria-label="Attach a file" onClick={() => fileInput.current?.click()}>
-          file
+          File
         </button>
         <button type="button" aria-label="Add a skill" onClick={() => setSkillPickerOpen(true)}>
-          skill
+          Skill
         </button>
       </div>
       {uploadErrors.map((message) => (
@@ -907,7 +909,7 @@ function Chat({
   const newestId = messages.at(-1)?.id;
   useEffect(() => settleEarlierReplies(), [newestId, status]);
   const [pendingItems, setPendingItems] = useState<AppPendingInput[]>([]);
-  const [pendingReadFailed, setPendingReadFailed] = useState(false);
+  const [pendingReadFailed, setPendingReadFailed] = useState<string | null>(null);
   const [draftRestore, setDraftRestore] = useState<{
     messages: UIMessage["parts"][];
     source?: "pending-edit";
@@ -922,19 +924,14 @@ function Chat({
     };
   }, []);
   const refreshPending = () => {
-    void fetch(
-      `/api/app/conversations/${appSegment(conversationId)}/pending`,
-      { headers: token === null ? {} : { authorization: `Bearer ${token}` } },
-    )
-      .then(async (response) => {
-        if (!response.ok) throw new Error(`pending input failed (${response.status})`);
-        const value: unknown = await response.json();
+    void getPendingInputs(token, conversationId)
+      .then((value) => {
         setPendingItems(parsePendingItems(value));
-        setPendingReadFailed(false);
+        setPendingReadFailed(null);
       })
       .catch((err: unknown) => {
         console.warn("pending input read failed", err);
-        setPendingReadFailed(true);
+        setPendingReadFailed(describe(err));
       });
   };
   const refreshPendingOnMount = useEffectEvent(() => refreshPending());
@@ -1636,7 +1633,15 @@ function Chat({
                 if (unlanded === null) {
                   const speaks = m.parts.some((part) => part.type === "text" && part.text.trim() !== "");
                   el = (
-                    <div className={speaks ? "msg system notice" : "msg system"}>
+                    <div
+                      className={
+                        isBotReport(m)
+                          ? "msg system report"
+                          : speaks
+                            ? "msg system notice"
+                            : "msg system"
+                      }
+                    >
                       <MessageParts
                         parts={m.parts}
                         token={token}
@@ -1802,8 +1807,8 @@ function Chat({
                 </div>
               </div>
             )}
-            {pendingReadFailed && (
-              <LoadFailed what="your queued messages" onRetry={refreshPending} />
+            {pendingReadFailed !== null && (
+              <LoadFailed what="your queued messages" reason={pendingReadFailed} onRetry={refreshPending} />
             )}
             {waitingItems.length > 0 && (
               <section className="pending-inputs" aria-label="Pending input">

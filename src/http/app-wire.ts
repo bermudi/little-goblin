@@ -780,6 +780,8 @@ export interface AppReminderItem {
 	at: string;
 	cron: string | null;
 	until: string | null;
+	everyDays: number | null;
+	everyWeeks: number | null;
 }
 
 export interface AppRemindersResponse {

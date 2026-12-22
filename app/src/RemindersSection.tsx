@@ -41,13 +41,24 @@ export function momentWords(iso: string, now: number, timeZone: string): string 
 	return `${day} at ${clockWords(at, timeZone)}`;
 }
 
+function repeatWords(item: AppReminderItem, cron: string): string {
+	const words = cronWords(cron) ?? cron;
+	if (item.everyWeeks !== null) {
+		return `${item.everyWeeks === 2 ? "Every other week" : `Every ${item.everyWeeks} weeks`}: ${words}`;
+	}
+	if (item.everyDays !== null) {
+		return `${item.everyDays === 2 ? "Every other day" : `Every ${item.everyDays} days`}: ${words.replace(/^Daily /, "")}`;
+	}
+	return words;
+}
+
 export function scheduleWords(item: AppReminderItem, now: number, timeZone: string): { main: string; next: string | null } {
 	if (item.cron === null) return { main: momentWords(item.at, now, timeZone), next: null };
 	const zone = tzAbbrev(timeZone);
 	const until = item.until === null
 		? ""
 		: `, until ${dayWords(new Date(item.until), now, timeZone, false)}`;
-	return { main: `${cronWords(item.cron) ?? item.cron} ${zone}${until}`, next: `Next: ${momentWords(item.at, now, timeZone)}` };
+	return { main: `${repeatWords(item, item.cron)} ${zone}${until}`, next: `Next: ${momentWords(item.at, now, timeZone)}` };
 }
 
 function CancelButton({ item, token, onDone }: { item: AppReminderItem; token: string | null; onDone: () => void }) {

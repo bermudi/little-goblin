@@ -11,7 +11,7 @@ const NOW = Date.parse("2026-12-21T12:00:00Z");
 const ZONE = "UTC";
 
 function item(over: Partial<AppReminderItem>): AppReminderItem {
-	return { id: 1, kind: "once", text: "Water the plants", at: "2026-12-22T08:00:00Z", cron: null, until: null, ...over };
+	return { id: 1, kind: "once", text: "Water the plants", at: "2026-12-22T08:00:00Z", cron: null, until: null, everyDays: null, everyWeeks: null, ...over };
 }
 
 test("one-time reminders read as a day and a time", () => {
@@ -30,7 +30,16 @@ test("a day in another year names the year, for a start far ahead and for an end
 test("repeating reminders read as their schedule, the end date and the next time", () => {
 	const weekdays = item({ id: 2, kind: "repeating", cron: "0 8 * * 1-5", until: "2026-12-31T23:59:00Z", at: "2026-12-22T08:00:00Z" });
 	expect(scheduleWords(weekdays, NOW, ZONE)).toEqual({ main: "Weekdays 08:00 UTC, until Dec 31", next: "Next: Tomorrow at 08:00" });
-	expect(scheduleWords(item({ cron: "7 3 5 2 *" }), NOW, ZONE).main).toBe("7 3 5 2 * UTC");
+	expect(scheduleWords(item({ cron: "7 3 5 2 *" }), NOW, ZONE).main).toBe("Every year on Feb 5, 03:07 UTC");
+	expect(scheduleWords(item({ cron: "7 3 5 2 1" }), NOW, ZONE).main).toBe("7 3 5 2 1 UTC");
+});
+
+test("a reminder for every other week or every few days says so", () => {
+	const hours = item({ kind: "repeating", cron: "0 9 * * 5", everyWeeks: 2, at: "2026-12-25T09:00:00Z" });
+	expect(scheduleWords(hours, NOW, ZONE)).toEqual({ main: "Every other week: Fridays 09:00 UTC", next: "Next: Fri, Dec 25 at 09:00" });
+	expect(scheduleWords(item({ cron: "0 9 * * 5", everyWeeks: 3 }), NOW, ZONE).main).toBe("Every 3 weeks: Fridays 09:00 UTC");
+	expect(scheduleWords(item({ cron: "0 9 * * *", everyDays: 3 }), NOW, ZONE).main).toBe("Every 3 days: 09:00 UTC");
+	expect(scheduleWords(item({ cron: "0 8,20 * * *", everyDays: 2 }), NOW, ZONE).main).toBe("Every other day: 08:00 and 20:00 UTC");
 });
 
 let win: Window;

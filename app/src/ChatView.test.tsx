@@ -1762,6 +1762,83 @@ describe("ChatView reload window (issue #79)", () => {
     expect(historyFetches).toBe(2);
     expect(reconnects).toBe(1);
   });
+  test("a failed re-read retries quietly, then says the chat may be out of date until a read works", async () => {
+    let failures = 0;
+    let historyFetches = 0;
+    let stored: UIMessage[] = [userMsg("u1", "run the thing")];
+    let answerIdle!: () => void;
+    const idle = new Promise<Response>((res) => {
+      answerIdle = () => res(new Response(null, { status: 204 }));
+    });
+    globalThis.fetch = ((input: RequestInfo | URL) => {
+      const url =
+        typeof input === "string"
+          ? input
+          : input instanceof URL
+            ? input.href
+            : input.url;
+      if (url === "/api/app/conversations/chat-01/messages") {
+        historyFetches++;
+        if (failures > 0) {
+          failures--;
+          return Promise.resolve(jsonResponse({ error: "down" }, 500));
+        }
+        return Promise.resolve(jsonResponse({ messages: stored, ratings: [], rateableMessageIds: [] }));
+      }
+      if (url === "/api/app/conversations/chat-01/stream") return idle;
+      if (url === "/api/app/conversations/chat-01/events")
+        return Promise.resolve(
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start: (controller) =>
+                controller.enqueue(new TextEncoder().encode('data: {"type":"state","live":false}\n\n')),
+            }),
+          ),
+        );
+      return Promise.resolve(
+        jsonResponse({ model: "prov/model", thinking: "off", favorites: [], catalog: [], thinkingLevels: ["off"] }),
+      );
+    }) as typeof fetch;
+    const note = () => dom.container.querySelector(".chat-behind");
+    const waitUntil = async (done: () => boolean) => {
+      for (let i = 0; i < 400 && !done(); i++)
+        await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+      expect(done()).toBe(true);
+    };
+
+    dom.root = createRoot(dom.container);
+    act(() => {
+      dom.root?.render(
+        <ChatView token={null} conversationId="app/chat-01" title={null} seed={null} onSeeded={() => {}} />,
+      );
+    });
+    await act(async () => {});
+    stored = [stored[0]!, assistantMsg("a1", "COMPLETED ANSWER")];
+    failures = 2;
+    await act(async () => {
+      answerIdle();
+      await idle;
+    });
+    await act(async () => {});
+    expect(historyFetches).toBe(2);
+    expect(note()).toBeNull();
+
+    await waitUntil(() => note() !== null);
+    expect(note()?.textContent).toContain("This chat may be out of date.");
+    expect(dom.container.textContent).not.toContain("COMPLETED ANSWER");
+    await act(async () => note()?.querySelector("button")?.click());
+    await waitUntil(() => dom.container.textContent?.includes("COMPLETED ANSWER") === true);
+    expect(note()).toBeNull();
+
+    failures = 1;
+    const before = historyFetches;
+    await act(async () => {
+      dom.win.document.dispatchEvent(new dom.win.Event("visibilitychange"));
+    });
+    await waitUntil(() => historyFetches >= before + 2);
+    expect(note()).toBeNull();
+  }, 15_000);
+
   test("resuming a live reply keeps historical unclosed note cards actionable", async () => {
     const stored: UIMessage[] = [
       userMsg("u1", "first note"),

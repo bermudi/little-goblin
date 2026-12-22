@@ -42,6 +42,7 @@ import {
 	setChatNotePin,
 	telegramDoor,
 } from "./api.ts";
+import { describe } from "./opsShared.tsx";
 import { composerDraftStorageKey, loadStagedPins, moveComposerDraft, saveComposerDraft, saveStagedPins } from "./composerDraft.ts";
 import { draftFromMessages } from "./chat/draft.ts";
 import { handOffComposerDraft } from "./chat/useSubmit.ts";
@@ -81,6 +82,7 @@ import { SkillsView } from "./SkillsView.tsx";
 import { FilesView } from "./StateViews.tsx";
 import { StatusView } from "./StatusView.tsx";
 import { TelegramDoor } from "./TelegramDoor.tsx";
+import { HookUrlReveals } from "./hookReveals.tsx";
 import { ThreadSourcesSheet } from "./ThreadSourcesSheet.tsx";
 import { TokenGate } from "./TokenGate.tsx";
 import { useUndoToast } from "./undoToast.tsx";
@@ -97,7 +99,12 @@ import type { PendingShare } from './share.ts';
 // One bundle, two doors: /t/ the Telegram mini app, everything else the
 // PWA's app channel.
 export function App() {
-	return telegramDoor() ? <TelegramDoor /> : <AppShell />;
+	return (
+		<>
+			{telegramDoor() ? <TelegramDoor /> : <AppShell />}
+			<HookUrlReveals />
+		</>
+	);
 }
 
 const CRAMPED_COLUMN_PX = 400;
@@ -108,6 +115,13 @@ function refusedNoteIds(body: unknown): string[] | null {
 	if (typeof body !== "object" || body === null || !("noteIds" in body)) return null;
 	const ids: unknown = body.noteIds;
 	return Array.isArray(ids) && ids.every((id) => typeof id === "string") ? ids : null;
+}
+
+function startFailureText(err: unknown): string {
+	if (err instanceof ApiError && err.status === 0)
+		return "Couldn't start a conversation — can't reach goblin. Check the connection, then resend.";
+	const why = err instanceof Error ? err.message : String(err);
+	return `Couldn't start a conversation: ${why}. Your message is still here.`;
 }
 
 function observeColumnWidth(column: HTMLElement | null, setCramped: (value: boolean) => void) {
@@ -156,7 +170,7 @@ function AppShell() {
 							? err.status === 0
 								? err.message
 								: `The app channel answered ${err.status} — check goblin's log.`
-							: "Couldn't reach goblin — check the tailnet.",
+							: describe(err),
 					);
 				}
 				setGate("shown");
@@ -180,6 +194,10 @@ function AppShell() {
 		return (
 			<TokenGate
 				hint={probeHint}
+				onRetry={() => {
+					setProbeHint(null);
+					setGate("probing");
+				}}
 				onToken={(t) => {
 					setToken(t);
 					setGate("passed");
@@ -1104,7 +1122,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 			if (refused !== null) {
 				unpinRefused(composerScope, pinned, refused);
 			} else {
-				setStartFailure("Couldn't start a conversation — check the tailnet, then resend.");
+				setStartFailure(startFailureText(err));
 			}
 			return false;
 		} finally {
@@ -1480,7 +1498,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 								}}
 							>
 								<MenuTrigger className={`header-title title-trigger${page === "chat" ? " main-title" : ""}`}>
-									{currentMainBot?.name ?? rowLabel(currentConv)}
+									<span className="title-label">{currentMainBot?.name ?? rowLabel(currentConv)}</span>
 									<ChevronDownGlyph />
 								</MenuTrigger>
 								<MenuContent className="title-menu">
@@ -1526,9 +1544,6 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							↑ {flatTitle(parentConv.title) ?? "parent conversation"}
 						</a>
 					)}
-					{(page === "rolling" || page === "chat") && (
-						<button type="button" className="header-action bot-page-link" onClick={() => void openPanelProfile()}>Bot page</button>
-					)}
 					{page === "window" && <span className="header-title">Context window</span>}
 					{page === "archive" && <span className="header-title">Archive</span>}
 									{page === "rolling" && <span className="header-title main-title">Little Goblin</span>}
@@ -1539,6 +1554,9 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 						<span className="header-title">{PAGES.find((p) => p.key === page)?.label}</span>
 					)}
 					<div className="header-tools">
+					{(page === "rolling" || page === "chat") && (
+						<button type="button" className="header-action bot-page-link" onClick={() => void openPanelProfile()}>Bot page</button>
+					)}
 					{chatTools && (
 						<Menu onAction={(value) => {
 							if (chatToolsId === null) return;
@@ -1916,15 +1934,17 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 												...(pinned.length === 0 ? {} : { pinnedNoteIds: pinned.map((pin) => pin.id) }),
 											}),
 										});
-										if (response.status === 409) {
-											const refused = refusedNoteIds(await response.json().catch(() => null));
+										if (response.status >= 400 && response.status < 500) {
+											const body: unknown = await response.json().catch(() => null);
+											const refused = response.status === 409 ? refusedNoteIds(body) : null;
 											if (refused !== null) {
 												unpinRefused("rolling", pinned, refused);
 												return false;
 											}
-										}
-										if (response.status >= 400 && response.status < 500) {
-											setStartFailure(`Message rejected (${response.status}). Your draft is still here.`);
+											const why = typeof body === "object" && body !== null && "error" in body && typeof body.error === "string"
+												? `: ${body.error}`
+												: ` (${response.status})`;
+											setStartFailure(`Message rejected${why}. Your draft is still here.`);
 											return false;
 										}
 										if (response.status !== 202) throw new Error(`send failed (${response.status})`);

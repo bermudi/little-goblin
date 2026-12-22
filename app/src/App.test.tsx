@@ -5460,6 +5460,27 @@ describe("app notes and chat navigation", () => {
 		});
 	}
 
+	test("a refused start says why instead of blaming the tailnet", async () => {
+		failCreate = true;
+		await mount();
+		await openNewChat();
+		await sendComposer("hi");
+		expect(startAlert()).toContain("Couldn't start a conversation: mint down");
+		expect(startAlert()).not.toContain("tailnet");
+	});
+
+	test("a rejected first Rolling message says why", async () => {
+		const answer = globalThis.fetch;
+		globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
+			input === "/api/app/chat"
+				? Promise.resolve(jsonResponse({ error: "a public lookup takes no chat input" }, 409))
+				: answer(input, init)) as typeof fetch;
+		win.history.replaceState(null, "", "/app/rolling");
+		await mount();
+		await sendComposer("hi");
+		expect(container.textContent).toContain("Message rejected: a public lookup takes no chat input. Your draft is still here.");
+	});
+
 	test("a cleared start failure stays gone through index and operator pages, and reopening the source", async () => {
 		notes = [noteRow("Shopping")];
 		failCreate = true;

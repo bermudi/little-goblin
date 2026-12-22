@@ -183,6 +183,34 @@ too. The checks read live state in the delivery transaction, so a late
 mark, exclusion, rename or delete applies. A delivered notice is history
 and is never rewritten.
 
+**Bot reports** (2026-12-21, #1111; operator ruling 2026-11-24, #926: a
+scheduled report shows in the Rolling chat as written, with the bot's name,
+and Goblin does not run again to relay it). A scheduled `chat`-mode
+occurrence whose pinned chat belongs to a custom bot, and whose turn
+completed with a final reply (the text after the turn's last tool call; the
+run's own report call does not count, because a model may write its answer
+first and mark the run done after it),
+posts one notice in the newest Rolling chat: `**<bot> · <program>:**`, the
+reply as written (cut at a paragraph or line end past 4000 characters, with
+a pointer to the bot's chat) and an "Open <bot>'s chat" link when
+`publicUrl` is set. It uses the same queue as the alerts above, keeps the
+reply on the run row so a restart cannot lose it, and posts no model turn
+and no second ring (the bot's own turn already rang). The run row also
+keeps the chat the turn ran in: the bot name, the off-the-record check, the
+outside marks and the link all read that chat, never the bot's newest one, so
+a roll before delivery changes none of them. A scheduled turn runs alone, like a handover card: queued submissions never join it, so each run's reply is its own. Nothing shows for
+`no_change`, an empty reply, webhook and mail fires, fresh runs, Telegram,
+the Rolling chat, Little Goblin's own chats, a bot that no longer owns the
+chat, a deleted program or chat, or a chat kept off the record. Blocked,
+needs-operator, failed and interrupted runs keep their alert, which now
+names the bot; an `unconfirmed` run with a reply posts the report instead of
+"finished without confirming". If the bot's chat has read outside content or
+has untracked sources, the delivery transaction also marks the Rolling chat
+([rule of two](decisions/rule-of-two.md)), with origin `bot-report` plus the
+chat's own origins. **Proposed 2026-12-21, #1111; needs the operator's yes at
+merge:** the notice carries the reply as plain notice text with that mark and
+nothing else for the model, and it reads as above (name line, reply, link). The label `**<bot> · <program>:**` is a line of its own, then a blank line, then the reply, so a reply that opens with a heading, list or code fence keeps that block. A code fence the reply leaves open (or the 4000-character cut leaves open) is closed before the pointer and the link, which stay outside it. The app draws a report as a card (flag `botReport` on the notice, never sent to the model): body text, a left accent and the bot's name on its own line, so two bots on one day read apart.
+
 **Programs page** shows the latest five scheduled executions, including
 any report alongside the turn status. Layout lives in design/app.md.
 

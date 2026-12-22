@@ -12,6 +12,7 @@ import type { ProgramRun } from "./program-runs.ts";
 import type { Conversation } from "./conversation-read.ts";
 import { appAddress } from "./conversation-address.ts";
 import { paths } from "./home-layout.ts";
+import { headOf } from "./text-head.ts";
 import type { Runtime } from "./runtime.ts";
 import type { SourceStore } from "./sources.ts";
 import type { TurnDone, TurnSink } from "./turn/sink.ts";
@@ -630,12 +631,21 @@ function scheduleRetrySink(
 	return (base) => {
 		let sawModelOutput = false;
 		let finalText = "";
+		let afterReport: string | null = null;
 		const wrappedCallbacks = {
 			...base,
 			scheduledRunId: runId,
 			onTextDelta: (delta: string) => {
 				sawModelOutput = true;
-				finalText += delta;
+				if (afterReport === null) {
+					finalText += delta;
+				} else {
+					afterReport += delta;
+					if (afterReport.trim() !== "") {
+						finalText += `\n\n${afterReport.replace(/^(?:[ \t]*\r?\n)+/, "")}`;
+						afterReport = null;
+					}
+				}
 				base.onTextDelta(delta);
 			},
 			onReasoningDelta: (delta: string) => {
@@ -644,7 +654,9 @@ function scheduleRetrySink(
 			},
 			onToolCall: (toolName: string, input: unknown) => {
 				sawModelOutput = true;
-				finalText = isRunReport(toolName, input) && finalText.trim() !== "" ? `${finalText.trimEnd()}\n\n` : "";
+				const keep = isRunReport(toolName, input) && finalText.trim() !== "";
+				finalText = keep ? finalText.trimEnd() : "";
+				afterReport = keep ? "" : null;
 				base.onToolCall(toolName, input);
 			},
 			onDone: (done: TurnDone) => {
@@ -689,7 +701,7 @@ function chatRunReply(deps: SchedulerDeps, program: Program, runId: number, text
 	if (appConversationOf(program.target) === null) return null;
 	if (deps.programs.runs.get(runId)?.conversationId != null) return null;
 	const reply = text.trim();
-	return reply === "" ? null : reply.slice(0, REPLY_KEPT);
+	return reply === "" ? null : headOf(reply, REPLY_KEPT);
 }
 
 // The ladder decision, from the terminal status: retry only a transient

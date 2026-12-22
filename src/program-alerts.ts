@@ -2,7 +2,9 @@ import type { Database } from "bun:sqlite";
 import { z } from "zod";
 import { appLink } from "./app-link.ts";
 import { LITTLE_GOBLIN_BOT_ID } from "./bots.ts";
+import { appRollDestinationOf } from "./conversation-app-rolling.ts";
 import { appIdOf } from "./conversation-address.ts";
+import { headOf } from "./text-head.ts";
 import { tzAbbrev } from "./cron-words.ts";
 import { log } from "./log.ts";
 
@@ -55,7 +57,8 @@ const alertSchema = z.object({
 type AlertRow = z.infer<typeof alertSchema>;
 
 const ALERT_DETAIL = `WITH alert AS (
-		SELECT a.*, p.name, p.target, p.id IS NOT NULL AS program_exists,
+		SELECT a.*, p.name, p.target, ${appRollDestinationOf("p.target")} AS destination,
+			p.id IS NOT NULL AS program_exists,
 			(SELECT MAX(c.memory_excluded) FROM conversations c
 			 WHERE c.id = p.target OR c.id GLOB p.target || ':*') IS 0 AS on_record,
 			(SELECT b.name FROM bot_chats bc JOIN bots b ON b.id = bc.bot_id
@@ -69,7 +72,7 @@ const ALERT_DETAIL = `WITH alert AS (
 		CASE WHEN a.on_record THEN a.name END AS program_name,
 		CASE WHEN a.on_record THEN a.bot_name END AS bot_name,
 		CASE WHEN a.on_record AND a.problem = 'report' AND r.conversation_id IS NULL THEN r.reply END AS reply,
-		CASE WHEN a.on_record THEN a.target END AS target,
+		CASE WHEN a.on_record THEN a.destination END AS target,
 		COALESCE(t.sources_tracked = 0 OR t.outside_mark_seq IS NOT NULL, 0) AS target_outside,
 		t.outside_mark_origins AS target_origins,
 		r.reason IS NOT NULL AS has_reason,
@@ -80,7 +83,7 @@ const ALERT_DETAIL = `WITH alert AS (
 	FROM alert a
 	LEFT JOIN program_runs r ON r.id = a.run_id
 	LEFT JOIN conversations c ON c.id = r.conversation_id AND c.program_run_id = r.id
-	LEFT JOIN conversations t ON t.id = a.target`;
+	LEFT JOIN conversations t ON t.id = a.destination`;
 
 export function installProgramAlerts(db: Database): void {
 	db.exec(`CREATE TABLE IF NOT EXISTS program_run_alerts (
@@ -147,7 +150,7 @@ function programLabel(row: AlertRow): string {
 
 function cutReport(reply: string, bot: string): string {
 	if (reply.length <= REPORT_SHOWN) return reply;
-	const head = reply.slice(0, REPORT_SHOWN);
+	const head = headOf(reply, REPORT_SHOWN);
 	const at = Math.max(head.lastIndexOf("\n\n"), head.lastIndexOf("\n"));
 	const kept = (at > 0 ? head.slice(0, at) : head).trimEnd();
 	return `${kept}\n\n… The rest is in ${bot}'s chat.`;

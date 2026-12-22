@@ -27,15 +27,19 @@ function clockWords(at: Date, timeZone: string): string {
 	return at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone });
 }
 
+function nextDayKey(key: string): string {
+	const [year = 0, month = 1, day = 1] = key.split("-").map(Number);
+	return new Date(Date.UTC(year, month - 1, day + 1)).toISOString().slice(0, 10);
+}
+
 export function momentWords(iso: string, now: number, timeZone: string): string {
 	const at = new Date(iso);
-	const today = new Date(now);
-	const tomorrow = new Date(now + 24 * 60 * 60_000);
+	const today = dayKey(new Date(now), timeZone);
 	const key = dayKey(at, timeZone);
 	const day =
-		key === dayKey(today, timeZone)
+		key === today
 			? "Today"
-			: key === dayKey(tomorrow, timeZone)
+			: key === nextDayKey(today)
 				? "Tomorrow"
 				: dayWords(at, now, timeZone, true);
 	return `${day} at ${clockWords(at, timeZone)}`;

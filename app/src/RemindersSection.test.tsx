@@ -21,6 +21,13 @@ test("one-time reminders read as a day and a time", () => {
 	expect(scheduleWords(item({}), NOW, ZONE)).toEqual({ main: "Tomorrow at 08:00", next: null });
 });
 
+test("tomorrow is the next calendar day in the server's zone, even when a clock change makes today 23 hours long", () => {
+	const eve = Date.parse("2026-03-08T04:30:00Z");
+	const zone = "America/New_York";
+	expect(momentWords("2026-03-08T12:00:00Z", eve, zone)).toBe("Tomorrow at 08:00");
+	expect(momentWords("2026-03-09T12:00:00Z", eve, zone)).toBe("Mon, Mar 9 at 08:00");
+});
+
 test("a day in another year names the year, for a start far ahead and for an end date", () => {
 	expect(momentWords("2028-02-14T08:00:00Z", NOW, ZONE)).toBe("Mon, Feb 14, 2028 at 08:00");
 	const later = item({ id: 3, kind: "repeating", cron: "0 8 * * 1-5", until: "2027-03-01T23:59:00Z", at: "2027-01-04T08:00:00Z" });

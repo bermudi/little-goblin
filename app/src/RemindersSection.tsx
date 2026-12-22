@@ -58,7 +58,7 @@ function repeatWords(item: AppReminderItem, cron: string): string {
 
 export function scheduleWords(item: AppReminderItem, now: number, timeZone: string): { main: string; next: string | null } {
 	if (item.cron === null) return { main: momentWords(item.at, now, timeZone), next: null };
-	const zone = tzAbbrev(timeZone);
+	const zone = tzAbbrev(timeZone, new Date(item.at));
 	const until = item.until === null
 		? ""
 		: `, until ${dayWords(new Date(item.until), now, timeZone, false)}`;

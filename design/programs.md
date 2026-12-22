@@ -151,15 +151,24 @@ own chat. Webhook and mail fires still land in the pinned chat. A retry of
 the same occurrence reuses the run's chat; a late skip creates none. The
 operator hears about a fresh run only when it is blocked, fails, is
 unconfirmed, needs the operator, or passes a message with its report; a
-reported message posts a notice that says what the run says. The program's
+reported message posts a notice that reads as a chat message: the program's
+name, the run's own words, and one link to its chat. The program's
 run history links each run to its chat, and the approval card shows the
-run mode.
+run mode. The model picks the mode when it drafts a program: `chat` when
+every run should bring a message (a reminder, a daily digest), `fresh` when
+the operator should hear only if something happens ("tell me if the price
+drops").
 
 **Rolling chat alerts** cover failed submissions, missed grace windows,
 interrupted or failed turns, blockers, requests for help and unconfirmed
 completion. The terminal transition queues the alert. The scheduler
 delivers it on a subsequent scan and acknowledges it in the same database
-transaction as the chat entry. Retrying a notice cannot rerun the task.
+transaction as the chat entry. Once that transaction commits, the alert rings
+the operator's devices with generic text (2026-12-21, #1191), so a quiet
+run's news arrives with the app closed. A chat run rings only when it never
+started (failed to submit, skipped as late): a turn that ended, even a forced
+or cut-off one, rang or was stopped on purpose, so its alert does not ring
+again. Retrying a notice cannot rerun the task.
 The notice names the program (its name when the notice is delivered, plus
 its id), gives the scheduled time in the server zone, and links the run's
 chat when `publicUrl` is set. A program deleted before delivery is called

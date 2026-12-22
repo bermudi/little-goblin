@@ -76,6 +76,7 @@ import { makePodman } from "./podman.ts";
 import { startProgramApproval } from "./program-approval.ts";
 import { startProgramOps } from "./program-ops.ts";
 import { flushProgramAlerts } from "./program-alerts.ts";
+import type { AlertBell } from "./program-alerts.ts";
 import { openPrograms } from "./programs.ts";
 import { startAgentChildren } from "./agent-children.ts";
 import { requireRetiredProjects } from "./project-retirement.ts";
@@ -541,10 +542,23 @@ async function boot() {
 	};
 	delivery.firingDeps.flushScheduleAlerts = () => {
 		let changed: string | undefined;
-		flushProgramAlerts(store.db, text => {
-			changed = appendRollingNotice(text);
-		}, configRef.current.publicUrl || undefined);
+		const bells: { conversationId: string; bell: AlertBell }[] = [];
+		flushProgramAlerts(
+			store.db,
+			(text) => {
+				changed = appendRollingNotice(text);
+			},
+			configRef.current.publicUrl || undefined,
+			(bell) => {
+				if (changed !== undefined) bells.push({ conversationId: changed, bell });
+			},
+		);
 		if (changed !== undefined) runtime.emitConversationHistory(changed);
+		for (const { conversationId, bell } of bells) {
+			appPush.notifyNotice(conversationId, { key: `program-run:${bell.runId}`, body: bell.body }).catch((err: unknown) => {
+				log.warn("scheduled alert push failed", err, { runId: bell.runId });
+			});
+		}
 	};
 	const mailboxWatcher = startMailboxWatcher({
 		reader: mailboxReader,

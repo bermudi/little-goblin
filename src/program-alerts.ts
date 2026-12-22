@@ -100,12 +100,17 @@ function oneLine(text: string): string {
 	return text.replace(/[\s\p{Cc}\p{Co}\u202A-\u202E\u2066-\u2069]+/gu, " ").trim();
 }
 
-function programLabel(row: AlertRow): string {
-	if (row.program_exists === 0) return `Deleted program #${row.program_id}`;
-	const name = oneLine(row.program_name ?? "")
+function programName(row: AlertRow): string {
+	if (row.program_exists === 0) return "";
+	return oneLine(row.program_name ?? "")
 		.replace(/[[\]`*_~<>]/g, "")
 		.replaceAll('"', "'")
 		.trim();
+}
+
+function programLabel(row: AlertRow): string {
+	if (row.program_exists === 0) return `Deleted program #${row.program_id}`;
+	const name = programName(row);
 	return name === "" ? `Program #${row.program_id}` : `Program "${name}" (#${row.program_id})`;
 }
 
@@ -119,47 +124,77 @@ function alertText(row: AlertRow, publicUrl: string | undefined): string {
 	const said = conversation_id === null ? null : message;
 	const wantsReason = said === null && row.has_reason === 1 && stuck;
 	const detail = said ?? (wantsReason && row.reason !== null ? oneLine(row.reason) : null);
+	const appId = conversation_id !== null && row.run_chat_exists === 1 ? appIdOf(conversation_id) : null;
+	const chatLink = (label: string): string | null =>
+		appId !== null && publicUrl !== undefined ? `[${label}](${appLink(publicUrl, appId)})` : null;
+	const name = programName(row);
+	if (problem === "message" && said !== null && name !== "") {
+		const link = chatLink("See the run");
+		return `**${name}:** ${said}${link === null ? "" : `\n\n${link}`}`;
+	}
 	const at = new Date(row.scheduled_for);
 	const when = at.toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
 	const zone = tzAbbrev(Intl.DateTimeFormat().resolvedOptions().timeZone, at);
-	const appId = conversation_id !== null && row.run_chat_exists === 1 ? appIdOf(conversation_id) : null;
 	const next = [`Scheduled for ${when} ${zone}.`];
-	if (appId !== null && publicUrl !== undefined) {
-		next.push(`[Open the run's chat](${appLink(publicUrl, appId)}).`);
-	}
+	const link = chatLink("Open the run's chat");
+	if (link !== null) next.push(`${link}.`);
 	if (row.program_exists === 0) next.push("It will not run again.");
 	else if (wantsReason && detail === null) next.push("Open Programs to read the reason.");
 	else next.push("Open Programs for its run history.");
 	return `${programLabel(row)} ${descriptions[problem]}${prior}${detail === null ? "." : `: ${detail}`}\n\n${next.join(" ")}`;
 }
 
+export interface AlertBell {
+	runId: number;
+	body: string;
+}
+
+function alertBell(row: AlertRow): AlertBell | null {
+	const ownTurnRang = row.conversation_id === null && !["submit_failed", "skipped_late"].includes(row.problem);
+	if (ownTurnRang) return null;
+	const body = row.problem === "message"
+		? "A scheduled job has news for you"
+		: row.problem === "needs_operator"
+			? "A scheduled job needs your help"
+			: "A scheduled job had a problem";
+	return { runId: row.run_id, body };
+}
+
 export function flushProgramAlerts(
 	db: Database,
 	notify: (text: string) => void,
 	publicUrl?: string,
+	ring?: (bell: AlertBell) => void,
 ): void {
 	const pending = db.query<{ run_id: number }, []>(
 		"SELECT run_id FROM program_run_alerts ORDER BY run_id LIMIT 25",
 	);
 	const acknowledge = db.query("DELETE FROM program_run_alerts WHERE run_id = ?");
-	const deliver = db.transaction((id: number) => {
+	const deliver = db.transaction((id: number): AlertBell | null => {
 		const row = db.query<unknown, [number]>(ALERT_DETAIL).get(id);
-		if (row === null) return;
+		if (row === null) return null;
+		let bell: AlertBell | null;
 		const parsed = alertSchema.safeParse(row);
 		if (!parsed.success) {
 			log.error("invalid scheduled alert", parsed.error, { runId: id });
 			notify(`Scheduled run #${id} has an unreadable result. Check Programs for details.`);
+			bell = { runId: id, body: "A scheduled job had a problem" };
 		} else {
 			notify(alertText(parsed.data, publicUrl));
+			bell = alertBell(parsed.data);
 		}
 		acknowledge.run(id);
+		return bell;
 	});
 	for (const { run_id } of pending.all()) {
+		let bell: AlertBell | null;
 		try {
-			deliver.immediate(run_id);
+			bell = deliver.immediate(run_id);
 			log.info("scheduled execution alert delivered", { runId: run_id });
 		} catch (err) {
 			log.error("scheduled execution alert pending until next scan", err, { runId: run_id });
+			continue;
 		}
+		if (bell !== null) ring?.(bell);
 	}
 }

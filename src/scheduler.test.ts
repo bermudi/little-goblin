@@ -2157,6 +2157,62 @@ describe("fresh program runs", () => {
 		await closeSinks(h);
 	});
 
+	test("a quiet run's news and problems ring once; a chat run's do not ring again", async () => {
+		const h = harness();
+		const bells: string[] = [];
+		const flush = () => flushProgramAlerts(h.store.db, () => {}, undefined, (bell) => bells.push(bell.body));
+		const { program } = freshProgram(h);
+		const runs = h.deps.programs.runs;
+		const fire = async (outcome: "done" | "blocked" | "needs_operator" | "no_change", message?: string) => {
+			const current = h.deps.programs.get(program.id)!;
+			fireScheduled(h.deps, current, current.lastRun === null ? new Date() : new Date(current.nextRun!));
+			runs.report(runs.latest(program.id)!.id, outcome, null, new Date(), message ?? null);
+			await h.submitted.at(-1)!.sink.onDone({ kind: "completed" });
+			flush();
+		};
+		await fire("no_change");
+		expect(bells).toEqual([]);
+		await fire("done", "The price dropped");
+		await fire("needs_operator", "Which size?");
+		await fire("blocked", "The site is down");
+		expect(bells).toEqual([
+			"A scheduled job has news for you",
+			"A scheduled job needs your help",
+			"A scheduled job had a problem",
+		]);
+		bells.length = 0;
+		const { program: chat } = freshProgram(h, { runMode: "chat" });
+		const at = new Date();
+		runs.finish(runs.start(chat.id, at, at), "turn_failed", at);
+		runs.finish(runs.start(chat.id, new Date(at.getTime() + 60_000), at), "skipped_late", at);
+		runs.finish(runs.start(chat.id, new Date(at.getTime() + 120_000), at), "interrupted", at);
+		flush();
+		expect(bells).toEqual(["A scheduled job had a problem"]);
+	});
+
+	test("an alert whose notice rolls back does not ring until it is delivered", async () => {
+		const h = harness();
+		const { program } = freshProgram(h);
+		const runs = h.deps.programs.runs;
+		const at = new Date();
+		runs.finish(runs.start(program.id, at, at), "skipped_late", at);
+		const bells: string[] = [];
+		const notices: string[] = [];
+		flushProgramAlerts(
+			h.store.db,
+			(text) => {
+				notices.push(text);
+				throw new Error("disk full");
+			},
+			undefined,
+			(bell) => bells.push(bell.body),
+		);
+		expect(bells).toEqual([]);
+		flushProgramAlerts(h.store.db, (text) => notices.push(text), undefined, (bell) => bells.push(bell.body));
+		expect(notices).toHaveLength(2);
+		expect(bells).toEqual(["A scheduled job had a problem"]);
+	});
+
 	test("a fresh run never takes the bell sink", async () => {
 		const h = harness();
 		const { program } = freshProgram(h);
@@ -2178,7 +2234,7 @@ describe("fresh program runs", () => {
 		expect(h.deps.programs.runs.report(first.id, "done", null, new Date(), "All clear today")).toBe(true);
 		await h.submitted[0]!.sink.onDone({ kind: "completed" });
 		flush();
-		expect(alerts).toEqual([expect.stringContaining(`Program "fantasy check" (#${program.id}) says: All clear today`)]);
+		expect(alerts).toEqual(["**fantasy check:** All clear today"]);
 		alerts.length = 0;
 
 		const next1 = h.deps.programs.get(program.id)!;
@@ -2290,6 +2346,19 @@ describe("fresh program runs", () => {
 		);
 		expect(text).toContain(`[Open the run's chat](https://goblin.example/app/c/${chat.slice("app/".length)})`);
 		expect(text).toContain("Open Programs");
+	});
+
+	test("a run's message reads as a message, with one link to its chat", () => {
+		const h = harness();
+		const { program } = freshProgram(h);
+		fireScheduled(h.deps, program, new Date());
+		const run = h.deps.programs.runs.latest(program.id);
+		if (run === null || run.conversationId === null) throw new Error("fresh run missing");
+		expect(h.deps.programs.runs.report(run.id, "done", null, new Date(), "Down to $5,900 at the shop.")).toBe(true);
+		h.deps.programs.runs.finish(run.id, "turn_completed", new Date());
+		expect(flushed(h, "https://goblin.example/")).toBe(
+			`**fantasy check:** Down to $5,900 at the shop.\n\n[See the run](https://goblin.example/app/c/${run.conversationId.slice("app/".length)})`,
+		);
 	});
 
 	test("a blocked run without a public address names Programs instead of a dead link", () => {

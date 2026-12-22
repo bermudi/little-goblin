@@ -204,7 +204,7 @@ has untracked sources, the delivery transaction also marks the Rolling chat
 ([rule of two](decisions/rule-of-two.md)), with origin `bot-report` plus the
 chat's own origins. **Proposed 2026-12-21, #1111; needs the operator's yes at
 merge:** the notice carries the reply as plain notice text with that mark and
-nothing else for the model, and it reads as above (name line, reply, link).
+nothing else for the model, and it reads as above (name line, reply, link). The app draws a report as a card (flag `botReport` on the notice, never sent to the model): body text, a left accent and the bot's name on its own line, so two bots on one day read apart.
 
 **Programs page** shows the latest five scheduled executions, including
 any report alongside the turn status. Layout lives in design/app.md.

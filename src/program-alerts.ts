@@ -56,16 +56,21 @@ const alertSchema = z.object({
 
 type AlertRow = z.infer<typeof alertSchema>;
 
-const ALERT_DETAIL = `WITH alert AS (
-		SELECT a.*, p.name, p.target, ${appRollDestinationOf("p.target")} AS destination,
-			p.id IS NOT NULL AS program_exists,
-			(SELECT MAX(c.memory_excluded) FROM conversations c
-			 WHERE c.id = p.target OR c.id GLOB p.target || ':*') IS 0 AS on_record,
-			(SELECT b.name FROM bot_chats bc JOIN bots b ON b.id = bc.bot_id
-			 WHERE bc.conversation_id = p.target AND bc.bot_id <> '${LITTLE_GOBLIN_BOT_ID}') AS bot_name
+const ALERT_DETAIL = `WITH ran AS (
+		SELECT a.*, p.name, p.target, p.id IS NOT NULL AS program_exists,
+			COALESCE(r.chat_id, p.target) AS ran_in,
+			COALESCE(r.chat_id, ${appRollDestinationOf("p.target")}) AS destination
 		FROM program_run_alerts a
 		LEFT JOIN programs p ON p.id = a.program_id
+		LEFT JOIN program_runs r ON r.id = a.run_id
 		WHERE a.run_id = ?
+	), alert AS (
+		SELECT ran.*,
+			(SELECT MAX(c.memory_excluded) FROM conversations c
+			 WHERE c.id = ran.ran_in OR c.id GLOB ran.ran_in || ':*') IS 0 AS on_record,
+			(SELECT b.name FROM bot_chats bc JOIN bots b ON b.id = bc.bot_id
+			 WHERE bc.conversation_id = ran.ran_in AND bc.bot_id <> '${LITTLE_GOBLIN_BOT_ID}') AS bot_name
+		FROM ran
 	)
 	SELECT a.run_id, a.program_id, a.scheduled_for, a.problem, a.program_exists,
 		r.outcome, r.message, r.conversation_id,

@@ -2832,6 +2832,28 @@ describe("bot reports", () => {
 		);
 	});
 
+	test("a report is checked against the chat the run ran in, not the chat the program was pinned to", async () => {
+		const h = harness();
+		const { bot, program } = botProgram(h);
+		const newest = h.store.rollBotMain(bot.id, config).id;
+		h.store.setMeta(newest, { memoryExcluded: true });
+		await runWith(h, program, { reply: "Secret words.", outcome: "done" });
+		expect(flush(h)).toEqual([]);
+		expect(pending(h)).toBe(0);
+	});
+
+	test("a marked run keeps its mark and its link when the bot rolls again before delivery", async () => {
+		const h = harness();
+		const { bot, program, chat } = botProgram(h);
+		h.sources.markConversation(chat, ["web:example.com"]);
+		await runWith(h, program, { reply: "Dirty.", outcome: "done" });
+		const later = h.store.rollBotMain(bot.id, config).id;
+		expect(later).not.toBe(chat);
+		const [notice] = flush(h);
+		expect(notice!.outside).toEqual(["bot-report", "web:example.com"]);
+		expect(notice!.text).toEndWith(`[Open Gardener's chat](${URL}/app/c/${chat.slice("app/".length)})`);
+	});
+
 	test("a retried occurrence gives one notice", async () => {
 		const h = harness();
 		const { program } = botProgram(h);

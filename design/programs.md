@@ -195,7 +195,10 @@ reply as written (cut at a paragraph or line end past 4000 characters, with
 a pointer to the bot's chat) and an "Open <bot>'s chat" link when
 `publicUrl` is set. It uses the same queue as the alerts above, keeps the
 reply on the run row so a restart cannot lose it, and posts no model turn
-and no second ring (the bot's own turn already rang). Nothing shows for
+and no second ring (the bot's own turn already rang). The run row also
+keeps the chat the turn ran in: the bot name, the off-the-record check, the
+outside marks and the link all read that chat, never the bot's newest one, so
+a roll before delivery changes none of them. Nothing shows for
 `no_change`, an empty reply, webhook and mail fires, fresh runs, Telegram,
 the Rolling chat, Little Goblin's own chats, a bot that no longer owns the
 chat, a deleted program or chat, or a chat kept off the record. Blocked,

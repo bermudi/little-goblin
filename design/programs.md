@@ -94,6 +94,11 @@ Rulings:
   action: `list` also surfaces pending proposals, and `review` re-posts
   a pending proposal's approval after a delivery failure — there is no
   model-side approve.
+  A model may only take a waiting proposal away: `create` with
+  `replaces` swaps one waiting new program for another in one
+  transaction, and `withdraw` cancels a waiting proposal. Both leave
+  one card or none, so "make it 6:30 instead" cannot leave two
+  approvable schedules.
 - **The scheduler is an in-process ticker** — systemd covers crashes;
   one owner per store, stop terminal, a restarted owner gets a fresh
   retry generation (late completions from a dead one cannot arm retries

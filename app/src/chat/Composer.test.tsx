@@ -14,6 +14,8 @@ import { Window } from "happy-dom";
 import type { UIMessage } from "ai";
 import { useState } from "react";
 import { Composer } from "./Composer.tsx";
+import { LiveStore } from "../live.ts";
+import { withLive } from "../testkit.ts";
 import type { NotesTarget, StagedPin } from "./ComposerNotes.tsx";
 import { boxView } from "./MessageBox.tsx";
 import { draftText, emptyDraft } from "./draft.ts";
@@ -324,6 +326,57 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		expect(sent).toHaveLength(1);
 		expect(sentModelSettings).toEqual({ model: "prov/chat-only", thinking: "high" });
 		expect(configCalls.some((call) => call.url === "/api/app/config" && call.method !== "GET")).toBe(false);
+	});
+
+	test("an open chat's model follows a change made elsewhere, but not over a choice being saved", async () => {
+		const base = globalThis.fetch;
+		let stored = "prov/model";
+		let release = () => {};
+		const held = new Promise<void>((resolve) => { release = resolve; });
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+			if (url !== "/api/app/conversations/c1/config") return base(input, init);
+			const view = (model: string) => jsonResponse({
+				model,
+				thinking: "off",
+				favorites: ["prov/mine"],
+				catalog: [],
+				thinkingLevels: ["off", "high"],
+			});
+			if (init?.method === "PATCH") {
+				await held;
+				stored = "prov/mine";
+			}
+			return view(stored);
+		}) as typeof fetch;
+		const live = new LiveStore(null);
+		const listed = (model: string) => live.update("conversations", () => ({
+			conversations: [{ id: "app/c1", title: null, createdAt: "", updatedAt: "", preview: "", archivedAt: null, pinnedAt: null, projectId: null, parentId: null, newReply: null, busy: false, model, thinking: "off" }],
+			rolling: { chain: [] },
+			bots: [],
+		}));
+		listed("prov/model");
+		root = createRoot(container);
+		await act(async () => {
+			root?.render(withLive(<Composer token={null} conversationId="app/c1" draftScope="app/c1" busy={false} onSend={() => true} />, live));
+		});
+		const model = () => container.querySelector<HTMLButtonElement>('button[aria-label="Conversation model"]')!;
+		expect(model().title).toBe("prov/model");
+
+		stored = "prov/other-tab";
+		await act(async () => listed(stored));
+		expect(model().title).toBe("prov/other-tab");
+
+		await act(async () => model().click());
+		await act(async () => container.querySelector<HTMLButtonElement>('button[role="menuitemradio"][title="prov/mine"]')!.click());
+		stored = "prov/bot-page";
+		await act(async () => listed(stored));
+		expect(model().title).toBe("prov/other-tab");
+		await act(async () => {
+			release();
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		});
+		expect(model().title).toBe("prov/mine");
 	});
 
 	test("untouched draft model settings do not override the defaults at creation", async () => {
@@ -777,6 +830,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 				});
 			};
 			await click("Record a voice note");
+			expect(container.querySelector(".rec-hint")?.textContent).toBe("recording — press the mic again to send");
 			await click("Stop and send");
 			expect(uploads.length).toBe(1);
 			const ref = {

@@ -26,7 +26,7 @@ export type AppPageKey = (typeof APP_PAGES)[number];
 const ID = "[A-Za-z0-9][A-Za-z0-9_-]{0,63}";
 
 const PAGE_RE = new RegExp(`^/(app|t)/(${APP_PAGES.join("|")})/?$`);
-const ID_ROUTE_RE = new RegExp(`^/app/(c|n|b)/(${ID})(/window|/memory|/new)?$`);
+const ID_ROUTE_RE = new RegExp(`^/app/(c|n|b)/(${ID})(/window|/memory|/new)?/?$`);
 
 export type AppPath =
 	| { kind: "page"; page: AppPageKey }

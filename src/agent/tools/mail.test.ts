@@ -6,10 +6,11 @@ import { mailInputSchema, mailTool, type MailDraftInput, type MailToolDeps } fro
 
 // The gate's request closure is a passthrough unless a test overrides
 // it — send-path behavior lives in the gate's tests.
-function toolFor(requestDraft?: MailToolDeps["requestDraft"]) {
+function toolFor(requestDraft?: MailToolDeps["requestDraft"], withdrawDraft?: MailToolDeps["withdrawDraft"]) {
 	return mailTool({
 		requestDraft:
 			requestDraft ?? (async () => ({ queued: 1, status: "awaiting operator approval" })),
+		withdrawDraft: withdrawDraft ?? (async (id) => ({ cancelled: id, status: "cancelled" })),
 	});
 }
 
@@ -24,16 +25,18 @@ describe("mail tool", () => {
 		});
 	});
 
-	test("provider sees an object schema admitting only the send action", () => {
+	test("provider sees an object schema admitting only send and cancel", () => {
 		const wire = z.toJSONSchema(mailInputSchema);
 		expect(wire.type).toBe("object");
-		expect(wire.properties?.action).toEqual({ type: "string", const: "send" });
+		expect(wire.properties?.action).toEqual({ type: "string", enum: ["send", "cancel"] });
 		expect(wire.required).toContain("action");
 		expect(mailInputSchema.safeParse({}).success).toBe(false);
 		expect(mailInputSchema.safeParse({ action: "send", body: "hello" }).success).toBe(false);
 		expect(
 			mailInputSchema.safeParse({ action: "send", to: ["a@x.com"], body: "hello" }).success,
 		).toBe(true);
+		expect(mailInputSchema.safeParse({ action: "cancel" }).success).toBe(false);
+		expect(mailInputSchema.safeParse({ action: "cancel", id: 3 }).success).toBe(true);
 		// No read surface: search/read actions are rejected at the schema.
 		expect(mailInputSchema.safeParse({ action: "search", q: "in:inbox" }).success).toBe(false);
 		expect(mailInputSchema.safeParse({ action: "read", id: "m1" }).success).toBe(false);
@@ -99,6 +102,20 @@ describe("mail tool", () => {
 			body: "hello",
 			replyToId: "m9",
 		});
+	});
+
+	test("cancel hands the draft number to the gate and never queues a draft", async () => {
+		const cancelled: number[] = [];
+		const t = toolFor(
+			async () => { throw new Error("unexpected draft"); },
+			async (id) => {
+				cancelled.push(id);
+				return { cancelled: id, status: "cancelled and never sent" };
+			},
+		);
+		expect(await exec(t, { action: "cancel", id: 7 })).toEqual({ cancelled: 7, status: "cancelled and never sent" });
+		expect(await exec(t, { action: "cancel" })).toMatchObject({ error: expect.stringContaining("id") });
+		expect(cancelled).toEqual([7]);
 	});
 
 	test("an omitted subject queues as empty; a gate error verdict passes through", async () => {

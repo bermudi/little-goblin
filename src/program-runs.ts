@@ -33,7 +33,13 @@ export interface ProgramRun {
 export interface ProgramRuns {
 	interruptPending(now: Date): number;
 	start(programId: number, scheduledFor: Date, now: Date): number;
-	finish(id: number, status: ProgramRunFinishStatus, now: Date): void;
+	finish(
+		id: number,
+		status: ProgramRunFinishStatus,
+		now: Date,
+		reply?: string | null,
+		chatId?: string | null,
+	): void;
 	report(
 		id: number,
 		outcome: ProgramOutcome,
@@ -89,6 +95,8 @@ export function createProgramRuns(db: Database): ProgramRuns {
 			reason TEXT,
 			conversation_id TEXT,
 			message TEXT,
+			reply TEXT,
+			chat_id TEXT,
 			UNIQUE (program_id, scheduled_for)
 		)`);
 		const columns = new Set(
@@ -109,6 +117,12 @@ export function createProgramRuns(db: Database): ProgramRuns {
 		if (!columns.has("message")) {
 			db.exec("ALTER TABLE program_runs ADD COLUMN message TEXT");
 		}
+		if (!columns.has("reply")) {
+			db.exec("ALTER TABLE program_runs ADD COLUMN reply TEXT");
+		}
+		if (!columns.has("chat_id")) {
+			db.exec("ALTER TABLE program_runs ADD COLUMN chat_id TEXT");
+		}
 	}).immediate();
 	const insert = db.query<{ id: number }, [number, string, string]>(
 		`INSERT INTO program_runs (program_id, scheduled_for, started_at, updated_at, status)
@@ -121,7 +135,7 @@ export function createProgramRuns(db: Database): ProgramRuns {
 	);
 	const reopen = db.query<null, [string, number]>(
 		`UPDATE program_runs
-		 SET status = 'starting', outcome = NULL, reason = NULL, message = NULL, started_at = ?1, updated_at = ?1
+		 SET status = 'starting', outcome = NULL, reason = NULL, message = NULL, reply = NULL, chat_id = NULL, started_at = ?1, updated_at = ?1
 		 WHERE id = ?2`,
 	);
 	const prune = db.query<null, [number, number]>(
@@ -132,9 +146,9 @@ export function createProgramRuns(db: Database): ProgramRuns {
 		       SELECT id FROM program_runs WHERE program_id = ?1 ORDER BY id DESC LIMIT ?2
 		   )`,
 	);
-	const finishRow = db.query<null, [ProgramRunFinishStatus, string, number]>(
+	const finishRow = db.query<null, [ProgramRunFinishStatus, string, number, string | null, string | null]>(
 		`UPDATE program_runs
-		 SET status = ?1, updated_at = ?2
+		 SET status = ?1, updated_at = ?2, reply = COALESCE(?4, reply), chat_id = COALESCE(?5, chat_id)
 		 WHERE id = ?3
 		   AND status IN ('starting', 'submitted')
 		   AND (?1 <> 'submitted' OR status = 'starting')`,
@@ -201,8 +215,8 @@ export function createProgramRuns(db: Database): ProgramRuns {
 				return found.id;
 			}).immediate();
 		},
-		finish(id, status, now) {
-			finishRow.run(status, now.toISOString(), id);
+		finish(id, status, now, reply = null, chatId = null) {
+			finishRow.run(status, now.toISOString(), id, reply, chatId);
 		},
 		report(id, outcome, reason, now, message = null) {
 			reportRow ??= prepareReport();

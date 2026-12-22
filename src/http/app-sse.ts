@@ -1,3 +1,4 @@
+import { withoutProviderData } from "./provider-data.ts";
 import type { MessageChunk } from "../message.ts";
 import { appMediaSink, composeTurnSinks } from '../app-media.ts';
 import type { AppMediaDeps } from '../app-media.ts';
@@ -139,7 +140,7 @@ export function appSseWriter(
 		write(chunk) {
 			if (chunk.type === "error") errorWritten = true;
 			if (chunk.type === "finish") finishWritten = true;
-			push(`data: ${JSON.stringify(chunk)}\n\n`);
+			push(`data: ${JSON.stringify(withoutProviderData(chunk))}\n\n`);
 		},
 		finish(done) {
 			stopBeat();

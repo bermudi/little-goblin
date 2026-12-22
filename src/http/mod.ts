@@ -5,6 +5,7 @@ import type { DelegationsStore } from "../delegations.ts";
 import { log } from "../log.ts";
 import { readBodyCapped, serveInjectionCheck } from "./check.ts";
 import { serveAppDist } from "./app-dist.ts";
+import { compressJson } from "./compress.ts";
 import { parseAppPath } from "./app-routes.ts";
 import { validateInitData } from './auth.ts';
 import type { InitDataResult } from './auth.ts';
@@ -160,7 +161,7 @@ export function startHttp<T = undefined>(deps: HttpDeps<T>): { port: number; sto
 				if (streams !== undefined && deps.appApi !== undefined && streams.isStreamPath(url.pathname)) {
 					return streams.upgrade(req, url, srv);
 				}
-				return await dispatch(req, url);
+				return await compressJson(req.headers.get("accept-encoding"), await dispatch(req, url));
 			} catch (err) {
 				log.error("http request failed", err, {
 					method: req.method,

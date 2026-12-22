@@ -449,6 +449,55 @@ describe("app conversations", () => {
 		}
 	});
 
+	test("the messages answer leaves out provider metadata and the store keeps it", async () => {
+		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
+		try {
+			await call("/api/app/conversations", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ id: "thin-01" }),
+			});
+			const sealed = "private-blob".repeat(500);
+			store.append("app/thin-01", [
+				{ id: "u1", role: "user", parts: [{ type: "text", text: "hi" }] },
+				{
+					id: "a1",
+					role: "assistant",
+					parts: [
+						{ type: "reasoning", text: "thinking", providerMetadata: { openai: { sealed } } },
+						{
+							type: "tool-bash",
+							toolCallId: "t1",
+							state: "output-available",
+							input: { command: "ls" },
+							output: "files",
+							callProviderMetadata: { openai: { sealed } },
+						},
+						{ type: "text", text: "done", providerMetadata: { openai: { itemId: "i1" } } },
+					],
+				},
+			]);
+			const res = await call("/api/app/conversations/thin-01/messages");
+			const body = (await res.json()) as { messages: { parts: unknown[] }[] };
+			expect(body.messages[1]!.parts).toEqual([
+				{ type: "reasoning", text: "thinking" },
+				{
+					type: "tool-bash",
+					toolCallId: "t1",
+					state: "output-available",
+					input: { command: "ls" },
+					output: "files",
+				},
+				{ type: "text", text: "done" },
+			]);
+			const kept = JSON.stringify(store.history("app/thin-01"));
+			expect(kept.split(sealed)).toHaveLength(3);
+			expect(kept).toContain("i1");
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("reply ratings persist against the durable assistant event", async () => {
 		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
 		try {

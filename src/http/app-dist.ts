@@ -84,7 +84,7 @@ export function acceptsEncoding(header: string | null, coding: Encoding): boolea
 }
 
 /** Brotli preferred over gzip; null when the client takes neither. */
-function negotiate(header: string | null): Encoding | null {
+export function negotiateEncoding(header: string | null): Encoding | null {
 	if (acceptsEncoding(header, "br")) return "br";
 	if (acceptsEncoding(header, "gzip")) return "gzip";
 	return null;
@@ -144,7 +144,7 @@ export async function serveAppDist(
 	}
 	try {
 		const compressible = COMPRESSIBLE.has(extOf(file));
-		const enc = compressible ? negotiate(acceptEncoding) : null;
+		const enc = compressible ? negotiateEncoding(acceptEncoding) : null;
 		const body =
 			enc === null ? await readFile(file) : await compressedBody(file, stat, enc);
 		if (file.endsWith("index.html")) log.debug("app shell served", { encoding: enc });

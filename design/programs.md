@@ -135,7 +135,9 @@ and mail accounting remain unchanged.
 **Task reports** belong to the scheduled inputs admitted to the current
 turn. Each can report once while its program remains enabled. A completed
 turn without a report stays unconfirmed. A reported result is the agent's
-assessment. The skill owns any check against the outside world.
+assessment. The skill owns any check against the outside world. A report
+message has a 4000-character limit; a message that reaches the limit is
+refused, not stored cut.
 
 **Fresh runs** (2026-12-20, #1178). A scheduled fire of an app-targeted
 program can run in its own new, hidden chat instead of the program's pinned
@@ -151,19 +153,23 @@ own chat. Webhook and mail fires still land in the pinned chat. A retry of
 the same occurrence reuses the run's chat; a late skip creates none. The
 operator hears about a fresh run only when it is blocked, fails, is
 unconfirmed, needs the operator, or passes a message with its report; a
-reported message posts a notice that reads as a chat message: the program's
-name, the run's own words, and one link to its chat. The program's
-run history links each run to its chat, and the approval card shows the
-run mode. The model picks the mode when it drafts a program: `chat` when
-every run should bring a message (a reminder, a daily digest), `fresh` when
-the operator should hear only if something happens ("tell me if the price
-drops").
+reported message posts a notice in the program's own chat that reads as a
+chat message: the program's name, the run's own words, and one link to its
+chat. The program's run history links each run to its chat, and the
+approval card shows the run mode. The model picks the mode when it drafts a
+program: `chat` when every run should bring a message (a reminder, a daily
+digest), `fresh` when the operator should hear only if something happens
+("tell me if the price drops").
 
-**Rolling chat alerts** cover failed submissions, missed grace windows,
+**Alerts** cover failed submissions, missed grace windows,
 interrupted or failed turns, blockers, requests for help and unconfirmed
-completion. The terminal transition queues the alert. The scheduler
-delivers it on a subsequent scan and acknowledges it in the same database
-transaction as the chat entry. Once that transaction commits, the alert rings
+completion. A notice posts in the program's own chat (its newest roll when
+that chat rolls), or in the Rolling chat when that chat is deleted or
+archived, the program is deleted, the target is Telegram, or the program
+belongs to a custom bot (operator, 2026-12-22, #1230). The terminal
+transition queues the alert. The scheduler delivers it on a subsequent
+scan and acknowledges it in the same database transaction as the chat
+entry. Once that transaction commits, the alert rings
 the operator's devices with generic text (2026-12-21, #1191), so a quiet
 run's news arrives with the app closed. A chat run rings only when it never
 started (failed to submit, skipped as late): a turn that ended, even a forced

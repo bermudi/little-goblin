@@ -543,10 +543,16 @@ async function boot() {
 	delivery.firingDeps.flushScheduleAlerts = () => {
 		let changed: string | undefined;
 		const bells: { conversationId: string; bell: AlertBell }[] = [];
-		flushProgramAlerts(store.db, (text, bell) => {
-			changed = appendRollingNotice(text);
-			if (bell !== null) bells.push({ conversationId: changed, bell });
-		}, configRef.current.publicUrl || undefined);
+		flushProgramAlerts(
+			store.db,
+			(text) => {
+				changed = appendRollingNotice(text);
+			},
+			configRef.current.publicUrl || undefined,
+			(bell) => {
+				if (changed !== undefined) bells.push({ conversationId: changed, bell });
+			},
+		);
 		if (changed !== undefined) runtime.emitConversationHistory(changed);
 		for (const { conversationId, bell } of bells) {
 			appPush.notifyNotice(conversationId, { key: `program-run:${bell.runId}`, body: bell.body }).catch((err: unknown) => {

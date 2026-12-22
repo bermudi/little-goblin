@@ -8,7 +8,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { log, setLogFile, setLogWriter } from "./log.ts";
-import { HistoryExpiredError, type MailHit } from "./mail.ts";
+import { compareHistoryIds, HistoryExpiredError, type MailHit } from "./mail.ts";
 import { GwsApiError, makeGwsReader, type GwsRunner } from "./mail-gws.ts";
 import { envelope, fakeGws, msgGet } from "./testkit/fake-gws.ts";
 
@@ -438,6 +438,56 @@ describe("gws mail reader", () => {
 		// offered again and still unconfirmed, so the hold stands.
 		expect(second.hits).toEqual([]);
 		expect(second.historyId).toBe("110");
+	});
+
+	test("a record holding an already fired message does not hold the cursor below it", async () => {
+		const record = (id: string, messages: string[]) => ({
+			id,
+			messagesAdded: messages.map((m) => ({ message: { id: m } })),
+		});
+		const { run } = fakeGws({
+			history: (p) => ({
+				history: [
+					record("110", ["m1"]),
+					record("111", ["m1", "m2"]),
+				].filter((r) => Number(r.id) > Number(p.startHistoryId)),
+				historyId: "120",
+			}),
+			list: () => ({ messages: [{ id: "m1" }] }),
+		});
+		const first = await poll(run, "is:unread", "100");
+		expect(first.hits.map((hit) => hit.id)).toEqual(["m1"]);
+		expect(compareHistoryIds(first.historyId, "111")).toBeGreaterThanOrEqual(0);
+		const second = await poll(run, "is:unread", first.historyId);
+		expect(second.hits).toEqual([]);
+	});
+
+	test("the lag hold keeps an unconfirmed arrival ahead of the cursor and fires it once listed", async () => {
+		const record = (id: string, messages: string[]) => ({
+			id,
+			messagesAdded: messages.map((m) => ({ message: { id: m } })),
+		});
+		let listCall = 0;
+		const { run } = fakeGws({
+			history: (p) => ({
+				history: [
+					record("110", ["m1"]),
+					record("111", ["m2"]),
+				].filter((r) => Number(r.id) > Number(p.startHistoryId)),
+				historyId: "120",
+			}),
+			list: () =>
+				++listCall === 1
+					? { messages: [{ id: "m1" }] }
+					: { messages: [{ id: "m2" }, { id: "m1" }] },
+		});
+		const first = await poll(run, "is:unread", "100");
+		expect(first.hits.map((hit) => hit.id)).toEqual(["m1"]);
+		expect(first.historyId).toBe("110");
+		expect(compareHistoryIds(first.historyId, "111")).toBeLessThan(0);
+		const second = await poll(run, "is:unread", first.historyId);
+		expect(second.hits.map((hit) => hit.id)).toEqual(["m2"]);
+		expect(second.historyId).toBe("120");
 	});
 
 	test("an arrival that outlasts the grace window is treated as a non-match — the cursor advances", async () => {

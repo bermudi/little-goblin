@@ -114,7 +114,10 @@ Rulings:
   clocks go back, a job at a fixed time runs once, even when its first run
   was late, and an hourly or minute job runs in both real hours: "every
   hour" means every real hour. Where the change is 30 minutes, "every hour"
-  still means the full hour on the clock, so one gap is 90 minutes. `null`
+  still means the full hour on the clock, so one gap is 90 minutes. When
+  the clocks go forward by an hour, a job set in the skipped hour runs an
+  hour later that day. Accepted: where they go forward by 30 minutes (Lord
+  Howe), a job set in the skipped half hour has no run that day. `null`
   (the default) means unlimited lateness: fire once on wake. Missed
   occurrences coalesce — at most one fire per scan, advancing past
   every missed instance to the next future occurrence. Beyond grace:

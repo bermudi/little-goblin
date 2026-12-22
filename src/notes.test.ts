@@ -1,8 +1,8 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { setLogFile } from "./log.ts";
+import { log, setLogFile } from "./log.ts";
 import { LITTLE_GOBLIN_NOTE_OWNER } from "./note-owner.ts";
 import { openStore, type ConversationStore } from "./conversation.ts";
 import {
@@ -165,6 +165,28 @@ describe("the write path", () => {
 		notes.write(n.id, { body: almost }, "agent");
 		expect(() => notes.append(n.id, "z".repeat(10), "agent")).toThrow(NoteInputError);
 		expect(notes.get(n.id)!.body).toBe(almost);
+	});
+
+	test("the write log and the refusal log count characters, the unit the cap uses", () => {
+		const { notes } = setup();
+		const info = spyOn(log, "info");
+		try {
+			const n = notes.create({ title: "t", body: "é" });
+			notes.write(n.id, { body: "éé" }, "app");
+			expect(info).toHaveBeenCalledWith(
+				"note write",
+				expect.objectContaining({ charsBefore: 1, charsAfter: 2 }),
+			);
+			expect(() => notes.write(n.id, { body: "é".repeat(NOTE_BODY_MAX + 1) }, "app")).toThrow(
+				NoteInputError,
+			);
+			expect(info).toHaveBeenCalledWith(
+				"note body size refused",
+				expect.objectContaining({ chars: NOTE_BODY_MAX + 1, previousChars: 2, maxChars: NOTE_BODY_MAX }),
+			);
+		} finally {
+			info.mockRestore();
+		}
 	});
 
 	test("an archived note is read-only — every content door refuses, unarchive lifts it", () => {

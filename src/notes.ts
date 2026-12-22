@@ -48,9 +48,9 @@ function checkBodySize(body: string, previousLength = 0): void {
 	// Legacy oversized notes must remain editable without permitting more growth.
 	if (body.length <= Math.max(NOTE_BODY_MAX, previousLength)) return;
 	log.info("note body size refused", {
-		length: body.length,
-		previousLength,
-		max: NOTE_BODY_MAX,
+		chars: body.length,
+		previousChars: previousLength,
+		maxChars: NOTE_BODY_MAX,
 	});
 	throw new NoteInputError(
 		`note body exceeds ${NOTE_BODY_MAX} characters; existing oversized notes may only stay the same size or shrink`,
@@ -573,8 +573,8 @@ export function openNotes(
 			rev: updated.rev,
 			source,
 			conversation: opts.conversation ?? null,
-			bytesBefore: Buffer.byteLength(current.body),
-			bytesAfter: Buffer.byteLength(body),
+			charsBefore: current.body.length,
+			charsAfter: body.length,
 			versioned,
 		});
 		return updated;

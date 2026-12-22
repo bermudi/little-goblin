@@ -36,6 +36,21 @@ describe("app reminders routes", () => {
 		}
 	});
 
+	test("a repeating reminder that starts later is listed with its first time on or after the start", async () => {
+		const r = wired();
+		try {
+			const from = "2027-02-01T09:00:00Z";
+			const added = r.reminders.add({ conversationId: r.conv.id, cron: "0 9 * * 1-5", text: "Back to work", from, until: null });
+			const body = (await (await r.call("/api/app/reminders")).json()) as AppRemindersResponse;
+			expect(body.reminders).toHaveLength(1);
+			expect(body.reminders[0]).toMatchObject({ id: added.id, kind: "repeating", at: added.nextFire });
+			expect(Date.parse(body.reminders[0]!.at)).toBeGreaterThanOrEqual(Date.parse(from));
+			expect(Date.parse(body.reminders[0]!.at)).toBeGreaterThan(NOW.getTime() + 30 * 24 * 60 * 60_000);
+		} finally {
+			r.http.stop();
+		}
+	});
+
 	test("cancel works for both kinds at once, and a second click gets a plain 404", async () => {
 		const r = wired();
 		try {

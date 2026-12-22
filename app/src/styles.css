@@ -9962,9 +9962,8 @@ button.goblin-panel-row:hover {
 	white-space: normal;
 	overflow-wrap: anywhere;
 }
-.reminders-table .dt-cell[data-label] {
-	display: flex;
-	flex-direction: column;
+.reminders-table .dt-cell small {
+	display: block;
 }
 @container (max-width: 40rem) {
 	.programs-page .reminders-table .dt-row {

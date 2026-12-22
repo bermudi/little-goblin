@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { checkInjection, verdictLine } from "./injection.ts";
 import type { System1Client } from "./system1.ts";
 import { log } from "./log.ts";
+import { isObject } from "./narrow.ts";
 import type { MailHit } from "./mail.ts";
 import { programFireTag } from "./tags.ts";
 import { appConversationOf, telegramAddressOf } from "./targets.ts";
@@ -11,6 +12,7 @@ import type { ProgramRun } from "./program-runs.ts";
 import type { Conversation } from "./conversation-read.ts";
 import { appAddress } from "./conversation-address.ts";
 import { paths } from "./home-layout.ts";
+import { headOf } from "./text-head.ts";
 import type { Runtime } from "./runtime.ts";
 import type { SourceStore } from "./sources.ts";
 import type { TurnDone, TurnSink } from "./turn/sink.ts";
@@ -430,7 +432,7 @@ export function formatMailEvent(hits: readonly MailHit[]): string {
 }
 
 const FRESH_RUN_NOTE =
-	"This run has its own chat. The operator sees it only if you report blocked or needs_operator, the run fails, or you pass a message with your report.";
+	"This run has its own chat. The operator sees it only if you report blocked or needs_operator, the run fails, or you pass a message with your report. When you have something to tell them, always pass that message: it is the text they read, so write it as a chat message, in the language they use. With no news, pass none.";
 
 const WITHHELD_MARKED = "(reason withheld: that run read outside content)";
 const WITHHELD_UNKNOWN = "(reason withheld: that run's chat can't be checked)";
@@ -498,7 +500,7 @@ function fireProgram(
 	event: string | undefined,
 	now: Date,
 	scheduledFor?: Date,
-	decorateSink?: (base: TurnSink) => TurnSink,
+	decorateSink?: (base: TurnSink, conv: Conversation) => TurnSink,
 	runId?: number,
 ): boolean {
 	const lateMs = scheduledFor === undefined ? 0 : now.getTime() - scheduledFor.getTime();
@@ -575,9 +577,12 @@ function eventText(trigger: ProgramTrigger, event: string | undefined): string {
 // The only seam where fireProgram can touch the delivery sink without
 // wake growing a parameter: an object whose sole own member is submit;
 // everything else resolves to the real runtime via the prototype.
-function sinkDecoratingRuntime(runtime: Runtime, decorate: (base: TurnSink) => TurnSink): Runtime {
+function sinkDecoratingRuntime(
+	runtime: Runtime,
+	decorate: (base: TurnSink, conv: Conversation) => TurnSink,
+): Runtime {
 	const shim = Object.create(runtime) as Runtime;
-	shim.submit = (conv, message, sink) => runtime.submit(conv, message, decorate(sink));
+	shim.submit = (conv, message, sink) => runtime.submit(conv, message, decorate(sink, conv));
 	return shim;
 }
 
@@ -594,9 +599,9 @@ function attemptSchedule(
 	let decorated = false;
 	const decorate = scheduleRetrySink(deps, program, scheduledFor, delays, attempt, runId);
 	try {
-		submitted = fireProgram(deps, program, "schedule", undefined, now, scheduledFor, (sink) => {
+		submitted = fireProgram(deps, program, "schedule", undefined, now, scheduledFor, (sink, conv) => {
 			decorated = true;
-			return decorate(sink);
+			return decorate(sink, conv);
 		}, runId) && decorated;
 	} finally {
 		deps.programs.runs.finish(runId, submitted ? "submitted" : "submit_failed", now);
@@ -616,15 +621,26 @@ function scheduleRetrySink(
 	delays: number[],
 	attempt: number,
 	runId: number,
-): (base: TurnSink) => TurnSink {
+): (base: TurnSink, conv: Conversation) => TurnSink {
 	const ladder = ladderFor(deps);
-	return (base) => {
+	return (base, conv) => {
 		let sawModelOutput = false;
+		let finalText = "";
+		let afterReport: string | null = null;
 		const wrappedCallbacks = {
 			...base,
 			scheduledRunId: runId,
 			onTextDelta: (delta: string) => {
 				sawModelOutput = true;
+				if (afterReport === null) {
+					finalText += delta;
+				} else {
+					afterReport += delta;
+					if (afterReport.trim() !== "") {
+						finalText += `\n\n${afterReport.replace(/^(?:[ \t]*\r?\n)+/, "")}`;
+						afterReport = null;
+					}
+				}
 				base.onTextDelta(delta);
 			},
 			onReasoningDelta: (delta: string) => {
@@ -633,6 +649,9 @@ function scheduleRetrySink(
 			},
 			onToolCall: (toolName: string, input: unknown) => {
 				sawModelOutput = true;
+				const keep = isRunReport(toolName, input) && finalText.trim() !== "";
+				finalText = keep ? finalText.trimEnd() : "";
+				afterReport = keep ? "" : null;
 				base.onToolCall(toolName, input);
 			},
 			onDone: (done: TurnDone) => {
@@ -646,7 +665,9 @@ function scheduleRetrySink(
 					if (!considerRetry(deps, ladder, program, scheduledFor, delays, attempt, done, output, runId)) {
 						const status = done.kind === "error" ? "turn_failed"
 							: done.kind === "fenced" || done.forced ? "interrupted" : "turn_completed";
-						deps.programs.runs.finish(runId, status, wallClock(deps));
+						const inChat = ranInChat(deps, program, runId);
+						const reply = status === "turn_completed" && inChat ? chatRunReply(finalText) : null;
+						deps.programs.runs.finish(runId, status, wallClock(deps), reply, inChat ? conv.id : null);
 					}
 				}
 			},
@@ -664,6 +685,21 @@ function scheduleRetrySink(
 		const { onStreamChunk: _onStreamChunk, ...headlessBase } = wrappedCallbacks;
 		return { ...headlessBase, delivery: "headless" };
 	};
+}
+
+const REPLY_KEPT = 16_000;
+
+function isRunReport(toolName: string, input: unknown): boolean {
+	return toolName === "program" && isObject(input) && input.action === "report";
+}
+
+function ranInChat(deps: SchedulerDeps, program: Program, runId: number): boolean {
+	return appConversationOf(program.target) !== null && deps.programs.runs.get(runId)?.conversationId == null;
+}
+
+function chatRunReply(text: string): string | null {
+	const reply = text.trim();
+	return reply === "" ? null : headOf(reply, REPLY_KEPT);
 }
 
 // The ladder decision, from the terminal status: retry only a transient

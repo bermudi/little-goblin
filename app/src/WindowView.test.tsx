@@ -289,6 +289,16 @@ describe("WindowView", () => {
 		expect(container.querySelector(".win-traj-legend")?.textContent).toContain("first call");
 	});
 
+	test("an estimate is marked in the tiles, the bar and the note", async () => {
+		mount({}, { estimated: true, cacheHitRate: null, segments: null });
+		await act(async () => {});
+		const tiles = [...container.querySelectorAll(".sumtile")].map((e) => e.textContent);
+		expect(tiles[0]).toBe("~3,100tokens, estimated of 10,000");
+		expect(tiles[1]).toContain("~31%");
+		expect(container.querySelector(".win-fill")?.getAttribute("aria-label")).toContain("an estimate");
+		expect(container.textContent).toContain("not the size of the prompt below");
+	});
+
 	test("leads with used / limit and says when compaction happens", async () => {
 		mount();
 		await act(async () => {});
@@ -474,8 +484,8 @@ describe("WindowView", () => {
 
 	describe("following a running turn", () => {
 		const wait = (ms: number) => act(async () => new Promise((resolve) => setTimeout(resolve, ms)));
-		const mountLive = () => {
-			const state = { busy: false, windowUrls: [] as string[], fail: false, calls: VIEW.calls };
+		const mountLive = (start: { busy?: boolean; fail?: boolean } = {}) => {
+			const state = { busy: false, windowUrls: [] as string[], fail: false, calls: VIEW.calls, ...start };
 			globalThis.fetch = ((input: RequestInfo | URL) => {
 				const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
 				const u = new URL(url, "http://localhost");
@@ -570,6 +580,37 @@ describe("WindowView", () => {
 			});
 			await wait(60);
 			expect(h.state.windowUrls.length).toBeGreaterThan(1);
+		});
+
+		test("a first read that failed is tried again in full while the turn runs", async () => {
+			const h = mountLive({ fail: true });
+			await wait(10);
+			h.state.busy = true;
+			await act(async () => h.store.refresh("activity"));
+			await wait(80);
+			expect(h.state.windowUrls.length).toBeGreaterThan(1);
+			expect(h.state.windowUrls.every((q) => q === "")).toBe(true);
+			expect(container.textContent).toContain("database busy");
+			h.state.fail = false;
+			await wait(80);
+			expect(container.textContent).toContain("You are goblin.");
+			expect(container.textContent).not.toContain("database busy");
+		});
+
+		test("reads the whole window once when the tab is shown again with no turn running", async () => {
+			const h = mountLive();
+			await wait(10);
+			const show = (value: string) =>
+				act(async () => {
+					Object.defineProperty(win.document, "visibilityState", { configurable: true, get: () => value });
+					win.document.dispatchEvent(new win.Event("visibilitychange"));
+				});
+			await show("hidden");
+			await wait(60);
+			expect(h.state.windowUrls).toHaveLength(1);
+			await show("visible");
+			await wait(80);
+			expect(h.state.windowUrls).toEqual(["", ""]);
 		});
 
 		test("says how old the picture is when a read fails", async () => {

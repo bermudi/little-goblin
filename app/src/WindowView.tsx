@@ -299,7 +299,7 @@ function nextTurnNote(ctx: AppContextView | null, stale: boolean, ctxErr: string
 			? ` The model itself takes up to ${num(ctx.modelLimit)}.`
 			: "";
 	if (ctx.input >= ctx.limit) {
-		return `At or above the ${num(ctx.limit)}-token limit: the turn that just ended compacts the history before the next one.${model}`;
+		return `${ctx.estimated ? "Probably at" : "At"} or above the ${num(ctx.limit)}-token limit: the turn that just ended compacts the history before the next one.${model}`;
 	}
 	return `A finished turn at ${num(ctx.limit)} tokens compacts the history. ${ctx.estimated ? "About " : ""}${num(ctx.limit - ctx.input)} tokens of room remain before that.${model}`;
 }
@@ -320,15 +320,17 @@ function WindowSummary({
 	const pct = ctx?.pct ?? null;
 	const note = nextTurnNote(ctx, stale, ctxErr);
 	const nearing = pct !== null && pct >= 100;
+	const guess = ctx?.estimated === true ? "~" : "";
+	const usedLabel = guess === "" ? "tokens used" : "tokens, estimated";
 	return (
 		<section className="win-summary">
 			<div className="sumstrip">
 				<div className={`sumtile${nearing ? " warn" : ""}`}>
-					<b>{used === null ? "—" : num(used)}</b>
-					<span>{limit === null ? "tokens used" : `tokens used of ${num(limit)}`}</span>
+					<b>{used === null ? "—" : `${guess}${num(used)}`}</b>
+					<span>{limit === null ? usedLabel : `${usedLabel} of ${num(limit)}`}</span>
 				</div>
 				<div className={`sumtile${nearing ? " warn" : ""}`}>
-					<b>{pct === null ? "—" : `${pct}%`}</b>
+					<b>{pct === null ? "—" : `${guess}${pct}%`}</b>
 					<span>of the limit</span>
 				</div>
 				<div className="sumtile">
@@ -350,10 +352,16 @@ function WindowSummary({
 				<div
 					className="win-fill"
 					role="img"
-					aria-label={`${pct}% of the limit used; compaction at 100%`}
+					aria-label={`${guess === "" ? "" : "About "}${pct}% of the limit used${guess === "" ? "" : ", an estimate"}; compaction at 100%`}
 				>
 					<span className={nearing ? "win-fill-used warn" : "win-fill-used"} style={{ width: `${Math.min(pct, 100)}%` }} />
 				</div>
+			)}
+			{guess !== "" && (
+				<p className="win-next">
+					The history changed after this capture. The token count is an estimate for the next request, not the size of the
+					prompt below.
+				</p>
 			)}
 			{note !== null && <p className={nearing ? "win-next warn" : "win-next"}>{note}</p>}
 		</section>
@@ -476,10 +484,6 @@ export function WindowView({
 				setErr(null);
 				setOkSeq((n) => n + 1);
 			};
-			if (part === undefined) {
-				setErr(null);
-				setCtxErr(null);
-			}
 			// Tokens and the limit come from the gauge's read; without it the
 			// page still shows the capture in characters.
 			getContext(token, conversationId).then(
@@ -533,7 +537,11 @@ export function WindowView({
 		},
 		[token, conversationId],
 	);
-	const load = useCallback(() => read(), [read]);
+	const load = useCallback(() => {
+		setErr(null);
+		setCtxErr(null);
+		read();
+	}, [read]);
 	useEffect(load, [load]);
 	const rememberOk = useEffectEvent(() => setOkAt(now));
 	useEffect(() => {
@@ -541,7 +549,7 @@ export function WindowView({
 	}, [okSeq]);
 
 	const follow = useCallback(() => {
-		if (pending.current === 0) read("trajectory");
+		if (pending.current === 0) read(opened.current ? "trajectory" : undefined);
 	}, [read]);
 	useEffect(() => {
 		if (!running || !visible) return;
@@ -549,11 +557,13 @@ export function WindowView({
 		const timer = setInterval(follow, followMs);
 		return () => clearInterval(timer);
 	}, [running, visible, follow, followMs]);
-	const wasRunning = useRef(running);
+	const before = useRef({ running, visible });
 	useEffect(() => {
-		if (wasRunning.current && !running) load();
-		wasRunning.current = running;
-	}, [running, load]);
+		const ended = before.current.running && !running;
+		const shown = !before.current.visible && visible;
+		if (visible && !running && (ended || shown)) read();
+		before.current = { running, visible };
+	}, [running, visible, read]);
 	const failing = err !== null;
 	useEffect(() => {
 		if (!failing) return;

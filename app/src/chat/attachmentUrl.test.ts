@@ -37,8 +37,10 @@ describe("fetchAttachmentUrl", () => {
 		Reflect.set(globalThis, "window", win);
 		const seen: Request[] = [];
 		serve(seen);
-		await fetchAttachmentUrl("tok", "attachments/a.png");
-		expect(new URL(seen[0]!.url).pathname).toBe("/api/attachments/a.png");
+		await fetchAttachmentUrl("tok", "attachments/a b.png");
+		const url = new URL(seen[0]!.url);
+		expect(url.pathname).toBe("/api/attachments/file");
+		expect(url.searchParams.get("name")).toBe("a b.png");
 		expect(seen[0]!.headers.get("x-init-data")).toBe("hash=abc");
 		expect(seen[0]!.headers.get("authorization")).toBeNull();
 	});

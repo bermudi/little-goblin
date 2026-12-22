@@ -20,6 +20,8 @@ import {
 	patchNote,
 	patchConversationConfig,
 	requestBot,
+	appSegment,
+	stopConversation,
 	restoreNoteVersion,
 	saveOperatorConfig,
 	saveToken,
@@ -681,5 +683,27 @@ describe("plain failure texts", () => {
 		stub(() => new Response("gone", { status: 404 }));
 		const err = await fetchAttachment("tok", "missing.png").catch((e: unknown) => e);
 		expect((err as ApiError).message).toBe("Couldn't load this file (error 404). Try again.");
+	});
+});
+
+describe("conversation address segment", () => {
+	const originalFetch = globalThis.fetch;
+	afterEach(() => {
+		globalThis.fetch = originalFetch;
+	});
+
+	test("every conversation call names the bare id, encoded", async () => {
+		const paths: string[] = [];
+		globalThis.fetch = (async (input: string | URL | Request) => {
+			paths.push(new URL(String(input), "http://localhost").pathname);
+			return Response.json({});
+		}) as typeof fetch;
+		await getMessages("tok", "app/a b");
+		await stopConversation("tok", "app/a b");
+		expect(paths).toEqual([
+			"/api/app/conversations/a%20b/messages",
+			"/api/app/conversations/a%20b/stop",
+		]);
+		expect(appSegment("app/a b")).toBe("a%20b");
 	});
 });

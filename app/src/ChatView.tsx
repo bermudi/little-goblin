@@ -4,6 +4,7 @@ import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, getToolName, isToolUIPart } from 'ai';
 import type { ChatTransport, UIMessage } from 'ai';
 import {
+  appSegment,
   branchConversation,
   getMessages,
   parseAppChatResponse,
@@ -757,7 +758,7 @@ function Chat({
       // append, so the conversation id keeps the app channel's
       // shape.
       prepareReconnectToStreamRequest: ({ id }) => ({
-        api: `/api/app/conversations/${encodeURIComponent(id.slice(4))}/stream`,
+        api: `/api/app/conversations/${appSegment(id)}/stream`,
       }),
     });
     return {
@@ -922,7 +923,7 @@ function Chat({
   }, []);
   const refreshPending = () => {
     void fetch(
-      `/api/app/conversations/${encodeURIComponent(conversationId.slice(4))}/pending`,
+      `/api/app/conversations/${appSegment(conversationId)}/pending`,
       { headers: token === null ? {} : { authorization: `Bearer ${token}` } },
     )
       .then(async (response) => {
@@ -995,7 +996,7 @@ function Chat({
         turnStore.dispatch({ type: "connect" });
         try {
           const response = await fetch(
-            `/api/app/conversations/${encodeURIComponent(conversationId.slice(4))}/events`,
+            `/api/app/conversations/${appSegment(conversationId)}/events`,
             {
               headers: token === null ? {} : { authorization: `Bearer ${token}` },
               signal: AbortSignal.any([controller.signal, attempt.signal]),
@@ -1275,7 +1276,7 @@ function Chat({
     takenPendingIds.current.add(item.id);
     try {
       const response = await fetch(
-        `/api/app/conversations/${encodeURIComponent(conversationId.slice(4))}/pending/${encodeURIComponent(item.id)}`,
+        `/api/app/conversations/${appSegment(conversationId)}/pending/${encodeURIComponent(item.id)}`,
         {
           method: "DELETE",
           headers: token === null ? {} : { authorization: `Bearer ${token}` },
@@ -1301,7 +1302,7 @@ function Chat({
   const returnPendingRow = async (id: string): Promise<void> => {
     try {
       const response = await fetch(
-        `/api/app/conversations/${encodeURIComponent(conversationId.slice(4))}/pending/${encodeURIComponent(id)}`,
+        `/api/app/conversations/${appSegment(conversationId)}/pending/${encodeURIComponent(id)}`,
         {
           method: "DELETE",
           headers: token === null ? {} : { authorization: `Bearer ${token}` },

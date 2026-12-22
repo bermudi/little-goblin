@@ -1,4 +1,4 @@
-import { statusFailure } from "../api.ts";
+import { rawRequest, statusFailure } from "../api.ts";
 
 const INLINE_IMAGE =
 	/^image\/(png|jpe?g|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon)$/;
@@ -9,9 +9,7 @@ export async function fetchAttachmentUrl(
 	path: string,
 ): Promise<string> {
 	const name = path.split("/").pop() ?? "";
-	const res = await fetch(`/api/app/attachments/${encodeURIComponent(name)}`, {
-		headers: token === null ? {} : { authorization: `Bearer ${token}` },
-	});
+	const res = await rawRequest(token, `/api/app/attachments/${encodeURIComponent(name)}`);
 	if (!res.ok) throw new Error(statusFailure("Couldn't load this file", res.status));
 	const bytes = await res.blob();
 	if (INLINE_IMAGE.test(bytes.type) || INLINE_AUDIO.test(bytes.type)) {

@@ -261,7 +261,7 @@ export function telegramDoor(): boolean {
 	return /^\/t(\/|$)/.test(pathname);
 }
 
-async function rawRequest(
+export async function rawRequest(
 	token: string | null,
 	path: string,
 	init?: RequestInit,
@@ -347,7 +347,7 @@ export function listConversations(token: string | null): Promise<AppConversation
 }
 
 export function getConversation(token: string | null, id: string): Promise<AppConversationItem> {
-	return request(token, `/api/app/conversations/${seg(id)}`, undefined, appConversationItemSchema);
+	return request(token, `/api/app/conversations/${appSegment(id)}`, undefined, appConversationItemSchema);
 }
 
 export function requestBot(token: string | null, id: string, text: string): Promise<AppChatResponse> {
@@ -367,7 +367,7 @@ export function getBotConfig(token: string | null, id: string): Promise<AppConfi
 }
 
 export function convertSideChat(token: string | null, id: string, body: AppBotName): Promise<AppBot> {
-	return request(token, `/api/app/conversations/${seg(id)}/convert-to-bot`, {
+	return request(token, `/api/app/conversations/${appSegment(id)}/convert-to-bot`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify(body),
@@ -403,7 +403,7 @@ export function moveBotChatBack(token: string | null, id: string): Promise<AppBo
 }
 
 export function markConversationRead(token: string | null, id: string, seq: number): Promise<{ ok: true }> {
-	return request(token, `/api/app/conversations/${seg(id)}/read`, {
+	return request(token, `/api/app/conversations/${appSegment(id)}/read`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ seq }),
@@ -417,7 +417,7 @@ export function branchConversation(
 	id: string,
 	messageId: string,
 ): Promise<AppConversationBranch> {
-	return request(token, `/api/app/conversations/${seg(id)}/branch`, {
+	return request(token, `/api/app/conversations/${appSegment(id)}/branch`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ messageId }),
@@ -833,7 +833,7 @@ export function getMessages(
 ): Promise<AppMessageList> {
 	return request(
 		token,
-		`/api/app/conversations/${encodeURIComponent(id.slice("app/".length))}/messages${
+		`/api/app/conversations/${appSegment(id)}/messages${
 			before === undefined ? "" : `?before=${encodeURIComponent(before)}`
 		}`,
 	);
@@ -848,7 +848,7 @@ export async function fetchConversationFile(
 ): Promise<Response> {
 	const res = await rawRequest(
 		token,
-		`/api/app/conversations/${encodeURIComponent(id.slice("app/".length))}/file?path=${encodeURIComponent(path)}`,
+		`/api/app/conversations/${appSegment(id)}/file?path=${encodeURIComponent(path)}`,
 	);
 	if (!res.ok) {
 		let detail = statusFailure("Couldn't load this file", res.status);
@@ -869,7 +869,7 @@ export function rateReply(
 	messageId: string,
 	rating: AppReplyRating,
 ): Promise<AppReplyRatingResponse> {
-	return request(token, `/api/app/conversations/${seg(id)}/ratings`, {
+	return request(token, `/api/app/conversations/${appSegment(id)}/ratings`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ messageId, rating }),
@@ -910,7 +910,7 @@ export function desktopTicket(
 export function stopConversation(token: string | null, id: string): Promise<AppStopResponse> {
 	return request(
 		token,
-		`/api/app/conversations/${encodeURIComponent(id.slice("app/".length))}/stop`,
+		`/api/app/conversations/${appSegment(id)}/stop`,
 		{
 			method: "POST",
 		},
@@ -928,7 +928,7 @@ export async function uploadAttachment(
 
 // The app conversation ids are full "app/<id>" addresses — path segments
 // carry the bare id only.
-const seg = (id: string) => encodeURIComponent(id.slice("app/".length));
+export const appSegment = (id: string) => encodeURIComponent(id.slice("app/".length));
 
 export function listChatNotePins(
 	token: string | null,
@@ -936,7 +936,7 @@ export function listChatNotePins(
 	query: string | null,
 ): Promise<ChatNotePinsView> {
 	const suffix = query === null ? "" : `?${new URLSearchParams({ q: query })}`;
-	return request(token, `/api/app/conversations/${seg(id)}/note-pins${suffix}`);
+	return request(token, `/api/app/conversations/${appSegment(id)}/note-pins${suffix}`);
 }
 
 export function listNotePinCandidates(
@@ -953,7 +953,7 @@ export function setChatNotePin(
 	noteId: string,
 	pinned: boolean,
 ): Promise<ChatNotePinsView> {
-	return request(token, `/api/app/conversations/${seg(id)}/note-pins`, {
+	return request(token, `/api/app/conversations/${appSegment(id)}/note-pins`, {
 		method: "PATCH",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ noteId, pinned }),
@@ -965,7 +965,7 @@ export function patchConversation(
 	id: string,
 	patch: AppConversationPatch,
 ): Promise<AppConversationPatch> {
-	return request(token, `/api/app/conversations/${seg(id)}`, {
+	return request(token, `/api/app/conversations/${appSegment(id)}`, {
 		method: "PATCH",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify(patch),
@@ -973,7 +973,7 @@ export function patchConversation(
 }
 
 export function deleteConversation(token: string | null, id: string): Promise<{ ok: true }> {
-	return request(token, `/api/app/conversations/${seg(id)}`, { method: "DELETE" });
+	return request(token, `/api/app/conversations/${appSegment(id)}`, { method: "DELETE" });
 }
 
 export function searchConversations(token: string | null, q: string): Promise<AppSearchResponse> {
@@ -1021,7 +1021,7 @@ export function previewConfig(
 }
 
 export function getConversationConfig(token: string | null, id: string): Promise<AppConfigView> {
-	return request(token, `/api/app/conversations/${seg(id)}/config`);
+	return request(token, `/api/app/conversations/${appSegment(id)}/config`);
 }
 
 export function patchConversationConfig(
@@ -1029,7 +1029,7 @@ export function patchConversationConfig(
 	id: string,
 	patch: AppConfigPatch,
 ): Promise<AppConfigPatchResponse> {
-	return request(token, `/api/app/conversations/${seg(id)}/config`, {
+	return request(token, `/api/app/conversations/${appSegment(id)}/config`, {
 		method: "PATCH",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify(patch),
@@ -1053,7 +1053,7 @@ export function getConversationMemory(
 	token: string | null,
 	id: string,
 ): Promise<AppConversationMemoryView> {
-	return request(token, `/api/app/conversations/${seg(id)}/memory`);
+	return request(token, `/api/app/conversations/${appSegment(id)}/memory`);
 }
 
 export function patchConversationMemory(
@@ -1061,7 +1061,7 @@ export function patchConversationMemory(
 	id: string,
 	memoryExcluded: boolean,
 ): Promise<AppConversationMemoryResponse> {
-	return request(token, `/api/app/conversations/${seg(id)}/memory`, {
+	return request(token, `/api/app/conversations/${appSegment(id)}/memory`, {
 		method: "PATCH",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ memoryExcluded }),
@@ -1072,7 +1072,7 @@ export function patchConversationMemory(
 // conversation. Null fields mean unknown (no turns yet, or the catalog
 // doesn't list the model), never zero.
 export function getContext(token: string | null, id: string): Promise<AppContextView> {
-	return request(token, `/api/app/conversations/${seg(id)}/context`);
+	return request(token, `/api/app/conversations/${appSegment(id)}/context`);
 }
 
 // The context-window view — the newest model call's captured prompt
@@ -1083,7 +1083,7 @@ export function getWindow(
 	part?: "trajectory",
 ): Promise<AppWindowView> {
 	const query = part === undefined ? "" : `?part=${part}`;
-	return request(token, `/api/app/conversations/${seg(id)}/window${query}`);
+	return request(token, `/api/app/conversations/${appSegment(id)}/window${query}`);
 }
 
 // The manual lever — the same lane compaction /compact runs in
@@ -1094,7 +1094,7 @@ export function compactConversation(
 	id: string,
 	focus?: string,
 ): Promise<AppCompactResponse> {
-	return request(token, `/api/app/conversations/${seg(id)}/compact`, {
+	return request(token, `/api/app/conversations/${appSegment(id)}/compact`, {
 		method: "POST",
 		...(focus !== undefined
 			? { headers: { "content-type": "application/json" }, body: JSON.stringify({ focus }) }
@@ -1112,7 +1112,7 @@ export function suggestConversationTitle(
 	token: string | null,
 	id: string,
 ): Promise<AppSuggestTitleResponse> {
-	return request(token, `/api/app/conversations/${seg(id)}/suggest-title`, { method: "POST" });
+	return request(token, `/api/app/conversations/${appSegment(id)}/suggest-title`, { method: "POST" });
 }
 
 // Read-aloud — reply text in, base64 ogg chunks out.

@@ -39,7 +39,10 @@ export const NO_STORE = { "cache-control": "no-store" };
 
 export const JSON_BODY_CAP = 16 * 1024 * 1024;
 
+const OWN_BODY_LIMIT = /^\/api\/app\/(?:task-secrets|browser-signins)\//;
+
 export async function capJsonBody(req: Request): Promise<Request | Response> {
+	if (OWN_BODY_LIMIT.test(new URL(req.url).pathname)) return req;
 	const mediaType = (req.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase();
 	if (mediaType !== "application/json" || req.body === null) return req;
 	const bytes = await readBodyBytesCapped(req, JSON_BODY_CAP);

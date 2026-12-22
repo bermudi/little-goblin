@@ -20,10 +20,10 @@ describe("saveFailure", () => {
 		});
 	});
 
-	test("a network-level failure gets the tailnet line and still retries", () => {
-		const n = saveFailure(new TypeError("fetch failed"));
+	test("a failure inside the app is not blamed on the network and still retries", () => {
+		const n = saveFailure(new TypeError("x is undefined"));
 		expect(n.retryable).toBe(true);
-		expect(n.text).toContain("tailnet");
+		expect(n.text).toBe("Save failed. Reload and try again.");
 	});
 });
 

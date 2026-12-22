@@ -99,7 +99,10 @@ true (operator, 2026-11-22, #888). See
 
 ## Unlanded-turn progress
 
-If work happened, make it visible even when no final reply lands. Record
+If work happened, make it visible even when no final reply lands. A turn
+that ends in an error also keeps that error in history when it failed
+before it had a run record, so the chat shows why a message got no answer
+(#1167). Record
 uncertain outcomes as uncertain. This is evidence, not a tool-call replay.
 After cancellation, recording what already happened is allowed; continuing
 the cancelled work is not. The app replaces the streamed partial with the

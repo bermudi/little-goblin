@@ -203,6 +203,15 @@ export function missedCount(cron: string, firstMissed: Date, through: Date): num
 	return n;
 }
 
+function inRepeatedHour(at: Date): boolean {
+	const before = new Date(at.getTime() - STEP_BACK_SCAN_MINUTES * 60_000).getTimezoneOffset();
+	const repeatedMinutes = at.getTimezoneOffset() - before;
+	return (
+		repeatedMinutes > 0 &&
+		new Date(at.getTime() - repeatedMinutes * 60_000).getTimezoneOffset() === before
+	);
+}
+
 export function latestFireAtOrBefore(cron: string, firstMissed: Date, through: Date): Date {
 	if (firstMissed.getTime() > through.getTime()) {
 		throw new Error(
@@ -214,13 +223,17 @@ export function latestFireAtOrBefore(cron: string, firstMissed: Date, through: D
 	// candidate: a fall-back repeat's predecessor steps over it while
 	// a real member's lands on it; stepping forward must then overshoot
 	// `through`, or a member sits between.
+	let start = firstMissed;
 	try {
 		const cand = parseCron(cron, new Date(through.getTime() + 1))
 			.prev()
 			.toDate();
 		if (cand.getTime() >= firstMissed.getTime() && cand.getTime() <= through.getTime()) {
 			const back = parseCron(cron, cand).prev().toDate();
-			if (
+			if (inRepeatedHour(cand)) {
+				const near = nextFire(cron, new Date(cand.getTime() - STEP_BACK_SCAN_MINUTES * 60_000));
+				if (near.getTime() > firstMissed.getTime() && near.getTime() <= through.getTime()) start = near;
+			} else if (
 				nextFire(cron, back).getTime() === cand.getTime() &&
 				nextFire(cron, cand).getTime() > through.getTime()
 			) {
@@ -238,8 +251,8 @@ export function latestFireAtOrBefore(cron: string, firstMissed: Date, through: D
 			through: through.toISOString(),
 		});
 	}
-	let latest = firstMissed.getTime();
-	let at = firstMissed;
+	let latest = start.getTime();
+	let at = start;
 	for (let steps = 0; ; steps++) {
 		const next = nextFire(cron, at);
 		const nextMs = next.getTime();

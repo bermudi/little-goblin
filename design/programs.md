@@ -226,9 +226,14 @@ A repeating reminder is a row in its own table, `repeating_reminders`,
 never in `watches`, so an older release still reads `watches` as it was.
 Its ids come from the `watches` id counter, so a reminder and a watch
 never share an id. It counts toward the 32 per chat with watches, and a
-rolled chat's reminders follow the newest roll like watches do. It must
-repeat no more often than every 15 minutes, across midnight and month
-ends too, and have a fire before its `until`. A reminder can also start later (`from`): "pause it until Monday"
+rolled chat's reminders follow the newest roll like watches do. Two
+fires of one reminder are never less than 15 minutes apart. Creating one
+walks its real fire times (the scheduler's own next-fire function, in the
+server's zone) up to its `until` or a year ahead, at most 4000 fires, and
+refuses it if two are closer, naming both times; this takes daylight
+saving and month ends into account. Past that horizon the firing path
+holds the rule: it skips a fire under 15 minutes after the previous one
+and logs a warning. A reminder must also have a fire before its `until`. A reminder can also start later (`from`): "pause it until Monday"
 cancels it and adds it again with a start date. "Every other Friday" and
 "every 3 days" are a cron plus `everyWeeks` or `everyDays`: the cron gives
 the weekday and hour, and only every Nth week or day since the first fire

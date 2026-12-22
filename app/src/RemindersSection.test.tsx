@@ -103,13 +103,16 @@ afterEach(async () => {
 	globals.clear();
 });
 
-function fakeServer(reminders: AppReminderItem[], cancelled: number[], gone: Set<number> = new Set()) {
+function fakeServer(reminders: AppReminderItem[], cancelled: number[], gone: Set<number> = new Set(), failing = { list: false }) {
 	globalThis.fetch = Object.assign(
 		async (input: string | URL | Request, init?: RequestInit) => {
 			const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
 			if (url.pathname === "/api/app/programs") return Response.json({ programs: [], serverTimeZone: ZONE });
 			if (url.pathname === "/api/app/approvals") return Response.json({ programs: [], bots: [], actions: [], mail: [], serverTimeZone: ZONE });
-			if (url.pathname === "/api/app/reminders") return Response.json({ reminders, serverTimeZone: ZONE });
+			if (url.pathname === "/api/app/reminders") {
+				if (failing.list) return Response.json({ error: "the list could not be read" }, { status: 500 });
+				return Response.json({ reminders: reminders.filter((r) => !cancelled.includes(r.id) || !gone.has(r.id)), serverTimeZone: ZONE });
+			}
 			const match = /^\/api\/app\/reminders\/(\d+)$/.exec(url.pathname);
 			if (match !== null && init?.method === "DELETE") {
 				const id = Number(match[1]);
@@ -146,15 +149,35 @@ test("the section lists every reminder with its words and a Cancel that removes 
 	expect([...container.querySelectorAll(".reminders-table .dt-row .dt-main")].map((n) => n.textContent)).toEqual(["Water the plants"]);
 });
 
-test("a second click on a reminder the chat already cancelled shows the plain reason and refreshes the list", async () => {
+test("Cancel on a reminder the chat already cancelled refreshes the list, so the row goes", async () => {
 	const cancelled: number[] = [];
 	fakeServer([item({ id: 7 })], cancelled, new Set([7]));
 	root = createRoot(container);
 	await act(async () => root?.render(withLive(<ProgramsView token={null} now={NOW} />)));
 	await act(async () => buttons()[0]?.click());
 	expect(cancelled).toEqual([7]);
-	expect(container.textContent).toContain("That reminder is already cancelled or has finished.");
-	expect(buttons()[0]?.disabled).toBe(false);
+	expect(buttons()).toEqual([]);
+	expect(container.querySelector(".reminders-table")).toBeNull();
+});
+
+test("a list that cannot be read says so instead of looking empty", async () => {
+	fakeServer([item({})], [], new Set(), { list: true });
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<ProgramsView token={null} now={NOW} />)));
+	const heading = [...container.querySelectorAll(".ops-h2")].find((h) => h.textContent?.startsWith("Reminders"));
+	expect(heading?.nextElementSibling?.className).toBe("error");
+	expect(heading?.nextElementSibling?.textContent).toContain("the list could not be read");
+});
+
+test("a failed refresh keeps the reminders on screen and shows the error above them", async () => {
+	const failing = { list: false };
+	fakeServer([item({}), item({ id: 2, text: "Take your pills" })], [], new Set(), failing);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<ProgramsView token={null} now={NOW} />)));
+	failing.list = true;
+	await act(async () => buttons()[1]?.click());
+	expect(container.querySelector(".reminders-table .dt-main")?.textContent).toBe("Water the plants");
+	expect(container.querySelector(".reminders-table")?.previousElementSibling?.className).toBe("error");
 });
 
 test("there is no Reminders section when there is nothing to remind", async () => {

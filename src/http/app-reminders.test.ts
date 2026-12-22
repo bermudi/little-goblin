@@ -17,10 +17,12 @@ describe("app reminders routes", () => {
 	test("the list holds every active reminder, one-time and repeating, soonest first", async () => {
 		const r = wired();
 		try {
-			r.watches.add({ conversationId: r.conv.id, reason: "Water the plants", target: { kind: "time", at: r.at }, baseline: { at: r.at } });
-			r.watches.add({ conversationId: r.telegram.id, reason: "From Telegram", target: { kind: "time", at: "2026-12-22T07:00:00.000Z" }, baseline: { at: "x" } });
+			const soonest = "2026-12-21T09:01:00.000Z";
+			const second = "2026-12-21T09:02:00.000Z";
+			r.watches.add({ conversationId: r.conv.id, reason: "Water the plants", target: { kind: "time", at: second }, baseline: { at: second } });
+			r.watches.add({ conversationId: r.telegram.id, reason: "From Telegram", target: { kind: "time", at: soonest }, baseline: { at: "x" } });
 			r.watches.add({ conversationId: r.conv.id, reason: "not a reminder", target: { kind: "thread", thread: "t" }, baseline: { status: "idle", latestRunId: null, itemCount: 0 } });
-			const repeating = r.reminders.add({ conversationId: r.conv.id, cron: "0 9 * * 1-5", text: "Take your pills", until: "2026-12-31T23:00:00Z" });
+			const repeating = r.reminders.add({ conversationId: r.conv.id, cron: "30 * * * *", text: "Take your pills", until: "2026-12-31T23:00:00Z" });
 			const res = await r.call("/api/app/reminders");
 			expect(res.status).toBe(200);
 			const body = (await res.json()) as AppRemindersResponse;
@@ -29,7 +31,7 @@ describe("app reminders routes", () => {
 				["once", "Water the plants"],
 				["repeating", "Take your pills"],
 			]);
-			expect(body.reminders[2]).toMatchObject({ id: repeating.id, cron: "0 9 * * 1-5", until: "2026-12-31T23:00:00Z", at: repeating.nextFire });
+			expect(body.reminders[2]).toMatchObject({ id: repeating.id, cron: "30 * * * *", until: "2026-12-31T23:00:00Z", at: repeating.nextFire });
 			expect(typeof body.serverTimeZone).toBe("string");
 		} finally {
 			r.http.stop();

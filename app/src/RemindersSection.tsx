@@ -91,12 +91,21 @@ function CancelButton({ item, token, onDone }: { item: AppReminderItem; token: s
 }
 
 export function RemindersSection({ token, now }: { token: string | null; now: number }) {
-	const { data, refresh } = useLive("reminders");
-	if (data === null || data.reminders.length === 0) return null;
+	const { data, error, refresh } = useLive("reminders");
+	const failed = error === null ? null : <p className="error">{describe(error)}</p>;
+	if (data === null || data.reminders.length === 0) {
+		return failed === null ? null : (
+			<>
+				<h2 className="ops-h2">Reminders</h2>
+				{failed}
+			</>
+		);
+	}
 	const reload = () => void refresh();
 	return (
 		<>
 			<h2 className="ops-h2">Reminders ({data.reminders.length})</h2>
+			{failed}
 			<div className="dtable reminders-table" style={REMINDER_COLS}>
 				<div className="dt-head" aria-hidden="true">
 					<span>Reminder</span>

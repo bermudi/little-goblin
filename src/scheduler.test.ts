@@ -2159,8 +2159,8 @@ describe("fresh program runs", () => {
 
 	test("a quiet run's news and problems ring once; a chat run's do not ring again", async () => {
 		const h = harness();
-		const bells: (string | null)[] = [];
-		const flush = () => flushProgramAlerts(h.store.db, (_text, bell) => bells.push(bell?.body ?? null));
+		const bells: string[] = [];
+		const flush = () => flushProgramAlerts(h.store.db, () => {}, undefined, (bell) => bells.push(bell.body));
 		const { program } = freshProgram(h);
 		const runs = h.deps.programs.runs;
 		const fire = async (outcome: "done" | "blocked" | "needs_operator" | "no_change", message?: string) => {
@@ -2185,8 +2185,32 @@ describe("fresh program runs", () => {
 		const at = new Date();
 		runs.finish(runs.start(chat.id, at, at), "turn_failed", at);
 		runs.finish(runs.start(chat.id, new Date(at.getTime() + 60_000), at), "skipped_late", at);
+		runs.finish(runs.start(chat.id, new Date(at.getTime() + 120_000), at), "interrupted", at);
 		flush();
-		expect(bells).toEqual([null, "A scheduled job had a problem"]);
+		expect(bells).toEqual(["A scheduled job had a problem"]);
+	});
+
+	test("an alert whose notice rolls back does not ring until it is delivered", async () => {
+		const h = harness();
+		const { program } = freshProgram(h);
+		const runs = h.deps.programs.runs;
+		const at = new Date();
+		runs.finish(runs.start(program.id, at, at), "skipped_late", at);
+		const bells: string[] = [];
+		const notices: string[] = [];
+		flushProgramAlerts(
+			h.store.db,
+			(text) => {
+				notices.push(text);
+				throw new Error("disk full");
+			},
+			undefined,
+			(bell) => bells.push(bell.body),
+		);
+		expect(bells).toEqual([]);
+		flushProgramAlerts(h.store.db, (text) => notices.push(text), undefined, (bell) => bells.push(bell.body));
+		expect(notices).toHaveLength(2);
+		expect(bells).toEqual(["A scheduled job had a problem"]);
 	});
 
 	test("a fresh run never takes the bell sink", async () => {
@@ -2520,7 +2544,15 @@ describe("bot reports", () => {
 
 	function flush(h: Harness, publicUrl: string | null = URL) {
 		const out: { text: string; bell: string | null; outside: string[] | null }[] = [];
-		flushProgramAlerts(h.store.db, (text, bell, outside) => out.push({ text, bell: bell?.body ?? null, outside }), publicUrl ?? undefined);
+		flushProgramAlerts(
+			h.store.db,
+			(text, outside) => out.push({ text, bell: null, outside }),
+			publicUrl ?? undefined,
+			(bell) => {
+				const last = out.at(-1);
+				if (last !== undefined) last.bell = bell.body;
+			},
+		);
 		return out;
 	}
 

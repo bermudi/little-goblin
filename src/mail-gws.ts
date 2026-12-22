@@ -406,7 +406,7 @@ export function makeGwsReader(run: GwsRunner = defaultRunner): GwsMailReader {
 				// oxlint-disable-next-line typescript/no-non-null-assertion -- the filter just above kept only ids order.has(id) holds
 				.sort((a, b) => order.get(a)! - order.get(b)!);
 			if (recMatched.length === 0) {
-				if (recListed.length > 0 && recListed.length === rec.ids.length) lastIncluded = rec.id;
+				if (recListed.length > 0) lastIncluded = rec.id;
 				continue;
 			}
 			if (batch.length + recMatched.length > POLL_BATCH_CAP) {

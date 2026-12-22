@@ -1387,6 +1387,21 @@ describe("browser back/forward and the unsaved settings editor", () => {
 		expect(container.querySelector('[role="dialog"]')).toBeNull();
 	});
 
+	test("Escape on the thread-sources sheet puts focus back on Chat tools", async () => {
+		seedConversation();
+		await mount();
+		await selectFixture();
+		const tools = container.querySelector<HTMLElement>('main > header button[aria-label="Chat tools"]');
+		await chatTool("From this thread");
+		await settle();
+		expect(container.querySelector('[role="dialog"]')).not.toBeNull();
+		await act(async () => {
+			win.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }) as unknown as Event);
+		});
+		expect(container.querySelector('[role="dialog"]')).toBeNull();
+		expect(win.document.activeElement === (tools as unknown as Element)).toBe(true);
+	});
+
 	test("subagents stay out of the chat list and their header links back to the parent", async () => {
 		seedConversation();
 		conversations.push({

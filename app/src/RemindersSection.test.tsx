@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -26,6 +26,18 @@ test("tomorrow is the next calendar day in the server's zone, even when a clock 
 	const zone = "America/New_York";
 	expect(momentWords("2026-03-08T12:00:00Z", eve, zone)).toBe("Tomorrow at 08:00");
 	expect(momentWords("2026-03-09T12:00:00Z", eve, zone)).toBe("Mon, Mar 9 at 08:00");
+});
+
+test("day words do not depend on how the browser writes a date", () => {
+	const spy = spyOn(Date.prototype, "toLocaleDateString").mockImplementation(function (this: Date) {
+		return this.getUTCMonth() + 1 + "/" + this.getUTCDate() + "/" + this.getUTCFullYear();
+	});
+	try {
+		expect(momentWords("2026-12-21T18:30:00Z", NOW, ZONE)).toBe("Today at 18:30");
+		expect(momentWords("2026-12-22T08:00:00Z", NOW, ZONE)).toBe("Tomorrow at 08:00");
+	} finally {
+		spy.mockRestore();
+	}
 });
 
 test("a repeating reminder shows the zone name of its next time, not of today", () => {
@@ -111,7 +123,7 @@ function fakeServer(reminders: AppReminderItem[], cancelled: number[], gone: Set
 			if (url.pathname === "/api/app/approvals") return Response.json({ programs: [], bots: [], actions: [], mail: [], serverTimeZone: ZONE });
 			if (url.pathname === "/api/app/reminders") {
 				if (failing.list) return Response.json({ error: "the list could not be read" }, { status: 500 });
-				return Response.json({ reminders: reminders.filter((r) => !cancelled.includes(r.id) || !gone.has(r.id)), serverTimeZone: ZONE });
+				return Response.json({ reminders: reminders.filter((r) => !gone.has(r.id)), serverTimeZone: ZONE });
 			}
 			const match = /^\/api\/app\/reminders\/(\d+)$/.exec(url.pathname);
 			if (match !== null && init?.method === "DELETE") {
@@ -151,11 +163,25 @@ test("the section lists every reminder with its words and a Cancel that removes 
 
 test("Cancel on a reminder the chat already cancelled refreshes the list, so the row goes", async () => {
 	const cancelled: number[] = [];
-	fakeServer([item({ id: 7 })], cancelled, new Set([7]));
+	const gone = new Set<number>();
+	const listed: string[] = [];
+	fakeServer([item({ id: 7 })], cancelled, gone);
+	const served = globalThis.fetch;
+	globalThis.fetch = Object.assign(
+		async (input: string | URL | Request, init?: RequestInit) => {
+			if (String(input).endsWith("/api/app/reminders")) listed.push(String(input));
+			return served(input, init);
+		},
+		{ preconnect: realFetch.preconnect },
+	);
 	root = createRoot(container);
 	await act(async () => root?.render(withLive(<ProgramsView token={null} now={NOW} />)));
+	expect(buttons()).toHaveLength(1);
+	const before = listed.length;
+	gone.add(7);
 	await act(async () => buttons()[0]?.click());
 	expect(cancelled).toEqual([7]);
+	expect(listed.length).toBeGreaterThan(before);
 	expect(buttons()).toEqual([]);
 	expect(container.querySelector(".reminders-table")).toBeNull();
 });

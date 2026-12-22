@@ -9,7 +9,9 @@ import { useLive } from "./useLive.tsx";
 const REMINDER_COLS = cssVars({ "--dt-cols": "minmax(0, 2fr) minmax(0, 2fr) 6rem" });
 
 function dayKey(at: Date, timeZone: string): string {
-	return at.toLocaleDateString("en-CA", { timeZone });
+	const parts = new Intl.DateTimeFormat("en-US", { year: "numeric", month: "2-digit", day: "2-digit", timeZone }).formatToParts(at);
+	const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? "";
+	return `${part("year")}-${part("month")}-${part("day")}`;
 }
 
 function dayWords(at: Date, now: number, timeZone: string, weekday: boolean): string {

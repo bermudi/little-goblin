@@ -227,7 +227,9 @@ never in `watches`, so an older release still reads `watches` as it was.
 Its ids come from the `watches` id counter, so a reminder and a watch
 never share an id. It counts toward the 32 per chat with watches, and a
 rolled chat's reminders follow the newest roll like watches do. Two
-fires of one reminder are never less than 15 minutes apart. Creating one
+scheduled times of one reminder are never less than 15 minutes apart. A
+late notice after downtime can come closer to the next one: the next one is
+on time and is not dropped for it. Creating one
 walks its real fire times (the scheduler's own next-fire function, in the
 server's zone) up to its `until` or a year ahead, at most 4000 fires, and
 refuses it if two are closer, naming both times; this takes daylight

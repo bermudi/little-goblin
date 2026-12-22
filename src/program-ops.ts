@@ -6,6 +6,7 @@
 
 import { log } from "./log.ts";
 import { hookUrl, newHookToken } from "./program-hook.ts";
+import { ProgramProposalError } from "./program-proposals.ts";
 import type { ProgramDraft, ProgramPatchRequest, ProgramProposal } from "./program-proposals.ts";
 import { nextFire, ProgramRuleError } from './programs.ts';
 import type { Program, ProgramAddress, ProgramPatch, ProgramsStore } from './programs.ts';
@@ -36,6 +37,7 @@ export interface ProgramOps {
 		draft: ProgramDraft,
 		address: ProgramAddress,
 		signal?: AbortSignal,
+		replaces?: number,
 	): Promise<ProgramOpResult>;
 	update(
 		id: number,
@@ -55,6 +57,7 @@ export interface ProgramOps {
 		signal?: AbortSignal,
 	): Promise<ProgramOpResult>;
 	review(id: number, signal?: AbortSignal): Promise<ProgramOpResult>;
+	withdraw(id: number): { kind: "withdrawn"; id: number } | { kind: "error"; message: string };
 }
 
 export type EditableProgramPatch = Pick<
@@ -68,15 +71,15 @@ export function startProgramOps(deps: ProgramOpsDeps): ProgramOps {
 			return deps.programs.get(id);
 		},
 
-		async create(draft, address, signal) {
+		async create(draft, address, signal, replaces) {
 			if (draft.cron !== null) {
 				const invalid = invalidCron(draft.cron);
 				if (invalid !== null) return { kind: "error", message: invalid };
 			}
 			try {
-				return await stage(deps, deps.programs.proposals.proposeCreate(draft, address), signal);
+				return await stage(deps, deps.programs.proposals.proposeCreate(draft, address, undefined, replaces), signal);
 			} catch (err) {
-				if (err instanceof ProgramRuleError) return { kind: "error", message: err.message };
+				if (err instanceof ProgramRuleError || err instanceof ProgramProposalError) return { kind: "error", message: err.message };
 				throw err;
 			}
 		},
@@ -185,6 +188,17 @@ export function startProgramOps(deps: ProgramOpsDeps): ProgramOps {
 			if (proposal === null) return { kind: "error", message: `no proposal ${id}` };
 			if (proposal.state !== "pending") return { kind: "proposal", proposal, posted: true };
 			return stage(deps, proposal, signal);
+		},
+
+		withdraw(id) {
+			const outcome = deps.programs.proposals.reject(id, "goblin");
+			if (outcome.kind === "rejected") return { kind: "withdrawn", id };
+			return {
+				kind: "error",
+				message: outcome.proposal === null
+					? `no proposal ${id}`
+					: `proposal ${id} is already ${outcome.proposal.state} — nothing was changed`,
+			};
 		},
 	};
 }

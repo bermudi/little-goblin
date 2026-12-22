@@ -245,7 +245,7 @@ describe("draft requests", () => {
 		if (!("queued" in out)) throw new Error("expected uncertain queued verdict");
 		expect(out.status).toContain(`draft #${out.queued}`);
 		expect(out.status).toContain("uncertain");
-		expect(out.status).toContain("check the approval surface before retrying");
+		expect(out.status).toContain("check the draft's card before retrying");
 		expect(out.status).not.toContain("cancelled");
 		expect(calls.sends).toHaveLength(1);
 		expect(calls.sends[0]!.keyboard).toBe(true);
@@ -282,7 +282,7 @@ describe("draft requests", () => {
 			ADDRESS,
 		);
 		if (!("queued" in out)) throw new Error("expected uncertain queued verdict");
-		expect(out.status).toContain("check the approval surface before retrying");
+		expect(out.status).toContain("check the draft's card before retrying");
 		expect(calls.sends.map((s) => s.keyboard)).toEqual([false, true]);
 		expect(outbox.get(out.queued)).toMatchObject({
 			status: "pending",

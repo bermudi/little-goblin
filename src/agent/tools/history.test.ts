@@ -386,6 +386,22 @@ describe("history_search tool", () => {
 			}
 		});
 
+		test("a chat that is only named under Not shown still marks the asking chat", async () => {
+			const rows = Array.from({ length: 201 }, (_, i) => [`chat-${i}`, local(16, 8 + Math.floor(i / 60), i % 60), msg(`note ${i}`)] as const);
+			const store = setup(rows);
+			try {
+				const reads: { trust: string }[] = [];
+				const tool = historySearchTool({ ...deps(store), historyTrusted: (id: string) => id !== "app/chat-0" }) as unknown as {
+					execute: (input: unknown, options: { noteRead: (read: { trust: string }) => void }) => Promise<unknown>;
+				};
+				const out = String(await tool.execute({ action: "days", from: "2026-12-16" }, { noteRead: (read) => reads.push(read) }));
+				expect(out.split("Not shown:\n")[1]).toContain("app/chat-0)");
+				expect(reads.filter((read) => read.trust === "untrusted")).toHaveLength(1);
+			} finally {
+				store.close();
+			}
+		});
+
 		test("when everything fits the answer keeps today's exact shape", async () => {
 			const store = setup([
 				["one", local(14, 9, 5), msg("first thing")],

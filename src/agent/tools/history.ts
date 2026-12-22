@@ -340,7 +340,8 @@ export const historySearchTool = (deps: HistorySearchDeps) =>
 					const plan = planDays(said);
 					const shown = plan.shown;
 					log.info("history days", { from: input.from, to, messages: said.length, shown: shown.length });
-					noteHits(shown);
+					const onlyNamed = new Set(plan.chats.filter((chat) => chat.shown === 0).map((chat) => chat.conversationId));
+					noteHits([...shown, ...said.filter((hit) => onlyNamed.has(hit.conversationId))]);
 					const here = "Messages you can still see in this chat are not listed.";
 					if (shown.length === 0) {
 						return `The operator said nothing in other chats from ${input.from} to ${to}. ${here}`;

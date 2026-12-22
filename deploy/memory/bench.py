@@ -42,6 +42,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, NoReturn
 
 from providers import read_goblin_providers, resolve_auth_key
 
@@ -60,7 +61,7 @@ OUTPUT_LANGUAGE_DIRECTIVE = (
 )
 
 
-def fail(message: str) -> None:
+def fail(message: str) -> NoReturn:
 	print(f"bench: {message}", file=sys.stderr)
 	sys.exit(1)
 
@@ -107,7 +108,7 @@ def bench_key(provider: str, env_name: str) -> str:
 # HTTP (stdlib, small)
 # ---------------------------------------------------------------------------
 
-def post_json(url: str, payload: dict | None = None, headers: dict[str, str] | None = None, timeout: float = 120.0):
+def post_json(url: str, payload: dict[str, Any] | None = None, headers: dict[str, str] | None = None, timeout: float = 120.0) -> Any:
 	data = json.dumps(payload).encode() if payload is not None else None
 	req = urllib.request.Request(url, data=data, method="POST" if data is not None else "GET")
 	req.add_header("content-type", "application/json")
@@ -125,7 +126,7 @@ def post_json(url: str, payload: dict | None = None, headers: dict[str, str] | N
 class RenderedPrompts:
 	system: str
 	user: str
-	response_schema: dict
+	response_schema: dict[str, Any]
 
 
 def render_retain_prompts(api: str, bank: str) -> RenderedPrompts:
@@ -136,7 +137,7 @@ def render_retain_prompts(api: str, bank: str) -> RenderedPrompts:
 	return RenderedPrompts(system=system, user=user, response_schema=body["response_schema"])
 
 
-def preview_retain(api: str, bank: str) -> tuple[RenderedPrompts, str, list[dict]]:
+def preview_retain(api: str, bank: str) -> tuple[RenderedPrompts, str, list[dict[str, Any]]]:
 	"""Return rendered prompts and the live retain mission from preview blocks."""
 	body = post_json(f"{api}/v1/default/banks/{bank}/prompts/preview", {"operation": "retain"})
 	messages = body["messages"]
@@ -158,7 +159,7 @@ def replace_event_date(user: str, timestamp: str) -> str:
 	return result
 
 
-def replace_mission_block(blocks: list[dict], candidate: str) -> str:
+def replace_mission_block(blocks: list[dict[str, Any]], candidate: str) -> str:
 	missions = [block for block in blocks if block.get("field") == "retain_mission"]
 	if len(missions) != 1 or not isinstance(missions[0].get("value"), str):
 		raise ValueError("retain prompt must contain exactly one retain_mission user block")
@@ -198,7 +199,7 @@ def fact_text(fact: object) -> str:
 	return " ".join(parts).lower()
 
 
-def score_case(case: dict, output: str) -> dict:
+def score_case(case: dict[str, Any], output: str) -> dict[str, Any]:
 	parse_ok, facts = extraction_facts(output)
 	texts = [fact_text(fact) for fact in facts]
 	groups = case.get("keep", [])
@@ -220,7 +221,7 @@ def score_case(case: dict, output: str) -> dict:
 	}
 
 
-def total_cost(records: list[dict]) -> tuple[float | None, int]:
+def total_cost(records: list[dict[str, Any]]) -> tuple[float | None, int]:
 	missing = sum(record.get("cost") is None for record in records)
 	if missing:
 		return None, missing
@@ -272,7 +273,7 @@ def script_of(text: str) -> str | None:
 	return None
 
 
-def parse_judge_response(text: str) -> dict:
+def parse_judge_response(text: str) -> dict[str, Any]:
 	parsed = json.loads(text)
 	language = str(parsed["language"]).lower().strip()[:2]
 	confidence = float(parsed.get("confidence", 0.0))
@@ -280,14 +281,14 @@ def parse_judge_response(text: str) -> dict:
 	return {"language": language, "confidence": confidence, "coverage": coverage}
 
 
-def expected_language(cell: Cell, doc: dict) -> str:
+def expected_language(cell: Cell, doc: dict[str, Any]) -> str:
 	"""Curated expectation: the pin forces English; baseline preserves source."""
 	if cell.output_language is not None:
 		return cell.output_language[:2].lower()
 	return str(doc["expect_language_baseline"]).lower()
 
 
-def lang_verdict(judge: dict | None, expected: str, output_text: str) -> dict:
+def lang_verdict(judge: dict[str, Any] | None, expected: str, output_text: str) -> dict[str, Any]:
 	"""Combine judge + script cross-check into the graded language verdict."""
 	if judge is None:
 		return {"lang": None, "ok": None, "note": "ungraded"}
@@ -306,7 +307,7 @@ def substitute_document(user: str, document: str, context: str) -> str:
 	return user
 
 
-def judge_call(base_url: str, api_key: str, model: str, extraction_text: str, gold_assertions: list[str]) -> dict | None:
+def judge_call(base_url: str, api_key: str, model: str, extraction_text: str, gold_assertions: list[str]) -> dict[str, Any] | None:
 	"""Grade one extraction output. Returns None on any failure — the record is
 	counted as ungraded, never as passed."""
 	schema = {
@@ -367,9 +368,9 @@ FULL_CELLS = DEFAULT_CELLS + [
 
 
 def call_llm(base_url: str, api_key: str, model: str, prompts: RenderedPrompts,
-             cell: Cell, extra_body: dict | None = None) -> dict:
+             cell: Cell, extra_body: dict[str, Any] | None = None) -> dict[str, Any]:
 	system = prompts.system if cell.output_language is None else apply_output_language(prompts.system, cell.output_language)
-	payload: dict = {
+	payload: dict[str, Any] = {
 		"model": model,
 		"messages": [
 			{"role": "system", "content": system},
@@ -381,12 +382,12 @@ def call_llm(base_url: str, api_key: str, model: str, prompts: RenderedPrompts,
 		payload["reasoning_effort"] = cell.reasoning_effort
 	if extra_body:
 		payload.update(extra_body)
-	modes = [
+	modes: list[dict[str, Any]] = [
 		{"type": "json_schema", "json_schema": {"name": "facts", "schema": prompts.response_schema, "strict": False}},
 		{"type": "json_object"},
 	]
 	last_error = ""
-	for mode in modes + [None]:
+	for mode in [*modes, None]:
 		if mode is not None:
 			payload["response_format"] = mode
 		else:
@@ -405,7 +406,7 @@ def call_llm(base_url: str, api_key: str, model: str, prompts: RenderedPrompts,
 	raise AssertionError("unreachable")
 
 
-def extract_usage(body: dict) -> tuple[int, int]:
+def extract_usage(body: dict[str, Any]) -> tuple[int, int]:
 	usage = body.get("usage") or {}
 	return int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0)
 
@@ -450,7 +451,7 @@ def cmd_llm(args: argparse.Namespace) -> None:
 		return
 
 	results_path = Path(args.out) if args.out else None
-	records: list[dict] = []
+	records: list[dict[str, Any]] = []
 	total_tokens = 0
 	for rep in range(args.reps):
 		for doc_name, doc in docs.items():
@@ -497,7 +498,7 @@ def cmd_llm(args: argparse.Namespace) -> None:
 		print(f"raw records: {results_path}")
 
 
-def summarize(records: list[dict]) -> None:
+def summarize(records: list[dict[str, Any]]) -> None:
 	print("\ncell                          n   wall p50   wall max  tok avg  parse  lang ok      cov avg")
 	for name in dict.fromkeys(r["cell"] for r in records):
 		rows = [r for r in records if r["cell"] == name]
@@ -558,7 +559,7 @@ def cmd_extract(args: argparse.Namespace) -> None:
 		return
 
 	api_key = bench_key(provider, "HINDSIGHT_API_LLM_API_KEY")
-	records: list[dict] = []
+	records: list[dict[str, Any]] = []
 	for mission_name, candidate, blocks in missions:
 		user = replace_mission_block(blocks, candidate)
 		for model in models:
@@ -695,7 +696,7 @@ def cmd_recall(args: argparse.Namespace) -> None:
 			print(f"  {name:<24} size={size:<5} p50={walls[len(walls) // 2]:.0f}ms max={walls[-1]:.0f}ms")
 
 	# --- quality A/B ---
-	fact_items: list[dict] = []
+	fact_items: list[dict[str, Any]] = []
 	offset = 0
 	while True:
 		page = post_json(f"{args.api}/v1/default/banks/{args.bank}/memories/list?limit=200&offset={offset}", None)

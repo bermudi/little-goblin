@@ -338,6 +338,18 @@ describe("repeating reminders", () => {
 		});
 	});
 
+	test("a short gap that only shows up months later is refused, but a schedule whose days never touch is fine", () => {
+		inZone("UTC", () => {
+			const r = rig("2026-03-02T09:00:00Z");
+			const add = (cron: string) => r.reminders.add({ conversationId: r.conv.id, cron, text: "x", until: null });
+			expect(() => add("0,50 0,12,23 1,28 * *")).toThrow("every 15 minutes");
+			expect(() => add("0,50 0,23 * * *")).toThrow("every 15 minutes");
+			expect(add("0,50 23 * * 1").cron).toBe("0,50 23 * * 1");
+			expect(add("0,50 0,12,23 1,15 * *").cron).toBe("0,50 0,12,23 1,15 * *");
+			r.store.close();
+		});
+	});
+
 	test("repeating reminders and watches share one cap of 32 per chat, and their ids never collide", () => {
 		const r = rig("2026-12-21T09:00:00Z");
 		const at = "2027-01-01T00:00:00.000Z";

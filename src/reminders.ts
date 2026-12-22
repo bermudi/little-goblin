@@ -1,15 +1,17 @@
 import type { Database } from "bun:sqlite";
+import { CronExpressionParser } from "cron-parser";
 import { z } from "zod";
 import { makeAppRollDestination } from "./conversation-app-rolling.ts";
 import { log } from "./log.ts";
 import { nextFire } from "./programs.ts";
-import { latestInRhythm, nextInRhythm } from "./reminder-rhythm.ts";
+import { dayIndex, latestInRhythm, nextInRhythm } from "./reminder-rhythm.ts";
 import type { Rhythm } from "./reminder-rhythm.ts";
 import { reserveSiblingRowId } from "./sqlite.ts";
 import type { Watches } from "./watches.ts";
 
 export const MIN_GAP_MS = 15 * 60_000;
-const GAPS_CHECKED = 100;
+const MINUTES_PER_DAY = 24 * 60;
+const DAY_WALK_MS = 28 * 366 * 24 * 60 * 60_000;
 export const LATE_NOTE_AFTER_MS = 60 * 60_000;
 export const MAX_ACTIVE_PER_CHAT = 32;
 
@@ -109,17 +111,30 @@ export function reminderNotice(text: string, scheduledFor: Date, now: Date): str
 	return `Reminder: ${text}${dueNote(scheduledFor, now)}`;
 }
 
+function repeatsTooOften(cron: string, first: Date, until: Date | null): boolean {
+	const { minute, hour } = CronExpressionParser.parse(cron).fields;
+	const times = hour.values.flatMap((h) => minute.values.map((m) => Number(h) * 60 + Number(m))).sort((a, b) => a - b);
+	const tooClose = (gap: number) => gap * 60_000 < MIN_GAP_MS;
+	if (times.some((t, i) => i > 0 && tooClose(t - (times[i - 1] ?? 0)))) return true;
+	const overnight = MINUTES_PER_DAY - Math.max(...times) + Math.min(...times);
+	if (!tooClose(overnight)) return false;
+	const days = cron.trim().split(/\s+/).slice(2).join(" ");
+	const stop = Math.min(first.getTime() + DAY_WALK_MS, until?.getTime() ?? Infinity);
+	for (let day = nextFire(`0 12 ${days}`, new Date(first.getTime() - 1)); day.getTime() <= stop; ) {
+		const after = nextFire(`0 12 ${days}`, day);
+		if (dayIndex(after) - dayIndex(day) === 1) return true;
+		day = after;
+	}
+	return false;
+}
+
 export function checkSchedule(cron: string, until: string | null, now: Date, from: string | null = null): { first: Date } {
 	const start = from === null ? now : new Date(Math.max(now.getTime(), Date.parse(from) - 1));
 	let first: Date;
 	let tooOften = false;
 	try {
 		first = nextFire(cron, start);
-		for (let i = 1, at = first; i < GAPS_CHECKED; i++) {
-			const next = nextFire(cron, at);
-			if (next.getTime() - at.getTime() < MIN_GAP_MS) tooOften = true;
-			at = next;
-		}
+		tooOften = repeatsTooOften(cron, first, until === null ? null : new Date(until));
 	} catch (err) {
 		const detail = err instanceof Error ? err.message : String(err);
 		throw new ReminderRefusal(`That schedule is not valid: ${detail}. Use five fields: minute hour day month weekday.`);

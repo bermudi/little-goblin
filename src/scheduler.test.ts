@@ -1401,13 +1401,13 @@ describe("schedule fire retry ladder", () => {
 			scans++;
 			if (scans === 1) throw new Error("reminder store busy");
 		};
+		ladderProgram(h);
 		const scheduler = startScheduler(h.deps, 3_600_000);
 		try {
 			expect(scans).toBe(1);
-			ladderProgram(h);
+			expect(h.submitted).toHaveLength(1);
 			scheduler.tick();
 			expect(scans).toBe(2);
-			expect(h.submitted).toHaveLength(1);
 		} finally {
 			scheduler.stop();
 		}

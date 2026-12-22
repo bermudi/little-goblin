@@ -242,7 +242,9 @@ an hour late it says when it was due. The chat notice reaches the model
 as a `[system event: Reminder: …]` line, and the prompt says it is a
 reminder the model set, not a message from the operator. A deleted chat
 takes its reminders with it. The Programs page lists every active
-reminder, one-time and repeating, and cancels each.
+reminder, one-time and repeating, and cancels each. That includes one-time
+reminders set on Telegram: like programs, they are one operator's standing
+work, not a chat to read.
 
 Still out (machinery): proactive monitoring/heartbeat (programs are
 authority the operator granted, woken by a clock or an event — not an

@@ -153,13 +153,20 @@ export async function checkCacheContractSources(options?: {
 	};
 }
 
-if (import.meta.main) {
+export async function runCacheContractCheck(
+	check: typeof checkCacheContractSources = checkCacheContractSources,
+): Promise<number> {
 	try {
-		const { report, ok } = await checkCacheContractSources();
+		const { report, ok } = await check();
 		process.stdout.write(`${JSON.stringify(report)}\n`);
-		process.exitCode = ok ? 0 : 1;
-	} catch {
-		process.stderr.write("check-cache-contracts: failed\n");
-		process.exitCode = 2;
+		return ok ? 0 : 1;
+	} catch (err) {
+		const message = err instanceof Error ? err.message : String(err);
+		process.stderr.write(`check-cache-contracts: failed: ${message}\n`);
+		return 2;
 	}
+}
+
+if (import.meta.main) {
+	process.exitCode = await runCacheContractCheck();
 }

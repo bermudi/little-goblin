@@ -1,6 +1,5 @@
 // Manual DM selection. All durable effects share the store transaction;
 // Telegram delivery and slow intake deliberately live outside this module.
-import type { Database } from "bun:sqlite";
 import { z } from "zod";
 import type { Conversation } from "../conversation-read.ts";
 import type { ConversationStore } from "../conversation.ts";
@@ -54,23 +53,6 @@ function assertScope(id: string | null, chatId: number): void {
 	if (parsed === null || parsed.kind !== "rolling" || parsed.chatId !== chatId) {
 		throw new Error("DM navigation receipt has a mismatched conversation");
 	}
-}
-
-export function ensureNavigationSchema(db: Database): void {
-	db.run(`CREATE TABLE IF NOT EXISTS tg_dm_navigation (
-		update_id INTEGER PRIMARY KEY,
-		chat_id INTEGER NOT NULL,
-		message_id INTEGER NOT NULL,
-		command TEXT NOT NULL,
-		result_json TEXT NOT NULL,
-		UNIQUE(chat_id, message_id)
-	)`);
-	// Guard both identities if one chat/message arrives under another
-	// update id. Remember aliases so that id cannot identify another command.
-	db.run(`CREATE TABLE IF NOT EXISTS tg_dm_navigation_updates (
-		update_id INTEGER PRIMARY KEY,
-		receipt_id INTEGER NOT NULL REFERENCES tg_dm_navigation(update_id)
-	)`);
 }
 
 export function navigateDm(

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { parseAddress } from "../conversation-address.ts";
 import { log } from "../log.ts";
 import type { IncomingMedia } from "./media.ts";
-import { ensureNavigationSchema } from "./navigation.ts";
+import { ensureNavigationSchema } from "./navigation-schema.ts";
 
 const idSchema = z.number().int().safe();
 const mediaSchema = z

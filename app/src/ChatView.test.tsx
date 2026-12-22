@@ -1298,6 +1298,30 @@ describe("unlanded turn records (issue #408)", () => {
       expect(long?.querySelector("a")?.getAttribute("href")).toBe("https://example.test/app/c/x");
     });
 
+    test("a bot report stays a report while a notice with text is a notice", async () => {
+      fakeFetch([
+        {
+          id: "r1",
+          role: "system",
+          parts: [{ type: "text", text: "The daily check finished." }],
+          metadata: { botReport: true },
+        },
+        {
+          id: "r2",
+          role: "system",
+          parts: [{ type: "text", text: "Reminder: water the plants." }],
+        },
+      ]);
+      await mount();
+      const report = dom.container.querySelector(".msg.system.report");
+      expect(report).not.toBeNull();
+      expect(report?.classList.contains("notice")).toBe(false);
+      expect(report?.textContent).toContain("The daily check finished.");
+      const notices = dom.container.querySelectorAll(".msg.system.notice");
+      expect(notices.length).toBe(1);
+      expect(notices[0]?.textContent).toBe("Reminder: water the plants.");
+    });
+
     test("an event line with no text of its own is not a notice", async () => {
       fakeFetch([
         {
@@ -2267,7 +2291,10 @@ describe("ChatView reload window (issue #79)", () => {
       });
       await waitUntil(() => dom.container.textContent?.includes("Couldn’t confirm delivery") === true);
       expect(editor.state.doc.textContent).toContain("please wait");
-      expect(dom.container.textContent).not.toContain("Failed to fetch");
+      const warning = [...dom.container.querySelectorAll('[role="alert"]')].find((el) =>
+        el.textContent?.includes("Couldn’t confirm delivery"),
+      );
+      expect(warning?.textContent).not.toContain("Failed to fetch");
     });
 
     test("the replayed reply replaces the partial one instead of repeating it", async () => {
@@ -4699,6 +4726,7 @@ describe("ChatView edit and branch", () => {
     await act(async () => {
       dom.container.querySelector<HTMLButtonElement>('button[aria-label="Edit message"]')?.click();
     });
+    expect([...dom.container.querySelectorAll(".msg-edit-tools button")].map((b) => b.textContent)).toEqual(["File", "Skill"]);
     const input = dom.container.querySelector<HTMLInputElement>('.msg-edit input[type="file"]');
     expect(input).not.toBeNull();
     Object.defineProperty(input!, "files", {
@@ -5588,7 +5616,7 @@ describe("ChatView edit and branch", () => {
     const branchBtn = dom.container.querySelector<HTMLButtonElement>(
       'button[aria-label="Branch conversation"]',
     )!;
-    expect(branchBtn.textContent).toBe("⑂ branch");
+    expect(branchBtn.textContent).toBe("⑂ Branch");
     await act(async () => {
       branchBtn.dispatchEvent(
         new dom.win.Event("click", { bubbles: true }) as unknown as Event,
@@ -7377,10 +7405,10 @@ describe("MessageParts fence clipping (happy-dom)", () => {
     const pre = dom.container.querySelector("pre")!;
     const more = dom.container.querySelector(".codeblock-more")!;
     expect(pre.classList.contains("clip")).toBe(true);
-    expect(more.textContent).toBe("show all 30 lines");
+    expect(more.textContent).toBe("Show all 30 lines");
     await click(more);
     expect(pre.classList.contains("clip")).toBe(false);
-    expect(more.textContent).toBe("show less");
+    expect(more.textContent).toBe("Show less");
     await click(more);
     expect(pre.classList.contains("clip")).toBe(true);
   });
@@ -8220,7 +8248,7 @@ describe("a chat that is still loading", () => {
           return new Response(JSON.stringify({ messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: "hello there" }] }], ratings: [], rateableMessageIds: [] }), { headers: { "content-type": "application/json" } });
         }
         if (url.endsWith("/pending")) {
-          if (state.pendingDown) return new Response("{}", { status: 500 });
+          if (state.pendingDown) return new Response(JSON.stringify({ error: "queue store offline" }), { status: 500, headers: { "content-type": "application/json" } });
           return new Response(JSON.stringify({ items: [] }), { headers: { "content-type": "application/json" } });
         }
         if (url.endsWith("/stream")) return new Response(null, { status: 204 });
@@ -8257,7 +8285,7 @@ describe("a chat that is still loading", () => {
     globalThis.fetch = historyFetch(state);
     await mountSlow();
     await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
-    expect(dom.container.textContent).toContain("Couldn't load your queued messages.");
+    expect(dom.container.textContent).toContain("Couldn't load your queued messages. queue store offline");
     state.pendingDown = false;
     await act(async () => tryAgain()!.click());
     await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));

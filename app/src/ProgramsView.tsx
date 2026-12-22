@@ -20,7 +20,7 @@ import type {
 import { ApprovalsPanel, useApprovals } from "./Approvals.tsx";
 import { deleteProgram, programHook, toggleProgram, updateProgram } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
-import { revealHookUrl } from "./hookReveals.tsx";
+import { retireHookReveals, revealHookUrl } from "./hookReveals.tsx";
 import { describe, KV, LoadFailed, ts, tzAbbrev } from "./opsShared.tsx";
 import { pathOfRoute } from "./routing.ts";
 import { useLive } from "./useLive.tsx";
@@ -349,6 +349,7 @@ function ProgramDetail({
 			const out = await action();
 			setResult(out);
 			if (out.hookUrl !== undefined) revealHookUrl({ url: out.hookUrl, name: program.name, programId: program.id });
+			if (out.status === "deleted" || out.program?.hasHook === false) retireHookReveals(program.id);
 			if (out.status === "deleted") onBack();
 			if (out.status !== "error") onChanged();
 		} catch (e) {

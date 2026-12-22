@@ -7,7 +7,7 @@ import { tzAbbrev } from "../../src/cron-words.ts";
 import type { AppProgramProposal } from "../../src/http/app-wire.ts";
 import type { AppActionRequest } from "../../src/http/app-wire.ts";
 import { ActionApprovalCard, ApprovalCard, ApprovalsPanel, useApprovals } from "./Approvals.tsx";
-import { HookUrlReveals } from "./hookReveals.tsx";
+import { HookUrlReveals, revealHookUrl } from "./hookReveals.tsx";
 import { LiveStore } from "./live.ts";
 import { sdkDomGlobals } from "./sdkDom.ts";
 
@@ -160,6 +160,30 @@ test("an approval the server cannot apply shows the server's reason, not the sta
 	await act(async () => cardButton("Approve")?.click());
 	expect(container.textContent).toContain("publicUrl isn't set");
 	expect(container.textContent).not.toContain("http 422");
+});
+
+test("a program approval shows one busy line while the decision runs", async () => {
+	let release: () => void = () => {};
+	const gate = new Promise<void>((resolve) => { release = resolve; });
+	globalThis.fetch = Object.assign(
+		async (input: string | URL | Request, init?: RequestInit) => {
+			const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
+			if (url.pathname === "/api/app/approvals") return Response.json({ programs: [PROPOSAL], mail: [] });
+			if (url.pathname === "/api/app/approvals/program/7" && init?.method === "POST") {
+				await gate;
+				return Response.json({ status: "activated", message: "Program activated." });
+			}
+			throw new Error(`unexpected request: ${url.pathname}`);
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<Page />)));
+	await act(async () => { cardButton("Approve")?.click(); });
+	const busy = () => container.textContent!.split("Working…").length - 1;
+	expect(busy()).toBe(1);
+	await act(async () => release());
+	expect(busy()).toBe(0);
 });
 
 test("an action card shows exact arguments and posts one approval decision", async () => {
@@ -640,4 +664,44 @@ test("an update card shows old → new per changed field and a line diff for ins
 	);
 	expect(container.querySelector(".diff .diff-line.add")?.textContent).toBe("+c");
 	expect(container.querySelector(".approval-full")).not.toBeNull();
+});
+
+test("rotating an approved webhook retires its first URL and keeps other programs' URLs", async () => {
+	let decided = false;
+	globalThis.fetch = Object.assign(
+		async (input: string | URL | Request, init?: RequestInit) => {
+			const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
+			if (url.pathname === "/api/app/approvals") {
+				return Response.json({ programs: decided ? [] : [PROPOSAL], mail: [] });
+			}
+			if (url.pathname === "/api/app/approvals/program/7" && init?.method === "POST") {
+				decided = true;
+				return Response.json({
+					status: "activated",
+					message: "Program activated.",
+					programId: 41,
+					hookUrl: "https://goblin.example/hooks/first",
+				});
+			}
+			if (url.pathname === "/api/app/attention" || url.pathname === "/api/app/programs" || url.pathname === "/api/app/conversations") {
+				return Response.json({});
+			}
+			throw new Error(`unexpected request: ${url.pathname}`);
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	const store = new LiveStore(null);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<><Page /><HookUrlReveals /></>, store)));
+	await act(async () => revealHookUrl({ url: "https://goblin.example/hooks/other", name: "other", programId: 9 }));
+	await act(async () => cardButton("Approve")?.click());
+	await act(async () => store.refresh("approvals"));
+	const shown = () => [...container.querySelectorAll(".secret-reveal pre")].map((el) => el.textContent);
+	expect(shown()).toEqual(["https://goblin.example/hooks/other", "https://goblin.example/hooks/first"]);
+	await act(async () => revealHookUrl({ url: "https://goblin.example/hooks/second", name: "nightly", programId: 41 }));
+	expect(shown()).toEqual(["https://goblin.example/hooks/other", "https://goblin.example/hooks/second"]);
+	for (const done of [...container.querySelectorAll("button")].filter((el) => el.textContent === "Done")) {
+		await act(async () => done.click());
+	}
+	expect(shown()).toEqual([]);
 });

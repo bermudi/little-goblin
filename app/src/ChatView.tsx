@@ -141,6 +141,8 @@ const EVENTS_RETRY_MS = 250;
 const EVENTS_RETRY_MAX_MS = 3_000;
 const READER_RETRY_MS = 1_000;
 const BEHIND_NOTE_MS = 3_000;
+const READ_RETRY_MS = 1_000;
+const READ_RETRY_MAX_MS = 30_000;
 
 export function isConnectionDrop(error: unknown): boolean {
   return error instanceof TypeError && /fetch|network|load failed|input stream/i.test(error.message);
@@ -609,7 +611,8 @@ function Chat({
     olderNow.current = next;
     setOlderState(next);
   };
-  const reads = useRef({ issued: 0, applied: 0 });
+  const reads = useRef({ issued: 0, applied: 0, failed: 0, counted: 0, replace: false });
+  const [readFailures, setReadFailures] = useState(0);
   const [storedAsOf] = useState(() => new Map(initial.map((m) => [m.id, 0])));
   const markStored = (ids: string[], read = reads.current.issued) => {
     for (const id of ids) storedAsOf.set(id, Math.max(read, storedAsOf.get(id) ?? 0));
@@ -799,6 +802,10 @@ function Chat({
       (r) => {
         if (revision !== transcriptRevision.current || read < reads.current.applied) return;
         reads.current.applied = read;
+        if (read > reads.current.failed) {
+          reads.current.replace = false;
+          setReadFailures(0);
+        }
         setMessages((current) => {
           const next = reconcileHistory(
             olderNow.current,
@@ -814,11 +821,29 @@ function Chat({
         applyRatingSnapshot(r.ratings, r.rateableMessageIds);
         setMarks(r.compactions ?? []);
       },
-      () => {
+      (err: unknown) => {
+        console.warn("history re-read failed", err);
         if (fallback !== undefined) setMessages(fallback);
+        if (revision !== transcriptRevision.current || read < reads.current.applied) return;
+        if (mode === "replace") reads.current.replace = true;
+        reads.current.failed = Math.max(reads.current.failed, read);
+        if (read <= reads.current.counted) return;
+        reads.current.counted = reads.current.issued;
+        setReadFailures((n) => n + 1);
       },
     );
   };
+  const retryRead = useEffectEvent(() =>
+    reloadTranscript(reads.current.replace && status !== "streaming" && status !== "submitted" ? "replace" : "merge"),
+  );
+  useEffect(() => {
+    if (readFailures === 0) return;
+    const timer = setTimeout(
+      () => retryRead(),
+      Math.min(READ_RETRY_MS * 2 ** (readFailures - 1), READ_RETRY_MAX_MS),
+    );
+    return () => clearTimeout(timer);
+  }, [readFailures]);
   const refreshTranscript = () => reloadTranscript("merge");
   const unstoredReplies = (rows: UIMessage[]) =>
     rows.filter((m) => m.role === "assistant" && !storedAsOf.has(m.id)).map((m) => m.id);
@@ -855,7 +880,7 @@ function Chat({
         const value: unknown = await response.json();
         setPendingItems(parsePendingItems(value));
       })
-      .catch(() => {});
+      .catch((err: unknown) => console.warn("pending input read failed", err));
   };
   const refreshPendingOnMount = useEffectEvent(() => refreshPending());
   useEffect(() => {
@@ -1056,12 +1081,6 @@ function Chat({
       }
     },
   );
-  // Reload-window reconciliation: a turn that completed between the
-  // history snapshot and the idle reconnect is durably stored but
-  // missing from the snapshot — re-read history once and merge. A new
-  // turn that started meanwhile is accounted for by the merge (its
-  // persisted user message arrives; a live local tail is never
-  // dropped). A failed re-read leaves the snapshot standing.
   const onIdle = useEffectEvent(() => reloadTranscript("merge"));
   const onSettled = useEffectEvent(() => {
     if (turnStore.get().serverLive && !gate.readerAttached) resumeFromEvents();
@@ -1759,6 +1778,14 @@ function Chat({
         {showBehind && (
           <p className="chat-behind" role="status">
             Reconnecting. This chat may be behind.
+          </p>
+        )}
+        {readFailures > 1 && !behind && (
+          <p className="chat-behind" role="status">
+            Couldn't load the latest messages. This chat may be out of date.{" "}
+            <button type="button" onClick={() => reloadTranscript("merge")}>
+              Try again
+            </button>
           </p>
         )}
         {turn.stopError !== null && (

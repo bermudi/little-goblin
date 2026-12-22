@@ -9,7 +9,7 @@
 // the thread's whole memory footprint, its skill-generation records,
 // or both at once.
 import { useEffect, useRef, useState } from "react";
-import type { MemoryDocListItem, ThreadSkillItem } from "../../src/http/operator-wire.ts";
+import type { MemoryDocListItem, MemoryForgetThreadResponse, ThreadSkillItem } from "../../src/http/operator-wire.ts";
 import {
 	decideSkill,
 	forgetThreadMemories,
@@ -22,6 +22,11 @@ import { MemoryDocDetail, MemoryDocRow, relTime, useMemoryDocSheet } from "./mem
 import { describe } from "./opsShared.tsx";
 
 const PAGE = 20;
+
+function forgetFailure(r: MemoryForgetThreadResponse): string {
+	const reasons = [...new Set(r.failed.map((f) => f.error))];
+	return `Forgot ${r.forgotten}; ${r.failed.length} failed: ${reasons.join(" · ")}`;
+}
 
 function SkillRow({
 	skill,
@@ -178,7 +183,7 @@ export function ThreadSourcesSheet({
 				// what's left instead of failing the whole action.
 				loadDocs(0, false);
 				if (r.failed.length > 0)
-					setForgetErr(`Forgot ${r.forgotten}; ${r.failed.length} failed — try again for the rest`);
+					setForgetErr(forgetFailure(r));
 			},
 			(e: unknown) => {
 				setForgetting(null);
@@ -228,7 +233,7 @@ export function ThreadSourcesSheet({
 		void forgetThreadMemories(token, conversationId).then(
 			(r) => {
 				if (r.failed.length > 0)
-					setForgetErr(`Forgot ${r.forgotten}; ${r.failed.length} failed — try again for the rest`);
+					setForgetErr(forgetFailure(r));
 				// Skills still run after a partial memory refusal — the
 				// provenance half of the pair shouldn't strand behind it.
 				void forgetThreadSkills(token, conversationId).then(

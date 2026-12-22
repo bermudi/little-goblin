@@ -25,7 +25,7 @@ export interface SkillWrites {
 	dirs: string[];
 	conversation: string;
 	record(skill: string): void;
-	wroteByCall?(skill: string): void;
+	wroteByCall?(skill: string, dir: string): void;
 }
 
 type Fingerprint = string;
@@ -99,8 +99,10 @@ function recordSkillWrites(
 	for (const [key, fingerprint] of after) {
 		const previous = before.get(key);
 		if (previous === fingerprint) continue;
-		const name = key.slice(key.indexOf("/") + 1);
-		if (namesSkill(command, name)) writes.wroteByCall?.(name);
+		const slash = key.indexOf("/");
+		const name = key.slice(slash + 1);
+		const root = writes.dirs[Number(key.slice(0, slash))];
+		if (root !== undefined && namesSkill(command, name)) writes.wroteByCall?.(name, join(root, name));
 		if (previous === undefined && key.startsWith("0/")) continue;
 		names.add(name);
 	}

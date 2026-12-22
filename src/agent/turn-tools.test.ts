@@ -641,6 +641,13 @@ describe("hosted web_search remains unmounted", () => {
 		expect(turnWrites).toEqual(["demo"]);
 
 		turnWrites.length = 0;
+		await bash.execute({ command: "mkdir -p skills-proposed/demo" }, { toolCallId: "same-name" });
+		await writeFile.execute(
+			{ path: "skills-proposed/demo/notes.md", content: "notes\n" },
+			{ toolCallId: "same-name-support" },
+		);
+		expect(turnWrites).toEqual([]);
+
 		await bash.execute(
 			{ command: "rm skills/demo/SKILL.md" },
 			{ toolCallId: "remove-descriptor" },
@@ -650,6 +657,8 @@ describe("hosted web_search remains unmounted", () => {
 			[convValue.id, "weekly-report"],
 			[convValue.id, "weekly-report"],
 			[convValue.id, "weekly-report"],
+			[convValue.id, "demo"],
+			[convValue.id, "demo"],
 			[convValue.id, "demo"],
 			[convValue.id, "demo"],
 		]);

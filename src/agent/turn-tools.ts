@@ -217,17 +217,12 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 							dirs: [paths.skills(), paths.skillsProposed()],
 							conversation: conv.id,
 							record: (skill: string) => deps.noteSkillWrite?.(conv.id, skill),
-							wroteByCall: (skill: string) => {
-								for (const root of [paths.skills(), paths.skillsProposed()]) {
-									try {
-										if (statSync(join(root, skill, "SKILL.md")).isFile()) {
-											context?.noteSkillWrite?.(skill);
-											return;
-										}
-									} catch (err) {
-										if (isErrno(err) && err.code === "ENOENT") continue;
-										log.error("skill write descriptor check failed", err, { skill, root });
-									}
+							wroteByCall: (skill: string, dir: string) => {
+								try {
+									if (statSync(join(dir, "SKILL.md")).isFile()) context?.noteSkillWrite?.(skill);
+								} catch (err) {
+									if (isErrno(err) && err.code === "ENOENT") return;
+									log.error("skill write descriptor check failed", err, { skill, dir });
 								}
 							},
 						},

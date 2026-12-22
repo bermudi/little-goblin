@@ -36,7 +36,46 @@ const DEFAULT_BUDGET = 15_000;
 const MIN_EXTRACT = 200;
 const FAILURES_SHOWN = 300;
 const ERROR_CODE = /^[a-z][a-z0-9_-]{0,39}$/i;
-const MEDIA_TYPE = /^[a-z0-9!#$&^_.+-]{1,60}\/[a-z0-9!#$&^_.+-]{1,60}$/;
+const NAMED_TYPES = new Set([
+	"application/epub+zip",
+	"application/gzip",
+	"application/msword",
+	"application/octet-stream",
+	"application/rtf",
+	"application/vnd.ms-excel",
+	"application/vnd.ms-powerpoint",
+	"application/vnd.openxmlformats-officedocument.presentationml.presentation",
+	"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+	"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+	"application/wasm",
+	"application/x-7z-compressed",
+	"application/x-tar",
+	"application/zip",
+	"audio/aac",
+	"audio/flac",
+	"audio/mp4",
+	"audio/mpeg",
+	"audio/ogg",
+	"audio/wav",
+	"audio/webm",
+	"font/woff",
+	"font/woff2",
+	"image/avif",
+	"image/bmp",
+	"image/gif",
+	"image/heic",
+	"image/jpeg",
+	"image/png",
+	"image/svg+xml",
+	"image/tiff",
+	"image/webp",
+	"image/x-icon",
+	"video/mp4",
+	"video/mpeg",
+	"video/ogg",
+	"video/quicktime",
+	"video/webm",
+]);
 
 const BASES = {
 	jina: "https://r.jina.ai",
@@ -256,7 +295,7 @@ async function localExtract(
 		...(hasBash ? ["fetch it via bash to a file"] : []),
 		...(hasSendFile ? ["send_file to hand it to the operator"] : []),
 	].join(", or ");
-	const named = MEDIA_TYPE.test(contentType) ? contentType : "unknown";
+	const named = NAMED_TYPES.has(contentType) ? contentType : "unknown";
 	const what = untypedBinary
 		? "unsupported content: binary data with no content type"
 		: `unsupported content type "${named}"`;

@@ -22,8 +22,8 @@ Rulings:
   credentials out of model history and logs. See the
   [program proposal store](../src/program-proposals.ts) and
   [app approval tests](../src/http/app-approvals.test.ts).
-- **A repeating reminder with fixed text needs no card** (proposed
-  2026-12-21, #1195; needs the operator's yes at merge). `watch` with
+- **A repeating reminder with fixed text needs no card** (operator,
+  2026-12-22, #1195). `watch` with
   `cron` posts the text the operator asked for. No model runs and nothing
   is submitted, so nothing gains authority. Work that looks, searches or
   reports each time stays a program. App chats only. See

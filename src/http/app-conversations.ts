@@ -757,7 +757,7 @@ export async function handleConversationsRoute(
 			modelLimit,
 			pct: input !== null ? Math.round((input / limit) * 1000) / 10 : null,
 			turns: found.length,
-			segments: segmentsOf(last?.promptChars ?? null, metered),
+			segments: estimated ? null : segmentsOf(last?.promptChars ?? null, metered),
 			...(last?.quota !== null && last?.quota !== undefined
 				? { quota: last.quota }
 				: {}),

@@ -2128,6 +2128,7 @@ test("context after a compaction reads as an estimate of the folded window", asy
 			estimated: boolean;
 		};
 		expect(folded.estimated).toBe(true);
+		expect((folded as { segments: unknown }).segments).toBeNull();
 		expect(folded.input).toBeGreaterThan(9_000);
 		expect(folded.input).toBeLessThan(12_000);
 		expect(folded.pct).toBe(Math.round((folded.input! / 100_000) * 1000) / 10);

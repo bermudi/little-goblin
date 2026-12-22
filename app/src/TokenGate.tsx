@@ -34,7 +34,7 @@ export function TokenGate({ hint, onToken, onRetry }: { hint: string | null; onT
 		<div className="gate">
 			<h1>goblin</h1>
 			<p className="gate-hint">
-				{hint === null ? "Paste the app token to open the channel." : "Goblin didn't answer. Try again, or paste the app token."}
+				{hint === null ? "Paste the app token to open the channel." : "Try again, or paste the app token."}
 			</p>
 			<form
 				onSubmit={(e) => {

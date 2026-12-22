@@ -391,11 +391,12 @@ describe("ContextGauge", () => {
 		await render(false);
 		const btn = container.querySelector(".ctx-btn") as HTMLButtonElement;
 		expect(btn.title).toContain("may be out of date");
+		expect(btn.title).toContain("store is busy");
 
 		await act(async () => {
 			btn.click();
 		});
-		expect(container.textContent).toContain("Couldn't refresh these figures");
+		expect(container.textContent).toContain("Couldn't refresh these figures: store is busy");
 		const retry = [...container.querySelectorAll("button")].find((b) => b.textContent === "Try again");
 		await act(async () => {
 			retry?.click();

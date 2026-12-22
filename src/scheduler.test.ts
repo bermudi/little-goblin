@@ -10,7 +10,8 @@ import { openStore } from "./conversation.ts";
 import { openSources } from "./sources.ts";
 import { appAddress } from "./conversation-address.ts";
 import type { ConversationStore } from "./conversation.ts";
-import type { Runtime } from "./runtime.ts";
+import { Runtime, userMessage } from "./runtime.ts";
+import { sdkScript } from "./testkit/turn-script-sdk.ts";
 import type { TurnDone, TurnSink } from "./turn/sink.ts";
 import { openPrograms } from "./programs.ts";
 import type { Program, ProgramsStore } from "./programs.ts";
@@ -29,7 +30,7 @@ import {
 	type SchedulerDeps,
 } from "./scheduler.ts";
 import { System1Error } from "./system1.ts";
-import { sleep, useHome, waitUntil } from "./testkit.ts";
+import { deferred, HeadlessSink, sleep, useHome, waitUntil } from "./testkit.ts";
 
 let dirs: string[] = [];
 function tmpdirPath(): string {
@@ -2852,6 +2853,48 @@ describe("bot reports", () => {
 		const [notice] = flush(h);
 		expect(notice!.outside).toEqual(["bot-report", "web:example.com"]);
 		expect(notice!.text).toEndWith(`[Open Gardener's chat](${URL}/app/c/${chat.slice("app/".length)})`);
+	});
+
+	test("scheduled runs queued behind a running turn each get their own turn and their own report", async () => {
+		const h = harness();
+		const { program, chat } = botProgram(h);
+		const pruning = h.deps.programs.create(
+			{ name: "pruning", cron: "* * * * *", charter: "Prune.", address: { target: chat }, runMode: "chat" },
+			new Date(Date.now() - 5 * 60_000),
+		);
+		const script = sdkScript();
+		const entered = deferred<void>();
+		const gate = deferred<void>();
+		script.script(
+			{ kind: "hold", parts: [{ type: "text", text: "Busy." }], gate: gate.promise, entered: () => entered.resolve() },
+			{ kind: "reply", parts: [{ type: "text", text: "Watered." }] },
+			{ kind: "reply", parts: [{ type: "text", text: "Pruned." }] },
+		);
+		const runtime = new Runtime({ engines: script.engines, store: h.store, buildStep: () => script.step() });
+		runtime.mount({ makeTools: () => ({}) });
+		const deps = { ...h.deps, runtime };
+		try {
+			runtime.submit(h.store.get(chat)!, userMessage([{ type: "text", text: "hello" }]), new HeadlessSink());
+			await entered.promise;
+			for (const p of [program, pruning]) {
+				fireScheduled(deps, deps.programs.get(p.id)!, new Date());
+				const runId = deps.programs.runs.latest(p.id)!.id;
+				expect(deps.programs.runs.report(runId, "done", null, new Date())).toBe(true);
+			}
+			gate.resolve();
+			await waitUntil(
+				() => [program, pruning].every((p) => deps.programs.runs.latest(p.id)?.status === "turn_completed"),
+				"both runs finish",
+			);
+			expect(script.requests()).toHaveLength(3);
+			expect(flush(h, null).map((n) => n.text)).toEqual([
+				"**Gardener · watering:** Watered.",
+				"**Gardener · pruning:** Pruned.",
+			]);
+		} finally {
+			gate.resolve();
+			await runtime.shutdown();
+		}
 	});
 
 	test("a retried occurrence gives one notice", async () => {

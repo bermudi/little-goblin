@@ -198,7 +198,7 @@ reply on the run row so a restart cannot lose it, and posts no model turn
 and no second ring (the bot's own turn already rang). The run row also
 keeps the chat the turn ran in: the bot name, the off-the-record check, the
 outside marks and the link all read that chat, never the bot's newest one, so
-a roll before delivery changes none of them. Nothing shows for
+a roll before delivery changes none of them. A scheduled turn runs alone, like a handover card: queued submissions never join it, so each run's reply is its own. Nothing shows for
 `no_change`, an empty reply, webhook and mail fires, fresh runs, Telegram,
 the Rolling chat, Little Goblin's own chats, a bot that no longer owns the
 chat, a deleted program or chat, or a chat kept off the record. Blocked,

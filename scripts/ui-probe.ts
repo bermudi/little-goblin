@@ -37,6 +37,7 @@ import { toToolSet } from "../src/turn/ai-sdk-tools.ts";
 import { normalizeUiInput, uiInputSchema } from "../src/agent/tools/ui-schema.ts";
 import { loadAuth } from "../src/auth.ts";
 import { loadConfig } from "../src/config.ts";
+import { isAuthFailure, providerErrorFields, unfilledRowError } from "./ui-probe-errors.ts";
 import { setLogStream } from "../src/log.ts";
 
 setLogStream(process.stderr);
@@ -124,25 +125,6 @@ function isRetryable(error: unknown): boolean {
 		return s === 429 || s === undefined || s >= 500;
 	}
 	return !(error instanceof APICallError);
-}
-
-function isAuthFailure(error: unknown): boolean {
-	return APICallError.isInstance(error) && (error.statusCode === 401 || error.statusCode === 403);
-}
-
-function providerErrorFields(error: unknown): Record<string, unknown> {
-	if (APICallError.isInstance(error)) {
-		return {
-			kind: "api",
-			status: error.statusCode ?? null,
-			message: error.message.slice(0, 300),
-		};
-	}
-	return {
-		kind: error instanceof Error ? error.name : "unknown",
-		status: null,
-		message: error instanceof Error ? error.message.slice(0, 300) : String(error).slice(0, 300),
-	};
 }
 
 function tryJson(text: string): { ok: true; value: unknown } | { ok: false } {
@@ -399,6 +381,7 @@ for (const modelRef of models) {
 			let row: Row | null = null;
 			let attempts = 0;
 			let fatal = false;
+			let fatalError: unknown = null;
 
 			for (const choice of TOOL_CHOICES) {
 				let lastError: unknown = null;
@@ -478,6 +461,7 @@ for (const modelRef of models) {
 						lastError = error;
 						if (isAuthFailure(error)) {
 							fatal = true;
+							fatalError = error;
 							break;
 						}
 						if (!isRetryable(error)) break; // try the next toolChoice on 4xx rejections
@@ -523,14 +507,11 @@ for (const modelRef of models) {
 					finalValid: false,
 					issues: [],
 					finalIssues: [],
-					providerError: { kind: "all-toolChoices-rejected", status: null, message: "" },
+					providerError: unfilledRowError(fatal ? fatalError : null),
 					latencyMs: 0,
 					tokens: null,
 					attempts,
 				};
-			}
-			if (fatal && row.providerError === null) {
-				row.providerError = { kind: "auth", status: 403, message: "auth/endpoint failure" };
 			}
 			write(row);
 			if (row.providerError !== null) stats.providerErrors++;

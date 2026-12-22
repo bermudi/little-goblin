@@ -197,9 +197,8 @@ export function planDays(said: readonly HistoryHit[], limit = DAYS_MESSAGES): Da
 }
 
 export function dayLines(said: readonly HistoryHit[], extraChars = 0): string {
-	const budget = extraChars === 0
-		? Math.min(EXCERPT_MAX, Math.max(EXCERPT_MIN, Math.floor(DAYS_CHARS / Math.max(1, said.length))))
-		: Math.min(EXCERPT_MAX, Math.max(0, Math.floor((DAYS_CHARS - extraChars) / Math.max(1, said.length))));
+	const share = Math.floor((DAYS_CHARS - extraChars) / Math.max(1, said.length));
+	const budget = Math.min(EXCERPT_MAX, Math.max(EXCERPT_MIN, share));
 	const lines: string[] = [];
 	let day = "";
 	let chat = "";
@@ -350,21 +349,16 @@ export const historySearchTool = (deps: HistorySearchDeps) =>
 					const cutLines = cutChats.map((chat) => {
 						const title = chat.title ?? "(untitled)";
 						if (chat.shown === 0) {
-							const messages = chat.total === 1 ? "message" : "messages";
-							return `  ${title} (${chat.conversationId}) · ${chat.total} ${messages}, newest seq ${chat.newestSeq} — read with action="context" at seq ${chat.newestSeq}, or ask again with a shorter range.`;
+							return `  ${title} (${chat.conversationId}) · ${chat.total} ${chat.total === 1 ? "message" : "messages"}, newest seq ${chat.newestSeq}`;
 						}
-						const unshown = chat.total - chat.shown;
-						const messages = unshown === 1 ? "message" : "messages";
 						const day = formatArrival(new Date(chat.oldestShownAt ?? to)).slice(0, 10);
-						const rest = day === to
-							? `search by words with action="search"`
-							: `ask again with a shorter range (to="${day}")`;
-						return `  ${title} (${chat.conversationId}) · ${unshown} earlier ${messages} not shown — read them with action="context" at seq ${chat.oldestShownSeq ?? chat.newestSeq}, or ${rest}.`;
+						return `  ${title} (${chat.conversationId}) · ${chat.total - chat.shown} earlier, before seq ${chat.oldestShownSeq ?? chat.newestSeq} on ${day}`;
 					});
 					const cutHeader = cutChats.length > 0
 						? `Only ${shown.length} of ${plan.total} messages fit — each chat gets a fair share, newest messages first. The rest are under "Not shown" below.\n\n`
 						: "";
-					const notShown = cutLines.length > 0 ? `\n\nNot shown:\n${cutLines.join("\n")}` : "";
+					const reach = `Read these with action="context" at the seq given, or list the days again with "to" set to the day given. If that is still ${to}, use action="search" with words.`;
+					const notShown = cutLines.length > 0 ? `\n\nNot shown:\n${cutLines.join("\n")}\n${reach}` : "";
 					const lines = dayLines(shown, cutHeader.length + notShown.length);
 					return `${cutHeader}What the operator said from ${input.from} to ${to}, oldest first. ${here}\n\n${lines}${notShown}\n\nRead the replies with action="context", the conversation id and a seq.`;
 				}

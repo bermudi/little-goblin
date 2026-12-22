@@ -309,14 +309,14 @@ describe("history_search tool", () => {
 				store.setMeta(store.resolve(appAddress("busy"), "/w").id, { title: "Busy chat" });
 				const out = String(await exec(historySearchTool(deps(store)), { action: "days", from: "2026-12-14", to: "2026-12-15" }));
 				expect(out).toContain("Only 200 of 250 messages fit");
-				expect(out).toContain('Busy chat (app/busy) · 50 earlier messages not shown — read them with action="context" at seq 51, or ask again with a shorter range (to="2026-12-14").');
+				expect(out).toContain('Busy chat (app/busy) · 50 earlier, before seq 51 on 2026-12-14');
 				expect(out.match(/^    \d{2}:\d{2} · seq \d+ · /gm) ?? []).toHaveLength(200);
 				expect(out).toContain("message 249");
 				expect(out).not.toContain("message 0 ");
 				expect(out.length).toBeLessThan(30_000);
 				store.db.run("UPDATE events SET created_at = ?", [local(15, 9)]);
 				const sameDay = String(await exec(historySearchTool(deps(store)), { action: "days", from: "2026-12-14", to: "2026-12-15" }));
-				expect(sameDay).toContain('50 earlier messages not shown — read them with action="context" at seq 51, or search by words with action="search".');
+				expect(sameDay).toContain('50 earlier, before seq 51 on 2026-12-15');
 			} finally {
 				store.close();
 			}
@@ -336,7 +336,7 @@ describe("history_search tool", () => {
 				expect(out).toContain("Busy chat (app/busy)");
 				expect(out.match(/^    .*· seq \d+ · old /gm) ?? []).toHaveLength(50);
 				expect(out.match(/^    .*· seq \d+ · busy /gm) ?? []).toHaveLength(150);
-				expect(out).toContain('51 earlier messages not shown — read them with action="context" at seq 52, or ask again with a shorter range (to="2026-12-15").');
+				expect(out).toContain('51 earlier, before seq 52 on 2026-12-15');
 				expect(out).not.toMatch(/Old chat \(app\/old\) · /);
 			} finally {
 				store.close();
@@ -358,8 +358,8 @@ describe("history_search tool", () => {
 				expect(out.match(/^    .*· seq \d+ · alpha /gm) ?? []).toHaveLength(99);
 				expect(out.match(/^    .*· seq \d+ · beta /gm) ?? []).toHaveLength(99);
 				expect(out.match(/^    .*· seq \d+ · gamma /gm) ?? []).toHaveLength(2);
-				expect(out).toContain('Big A (app/big-a) · 51 earlier messages not shown — read them with action="context" at seq 52');
-				expect(out).toContain('Big B (app/big-b) · 51 earlier messages not shown — read them with action="context" at seq 52');
+				expect(out).toContain('Big A (app/big-a) · 51 earlier, before seq 52 on 2026-12-15');
+				expect(out).toContain('Big B (app/big-b) · 51 earlier, before seq 52 on 2026-12-15');
 				expect(out).not.toContain("Small (app/small) · ");
 			} finally {
 				store.close();
@@ -379,8 +379,34 @@ describe("history_search tool", () => {
 				}
 				expect(out.match(/^    \d{2}:\d{2} · seq \d+ · /gm) ?? []).toHaveLength(200);
 				const notShown = out.split("Not shown:\n")[1] ?? "";
-				expect(notShown.match(/^  Chat \d+ \(app\/chat-\d+\) · 1 message, newest seq 1 — read with action="context" at seq 1, or ask again with a shorter range\.$/gm) ?? []).toHaveLength(5);
+				expect(notShown.match(/^  Chat \d+ \(app\/chat-\d+\) · 1 message, newest seq 1$/gm) ?? []).toHaveLength(5);
 				expect(out.length).toBeLessThan(40_000);
+			} finally {
+				store.close();
+			}
+		});
+
+		test("many cut chats still leave each shown message its words", async () => {
+			const rows = Array.from({ length: 400 }, (_, i) => [`chat-${i % 200}`, local(i < 200 ? 15 : 16, 12), msg(`note ${i} about the garden fence`)] as const);
+			const store = setup(rows);
+			try {
+				const out = String(await exec(historySearchTool(deps(store)), { action: "days", from: "2026-12-15", to: "2026-12-16" }));
+				expect(out.match(/ · note \d+ about the garden fence$/gm) ?? []).toHaveLength(200);
+				expect(out.match(/ · 1 earlier, before seq 2 on 2026-12-16$/gm) ?? []).toHaveLength(200);
+				expect(out.match(/action="context" at the seq given/g) ?? []).toHaveLength(1);
+			} finally {
+				store.close();
+			}
+		});
+
+		test("a photo or file sent without words is listed by name", async () => {
+			const store = setup([["pics", local(16, 12), {
+				...msg(""),
+				parts: [{ type: "data-attachment", data: { path: "/w/attachments/1-roof.png", filename: "roof.png", mediaType: "image/png", size: 42 } }],
+			}]]);
+			try {
+				const out = String(await exec(historySearchTool(deps(store)), { action: "days", from: "2026-12-16" }));
+				expect(out).toContain("12:00 · seq 1 · [attachment: roof.png]");
 			} finally {
 				store.close();
 			}

@@ -338,9 +338,10 @@ month?".
   small chat does not use goes to the larger ones. Inside a chat the newest
   messages win. Every chat with messages appears by title, even when there are
   more chats than rows (then: title, count and the seq of its newest message).
-  A cut chat says how many messages are not shown and how to reach them:
-  `context` at its oldest shown seq, or a shorter range. When the output limit
-  cuts text, long messages lose their excerpts first; a chat is never dropped.
+  A cut chat says how many messages are not shown and gives its oldest shown
+  seq and day; one line under the list says how to reach them. When space is
+  short, excerpts get shorter, but each keeps at least 80 characters. A photo
+  or file sent without words is listed by its name.
   When everything fits, the output is the same as before. A generated summary
   per day was rejected: it costs a model call for a question nobody may ask.
 - **A question still finds its answer (2026-12-20).** Search first wants

@@ -5,6 +5,7 @@
 // stored rows; only modelEntries rewrites, and only in memory.
 
 import type { Database } from "bun:sqlite";
+import { z } from "zod";
 import type { Message } from "./message.ts";
 import { log } from "./log.ts";
 import { corruptPlaceholder, parseEvent, projectionKey, ftsTerms, summaryMessage, toFtsQuery } from './conversation-events.ts';
@@ -49,6 +50,7 @@ export interface HistorySlimEntry {
 	createdAt: string;
 }
 
+const attachmentRef = z.object({ filename: z.string().optional(), path: z.string().optional() });
 const DISTINCTIVE_SHARE = 0.5;
 const SEARCH_LIMIT_MAX = 50;
 const DEMOTED_PAGE = 64;
@@ -67,6 +69,14 @@ interface WeighedTerm {
 }
 
 type SearchScope = readonly [string | null, string | null, string | null, number, number | null, string];
+
+function attachmentNames(message: Message): string {
+	return message.parts.flatMap((part) => {
+		if (part.type !== "data-attachment") return [];
+		const ref = attachmentRef.safeParse(part.data).data;
+		return [`[attachment: ${ref?.filename ?? ref?.path ?? "unnamed"}]`];
+	}).join(" ");
+}
 
 export function makeConversationHistory(
 	db: Database,
@@ -246,8 +256,8 @@ export function makeConversationHistory(
 		for (const r of qSaidBetween.iterate(...scopeFor(viewer), from.toISOString(), before.toISOString())) {
 			const message = parseEvent(r.cid, r.seq, r.role, r.data);
 			if (message === null || isMachineryMessage(message)) continue;
-			const text = messageText(message);
-			if (text.trim() === "") continue;
+			const text = messageText(message).trim() || attachmentNames(message);
+			if (text === "") continue;
 			said.push({ conversationId: r.cid, title: r.title, seq: r.seq, role: r.role, text, createdAt: r.created_at });
 		}
 		return said;

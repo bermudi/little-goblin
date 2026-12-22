@@ -21,7 +21,7 @@ import type { AppBot, AppNoteList, AppNoteSummary } from "../../src/http/app-wir
 import { LITTLE_GOBLIN_NOTE_OWNER } from '../../src/note-owner.ts';
 import type { NoteBatchAction } from '../../src/note-owner.ts';
 import { batchNotes, createNote, listNotes } from "./api.ts";
-import { relTime } from "./memoryShared.tsx";
+import { relTime } from "./opsShared.tsx";
 import { LoadFailed } from "./opsShared.tsx";
 import { useLiveVersion } from "./useLive.tsx";
 

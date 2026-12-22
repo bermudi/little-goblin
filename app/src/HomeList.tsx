@@ -11,7 +11,8 @@ import {
 import type { AppAttentionTarget, AppConversationList } from "../../src/http/app-wire.ts";
 import { ChatMark } from "./ChatMark.tsx";
 import { BotAvatar } from "./BotAvatar.tsx";
-import { ConversationNav, ConversationNavLink, relTime, RollingRow } from "./ConversationList.tsx";
+import { ConversationNav, ConversationNavLink, RollingRow } from "./ConversationList.tsx";
+import { relTime } from "./opsShared.tsx";
 import { buildHome, mostUrgentChat, rankOf } from './homeList.ts';
 import type { ChatRow, HomeInput, HomeList as HomeListModel, Hold, Mark } from './homeList.ts';
 import { flatLine, flatTitle } from "./flatText.ts";

@@ -7,23 +7,7 @@ import type { ReactNode } from "react";
 import type { MemoryDocDetailResponse, MemoryDocListItem } from "../../src/http/operator-wire.ts";
 import { forgetMemoryDocument, getMemoryDocument } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
-import { describe } from "./opsShared.tsx";
-
-export function relTime(iso: string | null): string {
-	if (iso === null) return "—";
-	const ts = Date.parse(iso);
-	if (Number.isNaN(ts)) return iso;
-	const diffSec = Math.floor((Date.now() - ts) / 1000);
-	if (diffSec < 60) return "now";
-	if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
-	if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
-	return new Date(ts).toLocaleString(undefined, {
-		month: "short",
-		day: "numeric",
-		hour: "2-digit",
-		minute: "2-digit",
-	});
-}
+import { describe, relTime } from "./opsShared.tsx";
 
 // exchange/<conversation>/<n>/<uuid> → a human row label. The raw id is
 // server plumbing: in a thread sheet every row shares one conversation,

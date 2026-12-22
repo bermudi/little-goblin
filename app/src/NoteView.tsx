@@ -21,7 +21,6 @@ import { useConfirm } from "./confirm.tsx";
 import { LoadFailed, ts } from "./opsShared.tsx";
 import { useLiveVersion } from "./useLive.tsx";
 import type { NoteEditorHandle } from "./NoteEditor.tsx";
-import { relTime } from "./memoryShared.tsx";
 import { discardNoteDraft, loadNoteDraft, rawNoteDraft } from './noteDraft.ts';
 import type { NoteDraft } from './noteDraft.ts';
 import NoteEdits from "./NoteEdits.tsx";

@@ -44,11 +44,10 @@ import {
 	telegramDoor,
 	UNREADABLE_ANSWER,
 } from "./api.ts";
-import { describe } from "./opsShared.tsx";
+import { describe, LoadFailed, relTime } from "./opsShared.tsx";
 import { composerDraftStorageKey, loadStagedPins, moveComposerDraft, saveComposerDraft, saveStagedPins } from "./composerDraft.ts";
 import { draftFromMessages } from "./chat/draft.ts";
 import { handOffComposerDraft } from "./chat/useSubmit.ts";
-import { LoadFailed } from "./opsShared.tsx";
 import { LiveStore } from "./live.ts";
 import { LiveProvider, useLive, useLiveStatus, useLiveStore } from "./useLive.tsx";
 import { ChatView, DELIVERY_UNCONFIRMED } from "./ChatView.tsx";
@@ -61,7 +60,7 @@ import { conversationActions } from "./conversationActions.ts";
 import { loadChatWidth, saveChatWidth } from './chatWidth.ts';
 import type { ChatWidth } from './chatWidth.ts';
 import { loadSideChatsOpen, saveSideChatsOpen } from "./railFolders.ts";
-import { ConversationRow, relTime } from "./ConversationList.tsx";
+import { ConversationRow } from "./ConversationList.tsx";
 import { HomeList, useHomeList } from './HomeList.tsx';
 import type { RenderRow } from './HomeList.tsx';
 import { useMarkRead } from "./useMarkRead.ts";

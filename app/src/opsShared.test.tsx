@@ -7,7 +7,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Window } from "happy-dom";
 import { ApiError } from "./api.ts";
-import { bytes, useLoad } from "./opsShared.tsx";
+import { bytes, relTime, useLoad } from "./opsShared.tsx";
 
 let win: Window;
 let container: HTMLElement;
@@ -136,4 +136,15 @@ test("bytes scales from bytes to megabytes", () => {
 	expect(bytes(512)).toBe("512 B");
 	expect(bytes(2048)).toBe("2.0 KB");
 	expect(bytes(3 * 1024 * 1024)).toBe("3.0 MB");
+});
+
+test("relTime reads now, minutes, hours, days, then the date", () => {
+	const now = Date.parse("2026-12-20T12:00:00Z");
+	const ago = (ms: number) => relTime(new Date(now - ms).toISOString(), now);
+	expect(ago(5_000)).toBe("now");
+	expect(ago(3 * 60_000)).toBe("3m");
+	expect(ago(2 * 3_600_000)).toBe("2h");
+	expect(ago(3 * 86_400_000)).toBe("3d");
+	expect(relTime(null, now)).toBe("—");
+	expect(relTime("not a date", now)).toBe("");
 });

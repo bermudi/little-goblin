@@ -3,10 +3,9 @@ import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import type { AppAttentionTarget, AppConversationListItem, AppNoteSummary, AppPost } from "../../src/http/app-wire.ts";
 import type { AppPageKey } from "../../src/http/app-routes.ts";
 import type { OperatorDelegationItem } from "../../src/http/operator-wire.ts";
-import { relTime as shortAge } from "./ConversationList.tsx";
 import { GoblinAvatar } from "./GoblinAvatar.tsx";
 import { BotAvatar } from "./BotAvatar.tsx";
-import { relTime } from "./memoryShared.tsx";
+import { relTime } from "./opsShared.tsx";
 import { ts } from "./opsShared.tsx";
 import { runSummary, triggerWords } from "./ProgramsView.tsx";
 import type { useGoblinActivity } from "./useGoblinActivity.ts";
@@ -155,7 +154,7 @@ function oneLine(value: string): string {
 export function activityTime(iso: string, now = Date.now()): string {
 	const timestamp = Date.parse(iso);
 	if (Number.isNaN(timestamp)) return "";
-	if (now - timestamp < 24 * 60 * 60 * 1000) return shortAge(iso, now);
+	if (now - timestamp < 24 * 60 * 60 * 1000) return relTime(iso, now);
 	return new Date(timestamp).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 

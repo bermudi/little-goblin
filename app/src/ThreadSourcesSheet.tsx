@@ -18,7 +18,8 @@ import {
 	listThreadSkills,
 } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
-import { MemoryDocDetail, MemoryDocRow, relTime, useMemoryDocSheet } from "./memoryShared.tsx";
+import { MemoryDocDetail, MemoryDocRow, useMemoryDocSheet } from "./memoryShared.tsx";
+import { relTime } from "./opsShared.tsx";
 import { describe, LoadFailed } from "./opsShared.tsx";
 import { Sheet, SheetTitle } from "./Sheet.tsx";
 

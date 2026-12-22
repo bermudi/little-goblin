@@ -25,6 +25,24 @@ export function ts(iso: string | null, timeZone?: string): string {
 			});
 }
 
+export function relTime(iso: string | null, now = Date.now()): string {
+	if (iso === null) return "—";
+	const ts = Date.parse(iso);
+	if (Number.isNaN(ts)) return "";
+	const diffSec = Math.floor((now - ts) / 1000);
+	if (diffSec < 60) return "now";
+	const diffMin = Math.floor(diffSec / 60);
+	if (diffMin < 60) return `${diffMin}m`;
+	const diffHr = Math.floor(diffMin / 60);
+	if (diffHr < 24) return `${diffHr}h`;
+	const diffDay = Math.floor(diffHr / 24);
+	if (diffDay < 7) return `${diffDay}d`;
+	return new Date(ts).toLocaleDateString(undefined, {
+		month: "short",
+		day: "numeric",
+	});
+}
+
 export { tzAbbrev } from "../../src/cron-words.ts";
 
 export function uptime(sec: number): string {

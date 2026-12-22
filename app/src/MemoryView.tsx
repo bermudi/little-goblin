@@ -9,7 +9,7 @@ import {
 } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
 import { describe, LoadFailed } from "./opsShared.tsx";
-import { relTime } from "./memoryShared.tsx";
+import { relTime } from "./opsShared.tsx";
 import { useLiveStoreOrNull } from "./useLive.tsx";
 import type {
 	MemoryDocDetailResponse,

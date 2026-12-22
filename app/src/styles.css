@@ -46,7 +46,7 @@
 	--app-bg: #0d0d0d;
 	--app-fg: #e8e8ea;
 	--app-fg-muted: color-mix(in oklab, var(--app-fg) 62%, var(--app-bg));
-	--app-fg-subtle: color-mix(in oklab, var(--app-fg) 48%, var(--app-bg));
+	--app-fg-subtle: color-mix(in oklab, var(--app-fg) 55%, var(--app-bg));
 	/* Decorative hairline for cards and separators. */
 	--app-border: color-mix(in oklab, var(--app-fg) 10%, transparent);
 	/* Controls (fields, selects, buttons) must read at rest in both themes.
@@ -98,6 +98,7 @@
 		--app-danger: #dc2626;
 		--app-success: #15803d;
 		--app-warning: #b45309;
+		--app-fg-subtle: color-mix(in oklab, var(--app-fg) 58%, var(--app-bg));
 		color-scheme: light;
 	}
 }
@@ -289,6 +290,10 @@ p code,
 .gate-hint {
 	color: var(--app-fg-muted);
 	margin: 0;
+}
+.gate :is(.gate-hint, .error) {
+	max-width: 24rem;
+	text-align: center;
 }
 
 /* ---------- render-error boundary (ErrorBoundary.tsx, #281) ----------
@@ -748,6 +753,12 @@ p code,
 .title-trigger svg {
 	flex: none;
 	color: var(--app-fg-subtle);
+}
+.title-label {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 .title-menu {
 	z-index: 80;
@@ -1253,6 +1264,12 @@ header h1 {
 .header-action:hover {
 	background: var(--app-hover);
 	color: var(--app-fg);
+}
+.header-action.bot-page-link {
+	width: auto;
+	padding: 0 0.5rem;
+	font-size: 12px;
+	white-space: nowrap;
 }
 .nav-toggle {
 	display: none;
@@ -2652,9 +2669,10 @@ button.pathchip:hover svg {
 	gap: 0.3rem;
 	font-size: 12px;
 	border: 1px solid var(--app-border);
-	border-radius: 999px;
+	border-radius: 14px;
 	padding: 0.15rem 0.6rem;
 	margin: 0.15rem 0.25rem 0.15rem 0;
+	max-width: 100%;
 }
 .attachment svg {
 	color: var(--app-fg-subtle);
@@ -2662,12 +2680,17 @@ button.pathchip:hover svg {
 }
 .attachment-name {
 	color: var(--app-accent);
+	min-width: 0;
+	overflow-wrap: anywhere;
+	text-align: left;
 }
 .attachment-size {
 	font-family: var(--font-mono);
 	font-size: 10px;
 	color: var(--app-fg-subtle);
 	font-variant-numeric: tabular-nums;
+	flex: none;
+	white-space: nowrap;
 }
 .attachment.failed {
 	color: var(--app-danger);
@@ -2788,7 +2811,7 @@ button.pathchip:hover svg {
 	field-sizing: content;
 }
 .composer textarea::placeholder {
-	color: var(--app-fg-subtle);
+	color: var(--app-fg-muted);
 }
 
 /* ---------- message box ---------- */
@@ -2826,7 +2849,7 @@ button.pathchip:hover svg {
 	left: 0.6rem;
 	font-size: 15px;
 	line-height: 1.5;
-	color: var(--app-fg-subtle);
+	color: var(--app-fg-muted);
 	pointer-events: none;
 }
 .goblin-chip {
@@ -3136,6 +3159,11 @@ button.pathchip:hover svg {
 .knob-btn:disabled {
 	opacity: 0.5;
 	cursor: default;
+}
+.knob select:focus-visible,
+.knob-btn:focus-visible {
+	outline: 2px solid color-mix(in oklab, var(--app-fg) 50%, transparent);
+	outline-offset: -2px;
 }
 /* The model popover floats above the bar, right-anchored toward the knob. */
 .model-knob {
@@ -3560,6 +3588,14 @@ button.pathchip:hover svg {
 	align-items: center;
 	gap: 0.6rem;
 }
+.ops-back button {
+	display: inline-block;
+	min-width: 0;
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
 .ops-search {
 	margin: 0 0 0.5rem;
 }
@@ -3638,10 +3674,10 @@ button.pathchip:hover svg {
 .dt-cell.dt-main {
 	color: var(--app-fg);
 	font-weight: 500;
-	display: flex;
-	flex-direction: column;
+	display: block;
 }
 .dt-cell small {
+	display: block;
 	font-weight: 400;
 	font-size: 11px;
 	color: var(--app-fg-muted);
@@ -3665,6 +3701,10 @@ button.pathchip:hover svg {
 	.dt-row > .dt-cell:first-child {
 		grid-column: 1;
 		grid-row: 1;
+	}
+	.dt-cell.dt-main.dt-mono {
+		white-space: normal;
+		overflow-wrap: anywhere;
 	}
 	.dt-row > .dt-status {
 		grid-column: 2;
@@ -4385,7 +4425,11 @@ button.pathchip:hover svg {
 	display: flex;
 	align-items: center;
 	flex-wrap: wrap;
-	row-gap: 0.35rem;
+	gap: 0.35rem 0.5rem;
+}
+.chain-head .fav-ref {
+	white-space: normal;
+	overflow-wrap: anywhere;
 }
 .chain-num {
 	font-family: var(--font-mono);
@@ -4699,8 +4743,9 @@ button.pathchip:hover svg {
    language as the picker sheet. */
 .pk-tools {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
-	gap: 0.6rem;
+	gap: 0.4rem 0.6rem;
 	margin-bottom: 0.4rem;
 }
 .pk-filter {
@@ -5175,6 +5220,12 @@ button.pathchip:hover svg {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
+
+.approval-card .op-item-title {
+	overflow: visible;
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
 .op-item-body {
 	font-size: 12.5px;
 	line-height: 1.45;
@@ -5287,6 +5338,9 @@ button.pathchip:hover svg {
 .prompt-review-badge.trusted {
 	background: color-mix(in oklab, var(--app-success) 20%, var(--app-bg));
 	color: var(--app-success);
+}
+.prompt-review button {
+	align-self: flex-start;
 }
 .prompt-review [data-slot="collapsible-trigger"] {
 	text-align: left;
@@ -6233,6 +6287,44 @@ select.ui-input option {
 	.mobile-back {
 		min-width: 2.25rem;
 		min-height: 2.25rem;
+	}
+	:is(.win-page, .bot-settings, .goblin-panel) [data-slot="tabs-tab"] {
+		min-height: 2.25rem;
+	}
+	.chain-btns button,
+	.seg-btn,
+	.pk-star,
+	.chip button,
+	.ghost-inline {
+		min-width: 2.25rem;
+		min-height: 2.25rem;
+	}
+	.valuebtn,
+	.keylink,
+	.pk-toolbtn,
+	.knob-btn,
+	.knob select,
+	.ctx-btn,
+	:is(.settings, .win-page, .note-filters) :is(select, input:not([type="checkbox"], [type="radio"])) {
+		min-height: 2.25rem;
+	}
+	.switch::before {
+		content: "";
+		position: absolute;
+		inset: -0.5rem -0.3rem;
+	}
+	.send-btn,
+	.stop-btn {
+		width: 2.25rem;
+		height: 2.25rem;
+	}
+	.msg-actions button {
+		position: relative;
+	}
+	.msg-actions button::after {
+		content: "";
+		position: absolute;
+		inset: -0.6rem -0.4rem;
 	}
 	.conv-actions button {
 		min-width: 1.85rem;
@@ -8284,12 +8376,12 @@ button.link:hover {
 .win-fold .win-tools {
 	max-width: var(--code-col);
 }
-.win-page [data-slot="tabs-list"] {
+:is(.win-page, .bot-settings) [data-slot="tabs-list"] {
 	display: flex;
 	gap: 0.2rem;
 	margin: 0.9rem 0 0.4rem;
 }
-.win-page [data-slot="tabs-tab"] {
+:is(.win-page, .bot-settings) [data-slot="tabs-tab"] {
 	padding: 0.35rem 0.95rem;
 	border: 0;
 	border-radius: 999px;
@@ -8299,11 +8391,11 @@ button.link:hover {
 	font-weight: 500;
 	cursor: pointer;
 }
-.win-page [data-slot="tabs-tab"][data-selected] {
+:is(.win-page, .bot-settings) [data-slot="tabs-tab"][data-selected] {
 	background: var(--app-hover);
 	color: var(--app-fg);
 }
-.win-page [data-slot="tabs-panel"] {
+:is(.win-page, .bot-settings) [data-slot="tabs-panel"] {
 	padding-top: 0.5rem;
 }
 .win-traj {
@@ -8920,6 +9012,9 @@ button.link:hover {
 		align-items: stretch;
 		gap: 0.5rem;
 	}
+	.settings .row.col .rstack {
+		flex-basis: auto;
+	}
 	.settings .row:has(> .switch) {
 		flex-direction: row;
 		align-items: center;
@@ -9164,6 +9259,20 @@ button.link:hover {
 .bot-settings-fields p {
 	margin: 0;
 	overflow-wrap: anywhere;
+}
+.bot-settings [data-slot="tabs-list"] {
+	margin-top: 0;
+}
+.bot-settings [data-slot="tabs-panel"] > p {
+	overflow-wrap: anywhere;
+}
+.bot-settings-fields span,
+.bot-memory-path {
+	color: var(--app-fg-muted);
+	font-size: 12px;
+}
+a.addbtn {
+	text-decoration: none;
 }
 .bot-settings-fields input,
 .bot-settings-fields select,

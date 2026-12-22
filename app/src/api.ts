@@ -276,7 +276,7 @@ async function rawRequest(
 	}).catch((err: unknown) => {
 		if (init?.signal?.aborted === true) throw err;
 		const why = err instanceof Error ? ` (${err.message})` : "";
-		throw new ApiError(0, `can't reach goblin — offline or connection dropped${why}`);
+		throw new ApiError(0, `Can't reach goblin — offline or connection dropped${why}`);
 	});
 }
 

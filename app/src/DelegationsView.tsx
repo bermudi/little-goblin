@@ -3,7 +3,7 @@
 // a paged table, a long brief only in the opened detail.
 import { useState } from "react";
 import { cssVars } from "./cssVars.ts";
-import { stopDelegation } from "./api.ts";
+import { ApiError, stopDelegation } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
 import { describe, ts } from "./opsShared.tsx";
 import { useLive, useLiveStore } from "./useLive.tsx";
@@ -210,10 +210,18 @@ export function DelegationsView({
 	if (data === null)
 		return (
 			<div className="ops">
-				{error !== null ? (
-					<p className="error">{describe(error)}</p>
+				{error === null ? (
+					<p className="empty">Loading delegations…</p>
+				) : error instanceof ApiError && error.status === 503 && error.message.includes("not configured") ? (
+					<div className="mem-health">
+						<span className="mem-dot off" aria-hidden="true" />
+						<div>
+							<h1>Delegation is off</h1>
+							<p className="mem-summary">Add a coding agent in Settings → Delegation.</p>
+						</div>
+					</div>
 				) : (
-					<p className="empty">Loading…</p>
+					<p className="error" role="alert">{describe(error)}</p>
 				)}
 			</div>
 		);

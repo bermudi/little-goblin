@@ -6,7 +6,7 @@ import { ApiError, listConversations, saveToken } from "./api.ts";
 // Trust mode (appToken unset) has no credential — App probes
 // unauthenticated first so the gate never shows.
 
-export function TokenGate({ hint, onToken }: { hint: string | null; onToken: (token: string) => void }) {
+export function TokenGate({ hint, onToken, onRetry }: { hint: string | null; onToken: (token: string) => void; onRetry: () => void }) {
 	const [draft, setDraft] = useState("");
 	const [error, setError] = useState<string | null>(hint);
 	const [busy, setBusy] = useState(false);
@@ -33,7 +33,9 @@ export function TokenGate({ hint, onToken }: { hint: string | null; onToken: (to
 	return (
 		<div className="gate">
 			<h1>goblin</h1>
-			<p className="gate-hint">Paste the app token to open the channel.</p>
+			<p className="gate-hint">
+				{hint === null ? "Paste the app token to open the channel." : "Try again, or paste the app token."}
+			</p>
 			<form
 				onSubmit={(e) => {
 					e.preventDefault();
@@ -53,7 +55,12 @@ export function TokenGate({ hint, onToken }: { hint: string | null; onToken: (to
 					Open
 				</button>
 			</form>
-			{error !== null && <p className="error">{error}</p>}
+			{error !== null && <p className="error" role="alert">{error}</p>}
+			{hint !== null && (
+				<button type="button" onClick={onRetry}>
+					Try again
+				</button>
+			)}
 		</div>
 	);
 }

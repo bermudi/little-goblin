@@ -1354,11 +1354,16 @@ What the first version accepts:
   tool rows can qualify. The newest are kept. When a list is cut, the tab
   says so in one line above the chart: how many of how many it shows. The
   operator chose that note over a silent cut (2026-11-26).
-- **Refresh is manual.** The tab reads once per visit and when the
-  operator presses Refresh. It does not follow a running turn by itself.
-  The read carries the whole captured prompt, so following a turn needs a
-  lighter read first. Whether the tab should follow a turn is an open
-  question.
+- **The page follows a running turn (#960).** The app's live feed
+  already says which conversations are busy. While this conversation's
+  turn runs and the tab is visible, the page reads the trajectory alone
+  (`?part=trajectory`: calls, tool rows, runs and the clock, no captured
+  prompt) every 4 s, never two reads at once. Only calls and tool rows
+  are replaced, so scroll, the open tab, selections and open blocks stay.
+  The captured prompt is read in full when the page opens, on Refresh,
+  and once when the turn ends. A hidden tab reads nothing and reads again
+  when it is shown. When a read fails the page keeps its picture and says
+  how old it is.
 
 A call or a tool with no end is drawn as running only while its run is
 still open. When the process dies it leaves rows open forever, so in an

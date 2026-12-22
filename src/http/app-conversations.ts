@@ -838,7 +838,8 @@ export async function handleConversationsRoute(
 				{ status: 503, headers: NO_STORE },
 			);
 		}
-		const stored = deps.windowCapture.read(convId.id);
+		const trajectoryOnly = url.searchParams.get("part") === "trajectory";
+		const stored = trajectoryOnly ? null : deps.windowCapture.read(convId.id);
 		const trajectory = store.db.transaction(() => {
 			const calls = listCalls(store.db, convId.id);
 			const sinceMs = calls.length === 0 ? 0 : Math.min(...calls.map((call) => call.startedMs));
@@ -892,6 +893,7 @@ export async function handleConversationsRoute(
 		log.debug("app window served", {
 			conversation: convId.id,
 			captured: stored !== null,
+			trajectoryOnly,
 			calls: body.calls.length,
 			toolRuns: body.toolRuns.length,
 			messages: body.messages?.length ?? 0,

@@ -2252,6 +2252,13 @@ test("the context window view serves the captured prompt and the call lineage", 
 			prefixRelation: "first",
 		});
 		expect(body.calls[0]!.inputTokens).toBeGreaterThan(0);
+		const light = (await (
+			await call("/api/app/conversations/w-01/window?part=trajectory")
+		).json()) as { capturedAt: string | null; messages: unknown; system: unknown; calls: unknown[] };
+		expect(light.capturedAt).toBeNull();
+		expect(light.messages).toBeNull();
+		expect(light.system).toBeNull();
+		expect(light.calls).toHaveLength(1);
 	} finally {
 		_resetModelsDevForTest();
 		http.stop();

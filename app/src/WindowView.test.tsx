@@ -3,6 +3,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Window } from "happy-dom";
 import { WindowView } from "./WindowView.tsx";
+import { LiveProvider } from "./useLive.tsx";
+import { LiveStore } from "./live.ts";
 import type { AppContextView, AppWindowView } from "../../src/http/app-wire.ts";
 
 // Mounted like MemoryView's tests: the network is faked at
@@ -468,5 +470,118 @@ describe("WindowView", () => {
 		const back = [...container.querySelectorAll(".ops-back button")].at(-1);
 		await h.click(back);
 		expect(h.backCalled()).toBe(true);
+	});
+
+	describe("following a running turn", () => {
+		const wait = (ms: number) => act(async () => new Promise((resolve) => setTimeout(resolve, ms)));
+		const mountLive = () => {
+			const state = { busy: false, windowUrls: [] as string[], fail: false, calls: VIEW.calls };
+			globalThis.fetch = ((input: RequestInfo | URL) => {
+				const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+				const u = new URL(url, "http://localhost");
+				if (u.pathname === "/api/app/activity")
+					return Promise.resolve(
+						json({
+							busy: state.busy ? [{ id: "app/one", title: null, parentId: null, rolling: false }] : [],
+							otherBusy: 0,
+							posts: [],
+						}),
+					);
+				if (u.pathname === "/api/app/conversations/one/window") {
+					state.windowUrls.push(u.search);
+					if (state.fail) return Promise.resolve(json({ error: "database busy" }, 500));
+					const light = u.searchParams.get("part") === "trajectory";
+					return Promise.resolve(
+						json(
+							light
+								? { ...VIEW, calls: state.calls, system: null, tools: null, messages: null, capturedAt: null }
+								: { ...VIEW, calls: state.calls },
+						),
+					);
+				}
+				if (u.pathname === "/api/app/conversations/one/context") return Promise.resolve(json(CTX));
+				return Promise.resolve(json({ error: "unmapped" }, 404));
+			}) as typeof fetch;
+			const store = new LiveStore(null);
+			root = createRoot(container);
+			act(() => {
+				root?.render(
+					<LiveProvider store={store}>
+						<WindowView token={null} conversationId="app/one" title="Demo" onBack={() => {}} followMs={30} />
+					</LiveProvider>,
+				);
+			});
+			return { state, store };
+		};
+
+		test("re-reads only the trajectory while the turn runs and keeps what the reader opened", async () => {
+			const h = mountLive();
+			await wait(10);
+			const fold = container.querySelector("details.win-fold") as HTMLDetailsElement;
+			fold.open = true;
+			const before = container.querySelectorAll("details.win-fold").length;
+			h.state.busy = true;
+			await act(async () => h.store.refresh("activity"));
+			h.state.calls = [
+				...VIEW.calls,
+				{ ...VIEW.calls[0]!, callId: "call-2", startedMs: 1761100003000, finishedMs: null, status: "running" },
+			];
+			await wait(120);
+			expect(h.state.windowUrls[0]).toBe("");
+			expect(h.state.windowUrls.length).toBeGreaterThan(1);
+			expect(h.state.windowUrls.slice(1).every((q) => q === "?part=trajectory")).toBe(true);
+			expect(container.querySelectorAll("details.win-fold")).toHaveLength(before);
+			expect(container.querySelector("details.win-fold")).toBe(fold);
+			expect(fold.open).toBe(true);
+			expect(container.textContent).toContain("You are goblin.");
+			expect(container.textContent).toContain("A turn is running");
+			await button("Trajectory")?.click();
+			await wait(100);
+			expect(container.querySelectorAll(".win-traj-row").length).toBeGreaterThan(0);
+		});
+
+		test("reads the whole window once more when the turn ends, then stops", async () => {
+			const h = mountLive();
+			await wait(10);
+			h.state.busy = true;
+			await act(async () => h.store.refresh("activity"));
+			await wait(80);
+			h.state.busy = false;
+			await act(async () => h.store.refresh("activity"));
+			await wait(20);
+			const after = h.state.windowUrls.length;
+			expect(h.state.windowUrls.at(-1)).toBe("");
+			await wait(120);
+			expect(h.state.windowUrls).toHaveLength(after);
+		});
+
+		test("reads nothing while the tab is hidden or another chat runs", async () => {
+			const h = mountLive();
+			await wait(10);
+			Object.defineProperty(win.document, "visibilityState", { configurable: true, get: () => "hidden" });
+			win.document.dispatchEvent(new win.Event("visibilitychange"));
+			h.state.busy = true;
+			await act(async () => h.store.refresh("activity"));
+			await wait(120);
+			expect(h.state.windowUrls).toHaveLength(1);
+			Object.defineProperty(win.document, "visibilityState", { configurable: true, get: () => "visible" });
+			await act(async () => {
+				win.document.dispatchEvent(new win.Event("visibilitychange"));
+			});
+			await wait(60);
+			expect(h.state.windowUrls.length).toBeGreaterThan(1);
+		});
+
+		test("says how old the picture is when a read fails", async () => {
+			const h = mountLive();
+			await wait(10);
+			h.state.busy = true;
+			h.state.fail = true;
+			await act(async () => h.store.refresh("activity"));
+			await wait(80);
+			expect(container.textContent).toContain("Couldn't load the context window. database busy");
+			expect(container.textContent).toMatch(/This picture is \d+ s old\./);
+			expect(container.textContent).toContain("You are goblin.");
+		});
 	});
 });

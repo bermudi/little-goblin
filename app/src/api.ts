@@ -1077,8 +1077,13 @@ export function getContext(token: string | null, id: string): Promise<AppContext
 
 // The context-window view — the newest model call's captured prompt
 // plus the call lineage. Null sections: no step has run yet.
-export function getWindow(token: string | null, id: string): Promise<AppWindowView> {
-	return request(token, `/api/app/conversations/${seg(id)}/window`);
+export function getWindow(
+	token: string | null,
+	id: string,
+	part?: "trajectory",
+): Promise<AppWindowView> {
+	const query = part === undefined ? "" : `?part=${part}`;
+	return request(token, `/api/app/conversations/${seg(id)}/window${query}`);
 }
 
 // The manual lever — the same lane compaction /compact runs in

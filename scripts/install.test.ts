@@ -101,7 +101,9 @@ function fixture(
 						"\\n",
 						"\n",
 					)
-				: mode === "real-preflight"
+				: mode === "real-malformed-auth"
+					? '{"name":"telegram","value":"nonsecret-fixture"}\nnot json FIXTURE_SECRET\n'
+					: mode === "real-preflight"
 					? '{"name":"telegram","value":"nonsecret-fixture"}\n{"name":"fixture","value":"nonsecret-fixture"}\n'
 					: "",
 			{ mode: 0o600 },
@@ -220,6 +222,14 @@ describe("fresh installer", () => {
 		expect(result.status, result.stderr).toBe(0);
 		expect(result.calls).toContain("run app:build");
 		expect(result.checkoutVerified).toBe(true);
+	});
+	test("a malformed auth record names its file and line, never its content", () => {
+		const result = fixture("real-malformed-auth");
+		expect(result.status).toBe(1);
+		expect(result.stderr).toMatch(/check-auth: .*auth\.jsonl:2: invalid JSON/);
+		expect(result.stderr).not.toContain("FIXTURE_SECRET");
+		expect(result.calls).not.toContain("install --frozen-lockfile");
+		expect(result.units).toBe("");
 	});
 	test("real Doctor missing-reference failure prevents build/units and prints scoped read-only remedy", () => {
 		const result = fixture("real-missing-auth");

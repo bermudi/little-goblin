@@ -131,6 +131,14 @@ function compare(actual: Baseline, allowed: Baseline, locations?: ReadonlyMap<st
 	}
 }
 
+function committedBaseline(commit: string): Baseline {
+	try {
+		return validate(git("show", `${commit}:${baselinePath}`));
+	} catch {
+		return scan(commit).baseline;
+	}
+}
+
 function readBaseline(): Baseline { return validate(readFileSync(baselinePath, "utf8")); }
 function writeBaseline(rows: Baseline, flag: "wx" | "w"): void {
 	mkdirSync(dirname(baselinePath), { recursive: true });
@@ -170,7 +178,7 @@ function main(): void {
 				git("merge-base", "--is-ancestor", commit, "HEAD");
 				const head = validate(git("show", `HEAD:${baselinePath}`));
 				const exists = git("ls-tree", "--name-only", commit, "--", baselinePath).trim();
-				const prior = exists ? validate(git("show", `${commit}:${baselinePath}`)) : scan(commit).baseline;
+				const prior = exists ? committedBaseline(commit) : scan(commit).baseline;
 				compare(head, prior);
 				compare(current, prior);
 			}

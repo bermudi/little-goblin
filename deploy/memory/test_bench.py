@@ -6,8 +6,10 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from typing import Any
 
 _spec = importlib.util.spec_from_file_location("bench", Path(__file__).parent / "bench.py")
+assert _spec is not None and _spec.loader is not None
 bench = importlib.util.module_from_spec(_spec)
 sys.modules["bench"] = bench
 _spec.loader.exec_module(bench)
@@ -134,7 +136,7 @@ class Fixtures(unittest.TestCase):
 			self.assertGreater(len(assertion), 20)
 
 
-def output(*facts: dict) -> str:
+def output(*facts: dict[str, Any]) -> str:
 	return json.dumps({"facts": list(facts)})
 
 

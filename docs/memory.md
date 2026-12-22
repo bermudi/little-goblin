@@ -451,12 +451,14 @@ SELinux bind-mount relabeling is scoped to the installed launch script (`:Z`).
 
 ```sh
 PYTHONDONTWRITEBYTECODE=1 uv run python -m unittest discover -s deploy/memory -p 'test_*.py' -v
-uv run --with mypy mypy --strict deploy/memory/start.py deploy/memory/test_config.py \
-  deploy/memory/install.py deploy/memory/test_install.py \
-  deploy/memory/providers.py deploy/memory/test_providers.py
+uv run --with mypy==2.5.0 mypy --strict deploy/memory/*.py
 QUADLET_UNIT_DIRS="$PWD/deploy/memory" \
   /usr/lib/systemd/system-generators/podman-system-generator --user --dryrun
 ```
+
+The mypy version is pinned so the gate stays reproducible; bump it on
+purpose and fix what the new release finds. The glob covers every Python
+file in the folder, so a new file is checked without a doc change.
 
 Generator location varies by distribution (also commonly
 `/usr/libexec/podman/quadlet`). This only generates units; it neither pulls images

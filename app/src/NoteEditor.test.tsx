@@ -271,6 +271,13 @@ afterEach(async () => {
 const tick = (ms: number) => act(async () => await new Promise((r) => setTimeout(r, ms)));
 const settle = () => tick(DELAY * 4); // mount/create + component debounce
 const notice = () => tick(LISTENER_MS); // Milkdown's update debounce
+const until = async (done: () => boolean, what: string) => {
+	const deadline = Date.now() + 5_000;
+	while (!done()) {
+		if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+		await tick(10);
+	}
+};
 
 const savedNotes: AppNote[] = [];
 const conflicts: AppNote[] = [];
@@ -414,7 +421,7 @@ describe("NoteEditor save loop", () => {
 		expect(patches).toHaveLength(0);
 		await typeReason(field, "Fix typo");
 		await act(async () => field.blur());
-		await tick(DELAY + 25);
+		await until(() => patches.length === 1, "the first save");
 		expect(patches.map(({ body }) => body.reason)).toEqual(["Fix typo"]);
 
 		await typeReason(field, "Add a detail");
@@ -422,11 +429,11 @@ describe("NoteEditor save loop", () => {
 		await act(async () => releasePatch());
 		expect(field.value).toBe("Add a detail");
 		await edit(ref, "corrected text with detail");
-		await notice();
+		await until(() => patches.length === 2, "the second save");
 		expect(patches.map(({ body }) => body.reason)).toEqual(["Fix typo", "Add a detail"]);
 		expect(field.value).toBe("");
 		await edit(ref, "another edit");
-		await notice();
+		await until(() => patches.length === 3, "the third save");
 		expect(patches.map(({ body }) => body.reason)).toEqual(["Fix typo", "Add a detail", undefined]);
 	});
 
@@ -454,7 +461,7 @@ describe("NoteEditor save loop", () => {
 		Object.defineProperty(win.document, "visibilityState", { value: "visible", configurable: true });
 		await act(async () => field.blur());
 		await edit(ref, "corrected text with detail");
-		await notice();
+		await until(() => patches.length === 2, "the second save");
 		expect(patches.map(({ body }) => body.reason)).toEqual([undefined, "Fix ty"]);
 		expect(field.value).toBe("");
 	});

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+import { allocateForever } from "./runaway.ts";
 
 test("first", () => {
 	expect(true).toBe(true);
@@ -6,14 +7,7 @@ test("first", () => {
 
 describe("hooked", () => {
 	beforeEach(() => {
-		const buffers: Uint8Array[] = [];
-		while (process.memoryUsage.rss() < 1024 ** 3) {
-			const buffer = new Uint8Array(1024 ** 2);
-			buffer.fill(1);
-			buffers.push(buffer);
-		}
-		Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30_000);
-		throw new Error("memory net did not fire");
+		allocateForever();
 	});
 
 	test("victim", () => {

@@ -57,6 +57,7 @@ interface Harness {
 	store: ReturnType<typeof openStore>;
 	client: HindsightClient;
 	recallOk: { current: boolean | null };
+	close(): Promise<void>;
 }
 
 function harness(opts: { recallStatus?: number; factText?: string } = {}): Harness {
@@ -135,6 +136,10 @@ function harness(opts: { recallStatus?: number; factText?: string } = {}): Harne
 		store,
 		client,
 		recallOk,
+		close: async () => {
+			await runtime.shutdown();
+			store.close();
+		},
 	};
 }
 
@@ -276,10 +281,11 @@ describe("memory turn integration", () => {
 
 	test("bot conversion replays previous recall in place and skips new Hindsight traffic", async () => {
 		const h = harness({ factText: "old workshop fact" });
+		let runtime!: Runtime;
 		try {
 			const chat = h.store.resolve(appAddress("bot-workshop"), "/workshop", { model: "fake/verify", thinking: "medium" });
 			const model = scripted(reply("First answer."), reply("Second answer."));
-			const runtime = new Runtime({
+			runtime = new Runtime({
 				engines: model.engines,
 				store: h.store,
 				buildStep: model.step,
@@ -312,7 +318,8 @@ describe("memory turn integration", () => {
 			const [before, after] = model.requests().map((request) => JSON.parse(request) as unknown[]);
 			expect(after?.slice(0, before?.length)).toEqual(before);
 		} finally {
-			h.store.close();
+			await runtime?.shutdown();
+			await h.close();
 		}
 	});
 
@@ -378,7 +385,8 @@ describe("memory turn integration", () => {
 		const row = h.store.db.query<{ run_id: string }, []>("SELECT run_id FROM turn_runs").get()!;
 		expect(journal.get(row.run_id)!.admissionExchangeExcluded).toBe(true);
 		expect(h.recallQueries().join(" ")).not.toContain("failed private request");
-		h.store.close();
+		await runtime.shutdown();
+		await h.close();
 	});
 
 	test("same-turn media leaves trigger as fresh retention evidence", async () => {
@@ -423,7 +431,8 @@ describe("memory turn integration", () => {
 		const doc = h.store.memoryQueue.next(h.client.target, Date.now())!.document;
 		expect(doc.content).toContain("Operator: remember this instruction");
 		expect(doc.sourceIds).toContain(trigger.id);
-		h.store.close();
+		await runtime.shutdown();
+		await h.close();
 	});
 	test("app media and reply inherit owned trigger exclusion after memory is re-enabled", async () => {
 		const home = useHome("goblin-media-memory-");
@@ -458,6 +467,7 @@ describe("memory turn integration", () => {
 		expect(entries).toHaveLength(4);
 		const eligible = store.memoryEligibility(conv.id).eligibleSeqs;
 		for (const e of entries) expect(eligible.has(e.seq)).toBe(false);
+		await runtime.shutdown();
 		store.close();
 	});
 
@@ -520,6 +530,7 @@ describe("memory turn integration", () => {
 		const eligible = store.memoryEligibility(conv.id).eligibleSeqs;
 		expect(eligible.has(entries.find((e) => e.message.id.startsWith("media-"))!.seq)).toBe(false);
 		expect(eligible.has(entries.findLast((e) => e.message.role === "assistant")!.seq)).toBe(false);
+		await runtime.shutdown();
 		store.close();
 	});
 
@@ -556,6 +567,7 @@ describe("memory turn integration", () => {
 		expect(store.memoryEligibility(conv.id).eligibleSeqs.has(event.seq)).toBe(true);
 		expect(await recording.done).toEqual({ kind: "completed" });
 		await queued.done;
+		await runtime.shutdown();
 		store.close();
 	});
 
@@ -575,15 +587,16 @@ describe("memory turn integration", () => {
 			expect(await sink.done).toEqual({ kind: "completed" });
 			expect(h.recallCount()).toBe(0);
 		} finally {
-			h.store.close();
+			await h.close();
 		}
 	});
 
 	test("a vague follow-up skips automatic recall without changing the earlier prompt or searching the title", async () => {
 		const h = harness({ factText: "LANTERN useful context" });
+		let runtime!: Runtime;
 		try {
 			const model = scripted(reply("First answer"), reply("Second answer"), reply("Third answer"));
-			const runtime = new Runtime({
+			runtime = new Runtime({
 				engines: model.engines,
 				store: h.store,
 				buildStep: model.step,
@@ -620,7 +633,8 @@ describe("memory turn integration", () => {
 			await send("encryption?");
 			expect(h.recallQueries()).toEqual(["fantasy lineup", "encryption?"]);
 		} finally {
-			h.store.close();
+			await runtime?.shutdown();
+			await h.close();
 		}
 	});
 
@@ -641,7 +655,7 @@ describe("memory turn integration", () => {
 		expect(item).not.toBeNull();
 		expect(item?.document.id.startsWith("exchange/dm:1/1/")).toBe(true);
 		expect(h.recallCount()).toBe(1);
-		h.store.close();
+		await h.close();
 	});
 
 	test("an outage degrades the turn without killing it", async () => {
@@ -659,7 +673,7 @@ describe("memory turn integration", () => {
 		expect(blocks[0]?.content).toContain("unavailable");
 		expect(blocks[0]?.content).not.toContain("no relevant memories");
 		expect(h.store.memoryQueue.next(h.client.target, Date.now())).not.toBeNull();
-		h.store.close();
+		await h.close();
 	});
 
 	test("excluded topics touch no memory at all", async () => {
@@ -674,7 +688,7 @@ describe("memory turn integration", () => {
 		expect(await sink.done).toEqual({ kind: "completed" });
 		expect(h.store.memoryContexts.load(h.conversation)).toEqual([]);
 		expect(h.recallCount()).toBe(0);
-		h.store.close();
+		await h.close();
 	});
 
 	test("re-enabling memory never ships excluded-era messages (#85)", async () => {
@@ -702,7 +716,7 @@ describe("memory turn integration", () => {
 		expect(item).not.toBeNull();
 		expect(item?.document.content).not.toContain("secret canary ALPHA");
 		expect(item?.document.content).toContain("hello again");
-		h.store.close();
+		await h.close();
 	});
 
 	test("fenced turns commit no memory", async () => {
@@ -746,6 +760,7 @@ describe("memory turn integration", () => {
 		expect(store.history(conv.id).map((m) => m.role)).toEqual(["user"]);
 		expect(store.memoryQueue.next(client.target, Date.now())).toBeNull();
 		expect(store.memoryContexts.load(conv.id)).toHaveLength(1);
+		await runtime.shutdown();
 		store.close();
 	});
 
@@ -789,6 +804,7 @@ describe("memory turn integration", () => {
 		expect(await sink.done).toEqual({ kind: "completed" });
 		expect(store.history(conv.id).map((m) => m.role)).toEqual(["user", "assistant"]);
 		expect(store.memoryQueue.next(client.target, Date.now())).toBeNull();
+		await runtime.shutdown();
 		store.close();
 	});
 
@@ -837,6 +853,7 @@ describe("memory turn integration", () => {
 		for (const e of store.historyEntries(conv.id)) {
 			expect(elig.eligibleSeqs.has(e.seq)).toBe(false);
 		}
+		await runtime.shutdown();
 		store.close();
 	});
 
@@ -899,14 +916,16 @@ describe("memory turn integration", () => {
 		release();
 		expect(await sink.done).toEqual({ kind: "completed" });
 		expect(store.memoryContexts.load(conv.id)).toEqual([]);
+		await runtime.shutdown();
 		store.close();
 	});
 
 	test("exclusion after a recall keeps the earlier block in place and makes no new recall (#1138)", async () => {
 		const h = harness({ factText: "Quiet mornings preferred." });
+		let runtime!: Runtime;
 		try {
 			const model = scripted(reply("First answer."), reply("Second answer."));
-			const runtime = new Runtime({
+			runtime = new Runtime({
 				engines: model.engines,
 				store: h.store,
 				buildStep: model.step,
@@ -934,16 +953,18 @@ describe("memory turn integration", () => {
 			expect(promptPartIndex(model.requests()[1]!, "Quiet mornings preferred.")).toBe(firstIndex);
 			expect(h.store.memoryContexts.load(h.conversation)).toHaveLength(1);
 		} finally {
-			h.store.close();
+			await runtime?.shutdown();
+			await h.close();
 		}
 	});
 
 	test("with memory unconfigured a stored recall block still rides in place (#1138)", async () => {
 		const store = openStore(tmpDb("goblin-memturn-"));
+		let runtime!: Runtime;
 		try {
 			const conv = store.resolve({ kind: "dm", chatId: 1 }, "/w");
 			const model = scripted(reply("First answer."), reply("Second answer."));
-			const runtime = new Runtime({ engines: model.engines, store, buildStep: model.step });
+			runtime = new Runtime({ engines: model.engines, store, buildStep: model.step });
 			runtime.mount({ makeTools: () => ({}) });
 			const first = new RecordingSink();
 			runtime.submit(conv, userMessage([{ type: "text", text: "i like quiet mornings" }]), first);
@@ -967,12 +988,14 @@ describe("memory turn integration", () => {
 				anchoredText.indexOf("i like quiet mornings"),
 			);
 		} finally {
+			await runtime?.shutdown();
 			store.close();
 		}
 	});
 
 	test("exclusion landing mid-recall drops the new block but keeps the prior one (#1138)", async () => {
 		const store = openStore(tmpDb("goblin-memturn-"));
+		let runtime!: Runtime;
 		try {
 			const conv = store.resolve({ kind: "dm", chatId: 1 }, "/w");
 			const recalls: string[] = [];
@@ -1027,7 +1050,7 @@ describe("memory turn integration", () => {
 			servers.push(server);
 			const client = new HindsightClient({ baseUrl: `http://127.0.0.1:${server.port}`, bankId: "g" });
 			const model = scripted(reply("First answer."), reply("Second answer."));
-			const runtime = new Runtime({
+			runtime = new Runtime({
 				engines: model.engines,
 				store,
 				buildStep: model.step,
@@ -1059,6 +1082,7 @@ describe("memory turn integration", () => {
 			expect(blocks[0]?.content).toContain("Quiet mornings");
 			expect(recalls).toHaveLength(2);
 		} finally {
+			await runtime?.shutdown();
 			store.close();
 		}
 	});
@@ -1115,6 +1139,7 @@ describe("memory turn integration", () => {
 		release();
 		expect(await sink.done).toEqual({ kind: "fenced" });
 		expect(store.memoryContexts.load(conv.id)).toEqual([]);
+		await runtime.shutdown();
 		store.close();
 	});
 
@@ -1129,7 +1154,7 @@ describe("memory turn integration", () => {
 		expect(await sink.done).toEqual({ kind: "completed" });
 		expect(h.store.memoryContexts.load(h.conversation)).toHaveLength(1);
 		expect(h.store.memoryQueue.next(h.client.target, Date.now())).toBeNull();
-		h.store.close();
+		await h.close();
 	});
 
 	test("a compaction summary is carried context, never retained as operator speech", async () => {
@@ -1157,7 +1182,7 @@ describe("memory turn integration", () => {
 		expect(item?.document.content).toContain("remember the coffee detail");
 		expect(item?.document.content).not.toContain("the folded era");
 		expect(item?.document.content).not.toContain("history compacted");
-		h.store.close();
+		await h.close();
 	});
 
 	test("an operator message in a housekeeping burst is still retained", async () => {
@@ -1178,7 +1203,7 @@ describe("memory turn integration", () => {
 		expect(item?.document.content).toContain("i take my coffee black");
 		expect(item?.document.content).not.toContain("[program:");
 		expect(item?.document.content).not.toContain("[delegation:");
-		h.store.close();
+		await h.close();
 	});
 
 	test("a mid-turn user message is operator speech in retention, not context", async () => {
@@ -1210,7 +1235,7 @@ describe("memory turn integration", () => {
 				"and what else is new\n" +
 				"Goblin: ok",
 		);
-		h.store.close();
+		await h.close();
 	});
 
 	test("a photo-only message searches nothing, not the previous exchange (#1135)", async () => {
@@ -1231,7 +1256,7 @@ describe("memory turn integration", () => {
 		);
 		expect(await second.done).toEqual({ kind: "completed" });
 		expect(h.recallQueries()).toEqual(["PREVIOUS-MARKER what is the deadline"]);
-		h.store.close();
+		await h.close();
 	});
 
 	test("a voice-note transcript is operator speech in recall and retention (#111)", async () => {
@@ -1259,6 +1284,6 @@ describe("memory turn integration", () => {
 		expect(item).not.toBeNull();
 		expect(item?.document.content).toContain("water the fern before friday");
 		expect(h.recallQueries()[0]).toContain("water the fern before friday");
-		h.store.close();
+		await h.close();
 	});
 });

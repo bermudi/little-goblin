@@ -450,7 +450,7 @@ test("a note created through the chat tool follows its bot and blocks move back"
 	try {
 		const chat = store.resolve(appAddress("desk"), "/workshop");
 		const tool = noteTool({ notes, conversation: chat.id });
-		const create = (title: string) => tool.execute({ action: "create", title }, { toolCallId: title });
+		const create = (title: string) => tool.execute({ action: "create", title, body: "" }, { toolCallId: title });
 		expect(await create("Before conversion")).toMatchObject({ created: true });
 		const converted = await call("/api/app/conversations/desk/convert-to-bot", {
 			method: "POST", headers: jsonHeaders, body: JSON.stringify({ name: "Desk" }),

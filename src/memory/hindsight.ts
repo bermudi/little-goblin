@@ -440,8 +440,8 @@ export class HindsightClient {
 			})
 			.parse({
 				query: screenMemoryText(query, "recall-query"),
-				max_tokens: options.maxTokens ?? 2_048,
-				budget: options.budget ?? "low",
+				max_tokens: options.maxTokens ?? MEMORY_DEFAULTS.maxTokens,
+				budget: options.budget ?? MEMORY_DEFAULTS.budget,
 				prefer_observations: options.preferObservations ?? true,
 				...(options.minScores && Object.keys(options.minScores).length > 0
 					? { min_scores: options.minScores }

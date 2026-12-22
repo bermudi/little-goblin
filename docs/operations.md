@@ -536,7 +536,7 @@ cachePruning: {
   retainTailChars: 400,        // trailing code points kept; head+tail must be < minimumResultChars
   profiles: [
     {
-      model: "z.ai/glm-5.3",   // the ref this profile was reviewed for (label; matching is on hashes)
+      model: "zai/glm-5.3-flash", // the ref this profile was reviewed for (matching is on hashes; a different ref logs one warning)
       routeKey: "<64-hex>",    // sha256 of the JSON route identity — copy from the log's routeKey
       settingsHash: "<64-hex>",// sha256 of the call settings surface — copy from the log
       idleAfterMs: 3600000,    // presumed cache expiry: prune only when idle this long

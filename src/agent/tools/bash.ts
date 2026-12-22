@@ -11,7 +11,7 @@ import { truncatedFooter, trySpill, windowText } from "./truncate.ts";
 import { commandBindingFor, commandRuntime } from "./goblin-channel.ts";
 import { TOOL_NAMES, policyOf } from "../tool-policy.ts";
 
-const MAX_CAPTURE = 4 * 1024 * 1024;
+export const MAX_CAPTURE = 4 * 1024 * 1024;
 const OUTPUT_BUDGET = 15_000;
 const DEFAULT_TIMEOUT_MS = 60_000;
 const MAX_TIMEOUT_MS = 10 * 60_000;

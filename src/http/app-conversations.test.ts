@@ -419,6 +419,36 @@ describe("app conversations", () => {
 		}
 	});
 
+	test("a rating that cannot be read back answers 404, not a TypeError 500", async () => {
+		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
+		try {
+			await call("/api/app/conversations", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ id: "rated-02" }),
+			});
+			store.append("app/rated-02", [
+				{ id: "u1", role: "user", parts: [{ type: "text", text: "hi" }] },
+			]);
+			store.append(
+				"app/rated-02",
+				[{ id: "a1", role: "assistant", parts: [{ type: "text", text: "answer" }] }],
+				{ anchorSeq: 1 },
+			);
+			store.db.run(
+				"CREATE TRIGGER drop_rating AFTER INSERT ON reply_ratings BEGIN DELETE FROM reply_ratings WHERE id = NEW.id; END",
+			);
+			const post = await call("/api/app/conversations/rated-02/ratings", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ messageId: "a1", rating: "up" }),
+			});
+			expect(post.status).toBe(404);
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("reply ratings persist against the durable assistant event", async () => {
 		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
 		try {

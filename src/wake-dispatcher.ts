@@ -293,6 +293,10 @@ export function makeWakeDispatcher(deps: WakeDispatcherDeps): WakeDispatcher {
 			if (current !== null && current.state === "claimed" && current.runId === null) {
 				// Still an open unlinked claim — the write path refuses.
 				unlinked.set(wakeId, reason);
+				log.error("wake ownership closure refused — submit stays fenced", undefined, {
+					wake: wakeId,
+					conversation: current.conversationId,
+				});
 			} else {
 				// Linked or terminal meanwhile — nothing left to fence.
 				unlinked.delete(wakeId);
@@ -388,22 +392,7 @@ export function makeWakeDispatcher(deps: WakeDispatcherDeps): WakeDispatcher {
 					// accepts it, the fence — not a resubmission — answers for
 					// this wake. A thrown write leaves the fence untouched, so
 					// the next pass retries instead of submitting.
-					guard("failUnlinked", () => {
-						if (wakes.failUnlinked(rec.wakeId, reason)) {
-							unlinked.delete(rec.wakeId);
-							return;
-						}
-						const current = wakes.get(rec.wakeId);
-						if (current !== null && current.state === "claimed" && current.runId === null) {
-							log.warn("wake ownership closure still failing — submit stays fenced", {
-								wake: rec.wakeId,
-								conversation: rec.conversationId,
-							});
-						} else {
-							// Linked or terminal meanwhile — the fence is stale.
-							unlinked.delete(rec.wakeId);
-						}
-					});
+					closeUnlinked(rec.wakeId, reason);
 					continue;
 				}
 				submitGuarded(rec);

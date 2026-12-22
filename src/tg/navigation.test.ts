@@ -26,6 +26,18 @@ function fixture() {
 	const runtime = runtimeEdge(store, stopped);
 	return { file, store, runtime, stopped, inbox: openTelegramInbox(store.db) };
 }
+test("opening the inbox creates the navigation tables once, before any command", () => {
+	const { store } = fixture();
+	const names = store.db
+		.query<{ name: string }, []>(
+			"SELECT name FROM sqlite_master WHERE name LIKE 'tg_dm_navigation%' ORDER BY name",
+		)
+		.all()
+		.map((r) => r.name);
+	expect(names).toEqual(["tg_dm_navigation", "tg_dm_navigation_updates"]);
+	store.close();
+});
+
 function runtimeEdge(store: ConversationStore, stopped: string[]): Pick<Runtime, "fence"> {
 	return {
 		fence: (work) => runFence(store, work, (id, epoch) => {

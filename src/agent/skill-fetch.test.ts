@@ -204,6 +204,20 @@ describe("fetchSkill", () => {
 		expect(readdirSync(cache).every((n) => n === fetched.digest)).toBe(true);
 	});
 
+	test("a support file with a non-ASCII name is fetched — the listing's escapes are decoded", async () => {
+		const cache = useCache();
+		const ball = await makeTarball({
+			"r-main/skills/demo/SKILL.md": "---\nname: demo\ndescription: d\n---\nbody",
+			"r-main/skills/demo/caf\u00e9 notes.md": "x",
+		});
+		const fetched = await fetchSkill("https://github.com/o/r/tree/main/skills/demo", {
+			fetchImpl: tarballFetch(ball),
+			cacheRoot: cache,
+		});
+		expect(fetched.fileCount).toBe(2);
+		expect(statSync(join(cache, fetched.digest, "demo", "caf\u00e9 notes.md")).isFile()).toBe(true);
+	});
+
 	test("a fetch sweeps staging dirs a killed fetch stranded, and leaves a recent one alone", async () => {
 		const cache = useCache();
 		const stranded = join(cache, ".fetch-dead01");
@@ -463,6 +477,19 @@ describe("fetchSkill pre-flight refusals", () => {
 		expect(err.status).toBe("invalid");
 		expect(extracted).toBe(0);
 		expect(readdirSync(cache)).toHaveLength(0);
+	});
+
+	test("a literal backslash in a selected name refuses as an unsafe path, shown unescaped", async () => {
+		const ball = await makeTarball({
+			"r-main/demo/SKILL.md": demoBody,
+			"r-main/demo/back\\slash.md": "x",
+		});
+		const { err, extracted } = await withSpawnSpy(ball);
+		expect(err.status).toBe("invalid");
+		expect(err.message).toContain("unsafe path");
+		expect(err.message).toContain("back\\slash.md");
+		expect(err.message).not.toContain("back\\\\slash.md");
+		expect(extracted).toBe(0);
 	});
 
 	test("a mixed top-level archive refuses — one shared prefix or none", async () => {

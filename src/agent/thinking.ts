@@ -169,7 +169,7 @@ function oneMinToolsNoneRequired(modelId: string): boolean {
 	// "GPT-5.6" is the 5.6 family — the relay lists luna/terra/sol
 	// variants, and the tools rule covers them (docs → Tool and output
 	// capabilities).
-	return /^gpt-5\.6/.test(modelId) || modelId === "gpt-6-sol" || modelId === "gpt-6-luna";
+	return /^gpt-5\.6/.test(modelId) || /^gpt-6-(?:sol|luna)/.test(modelId);
 }
 
 function oneMinProfile(modelId: string): ReasoningProfile {
@@ -523,6 +523,6 @@ function zaiCodingEndpoint(baseUrl?: string): boolean {
 }
 
 function glmVersion(modelId: string): { major: number; minor: number } {
-	const m = /^glm-(\d+)\.(\d+)/.exec(modelId);
-	return { major: m ? Number(m[1]) : 0, minor: m ? Number(m[2]) : 0 };
+	const m = /^glm-(\d+)(?:\.(\d+))?/.exec(modelId);
+	return { major: m ? Number(m[1]) : 0, minor: Number(m?.[2] ?? 0) };
 }

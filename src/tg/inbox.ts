@@ -3,6 +3,7 @@ import { z } from "zod";
 import { parseAddress } from "../conversation-address.ts";
 import { log } from "../log.ts";
 import type { IncomingMedia } from "./media.ts";
+import { ensureNavigationSchema } from "./navigation.ts";
 
 const idSchema = z.number().int().safe();
 const mediaSchema = z
@@ -145,6 +146,7 @@ export function openTelegramInbox(db: Database): {
 	assertRouteable(updateIds: number[], laneKey: string): boolean;
 	commitBatch(updateIds: number[], conversationId: string, append: () => void): void;
 } {
+	ensureNavigationSchema(db);
 	db.run(`CREATE TABLE IF NOT EXISTS tg_inbox (
 		update_id INTEGER PRIMARY KEY,
 		chat_id INTEGER NOT NULL,

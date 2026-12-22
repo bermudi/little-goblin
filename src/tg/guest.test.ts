@@ -272,6 +272,14 @@ describe("openGuestStore", () => {
 		expect(store.seen(501)).toBe(true);
 	});
 
+	test("opening the store leaves tables it does not own alone", () => {
+		const { db } = openStore(tmpDb("goblin-guest-"));
+		db.run("CREATE TABLE guest_turns (id INTEGER PRIMARY KEY)");
+		db.run("INSERT INTO guest_turns (id) VALUES (1)");
+		openGuestStore(db);
+		expect(db.query("SELECT id FROM guest_turns").all()).toEqual([{ id: 1 }]);
+	});
+
 	test("a refusal claim survives closing and reopening the SQLite store", () => {
 		const path = tmpDb("goblin-refusals-");
 		const first = openStore(path);

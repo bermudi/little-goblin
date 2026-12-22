@@ -238,7 +238,7 @@ describe("memory net child probes", () => {
 			run,
 		);
 		requireCondition(
-			output.includes("registered at src/testkit/memory-net/each.fixture.ts:5"),
+			output.includes("registered at src/testkit/memory-net/each.fixture.ts:6"),
 			"missing each-row registration location",
 			run,
 		);

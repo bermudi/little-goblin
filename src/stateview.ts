@@ -237,7 +237,10 @@ function skillItem(dir: string, name: string): OperatorSkillItem {
 
 // Every file of one real (non-linked) skill dir, read as bytes through
 // the same containment wall as the viewer. null: no such skill dir.
-function readSkillTree(base: string, name: string): Map<string, SkillTreeFile> | null {
+function readSkillTree(
+	base: string,
+	name: string,
+): { files: Map<string, SkillTreeFile>; truncated: boolean } | null {
 	try {
 		if (!lstatSync(join(base, name)).isDirectory()) return null;
 	} catch (e) {
@@ -247,7 +250,7 @@ function readSkillTree(base: string, name: string): Map<string, SkillTreeFile> |
 	const skillDir = contained(base, name);
 	if (skillDir === null) return null;
 	const rels: string[] = [];
-	listFilesUnder(skillDir, "", 1, rels);
+	const truncated = listFilesUnder(skillDir, "", 1, rels);
 	const files = new Map<string, SkillTreeFile>();
 	for (const rel of rels) {
 		const full = contained(skillDir, rel);
@@ -259,7 +262,7 @@ function readSkillTree(base: string, name: string): Map<string, SkillTreeFile> |
 			if (!isErrno(e) || e.code !== "ENOENT") throw e;
 		}
 	}
-	return files;
+	return { files, truncated };
 }
 
 export function fileWithin(dirs: readonly string[], path: string): string | null {
@@ -286,6 +289,8 @@ function unreadableProposal(err: unknown, skillsDir: string, proposedDir: string
 
 const loggedUnreadable = new Map<string, string>();
 
+const TOO_BIG_TO_COMPARE = `This skill has more than ${MAX_SKILL_FILES} files or folders nested deeper than ${MAX_SKILL_DEPTH}, so it can't be compared in full.`;
+
 /** Parked proposals, each diffed against the installed skill of its name. */
 export function listProposedSkills(skillsDir: string, proposedDir: string): ProposedSkillItem[] {
 	let entries: Dirent[];
@@ -305,9 +310,14 @@ export function listProposedSkills(skillsDir: string, proposedDir: string): Prop
 			const proposed = readSkillTree(proposedDir, name);
 			// Vanished between the listing and the read — decided meanwhile.
 			if (proposed === null) continue;
+			const installed = readSkillTree(skillsDir, name);
+			if (proposed.truncated || installed?.truncated === true) {
+				items.push({ ...item, diff: null, unreadable: TOO_BIG_TO_COMPARE });
+				continue;
+			}
 			items.push({
 				...item,
-				diff: diffSkill(readSkillTree(skillsDir, name), proposed),
+				diff: diffSkill(installed?.files ?? null, proposed.files),
 				unreadable: null,
 			});
 		} catch (err) {

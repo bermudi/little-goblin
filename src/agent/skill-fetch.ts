@@ -357,13 +357,17 @@ export function readDescriptor(dir: string): CachedSkillDescriptor | null {
 		raw = JSON.parse(readFileSync(file, "utf8"));
 	} catch (err) {
 		if (isErrno(err) && err.code === "ENOENT") return null;
-		throw new Error(`skill descriptor unreadable at ${file}: ${stringify(err)}`, {
-			cause: err,
-		});
+		throw new SkillFetchError(
+			`skill descriptor unreadable at ${file}: ${stringify(err)}`,
+			"invalid",
+		);
 	}
 	const parsed = descriptorSchema.safeParse(raw);
 	if (!parsed.success) {
-		throw new Error(`skill descriptor invalid at ${file}: ${z.prettifyError(parsed.error)}`);
+		throw new SkillFetchError(
+			`skill descriptor invalid at ${file}: ${z.prettifyError(parsed.error)}`,
+			"invalid",
+		);
 	}
 	return parsed.data;
 }
@@ -755,12 +759,17 @@ function walkSubtree(root: string): Walked {
 	let bodyBytes = 0;
 	let fileCount = 0;
 	let dirBytes = 0;
+	let dirCount = 0;
 	const visit = (path: string): void => {
 		const stats = lstatSync(path);
 		if (stats.isSymbolicLink()) {
 			throw new SkillFetchError(`symlink inside fetched skill: ${basename(path)}`, "invalid");
 		}
 		if (stats.isDirectory()) {
+			dirCount++;
+			if (dirCount > DIRS_MAX) {
+				throw new SkillFetchError(`skill has over ${DIRS_MAX} directories`, "oversized");
+			}
 			for (const entry of readdirSync(path)) visit(join(path, entry));
 			return;
 		}

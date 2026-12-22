@@ -29,11 +29,32 @@ function snapshotLine(
 		throw new ProbeError("invalid-unavailable-status");
 	return { state: match[2] ?? "BROKEN", ageSeconds, names };
 }
+const MAX_PROFILES = 8;
+
 export async function snapshots(
 	profiles: Map<string, Set<string>>,
 	phase: HealthReport["phase"],
 	probe: ProbeContext = {},
+	authBlocked = false,
 ): Promise<HealthResult[]> {
+	if (authBlocked)
+		return [
+			result(
+				"keys.snapshots",
+				"caller-home",
+				"skip",
+				"Blocked by auth.metadata; which pass-keys profiles are referenced is unknown",
+			),
+		];
+	if (profiles.size > MAX_PROFILES)
+		return [
+			result(
+				"keys.snapshots",
+				"caller-home",
+				"skip",
+				`${profiles.size} referenced pass-keys profiles; the doctor checks at most ${MAX_PROFILES} — none were checked`,
+			),
+		];
 	if (!profiles.size)
 		return [
 			result(
@@ -45,7 +66,7 @@ export async function snapshots(
 		];
 	const findings = await Promise.all(
 		[...profiles]
-			.sort(([a], [b]) => a.localeCompare(b))
+			.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
 			.map(async ([profile, needed], index) => {
 				const start = performance.now(),
 					id = `keys.snapshot.${index + 1}`;

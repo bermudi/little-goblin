@@ -163,6 +163,15 @@ describe("exportBytes", () => {
 		expect(readFileSync(join(workspace, "subagents", "1", "shot.1.png"))[0]).toBe(4);
 	});
 
+	test("gives up with a plain error when every numbered name is taken", () => {
+		const { workspace } = ws();
+		mkdirSync(join(workspace, "out"));
+		mkdirSync(join(workspace, "out", "shot.png"));
+		for (let i = 1; i < 1000; i++) mkdirSync(join(workspace, "out", `shot.${i}.png`));
+		const out = exportBytes(workspace, "out", "shot.png", new Uint8Array([1]));
+		expect("error" in out && out.error).toContain("no free name for shot.png");
+	});
+
 	test("a traversal relDir is refused and writes nothing", () => {
 		const { workspace } = ws();
 		const out = exportBytes(workspace, "../escape", "x.bin", new Uint8Array([1]));

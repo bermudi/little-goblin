@@ -246,6 +246,21 @@ describe("gws mail reader", () => {
 		await expect(makeGwsReader(profile).profileHistoryId()).rejects.toThrow(/profile\.get returned an unexpected shape/);
 	});
 
+	test("an empty message or thread id is provider drift and fails loud", async () => {
+		const history: GwsRunner = async () => ({
+			code: 0,
+			stdout: JSON.stringify({ history: [{ id: "100", messagesAdded: [{ message: { id: "" } }] }], historyId: "200" }),
+			stderr: "",
+		});
+		const noThread: GwsRunner = async () => ({
+			code: 0,
+			stdout: JSON.stringify({ id: "m1", threadId: "" }),
+			stderr: "",
+		});
+		await expect(makeGwsReader(history).history("1")).rejects.toThrow(/poll\.history returned an unexpected shape/);
+		await expect(makeGwsReader(noThread).threadFor("m1")).rejects.toThrow(/unexpected shape/);
+	});
+
 	test("poll sorts records ascending and batches whole records at the cap", async () => {
 		const ids = Array.from({ length: 14 }, (_, i) => `m${i + 1}`);
 		const records = ids.map((id, i) => ({
@@ -504,6 +519,19 @@ describe("gws mail reader", () => {
 		await expect(makeGwsReader(run).history("1")).rejects.toThrow(
 			"poll.history failed — HTTP 401",
 		);
+	});
+
+	test("failure output that is not the API error envelope names itself and falls back to the exit code", async () => {
+		const warning = spyOn(log, "warn").mockImplementation(() => {});
+		try {
+			for (const stdout of ['{"error":"boom"}', '{"error":{"code":"  "}}', "<html>bad gateway</html>"]) {
+				const { run } = fakeGws({ fail: { code: 2, stdout, stderr: "boom" } });
+				await expect(makeGwsReader(run).history("1")).rejects.toThrow("poll.history failed — exit 2");
+			}
+			expect(warning.mock.calls.filter((c) => String(c[0]).startsWith("gws failure output"))).toHaveLength(3);
+		} finally {
+			warning.mockRestore();
+		}
 	});
 
 	test("a repeated history page token fails loud with the cursor unchanged", async () => {

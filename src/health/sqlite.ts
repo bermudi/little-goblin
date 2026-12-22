@@ -40,6 +40,12 @@ function expectedTables(config: Config | undefined): string[] {
 		"app_pending_input",
 		"context_windows",
 		"context_window_state",
+		"conversation_epoch_hwm",
+		"work_events",
+		"wake_deliveries",
+		"wake_events",
+		"skill_sources",
+		"cache_pruning_suspensions",
 	];
 	if (config?.telegram.enabled) boot.push("tg_inbox", "tg_inbox_archives", "guest_dedup");
 	if (config?.delegation !== undefined) boot.push("delegations");

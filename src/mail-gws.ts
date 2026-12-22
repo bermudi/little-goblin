@@ -10,7 +10,6 @@ import type { MailHistory, MailHit, MailPoller } from './mail.ts';
 import { log } from "./log.ts";
 import { boundedRun, spawnProc } from "./proc.ts";
 import { str } from "./agent/tools/web.ts";
-import { isObject } from "./narrow.ts";
 
 // One watcher tick fires once no matter how many matches — the batch
 // cap bounds the per-tick get fan-out, oldest first.
@@ -70,7 +69,7 @@ export interface GwsMailReader extends MailPoller {}
 
 const historyMessageSchema = z
 	.object({
-		message: z.object({ id: z.string(), threadId: z.string().optional() }).passthrough(),
+		message: z.object({ id: z.string().min(1), threadId: z.string().min(1).optional() }).passthrough(),
 	})
 	.passthrough();
 
@@ -94,7 +93,7 @@ const historyPageSchema = z
 const messagesListSchema = z
 	.object({
 		messages: z
-			.array(z.object({ id: z.string(), threadId: z.string().optional() }).passthrough())
+			.array(z.object({ id: z.string().min(1), threadId: z.string().min(1).optional() }).passthrough())
 			.optional(),
 		nextPageToken: z.string().optional(),
 		resultSizeEstimate: z.unknown().optional(),
@@ -103,8 +102,8 @@ const messagesListSchema = z
 
 const messageGetSchema = z
 	.object({
-		id: z.string(),
-		threadId: z.string(),
+		id: z.string().min(1),
+		threadId: z.string().min(1),
 		snippet: z.string().optional(),
 		payload: z
 			.object({
@@ -187,17 +186,30 @@ function gwsKind(code: string): BoundaryKind {
 	return "fatal";
 }
 
+const errorEnvelopeSchema = z.object({
+	error: z.object({
+		code: z.union([z.number(), z.string().trim().min(1)]),
+	}),
+});
+
 function apiCode(stdout: string): string {
+	if (stdout.trim() === "") return "";
+	let raw: unknown;
 	try {
-		const parsed: unknown = JSON.parse(stdout);
-		const code =
-			isObject(parsed) && isObject(parsed.error) ? parsed.error.code : undefined;
-		if (typeof code === "number") return String(code);
-		if (typeof code === "string" && code.trim() !== "") return code.trim();
-	} catch {
-		// Not the error envelope — no code to report.
+		raw = JSON.parse(stdout);
+	} catch (err) {
+		log.warn("gws failure output is not JSON — no API code", { boundary: "gws", error: String(err) });
+		return "";
 	}
-	return "";
+	const parsed = errorEnvelopeSchema.safeParse(raw);
+	if (!parsed.success) {
+		log.warn("gws failure output is not the API error envelope — no API code", {
+			boundary: "gws",
+			problem: z.prettifyError(parsed.error).slice(0, 200),
+		});
+		return "";
+	}
+	return String(parsed.data.error.code);
 }
 
 export function makeGwsReader(run: GwsRunner = defaultRunner): GwsMailReader {

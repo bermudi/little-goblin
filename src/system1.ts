@@ -36,9 +36,9 @@ const openRouterResponse = z.object({
 	answers: z.record(z.string(), z.unknown()),
 	usage: z
 		.object({
-			input_tokens: z.number().optional(),
-			output_tokens: z.number().optional(),
-			cost: z.number().optional(),
+			input_tokens: z.number().nonnegative().optional().catch(undefined),
+			output_tokens: z.number().nonnegative().optional().catch(undefined),
+			cost: z.number().nonnegative().optional().catch(undefined),
 		})
 		.optional(),
 });
@@ -58,6 +58,7 @@ export interface System1Decision {
 	/** Asked question id → yes-probability. */
 	answers: Record<string, number>;
 	inputTokens: number | null;
+	outputTokens?: number | null;
 	cost: number | null;
 }
 
@@ -87,6 +88,7 @@ const protocols: Record<System1Kind, DecisionProtocol> = {
 			return {
 				answers: Object.fromEntries(answers),
 				inputTokens: parsed.data.usage?.input_tokens ?? null,
+				outputTokens: parsed.data.usage?.output_tokens ?? null,
 				cost: parsed.data.usage?.cost ?? null,
 			};
 		},
@@ -238,6 +240,7 @@ export class System1Client {
 				fallback: model !== this.model,
 				answers: decision.answers,
 				inputTokens: decision.inputTokens,
+				outputTokens: decision.outputTokens ?? null,
 				cost: decision.cost,
 				ms: Math.round(performance.now() - started),
 			});

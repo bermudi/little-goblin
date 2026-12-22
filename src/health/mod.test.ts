@@ -27,6 +27,7 @@ import { openGuestStore } from "../tg/guest.ts";
 import { openTelegramInbox } from "../tg/inbox.ts";
 import { openPings } from "../tg/pings.ts";
 import { openCacheObservation } from "../cache-observation.ts";
+import { SkillSources } from "../skill-provenance.ts";
 import { openTurnJournal } from "../turn-journal.ts";
 import { checkAppAssets } from "./app-assets.ts";
 import { runHealth } from "./mod.ts";
@@ -555,6 +556,68 @@ describe("pass-keys status source contract (fixtures, not a live wallet)", () =>
 			expect(readFileSync(calls, "utf8")).toBe("status fixture\n");
 			expect(JSON.stringify(report)).not.toContain(secret);
 		});
+	test("snapshot ids follow plain code-unit order, not the machine's collation", async () => {
+		const f = fixture();
+		const profiles = ["a_b", "a0", "a-b"];
+		writeFileSync(
+			join(f.home, "goblin.json5"),
+			JSON.stringify({
+				...f.config,
+				providers: Object.fromEntries(
+					profiles.map((p, i) => [`p${i}`, { kind: "openrouter", auth: `auth-${i}` }]),
+				),
+				model: "p0/model",
+			}),
+		);
+		writeFileSync(
+			join(f.home, "auth.jsonl"),
+			[
+				JSON.stringify({ name: "telegram", value: secret }),
+				...profiles.map((p, i) =>
+					JSON.stringify({ name: `auth-${i}`, value: `!pass-keys get ${p} KEY` }),
+				),
+			].join("\n"),
+		);
+		f.script("pass-keys", `printf '%s: READY  age=1s  keys=1  names=KEY\\n' "$2"`);
+		const report = await runHealth(f.options);
+		expect(
+			[1, 2, 3].map((n) => finding(report, `keys.snapshot.${n}`).scope.split("profile:")[1]),
+		).toEqual(["a-b", "a0", "a_b"]);
+	});
+	test("more than 8 referenced profiles skip the snapshot check without failing auth", async () => {
+		const f = fixture();
+		const names = Array.from({ length: 9 }, (_, i) => `p${i}`);
+		writeFileSync(
+			join(f.home, "goblin.json5"),
+			JSON.stringify({
+				...f.config,
+				providers: Object.fromEntries(names.map((n) => [n, { kind: "openrouter", auth: `auth-${n}` }])),
+				model: "p0/model",
+			}),
+		);
+		writeFileSync(
+			join(f.home, "auth.jsonl"),
+			[
+				JSON.stringify({ name: "telegram", value: secret }),
+				...names.map((n) => JSON.stringify({ name: `auth-${n}`, value: `!pass-keys get ${n} KEY` })),
+			].join("\n"),
+		);
+		const calls = join(f.root, "argv");
+		f.script("pass-keys", `printf 'x\\n' > '${calls}'`);
+		const report = await runHealth(f.options);
+		expect(finding(report, "auth.metadata").status).toBe("pass");
+		expect(finding(report, "keys.snapshots").status).toBe("skip");
+		expect(finding(report, "keys.snapshots").detail).toContain("9 referenced pass-keys profiles");
+		expect(existsSync(calls)).toBe(false);
+	});
+	test("a failed auth check names itself as the reason snapshots were skipped", async () => {
+		const f = fixture();
+		writeFileSync(join(f.home, "auth.jsonl"), "{not json", { mode: 0o600 });
+		const report = await runHealth(f.options);
+		expect(finding(report, "auth.metadata").status).toBe("fail");
+		expect(finding(report, "keys.snapshots").status).toBe("skip");
+		expect(finding(report, "keys.snapshots").detail).toContain("Blocked by auth.metadata");
+	});
 	test("a required digit-leading vault key is inspected, not treated as an arbitrary command", async () => {
 		const f = fixture();
 		writeFileSync(
@@ -747,6 +810,7 @@ describe("delegation host, subsystem tables and configured sandbox", () => {
 		openTelegramInbox(store.db);
 		openGuestStore(store.db);
 		openTurnJournal(store.db);
+		new SkillSources(store.db);
 		return {
 			close() {
 				for (const extra of extras) extra.close();
@@ -772,6 +836,8 @@ describe("delegation host, subsystem tables and configured sandbox", () => {
 			"sandboxes",
 			"tg_inbox",
 			"guest_dedup",
+			"skill_sources",
+			"cache_pruning_suspensions",
 		])
 			expect(subsystems.detail).toContain(table);
 		// Wording is revision-scoped expectation drift, never a
@@ -806,6 +872,28 @@ describe("delegation host, subsystem tables and configured sandbox", () => {
 			complete.close();
 		}
 	});
+	test("a dropped wake or epoch table is named, not passed", async () => {
+		const f = fixture();
+		installLayout(f.home);
+		assets(f.checkout);
+		const path = join(f.home, "state/goblin.sqlite");
+		const boot = bootSchema(path);
+		const delegations = openDelegations(path);
+		boot.close();
+		delegations.close();
+		const db = new Database(path);
+		try {
+			db.run("DROP TABLE wake_events");
+			db.run("DROP TABLE conversation_epoch_hwm");
+		} finally {
+			db.close();
+		}
+		const report = await runHealth({ ...f.options, phase: "installed" });
+		const subsystems = finding(report, "sqlite.subsystems");
+		expect(subsystems.status).toBe("warn");
+		expect(subsystems.detail).toContain("wake_events");
+		expect(subsystems.detail).toContain("conversation_epoch_hwm");
+	});
 	test("telegram channel tables leave the expectation when the channel is disabled", async () => {
 		// tg_inbox/tg_inbox_archives/guest_dedup are created only by
 		// startBot, which runs only while telegram.enabled — a healthy
@@ -821,6 +909,7 @@ describe("delegation host, subsystem tables and configured sandbox", () => {
 			openCacheObservation(store.db);
 			openPings(store.db);
 			openTurnJournal(store.db);
+				new SkillSources(store.db);
 			return {
 				close() {
 					for (const extra of extras) extra.close();

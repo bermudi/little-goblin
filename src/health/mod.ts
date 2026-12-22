@@ -40,7 +40,7 @@ export async function runHealth(options: {
 	const [db, install, keys, mem, sbx, t3] = await Promise.all([
 		sqlite(home, options.phase, probe, config.config),
 		installation(checkout, options.phase, probe, config.config?.delegation !== undefined, home),
-		snapshots(auth.profiles, options.phase, probe),
+		snapshots(auth.profiles, options.phase, probe, auth.blocked),
 		memory(config.config, checkout, options.phase, probe),
 		sandbox(config.config, probe),
 		t3Health(config.config, home, options.phase, probe, options.t3Runner),

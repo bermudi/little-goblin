@@ -643,11 +643,25 @@ describe("descriptor integrity", () => {
 			await fetchSkill(DEMO_URL, { fetchImpl: tarballFetch(ball), cacheRoot: cache });
 			expect.unreachable();
 		} catch (err) {
-			// Strict readDescriptor throws with the path — not a typed
-			// fetch refusal, never a silent re-extract.
+			expect(err).toBeInstanceOf(SkillFetchError);
+			expect((err as SkillFetchError).status).toBe("invalid");
 			expect((err as Error).message).toContain("skill.json");
 		}
 		expect(readFileSync(descPath, "utf8")).toBe("{corrupt");
+	});
+
+	test("a cache hit over the directory cap is refused like a fresh fetch", async () => {
+		const cache = useCache();
+		const ball = await makeTarball({ "r-main/demo/SKILL.md": demoBody });
+		const first = await fetchSkill(DEMO_URL, { fetchImpl: tarballFetch(ball), cacheRoot: cache });
+		for (let i = 0; i <= DIRS_MAX; i++) mkdirSync(join(first.dir, `d${i}`));
+		try {
+			await fetchSkill(DEMO_URL, { fetchImpl: tarballFetch(ball), cacheRoot: cache });
+			expect.unreachable();
+		} catch (err) {
+			expect((err as SkillFetchError).status).toBe("oversized");
+			expect((err as SkillFetchError).message).toContain("directories");
+		}
 	});
 
 	test("a cache path that is a plain file is a broken cache, not an extract target", async () => {

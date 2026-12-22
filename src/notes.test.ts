@@ -1,8 +1,8 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { setLogFile } from "./log.ts";
+import { log, setLogFile } from "./log.ts";
 import { LITTLE_GOBLIN_NOTE_OWNER } from "./note-owner.ts";
 import { openStore, type ConversationStore } from "./conversation.ts";
 import {
@@ -70,6 +70,23 @@ describe("the write path", () => {
 		expect(notes.getVersion(n.id, version.rev)!.body.length).toBeGreaterThan(1_000_000);
 		expect(() => notes.restore(n.id, version.rev, small.rev)).toThrow(NoteInputError);
 		expect(notes.get(n.id)).toEqual(small);
+	});
+
+	test("restoring content the note already has does not log a restore", () => {
+		const { notes } = setup();
+		const n = notes.create({ title: "t", body: "same" });
+		notes.write(n.id, { body: "other" }, "agent");
+		notes.write(n.id, { body: "same" }, "agent");
+		const info = spyOn(log, "info");
+		try {
+			const current = notes.get(n.id)!;
+			expect(notes.restore(n.id, 1, current.rev).rev).toBe(current.rev);
+			const messages = info.mock.calls.map((c) => c[0]);
+			expect(messages).not.toContain("note restored");
+			expect(messages).toContain("note restore changed nothing");
+		} finally {
+			info.mockRestore();
+		}
 	});
 
 	test("agent/append/restore writes version every time", () => {
@@ -412,6 +429,19 @@ describe("search and scope", () => {
 });
 
 describe("flags, moves, and delete", () => {
+	test("repeating a flag or a move that already holds changes nothing", () => {
+		const { notes } = setup();
+		const n = notes.create({ title: "t", body: "x" });
+		const pinned = notes.setPinned(n.id, true);
+		expect(notes.setPinned(n.id, true)).toEqual(pinned);
+		expect(notes.setArchived(n.id, false)).toEqual(pinned);
+		notes.batch([notes.get(n.id)!], { action: "move", owner: { botId: null } });
+		const moved = notes.get(n.id)!;
+		notes.batch([moved], { action: "move", owner: { botId: null } });
+		expect(notes.get(n.id)).toEqual(moved);
+		expect(moved.stateRev).toBe(pinned.stateRev + 1);
+	});
+
 	test("pin/archive/move never bump rev or write versions — state_rev moves", () => {
 		const { notes } = setup();
 		const n = notes.create({ title: "t", body: "x" });

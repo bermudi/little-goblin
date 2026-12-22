@@ -37,8 +37,8 @@ export function isCachedSkillPath(path: string): boolean {
 }
 
 export const skillPartDataSchema = z.union([
-	z.object({ name: z.string().regex(SKILL_NAME_RE).max(NAME_MAX), inline: z.literal(true).optional() }),
-	z.object({
+	z.strictObject({ name: z.string().regex(SKILL_NAME_RE).max(NAME_MAX), inline: z.literal(true).optional() }),
+	z.strictObject({
 		url: z.string().url().startsWith("https://"),
 		path: z.string().min(1).refine(isCachedSkillPath),
 		inline: z.literal(true).optional(),

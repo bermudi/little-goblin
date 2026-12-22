@@ -138,6 +138,32 @@ describe("fetch tool — local", () => {
 		expect(produced).toBeLessThan(20);
 	}, 20_000);
 
+	test("a page oversized by content-length is cancelled, not left open", async () => {
+		let cancelled = false;
+		const stream = new ReadableStream<Uint8Array>({
+			cancel() {
+				cancelled = true;
+			},
+		});
+		const prev = globalThis.fetch;
+		globalThis.fetch = Object.assign(
+			async () =>
+				new Response(stream, {
+					headers: { "content-type": "text/plain", "content-length": String(50 * 1024 * 1024) },
+				}),
+			{ preconnect: prev.preconnect },
+		);
+		try {
+			const out = (await exec(fetchTool(depsWith(undefined)), {
+				url: "http://127.0.0.1:9/huge",
+			})) as { kind: string };
+			expect(out.kind).toBe("too-large");
+			expect(cancelled).toBe(true);
+		} finally {
+			globalThis.fetch = prev;
+		}
+	});
+
 	test("a server that negotiates text/markdown gets its body back unchanged", async () => {
 		const markdown =
 			"---\ntitle: Changelog\n---\n\n# Changelog\n\n- <b>raw</b> markup stays\n" +

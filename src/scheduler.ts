@@ -73,10 +73,6 @@ export function startScheduler(deps: SchedulerDeps, tickMs = TICK_MS): Scheduler
 				log.error("repeating reminders pending until next scan", err, {});
 			}
 		}
-		// The due query runs from a synchronous interval callback: a throw
-		// here (an I/O error on the programs file) would be an uncaught
-		// exception — exit(1), and the same throw again five seconds into
-		// the restart. An error line per tick is the loud, non-fatal shape.
 		let due: Program[];
 		try {
 			due = deps.programs.due(now);

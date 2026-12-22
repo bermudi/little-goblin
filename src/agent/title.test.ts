@@ -18,4 +18,14 @@ describe("sanitizeTitle", () => {
 		const long = `x`.repeat(200);
 		expect(sanitizeTitle(long)).toHaveLength(128);
 	});
+
+	test("never exceeds 128 UTF-16 units and never splits an emoji", () => {
+		const emoji = "😀".repeat(100);
+		const cut = sanitizeTitle(emoji) ?? "";
+		expect(cut.length).toBeLessThanOrEqual(128);
+		expect([...cut].every((c) => c === "😀")).toBe(true);
+		const odd = sanitizeTitle(`a${"😀".repeat(100)}`) ?? "";
+		expect(odd.length).toBeLessThanOrEqual(128);
+		expect([...odd].slice(1).every((c) => c === "😀")).toBe(true);
+	});
 });

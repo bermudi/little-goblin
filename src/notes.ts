@@ -628,6 +628,8 @@ export function openNotes(
 
 	function applyMove(id: string, owner: NoteOwner): void {
 		const botId = owner.botId;
+		const current = get(id);
+		if (current !== null && current.projectId === null && current.botId === botId) return;
 		db.run(
 			"UPDATE notes SET project_id = NULL, bot_id = ?, state_rev = state_rev + 1 WHERE id = ?",
 			[botId, id],
@@ -641,6 +643,9 @@ export function openNotes(
 		name: "pinned" | "archived",
 		on: boolean,
 	): void {
+		const current = get(id);
+		const already = column === "pinned_at" ? current?.pinnedAt : current?.archivedAt;
+		if (current !== null && (already !== null) === on) return;
 		db.run(`UPDATE notes SET ${column} = ?, state_rev = state_rev + 1 WHERE id = ?`, [
 			on ? now().toISOString() : null,
 			id,
@@ -792,13 +797,18 @@ export function openNotes(
 			return db.transaction(() => {
 				const version = qVersion.get(id, rev);
 				if (version === null) throw new NoteInputError(`note ${id} has no rev ${rev}`);
+				const before = mustGet(id);
 				const restored = applyWrite(
 					id,
 					{ title: version.title, body: version.body_md },
 					"restore",
 					{ expectedRev, what: `Restored revision ${rev}` },
 				);
-				log.info("note restored", { note: id, fromRev: rev, newRev: restored.rev });
+				if (restored.rev === before.rev) {
+					log.info("note restore changed nothing", { note: id, fromRev: rev, rev: restored.rev });
+				} else {
+					log.info("note restored", { note: id, fromRev: rev, newRev: restored.rev });
+				}
 				return restored;
 			})();
 		},

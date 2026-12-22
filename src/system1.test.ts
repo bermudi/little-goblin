@@ -164,7 +164,12 @@ describe("System1Client", () => {
 			state: "some state",
 			questions: { correction: question },
 		});
-		expect(out).toEqual({ answers: { correction: 0.91 }, inputTokens: 287, cost: 0.000012054 });
+		expect(out).toEqual({
+			answers: { correction: 0.91 },
+			inputTokens: 287,
+			outputTokens: 20,
+			cost: 0.000012054,
+		});
 	});
 
 	test("a missing answer is a protocol error", async () => {
@@ -175,12 +180,31 @@ describe("System1Client", () => {
 		expect((err as System1Error).kind).toBe("protocol");
 	});
 
+	test("a negative usage figure reads as unknown instead of flowing through", async () => {
+		const baseUrl = served(() =>
+			Response.json({ ...RECORDED, usage: { input_tokens: -5, output_tokens: 20, cost: -0.5 } }),
+		);
+		const client = new System1Client({ baseUrl, auth: async () => "key" });
+		const out = await client.decide("s", { correction: question });
+		expect(out).toEqual({
+			answers: { correction: 0.91 },
+			inputTokens: null,
+			outputTokens: 20,
+			cost: null,
+		});
+	});
+
 	test("usage may be absent — tokens and cost read null", async () => {
 		const { usage: _dropped, ...bare } = RECORDED;
 		const baseUrl = served(() => Response.json(bare));
 		const client = new System1Client({ baseUrl, auth: async () => "key" });
 		const out = await client.decide("s", { correction: question });
-		expect(out).toEqual({ answers: { correction: 0.91 }, inputTokens: null, cost: null });
+		expect(out).toEqual({
+			answers: { correction: 0.91 },
+			inputTokens: null,
+			outputTokens: null,
+			cost: null,
+		});
 	});
 
 	test("HTTP failures carry the status, auth failures their kind", async () => {

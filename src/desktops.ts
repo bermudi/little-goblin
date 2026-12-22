@@ -952,7 +952,14 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 					},
 				);
 				opts?.abortSignal?.throwIfAborted();
-				if (probe.timedOut || probe.exitCode !== 0) {
+				if (probe.timedOut) {
+					throw new DesktopError(
+						`could not check ${path} on desktop ${name} — it did not answer in time`,
+						undefined,
+						"transient",
+					);
+				}
+				if (probe.exitCode !== 0) {
 					throw new DesktopError(`${path} is not a regular file on desktop ${name}`);
 				}
 				const r = await podman.execBytes(ready.container, ["cat", "--", path], {

@@ -692,6 +692,14 @@ export interface MemoryStatus {
 	blockedDetail: BlockedRetention[];
 }
 
+export function parkedForgetNote(deleting: number, memoryOff: boolean): string {
+	if (deleting === 0) return "";
+	const rows = `${deleting} outbox row${deleting === 1 ? "" : "s"} awaiting forget confirmation`;
+	return memoryOff
+		? `${rows} — turn memory back on, then retry /forget delete <documentId>`
+		: `${rows} — retry /forget delete <documentId> (not /memory retry)`;
+}
+
 export function memoryStatus(options: {
 	enabled: boolean;
 	counts: MemoryQueueCounts;
@@ -702,10 +710,7 @@ export function memoryStatus(options: {
 }): MemoryStatus {
 	const pending = options.counts.pending + options.counts.submitted;
 	const deleting = options.deletingAll;
-	const forgetNote =
-		deleting > 0
-			? `${deleting} outbox row${deleting === 1 ? "" : "s"} awaiting forget confirmation — retry /forget delete <documentId> (not /memory retry)`
-			: "";
+	const forgetNote = parkedForgetNote(deleting, !options.enabled);
 	if (!options.enabled) {
 		return {
 			state: "disabled",

@@ -175,9 +175,23 @@ export function nextFire(cron: string, from: Date): Date {
 			cursor = lastRepeatedMinute(hint);
 			continue;
 		}
-		cursor = new Date(windowEnd - 1);
+		cursor = new Date(Math.max(windowEnd - 1, beforeNextClockChange(cursor)));
 	}
 	throw new Error(`no occurrence of cron "${cron}" found after ${from.toISOString()}`);
+}
+
+const DAY_MS = 24 * 60 * 60_000;
+
+function beforeNextClockChange(cursor: Date): number {
+	const offsetAt = (ms: number): number => new Date(ms).getTimezoneOffset();
+	const start = cursor.getTime() - DAY_MS;
+	const offset = offsetAt(start);
+	for (let day = 1; day <= 366; day++) {
+		if (offsetAt(start + day * DAY_MS) !== offset) {
+			return start + (day - 1) * DAY_MS - STEP_BACK_SCAN_MINUTES * 60_000;
+		}
+	}
+	return cursor.getTime();
 }
 
 const CLOCK_REPEAT_MINUTES = [15, 30, 45, 60, 90, 120];

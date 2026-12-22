@@ -285,6 +285,16 @@ describe("nextFire", () => {
 		});
 	});
 
+	test.each([
+		["0 3 * * 0", "2026-03-28T16:00:00Z", "2026-04-04T16:30:00.000Z"],
+		["0 3 5 4 *", "2025-04-06T00:00:00Z", "2026-04-04T16:30:00.000Z"],
+		["0 3 5 4 *", "2025-09-01T00:00:00Z", "2026-04-04T16:30:00.000Z"],
+	])("Lord Howe: %s from %s reaches the far clock-change day", (cron, from, next) => {
+		inZone("Australia/Lord_Howe", () => {
+			expect(nextFire(cron, new Date(from)).toISOString()).toBe(next);
+		});
+	});
+
 	test("rejects a garbage expression with cron-parser's message", () => {
 		expect(() => nextFire("not a cron", NOW)).toThrow("invalid cron");
 		expect(() => nextFire("61 * * * *", NOW)).toThrow("invalid cron");

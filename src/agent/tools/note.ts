@@ -151,9 +151,30 @@ function validateAction(schema: typeof actionSchema | typeof editHistorySchema) 
 	};
 }
 
-export const noteInputSchema = z.object(inputShape).superRefine(validateAction(actionSchema));
-const legacyNoteInputSchema = z.object(legacyInputShape)
-	.superRefine(validateAction(actionSchema));
+const MISPLACED_BODY_FIELDS = ["text", "content", "markdown"] as const;
+
+function refuseMisplacedBody<T extends z.ZodType>(schema: T) {
+	return z.preprocess((raw, ctx) => {
+		if (typeof raw !== "object" || raw === null || !("action" in raw) || raw.action !== "create") return raw;
+		for (const field of MISPLACED_BODY_FIELDS) {
+			if (field in raw && (raw as Record<string, unknown>)[field] !== undefined) {
+				ctx.addIssue({
+					code: "custom",
+					path: [field],
+					message: `create needs the note's text in body, not ${field}`,
+				});
+			}
+		}
+		return raw;
+	}, schema);
+}
+
+export const noteInputSchema = refuseMisplacedBody(
+	z.object(inputShape).superRefine(validateAction(actionSchema)),
+);
+const legacyNoteInputSchema = refuseMisplacedBody(
+	z.object(legacyInputShape).superRefine(validateAction(actionSchema)),
+);
 const historyInputShape = {
 	...inputShape,
 	action: z.enum([...legacyActions, "history", "diff"]),
@@ -161,14 +182,16 @@ const historyInputShape = {
 	what: editMessageShape.what.optional().describe("Required on edits. Summarize what changed"),
 	reason: editMessageShape.reason.optional().describe("Required on edits. Explain why"),
 };
-const noteHistoryInputSchema = z.object(historyInputShape).superRefine(validateAction(editHistorySchema));
-const legacyNoteHistoryInputSchema = z.object({
+const noteHistoryInputSchema = refuseMisplacedBody(
+	z.object(historyInputShape).superRefine(validateAction(editHistorySchema)),
+);
+const legacyNoteHistoryInputSchema = refuseMisplacedBody(z.object({
 	...legacyInputShape,
 	action: historyInputShape.action,
 	before: historyInputShape.before,
 	what: historyInputShape.what,
 	reason: historyInputShape.reason,
-}).superRefine(validateAction(editHistorySchema));
+}).superRefine(validateAction(editHistorySchema)));
 
 export const NOTE_HISTORY_DESCRIPTION = " For every edit, provide `what` changed and the `reason` for it. Use history with id to see authors and messages; use its before cursor for earlier edits. Use diff with id and rev to read changed text, paging with nextOffset.";
 

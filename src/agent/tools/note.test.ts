@@ -8,6 +8,7 @@ import { setLogFile } from "../../log.ts";
 import { noteFence, openNotes } from "../../notes.ts";
 import { openSources } from "../../sources.ts";
 import { seedLegacyProject, seedLegacyProjectNote } from "../../testkit/legacy-project.ts";
+import { zodInputJsonSchema } from "../../tool.ts";
 import { policyOf } from "../tool-policy.ts";
 import { noteInputSchema, noteTool, type NoteToolDeps } from "./note.ts";
 import { useHome } from "../../testkit.ts";
@@ -226,6 +227,16 @@ describe("note tool actions", () => {
 		expect(await exec(tool, { action: "create", title: "Wifi", body: "a", text: "b" })).toEqual({
 			error: expect.stringContaining("body, not text"),
 		});
+		for (const field of ["text", "content", "markdown"]) {
+			const sent = noteInputSchema.safeParse({ action: "create", title: "Wifi", body: "", [field]: "on the shelf" });
+			expect(sent.success).toBe(false);
+			expect(sent.success ? "" : sent.error.issues[0]?.message).toContain(`body, not ${field}`);
+		}
+		expect(noteInputSchema.safeParse({ action: "create", title: "Blank", body: "" }).success).toBe(true);
+		const declared = Object.keys((zodInputJsonSchema(noteInputSchema) as { properties: Record<string, unknown> }).properties);
+		expect(declared).not.toContain("content");
+		expect(declared).not.toContain("markdown");
+		expect(noteInputSchema.safeParse({ action: "append", id: "n1", text: "more" }).success).toBe(true);
 		expect(deps.notes.list({ limit: 5 })).toEqual([]);
 	});
 

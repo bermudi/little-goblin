@@ -130,6 +130,12 @@ export interface NoteRangeEdit {
 
 const PLACES_NAMED = 10;
 
+function placesOf(body: string, expected: string): number[] {
+	const places: number[] = [];
+	for (let at = body.indexOf(expected); at !== -1 && places.length <= PLACES_NAMED; at = body.indexOf(expected, at + 1)) places.push(at);
+	return places;
+}
+
 function placeEdit(body: string, { start, end, expected }: NoteRangeEdit): { start: number; end: number } | string {
 	if (start !== undefined) {
 		const stop = end ?? start + expected.length;
@@ -139,13 +145,17 @@ function placeEdit(body: string, { start, end, expected }: NoteRangeEdit): { sta
 				? `range ${start}..${stop} out of bounds (body is ${body.length} chars)`
 				: "expected is empty but the range is not — put the text you are replacing in expected";
 		}
+		if (start >= 0 && body.startsWith(expected, start)) return { start, end: start + expected.length };
+		const found = placesOf(body, expected);
+		if (found.length === 0) return "expected text is not in the note — re-read the note";
+		const more = found.length > PLACES_NAMED ? " and more" : "";
+		return `expected text is not at start ${start}; it is at ${found.slice(0, PLACES_NAMED).join(", ")}${more} — re-read the note, then give the right start or leave start out`;
 	}
 	if (expected === "") {
 		if (body === "") return { start: 0, end: 0 };
 		return "expected is empty — to add text, put the text next to it in expected and repeat it in text";
 	}
-	const places: number[] = [];
-	for (let at = body.indexOf(expected); at !== -1 && places.length <= PLACES_NAMED; at = body.indexOf(expected, at + 1)) places.push(at);
+	const places = placesOf(body, expected);
 	const [only] = places;
 	if (only === undefined) return "expected text is not in the note — re-read the note";
 	if (places.length === 1) return { start: only, end: only + expected.length };

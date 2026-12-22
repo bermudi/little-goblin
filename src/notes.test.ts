@@ -273,16 +273,28 @@ describe("replaceRanges", () => {
 		expect(notes.listVersions(n.id)).toHaveLength(0);
 	});
 
-	test("text that is in the note once needs no offset, and a wrong offset does no harm", () => {
+	test("text that is in the note once needs no offset, and a wrong offset is refused with where the text is", () => {
 		const { notes } = setup();
 		const n = notes.create({ title: "t", body: "- milk\n- eggs\n- bread\n" });
 		const edit = (edits: NoteRangeEdit[]) => notes.replaceRanges(n.id, edits).body;
 		expect(edit([{ expected: "- eggs\n", text: "" }])).toBe("- milk\n- bread\n");
 		expect(edit([{ expected: "- milk\n", text: "- milk\n- eggs\n" }, { expected: "bread", text: "rye bread" }]))
 			.toBe("- milk\n- eggs\n- rye bread\n");
-		expect(edit([{ start: 3, end: 99, expected: "- rye bread\n", text: "" }])).toBe("- milk\n- eggs\n");
+		expect(() => edit([{ start: 3, end: 99, expected: "- rye bread\n", text: "" }]))
+			.toThrow("edit 0: expected text is not at start 3; it is at 14 — re-read the note, then give the right start or leave start out");
+		expect(edit([{ start: 14, expected: "- rye bread\n", text: "" }])).toBe("- milk\n- eggs\n");
 		expect(edit([{ start: 0, end: 13, expected: "- milk\n- eggs\n", text: "" }])).toBe("");
 		expect(edit([{ expected: "", text: "- tea\n" }])).toBe("- tea\n");
+	});
+
+	test("a start that no longer points at the text never lands on another copy", () => {
+		const { notes } = setup();
+		const n = notes.create({ title: "t", body: "foo target\nnoise\nfoo other" });
+		notes.replaceRanges(n.id, [{ expected: "foo target\n", text: "" }]);
+		for (const stale of [{ start: 0, expected: "foo", text: "X" }, { start: 0, end: 3, expected: "foo", text: "X" }]) {
+			expect(() => notes.replaceRanges(n.id, [stale])).toThrow("expected text is not at start 0; it is at 6");
+		}
+		expect(notes.get(n.id)?.body).toBe("noise\nfoo other");
 	});
 
 	test("repeated text names its places, and start picks one", () => {

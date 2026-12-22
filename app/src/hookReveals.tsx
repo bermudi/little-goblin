@@ -29,6 +29,12 @@ export function revealHookUrl(reveal: HookReveal): void {
 	publish([...kept, { ...reveal, key: ++issued }]);
 }
 
+export function retireHookReveals(programId: number): void {
+	if (reveals.some((old) => old.programId === programId)) {
+		publish(reveals.filter((old) => old.programId !== programId));
+	}
+}
+
 export function HookUrlReveals() {
 	const shown = useSyncExternalStore(subscribe, snapshot, snapshot);
 	const pending = shown.length > 0;

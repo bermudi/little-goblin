@@ -502,10 +502,10 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		await click(item === undefined ? null : (item as unknown as Element));
 		expect(container.querySelector('[role="dialog"]')).not.toBeNull();
 		await act(async () => {
-			win.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }) as unknown as Event);
+			(win as unknown as EventTarget).dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }) as unknown as Event);
 		});
 		expect(container.querySelector('[role="dialog"]')).toBeNull();
-		expect(win.document.activeElement === (add as unknown as Element)).toBe(true);
+		expect((win.document.activeElement as unknown) === (add as unknown)).toBe(true);
 	});
 
 	const chatNotes: NotesTarget = { kind: "chat", conversationId: "app/c1", rolling: false };

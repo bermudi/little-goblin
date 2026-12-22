@@ -1396,10 +1396,10 @@ describe("browser back/forward and the unsaved settings editor", () => {
 		await settle();
 		expect(container.querySelector('[role="dialog"]')).not.toBeNull();
 		await act(async () => {
-			win.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }) as unknown as Event);
+			(win as unknown as EventTarget).dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }) as unknown as Event);
 		});
 		expect(container.querySelector('[role="dialog"]')).toBeNull();
-		expect(win.document.activeElement === (tools as unknown as Element)).toBe(true);
+		expect((win.document.activeElement as unknown) === (tools as unknown)).toBe(true);
 	});
 
 	test("subagents stay out of the chat list and their header links back to the parent", async () => {

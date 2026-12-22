@@ -169,7 +169,7 @@ describe("note tool actions", () => {
 			created: true,
 			note: { rev: 1 },
 		});
-		const reasonOnly = await exec(tool, { action: "create", title: "Reason only", reason: "Keep this reference" }) as { note: { id: string } };
+		const reasonOnly = await exec(tool, { action: "create", title: "Reason only", body: "", reason: "Keep this reference" }) as { note: { id: string } };
 		expect(await exec(tool, { action: "history", id: reasonOnly.note.id })).toMatchObject({
 			edits: [{ what: null, reason: "Keep this reference" }],
 		});
@@ -217,7 +217,13 @@ describe("note tool actions", () => {
 
 	test("create with its content in the wrong field refuses instead of making an empty note", async () => {
 		const { tool, deps } = setup();
-		expect(await exec(tool, { action: "create", title: "Wifi", text: "on the shelf" })).toEqual({
+		for (const field of ["text", "content", "markdown"]) {
+			const sent = noteInputSchema.safeParse({ action: "create", title: "Wifi", [field]: "on the shelf" });
+			expect(sent.success ? await exec(tool, sent.data) : { error: sent.error.issues[0]?.message }).toEqual({
+				error: expect.stringContaining("create needs the note's text in body"),
+			});
+		}
+		expect(await exec(tool, { action: "create", title: "Wifi", body: "a", text: "b" })).toEqual({
 			error: expect.stringContaining("body, not text"),
 		});
 		expect(deps.notes.list({ limit: 5 })).toEqual([]);
@@ -229,7 +235,7 @@ describe("note tool actions", () => {
 		seedLegacyProjectNote(store.db, { projectId: project.id, title: "project note" });
 		deps.notes.create({ title: "loose note" });
 		const legacy = noteTool({ ...deps, legacyDeclaration: true });
-		const created = (await exec(legacy, { action: "create", title: "a", where: "here" })) as {
+		const created = (await exec(legacy, { action: "create", title: "a", body: "", where: "here" })) as {
 			note: { id: string };
 		};
 		expect(deps.notes.get(created.note.id)?.projectId).toBeNull();

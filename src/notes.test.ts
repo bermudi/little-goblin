@@ -161,6 +161,9 @@ describe("the write path", () => {
 		["A paragraph.", "- rice", "A paragraph.\n\n- rice"],
 		["-5 degrees", "-6 degrees", "-5 degrees\n\n-6 degrees"],
 		["", "- rice", "- rice"],
+		["- rice\r\n", "\r\n- olive oil\r\n", "- rice\r\n- olive oil\r\n"],
+		["- rice\r\n\r\n", "- olive oil", "- rice\r\n- olive oil"],
+		["One.\r\nTwo.", "Three.", "One.\r\nTwo.\r\n\r\nThree."],
 	])("append to %j joins lists without a blank line and keeps paragraphs apart", (body, text, expected) => {
 		const { notes } = setup();
 		const n = notes.create({ title: "Shopping", body });

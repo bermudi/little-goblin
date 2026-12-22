@@ -4,7 +4,7 @@
 // the model read it — plus the call lineage. Read-only; media bytes were
 // stubbed at capture and render as counts, never images.
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { getContext, getWindow } from "./api.ts";
 import { Markdown } from "./markdown.tsx";
 import { bytes, describe, LoadFailed, ts } from "./opsShared.tsx";
@@ -438,12 +438,14 @@ export function WindowView({
 	title,
 	onBack,
 	followMs = FOLLOW_MS,
+	now = Date.now(),
 }: {
 	token: string | null;
 	conversationId: string;
 	title: string | null;
 	onBack: () => void;
 	followMs?: number;
+	now?: number;
 }) {
 	const [view, setView] = useState<AppWindowView | null>(null);
 	const [err, setErr] = useState<string | null>(null);
@@ -457,7 +459,8 @@ export function WindowView({
 	const seq = useRef(0);
 	const opened = useRef(false);
 	const pending = useRef(0);
-	const [okAt, setOkAt] = useState(() => Date.now());
+	const [okAt, setOkAt] = useState(now);
+	const [okSeq, setOkSeq] = useState(0);
 	const [, setTick] = useState(0);
 	const running = useTurnRunning(conversationId);
 	const visible = useSyncExternalStore(subscribeVisible, pageVisible, () => true);
@@ -471,7 +474,7 @@ export function WindowView({
 			};
 			const ok = () => {
 				setErr(null);
-				setOkAt(Date.now());
+				setOkSeq((n) => n + 1);
 			};
 			if (part === undefined) {
 				setErr(null);
@@ -532,6 +535,10 @@ export function WindowView({
 	);
 	const load = useCallback(() => read(), [read]);
 	useEffect(load, [load]);
+	const rememberOk = useEffectEvent(() => setOkAt(now));
+	useEffect(() => {
+		if (okSeq > 0) rememberOk();
+	}, [okSeq]);
 
 	const follow = useCallback(() => {
 		if (pending.current === 0) read("trajectory");
@@ -619,7 +626,7 @@ export function WindowView({
 			{err !== null && <LoadFailed what="the context window" reason={err} onRetry={load} />}
 			{failing && (
 				<p className="win-cap" role="status">
-					This picture is {ageOf(Date.now() - okAt)} old.
+					This picture is {ageOf(now - okAt)} old.
 				</p>
 			)}
 			{running && visible && !failing && (

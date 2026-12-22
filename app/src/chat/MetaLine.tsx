@@ -142,6 +142,11 @@ function isReplyPart(v: unknown): v is NonNullable<UnlandedTurnMetadata["unlande
 	return isObject(v) && typeof v.type === "string";
 }
 
+export function isBotReport(m: UIMessage): boolean {
+	const md = (m as { metadata?: unknown }).metadata;
+	return isObject(md) && md.botReport === true;
+}
+
 export function unlandedMeta(m: UIMessage): {
 	kind: Unlanded["kind"];
 	failure?: string;

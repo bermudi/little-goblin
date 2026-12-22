@@ -676,6 +676,7 @@ describe("runtime action requests", () => {
 					reader: () => reader,
 					conversationId,
 					requestDraft: async () => ({ error: "unused" }),
+					withdrawDraft: async () => ({ error: "unused" }),
 					addWatch: async () => {
 						mailboxWatches++;
 						return { id: 1, mailbox: reader.address, state: "active" };

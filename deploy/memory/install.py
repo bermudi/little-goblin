@@ -635,8 +635,8 @@ def secret_lookup(command: str) -> str:
     """An auth record's `!` command becomes the secret's lookup verbatim,
     under two fixes. Units run with PATH missing ~/.local/bin (pass-keys
     lives there), so prepend it via $HOME — never a literal operator home.
-    And the shell driver returns stdout byte-exact, so defend against a
-    trailing newline breaking the credential."""
+    And the shell driver returns stdout byte-exact, so strip newlines (a
+    credential is one line) rather than let one break it."""
     return f"env PATH=$HOME/.local/bin:$PATH {command} | tr -d '\\n'"
 
 

@@ -270,6 +270,11 @@ def auth_command_for(goblin_home: Path, auth_name: str) -> str:
         raise ValueError(
             f"auth record '{auth_name}' invokes pass-cli directly — it "
             "would run as the owner session; route it through pass-keys")
+    if "," in command:
+        raise ValueError(
+            f"auth record '{auth_name}' has a comma in its command — podman "
+            "splits --driver-opts on commas, so the lookup would be cut "
+            "short; move the command into a script and call that")
     return command
 
 

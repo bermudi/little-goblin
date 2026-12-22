@@ -256,6 +256,13 @@ class AuthCommandTest(unittest.TestCase):
             auth_command_for(self.home, "key")
         self.assertNotIn("synthetic-literal", str(raised.exception))
 
+    def test_comma_in_command_refused(self) -> None:
+        self.write_auth("!pass-keys get goblin-dev a,b")
+        with self.assertRaises(ValueError) as raised:
+            auth_command_for(self.home, "key")
+        self.assertIn("comma", str(raised.exception))
+        self.assertNotIn("a,b", str(raised.exception))
+
     def test_pass_cli_record_refused(self) -> None:
         self.write_auth("!pass-cli get goblin-dev x")
         with self.assertRaises(ValueError):

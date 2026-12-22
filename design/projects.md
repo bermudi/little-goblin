@@ -211,8 +211,8 @@ from a third party.
   The replacement turn reports what changed since the last surviving
   notice. Retrying an unchanged input replays its recorded notice.
   The body and diff remain available through the note tool.
-- **What the operator mentions is saved** (2026-12-21, #1200; needs the
-  operator's yes at merge). A to-do, an errand or an idea goes into a note
+- **What the operator mentions is saved** (operator,
+  2026-12-22, #1200). A to-do, an errand or an idea goes into a note
   (Shopping, To-do, Ideas) at once, without a question, and is ticked off
   there. A passing thought is not a task, and a timed reminder needs no list
   too. The prompt carries this rule, not a skill, because the failure was a

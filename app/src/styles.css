@@ -5287,6 +5287,12 @@ button.pathchip:hover svg {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
+
+.approval-card .op-item-title {
+	overflow: visible;
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
 .op-item-body {
 	font-size: 12.5px;
 	line-height: 1.45;

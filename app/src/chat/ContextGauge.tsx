@@ -43,8 +43,9 @@ const SEGMENT_LABELS: Record<string, string> = {
 export function contextLabel(ctx: AppContextView | null): string {
 	if (ctx === null) return "…";
 	if (ctx.input === null) return ctx.turns === 0 ? "no turns yet" : "ctx ?";
-	if (ctx.limit === null) return `${contextCount(ctx.input)} tok`;
-	return `${contextCount(ctx.input)}/${contextCount(ctx.limit)} · ${ctx.pct === null ? "?" : `${ctx.pct}%`}`;
+	const guess = ctx.estimated ? "~" : "";
+	if (ctx.limit === null) return `${guess}${contextCount(ctx.input)} tok`;
+	return `${guess}${contextCount(ctx.input)}/${contextCount(ctx.limit)} · ${ctx.pct === null ? "?" : `${guess}${ctx.pct}%`}`;
 }
 
 export function ContextGauge({
@@ -199,6 +200,7 @@ export function ContextGauge({
 					modelLimit: limit === null ? null : ctx.modelLimit,
 					input: viewInput,
 					pct: viewPct,
+					estimated: ctx.estimated && !(busy && live?.input != null),
 				};
 	// While a turn streams: a metered step's figures when they land,
 	// the settled read standing in until then, and only when no read
@@ -292,7 +294,7 @@ export function ContextGauge({
 						<span className="mono">
 							{shown.input === null || shown.limit === null
 								? "—"
-								: `${contextCount(shown.input)}/${contextCount(shown.limit)}`}
+								: `${shown.estimated ? "~" : ""}${contextCount(shown.input)}/${contextCount(shown.limit)}`}
 						</span>
 					</div>
 					{oldFigures && (
@@ -307,11 +309,17 @@ export function ContextGauge({
 						{shown.limit === null
 							? shown.input === null
 								? "—"
-								: `${contextCount(shown.input)} tok`
+								: `${shown.estimated ? "~" : ""}${contextCount(shown.input)} tok`
 							: shown.pct === null
 								? "?"
-								: `${shown.pct}%`}
+								: `${shown.estimated ? "~" : ""}${shown.pct}%`}
 					</div>
+					{shown.estimated && (
+						<p className="empty">
+							An estimate: the history changed since the last reply, so the next reply will
+							report the exact size.
+						</p>
+					)}
 					<div
 						className={shown.pct === null ? "ctx-bar bare" : hot ? "ctx-bar hot" : "ctx-bar"}
 						aria-hidden="true"
@@ -350,7 +358,9 @@ export function ContextGauge({
 						<div>
 							<dt>Input</dt>
 							<dd className="mono">
-								{shown.input === null ? "—" : `${contextCount(shown.input)} tok`}
+								{shown.input === null
+									? "—"
+									: `${shown.estimated ? "~" : ""}${contextCount(shown.input)} tok`}
 							</dd>
 						</div>
 						{shown.modelLimit !== null && shown.modelLimit !== shown.limit && (
@@ -406,7 +416,10 @@ export function ContextGauge({
 										);
 										// The pointer is durable — the transcript marks it
 										// on the re-read (a noop changes nothing).
-										if (outcome.compacted) onCompacted?.();
+										if (outcome.compacted) {
+											onCompacted?.();
+											read();
+										}
 									})
 									.catch((err: unknown) => {
 										if (n === identity.current)

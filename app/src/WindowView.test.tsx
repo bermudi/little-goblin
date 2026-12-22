@@ -161,6 +161,7 @@ describe("WindowView", () => {
 		output: 210,
 		cacheRead: 2900,
 		cacheWrite: null,
+		estimated: false,
 		cacheHitRate: 2900 / 3100,
 		avgCacheHitRate: null,
 		limit: 10000,

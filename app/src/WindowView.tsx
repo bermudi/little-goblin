@@ -300,7 +300,7 @@ function nextTurnNote(ctx: AppContextView | null, stale: boolean, ctxErr: string
 	if (ctx.input >= ctx.limit) {
 		return `At or above the ${num(ctx.limit)}-token limit: the turn that just ended compacts the history before the next one.${model}`;
 	}
-	return `A finished turn at ${num(ctx.limit)} tokens compacts the history. ${num(ctx.limit - ctx.input)} tokens of room remain before that.${model}`;
+	return `A finished turn at ${num(ctx.limit)} tokens compacts the history. ${ctx.estimated ? "About " : ""}${num(ctx.limit - ctx.input)} tokens of room remain before that.${model}`;
 }
 
 function WindowSummary({

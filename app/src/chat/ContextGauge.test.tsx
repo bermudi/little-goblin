@@ -15,6 +15,7 @@ const view = (patch: Partial<AppContextView>): AppContextView => ({
 	output: null,
 	cacheRead: null,
 	cacheWrite: null,
+	estimated: false,
 	cacheHitRate: null,
 	avgCacheHitRate: null,
 	limit: null,
@@ -43,6 +44,12 @@ describe("context gauge labels", () => {
 		expect(contextLabel(view({ input: 104321, limit: 1000000, pct: 10.4, turns: 3 }))).toBe(
 			"104.3k/1M · 10.4%",
 		);
+	});
+
+	test("an estimated size wears a tilde", () => {
+		expect(
+			contextLabel(view({ input: 9400, limit: 100000, pct: 9.4, turns: 3, estimated: true })),
+		).toBe("~9.4k/100k · ~9.4%");
 	});
 
 	test("an unlisted model still shows the input count", () => {
@@ -140,8 +147,10 @@ describe("ContextGauge", () => {
 	});
 
 	test("Compact now posts through the conversation's lane and reports the fold", async () => {
-		const ctxA = view({ input: 5000, limit: 10000, pct: 50, turns: 3 });
+		const ctxBefore = view({ input: 5000, limit: 10000, pct: 50, turns: 3 });
+		const ctxAfter = view({ input: 1200, limit: 10000, pct: 12, turns: 3, estimated: true });
 		const hit = { compacted: null as string | null };
+		let ctxA = ctxBefore;
 		globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
 			const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
 			if (url === "/api/app/conversations/aaa/context")
@@ -153,6 +162,7 @@ describe("ContextGauge", () => {
 				);
 			if (url === "/api/app/conversations/aaa/compact" && init?.method === "POST") {
 				hit.compacted = url;
+				ctxA = ctxAfter;
 				return Promise.resolve(
 					new Response(
 						JSON.stringify({
@@ -185,9 +195,7 @@ describe("ContextGauge", () => {
 		expect(container.querySelector(".ctx-outcome")?.textContent).toBe(
 			"folded 7 messages (~4k tok) — kept the last 3",
 		);
-		// The numbers are the last turn's usage — a fold moves the next
-		// turn, not this readout.
-		expect(container.querySelector(".ctx-btn")?.textContent).toBe("5k/10k · 50%");
+		expect(container.querySelector(".ctx-btn")?.textContent).toBe("~1.2k/10k · ~12%");
 	});
 
 	test("the popover itemizes the window — strip drops the tool subset, rows keep it", async () => {

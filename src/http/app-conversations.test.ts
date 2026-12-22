@@ -2077,6 +2077,103 @@ test("context prefers the final step's input and itemizes the window", async () 
 	}
 });
 
+const metered = (lastInput: number) => ({
+	model: "zai/m",
+	finishReason: "stop",
+	durationMs: 5,
+	forcedCompletion: null,
+	usage: { input: lastInput, output: 10, cacheRead: 0, cacheWrite: null, lastInput, lastCacheRead: 0 },
+});
+
+test("context after a compaction reads as an estimate of the folded window", async () => {
+	const { http, call, store } = setup();
+	_primeModelsDevForTest({ zai: { models: { m: { limit: { context: 116_384 } } } } });
+	try {
+		await call("/api/app/conversations", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ id: "ctx-fold" }),
+		});
+		const [userSeq] = store.append("app/ctx-fold", [
+			{ id: "u1", role: "user", parts: [{ type: "text", text: "hello" }] },
+		]);
+		const [replySeq] = store.append(
+			"app/ctx-fold",
+			[
+				{
+					id: "a1",
+					role: "assistant",
+					parts: [{ type: "text", text: "done" }],
+					metadata: metered(40_000),
+				},
+			],
+			{ anchorSeq: userSeq ?? null },
+		);
+		const settled = (await (await call("/api/app/conversations/ctx-fold/context")).json()) as {
+			input: number | null;
+			estimated: boolean;
+		};
+		expect(settled).toMatchObject({ input: 40_000, estimated: false });
+		store.setCompaction("app/ctx-fold", {
+			boundarySeq: replySeq ?? 0,
+			summary: "x".repeat(4_000),
+			tokensBefore: 30_000,
+			model: "zai/m",
+			createdAt: new Date().toISOString(),
+			tailEvents: 0,
+		});
+		const folded = (await (await call("/api/app/conversations/ctx-fold/context")).json()) as {
+			input: number | null;
+			pct: number | null;
+			estimated: boolean;
+		};
+		expect(folded.estimated).toBe(true);
+		expect(folded.input).toBeGreaterThan(9_000);
+		expect(folded.input).toBeLessThan(12_000);
+		expect(folded.pct).toBe(Math.round((folded.input! / 100_000) * 1000) / 10);
+	} finally {
+		_resetModelsDevForTest();
+		http.stop();
+	}
+});
+
+test("context after a cut-off turn counts what that turn added", async () => {
+	const { http, call, store } = setup();
+	_primeModelsDevForTest({ zai: { models: { m: { limit: { context: 116_384 } } } } });
+	try {
+		await call("/api/app/conversations", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ id: "ctx-cut" }),
+		});
+		const [u1] = store.append("app/ctx-cut", [
+			{ id: "u1", role: "user", parts: [{ type: "text", text: "first" }] },
+		]);
+		store.append(
+			"app/ctx-cut",
+			[{ id: "a1", role: "assistant", parts: [{ type: "text", text: "ok" }], metadata: metered(10_000) }],
+			{ anchorSeq: u1 ?? null },
+		);
+		const [u2] = store.append("app/ctx-cut", [
+			{ id: "u2", role: "user", parts: [{ type: "text", text: "second" }] },
+		]);
+		store.append(
+			"app/ctx-cut",
+			[{ id: "a2", role: "assistant", parts: [{ type: "text", text: "y".repeat(40_000) }] }],
+			{ anchorSeq: u2 ?? null },
+		);
+		const body = (await (await call("/api/app/conversations/ctx-cut/context")).json()) as {
+			input: number | null;
+			estimated: boolean;
+		};
+		expect(body.estimated).toBe(true);
+		expect(body.input).toBeGreaterThan(19_000);
+	} finally {
+		_resetModelsDevForTest();
+		http.stop();
+	}
+});
+
 test("the context window view serves the captured prompt and the call lineage", async () => {
 	const { http, call } = setup();
 	_primeModelsDevForTest({ zai: { models: { m: { limit: { context: 116_384 } } } } });

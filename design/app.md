@@ -30,6 +30,10 @@ rather than flashing an empty state while the next call is in progress.
 A failed read says it failed, with the server's reason, and offers a
 retry; kept figures are marked as possibly out of date (#236). Only a
 successful read with no usage is blamed on the provider.
+After a compaction, or a turn cut off before it reported, the last measure
+no longer matches what the next request sends. The read then sizes the
+change from stored history, and the gauge shows `~` and says "An
+estimate" until the next reply reports the exact size (#194).
 The denominator is goblin's compaction limit, not the model's window
 (2026-11-21): a 1.1M model compacts at 272k, so 100% means "the next
 fold" ([triggers](compaction.md#triggers)). The model's per-step context

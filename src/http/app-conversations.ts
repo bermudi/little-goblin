@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Message } from "../message.ts";
+import { estimateMessageTokens, estimateTokens } from "../agent/compaction.ts";
 import { lastInputTokensOf } from "../conversation-read.ts";
 import { z } from "zod";
 import { contextLimitCached } from "../agent/models-dev.ts";
@@ -83,6 +84,35 @@ const convPatchBody = z
 		message: "nothing to write",
 		},
 	);
+
+function windowGrowthSince(
+	detail: ReturnType<ConversationStore["historyDetail"]>,
+	meteredAt: number,
+	compaction: ReturnType<ConversationStore["getCompaction"]>,
+): number | null {
+	const metered = detail[meteredAt];
+	if (metered === undefined) return null;
+	const key = (e: { seq: number; anchorSeq: number | null }) => e.anchorSeq ?? e.seq;
+	const meteredKey = key(metered);
+	const folded = compaction !== null && meteredKey <= compaction.boundarySeq;
+	const cutOff = detail
+		.slice(meteredAt + 1)
+		.some((e) => e.message.role === "assistant" && contextUsageOf(e.message) === null);
+	if (!folded && !cutOff) return null;
+	const boundary = folded ? compaction.boundarySeq : -1;
+	let growth = 0;
+	for (const e of detail.slice(meteredAt)) {
+		if (key(e) > boundary) growth += estimateMessageTokens(e.message);
+	}
+	if (folded) {
+		const outside = detail
+			.slice(meteredAt)
+			.filter((e) => key(e) <= boundary)
+			.reduce((n, e) => n + estimateMessageTokens(e.message), 0);
+		growth += estimateTokens(compaction.summary) - (compaction.tokensBefore - outside);
+	}
+	return growth;
+}
 
 function contextUsageOf(m: Message): {
 	input: number | null;
@@ -669,11 +699,15 @@ export async function handleConversationsRoute(
 		}
 		const model = row.model ?? deps.configRef.current.model;
 		const found: NonNullable<ReturnType<typeof contextUsageOf>>[] = [];
-		for (const m of store.history(convId.id)) {
-			if (m.role !== "assistant") continue;
-			const u = contextUsageOf(m);
-			if (u !== null) found.push(u);
-		}
+		const detail = store.historyDetail(convId.id);
+		let lastMeteredAt = -1;
+		detail.forEach((e, i) => {
+			if (e.message.role !== "assistant") return;
+			const u = contextUsageOf(e.message);
+			if (u === null) return;
+			found.push(u);
+			lastMeteredAt = i;
+		});
 		const last = found.at(-1) ?? null;
 		const rates: number[] = [];
 		for (const u of found) {
@@ -705,7 +739,10 @@ export async function handleConversationsRoute(
 			modelLimit !== null && modelLimit > 0 ? modelLimit : null,
 			uncapped,
 		);
-		const input = last?.lastInput ?? null;
+		const metered = last?.lastInput ?? null;
+		const grown = metered === null ? null : windowGrowthSince(detail, lastMeteredAt, store.getCompaction(convId.id));
+		const input = metered === null || grown === null ? metered : Math.max(0, metered + grown);
+		const estimated = grown !== null;
 		const cacheRead = last?.lastCacheRead ?? null;
 		const body: AppContextView = {
 			model,
@@ -713,13 +750,14 @@ export async function handleConversationsRoute(
 			output: last?.output ?? null,
 			cacheRead,
 			cacheWrite: last?.cacheWrite ?? null,
-			cacheHitRate: input !== null && input > 0 && cacheRead !== null ? cacheRead / input : null,
+			estimated,
+			cacheHitRate: !estimated && input !== null && input > 0 && cacheRead !== null ? cacheRead / input : null,
 			avgCacheHitRate: rates.length > 0 ? rates.reduce((a, b) => a + b, 0) / rates.length : null,
 			limit,
 			modelLimit,
 			pct: input !== null ? Math.round((input / limit) * 1000) / 10 : null,
 			turns: found.length,
-			segments: segmentsOf(last?.promptChars ?? null, input),
+			segments: segmentsOf(last?.promptChars ?? null, metered),
 			...(last?.quota !== null && last?.quota !== undefined
 				? { quota: last.quota }
 				: {}),

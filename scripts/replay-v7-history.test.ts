@@ -101,4 +101,13 @@ describe("replay-v7-history refuses a running service before copying", () => {
 		expect(stdout).toContain("0 conversations, 0 messages, 0 failures");
 		expect(readdirSync(join(dir, "tmp"))).toEqual([]);
 	});
+
+	test("a store that cannot be opened still leaves no copy behind", async () => {
+		const dir = fixture(`printf 'inactive\\n'; exit 3`);
+		mkdirSync(join(dir, "home", "state"), { recursive: true });
+		writeFileSync(join(dir, "home", "state", "goblin.sqlite"), "not a database ".repeat(100));
+		const { code } = await run(dir);
+		expect(code).not.toBe(0);
+		expect(readdirSync(join(dir, "tmp"))).toEqual([]);
+	});
 });

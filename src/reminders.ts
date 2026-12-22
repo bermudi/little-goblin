@@ -2,7 +2,9 @@ import type { Database } from "bun:sqlite";
 import { z } from "zod";
 import { makeAppRollDestination } from "./conversation-app-rolling.ts";
 import { log } from "./log.ts";
-import { latestFireAtOrBefore, nextFire } from "./programs.ts";
+import { nextFire } from "./programs.ts";
+import { latestInRhythm, nextInRhythm } from "./reminder-rhythm.ts";
+import type { Rhythm } from "./reminder-rhythm.ts";
 import { reserveSiblingRowId } from "./sqlite.ts";
 import type { Watches } from "./watches.ts";
 
@@ -19,6 +21,9 @@ export interface Reminder {
 	cron: string;
 	text: string;
 	until: string | null;
+	everyDays: number | null;
+	everyWeeks: number | null;
+	anchor: string;
 	nextFire: string;
 	state: ReminderState;
 	createdAt: string;
@@ -31,6 +36,9 @@ const rowSchema = z.object({
 	cron: z.string(),
 	text: z.string(),
 	until: z.string().nullable(),
+	every_days: z.number().int().positive().nullable(),
+	every_weeks: z.number().int().positive().nullable(),
+	anchor: z.string(),
 	next_fire: z.string(),
 	state: z.enum(["active", "ended", "cancelled"]),
 	created_at: z.string(),
@@ -45,6 +53,9 @@ function parseRow(row: unknown): Reminder {
 		cron: r.cron,
 		text: r.text,
 		until: r.until,
+		everyDays: r.every_days,
+		everyWeeks: r.every_weeks,
+		anchor: r.anchor,
 		nextFire: r.next_fire,
 		state: r.state,
 		createdAt: r.created_at,
@@ -66,7 +77,15 @@ export interface FiredReminder {
 }
 
 export interface Reminders {
-	add(input: { conversationId: string; cron: string; text: string; from?: string | null; until: string | null }): Reminder;
+	add(input: {
+		conversationId: string;
+		cron: string;
+		text: string;
+		from?: string | null;
+		until: string | null;
+		everyDays?: number | null;
+		everyWeeks?: number | null;
+	}): Reminder;
 	get(id: number): Reminder | null;
 	active(): Reminder[];
 	forConversation(conversationId: string): Reminder[];
@@ -134,16 +153,24 @@ export function makeReminders(db: Database, watches: Pick<Watches, "forConversat
 	function add(input: Parameters<Reminders["add"]>[0]): Reminder {
 		const at = now();
 		const { first } = checkSchedule(input.cron, input.until, at, input.from ?? null);
+		const rhythm: Rhythm = {
+			everyDays: input.everyDays ?? null,
+			everyWeeks: input.everyWeeks ?? null,
+			anchor: first.toISOString(),
+		};
+		if (nextInRhythm(input.cron, rhythm, first) === null) {
+			throw new ReminderRefusal("That schedule and that number of days or weeks never meet again. Change one of them.");
+		}
 		return db.transaction(() => {
 			const used = watches.forConversation(input.conversationId).length + inChat(input.conversationId).length;
 			if (used >= MAX_ACTIVE_PER_CHAT) {
 				throw new ReminderRefusal(`This chat already has ${MAX_ACTIVE_PER_CHAT} reminders and watches. Cancel one first.`);
 			}
 			const id = reserveSiblingRowId(db, "watches");
-			const row = db.query<unknown, [number, string, string, string, string | null, string, string]>(
-				`INSERT INTO repeating_reminders (id, conversation_id, cron, text, until, next_fire, state, created_at)
-				 VALUES (?, ?, ?, ?, ?, ?, 'active', ?) RETURNING *`,
-			).get(id, input.conversationId, input.cron, input.text, input.until, first.toISOString(), at.toISOString());
+			const row = db.query<unknown, [number, string, string, string, string | null, number | null, number | null, string, string, string]>(
+				`INSERT INTO repeating_reminders (id, conversation_id, cron, text, until, every_days, every_weeks, anchor, next_fire, state, created_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?) RETURNING *`,
+			).get(id, input.conversationId, input.cron, input.text, input.until, rhythm.everyDays, rhythm.everyWeeks, rhythm.anchor, rhythm.anchor, at.toISOString());
 			const reminder = parseRow(row);
 			log.info("repeating reminder added", { reminder: id, conversation: input.conversationId, nextFire: reminder.nextFire });
 			return reminder;
@@ -178,9 +205,9 @@ export function makeReminders(db: Database, watches: Pick<Watches, "forConversat
 				log.info("repeating reminder ended — past its end time", { reminder: current.id });
 				return null;
 			}
-			const scheduled = latestFireAtOrBefore(current.cron, firstDue, through);
-			const upcoming = nextFire(current.cron, at);
-			const finished = end !== null && upcoming.getTime() > end;
+			const scheduled = latestInRhythm(current.cron, current, firstDue, through);
+			const upcoming = nextInRhythm(current.cron, current, at);
+			const finished = upcoming === null || (end !== null && upcoming.getTime() > end);
 			const target = makeAppRollDestination(db)(current.conversationId);
 			if (!delivery.exists(target)) {
 				db.query("UPDATE repeating_reminders SET state='cancelled', cancelled_at=? WHERE id=?").run(at.toISOString(), current.id);

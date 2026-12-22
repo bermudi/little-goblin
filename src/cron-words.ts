@@ -4,6 +4,12 @@
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function joined(items: readonly (string | null)[]): string {
+	return items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1) ?? ""}`;
+}
+
 const num = /^\d+$/;
 
 function clock(minute: string, hour: string): string | null {
@@ -23,6 +29,8 @@ function dayName(d: string): string | null {
 function days(dow: string): string | null {
 	if (dow === "1-5") return "Weekdays";
 	if (dow === "0,6" || dow === "6,0" || dow === "6,7") return "Weekends";
+	const span = /^([1-6])-([2-7])$/.exec(dow);
+	if (span && Number(span[1]) < Number(span[2])) return `${dayName(span[1] ?? "") ?? ""} to ${dayName(span[2] ?? "") ?? ""}`;
 	const parts = dow.split(",").map(dayName);
 	const names = parts.filter((p): p is string => p !== null);
 	if (names.length !== parts.length) return null;
@@ -36,7 +44,14 @@ export function cronWords(cron: string): string | null {
 	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- length check above guarantees five fields
 	const [min, hour, dom, mon, dow] = f as [string, string, string, string, string];
 
-	if (mon !== "*") return null;
+	if (mon !== "*") {
+		const at = clock(min, hour);
+		const month = num.test(mon) ? MONTHS[Number(mon) - 1] : undefined;
+		if (at === null || month === undefined || dow !== "*") return null;
+		const span = /^(\d+)-(\d+)$/.exec(dom);
+		if (span) return `${month} ${span[1]} to ${span[2]}, ${at}`;
+		return num.test(dom) ? `Every year on ${month} ${Number(dom)}, ${at}` : null;
+	}
 
 	const every = /^\*\/(\d+)$/;
 	if (hour === "*" && dom === "*" && dow === "*") {
@@ -52,8 +67,9 @@ export function cronWords(cron: string): string | null {
 		if (n) return `Every ${n[1]} hours`;
 	}
 
-	const at = clock(min, hour);
-	if (at === null) return null;
+	const times = hour.split(",").map((h) => clock(min, h));
+	if (times.length > 4 || times.includes(null)) return null;
+	const at = joined(times);
 
 	if (dom === "*" && dow === "*") return `Daily ${at}`;
 	if (dom === "*") {
@@ -65,6 +81,10 @@ export function cronWords(cron: string): string | null {
 	if (dow === "*" && num.test(dom) && Number(dom) >= 1 && Number(dom) <= 31) {
 		return `Monthly on day ${dom}, ${at}`;
 	}
+	if (dow === "*" && dom === "L") return `Monthly on the last day, ${at}`;
+	if (dow === "*" && /^\d+(,\d+){1,3}$/.test(dom)) return `Monthly on days ${joined(dom.split(","))}, ${at}`;
+	const withLast = /^(\d+),L$/.exec(dom);
+	if (dow === "*" && withLast) return `Monthly on day ${withLast[1]} and the last day, ${at}`;
 	return null;
 }
 

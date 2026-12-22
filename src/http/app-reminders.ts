@@ -11,7 +11,7 @@ export function remindersBody(deps: ReminderDeps): AppRemindersResponse | null {
 	if (source === undefined) return null;
 	const once: AppReminderItem[] = source.watches.active().flatMap((watch) =>
 		watch.target.kind === "time"
-			? [{ id: watch.id, kind: "once" as const, text: watch.reason, at: watch.target.at, cron: null, until: null }]
+			? [{ id: watch.id, kind: "once" as const, text: watch.reason, at: watch.target.at, cron: null, until: null, everyDays: null, everyWeeks: null }]
 			: [],
 	);
 	const repeating: AppReminderItem[] = source.repeating.active().map((reminder) => ({
@@ -21,6 +21,8 @@ export function remindersBody(deps: ReminderDeps): AppRemindersResponse | null {
 		at: reminder.nextFire,
 		cron: reminder.cron,
 		until: reminder.until,
+		everyDays: reminder.everyDays,
+		everyWeeks: reminder.everyWeeks,
 	}));
 	const reminders = [...once, ...repeating].sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.id - b.id);
 	return { reminders, serverTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone };

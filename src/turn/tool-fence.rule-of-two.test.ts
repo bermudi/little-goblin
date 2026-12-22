@@ -597,6 +597,7 @@ test("a marked chat can stage a mail approval card", async () => {
 						staged++;
 						return { queued: 1, status: "awaiting operator approval" };
 					},
+					withdrawDraft: async () => ({ error: "unused" }),
 				}),
 			},
 			convId: "c",

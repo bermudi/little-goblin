@@ -23,11 +23,12 @@ function approvalMessage(kind: ApprovalPartKind, id: number): Message {
 	};
 }
 
-export function noticeMessage(text: string): Message {
+export function noticeMessage(text: string, metadata?: Message["metadata"]): Message {
 	return {
 		id: randomUUID(),
 		role: "system",
 		parts: [{ type: "text", text }],
+		...(metadata === undefined ? {} : { metadata }),
 	};
 }
 

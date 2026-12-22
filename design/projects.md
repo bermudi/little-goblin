@@ -84,6 +84,12 @@ before an agent edit, `expected`-guarded range edits, live refresh of an open
 editor, FTS, stable ids for attach and pin — where generic `write`/`edit` on
 files would bypass all of it.
 
+**A range edit finds its own place (2026-12-21).** The model gives the exact
+text to change and what to put there. Offsets were required before, and models
+count badly: clearing a three-line list took nine calls. Text that occurs more
+than once is refused with its places, and `start` picks one. An insert repeats
+the line next to it, because an empty `expected` cannot show a wrong place.
+
 **Markdown is the only format** (operator ruling): `body_md` is the truth
 and exactly what the model reads; the rich editor is limited to what GFM
 expresses, so no tri-format sync can drift. Embedded uploads (images/files

@@ -1492,7 +1492,7 @@ describe("app deep links (Notes)", () => {
 					`/app/b/${crypto.randomUUID()}`,
 					`/app/n/${crypto.randomUUID()}`,
 				];
-				for (const path of [...pagePaths, ...idPaths]) {
+				for (const path of [...pagePaths, ...idPaths, ...idPaths.map((path) => `${path}/`)]) {
 					const res = await get(path);
 					expect(res.status, path).toBe(200);
 					expect(res.headers.get("content-type")).toContain("text/html");
@@ -1504,7 +1504,6 @@ describe("app deep links (Notes)", () => {
 					"/app/nope",
 					"/app/attention/x",
 					"/app/c/valid/extra",
-					"/app/c/valid/window/",
 					"/app/p/valid/window",
 					"/app/p/valid",
 					"/app/projects",

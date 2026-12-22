@@ -149,6 +149,11 @@ export interface MailApproval {
 		input: MailDraftInput,
 		address: MailDraftAddress,
 	): Promise<{ queued: number; status: string } | { error: string }>;
+	withdrawDraft(
+		id: number,
+		route: "gmail" | "mailbox",
+		address: MailDraftAddress,
+	): Promise<{ cancelled: number; status: string } | { error: string }>;
 	decide(
 		id: number,
 		action: MailAction,
@@ -202,6 +207,23 @@ function replaceRefusalText(id: number, refusal: ReplaceRefusal): string {
 	}
 }
 
+function withdrawRefusalText(id: number, refusal: ReplaceRefusal): string {
+	switch (refusal) {
+		case "missing":
+		case "other-chat":
+			return `draft #${id} does not belong to this chat — nothing was changed`;
+		case "other-sender":
+			return `draft #${id} was made with the other mail tool — cancel it there`;
+		case "sending":
+			return `draft #${id} is being sent or its send outcome is unknown — it was not cancelled; tell the operator`;
+		case "sent":
+			return `draft #${id} was already sent and cannot be recalled`;
+		case "cancelled":
+		case "expired":
+			return `draft #${id} is already ${refusal} — it was never sent`;
+	}
+}
+
 export function startMailApproval(deps: MailApprovalDeps, tickMs = SWEEP_TICK_MS): MailApproval {
 	const inFlight = new Map<number, Promise<void>>();
 	const forms = new Map<number, PendingMailForm>();
@@ -209,6 +231,23 @@ export function startMailApproval(deps: MailApprovalDeps, tickMs = SWEEP_TICK_MS
 
 	const laneFor = (row: OutboxEntry): MailApprovalLane =>
 		telegramAddressOf(row.target) === null ? deps.lanes.app : deps.lanes.telegram;
+
+	const reachableFrom = (address: MailDraftAddress) => {
+		const here = "target" in address ? address.target : telegramTarget(address.chatId, address.threadId);
+		return (target: string): boolean => target === here || deps.appRollDestination?.(target) === here;
+	};
+
+	const withdrawDraft: MailApproval["withdrawDraft"] = async (id, route, address) => {
+		const result = deps.outbox.withdraw(id, route, reachableFrom(address), clock());
+		if ("refused" in result) return { error: withdrawRefusalText(id, result.refused) };
+		forms.delete(id);
+		try {
+			await laneFor(result.withdrawn).settle(result.withdrawn, `🚫 Draft #${id} cancelled — never sent.`);
+		} catch (err) {
+			log.warn("withdrawn mail draft stamp failed", err, { outbox: id });
+		}
+		return { cancelled: id, status: `draft #${id} is cancelled and was never sent` };
+	};
 
 	const requestDraft = async (
 		input: MailDraftInput,
@@ -231,13 +270,7 @@ export function startMailApproval(deps: MailApprovalDeps, tickMs = SWEEP_TICK_MS
 		if (replaces === undefined) {
 			row = deps.outbox.queue(queued);
 		} else {
-			const here = "target" in address ? address.target : telegramTarget(address.chatId, address.threadId);
-			const result = deps.outbox.replace(
-				replaces,
-				queued,
-				(target) => target === here || deps.appRollDestination?.(target) === here,
-				clock(),
-			);
+			const result = deps.outbox.replace(replaces, queued, reachableFrom(address), clock());
 			if ("refused" in result) return { error: replaceRefusalText(replaces, result.refused) };
 			({ row, replaced } = result);
 			forms.delete(replaces);
@@ -266,7 +299,7 @@ export function startMailApproval(deps: MailApprovalDeps, tickMs = SWEEP_TICK_MS
 			await settleReplaced(replacedText);
 			return {
 				queued: row.id,
-				status: `awaiting operator approval — the draft is in ${presented.surface}${replacedStatus}`,
+				status: `awaiting operator approval — draft #${row.id} is in ${presented.surface}${replacedStatus}`,
 			};
 		}
 		if (presented.kind === "uncertain") {
@@ -461,6 +494,7 @@ export function startMailApproval(deps: MailApprovalDeps, tickMs = SWEEP_TICK_MS
 
 	return {
 		requestDraft,
+		withdrawDraft,
 		decide,
 		pending: () => deps.outbox.pending(),
 		sweep,

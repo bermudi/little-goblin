@@ -260,6 +260,31 @@ describe("nextFire", () => {
 		});
 	});
 
+	describe("clocks go back", () => {
+		test.each([
+			["America/New_York", "30 1 * * *", "2026-11-01T06:05:00Z", "2026-11-02T06:30:00.000Z"],
+			["America/New_York", "* 1 * * *", "2026-11-01T06:05:00Z", "2026-11-02T06:00:00.000Z"],
+			["Europe/Berlin", "30 2 * * *", "2026-10-25T01:05:00Z", "2026-10-26T01:30:00.000Z"],
+			["Pacific/Chatham", "0 3 * * *", "2026-04-04T14:05:00Z", "2026-04-05T14:15:00.000Z"],
+			["Australia/Lord_Howe", "45 1 * * *", "2026-04-04T15:05:00Z", "2026-04-05T15:15:00.000Z"],
+		])("%s: %s run late inside the repeated hour waits for the next day", (zone, cron, late, next) => {
+			inZone(zone, () => {
+				expect(nextFire(cron, new Date(late)).toISOString()).toBe(next);
+			});
+		});
+
+		test("Lord Howe: a two-minute job runs through the repeated half hour", () => {
+			inZone("Australia/Lord_Howe", () => {
+				let at = new Date("2026-04-04T14:30:00Z");
+				while (at.getTime() < Date.parse("2026-04-04T16:00:00Z")) {
+					const next = nextFire("*/2 * * * *", at);
+					expect(next.getTime() - at.getTime()).toBe(120_000);
+					at = next;
+				}
+			});
+		});
+	});
+
 	test("rejects a garbage expression with cron-parser's message", () => {
 		expect(() => nextFire("not a cron", NOW)).toThrow("invalid cron");
 		expect(() => nextFire("61 * * * *", NOW)).toThrow("invalid cron");

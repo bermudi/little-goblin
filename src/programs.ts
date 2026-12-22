@@ -153,6 +153,7 @@ export function nextFire(cron: string, from: Date): Date {
 	let cursor = from;
 	for (let window = 0; window < MAX_SCAN_WINDOWS; window++) {
 		const expression = parseCron(cron, cursor);
+		const skipsRepeat = expression.fields.hour.values.length < 24;
 		let hint: Date | null = null;
 		try {
 			const next = expression.next().toDate();
@@ -167,9 +168,13 @@ export function nextFire(cron: string, from: Date): Date {
 		);
 		const scanner = parseCron(cron, cursor);
 		for (let at = firstMinute; at < windowEnd; at += 60_000) {
-			if (scanner.includesDate(new Date(at)) && !isRepeatedWallClock(at)) return new Date(at);
+			if (scanner.includesDate(new Date(at)) && !(skipsRepeat && isRepeatedWallClock(at))) return new Date(at);
 		}
-		if (hint !== null) return hint;
+		if (hint !== null) {
+			if (!skipsRepeat || !isRepeatedWallClock(hint.getTime())) return hint;
+			cursor = lastRepeatedMinute(hint);
+			continue;
+		}
 		cursor = new Date(windowEnd - 1);
 	}
 	throw new Error(`no occurrence of cron "${cron}" found after ${from.toISOString()}`);
@@ -181,6 +186,12 @@ function isRepeatedWallClock(ms: number): boolean {
 	const eastMinutes = (at: number): number => -new Date(at).getTimezoneOffset();
 	const here = eastMinutes(ms);
 	return CLOCK_REPEAT_MINUTES.some((span) => eastMinutes(ms - span * 60_000) - here === span);
+}
+
+function lastRepeatedMinute(from: Date): Date {
+	let ms = from.getTime();
+	while (isRepeatedWallClock(ms + 60_000)) ms += 60_000;
+	return new Date(ms);
 }
 
 // The latest occurrence at or before `through`, walked forward from

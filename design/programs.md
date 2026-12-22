@@ -111,8 +111,10 @@ Rulings:
   next occurrence is always later than the time it is computed from:
   where the cron library steps back (the autumn change in a 45-minute
   zone), the first matching minute after that time stands. When the
-  clocks go back, a job at a fixed time runs once, and an hourly or
-  minute job runs in both real hours: "every hour" means every real hour. `null`
+  clocks go back, a job at a fixed time runs once, even when its first run
+  was late, and an hourly or minute job runs in both real hours: "every
+  hour" means every real hour. Where the change is 30 minutes, "every hour"
+  still means the full hour on the clock, so one gap is 90 minutes. `null`
   (the default) means unlimited lateness: fire once on wake. Missed
   occurrences coalesce — at most one fire per scan, advancing past
   every missed instance to the next future occurrence. Beyond grace:

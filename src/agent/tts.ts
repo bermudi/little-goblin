@@ -379,9 +379,8 @@ function withoutStatusTail(text: string): string {
 }
 
 // Symbols read aloud instead of seen: pipes between table cells, rules,
-// entities, snake_case underscores all become speech-shaped text. The
-// result must be idempotent — tg callers pre-strip, then the speaker
-// boundary strips again.
+// entities, snake_case underscores all become speech-shaped text. Run
+// it once per text: tags are stripped before entities are decoded.
 function stripMarkdown(text: string): string {
 	return (
 		text

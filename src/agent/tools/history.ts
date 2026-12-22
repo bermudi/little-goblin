@@ -114,8 +114,92 @@ function dayStart(day: string, plusDays = 0): Date {
 	return new Date(y, m - 1, d + plusDays);
 }
 
-export function dayLines(said: readonly HistoryHit[]): string {
-	const budget = Math.min(EXCERPT_MAX, Math.max(EXCERPT_MIN, Math.floor(DAYS_CHARS / Math.max(1, said.length))));
+export interface DayChatPlan {
+	conversationId: string;
+	title: string | null;
+	total: number;
+	shown: number;
+	newestSeq: number;
+	oldestShownSeq: number | null;
+	oldestShownAt: string | null;
+}
+
+export interface DayPlan {
+	shown: HistoryHit[];
+	chats: DayChatPlan[];
+	total: number;
+}
+
+export function planDays(said: readonly HistoryHit[], limit = DAYS_MESSAGES): DayPlan {
+	const order: string[] = [];
+	const groups = new Map<string, HistoryHit[]>();
+	for (const hit of said) {
+		let group = groups.get(hit.conversationId);
+		if (group === undefined) {
+			group = [];
+			groups.set(hit.conversationId, group);
+			order.push(hit.conversationId);
+		}
+		group.push(hit);
+	}
+	const counts = order.map((id) => groups.get(id)?.length ?? 0);
+	const remaining = Math.min(Math.max(0, limit), said.length);
+	let low = 0;
+	let high = remaining;
+	while (low < high) {
+		const mid = Math.ceil((low + high) / 2);
+		let sum = 0;
+		for (const count of counts) sum += Math.min(count, mid);
+		if (sum <= remaining) low = mid;
+		else high = mid - 1;
+	}
+	const level = low;
+	const allocation = new Map<string, number>();
+	let used = 0;
+	for (const [i, id] of order.entries()) {
+		const base = Math.min(counts[i] ?? 0, level);
+		allocation.set(id, base);
+		used += base;
+	}
+	let extra = remaining - used;
+	for (const [i, id] of order.entries()) {
+		if (extra <= 0) break;
+		if ((counts[i] ?? 0) <= level) continue;
+		allocation.set(id, (allocation.get(id) ?? 0) + 1);
+		extra--;
+	}
+	const taken = new Map<string, number>();
+	const shown: HistoryHit[] = [];
+	for (const hit of said) {
+		const count = taken.get(hit.conversationId) ?? 0;
+		if (count >= (allocation.get(hit.conversationId) ?? 0)) continue;
+		taken.set(hit.conversationId, count + 1);
+		shown.push(hit);
+	}
+	const chats: DayChatPlan[] = [];
+	for (const id of order) {
+		const group = groups.get(id);
+		const newest = group?.[0];
+		if (group === undefined || newest === undefined) continue;
+		const shownCount = allocation.get(id) ?? 0;
+		const oldest = shownCount > 0 ? group[shownCount - 1] : undefined;
+		chats.push({
+			conversationId: id,
+			title: newest.title,
+			total: group.length,
+			shown: shownCount,
+			newestSeq: newest.seq,
+			oldestShownSeq: oldest?.seq ?? null,
+			oldestShownAt: oldest?.createdAt ?? null,
+		});
+	}
+	return { shown, chats, total: said.length };
+}
+
+export function dayLines(said: readonly HistoryHit[], extraChars = 0): string {
+	const budget = extraChars === 0
+		? Math.min(EXCERPT_MAX, Math.max(EXCERPT_MIN, Math.floor(DAYS_CHARS / Math.max(1, said.length))))
+		: Math.min(EXCERPT_MAX, Math.max(0, Math.floor((DAYS_CHARS - extraChars) / Math.max(1, said.length))));
 	const lines: string[] = [];
 	let day = "";
 	let chat = "";
@@ -253,19 +337,35 @@ export const historySearchTool = (deps: HistorySearchDeps) =>
 						viewedBy: deps.conversationId,
 						...(botId === null ? {} : { botId }),
 					});
-					const shown = said.slice(0, DAYS_MESSAGES);
+					const plan = planDays(said);
+					const shown = plan.shown;
 					log.info("history days", { from: input.from, to, messages: said.length, shown: shown.length });
 					noteHits(shown);
 					const here = "Messages you can still see in this chat are not listed.";
 					if (shown.length === 0) {
 						return `The operator said nothing in other chats from ${input.from} to ${to}. ${here}`;
 					}
-					const oldest = formatArrival(new Date(shown.at(-1)?.createdAt ?? to)).slice(0, 10);
-					const rest = oldest === to ? `search by words with action="search"` : `ask again with to="${oldest}"`;
-					const cut = said.length > shown.length
-						? `Only the newest ${shown.length} of ${said.length} messages fit. For the earlier ones, ${rest}.\n\n`
+					const cutChats = plan.chats.filter((chat) => chat.shown < chat.total);
+					const cutLines = cutChats.map((chat) => {
+						const title = chat.title ?? "(untitled)";
+						if (chat.shown === 0) {
+							const messages = chat.total === 1 ? "message" : "messages";
+							return `  ${title} (${chat.conversationId}) · ${chat.total} ${messages}, newest seq ${chat.newestSeq} — read with action="context" at seq ${chat.newestSeq}, or ask again with a shorter range.`;
+						}
+						const unshown = chat.total - chat.shown;
+						const messages = unshown === 1 ? "message" : "messages";
+						const day = formatArrival(new Date(chat.oldestShownAt ?? to)).slice(0, 10);
+						const rest = day === to
+							? `search by words with action="search"`
+							: `ask again with a shorter range (to="${day}")`;
+						return `  ${title} (${chat.conversationId}) · ${unshown} earlier ${messages} not shown — read them with action="context" at seq ${chat.oldestShownSeq ?? chat.newestSeq}, or ${rest}.`;
+					});
+					const cutHeader = cutChats.length > 0
+						? `Only ${shown.length} of ${plan.total} messages fit — each chat gets a fair share, newest messages first. The rest are under "Not shown" below.\n\n`
 						: "";
-					return `${cut}What the operator said from ${input.from} to ${to}, oldest first. ${here}\n\n${dayLines(shown)}\n\nRead the replies with action="context", the conversation id and a seq.`;
+					const notShown = cutLines.length > 0 ? `\n\nNot shown:\n${cutLines.join("\n")}` : "";
+					const lines = dayLines(shown, cutHeader.length + notShown.length);
+					return `${cutHeader}What the operator said from ${input.from} to ${to}, oldest first. ${here}\n\n${lines}${notShown}\n\nRead the replies with action="context", the conversation id and a seq.`;
 				}
 				case "context": {
 					if (botId !== null && !own && deps.botIdFor(input.conversation) !== botId) {

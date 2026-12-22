@@ -4,7 +4,8 @@ import type { Message } from "../../message.ts";
 import { appAddress } from "../../conversation-address.ts";
 import { openStore, type ConversationStore } from "../../conversation.ts";
 import { z } from "zod";
-import { excerpt, historyInputSchema, historySearchTool } from "./history.ts";
+import { excerpt, historyInputSchema, historySearchTool, planDays } from "./history.ts";
+import type { HistoryHit } from "../../conversation-history.ts";
 import { tmpDb } from "../../testkit.ts";
 import { fenceUntrusted } from "./web.ts";
 import { openSources } from "../../sources.ts";
@@ -33,6 +34,84 @@ const msg = (text: string): Message => ({
 	id: "m1",
 	role: "user",
 	parts: [{ type: "text", text }],
+});
+
+describe("planDays", () => {
+	const series = (chat: string, count: number): HistoryHit[] =>
+		Array.from({ length: count }, (_, i) => {
+			const seq = count - i;
+			return {
+				conversationId: `app/${chat}`,
+				title: chat,
+				seq,
+				role: "user",
+				text: `${chat} ${seq}`,
+				createdAt: new Date(Date.UTC(2026, 11, 15, 0, 0, seq)).toISOString(),
+			};
+		});
+
+	test("equal share with a small chat gives its leftover to the larger chats", () => {
+		const plan = planDays([...series("big", 300), ...series("small", 5)], 200);
+		expect(plan.total).toBe(305);
+		expect(plan.shown).toHaveLength(200);
+		const big = plan.chats.find((chat) => chat.conversationId === "app/big");
+		const small = plan.chats.find((chat) => chat.conversationId === "app/small");
+		expect(big).toMatchObject({ total: 300, shown: 195, newestSeq: 300, oldestShownSeq: 106 });
+		expect(small).toMatchObject({ total: 5, shown: 5, newestSeq: 5, oldestShownSeq: 1 });
+		expect(plan.shown.filter((hit) => hit.conversationId === "app/big").map((hit) => hit.seq)).toEqual(
+			Array.from({ length: 195 }, (_, i) => 300 - i),
+		);
+	});
+
+	test("two equal chats share the limit equally and keep each chat's newest", () => {
+		const plan = planDays([...series("a", 300), ...series("b", 300)], 200);
+		expect(plan.shown).toHaveLength(200);
+		expect(plan.chats.map((chat) => [chat.conversationId, chat.shown, chat.oldestShownSeq])).toEqual([
+			["app/a", 100, 201],
+			["app/b", 100, 201],
+		]);
+		expect(plan.shown.filter((hit) => hit.conversationId === "app/a").map((hit) => hit.seq)[0]).toBe(300);
+		expect(plan.shown.filter((hit) => hit.conversationId === "app/a").map((hit) => hit.seq).at(-1)).toBe(201);
+	});
+
+	test("one chat keeps its newest rows and reports the oldest shown seq", () => {
+		const plan = planDays(series("solo", 250), 200);
+		expect(plan.shown.map((hit) => hit.seq)).toEqual(Array.from({ length: 200 }, (_, i) => 250 - i));
+		expect(plan.chats).toEqual([
+			expect.objectContaining({
+				conversationId: "app/solo",
+				total: 250,
+				shown: 200,
+				newestSeq: 250,
+				oldestShownSeq: 51,
+			}),
+		]);
+	});
+
+	test("more chats than rows still lists every chat and marks the ones with no rows", () => {
+		const said = Array.from({ length: 205 }, (_, i) => series(`c${i}`, 1)[0]!);
+		const plan = planDays(said, 200);
+		expect(plan.shown).toHaveLength(200);
+		expect(plan.chats).toHaveLength(205);
+		expect(plan.chats.filter((chat) => chat.shown === 1)).toHaveLength(200);
+		expect(plan.chats.filter((chat) => chat.shown === 0)).toHaveLength(5);
+		for (const chat of plan.chats) {
+			expect(chat.total).toBe(1);
+			expect(chat.newestSeq).toBe(1);
+			expect(chat.oldestShownSeq).toBe(chat.shown === 1 ? 1 : null);
+		}
+	});
+
+	test("when everything fits every message is shown in the input order", () => {
+		const said = [...series("a", 3), ...series("b", 2)];
+		const plan = planDays(said, 200);
+		expect(plan.total).toBe(5);
+		expect(plan.shown).toEqual(said);
+		expect(plan.chats.map((chat) => [chat.conversationId, chat.total, chat.shown])).toEqual([
+			["app/a", 3, 3],
+			["app/b", 2, 2],
+		]);
+	});
 });
 
 describe("history_search tool", () => {
@@ -220,18 +299,118 @@ describe("history_search tool", () => {
 			}
 		});
 
-		test("a busy range shows the newest messages and says where to continue", async () => {
-			const rows = Array.from({ length: 230 }, (_, i) =>
-				["busy", local(i < 100 ? 14 : 15, 8, i % 60), msg(`message ${i} ${"word ".repeat(100)}`)] as const);
+		test("one busy chat alone shows its newest 200 of 250 and says how to reach the rest", async () => {
+			const rows = Array.from({ length: 250 }, (_, i) => {
+				const inDay = i < 100 ? i : i - 100;
+				return ["busy", local(i < 100 ? 14 : 15, 8 + Math.floor(inDay / 60), inDay % 60), msg(`message ${i} ${"word ".repeat(100)}`)] as const;
+			});
 			const store = setup(rows);
 			try {
+				store.setMeta(store.resolve(appAddress("busy"), "/w").id, { title: "Busy chat" });
 				const out = String(await exec(historySearchTool(deps(store)), { action: "days", from: "2026-12-14", to: "2026-12-15" }));
-				expect(out).toContain('Only the newest 200 of 230 messages fit. For the earlier ones, ask again with to="2026-12-14".');
-				expect(out.match(/seq \d+/g)).toHaveLength(200);
+				expect(out).toContain("Only 200 of 250 messages fit");
+				expect(out).toContain('Busy chat (app/busy) · 50 earlier messages not shown — read them with action="context" at seq 51, or ask again with a shorter range (to="2026-12-14").');
+				expect(out.match(/^    \d{2}:\d{2} · seq \d+ · /gm) ?? []).toHaveLength(200);
+				expect(out).toContain("message 249");
+				expect(out).not.toContain("message 0 ");
 				expect(out.length).toBeLessThan(30_000);
 				store.db.run("UPDATE events SET created_at = ?", [local(15, 9)]);
-				expect(await exec(historySearchTool(deps(store)), { action: "days", from: "2026-12-14", to: "2026-12-15" }))
-					.toContain('For the earlier ones, search by words with action="search".');
+				const sameDay = String(await exec(historySearchTool(deps(store)), { action: "days", from: "2026-12-14", to: "2026-12-15" }));
+				expect(sameDay).toContain('50 earlier messages not shown — read them with action="context" at seq 51, or search by words with action="search".');
+			} finally {
+				store.close();
+			}
+		});
+
+		test("a small old chat still appears beside a much busier newer chat", async () => {
+			const rows = [
+				...Array.from({ length: 50 }, (_, i) => ["old", local(14, 8, i), msg(`old ${i}`)] as const),
+				...Array.from({ length: 201 }, (_, i) => ["busy", local(15, 8 + Math.floor(i / 60), i % 60), msg(`busy ${i}`)] as const),
+			];
+			const store = setup(rows);
+			try {
+				store.setMeta(store.resolve(appAddress("old"), "/w").id, { title: "Old chat" });
+				store.setMeta(store.resolve(appAddress("busy"), "/w").id, { title: "Busy chat" });
+				const out = String(await exec(historySearchTool(deps(store)), { action: "days", from: "2026-12-14", to: "2026-12-16" }));
+				expect(out).toContain("Old chat (app/old)");
+				expect(out).toContain("Busy chat (app/busy)");
+				expect(out.match(/^    .*· seq \d+ · old /gm) ?? []).toHaveLength(50);
+				expect(out.match(/^    .*· seq \d+ · busy /gm) ?? []).toHaveLength(150);
+				expect(out).toContain('51 earlier messages not shown — read them with action="context" at seq 52, or ask again with a shorter range (to="2026-12-15").');
+				expect(out).not.toMatch(/Old chat \(app\/old\) · /);
+			} finally {
+				store.close();
+			}
+		});
+
+		test("equal shares with one small chat leave each large chat the same rows", async () => {
+			const rows = [
+				...Array.from({ length: 150 }, (_, i) => ["big-a", local(15, 8 + Math.floor(i / 60), i % 60), msg(`alpha ${i}`)] as const),
+				...Array.from({ length: 150 }, (_, i) => ["big-b", local(15, 8 + Math.floor(i / 60), i % 60), msg(`beta ${i}`)] as const),
+				...Array.from({ length: 2 }, (_, i) => ["small", local(14, 8, i), msg(`gamma ${i}`)] as const),
+			];
+			const store = setup(rows);
+			try {
+				for (const [chat, title] of [["big-a", "Big A"], ["big-b", "Big B"], ["small", "Small"]] as const) {
+					store.setMeta(store.resolve(appAddress(chat), "/w").id, { title });
+				}
+				const out = String(await exec(historySearchTool(deps(store)), { action: "days", from: "2026-12-14", to: "2026-12-16" }));
+				expect(out.match(/^    .*· seq \d+ · alpha /gm) ?? []).toHaveLength(99);
+				expect(out.match(/^    .*· seq \d+ · beta /gm) ?? []).toHaveLength(99);
+				expect(out.match(/^    .*· seq \d+ · gamma /gm) ?? []).toHaveLength(2);
+				expect(out).toContain('Big A (app/big-a) · 51 earlier messages not shown — read them with action="context" at seq 52');
+				expect(out).toContain('Big B (app/big-b) · 51 earlier messages not shown — read them with action="context" at seq 52');
+				expect(out).not.toContain("Small (app/small) · ");
+			} finally {
+				store.close();
+			}
+		});
+
+		test("more chats than rows still list every chat by title and name the unshown ones", async () => {
+			const rows = Array.from({ length: 205 }, (_, i) => [`chat-${i}`, local(16, 12), msg(`note ${i}`)] as const);
+			const store = setup(rows);
+			try {
+				for (let i = 0; i < 205; i++) {
+					store.setMeta(store.resolve(appAddress(`chat-${i}`), "/w").id, { title: `Chat ${i}` });
+				}
+				const out = String(await exec(historySearchTool(deps(store)), { action: "days", from: "2026-12-16" }));
+				for (let i = 0; i < 205; i++) {
+					expect(out).toContain(`Chat ${i} (app/chat-${i})`);
+				}
+				expect(out.match(/^    \d{2}:\d{2} · seq \d+ · /gm) ?? []).toHaveLength(200);
+				const notShown = out.split("Not shown:\n")[1] ?? "";
+				expect(notShown.match(/^  Chat \d+ \(app\/chat-\d+\) · 1 message, newest seq 1 — read with action="context" at seq 1, or ask again with a shorter range\.$/gm) ?? []).toHaveLength(5);
+				expect(out.length).toBeLessThan(40_000);
+			} finally {
+				store.close();
+			}
+		});
+
+		test("when everything fits the answer keeps today's exact shape", async () => {
+			const store = setup([
+				["one", local(14, 9, 5), msg("first thing")],
+				["two", local(15, 10, 30), msg("second thing")],
+				["one", local(15, 11, 0), msg("third thing")],
+			]);
+			try {
+				store.setMeta(store.resolve(appAddress("one"), "/w").id, { title: "One" });
+				store.setMeta(store.resolve(appAddress("two"), "/w").id, { title: "Two" });
+				const out = String(await exec(historySearchTool(deps(store)), { action: "days", from: "2026-12-14", to: "2026-12-15" }));
+				expect(out).toBe([
+					"What the operator said from 2026-12-14 to 2026-12-15, oldest first. Messages you can still see in this chat are not listed.",
+					"",
+					"Monday 2026-12-14",
+					"  One (app/one)",
+					"    09:05 · seq 1 · first thing",
+					"",
+					"Tuesday 2026-12-15",
+					"  Two (app/two)",
+					"    10:30 · seq 1 · second thing",
+					"  One (app/one)",
+					"    11:00 · seq 2 · third thing",
+					"",
+					'Read the replies with action="context", the conversation id and a seq.',
+				].join("\n"));
 			} finally {
 				store.close();
 			}

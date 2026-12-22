@@ -5241,6 +5241,22 @@ button.pathchip:hover svg {
 	color: var(--app-fg-muted);
 }
 
+.msg.system.report {
+	font-size: 15px;
+	color: var(--app-fg);
+	margin-block: 14px;
+	padding: 10px 14px;
+	border: 1px solid var(--app-border);
+	border-left: 3px solid var(--app-accent);
+	border-radius: 8px;
+	background: color-mix(in oklab, var(--app-fg) 4%, transparent);
+}
+
+.msg.system.report strong:first-child {
+	display: block;
+	margin-bottom: 4px;
+}
+
 .approval-list {
 	display: flex;
 	flex-direction: column;

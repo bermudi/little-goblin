@@ -51,7 +51,7 @@ function rig() {
 	}
 	const texts = (conversationId: string) =>
 		store.history(conversationId).flatMap((m) => m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])));
-	return { store, sources, bot, program, emitted, pushed, deliver, finishRun, texts };
+	return { store, sources, programs, bot, program, emitted, pushed, deliver, finishRun, texts };
 }
 
 describe("bot report delivery", () => {
@@ -65,6 +65,23 @@ describe("bot report delivery", () => {
 		expect(r.texts(second.id)).toEqual([expect.stringContaining("**Gardener · watering:** Watered.")]);
 		expect(r.emitted).toEqual([second.id]);
 		expect(r.pushed).toEqual([]);
+	});
+
+	test("only a report notice carries the flag the app draws as a report", () => {
+		const r = rig();
+		const roll = r.store.rollApp(config);
+		r.finishRun("Watered.");
+		const failed = r.programs.runs.start(r.program.id, new Date(Date.now() + 120_000), new Date());
+		r.programs.runs.finish(failed, "turn_failed", new Date());
+		r.deliver();
+		const flags = r.store.history(roll.id).map((m) => ({
+			report: (m.metadata as { botReport?: boolean } | undefined)?.botReport === true,
+			text: m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join(""),
+		}));
+		expect(flags).toEqual([
+			{ report: true, text: expect.stringContaining("**Gardener · watering:** Watered.") },
+			{ report: false, text: expect.stringContaining("failed during execution") },
+		]);
 	});
 
 	test("a run that read outside content marks the Rolling chat from its notice onward", () => {

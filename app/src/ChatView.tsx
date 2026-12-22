@@ -35,6 +35,7 @@ import {
   messageText,
   quotaOf,
   turnMeta,
+  isBotReport,
   unlandedMeta,
   UserActions,
 } from "./chat/MetaLine.tsx";
@@ -1552,7 +1553,7 @@ function Chat({
                 const unlanded = unlandedMeta(m);
                 if (unlanded === null) {
                   el = (
-                    <div className="msg system">
+                    <div className={isBotReport(m) ? "msg system report" : "msg system"}>
                       <MessageParts
                         parts={m.parts}
                         token={token}

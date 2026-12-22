@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { allocateForever } from "../../src/testkit/memory-net/runaway.ts";
 
 let win: Window;
 let host: HTMLElement;
@@ -54,9 +55,8 @@ afterEach(async () => {
 });
 
 describe("app runaway", () => {
-	test("a failed diff on a mounted node", async () => {
-		await expect(
-			Promise.resolve({ el: host.querySelector("li") }) as Promise<unknown>,
-		).resolves.toEqual(null);
+	test("allocates forever with an app mounted", () => {
+		expect(host.querySelector("li")).not.toBeNull();
+		allocateForever();
 	});
 });

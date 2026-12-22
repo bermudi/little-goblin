@@ -169,14 +169,14 @@ describe("memory net child probes", () => {
 		requireCondition(run.peakRssBytes < 400 * MiB, "server runaway exceeded 400 MiB", run);
 	});
 
-	test("T2 stops a mounted happy-dom app assertion runaway", async () => {
+	test("T2 stops a runaway while a happy-dom app is mounted", async () => {
 		const run = await runFixture(APP_FIXTURE);
 		const output = run.stdout + run.stderr;
 		requireCondition(run.guardFailure === null, "parent safety guard fired", run);
 		requireCondition(hasSigkill(run), "app runaway child was not SIGKILLed", run);
 		requireCondition(output.includes("memory runaway:"), "missing worker report", run);
 		requireCondition(
-			output.includes("running: app runaway > a failed diff on a mounted node"),
+			output.includes("running: app runaway > allocates forever with an app mounted"),
 			"missing current app test name",
 			run,
 		);

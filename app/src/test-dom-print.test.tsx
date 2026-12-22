@@ -129,6 +129,20 @@ test("expected nodes are refused when the received value is a Promise", async ()
 	expect(message).toContain("toEqual() got a happy-dom node at expected[0].el");
 });
 
+test("a settled value that reaches a node is refused after .resolves and .rejects", async () => {
+	const node = row();
+	const resolved = await failure(() =>
+		expect(Promise.resolve({ el: node })).resolves.toEqual({ el: null }),
+	);
+	expect(resolved.length).toBeLessThan(BOUNDED);
+	expect(resolved).toContain("toEqual() got a happy-dom node at received.el");
+	const rejected = await failure(() =>
+		expect(Promise.reject({ el: node })).rejects.toMatchObject({ el: null }),
+	);
+	expect(rejected.length).toBeLessThan(BOUNDED);
+	expect(rejected).toContain("toMatchObject() got a happy-dom node at received.el");
+});
+
 test("a diff matcher without a recorded expect value fails loudly", async () => {
 	const message = await failure(() => Reflect.apply(matchers.toEqual!, {}, [1]));
 	expect(message).toContain(
@@ -195,4 +209,8 @@ test("assertions without a node keep bun's own messages", async () => {
 	onPick(1);
 	expect(onPick).toHaveBeenCalledWith(1);
 	await expect(Promise.resolve([1])).resolves.toEqual([1]);
+	await expect(Promise.reject({ n: 1 })).rejects.toEqual({ n: 1 });
+	const failed = await failure(() => expect(Promise.resolve({ a: 1 })).resolves.toEqual({ a: 2 }));
+	expect(failed).toContain("- Expected  - 1");
+	await expect(Promise.resolve(row())).resolves.toBe(row());
 });

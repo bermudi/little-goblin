@@ -1,20 +1,24 @@
 import type { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 
-export function makeAppRollDestination(db: Database): (conversationId: string) => string {
-	const qDestination = db.query<{ conversation_id: string }, [string]>(`
-		SELECT CASE WHEN EXISTS (
-			SELECT 1 FROM app_rolls WHERE conversation_id = ?1
+export function appRollDestinationOf(id: string): string {
+	return `CASE WHEN EXISTS (
+			SELECT 1 FROM app_rolls WHERE conversation_id = ${id}
 		) THEN (
 			SELECT conversation_id FROM app_rolls ORDER BY n DESC LIMIT 1
 		) ELSE COALESCE((
 			SELECT latest.conversation_id FROM bot_chats source
 			JOIN bot_chats latest ON latest.bot_id = source.bot_id
-			WHERE source.conversation_id = ?1 AND source.main_ordinal IS NOT NULL
+			WHERE source.conversation_id = ${id} AND source.main_ordinal IS NOT NULL
 				AND latest.main_ordinal IS NOT NULL
 			ORDER BY latest.main_ordinal DESC LIMIT 1
-		), ?1) END AS conversation_id
-	`);
+		), ${id}) END`;
+}
+
+export function makeAppRollDestination(db: Database): (conversationId: string) => string {
+	const qDestination = db.query<{ conversation_id: string }, [string]>(
+		`SELECT ${appRollDestinationOf("?1")} AS conversation_id`,
+	);
 	// oxlint-disable-next-line typescript/no-non-null-assertion -- the SELECT above has no FROM clause, so it always returns exactly one row
 	return (conversationId) => qDestination.get(conversationId)!.conversation_id;
 }

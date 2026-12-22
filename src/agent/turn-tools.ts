@@ -27,7 +27,7 @@ import type { MailApproval } from "../mail-approval.ts";
 import type { MailboxToolDeps } from "./tools/mailbox.ts";
 import type { ProgramApproval } from "../program-approval.ts";
 import { targetOf } from "../targets.ts";
-import { synthesizeSpeech } from "./tts.ts";
+import { joinSpeech, synthesizeSpeech } from "./tts.ts";
 import type { HindsightClient } from "../memory/hindsight.ts";
 import {
 	type DelegateToolDeps,
@@ -87,8 +87,8 @@ export interface TurnToolsDeps {
 	): DelegateToolDeps | undefined;
 	// Only the approval gate's request closure — the send credential
 	// lives behind the taps.
-	mail: Pick<MailApproval, "requestDraft">;
-	mailbox?: Omit<MailboxToolDeps, "conversationId" | "requestDraft" | "handoverRoots">;
+	mail: Pick<MailApproval, "requestDraft" | "withdrawDraft">;
+	mailbox?: Omit<MailboxToolDeps, "conversationId" | "requestDraft" | "withdrawDraft" | "handoverRoots">;
 	programApproval: Pick<ProgramApproval, "requestApproval">;
 	visionDepsFor(conv: Conversation): VisionToolDeps | undefined;
 	sandboxes: Sandboxes;
@@ -224,11 +224,13 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 							// derives the language from the voice name; the allowlist
 							// always carries the default. Edge-only: openrouter voice
 							// ids carry no language to match on.
-							synthesize: (text, voice) =>
-								synthesizeSpeech(
-									text,
-									voice !== undefined && tts.kind === "edge" ? { ...tts, voice, voices: [] } : tts,
-									{ auth },
+							synthesize: async (text, voice) =>
+								joinSpeech(
+									await synthesizeSpeech(
+										text,
+										voice !== undefined && tts.kind === "edge" ? { ...tts, voice, voices: [] } : tts,
+										{ auth },
+									),
 								),
 							deliver: deliverVoice,
 							...(recording ? { recording } : {}),
@@ -304,12 +306,13 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 							requestDraft: (input) => {
 								return mail.requestDraft(input, { target: targetOf(conv) });
 							},
+							withdrawDraft: (id) => mail.withdrawDraft(id, "gmail", { target: targetOf(conv) }),
 						}
 					: undefined,
 			mailbox: channel === "app" && conv.persona === "personal" && conv.agentType === null &&
 				deps.mailbox !== undefined &&
 				(frozen.mailbox === "kept" || (frozen.mailbox === "open" && deps.mailbox.reader() !== null))
-				? { ...deps.mailbox, conversationId: conv.id, requestDraft: mail.requestDraft, ...watchHandover }
+				? { ...deps.mailbox, conversationId: conv.id, requestDraft: mail.requestDraft, withdrawDraft: mail.withdrawDraft, ...watchHandover }
 				: undefined,
 			history: {
 				store,

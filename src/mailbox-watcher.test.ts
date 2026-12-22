@@ -91,6 +91,7 @@ function fixture(
 		const tool = mailboxTool({
 			reader: () => configured ? reader : null, conversationId: conv.id, addWatch: owner.addWatch,
 			async requestDraft() { throw new Error("unexpected draft"); },
+			async withdrawDraft() { throw new Error("unexpected cancel"); },
 		});
 		return tool.execute({ action: "watch", filter: { subject }, reason: "notify me" },
 			{ toolCallId: "watch", ...(abortSignal === undefined ? {} : { abortSignal }) });

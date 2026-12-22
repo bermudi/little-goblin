@@ -390,6 +390,51 @@ describe(`wake dispatcher — ${engineName(make)}`, () => {
 		r.store.close();
 	});
 
+	test("a refused pre-run closure logs one severity on the first attempt and on every retry", async () => {
+		const captured: string[] = [];
+		setLogFile("wake-dispatcher-closure-log-test.log");
+		setLogWriter((_path, line) => {
+			captured.push(line);
+		});
+		try {
+			const model = make();
+			let builds = 0;
+			let healed = false;
+			const r = rig({
+				model,
+				makeTools: () => {
+					builds += 1;
+					throw new Error("project dir vanished");
+				},
+				wrapWakes: (base) => ({
+					...base,
+					failUnlinked: (wakeId, error) => (healed ? base.failUnlinked(wakeId, error) : false),
+				}),
+			});
+			const rec = dev(r, "prerun:refused");
+			await waitUntil(() => builds === 1, "first attempt died pre-run");
+			await waitUntil(
+				() => !r.runtime.isAdmitted(r.conv.id, wake(r, rec.wakeId).messageId),
+				"failed attempt settled",
+			);
+			r.dispatcher.pump();
+			r.dispatcher.pump();
+			expect(builds).toBe(1);
+			healed = true;
+			r.dispatcher.pump();
+			await r.runtime.shutdown();
+			r.store.close();
+			const lines = captured
+				.map((line) => JSON.parse(line) as { level: string; msg: string })
+				.filter((l) => l.msg.includes("wake ownership closure"));
+			expect(lines.length).toBeGreaterThanOrEqual(3);
+			for (const line of lines) expect(line.level).toBe("error");
+		} finally {
+			setLogFile(null);
+			setLogWriter(null);
+		}
+	});
+
 	test("a pending orphan fails terminally without stalling other deliveries", async () => {
 		const model = make();
 		model.script({ kind: "reply", parts: [{ type: "text", text: "ok" }] });

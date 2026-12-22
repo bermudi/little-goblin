@@ -335,6 +335,7 @@ describe("program runs", () => {
 			installProgramAlerts(db);
 			const columns = db.query<{ name: string }, []>("PRAGMA table_info(program_runs)").all().map((c) => c.name);
 			expect(columns).toContain("reply");
+			expect(columns).toContain("chat_id");
 			expect(runs.latest(7)?.status).toBe("turn_completed");
 			const later = new Date(SCHEDULED.getTime() + 60_000);
 			const id = runs.start(7, later, STARTED);

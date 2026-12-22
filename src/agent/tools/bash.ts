@@ -51,7 +51,7 @@ async function skillSnapshot(dirs: string[]): Promise<Map<string, Fingerprint>> 
 				if (isMissing(err)) continue;
 				throw err;
 			}
-			const files: [string, number, number, number][] = [];
+			const files: [string, number, number][] = [];
 			const walk = async (path: string): Promise<boolean> => {
 				let entries: string[];
 				try {
@@ -72,7 +72,7 @@ async function skillSnapshot(dirs: string[]): Promise<Map<string, Fingerprint>> 
 					if (stat.isSymbolicLink()) continue;
 					const rel = relative(root, abs).split(sep).join("/");
 					if (stat.isDirectory()) await walk(abs);
-					else if (stat.isFile()) files.push([rel, stat.size, stat.mtimeMs, stat.ctimeMs]);
+					else if (stat.isFile()) files.push([rel, stat.size, stat.mtimeMs]);
 				}
 				return true;
 			};

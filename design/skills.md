@@ -218,6 +218,8 @@ job (tune it, don't duplicate it).
   Accepted: a second lesson in the same turn is missed. A shell command
   counts only if it names the skill that changed, because another chat may
   write a skill while the command runs; when in doubt, the review runs.
+  Accepted: an edit that keeps both size and modification time is not seen,
+  so one extra review runs.
 - **Evidence: the turn's tool digest and built-in tool inventory.** A
   procedure a built-in tool already performs is not a skill — a
   `transcribe`/`bash` recovery is config or a tool call, never a new

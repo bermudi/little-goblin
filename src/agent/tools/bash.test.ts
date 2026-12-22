@@ -190,8 +190,27 @@ describe("bash", () => {
 		await bystander;
 		expect(wrote).toEqual([]);
 		expect(await run("mkdir skills/fresh; echo x > skills/fresh/SKILL.md")).toEqual(["fresh"]);
-		expect(await run("echo new > copy; touch -r skills/demo/SKILL.md copy; cp -p copy skills/demo/SKILL.md")).toEqual(["demo"]);
 		expect(await run("cat skills/demo/SKILL.md")).toEqual([]);
+	});
+
+	test("chmod on an installed skill counts as neither a write nor a call attribution", async () => {
+		const root = join(home, "project");
+		const skills = join(root, "skills");
+		mkdirSync(join(skills, "demo"), { recursive: true });
+		writeFileSync(join(skills, "demo", "SKILL.md"), "x\n");
+		const records: string[] = [];
+		const wrote: string[] = [];
+		const tool = bashTool(root, root, {
+			skillWrites: {
+				dirs: [skills],
+				conversation: "c",
+				record: (name) => records.push(name),
+				wroteByCall: (name) => wrote.push(name),
+			},
+		});
+		await tool.execute({ command: "chmod +x skills/demo/SKILL.md" }, opts);
+		expect(records).toEqual([]);
+		expect(wrote).toEqual([]);
 	});
 
 	test("files vanishing in another skill during a snapshot do not drop this call's writes", async () => {

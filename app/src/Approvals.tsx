@@ -327,7 +327,11 @@ function useDecision<T extends AppMailDecisionResponse = AppApprovalDecisionResp
 			try {
 				const res = await action();
 				setResult(res);
-				if (res.hookUrl !== undefined) revealHookUrl({ url: res.hookUrl, name });
+				if (res.hookUrl !== undefined) revealHookUrl({
+						url: res.hookUrl,
+						name,
+						...(res.programId === undefined ? {} : { programId: res.programId }),
+					});
 				if (res.status !== "form") await onDone();
 			} catch (e) {
 				setErr(e instanceof Error ? e.message : String(e));

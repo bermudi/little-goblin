@@ -219,7 +219,7 @@ export function appendUnrecordedFailure(
 	try {
 		const answered = store.historyDetail(convId).some(
 			(entry) =>
-				entry.seq > anchorSeq &&
+				(entry.anchorSeq === null ? entry.seq > anchorSeq : entry.anchorSeq >= anchorSeq) &&
 				(entry.message.role === "assistant" ||
 					(typeof entry.message.metadata === "object" &&
 						entry.message.metadata !== null &&

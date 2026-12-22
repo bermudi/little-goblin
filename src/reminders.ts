@@ -114,24 +114,24 @@ function when(at: Date): string {
 	return `${at.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })} ${clock(at)}`;
 }
 
-function closePair(cron: string, first: Date, until: Date | null): [Date, Date] | null {
+function closePair(cron: string, rhythm: Rhythm, first: Date, until: Date | null): [Date, Date] | null {
 	const stop = Math.min(first.getTime() + HORIZON_MS, until?.getTime() ?? Infinity);
 	for (let before = first, checked = 0; checked < MAX_FIRES_CHECKED; checked++) {
-		const after = nextFire(cron, before);
-		if (after.getTime() > stop) return null;
+		const after = nextInRhythm(cron, rhythm, before);
+		if (after === null || after.getTime() > stop) return null;
 		if (after.getTime() - before.getTime() < MIN_GAP_MS) return [before, after];
 		before = after;
 	}
 	return null;
 }
 
-export function checkSchedule(cron: string, until: string | null, now: Date, from: string | null = null): { first: Date } {
+export function checkSchedule(cron: string, until: string | null, now: Date, from: string | null = null, every: Omit<Rhythm, "anchor"> = { everyDays: null, everyWeeks: null }): { first: Date } {
 	const start = from === null ? now : new Date(Math.max(now.getTime(), Date.parse(from) - 1));
 	let first: Date;
 	let pair: [Date, Date] | null;
 	try {
 		first = nextFire(cron, start);
-		pair = closePair(cron, first, until === null ? null : new Date(until));
+		pair = closePair(cron, { ...every, anchor: first.toISOString() }, first, until === null ? null : new Date(until));
 	} catch (err) {
 		const detail = err instanceof Error ? err.message : String(err);
 		throw new ReminderRefusal(`That schedule is not valid: ${detail}. Use five fields: minute hour day month weekday.`);
@@ -166,12 +166,9 @@ export function makeReminders(db: Database, watches: Pick<Watches, "forConversat
 
 	function add(input: Parameters<Reminders["add"]>[0]): Reminder {
 		const at = now();
-		const { first } = checkSchedule(input.cron, input.until, at, input.from ?? null);
-		const rhythm: Rhythm = {
-			everyDays: input.everyDays ?? null,
-			everyWeeks: input.everyWeeks ?? null,
-			anchor: first.toISOString(),
-		};
+		const every = { everyDays: input.everyDays ?? null, everyWeeks: input.everyWeeks ?? null };
+		const { first } = checkSchedule(input.cron, input.until, at, input.from ?? null, every);
+		const rhythm: Rhythm = { ...every, anchor: first.toISOString() };
 		if (nextInRhythm(input.cron, rhythm, first) === null) {
 			throw new ReminderRefusal("That schedule and that number of days or weeks never meet again. Change one of them.");
 		}

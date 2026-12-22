@@ -101,6 +101,11 @@ describe("note tool actions", () => {
 					body: "new body, kept title",
 				}),
 			},
+			{
+				action: "replace",
+				body: "outside source",
+				input: (id: string) => ({ action: "replace", id, rev: 1, title: "New title, kept body" }),
+			},
 		] as const;
 		for (const item of cases) {
 			const note = deps.notes.create({ title: "Outside", body: item.body }, "app");
@@ -296,6 +301,14 @@ describe("note tool actions", () => {
 		);
 	});
 
+	test("replace renames a note without its body, and needs one of the two", async () => {
+		const { tool, deps } = setup();
+		const n = deps.notes.create({ title: "Beach", body: "- hat\n" });
+		expect(await exec(tool, { action: "replace", id: n.id, title: "Cancun", rev: 1 })).toMatchObject({ note: { title: "Cancun", rev: 2 } });
+		expect(deps.notes.get(n.id)?.body).toBe("- hat\n");
+		expect(await exec(tool, { action: "replace", id: n.id, rev: 2 })).toEqual({ error: "give body, title or both" });
+	});
+
 	test("replace_range applies guarded edits; refusals return the reason", async () => {
 		const { tool, deps } = setup();
 		const n = deps.notes.create({ title: "t", body: "hello world" });
@@ -311,7 +324,7 @@ describe("note tool actions", () => {
 			id: n.id,
 			edits: [{ start: 0, end: 5, expected: "nope", text: "x" }],
 		})) as { error?: string; rev?: number };
-		expect(bad.error).toContain("does not match");
+		expect(bad.error).toContain("not in the note");
 		expect(deps.notes.get(n.id)?.body).toBe("hello there");
 	});
 
@@ -346,8 +359,8 @@ describe("note tool actions", () => {
 		const first = (await exec(tool, { action: "read", id: n.id })) as { content: string };
 		expect(first.content).toContain("[Showing chars 0–64000 of 70000");
 		expect(first.content).toContain("offset=64000");
-		expect(first.content).toContain("absolute character offsets into the full body");
-		expect(first.content).toContain("offset 0 + p");
+		expect(first.content).toContain("in this window has start ");
+		expect(first.content).toContain("start 0 + p");
 		expect(first.content).not.toContain("y".repeat(64_001));
 		const rest = (await exec(tool, { action: "read", id: n.id, offset: 64_000 })) as {
 			content: string;
@@ -355,7 +368,7 @@ describe("note tool actions", () => {
 		expect(rest.content).toContain("y".repeat(6000));
 		expect(rest.content).toContain("[Showing chars 64000–70000 of 70000");
 		expect(rest.content).not.toContain("to continue");
-		expect(rest.content).toContain("offset 64000 + p");
+		expect(rest.content).toContain("start 64000 + p");
 		const oob = (await exec(tool, { action: "read", id: n.id, offset: 70_001 })) as {
 			error?: string;
 		};
@@ -363,7 +376,7 @@ describe("note tool actions", () => {
 		const small = deps.notes.create({ title: "small", body: "tiny" });
 		const whole = (await exec(tool, { action: "read", id: small.id })) as { content: string };
 		expect(whole.content).toContain("[Showing chars 0–4 of 4.");
-		expect(whole.content).toContain("absolute character offsets into the full body");
+		expect(whole.content).toContain("in this window has start ");
 	});
 
 	test("list caps at the page size and flags truncation", async () => {

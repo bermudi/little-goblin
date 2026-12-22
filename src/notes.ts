@@ -121,6 +121,38 @@ type NoteCreate = NoteEditMessage & {
 // Operator-facing refusals → HTTP 422; a conflict carries the current
 // note so the 409 body can hand it back whole.
 export class NoteInputError extends Error {}
+export interface NoteRangeEdit {
+	start?: number | undefined;
+	end?: number | undefined;
+	expected: string;
+	text: string;
+}
+
+const PLACES_NAMED = 10;
+
+function placeEdit(body: string, { start, end, expected }: NoteRangeEdit): { start: number; end: number } | string {
+	if (start !== undefined) {
+		const stop = end ?? start + expected.length;
+		if (start >= 0 && stop >= start && stop <= body.length && body.slice(start, stop) === expected) return { start, end: stop };
+		if (expected === "") {
+			return start < 0 || stop > body.length
+				? `range ${start}..${stop} out of bounds (body is ${body.length} chars)`
+				: "expected is empty but the range is not — put the text you are replacing in expected";
+		}
+	}
+	if (expected === "") {
+		if (body === "") return { start: 0, end: 0 };
+		return "expected is empty — to add text, put the text next to it in expected and repeat it in text";
+	}
+	const places: number[] = [];
+	for (let at = body.indexOf(expected); at !== -1 && places.length <= PLACES_NAMED; at = body.indexOf(expected, at + 1)) places.push(at);
+	const [only] = places;
+	if (only === undefined) return "expected text is not in the note — re-read the note";
+	if (places.length === 1) return { start: only, end: only + expected.length };
+	const more = places.length > PLACES_NAMED ? " and more" : "";
+	return `expected text is in the note more than once, at ${places.slice(0, PLACES_NAMED).join(", ")}${more} — add more of the text around it, or give one of these as start`;
+}
+
 export class NoteRangeError extends Error {
 	constructor(
 		message: string,
@@ -216,7 +248,7 @@ export interface NoteStore {
 	// mismatch or overlap refuses the whole call with nothing written.
 	replaceRanges(
 		id: string,
-		edits: { start: number; end: number; expected: string; text: string }[],
+		edits: NoteRangeEdit[],
 		conversation?: string,
 		message?: NoteEditMessage,
 	): Note;
@@ -733,23 +765,18 @@ export function openNotes(
 		replaceRanges(id, edits, conversation, message) {
 			const current = mustGet(id);
 			if (conversation !== undefined) checkAgentWrite(current, conversation);
-			const sorted = [...edits].sort((a, b) => a.start - b.start);
 			const refuse = (reason: string): never => {
 				log.info("note range refused", { note: id, conversation: conversation ?? null, reason });
 				throw new NoteRangeError(reason, current.rev);
 			};
+			const sorted = edits.map((edit, i) => {
+				const place = placeEdit(current.body, edit);
+				return typeof place === "string" ? refuse(`edit ${i}: ${place}`) : { ...place, text: edit.text };
+			}).sort((a, b) => a.start - b.start);
 			let prevEnd: number | null = null;
 			for (const [i, e] of sorted.entries()) {
-				if (e.start < 0 || e.end < e.start || e.end > current.body.length) {
-					refuse(
-						`edit ${i}: range ${e.start}..${e.end} out of bounds (body is ${current.body.length} chars)`,
-					);
-				}
 				if (prevEnd !== null && prevEnd > e.start) refuse(`edit ${i}: ranges overlap`);
 				prevEnd = e.end;
-				if (current.body.slice(e.start, e.end) !== e.expected) {
-					refuse(`edit ${i}: expected text does not match — re-read the note`);
-				}
 			}
 			// Back-to-front keeps earlier offsets valid while applying.
 			let body = current.body;

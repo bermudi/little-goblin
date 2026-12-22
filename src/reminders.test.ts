@@ -1,9 +1,10 @@
 import { Database } from "bun:sqlite";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { noticeMessage } from "./app-approvals.ts";
 import type { Config } from "./config-schema.ts";
 import { appAddress } from "./conversation-address.ts";
 import { openStore } from "./conversation.ts";
+import { log } from "./log.ts";
 import { nextFire } from "./programs.ts";
 import { latestInRhythm, nextInRhythm } from "./reminder-rhythm.ts";
 import { makeReminders, type ReminderDelivery } from "./reminders.ts";
@@ -347,6 +348,57 @@ describe("repeating reminders", () => {
 			expect(add("0,50 23 * * 1").cron).toBe("0,50 23 * * 1");
 			expect(add("0,50 0,12,23 1,15 * *").cron).toBe("0,50 0,12,23 1,15 * *");
 			r.store.close();
+		});
+	});
+
+	test("a gap is judged on real fire times: daylight saving counts, and fires after the end date do not", () => {
+		const attempt = (zone: string, start: string, cron: string, until: string | null) =>
+			inZone(zone, () => {
+				const r = rig(start);
+				try {
+					return r.reminders.add({ conversationId: r.conv.id, cron, text: "x", until });
+				} finally {
+					r.store.close();
+				}
+			});
+		expect(() => attempt("America/New_York", "2026-03-01T00:00:00Z", "0,50 1,3 * * *", null)).toThrow(/every 15 minutes.*01:50.*03:00/);
+		expect(() => attempt("UTC", "2026-03-02T09:00:00Z", "0,50 0,23 * * 1,2", "2026-03-03T06:00:00Z")).toThrow(/every 15 minutes.*23:50.*00:00/);
+		expect(attempt("UTC", "2026-03-02T09:00:00Z", "0,50 0,23 * * 2,3", "2026-03-03T23:55:00Z").cron).toBe("0,50 0,23 * * 2,3");
+		expect(attempt("UTC", "2026-03-02T09:00:00Z", "0,50 0,23 * * 1,2", "2026-03-02T23:55:00Z").cron).toBe("0,50 0,23 * * 1,2");
+	});
+
+	test("a busy schedule that is allowed is checked quickly", () => {
+		inZone("America/New_York", () => {
+			const r = rig("2026-03-01T00:00:00Z");
+			const started = performance.now();
+			r.reminders.add({ conversationId: r.conv.id, cron: "*/15 * * * *", text: "x", until: null });
+			expect(performance.now() - started).toBeLessThan(1000);
+			r.store.close();
+		});
+	});
+
+	test("a fire under 15 minutes after the one before is skipped and logged, whatever the schedule says", () => {
+		inZone("UTC", () => {
+			const r = rig("2026-12-22T07:00:00Z");
+			const row = r.store.db.query(
+				`INSERT INTO repeating_reminders (id, conversation_id, cron, text, until, anchor, next_fire, state, created_at)
+				 VALUES (900, ?, '0,10 8 * * *', 'x', NULL, '2026-12-22T08:00:00.000Z', '2026-12-22T08:00:00.000Z', 'active', 'now') RETURNING id`,
+			).get(r.conv.id) as { id: number };
+			const warn = spyOn(log, "warn").mockImplementation(() => {});
+			try {
+				r.clock.at = new Date("2026-12-22T08:00:30Z");
+				expect(r.reminders.deliverDue(r.delivery)).toHaveLength(1);
+				expect(r.reminders.get(row.id)?.nextFire).toBe("2026-12-23T08:00:00.000Z");
+				expect(warn).toHaveBeenCalledTimes(1);
+				expect(JSON.stringify(warn.mock.calls[0])).toContain("2026-12-22T08:10:00.000Z");
+				expect(JSON.stringify(warn.mock.calls[0])).toContain("2026-12-22T08:00:00.000Z");
+				r.clock.at = new Date("2026-12-22T08:11:00Z");
+				expect(r.reminders.deliverDue(r.delivery)).toEqual([]);
+				expect(r.texts(r.conv.id).filter((t) => t.startsWith("Reminder"))).toHaveLength(1);
+			} finally {
+				warn.mockRestore();
+				r.store.close();
+			}
 		});
 	});
 

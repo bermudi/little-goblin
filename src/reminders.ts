@@ -1,17 +1,16 @@
 import type { Database } from "bun:sqlite";
-import { CronExpressionParser } from "cron-parser";
 import { z } from "zod";
 import { makeAppRollDestination } from "./conversation-app-rolling.ts";
 import { log } from "./log.ts";
 import { nextFire } from "./programs.ts";
-import { dayIndex, latestInRhythm, nextInRhythm } from "./reminder-rhythm.ts";
+import { latestInRhythm, nextInRhythm } from "./reminder-rhythm.ts";
 import type { Rhythm } from "./reminder-rhythm.ts";
 import { reserveSiblingRowId } from "./sqlite.ts";
 import type { Watches } from "./watches.ts";
 
 export const MIN_GAP_MS = 15 * 60_000;
-const MINUTES_PER_DAY = 24 * 60;
-const DAY_WALK_MS = 28 * 366 * 24 * 60 * 60_000;
+const HORIZON_MS = 366 * 24 * 60 * 60_000;
+const MAX_FIRES_CHECKED = 4_000;
 export const LATE_NOTE_AFTER_MS = 60 * 60_000;
 export const MAX_ACTIVE_PER_CHAT = 32;
 
@@ -111,36 +110,36 @@ export function reminderNotice(text: string, scheduledFor: Date, now: Date): str
 	return `Reminder: ${text}${dueNote(scheduledFor, now)}`;
 }
 
-function repeatsTooOften(cron: string, first: Date, until: Date | null): boolean {
-	const { minute, hour } = CronExpressionParser.parse(cron).fields;
-	const times = hour.values.flatMap((h) => minute.values.map((m) => Number(h) * 60 + Number(m))).sort((a, b) => a - b);
-	const tooClose = (gap: number) => gap * 60_000 < MIN_GAP_MS;
-	if (times.some((t, i) => i > 0 && tooClose(t - (times[i - 1] ?? 0)))) return true;
-	const overnight = MINUTES_PER_DAY - Math.max(...times) + Math.min(...times);
-	if (!tooClose(overnight)) return false;
-	const days = cron.trim().split(/\s+/).slice(2).join(" ");
-	const stop = Math.min(first.getTime() + DAY_WALK_MS, until?.getTime() ?? Infinity);
-	for (let day = nextFire(`0 12 ${days}`, new Date(first.getTime() - 1)); day.getTime() <= stop; ) {
-		const after = nextFire(`0 12 ${days}`, day);
-		if (dayIndex(after) - dayIndex(day) === 1) return true;
-		day = after;
+function when(at: Date): string {
+	return `${at.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })} ${clock(at)}`;
+}
+
+function closePair(cron: string, first: Date, until: Date | null): [Date, Date] | null {
+	const stop = Math.min(first.getTime() + HORIZON_MS, until?.getTime() ?? Infinity);
+	for (let before = first, checked = 0; checked < MAX_FIRES_CHECKED; checked++) {
+		const after = nextFire(cron, before);
+		if (after.getTime() > stop) return null;
+		if (after.getTime() - before.getTime() < MIN_GAP_MS) return [before, after];
+		before = after;
 	}
-	return false;
+	return null;
 }
 
 export function checkSchedule(cron: string, until: string | null, now: Date, from: string | null = null): { first: Date } {
 	const start = from === null ? now : new Date(Math.max(now.getTime(), Date.parse(from) - 1));
 	let first: Date;
-	let tooOften = false;
+	let pair: [Date, Date] | null;
 	try {
 		first = nextFire(cron, start);
-		tooOften = repeatsTooOften(cron, first, until === null ? null : new Date(until));
+		pair = closePair(cron, first, until === null ? null : new Date(until));
 	} catch (err) {
 		const detail = err instanceof Error ? err.message : String(err);
 		throw new ReminderRefusal(`That schedule is not valid: ${detail}. Use five fields: minute hour day month weekday.`);
 	}
-	if (tooOften) {
-		throw new ReminderRefusal("That repeats more often than every 15 minutes. Pick a slower schedule, or use a program for frequent work.");
+	if (pair !== null) {
+		throw new ReminderRefusal(
+			`That repeats more often than every 15 minutes: it would fire at ${when(pair[0])} and again at ${when(pair[1])}. Pick a slower schedule, or use a program for frequent work.`,
+		);
 	}
 	if (until !== null) {
 		const end = Date.parse(until);
@@ -221,8 +220,17 @@ export function makeReminders(db: Database, watches: Pick<Watches, "forConversat
 				return null;
 			}
 			const scheduled = latestInRhythm(current.cron, current, firstDue, through);
-			const upcoming = nextInRhythm(current.cron, current, at);
-			const finished = upcoming === null || (end !== null && upcoming.getTime() > end);
+			let upcoming = nextInRhythm(current.cron, current, at);
+			while (upcoming !== null && upcoming.getTime() - scheduled.getTime() < MIN_GAP_MS) {
+				log.warn("repeating reminder skipped a fire under 15 minutes after the one before", {
+					reminder: current.id,
+					previous: scheduled.toISOString(),
+					skipped: upcoming.toISOString(),
+				});
+				upcoming = nextInRhythm(current.cron, current, upcoming);
+			}
+			const next = upcoming !== null && (end === null || upcoming.getTime() <= end) ? upcoming : null;
+			const finished = next === null;
 			const target = makeAppRollDestination(db)(current.conversationId);
 			if (!delivery.exists(target)) {
 				db.query("UPDATE repeating_reminders SET state='cancelled', cancelled_at=? WHERE id=?").run(at.toISOString(), current.id);
@@ -235,7 +243,7 @@ export function makeReminders(db: Database, watches: Pick<Watches, "forConversat
 					.run(at.toISOString(), at.toISOString(), current.id);
 			} else {
 				db.query("UPDATE repeating_reminders SET next_fire=?, last_fired_at=? WHERE id=?")
-					.run(upcoming.toISOString(), at.toISOString(), current.id);
+					.run(next.toISOString(), at.toISOString(), current.id);
 			}
 			log.info("repeating reminder delivered", {
 				reminder: current.id,

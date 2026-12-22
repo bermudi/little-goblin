@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Message } from "../message.ts";
-import { estimateMessageTokens, estimateTokens } from "../agent/compaction.ts";
+import { estimatePartTokens, estimateTokens } from "../agent/compaction.ts";
 import { lastInputTokensOf } from "../conversation-read.ts";
 import { z } from "zod";
 import { contextLimitCached } from "../agent/models-dev.ts";
@@ -85,33 +85,50 @@ const convPatchBody = z
 		},
 	);
 
-function windowGrowthSince(
+function partsTokens(parts: Message["parts"]): number {
+	return parts.reduce((n, p) => n + estimatePartTokens(p), 0);
+}
+
+function lastStepParts(message: Message): Message["parts"] {
+	const start = message.parts.findLastIndex((p) => p.type === "step-start");
+	return message.parts.slice(Math.max(0, start));
+}
+
+function endedUnmeasured(message: Message): boolean {
+	if (isObject(message.metadata) && "unlanded" in message.metadata) return true;
+	return (
+		message.role === "assistant" &&
+		message.parts[0]?.type !== "data-attachment" &&
+		contextUsageOf(message) === null
+	);
+}
+
+function estimatedWindow(
+	store: ConversationStore,
+	id: string,
 	detail: ReturnType<ConversationStore["historyDetail"]>,
 	meteredAt: number,
-	compaction: ReturnType<ConversationStore["getCompaction"]>,
+	meteredInput: number,
 ): number | null {
 	const metered = detail[meteredAt];
 	if (metered === undefined) return null;
-	const key = (e: { seq: number; anchorSeq: number | null }) => e.anchorSeq ?? e.seq;
-	const meteredKey = key(metered);
-	const folded = compaction !== null && meteredKey <= compaction.boundarySeq;
-	const cutOff = detail
-		.slice(meteredAt + 1)
-		.some((e) => e.message.role === "assistant" && contextUsageOf(e.message) === null);
-	if (!folded && !cutOff) return null;
-	const boundary = folded ? compaction.boundarySeq : -1;
-	let growth = 0;
-	for (const e of detail.slice(meteredAt)) {
-		if (key(e) > boundary) growth += estimateMessageTokens(e.message);
-	}
-	if (folded) {
-		const outside = detail
-			.slice(meteredAt)
-			.filter((e) => key(e) <= boundary)
-			.reduce((n, e) => n + estimateMessageTokens(e.message), 0);
-		growth += estimateTokens(compaction.summary) - (compaction.tokensBefore - outside);
-	}
-	return growth;
+	const later = detail.slice(meteredAt + 1);
+	const marks = store.listCompactions(id);
+	const isNew = (c: { boundarySeq: number; createdAt: string }) =>
+		c.createdAt > metered.createdAt || c.boundarySeq >= (metered.anchorSeq ?? metered.seq);
+	const firstNew = marks.findIndex(isNew);
+	if (firstNew < 0 && !later.some((e) => endedUnmeasured(e.message))) return null;
+	const added =
+		partsTokens(lastStepParts(metered.message)) +
+		later.reduce((n, e) => n + partsTokens(e.message.parts), 0);
+	if (firstNew < 0) return meteredInput + added;
+	const summaryTokens = (at: number) => estimateTokens(marks[at]?.summary ?? "");
+	const folded = marks.slice(firstNew).reduce((n, c) => n + c.tokensBefore, 0);
+	const kept = store.modelEntries(id).reduce((n, e) => n + partsTokens(e.message.parts), 0);
+	return Math.max(
+		kept,
+		meteredInput + added + summaryTokens(marks.length - 1) - summaryTokens(firstNew - 1) - folded,
+	);
 }
 
 function contextUsageOf(m: Message): {
@@ -740,9 +757,9 @@ export async function handleConversationsRoute(
 			uncapped,
 		);
 		const metered = last?.lastInput ?? null;
-		const grown = metered === null ? null : windowGrowthSince(detail, lastMeteredAt, store.getCompaction(convId.id));
-		const input = metered === null || grown === null ? metered : Math.max(0, metered + grown);
-		const estimated = grown !== null;
+		const guess = metered === null ? null : estimatedWindow(store, convId.id, detail, lastMeteredAt, metered);
+		const input = guess ?? metered;
+		const estimated = guess !== null;
 		const cacheRead = last?.lastCacheRead ?? null;
 		const body: AppContextView = {
 			model,

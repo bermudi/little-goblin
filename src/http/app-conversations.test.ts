@@ -1,3 +1,5 @@
+import { unlandedProgressEvent } from "../turn/unlanded-progress.ts";
+import type { Message } from "../message.ts";
 import { foldSummary } from "../testkit/fake-summary.ts";
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
@@ -2133,6 +2135,141 @@ test("context after a compaction reads as an estimate of the folded window", asy
 		expect(folded.input).toBeGreaterThan(9_000);
 		expect(folded.input).toBeLessThan(12_000);
 		expect(folded.pct).toBe(Math.round((folded.input! / 100_000) * 1000) / 10);
+	} finally {
+		_resetModelsDevForTest();
+		http.stop();
+	}
+});
+
+test("context after a compaction that keeps the measured reply drops the folded part", async () => {
+	const { http, call, store } = setup();
+	_primeModelsDevForTest({ zai: { models: { m: { limit: { context: 116_384 } } } } });
+	const read = async () =>
+		(await (await call("/api/app/conversations/ctx-tail/context")).json()) as {
+			input: number;
+			estimated: boolean;
+		};
+	const turn = (n: number, input: number, parts: Message["parts"]) => {
+		const [u] = store.append("app/ctx-tail", [
+			{ id: `u${n}`, role: "user", parts: [{ type: "text", text: `ask ${n}` }] },
+		]);
+		store.append("app/ctx-tail", [{ id: `a${n}`, role: "assistant", parts, metadata: metered(input) }], {
+			anchorSeq: u ?? null,
+		});
+		return u ?? 0;
+	};
+	const fold = (boundarySeq: number, tokensBefore: number, summary: string) =>
+		store.setCompaction("app/ctx-tail", {
+			boundarySeq,
+			summary,
+			tokensBefore,
+			model: "zai/m",
+			createdAt: new Date(Date.now() + 1_000).toISOString(),
+			tailEvents: 2,
+		});
+	try {
+		await call("/api/app/conversations", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ id: "ctx-tail" }),
+		});
+		turn(1, 10_000, [{ type: "text", text: "one" }]);
+		const second = turn(2, 50_000, [
+			{ type: "step-start" },
+			{ type: "text", text: "z".repeat(40_000) },
+			{ type: "step-start" },
+			{ type: "text", text: "done" },
+		]);
+		expect(await read()).toMatchObject({ input: 50_000, estimated: false });
+
+		fold(second - 1, 30_000, "x".repeat(4_000));
+		const first = await read();
+		expect(first.estimated).toBe(true);
+		expect(first.input).toBeGreaterThan(20_900);
+		expect(first.input).toBeLessThan(21_300);
+
+		fold(second - 1, 45_000, "x".repeat(4_000));
+		const floor = await read();
+		expect(floor.input).toBeGreaterThan(11_000);
+		expect(floor.input).toBeLessThan(11_500);
+	} finally {
+		_resetModelsDevForTest();
+		http.stop();
+	}
+});
+
+test("context is exact again once a reply lands after the compaction", async () => {
+	const { http, call, store } = setup();
+	_primeModelsDevForTest({ zai: { models: { m: { limit: { context: 116_384 } } } } });
+	try {
+		await call("/api/app/conversations", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ id: "ctx-after" }),
+		});
+		const [u1] = store.append("app/ctx-after", [
+			{ id: "u1", role: "user", parts: [{ type: "text", text: "first" }] },
+		]);
+		store.setCompaction("app/ctx-after", {
+			boundarySeq: u1 ?? 0,
+			summary: "short",
+			tokensBefore: 30_000,
+			model: "zai/m",
+			createdAt: new Date(Date.now() - 1_000).toISOString(),
+			tailEvents: 0,
+		});
+		const [u2] = store.append("app/ctx-after", [
+			{ id: "u2", role: "user", parts: [{ type: "text", text: "second" }] },
+		]);
+		store.append(
+			"app/ctx-after",
+			[{ id: "a2", role: "assistant", parts: [{ type: "text", text: "ok" }], metadata: metered(12_000) }],
+			{ anchorSeq: u2 ?? null },
+		);
+		const body = await (await call("/api/app/conversations/ctx-after/context")).json();
+		expect(body).toMatchObject({ input: 12_000, estimated: false });
+	} finally {
+		_resetModelsDevForTest();
+		http.stop();
+	}
+});
+
+test("context after a stopped turn counts the note the turn left behind", async () => {
+	const { http, call, store } = setup();
+	_primeModelsDevForTest({ zai: { models: { m: { limit: { context: 116_384 } } } } });
+	try {
+		await call("/api/app/conversations", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ id: "ctx-stop" }),
+		});
+		const [u1] = store.append("app/ctx-stop", [
+			{ id: "u1", role: "user", parts: [{ type: "text", text: "first" }] },
+		]);
+		store.append(
+			"app/ctx-stop",
+			[{ id: "a1", role: "assistant", parts: [{ type: "text", text: "ok" }], metadata: metered(10_000) }],
+			{ anchorSeq: u1 ?? null },
+		);
+		const [u2] = store.append("app/ctx-stop", [
+			{ id: "u2", role: "user", parts: [{ type: "text", text: "second" }] },
+		]);
+		const read = async () => (await call("/api/app/conversations/ctx-stop/context")).json();
+		expect(await read()).toMatchObject({ input: 10_000, estimated: false });
+		const reply: Message = {
+			id: "a2",
+			role: "assistant",
+			parts: [{ type: "text", text: "w".repeat(80_000) }],
+		};
+		store.append(
+			"app/ctx-stop",
+			[unlandedProgressEvent("n".repeat(8_000), { kind: "aborted", runId: "r-1", reply })],
+			{ anchorSeq: u2 ?? null },
+		);
+		const body = (await read()) as { input: number; estimated: boolean };
+		expect(body.estimated).toBe(true);
+		expect(body.input).toBeGreaterThan(12_000);
+		expect(body.input).toBeLessThan(12_200);
 	} finally {
 		_resetModelsDevForTest();
 		http.stop();

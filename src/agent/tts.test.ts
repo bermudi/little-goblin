@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
 	chunkSpeech,
 	detectLanguage,
+	joinSpeech,
 	pickVoice,
 	STATUS_TAIL_MARK,
 	speakable,
@@ -320,5 +321,40 @@ describe("voice cast", () => {
 			},
 		);
 		expect(calls).toEqual([{ voice: "es-MX-JorgeNeural", lang: "es-MX" }]);
+	});
+});
+
+describe("joinSpeech", () => {
+	const tone = (seconds: number): Uint8Array => {
+		const made = Bun.spawnSync([
+			"ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", `sine=frequency=440:duration=${seconds}`,
+			"-ac", "1", "-c:a", "libopus", "-f", "ogg", "pipe:1",
+		]);
+		expect(made.exitCode).toBe(0);
+		return new Uint8Array(made.stdout);
+	};
+	const seconds = (audio: Uint8Array): number => {
+		const decoded = Bun.spawnSync(
+			["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", "pipe:0", "-ar", "16000", "-ac", "1", "-f", "s16le", "pipe:1"],
+			{ stdin: audio },
+		);
+		expect(decoded.exitCode).toBe(0);
+		return decoded.stdout.byteLength / 2 / 16_000;
+	};
+
+	test("the parts of a long text become one playable voice note, in order and full length", async () => {
+		const joined = await joinSpeech([tone(1), tone(2)]);
+		expect(joined).toHaveLength(1);
+		expect(seconds(joined[0] ?? new Uint8Array())).toBeCloseTo(3, 0);
+	});
+
+	test("one part is returned untouched", async () => {
+		const only = new Uint8Array([1, 2, 3]);
+		expect(await joinSpeech([only])).toEqual([only]);
+	});
+
+	test("a failed join keeps every part", async () => {
+		const parts = [new Uint8Array([1]), new Uint8Array([2])];
+		expect(await joinSpeech(parts)).toEqual(parts);
 	});
 });

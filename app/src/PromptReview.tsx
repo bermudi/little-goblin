@@ -87,7 +87,7 @@ export function PromptReview({
 				</p>
 			)}
 			{error !== null && <p className="error" role="alert">{error}</p>}
-			{error !== null && <button type="button" onClick={() => void refresh()}>Try again</button>}
+			{error !== null && <button type="button" className="ghost" onClick={() => void refresh()}>Try again</button>}
 			{[...grouped].map(([group, inputs], index) => (
 				<section key={group} aria-labelledby={`${sectionId}-group-${index}`}>
 					<h3 id={`${sectionId}-group-${index}`}>{group}</h3>
@@ -106,7 +106,7 @@ export function PromptReview({
 								<p>Can&apos;t read this file</p>
 							) : (
 								<Collapsible>
-									<CollapsibleTrigger>Show exact text</CollapsibleTrigger>
+									<CollapsibleTrigger className="ghost">Show exact text</CollapsibleTrigger>
 									<CollapsiblePanel>
 										<pre className="prompt-review-text">{input.text}</pre>
 									</CollapsiblePanel>
@@ -115,6 +115,7 @@ export function PromptReview({
 							{input.trust !== "trusted" && input.sha256 !== null && (
 								<Button
 									type="button"
+									className="addbtn"
 									disabled={trusting !== null}
 									pendingAnnouncement="Trusting prompt version"
 									onClick={() => trust(input)}

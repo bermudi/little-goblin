@@ -290,3 +290,12 @@ describe("text contrast tokens", () => {
 		expect(ratio("fg-muted")).toBeGreaterThan(ratio("fg-subtle") + 0.7);
 	});
 });
+
+describe("approval card title", () => {
+	test("a long name wraps in full, so the operator reads what they approve", () => {
+		const rule = /\n\.approval-card \.op-item-title \{([^}]*)\}/.exec(css)?.[1] ?? "";
+		expect(rule).toMatch(/white-space:\s*normal/);
+		expect(rule).toMatch(/overflow:\s*visible/);
+		expect(rule).toMatch(/overflow-wrap:\s*anywhere/);
+	});
+});

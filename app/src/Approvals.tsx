@@ -396,7 +396,6 @@ export function ProgramApprovalCard({
 					Reject
 				</button>
 			</div>
-			{decision.busy && <p className="cap" role="status">Working…</p>}
 			<DecisionResult decision={decision} />
 		</>
 	);
@@ -658,7 +657,6 @@ export function MailApprovalCard({
 					</button>
 				</div>
 			)}
-			{decision.busy && <p className="cap" role="status">Working…</p>}
 			<DecisionResult decision={decision} />
 		</>
 	);
@@ -699,7 +697,7 @@ function DecisionResult({
 }) {
 	return (
 		<>
-			{decision.busy && <p className="cap">Working…</p>}
+			{decision.busy && <p className="cap" role="status">Working…</p>}
 			{decision.err !== null && <p className="error">{decision.err}</p>}
 			{decision.result !== null && decision.result.status !== "form" && (
 				<div className={`approval-result st-${decision.result.status}`}>

@@ -157,6 +157,30 @@ test("an approval the server cannot apply shows the server's reason, not the sta
 	expect(container.textContent).not.toContain("http 422");
 });
 
+test("a program approval shows one busy line while the decision runs", async () => {
+	let release: () => void = () => {};
+	const gate = new Promise<void>((resolve) => { release = resolve; });
+	globalThis.fetch = Object.assign(
+		async (input: string | URL | Request, init?: RequestInit) => {
+			const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
+			if (url.pathname === "/api/app/approvals") return Response.json({ programs: [PROPOSAL], mail: [] });
+			if (url.pathname === "/api/app/approvals/program/7" && init?.method === "POST") {
+				await gate;
+				return Response.json({ status: "activated", message: "Program activated." });
+			}
+			throw new Error(`unexpected request: ${url.pathname}`);
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<Page />)));
+	await act(async () => { cardButton("Approve")?.click(); });
+	const busy = () => container.textContent!.split("Working…").length - 1;
+	expect(busy()).toBe(1);
+	await act(async () => release());
+	expect(busy()).toBe(0);
+});
+
 test("an action card shows exact arguments and posts one approval decision", async () => {
 	let decided = false;
 	let posted: unknown;

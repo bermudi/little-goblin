@@ -40,7 +40,7 @@ export interface CommandDeps {
 }
 
 function replyMemoryOff(deps: CommandDeps, conv: Conversation): void {
-	const note = parkedForgetNote(deps.store.memoryQueue.deletingCount(), true);
+	const note = parkedForgetNote(deps.store.memoryQueue.deletingCount(), "off");
 	reply(deps, conv, `memory is not configured — see docs/memory.md${note === "" ? "" : `\n${note}`}`);
 }
 

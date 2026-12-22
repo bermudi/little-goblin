@@ -448,6 +448,13 @@ describe("1min relay — the effort knob is OpenAI-only", () => {
 		});
 	});
 
+	test("a suffixed gpt-6 sol/luna id gets the same disable as the bare id", () => {
+		expect(thinkingLevelsFor("openai-compatible", "gpt-6-sol-2026-05", base)).toEqual(["off"]);
+		expect(thinkingOptions(cfg, "onemin/gpt-6-luna-mini", "high")).toEqual({
+			onemin: { reasoningEffort: "none" },
+		});
+	});
+
 	test("every other family sends nothing — the relay rejects the knob", () => {
 		expect(thinkingOptions(cfg, "onemin/glm-5.2", "medium")).toBeUndefined();
 		expect(thinkingOptions(cfg, "onemin/glm-5.2", "off")).toBeUndefined();

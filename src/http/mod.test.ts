@@ -113,6 +113,28 @@ describe("http door", () => {
 		}
 	});
 
+	test("a large JSON answer is compressed on the wire", async () => {
+		useHome("goblin-http-");
+		const items = Array.from({ length: 300 }, (_, i) => ({ id: i, text: "the same words again" }));
+		const http = startHttp({
+			configRef: { current: { ...baseConfig } },
+			botToken: TOKEN,
+			onConfigWritten: () => {},
+			appApi: async () => Response.json({ items }, { headers: { "cache-control": "no-store" } }),
+		});
+		try {
+			const url = `http://127.0.0.1:${http.port}/api/app/anything`;
+			const res = await fetch(url, { headers: { "accept-encoding": "br" } });
+			expect(res.headers.get("content-encoding")).toBe("br");
+			expect(await res.json()).toEqual({ items });
+			const plain = await fetch(url, { headers: { "accept-encoding": "identity" } });
+			expect(plain.headers.has("content-encoding")).toBe(false);
+			expect(await plain.json()).toEqual({ items });
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("an unexpected handler throw is a logged 500, not a framework error page", async () => {
 		useHome("goblin-http-");
 		const logFile = join(process.env.GOBLIN_HOME!, "goblin.log");

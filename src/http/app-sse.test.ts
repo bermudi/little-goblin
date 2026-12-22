@@ -31,6 +31,17 @@ describe("app SSE writer", () => {
 		expect(writer.wireDied()).toBe(false);
 	});
 
+	test("leaves provider metadata out of the stream", async () => {
+		const writer = appSseWriter("app/thin", 0);
+		const reader = writer.body.getReader();
+		const chunk = { type: "reasoning-end", id: "r1", providerMetadata: { openai: { sealed: "private-blob" } } } as const;
+		writer.write(chunk);
+		const sent = new TextDecoder().decode((await reader.read()).value);
+		expect(sent).toBe('data: {"type":"reasoning-end","id":"r1"}\n\n');
+		expect(chunk.providerMetadata.openai.sealed).toBe("private-blob");
+		writer.dispose();
+	});
+
 	test("does not duplicate an error chunk and closes a failed turn with an error finish", async () => {
 		const writer = appSseWriter("app/failed", 0);
 		const reader = writer.body.getReader();

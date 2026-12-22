@@ -5868,14 +5868,14 @@ describe("a stale refresh failure does not clobber a newer refresh", () => {
 		await settle();
 		await act(async () =>
 			gets[gets.length - 1]!.resolve(
-				new Response(JSON.stringify({ error: "boom" }), {
+				new Response(JSON.stringify({ error: "database busy for list" }), {
 					status: 500,
 					headers: { "content-type": "application/json" },
 				}),
 			),
 		);
 		await settle();
-		expect(container.textContent).toContain("Couldn't load the chat list.");
+		expect(container.textContent).toContain("Couldn't load the chat list. database busy for list");
 		const before = gets.length;
 		const tryAgain = [...container.querySelectorAll(".load-failed button")].find(
 			(b) => b.textContent === "Try again",

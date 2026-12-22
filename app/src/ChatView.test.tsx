@@ -2218,7 +2218,10 @@ describe("ChatView reload window (issue #79)", () => {
       });
       await waitUntil(() => dom.container.textContent?.includes("Couldn’t confirm delivery") === true);
       expect(editor.state.doc.textContent).toContain("please wait");
-      expect(dom.container.textContent).not.toContain("Failed to fetch");
+      const warning = [...dom.container.querySelectorAll('[role="alert"]')].find((el) =>
+        el.textContent?.includes("Couldn’t confirm delivery"),
+      );
+      expect(warning?.textContent).not.toContain("Failed to fetch");
     });
 
     test("the replayed reply replaces the partial one instead of repeating it", async () => {
@@ -8171,7 +8174,7 @@ describe("a chat that is still loading", () => {
           return new Response(JSON.stringify({ messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: "hello there" }] }], ratings: [], rateableMessageIds: [] }), { headers: { "content-type": "application/json" } });
         }
         if (url.endsWith("/pending")) {
-          if (state.pendingDown) return new Response("{}", { status: 500 });
+          if (state.pendingDown) return new Response(JSON.stringify({ error: "queue store offline" }), { status: 500, headers: { "content-type": "application/json" } });
           return new Response(JSON.stringify({ items: [] }), { headers: { "content-type": "application/json" } });
         }
         if (url.endsWith("/stream")) return new Response(null, { status: 204 });
@@ -8208,7 +8211,7 @@ describe("a chat that is still loading", () => {
     globalThis.fetch = historyFetch(state);
     await mountSlow();
     await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
-    expect(dom.container.textContent).toContain("Couldn't load your queued messages.");
+    expect(dom.container.textContent).toContain("Couldn't load your queued messages. queue store offline");
     state.pendingDown = false;
     await act(async () => tryAgain()!.click());
     await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));

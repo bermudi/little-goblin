@@ -56,16 +56,21 @@ const alertSchema = z.object({
 
 type AlertRow = z.infer<typeof alertSchema>;
 
-const ALERT_DETAIL = `WITH alert AS (
-		SELECT a.*, p.name, p.target, ${appRollDestinationOf("p.target")} AS destination,
-			p.id IS NOT NULL AS program_exists,
-			(SELECT MAX(c.memory_excluded) FROM conversations c
-			 WHERE c.id = p.target OR c.id GLOB p.target || ':*') IS 0 AS on_record,
-			(SELECT b.name FROM bot_chats bc JOIN bots b ON b.id = bc.bot_id
-			 WHERE bc.conversation_id = p.target AND bc.bot_id <> '${LITTLE_GOBLIN_BOT_ID}') AS bot_name
+const ALERT_DETAIL = `WITH ran AS (
+		SELECT a.*, p.name, p.target, p.id IS NOT NULL AS program_exists,
+			COALESCE(r.chat_id, p.target) AS ran_in,
+			COALESCE(r.chat_id, ${appRollDestinationOf("p.target")}) AS destination
 		FROM program_run_alerts a
 		LEFT JOIN programs p ON p.id = a.program_id
+		LEFT JOIN program_runs r ON r.id = a.run_id
 		WHERE a.run_id = ?
+	), alert AS (
+		SELECT ran.*,
+			(SELECT MAX(c.memory_excluded) FROM conversations c
+			 WHERE c.id = ran.ran_in OR c.id GLOB ran.ran_in || ':*') IS 0 AS on_record,
+			(SELECT b.name FROM bot_chats bc JOIN bots b ON b.id = bc.bot_id
+			 WHERE bc.conversation_id = ran.ran_in AND bc.bot_id <> '${LITTLE_GOBLIN_BOT_ID}') AS bot_name
+		FROM ran
 	)
 	SELECT a.run_id, a.program_id, a.scheduled_for, a.problem, a.program_exists,
 		r.outcome, r.message, r.conversation_id,
@@ -148,12 +153,28 @@ function programLabel(row: AlertRow): string {
 	return name === "" ? `${owner} #${row.program_id}` : `${owner} "${name}" (#${row.program_id})`;
 }
 
+function closeOpenFence(text: string): string {
+	let open: string | null = null;
+	for (const line of text.split("\n")) {
+		const fence = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+		const marker = fence?.[1];
+		if (marker === undefined) continue;
+		const rest = fence?.[2] ?? "";
+		if (open === null) {
+			if (!(marker.startsWith("`") && rest.includes("`"))) open = marker;
+		} else if (marker.startsWith(open[0] ?? "") && marker.length >= open.length && rest.trim() === "") {
+			open = null;
+		}
+	}
+	return open === null ? text : `${text}\n${open}`;
+}
+
 function cutReport(reply: string, bot: string): string {
-	if (reply.length <= REPORT_SHOWN) return reply;
+	if (reply.length <= REPORT_SHOWN) return closeOpenFence(reply);
 	const head = headOf(reply, REPORT_SHOWN);
 	const at = Math.max(head.lastIndexOf("\n\n"), head.lastIndexOf("\n"));
 	const kept = (at > 0 ? head.slice(0, at) : head).trimEnd();
-	return `${kept}\n\n… The rest is in ${bot}'s chat.`;
+	return `${closeOpenFence(kept)}\n\n… The rest is in ${bot}'s chat.`;
 }
 
 function reportText(row: AlertRow, publicUrl: string | undefined): string | null {
@@ -165,7 +186,7 @@ function reportText(row: AlertRow, publicUrl: string | undefined): string | null
 	const link = appId !== null && publicUrl !== undefined
 		? `\n\n[Open ${bot}'s chat](${appLink(publicUrl, appId)})`
 		: "";
-	return `**${bot}${name === "" ? "" : ` · ${name}`}:** ${cutReport(reply, bot)}${link}`;
+	return `**${bot}${name === "" ? "" : ` · ${name}`}:**\n\n${cutReport(reply, bot)}${link}`;
 }
 
 function alertText(row: AlertRow, publicUrl: string | undefined): string | null {

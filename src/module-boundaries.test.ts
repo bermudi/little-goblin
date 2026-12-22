@@ -30,7 +30,7 @@ const CLAUDE_SDK_IMPORT =
 	/(?:\bfrom\s*|\bimport\s*\(?\s*)["']@anthropic-ai\/claude-agent-sdk(?:\/[^"']*)?["']/;
 const RUNTIME_IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*)["']\.\.\/runtime\.ts["']/;
 const SIBLING_MOD_IMPORT =
-	/(?:\bimport\b|\bexport\b)(?!\s*type\b)[^;]*from\s*["']\.\/mod\.ts["']|\bimport\s*\(\s*["']\.\/mod\.ts["']\s*\)/;
+	/(?:\bimport\b|\bexport\b)(?!\s*type\b)[^;]*from\s*["']\.\/mod\.ts["']|\bimport\s*\(\s*["']\.\/mod\.ts["']\s*\)|\bimport\s*["']\.\/mod\.ts["']/;
 
 // Every import form that carries a specifier: `from "…"` (static
 // import/export, `import type` included), dynamic `import("…")` —

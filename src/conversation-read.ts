@@ -111,6 +111,8 @@ export interface AppConversationSummary {
 	// it under its parent. Null after the parent's delete.
 	parentId: string | null;
 	newReply: number | null;
+	model?: string;
+	thinking?: string;
 }
 
 export interface ConversationReads {

@@ -99,7 +99,7 @@ test("a failed initial load clears on reload too", async () => {
 	await act(async () => {
 		root?.render(<Probe load={() => impl()} />);
 	});
-	expect(err()).toBe("Couldn't reach goblin — check the tailnet.");
+	expect(err()).toBe("Something went wrong in the app. Reload and try again.");
 	expect(data()).toBe("—");
 
 	impl = () => Promise.resolve("up");

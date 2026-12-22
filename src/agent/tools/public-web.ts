@@ -11,7 +11,7 @@ import { guardedGet } from "./public-egress.ts";
 import type { EgressFailureKind, PublicEgressDeps } from "./public-egress.ts";
 import { runSearchChain } from "./search.ts";
 import { windowText } from "./truncate.ts";
-import { clampChars, fenceUntrusted, renderHits } from "./web.ts";
+import { clampChars, fenceUntrusted, looksBinary, renderHits } from "./web.ts";
 import type { SearchHit } from "./web.ts";
 
 export interface PublicWebDeps {
@@ -175,7 +175,7 @@ export function makePublicWebTools(deps: PublicWebDeps): Tools {
 				const readable = extractReadable(result.url, text);
 				return shapePublic(result.url, result.hops[0] ?? input.url, result.hops.length, readable.title, readable.text, input.maxChars);
 			}
-			if (TEXTUAL.test(contentType) || (contentType === "" && !result.body.includes(0))) {
+			if (TEXTUAL.test(contentType) || (contentType === "" && !looksBinary(result.body, text))) {
 				return shapePublic(result.url, result.hops[0] ?? input.url, result.hops.length, "", text, input.maxChars);
 			}
 			return {

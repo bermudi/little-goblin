@@ -1932,6 +1932,7 @@ describe("app chat", () => {
 			androidStatus: () => ({ configured: false, registered: false }),
 			registerAndroid: () => {},
 			unregisterAndroid: () => false,
+			notifyNotice: async () => {},
 			notifyDone: (conv, done) => {
 				pushed.push({ conversation: conv.id, done });
 				return Promise.resolve();
@@ -1974,6 +1975,7 @@ describe("app chat", () => {
 			androidStatus: () => ({ configured: false, registered: false }),
 			registerAndroid: () => {},
 			unregisterAndroid: () => false,
+			notifyNotice: async () => {},
 			notifyDone: (conv) => {
 				pushed.push(conv.id);
 				return Promise.resolve();

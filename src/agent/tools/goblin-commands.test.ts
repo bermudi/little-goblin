@@ -98,6 +98,7 @@ describe("assembled Goblin commands at the bash boundary", () => {
 				received.watch = { action: "list" };
 				return [];
 			},
+			active: () => [],
 		} as unknown as Watches;
 		const conv = store.resolve(appAddress("commands-test"), "/work") as Conversation;
 		const tools = makeTurnTools({
@@ -132,7 +133,7 @@ describe("assembled Goblin commands at the bash boundary", () => {
 					received.mail = input;
 					return { queued: 1, status: "awaiting approval" };
 				},
-			} as unknown as Pick<MailApproval, "requestDraft">,
+			} as unknown as Pick<MailApproval, "requestDraft" | "withdrawDraft">,
 			programApproval: {
 				requestApproval: async () => {},
 			} as Pick<ProgramApproval, "requestApproval">,

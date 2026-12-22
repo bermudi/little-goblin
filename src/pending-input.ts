@@ -17,7 +17,7 @@ const rowSchema = z.object({
 const messageSchema = z.looseObject({
 	id: z.string().min(1),
 	role: z.literal("user"),
-	parts: z.array(z.looseObject({ type: z.string() })).min(1),
+	parts: z.array(z.unknown()).min(1),
 });
 
 export type PendingInputMode = "steer" | "followUp";
@@ -87,7 +87,7 @@ export class PendingInputs {
 		const message = messageSchema.parse(raw);
 		const parts = message.parts.map((part) => {
 			const checked = messagePartSchema.safeParse(part);
-			if (checked.success) return part;
+			if (checked.success) return checked.data;
 			log.warn("corrupt pending input part — degrading to placeholder", checked.error, {
 				conversation: row.conversation,
 				pendingId: row.id,

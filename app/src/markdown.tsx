@@ -284,7 +284,7 @@ function CodeBlock({
 					aria-expanded={open}
 					onClick={() => setOpen((o) => !o)}
 				>
-					{open ? "show less" : `show all ${lines} lines`}
+					{open ? "Show less" : `Show all ${lines} lines`}
 				</button>
 			)}
 		</div>

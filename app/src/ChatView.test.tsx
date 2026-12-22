@@ -4653,6 +4653,7 @@ describe("ChatView edit and branch", () => {
     await act(async () => {
       dom.container.querySelector<HTMLButtonElement>('button[aria-label="Edit message"]')?.click();
     });
+    expect([...dom.container.querySelectorAll(".msg-edit-tools button")].map((b) => b.textContent)).toEqual(["File", "Skill"]);
     const input = dom.container.querySelector<HTMLInputElement>('.msg-edit input[type="file"]');
     expect(input).not.toBeNull();
     Object.defineProperty(input!, "files", {
@@ -5542,7 +5543,7 @@ describe("ChatView edit and branch", () => {
     const branchBtn = dom.container.querySelector<HTMLButtonElement>(
       'button[aria-label="Branch conversation"]',
     )!;
-    expect(branchBtn.textContent).toBe("⑂ branch");
+    expect(branchBtn.textContent).toBe("⑂ Branch");
     await act(async () => {
       branchBtn.dispatchEvent(
         new dom.win.Event("click", { bubbles: true }) as unknown as Event,
@@ -7331,10 +7332,10 @@ describe("MessageParts fence clipping (happy-dom)", () => {
     const pre = dom.container.querySelector("pre")!;
     const more = dom.container.querySelector(".codeblock-more")!;
     expect(pre.classList.contains("clip")).toBe(true);
-    expect(more.textContent).toBe("show all 30 lines");
+    expect(more.textContent).toBe("Show all 30 lines");
     await click(more);
     expect(pre.classList.contains("clip")).toBe(false);
-    expect(more.textContent).toBe("show less");
+    expect(more.textContent).toBe("Show less");
     await click(more);
     expect(pre.classList.contains("clip")).toBe(true);
   });

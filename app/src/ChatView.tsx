@@ -342,10 +342,10 @@ function EditMessageBox({
       />
       <div className="msg-edit-tools">
         <button type="button" aria-label="Attach a file" onClick={() => fileInput.current?.click()}>
-          file
+          File
         </button>
         <button type="button" aria-label="Add a skill" onClick={() => setSkillPickerOpen(true)}>
-          skill
+          Skill
         </button>
       </div>
       {uploadErrors.map((message) => (

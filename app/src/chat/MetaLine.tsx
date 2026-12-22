@@ -330,7 +330,7 @@ export function ActionBar({
 						aria-label={speech.phase === "open" ? "Stop reading aloud" : "Read aloud"}
 						disabled={speech.phase === "loading"}
 					>
-						{speech.phase === "open" ? "■ stop" : speech.phase === "loading" ? "loading…" : "▶ read"}
+						{speech.phase === "open" ? "■ Stop" : speech.phase === "loading" ? "Loading…" : "▶ Read"}
 					</button>
 				)}
 				{rateable && (
@@ -343,7 +343,7 @@ export function ActionBar({
 							aria-pressed={rating === "up"}
 							disabled={ratingPending}
 						>
-							helpful
+							Helpful
 						</button>
 						<button
 							type="button"
@@ -353,7 +353,7 @@ export function ActionBar({
 							aria-pressed={rating === "down"}
 							disabled={ratingPending}
 						>
-							bad
+							Bad
 						</button>
 					</>
 				)}
@@ -361,7 +361,7 @@ export function ActionBar({
 				{ratingError !== null && <span className="msg-err">{ratingError}</span>}
 				{isLastAssistant && !busy && (
 					<button type="button" onClick={onRetry} aria-label="Retry">
-						↻ retry
+						↻ Retry
 					</button>
 				)}
 				{onBranch !== null && (
@@ -371,7 +371,7 @@ export function ActionBar({
 						aria-label="Branch conversation"
 						disabled={busy || branchPending}
 					>
-						{branchPending ? "branching…" : "⑂ branch"}
+						{branchPending ? "Branching…" : "⑂ Branch"}
 					</button>
 				)}
 				{branchError !== null && <span className="msg-err">{branchError}</span>}

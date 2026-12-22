@@ -382,4 +382,29 @@ test("the waiting list shows this chat's open drafts, and not decided, expired o
 	held.resume();
 	await tap;
 	expect(f.approval.waitingDrafts("gmail", CHAT)).toEqual({ drafts: [] });
+	await f.draft(mail("17:00"));
+	expect(f.approval.waitingDrafts("gmail", CHAT).drafts).toHaveLength(1);
+	f.control.now = new Date(Date.now() + 2 * OUTBOX_TTL_MS);
+	expect(f.approval.pending()).toHaveLength(1);
+	expect(f.approval.waitingDrafts("gmail", CHAT)).toEqual({ drafts: [] });
+});
+
+test("a waiting reply names the message it answers, so a correction stays in the thread", async () => {
+	const f = fixture();
+	await f.draft({ ...mail("15:00"), replyToId: "msg-7" });
+	await f.draft(mail("16:00"));
+	const [reply, plain] = f.approval.waitingDrafts("gmail", CHAT).drafts;
+	expect(reply?.replyToId).toBe("msg-7");
+	expect(plain !== undefined && "replyToId" in plain).toBe(false);
+});
+
+test("a draft that waits on Gmail's own question says so, and not that Send is next", async () => {
+	const f = fixture();
+	f.control.asksForm = true;
+	const id = await f.draft(mail("15:00"));
+	expect((await f.approval.decide(id, "send", APP_ACTOR)).kind).toBe("form");
+	const listed = f.approval.waitingDrafts("gmail", CHAT).drafts;
+	expect(listed).toEqual([expect.objectContaining({ number: id, state: expect.stringContaining("Gmail asks") })]);
+	expect(listed[0]?.state).not.toContain("tap Send");
+	expect(JSON.stringify(listed)).not.toContain("credential");
 });

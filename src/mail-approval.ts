@@ -152,6 +152,7 @@ export interface WaitingDraft {
 	cc?: string[];
 	subject: string;
 	body: string;
+	replyToId?: string;
 	state: string;
 	created: string;
 }
@@ -276,8 +277,11 @@ export function startMailApproval(deps: MailApprovalDeps, tickMs = SWEEP_TICK_MS
 					body: row.body.length <= LISTED_BODY_CHARS
 						? row.body
 						: `${row.body.slice(0, LISTED_BODY_CHARS).replace(/[\uD800-\uDBFF]$/, "")}… [cut]`,
+					...(row.replyToId === null ? {} : { replyToId: row.replyToId }),
 					state: row.status === "sending"
 						? "the operator tapped Send; whether it went out is not known yet"
+						: forms.has(row.id)
+						? `the operator tapped Send; Gmail asks them to choose on the card until ${localTime(row.expiresAt)}`
 						: `waiting for the operator to tap Send until ${localTime(row.expiresAt)}`,
 					created: localTime(row.createdAt),
 				})),

@@ -360,6 +360,21 @@ describe("Composer skill staging", () => {
 	const skillParts = (parts: UIMessage["parts"]) =>
 		parts.filter((p) => p.type === "data-skill").map((p) => (p as { data: unknown }).data);
 
+	test("the picker opens on its filter and Escape returns focus to its button", async () => {
+		root = createRoot(container);
+		await act(async () => root?.render(<ComposerHarness />));
+		const active = () => (win.document.activeElement as unknown as HTMLElement | null)?.getAttribute("aria-label");
+		const opener = container.querySelector<HTMLElement>('button[aria-label="Invoke a skill"]');
+		opener?.focus();
+		await act(async () => opener?.click());
+		expect(active()).toBe("Filter skills");
+		await act(async () => {
+			win.document.activeElement?.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+		});
+		expect(container.querySelector('[role="dialog"]')).toBeNull();
+		expect(active()).toBe("Invoke a skill");
+	});
+
 	test("draft restore preserves repeated skill mentions", async () => {
 		root = createRoot(container);
 		const payload = [

@@ -585,6 +585,19 @@ describe("home screen", () => {
 		expect(page()).not.toContain("Couldn't load");
 	});
 
+	test("deleting an archived chat moves focus to the next row", async () => {
+		conversations = ["one", "two", "three"].map((id) => conv(id, { title: id, archivedAt: "2026-11-01T00:00:00Z" }));
+		await open("/app/archive");
+		const remove = container.querySelector<HTMLElement>('main [aria-label="Delete two"]');
+		remove?.focus();
+		await click('main [aria-label="Delete two"]');
+		await click(".confirm-ok");
+		await waitFor(() => win.document.activeElement !== win.document.body, "focus after the delete");
+		expect(container.querySelector('main [aria-label="Delete two"]')).toBeNull();
+		const active = win.document.activeElement as unknown as Element | null;
+		expect(active?.closest(".dt-row")?.textContent).toContain("three");
+	});
+
 	test("the open bot side chat and its descendants keep their row beyond the first page", async () => {
 		const sideChats = Array.from({ length: 6 }, (_, index) => conv(`side-${index}`));
 		conversations = [conv("workshop"), ...sideChats, conv("descendant", { parentId: "app/side-5" })];

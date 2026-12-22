@@ -91,7 +91,7 @@ export function SkillPickerSheet({
 	};
 
 	return (
-		<Sheet onClose={onClose}>
+		<Sheet onClose={onClose} initialFocus='input[aria-label="Filter skills"]'>
 			<header className="msheet-head">
 				<SheetTitle>Invoke a skill</SheetTitle>
 				<button type="button" aria-label="Close" onClick={onClose}>
@@ -139,7 +139,6 @@ export function SkillPickerSheet({
 						className="mono"
 						placeholder="Filter skills"
 						aria-label="Filter skills"
-						autoFocus
 						autoComplete="off"
 						spellCheck={false}
 					/>

@@ -1,5 +1,6 @@
 import type { UIMessage } from "ai";
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Drawer, DrawerBackdrop, DrawerContent, DrawerTitle } from "@ui-sdk/react/drawer";
 import { Dialog, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
 import {
@@ -1003,7 +1004,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 				return next;
 			});
 		setRowError(null);
-		setHeldDeletes((prev) => new Set(prev).add(c.id));
+		flushSync(() => setHeldDeletes((prev) => new Set(prev).add(c.id)));
 		rowRemoved(c.id);
 		undoToast.show({
 			message: `Deleted "${rowLabel(c)}"`,

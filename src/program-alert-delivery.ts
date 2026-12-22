@@ -19,9 +19,9 @@ export function deliverProgramAlerts(deps: AlertDelivery): void {
 	let changed: string | undefined;
 	const bells: { conversationId: string; bell: AlertBell }[] = [];
 	const config = deps.config();
-	flushProgramAlerts(deps.store.db, (text, bell, outside) => {
+	flushProgramAlerts(deps.store.db, (text, bell, outside, report) => {
 		const conversation = deps.store.currentAppRoll() ?? deps.store.rollApp(config);
-		deps.store.append(conversation.id, [noticeMessage(text)]);
+		deps.store.append(conversation.id, [noticeMessage(text, report ? { botReport: true } : undefined)]);
 		if (outside !== null) deps.sources.markConversation(conversation.id, outside);
 		changed = conversation.id;
 		if (bell !== null) bells.push({ conversationId: conversation.id, bell });

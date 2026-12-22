@@ -432,6 +432,7 @@ export function buildSystemPrompt(
 		...(has("program")
 			? [
 					`- ${ref("program")} manages standing orders, for work to do each time — create one only when explicitly asked.`,
+					`  "Every morning give me X" and "tell me when X happens" ask for one: create it, the approval card is the question.`,
 					`  Fresh runs report problems and explicit messages to Rolling. Chat runs reply in their own chat.`,
 				]
 			: []),

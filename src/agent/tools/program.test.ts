@@ -1126,26 +1126,30 @@ describe("program tool", () => {
 		const runChat = store.resolve(appAddress("run-limit"), "/w");
 		const runId = programs.runs.start(program.id, now, now);
 		programs.runs.attachConversation(runId, runChat.id);
+		for (const message of ["x".repeat(4000), `${"x".repeat(3999)} `, `\n${"x".repeat(3999)}`]) {
+			const input = programInputSchema.parse({
+				action: "report",
+				runId,
+				outcome: "done",
+				reason: "Checked",
+				message,
+			});
+			expect(await exec(tool, input)).toEqual({
+				error:
+					"The message reached the 4000-character limit and may be cut off. Nothing was recorded. Report again with a shorter, complete message.",
+			});
+			expect(programs.runs.get(runId)).toMatchObject({ outcome: null, message: null });
+		}
+		expect(
+			programInputSchema.safeParse({ action: "report", runId, outcome: "done", reason: "Checked", message: " \n " }).success,
+		).toBe(false);
 		expect(
 			await exec(tool, {
 				action: "report",
 				runId,
 				outcome: "done",
 				reason: "Checked",
-				message: "x".repeat(4000),
-			}),
-		).toEqual({
-			error:
-				"The message reached the 4000-character limit and may be cut off. Nothing was recorded. Report again with a shorter, complete message.",
-		});
-		expect(programs.runs.get(runId)).toMatchObject({ outcome: null, message: null });
-		expect(
-			await exec(tool, {
-				action: "report",
-				runId,
-				outcome: "done",
-				reason: "Checked",
-				message: "All clear",
+				message: " All clear\n",
 			}),
 		).toEqual({ reported: "done", runId });
 		expect(programs.runs.get(runId)).toMatchObject({ outcome: "done", message: "All clear" });

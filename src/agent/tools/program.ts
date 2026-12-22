@@ -143,7 +143,12 @@ const reportSchema = z.object({
 	runId: z.number().int().positive(),
 	outcome: z.enum(["done", "no_change", "blocked", "needs_operator"]),
 	reason: z.string().trim().min(1).max(500).optional(),
-	message: z.string().trim().min(1).max(REPORT_MESSAGE_LIMIT).optional(),
+	message: z
+		.string()
+		.min(1)
+		.max(REPORT_MESSAGE_LIMIT)
+		.refine((text) => text.trim() !== "", "must not be blank")
+		.optional(),
 });
 const actionSchema = z.discriminatedUnion("action", [
 	listSchema,
@@ -260,7 +265,7 @@ export const programTool = (deps: ProgramToolDeps) => {
 							error: `The message reached the ${REPORT_MESSAGE_LIMIT}-character limit and may be cut off. Nothing was recorded. Report again with a shorter, complete message.`,
 						};
 					}
-					const accepted = deps.programs.runs.report(input.runId, input.outcome, input.reason ?? null, new Date((deps.now ?? Date.now)()), input.message ?? null);
+					const accepted = deps.programs.runs.report(input.runId, input.outcome, input.reason ?? null, new Date((deps.now ?? Date.now)()), input.message?.trim() ?? null);
 					if (!accepted) return { error: "Run already reported, closed, or disabled." };
 					log.info("scheduled outcome reported", { runId: input.runId, outcome: input.outcome });
 					return { reported: input.outcome, runId: input.runId };

@@ -332,6 +332,28 @@ describe("ThreadSourcesSheet", () => {
 		expect(container.textContent).not.toContain("Couldn't load the skills");
 	});
 
+	test("a failed page of exchanges is asked for again; a failed first page is not called empty", async () => {
+		const offsets: (string | null)[] = [];
+		globalThis.fetch = ((input: RequestInfo | URL) => {
+			const url = new URL(String(input), "https://x");
+			if (url.pathname === "/api/app/skills/from") return Promise.resolve(json({ items: [] }));
+			offsets.push(url.searchParams.get("offset"));
+			if (offsets.length % 2 === 1) return Promise.resolve(json({ error: "memory is down" }, 503));
+			const doc = { ...DOC, id: `${DOC.id}-${offsets.length}` };
+			return Promise.resolve(json({ items: [doc], total: 2, limit: 20, offset: 0 }));
+		}) as typeof fetch;
+		mount();
+		await flush();
+		expect(container.textContent).toContain("Couldn't load the retained exchanges.");
+		expect(container.textContent).not.toContain("Nothing retained.");
+		for (const label of ["Try again", "Load more", "Try again"]) {
+			await click(btn(label));
+			await flush();
+		}
+		expect(offsets.map(Number)).toEqual([0, 0, 1, 1]);
+		expect(btn("Load more")).toBeUndefined();
+	});
+
 	test("empty sections say so — absence of provenance is not an error", async () => {
 		globalThis.fetch = ((input: RequestInfo | URL) => {
 			const url = new URL(String(input), "https://x");

@@ -102,7 +102,7 @@ export function ThreadSourcesSheet({
 	const [items, setItems] = useState<MemoryDocListItem[]>([]);
 	const [total, setTotal] = useState(0);
 	const [listLoading, setListLoading] = useState(false);
-	const [listErr, setListErr] = useState<string | null>(null);
+	const [listErr, setListErr] = useState<{ reason: string; append: boolean } | null>(null);
 	const listSeq = useRef(0);
 	const skillSeq = useRef(0);
 	// Which bulk forget is in flight — one slot, so the three buttons
@@ -140,7 +140,7 @@ export function ThreadSourcesSheet({
 			(err: unknown) => {
 				if (seq !== listSeq.current) return;
 				setListLoading(false);
-				setListErr(describe(err));
+				setListErr({ reason: describe(err), append });
 			},
 		);
 	};
@@ -304,9 +304,9 @@ export function ThreadSourcesSheet({
 							)}
 							<h4 className="ops-h2">Retained exchanges</h4>
 							{sheet.detailErr !== null && <p className="error">{sheet.detailErr}</p>}
-							{listErr !== null && <LoadFailed what="the retained exchanges" reason={listErr} onRetry={() => loadDocs(0, false)} />}
+							{listErr !== null && <LoadFailed what="the retained exchanges" reason={listErr.reason} onRetry={() => listErr.append ? loadDocs(items.length, true) : loadDocs(0, false)} />}
 							<div className="card">
-								{items.length === 0 && !listLoading && <p className="empty">Nothing retained.</p>}
+								{items.length === 0 && !listLoading && listErr === null && <p className="empty">Nothing retained.</p>}
 								{items.map((d) => (
 									<MemoryDocRow key={d.id} doc={d} onOpen={sheet.open} />
 								))}

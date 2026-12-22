@@ -1214,7 +1214,6 @@ function Chat({
     if (wasBusy) follow.jumpToEnd();
     else follow.followReply(optimistic.id);
     const optimisticPendingId = `optimistic-${optimistic.id}`;
-    if (wasBusy && whenBusy === "followUp") queuedSends.current.add(optimistic.id);
     if (wasBusy) {
       setPendingItems((current) => [
         ...current,
@@ -1312,6 +1311,12 @@ function Chat({
   };
 
   const { stick, followQueued } = follow;
+  const noteQueued = useEffectEvent((items: AppPendingInput[]) => {
+    for (const { mode, status: sent, message } of items)
+      if (mode === "followUp" && sent === "waiting" && !messages.some((m) => m.id === message.id))
+        queuedSends.current.add(message.id);
+  });
+  useLayoutEffect(() => noteQueued(pendingItems), [pendingItems]);
   useLayoutEffect(() => {
     const started = messages.findLast((m) => queuedSends.current.has(m.id));
     if (started === undefined) return;

@@ -2871,7 +2871,8 @@ describe("ChatView mid-turn steer", () => {
     expect(chatPosts[1]?.message?.parts).toEqual([{ type: "text", text: "queue this" }]);
   });
 
-  test("a queued message's long reply holds its start in view (#855)", async () => {
+  test.each(["sent here", "waiting when the chat opens"])("a queued message's long reply holds its start in view: %s (#855)", async (origin) => {
+    const restored = origin !== "sent here";
     const proto = dom.win.HTMLElement.prototype;
     const names = ["scrollHeight", "clientHeight", "scrollTop", "getBoundingClientRect"] as const;
     const real = names.map((name) => [name, Object.getOwnPropertyDescriptor(proto, name)] as const);
@@ -2907,7 +2908,8 @@ describe("ChatView mid-turn steer", () => {
       },
     });
     let history = [userMsg("u1", "run the thing")];
-    let queued: UIMessage | undefined;
+    let queued: UIMessage | undefined = restored ? userMsg("q1", "queue this") : undefined;
+    let waiting = restored;
     globalThis.fetch = Object.assign(
       async (input: RequestInfo | URL, init?: RequestInit) => {
         const url =
@@ -2917,7 +2919,9 @@ describe("ChatView mid-turn steer", () => {
         if (url.endsWith("/events"))
           return new Response(eventsStream, { headers: { "content-type": "text/event-stream" } });
         if (url.endsWith("/stream")) return new Response(null, { status: 204 });
-        if (url.endsWith("/pending")) return jsonResponse({ items: [] });
+        if (url.endsWith("/pending")) return jsonResponse({
+          items: waiting ? [{ id: "pending-1", mode: "followUp", message: queued, createdAt: "2026-12-01T00:00:00Z", status: "waiting" }] : [],
+        });
         if (url === "/api/app/chat") {
           queued = (JSON.parse(String(init?.body)) as { message: UIMessage }).message;
           return jsonResponse({ submitted: true, pendingId: "pending-1" }, 202);
@@ -2936,19 +2940,23 @@ describe("ChatView mid-turn steer", () => {
         ),
       );
       await until(() => dom.container.querySelector(".stop-btn") !== null);
-      const box = () => boxView(dom.container.querySelector(".message-box-wrap")!)!;
-      await act(async () => {
-        box().focus();
-        box().dispatch(box().state.tr.insertText("queue this"));
-      });
-      await act(async () => {
-        box().dom.dispatchEvent(
-          new dom.win.KeyboardEvent("keydown", {
-            bubbles: true, cancelable: true, key: "Enter", altKey: true,
-          }) as unknown as Event,
-        );
-      });
+      if (restored) await until(() => dom.container.querySelector(".pending-inputs") !== null);
+      else {
+        const box = () => boxView(dom.container.querySelector(".message-box-wrap")!)!;
+        await act(async () => {
+          box().focus();
+          box().dispatch(box().state.tr.insertText("queue this"));
+        });
+        await act(async () => {
+          box().dom.dispatchEvent(
+            new dom.win.KeyboardEvent("keydown", {
+              bubbles: true, cancelable: true, key: "Enter", altKey: true,
+            }) as unknown as Event,
+          );
+        });
+      }
       await until(() => queued !== undefined);
+      waiting = false;
       history = [
         ...history,
         { id: "a1", role: "assistant", parts: [{ type: "text", text: "done" }] },

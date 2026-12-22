@@ -5,6 +5,7 @@ import { Window } from "happy-dom";
 import { Editor } from "@milkdown/kit/core";
 import { replaceAll } from "@milkdown/kit/utils";
 import { NoteView } from "./NoteView.tsx";
+import { ts } from "./opsShared.tsx";
 import { LiveStore } from "./live.ts";
 import { NotesIndex } from "./NotesIndex.tsx";
 import { rawNoteDraft, writeNoteDraft } from "./noteDraft.ts";
@@ -536,7 +537,9 @@ describe("quiet harbor regressions", () => {
 			});
 			await waitFor(() => container.querySelector(".note-versions li") !== null, "the versions");
 			const row = container.querySelector(".note-versions li small")?.textContent ?? "";
-			expect(row).toMatch(/^[A-Z][a-z]{2} \d{1,2}, \d{2}:\d{2}( [AP]M)? · 12 B$/);
+			const iso = container.querySelector(".note-versions time")?.getAttribute("datetime") ?? "";
+			expect(row).toBe(`${ts(iso)} · 12 B`);
+			expect(row).not.toContain(iso);
 		});
 
 	test("earlier edits arriving late do not replace refreshed history", async () => {

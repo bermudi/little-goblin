@@ -305,6 +305,27 @@ describe("openCachePruning", () => {
 		}
 	});
 
+	test("a profile whose model label differs still applies, and logs one warning", () => {
+		const dir = tmpDir("goblin-prune-log-");
+		const logPath = join(dir, "goblin.log");
+		setLogFile(logPath);
+		try {
+			const f = fixture({ profile: { model: "zai/another-model" } });
+			completedCall(f.observation, f.conv.id, f.profile.routeKey, f.profile.settingsHash);
+			f.advance(IDLE_AFTER + 1);
+			f.pruning.pruneConversation(f.conv.id);
+			f.pruning.pruneConversation(f.conv.id);
+			const lines = readFileSync(logPath, "utf8")
+				.split("\n")
+				.filter((l) => l.includes("names a different model"));
+			expect(lines).toHaveLength(1);
+			expect(lines[0]).toContain("zai/another-model");
+			f.store.close();
+		} finally {
+			setLogFile(null);
+		}
+	});
+
 	test("a fresh contradiction under a revised profile is a new finding — the notice repeats", () => {
 		const dir = tmpDir("goblin-prune-log-");
 		const logPath = join(dir, "goblin.log");

@@ -523,6 +523,6 @@ function zaiCodingEndpoint(baseUrl?: string): boolean {
 }
 
 function glmVersion(modelId: string): { major: number; minor: number } {
-	const m = /^glm-(\d+)\.(\d+)/.exec(modelId);
-	return { major: m ? Number(m[1]) : 0, minor: m ? Number(m[2]) : 0 };
+	const m = /^glm-(\d+)(?:\.(\d+))?/.exec(modelId);
+	return { major: m ? Number(m[1]) : 0, minor: Number(m?.[2] ?? 0) };
 }

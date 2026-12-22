@@ -108,6 +108,10 @@ describe("thinkingLevelsFor — the ladder is the model's own set", () => {
 	test("glm-5.2 toggles and tops out at max", () => {
 		expect(thinkingLevelsFor("openai-compatible", "glm-5.2")).toEqual(["off", "high", "max"]);
 	});
+	test("a bare glm-6 takes the modern ladder; a bare glm-5 stays on the toggle", () => {
+		expect(thinkingLevelsFor("openai-compatible", "glm-6")).toEqual(["low", "high", "max"]);
+		expect(thinkingLevelsFor("openai-compatible", "glm-5")).toEqual(["off", "low"]);
+	});
 	test("older glm is a bare toggle", () => {
 		expect(thinkingLevelsFor("openai-compatible", "glm-4.6")).toEqual(["off", "low"]);
 	});

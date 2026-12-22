@@ -150,15 +150,37 @@ export interface ProgramsStore {
 // Validate + compute. Throws with cron-parser's own message — the tool
 // boundary surfaces it to the model, so it must be human-readable.
 export function nextFire(cron: string, from: Date): Date {
-	const expression = parseCron(cron, from);
-	const next = expression.next().toDate();
-	if (next.getTime() > from.getTime()) return next;
-	const firstMinute = (Math.floor(from.getTime() / 60_000) + 1) * 60_000;
-	for (let minute = 0; minute < STEP_BACK_SCAN_MINUTES; minute++) {
-		const at = new Date(firstMinute + minute * 60_000);
-		if (expression.includesDate(at)) return at;
+	let cursor = from;
+	for (let window = 0; window < MAX_SCAN_WINDOWS; window++) {
+		const expression = parseCron(cron, cursor);
+		let hint: Date | null = null;
+		try {
+			const next = expression.next().toDate();
+			if (next.getTime() > cursor.getTime()) hint = next;
+		} catch (err) {
+			if (!errorMessage(err).includes("loop limit")) throw err;
+		}
+		const firstMinute = (Math.floor(cursor.getTime() / 60_000) + 1) * 60_000;
+		const windowEnd = Math.min(
+			hint === null ? Number.POSITIVE_INFINITY : hint.getTime(),
+			firstMinute + STEP_BACK_SCAN_MINUTES * 60_000,
+		);
+		const scanner = parseCron(cron, cursor);
+		for (let at = firstMinute; at < windowEnd; at += 60_000) {
+			if (scanner.includesDate(new Date(at)) && !isRepeatedWallClock(at)) return new Date(at);
+		}
+		if (hint !== null) return hint;
+		cursor = new Date(windowEnd - 1);
 	}
-	return nextFire(cron, new Date(firstMinute + STEP_BACK_SCAN_MINUTES * 60_000));
+	throw new Error(`no occurrence of cron "${cron}" found after ${from.toISOString()}`);
+}
+
+const CLOCK_REPEAT_MINUTES = [15, 30, 45, 60, 90, 120];
+
+function isRepeatedWallClock(ms: number): boolean {
+	const eastMinutes = (at: number): number => -new Date(at).getTimezoneOffset();
+	const here = eastMinutes(ms);
+	return CLOCK_REPEAT_MINUTES.some((span) => eastMinutes(ms - span * 60_000) - here === span);
 }
 
 // The latest occurrence at or before `through`, walked forward from
@@ -191,6 +213,7 @@ export function nextFire(cron: string, from: Date): Date {
 // pure-forward sequence never yields).
 const MAX_CATCHUP_STEPS = 10_000;
 const STEP_BACK_SCAN_MINUTES = 180;
+const MAX_SCAN_WINDOWS = 48;
 
 // Occurrences in [firstMissed, through] inclusive — the coalesced count
 // a catch-up fire reports. Bounded like the catch-up scan itself.

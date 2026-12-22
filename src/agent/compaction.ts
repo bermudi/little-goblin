@@ -655,8 +655,12 @@ export async function runCompaction(
 	// the previous row's span — and the delta is the prefix parts
 	// [previous part, part); and (b) a fold that moves PAST the split
 	// event carries it sliced to its unfolded suffix, never whole.
-	const spanStart = (previous ? detail.findIndex((e) => e.seq === previous.boundarySeq) : -1) + 1;
 	const prevSplit = previous?.split ?? null;
+	const prevSplitIndex = prevSplit === null ? -1 : detail.findIndex((e) => e.seq === prevSplit.seq);
+	const spanStart =
+		prevSplitIndex >= 0
+			? prevSplitIndex
+			: (previous ? detail.findIndex((e) => e.seq === previous.boundarySeq) : -1) + 1;
 	const resplit = split !== null && prevSplit !== null && prevSplit.seq === split.seq;
 	let span = resplit
 		? []

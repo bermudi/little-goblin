@@ -224,6 +224,42 @@ describe("nextFire", () => {
 		});
 	});
 
+	describe("a clock change that cron-parser steps over (#1221)", () => {
+		test("Chatham, clocks forward: the schedule keeps every even minute and the latest agrees", () => {
+			inZone("Pacific/Chatham", () => {
+				const cron = "*/2 * * * *";
+				const first = new Date("2026-09-26T11:01:00Z");
+				const scan = new Date("2026-09-26T13:30:00Z");
+				expect(nextFire(cron, new Date("2026-09-26T13:13:00Z")).toISOString()).toBe(
+					"2026-09-26T13:15:00.000Z",
+				);
+				let at = first;
+				let steps = 0;
+				let last = first;
+				while (at.getTime() <= scan.getTime()) {
+					last = at;
+					steps++;
+					at = nextFire(cron, at);
+				}
+				expect(latestFireAtOrBefore(cron, first, scan).toISOString()).toBe(last.toISOString());
+				expect(missedCount(cron, first, scan)).toBe(steps);
+			});
+		});
+
+		test("Lord Howe, 30-minute change: a due hourly job still gets its latest and its count", () => {
+			inZone("Australia/Lord_Howe", () => {
+				const cron = "0 * * * *";
+				const first = new Date("2026-04-04T13:00:00Z");
+				const scan = new Date("2026-04-04T14:30:00Z");
+				expect(() => nextFire(cron, new Date("2026-04-04T14:00:00Z"))).not.toThrow();
+				const latest = latestFireAtOrBefore(cron, first, scan);
+				expect(latest.getTime()).toBeGreaterThanOrEqual(first.getTime());
+				expect(latest.getTime()).toBeLessThanOrEqual(scan.getTime());
+				expect(missedCount(cron, first, scan)).toBeGreaterThanOrEqual(1);
+			});
+		});
+	});
+
 	test("rejects a garbage expression with cron-parser's message", () => {
 		expect(() => nextFire("not a cron", NOW)).toThrow("invalid cron");
 		expect(() => nextFire("61 * * * *", NOW)).toThrow("invalid cron");

@@ -247,7 +247,7 @@ export function SettingsView({
 				// crash later when a save materializes from authDefaults or
 				// the model sheet reads the catalog.
 				if (!("authDefaults" in data) || !("modelCatalog" in data)) {
-					setLoadErr("The settings endpoint predates this client — restart goblin, then reload.");
+					setLoadErr("Goblin is running an older version than this app. Restart goblin, then reload.");
 					return;
 				}
 				const { draft: d, providers } = draftFromConfig(data.config, data.capabilities);
@@ -294,7 +294,7 @@ export function SettingsView({
 						err instanceof ApiError && err.status === 0
 							? err.message
 							: err instanceof ApiError
-								? `The settings endpoint answered ${err.status}: ${err.message}`
+								? `Settings didn't load: ${err.message}`
 								: describe(err),
 					);
 			},

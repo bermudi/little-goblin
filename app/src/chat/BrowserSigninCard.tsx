@@ -162,7 +162,7 @@ export function BrowserSigninCard({
 			{card.state === "submitted" && <p role="status">Submitted. Goblin checks the page to see if the sign-in worked.</p>}
 			{card.saved === "saved" && <p role="status">Saved to Proton Pass.</p>}
 			{card.saved === "failed" && <p className="ask-error" role="status">Saving to Proton Pass failed.</p>}
-			{card.state === "handover" && <p className="ask-error" role="status">Sign-in stopped: {card.reason ?? "operator review is needed"}.</p>}
+			{card.state === "handover" && <p className="ask-error" role="status">Sign-in stopped: {card.reason ?? "it needs you to take a look"}.</p>}
 			{card.state === "uncertain" && <p className="ask-error" role="status">The sign-in result is uncertain. Do not retry.</p>}
 			{card.state === "dismissed" && <p className="ask-closed" role="status">Sign-in request dismissed.</p>}
 			{error !== null && <p className="ask-error" role="alert">{error}</p>}

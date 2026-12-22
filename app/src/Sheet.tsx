@@ -5,11 +5,13 @@ export function Sheet({
 	onClose,
 	className,
 	initialFocus = "auto",
+	returnFocusTo,
 	children,
 }: {
 	onClose: () => void;
 	className?: string;
 	initialFocus?: string;
+	returnFocusTo?: Element | null;
 	children: ReactNode;
 }) {
 	return (
@@ -23,6 +25,7 @@ export function Sheet({
 			<DialogContent
 				className={className === undefined ? "msheet" : `msheet ${className}`}
 				initialFocus={initialFocus}
+				{...(returnFocusTo instanceof HTMLElement ? { finalFocus: returnFocusTo } : {})}
 			>
 				{children}
 			</DialogContent>

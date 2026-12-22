@@ -373,9 +373,10 @@ has no notice kind. A system message with no text (a card) and the
 
 **Small text keeps 4.5:1.** Every text token (`--app-fg`, `-muted`,
 `-subtle`, accent, danger, success, warning) reads at 4.5:1 or more on
-the page, the raised grays, the control fill and their hover and pressed
-states, in both themes. `app/src/styles.test.ts` resolves the tokens from
-the stylesheet and fails when one drops under. Change a shade in the
+the page, the raised grays and the control fill, and at 3:1 or more when
+hovered or pressed, in both themes. Muted and subtle stay apart from each
+other and from the main text. `app/src/styles.test.ts` resolves the tokens
+from the stylesheet and fails when one drops under. Change a shade in the
 shared tokens, never in a single rule.
 
 **A cramped column drops the width selector (ruling 2026-11-22, #891).**

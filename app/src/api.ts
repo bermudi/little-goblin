@@ -157,16 +157,23 @@ export class ApiError extends Error {
 		/** The parsed error body — structured refusal fields ride it,
 		 *  beyond the error string. */
 		readonly data?: unknown,
+		cause?: unknown,
 	) {
-		super(message);
+		super(message, cause === undefined ? undefined : { cause });
 	}
 }
 
-const errorBodySchema = z.looseObject({ error: z.string().optional() });
+export function statusFailure(lead: string, status: number): string {
+	return `${lead} (error ${status}). Try again.`;
+}
+
+export const UNREADABLE_ANSWER = "Goblin sent an answer the app can't read. Reload and try again.";
+
+const errorBodySchema = z.looseObject({ error: z.string().optional(), message: z.string().optional() });
 
 function errorDetail(body: unknown, fallback: string): string {
 	const parsed = errorBodySchema.safeParse(body);
-	return parsed.success && parsed.data.error !== undefined ? parsed.data.error : fallback;
+	return parsed.success ? (parsed.data.error ?? parsed.data.message ?? fallback) : fallback;
 }
 
 const appConversationItemSchema = z.object({
@@ -276,8 +283,7 @@ async function rawRequest(
 		},
 	}).catch((err: unknown) => {
 		if (init?.signal?.aborted === true) throw err;
-		const why = err instanceof Error ? ` (${err.message})` : "";
-		throw new ApiError(0, `Can't reach goblin — offline or connection dropped${why}`);
+		throw new ApiError(0, "Can't reach goblin — offline or connection dropped", undefined, err);
 	});
 }
 
@@ -286,8 +292,7 @@ async function jsonBody(res: Response): Promise<unknown> {
 		const raw: unknown = await res.json();
 		return raw;
 	} catch (err) {
-		const why = err instanceof Error ? err.message : "not json";
-		throw new ApiError(res.status, `bad response from goblin: ${why}`);
+		throw new ApiError(res.status, UNREADABLE_ANSWER, undefined, err);
 	}
 }
 
@@ -299,7 +304,7 @@ export async function requestMeta<T>(
 ): Promise<{ data: T; etag: string | null; version: string | null }> {
 	const res = await rawRequest(token, path, init);
 	if (!res.ok) {
-		let detail = `http ${res.status}`;
+		let detail = statusFailure("Goblin couldn't do that", res.status);
 		let body: unknown;
 		try {
 			body = await res.json();
@@ -313,9 +318,7 @@ export async function requestMeta<T>(
 	if (schema !== undefined) {
 		const parsed = schema.safeParse(raw);
 		if (!parsed.success) {
-			const why =
-				parsed.error instanceof z.ZodError ? z.prettifyError(parsed.error) : "shape mismatch";
-			throw new ApiError(res.status, `bad response from goblin: ${why}`);
+			throw new ApiError(res.status, UNREADABLE_ANSWER, undefined, parsed.error);
 		}
 		return {
 			data: parsed.data,
@@ -740,11 +743,11 @@ async function decodeNoteMutation(res: Response): Promise<{ data: AppNote; etag:
 		const raw = await jsonBody(res);
 		const parsed = z.looseObject({ note: appNoteSchema }).safeParse(raw);
 		if (!parsed.success)
-			throw new ApiError(409, `bad conflict response from goblin: ${z.prettifyError(parsed.error)}`);
+			throw new ApiError(409, UNREADABLE_ANSWER, undefined, parsed.error);
 		throw new NoteConflictError(parsed.data.note);
 	}
 	if (!res.ok) {
-		let detail = `http ${res.status}`;
+		let detail = statusFailure("Goblin couldn't do that", res.status);
 		try {
 			const raw: unknown = await res.json();
 			detail = errorDetail(raw, detail);
@@ -756,7 +759,7 @@ async function decodeNoteMutation(res: Response): Promise<{ data: AppNote; etag:
 	const raw = await jsonBody(res);
 	const parsed = appNoteSchema.safeParse(raw);
 	if (!parsed.success)
-		throw new ApiError(res.status, `bad response from goblin: ${z.prettifyError(parsed.error)}`);
+		throw new ApiError(res.status, UNREADABLE_ANSWER, undefined, parsed.error);
 	return { data: parsed.data, etag: res.headers.get("etag") };
 }
 
@@ -849,7 +852,7 @@ export async function fetchConversationFile(
 		`/api/app/conversations/${encodeURIComponent(id.slice("app/".length))}/file?path=${encodeURIComponent(path)}`,
 	);
 	if (!res.ok) {
-		let detail = `http ${res.status}`;
+		let detail = statusFailure("Couldn't load this file", res.status);
 		try {
 			const raw: unknown = await res.json();
 			detail = errorDetail(raw, detail);
@@ -1402,7 +1405,7 @@ export function tailLog(
 export async function fetchAttachment(token: string | null, name: string): Promise<Blob> {
 	const res = await rawRequest(token, `/api/app/attachments/file?name=${encodeURIComponent(name)}`);
 	if (!res.ok) {
-		let detail = `http ${res.status}`;
+		let detail = statusFailure("Couldn't load this file", res.status);
 		try {
 			const raw: unknown = await res.json();
 			detail = errorDetail(raw, detail);

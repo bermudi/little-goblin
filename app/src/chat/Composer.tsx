@@ -866,6 +866,7 @@ export function Composer({
 								}}
 								onToggleFavorite={starModel}
 								onClose={() => setModelSheetOpen(false)}
+								openedBy={modelBtnRef.current}
 							/>
 						)}
 					</>

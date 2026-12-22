@@ -19,7 +19,7 @@ export function SettingsDelegation({ ctx }: { ctx: SettingsCtx }) {
 		<>
 			<SectionHead
 				title="Delegation"
-				purpose="Coding agents Goblin can use when the operator names one."
+				purpose="Coding agents Goblin can hand work to when you ask for one by name."
 			/>
 			<div className="card">
 				<Row
@@ -62,7 +62,7 @@ export function SettingsDelegation({ ctx }: { ctx: SettingsCtx }) {
 				<>
 					<SectionHead
 						title="Coding agents"
-						purpose="Each name is what a delegate call passes as its harness. Kind selects the installed harness."
+						purpose="Each name is what you say to pick that agent. Kind is the program it runs."
 					/>
 					<div className="card">
 						{del.harnesses.length === 0 && (
@@ -97,7 +97,7 @@ export function SettingsDelegation({ ctx }: { ctx: SettingsCtx }) {
 										value={h.kind}
 										mono
 										placeholder="pi"
-										cap="The harness kind to launch."
+										cap="Which coding agent program to run."
 										onChange={(v) => setHarness(i, { kind: v })}
 									/>
 								</div>
@@ -116,8 +116,8 @@ export function SettingsDelegation({ ctx }: { ctx: SettingsCtx }) {
 										onChange={(e) => setHarness(i, { args: e.target.value })}
 									/>
 									<div className="cap">
-										The model goes here when the agent needs one. Do not repeat full-auto flags the
-										operator's shell alias already adds.
+										The model goes here when the agent needs one. Do not repeat full-auto flags your
+										shell alias already adds.
 									</div>
 								</div>
 								<Row

@@ -40,7 +40,7 @@ function waitsFor(d: OperatorDelegationItem): string {
 			? "Waiting for your answer in its conversation."
 			: "Waiting for your answer in its Telegram chat.";
 	}
-	if (d.status === "starting") return "Starting the harness; nothing to do yet.";
+	if (d.status === "starting") return "Starting the coding agent; nothing to do yet.";
 	return "Working. It reports when it needs you or finishes.";
 }
 

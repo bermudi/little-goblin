@@ -71,7 +71,7 @@ function SecretReveal({ url }: { url: string }) {
 						.catch(() => setCopied(false));
 				}}
 			>
-				{copied === true ? "copied" : "copy URL"}
+				{copied === true ? "Copied" : "Copy URL"}
 			</button>
 			{copied === false && <p className="error" role="alert">Couldn't copy. Select the URL and copy it yourself.</p>}
 		</div>

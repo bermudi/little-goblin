@@ -6665,7 +6665,7 @@ describe("AttachmentChip download failure", () => {
     await act(async () => {});
     const err = dom.container.querySelector(".msg-err");
     expect(err).not.toBeNull();
-    expect(err?.textContent).toContain("http 404");
+    expect(err?.textContent).toBe("Download failed: Couldn't load this file (error 404). Try again.");
   });
 });
 
@@ -7587,6 +7587,24 @@ describe("composer model knob (happy-dom)", () => {
     expect(dom.container.querySelector(".msheet")).toBeNull();
   });
 
+  test("Escape closes the picker sheet and focus returns to the model button", async () => {
+    await mount();
+    const button = knob() as HTMLElement;
+    button.focus();
+    await click(button);
+    const item = popItem("All models…") as HTMLElement;
+    item.focus();
+    await click(item);
+    expect(dom.container.querySelector(".msheet")).not.toBeNull();
+    await act(async () => {
+      (dom.win.document.activeElement as unknown as EventTarget | null)?.dispatchEvent(
+        new dom.win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }) as unknown as Event,
+      );
+    });
+    expect(dom.container.querySelector(".msheet")).toBeNull();
+    expect(dom.win.document.activeElement).toBe(button as never);
+  });
+
   test("a star in the sheet POSTs the toggle and refreshes favorites", async () => {
     await mount();
     await click(knob());
@@ -8184,8 +8202,8 @@ describe("wire parsers reject bad shapes", () => {
   });
 
   test("a dequeue body whose message parts are not parts throws", () => {
-    expect(() => parseDequeueParts({ message: { ...validMessage, parts: "nope" } })).toThrow("bad dequeue response");
-    expect(() => parseDequeueParts({ message: { ...validMessage, parts: [{ text: "no type" }] } })).toThrow("bad dequeue response");
+    expect(() => parseDequeueParts({ message: { ...validMessage, parts: "nope" } })).toThrow("Goblin sent an answer the app can't read. Reload and try again.");
+    expect(() => parseDequeueParts({ message: { ...validMessage, parts: [{ text: "no type" }] } })).toThrow("Goblin sent an answer the app can't read. Reload and try again.");
   });
 });
 

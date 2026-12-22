@@ -45,8 +45,8 @@
 :root {
 	--app-bg: #0d0d0d;
 	--app-fg: #e8e8ea;
-	--app-fg-muted: color-mix(in oklab, var(--app-fg) 76%, var(--app-bg));
-	--app-fg-subtle: color-mix(in oklab, var(--app-fg) 70%, var(--app-bg));
+	--app-fg-muted: color-mix(in oklab, var(--app-fg) 72%, var(--app-bg));
+	--app-fg-subtle: color-mix(in oklab, var(--app-fg) 64%, var(--app-bg));
 	/* Decorative hairline for cards and separators. */
 	--app-border: color-mix(in oklab, var(--app-fg) 10%, transparent);
 	/* Controls (fields, selects, buttons) must read at rest in both themes.
@@ -98,7 +98,8 @@
 		--app-danger: #a71d1d;
 		--app-success: #10632f;
 		--app-warning: #8b4007;
-		--app-fg-subtle: color-mix(in oklab, var(--app-fg) 72%, var(--app-bg));
+		--app-fg-muted: color-mix(in oklab, var(--app-fg) 76%, var(--app-bg));
+		--app-fg-subtle: color-mix(in oklab, var(--app-fg) 68%, var(--app-bg));
 		color-scheme: light;
 	}
 }
@@ -1318,7 +1319,12 @@ header h1 {
 	margin-block: 0.5rem;
 }
 .chat-loading-composer {
-	height: 6.25rem;
+	height: 5.03rem;
+}
+@media (max-width: 720px) {
+	.chat-loading-composer {
+		height: 5.37rem;
+	}
 }
 .chat .error {
 	margin: 0 1rem;
@@ -6364,7 +6370,10 @@ select.ui-input option {
 		min-height: 2.25rem;
 	}
 	.chain-btns button,
-	.seg-btn {
+	.seg-btn,
+	.pk-star,
+	.chip button,
+	.ghost-inline {
 		min-width: 2.25rem;
 		min-height: 2.25rem;
 	}

@@ -40,7 +40,9 @@ import {
 	patchConversation,
 	rollRollingChat,
 	setChatNotePin,
+	statusFailure,
 	telegramDoor,
+	UNREADABLE_ANSWER,
 } from "./api.ts";
 import { describe } from "./opsShared.tsx";
 import { composerDraftStorageKey, loadStagedPins, moveComposerDraft, saveComposerDraft, saveStagedPins } from "./composerDraft.ts";
@@ -121,7 +123,7 @@ function refusedNoteIds(body: unknown): string[] | null {
 function startFailureText(err: unknown): string {
 	if (err instanceof ApiError && err.status === 0)
 		return "Couldn't start a conversation — can't reach goblin. Check the connection, then resend.";
-	const why = err instanceof Error ? err.message : String(err);
+	const why = (err instanceof Error ? err.message : String(err)).replace(/\.$/, "");
 	return `Couldn't start a conversation: ${why}. Your message is still here.`;
 }
 
@@ -170,7 +172,7 @@ function AppShell() {
 						err instanceof ApiError
 							? err.status === 0
 								? err.message
-								: `The app channel answered ${err.status} — check goblin's log.`
+								: `Goblin had a problem (error ${err.status}). Check its log.`
 							: describe(err),
 					);
 				}
@@ -1237,7 +1239,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		const seq = navigationSeq.current;
 		const messageId = crypto.randomUUID();
 		const result = await requestBot(token, messageId, text);
-		if (!("conversationId" in result)) throw new Error("The request has no main chat.");
+		if (!("conversationId" in result)) throw new Error(UNREADABLE_ANSWER);
 		setBotRequestDraft((draft) => draft.trim() === text ? "" : draft);
 		if (seq === navigationSeq.current) {
 			setRollingViewing(null);
@@ -1954,14 +1956,14 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 											}
 											const why = typeof body === "object" && body !== null && "error" in body && typeof body.error === "string"
 												? `: ${body.error}`
-												: ` (${response.status})`;
+												: ` (error ${response.status})`;
 											setStartFailure(`Message rejected${why}. Your draft is still here.`);
 											return false;
 										}
-										if (response.status !== 202) throw new Error(`send failed (${response.status})`);
+										if (response.status !== 202) throw new Error(statusFailure("Couldn't send your message", response.status));
 										const result = parseAppChatResponse(await response.json());
 										if (!("conversationId" in result))
-											throw new Error("rolling send returned no conversation id");
+											throw new Error(UNREADABLE_ANSWER);
 										const pinsSaved = removeStagedPins("rolling", pinned.map((pin) => pin.id));
 										setRollingViewing(null);
 										setRollingRouted(result.conversationId);

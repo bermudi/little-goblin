@@ -7,7 +7,9 @@ import {
   branchConversation,
   getMessages,
   parseAppChatResponse,
+  statusFailure,
   stopConversation,
+  UNREADABLE_ANSWER,
 } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
 import { Outline } from "./Outline.tsx";
@@ -114,9 +116,9 @@ function isUiParts(value: unknown): value is UIMessage["parts"] {
 
 export function parseDequeueParts(value: unknown): UIMessage["parts"] {
   const parsed = z.looseObject({ message: pendingMessageSchema }).safeParse(value);
-  if (!parsed.success) throw new Error(`bad dequeue response: ${z.prettifyError(parsed.error)}`);
+  if (!parsed.success) throw new Error(UNREADABLE_ANSWER, { cause: parsed.error });
   const parts: unknown = parsed.data.message.parts;
-  if (!isUiParts(parts)) throw new Error("bad dequeue response: parts shape");
+  if (!isUiParts(parts)) throw new Error(UNREADABLE_ANSWER);
   return parts;
 }
 
@@ -1189,7 +1191,7 @@ function Chat({
       throw new Error(
         isObject(detail) && typeof detail.error === "string"
           ? detail.error
-          : `send failed (${response.status})`,
+          : statusFailure("Couldn't send your message", response.status),
       );
     }
     const raw: unknown = await response.json();
@@ -1251,7 +1253,7 @@ function Chat({
         const warn = deliveryWarnings.get(conversationId);
         if (warn) warn();
         else deliveryWarnings.set(conversationId, null);
-      } else setSendFailure(sendFailureText(err, "send failed"));
+      } else setSendFailure(sendFailureText(err, "Couldn't send your message. Try again."));
       return false;
     }
   };
@@ -1284,7 +1286,7 @@ function Chat({
         refreshTranscript();
         return;
       }
-      if (!response.ok) throw new Error(`pending input action failed (${response.status})`);
+      if (!response.ok) throw new Error(statusFailure("Couldn't update the queued message", response.status));
       const raw: unknown = await response.json();
       const parts = parseDequeueParts(raw);
       setPendingItems((current) => current.filter((row) => row.id !== item.id));
@@ -1292,7 +1294,7 @@ function Chat({
       refreshPending();
     } catch (err) {
       takenPendingIds.current.delete(item.id);
-      setSendFailure(err instanceof Error ? err.message : "pending input action failed");
+      setSendFailure(err instanceof Error ? err.message : "Couldn't update the queued message. Try again.");
     }
   };
 
@@ -1473,7 +1475,7 @@ function Chat({
           },
         ]);
         reloadTranscript("replace");
-        setSendFailure(sendFailureText(err, "edit failed"));
+        setSendFailure(sendFailureText(err, "Couldn't save your edit. Try again."));
       },
     );
   };

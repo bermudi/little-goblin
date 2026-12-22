@@ -444,7 +444,7 @@ export const searchTool = (deps: WebToolDeps) =>
 				count: input.count,
 				results: outcome.hits.length,
 				status: outcome.status,
-				fallback: outcome.failures.length > 0 || outcome.empty.length > 0,
+				fallback: outcome.failures.length + outcome.empty.length + Number(outcome.hits.length > 0) > 1,
 				ms: Date.now() - started,
 			});
 			if (outcome.hits.length === 0) return renderNoMatches(outcome);

@@ -490,6 +490,35 @@ describe("search fallback chain", () => {
 		}
 	});
 
+	test("the summary log calls it a fallback only when a second provider was asked", async () => {
+		logDir = mkdtempSync(join(tmpdir(), "goblin-searchlog-"));
+		const target = join(logDir, "goblin.log");
+		setLogFile(target);
+		const found = '<a class="result__a" href="https://example.org">Found</a>';
+		const none = '<div class="no-results__message">No results</div>';
+		const cases: Array<{ chain: typeof braveThenDdg; ddg: string; fallback: boolean }> = [
+			{ chain: [braveThenDdg[0]!], ddg: found, fallback: false },
+			{ chain: braveThenDdg, ddg: found, fallback: true },
+			{ chain: braveThenDdg, ddg: none, fallback: true },
+		];
+		const realFetch = globalThis.fetch;
+		try {
+			for (const c of cases) {
+				redirectVendors(serveBraveThenDdg(noMatches, () => new Response(c.ddg)));
+				await exec(searchTool(depsWith(c.chain)), { query: "quiet topic", count: 5 });
+				globalThis.fetch = realFetch;
+			}
+		} finally {
+			globalThis.fetch = realFetch;
+		}
+		const summaries = readFileSync(target, "utf8")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line) as Record<string, unknown>)
+			.filter((entry) => entry.msg === "web search");
+		expect(summaries.map((entry) => entry.fallback)).toEqual(cases.map((c) => c.fallback));
+	});
+
 	test("the log shows which provider returned what", async () => {
 		logDir = mkdtempSync(join(tmpdir(), "goblin-searchlog-"));
 		const target = join(logDir, "goblin.log");

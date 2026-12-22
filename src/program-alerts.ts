@@ -153,12 +153,28 @@ function programLabel(row: AlertRow): string {
 	return name === "" ? `${owner} #${row.program_id}` : `${owner} "${name}" (#${row.program_id})`;
 }
 
+function closeOpenFence(text: string): string {
+	let open: string | null = null;
+	for (const line of text.split("\n")) {
+		const fence = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+		const marker = fence?.[1];
+		if (marker === undefined) continue;
+		const rest = fence?.[2] ?? "";
+		if (open === null) {
+			if (!(marker.startsWith("`") && rest.includes("`"))) open = marker;
+		} else if (marker.startsWith(open[0] ?? "") && marker.length >= open.length && rest.trim() === "") {
+			open = null;
+		}
+	}
+	return open === null ? text : `${text}\n${open}`;
+}
+
 function cutReport(reply: string, bot: string): string {
-	if (reply.length <= REPORT_SHOWN) return reply;
+	if (reply.length <= REPORT_SHOWN) return closeOpenFence(reply);
 	const head = headOf(reply, REPORT_SHOWN);
 	const at = Math.max(head.lastIndexOf("\n\n"), head.lastIndexOf("\n"));
 	const kept = (at > 0 ? head.slice(0, at) : head).trimEnd();
-	return `${kept}\n\n… The rest is in ${bot}'s chat.`;
+	return `${closeOpenFence(kept)}\n\n… The rest is in ${bot}'s chat.`;
 }
 
 function reportText(row: AlertRow, publicUrl: string | undefined): string | null {
@@ -170,7 +186,7 @@ function reportText(row: AlertRow, publicUrl: string | undefined): string | null
 	const link = appId !== null && publicUrl !== undefined
 		? `\n\n[Open ${bot}'s chat](${appLink(publicUrl, appId)})`
 		: "";
-	return `**${bot}${name === "" ? "" : ` · ${name}`}:** ${cutReport(reply, bot)}${link}`;
+	return `**${bot}${name === "" ? "" : ` · ${name}`}:**\n\n${cutReport(reply, bot)}${link}`;
 }
 
 function alertText(row: AlertRow, publicUrl: string | undefined): string | null {

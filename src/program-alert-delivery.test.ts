@@ -62,7 +62,7 @@ describe("bot report delivery", () => {
 		const second = r.store.rollApp(config);
 		r.deliver();
 		expect(r.texts(first.id)).toEqual([]);
-		expect(r.texts(second.id)).toEqual([expect.stringContaining("**Gardener · watering:** Watered.")]);
+		expect(r.texts(second.id)).toEqual([expect.stringContaining("**Gardener · watering:**\n\nWatered.")]);
 		expect(r.emitted).toEqual([second.id]);
 		expect(r.pushed).toEqual([]);
 	});
@@ -79,7 +79,7 @@ describe("bot report delivery", () => {
 			text: m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join(""),
 		}));
 		expect(flags).toEqual([
-			{ report: true, text: expect.stringContaining("**Gardener · watering:** Watered.") },
+			{ report: true, text: expect.stringContaining("**Gardener · watering:**\n\nWatered.") },
 			{ report: false, text: expect.stringContaining("failed during execution") },
 		]);
 	});

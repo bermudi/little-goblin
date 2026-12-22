@@ -55,7 +55,7 @@ export const mailInputSchema = z
 export const mailTool = (deps: MailToolDeps) =>
 	defineTool({
 		description:
-			"Draft a mail for the operator to send. Send never sends directly: it queues a draft the operator approves on the originating approval surface — the result tells you it is awaiting approval, and you wait for the operator instead of announcing a sent mail. To change a draft that is still waiting, pass its number in replaces: the old draft is cancelled and the new one waits for approval. Use the exact number from the earlier result; never guess it.",
+			"Draft a mail for the operator to send. Send never sends directly: it queues a draft, and the operator gets a card with a Send button. The result tells you it is awaiting approval, and you wait for the operator instead of announcing a sent mail. To change a draft that is still waiting, pass its number in replaces: the old draft is cancelled and the new one waits for approval. Use the exact number from the earlier result; never guess it.",
 		input: mailInputSchema,
 		execute: async (raw) => {
 			const parsed = sendSchema.safeParse(raw);

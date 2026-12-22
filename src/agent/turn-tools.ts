@@ -27,7 +27,7 @@ import type { MailApproval } from "../mail-approval.ts";
 import type { MailboxToolDeps } from "./tools/mailbox.ts";
 import type { ProgramApproval } from "../program-approval.ts";
 import { targetOf } from "../targets.ts";
-import { synthesizeSpeech } from "./tts.ts";
+import { joinSpeech, synthesizeSpeech } from "./tts.ts";
 import type { HindsightClient } from "../memory/hindsight.ts";
 import {
 	type DelegateToolDeps,
@@ -223,11 +223,13 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 							// derives the language from the voice name; the allowlist
 							// always carries the default. Edge-only: openrouter voice
 							// ids carry no language to match on.
-							synthesize: (text, voice) =>
-								synthesizeSpeech(
-									text,
-									voice !== undefined && tts.kind === "edge" ? { ...tts, voice, voices: [] } : tts,
-									{ auth },
+							synthesize: async (text, voice) =>
+								joinSpeech(
+									await synthesizeSpeech(
+										text,
+										voice !== undefined && tts.kind === "edge" ? { ...tts, voice, voices: [] } : tts,
+										{ auth },
+									),
 								),
 							deliver: deliverVoice,
 							...(recording ? { recording } : {}),

@@ -990,6 +990,7 @@ test("time watches remain actions; watches with outside baselines are refused", 
 			watches: {
 				add: (input: { at?: string; reason: string }) => ({ id: ++added, ...input }),
 				forConversation: () => [],
+				active: () => [],
 				cancel: () => false,
 			} as never,
 			conversationId: "c",

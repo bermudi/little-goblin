@@ -273,7 +273,7 @@ export function startMailApproval(deps: MailApprovalDeps, tickMs = SWEEP_TICK_MS
 			await settleReplaced(replacedText);
 			return {
 				queued: row.id,
-				status: `draft #${row.id} delivery is uncertain — no automatic cancellation or retry; check the approval surface before retrying (${presented.detail})${replacedStatus}`,
+				status: `draft #${row.id} delivery is uncertain — no automatic cancellation or retry; check the draft's card before retrying (${presented.detail})${replacedStatus}`,
 			};
 		}
 		if (!deps.outbox.decide(row.id, "cancelled", new Date())) {

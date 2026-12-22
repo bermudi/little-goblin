@@ -18,7 +18,7 @@ import { writeFileTool } from "./agent/tools/write.ts";
 import { resolvePath } from "./agent/tools/paths.ts";
 import { log } from "./log.ts";
 import { boundedRun, spawnProc } from "./proc.ts";
-import { NAME_RE } from "./agent/skills.ts";
+import { NAME_RE, parseSkill, readHead } from "./agent/skills.ts";
 import { errorMessage, isObject } from "./narrow.ts";
 import { isErrno } from "./errno.ts";
 
@@ -138,12 +138,31 @@ export function reviewTools(skillsDir: string, written?: Set<string>): Tools {
 			const path = isObject(result) ? result.path : undefined;
 			if (typeof path === "string") {
 				const abs = resolve(path);
-				if (abs !== root && abs.startsWith(root + sep)) written.add(relative(root, abs));
+				if (abs !== root && abs.startsWith(root + sep)) {
+					const rel = relative(root, abs);
+					written.add(rel);
+					const [skill, file, ...deeper] = rel.split(sep);
+					if (skill !== undefined && file === "SKILL.md" && deeper.length === 0) {
+						const problem = skillProblem(readHead(abs), skill);
+						if (problem !== null) {
+							return {
+								path,
+								warning: `${skill}/SKILL.md is not valid and would be thrown away. Fix it now: ${problem}`,
+							};
+						}
+					}
+				}
 			}
 			return result;
 		};
 	}
 	return tools;
+}
+
+function skillProblem(head: string, skill: string): string | null {
+	const parsed = parseSkill(head);
+	if ("err" in parsed) return parsed.err;
+	return parsed.fm.name === skill ? null : `name must be ${skill}, not ${parsed.fm.name}`;
 }
 
 // ---------- staging copy ----------

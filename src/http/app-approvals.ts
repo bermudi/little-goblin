@@ -166,6 +166,7 @@ export async function handleApprovalsRoute(
 				? {
 						status: "activated",
 						message: `program "${outcome.program.name}" is active`,
+						programId: outcome.program.id,
 						...(outcome.hookUrl !== undefined ? { hookUrl: outcome.hookUrl } : {}),
 					}
 				: outcome.kind === "rejected"

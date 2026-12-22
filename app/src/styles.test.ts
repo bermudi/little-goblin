@@ -275,3 +275,10 @@ describe("text contrast tokens", () => {
 		expect(low).toEqual([]);
 	});
 });
+
+describe("reminders table", () => {
+	test("cell labels stay inline with their value", () => {
+		expect(css).toMatch(/\.reminders-table \.dt-cell small\s*\{\s*display:\s*block;\s*\}/);
+		expect(css).not.toMatch(/\.reminders-table \.dt-cell\[data-label\]\s*\{[^}]*flex-direction/);
+	});
+});

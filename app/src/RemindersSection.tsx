@@ -12,6 +12,17 @@ function dayKey(at: Date, timeZone: string): string {
 	return at.toLocaleDateString("en-CA", { timeZone });
 }
 
+function dayWords(at: Date, now: number, timeZone: string, weekday: boolean): string {
+	const year = (date: Date) => date.toLocaleDateString("en-US", { year: "numeric", timeZone });
+	return at.toLocaleDateString("en-US", {
+		...(weekday ? { weekday: "short" as const } : {}),
+		month: "short",
+		day: "numeric",
+		...(year(at) === year(new Date(now)) ? {} : { year: "numeric" as const }),
+		timeZone,
+	});
+}
+
 function clockWords(at: Date, timeZone: string): string {
 	return at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone });
 }
@@ -26,7 +37,7 @@ export function momentWords(iso: string, now: number, timeZone: string): string 
 			? "Today"
 			: key === dayKey(tomorrow, timeZone)
 				? "Tomorrow"
-				: at.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone });
+				: dayWords(at, now, timeZone, true);
 	return `${day} at ${clockWords(at, timeZone)}`;
 }
 
@@ -35,7 +46,7 @@ export function scheduleWords(item: AppReminderItem, now: number, timeZone: stri
 	const zone = tzAbbrev(timeZone);
 	const until = item.until === null
 		? ""
-		: `, until ${new Date(item.until).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone })}`;
+		: `, until ${dayWords(new Date(item.until), now, timeZone, false)}`;
 	return { main: `${cronWords(item.cron) ?? item.cron} ${zone}${until}`, next: `Next: ${momentWords(item.at, now, timeZone)}` };
 }
 

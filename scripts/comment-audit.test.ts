@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
-import { renameSync, writeFileSync } from "node:fs";
+import { renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpDir } from "../src/testkit.ts";
 
@@ -105,4 +105,84 @@ test("invalid baseline and syntax fail closed; semantic directives remain exempt
 	expect(audit(dir).status).not.toBe(0);
 	put(dir, "const = ;\n");
 	expect(audit(dir, "--report").status).not.toBe(0);
+});
+
+function put2(dir: string, name: string, text: string): void {
+	writeFileSync(join(dir, name), text);
+	git(dir, "add", name);
+}
+function commentBase(dir: string, env: Record<string, string>): string {
+	return execFileSync(join(import.meta.dir, "comment-base.sh"), {
+		cwd: dir,
+		encoding: "utf8",
+		env: { ...process.env, GITHUB_REF_NAME: "", ...env },
+	}).trim();
+}
+
+test("a base commit with a broken baseline file does not fail a head whose file is valid", () => {
+	const dir = repo();
+	put(dir, "// original\nconst x = 1;\n");
+	expect(audit(dir, "--init").status).toBe(0);
+	writeFileSync(join(dir, ".github/comment-baseline.json"), "not json");
+	commit(dir);
+	const broken = git(dir, "rev-parse", "HEAD");
+	unlinkSync(join(dir, ".github/comment-baseline.json"));
+	expect(audit(dir, "--init").status).toBe(0);
+	commit(dir);
+	expect(audit(dir, "--check", "--base", broken).status).toBe(0);
+	put(dir, "// original\n// added\nconst x = 1;\n");
+	expect(audit(dir, "--check", "--base", broken).status).not.toBe(0);
+});
+
+test("a push that merges main into an older branch compares against main, not the old head", () => {
+	const dir = repo();
+	git(dir, "checkout", "-q", "-b", "main");
+	put2(dir, "sample.tsx", "// original\nconst x = 1;\n");
+	commit(dir);
+	git(dir, "checkout", "-q", "-b", "feature");
+	put2(dir, "feature.ts", "const f = 1;\n");
+	commit(dir);
+	const before = git(dir, "rev-parse", "HEAD");
+	git(dir, "checkout", "-q", "main");
+	put2(dir, "other.ts", "// from main\nconst o = 1;\n");
+	expect(audit(dir, "--init").status).toBe(0);
+	commit(dir);
+	git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
+	git(dir, "checkout", "-q", "feature");
+	git(dir, "merge", "-q", "--no-edit", "main");
+
+	expect(audit(dir, "--check", "--base", before).stderr).toContain("comment baseline grew");
+	const env = {
+		GITHUB_EVENT_NAME: "push",
+		GITHUB_REF_NAME: "feature",
+		DEFAULT_BRANCH: "main",
+		COMMENT_BASE: before,
+	};
+	const base = commentBase(dir, env);
+	expect(base).toBe(git(dir, "rev-parse", "main"));
+	expect(audit(dir, "--check", "--base", base).status).toBe(0);
+});
+
+test("the comment base is the previous head on the default branch and the PR base on a pull request", () => {
+	const dir = repo();
+	git(dir, "checkout", "-q", "-b", "main");
+	put2(dir, "a.ts", "const a = 1;\n");
+	commit(dir);
+	const first = git(dir, "rev-parse", "HEAD");
+	put2(dir, "b.ts", "const b = 1;\n");
+	commit(dir);
+	git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
+	const common = { DEFAULT_BRANCH: "main", COMMENT_BASE: first };
+	expect(
+		commentBase(dir, { ...common, GITHUB_EVENT_NAME: "push", GITHUB_REF_NAME: "main" }),
+	).toBe(first);
+	expect(commentBase(dir, { ...common, GITHUB_EVENT_NAME: "pull_request" })).toBe(first);
+	expect(
+		commentBase(dir, {
+			...common,
+			GITHUB_EVENT_NAME: "push",
+			GITHUB_REF_NAME: "main",
+			COMMENT_BASE: "0".repeat(40),
+		}),
+	).toBe(git(dir, "rev-parse", "HEAD"));
 });

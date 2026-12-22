@@ -17,7 +17,7 @@
   sending a placeholder for a hint. Replay reasoning only to its producing
   model; unstamped history has no verifiable origin. See
   [`view.ts`](../../src/turn/view.ts) and
-  [`skill-view.test.ts`](../../src/turn/skill-view.test.ts).
+  [`view-skill-parts.test.ts`](../../src/turn/view-skill-parts.test.ts).
 - **Provider tool calls.** Remote calls are not local actions and cannot
   supply retry grants or loop evidence. Remove both call and result for a
   provider that cannot replay them; a stranded call can break the next

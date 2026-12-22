@@ -497,6 +497,22 @@ describe("turn journal", () => {
 		store.close();
 	});
 
+	test("a completed run drops its step copy; a failed run keeps it (#1094)", () => {
+		const store = openStore(tmpDb("goblin-tj-"));
+		const conv = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+		const journal = openTurnJournal(store.db);
+		const done = begunRun(journal, conv.id, "run-done");
+		const failed = begunRun(journal, conv.id, "run-failed");
+		for (const id of [done, failed]) {
+			journal.checkpoint(id, { partial: [{ role: "assistant", content: "half" }] });
+		}
+		journal.finishRun(done, "completed", "delivered");
+		journal.finishRun(failed, "error", "failed");
+		expect(journal.get(done)!.partial).toBeNull();
+		expect(journal.get(failed)!.partial).toEqual([{ role: "assistant", content: "half" }]);
+		store.close();
+	});
+
 	test("source_input_seq round-trips through begin and checkpoint", () => {
 		const store = openStore(tmpDb("goblin-tj-"));
 		const conv = store.resolve({ kind: "dm", chatId: 1 }, "/w");

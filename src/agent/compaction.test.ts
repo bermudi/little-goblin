@@ -1296,6 +1296,43 @@ describe("runCompaction — split turns", () => {
 		expect(prompts[0]).not.toContain("x".repeat(200));
 		expect(prompts[0]).not.toContain("research the deploy");
 	});
+
+	test("a fold past the split event does not re-send media the split row folded", async () => {
+		const detail = [
+			ev(1, "user", "research the deploy"),
+			ev(2, "assistant", "SIBLING-MEDIA-CAPTION", 1),
+			stepReplyEvent(3, 1, [
+				{ text: "x".repeat(40_000) },
+				{ text: "y".repeat(10_000) },
+				{ text: "z".repeat(4_000) },
+			]),
+			ev(4, "user", "and now?"),
+			ev(5, "assistant", "done", 4),
+		];
+		const { store, writes } = fakeStore(detail, {
+			boundarySeq: 1,
+			summary: "era one",
+			split: { seq: 3, part: 2 },
+		});
+		const prompts: string[] = [];
+		const outcome = await runCompaction(
+			"dm:1",
+			store,
+			"m",
+			async (_s, prompt) => {
+				prompts.push(prompt);
+				return foldSummary("refold", prompt);
+			},
+			{ tailTokenBudget: 5_000, inputTokenBudget: 32_000 },
+			signal(),
+		);
+		expect(outcome.kind).toBe("compacted");
+		expect(writes[0]).toMatchObject({ boundarySeq: 3, split: null });
+		expect(prompts).toHaveLength(1);
+		expect(prompts[0]).toContain("y".repeat(200));
+		expect(prompts[0]).not.toContain("SIBLING-MEDIA-CAPTION");
+		expect(prompts[0]).not.toContain("x".repeat(200));
+	});
 });
 
 describe("opaque reasoning state", () => {

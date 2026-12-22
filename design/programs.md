@@ -169,10 +169,12 @@ drops").
 interrupted or failed turns, blockers, requests for help and unconfirmed
 completion. The terminal transition queues the alert. The scheduler
 delivers it on a subsequent scan and acknowledges it in the same database
-transaction as the chat entry. A delivered alert rings
+transaction as the chat entry. Once that transaction commits, the alert rings
 the operator's devices with generic text (2026-12-21, #1191), so a quiet
-run's news arrives with the app closed. A chat run that finished its turn
-already rang, so its alert does not ring again. Retrying a notice cannot rerun the task.
+run's news arrives with the app closed. A chat run rings only when it never
+started (failed to submit, skipped as late): a turn that ended, even a forced
+or cut-off one, rang or was stopped on purpose, so its alert does not ring
+again. Retrying a notice cannot rerun the task.
 The notice names the program (its name when the notice is delivered, plus
 its id), gives the scheduled time in the server zone, and links the run's
 chat when `publicUrl` is set. A program deleted before delivery is called

@@ -164,6 +164,12 @@ describe("the write path", () => {
 		["- rice\r\n", "\r\n- olive oil\r\n", "- rice\r\n- olive oil\r\n"],
 		["- rice\r\n\r\n", "- olive oil", "- rice\r\n- olive oil"],
 		["One.\r\nTwo.", "Three.", "One.\r\nTwo.\r\n\r\nThree."],
+		["- [ ] coffee\n  ground, medium roast", "- [ ] milk", "- [ ] coffee\n  ground, medium roast\n- [ ] milk"],
+		["1. one\n   more\n   still more\n", "2. two", "1. one\n   more\n   still more\n2. two"],
+		["- coffee\r\n  ground", "- milk", "- coffee\r\n  ground\r\n- milk"],
+		["- coffee\n  ground\n\nA note.", "- milk", "- coffee\n  ground\n\nA note.\n\n- milk"],
+		["Notes\n  indented aside", "- rice", "Notes\n  indented aside\n\n- rice"],
+		["- coffee\n  ground", "Buy it.", "- coffee\n  ground\n\nBuy it."],
 	])("append to %j joins lists without a blank line and keeps paragraphs apart", (body, text, expected) => {
 		const { notes } = setup();
 		const n = notes.create({ title: "Shopping", body });

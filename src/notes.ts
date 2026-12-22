@@ -410,6 +410,18 @@ function toVersionMeta(r: VersionRow): NoteVersionMeta {
 }
 
 const LIST_ITEM = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]/;
+const LIST_CONTINUATION = /^[ \t]+\S/;
+
+function endsInListItem(text: string): boolean {
+	let end = text.length;
+	for (;;) {
+		const start = text.lastIndexOf("\n", end - 1) + 1;
+		const line = text.slice(start, end).replace(/\r$/, "");
+		if (LIST_ITEM.test(line)) return true;
+		if (start === 0 || !LIST_CONTINUATION.test(line)) return false;
+		end = start - 1;
+	}
+}
 
 export function openNotes(
 	store: ConversationStore,
@@ -726,7 +738,7 @@ export function openNotes(
 			const kept = current.body.replace(/[\r\n]+$/, "");
 			const added = text.replace(/^[\r\n]+/, "");
 			const line = current.body.includes("\r\n") ? "\r\n" : "\n";
-			const gap = LIST_ITEM.test(kept.slice(kept.lastIndexOf("\n") + 1)) && LIST_ITEM.test(added) ? line : line + line;
+			const gap = endsInListItem(kept) && LIST_ITEM.test(added) ? line : line + line;
 			const body = current.body === "" ? text : `${kept}${gap}${added}`;
 			return write(id, { body }, source, { ...message, conversation, expectedRev: current.rev });
 		},

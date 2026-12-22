@@ -227,7 +227,10 @@ never share an id. It counts toward the 32 per chat with watches, and a
 rolled chat's reminders follow the newest roll like watches do. It must
 repeat no more often than every 15 minutes and have a fire before its
 `until`. A reminder can also start later (`from`): "pause it until Monday"
-cancels it and adds it again with a start date. After downtime the missed fires collapse into one notice; over
+cancels it and adds it again with a start date. "Every other Friday" and
+"every 3 days" are a cron plus `everyWeeks` or `everyDays`: the cron gives
+the weekday and hour, and only every Nth week or day since the first fire
+counts. Weeks start on Monday. After downtime the missed fires collapse into one notice; over
 an hour late it says when it was due. The chat notice reaches the model
 as a `[system event: Reminder: …]` line, and the prompt says it is a
 reminder the model set, not a message from the operator. A deleted chat

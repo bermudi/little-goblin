@@ -132,6 +132,18 @@ test("a paused repeating reminder comes back on its start date", async () => {
 	r.store.close();
 });
 
+test("every other week is one reminder, and the list says so", async () => {
+	const r = cronRig();
+	const run = r.toolFor(r.app.id);
+	expect(await run({ action: "add", cron: "0 9 * * 5", everyWeeks: 2, reason: "Submit your hours" })).toMatchObject({
+		target: { kind: "cron", cron: "0 9 * * 5", everyWeeks: 2, until: null },
+	});
+	expect(await run({ action: "list" })).toMatchObject({ watches: [{ target: { everyWeeks: 2 } }] });
+	await expect(run({ action: "add", cron: "0 9 * * *", everyWeeks: 2, everyDays: 3, reason: "x" })).rejects.toThrow("not both");
+	await expect(run({ action: "add", at: "2026-12-22T09:00:00Z", everyDays: 3, reason: "x" })).rejects.toThrow("everyDays only goes with cron");
+	r.store.close();
+});
+
 test("a cron add needs exactly one target and until only goes with cron", async () => {
 	const r = cronRig();
 	const run = r.toolFor(r.app.id);

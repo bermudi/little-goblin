@@ -4,6 +4,8 @@ import { noticeMessage } from "./app-approvals.ts";
 import type { Config } from "./config-schema.ts";
 import { appAddress } from "./conversation-address.ts";
 import { openStore } from "./conversation.ts";
+import { nextFire } from "./programs.ts";
+import { latestInRhythm, nextInRhythm } from "./reminder-rhythm.ts";
 import { makeReminders, type ReminderDelivery } from "./reminders.ts";
 import { tmpDb } from "./testkit.ts";
 import { makeWatches } from "./watches.ts";
@@ -99,6 +101,79 @@ describe("repeating reminders", () => {
 			const added = r.reminders.add({ conversationId: r.conv.id, cron: "0 8 * * 1-5", text: "Stand up", until: null });
 			expect(added.nextFire).toBe("2026-12-28T07:00:00.000Z");
 			r.store.close();
+		});
+	});
+
+	test("every other Friday skips a week each time, also after a long downtime", () => {
+		inZone("America/New_York", () => {
+			const r = rig("2026-12-22T02:00:00Z");
+			const added = r.reminders.add({ conversationId: r.conv.id, cron: "0 9 * * 5", text: "Submit your hours", until: null, everyWeeks: 2 });
+			expect(added.nextFire).toBe("2026-12-25T14:00:00.000Z");
+			r.clock.at = new Date("2026-12-25T14:00:05Z");
+			expect(r.reminders.deliverDue(r.delivery)).toHaveLength(1);
+			expect(r.reminders.get(added.id)!.nextFire).toBe("2027-01-08T14:00:00.000Z");
+			r.clock.at = new Date("2027-01-01T14:00:05Z");
+			expect(r.reminders.deliverDue(r.delivery)).toHaveLength(0);
+			r.clock.at = new Date("2027-03-20T12:00:00Z");
+			expect(r.reminders.deliverDue(r.delivery)).toMatchObject([{ scheduledFor: "2027-03-19T13:00:00.000Z" }]);
+			expect(r.reminders.get(added.id)!.nextFire).toBe("2027-04-02T13:00:00.000Z");
+			expect(r.texts(r.conv.id)).toHaveLength(2);
+			r.store.close();
+		});
+	});
+
+	test("every other week keeps all its weekdays together, and every 3 days keeps both hours of a day", () => {
+		inZone("Europe/Berlin", () => {
+			const fires = (cron: string, rhythm: { everyDays?: number; everyWeeks?: number }) => {
+				const r = rig("2026-12-22T12:00:00Z");
+				const { id } = r.reminders.add({ conversationId: r.conv.id, cron, text: "x", until: null, ...rhythm });
+				const days: string[] = [];
+				for (let i = 0; i < 5; i++) {
+					const next = r.reminders.get(id)!.nextFire;
+					days.push(next.slice(5, 13));
+					r.clock.at = new Date(Date.parse(next) + 1_000);
+					r.reminders.deliverDue(r.delivery);
+				}
+				r.store.close();
+				return days;
+			};
+			expect(fires("0 8 * * 1,3", { everyWeeks: 2 })).toEqual(["12-23T07", "01-04T07", "01-06T07", "01-18T07", "01-20T07"]);
+			expect(fires("0 8,20 * * *", { everyDays: 3 })).toEqual(["12-22T19", "12-25T07", "12-25T19", "12-28T07", "12-28T19"]);
+		});
+	});
+
+	test.each([
+		["America/New_York", "30 1 * * *", { everyDays: 2, everyWeeks: null }],
+		["America/New_York", "15 2,23 * * 0,6", { everyDays: null, everyWeeks: 3 }],
+		["Pacific/Chatham", "0 */6 * * *", { everyDays: 5, everyWeeks: null }],
+		["America/Santiago", "0 0 * * *", { everyDays: 4, everyWeeks: null }],
+	])("the rhythm holds for two years of clock changes in %s, %s", (zone, cron, every) => {
+		inZone(zone, () => {
+			const start = new Date("2026-09-01T12:00:00Z");
+			const first = nextFire(cron, start);
+			const rhythm = { ...every, anchor: first.toISOString() };
+			const day = (at: Date) => Date.UTC(at.getFullYear(), at.getMonth(), at.getDate()) / 86_400_000;
+			const monday = (at: Date) => Math.floor((day(at) + 3) / 7);
+			const wanted: number[] = [];
+			for (let at = first; at.getTime() < Date.parse("2028-09-01T00:00:00Z"); at = nextFire(cron, at)) {
+				const passed = every.everyWeeks === null ? day(at) - day(first) : monday(at) - monday(first);
+				if (passed % (every.everyWeeks ?? every.everyDays ?? 1) === 0) wanted.push(at.getTime());
+			}
+			const got: number[] = [];
+			for (let at: Date | null = first; at !== null && got.length < wanted.length; at = nextInRhythm(cron, rhythm, at)) got.push(at.getTime());
+			expect(got).toEqual(wanted);
+			for (let i = 1; i < wanted.length; i += 7) {
+				const through = new Date(wanted[i]! - 60_000);
+				expect(latestInRhythm(cron, rhythm, first, through).getTime()).toBe(wanted[i - 1]!);
+			}
+		});
+	});
+
+	test("Fridays every 14 days are every other Friday", () => {
+		inZone("Europe/Berlin", () => {
+			const first = new Date("2026-12-25T08:00:00Z");
+			const rhythm = { everyDays: 14, everyWeeks: null, anchor: first.toISOString() };
+			expect(nextInRhythm("0 9 * * 5", rhythm, first)!.toISOString()).toBe("2027-01-08T08:00:00.000Z");
 		});
 	});
 

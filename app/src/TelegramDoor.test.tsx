@@ -122,6 +122,21 @@ describe("telegram door leave ask", () => {
 		await settle();
 	};
 
+	test("the door honours the width the app stored, narrow without one", async () => {
+		root = createRoot(container);
+		await act(async () => {
+			root?.render(<TelegramDoor />);
+		});
+		expect(container.querySelector("main")?.className).toBe("");
+		await act(async () => root?.unmount());
+		win.localStorage.setItem("goblin.chat-width.v1", "wide");
+		root = createRoot(container);
+		await act(async () => {
+			root?.render(<TelegramDoor />);
+		});
+		expect(container.querySelector("main")?.className).toBe("chat-wide");
+	});
+
 	test("Discard while the edit is held: the editor never writes it", async () => {
 		root = createRoot(container);
 		await act(async () => {

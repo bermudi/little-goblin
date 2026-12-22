@@ -204,6 +204,10 @@ function alertText(row: AlertRow, publicUrl: string | undefined): string | null 
 
 const originsSchema = z.array(z.string());
 
+function isReport(row: AlertRow, publicUrl: string | undefined): boolean {
+	return row.problem === "report" && reportText(row, publicUrl) !== null;
+}
+
 function outsideOrigins(row: AlertRow, publicUrl: string | undefined): string[] | null {
 	if (row.problem !== "report" || row.target_outside === 0 || reportText(row, publicUrl) === null) return null;
 	let known: string[] = [];
@@ -233,7 +237,7 @@ function alertBell(row: AlertRow): AlertBell | null {
 
 export function flushProgramAlerts(
 	db: Database,
-	notify: (text: string, bell: AlertBell | null, outside: string[] | null) => void,
+	notify: (text: string, bell: AlertBell | null, outside: string[] | null, report: boolean) => void,
 	publicUrl?: string,
 ): void {
 	const pending = db.query<{ run_id: number }, []>(
@@ -246,10 +250,10 @@ export function flushProgramAlerts(
 		const parsed = alertSchema.safeParse(row);
 		if (!parsed.success) {
 			log.error("invalid scheduled alert", parsed.error, { runId: id });
-			notify(`Scheduled run #${id} has an unreadable result. Check Programs for details.`, { runId: id, body: "A scheduled job had a problem" }, null);
+			notify(`Scheduled run #${id} has an unreadable result. Check Programs for details.`, { runId: id, body: "A scheduled job had a problem" }, null, false);
 		} else {
 			const text = alertText(parsed.data, publicUrl);
-			if (text !== null) notify(text, alertBell(parsed.data), outsideOrigins(parsed.data, publicUrl));
+			if (text !== null) notify(text, alertBell(parsed.data), outsideOrigins(parsed.data, publicUrl), isReport(parsed.data, publicUrl));
 		}
 		acknowledge.run(id);
 	});

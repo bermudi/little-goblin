@@ -396,13 +396,13 @@ export function makeGwsReader(run: GwsRunner = defaultRunner): GwsMailReader {
 		// the cap — that record re-arrives on the next poll from the
 		// record-boundary checkpoint below.
 		const batch: string[] = [];
-		const taken = new Set<string>();
+		const lastRecord = new Map(records.flatMap((rec) => rec.ids.map((id) => [id, rec.id] as const)));
 		let lastIncluded = "";
 		let truncated = false;
 		for (const rec of records) {
 			const recListed = rec.ids.filter((id) => order.has(id));
 			const recMatched = [...new Set(recListed)]
-				.filter((id) => !taken.has(id))
+				.filter((id) => lastRecord.get(id) === rec.id)
 				// oxlint-disable-next-line typescript/no-non-null-assertion -- the filter just above kept only ids order.has(id) holds
 				.sort((a, b) => order.get(a)! - order.get(b)!);
 			if (recMatched.length === 0) {
@@ -426,9 +426,10 @@ export function makeGwsReader(run: GwsRunner = defaultRunner): GwsMailReader {
 				break;
 			}
 			batch.push(...recMatched);
-			for (const id of recMatched) taken.add(id);
 			lastIncluded = rec.id;
 		}
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- the batch holds only ids order has
+		batch.sort((a, b) => order.get(a)! - order.get(b)!);
 		const hits: MailHit[] = [];
 		for (const id of batch) {
 			try {

@@ -2795,6 +2795,43 @@ describe("bot reports", () => {
 		expect(flush(h, null)[0]!.text).not.toContain("The rest is in");
 	});
 
+	test("text around the report call reaches the notice as the model wrote it", async () => {
+		const h = harness();
+		const { program } = botProgram(h);
+		fireScheduled(h.deps, h.deps.programs.get(program.id)!, new Date());
+		const sink = h.submitted.at(-1)!.sink;
+		const runId = h.deps.programs.runs.latest(program.id)!.id;
+		sink.onTextDelta("The tomatoes are fine.\n\nThe basil needs water tonight.");
+		sink.onToolCall("program", { action: "report", runId, outcome: "done" });
+		expect(h.deps.programs.runs.report(runId, "done", "why", new Date())).toBe(true);
+		sink.onTextDelta("\n\n");
+		sink.onTextDelta("  indented line.");
+		await sink.onDone({ kind: "completed" });
+		const [notice] = flush(h, null);
+		expect(notice!.text).toBe("**Gardener · watering:** The tomatoes are fine.\n\nThe basil needs water tonight.\n\n  indented line.");
+	});
+
+	test("a cut never splits an emoji", async () => {
+		const h = harness();
+		const { program } = botProgram(h);
+		await runWith(h, program, { reply: `${"x".repeat(3999)}🙂 and more`, outcome: "done" });
+		const [shown] = flush(h, null);
+		expect(shown!.text).toBe(`**Gardener · watering:** ${"x".repeat(3999)}\n\n… The rest is in Gardener's chat.`);
+		const runId = await runWith(h, program, { reply: `${"a".repeat(15_999)}🦉 tail`, outcome: "done" });
+		expect(h.store.db.query<{ reply: string }, [number]>("SELECT reply FROM program_runs WHERE id = ?").get(runId)!.reply).toBe("a".repeat(15_999));
+	});
+
+	test("after the bot's chat rolls over, the link opens the chat that holds the report", async () => {
+		const h = harness();
+		const { bot, program } = botProgram(h);
+		const newest = h.store.rollBotMain(bot.id, config).id;
+		await runWith(h, program, { reply: "Rolled report.", outcome: "done" });
+		const [notice] = flush(h);
+		expect(notice!.text).toBe(
+			`**Gardener · watering:** Rolled report.\n\n[Open Gardener's chat](${URL}/app/c/${newest.slice("app/".length)})`,
+		);
+	});
+
 	test("a retried occurrence gives one notice", async () => {
 		const h = harness();
 		const { program } = botProgram(h);

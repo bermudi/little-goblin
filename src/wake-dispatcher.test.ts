@@ -754,6 +754,30 @@ describe(`wake dispatcher — ${engineName(make)}`, () => {
 		r.store.close();
 	});
 
+	for (const [when, landed, state] of [
+		["before the reply landed", false, "failed"],
+		["after the reply landed", true, "settled"],
+	] as const) test(`a wake whose run was interrupted ${when} ends ${state}`, () => {
+		const r = rig();
+		const claimed = claimedOnly(r, "poll:1");
+		r.journal.beginRun({
+			runId: "r1",
+			conversationId: r.conv.id,
+			epoch: r.conv.epoch,
+			anchorSeq: null,
+			steerMark: null,
+			convSnapshot: { model: null, thinking: null },
+			toolNames: [],
+			startedAt: new Date().toISOString(),
+		});
+		r.wakes.linkRun(claimed.wakeId, "r1");
+		if (landed) r.store.db.run("UPDATE turn_runs SET reply_landed = 1 WHERE run_id = 'r1'");
+		openTurnJournal(r.store.db);
+		r.dispatcher.pump();
+		expect(wake(r, claimed.wakeId).state).toBe(state);
+		r.store.close();
+	});
+
 	test("a wake stranded on a consumed source settles through the successor", async () => {
 		const r = rig();
 		const claimed = claimedOnly(r, "poll:1");

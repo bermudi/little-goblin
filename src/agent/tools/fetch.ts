@@ -17,6 +17,7 @@ import {
 	clampChars,
 	fetchOk,
 	fenceUntrusted,
+	looksBinary,
 	postJson,
 	readCapped,
 	readJson,
@@ -236,7 +237,8 @@ async function localExtract(
 	if (looksHtml) {
 		return { ...extractReadable(url, text), meta };
 	}
-	if (TEXTUAL.test(contentType) || contentType === "") {
+	const untypedBinary = contentType === "" && looksBinary(body.bytes, text);
+	if (TEXTUAL.test(contentType) || (contentType === "" && !untypedBinary)) {
 		return { title: "", text, meta };
 	}
 	if (contentType === "application/pdf") {
@@ -255,10 +257,13 @@ async function localExtract(
 		...(hasSendFile ? ["send_file to hand it to the operator"] : []),
 	].join(", or ");
 	const named = MEDIA_TYPE.test(contentType) ? contentType : "unknown";
+	const what = untypedBinary
+		? "unsupported content: binary data with no content type"
+		: `unsupported content type "${named}"`;
 	return {
 		error: recovery
-			? `unsupported content type "${named}" (${body.bytes.byteLength} bytes) — ${recovery}`
-			: `unsupported content type "${named}" (${body.bytes.byteLength} bytes)`,
+			? `${what} (${body.bytes.byteLength} bytes) — ${recovery}`
+			: `${what} (${body.bytes.byteLength} bytes)`,
 		kind: "binary",
 		meta,
 	};
@@ -311,7 +316,7 @@ export function shapeResult(
 		log.warn("web fetch cache write failed", err, { url, file });
 		return header + fenced + truncatedFooter(null, extracted.text.length, { pageWithBash, pageWithReadFile });
 	}
-	return header + fenced + truncatedFooter(file, extracted.text.length, { pageWithBash, pageWithReadFile });
+	return header + fenced + truncatedFooter(file, full.length, { pageWithBash, pageWithReadFile });
 }
 
 function cachePath(url: string): string {

@@ -284,7 +284,7 @@ export function toMessage(value: {
 		id: value.id,
 		role: value.role,
 		parts: value.parts.map((part) =>
-			// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- not every part's fields are checked: stored history and pending input check only the type, app chat checks some part kinds; #1121
+			// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- messagePartSchema checks each part's fields where it enters the process
 			({ ...part }) as MessagePart,
 		),
 		...(value.metadata !== undefined ? { metadata: value.metadata } : {}),

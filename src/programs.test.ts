@@ -165,6 +165,22 @@ describe("nextFire", () => {
 			});
 		});
 
+		test.each(["*/10 0-4 * * *", "*/10 * * * *", "30 1 * * *", "15,45 1 * * *", "0 * * * *", "5 1-2 * * *"])(
+			"fall-back: the latest occurrence of %s is always one the schedule itself reaches",
+			(cron) => {
+				inZone("America/New_York", () => {
+					const first = nextFire(cron, new Date("2026-10-31T03:59:00Z"));
+					const reached: number[] = [];
+					for (let at = first; at.getTime() < Date.parse("2026-11-01T10:00:00Z"); at = nextFire(cron, at)) reached.push(at.getTime());
+					for (let scan = Date.parse("2026-11-01T04:30:00Z"); scan < Date.parse("2026-11-01T09:00:00Z"); scan += 5 * 60_000) {
+						const through = new Date(scan + 30_000);
+						const last = reached.findLast((at) => at <= through.getTime());
+						expect(latestFireAtOrBefore(cron, first, through).getTime()).toBe(last ?? Number.NaN);
+					}
+				});
+			},
+		);
+
 		test("a sparse annual cron whose only occurrence is in the spring-forward gap", () => {
 			inZone("America/New_York", () => {
 				const cron = "30 2 * 3 0#2"; // 2nd Sunday of March, 02:30 — the US gap
@@ -174,6 +190,36 @@ describe("nextFire", () => {
 				expect(latestFireAtOrBefore(cron, nextRun, scan).toISOString()).toBe(
 					"2026-03-08T07:30:00.000Z",
 				); // 5 min — a backward lookup reads 20 years
+			});
+		});
+	});
+
+	describe("a 45-minute-offset clock change (Pacific/Chatham)", () => {
+		const cron = "*/5 * * * *";
+
+		test("the schedule never steps back into the past around the autumn change", () => {
+			inZone("Pacific/Chatham", () => {
+				let at = new Date("2026-04-04T13:00:00Z");
+				for (let tick = 0; tick < 6; tick++) {
+					const now = new Date(at.getTime() + 30_000);
+					const next = nextFire(cron, now);
+					expect(next.getTime()).toBeGreaterThan(now.getTime());
+					at = next;
+				}
+				expect(nextFire(cron, new Date("2026-04-04T13:10:30Z")).toISOString()).toBe(
+					"2026-04-04T13:15:00.000Z",
+				);
+			});
+		});
+
+		test("a catch-up across the change counts each occurrence once", () => {
+			inZone("Pacific/Chatham", () => {
+				const first = new Date("2026-04-04T13:00:00Z");
+				const scan = new Date("2026-04-04T13:32:00Z");
+				expect(latestFireAtOrBefore(cron, first, scan).toISOString()).toBe(
+					"2026-04-04T13:30:00.000Z",
+				);
+				expect(missedCount(cron, first, scan)).toBe(7);
 			});
 		});
 	});

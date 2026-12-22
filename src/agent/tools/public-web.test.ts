@@ -177,6 +177,16 @@ describe("child search", () => {
 });
 
 describe("child fetch", () => {
+	test.each([
+		["with zero bytes", [0x89, 0x50, 0x00, 0x01]],
+		["without zero bytes", [0x89, 0xd0, 0xff, 0x91, 0xfe, 0x50]],
+	])("a binary body with no content type is refused, %s", async (_name, bytes) => {
+		const tools = makePublicWebTools(
+			deps({ egress: egressReturning({ status: 200, headers: {}, body: Buffer.from(bytes) }) }),
+		);
+		expect(await exec(tools.fetch, { url: "https://example.com/blob" })).toMatchObject({ kind: "unsupported" });
+	});
+
 	test("reads HTML to a Source line with fenced readable text", async () => {
 		const tools = makePublicWebTools(
 			deps({

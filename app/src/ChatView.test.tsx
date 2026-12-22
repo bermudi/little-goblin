@@ -428,7 +428,7 @@ function mountDom() {
   };
   const installed = new Map<string, PropertyDescriptor | undefined>();
   const install = (name: string, value: unknown) => {
-    installed.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    if (!installed.has(name)) installed.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
     Reflect.set(globalThis, name, value);
   };
 
@@ -8238,8 +8238,8 @@ describe("wire parsers reject bad shapes", () => {
   });
 
   test("a dequeue body whose message parts are not parts throws", () => {
-    expect(() => parseDequeueParts({ message: { ...validMessage, parts: "nope" } })).toThrow("Goblin sent an answer the app can't read. Reload and try again.");
-    expect(() => parseDequeueParts({ message: { ...validMessage, parts: [{ text: "no type" }] } })).toThrow("Goblin sent an answer the app can't read. Reload and try again.");
+    expect(() => parseDequeueParts({ message: { ...validMessage, parts: "nope" } })).toThrow("Goblin sent an answer the app can't read. It may have worked: reload and check before you try again.");
+    expect(() => parseDequeueParts({ message: { ...validMessage, parts: [{ text: "no type" }] } })).toThrow("Goblin sent an answer the app can't read. It may have worked: reload and check before you try again.");
   });
 });
 

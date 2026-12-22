@@ -11,7 +11,7 @@ import {
   parseAppChatResponse,
   statusFailure,
   stopConversation,
-  UNREADABLE_ANSWER,
+  UNREADABLE_AFTER_CHANGE,
 } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
 import { Outline } from "./Outline.tsx";
@@ -119,9 +119,9 @@ function isUiParts(value: unknown): value is UIMessage["parts"] {
 
 export function parseDequeueParts(value: unknown): UIMessage["parts"] {
   const parsed = z.looseObject({ message: pendingMessageSchema }).safeParse(value);
-  if (!parsed.success) throw new Error(UNREADABLE_ANSWER, { cause: parsed.error });
+  if (!parsed.success) throw new Error(UNREADABLE_AFTER_CHANGE, { cause: parsed.error });
   const parts: unknown = parsed.data.message.parts;
-  if (!isUiParts(parts)) throw new Error(UNREADABLE_ANSWER);
+  if (!isUiParts(parts)) throw new Error(UNREADABLE_AFTER_CHANGE);
   return parts;
 }
 

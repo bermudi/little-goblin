@@ -29,8 +29,15 @@ try {
 	process.exit(0);
 }
 
+let records: ReturnType<typeof parseAuthRecords>;
+try {
+	records = parseAuthRecords(raw, file);
+} catch (err) {
+	process.stderr.write(`check-auth: ${err instanceof Error ? err.message : "invalid auth.jsonl"}\n`);
+	process.exit(1);
+}
 const offenders = new Set<string>();
-for (const rec of parseAuthRecords(raw, file)) {
+for (const rec of records) {
 	if (rec.value.startsWith("!") && invokesPassCliDirectly(rec.value.slice(1))) {
 		offenders.add(rec.name);
 	}

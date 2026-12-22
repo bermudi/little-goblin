@@ -755,9 +755,10 @@ export function openNotes(
 		},
 		append(id, text, source, conversation, message) {
 			const current = mustGet(id);
-			const kept = current.body.replace(/\n+$/, "");
-			const added = text.replace(/^\n+/, "");
-			const gap = LIST_ITEM.test(kept.slice(kept.lastIndexOf("\n") + 1)) && LIST_ITEM.test(added) ? "\n" : "\n\n";
+			const kept = current.body.replace(/[\r\n]+$/, "");
+			const added = text.replace(/^[\r\n]+/, "");
+			const line = current.body.includes("\r\n") ? "\r\n" : "\n";
+			const gap = LIST_ITEM.test(kept.slice(kept.lastIndexOf("\n") + 1)) && LIST_ITEM.test(added) ? line : line + line;
 			const body = current.body === "" ? text : `${kept}${gap}${added}`;
 			return write(id, { body }, source, { ...message, conversation, expectedRev: current.rev });
 		},

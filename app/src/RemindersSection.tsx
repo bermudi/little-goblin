@@ -27,15 +27,19 @@ function clockWords(at: Date, timeZone: string): string {
 	return at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone });
 }
 
+function nextDayKey(key: string): string {
+	const [year = 0, month = 1, day = 1] = key.split("-").map(Number);
+	return new Date(Date.UTC(year, month - 1, day + 1)).toISOString().slice(0, 10);
+}
+
 export function momentWords(iso: string, now: number, timeZone: string): string {
 	const at = new Date(iso);
-	const today = new Date(now);
-	const tomorrow = new Date(now + 24 * 60 * 60_000);
+	const today = dayKey(new Date(now), timeZone);
 	const key = dayKey(at, timeZone);
 	const day =
-		key === dayKey(today, timeZone)
+		key === today
 			? "Today"
-			: key === dayKey(tomorrow, timeZone)
+			: key === nextDayKey(today)
 				? "Tomorrow"
 				: dayWords(at, now, timeZone, true);
 	return `${day} at ${clockWords(at, timeZone)}`;
@@ -54,7 +58,7 @@ function repeatWords(item: AppReminderItem, cron: string): string {
 
 export function scheduleWords(item: AppReminderItem, now: number, timeZone: string): { main: string; next: string | null } {
 	if (item.cron === null) return { main: momentWords(item.at, now, timeZone), next: null };
-	const zone = tzAbbrev(timeZone);
+	const zone = tzAbbrev(timeZone, new Date(item.at));
 	const until = item.until === null
 		? ""
 		: `, until ${dayWords(new Date(item.until), now, timeZone, false)}`;

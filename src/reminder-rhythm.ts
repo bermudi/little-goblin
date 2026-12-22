@@ -10,7 +10,7 @@ const DAY_MS = 24 * 60 * 60_000;
 const MONDAY_SHIFT = 3;
 const MAX_JUMPS = 1_000;
 
-function dayIndex(at: Date): number {
+export function dayIndex(at: Date): number {
 	return Math.round(Date.UTC(at.getFullYear(), at.getMonth(), at.getDate()) / DAY_MS);
 }
 

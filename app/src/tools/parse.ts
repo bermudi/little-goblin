@@ -148,12 +148,6 @@ export function firstLine(text: string, max = 72): string {
 	return line.length <= max ? line : `${line.slice(0, max - 1)}…`;
 }
 
-export function fmtBytes(n: number): string {
-	if (n < 1024) return `${n} B`;
-	if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-	return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 export function fmtChars(n: number): string {
 	return n < 1000 ? `${n} chars` : `${(n / 1000).toFixed(1)}k chars`;
 }

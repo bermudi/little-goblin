@@ -6,11 +6,11 @@
 import { Globe } from "lucide-react";
 import { isHttpUrl } from "../url.ts";
 import { Clip, ErrBox, PathChip } from './bits.tsx';
+import { bytes } from "../opsShared.tsx";
 import type { ToolView } from './bits.tsx';
 import {
   clipHead,
   firstLine,
-  fmtBytes,
   fmtChars,
   hostOf,
   joinSummary,
@@ -67,7 +67,7 @@ export const fetchView: ToolView = {
     if ("pdf" in o.data) {
       const pdf = o.data.pdf;
       return {
-        summary: joinSummary(hostOf(pdf.url), `pdf ${fmtBytes(pdf.size)}`),
+        summary: joinSummary(hostOf(pdf.url), `pdf ${bytes(pdf.size)}`),
         detail: (
           <div className="tool-body">
             {isHttpUrl(pdf.url) ? (
@@ -84,7 +84,7 @@ export const fetchView: ToolView = {
             )}
             <div className="meta-row">
               <PathChip path={pdf.path} />
-              <span className="tool-meta">{fmtBytes(pdf.size)}</span>
+              <span className="tool-meta">{bytes(pdf.size)}</span>
             </div>
           </div>
         ),

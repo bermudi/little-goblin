@@ -4,9 +4,10 @@
 
 import { FileOutput } from "lucide-react";
 import { ErrBox, PathChip } from './bits.tsx';
+import { bytes } from "../opsShared.tsx";
 import type { ToolView } from './bits.tsx';
 import { artifactInputSchema, artifactOutputSchema } from "./schemas.ts";
-import { firstLine, fmtBytes, joinSummary } from "./parse.ts";
+import { firstLine, joinSummary } from "./parse.ts";
 
 export const artifactView: ToolView = {
   icon: <FileOutput size={12} strokeWidth={1.75} />,
@@ -34,7 +35,7 @@ export const artifactView: ToolView = {
     }
     const a = o.data.artifact;
     return {
-      summary: joinSummary(a.name, fmtBytes(a.size)),
+      summary: joinSummary(a.name, bytes(a.size)),
       detail: (
         <div className="tool-body">
           <div className="meta-row">
@@ -45,7 +46,7 @@ export const artifactView: ToolView = {
               {a.source.target}
               {a.source.target === "workspace"
                 ? ""
-                : ` ${a.source.path}`} · {a.mediaType} · {fmtBytes(a.size)}
+                : ` ${a.source.path}`} · {a.mediaType} · {bytes(a.size)}
             </span>
           </div>
         </div>

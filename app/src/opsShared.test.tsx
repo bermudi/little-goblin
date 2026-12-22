@@ -7,7 +7,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Window } from "happy-dom";
 import { ApiError } from "./api.ts";
-import { useLoad } from "./opsShared.tsx";
+import { bytes, useLoad } from "./opsShared.tsx";
 
 let win: Window;
 let container: HTMLElement;
@@ -130,4 +130,10 @@ test("an outdated rejection can't resurrect an error a newer load cleared", asyn
 	});
 	expect(err()).toBeNull();
 	expect(data()).toBe("newer");
+});
+
+test("bytes scales from bytes to megabytes", () => {
+	expect(bytes(512)).toBe("512 B");
+	expect(bytes(2048)).toBe("2.0 KB");
+	expect(bytes(3 * 1024 * 1024)).toBe("3.0 MB");
 });

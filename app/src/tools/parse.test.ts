@@ -4,7 +4,6 @@ import {
 	clipTail,
 	countLines,
 	firstLine,
-	fmtBytes,
 	hostOf,
 	inputSummary,
 	outputSummary,
@@ -179,10 +178,6 @@ describe("small helpers", () => {
 		expect(hostOf(null)).toBe("");
 	});
 
-	test("fmtBytes scales", () => {
-		expect(fmtBytes(512)).toBe("512 B");
-		expect(fmtBytes(2048)).toBe("2.0 KB");
-	});
 });
 
 describe("generic summaries", () => {

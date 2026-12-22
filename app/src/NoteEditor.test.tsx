@@ -412,11 +412,13 @@ describe("NoteEditor save loop", () => {
 	test("autosave waits for a reason to be finished and preserves a newer reason during the ack", async () => {
 		root = createRoot(container);
 		const ref = await mount();
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		const field = container.querySelector<HTMLInputElement>(".note-edit-reason")!;
 		holdPatch();
+		const reports = dirtyReports.length;
 		await edit(ref, "corrected text");
 		await typeReason(field, "Fix ty");
+		await until(() => dirtyReports.length > reports, "the edit to register");
 		await notice();
 		expect(patches).toHaveLength(0);
 		await typeReason(field, "Fix typo");
@@ -440,7 +442,7 @@ describe("NoteEditor save loop", () => {
 	test("tab hide saves the text and keeps the unfinished reason for the next edit", async () => {
 		root = createRoot(container);
 		const ref = await mount();
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		const field = container.querySelector<HTMLInputElement>(".note-edit-reason")!;
 		holdPatch();
 		await edit(ref, "corrected text");
@@ -451,6 +453,7 @@ describe("NoteEditor save loop", () => {
 			Object.defineProperty(win.document, "visibilityState", { value: "hidden", configurable: true });
 			win.document.dispatchEvent(new win.Event("visibilitychange"));
 		});
+		await until(() => patches.length === 1, "the tab-hide flush");
 		expect(patches).toHaveLength(1);
 		expect(patches[0]!.body.body).toContain("corrected text");
 		expect(patches[0]!.body.reason).toBeUndefined();
@@ -469,10 +472,10 @@ describe("NoteEditor save loop", () => {
 	test("tab hide flushes the latest text even with a save in flight and a reason unfinished", async () => {
 		root = createRoot(container);
 		const ref = await mount();
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		holdPatch();
 		await edit(ref, "first edit");
-		await notice();
+		await until(() => patches.length === 1, "the first save");
 		expect(patches).toHaveLength(1);
 		await edit(ref, "latest edit");
 		const field = container.querySelector<HTMLInputElement>(".note-edit-reason")!;
@@ -482,6 +485,7 @@ describe("NoteEditor save loop", () => {
 			win.document.dispatchEvent(new win.Event("visibilitychange"));
 		});
 		await act(async () => releasePatch());
+		await until(() => patches.length === 2, "the queued save");
 		expect(patches).toHaveLength(2);
 		expect(stored.body).toContain("latest edit");
 		expect(patches[1]!.body.reason).toBeUndefined();
@@ -490,7 +494,8 @@ describe("NoteEditor save loop", () => {
 
 	test("mounting a body Milkdown normalizes autosaves nothing", async () => {
 		root = createRoot(container);
-		await mount();
+		const ref = await mount();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		await notice();
 		await settle();
 		expect(patches).toHaveLength(0);
@@ -499,7 +504,7 @@ describe("NoteEditor save loop", () => {
 	test("reload() rebases on the serialized form — still nothing to save", async () => {
 		root = createRoot(container);
 		const ref = await mount();
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		await act(async () => ref.current?.reload({ ...note, body: "- x\n- y", rev: 7 }));
 		await notice();
 		await settle();
@@ -510,15 +515,15 @@ describe("NoteEditor save loop", () => {
 	test("a save requested mid-flight runs once the in-flight one settles", async () => {
 		root = createRoot(container);
 		const ref = await mount();
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		holdPatch();
 		await edit(ref, "v2");
-		await notice(); // markdownUpdated → debounce → PATCH #1 leaves, held
+		await until(() => patches.length === 1, "the first save");
 		await settle();
 		expect(patches).toHaveLength(1);
 		await edit(ref, "v3"); // dirty again while #1 is in flight
-		await notice();
 		releasePatch();
+		await until(() => patches.length >= 2, "the queued save");
 		await settle();
 		expect(patches.length).toBeGreaterThanOrEqual(2);
 		expect(patches[1]!.body.body).toContain("v3");
@@ -528,10 +533,11 @@ describe("NoteEditor save loop", () => {
 		root = createRoot(container);
 		// A long save debounce keeps the edit pending until the flush.
 		const ref = await mount(note.body, 60_000);
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		await edit(ref, "leaving now");
-		await notice();
+		await until(() => dirtyReports.includes(true), "the edit to register");
 		await act(async () => win.dispatchEvent(new win.Event("pagehide")));
+		await until(() => patches.length === 1, "the pagehide flush");
 		await tick(0);
 		expect(patches).toHaveLength(1);
 		expect(patches[0]!.init.keepalive).toBe(true);
@@ -540,10 +546,11 @@ describe("NoteEditor save loop", () => {
 	test("pagehide on a body past the keepalive cap flushes a plain PATCH", async () => {
 		root = createRoot(container);
 		const ref = await mount(note.body, 60_000);
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		await edit(ref, "x".repeat(70_000));
-		await notice();
+		await until(() => dirtyReports.includes(true), "the edit to register");
 		await act(async () => win.dispatchEvent(new win.Event("pagehide")));
+		await until(() => patches.length === 1, "the pagehide flush");
 		await tick(0);
 		// keepalive would reject a body this size with a TypeError the
 		// unload can't surface — the flush sends it plain instead.
@@ -554,12 +561,13 @@ describe("NoteEditor save loop", () => {
 	test("the cap counts serialized JSON, not markdown — escapes can still push it over", async () => {
 		root = createRoot(container);
 		const ref = await mount(note.body, 60_000);
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		// 12k control chars are ~12 KB of markdown but serialize as
 		// \uXXXX escapes — ~72 KB over the wire, past the ~64 KiB limit.
 		await edit(ref, "\u0001".repeat(12_000));
-		await notice();
+		await until(() => dirtyReports.includes(true), "the edit to register");
 		await act(async () => win.dispatchEvent(new win.Event("pagehide")));
+		await until(() => patches.length === 1, "the pagehide flush");
 		await tick(0);
 		expect(patches).toHaveLength(1);
 		expect(patches[0]!.init.keepalive).toBeUndefined();
@@ -568,12 +576,13 @@ describe("NoteEditor save loop", () => {
 	test("an edit flushed by unmount PATCHes without waiting for the listener", async () => {
 		root = createRoot(container);
 		const ref = await mount(note.body, 60_000);
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		await edit(ref, "typed then left");
 		// No notice() — the listener hasn't seen the edit yet; the
 		// cleanup drain serializes synchronously.
 		await act(async () => root!.unmount());
 		await tick(DELAY * 5);
+		await until(() => patches.length === 1, "the unmount drain save");
 		expect(patches).toHaveLength(1);
 		expect(patches[0]!.body.body).toContain("typed then left");
 	});
@@ -581,16 +590,17 @@ describe("NoteEditor save loop", () => {
 	test("an edit mid-flight still lands at the new rev after unmount", async () => {
 		root = createRoot(container);
 		const ref = await mount();
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		holdPatch();
 		await edit(ref, "v2");
-		await notice();
+		await until(() => patches.length === 1, "the first save");
 		await settle();
 		expect(patches).toHaveLength(1);
 		await edit(ref, "v3");
 		await act(async () => root!.unmount());
 		releasePatch();
 		await tick(DELAY * 10);
+		await until(() => patches.length === 2, "the drain save");
 		expect(patches).toHaveLength(2);
 		expect(patches[1]!.body.body).toContain("v3");
 		// The drain re-saved at the rev PATCH #1 returned (1 + 1).
@@ -601,7 +611,7 @@ describe("NoteEditor save loop", () => {
 	test("flushAndWait on a clean buffer resolves true without a PATCH", async () => {
 		root = createRoot(container);
 		const ref = await mount();
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		await settle();
 		const verdict = { ok: null as boolean | null };
 		await act(async () => {
@@ -614,10 +624,10 @@ describe("NoteEditor save loop", () => {
 	test("flushAndWait rides the held PATCH, then writes the mid-flight edit at the landed rev", async () => {
 		root = createRoot(container);
 		const ref = await mount();
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		holdPatch();
 		await edit(ref, "v2");
-		await notice();
+		await until(() => patches.length === 1, "the first save");
 		await settle();
 		expect(patches).toHaveLength(1);
 		const verdict = { ok: null as boolean | null };
@@ -633,6 +643,7 @@ describe("NoteEditor save loop", () => {
 		});
 		await settle();
 		expect(verdict.ok).toBe(true);
+		await until(() => patches.length === 2, "the mid-flight save");
 		expect(patches).toHaveLength(2);
 		expect(patches[1]!.body.body).toContain("v3");
 		const headers = patches[1]!.init.headers as Record<string, string>;
@@ -642,15 +653,16 @@ describe("NoteEditor save loop", () => {
 	test("flushAndWait resolves false on a dropped network instead of retry-looping", async () => {
 		root = createRoot(container);
 		const ref = await mount(note.body, 60_000);
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		rejectPatchOnce = true;
 		await edit(ref, "v2");
-		await notice();
+		await until(() => dirtyReports.includes(true), "the edit to register");
 		const verdict = { ok: null as boolean | null };
 		await act(async () => {
 			verdict.ok = await ref.current!.flushAndWait();
 		});
 		expect(verdict.ok).toBe(false);
+		await until(() => patches.length === 1, "the failed flush");
 		expect(patches).toHaveLength(1);
 		expect(ref.current?.dirty()).toBe(true);
 	});
@@ -658,9 +670,9 @@ describe("NoteEditor save loop", () => {
 	test("flushAndWait rejects on a serializer fault — nothing swallowed, buffer intact", async () => {
 		root = createRoot(container);
 		const ref = await mount(note.body, 60_000);
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		await edit(ref, "v2");
-		await notice();
+		await until(() => dirtyReports.includes(true), "the edit to register");
 		const ed = ref.current!.editor()!;
 		const origAction = ed.action.bind(ed);
 		let armed = true;
@@ -681,6 +693,7 @@ describe("NoteEditor save loop", () => {
 			verdict.ok = await ref.current!.flushAndWait();
 		});
 		expect(verdict.ok).toBe(true);
+		await until(() => patches.length === 1, "the second flush");
 		expect(patches).toHaveLength(1);
 		expect(patches[0]!.body.body).toContain("v2");
 	});
@@ -688,10 +701,11 @@ describe("NoteEditor save loop", () => {
 	test("flushAndWait resolves false under a conflict and never PATCHes past the bar", async () => {
 		root = createRoot(container);
 		const ref = await mount();
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		conflictOnce = theirs();
 		await edit(ref, "v2");
-		await notice();
+		await until(() => patches.length === 1, "the conflicting save");
+		await until(() => conflicts.length === 1, "the conflict");
 		await settle();
 		expect(patches).toHaveLength(1);
 		const verdict = { ok: null as boolean | null };
@@ -705,10 +719,10 @@ describe("NoteEditor save loop", () => {
 	test("flushAndWait outlives unmount only as a false verdict — no post-unmount writes", async () => {
 		root = createRoot(container);
 		const ref = await mount();
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		holdPatch();
 		await edit(ref, "v2");
-		await notice();
+		await until(() => patches.length === 1, "the first save");
 		await settle();
 		expect(patches).toHaveLength(1);
 		const verdict = { ok: null as boolean | null };
@@ -727,10 +741,11 @@ describe("NoteEditor save loop", () => {
 	test("a conflict blocks automatic saves and flush until resolve", async () => {
 		root = createRoot(container);
 		const ref = await mount();
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		conflictOnce = theirs();
 		await edit(ref, "mine one");
-		await notice();
+		await until(() => patches.length === 1, "the conflicting save");
+		await until(() => conflicts.length === 1, "the conflict");
 		await settle();
 		expect(patches).toHaveLength(1);
 		expect(conflicts).toHaveLength(1);
@@ -743,10 +758,12 @@ describe("NoteEditor save loop", () => {
 		expect(ref.current?.dirty()).toBe(true);
 		await act(async () => ref.current?.resolve("mine", conflicts[0]!));
 		await settle();
+		await until(() => patches.length === 2, "the forced save");
 		expect(patches).toHaveLength(2);
 		const forced = patches[1]!;
 		expect(forced.body.body).toContain("mine two");
 		expect((forced.init.headers as Record<string, string>)["if-match"]).toBe('"5"');
+		await until(() => container.querySelector(".note-save-status")?.textContent === "Saved", "the saved status");
 		expect(savedNotes).toHaveLength(1);
 		expect(container.querySelector(".note-save-status")!.textContent).toBe("Saved");
 	});
@@ -754,7 +771,7 @@ describe("NoteEditor save loop", () => {
 	test("resolve 'mine' writes title and body at the conflicting rev", async () => {
 		root = createRoot(container);
 		const ref = await mount();
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		// A title conflict with an untouched body — the forced write
 		// must not short-circuit as "already saved".
 		const other = theirs();
@@ -762,6 +779,7 @@ describe("NoteEditor save loop", () => {
 		expect(conflicts).toHaveLength(1);
 		await act(async () => ref.current?.resolve("mine", other, "My Title"));
 		await settle();
+		await until(() => patches.length === 1, "the forced save");
 		expect(patches).toHaveLength(1);
 		expect(patches[0]!.body.title).toBe("My Title");
 		// The body went out too — serialized (`-` normalizes to `*`),
@@ -772,7 +790,7 @@ describe("NoteEditor save loop", () => {
 	test("adoptRev refuses a moved server body while dirty, adopts while clean", async () => {
 		root = createRoot(container);
 		const ref = await mount();
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		// Dirty: an agent write between our ack and this response must
 		// conflict, not silently rev-match an overwrite.
 		await edit(ref, "local edits");
@@ -790,7 +808,7 @@ describe("NoteEditor save loop", () => {
 	test("adoptRev never moves the rev or the token backwards", async () => {
 		root = createRoot(container);
 		const ref = await mount(note.body, 60_000);
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		// Same body, higher rev — advances.
 		await act(async () => ref.current?.adoptRev({ ...note, rev: 9, stateRev: 9 }));
 		// Same body, older rev and token — dropped at the gate.
@@ -798,6 +816,7 @@ describe("NoteEditor save loop", () => {
 		await edit(ref, "x");
 		await act(async () => ref.current?.flush());
 		await settle();
+		await until(() => patches.length === 1, "the flushed save");
 		expect(patches).toHaveLength(1);
 		expect((patches[0]!.init.headers as Record<string, string>)["if-match"]).toBe('"9"');
 	});
@@ -805,9 +824,9 @@ describe("NoteEditor save loop", () => {
 	test("a stale different-body response leaves doc and rev untouched", async () => {
 		root = createRoot(container);
 		const ref = await mount();
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		await edit(ref, "local v2");
-		await notice();
+		await until(() => patches.length === 1, "the first save");
 		await settle();
 		expect(patches).toHaveLength(1); // saved → rev 2, body "local v2"
 		// A delayed flag response from before the save carries the old
@@ -818,7 +837,7 @@ describe("NoteEditor save loop", () => {
 		expect(ref.current?.dirty()).toBe(false);
 		expect(ref.current?.editor()?.action(getMarkdown())).toContain("local v2");
 		await edit(ref, "v3");
-		await notice();
+		await until(() => patches.length === 2, "the second save");
 		await settle();
 		expect(patches).toHaveLength(2);
 		// The write rev never rolled back — If-Match is still the ack'd 2.
@@ -830,21 +849,24 @@ describe("NoteEditor save loop", () => {
 	test("a debounce armed mid-flight dies with the in-flight 409", async () => {
 		root = createRoot(container);
 		const ref = await mount();
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		holdPatch();
 		await edit(ref, "v2");
-		await notice();
+		await until(() => patches.length === 1, "the first save");
 		await settle();
 		expect(patches).toHaveLength(1); // PATCH #1 held
 		await edit(ref, "v3"); // arms the debounce timer
 		await notice();
 		conflictOnce = theirs();
 		releasePatch();
+		await until(() => container.querySelector(".note-save-status")?.textContent === "Conflict", "the conflict");
 		await tick(DELAY * 4); // the armed timer fires into the 409 block
 		expect(patches).toHaveLength(1);
 		expect(container.querySelector(".note-save-status")!.textContent).toBe("Conflict");
 		// Undo back to the baseline — still Conflict, not Saved.
+		const reports = dirtyReports.length;
 		await edit(ref, note.body);
+		await until(() => dirtyReports.length > reports, "the revert to register");
 		await notice();
 		expect(ref.current?.dirty()).toBe(false);
 		expect(container.querySelector(".note-save-status")!.textContent).toBe("Conflict");
@@ -853,20 +875,23 @@ describe("NoteEditor save loop", () => {
 	test("a delayed success can't clear a newer observed conflict", async () => {
 		root = createRoot(container);
 		const ref = await mount();
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		holdPatch();
 		await edit(ref, "v2");
-		await notice();
+		await until(() => patches.length === 1, "the first save");
 		await settle();
 		expect(patches).toHaveLength(1); // PATCH #1 held — will return rev 2
 		// Focus refresh observed an agent's rev 3 before the ack landed.
 		await act(async () => ref.current?.conflict(theirs({ rev: 3 })));
 		releasePatch();
+		await until(() => savedNotes.length === 1, "the delayed ack");
 		await tick(DELAY * 4);
 		// The write landed (ack delivered) but the block stands.
 		expect(savedNotes).toHaveLength(1);
 		expect(container.querySelector(".note-save-status")!.textContent).toBe("Conflict");
+		const reports = dirtyReports.length;
 		await edit(ref, "v3");
+		await until(() => dirtyReports.length > reports, "the edit to register");
 		await notice();
 		await settle();
 		expect(patches).toHaveLength(1); // no followup overwrite
@@ -875,20 +900,23 @@ describe("NoteEditor save loop", () => {
 	test("a delayed ack can't clear a same-rev flag conflict — only the token sees it", async () => {
 		root = createRoot(container);
 		const ref = await mount();
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		holdPatch();
 		await edit(ref, "v2");
-		await notice();
+		await until(() => patches.length === 1, "the first save");
 		await settle();
 		expect(patches).toHaveLength(1); // held — answers rev/stateRev 2
 		// A remote ARCHIVE observed mid-flight: same content rev, so a
 		// rev-guard would call the ack newer; the token knows better.
 		await act(async () => ref.current?.conflict({ ...note, archivedAt: "z", stateRev: 5 }));
 		releasePatch();
+		await until(() => savedNotes.length === 1, "the delayed ack");
 		await tick(DELAY * 4);
 		expect(savedNotes).toHaveLength(1); // the write landed — ack still reported
 		expect(container.querySelector(".note-save-status")!.textContent).toBe("Conflict");
+		const reports = dirtyReports.length;
 		await edit(ref, "v3");
+		await until(() => dirtyReports.length > reports, "the edit to register");
 		await notice();
 		await settle();
 		expect(patches).toHaveLength(1); // nothing automatic under the bar
@@ -897,13 +925,14 @@ describe("NoteEditor save loop", () => {
 	test("an ack older than an observed remote keeps the remote's title ack", async () => {
 		root = createRoot(container);
 		const ref = await mount();
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		holdPatch();
 		let verdict!: Promise<boolean>;
 		await act(async () => {
 			verdict = ref.current!.saveTitle("Mine");
 		});
 		await settle();
+		await until(() => patches.length === 1, "the title save");
 		expect(patches).toHaveLength(1);
 		// A newer remote observed mid-flight — its title is the last
 		// acknowledged one, not the delayed echo the write carries.
@@ -916,10 +945,10 @@ describe("NoteEditor save loop", () => {
 	test("a title save queues behind an in-flight body PATCH and lands on its rev", async () => {
 		root = createRoot(container);
 		const ref = await mount();
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		holdPatch();
 		await edit(ref, "v2");
-		await notice();
+		await until(() => patches.length === 1, "the body save");
 		await settle();
 		expect(patches).toHaveLength(1); // body PATCH held — answers rev 2
 		const verdict = ref.current!.saveTitle("New Title");
@@ -928,6 +957,7 @@ describe("NoteEditor save loop", () => {
 		releasePatch();
 		await act(async () => expect(await verdict).toBe(true));
 		await settle();
+		await until(() => patches.length === 2, "the queued title");
 		expect(patches).toHaveLength(2);
 		expect(patches[1]!.body.title).toBe("New Title");
 		expect(patches[1]!.body.body).toContain("v2");
@@ -938,20 +968,20 @@ describe("NoteEditor save loop", () => {
 	test("a body re-arm behind a queued title merges — the drain sends both", async () => {
 		root = createRoot(container);
 		const ref = await mount();
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		holdPatch();
 		await edit(ref, "v2");
-		await notice();
+		await until(() => patches.length === 1, "the body save");
 		await settle();
 		expect(patches).toHaveLength(1); // body PATCH held
 		const verdict = ref.current!.saveTitle("New Title"); // queues {title}
 		await tick(0);
 		await edit(ref, "v3"); // body intent re-arms while the write hangs
-		await notice();
 		releasePatch();
 		await act(async () => expect(await verdict).toBe(true));
 		await settle();
 		// One drain, not two writes — a re-arm can't drop the queued title.
+		await until(() => patches.length === 2, "the merged save");
 		expect(patches).toHaveLength(2);
 		expect(patches[1]!.body.title).toBe("New Title");
 		expect(patches[1]!.body.body).toContain("v3");
@@ -960,10 +990,10 @@ describe("NoteEditor save loop", () => {
 	test("a title queued behind a held body PATCH drains on unmount instead of dying", async () => {
 		root = createRoot(container);
 		const ref = await mount();
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		holdPatch();
 		await edit(ref, "v2");
-		await notice();
+		await until(() => patches.length === 1, "the body save");
 		await settle();
 		expect(patches).toHaveLength(1); // body PATCH held
 		const verdict = ref.current!.saveTitle("New Title"); // queues {title}
@@ -975,6 +1005,7 @@ describe("NoteEditor save loop", () => {
 		// The cleanup drain consumed the queued write: the title lands
 		// on the rev the held PATCH returned, even though the body it
 		// rides with was already clean.
+		await until(() => patches.length === 2, "the unmount drain");
 		expect(patches).toHaveLength(2);
 		expect(patches[1]!.body.title).toBe("New Title");
 		expect((patches[1]!.init.headers as Record<string, string>)["if-match"]).toBe('"2"');
@@ -987,10 +1018,10 @@ describe("NoteEditor save loop", () => {
 	test("a permanent refusal stops the loop with a visible error", async () => {
 		root = createRoot(container);
 		const ref = await mount();
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		failPatchOnce = { status: 422, body: { error: "note is archived" } };
 		await edit(ref, "v2");
-		await notice();
+		await until(() => container.querySelector(".note-save-status")?.textContent === "Save failed: note is archived", "the save error");
 		await settle();
 		expect(patches).toHaveLength(1);
 		expect(container.querySelector(".note-save-status")!.textContent).toBe(
@@ -1003,14 +1034,15 @@ describe("NoteEditor save loop", () => {
 	test("a network failure retries on the debounce", async () => {
 		root = createRoot(container);
 		const ref = await mount();
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		rejectPatchOnce = true;
 		await edit(ref, "v2");
-		await notice();
+		await until(() => patches.length === 2, "the retried save");
 		await settle();
 		// The TypeError took the offline path — settle rescheduled and
 		// the retry landed inside the debounce window.
 		expect(patches).toHaveLength(2);
+		await until(() => container.querySelector(".note-save-status")?.textContent === "Saved", "the saved status");
 		expect(container.querySelector(".note-save-status")!.textContent).toBe("Saved");
 	});
 });
@@ -1025,7 +1057,7 @@ describe("NoteEditor discard", () => {
 		root = createRoot(container);
 		// A long debounce keeps the edit pending until the drain.
 		const ref = await mount(note.body, 60_000);
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		await edit(ref, "typed then discarded");
 		await act(async () => ref.current?.discard());
 		expect(ref.current?.dirty()).toBe(false);
@@ -1039,10 +1071,10 @@ describe("NoteEditor discard", () => {
 	test("a queued trailing save is dropped; the in-flight PATCH still lands", async () => {
 		root = createRoot(container);
 		const ref = await mount();
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		holdPatch();
 		await edit(ref, "v2");
-		await notice();
+		await until(() => patches.length === 1, "the first save");
 		await settle();
 		expect(patches).toHaveLength(1); // PATCH #1 held
 		// A second edit while #1 is held queues a trailing save.
@@ -1062,10 +1094,10 @@ describe("NoteEditor discard", () => {
 	test("edits after a discard whose navigation never committed save normally", async () => {
 		root = createRoot(container);
 		const ref = await mount();
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		holdPatch();
 		await edit(ref, "v2");
-		await notice();
+		await until(() => patches.length === 1, "the first save");
 		await settle();
 		expect(patches).toHaveLength(1); // PATCH #1 held — lands anyway
 		// The guard's answer didn't unmount the editor (a chat mint can
@@ -1073,8 +1105,8 @@ describe("NoteEditor discard", () => {
 		// save loop.
 		await act(async () => ref.current?.discard());
 		await edit(ref, "v3");
-		await notice();
 		releasePatch();
+		await until(() => patches.length === 2, "the save after discard");
 		await settle();
 		expect(patches).toHaveLength(2);
 		expect(patches[1]!.body.body).toContain("v3");
@@ -1083,11 +1115,12 @@ describe("NoteEditor discard", () => {
 	test("a discard on a clean buffer doesn't mute the drain for later edits", async () => {
 		root = createRoot(container);
 		const ref = await mount(note.body, 60_000);
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		await act(async () => ref.current?.discard());
 		await edit(ref, "typed after a clean discard");
 		await act(async () => root!.unmount());
 		await tick(DELAY * 5);
+		await until(() => patches.length === 1, "the unmount drain");
 		expect(patches).toHaveLength(1);
 		expect(patches[0]!.body.body).toContain("typed after a clean discard");
 	});
@@ -1095,17 +1128,17 @@ describe("NoteEditor discard", () => {
 	test("a later edit revokes the discard exemption even if the discarded text returns", async () => {
 		root = createRoot(container);
 		const ref = await mount(note.body, 60_000);
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		await edit(ref, "discarded");
 		await act(async () => ref.current?.discard());
 		await edit(ref, "new edit");
-		await notice();
 		await act(async () => ref.current?.flush());
+		await until(() => patches.length === 1, "the save of the new edit");
 		await settle();
 		expect(patches).toHaveLength(1);
 		await edit(ref, "discarded");
-		await notice();
 		await act(async () => ref.current?.flush());
+		await until(() => patches.length === 2, "the save of the returned text");
 		await settle();
 		expect(patches).toHaveLength(2);
 		expect(patches[1]!.body.body).toContain("discarded");
@@ -1114,13 +1147,14 @@ describe("NoteEditor discard", () => {
 	test("canceling a blocked rewrite does not re-dirty a discarded buffer", async () => {
 		root = createRoot(container);
 		const ref = await mount("alpha beta", 60_000);
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		await edit(ref, "alpha beta gamma");
-		await notice();
+		await until(() => dirtyReports.includes(true), "the edit to register");
 		failPatchOnce = { status: 503, body: { error: "offline" } };
 		await select(ref, 1, 6);
 		await clickBtn("Rewrite selection");
 		await settle();
+		await until(() => patches.length === 1, "the preflush save");
 		expect(patches).toHaveLength(1);
 		expect(container.querySelector(".note-rewrite")).not.toBeNull();
 		await act(async () => ref.current?.discard());
@@ -1142,7 +1176,7 @@ describe("NoteEditor selection rewrite", () => {
 	test("a real TextSelection enables the toolbar and captures the range", async () => {
 		root = createRoot(container);
 		const ref = await mount("alpha beta gamma");
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		expect(toolbarBtn()!.disabled).toBe(true);
 		await select(ref, 7, 11); // "beta"
 		expect(toolbarBtn()!.disabled).toBe(false);
@@ -1173,7 +1207,7 @@ describe("NoteEditor selection rewrite", () => {
 	test("the captured markdown keeps emphasis and inline code", async () => {
 		root = createRoot(container);
 		const ref = await mount("pre *em* and `cd` post");
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		// Parsed text: "pre em and cd post" — em at 5..7, cd at 12..14.
 		await openFlow(ref, 5, 7);
 		expect(panelText(".note-rewrite-sel")).toBe("*em*\n");
@@ -1186,7 +1220,7 @@ describe("NoteEditor selection rewrite", () => {
 	test("a pending edit lands before the generation leaves", async () => {
 		root = createRoot(container);
 		const ref = await mount("alpha beta gamma");
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		// Dirty, pre-listener — the flow flushes synchronously.
 		await edit(ref, "alpha beta gamma — draft");
 		await openFlow(ref, 7, 11);
@@ -1201,7 +1235,7 @@ describe("NoteEditor selection rewrite", () => {
 	test("preview then discard writes nothing and leaves the doc alone", async () => {
 		root = createRoot(container);
 		const ref = await mount("alpha beta gamma");
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		rewriteText = "delta";
 		await openFlow(ref, 7, 11);
 		await clickBtn("Generate rewrite");
@@ -1218,17 +1252,19 @@ describe("NoteEditor selection rewrite", () => {
 	test("apply rewrites only the selected span as source 'rewrite'", async () => {
 		root = createRoot(container);
 		const ref = await mount("alpha beta gamma");
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		rewriteText = "delta";
 		await openFlow(ref, 7, 11);
 		await clickBtn("Generate rewrite");
 		await settle();
 		await clickBtn("Apply rewrite");
 		await settle();
+		await until(() => patches.length === 1, "the apply save");
 		expect(patches).toHaveLength(1);
 		expect(patches[0]!.body.source).toBe("rewrite");
 		expect((patches[0]!.init.headers as Record<string, string>)["if-match"]).toBe('"1"');
 		expect(patches[0]!.body.body).toBe("alpha delta gamma\n");
+		await until(() => savedNotes.length === 1, "the apply ack");
 		await notice();
 		await settle();
 		expect(ref.current?.editor()?.action(getMarkdown())).toBe("alpha delta gamma\n");
@@ -1243,7 +1279,7 @@ describe("NoteEditor selection rewrite", () => {
 	test("the live doc stays put until the held apply PATCH lands", async () => {
 		root = createRoot(container);
 		const ref = await mount("alpha beta gamma");
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		rewriteText = "delta";
 		await openFlow(ref, 7, 11);
 		await clickBtn("Generate rewrite");
@@ -1261,7 +1297,7 @@ describe("NoteEditor selection rewrite", () => {
 	test("a generation refusal surfaces inline and the flow can retry", async () => {
 		root = createRoot(container);
 		const ref = await mount("alpha beta gamma");
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		failRewriteOnce = { status: 429, body: { error: "rate limited" } };
 		await openFlow(ref, 7, 11);
 		await clickBtn("Generate rewrite");
@@ -1278,7 +1314,7 @@ describe("NoteEditor selection rewrite", () => {
 	test("an apply conflict keeps the preview and the local doc", async () => {
 		root = createRoot(container);
 		const ref = await mount("alpha beta gamma");
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		await openFlow(ref, 7, 11);
 		await clickBtn("Generate rewrite");
 		await settle();
@@ -1295,7 +1331,7 @@ describe("NoteEditor selection rewrite", () => {
 	test("cancel aborts the request and ignores the late output", async () => {
 		root = createRoot(container);
 		const ref = await mount("alpha beta gamma");
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		await openFlow(ref, 7, 11);
 		holdRewrite();
 		await clickBtn("Generate rewrite");
@@ -1314,7 +1350,7 @@ describe("NoteEditor selection rewrite", () => {
 	test("a doc change after capture refuses the apply", async () => {
 		root = createRoot(container);
 		const ref = await mount("alpha beta gamma");
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		await openFlow(ref, 7, 11);
 		await clickBtn("Generate rewrite");
 		await settle();
@@ -1330,7 +1366,7 @@ describe("NoteEditor selection rewrite", () => {
 	test("a canceled preflush's late continuation can't touch a newer flow", async () => {
 		root = createRoot(container);
 		const ref = await mount("alpha beta gamma");
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		await edit(ref, "alpha beta gamma — draft"); // dirty, pre-listener
 		holdPatch();
 		await select(ref, 7, 11); // "beta"
@@ -1358,7 +1394,7 @@ describe("NoteEditor selection rewrite", () => {
 	test("unmount during a held preflush fires no stale callbacks", async () => {
 		root = createRoot(container);
 		const ref = await mount("alpha beta gamma");
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		await edit(ref, "alpha beta gamma — draft");
 		holdPatch();
 		await select(ref, 7, 11);
@@ -1380,7 +1416,7 @@ describe("NoteEditor selection rewrite", () => {
 	test("a held apply can't adopt over a newer observed conflict", async () => {
 		root = createRoot(container);
 		const ref = await mount("alpha beta gamma");
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		rewriteText = "delta";
 		await openFlow(ref, 7, 11);
 		await clickBtn("Generate rewrite");
@@ -1410,7 +1446,7 @@ describe("NoteEditor selection rewrite", () => {
 	test("a held apply keeps a moved doc behind the conflict bar", async () => {
 		root = createRoot(container);
 		const ref = await mount("alpha beta gamma");
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		rewriteText = "delta";
 		await openFlow(ref, 7, 11);
 		await clickBtn("Generate rewrite");
@@ -1436,7 +1472,7 @@ describe("NoteEditor selection rewrite", () => {
 	test("Load theirs during a preview ends the flow and unlocks", async () => {
 		root = createRoot(container);
 		const ref = await mount("alpha beta gamma");
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		await openFlow(ref, 7, 11);
 		await clickBtn("Generate rewrite");
 		await settle();
@@ -1464,7 +1500,7 @@ describe("NoteEditor selection rewrite", () => {
 	test("Keep mine after an apply 409 writes the buffer, not the preview", async () => {
 		root = createRoot(container);
 		const ref = await mount("alpha beta gamma");
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		await openFlow(ref, 7, 11);
 		await clickBtn("Generate rewrite");
 		await settle();
@@ -1495,7 +1531,8 @@ describe("NoteEditor selection rewrite", () => {
 describe("NoteEditor durable draft", () => {
 	test("pristine mount writes no draft and no autosave — normalization is not an edit", async () => {
 		root = createRoot(container);
-		await mount();
+		const ref = await mount();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		await notice();
 		await settle();
 		expect(patches).toHaveLength(0);
@@ -1505,7 +1542,7 @@ describe("NoteEditor durable draft", () => {
 	test("a >80KiB edit pagehidden before the listener fires is stored whole — keepalive omitted, recover and land", async () => {
 		root = createRoot(container);
 		const ref = await mount(note.body, 60_000);
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		const big = "x".repeat(90 * 1024);
 		holdPatch(); // the pagehide PATCH is held — the draft is the net
 		await edit(ref, big);
@@ -1527,7 +1564,8 @@ describe("NoteEditor durable draft", () => {
 		// guarded autosave lands, retiring the record.
 		root = createRoot(container);
 		const ref2 = await mount(note.body, DELAY);
-		await notice();
+		await until(() => patches.length >= 2, "the restored draft save");
+		await until(() => storedDraft() === null, "the restored draft to retire");
 		await settle();
 		expect(patches.length).toBeGreaterThanOrEqual(2);
 		expect(patches[patches.length - 1]!.body.body).toContain(big);
@@ -1539,7 +1577,7 @@ describe("NoteEditor durable draft", () => {
 		seedDraft({ body: note.body });
 		root = createRoot(container);
 		const ref = await mount();
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		await settle();
 		expect(patches).toHaveLength(0);
 		expect(storedDraft()).toBeNull();
@@ -1550,7 +1588,7 @@ describe("NoteEditor durable draft", () => {
 		seedDraft({ body: "mine local" });
 		root = createRoot(container);
 		const ref = await mount("server moved", DELAY, { rev: 2, stateRev: 2, body: "server moved" });
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		await settle();
 		expect(conflicts).toHaveLength(1);
 		expect(conflicts[0]!.rev).toBe(2);
@@ -1570,7 +1608,7 @@ describe("NoteEditor durable draft", () => {
 		seedDraft({ body: "mine local" });
 		root = createRoot(container);
 		const ref = await mount("server moved", DELAY, { rev: 2, stateRev: 2, body: "server moved" });
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		expect(conflicts).toHaveLength(1);
 		await act(async () => ref.current?.resolve("theirs", conflicts[0]!));
 		await settle();
@@ -1581,10 +1619,10 @@ describe("NoteEditor durable draft", () => {
 	test("an edit mid-flight leaves the newer snapshot after the old ack; the next ack clears exactly it", async () => {
 		root = createRoot(container);
 		const ref = await mount();
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		holdPatch();
 		await edit(ref, "v2");
-		await notice();
+		await until(() => patches.length === 1, "the first save");
 		await settle();
 		expect(patches).toHaveLength(1); // held — ack pending
 		await edit(ref, "v3");
@@ -1595,7 +1633,8 @@ describe("NoteEditor durable draft", () => {
 		const d = storedDraft();
 		expect(d?.body).toContain("v3");
 		expect(d?.baseRev).toBe(2);
-		await notice();
+		await until(() => patches.length === 2, "the second save");
+		await until(() => storedDraft() === null, "the draft to clear");
 		await settle();
 		expect(patches).toHaveLength(2);
 		expect(patches[1]!.body.body).toContain("v3");
@@ -1606,7 +1645,7 @@ describe("NoteEditor durable draft", () => {
 	test("a storage denial shows a persistent alert and emits a diagnostic — the network save still lands", async () => {
 		root = createRoot(container);
 		const ref = await mount();
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		const errors: string[] = [];
 		win.addEventListener("error", (e) => errors.push((e as unknown as ErrorEvent).message));
 		const original = globalThis.localStorage as Storage;
@@ -1624,7 +1663,8 @@ describe("NoteEditor durable draft", () => {
 				"Local draft could not be preserved",
 			);
 			expect(errors.some((m) => m.includes("draft"))).toBe(true);
-			await notice();
+			await until(() => patches.length === 1, "the save");
+			await until(() => container.querySelector(".note-save-status")?.textContent === "Saved", "the saved status");
 			await settle();
 			expect(patches).toHaveLength(1); // the save itself still landed
 			expect(container.querySelector(".note-save-status")!.textContent).toBe("Saved");
@@ -1642,7 +1682,7 @@ describe("NoteEditor durable draft", () => {
 		seedDraft({ baseRev: 1, baseBody: note.body, body: "local WIP" });
 		root = createRoot(container);
 		const ref = await mount("server moved", DELAY, { rev: 2, stateRev: 2, body: "server moved" });
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		await settle();
 		expect(conflicts).toHaveLength(1);
 		expect(patches).toHaveLength(0);
@@ -1660,7 +1700,7 @@ describe("NoteEditor durable draft", () => {
 		// still no write — only explicit resolution unlocks.
 		root = createRoot(container);
 		const ref2 = await mount("server moved", DELAY, { rev: 2, stateRev: 2, body: "server moved" });
-		await notice();
+		await until(() => conflicts.length === 2, "the remount conflict");
 		await settle();
 		expect(conflicts).toHaveLength(2);
 		expect(patches).toHaveLength(0);
@@ -1672,10 +1712,10 @@ describe("NoteEditor durable draft", () => {
 	test("an old ack under a newer conflict keeps the local side recoverable — revisit restores it", async () => {
 		root = createRoot(container);
 		const ref = await mount();
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		holdPatch();
 		await edit(ref, "v2");
-		await notice();
+		await until(() => patches.length === 1, "the first save");
 		await settle();
 		expect(patches).toHaveLength(1); // v2 PATCH held
 		// The remote moved to rev3 while the PATCH hung — the bar stands.
@@ -1695,7 +1735,7 @@ describe("NoteEditor durable draft", () => {
 		// the bar, still with no write.
 		root = createRoot(container);
 		const ref2 = await mount("remote three", DELAY, { rev: 3, stateRev: 3, body: "remote three" });
-		await notice();
+		await until(() => conflicts.length === 2, "the remount conflict");
 		await settle();
 		expect(conflicts[conflicts.length - 1]!.rev).toBe(3);
 		expect(patches).toHaveLength(1);
@@ -1715,7 +1755,7 @@ describe("NoteEditor durable draft", () => {
 		(globalThis.localStorage as Storage).setItem(DRAFT_KEY, raw);
 		root = createRoot(container);
 		const ref = await mount();
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		await settle();
 		expect(patches).toHaveLength(0); // already landed — no autosave
 		expect(storedDraft()).toBeNull(); // retired against the verbatim snapshot
@@ -1730,7 +1770,7 @@ describe("NoteEditor durable draft", () => {
 		win.addEventListener("error", (e) => errors.push((e as unknown as ErrorEvent).message));
 		root = createRoot(container);
 		const ref = await mount();
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		const alert = container.querySelector('[role="alert"]')?.textContent ?? "";
 		expect(alert).toContain("Local draft could not be loaded");
 		expect(alert).not.toContain(SENTINEL);
@@ -1746,7 +1786,7 @@ describe("NoteEditor durable draft", () => {
 		(globalThis.localStorage as Storage).setItem(DRAFT_KEY, raw);
 		root = createRoot(container);
 		const ref = await mount(note.body, 60_000); // autosave parked
-		await notice();
+		await until(() => ref.current?.editor() !== null && container.querySelector('[role="alert"]') !== null, "the editor and draft warning");
 		const alert = () => container.querySelector('[role="alert"]');
 		expect(alert()?.textContent).toContain("Local draft could not be loaded");
 		// The first edit's capture is refused — the bytes stay verbatim
@@ -1774,10 +1814,10 @@ describe("NoteEditor durable draft", () => {
 	test("a detached ack never overwrites a newer component's draft", async () => {
 		root = createRoot(container);
 		const ref = await mount();
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		holdPatch();
 		await edit(ref, "v2");
-		await notice();
+		await until(() => patches.length === 1, "the first save");
 		await settle();
 		expect(patches).toHaveLength(1); // v2 PATCH held
 		await edit(ref, "v3");
@@ -1787,7 +1827,7 @@ describe("NoteEditor durable draft", () => {
 		// v4 — the record is now owned by the newer editor.
 		root = createRoot(container);
 		const ref2 = await mount(note.body, 60_000);
-		await notice();
+		await until(() => ref2.current?.editor()?.action(getMarkdown()).includes("v3") === true, "the recovered draft");
 		expect(ref2.current?.editor()?.action(getMarkdown())).toContain("v3");
 		await edit(ref2, "v4");
 		expect(storedDraft()?.body).toContain("v4");
@@ -1805,10 +1845,10 @@ describe("NoteEditor durable draft", () => {
 	test("a mounted ack can't overwrite another owner's draft — every ack-side write compares", async () => {
 		root = createRoot(container);
 		const ref = await mount();
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		holdPatch();
 		await edit(ref, "v2");
-		await notice();
+		await until(() => patches.length === 1, "the first save");
 		await settle();
 		expect(patches).toHaveLength(1);
 		await edit(ref, "v3");
@@ -1816,7 +1856,7 @@ describe("NoteEditor durable draft", () => {
 		releasePatch();
 		await tick(0);
 		expect((globalThis.localStorage as Storage).getItem(DRAFT_KEY)).toBe(bRaw);
-		await notice();
+		await until(() => patches.length === 2, "the second save");
 		await settle();
 		expect(patches).toHaveLength(2);
 		expect(patches[1]!.body.body).toContain("v3");
@@ -1856,7 +1896,7 @@ describe("NoteEditor startup ordering", () => {
 		// queue, not drop.
 		if (remote !== null) await act(async () => ref.current?.reload(remote));
 		pendingCreateRelease?.();
-		await notice();
+		await until(() => ref.current?.editor() !== null, "the editor");
 		await settle();
 		return ref;
 	}
@@ -1866,7 +1906,7 @@ describe("NoteEditor startup ordering", () => {
 		const ref = await mountWhileCreating(fresh);
 		expect(ref.current?.editor()?.action(getMarkdown())).toContain("fresher body");
 		await edit(ref, "typed on fresh");
-		await notice();
+		await until(() => patches.length === 1, "the save on the refreshed note");
 		await settle();
 		expect(patches).toHaveLength(1);
 		expect(patches[0]!.body.body).toContain("typed on fresh");
@@ -1932,7 +1972,7 @@ describe("NoteEditor startup ordering", () => {
 			ref.current?.reload({ ...note, body: "server moved", rev: 2, stateRev: 2 }),
 		);
 		pendingCreateRelease?.();
-		await notice();
+		await until(() => ref.current?.editor() !== null && conflicts.length === 1, "the conflict after create");
 		await settle();
 		expect(conflicts[0]).toBe(standing);
 		expect(conflicts).toHaveLength(1);
@@ -1947,13 +1987,13 @@ describe("formatting toolbar", () => {
 	test("a control formats the selection, shows active, and saves plain markdown", async () => {
 		root = createRoot(container);
 		const ref = await mount("hello world", DELAY);
-		await notice();
+		await until(() => ref.current?.editor() !== null && container.querySelector('[role="toolbar"][aria-label="Formatting"]') !== null, "the formatting toolbar");
 		await select(ref, 1, 6);
 		expect(container.querySelector('[role="toolbar"][aria-label="Formatting"]')).not.toBeNull();
 		expect(tool("strong").getAttribute("aria-pressed")).toBe("false");
 		await act(async () => tool("strong").click());
 		expect(tool("strong").getAttribute("aria-pressed")).toBe("true");
-		await notice();
+		await until(() => patches.length >= 1, "the format save");
 		await settle();
 		expect(patches.at(-1)!.body.body).toBe("**hello** world\n");
 		expect(tool("undo").disabled).toBe(false);
@@ -1962,7 +2002,7 @@ describe("formatting toolbar", () => {
 	test("text style and formatting controls share one tab stop and arrow navigation", async () => {
 		root = createRoot(container);
 		const ref = await mount("hello world", DELAY);
-		await notice();
+		await until(() => ref.current?.editor() !== null && container.querySelector('[role="toolbar"][aria-label="Formatting"]') !== null, "the formatting toolbar");
 		const textStyle = container.querySelector<HTMLButtonElement>('[aria-label="Text style"]')!;
 		const strong = tool("strong");
 		const emphasis = tool("emphasis");
@@ -1980,7 +2020,7 @@ describe("formatting toolbar", () => {
 		expect(textStyle.textContent).toContain("Paragraph");
 
 		await select(ref, 1, 6);
-		await notice();
+		await until(() => toolbarBtn()?.disabled === false, "the selection");
 		strong.focus();
 		await act(async () => {
 			strong.dispatchEvent(
@@ -1988,9 +2028,10 @@ describe("formatting toolbar", () => {
 			);
 			strong.click();
 		});
-		await notice();
+		await until(() => tool("strong").getAttribute("aria-pressed") === "true", "the bold state");
 		expect(tool("strong").getAttribute("aria-pressed")).toBe("true");
 		expect(document.activeElement?.getAttribute("data-tool")).toBe("strong");
+		await until(() => patches.length >= 1, "the format save");
 		await settle();
 		expect(patches.at(-1)!.body.body).toBe("**hello** world\n");
 
@@ -2006,7 +2047,7 @@ describe("formatting toolbar", () => {
 	test("Text style → Paragraph turns a heading back into text", async () => {
 		root = createRoot(container);
 		const ref = await mount("# Title", DELAY);
-		await notice();
+		await until(() => ref.current?.editor() !== null && container.querySelector('[role="toolbar"][aria-label="Formatting"]') !== null, "the formatting toolbar");
 		await select(ref, 2, 2);
 		const sel = container.querySelector<HTMLButtonElement>('[aria-label="Text style"]')!;
 		expect(sel.textContent).toContain("Heading 1");
@@ -2016,7 +2057,7 @@ describe("formatting toolbar", () => {
 			item.textContent?.includes("Paragraph"),
 		)!;
 		await act(async () => paragraph.click());
-		await notice();
+		await until(() => patches.length >= 1, "the format save");
 		await settle();
 		expect(patches.at(-1)!.body.body).toBe("Title\n");
 	});
@@ -2024,17 +2065,18 @@ describe("formatting toolbar", () => {
 	test("applying a link returns focus to the note", async () => {
 		root = createRoot(container);
 		const ref = await mount("[hello](https://example.com) world", DELAY);
-		await notice();
+		await until(() => ref.current?.editor() !== null && container.querySelector('[role="toolbar"][aria-label="Formatting"]') !== null, "the formatting toolbar");
 		await select(ref, 2, 2);
-		await notice();
 		await act(async () => tool("link").click());
 		const input = container.querySelector<HTMLInputElement>('[aria-label="Link address"]')!;
+		await until(() => document.activeElement === input, "the link field focus");
 		expect(document.activeElement).toBe(input);
 		expect(input.value).toBe("https://example.com");
 		expect(container.querySelector<HTMLButtonElement>('.note-fmt-link button[type="submit"]')!.disabled).toBe(false);
 		await act(async () => {
 			input.form!.dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event);
 		});
+		await until(() => document.activeElement?.classList.contains("ProseMirror") === true, "focus back in the note");
 		expect(document.activeElement?.classList.contains("ProseMirror")).toBe(true);
 		expect(container.querySelector('.note-fmt-link')).toBeNull();
 	});

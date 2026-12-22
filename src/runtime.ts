@@ -512,7 +512,7 @@ export class Runtime {
 			void this.notifyDone({ seq, message, sink, doneSent: false }, { kind: "fenced" });
 			return false;
 		}
-		this.lanes.enqueue(conv.id, { seq, message, sink, doneSent: false, isolated: isHandoverCard(message.parts) });
+		this.lanes.enqueue(conv.id, { seq, message, sink, doneSent: false, isolated: isHandoverCard(message.parts) || sink.scheduledRunId !== undefined });
 		this.lanes.startDraining(conv.id, () => this.drain(conv.id));
 		return true;
 	}

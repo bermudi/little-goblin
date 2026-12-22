@@ -10,7 +10,8 @@ import { openStore } from "./conversation.ts";
 import { openSources } from "./sources.ts";
 import { appAddress } from "./conversation-address.ts";
 import type { ConversationStore } from "./conversation.ts";
-import type { Runtime } from "./runtime.ts";
+import { Runtime, userMessage } from "./runtime.ts";
+import { sdkScript } from "./testkit/turn-script-sdk.ts";
 import type { TurnDone, TurnSink } from "./turn/sink.ts";
 import { openPrograms } from "./programs.ts";
 import type { Program, ProgramsStore } from "./programs.ts";
@@ -29,7 +30,7 @@ import {
 	type SchedulerDeps,
 } from "./scheduler.ts";
 import { System1Error } from "./system1.ts";
-import { sleep, useHome, waitUntil } from "./testkit.ts";
+import { deferred, HeadlessSink, sleep, useHome, waitUntil } from "./testkit.ts";
 
 let dirs: string[] = [];
 function tmpdirPath(): string {
@@ -2586,7 +2587,7 @@ describe("bot reports", () => {
 		const [notice, ...rest] = flush(h);
 		expect(rest).toEqual([]);
 		expect(notice!.text).toBe(
-			`**Gardener · watering:** The tomatoes are fine.\n\nThe basil needs water.\n\n[Open Gardener's chat](${URL}/app/c/${chat.slice("app/".length)})`,
+			`**Gardener · watering:**\n\nThe tomatoes are fine.\n\nThe basil needs water.\n\n[Open Gardener's chat](${URL}/app/c/${chat.slice("app/".length)})`,
 		);
 		expect(notice!.bell).toBeNull();
 		expect(notice!.outside).toBeNull();
@@ -2598,14 +2599,14 @@ describe("bot reports", () => {
 		const h = harness();
 		const { program } = botProgram(h);
 		await runWith(h, program, { reply: "All good.", outcome: "done" });
-		expect(flush(h, null).map((n) => n.text)).toEqual(["**Gardener · watering:** All good."]);
+		expect(flush(h, null).map((n) => n.text)).toEqual(["**Gardener · watering:**\n\nAll good."]);
 	});
 
 	test("only the text after the run's last tool call is the reply", async () => {
 		const h = harness();
 		const { program } = botProgram(h);
 		await runWith(h, program, { reply: "Final words.", outcome: "done" });
-		expect(flush(h).map((n) => n.text)[0]).toStartWith("**Gardener · watering:** Final words.");
+		expect(flush(h).map((n) => n.text)[0]).toStartWith("**Gardener · watering:**\n\nFinal words.");
 	});
 
 	test("words written before the run marks itself done stay in the report, earlier working notes do not", async () => {
@@ -2622,7 +2623,7 @@ describe("bot reports", () => {
 		sink.onTextDelta("The advice is above.");
 		await sink.onDone({ kind: "completed" });
 		expect(flush(h, null).map((n) => n.text)).toEqual([
-			"**Gardener · watering:** Water the basil tonight.\n\nThe advice is above.",
+			"**Gardener · watering:**\n\nWater the basil tonight.\n\nThe advice is above.",
 		]);
 	});
 
@@ -2630,7 +2631,7 @@ describe("bot reports", () => {
 		const h = harness();
 		const { program } = botProgram(h);
 		await runWith(h, program, { reply: "Nothing new.", ...(outcome === undefined ? {} : { outcome }) });
-		if (outcome === undefined) expect(flush(h).map((n) => n.text)).toEqual([expect.stringContaining("**Gardener · watering:** Nothing new.")]);
+		if (outcome === undefined) expect(flush(h).map((n) => n.text)).toEqual([expect.stringContaining("**Gardener · watering:**\n\nNothing new.")]);
 		else expect(flush(h)).toEqual([]);
 		await runWith(h, program, { reply: "  \n ", outcome: "done" });
 		await runWith(h, program, { outcome: "done" });
@@ -2714,7 +2715,7 @@ describe("bot reports", () => {
 		await runWith(h, program, { reply: "" });
 		const alerts = flush(h);
 		expect(alerts).toHaveLength(2);
-		expect(alerts[0]!.text).toStartWith("**Gardener · watering:** Watered everything.");
+		expect(alerts[0]!.text).toStartWith("**Gardener · watering:**\n\nWatered everything.");
 		expect(alerts[1]!.text).toStartWith(`Gardener's program "watering" (#${program.id}) finished without confirming the task.`);
 	});
 
@@ -2738,7 +2739,7 @@ describe("bot reports", () => {
 		const { bot, program } = botProgram(h);
 		await runWith(h, program, { reply: "One.", outcome: "done" });
 		h.store.bots.patch(bot.id, { name: "Greenhouse" });
-		expect(flush(h).map((n) => n.text)).toEqual([expect.stringContaining("**Greenhouse · watering:** One.")]);
+		expect(flush(h).map((n) => n.text)).toEqual([expect.stringContaining("**Greenhouse · watering:**\n\nOne.")]);
 	});
 
 	test("a program deleted, a bot moved back or a chat deleted before delivery shows no report", async () => {
@@ -2790,7 +2791,7 @@ describe("bot reports", () => {
 		openPrograms(path);
 		const out: string[] = [];
 		flushProgramAlerts(reopened.db, (text) => out.push(text));
-		expect(out).toEqual([expect.stringContaining("**Gardener · watering:** Before the restart.")]);
+		expect(out).toEqual([expect.stringContaining("**Gardener · watering:**\n\nBefore the restart.")]);
 		flushProgramAlerts(reopened.db, (text) => out.push(text));
 		expect(out).toHaveLength(1);
 	});
@@ -2802,7 +2803,7 @@ describe("bot reports", () => {
 		const reply = Array.from({ length: 10 }, () => paragraph).join("\n\n");
 		await runWith(h, program, { reply, outcome: "done" });
 		const [notice] = flush(h, null);
-		const body = notice!.text.slice("**Gardener · watering:** ".length);
+		const body = notice!.text.slice("**Gardener · watering:**\n\n".length);
 		expect(body.endsWith("\n\n… The rest is in Gardener's chat.")).toBe(true);
 		const kept = body.slice(0, -"\n\n… The rest is in Gardener's chat.".length);
 		expect(kept.length).toBeLessThanOrEqual(4000);
@@ -2827,7 +2828,7 @@ describe("bot reports", () => {
 		sink.onTextDelta("  indented line.");
 		await sink.onDone({ kind: "completed" });
 		const [notice] = flush(h, null);
-		expect(notice!.text).toBe("**Gardener · watering:** The tomatoes are fine.\n\nThe basil needs water tonight.\n\n  indented line.");
+		expect(notice!.text).toBe("**Gardener · watering:**\n\nThe tomatoes are fine.\n\nThe basil needs water tonight.\n\n  indented line.");
 	});
 
 	test("a cut never splits an emoji", async () => {
@@ -2835,7 +2836,7 @@ describe("bot reports", () => {
 		const { program } = botProgram(h);
 		await runWith(h, program, { reply: `${"x".repeat(3999)}🙂 and more`, outcome: "done" });
 		const [shown] = flush(h, null);
-		expect(shown!.text).toBe(`**Gardener · watering:** ${"x".repeat(3999)}\n\n… The rest is in Gardener's chat.`);
+		expect(shown!.text).toBe(`**Gardener · watering:**\n\n${"x".repeat(3999)}\n\n… The rest is in Gardener's chat.`);
 		const runId = await runWith(h, program, { reply: `${"a".repeat(15_999)}🦉 tail`, outcome: "done" });
 		expect(h.store.db.query<{ reply: string }, [number]>("SELECT reply FROM program_runs WHERE id = ?").get(runId)!.reply).toBe("a".repeat(15_999));
 	});
@@ -2847,8 +2848,98 @@ describe("bot reports", () => {
 		await runWith(h, program, { reply: "Rolled report.", outcome: "done" });
 		const [notice] = flush(h);
 		expect(notice!.text).toBe(
-			`**Gardener · watering:** Rolled report.\n\n[Open Gardener's chat](${URL}/app/c/${newest.slice("app/".length)})`,
+			`**Gardener · watering:**\n\nRolled report.\n\n[Open Gardener's chat](${URL}/app/c/${newest.slice("app/".length)})`,
 		);
+	});
+
+	test("a report is checked against the chat the run ran in, not the chat the program was pinned to", async () => {
+		const h = harness();
+		const { bot, program } = botProgram(h);
+		const newest = h.store.rollBotMain(bot.id, config).id;
+		h.store.setMeta(newest, { memoryExcluded: true });
+		await runWith(h, program, { reply: "Secret words.", outcome: "done" });
+		expect(flush(h)).toEqual([]);
+		expect(pending(h)).toBe(0);
+	});
+
+	test("a marked run keeps its mark and its link when the bot rolls again before delivery", async () => {
+		const h = harness();
+		const { bot, program, chat } = botProgram(h);
+		h.sources.markConversation(chat, ["web:example.com"]);
+		await runWith(h, program, { reply: "Dirty.", outcome: "done" });
+		const later = h.store.rollBotMain(bot.id, config).id;
+		expect(later).not.toBe(chat);
+		const [notice] = flush(h);
+		expect(notice!.outside).toEqual(["bot-report", "web:example.com"]);
+		expect(notice!.text).toEndWith(`[Open Gardener's chat](${URL}/app/c/${chat.slice("app/".length)})`);
+	});
+
+	test("scheduled runs queued behind a running turn each get their own turn and their own report", async () => {
+		const h = harness();
+		const { program, chat } = botProgram(h);
+		const pruning = h.deps.programs.create(
+			{ name: "pruning", cron: "* * * * *", charter: "Prune.", address: { target: chat }, runMode: "chat" },
+			new Date(Date.now() - 5 * 60_000),
+		);
+		const script = sdkScript();
+		const entered = deferred<void>();
+		const gate = deferred<void>();
+		script.script(
+			{ kind: "hold", parts: [{ type: "text", text: "Busy." }], gate: gate.promise, entered: () => entered.resolve() },
+			{ kind: "reply", parts: [{ type: "text", text: "Watered." }] },
+			{ kind: "reply", parts: [{ type: "text", text: "Pruned." }] },
+		);
+		const runtime = new Runtime({ engines: script.engines, store: h.store, buildStep: () => script.step() });
+		runtime.mount({ makeTools: () => ({}) });
+		const deps = { ...h.deps, runtime };
+		try {
+			runtime.submit(h.store.get(chat)!, userMessage([{ type: "text", text: "hello" }]), new HeadlessSink());
+			await entered.promise;
+			for (const p of [program, pruning]) {
+				fireScheduled(deps, deps.programs.get(p.id)!, new Date());
+				const runId = deps.programs.runs.latest(p.id)!.id;
+				expect(deps.programs.runs.report(runId, "done", null, new Date())).toBe(true);
+			}
+			gate.resolve();
+			await waitUntil(
+				() => [program, pruning].every((p) => deps.programs.runs.latest(p.id)?.status === "turn_completed"),
+				"both runs finish",
+			);
+			expect(script.requests()).toHaveLength(3);
+			expect(flush(h, null).map((n) => n.text)).toEqual([
+				"**Gardener · watering:**\n\nWatered.",
+				"**Gardener · pruning:**\n\nPruned.",
+			]);
+		} finally {
+			gate.resolve();
+			await runtime.shutdown();
+		}
+	});
+
+	test("the label sits on its own line, so a reply that opens with a block keeps it", async () => {
+		const h = harness();
+		const { program, chat } = botProgram(h);
+		const link = `\n\n[Open Gardener's chat](${URL}/app/c/${chat.slice("app/".length)})`;
+		const replies = ["# Plan\n\n- water\n- prune", "- water\n- prune", "```json\n{ \"ok\": true }\n```"];
+		for (const reply of replies) await runWith(h, program, { reply, outcome: "done" });
+		expect(flush(h).map((n) => n.text)).toEqual(
+			replies.map((reply) => `**Gardener · watering:**\n\n${reply}${link}`),
+		);
+	});
+
+	test("a code fence the reply leaves open is closed before the link and the pointer", async () => {
+		const h = harness();
+		const { program, chat } = botProgram(h);
+		const link = `\n\n[Open Gardener's chat](${URL}/app/c/${chat.slice("app/".length)})`;
+		await runWith(h, program, { reply: "Notes:\n\n```\nunfinished", outcome: "done" });
+		expect(flush(h)[0]!.text).toBe(`**Gardener · watering:**\n\nNotes:\n\n\`\`\`\nunfinished\n\`\`\`${link}`);
+		const code = Array.from({ length: 400 }, (_, i) => `line ${i} of the listing`).join("\n");
+		await runWith(h, program, { reply: `\`\`\`\n${code}\n\`\`\`\nAfter.`, outcome: "done" });
+		const cut = flush(h)[0]!.text;
+		expect(cut).toMatch(/\n```\n\n… The rest is in Gardener's chat\.\n\n\[Open Gardener's chat\]/);
+		expect(cut.match(/^```/gm)).toHaveLength(2);
+		await runWith(h, program, { reply: "~~~sh\nls\n~~~\nDone.", outcome: "done" });
+		expect(flush(h)[0]!.text).not.toContain("~~~\n~~~");
 	});
 
 	test("a retried occurrence gives one notice", async () => {
@@ -2876,7 +2967,7 @@ describe("bot reports", () => {
 		expect(pending(h)).toBe(0);
 		h.deps.programs.runs.report(runId, "done", null, new Date());
 		h.deps.programs.runs.finish(runId, "turn_completed", new Date(), "Second.");
-		expect(flush(h).map((n) => n.text)).toEqual([expect.stringContaining("**Gardener · watering:** Second.")]);
+		expect(flush(h).map((n) => n.text)).toEqual([expect.stringContaining("**Gardener · watering:**\n\nSecond.")]);
 	});
 
 	test("a run's chat that read outside content hands the mark to the Rolling chat's notice", async () => {

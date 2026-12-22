@@ -512,7 +512,7 @@ function fireProgram(
 	event: string | undefined,
 	now: Date,
 	scheduledFor?: Date,
-	decorateSink?: (base: TurnSink) => TurnSink,
+	decorateSink?: (base: TurnSink, conv: Conversation) => TurnSink,
 	runId?: number,
 ): boolean {
 	const lateMs = scheduledFor === undefined ? 0 : now.getTime() - scheduledFor.getTime();
@@ -589,9 +589,12 @@ function eventText(trigger: ProgramTrigger, event: string | undefined): string {
 // The only seam where fireProgram can touch the delivery sink without
 // wake growing a parameter: an object whose sole own member is submit;
 // everything else resolves to the real runtime via the prototype.
-function sinkDecoratingRuntime(runtime: Runtime, decorate: (base: TurnSink) => TurnSink): Runtime {
+function sinkDecoratingRuntime(
+	runtime: Runtime,
+	decorate: (base: TurnSink, conv: Conversation) => TurnSink,
+): Runtime {
 	const shim = Object.create(runtime) as Runtime;
-	shim.submit = (conv, message, sink) => runtime.submit(conv, message, decorate(sink));
+	shim.submit = (conv, message, sink) => runtime.submit(conv, message, decorate(sink, conv));
 	return shim;
 }
 
@@ -608,9 +611,9 @@ function attemptSchedule(
 	let decorated = false;
 	const decorate = scheduleRetrySink(deps, program, scheduledFor, delays, attempt, runId);
 	try {
-		submitted = fireProgram(deps, program, "schedule", undefined, now, scheduledFor, (sink) => {
+		submitted = fireProgram(deps, program, "schedule", undefined, now, scheduledFor, (sink, conv) => {
 			decorated = true;
-			return decorate(sink);
+			return decorate(sink, conv);
 		}, runId) && decorated;
 	} finally {
 		deps.programs.runs.finish(runId, submitted ? "submitted" : "submit_failed", now);
@@ -630,9 +633,9 @@ function scheduleRetrySink(
 	delays: number[],
 	attempt: number,
 	runId: number,
-): (base: TurnSink) => TurnSink {
+): (base: TurnSink, conv: Conversation) => TurnSink {
 	const ladder = ladderFor(deps);
-	return (base) => {
+	return (base, conv) => {
 		let sawModelOutput = false;
 		let finalText = "";
 		let afterReport: string | null = null;
@@ -674,8 +677,9 @@ function scheduleRetrySink(
 					if (!considerRetry(deps, ladder, program, scheduledFor, delays, attempt, done, output, runId)) {
 						const status = done.kind === "error" ? "turn_failed"
 							: done.kind === "fenced" || done.forced ? "interrupted" : "turn_completed";
-						const reply = status === "turn_completed" ? chatRunReply(deps, program, runId, finalText) : null;
-						deps.programs.runs.finish(runId, status, wallClock(deps), reply);
+						const inChat = ranInChat(deps, program, runId);
+						const reply = status === "turn_completed" && inChat ? chatRunReply(finalText) : null;
+						deps.programs.runs.finish(runId, status, wallClock(deps), reply, inChat ? conv.id : null);
 					}
 				}
 			},
@@ -701,9 +705,11 @@ function isRunReport(toolName: string, input: unknown): boolean {
 	return toolName === "program" && isObject(input) && input.action === "report";
 }
 
-function chatRunReply(deps: SchedulerDeps, program: Program, runId: number, text: string): string | null {
-	if (appConversationOf(program.target) === null) return null;
-	if (deps.programs.runs.get(runId)?.conversationId != null) return null;
+function ranInChat(deps: SchedulerDeps, program: Program, runId: number): boolean {
+	return appConversationOf(program.target) !== null && deps.programs.runs.get(runId)?.conversationId == null;
+}
+
+function chatRunReply(text: string): string | null {
 	const reply = text.trim();
 	return reply === "" ? null : headOf(reply, REPLY_KEPT);
 }

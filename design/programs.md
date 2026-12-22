@@ -201,7 +201,10 @@ reply as written (cut at a paragraph or line end past 4000 characters, with
 a pointer to the bot's chat) and an "Open <bot>'s chat" link when
 `publicUrl` is set. It uses the same queue as the alerts above, keeps the
 reply on the run row so a restart cannot lose it, and posts no model turn
-and no second ring (the bot's own turn already rang). Nothing shows for
+and no second ring (the bot's own turn already rang). The run row also
+keeps the chat the turn ran in: the bot name, the off-the-record check, the
+outside marks and the link all read that chat, never the bot's newest one, so
+a roll before delivery changes none of them. A scheduled turn runs alone, like a handover card: queued submissions never join it, so each run's reply is its own. Nothing shows for
 `no_change`, an empty reply, webhook and mail fires, fresh runs, Telegram,
 the Rolling chat, Little Goblin's own chats, a bot that no longer owns the
 chat, a deleted program or chat, or a chat kept off the record. Blocked,
@@ -212,7 +215,7 @@ has untracked sources, the delivery transaction also marks the Rolling chat
 ([rule of two](decisions/rule-of-two.md)), with origin `bot-report` plus the
 chat's own origins. **Proposed 2026-12-21, #1111; needs the operator's yes at
 merge:** the notice carries the reply as plain notice text with that mark and
-nothing else for the model, and it reads as above (name line, reply, link). The app draws a report as a card (flag `botReport` on the notice, never sent to the model): body text, a left accent and the bot's name on its own line, so two bots on one day read apart.
+nothing else for the model, and it reads as above (name line, reply, link). The label `**<bot> · <program>:**` is a line of its own, then a blank line, then the reply, so a reply that opens with a heading, list or code fence keeps that block. A code fence the reply leaves open (or the 4000-character cut leaves open) is closed before the pointer and the link, which stay outside it. The app draws a report as a card (flag `botReport` on the notice, never sent to the model): body text, a left accent and the bot's name on its own line, so two bots on one day read apart.
 
 **Programs page** shows the latest five scheduled executions, including
 any report alongside the turn status. Layout lives in design/app.md.

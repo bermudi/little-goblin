@@ -1713,6 +1713,8 @@ test("conversation settings are isolated, durable, validated, and only future ch
 		const a = "/api/app/conversations/settings-a/config";
 		const epoch = store.get("app/settings-a")!.epoch;
 		expect((await patch(a, { model: "zai/personal", thinking: "high" })).status).toBe(200);
+		const listed = (await (await call("/api/app/conversations")).json()) as { conversations: { id: string }[] };
+		expect(listed.conversations.find((c) => c.id === "app/settings-a")).toMatchObject({ model: "zai/personal", thinking: "high" });
 		expect(store.get("app/settings-a")!.epoch).toBe(epoch);
 		expect(configWrites.count).toBe(0);
 		expect(store.get("app/settings-b")).toMatchObject({ model: "zai/m", thinking: "medium" });

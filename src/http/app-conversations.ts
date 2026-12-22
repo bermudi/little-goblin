@@ -52,7 +52,7 @@ import type {
 	AppWindowView,
 } from "./app-wire.ts";
 import { versionedJson } from "./live-version.ts";
-import { withoutProviderData } from "./provider-data.ts";
+import { metadataWithoutProviderData, withoutProviderData } from "./provider-data.ts";
 import { isObject, typedFromEntries } from "../narrow.ts";
 import { matchGroup } from "../match-group.ts";
 
@@ -1009,7 +1009,7 @@ export async function handleConversationsRoute(
 				parts: entry.message.parts.map((part) => withoutProviderData(part)),
 				metadata: {
 					...(typeof entry.message.metadata === "object" && entry.message.metadata !== null
-						? entry.message.metadata
+						? metadataWithoutProviderData(entry.message.metadata)
 						: {}),
 					createdAt: entry.createdAt,
 				},

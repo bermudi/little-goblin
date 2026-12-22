@@ -225,7 +225,7 @@ export interface AlertBell {
 }
 
 function alertBell(row: AlertRow): AlertBell | null {
-	const ownTurnRang = row.conversation_id === null && !["submit_failed", "skipped_late", "interrupted"].includes(row.problem);
+	const ownTurnRang = row.conversation_id === null && !["submit_failed", "skipped_late"].includes(row.problem);
 	if (ownTurnRang) return null;
 	const body = row.problem === "message"
 		? "A scheduled job has news for you"
@@ -237,32 +237,42 @@ function alertBell(row: AlertRow): AlertBell | null {
 
 export function flushProgramAlerts(
 	db: Database,
-	notify: (text: string, bell: AlertBell | null, outside: string[] | null, report: boolean) => void,
+	notify: (text: string, outside: string[] | null, report: boolean) => void,
 	publicUrl?: string,
+	ring?: (bell: AlertBell) => void,
 ): void {
 	const pending = db.query<{ run_id: number }, []>(
 		"SELECT run_id FROM program_run_alerts ORDER BY run_id LIMIT 25",
 	);
 	const acknowledge = db.query("DELETE FROM program_run_alerts WHERE run_id = ?");
-	const deliver = db.transaction((id: number) => {
+	const deliver = db.transaction((id: number): AlertBell | null => {
 		const row = db.query<unknown, [number]>(ALERT_DETAIL).get(id);
-		if (row === null) return;
+		if (row === null) return null;
+		let bell: AlertBell | null = null;
 		const parsed = alertSchema.safeParse(row);
 		if (!parsed.success) {
 			log.error("invalid scheduled alert", parsed.error, { runId: id });
-			notify(`Scheduled run #${id} has an unreadable result. Check Programs for details.`, { runId: id, body: "A scheduled job had a problem" }, null, false);
+			notify(`Scheduled run #${id} has an unreadable result. Check Programs for details.`, null, false);
+			bell = { runId: id, body: "A scheduled job had a problem" };
 		} else {
 			const text = alertText(parsed.data, publicUrl);
-			if (text !== null) notify(text, alertBell(parsed.data), outsideOrigins(parsed.data, publicUrl), isReport(parsed.data, publicUrl));
+			if (text !== null) {
+				notify(text, outsideOrigins(parsed.data, publicUrl), isReport(parsed.data, publicUrl));
+				bell = alertBell(parsed.data);
+			}
 		}
 		acknowledge.run(id);
+		return bell;
 	});
 	for (const { run_id } of pending.all()) {
+		let bell: AlertBell | null;
 		try {
-			deliver.immediate(run_id);
+			bell = deliver.immediate(run_id);
 			log.info("scheduled execution alert delivered", { runId: run_id });
 		} catch (err) {
 			log.error("scheduled execution alert pending until next scan", err, { runId: run_id });
+			continue;
 		}
+		if (bell !== null) ring?.(bell);
 	}
 }

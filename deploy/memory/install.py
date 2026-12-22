@@ -720,7 +720,9 @@ def restore_secrets(previous: dict[str, dict[str, str]]) -> None:
 def apply_secret_block(path: Path, env_names: list[str]) -> None:
     """Write the provider-scoped Secret= lines into the installed API
     Quadlet's marked region. Lines carry no values — each names a secret
-    whose mount start.py exports."""
+    whose mount start.py exports. A Secret= line for the same name outside
+    the markers (the shipped file carries one for the LLM key) is dropped,
+    so each secret is mounted once."""
     text = path.read_text()
     lines = [f"Secret={name},type=mount" for name in env_names]
     block = SECRET_BLOCK_BEGIN + "\n" + "\n".join(lines)
@@ -731,6 +733,11 @@ def apply_secret_block(path: Path, env_names: list[str]) -> None:
              "(docs/memory.md → migration)")
     before, _, rest = text.partition(SECRET_BLOCK_BEGIN)
     _, _, after = rest.partition(SECRET_BLOCK_END)
+    managed = set(lines)
+    before = "".join(line for line in before.splitlines(keepends=True)
+                     if line.strip() not in managed)
+    after = "".join(line for line in after.splitlines(keepends=True)
+                    if line.strip() not in managed)
     write_file_atomic(path, before + block + after,
                       path.stat().st_mode & 0o777)
 

@@ -278,6 +278,19 @@ class ApplySecretBlockTest(unittest.TestCase):
                           "Secret=HINDSIGHT_API_EMBEDDINGS_OPENAI_API_KEY,type=mount\n"
                           "# goblin:secrets-end\nExec=/start\n", text)
 
+    def test_shipped_quadlet_mounts_each_secret_once(self) -> None:
+        shipped = Path(__file__).parent / "goblin-memory-api.container"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "goblin-memory-api.container"
+            path.write_text(shipped.read_text())
+            names = ["HINDSIGHT_API_LLM_API_KEY",
+                     "HINDSIGHT_API_EMBEDDINGS_OPENAI_API_KEY"]
+            apply_secret_block(path, names)
+            apply_secret_block(path, names)
+            mounts = [line for line in path.read_text().splitlines()
+                      if line.startswith("Secret=")]
+            self.assertEqual(mounts, [f"Secret={name},type=mount" for name in names])
+
     def test_missing_markers_fail_loud(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "goblin-memory-api.container"

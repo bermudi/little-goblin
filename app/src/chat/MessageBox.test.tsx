@@ -680,7 +680,7 @@ describe("MessageBox", () => {
 		expect(container.querySelectorAll(".goblin-chip").length).toBe(0);
 		expect(container.querySelectorAll(".box-shelf-thumb").length).toBe(0);
 		expect(failures).toHaveLength(1);
-		expect(failures[0]).toMatch(/^b\.png failed to upload: .*net down/);
+		expect(failures[0]).toMatch(/^b\.png failed to upload: Can.t reach goblin — offline or connection dropped$/);
 		expect(last).toEqual({ items: [{ type: "text", text: "see " }], shelf: [] });
 	});
 

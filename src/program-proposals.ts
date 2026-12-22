@@ -59,6 +59,8 @@ export interface ProgramPatchRequest {
 	runMode?: ProgramRunMode | undefined;
 }
 
+export class ProgramProposalError extends Error {}
+
 export type ProposalState = "pending" | "approved" | "rejected" | "superseded";
 
 /** The immutable base configuration an update proposal was shown against —
@@ -133,7 +135,12 @@ export type RejectOutcome =
 export interface ProgramProposals {
 	/** Validate and persist a create proposal. Never touches the
 	 *  programs table. */
-	proposeCreate(draft: ProgramDraft, address: ProgramAddress, now?: Date): ProgramProposal;
+	proposeCreate(
+		draft: ProgramDraft,
+		address: ProgramAddress,
+		now?: Date,
+		replaces?: number,
+	): ProgramProposal;
 	/** Validate the patch against the live target, supersede older
 	 *  pending proposals for it, and persist. Never mutates the
 	 *  program row. Throws when the target is gone or the merged
@@ -398,6 +405,34 @@ export function openProgramProposals(db: Database, deps: ProgramProposalsDeps): 
 		"UPDATE program_proposals SET state = 'superseded', decided_at = ? WHERE target_id IS ? AND state = 'pending'",
 	);
 
+	const qSupersedeCreate = db.query(
+		"UPDATE program_proposals SET state = 'superseded', decided_at = ? WHERE id = ? AND kind = 'create' AND state = 'pending'",
+	);
+	const insertCreateTxn = db.transaction((
+		draft: ProgramDraft,
+		destination: ConversationTarget,
+		now: Date,
+		replaces: number | undefined,
+	): number => {
+		if (replaces !== undefined && qSupersedeCreate.run(now.toISOString(), replaces).changes !== 1) {
+			throw new ProgramProposalError(
+				`proposal ${replaces} is not a waiting request for a new program — nothing was changed; list shows what is waiting`,
+			);
+		}
+		const telegram = telegramAddressOf(destination);
+		return Number(qInsert.run(
+			"create",
+			null,
+			JSON.stringify(draft),
+			null,
+			null,
+			destination,
+			telegram?.chatId ?? 0,
+			telegram?.threadId ?? null,
+			now.toISOString(),
+		).lastInsertRowid);
+	});
+
 	// Target read, validation, supersede and insert land together — a
 	// stale proposal can never ride in beside a fresher one.
 	const proposeUpdateTxn = db.transaction(
@@ -522,26 +557,15 @@ export function openProgramProposals(db: Database, deps: ProgramProposalsDeps): 
 	});
 
 	return {
-		proposeCreate(draft, address, now = new Date()) {
+		proposeCreate(draft, address, now = new Date(), replaces) {
 			const validated = draftSchema.parse(draft);
 			const destination = proposalTarget(address);
 			if (!validTarget(destination)) {
 				throw new Error(`invalid proposal destination "${destination}"`);
 			}
 			deps.validateCreate(validated, destination);
-			const telegram = telegramAddressOf(destination);
-			const res = qInsert.run(
-				"create",
-				null,
-				JSON.stringify(validated),
-				null,
-				null,
-				destination,
-				telegram?.chatId ?? 0,
-				telegram?.threadId ?? null,
-				now.toISOString(),
-			);
-			const proposal = rowToProposal(qGet.get(Number(res.lastInsertRowid)));
+			const id = insertCreateTxn.immediate(validated, destination, now, replaces);
+			const proposal = rowToProposal(qGet.get(id));
 			/* oxlint-disable typescript/no-non-null-assertion -- rowToProposal parses a draft for the create row just inserted, or throws on a corrupt payload */
 			log.info("program proposal staged", {
 				proposal: proposal.id,
@@ -550,6 +574,7 @@ export function openProgramProposals(db: Database, deps: ProgramProposalsDeps): 
 				cron: proposal.draft!.cron,
 				hook: proposal.draft!.hook,
 				mail: proposal.draft!.mailFilter !== null,
+				...(replaces === undefined ? {} : { replaces }),
 				target: proposal.target,
 			});
 			/* oxlint-enable typescript/no-non-null-assertion */

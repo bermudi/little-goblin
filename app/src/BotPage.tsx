@@ -138,7 +138,7 @@ export function BotPage({ token, bot, tab, working, onOpenMain, onChanged, onDir
 			</TabsPanel>
 			<TabsPanel value="memory">
 				{memoryError !== null ? <p role="alert">Couldn't load memory: {memoryError}</p> : memory === null ? <p>Loading memory…</p> : memory.path === null ? <p>This bot has no folder, so it has no memory file.</p> : memory.text === null ? <p>No MEMORY.md yet. The bot writes it as it learns.</p> : <Markdown text={memory.text} token={token} />}
-				{memory?.path !== null && memory !== null && <p>{memory.path}</p>}
+				{memory?.path !== null && memory !== null && <p className="bot-memory-path">{memory.path}</p>}
 				{memory?.truncated && <p>Preview shortened. Read the file for the rest.</p>}
 			</TabsPanel>
 		</Tabs>

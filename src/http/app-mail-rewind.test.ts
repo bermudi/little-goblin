@@ -29,7 +29,10 @@ function harness() {
 		scriptedModel: model,
 		liveSweepMs: 60_000,
 		makeTools: (conv) => ({
-			mail: mailTool({ requestDraft: (input) => approval.requestDraft(input, { target: conv.id }) }),
+			mail: mailTool({
+				requestDraft: (input) => approval.requestDraft(input, { target: conv.id }),
+				withdrawDraft: (id) => approval.withdrawDraft(id, "gmail", { target: conv.id }),
+			}),
 		}),
 	});
 	const outbox = openOutbox(join(app.home, "goblin.sqlite"));

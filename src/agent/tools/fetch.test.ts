@@ -242,6 +242,20 @@ describe("fetch tool — local", () => {
 		expect(out.error).toContain("fetch it via bash to a file");
 	});
 
+	test("a binary body without zero bytes and without a content type is refused too", async () => {
+		const packed = new Uint8Array(Array.from({ length: 240 }, (_, i) => 0x80 + ((i * 37) % 0x7f)));
+		const base = serveUntyped(packed);
+		const out = (await exec(fetchTool(depsWith(undefined)), { url: `${base}/packed` })) as { error: string; kind: string };
+		expect(out.kind).toBe("binary");
+		expect(out.error).toContain("binary data with no content type (240 bytes)");
+	});
+
+	test("old Latin-1 text with no content type still reads as text", async () => {
+		const base = serveUntyped(new Uint8Array(Buffer.from("El niño comió piña en la montaña. ".repeat(20), "latin1")));
+		const out = (await exec(fetchTool(depsWith(undefined)), { url: `${base}/latin` })) as string;
+		expect(out).toContain("en la monta");
+	});
+
 	test("a text body with no content type still reads as text", async () => {
 		const body = new TextEncoder().encode("plain words without a type. ".repeat(20));
 		const base = serveUntyped(body);

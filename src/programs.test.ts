@@ -165,6 +165,22 @@ describe("nextFire", () => {
 			});
 		});
 
+		test.each(["*/10 0-4 * * *", "*/10 * * * *", "30 1 * * *", "15,45 1 * * *", "0 * * * *", "5 1-2 * * *"])(
+			"fall-back: the latest occurrence of %s is always one the schedule itself reaches",
+			(cron) => {
+				inZone("America/New_York", () => {
+					const first = nextFire(cron, new Date("2026-10-31T03:59:00Z"));
+					const reached: number[] = [];
+					for (let at = first; at.getTime() < Date.parse("2026-11-01T10:00:00Z"); at = nextFire(cron, at)) reached.push(at.getTime());
+					for (let scan = Date.parse("2026-11-01T04:30:00Z"); scan < Date.parse("2026-11-01T09:00:00Z"); scan += 5 * 60_000) {
+						const through = new Date(scan + 30_000);
+						const last = reached.findLast((at) => at <= through.getTime());
+						expect(latestFireAtOrBefore(cron, first, through).getTime()).toBe(last ?? Number.NaN);
+					}
+				});
+			},
+		);
+
 		test("a sparse annual cron whose only occurrence is in the spring-forward gap", () => {
 			inZone("America/New_York", () => {
 				const cron = "30 2 * 3 0#2"; // 2nd Sunday of March, 02:30 — the US gap

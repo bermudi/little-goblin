@@ -16,6 +16,7 @@ import {
 	clampChars,
 	fetchOk,
 	fenceUntrusted,
+	looksBinary,
 	postJson,
 	readCapped,
 	readJson,
@@ -214,7 +215,7 @@ async function localExtract(
 	if (looksHtml) {
 		return { ...extractReadable(url, text), meta };
 	}
-	const untypedBinary = contentType === "" && body.bytes.includes(0);
+	const untypedBinary = contentType === "" && looksBinary(body.bytes, text);
 	if (TEXTUAL.test(contentType) || (contentType === "" && !untypedBinary)) {
 		return { title: "", text, meta };
 	}

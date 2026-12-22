@@ -37,6 +37,12 @@ if (state !== "inactive") {
 	);
 	process.exit(2);
 }
+for (const [signal, code] of [["SIGHUP", 129], ["SIGINT", 130], ["SIGTERM", 143]] as const) {
+	process.on(signal, () => {
+		rmSync(dir, { recursive: true, force: true });
+		process.exit(code);
+	});
+}
 const dir = mkdtempSync(join(tmpdir(), "goblin-replay-"));
 let messages = 0;
 let failures = 0;
@@ -59,6 +65,7 @@ try {
 		.map((r) => r.id);
 
 	for (const id of ids) {
+		await new Promise<void>((resolve) => setImmediate(resolve));
 		const history = store.history(id);
 		messages += history.length;
 		// The strict pass goblin never called on v5 — cheap to prove now.

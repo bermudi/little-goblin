@@ -7503,6 +7503,100 @@ describe("unlanded-turn progress — error rail", () => {
 		}
 	});
 
+	for (const fault of ["tool setup", "local save", "admission"] as const) {
+		test(`a ${fault} failure before the model call leaves its error in history`, async () => {
+			const store = openStore(tmpDb("goblin-rt-early-"));
+			const conv = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+			const script = sdkScript();
+			let broken = true;
+			const runtime = new Runtime({
+				engines: script.engines,
+				store: {
+					...store,
+					saveLastTurnTools: (...args) => {
+						if (broken && fault === "local save") throw new Error(`injected ${fault} fault`);
+						store.saveLastTurnTools(...args);
+					},
+				},
+				turnJournal: openTurnJournal(store.db),
+				captureConversation: (row) => {
+					if (broken && fault === "admission") throw new Error(`injected ${fault} fault`);
+					return row;
+				},
+				buildStep: () => script.step(),
+			});
+			runtime.mount({ makeTools: () => {
+				if (broken && fault === "tool setup") throw new Error(`injected ${fault} fault`);
+				return {};
+			} });
+			const events: string[] = [];
+			const unsubscribe = runtime.subscribeConversation(conv.id, (event) => events.push(event.type));
+			try {
+				const sink = new RecordingSink();
+				runtime.submit(conv, userMessage([{ type: "text", text: "keep me" }]), sink);
+				expect((await sink.done).kind).toBe("error");
+				await waitUntil(() => !runtime.busy(conv.id), "lane drains");
+				expect(script.requests()).toEqual([]);
+				expect(store.history(conv.id).map((m) => m.role)).toEqual(["user", "system"]);
+				expect(store.history(conv.id)[1]!.metadata).toMatchObject({
+					unlanded: { kind: "failed", failure: expect.stringContaining(`injected ${fault} fault`) },
+				});
+				expect(events.at(-1)).toBe("turn-end");
+			} finally {
+				broken = false;
+				unsubscribe();
+				await runtime.shutdown();
+				store.close();
+			}
+		});
+	}
+
+	test("an early failure of a turn queued behind a running turn still leaves its error", async () => {
+		const store = openStore(tmpDb("goblin-rt-early-queued-"));
+		const conv = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+		const script = sdkScript();
+		const held = heldText(script, "first answer");
+		let makes = 0;
+		const runtime = new Runtime({
+			engines: script.engines,
+			store,
+			turnJournal: openTurnJournal(store.db),
+			buildStep: () => script.step(),
+		});
+		runtime.mount({
+			makeTools: () => {
+				makes += 1;
+				if (makes > 1) throw new Error("injected queued fault");
+				return {};
+			},
+		});
+		try {
+			const first = new RecordingSink();
+			runtime.submit(conv, userMessage([{ type: "text", text: "first" }]), first);
+			await held.entered;
+			const queued = new RecordingSink();
+			runtime.submit(conv, userMessage([{ type: "text", text: "queued" }]), queued);
+			held.release();
+			expect(await first.done).toEqual({ kind: "completed" });
+			expect((await queued.done).kind).toBe("error");
+			await waitUntil(() => !runtime.busy(conv.id), "lane drains");
+			expect(script.requests()).toHaveLength(1);
+			expect(store.history(conv.id).map((m) => m.role)).toEqual([
+				"user",
+				"assistant",
+				"user",
+				"system",
+			]);
+			expect(store.history(conv.id)[3]!.metadata).toMatchObject({
+				unlanded: { kind: "failed", failure: expect.stringContaining("injected queued fault") },
+			});
+		} finally {
+			held.release();
+			await runtime.shutdown();
+			store.close();
+		}
+	});
+
 	test("a failure raised after the reply landed appends no progress event", async () => {
 		const store = openStore(tmpDb("goblin-rt-fp4-"));
 		const conv = store.resolve({ kind: "dm", chatId: 1 }, "/w");
@@ -7645,7 +7739,9 @@ describe("unlanded-turn progress — error rail", () => {
 				expect(done.message).not.toContain("progress read exploded");
 			}
 			await waitUntil(() => !runtime.busy(conv.id), "lane drains");
-			expect(systemEvents(store, conv.id)).toHaveLength(0);
+			expect(systemEvents(store, conv.id).map((event) => event.metadata)).toEqual([
+				{ unlanded: { kind: "failed", failure: expect.stringContaining("original boom"), runId: "" } },
+			]);
 			expect(real.get(lastRunId(store))!.status).toBe("error");
 		} finally {
 			await runtime.shutdown();

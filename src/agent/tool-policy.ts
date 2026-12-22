@@ -138,10 +138,11 @@ export const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
 		guestChannel: false, command: true, approvable: false,
 		rule: (input, context) => {
 			const parsed = z.object({
-				action: z.enum(["list", "create", "update", "delete", "toggle", "hook", "review", "report"]),
+				action: z.enum(["list", "create", "update", "delete", "toggle", "hook", "review", "withdraw", "report"]),
 			}).passthrough().safeParse(input);
 			if (!parsed.success) return FAIL_CLOSED;
 			if (parsed.data.action === "list") return untrustedRead;
+			if (parsed.data.action === "withdraw") return NONE;
 			if (parsed.data.action === "report") return "message" in parsed.data ? action : NONE;
 			if (
 				(parsed.data.action === "create" || parsed.data.action === "update") &&
@@ -177,7 +178,7 @@ export const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
 			stop: action,
 		}),
 	}),
-	mail: P({ guestChannel: false, command: true, approvable: false, rule: actionRule({ send: NONE }) }),
+	mail: P({ guestChannel: false, command: true, approvable: false, rule: actionRule({ send: NONE, cancel: NONE }) }),
 	mailbox: P({
 		guestChannel: false, output: "untrusted",
 		rule: actionRule({
@@ -185,6 +186,7 @@ export const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
 			read: untrustedRead,
 			watch: action,
 			draft: NONE,
+			cancel: NONE,
 		}),
 	}),
 	send_file: P({ guestChannel: false, approvable: false, rule: fixedRule(action) }),

@@ -1183,6 +1183,27 @@ describe("review run — staging and publication", () => {
 		h.store.close();
 	});
 
+	test("an invalid SKILL.md write tells the review what is wrong, and the fixed skill is proposed", async () => {
+		const h = harness();
+		const prompts: string[] = [];
+		const broken = "---\nname: fresh\ndescription: Podcasts: from articles\n---\nbody\n";
+		const deps = h.depsFor({
+			nouls: { correction: 0.9, procedure: 0.9 },
+			prompts,
+			script: [
+				{ calls: [{ name: "write_file", input: { path: "fresh/SKILL.md", content: broken } }] },
+				{ calls: [{ name: "write_file", input: { path: "fresh/SKILL.md", content: SKILL_MD("fresh") } }] },
+				{ text: "saved" },
+			],
+		});
+		await new Reviewer(deps).considerTurn(turn());
+		expect(prompts[1]).toContain("fresh/SKILL.md is not valid");
+		expect(prompts[1]).toContain("invalid YAML frontmatter");
+		expect(readFileSync(join(h.proposed, "fresh", "SKILL.md"), "utf8")).toBe(SKILL_MD("fresh"));
+		expect(h.notified).toHaveLength(1);
+		h.store.close();
+	});
+
 	test("a failed validation discards staging — the live catalog never saw a byte", async () => {
 		const h = harness();
 		mkdirSync(join(h.skills, "existing"), { recursive: true });

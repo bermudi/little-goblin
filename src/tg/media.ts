@@ -134,10 +134,11 @@ export function mediaFromMessage(msg: {
 		const s = msg.sticker;
 		const staticImage = s.is_animated !== true && s.is_video !== true;
 		const video = s.is_video === true;
+		const extension = video ? "webm" : staticImage ? "webp" : "tgs";
 		return {
 			fileId: s.file_id,
 			fileUniqueId: s.file_unique_id,
-			fileName: `sticker-${s.file_unique_id}.${video ? "webm" : "webp"}`,
+			fileName: `sticker-${s.file_unique_id}.${extension}`,
 			mimeType: video ? "video/webm" : staticImage ? "image/webp" : "application/octet-stream",
 		};
 	}

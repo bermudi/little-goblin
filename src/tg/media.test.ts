@@ -69,6 +69,14 @@ describe("mediaFromMessage", () => {
 		expect(m!.mimeType).toBe("video/webm");
 	});
 
+	test("an animated sticker keeps the tgs extension, not webp", () => {
+		const m = mediaFromMessage({
+			sticker: { file_id: "s", file_unique_id: "u8", is_animated: true },
+		});
+		expect(m!.fileName).toBe("sticker-u8.tgs");
+		expect(m!.mimeType).toBe("application/octet-stream");
+	});
+
 	test("a photo picks the largest size", () => {
 		const m = mediaFromMessage({
 			photo: [

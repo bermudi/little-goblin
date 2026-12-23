@@ -17,7 +17,7 @@ import { paths } from "../home-layout.ts";
 import { DeleteRefused } from "../conversation-delete.ts";
 import type { ConversationStore } from "../conversation.ts";
 import { appAddress, appIdSchema } from "../conversation-address.ts";
-import { flatLine } from "../conversation-events.ts";
+import { flatLine } from "../flat-line.ts";
 import type { ModelSettings } from "../conversation-settings.ts";
 import { NotePinsRefused } from "../chat-note-pins.ts";
 import { log } from "../log.ts";

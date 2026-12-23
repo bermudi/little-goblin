@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { APPROVAL_PART } from "./approval-part.ts";
 import type { ApprovalPartKind } from "./approval-part.ts";
-import { flatLine } from "./conversation-events.ts";
+import { flatLine } from "./flat-line.ts";
 import { HANDOVER_STOP_PART, handoverCard, handoverStopSchema } from "./handover-message.ts";
 import { hasInlineParts, inlineChipLabel, proseOf } from "./inline-parts.ts";
 import type { Message } from "./message.ts";

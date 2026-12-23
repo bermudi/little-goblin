@@ -21,7 +21,8 @@ import { appAddress, channelOf, formatAddress } from './conversation-address.ts'
 import type { ConversationAddress } from './conversation-address.ts';
 import { ensureDir, paths } from "./home-layout.ts";
 import { log } from "./log.ts";
-import { flatLine, parseEvent } from './conversation-events.ts';
+import { parseEvent } from './conversation-events.ts';
+import { flatLine } from './flat-line.ts';
 import { previewText } from './conversation-preview.ts';
 import type { CompactionWrite } from './conversation-events.ts';
 import { makeConversationHistory } from './conversation-history.ts';

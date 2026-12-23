@@ -3,7 +3,7 @@ import type { WritableAuthStore } from '../auth.ts';
 import type { Config } from "../config-schema.ts";
 import { commitConfigWithAppSettings } from '../conversation.ts';
 import type { ConversationStore } from '../conversation.ts';
-import { flatLine } from "../conversation-events.ts";
+import { flatLine } from "../flat-line.ts";
 import type { DelegationsStore } from "../delegations.ts";
 import type { MemoryWiring } from "../memory/mod.ts";
 import type { OutageTracker } from "../memory/outage.ts";

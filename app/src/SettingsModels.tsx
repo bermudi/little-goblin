@@ -265,7 +265,7 @@ export function SettingsModels({ ctx }: { ctx: SettingsCtx }) {
 						Disable all
 					</button>
 					<span className="pk-count">
-						{known.length} models · {hidden.length} hidden
+						{known.length} {known.length === 1 ? "model" : "models"} · {hidden.length} hidden
 					</span>
 				</div>
 				<div className="pk-add">

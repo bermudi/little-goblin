@@ -491,6 +491,30 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		expect(fileClicks).toBe(1);
 	});
 
+	test("Escape on a skill sheet opened from the phone add menu puts focus back on Add", async () => {
+		phoneWidth = true;
+		await mount();
+		const add = container.querySelector<HTMLElement>('button[aria-label="Add"]');
+		await click(add);
+		const item = [...win.document.querySelectorAll('[role="menuitem"]')].find(
+			(candidate) => candidate.textContent?.trim() === "Invoke a skill",
+		);
+		await click(item === undefined ? null : (item as unknown as Element));
+		expect(container.querySelector('[role="dialog"]')).not.toBeNull();
+		const focused = win.document.activeElement;
+		expect(
+			focused !== null &&
+				container.querySelector('[role="dialog"]')?.contains(focused as unknown as Node) === true,
+		).toBe(true);
+		await act(async () => {
+			(focused as unknown as EventTarget | null)?.dispatchEvent(
+				new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }) as unknown as Event,
+			);
+		});
+		expect(container.querySelector('[role="dialog"]')).toBeNull();
+		expect((win.document.activeElement as unknown) === (add as unknown)).toBe(true);
+	});
+
 	const chatNotes: NotesTarget = { kind: "chat", conversationId: "app/c1", rolling: false };
 	const settle = async (ms = 0) => {
 		await act(async () => {

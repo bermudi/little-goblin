@@ -242,7 +242,7 @@ describe("Markdown", () => {
 		expect(html).toContain('class="clip"');
 		expect(html).toContain("max-height");
 		expect(html).toContain("codeblock-fade");
-		expect(html).toContain("show all 30 lines");
+		expect(html).toContain("Show all 30 lines");
 		// The clip is visual — the pre still carries every line.
 		expect(html).toContain("line 30");
 	});

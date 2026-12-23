@@ -4,13 +4,13 @@
 
 import { FilePlus } from "lucide-react";
 import { Clip, DiffStat, ErrBox, PathChip } from './bits.tsx';
+import { bytes } from "../opsShared.tsx";
 import type { ToolView } from './bits.tsx';
 import { writeInputSchema, writeOutputSchema } from "./schemas.ts";
 import {
   clipHead,
   countLines,
   firstLine,
-  fmtBytes,
   joinSummary,
 } from "./parse.ts";
 
@@ -39,13 +39,13 @@ export const writeView: ToolView = {
     }
     const adds = countLines(content);
     return {
-      summary: joinSummary(path, `+${adds}`, fmtBytes(o.data.bytes)),
+      summary: joinSummary(path, `+${adds}`, bytes(o.data.bytes)),
       detail: (
         <div className="tool-body">
           <div className="meta-row">
             <PathChip path={path} />
             <DiffStat adds={adds} dels={0} />
-            <span className="tool-meta">{fmtBytes(o.data.bytes)}</span>
+            <span className="tool-meta">{bytes(o.data.bytes)}</span>
           </div>
           {content !== "" && <Clip text={clipHead(content, 3000)} />}
         </div>

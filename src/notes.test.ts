@@ -208,6 +208,28 @@ describe("the write path", () => {
 		expect(notes.get(n.id)!.body).toBe(almost);
 	});
 
+	test("the write log and the refusal log count characters, the unit the cap uses", () => {
+		const { notes } = setup();
+		const info = spyOn(log, "info");
+		try {
+			const n = notes.create({ title: "t", body: "é" });
+			notes.write(n.id, { body: "éé" }, "app");
+			expect(info).toHaveBeenCalledWith(
+				"note write",
+				expect.objectContaining({ charsBefore: 1, charsAfter: 2 }),
+			);
+			expect(() => notes.write(n.id, { body: "é".repeat(NOTE_BODY_MAX + 1) }, "app")).toThrow(
+				NoteInputError,
+			);
+			expect(info).toHaveBeenCalledWith(
+				"note body size refused",
+				expect.objectContaining({ chars: NOTE_BODY_MAX + 1, previousChars: 2, maxChars: NOTE_BODY_MAX }),
+			);
+		} finally {
+			info.mockRestore();
+		}
+	});
+
 	test("an archived note is read-only — every content door refuses, unarchive lifts it", () => {
 		const { notes } = setup();
 		const n = notes.create({ title: "t", body: "x" });

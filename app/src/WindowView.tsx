@@ -4,15 +4,16 @@
 // the model read it — plus the call lineage. Read-only; media bytes were
 // stubbed at capture and render as counts, never images.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { getContext, getWindow } from "./api.ts";
 import { Markdown } from "./markdown.tsx";
-import { bytes, describe, ts } from "./opsShared.tsx";
+import { bytes, describe, LoadFailed, ts } from "./opsShared.tsx";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { TrajectoryChart } from "./TrajectoryChart.tsx";
 import { buildTrajectory } from "./trajectory.ts";
 import type { AppContextView, AppWindowView } from "../../src/http/app-wire.ts";
 import { isObject } from "../../src/narrow.ts";
+import { noSubscribe, useLiveStoreOrNull } from "./useLive.tsx";
 
 type Segments = NonNullable<AppWindowView["segments"]>;
 
@@ -298,9 +299,9 @@ function nextTurnNote(ctx: AppContextView | null, stale: boolean, ctxErr: string
 			? ` The model itself takes up to ${num(ctx.modelLimit)}.`
 			: "";
 	if (ctx.input >= ctx.limit) {
-		return `At or above the ${num(ctx.limit)}-token limit: the turn that just ended compacts the history before the next one.${model}`;
+		return `${ctx.estimated ? "Probably at" : "At"} or above the ${num(ctx.limit)}-token limit: the turn that just ended compacts the history before the next one.${model}`;
 	}
-	return `A finished turn at ${num(ctx.limit)} tokens compacts the history. ${num(ctx.limit - ctx.input)} tokens of room remain before that.${model}`;
+	return `A finished turn at ${num(ctx.limit)} tokens compacts the history. ${ctx.estimated ? "About " : ""}${num(ctx.limit - ctx.input)} tokens of room remain before that.${model}`;
 }
 
 function WindowSummary({
@@ -319,15 +320,17 @@ function WindowSummary({
 	const pct = ctx?.pct ?? null;
 	const note = nextTurnNote(ctx, stale, ctxErr);
 	const nearing = pct !== null && pct >= 100;
+	const guess = ctx?.estimated === true ? "~" : "";
+	const usedLabel = guess === "" ? "tokens used" : "tokens, estimated";
 	return (
 		<section className="win-summary">
 			<div className="sumstrip">
 				<div className={`sumtile${nearing ? " warn" : ""}`}>
-					<b>{used === null ? "—" : num(used)}</b>
-					<span>{limit === null ? "tokens used" : `tokens used of ${num(limit)}`}</span>
+					<b>{used === null ? "—" : `${guess}${num(used)}`}</b>
+					<span>{limit === null ? usedLabel : `${usedLabel} of ${num(limit)}`}</span>
 				</div>
 				<div className={`sumtile${nearing ? " warn" : ""}`}>
-					<b>{pct === null ? "—" : `${pct}%`}</b>
+					<b>{pct === null ? "—" : `${guess}${pct}%`}</b>
 					<span>of the limit</span>
 				</div>
 				<div className="sumtile">
@@ -349,10 +352,16 @@ function WindowSummary({
 				<div
 					className="win-fill"
 					role="img"
-					aria-label={`${pct}% of the limit used; compaction at 100%`}
+					aria-label={`${guess === "" ? "" : "About "}${pct}% of the limit used${guess === "" ? "" : ", an estimate"}; compaction at 100%`}
 				>
 					<span className={nearing ? "win-fill-used warn" : "win-fill-used"} style={{ width: `${Math.min(pct, 100)}%` }} />
 				</div>
+			)}
+			{guess !== "" && (
+				<p className="win-next">
+					The history changed after this capture. The token count is an estimate for the next request, not the size of the
+					prompt below.
+				</p>
 			)}
 			{note !== null && <p className={nearing ? "win-next warn" : "win-next"}>{note}</p>}
 		</section>
@@ -402,16 +411,49 @@ function Fold({
 	);
 }
 
+const FOLLOW_MS = 4000;
+const NO_ACTIVITY = { data: null, error: null };
+
+function subscribeVisible(onChange: () => void): () => void {
+	document.addEventListener("visibilitychange", onChange);
+	return () => document.removeEventListener("visibilitychange", onChange);
+}
+
+function pageVisible(): boolean {
+	return document.visibilityState !== "hidden";
+}
+
+function useTurnRunning(conversationId: string): boolean {
+	const store = useLiveStoreOrNull();
+	const activity = useSyncExternalStore(
+		store?.subscribe ?? noSubscribe,
+		() => store?.topic("activity") ?? NO_ACTIVITY,
+	);
+	useEffect(() => store?.retain("activity"), [store]);
+	return activity.data?.busy.some((b) => b.id === conversationId) ?? false;
+}
+
+function ageOf(ms: number): string {
+	const sec = Math.max(0, Math.round(ms / 1000));
+	if (sec < 60) return `${sec} s`;
+	if (sec < 3600) return `${Math.round(sec / 60)} min`;
+	return `${Math.round(sec / 3600)} h`;
+}
+
 export function WindowView({
 	token,
 	conversationId,
 	title,
 	onBack,
+	followMs = FOLLOW_MS,
+	now = Date.now(),
 }: {
 	token: string | null;
 	conversationId: string;
 	title: string | null;
 	onBack: () => void;
+	followMs?: number;
+	now?: number;
 }) {
 	const [view, setView] = useState<AppWindowView | null>(null);
 	const [err, setErr] = useState<string | null>(null);
@@ -424,39 +466,110 @@ export function WindowView({
 	const [ctxErr, setCtxErr] = useState<string | null>(null);
 	const seq = useRef(0);
 	const opened = useRef(false);
+	const pending = useRef(0);
+	const [okAt, setOkAt] = useState(now);
+	const [okSeq, setOkSeq] = useState(0);
+	const [, setTick] = useState(0);
+	const running = useTurnRunning(conversationId);
+	const visible = useSyncExternalStore(subscribeVisible, pageVisible, () => true);
 
+	const read = useCallback(
+		(part?: "trajectory") => {
+			const n = part === undefined ? ++seq.current : seq.current;
+			pending.current += 2;
+			const settled = () => {
+				pending.current--;
+			};
+			const ok = () => {
+				setErr(null);
+				setOkSeq((n) => n + 1);
+			};
+			// Tokens and the limit come from the gauge's read; without it the
+			// page still shows the capture in characters.
+			getContext(token, conversationId).then(
+				(c) => {
+					settled();
+					if (n !== seq.current) return;
+					setCtx(c);
+					setCtxErr(null);
+				},
+				(e: unknown) => {
+					settled();
+					if (n !== seq.current) return;
+					console.error("context read failed", e);
+					if (part === undefined) setCtx(null);
+					setCtxErr(describe(e));
+				},
+			);
+			getWindow(token, conversationId, part).then(
+				(v) => {
+					settled();
+					if (n !== seq.current) return;
+					ok();
+					if (part === "trajectory") {
+						setView((prev) =>
+							prev === null
+								? prev
+								: {
+										...prev,
+										model: v.model,
+										calls: v.calls,
+										toolRuns: v.toolRuns,
+										runs: v.runs,
+										callCount: v.callCount,
+										toolRunCount: v.toolRunCount,
+										nowMs: v.nowMs,
+									},
+						);
+						return;
+					}
+					setView(v);
+					if (!opened.current) {
+						opened.current = true;
+						if (v.capturedAt === null && v.calls.length > 0) setTab("trajectory");
+					}
+				},
+				(e: unknown) => {
+					settled();
+					if (n === seq.current) setErr(describe(e));
+				},
+			);
+		},
+		[token, conversationId],
+	);
 	const load = useCallback(() => {
-		const n = ++seq.current;
 		setErr(null);
 		setCtxErr(null);
-		// Tokens and the limit come from the gauge's read; without it the
-		// page still shows the capture in characters.
-		getContext(token, conversationId).then(
-			(c) => {
-				if (n === seq.current) setCtx(c);
-			},
-			(e: unknown) => {
-				if (n !== seq.current) return;
-				console.error("context read failed", e);
-				setCtx(null);
-				setCtxErr(describe(e));
-			},
-		);
-		getWindow(token, conversationId).then(
-			(v) => {
-				if (n !== seq.current) return;
-				setView(v);
-				if (!opened.current) {
-					opened.current = true;
-					if (v.capturedAt === null && v.calls.length > 0) setTab("trajectory");
-				}
-			},
-			(e: unknown) => {
-				if (n === seq.current) setErr(describe(e));
-			},
-		);
-	}, [token, conversationId]);
+		read();
+	}, [read]);
 	useEffect(load, [load]);
+	const rememberOk = useEffectEvent(() => setOkAt(now));
+	useEffect(() => {
+		if (okSeq > 0) rememberOk();
+	}, [okSeq]);
+
+	const follow = useCallback(() => {
+		if (pending.current === 0) read(opened.current ? "trajectory" : undefined);
+	}, [read]);
+	useEffect(() => {
+		if (!running || !visible) return;
+		follow();
+		const timer = setInterval(follow, followMs);
+		return () => clearInterval(timer);
+	}, [running, visible, follow, followMs]);
+	const before = useRef({ running, visible });
+	useEffect(() => {
+		const ended = before.current.running && !running;
+		const shown = !before.current.visible && visible;
+		if (visible && !running && (ended || shown)) read();
+		before.current = { running, visible };
+	}, [running, visible, read]);
+	const failing = err !== null;
+	useEffect(() => {
+		if (!failing) return;
+		const timer = setInterval(() => setTick((t) => t + 1), 5000);
+		return () => clearInterval(timer);
+	}, [failing]);
 
 	// The substring filter's haystacks serialize once per loaded view —
 	// re-stringifying every message per keystroke and toggle reads badly
@@ -471,13 +584,11 @@ export function WindowView({
 		[view],
 	);
 
-	if (err !== null) {
+	if (err !== null && view === null) {
 		return (
 			<div className="ops">
 				<h2 className="ops-h2">Context window</h2>
-				<p className="error" role="alert">
-					{err}
-				</p>
+				<LoadFailed what="the context window" reason={err} onRetry={load} />
 				<div className="ops-back">
 					<button type="button" className="ghost" onClick={onBack}>
 						‹ Back to {title ?? "the conversation"}
@@ -522,6 +633,17 @@ export function WindowView({
 					Refresh
 				</button>
 			</div>
+			{err !== null && <LoadFailed what="the context window" reason={err} onRetry={load} />}
+			{failing && (
+				<p className="win-cap" role="status">
+					This picture is {ageOf(now - okAt)} old.
+				</p>
+			)}
+			{running && visible && !failing && (
+				<p className="win-cap" role="status">
+					A turn is running. This page updates every few seconds.
+				</p>
+			)}
 			<p className="lead">
 				{view.capturedAt === null ? (
 					view.calls.length === 0 ? (

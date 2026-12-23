@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Window } from "happy-dom";
 import { ThreadSourcesSheet } from "./ThreadSourcesSheet.tsx";
+import { sdkDomGlobals } from "./sdkDom.ts";
 
 // Mounted like MemoryView's tests: fetch faked at globalThis.fetch,
 // happy-dom, click-driven. The sheet is the thread panel's whole
@@ -69,6 +70,7 @@ describe("ThreadSourcesSheet", () => {
 		installGlobal("window", win);
 		installGlobal("document", win.document);
 		installGlobal("navigator", win.navigator);
+		for (const [name, value] of sdkDomGlobals(win)) installGlobal(name, value);
 		installGlobal("localStorage", win.localStorage);
 		installGlobal("Event", win.Event);
 		installGlobal("CustomEvent", win.CustomEvent);
@@ -159,8 +161,8 @@ describe("ThreadSourcesSheet", () => {
 		const installed = skillRows.find((r) => r.textContent?.includes("open-source-check"))!;
 		expect(installed.querySelector("button")).toBeNull();
 		expect([...proposed.querySelectorAll("button")].map((b) => b.textContent)).toEqual([
-			"install",
-			"discard",
+			"Install",
+			"Discard",
 		]);
 
 		// Exchanges: this conversation's documents. The row reads as a
@@ -223,7 +225,7 @@ describe("ThreadSourcesSheet", () => {
 			r.textContent?.includes("weather"),
 		);
 		const discard = [...proposed!.querySelectorAll("button")].find(
-			(b) => b.textContent === "discard",
+			(b) => b.textContent === "Discard",
 		);
 		await click(discard);
 		await flush();
@@ -306,6 +308,50 @@ describe("ThreadSourcesSheet", () => {
 		const text = container.textContent ?? "";
 		expect(text).toContain("skill provenance unavailable");
 		expect(text).toContain("Exchange 2");
+	});
+
+	test("a section that failed to load offers Try again", async () => {
+		let down = true;
+		globalThis.fetch = ((input: RequestInfo | URL) => {
+			const url = new URL(String(input), "https://x");
+			if (url.pathname === "/api/app/skills/from")
+				return Promise.resolve(down ? json({ error: "skill provenance unavailable" }, 503) : json({ items: [] }));
+			if (url.pathname === "/api/app/memory/documents")
+				return Promise.resolve(json({ items: [DOC], total: 1, limit: 20, offset: 0 }));
+			return Promise.resolve(json({ error: "unexpected" }, 500));
+		}) as typeof fetch;
+
+		mount();
+		await flush();
+		expect(container.textContent).toContain("Couldn't load the skills from this thread.");
+		down = false;
+		const retry = [...container.querySelectorAll("button")].find((b) => b.textContent === "Try again");
+		await act(async () => (retry as HTMLElement).click());
+		await flush();
+		expect(container.textContent).toContain("No skills generated from this conversation.");
+		expect(container.textContent).not.toContain("Couldn't load the skills");
+	});
+
+	test("a failed page of exchanges is asked for again; a failed first page is not called empty", async () => {
+		const offsets: (string | null)[] = [];
+		globalThis.fetch = ((input: RequestInfo | URL) => {
+			const url = new URL(String(input), "https://x");
+			if (url.pathname === "/api/app/skills/from") return Promise.resolve(json({ items: [] }));
+			offsets.push(url.searchParams.get("offset"));
+			if (offsets.length % 2 === 1) return Promise.resolve(json({ error: "memory is down" }, 503));
+			const doc = { ...DOC, id: `${DOC.id}-${offsets.length}` };
+			return Promise.resolve(json({ items: [doc], total: 2, limit: 20, offset: 0 }));
+		}) as typeof fetch;
+		mount();
+		await flush();
+		expect(container.textContent).toContain("Couldn't load the retained exchanges.");
+		expect(container.textContent).not.toContain("Nothing retained.");
+		for (const label of ["Try again", "Load more", "Try again"]) {
+			await click(btn(label));
+			await flush();
+		}
+		expect(offsets.map(Number)).toEqual([0, 0, 1, 1]);
+		expect(btn("Load more")).toBeUndefined();
 	});
 
 	test("empty sections say so — absence of provenance is not an error", async () => {

@@ -12,7 +12,7 @@ import {
 	disableAndroidPush,
 	enableAndroidPush,
 } from "./androidPush.ts";
-import { describe, useLoad } from "./opsShared.tsx";
+import { describe, LoadFailed, useLoad } from "./opsShared.tsx";
 import type { AppPushStatus, AppPushSubscriptionRequest } from "../../src/http/app-wire.ts";
 
 interface PushState {
@@ -113,7 +113,7 @@ function AndroidPushControls({
 	const [busy, setBusy] = useState(false);
 	const [actErr, setActErr] = useState<string | null>(null);
 
-	if (err !== null) return <p className="error">{err}</p>;
+	if (err !== null) return <LoadFailed what="notification settings" reason={err} onRetry={reload} />;
 	if (data === null) return null;
 	const { local, status } = data;
 	const enabled = local.installationId != null;
@@ -205,7 +205,7 @@ function WebPushControls({ token }: { token: string | null }) {
 		}
 	};
 
-	if (err !== null) return <p className="error">{err}</p>;
+	if (err !== null) return <LoadFailed what="notification settings" reason={err} onRetry={reload} />;
 	if (data === null) return null;
 
 	const known =

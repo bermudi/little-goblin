@@ -18,7 +18,7 @@ import {
 	saveOperatorConfig,
 	telegramDoor,
 } from "./api.ts";
-import { describe } from "./opsShared.tsx";
+import { describe, LoadFailed } from "./opsShared.tsx";
 import { PromptReview } from "./PromptReview.tsx";
 import { SettingsAccess } from "./SettingsAccess.tsx";
 import { SettingsAccounts } from "./SettingsAccounts.tsx";
@@ -247,7 +247,7 @@ export function SettingsView({
 				// crash later when a save materializes from authDefaults or
 				// the model sheet reads the catalog.
 				if (!("authDefaults" in data) || !("modelCatalog" in data)) {
-					setLoadErr("The settings endpoint predates this client — restart goblin, then reload.");
+					setLoadErr("Goblin is running an older version than this app. Restart goblin, then reload.");
 					return;
 				}
 				const { draft: d, providers } = draftFromConfig(data.config, data.capabilities);
@@ -294,7 +294,7 @@ export function SettingsView({
 						err instanceof ApiError && err.status === 0
 							? err.message
 							: err instanceof ApiError
-								? `The settings endpoint answered ${err.status}: ${err.message}`
+								? `Settings didn't load: ${err.message}`
 								: describe(err),
 					);
 			},
@@ -605,7 +605,10 @@ export function SettingsView({
 	if (loadErr !== null) {
 		return (
 			<div className="ops settings">
-				<p className="error">{loadErr}</p>
+				<LoadFailed what="settings" reason={loadErr} onRetry={() => {
+					setLoadErr(null);
+					setReloadTick((t) => t + 1);
+				}} />
 			</div>
 		);
 	}
@@ -813,7 +816,8 @@ export function SettingsView({
 			{statusErr !== null && (
 				<div className="card error" role="alert">
 					Couldn't check service status: {statusErr} Restart requirements are unconfirmed
-					{status !== null ? "; any restart hints shown are from the last successful check." : "."}
+					{status !== null ? "; any restart hints shown are from the last successful check." : "."}{" "}
+					<button type="button" className="ghost" onClick={() => void refreshStatus()}>Try again</button>
 				</div>
 			)}
 
@@ -860,7 +864,7 @@ export function SettingsView({
 							void save();
 						}}
 					>
-						retry
+						Retry
 					</button>
 				)}
 			</div>

@@ -248,7 +248,7 @@ function CodeBlock({
 						) : failed ? (
 							<>
 								<X key="no" size={13} strokeWidth={2} aria-hidden />
-								<span className="codeblock-copy-err">copy failed</span>
+								<span className="codeblock-copy-err">Copy failed</span>
 							</>
 						) : (
 							<Copy key="cp" size={13} strokeWidth={1.75} aria-hidden />
@@ -284,7 +284,7 @@ function CodeBlock({
 					aria-expanded={open}
 					onClick={() => setOpen((o) => !o)}
 				>
-					{open ? "show less" : `show all ${lines} lines`}
+					{open ? "Show less" : `Show all ${lines} lines`}
 				</button>
 			)}
 		</div>

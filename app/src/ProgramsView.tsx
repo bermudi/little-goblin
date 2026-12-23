@@ -2,6 +2,7 @@
 // strip, pending approvals with their evidence open, programs as a table.
 // Opening a program replaces the list with its detail and a back link.
 import { useState } from "react";
+import { ChatName } from "./ChatName.tsx";
 import { Field, FieldLabel } from "@ui-sdk/react/field";
 import {
 	SegmentedControl,
@@ -20,7 +21,7 @@ import { ApprovalsPanel, useApprovals } from "./Approvals.tsx";
 import { deleteProgram, programHook, toggleProgram, updateProgram } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
 import { retireHookReveals, revealHookUrl } from "./hookReveals.tsx";
-import { describe, KV, ts, tzAbbrev } from "./opsShared.tsx";
+import { describe, KV, LoadFailed, ts, tzAbbrev } from "./opsShared.tsx";
 import { pathOfRoute } from "./routing.ts";
 import { RemindersSection } from "./RemindersSection.tsx";
 import { useLive } from "./useLive.tsx";
@@ -170,7 +171,7 @@ export function ProgramsView({
 		return (
 			<div className="ops">
 				{error !== null ? (
-					<p className="error">{describe(error)}</p>
+					<LoadFailed what="programs" reason={describe(error)} onRetry={refresh} />
 				) : (
 					<p className="empty">Loading…</p>
 				)}
@@ -182,7 +183,7 @@ export function ProgramsView({
 	if (open !== null) {
 		return (
 			<>
-				{error !== null && <p className="error">{describe(error)}</p>}
+				{error !== null && <LoadFailed what="programs" reason={describe(error)} onRetry={refresh} />}
 				<ProgramDetail
 					token={token}
 					program={open}
@@ -209,7 +210,7 @@ export function ProgramsView({
 	const badRun = runViews.some((v) => v?.problem === true && v.tone === "bad");
 	return (
 		<div className="ops programs-page">
-			{error !== null && <p className="error">{describe(error)}</p>}
+			{error !== null && <LoadFailed what="programs" reason={describe(error)} onRetry={refresh} />}
 			<div className="sumstrip">
 				<Tile n={waiting} label="awaiting approval" warn={waiting > 0} />
 				<Tile n={`${enabled}/${data.programs.length}`} label="enabled" />
@@ -425,7 +426,7 @@ function ProgramDetail({
 					k="Runs in"
 					v={program.runMode === "fresh" ? "a fresh chat each time" : "this chat"}
 				/>
-				<KV k="pinned to" v={program.target} mono />
+				<KV k="chat" v={<ChatName target={program.target} />} />
 			</div>
 			<RecentExecutions
 				runs={program.recentRuns ?? []}

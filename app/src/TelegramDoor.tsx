@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { loadChatWidth } from './chatWidth.ts';
-import type { ChatWidth } from './chatWidth.ts';
 import { useConfirm } from "./confirm.tsx";
 import { useLeaveAsk } from './leaveAsk.ts';
 import type { LeaveAnswer } from './leaveAsk.ts';
@@ -24,7 +23,7 @@ export function TelegramDoor() {
 	const [navOpen, setNavOpen] = useState(false);
 	// The mini app honors the PWA's width preference read-only — no
 	// selector here, but Telegram Desktop's viewport is desktop-wide.
-	const [chatWidth] = useState<ChatWidth>(loadChatWidth);
+	const chatWidth = loadChatWidth();
 	const settingsDirty = useRef(false);
 	const confirm = useConfirm();
 	// Empty initData = not opened by Telegram — every request would 401,

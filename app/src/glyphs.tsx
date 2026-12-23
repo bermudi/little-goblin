@@ -21,29 +21,17 @@ export function LoopGlyph() {
 	);
 }
 
-export function PinGlyph() {
-	return (
-		<svg
-			viewBox="0 0 24 24"
-			fill="none"
-			stroke="currentColor"
-			strokeWidth="2"
-			strokeLinecap="round"
-			strokeLinejoin="round"
-			width="10"
-			height="10"
-			className="conv-pin"
-			aria-hidden="true"
-		>
-			<path d="M9 3h6l2 8H7l2-8z" />
-			<line x1="12" y1="11" x2="12" y2="21" />
-		</svg>
-	);
-}
-
 // Icon-only buttons carry aria-label + title — the tests assert on the
 // accessible name, not visible text.
-function ActionGlyph({ children }: { children: ReactNode }) {
+function ActionGlyph({
+	children,
+	size = 12,
+	className,
+}: {
+	children: ReactNode;
+	size?: number;
+	className?: string;
+}) {
 	return (
 		<svg
 			viewBox="0 0 24 24"
@@ -52,24 +40,30 @@ function ActionGlyph({ children }: { children: ReactNode }) {
 			strokeWidth="2"
 			strokeLinecap="round"
 			strokeLinejoin="round"
-			width="12"
-			height="12"
+			width={size}
+			height={size}
+			className={className}
 			aria-hidden="true"
 		>
 			{children}
 		</svg>
 	);
 }
-export const PinActionGlyph = () => (
-	<ActionGlyph>
+const PIN_SHAPE = (
+	<>
 		<path d="M9 3h6l2 8H7l2-8z" />
 		<line x1="12" y1="11" x2="12" y2="21" />
+	</>
+);
+export const PinGlyph = () => (
+	<ActionGlyph size={10} className="conv-pin">
+		{PIN_SHAPE}
 	</ActionGlyph>
 );
+export const PinActionGlyph = () => <ActionGlyph>{PIN_SHAPE}</ActionGlyph>;
 export const UnpinGlyph = () => (
 	<ActionGlyph>
-		<path d="M9 3h6l2 8H7l2-8z" />
-		<line x1="12" y1="11" x2="12" y2="21" />
+		{PIN_SHAPE}
 		<line x1="5" y1="5" x2="19" y2="19" />
 	</ActionGlyph>
 );

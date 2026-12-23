@@ -76,7 +76,7 @@ function Probe({ text }: { text: string }) {
 				aria-label={s.phase === "open" ? "Stop reading aloud" : "Read aloud"}
 				disabled={s.phase === "loading"}
 			>
-				{s.phase === "open" ? "■ stop" : s.phase === "loading" ? "…" : "▶ read"}
+				{s.phase === "open" ? "■ Stop" : s.phase === "loading" ? "…" : "▶ Read"}
 			</button>
 			{s.err !== null && <span className="msg-err">{s.err}</span>}
 			{s.phase === "open" && (
@@ -268,7 +268,7 @@ describe("speech player", () => {
 			await flush();
 		});
 		expect(player()).toBeNull();
-		expect(readButtons()[0]?.textContent).toBe("▶ read");
+		expect(readButtons()[0]?.textContent).toBe("▶ Read");
 	});
 
 	test("an error after audible playback advances — heard audio is not a failure", async () => {
@@ -405,7 +405,7 @@ describe("speech player", () => {
 		await clickAria("Stop");
 		expect(player()).toBeNull();
 		expect(FakeAudio.made[0]?.paused).toBe(true);
-		expect(readButtons()[0]?.textContent).toBe("▶ read");
+		expect(readButtons()[0]?.textContent).toBe("▶ Read");
 	});
 
 	test("the message action bar's read button names the action it performs", async () => {
@@ -434,7 +434,7 @@ describe("speech player", () => {
 		const readBtn = () =>
 			container.querySelector('button[aria-label$="aloud"]') as HTMLButtonElement;
 		expect(readBtn().getAttribute("aria-label")).toBe("Read aloud");
-		expect(readBtn().textContent).toBe("▶ read");
+		expect(readBtn().textContent).toBe("▶ Read");
 		await act(async () => {
 			readBtn().dispatchEvent(new win.Event("click", { bubbles: true }) as unknown as Event);
 			await flush();
@@ -444,9 +444,9 @@ describe("speech player", () => {
 			await flush();
 		});
 		expect(readBtn().getAttribute("aria-label")).toBe("Stop reading aloud");
-		expect(readBtn().textContent).toBe("■ stop");
+		expect(readBtn().textContent).toBe("■ Stop");
 		await clickAria("Stop");
 		expect(readBtn().getAttribute("aria-label")).toBe("Read aloud");
-		expect(readBtn().textContent).toBe("▶ read");
+		expect(readBtn().textContent).toBe("▶ Read");
 	});
 });

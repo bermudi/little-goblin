@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { ChatName } from "./ChatName.tsx";
 import { cronWords, tzAbbrev } from "../../src/cron-words.ts";
 import { parsePublicLookupArgs } from "../../src/public-brief.ts";
 import type {
@@ -18,7 +19,7 @@ import { DiffView } from "./DiffView.tsx";
 import { revealHookUrl } from "./hookReveals.tsx";
 import { ArtifactCard, artifactOf, DocViewerProvider } from "./docview.tsx";
 import { Markdown } from "./markdown.tsx";
-import { describe } from "./opsShared.tsx";
+import { describe, LoadFailed } from "./opsShared.tsx";
 import { useLive, useLiveStore } from "./useLive.tsx";
 
 export interface ApprovalState {
@@ -153,6 +154,7 @@ export function ActionApprovalCard({ token, request, onDone, onSettled }: {
 			<p role="alert">This request can't be shown safely ({publicParsed.reason}). Decline it.</p>
 			{!settled && <div className="approval-actions">
 				<button type="button" className="danger" disabled={busy} onClick={() => void decide("decline")}>Decline</button>
+				{busy && <span className="cap" role="status">Working…</span>}
 			</div>}
 			{settled && onDone !== undefined && <button type="button" onClick={() => void onDone()}>Done</button>}
 			<p className="cap">Chat: {request.conversationTitle ?? request.conversationId}</p>
@@ -169,6 +171,7 @@ export function ActionApprovalCard({ token, request, onDone, onSettled }: {
 			{!settled && <div className="approval-actions">
 				<button type="button" disabled={busy} onClick={() => void decide("approve")}>Approve lookup</button>
 				<button type="button" className="danger" disabled={busy} onClick={() => void decide("decline")}>Decline</button>
+				{busy && <span className="cap" role="status">Working…</span>}
 			</div>}
 			{settled && onDone !== undefined && <button type="button" onClick={() => void onDone()}>Done</button>}
 			<p className="cap">Chat: {request.conversationTitle ?? request.conversationId}</p>
@@ -191,6 +194,7 @@ export function ActionApprovalCard({ token, request, onDone, onSettled }: {
 		{!settled && <div className="approval-actions">
 			<button type="button" disabled={busy} onClick={() => void decide("approve")}>Approve</button>
 			<button type="button" className="danger" disabled={busy} onClick={() => void decide("decline")}>Decline</button>
+			{busy && <span className="cap" role="status">Working…</span>}
 		</div>}
 		{settled && onDone !== undefined && <button type="button" onClick={() => void onDone()}>Done</button>}
 		{error !== null && <p role="alert" className="error">{error}</p>}
@@ -228,6 +232,7 @@ export function BotApprovalCard({ token, proposal, onDone }: {
 		{decision === null && <div className="approval-actions">
 			<button type="button" disabled={busy} onClick={() => void act("approve")}>Approve</button>
 			<button type="button" className="danger" disabled={busy} onClick={() => void act("decline")}>Decline</button>
+			{busy && <span className="cap" role="status">Working…</span>}
 		</div>}
 		{error !== null && <p className="error" role="alert">{error}</p>}
 	</article>;
@@ -253,7 +258,8 @@ export function ApprovalsPanel({
 		await approvals.refresh();
 	}, [approvals]);
 	if (approvals.loading) return <p className="empty">Loading approvals…</p>;
-	if (approvals.err !== null) return <p className="error">{approvals.err}</p>;
+	if (approvals.err !== null)
+		return <LoadFailed what="approvals" reason={approvals.err} onRetry={approvals.refresh} />;
 	const programs = approvals.data?.programs ?? [];
 	const mail = approvals.data?.mail ?? [];
 	const actions = approvals.data?.actions ?? [];
@@ -427,7 +433,7 @@ export function ProgramApprovalCard({
 							<span>
 								{proposal.kind === "create" ? "New program" : `Update to “${candidate.name}”`}
 							</span>
-							<span>pinned to {proposal.target}</span>
+							<span>Chat: <ChatName target={proposal.target} /></span>
 							<CandidateFacts candidate={candidate} serverTimeZone={serverTimeZone} />
 						</div>
 					)}
@@ -691,7 +697,7 @@ function DecisionResult({
 }) {
 	return (
 		<>
-			{decision.busy && <p className="cap">Working…</p>}
+			{decision.busy && <p className="cap" role="status">Working…</p>}
 			{decision.err !== null && <p className="error">{decision.err}</p>}
 			{decision.result !== null && decision.result.status !== "form" && (
 				<div className={`approval-result st-${decision.result.status}`}>

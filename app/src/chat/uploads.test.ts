@@ -108,7 +108,7 @@ describe("uploads registry", () => {
 		failure?.(new Error("upload boom"));
 		await done;
 		expect(resolveChip(chip)).toBeNull();
-		expect(uploadFailure(chip)).toMatch(/^a\.png failed to upload: .*upload boom/);
+		expect(uploadFailure(chip)).toMatch(/^a\.png failed to upload: Can.t reach goblin — offline or connection dropped$/);
 		expect(resolveDraft({ items: [{ type: "chip", chip }], shelf: [chip] })).toEqual({ items: [], shelf: [] });
 	});
 

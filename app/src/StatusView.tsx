@@ -1,7 +1,7 @@
 import type { AppPageKey } from "../../src/http/app-routes.ts";
 import type { OperatorStatusResponse } from "../../src/http/operator-wire.ts";
 import { getServiceStatus } from "./api.ts";
-import { KV, ts, uptime, useLoad } from "./opsShared.tsx";
+import { KV, LoadFailed, ts, uptime, useLoad } from "./opsShared.tsx";
 
 export type PartTone = "ok" | "warn" | "bad" | "none";
 
@@ -100,7 +100,7 @@ export function StatusView({
 	token: string | null;
 	onPage: (page: AppPageKey) => void;
 }) {
-	const { data, err } = useLoad(() => getServiceStatus(token));
+	const { data, err, reload } = useLoad(() => getServiceStatus(token));
 	if (err !== null)
 		return (
 			<div className="ops">
@@ -108,7 +108,7 @@ export function StatusView({
 					<b>Something is broken</b>
 					<span>Goblin did not answer the status request.</span>
 				</div>
-				<p className="error">{err}</p>
+				<LoadFailed what="the status" reason={err} onRetry={reload} />
 			</div>
 		);
 	if (data === null)

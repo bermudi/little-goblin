@@ -11,6 +11,7 @@ import { MessageParts } from "./chat/MessageParts.tsx";
 import { ArtifactCard, DocViewerProvider, tabPage } from "./docview.tsx";
 import { Markdown, inline } from "./markdown.tsx";
 import { PathChip } from "./tools/bits.tsx";
+import { sdkDomGlobals } from "./sdkDom.ts";
 
 const artifact: Artifact = {
 	path: "/home/ws/attachments/abc-report.md",
@@ -190,6 +191,7 @@ function mountDom() {
 		install("window", dom.win);
 		install("document", dom.win.document);
 		install("navigator", dom.win.navigator);
+		for (const [name, value] of sdkDomGlobals(dom.win)) install(name, value);
 		install("localStorage", dom.win.localStorage);
 		install("Event", dom.win.Event);
 		install("MouseEvent", dom.win.MouseEvent);
@@ -544,7 +546,7 @@ describe("doc viewer journey (happy-dom)", () => {
 			});
 			await settle();
 			const btn = dom.container.querySelector(".doc-head .doc-copy");
-			expect(btn?.textContent).toBe("copy");
+			expect(btn?.textContent).toBe("Copy");
 			await act(async () => {
 				click(dom, btn!);
 			});
@@ -660,7 +662,7 @@ describe("doc viewer journey (happy-dom)", () => {
 		await act(async () => {
 			click(dom, dom.container.querySelector(".doc-copy")!);
 		});
-		expect(dom.container.querySelector(".doc-copy")?.textContent).toBe("copy failed");
+		expect(dom.container.querySelector(".doc-copy")?.textContent).toBe("Copy failed");
 		expect(dom.container.querySelector(".doc-copy")?.getAttribute("aria-label")).toBe("Copy failed");
 		await act(async () => {
 			click(dom, dom.container.querySelector(".doc-copy")!);

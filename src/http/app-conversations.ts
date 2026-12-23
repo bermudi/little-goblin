@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Message } from "../message.ts";
+import { estimatePartTokens, estimateTokens } from "../agent/compaction.ts";
 import { lastInputTokensOf } from "../conversation-read.ts";
 import { z } from "zod";
 import { contextLimitCached } from "../agent/models-dev.ts";
@@ -84,6 +85,52 @@ const convPatchBody = z
 		message: "nothing to write",
 		},
 	);
+
+function partsTokens(parts: Message["parts"]): number {
+	return parts.reduce((n, p) => n + estimatePartTokens(p), 0);
+}
+
+function lastStepParts(message: Message): Message["parts"] {
+	const start = message.parts.findLastIndex((p) => p.type === "step-start");
+	return message.parts.slice(Math.max(0, start));
+}
+
+function endedUnmeasured(message: Message): boolean {
+	if (isObject(message.metadata) && "unlanded" in message.metadata) return true;
+	return (
+		message.role === "assistant" &&
+		message.parts[0]?.type !== "data-attachment" &&
+		contextUsageOf(message) === null
+	);
+}
+
+function estimatedWindow(
+	store: ConversationStore,
+	id: string,
+	detail: ReturnType<ConversationStore["historyDetail"]>,
+	meteredAt: number,
+	meteredInput: number,
+): number | null {
+	const metered = detail[meteredAt];
+	if (metered === undefined) return null;
+	const later = detail.slice(meteredAt + 1);
+	const marks = store.listCompactions(id);
+	const isNew = (c: { boundarySeq: number; createdAt: string }) =>
+		c.createdAt > metered.createdAt || c.boundarySeq >= (metered.anchorSeq ?? metered.seq);
+	const firstNew = marks.findIndex(isNew);
+	if (firstNew < 0 && !later.some((e) => endedUnmeasured(e.message))) return null;
+	const added =
+		partsTokens(lastStepParts(metered.message)) +
+		later.reduce((n, e) => n + partsTokens(e.message.parts), 0);
+	if (firstNew < 0) return meteredInput + added;
+	const summaryTokens = (at: number) => estimateTokens(marks[at]?.summary ?? "");
+	const folded = marks.slice(firstNew).reduce((n, c) => n + c.tokensBefore, 0);
+	const kept = store.modelEntries(id).reduce((n, e) => n + partsTokens(e.message.parts), 0);
+	return Math.max(
+		kept,
+		meteredInput + added + summaryTokens(marks.length - 1) - summaryTokens(firstNew - 1) - folded,
+	);
+}
 
 function contextUsageOf(m: Message): {
 	input: number | null;
@@ -670,11 +717,15 @@ export async function handleConversationsRoute(
 		}
 		const model = row.model ?? deps.configRef.current.model;
 		const found: NonNullable<ReturnType<typeof contextUsageOf>>[] = [];
-		for (const m of store.history(convId.id)) {
-			if (m.role !== "assistant") continue;
-			const u = contextUsageOf(m);
-			if (u !== null) found.push(u);
-		}
+		const detail = store.historyDetail(convId.id);
+		let lastMeteredAt = -1;
+		detail.forEach((e, i) => {
+			if (e.message.role !== "assistant") return;
+			const u = contextUsageOf(e.message);
+			if (u === null) return;
+			found.push(u);
+			lastMeteredAt = i;
+		});
 		const last = found.at(-1) ?? null;
 		const rates: number[] = [];
 		for (const u of found) {
@@ -706,7 +757,10 @@ export async function handleConversationsRoute(
 			modelLimit !== null && modelLimit > 0 ? modelLimit : null,
 			uncapped,
 		);
-		const input = last?.lastInput ?? null;
+		const metered = last?.lastInput ?? null;
+		const guess = metered === null ? null : estimatedWindow(store, convId.id, detail, lastMeteredAt, metered);
+		const input = guess ?? metered;
+		const estimated = guess !== null;
 		const cacheRead = last?.lastCacheRead ?? null;
 		const body: AppContextView = {
 			model,
@@ -714,13 +768,14 @@ export async function handleConversationsRoute(
 			output: last?.output ?? null,
 			cacheRead,
 			cacheWrite: last?.cacheWrite ?? null,
-			cacheHitRate: input !== null && input > 0 && cacheRead !== null ? cacheRead / input : null,
+			estimated,
+			cacheHitRate: !estimated && input !== null && input > 0 && cacheRead !== null ? cacheRead / input : null,
 			avgCacheHitRate: rates.length > 0 ? rates.reduce((a, b) => a + b, 0) / rates.length : null,
 			limit,
 			modelLimit,
 			pct: input !== null ? Math.round((input / limit) * 1000) / 10 : null,
 			turns: found.length,
-			segments: segmentsOf(last?.promptChars ?? null, input),
+			segments: estimated ? null : segmentsOf(last?.promptChars ?? null, metered),
 			...(last?.quota !== null && last?.quota !== undefined
 				? { quota: last.quota }
 				: {}),
@@ -801,7 +856,8 @@ export async function handleConversationsRoute(
 				{ status: 503, headers: NO_STORE },
 			);
 		}
-		const stored = deps.windowCapture.read(convId.id);
+		const trajectoryOnly = url.searchParams.get("part") === "trajectory";
+		const stored = trajectoryOnly ? null : deps.windowCapture.read(convId.id);
 		const trajectory = store.db.transaction(() => {
 			const calls = listCalls(store.db, convId.id);
 			const sinceMs = calls.length === 0 ? 0 : Math.min(...calls.map((call) => call.startedMs));
@@ -855,6 +911,7 @@ export async function handleConversationsRoute(
 		log.debug("app window served", {
 			conversation: convId.id,
 			captured: stored !== null,
+			trajectoryOnly,
 			calls: body.calls.length,
 			toolRuns: body.toolRuns.length,
 			messages: body.messages?.length ?? 0,

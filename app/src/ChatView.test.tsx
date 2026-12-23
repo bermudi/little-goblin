@@ -6,6 +6,7 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { AppCompactionMark } from "../../src/http/app-wire.ts";
+import { sdkDomGlobals } from "./sdkDom.ts";
 import { clickConfirm, confirmSheet, confirmText, withLive } from "./testkit.ts";
 import { MessageParts } from "./chat/MessageParts.tsx";
 import { placeSentMedia } from "./chat/sentMedia.ts";
@@ -427,7 +428,7 @@ function mountDom() {
   };
   const installed = new Map<string, PropertyDescriptor | undefined>();
   const install = (name: string, value: unknown) => {
-    installed.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    if (!installed.has(name)) installed.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
     Reflect.set(globalThis, name, value);
   };
 
@@ -462,6 +463,7 @@ function mountDom() {
     // The command primitive's typeahead walks item text through the DOM
     // global NodeFilter; browsers have it, bare bun:test doesn't.
     install("NodeFilter", (dom.win as unknown as { NodeFilter: unknown }).NodeFilter);
+    for (const [name, value] of sdkDomGlobals(dom.win)) install(name, value);
     install("IS_REACT_ACT_ENVIRONMENT", true);
   });
 
@@ -1266,6 +1268,77 @@ describe("unlanded turn records (issue #408)", () => {
       expect(sys).not.toBeNull();
       expect(sys?.textContent).toContain("plain service notice");
       expect(dom.container.querySelector("details.unlanded-note")).toBeNull();
+    });
+
+    test("a system message that says something is drawn as a notice, with its markdown", async () => {
+      fakeFetch([
+        {
+          id: "n1",
+          role: "system",
+          parts: [{ type: "text", text: "Time to stretch." }],
+        },
+        {
+          id: "n2",
+          role: "system",
+          parts: [
+            {
+              type: "text",
+              text: "**Price check:** two shops moved.\n\n- Shop A: $5\n- Shop B: $6\n\n| Shop | Price |\n| --- | --- |\n| A | 5 |\n\n[See the run](https://example.test/app/c/x)",
+            },
+          ],
+        },
+      ]);
+      await mount();
+      const notices = dom.container.querySelectorAll(".msg.system.notice");
+      expect(notices.length).toBe(2);
+      expect(notices[0]?.textContent).toBe("Time to stretch.");
+      const long = notices[1];
+      expect(long?.querySelectorAll("ul.md-list li").length).toBe(2);
+      expect(long?.querySelector("table.md-table")).not.toBeNull();
+      expect(long?.querySelector("a")?.getAttribute("href")).toBe("https://example.test/app/c/x");
+    });
+
+    test("a bot report stays a report while a notice with text is a notice", async () => {
+      fakeFetch([
+        {
+          id: "r1",
+          role: "system",
+          parts: [{ type: "text", text: "The daily check finished." }],
+          metadata: { botReport: true },
+        },
+        {
+          id: "r2",
+          role: "system",
+          parts: [{ type: "text", text: "Reminder: water the plants." }],
+        },
+      ]);
+      await mount();
+      const report = dom.container.querySelector(".msg.system.report");
+      expect(report).not.toBeNull();
+      expect(report?.classList.contains("notice")).toBe(false);
+      expect(report?.textContent).toContain("The daily check finished.");
+      const notices = dom.container.querySelectorAll(".msg.system.notice");
+      expect(notices.length).toBe(1);
+      expect(notices[0]?.textContent).toBe("Reminder: water the plants.");
+    });
+
+    test("an event line with no text of its own is not a notice", async () => {
+      fakeFetch([
+        {
+          id: "c1",
+          role: "system",
+          parts: [{ type: "step-start" }],
+        },
+        {
+          id: "a4",
+          role: "system",
+          parts: [{ type: "text", text: "[system event: record]" }],
+          metadata: { unlanded: { kind: "aborted", runId: "r4" } },
+        },
+      ]);
+      await mount();
+      expect(dom.container.querySelectorAll(".msg.system").length).toBe(2);
+      expect(dom.container.querySelector(".msg.system.notice")).toBeNull();
     });
   });
 });
@@ -2218,7 +2291,10 @@ describe("ChatView reload window (issue #79)", () => {
       });
       await waitUntil(() => dom.container.textContent?.includes("Couldn’t confirm delivery") === true);
       expect(editor.state.doc.textContent).toContain("please wait");
-      expect(dom.container.textContent).not.toContain("Failed to fetch");
+      const warning = [...dom.container.querySelectorAll('[role="alert"]')].find((el) =>
+        el.textContent?.includes("Couldn’t confirm delivery"),
+      );
+      expect(warning?.textContent).not.toContain("Failed to fetch");
     });
 
     test("the replayed reply replaces the partial one instead of repeating it", async () => {
@@ -2793,6 +2869,112 @@ describe("ChatView mid-turn steer", () => {
     }
     expect(chatPosts[1]?.whenBusy).toBe("followUp");
     expect(chatPosts[1]?.message?.parts).toEqual([{ type: "text", text: "queue this" }]);
+  });
+
+  test.each(["sent here", "waiting when the chat opens"])("a queued message's long reply holds its start in view: %s (#855)", async (origin) => {
+    const restored = origin !== "sent here";
+    const proto = dom.win.HTMLElement.prototype;
+    const names = ["scrollHeight", "clientHeight", "scrollTop", "getBoundingClientRect"] as const;
+    const real = names.map((name) => [name, Object.getOwnPropertyDescriptor(proto, name)] as const);
+    const layout = { top: 0 };
+    const height = () => dom.container.textContent?.includes("long answer") ? 3000 : 600;
+    type Box = { classList: DOMTokenList; textContent: string | null };
+    Object.defineProperties(proto, {
+      scrollHeight: { configurable: true, get: height },
+      clientHeight: { configurable: true, get: () => 400 },
+      scrollTop: {
+        configurable: true,
+        get: () => layout.top,
+        set: (top: number) => { layout.top = Math.max(0, Math.min(top, height() - 400)); },
+      },
+      getBoundingClientRect: {
+        configurable: true,
+        value(this: Box) {
+          return { top: this.textContent?.includes("long answer") && this.classList.contains("msg") ? 900 - layout.top : 0 };
+        },
+      },
+    });
+    const encoder = new TextEncoder();
+    const until = async (condition: () => boolean) => {
+      for (let i = 0; i < 100 && !condition(); i++)
+        await act(async () => new Promise((resolve) => setTimeout(resolve, 15)));
+      expect(condition()).toBe(true);
+    };
+    let send: (event: string) => void = () => {};
+    const eventsStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"type":"state","live":true,"elapsedMs":0}\n\n'));
+        send = (event) => controller.enqueue(encoder.encode(`data: ${event}\n\n`));
+      },
+    });
+    let history = [userMsg("u1", "run the thing")];
+    let queued: UIMessage | undefined = restored ? userMsg("q1", "queue this") : undefined;
+    let waiting = restored;
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages"))
+          return jsonResponse({ messages: history, ratings: [], rateableMessageIds: [] });
+        if (url.endsWith("/events"))
+          return new Response(eventsStream, { headers: { "content-type": "text/event-stream" } });
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url.endsWith("/pending")) return jsonResponse({
+          items: waiting ? [{ id: "pending-1", mode: "followUp", message: queued, createdAt: "2026-12-01T00:00:00Z", status: "waiting" }] : [],
+        });
+        if (url === "/api/app/chat") {
+          queued = (JSON.parse(String(init?.body)) as { message: UIMessage }).message;
+          return jsonResponse({ submitted: true, pendingId: "pending-1" }, 202);
+        }
+        return jsonResponse({
+          model: "prov/model", thinking: "off", favorites: [], catalog: [], thinkingLevels: ["off"],
+        });
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    try {
+      dom.root = createRoot(dom.container);
+      await act(async () =>
+        dom.root?.render(
+          <ChatView token={null} conversationId="app/chat-01" title={null} seed={null} onSeeded={() => {}} />,
+        ),
+      );
+      await until(() => dom.container.querySelector(".stop-btn") !== null);
+      if (restored) await until(() => dom.container.querySelector(".pending-inputs") !== null);
+      else {
+        const box = () => boxView(dom.container.querySelector(".message-box-wrap")!)!;
+        await act(async () => {
+          box().focus();
+          box().dispatch(box().state.tr.insertText("queue this"));
+        });
+        await act(async () => {
+          box().dom.dispatchEvent(
+            new dom.win.KeyboardEvent("keydown", {
+              bubbles: true, cancelable: true, key: "Enter", altKey: true,
+            }) as unknown as Event,
+          );
+        });
+      }
+      await until(() => queued !== undefined);
+      waiting = false;
+      history = [
+        ...history,
+        { id: "a1", role: "assistant", parts: [{ type: "text", text: "done" }] },
+        queued!,
+        { id: "a2", role: "assistant", parts: [{ type: "text", text: "long answer" }] },
+      ];
+      await act(async () => {
+        send('{"type":"turn-end"}');
+        send('{"type":"turn-start","elapsedMs":0}');
+      });
+      await until(() => dom.container.textContent?.includes("long answer") === true);
+      expect(layout.top).toBe(876);
+    } finally {
+      for (const [name, descriptor] of real) {
+        if (descriptor === undefined) Reflect.deleteProperty(proto, name);
+        else Object.defineProperty(proto, name, descriptor);
+      }
+    }
   });
 
   test("pending input can be edited back into the composer or removed", async () => {
@@ -4194,6 +4376,7 @@ describe("ChatView seed send (issue #412)", () => {
           return jsonResponse({ messages: server.stored, ratings: [], rateableMessageIds: [] });
         }
         if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url.endsWith("/pending")) return jsonResponse({ items: [] });
         if (url === "/api/app/chat") {
           server.posts++;
           await answer;
@@ -4405,7 +4588,7 @@ describe("ChatView edit and branch", () => {
     )!;
     await setText(ta, text);
     const save = [...dom.container.querySelectorAll("button")].find((b) =>
-      b.textContent?.includes("save & resend"),
+      b.textContent?.includes("Save and resend"),
     )!;
     await act(async () => {
       save.dispatchEvent(
@@ -4551,6 +4734,7 @@ describe("ChatView edit and branch", () => {
     await act(async () => {
       dom.container.querySelector<HTMLButtonElement>('button[aria-label="Edit message"]')?.click();
     });
+    expect([...dom.container.querySelectorAll(".msg-edit-tools button")].map((b) => b.textContent)).toEqual(["File", "Skill"]);
     const input = dom.container.querySelector<HTMLInputElement>('.msg-edit input[type="file"]');
     expect(input).not.toBeNull();
     Object.defineProperty(input!, "files", {
@@ -4782,7 +4966,7 @@ describe("ChatView edit and branch", () => {
     const editBtn = dom.container.querySelector<HTMLButtonElement>(
       'button[aria-label="Edit message"]',
     )!;
-    expect(editBtn.textContent).toBe("edit");
+    expect(editBtn.textContent).toBe("Edit");
     await act(async () => {
       editBtn.dispatchEvent(
         new dom.win.Event("click", { bubbles: true }) as unknown as Event,
@@ -4794,7 +4978,7 @@ describe("ChatView edit and branch", () => {
     expect(ta.textContent).toBe("hello");
     await setText(ta, "hello, edited");
     const save = [...dom.container.querySelectorAll("button")].find((b) =>
-      b.textContent?.includes("save & resend"),
+      b.textContent?.includes("Save and resend"),
     )!;
     await act(async () => {
       save.dispatchEvent(
@@ -5375,7 +5559,7 @@ describe("ChatView edit and branch", () => {
     )!;
     await setText(ta, "only message, edited");
     const save = [...dom.container.querySelectorAll("button")].find((b) =>
-      b.textContent?.includes("save & resend"),
+      b.textContent?.includes("Save and resend"),
     )!;
     await act(async () => {
       save.dispatchEvent(
@@ -5440,7 +5624,7 @@ describe("ChatView edit and branch", () => {
     const branchBtn = dom.container.querySelector<HTMLButtonElement>(
       'button[aria-label="Branch conversation"]',
     )!;
-    expect(branchBtn.textContent).toBe("⑂ branch");
+    expect(branchBtn.textContent).toBe("⑂ Branch");
     await act(async () => {
       branchBtn.dispatchEvent(
         new dom.win.Event("click", { bubbles: true }) as unknown as Event,
@@ -5610,6 +5794,7 @@ describe("ChatView paged history", () => {
         });
       }
       if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+      if (url.endsWith("/pending")) return jsonResponse({ items: [] });
       return jsonResponse(configFallback());
     }) as typeof fetch;
 
@@ -6516,7 +6701,7 @@ describe("AttachmentChip download failure", () => {
     await act(async () => {});
     const err = dom.container.querySelector(".msg-err");
     expect(err).not.toBeNull();
-    expect(err?.textContent).toContain("http 404");
+    expect(err?.textContent).toBe("Download failed: Couldn't load this file (error 404). Try again.");
   });
 });
 
@@ -7228,10 +7413,10 @@ describe("MessageParts fence clipping (happy-dom)", () => {
     const pre = dom.container.querySelector("pre")!;
     const more = dom.container.querySelector(".codeblock-more")!;
     expect(pre.classList.contains("clip")).toBe(true);
-    expect(more.textContent).toBe("show all 30 lines");
+    expect(more.textContent).toBe("Show all 30 lines");
     await click(more);
     expect(pre.classList.contains("clip")).toBe(false);
-    expect(more.textContent).toBe("show less");
+    expect(more.textContent).toBe("Show less");
     await click(more);
     expect(pre.classList.contains("clip")).toBe(true);
   });
@@ -7426,9 +7611,9 @@ describe("composer model knob (happy-dom)", () => {
     expect(dom.container.querySelector(".model-pop")).toBeNull();
     const sheet = dom.container.querySelector(".msheet");
     expect(sheet).not.toBeNull();
-    expect(sheet?.getAttribute("aria-label")).toBe(
-      "Model for this conversation",
-    );
+    expect(
+      dom.win.document.getElementById(sheet?.getAttribute("aria-labelledby") ?? "")?.textContent,
+    ).toBe("Model for this conversation");
     expect(sheet?.textContent).toContain("Other Model");
     const row = [...sheet!.querySelectorAll("button.mrow")].find((b) =>
       b.textContent?.includes("Other Model"),
@@ -7436,6 +7621,24 @@ describe("composer model knob (happy-dom)", () => {
     await click(row);
     expect(configPatches).toEqual([{ model: "prov/other" }]);
     expect(dom.container.querySelector(".msheet")).toBeNull();
+  });
+
+  test("Escape closes the picker sheet and focus returns to the model button", async () => {
+    await mount();
+    const button = knob() as HTMLElement;
+    button.focus();
+    await click(button);
+    const item = popItem("All models…") as HTMLElement;
+    item.focus();
+    await click(item);
+    expect(dom.container.querySelector(".msheet")).not.toBeNull();
+    await act(async () => {
+      (dom.win.document.activeElement as unknown as EventTarget | null)?.dispatchEvent(
+        new dom.win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }) as unknown as Event,
+      );
+    });
+    expect(dom.container.querySelector(".msheet")).toBeNull();
+    expect(dom.win.document.activeElement).toBe(button as never);
   });
 
   test("a star in the sheet POSTs the toggle and refreshes favorites", async () => {
@@ -8035,7 +8238,83 @@ describe("wire parsers reject bad shapes", () => {
   });
 
   test("a dequeue body whose message parts are not parts throws", () => {
-    expect(() => parseDequeueParts({ message: { ...validMessage, parts: "nope" } })).toThrow("bad dequeue response");
-    expect(() => parseDequeueParts({ message: { ...validMessage, parts: [{ text: "no type" }] } })).toThrow("bad dequeue response");
+    expect(() => parseDequeueParts({ message: { ...validMessage, parts: "nope" } })).toThrow("Goblin sent an answer the app can't read. It may have worked: reload and check before you try again.");
+    expect(() => parseDequeueParts({ message: { ...validMessage, parts: [{ text: "no type" }] } })).toThrow("Goblin sent an answer the app can't read. It may have worked: reload and check before you try again.");
+  });
+});
+
+describe("a chat that is still loading", () => {
+  const dom = mountDom();
+
+  const historyFetch = (state: { down: boolean; pendingDown?: boolean }) =>
+    Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages")) {
+          if (state.down)
+            return new Response(JSON.stringify({ error: "database busy" }), { status: 500, headers: { "content-type": "application/json" } });
+          return new Response(JSON.stringify({ messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: "hello there" }] }], ratings: [], rateableMessageIds: [] }), { headers: { "content-type": "application/json" } });
+        }
+        if (url.endsWith("/pending")) {
+          if (state.pendingDown) return new Response(JSON.stringify({ error: "queue store offline" }), { status: 500, headers: { "content-type": "application/json" } });
+          return new Response(JSON.stringify({ items: [] }), { headers: { "content-type": "application/json" } });
+        }
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        return new Response(JSON.stringify({ model: "prov/model", thinking: "off", favorites: [], catalog: [], thinkingLevels: ["off"] }), { headers: { "content-type": "application/json" } });
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+  const mountSlow = async () => {
+    dom.root = createRoot(dom.container);
+    await act(async () => {
+      dom.root?.render(
+        <ChatView token={null} conversationId="app/retry-01" title={null} seed={null} onSeeded={() => {}} />,
+      );
+    });
+  };
+  const tryAgain = () =>
+    [...dom.container.querySelectorAll("button")].find((b) => b.textContent === "Try again");
+
+  test("a history that fails to load says so and Try again loads it", async () => {
+    const state = { down: true };
+    globalThis.fetch = historyFetch(state);
+    await mountSlow();
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(dom.container.textContent).toContain("Couldn't load this chat.");
+    state.down = false;
+    await act(async () => tryAgain()!.click());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(dom.container.textContent).toContain("hello there");
+    expect(dom.container.textContent).not.toContain("Couldn't load this chat.");
+  });
+
+  test("a queued-messages read that fails offers Try again", async () => {
+    const state = { down: false, pendingDown: true };
+    globalThis.fetch = historyFetch(state);
+    await mountSlow();
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(dom.container.textContent).toContain("Couldn't load your queued messages. queue store offline");
+    state.pendingDown = false;
+    await act(async () => tryAgain()!.click());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(dom.container.textContent).not.toContain("Couldn't load your queued messages.");
+  });
+
+  test("shows message shapes only when the history takes a while", async () => {
+    globalThis.fetch = Object.assign(
+      async () => new Promise<Response>(() => {}),
+      { preconnect: dom.realFetch.preconnect },
+    );
+    dom.root = createRoot(dom.container);
+    await act(async () => {
+      dom.root?.render(
+        <ChatView token={null} conversationId="app/slow-01" title={null} seed={null} onSeeded={() => {}} />,
+      );
+    });
+    expect(dom.container.querySelector(".chat-loading-shape")).toBeNull();
+    expect(dom.container.textContent).toBe("");
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 260)));
+    expect(dom.container.querySelector(".chat-loading-shape")).not.toBeNull();
+    expect(dom.container.querySelector('[role="status"]')?.textContent).toBe("Loading chat");
   });
 });

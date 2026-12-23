@@ -116,7 +116,7 @@ describe("useCopy", () => {
 		expect(buttons).toHaveLength(2);
 		for (const copyButton of buttons) {
 			await act(async () => copyButton.click());
-			expect(copyButton.textContent).toBe("copy failed");
+			expect(copyButton.textContent).toBe("Copy failed");
 			expect(copyButton.getAttribute("aria-label")).toBe("Copy failed");
 			expect(copyButton.getAttribute("aria-live")).toBe("polite");
 		}

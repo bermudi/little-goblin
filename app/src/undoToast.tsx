@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Toast, ToastAction, ToastClose, ToastRegion, ToastTitle, createToaster } from "@ui-sdk/react/toast";
 
 // How long Undo stays on screen. A delete is held back for the same
 // window (design/app.md → Undo), so this is also the delete's grace.
@@ -13,39 +14,43 @@ export type UndoAction = {
 	settle?: () => void;
 };
 
-type Shown = { id: number; message: string };
-
 // One toast at a time: a newer action settles the older one, so only the
 // latest action is undoable.
 export function useUndoToast(): {
 	show: (action: UndoAction) => void;
 	view: React.ReactNode;
 } {
-	const [shown, setShown] = useState<Shown | null>(null);
-	const current = useRef<UndoAction | null>(null);
-	const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const [toaster] = useState(() => createToaster());
+	const current = useRef<{ id: string; action: UndoAction } | null>(null);
 	const seq = useRef(0);
 
-	const take = useCallback((): UndoAction | null => {
-		if (timer.current !== null) clearTimeout(timer.current);
-		timer.current = null;
-		const action = current.current;
+	const take = useCallback((id?: string): UndoAction | null => {
+		const held = current.current;
+		if (held === null || (id !== undefined && held.id !== id)) return null;
 		current.current = null;
-		setShown(null);
-		return action;
-	}, []);
+		toaster.dismiss(held.id);
+		return held.action;
+	}, [toaster]);
 	const settle = useCallback(() => take()?.settle?.(), [take]);
-	const undo = useCallback(() => take()?.undo(), [take]);
 
 	const show = useCallback(
 		(action: UndoAction) => {
 			settle();
-			current.current = action;
 			seq.current += 1;
-			setShown({ id: seq.current, message: action.message });
-			timer.current = setTimeout(settle, UNDO_MS);
+			const id = `undo-${seq.current}`;
+			current.current = { id, action };
+			toaster.dismiss();
+			toaster(action.message, {
+				id,
+				duration: UNDO_MS,
+				action: {
+					label: "Undo",
+					onAction: () => take(id)?.undo(),
+				},
+				onDismiss: () => take(id)?.settle?.(),
+			});
 		},
-		[settle],
+		[settle, take, toaster],
 	);
 
 	// Best effort: a request fired as the page unloads may not land, in
@@ -54,21 +59,23 @@ export function useUndoToast(): {
 		window.addEventListener("pagehide", settle);
 		return () => {
 			window.removeEventListener("pagehide", settle);
-			if (timer.current !== null) clearTimeout(timer.current);
+			current.current = null;
+			toaster.dismiss();
 		};
-	}, [settle]);
+	}, [settle, toaster]);
 
-	const view =
-		shown === null ? null : (
-			<div className="undo-toast" role="status" key={shown.id}>
-				<span className="undo-message">{shown.message}</span>
-				<button type="button" className="undo-action" onClick={undo}>
-					Undo
-				</button>
-				<button type="button" className="undo-close" onClick={settle} aria-label="Dismiss">
-					×
-				</button>
-			</div>
-		);
+	const view = (
+		<ToastRegion toaster={toaster} maxVisible={1} className="undo-region" aria-label="Notifications">
+			{() => (
+				<Toast className="undo-toast">
+					<ToastTitle className="undo-message" />
+					<ToastAction className="undo-action" />
+					<ToastClose className="undo-close" aria-label="Dismiss">
+						×
+					</ToastClose>
+				</Toast>
+			)}
+		</ToastRegion>
+	);
 	return { show, view };
 }

@@ -462,6 +462,7 @@ export interface AppContextView {
 	output: number | null;
 	cacheRead: number | null;
 	cacheWrite: number | null;
+	estimated: boolean;
 	cacheHitRate: number | null;
 	avgCacheHitRate: number | null;
 	limit: number | null;

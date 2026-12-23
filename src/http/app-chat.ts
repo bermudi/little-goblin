@@ -235,6 +235,13 @@ const chatBody = z
 
 const ttsBody = z.object({ text: z.string().min(1).max(40_000) });
 
+function restarting(): Response {
+	return Response.json(
+		{ error: "Goblin is restarting — send it again in a moment" },
+		{ status: 503, headers: { ...NO_STORE, "retry-after": "30" } },
+	);
+}
+
 /** Bump the usage sidecar for every catalog skill part an admitted
  *  submit carries (the curator's clock — design/skills.md →
  *  Self-authoring, /learn, curator). Retry and edit resubmit the same
@@ -429,12 +436,7 @@ export async function handleChatRoute(
 				{ status: 409, headers: NO_STORE },
 			);
 		}
-		if (!runtime.accepting()) {
-			return Response.json(
-				{ error: "runtime is shutting down" },
-				{ status: 503, headers: { ...NO_STORE, "retry-after": "30" } },
-			);
-		}
+		if (!runtime.accepting()) return restarting();
 		const push = deps.push;
 		const notifyUnwatched =
 			push === undefined
@@ -638,6 +640,7 @@ export async function handleChatRoute(
 			// Prep above awaited (transcription). A turn admitted in that
 			// window would be cut by the rewind — re-check the lane with no
 			// await before the store write.
+			if (!runtime.accepting()) return restarting();
 			if (runtime.busy(convId)) {
 				return Response.json(
 					{ error: "a turn is already running — wait for it to finish, then edit" },
@@ -745,6 +748,7 @@ export async function handleChatRoute(
 			});
 		}
 		if (conv === null) throw new Error(`rolling route did not resolve a conversation`);
+		if (!runtime.accepting()) return restarting();
 
 		if (store.get(conv.id) === null) {
 			log.info("app send dropped: conversation deleted during intake", { conversation: conv.id });

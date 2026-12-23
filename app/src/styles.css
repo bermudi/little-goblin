@@ -1956,8 +1956,8 @@ h6.md-h {
 }
 
 /* The operator's own bubble carries copy/edit, revealed on hover like a
-   reply's actions. Touch has no hover to discover them, so they stay
-   visible there. */
+   reply's actions. Touch has no hover to discover either, and a hidden
+   button still takes the tap, so both stay visible there. */
 .msg.user .msg-actions {
 	justify-content: flex-end;
 	margin-top: 0.15rem;
@@ -1967,7 +1967,7 @@ h6.md-h {
 	opacity: 1;
 }
 @media (hover: none) {
-	.msg.user .msg-actions {
+	.msg .msg-actions {
 		opacity: 1;
 	}
 }

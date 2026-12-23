@@ -306,3 +306,13 @@ describe("approval card title", () => {
 		expect(rule).toMatch(/overflow-wrap:\s*anywhere/);
 	});
 });
+
+describe("message actions on touch", () => {
+	const touch = [...css.matchAll(/@media \(hover: none\) \{((?:[^{}]*\{[^{}]*\})*)\s*\}/g)]
+		.map(([, body]) => body ?? "")
+		.join("\n");
+
+	test("a reply's buttons and a prompt's both show, so no tap lands on an unseen one", () => {
+		expect(touch).toMatch(/(?:^|\n)\s*\.msg \.msg-actions \{\s*opacity:\s*1/);
+	});
+});

@@ -97,3 +97,21 @@ describe("renderTelegramHtml", () => {
 		);
 	});
 });
+
+describe("bare URLs", () => {
+	test("underscores, stars and tildes in a URL are never formatting", () => {
+		for (const url of [
+			"https://github.com/o/r/blob/main/pkg/__init__.py",
+			"https://x.com/_jane_",
+			"https://a.example/c?d=*e*&f=~~g~~",
+		]) {
+			expect(renderTelegramHtml(`see ${url} now`)).toBe(`see ${url.replaceAll("&", "&amp;")} now`);
+		}
+	});
+
+	test("emphasis around or right after a URL still renders", () => {
+		expect(renderTelegramHtml("**https://a.example/__x__** and https://a.example。**bold**")).toBe(
+			"<b>https://a.example/__x__</b> and https://a.example。<b>bold</b>",
+		);
+	});
+});

@@ -401,3 +401,11 @@ describe("message actions in a narrow chat column", () => {
 		expect(rule(".msg-actions button")).toContain("white-space: nowrap");
 	});
 });
+
+describe("a failed question or key request", () => {
+	test("its tool row is not drawn as a bulleted list", () => {
+		const rule = /(?:^|\n)\.ask-tool-error \{([^}]*)\}/.exec(css)?.[1] ?? "";
+		expect(rule).toMatch(/list-style:\s*none/);
+		expect(rule).toMatch(/padding:\s*0/);
+	});
+});

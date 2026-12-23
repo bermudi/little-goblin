@@ -2426,6 +2426,12 @@ h6.md-h {
 	margin: 0;
 }
 
+.ask-tool-error {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+
 /* One fold per tool run: collapsed shows icon + name + a one-line
    outcome, expanded shows the tool's component. */
 .tool-run > summary {

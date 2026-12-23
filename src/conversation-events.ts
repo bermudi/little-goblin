@@ -142,19 +142,23 @@ export function ftsTerms(query: string): string[] {
 // Single-line labels for list titles/previews — markdown furniture comes
 // off, or a reply that opens on a code block titles the row
 // "```typescript const slug = …".
+const FENCED_CODE = /^[ \t]*(```+|~~~+)(?![`~]|note\s)[^\n]*\n([\s\S]*?)\n[ \t]*\1[ \t]*$/gm;
+
 export function flatLine(text: string): string {
-	return flattenTables(text)
+	const code: string[] = [];
+	const restore = (held: string) => held.replace(/\uE000(\d+)\uE000/g, (mark, index: string) => code[Number(index)] ?? mark);
+	const hold = (body: string) => `\uE000${code.push(restore(body)) - 1}\uE000`;
+	const marked = flattenTables(text.replace(FENCED_CODE, (_block, _fence, body: string) => hold(body)))
 		.replace(/^[ \t]*(?:```+|~~~+)[ \t]*([^\n`]*)$/gm, (_line, info: string) => /^note\s+title="([^"]*)"\s*$/.exec(info)?.[1] ?? "")
 		.replace(/```+[ \t]*[^\s`\n]*/g, " ")
-		.replace(/`([^`]*)`/g, "$1")
+		.replace(/`([^`]*)`/g, (_span, body: string) => hold(body))
 		.replace(/!?\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, "$1")
 		.replace(/(\*\*|~~)(.+?)\1/g, "$2")
 		.replace(/(?<![\p{L}\p{N}_])__(?=[^\s_])(.+?)(?<=[^\s_])__(?![\p{L}\p{N}_])/gu, "$1")
 		.replace(/\*([^\s*_][^*_]*?[^\s*]|[^\s*_])\*/g, "$1")
 		.replace(/(?<![\p{L}\p{N}_])_(?=[^\s_])(.+?)(?<=[^\s_])_(?![\p{L}\p{N}_])/gu, "$1")
-		.replace(/^[ \t]*(?:#{1,6}|>|[-*+]|\d+\.)[ \t]+/gm, "")
-		.replace(/\s+/g, " ")
-		.trim();
+		.replace(/^[ \t]*(?:#{1,6}|>|[-*+]|\d+\.)[ \t]+/gm, "");
+	return restore(marked).replace(/\s+/g, " ").trim();
 }
 
 const TABLE_RULE = /^[ \t]*\|?(?:[ \t]*:?-+:?[ \t]*\|)+(?:[ \t]*:?-+:?)?[ \t]*$/;

@@ -1831,6 +1831,19 @@ describe("address codec", () => {
 });
 
 describe("app channel store", () => {
+	test("code keeps its own characters in previews", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = store.resolve(appAddress("chat-code"), "/w");
+		const preview = (text: string) => {
+			store.append(conv.id, [msg(text)]);
+			return store.listAppConversations()[0]?.preview;
+		};
+		expect(preview("Rename `__init__` and pass `**kwargs**`")).toBe("Rename __init__ and pass **kwargs**");
+		expect(preview("```py\ndef __init__(self):\n    return x**2 + y**2\n```")).toBe("def __init__(self): return x**2 + y**2");
+		expect(preview("a ` mark\n```\nmy_var\n```\nand ` done")).toBe("a mark my_var and done");
+		store.close();
+	});
+
 	test("underscores inside a name stay in titles and previews", () => {
 		const store = openStore(tmpDb("goblin-test-"));
 		const conv = store.resolve(appAddress("chat-under"), "/w");

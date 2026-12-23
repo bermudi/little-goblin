@@ -2050,6 +2050,36 @@ describe("turn authority", () => {
 		}
 	});
 
+	test("deleting a chat with a running turn logs no error", async () => {
+		const script = sdkScript();
+		const held = heldText(script, "a");
+		const store = openStore(tmpDb("goblin-rt-delete-running-"));
+		const r = rig({ script, store, deps: { turnJournal: openTurnJournal(store.db) } });
+		const logFile = join(tmpDir("goblin-rt-delete-running-log-"), "goblin.log");
+		setLogFile(logFile);
+		try {
+			const sink = submit(r, "one");
+			await held.entered;
+			await sink.firstDelta;
+			stop(r);
+			r.store.deleteConversation(r.conv.id);
+			held.release();
+			expect((await sink.done).kind).toBe("fenced");
+			await drain(r);
+			const errors = readFileSync(logFile, "utf8")
+				.trim()
+				.split("\n")
+				.map((line) => JSON.parse(line) as { level: string; msg: string })
+				.filter((line) => line.level === "error");
+			expect(errors).toEqual([]);
+		} finally {
+			setLogFile(null);
+			held.release();
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
 	test("stop().settled resolves only after the dropped sinks' onDone settles", async () => {
 		const script = sdkScript();
 		const held = heldText(script, "a");
@@ -2602,6 +2632,27 @@ describe("context overflow recovery", () => {
 		const lastText = last.parts.find((p) => p.type === "text") as { text: string } | undefined;
 		expect(lastText?.text).toBe("the answer");
 		r.store.close();
+	});
+
+	test("a reply with empty usage does not reset the known context fill to zero", async () => {
+		const script = sdkScript();
+		script.script(
+			{ kind: "reply", parts: [{ type: "text", text: "first" }], usage: { input: 400, output: 1 } },
+			{ kind: "reply", parts: [{ type: "text", text: "second" }], usage: { input: 0, output: 0 } },
+			{ kind: "reply", parts: [{ type: "text", text: "third" }], usage: { input: 410, output: 1 } },
+		);
+		const r = rig({ script, step: { contextWindow: 1000 } });
+		try {
+			for (const text of ["one", "two", "three"]) {
+				expect(await submit(r, text).done).toEqual({ kind: "completed" });
+				await drain(r);
+			}
+			expect(scriptedPrompt(script, 2)).toContain("tokens used (80%)]");
+			expect(scriptedPrompt(script, 2)).not.toContain("(0%)");
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
 	});
 
 	test("the resumed call's context note drops the pre-overflow usage figure", async () => {

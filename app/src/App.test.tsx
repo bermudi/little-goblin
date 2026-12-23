@@ -5891,7 +5891,7 @@ describe("a stale refresh failure does not clobber a newer refresh", () => {
 			),
 		);
 		await settle();
-		expect(container.textContent).toContain("Couldn't load the chat list. database busy for list");
+		expect(container.textContent).toContain("Couldn't load the chat list. Database busy for list");
 		const before = gets.length;
 		const tryAgain = [...container.querySelectorAll(".load-failed button")].find(
 			(b) => b.textContent === "Try again",

@@ -121,7 +121,11 @@ export function watchTool(deps: WatchToolDeps) {
 					baseline = threadCursor(show);
 				} else if (parsed.pr !== undefined) {
 					target = { kind: "pr", ...parsed.pr };
-					baseline = await deps.readPr(parsed.pr.repository, parsed.pr.number);
+					const pr = await deps.readPr(parsed.pr.repository, parsed.pr.number);
+					if (pr.state !== "OPEN" && !pr.checks.some((check) => check.status !== "COMPLETED")) {
+						return { error: `${parsed.pr.repository}#${parsed.pr.number} is already ${pr.state.toLowerCase()}, so this watch would never fire` };
+					}
+					baseline = pr;
 				} else {
 					// oxlint-disable-next-line typescript/no-non-null-assertion -- the schema superRefine requires exactly one target, and thread and pr are absent here
 					const at = parsed.at!;

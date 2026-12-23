@@ -162,7 +162,8 @@ function oneLine(text: string): string {
 
 function plainName(text: string): string {
 	return oneLine(text)
-		.replace(/[[\]`*_~<>]/g, "")
+		.replace(/[[\]`*~<>]/g, "")
+		.replace(/(?<![\p{L}\p{N}_])_+|_+(?![\p{L}\p{N}_])/gu, "")
 		.replaceAll('"', "'")
 		.trim();
 }

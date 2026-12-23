@@ -56,6 +56,7 @@ import { versionedJson } from "./live-version.ts";
 import { metadataWithoutProviderData, withoutProviderData } from "./provider-data.ts";
 import { isObject, typedFromEntries } from "../narrow.ts";
 import { matchGroup } from "../match-group.ts";
+import { headOf } from "../text-head.ts";
 
 const createBody = z.strictObject({
 	id: appIdSchema.optional(),
@@ -315,6 +316,7 @@ const TITLE_DIGEST_PART_CHARS = 500;
 // /messages serves the newest window plus an olderCursor instead of
 // the whole transcript — history stays bounded however big it grows.
 const MESSAGES_PAGE = 200;
+const BRANCH_MARK = " (branch)";
 export function titleDigest(history: readonly Message[]): string {
 	const users = history
 		.filter((m) => m.role === "user")
@@ -1132,7 +1134,7 @@ export async function handleConversationsRoute(
 		if (target === null) {
 			return Response.json({ error: "no such message" }, { status: 404, headers: NO_STORE });
 		}
-		const title = conv.title === null ? null : `${conv.title} (branch)`.slice(0, 200);
+		const title = conv.title === null ? null : `${headOf(conv.title, 200 - BRANCH_MARK.length)}${BRANCH_MARK}`;
 		const forked = store.forkToApp(
 			convId.id,
 			randomUUID(),

@@ -22,10 +22,13 @@ import {
 	SUMMARY_SYSTEM,
 } from "./compaction-summary.ts";
 
+const WIDE_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
+
 // Rough chars-per-token for mixed chat text — enough to pick a cut; the
 // real number lands in the next turn's utilization log line.
 export function estimateTokens(text: string): number {
-	return Math.ceil(text.length / 4);
+	const narrow = text.replace(WIDE_SCRIPT, "").length;
+	return Math.ceil(narrow / 4 + (text.length - narrow));
 }
 
 // Serialized-size estimate for budgeting — one exclusion: the codex

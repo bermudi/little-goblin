@@ -7289,6 +7289,8 @@ button.note-card-append:hover {
 	position: relative;
 }
 .notepage:focus,
+.archivepage:focus,
+.note-versions:focus,
 .doc-body:focus {
 	outline: none;
 }

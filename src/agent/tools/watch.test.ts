@@ -6,6 +6,7 @@ import { makeWatches } from "../../watches.ts";
 import { makeReminders } from "../../reminders.ts";
 import { localTime } from "../../local-time.ts";
 import { watchTool } from "./watch.ts";
+import type { PrSnapshot } from "../../watches.ts";
 
 const now = () => new Date("2026-12-21T17:00:00.000Z");
 
@@ -150,4 +151,30 @@ test("a cron add needs exactly one target and until only goes with cron", async 
 	await expect(run({ action: "add", cron: "0 8 * * *", at: "2026-12-22T09:00:00Z", reason: "x" })).rejects.toThrow("exactly one target");
 	await expect(run({ action: "add", at: "2026-12-22T09:00:00Z", until: "2026-12-31T00:00:00Z", reason: "x" })).rejects.toThrow("until only goes with cron");
 	r.store.close();
+});
+
+test("a watch on a finished pull request is refused, unless checks are still running", async () => {
+	const store = openStore(tmpDb("goblin-watch-pr-"));
+	const app = store.resolve(appAddress("main"), "/tmp");
+	const watches = makeWatches(store.db, now);
+	let pr: PrSnapshot = { state: "MERGED", headSha: "abc", checks: [{ name: "check", status: "COMPLETED", conclusion: "SUCCESS" }] };
+	const tool = watchTool({
+		watches,
+		reminders: makeReminders(store.db, watches, now),
+		conversationId: app.id,
+		showThread: async () => null,
+		readPr: async () => pr,
+		now,
+	});
+	const add = (): Promise<unknown> =>
+		(tool as unknown as { execute: (value: unknown) => Promise<unknown> }).execute({ action: "add", pr: { repository: "o/r", number: 7 }, reason: "Tell me when it lands" });
+
+	expect(await add()).toEqual({ error: "o/r#7 is already merged, so this watch would never fire" });
+	pr = { ...pr, state: "CLOSED", checks: [] };
+	expect(await add()).toEqual({ error: "o/r#7 is already closed, so this watch would never fire" });
+	expect(watches.active()).toEqual([]);
+	pr = { state: "MERGED", headSha: "abc", checks: [{ name: "deploy", status: "IN_PROGRESS", conclusion: null }] };
+	expect(await add()).toMatchObject({ target: { kind: "pr" } });
+	expect(watches.active()).toHaveLength(1);
+	store.close();
 });

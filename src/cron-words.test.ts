@@ -11,6 +11,8 @@ test("common shapes read as plain words", () => {
 	expect(cronWords("*/15 * * * *")).toBe("Every 15 minutes");
 	expect(cronWords("0 * * * *")).toBe("Hourly");
 	expect(cronWords("0 */6 * * *")).toBe("Every 6 hours");
+	expect(cronWords("*/1 * * * *")).toBe("Every minute");
+	expect(cronWords("0 */1 * * *")).toBe("Hourly");
 	expect(cronWords("0 9 * * 1-3")).toBe("Monday to Wednesday 09:00");
 	expect(cronWords("0 8,20 * * *")).toBe("Daily 08:00 and 20:00");
 	expect(cronWords("0 8,14,20 * * 1-5")).toBe("Weekdays 08:00, 14:00 and 20:00");

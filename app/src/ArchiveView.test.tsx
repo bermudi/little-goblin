@@ -32,3 +32,18 @@ test("an empty archive says how a chat gets there, on a phone too", async () => 
 	);
 	expect(container.textContent).toContain("Nothing archived yet. Archive a chat from the chat list and it shows here.");
 });
+
+test("focus stays on the page when the focused row leaves the archive", async () => {
+	root = createRoot(container);
+	const row = (id: string) => ({ id: `app/${id}`, label: id, preview: null, archivedAt: "2026-12-01T10:00:00.000Z", updatedAt: "2026-12-01T10:00:00.000Z" });
+	const render = (rows: ReturnType<typeof row>[]) =>
+		act(async () =>
+			root?.render(<ArchiveView rows={rows} error={null} loaded loadFailed={false} onRetry={() => {}} onOpen={() => {}} onUnarchive={() => {}} onDelete={() => {}} />),
+		);
+	await render([row("one"), row("two")]);
+	const button = container.querySelector<HTMLButtonElement>(".dt-actions button");
+	button?.focus();
+	expect(document.activeElement === button).toBe(true);
+	await render([row("two")]);
+	expect(document.activeElement === container.querySelector(".ops")).toBe(true);
+});

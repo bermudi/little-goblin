@@ -177,6 +177,18 @@ describe("chooseBoundary", () => {
 		expect(boundary).toBe(4);
 	});
 
+	test("Chinese and Japanese text counts about one token a character, so it folds in time", () => {
+		expect(estimateTokens("今日はいい天気ですね".repeat(100))).toBeGreaterThanOrEqual(1000);
+		expect(estimateTokens("오늘 날씨 좋네요".repeat(100))).toBeGreaterThanOrEqual(600);
+		const detail = [
+			ev(1, "user", "予定を教えて".repeat(100)),
+			ev(2, "assistant", "明日は会議です".repeat(100), 1),
+			ev(3, "user", "ありがとう"),
+			ev(4, "assistant", "どういたしまして", 3),
+		];
+		expect(chooseBoundary(detail, { tailTokenBudget: 600, previousBoundary: null })?.boundarySeq).toBe(2);
+	});
+
 	test("a huge budget keeps everything — nothing to compact", () => {
 		expect(
 			chooseBoundary(sample(), { tailTokenBudget: 1_000_000, previousBoundary: null }),

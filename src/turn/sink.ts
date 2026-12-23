@@ -10,6 +10,7 @@ export type TurnDone =
 
 interface SinkCore {
 	scheduledRunId?: number;
+	withdrawn?(): string | null;
 	onTextDelta(delta: string): void;
 	onReasoningDelta(delta: string): void;
 	onToolCall(toolName: string, input: unknown): void;

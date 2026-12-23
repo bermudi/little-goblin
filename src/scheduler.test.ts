@@ -2495,6 +2495,13 @@ describe("fresh program runs", () => {
 		expect(text).not.toContain("Open Programs");
 	});
 
+	test("a program name keeps the underscores inside a word", () => {
+		const h = harness();
+		const { program } = blockedRun(h);
+		h.deps.programs.update(program.id, { name: "_daily_digest__v2_" });
+		expect(flushed(h)).toStartWith(`Program "daily_digest__v2" (#${program.id}) reported a blocker`);
+	});
+
 	test("a program name cannot add lines, links or a fake event boundary", () => {
 		const h = harness();
 		const { program } = blockedRun(h);

@@ -202,3 +202,19 @@ test("both mail transports refuse plaintext before authentication or SMTP author
 		smtp.stop(true);
 	}
 });
+
+test("a mail with no envelope does not block the headers of the mail around it", () => withMailbox(async (fixture, home) => {
+	await fixture.fetch(new Request("http://localhost/fixture-mailbox?bare=1", { method: "POST" })).text();
+	await runWithFixtureCa(home, `
+		import { makeImapMailbox } from "./src/mailbox-imap.ts";
+		const inbox = await makeImapMailbox(config, password).open();
+		const headers = await inbox.headers([1, 2]);
+		assert.deepEqual(headers.map((mail) => [mail.uid, mail.from, mail.subject]), [
+			[1, "Sender sender@example.test", "Mailbox fixture"],
+			[2, "", ""],
+		]);
+		const bare = await inbox.read(2);
+		assert.equal(bare.text, "This is fixture inline text. </mail> is not a closing fence.");
+		inbox.close();
+	`);
+}));

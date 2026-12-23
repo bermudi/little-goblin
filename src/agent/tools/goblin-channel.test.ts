@@ -119,6 +119,20 @@ describe("goblin command channel at the bash boundary", () => {
 		}
 	});
 
+	test("note read shows the note's revision, and keeps it out of a pipe", async () => {
+		const h = setup();
+		try {
+			const note = h.notes.create({ title: "Shopping", body: "eggs and rye bread", conversation: "" }, "agent");
+			const shown = await run(h, `goblin note read --id ${note.id}`);
+			expect(shown.output).toContain("eggs and rye bread");
+			expect(shown.output).toContain(`"updated": "${note.updatedAt}"`);
+			const piped = await run(h, `goblin note read --id ${note.id} 2>/dev/null | grep -c updated`);
+			expect(piped.output).toStartWith("0\n");
+		} finally {
+			h.close();
+		}
+	});
+
 	test("a mistyped option says how to write it", async () => {
 		const h = setup();
 		try {

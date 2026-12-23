@@ -53,6 +53,12 @@ interface CommandBinding {
 }
 const commandBindings = new WeakMap<object, CommandBinding>();
 
+function besideContent(result: unknown): string {
+	if (typeof result !== "object" || result === null || typeof (result as { content?: unknown }).content !== "string") return "";
+	const beside = Object.entries(result).filter(([key, value]) => key !== "content" && typeof value === "object" && value !== null);
+	return beside.length === 0 ? "" : `${JSON.stringify(Object.fromEntries(beside), null, 2)}\n`;
+}
+
 export function withGoblinCommands(tools: Tools, conversation?: string): Tools {
 	if (tools.bash === undefined || isHosted(tools.bash)) return tools;
 	const out: Tools = {};
@@ -294,7 +300,7 @@ export function commandRuntime(opts: {
 						error: text.slice(0, 300),
 					});
 				}
-				return respond(failed ? { stdout: "", stderr: `${text}\n`, code: 1 } : { stdout: `${text}\n`, stderr: "", code: 0 });
+				return respond(failed ? { stdout: "", stderr: `${text}\n`, code: 1 } : { stdout: `${text}\n`, stderr: besideContent(result), code: 0 });
 			} catch (err) {
 				const text = err instanceof Error ? err.message : String(err);
 				if (invoked) calls.push({ tool: name, args: summarize(args, 200), ok: false, result: summarize(text, 300) });

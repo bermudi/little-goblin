@@ -101,6 +101,14 @@ describe("app push routes", () => {
 				body: JSON.stringify({ endpoint: "not-a-url", keys: {} }),
 			});
 			expect(invalid.status).toBe(400);
+			for (const method of ["POST", "DELETE"]) {
+				const cut = await call("/api/app/push/subscription", {
+					method,
+					headers: { "content-type": "application/json" },
+					body: "{",
+				});
+				expect(cut.status).toBe(400);
+			}
 			const insecure = await call("/api/app/push/subscription", {
 				method: "POST",
 				headers: { "content-type": "application/json" },

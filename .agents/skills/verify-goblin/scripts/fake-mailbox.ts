@@ -70,7 +70,7 @@ export async function makeFakeMailbox(home: string) {
 	const secureContext = createSecureContext(options);
 	const event = (label: string) => appendFileSync(join(home, "mailbox-wire.log"), `${label}\n`);
 	const clients = new Map<TLSSocket, { exists(): void }>();
-	const messages = [{ uid: 1, identity: 1, subject: "Mailbox fixture", date: new Date("2026-01-01T12:00:00Z"), html: false }];
+	const messages = [{ uid: 1, identity: 1, subject: "Mailbox fixture", date: new Date("2026-01-01T12:00:00Z"), html: false, bare: false }];
 	let identity = 1;
 	let validity = 101;
 	let deliveries = 0;
@@ -146,7 +146,8 @@ export async function makeFakeMailbox(home: string) {
 					const attributes = [`UID ${m.uid}`];
 					if (request.includes("RFC822.SIZE")) attributes.push("RFC822.SIZE 800");
 					if (request.includes("INTERNALDATE")) attributes.push(`INTERNALDATE "${imapDate(m.date)}"`);
-					if (request.includes("ENVELOPE")) {
+					if (request.includes("ENVELOPE") && m.bare) attributes.push("ENVELOPE NIL");
+					else if (request.includes("ENVELOPE")) {
 						const from = '(("Sender" NIL "sender" "example.test"))';
 						attributes.push(`ENVELOPE ("${m.date.toUTCString()}" "${m.subject}" ${from} ${from} ${from} (("Goblin" NIL "goblin" "example.test")) NIL NIL NIL "<fixture-${m.identity}@example.test>")`);
 					}
@@ -264,7 +265,7 @@ export async function makeFakeMailbox(home: string) {
 			if (gap || reset) for (const socket of clients.keys()) socket.destroy();
 			const uid = messages.length + 1;
 			messages.push({
-				uid, identity: ++identity, html: query.get("html") === "1", subject: reset ? "Reset fixture" : gap ? "Gap fixture"
+				uid, identity: ++identity, html: query.get("html") === "1", bare: query.get("bare") === "1", subject: reset ? "Reset fixture" : gap ? "Gap fixture"
 					: query.get("long") === "1" ? `${"x".repeat(500)} Long fixture tail` : "Pushed fixture",
 				date: arrivedAt.data === null ? new Date() : new Date(arrivedAt.data),
 			});

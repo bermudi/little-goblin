@@ -569,10 +569,14 @@ function fireProgram(
 	// wake() builds the delivery sink itself; a decorator rides in on a
 	// runtime shim whose submit wraps the sink before the real runtime
 	// sees it — every other member delegates through the prototype.
-	const firing: WakeDeps =
-		decorateSink === undefined
-			? deps
-			: { ...deps, runtime: sinkDecoratingRuntime(deps.runtime, decorateSink) };
+	const firing: WakeDeps = {
+		...deps,
+		runtime: sinkDecoratingRuntime(deps.runtime, (sink, conv) => {
+			const decorated = decorateSink?.(sink, conv) ?? sink;
+			decorated.withdrawn = () => withdrawnFire(deps, program);
+			return decorated;
+		}),
+	};
 	const markOrigins: string[] = trigger === "schedule" ? [] : [trigger];
 	const landed = runChat !== null
 		? wakeFreshRun(firing, runChat, text, markOrigins)
@@ -584,6 +588,13 @@ function fireProgram(
 		});
 	}
 	return landed;
+}
+
+function withdrawnFire(deps: SchedulerDeps, program: Program): string | null {
+	const current = deps.programs.get(program.id);
+	if (current?.enabled === true) return null;
+	const what = current === null ? "deleted" : "paused";
+	return `Not run: program "${program.name}" was ${what} before its turn started. Do not run that request.`;
 }
 
 function eventText(trigger: ProgramTrigger, event: string | undefined): string {

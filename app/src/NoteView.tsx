@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useImperativeHandle, useRef, useState, useLayoutEffect } from 'react';
 import type { RefObject } from 'react';
 import type {
 	AppBot,
@@ -55,6 +55,12 @@ function VersionsPanel({
 	const [error, setError] = useState<string | null>(null);
 	// One restore in flight — a double-tap must not launch two swaps.
 	const [restoring, setRestoring] = useState(false);
+	const panel = useRef<HTMLDivElement>(null);
+	const previewed = useRef(false);
+	useLayoutEffect(() => {
+		if (preview === null && previewed.current) takeFocus(panel.current);
+		previewed.current = preview !== null;
+	}, [preview]);
 	useEffect(() => {
 		void listNoteVersions(token, note.id).then(
 			(v) => setVersions(v.versions),
@@ -91,7 +97,7 @@ function VersionsPanel({
 		);
 	};
 	return (
-		<div className="note-versions" role="dialog" aria-label="Versions">
+		<div className="note-versions" role="dialog" aria-label="Versions" tabIndex={-1} ref={panel}>
 			<NoteEdits key={note.id} token={token} id={note.id} rev={note.rev} formatTime={ts} />
 			<strong>Restore versions</strong>
 			{error !== null && (

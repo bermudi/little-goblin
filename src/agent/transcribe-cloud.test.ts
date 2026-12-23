@@ -474,6 +474,14 @@ describe("geminiEngine", () => {
 		expect(body.generationConfig.temperature).toBe(0);
 	});
 
+	test("a transcript cut at the output limit says so", async () => {
+		const { fn } = fakeFetch(200, candidates([{ text: "and then we" }], "MAX_TOKENS"));
+		const engine = geminiEngine({ kind: "gemini", model: "gemini-flash-latest", auth: "gemini" }, auth, { fetchFn: fn });
+		expect((await engine.transcribe(file())).text).toBe(
+			"and then we [transcription incomplete: the model hit its output limit]",
+		);
+	});
+
 	test("a safety block with no text fails loud, never reads as silence", async () => {
 		const { fn } = fakeFetch(200, candidates([], "PROHIBITED_CONTENT"));
 		const engine = geminiEngine(
@@ -523,6 +531,14 @@ describe("mimoEngine", () => {
 		// MiMo caps the base64 data field at 10 MB — 180 s of 16 kHz
 		// mono pcm_s16le encodes to ≈7.7 MB.
 		expect(engine.limits.maxSeconds).toBe(180);
+	});
+
+	test("a transcript cut at the output limit says so", async () => {
+		const { fn } = fakeFetch(200, JSON.stringify({ choices: [{ finish_reason: "length", message: { content: "and then we" } }] }));
+		const engine = mimoEngine({ kind: "mimo", model: "mimo-v2.5-asr", auth: "mimo" }, auth, { fetchFn: fn });
+		expect((await engine.transcribe(wavFile())).text).toBe(
+			"and then we [transcription incomplete: the model hit its output limit]",
+		);
 	});
 
 	test("posts the documented request and returns the content", async () => {

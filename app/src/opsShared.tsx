@@ -11,6 +11,10 @@ export function describe(err: unknown): string {
 	return "Something went wrong in the app. Reload and try again.";
 }
 
+export function capitalized(text: string): string {
+	return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 export function useReturnTo<T>(open: T | null): [T | null, (from: T | null) => void] {
 	const [returnTo, setReturnTo] = useState<T | null>(null);
 	useEffect(() => {
@@ -125,7 +129,7 @@ export function LoadFailed({ what, reason, onRetry }: {
 	return (
 		<div className="load-failed">
 			<p className="error" role="alert">
-				Couldn't load {what}.{reason ? ` ${reason}` : ""}
+				Couldn't load {what}.{reason ? ` ${capitalized(reason)}` : ""}
 			</p>
 			<button type="button" className="ghost" disabled={retrying} onClick={retry}>Try again</button>
 		</div>

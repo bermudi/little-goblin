@@ -345,3 +345,59 @@ describe("handover parts and cards", () => {
 		}
 	});
 });
+
+describe("a fire waiting behind a busy turn needs its program still live", () => {
+	for (const [word, revoke] of [
+		["paused", (rig: FireRig, id: number) => void rig.programs.update(id, { enabled: false })],
+		["deleted", (rig: FireRig, id: number) => void rig.programs.remove(id)],
+	] as const) {
+		for (const trigger of ["schedule", "webhook", "mail"] as const) {
+			test(`a queued ${trigger} fire does not run once its program is ${word}`, async () => {
+				const rig = realRig();
+				try {
+					const pinned = rig.store.resolve(appAddress("pinned"), paths.workspace());
+					const program = rig.programs.create(
+						{
+							name: "league",
+							cron: "* * * * *",
+							charter: "Check the league.",
+							address: { target: pinned.id },
+							runMode: "chat",
+						},
+						new Date(Date.now() - 5 * 60_000),
+					);
+					let release: () => void = () => {};
+					let entered = false;
+					const gate = new Promise<void>((resolve) => {
+						release = resolve;
+					});
+					rig.script.script({ kind: "hold", parts: [{ type: "text", text: "working" }], gate, entered: () => { entered = true; } });
+					rig.script.script(reply("noted"));
+					rig.script.script(reply("spare"));
+					rig.runtime.submit(pinned, userMessage([{ type: "text", text: "Hello" }]), new HeadlessSink());
+					await waitUntil(() => entered, "first turn is held");
+
+					if (trigger === "schedule") fireScheduled(rig.deps, program, new Date());
+					else if (trigger === "webhook") fireWebhook(rig.deps, program, "ping", new Date());
+					else await fireMail(rig.deps, program, [hit("1")], "h2", new Date());
+					revoke(rig, program.id);
+					release();
+					await waitUntil(() => !rig.runtime.busy(pinned.id), "lane drains");
+
+					expect(rig.script.requests()).toHaveLength(1);
+					const notice = rig.store.history(pinned.id).find((m) => m.role === "system");
+					expect(JSON.stringify(notice?.parts)).toContain(`${word} before its turn started`);
+					if (trigger === "schedule" && word === "paused") {
+						expect(rig.programs.runs.latest(program.id)?.status).toBe("interrupted");
+					}
+
+					rig.runtime.submit(pinned, userMessage([{ type: "text", text: "What happened?" }]), new HeadlessSink());
+					await waitUntil(() => !rig.runtime.busy(pinned.id), "lane drains again");
+					expect(rig.script.requests().at(-1)).toContain("Do not run that request");
+				} finally {
+					await rig.close();
+				}
+			});
+		}
+	}
+});

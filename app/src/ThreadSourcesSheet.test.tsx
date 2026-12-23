@@ -312,7 +312,7 @@ describe("ThreadSourcesSheet", () => {
 		mount();
 		await flush();
 		const text = container.textContent ?? "";
-		expect(text).toContain("skill provenance unavailable");
+		expect(text).toContain("Skill provenance unavailable");
 		expect(text).toContain("Exchange 2");
 	});
 

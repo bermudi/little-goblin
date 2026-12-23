@@ -893,12 +893,21 @@ export class Runtime {
 		if (current !== epoch) throw new FencedError(convId);
 	}
 
+	private dropWithdrawn(convId: string): Promise<void>[] {
+		return this.lanes.takeWithdrawn(convId).map(({ turn, reason }) => {
+			log.info("queued input withdrawn before its turn", { conversation: convId, reason });
+			this.deps.store.append(convId, [noticeMessage(reason)]);
+			return this.notifyDone(turn, { kind: "fenced" });
+		});
+	}
+
 	private claimQueuedMembers(
 		convId: string,
 		sink: TurnSink,
 		live: LiveWire,
 		members: ClaimedTurn[],
 	): ClaimedTurn[] {
+		void Promise.all(this.dropWithdrawn(convId));
 		return claimMembers<ClaimedTurn>(
 			convId,
 			() =>
@@ -941,6 +950,12 @@ export class Runtime {
 		if (!this.lanes.beginDrain(convId)) return;
 		try {
 			for (;;) {
+				const withdrawn = this.dropWithdrawn(convId);
+				if (withdrawn.length > 0) {
+					await Promise.all(withdrawn);
+					this.lanes.emitConversation(convId, { type: "history" });
+					continue;
+				}
 				const turns = this.lanes.claim(
 					convId,
 					this.lanes.headStreams(convId),

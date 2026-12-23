@@ -1050,6 +1050,47 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		expect(sent.length).toBe(0);
 	});
 
+	test("a second mic tap while the permission prompt is up opens no second capture", async () => {
+		let asked = 0;
+		const gate = Promise.withResolvers<{ getTracks: () => { stop: () => void }[] }>();
+		class FakeMediaRecorder {
+			static isTypeSupported() {
+				return true;
+			}
+			state = "inactive";
+			start() {
+				this.state = "recording";
+			}
+			stop() {
+				this.state = "inactive";
+			}
+		}
+		installGlobal("MediaRecorder", FakeMediaRecorder);
+		installGlobal("requestAnimationFrame", win.requestAnimationFrame.bind(win));
+		Object.defineProperty(win.navigator, "mediaDevices", {
+			value: {
+				getUserMedia: () => {
+					asked += 1;
+					return gate.promise;
+				},
+			},
+		});
+		root = createRoot(container);
+		await act(async () => {
+			root?.render(<ComposerHarness onSend={() => {}} />);
+		});
+		const mic = container.querySelector<HTMLButtonElement>('button[aria-label="Record a voice note"]');
+		await act(async () => {
+			mic?.click();
+			mic?.click();
+		});
+		expect(asked).toBe(1);
+		await act(async () => {
+			gate.resolve({ getTracks: () => [] });
+		});
+		expect(container.querySelector(".rec-dot")).not.toBeNull();
+	});
+
 	test("a permission grant landing after unmount releases the fresh tracks", async () => {
 		// The getUserMedia window: the prompt can outlive the composer —
 		// a grant landing on the dead tree must release the device it

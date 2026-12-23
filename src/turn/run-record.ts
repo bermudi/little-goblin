@@ -93,7 +93,8 @@ export function openRunRecord(deps: RunRecordDeps): RunRecord {
 	const recordUnlandedProgress = (outcome: UnlandedOutcome, reply: Message | null): void => {
 		const id = deps.runId();
 		if (journal === undefined || id === null || runStamped || replyLanded) return;
-		if (outcome.kind === "failed" && store.get(convId)?.epoch !== epoch) return;
+		const current = store.get(convId);
+		if (current === null || (outcome.kind === "failed" && current.epoch !== epoch)) return;
 		try {
 			const rendered = renderUnlandedTurnProgress({
 				runId: id,

@@ -97,7 +97,8 @@ Rulings:
   operator set** (operator, 2026-12-23, #1235). Only the messages go. In the
   delete transaction, the roll's programs, repeating reminders, one-time
   reminders, watches, waiting program and bot requests, and fired watches
-  that have not reached the chat move to the latest other roll. When the
+  that have not reached the chat, and delegations that still run, move to the
+  latest other roll. When the
   deleted roll was the only one and it held any of these, a new roll with the
   same model and thinking level takes them. Waiting requests get a new card
   there, and a waiting program change still approves. A waiting alert keeps
@@ -230,7 +231,7 @@ reply on the run row so a restart cannot lose it, and posts no model turn
 and no second ring (the bot's own turn already rang). The run row also
 keeps the chat the turn ran in: the bot name, the off-the-record check, the
 outside marks and the link all read that chat, never the bot's newest one, so
-a roll before delivery changes none of them. A scheduled turn runs alone, like a handover card: queued submissions never join it, so each run's reply is its own. Nothing shows for
+a roll before delivery changes none of them. A scheduled turn runs alone, like a handover card: queued submissions never join it, so each run's reply is its own. A fire still waiting behind another turn checks its program again when the chat reaches it: paused or deleted, it does not run, and a line in the chat says so. Nothing shows for
 `no_change`, an empty reply, webhook and mail fires, fresh runs, Telegram,
 the Rolling chat, Little Goblin's own chats, a bot that no longer owns the
 chat, a deleted program or chat, or a chat kept off the record. Blocked,

@@ -195,6 +195,41 @@ describe("speech player", () => {
 
 	const player = () => container.querySelector(".speech-player");
 
+	test("a slow earlier read does not cut off the read asked for after it", async () => {
+		const gates: PromiseWithResolvers<Response>[] = [];
+		installGlobal("fetch", () => {
+			const gate = Promise.withResolvers<Response>();
+			gates.push(gate);
+			return gate.promise;
+		});
+		await mount(
+			<>
+				<Probe text="a long message" />
+				<Probe text="a short one" />
+			</>,
+		);
+		await clickRead(0);
+		await clickRead(1);
+		const serve = async (index: number) => {
+			const before = FakeAudio.made.length;
+			await act(async () => {
+				gates[index]?.resolve(new Response(JSON.stringify({ chunks: [btoa("ogg-bytes")], mediaType: "audio/ogg" })));
+				await flush();
+			});
+			const made = FakeAudio.made.slice(before);
+			await act(async () => {
+				for (const audio of made) audio.metadata(3);
+				await flush();
+			});
+			return made[0];
+		};
+		const short = await serve(1);
+		const long = await serve(0);
+		expect(short?.paused).toBe(false);
+		expect(long?.paused ?? true).toBe(true);
+		expect(readButtons().map((b) => b.getAttribute("aria-label"))).toEqual(["Read aloud", "Stop reading aloud"]);
+	});
+
 	const clickAria = async (label: string) => {
 		const btn = container.querySelector(`button[aria-label="${label}"]`);
 		expect(btn).not.toBeNull();

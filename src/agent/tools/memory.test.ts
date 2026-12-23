@@ -92,6 +92,23 @@ describe("memory_search tool", () => {
 			db.close();
 		}
 	});
+	test("a search that brings back nothing from outside does not mark the chat", async () => {
+		const reads: { trust: string; origins: string[] }[] = [];
+		const run = async (client: HindsightClient) => {
+			const tool = memorySearchTool(deps(client));
+			await (tool as unknown as { execute: (i: unknown, o: unknown) => Promise<unknown> }).execute(
+				{ query: "x" },
+				{ toolCallId: "m", noteRead: (source: { trust: string; origins: string[] }) => reads.push(source) },
+			);
+		};
+		await run(served(async () => Response.json({ results: [] })));
+		await run(served(async () => new Response("down", { status: 503 })));
+		expect(reads).toEqual([
+			{ trust: "trusted", origins: [] },
+			{ trust: "trusted", origins: [] },
+		]);
+	});
+
 	test("deliberate search does not inherit the automatic-recall timeout", async () => {
 		const client = served(async () => {
 			await Bun.sleep(30);

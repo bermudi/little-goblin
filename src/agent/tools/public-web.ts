@@ -11,7 +11,7 @@ import { guardedGet } from "./public-egress.ts";
 import type { EgressFailureKind, PublicEgressDeps } from "./public-egress.ts";
 import { runSearchChain, SEARCH_INCOMPLETE } from "./search.ts";
 import { windowText } from "./truncate.ts";
-import { clampChars, fenceUntrusted, looksBinary, renderHits } from "./web.ts";
+import { clampChars, decodeText, fenceUntrusted, looksBinary, renderHits, TEXTUAL } from "./web.ts";
 import type { SearchHit } from "./web.ts";
 
 export interface PublicWebDeps {
@@ -22,9 +22,6 @@ export interface PublicWebDeps {
 }
 
 export const PUBLIC_WEB_CALLS_PER_TURN = 30;
-
-const TEXTUAL =
-	/^(text\/|application\/(?:json|xml|x-yaml|yaml|javascript|toml)(?:;|$)|application\/[a-z0-9.+-]+\+(?:json|xml)(?:;|$))/;
 
 function isAborted(signal: AbortSignal | undefined): boolean {
 	return signal?.aborted === true;
@@ -167,7 +164,7 @@ export function makePublicWebTools(deps: PublicWebDeps): Tools {
 				return { error: fetchFailureText(result.kind, hostOf(input.url)), kind: result.kind };
 			}
 			const contentType = result.contentType.split(";")[0]?.trim().toLowerCase() ?? "";
-			const text = new TextDecoder("utf-8", { fatal: false }).decode(result.body);
+			const text = decodeText(result.body, result.contentType);
 			const looksHtml =
 				contentType === "text/html" ||
 				contentType === "application/xhtml+xml" ||

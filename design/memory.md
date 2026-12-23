@@ -405,6 +405,8 @@ are always screened. After a `:`, which prose also uses, a bare value is
 screened only when it is at least eight characters or contains a digit
 (#262): "secret: is that…" survives, "password: hunter2" does not.
 Errors lean toward redaction. Quoted values are always screened.
+A plain word after `Basic` or `Bearer` ("a basic explanation") is speech
+and stays, unless an `Authorization` header names it.
 
 **Timeouts are scoped to the request they bound (ruled 2026-11-18,
 #225).** `recallTimeoutMs` applies only to automatic turn-start recall.

@@ -67,6 +67,60 @@ afterAll(() => {
 });
 
 describe("fetch tool — local", () => {
+	test.each([
+		["application/json", '{"status":"ok","open":true}'],
+		["text/plain; charset=utf-8", "User-agent: *\nAllow: /"],
+		["text/csv", "day,total\n1,4"],
+	])("a short %s answer is the answer, not a page that failed to load", async (type, body) => {
+		const base = serve(() => new Response(body, { headers: { "content-type": type } }));
+		const out = await exec(fetchTool(depsWith(undefined)), { url: `${base}/short` });
+		expect(out).toContain(body);
+	});
+
+	test.each([
+		"application/rss+xml",
+		"application/atom+xml; charset=utf-8",
+		"application/ld+json",
+		"application/problem+json",
+	])("a %s document is read as text", async (type) => {
+		const body = `<feed>${"<entry>A headline about something</entry>".repeat(12)}</feed>`;
+		const base = serve(() => new Response(body, { headers: { "content-type": type } }));
+		const out = await exec(fetchTool(depsWith(undefined)), { url: `${base}/feed` });
+		expect(out).toContain("A headline about something");
+	});
+
+	test.each([
+		["a charset header", "text/html; charset=ISO-8859-1", ""],
+		["a meta charset", "text/html", '<meta charset="windows-1252">'],
+		["a meta http-equiv", "text/html", '<meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1">'],
+		["a plain text header", "text/plain; charset=\"latin1\"", ""],
+	])("a page declaring its encoding with %s keeps its accents", async (_name, type, meta) => {
+		const sentence = "La reunión de mañana es en el café. ";
+		const page = type.startsWith("text/plain")
+			? sentence.repeat(12)
+			: `<!doctype html><html><head>${meta}<title>Aviso</title></head><body><article>${`<p>${sentence}</p>`.repeat(12)}</article></body></html>`;
+		const base = serve(() => new Response(Buffer.from(page, "latin1"), { headers: { "content-type": type } }));
+		const out = await exec(fetchTool(depsWith(undefined)), { url: `${base}/latin` });
+		expect(out).toContain("reunión de mañana es en el café");
+	});
+
+	test("an unknown charset label falls back to UTF-8", async () => {
+		const base = serve(
+			() => new Response("café ".repeat(60), { headers: { "content-type": "text/plain; charset=klingon" } }),
+		);
+		const out = await exec(fetchTool(depsWith(undefined)), { url: `${base}/odd` });
+		expect(out).toContain("café café");
+	});
+
+	test.each(["application/octet-stream", "binary/octet-stream", "application/x-pdf"])(
+		"a PDF served as %s is still saved as a PDF",
+		async (type) => {
+			const base = serve(() => new Response("%PDF-1.7\nnot really a document", { headers: { "content-type": type } }));
+			const out = (await exec(fetchTool(depsWith(undefined)), { url: `${base}/paper` })) as { pdf?: { path: string } };
+			expect(out.pdf?.path.endsWith(".pdf")).toBe(true);
+		},
+	);
+
 	test("HTML extracts to readable text with title header", async () => {
 		const base = serve(
 			() => new Response(ARTICLE_HTML, { headers: { "content-type": "text/html; charset=utf-8" } }),

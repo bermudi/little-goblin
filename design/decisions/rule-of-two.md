@@ -438,9 +438,10 @@ the conversation and time that wrote it.
   trusted. `memory_search` marks the chat unless every returned document
   has a trusted record. `memory_reflect` always marks it: its synthesis
   can draw on facts, mental models and directives it does not return, so
-  its full sources are unknown. `history_search` marks it unless every row it returns (each hit,
-  each context row and each recovered tool result) lies in an unmarked
-  range.
+  its full sources are unknown. `history_search` marks it unless every row
+  it returns (each hit, each context row and each recovered tool result)
+  lies in an unmarked range. A search that finds nothing, an outage and a
+  refusal in Goblin's own words bring in nothing and mark nothing.
 - **Prompt inputs count too.** At admission, every input
   [`buildSystemPrompt`](../../src/agent/prompt.ts) loads is looked up:
   `SOUL.md`, `AGENTS.md`, `USER.md`, the skills catalog section, and for

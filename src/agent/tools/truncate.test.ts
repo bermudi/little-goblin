@@ -5,6 +5,13 @@ import { join } from "node:path";
 import { spillFile, truncatedFooter, truncateTail, trySpill, windowText } from "./truncate.ts";
 
 describe("windowText", () => {
+	test("neither cut leaves half of a character pair", () => {
+		const text = `${"x".repeat(299)}\u{1F600}${"x".repeat(500)}\u{1F600}${"y".repeat(99)}`;
+		const { window, truncated } = windowText(text, 400);
+		expect(truncated).toBe(true);
+		expect(window.isWellFormed()).toBe(true);
+	});
+
 	test("under budget passes through untruncated", () => {
 		expect(windowText("short", 100)).toEqual({ window: "short", truncated: false });
 	});

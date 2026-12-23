@@ -15,6 +15,7 @@ import { truncatedFooter, windowText } from "./truncate.ts";
 import {
 	abortedError,
 	clampChars,
+	decodeText,
 	fetchOk,
 	fenceUntrusted,
 	looksBinary,
@@ -23,6 +24,7 @@ import {
 	readJson,
 	resMeta,
 	str,
+	TEXTUAL,
 	VENDOR_ERROR_LOGGED,
 	type HttpMeta,
 	type WebControl,
@@ -90,6 +92,7 @@ interface Extracted {
 	title: string;
 	text: string;
 	pdf?: PdfRef;
+	verbatim?: boolean;
 	meta: HttpMeta;
 }
 
@@ -221,8 +224,6 @@ function logRefusal(provider: string, url: string, words: unknown): void {
 
 // ---------- local ----------
 
-const TEXTUAL = /^(text\/|application\/(json|xml|x-yaml|yaml|javascript|toml))/;
-
 async function localExtract(
 	url: string,
 	caps: { hasBash?: boolean; hasSendFile?: boolean } = {},
@@ -267,7 +268,7 @@ async function localExtract(
 		};
 	}
 	const meta = resMeta(res, body.bytes.byteLength);
-	const text = new TextDecoder("utf-8", { fatal: false }).decode(body.bytes);
+	const text = decodeText(body.bytes, res.headers.get("content-type") ?? "");
 	// A negotiated text/markdown body (#125) rides the TEXTUAL branch
 	// below as-is — no readability pass, frontmatter and all.
 	const looksHtml =
@@ -277,11 +278,12 @@ async function localExtract(
 	if (looksHtml) {
 		return { ...extractReadable(url, text), meta };
 	}
+	const pdf = contentType === "application/pdf" || text.startsWith("%PDF-");
 	const untypedBinary = contentType === "" && looksBinary(body.bytes, text);
-	if (TEXTUAL.test(contentType) || (contentType === "" && !untypedBinary)) {
-		return { title: "", text, meta };
+	if (!pdf && (TEXTUAL.test(contentType) || (contentType === "" && !untypedBinary))) {
+		return { title: "", text, verbatim: true, meta };
 	}
-	if (contentType === "application/pdf") {
+	if (pdf) {
 		const file = pdfCachePath(url, body.bytes);
 		mkdirSync(paths.webcache(), { recursive: true });
 		durableWriteBytes(file, body.bytes);
@@ -464,6 +466,7 @@ export async function runFetchChain(
 function thinChars(extracted: Extracted | Rejected): number | null {
 	if ("error" in extracted || extracted.pdf) return null;
 	const chars = extracted.text.trim().length;
+	if (extracted.verbatim === true && chars > 0) return null;
 	return chars < MIN_EXTRACT ? chars : null;
 }
 

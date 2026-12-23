@@ -691,6 +691,33 @@ describe("history_search tool", () => {
 		store.close();
 	});
 
+	test("tool result pages never split a character pair and lose nothing", async () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const c = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+		const payload = `${"a".repeat(7999)}\u{1F600}${"b".repeat(100)}`;
+		store.append(c.id, [
+			{
+				id: "a1",
+				role: "assistant",
+				parts: [
+					{ type: "tool-bash", toolCallId: "call-1", state: "output-available", input: {}, output: payload },
+				],
+			} as unknown as Message,
+		]);
+		const tool = historySearchTool(deps(store, false, c.id));
+		const read = async (offset: number) =>
+			(await exec(tool, { action: "context", conversation: c.id, seq: 1, toolCallId: "call-1", offset })) as string;
+		const first = await read(0);
+		expect(first.isWellFormed()).toBe(true);
+		expect(first).toContain("continue with offset 7999]");
+		for (const offset of [7999, 8000]) {
+			const next = await read(offset);
+			expect(next.isWellFormed()).toBe(true);
+			expect(next).toContain(`\u{1F600}${"b".repeat(100)}`);
+		}
+		store.close();
+	});
+
 	test("a toolCallId that has no tool result at seq N errors plainly", async () => {
 		const store = openStore(tmpDb("goblin-test-"));
 		const c = store.resolve({ kind: "dm", chatId: 1 }, "/w");
@@ -706,7 +733,75 @@ describe("history_search tool", () => {
 	});
 });
 
+describe("history refusals", () => {
+	test("an error in Goblin's own words does not mark the chat", async () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const c = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+		store.append(c.id, [msg("just text")]);
+		for (const [excluded, input] of [
+			[true, { action: "search", query: "text" }],
+			[false, { action: "context", conversation: "app/gone", seq: 1 }],
+			[false, { action: "context", conversation: c.id, seq: 1, toolCallId: "nope" }],
+			[false, { action: "days", from: "2026-12-02", to: "2026-12-01" }],
+			[false, { action: "search" }],
+		] as const) {
+			const reads: unknown[] = [];
+			const tool = historySearchTool(deps(store, excluded, c.id));
+			const out = await (tool as unknown as { execute: (i: unknown, o: unknown) => Promise<unknown> }).execute(input, {
+				toolCallId: "h",
+				noteRead: (source: unknown) => reads.push(source),
+			});
+			expect(out).toHaveProperty("error");
+			expect(reads).toEqual([{ trust: "trusted", origins: [] }]);
+		}
+		store.close();
+	});
+});
+
+describe("history dates", () => {
+	test("search and context name the operator's day, as the days list does", async () => {
+		const saved = process.env.TZ;
+		const effective = Intl.DateTimeFormat().resolvedOptions().timeZone;
+		process.env.TZ = "America/Monterrey";
+		try {
+			const store = openStore(tmpDb("goblin-test-"));
+			const c = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+			store.append(c.id, [msg("the plumber is coming")]);
+			store.db.run("UPDATE events SET created_at = ?", ["2026-11-01T03:30:00.000Z"]);
+			const tool = historySearchTool(deps(store));
+			const found = (await exec(tool, { action: "search", query: "plumber" })) as string;
+			expect(found).toContain("· 2026-10-31 · seq 1");
+			const around = (await exec(tool, { action: "context", conversation: c.id, seq: 1 })) as string;
+			expect(around).toContain("#1 · user · 2026-10-31:");
+			const days = (await exec(tool, { action: "days", from: "2026-10-31" })) as string;
+			expect(days).toContain("Saturday 2026-10-31");
+			store.close();
+		} finally {
+			process.env.TZ = saved ?? effective;
+		}
+	});
+});
+
 describe("excerpt", () => {
+	test.each([
+		["reunion", "La reunión"],
+		["cafe", "un café"],
+		["Reunión", "la REUNION"],
+		["nino", "el niño"],
+	])("a search for %p centres the snippet on %p", (query, phrase) => {
+		const text = `${"filler ".repeat(100)}${phrase} mañana ${"tail ".repeat(100)}`;
+		expect(excerpt(text, query)).toContain(phrase);
+	});
+
+	test("neither end of a snippet leaves half of a character pair", () => {
+		const text = `${"\u{1F600}".repeat(200)} needle ${"\u{1F600}".repeat(400)}`;
+		for (const padded of [text, ` x${text}`]) {
+			expect(excerpt(padded, "needle").isWellFormed()).toBe(true);
+			expect(excerpt(padded, "").isWellFormed()).toBe(true);
+			expect(excerpt(padded, "needle", 359).isWellFormed()).toBe(true);
+		}
+	});
+
 	test("short text passes through verbatim", () => {
 		expect(excerpt("hello world", "world")).toBe("hello world");
 	});

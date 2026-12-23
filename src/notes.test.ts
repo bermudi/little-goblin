@@ -251,7 +251,54 @@ describe("the write path", () => {
 	});
 });
 
+describe("append to a table", () => {
+	test("a new row joins the table it follows", () => {
+		const { notes } = setup();
+		const table = "| day | km |\n| --- | --- |\n| Mon | 4 |";
+		const n = notes.create({ title: "runs", body: `${table}\n` });
+		expect(notes.append(n.id, "| Tue | 5 |", "agent").body).toBe(`${table}\n| Tue | 5 |`);
+		expect(notes.append(n.id, "That is all.", "agent").body).toBe(`${table}\n| Tue | 5 |\n\nThat is all.`);
+		const crlf = notes.create({ title: "crlf", body: "| a |\r\n| - |\r\n" });
+		expect(notes.append(crlf.id, "| 1 |", "agent").body).toBe("| a |\r\n| - |\r\n| 1 |");
+		const fresh = notes.create({ title: "intro", body: "The runs:" });
+		expect(notes.append(fresh.id, "| a |\n| - |", "agent").body).toBe("The runs:\n\n| a |\n| - |");
+	});
+});
+
+describe("titles", () => {
+	test("a rename to blanks refuses, as a blank new note does", () => {
+		const { notes } = setup();
+		const n = notes.create({ title: "Shopping", body: "milk" });
+		expect(() => notes.write(n.id, { title: "   " }, "agent")).toThrow("note title is empty");
+		expect(notes.get(n.id)).toEqual(n);
+		expect(notes.write(n.id, { title: "  Groceries \n" }, "agent").title).toBe("Groceries");
+	});
+});
+
 describe("replaceRanges", () => {
+	test("a note with Windows line breaks takes an edit written with plain ones", () => {
+		const { notes } = setup();
+		const n = notes.create({ title: "crlf", body: "one\r\ntwo\r\nthree\r\n" });
+		expect(notes.replaceRanges(n.id, [{ expected: "two\nthree", text: "2\n3\n4" }]).body).toBe("one\r\n2\r\n3\r\n4\r\n");
+		expect(notes.replaceRanges(n.id, [{ expected: "one\r\n2", text: "1\r\ntwo" }]).body).toBe("1\r\ntwo\r\n3\r\n4\r\n");
+		const mixed = notes.create({ title: "mixed", body: "a\nb\r\nc" });
+		expect(notes.replaceRanges(mixed.id, [{ expected: "a\nb", text: "a\nB" }]).body).toBe("a\nB\r\nc");
+	});
+
+	test("an insertion with nothing to guard it refuses, so a changed note is not split apart", () => {
+		const { notes } = setup();
+		const n = notes.create({ title: "moving", body: "hello" });
+		notes.write(n.id, { body: "xxhello" }, "app");
+		for (const edit of [
+			{ start: 5, end: 5, expected: "", text: " inserted" },
+			{ start: 5, expected: "", text: " inserted" },
+			{ start: 7, expected: "", text: " inserted" },
+		]) {
+			expect(() => notes.replaceRanges(n.id, [edit])).toThrow("put the text next to");
+		}
+		expect(notes.get(n.id)?.body).toBe("xxhello");
+		expect(notes.replaceRanges(n.id, [{ start: 0, expected: "", text: "top " }]).body).toBe("top xxhello");
+	});
 	test("multiple edits apply back-to-front", () => {
 		const { notes } = setup();
 		const n = notes.create({ title: "t", body: "alpha beta gamma" });

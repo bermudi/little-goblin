@@ -212,6 +212,18 @@ describe("diagnostic boundary and phases", () => {
 		report = await runHealth(f.options);
 		expect(finding(report, "config.operators").status).toBe("skip");
 	});
+	test("an invalid config reports which field is wrong", async () => {
+		const f = fixture();
+		writeFileSync(
+			join(f.home, "goblin.json5"),
+			JSON.stringify({ ...f.config, telegram: { dmGapMinutes: 0 }, [secret]: true }, null, "\t"),
+		);
+		const found = finding(await runHealth(f.options), "config");
+		expect(found.status).toBe("fail");
+		expect(found.detail).toContain("telegram.dmGapMinutes: too_small (minimum 1)");
+		expect(found.detail).toMatch(/config: unrecognized_keys at line \d+/);
+		expect(JSON.stringify(found)).not.toContain(secret);
+	});
 	test("retired delegation shapes fail the config check naming the fix", async () => {
 		const f = fixture();
 		for (const delegation of [
@@ -224,6 +236,7 @@ describe("diagnostic boundary and phases", () => {
 			);
 			const report = await runHealth(f.options);
 			expect(finding(report, "config").status).toBe("fail");
+			expect(finding(report, "config").detail).toContain("issue #728");
 		}
 	});
 });

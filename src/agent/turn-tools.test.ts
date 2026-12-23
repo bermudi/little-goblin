@@ -860,6 +860,23 @@ describe("agent tool mount", () => {
 		expect(tool && "description" in tool && tool.description).toContain("- general:");
 	});
 
+	test("a bot's agent tool does not reach another chat's child", async () => {
+		const engine = {
+			get: () => ({ parentConversationId: "app/other" }),
+			read: () => ({ child: {}, messages: [] }),
+		} as unknown as AgentChildren;
+		const store = {
+			promptSnapshot: () => null,
+			lastTurnTools: () => null,
+			fixedWorkdir: () => null,
+			bots: { membership: (id: string) => (id === parentConv.id ? { botId: "alpha", mainOrdinal: 1 } : null), get: () => null },
+		} as unknown as ConversationStore;
+		const tool = rigTools(engine, store)(parentConv).agent;
+		if (tool === undefined || !("execute" in tool) || tool.execute === undefined) throw new Error("agent tool not mounted");
+		const result = await tool.execute({ action: "read", id: "app/agent-9" }, {} as never);
+		expect(JSON.stringify(result)).toContain("no agent child app/agent-9");
+	});
+
 	test("a child turn gets only its spawn-time allowlist — never agent itself", () => {
 		const engine = {
 			allowlistFor: (id: string) => (id === "app/agent-1" ? ["read_file", "bash"] : null),

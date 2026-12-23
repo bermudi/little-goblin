@@ -65,6 +65,10 @@ model catalog**.
   notice that wakes the parent through the existing notice path. The
   result arrives fenced: it is the child's claim, which goblin checks
   before it reports.
+- **Reach.** `list` shows this chat's children. `read`, `send` and `stop`
+  take a child id: a bot's chats reach only the children of that bot's own
+  chats, and Little Goblin reaches all
+  ([only Goblin reads every bot](decisions/bots-and-side-chats.md)).
 - **Visibility.** The app's Goblin panel shows the child under its parent
   chat, never in the chat list; the operator can open it and read every step.
   A child is titled from its task's first line at spawn (#961); Goblin-given

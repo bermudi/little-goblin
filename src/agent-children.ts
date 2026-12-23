@@ -7,6 +7,7 @@
 
 import type { Database } from "bun:sqlite";
 import { z } from "zod";
+import { LITTLE_GOBLIN_BOT_ID, type BotStore } from "./bots.ts";
 import type { ThinkingLevel } from "./config-schema.ts";
 import type { Conversation } from "./conversation-read.ts";
 import type { ConversationStore } from "./conversation.ts";
@@ -197,6 +198,26 @@ export interface AgentChildren {
 	/** Boot pass: a `running` row is a child cut by the restart — settle
 	 * it failed and wake the parent; then pump the queue. */
 	recoverAtBoot(): void;
+}
+
+export function scopedAgentChildren(
+	engine: AgentChildren,
+	bots: Pick<BotStore, "membership">,
+	callerId: string,
+): AgentChildren {
+	const reaches = (childId: string): boolean => {
+		const caller = bots.membership(callerId)?.botId ?? LITTLE_GOBLIN_BOT_ID;
+		if (caller === LITTLE_GOBLIN_BOT_ID) return true;
+		const parent = engine.get(childId)?.parentConversationId ?? null;
+		return parent !== null && bots.membership(parent)?.botId === caller;
+	};
+	const unknown = (id: string) => ({ error: `no agent child ${id}` });
+	return {
+		...engine,
+		read: (id) => (reaches(id) ? engine.read(id) : null),
+		send: (id, text) => (reaches(id) ? engine.send(id, text) : unknown(id)),
+		stop: (id) => (reaches(id) ? engine.stop(id) : unknown(id)),
+	};
 }
 
 export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {

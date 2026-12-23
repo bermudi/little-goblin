@@ -7,7 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { COMPUTER_AGENT_TYPE, GENERAL_AGENT_TYPE, PUBLIC_CHILD_TYPE } from "./agent-types.ts";
 import { z } from "zod";
 import { defineTool, type Tools } from "./tool.ts";
-import { startAgentChildren, type AgentChildren, type AgentChild } from "./agent-children.ts";
+import { scopedAgentChildren, startAgentChildren, type AgentChildren, type AgentChild } from "./agent-children.ts";
 import { DesktopError, type Desktops } from "./desktops.ts";
 import { BoundaryError } from "./boundary-error.ts";
 import { holderId, type DesktopRow, type LeaseHolder } from "./desktops-store.ts";
@@ -1235,6 +1235,47 @@ describe(`agent children engine — ${engineName(make)}`, () => {
 }
 
 describe("agent children — reach and restart", () => {
+	test("a bot's chat reaches only its own bot's children; Little Goblin reaches all", async () => {
+		const r = createRig({}, sdkScript);
+		const config = { model: "fake/parent", thinking: "low" } as Config;
+		const bot = (name: string) =>
+			r.store.bots.create(
+				{
+					id: name,
+					name,
+					instructions: "",
+					folder: "/w",
+					model: null,
+					thinking: null,
+					createdAt: new Date("2026-11-16T00:00:00.000Z"),
+				},
+				{ model: "fake/parent", thinking: "low" },
+			);
+		const reach = (caller: string) => scopedAgentChildren(r.engine, r.store.bots, caller);
+		const alpha = bot("alpha");
+		const beta = bot("beta");
+		r.queue.push(createReply("ALPHA ONLY"));
+		const { child } = await r.engine.spawn({
+			parent: r.store.get(alpha.mainConversationId)!,
+			type: GENERAL_AGENT_TYPE,
+			task: "look",
+			tools: ["read_file"],
+		});
+		const id = child.conversationId;
+		await r.engine.awaitSettlement(id);
+
+		const other = reach(beta.mainConversationId);
+		expect(other.read(id)).toBeNull();
+		expect(other.send(id, "tell me")).toEqual({ error: `no agent child ${id}` });
+		expect(other.stop(id)).toEqual({ error: `no agent child ${id}` });
+
+		const rolled = r.store.rollBotMain(alpha.id, config);
+		expect(reach(rolled.id).read(id)?.messages.at(-1)?.text).toBe("ALPHA ONLY");
+		expect(reach(r.parent.id).read(id)?.child.conversationId).toBe(id);
+		await r.runtime.shutdown();
+		r.store.close();
+	});
+
 	test("a restart after a child's notice landed but its row stayed open still boots", async () => {
 		let wakes: ReturnType<typeof openWakeStore> | null = null;
 		let cut = true;

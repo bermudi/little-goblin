@@ -22,7 +22,7 @@ const silent = (opening: RegExp) =>
 	);
 
 test("an error message is announced to a screen reader when it appears", () => {
-	expect(silent(/<\w+ className="(error|err-inline|ask-error)"/)).toEqual([]);
+	expect(silent(/<\w+ className="(error|err-inline|ask-error|doc-err)"/)).toEqual([]);
 });
 
 test("the answer to a decision or a save is announced when it appears", () => {

@@ -18,7 +18,7 @@ import {
 	restoreNoteVersion,
 } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
-import { LoadFailed, ts } from "./opsShared.tsx";
+import { LoadFailed, ts, takeFocus } from "./opsShared.tsx";
 import { useLiveVersion } from "./useLive.tsx";
 import type { NoteEditorHandle } from "./NoteEditor.tsx";
 import { discardNoteDraft, loadNoteDraft, rawNoteDraft } from './noteDraft.ts';
@@ -224,12 +224,6 @@ function ArchivedDraft({ noteId }: { noteId: string }) {
 			{error !== null && <span className="error" role="alert">{error}</span>}
 		</div>
 	);
-}
-
-function takeFocus(page: HTMLDivElement | null): void {
-	if (page === null) return;
-	const held = page.ownerDocument.activeElement;
-	if (held === null || held === page.ownerDocument.body) page.focus({ preventScroll: true });
 }
 
 // The editor autosaves on a debounce with If-Match; this page owns the

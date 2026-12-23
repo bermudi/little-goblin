@@ -19,6 +19,12 @@ export function useReturnTo<T>(open: T | null): [T | null, (from: T | null) => v
 	return [returnTo, setReturnTo];
 }
 
+export function takeFocus(region: HTMLElement | null): void {
+	if (region === null) return;
+	const held = region.ownerDocument.activeElement;
+	if (held === null || held === region.ownerDocument.body) region.focus({ preventScroll: true });
+}
+
 export function ts(iso: string | null, timeZone?: string): string {
 	if (iso === null) return "—";
 	const t = Date.parse(iso);

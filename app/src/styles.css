@@ -7288,7 +7288,8 @@ button.note-card-append:hover {
 .note-pop {
 	position: relative;
 }
-.notepage:focus {
+.notepage:focus,
+.doc-body:focus {
 	outline: none;
 }
 .note-conflict {

@@ -4597,6 +4597,33 @@ describe("ChatView edit and branch", () => {
     });
   };
 
+  test("leaving an edit puts focus back on that message's Edit button", async () => {
+    const original = userMsg("u-focus", "first ask");
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/messages"))
+          return jsonResponse({ messages: [original], ratings: [], rateableMessageIds: [] });
+        if (url.includes("/config")) return jsonResponse(configFallback());
+        if (url.includes("/stream")) return new Response(null, { status: 204 });
+        return jsonResponse({});
+      },
+      { preconnect: () => {} },
+    ) as typeof fetch;
+    await mountChat();
+    await settle(() => dom.container.querySelector('button[aria-label="Edit message"]') !== null);
+    const edit = () => dom.container.querySelector<HTMLButtonElement>('button[aria-label="Edit message"]')!;
+    await act(async () => edit().click());
+    const editor = dom.container.querySelector<HTMLElement>('.message-box[aria-label="Edit message"]')!;
+    await act(async () => {
+      editor.dispatchEvent(
+        new dom.win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }) as unknown as Event,
+      );
+    });
+    expect(dom.container.querySelector(".msg-edit") === null).toBe(true);
+    expect(dom.win.document.activeElement === (edit() as unknown)).toBe(true);
+  });
+
   test("edit moves and removes chips while preserving kept parts, with no note picker", async () => {
     const chatPosts: { editMessageId?: string; message: UIMessage }[] = [];
     const original: UIMessage = {

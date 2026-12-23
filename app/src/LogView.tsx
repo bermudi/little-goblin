@@ -17,7 +17,7 @@ const LEVEL_CHIPS = [
 	{ level: "error", label: "Errors", hint: "Errors only" },
 ] as const;
 const SEARCH_DELAY_MS = 300;
-const COLS = cssVars({ "--dt-cols": "8.5rem 5rem minmax(14rem, 2.5fr) minmax(12rem, 3fr)" });
+const COLS = cssVars({ "--dt-cols": "7rem 4.5rem minmax(10rem, 2.5fr) minmax(8rem, 3fr)" });
 
 const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
 
@@ -297,7 +297,7 @@ export function LogView({ token }: { token: string | null }) {
 					value={qDraft}
 					onChange={(e) => setQDraft(e.target.value)}
 					onKeyDown={(e) => e.key === "Enter" && setQ(typed)}
-					placeholder="Search text — e.g. a conversation id"
+					placeholder="Search text or an id"
 					aria-label="text filter"
 				/>
 				<select

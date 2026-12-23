@@ -1956,8 +1956,8 @@ h6.md-h {
 }
 
 /* The operator's own bubble carries copy/edit, revealed on hover like a
-   reply's actions. Touch has no hover to discover them, so they stay
-   visible there. */
+   reply's actions. Touch has no hover to discover either, and a hidden
+   button still takes the tap, so both stay visible there. */
 .msg.user .msg-actions {
 	justify-content: flex-end;
 	margin-top: 0.15rem;
@@ -1967,7 +1967,7 @@ h6.md-h {
 	opacity: 1;
 }
 @media (hover: none) {
-	.msg.user .msg-actions {
+	.msg .msg-actions {
 		opacity: 1;
 	}
 }
@@ -6421,6 +6421,55 @@ select.ui-input option {
 		position: absolute;
 		inset: -0.6rem -0.4rem;
 	}
+	.title-trigger,
+	.approval-actions button,
+	.ui-choice,
+	.goblin-profile-header nav a,
+	.log-controls :is(button, select, input[type="search"]),
+	.log-fold,
+	.msg-edit-tools button,
+	.msg-edit-actions button,
+	.queue-btn {
+		min-height: 2.25rem;
+	}
+	details.unlanded-note summary {
+		padding-block: 0.6rem;
+	}
+	.note-fmt .note-fmt-btn {
+		width: 2.25rem;
+		height: 2.25rem;
+	}
+	.note-fmt .note-fmt-block,
+	.note-edit-reason {
+		min-height: 2.25rem;
+	}
+	.codeblock-head {
+		height: 2.25rem;
+	}
+	.codeblock-btn {
+		width: 2.25rem;
+		height: 2.25rem;
+	}
+	.goblin-profile-header nav a {
+		display: inline-flex;
+		align-items: center;
+	}
+	details.status-raw summary {
+		padding-block: 0.6rem;
+	}
+	:is(.ask-dismiss, .user-fold-toggle, .status-part-go, .note-list-title, .note-select) {
+		position: relative;
+	}
+	:is(.ask-dismiss, .user-fold-toggle, .status-part-go, .note-list-title)::after {
+		content: "";
+		position: absolute;
+		inset: -0.5rem 0;
+	}
+	.note-select::after {
+		content: "";
+		position: absolute;
+		inset: -0.6rem;
+	}
 	.conv-actions button {
 		min-width: 1.85rem;
 		min-height: 1.85rem;
@@ -7035,7 +7084,7 @@ button.note-card-append:hover {
 	width: 2.75rem;
 }
 .notes-table th:nth-child(3) {
-	width: clamp(6rem, 24%, 12rem);
+	width: 10rem;
 }
 .notes-table th:last-child {
 	width: 6rem;
@@ -7121,6 +7170,9 @@ button.note-card-append:hover {
 @container (max-width: 440px) {
 	.notes-table .note-updated {
 		display: none;
+	}
+	.notes-table th:nth-child(3) {
+		width: 7rem;
 	}
 }
 
@@ -9368,6 +9420,10 @@ button.link:hover {
 	margin: 0;
 	overflow-wrap: anywhere;
 }
+.bot-settings-fields dt {
+	color: var(--app-fg-muted);
+	font-size: 12px;
+}
 .bot-settings [data-slot="tabs-list"] {
 	margin-top: 0;
 }
@@ -9422,6 +9478,9 @@ a.addbtn {
 	.bot-settings-fields {
 		grid-template-columns: minmax(0, 1fr);
 		gap: 0.4rem;
+	}
+	.bot-settings-fields dd {
+		margin-bottom: 0.5rem;
 	}
 }
 .goblin-avatar img {

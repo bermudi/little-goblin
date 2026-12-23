@@ -12,7 +12,7 @@ import type { OperatorDelegationItem } from "../../src/http/operator-wire.ts";
 
 const PAGE = 15;
 
-const PAST_COLS = cssVars({ "--dt-cols": "minmax(10rem, 3fr) 7rem 6.5rem 9rem 9rem" });
+const PAST_COLS = cssVars({ "--dt-cols": "minmax(6rem, 3fr) 5rem 5rem 7.5rem 7.5rem" });
 
 type Status = OperatorDelegationItem["status"];
 

@@ -306,3 +306,89 @@ describe("approval card title", () => {
 		expect(rule).toMatch(/overflow-wrap:\s*anywhere/);
 	});
 });
+
+describe("message actions on touch", () => {
+	const touch = [...css.matchAll(/@media \(hover: none\) \{((?:[^{}]*\{[^{}]*\})*)\s*\}/g)]
+		.map(([, body]) => body ?? "")
+		.join("\n");
+
+	test("a reply's buttons and a prompt's both show, so no tap lands on an unseen one", () => {
+		expect(touch).toMatch(/(?:^|\n)\s*\.msg \.msg-actions \{\s*opacity:\s*1/);
+	});
+});
+
+describe("fixed bot settings", () => {
+	test("a field's name reads differently from its value", () => {
+		expect(css).toMatch(/\n\.bot-settings-fields dt \{\s*color:\s*var\(--app-fg-muted\)/);
+	});
+});
+
+describe("tables fit the narrowest width that still shows columns", () => {
+	const STACKS_AT = 40;
+	const PADDING = 1.7;
+	const tracks = (cols: string) => cols.match(/minmax\([^)]*\)|[\d.]+rem/g) ?? [];
+	const floor = (track: string) => {
+		const min = /^minmax\(\s*([\d.]+)/.exec(track)?.[1] ?? /^([\d.]+)rem$/.exec(track)?.[1];
+		return Number(min);
+	};
+	const sources = [...new Bun.Glob("*.tsx").scanSync({ cwd: import.meta.dir })]
+		.filter((file) => !file.endsWith(".test.tsx"))
+		.flatMap((file) => {
+			const source = readFileSync(join(import.meta.dir, file), "utf8");
+			return [...source.matchAll(/"--dt-cols"\s*:\s*"([^"]+)"/g)].map(([, cols]) => ({ file, cols: cols ?? "" }));
+		});
+	const narrowed = /@container \(40rem < width < 57rem\) \{[^}]*grid-template-columns:\s*([^;]+) 1rem;/.exec(css)?.[1] ?? "";
+
+	test("every table's columns add up to less than the stacking width", () => {
+		expect(sources.length).toBeGreaterThan(8);
+		const tooWide = sources.flatMap(({ file, cols }) => {
+			const columns = tracks(file === "ProgramsView.tsx" ? narrowed : cols);
+			const chevron = file === "ArchiveView.tsx" ? 0 : 1;
+			const need = columns.reduce((sum, track) => sum + floor(track), 0) + (columns.length - 1 + chevron) + chevron + PADDING;
+			return need > STACKS_AT ? [`${file}: ${need.toFixed(1)}rem for ${cols}`] : [];
+		});
+		expect(tooWide).toEqual([]);
+	});
+});
+
+describe("tap targets on touch and narrow screens", () => {
+	const block = /@media \(pointer: coarse\), \(max-width: 720px\) \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? "";
+	const sized = (selector: string) =>
+		[...block.matchAll(/\n\t([^\t{}][^{}]*?)\s*\{([^}]*)\}/g)].some(
+			([, list, body]) =>
+				(list ?? "").includes(selector) && /height:\s*2\.25rem|padding-block|inset:\s*-0\.[56]rem/.test(body ?? ""),
+		);
+
+	test("small controls grow to a thumb's size", () => {
+		const small = [
+			".title-trigger",
+			".approval-actions button",
+			".ui-choice",
+			".goblin-profile-header nav a",
+			".log-controls",
+			".log-fold",
+			".status-raw summary",
+			".ask-dismiss",
+			".codeblock-btn",
+			".user-fold-toggle",
+			".status-part-go",
+			".note-list-title",
+			".note-select",
+			".msg-edit-tools button",
+			".msg-edit-actions button",
+			".queue-btn",
+			"details.unlanded-note summary",
+			".note-fmt .note-fmt-btn",
+			".note-fmt .note-fmt-block",
+			".note-edit-reason",
+		];
+		expect(small.filter((selector) => !sized(selector))).toEqual([]);
+	});
+});
+
+describe("notes table columns", () => {
+	test("the owner column has a length the fixed table layout can use", () => {
+		const widths = [...css.matchAll(/\.notes-table th:nth-child\(3\) \{\s*width:\s*([^;]+);/g)].map((m) => m[1]);
+		expect(widths).toEqual(["10rem", "7rem"]);
+	});
+});

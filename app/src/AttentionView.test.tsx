@@ -369,8 +369,45 @@ test("other items keep an Open action", async () => {
 		"/api/app/approvals": noApprovals,
 	});
 	await mount();
-	expect(container.textContent).toContain("1 other item needs a look.");
+	expect(container.textContent).toContain("1 item needs a look.");
 	expect(
 		[...container.querySelectorAll("button")].some((b) => b.textContent === "Open conversation"),
 	).toBe(true);
+});
+
+test("sources that are off are named in plain words", async () => {
+	stubFetch({
+		"/api/app/attention": { items: [], unavailable: ["memory", "delegations"] } satisfies AppAttentionResponse,
+		"/api/app/skills": noSkills,
+		"/api/app/approvals": noApprovals,
+	});
+	await mount();
+	expect(container.textContent).toContain("Turned off, so not checked: memory, delegations.");
+});
+
+test("a card's age counts minutes and uses the singular", async () => {
+	const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+	const ask = (id: number, createdAt: string) => ({
+		id: `ask:${id}`,
+		kind: "ask" as const,
+		title: `Asks: ${id}`,
+		detail: "Waiting for your answer",
+		createdAt,
+		conversationId: "app/chat-01",
+		target: { kind: "conversation" as const, conversationId: "app/chat-01" },
+	});
+	stubFetch({
+		"/api/app/attention": {
+			items: [ask(1, ago(5_000)), ask(2, ago(22 * 60_000 + 5_000)), ask(3, ago(3_600_000 + 5_000))],
+			unavailable: [],
+		} satisfies AppAttentionResponse,
+		"/api/app/skills": noSkills,
+		"/api/app/approvals": noApprovals,
+	});
+	await mount();
+	expect([...container.querySelectorAll(".attn-age")].map((e) => e.textContent)).toEqual([
+		"just now",
+		"22 minutes",
+		"1 hour",
+	]);
 });

@@ -47,8 +47,9 @@ function age(iso: string | null): string | null {
 	if (iso === null) return null;
 	const ms = Date.now() - Date.parse(iso);
 	if (Number.isNaN(ms)) return null;
-	if (ms < 3_600_000) return "just now";
-	if (ms < 86_400_000) return `${Math.floor(ms / 3_600_000)} hours`;
+	if (ms < 60_000) return "just now";
+	if (ms < 3_600_000) return plural(Math.floor(ms / 60_000), "minute");
+	if (ms < 86_400_000) return plural(Math.floor(ms / 3_600_000), "hour");
 	return plural(Math.floor(ms / 86_400_000), "day");
 }
 
@@ -57,8 +58,10 @@ function summaryLine(broken: number, decisions: number, others: number): string 
 	if (broken > 0) parts.push(`${plural(broken, "thing is", "things are")} broken.`);
 	if (decisions > 0)
 		parts.push(`${plural(decisions, "decision")} wait${decisions === 1 ? "s" : ""} for you.`);
-	if (others > 0)
-		parts.push(`${plural(others, "other item")} ${others === 1 ? "needs" : "need"} a look.`);
+	if (others > 0) {
+		const noun = parts.length > 0 ? "other item" : "item";
+		parts.push(`${plural(others, noun)} ${others === 1 ? "needs" : "need"} a look.`);
+	}
 	return parts.length === 0 ? "Nothing needs you." : parts.join(" ");
 }
 
@@ -406,7 +409,7 @@ export function AttentionView({
 
 			{unavailable.length > 0 && (
 				<p className="cap attn-unavailable">
-					Not wired on this service, so not checked: {unavailable.join(", ")}.
+					Turned off, so not checked: {unavailable.join(", ")}.
 				</p>
 			)}
 

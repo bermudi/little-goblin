@@ -91,7 +91,7 @@ export function ArchiveView({
 			)}
 			{loadFailed && <LoadFailed what="the archive" onRetry={onRetry} />}
 			{rows.length === 0 && loaded && (
-				<p className="empty">Nothing archived — archive a chat from the rail to shelve it here.</p>
+				<p className="empty">Nothing archived yet. Archive a chat from the chat list and it shows here.</p>
 			)}
 			{!loaded && !loadFailed && <p className="empty">Loading…</p>}
 			{rows.length > 0 && matching.length === 0 && (

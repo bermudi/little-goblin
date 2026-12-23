@@ -186,6 +186,18 @@ test("Cancel on a reminder the chat already cancelled refreshes the list, so the
 	expect(container.querySelector(".reminders-table")).toBeNull();
 });
 
+test("each Cancel is named after its reminder, and the keyboard is left on the list heading", async () => {
+	const cancelled: number[] = [];
+	fakeServer([item({}), item({ id: 2, text: "Take your pills" })], cancelled);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<ProgramsView token={null} now={NOW} />)));
+	expect(buttons().map((b) => b.getAttribute("aria-label"))).toEqual(["Cancel reminder: Water the plants", "Cancel reminder: Take your pills"]);
+	buttons()[0]?.focus();
+	await act(async () => buttons()[0]?.click());
+	expect(cancelled).toEqual([1]);
+	expect(win.document.activeElement?.textContent).toBe("Reminders (1)");
+});
+
 test("a list that cannot be read says so instead of looking empty", async () => {
 	fakeServer([item({})], [], new Set(), { list: true });
 	root = createRoot(container);

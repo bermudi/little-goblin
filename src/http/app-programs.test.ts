@@ -13,7 +13,7 @@ afterEach(() => {
 	dirs.length = 0;
 });
 
-function wired(opts: { publicUrl?: string } = {}) {
+function wired(opts: { publicUrl?: string; postFails?: boolean } = {}) {
 	const dir = mkdtempSync(join(tmpdir(), "goblin-app-programs-"));
 	dirs.push(dir);
 	const programs = openPrograms(join(dir, "programs.sqlite"));
@@ -22,6 +22,7 @@ function wired(opts: { publicUrl?: string } = {}) {
 		programs,
 		publicUrl: () => opts.publicUrl,
 		requestApproval: async (proposal) => {
+			if (opts.postFails === true) throw new Error("chat is gone");
 			posted.push(proposal.id);
 		},
 	});
@@ -63,6 +64,21 @@ describe("app program operations", () => {
 			const deleted = await call(`/api/app/programs/${program.id}`, { method: "DELETE" });
 			expect(deleted.status).toBe(200);
 			expect(programs.get(program.id)).toBeNull();
+		} finally {
+			http.stop();
+			programs.close();
+		}
+	});
+
+	test("an edit whose card could not be posted tells the person where to approve it", async () => {
+		const { http, call, programs } = wired({ postFails: true });
+		try {
+			const program = seed(programs);
+			const res = await patch(call, program.id, { charter: "send broader reports" });
+			const body = (await res.json()) as { message: string; proposalId: number };
+			expect(body.message).toBe(
+				`proposal #${body.proposalId} is waiting for your approval — its card could not be posted in the chat. Nothing changes until you approve it under Pending approvals.`,
+			);
 		} finally {
 			http.stop();
 			programs.close();

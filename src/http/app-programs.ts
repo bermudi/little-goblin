@@ -92,7 +92,7 @@ function resultResponse(result: ProgramOpResult): Response {
 				status: "proposal",
 				message: result.posted
 					? `proposal #${result.proposal.id} is pending approval`
-					: (result.error ?? `proposal #${result.proposal.id} is pending approval`),
+					: `proposal #${result.proposal.id} is waiting for your approval — its card could not be posted in the chat. Nothing changes until you approve it under Pending approvals.`,
 				proposalId: result.proposal.id,
 			};
 			return Response.json(body, { headers: NO_STORE });

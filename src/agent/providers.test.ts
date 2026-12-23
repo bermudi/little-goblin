@@ -431,6 +431,57 @@ describe("observedModel — correlated call receipts", () => {
 		}
 	});
 
+	test("a call the caller stopped is not logged as an error; a timeout still is", async () => {
+		const db = new Database(":memory:");
+		const obs = openCacheObservation(db);
+		const logPath = join(tmpDir(), "goblin.log");
+		setLogFile(logPath);
+		try {
+			const stopped = new AbortController();
+			const timedOut = new AbortController();
+			const wrap = (controller: AbortController, reason?: unknown) => {
+				const abort = (): never => {
+					controller.abort(reason);
+					throw controller.signal.reason;
+				};
+				return observedModel(
+					{
+						specificationVersion: "v4",
+						provider: "fake",
+						modelId: "fake-1",
+						supportedUrls: {},
+						doGenerate: async () => abort(),
+						doStream: async () => abort(),
+					},
+					{ conversation: "conv-1", observation: obs },
+				) as LanguageModelV4;
+			};
+			await expect(wrap(stopped).doStream({ ...userPrompt("a"), abortSignal: stopped.signal })).rejects.toThrow();
+			const again = new AbortController();
+			await expect(wrap(again).doGenerate({ ...userPrompt("b"), abortSignal: again.signal })).rejects.toThrow();
+			await expect(
+				wrap(timedOut, new DOMException("too slow", "TimeoutError")).doStream({ ...userPrompt("c"), abortSignal: timedOut.signal }),
+			).rejects.toThrow("too slow");
+
+			const midStream = new AbortController();
+			const open = scriptedModel([{ parts: [{ type: "stream-start", warnings: [] }] }]);
+			const wOpen = observedModel(open.model, { conversation: "conv-1", observation: obs }) as LanguageModelV4;
+			const result = await wOpen.doStream({ ...userPrompt("d"), abortSignal: midStream.signal });
+			midStream.abort();
+			await result.stream.cancel();
+
+			const lines = logLines(logPath);
+			expect(lines.filter((l) => l.msg === "model call stopped").map((l) => l.level)).toEqual(["info", "info", "info"]);
+			expect(lines.filter((l) => l.msg === "model call failed")).toHaveLength(1);
+			expect(
+				db.query<{ status: string }, []>("SELECT status FROM model_cache_calls").all().map((r) => r.status),
+			).toEqual(["failed", "failed", "failed", "failed"]);
+		} finally {
+			setLogFile(null);
+			db.close();
+		}
+	});
+
 	test("a failed finish write still rejects with the original error and the failed rollback is logged", async () => {
 		const db = new Database(":memory:");
 		const obs = openCacheObservation(db);

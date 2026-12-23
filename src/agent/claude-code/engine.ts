@@ -54,7 +54,7 @@ import { serializeToolDefs } from '../../window-capture.ts';
 import type { WindowCapture } from '../../window-capture.ts';
 import { isContextOverflow, providerFailureMessage, ProviderError } from '../provider-errors.ts';
 import type { ProviderVerdict } from '../provider-errors.ts';
-import { cacheRouteFor, cacheRouteKey, callHashes, hashCacheSettings } from '../providers.ts';
+import { cacheRouteFor, cacheRouteKey, callHashes, hashCacheSettings, stoppedByCaller } from '../providers.ts';
 import type { CacheRoute } from '../providers.ts';
 import { claudeChildEnv } from "./auth.ts";
 import type { ClaudeStep } from "./mod.ts";
@@ -463,14 +463,16 @@ export async function driveClaude<M extends WireMember>(
 		if (engineState.callId === null) return;
 		engineState.callOpen = false;
 		engineState.obs?.fail();
-		log.error("model call failed", undefined, {
+		const fields = {
 			...baseFields,
 			callId: engineState.callId,
 			stage,
 			...(error === undefined
 				? {}
 				: { errorName: error instanceof Error ? error.name : "provider-error" }),
-		});
+		};
+		if (stoppedByCaller(deps.signal)) log.info("model call stopped", fields);
+		else log.error("model call failed", undefined, fields);
 		engineState.callId = null;
 		engineState.obs = undefined;
 	};

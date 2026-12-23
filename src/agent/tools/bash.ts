@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { existsSync } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve, relative, sep } from "node:path";
@@ -191,6 +192,9 @@ export const bashTool = (
 			} catch (err) {
 				abortSignal?.removeEventListener("abort", forwardAbort);
 				runtime?.close();
+				if (!existsSync(cwd)) {
+					return { error: `the command did not run: the working folder ${cwd} does not exist. No command can run in this chat until it is back; tell the operator.` };
+				}
 				return { error: `spawn failed: ${(err as Error).message}` };
 			}
 			const limitMs = Math.min(timeout_ms ?? DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS);

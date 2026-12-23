@@ -444,6 +444,14 @@ describe("bash", () => {
 		expect(out.output).toContain("600000");
 	});
 
+	test("a working folder that is gone is named, not reported as a missing shell", async () => {
+		const gone = join(home, "gone");
+		const t = bashTool(gone);
+		const out = (await t.execute!({ command: "echo hi" }, opts)) as { error?: string };
+		expect(out.error).toContain(gone);
+		expect(out.error).toContain("does not exist");
+	});
+
 	test("a SIGTERM-ignoring process is escalated to SIGKILL", async () => {
 		const t = bashTool("/tmp");
 		const started = Date.now();

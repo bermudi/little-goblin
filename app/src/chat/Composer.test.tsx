@@ -379,6 +379,46 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		expect(model().title).toBe("prov/mine");
 	});
 
+	test("saving a knob leaves it focusable, so a keyboard user keeps their place", async () => {
+		const base = globalThis.fetch;
+		let release = () => {};
+		const held = new Promise<void>((resolve) => { release = resolve; });
+		let memoryWrites = 0;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+			if (url === "/api/app/conversations/c1/config") {
+				if (init?.method === "PATCH") await held;
+				return jsonResponse({ model: "prov/model", thinking: "off", favorites: [], catalog: [], thinkingLevels: ["off", "high"] });
+			}
+			if (url === "/api/app/conversations/c1/memory") {
+				if (init?.method === "PATCH") {
+					memoryWrites++;
+					await held;
+				}
+				return jsonResponse({ memoryExcluded: init?.method === "PATCH" });
+			}
+			return base(input, init);
+		}) as typeof fetch;
+		root = createRoot(container);
+		await act(async () => {
+			root?.render(<Composer token={null} conversationId="app/c1" draftScope="app/c1" busy={false} onSend={() => true} />);
+		});
+		const memory = () => container.querySelector<HTMLButtonElement>('button[aria-label$="from memory"]')!;
+		const thinking = () => container.querySelector('select[aria-label="Conversation thinking"]') as unknown as HTMLSelectElement;
+		await act(async () => memory().click());
+		expect(memory().disabled).toBe(false);
+		expect(memory().getAttribute("aria-disabled")).toBe("true");
+		await act(async () => memory().click());
+		expect(memoryWrites).toBe(1);
+		await act(async () => {
+			thinking().value = "high";
+			thinking().dispatchEvent(new win.Event("change", { bubbles: true }) as unknown as Event);
+		});
+		expect(thinking().disabled).toBe(false);
+		expect(container.querySelector<HTMLButtonElement>('button[aria-label="Conversation model"]')!.disabled).toBe(false);
+		await act(async () => { release(); await new Promise((resolve) => setTimeout(resolve, 0)); });
+	});
+
 	test("untouched draft model settings do not override the defaults at creation", async () => {
 		await mount({ messages: [[{ type: "text", text: "hello" }]] });
 		await submit();

@@ -334,7 +334,7 @@ export function Composer({
 		};
 	}, [token, conversationId]);
 	const toggleMemory = () => {
-		if (conversationId === undefined || memory === null) return;
+		if (memorySaving || conversationId === undefined || memory === null) return;
 		setMemorySaving(true);
 		setMemoryError(null);
 		void patchConversationMemory(token, conversationId, !memory.memoryExcluded)
@@ -708,7 +708,8 @@ export function Composer({
 								? "Memory is excluded — click to include this conversation"
 								: "Memory is included — click to exclude this conversation"
 						}
-						disabled={busy || memorySaving}
+						disabled={busy}
+						aria-disabled={memorySaving}
 						onClick={toggleMemory}
 					>
 						memory {memory.memoryExcluded ? "off" : "on"}
@@ -750,7 +751,7 @@ export function Composer({
 								title={cfg.model}
 								aria-haspopup="menu"
 								aria-expanded={modelMenuOpen}
-								disabled={busy || configSaving}
+								disabled={busy}
 								onClick={() => setModelMenuOpen((v) => !v)}
 							>
 								{friendly(cfg.model)}
@@ -838,7 +839,7 @@ export function Composer({
 								}
 								value={cfg.thinking}
 								onChange={(e) => setKnob({ thinking: e.target.value })}
-								disabled={busy || configSaving}
+								disabled={busy}
 							>
 								{[...new Set([cfg.thinking, ...cfg.thinkingLevels])].map((l) => (
 									<option key={l} value={l}>

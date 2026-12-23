@@ -19,7 +19,7 @@ import { DiffView } from "./DiffView.tsx";
 import { revealHookUrl } from "./hookReveals.tsx";
 import { ArtifactCard, artifactOf, DocViewerProvider } from "./docview.tsx";
 import { Markdown } from "./markdown.tsx";
-import { describe, LoadFailed } from "./opsShared.tsx";
+import { describe, LoadFailed, ts } from "./opsShared.tsx";
 import { useLive, useLiveStore } from "./useLive.tsx";
 
 export interface ApprovalState {
@@ -592,7 +592,7 @@ export function MailApprovalCard({
 		<div className="op-item-head">
 			<span className="op-item-title">Mail draft #{draft.id}</span>
 			<span className="pill pending">
-				{sending ? "send outcome unresolved" : `expires ${draft.expiresAt}`}
+				{sending ? "send outcome unresolved" : `expires ${ts(draft.expiresAt)}`}
 			</span>
 		</div>
 	);

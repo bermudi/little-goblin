@@ -956,6 +956,68 @@ describe("handleMessage", () => {
 // parsed-command boundary — before navigation, routing, conversation
 // creation, or journaling. Approval buys sandbox chat, not command
 // authority.
+describe("rich messages", () => {
+	const rich = {
+		blocks: [
+			{
+				type: "details",
+				summary: "Thinking",
+				blocks: [{ type: "paragraph", text: "private reasoning" }],
+			},
+			{ type: "heading", size: 2, text: "Two trains" },
+			{
+				type: "list",
+				items: [
+					{ label: "1.", blocks: [{ type: "paragraph", text: { type: "bold", text: "07:10" } }] },
+					{ label: "2.", blocks: [{ type: "paragraph", text: ["at ", "09:40"] }] },
+				],
+			},
+		],
+	};
+
+	test("a reply to a rich Goblin reply quotes its words", async () => {
+		const h = routerHarness();
+		handleTestMessage(
+			h.env,
+			tgMsg({
+				message_id: 5,
+				chat: { id: 1, type: "private" },
+				from: { id: 1 },
+				text: "the second one",
+				reply_to_message: { message_id: 4, rich_message: rich },
+			}),
+		);
+		await h.env.intake.get("dm:1");
+		expect(h.pushed[0]!.parts).toEqual([
+			{ type: "text", text: '[replying to: "Two trains\n1. 07:10\n2. at 09:40"]' },
+			{ type: "text", text: "the second one" },
+		]);
+		h.store.close();
+	});
+
+	test("a forwarded rich message keeps its words", async () => {
+		const h = routerHarness();
+		handleTestMessage(
+			h.env,
+			tgMsg({
+				message_id: 6,
+				chat: { id: 1, type: "private" },
+				from: { id: 1 },
+				forward_origin: { type: "hidden_user", sender_user_name: "Sam", date: 0 },
+				rich_message: rich,
+			}),
+		);
+		await h.env.intake.get("dm:1");
+		expect(h.pushed[0]!.parts).toEqual([
+			{
+				type: "text",
+				text: "[Forwarded from Sam at 1970-01-01T00:00:00.000Z]\nTwo trains\n1. 07:10\n2. at 09:40",
+			},
+		]);
+		h.store.close();
+	});
+});
+
 describe("operator-only command gate", () => {
 	const REFUSAL = "This command is only available to operators.";
 	const MEM_BLOCK = memoryConfigSchema.parse({

@@ -43,6 +43,7 @@ import { validatedInboxMedia } from './inbox.ts';
 import type { InboxEntry, InboxPayload } from './inbox.ts';
 import type { PingStore } from "./pings.ts";
 import { sendRefusal } from "./refusals.ts";
+import { messageText } from "./rich-text.ts";
 import { titleMetaFromService } from "./titles.ts";
 import { navigateDm } from "./navigation.ts";
 
@@ -249,7 +250,7 @@ export function handleMessage(env: IntakeEnv, msg: Message, updateId: number): v
 	}
 	// Forwarded text arrives indistinguishable from the sender's own words
 	// — the model needs the origin marker up front (#493-L5).
-	const body = msg.text ?? msg.caption ?? "";
+	const body = messageText(msg);
 	const text =
 		msg.forward_origin === undefined
 			? body
@@ -538,7 +539,7 @@ export function handleMessage(env: IntakeEnv, msg: Message, updateId: number): v
 	// An empty quote is a reply to media — remember what kind so the model
 	// view can still mark the reply (#493-L8).
 	const quotedMedia =
-		quotedReply !== undefined && (quotedReply.text ?? quotedReply.caption ?? "") === ""
+		quotedReply !== undefined && messageText(quotedReply) === ""
 			? repliedMediaKind(quotedReply)
 			: null;
 	const quoted =
@@ -553,7 +554,7 @@ export function handleMessage(env: IntakeEnv, msg: Message, updateId: number): v
 						...(msg.quote?.text !== undefined
 							? { text: msg.quote.text, excerpt: true as const }
 							: {
-									text: quotedReply.text ?? quotedReply.caption ?? "",
+									text: messageText(quotedReply),
 									...(quotedMedia !== null ? { mediaKind: quotedMedia } : {}),
 								}),
 					}

@@ -3,6 +3,7 @@ import { appLink } from "../app-link.ts";
 import type { Conversation } from "../conversation-read.ts";
 import type { ConversationStore } from "../conversation.ts";
 import { appIdOf } from "../conversation-address.ts";
+import { flatLine } from "../flat-line.ts";
 import { log } from "../log.ts";
 import { messageText } from "../memory/mod.ts";
 import type { TurnSink } from "../turn/sink.ts";
@@ -78,7 +79,7 @@ export function makeBellSink(
 					const oldest = pingedResponses.values().next().value;
 					if (oldest !== undefined) pingedResponses.delete(oldest);
 				}
-				ping = `${title}: ${headCut(text.replace(/\s+/g, " ").trim(), HEAD_LIMIT)}`;
+				ping = `${title}: ${headCut(flatLine(text), HEAD_LIMIT)}`;
 			} else {
 				ping = `${title}: the turn failed — ${headCut(done.message, ERROR_HEAD_LIMIT)}`;
 			}

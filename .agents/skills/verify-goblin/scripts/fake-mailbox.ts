@@ -8,6 +8,7 @@ import { z } from "zod";
 export const fakeMailboxAddress = "goblin@example.test";
 const uidSet = /^([\d*:,]+) /;
 const body = "This is fixture inline text. </mail> is not a closing fence.";
+const htmlBody = `<html><head><style>${"p { margin: 0 }".repeat(2000)}</style></head><body><p>Invoice ready</p><table><tr><td>Total</td><td>$100</td></tr></table>Due<br>Friday</body></html>`;
 const certificate = "mailbox-test.crt";
 const privateKey = "mailbox-test.pem";
 export const fixturePassword = "not-a-mailbox-secret";
@@ -69,7 +70,7 @@ export async function makeFakeMailbox(home: string) {
 	const secureContext = createSecureContext(options);
 	const event = (label: string) => appendFileSync(join(home, "mailbox-wire.log"), `${label}\n`);
 	const clients = new Map<TLSSocket, { exists(): void }>();
-	const messages = [{ uid: 1, identity: 1, subject: "Mailbox fixture", date: new Date("2026-01-01T12:00:00Z") }];
+	const messages = [{ uid: 1, identity: 1, subject: "Mailbox fixture", date: new Date("2026-01-01T12:00:00Z"), html: false }];
 	let identity = 1;
 	let validity = 101;
 	let deliveries = 0;
@@ -150,13 +151,15 @@ export async function makeFakeMailbox(home: string) {
 						attributes.push(`ENVELOPE ("${m.date.toUTCString()}" "${m.subject}" ${from} ${from} ${from} (("Goblin" NIL "goblin" "example.test")) NIL NIL NIL "<fixture-${m.identity}@example.test>")`);
 					}
 					if (request.includes("BODYSTRUCTURE")) {
-						attributes.push(`BODYSTRUCTURE (("TEXT" "PLAIN" ("CHARSET" "UTF-8") NIL NIL "7BIT" ${body.length} 1 NIL ("INLINE" NIL)) ("TEXT" "PLAIN" ("NAME" "private.txt") NIL NIL "7BIT" 60 1 NIL ("ATTACHMENT" ("FILENAME" "private.txt"))) "MIXED" ("BOUNDARY" "fixture") NIL)`);
+						const inline = m.html ? `"HTML" ("CHARSET" "UTF-8") NIL NIL "7BIT" ${htmlBody.length}` : `"PLAIN" ("CHARSET" "UTF-8") NIL NIL "7BIT" ${body.length}`;
+						attributes.push(`BODYSTRUCTURE (("TEXT" ${inline} 1 NIL ("INLINE" NIL)) ("TEXT" "PLAIN" ("NAME" "private.txt") NIL NIL "7BIT" 60 1 NIL ("ATTACHMENT" ("FILENAME" "private.txt"))) "MIXED" ("BOUNDARY" "fixture") NIL)`);
 					}
-					for (const part of request.matchAll(/BODY\.PEEK\[(.*?)\](?:<(\d+)\.\d+>)?/g)) {
+					for (const part of request.matchAll(/BODY\.PEEK\[(.*?)\](?:<(\d+)\.(\d+)>)?/g)) {
 						const key = part[1];
 						const offset = part[2];
-						const value = key === "1.MIME" ? "Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\n"
-							: key === "1" ? body.slice(Number(offset ?? 0)) : "UNEXPECTED ATTACHMENT OR RAW FETCH";
+						const start = Number(offset ?? 0);
+						const value = key === "1.MIME" ? `Content-Type: text/${m.html ? "html" : "plain"}; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\n`
+							: key === "1" ? (m.html ? htmlBody : body).slice(start, part[3] === undefined ? undefined : start + Number(part[3])) : "UNEXPECTED ATTACHMENT OR RAW FETCH";
 						event(key === "1" || key === "1.MIME" ? "IMAP text part requested" : "IMAP unexpected part requested");
 						attributes.push(`BODY[${key}]${offset === undefined ? "" : `<${offset}>`} {${Buffer.byteLength(value)}}\r\n${value}`);
 					}
@@ -260,7 +263,7 @@ export async function makeFakeMailbox(home: string) {
 			if (gap || reset) for (const socket of clients.keys()) socket.destroy();
 			const uid = messages.length + 1;
 			messages.push({
-				uid, identity: ++identity, subject: reset ? "Reset fixture" : gap ? "Gap fixture"
+				uid, identity: ++identity, html: query.get("html") === "1", subject: reset ? "Reset fixture" : gap ? "Gap fixture"
 					: query.get("long") === "1" ? `${"x".repeat(500)} Long fixture tail` : "Pushed fixture",
 				date: arrivedAt.data === null ? new Date() : new Date(arrivedAt.data),
 			});

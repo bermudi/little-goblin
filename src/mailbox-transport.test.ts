@@ -90,6 +90,17 @@ test("an IMAP watch matches the full decoded subject but displays only a bounded
 	})()]);
 }));
 
+test("an HTML-only mail reads as lines of text, past a large style sheet", () => withMailbox(async (fixture, home) => {
+	await fixture.fetch(new Request("http://localhost/fixture-mailbox?html=1", { method: "POST" })).text();
+	await runWithFixtureCa(home, `
+		import { makeImapMailbox } from "./src/mailbox-imap.ts";
+		const inbox = await makeImapMailbox(config, password).open();
+		const message = await inbox.read(2);
+		inbox.close();
+		assert.equal(message.text, "Invoice ready\\nTotal $100\\n\\nDue\\nFriday");
+	`);
+}));
+
 test("switching the same IMAP account to STARTTLS keeps its watch and message refs", () => withMailbox(async (fixture, home) => {
 	const watching = runWithFixtureCa(home, `
 		import { writeFileSync } from "node:fs";

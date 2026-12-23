@@ -495,7 +495,7 @@ describe("transcribeAudio", () => {
 		expect(rejectedCalls).toBe(0);
 	});
 
-	test("an unparseable source fails loud through ffprobe before engine call", async () => {
+	test("a file that is not audio is named as such before any engine call", async () => {
 		if (Bun.which("ffmpeg") === null) return;
 		const f = join(tmpDir("goblin-tr-"), "junk.ogg");
 		writeFileSync(f, "definitely not audio");
@@ -508,7 +508,7 @@ describe("transcribeAudio", () => {
 			},
 		};
 		await expect(transcribeAudio(engine, file(f), { maxBytes: 1 })).rejects.toThrow(
-			"ffprobe is required to bound audio time before upload:",
+			"this file could not be read as audio or video:",
 		);
 		expect(calls).toBe(0);
 	});

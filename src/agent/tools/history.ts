@@ -282,19 +282,21 @@ export const historySearchTool = (deps: HistorySearchDeps) =>
 			"Context on this conversation's own id always works, including reading back history folded by compaction (the compaction marker names the id and seq).",
 		input: historyInputSchema,
 		execute: async (raw, options) => {
+			const refuse = (error: string): { error: string } => {
+				options?.noteRead?.({ trust: "trusted", origins: [] });
+				return { error };
+			};
 			const parsed = actionSchema.safeParse(raw);
 			if (!parsed.success) {
 				const issue = parsed.error.issues[0];
 				const where =
 					issue !== undefined && issue.path.length > 0 ? `${issue.path.join(".")}: ` : "";
-				return {
-					error: `invalid arguments — ${where}${issue?.message ?? "does not match any action"}`,
-				};
+				return refuse(`invalid arguments — ${where}${issue?.message ?? "does not match any action"}`);
 			}
 			const input = parsed.data;
 			const own = input.action === "context" && input.conversation === deps.conversationId;
 			if (deps.isExcluded() && !own) {
-				return { error: "memory is excluded in this conversation" };
+				return refuse("memory is excluded in this conversation");
 			}
 			const botId = deps.botIdFor(deps.conversationId);
 			const noteHits = (hits: readonly HistoryHit[]) => {
@@ -341,7 +343,7 @@ export const historySearchTool = (deps: HistorySearchDeps) =>
 				}
 				case "days": {
 					const to = input.to ?? input.from;
-					if (to < input.from) return { error: `to: ${to} is before from: ${input.from}` };
+					if (to < input.from) return refuse(`to: ${to} is before from: ${input.from}`);
 					const said = deps.store.saidBetween(dayStart(input.from), dayStart(to, 1), {
 						viewedBy: deps.conversationId,
 						...(botId === null ? {} : { botId }),
@@ -374,12 +376,12 @@ export const historySearchTool = (deps: HistorySearchDeps) =>
 				}
 				case "context": {
 					if (botId !== null && !own && deps.botIdFor(input.conversation) !== botId) {
-						return { error: "Only this bot's conversations are in scope." };
+						return refuse("Only this bot's conversations are in scope.");
 					}
 					const conv = deps.store.get(input.conversation);
-					if (!conv) return { error: `no conversation "${input.conversation}"` };
+					if (!conv) return refuse(`no conversation "${input.conversation}"`);
 					if (conv.memoryExcluded && !own) {
-						return { error: "that conversation is excluded from memory" };
+						return refuse("that conversation is excluded from memory");
 					}
 					if (input.toolCallId !== undefined) {
 						const hit = deps.store
@@ -399,9 +401,7 @@ export const historySearchTool = (deps: HistorySearchDeps) =>
 						});
 						const output = (part as { output?: unknown } | undefined)?.output;
 						if (part === undefined || output === undefined) {
-							return {
-								error: `no tool result for that call at seq ${input.seq}`,
-							};
+							return refuse(`no tool result for that call at seq ${input.seq}`);
 						}
 						const trusted = deps.historyTrusted?.(conv.id, input.seq) === true;
 						options?.noteRead?.({ trust: trusted ? "trusted" : "untrusted", origins: trusted ? [] : ["history"] });

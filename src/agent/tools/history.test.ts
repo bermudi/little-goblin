@@ -733,6 +733,31 @@ describe("history_search tool", () => {
 	});
 });
 
+describe("history refusals", () => {
+	test("an error in Goblin's own words does not mark the chat", async () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const c = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+		store.append(c.id, [msg("just text")]);
+		for (const [excluded, input] of [
+			[true, { action: "search", query: "text" }],
+			[false, { action: "context", conversation: "app/gone", seq: 1 }],
+			[false, { action: "context", conversation: c.id, seq: 1, toolCallId: "nope" }],
+			[false, { action: "days", from: "2026-12-02", to: "2026-12-01" }],
+			[false, { action: "search" }],
+		] as const) {
+			const reads: unknown[] = [];
+			const tool = historySearchTool(deps(store, excluded, c.id));
+			const out = await (tool as unknown as { execute: (i: unknown, o: unknown) => Promise<unknown> }).execute(input, {
+				toolCallId: "h",
+				noteRead: (source: unknown) => reads.push(source),
+			});
+			expect(out).toHaveProperty("error");
+			expect(reads).toEqual([{ trust: "trusted", origins: [] }]);
+		}
+		store.close();
+	});
+});
+
 describe("history dates", () => {
 	test("search and context name the operator's day, as the days list does", async () => {
 		const saved = process.env.TZ;

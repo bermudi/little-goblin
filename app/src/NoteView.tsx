@@ -221,7 +221,7 @@ function ArchivedDraft({ noteId }: { noteId: string }) {
 				</button>
 			</span>
 			{open && draft !== "unreadable" && <pre className="note-readonly">{draft.body}</pre>}
-			{error !== null && <span className="error">{error}</span>}
+			{error !== null && <span className="error" role="alert">{error}</span>}
 		</div>
 	);
 }
@@ -494,7 +494,7 @@ export function NoteView({
 	}, [versionsOpen]);
 
 	if (loadError !== null) {
-		if (loadError.gone) return <div className="error">That note doesn't exist.</div>;
+		if (loadError.gone) return <div className="error" role="alert">That note doesn't exist.</div>;
 		return <LoadFailed what="the note" reason={loadError.reason} onRetry={() => {
 			setLoadError(null);
 			setLoadAttempt((n) => n + 1);

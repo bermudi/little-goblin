@@ -171,7 +171,7 @@ export function MemoryDocDetail({
 				>
 					{forgetting ? "Forgetting…" : "Forget this exchange"}
 				</button>
-				{detailErr !== null && <p className="error">{detailErr}</p>}
+				{detailErr !== null && <p className="error" role="alert">{detailErr}</p>}
 			</div>
 			<h2 className="ops-h2">Facts ({detail.factsTotal})</h2>
 			<div className="card">

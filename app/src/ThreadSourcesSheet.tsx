@@ -82,7 +82,7 @@ function SkillRow({
 					</button>
 				</span>
 			)}
-			{err !== null && <span className="error">{err}</span>}
+			{err !== null && <span className="error" role="alert">{err}</span>}
 		</div>
 	);
 }
@@ -304,7 +304,7 @@ export function ThreadSourcesSheet({
 								</div>
 							)}
 							<h4 className="ops-h2">Retained exchanges</h4>
-							{sheet.detailErr !== null && <p className="error">{sheet.detailErr}</p>}
+							{sheet.detailErr !== null && <p className="error" role="alert">{sheet.detailErr}</p>}
 							{listErr !== null && <LoadFailed what="the retained exchanges" reason={listErr.reason} onRetry={() => listErr.append ? loadDocs(items.length, true) : loadDocs(0, false)} />}
 							<div className="card">
 								{items.length === 0 && !listLoading && listErr === null && <p className="empty">Nothing retained.</p>}
@@ -348,7 +348,7 @@ export function ThreadSourcesSheet({
 									{forgetting === "everything" ? "Forgetting…" : "Forget everything"}
 								</button>
 							</div>
-							{forgetErr !== null && <p className="error">{forgetErr}</p>}
+							{forgetErr !== null && <p className="error" role="alert">{forgetErr}</p>}
 						</>
 					)}
 				</div>

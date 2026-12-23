@@ -87,14 +87,14 @@ function CancelButton({ item, token, onDone }: { item: AppReminderItem; token: s
 			<button type="button" className="ghost danger" disabled={busy} onClick={() => void cancel()}>
 				{busy ? "Cancelling…" : "Cancel"}
 			</button>
-			{err !== null && <span className="error">{err}</span>}
+			{err !== null && <span className="error" role="alert">{err}</span>}
 		</>
 	);
 }
 
 export function RemindersSection({ token, now }: { token: string | null; now: number }) {
 	const { data, error, refresh } = useLive("reminders");
-	const failed = error === null ? null : <p className="error">{describe(error)}</p>;
+	const failed = error === null ? null : <p className="error" role="alert">{describe(error)}</p>;
 	if (data === null || data.reminders.length === 0) {
 		return failed === null ? null : (
 			<>

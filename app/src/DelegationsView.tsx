@@ -81,7 +81,7 @@ function StopButton({
 			<button type="button" className="ghost danger" disabled={busy} onClick={() => void run()}>
 				{busy ? "Stopping…" : "Stop"}
 			</button>
-			{err !== null && <span className="error">{err}</span>}
+			{err !== null && <span className="error" role="alert">{err}</span>}
 			{confirm.view}
 		</>
 	);

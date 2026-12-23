@@ -674,7 +674,7 @@ export function GoblinPanel(props: GoblinPanelProps) {
 							/>
 						))}
 						{props.notesError ? (
-							<p className="error">Couldn't load notes.</p>
+							<p className="error" role="alert">Couldn't load notes.</p>
 						) : notes.length === 0 && (
 							<p className="empty">No notes yet.</p>
 						)}

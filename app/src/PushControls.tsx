@@ -150,7 +150,7 @@ function AndroidPushControls({
 					{enabled ? "Disable on this device" : "Enable on this device"}
 				</button>
 			)}
-			{actErr !== null && <div className="error">{actErr}</div>}
+			{actErr !== null && <div className="error" role="alert">{actErr}</div>}
 		</div>
 	);
 }
@@ -242,7 +242,7 @@ function WebPushControls({ token }: { token: string | null }) {
 					{enabled ? "Disable on this device" : "Enable on this device"}
 				</button>
 			)}
-			{actErr !== null && <div className="error">{actErr}</div>}
+			{actErr !== null && <div className="error" role="alert">{actErr}</div>}
 		</div>
 	);
 }

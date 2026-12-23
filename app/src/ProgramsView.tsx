@@ -533,10 +533,10 @@ function ProgramDetail({
 					</div>
 				</div>
 			)}
-			{busy && <p className="cap">Working…</p>}
-			{err !== null && <p className="error">{err}</p>}
+			{busy && <p className="cap" role="status">Working…</p>}
+			{err !== null && <p className="error" role="alert">{err}</p>}
 			{result !== null && (
-				<div className={`approval-result st-${result.status}`}>
+				<div role="status" className={`approval-result st-${result.status}`}>
 					{result.message}
 				</div>
 			)}

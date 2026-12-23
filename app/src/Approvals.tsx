@@ -405,7 +405,7 @@ export function ProgramApprovalCard({
 	const Program = page ? CandidateBody : ProgramCandidateView;
 	const evidence =
 		candidate === null ? (
-			<p className="error">The target program is gone; approval will refuse.</p>
+			<p className="error" role="alert">The target program is gone; approval will refuse.</p>
 		) : (
 			<>
 				{proposal.changes !== null && (
@@ -698,9 +698,9 @@ function DecisionResult({
 	return (
 		<>
 			{decision.busy && <p className="cap" role="status">Working…</p>}
-			{decision.err !== null && <p className="error">{decision.err}</p>}
+			{decision.err !== null && <p className="error" role="alert">{decision.err}</p>}
 			{decision.result !== null && decision.result.status !== "form" && (
-				<div className={`approval-result st-${decision.result.status}`}>
+				<div role="status" className={`approval-result st-${decision.result.status}`}>
 					{decision.result.message}
 				</div>
 			)}

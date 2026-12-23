@@ -907,7 +907,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		return (
 			<div className="gate">
 				<h1>goblin</h1>
-				<p className="error">The stored token stopped working.</p>
+				<p className="error" role="alert">The stored token stopped working.</p>
 				<button type="button" onClick={onDeadToken}>
 					Paste a new token
 				</button>

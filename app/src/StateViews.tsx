@@ -132,7 +132,7 @@ function AttachmentDetail({ file, token }: { file: OperatorAttachmentItem; token
 			{busy && <p className="empty">Loading…</p>}
 			{err !== null && (
 				<>
-					<p className="error">{err}</p>
+					<p className="error" role="alert">{err}</p>
 					<button type="button" className="pill" onClick={open}>
 						Retry
 					</button>

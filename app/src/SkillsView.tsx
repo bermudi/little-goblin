@@ -117,7 +117,7 @@ function FileSource({
 	const shown = file === "SKILL.md" && content !== null ? content.replace(FRONTMATTER, "") : content;
 	return (
 		<>
-			{err !== null && <p className="error">{err}</p>}
+			{err !== null && <p className="error" role="alert">{err}</p>}
 			{shown !== null && (
 				<div className="codeblock skill-source" data-file={file ?? undefined}>
 					<pre>{shown}</pre>
@@ -222,7 +222,7 @@ export function ProposalCard({
 					<div className="op-item-head">
 						<span className="op-item-title">{proposal.name}</span>
 					</div>
-					<p className="error">{proposal.unreadable}</p>
+					<p className="error" role="alert">{proposal.unreadable}</p>
 					{children}
 					<div className="approval-actions skill-decide">
 						<button type="button" disabled={deciding} onClick={() => decide("discard")}>
@@ -230,7 +230,7 @@ export function ProposalCard({
 						</button>
 						{deciding && <span className="cap" role="status">Working…</span>}
 					</div>
-					{err !== null && <p className="error">{err}</p>}
+					{err !== null && <p className="error" role="alert">{err}</p>}
 				</>
 			) : (
 				<>
@@ -255,7 +255,7 @@ export function ProposalCard({
 						</button>
 						{deciding && <span className="cap" role="status">Working…</span>}
 					</div>
-					{err !== null && <p className="error">{err}</p>}
+					{err !== null && <p className="error" role="alert">{err}</p>}
 				</>
 			)}
 		</div>

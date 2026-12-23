@@ -65,7 +65,9 @@ apply next turn without interrupting the current answer.
   window **500ms** (ruling 2026-09-25; measured on a live 7-chunk paste:
   worst inter-chunk gap 167ms ≈ one public-API long-poll RTT ~185ms — 3×
   the observed worst); 200–300ms is safe only LAN-side (self-hosted
-  bot-api). The first update that fills a lane's buffer (empty →
+  bot-api). The window does not close while another message of the same
+  lane is still being downloaded or transcribed, so an album is one turn;
+  the 10s max wait still applies. The first update that fills a lane's buffer (empty →
   non-empty) pings `sendChatAction typing` once at intake — the buffer's
   empty→non-empty edge, so a held burst still shows liveness while it
   coalesces (2026-11-13); the delivery sink's interval owns liveness from

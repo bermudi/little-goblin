@@ -597,6 +597,7 @@ export function handleMessageDurably(env: IntakeEnv, msg: Message, updateId: num
 function enqueuePersisted(env: IntakeEnv, { updateId, payload }: InboxEntry): Promise<void> {
 	const { conversationId: convId, text, media, mediaError, messageId, quoted } = payload;
 	const { deps } = env;
+	const release = env.buffer.hold(convId);
 	return enqueueIntake(env.intake, convId, async () => {
 		const parts: GoblinMessage["parts"] = [];
 		if (quoted !== undefined) {
@@ -686,7 +687,7 @@ function enqueuePersisted(env: IntakeEnv, { updateId, payload }: InboxEntry): Pr
 			hasText,
 		});
 		if (first) pingTypingOnce(env.api, payload.chatId, payload.threadId ?? null);
-	});
+	}).finally(release);
 }
 
 function amendBufferedText(item: BufferedItem, text: string): void {

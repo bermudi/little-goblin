@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { Api } from "grammy";
 import { type Config, memoryConfigSchema } from "../config-schema.ts";
 import { HindsightClient } from "../memory/hindsight.ts";
-import { tmpDb, useHome } from "../testkit.ts";
+import { tmpDb, useHome, waitUntil } from "../testkit.ts";
 import { COMMANDS, type CommandMemoryDeps, DM_COMMANDS } from "./commands.ts";
 import { guestRefusalText, openGuestStore } from "./guest.ts";
 import { accessGate } from "./access-gate.ts";
@@ -413,6 +413,7 @@ function routerHarness(config: Config = baseConfig): RouterHarness {
 		sendVoice: () => Promise.resolve({ message_id: 1 }),
 	} as unknown as IntakeEnv["api"];
 	const buffer = {
+		hold: () => () => {},
 		push: (
 			conv: string,
 			item: { parts: GoblinMessage["parts"]; replyTo: number | undefined; updateId: number },
@@ -897,6 +898,7 @@ describe("handleMessage", () => {
 		const h = routerHarness();
 		let bucketIsNew = true;
 		h.env.buffer = {
+			hold: () => () => {},
 			push: () => {
 				const first = bucketIsNew;
 				bucketIsNew = false;
@@ -1900,6 +1902,41 @@ describe("durable intake", () => {
 		await Promise.all([...h.env.intake.values()]);
 		expect(h.pushed.map((item) => item.conv)).toEqual(["dm:2", "dm:1", "dm:1"]);
 		expect(h.pushed[2]!.parts).toEqual([{ type: "text", text: "second" }]);
+		h.store.close();
+	});
+});
+
+describe("slow downloads and coalescing", () => {
+	test("an album whose second file downloads slowly still lands as one batch", async () => {
+		const h = routerHarness();
+		const batches: BufferedItem[][] = [];
+		h.env.buffer = new CoalescingBuffer<BufferedItem>(
+			20,
+			(_key, items) => {
+				batches.push(items);
+			},
+			2_000,
+		);
+		let downloads = 0;
+		h.env.api.getFile = (async () => {
+			downloads++;
+			if (downloads > 1) await Bun.sleep(120);
+			throw new Error("file api down");
+		}) as IntakeEnv["api"]["getFile"];
+		const photo = (messageId: number) =>
+			tgMsg({
+				message_id: messageId,
+				media_group_id: "album",
+				chat: { id: 1, type: "private" },
+				from: { id: 1 },
+				photo: [{ file_id: `f${messageId}`, file_unique_id: `u${messageId}`, width: 1, height: 1 }],
+			});
+		handleTestMessage(h.env, photo(61));
+		handleTestMessage(h.env, photo(62));
+		await waitUntil(() => batches.length > 0);
+		await h.env.intake.get("dm:1");
+		await Bun.sleep(80);
+		expect(batches.map((items) => items.length)).toEqual([2]);
 		h.store.close();
 	});
 });

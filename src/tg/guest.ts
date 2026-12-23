@@ -18,6 +18,7 @@ import { withTimeout } from "./deadline.ts";
 import { isMessageGoneError, isNotModifiedError } from "./delivery-errors.ts";
 import { makeDeliverySink } from "./delivery.ts";
 import { sendRefusal } from "./refusals.ts";
+import { messageText } from "./rich-text.ts";
 import { isObject } from "../narrow.ts";
 
 export interface GuestStore {
@@ -99,9 +100,9 @@ export function mentionsBot(msg: Message, botUsername: string, botUserId: number
 }
 
 function summonParts(msg: Message): { type: "text"; text: string }[] {
-	const text = (msg.text ?? msg.caption ?? "").replace(/^@\S+\s*/, "").trim();
+	const text = messageText(msg).replace(/^@\S+\s*/, "").trim();
 	const quoted = msg.reply_to_message;
-	const quotedText = quoted === undefined ? "" : (quoted.text ?? quoted.caption ?? "");
+	const quotedText = quoted === undefined ? "" : messageText(quoted);
 	const parts: { type: "text"; text: string }[] = [];
 	if (quotedText !== "") {
 		const foreign =

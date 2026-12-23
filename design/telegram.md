@@ -65,7 +65,9 @@ apply next turn without interrupting the current answer.
   window **500ms** (ruling 2026-09-25; measured on a live 7-chunk paste:
   worst inter-chunk gap 167ms ≈ one public-API long-poll RTT ~185ms — 3×
   the observed worst); 200–300ms is safe only LAN-side (self-hosted
-  bot-api). The first update that fills a lane's buffer (empty →
+  bot-api). The window does not close while another message of the same
+  lane is still being downloaded or transcribed, so an album is one turn;
+  the 10s max wait still applies. The first update that fills a lane's buffer (empty →
   non-empty) pings `sendChatAction typing` once at intake — the buffer's
   empty→non-empty edge, so a held burst still shows liveness while it
   coalesces (2026-11-13); the delivery sink's interval owns liveness from
@@ -115,7 +117,7 @@ apply next turn without interrupting the current answer.
   `as_file` forces documents (sendPhoto re-encodes; documents byte-exact;
   GIFs documented — sendPhoto strips animation). Capped at the local
   bot-api's 2GB upload ceiling.
-- **Voice mode**: `/voice` toggles per conversation — a flag write that
+- **Voice mode**: `/voice` toggles per conversation (`/voice on|off` sets it) — a flag write that
   applies to the next reply, never a fence (ruling 2026-11-20, #820). A
   reply already streaming keeps the medium it started in, so a turn never
   switches medium mid-flight. The record keeps the text, so
@@ -242,7 +244,7 @@ archived input can't roll the pin. A persistence failure stops
 acknowledgement, not silent loss; a command addressed to another bot routes
 nothing. Slash-shaped text that matches no known command is never admitted
 as chat text: in private, or when addressed `/cmd@<thisbot>` in a group,
-it earns `Unknown command /x. Try /help.` — `/model` instead points to the
+it earns `Unknown command /x. Type / to see the commands.` — `/model` instead points to the
 app (Settings → model, where the picker lives); a bare `/cmd` in a group
 is dropped silently, since it may be another bot's (2026-11-13).
 

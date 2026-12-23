@@ -1,11 +1,13 @@
 import { InputFile } from 'grammy';
 import type { Api } from 'grammy';
+import type { RichMessage } from "grammy/types";
 import type { TtsConfig } from "../config-schema.ts";
 import type { ConversationReads } from "../conversation-read.ts";
 import { speakable } from "../agent/tts.ts";
 import { log } from "../log.ts";
 import { every } from "../timing.ts";
 import { withTimeout } from "./deadline.ts";
+import { messageText } from "./rich-text.ts";
 
 // Callback-data id of the 🔊 button the delivery sink attaches to voice-capable replies.
 export const SPEAK_CALLBACK = "speak_reply";
@@ -17,6 +19,7 @@ export interface SpeakQuery {
 		chat: { id: number };
 		message_thread_id?: number;
 		text?: string;
+		rich_message?: RichMessage;
 	};
 }
 
@@ -71,7 +74,7 @@ async function speak(query: SpeakQuery, deps: SpeakButtonDeps): Promise<void> {
 	inFlight.add(key);
 	try {
 		const full = deps.store.deliveredReplyText(message.chat.id, message.message_id);
-		const tapped = "text" in message ? (message.text ?? "") : "";
+		const tapped = messageText(message);
 		if (full === null) {
 			log.warn("voice button reply lookup miss", {
 				chat: message.chat.id,

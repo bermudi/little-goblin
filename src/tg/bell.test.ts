@@ -79,7 +79,7 @@ describe("makeBellSink", () => {
 		h.store.rollDm(1, "/w");
 		h.store.rollDm(7, "/w");
 		const sink = makeBellSink(h.deps, conv);
-		reply(h.store, conv.id, "deployed   the thing\nand all tests pass");
+		reply(h.store, conv.id, "## **deployed**   the `thing`\nand all [tests](https://a.example) pass");
 		await sink.onDone({ kind: "completed" });
 		expect(h.sent.map((s) => s.chat)).toEqual([1, 7]);
 		expect(h.sent[0]!.text).toBe("the work: deployed the thing and all tests pass");

@@ -146,8 +146,13 @@ export function handleCommand(deps: CommandDeps, conv: Conversation, text: strin
 		}
 
 		case "/voice": {
+			if (arg !== "" && arg !== "on" && arg !== "off") {
+				reply(deps, conv, "usage: /voice on|off");
+				return true;
+			}
+			const enabled = arg === "" ? !conv.voice : arg === "on";
 			const ttsDown = deps.configRef.ttsDown;
-			if ((!deps.configRef.current.tts || ttsDown) && !conv.voice) {
+			if (enabled && (!deps.configRef.current.tts || ttsDown)) {
 				reply(
 					deps,
 					conv,
@@ -157,7 +162,6 @@ export function handleCommand(deps: CommandDeps, conv: Conversation, text: strin
 				);
 				return true;
 			}
-			const enabled = !conv.voice;
 			deps.store.setMeta(conv.id, { voice: enabled });
 			log.info("voice mode changed", { conversation: conv.id, enabled });
 			reply(deps, conv, `voice replies → ${enabled ? "on" : "off"}`);
@@ -183,14 +187,14 @@ export function handleCommand(deps: CommandDeps, conv: Conversation, text: strin
 				reply(
 					deps,
 					conv,
-					`memory → off for this topic (${cancelled} queued cancelled; already-submitted operations still tracked; no new memories sent or recalled)`,
+					`memory → off for this conversation (${cancelled} queued cancelled; already-submitted operations still tracked; no new memories sent or recalled)`,
 				);
 				return true;
 			}
 			if (arg === "on") {
 				deps.store.setMeta(conv.id, { memoryExcluded: false });
 				log.info("memory exclusion cleared", { conversation: conv.id });
-				reply(deps, conv, "memory → on for this topic");
+				reply(deps, conv, "memory → on for this conversation");
 				return true;
 			}
 			if (arg === "retry") {
@@ -259,7 +263,7 @@ export function handleCommand(deps: CommandDeps, conv: Conversation, text: strin
 				lastRecallAt === null
 					? "last recall: never"
 					: `last recall: ${clockHM(lastRecallAt)} (${mem.lastRecallOk() === false ? "failed" : "ok"})`,
-				`this topic: ${conv.memoryExcluded ? "excluded" : "included"}`,
+				`this conversation: ${conv.memoryExcluded ? "excluded" : "included"}`,
 				"forget with /forget <query>",
 			);
 			reply(deps, conv, lines.join("\n"));
@@ -277,7 +281,7 @@ export function handleCommand(deps: CommandDeps, conv: Conversation, text: strin
 				return true;
 			}
 			if (conv.memoryExcluded) {
-				reply(deps, conv, "memory is excluded in this topic — nothing to forget here");
+				reply(deps, conv, "memory is excluded in this conversation — nothing to forget here");
 				return true;
 			}
 			if (arg === "" || arg === "help") {
@@ -412,6 +416,7 @@ export const COMMANDS = [
 	{ command: "memory", description: "memory status, retry or dismiss blocked retention" },
 	{ command: "forget", description: "list or delete memorized sources" },
 	{ command: "skill", description: "invoke a skill by name, or fetch one from a GitHub URL" },
+	{ command: "learn", description: "make a skill from this conversation or a description" },
 	{ command: "curator", description: "skill usage clock: status, run, pin, unpin, restore" },
 	{ command: "stop", description: "fence the running turn" },
 	{ command: "compact", description: "summarize older history to free context" },

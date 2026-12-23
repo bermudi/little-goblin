@@ -43,6 +43,7 @@ import { validatedInboxMedia } from './inbox.ts';
 import type { InboxEntry, InboxPayload } from './inbox.ts';
 import type { PingStore } from "./pings.ts";
 import { sendRefusal } from "./refusals.ts";
+import { messageText } from "./rich-text.ts";
 import { titleMetaFromService } from "./titles.ts";
 import { navigateDm } from "./navigation.ts";
 
@@ -231,6 +232,34 @@ function replyNavigation(env: IntakeEnv, msg: Message, text: string): void {
 		});
 }
 
+function noteUnhandledKind(
+	env: IntakeEnv,
+	msg: Message,
+	addr: ConversationAddress,
+	kind: string,
+): void {
+	log.info("dropped unhandled media kind", {
+		conversation: formatAddress(addr),
+		kind,
+		message: msg.message_id,
+	});
+	void withTimeout(
+		env.api.sendMessage(
+			msg.chat.id,
+			`⚠ I can't read ${kind} yet — describe it in text if it matters.`,
+			{
+				disable_notification: true,
+				...(addr.kind === "topic" ? { message_thread_id: addr.threadId } : {}),
+			},
+		),
+		"sendMessage (unhandled media note)",
+	)
+		.then(() => undefined)
+		.catch((err: unknown) => {
+			log.warn("unhandled media note failed", err, { chat: msg.chat.id });
+		});
+}
+
 export function handleMessage(env: IntakeEnv, msg: Message, updateId: number): void {
 	const { deps } = env;
 	let admitted: string | null;
@@ -249,7 +278,7 @@ export function handleMessage(env: IntakeEnv, msg: Message, updateId: number): v
 	}
 	// Forwarded text arrives indistinguishable from the sender's own words
 	// — the model needs the origin marker up front (#493-L5).
-	const body = msg.text ?? msg.caption ?? "";
+	const body = messageText(msg);
 	const text =
 		msg.forward_origin === undefined
 			? body
@@ -353,7 +382,7 @@ export function handleMessage(env: IntakeEnv, msg: Message, updateId: number): v
 				msg,
 				command.command === "/model"
 					? "The model picker lives in the app — Settings → model."
-					: `Unknown command ${command.command}. Try /help.`,
+					: `Unknown command ${command.command}. Type / to see the commands.`,
 			);
 		}
 		return;
@@ -488,40 +517,25 @@ export function handleMessage(env: IntakeEnv, msg: Message, updateId: number): v
 		if (handled) return;
 	}
 
-	if (text === "" && !media && mediaError === null) {
+	if (body === "" && !media && mediaError === null) {
 		const kind = unhandledMediaKind(msg);
-		if (kind === null) {
+		if (kind === null && text === "") {
 			log.debug("dropped message with no text or media", { conversation: lane });
 			return;
 		}
-		log.info("dropped unhandled media kind", {
-			conversation: lane,
-			kind,
-			message: msg.message_id,
-		});
-		void withTimeout(
-			env.api.sendMessage(
-				msg.chat.id,
-				`⚠ I can't read ${kind} yet — describe it in text if it matters.`,
-				{
-					disable_notification: true,
-					...(addr.kind === "topic" ? { message_thread_id: addr.threadId } : {}),
-				},
-			),
-			"sendMessage (unhandled media note)",
-		)
-			.then(() => undefined)
-			.catch((err: unknown) => {
-				log.warn("unhandled media note failed", err, { chat: msg.chat.id });
-			});
-		return;
+		if (kind !== null) {
+			noteUnhandledKind(env, msg, addr, kind);
+			return;
+		}
 	}
 
 	const replyTo = msg.reply_to_message;
 	const quotedReply =
 		replyTo === undefined ||
 		replyTo.forum_topic_created !== undefined ||
-		(msg.message_thread_id !== undefined && replyTo.message_id === msg.message_thread_id)
+		(msg.message_thread_id !== undefined &&
+			replyTo.message_id === msg.message_thread_id &&
+			(msg.is_topic_message === true || (messageText(replyTo) === "" && repliedMediaKind(replyTo) === null)))
 			? undefined
 			: replyTo;
 	const pingedConv =
@@ -538,7 +552,7 @@ export function handleMessage(env: IntakeEnv, msg: Message, updateId: number): v
 	// An empty quote is a reply to media — remember what kind so the model
 	// view can still mark the reply (#493-L8).
 	const quotedMedia =
-		quotedReply !== undefined && (quotedReply.text ?? quotedReply.caption ?? "") === ""
+		quotedReply !== undefined && messageText(quotedReply) === ""
 			? repliedMediaKind(quotedReply)
 			: null;
 	const quoted =
@@ -553,7 +567,7 @@ export function handleMessage(env: IntakeEnv, msg: Message, updateId: number): v
 						...(msg.quote?.text !== undefined
 							? { text: msg.quote.text, excerpt: true as const }
 							: {
-									text: quotedReply.text ?? quotedReply.caption ?? "",
+									text: messageText(quotedReply),
 									...(quotedMedia !== null ? { mediaKind: quotedMedia } : {}),
 								}),
 					}
@@ -596,6 +610,7 @@ export function handleMessageDurably(env: IntakeEnv, msg: Message, updateId: num
 function enqueuePersisted(env: IntakeEnv, { updateId, payload }: InboxEntry): Promise<void> {
 	const { conversationId: convId, text, media, mediaError, messageId, quoted } = payload;
 	const { deps } = env;
+	const release = env.buffer.hold(convId);
 	return enqueueIntake(env.intake, convId, async () => {
 		const parts: GoblinMessage["parts"] = [];
 		if (quoted !== undefined) {
@@ -685,7 +700,7 @@ function enqueuePersisted(env: IntakeEnv, { updateId, payload }: InboxEntry): Pr
 			hasText,
 		});
 		if (first) pingTypingOnce(env.api, payload.chatId, payload.threadId ?? null);
-	});
+	}).finally(release);
 }
 
 function amendBufferedText(item: BufferedItem, text: string): void {
@@ -727,6 +742,10 @@ function notifyEditMissed(env: IntakeEnv, msg: Message): void {
 }
 
 export function handleEditedMessage(env: IntakeEnv, msg: Message): void {
+	if (msg.location !== undefined) {
+		log.debug("live location update ignored", { chat: msg.chat.id, message: msg.message_id });
+		return;
+	}
 	const hit = env.inbox.pendingByMessage(msg.chat.id, msg.message_id);
 	if (hit === null) {
 		log.info("edited message acked — edits do not re-enter history", {

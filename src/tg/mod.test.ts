@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { Api } from "grammy";
 import { type Config, memoryConfigSchema } from "../config-schema.ts";
 import { HindsightClient } from "../memory/hindsight.ts";
-import { tmpDb, useHome } from "../testkit.ts";
+import { tmpDb, useHome, waitUntil } from "../testkit.ts";
 import { COMMANDS, type CommandMemoryDeps, DM_COMMANDS } from "./commands.ts";
 import { guestRefusalText, openGuestStore } from "./guest.ts";
 import { accessGate } from "./access-gate.ts";
@@ -413,6 +413,7 @@ function routerHarness(config: Config = baseConfig): RouterHarness {
 		sendVoice: () => Promise.resolve({ message_id: 1 }),
 	} as unknown as IntakeEnv["api"];
 	const buffer = {
+		hold: () => () => {},
 		push: (
 			conv: string,
 			item: { parts: GoblinMessage["parts"]; replyTo: number | undefined; updateId: number },
@@ -884,7 +885,7 @@ describe("handleMessage", () => {
 		expect(h.apiCalls).toEqual([
 			{
 				method: "sendMessage",
-				text: "Unknown command /notacommand. Try /help.",
+				text: "Unknown command /notacommand. Type / to see the commands.",
 				chat: 1,
 				opts: { disable_notification: true },
 			},
@@ -897,6 +898,7 @@ describe("handleMessage", () => {
 		const h = routerHarness();
 		let bucketIsNew = true;
 		h.env.buffer = {
+			hold: () => () => {},
 			push: () => {
 				const first = bucketIsNew;
 				bucketIsNew = false;
@@ -956,6 +958,88 @@ describe("handleMessage", () => {
 // parsed-command boundary — before navigation, routing, conversation
 // creation, or journaling. Approval buys sandbox chat, not command
 // authority.
+describe("replies in a plain group", () => {
+	test("a reply to the message that started a comment thread keeps its words", async () => {
+		const h = routerHarness();
+		handleTestMessage(
+			h.env,
+			tgMsg({
+				message_id: 9,
+				chat: { id: -100, type: "supergroup" },
+				from: { id: 1 },
+				message_thread_id: 5,
+				reply_to_message: { message_id: 5, text: "ship it on Friday" },
+				text: "not Friday",
+			}),
+		);
+		await h.env.intake.get("dm:-100");
+		expect(h.env.inbox.pending()[0]?.payload.quoted).toEqual({ messageId: 5, text: "ship it on Friday" });
+		h.store.close();
+	});
+});
+
+describe("rich messages", () => {
+	const rich = {
+		blocks: [
+			{
+				type: "details",
+				summary: "Thinking",
+				blocks: [{ type: "paragraph", text: "private reasoning" }],
+			},
+			{ type: "heading", size: 2, text: "Two trains" },
+			{
+				type: "list",
+				items: [
+					{ label: "1.", blocks: [{ type: "paragraph", text: { type: "bold", text: "07:10" } }] },
+					{ label: "2.", blocks: [{ type: "paragraph", text: ["at ", "09:40"] }] },
+				],
+			},
+		],
+	};
+
+	test("a reply to a rich Goblin reply quotes its words", async () => {
+		const h = routerHarness();
+		handleTestMessage(
+			h.env,
+			tgMsg({
+				message_id: 5,
+				chat: { id: 1, type: "private" },
+				from: { id: 1 },
+				text: "the second one",
+				reply_to_message: { message_id: 4, rich_message: rich },
+			}),
+		);
+		await h.env.intake.get("dm:1");
+		expect(h.pushed[0]!.parts).toEqual([
+			{ type: "text", text: '[replying to: "Two trains\n1. 07:10\n2. at 09:40"]' },
+			{ type: "text", text: "the second one" },
+		]);
+		h.store.close();
+	});
+
+	test("a forwarded rich message keeps its words", async () => {
+		const h = routerHarness();
+		handleTestMessage(
+			h.env,
+			tgMsg({
+				message_id: 6,
+				chat: { id: 1, type: "private" },
+				from: { id: 1 },
+				forward_origin: { type: "hidden_user", sender_user_name: "Sam", date: 0 },
+				rich_message: rich,
+			}),
+		);
+		await h.env.intake.get("dm:1");
+		expect(h.pushed[0]!.parts).toEqual([
+			{
+				type: "text",
+				text: "[Forwarded from Sam at 1970-01-01T00:00:00.000Z]\nTwo trains\n1. 07:10\n2. at 09:40",
+			},
+		]);
+		h.store.close();
+	});
+});
+
 describe("operator-only command gate", () => {
 	const REFUSAL = "This command is only available to operators.";
 	const MEM_BLOCK = memoryConfigSchema.parse({
@@ -1230,6 +1314,30 @@ describe("operator-only command gate", () => {
 			"— previous conversation —",
 		]);
 		expect(h.pushed).toEqual([]);
+		h.store.close();
+	});
+});
+
+describe("/learn", () => {
+	test("an operator's /learn submits a turn instead of an unknown-command reply", async () => {
+		const h = routerHarness();
+		const submitted: string[] = [];
+		h.env.deps.runtime.submitPersisted = (conv) => {
+			submitted.push(conv.id);
+			return true;
+		};
+		handleTestMessage(
+			h.env,
+			tgMsg({
+				message_id: 90,
+				chat: { id: 1, type: "private" },
+				from: { id: 1 },
+				text: "/learn how we file receipts",
+			}),
+		);
+		await Bun.sleep(10);
+		expect(h.apiCalls.map((c) => c.text)).toContain("Learning a skill from what you described…");
+		expect(submitted).toHaveLength(1);
 		h.store.close();
 	});
 });
@@ -1818,6 +1926,83 @@ describe("durable intake", () => {
 	});
 });
 
+describe("message kinds Goblin cannot read", () => {
+	test("a forwarded location or a checklist gets a note, never a bare header turn", async () => {
+		const h = routerHarness();
+		const base = { chat: { id: 1, type: "private" }, from: { id: 1 } };
+		handleTestMessage(
+			h.env,
+			tgMsg({
+				...base,
+				message_id: 40,
+				forward_origin: { type: "hidden_user", sender_user_name: "Sam", date: 0 },
+				location: { latitude: 1, longitude: 2 },
+			}),
+		);
+		handleTestMessage(h.env, tgMsg({ ...base, message_id: 41, checklist: { title: "t", tasks: [] } }));
+		await Bun.sleep(10);
+		expect(h.pushed).toEqual([]);
+		expect(h.apiCalls.map((c) => c.text)).toEqual([
+			"⚠ I can't read a location yet — describe it in text if it matters.",
+			"⚠ I can't read a checklist yet — describe it in text if it matters.",
+		]);
+		h.store.close();
+	});
+});
+
+describe("live location", () => {
+	test("position updates of a shared live location stay silent", () => {
+		const h = routerHarness();
+		handleEditedMessage(
+			h.env,
+			tgMsg({
+				message_id: 30,
+				chat: { id: 1, type: "private" },
+				from: { id: 1 },
+				location: { latitude: 1, longitude: 2, live_period: 900 },
+				edit_date: 10,
+			}),
+		);
+		expect(h.apiCalls).toEqual([]);
+		h.store.close();
+	});
+});
+
+describe("slow downloads and coalescing", () => {
+	test("an album whose second file downloads slowly still lands as one batch", async () => {
+		const h = routerHarness();
+		const batches: BufferedItem[][] = [];
+		h.env.buffer = new CoalescingBuffer<BufferedItem>(
+			20,
+			(_key, items) => {
+				batches.push(items);
+			},
+			2_000,
+		);
+		let downloads = 0;
+		h.env.api.getFile = (async () => {
+			downloads++;
+			if (downloads > 1) await Bun.sleep(120);
+			throw new Error("file api down");
+		}) as IntakeEnv["api"]["getFile"];
+		const photo = (messageId: number) =>
+			tgMsg({
+				message_id: messageId,
+				media_group_id: "album",
+				chat: { id: 1, type: "private" },
+				from: { id: 1 },
+				photo: [{ file_id: `f${messageId}`, file_unique_id: `u${messageId}`, width: 1, height: 1 }],
+			});
+		handleTestMessage(h.env, photo(61));
+		handleTestMessage(h.env, photo(62));
+		await waitUntil(() => batches.length > 0, "the first batch flushed");
+		await h.env.intake.get("dm:1");
+		await Bun.sleep(80);
+		expect(batches.map((items) => items.length)).toEqual([2]);
+		h.store.close();
+	});
+});
+
 describe("handleEditedMessage", () => {
 	function realBuffer(h: RouterHarness): {
 		buffer: CoalescingBuffer<BufferedItem>;
@@ -2149,7 +2334,7 @@ describe("rolling dm", () => {
 		expect(h.apiCalls).toEqual([
 			{
 				method: "sendMessage",
-				text: "Unknown command /frobnicate. Try /help.",
+				text: "Unknown command /frobnicate. Type / to see the commands.",
 				chat: 7,
 				opts: { disable_notification: true },
 			},
@@ -2193,7 +2378,7 @@ describe("rolling dm", () => {
 		expect(h.apiCalls).toEqual([
 			{
 				method: "sendMessage",
-				text: "Unknown command /wat. Try /help.",
+				text: "Unknown command /wat. Type / to see the commands.",
 				chat: -5,
 				opts: { disable_notification: true, message_thread_id: 9 },
 			},

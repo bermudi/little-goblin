@@ -134,10 +134,11 @@ export function mediaFromMessage(msg: {
 		const s = msg.sticker;
 		const staticImage = s.is_animated !== true && s.is_video !== true;
 		const video = s.is_video === true;
+		const extension = video ? "webm" : staticImage ? "webp" : "tgs";
 		return {
 			fileId: s.file_id,
 			fileUniqueId: s.file_unique_id,
-			fileName: `sticker-${s.file_unique_id}.${video ? "webm" : "webp"}`,
+			fileName: `sticker-${s.file_unique_id}.${extension}`,
 			mimeType: video ? "video/webm" : staticImage ? "image/webp" : "application/octet-stream",
 		};
 	}
@@ -191,6 +192,10 @@ export function unhandledMediaKind(msg: {
 	story?: unknown;
 	dice?: unknown;
 	paid_media?: unknown;
+	checklist?: unknown;
+	game?: unknown;
+	invoice?: unknown;
+	giveaway?: unknown;
 }): string | null {
 	if (msg.location !== undefined) return "a location";
 	if (msg.venue !== undefined) return "a venue";
@@ -199,6 +204,10 @@ export function unhandledMediaKind(msg: {
 	if (msg.story !== undefined) return "a story";
 	if (msg.dice !== undefined) return "a dice roll";
 	if (msg.paid_media !== undefined) return "paid media";
+	if (msg.checklist !== undefined) return "a checklist";
+	if (msg.game !== undefined) return "a game";
+	if (msg.invoice !== undefined) return "an invoice";
+	if (msg.giveaway !== undefined) return "a giveaway";
 	return null;
 }
 

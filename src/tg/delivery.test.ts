@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { Api } from "grammy";
 import type { Conversation } from "../conversation-read.ts";
 import { setLogFile, setLogWriter } from "../log.ts";
+import type { TurnDone } from "../turn/sink.ts";
 import { TelegramTimeoutError } from "./deadline.ts";
 import { DeliveryUncertainError, type OutgoingFile } from "../agent/tools/send.ts";
 import { isMessageGoneError, isNotModifiedError } from "./delivery-errors.ts";
@@ -805,6 +806,41 @@ describe("delivery", () => {
 				},
 			},
 		]);
+	});
+
+	test("a turn's error is said once when a second message joined it", async () => {
+		const { api, msgs } = fakeApi({});
+		const head = makeDeliverySink(api, conv, { editIntervalMs: 0 });
+		const joined = makeDeliverySink(api, conv, { editIntervalMs: 0 });
+		const done = { kind: "error", message: "boom" } as const;
+		await head.onDone(done);
+		await joined.onDone(done);
+		expect(msgs).toEqual([expect.stringContaining("⚠ boom")]);
+	});
+
+	test("a model fallback is announced once when a second message joined the turn", async () => {
+		const { api, msgs } = fakeApi({});
+		const head = makeDeliverySink(api, conv, { editIntervalMs: 0 });
+		const joined = makeDeliverySink(api, conv, { editIntervalMs: 0 });
+		head.onTextDelta("the answer");
+		const done: TurnDone = {
+			kind: "completed",
+			fallback: { servedBy: "b/two", misses: [{ ref: "a/one", reason: "quota exhausted" }] },
+		};
+		await head.onDone(done);
+		await joined.onDone(done);
+		expect(msgs).toHaveLength(1);
+		expect(msgs[0]).toContain("the answer");
+	});
+
+	test("a stopped turn still tells each joined message it was not answered", async () => {
+		const { api, msgs } = fakeApi({});
+		const head = makeDeliverySink(api, conv, { editIntervalMs: 0, replyTo: 1 });
+		const joined = makeDeliverySink(api, conv, { editIntervalMs: 0, replyTo: 2 });
+		const done = { kind: "fenced" } as const;
+		await head.onDone(done);
+		await joined.onDone(done);
+		expect(msgs).toHaveLength(2);
 	});
 
 	test("error and fenced turns stamp no rating row", async () => {

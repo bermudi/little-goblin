@@ -89,6 +89,20 @@ describe("summonMessage", () => {
 			text: '[replying to: "my own words"]',
 		});
 	});
+	test("a reply to a rich Goblin reply quotes its words", () => {
+		const m = msg({
+			from: user(9, "Guest"),
+			text: "shorter",
+			reply_to_message: msg({
+				from: user(9, "Guest"),
+				rich_message: { blocks: [{ type: "paragraph", text: "the long answer" }] },
+			}) as never,
+		});
+		expect(summonMessage(m).parts[0]).toEqual({
+			type: "text",
+			text: '[replying to: "the long answer"]',
+		});
+	});
 	test("a quote with no sender identity keeps the plain shape", () => {
 		const m = msg({
 			from: user(9, "Guest"),

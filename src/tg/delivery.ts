@@ -118,6 +118,8 @@ export interface DeliverySinkOptions {
 	draftTtlMs?: number;
 }
 
+const settledTurns = new WeakSet<TurnDone>();
+
 export function makeDeliverySink(
 	api: Api,
 	conv: Conversation,
@@ -705,6 +707,14 @@ export function makeDeliverySink(
 			return voiceDelivery.onVoiceSynthesisStart();
 		},
 		async onDone(done: TurnDone) {
+			const joinedTurn =
+				done.kind !== "fenced" && settledTurns.has(done) && text === "" && toolStatus.length === 0;
+			settledTurns.add(done);
+			if (joinedTurn) {
+				sinkDone = true;
+				typing.cancel();
+				return;
+			}
 			if (done.kind === "fenced") cancelled = true;
 			const notice = forcedNotice(done);
 			if (notice !== null) text += `${STATUS_TAIL_MARK}${notice}`;

@@ -74,7 +74,8 @@ not a native tool. MCP stays out, with its return conditions on record
   are footer-named with the saved file and the `sed -n` command that
   pages it, or a byte-range command when a line is too long to page by
   line (minified JSON) — never a silent
-  empty result.
+  empty result. The saved file is content-addressed, so fetching the
+  same URL again never changes what an earlier footer names.
 - **No SSRF policy — recorded as a ruling.** `bash` already has full
   network access, so pretending `fetch` is a boundary is security theater;
   the boundary is the tool set, same as `bash`. Loopback/LAN fetches are

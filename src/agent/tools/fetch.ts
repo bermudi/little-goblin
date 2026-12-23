@@ -9,9 +9,9 @@ import type { JSONValue } from "../../message.ts";
 import type { AuthStore } from "../../auth.ts";
 import type { Config, FetchConfig } from "../../config-schema.ts";
 import { paths } from "../../home-layout.ts";
-import { durableWriteBytes, durableWriteFile } from "../../durable.ts";
+import { durableWriteBytes } from "../../durable.ts";
 import { log } from "../../log.ts";
-import { truncatedFooter, windowText } from "./truncate.ts";
+import { truncatedFooter, trySpill, windowText } from "./truncate.ts";
 import {
 	abortedError,
 	clampChars,
@@ -349,21 +349,12 @@ export function shapeResult(
 		`${title}${window}`,
 	);
 	if (!truncated) return header + fenced;
-	const file = cachePath(url);
 	const full = `${header}${title}${extracted.text}`;
-	try {
-		mkdirSync(paths.webcache(), { recursive: true });
-		durableWriteFile(file, full);
-	} catch (err) {
-		log.warn("web fetch cache write failed", err, { url, file });
+	const file = trySpill(paths.webcache(), full);
+	if (file === null) {
 		return header + fenced + truncatedFooter(null, extracted.text.length, { pageWithBash, pageWithReadFile });
 	}
 	return header + fenced + truncatedFooter(file, full.length, { text: full, pageWithBash, pageWithReadFile });
-}
-
-function cachePath(url: string): string {
-	const hash = createHash("sha256").update(url).digest("hex").slice(0, 24);
-	return join(paths.webcache(), `${hash}.txt`);
 }
 
 function pdfCachePath(url: string, bytes: Uint8Array): string {

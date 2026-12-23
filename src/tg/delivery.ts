@@ -707,7 +707,8 @@ export function makeDeliverySink(
 			return voiceDelivery.onVoiceSynthesisStart();
 		},
 		async onDone(done: TurnDone) {
-			const joinedTurn = settledTurns.has(done) && text === "" && toolStatus.length === 0;
+			const joinedTurn =
+				done.kind !== "fenced" && settledTurns.has(done) && text === "" && toolStatus.length === 0;
 			settledTurns.add(done);
 			if (joinedTurn) {
 				sinkDone = true;

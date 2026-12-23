@@ -832,6 +832,16 @@ describe("delivery", () => {
 		expect(msgs[0]).toContain("the answer");
 	});
 
+	test("a stopped turn still tells each joined message it was not answered", async () => {
+		const { api, msgs } = fakeApi({});
+		const head = makeDeliverySink(api, conv, { editIntervalMs: 0, replyTo: 1 });
+		const joined = makeDeliverySink(api, conv, { editIntervalMs: 0, replyTo: 2 });
+		const done = { kind: "fenced" } as const;
+		await head.onDone(done);
+		await joined.onDone(done);
+		expect(msgs).toHaveLength(2);
+	});
+
 	test("error and fenced turns stamp no rating row", async () => {
 		const { api, markups } = fakeApi({});
 		const rating = { lastReplyAnchor: () => 7 };

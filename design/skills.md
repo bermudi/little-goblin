@@ -418,7 +418,9 @@ and defers; `useCount === 0` never archives before the stale cutoff —
 absence of evidence is not staleness. Archive is a rename into
 `workspace/skills-archive/<name>` (timestamp suffix on collision,
 flattened by name) — never delete; a symlinked skill dir is operator
-state, refused, never moved. `/curator status|run|pin|unpin|restore` on
+state, refused, never moved. A skill that is not in `skills/` (a waiting
+draft, or one removed) is not archived, and its clock starts again when it
+is installed. A restore also restarts the clock. `/curator status|run|pin|unpin|restore` on
 Telegram; the app skills read carries usage/state and the archived list.
 Pin/restore buttons beyond that stay out until asked for.
 

@@ -127,7 +127,7 @@ export async function handleCuratorCommand(
 			await reply(`not a skill name: ${name}`);
 			return true;
 		}
-		const { restored, reason } = restoreArchivedSkill(paths.skillUsage(), parsed.data);
+		const { restored, reason } = restoreArchivedSkill(paths.skillUsage(), parsed.data, now());
 		log.info("curator restore via /curator", { skill: parsed.data, restored: restored !== null });
 		await reply(restored !== null ? `${restored} restored.` : `restore failed: ${reason}`);
 		return true;

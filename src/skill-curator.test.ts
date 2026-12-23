@@ -206,6 +206,72 @@ describe("curator pass", () => {
 	});
 });
 
+describe("curator and skills that are not installed", () => {
+	const pass = (usagePath: string, sources: SkillSources, now: Date) => {
+		const out = runCuratorPass(readSkillUsage(usagePath), sources.managedNames(), CFG, now);
+		writeSkillUsage(usagePath, out.file);
+		return out;
+	};
+
+	test("a draft that waits past the archive cutoff is not archived, and its clock starts at install", () => {
+		const { usagePath, sources } = home();
+		sources.record("app/1", "waiting", "reviewer");
+		pass(usagePath, sources, ago(80));
+		pass(usagePath, sources, ago(40));
+		expect(readSkillUsage(usagePath).skills["waiting"]?.state).toBe("active");
+
+		seedSkill("waiting");
+		pass(usagePath, sources, new Date());
+		expect(readSkillUsage(usagePath).skills["waiting"]?.state).toBe("active");
+		expect(existsSync(join(paths.skills(), "waiting"))).toBe(true);
+		pass(usagePath, sources, new Date(Date.now() + 31 * DAY));
+		expect(readSkillUsage(usagePath).skills["waiting"]?.state).toBe("archived");
+	});
+
+	test("an archived name that is installed again is managed again", () => {
+		const { usagePath, sources } = home();
+		sources.record("app/1", "again", "reviewer");
+		const file = readSkillUsage(usagePath);
+		file.skills["again"] = { ...freshUsageRecord(ago(90)), state: "archived", archivedAt: ago(50).toISOString() };
+		writeSkillUsage(usagePath, file);
+		seedSkill("again");
+		pass(usagePath, sources, new Date());
+		expect(readSkillUsage(usagePath).skills["again"]?.state).toBe("active");
+		expect(existsSync(join(paths.skills(), "again"))).toBe(true);
+	});
+
+	test("a restored skill is not archived again by the next pass", () => {
+		const { usagePath, sources } = home();
+		seedSkill("kept");
+		sources.record("app/1", "kept", "turn");
+		const file = readSkillUsage(usagePath);
+		file.skills["kept"] = { ...freshUsageRecord(ago(60)), useCount: 2, lastUsedAt: ago(45).toISOString() };
+		writeSkillUsage(usagePath, file);
+		pass(usagePath, sources, ago(1));
+		expect(existsSync(join(paths.skills(), "kept"))).toBe(false);
+
+		expect(restoreArchivedSkill(usagePath, "kept", new Date()).restored).toBe("kept");
+		pass(usagePath, sources, new Date(Date.now() + 8 * DAY));
+		expect(existsSync(join(paths.skills(), "kept"))).toBe(true);
+		expect(readSkillUsage(usagePath).skills["kept"]).toMatchObject({
+			state: "active",
+			useCount: 2,
+			lastUsedAt: expect.any(String),
+		});
+	});
+
+	test("a skill moved to the archive before the record was written converges", () => {
+		const { usagePath, sources } = home();
+		sources.record("app/1", "moved", "turn");
+		mkdirSync(join(paths.skillsArchive(), "moved.2026-11-05T00-00-00"), { recursive: true });
+		const file = readSkillUsage(usagePath);
+		file.skills["moved"] = { ...freshUsageRecord(ago(40)), useCount: 1, lastUsedAt: ago(40).toISOString() };
+		writeSkillUsage(usagePath, file);
+		pass(usagePath, sources, new Date());
+		expect(readSkillUsage(usagePath).skills["moved"]?.state).toBe("archived");
+	});
+});
+
 describe("curator surfaces", () => {
 	test("passDue honors the 168h interval", () => {
 		expect(passDue({ lastCuratorRun: null, skills: {} }, new Date())).toBe(true);
@@ -263,7 +329,7 @@ describe("curator surfaces", () => {
 			archivedAt: ago(1).toISOString(),
 		};
 		writeSkillUsage(usagePath, file);
-		const out = restoreArchivedSkill(usagePath, "gone");
+		const out = restoreArchivedSkill(usagePath, "gone", new Date());
 		expect(out.restored).toBe("gone");
 		const restoredBody = readFileSync(join(paths.skills(), "gone", "SKILL.md"), "utf8");
 		expect(restoredBody).toBe("new");
@@ -272,11 +338,11 @@ describe("curator surfaces", () => {
 
 	test("restore refuses a live collision and reports missing", () => {
 		const { usagePath } = home();
-		expect(restoreArchivedSkill(usagePath, "nothing").reason).toBe("no archive yet");
+		expect(restoreArchivedSkill(usagePath, "nothing", new Date()).reason).toBe("no archive yet");
 		mkdirSync(paths.skillsArchive(), { recursive: true });
-		expect(restoreArchivedSkill(usagePath, "nothing").reason).toBe("not in archive");
+		expect(restoreArchivedSkill(usagePath, "nothing", new Date()).reason).toBe("not in archive");
 		mkdirSync(join(paths.skillsArchive(), "gone.2026-11-01T00-00-00"));
 		mkdirSync(join(paths.skills(), "gone"), { recursive: true });
-		expect(restoreArchivedSkill(usagePath, "gone").reason).toContain("live skill");
+		expect(restoreArchivedSkill(usagePath, "gone", new Date()).reason).toContain("live skill");
 	});
 });

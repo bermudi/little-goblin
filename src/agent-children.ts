@@ -793,6 +793,9 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 			if (child.status === "stopped") {
 				return { error: `agent child ${conversationId} was stopped — spawn a new one` };
 			}
+			if (child.status === "failed" && child.startedAt === null) {
+				return { error: `agent child ${conversationId} never started, so it has no task — spawn a new one` };
+			}
 			// A settled child (done / needs-input / failed) runs a fresh
 			// turn on the follow-up; a running child takes the submit as a
 			// steer (the runtime folds it into the next model call).

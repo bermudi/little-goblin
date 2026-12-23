@@ -615,6 +615,11 @@ describe(`agent children engine — ${engineName(make)}`, () => {
 		// and nothing settles again.
 		expect(r.recorded).toHaveLength(0);
 		expect(r.engine.get(child.conversationId)!.status).toBe("failed");
+		expect(r.engine.send(child.conversationId, "try again")).toEqual({
+			error: `agent child ${child.conversationId} never started, so it has no task — spawn a new one`,
+		});
+		expect(r.engine.get(child.conversationId)!.status).toBe("failed");
+		expect(r.store.history(child.conversationId)).toEqual([]);
 	});
 
 	test("a transient desktop claim keeps the computer run alive", async () => {

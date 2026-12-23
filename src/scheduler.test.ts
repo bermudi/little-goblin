@@ -2983,3 +2983,33 @@ describe("bot reports", () => {
 		expect(flush(h)[0]!.outside).toEqual(["bot-report", "history:unknown"]);
 	});
 });
+
+describe("a program whose app chat was deleted", () => {
+	function orphan(h: Harness, trigger: { mailFilter?: string; hookHash?: string }) {
+		const chat = h.store.resolve(appAddress("orphan"), "/w");
+		const program = h.deps.programs.create({
+			name: "bank watch",
+			charter: "flag bank mail",
+			address: { target: chat.id },
+			...trigger,
+		});
+		h.store.deleteConversation(chat.id);
+		return program;
+	}
+
+	test("a mail fire does not land, so the matches are not consumed", async () => {
+		const h = harness();
+		const program = orphan(h, { mailFilter: "from:bank" });
+		h.deps.programs.setMailHistory(program.id, "100", program.mailRevision);
+		await fireMail(h.deps, h.deps.programs.get(program.id)!, [hit("m1")], "120", new Date());
+		expect(h.submitted).toHaveLength(0);
+		expect(h.deps.programs.get(program.id)).toMatchObject({ mailHistoryId: "100", lastRun: null });
+	});
+
+	test("a webhook hit is refused instead of accepted and dropped", () => {
+		const h = harness();
+		const program = orphan(h, { hookHash: "h" });
+		expect(fireWebhook(h.deps, program, "payload", new Date())).toBe(false);
+		expect(h.deps.programs.get(program.id)?.lastRun).toBeNull();
+	});
+});

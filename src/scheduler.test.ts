@@ -3006,6 +3006,22 @@ describe("a program whose app chat was deleted", () => {
 		expect(h.deps.programs.get(program.id)).toMatchObject({ mailHistoryId: "100", lastRun: null });
 	});
 
+	test("the failure notice of a scheduled run says the chat was deleted and what to do", () => {
+		const h = harness();
+		const chat = h.store.resolve(appAddress("orphan"), "/w");
+		const program = h.deps.programs.create(
+			{ name: "digest", cron: "* * * * *", charter: "c", address: { target: chat.id }, runMode: "chat" },
+			new Date(Date.now() - 5 * 60_000),
+		);
+		h.store.deleteConversation(chat.id);
+		fireScheduled(h.deps, program, new Date());
+		const notices: string[] = [];
+		flushProgramAlerts(h.store.db, (text) => notices.push(text));
+		expect(notices).toHaveLength(1);
+		expect(notices[0]).toStartWith(`Program #${program.id} could not start: its chat was deleted.`);
+		expect(notices[0]).toContain("Delete it in Programs and ask for it again.");
+	});
+
 	test("a webhook hit is refused instead of accepted and dropped", () => {
 		const h = harness();
 		const program = orphan(h, { hookHash: "h" });

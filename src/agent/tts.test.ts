@@ -109,6 +109,14 @@ describe("tts", () => {
 		expect(speakable(once)).toBe(once);
 	});
 
+	test("less-than and greater-than signs do not swallow the words between them", () => {
+		expect(speakable("Keep it <$20 and buy sizes >40.")).toContain("20 and buy sizes");
+		expect(speakable("Use it when x < 5 or y > 3.")).toContain("5 or y");
+		expect(speakable('One<br/>two <b class="x">bold</b> <!-- hidden --> <https://example.com/a> end')).toBe(
+			"Onetwo bold   end",
+		);
+	});
+
 	test("voice mode keeps code blocks and long urls as supplemental text", () => {
 		const url = `https://example.com/${"a".repeat(80)}`;
 		const content = speechContent(`Start.\n\n\`\`\`ts\nconst x = 1;\n\`\`\`\n\n${url}\n\nDone.`);

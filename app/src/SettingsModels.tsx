@@ -317,7 +317,7 @@ export function SettingsModels({ ctx }: { ctx: SettingsCtx }) {
 				</div>
 				<div className="cap">
 					Star a model to pin it to the top. The switch hides a model from the menu; your default
-					models above stay as they are. Models you added by hand stay in this list while hidden.
+					models below stay as they are. Models you added by hand stay in this list while hidden.
 					Only × removes them.
 				</div>
 			</div>

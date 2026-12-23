@@ -934,6 +934,9 @@ describe("main branch regressions", () => {
 		expect(list?.querySelector('input[aria-label="Filter models"]')).toBeNull();
 		// Uncurated: the whole catalog enabled, stars floated first.
 		expect(card?.textContent).toContain("2 models · 0 hidden");
+		const following = [...container.querySelectorAll("h2")].map((h) => h.textContent);
+		expect(following.indexOf("Default models")).toBeGreaterThan(following.indexOf("Chat picker"));
+		expect(card?.textContent).toContain("your default models below stay as they are");
 		const names = [...card!.querySelectorAll(".pk-row .fav-name")].map((n) => n.textContent);
 		expect(names).toEqual(["main/fav-a", "Fav Beta"]);
 		// Toggling a model off materializes the list in display order —

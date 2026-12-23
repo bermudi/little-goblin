@@ -32,6 +32,7 @@ import type {
 	SteerChannel,
 } from "./translate.ts";
 import { createToolBridge, refuseToolExecutors } from "./tools.ts";
+import { stoppedByCaller } from '../providers.ts';
 
 // ---------- the step the runtime builds for a claude-code model ----------
 
@@ -467,7 +468,8 @@ async function forkSummary(
 		});
 		return text;
 	} catch (err) {
-		log.error("model call failed", err, { call: "compaction", callId, model: input.modelRef });
+		if (stoppedByCaller(input.signal)) log.info("model call stopped", { call: "compaction", callId, model: input.modelRef });
+		else log.error("model call failed", err, { call: "compaction", callId, model: input.modelRef });
 		throw claudeSummaryFallback("fork-failed", err instanceof Error ? err.message : String(err), err);
 	} finally {
 		input.signal.removeEventListener("abort", onAbort);
@@ -541,7 +543,8 @@ async function compactText(
 		return text;
 	} catch (err) {
 		// Boundary logging only: rethrown unchanged for the caller.
-		log.error("model call failed", err, { call: "compaction", callId, model: input.modelId });
+		if (stoppedByCaller(input.signal)) log.info("model call stopped", { call: "compaction", callId, model: input.modelId });
+		else log.error("model call failed", err, { call: "compaction", callId, model: input.modelId });
 		throw err;
 	} finally {
 		input.signal.removeEventListener("abort", onAbort);

@@ -22,6 +22,7 @@ import type { ConversationAddress } from './conversation-address.ts';
 import { ensureDir, paths } from "./home-layout.ts";
 import { log } from "./log.ts";
 import { flatLine, parseEvent } from './conversation-events.ts';
+import { previewText } from './conversation-preview.ts';
 import type { CompactionWrite } from './conversation-events.ts';
 import { makeConversationHistory } from './conversation-history.ts';
 import type { HistoryContextRow, HistoryHit } from './conversation-history.ts';
@@ -409,7 +410,7 @@ export function openStore(dbPath: string): ConversationStore {
 			title: row.title === null ? null : flatLine(row.title) || null,
 			createdAt: row.created_at,
 			updatedAt: last?.created_at ?? row.created_at,
-			preview: message === null ? "" : flatLine(messageText(message)).slice(0, 200),
+			preview: message === null ? "" : previewText(message),
 			archivedAt: row.archived_at,
 			pinnedAt: row.pinned_at,
 			projectId: row.project_id,
@@ -707,8 +708,7 @@ export function openStore(dbPath: string): ConversationStore {
 					entry = {
 						eventId: lastId,
 						createdAt: last?.created_at ?? r.created_at,
-						preview:
-							message === null ? "" : flatLine(messageText(message)).slice(0, 200),
+						preview: message === null ? "" : previewText(message),
 					};
 					lastAppEventCache.set(r.id, entry);
 				}

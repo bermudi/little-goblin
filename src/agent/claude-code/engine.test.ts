@@ -7,6 +7,10 @@
 
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { setLogFile } from "../../log.ts";
+import { tmpDir } from "../../testkit.ts";
 import type { PromptMessage } from "../../prompt-message.ts";
 import type { MessageChunk } from "../../message.ts";
 import { openCacheObservation } from "../../cache-observation.ts";
@@ -813,14 +817,23 @@ describe("driveClaude — failures and recovery", () => {
 				hold: { onEnter: () => controller.abort(), until: gate.promise },
 			},
 		]);
-		await driveClaude(
-			{ query: fake.query, auth: fakeAuth, configRef: fakeConfigRef(), configDir: "/tmp", observation },
-			{ ...r.deps },
-		).catch(() => {});
+		const logPath = join(tmpDir(), "goblin.log");
+		setLogFile(logPath);
+		try {
+			await driveClaude(
+				{ query: fake.query, auth: fakeAuth, configRef: fakeConfigRef(), configDir: "/tmp", observation },
+				{ ...r.deps },
+			).catch(() => {});
+		} finally {
+			setLogFile(null);
+		}
 		gate.resolve();
 		const rows = db.query<{ status: string }, []>("SELECT status FROM model_cache_calls").all();
 		expect(rows).toHaveLength(1);
 		expect(rows[0]!.status).not.toBe("started");
+		const logged = readFileSync(logPath, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { level: string; msg: string });
+		expect(logged.filter((line) => line.level === "error")).toEqual([]);
+		expect(logged.filter((line) => line.msg === "model call stopped")).toHaveLength(1);
 		db.close();
 	});
 

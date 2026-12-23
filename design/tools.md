@@ -318,6 +318,9 @@ On demand (2026-09-26). A `history_search` tool: full-text search over
 goblin's own conversation history — "what did we decide about X last
 month?".
 
+- **What is searched.** Typed text and voice-note transcripts of the
+  operator and of goblin. A hit shows those words, not the file path. Tool
+  calls, file names and system notices are not searched.
 - **Scope: every conversation except memory-excluded ones**, checked at
   query time against the live `memoryExcluded` flag — `/memory off` means
   off for search too, retroactively. Excluded topics also can't wield the

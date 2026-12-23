@@ -1632,6 +1632,54 @@ describe("chat search", () => {
 		store.close();
 	});
 
+	const voice = (id: string, transcript: string): Message => ({
+		id,
+		role: "user",
+		parts: [{ type: "data-attachment", data: { path: "/home/op/att/v.ogg", transcript } }],
+	});
+
+	test("a voice note is found by what was said, and the hit reads as those words", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const c = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+		store.append(c.id, [voice("v1", "remind me about the marmalade jars")]);
+		expect(store.searchHistory("marmalade", 10).map((h) => h.text)).toEqual(["remind me about the marmalade jars"]);
+		expect(store.searchHistory("ogg", 10)).toEqual([]);
+		store.db.run("DELETE FROM events WHERE conversation_id = ?", [c.id]);
+		expect(store.searchHistory("marmalade", 10)).toEqual([]);
+		store.close();
+	});
+
+	test("an index built before voice notes were searchable is rebuilt at open", () => {
+		const path = tmpDb("goblin-test-");
+		const first = openStore(path);
+		const c = first.resolve({ kind: "dm", chatId: 1 }, "/w");
+		first.append(c.id, [msg("typed checkword"), voice("v1", "spoken marmalade")]);
+		first.close();
+		const raw = new Database(path);
+		const typedOnly = (row: string) =>
+			`(SELECT coalesce(group_concat(json_extract(value,'$.text'),' '), '') FROM json_each(json_extract(${row}.data,'$.message.parts')) WHERE json_extract(value,'$.type')='text')`;
+		raw.run("DROP TRIGGER events_fts_ai");
+		raw.run("DROP TRIGGER events_fts_ad");
+		raw.run("DROP TRIGGER events_fts_au");
+		raw.run("DROP TABLE events_fts");
+		raw.run("CREATE VIRTUAL TABLE events_fts USING fts5(text, content='', content_rowid='id', tokenize='porter')");
+		raw.run(`CREATE TRIGGER events_fts_ad AFTER DELETE ON events WHEN OLD.role IN ('user','assistant')
+			BEGIN INSERT INTO events_fts(events_fts, rowid, text) VALUES('delete', old.id, ${typedOnly("old")}); END`);
+		raw.run(`INSERT INTO events_fts(rowid, text) SELECT id, ${typedOnly("events")} FROM events`);
+		raw.close();
+
+		const second = openStore(path);
+		expect(second.searchHistory("marmalade", 10)).toHaveLength(1);
+		expect(second.searchHistory("checkword", 10)).toHaveLength(1);
+		second.close();
+		const third = openStore(path);
+		expect(third.searchHistory("marmalade", 10)).toHaveLength(1);
+		third.db.run("DELETE FROM events WHERE conversation_id = ?", [c.id]);
+		expect(third.searchHistory("marmalade", 10)).toEqual([]);
+		expect(third.searchHistory("checkword", 10)).toEqual([]);
+		third.close();
+	});
+
 	test("memory exclusion hides retroactively", () => {
 		const store = openStore(tmpDb("goblin-test-"));
 		const c = store.resolve({ kind: "dm", chatId: 1 }, "/w");
@@ -1783,6 +1831,30 @@ describe("address codec", () => {
 });
 
 describe("app channel store", () => {
+	test("code keeps its own characters in previews", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = store.resolve(appAddress("chat-code"), "/w");
+		const preview = (text: string) => {
+			store.append(conv.id, [msg(text)]);
+			return store.listAppConversations()[0]?.preview;
+		};
+		expect(preview("Rename `__init__` and pass `**kwargs**`")).toBe("Rename __init__ and pass **kwargs**");
+		expect(preview("```py\ndef __init__(self):\n    return x**2 + y**2\n```")).toBe("def __init__(self): return x**2 + y**2");
+		expect(preview("a ` mark\n```\nmy_var\n```\nand ` done")).toBe("a mark my_var and done");
+		store.close();
+	});
+
+	test("underscores inside a name stay in titles and previews", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = store.resolve(appAddress("chat-under"), "/w");
+		store.setMeta(conv.id, { title: "Rotate OPENROUTER_API_KEY" });
+		store.append(conv.id, [msg("_done_: my_file_name.ts and snake__case__x, __bold__ stays flat")]);
+		const [row] = store.listAppConversations();
+		expect(row?.title).toBe("Rotate OPENROUTER_API_KEY");
+		expect(row?.preview).toBe("done: my_file_name.ts and snake__case__x, bold stays flat");
+		store.close();
+	});
+
 	test("resolve creates an app conversation with no telegram coordinates", () => {
 		const store = openStore(tmpDb("goblin-test-"));
 		const a = store.resolve(appAddress("chat-01"), "/w");
@@ -1852,6 +1924,83 @@ describe("app channel store", () => {
 		const row = store.listAppConversations()[0]!;
 		expect(row.preview).toBe("const slug = (s: string) => s.trim()");
 		expect(row.title).toBe("the slug helper — docs");
+		store.close();
+	});
+
+	test("a turn that ended without a reply previews in the operator's words, not the model's record", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const c = store.resolve(appAddress("chat-01"), "/w");
+		const record = (kind: "aborted" | "failed" | "interrupted", extra: { failure?: string; reply?: Message["parts"] } = {}): Message => ({
+			id: `u-${kind}`,
+			role: "system",
+			parts: [{ type: "text", text: `The previous turn was stopped (run r1): ${kind}\nTreat it as evidence.` }],
+			metadata: { unlanded: { kind, runId: "r1", ...extra } },
+		});
+		const preview = () => store.listAppConversations()[0]!.preview;
+
+		store.append(c.id, [msg("plan my week")]);
+		store.append(c.id, [record("aborted")]);
+		expect(preview()).toBe("Stopped");
+
+		store.append(c.id, [record("aborted", { reply: [{ type: "text", text: "Monday is **free**" }] })]);
+		expect(preview()).toBe("Monday is free");
+
+		store.append(c.id, [record("interrupted")]);
+		expect(preview()).toBe("Interrupted");
+
+		store.append(c.id, [record("failed", { failure: "The model service is out of quota." })]);
+		expect(preview()).toBe("Failed: The model service is out of quota.");
+		store.close();
+	});
+
+	test("a note block or a table previews as words, not fence info and pipes", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const c = store.resolve(appAddress("chat-01"), "/w");
+		const say = (id: string, text: string) => {
+			store.append(c.id, [{ id, role: "assistant", parts: [{ type: "text", text }] }]);
+			return store.listAppConversations()[0]!.preview;
+		};
+		expect(say("a1", '````note title="Groceries"\n- milk\n- eggs\n````')).toBe("Groceries milk eggs");
+		expect(say("a2", "```note\nmilk\n```")).toBe("milk");
+		expect(say("a3", "| Day | Plan |\n|---|:--:|\n| Mon | gym |\n| Tue | |")).toBe("Day · Plan Mon · gym Tue");
+		expect(say("a4", "Here:\n\nDay | Plan\n--- | ---\nMon | gym")).toBe("Here: Day · Plan Mon · gym");
+		expect(say("a5", "![the chart](/tmp/c.png) and [a page](https://x.dev/Foo_(bar))")).toBe("the chart and a page");
+		expect(say("a6", "a choice: yes | no")).toBe("a choice: yes | no");
+		store.close();
+	});
+
+	test("a long preview never ends in half an emoji", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const c = store.resolve(appAddress("chat-01"), "/w");
+		store.append(c.id, [msg(`${"a".repeat(199)}🎉 and more`)]);
+		expect(store.listAppConversations()[0]!.preview).toBe("a".repeat(199));
+		store.close();
+	});
+
+	test("voice notes, files and cards preview as words, not paths, markers or a blank", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const c = store.resolve(appAddress("chat-01"), "/w");
+		let n = 0;
+		const preview = (role: Message["role"], parts: Message["parts"]) => {
+			store.append(c.id, [{ id: `p${n++}`, role, parts }]);
+			return store.listAppConversations()[0]!.preview;
+		};
+		const file = (data: Record<string, unknown>): Message["parts"][number] => ({ type: "data-attachment", data });
+		const voice = file({ path: "/home/op/att/v.ogg", filename: "v.ogg", transcript: 'buy "oat" milk' });
+
+		expect(preview("user", [voice])).toBe('buy "oat" milk');
+		expect(preview("user", [{ type: "text", text: "and this" }, voice])).toBe('and this buy "oat" milk');
+		expect(preview("user", [file({ path: "/home/op/att/1-cat.jpg", filename: "cat.jpg" })])).toBe("[cat.jpg]");
+		expect(preview("user", [file({ path: "/home/op/att/1-cat.jpg" })])).toBe("[1-cat.jpg]");
+		expect(preview("user", [{ type: "data-note", data: { id: "n1", title: "Groceries", rev: 1 } }])).toBe("[Groceries]");
+		expect(preview("system", [{ type: "data-approval", data: { kind: "mail", id: 4 } }])).toBe("Approval request: email");
+		const card = { from: "Little goblin", to: "Chef", request: "Plan **dinner**" };
+		expect(preview("system", [{ type: "data-handover", data: { ...card, direction: "sent" } }])).toBe("Handover to Chef: Plan dinner");
+		expect(preview("user", [
+			{ type: "data-handover", data: { ...card, direction: "received", chains: ["a"] } },
+			{ type: "text", text: "<bot_handover>\nFrom: Little goblin\n</bot_handover>\nThis is a request from another bot" },
+		])).toBe("Handover from Little goblin: Plan dinner");
+		expect(preview("system", [{ type: "data-handover-stop", data: { askId: 1, question: "What next?" } }])).toBe("What next?");
 		store.close();
 	});
 

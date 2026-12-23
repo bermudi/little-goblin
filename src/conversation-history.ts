@@ -10,6 +10,7 @@ import type { Message } from "./message.ts";
 import { log } from "./log.ts";
 import { corruptPlaceholder, parseEvent, projectionKey, ftsTerms, summaryMessage, toFtsQuery } from './conversation-events.ts';
 import type { Compaction } from './conversation-events.ts';
+import { spokenWords } from "./conversation-preview.ts";
 import { corruptRowId, isMachineryMessage } from "./tags.ts";
 import type { ConversationQueries } from "./conversation-queries.ts";
 import { messageText } from "./memory/mod.ts";
@@ -153,7 +154,7 @@ export function makeConversationHistory(
 					title: r.title,
 					seq: r.seq,
 					role: r.role,
-					text: messageText(message),
+					text: spokenWords(message),
 					createdAt: r.created_at,
 				},
 			};

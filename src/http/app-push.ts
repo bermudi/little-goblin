@@ -76,7 +76,7 @@ export async function handleAppPushRoute(
 		if (url.pathname === "/api/app/push/subscription" && req.method === "POST") {
 			const refused = jsonBodyRefusal(req);
 			if (refused !== null) return refused;
-			const parsed = pushSubscriptionSchema.safeParse(await req.json());
+			const parsed = pushSubscriptionSchema.safeParse(await req.json().catch(() => null));
 			if (!parsed.success) {
 				return Response.json(
 					{ error: "invalid push subscription" },
@@ -93,7 +93,7 @@ export async function handleAppPushRoute(
 		if (url.pathname === "/api/app/push/subscription" && req.method === "DELETE") {
 			const refused = jsonBodyRefusal(req);
 			if (refused !== null) return refused;
-			const parsed = unregisterBody.safeParse(await req.json());
+			const parsed = unregisterBody.safeParse(await req.json().catch(() => null));
 			if (!parsed.success) {
 				return Response.json(
 					{ error: "invalid push endpoint" },

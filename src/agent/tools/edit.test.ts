@@ -32,6 +32,22 @@ describe("edit_file", () => {
 		expect(records).toEqual([{ content: "outside text\n", prior: "outside source\n" }]);
 	});
 
+	test("a Windows file is edited with line ends and byte order mark kept", async () => {
+		const dir = tmpDir("goblin-edit-");
+		writeFileSync(join(dir, "f.csv"), "\uFEFFname;city\r\nZoë;Köln\r\nBo;Oslo\r\n");
+		const records: Array<{ content: string; prior: string | undefined }> = [];
+		const t = editFileTool(dir, undefined, (_path, content, prior) => {
+			records.push({ content, prior });
+		});
+		const out = await t.execute!(
+			{ path: "f.csv", old_string: "name;city\nZoë;Köln\n", new_string: "name;town\nZoë;Bonn\nAl;Rome\n" },
+			opts,
+		);
+		expect(out).toMatchObject({ replaced: 1 });
+		expect(readFileSync(join(dir, "f.csv"), "utf8")).toBe("\uFEFFname;town\r\nZoë;Bonn\r\nAl;Rome\r\nBo;Oslo\r\n");
+		expect(records).toEqual([{ content: "\uFEFFname;town\r\nZoë;Bonn\r\nAl;Rome\r\nBo;Oslo\r\n", prior: "\uFEFFname;city\r\nZoë;Köln\r\nBo;Oslo\r\n" }]);
+	});
+
 	test("new_string is literal — $&, $1, $` are not interpolated", async () => {
 		const dir = tmpDir("goblin-edit-");
 		writeFileSync(join(dir, "f.txt"), "hello world\n");

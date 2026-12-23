@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { cacheContractSources } from "../src/agent/cache-contracts.ts";
-import { checkCacheContractSources } from "./check-cache-contracts.ts";
+import { checkCacheContractSources, runCacheContractCheck } from "./check-cache-contracts.ts";
 
 const SENTINEL_BODY = "REMOTE-SECRET-BODY-9f31d";
 
@@ -182,5 +182,26 @@ describe("redirect policy", () => {
 			now: Date.parse("2026-10-16T00:00:00.000Z"),
 		});
 		expect(report.sources.find((s) => s.id === "zai")!.status).toBe("unavailable");
+	});
+});
+
+describe("runCacheContractCheck", () => {
+	test("an unexpected failure exits 2 and says why", async () => {
+		const written: string[] = [];
+		const original = process.stderr.write;
+		process.stderr.write = ((chunk: string | Uint8Array) => {
+			written.push(String(chunk));
+			return true;
+		}) as typeof process.stderr.write;
+		let code: number;
+		try {
+			code = await runCacheContractCheck(async () => {
+				throw new Error("socket hang up");
+			});
+		} finally {
+			process.stderr.write = original;
+		}
+		expect(code).toBe(2);
+		expect(written.join("")).toContain("socket hang up");
 	});
 });

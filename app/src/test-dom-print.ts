@@ -154,18 +154,21 @@ const DIFF_MATCHERS: Record<string, Roots> = {
 // testkit.ts in bunfig.toml, and the module-side check below, which fails
 // the whole run loudly instead of letting a node reach bun's printer.
 //
-// bun 1.4.4's .resolves / .rejects getters are non-configurable and return
-// the same Expect object, so the guard cannot tell the mode. A Promise or
-// Proxy received by a diff matcher is not traversed: only its expected
-// arguments are checked, without resolving the Promise or running Proxy traps.
 const bunTest = require("bun:test") as { expect: typeof expect };
 const nativeExpect = bunTest.expect;
 const receivedOf = new WeakMap<object, unknown>();
+const settledMode = new WeakMap<object, "resolves" | "rejects">();
 const wrappedExpect = new Proxy(nativeExpect, {
 	apply(target, thisArg, args: unknown[]) {
 		const expectation = Reflect.apply(target, thisArg, args) as ReturnType<typeof expect>;
 		receivedOf.set(expectation, args[0]);
-		return expectation;
+		return new Proxy(expectation, {
+			get(real, key) {
+				if (key === "resolves" || key === "rejects") settledMode.set(real, key);
+				const value: unknown = Reflect.get(real, key, real);
+				return typeof value === "function" ? value.bind(real) : value;
+			},
+		});
 	},
 });
 bunTest.expect = wrappedExpect;
@@ -189,6 +192,33 @@ function refusal(name: string, found: Found): Error {
 	);
 }
 
+function refuseNodes(name: string, roots: Roots, received: unknown, args: unknown[]): void {
+	// util.types reads internal slots, so a Proxy's traps never run here.
+	const skipReceived = types.isProxy(received) || types.isPromise(received);
+	for (const root of roots(received, args)) {
+		if (root.side === "received" && skipReceived) continue;
+		const found = findTarget(root.value(), root.label);
+		if (found !== null) throw refusal(name, found);
+	}
+}
+
+async function refuseSettledNodes(
+	name: string,
+	roots: Roots,
+	promise: Promise<unknown>,
+	mode: "resolves" | "rejects",
+	args: unknown[],
+): Promise<void> {
+	let settled: { value: unknown } | null = null;
+	try {
+		const value = await promise;
+		if (mode === "resolves") settled = { value };
+	} catch (reason) {
+		if (mode === "rejects") settled = { value: reason };
+	}
+	refuseNodes(name, roots, settled === null ? promise : settled.value, args);
+}
+
 for (const [name, roots] of Object.entries(DIFF_MATCHERS)) {
 	const native = matchers[name];
 	if (native === undefined) throw new Error(`bun:test has no ${name} matcher to guard`);
@@ -199,13 +229,13 @@ for (const [name, roots] of Object.entries(DIFF_MATCHERS)) {
 			);
 		}
 		const received = receivedOf.get(this);
-		// util.types reads internal slots, so a Proxy's traps never run here.
-		const skipReceived = types.isProxy(received) || types.isPromise(received);
-		for (const root of roots(received, args)) {
-			if (root.side === "received" && skipReceived) continue;
-			const found = findTarget(root.value(), root.label);
-			if (found !== null) throw refusal(name, found);
+		const mode = settledMode.get(this);
+		if (mode !== undefined && types.isPromise(received)) {
+			return refuseSettledNodes(name, roots, received, mode, args).then(() =>
+				Reflect.apply(native, this, args),
+			);
 		}
+		refuseNodes(name, roots, received, args);
 		return Reflect.apply(native, this, args);
 	};
 }

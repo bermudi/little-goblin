@@ -43,6 +43,7 @@ const BARE_SPEC = /\bimport\s*["']([^"']+)["']/g;
 const AI_SDK_IMPORTERS = [
 	"scripts/probe-tool-image.ts",
 	"scripts/replay-v7-history.ts",
+	"scripts/ui-probe-errors.ts",
 	"scripts/ui-probe.ts",
 	"src/agent/codex/model.ts",
 	"src/agent/filter-stream.ts",

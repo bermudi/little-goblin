@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { z } from "zod";
+import { durableWriteFile } from "../../../../src/durable.ts";
 
 const [portFile, upstreamBase, logFile, modeFile] = process.argv.slice(2);
 if (portFile === undefined || upstreamBase === undefined || logFile === undefined) {
@@ -206,5 +207,5 @@ const server = Bun.serve({
 		return new Response(upstream.body, { status: upstream.status, headers: upstream.headers });
 	},
 });
-writeFileSync(portFile, `${server.port}\n`);
+durableWriteFile(portFile, `${server.port}\n`);
 process.stdout.write(`login model proxy on ${server.port}\n`);

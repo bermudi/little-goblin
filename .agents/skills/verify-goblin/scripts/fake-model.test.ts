@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, linkSync, readFileSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
@@ -436,3 +436,28 @@ test("[overflow-once] overflows the first request only, and a compaction request
 		expect(auditSummary(body.choices[0]?.message.content ?? "")).toEqual([]);
 	});
 });
+
+for (const [script, ...args] of [["fake-model.ts"], ["fake-hindsight.ts"], ["login-model-proxy.ts", "http://127.0.0.1:1/v1", "log.jsonl"]] as const) {
+	test(`${script} replaces its port file whole, so a reader never sees a half-written one`, async () => {
+		const dir = tmpDir("verify-port-file-");
+		const portFile = join(dir, "port");
+		const before = join(dir, "before");
+		writeFileSync(portFile, "stale");
+		linkSync(portFile, before);
+		const server = Bun.spawn(["bun", "--no-env-file", join(import.meta.dir, script), portFile, ...args], {
+			cwd: dir,
+			env: { PATH: process.env.PATH ?? "" },
+			stdout: "ignore",
+			stderr: "ignore",
+		});
+		try {
+			for (let attempt = 0; attempt < 500 && ["stale", ""].includes(readFileSync(portFile, "utf8")); attempt += 1)
+				await Bun.sleep(10);
+			expect(Number(readFileSync(portFile, "utf8"))).toBeGreaterThan(0);
+			expect(readFileSync(before, "utf8")).toBe("stale");
+		} finally {
+			server.kill("SIGTERM");
+			await server.exited;
+		}
+	});
+}

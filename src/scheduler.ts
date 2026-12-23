@@ -381,7 +381,7 @@ export async function fireMail(
 		}
 		return;
 	}
-	const landed = fireProgram(deps, program, "mail", event, now);
+	const landed = fireProgram(deps, admitted, "mail", event, now);
 	if (!landed) {
 		log.error("mail fire did not land — checkpoint held, matches retry next poll", undefined, {
 			program: program.id,

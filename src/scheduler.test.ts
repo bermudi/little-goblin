@@ -1135,6 +1135,32 @@ describe("scheduler", () => {
 		await closeSinks(h);
 	});
 
+	test("a charter edited mid-gate is the one the fire runs on", async () => {
+		const h = harness();
+		const program = h.deps.programs.create(
+			{
+				name: "bank watch",
+				mailFilter: "from:bank",
+				charter: "reply to the bank",
+				address: { chatId: 1, threadId: null },
+			},
+			new Date(),
+		);
+		h.deps.programs.setMailHistory(program.id, "100", program.mailRevision);
+		const stale = h.deps.programs.get(program.id)!;
+		h.deps.checkMail = {
+			decide: async () => {
+				h.deps.programs.update(program.id, { charter: "only tell me, never reply" });
+				return { answers: { injection: 0, severity: 0 }, inputTokens: null, cost: null };
+			},
+		};
+		await fireMail(h.deps, stale, [hit("m1")], "120", new Date());
+		const text = (h.submitted[0]!.parts[0]! as { text: string }).text;
+		expect(text).toContain("only tell me, never reply");
+		expect(text).not.toContain("reply to the bank");
+		await closeSinks(h);
+	});
+
 	test("a disable mid-gate fences the submit — no turn, checkpoint consumed", async () => {
 		const h = harness();
 		const program = h.deps.programs.create(

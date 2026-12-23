@@ -459,6 +459,11 @@ function toVersionMeta(
 
 const LIST_ITEM = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]/;
 const LIST_CONTINUATION = /^[ \t]+\S/;
+const TABLE_ROW = /^[ \t]*\|/;
+
+function continuesTable(kept: string, added: string): boolean {
+	return TABLE_ROW.test(kept.slice(kept.lastIndexOf("\n") + 1)) && TABLE_ROW.test(added);
+}
 
 function endsInListItem(text: string): boolean {
 	let end = text.length;
@@ -789,7 +794,7 @@ export function openNotes(
 			const kept = current.body.replace(/[\r\n]+$/, "");
 			const added = text.replace(/^[\r\n]+/, "");
 			const line = current.body.includes("\r\n") ? "\r\n" : "\n";
-			const gap = endsInListItem(kept) && LIST_ITEM.test(added) ? line : line + line;
+			const gap = (endsInListItem(kept) && LIST_ITEM.test(added)) || continuesTable(kept, added) ? line : line + line;
 			const body = current.body === "" ? text : `${kept}${gap}${added}`;
 			return write(id, { body }, source, { ...message, conversation, expectedRev: current.rev });
 		},

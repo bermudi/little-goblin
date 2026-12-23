@@ -251,6 +251,20 @@ describe("the write path", () => {
 	});
 });
 
+describe("append to a table", () => {
+	test("a new row joins the table it follows", () => {
+		const { notes } = setup();
+		const table = "| day | km |\n| --- | --- |\n| Mon | 4 |";
+		const n = notes.create({ title: "runs", body: `${table}\n` });
+		expect(notes.append(n.id, "| Tue | 5 |", "agent").body).toBe(`${table}\n| Tue | 5 |`);
+		expect(notes.append(n.id, "That is all.", "agent").body).toBe(`${table}\n| Tue | 5 |\n\nThat is all.`);
+		const crlf = notes.create({ title: "crlf", body: "| a |\r\n| - |\r\n" });
+		expect(notes.append(crlf.id, "| 1 |", "agent").body).toBe("| a |\r\n| - |\r\n| 1 |");
+		const fresh = notes.create({ title: "intro", body: "The runs:" });
+		expect(notes.append(fresh.id, "| a |\n| - |", "agent").body).toBe("The runs:\n\n| a |\n| - |");
+	});
+});
+
 describe("replaceRanges", () => {
 	test("an insertion with nothing to guard it refuses, so a changed note is not split apart", () => {
 		const { notes } = setup();

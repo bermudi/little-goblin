@@ -745,6 +745,7 @@ describe("tailLog", () => {
 		]);
 		expect(tailLog(f, { limit: 10, q: "dm:2" }).lines.length).toBe(1);
 		expect(tailLog(f, { limit: 10, q: "dm:1", level: "error" }).lines[0]!.msg).toBe("send failed");
+		expect(tailLog(f, { limit: 10, q: "Send Failed" }).lines.map((l) => l.msg)).toEqual(["send failed"]);
 		// Filtering is intentional selection, not dropped content.
 		expect(tailLog(f, { limit: 10, level: "error" }).truncated).toBe(false);
 		expect(tailLog(f, { limit: 10, q: "dm:2" }).truncated).toBe(false);

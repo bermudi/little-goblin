@@ -55,7 +55,7 @@ not auto-deleted.
 - `/memory dismiss` — drop blocked retention from review. Dismissed rows
   stay in the database for audit (failed/missing remote operations are
   never silently discarded) and are removed by `/forget delete`.
-- `/memory off` — exclude this topic: pending retention is cancelled,
+- `/memory off` — exclude this conversation: pending retention is cancelled,
   already-submitted operations remain tracked through their remote outcome,
   and no new retention is sent or
   shared memories are recalled here (automatic, `memory_search`, or `memory_reflect`).

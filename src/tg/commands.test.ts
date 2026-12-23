@@ -200,6 +200,25 @@ describe("commands", () => {
 		store.close();
 	});
 
+	test("/voice off never turns voice on, and /voice on never turns it off", () => {
+		const { store, conv, sent, deps } = setup();
+		deps.configRef.current = { ...config, tts: { kind: "edge", voice: "en-US-AriaNeural" } };
+		handleCommand(deps, store.get(conv.id)!, "/voice off");
+		expect(store.get(conv.id)!.voice).toBe(false);
+		handleCommand(deps, store.get(conv.id)!, "/voice on");
+		handleCommand(deps, store.get(conv.id)!, "/voice on");
+		expect(store.get(conv.id)!.voice).toBe(true);
+		handleCommand(deps, store.get(conv.id)!, "/voice loud");
+		expect(store.get(conv.id)!.voice).toBe(true);
+		expect(sent).toEqual([
+			"voice replies → off",
+			"voice replies → on",
+			"voice replies → on",
+			"usage: /voice on|off",
+		]);
+		store.close();
+	});
+
 	for (const make of [claudeScript, sdkScript]) {
 		test(`${make === claudeScript ? "claude-code" : "ai-sdk"}: /voice mid-turn neither fences nor holds the turn; the next reply speaks`, async () => {
 			const store = openStore(tmpDb("goblin-cmd-voice-"));
@@ -457,7 +476,7 @@ describe("memory commands", () => {
 		expect(sent[0]).toContain("memory: healthy\n");
 		expect(sent[0]).toContain("queue: 0 queued · 1 retained");
 		expect(sent[0]).toContain("last recall: never");
-		expect(sent[0]).toContain("this topic: included");
+		expect(sent[0]).toContain("this conversation: included");
 		expect(sent[0]).toContain("forget with /forget <query>");
 		// The killed redundancy: "memory: healthy — memory healthy".
 		expect(sent[0]).not.toContain("memory healthy");

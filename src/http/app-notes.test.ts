@@ -1,5 +1,6 @@
 import { seedLegacyProject, seedLegacyProjectNote } from "../testkit/legacy-project.ts";
 import { describe, expect, test } from "bun:test";
+import { ProviderError } from "../agent/provider-errors.ts";
 import { appAddress } from "../conversation-address.ts";
 import { setLogLevel } from "../log.ts";
 import { LITTLE_GOBLIN_NOTE_OWNER } from "../note-owner.ts";
@@ -821,6 +822,29 @@ describe("app note rewrite", () => {
 		}
 	});
 
+	test("a failed rewrite says why, without the provider's body", async () => {
+		let failure = new Error("empty rewrite — the model returned nothing usable");
+		const { http, call } = setup({
+			token: APP_TOKEN_NAME,
+			rewriteNote: () => Promise.reject(failure),
+		});
+		try {
+			const created = await create(call, { title: "t", body: "v1" });
+			const note = (await created.json()) as { id: string };
+			const empty = await postRewrite(call, note.id, goodBody);
+			expect(empty.status).toBe(502);
+			expect(await empty.json()).toEqual({ error: failure.message });
+			failure = new ProviderError("<html>private</html>", { status: 429, body: "<html>private</html>" });
+			const limited = await postRewrite(call, note.id, goodBody);
+			expect(limited.status).toBe(502);
+			const { error } = (await limited.json()) as { error: string };
+			expect(error).toContain("rate-limited");
+			expect(error).not.toContain("private");
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("missing and archived notes refuse before the model is asked", async () => {
 		const calls: string[] = [];
 		const { http, call, notes } = setup({
@@ -902,7 +926,7 @@ describe("app note rewrite", () => {
 		}
 	});
 
-	test("a seam failure reaches the logged 500; the note is untouched", async () => {
+	test("a seam failure is answered and logged; the note is untouched", async () => {
 		const { http, call } = setup({
 			token: APP_TOKEN_NAME,
 			rewriteNote: () => Promise.reject(new Error("model blew up")),
@@ -910,7 +934,7 @@ describe("app note rewrite", () => {
 		try {
 			const created = await create(call, { title: "t", body: "v1" });
 			const note = (await created.json()) as { id: string; rev: number };
-			expect((await postRewrite(call, note.id, goodBody)).status).toBe(500);
+			expect((await postRewrite(call, note.id, goodBody)).status).toBe(502);
 			const after = (await (await call(`/api/app/notes/${note.id}`)).json()) as {
 				body: string;
 				rev: number;

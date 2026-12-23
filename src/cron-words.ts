@@ -57,14 +57,14 @@ export function cronWords(cron: string): string | null {
 	if (hour === "*" && dom === "*" && dow === "*") {
 		if (min === "*") return "Every minute";
 		const n = every.exec(min);
-		if (n) return 60 % Number(n[1]) === 0 ? `Every ${n[1]} minutes` : null;
+		if (n) return 60 % Number(n[1]) !== 0 ? null : n[1] === "1" ? "Every minute" : `Every ${n[1]} minutes`;
 		if (num.test(min) && Number(min) <= 59)
 			return min === "0" ? "Hourly" : `Hourly at :${min.padStart(2, "0")}`;
 		return null;
 	}
 	if (min === "0" && dom === "*" && dow === "*") {
 		const n = every.exec(hour);
-		if (n) return 24 % Number(n[1]) === 0 ? `Every ${n[1]} hours` : null;
+		if (n) return 24 % Number(n[1]) !== 0 ? null : n[1] === "1" ? "Hourly" : `Every ${n[1]} hours`;
 	}
 
 	const times = hour.split(",").map((h) => clock(min, h));

@@ -10,7 +10,9 @@ import type {
 	TurnRun,
 } from "../turn-journal.ts";
 import { withTimeout } from "./deadline.ts";
+import { isParseEntitiesError } from "./delivery-errors.ts";
 import { chunkWindows } from "./delivery-text.ts";
+import { renderWindow } from "./tg-html.ts";
 
 // #579 — a boot notice is owed until a send lands, not until the next
 // open: the claim runs only after at least one operator send resolved,
@@ -188,7 +190,7 @@ export async function redeliverLandedReplies(
 		const text =
 			message === null
 				? ""
-				: message.parts.map((p) => (p.type === "text" ? p.text : "")).join("");
+				: message.parts.flatMap((p) => (p.type === "text" && p.text !== "" ? [p.text] : [])).join("\n\n");
 		if (text === "") {
 			log.warn("landed reply re-delivery skipped — reply event unreadable", undefined, {
 				run: run.runId,
@@ -198,13 +200,21 @@ export async function redeliverLandedReplies(
 			continue;
 		}
 		try {
+			const thread = conv.threadId !== null ? { message_thread_id: conv.threadId } : {};
 			for (const chunk of chunkWindows(text)) {
-				await withTimeout(
-					api.sendMessage(conv.chatId, chunk, {
-						...(conv.threadId !== null ? { message_thread_id: conv.threadId } : {}),
-					}),
-					"sendMessage (landed reply re-delivery)",
-				);
+				const { html } = renderWindow(chunk);
+				try {
+					await withTimeout(
+						api.sendMessage(conv.chatId, html, { ...thread, parse_mode: "HTML" }),
+						"sendMessage (landed reply re-delivery)",
+					);
+				} catch (err) {
+					if (!isParseEntitiesError(err)) throw err;
+					await withTimeout(
+						api.sendMessage(conv.chatId, chunk, thread),
+						"sendMessage (landed reply re-delivery, plain)",
+					);
+				}
 			}
 		} catch (err) {
 			log.error("landed reply re-delivery failed — stays pending", err, {

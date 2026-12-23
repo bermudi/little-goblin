@@ -226,6 +226,12 @@ function ArchivedDraft({ noteId }: { noteId: string }) {
 	);
 }
 
+function takeFocus(page: HTMLDivElement | null): void {
+	if (page === null) return;
+	const held = page.ownerDocument.activeElement;
+	if (held === null || held === page.ownerDocument.body) page.focus({ preventScroll: true });
+}
+
 // The editor autosaves on a debounce with If-Match; this page owns the
 // flags, the title, versions, and the conflict bar when the server-side
 // rev moved under the editor.
@@ -645,7 +651,7 @@ export function NoteView({
 
 	const archived = note.archivedAt !== null;
 	return (
-		<div className="ops notepage">
+		<div className="ops notepage" tabIndex={-1} ref={takeFocus}>
 			{confirm.view}
 			{opError !== null && (
 				<p className="error" role="alert">

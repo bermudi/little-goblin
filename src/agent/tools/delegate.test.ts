@@ -673,6 +673,12 @@ describe("delegate tool", () => {
 		expect(row.threadId).toBeNull();
 	});
 
+	test("a chat name taken from the task does not end in half an emoji", async () => {
+		const h = harness();
+		await exec(h.tool, { action: "start", harness: "codex", task: `${"x".repeat(39)}🎉 and the rest` });
+		expect(h.pinned).toEqual(["x".repeat(39)]);
+	});
+
 	test("a parked spin-off still renders moved_to_app — the fork is kept, not orphaned", async () => {
 		const h = harness({
 			code: "agent_not_ready",

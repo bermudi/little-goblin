@@ -22,6 +22,7 @@ import { useConfirm } from "./confirm.tsx";
 import { retireHookReveals, revealHookUrl } from "./hookReveals.tsx";
 import { describe, KV, ts, tzAbbrev } from "./opsShared.tsx";
 import { pathOfRoute } from "./routing.ts";
+import { RemindersSection } from "./RemindersSection.tsx";
 import { useLive } from "./useLive.tsx";
 
 // The scheduler scans every 30 s (src/scheduler.ts TICK_MS); a program is
@@ -217,6 +218,7 @@ export function ProgramsView({
 			</div>
 			<h2 className="ops-h2">Pending approvals ({waiting})</h2>
 			<ApprovalsPanel token={token} approvals={approvals} />
+			<RemindersSection token={token} now={now} />
 			<h2 className="ops-h2">Programs ({data.programs.length})</h2>
 			{data.programs.length === 0 ? (
 				<p className="empty">No programs defined.</p>

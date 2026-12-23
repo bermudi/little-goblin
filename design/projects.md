@@ -110,7 +110,9 @@ on first boot with this change, without rewriting notes. It is not substring
 search, and chat-history search and the `note` tool's search are unchanged.
 Move, archive, restore, and delete work on the selection. A changed
 selection refuses the whole operation. Only archived notes can be deleted,
-after confirmation.
+after confirmation. In chat, Goblin can archive and restore a note, so
+"delete my shopping list" and "undo that" both work; deleting for good stays
+with the operator.
 
 **Bot access** (operator, 2026-11-28, #982). The `note` tool in a bot's
 chats reaches only that bot's notes and Global notes. Little Goblin's chats,
@@ -209,6 +211,12 @@ from a third party.
   The replacement turn reports what changed since the last surviving
   notice. Retrying an unchanged input replays its recorded notice.
   The body and diff remain available through the note tool.
+- **What the operator mentions is saved** (operator,
+  2026-12-22, #1200). A to-do, an errand or an idea goes into a note
+  (Shopping, To-do, Ideas) at once, without a question, and is ticked off
+  there. A passing thought is not a task, and a timed reminder needs no list
+  too. The prompt carries this rule, not a skill, because the failure was a
+  false "noted": the chat rolls over and the item is gone.
 
 **Refresh without push.** No socket, no new push channel (Streaming members'
 "parked" ruling stands). In v1 a note and a chat never share a screen, so no

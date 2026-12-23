@@ -45,6 +45,7 @@ import { publicLookupTool, type PublicLookupDeps } from "./tools/public-lookup.t
 import { requestSecretTool } from "./tools/request-secret.ts";
 import { frozenToolsFor } from "./frozen-tools.ts";
 import type { T3 } from "../t3.ts";
+import type { Reminders } from "../reminders.ts";
 import type { Watches } from "../watches.ts";
 import type { Posts } from "../posts.ts";
 import type { Asks } from "../asks.ts";
@@ -87,14 +88,15 @@ export interface TurnToolsDeps {
 	): DelegateToolDeps | undefined;
 	// Only the approval gate's request closure — the send credential
 	// lives behind the taps.
-	mail: Pick<MailApproval, "requestDraft" | "withdrawDraft">;
-	mailbox?: Omit<MailboxToolDeps, "conversationId" | "requestDraft" | "withdrawDraft" | "handoverRoots">;
+	mail: Pick<MailApproval, "requestDraft" | "withdrawDraft" | "waitingDrafts">;
+	mailbox?: Omit<MailboxToolDeps, "conversationId" | "requestDraft" | "withdrawDraft" | "waitingDrafts" | "handoverRoots">;
 	programApproval: Pick<ProgramApproval, "requestApproval">;
 	visionDepsFor(conv: Conversation): VisionToolDeps | undefined;
 	sandboxes: Sandboxes;
 	desktops: Desktops | null;
 	t3: T3;
 	watches: Watches;
+	reminders: Reminders;
 	posts: Pick<Posts, "add">;
 	asks: Pick<Asks, "open" | "listOpen" | "close">;
 	taskSecrets?: Pick<TaskSecrets, "open">;
@@ -188,6 +190,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 		const tools = makeTools({
 			watch: {
 				watches: deps.watches,
+				reminders: deps.reminders,
 				conversationId: conv.id,
 				showThread: (thread, messages) => deps.t3.showThread(thread, messages),
 				readPr: (repository, number) => deps.github.readPr(repository, number),
@@ -306,12 +309,13 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 								return mail.requestDraft(input, { target: targetOf(conv) });
 							},
 							withdrawDraft: (id) => mail.withdrawDraft(id, "gmail", { target: targetOf(conv) }),
+							waitingDrafts: () => mail.waitingDrafts("gmail", { target: targetOf(conv) }),
 						}
 					: undefined,
 			mailbox: channel === "app" && conv.persona === "personal" && conv.agentType === null &&
 				deps.mailbox !== undefined &&
 				(frozen.mailbox === "kept" || (frozen.mailbox === "open" && deps.mailbox.reader() !== null))
-				? { ...deps.mailbox, conversationId: conv.id, requestDraft: mail.requestDraft, withdrawDraft: mail.withdrawDraft, ...watchHandover }
+				? { ...deps.mailbox, conversationId: conv.id, requestDraft: mail.requestDraft, withdrawDraft: mail.withdrawDraft, waitingDrafts: mail.waitingDrafts, ...watchHandover }
 				: undefined,
 			history: {
 				store,

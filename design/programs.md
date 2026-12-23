@@ -22,6 +22,12 @@ Rulings:
   credentials out of model history and logs. See the
   [program proposal store](../src/program-proposals.ts) and
   [app approval tests](../src/http/app-approvals.test.ts).
+- **A repeating reminder with fixed text needs no card** (operator,
+  2026-12-22, #1195). `watch` with
+  `cron` posts the text the operator asked for. No model runs and nothing
+  is submitted, so nothing gains authority. Work that looks, searches or
+  reports each time stays a program. App chats only. See
+  [Reminders](#reminders).
 - **Firing is one path for every trigger.** Cron tick, webhook hit, or
   anything later: the charter is submitted as an ordinary user message
   into the program's pinned conversation — one shared core, per-trigger
@@ -166,7 +172,7 @@ reported message posts a notice that reads as a chat message: the program's
 name, the run's own words, and one link to its chat. The program's
 run history links each run to its chat, and the approval card shows the
 run mode. The model picks the mode when it drafts a program: `chat` when
-every run should bring a message (a reminder, a daily digest), `fresh` when
+every run should bring a message (a daily digest), `fresh` when
 the operator should hear only if something happens ("tell me if the price
 drops").
 
@@ -224,6 +230,34 @@ nothing else for the model, and it reads as above (name line, reply, link). The 
 
 **Programs page** shows the latest five scheduled executions, including
 any report alongside the turn status. Layout lives in design/app.md.
+
+## Reminders
+
+A repeating reminder is a row in its own table, `repeating_reminders`,
+never in `watches`, so an older release still reads `watches` as it was.
+Its ids come from the `watches` id counter, so a reminder and a watch
+never share an id. It counts toward the 32 per chat with watches, and a
+rolled chat's reminders follow the newest roll like watches do. Two
+scheduled times of one reminder are never less than 15 minutes apart. A
+late notice after downtime can come closer to the next one: the next one is
+on time and is not dropped for it. Creating one
+walks its real fire times (the scheduler's own next-fire function, in the
+server's zone) up to its `until` or a year ahead, at most 4000 fires, and
+refuses it if two are closer, naming both times; this takes daylight
+saving and month ends into account. Past that horizon the firing path
+holds the rule: it skips a fire under 15 minutes after the previous one
+and logs a warning. A reminder must also have a fire before its `until`. A reminder can also start later (`from`): "pause it until Monday"
+cancels it and adds it again with a start date. "Every other Friday" and
+"every 3 days" are a cron plus `everyWeeks` or `everyDays`: the cron gives
+the weekday and hour, and only every Nth week or day since the first fire
+counts. Weeks start on Monday. After downtime the missed fires collapse into one notice; over
+an hour late it says when it was due. The chat notice reaches the model
+as a `[system event: Reminder: …]` line, and the prompt says it is a
+reminder the model set, not a message from the operator. A deleted chat
+takes its reminders with it. The Programs page lists every active
+reminder, one-time and repeating, and cancels each. That includes one-time
+reminders set on Telegram: like programs, they are one operator's standing
+work, not a chat to read.
 
 Still out (machinery): proactive monitoring/heartbeat (programs are
 authority the operator granted, woken by a clock or an event — not an

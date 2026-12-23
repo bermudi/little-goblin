@@ -23,6 +23,7 @@ export interface SchedulerDeps extends WakeDeps {
 	programs: ProgramsStore;
 	sources?: SourceStore;
 	flushScheduleAlerts?(): void;
+	flushReminders?(): void;
 	/** Scores fired event text before the turn lands. Absent = no
 	 *  check; a gate outage fails open, never a held fire. */
 	checkMail?: Pick<System1Client, "decide">;
@@ -64,6 +65,13 @@ export function startScheduler(deps: SchedulerDeps, tickMs = TICK_MS): Scheduler
 				deps.flushScheduleAlerts();
 			} catch (err) {
 				log.error("scheduled execution alert pending until next scan", err, {});
+			}
+		}
+		if (deps.flushReminders) {
+			try {
+				deps.flushReminders();
+			} catch (err) {
+				log.error("repeating reminders pending until next scan", err, {});
 			}
 		}
 		let due: Program[];

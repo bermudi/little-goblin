@@ -266,7 +266,7 @@ export interface NoteStore {
 	// or a stale panel rolls newer work back silently.
 	restore(id: string, rev: number, expectedRev: number): Note;
 	setPinned(id: string, pinned: boolean): Note;
-	setArchived(id: string, archived: boolean): Note;
+	setArchived(id: string, archived: boolean, conversation?: string): Note;
 	listVersions(id: string): NoteVersionMeta[];
 	getVersion(id: string, rev: number): NoteVersion | null;
 	listEdits(id: string, before?: number): NoteEditPage;
@@ -452,6 +452,20 @@ function toVersionMeta(
 		at: r.at,
 		bytes,
 	};
+}
+
+const LIST_ITEM = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]/;
+const LIST_CONTINUATION = /^[ \t]+\S/;
+
+function endsInListItem(text: string): boolean {
+	let end = text.length;
+	for (;;) {
+		const start = text.lastIndexOf("\n", end - 1) + 1;
+		const line = text.slice(start, end).replace(/\r$/, "");
+		if (LIST_ITEM.test(line)) return true;
+		if (start === 0 || !LIST_CONTINUATION.test(line)) return false;
+		end = start - 1;
+	}
 }
 
 export function openNotes(
@@ -769,7 +783,11 @@ export function openNotes(
 		patch,
 		append(id, text, source, conversation, message) {
 			const current = mustGet(id);
-			const body = current.body === "" ? text : `${current.body.replace(/\n+$/, "")}\n\n${text}`;
+			const kept = current.body.replace(/[\r\n]+$/, "");
+			const added = text.replace(/^[\r\n]+/, "");
+			const line = current.body.includes("\r\n") ? "\r\n" : "\n";
+			const gap = endsInListItem(kept) && LIST_ITEM.test(added) ? line : line + line;
+			const body = current.body === "" ? text : `${kept}${gap}${added}`;
 			return write(id, { body }, source, { ...message, conversation, expectedRev: current.rev });
 		},
 		replaceRanges(id, edits, conversation, message) {
@@ -818,7 +836,14 @@ export function openNotes(
 			})();
 		},
 		setPinned: (id, pinned) => patch(id, { pinned }, "app"),
-		setArchived: (id, archived) => patch(id, { archived }, "app"),
+		setArchived(id, archived, conversation) {
+			return db.transaction(() => {
+				const current = mustGet(id);
+				if (conversation !== undefined) checkAgentWrite(current, conversation);
+				if ((current.archivedAt !== null) !== archived) applyArchive(id, archived);
+				return mustGet(id);
+			})();
+		},
 		listVersions(id) {
 			mustGet(id);
 			return qVersionMetas.all(id).map((r) => toVersionMeta(r, r.bytes));

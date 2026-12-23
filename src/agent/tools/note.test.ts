@@ -8,6 +8,7 @@ import { setLogFile } from "../../log.ts";
 import { noteFence, openNotes } from "../../notes.ts";
 import { openSources } from "../../sources.ts";
 import { seedLegacyProject, seedLegacyProjectNote } from "../../testkit/legacy-project.ts";
+import { zodInputJsonSchema } from "../../tool.ts";
 import { policyOf } from "../tool-policy.ts";
 import { noteInputSchema, noteTool, type NoteToolDeps } from "./note.ts";
 import { useHome } from "../../testkit.ts";
@@ -38,7 +39,7 @@ describe("note tool input schema", () => {
 		expect(wire.type).toBe("object");
 		expect(wire.properties?.action).toEqual({
 			type: "string",
-			enum: ["list", "read", "create", "append", "replace", "replace_range"],
+			enum: ["list", "read", "create", "append", "replace", "replace_range", "archive", "restore"],
 		});
 		expect(noteInputSchema.safeParse({}).success).toBe(false);
 		expect(noteInputSchema.safeParse({ action: "read" }).success).toBe(false);
@@ -57,6 +58,21 @@ describe("note tool input schema", () => {
 });
 
 describe("note tool actions", () => {
+	test("archive puts a note away with its text, and restore brings it back", async () => {
+		const { tool, deps } = setup();
+		const { id } = deps.notes.create({ title: "Shopping", body: "- milk" });
+		const titles = async (input: object) =>
+			((await exec(tool, { action: "list", ...input })) as { notes: { title: string }[] }).notes.map(({ title }) => title);
+		expect(await exec(tool, { action: "archive", id })).toMatchObject({ archived: true, note: { id } });
+		expect(await titles({})).toEqual([]);
+		expect(await titles({ archived: true })).toEqual(["Shopping"]);
+		expect(await exec(tool, { action: "append", id, text: "- eggs" })).toEqual({ error: "note is archived" });
+		expect(await exec(tool, { action: "archive", id })).toMatchObject({ archived: true });
+		expect(await exec(tool, { action: "restore", id })).toMatchObject({ archived: false });
+		expect(deps.notes.get(id)?.body).toBe("- milk");
+		expect(await titles({})).toEqual(["Shopping"]);
+	});
+
 	test("partial note writes retain the prior revision's trust", async () => {
 		const { deps, store } = setup();
 		const sources = openSources(store.db);
@@ -174,7 +190,7 @@ describe("note tool actions", () => {
 			created: true,
 			note: { rev: 1 },
 		});
-		const reasonOnly = await exec(tool, { action: "create", title: "Reason only", reason: "Keep this reference" }) as { note: { id: string } };
+		const reasonOnly = await exec(tool, { action: "create", title: "Reason only", body: "", reason: "Keep this reference" }) as { note: { id: string } };
 		expect(await exec(tool, { action: "history", id: reasonOnly.note.id })).toMatchObject({
 			edits: [{ what: null, reason: "Keep this reference" }],
 		});
@@ -220,13 +236,37 @@ describe("note tool actions", () => {
 		expect(versions[0]?.conversation).toBe("app/c1");
 	});
 
+	test("create with its content in the wrong field refuses instead of making an empty note", async () => {
+		const { tool, deps } = setup();
+		for (const field of ["text", "content", "markdown"]) {
+			const sent = noteInputSchema.safeParse({ action: "create", title: "Wifi", [field]: "on the shelf" });
+			expect(sent.success ? await exec(tool, sent.data) : { error: sent.error.issues[0]?.message }).toEqual({
+				error: expect.stringContaining("create needs the note's text in body"),
+			});
+		}
+		expect(await exec(tool, { action: "create", title: "Wifi", body: "a", text: "b" })).toEqual({
+			error: expect.stringContaining("body, not text"),
+		});
+		for (const field of ["text", "content", "markdown"]) {
+			const sent = noteInputSchema.safeParse({ action: "create", title: "Wifi", body: "", [field]: "on the shelf" });
+			expect(sent.success).toBe(false);
+			expect(sent.success ? "" : sent.error.issues[0]?.message).toContain(`body, not ${field}`);
+		}
+		expect(noteInputSchema.safeParse({ action: "create", title: "Blank", body: "" }).success).toBe(true);
+		const declared = Object.keys((zodInputJsonSchema(noteInputSchema) as { properties: Record<string, unknown> }).properties);
+		expect(declared).not.toContain("content");
+		expect(declared).not.toContain("markdown");
+		expect(noteInputSchema.safeParse({ action: "append", id: "n1", text: "more" }).success).toBe(true);
+		expect(deps.notes.list({ limit: 5 })).toEqual([]);
+	});
+
 	test("project-era scope inputs parse but cannot create or select a project scope", async () => {
 		const { tool, deps, store } = setup();
 		const project = seedLegacyProject(store.db, { name: "proj one" });
 		seedLegacyProjectNote(store.db, { projectId: project.id, title: "project note" });
 		deps.notes.create({ title: "loose note" });
 		const legacy = noteTool({ ...deps, legacyDeclaration: true });
-		const created = (await exec(legacy, { action: "create", title: "a", where: "here" })) as {
+		const created = (await exec(legacy, { action: "create", title: "a", body: "", where: "here" })) as {
 			note: { id: string };
 		};
 		expect(deps.notes.get(created.note.id)?.projectId).toBeNull();
@@ -436,6 +476,9 @@ describe("note tool access by bot", () => {
 			});
 			expect(await exec(goblinTool, { action: "append", id: other.id, text: "x", what: "Added x", reason: "Test" }))
 				.toEqual({ error: `note ${other.id} belongs to Desk; this chat can read it but not edit it` });
+			expect(await exec(goblinTool, { action: "archive", id: other.id }))
+				.toEqual({ error: `note ${other.id} belongs to Desk; this chat can read it but not edit it` });
+			expect(notes.get(other.id)?.archivedAt).toBeNull();
 			expect(await exec(goblinTool, { action: "append", id: local.id, text: "Dune", what: "Added a book", reason: "Asked" }))
 				.toMatchObject({ note: { rev: 2 } });
 

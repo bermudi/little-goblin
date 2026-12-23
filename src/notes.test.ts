@@ -171,6 +171,29 @@ describe("the write path", () => {
 		expect(versions[99]!.rev).toBe(6);
 	});
 
+	test.each([
+		["- [ ] rice\n- [x] beans\n", "- [ ] olive oil\n", "- [ ] rice\n- [x] beans\n- [ ] olive oil\n"],
+		["1. one\n2. two", "3. three", "1. one\n2. two\n3. three"],
+		["- rice", "\n- olive oil", "- rice\n- olive oil"],
+		["- rice", "Buy it on Friday.", "- rice\n\nBuy it on Friday."],
+		["A paragraph.", "- rice", "A paragraph.\n\n- rice"],
+		["-5 degrees", "-6 degrees", "-5 degrees\n\n-6 degrees"],
+		["", "- rice", "- rice"],
+		["- rice\r\n", "\r\n- olive oil\r\n", "- rice\r\n- olive oil\r\n"],
+		["- rice\r\n\r\n", "- olive oil", "- rice\r\n- olive oil"],
+		["One.\r\nTwo.", "Three.", "One.\r\nTwo.\r\n\r\nThree."],
+		["- [ ] coffee\n  ground, medium roast", "- [ ] milk", "- [ ] coffee\n  ground, medium roast\n- [ ] milk"],
+		["1. one\n   more\n   still more\n", "2. two", "1. one\n   more\n   still more\n2. two"],
+		["- coffee\r\n  ground", "- milk", "- coffee\r\n  ground\r\n- milk"],
+		["- coffee\n  ground\n\nA note.", "- milk", "- coffee\n  ground\n\nA note.\n\n- milk"],
+		["Notes\n  indented aside", "- rice", "Notes\n  indented aside\n\n- rice"],
+		["- coffee\n  ground", "Buy it.", "- coffee\n  ground\n\nBuy it."],
+	])("append to %j joins lists without a blank line and keeps paragraphs apart", (body, text, expected) => {
+		const { notes } = setup();
+		const n = notes.create({ title: "Shopping", body });
+		expect(notes.append(n.id, text, "agent").body).toBe(expected);
+	});
+
 	test("the body cap is enforced at the store — create, write, and accreting appends", () => {
 		const { notes } = setup();
 		const over = "x".repeat(NOTE_BODY_MAX + 1);

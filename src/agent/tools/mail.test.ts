@@ -11,6 +11,7 @@ function toolFor(requestDraft?: MailToolDeps["requestDraft"], withdrawDraft?: Ma
 		requestDraft:
 			requestDraft ?? (async () => ({ queued: 1, status: "awaiting operator approval" })),
 		withdrawDraft: withdrawDraft ?? (async (id) => ({ cancelled: id, status: "cancelled" })),
+		waitingDrafts: () => ({ drafts: [] }),
 	});
 }
 
@@ -25,10 +26,10 @@ describe("mail tool", () => {
 		});
 	});
 
-	test("provider sees an object schema admitting only send and cancel", () => {
+	test("provider sees an object schema admitting only send, cancel and waiting", () => {
 		const wire = z.toJSONSchema(mailInputSchema);
 		expect(wire.type).toBe("object");
-		expect(wire.properties?.action).toEqual({ type: "string", enum: ["send", "cancel"] });
+		expect(wire.properties?.action).toEqual({ type: "string", enum: ["send", "cancel", "waiting"] });
 		expect(wire.required).toContain("action");
 		expect(mailInputSchema.safeParse({}).success).toBe(false);
 		expect(mailInputSchema.safeParse({ action: "send", body: "hello" }).success).toBe(false);

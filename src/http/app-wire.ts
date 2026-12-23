@@ -775,6 +775,26 @@ export interface AppProgramView {
 	lastSkipReason: string | null;
 }
 
+export interface AppReminderItem {
+	id: number;
+	kind: "once" | "repeating";
+	text: string;
+	at: string;
+	cron: string | null;
+	until: string | null;
+	everyDays: number | null;
+	everyWeeks: number | null;
+}
+
+export interface AppRemindersResponse {
+	reminders: AppReminderItem[];
+	serverTimeZone: string;
+}
+
+export interface AppReminderCancelResponse {
+	cancelled: number;
+}
+
 export interface AppProgramMutationResponse {
 	status: "updated" | "proposal" | "deleted" | "rotated" | "error";
 	message: string;

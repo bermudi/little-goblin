@@ -6,6 +6,7 @@ import type { WakeStore } from "./wake-store.ts";
 import { log } from "./log.ts";
 import { mailboxFilterSchema, mailboxPositionSchema } from './mailbox.ts';
 import type { MailboxFilter, MailboxPosition } from './mailbox.ts';
+import { ensureRemindersSchema } from "./reminders-schema.ts";
 import { reserveSiblingRowId } from "./sqlite.ts";
 
 export const prSnapshotSchema = z.object({
@@ -98,6 +99,7 @@ const watchFields = `id, conversation_id, target_json, reason, baseline_json, st
 
 export function ensureWatchesSchema(db: Database): void {
 	db.transaction(() => {
+		ensureRemindersSchema(db);
 		const needsMigration = db.query("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'mailbox_watches'").get() === null;
 		for (const table of ["watches", "mailbox_watches"] as const) {
 			const legacy = table === "watches";
@@ -154,10 +156,12 @@ export function makeWatches(db: Database, now: () => Date): Watches {
 	function scopedRows(id: string) {
 		return activeRows.all().filter(row => sameChat(row.conversation_id, id));
 	}
+	const reminderChats = db.query<{ conversation_id: string }, []>("SELECT conversation_id FROM repeating_reminders WHERE state = 'active'");
 	function add(input: Parameters<Watches["add"]>[0]): Watch {
 		const result = db.transaction(() => {
-			const n = scopedRows(input.conversationId).length;
-			if (n >= 32) throw new Error("a conversation can have at most 32 active watches");
+			const n = scopedRows(input.conversationId).length +
+				reminderChats.all().filter(row => sameChat(row.conversation_id, input.conversationId)).length;
+			if (n >= 32) throw new Error("a conversation can have at most 32 active watches and reminders");
 			const createdAt = now().toISOString();
 			const mailbox = input.target.kind === "mailbox";
 			const table = mailbox ? "mailbox_watches" : "watches";

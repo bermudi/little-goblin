@@ -1394,6 +1394,25 @@ describe("schedule fire retry ladder", () => {
 		return captured.map((l) => JSON.parse(l) as Record<string, unknown>);
 	}
 
+	test("each scan delivers due reminders, and a failing delivery does not stop the programs", () => {
+		const h = harness();
+		let scans = 0;
+		h.deps.flushReminders = () => {
+			scans++;
+			if (scans === 1) throw new Error("reminder store busy");
+		};
+		ladderProgram(h);
+		const scheduler = startScheduler(h.deps, 3_600_000);
+		try {
+			expect(scans).toBe(1);
+			expect(h.submitted).toHaveLength(1);
+			scheduler.tick();
+			expect(scans).toBe(2);
+		} finally {
+			scheduler.stop();
+		}
+	});
+
 	test("scheduled alerts retry independently of the work and do not infer success from prose", async () => {
 		const h = harness();
 		const alerts: string[] = [];

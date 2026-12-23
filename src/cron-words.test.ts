@@ -11,12 +11,23 @@ test("common shapes read as plain words", () => {
 	expect(cronWords("*/15 * * * *")).toBe("Every 15 minutes");
 	expect(cronWords("0 * * * *")).toBe("Hourly");
 	expect(cronWords("0 */6 * * *")).toBe("Every 6 hours");
+	expect(cronWords("0 9 * * 1-3")).toBe("Monday to Wednesday 09:00");
+	expect(cronWords("0 8,20 * * *")).toBe("Daily 08:00 and 20:00");
+	expect(cronWords("0 8,14,20 * * 1-5")).toBe("Weekdays 08:00, 14:00 and 20:00");
+	expect(cronWords("0 9 1,15 * *")).toBe("Monthly on days 1 and 15, 09:00");
+	expect(cronWords("0 9 L * *")).toBe("Monthly on the last day, 09:00");
+	expect(cronWords("0 9 15,L * *")).toBe("Monthly on day 15 and the last day, 09:00");
+	expect(cronWords("0 9 14 9 *")).toBe("Every year on Sep 14, 09:00");
+	expect(cronWords("0 8 22-26 12 *")).toBe("Dec 22 to 26, 08:00");
 });
 
 test("shapes it does not cover return null so the caller shows the raw cron", () => {
 	expect(cronWords("0 9 * 6 *")).toBeNull();
 	expect(cronWords("0 9 1 * 1")).toBeNull();
 	expect(cronWords("0 25 * * *")).toBeNull();
-	expect(cronWords("0 9 * * 1-3")).toBeNull();
+	expect(cronWords("0 9 14 9 1")).toBeNull();
+	expect(cronWords("0 9 14 13 *")).toBeNull();
+	expect(cronWords("0 8,25 * * *")).toBeNull();
+	expect(cronWords("0 9 * * 3-1")).toBeNull();
 	expect(cronWords("nonsense")).toBeNull();
 });

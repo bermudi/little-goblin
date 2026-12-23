@@ -139,6 +139,13 @@ describe("space table width", () => {
 	});
 });
 
+describe("reminders table", () => {
+	test("cell labels stay inline with their value", () => {
+		expect(css).toMatch(/\.reminders-table \.dt-cell small\s*\{\s*display:\s*block;\s*\}/);
+		expect(css).not.toMatch(/\.reminders-table \.dt-cell\[data-label\]\s*\{[^}]*flex-direction/);
+	});
+});
+
 describe("approval card title", () => {
 	test("a long name wraps in full, so the operator reads what they approve", () => {
 		const rule = /\n\.approval-card \.op-item-title \{([^}]*)\}/.exec(css)?.[1] ?? "";

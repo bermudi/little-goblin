@@ -122,6 +122,18 @@ describe("buildSystemPrompt", () => {
 			delete process.env.GOBLIN_HOME;
 		}
 	});
+	test("the watch tool's reminder line is explained, and only when the tool is mounted", () => {
+		const home = useHome("goblin-prompt-reminders-");
+		process.env.GOBLIN_HOME = home;
+		try {
+			const withWatch = buildSystemPrompt(conv, ["bash", "watch", "program"]).text;
+			expect(withWatch).toContain("A [system event: Reminder: …] line is one you set, now posted; it is not a message from them.");
+			expect(withWatch).toContain("manages standing orders, for work to do each time");
+			expect(buildSystemPrompt(conv, ["bash", "program"]).text).not.toContain("Reminder: …");
+		} finally {
+			delete process.env.GOBLIN_HOME;
+		}
+	});
 	test("tools reached only as goblin commands are named as commands, not tools", () => {
 		const home = useHome("goblin-prompt-commands-");
 		process.env.GOBLIN_HOME = home;
@@ -623,6 +635,21 @@ test("a bot's folder keeps workspace identity and skill links absolute", () => {
 	expect(text).toContain(`drafts under ${join(paths.skillsProposed(), "<name>", "SKILL.md")}`);
 	expect(text).toContain(`skills-ref validate '${join(paths.skills(), "<name>")}'`);
 	expect(sources).toContain(`chat-workdir:${workdir}`);
+});
+
+test("the rule to save what the operator mentions rides the note tool", () => {
+	useHome("goblin-prompt-");
+	mkdirSync(paths.workspace(), { recursive: true });
+	expect(buildSystemPrompt(conv, [...tools, "note"]).text).toContain("something you did not save");
+	expect(buildSystemPrompt(conv, tools).text).not.toContain("something you did not save");
+});
+
+test("an open detail is picked and said, and one question is the most", () => {
+	useHome("goblin-prompt-");
+	mkdirSync(paths.workspace(), { recursive: true });
+	const text = buildSystemPrompt(conv, tools).text;
+	expect(text).toContain("say what you picked");
+	expect(text).toContain("when a wrong pick costs money or reaches other people");
 });
 
 describe("the app fence convention", () => {

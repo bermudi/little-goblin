@@ -198,7 +198,15 @@ export function openCacheObservation(
 			AND status = 'completed' AND started_ms > ?`,
 	);
 	const qFailed = db.query(
-		"UPDATE model_cache_calls SET status = 'failed', finished_ms = ? WHERE call_id = ?",
+		"UPDATE model_cache_calls SET status = 'failed', finished_ms = ?, prompt_hashes = '[]' WHERE call_id = ?",
+	);
+	const qForgetSuperseded = db.query(
+		`UPDATE model_cache_calls SET prompt_hashes = '[]'
+		WHERE conversation_id = ?1 AND route_key = ?2 AND purpose IS ?3
+			AND status = 'completed' AND prompt_hashes <> '[]'
+			AND call_id <> (SELECT call_id FROM model_cache_calls
+				WHERE conversation_id = ?1 AND route_key = ?2 AND purpose IS ?3 AND status = 'completed'
+				ORDER BY started_ms DESC, rowid DESC LIMIT 1)`,
 	);
 	const qPrev = db.query(
 		`SELECT started_ms, finished_ms, head_hash, settings_hash, prompt_hashes
@@ -362,6 +370,7 @@ export function openCacheObservation(
 						cacheTtlMs,
 						input.callId,
 					);
+					qForgetSuperseded.run(input.conversationId, input.routeKey, input.purpose);
 					settled = true;
 				},
 				fail() {

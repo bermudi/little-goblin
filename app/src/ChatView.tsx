@@ -19,7 +19,7 @@ import { Outline } from "./Outline.tsx";
 import { usePhoneWidth } from "./usePhoneWidth.ts";
 import { DocViewerProvider } from "./docview.tsx";
 import { NoteConversationContext } from "./markdown.tsx";
-import { copyInlineSelection, hasUiPart, MessageParts } from "./chat/MessageParts.tsx";
+import { copyInlineSelection, hasActionPart, hasUiPart, MessageParts } from "./chat/MessageParts.tsx";
 import { placeSentMedia } from "./chat/sentMedia.ts";
 import { useTranscriptFollow } from "./chat/useTranscriptFollow.ts";
 import { QuoteFab } from './chat/QuoteFab.tsx';
@@ -1265,6 +1265,12 @@ function Chat({
     submitLatest.current = submit;
   });
   const onUiAction = useCallback((text: string) => void submitLatest.current({ text }), []);
+  const openNoteLatest = useRef(onOpenNote);
+  useLayoutEffect(() => {
+    openNoteLatest.current = onOpenNote;
+  });
+  const openNoteStable = useCallback((id: string) => openNoteLatest.current?.(id), []);
+  const rowOpenNote = onOpenNote === undefined ? undefined : openNoteStable;
 
   const mergeDraftRestore = (parts: UIMessage["parts"], ids: string[]) => {
     setDraftRestore((current) => ({
@@ -1623,7 +1629,7 @@ function Chat({
                         }
                         onSave={() => void saveEdit(m)}
                         onCancel={cancelEdit}
-                        onOpenNote={onOpenNote}
+                        onOpenNote={rowOpenNote}
                       />
                     ) : (
                       <>
@@ -1632,7 +1638,7 @@ function Chat({
                             parts={m.parts}
                             token={token}
                             conversationId={conversationId}
-                            onOpenNote={onOpenNote}
+                            onOpenNote={rowOpenNote}
                             clipFences
                           />
                         </UserFold>
@@ -1666,7 +1672,7 @@ function Chat({
                         token={token}
                         conversationId={conversationId}
                         messages={hasUiPart(m.parts) ? displayed : undefined}
-                        onOpenNote={onOpenNote}
+                        onOpenNote={rowOpenNote}
                       />
                     </div>
                   );
@@ -1697,7 +1703,7 @@ function Chat({
                           token={token}
                           conversationId={conversationId}
                           messages={hasUiPart(m.parts) ? displayed : undefined}
-                          onOpenNote={onOpenNote}
+                          onOpenNote={rowOpenNote}
                         />
                       </details>
                     </>
@@ -1712,7 +1718,7 @@ function Chat({
                           token={token}
                           conversationId={conversationId}
                           messages={hasUiPart(unlanded.reply) ? displayed : undefined}
-                          onOpenNote={onOpenNote}
+                          onOpenNote={rowOpenNote}
                           ended
                         />
                         <div className="msg-meta">
@@ -1759,13 +1765,13 @@ function Chat({
                       sentMedia={placedMedia.byReply.get(m.id)}
                       token={token}
                       conversationId={conversationId}
-                      busy={busy}
+                      busy={hasActionPart(m.parts) && busy}
                       working={m.id === liveReplyId}
                       streaming={
                         status === "streaming" && m.id === lastAssistantId
                       }
                       messages={hasUiPart(m.parts) ? displayed : undefined}
-                      onOpenNote={onOpenNote}
+                      onOpenNote={rowOpenNote}
                       onAction={onUiAction}
                     />
                     <ActionBar
@@ -1896,7 +1902,7 @@ function Chat({
           draftScope={conversationId}
           busy={busy}
           liveCtx={liveCtx}
-          onOpenNote={onOpenNote}
+          onOpenNote={rowOpenNote}
           notes={notePins ? { kind: "chat", conversationId, rolling } : undefined}
           onGoToQuote={(messageId) => {
             const source = scrollRef.current?.querySelector(`[data-message-id="${CSS.escape(messageId)}"]`);

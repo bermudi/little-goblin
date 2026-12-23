@@ -537,6 +537,132 @@ describe("sent inline chip details", () => {
     expect(dom.win.document.activeElement as unknown).toBe(chip);
   });
 
+  test("a parent redraw with a new note callback does not redraw the loaded messages", async () => {
+    const jsonResponse = (body: unknown) =>
+      new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+    let reads = 0;
+    const note = {
+      id: "n-1",
+      inline: true,
+      get title() {
+        reads++;
+        return "Budget";
+      },
+    };
+    const transcript = {
+      messages: [{ id: "s-1", role: "system", parts: [{ type: "text", text: "see " }, { type: "data-note", data: note }] }],
+      ratings: [],
+      rateableMessageIds: [],
+    };
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith("/messages"))
+        return Object.assign(jsonResponse({}), { json: async () => transcript });
+      if (url.endsWith("/pending")) return jsonResponse({ items: [] });
+      if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+      return jsonResponse({ model: "prov/model", thinking: "off", favorites: [], catalog: [], thinkingLevels: ["off"] });
+    }) as typeof fetch;
+    const opened: string[] = [];
+    let redraw = () => {};
+    function Parent() {
+      const [count, setCount] = useState(0);
+      redraw = () => setCount((n) => n + 1);
+      return (
+        <ChatView
+          token={null}
+          conversationId="app/redraw"
+          title={null}
+          seed={null}
+          onSeeded={() => {}}
+          onOpenNote={(id) => opened.push(`${count}:${id}`)}
+        />
+      );
+    }
+    dom.root = createRoot(dom.container);
+    await act(async () => dom.root?.render(<Parent />));
+    await settle(() => dom.container.querySelector(".msg.system .goblin-chip") !== null);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+
+    const before = reads;
+    await act(async () => redraw());
+    await act(async () => redraw());
+    expect(reads).toBe(before);
+
+    const chip = dom.container.querySelector<HTMLElement>(".msg.system .goblin-chip");
+    await act(async () => {
+      chip?.dispatchEvent(new dom.win.MouseEvent("click", { bubbles: true }) as unknown as Event);
+    });
+    await act(async () => {
+      dom.win.document
+        .querySelector('[role="dialog"] button')
+        ?.dispatchEvent(new dom.win.Event("click", { bubbles: true }));
+    });
+    expect(opened).toEqual(["2:n-1"]);
+  });
+
+  test("a turn starting does not redraw earlier replies that have nothing to press", async () => {
+    const jsonResponse = (body: unknown) =>
+      new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+    let reads = 0;
+    let loads = 0;
+    const call = {
+      type: "tool-bash",
+      toolCallId: "t-1",
+      state: "output-available",
+      output: "done",
+      get input() {
+        reads++;
+        return { command: "true" };
+      },
+    };
+    const transcript = {
+      messages: [
+        { id: "u-1", role: "user", parts: [{ type: "text", text: "run it" }] },
+        { id: "a-1", role: "assistant", parts: [call, { type: "text", text: "ran" }] },
+        { id: "u-2", role: "user", parts: [{ type: "text", text: "thanks" }] },
+        { id: "a-2", role: "assistant", parts: [{ type: "text", text: "welcome" }] },
+      ],
+      ratings: [],
+      rateableMessageIds: [],
+    };
+    const encoder = new TextEncoder();
+    let events!: ReadableStreamDefaultController<Uint8Array>;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith("/messages"))
+        return loads++ === 0
+          ? Object.assign(jsonResponse({}), { json: async () => transcript })
+          : new Promise<Response>(() => {});
+      if (url.endsWith("/pending")) return jsonResponse({ items: [] });
+      if (url.endsWith("/events"))
+        return new Response(new ReadableStream<Uint8Array>({
+          start: (controller) => {
+            events = controller;
+            controller.enqueue(encoder.encode('data: {"type":"state","live":false}\n\n'));
+          },
+        }));
+      if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+      return jsonResponse({ model: "prov/model", thinking: "off", favorites: [], catalog: [], thinkingLevels: ["off"] });
+    }) as typeof fetch;
+    dom.root = createRoot(dom.container);
+    await act(async () =>
+      dom.root?.render(
+        <ChatView token={null} conversationId="app/busy" title={null} seed={null} onSeeded={() => {}} />,
+      ),
+    );
+    await settle(() => dom.container.textContent?.includes("welcome") === true);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    const stop = () => dom.container.querySelector('button[aria-label="Stop"]');
+    expect(stop()).toBeNull();
+
+    const before = reads;
+    expect(before).toBeGreaterThan(0);
+    await act(async () => events.enqueue(encoder.encode('data: {"type":"state","live":true,"elapsedMs":1000}\n\n')));
+    await settle(() => stop() !== null);
+    expect(stop()).not.toBeNull();
+    expect(reads).toBe(before);
+  });
+
   test("copying a sent selection keeps its chip when pasted into the composer", async () => {
     const jsonResponse = (body: unknown) =>
       new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });

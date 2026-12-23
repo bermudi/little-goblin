@@ -947,6 +947,32 @@ describe("quiet harbor regressions", () => {
 			}
 		});
 
+		test("opening the list asks for it at once; only typing waits", async () => {
+			const urls: string[] = [];
+			const listFetch = globalThis.fetch;
+			globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+				const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+				if (url.startsWith("/api/app/notes")) urls.push(url);
+				return listFetch(input, init);
+			}) as typeof fetch;
+			root = createRoot(container);
+			await act(async () => {
+				root?.render(withLive(<NotesIndex token={null} onOpen={() => {}} />));
+			});
+			await settle();
+			expect(urls).toHaveLength(1);
+			const search = container.querySelector<HTMLInputElement>('input[aria-label="Search notes"]')!;
+			await act(async () => {
+				search.focus();
+				Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!.call(search, "milk");
+				search.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+				search.dispatchEvent(new win.KeyboardEvent("keyup", { bubbles: true, key: "k" }) as unknown as Event);
+			});
+			await settle();
+			expect(urls).toHaveLength(1);
+			await waitFor(() => urls.some((url) => url.includes("q=milk")), "the search request");
+		});
+
 		test("a complete list carries no truncation notice", async () => {
 			listBodies = {
 				active: { notes: [SUMMARY], truncated: false },

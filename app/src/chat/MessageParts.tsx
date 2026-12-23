@@ -588,6 +588,10 @@ export function copyInlineSelection(event: ClipboardEvent<HTMLElement>): void {
   event.preventDefault();
 }
 
+export function hasActionPart(parts: UIMessage["parts"]): boolean {
+  return hasUiPart(parts) || parts.some(isRequestPart);
+}
+
 export function hasUiPart(parts: UIMessage["parts"]): boolean {
   return parts.some((p) => isToolUIPart(p) && getToolName(p) === "ui");
 }

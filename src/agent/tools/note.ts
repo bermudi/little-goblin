@@ -277,6 +277,10 @@ export const noteTool = (deps: NoteToolDeps) =>
 				...("reason" in input && input.reason !== undefined ? { reason: input.reason } : {}),
 			};
 			const chatBot = deps.notes.chatBot(deps.conversation);
+			const refuseRead = (refusal: { error: string }) => {
+				context?.noteRead?.({ trust: "trusted", origins: [] });
+				return refusal;
+			};
 			const blocked = (id: string) => {
 				const note = deps.notes.get(id);
 				return note !== null && noteAccess(note, chatBot) === "none";
@@ -311,13 +315,11 @@ export const noteTool = (deps: NoteToolDeps) =>
 					}
 					case "read": {
 						const note = deps.notes.get(input.id);
-						if (note === null) return { error: `no such note: ${input.id}` };
-						if (noteAccess(note, chatBot) === "none") return unavailable(input.id);
+						if (note === null) return refuseRead({ error: `no such note: ${input.id}` });
+						if (noteAccess(note, chatBot) === "none") return refuseRead(unavailable(input.id));
 						const offset = input.offset ?? 0;
 						if (offset > note.body.length) {
-							return {
-								error: `offset ${offset} is beyond end of note (${note.body.length} chars)`,
-							};
+							return refuseRead({ error: `offset ${offset} is beyond end of note (${note.body.length} chars)` });
 						}
 						const start = wholeBoundary(note.body, offset);
 						const end = wholeBoundary(note.body, offset + READ_CHARS);

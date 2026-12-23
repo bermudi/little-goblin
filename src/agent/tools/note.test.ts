@@ -72,6 +72,23 @@ describe("note tool actions", () => {
 		}
 	});
 
+	test("a read that brings back only a refusal does not mark the chat", async () => {
+		const { tool, deps } = setup();
+		const note = deps.notes.create({ title: "Short", body: "abc" }, "app");
+		for (const input of [
+			{ action: "read", id: "no-such-note" },
+			{ action: "read", id: note.id, offset: 99 },
+		]) {
+			const reads: unknown[] = [];
+			const out = await (tool as unknown as { execute: (i: unknown, o: unknown) => Promise<unknown> }).execute(input, {
+				toolCallId: "n",
+				noteRead: (source: unknown) => reads.push(source),
+			});
+			expect(out).toHaveProperty("error");
+			expect(reads).toEqual([{ trust: "trusted", origins: [] }]);
+		}
+	});
+
 	test("a note preview never ends in half of a character pair", async () => {
 		const { tool, deps } = setup();
 		deps.notes.create({ title: "Emoji", body: `${"a".repeat(199)}\u{1F600} more` }, "app");

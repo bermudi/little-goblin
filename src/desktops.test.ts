@@ -802,6 +802,18 @@ describe("desktops pool", () => {
 		});
 	});
 
+	test("an action that failed can be tried again after a fresh screenshot", async () => {
+		const failing = { failCua: true };
+		const engine = fakeEngine(failing);
+		const { desktops, name } = await fresh(engine);
+		await desktops.claim(name, RUN_A);
+		const first = await desktops.screenshot(name);
+		await expect(desktops.act(name, RUN_A, first.id, CLICK)).rejects.toThrow(/fresh screenshot before retrying/);
+		failing.failCua = false;
+		const second = await desktops.screenshot(name);
+		await desktops.act(name, RUN_A, second.id, CLICK);
+	});
+
 	test("a changed frame unblocks an identical action", async () => {
 		const engine = fakeEngine({ varyFrames: true });
 		const { desktops, name } = await fresh(engine);

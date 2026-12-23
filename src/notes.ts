@@ -166,6 +166,12 @@ function placeEdit(body: string, { start, end, expected }: NoteRangeEdit): { sta
 	return `expected text is in the note more than once, at ${places.slice(0, PLACES_NAMED).join(", ")}${more} — add more of the text around it, or give one of these as start`;
 }
 
+function inLineBreaksOf(body: string, edit: NoteRangeEdit): NoteRangeEdit {
+	if (!body.includes("\r\n") || /(?<!\r)\n/.test(body)) return edit;
+	const crlf = (text: string) => text.replace(/\r?\n/g, "\r\n");
+	return { ...edit, expected: crlf(edit.expected), text: crlf(edit.text) };
+}
+
 export class NoteRangeError extends Error {
 	constructor(
 		message: string,
@@ -806,7 +812,8 @@ export function openNotes(
 				log.info("note range refused", { note: id, conversation: conversation ?? null, reason });
 				throw new NoteRangeError(reason, current.rev);
 			};
-			const sorted = edits.map((edit, i) => {
+			const sorted = edits.map((raw, i) => {
+				const edit = inLineBreaksOf(current.body, raw);
 				const place = placeEdit(current.body, edit);
 				return typeof place === "string" ? refuse(`edit ${i}: ${place}`) : { ...place, text: edit.text };
 			}).sort((a, b) => a.start - b.start);

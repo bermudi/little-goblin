@@ -276,6 +276,15 @@ describe("titles", () => {
 });
 
 describe("replaceRanges", () => {
+	test("a note with Windows line breaks takes an edit written with plain ones", () => {
+		const { notes } = setup();
+		const n = notes.create({ title: "crlf", body: "one\r\ntwo\r\nthree\r\n" });
+		expect(notes.replaceRanges(n.id, [{ expected: "two\nthree", text: "2\n3\n4" }]).body).toBe("one\r\n2\r\n3\r\n4\r\n");
+		expect(notes.replaceRanges(n.id, [{ expected: "one\r\n2", text: "1\r\ntwo" }]).body).toBe("1\r\ntwo\r\n3\r\n4\r\n");
+		const mixed = notes.create({ title: "mixed", body: "a\nb\r\nc" });
+		expect(notes.replaceRanges(mixed.id, [{ expected: "a\nb", text: "a\nB" }]).body).toBe("a\nB\r\nc");
+	});
+
 	test("an insertion with nothing to guard it refuses, so a changed note is not split apart", () => {
 		const { notes } = setup();
 		const n = notes.create({ title: "moving", body: "hello" });

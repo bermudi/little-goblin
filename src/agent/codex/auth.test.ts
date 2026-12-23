@@ -14,6 +14,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isTransientTurnFailure } from "../provider-errors.ts";
 import { codexCredentials } from "./auth.ts";
 
 const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
@@ -79,6 +80,18 @@ describe("codexCredentials — oauth refresh write-back", () => {
 		await expect(
 			codexCredentials(path, async () => new Response("nope", { status: 401 })),
 		).rejects.toThrow("codex login");
+	});
+
+	test("a sign-in server outage is retryable and does not ask for a new login", async () => {
+		for (const status of [429, 503]) {
+			const path = authDir({ access_token: jwt(PAST), refresh_token: "rt" });
+			const error = await codexCredentials(path, async () => new Response("down", { status })).then(
+				() => null,
+				(err: unknown) => err,
+			);
+			expect(String(error)).not.toContain("codex login");
+			expect(isTransientTurnFailure(error)).toBe(true);
+		}
 	});
 
 	test("a lost refresh race adopts the sibling's fresh pair instead of demanding re-login", async () => {

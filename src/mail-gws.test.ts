@@ -659,6 +659,12 @@ describe("gws mail reader", () => {
 			stderr: "",
 		});
 		expect(await makeGwsReader(ghost).threadFor("ghost")).toBeNull();
+		const malformed: GwsRunner = async () => ({
+			code: 1,
+			stdout: JSON.stringify({ error: { code: 400, message: "Invalid id value" } }),
+			stderr: "",
+		});
+		expect(await makeGwsReader(malformed).threadFor("<not-a-gmail-id@x>")).toBeNull();
 	});
 
 	test("Message-ID is not RFC 2047 decoded and invalid values are rejected", async () => {

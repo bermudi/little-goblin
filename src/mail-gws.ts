@@ -527,9 +527,7 @@ export function makeGwsReader(run: GwsRunner = defaultRunner): GwsMailReader {
 				{ id: replyToId },
 			);
 		} catch (err) {
-			// A missing reply target is model-actionable (don't thread a
-			// ghost); anything else is a failure.
-			if (err instanceof GwsApiError && err.apiCode === "404") return null;
+			if (err instanceof GwsApiError && (err.apiCode === "404" || err.apiCode === "400")) return null;
 			throw err;
 		}
 		const body = parseOrThrow("reply.get", messageGetSchema, data);

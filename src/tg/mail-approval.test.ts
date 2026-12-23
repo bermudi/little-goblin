@@ -463,7 +463,7 @@ describe("mail approval taps", () => {
 		await gate.handleTap(tap(row.id, "send"));
 		expect(outbox.get(row.id)!.status).toBe("pending");
 		expect(calls.sends).toHaveLength(1);
-		expect(calls.sends[0]!.text).toContain("message this answers is gone");
+		expect(calls.sends[0]!.text).toContain("message this answers can't be found");
 		outbox.close();
 	});
 

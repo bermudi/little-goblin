@@ -611,7 +611,7 @@ async function sendApproved(
 		}
 		if (ctx === null) {
 			const message =
-				"⚠️ the message this answers is gone — cancel and re-queue without a reply, or edit the draft.";
+				"⚠️ the message this answers can't be found — cancel this draft, or ask Goblin to write it again without the reply.";
 			return retry(message);
 		}
 		threadId = ctx.threadId;

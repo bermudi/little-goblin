@@ -917,7 +917,7 @@ describe("mail watcher at the gws boundary", () => {
 		await w.tick();
 		expect(historyStarts(calls)).toEqual(["100"]);
 		expect(h.programs.get(a.id)!.mailHistoryId).toBe("100");
-		expect(h.programs.get(b.id)!.mailHistoryId).toBe("200");
+		expect(h.programs.get(b.id)!.mailHistoryId).toBe("100 b1");
 		expect(h.submitted).toHaveLength(1);
 		expect(nonEmptyFires(h)).toEqual([
 			{ program: a.id, matches: ["a1"] },
@@ -928,16 +928,107 @@ describe("mail watcher at the gws boundary", () => {
 		await w.tick();
 		expect(historyStarts(calls)).toEqual(["100", "100"]);
 		expect(h.programs.get(a.id)!.mailHistoryId).toBe("105");
-		expect(h.programs.get(b.id)!.mailHistoryId).toBe("200");
+		expect(h.programs.get(b.id)!.mailHistoryId).toBe("100 b1");
 		expect(h.submitted).toHaveLength(2);
 		expect(nonEmptyFires(h)).toEqual([
 			{ program: a.id, matches: ["a1"] },
 			{ program: b.id, matches: ["b1"] },
 			{ program: a.id, matches: ["a1"] },
 		]);
-		expect(countCalls(calls, "messages", "list")).toBe(3);
+		expect(countCalls(calls, "messages", "list")).toBe(4);
 		expect(countCalls(calls, "messages", "get")).toBe(3);
 		await closeSinks(h);
+	});
+
+	test("a match sharing a history record with a fired one fires later, once, across a restart", async () => {
+		const h = harness();
+		const a = mailProgram(h, "A", "from:a");
+		h.programs.setMailHistory(a.id, "100", 0);
+		let indexed = [{ id: "m1" }];
+		gwsBoundary(h, {
+			history: (params) => BigInt(String(params.startHistoryId)) < 105n
+				? { history: [{ id: "105", messagesAdded: [{ message: { id: "m1" } }, { message: { id: "m2" } }] }], historyId: "200" }
+				: { history: [], historyId: "200" },
+			list: () => ({ messages: indexed }),
+		});
+		const first = start(h);
+		await first.tick();
+		await first.tick();
+		expect(nonEmptyFires(h).map((fire) => fire.matches)).toEqual([["m1"]]);
+		await first.stop();
+		h.programs = openPrograms(h.path);
+		indexed = [{ id: "m2" }, { id: "m1" }];
+		const second = start(h);
+		await second.tick();
+		await second.tick();
+		expect(nonEmptyFires(h).map((fire) => fire.matches)).toEqual([["m1"], ["m2"]]);
+		expect(h.programs.get(a.id)!.mailHistoryId).toBe("200");
+		await closeSinks(h);
+	});
+
+	test("a lagging match before a fired one still fires", async () => {
+		const h = harness();
+		const a = mailProgram(h, "A", "from:a");
+		h.programs.setMailHistory(a.id, "100", 0);
+		let indexed = [{ id: "m2" }];
+		gwsBoundary(h, {
+			history: (params) => ({
+				history: [
+					{ id: "105", messagesAdded: [{ message: { id: "m1" } }] },
+					{ id: "106", messagesAdded: [{ message: { id: "m2" } }] },
+				].filter((record) => BigInt(record.id) > BigInt(String(params.startHistoryId))),
+				historyId: "200",
+			}),
+			list: () => ({ messages: indexed }),
+		});
+		const w = start(h);
+		await w.tick();
+		indexed = [{ id: "m2" }, { id: "m1" }];
+		await w.tick();
+		await w.tick();
+		expect(nonEmptyFires(h).map((fire) => fire.matches)).toEqual([["m2"], ["m1"]]);
+		await closeSinks(h);
+	});
+
+	test("a burst collapsed into one history record fires every match once, ten at a time", async () => {
+		const h = harness();
+		const a = mailProgram(h, "A", "from:a");
+		h.programs.setMailHistory(a.id, "100", 0);
+		const ids = Array.from({ length: 23 }, (_, i) => `m${i + 1}`);
+		gwsBoundary(h, {
+			history: (params) => ({
+				history: BigInt(String(params.startHistoryId)) < 105n
+					? [{ id: "105", messagesAdded: ids.map((id) => ({ message: { id } })) }]
+					: [],
+				historyId: "200",
+			}),
+			list: () => ({ messages: ids.toReversed().map((id) => ({ id })) }),
+		});
+		const w = start(h);
+		for (let i = 0; i < 4; i++) await w.tick();
+		expect(nonEmptyFires(h).map((fire) => fire.matches)).toEqual([ids.slice(0, 10), ids.slice(10, 20), ids.slice(20)]);
+		expect(h.programs.get(a.id)!.mailHistoryId).toBe("200");
+		await closeSinks(h);
+	});
+
+	test("an expired or edited filter drops a checkpoint that names fired mail", async () => {
+		const h = harness();
+		const a = mailProgram(h, "A", "from:a");
+		h.programs.setMailHistory(a.id, "100 m1", 0);
+		expect(h.programs.get(a.id)!.mailHistoryId).toBe("100 m1");
+		gwsBoundary(
+			h,
+			{ profile: () => ({ historyId: "300" }) },
+			(args, result) => args[2] === "history"
+				? { code: 1, stdout: JSON.stringify({ error: { code: 404 } }), stderr: "" }
+				: result,
+		);
+		await start(h).tick();
+		expect(h.programs.get(a.id)!.mailHistoryId).toBe("300");
+		h.programs.setMailHistory(a.id, "310 m2", a.mailRevision);
+		expect(h.programs.update(a.id, { mailFilter: "from:b" }, NOW)!.mailHistoryId).toBeNull();
+		h.programs.setMailHistory(a.id, "320 m3", a.mailRevision + 1);
+		expect(h.programs.setMailFilter(a.id, "from:c")!.mailHistoryId).toBeNull();
 	});
 
 	test("a stored cursor that is not a history id fails only its program", async () => {

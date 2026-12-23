@@ -55,7 +55,7 @@ describe("mail approval crash recovery", () => {
 		approval = startMailApproval(deps(() => second), 60_000);
 		await approval.sweep();
 		expect(outbox.get(row.id)?.status).toBe("sending");
-		expect((await approval.decide(row.id, "send", APP_ACTOR)).kind).toBe("busy");
+		expect((await approval.decide(row.id, "send", APP_ACTOR)).kind).toBe("unknown");
 		expect(calls).toBe(1);
 		outbox.close();
 	});

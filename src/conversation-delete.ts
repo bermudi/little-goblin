@@ -9,6 +9,7 @@ import type { BotStore } from "./bots.ts";
 import { carryRollWork } from "./conversation-carry.ts";
 import type { Carried, PostToChat } from "./conversation-carry.ts";
 import { log } from "./log.ts";
+import { withdrawChatDrafts } from "./mail-withdraw.ts";
 import type { MemoryQueue } from "./memory/queue.ts";
 import type { ConversationQueries } from "./conversation-queries.ts";
 import { sweepConversationWakes } from "./wake-store.ts";
@@ -20,6 +21,8 @@ interface Swept {
 	workEvents: number;
 	watches: number;
 	asks: number;
+	mailDrafts: number[];
+	proposals: number;
 	actionRequests: number;
 	runningActionRequests: { id: number; tool: string }[];
 	carried: Carried | null;
@@ -43,6 +46,22 @@ function legacyAnchors(db: Database, id: string): { responsibilityId: string; st
 		)
 		.all(id)
 		.map((r) => ({ responsibilityId: r.responsibility_id, status: r.status }));
+}
+
+function rejectChatProposals(db: Database, id: string): number {
+	const has = db.query<{ name: string }, [string]>("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?");
+	let rejected = 0;
+	if (has.get("program_proposals") !== null) {
+		rejected += Number(db.query(
+			"UPDATE program_proposals SET state = 'rejected', decided_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE target = ? AND state = 'pending'",
+		).run(id).changes);
+	}
+	if (has.get("bot_proposals") !== null) {
+		rejected += Number(db.query(
+			"UPDATE bot_proposals SET state = 'declined', decided_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE conversation_id = ? AND state = 'pending'",
+		).run(id).changes);
+	}
+	return rejected;
 }
 
 export function makeConversationDelete(
@@ -152,6 +171,8 @@ export function makeConversationDelete(
 			const counts = sweepConversationWakes(db, id);
 			const watches = db.query("DELETE FROM watches WHERE conversation_id = ?").run(id).changes;
 			const asks = db.query("DELETE FROM asks WHERE conversation_id = ?").run(id).changes;
+			const mailDrafts = withdrawChatDrafts(db, id);
+			const proposals = rejectChatProposals(db, id);
 			const actionTable = db
 				.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'action_requests'")
 				.get();
@@ -178,7 +199,7 @@ export function makeConversationDelete(
 			qDeleteWindows.run(id);
 			qDeleteClaudeSessions.run(id);
 			qDeleteConv.run(id);
-			return { ...counts, watches, asks, actionRequests, runningActionRequests, carried };
+			return { ...counts, watches, asks, mailDrafts, proposals, actionRequests, runningActionRequests, carried };
 		})();
 		return swept;
 	}
@@ -202,6 +223,12 @@ export function makeConversationDelete(
 		}
 		if (swept.asks > 0) {
 			log.info("ask rows swept with conversation", { conversation: id, asks: swept.asks });
+		}
+		if (swept.mailDrafts.length > 0) {
+			log.info("mail drafts cancelled with deleted conversation", { conversation: id, outbox: swept.mailDrafts });
+		}
+		if (swept.proposals > 0) {
+			log.info("proposals rejected with deleted conversation", { conversation: id, proposals: swept.proposals });
 		}
 		if (swept.actionRequests > 0) {
 			log.info("action requests swept with conversation", {

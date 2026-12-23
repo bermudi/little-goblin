@@ -53,6 +53,9 @@ waited for a tap, and a draft from yesterday could not be changed.
 Every new draft requires its own operator approval. A correction cannot
 recall mail already sent.
 
+Deleting a chat withdraws its pending mail drafts and rejects the program and
+bot proposals that wait on it.
+
 Editing or retrying a chat message also withdraws pending mail drafts
 whose approval cards are in the discarded part of the exchange. An edit
 cannot interrupt a send already in progress. If that send fails definitively
@@ -135,10 +138,14 @@ the pending submit.
 
 Gmail search indexing can lag history. The watcher holds an unconfirmed
 arrival for a bounded grace of about 50 subsequent history records
-(2026-10-23); history IDs are not a distance measure. Residual loss is
-accepted for arrivals that outlast the grace, fall outside a full search
-page, or precede a later match already fired. The watcher warns when a
-full page or oversized collapsed record can hide matches.
+(2026-10-23); history IDs are not a distance measure. The hold may sit
+before mail that already fired, including a record that carries both, so
+the checkpoint also names the fired messages past the cursor (#1229).
+They are stored beside the history id, so an older release still reads
+the cursor and at worst fires those once more. Residual loss is accepted
+for arrivals that outlast the grace or fall outside a full search page.
+A history record with more matches than one tick fires is taken in
+several ticks. The watcher warns when a full page can hide matches.
 
 Each tick reads the history once for every program with a filter,
 starting at the oldest stored cursor; each program then takes only the

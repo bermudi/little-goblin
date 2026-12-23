@@ -54,7 +54,7 @@ test("the tenth open question is allowed and the eleventh says to close one firs
 	expect(asks.open({ conversationId: "app/one", question: "Too many" })).toMatchObject({ error: expect.stringContaining("Close one first") });
 	const required = asks.openRequired({ conversationId: "app/one", question: "What should the bot do next?" });
 	expect(asks.openForAttention().map((ask) => ask.id)).toContain(required.id);
-	expect(asks.close(required.id, "goblin", "app/one")).toBe("out-of-scope");
+	expect(asks.close(required.id, "goblin", "app/one")).toBe("operator-only");
 	expect(asks.close(required.id, "dismiss")).toBe("closed");
 	db.close();
 });

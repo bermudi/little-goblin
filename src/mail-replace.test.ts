@@ -408,3 +408,33 @@ test("a draft that waits on Gmail's own question says so, and not that Send is n
 	expect(listed[0]?.state).not.toContain("tap Send");
 	expect(JSON.stringify(listed)).not.toContain("credential");
 });
+
+test("deleting a chat withdraws its waiting drafts and leaves other chats' drafts", async () => {
+	const db = tmpDb("mail-chat-delete-");
+	const store = openStore(db);
+	const outbox = openOutbox(db);
+	cleanups.push(() => {
+		outbox.close();
+		store.close();
+	});
+	const gone = store.resolve(appAddress("gone"), "/w");
+	const kept = store.resolve(appAddress("kept"), "/w");
+	const queue = (target: string, sender?: MailboxSender) => outbox.queue({
+		to: ["ana@example.test"],
+		subject: "Dinner",
+		body: "Dinner at 8",
+		address: { target },
+		...(sender === undefined ? {} : { sender: { address: sender.address, id: sender.id } }),
+	}, NOW).id;
+	const waiting = queue(gone.id);
+	const own = queue(gone.id, { address: "goblin@example.test", id: mailboxHash("smtp"), send: async () => ({ kind: "sent", id: "x" }) });
+	const inFlight = queue(gone.id);
+	outbox.claimSend(inFlight);
+	const other = queue(kept.id);
+
+	store.deleteConversationTree(gone.id);
+
+	expect([waiting, own, inFlight, other].map((id) => outbox.get(id)?.status)).toEqual(["cancelled", "cancelled", "sending", "pending"]);
+	expect(outbox.releaseSend(inFlight, NOW)).toBe(false);
+	expect(outbox.get(inFlight)?.status).toBe("cancelled");
+});

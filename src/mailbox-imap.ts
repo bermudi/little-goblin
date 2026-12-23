@@ -9,6 +9,7 @@ import type { Inbox, MailboxMessage, MailboxReader } from './mailbox.ts';
 
 const META = { envelope: true, internalDate: true, size: true } as const;
 const MAX_TEXT_BYTES = 16_000;
+const MAX_HTML_BYTES = 1_000_000;
 const addressListSchema = z.array(z.object({ name: z.string().optional(), address: z.string().optional() })).optional();
 const headersSchema = z.object({
 	uid: uidSchema,
@@ -58,9 +59,22 @@ function textParts(node: MessageStructureObject): Array<{ part: string; type: st
 }
 
 function htmlText(body: string): string {
-	const document = parseHtmlDocument(`<html><body>${body}</body></html>`);
+	const spaced = body.replace(/\r?\n/g, " ")
+		.replace(/<br\b[^>]*>|<\/(?:p|div|tr|li|h[1-6]|table|blockquote)\s*>/gi, "$&\n")
+		.replace(/<\/t[dh]\s*>/gi, "$& ");
+	const document = parseHtmlDocument(`<html><body>${spaced}</body></html>`);
 	for (const node of document.querySelectorAll("script, style, template, head")) node.remove();
-	return document.body.textContent ?? "";
+	return (document.body.textContent ?? "").replace(/[^\S\n]+/g, " ").replace(/ ?\n ?/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+function inlineText(type: string, body: string) {
+	const html = type === "text/html";
+	const text = html ? htmlText(body) : body;
+	const bytes = Buffer.from(text);
+	const cut = html && bytes.length > MAX_TEXT_BYTES;
+	const kept = cut ? bytes.subarray(0, MAX_TEXT_BYTES).toString().replace(/\uFFFD$/, "") : text;
+	const truncated = cut || Buffer.byteLength(body) >= (html ? MAX_HTML_BYTES : MAX_TEXT_BYTES);
+	return truncated ? `${kept}\n[body truncated]` : kept;
 }
 
 async function attempt<T>(stage: string, work: () => Promise<T>): Promise<T> {
@@ -140,11 +154,10 @@ export function makeImapMailbox(config: MailboxConfig, password: () => Promise<s
 						const parts = row.bodyStructure ? textParts(row.bodyStructure) : [];
 						const part = parts.find((entry) => entry.type === "text/plain") ?? parts[0];
 						if (part === undefined) return { headers, text: "(No inline text body.)" };
-						const { content } = await client.download(String(uid), part.part, { uid: true, maxBytes: MAX_TEXT_BYTES });
+						const maxBytes = part.type === "text/html" ? MAX_HTML_BYTES : MAX_TEXT_BYTES;
+						const { content } = await client.download(String(uid), part.part, { uid: true, maxBytes });
 						if (content === undefined) return null;
-						const body = await new Response(content).text();
-						const text = part.type === "text/html" ? htmlText(body) : body;
-						return { headers, text: text + (Buffer.byteLength(body) >= MAX_TEXT_BYTES ? "\n[body truncated]" : "") };
+						return { headers, text: inlineText(part.type, await new Response(content).text()) };
 					}),
 				};
 				log.info("IMAP INBOX opened read-only", { idle: onArrival !== undefined, validity, uidNext });

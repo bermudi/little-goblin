@@ -33,7 +33,7 @@ export interface Asks {
 	open(input: { conversationId: string; question: string; options?: string[] }): Ask | { error: string };
 	openRequired(input: { conversationId: string; question: string }): Ask;
 	listOpen(conversationId: string): Ask[];
-	close(id: number, by: "goblin" | "tap" | "dismiss", scopeOf?: string): "closed" | "already" | "missing" | "out-of-scope";
+	close(id: number, by: "goblin" | "tap" | "dismiss", scopeOf?: string): "closed" | "already" | "missing" | "out-of-scope" | "operator-only";
 	openForAttention(): Ask[];
 }
 
@@ -95,7 +95,7 @@ export function makeAsks(db: Database, now: () => Date): Asks {
 		close(id, by, scopeOf) {
 			const row = find.get(id);
 			if (row === null) return "missing";
-			if (row.operator_only === 1 && by === "goblin") return "out-of-scope";
+			if (row.operator_only === 1 && by === "goblin") return "operator-only";
 			if (scopeOf !== undefined) {
 				const allowed = db.query<{ allowed: number }, [string, string]>(
 					`SELECT CASE WHEN EXISTS (SELECT 1 FROM app_rolls WHERE conversation_id = ?1)

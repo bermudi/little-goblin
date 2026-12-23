@@ -54,6 +54,17 @@ test("SMTP submits over implicit TLS and authenticates only after mandatory STAR
 	]);
 }));
 
+test("a refused SMTP recipient says which step failed and with which code", () => withMailbox(async (_fixture, home) => {
+	await runWithFixtureCa(home, `
+		import { makeSmtpMailbox } from "./src/mailbox-smtp.ts";
+		const draft = { to: ["refused@example.test"], subject: "Refused fixture", body: "Fixture message" };
+		await assert.rejects(
+			makeSmtpMailbox(config, password).send(draft, () => {}),
+			{ message: "SMTP server refused a recipient address (code 550)" },
+		);
+	`);
+}));
+
 test("an IMAP watch matches the full decoded subject but displays only a bounded header", () => withMailbox(async (fixture, home) => {
 	const watching = runWithFixtureCa(home, `
 		import { writeFileSync } from "node:fs";
@@ -88,6 +99,17 @@ test("an IMAP watch matches the full decoded subject but displays only a bounded
 		await waitUntil(() => existsSync(join(home, "watch-ready")), "fixture watch registered");
 		await fixture.fetch(new Request("http://localhost/fixture-mailbox?long=1", { method: "POST" })).text();
 	})()]);
+}));
+
+test("an HTML-only mail reads as lines of text, past a large style sheet", () => withMailbox(async (fixture, home) => {
+	await fixture.fetch(new Request("http://localhost/fixture-mailbox?html=1", { method: "POST" })).text();
+	await runWithFixtureCa(home, `
+		import { makeImapMailbox } from "./src/mailbox-imap.ts";
+		const inbox = await makeImapMailbox(config, password).open();
+		const message = await inbox.read(2);
+		inbox.close();
+		assert.equal(message.text, "Invoice ready\\nTotal $100\\n\\nDue\\nFriday");
+	`);
 }));
 
 test("switching the same IMAP account to STARTTLS keeps its watch and message refs", () => withMailbox(async (fixture, home) => {

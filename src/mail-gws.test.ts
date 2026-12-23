@@ -8,7 +8,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { log, setLogFile, setLogWriter } from "./log.ts";
-import { compareHistoryIds, HistoryExpiredError, type MailHit } from "./mail.ts";
+import { compareHistoryIds, HistoryExpiredError, mailCheckpoint, type MailHit } from "./mail.ts";
 import { GwsApiError, makeGwsReader, type GwsRunner } from "./mail-gws.ts";
 import { envelope, fakeGws, msgGet } from "./testkit/fake-gws.ts";
 
@@ -301,7 +301,7 @@ describe("gws mail reader", () => {
 		expect(second.historyId).toBe("200");
 	});
 
-	test("a single record over the cap fires cap-many, skips the rest, and warns", async () => {
+	test("a single record over the cap fires cap-many and keeps the rest ahead of the cursor", async () => {
 		const ids = Array.from({ length: 12 }, (_, i) => `m${i + 1}`);
 		const { run } = fakeGws({
 			history: () => ({
@@ -310,27 +310,13 @@ describe("gws mail reader", () => {
 			}),
 			list: () => ({ messages: [...ids].reverse().map((id) => ({ id })) }),
 		});
-		const captured: string[] = [];
-		setLogFile("gws-poll-collapse-test.log");
-		setLogWriter((_path, line) => {
-			captured.push(line);
-		});
-		let out: { hits: MailHit[]; historyId: string };
-		try {
-			out = await poll(run, "from:bank", "100");
-		} finally {
-			setLogFile(null);
-			setLogWriter(null);
-		}
-		expect(out.hits.map((h) => h.id)).toEqual(ids.slice(0, 10));
-		expect(out.historyId).toBe("150");
-		const warns = captured
-			.map((l) => JSON.parse(l) as Record<string, unknown>)
-			.filter(
-				(l) => l.msg === "Gmail collapsed a burst into one history record — 2 matches skipped",
-			);
-		expect(warns).toHaveLength(1);
-		expect(warns[0]).toMatchObject({ level: "warn", filter: "from:bank", matched: 12, firing: 10 });
+		const first = await poll(run, "from:bank", "100");
+		expect(first.hits.map((h) => h.id)).toEqual(ids.slice(0, 10));
+		expect(first).toMatchObject({ historyId: "100", fired: ids.slice(0, 10) });
+		const second = await poll(run, "from:bank", mailCheckpoint(first.historyId, first.fired));
+		expect(second.hits.map((h) => h.id)).toEqual(ids.slice(10));
+		expect(second.historyId).toBe("200");
+		expect(second.fired).toBeUndefined();
 	});
 
 	test("a full filter list page warns — older matches may be invisible to the intersection", async () => {
@@ -458,7 +444,7 @@ describe("gws mail reader", () => {
 		expect(second.historyId).toBe("110");
 	});
 
-	test("a record holding an already fired message does not hold the cursor below it", async () => {
+	test("a record holding an already fired and an unconfirmed message stays ahead without refiring", async () => {
 		const record = (id: string, messages: string[]) => ({
 			id,
 			messagesAdded: messages.map((m) => ({ message: { id: m } })),
@@ -475,8 +461,8 @@ describe("gws mail reader", () => {
 		});
 		const first = await poll(run, "is:unread", "100");
 		expect(first.hits.map((hit) => hit.id)).toEqual(["m1"]);
-		expect(compareHistoryIds(first.historyId, "111")).toBeGreaterThanOrEqual(0);
-		const second = await poll(run, "is:unread", first.historyId);
+		expect(first).toMatchObject({ historyId: "110", fired: ["m1"] });
+		const second = await poll(run, "is:unread", mailCheckpoint(first.historyId, first.fired));
 		expect(second.hits).toEqual([]);
 	});
 
@@ -673,6 +659,12 @@ describe("gws mail reader", () => {
 			stderr: "",
 		});
 		expect(await makeGwsReader(ghost).threadFor("ghost")).toBeNull();
+		const malformed: GwsRunner = async () => ({
+			code: 1,
+			stdout: JSON.stringify({ error: { code: 400, message: "Invalid id value" } }),
+			stderr: "",
+		});
+		expect(await makeGwsReader(malformed).threadFor("<not-a-gmail-id@x>")).toBeNull();
 	});
 
 	test("Message-ID is not RFC 2047 decoded and invalid values are rejected", async () => {

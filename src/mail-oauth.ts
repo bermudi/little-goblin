@@ -39,7 +39,10 @@ export async function mintMailAccessToken(deps: MailOAuthDeps, credentials?: rea
 	if (!res.ok) {
 		log.warn("gmail oauth mint rejected", { status: res.status, ms: Math.round(performance.now() - started) });
 		await res.body?.cancel().catch(() => {});
-		throw new ProviderError("gmail-oauth", `HTTP ${res.status}`, res.status);
+		const refused = res.status === 400 || res.status === 401;
+		throw new ProviderError("gmail-oauth", refused
+			? `Google refused the sign-in (HTTP ${res.status}) — authorize the send account again (design/mail.md)`
+			: `HTTP ${res.status}`, res.status);
 	}
 	let data: unknown;
 	try {

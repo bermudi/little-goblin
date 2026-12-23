@@ -10,6 +10,7 @@
 // transaction, a re-run a no-op.
 
 import { installProgramAlerts } from "./program-alerts.ts";
+import { mailCheckpoint, readMailCheckpoint } from "./mail.ts";
 import { createProgramRuns } from "./program-runs.ts";
 import { Database } from "bun:sqlite";
 import type { CronExpression} from "cron-parser";
@@ -379,6 +380,7 @@ const programSchema = z.object({
 	hook_hash: z.string().nullable(),
 	mail_filter: z.string().nullable(),
 	mail_history_id: z.string().nullable(),
+	mail_fired: z.string().nullable().default(null),
 	mail_revision: z.number().int().nonnegative(),
 	target: z.string().refine(validTarget),
 	run_mode: z.enum(["chat", "fresh"]),
@@ -426,7 +428,8 @@ function rowToProgram(row: unknown): Program {
 			parsed.max_lateness_minutes === null ? null : Math.max(1, parsed.max_lateness_minutes),
 		hookHash: parsed.hook_hash,
 		mailFilter: parsed.mail_filter,
-		mailHistoryId: parsed.mail_history_id,
+		mailHistoryId: parsed.mail_history_id === null ? null
+			: mailCheckpoint(parsed.mail_history_id, parsed.mail_fired?.split(" ")),
 		mailRevision: parsed.mail_revision,
 		target: parsed.target,
 		runMode: parsed.run_mode,
@@ -470,6 +473,7 @@ export function openPrograms(dbPath: string): ProgramsStore {
 			hook_hash TEXT,
 			mail_filter TEXT,
 			mail_history_id TEXT,
+			mail_fired TEXT,
 			mail_revision INTEGER NOT NULL DEFAULT 0,
 			target TEXT NOT NULL,
 			chat_id INTEGER NOT NULL DEFAULT 0,
@@ -490,6 +494,7 @@ export function openPrograms(dbPath: string): ProgramsStore {
 		if (!progCols.has("mail_filter")) db.exec("ALTER TABLE programs ADD COLUMN mail_filter TEXT");
 		if (!progCols.has("mail_history_id"))
 			db.exec("ALTER TABLE programs ADD COLUMN mail_history_id TEXT");
+		if (!progCols.has("mail_fired")) db.exec("ALTER TABLE programs ADD COLUMN mail_fired TEXT");
 		if (!progCols.has("mail_revision")) {
 			db.exec("ALTER TABLE programs ADD COLUMN mail_revision INTEGER NOT NULL DEFAULT 0");
 		}
@@ -547,8 +552,9 @@ export function openPrograms(dbPath: string): ProgramsStore {
 		(name, charter, kind, run_mode, cron, max_lateness_minutes, hook_hash, mail_filter, mail_history_id, target, chat_id, thread_id, enabled, created_at, last_run, next_run)
 		VALUES (?, ?, 'custom', ?, ?, ?, ?, ?, NULL, ?, ?, ?, 1, ?, NULL, ?)`);
 	const qUpdate = db.query(
-		"UPDATE programs SET name = ?, charter = ?, cron = ?, max_lateness_minutes = ?, hook_hash = ?, mail_filter = ?, mail_history_id = ?, mail_revision = mail_revision + ?, enabled = ?, next_run = ?, run_mode = ? WHERE id = ?",
+		"UPDATE programs SET name = ?, charter = ?, cron = ?, max_lateness_minutes = ?, hook_hash = ?, mail_filter = ?, mail_revision = mail_revision + ?, enabled = ?, next_run = ?, run_mode = ? WHERE id = ?",
 	);
+	const qForgetMail = db.query("UPDATE programs SET mail_history_id = NULL, mail_fired = NULL WHERE id = ?");
 	const qMark = db.query("UPDATE programs SET last_run = ?, next_run = ? WHERE id = ?");
 	const qAdvance = db.query("UPDATE programs SET next_run = ? WHERE id = ?");
 	const qFired = db.query("UPDATE programs SET last_run = ? WHERE id = ?");
@@ -557,14 +563,19 @@ export function openPrograms(dbPath: string): ProgramsStore {
 	);
 	const qHook = db.query("UPDATE programs SET hook_hash = ? WHERE id = ?");
 	const qMailFilter = db.query(
-		"UPDATE programs SET mail_filter = ?, mail_history_id = ?, mail_revision = mail_revision + ? WHERE id = ?",
+		"UPDATE programs SET mail_filter = ?, mail_revision = mail_revision + ? WHERE id = ?",
 	);
 	const qMailHistory = db.query(
-		"UPDATE programs SET mail_history_id = ? WHERE id = ? AND mail_revision = ?",
+		"UPDATE programs SET mail_history_id = ?, mail_fired = ? WHERE id = ? AND mail_revision = ?",
 	);
-	const qBaselineMail = db.query(`UPDATE programs SET mail_history_id = ?
+	const qBaselineMail = db.query(`UPDATE programs SET mail_history_id = ?, mail_fired = ?
 		WHERE id = ? AND enabled = 1 AND mail_revision = ?
-		AND mail_filter IS ? AND mail_history_id IS ?`);
+		AND mail_filter IS ? AND mail_history_id IS ? AND mail_fired IS ?`);
+	const mailColumns = (checkpoint: string | null): [string | null, string | null] => {
+		if (checkpoint === null) return [null, null];
+		const { historyId, fired } = readMailCheckpoint(checkpoint);
+		return [historyId, fired.length > 0 ? fired.join(" ") : null];
+	};
 	const qWithMail = db.query(
 		`SELECT * FROM programs WHERE enabled = 1 AND mail_filter IS NOT NULL AND ${LIVE} ORDER BY id`,
 	);
@@ -610,7 +621,6 @@ export function openPrograms(dbPath: string): ProgramsStore {
 		// rule above: re-enable re-baselines from now).
 		const filterChanged = patch.mailFilter !== undefined && patch.mailFilter !== before.mailFilter;
 		const invalidated = filterChanged || (enabled && !before.enabled);
-		const mailHistoryId = invalidated ? null : before.mailHistoryId;
 		qUpdate.run(
 			patch.name ?? before.name,
 			patch.charter ?? before.charter,
@@ -618,13 +628,13 @@ export function openPrograms(dbPath: string): ProgramsStore {
 			maxLatenessMinutes,
 			hookHash,
 			mailFilter,
-			mailHistoryId,
 			invalidated ? 1 : 0,
 			enabled ? 1 : 0,
 			next,
 			runMode,
 			id,
 		);
+		if (invalidated) qForgetMail.run(id);
 		return rowToProgram(qGet.get(id));
 	});
 	const setMailFilter = db.transaction((id: number, filter: string | null): Program | null => {
@@ -635,7 +645,8 @@ export function openPrograms(dbPath: string): ProgramsStore {
 		// A new filter re-baselines (see update); an unchanged one
 		// keeps its cursor — a no-op set must not drop arrivals.
 		const changed = filter !== program.mailFilter;
-		qMailFilter.run(filter, changed ? null : program.mailHistoryId, changed ? 1 : 0, id);
+		qMailFilter.run(filter, changed ? 1 : 0, id);
+		if (changed) qForgetMail.run(id);
 		return rowToProgram(qGet.get(id));
 	});
 
@@ -777,17 +788,17 @@ export function openPrograms(dbPath: string): ProgramsStore {
 		setMailFilter(id, filter) {
 			return setMailFilter.immediate(id, filter);
 		},
-		setMailHistory(id, historyId, expectRevision) {
-			return qMailHistory.run(historyId, id, expectRevision).changes === 1;
+		setMailHistory(id, checkpoint, expectRevision) {
+			return qMailHistory.run(...mailColumns(checkpoint), id, expectRevision).changes === 1;
 		},
 		baselineMail(program, historyId) {
 			return (
 				qBaselineMail.run(
-					historyId,
+					...mailColumns(historyId),
 					program.id,
 					program.mailRevision,
 					program.mailFilter,
-					program.mailHistoryId,
+					...mailColumns(program.mailHistoryId),
 				).changes === 1
 			);
 		},

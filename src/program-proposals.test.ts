@@ -6,6 +6,9 @@
 
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
+import { makeBotProposals } from "./bot-proposals.ts";
+import { appAddress } from "./conversation-address.ts";
+import { openStore } from "./conversation.ts";
 import { setLogFile } from "./log.ts";
 import {
 	openProgramProposals,
@@ -669,4 +672,36 @@ describe("program proposals — atomicity", () => {
 		expect(reopened.proposals.list()).toEqual([]);
 		reopened.close();
 	});
+});
+
+test("deleting a chat rejects the proposals that waited on it and leaves other chats' proposals", () => {
+	const path = tmpDb("goblin-proposals-chat-delete-");
+	const conversations = openStore(path);
+	const programs = store(path);
+	const bots = makeBotProposals(
+		conversations.db,
+		conversations.bots,
+		conversations,
+		() => "/w",
+		() => ({ model: "zai/m", thinking: "medium" }),
+		() => NOW,
+	);
+	const gone = conversations.resolve(appAddress("gone"), "/w");
+	const kept = conversations.resolve(appAddress("kept"), "/w");
+	const botIn = (conversationId: string) =>
+		bots.propose({ conversationId, name: "Stockroom", instructions: "Track stock.", model: null, thinking: null })!.id;
+	const program = programs.proposals.proposeCreate(draft(), { target: gone.id }, NOW).id;
+	const other = programs.proposals.proposeCreate(draft({ name: "other" }), { target: kept.id }, NOW).id;
+	const bot = botIn(gone.id);
+	const otherBot = botIn(kept.id);
+
+	conversations.deleteConversationTree(gone.id);
+
+	expect(programs.proposals.pending().map((proposal) => proposal.id)).toEqual([other]);
+	expect(programs.proposals.approve(program, "app")).toMatchObject({ kind: "refused", refusal: "decided" });
+	expect(bots.pending().map((proposal) => proposal.id)).toEqual([otherBot]);
+	expect(bots.approve(bot)).toMatchObject({ kind: "settled" });
+	expect(programs.list()).toEqual([]);
+	programs.close();
+	conversations.close();
 });

@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useEffectEvent, useLayoutEffect, useM
 import type { ReactNode } from 'react';
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, getToolName, isToolUIPart } from 'ai';
+import { flushSync } from 'react-dom';
 import type { ChatTransport, UIMessage } from 'ai';
 import {
   appSegment,
@@ -311,6 +312,11 @@ function EditMessageBox({
   });
   const { skillPickerOpen, setSkillPickerOpen, stageSkill } = useSkillStaging({ insertChips });
   const currentUploadState = uploadState(editing.draft);
+  const cancel = () => {
+    const row = editRef.current?.parentElement;
+    flushSync(onCancel);
+    row?.querySelector<HTMLElement>('button[aria-label="Edit message"]')?.focus();
+  };
   return (
     <div
       className="msg-edit"
@@ -319,7 +325,7 @@ function EditMessageBox({
       onKeyDown={(event) => {
         if (event.key === "Escape") {
           event.preventDefault();
-          onCancel();
+          cancel();
         }
       }}
     >
@@ -363,7 +369,7 @@ function EditMessageBox({
         </div>
       )}
       <div className="msg-edit-actions">
-        <button type="button" onClick={onCancel}>Cancel</button>
+        <button type="button" onClick={cancel}>Cancel</button>
         <button
           type="button"
           className="primary"

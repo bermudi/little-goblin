@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { Config } from "./config-schema.ts";
 import { appAddress } from "./conversation-address.ts";
 import { openStore } from "./conversation.ts";
+import { openDelegations } from "./delegations.ts";
 import { deliverProgramAlerts } from "./program-alert-delivery.ts";
 import { openPrograms } from "./programs.ts";
 import { makeReminders } from "./reminders.ts";
@@ -59,6 +60,25 @@ describe("deleting a day of the main chat", () => {
 		expect(r.store.get(old.id)).toBeNull();
 		expect(r.owners(ids)).toEqual({ program: today.id, reminder: today.id, once: today.id });
 		expect(r.watches.get(ids.once)?.state).toBe("active");
+		r.store.close();
+		r.programs.close();
+	});
+
+	test("an old day gives a delegation that still runs to today's chat", () => {
+		const r = rig();
+		const old = r.store.rollApp(config);
+		const today = r.store.rollApp(config);
+		const delegations = openDelegations(r.path);
+		const start = (name: string) =>
+			delegations.create({ name, harness: "codex", cwd: "/tmp", task: "t", address: { chatId: 1, threadId: null }, appConversation: old.id }, NOW);
+		const running = start("running");
+		const finished = start("finished");
+		delegations.markRunning(running.id, 0, NOW);
+		delegations.setStatus(finished.id, "done", NOW);
+		r.store.deleteConversationTree(old.id);
+		expect(delegations.get(running.id)?.appConversation).toBe(today.id);
+		expect(delegations.get(finished.id)?.appConversation).toBe(old.id);
+		delegations.close();
 		r.store.close();
 		r.programs.close();
 	});

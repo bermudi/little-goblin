@@ -97,7 +97,8 @@ Rulings:
   operator set** (operator, 2026-12-23, #1235). Only the messages go. In the
   delete transaction, the roll's programs, repeating reminders, one-time
   reminders, watches, waiting program and bot requests, and fired watches
-  that have not reached the chat move to the latest other roll. When the
+  that have not reached the chat, and delegations that still run, move to the
+  latest other roll. When the
   deleted roll was the only one and it held any of these, a new roll with the
   same model and thinking level takes them. Waiting requests get a new card
   there, and a waiting program change still approves. A waiting alert keeps

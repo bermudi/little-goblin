@@ -14,6 +14,7 @@ export interface Carried {
 	proposals: number;
 	reminders: number;
 	firedWatches: number;
+	delegations: number;
 }
 
 const idsSchema = z.array(z.object({ id: z.number() }));
@@ -38,7 +39,12 @@ export function carryRollWork(db: Database, from: string, post: PostToChat): Car
 		 JOIN wake_events l ON l.wake_id = d.wake_id JOIN work_events e ON e.event_id = l.event_id
 		 WHERE d.state = 'pending' AND d.conversation_id = ? AND e.kind = 'watch'`,
 	);
-	if (programs.length + programProposals.length + botProposals.length + reminders.length + firedWakes.length === 0) {
+	const delegations = ids(
+		"delegations",
+		"SELECT id FROM delegations WHERE status IN ('starting', 'running', 'needs_input') AND app_conversation = ?",
+	);
+	const work = [programs, programProposals, botProposals, reminders, firedWakes, delegations];
+	if (work.every((found) => found.length === 0)) {
 		return null;
 	}
 
@@ -57,6 +63,7 @@ export function carryRollWork(db: Database, from: string, post: PostToChat): Car
 		db.query(`UPDATE ${table} SET conversation_id = ? WHERE state = 'active' AND conversation_id = ?`).run(to, from);
 	}
 	for (const wakeId of firedWakes) moveWatchWake(db, wakeId, to);
+	for (const id of delegations) db.query("UPDATE delegations SET app_conversation = ? WHERE id = ?").run(to, id);
 	if (tables.has("program_runs") && tables.has("program_run_alerts")) {
 		db.query(
 			`UPDATE program_runs SET chat_id = ?1
@@ -73,6 +80,7 @@ export function carryRollWork(db: Database, from: string, post: PostToChat): Car
 		proposals: programProposals.length + botProposals.length,
 		reminders: reminders.length,
 		firedWatches: firedWakes.length,
+		delegations: delegations.length,
 	};
 }
 

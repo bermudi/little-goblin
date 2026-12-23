@@ -1,3 +1,4 @@
+import { convertToModelMessages } from "ai";
 // The claude engine's integration suite: driveClaude over the fake
 // query (testkit/fake-claude.ts) with the real bridge and a scripted
 // ToolSet, asserting the wire, journal, and outcome contracts it shares
@@ -362,7 +363,7 @@ describe("driveClaude — wire and outcome parity", () => {
 		expect(types(members[0]!.chunks)).toContain("start-step");
 		expect(types(members[0]!.chunks)).toContain("finish");
 		if (outcome.kind === "ok") {
-			expect(outcome.responseMessage?.parts).toEqual([{ type: "text", text: "plain answer" }]);
+			expect(outcome.responseMessage?.parts).toEqual([{ type: "step-start" }, { type: "text", text: "plain answer" }]);
 			expect(outcome.finishReason).toBe("stop");
 			expect(outcome.lastStepInputTokens).toBe(7);
 		}
@@ -376,7 +377,9 @@ describe("driveClaude — wire and outcome parity", () => {
 		expect(head.reasoning).toBe("thinking hard");
 		if (outcome.kind === "ok") {
 			expect(outcome.responseMessage?.parts).toEqual([
+				{ type: "step-start" },
 				{ type: "reasoning", text: "thinking hard" },
+				{ type: "step-start" },
 				{ type: "text", text: "answer" },
 			]);
 		}
@@ -650,6 +653,8 @@ describe("driveClaude — tool round-trip through the real bridge", () => {
 		expect(head.calls).toEqual([{ tool: "echo", input: { message: "hi" } }]);
 		const toolPart = outcome.responseMessage?.parts.find((p) => p.type === "tool-echo");
 		expect(toolPart).toMatchObject({ state: "output-available", output: "echo:hi" });
+		const replay = await convertToModelMessages([outcome.responseMessage as never]);
+		expect(replay.map((m) => m.role)).toEqual(["assistant", "tool", "assistant"]);
 		expect(outcome.finishReason).toBe("stop");
 	});
 

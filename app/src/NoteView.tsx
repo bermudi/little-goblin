@@ -91,7 +91,7 @@ function VersionsPanel({
 		);
 	};
 	return (
-		<div className="note-versions">
+		<div className="note-versions" role="dialog" aria-label="Versions">
 			<NoteEdits key={note.id} token={token} id={note.id} rev={note.rev} formatTime={ts} />
 			<strong>Restore versions</strong>
 			{error !== null && (

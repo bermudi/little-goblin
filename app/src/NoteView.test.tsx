@@ -540,6 +540,9 @@ describe("quiet harbor regressions", () => {
 			const iso = container.querySelector(".note-versions time")?.getAttribute("datetime") ?? "";
 			expect(row).toBe(`${ts(iso)} · 12 B`);
 			expect(row).not.toContain(iso);
+			const panel = container.querySelector(".note-versions");
+			expect(panel?.getAttribute("role")).toBe("dialog");
+			expect(panel?.getAttribute("aria-label")).toBe("Versions");
 		});
 
 	test("earlier edits arriving late do not replace refreshed history", async () => {

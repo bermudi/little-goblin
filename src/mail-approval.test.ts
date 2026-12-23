@@ -297,3 +297,41 @@ describe("describeMailDecision", () => {
 		for (const [outcome, text] of cases) expect(describeMailDecision(outcome)).toBe(text);
 	});
 });
+
+describe("a card that cannot be written", () => {
+	const failing: MailApprovalLane = {
+		present: async () => ({ kind: "posted", messageId: null, surface: "test" }),
+		notice: async () => { throw new Error("chat is gone"); },
+		settle: async () => { throw new Error("chat is gone"); },
+		strip: async () => { throw new Error("chat is gone"); },
+	};
+
+	const sender = {
+		sendWithApproval: async (_draft: MailDraft, authorize: () => void) => {
+			authorize();
+			return { kind: "sent" as const, id: "g1", threadId: "t1" };
+		},
+	};
+
+	test.each([
+		["send", "sent", "sent"],
+		["cancel", "cancelled", "cancelled"],
+	] as const)("a %s still answers with what happened", async (action, kind, status) => {
+		const outbox = openOutbox(tmpDb("goblin-mail-card-"));
+		const approval = startMailApproval({
+			outbox,
+			mcpSender: () => sender,
+			reader: () => null,
+			lanes: { app: failing, telegram: failing },
+		});
+		try {
+			await approval.requestDraft({ to: ["a@x.com"], subject: "s", body: "b" }, { target: "app/one" });
+			expect((await approval.decide(1, action, APP_ACTOR)).kind).toBe(kind);
+			expect(outbox.get(1)?.status).toBe(status);
+			expect((await approval.decide(1, action, APP_ACTOR)).kind).toBe("settled");
+		} finally {
+			await approval.stop();
+			outbox.close();
+		}
+	});
+});

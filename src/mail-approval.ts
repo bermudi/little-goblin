@@ -246,6 +246,22 @@ export function startMailApproval(deps: MailApprovalDeps, tickMs = SWEEP_TICK_MS
 	const laneFor = (row: OutboxEntry): MailApprovalLane =>
 		telegramAddressOf(row.target) === null ? deps.lanes.app : deps.lanes.telegram;
 
+	const bestEffort = (lane: MailApprovalLane): MailApprovalLane => {
+		const attempt = async (row: OutboxEntry, step: string, work: () => Promise<void>): Promise<void> => {
+			try {
+				await work();
+			} catch (err) {
+				log.warn("mail draft card update failed — the decision stands", err, { outbox: row.id, step });
+			}
+		};
+		return {
+			present: (row) => lane.present(row),
+			notice: (row, text) => attempt(row, "notice", () => lane.notice(row, text)),
+			settle: (row, text, opts) => attempt(row, "settle", () => lane.settle(row, text, opts)),
+			strip: (row, opts) => attempt(row, "strip", () => lane.strip(row, opts)),
+		};
+	};
+
 	const reachableFrom = (address: MailDraftAddress) => {
 		const here = "target" in address ? address.target : telegramTarget(address.chatId, address.threadId);
 		return (target: string): boolean => target === here || deps.appRollDestination?.(target) === here;
@@ -391,7 +407,7 @@ export function startMailApproval(deps: MailApprovalDeps, tickMs = SWEEP_TICK_MS
 		if (row.sender !== null && (actor !== APP_ACTOR || appConversationOf(row.target) === null)) {
 			return { kind: "not-yours" };
 		}
-		const lane = laneFor(row);
+		const lane = bestEffort(laneFor(row));
 		const now = clock();
 		if (row.status === "sending") {
 			// A claimed row: a live send in this process is busy; a claim

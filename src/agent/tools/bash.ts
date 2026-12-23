@@ -246,9 +246,12 @@ export const bashTool = (
 				output = window + truncatedFooter(file, combined.length, { text: combined, pageWithBash: true });
 				truncated = true;
 			}
-			if (result.truncated) {
+			if (result.outputCapped === true) {
 				output +=
-					"\n\n[output exceeded the capture cap or was cut before it finished — the output above and any saved file are incomplete; background processes may still be running]";
+					"\n\n[the command printed more than the 4 MiB capture cap and was stopped — the output above and any saved file are incomplete. Send large output to a file and read parts of it.]";
+			} else if (result.truncated) {
+				output +=
+					"\n\n[a process the command started still held its output open, so later output is not captured and that process may still be running. To keep a background job's output, redirect it to a file.]";
 			}
 			return {
 				exit_code: result.timedOut ? null : result.exitCode,

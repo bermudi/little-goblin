@@ -310,7 +310,7 @@ describe("bash", () => {
 		// The reader kills at the cap; its partial capture must not read as complete.
 		expect(Date.now() - started).toBeLessThan(15_000);
 		expect(out.truncated).toBe(true);
-		expect(out.output).toContain("output exceeded the capture cap or was cut");
+		expect(out.output).toContain("more than the 4 MiB capture cap and was stopped");
 		expect(out.output).toContain("incomplete");
 		// The capture still spills — the model gets a window plus the file.
 		expect(out.output).toContain("[TRUNCATED");
@@ -395,8 +395,8 @@ describe("bash", () => {
 			expect(out.exit_code).toBe(0);
 			expect(process.kill(pid, 0)).toBe(true);
 			expect(out.truncated).toBe(true);
-			expect(out.output).toContain("incomplete");
-			expect(out.output).toContain("background processes may still be running");
+			expect(out.output).toContain("later output is not captured");
+			expect(out.output).toContain("may still be running");
 			expect(out.output).not.toContain("the process was stopped");
 		} finally {
 			process.kill(pid, "SIGTERM");
@@ -420,6 +420,19 @@ describe("bash", () => {
 			found = page.output!.includes("MIDDLE");
 		}
 		expect(found).toBe(true);
+	});
+
+	test("a command that leaves a server running is not reported as over the output cap", async () => {
+		const t = bashTool("/tmp");
+		const out = (await t.execute!({ command: "sleep 10 & echo $!" }, opts)) as BashResult;
+		const pid = Number(out.output!.split("\n")[0]);
+		try {
+			expect(out.output).not.toContain("capture cap");
+			expect(out.output).toContain("still held its output open");
+			expect(out.output).toContain("redirect");
+		} finally {
+			process.kill(pid, "SIGTERM");
+		}
 	});
 
 	test("a SIGTERM-ignoring process is escalated to SIGKILL", async () => {

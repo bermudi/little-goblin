@@ -52,11 +52,6 @@ export function ArchiveView({
 	const [filter, setFilter] = useState("");
 	const [shown, setShown] = useState(PAGE_SIZE);
 	const region = useRef<HTMLDivElement>(null);
-	const count = useRef(rows.length);
-	useLayoutEffect(() => {
-		if (rows.length < count.current) takeFocus(region.current);
-		count.current = rows.length;
-	}, [rows.length]);
 	const needle = filter.trim().toLowerCase();
 	const matching =
 		needle === ""
@@ -71,6 +66,17 @@ export function ArchiveView({
 		if (last?.month === month) last.rows.push(r);
 		else groups.push({ month, rows: [r] });
 	}
+
+	const listed = groups.flatMap((g) => g.rows.map((r) => r.id));
+	const before = useRef<{ ids: string[]; total: number }>({ ids: listed, total: rows.length });
+	useLayoutEffect(() => {
+		const { ids, total } = before.current;
+		before.current = { ids: listed, total: rows.length };
+		if (rows.length >= total) return;
+		const gone = ids.findIndex((id) => !listed.includes(id));
+		const links = region.current?.querySelectorAll<HTMLElement>(".dt-row a");
+		takeFocus(links?.[Math.min(Math.max(gone, 0), links.length - 1)] ?? region.current);
+	});
 
 	return (
 		<div className="ops archivepage" tabIndex={-1} ref={region}>

@@ -33,7 +33,7 @@ test("an empty archive says how a chat gets there, on a phone too", async () => 
 	expect(container.textContent).toContain("Nothing archived yet. Archive a chat from the chat list and it shows here.");
 });
 
-test("focus stays on the page when the focused row leaves the archive", async () => {
+test("focus moves to the next row when the focused row leaves the archive, and stays on the page after the last", async () => {
 	root = createRoot(container);
 	const row = (id: string) => ({ id: `app/${id}`, label: id, preview: null, archivedAt: "2026-12-01T10:00:00.000Z", updatedAt: "2026-12-01T10:00:00.000Z" });
 	const render = (rows: ReturnType<typeof row>[]) =>
@@ -45,5 +45,7 @@ test("focus stays on the page when the focused row leaves the archive", async ()
 	button?.focus();
 	expect(document.activeElement === button).toBe(true);
 	await render([row("two")]);
+	expect(document.activeElement === container.querySelector(".dt-row a")).toBe(true);
+	await render([]);
 	expect(document.activeElement === container.querySelector(".ops")).toBe(true);
 });

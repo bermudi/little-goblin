@@ -44,6 +44,7 @@ export function useAttachments({
 	// window: a permission grant landing after unmount releases the
 	// fresh tracks immediately instead of opening a mic nobody owns.
 	const recDead = useRef(false);
+	const recAsking = useRef(false);
 	useEffect(() => {
 		recDead.current = false;
 		return () => {
@@ -67,7 +68,8 @@ export function useAttachments({
 		navigator.mediaDevices !== undefined &&
 		typeof MediaRecorder !== "undefined";
 	const startRecording = async () => {
-		if (recording || !micSupported) return;
+		if (recording || recAsking.current || !micSupported) return;
+		recAsking.current = true;
 		setMicError(null);
 		try {
 			const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -128,6 +130,8 @@ export function useAttachments({
 			setMicError(
 				err instanceof Error && err.name === "NotAllowedError" ? "denied" : "unavailable",
 			);
+		} finally {
+			recAsking.current = false;
 		}
 	};
 	const stopRecording = (cancel: boolean) => {

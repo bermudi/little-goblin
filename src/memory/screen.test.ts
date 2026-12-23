@@ -73,6 +73,27 @@ describe("memory credential screening", () => {
 		expect(screenMemoryText(ordinary, "test")).toBe(ordinary);
 	});
 
+	test("keeps everyday English after the words basic and bearer", () => {
+		for (const ordinary of [
+			"I want a basic explanation of the tax rules.",
+			"Basic information. Basic requirements, basic day-to-day stuff.",
+			"She was the bearer of unwelcome news.",
+			"BASIC TRAINING starts Monday; the basic/advanced split is fine.",
+		]) {
+			expect(screenMemoryText(ordinary, "test")).toBe(ordinary);
+		}
+		for (const [input, value] of [
+			["curl -H 'Authorization: Bearer onlylowercaseletters'", "onlylowercaseletters"],
+			["Authorization: Basic dXNlcjpwYXNzd29yZA==", "dXNlcjpwYXNzd29yZA"],
+			["Basic dXNlcjpwYXNz", "dXNlcjpwYXNz"],
+			["use bearer a1b2c3d4e5f6 for it", "a1b2c3d4e5f6"],
+		] as const) {
+			const result = screenMemoryText(input, "test");
+			expect(result).not.toContain(value);
+			expect(result).toContain("[REDACTED:authorization]");
+		}
+	});
+
 	test("keeps ordinary speech after secret keys and screens long mixed bare values", () => {
 		for (const ordinary of [
 			"The secret: is that we should wait.",

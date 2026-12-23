@@ -1296,6 +1296,30 @@ describe("operator-only command gate", () => {
 	});
 });
 
+describe("/learn", () => {
+	test("an operator's /learn submits a turn instead of an unknown-command reply", async () => {
+		const h = routerHarness();
+		const submitted: string[] = [];
+		h.env.deps.runtime.submitPersisted = (conv) => {
+			submitted.push(conv.id);
+			return true;
+		};
+		handleTestMessage(
+			h.env,
+			tgMsg({
+				message_id: 90,
+				chat: { id: 1, type: "private" },
+				from: { id: 1 },
+				text: "/learn how we file receipts",
+			}),
+		);
+		await Bun.sleep(10);
+		expect(h.apiCalls.map((c) => c.text)).toContain("Learning a skill from what you described…");
+		expect(submitted).toHaveLength(1);
+		h.store.close();
+	});
+});
+
 describe("ping replies (Spin-off)", () => {
 	// A ping-reply's lane IS the app conversation id — the quoted ping
 	// text never becomes a part.

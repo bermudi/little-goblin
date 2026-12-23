@@ -1287,6 +1287,7 @@ describe("command surface drift (#340)", () => {
 		expect(alternation).not.toBe("");
 		const recognized = alternation.split("|").map((name) => `/${name}`);
 		const intercepted = ["/new", "/back", "/skill", "/learn", "/curator"];
+		expect(recognized).toEqual(expect.arrayContaining(intercepted));
 		expect([...switchCases].sort()).toEqual(
 			[...recognized].filter((cmd) => !intercepted.includes(cmd)).sort(),
 		);

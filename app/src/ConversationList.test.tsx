@@ -271,3 +271,14 @@ for (const key of ["Escape", "Enter"]) test(`leaving a rename with ${key} puts f
 	expect(container!.querySelector('input[aria-label="Chat title"]')).toBeNull();
 	expect(win!.document.activeElement?.getAttribute("href")).toBe("/app/c/example");
 });
+
+test("archiving from the keyboard leaves focus on the neighbouring chat, not on nothing", async () => {
+	renderRow();
+	await act(async () => root?.render(<nav><ConversationNav loop={false}><li>{rowElement()}</li><li>{rowElement(secondConv)}</li></ConversationNav></nav>));
+	const archive = container!.querySelector<HTMLButtonElement>('button[aria-label="Archive"]')!;
+	await act(async () => {
+		archive.focus();
+		archive.click();
+	});
+	expect(win!.document.activeElement?.getAttribute("href")).toBe("/app/c/second");
+});

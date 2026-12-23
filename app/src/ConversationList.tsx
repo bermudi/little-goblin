@@ -160,6 +160,12 @@ export function ConversationRow({
 		onError,
 	});
 	const startRename = () => setEditing(true);
+	const focusNeighbour = () => {
+		const link = linkRef.current;
+		const links = [...(link?.closest("nav")?.querySelectorAll<HTMLAnchorElement>("a.conv-main") ?? [])];
+		const at = link === null ? -1 : links.indexOf(link);
+		if (at >= 0) (links[at + 1] ?? links[at - 1])?.focus();
+	};
 	const name = title ?? (preview || "new conversation");
 
 	if (editing) {
@@ -233,7 +239,10 @@ export function ConversationRow({
 						key={item.label}
 						title={item.label}
 						aria-label={item.label}
-						onClick={item.run}
+						onClick={(event) => {
+							if (item.label === "Archive" && event.detail === 0) focusNeighbour();
+							item.run();
+						}}
 					>
 						{item.icon}
 					</ToolbarButton>

@@ -958,6 +958,26 @@ describe("handleMessage", () => {
 // parsed-command boundary — before navigation, routing, conversation
 // creation, or journaling. Approval buys sandbox chat, not command
 // authority.
+describe("replies in a plain group", () => {
+	test("a reply to the message that started a comment thread keeps its words", async () => {
+		const h = routerHarness();
+		handleTestMessage(
+			h.env,
+			tgMsg({
+				message_id: 9,
+				chat: { id: -100, type: "supergroup" },
+				from: { id: 1 },
+				message_thread_id: 5,
+				reply_to_message: { message_id: 5, text: "ship it on Friday" },
+				text: "not Friday",
+			}),
+		);
+		await h.env.intake.get("dm:-100");
+		expect(h.env.inbox.pending()[0]?.payload.quoted).toEqual({ messageId: 5, text: "ship it on Friday" });
+		h.store.close();
+	});
+});
+
 describe("rich messages", () => {
 	const rich = {
 		blocks: [

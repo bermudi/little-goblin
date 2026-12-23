@@ -533,7 +533,9 @@ export function handleMessage(env: IntakeEnv, msg: Message, updateId: number): v
 	const quotedReply =
 		replyTo === undefined ||
 		replyTo.forum_topic_created !== undefined ||
-		(msg.message_thread_id !== undefined && replyTo.message_id === msg.message_thread_id)
+		(msg.message_thread_id !== undefined &&
+			replyTo.message_id === msg.message_thread_id &&
+			(msg.is_topic_message === true || (messageText(replyTo) === "" && repliedMediaKind(replyTo) === null)))
 			? undefined
 			: replyTo;
 	const pingedConv =

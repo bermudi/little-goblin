@@ -435,6 +435,15 @@ describe("bash", () => {
 		}
 	});
 
+	test("a command stopped at its time limit says the limit and how to get more time", async () => {
+		const t = bashTool("/tmp");
+		const out = (await t.execute!({ command: "echo started; sleep 60", timeout_ms: 1500 }, opts)) as BashResult;
+		expect(out.output).toContain("started");
+		expect(out.output).toContain("after 1.5 s");
+		expect(out.output).toContain("timeout_ms");
+		expect(out.output).toContain("600000");
+	});
+
 	test("a SIGTERM-ignoring process is escalated to SIGKILL", async () => {
 		const t = bashTool("/tmp");
 		const started = Date.now();

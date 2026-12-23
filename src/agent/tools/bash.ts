@@ -193,11 +193,12 @@ export const bashTool = (
 				runtime?.close();
 				return { error: `spawn failed: ${(err as Error).message}` };
 			}
+			const limitMs = Math.min(timeout_ms ?? DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS);
 			let result: BoundedProc;
 			let finished = false;
 			try {
 				result = await boundedRun(proc, {
-					timeoutMs: Math.min(timeout_ms ?? DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS),
+					timeoutMs: limitMs,
 					maxOutput: MAX_CAPTURE,
 					...(abortSignal ? { abortSignal } : {}),
 				});
@@ -252,6 +253,9 @@ export const bashTool = (
 			} else if (result.truncated) {
 				output +=
 					"\n\n[a process the command started still held its output open, so later output is not captured and that process may still be running. To keep a background job's output, redirect it to a file.]";
+			}
+			if (result.timedOut) {
+				output += `\n\n[the command was stopped after ${limitMs / 1000} s, its time limit. For longer work pass timeout_ms (at most ${MAX_TIMEOUT_MS}), or start it in the background with its output in a file and check that file.]`;
 			}
 			return {
 				exit_code: result.timedOut ? null : result.exitCode,

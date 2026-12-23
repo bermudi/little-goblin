@@ -594,7 +594,7 @@ export function openPrograms(dbPath: string): ProgramsStore {
 		// are skipped, not owed (boot catch-up is for downtime only). Any
 		// other patch leaves the scheduled occurrence untouched.
 		const next =
-			patch.cron !== undefined || (enabled && !before.enabled)
+			cron !== before.cron || (enabled && !before.enabled)
 				? cron === null
 					? null
 					: nextFire(cron, now).toISOString()

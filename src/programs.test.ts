@@ -1168,3 +1168,13 @@ test("missedCount counts occurrences in [firstMissed, through] inclusive", () =>
 	const mon = nextFire("0 9 * * 1-5", new Date("2026-09-19T12:00:00"));
 	expect(missedCount("0 9 * * 1-5", mon, new Date("2026-09-25T09:00:00"))).toBe(5);
 });
+
+test("saving a program with the schedule it already had keeps the run that is due", () => {
+	const programs = openPrograms(tmpDb("goblin-programs-"));
+	const made = programs.create(
+		{ name: "news", cron: "0 9 * * *", charter: "c", address: { chatId: 1, threadId: null } },
+		new Date(2026, 5, 1, 8, 0),
+	);
+	const saved = programs.update(made.id, { name: "morning news", cron: "0 9 * * *" }, new Date(2026, 5, 1, 9, 0, 10));
+	expect(saved?.nextRun).toBe(made.nextRun);
+});

@@ -264,7 +264,7 @@ export function ProposalCard({
 
 const SKILL_COLS = cssVars({
 	"--dt-cols":
-		"minmax(9rem, 1.2fr) minmax(14rem, 4fr) 4.5rem minmax(6rem, 1fr) minmax(8rem, 1fr)",
+		"minmax(6rem, 1.2fr) minmax(10rem, 4fr) 2.5rem minmax(3rem, 1fr) minmax(7.5rem, 1fr)",
 });
 
 function SkillTable({

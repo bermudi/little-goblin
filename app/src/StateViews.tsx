@@ -170,7 +170,7 @@ function IdentityDetail({ file }: { file: IdentityResponse["files"][number] }) {
 }
 
 const IDENTITY_COLS = cssVars({ "--dt-cols": "minmax(10rem, 2fr) 7rem 7rem" });
-const ATTACH_COLS = cssVars({ "--dt-cols": "minmax(12rem, 3fr) 6rem 10rem 5.5rem" });
+const ATTACH_COLS = cssVars({ "--dt-cols": "minmax(10rem, 3fr) 6rem 10rem 5.5rem" });
 // Past this many attachments the list is worth filtering.
 const FILTER_FROM = 8;
 

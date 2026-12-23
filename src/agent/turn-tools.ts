@@ -18,6 +18,7 @@ import type { Conversation } from "../conversation-read.ts";
 import type { ConversationStore } from "../conversation.ts";
 import { channelOf } from "../conversation-address.ts";
 import { paths } from "../home-layout.ts";
+import { programRunChat } from "../reminder-chat.ts";
 import { log } from "../log.ts";
 import { isErrno } from "../errno.ts";
 import type { AuthStore } from "../auth.ts";
@@ -191,11 +192,17 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 		const canPageWithReadFile = () => mounted.has("read_file");
 		const canSendFile = () => mounted.has("send_file");
 		const canSpawn = () => mounted.has("agent");
+		const reminderOwner = (): string => conv.programRunId == null
+			? conv.id
+			: programRunChat({ store, config: () => configRef.current }, conv.programRunId);
+		const mailbox = deps.mailbox;
 		const tools = makeTools({
 			watch: {
 				watches: deps.watches,
 				reminders: deps.reminders,
-				conversationId: conv.id,
+				get conversationId() {
+					return reminderOwner();
+				},
 				showThread: (thread, messages) => deps.t3.showThread(thread, messages),
 				readPr: (repository, number) => deps.github.readPr(repository, number),
 				now: deps.now,
@@ -325,9 +332,17 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 						}
 					: undefined,
 			mailbox: channel === "app" && conv.persona === "personal" && conv.agentType === null &&
-				deps.mailbox !== undefined &&
-				(frozen.mailbox === "kept" || (frozen.mailbox === "open" && deps.mailbox.reader() !== null))
-				? { ...deps.mailbox, conversationId: conv.id, requestDraft: mail.requestDraft, withdrawDraft: mail.withdrawDraft, waitingDrafts: mail.waitingDrafts, ...watchHandover }
+				mailbox !== undefined &&
+				(frozen.mailbox === "kept" || (frozen.mailbox === "open" && mailbox.reader() !== null))
+				? {
+						...mailbox,
+						addWatch: (reader, input) => mailbox.addWatch(reader, { ...input, conversationId: reminderOwner() }),
+						conversationId: conv.id,
+						requestDraft: mail.requestDraft,
+						withdrawDraft: mail.withdrawDraft,
+						waitingDrafts: mail.waitingDrafts,
+						...watchHandover,
+					}
 				: undefined,
 			history: {
 				store,

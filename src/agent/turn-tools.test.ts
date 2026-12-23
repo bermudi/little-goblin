@@ -21,7 +21,7 @@ import type { Desktops } from "../desktops.ts";
 import type { T3, T3Thread } from "../t3.ts";
 import type { GitHub } from "../github.ts";
 import { makeWatches, type Watches } from "../watches.ts";
-import type { Reminders } from "../reminders.ts";
+import { makeReminders, type Reminders } from "../reminders.ts";
 import { log, setLogFile, setLogWriter } from "../log.ts";
 import type { MailApproval } from "../mail-approval.ts";
 import { mailboxHash, type MailboxMessage, type MailboxReader } from "../mailbox.ts";
@@ -130,6 +130,7 @@ describe("hosted web_search remains unmounted", () => {
 			publicLookup?: PublicLookupDeps;
 			mailbox?: TurnToolsDeps["mailbox"];
 			handovers?: TurnToolsDeps["handovers"];
+			scheduled?: Pick<TurnToolsDeps, "programs" | "watches" | "reminders">;
 		},
 	) => {
 		const selectedStore = options?.store ?? {
@@ -160,6 +161,7 @@ describe("hosted web_search remains unmounted", () => {
 			now: () => new Date(0),
 			watches: {} as unknown as Watches,
 			reminders: {} as unknown as Reminders,
+			...options?.scheduled,
 			posts: { add: () => { throw new Error("unused"); } },
 			asks: { open: () => ({ error: "unused" }), listOpen: () => [], close: () => "missing" },
 			github: {} as unknown as GitHub,
@@ -701,6 +703,32 @@ describe("hosted web_search remains unmounted", () => {
 		} as unknown as Conversation;
 		expect("watch" in rigTools(config, telegram)(telegram)).toBe(true);
 		expect("watch" in rigTools(config, project)(project)).toBe(true);
+	});
+
+	test("a reminder or watch made inside a fresh program run belongs to the program's chat", async () => {
+		useHome("goblin-run-reminders-");
+		const { store, dbPath } = openTestStore("goblin-run-reminders-");
+		const programs = openPrograms(dbPath);
+		const clock = () => new Date("2026-12-23T08:00:00.000Z");
+		const watches = makeWatches(store.db, clock);
+		const reminders = makeReminders(store.db, watches, clock);
+		const programChat = store.resolve(appAddress("program-chat"), "/tmp");
+		const program = programs.create({ name: "Prices", charter: "look", cron: "0 9 * * *", address: { target: programChat.id } }, clock());
+		const run = programs.runs.start(program.id, clock(), clock());
+		const hidden = store.resolve(appAddress("hidden-run"), "/tmp");
+		programs.runs.attachConversation(run, hidden.id);
+		const fresh = { ...store.get(hidden.id)!, model: "zai/glm-5" };
+		const watch = rigTools(cfgFor("off"), fresh, null, undefined, { store, scheduled: { programs, watches, reminders } })(fresh).watch;
+		if (watch === undefined || isHosted(watch)) throw new Error("watch tool missing");
+		await watch.execute({ action: "add", cron: "0 8 * * *", reason: "Check the price" }, { toolCallId: "repeating" });
+		await watch.execute({ action: "add", at: "1970-06-01T08:00:00.000Z", reason: "Buy it" }, { toolCallId: "once" });
+		expect(reminders.active().map((r) => r.conversationId)).toEqual([programChat.id]);
+		expect(watches.active().map((w) => w.conversationId)).toEqual([programChat.id]);
+		expect(await watch.execute({ action: "list" }, { toolCallId: "list" })).toMatchObject({
+			watches: [{ reason: "Check the price" }, { reason: "Buy it" }],
+		});
+		programs.close();
+		store.close();
 	});
 
 	test("the post tool mounts for the operator and stays off guest turns", () => {

@@ -39,6 +39,11 @@ describe("decodeRfc2047", () => {
 		expect(decodeRfc2047("=?UTF-8?Q?booking_confirmed_=E2=9C=93?=")).toBe("booking confirmed ✓");
 	});
 
+	test("a long value split into adjacent words joins without a space, keeping real spaces", () => {
+		expect(decodeRfc2047("=?UTF-8?Q?Reuni?= =?UTF-8?Q?=C3=B3n?=\r\n =?UTF-8?Q?_ma=C3=B1ana?=")).toBe("Reunión mañana");
+		expect(decodeRfc2047("=?UTF-8?B?SsO8cmdlbg==?= <j@example.com>")).toBe("Jürgen <j@example.com>");
+	});
+
 	test("an undecodable word survives verbatim", () => {
 		expect(decodeRfc2047("=?X?B?!!!?=")).toBe("=?X?B?!!!?=");
 	});

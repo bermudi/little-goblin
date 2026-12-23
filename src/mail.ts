@@ -77,7 +77,7 @@ export class AmbiguousSendError extends Error {
 // subjects and display names arrive in. Undecodable words survive
 // verbatim rather than vanishing.
 export function decodeRfc2047(value: string): string {
-	return value.replace(
+	return value.replace(/(\?[bBqQ]\?[^?\s]*\?=)\s+(?==\?[^?\s]+\?[bBqQ]\?[^?]*\?=)/g, "$1").replace(
 		/=\?([^?\s]+)\?([bBqQ])\?([^?]*)\?=/g,
 		(match, charset: string, enc: string, text: string) => {
 			try {

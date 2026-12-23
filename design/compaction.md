@@ -87,6 +87,9 @@ re-arms at startup (goblin restarts on every release).
 | verbatim user messages | **4,000**, newest first | Hermes lean (budgeted) |
 | identifier index | **1,000** | Hermes lean |
 
+Stored history is estimated at four characters a token, and one token for
+each Chinese, Japanese or Korean character.
+
 The window is the one of the model that serves the fold (The summary).
 Small windows keep the old ratio as a ceiling: tail ≤ 25% of the window.
 OpenClaw's shrink-to-fit (tail shrinks so prompt + tools + pending input +

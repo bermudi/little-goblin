@@ -1550,6 +1550,42 @@ describe("app chat", () => {
 		}
 	});
 
+	test("a send that a shutdown overtakes is refused, not accepted without a reply", async () => {
+		let closing: Promise<void> | undefined;
+		const app = setup({
+			token: APP_TOKEN_NAME,
+			transcribe: async () => {
+				closing = app.runtime.shutdown();
+				return "spoken words here";
+			},
+		});
+		const { http, call, store } = app;
+		try {
+			await call("/api/app/conversations", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ id: "chat-closing" }),
+			});
+			const form = new FormData();
+			form.append("file", new Blob([new Uint8Array([1, 2, 3])], { type: "audio/ogg" }), "note.ogg");
+			const up = await call("/api/app/attachments", { method: "POST", body: form });
+			const { ref } = (await up.json()) as { ref: Record<string, unknown> };
+			const res = await call("/api/app/chat", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					conversationId: "app/chat-closing",
+					message: { id: "m1", role: "user", parts: [{ type: "data-attachment", data: { ...ref, speech: true } }] },
+				}),
+			});
+			expect(res.status).toBe(503);
+			expect(store.history("app/chat-closing")).toEqual([]);
+			await closing;
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("interleaved flagged parts store in order, expanded and transcribed, flags kept (S4)", async () => {
 		const { http, call, store } = setup({
 			token: APP_TOKEN_NAME,

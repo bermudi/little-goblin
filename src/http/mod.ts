@@ -5,6 +5,7 @@ import type { DelegationsStore } from "../delegations.ts";
 import { log } from "../log.ts";
 import { readBodyCapped, serveInjectionCheck } from "./check.ts";
 import { serveAppDist } from "./app-dist.ts";
+import { capBody } from "./app-shared.ts";
 import { compressJson } from "./compress.ts";
 import { parseAppPath } from "./app-routes.ts";
 import { validateInitData } from './auth.ts';
@@ -234,10 +235,12 @@ export function startHttp<T = undefined>(deps: HttpDeps<T>): { port: number; sto
 				}
 				return Response.json({ error: "unauthorized" }, { status: 401, headers: NO_STORE });
 			}
+			const bounded = await capBody(req);
+			if (bounded instanceof Response) return bounded;
 			const res = await handleOperatorRoute(
 				deps,
 				{ via: "mini-app", userId: auth.user.id },
-				req,
+				bounded,
 				operatorTail,
 				url,
 			);

@@ -46,7 +46,12 @@ const OWN_BODY_LIMIT = /^\/api\/app\/(?:task-secrets|browser-signins)\//;
 export async function capJsonBody(req: Request): Promise<Request | Response> {
 	if (OWN_BODY_LIMIT.test(new URL(req.url).pathname)) return req;
 	const mediaType = (req.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase();
-	if (mediaType !== "application/json" || req.body === null) return req;
+	if (mediaType !== "application/json") return req;
+	return capBody(req);
+}
+
+export async function capBody(req: Request): Promise<Request | Response> {
+	if (req.body === null) return req;
 	const bytes = await readBodyBytesCapped(req, JSON_BODY_CAP);
 	if (bytes === null) {
 		return Response.json({ error: "request body too large" }, { status: 413, headers: NO_STORE });

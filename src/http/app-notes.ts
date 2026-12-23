@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ProviderError, providerFailureMessage } from "../agent/provider-errors.ts";
 import { appIdOf } from "../conversation-address.ts";
 import { log } from "../log.ts";
 import { NOTE_EDIT_MESSAGE_MAX } from "../note-edit.ts";
@@ -19,6 +20,7 @@ import type {
 } from "./app-wire.ts";
 import { versionedJson } from "./live-version.ts";
 import { matchGroup } from "../match-group.ts";
+import { errorMessage } from "../narrow.ts";
 
 const noteCreateBody: z.ZodType<AppNoteCreate> = z.strictObject({
 	title: z.string().trim().min(1).max(200),
@@ -72,6 +74,13 @@ const noteRewriteBody = z
 		instruction: z.string().trim().min(1).max(2_000),
 	})
 	.strict();
+
+function rewriteFailure(err: unknown): string {
+	const guidance = providerFailureMessage(err);
+	if (guidance !== null) return guidance;
+	if (err instanceof ProviderError) return "The model could not rewrite this. Check the model and try again.";
+	return errorMessage(err);
+}
 
 function appNote(n: Note): AppNote {
 	return {
@@ -287,7 +296,13 @@ export async function handleNotesRoute(
 			// oxlint-disable-next-line typescript/no-non-null-assertion -- noteError always responds to a NoteInputError (see noteError above)
 			return noteError(new NoteInputError("note is archived"))!;
 		}
-		const replacement = await deps.rewriteNote(note.id, parsed.data, req.signal);
+		let replacement: string;
+		try {
+			replacement = await deps.rewriteNote(note.id, parsed.data, req.signal);
+		} catch (err) {
+			log.warn("app note rewrite failed", err, { note: note.id });
+			return Response.json({ error: rewriteFailure(err) }, { status: 502, headers: NO_STORE });
+		}
 		return Response.json({ replacement } satisfies AppNoteRewriteResponse, {
 			headers: NO_STORE,
 		});

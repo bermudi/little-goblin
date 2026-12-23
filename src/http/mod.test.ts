@@ -301,6 +301,31 @@ describe("http door", () => {
 		}
 	});
 
+	test("the mini-app door refuses an oversize operator body, whatever its type", async () => {
+		const { http } = setup();
+		try {
+			const initData = makeInitData({
+				auth_date: String(Math.floor(Date.now() / 1000)),
+				user: JSON.stringify({ id: 42 }),
+			});
+			const body = `{"pad":"${"x".repeat(17 * 1024 * 1024)}"}`;
+			for (const [path, type] of [
+				["/api/settings", "application/json"],
+				["/api/settings", "text/plain"],
+				["/api/secrets", "application/json"],
+			] as const) {
+				const res = await fetch(`http://127.0.0.1:${http.port}${path}`, {
+					method: "POST",
+					headers: { "content-type": type, "x-init-data": initData },
+					body,
+				});
+				expect([path, type, res.status]).toEqual([path, type, 413]);
+			}
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("saving without a loaded config version is refused", async () => {
 		const { http, get } = setup();
 		try {

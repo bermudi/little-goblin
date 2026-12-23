@@ -3,7 +3,7 @@
 
 import { realpathSync } from "node:fs";
 import { mkdir, open, readFile, rename, stat, unlink } from "node:fs/promises";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import type { Message } from "../message.ts";
 import { z } from "zod";
@@ -51,6 +51,14 @@ export interface SavedAttachment {
 	sha256?: string;
 }
 
+const FILE_NAME_LIMIT = 160;
+
+function fitFileName(name: string): string {
+	if (name.length <= FILE_NAME_LIMIT) return name;
+	const extension = extname(name).slice(0, 20);
+	return name.slice(0, FILE_NAME_LIMIT - extension.length) + extension;
+}
+
 // Sync before exposing the path to history. Wrapped sync failures redact the
 // supplied credential; other I/O and writer errors propagate unchanged.
 export async function persistAttachment(
@@ -78,7 +86,7 @@ export async function persistAttachment(
 	} catch (err) {
 		throw new Error(`${label} attachment parent directory sync failed: ${scrub(String(err))}`);
 	}
-	const safe = basename(fileName).replace(/[^\w.\-]+/g, "_");
+	const safe = fitFileName(basename(fileName).replace(/[^\w.\-]+/g, "_"));
 	const dest = join(paths.attachments(), `${safeStem}-${safe}`);
 	const temp = join(paths.attachments(), `.${safeStem}-${randomUUID()}.tmp`);
 	try {
@@ -161,6 +169,10 @@ export function isStoredAttachmentPath(path: string): boolean {
 		if (isErrno(err) && err.code === "ENOENT") return true;
 		throw err;
 	}
+}
+
+function leavesAttachments(path: string): boolean {
+	return resolve(path).startsWith(resolve(paths.attachments()) + sep) && !isStoredAttachmentPath(path);
 }
 
 // Provider converters differ by position: some stringify or drop tool-result
@@ -270,6 +282,9 @@ export async function materializeAttachments(
 				continue;
 			}
 			try {
+				if (ref.sha256 === undefined && leavesAttachments(ref.path)) {
+					throw new Error(`attachment path leaves the attachments folder: ${ref.path}`);
+				}
 				const blobPath =
 					ref.sha256 === undefined
 						? ref.path

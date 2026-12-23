@@ -1302,6 +1302,7 @@ export async function handleConversationsRoute(
 				deps.agents?.stop(subagent);
 				runtime.stop(subagent);
 			}
+			deps.agents?.stop(convId.id);
 			const { stopped } = runtime.stop(convId.id);
 			let deleted: string[];
 			try {

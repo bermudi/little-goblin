@@ -480,7 +480,11 @@ hashes), and `model call usage` — or `model call failed` — closes it
 with the usage split (`inputTokens`, `cacheReadTokens`,
 `cacheWriteTokens`, `outputTokens`) plus `idleMs` and `prefixRelation`
 carried over from the start observation. The same rows persist in
-`state/goblin.sqlite` `model_cache_calls`. `rewrite` means the prompt
+`state/goblin.sqlite` `model_cache_calls`. A row's per-message
+`prompt_hashes` are dropped once a later completed call of the same
+conversation, route and purpose replaces it, so the table does not grow
+with the square of a chat's length; `shared_messages` still records how
+far each call matched the one before it. `rewrite` means the prompt
 lineage changed (a compaction, a settings or tool-surface change — or
 drift worth a look); `first`/`same`/`append` are structural facts like
 it, not proof of cache warmth, expiry or a provider bug. Expiry-based

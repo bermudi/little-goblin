@@ -216,6 +216,45 @@ describe("openCacheObservation", () => {
 		db.close();
 	});
 
+	test("only the call the next one compares against keeps its message hashes", () => {
+		const db = new Database(":memory:");
+		const tick = clock(1_000);
+		const obs = openCacheObservation(db, tick);
+		const hashes = (id: string) => JSON.parse(rows(db).find((r) => r.call_id === id)!.prompt_hashes);
+		obs.begin(input({ callId: "a" })).finish(usage({ input: 10 }));
+		tick.set(2_000);
+		obs.begin(input({ callId: "compaction", purpose: "compaction", promptHashes: ["q1"] }))
+			.finish(usage({ input: 10 }));
+		obs.begin(input({ callId: "other-route", routeKey: "r2" })).finish(usage({ input: 10 }));
+		tick.set(3_000);
+		obs.begin(input({ callId: "b", promptHashes: ["p1", "p2", "p3"] })).finish(usage({ input: 10 }));
+		tick.set(4_000);
+		obs.begin(input({ callId: "broken", promptHashes: ["p1", "p2", "p3", "p4"] })).fail();
+
+		expect(hashes("a")).toEqual([]);
+		expect(hashes("broken")).toEqual([]);
+		expect(hashes("b")).toEqual(["p1", "p2", "p3"]);
+		expect(hashes("compaction")).toEqual(["q1"]);
+		expect(hashes("other-route")).toEqual(["p1", "p2"]);
+		const next = obs.begin(input({ callId: "c", promptHashes: ["p1", "p2", "p3", "p4"] }));
+		expect(next.prefixRelation).toBe("append");
+		expect(next.sharedMessages).toBe(3);
+		db.close();
+	});
+
+	test("a call that finishes late does not clear the hashes of a newer one", () => {
+		const db = new Database(":memory:");
+		const tick = clock(1_000);
+		const obs = openCacheObservation(db, tick);
+		const early = obs.begin(input({ callId: "early" }));
+		tick.set(2_000);
+		obs.begin(input({ callId: "late", promptHashes: ["p1", "p2", "p3"] })).finish(usage({ input: 10 }));
+		early.finish(usage({ input: 10 }));
+		const kept = Object.fromEntries(rows(db).map((r) => [r.call_id, JSON.parse(r.prompt_hashes)]));
+		expect(kept).toEqual({ early: [], late: ["p1", "p2", "p3"] });
+		db.close();
+	});
+
 	test("append requires an exact prompt prefix and an unchanged head/settings", () => {
 		const db = new Database(":memory:");
 		const obs = openCacheObservation(db, clock());

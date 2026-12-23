@@ -807,6 +807,31 @@ describe("delivery", () => {
 		]);
 	});
 
+	test("a turn's error is said once when a second message joined it", async () => {
+		const { api, msgs } = fakeApi({});
+		const head = makeDeliverySink(api, conv, { editIntervalMs: 0 });
+		const joined = makeDeliverySink(api, conv, { editIntervalMs: 0 });
+		const done = { kind: "error", message: "boom" } as const;
+		await head.onDone(done);
+		await joined.onDone(done);
+		expect(msgs).toEqual([expect.stringContaining("⚠ boom")]);
+	});
+
+	test("a model fallback is announced once when a second message joined the turn", async () => {
+		const { api, msgs } = fakeApi({});
+		const head = makeDeliverySink(api, conv, { editIntervalMs: 0 });
+		const joined = makeDeliverySink(api, conv, { editIntervalMs: 0 });
+		head.onTextDelta("the answer");
+		const done = {
+			kind: "completed",
+			fallback: { servedBy: "b/two", misses: [{ ref: "a/one", reason: "quota exhausted" }] },
+		} as const;
+		await head.onDone(done);
+		await joined.onDone(done);
+		expect(msgs).toHaveLength(1);
+		expect(msgs[0]).toContain("the answer");
+	});
+
 	test("error and fenced turns stamp no rating row", async () => {
 		const { api, markups } = fakeApi({});
 		const rating = { lastReplyAnchor: () => 7 };

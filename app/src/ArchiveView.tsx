@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { cssVars } from "./cssVars.ts";
-import { LoadFailed } from "./opsShared.tsx";
+import { LoadFailed, takeFocus } from "./opsShared.tsx";
 
 // A row already flattened for display — App owns the title/preview rules.
 export type ArchiveRow = {
@@ -51,6 +51,12 @@ export function ArchiveView({
 }) {
 	const [filter, setFilter] = useState("");
 	const [shown, setShown] = useState(PAGE_SIZE);
+	const region = useRef<HTMLDivElement>(null);
+	const count = useRef(rows.length);
+	useLayoutEffect(() => {
+		if (rows.length < count.current) takeFocus(region.current);
+		count.current = rows.length;
+	}, [rows.length]);
 	const needle = filter.trim().toLowerCase();
 	const matching =
 		needle === ""
@@ -67,7 +73,7 @@ export function ArchiveView({
 	}
 
 	return (
-		<div className="ops">
+		<div className="ops archivepage" tabIndex={-1} ref={region}>
 			<h2 className="ops-h2">
 				Archive {loaded && <span className="count">{rows.length}</span>}
 			</h2>

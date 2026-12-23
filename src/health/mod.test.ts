@@ -154,7 +154,7 @@ describe("diagnostic boundary and phases", () => {
 		rmSync(join(f.home, "auth.jsonl"));
 		const needs = finding(await runHealth(f.options), "auth.metadata");
 		expect(needs.status).toBe("fail");
-		expect(needs.detail).toContain("1 referenced auth records missing");
+		expect(needs.detail).toContain("1 referenced auth records missing (telegram)");
 		writeFileSync(
 			join(f.home, "goblin.json5"),
 			JSON.stringify({ ...f.config, telegram: { enabled: false } }),

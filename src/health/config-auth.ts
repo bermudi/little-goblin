@@ -181,13 +181,13 @@ export function authCheck(
 		);
 		if (poisoned) throw new ProbeError(`prohibited-owner-session-command:line:${poisoned.line}`);
 		const refs = config ? authReferences(config) : new Set<string>();
-		let missing = 0,
-			general = 0,
+		const missing: string[] = [];
+		let general = 0,
 			literals = 0;
 		for (const ref of refs) {
 			const record = effective.get(ref);
 			if (!record) {
-				missing++;
+				missing.push(ref);
 				continue;
 			}
 			if (!record.value.startsWith("!")) {
@@ -215,9 +215,9 @@ export function authCheck(
 				result(
 					"auth.metadata",
 					scope,
-					missing ? "fail" : "pass",
-					missing
-						? `${missing} referenced auth records missing; no resolution attempted`
+					missing.length ? "fail" : "pass",
+					missing.length
+						? `${missing.length} referenced auth records missing (${missing.sort().join(", ")}); no resolution attempted`
 						: absent
 							? "No auth.jsonl, and the config references no auth records"
 							: `Secure mode, record shapes and all-record poison lint valid; ${records.length} records inspected`,

@@ -501,6 +501,37 @@ describe("NoteEditor save loop", () => {
 		expect(patches).toHaveLength(0);
 	});
 
+	test("the note body is a named text field, also while a rewrite locks it", async () => {
+		root = createRoot(container);
+		const ref = await mount();
+		await until(() => ref.current?.editor() !== null, "the editor");
+		const body = () => container.querySelector(".ProseMirror");
+		expect(body()?.getAttribute("aria-label")).toBe("Note body");
+		expect(body()?.getAttribute("role")).toBe("textbox");
+		expect(body()?.getAttribute("aria-multiline")).toBe("true");
+		await openFlow(ref, 1, 3);
+		expect(body()?.getAttribute("aria-label")).toBe("Note body");
+	});
+
+	test("a rewrite moves the keyboard to the instruction, then to the result, then back to the note", async () => {
+		root = createRoot(container);
+		const ref = await mount();
+		await until(() => ref.current?.editor() !== null, "the editor");
+		await select(ref, 1, 3);
+		await clickBtn("Rewrite selection");
+		await settle();
+		const field = container.querySelector(".note-rewrite-field textarea");
+		expect(document.activeElement === field).toBe(true);
+		await typeInstruction("tighten it");
+		await clickBtn("Generate rewrite");
+		await until(() => container.querySelector(".note-rewrite-preview") !== null, "the preview");
+		await tick(0);
+		expect(document.activeElement === container.querySelector(".note-rewrite-preview")).toBe(true);
+		await clickBtn("Discard");
+		await tick(0);
+		expect(document.activeElement?.classList.contains("ProseMirror")).toBe(true);
+	});
+
 	test("reload() rebases on the serialized form — still nothing to save", async () => {
 		root = createRoot(container);
 		const ref = await mount();

@@ -2092,6 +2092,44 @@ describe("ChatView reload window (issue #79)", () => {
     expect(dom.container.textContent).toContain("settled answer");
   });
 
+  test("a screen reader is told when a reply starts and when it finishes", async () => {
+    let stored: UIMessage[] = [userMsg("u0", "previous question"), assistantMsg("a0", "finished answer")];
+    let events!: ReadableStreamDefaultController<Uint8Array>;
+    const encoder = new TextEncoder();
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages"))
+          return jsonResponse({ messages: stored, ratings: [], rateableMessageIds: [] });
+        if (url.endsWith("/events"))
+          return new Response(new ReadableStream<Uint8Array>({
+            start(controller) {
+              events = controller;
+              controller.enqueue(encoder.encode('data: {"type":"state","live":false}\n\n'));
+            },
+          }), { headers: { "content-type": "text/event-stream" } });
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        return jsonResponse({ model: "prov/model", thinking: "off", favorites: [], catalog: [], thinkingLevels: ["off"] });
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    dom.root = createRoot(dom.container);
+    await act(async () =>
+      dom.root?.render(
+        <ChatView token={null} conversationId="app/chat-announce" title={null} seed={null} onSeeded={() => {}} />,
+      ),
+    );
+    const status = () => dom.container.querySelector('.turn-status[role="status"]')?.textContent;
+    expect(status()).toBe("");
+    await act(async () => { events.enqueue(encoder.encode('data: {"type":"turn-start","elapsedMs":0}\n\n')); });
+    expect(status()).toBe("Goblin is replying.");
+    stored = [...stored, userMsg("u1", "hello"), assistantMsg("a1", "settled answer")];
+    await act(async () => { events.enqueue(encoder.encode('data: {"type":"turn-end"}\n\n')); });
+    for (let i = 0; i < 100 && status() !== "Reply finished."; i++)
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+    expect(status()).toBe("Reply finished.");
+  });
+
   test("a reconnect state reconciles a turn whose turn-end event was missed", async () => {
     let stored: UIMessage[] = [];
     let historyFetches = 0;

@@ -140,6 +140,7 @@ export function Seg<T extends string>({
 					key={o}
 					type="button"
 					className={o === value ? "seg-btn on" : "seg-btn"}
+					aria-pressed={o === value}
 					onClick={() => onChange(o)}
 				>
 					{o}
@@ -319,7 +320,7 @@ export function ChipsEditor({
 					aria-label={ariaLabel}
 					list={suggestions !== undefined ? listId : undefined}
 				/>
-				<button className="addbtn" type="button" onClick={add}>
+				<button className="addbtn" type="button" aria-label={`Add ${ariaLabel.replace(/^add /i, "")}`} onClick={add}>
 					Add
 				</button>
 			</div>

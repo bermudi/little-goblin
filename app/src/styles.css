@@ -1925,7 +1925,8 @@ h6.md-h {
 
 .msg-actions {
 	display: flex;
-	gap: 0.9rem;
+	flex-wrap: wrap;
+	gap: 0.15rem 0.9rem;
 	margin-top: 0.35rem;
 	opacity: 0;
 	transition: opacity 100ms;
@@ -1939,6 +1940,7 @@ h6.md-h {
 }
 .msg-actions button {
 	font-size: 11px;
+	white-space: nowrap;
 	color: var(--app-fg-subtle);
 	padding: 0.1rem 0.2rem;
 	border-radius: 4px;
@@ -3749,6 +3751,18 @@ button.pathchip:hover svg {
 .dt-cell.dt-status {
 	display: flex;
 }
+.dt-cell[data-label] {
+	position: relative;
+}
+.dt-cell[data-label]:not(:first-child)::before {
+	content: attr(data-label) ": ";
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
 @container (max-width: 40rem) {
 	.dt-head {
 		display: none;
@@ -3779,7 +3793,10 @@ button.pathchip:hover svg {
 		overflow-wrap: anywhere;
 	}
 	.dt-cell[data-label]:not(:first-child)::before {
-		content: attr(data-label) ": ";
+		position: static;
+		width: auto;
+		height: auto;
+		clip-path: none;
 		color: var(--app-fg-subtle);
 	}
 	.dt-row > .dt-hide-m {
@@ -7270,6 +7287,10 @@ button.note-card-append:hover {
 }
 .note-pop {
 	position: relative;
+}
+.notepage:focus,
+.doc-body:focus {
+	outline: none;
 }
 .note-conflict {
 	display: flex;

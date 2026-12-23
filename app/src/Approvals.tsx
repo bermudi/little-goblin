@@ -19,7 +19,7 @@ import { DiffView } from "./DiffView.tsx";
 import { revealHookUrl } from "./hookReveals.tsx";
 import { ArtifactCard, artifactOf, DocViewerProvider } from "./docview.tsx";
 import { Markdown } from "./markdown.tsx";
-import { describe, LoadFailed } from "./opsShared.tsx";
+import { describe, LoadFailed, ts } from "./opsShared.tsx";
 import { useLive, useLiveStore } from "./useLive.tsx";
 
 export interface ApprovalState {
@@ -405,7 +405,7 @@ export function ProgramApprovalCard({
 	const Program = page ? CandidateBody : ProgramCandidateView;
 	const evidence =
 		candidate === null ? (
-			<p className="error">The target program is gone; approval will refuse.</p>
+			<p className="error" role="alert">The target program is gone; approval will refuse.</p>
 		) : (
 			<>
 				{proposal.changes !== null && (
@@ -592,7 +592,7 @@ export function MailApprovalCard({
 		<div className="op-item-head">
 			<span className="op-item-title">Mail draft #{draft.id}</span>
 			<span className="pill pending">
-				{sending ? "send outcome unresolved" : `expires ${draft.expiresAt}`}
+				{sending ? "send outcome unresolved" : `expires ${ts(draft.expiresAt)}`}
 			</span>
 		</div>
 	);
@@ -698,9 +698,9 @@ function DecisionResult({
 	return (
 		<>
 			{decision.busy && <p className="cap" role="status">Working…</p>}
-			{decision.err !== null && <p className="error">{decision.err}</p>}
+			{decision.err !== null && <p className="error" role="alert">{decision.err}</p>}
 			{decision.result !== null && decision.result.status !== "form" && (
-				<div className={`approval-result st-${decision.result.status}`}>
+				<div role="status" className={`approval-result st-${decision.result.status}`}>
 					{decision.result.message}
 				</div>
 			)}

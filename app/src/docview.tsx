@@ -17,7 +17,7 @@ import type { ReactNode } from 'react';
 import type { Artifact } from "../../src/agent/tools/artifact-schema.ts";
 import { fetchAttachment, fetchConversationFile } from "./api.ts";
 import { Markdown } from "./markdown.tsx";
-import { bytes } from "./opsShared.tsx";
+import { bytes, takeFocus } from "./opsShared.tsx";
 import { srcdoc } from "./ui/HtmlFrame.tsx";
 import { useCopy } from "./useCopy.ts";
 import { Sheet, SheetTitle } from "./Sheet.tsx";
@@ -110,7 +110,6 @@ export function DocViewerProvider({
 			{children}
 			{top !== undefined && (
 				<DocModal
-					key={`${stack.length}:${top.kind}:${top.kind === "file" ? top.path : top.artifact.path}`}
 					stack={stack}
 					top={top}
 					fetchDoc={fetchDoc}
@@ -274,7 +273,7 @@ function DocModal({
 	const text = ready?.text ?? null;
 	const tab = ready?.tab ?? null;
 	const [expanded, setExpanded] = useState(false);
-	const { copied, failed, copy } = useCopy();
+	const docKey = `${stack.length}:${top.kind}:${top.kind === "file" ? top.path : top.artifact.path}`;
 	const openTab = () => {
 		if (tab === null) return;
 		let url = tabUrls.get(tab);
@@ -313,22 +312,17 @@ function DocModal({
 						↗
 					</button>
 				)}
-				{text !== null && (
-					<button
-						type="button"
-						className="doc-copy"
-						aria-label={failed ? "Copy failed" : copied ? "Copied" : "Copy"}
-						aria-live="polite"
-						onClick={() => copy(text)}
-					>
-						{copied ? "✓" : failed ? "Copy failed" : "Copy"}
-					</button>
-				)}
+				{text !== null && <DocCopy key={docKey} text={text} />}
 				<button type="button" aria-label="Close" onClick={onClose}>
 					×
 				</button>
 			</header>
-			<div className="doc-body">
+			<div
+				className="doc-body"
+				key={docKey}
+				tabIndex={-1}
+				ref={takeFocus}
+			>
 				<DocBody
 					doc={top}
 					title={title}
@@ -338,6 +332,21 @@ function DocModal({
 				/>
 			</div>
 		</Sheet>
+	);
+}
+
+function DocCopy({ text }: { text: string }) {
+	const { copied, failed, copy } = useCopy();
+	return (
+		<button
+			type="button"
+			className="doc-copy"
+			aria-label={failed ? "Copy failed" : copied ? "Copied" : "Copy"}
+			aria-live="polite"
+			onClick={() => copy(text)}
+		>
+			{copied ? "✓" : failed ? "Copy failed" : "Copy"}
+		</button>
 	);
 }
 
@@ -416,7 +425,7 @@ function DocBody({
 	}, [doc, fetchDoc, name, declaredType, onReady, title]);
 
 	if (state.phase === "loading") return <div className="doc-note">loading…</div>;
-	if (state.phase === "error") return <div className="doc-err">{state.error}</div>;
+	if (state.phase === "error") return <div className="doc-err" role="alert">{state.error}</div>;
 	const { blob, url, text, render } = state;
 	switch (render) {
 		case "markdown":

@@ -6,7 +6,8 @@ import { withLive } from "./testkit.ts";
 import { tzAbbrev } from "../../src/cron-words.ts";
 import type { AppProgramProposal } from "../../src/http/app-wire.ts";
 import type { AppActionRequest } from "../../src/http/app-wire.ts";
-import { ActionApprovalCard, ApprovalCard, ApprovalsPanel, useApprovals } from "./Approvals.tsx";
+import { ActionApprovalCard, ApprovalCard, ApprovalsPanel, MailApprovalCard, useApprovals } from "./Approvals.tsx";
+import { ts } from "./opsShared.tsx";
 import { HookUrlReveals, revealHookUrl } from "./hookReveals.tsx";
 import { LiveStore } from "./live.ts";
 import { sdkDomGlobals } from "./sdkDom.ts";
@@ -704,4 +705,33 @@ test("rotating an approved webhook retires its first URL and keeps other program
 		await act(async () => done.click());
 	}
 	expect(shown()).toEqual([]);
+});
+
+test("a mail draft shows when it expires in local words, not a raw UTC time", async () => {
+	const expiresAt = "2026-12-24T18:21:04.973Z";
+	root = createRoot(container);
+	await act(async () => root?.render(
+		<MailApprovalCard
+			token={null}
+			onDone={async () => {}}
+			draft={{
+				id: 3,
+				to: ["a@example.com"],
+				cc: [],
+				subject: "Report",
+				body: "body",
+				replyToId: null,
+				target: "app/chat-01",
+				status: "pending",
+				createdAt: "2026-12-23T18:21:04.973Z",
+				expiresAt,
+				decidedAt: null,
+				decidedBy: null,
+				sentId: null,
+			}}
+		/>,
+	));
+	const pill = container.querySelector(".pill.pending")?.textContent;
+	expect(pill).not.toContain("T18:21");
+	expect(pill).toBe(`expires ${ts(expiresAt)}`);
 });

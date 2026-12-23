@@ -21,7 +21,7 @@ import { ApprovalsPanel, useApprovals } from "./Approvals.tsx";
 import { deleteProgram, programHook, toggleProgram, updateProgram } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
 import { retireHookReveals, revealHookUrl } from "./hookReveals.tsx";
-import { describe, KV, LoadFailed, ts, tzAbbrev } from "./opsShared.tsx";
+import { describe, KV, LoadFailed, ts, tzAbbrev, useReturnTo } from "./opsShared.tsx";
 import { pathOfRoute } from "./routing.ts";
 import { RemindersSection } from "./RemindersSection.tsx";
 import { useLive } from "./useLive.tsx";
@@ -135,6 +135,10 @@ function scheduleLabel(p: OperatorProgramItem, timeZone: string): string {
 	return p.cron === null ? words : `${words} ${tzAbbrev(timeZone)}`;
 }
 
+function nextRun(p: OperatorProgramItem, timeZone: string): string {
+	return p.enabled ? ts(p.nextRun, timeZone) : "—";
+}
+
 function lateness(p: OperatorProgramItem): string {
 	if (p.cron === null) return "—";
 	return p.maxLatenessMinutes === null ? "unlimited" : `${p.maxLatenessMinutes} min`;
@@ -167,6 +171,7 @@ export function ProgramsView({
 	const { data, error, refresh } = useLive("programs");
 	const approvals = useApprovals();
 	const [openId, setOpenId] = useState<number | null>(null);
+	const [returnTo, setReturnTo] = useReturnTo(openId);
 	if (data === null)
 		return (
 			<div className="ops">
@@ -189,7 +194,10 @@ export function ProgramsView({
 					program={open}
 					now={now}
 					timeZone={timeZone}
-					onBack={() => setOpenId(null)}
+					onBack={() => {
+						setReturnTo(openId);
+						setOpenId(null);
+					}}
 					onChanged={reload}
 					onOpenConversation={onOpenConversation}
 				/>
@@ -224,7 +232,7 @@ export function ProgramsView({
 			{data.programs.length === 0 ? (
 				<p className="empty">No programs defined.</p>
 			) : (
-				<ProgramTable programs={data.programs} now={now} timeZone={timeZone} onOpen={setOpenId} />
+				<ProgramTable programs={data.programs} now={now} timeZone={timeZone} onOpen={setOpenId} returnTo={returnTo} />
 			)}
 		</div>
 	);
@@ -259,11 +267,13 @@ function ProgramTable({
 	now,
 	timeZone,
 	onOpen,
+	returnTo,
 }: {
 	programs: OperatorProgramItem[];
 	now: number;
 	timeZone: string;
 	onOpen: (id: number) => void;
+	returnTo: number | null;
 }) {
 	return (
 		<div className="dtable" style={PROGRAM_COLS}>
@@ -286,18 +296,19 @@ function ProgramTable({
 							summary?.problem === true ? `dt-row run-${summary.tone}` : "dt-row"
 						}
 						key={p.id}
+						autoFocus={p.id === returnTo}
 						onClick={() => onOpen(p.id)}
 					>
 						<span className="dt-cell dt-main">{p.name}<small>#{p.id}</small></span>
 						<span className="dt-cell" data-label="Schedule">
 							{scheduleLabel(p, timeZone)}
 						</span>
-						<span className="dt-cell dt-hide-m">{lateness(p)}</span>
+						<span className="dt-cell dt-hide-m" data-label="Max lateness">{lateness(p)}</span>
 						<span className="dt-cell" data-label="Last trigger">
 							{p.lastRun === null ? "never" : ts(p.lastRun, timeZone)}
 						</span>
 						<span className="dt-cell" data-label="Next run">
-							{ts(p.nextRun, timeZone)}
+							{nextRun(p, timeZone)}
 						</span>
 						<span className="dt-cell dt-run" data-label="Latest execution">
 							{summary === null ? "—" : <RunPill view={summary} />}
@@ -396,7 +407,7 @@ function ProgramDetail({
 	return (
 		<div className="ops programs-page">
 			<div className="ops-back">
-				<button type="button" className="ghost" onClick={onBack}>
+				<button type="button" className="ghost" autoFocus onClick={onBack}>
 					‹ Programs
 				</button>
 			</div>
@@ -413,7 +424,7 @@ function ProgramDetail({
 					k="last trigger"
 					v={program.lastRun === null ? "never" : ts(program.lastRun, timeZone)}
 				/>
-				<KV k="next run" v={ts(program.nextRun, timeZone)} />
+				<KV k="next run" v={nextRun(program, timeZone)} />
 				{program.lastSkippedAt !== null && (
 					<KV
 						k="last skip"
@@ -533,10 +544,10 @@ function ProgramDetail({
 					</div>
 				</div>
 			)}
-			{busy && <p className="cap">Working…</p>}
-			{err !== null && <p className="error">{err}</p>}
+			{busy && <p className="cap" role="status">Working…</p>}
+			{err !== null && <p className="error" role="alert">{err}</p>}
 			{result !== null && (
-				<div className={`approval-result st-${result.status}`}>
+				<div role="status" className={`approval-result st-${result.status}`}>
 					{result.message}
 				</div>
 			)}

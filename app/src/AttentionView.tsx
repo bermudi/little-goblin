@@ -180,7 +180,7 @@ function MemoryCauseCard({
 					</button>
 				</div>
 			)}
-			{err !== null && <p className="error">{err}</p>}
+			{err !== null && <p className="error" role="alert">{err}</p>}
 		</article>
 	);
 }
@@ -339,7 +339,7 @@ export function AttentionView({
 		<div className="ops attn-page">
 			<h1 className="attn-title">Attention</h1>
 			{attention.error !== null && <LoadFailed what="what needs you" reason={describe(attention.error)} onRetry={attention.refresh} />}
-			{memoryStatusErr !== null && <p className="error">{memoryStatusErr}</p>}
+			{memoryStatusErr !== null && <p className="error" role="alert">{memoryStatusErr}</p>}
 			<p className="attn-summary" aria-live="polite">
 				{summaryLine(broken.length, decisions.length, others.length)}
 			</p>

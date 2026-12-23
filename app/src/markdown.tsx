@@ -652,7 +652,7 @@ function NoteAppendCard({
 						}}
 					>
 						<CommandInput placeholder="Search notes" aria-label="Search notes" autoFocus />
-						{listFailed && <p className="error">Couldn't list notes.</p>}
+						{listFailed && <p className="error" role="alert">Couldn't list notes.</p>}
 						<CommandList className="note-pick-list">
 							{(notes ?? []).map((n) => (
 								<CommandItem key={n.id} value={n.id} disabled={status === "busy"}>
@@ -685,7 +685,7 @@ function NoteAppendCard({
 					Append to note…
 				</button>
 			)}
-			{status === "error" && <p className="error">Couldn't write the note: {error}</p>}
+			{status === "error" && <p className="error" role="alert">Couldn't write the note: {error}</p>}
 		</div>
 	);
 	/* oxlint-enable typescript/no-non-null-assertion */

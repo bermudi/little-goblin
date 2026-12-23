@@ -52,5 +52,10 @@ test("failing recall is broken; count-only parts say no signal", () => {
 	const s = status({ state: "degraded", lastRecallOk: false, detail: "recall failed" });
 	expect(verdict(s).title).toBe("Something is broken");
 	const pills = statusParts(s).filter((p) => p.name !== "Memory" && p.name !== "Service");
-	expect(pills.map((p) => p.pill)).toEqual(["no signal", "no signal"]);
+	expect(pills.map((p) => p.pill)).toEqual(["no signal", "off"]);
+});
+
+test("delegation that is off says so, like the Delegations page", () => {
+	const part = statusParts(status({})).find((p) => p.name === "Delegations");
+	expect(part).toMatchObject({ pill: "off", line: "Delegation is off. Add a coding agent in Settings → Delegation." });
 });

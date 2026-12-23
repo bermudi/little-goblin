@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { cssVars } from "./cssVars.ts";
 import { cronWords } from "../../src/cron-words.ts";
 import type { AppReminderItem } from "../../src/http/app-wire.ts";
@@ -71,6 +71,7 @@ function CancelButton({ item, token, onDone }: { item: AppReminderItem; token: s
 	const [busy, setBusy] = useState(false);
 	const [err, setErr] = useState<string | null>(null);
 	const cancel = async () => {
+		if (busy) return;
 		setBusy(true);
 		setErr(null);
 		try {
@@ -84,17 +85,31 @@ function CancelButton({ item, token, onDone }: { item: AppReminderItem; token: s
 	};
 	return (
 		<>
-			<button type="button" className="ghost danger" disabled={busy} onClick={() => void cancel()}>
+			<button
+				type="button"
+				className="ghost danger"
+				aria-label={`${busy ? "Cancelling" : "Cancel"} reminder: ${item.text}`}
+				aria-disabled={busy}
+				onClick={() => void cancel()}
+			>
 				{busy ? "Cancelling…" : "Cancel"}
 			</button>
-			{err !== null && <span className="error">{err}</span>}
+			{err !== null && <span className="error" role="alert">{err}</span>}
 		</>
 	);
 }
 
 export function RemindersSection({ token, now }: { token: string | null; now: number }) {
 	const { data, error, refresh } = useLive("reminders");
-	const failed = error === null ? null : <p className="error">{describe(error)}</p>;
+	const heading = useRef<HTMLHeadingElement>(null);
+	const cancelled = useRef<number | null>(null);
+	useEffect(() => {
+		const id = cancelled.current;
+		if (id === null || data === null || data.reminders.some((item) => item.id === id)) return;
+		cancelled.current = null;
+		if (document.activeElement === null || document.activeElement === document.body) heading.current?.focus();
+	}, [data]);
+	const failed = error === null ? null : <p className="error" role="alert">{describe(error)}</p>;
 	if (data === null || data.reminders.length === 0) {
 		return failed === null ? null : (
 			<>
@@ -106,7 +121,7 @@ export function RemindersSection({ token, now }: { token: string | null; now: nu
 	const reload = () => void refresh();
 	return (
 		<>
-			<h2 className="ops-h2">Reminders ({data.reminders.length})</h2>
+			<h2 className="ops-h2" ref={heading} tabIndex={-1}>Reminders ({data.reminders.length})</h2>
 			{failed}
 			<div className="dtable reminders-table" style={REMINDER_COLS}>
 				<div className="dt-head" aria-hidden="true">
@@ -124,7 +139,14 @@ export function RemindersSection({ token, now }: { token: string | null; now: nu
 								{words.next !== null && <small>{words.next}</small>}
 							</span>
 							<span className="dt-cell dt-status">
-								<CancelButton item={item} token={token} onDone={reload} />
+								<CancelButton
+									item={item}
+									token={token}
+									onDone={() => {
+										cancelled.current = item.id;
+										reload();
+									}}
+								/>
 							</span>
 						</div>
 					);

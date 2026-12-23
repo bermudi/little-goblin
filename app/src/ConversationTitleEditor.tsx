@@ -19,7 +19,7 @@ export function ConversationTitleEditor({
 	token: string | null;
 	onRenamed: () => void;
 	onError: (message: string) => void;
-	onClose: () => void;
+	onClose: (byKeyboard: boolean) => void;
 }) {
 	const [draft, setDraft] = useState(() => (conv.title === null ? "" : flatTitle(conv.title) ?? ""));
 	const [suggesting, setSuggesting] = useState(false);
@@ -40,12 +40,12 @@ export function ConversationTitleEditor({
 			`Couldn't ${verb} "${conversationActionName(conv)}": ` +
 				(err instanceof Error ? err.message : String(err)),
 		);
-	const commitRename = () => {
+	const commitRename = (byKeyboard: boolean) => {
 		if (committed.current) return;
 		committed.current = true;
 		editSession.current += 1;
 		const nextTitle = draft.trim();
-		onClose();
+		onClose(byKeyboard);
 		if (nextTitle === "" || nextTitle === title) return;
 		void patchConversation(token, conv.id, { title: nextTitle }).then(onRenamed, failed("rename"));
 	};
@@ -77,13 +77,13 @@ export function ConversationTitleEditor({
 			onBlur={(event) => {
 				const next = event.relatedTarget;
 				if (next !== null && event.currentTarget.contains(next)) return;
-				commitRename();
+				commitRename(false);
 			}}
 			onKeyDown={(event) => {
 				if (event.key === "Escape") {
 					committed.current = true;
 					editSession.current += 1;
-					onClose();
+					onClose(true);
 				}
 			}}
 		>
@@ -96,7 +96,7 @@ export function ConversationTitleEditor({
 					setDraft(event.target.value);
 				}}
 				onKeyDown={(event) => {
-					if (event.key === "Enter") commitRename();
+					if (event.key === "Enter") commitRename(true);
 				}}
 			/>
 			<button

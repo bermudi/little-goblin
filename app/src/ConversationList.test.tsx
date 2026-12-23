@@ -259,3 +259,26 @@ test("the roving-focus primitive keeps one link tabbable and server-renders", as
 		view.unmount();
 	}
 });
+
+for (const key of ["Escape", "Enter"]) test(`leaving a rename with ${key} puts focus back on the chat row`, async () => {
+	renderRow();
+	await act(async () => root?.render(<ConversationNav loop={false}><li>{rowElement()}</li></ConversationNav>));
+	await act(async () => container!.querySelector<HTMLButtonElement>('button[aria-label="Rename"]')!.click());
+	const input = container!.querySelector<HTMLInputElement>('input[aria-label="Chat title"]')!;
+	await act(async () => {
+		input.dispatchEvent(new win!.KeyboardEvent("keydown", { key, bubbles: true }) as unknown as Event);
+	});
+	expect(container!.querySelector('input[aria-label="Chat title"]')).toBeNull();
+	expect(win!.document.activeElement?.getAttribute("href")).toBe("/app/c/example");
+});
+
+test("archiving from the keyboard leaves focus on the neighbouring chat, not on nothing", async () => {
+	renderRow();
+	await act(async () => root?.render(<nav><ConversationNav loop={false}><li>{rowElement()}</li><li>{rowElement(secondConv)}</li></ConversationNav></nav>));
+	const archive = container!.querySelector<HTMLButtonElement>('button[aria-label="Archive"]')!;
+	await act(async () => {
+		archive.focus();
+		archive.click();
+	});
+	expect(win!.document.activeElement?.getAttribute("href")).toBe("/app/c/second");
+});

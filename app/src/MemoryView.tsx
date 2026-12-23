@@ -424,7 +424,7 @@ export function MemoryView({
 		<div className="ops mem-page">
 			{confirm.view}
 			{statusErr !== null && <LoadFailed what="memory status" reason={statusErr} onRetry={readStatus} />}
-			{blockedErr !== null && <p className="error">{blockedErr}</p>}
+			{blockedErr !== null && <p className="error" role="alert">{blockedErr}</p>}
 			{status === null ? (
 				statusErr === null && <p className="empty">Loading…</p>
 			) : (
@@ -465,7 +465,7 @@ export function MemoryView({
 						if (listErr.append && canAppend && loadedFilter !== null) loadSaves(items.length, loadedFilter, true);
 						else loadSaves(0, latestFilter.current, false);
 					}} />}
-					{forgetErr !== null && <p className="error">{forgetErr}</p>}
+					{forgetErr !== null && <p className="error" role="alert">{forgetErr}</p>}
 					{items.length === 0 ? (
 						listErr === null && <p className="empty">
 							{listLoading

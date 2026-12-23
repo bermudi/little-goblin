@@ -126,7 +126,7 @@ export function ActivityView({ token, data, conversations, rollingConversationId
 				))}
 				{finished.length === 0 && <p className="empty">No finished work or posts yet.</p>}
 			</div>
-			{err !== null && <p className="error">{err}</p>}
+			{err !== null && <p className="error" role="alert">{err}</p>}
 			{paged.more && oldestPost !== undefined && (
 				<button
 					type="button"

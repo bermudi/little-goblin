@@ -3,7 +3,7 @@
 // Saves ride PATCH If-Match = baseline rev; a conflict (409 or
 // handed in) blocks every automatic write until resolved.
 
-import { defaultValueCtx, Editor, editorViewCtx, rootCtx, serializerCtx } from "@milkdown/kit/core";
+import { defaultValueCtx, Editor, editorViewCtx, editorViewOptionsCtx, rootCtx, serializerCtx } from "@milkdown/kit/core";
 import { history } from "@milkdown/kit/plugin/history";
 import { listener, listenerCtx } from "@milkdown/kit/plugin/listener";
 import { commonmark } from "@milkdown/kit/preset/commonmark";
@@ -209,6 +209,22 @@ const NoteEditor = forwardRef<
 	// while an apply PATCH is held.
 	const rewriteRef = useRef<RewriteFlow | null>(null);
 	rewriteRef.current = rewrite;
+	const instructionRef = useRef<HTMLTextAreaElement>(null);
+	const previewRef = useRef<HTMLPreElement>(null);
+	const rewritePhase = rewrite?.phase ?? null;
+	const rewriteOpenedRef = useRef(false);
+	useEffect(() => {
+		if (rewritePhase === "input") instructionRef.current?.focus();
+		if (rewritePhase === "preview") previewRef.current?.focus();
+		if (rewritePhase !== null) {
+			rewriteOpenedRef.current = true;
+			return;
+		}
+		if (!rewriteOpenedRef.current) return;
+		rewriteOpenedRef.current = false;
+		if (document.activeElement !== null && document.activeElement !== document.body) return;
+		editorRef.current?.action((ctx) => ctx.get(editorViewCtx).focus());
+	}, [rewritePhase]);
 	const [selEmpty, setSelEmpty] = useState(true);
 	// What the toolbar highlights — recomputed on every editor state
 	// change by the plugin below.
@@ -977,6 +993,10 @@ const NoteEditor = forwardRef<
 			.config((ctx) => {
 				ctx.set(rootCtx, container);
 				ctx.set(defaultValueCtx, initialNote.body);
+				ctx.update(editorViewOptionsCtx, (prev) => ({
+					...prev,
+					attributes: { "aria-label": "Note body", role: "textbox", "aria-multiline": "true" },
+				}));
 				const mgr = ctx.get(listenerCtx);
 				// The parser normalizes on load (`-` → `*`) — the
 				// baseline must be the serializer's own output taken at
@@ -1376,6 +1396,7 @@ const NoteEditor = forwardRef<
 					<label className="note-rewrite-field">
 						Rewrite instruction
 						<textarea
+							ref={instructionRef}
 							rows={2}
 							value={rewrite.instruction}
 							disabled={rewrite.phase !== "input"}
@@ -1384,7 +1405,7 @@ const NoteEditor = forwardRef<
 					</label>
 					{rewrite.replacement !== null &&
 						(rewrite.phase === "preview" || rewrite.phase === "applying") && (
-							<pre className="note-rewrite-preview">{rewrite.replacement}</pre>
+							<pre className="note-rewrite-preview" ref={previewRef} tabIndex={-1}>{rewrite.replacement}</pre>
 						)}
 					{rewrite.error !== null && (
 						<div className="note-rewrite-error" role="alert">

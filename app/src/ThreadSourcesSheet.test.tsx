@@ -343,6 +343,7 @@ describe("ThreadSourcesSheet", () => {
 		globalThis.fetch = ((input: RequestInfo | URL) => {
 			const url = new URL(String(input), "https://x");
 			if (url.pathname === "/api/app/skills/from") return Promise.resolve(json({ items: [] }));
+			if (url.pathname === "/api/app/memory/status") return Promise.resolve(json({ state: "healthy" }));
 			offsets.push(url.searchParams.get("offset"));
 			if (offsets.length % 2 === 1) return Promise.resolve(json({ error: "memory is down" }, 503));
 			const doc = { ...DOC, id: `${DOC.id}-${offsets.length}` };
@@ -358,6 +359,25 @@ describe("ThreadSourcesSheet", () => {
 		}
 		expect(offsets.map(Number)).toEqual([0, 0, 1, 1]);
 		expect(btn("Load more")).toBeUndefined();
+	});
+
+	test("memory switched off is said plainly, with no retry and no forget that cannot work", async () => {
+		globalThis.fetch = ((input: RequestInfo | URL) => {
+			const url = new URL(String(input), "https://x");
+			if (url.pathname === "/api/app/skills/from") return Promise.resolve(json({ items: [] }));
+			if (url.pathname === "/api/app/memory/status") return Promise.resolve(json({ state: "disabled" }));
+			return Promise.resolve(json({ error: "memory is not configured" }, 503));
+		}) as typeof fetch;
+
+		mount();
+		await flush();
+		expect(container.textContent).toContain("Memory is off.");
+		expect(container.textContent).not.toContain("Couldn't load");
+		expect(container.textContent).not.toContain("Nothing retained.");
+		expect(btn("Try again")).toBeUndefined();
+		expect(btn("Forget memories")?.disabled).toBe(true);
+		expect(btn("Forget everything")?.disabled).toBe(true);
+		expect(btn("Forget skills")?.disabled).toBe(false);
 	});
 
 	test("empty sections say so — absence of provenance is not an error", async () => {

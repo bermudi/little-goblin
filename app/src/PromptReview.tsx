@@ -107,7 +107,7 @@ export function PromptReview({
 								<p>Can&apos;t read this file</p>
 							) : (
 								<Collapsible>
-									<CollapsibleTrigger className="ghost">Show exact text</CollapsibleTrigger>
+									<CollapsibleTrigger className="ghost" aria-label={`Show exact text of ${input.label}`}>Show exact text</CollapsibleTrigger>
 									<CollapsiblePanel>
 										<pre className="prompt-review-text">{input.text}</pre>
 									</CollapsiblePanel>

@@ -18,7 +18,7 @@ import {
 	restoreNoteVersion,
 } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
-import { LoadFailed, ts } from "./opsShared.tsx";
+import { LoadFailed, ts, takeFocus } from "./opsShared.tsx";
 import { useLiveVersion } from "./useLive.tsx";
 import type { NoteEditorHandle } from "./NoteEditor.tsx";
 import { discardNoteDraft, loadNoteDraft, rawNoteDraft } from './noteDraft.ts';
@@ -91,7 +91,7 @@ function VersionsPanel({
 		);
 	};
 	return (
-		<div className="note-versions">
+		<div className="note-versions" role="dialog" aria-label="Versions">
 			<NoteEdits key={note.id} token={token} id={note.id} rev={note.rev} formatTime={ts} />
 			<strong>Restore versions</strong>
 			{error !== null && (
@@ -221,7 +221,7 @@ function ArchivedDraft({ noteId }: { noteId: string }) {
 				</button>
 			</span>
 			{open && draft !== "unreadable" && <pre className="note-readonly">{draft.body}</pre>}
-			{error !== null && <span className="error">{error}</span>}
+			{error !== null && <span className="error" role="alert">{error}</span>}
 		</div>
 	);
 }
@@ -494,7 +494,7 @@ export function NoteView({
 	}, [versionsOpen]);
 
 	if (loadError !== null) {
-		if (loadError.gone) return <div className="error">That note doesn't exist.</div>;
+		if (loadError.gone) return <div className="error" role="alert">That note doesn't exist.</div>;
 		return <LoadFailed what="the note" reason={loadError.reason} onRetry={() => {
 			setLoadError(null);
 			setLoadAttempt((n) => n + 1);
@@ -645,7 +645,7 @@ export function NoteView({
 
 	const archived = note.archivedAt !== null;
 	return (
-		<div className="ops notepage">
+		<div className="ops notepage" tabIndex={-1} ref={takeFocus}>
 			{confirm.view}
 			{opError !== null && (
 				<p className="error" role="alert">

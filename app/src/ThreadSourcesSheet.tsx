@@ -14,6 +14,7 @@ import {
 	decideSkill,
 	forgetThreadMemories,
 	forgetThreadSkills,
+	getMemoryStatus,
 	listMemoryDocuments,
 	listThreadSkills,
 } from "./api.ts";
@@ -83,7 +84,7 @@ function SkillRow({
 					</button>
 				</span>
 			)}
-			{err !== null && <span className="error">{err}</span>}
+			{err !== null && <span className="error" role="alert">{err}</span>}
 		</div>
 	);
 }
@@ -105,6 +106,7 @@ export function ThreadSourcesSheet({
 	const [total, setTotal] = useState(0);
 	const [listLoading, setListLoading] = useState(false);
 	const [listErr, setListErr] = useState<{ reason: string; append: boolean } | null>(null);
+	const [memoryOff, setMemoryOff] = useState(false);
 	const listSeq = useRef(0);
 	const skillSeq = useRef(0);
 	// Which bulk forget is in flight — one slot, so the three buttons
@@ -138,11 +140,17 @@ export function ThreadSourcesSheet({
 				setTotal(r.total);
 				setListLoading(false);
 				setListErr(null);
+				setMemoryOff(false);
 			},
-			(err: unknown) => {
+			async (err: unknown) => {
+				const off = await getMemoryStatus(token).then(
+					(status) => status.state === "disabled",
+					() => false,
+				);
 				if (seq !== listSeq.current) return;
 				setListLoading(false);
-				setListErr({ reason: describe(err), append });
+				setMemoryOff(off);
+				setListErr(off ? null : { reason: describe(err), append });
 			},
 		);
 	};
@@ -305,10 +313,11 @@ export function ThreadSourcesSheet({
 								</div>
 							)}
 							<h4 className="ops-h2">Retained exchanges</h4>
-							{sheet.detailErr !== null && <p className="error">{sheet.detailErr}</p>}
+							{sheet.detailErr !== null && <p className="error" role="alert">{sheet.detailErr}</p>}
 							{listErr !== null && <LoadFailed what="the retained exchanges" reason={listErr.reason} onRetry={() => listErr.append ? loadDocs(items.length, true) : loadDocs(0, false)} />}
 							<div className="card">
-								{items.length === 0 && !listLoading && listErr === null && <p className="empty">Nothing retained.</p>}
+								{memoryOff && <p className="empty">Memory is off. The Memory page says why.</p>}
+								{items.length === 0 && !listLoading && listErr === null && !memoryOff && <p className="empty">Nothing retained.</p>}
 								{items.map((d) => (
 									<MemoryDocRow key={d.id} doc={d} onOpen={sheet.open} />
 								))}
@@ -327,7 +336,7 @@ export function ThreadSourcesSheet({
 								<button
 									type="button"
 									className="pill"
-									disabled={forgetting !== null}
+									disabled={forgetting !== null || memoryOff}
 									onClick={() => void forgetMemories()}
 								>
 									{forgetting === "memories" ? "Forgetting…" : "Forget memories"}
@@ -343,13 +352,13 @@ export function ThreadSourcesSheet({
 								<button
 									type="button"
 									className="danger"
-									disabled={forgetting !== null}
+									disabled={forgetting !== null || memoryOff}
 									onClick={() => void forgetEverything()}
 								>
 									{forgetting === "everything" ? "Forgetting…" : "Forget everything"}
 								</button>
 							</div>
-							{forgetErr !== null && <p className="error">{forgetErr}</p>}
+							{forgetErr !== null && <p className="error" role="alert">{forgetErr}</p>}
 						</>
 					)}
 				</div>

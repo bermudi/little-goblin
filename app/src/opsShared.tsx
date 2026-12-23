@@ -11,6 +11,20 @@ export function describe(err: unknown): string {
 	return "Something went wrong in the app. Reload and try again.";
 }
 
+export function useReturnTo<T>(open: T | null): [T | null, (from: T | null) => void] {
+	const [returnTo, setReturnTo] = useState<T | null>(null);
+	useEffect(() => {
+		if (open === null && returnTo !== null) setReturnTo(null);
+	}, [open, returnTo]);
+	return [returnTo, setReturnTo];
+}
+
+export function takeFocus(region: HTMLElement | null): void {
+	if (region === null) return;
+	const held = region.ownerDocument.activeElement;
+	if (held === null || held === region.ownerDocument.body) region.focus({ preventScroll: true });
+}
+
 export function ts(iso: string | null, timeZone?: string): string {
 	if (iso === null) return "—";
 	const t = Date.parse(iso);

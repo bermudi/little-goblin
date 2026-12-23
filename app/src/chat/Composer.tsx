@@ -284,10 +284,26 @@ export function Composer({
 			if (modelKnobRef.current?.contains(nodeOf(e.target)) === true) return;
 			setModelMenuOpen(false);
 		};
+		const items = () => [...(modelKnobRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])];
+		const open = items();
+		(open.find((item) => item.getAttribute("aria-checked") === "true") ?? open[0])?.focus();
 		const onKey = (e: KeyboardEvent) => {
-			if (e.key !== "Escape") return;
-			setModelMenuOpen(false);
-			modelBtnRef.current?.focus();
+			if (e.key === "Escape" || e.key === "Tab") {
+				if (e.key === "Escape") e.preventDefault();
+				setModelMenuOpen(false);
+				modelBtnRef.current?.focus();
+				return;
+			}
+			const all = items();
+			const at = all.findIndex((item) => item === document.activeElement);
+			const next = e.key === "ArrowDown" ? all[(at + 1) % all.length]
+				: e.key === "ArrowUp" ? all[(at <= 0 ? all.length : at) - 1]
+				: e.key === "Home" ? all[0]
+				: e.key === "End" ? all.at(-1)
+				: undefined;
+			if (next === undefined) return;
+			e.preventDefault();
+			next.focus();
 		};
 		document.addEventListener("pointerdown", onPointer, true);
 		document.addEventListener("keydown", onKey, true);
@@ -334,7 +350,7 @@ export function Composer({
 		};
 	}, [token, conversationId]);
 	const toggleMemory = () => {
-		if (conversationId === undefined || memory === null) return;
+		if (memorySaving || conversationId === undefined || memory === null) return;
 		setMemorySaving(true);
 		setMemoryError(null);
 		void patchConversationMemory(token, conversationId, !memory.memoryExcluded)
@@ -708,7 +724,8 @@ export function Composer({
 								? "Memory is excluded — click to include this conversation"
 								: "Memory is included — click to exclude this conversation"
 						}
-						disabled={busy || memorySaving}
+						disabled={busy}
+						aria-disabled={memorySaving}
 						onClick={toggleMemory}
 					>
 						memory {memory.memoryExcluded ? "off" : "on"}
@@ -750,7 +767,7 @@ export function Composer({
 								title={cfg.model}
 								aria-haspopup="menu"
 								aria-expanded={modelMenuOpen}
-								disabled={busy || configSaving}
+								disabled={busy}
 								onClick={() => setModelMenuOpen((v) => !v)}
 							>
 								{friendly(cfg.model)}
@@ -762,7 +779,7 @@ export function Composer({
 										rules (no bullets, capped scroll, row buttons),
 										which the widening renamed from `.note-pick ul` to
 										this class. */}
-									<ul className="note-pick-list">
+									<ul className="note-pick-list" role="none">
 										{(() => {
 											// Curated membership gates the quick menu: stars
 											// first (favorites order), then the enabled rest
@@ -787,7 +804,7 @@ export function Composer({
 																),
 														);
 											return [...new Set([cfg.model, ...stars, ...rest])].map((ref) => (
-												<li key={ref}>
+												<li key={ref} role="none">
 													<button
 														type="button"
 														role="menuitemradio"
@@ -795,6 +812,7 @@ export function Composer({
 														title={ref}
 														onClick={() => {
 															setModelMenuOpen(false);
+															modelBtnRef.current?.focus();
 															if (ref !== cfg.model) setKnob({ model: ref });
 														}}
 													>
@@ -808,7 +826,7 @@ export function Composer({
 											));
 										})()}
 										<li className="menu-div" aria-hidden="true" />
-										<li>
+										<li role="none">
 											<button
 												type="button"
 												role="menuitem"
@@ -838,7 +856,7 @@ export function Composer({
 								}
 								value={cfg.thinking}
 								onChange={(e) => setKnob({ thinking: e.target.value })}
-								disabled={busy || configSaving}
+								disabled={busy}
 							>
 								{[...new Set([cfg.thinking, ...cfg.thinkingLevels])].map((l) => (
 									<option key={l} value={l}>

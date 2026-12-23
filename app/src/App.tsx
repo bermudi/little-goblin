@@ -321,6 +321,12 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		return live.refresh(...topics);
 	};
 	const [headerRenaming, setHeaderRenaming] = useState(false);
+	const titleRefocus = useRef(false);
+	useEffect(() => {
+		if (headerRenaming || !titleRefocus.current) return;
+		titleRefocus.current = false;
+		document.querySelector<HTMLElement>("header .title-trigger")?.focus();
+	}, [headerRenaming]);
 	const [convertSource, setConvertSource] = useState<string | null>(null);
 	const [railHidden, setRailHidden] = useState(false);
 	// A pending rail create may navigate only while its original route
@@ -907,7 +913,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		return (
 			<div className="gate">
 				<h1>goblin</h1>
-				<p className="error">The stored token stopped working.</p>
+				<p className="error" role="alert">The stored token stopped working.</p>
 				<button type="button" onClick={onDeadToken}>
 					Paste a new token
 				</button>
@@ -1489,7 +1495,10 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 										void acted("conversations");
 									}}
 									onError={setRowError}
-									onClose={() => setHeaderRenaming(false)}
+									onClose={(byKeyboard) => {
+										titleRefocus.current = byKeyboard;
+										setHeaderRenaming(false);
+									}}
 								/>
 							</div>
 						) : currentConv === undefined || headerActions === null ? (

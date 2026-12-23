@@ -392,3 +392,12 @@ describe("notes table columns", () => {
 		expect(widths).toEqual(["10rem", "7rem"]);
 	});
 });
+
+describe("message actions in a narrow chat column", () => {
+	const rule = (selector: string) => new RegExp(`(?:^|\\n)\\${selector} \\{([^}]*)\\}`).exec(css)?.[1] ?? "";
+
+	test("the row wraps between buttons and never inside a word", () => {
+		expect(rule(".msg-actions")).toContain("flex-wrap: wrap");
+		expect(rule(".msg-actions button")).toContain("white-space: nowrap");
+	});
+});

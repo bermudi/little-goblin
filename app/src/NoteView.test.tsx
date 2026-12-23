@@ -525,6 +525,13 @@ describe("quiet harbor regressions", () => {
 			expect(chatted).toBe(false);
 		});
 
+		test("an opened note takes the keyboard when the row that opened it is gone", async () => {
+			await mount(
+				<NoteView token={null} noteId="n1" onChat={() => {}} onDeleted={() => {}} />,
+			);
+			expect(win.document.activeElement?.classList.contains("notepage")).toBe(true);
+		});
+
 		test("the versions list shows a readable time, not the stored ISO stamp", async () => {
 			await mount(
 				<NoteView token={null} noteId="n1" onChat={() => {}} onDeleted={() => {}} />,
@@ -540,6 +547,9 @@ describe("quiet harbor regressions", () => {
 			const iso = container.querySelector(".note-versions time")?.getAttribute("datetime") ?? "";
 			expect(row).toBe(`${ts(iso)} · 12 B`);
 			expect(row).not.toContain(iso);
+			const panel = container.querySelector(".note-versions");
+			expect(panel?.getAttribute("role")).toBe("dialog");
+			expect(panel?.getAttribute("aria-label")).toBe("Versions");
 		});
 
 	test("earlier edits arriving late do not replace refreshed history", async () => {

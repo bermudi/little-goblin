@@ -409,3 +409,13 @@ describe("a failed question or key request", () => {
 		expect(rule).toMatch(/padding:\s*0/);
 	});
 });
+
+describe("a voice note in the chat", () => {
+	test("the player takes a full line when the bubble is narrow, so its time and seek bar stay", () => {
+		const pill = /(?:^|\n)\.attachment\.audio \{([^}]*)\}/.exec(css)?.[1] ?? "";
+		const player = /(?:^|\n)\.attachment\.audio audio \{([^}]*)\}/.exec(css)?.[1] ?? "";
+		expect(pill).toMatch(/flex-wrap:\s*wrap/);
+		expect(player).toMatch(/max-width:\s*100%/);
+		expect(player).not.toMatch(/vw/);
+	});
+});

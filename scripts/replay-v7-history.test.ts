@@ -36,8 +36,8 @@ function fixture(systemctl: string | null, withDb = false): string {
 	return dir;
 }
 
-async function run(dir: string): Promise<{ code: number | null; stdout: string; stderr: string }> {
-	const child = Bun.spawn(
+function start(dir: string) {
+	return Bun.spawn(
 		[process.execPath, "--no-install", join(import.meta.dir, "replay-v7-history.ts")],
 		{
 			env: {
@@ -50,6 +50,10 @@ async function run(dir: string): Promise<{ code: number | null; stdout: string; 
 			stderr: "pipe",
 		},
 	);
+}
+
+async function run(dir: string): Promise<{ code: number | null; stdout: string; stderr: string }> {
+	const child = start(dir);
 	const [stdout, stderr, code] = await Promise.all([
 		new Response(child.stdout).text(),
 		new Response(child.stderr).text(),
@@ -108,6 +112,35 @@ describe("replay-v7-history refuses a running service before copying", () => {
 		writeFileSync(join(dir, "home", "state", "goblin.sqlite"), "not a database ".repeat(100));
 		const { code } = await run(dir);
 		expect(code).not.toBe(0);
+		expect(readdirSync(join(dir, "tmp"))).toEqual([]);
+	});
+
+	test.each([
+		["SIGTERM", 143],
+		["SIGINT", 130],
+		["SIGHUP", 129],
+	] as const)("%s part way stops the replay and leaves no copy behind", async (signal, expected) => {
+		const dir = fixture(`printf 'inactive\\n'; exit 3`, true);
+		const store = openStore(join(dir, "home", "state", "goblin.sqlite"));
+		store.db.transaction(() => {
+			for (let i = 1; i <= 1500; i++) {
+				const conv = store.resolve({ kind: "dm", chatId: i }, "/w");
+				store.append(conv.id, [
+					{ id: `u${i}`, role: "user", parts: [{ type: "text", text: `question ${i}` }] },
+				]);
+			}
+		})();
+		store.close();
+		const child = start(dir);
+		const decoder = new TextDecoder();
+		let stdout = "";
+		for await (const chunk of child.stdout) {
+			if (stdout === "") child.kill(signal);
+			stdout += decoder.decode(chunk, { stream: true });
+		}
+		expect(await child.exited).toBe(expected);
+		expect(stdout).toContain("ok ");
+		expect(stdout).not.toContain("1500 conversations");
 		expect(readdirSync(join(dir, "tmp"))).toEqual([]);
 	});
 });

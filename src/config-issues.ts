@@ -12,7 +12,8 @@ export function schemaWords(schema: z.ZodType): Set<string> {
 	const words = new Set<string>();
 	const walk = (node: unknown): void => {
 		if (typeof node !== "object" || node === null) return;
-		for (const [key, child] of Object.entries(node)) {
+		for (const [key, value] of Object.entries(node)) {
+			const child: unknown = value;
 			if (key === "properties" && typeof child === "object" && child !== null) {
 				for (const word of Object.keys(child)) words.add(word);
 			}

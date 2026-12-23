@@ -754,16 +754,12 @@ describe("goblin.json5", () => {
 			`{providers:{zai:{kind:"openai-compatible",baseUrl:"https://api.z.ai/v4",auth:"zai"}},model:"glm-4.6",operators:[7]}`,
 			'model: model ref must be "<provider>/<model-id>"',
 		],
-		// Issue #728: a harness entry missing its kind still fails loud —
-		// a harness name is the operator's own word, so it reports as *.
 		[
 			"delegation harnesses reject an entry missing its kind",
 			Z(`,delegation:{harnesses:{codex:{args:["--x"]}}}`),
 			"delegation.harnesses.*.kind: invalid_type",
 		],
 		["delegation harnesses reject a blank kind", Z(`,delegation:{harnesses:{codex:{kind:""}}}`), "delegation.harnesses.*.kind: too_small"],
-		// askFirst is a boolean flag, not a string knob — the delegation
-		// union (block | "") reports the miss as invalid_union.
 		[
 			"delegation askFirst rejects a non-boolean",
 			Z(`,delegation:{harnesses:{claude:{kind:"claude",askFirst:"yes"}}}`),

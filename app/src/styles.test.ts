@@ -350,3 +350,33 @@ describe("tables fit the narrowest width that still shows columns", () => {
 		expect(tooWide).toEqual([]);
 	});
 });
+
+describe("tap targets on touch and narrow screens", () => {
+	const block = /@media \(pointer: coarse\), \(max-width: 720px\) \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? "";
+	const sized = (selector: string) =>
+		[...block.matchAll(/\n\t([^\t{}][^{}]*?)\s*\{([^}]*)\}/g)].some(
+			([, list, body]) =>
+				(list ?? "").includes(selector) && /height:\s*2\.25rem|padding-block|inset:\s*-0\.[56]rem/.test(body ?? ""),
+		);
+
+	test("small controls grow to a thumb's size", () => {
+		const small = [
+			".title-trigger",
+			".approval-actions button",
+			".ui-choice",
+			".goblin-profile-header nav a",
+			".log-controls",
+			".log-fold",
+			".status-raw summary",
+			".ask-dismiss",
+			".codeblock-btn",
+			".user-fold-toggle",
+			".status-part-go",
+			".note-list-title",
+			".note-select",
+			".msg-edit-tools button",
+			".msg-edit-actions button",
+		];
+		expect(small.filter((selector) => !sized(selector))).toEqual([]);
+	});
+});

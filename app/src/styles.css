@@ -6421,6 +6421,43 @@ select.ui-input option {
 		position: absolute;
 		inset: -0.6rem -0.4rem;
 	}
+	.title-trigger,
+	.approval-actions button,
+	.ui-choice,
+	.goblin-profile-header nav a,
+	.log-controls :is(button, select, input[type="search"]),
+	.log-fold,
+	.msg-edit-tools button,
+	.msg-edit-actions button {
+		min-height: 2.25rem;
+	}
+	.codeblock-head {
+		height: 2.25rem;
+	}
+	.codeblock-btn {
+		width: 2.25rem;
+		height: 2.25rem;
+	}
+	.goblin-profile-header nav a {
+		display: inline-flex;
+		align-items: center;
+	}
+	details.status-raw summary {
+		padding-block: 0.6rem;
+	}
+	:is(.ask-dismiss, .user-fold-toggle, .status-part-go, .note-list-title, .note-select) {
+		position: relative;
+	}
+	:is(.ask-dismiss, .user-fold-toggle, .status-part-go, .note-list-title)::after {
+		content: "";
+		position: absolute;
+		inset: -0.5rem 0;
+	}
+	.note-select::after {
+		content: "";
+		position: absolute;
+		inset: -0.6rem;
+	}
 	.conv-actions button {
 		min-width: 1.85rem;
 		min-height: 1.85rem;

@@ -56,6 +56,17 @@ describe("send token mint", () => {
 		})).rejects.toThrow("gmail-oauth");
 	});
 
+	test.each([400, 401])("a refused sign-in (HTTP %d) says to authorize the send account again", async (status) => {
+		const oauth = serve(() => Response.json({ error: "invalid_grant" }, { status }));
+		await expect(mintMailAccessToken({
+			auth: fakeAuth,
+			clientId: "cid",
+			clientSecretAuth: "gmail-secret",
+			sendAuth: "gmail-send",
+			oauthBase: oauth,
+		})).rejects.toThrow("authorize the send account again");
+	});
+
 	test("a token reply that is not JSON never reaches the log", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "goblin-mint-"));
 		const target = join(dir, "goblin.log");

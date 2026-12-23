@@ -327,6 +327,27 @@ describe(`agent children engine — ${engineName(make)}`, () => {
 		expect(r.recorded).toHaveLength(2);
 	});
 
+	test("deleting a running child's chat releases the caller that waits for it", async () => {
+		const r = rig();
+		const gate = gated("NEVER SEEN");
+		r.queue.push(gate.calls);
+		const { child } = await spawn(r, "a");
+		const waiting = r.engine.awaitSettlement(child.conversationId);
+		await waitUntil(() => r.model.calls() === 1, "child model call");
+		r.runtime.stop(child.conversationId);
+		r.store.deleteConversationTree(child.conversationId);
+		gate.release();
+		await waitUntil(() => !r.runtime.busy(child.conversationId), "child lane drains");
+		const settlement = await Promise.race([
+			waiting,
+			new Promise<null>((resolve) => setTimeout(() => resolve(null), 200)),
+		]);
+		expect(settlement?.child.status).toBe("stopped");
+		expect(r.recorded).toHaveLength(0);
+		await r.runtime.shutdown();
+		r.store.close();
+	});
+
 	test("stop closes a running child and a queued one, with no parent wake", async () => {
 		const r = rig({ maxRunning: 1 });
 		const gate = gated("NEVER SEEN");

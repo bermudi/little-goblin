@@ -68,7 +68,7 @@ function mediaBlock(mediaType: string, data: unknown, filename?: string): Prompt
 function capped(text: string): string {
 	if (text.length <= TOOL_RESULT_CAP) return text;
 	const keep = TOOL_RESULT_CAP - 24;
-	return `${text.slice(0, keep)}${truncationNote(text.length - keep)}`;
+	return `${text.slice(0, keep).toWellFormed()}${truncationNote(text.length - keep)}`;
 }
 
 // The AI SDK's ToolResultOutput shapes, rendered to text. A content

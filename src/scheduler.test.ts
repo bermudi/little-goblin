@@ -3102,3 +3102,24 @@ describe("a fresh run of a program from a rolled chat", () => {
 		expect(runChat).toMatchObject({ model: "zai/new", thinking: "high" });
 	});
 });
+
+describe("the title of a fresh run's chat", () => {
+	test("names the time in the zone the schedule is written in, not UTC", () => {
+		const zone = process.env.TZ;
+		process.env.TZ = "America/Sao_Paulo";
+		try {
+			const h = harness();
+			const home = h.store.rollApp(config);
+			const program = h.deps.programs.create(
+				{ name: "news", cron: "0 9 * * *", charter: "c", address: { target: home.id }, runMode: "fresh" },
+				new Date(2026, 5, 1, 8, 0),
+			);
+			fireScheduled(h.deps, program, new Date(2026, 5, 1, 9, 0, 5));
+			const chat = h.store.get(h.deps.programs.runs.latest(program.id)!.conversationId!)!;
+			expect(chat.title).toBe("news · 2026-06-01T09:00");
+		} finally {
+			if (zone === undefined) delete process.env.TZ;
+			else process.env.TZ = zone;
+		}
+	});
+});

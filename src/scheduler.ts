@@ -11,6 +11,7 @@ import { latestFireAtOrBefore, missedCount, type Program, type ProgramsStore } f
 import type { ProgramRun } from "./program-runs.ts";
 import type { Conversation } from "./conversation-read.ts";
 import { appAddress } from "./conversation-address.ts";
+import { formatArrival } from "./message-context.ts";
 import { paths } from "./home-layout.ts";
 import { headOf } from "./text-head.ts";
 import type { Runtime } from "./runtime.ts";
@@ -482,7 +483,7 @@ function freshRunChat(
 	const created = deps.store.db.transaction(() => {
 		const conv = deps.store.resolve(appAddress(randomUUID()), paths.workspace());
 		deps.store.setMeta(conv.id, {
-			title: `${program.name} · ${scheduledFor.toISOString().slice(0, 16)}`,
+			title: `${program.name} · ${formatArrival(scheduledFor).slice(0, 16).replace(" ", "T")}`,
 			titleImplicit: false,
 			...(pinned === null
 				? {}

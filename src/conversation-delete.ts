@@ -6,7 +6,8 @@
 import type { Database } from "bun:sqlite";
 import { z } from "zod";
 import type { BotStore } from "./bots.ts";
-import { carryRollWork, type Carried, type PostToChat } from "./conversation-carry.ts";
+import { carryRollWork } from "./conversation-carry.ts";
+import type { Carried, PostToChat } from "./conversation-carry.ts";
 import { log } from "./log.ts";
 import type { MemoryQueue } from "./memory/queue.ts";
 import type { ConversationQueries } from "./conversation-queries.ts";

@@ -9,6 +9,7 @@ import { describeMailDecision } from '../mail-approval.ts';
 import type { MailAction, MailApproval, MailApprovalLane, MailDecision, MailDraftAddress, MailDraftInput, MailPresentationResult } from '../mail-approval.ts';
 import type { GmailMailChoice, GmailMailForm } from "../mail-mcp.ts";
 import type { OutboxEntry } from "../mail-outbox.ts";
+import { localTime } from "../local-time.ts";
 import { log } from "../log.ts";
 import { telegramActor, telegramAddressOf } from "../targets.ts";
 import { TelegramTimeoutError, withTimeout } from "./deadline.ts";
@@ -201,7 +202,7 @@ export function makeTelegramMailLane(api: Api): MailApprovalLane {
 
 export function draftText(row: OutboxEntry): string {
 	return [
-		`✉️ Draft #${row.id} — tap Send to send, Cancel to discard (expires ${row.expiresAt}).`,
+		`✉️ Draft #${row.id} — tap Send to send, Cancel to discard (expires ${localTime(row.expiresAt)}).`,
 		`To: ${row.to.join(", ")}`,
 		...(row.cc.length ? [`Cc: ${row.cc.join(", ")}`] : []),
 		`Subject: ${row.subject || "(no subject)"}`,

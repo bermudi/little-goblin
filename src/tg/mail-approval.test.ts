@@ -25,6 +25,7 @@ import {
 	type TelegramMailApproval,
 } from "./mail-approval.ts";
 import { tmpDb } from "../testkit.ts";
+import { localTime } from "../local-time.ts";
 import { setLogFile, setLogWriter } from "../log.ts";
 
 test("draft chunk boundaries never split an emoji", () => {
@@ -200,6 +201,7 @@ describe("draft requests", () => {
 		expect(calls.sends[0]!.text).toContain("Cc: b@y.com");
 		expect(calls.sends[0]!.text).toContain("Subject: hi");
 		expect(calls.sends[0]!.text).toContain("Reply to: m9");
+		expect(calls.sends[0]!.text).toContain(`(expires ${localTime(row.expiresAt)})`);
 		expect(calls.sends[0]!.text).toContain("hello");
 		outbox.close();
 	});

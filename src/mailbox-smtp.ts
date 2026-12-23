@@ -13,6 +13,7 @@ const rejection = z.object({
 	command: z.enum(["MAIL FROM", "RCPT TO", "DATA"]),
 	response: z.string().regex(/^[45]\d\d(?:[ -]|$)/),
 });
+const refused = { "MAIL FROM": "the sender address", "RCPT TO": "a recipient address", DATA: "the message" } as const;
 const delivery = z.object({
 	response: z.string().regex(/^250(?:[ -]|$)/),
 	accepted: z.array(z.string()).min(1),
@@ -85,7 +86,11 @@ export function makeSmtpMailbox(config: MailboxConfig, password: () => Promise<s
 						smtp.send({ from, to: [...draft.to, ...(draft.cc ?? [])], size: message.length }, message,
 							(err, info) => err ? reject(err) : resolve(info)));
 				} catch (err) {
-					if (rejection.safeParse(err).success) throw new Error("SMTP server rejected the message");
+					const answer = rejection.safeParse(err);
+					if (answer.success) {
+						const { command, response } = answer.data;
+						throw new Error(`SMTP server refused ${refused[command]} (code ${response.slice(0, 3)})`);
+					}
 					throw new AmbiguousSendError("SMTP delivery could not be confirmed", undefined);
 				}
 				const result = delivery.safeParse(reply);

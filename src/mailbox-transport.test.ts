@@ -54,6 +54,17 @@ test("SMTP submits over implicit TLS and authenticates only after mandatory STAR
 	]);
 }));
 
+test("a refused SMTP recipient says which step failed and with which code", () => withMailbox(async (_fixture, home) => {
+	await runWithFixtureCa(home, `
+		import { makeSmtpMailbox } from "./src/mailbox-smtp.ts";
+		const draft = { to: ["refused@example.test"], subject: "Refused fixture", body: "Fixture message" };
+		await assert.rejects(
+			makeSmtpMailbox(config, password).send(draft, () => {}),
+			{ message: "SMTP server refused a recipient address (code 550)" },
+		);
+	`);
+}));
+
 test("an IMAP watch matches the full decoded subject but displays only a bounded header", () => withMailbox(async (fixture, home) => {
 	const watching = runWithFixtureCa(home, `
 		import { writeFileSync } from "node:fs";

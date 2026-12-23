@@ -199,6 +199,7 @@ export async function makeFakeMailbox(home: string) {
 			}
 			if (!authenticated) { send("530 5.7.0 authenticate first"); return; }
 			if (line.startsWith("MAIL FROM:")) { envelopeFrom = line.slice(10); recipients = []; lines = []; send("250 sender accepted"); return; }
+			if (line.startsWith("RCPT TO:<refused@")) { send("550 5.1.1 no such fixture user"); return; }
 			if (line.startsWith("RCPT TO:")) { recipients.push(line.slice(8)); send("250 recipient accepted"); return; }
 			if (line === "DATA") { data = true; send("354 Start fixture mail input"); return; }
 			if (line === "QUIT") { send("221 bye"); socket.end(); return; }

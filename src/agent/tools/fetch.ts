@@ -90,6 +90,7 @@ interface Extracted {
 	title: string;
 	text: string;
 	pdf?: PdfRef;
+	verbatim?: boolean;
 	meta: HttpMeta;
 }
 
@@ -279,7 +280,7 @@ async function localExtract(
 	}
 	const untypedBinary = contentType === "" && looksBinary(body.bytes, text);
 	if (TEXTUAL.test(contentType) || (contentType === "" && !untypedBinary)) {
-		return { title: "", text, meta };
+		return { title: "", text, verbatim: true, meta };
 	}
 	if (contentType === "application/pdf") {
 		const file = pdfCachePath(url, body.bytes);
@@ -464,6 +465,7 @@ export async function runFetchChain(
 function thinChars(extracted: Extracted | Rejected): number | null {
 	if ("error" in extracted || extracted.pdf) return null;
 	const chars = extracted.text.trim().length;
+	if (extracted.verbatim === true && chars > 0) return null;
 	return chars < MIN_EXTRACT ? chars : null;
 }
 

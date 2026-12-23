@@ -67,6 +67,16 @@ afterAll(() => {
 });
 
 describe("fetch tool — local", () => {
+	test.each([
+		["application/json", '{"status":"ok","open":true}'],
+		["text/plain; charset=utf-8", "User-agent: *\nAllow: /"],
+		["text/csv", "day,total\n1,4"],
+	])("a short %s answer is the answer, not a page that failed to load", async (type, body) => {
+		const base = serve(() => new Response(body, { headers: { "content-type": type } }));
+		const out = await exec(fetchTool(depsWith(undefined)), { url: `${base}/short` });
+		expect(out).toContain(body);
+	});
+
 	test("HTML extracts to readable text with title header", async () => {
 		const base = serve(
 			() => new Response(ARTICLE_HTML, { headers: { "content-type": "text/html; charset=utf-8" } }),

@@ -133,14 +133,15 @@ export function composeSummary(modelText: string, parts: CodeMade): string {
 		...section(QUOTES_HEADING, parts.quotes),
 		...section(INDEX_HEADING, parts.identifiers),
 	];
-	return code.length === 0 ? modelText : `${modelText}\n\n${CODE_MADE_MARKER}\n${code.join("\n")}`;
+	const own = modelText.replaceAll(CODE_MADE_MARKER, "");
+	return code.length === 0 ? own : `${own}\n\n${CODE_MADE_MARKER}\n${code.join("\n")}`;
 }
 
 // The inverse: a stored summary back into the model's text (what the next
 // fold's summarizer sees) and the code-made parts (what code carries).
 // A pre-stage-2 summary has no marker: all of it is model text.
 export function parseSummary(stored: string): { modelText: string; parts: CodeMade } {
-	const at = stored.indexOf(`\n\n${CODE_MADE_MARKER}\n`);
+	const at = stored.lastIndexOf(`\n\n${CODE_MADE_MARKER}\n`);
 	if (at < 0) return { modelText: stored, parts: { quotes: [], identifiers: [] } };
 	const parts: CodeMade = { quotes: [], identifiers: [] };
 	let into: string[] | null = null;

@@ -1527,6 +1527,37 @@ describe("summary contents (design/compaction.md → The summary)", () => {
 		expect(writes).toHaveLength(1);
 	});
 
+	test("a model that copies the carried block into its summary does not break later folds", async () => {
+		const headings =
+			"## Decisions\n## Open TODOs\n## Constraints/Rules\n## Pending user asks\nnothing\n## Exact identifiers";
+		const copied = `${headings}\n\n<!-- code-made below: carried verbatim across folds, never summarized -->\n## Operator messages, verbatim (newest first)\n- the earlier rename request`;
+		const first = fakeStore(sample());
+		await runCompaction("dm:1", first.store, "m", async () => copied, opts, signal());
+		const stored = first.writes[0]!.summary;
+		const next = [...sample(), ev(7, "user", `more${pad}`), ev(8, "assistant", `ok${pad}`, 7), ev(9, "user", "last")];
+		const second = fakeStore(next, { boundarySeq: 4, summary: stored });
+		const outcome = await runCompaction("dm:1", second.store, "m", async () => headings, opts, signal());
+		expect(outcome.kind).toBe("compacted");
+		expect(second.writes[0]!.summary).toContain("and now");
+	});
+
+	test("a stored summary holding a copied block still folds", async () => {
+		const marker = "<!-- code-made below: carried verbatim across folds, never summarized -->";
+		const stored = `text\n\n${marker}\n## Operator messages, verbatim (newest first)\n- not quoted\n\n${marker}\n## Operator messages, verbatim (newest first)\n- "keep this"`;
+		const next = [...sample(), ev(7, "user", `more${pad}`), ev(8, "assistant", `ok${pad}`, 7), ev(9, "user", "last")];
+		const { store, writes } = fakeStore(next, { boundarySeq: 4, summary: stored });
+		const outcome = await runCompaction(
+			"dm:1",
+			store,
+			"m",
+			async (_s, prompt) => foldSummary("s", prompt),
+			opts,
+			signal(),
+		);
+		expect(outcome.kind).toBe("compacted");
+		expect(writes[0]!.summary).toContain('- "keep this"');
+	});
+
 	test("operator words and identifiers survive a later fold verbatim, machinery and resumes do not count", async () => {
 		const first = [
 			ev(1, "user", "don't drop Herbert from the invite list, ever"),

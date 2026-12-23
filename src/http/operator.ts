@@ -9,6 +9,7 @@ import type { MemoryWiring } from "../memory/mod.ts";
 import type { OutageTracker } from "../memory/outage.ts";
 import type { ProgramsStore } from "../programs.ts";
 import { resolveSkillProposal } from '../skill-decisions.ts';
+import { shownFingerprint } from '../skill-fingerprint.ts';
 import type { SkillAction } from '../skill-decisions.ts';
 import type { SkillSources } from "../skill-provenance.ts";
 import { configRoute } from "./operator-config.ts";
@@ -108,6 +109,7 @@ export function makeOperatorSeams(
 			archiveDir: paths.skillsArchive(),
 		},
 		skillDecisions: {
+			fingerprint: (skill: string) => shownFingerprint(paths.skillsProposed(), skill),
 			decide: (skill: string, action: SkillAction) =>
 				resolveSkillProposal(
 					{

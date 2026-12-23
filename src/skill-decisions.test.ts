@@ -21,10 +21,10 @@ import type { Message } from "./message.ts";
 import {
 	decideSkillProposal,
 	discardedRoot,
-	proposalFingerprint,
 	resolveSkillProposal,
 	skillResolutionText,
 } from "./skill-decisions.ts";
+import { proposalFingerprint } from "./skill-fingerprint.ts";
 import { loadCatalog } from "./agent/skills.ts";
 import { listSkills } from "./stateview.ts";
 import { tmpDir } from "./testkit.ts";

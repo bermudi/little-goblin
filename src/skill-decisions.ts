@@ -1,5 +1,5 @@
-import { createHash, randomUUID } from "node:crypto";
-import { accessSync, constants, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { accessSync, constants, mkdirSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Message } from "./message.ts";
 import { log } from "./log.ts";
@@ -8,6 +8,7 @@ import { stagingRoot } from "./reviewer-staging.ts";
 import type { SkillSourceRow } from "./skill-provenance.ts";
 import { fileWithin } from "./stateview.ts";
 import { isErrno } from "./errno.ts";
+import { proposalFingerprint } from "./skill-fingerprint.ts";
 import { lstatOrNull } from "./stat-or-null.ts";
 
 export type SkillAction = "install" | "discard";
@@ -198,39 +199,6 @@ function moveDiscard(
 	if (lstatOrNull(target) !== null) return { ok: false, reason: "discard target exists" };
 	renameSync(proposed, target);
 	return { ok: true, keptAs };
-}
-
-/** Short content fingerprint of a staged proposal — the value approval
- * buttons bind to, so a tap decides the proposal the operator saw, not
- * whatever the reviewer parked later. First 12 hex of sha256 over the
- * sorted (relative path, bytes) walk; symlinks hash their target string, never followed.
- * Null when there is no fingerprintable proposal (gone, symlink, not a
- * directory); non-ENOENT filesystem errors propagate like everywhere else
- * in this module. */
-export function proposalFingerprint(proposedDir: string, skill: string): string | null {
-	const root = join(proposedDir, skill);
-	const stats = lstatOrNull(root);
-	if (stats === null || stats.isSymbolicLink() || !stats.isDirectory()) return null;
-	const hash = createHash("sha256");
-	const walk = (dir: string, rel: string): void => {
-		const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
-			a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
-		);
-		for (const entry of entries) {
-			const childRel = rel === "" ? entry.name : `${rel}/${entry.name}`;
-			if (entry.isSymbolicLink()) {
-				hash.update(`L ${childRel} -> ${readlinkSync(join(dir, entry.name))}\n`);
-			} else if (entry.isDirectory()) {
-				walk(join(dir, entry.name), childRel);
-			} else if (entry.isFile()) {
-				hash.update(`F ${childRel}\n`);
-				hash.update(readFileSync(join(dir, entry.name)));
-				hash.update("\n");
-			}
-		}
-	};
-	walk(root, "");
-	return hash.digest("hex").slice(0, 12);
 }
 
 // logFields carries the door's context (conversation, actor) onto the

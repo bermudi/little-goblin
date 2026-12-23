@@ -1,7 +1,7 @@
 import type { Api } from "grammy";
 import { channelOf, parseAddress } from "../conversation-address.ts";
 import { log } from "../log.ts";
-import { proposalFingerprint } from "../skill-decisions.ts";
+import { proposalFingerprint } from "../skill-fingerprint.ts";
 import { TelegramTimeoutError, withTimeout } from "./deadline.ts";
 import { skillDiscardData, skillInstallData } from "./skill-approval.ts";
 

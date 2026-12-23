@@ -1376,11 +1376,12 @@ export function decideSkill(
 	token: string | null,
 	name: string,
 	action: "install" | "discard",
+	fingerprint: string | null,
 ): Promise<SkillDecideResponse> {
 	return request(token, "/api/app/skills/decide", {
 		method: "POST",
 		headers: { "content-type": "application/json" },
-		body: JSON.stringify({ name, action } satisfies SkillDecideBody),
+		body: JSON.stringify({ name, action, fingerprint } satisfies SkillDecideBody),
 	});
 }
 

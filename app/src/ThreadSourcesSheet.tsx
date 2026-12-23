@@ -45,11 +45,12 @@ function SkillRow({
 		if (busy) return;
 		setBusy(true);
 		setErr(null);
-		decideSkill(token, skill.skill, action).then(
+		decideSkill(token, skill.skill, action, skill.fingerprint).then(
 			() => onDecided(),
 			(e: unknown) => {
 				setBusy(false);
 				setErr(describe(e));
+				onDecided();
 			},
 		);
 	};

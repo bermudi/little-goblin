@@ -4,9 +4,9 @@ import { log } from "../log.ts";
 import {
 	appendSkillResolution,
 	decideSkillProposal,
-	proposalFingerprint,
 	skillResolutionText,
 } from "../skill-decisions.ts";
+import { proposalFingerprint } from "../skill-fingerprint.ts";
 import { NAME_RE } from "../agent/skills.ts";
 import { sleep } from "../timing.ts";
 import { withTimeout } from "./deadline.ts";

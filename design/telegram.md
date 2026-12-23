@@ -499,3 +499,7 @@ fingerprint — answers "proposal changed, review again" and applies
 nothing, so a proposal the reviewer re-parked after the notice is never
 installed unseen. No fingerprintable proposal, or data over the 64-byte
 callback cap, degrades the notice to conversational approval.
+
+The app's Install and Discard buttons follow the same rule. The listing
+carries the fingerprint of each draft, the button sends it back, and a
+draft that changed since is refused and listed again.

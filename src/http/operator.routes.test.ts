@@ -8,6 +8,7 @@ import {
 	rmSync,
 	statSync,
 	writeFileSync,
+	readFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,6 +20,8 @@ import { HindsightClient, HindsightError, type MemoryDocSummary } from "../memor
 import type { MemoryContexts } from "../memory/mod.ts";
 import type { MemoryQueue } from "../memory/queue.ts";
 import { resolveSkillProposal, type SkillDecision } from "../skill-decisions.ts";
+import { shownFingerprint } from "../skill-fingerprint.ts";
+import { listProposedSkills } from "../stateview.ts";
 import { SkillSources } from "../skill-provenance.ts";
 import { handleOperatorRoute } from "./operator.ts";
 import { memoryStatusResponse } from "./operator-memory.ts";
@@ -450,6 +453,7 @@ describe("skills/decide route", () => {
 		return {
 			...deps(),
 			skillDecisions: {
+				fingerprint: () => null,
 				decide: () => outcome ?? { action: "install", ok: true, replaced: false },
 			},
 		};
@@ -487,6 +491,7 @@ describe("skills/decide route", () => {
 		const d: OperatorDeps = {
 			...deps(),
 			skillDecisions: {
+				fingerprint: () => null,
 				decide: (skill, action) =>
 					resolveSkillProposal(
 						{
@@ -541,6 +546,44 @@ describe("skills/decide route", () => {
 		expect((await postDecide({ name: "fine-name", action: "maybe" })).status).toBe(422);
 	});
 
+	test("a draft that changed after it was listed is not installed", async () => {
+		const proposedDir = join(home, "workspace/skills-proposed");
+		const skillsDir = join(home, "workspace/skills");
+		const draft = join(proposedDir, "smoke-test/SKILL.md");
+		mkdirSync(join(proposedDir, "smoke-test"), { recursive: true });
+		writeFileSync(draft, "---\nname: smoke-test\ndescription: smoke\n---\nshown");
+		const shown = listProposedSkills(skillsDir, proposedDir)[0]!.fingerprint;
+		writeFileSync(draft, "---\nname: smoke-test\ndescription: smoke\n---\nnever shown");
+		const d: OperatorDeps = {
+			...deps(),
+			skillDecisions: {
+				fingerprint: (skill) => shownFingerprint(proposedDir, skill),
+				decide: (skill, action) =>
+					resolveSkillProposal(
+						{ workspaceDir: join(home, "workspace"), skillsDir, proposedDir },
+						skill,
+						action,
+					),
+			},
+		};
+		for (const body of [
+			{ name: "smoke-test", action: "install", fingerprint: shown },
+			{ name: "smoke-test", action: "discard", fingerprint: shown },
+			{ name: "smoke-test", action: "install" },
+		]) {
+			const res = await postDecide(body, d);
+			expect(res.status).toBe(409);
+			expect(await res.json()).toEqual({
+				error: "This draft changed after you opened it, so nothing was done. Read it again, then decide.",
+			});
+		}
+		expect(existsSync(join(skillsDir, "smoke-test"))).toBe(false);
+		const fresh = listProposedSkills(skillsDir, proposedDir)[0]!.fingerprint;
+		const res = await postDecide({ name: "smoke-test", action: "install", fingerprint: fresh }, d);
+		expect(res.status).toBe(200);
+		expect(readFileSync(join(skillsDir, "smoke-test/SKILL.md"), "utf8")).toContain("never shown");
+	});
+
 	test("the seam composes the real disk move plus the history event", async () => {
 		mkdirSync(join(home, "workspace/skills-proposed/smoke-test"), { recursive: true });
 		writeFileSync(join(home, "workspace/skills-proposed/smoke-test/SKILL.md"), "---\nname: smoke-test\ndescription: smoke\n---\n# smoke");
@@ -548,6 +591,7 @@ describe("skills/decide route", () => {
 		const d: OperatorDeps = {
 			...deps(),
 			skillDecisions: {
+				fingerprint: () => null,
 				decide: (skill, action) =>
 					resolveSkillProposal(
 						{

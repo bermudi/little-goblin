@@ -13,7 +13,8 @@ import type { Api } from "grammy";
 import { fakeApi } from "../testkit/fake-api.ts";
 import { describe, expect, test } from "bun:test";
 import { setLogFile, setLogWriter } from "../log.ts";
-import { discardedRoot, proposalFingerprint } from "../skill-decisions.ts";
+import { discardedRoot } from "../skill-decisions.ts";
+import { proposalFingerprint } from "../skill-fingerprint.ts";
 import {
 	parseSkillCallback,
 	skillDiscardData,

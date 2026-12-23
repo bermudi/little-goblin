@@ -234,6 +234,23 @@ function fakeServer(
 	);
 }
 
+test("a paused program promises no next run, in the list or its detail", async () => {
+	fakeServer([program({ id: 3, name: "Old invoice sweep", enabled: false, nextRun: "2000-01-02T07:00:00Z" })], {
+		programs: [],
+		mail: [],
+		bots: [],
+		actions: [],
+		serverTimeZone: "UTC",
+	});
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<ProgramsView token={null} now={NOW} />)));
+	const row = container.querySelector(".dtable .dt-row") as HTMLElement;
+	expect(row.querySelector('[data-label="Next run"]')?.textContent).toBe("—");
+	await act(async () => row.click());
+	const fact = [...container.querySelectorAll(".prog-facts > *")].find((el) => el.textContent?.startsWith("next run"));
+	expect(fact?.textContent).toBe("next run—");
+});
+
 test("the list is a table; opening a row replaces it with the detail and a back link", async () => {
 	fakeServer(
 		[

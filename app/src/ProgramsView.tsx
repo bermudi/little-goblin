@@ -135,6 +135,10 @@ function scheduleLabel(p: OperatorProgramItem, timeZone: string): string {
 	return p.cron === null ? words : `${words} ${tzAbbrev(timeZone)}`;
 }
 
+function nextRun(p: OperatorProgramItem, timeZone: string): string {
+	return p.enabled ? ts(p.nextRun, timeZone) : "—";
+}
+
 function lateness(p: OperatorProgramItem): string {
 	if (p.cron === null) return "—";
 	return p.maxLatenessMinutes === null ? "unlimited" : `${p.maxLatenessMinutes} min`;
@@ -297,7 +301,7 @@ function ProgramTable({
 							{p.lastRun === null ? "never" : ts(p.lastRun, timeZone)}
 						</span>
 						<span className="dt-cell" data-label="Next run">
-							{ts(p.nextRun, timeZone)}
+							{nextRun(p, timeZone)}
 						</span>
 						<span className="dt-cell dt-run" data-label="Latest execution">
 							{summary === null ? "—" : <RunPill view={summary} />}
@@ -413,7 +417,7 @@ function ProgramDetail({
 					k="last trigger"
 					v={program.lastRun === null ? "never" : ts(program.lastRun, timeZone)}
 				/>
-				<KV k="next run" v={ts(program.nextRun, timeZone)} />
+				<KV k="next run" v={nextRun(program, timeZone)} />
 				{program.lastSkippedAt !== null && (
 					<KV
 						k="last skip"

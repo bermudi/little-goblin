@@ -278,11 +278,12 @@ async function localExtract(
 	if (looksHtml) {
 		return { ...extractReadable(url, text), meta };
 	}
+	const pdf = contentType === "application/pdf" || text.startsWith("%PDF-");
 	const untypedBinary = contentType === "" && looksBinary(body.bytes, text);
-	if (TEXTUAL.test(contentType) || (contentType === "" && !untypedBinary)) {
+	if (!pdf && (TEXTUAL.test(contentType) || (contentType === "" && !untypedBinary))) {
 		return { title: "", text, verbatim: true, meta };
 	}
-	if (contentType === "application/pdf") {
+	if (pdf) {
 		const file = pdfCachePath(url, body.bytes);
 		mkdirSync(paths.webcache(), { recursive: true });
 		durableWriteBytes(file, body.bytes);

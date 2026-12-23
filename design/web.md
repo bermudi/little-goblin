@@ -66,7 +66,8 @@ not a native tool. MCP stays out, with its return conditions on record
   switch does not change it.
 - **A page is read as it says it is written.** The text is decoded with
   the charset in the `Content-Type` header or the page's own `<meta>`,
-  and UTF-8 when neither names one.
+  and UTF-8 when neither names one. A file that starts `%PDF-` is a PDF
+  whatever type the server claims.
 - **No silent dead ends** (hermes' `web_extract`, adopted): an unsupported
   type, an oversized body, or a JS-shell page refuses with its named
   recovery (browser skill for JS shells; bash otherwise); overflow reads

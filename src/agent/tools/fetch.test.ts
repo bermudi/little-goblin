@@ -112,6 +112,15 @@ describe("fetch tool — local", () => {
 		expect(out).toContain("café café");
 	});
 
+	test.each(["application/octet-stream", "binary/octet-stream", "application/x-pdf"])(
+		"a PDF served as %s is still saved as a PDF",
+		async (type) => {
+			const base = serve(() => new Response("%PDF-1.7\nnot really a document", { headers: { "content-type": type } }));
+			const out = (await exec(fetchTool(depsWith(undefined)), { url: `${base}/paper` })) as { pdf?: { path: string } };
+			expect(out.pdf?.path.endsWith(".pdf")).toBe(true);
+		},
+	);
+
 	test("HTML extracts to readable text with title header", async () => {
 		const base = serve(
 			() => new Response(ARTICLE_HTML, { headers: { "content-type": "text/html; charset=utf-8" } }),

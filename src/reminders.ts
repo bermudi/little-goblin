@@ -67,7 +67,7 @@ function parseRow(row: unknown): Reminder {
 export class ReminderRefusal extends Error {}
 
 export interface ReminderDelivery {
-	exists(conversationId: string): boolean;
+	chatFor(conversationId: string): string | null;
 	append(conversationId: string, text: string): void;
 }
 
@@ -228,8 +228,8 @@ export function makeReminders(db: Database, watches: Pick<Watches, "forConversat
 			}
 			const next = upcoming !== null && (end === null || upcoming.getTime() <= end) ? upcoming : null;
 			const finished = next === null;
-			const target = makeAppRollDestination(db)(current.conversationId);
-			if (!delivery.exists(target)) {
+			const target = delivery.chatFor(current.conversationId);
+			if (target === null) {
 				db.query("UPDATE repeating_reminders SET state='cancelled', cancelled_at=? WHERE id=?").run(at.toISOString(), current.id);
 				log.warn("repeating reminder cancelled — its chat is gone", { reminder: current.id, conversation: current.conversationId });
 				return null;

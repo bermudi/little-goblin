@@ -58,6 +58,32 @@ const alertSchema = z.object({
 
 type AlertRow = z.infer<typeof alertSchema>;
 
+function homeChatSql(candidate: string): string {
+	return `(SELECT h.id FROM conversations h
+		WHERE h.id = ${candidate}
+		  AND h.id GLOB 'app/*'
+		  AND h.archived_at IS NULL
+		  AND NOT EXISTS (
+		      SELECT 1 FROM bot_chats owner
+		      WHERE owner.conversation_id = h.id AND owner.bot_id <> '${LITTLE_GOBLIN_BOT_ID}'
+		  ))`;
+}
+
+export function programRunHomeChat(db: Database, runId: number): string | null {
+	const tables = db
+		.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name IN ('programs', 'program_runs')")
+		.get();
+	if (tables?.n !== 2) return null;
+	const row = db
+		.query<{ home: string | null }, [number]>(
+			`SELECT ${homeChatSql(appRollDestinationOf("p.target"))} AS home
+			 FROM program_runs r JOIN programs p ON p.id = r.program_id
+			 WHERE r.id = ?`,
+		)
+		.get(runId);
+	return row?.home ?? null;
+}
+
 const ALERT_DETAIL = `WITH ran AS (
 		SELECT a.*, p.name, p.target, p.id IS NOT NULL AS program_exists,
 			COALESCE(r.chat_id, p.target) AS ran_in,
@@ -73,14 +99,7 @@ const ALERT_DETAIL = `WITH ran AS (
 			 WHERE c.id = ran.ran_in OR c.id GLOB ran.ran_in || ':*') IS 0 AS on_record,
 			(SELECT b.name FROM bot_chats bc JOIN bots b ON b.id = bc.bot_id
 			 WHERE bc.conversation_id = ran.ran_in AND bc.bot_id <> '${LITTLE_GOBLIN_BOT_ID}') AS bot_name,
-			(SELECT h.id FROM conversations h
-			 WHERE h.id = ran.home_candidate
-			   AND h.id GLOB 'app/*'
-			   AND h.archived_at IS NULL
-			   AND NOT EXISTS (
-			       SELECT 1 FROM bot_chats owner
-			       WHERE owner.conversation_id = h.id AND owner.bot_id <> '${LITTLE_GOBLIN_BOT_ID}'
-			   )) AS home
+			${homeChatSql("ran.home_candidate")} AS home
 		FROM ran
 	)
 	SELECT a.run_id, a.program_id, a.scheduled_for, a.problem, a.program_exists,

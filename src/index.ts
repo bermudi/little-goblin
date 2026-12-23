@@ -44,6 +44,7 @@ import { captureConversationSettings, openStore } from "./conversation.ts";
 import { delegationWake, makeDelegateDeps, wireDelegation } from "./delegation-lifecycle.ts";
 import { makeT3 } from "./t3.ts";
 import { makeGitHub } from "./github.ts";
+import { reminderChat } from "./reminder-chat.ts";
 import { makeReminders } from "./reminders.ts";
 import { makeWatches } from "./watches.ts";
 import { makePosts } from "./posts.ts";
@@ -550,7 +551,7 @@ async function boot() {
 	});
 	delivery.firingDeps.flushReminders = () => {
 		const fired = reminders.deliverDue({
-			exists: (id) => store.get(id) !== null,
+			chatFor: (id) => reminderChat({ store, config: () => configRef.current }, id),
 			append: (id, text) => void store.append(id, [noticeMessage(text)]),
 		});
 		for (const { id, conversationId, scheduledFor } of fired) {

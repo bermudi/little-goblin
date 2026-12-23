@@ -3059,3 +3059,20 @@ describe("a run's message in the notice", () => {
 		expect(noticeFor("Log:\n```\nboom")).toStartWith("**shop check:** Log:\n```\nboom\n```\n\n[See the run](");
 	});
 });
+
+describe("a fresh run of a program from a rolled chat", () => {
+	test("uses the model of the newest roll, not of the roll where the program was made", () => {
+		const h = harness();
+		const born = h.store.rollApp(config);
+		h.store.setMeta(born.id, { model: "zai/old" });
+		const program = h.deps.programs.create(
+			{ name: "price check", cron: "* * * * *", charter: "c", address: { target: born.id }, runMode: "fresh" },
+			new Date(Date.now() - 5 * 60_000),
+		);
+		const current = h.store.rollApp(config);
+		h.store.setMeta(current.id, { model: "zai/new", thinking: "high" });
+		fireScheduled(h.deps, program, new Date());
+		const runChat = h.store.get(h.deps.programs.runs.latest(program.id)!.conversationId!);
+		expect(runChat).toMatchObject({ model: "zai/new", thinking: "high" });
+	});
+});

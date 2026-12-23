@@ -478,7 +478,7 @@ function freshRunChat(
 			conversation: run.conversationId,
 		});
 	}
-	const pinned = deps.store.get(program.target);
+	const pinned = deps.store.get(deps.store.appRollDestination(program.target));
 	const created = deps.store.db.transaction(() => {
 		const conv = deps.store.resolve(appAddress(randomUUID()), paths.workspace());
 		deps.store.setMeta(conv.id, {

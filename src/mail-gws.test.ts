@@ -8,7 +8,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { log, setLogFile, setLogWriter } from "./log.ts";
-import { compareHistoryIds, HistoryExpiredError, type MailHit } from "./mail.ts";
+import { compareHistoryIds, HistoryExpiredError, mailCheckpoint, type MailHit } from "./mail.ts";
 import { GwsApiError, makeGwsReader, type GwsRunner } from "./mail-gws.ts";
 import { envelope, fakeGws, msgGet } from "./testkit/fake-gws.ts";
 
@@ -458,7 +458,7 @@ describe("gws mail reader", () => {
 		expect(second.historyId).toBe("110");
 	});
 
-	test("a record holding an already fired message does not hold the cursor below it", async () => {
+	test("a record holding an already fired and an unconfirmed message stays ahead without refiring", async () => {
 		const record = (id: string, messages: string[]) => ({
 			id,
 			messagesAdded: messages.map((m) => ({ message: { id: m } })),
@@ -475,8 +475,8 @@ describe("gws mail reader", () => {
 		});
 		const first = await poll(run, "is:unread", "100");
 		expect(first.hits.map((hit) => hit.id)).toEqual(["m1"]);
-		expect(compareHistoryIds(first.historyId, "111")).toBeGreaterThanOrEqual(0);
-		const second = await poll(run, "is:unread", first.historyId);
+		expect(first).toMatchObject({ historyId: "110", fired: ["m1"] });
+		const second = await poll(run, "is:unread", mailCheckpoint(first.historyId, first.fired));
 		expect(second.hits).toEqual([]);
 	});
 

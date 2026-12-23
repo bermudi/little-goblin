@@ -5,7 +5,7 @@
 import { z } from "zod";
 import { BoundaryError } from './boundary-error.ts';
 import type { BoundaryKind } from './boundary-error.ts';
-import { compareHistoryIds, decodeRfc2047, HistoryExpiredError } from './mail.ts';
+import { compareHistoryIds, decodeRfc2047, HistoryExpiredError, readMailCheckpoint } from './mail.ts';
 import type { MailHistory, MailHit, MailPoller } from './mail.ts';
 import { log } from "./log.ts";
 import { boundedRun, spawnProc } from "./proc.ts";
@@ -364,10 +364,12 @@ export function makeGwsReader(run: GwsRunner = defaultRunner): GwsMailReader {
 	async function matches(
 		history: MailHistory,
 		filter: string,
-		startHistoryId: string,
-	): Promise<{ hits: MailHit[]; historyId: string }> {
+		checkpoint: string,
+	): Promise<{ hits: MailHit[]; historyId: string; fired?: string[] }> {
+		const { historyId: startHistoryId, fired } = readMailCheckpoint(checkpoint);
+		const done = new Set(fired);
 		const records = history.records.filter((rec) => compareHistoryIds(rec.id, startHistoryId) > 0);
-		const added = new Set(records.flatMap((r) => r.ids));
+		const added = new Set(records.flatMap((r) => r.ids).filter((id) => !done.has(id)));
 		if (added.size === 0) return { hits: [], historyId: history.historyId };
 		// history.list takes no query — intersect the mailbox-wide
 		// arrivals with the filter's own recent matches (newest first),
@@ -465,53 +467,33 @@ export function makeGwsReader(run: GwsRunner = defaultRunner): GwsMailReader {
 				});
 			}
 		}
-		// Truncated → the last fired record's id, so the unfired
-		// remainder is still ahead of the cursor.
-		if (truncated) return { hits, historyId: lastIncluded };
-		// Search-index lag watermark: an arrival the filter's q search
-		// does not show may be a match whose index entry lags the history
-		// log, not a non-match — advancing the head over it would skip it
-		// forever. Hold the checkpoint at the last seen-consistent
-		// boundary: the record before the earliest unconfirmed arrival,
-		// so that record re-arrives next poll and is offered to the
-		// search again. The hold is bounded — once LAG_GRACE_RECORDS
-		// later records have accrued past the candidate (counted from
-		// this poll's list; a held checkpoint makes the list re-cover it
-		// each poll, so the count only grows) the arrival has had its
-		// chances and is treated as a non-match — and the hold never
-		// crosses a fired record (records at or before the checkpoint
-		// never re-arrive), so nothing already fired refires:
-		// at-least-once without duplicates.
 		const seen = new Set(matching.map((m) => m.id));
-		let prev = "";
+		const handled = new Set([...fired, ...batch]);
+		let prev = startHistoryId;
 		let held = "";
 		for (const [i, rec] of records.entries()) {
-			if (lastIncluded !== "" && compareHistoryIds(rec.id, lastIncluded) <= 0) {
-				prev = rec.id;
-				continue;
-			}
-			if (rec.ids.every((id) => seen.has(id))) {
-				prev = rec.id;
-				continue;
-			}
-			if (records.length - 1 - i < LAG_GRACE_RECORDS) {
-				// The earliest fresh unconfirmed record decides the hold;
-				// later ones sit behind it and re-arrive with it.
-				held = prev === "" ? startHistoryId : prev;
+			const givenUp = lastIncluded !== "" && compareHistoryIds(rec.id, lastIncluded) <= 0
+				&& !rec.ids.some((id) => handled.has(id));
+			if (!givenUp && records.length - 1 - i < LAG_GRACE_RECORDS
+				&& !rec.ids.every((id) => seen.has(id) || done.has(id))) {
+				held = prev;
 				break;
 			}
-			// Aged out — given up as a non-match, but keep scanning:
-			// later records are newer and may still be within grace.
 			prev = rec.id;
 		}
-		if (held !== "") {
+		let historyId = truncated ? lastIncluded : history.historyId;
+		if (held !== "" && compareHistoryIds(held, historyId) < 0) {
+			historyId = held;
 			log.info(
 				"mail poll checkpoint held — arrivals the filter list does not show yet may still be indexing",
 				{ filter, boundary: held, head: history.historyId },
 			);
-			return { hits, historyId: held };
 		}
-		return { hits, historyId: history.historyId };
+		const ahead = new Set(
+			records.filter((rec) => compareHistoryIds(rec.id, historyId) > 0).flatMap((rec) => rec.ids),
+		);
+		const remembered = [...handled].filter((id) => ahead.has(id));
+		return { hits, historyId, ...(remembered.length > 0 ? { fired: remembered } : {}) };
 	}
 
 	async function profileHistoryId(): Promise<string> {

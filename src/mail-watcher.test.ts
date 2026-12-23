@@ -940,6 +940,52 @@ describe("mail watcher at the gws boundary", () => {
 		await closeSinks(h);
 	});
 
+	test("a match sharing a history record with a fired one fires later, once, across a restart", async () => {
+		const h = harness();
+		const a = mailProgram(h, "A", "from:a");
+		h.programs.setMailHistory(a.id, "100", 0);
+		let indexed = [{ id: "m1" }];
+		gwsBoundary(h, {
+			history: (params) => BigInt(String(params.startHistoryId)) < 105n
+				? { history: [{ id: "105", messagesAdded: [{ message: { id: "m1" } }, { message: { id: "m2" } }] }], historyId: "200" }
+				: { history: [], historyId: "200" },
+			list: () => ({ messages: indexed }),
+		});
+		const first = start(h);
+		await first.tick();
+		await first.tick();
+		expect(nonEmptyFires(h).map((fire) => fire.matches)).toEqual([["m1"]]);
+		await first.stop();
+		h.programs = openPrograms(h.path);
+		indexed = [{ id: "m2" }, { id: "m1" }];
+		const second = start(h);
+		await second.tick();
+		await second.tick();
+		expect(nonEmptyFires(h).map((fire) => fire.matches)).toEqual([["m1"], ["m2"]]);
+		expect(h.programs.get(a.id)!.mailHistoryId).toBe("200");
+		await closeSinks(h);
+	});
+
+	test("an expired or edited filter drops a checkpoint that names fired mail", async () => {
+		const h = harness();
+		const a = mailProgram(h, "A", "from:a");
+		h.programs.setMailHistory(a.id, "100 m1", 0);
+		expect(h.programs.get(a.id)!.mailHistoryId).toBe("100 m1");
+		gwsBoundary(
+			h,
+			{ profile: () => ({ historyId: "300" }) },
+			(args, result) => args[2] === "history"
+				? { code: 1, stdout: JSON.stringify({ error: { code: 404 } }), stderr: "" }
+				: result,
+		);
+		await start(h).tick();
+		expect(h.programs.get(a.id)!.mailHistoryId).toBe("300");
+		h.programs.setMailHistory(a.id, "310 m2", a.mailRevision);
+		expect(h.programs.update(a.id, { mailFilter: "from:b" }, NOW)!.mailHistoryId).toBeNull();
+		h.programs.setMailHistory(a.id, "320 m3", a.mailRevision + 1);
+		expect(h.programs.setMailFilter(a.id, "from:c")!.mailHistoryId).toBeNull();
+	});
+
 	test("a stored cursor that is not a history id fails only its program", async () => {
 		const h = harness();
 		const a = mailProgram(h, "A", "from:a");

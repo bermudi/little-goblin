@@ -135,10 +135,15 @@ the pending submit.
 
 Gmail search indexing can lag history. The watcher holds an unconfirmed
 arrival for a bounded grace of about 50 subsequent history records
-(2026-10-23); history IDs are not a distance measure. Residual loss is
-accepted for arrivals that outlast the grace, fall outside a full search
-page, or precede a later match already fired. The watcher warns when a
-full page or oversized collapsed record can hide matches.
+(2026-10-23); history IDs are not a distance measure. The hold may sit
+before mail that already fired, including a record that carries both, so
+the checkpoint also names the fired messages past the cursor (#1229).
+They are stored beside the history id, so an older release still reads
+the cursor and at worst fires those once more. Residual loss is accepted
+for arrivals that outlast the grace, fall outside a full search page, or
+precede a later match already fired without sharing its record.
+The watcher warns when a full page or oversized collapsed record can hide
+matches.
 
 Each tick reads the history once for every program with a filter,
 starting at the oldest stored cursor; each program then takes only the

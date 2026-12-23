@@ -3,7 +3,7 @@
 // the checkpoint; the watcher never writes program state. Outbox
 // draft expiry is the approval gate's job.
 
-import { compareHistoryIds, HistoryExpiredError } from './mail.ts';
+import { compareHistoryIds, HistoryExpiredError, mailCheckpoint, readMailCheckpoint } from './mail.ts';
 import type { MailHistory, MailHit, MailPoller } from './mail.ts';
 import type { Program, ProgramsStore } from "./programs.ts";
 import { log } from "./log.ts";
@@ -136,7 +136,8 @@ async function planPolls(
 	const polls = new Map<Program, Poll>();
 	const ordered: Array<{ program: Program; cursor: string }> = [];
 	for (const program of programs) {
-		const cursor = program.mailHistoryId;
+		const checkpoint = program.mailHistoryId;
+		const cursor = checkpoint === null ? null : readMailCheckpoint(checkpoint).historyId;
 		if (cursor === null) {
 			polls.set(program, { kind: "baseline" });
 		} else if (!/^\d+$/.test(cursor)) {
@@ -226,7 +227,7 @@ async function check(
 			return;
 		}
 		// oxlint-disable-next-line typescript/no-non-null-assertion -- a history poll is only planned when mailHistoryId is a valid numeric cursor (planPolls)
-		const { hits, historyId } = await gmail.matches(poll.history, filter, program.mailHistoryId!);
+		const { hits, historyId, fired } = await gmail.matches(poll.history, filter, program.mailHistoryId!);
 		// The row can change while the poll is in flight — a disable,
 		// delete, or filter edit that landed mid-poll wins over this
 		// poll's snapshot. A stale charter must not fire, and
@@ -249,7 +250,7 @@ async function check(
 			// The entry point owns what happens next: an empty or disabled
 			// poll consumes the checkpoint, a failed fire holds it, a landed
 			// fire advances it.
-			await deps.fire(fresh, hits, historyId, now);
+			await deps.fire(fresh, hits, mailCheckpoint(historyId, fired), now);
 		} else {
 			// The edit won: no cursor write (it would clobber the null a
 			// filter edit just wrote), no fire under a stale charter/filter.

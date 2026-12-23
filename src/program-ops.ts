@@ -176,7 +176,7 @@ export function startProgramOps(deps: ProgramOpsDeps): ProgramOps {
 			}
 			const base = deps.publicUrl();
 			if (base === undefined) {
-				return { kind: "error", message: "publicUrl is not set — set it in the mini app first" };
+				return { kind: "error", message: "publicUrl is not set — add it to goblin.json5 and restart Goblin first" };
 			}
 			const token = newHookToken();
 			deps.programs.setHook(id, hookTokenHash(token));

@@ -175,7 +175,7 @@ export async function handleApprovalsRoute(
 						? {
 								status: "needs-public-url",
 								message:
-									"publicUrl isn't set — set it in settings, then approve again; the proposal stays pending",
+									"publicUrl isn't set — add it to goblin.json5 and restart Goblin, then approve again; the proposal stays pending",
 							}
 						: {
 								status: "refused",

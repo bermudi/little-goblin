@@ -930,7 +930,10 @@ describe("app approval routes", () => {
 				body: JSON.stringify({ action: "approve" }),
 			});
 			expect(res.status).toBe(422);
-			expect(await res.json()).toMatchObject({ status: "needs-public-url" });
+			expect(await res.json()).toMatchObject({
+				status: "needs-public-url",
+				message: "publicUrl isn't set — add it to goblin.json5 and restart Goblin, then approve again; the proposal stays pending",
+			});
 			expect(h.programs.proposals.get(proposal.id)!.state).toBe("pending");
 			expect(h.programs.list()).toEqual([]);
 		} finally {

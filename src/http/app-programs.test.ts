@@ -85,6 +85,24 @@ describe("app program operations", () => {
 		}
 	});
 
+	test("rotating a webhook without publicUrl says where it can be set", async () => {
+		const { http, call, programs } = wired();
+		try {
+			const program = seed(programs, true);
+			const res = await call(`/api/app/programs/${program.id}/hook`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ op: "rotate" }),
+			});
+			expect(await res.json()).toMatchObject({
+				message: "publicUrl is not set — add it to goblin.json5 and restart Goblin first",
+			});
+		} finally {
+			http.stop();
+			programs.close();
+		}
+	});
+
 	test("a grant-shaped edit stages one pending proposal at the program's own target", async () => {
 		const { http, call, programs, posted } = wired();
 		try {

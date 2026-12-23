@@ -428,7 +428,7 @@ Failure modes are deliberately loud, never silently retried:
   and the bot reports it — ask goblin to *review* the proposal (or say
   "re-send the approval") and the same proposal id re-posts.
 - **`publicUrl` unset on a hook request**: the approve tap refuses and the
-  proposal stays pending — set `publicUrl` in the mini app, tap again.
+  proposal stays pending — add `publicUrl` to `goblin.json5`, restart, tap again.
 - **Hook URL DM fails after approval**: the grant already landed — the card
   says so; ask goblin to rotate the hook to resend the URL.
 - **The program changed mid-review**: the tap refuses "changed since this

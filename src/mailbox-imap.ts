@@ -22,7 +22,7 @@ const headersSchema = z.object({
 		cc: addressListSchema,
 		subject: z.string().optional(),
 		date: z.union([z.date(), z.string()]).optional(),
-	}),
+	}).default({}),
 });
 
 function addresses(value: MessageAddressObject[] | undefined): string {
@@ -34,9 +34,9 @@ function metadata(message: FetchMessageObject): MailboxMessage {
 	const { envelope } = fields;
 	const arrivedAt = new Date(fields.internalDate).toISOString();
 	const from = addresses(envelope.from);
-	const subject = fields.envelope.subject ?? "";
-	const date = fields.envelope.date instanceof Date ? fields.envelope.date.toISOString() : fields.envelope.date ?? "";
-	const identity = mailboxHash([fields.envelope.messageId?.trim() || null, from, date, subject, fields.size]);
+	const subject = envelope.subject ?? "";
+	const date = envelope.date instanceof Date ? envelope.date.toISOString() : envelope.date ?? "";
+	const identity = mailboxHash([envelope.messageId?.trim() || null, from, date, subject, fields.size]);
 	return {
 		uid: fields.uid,
 		identity,

@@ -72,10 +72,10 @@ export function statusParts(s: OperatorStatusResponse): StatusPart[] {
 	const delegations: StatusPart = {
 		name: "Delegations",
 		tone: "none",
-		pill: "no signal",
+		pill: s.delegations === null ? "off" : "no signal",
 		line:
 			s.delegations === null
-				? "Not reported."
+				? "Delegation is off. Add a coding agent in Settings → Delegation."
 				: `${s.delegations.active} active of ${s.delegations.total}. Failures show on the Delegations page.`,
 		page: "delegations",
 	};

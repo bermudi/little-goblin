@@ -593,7 +593,9 @@ describe("sent inline chip details", () => {
       chip?.dispatchEvent(new dom.win.MouseEvent("click", { bubbles: true }) as unknown as Event);
     });
     await act(async () => {
-      dom.win.document.querySelector<HTMLElement>('[role="dialog"] button')?.click();
+      dom.win.document
+        .querySelector('[role="dialog"] button')
+        ?.dispatchEvent(new dom.win.Event("click", { bubbles: true }));
     });
     expect(opened).toEqual(["2:n-1"]);
   });

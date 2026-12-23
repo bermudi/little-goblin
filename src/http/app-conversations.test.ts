@@ -444,6 +444,95 @@ describe("app conversations", () => {
 				body: JSON.stringify({ messageId: "a1", rating: "up" }),
 			});
 			expect(post.status).toBe(404);
+	test("the messages answer leaves out provider metadata and the store keeps it", async () => {
+		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
+		try {
+			await call("/api/app/conversations", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ id: "thin-01" }),
+			});
+			const sealed = "private-blob".repeat(500);
+			store.append("app/thin-01", [
+				{ id: "u1", role: "user", parts: [{ type: "text", text: "hi" }] },
+				{
+					id: "a1",
+					role: "assistant",
+					parts: [
+						{ type: "reasoning", text: "thinking", providerMetadata: { openai: { sealed } } },
+						{
+							type: "tool-bash",
+							toolCallId: "t1",
+							state: "output-available",
+							input: { command: "ls" },
+							output: "files",
+							callProviderMetadata: { openai: { sealed } },
+						},
+						{ type: "text", text: "done", providerMetadata: { openai: { itemId: "i1" } } },
+					],
+				},
+			]);
+			const res = await call("/api/app/conversations/thin-01/messages");
+			const body = (await res.json()) as { messages: { parts: unknown[] }[] };
+			expect(body.messages[1]!.parts).toEqual([
+				{ type: "reasoning", text: "thinking" },
+				{
+					type: "tool-bash",
+					toolCallId: "t1",
+					state: "output-available",
+					input: { command: "ls" },
+					output: "files",
+				},
+				{ type: "text", text: "done" },
+			]);
+			const kept = JSON.stringify(store.history("app/thin-01"));
+			expect(kept.split(sealed)).toHaveLength(3);
+			expect(kept).toContain("i1");
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("citations and an interrupted reply are served without provider metadata too, and tool data stays whole", async () => {
+		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
+		try {
+			await call("/api/app/conversations", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ id: "thin-02" }),
+			});
+			const secret = { openai: { sealed: "private-blob" } };
+			const source = { type: "source" as const, sourceType: "url" as const, id: "s1", url: "https://example.test", title: "Page" };
+			const cited = (providerMetadata?: typeof secret) => ({
+				type: "text" as const,
+				text: "done",
+				citations: [{ source: providerMetadata === undefined ? source : { ...source, providerMetadata }, citedText: "x" }],
+			});
+			const toolPart = {
+				type: "tool-bash" as const,
+				toolCallId: "t1",
+				state: "output-available" as const,
+				input: { command: "cat log.json" },
+				output: { providerMetadata: "words the tool printed" },
+			};
+			const unlanded = (reply: unknown[]) => ({ unlanded: { kind: "interrupted", runId: "r1", reply } });
+			store.append("app/thin-02", [
+				{ id: "u1", role: "user", parts: [{ type: "text", text: "hi" }] },
+				{ id: "a1", role: "assistant", parts: [toolPart, cited(secret)] },
+				{
+					id: "s1",
+					role: "system",
+					parts: [{ type: "text", text: "cut off" }],
+					metadata: unlanded([{ type: "reasoning", text: "thinking", providerMetadata: secret }, cited(secret)]),
+				},
+			]);
+			const res = await call("/api/app/conversations/thin-02/messages");
+			const text = await res.text();
+			expect(text).not.toContain("private-blob");
+			const body = JSON.parse(text) as { messages: { parts: unknown[]; metadata: unknown }[] };
+			expect(body.messages[1]!.parts).toEqual([toolPart, cited()]);
+			expect(body.messages[2]!.metadata).toMatchObject(unlanded([{ type: "reasoning", text: "thinking" }, cited()]));
+			expect(JSON.stringify(store.history("app/thin-02")).split("private-blob")).toHaveLength(4);
 		} finally {
 			http.stop();
 		}

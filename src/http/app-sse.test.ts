@@ -31,6 +31,27 @@ describe("app SSE writer", () => {
 		expect(writer.wireDied()).toBe(false);
 	});
 
+	test("leaves provider metadata out of the stream", async () => {
+		const writer = appSseWriter("app/thin", 0);
+		const reader = writer.body.getReader();
+		const chunk = { type: "reasoning-end", id: "r1", providerMetadata: { openai: { sealed: "private-blob" } } } as const;
+		writer.write(chunk);
+		const sent = new TextDecoder().decode((await reader.read()).value);
+		expect(sent).toBe('data: {"type":"reasoning-end","id":"r1"}\n\n');
+		expect(chunk.providerMetadata.openai.sealed).toBe("private-blob");
+		writer.dispose();
+	});
+
+	test("leaves provider metadata out of a streamed citation", async () => {
+		const writer = appSseWriter("app/thin", 0);
+		const reader = writer.body.getReader();
+		const source = { type: "source", sourceType: "url", id: "s1", url: "https://example.test" } as const;
+		writer.write({ type: "text-end", id: "t1", citations: [{ source: { ...source, providerMetadata: { openai: { sealed: "private-blob" } } } }] });
+		const sent = new TextDecoder().decode((await reader.read()).value);
+		expect(JSON.parse(sent.slice("data: ".length))).toEqual({ type: "text-end", id: "t1", citations: [{ source }] });
+		writer.dispose();
+	});
+
 	test("does not duplicate an error chunk and closes a failed turn with an error finish", async () => {
 		const writer = appSseWriter("app/failed", 0);
 		const reader = writer.body.getReader();

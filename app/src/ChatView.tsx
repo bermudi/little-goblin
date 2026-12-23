@@ -1342,7 +1342,15 @@ function Chat({
 
   const displayed = useMemo(() => [...older.messages, ...messages], [older, messages]);
   const lastMessage = displayed.at(-1);
-  const recordedFailure = lastMessage?.role === "system" ? unlandedMeta(lastMessage)?.failure : undefined;
+  const unlandedLast = lastMessage?.role === "system" ? unlandedMeta(lastMessage) : null;
+  const recordedFailure = unlandedLast?.failure;
+  const [turnSeen, setTurnSeen] = useState(false);
+  if (busy && !turnSeen) setTurnSeen(true);
+  const turnStatus = busy
+    ? "Goblin is replying."
+    : !turnSeen
+      ? ""
+      : unlandedLast === null ? "Reply finished." : "The turn ended without a reply.";
   const placedMedia = useMemo(() => placeSentMedia(displayed), [displayed]);
   const visible = useMemo(
     () => displayed.filter((m) => !placedMedia.hidden.has(m)),
@@ -1853,6 +1861,7 @@ function Chat({
             </div>
           )}
         </div>
+        <span className="sr-only turn-status" role="status">{turnStatus}</span>
         <QuoteFab
           root={scrollRef}
           onQuote={(text, speaker, messageId) =>

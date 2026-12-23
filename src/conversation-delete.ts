@@ -45,18 +45,18 @@ function legacyAnchors(db: Database, id: string): { responsibilityId: string; st
 		.map((r) => ({ responsibilityId: r.responsibility_id, status: r.status }));
 }
 
-function rejectChatProposals(db: Database, id: string, now: Date): number {
+function rejectChatProposals(db: Database, id: string): number {
 	const has = db.query<{ name: string }, [string]>("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?");
 	let rejected = 0;
 	if (has.get("program_proposals") !== null) {
 		rejected += Number(db.query(
-			"UPDATE program_proposals SET state = 'rejected', decided_at = ? WHERE target = ? AND state = 'pending'",
-		).run(now.toISOString(), id).changes);
+			"UPDATE program_proposals SET state = 'rejected', decided_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE target = ? AND state = 'pending'",
+		).run(id).changes);
 	}
 	if (has.get("bot_proposals") !== null) {
 		rejected += Number(db.query(
-			"UPDATE bot_proposals SET state = 'declined', decided_at = ? WHERE conversation_id = ? AND state = 'pending'",
-		).run(now.toISOString(), id).changes);
+			"UPDATE bot_proposals SET state = 'declined', decided_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE conversation_id = ? AND state = 'pending'",
+		).run(id).changes);
 	}
 	return rejected;
 }
@@ -165,8 +165,8 @@ export function makeConversationDelete(
 			const counts = sweepConversationWakes(db, id);
 			const watches = db.query("DELETE FROM watches WHERE conversation_id = ?").run(id).changes;
 			const asks = db.query("DELETE FROM asks WHERE conversation_id = ?").run(id).changes;
-			const mailDrafts = withdrawChatDrafts(db, id, new Date());
-			const proposals = rejectChatProposals(db, id, new Date());
+			const mailDrafts = withdrawChatDrafts(db, id);
+			const proposals = rejectChatProposals(db, id);
 			const actionTable = db
 				.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'action_requests'")
 				.get();

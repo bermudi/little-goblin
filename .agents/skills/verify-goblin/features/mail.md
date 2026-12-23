@@ -2,7 +2,18 @@
 
 Run `GOBLIN_VERIFY_MAIL=1 bun run try gmail-mcp`. This starts a clean app
 with fake credentials and a loopback Gmail MCP server. It refuses `--real`
-and never calls Google to send mail.
+and never calls Google to send mail. It also puts a fake `gws` first on the
+instance's `PATH` (see [Gmail watch](#gmail-watch-a-program-with-a-mail-filter)),
+so no Gmail read can reach a real account either.
+
+To drive it with no browser, send `[mail Fixture allow]` to a chat through
+`POST /api/app/chat` (the recipe is in [voice.md](voice.md#driving-it-with-curl)),
+read the draft with `GET /api/app/approvals`, then
+`POST /api/app/approvals/mail/<id>` with `{"action":"send"}`. The reply has
+`"status":"form"` and a `formId`. Answer with
+`{"action":"answer","formId":"<formId>","choice":"ALLOW_ONCE"}` (or
+`DENY_ONCE`). `ALLOW_ONCE` returns `"status":"sent"` and the row in
+`mail_outbox` is `sent`.
 
 1. In the main chat, send `[mail Fixture allow]`. Wait for the draft card.
    Check `fake-model.log`: no Gmail call has happened.
@@ -47,6 +58,40 @@ Edit the message that requested the second draft to plain text and
 resend. Verify the second draft disappears from Needs you and the first
 one stays pending. Retry a turn that asks for a draft and check the
 discarded attempt no longer has a pending approval.
+
+## Gmail watch: a program with a mail filter
+
+Use the same `GOBLIN_VERIFY_MAIL=1` instance. A program with a `mailFilter`
+wakes when new matching Gmail arrives. The instance reads Gmail through the
+`gws` command; a fake one answers from a small in-memory inbox in the fake
+model's process, so it holds only what you add. It handles `getProfile`,
+`history list`, `messages list` and `messages get`, and refuses anything else
+with exit 2. Filters understand `from:`, `subject:` and plain words.
+
+1. In a chat, send
+   `[tool program {"action":"create","name":"Invoice watch","charter":"When invoice mail arrives, tell the operator in one line.","mailFilter":"subject:invoice","runIn":"chat"}]`.
+   The change is a proposal. Approve it with
+   `POST /api/app/approvals/program/<id>` and `{"action":"approve"}`.
+2. A tick runs every 5 minutes and once at boot. The first tick only
+   **baselines** the program's cursor (log: `mail filter baselined`;
+   `programs.mail_history_id` is set). Wait for it or run
+   `bun run try restart <name>`, then check the cursor is not empty. Mail
+   that arrives before the baseline never fires.
+3. Add a message:
+   `H=/tmp/goblin-verify/<name>; curl -fsS -X POST "http://127.0.0.1:$(cat $H/fake-port)/fixture-gmail?subject=Invoice%20123&from=Ann"`.
+   `GET` the same URL to list what the fake inbox holds.
+4. Run `bun run try restart <name>` to get a tick now, or wait up to 5 minutes.
+   The log shows `gws mail call` for `poll.history`, `poll.list` and
+   `meta.get`, then `program fired` with `trigger":"mail"` and `mail fired`.
+   The chat gets a `[program: … · trigger: mail]` message and a reply.
+   `fake-model.log` lists each fake call as `gmail-api …`.
+
+Expect `injection check unavailable` in the log. The fake System One
+endpoint does not answer that check, so the mail event goes through the
+fail-open path. That is not a bug.
+
+Only the Gmail API shape is faked. Real `gws` auth and the 5-minute timer are not
+checked.
 
 ## Goblin's own address
 

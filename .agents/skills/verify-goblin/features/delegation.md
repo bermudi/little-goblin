@@ -33,8 +33,20 @@ no model needed:
 ```sh
 ab fill '[aria-label="Message draft"]' '[delegate codex /tmp/goblin-verify-deleg Reply with exactly the word ok]'
 ab click 'button[aria-label="Send"]'
-ab wait --text 'delegation: #1'
+DB="$HOME_DIR/state/goblin.sqlite"
+for i in $(seq 180); do
+  [ "$(sqlite3 -readonly "$DB" 'select status from delegations where id=1')" = done ] && break
+  sleep 1
+done
+sqlite3 -readonly "$DB" 'select id, status, finished_at from delegations'
+sqlite3 -readonly "$DB" "select count(*) from events where data like '%[delegation: #1 %'"
 ```
+
+Do not wait on text in the page. A real Codex run took about 16 s in #921, and the notice arrives
+after that, so agent-browser's 25 s default can expire. The notice is machinery text
+(`[delegation: …]`), which the app may draw as a status block, not as chat prose. Wait on the `delegations` row
+(up to 180 s), then check the notice in `events` (the second query is 1 or more).
+If the row is not `done` after 180 s, read `goblin.stdout` for `delegation transition`.
 
 Proof: `goblin.stdout` shows hc terminal calls, `delegation started`, and
 `delegation transition … "to":"done"`; the conversation gets a

@@ -2,6 +2,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
+import { auditSummary } from "../../../../src/agent/compaction-summary.ts";
+import { isContextOverflow } from "../../../../src/agent/provider-errors.ts";
 import { tmpDir } from "../../../../src/testkit.ts";
 
 async function withFakeServer<T>(run: (baseUrl: string) => Promise<T>): Promise<T> {
@@ -368,5 +370,69 @@ test("fake System1 endpoint rejects a non-string or malformed state", async () =
 			body: JSON.stringify({ model: "fake", state: "{", questions: {} }),
 		});
 		expect(malformed.status).toBe(400);
+	});
+});
+
+test("every chat request body is kept in model-requests.jsonl under GOBLIN_HOME", async () => {
+	const dir = tmpDir("verify-fake-model-requests-");
+	const portFile = join(dir, "port");
+	const server = Bun.spawn(["bun", "--no-env-file", join(import.meta.dir, "fake-model.ts"), portFile], {
+		env: { PATH: process.env.PATH ?? "", GOBLIN_HOME: dir },
+		stdout: "ignore",
+		stderr: "ignore",
+	});
+	try {
+		for (let attempt = 0; attempt < 200 && !existsSync(portFile); attempt += 1) await Bun.sleep(10);
+		const baseUrl = `http://127.0.0.1:${Number(readFileSync(portFile, "utf8"))}`;
+		await fetch(`${baseUrl}/v1/chat/completions`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				stream: false,
+				tools: [{ type: "function", function: { name: "probe" } }],
+				messages: [{ role: "system", content: "S" }, { role: "user", content: "what do you get" }],
+			}),
+		});
+		const lines = readFileSync(join(dir, "model-requests.jsonl"), "utf8").trim().split("\n");
+		expect(lines).toHaveLength(1);
+		const entry = JSON.parse(lines[0] ?? "{}") as { path: string; body: { tools: unknown[]; messages: { role: string; content: string }[] } };
+		expect(entry.path).toBe("/v1/chat/completions");
+		expect(entry.body.messages.map((m) => m.role)).toEqual(["system", "user"]);
+		expect(entry.body.tools).toHaveLength(1);
+	} finally {
+		server.kill("SIGTERM");
+		await server.exited;
+	}
+});
+
+async function rawCall(baseUrl: string, messages: { role: string; content: string }[]) {
+	return fetch(`${baseUrl}/v1/chat/completions`, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ stream: false, tools: [{ type: "function", function: { name: "probe" } }], messages }),
+	});
+}
+
+test("[overflow] answers every request with a context-length error the runtime classifies as overflow", async () => {
+	await withFakeServer(async (baseUrl) => {
+		for (let attempt = 0; attempt < 2; attempt += 1) {
+			const response = await rawCall(baseUrl, [{ role: "user", content: "big [overflow]" }]);
+			expect(response.status).toBe(400);
+			const text = await response.text();
+			expect(isContextOverflow(new Error(text))).toBe(true);
+		}
+	});
+});
+
+test("[overflow-once] overflows the first request only, and a compaction request gets a summary that passes the audit", async () => {
+	await withFakeServer(async (baseUrl) => {
+		const marked = [{ role: "user", content: "big [overflow-once]" }];
+		expect((await rawCall(baseUrl, marked)).status).toBe(400);
+		const retry = await rawCall(baseUrl, marked);
+		expect(retry.status).toBe(200);
+		const summary = await rawCall(baseUrl, [{ role: "user", content: "[goblin compaction request — written by goblin, not by the operator]\nbig [overflow]" }]);
+		expect(summary.status).toBe(200);
+		const body = (await summary.json()) as { choices: { message: { content: string } }[] };
+		expect(auditSummary(body.choices[0]?.message.content ?? "")).toEqual([]);
 	});
 });

@@ -10,7 +10,8 @@ import type { PromptMessage, ToolContent } from "../prompt-message.ts";
 import { COMPUTER_AGENT_TYPE } from "../agent-types.ts";
 import { quotaFromMetadata } from "../agent/codex/receipts.ts";
 import { stubbedFrameText } from "../frame-stubs.ts";
-import { INSERTS_PART, type TurnInsert } from "../agent/turn-inserts.ts";
+import { INSERTS_PART } from "../agent/turn-inserts.ts";
+import type { TurnInsert } from "../agent/turn-inserts.ts";
 import {
 	mergeFrozenDeclarations,
 	omitFunctionToolsFromRequest,
@@ -412,7 +413,7 @@ function withInserts(
 	if (partial === null || kept.length === 0) return partial;
 	return {
 		...partial,
-		parts: [{ type: INSERTS_PART, data: { inserts: kept } } as Message["parts"][number], ...partial.parts],
+		parts: [{ type: INSERTS_PART, data: { inserts: kept } }, ...partial.parts],
 	};
 }
 

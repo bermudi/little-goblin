@@ -382,7 +382,7 @@ export function handleMessage(env: IntakeEnv, msg: Message, updateId: number): v
 				msg,
 				command.command === "/model"
 					? "The model picker lives in the app — Settings → model."
-					: `Unknown command ${command.command}. Try /help.`,
+					: `Unknown command ${command.command}. Type / to see the commands.`,
 			);
 		}
 		return;

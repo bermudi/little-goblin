@@ -244,7 +244,7 @@ archived input can't roll the pin. A persistence failure stops
 acknowledgement, not silent loss; a command addressed to another bot routes
 nothing. Slash-shaped text that matches no known command is never admitted
 as chat text: in private, or when addressed `/cmd@<thisbot>` in a group,
-it earns `Unknown command /x. Try /help.` — `/model` instead points to the
+it earns `Unknown command /x. Type / to see the commands.` — `/model` instead points to the
 app (Settings → model, where the picker lives); a bare `/cmd` in a group
 is dropped silently, since it may be another bot's (2026-11-13).
 

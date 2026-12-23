@@ -885,7 +885,7 @@ describe("handleMessage", () => {
 		expect(h.apiCalls).toEqual([
 			{
 				method: "sendMessage",
-				text: "Unknown command /notacommand. Try /help.",
+				text: "Unknown command /notacommand. Type / to see the commands.",
 				chat: 1,
 				opts: { disable_notification: true },
 			},
@@ -2314,7 +2314,7 @@ describe("rolling dm", () => {
 		expect(h.apiCalls).toEqual([
 			{
 				method: "sendMessage",
-				text: "Unknown command /frobnicate. Try /help.",
+				text: "Unknown command /frobnicate. Type / to see the commands.",
 				chat: 7,
 				opts: { disable_notification: true },
 			},
@@ -2358,7 +2358,7 @@ describe("rolling dm", () => {
 		expect(h.apiCalls).toEqual([
 			{
 				method: "sendMessage",
-				text: "Unknown command /wat. Try /help.",
+				text: "Unknown command /wat. Type / to see the commands.",
 				chat: -5,
 				opts: { disable_notification: true, message_thread_id: 9 },
 			},

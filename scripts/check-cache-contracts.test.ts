@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { cacheContractSources } from "../src/agent/cache-contracts.ts";
+import { CACHE_CONTRACT_REVIEWED_AT, cacheContractSources } from "../src/agent/cache-contracts.ts";
 import { checkCacheContractSources, runCacheContractCheck } from "./check-cache-contracts.ts";
 
 const SENTINEL_BODY = "REMOTE-SECRET-BODY-9f31d";
+const WHILE_REVIEW_IS_FRESH = Date.parse(CACHE_CONTRACT_REVIEWED_AT) + 24 * 60 * 60 * 1_000;
 
 function fakeFetch(
 	respond: (
@@ -34,7 +35,7 @@ describe("checkCacheContractSources", () => {
 		);
 		const { report, ok } = await checkCacheContractSources({
 			fetchImpl: impl,
-			now: Date.parse("2026-10-16T00:00:00.000Z"),
+			now: WHILE_REVIEW_IS_FRESH,
 		});
 		expect(ok).toBe(true);
 		const byId = new Map(report.sources.map((s) => [s.id, s]));
@@ -64,7 +65,7 @@ describe("checkCacheContractSources", () => {
 		});
 		const { report, ok } = await checkCacheContractSources({
 			fetchImpl: impl,
-			now: Date.parse("2026-10-16T00:00:00.000Z"),
+			now: WHILE_REVIEW_IS_FRESH,
 		});
 		expect(report.sources.find((s) => s.id === "zai")!.status).toBe("unchanged");
 		expect(ok).toBe(true);
@@ -75,7 +76,7 @@ describe("checkCacheContractSources", () => {
 		);
 		const out = await checkCacheContractSources({
 			fetchImpl: drifted.impl,
-			now: Date.parse("2026-10-16T00:00:00.000Z"),
+			now: WHILE_REVIEW_IS_FRESH,
 		});
 		expect(out.report.sources.find((s) => s.id === "anthropic")!.status).toBe("changed");
 		expect(out.ok).toBe(false);
@@ -91,7 +92,7 @@ describe("checkCacheContractSources", () => {
 		});
 		const { report, ok } = await checkCacheContractSources({
 			fetchImpl: impl,
-			now: Date.parse("2026-10-16T00:00:00.000Z"),
+			now: WHILE_REVIEW_IS_FRESH,
 		});
 		expect(ok).toBe(false);
 		expect(report.sources.find((s) => s.id === "zai")!.status).toBe("unavailable");
@@ -132,7 +133,7 @@ describe("redirect policy", () => {
 		});
 		const { report, ok } = await checkCacheContractSources({
 			fetchImpl: impl,
-			now: Date.parse("2026-10-16T00:00:00.000Z"),
+			now: WHILE_REVIEW_IS_FRESH,
 		});
 		expect(ok).toBe(false);
 		expect(report.sources.find((s) => s.id === "zai")!.status).toBe("unavailable");
@@ -158,7 +159,7 @@ describe("redirect policy", () => {
 		});
 		const { report, ok } = await checkCacheContractSources({
 			fetchImpl: impl,
-			now: Date.parse("2026-10-16T00:00:00.000Z"),
+			now: WHILE_REVIEW_IS_FRESH,
 		});
 		expect(ok).toBe(true);
 		expect(report.sources.find((s) => s.id === "openrouter")!.status).toBe("unchanged");
@@ -179,7 +180,7 @@ describe("redirect policy", () => {
 		});
 		const { report } = await checkCacheContractSources({
 			fetchImpl: impl,
-			now: Date.parse("2026-10-16T00:00:00.000Z"),
+			now: WHILE_REVIEW_IS_FRESH,
 		});
 		expect(report.sources.find((s) => s.id === "zai")!.status).toBe("unavailable");
 	});

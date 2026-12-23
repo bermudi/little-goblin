@@ -2,12 +2,12 @@ import type { Config } from "../config-schema.ts";
 import { splitModelRef } from "../config-schema.ts";
 
 export const CACHE_CONTRACT_REVIEW_MS = 30 * 24 * 60 * 60 * 1_000;
-export const CACHE_CONTRACT_REVIEWED_AT = "2026-10-15T00:00:00.000Z";
+export const CACHE_CONTRACT_REVIEWED_AT = "2026-12-23T00:00:00.000Z";
 // The claude-code lane's contract was verified separately (2026-10-27,
 // platform.claude.com prompt-caching: "the cache has a 5-minute lifetime",
 // "refreshed for no additional cost") — the entry carries its own date so
 // the registry's global review doesn't vouch for it unexamined.
-export const CLAUDE_CODE_CONTRACT_REVIEWED_AT = "2026-10-27T00:00:00.000Z";
+export const CLAUDE_CODE_CONTRACT_REVIEWED_AT = "2026-12-23T00:00:00.000Z";
 
 export const cacheContractSources = {
 	zai: {

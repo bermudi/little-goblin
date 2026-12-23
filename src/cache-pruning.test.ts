@@ -12,6 +12,7 @@ import {
 	observedModel,
 	turnCallSettings,
 } from "./agent/providers.ts";
+import { CACHE_CONTRACT_REVIEWED_AT } from "./agent/cache-contracts.ts";
 import { thinkingOptions } from "./agent/thinking.ts";
 import { openCacheObservation, type CacheObservation } from "./cache-observation.ts";
 import { openCachePruning, pruningReplacement } from "./cache-pruning.ts";
@@ -501,6 +502,7 @@ describe("openCachePruning", () => {
 			],
 		});
 		const f = fixture({ cfg: { ...bare, cachePruning: policy } });
+		f.set(Date.parse(CACHE_CONTRACT_REVIEWED_AT) + 24 * 60 * 60 * 1_000);
 		completedCall(f.observation, f.conv.id, f.profile.routeKey, f.profile.settingsHash);
 		f.advance(5 * 60_000);
 		expect(f.pruning.pruneConversation(f.conv.id)?.pruned).toBe(1);

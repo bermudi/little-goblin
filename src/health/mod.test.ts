@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { paths } from "../home-layout.ts";
 import { serveAppDist } from "../http/app-dist.ts";
+import { CACHE_CONTRACT_REVIEWED_AT } from "../agent/cache-contracts.ts";
 import { openStore } from "../conversation.ts";
 import { openDelegations } from "../delegations.ts";
 import { openOutbox } from "../mail-outbox.ts";
@@ -1460,9 +1461,7 @@ describe("cache contracts", () => {
 	});
 	test("a fully documented contract set passes without claiming warmth", async () => {
 		const f = fixture();
-		// The registry's review metadata is a fixed date — the assertion
-		// only holds inside its 30-day freshness window.
-		const clock = spyOn(Date, "now").mockReturnValue(Date.parse("2026-11-01T00:00:00.000Z"));
+		const clock = spyOn(Date, "now").mockReturnValue(Date.parse(CACHE_CONTRACT_REVIEWED_AT) + 24 * 60 * 60 * 1_000);
 		restorers.push(() => clock.mockRestore());
 		writeFileSync(
 			join(f.home, "goblin.json5"),

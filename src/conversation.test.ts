@@ -1855,6 +1855,32 @@ describe("app channel store", () => {
 		store.close();
 	});
 
+	test("a turn that ended without a reply previews in the operator's words, not the model's record", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const c = store.resolve(appAddress("chat-01"), "/w");
+		const record = (kind: "aborted" | "failed" | "interrupted", extra: { failure?: string; reply?: Message["parts"] } = {}): Message => ({
+			id: `u-${kind}`,
+			role: "system",
+			parts: [{ type: "text", text: `The previous turn was stopped (run r1): ${kind}\nTreat it as evidence.` }],
+			metadata: { unlanded: { kind, runId: "r1", ...extra } },
+		});
+		const preview = () => store.listAppConversations()[0]!.preview;
+
+		store.append(c.id, [msg("plan my week")]);
+		store.append(c.id, [record("aborted")]);
+		expect(preview()).toBe("Stopped");
+
+		store.append(c.id, [record("aborted", { reply: [{ type: "text", text: "Monday is **free**" }] })]);
+		expect(preview()).toBe("Monday is free");
+
+		store.append(c.id, [record("interrupted")]);
+		expect(preview()).toBe("Interrupted");
+
+		store.append(c.id, [record("failed", { failure: "The model service is out of quota." })]);
+		expect(preview()).toBe("Failed: The model service is out of quota.");
+		store.close();
+	});
+
 	test("archive: setMeta toggles the stamp, the list carries it, any event resurrects", () => {
 		const store = openStore(tmpDb("goblin-test-"));
 		const c = store.resolve(appAddress("chat-01"), "/w");

@@ -306,6 +306,19 @@ describe("provider readiness", () => {
 		expect(r2.detail).toContain("uncached");
 	});
 
+	test("a vision model the catalog does not have fails its provider", async () => {
+		const f = fixture();
+		writeFileSync(
+			join(f.home, "goblin.json5"),
+			JSON.stringify({ ...orConfig, vision: { model: "openrouter/acme/no-such-eyes" } }),
+		);
+		seedAuth(f.home, ["openrouter"]);
+		seedOpenRouter({ "acme/paid-1": { params: [], reasoning: null } });
+		const r = finding(await runHealth(f.options), "provider.openrouter");
+		expect(r.status).toBe("fail");
+		expect(r.detail).toContain("vision.model=openrouter/acme/no-such-eyes not in cached catalog");
+	});
+
 	test("a provider with no model refs skips; absent config skips too", async () => {
 		const f = fixture();
 		writeFileSync(

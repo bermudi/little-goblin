@@ -21,6 +21,7 @@ function providerModelRefs(config: Config): [slot: string, ref: string][] {
 		["telegram.model", config.telegram.model],
 		["titleModel", config.titleModel],
 		["reviewer.model", config.reviewer?.model],
+		["vision.model", config.vision?.model],
 	];
 	for (const ref of config.favorites) refs.push(["favorites", ref]);
 	for (const ref of config.modelFallbacks) refs.push(["modelFallbacks", ref]);

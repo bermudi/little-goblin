@@ -7,6 +7,16 @@ describe("sanitizeTitle", () => {
 		expect(sanitizeTitle("## Project planning.")).toBe("Project planning");
 		expect(sanitizeTitle("\n\nTrip plans")).toBe("Trip plans");
 		expect(sanitizeTitle("**Deploy  checklist**")).toBe("Deploy checklist");
+		expect(sanitizeTitle('"Math questions".')).toBe("Math questions");
+		expect(sanitizeTitle('"Math questions')).toBe("Math questions");
+		expect(sanitizeTitle("## Plans ##")).toBe("Plans");
+	});
+
+	test("keeps a mark that is part of the title", () => {
+		expect(sanitizeTitle("Learning C#")).toBe("Learning C#");
+		expect(sanitizeTitle('Notes on "Dune"')).toBe('Notes on "Dune"');
+		expect(sanitizeTitle('"Dune" and "Solaris"')).toBe('"Dune" and "Solaris"');
+		expect(sanitizeTitle("**Notes** on the **Dune** film")).toBe("**Notes** on the **Dune** film");
 	});
 
 	test("returns null when nothing usable remains", () => {

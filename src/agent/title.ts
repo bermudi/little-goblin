@@ -55,14 +55,26 @@ export async function generateTopicTitle(
 	return title;
 }
 
+function undecorated(line: string): string {
+	const text = line
+		.trim()
+		.replace(/^(?:[#>]+(?:\s+|$))+/, "")
+		.replace(/\s+#+$/, "")
+		.replace(/[\s.…]+$/, "");
+	const wrapped = /^(["'`]|\*{1,3}|_{1,3})(.*)\1$/.exec(text);
+	if (wrapped !== null && !(wrapped[2] ?? "").includes(wrapped[1]?.[0] ?? "")) return undecorated(wrapped[2] ?? "");
+	const stray = /^(["`*])\1*|(["`*])\2*$/.exec(text)?.[0];
+	if (stray !== undefined && text.split(stray[0] ?? "").length - 1 === stray.length) {
+		return undecorated(text.startsWith(stray) ? text.slice(stray.length) : text.slice(0, -stray.length));
+	}
+	return text;
+}
+
 // Strip the quote/markdown decoration the model was told not to add;
 // enforce the Telegram cap.
 export function sanitizeTitle(raw: string): string | null {
 	const first = raw.trim().split("\n", 1)[0] ?? "";
-	const title = first
-		.replace(/^[\s"'`#*_>]+/, "")
-		.replace(/[\s"'`#*_>.…]+$/, "")
-		.replace(/\s+/g, " ");
+	const title = undecorated(first.replace(/\s+/g, " "));
 	if (title === "") return null;
 	if (title.length <= MAX_TITLE_CHARS) return title;
 	const high = title.charCodeAt(MAX_TITLE_CHARS - 1);

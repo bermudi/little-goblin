@@ -1233,3 +1233,32 @@ describe(`agent children engine — ${engineName(make)}`, () => {
 	});
 });
 }
+
+describe("agent children — reach and restart", () => {
+	test("a restart after a child's notice landed but its row stayed open still boots", async () => {
+		let wakes: ReturnType<typeof openWakeStore> | null = null;
+		let cut = true;
+		const r = createRig(
+			{
+				onRecord: (input) => {
+					wakes!.record(input);
+					if (cut) throw new Error("cut after the notice");
+				},
+			},
+			sdkScript,
+		);
+		wakes = openWakeStore(r.store.db);
+		r.queue.push(createReply("RESULT"));
+		const { child } = await spawn(r, "do it");
+		await waitUntil(
+			() => r.recorded.length === 1 && !r.runtime.busy(child.conversationId),
+			"first settle attempt",
+		);
+		expect(r.engine.get(child.conversationId)?.status).toBe("running");
+		cut = false;
+		r.engine.recoverAtBoot();
+		expect(r.engine.get(child.conversationId)?.status).toBe("failed");
+		await r.runtime.shutdown();
+		r.store.close();
+	});
+});

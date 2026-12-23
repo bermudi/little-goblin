@@ -332,6 +332,7 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 				? { child: child.conversationId, type: child.type, status, access: "public" }
 				: { child: child.conversationId, type: child.type, status },
 			origin: "agent",
+			replay: true,
 		});
 	}
 

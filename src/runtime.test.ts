@@ -2050,6 +2050,36 @@ describe("turn authority", () => {
 		}
 	});
 
+	test("deleting a chat with a running turn logs no error", async () => {
+		const script = sdkScript();
+		const held = heldText(script, "a");
+		const store = openStore(tmpDb("goblin-rt-delete-running-"));
+		const r = rig({ script, store, deps: { turnJournal: openTurnJournal(store.db) } });
+		const logFile = join(tmpDir("goblin-rt-delete-running-log-"), "goblin.log");
+		setLogFile(logFile);
+		try {
+			const sink = submit(r, "one");
+			await held.entered;
+			await sink.firstDelta;
+			stop(r);
+			r.store.deleteConversation(r.conv.id);
+			held.release();
+			expect((await sink.done).kind).toBe("fenced");
+			await drain(r);
+			const errors = readFileSync(logFile, "utf8")
+				.trim()
+				.split("\n")
+				.map((line) => JSON.parse(line) as { level: string; msg: string })
+				.filter((line) => line.level === "error");
+			expect(errors).toEqual([]);
+		} finally {
+			setLogFile(null);
+			held.release();
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
 	test("stop().settled resolves only after the dropped sinks' onDone settles", async () => {
 		const script = sdkScript();
 		const held = heldText(script, "a");

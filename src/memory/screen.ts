@@ -1,7 +1,7 @@
 import { log } from "../log.ts";
 
 const MARKER = "[REDACTED:";
-const PROSE_WORD = /^(?:[A-Za-z][a-z]*(?:[-/][A-Za-z][a-z]*)*|[A-Z]+(?:[-/][A-Z]+)*)\.*$/;
+const PROSE_WORD = /^(?:[A-Za-z][a-z]{0,17}(?:[-/][A-Za-z][a-z]{0,17})*|[A-Z]{1,18}(?:[-/][A-Z]{1,18})*)\.*$/;
 const patterns: readonly { label: string; pattern: RegExp; prefix?: boolean; prose?: RegExp }[] = [
 	{
 		label: "private_key",

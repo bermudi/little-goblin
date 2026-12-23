@@ -87,6 +87,7 @@ describe("memory credential screening", () => {
 			["Authorization: Basic dXNlcjpwYXNzd29yZA==", "dXNlcjpwYXNzd29yZA"],
 			["Basic dXNlcjpwYXNz", "dXNlcjpwYXNz"],
 			["use bearer a1b2c3d4e5f6 for it", "a1b2c3d4e5f6"],
+			["use bearer qkzvwmhtrplxbncdfgjs for it", "qkzvwmhtrplxbncdfgjs"],
 		] as const) {
 			const result = screenMemoryText(input, "test");
 			expect(result).not.toContain(value);

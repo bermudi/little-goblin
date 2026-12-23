@@ -1102,6 +1102,22 @@ describe("app approval routes", () => {
 		}
 	});
 
+	test("a program card for a chat that has since rolled is posted in the current chat", async () => {
+		const h = harness();
+		try {
+			const old = h.store.rollApp(h.configRef.current);
+			const proposal = h.programs.proposals.proposeCreate(draft(), { target: old.id }, NOW);
+			const current = h.store.rollApp(h.configRef.current);
+			presentProgramApproval(h.store, proposal);
+			const cards = (id: string) =>
+				h.store.history(id).flatMap((message) => message.parts).filter((part) => part.type === "data-approval");
+			expect(cards(current.id)).toHaveLength(1);
+			expect(cards(old.id)).toEqual([]);
+		} finally {
+			await cleanup(h);
+		}
+	});
+
 	test("missing approval wiring answers 503, not a transport fallback", async () => {
 		const h = setup({ token: APP_TOKEN_NAME });
 		try {

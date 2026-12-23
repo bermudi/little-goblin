@@ -782,6 +782,28 @@ describe("driveClaude — failures and recovery", () => {
 		expect(outcome.errorText).toContain("Claude Code auth failed");
 	});
 
+	test("an error that only mentions a token is not reported as a sign-in failure", async () => {
+		for (const resultText of [
+			"API Error: Claude's response exceeded the 32000 output token maximum. To configure this behavior, set the CLAUDE_CODE_MAX_OUTPUT_TOKENS environment variable.",
+			"API Error: Unexpected token '<', \"<html>\" is not valid JSON",
+		]) {
+			const { outcome } = await run([{ kind: "error", resultText }]);
+			if (outcome.kind !== "failed") throw new Error("expected failed");
+			expect(outcome.errorText).toBe(resultText);
+		}
+	});
+
+	test("a rejected token still names the sign-in", async () => {
+		for (const resultText of [
+			"API Error: 401 Invalid bearer token",
+			"API Error: the access token has expired",
+		]) {
+			const { outcome } = await run([{ kind: "error", resultText }]);
+			if (outcome.kind !== "failed") throw new Error("expected failed");
+			expect(outcome.errorText).toContain("Claude Code auth failed");
+		}
+	});
+
 	test("overflow with recovery enabled holds for recovery and withholds the error chunk", async () => {
 		const { outcome, members } = await run(
 			[

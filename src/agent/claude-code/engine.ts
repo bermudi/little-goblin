@@ -208,7 +208,11 @@ export function resultErrorText(text: string, assistantError: string | undefined
 	if (assistantError === "rate_limit" || isRateLimitText(base)) {
 		return "Claude Code subscription limit hit. Wait for the window to reset or switch models.";
 	}
-	if (/not logged in|authentication|oauth|credential|token\b(?!s)/i.test(base)) {
+	if (
+		/not logged in|authentication|oauth|credential|(?:invalid|expired|revoked) (?:[a-z]+ )?token\b|token (?:has )?(?:expired|been revoked)/i.test(
+			base,
+		)
+	) {
 		return "Claude Code auth failed. Check the claude-code sign-in and account access.";
 	}
 	return base;

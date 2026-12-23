@@ -3,6 +3,7 @@ import { accessSync, constants, mkdirSync, readdirSync, readFileSync, readlinkSy
 import { dirname, join } from "node:path";
 import type { Message } from "./message.ts";
 import { log } from "./log.ts";
+import { readHead, skillProblem } from "./agent/skills.ts";
 import { stagingRoot } from "./reviewer-staging.ts";
 import type { SkillSourceRow } from "./skill-provenance.ts";
 import { fileWithin } from "./stateview.ts";
@@ -106,6 +107,8 @@ function moveInstall(
 	if (proposedStats === null) return { ok: false, reason: "gone" };
 	if (proposedStats.isSymbolicLink()) return { ok: false, reason: "proposal dir is a symlink" };
 	proposalFingerprint(deps.proposedDir, skill);
+	const broken = draftRefusal(proposed, skill);
+	if (broken !== null) return { ok: false, reason: broken };
 	// Live copy not there at all — plain move. Anything but ENOENT
 	// (an unreadable skills dir) is not "not there" — propagate.
 	const targetStats = lstatOrNull(target);
@@ -147,6 +150,20 @@ function moveInstall(
 		log.warn("skill approve replaced-copy cleanup failed", err, { skill, trash });
 	}
 	return { ok: true, replaced: true };
+}
+
+function draftRefusal(proposed: string, skill: string): string | null {
+	let head: string;
+	try {
+		head = readHead(join(proposed, "SKILL.md"));
+	} catch (err) {
+		if (!isErrno(err) || (err.code !== "ENOENT" && err.code !== "ENOTDIR")) throw err;
+		return `Can't install ${skill}: it has no SKILL.md. Add one, then try again.`;
+	}
+	const problem = skillProblem(head, skill);
+	return problem === null
+		? null
+		: `Can't install ${skill}: its SKILL.md is broken (${problem}). Fix it, then try again.`;
 }
 
 function decisionTime(deps: Pick<SkillDecisionDeps, "now">): Date {

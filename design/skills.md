@@ -301,7 +301,10 @@ job (tune it, don't duplicate it).
   ✅ Install / 🚫 Discard row per skill (ruling 2026-10-13): the tap
   decides mechanically, and the decision lands in history as a system
   event, so the next turn knows; over Telegram's 64-byte callback cap
-  the row degrades to the conversational notice. Approve and discard
+  the row degrades to the conversational notice. Install refuses a draft
+  whose `SKILL.md` the catalog would skip (missing, broken, or named
+  differently from its folder), so an install never replaces a working
+  skill with one that cannot load. Approve and discard
   stay conversational as the fallback: the history event tells the next
   turn that approve means moving the dir into `skills/` (replacing any
   live copy) and discard means moving it to `skills-discarded/` (see the

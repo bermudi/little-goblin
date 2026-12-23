@@ -483,7 +483,7 @@ describe("skills/decide route", () => {
 	test("a discard Goblin may not do answers 409 with a plain reason, not 500", async () => {
 		const proposed = join(home, "workspace/skills-proposed/smoke-test");
 		mkdirSync(proposed, { recursive: true });
-		writeFileSync(join(proposed, "SKILL.md"), "# smoke");
+		writeFileSync(join(proposed, "SKILL.md"), "---\nname: smoke-test\ndescription: smoke\n---\n# smoke");
 		const d: OperatorDeps = {
 			...deps(),
 			skillDecisions: {
@@ -543,7 +543,7 @@ describe("skills/decide route", () => {
 
 	test("the seam composes the real disk move plus the history event", async () => {
 		mkdirSync(join(home, "workspace/skills-proposed/smoke-test"), { recursive: true });
-		writeFileSync(join(home, "workspace/skills-proposed/smoke-test/SKILL.md"), "# smoke");
+		writeFileSync(join(home, "workspace/skills-proposed/smoke-test/SKILL.md"), "---\nname: smoke-test\ndescription: smoke\n---\n# smoke");
 		const appended: { conversation: string; text: string }[] = [];
 		const d: OperatorDeps = {
 			...deps(),

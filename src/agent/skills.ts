@@ -128,6 +128,12 @@ export function parseSkill(head: string): { fm: Frontmatter } | { err: string } 
 	return { fm };
 }
 
+export function skillProblem(head: string, skill: string): string | null {
+	const parsed = parseSkill(head);
+	if ("err" in parsed) return parsed.err;
+	return parsed.fm.name === skill ? null : `name must be ${skill}, not ${parsed.fm.name}`;
+}
+
 export type CatalogWarn = (msg: string, fields: Record<string, unknown>) => void;
 
 export function loadCatalog(

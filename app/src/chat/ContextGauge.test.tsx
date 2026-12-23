@@ -105,6 +105,33 @@ describe("ContextGauge", () => {
 		installed = [];
 	});
 
+	test("a gauge with no count says why, and a fresh chat does not", async () => {
+		const open = async (ctx: AppContextView) => {
+			globalThis.fetch = (() =>
+				Promise.resolve(
+					new Response(JSON.stringify(ctx), {
+						status: 200,
+						headers: { "content-type": "application/json" },
+					}),
+				)) as unknown as typeof fetch;
+			root = createRoot(container);
+			await act(async () => {
+				root?.render(<ContextGauge token={null} conversationId="app/aaa" busy={false} />);
+			});
+			await act(async () => {
+				container.querySelector<HTMLElement>(".ctx-btn")?.click();
+			});
+			const text = container.querySelector(".ctx-pop")?.textContent ?? "";
+			await act(async () => root?.unmount());
+			root = null;
+			return text;
+		};
+		expect(await open(view({ input: null, turns: 1, limit: 1000 }))).toContain(
+			"the provider reported no usage",
+		);
+		expect(await open(view({ input: null, turns: 0, limit: 1000 }))).not.toContain("reported no usage");
+	});
+
 	test("a conversationId switch never wears the previous conversation's numbers", async () => {
 		const ctxA = view({ input: 5000, limit: 10000, pct: 50, turns: 3 });
 		let failB!: (err: unknown) => void;

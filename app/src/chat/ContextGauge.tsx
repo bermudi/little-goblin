@@ -314,6 +314,11 @@ export function ContextGauge({
 								? "?"
 								: `${shown.estimated ? "~" : ""}${shown.pct}%`}
 					</div>
+					{shown.input === null && shown.turns > 0 && !busy && (
+						<p className="empty">
+							No token count: the provider reported no usage for the last reply.
+						</p>
+					)}
 					{shown.estimated && (
 						<p className="empty">
 							An estimate: the history changed since the last reply, so the next reply will

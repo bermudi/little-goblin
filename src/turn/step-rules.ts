@@ -78,9 +78,11 @@ export function openStepRules(init: StepRulesInit): StepRules {
 			return arm;
 		},
 		afterCall(call) {
-			lastPrompt = staged;
-			lastInput = call.inputTokens;
-			fill = call.inputTokens;
+			if (call.inputTokens !== null) {
+				lastPrompt = staged;
+				lastInput = call.inputTokens;
+				fill = call.inputTokens;
+			}
 			if (call.failed) return;
 			if (filterRetryPending) {
 				filterRetryPending = false;

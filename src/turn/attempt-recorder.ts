@@ -269,9 +269,12 @@ export function openAttemptRecorder(
 		},
 		stepEnded(input) {
 			stepCount += 1;
-			lastInput = input.usage.input;
-			lastCacheRead = input.usage.cacheRead;
-			deps.rules.afterCall({ inputTokens: input.usage.input, failed: input.failed });
+			const read = input.usage.input || null;
+			if (read !== null) {
+				lastInput = read;
+				lastCacheRead = input.usage.cacheRead;
+			}
+			deps.rules.afterCall({ inputTokens: read, failed: input.failed });
 			quota = input.quota ?? quota;
 			streamedTail = "";
 			deps.saveStep({

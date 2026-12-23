@@ -77,6 +77,7 @@ export function decodeText(bytes: Uint8Array, contentTypeHeader: string): string
 function decoderFor(label: string | undefined): TextDecoder {
 	if (label !== undefined) {
 		try {
+			// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the constructor checks the label and throws on an unknown one
 			return new TextDecoder(label.toLowerCase() as ConstructorParameters<typeof TextDecoder>[0]);
 		} catch {
 			log.info("unknown page charset; reading as UTF-8", { charset: label });

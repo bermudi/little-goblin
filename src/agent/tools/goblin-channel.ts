@@ -203,7 +203,10 @@ export function commandRuntime(opts: {
 				for (let i = 0; i < argv.length; i += 2) {
 					const flag = argv[i]!;
 					const raw = argv[i + 1];
-					if (!flag.startsWith("--") || raw === undefined) throw new Error(`invalid option ${flag}`);
+					if (!flag.startsWith("--")) throw new Error(`unexpected "${flag}". Quote a value that has spaces, and put an option name before each value. Run goblin ${name} --help`);
+					const equals = flag.indexOf("=");
+					if (equals !== -1) throw new Error(`invalid option ${flag}: write the value after a space: ${flag.slice(0, equals)} ${flag.slice(equals + 1)}`);
+					if (raw === undefined) throw new Error(`${flag} needs a value. A yes/no option takes true or false. Run goblin ${name} --help`);
 					const inputKey = flag.slice(2);
 					if (inputKey === "json") {
 						const value: unknown = JSON.parse(raw);
@@ -217,7 +220,7 @@ export function commandRuntime(opts: {
 					);
 					const property = key === undefined ? undefined : properties[key];
 					const type = typeOf(property);
-					if (key === undefined || type === undefined || key === "action") throw new Error(`unknown option ${flag}`);
+					if (key === undefined || type === undefined || key === "action") throw new Error(`unknown option ${flag}. Run goblin ${name} --help for the options`);
 					const value = raw === "-" && req.stdin !== undefined ? req.stdin : raw;
 					if (raw === "null" && nullable(property)) args[key] = null;
 					else if (type === "array") {

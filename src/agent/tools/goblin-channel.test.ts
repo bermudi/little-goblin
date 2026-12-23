@@ -119,6 +119,26 @@ describe("goblin command channel at the bash boundary", () => {
 		}
 	});
 
+	test("a mistyped option says how to write it", async () => {
+		const h = setup();
+		try {
+			const cases = [
+				["goblin note create --title=A --body x", "write the value after a space: --title A"],
+				["goblin note create --title My note --body x", "unexpected \"note\". Quote a value that has spaces"],
+				["goblin note create --title A --body", "--body needs a value"],
+				["goblin note create --heading A", "unknown option --heading. Run goblin note --help"],
+			] as const;
+			for (const [command, expected] of cases) {
+				const output = await run(h, command);
+				expect(output.exit_code, command).toBe(2);
+				expect(output.output, command).toContain(expected);
+			}
+			expect(h.notes.list()).toHaveLength(0);
+		} finally {
+			h.close();
+		}
+	});
+
 	test("top-level help lists every command with its actions and flags in one call", async () => {
 		const h = setup();
 		try {

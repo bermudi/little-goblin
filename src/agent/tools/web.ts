@@ -60,6 +60,14 @@ export async function readCapped(
 	return { tooLarge: seen > cap, bytes, seen };
 }
 
+export const VENDOR_ERROR_LOGGED = 300;
+
+export function abortedError(what: string): Error {
+	const err = new Error(`${what} aborted`);
+	err.name = "AbortError";
+	return err;
+}
+
 export interface WebControl {
 	signal?: AbortSignal | undefined;
 	redirect?: NonNullable<RequestInit["redirect"]> | undefined;
@@ -138,6 +146,7 @@ export async function readTextCapped(
 export async function readJson(
 	provider: string,
 	res: Response,
+	opts: { logBody?: boolean } = {},
 ): Promise<{ data: unknown; bytes: number }> {
 	const { tooLarge, text } = await readTextCapped(res, JSON_CAP);
 	if (tooLarge) {
@@ -150,7 +159,14 @@ export async function readJson(
 	try {
 		data = JSON.parse(text) as unknown;
 	} catch (err) {
-		throw new ProviderError(provider, `non-JSON response — ${errorMessage(err)}`);
+		log.warn("web provider sent a non-JSON response", {
+			provider,
+			chars: text.length,
+			...(opts.logBody === true
+				? { error: errorMessage(err).slice(0, BODY_HEAD), bodyHead: text.slice(0, BODY_HEAD) }
+				: {}),
+		});
+		throw new ProviderError(provider, "non-JSON response");
 	}
 	return { data, bytes: Buffer.byteLength(text) };
 }
@@ -174,7 +190,7 @@ export async function postJson(
 		timeoutMs,
 		control,
 	);
-	const { data, bytes } = await readJson(provider, res);
+	const { data, bytes } = await readJson(provider, res, { logBody: true });
 	return { data, status: res.status, meta: resMeta(res, bytes) };
 }
 
@@ -184,7 +200,7 @@ export function clampChars(text: string, max: number): string {
 }
 
 export function renderHits(hits: SearchHit[]): string {
-	if (hits.length === 0) return "No results.";
+	if (hits.length === 0) return "No matches.";
 	return hits
 		.map((hit, i) => {
 			const snippet = clampChars(hit.snippet.replace(/\s+/g, " "), 300);

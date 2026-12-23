@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { AuthStore } from "./auth.ts";
+import { setLogFile } from "./log.ts";
 import { decodeRfc2047 } from "./mail.ts";
 import { mintMailAccessToken } from "./mail-oauth.ts";
 
@@ -50,6 +54,29 @@ describe("send token mint", () => {
 			sendAuth: "gmail-send",
 			oauthBase: oauth,
 		})).rejects.toThrow("gmail-oauth");
+	});
+
+	test("a token reply that is not JSON never reaches the log", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "goblin-mint-"));
+		const target = join(dir, "goblin.log");
+		setLogFile(target);
+		try {
+			const oauth = serve(() => new Response("access_token=PLACEHOLDER_TOKEN"));
+			await expect(mintMailAccessToken({
+				auth: fakeAuth,
+				clientId: "cid",
+				clientSecretAuth: "gmail-secret",
+				sendAuth: "gmail-send",
+				oauthBase: oauth,
+			})).rejects.toThrow("token response could not be read");
+			const logged = readFileSync(target, "utf8");
+			expect(logged).toContain("non-JSON response");
+			expect(logged).not.toContain("PLACEHOLDER");
+			expect(logged).not.toContain("access_token");
+		} finally {
+			setLogFile(null);
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 
 	test("the mint uses the SEND token", async () => {

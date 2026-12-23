@@ -13,7 +13,7 @@ import type {
 } from "../../src/http/operator-wire.ts";
 import { decideSkill, getSkillFile } from "./api.ts";
 import { DiffView } from "./DiffView.tsx";
-import { bytes, describe, KV, LoadFailed, ts } from "./opsShared.tsx";
+import { bytes, describe, KV, LoadFailed, ts, useReturnTo } from "./opsShared.tsx";
 import { useLive, useLiveStore } from "./useLive.tsx";
 
 function plural(n: number, one: string): string {
@@ -271,10 +271,12 @@ function SkillTable({
 	skills,
 	usage,
 	onOpen,
+	returnTo,
 }: {
 	skills: OperatorSkillItem[];
 	usage: Map<string, SkillUsageRow>;
 	onOpen: (name: string) => void;
+	returnTo: string | null;
 }) {
 	return (
 		<div className="dtable skills-table" style={SKILL_COLS}>
@@ -288,7 +290,7 @@ function SkillTable({
 			{skills.map((s) => {
 				const u = usage.get(s.name);
 				return (
-					<button type="button" className="dt-row" key={s.name} onClick={() => onOpen(s.name)}>
+					<button type="button" className="dt-row" key={s.name} autoFocus={s.name === returnTo} onClick={() => onOpen(s.name)}>
 						<span className="dt-cell dt-main">{s.name}</span>
 						<span className="dt-cell skill-what" data-label="What it does">
 							<Description skill={s} />
@@ -339,7 +341,7 @@ function SkillDetail({
 	return (
 		<div className="ops skills-page">
 			<div className="ops-back">
-				<button type="button" className="ghost" onClick={onBack}>
+				<button type="button" className="ghost" autoFocus onClick={onBack}>
 					‹ Skills
 				</button>
 			</div>
@@ -375,6 +377,7 @@ export function SkillsView({
 	const store = useLiveStore();
 	const { data, error, refresh } = useLive("skills");
 	const [openName, setOpenName] = useState<string | null>(null);
+	const [returnTo, setReturnTo] = useReturnTo(openName);
 	const cardRefs = useRef(new Map<string, HTMLDivElement>());
 	const handledFocus = useRef<{ name: string } | null>(null);
 	const stopTracking = useRef<(() => void) | null>(null);
@@ -457,7 +460,10 @@ export function SkillsView({
 		return (
 			<>
 				{error !== null && <LoadFailed what="skills" reason={describe(error)} onRetry={refresh} />}
-				<SkillDetail key={open.name} skill={open} token={token} onBack={() => setOpenName(null)} />
+				<SkillDetail key={open.name} skill={open} token={token} onBack={() => {
+					setReturnTo(openName);
+					setOpenName(null);
+				}} />
 			</>
 		);
 	}
@@ -497,7 +503,7 @@ export function SkillsView({
 			{d.skills.length === 0 ? (
 				<p className="empty">No skills installed.</p>
 			) : (
-				<SkillTable skills={d.skills} usage={usage} onOpen={setOpenName} />
+				<SkillTable skills={d.skills} usage={usage} onOpen={setOpenName} returnTo={returnTo} />
 			)}
 			{(d.archived ?? []).length > 0 && (
 				<>

@@ -24,7 +24,7 @@ import {
 	listSkills,
 } from "./api.ts";
 import { DiffView } from "./DiffView.tsx";
-import { bytes, describe, KV, LoadFailed, ts, useLoad } from "./opsShared.tsx";
+import { bytes, describe, KV, LoadFailed, ts, useLoad, useReturnTo } from "./opsShared.tsx";
 
 function OpsError({ err, onRetry }: { err: string; onRetry: () => void }) {
 	return (
@@ -183,6 +183,7 @@ export function FilesView({ token }: { token: string | null }) {
 	const identity = useLoad(() => getIdentity(token));
 	const attachments = useLoad(() => listAttachments(token));
 	const [opened, setOpened] = useState<Opened>(null);
+	const [returnTo, setReturnTo] = useReturnTo(opened);
 	const [q, setQ] = useState("");
 	const page = useRef<HTMLDivElement>(null);
 	// Opening replaces the list in the same pane; start at the top of it.
@@ -206,7 +207,10 @@ export function FilesView({ token }: { token: string | null }) {
 		return (
 			<div className="ops" ref={page}>
 				<div className="ops-back">
-					<button type="button" className="ghost" onClick={() => setOpened(null)}>
+					<button type="button" className="ghost" autoFocus onClick={() => {
+						setReturnTo(opened);
+						setOpened(null);
+					}}>
 						‹ Files
 					</button>
 				</div>
@@ -234,6 +238,7 @@ export function FilesView({ token }: { token: string | null }) {
 						type="button"
 						className="dt-row"
 						key={f.name}
+						autoFocus={returnTo?.kind === "identity" && returnTo.name === f.name}
 						onClick={() => setOpened({ kind: "identity", name: f.name })}
 					>
 						<span className="dt-cell dt-main dt-mono">{f.name}</span>
@@ -279,6 +284,7 @@ export function FilesView({ token }: { token: string | null }) {
 									type="button"
 									className="dt-row"
 									key={f.name}
+									autoFocus={returnTo?.kind === "attachment" && returnTo.name === f.name}
 									onClick={() => setOpened({ kind: "attachment", name: f.name })}
 								>
 									<span className="dt-cell dt-main dt-mono">{shownName(f.name)}</span>

@@ -21,7 +21,7 @@ import { ApprovalsPanel, useApprovals } from "./Approvals.tsx";
 import { deleteProgram, programHook, toggleProgram, updateProgram } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
 import { retireHookReveals, revealHookUrl } from "./hookReveals.tsx";
-import { describe, KV, LoadFailed, ts, tzAbbrev } from "./opsShared.tsx";
+import { describe, KV, LoadFailed, ts, tzAbbrev, useReturnTo } from "./opsShared.tsx";
 import { pathOfRoute } from "./routing.ts";
 import { RemindersSection } from "./RemindersSection.tsx";
 import { useLive } from "./useLive.tsx";
@@ -171,6 +171,7 @@ export function ProgramsView({
 	const { data, error, refresh } = useLive("programs");
 	const approvals = useApprovals();
 	const [openId, setOpenId] = useState<number | null>(null);
+	const [returnTo, setReturnTo] = useReturnTo(openId);
 	if (data === null)
 		return (
 			<div className="ops">
@@ -193,7 +194,10 @@ export function ProgramsView({
 					program={open}
 					now={now}
 					timeZone={timeZone}
-					onBack={() => setOpenId(null)}
+					onBack={() => {
+						setReturnTo(openId);
+						setOpenId(null);
+					}}
 					onChanged={reload}
 					onOpenConversation={onOpenConversation}
 				/>
@@ -228,7 +232,7 @@ export function ProgramsView({
 			{data.programs.length === 0 ? (
 				<p className="empty">No programs defined.</p>
 			) : (
-				<ProgramTable programs={data.programs} now={now} timeZone={timeZone} onOpen={setOpenId} />
+				<ProgramTable programs={data.programs} now={now} timeZone={timeZone} onOpen={setOpenId} returnTo={returnTo} />
 			)}
 		</div>
 	);
@@ -263,11 +267,13 @@ function ProgramTable({
 	now,
 	timeZone,
 	onOpen,
+	returnTo,
 }: {
 	programs: OperatorProgramItem[];
 	now: number;
 	timeZone: string;
 	onOpen: (id: number) => void;
+	returnTo: number | null;
 }) {
 	return (
 		<div className="dtable" style={PROGRAM_COLS}>
@@ -290,6 +296,7 @@ function ProgramTable({
 							summary?.problem === true ? `dt-row run-${summary.tone}` : "dt-row"
 						}
 						key={p.id}
+						autoFocus={p.id === returnTo}
 						onClick={() => onOpen(p.id)}
 					>
 						<span className="dt-cell dt-main">{p.name}<small>#{p.id}</small></span>
@@ -400,7 +407,7 @@ function ProgramDetail({
 	return (
 		<div className="ops programs-page">
 			<div className="ops-back">
-				<button type="button" className="ghost" onClick={onBack}>
+				<button type="button" className="ghost" autoFocus onClick={onBack}>
 					‹ Programs
 				</button>
 			</div>

@@ -181,8 +181,10 @@ describe("DelegationsView", () => {
 		const back = [...container.querySelectorAll("button")].find((b) =>
 			b.textContent?.includes("Delegations"),
 		);
+		expect(document.activeElement === back).toBe(true);
 		await act(async () => back?.click());
 		expect(container.querySelector(".dtable")).not.toBeNull();
+		expect(document.activeElement?.matches("button.dt-row")).toBe(true);
 	});
 
 	test("a detail names the chat, not its raw id", async () => {

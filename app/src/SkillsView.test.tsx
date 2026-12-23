@@ -178,6 +178,7 @@ test("opening a skill replaces the list with its detail; back returns", async ()
 	await act(async () => root?.render(withLive(<SkillsView token={null} />)));
 	await act(async () => (container.querySelector(".dt-row") as HTMLElement).click());
 	expect(container.querySelector(".dtable")).toBeNull();
+	expect(document.activeElement?.textContent).toBe("‹ Skills");
 	expect(container.querySelector(".prose")?.textContent).toBe("Look up the forecast.");
 	// SKILL.md reads without a click; another file is one click away.
 	expect(container.querySelector("pre")?.textContent).toContain("live body");
@@ -185,6 +186,7 @@ test("opening a skill replaces the list with its detail; back returns", async ()
 	expect(container.querySelector("pre")?.textContent).toBe("more");
 	await act(async () => button(container, "‹ Skills")?.click());
 	expect(container.querySelector(".dtable")).not.toBeNull();
+	expect(document.activeElement?.querySelector(".dt-main")?.textContent).toBe("weather");
 });
 
 test("Install update puts the proposed files on disk and the proposal leaves the list", async () => {

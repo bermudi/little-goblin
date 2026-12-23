@@ -89,6 +89,16 @@ const openRow = async (name: string): Promise<Element> => {
 const back = () =>
 	act(async () => (container.querySelector(".ops-back button") as HTMLElement).click());
 
+test("opening a file moves the keyboard to the back link, and back returns it to the row", async () => {
+	filesHarness([{ name: "report.pdf", bytes: new TextEncoder().encode("PDF") }]);
+	root = createRoot(container);
+	await act(async () => root?.render(<FilesView token={null} />));
+	await openRow("report.pdf");
+	expect(document.activeElement?.textContent).toBe("‹ Files");
+	await back();
+	expect(document.activeElement?.querySelector(".dt-main")?.textContent).toBe("report.pdf");
+});
+
 test("non-media attachments fetch on demand and expose a download link", async () => {
 	const files = [
 		{ name: "report.pdf", bytes: new TextEncoder().encode("PDF") },

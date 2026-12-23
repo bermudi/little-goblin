@@ -21,6 +21,7 @@ import { defineTool } from '../../tool.ts';
 import type { Tool, ToolOutput, Tools } from '../../tool.ts';
 import { isErrno } from "../../errno.ts";
 import { isObject } from "../../narrow.ts";
+import { headOf } from "../../text-head.ts";
 
 // Same cap the Pi Durable inspect applied to the state JSON.
 const INSPECT_STATE_CAP = 200_000;
@@ -153,7 +154,7 @@ function inspectTool(deps: ComputerToolDeps): Tool {
 				observation_id: out.id,
 				state:
 					text.length > INSPECT_STATE_CAP
-						? `${text.slice(0, INSPECT_STATE_CAP)}\n[state truncated at ${INSPECT_STATE_CAP} chars]`
+						? `${headOf(text, INSPECT_STATE_CAP)}\n[state truncated at ${INSPECT_STATE_CAP} chars]`
 						: text,
 				...(out.note !== undefined ? { note: out.note } : {}),
 			};

@@ -35,6 +35,7 @@ export default function NoteEdits({
 	const [error, setError] = useState<string | null>(null);
 	const request = useRef<{ active: boolean } | null>(null);
 	const detail = useRef({ sequence: 0 });
+	const opener = useRef<HTMLButtonElement | null>(null);
 	useEffect(() => {
 		const current = { active: true };
 		request.current = current;
@@ -95,6 +96,7 @@ export default function NoteEdits({
 						<button type="button" className="ghost-inline" onClick={() => {
 							detail.current.sequence++;
 							setPreview(null);
+							opener.current?.focus({ preventScroll: true });
 						}}>Close diff</button>
 					</div>
 					{preview.title !== null && <TextChange label="Title" change={preview.title} />}
@@ -108,7 +110,10 @@ export default function NoteEdits({
 					{page.edits.map((edit) => (
 						<li key={edit.rev}>
 							<div className="row">
-								<button type="button" className="link" onClick={() => void openDiff(edit.rev)}>
+								<button type="button" className="link" onClick={(event) => {
+									opener.current = event.currentTarget;
+									void openDiff(edit.rev);
+								}}>
 									View diff · rev {edit.rev}
 								</button>
 								<span>{authorName(edit.author)}</span>

@@ -583,6 +583,33 @@ describe("quiet harbor regressions", () => {
 			}
 		});
 
+	test("Close diff gives keyboard focus back to the edit that opened it", async () => {
+		const edits = `/api/app/notes/${note.id}/edits`;
+		const stubbed = globalThis.fetch;
+		globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+			if (url === edits)
+				return Promise.resolve(jsonResponse({ edits: [{ rev: 3, author: "operator", at: note.updatedAt, what: null, reason: null }], before: null }));
+			if (url === `${edits}/3`)
+				return Promise.resolve(jsonResponse({ rev: 3, author: "operator", at: note.updatedAt, what: null, reason: null, title: null, body: { before: "a", after: "b" } }));
+			return stubbed(input, init);
+		}) as typeof fetch;
+		const button = (label: string) => [...container.querySelectorAll("button")].find(
+			(el) => el.textContent === label,
+		);
+		await mount(<NoteView token={null} noteId="n1" onChat={() => {}} onDeleted={() => {}} />);
+		await act(async () => button("Versions")!.click());
+		await waitFor(() => button("View diff · rev 3") !== undefined, "revision 3");
+		const opener = button("View diff · rev 3")!;
+		opener.focus();
+		await act(async () => opener.click());
+		await waitFor(() => button("Close diff") !== undefined, "the diff");
+		const close = button("Close diff")!;
+		close.focus();
+		await act(async () => close.click());
+		expect((win.document.activeElement as unknown as Element) === opener).toBe(true);
+	});
+
 	test("earlier edits arriving late do not replace refreshed history", async () => {
 		const refresh = Promise.withResolvers<Response>();
 		const earlier = Promise.withResolvers<Response>();

@@ -6,6 +6,7 @@ import type { AuthStore } from "../../auth.ts";
 import type { ConfigRef } from "../../config.ts";
 import { imageSizeSchema } from "../../config-schema.ts";
 import { log } from "../../log.ts";
+import { headOf } from "../../text-head.ts";
 import { persistAttachment } from "../attachments.ts";
 import { generateImages, IMAGE_MAX_N } from "../image.ts";
 import { DeliveryUncertainError } from './send.ts';
@@ -83,7 +84,7 @@ export function imageTool(deps: ImageToolDeps) {
 						await deps.deliver({
 							path,
 							filename,
-							caption: prompt.slice(0, 1024),
+							caption: headOf(prompt, 1024),
 						}, options.toolCallId);
 						sent = true;
 						delivered++;

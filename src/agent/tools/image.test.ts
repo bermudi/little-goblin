@@ -156,6 +156,17 @@ describe("generate_image tool", () => {
 		expect(readdirSync(paths.attachments())).toHaveLength(1);
 	});
 
+	test("a long prompt is captioned without cutting an emoji in half", async () => {
+		const { fn } = fakeFetch(200, okBody);
+		const captions: string[] = [];
+		await imageTool(deps(fn, async (f) => void captions.push(f.caption ?? ""))).execute!(
+			{ prompt: `${"a".repeat(1023)}🎉 and more` },
+			opts,
+		);
+		expect(captions[0]?.isWellFormed()).toBe(true);
+		expect(captions[0]?.length).toBeLessThanOrEqual(1024);
+	});
+
 	test("the turn's abort signal reaches the provider wire", async () => {
 		const controller = new AbortController();
 		const { fn, seen } = fakeFetch(200, okBody);

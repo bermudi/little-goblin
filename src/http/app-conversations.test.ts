@@ -1754,7 +1754,36 @@ describe("app conversations", () => {
 			expect(store.get(grandchild.id)).toBeNull();
 			expect(store.get("app/chat-02")).not.toBeNull();
 			expect(store.get(other.id)?.parentId).toBe("app/chat-02");
-			expect(stopped.sort()).toEqual([child.id, grandchild.id].sort());
+			expect(stopped.sort()).toEqual(["app/chat-01", child.id, grandchild.id].sort());
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("deleting a subagent's own chat stops it, so a waiting parent is released", async () => {
+		const stopped: string[] = [];
+		const { http, call, store } = setup({
+			token: APP_TOKEN_NAME,
+			agents: {
+				stop: (id) => {
+					stopped.push(id);
+					return { error: `no agent child ${id}` };
+				},
+			},
+		});
+		try {
+			await call("/api/app/conversations", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ id: "chat-01" }),
+			});
+			const defaults = { model: "a/b", thinking: "low" as const };
+			const child = store.resolveAgentChild(store.get("app/chat-01")!, "general", "child task", defaults, "2026-11-26T00:00:00.000Z");
+
+			const res = await call(`/api/app/conversations/${child.id.slice("app/".length)}`, { method: "DELETE" });
+			expect(res.status).toBe(200);
+			expect(store.get(child.id)).toBeNull();
+			expect(stopped).toEqual([child.id]);
 		} finally {
 			http.stop();
 		}

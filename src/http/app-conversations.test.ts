@@ -2925,6 +2925,22 @@ describe("app conversation branch", () => {
 	const createConv = (call: ReturnType<typeof setup>["call"], body: Record<string, unknown>) =>
 		postJson(call, "/api/app/conversations", body);
 
+	test("a branch of a long title keeps its mark and no half emoji", async () => {
+		const { http, call } = setup({ token: APP_TOKEN_NAME });
+		try {
+			await createConv(call, { id: "chat-01", title: `${"a".repeat(190)}\u{1F600}${"b".repeat(8)}` });
+			await createAndChat(call, "first");
+			const source = await history(call, "chat-01");
+			const res = await postJson(call, "/api/app/conversations/chat-01/branch", {
+				messageId: source.messages[1]!.id,
+			});
+			const { title } = (await res.json()) as { title: string };
+			expect(title).toBe(`${"a".repeat(190)} (branch)`);
+		} finally {
+			http.stop(true);
+		}
+	});
+
 	test("a branch copies the causal prefix into a new chat and leaves the source untouched", async () => {
 		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
 		try {

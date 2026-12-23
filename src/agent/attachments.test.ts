@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, readdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { writeFile } from "node:fs/promises";
 import { PassThrough } from "node:stream";
 import type { Message } from "../message.ts";
 import {
@@ -472,6 +473,18 @@ describe("materializeAttachments", () => {
 		);
 		expect(out[0]!.parts[0]!.type).toBe(ATTACHMENT_PART);
 	});
+});
+
+test("a very long file name is shortened and keeps its extension", async () => {
+	useHome();
+	const saved = await persistAttachment(
+		"a1b2c3d4-0000-4000-8000-000000000000",
+		`${"report ".repeat(40)}.pdf`,
+		"upload",
+		(temp) => writeFile(temp, "x"),
+	);
+	expect(saved.path.endsWith(".pdf")).toBe(true);
+	expect(readFileSync(saved.path, "utf8")).toBe("x");
 });
 
 test("documents stay a path reference even when model and pipe accept them", async () => {

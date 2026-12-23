@@ -81,6 +81,20 @@ describe("chooseBoundary", () => {
 		expect(serializeSpan([event])).toContain("[attachment: /workspace/attachments/a.pdf]");
 	});
 
+	test("an attached note, a skill and a pin notice leave a trace in the folded span", () => {
+		const event = ev(1, "user", "book these");
+		event.message.parts.push(
+			{ type: "data-note", data: { id: "note-7", title: "Trip plan", rev: 3, body: "private body", projectId: null } },
+			{ type: "data-skill", data: { name: "book-travel" } },
+			{ type: "data-chat-note-notices", data: { text: "Note pinned. \"Packing\" (note-9)", noteIds: ["note-9"] } },
+		);
+		const text = serializeSpan([event]);
+		expect(text).toContain('[attached note "Trip plan" (id note-7, rev 3)]');
+		expect(text).toContain("[skill invoked: book-travel]");
+		expect(text).toContain('Note pinned. "Packing" (note-9)');
+		expect(text).not.toContain("private body");
+	});
+
 	test("tool summaries retain bounded command and result evidence", () => {
 		const event = ev(2, "assistant", "");
 		event.message.parts.push({

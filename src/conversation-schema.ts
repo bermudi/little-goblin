@@ -25,9 +25,6 @@ export function ensureSourcesTrackedColumn(db: Database): void {
 	})();
 }
 
-// Concatenated text parts and voice transcripts of one row, written against
-// a row qualifier so triggers and backfill share it. A corrupt row indexes
-// empty — never fails its INSERT.
 function ftsTextOf(qual: string): string {
 	return (
 		`(CASE WHEN json_valid(${qual}.data) THEN ` +

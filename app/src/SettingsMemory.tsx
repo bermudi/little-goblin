@@ -2,7 +2,7 @@
 // installer-managed; the draft keeps every field opaque and the form
 // edits only the switch and the recall budget.
 
-import { relTimeAgo } from "./opsShared.tsx";
+import { capitalized, relTimeAgo } from "./opsShared.tsx";
 import { Row, SectionHead, Seg, Switch } from './settingsKit.tsx';
 import type { SettingsCtx } from './settingsKit.tsx';
 
@@ -96,7 +96,7 @@ export function SettingsMemory({ ctx }: { ctx: SettingsCtx }) {
 							<span className="stat-val mono">{memStatus.blocked}</span>
 						</div>
 					</div>
-					{memStatus.detail !== "" && <div className="cap ops-cap">{memStatus.detail}</div>}
+					{memStatus.detail !== "" && <div className="cap ops-cap">{capitalized(memStatus.detail)}.</div>}
 				</div>
 			)}
 		</>

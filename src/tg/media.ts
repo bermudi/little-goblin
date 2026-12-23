@@ -191,6 +191,10 @@ export function unhandledMediaKind(msg: {
 	story?: unknown;
 	dice?: unknown;
 	paid_media?: unknown;
+	checklist?: unknown;
+	game?: unknown;
+	invoice?: unknown;
+	giveaway?: unknown;
 }): string | null {
 	if (msg.location !== undefined) return "a location";
 	if (msg.venue !== undefined) return "a venue";
@@ -199,6 +203,10 @@ export function unhandledMediaKind(msg: {
 	if (msg.story !== undefined) return "a story";
 	if (msg.dice !== undefined) return "a dice roll";
 	if (msg.paid_media !== undefined) return "paid media";
+	if (msg.checklist !== undefined) return "a checklist";
+	if (msg.game !== undefined) return "a game";
+	if (msg.invoice !== undefined) return "an invoice";
+	if (msg.giveaway !== undefined) return "a giveaway";
 	return null;
 }
 

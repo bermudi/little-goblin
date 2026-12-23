@@ -232,6 +232,34 @@ function replyNavigation(env: IntakeEnv, msg: Message, text: string): void {
 		});
 }
 
+function noteUnhandledKind(
+	env: IntakeEnv,
+	msg: Message,
+	addr: ConversationAddress,
+	kind: string,
+): void {
+	log.info("dropped unhandled media kind", {
+		conversation: formatAddress(addr),
+		kind,
+		message: msg.message_id,
+	});
+	void withTimeout(
+		env.api.sendMessage(
+			msg.chat.id,
+			`⚠ I can't read ${kind} yet — describe it in text if it matters.`,
+			{
+				disable_notification: true,
+				...(addr.kind === "topic" ? { message_thread_id: addr.threadId } : {}),
+			},
+		),
+		"sendMessage (unhandled media note)",
+	)
+		.then(() => undefined)
+		.catch((err: unknown) => {
+			log.warn("unhandled media note failed", err, { chat: msg.chat.id });
+		});
+}
+
 export function handleMessage(env: IntakeEnv, msg: Message, updateId: number): void {
 	const { deps } = env;
 	let admitted: string | null;
@@ -489,33 +517,16 @@ export function handleMessage(env: IntakeEnv, msg: Message, updateId: number): v
 		if (handled) return;
 	}
 
-	if (text === "" && !media && mediaError === null) {
+	if (body === "" && !media && mediaError === null) {
 		const kind = unhandledMediaKind(msg);
-		if (kind === null) {
+		if (kind === null && text === "") {
 			log.debug("dropped message with no text or media", { conversation: lane });
 			return;
 		}
-		log.info("dropped unhandled media kind", {
-			conversation: lane,
-			kind,
-			message: msg.message_id,
-		});
-		void withTimeout(
-			env.api.sendMessage(
-				msg.chat.id,
-				`⚠ I can't read ${kind} yet — describe it in text if it matters.`,
-				{
-					disable_notification: true,
-					...(addr.kind === "topic" ? { message_thread_id: addr.threadId } : {}),
-				},
-			),
-			"sendMessage (unhandled media note)",
-		)
-			.then(() => undefined)
-			.catch((err: unknown) => {
-				log.warn("unhandled media note failed", err, { chat: msg.chat.id });
-			});
-		return;
+		if (kind !== null) {
+			noteUnhandledKind(env, msg, addr, kind);
+			return;
+		}
 	}
 
 	const replyTo = msg.reply_to_message;

@@ -1906,6 +1906,30 @@ describe("durable intake", () => {
 	});
 });
 
+describe("message kinds Goblin cannot read", () => {
+	test("a forwarded location or a checklist gets a note, never a bare header turn", async () => {
+		const h = routerHarness();
+		const base = { chat: { id: 1, type: "private" }, from: { id: 1 } };
+		handleTestMessage(
+			h.env,
+			tgMsg({
+				...base,
+				message_id: 40,
+				forward_origin: { type: "hidden_user", sender_user_name: "Sam", date: 0 },
+				location: { latitude: 1, longitude: 2 },
+			}),
+		);
+		handleTestMessage(h.env, tgMsg({ ...base, message_id: 41, checklist: { title: "t", tasks: [] } }));
+		await Bun.sleep(10);
+		expect(h.pushed).toEqual([]);
+		expect(h.apiCalls.map((c) => c.text)).toEqual([
+			"⚠ I can't read a location yet — describe it in text if it matters.",
+			"⚠ I can't read a checklist yet — describe it in text if it matters.",
+		]);
+		h.store.close();
+	});
+});
+
 describe("live location", () => {
 	test("position updates of a shared live location stay silent", () => {
 		const h = routerHarness();

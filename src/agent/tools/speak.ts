@@ -2,6 +2,7 @@ import { extname } from "node:path";
 import { z } from "zod";
 import { defineTool } from "../../tool.ts";
 import { log } from "../../log.ts";
+import { authoredSpeech } from "../tts.ts";
 import { readTextFile } from "./read.ts";
 import { resolvePath } from "./paths.ts";
 
@@ -48,12 +49,18 @@ export function speakTool(
 				if ("error" in read) return read;
 				input = read.text;
 			}
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- the schema refine requires exactly one of text or path, and the path branch sets input from the file
+			const source = input!;
+			const markdown = path === undefined || extname(path).toLowerCase() !== ".txt";
+			const { spoken, supplemental } = markdown ? authoredSpeech(source) : { spoken: source, supplemental: null };
+			if (spoken.trim() === "") {
+				return { error: "there is nothing to speak: the text is empty or only code and long links. Send it as written text instead." };
+			}
 			const stopRecording = recording?.();
 			try {
 				let chunks: Uint8Array[];
 				try {
-					// oxlint-disable-next-line typescript/no-non-null-assertion -- the schema refine requires exactly one of text or path, and the path branch sets input from the file
-					chunks = await synthesize(input!, voice);
+					chunks = await synthesize(spoken, voice);
 				} catch (err) {
 					log.warn("speak synthesis failed", err);
 					return { error: `speech synthesis failed: ${String(err)}` };
@@ -75,7 +82,7 @@ export function speakTool(
 					}
 					sent += 1;
 				}
-				return { sent };
+				return { sent, ...(supplemental === null ? {} : { not_spoken: "code blocks and long links were left out of the audio" }) };
 			} finally {
 				stopRecording?.();
 			}

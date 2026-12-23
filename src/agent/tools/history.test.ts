@@ -758,6 +758,16 @@ describe("history dates", () => {
 });
 
 describe("excerpt", () => {
+	test.each([
+		["reunion", "La reunión"],
+		["cafe", "un café"],
+		["Reunión", "la REUNION"],
+		["nino", "el niño"],
+	])("a search for %p centres the snippet on %p", (query, phrase) => {
+		const text = `${"filler ".repeat(100)}${phrase} mañana ${"tail ".repeat(100)}`;
+		expect(excerpt(text, query)).toContain(phrase);
+	});
+
 	test("neither end of a snippet leaves half of a character pair", () => {
 		const text = `${"\u{1F600}".repeat(200)} needle ${"\u{1F600}".repeat(400)}`;
 		for (const padded of [text, ` x${text}`]) {

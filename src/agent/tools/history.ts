@@ -66,12 +66,19 @@ export function restatementOf(query: string): (text: string) => boolean {
 	};
 }
 
+const foldAccents = (text: string): string =>
+	text
+		.replace(/[^\x00-\x7f]/g, (char) => {
+			const base = char.normalize("NFD").replace(/\p{M}/gu, "");
+			return base.length === 1 ? base : char;
+		})
+		.toLowerCase();
+
 export function excerpt(text: string, query: string, budget = 360): string {
 	const flat = text.replace(/\s+/g, " ").trim();
 	if (flat.length <= budget) return flat;
-	const lower = flat.toLowerCase();
-	const terms = query
-		.toLowerCase()
+	const lower = foldAccents(flat);
+	const terms = foldAccents(query)
 		.split(/\s+/)
 		.map((t) => t.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""))
 		.filter((t) => t !== "");

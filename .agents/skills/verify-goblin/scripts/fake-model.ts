@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
@@ -785,4 +785,5 @@ const server = Bun.serve({
 		return new Response(body, { headers });
 	},
 });
-writeFileSync(portFile, String(server.port));
+writeFileSync(`${portFile}.tmp`, String(server.port));
+renameSync(`${portFile}.tmp`, portFile);

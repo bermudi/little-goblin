@@ -733,6 +733,30 @@ describe("history_search tool", () => {
 	});
 });
 
+describe("history dates", () => {
+	test("search and context name the operator's day, as the days list does", async () => {
+		const saved = process.env.TZ;
+		const effective = Intl.DateTimeFormat().resolvedOptions().timeZone;
+		process.env.TZ = "America/Monterrey";
+		try {
+			const store = openStore(tmpDb("goblin-test-"));
+			const c = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+			store.append(c.id, [msg("the plumber is coming")]);
+			store.db.run("UPDATE events SET created_at = ?", ["2026-11-01T03:30:00.000Z"]);
+			const tool = historySearchTool(deps(store));
+			const found = (await exec(tool, { action: "search", query: "plumber" })) as string;
+			expect(found).toContain("· 2026-10-31 · seq 1");
+			const around = (await exec(tool, { action: "context", conversation: c.id, seq: 1 })) as string;
+			expect(around).toContain("#1 · user · 2026-10-31:");
+			const days = (await exec(tool, { action: "days", from: "2026-10-31" })) as string;
+			expect(days).toContain("Saturday 2026-10-31");
+			store.close();
+		} finally {
+			process.env.TZ = saved ?? effective;
+		}
+	});
+});
+
 describe("excerpt", () => {
 	test("neither end of a snippet leaves half of a character pair", () => {
 		const text = `${"\u{1F600}".repeat(200)} needle ${"\u{1F600}".repeat(400)}`;

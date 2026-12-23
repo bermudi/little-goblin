@@ -182,6 +182,13 @@ function closeOpenFence(text: string): string {
 	return open === null ? text : `${text}\n${open}`;
 }
 
+const BLOCK_START = /^ {0,3}(?:#{1,6} |[-*+] |\d{1,9}[.)] |> |\||```|~~~)/;
+
+function afterLabel(text: string): string {
+	const closed = closeOpenFence(text);
+	return BLOCK_START.test(closed) ? `\n\n${closed}` : ` ${closed}`;
+}
+
 function cutReport(reply: string, bot: string): string {
 	if (reply.length <= REPORT_SHOWN) return closeOpenFence(reply);
 	const head = headOf(reply, REPORT_SHOWN);
@@ -225,7 +232,7 @@ function alertText(row: AlertRow, publicUrl: string | undefined): string | null 
 	const name = programName(row);
 	if (problem === "message" && said !== null && name !== "") {
 		const link = chatLink("See the run");
-		return `**${name}:** ${said}${link === null ? "" : `\n\n${link}`}`;
+		return `**${name}:**${afterLabel(said)}${link === null ? "" : `\n\n${link}`}`;
 	}
 	const orphaned = problem === "submit_failed" && row.chat_gone === 1 && row.program_exists === 1;
 	const at = new Date(row.scheduled_for);
@@ -239,7 +246,8 @@ function alertText(row: AlertRow, publicUrl: string | undefined): string | null 
 	else if (wantsReason && detail === null) next.push("Open Programs to read the reason.");
 	else next.push("Open Programs for its run history.");
 	const cause = orphaned ? ": its chat was deleted" : "";
-	return `${programLabel(row)} ${descriptions[problem]}${cause}${prior}${detail === null ? "." : `: ${detail}`}\n\n${next.join(" ")}`;
+	const told = said === null ? (detail === null ? "." : `: ${detail}`) : `:${afterLabel(said)}`;
+	return `${programLabel(row)} ${descriptions[problem]}${cause}${prior}${told}\n\n${next.join(" ")}`;
 }
 
 const originsSchema = z.array(z.string());

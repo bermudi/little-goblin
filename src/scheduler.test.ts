@@ -3029,3 +3029,33 @@ describe("a program whose app chat was deleted", () => {
 		expect(h.deps.programs.get(program.id)?.lastRun).toBeNull();
 	});
 });
+
+describe("a run's message in the notice", () => {
+	function noticeFor(message: string): string {
+		const h = harness();
+		const pinned = h.store.resolve(appAddress("pinned"), "/w");
+		const program = h.deps.programs.create(
+			{ name: "shop check", cron: "* * * * *", charter: "c", address: { target: pinned.id }, runMode: "fresh" },
+			new Date(Date.now() - 5 * 60_000),
+		);
+		fireScheduled(h.deps, program, new Date());
+		const run = h.deps.programs.runs.latest(program.id)!;
+		expect(h.deps.programs.runs.report(run.id, "done", null, new Date(), message)).toBe(true);
+		h.deps.programs.runs.finish(run.id, "turn_completed", new Date());
+		const notices: string[] = [];
+		flushProgramAlerts(h.store.db, (text) => notices.push(text), "https://goblin.example");
+		expect(notices).toHaveLength(1);
+		return notices[0]!;
+	}
+
+	test("a list, table or heading keeps its own block under the name", () => {
+		for (const message of ["- milk $2\n- eggs $3", "1. first\n2. second", "## Prices", "| a | b |\n|---|---|\n| 1 | 2 |", "> quoted"]) {
+			expect(noticeFor(message)).toStartWith(`**shop check:**\n\n${message}\n\n[See the run](`);
+		}
+		expect(noticeFor("-5 degrees tonight")).toStartWith("**shop check:** -5 degrees tonight\n\n[See the run](");
+	});
+
+	test("an unclosed code block does not swallow the link to the run", () => {
+		expect(noticeFor("Log:\n```\nboom")).toStartWith("**shop check:** Log:\n```\nboom\n```\n\n[See the run](");
+	});
+});

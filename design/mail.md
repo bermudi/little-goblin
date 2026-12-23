@@ -53,7 +53,8 @@ waited for a tap, and a draft from yesterday could not be changed.
 Every new draft requires its own operator approval. A correction cannot
 recall mail already sent.
 
-Deleting a chat withdraws its pending mail drafts.
+Deleting a chat withdraws its pending mail drafts and rejects the program and
+bot proposals that wait on it.
 
 Editing or retrying a chat message also withdraws pending mail drafts
 whose approval cards are in the discarded part of the exchange. An edit

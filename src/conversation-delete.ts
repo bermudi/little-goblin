@@ -20,6 +20,7 @@ interface Swept {
 	watches: number;
 	asks: number;
 	mailDrafts: number[];
+	proposals: number;
 	actionRequests: number;
 	runningActionRequests: { id: number; tool: string }[];
 }
@@ -42,6 +43,22 @@ function legacyAnchors(db: Database, id: string): { responsibilityId: string; st
 		)
 		.all(id)
 		.map((r) => ({ responsibilityId: r.responsibility_id, status: r.status }));
+}
+
+function rejectChatProposals(db: Database, id: string, now: Date): number {
+	const has = db.query<{ name: string }, [string]>("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?");
+	let rejected = 0;
+	if (has.get("program_proposals") !== null) {
+		rejected += Number(db.query(
+			"UPDATE program_proposals SET state = 'rejected', decided_at = ? WHERE target = ? AND state = 'pending'",
+		).run(now.toISOString(), id).changes);
+	}
+	if (has.get("bot_proposals") !== null) {
+		rejected += Number(db.query(
+			"UPDATE bot_proposals SET state = 'declined', decided_at = ? WHERE conversation_id = ? AND state = 'pending'",
+		).run(now.toISOString(), id).changes);
+	}
+	return rejected;
 }
 
 export function makeConversationDelete(
@@ -149,6 +166,7 @@ export function makeConversationDelete(
 			const watches = db.query("DELETE FROM watches WHERE conversation_id = ?").run(id).changes;
 			const asks = db.query("DELETE FROM asks WHERE conversation_id = ?").run(id).changes;
 			const mailDrafts = withdrawChatDrafts(db, id, new Date());
+			const proposals = rejectChatProposals(db, id, new Date());
 			const actionTable = db
 				.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'action_requests'")
 				.get();
@@ -175,7 +193,7 @@ export function makeConversationDelete(
 			qDeleteWindows.run(id);
 			qDeleteClaudeSessions.run(id);
 			qDeleteConv.run(id);
-			return { ...counts, watches, asks, mailDrafts, actionRequests, runningActionRequests };
+			return { ...counts, watches, asks, mailDrafts, proposals, actionRequests, runningActionRequests };
 		})();
 		return swept;
 	}
@@ -196,6 +214,9 @@ export function makeConversationDelete(
 		}
 		if (swept.mailDrafts.length > 0) {
 			log.info("mail drafts cancelled with deleted conversation", { conversation: id, outbox: swept.mailDrafts });
+		}
+		if (swept.proposals > 0) {
+			log.info("proposals rejected with deleted conversation", { conversation: id, proposals: swept.proposals });
 		}
 		if (swept.actionRequests > 0) {
 			log.info("action requests swept with conversation", {

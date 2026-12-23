@@ -140,8 +140,7 @@ before mail that already fired, including a record that carries both, so
 the checkpoint also names the fired messages past the cursor (#1229).
 They are stored beside the history id, so an older release still reads
 the cursor and at worst fires those once more. Residual loss is accepted
-for arrivals that outlast the grace, fall outside a full search page, or
-precede a later match already fired without sharing its record.
+for arrivals that outlast the grace or fall outside a full search page.
 The watcher warns when a full page or oversized collapsed record can hide
 matches.
 

@@ -917,7 +917,7 @@ describe("mail watcher at the gws boundary", () => {
 		await w.tick();
 		expect(historyStarts(calls)).toEqual(["100"]);
 		expect(h.programs.get(a.id)!.mailHistoryId).toBe("100");
-		expect(h.programs.get(b.id)!.mailHistoryId).toBe("200");
+		expect(h.programs.get(b.id)!.mailHistoryId).toBe("100 b1");
 		expect(h.submitted).toHaveLength(1);
 		expect(nonEmptyFires(h)).toEqual([
 			{ program: a.id, matches: ["a1"] },
@@ -928,14 +928,14 @@ describe("mail watcher at the gws boundary", () => {
 		await w.tick();
 		expect(historyStarts(calls)).toEqual(["100", "100"]);
 		expect(h.programs.get(a.id)!.mailHistoryId).toBe("105");
-		expect(h.programs.get(b.id)!.mailHistoryId).toBe("200");
+		expect(h.programs.get(b.id)!.mailHistoryId).toBe("100 b1");
 		expect(h.submitted).toHaveLength(2);
 		expect(nonEmptyFires(h)).toEqual([
 			{ program: a.id, matches: ["a1"] },
 			{ program: b.id, matches: ["b1"] },
 			{ program: a.id, matches: ["a1"] },
 		]);
-		expect(countCalls(calls, "messages", "list")).toBe(3);
+		expect(countCalls(calls, "messages", "list")).toBe(4);
 		expect(countCalls(calls, "messages", "get")).toBe(3);
 		await closeSinks(h);
 	});
@@ -963,6 +963,30 @@ describe("mail watcher at the gws boundary", () => {
 		await second.tick();
 		expect(nonEmptyFires(h).map((fire) => fire.matches)).toEqual([["m1"], ["m2"]]);
 		expect(h.programs.get(a.id)!.mailHistoryId).toBe("200");
+		await closeSinks(h);
+	});
+
+	test("a lagging match before a fired one still fires", async () => {
+		const h = harness();
+		const a = mailProgram(h, "A", "from:a");
+		h.programs.setMailHistory(a.id, "100", 0);
+		let indexed = [{ id: "m2" }];
+		gwsBoundary(h, {
+			history: (params) => ({
+				history: [
+					{ id: "105", messagesAdded: [{ message: { id: "m1" } }] },
+					{ id: "106", messagesAdded: [{ message: { id: "m2" } }] },
+				].filter((record) => BigInt(record.id) > BigInt(String(params.startHistoryId))),
+				historyId: "200",
+			}),
+			list: () => ({ messages: indexed }),
+		});
+		const w = start(h);
+		await w.tick();
+		indexed = [{ id: "m2" }, { id: "m1" }];
+		await w.tick();
+		await w.tick();
+		expect(nonEmptyFires(h).map((fire) => fire.matches)).toEqual([["m2"], ["m1"]]);
 		await closeSinks(h);
 	});
 

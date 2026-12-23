@@ -472,10 +472,7 @@ export function makeGwsReader(run: GwsRunner = defaultRunner): GwsMailReader {
 		let prev = startHistoryId;
 		let held = "";
 		for (const [i, rec] of records.entries()) {
-			const givenUp = lastIncluded !== "" && compareHistoryIds(rec.id, lastIncluded) <= 0
-				&& !rec.ids.some((id) => handled.has(id));
-			if (!givenUp && records.length - 1 - i < LAG_GRACE_RECORDS
-				&& !rec.ids.every((id) => seen.has(id) || done.has(id))) {
+			if (records.length - 1 - i < LAG_GRACE_RECORDS && !rec.ids.every((id) => seen.has(id) || done.has(id))) {
 				held = prev;
 				break;
 			}

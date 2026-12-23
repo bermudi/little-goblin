@@ -316,3 +316,9 @@ describe("message actions on touch", () => {
 		expect(touch).toMatch(/(?:^|\n)\s*\.msg \.msg-actions \{\s*opacity:\s*1/);
 	});
 });
+
+describe("fixed bot settings", () => {
+	test("a field's name reads differently from its value", () => {
+		expect(css).toMatch(/\n\.bot-settings-fields dt \{\s*color:\s*var\(--app-fg-muted\)/);
+	});
+});

@@ -9368,6 +9368,10 @@ button.link:hover {
 	margin: 0;
 	overflow-wrap: anywhere;
 }
+.bot-settings-fields dt {
+	color: var(--app-fg-muted);
+	font-size: 12px;
+}
 .bot-settings [data-slot="tabs-list"] {
 	margin-top: 0;
 }
@@ -9422,6 +9426,9 @@ a.addbtn {
 	.bot-settings-fields {
 		grid-template-columns: minmax(0, 1fr);
 		gap: 0.4rem;
+	}
+	.bot-settings-fields dd {
+		margin-bottom: 0.5rem;
 	}
 }
 .goblin-avatar img {

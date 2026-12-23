@@ -141,8 +141,8 @@ the checkpoint also names the fired messages past the cursor (#1229).
 They are stored beside the history id, so an older release still reads
 the cursor and at worst fires those once more. Residual loss is accepted
 for arrivals that outlast the grace or fall outside a full search page.
-The watcher warns when a full page or oversized collapsed record can hide
-matches.
+A history record with more matches than one tick fires is taken in
+several ticks. The watcher warns when a full page can hide matches.
 
 Each tick reads the history once for every program with a filter,
 starting at the oldest stored cursor; each program then takes only the

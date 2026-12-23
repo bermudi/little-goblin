@@ -301,7 +301,7 @@ describe("gws mail reader", () => {
 		expect(second.historyId).toBe("200");
 	});
 
-	test("a single record over the cap fires cap-many, skips the rest, and warns", async () => {
+	test("a single record over the cap fires cap-many and keeps the rest ahead of the cursor", async () => {
 		const ids = Array.from({ length: 12 }, (_, i) => `m${i + 1}`);
 		const { run } = fakeGws({
 			history: () => ({
@@ -310,27 +310,13 @@ describe("gws mail reader", () => {
 			}),
 			list: () => ({ messages: [...ids].reverse().map((id) => ({ id })) }),
 		});
-		const captured: string[] = [];
-		setLogFile("gws-poll-collapse-test.log");
-		setLogWriter((_path, line) => {
-			captured.push(line);
-		});
-		let out: { hits: MailHit[]; historyId: string };
-		try {
-			out = await poll(run, "from:bank", "100");
-		} finally {
-			setLogFile(null);
-			setLogWriter(null);
-		}
-		expect(out.hits.map((h) => h.id)).toEqual(ids.slice(0, 10));
-		expect(out.historyId).toBe("150");
-		const warns = captured
-			.map((l) => JSON.parse(l) as Record<string, unknown>)
-			.filter(
-				(l) => l.msg === "Gmail collapsed a burst into one history record — 2 matches skipped",
-			);
-		expect(warns).toHaveLength(1);
-		expect(warns[0]).toMatchObject({ level: "warn", filter: "from:bank", matched: 12, firing: 10 });
+		const first = await poll(run, "from:bank", "100");
+		expect(first.hits.map((h) => h.id)).toEqual(ids.slice(0, 10));
+		expect(first).toMatchObject({ historyId: "100", fired: ids.slice(0, 10) });
+		const second = await poll(run, "from:bank", mailCheckpoint(first.historyId, first.fired));
+		expect(second.hits.map((h) => h.id)).toEqual(ids.slice(10));
+		expect(second.historyId).toBe("200");
+		expect(second.fired).toBeUndefined();
 	});
 
 	test("a full filter list page warns — older matches may be invisible to the intersection", async () => {

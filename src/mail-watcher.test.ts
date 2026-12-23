@@ -990,6 +990,27 @@ describe("mail watcher at the gws boundary", () => {
 		await closeSinks(h);
 	});
 
+	test("a burst collapsed into one history record fires every match once, ten at a time", async () => {
+		const h = harness();
+		const a = mailProgram(h, "A", "from:a");
+		h.programs.setMailHistory(a.id, "100", 0);
+		const ids = Array.from({ length: 23 }, (_, i) => `m${i + 1}`);
+		gwsBoundary(h, {
+			history: (params) => ({
+				history: BigInt(String(params.startHistoryId)) < 105n
+					? [{ id: "105", messagesAdded: ids.map((id) => ({ message: { id } })) }]
+					: [],
+				historyId: "200",
+			}),
+			list: () => ({ messages: ids.toReversed().map((id) => ({ id })) }),
+		});
+		const w = start(h);
+		for (let i = 0; i < 4; i++) await w.tick();
+		expect(nonEmptyFires(h).map((fire) => fire.matches)).toEqual([ids.slice(0, 10), ids.slice(10, 20), ids.slice(20)]);
+		expect(h.programs.get(a.id)!.mailHistoryId).toBe("200");
+		await closeSinks(h);
+	});
+
 	test("an expired or edited filter drops a checkpoint that names fired mail", async () => {
 		const h = harness();
 		const a = mailProgram(h, "A", "from:a");

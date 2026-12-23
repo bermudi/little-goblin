@@ -405,10 +405,6 @@ export function makeGwsReader(run: GwsRunner = defaultRunner): GwsMailReader {
 		matched.reverse();
 		// Within a record, keep the oldest-first order the list established.
 		const order = new Map(matched.map((id, i) => [id, i] as const));
-		// Batch WHOLE records: taking a record takes all of its matches,
-		// and the batch stops before the record that would push it past
-		// the cap — that record re-arrives on the next poll from the
-		// record-boundary checkpoint below.
 		const batch: string[] = [];
 		const lastRecord = new Map(records.flatMap((rec) => rec.ids.map((id) => [id, rec.id] as const)));
 		let lastIncluded = "";
@@ -425,16 +421,11 @@ export function makeGwsReader(run: GwsRunner = defaultRunner): GwsMailReader {
 			}
 			if (batch.length + recMatched.length > POLL_BATCH_CAP) {
 				if (batch.length === 0) {
-					// A single record's burst alone exceeds the cap — a record
-					// is the smallest checkpoint unit, so the overflow can only
-					// be skipped, never deferred. Fire the first cap-many,
-					// advance past the record, and say exactly what was lost.
 					batch.push(...recMatched.slice(0, POLL_BATCH_CAP));
-					log.warn(
-						`Gmail collapsed a burst into one history record — ${recMatched.length - POLL_BATCH_CAP} matches skipped`,
-						{ filter, matched: recMatched.length, firing: POLL_BATCH_CAP },
-					);
-					lastIncluded = rec.id;
+					lastIncluded = records[records.indexOf(rec) - 1]?.id ?? startHistoryId;
+					log.info("Gmail collapsed a burst into one history record — the rest fire next poll", {
+						filter, matched: recMatched.length, firing: POLL_BATCH_CAP,
+					});
 				}
 				truncated = true;
 				break;

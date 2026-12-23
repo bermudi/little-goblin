@@ -691,6 +691,33 @@ describe("history_search tool", () => {
 		store.close();
 	});
 
+	test("tool result pages never split a character pair and lose nothing", async () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const c = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+		const payload = `${"a".repeat(7999)}\u{1F600}${"b".repeat(100)}`;
+		store.append(c.id, [
+			{
+				id: "a1",
+				role: "assistant",
+				parts: [
+					{ type: "tool-bash", toolCallId: "call-1", state: "output-available", input: {}, output: payload },
+				],
+			} as unknown as Message,
+		]);
+		const tool = historySearchTool(deps(store, false, c.id));
+		const read = async (offset: number) =>
+			(await exec(tool, { action: "context", conversation: c.id, seq: 1, toolCallId: "call-1", offset })) as string;
+		const first = await read(0);
+		expect(first.isWellFormed()).toBe(true);
+		expect(first).toContain("continue with offset 7999]");
+		for (const offset of [7999, 8000]) {
+			const next = await read(offset);
+			expect(next.isWellFormed()).toBe(true);
+			expect(next).toContain(`\u{1F600}${"b".repeat(100)}`);
+		}
+		store.close();
+	});
+
 	test("a toolCallId that has no tool result at seq N errors plainly", async () => {
 		const store = openStore(tmpDb("goblin-test-"));
 		const c = store.resolve({ kind: "dm", chatId: 1 }, "/w");
@@ -707,6 +734,15 @@ describe("history_search tool", () => {
 });
 
 describe("excerpt", () => {
+	test("neither end of a snippet leaves half of a character pair", () => {
+		const text = `${"\u{1F600}".repeat(200)} needle ${"\u{1F600}".repeat(400)}`;
+		for (const padded of [text, ` x${text}`]) {
+			expect(excerpt(padded, "needle").isWellFormed()).toBe(true);
+			expect(excerpt(padded, "").isWellFormed()).toBe(true);
+			expect(excerpt(padded, "needle", 359).isWellFormed()).toBe(true);
+		}
+	});
+
 	test("short text passes through verbatim", () => {
 		expect(excerpt("hello world", "world")).toBe("hello world");
 	});

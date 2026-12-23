@@ -3,6 +3,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { durableWriteFile } from "../../durable.ts";
 import { log } from "../../log.ts";
+import { wholeBoundary } from "../../text-head.ts";
 
 export interface TruncateTailResult {
 	content: string;
@@ -17,11 +18,11 @@ export function windowText(
 ): { window: string; truncated: boolean } {
 	if (text.length <= budget) return { window: text, truncated: false };
 	const headBudget = Math.round(budget * headShare);
-	let head = text.slice(0, headBudget);
+	let head = text.slice(0, wholeBoundary(text, headBudget));
 	const headCut = head.lastIndexOf("\n");
 	if (headCut > (headBudget * 2) / 3) head = text.slice(0, headCut);
 	const tailBudget = budget - head.length;
-	let tail = text.slice(text.length - tailBudget);
+	let tail = text.slice(wholeBoundary(text, text.length - tailBudget));
 	const tailCut = tail.indexOf("\n");
 	if (tailCut !== -1 && tailCut < tail.length - 1) tail = tail.slice(tailCut + 1);
 	return { window: `${head}\n\n[…]\n\n${tail}`, truncated: true };

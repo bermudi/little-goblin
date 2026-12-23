@@ -13,6 +13,7 @@ import {
 } from "../../notes.ts";
 import { LITTLE_GOBLIN_NOTE_OWNER, noteAccess } from "../../note-owner.ts";
 import type { SourceStore } from "../../sources.ts";
+import { wholeBoundary } from "../../text-head.ts";
 
 export interface NoteToolDeps {
 	notes: NoteStore;
@@ -29,14 +30,6 @@ const listSchema = z.object({
 });
 const READ_CHARS = 64_000;
 const LIST_LIMIT = 200;
-
-function diffPageBoundary(text: string, offset: number): number {
-	if (offset >= text.length) return text.length;
-	const previous = text.charCodeAt(offset - 1);
-	const next = text.charCodeAt(offset);
-	const splitPair = previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff;
-	return splitPair ? offset - 1 : offset;
-}
 
 const readSchema = z.object({
 	action: z.literal("read"),
@@ -326,13 +319,14 @@ export const noteTool = (deps: NoteToolDeps) =>
 								error: `offset ${offset} is beyond end of note (${note.body.length} chars)`,
 							};
 						}
-						const window = note.body.slice(offset, offset + READ_CHARS);
+						const start = wholeBoundary(note.body, offset);
+						const end = wholeBoundary(note.body, offset + READ_CHARS);
+						const window = note.body.slice(start, end);
 						noteRead(note);
-						const end = offset + window.length;
 						const footer =
-							`\n[Showing chars ${offset}–${end} of ${note.body.length}.` +
+							`\n[Showing chars ${start}–${end} of ${note.body.length}.` +
 							(end < note.body.length ? ` Read again with offset=${end} to continue.` : "") +
-							` For replace_range, a character at position p in this window has start ${offset} + p.]`;
+							` For replace_range, a character at position p in this window has start ${start} + p.]`;
 						return {
 							note: noteView(note, deps, chatBot),
 							content: noteFence({ ...note, body: window }) + footer,
@@ -402,14 +396,14 @@ export const noteTool = (deps: NoteToolDeps) =>
 						if (offset > length) return { error: `offset exceeds diff length (${length} chars)` };
 						const end = offset + READ_CHARS / 2;
 						const { before, after } = edit.body;
-						const beforeOffset = diffPageBoundary(before, offset);
-						const afterOffset = diffPageBoundary(after, offset);
+						const beforeOffset = wholeBoundary(before, offset);
+						const afterOffset = wholeBoundary(after, offset);
 						return {
 							...edit,
 							body: {
 								offset: edit.body.offset,
-								before: before.slice(beforeOffset, diffPageBoundary(before, end)),
-								after: after.slice(afterOffset, diffPageBoundary(after, end)),
+								before: before.slice(beforeOffset, wholeBoundary(before, end)),
+								after: after.slice(afterOffset, wholeBoundary(after, end)),
 							},
 							pageOffset: offset,
 							beforeOffset,

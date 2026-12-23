@@ -525,6 +525,29 @@ describe("retention source speaker", () => {
 });
 
 describe("retention documents", () => {
+	test("the bounded context never cuts a character pair in half", () => {
+		for (const priorContext of [`${"a".repeat(499)}\u{1F600} tail`, `head \u{1F600}${"a".repeat(499)}`]) {
+			const doc = buildRetentionDocument({
+				conversationId: "dm:1",
+				anchorSeq: 1,
+				userTexts: ["remember this"],
+				userIds: ["u1"],
+				assistant: asst("a1", "noted"),
+				priorContext,
+				timestamp: "2026-12-15T10:00:00Z",
+			});
+			expect(doc?.content.isWellFormed()).toBe(true);
+		}
+		const source = retentionSourceFrom(
+			[
+				{ seq: 1, message: asst("a0", `\u{1F600}${"a".repeat(499)}`) },
+				{ seq: 2, message: user("u1", "next") },
+			],
+			{ eligibleSeqs: new Set([1, 2]), summarySeq: null, summaryEligible: false },
+		);
+		expect(source.priorContext.isWellFormed()).toBe(true);
+	});
+
 	test("screening precedes query and context slicing", () => {
 		const material = "SYNTHETIC_PRIVATE_MATERIAL".repeat(200);
 		const key = `-----BEGIN PRIVATE KEY-----\n${material}\n-----END PRIVATE KEY-----`;

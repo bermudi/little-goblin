@@ -5,6 +5,7 @@ import type { ConversationReads } from "../../conversation-read.ts";
 import { log } from "../../log.ts";
 import { formatArrival } from "../../message-context.ts";
 import { renderEventText } from "../compaction.ts";
+import { headOf, wholeBoundary } from "../../text-head.ts";
 import { windowText } from "./truncate.ts";
 import { fenceUntrusted } from "./web.ts";
 
@@ -82,9 +83,9 @@ export function excerpt(text: string, query: string, budget = 360): string {
 		at = i;
 		anchor = t.length;
 	}
-	if (at === -1) return `${flat.slice(0, budget).trimEnd()}…`;
-	const start = Math.max(0, at - Math.floor(budget / 3));
-	const end = Math.min(flat.length, start + budget);
+	if (at === -1) return `${headOf(flat, budget).trimEnd()}…`;
+	const start = wholeBoundary(flat, Math.max(0, at - Math.floor(budget / 3)));
+	const end = wholeBoundary(flat, start + budget);
 	return `${start > 0 ? "…" : ""}${flat.slice(start, end).trim()}${end < flat.length ? "…" : ""}`;
 }
 
@@ -396,8 +397,9 @@ export const historySearchTool = (deps: HistorySearchDeps) =>
 						const trusted = deps.historyTrusted?.(conv.id, input.seq) === true;
 						options?.noteRead?.({ trust: trusted ? "trusted" : "untrusted", origins: trusted ? [] : ["history"] });
 						const payload = typeof output === "string" ? output : JSON.stringify(output);
-						const off = input.offset ?? 0;
-						const page = payload.slice(off, off + 8000);
+						const off = wholeBoundary(payload, input.offset ?? 0);
+						const end = wholeBoundary(payload, off + 8000);
+						const page = payload.slice(off, end);
 						log.info("history tool result", {
 							conversation: input.conversation,
 							seq: input.seq,
@@ -405,10 +407,10 @@ export const historySearchTool = (deps: HistorySearchDeps) =>
 							offset: off,
 							chars: page.length,
 						});
-						const header = `tool result — ${conv.id} seq ${input.seq} call ${input.toolCallId} (chars ${off}–${off + page.length} of ${payload.length})`;
+						const header = `tool result — ${conv.id} seq ${input.seq} call ${input.toolCallId} (chars ${off}–${end} of ${payload.length})`;
 						const footer =
-							off + 8000 < payload.length
-								? `\n\n[truncated — continue with offset ${off + 8000}]`
+							end < payload.length
+								? `\n\n[truncated — continue with offset ${end}]`
 								: "";
 						return fenceUntrusted(
 							"history",

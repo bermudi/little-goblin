@@ -12,6 +12,7 @@ import type { NoteEdit, NoteEditMessage, NoteEditMeta, NoteEditPage } from './no
 import { LITTLE_GOBLIN_NOTE_OWNER, noteAccess } from './note-owner.ts';
 import type { NoteBatchAction, NoteOwner, NoteSelection } from './note-owner.ts';
 import { errorMessage } from "./narrow.ts";
+import { headOf } from "./text-head.ts";
 
 export type NoteSource = "app" | "agent" | "rewrite" | "append" | "restore";
 
@@ -778,7 +779,7 @@ export function openNotes(
 				pinnedAt: r.pinned_at,
 				archivedAt: r.archived_at,
 				updatedAt: r.updated_at,
-				preview: flatLine(r.body_md).slice(0, 200),
+				preview: headOf(flatLine(r.body_md), 200),
 			}));
 		},
 		write,

@@ -58,6 +58,27 @@ describe("note tool input schema", () => {
 });
 
 describe("note tool actions", () => {
+	test("long note pages never carry half of a character pair", async () => {
+		const { tool, deps } = setup();
+		const body = `${"a".repeat(63_999)}\u{1F600}${"b".repeat(10)}`;
+		const note = deps.notes.create({ title: "Long", body }, "app");
+		const first = (await exec(tool, { action: "read", id: note.id })) as { content: string };
+		expect(first.content.isWellFormed()).toBe(true);
+		expect(first.content).toContain("offset=63999 to continue");
+		for (const offset of [63_999, 64_000]) {
+			const next = (await exec(tool, { action: "read", id: note.id, offset })) as { content: string };
+			expect(next.content.isWellFormed()).toBe(true);
+			expect(next.content).toContain(`\u{1F600}${"b".repeat(10)}`);
+		}
+	});
+
+	test("a note preview never ends in half of a character pair", async () => {
+		const { tool, deps } = setup();
+		deps.notes.create({ title: "Emoji", body: `${"a".repeat(199)}\u{1F600} more` }, "app");
+		const out = (await exec(tool, { action: "list" })) as { notes: { preview: string }[] };
+		expect(out.notes[0]?.preview.isWellFormed()).toBe(true);
+	});
+
 	test("archive puts a note away with its text, and restore brings it back", async () => {
 		const { tool, deps } = setup();
 		const { id } = deps.notes.create({ title: "Shopping", body: "- milk" });

@@ -62,6 +62,19 @@ describe("app attachments", () => {
 		}
 	});
 
+	test("an empty file is refused as empty, not as missing", async () => {
+		const { http, call } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const form = new FormData();
+			form.append("file", new Blob([], { type: "text/plain" }), "notes.txt");
+			const res = await call("/api/app/attachments", { method: "POST", body: form });
+			expect(res.status).toBe(400);
+			expect(await res.json()).toEqual({ error: "the file is empty" });
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("GET attachments/<name> serves stored bytes, confined to the dir", async () => {
 		const { http, call } = setup({ token: APP_TOKEN_NAME });
 		try {

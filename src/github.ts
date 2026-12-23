@@ -36,7 +36,8 @@ export function makeGitHub(run: GitHubRunner = defaultRunner) {
 			const target = `${repository}#${number}`;
 			const result = await run(["pr", "view", String(number), "--repo", repository, "--json", "state,headRefOid,statusCheckRollup"]);
 			if (result.code !== 0) {
-				throw new BoundaryError("gh", "transient", `gh pr view failed (${result.code}): ${result.stderr.trim().slice(0, 200)}`);
+				const gone = /Could not resolve to a (PullRequest|Repository)\b/.test(result.stderr);
+				throw new BoundaryError("gh", gone ? "missing" : "transient", `gh pr view failed (${result.code}): ${result.stderr.trim().slice(0, 200)}`);
 			}
 			let raw: unknown;
 			try {

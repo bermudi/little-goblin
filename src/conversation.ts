@@ -408,7 +408,7 @@ export function openStore(dbPath: string): ConversationStore {
 			title: row.title === null ? null : flatLine(row.title) || null,
 			createdAt: row.created_at,
 			updatedAt: last?.created_at ?? row.created_at,
-			preview: message === null ? "" : previewText(message, messageText(message)),
+			preview: message === null ? "" : previewText(message),
 			archivedAt: row.archived_at,
 			pinnedAt: row.pinned_at,
 			projectId: row.project_id,
@@ -706,7 +706,7 @@ export function openStore(dbPath: string): ConversationStore {
 					entry = {
 						eventId: lastId,
 						createdAt: last?.created_at ?? r.created_at,
-						preview: message === null ? "" : previewText(message, messageText(message)),
+						preview: message === null ? "" : previewText(message),
 					};
 					lastAppEventCache.set(r.id, entry);
 				}

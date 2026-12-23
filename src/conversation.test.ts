@@ -1905,6 +1905,33 @@ describe("app channel store", () => {
 		store.close();
 	});
 
+	test("voice notes, files and cards preview as words, not paths, markers or a blank", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const c = store.resolve(appAddress("chat-01"), "/w");
+		let n = 0;
+		const preview = (role: Message["role"], parts: Message["parts"]) => {
+			store.append(c.id, [{ id: `p${n++}`, role, parts }]);
+			return store.listAppConversations()[0]!.preview;
+		};
+		const file = (data: Record<string, unknown>): Message["parts"][number] => ({ type: "data-attachment", data });
+		const voice = file({ path: "/home/op/att/v.ogg", filename: "v.ogg", transcript: 'buy "oat" milk' });
+
+		expect(preview("user", [voice])).toBe('buy "oat" milk');
+		expect(preview("user", [{ type: "text", text: "and this" }, voice])).toBe('and this buy "oat" milk');
+		expect(preview("user", [file({ path: "/home/op/att/1-cat.jpg", filename: "cat.jpg" })])).toBe("[cat.jpg]");
+		expect(preview("user", [file({ path: "/home/op/att/1-cat.jpg" })])).toBe("[1-cat.jpg]");
+		expect(preview("user", [{ type: "data-note", data: { id: "n1", title: "Groceries", rev: 1 } }])).toBe("[Groceries]");
+		expect(preview("system", [{ type: "data-approval", data: { kind: "mail", id: 4 } }])).toBe("Approval request: email");
+		const card = { from: "Little goblin", to: "Chef", request: "Plan **dinner**" };
+		expect(preview("system", [{ type: "data-handover", data: { ...card, direction: "sent" } }])).toBe("Handover to Chef: Plan dinner");
+		expect(preview("user", [
+			{ type: "data-handover", data: { ...card, direction: "received", chains: ["a"] } },
+			{ type: "text", text: "<bot_handover>\nFrom: Little goblin\n</bot_handover>\nThis is a request from another bot" },
+		])).toBe("Handover from Little goblin: Plan dinner");
+		expect(preview("system", [{ type: "data-handover-stop", data: { askId: 1, question: "What next?" } }])).toBe("What next?");
+		store.close();
+	});
+
 	test("archive: setMeta toggles the stamp, the list carries it, any event resurrects", () => {
 		const store = openStore(tmpDb("goblin-test-"));
 		const c = store.resolve(appAddress("chat-01"), "/w");

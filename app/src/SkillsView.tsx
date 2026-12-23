@@ -293,7 +293,7 @@ function SkillTable({
 						<span className="dt-cell skill-what" data-label="What it does">
 							<Description skill={s} />
 						</span>
-						<span className="dt-cell dt-hide-m">
+						<span className="dt-cell dt-hide-m" data-label="Files">
 							{s.truncated ? `${s.files.length}+` : s.files.length}
 						</span>
 						<span className="dt-cell" data-label="Usage">

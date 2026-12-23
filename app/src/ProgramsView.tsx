@@ -296,7 +296,7 @@ function ProgramTable({
 						<span className="dt-cell" data-label="Schedule">
 							{scheduleLabel(p, timeZone)}
 						</span>
-						<span className="dt-cell dt-hide-m">{lateness(p)}</span>
+						<span className="dt-cell dt-hide-m" data-label="Max lateness">{lateness(p)}</span>
 						<span className="dt-cell" data-label="Last trigger">
 							{p.lastRun === null ? "never" : ts(p.lastRun, timeZone)}
 						</span>

@@ -323,7 +323,7 @@ export function DelegationsView({
 									{d.name}
 									<small>{summary(d.task)}</small>
 								</span>
-								<span className="dt-cell dt-hide-m">{d.harness}</span>
+								<span className="dt-cell dt-hide-m" data-label="Harness">{d.harness}</span>
 								<span className="dt-cell dt-status">
 									<Pill status={d.status} />
 								</span>

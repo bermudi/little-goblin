@@ -31,7 +31,7 @@ export const cacheContractSources = {
 	},
 	openai: {
 		url: "https://developers.openai.com/api/docs/guides/prompt-caching",
-		fragments: ["minimum cache lifetime", "though OpenAI may retain it longer"],
+		fragments: ["minimum cache lifetime", "OpenAI may retain entries longer than the requested minimum"],
 	},
 	logfare: {
 		url: "https://logfare.ai/docs",

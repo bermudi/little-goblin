@@ -190,6 +190,12 @@ describe("agent tool", () => {
 		}
 	});
 
+	test("a long task is not cut through an emoji in the child list", async () => {
+		const engine = stubEngine({ list: () => [child("done", { task: `${"x".repeat(199)}🎉 and the rest` })] });
+		const result = await executeUnknown(agentTool(deps(engine)), { action: "list" });
+		expect(result).toMatchObject({ children: [{ task: `${"x".repeat(199)}…` }] });
+	});
+
 	test("spawn with an unknown type names the known ones", async () => {
 		const result = await agentTool(deps(stubEngine())).execute(
 			{ action: "spawn", type: "nope", task: "x" },

@@ -10,6 +10,7 @@ import type { AgentChild, AgentChildren, Settlement } from "../../agent-children
 import { COMPUTER_AGENT_TYPE, type AgentType } from "../../agent-types.ts";
 import type { Conversation } from "../../conversation-read.ts";
 import { defineTool, type Tool, type Tools } from "../../tool.ts";
+import { headOf } from "../../text-head.ts";
 
 // What a child never gets, whatever its type file says or the parent
 // has: the spawners (agent, delegate — depth is 1), the
@@ -159,7 +160,7 @@ function childSummary(child: AgentChild): Record<string, unknown> {
 		id: child.conversationId,
 		type: child.type,
 		status: child.status,
-		task: child.task.length > 200 ? `${child.task.slice(0, 200)}…` : child.task,
+		task: child.task.length > 200 ? `${headOf(child.task, 200)}…` : child.task,
 		...(child.desktop !== null ? { desktop: child.desktop } : {}),
 	};
 }

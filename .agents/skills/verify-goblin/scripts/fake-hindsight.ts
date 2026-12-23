@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
-import { writeFileSync } from "node:fs";
 import { z } from "zod";
+import { durableWriteFile } from "../../../../src/durable.ts";
 
 interface StoredDoc {
 	id: string;
@@ -104,5 +104,5 @@ if (import.meta.main) {
 	const bank = z.string().min(1).parse(process.argv[3] ?? "verify");
 	const fake = makeFakeHindsight(bank);
 	const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => fake.fetch(req) });
-	writeFileSync(portFile, String(server.port));
+	durableWriteFile(portFile, String(server.port));
 }

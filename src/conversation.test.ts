@@ -1632,6 +1632,54 @@ describe("chat search", () => {
 		store.close();
 	});
 
+	const voice = (id: string, transcript: string): Message => ({
+		id,
+		role: "user",
+		parts: [{ type: "data-attachment", data: { path: "/home/op/att/v.ogg", transcript } }],
+	});
+
+	test("a voice note is found by what was said, and the hit reads as those words", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const c = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+		store.append(c.id, [voice("v1", "remind me about the marmalade jars")]);
+		expect(store.searchHistory("marmalade", 10).map((h) => h.text)).toEqual(["remind me about the marmalade jars"]);
+		expect(store.searchHistory("ogg", 10)).toEqual([]);
+		store.db.run("DELETE FROM events WHERE conversation_id = ?", [c.id]);
+		expect(store.searchHistory("marmalade", 10)).toEqual([]);
+		store.close();
+	});
+
+	test("an index built before voice notes were searchable is rebuilt at open", () => {
+		const path = tmpDb("goblin-test-");
+		const first = openStore(path);
+		const c = first.resolve({ kind: "dm", chatId: 1 }, "/w");
+		first.append(c.id, [msg("typed checkword"), voice("v1", "spoken marmalade")]);
+		first.close();
+		const raw = new Database(path);
+		const typedOnly = (row: string) =>
+			`(SELECT coalesce(group_concat(json_extract(value,'$.text'),' '), '') FROM json_each(json_extract(${row}.data,'$.message.parts')) WHERE json_extract(value,'$.type')='text')`;
+		raw.run("DROP TRIGGER events_fts_ai");
+		raw.run("DROP TRIGGER events_fts_ad");
+		raw.run("DROP TRIGGER events_fts_au");
+		raw.run("DROP TABLE events_fts");
+		raw.run("CREATE VIRTUAL TABLE events_fts USING fts5(text, content='', content_rowid='id', tokenize='porter')");
+		raw.run(`CREATE TRIGGER events_fts_ad AFTER DELETE ON events WHEN OLD.role IN ('user','assistant')
+			BEGIN INSERT INTO events_fts(events_fts, rowid, text) VALUES('delete', old.id, ${typedOnly("old")}); END`);
+		raw.run(`INSERT INTO events_fts(rowid, text) SELECT id, ${typedOnly("events")} FROM events`);
+		raw.close();
+
+		const second = openStore(path);
+		expect(second.searchHistory("marmalade", 10)).toHaveLength(1);
+		expect(second.searchHistory("checkword", 10)).toHaveLength(1);
+		second.close();
+		const third = openStore(path);
+		expect(third.searchHistory("marmalade", 10)).toHaveLength(1);
+		third.db.run("DELETE FROM events WHERE conversation_id = ?", [c.id]);
+		expect(third.searchHistory("marmalade", 10)).toEqual([]);
+		expect(third.searchHistory("checkword", 10)).toEqual([]);
+		third.close();
+	});
+
 	test("memory exclusion hides retroactively", () => {
 		const store = openStore(tmpDb("goblin-test-"));
 		const c = store.resolve({ kind: "dm", chatId: 1 }, "/w");

@@ -25,16 +25,61 @@ export function ensureSourcesTrackedColumn(db: Database): void {
 	})();
 }
 
-// Concatenated text parts of one row, written against a row qualifier so
-// triggers and backfill share it. A corrupt row indexes empty — never fails
-// its INSERT.
+// Concatenated text parts and voice transcripts of one row, written against
+// a row qualifier so triggers and backfill share it. A corrupt row indexes
+// empty — never fails its INSERT.
 function ftsTextOf(qual: string): string {
 	return (
 		`(CASE WHEN json_valid(${qual}.data) THEN ` +
-		`(SELECT coalesce(group_concat(json_extract(value,'$.text'),' '), '') ` +
-		`FROM json_each(json_extract(${qual}.data,'$.message.parts')) ` +
-		`WHERE json_extract(value,'$.type')='text') ELSE '' END)`
+		`(SELECT coalesce(group_concat(CASE json_extract(value,'$.type') ` +
+		`WHEN 'text' THEN json_extract(value,'$.text') ` +
+		`WHEN 'data-attachment' THEN json_extract(value,'$.data.transcript') END,' '), '') ` +
+		`FROM json_each(json_extract(${qual}.data,'$.message.parts'))) ELSE '' END)`
 	);
+}
+
+const FTS_TRIGGERS = [
+	["events_fts_ai", "new"],
+	["events_fts_ad", "old"],
+	["events_fts_au", "new"],
+] as const;
+
+function dropStaleEventIndex(db: Database): void {
+	const trigger = db.query<{ sql: string }, [string]>("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?");
+	const stale = FTS_TRIGGERS.some(([name, row]) => {
+		const sql = trigger.get(name)?.sql;
+		return sql !== undefined && !sql.includes(ftsTextOf(row));
+	});
+	if (!stale) return;
+	for (const [name] of FTS_TRIGGERS) db.run(`DROP TRIGGER IF EXISTS ${name}`);
+	db.run("DROP TABLE IF EXISTS events_fts");
+	log.info("history search index outdated — rebuilding");
+}
+
+function ensureEventIndex(db: Database): void {
+	dropStaleEventIndex(db);
+	const ftsFresh =
+		db
+			.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'events_fts'")
+			.get()?.n === 0;
+	db.run(
+		"CREATE VIRTUAL TABLE IF NOT EXISTS events_fts USING fts5(text, content='', content_rowid='id', tokenize='porter')",
+	);
+	db.run(`CREATE TRIGGER IF NOT EXISTS events_fts_ai AFTER INSERT ON events
+			WHEN NEW.role IN ('user','assistant')
+			BEGIN INSERT INTO events_fts(rowid, text) VALUES (new.id, ${ftsTextOf("new")}); END`);
+	db.run(`CREATE TRIGGER IF NOT EXISTS events_fts_ad AFTER DELETE ON events
+			WHEN OLD.role IN ('user','assistant')
+			BEGIN INSERT INTO events_fts(events_fts, rowid, text) VALUES('delete', old.id, ${ftsTextOf("old")}); END`);
+	db.run(`CREATE TRIGGER IF NOT EXISTS events_fts_au AFTER UPDATE ON events
+			WHEN NEW.role IN ('user','assistant')
+			BEGIN INSERT INTO events_fts(events_fts, rowid, text) VALUES('delete', old.id, ${ftsTextOf("old")});
+			INSERT INTO events_fts(rowid, text) VALUES (new.id, ${ftsTextOf("new")}); END`);
+	// Backfill once for upgrading DBs, from the trigger's projection.
+	if (ftsFresh) {
+		db.run(`INSERT INTO events_fts(rowid, text)
+				SELECT id, ${ftsTextOf("events")} FROM events WHERE role IN ('user','assistant')`);
+	}
 }
 
 export function ensureConversationSchema(db: Database): void {
@@ -205,28 +250,7 @@ export function ensureConversationSchema(db: Database): void {
 	// envelopes, so there is no plain-text column to point at. Created
 	// before the envelope migration below so the update trigger re-indexes
 	// migrated rows.
-	const ftsFresh =
-		db
-			.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'events_fts'")
-			.get()?.n === 0;
-	db.run(
-		"CREATE VIRTUAL TABLE IF NOT EXISTS events_fts USING fts5(text, content='', content_rowid='id', tokenize='porter')",
-	);
-	db.run(`CREATE TRIGGER IF NOT EXISTS events_fts_ai AFTER INSERT ON events
-			WHEN NEW.role IN ('user','assistant')
-			BEGIN INSERT INTO events_fts(rowid, text) VALUES (new.id, ${ftsTextOf("new")}); END`);
-	db.run(`CREATE TRIGGER IF NOT EXISTS events_fts_ad AFTER DELETE ON events
-			WHEN OLD.role IN ('user','assistant')
-			BEGIN INSERT INTO events_fts(events_fts, rowid, text) VALUES('delete', old.id, ${ftsTextOf("old")}); END`);
-	db.run(`CREATE TRIGGER IF NOT EXISTS events_fts_au AFTER UPDATE ON events
-			WHEN NEW.role IN ('user','assistant')
-			BEGIN INSERT INTO events_fts(events_fts, rowid, text) VALUES('delete', old.id, ${ftsTextOf("old")});
-			INSERT INTO events_fts(rowid, text) VALUES (new.id, ${ftsTextOf("new")}); END`);
-	// Backfill once for upgrading DBs, from the trigger's projection.
-	if (ftsFresh) {
-		db.run(`INSERT INTO events_fts(rowid, text)
-				SELECT id, ${ftsTextOf("events")} FROM events WHERE role IN ('user','assistant')`);
-	}
+	db.transaction(() => ensureEventIndex(db))();
 
 	// Compaction pointers, append-only; the newest row per conversation
 	// is the active boundary. summary_eligible DEFAULT 0 fails legacy

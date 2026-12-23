@@ -51,7 +51,7 @@ function handoverWords(message: Message): string | null {
 	return parsed.success ? parsed.data.question : null;
 }
 
-function spokenWords(message: Message): string {
+export function spokenWords(message: Message): string {
 	const typed = hasInlineParts(message.parts)
 		? proseOf(message.parts)
 		: message.parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");

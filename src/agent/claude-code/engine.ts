@@ -208,7 +208,11 @@ export function resultErrorText(text: string, assistantError: string | undefined
 	if (assistantError === "rate_limit" || isRateLimitText(base)) {
 		return "Claude Code subscription limit hit. Wait for the window to reset or switch models.";
 	}
-	if (/not logged in|authentication|oauth|credential|token\b(?!s)/i.test(base)) {
+	if (
+		/not logged in|authentication|oauth|credential|(?:invalid|expired|revoked) (?:[a-z]+ )?token\b|token (?:has )?(?:expired|been revoked)/i.test(
+			base,
+		)
+	) {
 		return "Claude Code auth failed. Check the claude-code sign-in and account access.";
 	}
 	return base;
@@ -392,6 +396,7 @@ export async function driveClaude<M extends WireMember>(
 		curMessage: null as ClaudeMessage | null,
 		curBlockOffset: 0,
 		curParts: [] as AssistantPart[],
+		stepMarked: false,
 		channel: null as SteerChannel | null,
 		// #418: the turn's head anchor — the last top-level assistant uuid
 		// the query emitted (subagent sidechains never pin one).
@@ -427,6 +432,7 @@ export async function driveClaude<M extends WireMember>(
 			step.uncapped === true,
 		);
 		engineState.callOpen = true;
+		engineState.stepMarked = false;
 		engineState.callId = randomUUID();
 		engineState.obs = observation?.begin({
 			callId: engineState.callId,
@@ -658,6 +664,7 @@ export async function driveClaude<M extends WireMember>(
 			recorder.noteFirstToken();
 		}
 		for (const [i, block] of message.content.entries()) {
+			const stored = run.parts.length;
 			const part = wireFromBlock(
 				run,
 				recorder,
@@ -667,6 +674,10 @@ export async function driveClaude<M extends WireMember>(
 				run.streamedBlocks.has(engineState.curBlockOffset + i),
 			);
 			if (part !== null) engineState.curParts.push(part);
+			if (!engineState.stepMarked && run.parts.length > stored) {
+				run.parts.splice(stored, 0, { type: "step-start" });
+				engineState.stepMarked = true;
+			}
 		}
 		engineState.curBlockOffset += message.content.length;
 		if (message.content.some((b) => b.type === "tool_use")) run.sawToolUse = true;

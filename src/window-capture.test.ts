@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { convertToModelMessages } from "ai";
 import { defineTool, type Tools } from "./tool.ts";
 import { z } from "zod";
 import { listCalls, openCacheObservation, type CacheCallInput } from "./cache-observation.ts";
@@ -93,6 +94,30 @@ describe("window capture", () => {
 		// A URL part keeps its address — the model saw the text, not bytes.
 		expect(content[3]!.data).toBe("https://x/y.png");
 		expect(JSON.stringify(messages)).not.toContain('"0":');
+	});
+
+	test("a photo from the chat is stubbed, not stored as base64 text", async () => {
+		const db = new Database(":memory:");
+		const store = openWindowCapture(db);
+		const messages = await convertToModelMessages([
+			{
+				role: "user",
+				parts: [
+					{ type: "text", text: "data:text/plain;base64,aGVsbG8= is what I typed" },
+					{ type: "file", mediaType: "image/png", url: "data:image/png;base64,AQIDBA==" },
+				],
+			},
+		]);
+		store.record("app/a", {
+			model: "z/glm",
+			step: 1,
+			capture: capture({ messages }),
+			recallVersion: 0,
+		});
+		const json = JSON.stringify(store.read("app/a")!.capture.messages);
+		expect(json).not.toContain("AQIDBA");
+		expect(json).toContain('{"omitted":"bytes","count":4}');
+		expect(json).toContain("data:text/plain;base64,aGVsbG8= is what I typed");
 	});
 
 	test("a corrupted payload fails loud with the conversation named", () => {

@@ -216,6 +216,9 @@
   The CLI retries throttles and overloads itself, so a surfaced `rate_limit`
   is its subscription window, matching `resultErrorText`'s no-retry text.
   This is classification only; request bytes are unchanged.
+  The ChatGPT backend's `usage_limit_reached` and `usage_not_included` codes
+  are quota walls too (2026-12-23; taken from pi's codex client, not observed
+  by goblin): their window is hours or days, not a minute.
 - **Model fallback list** (ruling 2026-11-02, operator). The turn is the
   one call that had no fallback, and 2026-10-26 cost ~50 minutes of
   hand-failover (codex `server_is_overloaded`, then a z.ai quota wall).

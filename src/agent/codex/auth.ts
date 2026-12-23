@@ -12,6 +12,7 @@ import { log } from "../../log.ts";
 import { sleep } from "../../timing.ts";
 import { isErrno } from "../../errno.ts";
 import { isObject } from "../../narrow.ts";
+import { ProviderError } from "../provider-errors.ts";
 
 const OAUTH_TOKEN_URL = "https://auth.openai.com/oauth/token";
 // Codex CLI's public OAuth client id — published in the CLI source and
@@ -142,6 +143,12 @@ async function refreshAuth(path: string, fetchImpl: FetchLike): Promise<CodexAut
 			}
 		} catch {
 			// Unreadable now — the refresh failure below is the honest error.
+		}
+		if (res.status === 429 || res.status >= 500) {
+			throw new ProviderError(
+				`codex token refresh failed: HTTP ${res.status} — the sign-in server is unavailable, try again`,
+				{ status: res.status },
+			);
 		}
 		throw new Error(
 			`codex token refresh failed: HTTP ${res.status} — run \`codex login\` to re-authenticate`,

@@ -221,6 +221,8 @@ const QUOTA_PHRASES = [
 	"usage limit exceeded",
 	"insufficient balance",
 	"insufficient_quota",
+	"usage_limit_reached",
+	"usage_not_included",
 ];
 
 function quotaByPhrases(text: string): boolean {

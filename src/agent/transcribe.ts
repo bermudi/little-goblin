@@ -227,7 +227,7 @@ export async function transcribeSegmented(
 		engine: engine.id,
 	});
 	const texts: string[] = [];
-	for (const seg of segments) {
+	for (const [index, seg] of segments.entries()) {
 		try {
 			const t = await transcribeOne(engine, {
 				path: seg,
@@ -245,6 +245,9 @@ export async function transcribeSegmented(
 			// No partial to keep: null would read as "no speech" —
 			// the provider error must name itself.
 			if (texts.length === 0) throw err;
+			texts.push(
+				`[transcription incomplete: it stopped at part ${index + 1} of ${segments.length}]`,
+			);
 			break;
 		}
 	}

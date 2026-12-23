@@ -1527,6 +1527,55 @@ describe("summary contents (design/compaction.md → The summary)", () => {
 		expect(writes).toHaveLength(1);
 	});
 
+	test("a model that copies the carried block into its summary does not break later folds", async () => {
+		const headings =
+			"## Decisions\n## Open TODOs\n## Constraints/Rules\n## Pending user asks\nnothing\n## Exact identifiers";
+		const copied = `${headings}\n\n<!-- code-made below: carried verbatim across folds, never summarized -->\n## Operator messages, verbatim (newest first)\n- the earlier rename request`;
+		const first = fakeStore(sample());
+		await runCompaction("dm:1", first.store, "m", async () => copied, opts, signal());
+		const stored = first.writes[0]!.summary;
+		const next = [...sample(), ev(7, "user", `more${pad}`), ev(8, "assistant", `ok${pad}`, 7), ev(9, "user", "last")];
+		const second = fakeStore(next, { boundarySeq: 4, summary: stored });
+		const outcome = await runCompaction("dm:1", second.store, "m", async () => headings, opts, signal());
+		expect(outcome.kind).toBe("compacted");
+		expect(second.writes[0]!.summary).toContain("and now");
+	});
+
+	test("a stored summary holding a copied block still folds", async () => {
+		const marker = "<!-- code-made below: carried verbatim across folds, never summarized -->";
+		const stored = `text\n\n${marker}\n## Operator messages, verbatim (newest first)\n- not quoted\n\n${marker}\n## Operator messages, verbatim (newest first)\n- "keep this"`;
+		const next = [...sample(), ev(7, "user", `more${pad}`), ev(8, "assistant", `ok${pad}`, 7), ev(9, "user", "last")];
+		const { store, writes } = fakeStore(next, { boundarySeq: 4, summary: stored });
+		const outcome = await runCompaction(
+			"dm:1",
+			store,
+			"m",
+			async (_s, prompt) => foldSummary("s", prompt),
+			opts,
+			signal(),
+		);
+		expect(outcome.kind).toBe("compacted");
+		expect(writes[0]!.summary).toContain('- "keep this"');
+	});
+
+	test("the words of a voice note are quoted, those of an audio file are not", async () => {
+		const voice = ev(1, "user", "");
+		voice.message.parts = [
+			attachmentPart({ path: "/a/v.ogg", filename: "v.ogg", mediaType: "audio/ogg", size: 9, speech: true, transcript: "cancel the Friday booking" }),
+		];
+		const file = ev(3, "user", "listen to this");
+		file.message.parts.push(
+			attachmentPart({ path: "/a/s.mp3", filename: "s.mp3", mediaType: "audio/mpeg", size: 9, transcript: "lyrics of a song" }),
+		);
+		const detail = [voice, ev(2, "assistant", `ok${pad}`, 1), file, ev(4, "assistant", "ok", 3), ev(5, "user", "next"), ev(6, "assistant", "ready", 5)];
+		const { store, writes } = fakeStore(detail);
+		await runCompaction("dm:1", store, "m", async (_s, prompt) => foldSummary("s", prompt), opts, signal());
+		const quoted = writes[0]!.summary.split("## Operator messages, verbatim (newest first)")[1]!.split("## Identifier index")[0]!;
+		expect(quoted).toContain('- "cancel the Friday booking"');
+		expect(quoted).toContain('- "listen to this"');
+		expect(quoted).not.toContain("lyrics of a song");
+	});
+
 	test("operator words and identifiers survive a later fold verbatim, machinery and resumes do not count", async () => {
 		const first = [
 			ev(1, "user", "don't drop Herbert from the invite list, ever"),

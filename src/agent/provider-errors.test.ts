@@ -367,6 +367,22 @@ describe("isTransientTurnFailure", () => {
 		expect(quotaExhausted(err)).toEqual({});
 	});
 
+	test("a used-up ChatGPT subscription window is a quota wall, not a one-minute throttle", () => {
+		for (const code of ["usage_limit_reached", "usage_not_included"]) {
+			const err = new APICallError({
+				message: "The usage limit has been reached",
+				url: "https://chatgpt.com/backend-api/codex/responses",
+				requestBodyValues: {},
+				statusCode: 429,
+				responseBody: `{"error":{"type":"${code}","message":"The usage limit has been reached","resets_in_seconds":7200}}`,
+				isRetryable: true,
+			});
+			expect(quotaExhausted(fromSdkError(err))).toEqual({});
+			expect(isTransientTurnFailure(fromSdkError(err))).toBe(false);
+			expect(providerFailureMessage(fromSdkError(err))).toStartWith("The provider quota is exhausted");
+		}
+	});
+
 	test("the truth hiding under a RetryError's errors still classifies", () => {
 		const err = new RetryError({
 			message: "Failed after 3 attempts",

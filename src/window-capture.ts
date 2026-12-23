@@ -61,6 +61,16 @@ export function serializeToolDefs(tools: Tools): WindowTool[] {
 // JSON.stringify turns a Uint8Array into a numeric-dictionary monster;
 // every binary leaf becomes a byte-count stub instead, and URLs —
 // stringified as {} by JSON — become their text.
+const MEDIA_KEYS: ReadonlySet<string> = new Set(["url", "data", "image"]);
+
+function stubDataUrl(value: unknown): { omitted: "bytes"; count: number } | null {
+	const text = value instanceof URL ? value.href : value;
+	if (typeof text !== "string") return null;
+	const head = /^data:[^,]*;base64,/.exec(text);
+	if (head === null) return null;
+	return { omitted: "bytes", count: Buffer.byteLength(text.slice(head[0].length), "base64") };
+}
+
 export function stubBinary(value: unknown[]): unknown[];
 export function stubBinary(value: unknown, depth?: number): unknown;
 export function stubBinary(value: unknown, depth = 0): unknown {
@@ -78,7 +88,7 @@ export function stubBinary(value: unknown, depth = 0): unknown {
 	if (Array.isArray(value)) return value.map((item) => stubBinary(item, depth + 1));
 	const out: Record<string, unknown> = {};
 	for (const [key, item] of Object.entries(value)) {
-		out[key] = stubBinary(item, depth + 1);
+		out[key] = (MEDIA_KEYS.has(key) ? stubDataUrl(item) : null) ?? stubBinary(item, depth + 1);
 	}
 	return out;
 }

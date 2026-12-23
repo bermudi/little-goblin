@@ -434,9 +434,8 @@ describe("transcribeAudio", () => {
 				return { text: `chunk-${n}` };
 			},
 		};
-		// Partial beats nothing.
 		expect(await transcribeAudio(engine, file(src), { maxBytes: 1, segmentSeconds: 10 })).toBe(
-			"chunk-1",
+			"chunk-1 [transcription incomplete: it stopped at part 2 of 3]",
 		);
 	}, 30_000);
 

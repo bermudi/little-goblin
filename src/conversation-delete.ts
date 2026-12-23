@@ -7,7 +7,7 @@ import type { Database } from "bun:sqlite";
 import { z } from "zod";
 import type { BotStore } from "./bots.ts";
 import { log } from "./log.ts";
-import { withdrawChatDrafts } from "./mail-outbox.ts";
+import { withdrawChatDrafts } from "./mail-withdraw.ts";
 import type { MemoryQueue } from "./memory/queue.ts";
 import type { ConversationQueries } from "./conversation-queries.ts";
 import { sweepConversationWakes } from "./wake-store.ts";

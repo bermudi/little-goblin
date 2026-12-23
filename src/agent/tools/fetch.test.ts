@@ -89,6 +89,29 @@ describe("fetch tool — local", () => {
 		expect(out).toContain("A headline about something");
 	});
 
+	test.each([
+		["a charset header", "text/html; charset=ISO-8859-1", ""],
+		["a meta charset", "text/html", '<meta charset="windows-1252">'],
+		["a meta http-equiv", "text/html", '<meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1">'],
+		["a plain text header", "text/plain; charset=\"latin1\"", ""],
+	])("a page declaring its encoding with %s keeps its accents", async (_name, type, meta) => {
+		const sentence = "La reunión de mañana es en el café. ";
+		const page = type.startsWith("text/plain")
+			? sentence.repeat(12)
+			: `<!doctype html><html><head>${meta}<title>Aviso</title></head><body><article>${`<p>${sentence}</p>`.repeat(12)}</article></body></html>`;
+		const base = serve(() => new Response(Buffer.from(page, "latin1"), { headers: { "content-type": type } }));
+		const out = await exec(fetchTool(depsWith(undefined)), { url: `${base}/latin` });
+		expect(out).toContain("reunión de mañana es en el café");
+	});
+
+	test("an unknown charset label falls back to UTF-8", async () => {
+		const base = serve(
+			() => new Response("café ".repeat(60), { headers: { "content-type": "text/plain; charset=klingon" } }),
+		);
+		const out = await exec(fetchTool(depsWith(undefined)), { url: `${base}/odd` });
+		expect(out).toContain("café café");
+	});
+
 	test("HTML extracts to readable text with title header", async () => {
 		const base = serve(
 			() => new Response(ARTICLE_HTML, { headers: { "content-type": "text/html; charset=utf-8" } }),

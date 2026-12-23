@@ -37,6 +37,19 @@ function egressReturning(response: HopResponse): Partial<Omit<PublicEgressDeps, 
 	};
 }
 
+describe("child fetch encoding", () => {
+	test("a page declaring Latin-1 keeps its accents", async () => {
+		const tools = makePublicWebTools(deps({
+			egress: egressReturning({
+				status: 200,
+				headers: { "content-type": "text/plain; charset=iso-8859-1" },
+				body: Buffer.from("Reunión en el café", "latin1"),
+			}),
+		}));
+		expect(String(await exec(tools.fetch, { url: "https://example.com/aviso" }))).toContain("Reunión en el café");
+	});
+});
+
 describe("child search", () => {
 	test("limits results when the search provider returns too many", async () => {
 		const tools = makePublicWebTools(deps({

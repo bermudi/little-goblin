@@ -15,6 +15,7 @@ import { truncatedFooter, windowText } from "./truncate.ts";
 import {
 	abortedError,
 	clampChars,
+	decodeText,
 	fetchOk,
 	fenceUntrusted,
 	looksBinary,
@@ -267,7 +268,7 @@ async function localExtract(
 		};
 	}
 	const meta = resMeta(res, body.bytes.byteLength);
-	const text = new TextDecoder("utf-8", { fatal: false }).decode(body.bytes);
+	const text = decodeText(body.bytes, res.headers.get("content-type") ?? "");
 	// A negotiated text/markdown body (#125) rides the TEXTUAL branch
 	// below as-is — no readability pass, frontmatter and all.
 	const looksHtml =

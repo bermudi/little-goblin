@@ -552,6 +552,37 @@ describe("quiet harbor regressions", () => {
 			expect(panel?.getAttribute("aria-label")).toBe("Versions");
 		});
 
+		test("focus stays in the versions panel after Close and after Restore", async () => {
+			const served = globalThis.fetch;
+			globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+				const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+				if (url === `/api/app/notes/${note.id}/versions/2`)
+					return Promise.resolve(jsonResponse({ rev: 2, source: "app", title: "Old", body: "old body", conversation: null, at: "2026-11-07T16:04:34.783Z", bytes: 12 }));
+				if (url.startsWith(`/api/app/notes/${note.id}/restore`) || url.startsWith(`/api/app/notes/${note.id}/versions/2/restore`))
+					return Promise.resolve(jsonResponse({ ...note, rev: 4, body: "old body" }));
+				return served(input, init);
+			}) as typeof fetch;
+			await mount(<NoteView token={null} noteId="n1" onChat={() => {}} onDeleted={() => {}} />);
+			const button = (name: string) =>
+				[...container.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.startsWith(name));
+			const press = async (name: string) => {
+				const target = button(name);
+				target?.focus();
+				await act(async () => target?.click());
+				await settle();
+			};
+			await press("Versions");
+			await waitFor(() => container.querySelector(".note-versions li") !== null, "the versions");
+			const panel = () => container.querySelector(".note-versions");
+			for (const leave of ["Close", "Restore"]) {
+				await press("rev 2");
+				await waitFor(() => container.querySelector(".note-version-preview") !== null, "the preview");
+				await press(leave);
+				await waitFor(() => container.querySelector(".note-version-preview") === null, "the preview to close");
+				expect(panel()?.contains(win.document.activeElement as unknown as Node)).toBe(true);
+			}
+		});
+
 	test("earlier edits arriving late do not replace refreshed history", async () => {
 		const refresh = Promise.withResolvers<Response>();
 		const earlier = Promise.withResolvers<Response>();

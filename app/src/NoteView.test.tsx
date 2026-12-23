@@ -201,7 +201,7 @@ describe("main branch regressions", () => {
 			root!.render(withLive(<NoteView token={null} noteId={note.id} onChat={async () => {}} onDeleted={() => {}} />));
 		});
 		await settle();
-		expect(container.textContent).toContain("Couldn't load the note. database busy");
+		expect(container.textContent).toContain("Couldn't load the note. Database busy");
 		await click([...container.querySelectorAll("button")].find((b) => b.textContent === "Try again")!);
 		for (let i = 0; i < 30 && container.querySelector(".ProseMirror") === null; i++) await settle();
 		expect(container.querySelector(".ProseMirror")).not.toBeNull();

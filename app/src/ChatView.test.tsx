@@ -8358,7 +8358,7 @@ describe("a chat that is still loading", () => {
     globalThis.fetch = historyFetch(state);
     await mountSlow();
     await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
-    expect(dom.container.textContent).toContain("Couldn't load your queued messages. queue store offline");
+    expect(dom.container.textContent).toContain("Couldn't load your queued messages. Queue store offline");
     state.pendingDown = false;
     await act(async () => tryAgain()!.click());
     await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));

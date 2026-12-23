@@ -351,7 +351,7 @@ describe("MemoryView", () => {
 		await flush();
 		await search("new");
 		await flush();
-		expect(container.textContent).toContain("replacement failed");
+		expect(container.textContent).toContain("Replacement failed");
 		expect(more().disabled).toBe(true);
 		await click(more());
 		expect(requests).toHaveLength(2);
@@ -371,7 +371,7 @@ describe("MemoryView", () => {
 		await flush();
 		await click(more());
 		await flush();
-		expect(container.textContent).toContain("page failed");
+		expect(container.textContent).toContain("Page failed");
 		await click([...container.querySelectorAll("button")].find((b) => b.textContent === "Try again")!);
 		await flush();
 		expect(offsets).toEqual(["0", "1", "1"]);

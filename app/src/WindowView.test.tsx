@@ -221,7 +221,7 @@ describe("WindowView", () => {
 		globalThis.fetch = (() => Promise.resolve(json({ error: "database busy" }, 500))) as unknown as typeof fetch;
 		await page.click(button("Refresh"));
 		await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-		expect(container.textContent).toContain("Couldn't load the context window. database busy");
+		expect(container.textContent).toContain("Couldn't load the context window. Database busy");
 		expect(button("Refresh")).toBeDefined();
 		expect(container.textContent).toContain("glm-5.3-flash");
 		globalThis.fetch = served;
@@ -590,11 +590,11 @@ describe("WindowView", () => {
 			await wait(80);
 			expect(h.state.windowUrls.length).toBeGreaterThan(1);
 			expect(h.state.windowUrls.every((q) => q === "")).toBe(true);
-			expect(container.textContent).toContain("database busy");
+			expect(container.textContent).toContain("Database busy");
 			h.state.fail = false;
 			await wait(80);
 			expect(container.textContent).toContain("You are goblin.");
-			expect(container.textContent).not.toContain("database busy");
+			expect(container.textContent).not.toContain("Database busy");
 		});
 
 		test("reads the whole window once when the tab is shown again with no turn running", async () => {
@@ -620,7 +620,7 @@ describe("WindowView", () => {
 			h.state.fail = true;
 			await act(async () => h.store.refresh("activity"));
 			await wait(80);
-			expect(container.textContent).toContain("Couldn't load the context window. database busy");
+			expect(container.textContent).toContain("Couldn't load the context window. Database busy");
 			expect(container.textContent).toMatch(/This picture is \d+ s old\./);
 			expect(container.textContent).toContain("You are goblin.");
 		});

@@ -1,7 +1,7 @@
 import type { AppPageKey } from "../../src/http/app-routes.ts";
 import type { OperatorStatusResponse } from "../../src/http/operator-wire.ts";
 import { getServiceStatus } from "./api.ts";
-import { KV, LoadFailed, ts, uptime, useLoad } from "./opsShared.tsx";
+import { capitalized, KV, LoadFailed, ts, uptime, useLoad } from "./opsShared.tsx";
 
 export type PartTone = "ok" | "warn" | "bad" | "none";
 
@@ -24,17 +24,17 @@ export function statusParts(s: OperatorStatusResponse): StatusPart[] {
 	const m = s.memory;
 	let memory: StatusPart;
 	if (m.state === "disabled")
-		memory = { name: "Memory", tone: "none", pill: "off", line: m.detail, page: "memory" };
+		memory = { name: "Memory", tone: "none", pill: "off", line: `${capitalized(m.detail)}.`, page: "memory" };
 	else if (m.state === "degraded")
 		memory = {
 			name: "Memory",
 			tone: m.lastRecallOk === false ? "bad" : "warn",
 			pill: m.lastRecallOk === false ? "failing" : "needs review",
-			line: `${m.detail}. Open Memory to retry or dismiss.`,
+			line: `${capitalized(m.detail)}. Open Memory to retry or dismiss.`,
 			page: "memory",
 		};
 	else if (m.state === "pending")
-		memory = { name: "Memory", tone: "ok", pill: "ok", line: m.detail, page: "memory" };
+		memory = { name: "Memory", tone: "ok", pill: "ok", line: `${capitalized(m.detail)}.`, page: "memory" };
 	else
 		memory = {
 			name: "Memory",

@@ -374,3 +374,13 @@ test("other items keep an Open action", async () => {
 		[...container.querySelectorAll("button")].some((b) => b.textContent === "Open conversation"),
 	).toBe(true);
 });
+
+test("sources that are off are named in plain words", async () => {
+	stubFetch({
+		"/api/app/attention": { items: [], unavailable: ["memory", "delegations"] } satisfies AppAttentionResponse,
+		"/api/app/skills": noSkills,
+		"/api/app/approvals": noApprovals,
+	});
+	await mount();
+	expect(container.textContent).toContain("Turned off, so not checked: memory, delegations.");
+});

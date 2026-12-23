@@ -406,7 +406,7 @@ export function AttentionView({
 
 			{unavailable.length > 0 && (
 				<p className="cap attn-unavailable">
-					Not wired on this service, so not checked: {unavailable.join(", ")}.
+					Turned off, so not checked: {unavailable.join(", ")}.
 				</p>
 			)}
 

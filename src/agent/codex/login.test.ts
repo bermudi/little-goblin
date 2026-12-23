@@ -223,6 +223,27 @@ describe("chatgpt device login", () => {
 		}
 	});
 
+	for (const failure of ["a dropped connection", "HTTP 502", "HTTP 429"] as const) {
+		test(`${failure} during one poll keeps the pairing code waiting`, async () => {
+			let polls = 0;
+			const home = mkdtempSync(join(tmpdir(), "goblin-login-pin-"));
+			const { login } = rig({
+				config: () => pinnedConfig(home),
+				respond: (url) => {
+					if (url.endsWith("/deviceauth/token") && ++polls === 1) {
+						if (failure === "a dropped connection") throw new TypeError("fetch failed");
+						return json({}, failure === "HTTP 502" ? 502 : 429);
+					}
+					return happyFlow(url);
+				},
+			});
+			await login.start();
+			await flush();
+			expect(polls).toBe(2);
+			expect(login.status().error).toBeNull();
+		});
+	}
+
 	test("concurrent starts share the initial request and its result", async () => {
 		const response = deferred<Response>();
 		const { calls, login } = rig({ respond: () => response.promise });

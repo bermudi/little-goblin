@@ -1995,7 +1995,7 @@ describe("slow downloads and coalescing", () => {
 			});
 		handleTestMessage(h.env, photo(61));
 		handleTestMessage(h.env, photo(62));
-		await waitUntil(() => batches.length > 0);
+		await waitUntil(() => batches.length > 0, "the first batch flushed");
 		await h.env.intake.get("dm:1");
 		await Bun.sleep(80);
 		expect(batches.map((items) => items.length)).toEqual([2]);

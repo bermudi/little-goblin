@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { Api } from "grammy";
 import type { Conversation } from "../conversation-read.ts";
 import { setLogFile, setLogWriter } from "../log.ts";
+import type { TurnDone } from "../turn/sink.ts";
 import { TelegramTimeoutError } from "./deadline.ts";
 import { DeliveryUncertainError, type OutgoingFile } from "../agent/tools/send.ts";
 import { isMessageGoneError, isNotModifiedError } from "./delivery-errors.ts";
@@ -822,10 +823,10 @@ describe("delivery", () => {
 		const head = makeDeliverySink(api, conv, { editIntervalMs: 0 });
 		const joined = makeDeliverySink(api, conv, { editIntervalMs: 0 });
 		head.onTextDelta("the answer");
-		const done = {
+		const done: TurnDone = {
 			kind: "completed",
 			fallback: { servedBy: "b/two", misses: [{ ref: "a/one", reason: "quota exhausted" }] },
-		} as const;
+		};
 		await head.onDone(done);
 		await joined.onDone(done);
 		expect(msgs).toHaveLength(1);

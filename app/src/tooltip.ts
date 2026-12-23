@@ -49,6 +49,12 @@ export function installTooltips(doc: Document): () => void {
 		hide();
 		const text = el.getAttribute("title");
 		if (text === null || text === "") return;
+		if (
+			el.closest("button, a[href], select, summary") !== null &&
+			doc.defaultView?.matchMedia("(hover: none)").matches === true
+		) {
+			return;
+		}
 		// A hint that only repeats the host's own text earns its keep
 		// solely when that text is clipped — ellipsized labels get the
 		// tip, fully visible ones don't (an expanded outline row already

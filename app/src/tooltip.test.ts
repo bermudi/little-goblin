@@ -257,4 +257,16 @@ describe("tooltip", () => {
 		over(nearEdge(wide));
 		expect(bubble.style.left).toBe(`${390 - wide.length * 7 - 4}px`);
 	});
+
+	test("a tap on a touch screen leaves no hint over a button, but a plain label still explains itself", () => {
+		win.matchMedia = ((query: string) => ({ matches: query === "(hover: none)" })) as unknown as typeof win.matchMedia;
+		over(host("Send"));
+		expect(tip()?.classList.contains("on")).toBe(false);
+		const age = doc.createElement("time");
+		age.setAttribute("title", "23/12/2026, 12:05:00");
+		age.textContent = "just now";
+		doc.body.appendChild(age);
+		over(age);
+		expect(tip()?.classList.contains("on")).toBe(true);
+	});
 });

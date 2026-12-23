@@ -570,7 +570,7 @@ export function openPrograms(dbPath: string): ProgramsStore {
 	);
 	const qBaselineMail = db.query(`UPDATE programs SET mail_history_id = ?, mail_fired = ?
 		WHERE id = ? AND enabled = 1 AND mail_revision = ?
-		AND mail_filter IS ? AND mail_history_id IS ? AND mail_fired IS ?`);
+		AND mail_filter IS ? AND mail_history_id IS ? AND (mail_history_id IS NULL OR mail_fired IS ?)`);
 	const mailColumns = (checkpoint: string | null): [string | null, string | null] => {
 		if (checkpoint === null) return [null, null];
 		const { historyId, fired } = readMailCheckpoint(checkpoint);

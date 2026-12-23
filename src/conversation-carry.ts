@@ -84,18 +84,17 @@ function todaysChat(db: Database, from: string): { to: string; minted: boolean }
 		.get(from);
 	if (latest !== null) return { to: latest.conversation_id, minted: false };
 	const to = formatAddress(appAddress(randomUUID()));
-	const at = new Date().toISOString();
 	db.query(
 		`INSERT INTO conversations (id, chat_id, thread_id, cwd, model, thinking, created_at, epoch, sources_tracked)
-		 SELECT ?, 0, NULL, cwd, model, thinking, ?, 0, 1 FROM conversations WHERE id = ?`,
-	).run(to, at, from);
+		 SELECT ?, 0, NULL, cwd, model, thinking, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 0, 1 FROM conversations WHERE id = ?`,
+	).run(to, from);
 	const n =
 		db
 			.query<{ n: number }, []>(
 				`SELECT MAX(COALESCE((SELECT n FROM app_roll_highwater WHERE id = 1), 0), COALESCE((SELECT MAX(n) FROM app_rolls), 0)) + 1 AS n`,
 			)
 			.get()?.n ?? 1;
-	db.query("INSERT INTO app_rolls (n, conversation_id, created_at) VALUES (?, ?, ?)").run(n, to, at);
+	db.query("INSERT INTO app_rolls (n, conversation_id, created_at) SELECT ?, id, created_at FROM conversations WHERE id = ?").run(n, to);
 	db.query(
 		"INSERT INTO app_roll_highwater (id, n) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET n = MAX(app_roll_highwater.n, excluded.n)",
 	).run(n);

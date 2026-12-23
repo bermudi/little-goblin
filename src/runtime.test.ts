@@ -3093,6 +3093,33 @@ describe("context overflow recovery", () => {
 		r.store.close();
 	});
 
+	test("the context note after a fold does not quote the size from before it", async () => {
+		const script = sdkScript();
+		script.script(
+			{ kind: "reply", parts: [{ type: "text", text: "the landed answer" }], usage: { input: 900, output: 1 } },
+			{ kind: "reply", parts: [{ type: "text", text: "next answer" }] },
+		);
+		const r = rig({
+			script,
+			step: { contextWindow: 1000 },
+			deps: {
+				compaction: {
+					modelRef: () => "m",
+					contextWindow: () => 1000,
+					summarize: async (_c, _s, prompt) => foldSummary("folded past", prompt),
+				},
+			},
+		});
+		seedExchanges(r.store, r.conv.id);
+		expect(await submit(r, "answer me").done).toEqual({ kind: "completed" });
+		await drain(r);
+		expect(r.store.getCompaction(r.conv.id)).not.toBeNull();
+		expect(await submit(r, "and now").done).toEqual({ kind: "completed" });
+		expect(script.requests().at(-1)).toContain("folded past");
+		expect(script.requests().at(-1)!.split("tokens used").length).toBe(script.requests()[0]!.split("tokens used").length);
+		r.store.close();
+	});
+
 	test("an overflow with nothing left to compact ends with a plain message", async () => {
 		const script = sdkScript();
 		script.script(overflowCall(), { kind: "reply", parts: [{ type: "text", text: "unreached" }] });

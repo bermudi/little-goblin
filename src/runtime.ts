@@ -11,7 +11,7 @@ import type { ClaudeSessionRecord, ClaudeSessionStore } from "./claude-sessions.
 import { type CompactionOutcome, chooseBoundary, type PrefixSummarizer } from "./agent/compaction.ts";
 import type { FallbackNote } from "./agent/model-fallback.ts";
 import { resolveSkillRef } from "./agent/skill-inject.ts";
-import { lastInputTokensOf, type Conversation } from "./conversation-read.ts";
+import { landedBy, lastInputTokensOf, type Conversation } from "./conversation-read.ts";
 import type { ConversationStore } from "./conversation.ts";
 import type { OutgoingFile } from "./agent/tools/send.ts";
 import {
@@ -1190,8 +1190,11 @@ export class Runtime {
 		const lastStoredUsage = [...store.history(convId)]
 			.reverse()
 			.find((message) => message.role === "assistant" && lastInputTokensOf(message) !== null);
+		const foldedAt = store.getCompaction(convId)?.createdAt;
 		const priorInputTokens =
-			recovery?.overflowed === true || lastStoredUsage === undefined
+			recovery?.overflowed === true ||
+			lastStoredUsage === undefined ||
+			(foldedAt !== undefined && landedBy(lastStoredUsage, foldedAt))
 				? null
 				: lastInputTokensOf(lastStoredUsage);
 		const checkAuthority = (): void => this.checkAuthority(convId, epoch);

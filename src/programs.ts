@@ -147,6 +147,13 @@ export interface ProgramsStore {
 	close(): void;
 }
 
+export function checkNewCron(cron: string, from: Date): Date {
+	if (/(?<![a-z])h(?![a-z])/i.test(cron)) {
+		throw new Error(`invalid cron "${cron}": H is not supported — write the exact numbers`);
+	}
+	return nextFire(cron, from);
+}
+
 // Validate + compute. Throws with cron-parser's own message — the tool
 // boundary surfaces it to the model, so it must be human-readable.
 export function nextFire(cron: string, from: Date): Date {
@@ -324,9 +331,6 @@ export function latestFireAtOrBefore(cron: string, firstMissed: Date, through: D
 function parseCron(cron: string, currentDate: Date): CronExpression {
 	if (cron.trim().split(/\s+/).length !== 5) {
 		throw new Error(`invalid cron "${cron}": expected exactly 5 fields (min hour dom month dow)`);
-	}
-	if (/(?<![a-z])h(?![a-z])/i.test(cron)) {
-		throw new Error(`invalid cron "${cron}": H is not supported — write the exact numbers`);
 	}
 	try {
 		return CronExpressionParser.parse(cron, { currentDate });
@@ -588,6 +592,7 @@ export function openPrograms(dbPath: string): ProgramsStore {
 		// write that SETS the field; the merged value is checked whenever
 		// the patch touches lateness at all.
 		validateLateness(cron, patch.maxLatenessMinutes !== undefined ? maxLatenessMinutes : null);
+		if (cron !== null && cron !== before.cron) checkNewCron(cron, now);
 		const enabled = patch.enabled ?? before.enabled;
 		// Recompute from `now` whenever anything recurrence-shaped moved —
 		// a new cron, or a re-enable: occurrences skipped while disabled
@@ -693,7 +698,7 @@ export function openPrograms(dbPath: string): ProgramsStore {
 			}
 			validateRunMode(runMode, destination);
 			const telegram = telegramAddressOf(destination);
-			const next = cron === null ? null : nextFire(cron, now).toISOString();
+			const next = cron === null ? null : checkNewCron(cron, now).toISOString();
 			const res = qInsert.run(
 				name,
 				charter,
@@ -720,7 +725,7 @@ export function openPrograms(dbPath: string): ProgramsStore {
 			requireTrigger(draft.cron, draft.hook ? "proposed" : null, draft.mailFilter);
 			validateLateness(draft.cron, draft.maxLatenessMinutes);
 			validateRunMode(draft.runMode, target);
-			if (draft.cron !== null) nextFire(draft.cron, new Date());
+			if (draft.cron !== null) checkNewCron(draft.cron, new Date());
 		},
 		validateUpdate(current: Program, patch: ProgramPatchRequest) {
 			const cron = patch.cron !== undefined ? patch.cron : current.cron;
@@ -732,7 +737,9 @@ export function openPrograms(dbPath: string): ProgramsStore {
 			// Same inert-lateness rule as update(): only a patch that sets
 			// the field must still have a cron.
 			if (patch.maxLatenessMinutes !== undefined) validateLateness(cron, patch.maxLatenessMinutes);
-			if (typeof patch.cron === "string") nextFire(patch.cron, new Date());
+			if (typeof patch.cron === "string") {
+				(patch.cron === current.cron ? nextFire : checkNewCron)(patch.cron, new Date());
+			}
 		},
 	});
 

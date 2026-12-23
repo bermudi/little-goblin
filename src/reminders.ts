@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import { z } from "zod";
 import { makeAppRollDestination } from "./conversation-app-rolling.ts";
 import { log } from "./log.ts";
-import { nextFire } from "./programs.ts";
+import { checkNewCron } from "./programs.ts";
 import { latestInRhythm, nextInRhythm } from "./reminder-rhythm.ts";
 import type { Rhythm } from "./reminder-rhythm.ts";
 import { reserveSiblingRowId } from "./sqlite.ts";
@@ -130,7 +130,7 @@ export function checkSchedule(cron: string, until: string | null, now: Date, fro
 	let first: Date;
 	let pair: [Date, Date] | null;
 	try {
-		first = nextFire(cron, start);
+		first = checkNewCron(cron, start);
 		pair = closePair(cron, { ...every, anchor: first.toISOString() }, first, until === null ? null : new Date(until));
 	} catch (err) {
 		const detail = err instanceof Error ? err.message : String(err);

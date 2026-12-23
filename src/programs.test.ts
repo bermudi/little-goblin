@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { setLogFile, setLogWriter } from "./log.ts";
 import {
+	checkNewCron,
 	latestFireAtOrBefore,
 	missedCount,
 	nextFire,
@@ -326,9 +327,22 @@ describe("nextFire", () => {
 
 test("a random H field is refused: it names a different time on every read", () => {
 	for (const cron of ["H 9 * * *", "H/15 * * * *", "H(0-29) 9 * * *", "0 H * * *", "0 9 * * h"]) {
-		expect(() => nextFire(cron, NOW)).toThrow("H is not supported");
+		expect(() => checkNewCron(cron, NOW)).toThrow("H is not supported");
 	}
-	expect(nextFire("0 9 * * THU", NOW).getDay()).toBe(4);
+	expect(checkNewCron("0 9 * * THU", NOW).getDay()).toBe(4);
+});
+
+test("a program that already stored an H schedule keeps running and can be renamed", () => {
+	const path = tmpDb("goblin-programs-");
+	const programs = openPrograms(path);
+	const made = programs.create({ name: "x", cron: "0 9 * * *", charter: "c", address: ADDRESS }, NOW);
+	const db = new Database(path);
+	db.run("UPDATE programs SET cron = 'H 9 * * *' WHERE id = ?", [made.id]);
+	db.close();
+	expect(() => programs.markRan(made.id, NOW)).not.toThrow();
+	expect(programs.update(made.id, { name: "y", cron: "H 9 * * *" }, NOW)?.name).toBe("y");
+	expect(() => programs.update(made.id, { cron: "H 10 * * *" }, NOW)).toThrow("H is not supported");
+	programs.close();
 });
 
 describe("programs store", () => {

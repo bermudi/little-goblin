@@ -4,7 +4,7 @@ import { providerReadiness } from "./providers.ts";
 import { installation } from "./installation.ts";
 import { snapshots } from "./keys.ts";
 import { memory } from "./memory.ts";
-import { sandbox } from "./sandbox.ts";
+import { desktopImage, sandbox } from "./sandbox.ts";
 import { t3Health } from "./t3.ts";
 import { capacity, healthReportSchema } from './shared.ts';
 import type { HealthReport, ProbeContext } from './shared.ts';
@@ -37,12 +37,13 @@ export async function runHealth(options: {
 		...options.probe,
 		...(options.signal ? { signal: options.signal } : {}),
 	};
-	const [db, install, keys, mem, sbx, t3] = await Promise.all([
+	const [db, install, keys, mem, sbx, desk, t3] = await Promise.all([
 		sqlite(home, options.phase, probe, config.config),
 		installation(checkout, options.phase, probe, config.config?.delegation !== undefined, home),
 		snapshots(auth.profiles, options.phase, probe, auth.blocked),
 		memory(config.config, checkout, options.phase, probe),
 		sandbox(config.config, probe),
+		desktopImage(config.config, probe),
 		t3Health(config.config, home, options.phase, probe, options.t3Runner),
 	]);
 	return healthReportSchema.parse({
@@ -50,6 +51,6 @@ export async function runHealth(options: {
 		checkedAt,
 		phase: options.phase,
 		target: { home, checkout },
-		results: [...local, ...db, ...install, ...keys, ...mem, ...sbx, t3],
+		results: [...local, ...db, ...install, ...keys, ...mem, ...sbx, ...desk, t3],
 	});
 }

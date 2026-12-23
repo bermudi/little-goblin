@@ -960,6 +960,21 @@ describe("delegation host, subsystem tables and configured sandbox", () => {
 		partial.close();
 	});
 
+	test("a configured desktop image that is not local fails", async () => {
+		const f = fixture();
+		writeFileSync(
+			join(f.home, "goblin.json5"),
+			JSON.stringify({ ...f.config, desktops: { image: "example/desk:1" } }),
+		);
+		f.script("podman", `case "$1" in info) exit 0 ;; image) exit 1 ;; esac; exit 1`);
+		const report = await runHealth(f.options);
+		const image = finding(report, "desktops.image");
+		expect(image.status).toBe("fail");
+		expect(image.detail).toContain("example/desk:1");
+		f.script("podman", "exit 0");
+		expect(finding(await runHealth(f.options), "desktops.image").status).toBe("pass");
+	});
+
 	test("sandbox probes stay skip until configured; engine and image readiness split", async () => {
 		const f = fixture();
 		expect(finding(await runHealth(f.options), "sandbox.engine").status).toBe("skip");

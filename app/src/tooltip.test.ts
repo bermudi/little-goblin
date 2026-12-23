@@ -238,4 +238,23 @@ describe("tooltip", () => {
 		expect(bubble.style.top).toBe("7px");
 		expect(bubble.style.left).toBe("4px");
 	});
+
+	test("each hint is measured at its full width, wherever the last one sat", () => {
+		const wide = "Send — steers the running turn";
+		Object.defineProperty(win, "innerWidth", { value: 390, configurable: true });
+		const bubble = tip() as HTMLElement | null;
+		if (bubble === null) throw new Error("no bubble");
+		Object.defineProperty(bubble, "offsetWidth", {
+			configurable: true,
+			get: () => Math.min((bubble.textContent ?? "").length * 7, 390 - Number.parseFloat(bubble.style.left || "0")),
+		});
+		const nearEdge = (title: string) => {
+			const el = host(title);
+			el.getBoundingClientRect = () => ({ left: 340, width: 36, top: 700, bottom: 736 }) as DOMRect;
+			return el;
+		};
+		over(nearEdge("Chat tools"));
+		over(nearEdge(wide));
+		expect(bubble.style.left).toBe(`${390 - wide.length * 7 - 4}px`);
+	});
 });

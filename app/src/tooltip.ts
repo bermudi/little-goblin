@@ -77,6 +77,8 @@ export function installTooltips(doc: Document): () => void {
 			observer.observe(el, { attributes: true, attributeFilter: ["title"] });
 		}
 		tip.textContent = text;
+		tip.style.left = "0px";
+		tip.style.top = "0px";
 		// The bubble is opacity:0 through its show delay, so it can be
 		// measured and placed in the same frame it turns on — centered
 		// above, flipped below when the top edge can't fit it, clamped

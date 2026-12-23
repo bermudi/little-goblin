@@ -140,6 +140,7 @@ export function Seg<T extends string>({
 					key={o}
 					type="button"
 					className={o === value ? "seg-btn on" : "seg-btn"}
+					aria-pressed={o === value}
 					onClick={() => onChange(o)}
 				>
 					{o}

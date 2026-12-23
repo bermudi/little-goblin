@@ -767,6 +767,7 @@ export function SettingsView({
 						key={s.key}
 						type="button"
 						className={eff === s.key ? "snav on" : "snav"}
+						aria-current={eff === s.key ? "page" : undefined}
 						onClick={() => openSection(s.key)}
 					>
 						<span className="ilabel">

@@ -92,6 +92,7 @@ function FileList({
 					key={f}
 					type="button"
 					className={current === f ? "skill-file on" : "skill-file"}
+					aria-current={current === f ? "true" : undefined}
 					onClick={() => onOpen(f)}
 				>
 					{f}

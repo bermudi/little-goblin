@@ -209,6 +209,22 @@ const NoteEditor = forwardRef<
 	// while an apply PATCH is held.
 	const rewriteRef = useRef<RewriteFlow | null>(null);
 	rewriteRef.current = rewrite;
+	const instructionRef = useRef<HTMLTextAreaElement>(null);
+	const previewRef = useRef<HTMLPreElement>(null);
+	const rewritePhase = rewrite?.phase ?? null;
+	const rewriteOpenedRef = useRef(false);
+	useEffect(() => {
+		if (rewritePhase === "input") instructionRef.current?.focus();
+		if (rewritePhase === "preview") previewRef.current?.focus();
+		if (rewritePhase !== null) {
+			rewriteOpenedRef.current = true;
+			return;
+		}
+		if (!rewriteOpenedRef.current) return;
+		rewriteOpenedRef.current = false;
+		if (document.activeElement !== null && document.activeElement !== document.body) return;
+		editorRef.current?.action((ctx) => ctx.get(editorViewCtx).focus());
+	}, [rewritePhase]);
 	const [selEmpty, setSelEmpty] = useState(true);
 	// What the toolbar highlights — recomputed on every editor state
 	// change by the plugin below.
@@ -1380,6 +1396,7 @@ const NoteEditor = forwardRef<
 					<label className="note-rewrite-field">
 						Rewrite instruction
 						<textarea
+							ref={instructionRef}
 							rows={2}
 							value={rewrite.instruction}
 							disabled={rewrite.phase !== "input"}
@@ -1388,7 +1405,7 @@ const NoteEditor = forwardRef<
 					</label>
 					{rewrite.replacement !== null &&
 						(rewrite.phase === "preview" || rewrite.phase === "applying") && (
-							<pre className="note-rewrite-preview">{rewrite.replacement}</pre>
+							<pre className="note-rewrite-preview" ref={previewRef} tabIndex={-1}>{rewrite.replacement}</pre>
 						)}
 					{rewrite.error !== null && (
 						<div className="note-rewrite-error" role="alert">

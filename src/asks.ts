@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { z } from "zod";
+import { appRollDestinationOf } from "./conversation-app-rolling.ts";
 import { log } from "./log.ts";
 
 export interface Ask {
@@ -38,16 +39,16 @@ export interface Asks {
 }
 
 export function makeAsks(db: Database, now: () => Date): Asks {
-	const scope = `CASE WHEN EXISTS (SELECT 1 FROM app_rolls WHERE conversation_id = ?)
-		THEN conversation_id IN (SELECT conversation_id FROM app_rolls)
-		ELSE conversation_id = ? END`;
-	const openCount = db.query<{ count: number }, [string, string]>(
+	const sameChat = (column: string, param: string) =>
+		`${appRollDestinationOf(column)} = ${appRollDestinationOf(param)}`;
+	const scope = sameChat("asks.conversation_id", "?1");
+	const openCount = db.query<{ count: number }, [string]>(
 		`SELECT COUNT(*) AS count FROM asks WHERE closed_at IS NULL AND ${scope}`,
 	);
 	const insert = db.query<unknown, [string, string, string, string, number]>(
 		"INSERT INTO asks (conversation_id, question, options, created_at, operator_only) VALUES (?, ?, ?, ?, ?) RETURNING *",
 	);
-	const list = db.query<unknown, [string, string]>(
+	const list = db.query<unknown, [string]>(
 		`SELECT * FROM asks WHERE closed_at IS NULL AND ${scope} ORDER BY created_at, id`,
 	);
 	const find = db.query<{ conversation_id: string; closed_at: string | null; operator_only: number }, [number]>(
@@ -76,7 +77,7 @@ export function makeAsks(db: Database, now: () => Date): Asks {
 			}
 			if (new Set(options).size !== options.length) return { error: "options must be unique" };
 			const ask = db.transaction(() => {
-				const count = openCount.get(input.conversationId, input.conversationId)?.count ?? 0;
+				const count = openCount.get(input.conversationId)?.count ?? 0;
 				if (count >= 10) return { error: "There are already 10 open questions in this chat. Close one first." } as const;
 				return writeQuestion(input.conversationId, question, options, false);
 			})();
@@ -90,7 +91,7 @@ export function makeAsks(db: Database, now: () => Date): Asks {
 			return ask;
 		},
 		listOpen(conversationId) {
-			return list.all(conversationId, conversationId).map(parseAsk);
+			return list.all(conversationId).map(parseAsk);
 		},
 		close(id, by, scopeOf) {
 			const row = find.get(id);
@@ -98,9 +99,7 @@ export function makeAsks(db: Database, now: () => Date): Asks {
 			if (row.operator_only === 1 && by === "goblin") return "operator-only";
 			if (scopeOf !== undefined) {
 				const allowed = db.query<{ allowed: number }, [string, string]>(
-					`SELECT CASE WHEN EXISTS (SELECT 1 FROM app_rolls WHERE conversation_id = ?1)
-					 THEN ?2 IN (SELECT conversation_id FROM app_rolls)
-					 ELSE ?1 = ?2 END AS allowed`,
+					`SELECT ${sameChat("?1", "?2")} AS allowed`,
 				).get(row.conversation_id, scopeOf)?.allowed === 1;
 				if (!allowed) return "out-of-scope";
 			}

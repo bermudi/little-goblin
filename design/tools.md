@@ -327,6 +327,23 @@ month?".
   recalls nothing from another topic, and without it a compacted excluded
   topic could never get its folded span back. Search and `context` on any
   other id stay refused.
+- **Asking by day (2026-12-21).** "What did we talk about last week?" has no
+  word to search for, so search found nothing. The `days` action lists what
+  the operator said from one local day to another, grouped by day and chat,
+  under the same scope and trust rules as search. It lists the operator's
+  messages only: they name every topic, and replies are long. Left out are
+  messages the machinery wrote (program fires, reminders, notices) and
+  instructions to subagents. The newest 200 fit, shared fairly over the chats
+  that have messages in the range: each chat gets an equal share, and what a
+  small chat does not use goes to the larger ones. Inside a chat the newest
+  messages win. Every chat with messages appears by title, even when there are
+  more chats than rows (then: title, count and the seq of its newest message).
+  A cut chat says how many messages are not shown and gives its oldest shown
+  seq and day; one line under the list says how to reach them. When space is
+  short, excerpts get shorter, but each keeps at least 80 characters. A photo
+  or file sent without words is listed by its name.
+  When everything fits, the output is the same as before. A generated summary
+  per day was rejected: it costs a model call for a question nobody may ask.
 - **A question still finds its answer (2026-12-20).** Search first wants
   every word in one message. If no message has them all, it returns messages
   that share the query's rarer words and says the match is partial. Example:

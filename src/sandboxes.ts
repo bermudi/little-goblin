@@ -504,7 +504,7 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 		if (r.killed) {
 			const why =
 				r.outputCapped === true
-					? "ran past its output cap"
+					? `printed more than ${opts.maxOutput / 1024} KiB`
 					: r.timedOut
 						? "outlived its deadline"
 						: opts.abortSignal?.aborted === true
@@ -529,7 +529,7 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 				outcome,
 				reason: why,
 			});
-			note = mergeNote(note, recovery);
+			note = mergeNote(note, r.outputCapped === true ? `${recovery}. Send large output to a file and read parts of it.` : recovery);
 		}
 		store.touch(conv, now());
 		return { result: r, ...(note !== undefined ? { note } : {}) };

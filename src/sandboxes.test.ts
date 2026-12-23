@@ -1011,7 +1011,8 @@ describe("output-capped execs restart the sandbox", () => {
 		name: string,
 		note: string | undefined,
 	) {
-		expect(note).toContain("output cap");
+		expect(note).toContain("printed more than 64 KiB");
+		expect(note).toContain("Send large output to a file");
 		expect(note).not.toContain("deadline");
 		expect(engine.calls.some((a) => a[0] === "restart")).toBe(true);
 		// Files and the row survive the restart — only processes died.

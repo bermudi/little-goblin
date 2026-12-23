@@ -182,6 +182,18 @@ export class LaneRegistry {
 		return lane.pending[0]?.sink.delivery === "stream";
 	}
 
+	takeWithdrawn(convId: string): { turn: QueuedTurn; reason: string }[] {
+		const lane = this.lanes.get(convId);
+		if (lane === undefined) return [];
+		const taken: { turn: QueuedTurn; reason: string }[] = [];
+		lane.pending = lane.pending.filter((turn) => {
+			const reason = turn.sink.withdrawn?.() ?? null;
+			if (reason !== null) taken.push({ turn, reason });
+			return reason === null;
+		});
+		return taken;
+	}
+
 	claim(
 		convId: string,
 		headStreams: boolean,

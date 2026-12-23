@@ -1,20 +1,26 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
 import { CoalescingBuffer } from "./buffer.ts";
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function advance(ms: number): Promise<void> {
+	jest.advanceTimersByTime(ms);
+	for (let turn = 0; turn < 10; turn++) await Promise.resolve();
+}
 
 describe("coalescing buffer", () => {
+	beforeEach(() => jest.useFakeTimers());
+	afterEach(() => jest.useRealTimers());
+
 	test("rapid pushes merge into one flush", async () => {
 		const flushes: string[][] = [];
 		const buf = new CoalescingBuffer<string>(40, (_k, items) => {
 			flushes.push(items);
 		});
 		buf.push("c1", "a");
-		await sleep(15);
+		await advance(15);
 		buf.push("c1", "b");
-		await sleep(15);
+		await advance(15);
 		buf.push("c1", "c");
-		await sleep(80);
+		await advance(80);
 		expect(flushes).toEqual([["a", "b", "c"]]);
 	});
 
@@ -25,7 +31,7 @@ describe("coalescing buffer", () => {
 		});
 		buf.push("c1", "a");
 		buf.push("c2", "x");
-		await sleep(60);
+		await advance(60);
 		expect(seen.c1).toEqual(["a"]);
 		expect(seen.c2).toEqual(["x"]);
 	});
@@ -39,7 +45,7 @@ describe("coalescing buffer", () => {
 		buf.push("c2", "x");
 		await buf.drain();
 		expect(flushes).toEqual([["a"], ["x"]]);
-		await sleep(80); // disarmed timers must not re-fire
+		await advance(80);
 		expect(flushes).toEqual([["a"], ["x"]]);
 	});
 
@@ -49,16 +55,14 @@ describe("coalescing buffer", () => {
 			flushes.push(items);
 		});
 		buf.push("c1", "first");
-		await sleep(60);
+		await advance(60);
 		buf.push("c1", "second");
-		await sleep(60);
+		await advance(60);
 		expect(flushes).toEqual([["first"], ["second"]]);
 	});
 
 	test("a dribble faster than the quiet window still flushes at the max-wait ceiling", async () => {
 		const flushes: string[][] = [];
-		// Quiet 40ms, ceiling 70ms: pushes every 25ms reset the quiet
-		// timer forever, so only the ceiling can fire.
 		const buf = new CoalescingBuffer<string>(
 			40,
 			(_k, items) => {
@@ -67,16 +71,18 @@ describe("coalescing buffer", () => {
 			70,
 		);
 		buf.push("c1", "a");
-		await sleep(25);
+		await advance(25);
 		buf.push("c1", "b");
-		await sleep(25);
+		await advance(25);
 		buf.push("c1", "c");
-		// Ceiling fires ~70ms after the first push, mid-dribble.
-		await sleep(30);
+		await advance(19);
+		expect(flushes).toEqual([]);
+		await advance(1);
 		expect(flushes).toEqual([["a", "b", "c"]]);
-		// The post-ceiling dribble starts a fresh bucket on its own timer.
 		buf.push("c1", "d");
-		await sleep(60);
+		await advance(39);
+		expect(flushes).toHaveLength(1);
+		await advance(1);
 		expect(flushes).toEqual([["a", "b", "c"], ["d"]]);
 	});
 
@@ -92,7 +98,7 @@ describe("coalescing buffer", () => {
 		buf.push("c1", "a");
 		await buf.drain();
 		expect(flushes).toEqual([["a"]]);
-		await sleep(120); // neither timer may re-fire
+		await advance(120);
 		expect(flushes).toEqual([["a"]]);
 	});
 
@@ -126,16 +132,13 @@ describe("coalescing buffer", () => {
 			70,
 		);
 		buf.push("c1", "first");
-		// Two failures back to back: the pending retry is re-armed at the
-		// doubled delay (~2s), not the old constant max(window, 1s) = 1s.
 		await expect(buf.drain()).rejects.toThrow("messages retained for retry");
 		await expect(buf.drain()).rejects.toThrow("messages retained for retry");
-		await sleep(1_200); // past 1s — the constant delay would have fired
+		await advance(1_999);
 		expect(flushes).toEqual([]);
-		// The batch is still intact and complete for the next attempt.
-		await buf.drain();
+		await advance(1);
 		expect(flushes).toEqual([["first"]]);
-	}, 10_000);
+	});
 
 	test("a rejected async flush retains the batch and the retry re-runs it", async () => {
 		const flushes: string[][] = [];
@@ -169,15 +172,15 @@ describe("coalescing buffer", () => {
 			});
 		});
 		buf.push("c1", "first");
-		await sleep(50); // quiet window elapsed — flush 1 in flight
+		await advance(50);
 		buf.push("c1", "second");
-		await sleep(60); // its quiet AND max timers elapsed during flight
-		expect(calls).toEqual([["first"]]); // the second batch never fired early
+		await advance(60);
+		expect(calls).toEqual([["first"]]);
 		release();
-		await sleep(20); // deferred fire lands right after the settle
+		await advance(0);
 		expect(calls).toEqual([["first"], ["second"]]);
 		expect(overlap).toBe(false);
-		release(); // let flush 2 settle — it was captured by the deferred fire
+		release();
 		await buf.drain();
 	});
 
@@ -197,7 +200,6 @@ describe("coalescing buffer", () => {
 				},
 			),
 		).toBe(true);
-		// A miss fabricates nothing — no bucket, no item.
 		expect(
 			buf.amend(
 				"c1",
@@ -255,10 +257,10 @@ describe("coalescing buffer", () => {
 			flushes.push(items);
 		});
 		buf.push("c1", "first");
-		await sleep(40); // flush 1 in flight
+		await advance(40);
 		buf.push("c1", "second");
-		const drained = buf.drain(); // disarms timers; second fire defers
-		await sleep(50);
+		const drained = buf.drain();
+		await advance(50);
 		release();
 		await drained;
 		expect(flushes).toEqual([["first"], ["second"]]);

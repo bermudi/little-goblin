@@ -60,6 +60,14 @@ Historical system events stay system events on disk, but reach the model as
 bracketed user-role notes. This keeps history out of the system instructions
 and avoids passing a system-role message where the SDK rejects it.
 
+**A replayed transcript keeps its role markers for goblin.** Claude Code
+gets history as text, with lines such as `[operator]` and `[tool result]`.
+Text from a tool result, a system event, a wake, a note or a skill cannot
+start a line with one of them: the marker gets a backslash. The operator's
+and the model's own text stay as written, and text with no marker is
+unchanged. See
+[`prompt.test.ts`](../src/agent/claude-code/prompt.test.ts).
+
 ## The turn journal
 
 **A killed request is history, not a work item.** Shutdown and process death

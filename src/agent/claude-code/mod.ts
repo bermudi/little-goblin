@@ -55,6 +55,8 @@ export interface ClaudeStep {
 	maxTurns?: number | undefined;
 }
 
+export { quoteRoleMarkers } from "./prompt.ts";
+
 export function isClaudeStep(step: EngineStep): step is ClaudeStep {
 	return step.engine === "claude-code";
 }

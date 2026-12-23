@@ -6,7 +6,7 @@ import { fileActionTarget, sameActionTarget } from "./action-request-target.ts";
 import { isHandoverCard } from "./handover-message.ts";
 import { isHosted, type Tool, type Tools } from "./tool.ts";
 import type { Message, MessageChunk } from "./message.ts";
-import { isClaudeStep, type ClaudeEngine, type ClaudeStep } from "./agent/claude-code/mod.ts";
+import { isClaudeStep, quoteRoleMarkers, type ClaudeEngine, type ClaudeStep } from "./agent/claude-code/mod.ts";
 import type { ClaudeSessionRecord, ClaudeSessionStore } from "./claude-sessions.ts";
 import { type CompactionOutcome, chooseBoundary, type PrefixSummarizer } from "./agent/compaction.ts";
 import type { FallbackNote } from "./agent/model-fallback.ts";
@@ -1533,6 +1533,7 @@ export class Runtime {
 			modalities: step.inputModalities,
 			carries: step.carries ?? (() => true),
 			keepProviderExecuted: !isClaudeStep(step) && step.keepProviderExecuted === true,
+			...(isClaudeStep(step) ? { quoteForeign: quoteRoleMarkers } : {}),
 			toolsInInput: !isClaudeStep(step) && step.toolsInInput === true,
 			skillRef: resolveSkillRef,
 			onSource: (kind, key, bytes) => {

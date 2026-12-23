@@ -134,6 +134,12 @@ export function ConversationRow({
 	const [sheetOpen, setSheetOpen] = useState(false);
 	const firstSheetActionRef = useRef<HTMLButtonElement>(null);
 	const linkRef = useRef<HTMLAnchorElement>(null);
+	const refocus = useRef(false);
+	useEffect(() => {
+		if (editing || !refocus.current) return;
+		refocus.current = false;
+		linkRef.current?.focus();
+	}, [editing]);
 	useEffect(() => {
 		if (sheetOpen) firstSheetActionRef.current?.focus();
 	}, [sheetOpen]);
@@ -164,7 +170,10 @@ export function ConversationRow({
 					token={token}
 					onRenamed={onRenamed}
 					onError={onError}
-					onClose={() => setEditing(false)}
+					onClose={(byKeyboard) => {
+						refocus.current = byKeyboard;
+						setEditing(false);
+					}}
 				/>
 			</div>
 		);

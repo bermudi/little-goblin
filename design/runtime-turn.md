@@ -114,6 +114,15 @@ reclassifies the interrupted run, so an append failure leaves it recoverable.
 See [`unlanded-progress.test.ts`](../src/turn/unlanded-progress.test.ts) and
 [`turn-journal.test.ts`](../src/turn-journal.test.ts).
 
+## A turn that returns nothing
+
+A turn that ends normally with no text, no card, no file and no tool result
+the operator can see adds one line to the chat: the model returned nothing
+(operator, 2026-12-23, #1235). The line is for the operator. The model view
+skips it, so the next request is byte-identical without it. A fresh program
+run started by its program, a child agent and a guest chat stay silent. The
+rule is in [`empty-answer.ts`](../src/turn/empty-answer.ts).
+
 ## The two text projections (#84 / #111)
 
 Both projections keep transcribed operator speech. They differ on purpose:

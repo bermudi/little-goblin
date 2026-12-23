@@ -77,6 +77,7 @@ export interface LandDeps {
 
 export interface LandedAttempt {
 	reply: Message | null;
+	anchorSeq: number | null;
 	done: CompletedDone;
 	window: WindowSignal | null;
 	source: RetentionSource;
@@ -172,6 +173,7 @@ export function landAttempt(deps: LandDeps): LandedAttempt {
 	}
 	return {
 		reply,
+		anchorSeq: finalAnchor,
 		done: forcedKind !== null ? { kind: "completed", forced: forcedKind } : { kind: "completed" },
 		window,
 		source: finalSource,

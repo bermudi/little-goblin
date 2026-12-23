@@ -48,6 +48,7 @@ import {
 	HANDOVER_WORK_PART,
 	isHandoverCard,
 } from "../handover-message.ts";
+import { isEmptyAnswerNotice } from "./empty-answer.ts";
 import type { SourceKind } from "../sources.ts";
 
 export interface ViewContext {
@@ -513,7 +514,7 @@ export async function buildModelView(
 		}
 		if (slots[i]?.dataOnly) continue;
 		const handover = isHandoverCard(m.parts);
-		if (m.role === "system" && (handover || m.parts.some((part) => part.type === HANDOVER_STOP_PART))) continue;
+		if (m.role === "system" && (handover || isEmptyAnswerNotice(m) || m.parts.some((part) => part.type === HANDOVER_STOP_PART))) continue;
 		const entrySeq = seqByIndex[i] ?? null;
 		const includeBody = entrySeq !== null && m.role === "user" && owned.has(entrySeq);
 		const { message: skillMarked, invocations } = skillPartsAsText(

@@ -106,6 +106,7 @@ import type { openActionRequests } from "./action-requests.ts";
 import { channelOf } from "./conversation-address.ts";
 import { presentActionRequest } from "./app-approvals.ts";
 import { noticeMessage } from "./app-approvals.ts";
+import { EMPTY_ANSWER_TEXT, emptyAnswerNotice } from "./turn/empty-answer.ts";
 import { artifactOf } from "./agent/tools/artifact-schema.ts";
 import { PUBLIC_LOOKUP_TOOL_SOURCE } from "./agent/frozen-tools.ts";
 import type { ToolPolicy } from "./agent/tool-policy.ts";
@@ -1775,6 +1776,7 @@ export class Runtime {
 		});
 		record.markReplyLanded();
 		this.advanceClaudeSession(a, seams.step, view, outcome, landedReplySeq);
+		if (a.recovery?.seenText !== true) this.noteEmptyAnswer(a, outcome, landed);
 		const { fallback } = record;
 		const fallbackNote: FallbackNote | undefined =
 			fallback.misses.length > 0 && conv.model !== null
@@ -1792,6 +1794,28 @@ export class Runtime {
 		a.checkAuthority();
 		this.lanes.releaseController(convId, a.controller);
 		return landed;
+	}
+
+	private noteEmptyAnswer(a: Attempt, outcome: CompletedStream, landed: LandedAttempt): void {
+		const { convId, turns, sink, snapshot, recovery } = a;
+		const { store } = this.deps;
+		const notice = emptyAnswerNotice({
+			conv: snapshot.conv,
+			members: turns,
+			replies: [landed.reply, recovery?.partial ?? null],
+			added: store
+				.modelEntries(convId)
+				.filter((entry) => entry.seq > snapshot.steerMarkSeed)
+				.map((entry) => entry.message),
+		});
+		if (notice === null) return;
+		store.append(convId, [notice], { anchorSeq: landed.anchorSeq });
+		sink.onTextDelta(EMPTY_ANSWER_TEXT);
+		log.warn("model returned nothing — notice shown", {
+			conversation: convId,
+			model: outcome.model,
+			finish: outcome.finishReason,
+		});
 	}
 
 	private advanceClaudeSession(

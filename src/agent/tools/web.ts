@@ -60,6 +60,9 @@ export async function readCapped(
 	return { tooLarge: seen > cap, bytes, seen };
 }
 
+export const TEXTUAL =
+	/^(text\/|application\/(json|xml|x-yaml|yaml|javascript|toml)|application\/[a-z0-9.-]+\+(json|xml)$)/;
+
 export const VENDOR_ERROR_LOGGED = 300;
 
 export function abortedError(what: string): Error {

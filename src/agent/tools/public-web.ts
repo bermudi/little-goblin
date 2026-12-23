@@ -11,7 +11,7 @@ import { guardedGet } from "./public-egress.ts";
 import type { EgressFailureKind, PublicEgressDeps } from "./public-egress.ts";
 import { runSearchChain, SEARCH_INCOMPLETE } from "./search.ts";
 import { windowText } from "./truncate.ts";
-import { clampChars, fenceUntrusted, looksBinary, renderHits } from "./web.ts";
+import { clampChars, fenceUntrusted, looksBinary, renderHits, TEXTUAL } from "./web.ts";
 import type { SearchHit } from "./web.ts";
 
 export interface PublicWebDeps {
@@ -22,9 +22,6 @@ export interface PublicWebDeps {
 }
 
 export const PUBLIC_WEB_CALLS_PER_TURN = 30;
-
-const TEXTUAL =
-	/^(text\/|application\/(?:json|xml|x-yaml|yaml|javascript|toml)(?:;|$)|application\/[a-z0-9.+-]+\+(?:json|xml)(?:;|$))/;
 
 function isAborted(signal: AbortSignal | undefined): boolean {
 	return signal?.aborted === true;

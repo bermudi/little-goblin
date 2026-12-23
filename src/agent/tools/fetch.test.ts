@@ -77,6 +77,18 @@ describe("fetch tool — local", () => {
 		expect(out).toContain(body);
 	});
 
+	test.each([
+		"application/rss+xml",
+		"application/atom+xml; charset=utf-8",
+		"application/ld+json",
+		"application/problem+json",
+	])("a %s document is read as text", async (type) => {
+		const body = `<feed>${"<entry>A headline about something</entry>".repeat(12)}</feed>`;
+		const base = serve(() => new Response(body, { headers: { "content-type": type } }));
+		const out = await exec(fetchTool(depsWith(undefined)), { url: `${base}/feed` });
+		expect(out).toContain("A headline about something");
+	});
+
 	test("HTML extracts to readable text with title header", async () => {
 		const base = serve(
 			() => new Response(ARTICLE_HTML, { headers: { "content-type": "text/html; charset=utf-8" } }),

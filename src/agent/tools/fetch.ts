@@ -23,6 +23,7 @@ import {
 	readJson,
 	resMeta,
 	str,
+	TEXTUAL,
 	VENDOR_ERROR_LOGGED,
 	type HttpMeta,
 	type WebControl,
@@ -221,8 +222,6 @@ function logRefusal(provider: string, url: string, words: unknown): void {
 }
 
 // ---------- local ----------
-
-const TEXTUAL = /^(text\/|application\/(json|xml|x-yaml|yaml|javascript|toml))/;
 
 async function localExtract(
 	url: string,

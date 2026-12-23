@@ -3032,6 +3032,22 @@ describe("a program whose app chat was deleted", () => {
 		expect(h.deps.programs.get(program.id)).toMatchObject({ mailHistoryId: "100", lastRun: null });
 	});
 
+	test("a mail fire that cannot land does not call the injection check on every poll", async () => {
+		const h = harness();
+		const program = orphan(h, { mailFilter: "from:bank" });
+		h.deps.programs.setMailHistory(program.id, "100", program.mailRevision);
+		let checks = 0;
+		h.deps.checkMail = {
+			decide: async () => {
+				checks++;
+				return { answers: { injection: 0, severity: 0 }, inputTokens: null, cost: null };
+			},
+		};
+		await fireMail(h.deps, h.deps.programs.get(program.id)!, [hit("m1")], "120", new Date());
+		expect(checks).toBe(0);
+		expect(h.deps.programs.get(program.id)?.mailHistoryId).toBe("100");
+	});
+
 	test("the failure notice of a scheduled run says the chat was deleted and what to do", () => {
 		const h = harness();
 		const chat = h.store.resolve(appAddress("orphan"), "/w");

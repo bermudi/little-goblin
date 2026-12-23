@@ -707,7 +707,7 @@ describe("app approval routes", () => {
 				headers: { "content-type": "application/json" },
 				body: JSON.stringify({ action: "send" }),
 			});
-			expect(await send.json()).toMatchObject({ status: "busy" });
+			expect(await send.json()).toMatchObject({ status: "unknown" });
 			expect(h.sent).toEqual([]);
 			const cancel = await h.call(`/api/app/approvals/mail/${row.id}`, {
 				method: "POST",

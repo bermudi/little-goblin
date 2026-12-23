@@ -432,7 +432,7 @@ export function startMailApproval(deps: MailApprovalDeps, tickMs = SWEEP_TICK_MS
 			log.warn("mail tap on a stuck sending row — send outcome unknown, not resending", {
 				outbox: id,
 			});
-			return { kind: row.sender === null ? "busy" : "unknown", row };
+			return { kind: "unknown", row };
 		}
 		if (row.status !== "pending") {
 			forms.delete(id);

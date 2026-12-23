@@ -216,7 +216,7 @@ describe("send crash window", () => {
 			expect(h.settles.some((t) => t.includes("never sent"))).toBe(false);
 			// A re-tap refuses to resend while the verdict is unknown…
 			const again = await h.approval.decide(row.id, "send", APP_ACTOR);
-			expect(again.kind).toBe("busy");
+			expect(describeMailDecision(again)).toBe("send outcome unknown — check Sent mail before re-queuing");
 			expect(h.delivered).toBe(1);
 			// …and the operator can abandon the claim explicitly.
 			const cancelled = await h.approval.decide(row.id, "cancel", APP_ACTOR);
@@ -247,7 +247,7 @@ describe("send crash window", () => {
 			expect(h.outbox.get(row.id)!.status).toBe("sending");
 			// A re-tap refuses to resend while the outcome is unresolved…
 			const again = await h.approval.decide(row.id, "send", APP_ACTOR);
-			expect(again.kind).toBe("busy");
+			expect(again.kind).toBe("unknown");
 			expect(h.delivered).toBe(1);
 			// …and the operator can still abandon the claim explicitly.
 			const cancelled = await h.approval.decide(row.id, "cancel", APP_ACTOR);

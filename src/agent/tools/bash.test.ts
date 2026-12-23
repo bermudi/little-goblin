@@ -4,7 +4,8 @@ import * as fs from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { paths } from "../../home-layout.ts";
-import { bashTool } from "./bash.ts";
+import { bashTool, MAX_CAPTURE } from "./bash.ts";
+import { MAX_FILE_BYTES } from "./read.ts";
 
 const opts = { toolCallId: "t1", messages: [], context: {} };
 
@@ -14,6 +15,10 @@ interface BashResult {
 	truncated?: boolean;
 	output?: string;
 }
+
+test("a spilled capture of both streams stays readable with the read tool", () => {
+	expect(2 * MAX_CAPTURE).toBeLessThanOrEqual(MAX_FILE_BYTES);
+});
 
 let home: string;
 let originalHome: string | undefined;

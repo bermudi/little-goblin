@@ -975,6 +975,7 @@ const {
 	programApproval,
 	stopTelegramProgramApproval,
 	memoryWorker,
+	desktops,
 } = booted;
 
 let shuttingDown = false;
@@ -1051,6 +1052,7 @@ async function shutdown(signal: string): Promise<void> {
 	programs.close();
 	outbox.close();
 	delegations?.close();
+	desktops?.close();
 	homeLock.release();
 	log.info("bye", { signal });
 	process.exit(0);

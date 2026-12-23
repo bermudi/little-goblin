@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { AuthRecordError } from "../auth.ts";
+import { setLogFile } from "../log.ts";
+import { tmpDir } from "../testkit.ts";
 import { HindsightClient, HindsightError, type MemoryDocument } from "./hindsight.ts";
 
 const servers: ReturnType<typeof Bun.serve>[] = [];
@@ -51,7 +56,7 @@ describe("Hindsight HTTP boundary", () => {
 			expect(await request.json()).toEqual({
 				query: "related",
 				max_tokens: 2048,
-				budget: "low",
+				budget: "mid",
 				prefer_observations: true,
 				min_scores: { semantic: 0.3 },
 			});
@@ -183,7 +188,7 @@ describe("Hindsight HTTP boundary", () => {
 				body: {
 					query: "notification preference",
 					max_tokens: 512,
-					budget: "low",
+					budget: "mid",
 					prefer_observations: true,
 				},
 			},
@@ -395,6 +400,28 @@ describe("Hindsight HTTP boundary", () => {
 		});
 		await expect(stalled.recall("query")).rejects.toMatchObject({ kind: "timeout" });
 		expect(calls).toBe(0);
+	});
+
+	test("an auth failure logs the record name and reason kind, never the message", async () => {
+		const logPath = join(tmpDir("goblin-hindsight-log-"), "goblin.log");
+		setLogFile(logPath);
+		try {
+			const client = new HindsightClient({
+				baseUrl: fake(() => Response.json({ results: [] })),
+				bankId: "g",
+				authRecord: "memory-key",
+				auth: async () => {
+					throw new AuthRecordError("exit", "private command output");
+				},
+			});
+			await expect(client.recall("query")).rejects.toThrow("Hindsight auth failure");
+		} finally {
+			setLogFile(null);
+		}
+		const lines = readFileSync(logPath, "utf8");
+		expect(lines).toContain('"record":"memory-key"');
+		expect(lines).toContain('"reason":"exit"');
+		expect(lines).not.toContain("private command output");
 	});
 
 	test("already cancelled calls do not reach the server; caller cancellation is not retryable", async () => {

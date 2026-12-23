@@ -54,7 +54,8 @@ model catalog**.
   else the parent's model. All of goblin's providers work, including the
   [Claude Code subscription engine](model.md#the-claude-code-engine--a-second-turn-engine).
 - **Tools.** The agent type's allowlist, limited to the tools the parent
-  turn has. A child never gets `agent` (depth 1), `delegate` (only the
+  turn has. `script` follows the same rule: a type that lists its tools
+  gets `script` only by naming it. A child never gets `agent` (depth 1), `delegate` (only the
   operator starts a harness run, and a child does not hear the operator),
   or a tool that talks to a channel (`send`, `speak`, `ui`, `mail`).
 - **Memory.** No recall and no retention: a child's exchanges are not

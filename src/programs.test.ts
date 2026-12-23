@@ -165,6 +165,22 @@ describe("nextFire", () => {
 			});
 		});
 
+		test.each(["*/10 0-4 * * *", "*/10 * * * *", "30 1 * * *", "15,45 1 * * *", "0 * * * *", "5 1-2 * * *"])(
+			"fall-back: the latest occurrence of %s is always one the schedule itself reaches",
+			(cron) => {
+				inZone("America/New_York", () => {
+					const first = nextFire(cron, new Date("2026-10-31T03:59:00Z"));
+					const reached: number[] = [];
+					for (let at = first; at.getTime() < Date.parse("2026-11-01T10:00:00Z"); at = nextFire(cron, at)) reached.push(at.getTime());
+					for (let scan = Date.parse("2026-11-01T04:30:00Z"); scan < Date.parse("2026-11-01T09:00:00Z"); scan += 5 * 60_000) {
+						const through = new Date(scan + 30_000);
+						const last = reached.findLast((at) => at <= through.getTime());
+						expect(latestFireAtOrBefore(cron, first, through).getTime()).toBe(last ?? Number.NaN);
+					}
+				});
+			},
+		);
+
 		test("a sparse annual cron whose only occurrence is in the spring-forward gap", () => {
 			inZone("America/New_York", () => {
 				const cron = "30 2 * 3 0#2"; // 2nd Sunday of March, 02:30 — the US gap
@@ -175,6 +191,107 @@ describe("nextFire", () => {
 					"2026-03-08T07:30:00.000Z",
 				); // 5 min — a backward lookup reads 20 years
 			});
+		});
+	});
+
+	describe("a 45-minute-offset clock change (Pacific/Chatham)", () => {
+		const cron = "*/5 * * * *";
+
+		test("the schedule never steps back into the past around the autumn change", () => {
+			inZone("Pacific/Chatham", () => {
+				let at = new Date("2026-04-04T13:00:00Z");
+				for (let tick = 0; tick < 6; tick++) {
+					const now = new Date(at.getTime() + 30_000);
+					const next = nextFire(cron, now);
+					expect(next.getTime()).toBeGreaterThan(now.getTime());
+					at = next;
+				}
+				expect(nextFire(cron, new Date("2026-04-04T13:10:30Z")).toISOString()).toBe(
+					"2026-04-04T13:15:00.000Z",
+				);
+			});
+		});
+
+		test("a catch-up across the change counts each occurrence once", () => {
+			inZone("Pacific/Chatham", () => {
+				const first = new Date("2026-04-04T13:00:00Z");
+				const scan = new Date("2026-04-04T13:32:00Z");
+				expect(latestFireAtOrBefore(cron, first, scan).toISOString()).toBe(
+					"2026-04-04T13:30:00.000Z",
+				);
+				expect(missedCount(cron, first, scan)).toBe(7);
+			});
+		});
+	});
+
+	describe("a clock change that cron-parser steps over (#1221)", () => {
+		test("Chatham, clocks forward: the schedule keeps every even minute and the latest agrees", () => {
+			inZone("Pacific/Chatham", () => {
+				const cron = "*/2 * * * *";
+				const first = new Date("2026-09-26T11:01:00Z");
+				const scan = new Date("2026-09-26T13:30:00Z");
+				expect(nextFire(cron, new Date("2026-09-26T13:13:00Z")).toISOString()).toBe(
+					"2026-09-26T13:15:00.000Z",
+				);
+				let at = first;
+				let steps = 0;
+				let last = first;
+				while (at.getTime() <= scan.getTime()) {
+					last = at;
+					steps++;
+					at = nextFire(cron, at);
+				}
+				expect(latestFireAtOrBefore(cron, first, scan).toISOString()).toBe(last.toISOString());
+				expect(missedCount(cron, first, scan)).toBe(steps);
+			});
+		});
+
+		test("Lord Howe, 30-minute change: a due hourly job still gets its latest and its count", () => {
+			inZone("Australia/Lord_Howe", () => {
+				const cron = "0 * * * *";
+				const first = new Date("2026-04-04T13:00:00Z");
+				const scan = new Date("2026-04-04T14:30:00Z");
+				expect(() => nextFire(cron, new Date("2026-04-04T14:00:00Z"))).not.toThrow();
+				const latest = latestFireAtOrBefore(cron, first, scan);
+				expect(latest.getTime()).toBeGreaterThanOrEqual(first.getTime());
+				expect(latest.getTime()).toBeLessThanOrEqual(scan.getTime());
+				expect(missedCount(cron, first, scan)).toBeGreaterThanOrEqual(1);
+			});
+		});
+	});
+
+	describe("clocks go back", () => {
+		test.each([
+			["America/New_York", "30 1 * * *", "2026-11-01T06:05:00Z", "2026-11-02T06:30:00.000Z"],
+			["America/New_York", "* 1 * * *", "2026-11-01T06:05:00Z", "2026-11-02T06:00:00.000Z"],
+			["Europe/Berlin", "30 2 * * *", "2026-10-25T01:05:00Z", "2026-10-26T01:30:00.000Z"],
+			["Pacific/Chatham", "0 3 * * *", "2026-04-04T14:05:00Z", "2026-04-05T14:15:00.000Z"],
+			["Australia/Lord_Howe", "45 1 * * *", "2026-04-04T15:05:00Z", "2026-04-05T15:15:00.000Z"],
+		])("%s: %s run late inside the repeated hour waits for the next day", (zone, cron, late, next) => {
+			inZone(zone, () => {
+				expect(nextFire(cron, new Date(late)).toISOString()).toBe(next);
+			});
+		});
+
+		test("Lord Howe: a two-minute job runs through the repeated half hour", () => {
+			inZone("Australia/Lord_Howe", () => {
+				let at = new Date("2026-04-04T14:30:00Z");
+				while (at.getTime() < Date.parse("2026-04-04T16:00:00Z")) {
+					const next = nextFire("*/2 * * * *", at);
+					expect(next.getTime() - at.getTime()).toBe(120_000);
+					at = next;
+				}
+			});
+		});
+	});
+
+	test.each([
+		["0 3 * * 0", "2026-03-28T16:00:00Z", "2026-04-04T16:30:00.000Z"],
+		["0 3 5 4 *", "2025-04-06T00:00:00Z", "2026-04-04T16:30:00.000Z"],
+		["0 3 5 4 *", "2025-09-01T00:00:00Z", "2026-04-04T16:30:00.000Z"],
+	])("Lord Howe: %s from %s reaches the far clock-change day", (cron, from, next) => {
+		inZone("Australia/Lord_Howe", () => {
+			expect(nextFire(cron, new Date(from)).toISOString()).toBe(next);
 		});
 	});
 
@@ -618,6 +735,41 @@ describe("mail trigger", () => {
 		expect(s.get(p.id)!.mailHistoryId).toBe("1000");
 		expect(s.get(p.id)!.mailRevision).toBe(2);
 	});
+
+	for (const op of ["markRan", "advancePastDue"] as const) {
+		test(`${op} reserves the writer before it reads the row`, () => {
+			const path = tmpDb("goblin-programs-");
+			const a = openPrograms(path);
+			const b = openPrograms(path);
+			const p = a.create({ name: "w", charter: "c", cron: "0 9 * * *", address: ADDRESS }, NOW);
+			let intruder: unknown = null;
+			const intrude = (): void => {
+				if (intruder !== null) return;
+				try {
+					b.update(p.id, { cron: "0 5 * * *" });
+				} catch (err) {
+					intruder = err;
+				}
+			};
+			const now = new (class extends Date {
+				override getTime(): number {
+					intrude();
+					return super.getTime();
+				}
+				override valueOf(): number {
+					intrude();
+					return super.valueOf();
+				}
+				override toISOString(): string {
+					intrude();
+					return super.toISOString();
+				}
+			})(NOW);
+			a[op](p.id, now);
+			expect(String(intruder)).toMatch(/locked|busy/i);
+			expect(a.get(p.id)!.cron).toBe("0 9 * * *");
+		});
+	}
 
 	test("a second connection cannot change the filter between an edit's read and write", () => {
 		const path = tmpDb("goblin-programs-");

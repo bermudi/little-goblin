@@ -36,6 +36,8 @@ function inside(root: string, path: string): boolean {
 	return path === root || path.startsWith(root + sep);
 }
 
+const EXPORT_NAME_TRIES = 1000;
+
 /** Collision candidate at index i: `name.ext`, `name.1.ext`, … — pure;
  *  the exclusive write below is what proves the name is free. */
 function numberedCandidate(base: string, i: number): string {
@@ -309,7 +311,7 @@ export function exportBytes(
 	// The probe is the exclusive write itself: two parallel exports of
 	// the same basename can't pick one "free" name and rename-clobber
 	// each other — EEXIST hands the loser the next numbered candidate.
-	for (let i = 0; ; i++) {
+	for (let i = 0; i < EXPORT_NAME_TRIES; i++) {
 		const candidate = numberedCandidate(base, i);
 		const written = writeExportBytes(workspace, join(relDir, candidate), data, {
 			exclusive: true,
@@ -318,6 +320,9 @@ export function exportBytes(
 		if ("error" in written) return written;
 		return { rel: join(relDir, candidate) };
 	}
+	return {
+		error: `refused: no free name for ${base} in ${relDir} after ${EXPORT_NAME_TRIES} tries — clear old exports`,
+	};
 }
 
 /** Write exported bytes under `<relDir>/<name>` exactly — the

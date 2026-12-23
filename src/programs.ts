@@ -16,10 +16,10 @@ import type { CronExpression} from "cron-parser";
 import { CronExpressionParser } from "cron-parser";
 import { z } from "zod";
 import { log } from "./log.ts";
-import { openProgramProposals } from './program-proposals.ts';
+import { openProgramProposals, proposalTarget } from './program-proposals.ts';
 import type { ProgramDraft, ProgramPatchRequest, ProgramProposals, ProposalCore } from './program-proposals.ts';
 import { SQLITE_BUSY_TIMEOUT_MS } from "./sqlite.ts";
-import { telegramAddressOf, telegramTarget, validTarget } from './targets.ts';
+import { telegramAddressOf, validTarget } from './targets.ts';
 import type { ConversationTarget } from './targets.ts';
 import { errorMessage, isObject } from "./narrow.ts";
 
@@ -69,10 +69,6 @@ export class ProgramRuleError extends Error {
 export type ProgramAddress =
 	| { target: ConversationTarget }
 	| { chatId: number; threadId: number | null };
-
-export function programAddressTarget(address: ProgramAddress): ConversationTarget {
-	return "target" in address ? address.target : telegramTarget(address.chatId, address.threadId);
-}
 
 export interface CreateProgram {
 	name: string;
@@ -154,7 +150,62 @@ export interface ProgramsStore {
 // Validate + compute. Throws with cron-parser's own message — the tool
 // boundary surfaces it to the model, so it must be human-readable.
 export function nextFire(cron: string, from: Date): Date {
-	return parseCron(cron, from).next().toDate();
+	let cursor = from;
+	for (let window = 0; window < MAX_SCAN_WINDOWS; window++) {
+		const expression = parseCron(cron, cursor);
+		const skipsRepeat = expression.fields.hour.values.length < 24;
+		let hint: Date | null = null;
+		try {
+			const next = expression.next().toDate();
+			if (next.getTime() > cursor.getTime()) hint = next;
+		} catch (err) {
+			if (!errorMessage(err).includes("loop limit")) throw err;
+		}
+		const firstMinute = (Math.floor(cursor.getTime() / 60_000) + 1) * 60_000;
+		const windowEnd = Math.min(
+			hint === null ? Number.POSITIVE_INFINITY : hint.getTime(),
+			firstMinute + STEP_BACK_SCAN_MINUTES * 60_000,
+		);
+		const scanner = parseCron(cron, cursor);
+		for (let at = firstMinute; at < windowEnd; at += 60_000) {
+			if (scanner.includesDate(new Date(at)) && !(skipsRepeat && isRepeatedWallClock(at))) return new Date(at);
+		}
+		if (hint !== null) {
+			if (!skipsRepeat || !isRepeatedWallClock(hint.getTime())) return hint;
+			cursor = lastRepeatedMinute(hint);
+			continue;
+		}
+		cursor = new Date(Math.max(windowEnd - 1, beforeNextClockChange(cursor)));
+	}
+	throw new Error(`no occurrence of cron "${cron}" found after ${from.toISOString()}`);
+}
+
+const DAY_MS = 24 * 60 * 60_000;
+
+function beforeNextClockChange(cursor: Date): number {
+	const offsetAt = (ms: number): number => new Date(ms).getTimezoneOffset();
+	const start = cursor.getTime() - DAY_MS;
+	const offset = offsetAt(start);
+	for (let day = 1; day <= 366; day++) {
+		if (offsetAt(start + day * DAY_MS) !== offset) {
+			return start + (day - 1) * DAY_MS - STEP_BACK_SCAN_MINUTES * 60_000;
+		}
+	}
+	return cursor.getTime();
+}
+
+const CLOCK_REPEAT_MINUTES = [15, 30, 45, 60, 90, 120];
+
+function isRepeatedWallClock(ms: number): boolean {
+	const eastMinutes = (at: number): number => -new Date(at).getTimezoneOffset();
+	const here = eastMinutes(ms);
+	return CLOCK_REPEAT_MINUTES.some((span) => eastMinutes(ms - span * 60_000) - here === span);
+}
+
+function lastRepeatedMinute(from: Date): Date {
+	let ms = from.getTime();
+	while (isRepeatedWallClock(ms + 60_000)) ms += 60_000;
+	return new Date(ms);
 }
 
 // The latest occurrence at or before `through`, walked forward from
@@ -186,6 +237,8 @@ export function nextFire(cron: string, from: Date): Date {
 // across a fall-back boundary (it starts producing the repeat the
 // pure-forward sequence never yields).
 const MAX_CATCHUP_STEPS = 10_000;
+const STEP_BACK_SCAN_MINUTES = 180;
+const MAX_SCAN_WINDOWS = 48;
 
 // Occurrences in [firstMissed, through] inclusive — the coalesced count
 // a catch-up fire reports. Bounded like the catch-up scan itself.
@@ -193,11 +246,18 @@ export function missedCount(cron: string, firstMissed: Date, through: Date): num
 	let n = 0;
 	for (let at = firstMissed; at.getTime() <= through.getTime() && n < MAX_CATCHUP_STEPS; ) {
 		n++;
-		const next = parseCron(cron, at).next().toDate();
-		if (next.getTime() <= at.getTime()) break;
-		at = next;
+		at = nextFire(cron, at);
 	}
 	return n;
+}
+
+function inRepeatedHour(at: Date): boolean {
+	const before = new Date(at.getTime() - STEP_BACK_SCAN_MINUTES * 60_000).getTimezoneOffset();
+	const repeatedMinutes = at.getTimezoneOffset() - before;
+	return (
+		repeatedMinutes > 0 &&
+		new Date(at.getTime() - repeatedMinutes * 60_000).getTimezoneOffset() === before
+	);
 }
 
 export function latestFireAtOrBefore(cron: string, firstMissed: Date, through: Date): Date {
@@ -211,15 +271,19 @@ export function latestFireAtOrBefore(cron: string, firstMissed: Date, through: D
 	// candidate: a fall-back repeat's predecessor steps over it while
 	// a real member's lands on it; stepping forward must then overshoot
 	// `through`, or a member sits between.
+	let start = firstMissed;
 	try {
 		const cand = parseCron(cron, new Date(through.getTime() + 1))
 			.prev()
 			.toDate();
-		if (cand.getTime() >= firstMissed.getTime()) {
+		if (cand.getTime() >= firstMissed.getTime() && cand.getTime() <= through.getTime()) {
 			const back = parseCron(cron, cand).prev().toDate();
-			if (
-				parseCron(cron, back).next().getTime() === cand.getTime() &&
-				parseCron(cron, cand).next().getTime() > through.getTime()
+			if (inRepeatedHour(cand)) {
+				const near = nextFire(cron, new Date(cand.getTime() - STEP_BACK_SCAN_MINUTES * 60_000));
+				if (near.getTime() > firstMissed.getTime() && near.getTime() <= through.getTime()) start = near;
+			} else if (
+				nextFire(cron, back).getTime() === cand.getTime() &&
+				nextFire(cron, cand).getTime() > through.getTime()
 			) {
 				return cand;
 			}
@@ -235,10 +299,10 @@ export function latestFireAtOrBefore(cron: string, firstMissed: Date, through: D
 			through: through.toISOString(),
 		});
 	}
-	let latest = firstMissed.getTime();
-	let at = firstMissed;
+	let latest = start.getTime();
+	let at = start;
 	for (let steps = 0; ; steps++) {
-		const next = parseCron(cron, at).next();
+		const next = nextFire(cron, at);
 		const nextMs = next.getTime();
 		if (nextMs > through.getTime()) return new Date(latest);
 		if (steps >= MAX_CATCHUP_STEPS) {
@@ -250,10 +314,7 @@ export function latestFireAtOrBefore(cron: string, firstMissed: Date, through: D
 			return new Date(latest);
 		}
 		latest = nextMs;
-		// A plain Date, never the returned CronDate: the CronDate copy
-		// constructor carries the previous search's DST flags into the
-		// next one, and only a fresh start reproduces nextFire's steps.
-		at = next.toDate();
+		at = next;
 	}
 }
 
@@ -570,6 +631,36 @@ export function openPrograms(dbPath: string): ProgramsStore {
 		return rowToProgram(qGet.get(id));
 	});
 
+	const markRan = db.transaction((id: number, now: Date): void => {
+		// The program row is the source of truth for cron — read it fresh
+		// so an edit that landed between fire and mark still advances on
+		// the *current* expression. Hook-only programs stamp last_run and
+		// keep their null next_run.
+		const row = qGet.get(id);
+		if (row === null) return;
+		const program = rowToProgram(row);
+		const next =
+			program.cron === null ? program.nextRun : nextFire(program.cron, now).toISOString();
+		qMark.run(now.toISOString(), next, id);
+	});
+	const advancePastDue = db.transaction((id: number, now: Date): string | null => {
+		const row = qGet.get(id);
+		if (row === null) return null;
+		const program = rowToProgram(row);
+		if (program.cron === null) return null;
+		const next = nextFire(program.cron, now).toISOString();
+		qAdvance.run(next, id);
+		return next;
+	});
+	const setHook = db.transaction((id: number, hash: string | null): Program | null => {
+		const row = qGet.get(id);
+		if (row === null) return null;
+		const program = rowToProgram(row);
+		requireTrigger(program.cron, hash, program.mailFilter);
+		qHook.run(hash, id);
+		return rowToProgram(qGet.get(id));
+	});
+
 	// The one create path — fixtures, the proposal store's activation,
 	// and any trusted caller all land here so the same validation
 	// holds; the model-facing tool no longer reaches it directly.
@@ -593,7 +684,7 @@ export function openPrograms(dbPath: string): ProgramsStore {
 		) {
 			requireTrigger(cron, hookHash, mailFilter);
 			validateLateness(cron, maxLatenessMinutes);
-			const destination = programAddressTarget(address);
+			const destination = proposalTarget(address);
 			if (!validTarget(destination)) {
 				throw new ProgramRuleError(`invalid program destination "${destination}"`);
 			}
@@ -659,25 +750,10 @@ export function openPrograms(dbPath: string): ProgramsStore {
 			return decodeScan(qDue.all(now.toISOString()), "due");
 		},
 		markRan(id, now) {
-			// The program row is the source of truth for cron — read it fresh
-			// so an edit that landed between fire and mark still advances on
-			// the *current* expression. Hook-only programs stamp last_run and
-			// keep their null next_run.
-			const row = qGet.get(id);
-			if (row === null) return;
-			const program = rowToProgram(row);
-			const next =
-				program.cron === null ? program.nextRun : nextFire(program.cron, now).toISOString();
-			qMark.run(now.toISOString(), next, id);
+			markRan.immediate(id, now);
 		},
 		advancePastDue(id, now) {
-			const row = qGet.get(id);
-			if (row === null) return null;
-			const program = rowToProgram(row);
-			if (program.cron === null) return null;
-			const next = nextFire(program.cron, now).toISOString();
-			qAdvance.run(next, id);
-			return next;
+			return advancePastDue.immediate(id, now);
 		},
 		markFired(id, now) {
 			qFired.run(now.toISOString(), id);
@@ -686,12 +762,7 @@ export function openPrograms(dbPath: string): ProgramsStore {
 			qSkipped.run(at.toISOString(), reason, id);
 		},
 		setHook(id, hash) {
-			const row = qGet.get(id);
-			if (row === null) return null;
-			const program = rowToProgram(row);
-			requireTrigger(program.cron, hash, program.mailFilter);
-			qHook.run(hash, id);
-			return rowToProgram(qGet.get(id));
+			return setHook.immediate(id, hash);
 		},
 		setMailFilter(id, filter) {
 			return setMailFilter.immediate(id, filter);

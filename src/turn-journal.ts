@@ -731,6 +731,9 @@ export function openTurnJournal(db: Database, opts: OpenTurnJournalOpts = {}): T
 	const qFinish = db.query(
 		"UPDATE turn_runs SET status = ?, delivery = ?, finished_ms = ? WHERE run_id = ?",
 	);
+	const qFinishCompleted = db.query(
+		"UPDATE turn_runs SET status = ?, delivery = ?, finished_ms = ?, partial = NULL WHERE run_id = ?",
+	);
 	const qRunStatus = db.query<{ status: string }, [string]>(
 		"SELECT status FROM turn_runs WHERE run_id = ?",
 	);
@@ -1009,7 +1012,7 @@ export function openTurnJournal(db: Database, opts: OpenTurnJournalOpts = {}): T
 			db.run(`UPDATE turn_runs SET ${sets.join(", ")} WHERE run_id = ?`, [...vals, runId]);
 		},
 		finishRun(runId, status, delivery) {
-			qFinish.run(status, delivery, Date.now(), runId);
+			(status === "completed" ? qFinishCompleted : qFinish).run(status, delivery, Date.now(), runId);
 		},
 		noteReplyLanded(runId, replySeq) {
 			qReplyLanded.run(replySeq, runId);

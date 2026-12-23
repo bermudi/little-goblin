@@ -381,10 +381,6 @@ function withoutStatusTail(text: string): string {
 	return marker === -1 ? text : text.slice(0, marker);
 }
 
-// Symbols read aloud instead of seen: pipes between table cells, rules,
-// entities, snake_case underscores all become speech-shaped text. The
-// result must be idempotent — tg callers pre-strip, then the speaker
-// boundary strips again.
 function stripMarkdown(text: string): string {
 	return (
 		text

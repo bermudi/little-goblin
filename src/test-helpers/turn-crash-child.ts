@@ -35,6 +35,8 @@ const MODE = process.env.MODE ?? "";
 if (DB_PATH === "" || MARKER_PATH === "" || MODE === "") {
 	throw new Error("DB_PATH/MARKER_PATH/MODE are required");
 }
+const MODES = ["plan-only", "hang-in-tool", "complete-then-stall", "reply-stall", "overflow-stall"];
+if (!MODES.includes(MODE)) throw new Error(`unknown MODE ${MODE}; expected one of ${MODES.join(", ")}`);
 setLogFile(null);
 
 const idle = () => new Promise<never>(() => {});

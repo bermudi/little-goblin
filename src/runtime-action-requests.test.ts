@@ -602,6 +602,7 @@ describe("runtime action requests", () => {
 			lastUsedAt: 1,
 		};
 		const desktops: Desktops = {
+			close: () => {},
 			allocate: async () => ({ row }),
 			list: () => [row],
 			get: () => row,

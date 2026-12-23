@@ -36,7 +36,7 @@ import { log } from "../log.ts";
 import { ownedReader } from "../dispose.ts";
 import { boundedRun } from "../proc.ts";
 import { durableWriteBytes, durableWriteFile } from "../durable.ts";
-import { NAME_RE as SKILL_NAME_RE, parseSkill, readHead } from "./skills.ts";
+import { NAME_MAX, NAME_RE as SKILL_NAME_RE, parseSkill, readHead } from "./skills.ts";
 import type { CachedSkillDescriptor } from "../skill-part.ts";
 import { paths } from "../home-layout.ts";
 import { matchGroup } from "../match-group.ts";
@@ -192,6 +192,7 @@ export async function fetchSkill(rawUrl: string, deps: SkillFetchDeps = {}): Pro
 	const fetchImpl = deps.fetchImpl ?? fetch;
 	const now = deps.now ?? (() => new Date());
 	mkdirSync(cacheRoot, { recursive: true });
+	sweepStrandedStaging(cacheRoot, now().getTime());
 
 	// One download serves both the identity digest and the extraction —
 	// never a second fetch that could race a changed upstream.
@@ -332,7 +333,7 @@ export function stampVerdict(
 }
 
 const descriptorSchema = z.object({
-	name: z.string().regex(SKILL_NAME_RE).max(64),
+	name: z.string().regex(SKILL_NAME_RE).max(NAME_MAX),
 	description: z.string(),
 	sourceUrl: z.string(),
 	fetchedAt: z.string(),
@@ -356,13 +357,17 @@ export function readDescriptor(dir: string): CachedSkillDescriptor | null {
 		raw = JSON.parse(readFileSync(file, "utf8"));
 	} catch (err) {
 		if (isErrno(err) && err.code === "ENOENT") return null;
-		throw new Error(`skill descriptor unreadable at ${file}: ${stringify(err)}`, {
-			cause: err,
-		});
+		throw new SkillFetchError(
+			`skill descriptor unreadable at ${file}: ${stringify(err)}`,
+			"invalid",
+		);
 	}
 	const parsed = descriptorSchema.safeParse(raw);
 	if (!parsed.success) {
-		throw new Error(`skill descriptor invalid at ${file}: ${z.prettifyError(parsed.error)}`);
+		throw new SkillFetchError(
+			`skill descriptor invalid at ${file}: ${z.prettifyError(parsed.error)}`,
+			"invalid",
+		);
 	}
 	return parsed.data;
 }
@@ -429,6 +434,38 @@ interface TarEntry {
 	size: number;
 }
 
+const ESCAPES: Record<string, number> = { a: 7, b: 8, f: 12, n: 10, r: 13, t: 9, v: 11, "\\": 92 };
+
+function unescapeTarName(raw: string): string {
+	if (!raw.includes("\\")) return raw;
+	const bytes: number[] = [];
+	const src = new TextEncoder().encode(raw);
+	for (let i = 0; i < src.length; ) {
+		const b = src[i] ?? 0;
+		if (b !== 92) {
+			bytes.push(b);
+			i += 1;
+			continue;
+		}
+		const octal = /^[0-7]{3}/.exec(new TextDecoder().decode(src.slice(i + 1, i + 4)));
+		const escaped = ESCAPES[String.fromCharCode(src[i + 1] ?? 0)];
+		if (octal !== null) {
+			bytes.push(parseInt(octal[0], 8));
+			i += 4;
+		} else if (escaped !== undefined) {
+			bytes.push(escaped);
+			i += 2;
+		} else {
+			throw new SkillFetchError(`unrecognized escape in tar listing: ${raw.slice(0, 120)}`, "invalid");
+		}
+	}
+	try {
+		return new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(bytes));
+	} catch {
+		throw new SkillFetchError(`tar listing name is not valid UTF-8: ${raw.slice(0, 120)}`, "invalid");
+	}
+}
+
 function parseListing(text: string): TarEntry[] {
 	const entries: TarEntry[] = [];
 	for (const line of text.split("\n")) {
@@ -457,7 +494,7 @@ function parseListing(text: string): TarEntry[] {
 				: m[1] === "-"
 					? "file"
 					: "other";
-		entries.push({ kind, path: raw, size });
+		entries.push({ kind, path: unescapeTarName(raw), size });
 	}
 	return entries;
 }
@@ -754,12 +791,17 @@ function walkSubtree(root: string): Walked {
 	let bodyBytes = 0;
 	let fileCount = 0;
 	let dirBytes = 0;
+	let dirCount = 0;
 	const visit = (path: string): void => {
 		const stats = lstatSync(path);
 		if (stats.isSymbolicLink()) {
 			throw new SkillFetchError(`symlink inside fetched skill: ${basename(path)}`, "invalid");
 		}
 		if (stats.isDirectory()) {
+			dirCount++;
+			if (dirCount > DIRS_MAX) {
+				throw new SkillFetchError(`skill has over ${DIRS_MAX} directories`, "oversized");
+			}
 			for (const entry of readdirSync(path)) visit(join(path, entry));
 			return;
 		}
@@ -846,6 +888,23 @@ function statSyncOrNull(path: string): ReturnType<typeof statSync> | null {
 	} catch (err) {
 		if (isErrno(err) && err.code === "ENOENT") return null;
 		throw err;
+	}
+}
+
+const STRANDED_STAGING_MS = 60 * 60 * 1000;
+
+function sweepStrandedStaging(cacheRoot: string, nowMs: number): void {
+	for (const name of readdirSync(cacheRoot)) {
+		if (!name.startsWith(".fetch-")) continue;
+		const path = join(cacheRoot, name);
+		try {
+			if (nowMs - lstatSync(path).mtimeMs < STRANDED_STAGING_MS) continue;
+		} catch (err) {
+			if (isErrno(err) && err.code === "ENOENT") continue;
+			throw err;
+		}
+		log.info("skill fetch staging swept — a killed fetch left it behind", { path });
+		cachedCleanup(path);
 	}
 }
 

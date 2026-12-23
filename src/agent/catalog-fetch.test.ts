@@ -76,6 +76,37 @@ describe("createCachedCatalog fetch failure logging", () => {
 		}
 	});
 
+	test("a catalog response over the byte cap is refused and the saved copy is kept", async () => {
+		const dir = tmpDir("goblin-catalog-");
+		writeFileSync(join(dir, "cache.json"), JSON.stringify("saved"));
+		const prevFetch = globalThis.fetch;
+		try {
+			const catalog = makeCatalog(join(dir, "cache.json"));
+			const chunk = new Uint8Array(1024 * 1024).fill(97);
+			let sent = 0;
+			globalThis.fetch = (() =>
+				Promise.resolve(
+					new Response(
+						new ReadableStream<Uint8Array>({
+							pull(controller) {
+								if (sent++ >= 64) return controller.close();
+								controller.enqueue(chunk);
+							},
+						}),
+					),
+				)) as unknown as typeof fetch;
+			let result: string | null = "unset";
+			const lines = await captureLogs(async () => {
+				result = await catalog.ensure();
+			});
+			expect(result).toBe("saved");
+			expect(sent).toBeLessThan(40);
+			expect(String(fetchFailed(lines)[0]?.error ?? JSON.stringify(lines))).toContain("response over");
+		} finally {
+			globalThis.fetch = prevFetch;
+		}
+	});
+
 	test("fetch fails with no copy: warns the stale note and returns null", async () => {
 		const dir = tmpDir("goblin-catalog-");
 		const prevFetch = globalThis.fetch;

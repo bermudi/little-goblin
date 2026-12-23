@@ -74,6 +74,12 @@ function appendTrigger(store: ConversationStore, conversationId: string, calls: 
 }
 
 describe("wake store — a real killed process", () => {
+	test("an unknown MODE makes the child exit instead of running the wrong crash", async () => {
+		const { child, marker } = spawn("recorde", "typo");
+		expect(await child.exited).not.toBe(0);
+		expect(existsSync(marker)).toBe(false);
+	});
+
 	test("kill after the record commits: the wake is pending and recovery appends once", async () => {
 		const { child, dbPath, marker } = spawn("recorded", "recorded");
 		await until(() => existsSync(marker), "record committed in child");

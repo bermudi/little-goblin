@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { buildLearnPrompt } from "../learn.ts";
 import { toMessage } from '../message.ts';
+import { messagePartSchema } from "../message-schema.ts";
 import type { Message } from '../message.ts';
 import { z } from "zod";
 import { CHAT_NOTE_NOTICE_PART, NotePinsRefused } from "../chat-note-pins.ts";
@@ -112,6 +113,13 @@ const chatBody = z
 										path: [i],
 										message: "a file part carries string mediaType and url",
 									});
+								}
+								continue;
+							}
+							const fields = messagePartSchema.safeParse(p);
+							if (!fields.success) {
+								for (const issue of fields.error.issues) {
+									ctx.addIssue({ code: "custom", path: [i, ...issue.path], message: issue.message });
 								}
 								continue;
 							}

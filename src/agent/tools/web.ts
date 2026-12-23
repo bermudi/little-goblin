@@ -203,3 +203,12 @@ export function fenceUntrusted(tag: string, note: string, body: string): string 
 	const safe = body.replace(new RegExp(`</${esc}`, "gi"), `<\\/${esc}`);
 	return `<${tag}>\n${safe}\n</${tag}>\n${note}`;
 }
+
+const BINARY_SAMPLE_CHARS = 4_096;
+
+export function looksBinary(bytes: Uint8Array, text: string): boolean {
+	if (bytes.includes(0)) return true;
+	const sample = text.slice(0, BINARY_SAMPLE_CHARS);
+	const unreadable = sample.match(/[^\P{Cc}\t\n\r]|\uFFFD/gu)?.length ?? 0;
+	return unreadable * 5 > sample.length;
+}

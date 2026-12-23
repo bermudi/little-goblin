@@ -64,7 +64,9 @@ export function sanitizeTitle(raw: string): string | null {
 		.replace(/[\s"'`#*_>.…]+$/, "")
 		.replace(/\s+/g, " ");
 	if (title === "") return null;
-	return [...title].slice(0, MAX_TITLE_CHARS).join("");
+	if (title.length <= MAX_TITLE_CHARS) return title;
+	const high = title.charCodeAt(MAX_TITLE_CHARS - 1);
+	return title.slice(0, high >= 0xd800 && high <= 0xdbff ? MAX_TITLE_CHARS - 1 : MAX_TITLE_CHARS);
 }
 
 // The dedicated titleModel wins; unset, the conversation's own model

@@ -21,6 +21,7 @@ import { openPrograms } from "../programs.ts";
 import { SkillSources } from "../skill-provenance.ts";
 import { useHome } from "../testkit.ts";
 import { handleAppApi, resolveAppAuth, type AppChannelDeps } from "./app-channel.ts";
+import { capJsonBody } from "./app-shared.ts";
 import { APP_TOKEN_NAME, APP_TOKEN_VALUE, setup } from "./app-testing.ts";
 import { startHttp } from "./mod.ts";
 import type { OperatorDeps } from "./operator-deps.ts";
@@ -30,6 +31,61 @@ import type {
 	MemoriesListResponse,
 	ThreadSkillItem,
 } from "./operator-wire.ts";
+
+describe("app JSON body cap", () => {
+	test("a JSON body past the shared cap is refused with 413 before any route reads it", async () => {
+		const { http, call } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const post = (ref: string) =>
+				call("/api/app/favorites", {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ ref, on: false }),
+				});
+			expect((await post("zai/m")).status).toBe(200);
+			const big = await post("x".repeat(17 * 1024 * 1024));
+			expect(big.status).toBe(413);
+			expect(await big.json()).toEqual({ error: "request body too large" });
+		} finally {
+			http.stop();
+		}
+	});
+});
+
+describe("app JSON body cap and stricter forms", () => {
+	function streamed(path: string, declared: number) {
+		let pulled = 0;
+		const body = new ReadableStream<Uint8Array>({
+			pull(controller) {
+				pulled++;
+				controller.enqueue(new Uint8Array(1024 * 1024));
+				if (pulled === 15) controller.close();
+			},
+		}, { highWaterMark: 0 });
+		const req = new Request(`http://localhost${path}`, {
+			method: "POST",
+			headers: { "content-type": "application/json", "content-length": String(declared) },
+			body,
+			duplex: "half",
+		} as RequestInit);
+		return { req, pulled: () => pulled };
+	}
+
+	test("sign-in and key forms keep their own smaller limit: the shared cap leaves their body unread", async () => {
+		for (const path of [
+			"/api/app/task-secrets/abc?conversationId=app%2Fchat",
+			"/api/app/browser-signins/child-1/abc?conversationId=app%2Fchat",
+		]) {
+			const { req, pulled } = streamed(path, 15 * 1024 * 1024);
+			expect(await capJsonBody(req)).toBe(req);
+			expect(pulled()).toBe(0);
+		}
+		const { req, pulled } = streamed("/api/app/favorites", 15 * 1024 * 1024);
+		const capped = await capJsonBody(req);
+		expect(capped).not.toBe(req);
+		expect(pulled()).toBe(15);
+	});
+});
 
 describe("app channel http", () => {
 	test("boot resolution logs the auth mode — trust mode warns about funnel", () => {

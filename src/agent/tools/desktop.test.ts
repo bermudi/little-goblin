@@ -62,6 +62,7 @@ function rig(over: Partial<Desktops>, workspace = mkdtempSync(join(tmpdir(), "go
 			return fn(...a);
 		};
 	const desktops: Desktops = {
+		close: () => {},
 		allocate: rec("allocate", async () => ({ row: fakeRow() })),
 		list: () => [fakeRow()],
 		get: () => fakeRow(),

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -45,6 +45,26 @@ const exec = (t: ReturnType<typeof fetchTool>, input: unknown) =>
 const ARTICLE_HTML = `<!doctype html>
 <html><head><title>The Title</title></head>
 <body><article><h1>The Title</h1>${"<p>Sentence about the subject matter. </p>".repeat(30)}</article></body></html>`;
+
+function serveUntyped(body: Uint8Array): string {
+	const server = Bun.listen({
+		hostname: "127.0.0.1",
+		port: 0,
+		socket: {
+			data(socket) {
+				socket.write(`HTTP/1.1 200 OK\r\ncontent-length: ${body.length}\r\nconnection: close\r\n\r\n`);
+				socket.end(body);
+			},
+		},
+	});
+	untyped.push(server);
+	return `http://127.0.0.1:${server.port}`;
+}
+
+const untyped: { stop(force: boolean): void }[] = [];
+afterAll(() => {
+	for (const server of untyped) server.stop(true);
+});
 
 describe("fetch tool — local", () => {
 	test("HTML extracts to readable text with title header", async () => {
@@ -117,6 +137,32 @@ describe("fetch tool — local", () => {
 		expect(out.error).toContain("8 MiB");
 		expect(produced).toBeLessThan(20);
 	}, 20_000);
+
+	test("a page oversized by content-length is cancelled, not left open", async () => {
+		let cancelled = false;
+		const stream = new ReadableStream<Uint8Array>({
+			cancel() {
+				cancelled = true;
+			},
+		});
+		const prev = globalThis.fetch;
+		globalThis.fetch = Object.assign(
+			async () =>
+				new Response(stream, {
+					headers: { "content-type": "text/plain", "content-length": String(50 * 1024 * 1024) },
+				}),
+			{ preconnect: prev.preconnect },
+		);
+		try {
+			const out = (await exec(fetchTool(depsWith(undefined)), {
+				url: "http://127.0.0.1:9/huge",
+			})) as { kind: string };
+			expect(out.kind).toBe("too-large");
+			expect(cancelled).toBe(true);
+		} finally {
+			globalThis.fetch = prev;
+		}
+	});
 
 	test("a server that negotiates text/markdown gets its body back unchanged", async () => {
 		const markdown =
@@ -208,6 +254,47 @@ describe("fetch tool — local", () => {
 		const file = match?.[1] ?? "";
 		expect(existsSync(file)).toBe(true);
 		expect(readFileSync(file, "utf8")).toContain("line 200 ");
+	});
+
+	test("a binary body with no content type is refused, not decoded as text", async () => {
+		const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+		const base = serveUntyped(png);
+		const out = (await exec(fetchTool(depsWith(undefined)), { url: `${base}/blob` })) as {
+			error: string;
+			kind: string;
+		};
+		expect(out.kind).toBe("binary");
+		expect(out.error).toContain("binary data with no content type (12 bytes)");
+		expect(out.error).toContain("fetch it via bash to a file");
+	});
+
+	test("a binary body without zero bytes and without a content type is refused too", async () => {
+		const packed = new Uint8Array(Array.from({ length: 240 }, (_, i) => 0x80 + ((i * 37) % 0x7f)));
+		const base = serveUntyped(packed);
+		const out = (await exec(fetchTool(depsWith(undefined)), { url: `${base}/packed` })) as { error: string; kind: string };
+		expect(out.kind).toBe("binary");
+		expect(out.error).toContain("binary data with no content type (240 bytes)");
+	});
+
+	test("old Latin-1 text with no content type still reads as text", async () => {
+		const base = serveUntyped(new Uint8Array(Buffer.from("El niño comió piña en la montaña. ".repeat(20), "latin1")));
+		const out = (await exec(fetchTool(depsWith(undefined)), { url: `${base}/latin` })) as string;
+		expect(out).toContain("en la monta");
+	});
+
+	test("a text body with no content type still reads as text", async () => {
+		const body = new TextEncoder().encode("plain words without a type. ".repeat(20));
+		const base = serveUntyped(body);
+		const out = (await exec(fetchTool(depsWith(undefined)), { url: `${base}/words` })) as string;
+		expect(out).toContain("plain words without a type.");
+	});
+
+	test("the truncation footer counts the characters in the saved file", async () => {
+		const long = Array.from({ length: 400 }, (_, i) => `line ${i} ${"x".repeat(40)}`).join("\n");
+		const base = serve(() => new Response(long, { headers: { "content-type": "text/plain" } }));
+		const out = (await exec(fetchTool(depsWith(undefined)), { url: `${base}/big` })) as string;
+		const match = /full text \((\d+) chars\) saved to: (\S+)/.exec(out);
+		expect(Number(match?.[1])).toBe(readFileSync(match?.[2] ?? "", "utf8").length);
 	});
 
 	test("a failed webcache write still returns the window — the footer reports the lost save", async () => {
@@ -486,6 +573,33 @@ describe("fetch tool — thin results fall through", () => {
 			expect(out).toContain("(extracted via parallel — local: almost no text (0 chars))");
 		} finally {
 			restore();
+		}
+	});
+
+	test("a slow jina reader that returns no text falls through to the next provider", async () => {
+		const restoreJina = routeVendor("r.jina.ai", () => Response.json({ code: 200, data: { title: "", content: "" } }));
+		const slow = globalThis.fetch;
+		globalThis.fetch = Object.assign(
+			async (input: string | URL | Request, init?: RequestInit) => {
+				if (new URL(input instanceof Request ? input.url : input.toString()).host === "r.jina.ai") {
+					await Bun.sleep(300);
+				}
+				return slow(input, init);
+			},
+			{ preconnect: slow.preconnect },
+		);
+		const restoreParallel = routeVendor("api.parallel.ai", () =>
+			Response.json({ results: [{ title: "Rendered", full_content: "Real article body. ".repeat(30) }], errors: [] }),
+		);
+		try {
+			const tool = fetchTool(depsWith([{ kind: "jina" }, { kind: "parallel", auth: "parallel" }]));
+			const out = (await exec(tool, { url: "https://news.example/story" })) as string;
+			expect(out).toContain("Real article body.");
+			expect(out).toContain("(extracted via parallel — jina: almost no text (0 chars))");
+		} finally {
+			restoreParallel();
+			globalThis.fetch = slow;
+			restoreJina();
 		}
 	});
 

@@ -15,6 +15,7 @@ export interface OperatorDeps {
 	configRef: { current: Config };
 	onConfigWritten(): void;
 	commitConfig?(previous: Config, next: Config, renames: Record<string, string>, write: () => void): void;
+	memoryParkedForgets?(): number;
 	memory?: {
 		target?: { baseUrl: string; bankId: string };
 		counts(): MemoryQueueCounts;

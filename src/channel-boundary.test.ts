@@ -23,8 +23,8 @@ describe("channel dependency boundary", () => {
 	test("shared approval and app modules never import the Telegram adapter", () => {
 		for (const path of CHANNEL_NEUTRAL) {
 			const source = readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
-			expect(source).not.toMatch(/from ["'](?:\.\.?\/)*tg\//);
-			expect(source).not.toMatch(/from ["']grammy["']/);
+			expect(source).not.toMatch(/(?:\bfrom\s*|\bimport\s*\(?\s*)["'](?:\.\.?\/)*tg\//);
+			expect(source).not.toMatch(/(?:\bfrom\s*|\bimport\s*\(?\s*)["']grammy(?:\/[^"']*)?["']/);
 		}
 	});
 });

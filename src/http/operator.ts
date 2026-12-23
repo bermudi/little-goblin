@@ -52,6 +52,7 @@ export function makeOperatorSeams(
 	return {
 		commitConfig: (previous: Config, next: Config, renames, write) =>
 			commitConfigWithAppSettings(store, previous, next, renames, write),
+		memoryParkedForgets: () => store.memoryQueue.deletingCount(),
 		...(surfaces
 			? {
 					memory: {

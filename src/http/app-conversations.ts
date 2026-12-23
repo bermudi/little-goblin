@@ -897,8 +897,14 @@ export async function handleConversationsRoute(
 			eventSeq: entry.seq,
 			rating: body.rating,
 		});
-		// oxlint-disable-next-line typescript/no-non-null-assertion -- the rating was just recorded above
-		const record = ratings.latestEvent(convId.id, entry.seq)!;
+		const record = ratings.latestEvent(convId.id, entry.seq);
+		if (record === null) {
+			log.warn("app reply rating vanished after write", {
+				conversation: convId.id,
+				eventSeq: entry.seq,
+			});
+			return Response.json({ error: "no such assistant reply" }, { status: 404, headers: NO_STORE });
+		}
 		const rating: AppRatedReply = {
 			messageId: body.messageId,
 			eventSeq: entry.seq,

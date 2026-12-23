@@ -1,14 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import {
-	closeSync,
-	existsSync,
-	ftruncateSync,
-	openSync,
-	readdirSync,
-	readFileSync,
-	writeFileSync,
-	symlinkSync,
-} from "node:fs";
+import { chmodSync, closeSync, existsSync, ftruncateSync, mkdirSync, openSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { safeValidateTypes } from "@ai-sdk/provider-utils";
@@ -302,6 +293,18 @@ describe("read_file did-you-mean", () => {
 		const out = (await t.execute!({ path: "AGENT.md" }, opts)) as { error?: string };
 		expect(out.error).toContain("file not found: AGENT.md");
 		expect(out.error).toContain("did you mean: AGENTS.md");
+	});
+
+	test("a folder that can be entered but not listed is an error, not a silent miss", async () => {
+		const dir = tmpDir("goblin-read-");
+		const locked = join(dir, "locked");
+		mkdirSync(locked);
+		chmodSync(locked, 0o100);
+		try {
+			await expect(readFileTool(dir).execute!({ path: "locked/AGENT.md" }, opts)).rejects.toThrow("EACCES");
+		} finally {
+			chmodSync(locked, 0o700);
+		}
 	});
 
 	test("a totally unrelated miss gets no suggestion", async () => {

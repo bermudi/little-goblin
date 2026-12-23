@@ -21,6 +21,7 @@ import type { MemoryQueue } from "../memory/queue.ts";
 import { resolveSkillProposal, type SkillDecision } from "../skill-decisions.ts";
 import { SkillSources } from "../skill-provenance.ts";
 import { handleOperatorRoute } from "./operator.ts";
+import { memoryStatusResponse } from "./operator-memory.ts";
 import type { OperatorActor, OperatorDeps } from "./operator-deps.ts";
 import type { MemoryForgetThreadResponse, MemorySavesResponse, MemoryStatusResponse } from "./operator-wire.ts";
 
@@ -1140,6 +1141,31 @@ describe("config save", () => {
 	});
 });
 
+describe("memory status when memory is off", () => {
+	test("parked forget rows still reach the status detail", () => {
+		const store = openStore(join(home, "goblin.sqlite"));
+		try {
+			store.memoryQueue.enqueue(new HindsightClient({ baseUrl: "http://127.0.0.1:1", bankId: "g" }).target, {
+				id: "exchange/app/chat-01/1/a",
+				content: "Operator: hi\nGoblin: hello",
+				timestamp: new Date().toISOString(),
+				conversationId: "app/chat-01",
+				sourceIds: ["u1", "a1"],
+			});
+			store.memoryQueue.markDocumentDeleting("exchange/app/chat-01/1/a");
+			const d = deps();
+			d.memoryParkedForgets = () => store.memoryQueue.deletingCount();
+			const status = memoryStatusResponse(d);
+			expect(status.state).toBe("disabled");
+			expect(status.deleting).toBe(1);
+			expect(status.detail).toContain("1 outbox row awaiting forget confirmation");
+			expect(status.detail).toContain("retry /forget delete <documentId>");
+		} finally {
+			store.close();
+		}
+	});
+});
+
 describe("memory/blocked route", () => {
 	function postBlocked(body: unknown, d: OperatorDeps): Promise<Response | null> {
 		return handleOperatorRoute(
@@ -1178,6 +1204,28 @@ describe("memory/blocked route", () => {
 		};
 		return { d, store, target: client.target };
 	}
+
+	test("after a memory destination change, parked forgets say to restart, not to turn memory on", () => {
+		const { d, store, target } = memoryDeps();
+		try {
+			store.memoryQueue.enqueue(target, {
+				id: "exchange/app/chat-01/1/a",
+				content: "Operator: hi\nGoblin: hello",
+				timestamp: new Date().toISOString(),
+				conversationId: "app/chat-01",
+				sourceIds: ["u1", "a1"],
+			});
+			store.memoryQueue.markDocumentDeleting("exchange/app/chat-01/1/a");
+			d.memoryParkedForgets = () => store.memoryQueue.deletingCount();
+			d.configRef.current = { ...d.configRef.current, memory: { ...d.configRef.current.memory!, bankId: "moved" } };
+			const status = memoryStatusResponse(d);
+			expect(status.detail).toContain("memory destination changed — restart to apply");
+			expect(status.detail).toContain("restart to apply the new memory destination, then retry /forget delete <documentId>");
+			expect(status.detail).not.toContain("turn memory back on");
+		} finally {
+			store.close();
+		}
+	});
 
 	test("retry and dismiss act on the durable blocked rows", async () => {
 		const { d, store, target } = memoryDeps();

@@ -106,7 +106,8 @@ function suggestAlternatives(abs: string): string[] {
 	let entries: string[];
 	try {
 		entries = readdirSync(parent);
-	} catch {
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
 		return [];
 	}
 	const lower = base.toLowerCase();

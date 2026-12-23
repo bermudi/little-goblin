@@ -1,6 +1,7 @@
 // Decide per ref so adding another attachment cannot rematerialize older parts;
 // bytes are read from disk at turn time.
 
+import { realpathSync } from "node:fs";
 import { mkdir, open, readFile, rename, stat, unlink } from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -152,7 +153,14 @@ export async function persistAttachment(
 // the attachments directory this process owns.
 export function isStoredAttachmentPath(path: string): boolean {
 	const dir = resolve(paths.attachments());
-	return resolve(path).startsWith(dir + sep);
+	const lexical = resolve(path);
+	if (!lexical.startsWith(dir + sep)) return false;
+	try {
+		return realpathSync(lexical).startsWith(realpathSync(dir) + sep);
+	} catch (err) {
+		if (isErrno(err) && err.code === "ENOENT") return true;
+		throw err;
+	}
 }
 
 // Provider converters differ by position: some stringify or drop tool-result

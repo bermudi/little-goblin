@@ -50,18 +50,32 @@ export function speakTool(
 			}
 			const stopRecording = recording?.();
 			try {
-				// oxlint-disable-next-line typescript/no-non-null-assertion -- the schema refine requires exactly one of text or path, and the path branch sets input from the file
-				const chunks = await synthesize(input!, voice);
+				let chunks: Uint8Array[];
+				try {
+					// oxlint-disable-next-line typescript/no-non-null-assertion -- the schema refine requires exactly one of text or path, and the path branch sets input from the file
+					chunks = await synthesize(input!, voice);
+				} catch (err) {
+					log.warn("speak synthesis failed", err);
+					return { error: `speech synthesis failed: ${String(err)}` };
+				}
 				let sent = 0;
 				for (const audio of chunks) {
 					if (abortSignal?.aborted === true) return { error: `stopped after ${sent} of ${chunks.length} voice notes` };
-					await deliver(audio, toolCallId);
+					try {
+						await deliver(audio, toolCallId);
+					} catch (err) {
+						log.warn("speak delivery failed", { sent, total: chunks.length, error: String(err) });
+						const unsure = err instanceof Error && err.name.endsWith("TimeoutError");
+						const which = `voice note ${sent + 1} of ${chunks.length}`;
+						return {
+							error: unsure
+								? `${which} timed out and may have arrived: ${String(err)}. ${sent} arrived before it — do not resend those; ask the operator whether note ${sent + 1} arrived before sending it again.`
+								: `${which} was not delivered: ${String(err)}. ${sent} already arrived — do not resend those.`,
+						};
+					}
 					sent += 1;
 				}
 				return { sent };
-			} catch (err) {
-				log.warn("speak synthesis failed", err);
-				return { error: `speech synthesis failed: ${String(err)}` };
 			} finally {
 				stopRecording?.();
 			}

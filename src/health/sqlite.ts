@@ -9,8 +9,6 @@ import type { HealthReport, HealthResult, ProbeContext } from './shared.ts';
 // exists — delegations needs `delegation`, memory_outage needs
 // `memory`, and the telegram channel tables need the boot-pinned
 // `telegram.enabled` (startBot, which creates them, is gated on it).
-// Lazy tables (forget_listings, tg_dm_navigation*) are deliberately
-// absent: they appear on first use, not at boot.
 function expectedTables(config: Config | undefined): string[] {
 	const boot = [
 		"projects",
@@ -40,6 +38,12 @@ function expectedTables(config: Config | undefined): string[] {
 		"app_pending_input",
 		"context_windows",
 		"context_window_state",
+		"conversation_epoch_hwm",
+		"work_events",
+		"wake_deliveries",
+		"wake_events",
+		"skill_sources",
+		"cache_pruning_suspensions",
 	];
 	if (config?.telegram.enabled) boot.push("tg_inbox", "tg_inbox_archives", "guest_dedup");
 	if (config?.delegation !== undefined) boot.push("delegations");

@@ -60,23 +60,23 @@ export PROTON_PASS_SESSION_DIR="$GOBLIN_HOME/state/pass-cli-task"
 [ "$(realpath -m "$PROTON_PASS_SESSION_DIR")" != "$(realpath -m "$HOME/.local/share/proton-pass-cli")" ] || {
   echo "refusing the owner session directory" >&2; exit 1; }
 (umask 077; mkdir -p "$PROTON_PASS_SESSION_DIR")
-info=$(pass-cli info 2>/dev/null) || info=
-if ! printf '%s' "$info" | grep -Fq 'Personal Access Token' ||
-   ! printf '%s' "$info" | grep -Fq '[Agent]'; then
+agent='"personal_access_token_name"[[:space:]]*:[[:space:]]*"\[Agent\] goblin-dev"'
+info=$(pass-cli info --output json 2>/dev/null) || info=
+if ! printf '%s' "$info" | grep -Eq "$agent"; then
   pass-keys login goblin-task
-  info=$(pass-cli info 2>/dev/null) || info=
-  if ! printf '%s' "$info" | grep -Fq 'Personal Access Token' ||
-     ! printf '%s' "$info" | grep -Fq '[Agent]'; then
+  info=$(pass-cli info --output json 2>/dev/null) || info=
+  if ! printf '%s' "$info" | grep -Eq "$agent"; then
     echo "goblin's task session could not be renewed — tell the operator the pass-keys error above" >&2
     exit 1
   fi
 fi
-unset info
+unset info agent
 # Every call names its task in the audit trail: ≤300 chars, no secrets.
 export PROTON_PASS_AGENT_REASON="task: <what you're doing>"
 ```
 
-`info` must report both "Personal Access Token" and "[Agent]". Agent
+`info --output json` must name exactly `[Agent] goblin-dev`; a session
+for any other agent counts as no session. Agent
 sessions expire after about two hours; the guard renews the session
 itself with `pass-keys login goblin-task`, which reads goblin's
 bootstrap token inside pass-keys, so the token never reaches this

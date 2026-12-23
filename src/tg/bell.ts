@@ -25,8 +25,11 @@ const ERROR_HEAD_LIMIT = 120;
 const pingedResponses = new Set<string>();
 const PINGED_CAP = 500;
 
-function headCut(text: string, limit: number): string {
-	return text.length <= limit ? text : `${text.slice(0, limit)}…`;
+export function headCut(text: string, limit: number): string {
+	if (text.length <= limit) return text;
+	const high = text.charCodeAt(limit - 1);
+	const end = high >= 0xd800 && high <= 0xdbff ? limit - 1 : limit;
+	return `${text.slice(0, end)}…`;
 }
 
 export function makeBellSink(

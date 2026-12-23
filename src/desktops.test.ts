@@ -1420,6 +1420,15 @@ describe("desktops pool", () => {
 		expect(err).toMatchObject({ boundary: "desktop", kind: "transient" });
 	});
 
+	test("an export probe that times out is not reported as a wrong file shape", async () => {
+		const engine = fakeEngine({ failCuaTimeout: true });
+		const { desktops, name } = await fresh(engine);
+		const err = await desktops.catFile(name, "/home/desk/f.bin").catch((e: unknown) => e);
+		expect(err).toBeInstanceOf(DesktopError);
+		expect((err as Error).message).toContain("did not answer in time");
+		expect(err).toMatchObject({ kind: "transient" });
+	});
+
 	test("early stdout close does not cancel the timeout while process exit is stalled", async () => {
 		const engine = fakeEngine({ stallCuaExitAfterStdout: true });
 		const { desktops } = rig(engine, undefined, 20);
@@ -1706,6 +1715,19 @@ describe("idle sweep vs in-flight lane op", () => {
 				expect(result.bytes.length).toBeGreaterThan(0);
 			},
 		);
+	});
+});
+
+describe("desktops shutdown", () => {
+	test("close() releases the store handle", () => {
+		const store = openDesktops(tmpdb());
+		const desktops = makeDesktops({
+			podman: fakeEngine().podman,
+			store,
+			config: () => ({ ...desktopsConfigSchema.parse({}), image: IMAGE }),
+		});
+		desktops.close();
+		expect(() => store.list()).toThrow();
 	});
 });
 

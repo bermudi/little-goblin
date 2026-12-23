@@ -595,7 +595,8 @@ export function openNotes(
 			});
 			throw new NoteConflictError(current);
 		}
-		const title = next.title ?? current.title;
+		const title = next.title === undefined || source === "restore" ? next.title ?? current.title : next.title.trim();
+		if (title === "" && title !== current.title) throw new NoteInputError("note title is empty");
 		const body = next.body ?? current.body;
 		checkBodySize(body, current.body.length);
 		if (title === current.title && body === current.body) return current;

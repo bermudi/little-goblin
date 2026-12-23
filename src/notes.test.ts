@@ -265,6 +265,16 @@ describe("append to a table", () => {
 	});
 });
 
+describe("titles", () => {
+	test("a rename to blanks refuses, as a blank new note does", () => {
+		const { notes } = setup();
+		const n = notes.create({ title: "Shopping", body: "milk" });
+		expect(() => notes.write(n.id, { title: "   " }, "agent")).toThrow("note title is empty");
+		expect(notes.get(n.id)).toEqual(n);
+		expect(notes.write(n.id, { title: "  Groceries \n" }, "agent").title).toBe("Groceries");
+	});
+});
+
 describe("replaceRanges", () => {
 	test("an insertion with nothing to guard it refuses, so a changed note is not split apart", () => {
 		const { notes } = setup();

@@ -2937,7 +2937,7 @@ describe("app conversation branch", () => {
 			const { title } = (await res.json()) as { title: string };
 			expect(title).toBe(`${"a".repeat(190)} (branch)`);
 		} finally {
-			http.stop(true);
+			http.stop();
 		}
 	});
 

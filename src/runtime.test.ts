@@ -2992,6 +2992,66 @@ describe("context overflow recovery", () => {
 		r.store.close();
 	});
 
+	for (const mode of ["a pre-empt whose fold fails", "a pre-empt", "an overflow"] as const) {
+		test(`a steer folded before ${mode} stays where the model read it`, async () => {
+			const script = sdkScript();
+			script.script(
+				{ kind: "reply", parts: [{ type: "tool-call", toolName: "probe", input: {}, toolCallId: "first" }] },
+				mode === "an overflow"
+					? overflowCall()
+					: { kind: "reply", parts: [{ type: "tool-call", toolName: "probe", input: {}, toolCallId: "second" }], usage: { input: 5_000, output: 1 } },
+				{ kind: "reply", parts: [{ type: "text", text: "the final answer" }] },
+				{ kind: "reply", parts: [{ type: "text", text: "next answer" }] },
+			);
+			let executions = 0;
+			let steer: RecordingSink | undefined;
+			const r = rig({
+				script,
+				step: { contextWindow: 8_000 },
+				tools: {
+					probe: defineTool({
+						description: "test tool",
+						input: z.object({}),
+						execute: async () => {
+							executions++;
+							if (executions === 1) {
+								steer = submit(r, "use-the-other-file");
+								return "first-result";
+							}
+							return "y".repeat(30_000);
+						},
+					}),
+				},
+				deps: {
+					compaction: {
+						modelRef: () => "m",
+						contextWindow: () => 8_000,
+						summarize: async (_c, _s, prompt) => {
+							if (mode === "a pre-empt whose fold fails") throw new Error("summarizer down");
+							return foldSummary("folded past", prompt);
+						},
+					},
+				},
+			});
+			seedBigExchanges(r.store, r.conv.id, 6, 4_000);
+			const sink = submit(r, "run the probe");
+			expect(await sink.done).toEqual({ kind: "completed" });
+			expect(await steer!.done).toEqual({ kind: "completed" });
+			const next = submit(r, "and now");
+			expect(await next.done).toEqual({ kind: "completed" });
+			const requests = script.requests();
+			expect(requests).toHaveLength(4);
+			for (const request of requests.slice(1)) {
+				expect(request.indexOf("use-the-other-file")).toBeGreaterThan(request.indexOf("first-result"));
+			}
+			if (mode === "a pre-empt whose fold fails") {
+				expect(requests[2]!.startsWith(requests[1]!.slice(0, -1))).toBe(true);
+				expect(requests[3]!.startsWith(requests[2]!.slice(0, -1))).toBe(true);
+			}
+			r.store.close();
+		});
+	}
+
 	test("an overflow with nothing left to compact ends with a plain message", async () => {
 		const script = sdkScript();
 		script.script(overflowCall(), { kind: "reply", parts: [{ type: "text", text: "unreached" }] });

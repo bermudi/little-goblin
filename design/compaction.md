@@ -240,6 +240,8 @@ Implementation rulings (2026-10-25):
   a `PreemptCompactError` at the runtime boundary, and flows through
   `recoverFromOverflow` unchanged — full tail, compact reason `preempt`, one
   resume with the partial continued and journaled calls guarded.
+  The partial keeps the failed attempt's mid-turn inserts, so steers and
+  warnings replay at the step where the model read them.
 - **A failed pre-empt fold resumes unfolded — it never ends the turn.** The
   trigger fired before the window was full, so a `compact()` throw or a raced
   `noop` is not the overflow story ("context window full …") and not

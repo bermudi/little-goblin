@@ -1575,6 +1575,7 @@ export class Runtime {
 			prior: a.progress.memory.prior,
 			current: a.progress.memory.current,
 			partial: a.recovery?.partial ?? null,
+			partialInsertLimit: Number.POSITIVE_INFINITY,
 			summarySeq: this.deps.store.memoryEligibility(convId).summarySeq,
 			ownedSeqs: snapshot.ownedInputSeqs,
 			assertAuthority: a.checkAuthority,
@@ -1740,13 +1741,14 @@ export class Runtime {
 								...(view.toolStamp !== null
 									? [{ type: TOOLS_PART, data: view.toolStamp } as Message["parts"][number]]
 									: []),
+								...outcome.responseMessage.parts.filter((part) => part.type === INSERTS_PART),
 								...(outcome.inserts.length > 0
 									? [{
 										type: INSERTS_PART,
 										data: { inserts: outcome.inserts },
 									} as Message["parts"][number]]
 									: []),
-								...outcome.responseMessage.parts,
+								...outcome.responseMessage.parts.filter((part) => part.type !== INSERTS_PART),
 							],
 						}
 					: outcome.responseMessage,

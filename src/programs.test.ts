@@ -324,6 +324,13 @@ describe("nextFire", () => {
 	});
 });
 
+test("a random H field is refused: it names a different time on every read", () => {
+	for (const cron of ["H 9 * * *", "H/15 * * * *", "H(0-29) 9 * * *", "0 H * * *", "0 9 * * h"]) {
+		expect(() => nextFire(cron, NOW)).toThrow("H is not supported");
+	}
+	expect(nextFire("0 9 * * THU", NOW).getDay()).toBe(4);
+});
+
 describe("programs store", () => {
 	test("create validates cron before a row exists; next_run is future", () => {
 		const s = store();

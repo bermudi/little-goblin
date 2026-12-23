@@ -325,6 +325,9 @@ function parseCron(cron: string, currentDate: Date): CronExpression {
 	if (cron.trim().split(/\s+/).length !== 5) {
 		throw new Error(`invalid cron "${cron}": expected exactly 5 fields (min hour dom month dow)`);
 	}
+	if (/(?<![a-z])h(?![a-z])/i.test(cron)) {
+		throw new Error(`invalid cron "${cron}": H is not supported — write the exact numbers`);
+	}
 	try {
 		return CronExpressionParser.parse(cron, { currentDate });
 	} catch (err) {

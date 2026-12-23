@@ -19,7 +19,7 @@ import { Outline } from "./Outline.tsx";
 import { usePhoneWidth } from "./usePhoneWidth.ts";
 import { DocViewerProvider } from "./docview.tsx";
 import { NoteConversationContext } from "./markdown.tsx";
-import { copyInlineSelection, hasUiPart, MessageParts } from "./chat/MessageParts.tsx";
+import { copyInlineSelection, hasActionPart, hasUiPart, MessageParts } from "./chat/MessageParts.tsx";
 import { placeSentMedia } from "./chat/sentMedia.ts";
 import { useTranscriptFollow } from "./chat/useTranscriptFollow.ts";
 import { QuoteFab } from './chat/QuoteFab.tsx';
@@ -1765,7 +1765,7 @@ function Chat({
                       sentMedia={placedMedia.byReply.get(m.id)}
                       token={token}
                       conversationId={conversationId}
-                      busy={busy}
+                      busy={hasActionPart(m.parts) && busy}
                       working={m.id === liveReplyId}
                       streaming={
                         status === "streaming" && m.id === lastAssistantId

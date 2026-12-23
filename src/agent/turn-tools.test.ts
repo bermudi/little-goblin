@@ -550,15 +550,23 @@ describe("hosted web_search remains unmounted", () => {
 		expect("search" in other).toBe(true);
 	});
 
-	test("bash skill writes retain the conversation id", async () => {
+	test("bash skill writes reach the turn and retain the conversation id", async () => {
 		useHome("goblin-skill-write-");
 		const writes: [string, string][] = [];
+		const turnWrites: string[] = [];
 		mkdirSync(join(paths.skills(), "demo"), { recursive: true });
 		writeFileSync(join(paths.skills(), "demo", "SKILL.md"), "x\n");
 		const convValue = conv("codex/gpt-6.1-sol");
 		const tools = rigTools(cfgFor("off"), convValue, null, (conversationId, skill) =>
 			writes.push([conversationId, skill]),
-		)(convValue);
+		)(convValue, undefined, undefined, undefined, {
+			runId: "run-1",
+			sourceMessageId: () => "m1",
+			sourceInputSeq: () => null,
+			inputSeqs: () => new Set(),
+			contextFill: () => null,
+			noteSkillWrite: (skill) => turnWrites.push(skill),
+		});
 		const bash = tools.bash;
 		if (bash === undefined || !("execute" in bash)) throw new Error("Expected bash");
 		await bash.execute(
@@ -566,6 +574,96 @@ describe("hosted web_search remains unmounted", () => {
 			{ toolCallId: "skill-write" },
 		);
 		expect(writes).toEqual([[convValue.id, "demo"], [convValue.id, "draft"]]);
+		expect(turnWrites).toEqual(["demo", "draft"]);
+	});
+
+	test("skill notes need a SKILL.md in the catalog or the proposed drafts", async () => {
+		useHome("goblin-skill-note-md-");
+		mkdirSync(paths.workspace(), { recursive: true });
+		const records: [string, string][] = [];
+		const turnWrites: string[] = [];
+		const convValue = conv("zai/glm-5.3");
+		const tools = rigTools(
+			cfgFor("off"),
+			convValue,
+			{ text: "", sources: [], toolsJson: null },
+			(conversationId, skill) => records.push([conversationId, skill]),
+		)(convValue, undefined, undefined, undefined, {
+			runId: "run-1",
+			sourceMessageId: () => "m1",
+			sourceInputSeq: () => null,
+			inputSeqs: () => new Set(),
+			contextFill: () => null,
+			noteSkillWrite: (skill) => turnWrites.push(skill),
+		});
+		const bash = tools.bash;
+		const writeFile = tools.write_file;
+		const editFile = tools.edit_file;
+		if (
+			bash === undefined ||
+			!("execute" in bash) ||
+			writeFile === undefined ||
+			!("execute" in writeFile) ||
+			editFile === undefined ||
+			!("execute" in editFile)
+		) {
+			throw new Error("Expected bash, write_file and edit_file");
+		}
+
+		await bash.execute(
+			{ command: "mkdir -p skills-proposed/weekly-report" },
+			{ toolCallId: "mkdir" },
+		);
+		expect(turnWrites).toEqual([]);
+		expect(records).toEqual([[convValue.id, "weekly-report"]]);
+
+		await writeFile.execute(
+			{ path: "skills-proposed/weekly-report/notes.md", content: "notes\n" },
+			{ toolCallId: "support" },
+		);
+		expect(turnWrites).toEqual([]);
+		await writeFile.execute(
+			{ path: "skills-proposed/weekly-report/SKILL.md", content: "x\n" },
+			{ toolCallId: "descriptor" },
+		);
+		expect(turnWrites).toEqual(["weekly-report"]);
+
+		turnWrites.length = 0;
+		mkdirSync(join(paths.skills(), "demo"), { recursive: true });
+		writeFileSync(join(paths.skills(), "demo", "SKILL.md"), "x\n");
+		writeFileSync(join(paths.skills(), "demo", "ref.md"), "old\n");
+		await editFile.execute(
+			{
+				path: "skills/demo/ref.md",
+				old_string: "old",
+				new_string: "new",
+			},
+			{ toolCallId: "edit-support" },
+		);
+		expect(turnWrites).toEqual(["demo"]);
+
+		turnWrites.length = 0;
+		await bash.execute({ command: "mkdir -p skills-proposed/demo" }, { toolCallId: "same-name" });
+		await writeFile.execute(
+			{ path: "skills-proposed/demo/notes.md", content: "notes\n" },
+			{ toolCallId: "same-name-support" },
+		);
+		expect(turnWrites).toEqual([]);
+
+		await bash.execute(
+			{ command: "rm skills/demo/SKILL.md" },
+			{ toolCallId: "remove-descriptor" },
+		);
+		expect(turnWrites).toEqual([]);
+		expect(records).toEqual([
+			[convValue.id, "weekly-report"],
+			[convValue.id, "weekly-report"],
+			[convValue.id, "weekly-report"],
+			[convValue.id, "demo"],
+			[convValue.id, "demo"],
+			[convValue.id, "demo"],
+			[convValue.id, "demo"],
+		]);
 	});
 
 	test("default Codex declarations fit in a stored part and test conversation", () => {

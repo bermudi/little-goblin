@@ -171,6 +171,53 @@ describe("bash", () => {
 		expect(records).toEqual([]);
 	});
 
+	test("a command counts as the writer only of skills it names", async () => {
+		const root = join(home, "project");
+		const skills = join(root, "skills");
+		const proposed = join(root, "proposed");
+		mkdirSync(join(skills, "demo"), { recursive: true });
+		mkdirSync(proposed, { recursive: true });
+		writeFileSync(join(skills, "demo", "SKILL.md"), "old\n");
+		const wrote: string[] = [];
+		const tool = bashTool(root, root, {
+			skillWrites: { dirs: [skills, proposed], conversation: "c", record: () => {}, wroteByCall: (name) => wrote.push(name) },
+		});
+		const run = async (command: string) => {
+			wrote.length = 0;
+			await tool.execute({ command }, opts);
+			return [...wrote];
+		};
+		const bystander = tool.execute({ command: "until test -f done; do sleep 0.01; done" }, opts);
+		await Bun.sleep(100);
+		expect(await run("mkdir proposed/other; echo x > proposed/other/SKILL.md")).toEqual(["other"]);
+		wrote.length = 0;
+		writeFileSync(join(root, "done"), "");
+		await bystander;
+		expect(wrote).toEqual([]);
+		expect(await run("mkdir skills/fresh; echo x > skills/fresh/SKILL.md")).toEqual(["fresh"]);
+		expect(await run("cat skills/demo/SKILL.md")).toEqual([]);
+	});
+
+	test("chmod on an installed skill counts as neither a write nor a call attribution", async () => {
+		const root = join(home, "project");
+		const skills = join(root, "skills");
+		mkdirSync(join(skills, "demo"), { recursive: true });
+		writeFileSync(join(skills, "demo", "SKILL.md"), "x\n");
+		const records: string[] = [];
+		const wrote: string[] = [];
+		const tool = bashTool(root, root, {
+			skillWrites: {
+				dirs: [skills],
+				conversation: "c",
+				record: (name) => records.push(name),
+				wroteByCall: (name) => wrote.push(name),
+			},
+		});
+		await tool.execute({ command: "chmod +x skills/demo/SKILL.md" }, opts);
+		expect(records).toEqual([]);
+		expect(wrote).toEqual([]);
+	});
+
 	test("files vanishing in another skill during a snapshot do not drop this call's writes", async () => {
 		const root = join(home, "project");
 		const skills = join(root, "skills");

@@ -1091,6 +1091,7 @@ export class Runtime {
 			authority: undefined,
 			filterRetryUsed: recovery?.filterRetryUsed ?? false,
 			errorHeld: false,
+			skillsWritten: new Set(recovery?.skillsWritten),
 		};
 		const announcePreRunFailure = (err: unknown) => {
 			if (progress.authority?.ownershipBegun === true) return;
@@ -1317,6 +1318,7 @@ export class Runtime {
 			steerWaiting: () =>
 				steerGate.armed && this.lanes.claimablePending(convId, sink.delivery === "stream"),
 			contextFill: () => stepRules?.contextFill() ?? null,
+			noteSkillWrite: (skill) => a.progress.skillsWritten.add(skill),
 			sources: this.sources,
 			onActionRequested: () => a.state.noteActionRequested(),
 			...(this.deps.actionRequests === undefined
@@ -1861,6 +1863,7 @@ export class Runtime {
 			reply: landed.reply,
 			toolCalls: outcome.toolCalls,
 			digestRing: outcome.digestRing,
+			skillsWritten: [...a.progress.skillsWritten],
 			...(this.reviewer === undefined ? {} : { tools: seams.tools }),
 		});
 		if (

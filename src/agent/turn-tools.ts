@@ -7,6 +7,8 @@
 // through this same function so the drift comparison reads the set the
 // resumed attempt would actually get.
 
+import { statSync } from "node:fs";
+import { join } from "node:path";
 import type { TurnToolMaker } from "../turn/tool-authority.ts";
 import type { ConfigRef } from "../config.ts";
 import { splitModelRef, type Config } from "../config-schema.ts";
@@ -16,6 +18,8 @@ import type { Conversation } from "../conversation-read.ts";
 import type { ConversationStore } from "../conversation.ts";
 import { channelOf } from "../conversation-address.ts";
 import { paths } from "../home-layout.ts";
+import { log } from "../log.ts";
+import { isErrno } from "../errno.ts";
 import type { AuthStore } from "../auth.ts";
 import type { NoteStore } from "../notes.ts";
 import type { BotProposals } from "../bot-proposals.ts";
@@ -216,6 +220,14 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 							dirs: [paths.skills(), paths.skillsProposed()],
 							conversation: conv.id,
 							record: (skill: string) => deps.noteSkillWrite?.(conv.id, skill),
+							wroteByCall: (skill: string, dir: string) => {
+								try {
+									if (statSync(join(dir, "SKILL.md")).isFile()) context?.noteSkillWrite?.(skill);
+								} catch (err) {
+									if (isErrno(err) && err.code === "ENOENT") return;
+									log.error("skill write descriptor check failed", err, { skill, dir });
+								}
+							},
 						},
 					}
 				: {}),

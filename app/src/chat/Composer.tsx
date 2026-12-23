@@ -178,7 +178,7 @@ export function Composer({
 	const [configNote, setConfigNote] = useState<string | null>(null);
 	const [configSaving, setConfigSaving] = useState(false);
 	const [draftModelSelected, setDraftModelSelected] = useState(false);
-	const configSave = useRef({ seq: 0 });
+	const configSave = useRef<{ seq: number; pending: { model?: string; thinking?: string } }>({ seq: 0, pending: {} });
 	const [modelMenuOpen, setModelMenuOpen] = useState(false);
 	const [modelSheetOpen, setModelSheetOpen] = useState(false);
 	const modelKnobRef = useRef<HTMLSpanElement | null>(null);
@@ -234,12 +234,15 @@ export function Composer({
 		return () => {
 			live = false;
 			save.seq++;
+			save.pending = {};
 		};
 	}, [token, conversationId, draftScope, newBotId]);
-	const setKnob = (patch: { model?: string; thinking?: string }) => {
+	const setKnob = (change: { model?: string; thinking?: string }) => {
 		if (cfg === null) return;
 		const scope = configSave.current;
 		const seq = ++scope.seq;
+		const patch = { ...scope.pending, ...change };
+		scope.pending = patch;
 		setConfigSaving(true);
 		setConfigError(null);
 		setConfigNote(null);
@@ -272,7 +275,9 @@ export function Composer({
 				},
 			)
 			.finally(() => {
-				if (scope.seq === seq) setConfigSaving(false);
+				if (scope.seq !== seq) return;
+				scope.pending = {};
+				setConfigSaving(false);
 			});
 	};
 

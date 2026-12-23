@@ -139,12 +139,14 @@ function placesOf(body: string, expected: string): number[] {
 function placeEdit(body: string, { start, end, expected }: NoteRangeEdit): { start: number; end: number } | string {
 	if (start !== undefined) {
 		const stop = end ?? start + expected.length;
-		if (start >= 0 && stop >= start && stop <= body.length && body.slice(start, stop) === expected) return { start, end: stop };
 		if (expected === "") {
-			return start < 0 || stop > body.length
-				? `range ${start}..${stop} out of bounds (body is ${body.length} chars)`
+			if (start === 0 && stop === 0) return { start, end: stop };
+			if (start < 0 || stop > body.length) return `range ${start}..${stop} out of bounds (body is ${body.length} chars)`;
+			return start === stop
+				? "expected is empty, so nothing shows the note is still as you read it — put the text next to the new text in expected and repeat it in text, or use append to add at the end"
 				: "expected is empty but the range is not — put the text you are replacing in expected";
 		}
+		if (start >= 0 && stop >= start && stop <= body.length && body.slice(start, stop) === expected) return { start, end: stop };
 		if (start >= 0 && body.startsWith(expected, start)) return { start, end: start + expected.length };
 		const found = placesOf(body, expected);
 		if (found.length === 0) return "expected text is not in the note — re-read the note";

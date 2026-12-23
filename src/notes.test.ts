@@ -252,6 +252,20 @@ describe("the write path", () => {
 });
 
 describe("replaceRanges", () => {
+	test("an insertion with nothing to guard it refuses, so a changed note is not split apart", () => {
+		const { notes } = setup();
+		const n = notes.create({ title: "moving", body: "hello" });
+		notes.write(n.id, { body: "xxhello" }, "app");
+		for (const edit of [
+			{ start: 5, end: 5, expected: "", text: " inserted" },
+			{ start: 5, expected: "", text: " inserted" },
+			{ start: 7, expected: "", text: " inserted" },
+		]) {
+			expect(() => notes.replaceRanges(n.id, [edit])).toThrow("put the text next to");
+		}
+		expect(notes.get(n.id)?.body).toBe("xxhello");
+		expect(notes.replaceRanges(n.id, [{ start: 0, expected: "", text: "top " }]).body).toBe("top xxhello");
+	});
 	test("multiple edits apply back-to-front", () => {
 		const { notes } = setup();
 		const n = notes.create({ title: "t", body: "alpha beta gamma" });

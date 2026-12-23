@@ -268,7 +268,7 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 
 	function capResult(text: string): string {
 		if (text.length <= RESULT_CAP) return text;
-		return `${text.slice(0, RESULT_CAP)}\n\n… (result capped at ${RESULT_CAP} chars)`;
+		return `${text.slice(0, RESULT_CAP).toWellFormed()}\n\n… (result capped at ${RESULT_CAP} chars)`;
 	}
 
 	function fencedResult(text: string): string {
@@ -755,7 +755,7 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 			const tail = store
 				.historyEntries(child.conversationId)
 				.slice(-12)
-				.map((e) => ({ role: e.message.role, text: messageText(e.message).slice(0, 2000) }));
+				.map((e) => ({ role: e.message.role, text: messageText(e.message).slice(0, 2000).toWellFormed() }));
 			return { child, messages: tail };
 		},
 

@@ -95,6 +95,20 @@ describe("chooseBoundary", () => {
 		expect(text).not.toContain("private body");
 	});
 
+	test("a clipped tool result never cuts an emoji in half", () => {
+		const event = ev(1, "assistant", "");
+		event.message.parts.push({
+			type: "tool-bash",
+			toolCallId: "t1",
+			state: "output-available",
+			input: { command: "cat" },
+			output: `${"a".repeat(7_999)}\u{1F600}more`,
+		} as Message["parts"][number]);
+		const text = serializeSpan([event]);
+		expect(text).toContain("[truncated]");
+		expect(text.isWellFormed()).toBe(true);
+	});
+
 	test("tool summaries retain bounded command and result evidence", () => {
 		const event = ev(2, "assistant", "");
 		event.message.parts.push({

@@ -327,6 +327,15 @@ describe(`agent children engine — ${engineName(make)}`, () => {
 		expect(r.recorded).toHaveLength(2);
 	});
 
+	test("a capped child result never cuts an emoji in half", async () => {
+		const r = rig();
+		r.queue.push(reply(`${"a".repeat(16 * 1024 - 1)}\u{1F600}${"b".repeat(10)}`));
+		const { child } = await spawn(r, "long");
+		await r.engine.awaitSettlement(child.conversationId);
+		expect(r.recorded[0]!.text).toContain("result capped");
+		expect(r.recorded[0]!.text.isWellFormed()).toBe(true);
+	});
+
 	test("deleting a running child's chat releases the caller that waits for it", async () => {
 		const r = rig();
 		const gate = gated("NEVER SEEN");

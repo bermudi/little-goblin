@@ -339,7 +339,7 @@ export function renderEventText(message: Message, resultChars = 8_000): string {
 	const brief = (value: unknown, maxChars = 8_000): string => {
 		if (value === undefined) return "(not recorded)";
 		const text = typeof value === "string" ? value : (JSON.stringify(value) ?? String(value));
-		return text.length > maxChars ? `${text.slice(0, maxChars)}… [truncated]` : text;
+		return text.length > maxChars ? `${text.slice(0, maxChars).toWellFormed()}… [truncated]` : text;
 	};
 	for (const p of message.parts) {
 		const part = p as {
@@ -553,7 +553,7 @@ async function runFlush(
 	const keptChars = Math.max(inputTokenBudget * 4 - 4000, 4000);
 	const text =
 		full.length > keptChars
-			? `[… ${full.length - keptChars} older chars omitted]\n${full.slice(-keptChars)}`
+			? `[… ${full.length - keptChars} older chars omitted]\n${full.slice(-keptChars).toWellFormed()}`
 			: full;
 	const callSignal = AbortSignal.any([signal, AbortSignal.timeout(callTimeoutMs)]);
 	// Raced like attemptSummary: a flush that ignores its abort still settles.
@@ -762,7 +762,7 @@ export async function runCompaction(
 			: detail[splitIndex]!.message.parts.slice(split.part);
 	const keptText = keptParts.find((p) => p.type === "text");
 	const keptExcerpt = keptText?.type === "text"
-		? keptText.text.replace(/\s+/g, " ").trim().slice(0, 200)
+		? keptText.text.replace(/\s+/g, " ").trim().slice(0, 200).toWellFormed()
 		: null;
 	const foldedEvents =
 		prefixMessage === null

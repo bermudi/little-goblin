@@ -46,6 +46,16 @@ const conv: Conversation = {
 const tools = ["read_file", "write_file", "edit_file", "bash", "program", "send_file"];
 
 describe("buildSystemPrompt", () => {
+	test("a truncated prompt file never cuts an emoji in half", () => {
+		const home = useHome("goblin-prompt-emoji-");
+		process.env.GOBLIN_HOME = home;
+		mkdirSync(paths.workspace(), { recursive: true });
+		writeFileSync(paths.agents(), `${"a".repeat(13_999)}\u{1F600}${"b".repeat(9_000)}\u{1F600}${"c".repeat(3_999)}`);
+		const built = buildSystemPrompt(conv, tools).text;
+		expect(built).toContain("AGENTS.md truncated");
+		expect(built.isWellFormed()).toBe(true);
+	});
+
 	test("names the live server listing for access questions, never the servers", () => {
 		const home = useHome("goblin-prompt-access-");
 		process.env.GOBLIN_HOME = home;

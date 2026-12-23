@@ -364,7 +364,7 @@ export class Runtime {
 			state,
 		});
 		const artifact = request.tool === "artifact" ? artifactOf(outcome) : null;
-		const rendered = (JSON.stringify(outcome) ?? "null").slice(0, 2_000);
+		const rendered = (JSON.stringify(outcome) ?? "null").slice(0, 2_000).toWellFormed();
 		const outcomeError = z.object({ error: z.unknown() }).safeParse(outcome);
 		const notice = state === "uncertain"
 			? `Approved action ${id} (${request.tool}) may or may not have run. Check before trying again.`

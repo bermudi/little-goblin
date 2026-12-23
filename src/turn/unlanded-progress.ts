@@ -43,7 +43,7 @@ function partialText(partial: unknown): string {
 	return chunks.filter((c) => c.length > 0).join("\n");
 }
 
-const clip = (text: string, chars: number): string => text.slice(0, chars);
+const clip = (text: string, chars: number): string => text.slice(0, chars).toWellFormed();
 
 function argsPreview(call: TurnToolCall): string {
 	return clip(JSON.stringify(call.args) ?? "", ARGS_PREVIEW_CHARS);
@@ -114,7 +114,7 @@ export function renderUnlandedTurnProgress(
 	input: UnlandedTurnProgressInput,
 ): UnlandedTurnProgress | null {
 	const fromReply = replyText(input.reply);
-	const text = (fromReply !== "" ? fromReply : partialText(input.partial)).slice(-TEXT_TAIL_CHARS);
+	const text = (fromReply !== "" ? fromReply : partialText(input.partial)).slice(-TEXT_TAIL_CHARS).toWellFormed();
 	const rendered: { index: number; call: RenderedCall }[] = [];
 	for (const [index, call] of input.calls.entries()) {
 		const line = renderCall(call);
@@ -172,7 +172,7 @@ export function unlandedProgressEvent(text: string, meta: UnlandedProgressEventM
 	const metadata = {
 		unlanded: {
 			kind: meta.kind,
-			...(meta.kind === "failed" && meta.failure ? { failure: meta.failure.slice(0, 400) } : {}),
+			...(meta.kind === "failed" && meta.failure ? { failure: meta.failure.slice(0, 400).toWellFormed() } : {}),
 			runId: meta.runId,
 			...(meta.reply !== null ? { reply: meta.reply.parts } : {}),
 		},

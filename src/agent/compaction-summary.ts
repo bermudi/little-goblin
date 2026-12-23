@@ -169,7 +169,7 @@ export function correctiveInstruction(reasons: readonly string[], latestAsk: str
 		...reasons.map((r) => `- ${r}`),
 		`Use exactly these headings, in order: ${REQUIRED_HEADINGS.join(", ")}.`,
 		...(latestAsk !== null
-			? [`The latest operator request, to reflect (under ## Pending user asks if unresolved): ${JSON.stringify(latestAsk.slice(0, 2_000))}`]
+			? [`The latest operator request, to reflect (under ## Pending user asks if unresolved): ${JSON.stringify(latestAsk.slice(0, 2_000).toWellFormed())}`]
 			: []),
 	].join("\n");
 }

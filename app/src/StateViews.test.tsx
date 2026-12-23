@@ -354,3 +354,14 @@ test("a long attachment list gets a name filter", async () => {
 	});
 	expect(container.querySelectorAll(".dt-row").length).toBe(1);
 });
+
+test("the Files page shows an upload's own name, not the generated prefix", async () => {
+	const stored = "app-6f5347e8-bd44-4ca4-9f22-2221f2773b60-holiday_plan.pdf";
+	filesHarness([{ name: stored, bytes: new TextEncoder().encode("PDF") }]);
+	root = createRoot(container);
+	await act(async () => root?.render(<FilesView token={null} />));
+	const row = container.querySelector<HTMLButtonElement>(".dt-row");
+	expect(row?.querySelector(".dt-main")?.textContent).toBe("holiday_plan.pdf");
+	await act(async () => row?.click());
+	expect(container.querySelector(".file-detail h2")?.textContent).toBe("holiday_plan.pdf");
+});

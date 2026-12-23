@@ -59,6 +59,9 @@ const KIND_LABEL: Record<FileKind, string> = {
 	other: "file",
 };
 
+const shownName = (stored: string) =>
+	stored.replace(/^(app|file|voice|artifact|img)-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}-/, "");
+
 // The detail view for one attachment. Media previews fetch when the view
 // opens (opening is the click); anything else waits for "fetch file".
 function AttachmentDetail({ file, token }: { file: OperatorAttachmentItem; token: string | null }) {
@@ -116,7 +119,7 @@ function AttachmentDetail({ file, token }: { file: OperatorAttachmentItem; token
 
 	return (
 		<div className="file-detail">
-			<h2 className="ops-h2 mono">{file.name}</h2>
+			<h2 className="ops-h2 mono">{shownName(file.name)}</h2>
 			<div className="file-meta">
 				<KV k="size" v={bytes(file.sizeBytes)} mono />
 				<KV k="saved" v={ts(file.updatedAt)} />
@@ -136,12 +139,12 @@ function AttachmentDetail({ file, token }: { file: OperatorAttachmentItem; token
 				</>
 			)}
 			{url !== null && kind === "image" && (
-				<img className="attach-preview" src={url} alt={file.name} />
+				<img className="attach-preview" src={url} alt={shownName(file.name)} />
 			)}
 			{url !== null && kind === "audio" && <audio className="attach-preview" src={url} controls />}
 			{url !== null && kind === "video" && <video className="attach-preview" src={url} controls />}
 			{url !== null && (
-				<a className="attach-download" href={url} download={file.name}>
+				<a className="attach-download" href={url} download={shownName(file.name)}>
 					{kind === "other" ? "Download" : "Open raw"}
 				</a>
 			)}
@@ -278,7 +281,7 @@ export function FilesView({ token }: { token: string | null }) {
 									key={f.name}
 									onClick={() => setOpened({ kind: "attachment", name: f.name })}
 								>
-									<span className="dt-cell dt-main dt-mono">{f.name}</span>
+									<span className="dt-cell dt-main dt-mono">{shownName(f.name)}</span>
 									<span className="dt-cell" data-label="Size">
 										{bytes(f.sizeBytes)}
 									</span>

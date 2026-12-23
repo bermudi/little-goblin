@@ -31,3 +31,12 @@ test("shapes it does not cover return null so the caller shows the raw cron", ()
 	expect(cronWords("0 9 * * 3-1")).toBeNull();
 	expect(cronWords("nonsense")).toBeNull();
 });
+
+test("a step that does not divide the hour or the day is not called even", () => {
+	expect(cronWords("*/45 * * * *")).toBeNull();
+	expect(cronWords("*/90 * * * *")).toBeNull();
+	expect(cronWords("*/25 * * * *")).toBeNull();
+	expect(cronWords("0 */5 * * *")).toBeNull();
+	expect(cronWords("*/20 * * * *")).toBe("Every 20 minutes");
+	expect(cronWords("0 */8 * * *")).toBe("Every 8 hours");
+});

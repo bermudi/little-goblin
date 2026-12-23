@@ -930,7 +930,10 @@ describe("app approval routes", () => {
 				body: JSON.stringify({ action: "approve" }),
 			});
 			expect(res.status).toBe(422);
-			expect(await res.json()).toMatchObject({ status: "needs-public-url" });
+			expect(await res.json()).toMatchObject({
+				status: "needs-public-url",
+				message: "publicUrl isn't set — add it to goblin.json5 and restart Goblin, then approve again; the proposal stays pending",
+			});
 			expect(h.programs.proposals.get(proposal.id)!.state).toBe("pending");
 			expect(h.programs.list()).toEqual([]);
 		} finally {
@@ -1094,6 +1097,22 @@ describe("app approval routes", () => {
 				{ type: "data-approval", data: { kind: "program", id: proposal.id } },
 				{ type: "data-approval", data: { kind: "mail", id: row.id } },
 			]);
+		} finally {
+			await cleanup(h);
+		}
+	});
+
+	test("a program card for a chat that has since rolled is posted in the current chat", async () => {
+		const h = harness();
+		try {
+			const old = h.store.rollApp(h.configRef.current);
+			const proposal = h.programs.proposals.proposeCreate(draft(), { target: old.id }, NOW);
+			const current = h.store.rollApp(h.configRef.current);
+			presentProgramApproval(h.store, proposal);
+			const cards = (id: string) =>
+				h.store.history(id).flatMap((message) => message.parts).filter((part) => part.type === "data-approval");
+			expect(cards(current.id)).toHaveLength(1);
+			expect(cards(old.id)).toEqual([]);
 		} finally {
 			await cleanup(h);
 		}

@@ -8,7 +8,7 @@ import { log } from "./log.ts";
 import { hookTokenHash, hookUrl, newHookToken } from "./program-hook.ts";
 import { ProgramProposalError } from "./program-proposals.ts";
 import type { ProgramDraft, ProgramPatchRequest, ProgramProposal } from "./program-proposals.ts";
-import { nextFire, ProgramRuleError } from './programs.ts';
+import { checkNewCron, nextFire, ProgramRuleError } from './programs.ts';
 import type { Program, ProgramAddress, ProgramPatch, ProgramsStore } from './programs.ts';
 
 export interface ProgramOpsDeps {
@@ -86,11 +86,15 @@ export function startProgramOps(deps: ProgramOpsDeps): ProgramOps {
 
 		async update(id, patch, address, signal) {
 			if (typeof patch.cron === "string") {
-				const invalid = invalidCron(patch.cron);
+				const invalid = invalidCron(patch.cron, nextFire);
 				if (invalid !== null) return { kind: "error", message: invalid };
 			}
 			const current = deps.programs.get(id);
 			if (current === null) return { kind: "error", message: `no program ${id}` };
+			if (typeof patch.cron === "string" && patch.cron !== current.cron) {
+				const invalid = invalidCron(patch.cron);
+				if (invalid !== null) return { kind: "error", message: invalid };
+			}
 			try {
 				if (requiresApproval(current, patch)) {
 					// Any grant-shaped component stages the whole requested
@@ -176,7 +180,7 @@ export function startProgramOps(deps: ProgramOpsDeps): ProgramOps {
 			}
 			const base = deps.publicUrl();
 			if (base === undefined) {
-				return { kind: "error", message: "publicUrl is not set — set it in the mini app first" };
+				return { kind: "error", message: "publicUrl is not set — add it to goblin.json5 and restart Goblin first" };
 			}
 			const token = newHookToken();
 			deps.programs.setHook(id, hookTokenHash(token));
@@ -244,9 +248,9 @@ async function stage(
 	}
 }
 
-function invalidCron(cron: string): string | null {
+function invalidCron(cron: string, check = checkNewCron): string | null {
 	try {
-		nextFire(cron, new Date());
+		check(cron, new Date());
 		return null;
 	} catch (err) {
 		return err instanceof Error ? err.message : String(err);

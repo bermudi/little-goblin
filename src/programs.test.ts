@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { setLogFile, setLogWriter } from "./log.ts";
 import {
+	checkNewCron,
 	latestFireAtOrBefore,
 	missedCount,
 	nextFire,
@@ -322,6 +323,26 @@ describe("nextFire", () => {
 	test("accepts 5 fields regardless of whitespace padding", () => {
 		expect(nextFire("  30   8 * * *  ", NOW).getHours()).toBe(8);
 	});
+});
+
+test("a random H field is refused: it names a different time on every read", () => {
+	for (const cron of ["H 9 * * *", "H/15 * * * *", "H(0-29) 9 * * *", "0 H * * *", "0 9 * * h"]) {
+		expect(() => checkNewCron(cron, NOW)).toThrow("H is not supported");
+	}
+	expect(checkNewCron("0 9 * * THU", NOW).getDay()).toBe(4);
+});
+
+test("a program that already stored an H schedule keeps running and can be renamed", () => {
+	const path = tmpDb("goblin-programs-");
+	const programs = openPrograms(path);
+	const made = programs.create({ name: "x", cron: "0 9 * * *", charter: "c", address: ADDRESS }, NOW);
+	const db = new Database(path);
+	db.run("UPDATE programs SET cron = 'H 9 * * *' WHERE id = ?", [made.id]);
+	db.close();
+	expect(() => programs.markRan(made.id, NOW)).not.toThrow();
+	expect(programs.update(made.id, { name: "y", cron: "H 9 * * *" }, NOW)?.name).toBe("y");
+	expect(() => programs.update(made.id, { cron: "H 10 * * *" }, NOW)).toThrow("H is not supported");
+	programs.close();
 });
 
 describe("programs store", () => {
@@ -1160,4 +1181,14 @@ test("missedCount counts occurrences in [firstMissed, through] inclusive", () =>
 	// A weekdays cron missed across a work week coalesces five fires.
 	const mon = nextFire("0 9 * * 1-5", new Date("2026-09-19T12:00:00"));
 	expect(missedCount("0 9 * * 1-5", mon, new Date("2026-09-25T09:00:00"))).toBe(5);
+});
+
+test("saving a program with the schedule it already had keeps the run that is due", () => {
+	const programs = openPrograms(tmpDb("goblin-programs-"));
+	const made = programs.create(
+		{ name: "news", cron: "0 9 * * *", charter: "c", address: { chatId: 1, threadId: null } },
+		new Date(2026, 5, 1, 8, 0),
+	);
+	const saved = programs.update(made.id, { name: "morning news", cron: "0 9 * * *" }, new Date(2026, 5, 1, 9, 0, 10));
+	expect(saved?.nextRun).toBe(made.nextRun);
 });

@@ -2992,6 +2992,134 @@ describe("context overflow recovery", () => {
 		r.store.close();
 	});
 
+	for (const mode of ["a pre-empt whose fold fails", "a pre-empt", "an overflow"] as const) {
+		test(`a steer folded before ${mode} stays where the model read it`, async () => {
+			const script = sdkScript();
+			script.script(
+				{ kind: "reply", parts: [{ type: "tool-call", toolName: "probe", input: {}, toolCallId: "first" }] },
+				mode === "an overflow"
+					? overflowCall()
+					: { kind: "reply", parts: [{ type: "tool-call", toolName: "probe", input: {}, toolCallId: "second" }], usage: { input: 5_000, output: 1 } },
+				{ kind: "reply", parts: [{ type: "text", text: "the final answer" }] },
+				{ kind: "reply", parts: [{ type: "text", text: "next answer" }] },
+			);
+			let executions = 0;
+			let steer: RecordingSink | undefined;
+			const r = rig({
+				script,
+				step: { contextWindow: 8_000 },
+				tools: {
+					probe: defineTool({
+						description: "test tool",
+						input: z.object({}),
+						execute: async () => {
+							executions++;
+							if (executions === 1) {
+								steer = submit(r, "use-the-other-file");
+								return "first-result";
+							}
+							return "y".repeat(30_000);
+						},
+					}),
+				},
+				deps: {
+					compaction: {
+						modelRef: () => "m",
+						contextWindow: () => 8_000,
+						summarize: async (_c, _s, prompt) => {
+							if (mode === "a pre-empt whose fold fails") throw new Error("summarizer down");
+							return foldSummary("folded past", prompt);
+						},
+					},
+				},
+			});
+			seedBigExchanges(r.store, r.conv.id, 6, 4_000);
+			const sink = submit(r, "run the probe");
+			expect(await sink.done).toEqual({ kind: "completed" });
+			expect(await steer!.done).toEqual({ kind: "completed" });
+			const next = submit(r, "and now");
+			expect(await next.done).toEqual({ kind: "completed" });
+			const requests = script.requests();
+			expect(requests).toHaveLength(4);
+			for (const request of requests.slice(1)) {
+				expect(request.indexOf("use-the-other-file")).toBeGreaterThan(request.indexOf("first-result"));
+			}
+			if (mode === "a pre-empt whose fold fails") {
+				expect(requests[2]!.startsWith(requests[1]!.slice(0, -1))).toBe(true);
+				expect(requests[3]!.startsWith(requests[2]!.slice(0, -1))).toBe(true);
+			}
+			r.store.close();
+		});
+	}
+
+	test("a loop warning the model already read is not sent again after a mid-turn pre-empt", async () => {
+		const script = sdkScript();
+		const probe = (id: number, input: number) => ({
+			kind: "reply" as const,
+			parts: [{ type: "tool-call" as const, toolName: "probe", input: {}, toolCallId: `call-${id}` }],
+			usage: { input, output: 1 },
+		});
+		script.script(
+			...Array.from({ length: 10 }, (_, i) => probe(i, 1)),
+			probe(10, 30_000),
+			{ kind: "reply", parts: [{ type: "text", text: "the final answer" }] },
+		);
+		let executions = 0;
+		const r = rig({
+			script,
+			step: { contextWindow: 32_000 },
+			tools: {
+				probe: defineTool({
+					description: "test tool",
+					input: z.object({}),
+					execute: async () => (++executions === 11 ? "y".repeat(80_000) : "same"),
+				}),
+			},
+			deps: {
+				compaction: {
+					modelRef: () => "m",
+					contextWindow: () => 32_000,
+					summarize: async () => {
+						throw new Error("summarizer down");
+					},
+				},
+			},
+		});
+		seedBigExchanges(r.store, r.conv.id, 6, 4_000);
+		const sink = submit(r, "run the probe");
+		expect(await sink.done).toEqual({ kind: "completed" });
+		expect(script.requests()).toHaveLength(12);
+		expect(script.requests().at(-1)!.split("Loop check:")).toHaveLength(2);
+		r.store.close();
+	});
+
+	test("the context note after a fold does not quote the size from before it", async () => {
+		const script = sdkScript();
+		script.script(
+			{ kind: "reply", parts: [{ type: "text", text: "the landed answer" }], usage: { input: 900, output: 1 } },
+			{ kind: "reply", parts: [{ type: "text", text: "next answer" }] },
+		);
+		const r = rig({
+			script,
+			step: { contextWindow: 1000 },
+			deps: {
+				compaction: {
+					modelRef: () => "m",
+					contextWindow: () => 1000,
+					summarize: async (_c, _s, prompt) => foldSummary("folded past", prompt),
+				},
+			},
+		});
+		seedExchanges(r.store, r.conv.id);
+		expect(await submit(r, "answer me").done).toEqual({ kind: "completed" });
+		await drain(r);
+		expect(r.store.getCompaction(r.conv.id)).not.toBeNull();
+		expect(await submit(r, "and now").done).toEqual({ kind: "completed" });
+		expect(script.requests().at(-1)).toContain("folded past");
+		expect(script.requests().at(-1)!.split("tokens used").length).toBe(script.requests()[0]!.split("tokens used").length);
+		r.store.close();
+	});
+
 	test("an overflow with nothing left to compact ends with a plain message", async () => {
 		const script = sdkScript();
 		script.script(overflowCall(), { kind: "reply", parts: [{ type: "text", text: "unreached" }] });

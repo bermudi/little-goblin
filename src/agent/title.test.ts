@@ -5,6 +5,7 @@ describe("sanitizeTitle", () => {
 	test("strips decoration the model was told not to add", () => {
 		expect(sanitizeTitle('"Math questions"\nmore text here')).toBe("Math questions");
 		expect(sanitizeTitle("## Project planning.")).toBe("Project planning");
+		expect(sanitizeTitle("\n\nTrip plans")).toBe("Trip plans");
 		expect(sanitizeTitle("**Deploy  checklist**")).toBe("Deploy checklist");
 	});
 

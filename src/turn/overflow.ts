@@ -1,4 +1,5 @@
 import type { Message } from "../message.ts";
+import { INSERTS_PART } from "../agent/turn-inserts.ts";
 import type { CompactionOutcome } from "../agent/compaction.ts";
 import type { FallbackTrail } from "../agent/model-fallback.ts";
 import { isContextOverflow, providerFailureMessage } from "../agent/provider-errors.ts";
@@ -278,5 +279,5 @@ export async function recoverFromOverflow<M>(deps: OverflowDeps<M>): Promise<Ove
 }
 
 function hasContent(m: Message | null): m is Message {
-	return m !== null && m.parts.some((p) => p.type !== "step-start");
+	return m !== null && m.parts.some((p) => p.type !== "step-start" && p.type !== INSERTS_PART);
 }

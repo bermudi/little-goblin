@@ -58,7 +58,7 @@ export async function generateTopicTitle(
 // Strip the quote/markdown decoration the model was told not to add;
 // enforce the Telegram cap.
 export function sanitizeTitle(raw: string): string | null {
-	const first = raw.split("\n", 1)[0] ?? "";
+	const first = raw.trim().split("\n", 1)[0] ?? "";
 	const title = first
 		.replace(/^[\s"'`#*_>]+/, "")
 		.replace(/[\s"'`#*_>.…]+$/, "")

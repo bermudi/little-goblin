@@ -1261,6 +1261,15 @@ describe("inline chips in the model view", () => {
 		expect(promptText(prompt)).not.toContain("[attachment: a.png]");
 	});
 
+	test("serializePrompt never cuts an emoji in half when it clips a tool result", () => {
+		const prompt = promptText(serializePrompt([{
+			role: "tool",
+			content: [{ type: "tool-result", toolCallId: "t", toolName: "bash", output: { type: "text", value: `${"a".repeat(3_975)}\u{1F600}${"b".repeat(100)}` } }],
+		}]));
+		expect(prompt).toContain("characters truncated");
+		expect(prompt.isWellFormed()).toBe(true);
+	});
+
 	test("serializePrompt decodes tagged file data and never fetches remote urls (#1095)", () => {
 		const tagged: PromptMessage = {
 			role: "user",

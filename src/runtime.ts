@@ -11,7 +11,7 @@ import type { ClaudeSessionRecord, ClaudeSessionStore } from "./claude-sessions.
 import { type CompactionOutcome, chooseBoundary, type PrefixSummarizer } from "./agent/compaction.ts";
 import type { FallbackNote } from "./agent/model-fallback.ts";
 import { resolveSkillRef } from "./agent/skill-inject.ts";
-import { lastInputTokensOf, type Conversation } from "./conversation-read.ts";
+import { landedBy, lastInputTokensOf, type Conversation } from "./conversation-read.ts";
 import type { ConversationStore } from "./conversation.ts";
 import type { OutgoingFile } from "./agent/tools/send.ts";
 import {
@@ -364,7 +364,7 @@ export class Runtime {
 			state,
 		});
 		const artifact = request.tool === "artifact" ? artifactOf(outcome) : null;
-		const rendered = (JSON.stringify(outcome) ?? "null").slice(0, 2_000);
+		const rendered = (JSON.stringify(outcome) ?? "null").slice(0, 2_000).toWellFormed();
 		const outcomeError = z.object({ error: z.unknown() }).safeParse(outcome);
 		const notice = state === "uncertain"
 			? `Approved action ${id} (${request.tool}) may or may not have run. Check before trying again.`
@@ -1190,8 +1190,11 @@ export class Runtime {
 		const lastStoredUsage = [...store.history(convId)]
 			.reverse()
 			.find((message) => message.role === "assistant" && lastInputTokensOf(message) !== null);
+		const foldedAt = store.getCompaction(convId)?.createdAt;
 		const priorInputTokens =
-			recovery?.overflowed === true || lastStoredUsage === undefined
+			recovery?.overflowed === true ||
+			lastStoredUsage === undefined ||
+			(foldedAt !== undefined && landedBy(lastStoredUsage, foldedAt))
 				? null
 				: lastInputTokensOf(lastStoredUsage);
 		const checkAuthority = (): void => this.checkAuthority(convId, epoch);
@@ -1575,6 +1578,7 @@ export class Runtime {
 			prior: a.progress.memory.prior,
 			current: a.progress.memory.current,
 			partial: a.recovery?.partial ?? null,
+			partialInsertLimit: Number.POSITIVE_INFINITY,
 			summarySeq: this.deps.store.memoryEligibility(convId).summarySeq,
 			ownedSeqs: snapshot.ownedInputSeqs,
 			assertAuthority: a.checkAuthority,
@@ -1740,13 +1744,14 @@ export class Runtime {
 								...(view.toolStamp !== null
 									? [{ type: TOOLS_PART, data: view.toolStamp } as Message["parts"][number]]
 									: []),
+								...outcome.responseMessage.parts.filter((part) => part.type === INSERTS_PART),
 								...(outcome.inserts.length > 0
 									? [{
 										type: INSERTS_PART,
 										data: { inserts: outcome.inserts },
 									} as Message["parts"][number]]
 									: []),
-								...outcome.responseMessage.parts,
+								...outcome.responseMessage.parts.filter((part) => part.type !== INSERTS_PART),
 							],
 						}
 					: outcome.responseMessage,

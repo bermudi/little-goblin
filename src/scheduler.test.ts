@@ -1135,6 +1135,32 @@ describe("scheduler", () => {
 		await closeSinks(h);
 	});
 
+	test("a charter edited mid-gate is the one the fire runs on", async () => {
+		const h = harness();
+		const program = h.deps.programs.create(
+			{
+				name: "bank watch",
+				mailFilter: "from:bank",
+				charter: "reply to the bank",
+				address: { chatId: 1, threadId: null },
+			},
+			new Date(),
+		);
+		h.deps.programs.setMailHistory(program.id, "100", program.mailRevision);
+		const stale = h.deps.programs.get(program.id)!;
+		h.deps.checkMail = {
+			decide: async () => {
+				h.deps.programs.update(program.id, { charter: "only tell me, never reply" });
+				return { answers: { injection: 0, severity: 0 }, inputTokens: null, cost: null };
+			},
+		};
+		await fireMail(h.deps, stale, [hit("m1")], "120", new Date());
+		const text = (h.submitted[0]!.parts[0]! as { text: string }).text;
+		expect(text).toContain("only tell me, never reply");
+		expect(text).not.toContain("reply to the bank");
+		await closeSinks(h);
+	});
+
 	test("a disable mid-gate fences the submit — no turn, checkpoint consumed", async () => {
 		const h = harness();
 		const program = h.deps.programs.create(
@@ -2981,5 +3007,135 @@ describe("bot reports", () => {
 		h.store.db.run("UPDATE conversations SET sources_tracked = 0, outside_mark_seq = NULL, outside_mark_origins = NULL WHERE id = ?", [chat]);
 		await runWith(h, program, { reply: "Unknown.", outcome: "done" });
 		expect(flush(h)[0]!.outside).toEqual(["bot-report", "history:unknown"]);
+	});
+});
+
+describe("a program whose app chat was deleted", () => {
+	function orphan(h: Harness, trigger: { mailFilter?: string; hookHash?: string }) {
+		const chat = h.store.resolve(appAddress("orphan"), "/w");
+		const program = h.deps.programs.create({
+			name: "bank watch",
+			charter: "flag bank mail",
+			address: { target: chat.id },
+			...trigger,
+		});
+		h.store.deleteConversation(chat.id);
+		return program;
+	}
+
+	test("a mail fire does not land, so the matches are not consumed", async () => {
+		const h = harness();
+		const program = orphan(h, { mailFilter: "from:bank" });
+		h.deps.programs.setMailHistory(program.id, "100", program.mailRevision);
+		await fireMail(h.deps, h.deps.programs.get(program.id)!, [hit("m1")], "120", new Date());
+		expect(h.submitted).toHaveLength(0);
+		expect(h.deps.programs.get(program.id)).toMatchObject({ mailHistoryId: "100", lastRun: null });
+	});
+
+	test("a mail fire that cannot land does not call the injection check on every poll", async () => {
+		const h = harness();
+		const program = orphan(h, { mailFilter: "from:bank" });
+		h.deps.programs.setMailHistory(program.id, "100", program.mailRevision);
+		let checks = 0;
+		h.deps.checkMail = {
+			decide: async () => {
+				checks++;
+				return { answers: { injection: 0, severity: 0 }, inputTokens: null, cost: null };
+			},
+		};
+		await fireMail(h.deps, h.deps.programs.get(program.id)!, [hit("m1")], "120", new Date());
+		expect(checks).toBe(0);
+		expect(h.deps.programs.get(program.id)?.mailHistoryId).toBe("100");
+	});
+
+	test("the failure notice of a scheduled run says the chat was deleted and what to do", () => {
+		const h = harness();
+		const chat = h.store.resolve(appAddress("orphan"), "/w");
+		const program = h.deps.programs.create(
+			{ name: "digest", cron: "* * * * *", charter: "c", address: { target: chat.id }, runMode: "chat" },
+			new Date(Date.now() - 5 * 60_000),
+		);
+		h.store.deleteConversation(chat.id);
+		fireScheduled(h.deps, program, new Date());
+		const notices: string[] = [];
+		flushProgramAlerts(h.store.db, (text) => notices.push(text));
+		expect(notices).toHaveLength(1);
+		expect(notices[0]).toStartWith(`Program #${program.id} could not start: its chat was deleted.`);
+		expect(notices[0]).toContain("Delete it in Programs and ask for it again.");
+	});
+
+	test("a webhook hit is refused instead of accepted and dropped", () => {
+		const h = harness();
+		const program = orphan(h, { hookHash: "h" });
+		expect(fireWebhook(h.deps, program, "payload", new Date())).toBe(false);
+		expect(h.deps.programs.get(program.id)?.lastRun).toBeNull();
+	});
+});
+
+describe("a run's message in the notice", () => {
+	function noticeFor(message: string): string {
+		const h = harness();
+		const pinned = h.store.resolve(appAddress("pinned"), "/w");
+		const program = h.deps.programs.create(
+			{ name: "shop check", cron: "* * * * *", charter: "c", address: { target: pinned.id }, runMode: "fresh" },
+			new Date(Date.now() - 5 * 60_000),
+		);
+		fireScheduled(h.deps, program, new Date());
+		const run = h.deps.programs.runs.latest(program.id)!;
+		expect(h.deps.programs.runs.report(run.id, "done", null, new Date(), message)).toBe(true);
+		h.deps.programs.runs.finish(run.id, "turn_completed", new Date());
+		const notices: string[] = [];
+		flushProgramAlerts(h.store.db, (text) => notices.push(text), "https://goblin.example");
+		expect(notices).toHaveLength(1);
+		return notices[0]!;
+	}
+
+	test("a list, table or heading keeps its own block under the name", () => {
+		for (const message of ["- milk $2\n- eggs $3", "1. first\n2. second", "## Prices", "| a | b |\n|---|---|\n| 1 | 2 |", "> quoted"]) {
+			expect(noticeFor(message)).toStartWith(`**shop check:**\n\n${message}\n\n[See the run](`);
+		}
+		expect(noticeFor("-5 degrees tonight")).toStartWith("**shop check:** -5 degrees tonight\n\n[See the run](");
+	});
+
+	test("an unclosed code block does not swallow the link to the run", () => {
+		expect(noticeFor("Log:\n```\nboom")).toStartWith("**shop check:** Log:\n```\nboom\n```\n\n[See the run](");
+	});
+});
+
+describe("a fresh run of a program from a rolled chat", () => {
+	test("uses the model of the newest roll, not of the roll where the program was made", () => {
+		const h = harness();
+		const born = h.store.rollApp(config);
+		h.store.setMeta(born.id, { model: "zai/old" });
+		const program = h.deps.programs.create(
+			{ name: "price check", cron: "* * * * *", charter: "c", address: { target: born.id }, runMode: "fresh" },
+			new Date(Date.now() - 5 * 60_000),
+		);
+		const current = h.store.rollApp(config);
+		h.store.setMeta(current.id, { model: "zai/new", thinking: "high" });
+		fireScheduled(h.deps, program, new Date());
+		const runChat = h.store.get(h.deps.programs.runs.latest(program.id)!.conversationId!);
+		expect(runChat).toMatchObject({ model: "zai/new", thinking: "high" });
+	});
+});
+
+describe("the title of a fresh run's chat", () => {
+	test("names the time in the zone the schedule is written in, not UTC", () => {
+		const zone = process.env.TZ;
+		process.env.TZ = "America/Sao_Paulo";
+		try {
+			const h = harness();
+			const home = h.store.rollApp(config);
+			const program = h.deps.programs.create(
+				{ name: "news", cron: "0 9 * * *", charter: "c", address: { target: home.id }, runMode: "fresh" },
+				new Date(2026, 5, 1, 8, 0),
+			);
+			fireScheduled(h.deps, program, new Date(2026, 5, 1, 9, 0, 5));
+			const chat = h.store.get(h.deps.programs.runs.latest(program.id)!.conversationId!)!;
+			expect(chat.title).toBe("news · 2026-06-01T09:00");
+		} finally {
+			if (zone === undefined) delete process.env.TZ;
+			else process.env.TZ = zone;
+		}
 	});
 });

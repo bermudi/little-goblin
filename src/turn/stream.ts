@@ -10,7 +10,7 @@ import type { PromptMessage, ToolContent } from "../prompt-message.ts";
 import { COMPUTER_AGENT_TYPE } from "../agent-types.ts";
 import { quotaFromMetadata } from "../agent/codex/receipts.ts";
 import { stubbedFrameText } from "../frame-stubs.ts";
-import type { TurnInsert } from "../agent/turn-inserts.ts";
+import { INSERTS_PART, type TurnInsert } from "../agent/turn-inserts.ts";
 import {
 	mergeFrozenDeclarations,
 	omitFunctionToolsFromRequest,
@@ -397,6 +397,25 @@ export interface StreamDeps<M extends WireMember> {
 	fallbackMisses?: ReadonlyArray<{ ref: string; reason: string }> | undefined;
 }
 
+function withInserts(
+	partial: Message | null,
+	inserts: TurnInsert[],
+	unsentStep: number,
+	regeneratedItems: number,
+): Message | null {
+	const kept = inserts.flatMap((insert) => {
+		const items = insert.step === unsentStep
+			? insert.items.slice(0, insert.items.length - regeneratedItems)
+			: insert.items;
+		return items.length > 0 ? [{ step: insert.step, items }] : [];
+	});
+	if (partial === null || kept.length === 0) return partial;
+	return {
+		...partial,
+		parts: [{ type: INSERTS_PART, data: { inserts: kept } } as Message["parts"][number], ...partial.parts],
+	};
+}
+
 export async function driveStream<M extends WireMember>(
 	deps: StreamDeps<M>,
 ): Promise<StreamOutcome> {
@@ -424,9 +443,12 @@ export async function driveStream<M extends WireMember>(
 		partialResponse: null as Message | null,
 		responseMessage: null as Message | null,
 		inserts: [] as TurnInsert[],
+		preparedStep: 0,
+		regeneratedItems: 0,
 	};
 	const rules = deps.rules;
 	const steers = recorder.steers;
+	const priorStarts = deps.partial?.parts.filter((part) => part.type === "step-start").length ?? 0;
 	const noteInserts = (
 		stepNumber: number,
 		warnMsgs: PromptMessage[],
@@ -445,7 +467,7 @@ export async function driveStream<M extends WireMember>(
 			...nudge.map((message) => ({ kind: "text" as const, text: textOf(message) })),
 		];
 		if (items.length === 0) return;
-		const priorStarts = deps.partial?.parts.filter((part) => part.type === "step-start").length ?? 0;
+		attempt.regeneratedItems = contextNote.length + nudge.length;
 		attempt.inserts.push({ step: priorStarts + stepNumber, items });
 	};
 	const frozenActive = deps.step.frozenToolsJson !== undefined && deps.step.toolsInInput !== true;
@@ -467,6 +489,7 @@ export async function driveStream<M extends WireMember>(
 		repairToolCall: makeToolCallRepair(convId),
 		...(deps.step.maxRetries !== undefined ? { maxRetries: deps.step.maxRetries } : {}),
 		prepareStep: async ({ messages: stepMessages, steps, stepNumber }) => {
+			attempt.preparedStep = stepNumber;
 			const prevInput = steps.at(-1)?.usage.inputTokens;
 			const contextUsed = rules.contextFill()?.used ?? null;
 			const uncapped = deps.step.uncapped === true;
@@ -789,7 +812,12 @@ export async function driveStream<M extends WireMember>(
 		return recorder.failed({
 			errorText: attempt.streamError,
 			rawError: attempt.rawError,
-			partial: attempt.partialResponse,
+			partial: withInserts(
+				attempt.partialResponse,
+				attempt.inserts,
+				priorStarts + attempt.preparedStep,
+				attempt.regeneratedItems,
+			),
 			errorHeld: attempt.errorHeld,
 			...(attempt.preemptInfo !== null ? { preempt: attempt.preemptInfo } : {}),
 			window: windowCapture(),

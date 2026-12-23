@@ -216,3 +216,8 @@ export interface ConversationReads {
 	// Missing/non-app ids throw.
 	readAppSettings(id: string, defaults: ModelSettings): ModelSettings;
 }
+
+export function landedBy(message: Message, at: string): boolean {
+	const metadata = message.metadata;
+	return isObject(metadata) && typeof metadata.createdAt === "string" && metadata.createdAt <= at;
+}

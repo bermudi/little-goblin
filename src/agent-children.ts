@@ -268,7 +268,7 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 
 	function capResult(text: string): string {
 		if (text.length <= RESULT_CAP) return text;
-		return `${text.slice(0, RESULT_CAP)}\n\n… (result capped at ${RESULT_CAP} chars)`;
+		return `${text.slice(0, RESULT_CAP).toWellFormed()}\n\n… (result capped at ${RESULT_CAP} chars)`;
 	}
 
 	function fencedResult(text: string): string {
@@ -338,12 +338,22 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 	// Record-then-CAS: the durable wake lands before the row goes
 	// terminal, so a fault between them leaves a `running` row that boot
 	// recovery re-notifies (at-least-once), never a silent loss.
-	function settle(conversationId: string, status: AgentChildStatus, result: string | null): Settlement | null {
+	function settle(
+		conversationId: string,
+		status: AgentChildStatus,
+		result: string | null,
+		submitted?: AgentChild,
+	): Settlement | null {
 		const child = get(conversationId);
 		if (child === null) {
 			log.warn("agent child settle found no row — conversation deleted mid-run?", {
 				child: conversationId,
 			});
+			if (submitted !== undefined) {
+				const gone: AgentChild = { ...submitted, status: "stopped", settledAt: nowIso() };
+				resolveWaiters(gone, null);
+				releaseChildLeases(gone);
+			}
 			return null;
 		}
 		if (child.status !== "running") return { child, result };
@@ -401,7 +411,8 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 		}
 	}
 
-	function settleFromDone(conversationId: string, done: TurnDone): void {
+	function settleFromDone(submitted: AgentChild, done: TurnDone): void {
+		const { conversationId } = submitted;
 		try {
 			// Every submit owes exactly one onDone; the row settles only
 			// when the LAST pending turn of the child ends — a send's
@@ -424,20 +435,20 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 				// parent must answer (design/agents.md → agent).
 				const ask = qPendingAsk.get(conversationId)?.pending_ask ?? null;
 				if (ask !== null) {
-					settle(conversationId, "needs-input", ask);
+					settle(conversationId, "needs-input", ask, submitted);
 				} else {
 					const last = store.lastEntry(conversationId, "assistant");
 					const result = last === null ? null : messageText(last.message);
-					settle(conversationId, "done", result);
+					settle(conversationId, "done", result, submitted);
 				}
 			} else if (done.kind === "fenced") {
 				if (done.shutdown === true) {
-					settle(conversationId, "failed", "the child's turn was cut by a restart");
+					settle(conversationId, "failed", "the child's turn was cut by a restart", submitted);
 				} else {
-					settle(conversationId, "stopped", null);
+					settle(conversationId, "stopped", null, submitted);
 				}
 			} else {
-				settle(conversationId, "failed", done.message);
+				settle(conversationId, "failed", done.message, submitted);
 			}
 		} catch (err) {
 			log.error("agent child settlement failed — row stays running for boot recovery", err, {
@@ -449,13 +460,13 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 
 	// ---------- submission ----------
 
-	function childSink(conv: Conversation): TurnSink {
+	function childSink(child: AgentChild, conv: Conversation): TurnSink {
 		const settlement: TurnSink = {
 			delivery: "headless",
 			onTextDelta() {},
 			onReasoningDelta() {},
 			onToolCall() {},
-			onDone: (done) => settleFromDone(conv.id, done),
+			onDone: (done) => settleFromDone(child, done),
 		};
 		return composeTurnSinks(deps.bell(conv), settlement);
 	}
@@ -476,7 +487,7 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 			return;
 		}
 		pendingTurns.set(conv.id, (pendingTurns.get(conv.id) ?? 0) + 1);
-		const sink = childSink(conv);
+		const sink = childSink(child, conv);
 		try {
 			const access = sources.accessOf(conv.id);
 			if (access.kind === "public") {
@@ -744,7 +755,7 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 			const tail = store
 				.historyEntries(child.conversationId)
 				.slice(-12)
-				.map((e) => ({ role: e.message.role, text: messageText(e.message).slice(0, 2000) }));
+				.map((e) => ({ role: e.message.role, text: messageText(e.message).slice(0, 2000).toWellFormed() }));
 			return { child, messages: tail };
 		},
 

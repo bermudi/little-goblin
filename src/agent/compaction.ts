@@ -2,6 +2,9 @@
 // pointer relocation.
 
 import type { Message } from "../message.ts";
+import { CHAT_NOTE_NOTICE_PART, chatNoteNoticeDataSchema } from "../chat-note-pins.ts";
+import { NOTE_PART, notePartDataSchema } from "../notes.ts";
+import { isTempSkillRef, SKILL_PART, skillPartDataSchema } from "../skill-part.ts";
 import { log } from "../log.ts";
 import type { CompactionSplit } from "../conversation-events.ts";
 import { withoutReasoningCipher } from "./codex/replay-state.ts";
@@ -336,7 +339,7 @@ export function renderEventText(message: Message, resultChars = 8_000): string {
 	const brief = (value: unknown, maxChars = 8_000): string => {
 		if (value === undefined) return "(not recorded)";
 		const text = typeof value === "string" ? value : (JSON.stringify(value) ?? String(value));
-		return text.length > maxChars ? `${text.slice(0, maxChars)}… [truncated]` : text;
+		return text.length > maxChars ? `${text.slice(0, maxChars).toWellFormed()}… [truncated]` : text;
 	};
 	for (const p of message.parts) {
 		const part = p as {
@@ -369,6 +372,19 @@ export function renderEventText(message: Message, resultChars = 8_000): string {
 					? `[attachment: ${path} — transcript: ${JSON.stringify(ref.transcript)}]`
 					: `[attachment: ${path}]`,
 			);
+		} else if (part.type === NOTE_PART) {
+			const note = notePartDataSchema.safeParse(part.data);
+			if (note.success) {
+				parts.push(`[attached note "${note.data.title}" (id ${note.data.id}, rev ${note.data.rev})]`);
+			}
+		} else if (part.type === SKILL_PART) {
+			const skill = skillPartDataSchema.safeParse(part.data);
+			if (skill.success) {
+				parts.push(`[skill invoked: ${isTempSkillRef(skill.data) ? skill.data.url : skill.data.name}]`);
+			}
+		} else if (part.type === CHAT_NOTE_NOTICE_PART) {
+			const notice = chatNoteNoticeDataSchema.safeParse(part.data);
+			if (notice.success) parts.push(notice.data.text);
 		} else if (part.type.startsWith("tool-")) {
 			// Bounded evidence of what the tool did — naming it alone
 			// loses the command and result after the cut.
@@ -537,7 +553,7 @@ async function runFlush(
 	const keptChars = Math.max(inputTokenBudget * 4 - 4000, 4000);
 	const text =
 		full.length > keptChars
-			? `[… ${full.length - keptChars} older chars omitted]\n${full.slice(-keptChars)}`
+			? `[… ${full.length - keptChars} older chars omitted]\n${full.slice(-keptChars).toWellFormed()}`
 			: full;
 	const callSignal = AbortSignal.any([signal, AbortSignal.timeout(callTimeoutMs)]);
 	// Raced like attemptSummary: a flush that ignores its abort still settles.
@@ -746,7 +762,7 @@ export async function runCompaction(
 			: detail[splitIndex]!.message.parts.slice(split.part);
 	const keptText = keptParts.find((p) => p.type === "text");
 	const keptExcerpt = keptText?.type === "text"
-		? keptText.text.replace(/\s+/g, " ").trim().slice(0, 200)
+		? keptText.text.replace(/\s+/g, " ").trim().slice(0, 200).toWellFormed()
 		: null;
 	const foldedEvents =
 		prefixMessage === null

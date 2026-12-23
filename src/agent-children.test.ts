@@ -327,6 +327,36 @@ describe(`agent children engine — ${engineName(make)}`, () => {
 		expect(r.recorded).toHaveLength(2);
 	});
 
+	test("a capped child result never cuts an emoji in half", async () => {
+		const r = rig();
+		r.queue.push(reply(`${"a".repeat(16 * 1024 - 1)}\u{1F600}${"b".repeat(10)}`));
+		const { child } = await spawn(r, "long");
+		await r.engine.awaitSettlement(child.conversationId);
+		expect(r.recorded[0]!.text).toContain("result capped");
+		expect(r.recorded[0]!.text.isWellFormed()).toBe(true);
+	});
+
+	test("deleting a running child's chat releases the caller that waits for it", async () => {
+		const r = rig();
+		const gate = gated("NEVER SEEN");
+		r.queue.push(gate.calls);
+		const { child } = await spawn(r, "a");
+		const waiting = r.engine.awaitSettlement(child.conversationId);
+		await waitUntil(() => r.model.calls() === 1, "child model call");
+		r.runtime.stop(child.conversationId);
+		r.store.deleteConversationTree(child.conversationId);
+		gate.release();
+		await waitUntil(() => !r.runtime.busy(child.conversationId), "child lane drains");
+		const settlement = await Promise.race([
+			waiting,
+			new Promise<null>((resolve) => setTimeout(() => resolve(null), 200)),
+		]);
+		expect(settlement?.child.status).toBe("stopped");
+		expect(r.recorded).toHaveLength(0);
+		await r.runtime.shutdown();
+		r.store.close();
+	});
+
 	test("stop closes a running child and a queued one, with no parent wake", async () => {
 		const r = rig({ maxRunning: 1 });
 		const gate = gated("NEVER SEEN");

@@ -33,10 +33,11 @@ export function noticeMessage(text: string, metadata?: Message["metadata"]): Mes
 }
 
 export function presentProgramApproval(
-	store: Pick<ConversationStore, "append" | "get">,
+	store: Pick<ConversationStore, "append" | "get" | "appRollDestination">,
 	proposal: ProgramProposal,
 ): void {
-	const conversationId = appConversationOf(proposal.target);
+	const asked = appConversationOf(proposal.target);
+	const conversationId = asked === null ? null : store.appRollDestination(asked);
 	if (conversationId === null || store.get(conversationId) === null) {
 		throw new Error(`proposal ${proposal.id} is not addressed to an app conversation`);
 	}

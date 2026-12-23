@@ -11,6 +11,7 @@ import { latestFireAtOrBefore, missedCount, type Program, type ProgramsStore } f
 import type { ProgramRun } from "./program-runs.ts";
 import type { Conversation } from "./conversation-read.ts";
 import { appAddress } from "./conversation-address.ts";
+import { formatArrival } from "./message-context.ts";
 import { paths } from "./home-layout.ts";
 import { headOf } from "./text-head.ts";
 import type { Runtime } from "./runtime.ts";
@@ -353,6 +354,15 @@ export async function fireMail(
 		}
 		return;
 	}
+	const app = appConversationOf(program.target);
+	if (app !== null && deps.store.get(deps.store.appRollDestination(app)) === null) {
+		log.warn("mail fire held — its chat was deleted, nothing scored", {
+			program: program.id,
+			name: program.name,
+			matches: hits.length,
+		});
+		return;
+	}
 	// The whole event is what the model sees — one call scores it all.
 	// Fail-open: a gate outage annotates unavailable, never holds fire.
 	const event = await scoredMailEvent(deps.checkMail, formatMailEvent(hits));
@@ -381,7 +391,7 @@ export async function fireMail(
 		}
 		return;
 	}
-	const landed = fireProgram(deps, program, "mail", event, now);
+	const landed = fireProgram(deps, admitted, "mail", event, now);
 	if (!landed) {
 		log.error("mail fire did not land — checkpoint held, matches retry next poll", undefined, {
 			program: program.id,
@@ -478,11 +488,11 @@ function freshRunChat(
 			conversation: run.conversationId,
 		});
 	}
-	const pinned = deps.store.get(program.target);
+	const pinned = deps.store.get(deps.store.appRollDestination(program.target));
 	const created = deps.store.db.transaction(() => {
 		const conv = deps.store.resolve(appAddress(randomUUID()), paths.workspace());
 		deps.store.setMeta(conv.id, {
-			title: `${program.name} · ${scheduledFor.toISOString().slice(0, 16)}`,
+			title: `${program.name} · ${formatArrival(scheduledFor).slice(0, 16).replace(" ", "T")}`,
 			titleImplicit: false,
 			...(pinned === null
 				? {}

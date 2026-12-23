@@ -93,6 +93,16 @@ Rulings:
   the follow-up check — a fire is self-contained, never a follow-up. A
   program born in the app's Rolling chat fires into the newest roll and
   never starts one ([wakes](app.md#rolling-chat-ruling-2026-11-21-840)).
+- **Deleting a [roll](../GLOSSARY.md#roll) of the Rolling chat keeps what the
+  operator set** (operator, 2026-12-23, #1235). Only the messages go. In the
+  delete transaction, the roll's programs, repeating reminders, one-time
+  reminders, watches, waiting program and bot requests, and fired watches
+  that have not reached the chat move to the latest other roll. When the
+  deleted roll was the only one and it held any of these, a new roll with the
+  same model and thinking level takes them. Waiting requests get a new card
+  there, and a waiting program change still approves. A waiting alert keeps
+  the program's name unless the deleted chat was off the record. A deleted
+  ordinary chat keeps the older rule: its reminders and watches go with it.
 - **Management is the `program` tool** — zod-validated, one tool, not a
   CLI: state mutation belongs behind validation and logging. Firing
   turns may use it too (a program retiring itself when its charter says
@@ -258,8 +268,9 @@ the weekday and hour, and only every Nth week or day since the first fire
 counts. Weeks start on Monday. After downtime the missed fires collapse into one notice; over
 an hour late it says when it was due. The chat notice reaches the model
 as a `[system event: Reminder: …]` line, and the prompt says it is a
-reminder the model set, not a message from the operator. A deleted chat
-takes its reminders with it. The Programs page lists every active
+reminder the model set, not a message from the operator. A deleted ordinary
+chat takes its reminders with it; a deleted roll of the Rolling chat hands
+them on (see the rule above). The Programs page lists every active
 reminder, one-time and repeating, and cancels each. That includes one-time
 reminders set on Telegram: like programs, they are one operator's standing
 work, not a chat to read.

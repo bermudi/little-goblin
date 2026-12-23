@@ -6,6 +6,7 @@
 import type { Database } from "bun:sqlite";
 import { z } from "zod";
 import type { BotStore } from "./bots.ts";
+import { carryRollWork, type Carried, type PostToChat } from "./conversation-carry.ts";
 import { log } from "./log.ts";
 import type { MemoryQueue } from "./memory/queue.ts";
 import type { ConversationQueries } from "./conversation-queries.ts";
@@ -20,6 +21,7 @@ interface Swept {
 	asks: number;
 	actionRequests: number;
 	runningActionRequests: { id: number; tool: string }[];
+	carried: Carried | null;
 }
 
 const MAX_SUBAGENT_DEPTH = 64;
@@ -56,6 +58,7 @@ export function makeConversationDelete(
 	>,
 	memoryQueue: MemoryQueue,
 	bots: Pick<BotStore, "membership">,
+	post: PostToChat,
 ) {
 	const {
 		qGet,
@@ -109,6 +112,8 @@ export function makeConversationDelete(
 		const swept = db.transaction((): Swept => {
 			const refusal = deleteRefusal(id);
 			if (refusal !== null) throw new DeleteRefused(refusal);
+			const rolled = db.query("SELECT 1 FROM app_rolls WHERE conversation_id = ?").get(id) !== null;
+			const carried = rolled ? carryRollWork(db, id, post) : null;
 			// Sever the rolling navigation chain first — successors'
 			// previous_dm_id would FK-fail the row delete (a demoted
 			// lane's persona reset is the one caller that deletes a
@@ -172,12 +177,18 @@ export function makeConversationDelete(
 			qDeleteWindows.run(id);
 			qDeleteClaudeSessions.run(id);
 			qDeleteConv.run(id);
-			return { ...counts, watches, asks, actionRequests, runningActionRequests };
+			return { ...counts, watches, asks, actionRequests, runningActionRequests, carried };
 		})();
 		return swept;
 	}
 
 	function afterSweep(id: string, swept: Swept): void {
+		if (swept.carried !== null) {
+			log.info("work moved to the current chat before its chat day was deleted", {
+				conversation: id,
+				...swept.carried,
+			});
+		}
 		if (swept.wakes > 0) {
 			log.info("wake rows swept with conversation", {
 				conversation: id,

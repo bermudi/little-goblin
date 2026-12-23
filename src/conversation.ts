@@ -366,7 +366,9 @@ export function openStore(dbPath: string): ConversationStore {
 		messageEvent: historyView.messageEvent,
 	});
 
-	const deletion = makeConversationDelete(db, queries, memoryQueue, bots);
+	const deletion = makeConversationDelete(db, queries, memoryQueue, bots, (conversationId, messages) => {
+		transcript.append(conversationId, messages);
+	});
 
 	function resolveConversation(
 		addr: ConversationAddress,

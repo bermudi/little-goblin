@@ -794,7 +794,9 @@ describe("desktops pool", () => {
 		const s1 = await desktops.screenshot(name);
 		await desktops.act(name, RUN_A, s1.id, CLICK);
 		const s2 = await desktops.screenshot(name);
-		await expect(desktops.act(name, RUN_A, s2.id, CLICK)).rejects.toThrow(/unchanged screen/);
+		await expect(desktops.act(name, RUN_A, s2.id, CLICK)).rejects.toThrow(
+			/unchanged screen.*already ran.*try a different action/s,
+		);
 		await desktops.act(name, RUN_A, s2.id, {
 			kind: "cua",
 			tool: "click",

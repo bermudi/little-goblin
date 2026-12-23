@@ -722,7 +722,7 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 					throw refuse(
 						name,
 						"act",
-						`identical action against an unchanged screen on ${name} — take a fresh screenshot first`,
+						`identical action against an unchanged screen on ${name} — it already ran here and the screen did not change; try a different action`,
 						holder,
 					);
 				}

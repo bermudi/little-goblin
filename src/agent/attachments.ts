@@ -163,6 +163,10 @@ export function isStoredAttachmentPath(path: string): boolean {
 	}
 }
 
+function leavesAttachments(path: string): boolean {
+	return resolve(path).startsWith(resolve(paths.attachments()) + sep) && !isStoredAttachmentPath(path);
+}
+
 // Provider converters differ by position: some stringify or drop tool-result
 // files, while Responses and OpenRouter preserve them.
 export type MediaPosition = "user" | "tool-result";
@@ -270,6 +274,9 @@ export async function materializeAttachments(
 				continue;
 			}
 			try {
+				if (ref.sha256 === undefined && leavesAttachments(ref.path)) {
+					throw new Error(`attachment path leaves the attachments folder: ${ref.path}`);
+				}
 				const blobPath =
 					ref.sha256 === undefined
 						? ref.path

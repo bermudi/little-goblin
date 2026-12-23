@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import type { Message } from "../message.ts";
@@ -160,6 +160,20 @@ describe("materializeAttachments", () => {
 		const p = out[0]!.parts[0]!;
 		expect(p.type).toBe("text");
 		expect((p as { text: string }).text).toContain(f);
+	});
+
+	test("a hashless attachment that became a link out of the folder is not read", async () => {
+		useHome();
+		mkdirSync(paths.attachments(), { recursive: true });
+		const outside = join(tmpDir("goblin-att-out-"), "private.png");
+		writeFileSync(outside, "outside");
+		const path = join(paths.attachments(), "later.png");
+		symlinkSync(outside, path);
+		const ref = { path, mediaType: "image/png", filename: "later.png", size: 7 };
+		const message: Message = { id: "swapped", role: "user", parts: [attachmentPart(ref)] };
+		const out = await materializeAttachments([message], new Set(["image"]));
+		expect(out[0]!.parts[0]!.type).toBe("text");
+		expect(JSON.stringify(out)).not.toContain(Buffer.from("outside").toString("base64"));
 	});
 
 	test("a missing attachment file degrades to the path reference", async () => {

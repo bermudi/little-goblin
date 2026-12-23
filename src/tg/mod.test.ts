@@ -1906,6 +1906,24 @@ describe("durable intake", () => {
 	});
 });
 
+describe("live location", () => {
+	test("position updates of a shared live location stay silent", () => {
+		const h = routerHarness();
+		handleEditedMessage(
+			h.env,
+			tgMsg({
+				message_id: 30,
+				chat: { id: 1, type: "private" },
+				from: { id: 1 },
+				location: { latitude: 1, longitude: 2, live_period: 900 },
+				edit_date: 10,
+			}),
+		);
+		expect(h.apiCalls).toEqual([]);
+		h.store.close();
+	});
+});
+
 describe("slow downloads and coalescing", () => {
 	test("an album whose second file downloads slowly still lands as one batch", async () => {
 		const h = routerHarness();

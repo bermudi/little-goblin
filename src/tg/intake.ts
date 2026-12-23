@@ -729,6 +729,10 @@ function notifyEditMissed(env: IntakeEnv, msg: Message): void {
 }
 
 export function handleEditedMessage(env: IntakeEnv, msg: Message): void {
+	if (msg.location !== undefined) {
+		log.debug("live location update ignored", { chat: msg.chat.id, message: msg.message_id });
+		return;
+	}
 	const hit = env.inbox.pendingByMessage(msg.chat.id, msg.message_id);
 	if (hit === null) {
 		log.info("edited message acked — edits do not re-enter history", {

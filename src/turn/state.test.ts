@@ -51,12 +51,12 @@ describe("restore and snapshot", () => {
 		expect(b.drainWarnings()).toStrictEqual(["w"]);
 	});
 
-	test("restored warnings re-send once per attempt — the cursor dies with the attempt", () => {
+	test("a sent warning is not sent again by the next attempt — only unsent ones carry over", () => {
 		const first = new TurnState(deps, loopOf({ warnings: ["w"] }));
 		expect(first.drainWarnings()).toStrictEqual(["w"]);
 		expect(first.drainWarnings()).toStrictEqual([]);
 		const second = new TurnState(deps, first.snapshot());
-		expect(second.drainWarnings()).toStrictEqual(["w"]);
+		expect(second.drainWarnings()).toStrictEqual([]);
 	});
 
 	test("snapshot copies — a verdict landing after the snapshot is void", async () => {

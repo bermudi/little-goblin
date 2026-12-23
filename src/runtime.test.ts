@@ -3052,6 +3052,47 @@ describe("context overflow recovery", () => {
 		});
 	}
 
+	test("a loop warning the model already read is not sent again after a mid-turn pre-empt", async () => {
+		const script = sdkScript();
+		const probe = (id: number, input: number) => ({
+			kind: "reply" as const,
+			parts: [{ type: "tool-call" as const, toolName: "probe", input: {}, toolCallId: `call-${id}` }],
+			usage: { input, output: 1 },
+		});
+		script.script(
+			...Array.from({ length: 10 }, (_, i) => probe(i, 1)),
+			probe(10, 30_000),
+			{ kind: "reply", parts: [{ type: "text", text: "the final answer" }] },
+		);
+		let executions = 0;
+		const r = rig({
+			script,
+			step: { contextWindow: 32_000 },
+			tools: {
+				probe: defineTool({
+					description: "test tool",
+					input: z.object({}),
+					execute: async () => (++executions === 11 ? "y".repeat(80_000) : "same"),
+				}),
+			},
+			deps: {
+				compaction: {
+					modelRef: () => "m",
+					contextWindow: () => 32_000,
+					summarize: async () => {
+						throw new Error("summarizer down");
+					},
+				},
+			},
+		});
+		seedBigExchanges(r.store, r.conv.id, 6, 4_000);
+		const sink = submit(r, "run the probe");
+		expect(await sink.done).toEqual({ kind: "completed" });
+		expect(script.requests()).toHaveLength(12);
+		expect(script.requests().at(-1)!.split("Loop check:")).toHaveLength(2);
+		r.store.close();
+	});
+
 	test("an overflow with nothing left to compact ends with a plain message", async () => {
 		const script = sdkScript();
 		script.script(overflowCall(), { kind: "reply", parts: [{ type: "text", text: "unreached" }] });

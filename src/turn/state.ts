@@ -194,7 +194,7 @@ export class TurnState {
 			watchdogStrikes: this.watchdogStrikes,
 			completedCalls: this.completedCalls,
 			modelCalls: this.modelCalls,
-			warnings: [...this.warnings],
+			warnings: this.warnings.slice(this.warnCursor),
 			cutKind: this.cutKind,
 			forcedKind: this.forcedKind,
 		};

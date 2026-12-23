@@ -4,6 +4,7 @@ import { fetchSkill, SkillFetchError, stampVerdict } from "../agent/skill-fetch.
 import { paths } from "../home-layout.ts";
 import { checkInjection } from "../injection.ts";
 import { log } from "../log.ts";
+import { shownFingerprint } from "../skill-fingerprint.ts";
 import { liveStateOf, skillDiskPresence, skillNameSchema } from "../skill-provenance.ts";
 import { FileTooLargeError, listSkills, listSkillsWithUsage, readSkillFile } from '../stateview.ts';
 import type { SkillFileResponse, SkillsResponse } from '../stateview.ts';
@@ -67,6 +68,7 @@ export async function skillsRoute(r: OperatorRequest): Promise<Response | null> 
 				skill: row.skill,
 				state: liveStateOf(presence),
 				pending: presence.proposed,
+				fingerprint: presence.proposed ? shownFingerprint(sources.proposedDir, row.skill) : null,
 				kind: row.kind,
 				firstAt: row.firstAt,
 				lastAt: row.lastAt,
@@ -201,9 +203,26 @@ export async function skillsRoute(r: OperatorRequest): Promise<Response | null> 
 			z.object({
 				name: skillNameSchema,
 				action: z.enum(["install", "discard"]),
+				fingerprint: z.string().max(64).nullish(),
 			}),
 		);
 		if (parsed instanceof Response) return parsed;
+		const current = decisions.fingerprint(parsed.name);
+		if (current !== (parsed.fingerprint ?? null)) {
+			log.warn("skill proposal decision refused — draft differs from the one shown", {
+				...who,
+				via: actor.via,
+				skill: parsed.name,
+				action: parsed.action,
+				gone: current === null,
+			});
+			return current === null
+				? fail("proposal not found", 404)
+				: fail(
+						"This draft changed after you opened it, so nothing was done. Read it again, then decide.",
+						409,
+					);
+		}
 		const outcome = decisions.decide(parsed.name, parsed.action);
 		if (!outcome.ok) {
 			return outcome.reason === "gone"

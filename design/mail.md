@@ -54,7 +54,9 @@ Every new draft requires its own operator approval. A correction cannot
 recall mail already sent.
 
 Deleting a chat withdraws its pending mail drafts and rejects the program and
-bot proposals that wait on it.
+bot proposals that wait on it. A deleted day of the Rolling chat still
+withdraws its drafts, but hands its proposals on
+([programs](programs.md)).
 
 Editing or retrying a chat message also withdraws pending mail drafts
 whose approval cards are in the discarded part of the exchange. An edit

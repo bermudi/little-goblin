@@ -59,6 +59,7 @@ export interface OperatorDeps {
 		archiveDir: string;
 	};
 	skillDecisions?: {
+		fingerprint(skill: string): string | null;
 		decide(skill: string, action: SkillAction): SkillDecision;
 	};
 	// Temp-skill preview (ruling 2026-10-21): the System One gate scores

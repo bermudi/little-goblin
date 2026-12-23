@@ -32,6 +32,7 @@ describe("ThreadSourcesSheet", () => {
 				skill: "open-source-check",
 				state: "installed",
 				pending: false,
+				fingerprint: null,
 				kind: "reviewer",
 				firstAt: "2026-10-16T00:43:45.790Z",
 				lastAt: "2026-10-16T00:43:45.790Z",
@@ -40,6 +41,7 @@ describe("ThreadSourcesSheet", () => {
 				skill: "weather",
 				state: "proposed",
 				pending: true,
+				fingerprint: "shown-draft",
 				kind: "reviewer",
 				firstAt: "2026-10-06T03:48:37.698Z",
 				lastAt: "2026-10-06T03:48:37.698Z",
@@ -231,7 +233,11 @@ describe("ThreadSourcesSheet", () => {
 		await flush();
 		const post = seen.find((s) => s.path === "/api/app/skills/decide");
 		expect(post?.method).toBe("POST");
-		expect(JSON.parse(post!.body!)).toEqual({ name: "weather", action: "discard" });
+		expect(JSON.parse(post!.body!)).toEqual({
+			name: "weather",
+			action: "discard",
+			fingerprint: "shown-draft",
+		});
 		// The row re-read — the state chip now says gone and the buttons left.
 		expect(proposed!.textContent).toContain("gone");
 		expect([...proposed!.querySelectorAll("button")]).toHaveLength(0);

@@ -6,7 +6,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpDir } from "../testkit.ts";
 import { join } from "node:path";
 import { setLogFile, setLogWriter } from "../log.ts";
-import { proposalFingerprint } from "../skill-decisions.ts";
+import { proposalFingerprint } from "../skill-fingerprint.ts";
 import { TelegramTimeoutError } from "./deadline.ts";
 import {
 	parseConversationAddress,

@@ -1,8 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import type { Config } from "./config-schema.ts";
+import { appAddress } from "./conversation-address.ts";
 import { openStore } from "./conversation.ts";
 import { makeWatches } from "./watches.ts";
 import { openWakeStore } from "./wake-store.ts";
 import { makeWatchObserver } from "./watch-observer.ts";
+import { reminderChat } from "./reminder-chat.ts";
 import type { PrSnapshot } from "./watches.ts";
 import type { T3ShowResult } from "./t3.ts";
 import { BoundaryError } from "./boundary-error.ts";
@@ -43,6 +46,7 @@ describe("watch observer", () => {
 			let current = show("running", "new", 2);
 			let pumps = 0;
 			const observer = makeWatchObserver({
+				chatFor: (id) => id,
 				watches: f.watches,
 				wakes: f.wakes,
 				pump: () => pumps++,
@@ -76,6 +80,7 @@ describe("watch observer", () => {
 				baseline: { state: "OPEN", headSha: "old", checks: [] },
 			});
 			const observer = makeWatchObserver({
+				chatFor: (id) => id,
 				watches: f.watches, wakes: f.wakes, pump() {},
 				showThread: async () => null,
 				readPr: async () => ({
@@ -102,6 +107,7 @@ describe("watch observer", () => {
 				},
 			});
 			const observer = makeWatchObserver({
+				chatFor: (id) => id,
 				watches: f.watches, wakes: f.wakes, pump() {},
 				showThread: async () => null,
 				readPr: async () => ({ state: "OPEN", headSha: "new", checks: [] }),
@@ -135,6 +141,7 @@ describe("watch observer", () => {
 					},
 				});
 				const observer = makeWatchObserver({
+					chatFor: (id) => id,
 					watches: f.watches, wakes: f.wakes, pump() {},
 					showThread: async () => null,
 					readPr: async () => after,
@@ -163,6 +170,7 @@ describe("watch observer", () => {
 						: { state: "OPEN", headSha: "old", checks: [] },
 				});
 				const observer = makeWatchObserver({
+					chatFor: (id) => id,
 					watches: f.watches, wakes: f.wakes, pump() {},
 					showThread: async (thread) => {
 						if (thread === "unreachable") throw new BoundaryError("t3", "transient", "offline");
@@ -189,6 +197,7 @@ describe("watch observer", () => {
 				baseline: { state: "OPEN", headSha: "old", checks: [] },
 			});
 			const observer = makeWatchObserver({
+				chatFor: (id) => id,
 				watches: f.watches, wakes: f.wakes, pump() {},
 				showThread: async () => null,
 				readPr: async () => ({
@@ -216,6 +225,7 @@ describe("watch observer", () => {
 			let pumps = 0;
 			let currentNow = new Date("2026-11-20T23:59:59.999Z");
 			const observer = makeWatchObserver({
+				chatFor: (id) => id,
 				watches: f.watches,
 				wakes: f.wakes,
 				pump: () => pumps++,
@@ -232,6 +242,39 @@ describe("watch observer", () => {
 			expect(pumps).toBe(1);
 		} finally {
 			f.store.close();
+		}
+	});
+
+	test("a one-time reminder of an archived chat fires into the main chat; a PR watch stays", async () => {
+		const store = openStore(":memory:");
+		try {
+			const config = { model: "openrouter/test", thinking: "medium" } as unknown as Config;
+			const main = store.rollApp(config);
+			const side = store.resolve(appAddress("side"), "/tmp", config);
+			const watches = makeWatches(store.db, () => new Date("2026-11-21T00:00:00.000Z"));
+			const wakes = openWakeStore(store.db);
+			const at = "2026-11-21T00:00:00.000Z";
+			watches.add({ conversationId: side.id, target: { kind: "time", at }, reason: "call Ana", baseline: { at } });
+			watches.add({
+				conversationId: side.id,
+				target: { kind: "pr", repository: "owner/repo", number: 1 },
+				reason: "merged",
+				baseline: { state: "OPEN", headSha: "old", checks: [] },
+			});
+			store.setMeta(side.id, { archived: true });
+			const observer = makeWatchObserver({
+				watches,
+				wakes,
+				pump() {},
+				showThread: async () => null,
+				readPr: async () => ({ state: "MERGED", headSha: "old", checks: [] }),
+				now: () => new Date(at),
+				chatFor: (id) => reminderChat({ store, config: () => config }, id),
+			});
+			await observer.observe();
+			expect(wakes.pending().map((wake) => wake.conversationId)).toEqual([main.id, side.id]);
+		} finally {
+			store.close();
 		}
 	});
 });

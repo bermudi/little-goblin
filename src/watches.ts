@@ -210,7 +210,7 @@ export function makeWatches(db: Database, now: () => Date): Watches {
 				if (!changed) return false;
 				wakes.record({
 					sourceKey: `watch:${id}`,
-					conversationId: watch.conversationId,
+					conversationId: development.conversationId,
 					kind: "watch",
 					text: development.text,
 					facts: row.handover_roots_json === null ? development.facts : {

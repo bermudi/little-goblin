@@ -12,6 +12,7 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import { loadCatalog, parseSkill, readHead } from "./agent/skills.ts";
 import { LEVELS, log } from './log.ts';
 import type { LogLevel } from './log.ts';
+import { shownFingerprint } from "./skill-fingerprint.ts";
 import { readSkillUsage } from "./skill-usage.ts";
 import { diffSkill } from './skill-diff.ts';
 import type { SkillDiff, SkillTreeFile } from './skill-diff.ts';
@@ -34,8 +35,10 @@ export interface OperatorSkillItem {
 }
 
 /** A parked proposal plus what it changes against the installed skill. */
-export type ProposedSkillItem = OperatorSkillItem &
-	({ diff: SkillDiff; unreadable: null } | { diff: null; unreadable: string });
+export type ProposedSkillItem = OperatorSkillItem & { fingerprint: string | null } & (
+		| { diff: SkillDiff; unreadable: null }
+		| { diff: null; unreadable: string }
+	);
 
 export interface SkillsResponse {
 	skills: OperatorSkillItem[];
@@ -305,8 +308,9 @@ export function listProposedSkills(skillsDir: string, proposedDir: string): Prop
 	for (const entry of entries) {
 		if (!entry.isDirectory()) continue;
 		const { name } = entry;
+		const fingerprint = shownFingerprint(proposedDir, name);
 		try {
-			const item = skillItem(proposedDir, name);
+			const item = { ...skillItem(proposedDir, name), fingerprint };
 			const proposed = readSkillTree(proposedDir, name);
 			// Vanished between the listing and the read — decided meanwhile.
 			if (proposed === null) continue;
@@ -330,6 +334,7 @@ export function listProposedSkills(skillsDir: string, proposedDir: string): Prop
 			}
 			items.push({
 				name,
+				fingerprint,
 				files: [],
 				sizeBytes: 0,
 				updatedAt: null,

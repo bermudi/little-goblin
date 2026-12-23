@@ -641,6 +641,25 @@ describe("programs store", () => {
 		reopened.close();
 	});
 
+	test("a mail checkpoint the previous release cleared can be set again", () => {
+		const path = tmpDb("goblin-programs-");
+		const first = openPrograms(path);
+		const created = first.create({ name: "bank", charter: "c", cron: "0 9 * * *", address: ADDRESS }, NOW);
+		first.setMailFilter(created.id, "from:bank");
+		expect(first.setMailHistory(created.id, "41 m1 m2", first.get(created.id)!.mailRevision)).toBe(true);
+		first.close();
+
+		const db = new Database(path);
+		db.query("UPDATE programs SET mail_history_id = NULL WHERE id = ?").run(created.id);
+		db.close();
+
+		const again = openPrograms(path);
+		expect(again.get(created.id)!.mailHistoryId).toBeNull();
+		expect(again.baselineMail(again.get(created.id)!, "90")).toBe(true);
+		expect(again.get(created.id)!.mailHistoryId).toBe("90");
+		again.close();
+	});
+
 	test("the store rejects fresh runs on a Telegram target", () => {
 		const s = store();
 		expect(() =>

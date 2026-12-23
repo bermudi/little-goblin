@@ -36,6 +36,7 @@ function useSkillFile(
 	origin: Origin,
 	skill: OperatorSkillItem,
 	autoOpen: boolean,
+	fingerprint: string | null = null,
 ) {
 	const [file, setFile] = useState<string | null>(null);
 	const [content, setContent] = useState<string | null>(null);
@@ -71,7 +72,7 @@ function useSkillFile(
 		return () => {
 			requestId.current += 1;
 		};
-	}, [open, first]);
+	}, [open, first, fingerprint]);
 
 	return { file, content, err, open };
 }
@@ -198,7 +199,13 @@ export function ProposalCard({
 	focusable?: boolean;
 }) {
 	const isUpdate = proposal.diff?.kind === "update";
-	const reader = useSkillFile(token, "proposed", proposal, proposal.diff?.kind === "new");
+	const reader = useSkillFile(
+		token,
+		"proposed",
+		proposal,
+		proposal.diff?.kind === "new",
+		proposal.fingerprint,
+	);
 	const [deciding, setDeciding] = useState(false);
 	const [err, setErr] = useState<string | null>(null);
 
@@ -206,11 +213,12 @@ export function ProposalCard({
 		if (deciding) return;
 		setDeciding(true);
 		setErr(null);
-		decideSkill(token, proposal.name, action).then(
+		decideSkill(token, proposal.name, action, proposal.fingerprint).then(
 			() => onDecided(),
 			(e: unknown) => {
 				setDeciding(false);
 				setErr(describe(e));
+				onDecided();
 			},
 		);
 	};

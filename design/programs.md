@@ -270,10 +270,11 @@ an hour late it says when it was due. The chat notice reaches the model
 as a `[system event: Reminder: …]` line, and the prompt says it is a
 reminder the model set, not a message from the operator. A deleted ordinary
 chat takes its reminders with it; a deleted roll of the Rolling chat hands
-them on (see the rule above). A repeating reminder never posts where the
+them on (see the rule above). A reminder never posts where the
 operator does not look (operator, 2026-12-23, #1235). When its chat is
-archived, it posts and rings in the Rolling chat, and goes back when the chat
-is unarchived. A reminder or watch made inside a fresh program run belongs to
+archived, it posts and rings in the Rolling chat. A repeating one goes back
+when the chat is unarchived. A one-time reminder follows the same rule when
+it fires. A reminder or watch made inside a fresh program run belongs to
 the program's own chat from the start, or to the Rolling chat in the cases
 where the program's alerts go there. The Programs page lists every active
 reminder, one-time and repeating, and cancels each. That includes one-time

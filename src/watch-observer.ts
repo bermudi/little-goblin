@@ -33,6 +33,7 @@ export function makeWatchObserver(deps: {
 	showThread(thread: string, messages: number): Promise<T3ShowResult | null>;
 	readPr(repository: string, number: number): Promise<PrSnapshot>;
 	now(): Date;
+	chatFor(conversationId: string): string | null;
 }) {
 	let running: Promise<void> | null = null;
 	async function pass(): Promise<void> {
@@ -61,8 +62,9 @@ export function makeWatchObserver(deps: {
 					after = current;
 				}
 				const text = `[watch #${watch.id} fired] ${watch.reason}\n\n${observation(watch, after)}`;
+				const chat = watch.target.kind === "time" ? deps.chatFor(watch.conversationId) : null;
 				fired = deps.watches.fire(watch.id, deps.wakes, {
-					conversationId: watch.conversationId,
+					conversationId: chat ?? watch.conversationId,
 					text,
 					facts: { target: watch.target, before: watch.baseline, after },
 					origin: "watch",

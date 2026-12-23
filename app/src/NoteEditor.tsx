@@ -3,7 +3,7 @@
 // Saves ride PATCH If-Match = baseline rev; a conflict (409 or
 // handed in) blocks every automatic write until resolved.
 
-import { defaultValueCtx, Editor, editorViewCtx, rootCtx, serializerCtx } from "@milkdown/kit/core";
+import { defaultValueCtx, Editor, editorViewCtx, editorViewOptionsCtx, rootCtx, serializerCtx } from "@milkdown/kit/core";
 import { history } from "@milkdown/kit/plugin/history";
 import { listener, listenerCtx } from "@milkdown/kit/plugin/listener";
 import { commonmark } from "@milkdown/kit/preset/commonmark";
@@ -977,6 +977,10 @@ const NoteEditor = forwardRef<
 			.config((ctx) => {
 				ctx.set(rootCtx, container);
 				ctx.set(defaultValueCtx, initialNote.body);
+				ctx.update(editorViewOptionsCtx, (prev) => ({
+					...prev,
+					attributes: { "aria-label": "Note body", role: "textbox", "aria-multiline": "true" },
+				}));
 				const mgr = ctx.get(listenerCtx);
 				// The parser normalizes on load (`-` → `*`) — the
 				// baseline must be the serializer's own output taken at

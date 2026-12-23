@@ -501,6 +501,18 @@ describe("NoteEditor save loop", () => {
 		expect(patches).toHaveLength(0);
 	});
 
+	test("the note body is a named text field, also while a rewrite locks it", async () => {
+		root = createRoot(container);
+		const ref = await mount();
+		await until(() => ref.current?.editor() !== null, "the editor");
+		const body = () => container.querySelector(".ProseMirror");
+		expect(body()?.getAttribute("aria-label")).toBe("Note body");
+		expect(body()?.getAttribute("role")).toBe("textbox");
+		expect(body()?.getAttribute("aria-multiline")).toBe("true");
+		await openFlow(ref, 1, 3);
+		expect(body()?.getAttribute("aria-label")).toBe("Note body");
+	});
+
 	test("reload() rebases on the serialized form — still nothing to save", async () => {
 		root = createRoot(container);
 		const ref = await mount();

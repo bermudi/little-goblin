@@ -7,6 +7,7 @@ import type { Database } from "bun:sqlite";
 import { z } from "zod";
 import type { BotStore } from "./bots.ts";
 import { log } from "./log.ts";
+import { withdrawChatDrafts } from "./mail-outbox.ts";
 import type { MemoryQueue } from "./memory/queue.ts";
 import type { ConversationQueries } from "./conversation-queries.ts";
 import { sweepConversationWakes } from "./wake-store.ts";
@@ -18,6 +19,7 @@ interface Swept {
 	workEvents: number;
 	watches: number;
 	asks: number;
+	mailDrafts: number[];
 	actionRequests: number;
 	runningActionRequests: { id: number; tool: string }[];
 }
@@ -146,6 +148,7 @@ export function makeConversationDelete(
 			const counts = sweepConversationWakes(db, id);
 			const watches = db.query("DELETE FROM watches WHERE conversation_id = ?").run(id).changes;
 			const asks = db.query("DELETE FROM asks WHERE conversation_id = ?").run(id).changes;
+			const mailDrafts = withdrawChatDrafts(db, id, new Date());
 			const actionTable = db
 				.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'action_requests'")
 				.get();
@@ -172,7 +175,7 @@ export function makeConversationDelete(
 			qDeleteWindows.run(id);
 			qDeleteClaudeSessions.run(id);
 			qDeleteConv.run(id);
-			return { ...counts, watches, asks, actionRequests, runningActionRequests };
+			return { ...counts, watches, asks, mailDrafts, actionRequests, runningActionRequests };
 		})();
 		return swept;
 	}
@@ -190,6 +193,9 @@ export function makeConversationDelete(
 		}
 		if (swept.asks > 0) {
 			log.info("ask rows swept with conversation", { conversation: id, asks: swept.asks });
+		}
+		if (swept.mailDrafts.length > 0) {
+			log.info("mail drafts cancelled with deleted conversation", { conversation: id, outbox: swept.mailDrafts });
 		}
 		if (swept.actionRequests > 0) {
 			log.info("action requests swept with conversation", {

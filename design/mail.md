@@ -53,6 +53,8 @@ waited for a tap, and a draft from yesterday could not be changed.
 Every new draft requires its own operator approval. A correction cannot
 recall mail already sent.
 
+Deleting a chat withdraws its pending mail drafts.
+
 Editing or retrying a chat message also withdraws pending mail drafts
 whose approval cards are in the discarded part of the exchange. An edit
 cannot interrupt a send already in progress. If that send fails definitively

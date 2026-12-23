@@ -30,7 +30,10 @@ speech); a failure never mints a `transcript` field.
 
 - `fallbacks` (≤4) turns the block into an ordered retry chain: the
   block's own kind first, then each entry on engine failure only — a
-  produced transcript or a genuine "no speech" `null` ends the run.
+  produced transcript or a genuine "no speech" `null` ends the run. A
+  segmented recording that fails partway keeps the parts it has and ends
+  with a note that says at which part it stopped, so nobody reads it as
+  the whole recording.
   Depth is one by construction (an entry carries no fallbacks of its
   own), and a fully failed chain throws one error naming each engine,
   so the recorded `transcriptionError` keeps every link's reason. Each

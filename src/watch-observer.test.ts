@@ -9,6 +9,7 @@ import { reminderChat } from "./reminder-chat.ts";
 import type { PrSnapshot } from "./watches.ts";
 import type { T3ShowResult } from "./t3.ts";
 import { BoundaryError } from "./boundary-error.ts";
+import { makeGitHub } from "./github.ts";
 
 const show = (status: string, latestRunId: string | null, itemCount: number): T3ShowResult => ({
 	thread: {
@@ -67,6 +68,37 @@ describe("watch observer", () => {
 			expect(event).toContain('"after"');
 		} finally {
 			f.store.close();
+		}
+	});
+
+	test("a pull request GitHub no longer resolves fires once; an outage does not", async () => {
+		for (const [stderr, state] of [
+			["GraphQL: Could not resolve to a Repository with the name 'owner/repo'. (repository)", "fired"],
+			["GraphQL: Could not resolve to a PullRequest with the number of 1. (repository.pullRequest)", "fired"],
+			["error connecting to api.github.com", "active"],
+		] as const) {
+			const f = setup();
+			try {
+				const row = f.watches.add({
+					conversationId: f.conv.id,
+					target: { kind: "pr", repository: "owner/repo", number: 1 },
+					reason: "checks",
+					baseline: { state: "OPEN", headSha: "old", checks: [] },
+				});
+				const github = makeGitHub(async () => ({ code: 1, stdout: "", stderr }));
+				const observer = makeWatchObserver({
+					chatFor: (id) => id,
+					watches: f.watches, wakes: f.wakes, pump() {},
+					showThread: async () => null,
+					readPr: github.readPr,
+					now: () => new Date("2026-11-21T00:00:00.000Z"),
+				});
+				await observer.observe();
+				expect(f.watches.get(row.id)?.state).toBe(state);
+				const event = f.store.db.query<{ text: string }, []>("SELECT text FROM work_events").get()?.text;
+				if (state === "fired") expect(event).toContain('"after": null');
+				else expect(event).toBeUndefined();
+			} finally { f.store.close(); }
 		}
 	});
 

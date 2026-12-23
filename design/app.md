@@ -1162,7 +1162,8 @@ as [needs you](../GLOSSARY.md#needs-you) until it is closed.
 - **Closing.** A question stays open until a tap, "No answer needed", or
   Goblin's `close`. A message about something else does not close it. In
   the Rolling chat a plain send goes to the newest roll, so a question
-  asked in an older roll is closed from the newest one.
+  asked in an older roll is closed from the newest one. A bot's main chat
+  days count as one chat in the same way.
 - **The mark.** Each open question is a Needs you item, `Asks: <question>`,
   that opens its chat. Archiving hides it; unarchiving brings it back.
   Deleting the chat deletes it. Editing or retrying drops the questions that

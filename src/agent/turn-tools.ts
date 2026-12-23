@@ -12,7 +12,7 @@ import { join } from "node:path";
 import type { TurnToolMaker } from "../turn/tool-authority.ts";
 import type { ConfigRef } from "../config.ts";
 import { splitModelRef, type Config } from "../config-schema.ts";
-import type { AgentChildren } from "../agent-children.ts";
+import { scopedAgentChildren, type AgentChildren } from "../agent-children.ts";
 import { loadAgentTypes } from "../agent-types.ts";
 import type { Conversation } from "../conversation-read.ts";
 import type { ConversationStore } from "../conversation.ts";
@@ -482,7 +482,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 			surfaced = picked as typeof tools;
 		} else if (agents !== null) {
 			surfaced = withAgent(tools, {
-				engine: agents,
+				engine: scopedAgentChildren(agents, store.bots, conv.id),
 				types: loadAgentTypes(paths.agentTypes()),
 				conversation: conv,
 				// The names the child mount provides that no parent turn

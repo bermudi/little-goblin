@@ -1,4 +1,4 @@
-import { BoundaryError } from "./boundary-error.ts";
+import { BoundaryError, boundaryKind } from "./boundary-error.ts";
 import { log } from "./log.ts";
 import { prSnapshotSchema, threadCursorSchema } from './watches.ts';
 import type { PrSnapshot, ThreadCursor, Watch, Watches } from './watches.ts';
@@ -57,8 +57,12 @@ export function makeWatchObserver(deps: {
 					}
 				} else {
 					const before = prSnapshotSchema.parse(watch.baseline);
-					const current = await deps.readPr(watch.target.repository, watch.target.number);
-					if (!prChanged(before, current)) continue;
+					const current = await deps.readPr(watch.target.repository, watch.target.number)
+						.catch((err: unknown) => {
+							if (boundaryKind(err) === "missing") return null;
+							throw err;
+						});
+					if (current !== null && !prChanged(before, current)) continue;
 					after = current;
 				}
 				const text = `[watch #${watch.id} fired] ${watch.reason}\n\n${observation(watch, after)}`;

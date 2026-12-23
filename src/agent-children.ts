@@ -7,6 +7,7 @@
 
 import type { Database } from "bun:sqlite";
 import { z } from "zod";
+import { LITTLE_GOBLIN_BOT_ID, type BotStore } from "./bots.ts";
 import type { ThinkingLevel } from "./config-schema.ts";
 import type { Conversation } from "./conversation-read.ts";
 import type { ConversationStore } from "./conversation.ts";
@@ -199,6 +200,26 @@ export interface AgentChildren {
 	recoverAtBoot(): void;
 }
 
+export function scopedAgentChildren(
+	engine: AgentChildren,
+	bots: Pick<BotStore, "membership">,
+	callerId: string,
+): AgentChildren {
+	const reaches = (childId: string): boolean => {
+		const caller = bots.membership(callerId)?.botId ?? LITTLE_GOBLIN_BOT_ID;
+		if (caller === LITTLE_GOBLIN_BOT_ID) return true;
+		const parent = engine.get(childId)?.parentConversationId ?? null;
+		return parent !== null && bots.membership(parent)?.botId === caller;
+	};
+	const unknown = (id: string) => ({ error: `no agent child ${id}` });
+	return {
+		...engine,
+		read: (id) => (reaches(id) ? engine.read(id) : null),
+		send: (id, text) => (reaches(id) ? engine.send(id, text) : unknown(id)),
+		stop: (id) => (reaches(id) ? engine.stop(id) : unknown(id)),
+	};
+}
+
 export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 	const { store, runtime } = deps;
 	// Ensured here, not in conversation-schema.ts: hooking it there would
@@ -332,6 +353,7 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 				? { child: child.conversationId, type: child.type, status, access: "public" }
 				: { child: child.conversationId, type: child.type, status },
 			origin: "agent",
+			replay: true,
 		});
 	}
 
@@ -770,6 +792,9 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 			}
 			if (child.status === "stopped") {
 				return { error: `agent child ${conversationId} was stopped — spawn a new one` };
+			}
+			if (child.status === "failed" && child.startedAt === null) {
+				return { error: `agent child ${conversationId} never started, so it has no task — spawn a new one` };
 			}
 			// A settled child (done / needs-input / failed) runs a fresh
 			// turn on the follow-up; a running child takes the submit as a

@@ -95,6 +95,7 @@ test("scheduled and watch actions are refused after an outside handover enters t
 	const future = "2026-11-28T01:00:00.000Z";
 	const watches = makeWatches(store.db, () => now);
 	const observer = makeWatchObserver({
+		chatFor: (id) => id,
 		watches, wakes: openWakeStore(store.db), now: () => now,
 		showThread: async () => null,
 		readPr: async () => { throw new Error("unexpected PR probe"); },

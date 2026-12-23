@@ -722,6 +722,7 @@ async function boot() {
 		showThread: (thread, messages) => t3.showThread(thread, messages),
 		readPr: (repository, number) => github.readPr(repository, number),
 		now: wallClock,
+		chatFor: (id) => reminderChat({ store, config: () => configRef.current }, id),
 	});
 	const OBSERVE_MS = 60_000;
 	const watchTicker = every(OBSERVE_MS, "watch observe", () => watchObserver.observe(), { unref: true });

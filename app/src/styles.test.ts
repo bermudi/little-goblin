@@ -378,6 +378,9 @@ describe("tap targets on touch and narrow screens", () => {
 			".msg-edit-actions button",
 			".queue-btn",
 			"details.unlanded-note summary",
+			".note-fmt .note-fmt-btn",
+			".note-fmt .note-fmt-block",
+			".note-edit-reason",
 		];
 		expect(small.filter((selector) => !sized(selector))).toEqual([]);
 	});

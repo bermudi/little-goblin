@@ -217,6 +217,20 @@ describe("child fetch", () => {
 		expect(out).toContain("Example Title");
 	});
 
+	test("a page that renders nothing is named as such, not returned empty", async () => {
+		const tools = makePublicWebTools(deps({
+			egress: egressReturning({
+				status: 200,
+				headers: { "content-type": "text/html" },
+				body: Buffer.from('<html><head><title>App</title></head><body><div id="root"></div><script src="/a.js"></script></body></html>'),
+			}),
+		}));
+		const out = (await exec(tools.fetch, { url: "https://example.com/app" })) as { error?: string; kind?: string };
+		expect(out.kind).toBe("empty-extraction");
+		expect(out.error).toContain("no readable text");
+		expect(out.error).toContain("another source");
+	});
+
 	test("truncation saves no copy and writes no cache file", async () => {
 		useHome("goblin-public-web-");
 		const longText = `start ${"word ".repeat(5000)} end`;

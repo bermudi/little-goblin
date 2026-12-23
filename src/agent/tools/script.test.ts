@@ -572,7 +572,7 @@ return "tail marker";`,
 test("a large spill names bash paging", async () => {
 	const tools = composed({ bash: counter(() => "ok") });
 	const out = await exec(scriptToolOf(tools), {
-		code: `text("x".repeat(9_000_000)); return "tail marker";`,
+		code: `text(("x".repeat(99) + "\\n").repeat(90_000)); return "tail marker";`,
 	});
 	expect(out.text).toContain("[TRUNCATED");
 	expect(out.text).toContain("tail marker");
@@ -583,7 +583,7 @@ test("a large spill names bash paging", async () => {
 }, 20_000);
 
 test("truncated output names bash paging only when bash is in the composed set", async () => {
-	const code = `text("x".repeat(20000)); return "tail marker";`;
+	const code = `text(("x".repeat(99) + "\\n").repeat(200)); return "tail marker";`;
 	const withoutBash = await exec(scriptToolOf(composed({ fetch: counter(() => "page") })), { code });
 	expect(withoutBash.text).toContain("[TRUNCATED");
 	expect(withoutBash.text).toContain("This is a temporary retained file");

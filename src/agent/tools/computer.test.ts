@@ -100,6 +100,15 @@ describe("computer tools", () => {
 		expect(out["screenshot_png_b64"]).toBeUndefined();
 	});
 
+	test("a huge inspect state is not cut through an emoji", async () => {
+		const { desktops } = stubDesktops({
+			inspect: async () => ({ id: "obs-1", state: { text: `${"x".repeat(199_990)}🎉 more` } }),
+		} as unknown as Partial<Desktops>);
+		const out = (await exec(computerTools(deps(desktops)).inspect, {})) as { state: string };
+		expect(out.state).toContain("[state truncated");
+		expect(out.state.isWellFormed()).toBe(true);
+	});
+
 	test("request_login exposes only its request outcome to the model", async () => {
 		const { desktops } = stubDesktops();
 		const tools = computerTools({

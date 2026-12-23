@@ -351,6 +351,19 @@ describe("fetch tool — local", () => {
 		expect(Number(match?.[1])).toBe(readFileSync(match?.[2] ?? "", "utf8").length);
 	});
 
+	test("a later fetch of the same address does not rewrite an earlier saved page", async () => {
+		let day = "monday";
+		const base = serve(() => new Response(Array.from({ length: 400 }, (_, i) => `${day} line ${i} ${"x".repeat(40)}`).join("\n"), { headers: { "content-type": "text/plain" } }));
+		const savedBy = async (): Promise<string> =>
+			/saved to: (\S+)/.exec((await exec(fetchTool(depsWith(undefined)), { url: `${base}/news` })) as string)?.[1] ?? "";
+		const monday = await savedBy();
+		day = "tuesday";
+		const tuesday = await savedBy();
+		expect(tuesday).not.toBe(monday);
+		expect(readFileSync(monday, "utf8")).toContain("monday line 200 ");
+		expect(readFileSync(tuesday, "utf8")).toContain("tuesday line 200 ");
+	});
+
 	test("a failed webcache write still returns the window — the footer reports the lost save", async () => {
 		mkdirSync(join(home, "state"), { recursive: true });
 		writeFileSync(join(home, "state", "webcache"), "x");

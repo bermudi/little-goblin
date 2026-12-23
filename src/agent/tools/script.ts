@@ -355,6 +355,7 @@ const scriptTool = (tools: Tools, callable: string[], deps: ScriptDeps, ref: Dis
 					}
 				}
 				footer = truncatedFooter(file, body.length, {
+					text: body,
 					caveat:
 						"This is a temporary retained file — a later script's scriptcache sweep may reclaim it",
 					pageWithBash: "bash" in tools,

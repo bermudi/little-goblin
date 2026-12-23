@@ -17,6 +17,7 @@ import type {
 import { attachHintFor } from "../../hc-delegation.ts";
 import { log } from "../../log.ts";
 import { fenceUntrusted } from "./web.ts";
+import { headOf } from "../../text-head.ts";
 
 export interface DelegationPin {
 	address: { chatId: number; threadId: number | null };
@@ -313,7 +314,7 @@ export const delegateTool = (deps: DelegateToolDeps) => {
 					}
 					const firstLine = beforeFirst(input.task, "\n");
 					const name =
-						input.name ?? (firstLine.slice(0, 40).trim() || "delegation");
+						input.name ?? (headOf(firstLine, 40).trim() || "delegation");
 					const pin = deps.pin(name);
 					const discard = (reason: string): string | null => {
 						try {

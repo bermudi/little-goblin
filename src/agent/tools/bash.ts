@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { existsSync } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve, relative, sep } from "node:path";
@@ -191,13 +192,17 @@ export const bashTool = (
 			} catch (err) {
 				abortSignal?.removeEventListener("abort", forwardAbort);
 				runtime?.close();
+				if (!existsSync(cwd)) {
+					return { error: `the command did not run: the working folder ${cwd} does not exist. No command can run in this chat until it is back; tell the operator.` };
+				}
 				return { error: `spawn failed: ${(err as Error).message}` };
 			}
+			const limitMs = Math.min(timeout_ms ?? DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS);
 			let result: BoundedProc;
 			let finished = false;
 			try {
 				result = await boundedRun(proc, {
-					timeoutMs: Math.min(timeout_ms ?? DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS),
+					timeoutMs: limitMs,
 					maxOutput: MAX_CAPTURE,
 					...(abortSignal ? { abortSignal } : {}),
 				});
@@ -243,12 +248,18 @@ export const bashTool = (
 						captureCut: result.truncated,
 					});
 				}
-				output = window + truncatedFooter(file, combined.length, { pageWithBash: true });
+				output = window + truncatedFooter(file, combined.length, { text: combined, pageWithBash: true });
 				truncated = true;
 			}
-			if (result.truncated) {
+			if (result.outputCapped === true) {
 				output +=
-					"\n\n[output exceeded the capture cap or was cut before it finished — the output above and any saved file are incomplete; background processes may still be running]";
+					"\n\n[the command printed more than the 4 MiB capture cap and was stopped — the output above and any saved file are incomplete. Send large output to a file and read parts of it.]";
+			} else if (result.truncated) {
+				output +=
+					"\n\n[a process the command started still held its output open, so later output is not captured and that process may still be running. To keep a background job's output, redirect it to a file.]";
+			}
+			if (result.timedOut) {
+				output += `\n\n[the command was stopped after ${limitMs / 1000} s, its time limit. For longer work pass timeout_ms (at most ${MAX_TIMEOUT_MS}), or start it in the background with its output in a file and check that file.]`;
 			}
 			return {
 				exit_code: result.timedOut ? null : result.exitCode,

@@ -432,8 +432,12 @@ function stripMarkdown(text: string): string {
 }
 
 export function speechContent(text: string): { spoken: string; supplemental: string | null } {
+	return authoredSpeech(withoutStatusTail(text));
+}
+
+export function authoredSpeech(text: string): { spoken: string; supplemental: string | null } {
 	const extras: string[] = [];
-	let spoken = withoutStatusTail(text).replace(CODE_BLOCK, (_match, code: string) => {
+	let spoken = text.replace(CODE_BLOCK, (_match, code: string) => {
 		const trimmed = code.trim();
 		if (trimmed !== "") extras.push(`\`\`\`\n${trimmed}\n\`\`\``);
 		return "";

@@ -24,6 +24,10 @@ export function readSourceOf(result: unknown): { key: string; bytes: Buffer } | 
 	return typeof result === "object" && result !== null ? readSources.get(result) ?? null : null;
 }
 
+export function byteOrderMarkOf(read: object): string {
+	return rawReads.get(read)?.bytes.subarray(0, 3).equals(Buffer.from("\uFEFF")) ? "\uFEFF" : "";
+}
+
 export type ReadFileError =
 	| { error: string; kind: "not-found" }
 	| { error: string; kind: "is-dir" }

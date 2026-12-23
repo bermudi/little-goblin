@@ -129,7 +129,8 @@ through bold text. `stripMarkdown` also speaks shapes, not symbols: table
 rows become comma lists (separator rows vanish), horizontal rules drop,
 common HTML entities decode, and snake_case splits at its underscores. A
 reply that strips to nothing (a pure code block) answers 422 "nothing
-speakable in this reply", not silence.
+speakable in this reply", not silence. The `speak` tool does the same to its
+text and Markdown files (not `.txt`), and names what it left out.
 
 **The app player never chains the ogg parts into one blob (ruling
 2026-10-19).** Chained ogg has no usable timeline in any engine — Chromium

@@ -171,6 +171,10 @@ export function makePublicWebTools(deps: PublicWebDeps): Tools {
 				(contentType === "" && /^\s*<(?:!doctype html|html[\s>])/i.test(text));
 			if (looksHtml) {
 				const readable = extractReadable(result.url, text);
+				if (readable.text === "") {
+					log.warn("public fetch empty", { url: input.url, bytes: result.body.byteLength });
+					return { error: "this page has no readable text; it likely needs JavaScript. Look for another source.", kind: "empty-extraction" };
+				}
 				return shapePublic(result.url, result.hops[0] ?? input.url, result.hops.length, readable.title, readable.text, input.maxChars);
 			}
 			if (TEXTUAL.test(contentType) || (contentType === "" && !looksBinary(result.body, text))) {

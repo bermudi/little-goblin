@@ -43,6 +43,39 @@ describe("speak", () => {
 		expect(out).toEqual({ sent: 2 });
 	});
 
+	test("Markdown is read as speech, not as symbols, and what is left out is named", async () => {
+		const inputs: string[] = [];
+		const t = speakTool(
+			"/tmp",
+			async (text) => {
+				inputs.push(text);
+				return [new Uint8Array([1])];
+			},
+			async () => {},
+		);
+		const out = await t.execute!(
+			{ text: "## Plan\n\n**Two** steps, see [the guide](https://example.dev/guide).\n\n—\nThen rest.\n\n```sh\nbun test\n```" },
+			opts,
+		);
+		expect(inputs).toEqual(["Plan\n\nTwo steps, see the guide.\n\n—\nThen rest."]);
+		expect(out).toEqual({ sent: 1, not_spoken: "code blocks and long links were left out of the audio" });
+	});
+
+	test("text that is only code is refused instead of spoken as nothing", async () => {
+		let synthesized = 0;
+		const t = speakTool(
+			"/tmp",
+			async () => {
+				synthesized += 1;
+				return [new Uint8Array([1])];
+			},
+			async () => {},
+		);
+		const out = (await t.execute!({ text: "```sh\nbun test\n```" }, opts)) as { error?: string };
+		expect(out.error).toContain("nothing to speak");
+		expect(synthesized).toBe(0);
+	});
+
 	test("a stop between voice notes sends no more of them", async () => {
 		const controller = new AbortController();
 		const delivered: number[] = [];

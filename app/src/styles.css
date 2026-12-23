@@ -7072,7 +7072,7 @@ button.note-card-append:hover {
 	width: 2.75rem;
 }
 .notes-table th:nth-child(3) {
-	width: clamp(6rem, 24%, 12rem);
+	width: 10rem;
 }
 .notes-table th:last-child {
 	width: 6rem;
@@ -7158,6 +7158,9 @@ button.note-card-append:hover {
 @container (max-width: 440px) {
 	.notes-table .note-updated {
 		display: none;
+	}
+	.notes-table th:nth-child(3) {
+		width: 7rem;
 	}
 }
 

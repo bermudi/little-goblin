@@ -380,3 +380,10 @@ describe("tap targets on touch and narrow screens", () => {
 		expect(small.filter((selector) => !sized(selector))).toEqual([]);
 	});
 });
+
+describe("notes table columns", () => {
+	test("the owner column has a length the fixed table layout can use", () => {
+		const widths = [...css.matchAll(/\.notes-table th:nth-child\(3\) \{\s*width:\s*([^;]+);/g)].map((m) => m[1]);
+		expect(widths).toEqual(["10rem", "7rem"]);
+	});
+});

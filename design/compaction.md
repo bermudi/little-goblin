@@ -422,8 +422,9 @@ never passed through a model:
    newest first, within budget. Cannot be paraphrased.
 2. **Verbatim user messages.** Every real operator message in the folded
    span, quoted exactly, newest first, within budget. Program prompts,
-   system notes and legacy resume markers are not "real". Standing instructions
-   ("don't drop Herbert") are what must never decay.
+   system notes and legacy resume markers are not "real". A voice note's
+   transcript is what the operator said; other audio is not. Standing
+   instructions ("don't drop Herbert") are what must never decay.
 3. **Recovery pointer.** The existing marker line: conversation id,
    boundary seq, `history_search action="context"`. The tool already
    exists (`src/agent/tools/history.ts`); nothing new is built.

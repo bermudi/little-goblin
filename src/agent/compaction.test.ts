@@ -1558,6 +1558,24 @@ describe("summary contents (design/compaction.md → The summary)", () => {
 		expect(writes[0]!.summary).toContain('- "keep this"');
 	});
 
+	test("the words of a voice note are quoted, those of an audio file are not", async () => {
+		const voice = ev(1, "user", "");
+		voice.message.parts = [
+			attachmentPart({ path: "/a/v.ogg", filename: "v.ogg", mediaType: "audio/ogg", size: 9, speech: true, transcript: "cancel the Friday booking" }),
+		];
+		const file = ev(3, "user", "listen to this");
+		file.message.parts.push(
+			attachmentPart({ path: "/a/s.mp3", filename: "s.mp3", mediaType: "audio/mpeg", size: 9, transcript: "lyrics of a song" }),
+		);
+		const detail = [voice, ev(2, "assistant", `ok${pad}`, 1), file, ev(4, "assistant", "ok", 3), ev(5, "user", "next"), ev(6, "assistant", "ready", 5)];
+		const { store, writes } = fakeStore(detail);
+		await runCompaction("dm:1", store, "m", async (_s, prompt) => foldSummary("s", prompt), opts, signal());
+		const quoted = writes[0]!.summary.split("## Operator messages, verbatim (newest first)")[1]!.split("## Identifier index")[0]!;
+		expect(quoted).toContain('- "cancel the Friday booking"');
+		expect(quoted).toContain('- "listen to this"');
+		expect(quoted).not.toContain("lyrics of a song");
+	});
+
 	test("operator words and identifiers survive a later fold verbatim, machinery and resumes do not count", async () => {
 		const first = [
 			ev(1, "user", "don't drop Herbert from the invite list, ever"),

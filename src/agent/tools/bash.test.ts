@@ -403,6 +403,25 @@ describe("bash", () => {
 		}
 	});
 
+	test("a long single line can be paged to its middle with the command the footer names", async () => {
+		const t = bashTool("/tmp");
+		const first = (await t.execute!(
+			{ command: "head -c 30000 /dev/zero | tr '\\0' a; printf MIDDLE; head -c 30000 /dev/zero | tr '\\0' b" },
+			opts,
+		)) as BashResult;
+		expect(first.output).not.toContain("MIDDLE");
+		const paging = /(tail -c \+1 '[^']+' \| head -c (\d+))/.exec(first.output!);
+		expect(paging).not.toBeNull();
+		const [, command, size] = paging!;
+		let found = false;
+		for (let from = 1; from < 60_006 && !found; from += Number(size)) {
+			const page = (await t.execute!({ command: command!.replace("+1 ", `+${from} `) }, opts)) as BashResult;
+			expect(page.truncated).toBeUndefined();
+			found = page.output!.includes("MIDDLE");
+		}
+		expect(found).toBe(true);
+	});
+
 	test("a SIGTERM-ignoring process is escalated to SIGKILL", async () => {
 		const t = bashTool("/tmp");
 		const started = Date.now();

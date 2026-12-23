@@ -72,7 +72,8 @@ not a native tool. MCP stays out, with its return conditions on record
   type, an oversized body, or a JS-shell page refuses with its named
   recovery (browser skill for JS shells; bash otherwise); overflow reads
   are footer-named with the saved file and the `sed -n` command that
-  pages it — never a silent
+  pages it, or a byte-range command when a line is too long to page by
+  line (minified JSON) — never a silent
   empty result.
 - **No SSRF policy — recorded as a ruling.** `bash` already has full
   network access, so pretending `fetch` is a boundary is security theater;

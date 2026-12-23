@@ -92,7 +92,8 @@ every later request, and a pruned or missing PNG degrades to text.
 fetch and script already follow): over-budget output becomes a tail-heavy
 head+tail window and the full output lands content-addressed in the bash
 cache, the footer naming the file and the `sed -n` command that pages
-through it. The old tail cut dropped the head for good, and a command with
+through it (a byte-range command when a line is over 12,000 characters,
+which `sed` cannot page). The old tail cut dropped the head for good, and a command with
 side effects can't be re-run to see it. Overflowing the capture cap still
 kills the process (the runaway guard); the output then says the saved file
 is incomplete. The spill file is a recovery aid,

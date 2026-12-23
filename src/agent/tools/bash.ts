@@ -243,7 +243,7 @@ export const bashTool = (
 						captureCut: result.truncated,
 					});
 				}
-				output = window + truncatedFooter(file, combined.length, { pageWithBash: true });
+				output = window + truncatedFooter(file, combined.length, { text: combined, pageWithBash: true });
 				truncated = true;
 			}
 			if (result.truncated) {

@@ -358,7 +358,7 @@ export function shapeResult(
 		log.warn("web fetch cache write failed", err, { url, file });
 		return header + fenced + truncatedFooter(null, extracted.text.length, { pageWithBash, pageWithReadFile });
 	}
-	return header + fenced + truncatedFooter(file, full.length, { pageWithBash, pageWithReadFile });
+	return header + fenced + truncatedFooter(file, full.length, { text: full, pageWithBash, pageWithReadFile });
 }
 
 function cachePath(url: string): string {

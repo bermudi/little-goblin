@@ -1831,6 +1831,17 @@ describe("address codec", () => {
 });
 
 describe("app channel store", () => {
+	test("underscores inside a name stay in titles and previews", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = store.resolve(appAddress("chat-under"), "/w");
+		store.setMeta(conv.id, { title: "Rotate OPENROUTER_API_KEY" });
+		store.append(conv.id, [msg("_done_: my_file_name.ts and snake__case__x, __bold__ stays flat")]);
+		const [row] = store.listAppConversations();
+		expect(row?.title).toBe("Rotate OPENROUTER_API_KEY");
+		expect(row?.preview).toBe("done: my_file_name.ts and snake__case__x, bold stays flat");
+		store.close();
+	});
+
 	test("resolve creates an app conversation with no telegram coordinates", () => {
 		const store = openStore(tmpDb("goblin-test-"));
 		const a = store.resolve(appAddress("chat-01"), "/w");

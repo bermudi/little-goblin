@@ -5,7 +5,8 @@ import { invokesPassCliDirectly, parseAuthFile, parsePassKeysGet } from '../auth
 import type { AuthRecord } from '../auth.ts';
 import { cacheContractFor, cacheContractFresh } from '../agent/cache-contracts.ts';
 import type { CacheContract } from '../agent/cache-contracts.ts';
-import { authReferences, EXAMPLE_OPERATOR_ID, parseConfigValue } from "../config.ts";
+import { authReferences, ConfigValidationError, EXAMPLE_OPERATOR_ID, parseConfigValue } from "../config.ts";
+import { paths } from "../home-layout.ts";
 import type { Config } from '../config-schema.ts';
 import { isErrno } from "../errno.ts";
 import { failure, ProbeError, readBounded, result } from './shared.ts';
@@ -30,9 +31,10 @@ export function configCheck(home: string): { finding: HealthResult; config?: Con
 			// Same disk-load semantics as the runtime: retired delegation
 			// keys are the named compatibility exception, stripped before
 			// strict validation (silently here — the doctor has no log sink).
-			config = parseConfigValue(parsed);
-		} catch {
-			throw new ProbeError("invalid-config-schema-or-model-reference");
+			config = parseConfigValue(parsed, raw);
+		} catch (error) {
+			const said = error instanceof ConfigValidationError ? error.message.split(`${paths.config()}: `)[1] : undefined;
+			throw new ProbeError(said ?? "invalid-config-schema-or-model-reference");
 		}
 		return {
 			config,
@@ -179,13 +181,13 @@ export function authCheck(
 		);
 		if (poisoned) throw new ProbeError(`prohibited-owner-session-command:line:${poisoned.line}`);
 		const refs = config ? authReferences(config) : new Set<string>();
-		let missing = 0,
-			general = 0,
+		const missing: string[] = [];
+		let general = 0,
 			literals = 0;
 		for (const ref of refs) {
 			const record = effective.get(ref);
 			if (!record) {
-				missing++;
+				missing.push(ref);
 				continue;
 			}
 			if (!record.value.startsWith("!")) {
@@ -213,9 +215,9 @@ export function authCheck(
 				result(
 					"auth.metadata",
 					scope,
-					missing ? "fail" : "pass",
-					missing
-						? `${missing} referenced auth records missing; no resolution attempted`
+					missing.length ? "fail" : "pass",
+					missing.length
+						? `${missing.length} referenced auth records missing (${missing.sort().join(", ")}); no resolution attempted`
 						: absent
 							? "No auth.jsonl, and the config references no auth records"
 							: `Secure mode, record shapes and all-record poison lint valid; ${records.length} records inspected`,

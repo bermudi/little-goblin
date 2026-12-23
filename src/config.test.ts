@@ -212,6 +212,21 @@ test("a non-custom issue still reports field: code", () => {
 	expect(() => parseConfig({ ...objBase, model: 42 })).toThrow(/model: invalid_type/);
 });
 
+test("a bad value names the field and what it wants", () => {
+	for (const [extra, said] of [
+		[{ telegram: { dmGapMinutes: 0 } }, "telegram.dmGapMinutes: too_small (minimum 1)"],
+		[{ thinking: "hard" }, "thinking: invalid_value (expected off, minimal, low, medium, high, xhigh, max)"],
+		[{ sandbox: { idleHours: "1" } }, "sandbox.idleHours: invalid_type (expected number)"],
+		[{ tts: { kind: "edge" } }, "tts.voice: invalid_type (expected string)"],
+		[{ search: { kind: "braev" } }, "search.kind: invalid_value (expected brave, exa, jina, tavily, firecrawl, parallel, ddg)"],
+		[{ transcription: { kind: "gorq" } }, "transcription.kind: invalid_value (expected whistle, groq, openai, openrouter, mistral, elevenlabs, gemini, mimo, logfare, onemin)"],
+		[{ delegation: { harnesses: { mine: {} } } }, "delegation.harnesses.*.kind: invalid_type (expected string)"],
+		[{ publicUrl: "http://x.test" }, "publicUrl: custom (Public URL must use HTTPS for Telegram Web Apps)"],
+	] as const) {
+		expect(() => parseConfig({ ...objBase, ...extra })).toThrow(said);
+	}
+});
+
 const valid: Config = {
 	providers: {
 		zai: { kind: "openai-compatible", baseUrl: "https://api.z.ai/v4", auth: "zai" },
@@ -739,20 +754,16 @@ describe("goblin.json5", () => {
 			`{providers:{zai:{kind:"openai-compatible",baseUrl:"https://api.z.ai/v4",auth:"zai"}},model:"glm-4.6",operators:[7]}`,
 			'model: model ref must be "<provider>/<model-id>"',
 		],
-		// Issue #728: a harness entry missing its kind still fails loud —
-		// the union (block | "") reports the miss as invalid_union.
 		[
 			"delegation harnesses reject an entry missing its kind",
 			Z(`,delegation:{harnesses:{codex:{args:["--x"]}}}`),
-			"delegation: invalid_union",
+			"delegation.harnesses.*.kind: invalid_type",
 		],
-		["delegation harnesses reject a blank kind", Z(`,delegation:{harnesses:{codex:{kind:""}}}`), "delegation: too_small"],
-		// askFirst is a boolean flag, not a string knob — the delegation
-		// union (block | "") reports the miss as invalid_union.
+		["delegation harnesses reject a blank kind", Z(`,delegation:{harnesses:{codex:{kind:""}}}`), "delegation.harnesses.*.kind: too_small"],
 		[
 			"delegation askFirst rejects a non-boolean",
 			Z(`,delegation:{harnesses:{claude:{kind:"claude",askFirst:"yes"}}}`),
-			"delegation: invalid_union",
+			"delegation.harnesses.*.askFirst: invalid_type",
 		],
 		[
 			// {kind, options} is not the retired T3 shape (no provider/model)
@@ -760,12 +771,12 @@ describe("goblin.json5", () => {
 			// report unrecognized_keys at the file line, never the key.
 			"delegation harnesses reject the retired options field",
 			Z(`,delegation:{harnesses:{claude:{kind:"claude",options:{effort:"low"}}}}`),
-			"delegation: unrecognized_keys",
+			"delegation.harnesses.*: unrecognized_keys",
 		],
 		[
 			"delegation harness args reject non-strings",
 			Z(`,delegation:{harnesses:{claude:{kind:"claude",args:[1]}}}`),
-			"delegation: invalid_union",
+			"delegation.harnesses.*.args.0: invalid_type",
 		],
 	];
 	for (const [name, content, message] of rawThrows) {
@@ -895,16 +906,16 @@ describe("goblin.json5", () => {
 	});
 
 	test("unknown fields inside a block are rejected too", () => {
-		const cases: [string, Record<string, unknown>][] = [
-			["telegram", { ...valid.telegram, typo: true }],
-			["providers", { zai: { kind: "codex", extra: true } }],
+		const cases: [string, string, Record<string, unknown>][] = [
+			["telegram", "telegram", { ...valid.telegram, typo: true }],
+			["providers", "providers.*", { zai: { kind: "codex", extra: true } }],
 		];
-		for (const [name, value] of cases) {
+		for (const [name, field, value] of cases) {
 			useHome("goblin-cfg-");
 			const text = JSON.stringify({ ...valid, [name]: value }, null, 2);
 			writeFileSync(paths.config(), text);
 			const line = text.split("\n").findIndex((l) => l.includes('"typo"') || l.includes('"extra"')) + 1;
-			expect(() => loadConfig()).toThrow(`${name}: unrecognized_keys at line ${line}`);
+			expect(() => loadConfig()).toThrow(`${field}: unrecognized_keys at line ${line}`);
 		}
 	});
 

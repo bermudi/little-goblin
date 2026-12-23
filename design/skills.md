@@ -301,7 +301,10 @@ job (tune it, don't duplicate it).
   ✅ Install / 🚫 Discard row per skill (ruling 2026-10-13): the tap
   decides mechanically, and the decision lands in history as a system
   event, so the next turn knows; over Telegram's 64-byte callback cap
-  the row degrades to the conversational notice. Approve and discard
+  the row degrades to the conversational notice. Install refuses a draft
+  whose `SKILL.md` the catalog would skip (missing, broken, or named
+  differently from its folder), so an install never replaces a working
+  skill with one that cannot load. Approve and discard
   stay conversational as the fallback: the history event tells the next
   turn that approve means moving the dir into `skills/` (replacing any
   live copy) and discard means moving it to `skills-discarded/` (see the
@@ -415,7 +418,9 @@ and defers; `useCount === 0` never archives before the stale cutoff —
 absence of evidence is not staleness. Archive is a rename into
 `workspace/skills-archive/<name>` (timestamp suffix on collision,
 flattened by name) — never delete; a symlinked skill dir is operator
-state, refused, never moved. `/curator status|run|pin|unpin|restore` on
+state, refused, never moved. A skill that is not in `skills/` (a waiting
+draft, or one removed) is not archived, and its clock starts again when it
+is installed. A restore also restarts the clock. `/curator status|run|pin|unpin|restore` on
 Telegram; the app skills read carries usage/state and the archived list.
 Pin/restore buttons beyond that stay out until asked for.
 

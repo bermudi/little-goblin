@@ -465,6 +465,17 @@ test("a sign-in hold survives a restart: captures stay off, other tasks cannot c
 	app.db.close();
 });
 
+test("a hold left by a destroyed desktop does not block the new desktop of the same name", async () => {
+	const app = rig(() => documentUrl);
+	app.db.run(`INSERT INTO browser_signin_holds (desktop, child_conversation_id, target_id, loader_id, origins_json, created_at)
+		VALUES ('desk-1017', ?, 'target-1', 'loader-1', '["https://accounts.example.test"]', '1969-12-31T00:00:00.000Z')`, [childId]);
+	await app.service.claimGuard("desk-1017", { kind: "conversation", id: "app/child-other" });
+	expect((await app.service.captureGate("app/child-other", "desk-1017")).ok).toBe(true);
+	expect(app.db.query("SELECT COUNT(*) AS n FROM browser_signin_holds").get()).toEqual({ n: 0 });
+	app.channel.close();
+	app.db.close();
+});
+
 test("stops credential insertion when sign-in authority is lost while filling", async () => {
 	for (const mode of ["abort", "lease"] as const) {
 		let leaseExpiresAt = 1_900_000_000_000;

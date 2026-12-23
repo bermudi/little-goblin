@@ -72,3 +72,32 @@ export async function sandbox(
 		];
 	}
 }
+
+export async function desktopImage(
+	config: Config | undefined,
+	probe: ProbeContext = {},
+): Promise<HealthResult[]> {
+	const id = "desktops.image";
+	const scope = "caller-home;configured-desktops";
+	if (config?.desktops === undefined)
+		return [result(id, scope, "skip", config === undefined ? "Blocked by config" : "No desktops block configured")];
+	const start = performance.now();
+	const image = config.desktops.image;
+	try {
+		await command(["podman", "image", "exists", image], 5000, probe);
+		return [result(id, scope, "pass", `Configured desktop image ${image} is in the local store`, start)];
+	} catch (error) {
+		const category = errno(error);
+		return [
+			result(
+				id,
+				scope,
+				"fail",
+				category === "exit:1"
+					? `Configured desktop image ${image} not in the local store; no desktop can be created until it is built`
+					: `Desktop image presence unverified: ${category}`,
+				start,
+			),
+		];
+	}
+}

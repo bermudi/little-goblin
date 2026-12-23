@@ -28,6 +28,7 @@ import { paths } from "./home-layout.ts";
 import { freshUsageRecord, readSkillUsage, usageAnchor, writeSkillUsage } from './skill-usage.ts';
 import type { SkillUsageFile, SkillUsageRecord } from './skill-usage.ts';
 import { isErrno } from "./errno.ts";
+import { lstatOrNull } from "./stat-or-null.ts";
 
 export const DEFAULT_STALE_DAYS = 14;
 export const DEFAULT_ARCHIVE_DAYS = 30;
@@ -107,10 +108,15 @@ export function runCuratorPass(
 	const archiveMs = cfg.archiveDays * 86_400_000;
 	for (const skill of managed) {
 		const prev = file.skills[skill];
+		const installed = lstatOrNull(join(paths.skills(), skill)) !== null;
 		if (prev === undefined) {
 			// First sight: seed the clock, defer every transition —
 			// hermes' seed_record_if_missing.
-			file.skills[skill] = { ...freshUsageRecord(now), firstSeenAt: now.toISOString() };
+			file.skills[skill] = {
+				...freshUsageRecord(now),
+				firstSeenAt: now.toISOString(),
+				...(installed ? {} : { absent: true }),
+			};
 			counters.seeded++;
 			continue;
 		}
@@ -119,9 +125,21 @@ export function runCuratorPass(
 			counters.skippedPinned++;
 			continue;
 		}
-		// Archived is terminal for the pass — only /curator restore
-		// moves a skill back.
-		if (prev.state === "archived") continue;
+		if (!installed) {
+			if (prev.state === "archived") continue;
+			if (newestArchived(skill) === null) {
+				file.skills[skill] = { ...prev, state: "active", absent: true };
+			} else {
+				file.skills[skill] = { ...prev, state: "archived", archivedAt: now.toISOString() };
+				counters.archived++;
+			}
+			continue;
+		}
+		if (prev.absent === true || prev.state === "archived") {
+			file.skills[skill] = restarted(prev, now);
+			if (prev.state === "archived") counters.reactivated++;
+			continue;
+		}
 		const anchorMs = Date.parse(usageAnchor(prev));
 		// useCount === 0 is absence of evidence, not staleness: never
 		// archive a never-used skill before the stale cutoff.
@@ -148,6 +166,31 @@ export function runCuratorPass(
 	}
 	file.lastCuratorRun = now.toISOString();
 	return { file, counters };
+}
+
+function restarted(prev: SkillUsageRecord, now: Date): SkillUsageRecord {
+	const next: SkillUsageRecord = { ...prev, state: "active", archivedAt: null, resetAt: now.toISOString() };
+	delete next.absent;
+	return next;
+}
+
+function newestArchived(skill: string): string | null {
+	let entries: Dirent[];
+	try {
+		entries = readdirSync(paths.skillsArchive(), { withFileTypes: true });
+	} catch (err) {
+		if (isErrno(err) && err.code === "ENOENT") return null;
+		throw err;
+	}
+	const candidates = entries.filter((e) => e.isDirectory()).map((e) => e.name);
+	// The pass's own stamp shape only (<name>.YYYY-MM-DDTHH-MM-SS), so
+	// restoring "git" can never steal "git-helpers".
+	const stampRe = /^\.\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}$/;
+	const stamped = candidates
+		.filter((n) => n.startsWith(`${skill}.`) && stampRe.test(n.slice(skill.length)))
+		.sort()
+		.at(-1);
+	return candidates.find((n) => n === skill) ?? stamped ?? null;
 }
 
 /** Move one skill dir into workspace/skills-archive — true when the
@@ -232,27 +275,12 @@ export function setSkillPinned(
 export function restoreArchivedSkill(
 	usagePath: string,
 	skill: string,
+	now: Date,
 ): { restored: string | null; reason: string } {
 	const archiveRoot = paths.skillsArchive();
-	let entries: Dirent[];
-	try {
-		entries = readdirSync(archiveRoot, { withFileTypes: true });
-	} catch (err) {
-		if (isErrno(err) && err.code === "ENOENT")
-			return { restored: null, reason: "no archive yet" };
-		throw err;
-	}
-	const candidates = entries.filter((e) => e.isDirectory()).map((e) => e.name);
-	// The pass's own stamp shape only (<name>.YYYY-MM-DDTHH-MM-SS), so
-	// restoring "git" can never steal "git-helpers".
-	const stampRe = /^\.\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}$/;
-	const exact = candidates.find((n) => n === skill);
-	const stamped = candidates
-		.filter((n) => n.startsWith(`${skill}.`) && stampRe.test(n.slice(skill.length)))
-		.sort()
-		.at(-1);
-	const pick = exact ?? stamped;
-	if (pick === undefined) return { restored: null, reason: "not in archive" };
+	if (lstatOrNull(archiveRoot) === null) return { restored: null, reason: "no archive yet" };
+	const pick = newestArchived(skill);
+	if (pick === null) return { restored: null, reason: "not in archive" };
 	const dest = join(paths.skills(), skill);
 	try {
 		statSync(dest);
@@ -265,7 +293,7 @@ export function restoreArchivedSkill(
 	const file = readSkillUsage(usagePath);
 	const prev = file.skills[skill];
 	if (prev !== undefined) {
-		file.skills[skill] = { ...prev, state: "active", archivedAt: null };
+		file.skills[skill] = restarted(prev, now);
 		writeSkillUsage(usagePath, file);
 	}
 	return { restored: skill, reason: "" };

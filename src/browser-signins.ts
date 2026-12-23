@@ -112,6 +112,7 @@ const holdRow = z.object({
 	target_id: z.string(),
 	loader_id: z.string(),
 	origins_json: z.string(),
+	created_at: z.iso.datetime(),
 });
 type Hold = { desktop: string; child: string; targetId: string; loaderId: string; origins: string[] };
 type Filled = { inputs: string[]; secrets: string[] };
@@ -278,7 +279,7 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		origins_json TEXT NOT NULL,
 		created_at TEXT NOT NULL
 	)`);
-	const holdSelect = db.query("SELECT desktop, child_conversation_id, target_id, loader_id, origins_json FROM browser_signin_holds WHERE desktop = ?");
+	const holdSelect = db.query("SELECT desktop, child_conversation_id, target_id, loader_id, origins_json, created_at FROM browser_signin_holds WHERE desktop = ?");
 	const holdUpsert = db.query(`INSERT INTO browser_signin_holds (desktop, child_conversation_id, target_id, loader_id, origins_json, created_at)
 		VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT(desktop) DO UPDATE SET child_conversation_id = excluded.child_conversation_id,
@@ -296,6 +297,11 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		const raw = holdSelect.get(desktop);
 		if (raw === null) return null;
 		const row = holdRow.parse(raw);
+		const current = deps.desktops.get(desktop);
+		if (current !== null && current.createdAt > Date.parse(row.created_at)) {
+			forgetHold(desktop, row.child_conversation_id);
+			return null;
+		}
 		let origins: unknown;
 		try {
 			origins = JSON.parse(row.origins_json);
@@ -309,6 +315,15 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 			loaderId: row.loader_id,
 			origins: z.array(z.string()).catch([]).parse(origins),
 		};
+	}
+
+	function forgetHold(desktop: string, child: string): void {
+		held.get(desktop)?.page.channel.close();
+		held.delete(desktop);
+		recoveryPending.delete(desktop);
+		filled.delete(child);
+		holdDelete.run(desktop, child);
+		log.info("browser sign-in hold dropped: its desktop was destroyed", { desktop, child });
 	}
 
 	function isHeldPage(desktop: string, page: BrowserSigninPage): boolean {

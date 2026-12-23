@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import JSON5 from "json5";
 import { configSchema } from './config-schema.ts';
+import { configIssueLines, schemaWords } from "./config-issues.ts";
 import type { Config } from './config-schema.ts';
 import { durableWriteFile } from "./durable.ts";
 import { paths } from "./home-layout.ts";
@@ -139,6 +140,8 @@ function retiredSubagentsKey(raw: unknown): string | null {
 	return null;
 }
 
+let knownWords: Set<string> | undefined;
+
 // Unknown keys anywhere in the object are rejected, not stripped: a typo
 // must fail loudly at load rather than disappear on the next save.
 export function parseConfig(raw: unknown, sourceText?: string): Config {
@@ -154,25 +157,12 @@ export function parseConfig(raw: unknown, sourceText?: string): Config {
 	}
 	const result = configSchema.safeParse(raw);
 	if (!result.success) {
-		// Nested record keys and issue messages may contain input. Report only
-		// schema-owned top-level fields and categories, not the ZodError itself.
-		const details = result.error.issues.map((issue) => {
-			const field = issue.path[0];
-			const safeField =
-				typeof field === "string" && Object.hasOwn(configSchema.in.shape, field) ? field : "config";
-			if (issue.code === "unrecognized_keys" && sourceText !== undefined && "keys" in issue) {
-				const lines = [
-					...new Set(issue.keys.flatMap((k) => unrecognizedKeyLines(sourceText, k))),
-				].sort((a, b) => a - b);
-				if (lines.length > 0) {
-					return `${safeField}: unrecognized_keys at ${lines.length === 1 ? "line" : "lines"} ${lines.join(", ")}`;
-				}
-			}
-			if (issue.code === "custom" && issue.params?.public === true) {
-				return `${issue.path.join(".")}: ${issue.message}`;
-			}
-			return `${safeField}: ${issue.code}`;
-		});
+		knownWords ??= schemaWords(configSchema);
+		const details = configIssueLines(result.error.issues, knownWords, (keys) =>
+			sourceText === undefined
+				? []
+				: [...new Set(keys.flatMap((k) => unrecognizedKeyLines(sourceText, k)))].sort((a, b) => a - b),
+		);
 		throw new ConfigValidationError(`${paths.config()}: invalid config — ${details.join("; ")}`);
 	}
 	return result.data;

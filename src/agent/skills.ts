@@ -22,11 +22,17 @@ const MAX_ENTRIES = 128;
 export const NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const NAME_MAX = 64;
 
+const oneLine = (max: number) =>
+	z
+		.string()
+		.transform((value) => value.replace(/\s+/g, " ").trim())
+		.pipe(z.string().min(1).max(max));
+
 const frontmatterSchema = z.object({
 	name: z.string().min(1).max(NAME_MAX),
-	description: z.string().min(1).max(1024),
+	description: oneLine(1024),
 	license: z.string().optional(),
-	compatibility: z.string().min(1).max(500).optional(),
+	compatibility: oneLine(500).optional(),
 	// Spec-legal values run deeper than strings — openclaw skills carry a
 	// nested object under `metadata`, hermes skills lists. Nothing reads
 	// them here, so values stay unknown and pass through.
@@ -126,6 +132,12 @@ export function parseSkill(head: string): { fm: Frontmatter } | { err: string } 
 		return { err: `invalid skill name ${JSON.stringify(fm.name)}` };
 	}
 	return { fm };
+}
+
+export function skillProblem(head: string, skill: string): string | null {
+	const parsed = parseSkill(head);
+	if ("err" in parsed) return parsed.err;
+	return parsed.fm.name === skill ? null : `name must be ${skill}, not ${parsed.fm.name}`;
 }
 
 export type CatalogWarn = (msg: string, fields: Record<string, unknown>) => void;

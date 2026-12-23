@@ -29,6 +29,8 @@ import { loadCatalog } from "./agent/skills.ts";
 import { listSkills } from "./stateview.ts";
 import { tmpDir } from "./testkit.ts";
 
+const draftMd = (body: string) => `---\nname: smoke-test\ndescription: smoke\n---\n${body}`;
+
 function fixture(): {
 	workspaceDir: string;
 	skillsDir: string;
@@ -38,7 +40,7 @@ function fixture(): {
 	const skillsDir = join(workspaceDir, "skills");
 	const proposedDir = join(workspaceDir, "skills-proposed");
 	mkdirSync(join(proposedDir, "smoke-test"), { recursive: true });
-	writeFileSync(join(proposedDir, "smoke-test", "SKILL.md"), "# smoke");
+	writeFileSync(join(proposedDir, "smoke-test", "SKILL.md"), draftMd("# smoke"));
 	return { workspaceDir, skillsDir, proposedDir };
 }
 
@@ -54,6 +56,38 @@ function row(skill = "smoke-test", conversationId = "app/abc") {
 }
 
 describe("decideSkillProposal", () => {
+	test("a draft the catalog would skip is not installed and leaves the live skill alone", () => {
+		for (const [draft, problem] of [
+			["# no frontmatter", "missing frontmatter"],
+			["---\nname: smoke-test\n---\nbody", "description: Invalid input: expected string, received undefined"],
+			["---\nname: other\ndescription: d\n---\nbody", "name must be smoke-test, not other"],
+		] as const) {
+			const dirs = fixture();
+			const live = join(dirs.skillsDir, "smoke-test");
+			mkdirSync(live, { recursive: true });
+			writeFileSync(join(live, "SKILL.md"), "---\nname: smoke-test\ndescription: works\n---\nold");
+			writeFileSync(join(dirs.proposedDir, "smoke-test", "SKILL.md"), draft);
+			expect(decideSkillProposal(dirs, "smoke-test", "install")).toEqual({
+				action: "install",
+				ok: false,
+				reason: `Can't install smoke-test: its SKILL.md is broken (${problem}). Fix it, then try again.`,
+			});
+			expect(loadCatalog(dirs.skillsDir).entries.map((entry) => entry.description)).toEqual(["works"]);
+			expect(readFileSync(join(dirs.proposedDir, "smoke-test", "SKILL.md"), "utf8")).toBe(draft);
+		}
+	});
+
+	test("a draft folder with no SKILL.md is not installed", () => {
+		const dirs = fixture();
+		rmSync(join(dirs.proposedDir, "smoke-test", "SKILL.md"));
+		expect(decideSkillProposal(dirs, "smoke-test", "install")).toEqual({
+			action: "install",
+			ok: false,
+			reason: "Can't install smoke-test: it has no SKILL.md. Add one, then try again.",
+		});
+		expect(existsSync(join(dirs.skillsDir, "smoke-test"))).toBe(false);
+	});
+
 	test("install swaps the proposal into skills/", () => {
 		const dirs = fixture();
 		const d = decideSkillProposal(dirs, "smoke-test", "install");
@@ -113,7 +147,7 @@ describe("decideSkillProposal", () => {
 			ok: true,
 		});
 		mkdirSync(join(dirs.proposedDir, "smoke-test"));
-		writeFileSync(join(dirs.proposedDir, "smoke-test", "SKILL.md"), "# later");
+		writeFileSync(join(dirs.proposedDir, "smoke-test", "SKILL.md"), draftMd("# later"));
 		const later = () => new Date("2026-11-25T14:03:05.567Z");
 		expect(decideSkillProposal({ ...dirs, now: later }, "smoke-test", "discard")).toEqual({
 			action: "discard",
@@ -124,13 +158,13 @@ describe("decideSkillProposal", () => {
 				join(discardedRoot(dirs.workspaceDir), "smoke-test.2026-11-25T14-03-04-567Z", "SKILL.md"),
 				"utf8",
 			),
-		).toBe("# smoke");
+		).toBe(draftMd("# smoke"));
 		expect(
 			readFileSync(
 				join(discardedRoot(dirs.workspaceDir), "smoke-test.2026-11-25T14-03-05-567Z", "SKILL.md"),
 				"utf8",
 			),
-		).toBe("# later");
+		).toBe(draftMd("# later"));
 	});
 
 	test("a same-time discard conflict keeps both the first copy and second proposal unchanged", () => {

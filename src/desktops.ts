@@ -722,7 +722,7 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 					throw refuse(
 						name,
 						"act",
-						`identical action against an unchanged screen on ${name} — take a fresh screenshot first`,
+						`identical action against an unchanged screen on ${name} — it already ran here and the screen did not change; try a different action`,
 						holder,
 					);
 				}
@@ -775,6 +775,8 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 						action: action.kind === "cua" ? `cua:${action.tool}` : `launch:${action.app}`,
 						ms: Date.now() - t0,
 					});
+					const current = store.get(name);
+					if (current !== null) store.put({ ...current, lastActSig: null, lastActFrameHash: null });
 					throw new DesktopError(
 						`${err instanceof Error ? err.message : String(err)} — the action may have partially run on ${name}; take a fresh screenshot before retrying`,
 						{ cause: err },

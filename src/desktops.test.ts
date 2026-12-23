@@ -794,12 +794,26 @@ describe("desktops pool", () => {
 		const s1 = await desktops.screenshot(name);
 		await desktops.act(name, RUN_A, s1.id, CLICK);
 		const s2 = await desktops.screenshot(name);
-		await expect(desktops.act(name, RUN_A, s2.id, CLICK)).rejects.toThrow(/unchanged screen/);
+		await expect(desktops.act(name, RUN_A, s2.id, CLICK)).rejects.toThrow(
+			/unchanged screen.*already ran.*try a different action/s,
+		);
 		await desktops.act(name, RUN_A, s2.id, {
 			kind: "cua",
 			tool: "click",
 			args: { pid: 100, element_token: "s00000001:10" },
 		});
+	});
+
+	test("an action that failed can be tried again after a fresh screenshot", async () => {
+		const failing = { failCua: true };
+		const engine = fakeEngine(failing);
+		const { desktops, name } = await fresh(engine);
+		await desktops.claim(name, RUN_A);
+		const first = await desktops.screenshot(name);
+		await expect(desktops.act(name, RUN_A, first.id, CLICK)).rejects.toThrow(/fresh screenshot before retrying/);
+		failing.failCua = false;
+		const second = await desktops.screenshot(name);
+		await desktops.act(name, RUN_A, second.id, CLICK);
 	});
 
 	test("a changed frame unblocks an identical action", async () => {

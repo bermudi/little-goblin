@@ -840,7 +840,7 @@ export function openNotes(
 			return db.transaction(() => {
 				const current = mustGet(id);
 				if (conversation !== undefined) checkAgentWrite(current, conversation);
-				if ((current.archivedAt !== null) !== archived) applyArchive(id, archived);
+				if ((current.archivedAt !== null) !== archived) applyFlag(id, "archived_at", "archived", archived);
 				return mustGet(id);
 			})();
 		},

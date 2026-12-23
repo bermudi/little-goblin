@@ -683,6 +683,27 @@ describe("app approval routes", () => {
 		}
 	});
 
+	test("a failed send answers the tap with the reason, not a pointer to the chat", async () => {
+		const h = harness();
+		try {
+			const row = h.outbox.queue(
+				{ to: ["a@x.com"], subject: "reply", body: "hello", replyToId: "gone", address: { target: "app/chat-01" } },
+				new Date(),
+			);
+			const send = await h.call(`/api/app/approvals/mail/${row.id}`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ action: "send" }),
+			});
+			const body = (await send.json()) as { status: string; message: string };
+			expect(body.status).toBe("retry");
+			expect(body.message).toStartWith("⚠️ ");
+			expect(body.message).not.toContain("see the notice");
+		} finally {
+			await cleanup(h);
+		}
+	});
+
 	test("a surviving send claim remains visible and can be abandoned, never resent", async () => {
 		const h = harness();
 		try {

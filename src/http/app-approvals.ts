@@ -201,7 +201,7 @@ export async function handleApprovalsRoute(
 			APP_ACTOR,
 			body.action === "send" && body.draftVersion !== undefined ? { draftVersion: body.draftVersion } : undefined,
 		);
-		const message = describeMailDecision(outcome);
+		const message = outcome.kind === "retry" ? outcome.message : describeMailDecision(outcome);
 		const response: AppMailDecisionResponse = outcome.kind === "form"
 			? { status: "form", message, formId: outcome.formId, form: outcome.form }
 			: { status: outcome.kind, message };

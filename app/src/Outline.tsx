@@ -70,6 +70,13 @@ function forwardWheel(event: WheelEvent, el: HTMLElement) {
 	el.scrollBy({ top: event.deltaY * px, behavior: coarse ? "smooth" : "auto" });
 }
 
+function sectionRows(scroller: HTMLElement): HTMLElement[] {
+	const rows = scroller.firstElementChild?.children ?? [];
+	return Array.from(rows).filter(
+		(row): row is HTMLElement => row instanceof window.HTMLElement && row.hasAttribute("data-outline-anchor"),
+	);
+}
+
 export function Outline({
 	messages,
 	scrollRef,
@@ -119,23 +126,24 @@ export function Outline({
 		const el = scrollRef.current;
 		if (el === null) return;
 		const measure = () => {
-			const origin = el.getBoundingClientRect().top;
-			const limit = el.clientHeight * 0.25;
-			let found: string | null = null;
-			let last: string | null = null;
-			for (const node of el.querySelectorAll<HTMLElement>("[data-outline-anchor]")) {
-				last = node.dataset.outlineAnchor ?? null;
-				if (node.getBoundingClientRect().top - origin <= limit) {
-					found = last;
-				}
-			}
+			const nodes = sectionRows(el);
+			const last = nodes.at(-1)?.dataset.outlineAnchor ?? null;
 			if (
 				el.scrollHeight > el.clientHeight &&
 				el.scrollHeight - el.scrollTop - el.clientHeight < AT_END_PX
 			) {
-				found = last;
+				setCurrent(last);
+				return;
 			}
-			setCurrent(found);
+			const limit = el.getBoundingClientRect().top + el.clientHeight * 0.25;
+			let below = 0;
+			let end = nodes.length;
+			while (below < end) {
+				const middle = (below + end) >> 1;
+				if ((nodes[middle]?.getBoundingClientRect().top ?? 0) <= limit) below = middle + 1;
+				else end = middle;
+			}
+			setCurrent(nodes[below - 1]?.dataset.outlineAnchor ?? null);
 		};
 		measure();
 		const onScroll = () => measure();

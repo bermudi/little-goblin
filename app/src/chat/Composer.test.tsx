@@ -419,6 +419,34 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		await act(async () => { release(); await new Promise((resolve) => setTimeout(resolve, 0)); });
 	});
 
+	test("the model menu is used with the arrow keys and hands focus back", async () => {
+		await mount({ messages: [[{ type: "text", text: "hello" }]] });
+		const button = () => container.querySelector<HTMLButtonElement>('button[aria-label="Model for this chat"]')!;
+		const press = async (key: string) => act(async () => {
+			(win.document.activeElement as unknown as HTMLElement).dispatchEvent(
+				new win.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }) as unknown as Event,
+			);
+		});
+		const focused = () => (win.document.activeElement as unknown as HTMLElement).textContent;
+		button().focus();
+		await act(async () => button().click());
+		const items = [...container.querySelectorAll<HTMLElement>('.model-pop [role^="menuitem"]')];
+		expect(items.length).toBeGreaterThan(1);
+		expect(win.document.activeElement as unknown).toBe(container.querySelector('.model-pop [aria-checked="true"]'));
+		const first = focused();
+		await press("ArrowDown");
+		expect(focused()).not.toBe(first);
+		await press("ArrowUp");
+		expect(focused()).toBe(first);
+		await press("End");
+		expect(focused()).toContain("All models");
+		await press("Home");
+		expect(win.document.activeElement as unknown).toBe(items[0]);
+		await act(async () => items[1]!.click());
+		expect(container.querySelector(".model-pop")).toBeNull();
+		expect(win.document.activeElement as unknown).toBe(button());
+	});
+
 	test("untouched draft model settings do not override the defaults at creation", async () => {
 		await mount({ messages: [[{ type: "text", text: "hello" }]] });
 		await submit();

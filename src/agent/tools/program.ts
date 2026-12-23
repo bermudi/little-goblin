@@ -138,12 +138,18 @@ const hookSchema = z.object({
 });
 const reviewSchema = z.object({ action: z.literal("review"), id: z.number().int().positive() });
 const withdrawSchema = z.object({ action: z.literal("withdraw"), id: z.number().int().positive() });
+const REPORT_MESSAGE_LIMIT = 4000;
 const reportSchema = z.object({
 	action: z.literal("report"),
 	runId: z.number().int().positive(),
 	outcome: z.enum(["done", "no_change", "blocked", "needs_operator"]),
 	reason: z.string().trim().min(1).max(500).optional(),
-	message: z.string().trim().min(1).max(1000).optional(),
+	message: z
+		.string()
+		.min(1)
+		.max(REPORT_MESSAGE_LIMIT)
+		.refine((text) => text.trim() !== "", "must not be blank")
+		.optional(),
 });
 const actionSchema = z.discriminatedUnion("action", [
 	listSchema,
@@ -254,7 +260,13 @@ export const programTool = (deps: ProgramToolDeps) => {
 							return { error: "The message is for fresh runs only; the report should go without it." };
 						}
 					}
-					const accepted = deps.programs.runs.report(input.runId, input.outcome, input.reason ?? null, new Date((deps.now ?? Date.now)()), input.message ?? null);
+					if (input.message !== undefined && input.message.length >= REPORT_MESSAGE_LIMIT) {
+						log.warn("scheduled message refused at its limit", { runId: input.runId });
+						return {
+							error: `The message reached the ${REPORT_MESSAGE_LIMIT}-character limit and may be cut off. Nothing was recorded. Report again with a shorter, complete message.`,
+						};
+					}
+					const accepted = deps.programs.runs.report(input.runId, input.outcome, input.reason ?? null, new Date((deps.now ?? Date.now)()), input.message?.trim() ?? null);
 					if (!accepted) return { error: "Run already reported, closed, or disabled." };
 					log.info("scheduled outcome reported", { runId: input.runId, outcome: input.outcome });
 					return { reported: input.outcome, runId: input.runId };

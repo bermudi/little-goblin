@@ -52,6 +52,7 @@ const alertSchema = z.object({
 	target: z.string().nullable(),
 	target_outside: z.number(),
 	target_origins: z.string().nullable(),
+	home: z.string().nullable(),
 });
 
 type AlertRow = z.infer<typeof alertSchema>;
@@ -59,7 +60,8 @@ type AlertRow = z.infer<typeof alertSchema>;
 const ALERT_DETAIL = `WITH ran AS (
 		SELECT a.*, p.name, p.target, p.id IS NOT NULL AS program_exists,
 			COALESCE(r.chat_id, p.target) AS ran_in,
-			COALESCE(r.chat_id, ${appRollDestinationOf("p.target")}) AS destination
+			COALESCE(r.chat_id, ${appRollDestinationOf("p.target")}) AS destination,
+			${appRollDestinationOf("p.target")} AS home_candidate
 		FROM program_run_alerts a
 		LEFT JOIN programs p ON p.id = a.program_id
 		LEFT JOIN program_runs r ON r.id = a.run_id
@@ -69,11 +71,20 @@ const ALERT_DETAIL = `WITH ran AS (
 			(SELECT MAX(c.memory_excluded) FROM conversations c
 			 WHERE c.id = ran.ran_in OR c.id GLOB ran.ran_in || ':*') IS 0 AS on_record,
 			(SELECT b.name FROM bot_chats bc JOIN bots b ON b.id = bc.bot_id
-			 WHERE bc.conversation_id = ran.ran_in AND bc.bot_id <> '${LITTLE_GOBLIN_BOT_ID}') AS bot_name
+			 WHERE bc.conversation_id = ran.ran_in AND bc.bot_id <> '${LITTLE_GOBLIN_BOT_ID}') AS bot_name,
+			(SELECT h.id FROM conversations h
+			 WHERE h.id = ran.home_candidate
+			   AND h.id GLOB 'app/*'
+			   AND h.archived_at IS NULL
+			   AND NOT EXISTS (
+			       SELECT 1 FROM bot_chats owner
+			       WHERE owner.conversation_id = h.id AND owner.bot_id <> '${LITTLE_GOBLIN_BOT_ID}'
+			   )) AS home
 		FROM ran
 	)
 	SELECT a.run_id, a.program_id, a.scheduled_for, a.problem, a.program_exists,
 		r.outcome, r.message, r.conversation_id,
+		a.home,
 		CASE WHEN a.on_record THEN a.name END AS program_name,
 		CASE WHEN a.on_record THEN a.bot_name END AS bot_name,
 		CASE WHEN a.on_record AND a.problem = 'report' AND r.conversation_id IS NULL THEN r.reply END AS reply,
@@ -261,7 +272,7 @@ function alertBell(row: AlertRow): AlertBell | null {
 
 export function flushProgramAlerts(
 	db: Database,
-	notify: (text: string, outside: string[] | null, report: boolean) => void,
+	notify: (text: string, outside: string[] | null, report: boolean, home: string | null) => void,
 	publicUrl?: string,
 	ring?: (bell: AlertBell) => void,
 ): void {
@@ -276,12 +287,13 @@ export function flushProgramAlerts(
 		const parsed = alertSchema.safeParse(row);
 		if (!parsed.success) {
 			log.error("invalid scheduled alert", parsed.error, { runId: id });
-			notify(`Scheduled run #${id} has an unreadable result. Check Programs for details.`, null, false);
+			notify(`Scheduled run #${id} has an unreadable result. Check Programs for details.`, null, false, null);
 			bell = { runId: id, body: "A scheduled job had a problem" };
 		} else {
 			const text = alertText(parsed.data, publicUrl);
 			if (text !== null) {
-				notify(text, outsideOrigins(parsed.data, publicUrl), isReport(parsed.data, publicUrl));
+				const report = isReport(parsed.data, publicUrl);
+				notify(text, outsideOrigins(parsed.data, publicUrl), report, report ? null : parsed.data.home);
 				bell = alertBell(parsed.data);
 			}
 		}

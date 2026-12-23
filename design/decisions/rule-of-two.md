@@ -211,7 +211,7 @@ A fresh run's previous-run line includes the previous run's model-written
 reason only when the chat still belongs to that run, has tracked sources,
 is unmarked and is included in memory. Reusing a deleted chat’s ID does
 not transfer its history or authorize a retry in the replacement chat.
-The [Rolling chat alert](../programs.md) for a blocked run applies the same
+The [scheduled alert](../programs.md) for a blocked run applies the same
 rule to its reason.
 
 ### Enforce it at the boundary, in either order

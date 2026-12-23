@@ -16,23 +16,26 @@ export interface AlertDelivery {
 }
 
 export function deliverProgramAlerts(deps: AlertDelivery): void {
-	let changed: string | undefined;
+	const changed = new Set<string>();
 	const bells: { conversationId: string; bell: AlertBell }[] = [];
+	let last: string | undefined;
 	const config = deps.config();
 	flushProgramAlerts(
 		deps.store.db,
-		(text, outside, report) => {
-			const conversation = deps.store.currentAppRoll() ?? deps.store.rollApp(config);
-			deps.store.append(conversation.id, [noticeMessage(text, report ? { botReport: true } : undefined)]);
-			if (outside !== null) deps.sources.markConversation(conversation.id, outside);
-			changed = conversation.id;
+		(text, outside, report, home) => {
+			const conversation = home ?? (deps.store.currentAppRoll() ?? deps.store.rollApp(config)).id;
+			deps.store.append(conversation, [noticeMessage(text, report ? { botReport: true } : undefined)]);
+			if (outside !== null) deps.sources.markConversation(conversation, outside);
+			changed.add(conversation);
+			last = conversation;
+			log.info("scheduled notice written", { conversation, ownChat: home !== null });
 		},
 		config.publicUrl || undefined,
 		(bell) => {
-			if (changed !== undefined) bells.push({ conversationId: changed, bell });
+			if (last !== undefined) bells.push({ conversationId: last, bell });
 		},
 	);
-	if (changed !== undefined) deps.emitHistory(changed);
+	for (const conversationId of changed) deps.emitHistory(conversationId);
 	for (const { conversationId, bell } of bells) {
 		deps.push.notifyNotice(conversationId, { key: `program-run:${bell.runId}`, body: bell.body }).catch((err: unknown) => {
 			log.warn("scheduled alert push failed", err, { runId: bell.runId });

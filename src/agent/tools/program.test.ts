@@ -1062,6 +1062,102 @@ describe("program tool", () => {
 		store.close();
 	});
 
+	test("a report message between 1001 and 3999 characters is stored whole", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "goblin-programtool-"));
+		dirs.push(dir);
+		const path = join(dir, "goblin.sqlite");
+		const store = openStore(path);
+		const programs = openPrograms(path);
+		const tool = programTool({
+			programs,
+			target: "app/chat-01",
+			publicUrl: () => undefined,
+			ownsScheduledRun: () => true,
+		});
+		const program = programs.create({
+			name: "check",
+			charter: "c",
+			cron: "0 9 * * *",
+			address: { target: "app/chat-01" },
+			runMode: "fresh",
+		});
+		const now = new Date();
+		for (const [index, length] of [1001, 3999].entries()) {
+			const runChat = store.resolve(appAddress(`run-limit-${index}`), "/w");
+			const at = new Date(now.getTime() + index * 60_000);
+			const runId = programs.runs.start(program.id, at, at);
+			programs.runs.attachConversation(runId, runChat.id);
+			const message = `a${"b".repeat(length - 2)}c`;
+			expect(message).toHaveLength(length);
+			expect(
+				await exec(tool, {
+					action: "report",
+					runId,
+					outcome: "done",
+					reason: "Checked",
+					message,
+				}),
+			).toEqual({ reported: "done", runId });
+			expect(programs.runs.get(runId)).toMatchObject({ outcome: "done", message });
+		}
+		programs.close();
+		store.close();
+	});
+
+	test("a message at the 4000-character limit is refused, then a shorter report is accepted", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "goblin-programtool-"));
+		dirs.push(dir);
+		const path = join(dir, "goblin.sqlite");
+		const store = openStore(path);
+		const programs = openPrograms(path);
+		const tool = programTool({
+			programs,
+			target: "app/chat-01",
+			publicUrl: () => undefined,
+			ownsScheduledRun: () => true,
+		});
+		const program = programs.create({
+			name: "check",
+			charter: "c",
+			cron: "0 9 * * *",
+			address: { target: "app/chat-01" },
+			runMode: "fresh",
+		});
+		const now = new Date();
+		const runChat = store.resolve(appAddress("run-limit"), "/w");
+		const runId = programs.runs.start(program.id, now, now);
+		programs.runs.attachConversation(runId, runChat.id);
+		for (const message of ["x".repeat(4000), `${"x".repeat(3999)} `, `\n${"x".repeat(3999)}`]) {
+			const input = programInputSchema.parse({
+				action: "report",
+				runId,
+				outcome: "done",
+				reason: "Checked",
+				message,
+			});
+			expect(await exec(tool, input)).toEqual({
+				error:
+					"The message reached the 4000-character limit and may be cut off. Nothing was recorded. Report again with a shorter, complete message.",
+			});
+			expect(programs.runs.get(runId)).toMatchObject({ outcome: null, message: null });
+		}
+		expect(
+			programInputSchema.safeParse({ action: "report", runId, outcome: "done", reason: "Checked", message: " \n " }).success,
+		).toBe(false);
+		expect(
+			await exec(tool, {
+				action: "report",
+				runId,
+				outcome: "done",
+				reason: "Checked",
+				message: " All clear\n",
+			}),
+		).toEqual({ reported: "done", runId });
+		expect(programs.runs.get(runId)).toMatchObject({ outcome: "done", message: "All clear" });
+		programs.close();
+		store.close();
+	});
+
 	test("a run chat cannot create programs but keeps other program actions", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "goblin-programtool-"));
 		dirs.push(dir);

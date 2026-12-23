@@ -92,6 +92,9 @@ test("a stale trust response shows the changed-file message and refreshes the te
 	await act(async () => button?.click());
 	expect(container.textContent).toContain("This file changed since you opened it. Review the new version.");
 	const disclosure = [...container.querySelectorAll("button")].find((node) => node.textContent === "Show exact text");
+	const names = [...container.querySelectorAll("button")].filter((node) => node.textContent === "Show exact text").map((node) => node.getAttribute("aria-label"));
+	expect(new Set(names).size).toBe(names.length);
+	expect(names.every((name) => name?.startsWith("Show exact text of ") === true)).toBe(true);
 	await act(async () => disclosure?.click());
 	expect(container.querySelector("pre")?.textContent).toBe("version 2");
 	expect(gets).toBe(2);

@@ -320,7 +320,7 @@ export function ChipsEditor({
 					aria-label={ariaLabel}
 					list={suggestions !== undefined ? listId : undefined}
 				/>
-				<button className="addbtn" type="button" onClick={add}>
+				<button className="addbtn" type="button" aria-label={`Add ${ariaLabel.replace(/^add /i, "")}`} onClick={add}>
 					Add
 				</button>
 			</div>

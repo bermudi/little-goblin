@@ -143,15 +143,44 @@ export function ftsTerms(query: string): string[] {
 // off, or a reply that opens on a code block titles the row
 // "```typescript const slug = …".
 export function flatLine(text: string): string {
-	return text
+	return flattenTables(text)
+		.replace(/^[ \t]*(?:```+|~~~+)[ \t]*([^\n`]*)$/gm, (_line, info: string) => /^note\s+title="([^"]*)"\s*$/.exec(info)?.[1] ?? "")
 		.replace(/```+[ \t]*[^\s`\n]*/g, " ")
 		.replace(/`([^`]*)`/g, "$1")
-		.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+		.replace(/!?\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, "$1")
 		.replace(/(\*\*|__|~~)(.+?)\1/g, "$2")
 		.replace(/(\*|_)([^\s*_][^*_]*?[^\s*]|[^\s*_])\1/g, "$2")
 		.replace(/^[ \t]*(?:#{1,6}|>|[-*+]|\d+\.)[ \t]+/gm, "")
 		.replace(/\s+/g, " ")
 		.trim();
+}
+
+const TABLE_RULE = /^[ \t]*\|?(?:[ \t]*:?-+:?[ \t]*\|)+(?:[ \t]*:?-+:?)?[ \t]*$/;
+const PIPED_ROW = /^[ \t]*\|.*\|[ \t]*$/;
+
+function tableCells(line: string): string {
+	return line
+		.split(/(?<!\\)\|/)
+		.map((cell) => cell.trim())
+		.filter((cell) => cell !== "")
+		.join(" · ")
+		.replaceAll("\\|", "|");
+}
+
+function flattenTables(text: string): string {
+	const out: string[] = [];
+	let inTable = false;
+	for (const line of text.split("\n")) {
+		if (TABLE_RULE.test(line)) {
+			const header = inTable ? undefined : out.pop();
+			if (header !== undefined) out.push(header.includes("|") ? tableCells(header) : header);
+			inTable = true;
+			continue;
+		}
+		if (inTable && !line.includes("|")) inTable = false;
+		out.push(inTable || PIPED_ROW.test(line) ? tableCells(line) : line);
+	}
+	return out.join("\n");
 }
 
 // Null when unreadable — history degrades to a placeholder, search and

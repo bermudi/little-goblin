@@ -1881,6 +1881,30 @@ describe("app channel store", () => {
 		store.close();
 	});
 
+	test("a note block or a table previews as words, not fence info and pipes", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const c = store.resolve(appAddress("chat-01"), "/w");
+		const say = (id: string, text: string) => {
+			store.append(c.id, [{ id, role: "assistant", parts: [{ type: "text", text }] }]);
+			return store.listAppConversations()[0]!.preview;
+		};
+		expect(say("a1", '````note title="Groceries"\n- milk\n- eggs\n````')).toBe("Groceries milk eggs");
+		expect(say("a2", "```note\nmilk\n```")).toBe("milk");
+		expect(say("a3", "| Day | Plan |\n|---|:--:|\n| Mon | gym |\n| Tue | |")).toBe("Day · Plan Mon · gym Tue");
+		expect(say("a4", "Here:\n\nDay | Plan\n--- | ---\nMon | gym")).toBe("Here: Day · Plan Mon · gym");
+		expect(say("a5", "![the chart](/tmp/c.png) and [a page](https://x.dev/Foo_(bar))")).toBe("the chart and a page");
+		expect(say("a6", "a choice: yes | no")).toBe("a choice: yes | no");
+		store.close();
+	});
+
+	test("a long preview never ends in half an emoji", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const c = store.resolve(appAddress("chat-01"), "/w");
+		store.append(c.id, [msg(`${"a".repeat(199)}🎉 and more`)]);
+		expect(store.listAppConversations()[0]!.preview).toBe("a".repeat(199));
+		store.close();
+	});
+
 	test("archive: setMeta toggles the stamp, the list carries it, any event resurrects", () => {
 		const store = openStore(tmpDb("goblin-test-"));
 		const c = store.resolve(appAddress("chat-01"), "/w");

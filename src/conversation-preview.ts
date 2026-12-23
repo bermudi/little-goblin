@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { flatLine } from "./conversation-events.ts";
 import type { Message } from "./message.ts";
+import { headOf } from "./text-head.ts";
 
 const PREVIEW_CHARS = 200;
 
@@ -25,5 +26,5 @@ function unlandedWords({ kind, failure, reply }: Unlanded): string {
 export function previewText(message: Message, text: string): string {
 	const unlanded = unlandedSchema.safeParse(message.metadata).data?.unlanded;
 	const words = unlanded === undefined ? text : unlandedWords(unlanded);
-	return flatLine(words).slice(0, PREVIEW_CHARS);
+	return headOf(flatLine(words), PREVIEW_CHARS);
 }

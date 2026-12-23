@@ -198,4 +198,11 @@ describe("LogView", () => {
 		);
 		expect(more!.textContent).toBe("Show newest 500");
 	});
+
+	test("the search hint is short enough to read in full", () => {
+		mount();
+		const hint = container.querySelector('input[type="search"]')?.getAttribute("placeholder") ?? "";
+		expect(hint.length).toBeGreaterThan(0);
+		expect(hint.length).toBeLessThanOrEqual(24);
+	});
 });

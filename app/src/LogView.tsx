@@ -297,7 +297,7 @@ export function LogView({ token }: { token: string | null }) {
 					value={qDraft}
 					onChange={(e) => setQDraft(e.target.value)}
 					onKeyDown={(e) => e.key === "Enter" && setQ(typed)}
-					placeholder="Search text — e.g. a conversation id"
+					placeholder="Search text or an id"
 					aria-label="text filter"
 				/>
 				<select

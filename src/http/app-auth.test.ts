@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Config } from "../config-schema.ts";
+import { appAuth } from "./app-auth.ts";
 import { APP_TOKEN_NAME, setup } from "./app-testing.ts";
 
 describe("app channel browser-origin gate (trust mode, #75)", () => {
@@ -283,5 +284,67 @@ describe("app channel browser-origin gate (trust mode, #75)", () => {
 		} finally {
 			http.stop();
 		}
+	});
+
+	test("a delete from another site, or from a sibling subdomain, is refused", async () => {
+		const { http, call, store } = setup({ token: undefined });
+		try {
+			const create = await call(
+				"/api/app/conversations",
+				{ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: "keep-01" }) },
+				null,
+			);
+			expect(create.status).toBe(201);
+			for (const site of ["cross-site", "same-site"]) {
+				const res = await call(
+					"/api/app/conversations/keep-01",
+					{ method: "DELETE", headers: { "sec-fetch-site": site } },
+					null,
+				);
+				expect(res.status).toBe(403);
+			}
+			expect(store.get("app/keep-01")).not.toBeNull();
+		} finally {
+			http.stop();
+		}
+	});
+});
+
+describe("app channel token gate", () => {
+	test("the token only counts when sent as a bearer token", async () => {
+		const { http, call } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const good = await call("/api/app/conversations");
+			expect(good.status).toBe(200);
+			const sent = await call("/api/app/conversations", { headers: { authorization: "Token nope" } }, null);
+			expect(sent.status).toBe(401);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("a token record that cannot be read refuses everyone as misconfigured", async () => {
+		const answer = await appAuth(
+			new Request("http://x/api/app/conversations", { headers: { authorization: "Bearer anything" } }),
+			"/api/app/conversations",
+			{
+				auth: { resolve: () => Promise.reject(new Error("no such record")) },
+				configRef: { current: {} as Config },
+			},
+			"missing-record",
+		);
+		expect(answer?.status).toBe(503);
+	});
+
+	test("a bare token without the Bearer scheme is refused", async () => {
+		const ask = (authorization: string) =>
+			appAuth(
+				new Request("http://x/api/app/conversations", { headers: { authorization } }),
+				"/api/app/conversations",
+				{ auth: { resolve: () => Promise.resolve("fake-token") }, configRef: { current: {} as Config } },
+				"record",
+			);
+		expect(await ask("Bearer fake-token")).toBeNull();
+		expect((await ask("fake-token"))?.status).toBe(401);
 	});
 });

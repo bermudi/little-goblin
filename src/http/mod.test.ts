@@ -94,6 +94,49 @@ function setup(
 }
 
 describe("http door", () => {
+	test("a chat member who is not an operator cannot open Settings", async () => {
+		useHome("goblin-http-");
+		const http = startHttp({
+			configRef: { current: { ...baseConfig, allowedUsers: [42, 7] } },
+			botToken: TOKEN,
+			onConfigWritten: () => {},
+		});
+		try {
+			const as = (id: number) =>
+				fetch(`http://127.0.0.1:${http.port}/api/settings`, {
+					headers: {
+						"x-init-data": makeInitData({
+							auth_date: String(Math.floor(Date.now() / 1000)),
+							user: JSON.stringify({ id }),
+						}),
+					},
+				});
+			expect((await as(42)).status).toBe(200);
+			expect((await as(7)).status).toBe(401);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("stopping the server stops its open streams", () => {
+		useHome("goblin-http-");
+		let stopped = 0;
+		const http = startHttp({
+			configRef: { current: { ...baseConfig } },
+			onConfigWritten: () => {},
+			streams: {
+				isStreamPath: () => false,
+				upgrade: () => undefined,
+				websocket: { message: () => {} },
+				stop: () => {
+					stopped++;
+				},
+			},
+		});
+		http.stop();
+		expect(stopped).toBe(1);
+	});
+
 	test("state viewer tails mount on the initData door (ruling 2026-10-11)", async () => {
 		const { http, get } = setup();
 		try {

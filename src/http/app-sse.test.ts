@@ -1,5 +1,5 @@
 import { describe, expect, jest, test } from "bun:test";
-import { appSseWriter } from "./app-sse.ts";
+import { appConversationSink, appSseWriter, eventStream } from "./app-sse.ts";
 
 describe("app SSE writer", () => {
 	test("writes a heartbeat while the stream is idle", async () => {
@@ -84,5 +84,95 @@ describe("app SSE writer", () => {
 		reader.releaseLock();
 		expect(writer.wireDied()).toBe(true);
 		writer.finish({ kind: "completed" });
+	});
+});
+
+describe("app event stream", () => {
+	const open = (req: Request) => {
+		const seen = { unsubscribed: 0, closed: 0 };
+		let push: (event: string) => void = () => {};
+		const res = eventStream<string>(req, {
+			keepaliveMs: 1_000,
+			label: "test",
+			open(p) {
+				push = p;
+				return () => {
+					seen.unsubscribed++;
+				};
+			},
+			onClose() {
+				seen.closed++;
+			},
+		});
+		return { res, seen, push: (event: string) => push(event) };
+	};
+
+	test("a client that goes away is unsubscribed once and nothing more is sent", async () => {
+		const abort = new AbortController();
+		const { res, seen, push } = open(new Request("http://x/", { signal: abort.signal }));
+		abort.abort();
+		push("late");
+		expect(seen).toEqual({ unsubscribed: 1, closed: 1 });
+		expect(await res.text()).toBe("");
+	});
+
+	test("a reader that cancels is unsubscribed, and a later abort does nothing", async () => {
+		const abort = new AbortController();
+		const { res, seen } = open(new Request("http://x/", { signal: abort.signal }));
+		await res.body!.cancel();
+		abort.abort();
+		expect(seen).toEqual({ unsubscribed: 1, closed: 1 });
+	});
+
+	test("a request that was already gone leaves no subscriber behind", () => {
+		const abort = new AbortController();
+		abort.abort();
+		const { seen } = open(new Request("http://x/", { signal: abort.signal }));
+		expect(seen).toEqual({ unsubscribed: 1, closed: 1 });
+	});
+
+	test("the keepalive stops when the stream closes", () => {
+		jest.useFakeTimers();
+		try {
+			const abort = new AbortController();
+			open(new Request("http://x/", { signal: abort.signal }));
+			expect(jest.getTimerCount()).toBe(1);
+			abort.abort();
+			expect(jest.getTimerCount()).toBe(0);
+		} finally {
+			jest.useRealTimers();
+		}
+	});
+});
+
+describe("app turn stream endings", () => {
+	test("a failed turn that already sent its finish gets no second one", async () => {
+		const writer = appSseWriter("app/finished", 0);
+		const text = new Response(writer.body).text();
+		writer.write({ type: "finish", finishReason: "stop" });
+		writer.finish({ kind: "error", message: "late failure" });
+		expect((await text).match(/"type":"finish"/g)).toHaveLength(1);
+	});
+
+	test("a client that leaves tells the caller once, so it can detach", async () => {
+		let detached = 0;
+		const writer = appSseWriter("app/detach", 0, () => {
+			detached++;
+		});
+		await writer.body.cancel();
+		expect(detached).toBe(1);
+	});
+
+	test("the turn is not done until what follows it is done", async () => {
+		const order: string[] = [];
+		const release = Promise.withResolvers<void>();
+		const sink = appConversationSink("app/after", undefined, async () => {
+			await release.promise;
+			order.push("follow-up");
+		});
+		const done = sink.onDone({ kind: "completed" }).then(() => order.push("done"));
+		release.resolve();
+		await done;
+		expect(order).toEqual(["follow-up", "done"]);
 	});
 });

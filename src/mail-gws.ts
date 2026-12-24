@@ -38,6 +38,7 @@ export interface GwsRunResult {
 	stderr: string;
 	truncated?: boolean;
 	outputCapped?: boolean;
+	timedOut?: boolean;
 }
 export type GwsRunner = (args: string[]) => Promise<GwsRunResult>;
 
@@ -54,6 +55,7 @@ const defaultRunner: GwsRunner = async (args) => {
 		stderr: r.timedOut ? `gws timed out after ${GWS_TIMEOUT_MS}ms` : r.stderr,
 		truncated: r.truncated,
 		outputCapped: r.outputCapped ?? false,
+		timedOut: r.timedOut,
 	};
 };
 
@@ -238,6 +240,7 @@ export function makeGwsReader(run: GwsRunner = defaultRunner): GwsMailReader {
 			return new BoundaryError("gws", kind, `${action} failed — ${why}`, { cause });
 		};
 		if (r.outputCapped) throw cutOff("fatal", "gws printed more than 1 MiB and was stopped");
+		if (r.timedOut) throw cutOff("transient", `gws timed out after ${GWS_TIMEOUT_MS}ms`);
 		if (r.code !== 0) {
 			const code = apiCode(r.stdout);
 			const detail = (r.stderr || "").replace(/\s+/g, " ").trim().slice(0, 300);

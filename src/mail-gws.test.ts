@@ -57,6 +57,18 @@ describe("gws mail reader", () => {
 			boundary: "gws", kind: "transient",
 		});
 	});
+	test("a metadata read that times out keeps the cursor, so the mail is read again", async () => {
+		const { run } = fakeGws({
+			history: () => ({ history: [{ id: "110", messagesAdded: [{ message: { id: "m1" } }] }], historyId: "120" }),
+			list: () => ({ messages: [{ id: "m1" }] }),
+			get: (p) => msgGet(String(p.id)),
+		});
+		const slow: GwsRunner = async (args) => args[3] === "get"
+			? { code: 143, stdout: "", stderr: "gws timed out after 30000ms", timedOut: true }
+			: run(args);
+		await expect(poll(slow, "from:test", "100")).rejects.toMatchObject({ boundary: "gws", kind: "transient" });
+		expect((await poll(run, "from:test", "100")).hits.map((hit) => hit.id)).toEqual(["m1"]);
+	});
 	test("classifies API status and malformed data errors", async () => {
 		for (const [code, kind] of [[404, "missing"], [429, "transient"], [503, "transient"], [403, "fatal"]] as const) {
 			const run: GwsRunner = async () => ({

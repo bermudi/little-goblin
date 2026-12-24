@@ -602,3 +602,116 @@ describe("memories browser list endpoints", () => {
 		await expect(badClient.listDocuments({ limit: 10, offset: 0 })).rejects.toThrow(HindsightError);
 	});
 });
+
+describe("what the client accepts, and where it sends", () => {
+	const accepted = (bank: string, id: string) => ({
+		success: true,
+		bank_id: bank,
+		items_count: 1,
+		async: true,
+		operation_id: id,
+	});
+
+	test("an answer about another bank, document or operation is refused", async () => {
+		const id = randomUUID();
+		for (const [response, call] of [
+			[accepted("other", id), (client: HindsightClient) => client.submit(document, id)],
+			[{ ...accepted("g", id), async: false }, (client: HindsightClient) => client.submit(document, id)],
+			[{ operation_id: randomUUID(), status: "completed" }, (client: HindsightClient) => client.operation(id)],
+			[
+				{
+					id: "exchange/one",
+					bank_id: "other",
+					original_text: "x",
+					created_at: "2026-09-22",
+					updated_at: "2026-09-22",
+					memory_unit_count: 1,
+				},
+				(client: HindsightClient) => client.getDocument("exchange/one"),
+			],
+			[
+				{ success: true, document_id: "exchange/two" },
+				(client: HindsightClient) => client.deleteDocument("exchange/one"),
+			],
+		] as const) {
+			const client = new HindsightClient({ bankId: "g", baseUrl: fake(() => Response.json(response)) });
+			await expect(call(client)).rejects.toMatchObject({ kind: "protocol" });
+		}
+	});
+
+	test("a busy or failing server is retried, a refused request is not", async () => {
+		for (const [status, retryable] of [[408, true], [429, true], [500, true], [503, true], [400, false], [403, false]] as const) {
+			const client = new HindsightClient({
+				bankId: "g",
+				baseUrl: fake(() => new Response("no", { status })),
+			});
+			await expect(client.recall("q")).rejects.toMatchObject({ kind: "http", status, retryable });
+		}
+	});
+
+	test("a trailing slash and a slash in the bank id stay the same bank", async () => {
+		const paths: string[] = [];
+		const base = fake((request) => {
+			paths.push(new URL(request.url).pathname);
+			return Response.json({ results: [] });
+		});
+		const plain = new HindsightClient({ baseUrl: base, bankId: "a/b" });
+		const slashed = new HindsightClient({ baseUrl: `${base}/`, bankId: "a/b" });
+		expect(slashed.target).toBe(plain.target);
+		await slashed.recall("q");
+		expect(paths).toEqual(["/v1/default/banks/a%2Fb/memories/recall"]);
+	});
+
+	test("a key with a line break is an auth failure and nothing is sent", async () => {
+		let requests = 0;
+		const client = new HindsightClient({
+			bankId: "g",
+			baseUrl: fake(() => {
+				requests++;
+				return Response.json({ results: [] });
+			}),
+			auth: async () => "token\nX-Injected: 1",
+		});
+		await expect(client.recall("q")).rejects.toMatchObject({ kind: "auth", retryable: false });
+		expect(requests).toBe(0);
+	});
+
+	test("a reply that is not UTF-8 is refused, not silently repaired", async () => {
+		const bytes = Buffer.concat([
+			Buffer.from('{"results":[{"id":"f","text":"'),
+			Buffer.from([0xff, 0xfe]),
+			Buffer.from('"}]}'),
+		]);
+		const client = new HindsightClient({ bankId: "g", baseUrl: fake(() => new Response(bytes)) });
+		await expect(client.recall("q")).rejects.toMatchObject({ kind: "protocol" });
+	});
+
+	test("a reflection question is screened and an enormous answer is refused as too large", async () => {
+		const sent: string[] = [];
+		const chunk = "x".repeat(64_000);
+		const client = new HindsightClient({
+			bankId: "g",
+			baseUrl: fake(async (request) => {
+				sent.push(((await request.json()) as { query: string }).query);
+				return Response.json({
+					text: "answer",
+					based_on: { memories: Array.from({ length: 32 }, () => ({ text: chunk })) },
+				});
+			}),
+		});
+		const secret = `sk-${"x".repeat(30)}`;
+		await expect(client.reflect(`what about ${secret}`)).rejects.toMatchObject({ kind: "too_large" });
+		expect(sent).toEqual(["what about [REDACTED:credential]"]);
+	});
+
+	test("a fact scoring exactly the floor is kept", async () => {
+		const client = new HindsightClient({
+			bankId: "g",
+			baseUrl: fake(() =>
+				Response.json({ results: [{ id: "edge", text: "t", scores: { semantic: 0.3, final: 1 } }] }),
+			),
+		});
+		const facts = await client.recall("q", { minScores: { semantic: 0.3 } });
+		expect(facts.map((fact) => fact.id)).toEqual(["edge"]);
+	});
+});

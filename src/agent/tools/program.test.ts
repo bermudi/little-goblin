@@ -1225,3 +1225,52 @@ describe("program tool", () => {
 		expect(approvals).toHaveLength(1); // only the original post
 	});
 });
+
+describe("program tool — what a marked chat may do and what it is told", () => {
+	test("only a change that waits for approval is marked as such", () => {
+		const { programs } = toolFor();
+		const program = programs.create({
+			name: "watch", charter: "c", cron: "0 9 * * *",
+			address: { chatId: -100, threadId: 7 },
+		});
+		const inChat = (target: string) => (input: unknown) =>
+			programTool({ programs, target, publicUrl: () => undefined }).policyContext?.(input);
+		const app = inChat("app/main");
+		const waits = { approvalOnly: true };
+		expect(app({ action: "create", name: "n", charter: "c" })).toEqual(waits);
+		expect(app({ action: "update", id: program.id, charter: "wider" })).toEqual(waits);
+		expect(app({ action: "update", id: program.id, mailFilter: "from:bank" })).toEqual(waits);
+		for (const direct of [{ name: "n2" }, { cron: "0 10 * * *" }, { maxLatenessMinutes: 5 }, { runIn: "fresh" }, { charter: "c" }]) {
+			expect(app({ action: "update", id: program.id, ...direct })).toEqual({});
+		}
+		expect(app({ action: "toggle", id: program.id })).toEqual({});
+		expect(inChat("dm:5")({ action: "create", name: "n", charter: "c" })).toEqual({});
+	});
+
+	test("a stopped turn cannot report, and a blocked report needs a reason", async () => {
+		const { programs } = toolFor();
+		const program = programs.create({ name: "check", charter: "check", cron: "0 9 * * *", address: { chatId: -100, threadId: 7 } });
+		const now = new Date();
+		const runId = programs.runs.start(program.id, now, now);
+		const tool = programTool({ programs, publicUrl: () => undefined, ownsScheduledRun: () => true });
+		const run = (input: unknown, abortSignal?: AbortSignal) =>
+			tool.execute(programInputSchema.parse(input), { toolCallId: "t", ...(abortSignal === undefined ? {} : { abortSignal }) });
+		expect(await run({ action: "report", runId, outcome: "done", reason: "ok" }, AbortSignal.abort())).toHaveProperty("error");
+		expect(await run({ action: "report", runId, outcome: "blocked" })).toEqual({ error: "Give a brief reason for this outcome." });
+		expect(programs.runs.get(runId)?.outcome ?? null).toBeNull();
+	});
+
+	test("views name the hook and local times, and a hook can be switched off without Telegram", async () => {
+		const { programs, tool, approvals } = toolFor(-100, 7, "https://goblin.example.test");
+		await exec(tool, { action: "create", name: "hooked", charter: "c", hook: true });
+		const [proposal] = approvals;
+		expect(proposal?.draft).toMatchObject({ hook: true });
+		const program = grant(programs, proposal!, hookTokenHash("token"))!;
+		programs.update(program.id, { cron: "0 9 * * *" });
+		const listed = await exec(tool, { action: "list", id: program.id });
+		expect(listed).toMatchObject({ program: { has_hook: true, next_run: localTime(programs.get(program.id)!.nextRun!) } });
+		expect(await exec(tool, { action: "list", id: 999 })).toEqual({ error: "program not found" });
+		const noTelegram = programTool({ programs, chatId: -100, publicUrl: () => undefined });
+		expect(await exec(noTelegram, { action: "hook", id: program.id, op: "disable" })).toMatchObject({ program: { has_hook: false } });
+	});
+});

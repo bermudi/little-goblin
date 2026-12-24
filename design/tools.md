@@ -11,8 +11,9 @@ holds one descriptor per tool (`TOOL_POLICY`, typed over the closed `TOOL_NAMES`
 tuple): `replay` (safe reads re-execute under the retry guard; everything else
 refuses as an unowned repeat), `output` (untrusted taints a script's output),
 `composes` (nested-call expansion), `scriptable`, `guestSandbox` (the sandbox persona's allowlist —
-search, plus codex's provider-executed `web_search`, which is not
-scriptable) and `guestChannel` (kept on guest-channel turns). Consumers call
+`search`; the row for codex's hosted `web_search` is also on it, but that
+tool is unmounted, [web.md](web.md)) and `guestChannel` (kept on
+guest-channel turns). Consumers call
 `policyOf(name)`; a name with no row (a future dynamic/MCP tool) gets the
 conservative default — replay-unsafe, untrusted, not scriptable, no guest
 exposure. A new tool adds its row; `src/agent/tools/mod.test.ts` fails if a tool

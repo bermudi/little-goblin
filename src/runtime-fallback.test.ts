@@ -9,6 +9,7 @@ import { sdkScript } from "./testkit/turn-script-sdk.ts";
 import type { ScriptCall, ScriptedModel } from "./testkit/turn-script.ts";
 import { policyForTestTools, RecordingSink, tmpDb, waitUntil } from "./testkit.ts";
 import { openTurnJournal, type TurnJournal } from "./turn-journal.ts";
+import { lastUserSeq } from "./test-helpers/last-user-seq.ts";
 
 const quotaWall = (): ScriptCall => ({ kind: "fail", parts: [], error: { message: "Weekly/Monthly Limit Exhausted. Your limit will reset at 2026-10-28 08:50:34", status: 429 } });
 const overloaded = (): ScriptCall => ({ kind: "fail", parts: [], error: { message: "server_is_overloaded", status: 503 } });
@@ -486,7 +487,7 @@ function seedExchanges(store: ReturnType<typeof openStore>, convId: string, n: n
 		store.append(
 			convId,
 			[{ id: `a${i}`, role: "assistant", parts: [{ type: "text", text: `${big} r${i}` }] }],
-			{ anchorSeq: store.lastUserSeq(convId) },
+			{ anchorSeq: lastUserSeq(store, convId) },
 		);
 	}
 }
@@ -547,7 +548,7 @@ describe("compaction during a fallback-served turn", () => {
 			store.append(
 				conv.id,
 				[{ id: `a${i}`, role: "assistant", parts: [{ type: "text", text: `${big} r${i}` }] }],
-				{ anchorSeq: store.lastUserSeq(conv.id) },
+				{ anchorSeq: lastUserSeq(store, conv.id) },
 			);
 		}
 		const turn = async (text: string) => {

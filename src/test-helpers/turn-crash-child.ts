@@ -28,6 +28,7 @@ import type { TurnDone, TurnSink } from "../turn/sink.ts";
 import { aiSdkEngine } from "../turn/ai-sdk-engine.ts";
 import { openTurnJournal } from "../turn-journal.ts";
 import { policyOf } from "../agent/tool-policy.ts";
+import { lastUserSeq } from "./last-user-seq.ts";
 
 const DB_PATH = process.env.DB_PATH ?? "";
 const MARKER_PATH = process.env.MARKER_PATH ?? "";
@@ -203,7 +204,7 @@ if (MODE === "overflow-stall") {
 		store.append(
 			conv.id,
 			[{ id: `a${i}`, role: "assistant", parts: [{ type: "text", text: `${big} r${i}` }] }],
-			{ anchorSeq: store.lastUserSeq(conv.id) },
+			{ anchorSeq: lastUserSeq(store, conv.id) },
 		);
 	}
 }

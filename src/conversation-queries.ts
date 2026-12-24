@@ -200,9 +200,6 @@ export function prepareConversationQueries(db: Database) {
 	const qLastEventSeq = db.query<{ seq: number | null }, [string]>(
 		"SELECT MAX(seq) AS seq FROM events WHERE conversation_id = ?",
 	);
-	const qLastUserSeq = db.query<{ seq: number }, [string]>(
-		"SELECT seq FROM events WHERE conversation_id = ? AND role = 'user' ORDER BY seq DESC LIMIT 1",
-	);
 	const qLastReplyAnchor = db.query<{ anchor_seq: number | null }, [string]>(
 		"SELECT anchor_seq FROM events WHERE conversation_id = ? AND role = 'assistant' ORDER BY seq DESC LIMIT 1",
 	);
@@ -499,7 +496,6 @@ export function prepareConversationQueries(db: Database) {
 		qMessageIds,
 		qLastByRole,
 		qLastEventSeq,
-		qLastUserSeq,
 		qLastReplyAnchor,
 		qNextSeq,
 		qEligibleSeqs,

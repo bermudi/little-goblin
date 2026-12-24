@@ -23,6 +23,7 @@ import type { ScriptedModel } from "./testkit/turn-script.ts";
 import { makeWakeDispatcher, type WakeDispatcher } from "./wake-dispatcher.ts";
 import { openWakeStore, type ReconcilePlan, type WakeStore } from "./wake-store.ts";
 import type { Config } from "./config-schema.ts";
+import { lastUserSeq } from "./test-helpers/last-user-seq.ts";
 
 setLogFile(null);
 
@@ -507,7 +508,7 @@ describe(`wake dispatcher — ${engineName(make)}`, () => {
 						parts: [{ type: "text", text: `${"x".repeat(600)} a${i}` }],
 					},
 				],
-				{ anchorSeq: r.store.lastUserSeq(r.conv.id) },
+				{ anchorSeq: lastUserSeq(r.store, r.conv.id) },
 			);
 		}
 		const rec = dev(r, "overflow-recovery");

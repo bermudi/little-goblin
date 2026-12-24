@@ -224,10 +224,6 @@ export interface ConversationStore extends ConversationReads {
 	// Compaction busts the prompt prefix anyway — the snapshot rebuilds
 	// from current files on the next turn.
 	clearPromptSnapshot(id: string): void;
-	// One transaction; seq assigned here and returned (one per message,
-	// in order) — callers that journal the event need the real seq, not
-	// a lastUserSeq inference. anchorSeq ties a response to the user
-	// event that triggered its turn.
 	append(
 		id: string,
 		messages: Message[],
@@ -306,7 +302,6 @@ export function openStore(dbPath: string): ConversationStore {
 		qMessageIds,
 		qLastByRole,
 		qLastEventSeq,
-		qLastUserSeq,
 		qLastReplyAnchor,
 		qEligibleSeqs,
 		qProjections,
@@ -639,10 +634,6 @@ export function openStore(dbPath: string): ConversationStore {
 
 		clearPromptSnapshot(id) {
 			db.run("DELETE FROM prompt_snapshots WHERE conversation_id = ?", [id]);
-		},
-
-		lastUserSeq(id) {
-			return qLastUserSeq.get(id)?.seq ?? null;
 		},
 
 		lastReplyAnchor(id) {

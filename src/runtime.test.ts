@@ -80,6 +80,7 @@ import type { ToolPolicy } from "./agent/tool-policy.ts";
 import { sdkScript } from "./testkit/turn-script-sdk.ts";
 import { claudeScript } from "./testkit/turn-script-claude.ts";
 import type { ScriptCall, ScriptedModel } from "./testkit/turn-script.ts";
+import { lastUserSeq } from "./test-helpers/last-user-seq.ts";
 
 const engines = [sdkScript, claudeScript] as const;
 const engineName = (make: (typeof engines)[number]) => make === sdkScript ? "ai-sdk" : "claude-code";
@@ -605,7 +606,7 @@ describe("skill body ownership across turns", () => {
 			} as unknown as Message;
 			r.runtime.submit(r.conv, ordinary, new HeadlessSink());
 			await drain(r);
-			const secondSeq = r.store.lastUserSeq(r.conv.id)!;
+			const secondSeq = lastUserSeq(r.store, r.conv.id)!;
 			expect(secondSeq).not.toBe(firstSeq);
 			expect(script.requests()[2]).toContain("[skill: rtdemo]");
 			expect(script.requests()[2]).not.toContain("RT-BODY-AAA");
@@ -661,7 +662,7 @@ describe("skill body ownership across turns", () => {
 				],
 			} as Message;
 			r.store.append(r.conv.id, [historical]);
-			const historicalSeq = r.store.lastUserSeq(r.conv.id)!;
+			const historicalSeq = lastUserSeq(r.store, r.conv.id)!;
 			r.store.append(
 				r.conv.id,
 				[{ id: "a0", role: "assistant", parts: [{ type: "text", text: "prior" }] } as Message],
@@ -669,7 +670,7 @@ describe("skill body ownership across turns", () => {
 			);
 			const head = new RecordingSink();
 			r.runtime.submit(r.conv, userMessage([{ type: "text", text: "head" }]), head);
-			const headSeq = r.store.lastUserSeq(r.conv.id)!;
+			const headSeq = lastUserSeq(r.store, r.conv.id)!;
 			await entered.promise;
 			const steer = new RecordingSink();
 			r.runtime.submit(
@@ -684,7 +685,7 @@ describe("skill body ownership across turns", () => {
 				} as Message,
 				steer,
 			);
-			const steerSeq = r.store.lastUserSeq(r.conv.id)!;
+			const steerSeq = lastUserSeq(r.store, r.conv.id)!;
 			release.resolve();
 			await Promise.all([head.done, steer.done]);
 			await drain(r);
@@ -737,13 +738,13 @@ describe("skill body ownership across turns", () => {
 		});
 		try {
 			r.runtime.submit(r.conv, userMessage([{ type: "text", text: "head" }]), new HeadlessSink());
-			const headSeq = r.store.lastUserSeq(r.conv.id)!;
+			const headSeq = lastUserSeq(r.store, r.conv.id)!;
 			await entered.promise;
 			r.runtime.submit(r.conv, userMessage([{ type: "text", text: "steer" }]), new HeadlessSink());
-			const steerSeq = r.store.lastUserSeq(r.conv.id)!;
+			const steerSeq = lastUserSeq(r.store, r.conv.id)!;
 			const queued = new RecordingSink();
 			r.runtime.submit(r.conv, userMessage([{ type: "text", text: "queued" }]), queued);
-			const queuedSeq = r.store.lastUserSeq(r.conv.id)!;
+			const queuedSeq = lastUserSeq(r.store, r.conv.id)!;
 			release.resolve();
 			await drain(r);
 			const runs = r.store.db
@@ -2580,7 +2581,7 @@ function seedExchanges(store: Store, convId: string): void {
 		store.append(
 			convId,
 			[{ id: `a${i}`, role: "assistant", parts: [{ type: "text", text: `${big} r${i}` }] }],
-			{ anchorSeq: store.lastUserSeq(convId) },
+			{ anchorSeq: lastUserSeq(store, convId) },
 		);
 	}
 }
@@ -2592,7 +2593,7 @@ function seedBigExchanges(store: Store, convId: string, exchanges: number, chars
 		store.append(
 			convId,
 			[{ id: `b${i}`, role: "assistant", parts: [{ type: "text", text: `${big} r${i}` }] }],
-			{ anchorSeq: store.lastUserSeq(convId) },
+			{ anchorSeq: lastUserSeq(store, convId) },
 		);
 	}
 }
@@ -7581,12 +7582,12 @@ describe("unlanded-turn progress — error rail", () => {
 		try {
 			const sinkA = new RecordingSink();
 			runtime.submit(conv, userMessage([{ type: "text", text: "A" }]), sinkA);
-			const aSeq = store.lastUserSeq(conv.id)!;
+			const aSeq = lastUserSeq(store, conv.id)!;
 			await entered.promise;
 			const bMessage = userMessage([{ type: "text", text: "B" }]);
 			const sinkB = new RecordingSink();
 			runtime.submit(conv, bMessage, sinkB);
-			const bSeq = store.lastUserSeq(conv.id)!;
+			const bSeq = lastUserSeq(store, conv.id)!;
 			expect(bSeq).toBeGreaterThan(aSeq);
 			release.resolve();
 			expect((await sinkA.done).kind).toBe("error");

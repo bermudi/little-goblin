@@ -308,6 +308,15 @@ describe("sandboxes lifecycle", () => {
 		expect(engine.execCalls.length).toBe(before);
 	});
 
+	test("network-off exec refuses a container that is on a network goblin did not attach", async () => {
+		const conv = "dm:foreign-network";
+		const engine = fakeEngine({ containers: [{ name: containerNameFor(conv, PREFIX), networks: ["bridge-added-by-hand"] }] });
+		const { sandboxes } = rig(engine);
+		await expect(sandboxes.execNetworkOff!(conv, "true", execOpts))
+			.rejects.toThrow("this call's effects can't be bounded; the operator must do it");
+		expect(engine.execCalls).toEqual([]);
+	});
+
 	test("nothing exists → created with config defaults, disconnected, noted", async () => {
 		const engine = fakeEngine();
 		const { sandboxes, store } = rig(engine);

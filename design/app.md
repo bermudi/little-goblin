@@ -284,7 +284,10 @@ wide-open dump). Attachments: svg absent from the content-type map (it
 downloads rather than renders same-origin), read-back serves inert bytes.
 An attachment's object URL belongs to the row's lifecycle, not render state
 (ruling 2026-10-13, #19): a fetch resolving after unmount mints nothing,
-unmount revokes. Tails mount on both doors; the mini app gets no pages. The
+unmount revokes. An object URL carries the app's own origin, not the
+server's headers, so a download link to a file in chat or in the document
+viewer is typed `application/octet-stream` (images and audio shown in the
+chat keep theirs). Tails mount on both doors; the mini app gets no pages. The
 app settings editor is the only settings UI; the Telegram door renders its
 telegram mode (design/telegram.md → Mini Apps, ruling 2026-10-10). Dirty
 settings ask before discarding, browser Back/Forward included; unrecoverable

@@ -489,7 +489,7 @@ function DocBody({
 }
 
 function DownloadLink({ blob, name }: { blob: Blob; name: string }) {
-	const url = useMemo(() => URL.createObjectURL(blob), [blob]);
+	const url = useMemo(() => URL.createObjectURL(new Blob([blob], { type: "application/octet-stream" })), [blob]);
 	useEffect(() => () => URL.revokeObjectURL(url), [url]);
 	return (
 		<a

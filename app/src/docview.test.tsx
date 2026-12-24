@@ -240,6 +240,23 @@ const openDoc = async (
 	});
 	await settle();
 };
+const openArtifactDoc = async (
+	dom: { win: Window; root: Root | null; container: HTMLElement },
+	shown: Artifact,
+) => {
+	dom.root = createRoot(dom.container);
+	await act(async () => {
+		dom.root?.render(
+			<DocViewerProvider token={null} conversationId="app/x">
+				<ArtifactCard artifact={shown} />
+			</DocViewerProvider>,
+		);
+	});
+	await act(async () => {
+		click(dom, dom.container.querySelector("button.doccard")!);
+	});
+	await settle();
+};
 
 describe("doc viewer journey (happy-dom)", () => {
 	const dom = mountDom();
@@ -852,6 +869,141 @@ describe("doc viewer journey (happy-dom)", () => {
 			await openDoc(dom, path);
 			expect(dom.container.querySelector(".doc-tab")).toBeNull();
 			expect(dom.container.querySelector(".doc-expand")).not.toBeNull();
+		});
+	}
+
+	const served = (body: string | Uint8Array<ArrayBuffer>, type: string) =>
+		(async (_input: RequestInfo | URL) =>
+			new Response(body, { status: 200, headers: { "content-type": type } })) as typeof fetch;
+
+	const tracked = async (run: (made: { url: string; blob: Blob }[], freed: string[]) => Promise<void>) => {
+		const made: { url: string; blob: Blob }[] = [];
+		const freed: string[] = [];
+		const realCreate = URL.createObjectURL;
+		const realRevoke = URL.revokeObjectURL;
+		URL.createObjectURL = (blob: Blob) => {
+			const url = `blob:doc-${made.length}`;
+			made.push({ url, blob });
+			return url;
+		};
+		URL.revokeObjectURL = (url: string) => {
+			freed.push(url);
+		};
+		try {
+			await run(made, freed);
+		} finally {
+			URL.createObjectURL = realCreate;
+			URL.revokeObjectURL = realRevoke;
+		}
+	};
+
+	for (const [path, type, body] of [
+		["drawing.svg", "image/svg+xml", '<svg xmlns="http://www.w3.org/2000/svg"><script>x()</script></svg>'],
+		["huge.html", "text/html", "<script>x()</script>" + "x".repeat(4 * 1024 * 1024)],
+	] as const) {
+		test(`the download link of ${path} cannot open as a page in the app's origin`, async () => {
+			globalThis.fetch = served(body, type);
+			await tracked(async (made) => {
+				await openDoc(dom, path);
+				const link = dom.container.querySelector("a.doc-download");
+				const behind = made.find((m) => m.url === link?.getAttribute("href"));
+				expect(behind?.blob.type).toBe("application/octet-stream");
+				expect(behind?.blob.size).toBe(body.length);
+				expect(dom.container.querySelector("img.doc-media")).toBeNull();
+				expect(dom.container.querySelector(".doc-tab")).toBeNull();
+			});
+		});
+	}
+
+	test("an html doc runs only in an opaque frame that cannot reach the network", async () => {
+		globalThis.fetch = served("<p>report</p><script>x()</script>", "text/html");
+		await tracked(async (made) => {
+			Reflect.set(dom.win, "open", () => null);
+			await openDoc(dom, "report.html");
+			const frame = dom.container.querySelector("iframe.doc-frame");
+			expect(frame?.getAttribute("sandbox")).toBe("allow-scripts");
+			expect(frame?.getAttribute("srcdoc")).toContain("Content-Security-Policy");
+			await act(async () => {
+				click(dom, dom.container.querySelector(".doc-tab")!);
+				click(dom, dom.container.querySelector(".doc-tab")!);
+			});
+			expect(made).toHaveLength(1);
+			const page = await made[0]!.blob.text();
+			expect(page).toContain('<iframe sandbox="allow-scripts" srcdoc="');
+			expect(page).toContain("Content-Security-Policy");
+		});
+	});
+
+	test("closing a media doc frees its object URL", async () => {
+		globalThis.fetch = served(new Uint8Array([1, 2, 3]), "audio/ogg");
+		await tracked(async (made, freed) => {
+			await openDoc(dom, "sound.ogg");
+			expect(made).toHaveLength(1);
+			expect(freed).toEqual([]);
+			await act(async () => {
+				click(dom, dom.container.querySelector('button[aria-label="Close"]')!);
+			});
+			await settle();
+			expect(freed).toEqual(["blob:doc-0"]);
+		});
+	});
+
+	test("closing a download doc frees its object URL", async () => {
+		globalThis.fetch = served(new Uint8Array([1, 2, 3]), "application/octet-stream");
+		await tracked(async (made, freed) => {
+			await openDoc(dom, "data.bin");
+			await act(async () => {
+				click(dom, dom.container.querySelector('button[aria-label="Close"]')!);
+			});
+			await settle();
+			expect(made).toHaveLength(1);
+			expect(freed).toEqual(["blob:doc-0"]);
+		});
+	});
+
+	test("a file without a telling name renders as the type the server sends", async () => {
+		globalThis.fetch = served("# Heading", "text/markdown; charset=utf-8");
+		await openDoc(dom, "README");
+		expect(dom.container.querySelector(".doc-md")?.textContent).toContain("Heading");
+	});
+
+	test("links in a sandbox artifact stay literal: there is no folder to read them from", async () => {
+		globalThis.fetch = served("See [other](other.md).", "text/markdown");
+		await openArtifactDoc(dom, { ...artifact, source: { target: "sandbox", path: "/tmp/report.md" } });
+		expect(dom.container.querySelector(".doc-md")?.textContent).toContain("See");
+		expect(dom.container.querySelector(".md-filelink")).toBeNull();
+	});
+
+	for (const [name, outcome] of [
+		["read", () => new Response("# Old", { headers: { "content-type": "text/markdown" } })],
+		["refusal", () => new Response(JSON.stringify({ error: "too late" }), { status: 404 })],
+	] as const) {
+		test(`a slow ${name} of a doc you left does not replace the one you see`, async () => {
+			let release = () => {};
+			const held = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			globalThis.fetch = (async (input: RequestInfo | URL) => {
+				const wanted = new URL(String(input), "http://x").searchParams.get("path");
+				if (wanted === "index.md") return new Response("[slow](slow.md)", { headers: { "content-type": "text/markdown" } });
+				await held;
+				return outcome();
+			}) as typeof fetch;
+			await openDoc(dom, "index.md");
+			await act(async () => {
+				click(dom, dom.container.querySelector(".md-filelink")!);
+			});
+			await act(async () => {
+				click(dom, dom.container.querySelector(".doc-back")!);
+			});
+			await settle();
+			expect(dom.container.querySelector(".doc-back")).toBeNull();
+			await act(async () => {
+				release();
+			});
+			await settle();
+			expect(dom.container.querySelector(".doc-md")?.textContent).toBe("slow");
+			expect(dom.container.querySelector(".doc-err")).toBeNull();
 		});
 	}
 });

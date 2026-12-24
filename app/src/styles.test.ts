@@ -428,3 +428,11 @@ describe("a very long name with no spaces", () => {
 		}
 	});
 });
+
+describe("a model row in Settings on a phone", () => {
+	test("the model name wraps, so two similar refs can be told apart", () => {
+		const rule = /(?:^|\n)\.chain-head \.fav-name,\n\.chain-head \.fav-ref \{([^}]*)\}/.exec(css)?.[1] ?? "";
+		expect(rule).toMatch(/white-space:\s*normal/);
+		expect(rule).toMatch(/overflow-wrap:\s*anywhere/);
+	});
+});

@@ -4509,6 +4509,7 @@ button.pathchip:hover svg {
 	flex-wrap: wrap;
 	gap: 0.35rem 0.5rem;
 }
+.chain-head .fav-name,
 .chain-head .fav-ref {
 	white-space: normal;
 	overflow-wrap: anywhere;

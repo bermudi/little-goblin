@@ -86,6 +86,16 @@ describe("outage tracker", () => {
 		expect(notice?.sinceMs ?? 0).toBeGreaterThanOrEqual(OUTAGE_NOTICE_AFTER_MS);
 	});
 
+	test("an outage that follows a stale, already reported one is reported again", () => {
+		const { t, tick } = makeTracker();
+		t.recordFailure("dm:7");
+		const first = elapse(t, tick, "dm:7", OUTAGE_NOTICE_AFTER_MS + 1_000);
+		t.markNotified(first?.episode ?? -1);
+		tick(OUTAGE_STALE_AFTER_MS + 1);
+		expect(t.recordFailure("dm:7")).toBeNull();
+		expect(elapse(t, tick, "dm:7", OUTAGE_NOTICE_AFTER_MS + 1_000)).not.toBeNull();
+	});
+
 	test("a mark is scoped to its episode — a late mark cannot mute a successor", () => {
 		const { t, tick } = makeTracker();
 		t.recordFailure("dm:7");

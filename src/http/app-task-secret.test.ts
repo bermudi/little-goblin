@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { bashTool } from "../agent/tools/bash.ts";
@@ -248,6 +248,30 @@ test("a branched chat cannot act on the copied key request; real Proton Pass unv
 		await waitUntil(() => app.model.calls() === 3 && !app.runtime.busy(app.conv.id), "only the owning chat resumes");
 		expect(writes).toBe(1);
 		expect(app.store.history(branchId)).toEqual(copied);
+	} finally {
+		await app.close();
+	}
+});
+
+test("saving a key leaves the asking chat able to use it with the shell; real Proton Pass unverified", async () => {
+	let state = "";
+	const app = rig({
+		shareId: fakeTaskShare,
+		pass: (home) => {
+			state = join(home, "state");
+			mkdirSync(state, { recursive: true });
+			return { ...unusedTaskPassMethods, prepare: async () => ({ create: async () => stubRef }) };
+		},
+	}, () => ({ bash: bashTool(state) }));
+	try {
+		const path = await app.request("asked");
+		app.model.script(
+			{ kind: "reply", parts: [{ type: "tool-call", toolName: "bash", input: { command: "echo shell-ran-$((40 + 2))" } }] },
+			{ kind: "reply", parts: [{ type: "text", text: "Done." }] },
+		);
+		expect((await app.call(path, post({ action: "submit", value: makeKey() }))).status).toBe(200);
+		await waitUntil(() => app.model.calls() === 4 && !app.runtime.busy(app.conv.id), "the saved key continuation finishes");
+		expect(app.model.requests()[3]).toContain("shell-ran-42");
 	} finally {
 		await app.close();
 	}

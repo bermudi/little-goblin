@@ -2,6 +2,7 @@
 // table (design/app.md → Non-chat page layout). The server owns the window,
 // the level and the text filter; this view picks them, folds quiet repeats,
 // and opens one line's fields in place. Never the whole file.
+import { headOf } from "../../src/text-head.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { cssVars } from "./cssVars.ts";
 import { tailLog } from "./api.ts";
@@ -54,7 +55,7 @@ function keyFields(fields: Record<string, unknown>): string {
 	entries.sort(([a], [b]) => Number(b === "error") - Number(a === "error"));
 	return entries
 		.slice(0, 6)
-		.map(([k, v]) => `${k}=${v.length > 60 ? `${v.slice(0, 60)}…` : v}`)
+		.map(([k, v]) => `${k}=${v.length > 60 ? `${headOf(v, 60)}…` : v}`)
 		.join("  ");
 }
 

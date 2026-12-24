@@ -1,3 +1,4 @@
+import { headOf } from "../../../src/text-head.ts";
 import {
 	forwardRef,
 	useCallback,
@@ -60,7 +61,7 @@ function chipName(chip: Chip): string {
 	if (chip.kind === "quote") {
 		if (chip.comment) return chip.comment;
 		const text = chip.text.replace(/\s+/g, " ").trim();
-		return text.length > 40 ? `${text.slice(0, 40)}…` : text;
+		return text.length > 40 ? `${headOf(text, 40)}…` : text;
 	}
 	if (chip.kind === "note") return chip.title === "" ? "note" : chip.title;
 	if (chip.kind === "skill") {

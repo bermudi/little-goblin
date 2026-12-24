@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { checkInjection, verdictLine } from "./injection.ts";
 import { fenceUntrusted } from "./agent/tools/web.ts";
+import { headOf } from "./text-head.ts";
 import type { System1Client } from "./system1.ts";
 import type { MailboxConfig } from "./config-schema.ts";
 import type { MailDraft } from "./mail.ts";
@@ -74,11 +75,11 @@ export function mailboxSummary(mailboxId: string, validity: string, headers: Mai
 	return {
 		id: `${mailboxId}:${validity}:${headers.uid}`,
 		arrivedAt: headers.arrivedAt,
-		from: headers.from.slice(0, 500),
-		to: headers.to.slice(0, 500),
-		cc: headers.cc.slice(0, 500),
-		subject: headers.subject.slice(0, 500),
-		date: headers.date.slice(0, 120),
+		from: headOf(headers.from, 500),
+		to: headOf(headers.to, 500),
+		cc: headOf(headers.cc, 500),
+		subject: headOf(headers.subject, 500),
+		date: headOf(headers.date, 120),
 	};
 }
 

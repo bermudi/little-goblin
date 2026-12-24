@@ -1219,4 +1219,13 @@ describe("stranded input after a crash", () => {
 			store.close();
 		},
 	);
+
+	test("input that already has a reply is not counted", () => {
+		const { store, conv } = open();
+		store.append(conv.id, said("answered"));
+		store.append(conv.id, [{ id: "reply", role: "assistant", parts: [{ type: "text", text: "done" }] }]);
+		store.append(conv.id, said("waiting"));
+		expect(openTurnJournal(store.db).pendingBootNotices().stranded).toMatchObject([{ count: 1 }]);
+		store.close();
+	});
 });

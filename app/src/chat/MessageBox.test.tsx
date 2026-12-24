@@ -882,6 +882,7 @@ describe("MessageBox", () => {
 		await act(async () => {
 			box.insertChips([startUpload("token", new File([new Uint8Array([1])], "c.txt", { type: "text/plain" }))]);
 		});
+		await act(async () => new Promise((r) => setTimeout(r, 600)));
 		await act(async () => {
 			finish(Response.json({ ref: { path: "attachments/c.txt", mediaType: "text/plain", filename: "c.txt", size: 1 } }));
 			await new Promise((r) => setTimeout(r, 10));

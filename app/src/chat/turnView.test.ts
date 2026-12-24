@@ -268,7 +268,7 @@ describe("what one turn leaves for the next", () => {
   });
 
   test("only a reply that used tools keeps a time worked", () => {
-    const talked = message("a2", "assistant", [{ type: "text", text: "hi" }]);
+    const talked = message("a2", "assistant", [{ type: "tool-ui", toolCallId: "ui", state: "output-available", input: {}, output: "shown" }, { type: "text", text: "hi" }]);
     const view = replay([[stream("streaming"), 100], [{ type: "turn-end", messages: [user, talked] }, 400]]);
     expect(view.finishedWork).toBeNull();
     expect(replay([[stream("streaming"), 100], [{ type: "turn-end", messages: [user, worked] }, 400]]).finishedWork)

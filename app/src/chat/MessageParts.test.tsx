@@ -232,3 +232,11 @@ test("a chip in a sent message opens its details with nothing to remove", async 
 	expect(pop()?.textContent).toContain("Open note");
 	expect(pop()?.textContent).not.toContain("Remove");
 });
+
+test("a thought still arriving previews its newest line", async () => {
+	await mount(<MessageParts parts={parts([
+		{ type: "tool-bash", toolCallId: "t", state: "output-available", input: { command: "ls" }, output: {} },
+		{ type: "reasoning", text: "first idea\n\nlatest idea\n", state: "streaming" },
+	])} />);
+	expect(container.querySelector(".reasoning-preview")?.textContent).toBe("latest idea");
+});

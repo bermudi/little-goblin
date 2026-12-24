@@ -335,3 +335,44 @@ for (const [name, next] of [
 		expect(container.querySelector('[role="alert"]')).toBeNull();
 	});
 }
+
+const saved = { id: "login-1", title: "Shop login", username: "me", hasTotp: false };
+const withCode = { id: "login-2", title: "Bank login", username: "", hasTotp: true };
+
+test("a one-time code step offers only logins that hold a code, and no password form", async () => {
+	serve(() => Response.json(card({ stage: "totp", candidates: [saved, withCode] })));
+	await mount(renderSignin());
+	await settle(() => container.textContent?.includes("Bank login") === true);
+	expect(container.textContent).toContain("Use code for Bank login");
+	expect(container.textContent).not.toContain("Shop login");
+	expect(container.querySelector(".browser-signin-form")).toBeNull();
+});
+
+test("typed credentials leave the card when a saved login is chosen", async () => {
+	const answer = Promise.withResolvers<Response>();
+	const calls = serve(
+		(call) => call.method === "POST" ? answer.promise as unknown as Response : Response.json(card({ candidates: [saved] })),
+	);
+	await mount(renderSignin());
+	await settle(() => container.querySelector(".browser-signin-form") !== null);
+	await typeInto('.browser-signin-form input[name="username"]', "typed-user");
+	await typeInto('.browser-signin-form input[type="password"]', "typed-password");
+	const choose = [...container.querySelectorAll("button")].find((button) => button.textContent === "Shop login · me");
+	await act(async () => choose?.click());
+	expect(container.textContent).toContain("Signing in");
+	expect(calls.filter((call) => call.method === "POST").map((call) => JSON.parse(call.body))).toEqual([
+		{ action: "choose", candidateId: "login-1" },
+	]);
+	await act(async () => answer.resolve(Response.json(card({ candidates: [saved] }))));
+	await settle(() => container.querySelector(".browser-signin-form") !== null);
+	expect(container.querySelector<HTMLInputElement>('.browser-signin-form input[name="username"]')?.value).toBe("");
+	expect(container.querySelector<HTMLInputElement>('.browser-signin-form input[type="password"]')?.value).toBe("");
+});
+
+test("an uncertain sign-in says not to retry and offers nothing to tap", async () => {
+	serve(() => Response.json(card({ state: "uncertain", candidates: [saved] })));
+	await mount(renderSignin());
+	await settle(() => container.textContent?.includes("Do not retry") === true);
+	expect(container.textContent).toContain("The sign-in result is uncertain. Do not retry.");
+	expect(container.querySelector("button, form")).toBeNull();
+});

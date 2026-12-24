@@ -7,6 +7,8 @@ import { LiveStore } from "../live.ts";
 import { LiveProvider } from "../useLive.tsx";
 import { AskCard } from "./AskCard.tsx";
 import { MessageParts } from "./MessageParts.tsx";
+import { HandoverCard } from "./HandoverCard.tsx";
+import { HANDOVER_STOP_PART } from "../../../src/handover-message.ts";
 
 let win: Window;
 let container: HTMLElement;
@@ -197,4 +199,48 @@ test("an answer that could not be sent leaves the question open, and one that wa
 	await tap();
 	expect(actions).toHaveLength(2);
 	expect(closes).toHaveLength(2);
+});
+
+test("an answered question reads as closed at once, and an earlier close failure stops showing", async () => {
+	oldFetch = globalThis.fetch;
+	let fail = true;
+	let openAsk = true;
+	globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+		if (init?.method !== "POST") return Response.json({ items: openAsk ? [{ id: "ask:12" }] : [], unavailable: [] });
+		if (fail) return new Response("offline", { status: 503 });
+		openAsk = false;
+		return Response.json({ ok: true, closed: true });
+	}) as unknown as typeof fetch;
+	await mount(<LiveProvider store={liveStore()}><AskCard part={part("open")} busy={false} token={null} /></LiveProvider>);
+	const dismiss = async () => act(async () => {
+		container.querySelector<HTMLButtonElement>(".ask-dismiss")?.click();
+		await new Promise<void>((resolve) => setTimeout(resolve, 0));
+	});
+	await dismiss();
+	expect(container.querySelector(".ask-error")).not.toBeNull();
+	fail = false;
+	await dismiss();
+	expect(container.querySelector(".ask-error")).toBeNull();
+	expect(container.querySelector(".ask-closed")?.textContent).toBe("Closed");
+});
+
+test("choices cannot be tapped while the open questions cannot be read", async () => {
+	oldFetch = globalThis.fetch;
+	globalThis.fetch = (async () => new Response("offline", { status: 503 })) as unknown as typeof fetch;
+	const store = liveStore();
+	await mount(<LiveProvider store={store}><AskCard part={part("open")} busy={false} token={null} /></LiveProvider>);
+	await act(async () => store.refresh("attention"));
+	const choices = [...container.querySelectorAll<HTMLButtonElement>(".ui-choice")];
+	expect(choices).toHaveLength(2);
+	expect(choices.every((button) => button.disabled)).toBe(true);
+});
+
+test("a paused handover shows its question with a way to close it", async () => {
+	oldFetch = globalThis.fetch;
+	globalThis.fetch = (async () => Response.json({ items: [{ id: "ask:12" }], unavailable: [] })) as unknown as typeof fetch;
+	const parts = [{ type: HANDOVER_STOP_PART, data: { askId: 12, question: "The two bots keep passing this back. What now?" } }] as UIMessage["parts"];
+	await mount(<LiveProvider store={liveStore()}><HandoverCard parts={parts} token={null} /></LiveProvider>);
+	expect(container.textContent).toContain("Handover paused");
+	expect(container.textContent).toContain("The two bots keep passing this back. What now?");
+	expect(container.querySelector(".ask-dismiss")).not.toBeNull();
 });

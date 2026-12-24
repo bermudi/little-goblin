@@ -447,6 +447,31 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
 	});
 
+	test("a star that works takes the last star failure off the screen", async () => {
+		const base = globalThis.fetch;
+		const config = { model: "prov/model", thinking: "off", favorites: ["prov/other"], catalog: [], thinkingLevels: ["off", "high"] };
+		let fail = true;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+			if (url === "/api/app/conversations/c1/config") return jsonResponse(config);
+			if (url !== "/api/app/favorites") return base(input, init);
+			if (!fail) return jsonResponse({ favorites: [] });
+			fail = false;
+			return new Response(JSON.stringify({ error: "disk full" }), { status: 500, headers: { "content-type": "application/json" } });
+		}) as typeof fetch;
+		root = createRoot(container);
+		await act(async () => {
+			root?.render(<Composer token={null} conversationId="app/c1" draftScope="app/c1" busy={false} onSend={() => true} />);
+		});
+		await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Conversation model"]')!.click());
+		await act(async () => [...container.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "All models…")!.click());
+		const star = () => win.document.querySelector('button[aria-label="unfavorite prov/other"]') as unknown as HTMLButtonElement;
+		await act(async () => star().click());
+		expect(container.textContent).toContain("Model settings failed");
+		await act(async () => star().click());
+		expect(container.textContent).not.toContain("Model settings failed");
+	});
+
 	test("the model menu is used with the arrow keys and hands focus back", async () => {
 		await mount({ messages: [[{ type: "text", text: "hello" }]] });
 		const button = () => container.querySelector<HTMLButtonElement>('button[aria-label="Model for this chat"]')!;

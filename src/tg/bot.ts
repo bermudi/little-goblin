@@ -153,18 +153,24 @@ export async function createBot(
 		skillsDir: paths.skills(),
 		proposedDir: paths.skillsProposed(),
 	});
+	const answerTap = (queryId: string, text: string): void => {
+		void withTimeout(
+			bot.api.answerCallbackQuery(queryId, { text }),
+			"answerCallbackQuery",
+		).catch((err: unknown) => {
+			log.debug("answerCallbackQuery failed", { error: String(err) });
+		});
+	};
+	const refusedTap = (q: { id: string; from: { id: number } }, what: string): boolean => {
+		if (deps.configRef.current.operators.includes(q.from.id)) return false;
+		log.warn(`${what} tap refused — not operator`, { userId: q.from.id });
+		answerTap(q.id, "operator only");
+		return true;
+	};
+
 	bot.callbackQuery(SKILL_CALLBACK_RE, (ctx) => {
 		const q = ctx.callbackQuery;
-		if (!deps.configRef.current.operators.includes(q.from.id)) {
-			log.warn("skill approval tap refused — not operator", { userId: q.from.id });
-			void withTimeout(
-				bot.api.answerCallbackQuery(q.id, { text: "operator only" }),
-				"answerCallbackQuery",
-			).catch((err: unknown) => {
-				log.debug("answerCallbackQuery failed", { error: String(err) });
-			});
-			return;
-		}
+		if (refusedTap(q, "skill approval")) return;
 		void skillApproval.handleTap({
 			id: q.id,
 			data: q.data,
@@ -181,16 +187,7 @@ export async function createBot(
 
 	bot.callbackQuery(TEMP_SKILL_CALLBACK_RE, (ctx) => {
 		const q = ctx.callbackQuery;
-		if (!deps.configRef.current.operators.includes(q.from.id)) {
-			log.warn("temp skill tap refused — not operator", { userId: q.from.id });
-			void withTimeout(
-				bot.api.answerCallbackQuery(q.id, { text: "operator only" }),
-				"answerCallbackQuery",
-			).catch((err: unknown) => {
-				log.debug("answerCallbackQuery failed", { error: String(err) });
-			});
-			return;
-		}
+		if (refusedTap(q, "temp skill")) return;
 		void handleTempSkillCallback(skillCommandDeps(deps, bot.api), {
 			id: q.id,
 			data: q.data,
@@ -208,26 +205,10 @@ export async function createBot(
 	});
 
 	bot.callbackQuery(MAIL_CALLBACK_RE, (ctx) => {
-		if (!deps.configRef.current.operators.includes(ctx.callbackQuery.from.id)) {
-			log.warn("mail approval tap refused — not operator", {
-				userId: ctx.callbackQuery.from.id,
-			});
-			void withTimeout(
-				bot.api.answerCallbackQuery(ctx.callbackQuery.id, { text: "operator only" }),
-				"answerCallbackQuery",
-			).catch((err: unknown) => {
-				log.debug("answerCallbackQuery failed", { error: String(err) });
-			});
-			return;
-		}
+		if (refusedTap(ctx.callbackQuery, "mail approval")) return;
 		const approval = deps.mail?.();
 		if (!approval) {
-			void withTimeout(
-				bot.api.answerCallbackQuery(ctx.callbackQuery.id, { text: "mail is not configured" }),
-				"answerCallbackQuery",
-			).catch((err: unknown) => {
-				log.debug("answerCallbackQuery failed", { error: String(err) });
-			});
+			answerTap(ctx.callbackQuery.id, "mail is not configured");
 			return;
 		}
 		void approval.handleTap(ctx.callbackQuery);
@@ -235,26 +216,10 @@ export async function createBot(
 
 	bot.callbackQuery(PROGRAM_CALLBACK_RE, (ctx) => {
 		const q = ctx.callbackQuery;
-		// Same demotion guard as mail/skills: the live operators list,
-		// not the list that admitted the chat.
-		if (!deps.configRef.current.operators.includes(q.from.id)) {
-			log.warn("program approval tap refused — not operator", { userId: q.from.id });
-			void withTimeout(
-				bot.api.answerCallbackQuery(q.id, { text: "operator only" }),
-				"answerCallbackQuery",
-			).catch((err: unknown) => {
-				log.debug("answerCallbackQuery failed", { error: String(err) });
-			});
-			return;
-		}
+		if (refusedTap(q, "program approval")) return;
 		const approval = deps.programApproval?.();
 		if (!approval) {
-			void withTimeout(
-				bot.api.answerCallbackQuery(q.id, { text: "program approvals are not configured" }),
-				"answerCallbackQuery",
-			).catch((err: unknown) => {
-				log.debug("answerCallbackQuery failed", { error: String(err) });
-			});
+			answerTap(q.id, "program approvals are not configured");
 			return;
 		}
 		void approval.handleTap({

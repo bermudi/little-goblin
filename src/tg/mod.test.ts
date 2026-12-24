@@ -1215,7 +1215,7 @@ describe("operator-only command gate", () => {
 			}),
 			30,
 		);
-		await Promise.resolve();
+		await waitUntil(() => h.apiCalls.length === 2, "the marker and the reply are sent", 2_000);
 		expect(h.store.currentDm(1)?.id).toBe("dm:1:1");
 		const replies = h.apiCalls.filter((c) => c.method === "sendMessage").map((c) => c.text);
 		expect(replies.at(-1)).toContain("memory:");
@@ -1305,7 +1305,7 @@ describe("operator-only command gate", () => {
 		handleMessage(h.env, guestMsg("/stop", 61), 61);
 		handleMessage(h.env, guestMsg("/new", 62), 62);
 		handleMessage(h.env, guestMsg("/back", 63), 63);
-		await Promise.resolve();
+		await waitUntil(() => h.apiCalls.length === 5, "all five sends go out", 2_000);
 		expect(h.apiCalls.map((c) => c.text)).toEqual([
 			"— new conversation —",
 			expect.stringContaining("goblin online"),

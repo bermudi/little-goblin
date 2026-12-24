@@ -1,5 +1,3 @@
-// Test support only — only *.test.ts files import this.
-//
 // A scriptable ClaudeQuery: the engine's injectable query seam driven by
 // declarative steps that translate into the pinned event sequences the
 // real CLI emits (translate.ts shapes — no vendor import, boundary-safe).

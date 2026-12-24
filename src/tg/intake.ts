@@ -21,11 +21,12 @@ import { log } from "../log.ts";
 import type { TurnSink } from "../turn/sink.ts";
 import type { CoalescingBuffer } from "./buffer.ts";
 import { COMMAND_RE, handleCommand, parseCommand } from "./commands.ts";
+import type { OwnedCommand } from "./commands.ts";
 import { TelegramTimeoutError, withTimeout } from "./deadline.ts";
 import type { BotDeps } from "./deps.ts";
 import { claimRefusalOnce, ensurePersonaClass, guestRefusalText } from './guest.ts';
 import type { GuestStore } from './guest.ts';
-import { sendRollMarker } from "./notify.ts";
+import { afterRollMarker, sendRollMarker } from "./notify.ts";
 import { handleSkillCommand, skillCommandDeps } from "./skill-command.ts";
 import { handleLearnCommand } from "./learn-command.ts";
 import { handleCuratorCommand } from "./curator-command.ts";
@@ -192,14 +193,44 @@ export function rollDepsOf(deps: BotDeps): RollDeps {
 	};
 }
 
+function runOwnedCommand(
+	deps: BotDeps,
+	api: Api,
+	command: OwnedCommand,
+	target: Conversation,
+	text: string,
+): Promise<unknown> {
+	if (command === "/curator") {
+		if (deps.skillSources === undefined) {
+			return Promise.reject(new Error("curator unavailable — provenance store not wired"));
+		}
+		return handleCuratorCommand(
+			{
+				api,
+				configRef: deps.configRef,
+				skillSources: deps.skillSources,
+				chatId: target.chatId,
+				threadId: target.threadId,
+			},
+			text,
+		);
+	}
+	const skillDeps = skillCommandDeps(deps, api);
+	return command === "/skill"
+		? handleSkillCommand(skillDeps, target, text)
+		: handleLearnCommand(skillDeps, target, text);
+}
+
 function replyNavigation(env: IntakeEnv, msg: Message, text: string): void {
 	const addr = conversationAddress(msg);
-	void withTimeout(
-		env.api.sendMessage(msg.chat.id, text, {
-			disable_notification: true,
-			...(addr.kind === "topic" ? { message_thread_id: addr.threadId } : {}),
-		}),
-		"sendMessage (navigation reply)",
+	void afterRollMarker(env.api, msg.chat.id, () =>
+		withTimeout(
+			env.api.sendMessage(msg.chat.id, text, {
+				disable_notification: true,
+				...(addr.kind === "topic" ? { message_thread_id: addr.threadId } : {}),
+			}),
+			"sendMessage (navigation reply)",
+		),
 	)
 		.then((sent) => {
 			const messageId = z
@@ -430,76 +461,19 @@ export function handleMessage(env: IntakeEnv, msg: Message, updateId: number): v
 					() => deps.store.rollDm(addr.chatId, paths.workspace()),
 				);
 			}
-			if (command.command === "/skill" || command.command === "/learn") {
-				// Submitting doors (ruling 2026-10-21; /learn 2026-11-16) —
-				// async work off the sync intake path; each owns its replies.
-				const skillDeps = skillCommandDeps(deps, env.api);
-				const run =
-					command.command === "/skill"
-						? handleSkillCommand(skillDeps, target, text)
-						: handleLearnCommand(skillDeps, target, text);
-				void run.catch((err: unknown) => {
-					log.error(`${command.command} failed`, err, { conversation: target?.id ?? lane });
-					withTimeout(
-						env.api.sendMessage(
-							target?.chatId ?? msg.chat.id,
-							`command failed: ${err instanceof Error ? err.message : String(err)}`,
-							target == null || target.threadId === null
-								? {}
-								: { message_thread_id: target.threadId },
-						),
-						`sendMessage (${command.command} failure)`,
-					).catch((e: unknown) => {
-						log.warn(`${command.command} failure reply failed`, e);
-					});
-				});
-				handled = true;
-			} else if (command.command === "/curator") {
-				// The curator door — replies only, never submits a turn.
-				// Absent skillSources (slim test deps) answers unavailable.
-				const run =
-					deps.skillSources === undefined
-						? Promise.reject(new Error("curator unavailable — provenance store not wired"))
-						: handleCuratorCommand(
-								{
-									api: env.api,
-									configRef: deps.configRef,
-									skillSources: deps.skillSources,
-									chatId: target?.chatId ?? msg.chat.id,
-									threadId: target?.threadId ?? null,
-								},
-								text,
-							);
-				void run.catch((err: unknown) => {
-					log.error("/curator failed", err, { conversation: target?.id ?? lane });
-					withTimeout(
-						env.api.sendMessage(
-							target?.chatId ?? msg.chat.id,
-							`command failed: ${err instanceof Error ? err.message : String(err)}`,
-							target == null || target.threadId === null
-								? {}
-								: { message_thread_id: target.threadId },
-							),
-							"sendMessage (/curator failure)",
-						).catch((e: unknown) => {
-						log.warn("/curator failure reply failed", e);
-						});
-				});
-				handled = true;
-			} else {
-				handled = handleCommand(
-					{
-						api: env.api,
-						configRef: deps.configRef,
-						store: deps.store,
-						runtime: deps.runtime,
-						botUsername: env.botUsername,
-						...(deps.memory ? { memory: deps.memory } : {}),
-					},
-					target,
-					text,
-				);
-			}
+			handled = handleCommand(
+				{
+					api: env.api,
+					configRef: deps.configRef,
+					store: deps.store,
+					runtime: deps.runtime,
+					botUsername: env.botUsername,
+					runOwned: (name, conv, input) => runOwnedCommand(deps, env.api, name, conv, input),
+					...(deps.memory ? { memory: deps.memory } : {}),
+				},
+				target,
+				text,
+			);
 		} catch (err) {
 			log.error("command failed", err, { conversation: target?.id ?? lane });
 			withTimeout(

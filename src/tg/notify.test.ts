@@ -3,11 +3,17 @@ import type { Api } from "grammy";
 import { formatAddress } from "../conversation-address.ts";
 import type { ConversationAddress } from "../conversation-address.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { tmpDir } from "../testkit.ts";
+import { deferred, tmpDir, waitUntil } from "../testkit.ts";
 import { join } from "node:path";
 import { setLogFile, setLogWriter } from "../log.ts";
 import { proposalFingerprint } from "../skill-fingerprint.ts";
 import { TelegramTimeoutError } from "./deadline.ts";
+import { parseConfig } from "../config.ts";
+import type { Conversation } from "../conversation-read.ts";
+import type { ConversationStore } from "../conversation.ts";
+import { handleCommand } from "./commands.ts";
+import type { CommandDeps } from "./commands.ts";
+import { makeWakeDelivery } from "./wake.ts";
 import {
 	parseConversationAddress,
 	sendMemoryBlockedNotice,
@@ -20,6 +26,34 @@ import {
 // address goblin stores — the outage notice depends on the round trip.
 // Colocated here because the invariant spans both modules (review
 // finding: held by convention only, untested).
+const ROLL_CONFIG = {
+	providers: { zai: { kind: "openai-compatible", baseUrl: "https://api.example.com", auth: "zai" } },
+	model: "zai/m",
+	operators: [42],
+};
+
+const ROLLED: Conversation = {
+	id: "dm:42:2",
+	chatId: 42,
+	threadId: null,
+	title: null,
+	titleImplicit: false,
+	model: null,
+	thinking: null,
+	voice: false,
+	memoryExcluded: false,
+	memoryExcludedByProject: false,
+	projectId: null,
+	parentId: null,
+	agentType: null,
+	programRunId: null,
+	persona: "personal",
+	archivedAt: null,
+	pinnedAt: null,
+	epoch: 0,
+	createdAt: "",
+};
+
 describe("conversation address round trip", () => {
 	const addresses: ConversationAddress[] = [
 		{ kind: "dm", chatId: 1 },
@@ -325,5 +359,56 @@ describe("app conversation notices", () => {
 		await sendMemoryBlockedNotice(api, "app/chat-01", "err", 1);
 		await sendSkillProposedNotice(api, "app/chat-01", ["x"]);
 		expect(calls).toBe(0);
+	});
+});
+
+describe("roll marker order (#135)", () => {
+	function heldMarkerApi() {
+		const release = deferred<void>();
+		const landed: string[] = [];
+		const api = {
+			sendChatAction: async () => true,
+			sendMessage: async (_chat: number, text: string) => {
+				if (text === "— new conversation —") await release.promise;
+				landed.push(text);
+				return { message_id: landed.length };
+			},
+		} as unknown as Api;
+		return { api, landed, release };
+	}
+
+	test("a fired turn's answer waits for the marker that was sent before it", async () => {
+		const { api, landed, release } = heldMarkerApi();
+		const delivery = makeWakeDelivery({
+			api,
+			store: { lastReplyAnchor: () => null } as unknown as ConversationStore,
+			configRef: { current: parseConfig(ROLL_CONFIG), ttsDown: false },
+			synthesize: async () => [],
+		});
+		void delivery.markRoll?.(42, "dm:42:2");
+		const sink = delivery.delivery?.({ ...ROLLED, voice: false });
+		sink?.onTextDelta("the answer");
+		const done = Promise.resolve(sink?.onDone({ kind: "completed" }));
+		await Bun.sleep(20);
+		expect(landed).toEqual([]);
+		release.resolve();
+		await done;
+		expect(landed).toEqual(["— new conversation —", "the answer"]);
+	});
+
+	test("a command reply waits for the marker that was sent before it", async () => {
+		const { api, landed, release } = heldMarkerApi();
+		const marker = sendRollMarker(api, 42, "dm:42:2");
+		handleCommand(
+			{ api, botUsername: "goblin" } as unknown as CommandDeps,
+			ROLLED,
+			"/start",
+		);
+		await Bun.sleep(20);
+		expect(landed).toEqual([]);
+		release.resolve();
+		await marker;
+		await waitUntil(() => landed.length === 2, "the command reply lands", 2_000);
+		expect(landed[0]).toBe("— new conversation —");
 	});
 });

@@ -265,6 +265,40 @@ describe("a summary or title call whose stream ends early", () => {
 	});
 });
 
+const goesSilent = (frames: Frame[]): Response => {
+	let sent = false;
+	return new Response(
+		new ReadableStream<Uint8Array>({
+			async pull(controller) {
+				if (sent) {
+					await Bun.sleep(20);
+					controller.error(new DOMException("The operation timed out.", "TimeoutError"));
+					return;
+				}
+				sent = true;
+				controller.enqueue(new TextEncoder().encode(frames.map((f) => `data: ${JSON.stringify(f)}\n\n`).join("")));
+			},
+		}),
+		{ headers: { "content-type": "text/event-stream" } },
+	);
+};
+
+describe("a model stream that goes silent until the request times out", () => {
+	test("is asked again, like a dropped connection", async () => {
+		let posts = 0;
+		const model = codexAt(async () =>
+			posts++ === 0 ? goesSilent(answer("half an ans", false)) : eventStream(answer("the whole answer", true)),
+		);
+		const r = runRig(model, () => posts);
+		const { done, sink } = await r.run();
+
+		expect(done).toEqual({ kind: "completed" });
+		expect(r.posts()).toBe(2);
+		expect(sink.text).toBe("the whole answer");
+		expect(partsOf(r.store.history(r.conv.id).at(-1), "text")).toEqual(["the whole answer"]);
+	});
+});
+
 describe("an openai-compatible stream that closes before its finish reason", () => {
 	const chunk = (delta: Record<string, unknown>, finish: string | null = null): Frame => ({
 		id: "c",

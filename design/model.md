@@ -381,6 +381,11 @@
     answer was saved as a whole one. The turn and codex's collected
     generate calls now fail it. An openai-compatible stream that closes
     without a finish reason already failed; it is now retried too.
+    **A silent connection is a dropped connection** (2026-12-24). Bun
+    ends a request that sends nothing for about six minutes with a
+    `TimeoutError`, before the first byte or mid-answer. It is transient.
+    A caller's own time limit never reaches the retry: the transport
+    retry checks the caller's signal first.
   - **Before first byte** — `doStream`/`doGenerate` rejects (raw
     `TypeError`, `ECONNREFUSED`). `resolveModel` wraps every model in
     a transport-retry middleware: the SDK ladder's twin (same envelope

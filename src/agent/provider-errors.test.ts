@@ -241,6 +241,10 @@ describe("isContentFilter", () => {
 // by goblin; these are the node/undici error codes and fetch failure
 // surfaces a provider call can die on.
 describe("isTransientTurnFailure", () => {
+	test("a request that timed out on a silent connection", () => {
+		expect(isTransientTurnFailure(new DOMException("The operation timed out.", "TimeoutError"))).toBe(true);
+	});
+
 	test.each([
 		["econnrefused", new Error("connect ECONNREFUSED 127.0.0.1:443")],
 		["econnreset", new Error("request failed", { cause: new Error("read ECONNRESET") })],

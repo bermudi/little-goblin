@@ -293,3 +293,16 @@ describe("holdsZeroEffectError", () => {
 		expect(holdsZeroEffectError(true, fresh, true)).toBe(false);
 	});
 });
+
+describe("a decided landing", () => {
+	test("is not undone when a fold makes room, unless the fold's reason was room", () => {
+		const approval = new TurnState(deps);
+		approval.noteActionRequested();
+		approval.retractContextLanding();
+		expect(approval.decidedCut()).toBe("approval");
+		const full = new TurnState(deps);
+		full.noteContextLanding(900, 1000, false);
+		full.retractContextLanding();
+		expect(full.decidedCut()).toBeNull();
+	});
+});

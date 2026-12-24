@@ -28,6 +28,20 @@ describe("Markdown", () => {
 		expect(html).not.toContain("9");
 	});
 
+	test("an attachment on a quoted line still shows, and reads as its label in quoted code", () => {
+		const token = "\uE0000\uE001";
+		const html = renderToStaticMarkup(
+			<Markdown
+				text={`> see ${token}\n>\n> \`${token}\``}
+				chips={[<span data-chip="0">Budget</span>]}
+				chipLabels={["[Budget]"]}
+			/>,
+		);
+		expect(html).toContain(`see <span data-chip="0">Budget</span>`);
+		expect(html).toContain("<code>[Budget]</code>");
+		expect(html).not.toContain("\uE000");
+	});
+
 	test("headings, hr, and blockquotes render as their own blocks", () => {
 		const html = renderToStaticMarkup(
 			<Markdown text={"# Title\n\n> a quote\n> still quoted\n\n---\n\ntail"} />,

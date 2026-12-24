@@ -871,6 +871,8 @@ export function Markdown({
 						streaming={streaming}
 						clipFences={clipFences}
 						onFileLink={onFileLink}
+						chips={chips}
+						chipLabels={chipLabels}
 					/>
 				</blockquote>,
 			);

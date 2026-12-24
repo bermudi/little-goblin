@@ -26,6 +26,7 @@ import { ArchiveView } from "./ArchiveView.tsx";
 import { androidPushBridge, startAndroidPushSync } from "./androidPush.ts";
 import { syncWebPush } from "./webPush.ts";
 import { ActivityView } from "./ActivityView.tsx";
+import { startAndroidBack } from "./androidBack.ts";
 import { AttentionView } from "./AttentionView.tsx";
 import { BotConversionDialog } from "./BotConversionDialog.tsx";
 import { BotPage, LittleGoblinSettings } from "./BotPage.tsx";
@@ -607,7 +608,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		};
 		setNavigationError(null);
 	};
-	const navigate = async (next: Route, opts?: { skipDirtyGuard?: boolean }) => {
+	const navigate = async (next: Route, opts?: { skipDirtyGuard?: boolean; replace?: boolean }) => {
 		if (sameRoute(routeRef.current, next)) return;
 		if (opts?.skipDirtyGuard !== true && !(await leaveDirty(next))) return;
 		if (sameRoute(routeRef.current, next)) return;
@@ -617,7 +618,10 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		navigationSeq.current += 1;
 		routeRef.current = next;
 		setRoute(next);
-		if (path !== mountedPath) pushRoute(path);
+		if (path === mountedPath) return;
+		if (opts?.replace !== true) return pushRoute(path);
+		const { index, segment } = historyRoute.current;
+		window.history.replaceState({ goblinIndex: index, goblinSegment: segment }, "", path);
 	};
 
 	useEffect(() => {
@@ -788,6 +792,14 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		window.addEventListener("popstate", onPop);
 		return () => window.removeEventListener("popstate", onPop);
 	}, [route, askLeave, confirm, navigation, navigation?.currentEntry.key]);
+
+	useEffect(() =>
+		startAndroidBack(() => {
+			const chats: Route = { kind: "home", composing: false };
+			if (sameRoute(routeRef.current, chats)) return false;
+			void navigate(chats, { replace: true });
+			return true;
+		}));
 
 	useEffect(() => {
 		const onUnload = (event: BeforeUnloadEvent) => {

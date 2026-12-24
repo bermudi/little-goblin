@@ -12,7 +12,9 @@ import android.provider.OpenableColumns;
 import android.text.TextUtils;
 import android.util.Log;
 import android.util.Base64;
+import android.webkit.WebView;
 import android.widget.Toast;
+import androidx.activity.OnBackPressedCallback;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.CapConfig;
 import com.getcapacitor.JSArray;
@@ -49,6 +51,7 @@ public class MainActivity extends BridgeActivity {
             );
             finish();
         } else {
+            getOnBackPressedDispatcher().addCallback(this, backCallback());
             sharePlugin = (GoblinSharePlugin) bridge.getPlugin("GoblinShare").getInstance();
             if (isShareIntent(getIntent())) {
                 if (isNewShare(getIntent(), savedInstanceState)) {
@@ -59,6 +62,31 @@ public class MainActivity extends BridgeActivity {
             }
         }
         launching = false;
+    }
+
+    private OnBackPressedCallback backCallback() {
+        return new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                OnBackPressedCallback self = this;
+                WebView web = bridge.getWebView();
+                boolean canGoBack = web.canGoBack();
+                web.evaluateJavascript(
+                    BackPress.ask(canGoBack),
+                    answer -> {
+                        BackPress.Step step = BackPress.next(answer, canGoBack);
+                        Log.i(TAG, "Back: " + step);
+                        if (step == BackPress.Step.HISTORY) {
+                            web.goBack();
+                        } else if (step == BackPress.Step.LEAVE) {
+                            self.setEnabled(false);
+                            getOnBackPressedDispatcher().onBackPressed();
+                            self.setEnabled(true);
+                        }
+                    }
+                );
+            }
+        };
     }
 
     @Override

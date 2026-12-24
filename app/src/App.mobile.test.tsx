@@ -138,6 +138,7 @@ describe("mobile: chats screen and navigation", () => {
 		installGlobal("sessionStorage", win.sessionStorage);
 		installGlobal("Event", win.Event);
 		installGlobal("MouseEvent", win.MouseEvent);
+		installGlobal("KeyboardEvent", win.KeyboardEvent);
 		installGlobal("PointerEvent", win.PointerEvent);
 		installGlobal("CustomEvent", win.CustomEvent);
 		installGlobal("getComputedStyle", win.getComputedStyle);
@@ -633,6 +634,64 @@ describe("mobile: chats screen and navigation", () => {
 		await mount();
 		await openYou(page);
 		expect(win.location.pathname).toBe(`/app/${page.toLowerCase()}`);
+	});
+
+	const androidBack = async (canGoBack: boolean) => {
+		let handled: boolean | undefined;
+		await act(async () => {
+			handled = window.goblinBack?.(canGoBack);
+		});
+		await settle();
+		return handled;
+	};
+
+	test.each(["rolling", "programs", "c/fixture", "n/example"])(
+		"phone: Android back on a freshly opened %s goes to chats, then leaves",
+		async (path) => {
+			win.history.replaceState(null, "", `/app/${path}`);
+			root = createRoot(container);
+			await act(async () => root?.render(<App />));
+			await waitFor(() => container.querySelector(".mobile-back") !== null, "page");
+
+			expect(await androidBack(false)).toBe(true);
+			await waitFor(() => container.querySelector(".chatlist-screen") !== null, "chats screen");
+			expect(win.location.pathname).toBe("/app/");
+			expect(await androidBack(false)).toBe(false);
+		},
+	);
+
+	test("phone: Android back leaves an earlier page to history", async () => {
+		await mount();
+		await click(container.querySelector('.chatlist-screen .conv-main[href="/app/c/fixture"]'));
+
+		expect(await androidBack(true)).toBe(false);
+		expect(win.location.pathname).toBe("/app/c/fixture");
+	});
+
+	test("phone: Android back closes an open sheet before it moves", async () => {
+		await mount();
+		await click(container.querySelector('.chatlist-screen .conv-main[href="/app/c/fixture"]'));
+		await click(container.querySelector("main > header .goblin-panel-toggle"));
+		expect(container.querySelector('[role="dialog"]')).toBeTruthy();
+
+		expect(await androidBack(true)).toBe(true);
+
+		await waitFor(() => container.querySelector('[role="dialog"]') === null, "sheet closed");
+		expect(win.location.pathname).toBe("/app/c/fixture");
+		expect(await androidBack(true)).toBe(false);
+	});
+
+	test("phone: Android back closes an open menu", async () => {
+		await mount();
+		await click(container.querySelector('.chatlist-screen [aria-label="You"]'));
+		const open = () => [...container.querySelectorAll('[role="menu"]')]
+			.some((menu) => menu.closest("[hidden]") === null);
+		expect(open()).toBe(true);
+
+		expect(await androidBack(false)).toBe(true);
+
+		await waitFor(() => !open(), "menu closed");
+		expect(await androidBack(false)).toBe(false);
 	});
 
 	test("phone: the context window returns to its conversation", async () => {

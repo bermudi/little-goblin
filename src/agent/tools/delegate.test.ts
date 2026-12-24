@@ -294,6 +294,49 @@ describe("delegate tool", () => {
 		expect(h.store.get(1)!.status).toBe("failed");
 	});
 
+	test("a failed start that shows the screen marks the chat before a later action", async () => {
+		const h = harness({ code: "spawn_failed", message: "binary not found" });
+		const convStore = openStore(tmpDb("goblin-delegate-failed-"));
+		try {
+			const conversation = convStore.resolve({ kind: "dm", chatId: 83 }, "/w");
+			const sources = openSources(convStore.db);
+			let writes = 0;
+			const tools = fenceTools({
+				tools: {
+					delegate: h.tool,
+					write_file: defineTool({
+						description: "write",
+						input: z.object({}),
+						execute: () => {
+							writes++;
+							return { ok: true };
+						},
+					}),
+				},
+				convId: conversation.id,
+				epoch: conversation.epoch,
+				journal: undefined,
+				checkAuthority: () => {},
+				sources,
+			});
+			const call = async (name: string, input: unknown) => {
+				const tool = tools[name];
+				if (tool === undefined || !("execute" in tool)) throw new Error(`${name} is not executable`);
+				return tool.execute(input, { toolCallId: name } as never);
+			};
+			const failed = await call("delegate", { action: "start", harness: "codex", task: "do it", name: "x" });
+			expect(JSON.stringify(failed)).toContain("agent screen");
+			expect(sources.isMarked(conversation.id)).toBe(true);
+			expect(await call("write_file", {})).toMatchObject({
+				error: expect.stringContaining("needs the operator's approval"),
+			});
+			expect(writes).toBe(0);
+		} finally {
+			await h.lifecycle.stopTicker();
+			convStore.close();
+		}
+	});
+
 	test("a startup-blocked launch parks needs_input — the row keeps its workspace and owes the task", async () => {
 		const h = harness({
 			code: "agent_not_ready",

@@ -38,7 +38,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(GoblinSharePlugin.class);
         super.onCreate(savedInstanceState);
         if (launchUrl == null) {
-            if (savedInstanceState == null && isShareIntent(getIntent())) {
+            if (isNewShare(getIntent(), savedInstanceState)) {
                 Toast.makeText(this, "Set the server address, then share again", Toast.LENGTH_LONG).show();
                 Log.i(TAG, "Share dropped: no server address saved");
             }
@@ -51,7 +51,7 @@ public class MainActivity extends BridgeActivity {
         } else {
             sharePlugin = (GoblinSharePlugin) bridge.getPlugin("GoblinShare").getInstance();
             if (isShareIntent(getIntent())) {
-                if (savedInstanceState == null) {
+                if (isNewShare(getIntent(), savedInstanceState)) {
                     handleShare(getIntent(), false);
                 }
             } else if (!launchFromLink) {
@@ -243,8 +243,11 @@ public class MainActivity extends BridgeActivity {
     }
 
     private static boolean isShareIntent(Intent intent) {
-        return intent != null &&
-            (Intent.ACTION_SEND.equals(intent.getAction()) || Intent.ACTION_SEND_MULTIPLE.equals(intent.getAction()));
+        return intent != null && ShareIntent.isShare(intent.getAction());
+    }
+
+    private static boolean isNewShare(Intent intent, Bundle savedInstanceState) {
+        return intent != null && ShareIntent.isNew(intent.getAction(), intent.getFlags(), savedInstanceState != null);
     }
 
     private static final class SharedFile {

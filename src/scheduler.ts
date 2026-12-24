@@ -691,7 +691,9 @@ function scheduleRetrySink(
 				try {
 					return base.onDone(done);
 				} finally {
-					if (!considerRetry(deps, ladder, program, scheduledFor, delays, attempt, done, output, runId)) {
+					if (done.kind === "fenced" && done.withdrawn) {
+						deps.programs.runs.withdraw(runId, wallClock(deps));
+					} else if (!considerRetry(deps, ladder, program, scheduledFor, delays, attempt, done, output, runId)) {
 						const status = done.kind === "error" ? "turn_failed"
 							: done.kind === "fenced" || done.forced ? "interrupted" : "turn_completed";
 						const inChat = ranInChat(deps, program, runId);

@@ -2035,7 +2035,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 
 	for (const [name, added] of [
 		["a quote", { quote: { text: "quoted words", speaker: null, n: 1 } }],
-		["a shared item", { shared: { text: "shared words", subject: null, files: [], n: 1 } }],
+		["a shared item", { shared: { text: "shared words", subject: null, files: [] as File[], n: 1 } }],
 	] as const) {
 		test(`a cancelled message is not restored over ${name} added since`, async () => {
 			root = createRoot(container);

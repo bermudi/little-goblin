@@ -441,7 +441,7 @@ test("each Show more under a bot adds another five side chats", async () => {
 	setup();
 	function Fixture() {
 		const data = input([main, ...sides]);
-		const home = useHomeList({ ...data, bots: [{ id: "garden", name: "Garden", mainConversationId: "app/main", previousMainConversationIds: [], sideConversationIds: sides.map((side) => side.id) }] as unknown as HomeInput["bots"] }, "garden");
+		const home = useHomeList({ ...data, bots: [{ id: "garden", name: "Garden", mainConversationId: "app/main", previousMainConversationIds: [], sideConversationIds: sides.map((side) => side.id) }] as unknown as NonNullable<HomeInput["bots"]> }, "garden");
 		return botList({ home, expandedBotId: "garden" });
 	}
 	await act(async () => root?.render(<Fixture />));

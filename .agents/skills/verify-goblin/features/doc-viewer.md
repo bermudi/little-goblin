@@ -59,7 +59,7 @@ Use a named headless `agent-browser` session. Start a recording before the
 first click.
 
 1. Click **Copy sample**, then **Copy** in the dialog.
-2. Check that the label changes to **Copied** and the clipboard equals
+2. Check that the button shows ✓, labelled **Copied**, and the clipboard equals
    `workspace/index.md`, including markdown syntax and links.
 3. Follow **Plain** immediately after copying. The new header must say
    **Copy**, not **Copied**. Copy and compare with `workspace/plain.txt`.
@@ -67,12 +67,18 @@ first click.
 5. Follow **HTML**, copy, and compare with the HTML source file.
 6. Visit **PDF** and **Large**. Both offer download and no header copy
    button. Go back after each.
-7. Close the viewer. Expand **Worked**, then the `read_file` tool, and
+7. Close the viewer. Expand **Read 1 file, published 1 artifact**, then the
+   `read_file` tool, and
    click its `index.md` chip. Copy must equal the live workspace file.
 
+The links in the viewer are buttons, not `<a>` elements.
+
 For each clipboard comparison, close the dialog after Copy, clear and
-focus `[aria-label="Message draft"]`, press native `Control+v`, then read
-the draft value and compare it exactly with the fixture. Reopen the
+focus `[aria-label="Message draft"]`, press native `Control+v`, then compare
+the fixture with the saved draft. The composer is not a textarea and its
+`innerText` doubles blank lines, so read
+`localStorage["goblin.composer-draft.v1:app%2Fdoc-copy"]` and join
+`draft.items[].text`. The draft drops a final newline. Reopen the
 artifact and navigate as needed. Clear the draft afterwards; never send
 it. Do not replace `navigator.clipboard` for a successful copy test; a
 stub cannot prove that the actual clipboard was written.

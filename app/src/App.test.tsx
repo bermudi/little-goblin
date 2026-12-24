@@ -1393,6 +1393,56 @@ describe("browser back/forward and the unsaved settings editor", () => {
 		expect(container.querySelector('[role="dialog"]')).toBeNull();
 	});
 
+	test("Review on a parked draft in the thread-sources sheet opens that draft", async () => {
+		seedConversation();
+		await mount();
+		await selectFixture();
+		const base = globalThis.fetch;
+		const posted: string[] = [];
+		globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+			if ((init?.method ?? "GET") !== "GET") posted.push(url);
+			if (url.startsWith("/api/app/skills/from"))
+				return Promise.resolve(
+					jsonResponse({
+						items: [
+							{
+								skill: "triage",
+								state: "proposed",
+								pending: true,
+								fingerprint: "shown-draft",
+								kind: "reviewer",
+								firstAt: "2026-10-10T00:00:00Z",
+								lastAt: "2026-10-10T00:00:00Z",
+							},
+						],
+					}),
+				);
+			if (url === "/api/app/skills")
+				return Promise.resolve(
+					jsonResponse({
+						skills: [],
+						usage: [],
+						proposed: [{ name: "triage", files: [], diff: { kind: "new", files: [], unchanged: [] } }],
+					}),
+				);
+			return base(input, init);
+		}) as typeof fetch;
+		await chatTool("From this thread");
+		await settle();
+		await click(
+			[...container.querySelectorAll('[role="dialog"] a')].find((a) => a.textContent === "Review"),
+		);
+		await waitFor(() => container.querySelector(".skill-proposal") !== null, "the draft card");
+		await settle();
+		expect(win.location.pathname).toBe("/app/skills");
+		expect(container.querySelector('[role="dialog"]')).toBeNull();
+		expect(
+			(win.document.activeElement as unknown) === (container.querySelector(".skill-proposal") as unknown),
+		).toBe(true);
+		expect(posted.filter((url) => url.includes("skills"))).toEqual([]);
+	});
+
 	test("Escape on the thread-sources sheet puts focus back on Chat tools", async () => {
 		seedConversation();
 		await mount();

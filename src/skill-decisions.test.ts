@@ -552,6 +552,27 @@ describe("decideSkillProposal leaves operator state and working skills alone", (
 		expect(decideSkillProposal(benign, "smoke-test", "install")).toMatchObject({ ok: true });
 	});
 
+	test("the hidden character check does not follow a link out of the draft or in a loop", () => {
+		const outward = fixture();
+		const notes = join(outward.workspaceDir, "notes");
+		mkdirSync(notes);
+		writeFileSync(join(notes, "page.md"), "text\u202Ewith a direction override");
+		symlinkSync(notes, join(outward.proposedDir, "smoke-test", "references"), "dir");
+		expect(decideSkillProposal(outward, "smoke-test", "install")).toMatchObject({ ok: true });
+
+		const looped = fixture();
+		symlinkSync(".", join(looped.proposedDir, "smoke-test", "self"));
+		expect(decideSkillProposal(looped, "smoke-test", "install")).toMatchObject({ ok: true });
+
+		const nested = fixture();
+		mkdirSync(join(nested.proposedDir, "smoke-test", "deep"));
+		writeFileSync(join(nested.proposedDir, "smoke-test", "deep", "page.md"), "text\u202Ehere");
+		expect(decideSkillProposal(nested, "smoke-test", "install")).toMatchObject({
+			ok: false,
+			reason: expect.stringContaining("deep/page.md"),
+		});
+	});
+
 	test("a decision stands when the chat cannot be told about it", () => {
 		const dirs = fixture();
 		const store = {

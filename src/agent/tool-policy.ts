@@ -26,6 +26,7 @@ export interface ToolPolicy {
 	command: boolean;
 	approvable?: boolean;
 	alwaysApprove?: boolean;
+	ownChatDelivery?: boolean;
 	// Mounted for the sandboxed guest persona (the sandbox ruling: search only).
 	guestSandbox: boolean;
 	// Mounted on guest-channel turns for a non-sandbox persona.
@@ -191,7 +192,10 @@ export const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
 			waiting: untrustedRead,
 		}),
 	}),
-	send_file: P({ guestChannel: false, approvable: false, rule: fixedRule(action) }),
+	send_file: P({
+		guestChannel: false, approvable: false, ownChatDelivery: true,
+		rule: fixedRule(action),
+	}),
 	artifact: P({ scriptable: true, rule: fixedRule(action) }),
 	memory_search: P({
 		replay: "safe", scriptable: true, guestChannel: false, command: true,

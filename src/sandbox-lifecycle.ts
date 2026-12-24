@@ -73,7 +73,7 @@ export function makeContainerLifecycle(deps: ContainerLifecycleDeps): ContainerL
 				container: name,
 				reason: why,
 			});
-			throw new SandboxError(`sandbox ${name} ${why} — the container was removed`, {
+			throw new SandboxError(`sandbox ${name} ${why} — the container was removed; the next call recreates it with the network off`, {
 				...(cause === undefined ? {} : { cause }),
 			});
 		};

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeTools } from "./mod.ts";
@@ -136,5 +136,21 @@ test("a name typed composed finds a file saved decomposed", async () => {
 	});
 	await tool.execute!({ path: "caf\u00e9.txt" }, { toolCallId: "t1" });
 	expect(sent).toEqual(["cafe\u0301.txt"]);
+	rmSync(dir, { recursive: true, force: true });
+});
+
+test("a link swapped after the check does not change which file is delivered", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "goblin-send-"));
+	writeFileSync(join(dir, "asked.txt"), "asked for");
+	writeFileSync(join(dir, "other.txt"), "never asked for");
+	symlinkSync(join(dir, "asked.txt"), join(dir, "latest.txt"));
+	const got: { name: string; bytes: string }[] = [];
+	const tool = sendFileTool(dir, async (file) => {
+		unlinkSync(join(dir, "latest.txt"));
+		symlinkSync(join(dir, "other.txt"), join(dir, "latest.txt"));
+		got.push({ name: file.filename, bytes: readFileSync(file.path, "utf8") });
+	});
+	await tool.execute!({ path: "latest.txt" }, { toolCallId: "t1" });
+	expect(got).toEqual([{ name: "latest.txt", bytes: "asked for" }]);
 	rmSync(dir, { recursive: true, force: true });
 });

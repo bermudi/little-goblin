@@ -136,6 +136,14 @@ Bookkeeping controlled by code (a journal row, read cache, private approval
 record or the plain-text reply to the operator in the same chat) is not a
 task action. This is not an exemption for model-chosen destinations, active
 content, cross-chat delivery, or background retention of untrusted material.
+A [`send_file`](../../src/agent/tools/send.ts) into the chat the call was
+made in is such a private reply when that chat is the operator's own: an app
+chat, or a Telegram private chat or topic of a listed operator, with a
+personal persona and not an agent child (ruling 2026-12-24). It runs in a
+marked chat with no card. Code reads the stored chat and the operator list
+at dispatch. A group, another person's chat, a guest chat, a child and a
+script keep the refusal. The path is resolved once, so a link changed after
+the check does not change which file is delivered.
 Network reads can send data too: a lookup is only a read where the adapter
 can constrain the destination and outbound data. A string in a URL, query
 or form is not made safe by a GET or a “read-only” credential. If the
@@ -166,7 +174,7 @@ also be an action, as called out below. Each link names the current owner.
 | [`post`](../../src/agent/tools/post.ts) | No outside read. | Writes a durable Activity item outside the current reply, even without a notification. |
 | [`delegate`](../../src/agent/tools/delegate.ts) | `read` and a failed `start` return screen/report material; later [notices](../../src/delegation-notices.ts) carry outside text. Separate code-owned list fields from names or reports with unknown sources. | `start`, `send`, `answer` and `stop` act on another process. A prompt said to come from the operator is not proof of approval. |
 | [`mail`](../../src/agent/tools/mail.ts) | Tool stages sends only. Bash reads through `goblin-mail` count as untrusted, as do mail wakes ([scheduler](../../src/scheduler.ts)). | A private local draft is an approval record only. Creating a remote draft, sending mail, changing labels and other mailbox writes are actions, regardless of how called. |
-| [`send_file`](../../src/agent/tools/send.ts) | Does not put the file bytes in model context; any inspected bytes or names retain their source. | Delivers a file and optional caption. Destination and exact file snapshot matter. |
+| [`send_file`](../../src/agent/tools/send.ts) | Does not put the file bytes in model context; any inspected bytes or names retain their source. | Delivers a file and optional caption. Destination and exact file snapshot matter. Delivery into the operator's own chat passes a marked chat (ruling 2026-12-24). |
 | [`artifact`](../../src/agent/tools/artifact.ts) | The service copies workspace or sandbox bytes; the model receives metadata, not those bytes. | Publishes an immutable attachment for the app to open. This is not a plain reply; publication and later viewing of active content are distinct from reading it into the model. |
 | [`memory_search`](../../src/agent/tools/memory.ts) | Recalled evidence may derive from untrusted inputs; no trust reset at the memory service. | A read only within an explicitly approved private processing boundary; sending the query elsewhere is an action. |
 | [`memory_reflect`](../../src/agent/tools/memory-reflect.ts) | A synthesis and its evidence inherit their inputs' sources. | The service receives the query and current context and may invoke another model. Gate egress beyond the approved processing boundary. |

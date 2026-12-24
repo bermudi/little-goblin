@@ -5,6 +5,8 @@ import { z } from "zod";
 import { openActionRequests } from "./action-requests.ts";
 import { editFileTool } from "./agent/tools/edit.ts";
 import { writeFileTool } from "./agent/tools/write.ts";
+import { sendFileTool } from "./agent/tools/send.ts";
+import { appMediaSink, composeTurnSinks } from "./app-media.ts";
 import { artifactTool } from "./agent/tools/artifact.ts";
 import { noteTool } from "./agent/tools/note.ts";
 import { postTool } from "./agent/tools/post.ts";
@@ -22,7 +24,7 @@ import { openNotes } from "./notes.ts";
 import { makePosts } from "./posts.ts";
 import { makeWatches } from "./watches.ts";
 import { makeReminders } from "./reminders.ts";
-import { appAddress } from "./conversation-address.ts";
+import { appAddress, type ConversationAddress } from "./conversation-address.ts";
 import { openStore } from "./conversation.ts";
 import { paths } from "./home-layout.ts";
 import { Runtime, userMessage } from "./runtime.ts";
@@ -1177,5 +1179,106 @@ describe("runtime action requests", () => {
 			await r.runtime.shutdown();
 			r.store.close();
 		}
+	});
+});
+
+describe("send_file from a marked chat", () => {
+	const OPERATOR = 712;
+	const GROUP = -100712;
+
+	async function sendFrom(
+		address: ConversationAddress,
+		options: {
+			persona?: "guest";
+			agentType?: string;
+			parent?: boolean;
+			viaScript?: boolean;
+			removedMidTurn?: boolean;
+		} = {},
+	) {
+		useHome("goblin-own-chat-send-");
+		const store = openStore(tmpDb("goblin-own-chat-send-"));
+		const conv = store.resolve(address, paths.workspace());
+		if (options.persona !== undefined) store.setMeta(conv.id, { persona: options.persona });
+		if (options.agentType !== undefined) {
+			store.db.run("UPDATE conversations SET agent_type = ? WHERE id = ?", [options.agentType, conv.id]);
+		}
+		if (options.parent === true) {
+			const parent = store.resolve(appAddress("own-chat-parent"), paths.workspace());
+			store.db.run("UPDATE conversations SET parent_conversation_id = ? WHERE id = ?", [parent.id, conv.id]);
+		}
+		const sources = openSources(store.db);
+		sources.markConversation(conv.id, ["web:example.test"]);
+		const script = sdkScript();
+		const operators = [OPERATOR];
+		const runtime = new Runtime({
+			store,
+			sources,
+			actionRequests: openActionRequests(store.db, () => new Date()),
+			operators: () => operators,
+			engines: script.engines,
+			buildStep: () => script.step(),
+		});
+		const workdir = tmpDir("goblin-own-chat-files-");
+		writeFileSync(join(workdir, "report.txt"), "the report");
+		const delivered: string[] = [];
+		runtime.mount({
+			makeTools: (_conv, _voice, _recording, deliverFile) => {
+				if (options.removedMidTurn === true) operators.length = 0;
+				const tools: Tools = {
+					send_file: sendFileTool(workdir, async (file, callId) => {
+						delivered.push(file.filename);
+						await deliverFile?.(file, callId);
+					}),
+				};
+				return options.viaScript === true ? withScript(tools, { conversation: conv.id, maxCalls: 5 }) : tools;
+			},
+		});
+		script.script(
+			{
+				kind: "reply",
+				parts: [options.viaScript === true
+					? { type: "tool-call", toolName: "script", input: { code: 'return await tools.send_file({ path: "report.txt" })' }, toolCallId: "send" }
+					: { type: "tool-call", toolName: "send_file", input: { path: "report.txt" }, toolCallId: "send" }],
+			},
+			{ kind: "reply", parts: [{ type: "text", text: "done" }] },
+		);
+		const stream = new RecordingSink();
+		const sink = composeTurnSinks(
+			stream,
+			appMediaSink(conv.id, { append: (messages, opts) => store.append(conv.id, messages, opts) }),
+		);
+		runtime.submit(store.get(conv.id)!, userMessage([{ type: "text", text: "send me the report" }]), sink);
+		await stream.done;
+		const files = store.history(conv.id).flatMap((message) =>
+			message.parts.filter((part) => part.type === "data-attachment"),
+		);
+		return { delivered, files, results: JSON.stringify(store.history(conv.id)) };
+	}
+
+	test.each([
+		["an app chat", appAddress("own-chat")],
+		["the operator's Telegram chat", { kind: "dm", chatId: OPERATOR }],
+		["a topic of the operator's Telegram chat", { kind: "topic", chatId: OPERATOR, threadId: 4 }],
+	] as const)("the file reaches %s", async (_name, address) => {
+		const sent = await sendFrom(address);
+		expect(sent.delivered).toEqual(["report.txt"]);
+		expect(sent.files).toHaveLength(1);
+	});
+
+	test.each([
+		["a Telegram group", { kind: "dm", chatId: GROUP }, {}],
+		["a topic of a Telegram group", { kind: "topic", chatId: GROUP, threadId: 4 }, {}],
+		["another person's Telegram chat", { kind: "dm", chatId: 999 }, {}],
+		["a guest chat", { kind: "guest", chatId: OPERATOR, userId: OPERATOR }, {}],
+		["a guest persona", appAddress("own-chat-guest"), { persona: "guest" }],
+		["an agent child", appAddress("own-chat-child"), { agentType: "computer" }],
+		["a child of another chat", appAddress("own-chat-nested"), { parent: true }],
+		["a script", appAddress("own-chat-script"), { viaScript: true }],
+		["the chat of an operator removed during the turn", { kind: "dm", chatId: OPERATOR }, { removedMidTurn: true }],
+	] as const)("nothing is sent from %s", async (_name, address, options) => {
+		const sent = await sendFrom(address, options);
+		expect(sent.delivered).toEqual([]);
+		expect(sent.files).toHaveLength(0);
 	});
 });

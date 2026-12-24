@@ -2211,6 +2211,10 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 					conversationId={chatToolsId}
 					title={page === "rolling" ? "Little Goblin" : currentTitle}
 					onClose={() => setSourcesOpen(false)}
+					onOpenDraft={(name) => {
+						void openAttentionTarget({ kind: "page", page: "skills", skill: name }).catch((err: unknown) =>
+							console.error("open skill draft failed", err));
+					}}
 				/>
 			)}
 			{undoToast.view}

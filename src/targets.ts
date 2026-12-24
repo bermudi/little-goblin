@@ -19,6 +19,16 @@ export function targetOf(conv: Conversation): ConversationTarget {
 	return formatAddress({ kind: "topic", chatId: conv.chatId, threadId: conv.threadId });
 }
 
+export function isOperatorChat(
+	conv: Pick<Conversation, "id" | "persona" | "agentType" | "parentId">,
+	operators: readonly number[],
+): boolean {
+	if (conv.persona !== "personal" || conv.agentType !== null || conv.parentId !== null) return false;
+	const address = parseAddress(conv.id);
+	if (address === null || address.kind === "guest") return false;
+	return address.kind === "app" || operators.includes(address.chatId);
+}
+
 export function telegramAddressOf(target: ConversationTarget): {
 	chatId: number;
 	threadId: number | null;

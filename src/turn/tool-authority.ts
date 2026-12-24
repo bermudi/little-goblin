@@ -65,6 +65,7 @@ export interface ToolAuthorityDeps {
 	onActionRequested?: () => void;
 	publicLookupState?(conv: Conversation): "withheld" | "unavailable";
 	enforceRuleOfTwo?: () => boolean;
+	operatorChat?: () => boolean;
 }
 
 export interface ToolAuthority {
@@ -146,6 +147,7 @@ export function openToolAuthority(deps: ToolAuthorityDeps): ToolAuthority {
 			...(deps.onActionRequested === undefined ? {} : { onActionRequested: deps.onActionRequested }),
 			...(deps.policyOf === undefined ? {} : { policyOf: deps.policyOf }),
 			...(deps.enforceRuleOfTwo === undefined ? {} : { enforceRuleOfTwo: deps.enforceRuleOfTwo }),
+			...(deps.operatorChat === undefined ? {} : { operatorChat: deps.operatorChat }),
 			refusalHint: (tool, input) => {
 				const state: PublicLookupHintState = Object.hasOwn(rawTools, "public_lookup")
 					? "mounted"

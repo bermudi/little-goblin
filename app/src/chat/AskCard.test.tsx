@@ -165,3 +165,36 @@ test("a double tap on a choice sends the answer once", async () => {
 	expect(posts).toHaveLength(1);
 	expect(choice.disabled).toBe(true);
 });
+
+test("an answer that could not be sent leaves the question open, and one that was sent is not sent twice", async () => {
+	oldFetch = globalThis.fetch;
+	const closes: string[] = [];
+	let closeFails = true;
+	globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+		if (init?.method !== "POST") return Response.json({ items: [{ id: "ask:12" }], unavailable: [] });
+		closes.push(String(init.body));
+		return closeFails ? new Response("offline", { status: 503 }) : Response.json({ ok: true, closed: true });
+	}) as unknown as typeof fetch;
+	const actions: string[] = [];
+	let delivered = false;
+	const send = (text: string) => {
+		actions.push(text);
+		return Promise.resolve(delivered);
+	};
+	await mount(<LiveProvider store={liveStore()}><AskCard part={part("open")} onAction={send} busy={false} token={null} /></LiveProvider>);
+	const tap = async () => act(async () => {
+		container.querySelectorAll<HTMLButtonElement>(".ui-choice")[1]!.click();
+		await new Promise<void>((resolve) => setTimeout(resolve, 0));
+	});
+	await tap();
+	expect(actions).toHaveLength(1);
+	expect(closes).toEqual([]);
+	delivered = true;
+	await tap();
+	expect(actions).toHaveLength(2);
+	expect(container.querySelector(".ask-error")).not.toBeNull();
+	closeFails = false;
+	await tap();
+	expect(actions).toHaveLength(2);
+	expect(closes).toHaveLength(2);
+});

@@ -1299,7 +1299,7 @@ function Chat({
   useLayoutEffect(() => {
     submitLatest.current = submit;
   });
-  const onUiAction = useCallback((text: string) => void submitLatest.current({ text }), []);
+  const onUiAction = useCallback((text: string) => submitLatest.current({ text }), []);
   const openNoteLatest = useRef(onOpenNote);
   useLayoutEffect(() => {
     openNoteLatest.current = onOpenNote;

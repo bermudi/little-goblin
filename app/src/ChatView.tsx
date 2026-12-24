@@ -1839,6 +1839,7 @@ function Chat({
                           conversationId={conversationId}
                           messages={hasUiPart(unlanded.reply) ? displayed : undefined}
                           onOpenNote={rowOpenNote}
+                          onAnswer={onUiAction}
                           ended
                         />
                         <div className="msg-meta">

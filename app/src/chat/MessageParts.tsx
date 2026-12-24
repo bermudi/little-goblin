@@ -614,6 +614,7 @@ function MessagePartsView({
   token,
   conversationId,
   onAction,
+  onAnswer = onAction,
   onOpenNote,
   clipFences,
   busy,
@@ -629,6 +630,7 @@ function MessagePartsView({
   // ui block actions (choices, form submits) post through the
   // caller's sendMessage; busy disables them while a turn runs.
   onAction?: ((text: string) => void | Promise<boolean>) | undefined;
+  onAnswer?: ((text: string) => void | Promise<boolean>) | undefined;
   // Note chips and the fenced note card navigate in-app when wired.
   onOpenNote?: ((id: string) => void) | undefined;
   // Operator messages: long pasted fences clip to a preview. Model
@@ -717,6 +719,7 @@ function MessagePartsView({
             token={token ?? null}
             conversationId={conversationId}
             onAction={onAction}
+            onAnswer={onAnswer}
             onOpenNote={onOpenNote}
             clipFences={clipFences}
             busy={busy}
@@ -934,7 +937,7 @@ function MessagePartsView({
       <AskCard
         key={key}
         part={part}
-        onAction={onAction}
+        onAction={onAnswer}
         busy={busy === true}
         token={token ?? null}
       />,

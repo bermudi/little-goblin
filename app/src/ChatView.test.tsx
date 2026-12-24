@@ -1277,6 +1277,59 @@ describe("unlanded turn records (issue #408)", () => {
       );
     });
 
+    test("a question left open by a stopped turn sends the tapped answer before it closes", async () => {
+      const sent: string[] = [];
+      fakeFetch([
+        { id: "u1", role: "user", parts: [{ type: "text", text: "hi" }] },
+        {
+          id: "a1",
+          role: "system",
+          parts: [{ type: "text", text: "[system event: The previous turn was stopped (run r1): stopped]" }],
+          metadata: {
+            unlanded: {
+              kind: "aborted",
+              runId: "r1",
+              reply: [
+                {
+                  type: "tool-ask",
+                  toolCallId: "ask-call",
+                  state: "output-available",
+                  input: { action: "open", question: "When should the nudge fire?", options: ["9:00", "11:00"] },
+                  output: { id: 12 },
+                },
+              ],
+            },
+          },
+        },
+      ]);
+      const history = globalThis.fetch;
+      globalThis.fetch = (async (request: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(request instanceof Request ? request.url : request);
+        if (url.endsWith("/api/app/attention")) return Response.json({ items: [{ id: "ask:12" }], unavailable: [] });
+        if (url.includes("/pending")) return Response.json({ items: [] });
+        if ((init?.method ?? "GET") !== "GET") {
+          sent.push(`${url} ${String(init?.body ?? "")}`);
+          return url.endsWith("/close") ? Response.json({ ok: true, closed: true }) : Response.json({ submitted: true }, { status: 202 });
+        }
+        return history(request, init);
+      }) as typeof fetch;
+      dom.root = createRoot(dom.container);
+      await act(async () => {
+        dom.root?.render(
+          withLive(<ChatView token={null} conversationId="app/unlanded-ask" title={null} seed={null} onSeeded={() => {}} />),
+        );
+      });
+      await act(async () => {});
+      const option = [...dom.container.querySelectorAll<HTMLButtonElement>(".ask-card button")].find((button) => button.textContent === "9:00");
+      expect(option?.disabled).toBe(false);
+      await act(async () => option?.click());
+      for (let i = 0; i < 10; i++) await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 1))));
+      const answer = sent.findIndex((call) => call.includes("[ask] When should the nudge fire? → 9:00"));
+      const close = sent.findIndex((call) => call.includes("/close"));
+      expect(answer).toBeGreaterThanOrEqual(0);
+      expect(close).toBeGreaterThan(answer);
+    });
+
     test("a record without a reply stays a plain system message with the fold", async () => {
       fakeFetch([
         {

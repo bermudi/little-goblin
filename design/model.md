@@ -567,6 +567,14 @@ decisions and their why:
   the operator's conversation). Per-call output usage comes from the
   stream's final `message_delta`; result-frame usage is a cross-check
   that logs a mismatch.
+  **A reply the CLI asks for again replaces the broken one** (2026-12-24).
+  When a stream breaks mid-reply, the CLI repeats the request, usually
+  without streaming. Its only notice to us is a `message_stop` with
+  `abandoned_blocks` (read in the bundled CLI 2.1.311; the SDK types do
+  not declare it, and it was not provoked live). When the new reply
+  writes something, goblin takes back the broken text and reasoning, as
+  for a retried model call. A broken reply that already called a tool
+  stays. A block that arrives whole is put on the app stream too.
   The goblin summary runs first on a fork of the recorded session
   (`resume` + `resumeSessionAt` + `forkSession: true`,
   `persistSession: false`), reusing the turn's frozen system prompt and MCP

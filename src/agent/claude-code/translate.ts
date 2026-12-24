@@ -104,6 +104,7 @@ export interface ClaudeInitEvent {
 export interface ClaudeStreamFrameEvent {
 	type: "stream";
 	event: ClaudeStreamEvent;
+	abandoned?: true;
 }
 
 export interface ClaudeAssistantEvent {

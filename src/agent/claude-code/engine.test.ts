@@ -24,6 +24,7 @@ import { type FakeStep, type FakeUsageInput, fakeClaude } from "../../testkit/fa
 import { TurnState } from "../../turn/state.ts";
 import { isTransientTurnFailure } from "../provider-errors.ts";
 import { openStepRules } from "../../turn/step-rules.ts";
+import { replyFromWire } from "../../turn/unlanded-progress.ts";
 import {
 	type MemberSettlement,
 	openLive,
@@ -109,6 +110,10 @@ function headSink() {
 		},
 		onToolCall(toolName: string, input: unknown) {
 			this.calls.push({ tool: toolName, input });
+		},
+		onRetract(lost: { text: number; reasoning: number }) {
+			this.text = this.text.slice(0, this.text.length - lost.text);
+			this.reasoning = this.reasoning.slice(0, this.reasoning.length - lost.reasoning);
 		},
 	};
 }
@@ -1281,5 +1286,126 @@ describe("driveClaude — what a failed or unusual turn must still say", () => {
 			},
 		);
 		expect(fake.calls).toHaveLength(1);
+	});
+});
+
+describe("driveClaude — a reply the CLI asks for again after its stream broke", () => {
+	const frame = (event: ClaudeStreamEvent): ClaudeEvent => ({ type: "stream", event });
+	const started = frame({ type: "message_start", message: { model: "fake", usage: null } });
+	const block = (index: number, type: "text" | "thinking", delta: string): ClaudeEvent[] => [
+		frame({ type: "content_block_start", index, content_block: { type } }),
+		frame({
+			type: "content_block_delta",
+			index,
+			delta: type === "text" ? { type: "text_delta", text: delta } : { type: "thinking_delta", thinking: delta },
+		}),
+		frame({ type: "content_block_stop", index }),
+	];
+	const abandoned: ClaudeEvent = { type: "stream", event: { type: "message_stop" }, abandoned: true };
+	const whole = (id: string, content: ClaudeContentBlock): ClaudeEvent => ({
+		type: "assistant",
+		uuid: `uuid-${id}`,
+		message: { id, model: "fake", role: "assistant", content: [content], stop_reason: "end_turn", usage: null },
+	});
+	const wireParts = async (chunks: MessageChunk[], type: "text" | "reasoning"): Promise<string[]> =>
+		(await replyFromWire(chunks))?.parts.flatMap((part) => (part.type === type ? [part.text] : [])) ?? [];
+	const stored = (parts: ReadonlyArray<{ type: string }> | undefined): string => JSON.stringify(parts);
+
+	test("sent without streaming: the whole reply replaces the broken one everywhere", async () => {
+		const { outcome, head, members } = await run([
+			{
+				kind: "raw",
+				events: [
+					started,
+					...block(0, "text", "BROKEN half"),
+					abandoned,
+					whole("m2", { type: "text", text: "whole answer" }),
+				],
+			},
+		]);
+
+		if (outcome.kind !== "ok") throw new Error("expected ok");
+		expect(head.text).toBe("whole answer");
+		expect(await wireParts(members[0]!.chunks, "text")).toEqual(["whole answer"]);
+		expect(stored(outcome.responseMessage?.parts)).not.toContain("BROKEN");
+		expect(stored(outcome.responseMessage?.parts)).toContain("whole answer");
+	});
+
+	test("blocks that finished before the break go too", async () => {
+		const { outcome, head, members } = await run([
+			{
+				kind: "raw",
+				events: [
+					started,
+					...block(0, "thinking", "BROKEN thought"),
+					whole("m1", { type: "thinking", thinking: "BROKEN thought" }),
+					...block(1, "text", "BROKEN half"),
+					abandoned,
+					whole("m2", { type: "thinking", thinking: "whole thought" }),
+					whole("m2", { type: "text", text: "whole answer" }),
+				],
+			},
+		]);
+
+		if (outcome.kind !== "ok") throw new Error("expected ok");
+		expect(head.text).toBe("whole answer");
+		expect(head.reasoning).toBe("whole thought");
+		expect(await wireParts(members[0]!.chunks, "text")).toEqual(["whole answer"]);
+		expect(await wireParts(members[0]!.chunks, "reasoning")).toEqual(["whole thought"]);
+		expect(stored(outcome.responseMessage?.parts)).not.toContain("BROKEN");
+	});
+
+	test("streamed again: only the second stream stays", async () => {
+		const { outcome, head, members } = await run([
+			{
+				kind: "raw",
+				events: [
+					started,
+					...block(0, "text", "BROKEN half"),
+					abandoned,
+					started,
+					...block(0, "text", "whole answer"),
+					whole("m2", { type: "text", text: "whole answer" }),
+				],
+			},
+		]);
+
+		if (outcome.kind !== "ok") throw new Error("expected ok");
+		expect(head.text).toBe("whole answer");
+		expect(await wireParts(members[0]!.chunks, "text")).toEqual(["whole answer"]);
+		expect(stored(outcome.responseMessage?.parts)).not.toContain("BROKEN");
+	});
+
+	test("when the second request fails too, the words already shown stay", async () => {
+		const { outcome, head, members } = await run([
+			{ kind: "raw", events: [started, ...block(0, "text", "only words we got"), abandoned] },
+			{ kind: "error", resultText: "API Error: Connection error." },
+		]);
+
+		expect(outcome.kind).toBe("failed");
+		expect(head.text).toBe("only words we got");
+		expect(await wireParts(members[0]!.chunks, "text")).toEqual(["only words we got"]);
+	});
+});
+
+describe("driveClaude — a reply that arrives whole", () => {
+	test("is on the app stream, so a later failure keeps it", async () => {
+		const { head, members } = await run([
+			{ kind: "text", text: "kept words" },
+			{ kind: "error", throw: new Error("child crashed") },
+		]);
+
+		const reply = await replyFromWire(members[0]!.chunks);
+		expect(reply?.parts.flatMap((part) => (part.type === "text" ? [part.text] : []))).toEqual(["kept words"]);
+		expect(head.text).toBe("kept words");
+	});
+
+	test("starts a new paragraph after earlier text", async () => {
+		const { head } = await run([
+			{ kind: "text", text: "first" },
+			{ kind: "text", text: "second" },
+		]);
+
+		expect(head.text).toBe("first\n\nsecond");
 	});
 });

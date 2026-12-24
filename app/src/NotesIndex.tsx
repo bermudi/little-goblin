@@ -297,7 +297,10 @@ export function NotesIndex({
 									Permanently delete {count} {count === 1 ? "note" : "notes"}?
 								</AlertDialogTitle>
 								<AlertDialogDescription>
-									This deletes the notes and all their versions. Copies already
+									{count === 1
+										? "This deletes the note and all its versions."
+										: "This deletes the notes and all their versions."}{" "}
+									Copies already
 									sent in chats stay in chat history.
 								</AlertDialogDescription>
 								<div className="confirm-actions">

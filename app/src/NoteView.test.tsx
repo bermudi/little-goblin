@@ -1000,6 +1000,39 @@ describe("quiet harbor regressions", () => {
 			await waitFor(() => urls.some((url) => url.includes("q=milk")), "the search request");
 		});
 
+		test.each([
+			[1, "This deletes the note and all its versions."],
+			[2, "This deletes the notes and all their versions."],
+		])("deleting %d archived notes forever names them correctly", async (count, sentence) => {
+			const gone = { ...SUMMARY, archivedAt: "2026-10-11T00:00:00Z" };
+			listBodies = {
+				active: { notes: [SUMMARY], truncated: false },
+				archived: {
+					notes: [
+						{ ...gone, id: "n2", title: "gone" },
+						{ ...gone, id: "n3", title: "also gone" },
+					].slice(0, count),
+					truncated: false,
+				},
+			};
+			await mount(<NotesIndex token={null} onOpen={() => {}} />);
+			const status = container.querySelector<HTMLSelectElement>('select[aria-label="Filter notes by status"]')!;
+			await act(async () => {
+				status.value = "archived";
+				status.dispatchEvent(new win.Event("change", { bubbles: true }) as unknown as Event);
+			});
+			await waitFor(() => container.querySelector(".note-list-title")?.textContent === "gone", "an archived note row");
+			await act(async () => {
+				container.querySelector<HTMLElement>('[aria-label="Select all shown notes"]')!.click();
+			});
+			await act(async () => {
+				[...container.querySelectorAll<HTMLButtonElement>("button")]
+					.find((button) => button.textContent === "Delete…")!
+					.click();
+			});
+			expect(document.querySelector(".note-batch-dialog")?.textContent).toContain(sentence);
+		});
+
 		test("a complete list carries no truncation notice", async () => {
 			listBodies = {
 				active: { notes: [SUMMARY], truncated: false },

@@ -199,6 +199,18 @@ public class MainActivity extends BridgeActivity {
         }
         sharePlugin.store(share, notifyPage);
         sharePlugin.handedToPage(accepted, totalBytes);
+        if (notifyPage) {
+            leaveOpenedPicture();
+        }
+    }
+
+    private void leaveOpenedPicture() {
+        WebView web = bridge.getWebView();
+        String shown = web.getUrl();
+        if (shown != null && shown.startsWith("blob:") && web.canGoBack()) {
+            Log.i(TAG, "Leaving the opened picture so the share shows");
+            web.goBack();
+        }
     }
 
     private SharedFile readSharedFile(Uri uri) throws IOException {

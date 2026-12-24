@@ -7,6 +7,7 @@ import type { AppConversationList } from "../../src/http/app-wire.ts";
 import { ConversationNavLink, ConversationRow } from "./ConversationList.tsx";
 import { HomeList, useHomeList, type Home } from "./HomeList.tsx";
 import { buildHome, type HomeInput } from "./homeList.ts";
+import { sdkDomGlobals } from "./sdkDom.ts";
 
 type Conv = AppConversationList["conversations"][number];
 const at = "2026-01-01T00:00:00Z";
@@ -350,4 +351,134 @@ test("T-C1: side-chat disclosure and nested rows are visible only when open", as
 	});
 	expect(toggles).toBe(1);
 	expect(creates).toBe(1);
+});
+
+const busyBot = () => {
+	const rows = [{ ...conv("main"), busy: true }, { ...conv("side", "app/main"), newReply: 1 }, conv("old-main")];
+	const base = buildHome(input(rows), null).list;
+	const row = (index: number, mark: "working" | "needs" | null) => ({ kind: "chat" as const, id: rows[index]!.id, conv: rows[index]!, mark, line: "" });
+	return {
+		...base,
+		bots: [{
+			bot: { id: "garden", name: "Garden", previousMainConversationIds: ["app/old-main"] },
+			main: row(0, "working"),
+			markedMain: row(0, "working"),
+			side: [row(1, "needs")],
+		}] as unknown as Home["list"]["bots"],
+	};
+};
+
+function botList(over: Partial<Parameters<typeof HomeList>[0]>) {
+	return <HomeList
+		home={staticHome(busyBot())}
+		currentConversationId={null}
+		expandedBotId={null}
+		rollingCurrent={false}
+		sideChatsOpen={false}
+		onToggleSideChats={() => {}}
+		onNewSideChat={() => {}}
+		onOpenTarget={() => {}}
+		onOpenRolling={() => {}}
+		onOpenConversation={() => {}}
+		onToggleBotSideChats={() => {}}
+		renderRow={(row) => <ConversationNavLink className="conv-main" id={row.id} href={`/app/c/${row.id.slice(4)}`}>{row.title}</ConversationNavLink>}
+		{...over}
+	/>;
+}
+
+test("a closed bot shows the more urgent mark of a side chat, and an open one leaves it on that chat", async () => {
+	setup();
+	const mark = () => container!.querySelector(".bot-row")?.getAttribute("data-mark");
+	await act(async () => root?.render(botList({})));
+	expect(mark()).toBe("needs");
+	await act(async () => root?.render(botList({ expandedBotId: "garden" })));
+	expect(mark()).toBe("working");
+});
+
+test("a bot stays the current row while an earlier main chat of it is open", async () => {
+	setup();
+	await act(async () => root?.render(botList({ currentConversationId: "app/old-main" })));
+	expect(container!.querySelector(".bot-row")?.classList.contains("current")).toBe(true);
+});
+
+test("New side chat under a bot starts it for that bot", async () => {
+	const started: (string | undefined)[] = [];
+	setup();
+	await act(async () => root?.render(botList({ expandedBotId: "garden", onNewSideChat: (id) => started.push(id) })));
+	await act(async () => container!.querySelector<HTMLButtonElement>('[aria-label="New side chat for Garden"]')?.click());
+	expect(started).toEqual(["garden"]);
+});
+
+test("a ctrl-click on a bot row or a waiting row is left to the browser", async () => {
+	const opened: unknown[] = [];
+	setup();
+	const list = busyBot();
+	list.active = [{
+		kind: "loose",
+		id: "loose",
+		line: "Evidence",
+		item: { id: "loose", title: "Needs review", target: { kind: "page", page: "programs" } },
+	}] as unknown as Home["list"]["active"];
+	await act(async () => root?.render(botList({
+		home: staticHome(list),
+		onOpenConversation: (id) => opened.push(id),
+		onOpenTarget: (target) => opened.push(target),
+	})));
+	const links = [container!.querySelector(".bot-row a")!, container!.querySelector('li[data-flip="loose"] a')!];
+	await act(async () => {
+		for (const link of links) link.dispatchEvent(new win!.MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true }) as unknown as Event);
+	});
+	expect(opened).toEqual([]);
+	await act(async () => {
+		for (const link of links) link.dispatchEvent(new win!.MouseEvent("click", { bubbles: true, cancelable: true }) as unknown as Event);
+	});
+	expect(opened).toEqual(["app/main", { kind: "page", page: "programs" }]);
+});
+
+test("each Show more under a bot adds another five side chats", async () => {
+	const main = conv("main");
+	const sides = Array.from({ length: 17 }, (_, index) => conv(`side-${index + 1}`));
+	setup();
+	function Fixture() {
+		const data = input([main, ...sides]);
+		const home = useHomeList({ ...data, bots: [{ id: "garden", name: "Garden", mainConversationId: "app/main", previousMainConversationIds: [], sideConversationIds: sides.map((side) => side.id) }] as unknown as HomeInput["bots"] }, "garden");
+		return botList({ home, expandedBotId: "garden" });
+	}
+	await act(async () => root?.render(<Fixture />));
+	const showMore = () => [...container!.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.startsWith("Show more"));
+	expect(showMore()?.textContent).toBe("Show more (12 left)");
+	await act(async () => showMore()?.click());
+	await act(async () => showMore()?.click());
+	expect(showMore()?.textContent).toBe("Show more (2 left)");
+});
+
+test("the New bot box sends a request once, and a new try drops the old error", async () => {
+	const sent: string[] = [];
+	let settle: ((ok: boolean) => void) | undefined;
+	let fail: ((cause: Error) => void) | undefined;
+	setup();
+	for (const [name, value] of sdkDomGlobals(win!)) setGlobal(name, value);
+	await act(async () => root?.render(botList({
+		botRequest: {
+			draft: "Track the stockroom",
+			setDraft: () => {},
+			submit: (text) => new Promise<boolean>((resolve, reject) => {
+				sent.push(text);
+				settle = resolve;
+				fail = reject;
+			}),
+		},
+	})));
+	await act(async () => container!.querySelector<HTMLButtonElement>('[aria-label="New bot"]')?.click());
+	const form = () => win!.document.querySelector(".bot-ask-box") as unknown as HTMLElement | null;
+	const send = () => act(async () => { form()!.dispatchEvent(new win!.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event); });
+	await send();
+	await send();
+	expect(sent).toEqual(["Track the stockroom"]);
+	await act(async () => fail?.(new Error("Goblin is busy")));
+	expect(form()?.querySelector('[role="alert"]')?.textContent).toBe("Goblin is busy");
+	await send();
+	expect(sent).toHaveLength(2);
+	expect(form()?.querySelector('[role="alert"]')).toBeNull();
+	await act(async () => settle?.(false));
 });

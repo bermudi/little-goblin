@@ -64,7 +64,7 @@ import {
 import { aiSdkEngine } from "./turn/ai-sdk-engine.ts";
 import type { TurnToolMaker } from "./turn/tool-authority.ts";
 import type { ModelStep } from "./turn/ai-sdk-step.ts";
-import { appendInterruptedProgress, replyFromWire } from "./turn/unlanded-progress.ts";
+import { appendInterruptedProgress } from "./turn/unlanded-progress.ts";
 import type { TurnDone, TurnSink } from "./turn/sink.ts";
 import { openTurnJournal, type TurnJournal } from "./turn-journal.ts";
 import { openWindowCapture } from "./window-capture.ts";
@@ -1645,7 +1645,7 @@ describe("provider-filter retry", () => {
 		r.store.close();
 	});
 
-	test("a late filter's retry replaces the filtered text, without exposing the filter error", async () => {
+	test("a late filter preserves already-streamed text, without exposing the filter error", async () => {
 		const script = sdkScript();
 		script.script(
 			{ kind: "reply", parts: [{ type: "text", text: "Partial answer. " }], finish: "content-filter" },
@@ -1656,11 +1656,9 @@ describe("provider-filter retry", () => {
 		await completed(r, sink);
 		expect(script.requests()).toHaveLength(2);
 		expect(script.callOptions()[0]).toBe(script.callOptions()[1]);
-		expect((await replyFromWire(sink.chunks))?.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))).toEqual([
-			"Recovered answer",
-		]);
+		expect(sink.text.replace(/\s+/g, " ").trim()).toBe("Partial answer. Recovered answer");
 		expect(sink.chunkTypes).not.toContain("error");
-		expect(JSON.stringify(r.store.history(r.conv.id))).not.toContain("Partial answer.");
+		expect(JSON.stringify(r.store.history(r.conv.id))).toContain("Partial answer.");
 		expect(JSON.stringify(r.store.history(r.conv.id))).not.toContain("Provider content filter");
 		r.store.close();
 	});

@@ -326,12 +326,10 @@
   warning; ordinary refusals are not inspected. Never restart the turn or
   re-run completed actions; the budget survives overflow compaction. The
   first error stays out of Telegram, app streams, history and retention; a
-  second filter ends the turn with a plain explanation; text the blocked
-  attempt already streamed is replaced when the retry writes something
-  (see transient retries below; 2026-12-24, replacing the earlier "cannot
-  be retracted" limit). The buffering wrapper must keep pulling until it
-  can emit or finish — a `pull()` that returns without enqueueing strands
-  a pending read forever (chunked-tool regression, 2026-10-05) — and
+  second filter ends the turn with a plain explanation; already-streamed
+  partial text stays visible, unlike a transient retry's (below). The buffering wrapper must keep pulling
+  until it can emit or finish — a `pull()` that returns without enqueueing
+  strands a pending read forever (chunked-tool regression, 2026-10-05) — and
   token streaming stays live: no whole-answer buffering, no prompt
   rewriting, no cache-busting. Recovered-step usage excludes blocked
   attempts; the pasted warning is real operator evidence, its HTTP/SSE

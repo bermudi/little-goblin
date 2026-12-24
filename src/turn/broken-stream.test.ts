@@ -138,19 +138,6 @@ describe("a model stream that breaks and is retried", () => {
 		expect(JSON.stringify(r.store.history(r.conv.id))).toContain("only words we got");
 	});
 
-	test("the retry of a filtered answer replaces the filtered text", async () => {
-		const r = rig();
-		r.model.script(
-			{ kind: "reply", parts: [{ type: "text", text: "FILTERED half" }], finish: "content-filter" },
-			say("whole answer"),
-		);
-		const sink = await send(r, "go");
-
-		expect(partsOf(lastReply(r), "text")).toEqual(["whole answer"]);
-		expect(partsOf(await replyFromWire(sink.chunks), "text")).toEqual(["whole answer"]);
-		expect(sink.text).toBe("whole answer");
-	});
-
 	test("a second broken attempt leaves only its own text", async () => {
 		const r = rig();
 		r.model.script(

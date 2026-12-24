@@ -423,13 +423,13 @@ function withInserts(
 	};
 }
 
-function markRetriedCalls(): () => TransformStream<TextStreamPart<ToolSet>, TextStreamPart<ToolSet>> {
+function markRetriedCalls(keepsText: () => boolean): () => TransformStream<TextStreamPart<ToolSet>, TextStreamPart<ToolSet>> {
 	let attempts = 0;
 	return () => {
 		const retried = attempts++ > 0;
 		return new TransformStream<TextStreamPart<ToolSet>, TextStreamPart<ToolSet>>({
 			start(controller) {
-				if (retried) controller.enqueue({ type: "raw", rawValue: RETRIED_CALL });
+				if (retried && !keepsText()) controller.enqueue({ type: "raw", rawValue: RETRIED_CALL });
 			},
 		});
 	};
@@ -515,6 +515,7 @@ export async function driveStream<M extends WireMember>(
 		const arm = rules.beforeCall(stepNumber, staged);
 		if (arm !== null) throw new PreemptSignal(arm, stepNumber);
 	};
+	let filterRetry = false;
 	const result = streamText({
 		allowSystemInMessages: deps.step.toolsInInput === true,
 		tools: sdkTools,
@@ -625,14 +626,18 @@ export async function driveStream<M extends WireMember>(
 		stopWhen: [isLoopFinished(), () => state.isLandingIssued()],
 		abortSignal: deps.signal,
 		streamRetries: 0,
-		experimental_transform: markRetriedCalls(),
+		experimental_transform: markRetriedCalls(() => filterRetry),
 		onError: async ({ error }) => {
 			const failure = fromSdkError(error);
+			const filterRetryUsed = rules.filterRetryUsed();
 			const retry = await rules.callFailed(failure, {
 				step: recorder.stepCount,
 				midStream: isObject(error) && streamSurfaceErrors.has(error),
 			});
-			if (retry) return { retry: true };
+			if (retry) {
+				filterRetry = !filterRetryUsed && rules.filterRetryUsed();
+				return { retry: true };
+			}
 			attempt.rawError = failure;
 			log.error("model stream error", error, { conversation: convId });
 		},

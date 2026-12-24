@@ -312,3 +312,26 @@ test("the save checkbox shows its box and toggles on a direct click", async () =
 	await act(async () => checkbox.click());
 	expect(checkbox.getAttribute("aria-checked")).toBe("false");
 });
+
+for (const [name, next] of [
+	["the server says it was submitted", card({ state: "submitted" })],
+	["a new sign-in request arrives", card({ id: "request-b", pageOrigin: "https://b.test" })],
+] as const) {
+	test(`the unconfirmed sign-in warning goes away once ${name}`, async () => {
+		let current = card();
+		serve((call) => call.method === "POST"
+			? Response.json({ error: "gateway timeout" }, { status: 504 })
+			: Response.json(current));
+		const store = await mount(renderSignin());
+		await settle(() => container.querySelector(".browser-signin-form") !== null);
+		await act(async () => container.querySelector<HTMLButtonElement>(".ask-dismiss")!.click());
+		await settle(() => container.querySelector('[role="alert"]') !== null);
+		expect(container.querySelector('[role="alert"]')?.textContent).toContain("Couldn't confirm the sign-in result.");
+		current = next;
+		await act(async () => {
+			store.update("browser-signins", () => ({ updates: [update(next.state, "v2")] }));
+		});
+		await settle(() => container.querySelector('[role="alert"]') === null);
+		expect(container.querySelector('[role="alert"]')).toBeNull();
+	});
+}

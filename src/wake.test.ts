@@ -509,3 +509,12 @@ test("sinkFor falls back to the bell for detached telegram/guest", () => {
 	expect(sinkFor(deps, telegram)).toBe(bellSink);
 	expect(sinkFor(deps, guest)).toBe(bellSink);
 });
+
+test("a wake the runtime turns away is reported as not delivered", () => {
+	const { deps, store } = harness(45);
+	const app = store.forkToApp(store.resolve({ kind: "dm", chatId: 1 }, "/w").id, "x1", "/w", "job");
+	deps.runtime.submit = () => false;
+	expect(wakeApp(deps, app.id, "delegation finished")).toBe(false);
+	expect(wake(deps, { chatId: 1, threadId: null }, "delegation finished")).toBe(false);
+	store.close();
+});

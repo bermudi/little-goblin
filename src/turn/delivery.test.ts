@@ -49,3 +49,52 @@ describe("sink delivery authority", () => {
 		}
 	});
 });
+
+function recordingSink(during: () => void = () => {}) {
+	const sent: string[] = [];
+	const sink: TurnSink = {
+		delivery: "headless",
+		onTextDelta: () => {},
+		onReasoningDelta: () => {},
+		onToolCall: () => {},
+		onDone: () => {},
+		onVoiceNote: async () => {
+			sent.push("voice");
+			during();
+		},
+		onFile: async () => {
+			sent.push("file");
+			during();
+		},
+		onVoiceSynthesisStart: () => {
+			sent.push("recording");
+			return () => {};
+		},
+	};
+	return { sink, sent };
+}
+
+const file: OutgoingFile = { path: "/tmp/a", filename: "a.txt" };
+
+test("a turn that was already replaced sends no voice note, file or recording cue", async () => {
+	const { sink, sent } = recordingSink();
+	const delivery = sinkDelivery(sink, () => {
+		throw new Error("turn replaced");
+	});
+	await expect(delivery.deliverVoice!(new Uint8Array([1]), "v")).rejects.toThrow("turn replaced");
+	await expect(delivery.deliverFile!(file, "f")).rejects.toThrow("turn replaced");
+	expect(() => delivery.recording!()).toThrow("turn replaced");
+	expect(sent).toEqual([]);
+});
+
+test("a turn replaced while its file was being sent does not report success", async () => {
+	let replaced = false;
+	const { sink, sent } = recordingSink(() => {
+		replaced = true;
+	});
+	const delivery = sinkDelivery(sink, () => {
+		if (replaced) throw new Error("turn replaced");
+	});
+	await expect(delivery.deliverFile!(file, "f")).rejects.toThrow("turn replaced");
+	expect(sent).toEqual(["file"]);
+});

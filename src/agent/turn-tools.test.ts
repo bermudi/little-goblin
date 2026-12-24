@@ -55,6 +55,7 @@ import {
 import { policyOf } from "./tool-policy.ts";
 import { storeFence } from "../testkit/store-fence.ts";
 import { paths } from "../home-layout.ts";
+import { LITTLE_GOBLIN_BOT_ID } from "../bots.ts";
 import { systemPromptFor } from "./prompt.ts";
 import { defineTool, isHosted, type Tools } from "../tool.ts";
 import type { TaskSecrets } from "../task-secrets.ts";
@@ -131,6 +132,10 @@ describe("hosted web_search remains unmounted", () => {
 			mailbox?: TurnToolsDeps["mailbox"];
 			handovers?: TurnToolsDeps["handovers"];
 			scheduled?: Pick<TurnToolsDeps, "programs" | "watches" | "reminders">;
+			ttsDown?: boolean;
+			filterGuests?: TurnToolsDeps["filterGuests"];
+			memory?: TurnToolsDeps["memory"];
+			childAllow?: string[];
 		},
 	) => {
 		const selectedStore = options?.store ?? {
@@ -145,7 +150,7 @@ describe("hosted web_search remains unmounted", () => {
 		if (sourceFixture !== null) sourceFixtureClosers.push(sourceFixture.close);
 		const sources = sourceFixture?.sources ?? openSources(selectedStore.db);
 		return makeTurnTools({
-			configRef: { current: config, ttsDown: false },
+			configRef: { current: config, ttsDown: options?.ttsDown ?? false },
 			auth: {} as unknown as AuthStore,
 			store: selectedStore,
 			sources,
@@ -154,7 +159,7 @@ describe("hosted web_search remains unmounted", () => {
 			...(options?.botProposals === undefined ? {} : { botProposals: options.botProposals }),
 			...(options?.taskSecrets === undefined ? {} : { taskSecrets: options.taskSecrets }),
 			...(options?.publicLookup === undefined ? {} : { publicLookup: options.publicLookup }),
-			memory: null,
+			memory: options?.memory ?? null,
 			transcribe: async () => null,
 			delegateDeps: () => undefined,
 			t3: fakeT3(() => []).t3,
@@ -174,8 +179,8 @@ describe("hosted web_search remains unmounted", () => {
 			desktops: null,
 			agents: conv.agentType === null
 				? null
-				: { allowlistFor: () => [], desktopFor: () => null } as unknown as AgentChildren,
-			filterGuests: (_c, t) => t,
+				: { allowlistFor: () => options?.childAllow ?? [], desktopFor: () => null } as unknown as AgentChildren,
+			filterGuests: options?.filterGuests ?? ((_c, t) => t),
 			...(noteSkillWrite !== undefined ? { noteSkillWrite } : {}),
 		});
 	};
@@ -795,6 +800,104 @@ describe("hosted web_search remains unmounted", () => {
 		}
 	});
 
+	test("who is offered which tool", () => {
+		const config = {
+			...cfgFor("off"),
+			mail: {},
+			tts: { kind: "edge", voice: "en-US-AvaNeural" },
+			taskSecretVaultShareId: "vault",
+		} as unknown as Config;
+		const app = { ...conv("zai/glm-5"), id: "app/chat", persona: "personal", parentId: null } as unknown as Conversation;
+		const botChat = { ...app, id: "app/bot-chat" } as Conversation;
+		const child = { ...app, agentType: "general", parentId: "app/parent" } as Conversation;
+		const guest = { ...app, id: "guest:1:2", persona: "guest" } as unknown as Conversation;
+		const telegram = conv("zai/glm-5");
+		const names = (chat: Conversation, over: Config = config): string[] =>
+			Object.keys(
+				rigTools(over, chat, null, undefined, {
+					botProposals: {} as BotProposals,
+					taskSecrets: { open: () => { throw new Error("unused"); } },
+					handovers: { rootsOf: () => [], ownerOf: () => null } as unknown as NonNullable<TurnToolsDeps["handovers"]>,
+					mailbox: { reader: () => null, addWatch: async () => { throw new Error("unused"); } },
+				})(chat, () => {}, undefined, undefined, { contextFill: () => null } as never),
+			);
+		const appOnly = ["ask", "handover", "request_secret", "bot", "ui", "artifact"];
+		for (const name of [...appOnly, "mail", "speak"]) expect(names(app), name).toContain(name);
+		expect(names(app)).not.toContain("mailbox");
+		for (const name of appOnly) expect(names(telegram), name).not.toContain(name);
+		expect(names(telegram)).toContain("mail");
+		expect(names(guest)).not.toContain("mail");
+		for (const name of ["ask", "handover", "request_secret", "bot"]) {
+			expect(names(child), name).not.toContain(name);
+			expect(names(guest), name).not.toContain(name);
+		}
+		expect(names(botChat)).not.toContain("bot");
+		const silent = rigTools(config, app, null, undefined, { ttsDown: true })(app, () => {});
+		expect(Object.keys(silent)).not.toContain("speak");
+		expect(names(app, { ...config, taskSecretVaultShareId: undefined } as Config)).not.toContain("request_secret");
+	});
+
+	test("a side chat or another persona does not get the operator's own tools", () => {
+		const config = { ...cfgFor("off"), taskSecretVaultShareId: "vault" } as unknown as Config;
+		const app = { ...conv("zai/glm-5"), id: "app/chat", persona: "personal", parentId: null } as unknown as Conversation;
+		const reader: MailboxReader = {
+			id: "fixture",
+			address: "mail@example.test",
+			open: async () => { throw new Error("unused"); },
+		};
+		const names = (chat: Conversation): string[] =>
+			Object.keys(
+				rigTools(config, chat, null, undefined, {
+					botProposals: {} as BotProposals,
+					taskSecrets: { open: () => { throw new Error("unused"); } },
+					handovers: { rootsOf: () => [], ownerOf: () => null } as unknown as NonNullable<TurnToolsDeps["handovers"]>,
+					mailbox: { reader: () => reader, addWatch: async () => { throw new Error("unused"); } },
+				})(chat, undefined, undefined, undefined, { contextFill: () => null } as never),
+			);
+		const own = ["handover", "request_secret", "mailbox"];
+		for (const name of [...own, "bot"]) expect(names(app), name).toContain(name);
+		const parented = { ...app, parentId: "app/parent" } as Conversation;
+		const visitor = { ...app, persona: "guest" } as unknown as Conversation;
+		const other = { ...app, persona: "operator" } as unknown as Conversation;
+		for (const name of ["handover", "request_secret"]) expect(names(parented), name).not.toContain(name);
+		for (const name of own) expect(names(other), name).not.toContain(name);
+		expect(names(visitor)).not.toContain("bot");
+	});
+
+	test("a child agent cannot ask the operator, whatever its allowlist says", () => {
+		const child = { ...conv("zai/glm-5"), id: "app/agent-1", parentId: "app/chat", agentType: "general" } as unknown as Conversation;
+		const tools = rigTools(cfgFor("off"), child, null, undefined, { childAllow: ["ask", "history_search"] })(child);
+		expect(Object.keys(tools)).toEqual(["history_search"]);
+	});
+
+	test("a bot's chat does not search the shared long-term memory", async () => {
+		const unreachable = () => Promise.reject(new Error("memory service was called"));
+		const memory = {
+			client: { recall: unreachable, reflect: unreachable },
+			config: {},
+			noteRecall: () => {},
+		} as unknown as NonNullable<TurnToolsDeps["memory"]>;
+		const botChat = { ...conv("zai/glm-5"), id: "app/bot-chat", memoryExcluded: false } as unknown as Conversation;
+		const tool = rigTools(cfgFor("off"), botChat, null, undefined, { memory })(botChat).memory_search;
+		if (tool === undefined || isHosted(tool) || tool.execute === undefined) throw new Error("missing memory_search");
+		const out = JSON.stringify(await tool.execute({ query: "x" }, { toolCallId: "m" }));
+		expect(out).toContain("excluded");
+		expect(out).not.toContain("memory service was called");
+	});
+
+	test("the guest filter also has the last word over script", () => {
+		const config = { ...cfgFor("off"), scripting: {} } as unknown as Config;
+		const chat = { ...conv("zai/glm-5"), id: "app/chat", persona: "personal", parentId: null } as unknown as Conversation;
+		const onlySearch = <V>(_c: Conversation, tools: Record<string, V>): Record<string, V> =>
+			Object.fromEntries(Object.entries(tools).filter(([name]) => name === "search"));
+		const unscripted = rigTools(cfgFor("off"), chat, null, undefined, { filterGuests: onlySearch })(chat);
+		expect(Object.keys(unscripted)).toEqual(["search"]);
+		const open = rigTools(config, chat)(chat);
+		expect(Object.keys(open)).toEqual(expect.arrayContaining(["script", "bash"]));
+		const filtered = rigTools(config, chat, null, undefined, { filterGuests: onlySearch })(chat);
+		expect(Object.keys(filtered)).toEqual(["search"]);
+	});
+
 	test("guests keep web_search exactly like local search", () => {
 		expect(policyOf("web_search").guestSandbox).toBe(true);
 		expect(policyOf("search").guestSandbox).toBe(true);
@@ -1038,6 +1141,26 @@ describe("agent tool mount", () => {
 			expect(await history.execute({ action: "context", conversation: own.id, seq: ownSeq }, { toolCallId: "own" })).toContain("Own invoice");
 			expect(await history.execute({ action: "context", conversation: other.id, seq: otherSeq }, { toolCallId: "other" }))
 				.toEqual({ error: "Only this bot's conversations are in scope." });
+		} finally {
+			store.close();
+		}
+	});
+
+	test("Goblin's own chat reads another bot through history_search", async () => {
+		const home = useHome("goblin-turn-own-history-");
+		const store = openStore(join(home, "goblin.sqlite"));
+		try {
+			const own = store.resolve(appAddress("mine"), home);
+			const other = store.resolve(appAddress("archive"), home);
+			store.bots.convertSideChat(other.id, "Archive", 0, () => false);
+			store.db.run("INSERT INTO bot_chats (conversation_id, bot_id) VALUES (?, ?)", [own.id, LITTLE_GOBLIN_BOT_ID]);
+			const otherSeq = store.append(other.id, [userMessage([{ type: "text", text: "Archived invoice" }])])[0]!;
+			const engine = { allowlistFor: () => ["history_search"], desktopFor: () => null } as unknown as AgentChildren;
+			const tools = rigTools(engine, store)({ ...own, model: null, agentType: "general" });
+			const history = tools.history_search;
+			if (history === undefined || isHosted(history)) throw new Error("history_search not mounted");
+			expect(await history.execute({ action: "context", conversation: other.id, seq: otherSeq }, { toolCallId: "other" }))
+				.toContain("Archived invoice");
 		} finally {
 			store.close();
 		}
@@ -1310,6 +1433,17 @@ describe("public lookup tool mount", () => {
 				expect(tools.bash).not.toBe(fakeBash);
 			}
 			expect(calls).toBe(0);
+		} finally {
+			r.store.close();
+		}
+	});
+
+	test("a provider-run tool is not handed to a public conversation", () => {
+		const r = rig();
+		try {
+			const pub = r.child(PUBLIC_CHILD_TYPE);
+			r.grantFor(pub.id);
+			expect(r.mountFor(() => ({ search: hostedTool }))(pub)).toEqual({});
 		} finally {
 			r.store.close();
 		}

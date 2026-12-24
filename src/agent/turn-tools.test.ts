@@ -771,6 +771,48 @@ describe("hosted web_search remains unmounted", () => {
 		store.close();
 	});
 
+	test("a bot's fresh program run can cancel the mailbox watch it just made", async () => {
+		useHome("goblin-bot-run-mailwatch-");
+		const { store, dbPath } = openTestStore("goblin-bot-run-mailwatch-");
+		const programs = openPrograms(dbPath);
+		const clock = () => new Date("2026-12-23T08:00:00.000Z");
+		const watches = makeWatches(store.db, clock);
+		const reminders = makeReminders(store.db, watches, clock);
+		const config = cfgFor("off");
+		store.rollApp({ ...config, model: "zai/glm-5", thinking: "off" });
+		const bot = store.bots.create(
+			{ id: "44444444-4444-4444-8444-444444444444", name: "Clerk", instructions: "", folder: "/tmp", model: null, thinking: null, createdAt: clock() },
+			{ model: "zai/glm-5", thinking: "medium" },
+		);
+		const program = programs.create({ name: "Post", charter: "look", cron: "0 9 * * *", address: { target: bot.mainConversationId } }, clock());
+		const run = programs.runs.start(program.id, clock(), clock());
+		const hidden = store.resolve(appAddress("bot-run"), "/tmp");
+		store.bots.attachSideChat(hidden.id, bot.id);
+		programs.runs.attachConversation(run, hidden.id);
+		const fresh = { ...store.get(hidden.id)!, model: "zai/glm-5", persona: "personal" as const };
+		const mailbox: TurnToolsDeps["mailbox"] = {
+			reader: () => ({ id: "fixture", address: "mail@example.test", open: async () => { throw new Error("unexpected connection"); } }),
+			addWatch: async (_reader, input) => {
+				const added = watches.add({
+					conversationId: input.conversationId,
+					reason: input.reason,
+					baseline: null,
+					target: { kind: "mailbox", mailbox: "mail@example.test", mailboxId: "fixture", filter: input.filter },
+				});
+				return { id: added.id, mailbox: "mail@example.test", state: added.state };
+			},
+		};
+		const tools = rigTools(config, fresh, null, undefined, { store, scheduled: { programs, watches, reminders }, mailbox })(fresh);
+		const { watch, mailbox: mail } = tools;
+		if (watch === undefined || isHosted(watch) || mail === undefined || isHosted(mail) || mail.execute === undefined) throw new Error("tools missing");
+		const added = await mail.execute({ action: "watch", reason: "Reply from the clinic" }, { toolCallId: "watch" });
+		const [own] = watches.active();
+		expect(added).toMatchObject({ id: own!.id });
+		expect(await watch.execute({ action: "cancel", id: own!.id }, { toolCallId: "cancel" })).toEqual({ cancelled: own!.id });
+		programs.close();
+		store.close();
+	});
+
 	test("the post tool mounts for the operator and stays off guest turns", () => {
 		const config = cfgFor("off");
 		const telegram = conv("zai/glm-5");

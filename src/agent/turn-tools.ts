@@ -202,8 +202,10 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 			return owner === LITTLE_GOBLIN_BOT_ID ? null : owner;
 		};
 		const mailbox = deps.mailbox;
+		const madeWatches = new Set<number>();
 		const tools = makeTools({
 			watch: {
+				made: madeWatches,
 				watches: deps.watches,
 				reminders: deps.reminders,
 				get conversationId() {
@@ -347,7 +349,11 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 				(frozen.mailbox === "kept" || (frozen.mailbox === "open" && mailbox.reader() !== null))
 				? {
 						...mailbox,
-						addWatch: (reader, input) => mailbox.addWatch(reader, { ...input, conversationId: reminderOwner() }),
+						addWatch: async (reader, input) => {
+							const added = await mailbox.addWatch(reader, { ...input, conversationId: reminderOwner() });
+							if (added.id !== undefined) madeWatches.add(added.id);
+							return added;
+						},
 						conversationId: conv.id,
 						requestDraft: mail.requestDraft,
 						withdrawDraft: mail.withdrawDraft,

@@ -1503,3 +1503,115 @@ describe("arrival stamp", () => {
 		expect(texts(view)).toEqual(["old"]);
 	});
 });
+
+describe("content the operator did not type", () => {
+	test.each([
+		["a handover card", { type: HANDOVER_PART, data: {} }],
+		["a file", { type: "file", mediaType: "text/plain", url: "data:text/plain;base64,aGk=" }],
+		["a call to a tool this chat does not have", { type: "tool-gone", toolCallId: "c1", state: "output-available", input: {}, output: "x" }],
+		["a dynamic call to a tool this chat does not have", { type: "dynamic-tool", toolName: "gone", toolCallId: "c2", state: "output-available", input: {}, output: "x" }],
+		["a note that cannot be read", { type: "data-note", data: { id: "n1" } }],
+	])("%s marks the chat untrusted before the model reads it", async (_name, part) => {
+		const message = { id: "m1", role: "user", parts: [part] } as unknown as Message;
+		const marked: string[][] = [];
+		await build(entries([message]), [], null, null, null, { markUntrustedInput: (o) => marked.push(o) });
+		expect(marked).toHaveLength(1);
+		marked.length = 0;
+		await convertSteeredMessage({ ...ctx, markUntrustedInput: (o) => marked.push(o) }, message);
+		expect(marked).toHaveLength(1);
+	});
+
+	test("is passed through the role-marker guard wherever it enters the prompt", async () => {
+		const guard = (text: string) => `<guarded>${text}</guarded>`;
+		const history = entries([
+			{ id: "s1", role: "system", parts: [{ type: "text", text: "system words" }] },
+			{ id: "w1", role: "user", metadata: { goblinOrigin: "wake" }, parts: [{ type: "text", text: "wake words" }] },
+			{
+				id: "n1",
+				role: "user",
+				parts: [{ type: "data-note", data: { id: "note", title: "t", rev: 1, body: "note words", projectId: null } }],
+			},
+			{ id: "p1", role: "user", parts: [{ type: "data-chat-note-notices", data: { text: "pin words", noteIds: ["note"] } }] },
+			{ id: "k1", role: "user", parts: [{ type: "data-skill", data: { name: "brew" } }] },
+		] as unknown as Message[]);
+		const view = await buildModelView(
+			{ ...ctx, quoteForeign: guard, skillRef: () => ({ name: "brew", body: "skill words" }) },
+			{ entries: history, prior: [], current: null, partial: null, summarySeq: null, ownedSeqs: [5], assertAuthority: () => {} },
+		);
+		const prompt = texts(view).join("\n");
+		for (const words of ["system words", "wake words", "note words", "pin words", "skill words"]) {
+			const at = prompt.indexOf(words);
+			expect(prompt.lastIndexOf("<guarded>", at)).toBeGreaterThan(prompt.lastIndexOf("</guarded>", at));
+		}
+	});
+
+	test("a compaction summary reports where it came from", async () => {
+		const seen: string[] = [];
+		await build(entries([summaryMessage("earlier talk", 1)]), [], null, null, 1, {
+			summarySource: { id: summaryMessage("earlier talk", 1).id, key: "summary-1", bytes: "earlier talk" },
+			onSource: (_kind, key) => seen.push(key),
+		});
+		expect(seen).toEqual(["summary-1"]);
+	});
+
+	test("an empty memory recall does not mark the chat untrusted", async () => {
+		const marked: string[][] = [];
+		await build(entries([user("u1", "hi")]), [{ anchorSeq: 1, content: "  \n", sourceIds: [] }], null, null, null, {
+			markUntrustedInput: (o) => marked.push(o),
+		});
+		expect(marked).toEqual([]);
+	});
+});
+
+describe("parts only one provider understands", () => {
+	const searched: Message = {
+		id: "a1",
+		role: "assistant",
+		parts: [
+			{ type: "tool-web_search", toolCallId: "ws1", state: "output-available", input: {}, output: {}, providerExecuted: true },
+		],
+	} as unknown as Message;
+
+	test("a provider's own search calls leave the view, with no empty reply left behind", async () => {
+		const view = await build(entries([user("u1", "look it up"), searched, user("u2", "thanks")]));
+		expect(view.filter((m) => m.role === "assistant" || m.role === "tool")).toEqual([]);
+		const kept = await build(entries([user("u1", "look it up"), searched]), [], null, null, null, {
+			keepProviderExecuted: true,
+		});
+		expect(JSON.stringify(kept)).toContain("ws1");
+	});
+});
+
+describe("Codex tool changes", () => {
+	test("a tool that came back, or was redefined, is not reported as gone", async () => {
+		const stamped = (id: string, change: ToolChange): Message => ({
+			id,
+			role: "assistant",
+			parts: [toolStamp(change), { type: "text", text: id }],
+		});
+		const view = await build(
+			entries([
+				user("u1", "a"),
+				stamped("a1", { added: [declaration("x"), declaration("y")], removed: [] }),
+				user("u2", "b"),
+				stamped("a2", { added: [], removed: ["x"] }),
+				user("u3", "c"),
+				stamped("a3", { added: [declaration("x", "back")], removed: [] }),
+				user("u4", "d"),
+				stamped("a4", { added: [declaration("y", "new y")], removed: ["y"] }),
+			]),
+			[],
+			null,
+			null,
+			null,
+			{ toolsInInput: true },
+		);
+		const notes = view.filter((m) => m.role === "system").map((m) => m.content as string);
+		const after = notes.slice(notes.findIndex((note) => note.includes('"back"')) - 1);
+		expect(after.length).toBeGreaterThan(2);
+		expect(after.filter((note) => !note.startsWith(ADDITIONAL_TOOLS_PREFIX))).toEqual([
+			INCREMENTAL_TOOLS_NOTICE,
+			INCREMENTAL_TOOLS_NOTICE,
+		]);
+	});
+});

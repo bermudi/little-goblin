@@ -226,6 +226,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		onStop,
 		quote,
 		shared,
+		onSharedApplied,
 		notes,
 		onOpenNote,
 	}: {
@@ -241,6 +242,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		onStop?: () => void;
 		quote?: { text: string; speaker: null; messageId?: string | null; n: number } | null;
 		shared?: { text: string; subject: string | null; files: File[]; n: number } | null;
+		onSharedApplied?: (n: number) => void;
 		notes?: NotesTarget;
 		onOpenNote?: (id: string) => void;
 	}) {
@@ -254,6 +256,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 				busy={busy}
 				{...(quote === undefined ? {} : { quote })}
 				{...(shared === undefined ? {} : { shared })}
+				{...(onSharedApplied === undefined ? {} : { onSharedApplied })}
 				{...(onStop === undefined ? {} : { onStop })}
 				onSend={onSend}
 				draftRestore={draftRestore}
@@ -1963,6 +1966,112 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		full = false;
 		await type("more");
 		expect(alerts()).toEqual([]);
+	});
+
+	test("the model menu works from the keyboard and closes on a press outside", async () => {
+		chatRoutes({ config: () => jsonResponse({ ...VIEW, favorites: ["prov/other", "prov/third"] }) });
+		await openChat();
+		const menu = () => container.querySelector(".model-pop");
+		const items = () => [...container.querySelectorAll<HTMLButtonElement>('.model-pop [role^="menuitem"]')];
+		const key = async (name: string) => act(async () => {
+			document.dispatchEvent(new win.KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }) as unknown as Event);
+		});
+		await act(async () => modelButton().click());
+		expect(document.activeElement === items()[0]).toBe(true);
+		await key("ArrowUp");
+		expect(document.activeElement === items().at(-1)).toBe(true);
+		await key("ArrowDown");
+		expect(document.activeElement === items()[0]).toBe(true);
+		await key("Escape");
+		expect(menu()).toBeNull();
+		expect(document.activeElement === modelButton()).toBe(true);
+		await act(async () => modelButton().click());
+		await act(async () => {
+			container.dispatchEvent(new win.PointerEvent("pointerdown", { bubbles: true }) as unknown as Event);
+		});
+		expect(menu()).toBeNull();
+	});
+
+	test("picking the model already in use saves nothing", async () => {
+		let writes = 0;
+		chatRoutes({
+			config: (init) => {
+				if (init?.method === "PATCH") writes++;
+				return jsonResponse(VIEW);
+			},
+		});
+		await openChat();
+		await act(async () => modelButton().click());
+		await act(async () => container.querySelector<HTMLButtonElement>('button[title="prov/model"]')!.click());
+		await answered();
+		expect(writes).toBe(0);
+	});
+
+	test("a shared item is added once and reported as taken", async () => {
+		const share = { text: "shared text", subject: null, files: [], n: 1 };
+		const taken: number[] = [];
+		root = createRoot(container);
+		const show = () => act(async () => root?.render(
+			<ComposerHarness shared={{ ...share }} onSharedApplied={(n) => taken.push(n)} onSend={() => {}} />,
+		));
+		await show();
+		await show();
+		expect(textareaValue()).toBe("shared text");
+		expect(taken).toEqual([1]);
+	});
+
+	test("a cancelled message is not restored over words typed since", async () => {
+		root = createRoot(container);
+		await act(async () => root?.render(<ComposerHarness onSend={() => {}} />));
+		await type("newer words");
+		await act(async () => root?.render(
+			<ComposerHarness onSend={() => {}} draftRestore={{ messages: [[{ type: "text", text: "cancelled words" }]] }} />,
+		));
+		expect(textareaValue()).toBe("newer words");
+	});
+
+	test("a quote is sent trimmed and keeps where it came from", async () => {
+		root = createRoot(container);
+		await act(async () => root?.render(
+			<ComposerHarness quote={{ text: "  quoted words \n", speaker: null, messageId: "m-7", n: 1 }} onSend={(parts) => { sent.push(parts); }} />,
+		));
+		await answered();
+		expect(win.localStorage.getItem("goblin.composer-draft.v1:test")).toContain('"messageId":"m-7"');
+		await submit();
+		expect(sent).toEqual([[{ type: "text", text: "> quoted words" }]]);
+	});
+
+	test("a pasted picture is attached, and the file picker takes the same file again", async () => {
+		await mount();
+		const file = new File(["x"], "pasted.png", { type: "image/png" });
+		await act(async () => {
+			const event = new win.Event("paste", { bubbles: true, cancelable: true });
+			Object.defineProperty(event, "clipboardData", {
+				value: { items: [{ kind: "file", getAsFile: () => file }], getData: () => "" },
+			});
+			boxView(container.querySelector(".message-box-wrap")!)!.dom.dispatchEvent(event as unknown as Event);
+		});
+		expect(uploads).toHaveLength(1);
+		const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+		const emptied: string[] = [];
+		Object.defineProperty(input, "value", { configurable: true, set: (v: string) => emptied.push(v), get: () => "" });
+		await stage(["y"]);
+		expect(emptied).toEqual([""]);
+	});
+
+	test("Queue waits for words, and memory cannot change while a reply runs", async () => {
+		chatRoutes({});
+		root = createRoot(container);
+		await act(async () => root?.render(
+			<Composer token={null} conversationId="app/c1" draftScope="app/c1" busy onStop={() => {}} onSend={() => true} />,
+		));
+		await answered();
+		expect(container.querySelector<HTMLButtonElement>('button[aria-label$="from memory"]')!.disabled).toBe(true);
+		await type("next thing");
+		const queue = () => container.querySelector<HTMLButtonElement>(".queue-btn")!;
+		expect(queue().disabled).toBe(false);
+		await type("");
+		expect(queue() === null || queue().disabled).toBe(true);
 	});
 
 	test("an unreadable stored draft says why, starts empty, and waits for typing", async () => {

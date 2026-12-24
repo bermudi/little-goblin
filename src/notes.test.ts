@@ -759,3 +759,21 @@ describe("what a person sees of a note", () => {
 		expect(notes.get(old.id)?.projectId).toBeNull();
 	});
 });
+
+describe("what an edit says changed", () => {
+	test("a repeated letter typed again is still reported as added", () => {
+		const { notes } = setup();
+		const n = notes.create({ title: "t", body: "aa" });
+		notes.write(n.id, { body: "aaa" }, "agent");
+		expect(notes.getEdit(n.id, 2)?.body).toEqual({ offset: 2, before: "", after: "a" });
+	});
+
+	test("swapping one emoji for another never reports half of one", () => {
+		const { notes } = setup();
+		const n = notes.create({ title: "t", body: "go 🈀 now" });
+		notes.write(n.id, { body: "go 😀 now" }, "agent");
+		expect(notes.getEdit(n.id, 2)?.body).toEqual({ offset: 3, before: "🈀", after: "😀" });
+		notes.write(n.id, { body: "go 😃 now" }, "agent");
+		expect(notes.getEdit(n.id, 3)?.body).toEqual({ offset: 3, before: "😀", after: "😃" });
+	});
+});

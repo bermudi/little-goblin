@@ -2426,6 +2426,12 @@ h6.md-h {
 	margin: 0;
 }
 
+.ask-tool-error {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+
 /* One fold per tool run: collapsed shows icon + name + a one-line
    outcome, expanded shows the tool's component. */
 .tool-run > summary {
@@ -2771,13 +2777,14 @@ button.pathchip:hover svg {
 }
 /* Voice notes stay in place instead of becoming a detached download. */
 .attachment.audio {
+	flex-wrap: wrap;
 	border-radius: 14px;
 	padding: 0.2rem 0.6rem;
 }
 .attachment.audio audio {
 	display: block;
-	width: 12rem;
-	max-width: 42vw;
+	width: 16rem;
+	max-width: 100%;
 	height: 1.9rem;
 }
 /* A name that opens the file is a button wearing the name's look. */
@@ -4502,6 +4509,7 @@ button.pathchip:hover svg {
 	flex-wrap: wrap;
 	gap: 0.35rem 0.5rem;
 }
+.chain-head .fav-name,
 .chain-head .fav-ref {
 	white-space: normal;
 	overflow-wrap: anywhere;
@@ -5471,6 +5479,7 @@ button.pathchip:hover svg {
 
 .approval-card {
 	border: 1px solid var(--app-divider);
+	overflow-wrap: anywhere;
 	border-radius: 10px;
 	background: var(--app-gray-50);
 	padding: 0.7rem 0.8rem;
@@ -9804,6 +9813,9 @@ a.addbtn {
 	color: var(--app-fg-muted);
 	font-size: 0.75rem;
 	font-weight: 500;
+}
+.goblin-need-row {
+	overflow-wrap: anywhere;
 }
 button.goblin-need-row,
 button.goblin-panel-row {

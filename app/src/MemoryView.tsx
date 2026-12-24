@@ -8,7 +8,7 @@ import {
 	listMemorySaves,
 } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
-import { describe, LoadFailed } from "./opsShared.tsx";
+import { capitalized, describe, LoadFailed } from "./opsShared.tsx";
 import { relTimeAgo } from "./opsShared.tsx";
 import { useLiveStoreOrNull } from "./useLive.tsx";
 import type {
@@ -48,7 +48,7 @@ type Health = { tone: "ok" | "bad" | "warn" | "off"; title: string; summary: str
 
 function healthOf(status: MemoryStatusResponse): Health {
 	if (status.state === "disabled") {
-		return { tone: "off", title: "Memory is off", summary: status.detail };
+		return { tone: "off", title: "Memory is off", summary: `${capitalized(status.detail)}.` };
 	}
 	const lastSave =
 		status.lastSaveAt === null ? "No saves recorded yet." : `Last save ${when(status.lastSaveAt)}.`;

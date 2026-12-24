@@ -2461,6 +2461,31 @@ describe("ChatView reload window (issue #79)", () => {
       expect(warning?.textContent).not.toContain("Failed to fetch");
     });
 
+    test("a send to a chat deleted elsewhere says so and keeps the draft", async () => {
+      await mountLiveReply();
+      const served = globalThis.fetch;
+      globalThis.fetch = Object.assign(
+        (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+          return url === "/api/app/chat"
+            ? Promise.resolve(jsonResponse({ error: "no such conversation" }, 404))
+            : served(input, init);
+        },
+        { preconnect: dom.realFetch.preconnect },
+      );
+      const editor = boxView(dom.container.querySelector(".message-box-wrap")!);
+      if (!editor) throw new Error("composer missing");
+      await act(async () => {
+        editor.dispatch(editor.state.tr.insertText("still wanted"));
+      });
+      await act(async () => {
+        dom.container.querySelector<HTMLButtonElement>(".send-btn")!.click();
+      });
+      await waitUntil(() => dom.container.textContent?.includes("This chat was deleted") === true);
+      expect(dom.container.textContent).not.toContain("no such conversation");
+      expect(editor.state.doc.textContent).toContain("still wanted");
+    });
+
     test("the replayed reply replaces the partial one instead of repeating it", async () => {
       const server = await mountLiveReply();
       server.replay = replyChunks("alpha ", "beta ");

@@ -190,6 +190,19 @@ describe("MemoryView", () => {
 		expect(text()).toContain("Nothing has been kept yet.");
 	});
 
+	test("memory that is off says why as a sentence, like the Status page does", async () => {
+		globalThis.fetch = ((input: RequestInfo | URL) => {
+			const url = pathOf(input);
+			if (url.pathname.endsWith("/memory/status"))
+				return Promise.resolve(json({ ...STATUS, state: "disabled", detail: "memory is not configured" }));
+			return Promise.resolve(json({ error: "memory is not configured" }, 503));
+		}) as typeof fetch;
+		mount();
+		await flush();
+		expect(container.querySelector("h1")?.textContent).toBe("Memory is off");
+		expect(container.querySelector(".mem-health p")?.textContent).toBe("Memory is not configured.");
+	});
+
 	test("a declined confirm never issues the delete", async () => {
 		const seen: string[] = [];
 		globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {

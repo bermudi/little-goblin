@@ -401,3 +401,38 @@ describe("message actions in a narrow chat column", () => {
 		expect(rule(".msg-actions button")).toContain("white-space: nowrap");
 	});
 });
+
+describe("a failed question or key request", () => {
+	test("its tool row is not drawn as a bulleted list", () => {
+		const rule = /(?:^|\n)\.ask-tool-error \{([^}]*)\}/.exec(css)?.[1] ?? "";
+		expect(rule).toMatch(/list-style:\s*none/);
+		expect(rule).toMatch(/padding:\s*0/);
+	});
+});
+
+describe("a voice note in the chat", () => {
+	test("the player takes a full line when the bubble is narrow, so its time and seek bar stay", () => {
+		const pill = /(?:^|\n)\.attachment\.audio \{([^}]*)\}/.exec(css)?.[1] ?? "";
+		const player = /(?:^|\n)\.attachment\.audio audio \{([^}]*)\}/.exec(css)?.[1] ?? "";
+		expect(pill).toMatch(/flex-wrap:\s*wrap/);
+		expect(player).toMatch(/max-width:\s*100%/);
+		expect(player).not.toMatch(/vw/);
+	});
+});
+
+describe("a very long name with no spaces", () => {
+	test("it wraps inside the Needs you card and inside a program card", () => {
+		for (const selector of ["goblin-need-row", "approval-card"]) {
+			const rules = [...css.matchAll(new RegExp(`(?:^|\\n)\\.${selector} \\{([^}]*)\\}`, "g"))].map((m) => m[1]).join("");
+			expect(rules, selector).toMatch(/overflow-wrap:\s*anywhere/);
+		}
+	});
+});
+
+describe("a model row in Settings on a phone", () => {
+	test("the model name wraps, so two similar refs can be told apart", () => {
+		const rule = /(?:^|\n)\.chain-head \.fav-name,\n\.chain-head \.fav-ref \{([^}]*)\}/.exec(css)?.[1] ?? "";
+		expect(rule).toMatch(/white-space:\s*normal/);
+		expect(rule).toMatch(/overflow-wrap:\s*anywhere/);
+	});
+});

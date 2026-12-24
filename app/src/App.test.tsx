@@ -5528,6 +5528,16 @@ describe("app notes and chat navigation", () => {
 		expect(container.querySelectorAll(".conv-title").length).toBe(0);
 	});
 
+	test("Escape that only drops an input method word keeps the history search", async () => {
+		convs = [convRow("fixture chat")];
+		await mount();
+		await typeInto(railSearch(), "half typ", win.HTMLInputElement.prototype);
+		await act(async () => {
+			railSearch().dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, isComposing: true }) as unknown as Event);
+		});
+		expect((railSearch() as unknown as HTMLInputElement).value).toBe("half typ");
+	});
+
 	test("clearing a failed search then querying again drops the stale alert immediately", async () => {
 		searchScript = new Map([["missing", { fail: true }]]);
 		await mount();

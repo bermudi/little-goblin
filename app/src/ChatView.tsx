@@ -1,3 +1,4 @@
+import { isComposing } from "@ui-sdk/core";
 import { Fragment, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useChat } from "@ai-sdk/react";
@@ -327,7 +328,7 @@ function EditMessageBox({
       data-message-edit
       ref={editRef}
       onKeyDown={(event) => {
-        if (event.key === "Escape") {
+        if (event.key === "Escape" && !isComposing(event)) {
           event.preventDefault();
           cancel();
         }
@@ -1831,7 +1832,7 @@ function Chat({
                   if (unlanded.reply !== null) {
                     const at = messageCreatedAt(m);
                     el = (
-                      <div className="msg assistant unlanded">
+                      <div className="msg assistant unlanded" data-message-id={m.id}>
                         <MessageParts
                           parts={unlanded.reply}
                           sentMedia={placedMedia.byReply.get(m.id)}
@@ -1856,7 +1857,7 @@ function Chat({
                     );
                   } else {
                     el = (
-                      <div className="msg system">
+                      <div className="msg system" data-message-id={m.id}>
                         {note}
                         {retryRow}
                       </div>

@@ -818,7 +818,7 @@ const typeField = async (label: string, value: string) => {
 	const field = editorField(label);
 	await act(async () => {
 		field.focus();
-		Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!.call(field, value);
+		Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")!.set!.call(field, value);
 		field.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
 		field.dispatchEvent(new win.KeyboardEvent("keyup", { bubbles: true, key: "n" }) as unknown as Event);
 	});
@@ -843,6 +843,21 @@ test("the editor sends a trimmed name, clears a blanked schedule, and does not s
 	await act(async () => buttonNamed("Save changes").click());
 	await act(async () => buttonNamed("Save changes").click());
 	expect(patches.map((patch) => patch.body)).toEqual([{ name: "Nightly", cron: null }, {}]);
+});
+
+test("a blank name or blank instructions are said plainly and sent nowhere", async () => {
+	const patches: Array<{ id: number; body: Record<string, unknown> }> = [];
+	fakeServer([program({ name: "Sweep", target: "app/chat-01" })], none, "UTC", patches);
+	await openFirst(new LiveStore(null));
+	await act(async () => buttonNamed("Edit").click());
+	await typeField("Name", "  ");
+	await act(async () => buttonNamed("Save changes").click());
+	expect(container.querySelector('[role="alert"]')?.textContent).toBe("the program needs a name");
+	await typeField("Name", "Sweep");
+	await typeField("Instructions", " \n ");
+	await act(async () => buttonNamed("Save changes").click());
+	expect(container.querySelector('[role="alert"]')?.textContent).toBe("the program needs instructions");
+	expect(patches).toEqual([]);
 });
 
 test("reopening the editor shows the program as it is, not what was typed before", async () => {

@@ -5,6 +5,7 @@
 
 import { useEffect, useRef, useState, Fragment } from 'react';
 import type { ReactNode } from 'react';
+import { isComposing } from "@ui-sdk/core";
 import {
 	Select,
 	SelectContent,
@@ -176,7 +177,7 @@ export default function NoteToolbar({
 	// DOM selection collapse; preventing it keeps formatting on the
 	// selection the operator picked.
 	const keepFocus = (e: React.MouseEvent) => e.preventDefault();
-	const currentBlock = BLOCKS.some((b) => b.value === fmt.block) ? fmt.block : "paragraph";
+	const currentBlock = fmt.block === "other" ? "paragraph" : fmt.block;
 
 	function applyLink(): void {
 		const v = href.trim();
@@ -294,7 +295,7 @@ export default function NoteToolbar({
 						value={href}
 						onChange={(e) => setHref(e.target.value)}
 						onKeyDown={(e) => {
-							if (e.key === "Escape") onLinkOpen(false);
+							if (e.key === "Escape" && !isComposing(e)) onLinkOpen(false);
 						}}
 					/>
 					<button type="submit" className="ghost-inline" disabled={href.trim() === ""}>

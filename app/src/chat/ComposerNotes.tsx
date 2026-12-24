@@ -1,3 +1,4 @@
+import { isComposing } from "@ui-sdk/core";
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
@@ -231,7 +232,7 @@ export function NotesPanel({
 			autoHighlight={query.trim() !== ""}
 			onAction={run}
 			onKeyDownCapture={(event) => {
-				if (tagNameOf(event.target) !== "INPUT") return;
+				if (tagNameOf(event.target) !== "INPUT" || isComposing(event)) return;
 				if (event.key === "Enter") {
 					event.preventDefault();
 					event.stopPropagation();

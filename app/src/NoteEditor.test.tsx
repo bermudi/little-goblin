@@ -2176,6 +2176,57 @@ describe("formatting toolbar", () => {
 		expect(patches.at(-1)!.body.body).toBe("Title\n");
 	});
 
+	test("Text style names a deep heading and Paragraph turns it back into text", async () => {
+		root = createRoot(container);
+		const ref = await mount("#### Title", DELAY);
+		await until(() => ref.current?.editor() !== null && container.querySelector('[role="toolbar"][aria-label="Formatting"]') !== null, "the formatting toolbar");
+		await select(ref, 2, 2);
+		const sel = container.querySelector<HTMLButtonElement>('[aria-label="Text style"]')!;
+		await until(() => sel.textContent?.includes("Heading 4") === true, "the deep heading name");
+		await act(async () => sel.click());
+		await tick(0);
+		const paragraph = Array.from(container.querySelectorAll<HTMLElement>('[role="option"]')).find((item) =>
+			item.textContent?.includes("Paragraph"),
+		)!;
+		await act(async () => paragraph.click());
+		await until(() => patches.length >= 1, "the format save");
+		await settle();
+		expect(patches.at(-1)!.body.body).toBe("Title\n");
+	});
+
+	test("Text style names a code block and Paragraph turns it back into text", async () => {
+		root = createRoot(container);
+		const ref = await mount("```\nlet x\n```", DELAY);
+		await until(() => ref.current?.editor() !== null && container.querySelector('[role="toolbar"][aria-label="Formatting"]') !== null, "the formatting toolbar");
+		await select(ref, 2, 2);
+		const sel = container.querySelector<HTMLButtonElement>('[aria-label="Text style"]')!;
+		await until(() => sel.textContent?.includes("Code block") === true, "the code block name");
+		await act(async () => sel.click());
+		await tick(0);
+		const paragraph = Array.from(container.querySelectorAll<HTMLElement>('[role="option"]')).find((item) =>
+			item.textContent?.includes("Paragraph"),
+		)!;
+		await act(async () => paragraph.click());
+		await until(() => patches.length >= 1, "the format save");
+		await settle();
+		expect(patches.at(-1)!.body.body).toBe("let x\n");
+	});
+
+	test("an input method Escape in the link field keeps the link row open", async () => {
+		root = createRoot(container);
+		const ref = await mount("hello world", DELAY);
+		await until(() => ref.current?.editor() !== null && container.querySelector('[role="toolbar"][aria-label="Formatting"]') !== null, "the formatting toolbar");
+		await select(ref, 1, 6);
+		await act(async () => tool("link").click());
+		const input = container.querySelector<HTMLInputElement>('[aria-label="Link address"]')!;
+		await act(async () => {
+			input.dispatchEvent(
+				new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, isComposing: true }) as unknown as Event,
+			);
+		});
+		expect(container.querySelector(".note-fmt-link")).not.toBeNull();
+	});
+
 	test("applying a link returns focus to the note", async () => {
 		root = createRoot(container);
 		const ref = await mount("[hello](https://example.com) world", DELAY);

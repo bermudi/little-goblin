@@ -435,6 +435,35 @@ describe("MemoryView", () => {
 		expect(container.textContent).toContain("second-page");
 	});
 
+	test("a second forget leaves the first one's button busy until it is done", async () => {
+		const docs = [{ ...DOC, id: "doc-a", conversationName: "chat a" }, { ...DOC, id: "doc-b", conversationName: "chat b" }];
+		const deletes: string[] = [];
+		globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+			const url = pathOf(input);
+			if (url.pathname.endsWith("/memory/status")) return Promise.resolve(json(STATUS));
+			if (url.pathname.endsWith("/memory/saves")) return Promise.resolve(saves(docs));
+			if (init?.method === "DELETE") {
+				deletes.push(url.pathname);
+				return new Promise<Response>(() => {});
+			}
+			return Promise.resolve(json(DETAIL));
+		}) as typeof fetch;
+		mount();
+		await flush();
+		for (const row of container.querySelectorAll(".mem-saves .dt-row")) await click(row);
+		await act(async () => {});
+		const buttons = () => [...container.querySelectorAll<HTMLButtonElement>(".mem-expand .danger")];
+		for (const index of [0, 1]) {
+			await click(buttons()[index]);
+			await click(container.querySelector(".confirm-ok"));
+		}
+		expect(deletes).toHaveLength(2);
+		expect(buttons().map((b) => [b.textContent, b.disabled])).toEqual([
+			["Forgetting…", true],
+			["Forgetting…", true],
+		]);
+	});
+
 	test("forgetting a row after Load more keeps the loaded pages on screen", async () => {
 		let docs = Array.from({ length: 45 }, (_, i) => ({ ...DOC, id: `doc-${i}`, conversationName: `chat ${i}` }));
 		globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {

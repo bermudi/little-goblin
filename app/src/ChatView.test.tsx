@@ -4895,6 +4895,31 @@ describe("ChatView edit and branch", () => {
     expect(dom.win.document.activeElement === (edit() as unknown)).toBe(true);
   });
 
+  test("Escape that only drops an input method word keeps the message edit open", async () => {
+    const original = userMsg("u-ime", "first ask");
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/messages"))
+          return jsonResponse({ messages: [original], ratings: [], rateableMessageIds: [] });
+        if (url.includes("/config")) return jsonResponse(configFallback());
+        if (url.includes("/stream")) return new Response(null, { status: 204 });
+        return jsonResponse({});
+      },
+      { preconnect: () => {} },
+    ) as typeof fetch;
+    await mountChat();
+    await settle(() => dom.container.querySelector('button[aria-label="Edit message"]') !== null);
+    await act(async () => dom.container.querySelector<HTMLButtonElement>('button[aria-label="Edit message"]')!.click());
+    const editor = dom.container.querySelector<HTMLElement>('.message-box[aria-label="Edit message"]')!;
+    await act(async () => {
+      editor.dispatchEvent(
+        new dom.win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, isComposing: true }) as unknown as Event,
+      );
+    });
+    expect(dom.container.querySelector(".msg-edit") === null).toBe(false);
+  });
+
   test("edit moves and removes chips while preserving kept parts, with no note picker", async () => {
     const chatPosts: { editMessageId?: string; message: UIMessage }[] = [];
     const original: UIMessage = {
@@ -6407,6 +6432,32 @@ describe("ChatView jump to a found message", () => {
     await render("u3", 2);
     await settle(() => dom.container.querySelector('[data-message-id="u3"]')?.classList.contains("quote-source-flash") === true);
     expect(server.asked).toEqual([]);
+  });
+
+  test("a found file sent by a stopped turn marks the turn that holds it", async () => {
+    const stopped: UIMessage = {
+      id: "s-stopped",
+      role: "system",
+      metadata: {
+        unlanded: {
+          kind: "aborted",
+          runId: "r1",
+          reply: [{ type: "tool-send_file", toolCallId: "t1", state: "output-available", input: {}, output: {} }],
+        },
+      },
+      parts: [{ type: "text", text: "the turn was stopped" }],
+    };
+    const media: UIMessage = {
+      id: "a-media",
+      role: "assistant",
+      metadata: { sentMedia: { replyId: "s-stopped", toolCallId: "t1" } },
+      parts: [{ type: "text", text: "Here is the report" }],
+    };
+    const { render } = await mount([row("u1"), stopped, media]);
+    await render("a-media", 1);
+    await settle(() => dom.container.textContent?.includes("Here is the report") === true);
+    await settle(() => found() === "s-stopped");
+    expect(line()).toBe("");
   });
 
   test("a message that no longer exists opens the chat with one line", async () => {

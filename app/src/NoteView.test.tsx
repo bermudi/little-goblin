@@ -227,6 +227,27 @@ describe("main branch regressions", () => {
 		});
 		await settle();
 	};
+	test("Enter that only finishes an input method word does not save the title", async () => {
+		await mount(async () => {});
+		let saves = 0;
+		const pageFetch = globalThis.fetch;
+		globalThis.fetch = Object.assign(
+			(input: RequestInfo | URL, init?: RequestInit) => {
+				if (init?.method === "PATCH") saves++;
+				return pageFetch(input, init);
+			},
+			{ preconnect: realFetch.preconnect },
+		) as typeof fetch;
+		const title = await typeTitle("half typ");
+		await act(async () => {
+			title.dispatchEvent(new win.KeyboardEvent("keydown", { bubbles: true, key: "Enter", isComposing: true }) as unknown as Event);
+		});
+		await settle();
+		expect(saves).toBe(0);
+		await commitTitle(title);
+		expect(saves).toBe(1);
+	});
+
 	const holdPatches = () => {
 		const pageFetch = globalThis.fetch;
 		const held: (() => void)[] = [];

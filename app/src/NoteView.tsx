@@ -1,3 +1,4 @@
+import { isComposing } from "@ui-sdk/core";
 import { lazy, Suspense, useEffect, useImperativeHandle, useRef, useState, useLayoutEffect } from 'react';
 import type { RefObject } from 'react';
 import type {
@@ -734,7 +735,7 @@ export function NoteView({
 					}}
 					onBlur={saveTitle}
 					onKeyDown={(e) => {
-						if (e.key === "Enter") saveTitle();
+						if (e.key === "Enter" && !isComposing(e)) saveTitle();
 					}}
 					aria-label="Note title"
 					disabled={archived || rewriteBusy}

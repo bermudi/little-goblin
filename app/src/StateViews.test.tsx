@@ -378,6 +378,38 @@ test("a long attachment list gets a name filter", async () => {
 	expect(container.querySelectorAll(".dt-row").length).toBe(1);
 });
 
+test("the name filter searches the names on screen, not the hidden upload prefix", async () => {
+	const extra = [
+		"HTMLInputElement",
+		"HTMLElement",
+		"HTMLUnknownElement",
+		"Node",
+		"Event",
+		"MutationObserver",
+		"getComputedStyle",
+	] as const;
+	for (const name of extra) {
+		globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+		Reflect.set(globalThis, name, Reflect.get(win, name));
+	}
+	const files = Array.from({ length: 10 }, (_, i) => ({
+		name: `app-6f5347e8-bd44-4ca4-9f22-2221f2773b6${i}-${i === 3 ? "appendix.pdf" : `photo_${i}.jpg`}`,
+		bytes: new TextEncoder().encode("x"),
+	}));
+	filesHarness(files);
+	root = createRoot(container);
+	await act(async () => root?.render(<FilesView token={null} />));
+	const input = container.querySelector<HTMLInputElement>("input[aria-label='filter attachments']")!;
+	await act(async () => {
+		const setter = Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!;
+		input.focus();
+		setter.call(input, "app");
+		input.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+		input.dispatchEvent(new win.KeyboardEvent("keyup", { bubbles: true, key: "p" }) as unknown as Event);
+	});
+	expect([...container.querySelectorAll(".dt-row .dt-main")].map((cell) => cell.textContent)).toEqual(["appendix.pdf"]);
+});
+
 test("the Files page shows an upload's own name, not the generated prefix", async () => {
 	const stored = "app-6f5347e8-bd44-4ca4-9f22-2221f2773b60-holiday_plan.pdf";
 	filesHarness([{ name: stored, bytes: new TextEncoder().encode("PDF") }]);

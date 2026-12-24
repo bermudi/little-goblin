@@ -6,7 +6,7 @@ import { Pencil } from "lucide-react";
 import { Clip, DiffStat, ErrBox, PathChip } from './bits.tsx';
 import type { ToolView } from './bits.tsx';
 import { editInputSchema, editOutputSchema } from "./schemas.ts";
-import { clipHead, countLines, firstLine, joinSummary } from "./parse.ts";
+import { clipHead, countLines, firstLine, joinSummary, textLines } from "./parse.ts";
 
 const DIFF_CHARS = 3000;
 
@@ -15,8 +15,7 @@ function diffClip(text: string, mark: string, cls: string) {
   return (
     <Clip
       className={cls}
-      text={shown
-        .split("\n")
+      text={textLines(shown)
         .map((l) => `${mark} ${l}`)
         .join("\n")}
     />

@@ -1,5 +1,6 @@
 "use client";
 
+import { isComposing } from "@ui-sdk/core";
 import { useEffect, useRef, useState } from "react";
 import type { AppConversationList } from "../../src/http/app-wire.ts";
 import { suggestConversationTitle, patchConversation } from "./api.ts";
@@ -80,6 +81,7 @@ export function ConversationTitleEditor({
 				commitRename(false);
 			}}
 			onKeyDown={(event) => {
+				if (isComposing(event)) return;
 				if (event.key === "Escape") {
 					committed.current = true;
 					editSession.current += 1;
@@ -96,7 +98,7 @@ export function ConversationTitleEditor({
 					setDraft(event.target.value);
 				}}
 				onKeyDown={(event) => {
-					if (event.key === "Enter") commitRename(true);
+					if (event.key === "Enter" && !isComposing(event)) commitRename(true);
 				}}
 			/>
 			<button

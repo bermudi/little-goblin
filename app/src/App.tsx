@@ -1,3 +1,4 @@
+import { isComposing } from "@ui-sdk/core";
 import type { UIMessage } from "ai";
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -1444,7 +1445,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							value={query}
 							onChange={(e) => setQuery(e.target.value)}
 							onKeyDown={(e) => {
-								if (e.key === "Escape") setQuery("");
+								if (e.key === "Escape" && !isComposing(e)) setQuery("");
 							}}
 						/>
 					</div>
@@ -1690,7 +1691,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							value={query}
 							onChange={(e) => setQuery(e.target.value)}
 							onKeyDown={(e) => {
-								if (e.key === "Escape") setQuery("");
+								if (e.key === "Escape" && !isComposing(e)) setQuery("");
 							}}
 						/>
 						<LiveLost />

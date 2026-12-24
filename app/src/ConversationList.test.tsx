@@ -273,6 +273,17 @@ for (const key of ["Escape", "Enter"]) test(`leaving a rename with ${key} puts f
 	expect(win!.document.activeElement?.getAttribute("href")).toBe("/app/c/example");
 });
 
+for (const key of ["Escape", "Enter"]) test(`${key} that only finishes an input method word leaves the rename open`, async () => {
+	renderRow();
+	await act(async () => root?.render(<ConversationNav loop={false}><li>{rowElement()}</li></ConversationNav>));
+	await act(async () => container!.querySelector<HTMLButtonElement>('button[aria-label="Rename"]')!.click());
+	const input = container!.querySelector<HTMLInputElement>('input[aria-label="Chat title"]')!;
+	await act(async () => {
+		input.dispatchEvent(new win!.KeyboardEvent("keydown", { key, bubbles: true, isComposing: true }) as unknown as Event);
+	});
+	expect(container!.querySelector('input[aria-label="Chat title"]')).not.toBeNull();
+});
+
 test("archiving from the keyboard leaves focus on the neighbouring chat, not on nothing", async () => {
 	renderRow();
 	await act(async () => root?.render(<nav><ConversationNav loop={false}><li>{rowElement()}</li><li>{rowElement(secondConv)}</li></ConversationNav></nav>));

@@ -10,7 +10,7 @@ import { appAddress, appIdOf, channelOf, formatAddress, parseAddress } from "./c
 import type { ParsedAddress } from "./conversation-address.ts";
 import type { ConversationStore } from "./conversation.ts";
 import { DeleteRefused } from "./conversation-delete.ts";
-import { commitConfigWithAppSettings, openStore } from "./conversation.ts";
+import { captureConversationSettings, commitConfigWithAppSettings, openStore } from "./conversation.ts";
 import type { Config } from "./config-schema.ts";
 import {
 	EVENTS_THROUGH_SQL,
@@ -2877,6 +2877,130 @@ describe("provider removal vs stored thinking", () => {
 			commitConfigWithAppSettings(store, previous, next, {}, () => {}),
 		).toThrow(/conversations\.thinking/);
 		expect(store.get(pinned.id)?.model).toBe("gone/personal");
+		store.close();
+	});
+});
+
+describe("settings and rows the store keeps", () => {
+	const reply = (id: string, text: string): Message => ({ id, role: "assistant", parts: [{ type: "text", text }] });
+
+	test("a telegram turn takes telegram's own model and thinking over the app default", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = store.resolve({ kind: "topic", chatId: -100, threadId: 1 }, "/w");
+		const cfg = {
+			model: "zai/app",
+			thinking: "high",
+			telegram: { model: "zai/phone", thinking: "low" },
+			providers: {},
+		} as unknown as Config;
+		expect(captureConversationSettings(store, conv, cfg)).toMatchObject({ model: "zai/phone", thinking: "low" });
+		store.close();
+	});
+
+	test("a provider that took over another's name does not inherit that one's chats", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const renamed = store.resolve(appAddress("on-a"), "/w", { model: "a/one", thinking: "medium" });
+		const replaced = store.resolve(appAddress("on-b"), "/w", { model: "b/two", thinking: "medium" });
+		const previous = { model: "a/one", thinking: "medium", providers: { a: {}, b: {} } } as unknown as Config;
+		const next = { model: "b/one", thinking: "medium", providers: { b: {} } } as unknown as Config;
+		commitConfigWithAppSettings(store, previous, next, { a: "b" }, () => {});
+		expect(store.get(renamed.id)?.model).toBe("b/one");
+		expect(store.get(replaced.id)?.model).toBe("b/one");
+		store.close();
+	});
+
+	test("resolving an app chat that has no model yet fills it from the defaults, once", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const address = appAddress("bare");
+		expect(store.resolve(address, "/w").model).toBeNull();
+		expect(store.resolve(address, "/w", { model: "zai/m", thinking: "low" })).toMatchObject({
+			model: "zai/m",
+			thinking: "low",
+		});
+		expect(store.resolve(address, "/w", { model: "zai/other", thinking: "high" }).model).toBe("zai/m");
+		store.close();
+	});
+
+	test("a subagent chat starts with its parent, its type, its settings and no memory", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const parent = store.resolve(appAddress("parent"), "/w");
+		const child = store.resolveAgentChild(
+			parent,
+			"research",
+			"look it up",
+			{ model: "zai/m", thinking: "low" },
+			"2026-12-01T00:00:00.000Z",
+		);
+		expect(child).toMatchObject({
+			parentId: parent.id,
+			agentType: "research",
+			title: "look it up",
+			model: "zai/m",
+			thinking: "low",
+			memoryExcluded: true,
+		});
+		store.close();
+	});
+
+	test("a voice button on a reply with no words finds nothing to read", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = store.resolve({ kind: "dm", chatId: 42 }, "/w");
+		const [seq] = store.append(conv.id, [{ id: "a1", role: "assistant", parts: [] }]);
+		store.recordDelivery(conv.id, 9, seq!);
+		expect(store.deliveredReplyText(42, 9)).toBeNull();
+		store.close();
+	});
+
+	test("a bubble recorded a second time reads the newer reply", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = store.resolve({ kind: "dm", chatId: 42 }, "/w");
+		const [first, second] = store.append(conv.id, [reply("a1", "first"), reply("a2", "second")]);
+		store.recordDelivery(conv.id, 9, first!);
+		store.recordDelivery(conv.id, 9, second!);
+		expect(store.deliveredReplyText(42, 9)).toBe("second");
+		store.close();
+	});
+
+	test("saving a frozen prompt again replaces its text, its sources and its tools", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+		store.savePromptSnapshot(conv.id, "old", ["a"], "[{}]");
+		store.savePromptSnapshot(conv.id, "new", ["b"]);
+		expect(store.promptSnapshot(conv.id)).toEqual({ text: "new", sources: ["b"], toolsJson: null });
+		store.close();
+	});
+
+	test("a frozen prompt whose sources are not all text is reported, not served short", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+		store.savePromptSnapshot(conv.id, "text", ["a"]);
+		store.db.run("UPDATE prompt_snapshots SET sources = '[\"a\", 5]'");
+		expect(() => store.promptSnapshot(conv.id)).toThrow(/corrupt prompt snapshot/);
+		store.close();
+	});
+
+	test("a turn that had no tools to keep forgets the earlier turn's tools", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+		store.saveLastTurnTools(conv.id, 1, '[{"name":"bash"}]');
+		expect(store.lastTurnTools(conv.id)?.tools).toEqual([{ name: "bash" }]);
+		store.saveLastTurnTools(conv.id, 2, null);
+		expect(store.lastTurnTools(conv.id)).toBeNull();
+		store.close();
+	});
+
+	test("one group's guest chats never include a group whose id starts the same way", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const own = store.resolve({ kind: "guest", chatId: -100, userId: 5 }, "/w");
+		store.resolve({ kind: "guest", chatId: -1001, userId: 5 }, "/w");
+		expect(store.listGuestConversationIds(-100)).toEqual([own.id]);
+		store.close();
+	});
+
+	test("the database is in WAL mode and waits for a lock instead of failing at once", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		expect(store.db.query<{ journal_mode: string }, []>("PRAGMA journal_mode").get()?.journal_mode).toBe("wal");
+		expect(store.db.query<{ timeout: number }, []>("PRAGMA busy_timeout").get()?.timeout).toBeGreaterThan(0);
 		store.close();
 	});
 });

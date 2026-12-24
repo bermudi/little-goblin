@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { statSync } from "node:fs";
 import type { Config } from "./config-schema.ts";
 import { loadConfig, parseConfig, writeConfig } from "./config.ts";
 import { appAddress } from "./conversation-address.ts";
@@ -320,4 +321,37 @@ describe("app rolling store", () => {
 			store.close();
 		}
 	});
+});
+
+test("an earlier chat day is listed with its name, its last words, when they came, and whether it is shelved", async () => {
+	const store = storeFixture();
+	const day = store.rollApp(config);
+	store.setMeta(day.id, { title: "## Friday **plans**" });
+	store.append(day.id, [{ id: "u1", role: "user", parts: [{ type: "text", text: "book the table" }] }]);
+	store.db.run("UPDATE events SET created_at = '2030-01-02T03:04:05.000Z'");
+	store.setMeta(day.id, { archived: true });
+	store.rollApp(config);
+	const listed = store.appRollChain(5).find((row) => row.id === day.id);
+	expect(listed).toMatchObject({
+		title: "Friday plans",
+		preview: "book the table",
+		updatedAt: "2030-01-02T03:04:05.000Z",
+	});
+	expect(listed?.archivedAt).not.toBeNull();
+	store.close();
+});
+
+test("a bot with no folder gets its own when its chat rolls", () => {
+	const store = storeFixture();
+	const side = store.forkToApp(store.rollApp(config).id, "side-one", "/w", "Garden", { model: "zai/m", thinking: "low" });
+	store.db.run("INSERT INTO bots (id, name, created_at) VALUES ('garden', 'Garden', 0)");
+	store.db.run("INSERT INTO bot_chats (conversation_id, bot_id, main_ordinal) VALUES (?, 'garden', 1)", [side.id]);
+	expect(store.bots.get("garden")?.folder).toBeNull();
+	const next = store.rollBotMain("garden", config);
+	const folder = store.bots.get("garden")?.folder;
+	expect(folder).toContain("garden");
+	expect(statSync(folder ?? "").isDirectory()).toBe(true);
+	expect(next.id).not.toBe(side.id);
+	expect(store.readAppSettings(next.id, config)).toEqual({ model: "zai/m", thinking: "low" });
+	store.close();
 });

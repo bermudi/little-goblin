@@ -1496,7 +1496,9 @@ a time; a newer action settles the older one, so only the latest is
 undoable. Archive undo is an ordinary unarchive PATCH. Delete is
 irreversible server-side, so the client holds it back: the row hides at
 once, `DELETE` fires when the toast settles (timeout, × button, a newer
-toast, `pagehide`), and Undo just un-hides the row — no request. On
+toast, `pagehide`), and Undo just un-hides the row — no request. The six
+seconds keep running while the window has no focus or the tab is hidden,
+and under the pointer, so a confirmed delete cannot wait there unsent. On
 success the row leaves local state before the hold lifts (it can't flash
 back while the refresh runs, or stay if it fails), and a chat reopened
 during the window (search, history) is closed with the selection of that

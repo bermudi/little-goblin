@@ -104,6 +104,46 @@ describe("useUndoToast", () => {
 		expect(log).toEqual(["settle a"]);
 	});
 
+	for (const [name, leave] of [
+		["the window loses focus", () => win.dispatchEvent(new win.Event("blur"))],
+		[
+			"the tab is hidden",
+			() => {
+				Object.defineProperty(win.document, "visibilityState", { value: "hidden", configurable: true });
+				win.document.dispatchEvent(new win.Event("visibilitychange"));
+			},
+		],
+	] as const) {
+		test(`the held action still settles on time when ${name}`, async () => {
+			const realSet = globalThis.setTimeout;
+			const realClear = globalThis.clearTimeout;
+			const timers = new Map<number, { fn: () => void; ms: number }>();
+			let next = 0;
+			globalThis.setTimeout = ((fn: () => void, ms?: number) => {
+				next += 1;
+				timers.set(next, { fn, ms: ms ?? 0 });
+				return next;
+			}) as unknown as typeof setTimeout;
+			globalThis.clearTimeout = ((id: number) => void timers.delete(id)) as unknown as typeof clearTimeout;
+			const run = async (match: (ms: number) => boolean) => {
+				for (const [id, timer] of [...timers]) {
+					if (!match(timer.ms) || !timers.delete(id)) continue;
+					await act(async () => timer.fn());
+				}
+			};
+			try {
+				await show("a");
+				await act(async () => void leave());
+				await run((ms) => ms === 0);
+				await run((ms) => ms > 0 && ms <= UNDO_MS);
+			} finally {
+				globalThis.setTimeout = realSet;
+				globalThis.clearTimeout = realClear;
+			}
+			expect(log).toEqual(["settle a"]);
+		});
+	}
+
 	test("unmounting the host drops the toast without settling", async () => {
 		await show("a");
 		await act(async () => root?.render(null));

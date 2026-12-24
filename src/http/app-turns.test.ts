@@ -1,5 +1,7 @@
 import { describe, expect, jest, test } from "bun:test";
-import { deferred, waitUntil } from "../testkit.ts";
+import { z } from "zod";
+import { defineTool } from "../tool.ts";
+import { deferred, policyForTestTools, waitUntil } from "../testkit.ts";
 import { textModel } from "../testkit/fake-model.ts";
 import { sdkScript } from "../testkit/turn-script-sdk.ts";
 import { APP_TOKEN_NAME, setup } from "./app-testing.ts";
@@ -540,6 +542,79 @@ async function verifyAttachedReaderSurvivesSecondPost(delayMs: number): Promise<
 		http.stop();
 	}
 }
+
+describe("turn controls answer for the real turn", () => {
+	const json = (body: unknown) => ({
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(body),
+	});
+	const probeThenReply = () => {
+		const model = sdkScript();
+		model.script(
+			{ kind: "reply", parts: [{ type: "text", text: "so far" }, { type: "tool-call", toolName: "probe", input: {}, toolCallId: "tool-1" }] },
+			{ kind: "reply", parts: [{ type: "text", text: "finished" }] },
+		);
+		return model;
+	};
+	const probe = (execute: (signal: AbortSignal | undefined) => Promise<{ ok: true }>) => ({
+		policyOf: policyForTestTools(["probe"]),
+		makeTools: () => ({
+			probe: defineTool({
+				description: "test probe",
+				input: z.object({}),
+				execute: (_input, context) => execute(context?.abortSignal),
+			}),
+		}),
+	});
+
+	test("a reader that joins mid-turn gets what was already said", async () => {
+		const started = deferred<void>();
+		const release = deferred<void>();
+		const { http, call } = setup({
+			token: APP_TOKEN_NAME,
+			scriptedModel: probeThenReply(),
+			...probe(async () => {
+				started.resolve();
+				await release.promise;
+				return { ok: true };
+			}),
+		});
+		try {
+			await call("/api/app/conversations", json({ id: "chat-01" }));
+			await call("/api/app/chat", json({
+				conversationId: "app/chat-01",
+				message: { id: "m1", role: "user", parts: [{ type: "text", text: "go" }] },
+			}));
+			await started.promise;
+			const late = await call("/api/app/conversations/chat-01/stream");
+			expect(late.status).toBe(200);
+			release.resolve();
+			const body = await late.text();
+			expect(body).toContain("so far");
+			expect(body).toContain("finished");
+		} finally {
+			release.resolve();
+			http.stop();
+		}
+	});
+
+	test("compacting a chat with nothing to fold says why", async () => {
+		const { http, call, runtime, store } = setup({ token: APP_TOKEN_NAME });
+		try {
+			await call("/api/app/conversations", json({ id: "chat-01" }));
+			const direct = await runtime.compact(store.get("app/chat-01")!);
+			const res = await call("/api/app/conversations/chat-01/compact", { method: "POST" });
+			expect(direct.kind).not.toBe("compacted");
+			expect(await res.json()).toEqual({
+				compacted: false,
+				reason: direct.kind === "compacted" ? "" : direct.reason,
+			});
+		} finally {
+			http.stop();
+		}
+	});
+});
 
 describe("POST does not interrupt an attached /stream reader", () => {
 	test("an early mid-turn POST leaves the live stream intact", async () => {

@@ -72,6 +72,7 @@ describe("app config", () => {
 				body: JSON.stringify({ model: "zai/glm-5.3", thinking: "xhigh" }),
 			});
 			expect(clamped.status).toBe(200);
+			expect(await clamped.json()).toMatchObject({ thinking: "max", thinkingClamped: { from: "xhigh", to: "max" } });
 			expect(configRef.current.model).toBe("zai/glm-5.3");
 			expect(configRef.current.thinking).toBe("max");
 			expect(configRef.current.telegram).toMatchObject({ model: "zai/m", thinking: "medium" });

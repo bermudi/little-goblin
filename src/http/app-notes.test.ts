@@ -5,6 +5,7 @@ import { appAddress } from "../conversation-address.ts";
 import { setLogLevel } from "../log.ts";
 import { LITTLE_GOBLIN_NOTE_OWNER } from "../note-owner.ts";
 import { NOTE_BODY_MAX } from "../notes.ts";
+import { deferred } from "../testkit.ts";
 import type { NoteEdit, NoteEditPage } from "../note-edit.ts";
 import { APP_TOKEN_NAME, setup } from "./app-testing.ts";
 import type { AppNote, AppNoteBatch, AppNoteList, ChatNotePinCandidates, ChatNotePinsView } from "./app-wire.ts";
@@ -151,6 +152,23 @@ describe("app notes", () => {
 			expect((await patchJson(call, path, { archived: true })).status).toBe(200);
 			expect((await call(path, { method: "DELETE" })).status).toBe(200);
 			expect((await call(`${path}/edits/4`)).status).toBe(404);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("older edits are reached with before, and a note for a missing chat is refused", async () => {
+		const { http, call, notes } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const note = (await (await create(call, { title: "Log", body: "a" })).json()) as AppNote;
+			const path = `/api/app/notes/${note.id}`;
+			expect((await patchJson(call, path, { body: "b" }, { "if-match": '"1"' })).status).toBe(200);
+			expect((await patchJson(call, path, { body: "c" }, { "if-match": '"2"' })).status).toBe(200);
+			const older = (await (await call(`${path}/edits?before=2`)).json()) as NoteEditPage;
+			expect(older.edits.map(({ rev }) => rev)).toEqual([1]);
+			const orphan = await create(call, { title: "Orphan", conversation: "app/nope" });
+			expect(orphan.status).toBe(404);
+			expect(notes.list({ q: "Orphan" })).toEqual([]);
 		} finally {
 			http.stop();
 		}
@@ -361,6 +379,8 @@ describe("app notes", () => {
 			);
 			expect(ok.status).toBe(200);
 			expect(ok.headers.get("etag")).toBe('"2"');
+			const weak = await patchJson(call, `/api/app/notes/${note.id}`, { body: "v2" }, { "if-match": 'W/"2"' });
+			expect(weak.status).toBe(200);
 			const flagged = await patchJson(call, `/api/app/notes/${note.id}`, {
 				pinned: true,
 				archived: true,
@@ -750,6 +770,7 @@ describe("app note rewrite", () => {
 		init: RequestInit = {},
 	) =>
 		call(`/api/app/notes/${id}/rewrite`, {
+			...init,
 			method: "POST",
 			headers: { "content-type": "application/json", ...(init.headers ?? {}) },
 			body: JSON.stringify(body),
@@ -840,6 +861,32 @@ describe("app note rewrite", () => {
 			const { error } = (await limited.json()) as { error: string };
 			expect(error).toContain("rate-limited");
 			expect(error).not.toContain("private");
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("cancelling a rewrite cancels the model call", async () => {
+		const asked = deferred<AbortSignal | undefined>();
+		const cancelled = deferred<void>();
+		const { http, call } = setup({
+			token: APP_TOKEN_NAME,
+			rewriteNote: (_id, _input, signal) => new Promise((_resolve, reject) => {
+				signal?.addEventListener("abort", () => {
+					cancelled.resolve();
+					reject(new Error("aborted"));
+				});
+				asked.resolve(signal);
+			}),
+		});
+		try {
+			const note = (await (await create(call, { title: "t", body: "v1" })).json()) as { id: string };
+			const operator = new AbortController();
+			const pending = postRewrite(call, note.id, goodBody, { signal: operator.signal }).catch(() => null);
+			await asked.promise;
+			operator.abort();
+			await cancelled.promise;
+			await pending;
 		} finally {
 			http.stop();
 		}

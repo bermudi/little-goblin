@@ -838,13 +838,13 @@ export function getMessages(
 	token: string | null,
 	id: string,
 	before?: string,
+	through?: string,
 ): Promise<AppMessageList> {
-	return request(
-		token,
-		`/api/app/conversations/${appSegment(id)}/messages${
-			before === undefined ? "" : `?before=${encodeURIComponent(before)}`
-		}`,
-	);
+	const query = [
+		...(before === undefined ? [] : [`before=${encodeURIComponent(before)}`]),
+		...(through === undefined ? [] : [`through=${encodeURIComponent(through)}`]),
+	].join("&");
+	return request(token, `/api/app/conversations/${appSegment(id)}/messages${query === "" ? "" : `?${query}`}`);
 }
 
 // The document reader — bytes through the same door and auth as

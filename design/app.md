@@ -1451,6 +1451,19 @@ reconciliation doesn't cover loaded pages; copy, branch and rating work
 anywhere. Loading a page shifts scrollTop by the added height so the view
 doesn't jump.
 
+**A search hit opens at its message (ruling 2026-12-24).** A hit names its
+message id. The app opens the chat, scrolls to that message and tints it
+for a moment. A message above the loaded window is read with
+`?before=<cursor>&through=<id>`, which serves one page from the found
+message (and a few rows before it) up to the cursor, so the loaded range
+stays one unbroken run and nothing new is on screen. A fold needs no
+special case: the app keeps folded messages in the transcript. A message
+that an Edit or Retry removed opens the chat with "That message is no
+longer in this chat." A failed read says so and offers "Try again".
+Rejected: a separate view around the hit, which needs a second way to page
+and to rejoin the live end. Accepted: a hit far back in a very long chat
+loads everything after it.
+
 ## Interrupted turns (ruling 2026-11-16, #594)
 
 A crash leaves a turn `interrupted` in the journal (design/runtime-turn.md →

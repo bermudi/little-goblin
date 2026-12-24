@@ -18,6 +18,7 @@ import { messageText } from "./memory/mod.ts";
 export interface HistoryHit {
 	conversationId: string;
 	title: string | null;
+	messageId: string;
 	seq: number;
 	role: string;
 	text: string;
@@ -152,6 +153,7 @@ export function makeConversationHistory(
 				hit: {
 					conversationId: r.cid,
 					title: r.title,
+					messageId: message.id,
 					seq: r.seq,
 					role: r.role,
 					text: spokenWords(message),
@@ -259,7 +261,7 @@ export function makeConversationHistory(
 			if (message === null || isMachineryMessage(message)) continue;
 			const text = messageText(message).trim() || attachmentNames(message);
 			if (text === "") continue;
-			said.push({ conversationId: r.cid, title: r.title, seq: r.seq, role: r.role, text, createdAt: r.created_at });
+			said.push({ conversationId: r.cid, title: r.title, messageId: message.id, seq: r.seq, role: r.role, text, createdAt: r.created_at });
 		}
 		return said;
 	}

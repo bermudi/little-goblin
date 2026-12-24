@@ -5,6 +5,7 @@ import { DefaultChatTransport, getToolName, isToolUIPart } from 'ai';
 import { flushSync } from 'react-dom';
 import type { ChatTransport, UIMessage } from 'ai';
 import {
+  ApiError,
   appSegment,
   branchConversation,
   getMessages,
@@ -162,6 +163,24 @@ function sendFailureText(error: unknown, fallback: string): string {
 }
 
 // ---------- the chat ----------
+
+export interface JumpTarget {
+  messageId: string;
+  n: number;
+}
+
+const FLASH_MS = 1200;
+
+function messageRow(scroller: HTMLElement | null, messageId: string): HTMLElement | null {
+  const rows = scroller?.querySelectorAll<HTMLElement>("[data-message-id]") ?? [];
+  return [...rows].find((row) => row.getAttribute("data-message-id") === messageId) ?? null;
+}
+
+function flashRow(row: HTMLElement, scroller: HTMLElement | null) {
+  row.scrollIntoView({ block: scroller !== null && row.offsetHeight > scroller.clientHeight ? "start" : "center" });
+  row.classList.add("quote-source-flash");
+  setTimeout(() => row.classList.remove("quote-source-flash"), FLASH_MS);
+}
 
 function askNotifyPermission() {
   if (androidPushBridge() !== undefined) return;
@@ -430,6 +449,8 @@ export function ChatView({
   onFollowStarted,
   header,
   placeholder,
+  jumpTo,
+  onJumped,
   now = Date.now(),
 }: {
   token: string | null;
@@ -457,6 +478,8 @@ export function ChatView({
   onFollowStarted?: (() => void) | undefined;
   header?: ReactNode;
   placeholder?: string | undefined;
+  jumpTo?: JumpTarget | undefined;
+  onJumped?: ((n: number) => void) | undefined;
   now?: number;
 }) {
   const [initial, setInitial] = useState<{
@@ -551,6 +574,8 @@ export function ChatView({
         onFollowStarted={onFollowStarted}
         header={header}
         placeholder={placeholder}
+        jumpTo={jumpTo}
+        onJumped={onJumped}
         now={now}
       />
     </NoteConversationContext>
@@ -585,6 +610,8 @@ function Chat({
   onFollowStarted,
   header,
   placeholder,
+  jumpTo,
+  onJumped,
   now,
 }: {
   token: string | null;
@@ -618,6 +645,8 @@ function Chat({
   onFollowStarted?: (() => void) | undefined;
   header?: ReactNode;
   placeholder?: string | undefined;
+  jumpTo?: JumpTarget | undefined;
+  onJumped?: ((n: number) => void) | undefined;
   now: number;
 }) {
   // The transport only reconnects; sends go through postChat. token
@@ -660,40 +689,42 @@ function Chat({
   };
   const [olderLoading, setOlderLoading] = useState(false);
   const [olderError, setOlderError] = useState<string | null>(null);
-  const loadOlder = () => {
+  const readOlder = async (through?: string): Promise<boolean> => {
     const from = olderNow.current;
-    if (from.cursor === null || olderLoading) return;
+    if (from.cursor === null) return false;
     const revision = transcriptRevision.current;
     const read = ++reads.current.issued;
+    anchorScroll.current = through === undefined ? (scrollRef.current?.scrollHeight ?? null) : null;
+    const r = await getMessages(token, conversationId, from.cursor, through);
+    if (
+      revision !== transcriptRevision.current ||
+      olderNow.current !== from ||
+      r.start + r.messages.length !== from.start
+    ) {
+      anchorScroll.current = null;
+      refreshTranscript();
+      return false;
+    }
+    markStored(r.messages.map((m) => m.id), read);
+    setOlder({
+      messages: [...r.messages, ...from.messages],
+      start: r.start,
+      cursor: r.olderCursor,
+    });
+    if (read < reads.current.applied) return true;
+    setMarks(r.compactions ?? []);
+    applyRatingSnapshot(r.ratings, r.rateableMessageIds);
+    return true;
+  };
+  const loadOlder = () => {
+    if (olderNow.current.cursor === null || olderLoading) return;
     setOlderLoading(true);
     setOlderError(null);
-    anchorScroll.current = scrollRef.current?.scrollHeight ?? null;
-    void getMessages(token, conversationId, from.cursor)
-      .then(
-        (r) => {
-          if (
-            revision !== transcriptRevision.current ||
-            olderNow.current !== from ||
-            r.start + r.messages.length !== from.start
-          ) {
-            anchorScroll.current = null;
-            refreshTranscript();
-            return;
-          }
-          markStored(r.messages.map((m) => m.id), read);
-          setOlder({
-            messages: [...r.messages, ...from.messages],
-            start: r.start,
-            cursor: r.olderCursor,
-          });
-          if (read < reads.current.applied) return;
-          setMarks(r.compactions ?? []);
-          applyRatingSnapshot(r.ratings, r.rateableMessageIds);
-        },
-        (err: unknown) =>
-          setOlderError(
-            err instanceof Error ? err.message : "history failed to load",
-          ),
+    void readOlder()
+      .catch((err: unknown) =>
+        setOlderError(
+          err instanceof Error ? err.message : "history failed to load",
+        ),
       )
       .finally(() => setOlderLoading(false));
   };
@@ -838,15 +869,15 @@ function Chat({
       const backup = editBackup.current;
       editBackup.current = null;
       if (backup === null) return;
-      reloadTranscript("replace", backup);
+      void reloadTranscript("replace", backup);
     },
   });
   const reloadTranscript = (mode: "merge" | "replace", fallback?: UIMessage[]) => {
     const revision = transcriptRevision.current;
     const read = ++reads.current.issued;
-    void getMessages(token, conversationId).then(
+    return getMessages(token, conversationId).then(
       (r) => {
-        if (revision !== transcriptRevision.current || read < reads.current.applied) return;
+        if (revision !== transcriptRevision.current || read < reads.current.applied) return r.messages;
         reads.current.applied = read;
         if (read > reads.current.failed) {
           reads.current.replace = false;
@@ -866,22 +897,24 @@ function Chat({
         markStored(r.messages.map((m) => m.id), read);
         applyRatingSnapshot(r.ratings, r.rateableMessageIds);
         setMarks(r.compactions ?? []);
+        return r.messages;
       },
       (err: unknown) => {
         console.warn("history re-read failed", err);
         if (fallback !== undefined) setMessages(fallback);
-        if (revision !== transcriptRevision.current || read < reads.current.applied) return;
+        if (revision !== transcriptRevision.current || read < reads.current.applied) return null;
         if (mode === "replace") reads.current.replace = true;
         reads.current.failed = Math.max(reads.current.failed, read);
-        if (read <= reads.current.counted) return;
+        if (read <= reads.current.counted) return null;
         reads.current.counted = reads.current.issued;
         setReadFailures((n) => n + 1);
+        return null;
       },
     );
   };
-  const retryRead = useEffectEvent(() =>
-    reloadTranscript(reads.current.replace && status !== "streaming" && status !== "submitted" ? "replace" : "merge"),
-  );
+  const retryRead = useEffectEvent(() => {
+    void reloadTranscript(reads.current.replace && status !== "streaming" && status !== "submitted" ? "replace" : "merge");
+  });
   useEffect(() => {
     if (readFailures === 0) return;
     const timer = setTimeout(
@@ -890,7 +923,9 @@ function Chat({
     );
     return () => clearTimeout(timer);
   }, [readFailures]);
-  const refreshTranscript = () => reloadTranscript("merge");
+  const refreshTranscript = () => {
+    void reloadTranscript("merge");
+  };
   const unstoredReplies = (rows: UIMessage[]) =>
     rows.filter((m) => m.role === "assistant" && !storedAsOf.has(m.id)).map((m) => m.id);
   const settleEarlierReplies = useEffectEvent(() => {
@@ -1127,7 +1162,7 @@ function Chat({
       }
     },
   );
-  const onIdle = useEffectEvent(() => reloadTranscript("merge"));
+  const onIdle = useEffectEvent(() => refreshTranscript());
   const onSettled = useEffectEvent(() => {
     if (turnStore.get().serverLive && !gate.readerAttached) resumeFromEvents();
   });
@@ -1199,12 +1234,19 @@ function Chat({
     return result;
   };
   const queuedSends = useRef(new Set<string>());
+  const [seek, setSeek] = useState<{ messageId: string; state: "looking" | "found" | "gone" | "failed" } | null>(null);
+  const seekAttempt = useRef(0);
+  const dropSeek = () => {
+    seekAttempt.current++;
+    setSeek(null);
+  };
   const submit = async (
     message: { parts?: UIMessage["parts"]; text?: string },
     whenBusy: "steer" | "followUp" = "steer",
   ): Promise<boolean> => {
     setLiveCtx(null);
     setSendFailure(null);
+    dropSeek();
     const optimistic: UIMessage = {
       id: crypto.randomUUID(),
       role: "user",
@@ -1352,6 +1394,51 @@ function Chat({
       ? ""
       : unlandedLast === null ? "Reply finished." : "The turn ended without a reply.";
   const placedMedia = useMemo(() => placeSentMedia(displayed), [displayed]);
+  const reachMessage = async (messageId: string): Promise<boolean> => {
+    if (displayed.some((m) => m.id === messageId)) return true;
+    for (let tries = 0; tries < 3 && olderNow.current.cursor !== null; tries++) {
+      try {
+        if (await readOlder(messageId)) return true;
+      } catch (err) {
+        if (!(err instanceof ApiError && err.status === 404)) throw err;
+        break;
+      }
+    }
+    const newest = await reloadTranscript("merge");
+    if (newest === null) throw new Error("history failed to load");
+    return newest.some((m) => m.id === messageId);
+  };
+  const jumpToMessage = (messageId: string) => {
+    const attempt = ++seekAttempt.current;
+    setSeek({ messageId, state: "looking" });
+    void reachMessage(messageId).then(
+      (reached) => {
+        if (attempt === seekAttempt.current) setSeek({ messageId, state: reached ? "found" : "gone" });
+      },
+      (err: unknown) => {
+        console.warn("found message read failed", err);
+        if (attempt === seekAttempt.current) setSeek({ messageId, state: "failed" });
+      },
+    );
+  };
+  const takeJump = useEffectEvent((target: JumpTarget) => {
+    jumpToMessage(target.messageId);
+    onJumped?.(target.n);
+  });
+  useEffect(() => {
+    if (jumpTo !== undefined) takeJump(jumpTo);
+  }, [jumpTo]);
+  useEffect(() => {
+    if (seek?.state !== "found") return;
+    const holder = [...placedMedia.byReply].find(([, calls]) =>
+      [...calls.values()].some((records) => records.some((m) => m.id === seek.messageId)),
+    );
+    const row = messageRow(scrollRef.current, holder?.[0] ?? seek.messageId);
+    if (row === null) return;
+    setSeek(null);
+    follow.gesture("up");
+    flashRow(row, scrollRef.current);
+  }, [seek, displayed, placedMedia, follow]);
   const visible = useMemo(
     () => displayed.filter((m) => !placedMedia.hidden.has(m)),
     [displayed, placedMedia],
@@ -1491,7 +1578,7 @@ function Chat({
             replaces: new Set(messages.slice(index).map((row) => row.id)),
           },
         ]);
-        reloadTranscript("replace");
+        void reloadTranscript("replace");
         setSendFailure(sendFailureText(err, "Couldn't save your edit. Try again."));
       },
     );
@@ -1594,7 +1681,7 @@ function Chat({
                 if (!marksByIndex.has(i)) return null;
               } else if (isHandoverCard(m.parts) || m.parts.some((part) => part.type === HANDOVER_STOP_PART)) {
                 el = (
-                  <div data-outline-anchor={m.role === "user" ? m.id : undefined}>
+                  <div data-outline-anchor={m.role === "user" ? m.id : undefined} data-message-id={m.id}>
                     <HandoverCard parts={m.parts} token={token} />
                   </div>
                 );
@@ -1876,9 +1963,25 @@ function Chat({
         {readFailures > 1 && !behind && (
           <p className="chat-behind" role="status">
             Couldn't load the latest messages. This chat may be out of date.{" "}
-            <button type="button" onClick={() => reloadTranscript("merge")}>
+            <button type="button" onClick={refreshTranscript}>
               Try again
             </button>
+          </p>
+        )}
+        {seek !== null && seek.state !== "found" && (
+          <p className="chat-behind found-note" role="status">
+            {seek.state === "looking" ? (
+              "Finding that message…"
+            ) : seek.state === "gone" ? (
+              "That message is no longer in this chat."
+            ) : (
+              <>
+                Couldn't load that message.{" "}
+                <button type="button" onClick={() => jumpToMessage(seek.messageId)}>
+                  Try again
+                </button>
+              </>
+            )}
           </p>
         )}
         {turn.stopError !== null && (
@@ -1899,11 +2002,9 @@ function Chat({
           onOpenNote={rowOpenNote}
           notes={notePins ? { kind: "chat", conversationId, rolling } : undefined}
           onGoToQuote={(messageId) => {
-            const source = scrollRef.current?.querySelector(`[data-message-id="${CSS.escape(messageId)}"]`);
-            if (!(source instanceof HTMLElement)) return false;
-            source.scrollIntoView({ block: "center" });
-            source.classList.add("quote-source-flash");
-            setTimeout(() => source.classList.remove("quote-source-flash"), 1200);
+            const source = messageRow(scrollRef.current, messageId);
+            if (source === null) return false;
+            flashRow(source, scrollRef.current);
             follow.gesture("up");
             return true;
           }}

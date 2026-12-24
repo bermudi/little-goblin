@@ -2107,6 +2107,11 @@ h6.md-h {
 	from { background: color-mix(in oklab, var(--app-accent) 24%, transparent); }
 	to { background: transparent; }
 }
+@media (prefers-reduced-motion: reduce) {
+	.msg.quote-source-flash {
+		background: color-mix(in oklab, var(--app-accent) 16%, transparent);
+	}
+}
 
 .msg-meta {
 	font-family: var(--font-mono);

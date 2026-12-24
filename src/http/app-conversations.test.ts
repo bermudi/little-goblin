@@ -429,6 +429,57 @@ describe("app conversations", () => {
 		}
 	});
 
+	test("a search hit names its message, and ?through= pages back to it", async () => {
+		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
+		try {
+			await call("/api/app/conversations", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ id: "found-01" }),
+			});
+			const ids: string[] = [];
+			for (let i = 0; i < 300; i++) {
+				store.append("app/found-01", [
+					{ id: `u${i}`, role: "user", parts: [{ type: "text", text: i === 40 ? "the zebrafinch" : `q${i}` }] },
+				]);
+				ids.push(`u${i}`);
+			}
+			store.setCompaction("app/found-01", {
+				boundarySeq: 100,
+				summary: "older talk",
+				tokensBefore: 1200,
+				model: "test/model",
+				createdAt: "2026-11-09T14:09:05.456Z",
+				tailEvents: 200,
+			});
+
+			const search = (await (await call("/api/app/search?q=zebrafinch")).json()) as {
+				hits: { messageId: string }[];
+			};
+			expect(search.hits.map((h) => h.messageId)).toEqual(["u40"]);
+
+			type Page = { messages: { id: string }[]; start: number; olderCursor: string | null };
+			const read = async (query: string) => call(`/api/app/conversations/found-01/messages${query}`);
+			const newest = (await (await read("")).json()) as Page;
+			expect(newest.start).toBe(100);
+
+			const res = await read(`?before=${newest.olderCursor}&through=u40`);
+			expect(res.status).toBe(200);
+			const page = (await res.json()) as Page;
+			expect(page.start + page.messages.length).toBe(newest.start);
+			expect(page.start).toBeLessThanOrEqual(30);
+			expect(page.messages.map((m) => m.id)).toEqual(ids.slice(page.start, newest.start));
+
+			const gone = await read(`?before=${newest.olderCursor}&through=rewound-away`);
+			expect(gone.status).toBe(404);
+			expect(await gone.json()).toEqual({ error: "no such message" });
+			const newer = await read(`?before=${newest.olderCursor}&through=u250`);
+			expect(newer.status).toBe(404);
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("served messages carry the row's append stamp as metadata.createdAt", async () => {
 		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
 		try {

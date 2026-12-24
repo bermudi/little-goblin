@@ -316,6 +316,7 @@ const TITLE_DIGEST_PART_CHARS = 500;
 // /messages serves the newest window plus an olderCursor instead of
 // the whole transcript — history stays bounded however big it grows.
 const MESSAGES_PAGE = 200;
+const FOUND_LEAD = 20;
 const BRANCH_MARK = " (branch)";
 export function titleDigest(history: readonly Message[]): string {
 	const users = history
@@ -997,7 +998,8 @@ export async function handleConversationsRoute(
 		// names, so a mid-order anchored arrival can never skip or
 		// double-serve a row.
 		let end = slim.length;
-		const before = new URL(req.url).searchParams.get("before");
+		const { searchParams } = new URL(req.url);
+		const before = searchParams.get("before");
 		if (before !== null) {
 			const m = /^(\d+):(\d+)$/.exec(before);
 			if (m === null) {
@@ -1013,7 +1015,16 @@ export async function handleConversationsRoute(
 			});
 			end = i === -1 ? slim.length : i;
 		}
-		const start = Math.max(0, end - MESSAGES_PAGE);
+		let start = Math.max(0, end - MESSAGES_PAGE);
+		const through = searchParams.get("through");
+		if (through !== null) {
+			const found = store.messageEvent(convId.id, through);
+			const at = found === null ? -1 : slim.findIndex((e) => e.seq === found.seq);
+			if (at === -1 || at >= end) {
+				return Response.json({ error: "no such message" }, { status: 404, headers: NO_STORE });
+			}
+			start = Math.max(0, Math.min(start, at - FOUND_LEAD));
+		}
 		const entries = store.historyData(
 			convId.id,
 			slim.slice(start, end).map((e) => e.seq),

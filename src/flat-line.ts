@@ -17,7 +17,7 @@ export function flatLine(text: string): string {
 	return restore(marked).replace(/\s+/g, " ").trim();
 }
 
-const TABLE_RULE = /^[ \t]*\|?(?:[ \t]*:?-+:?[ \t]*\|)+(?:[ \t]*:?-+:?)?[ \t]*$/;
+const TABLE_RULE = /^[ \t]*(?:\|[ \t]*)?(?::?-+:?[ \t]*\|[ \t]*)+(?::?-+:?[ \t]*)?$/;
 const PIPED_ROW = /^[ \t]*\|.*\|[ \t]*$/;
 
 function tableCells(line: string): string {

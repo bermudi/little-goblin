@@ -317,7 +317,7 @@ const ALERT_HEAD = /^\[!(note|tip|important|warning|caution)\]\s*$/i;
 // render their own position.
 const ITEM = /^(\s*)([-*+]|\d+[.)])\s+(?:\[( |x|X)\]\s+)?(.*)$/;
 // GFM pipe-table separator row.
-const TABLE_SEP = /^\s*\|?\s*:?-{1,}:?[\s|:.-]*$/;
+const TABLE_SEP = /^\s*(?:\|\s*)?:?-[\s|:.-]*$/;
 
 function splitRow(line: string): string[] {
 	const t = line.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "");

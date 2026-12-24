@@ -1,5 +1,5 @@
-import { describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { describe, expect, jest, test } from "bun:test";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { appendAuthRecord, invokesPassCliDirectly, loadAuth, loadAuthFile } from "./auth.ts";
 import { useHome } from "./testkit.ts";
@@ -231,5 +231,126 @@ describe("invokesPassCliDirectly", () => {
 		"p`echo a`ss-cli item view x",
 	])("ignores %s", (cmd) => {
 		expect(invokesPassCliDirectly(cmd)).toBe(false);
+	});
+});
+
+describe("what a key store keeps across rotation, failure and bad commands", () => {
+	const store = (records: Array<{ name: string; value: string }>) => {
+		const dir = useHome("goblin-auth-keeps-");
+		writeAuth(dir, records.map((r) => JSON.stringify(r)).join("\n"));
+		return { dir, auth: loadAuth() };
+	};
+	const snapshotTool = (dir: string, body: string) => {
+		const executable = join(dir, "pass-keys");
+		writeFileSync(executable, `#!/bin/sh\n${body}\n`, { mode: 0o700 });
+		return `!${executable} get test-profile TEST_KEY`;
+	};
+
+	test("a new key replaces the old one at once, even after the old one was read", async () => {
+		const { auth } = store([{ name: "k", value: "old-fixture" }]);
+		expect(await auth.resolve("k")).toBe("old-fixture");
+		auth.put("k", "new-fixture");
+		expect(await auth.resolve("k")).toBe("new-fixture");
+	});
+
+	test("a key typed over a refused command record works", async () => {
+		const { auth } = store([{ name: "k", value: "!pass-cli item view x" }]);
+		expect(auth.isCommand("k")).toBe(true);
+		await expect(auth.resolve("k")).rejects.toThrow("pass-cli");
+		auth.put("k", "typed-fixture");
+		expect(auth.isCommand("k")).toBe(false);
+		expect(await auth.resolve("k")).toBe("typed-fixture");
+	});
+
+	test("a snapshot key is read again after its local copy is replaced", async () => {
+		const { dir, auth } = store([]);
+		const record = snapshotTool(dir, "cat \"$(dirname \"$0\")/key\"");
+		writeFileSync(join(dir, "key"), "first-fixture\n");
+		auth.put("mailbox", record);
+		expect(await auth.resolveSnapshot("mailbox")).toBe("first-fixture");
+		writeFileSync(join(dir, "key"), "second-fixture\n");
+		auth.put("mailbox", record);
+		expect(await auth.resolveSnapshot("mailbox")).toBe("second-fixture");
+	});
+
+	test("a snapshot key keeps its own spaces, and more than one line is refused", async () => {
+		const { dir, auth } = store([]);
+		auth.put("mailbox", snapshotTool(dir, "cat \"$(dirname \"$0\")/key\""));
+		writeFileSync(join(dir, "key"), " spaced fixture \n");
+		expect(await auth.resolveSnapshot("mailbox")).toBe(" spaced fixture ");
+		writeFileSync(join(dir, "key"), "line-one\nline-two\n");
+		auth.put("mailbox", snapshotTool(dir, "cat \"$(dirname \"$0\")/key\""));
+		await expect(auth.resolveSnapshot("mailbox")).rejects.toThrow("one line");
+	});
+
+	test("a failed snapshot read is tried again next time", async () => {
+		const { dir, auth } = store([]);
+		auth.put("mailbox", snapshotTool(dir, "cat \"$(dirname \"$0\")/key\""));
+		await expect(auth.resolveSnapshot("mailbox")).rejects.toThrow("exited");
+		writeFileSync(join(dir, "key"), "late-fixture\n");
+		expect(await auth.resolveSnapshot("mailbox")).toBe("late-fixture");
+	});
+
+	test("callers share one run of a command, and a failed run is tried again", async () => {
+		const { dir, auth } = store([]);
+		const script = join(dir, "once.sh");
+		writeFileSync(script, "#!/bin/sh\ncd \"$(dirname \"$0\")\"\necho run >> runs\ncat key\n", { mode: 0o700 });
+		auth.put("k", `!${script}`);
+		await expect(auth.resolve("k")).rejects.toThrow("exited");
+		writeFileSync(join(dir, "key"), "shared-fixture\n");
+		const both = await Promise.all([auth.resolve("k"), auth.resolve("k")]);
+		expect(both).toEqual(["shared-fixture", "shared-fixture"]);
+		expect(await auth.resolve("k")).toBe("shared-fixture");
+		expect(readFileSync(join(dir, "runs"), "utf8")).toBe("run\nrun\n");
+	});
+
+	test("a command that prints nothing is an error, not an empty key", async () => {
+		const { auth } = store([{ name: "k", value: "!true" }]);
+		await expect(auth.resolve("k")).rejects.toThrow("no output");
+	});
+
+	test("a command that hangs is given up on", async () => {
+		const { auth } = store([{ name: "k", value: "!exec sleep 30" }]);
+		jest.useFakeTimers();
+		try {
+			const refused = auth.resolve("k").then(
+				() => "resolved",
+				(err: unknown) => String(err),
+			);
+			jest.advanceTimersByTime(15_000);
+			expect(await refused).toContain("timed out");
+		} finally {
+			jest.useRealTimers();
+		}
+	});
+
+	test("a new key file is private whatever the umask, and a shared one takes no new key", () => {
+		const dir = useHome("goblin-auth-mode-");
+		const file = join(dir, "auth.jsonl");
+		const previous = process.umask(0o277);
+		try {
+			appendAuthRecord(file, "a", "fixture-value");
+		} finally {
+			process.umask(previous);
+		}
+		expect(statSync(file).mode & 0o777).toBe(0o600);
+		chmodSync(file, 0o644);
+		expect(() => appendAuthRecord(file, "b", "fixture-value")).toThrow("insecure permissions");
+		expect(readFileSync(file, "utf8")).not.toContain('"b"');
+	});
+
+	test("a key file that exists but cannot be read stops the load", () => {
+		const dir = useHome("goblin-auth-unreadable-");
+		mkdirSync(join(dir, "auth.jsonl"), { mode: 0o700 });
+		expect(() => loadAuth()).toThrow();
+	});
+
+	test.each([
+		['{"name":"","value":"x"}', "name: too_small"],
+		['{"name":"a","value":""}', "value: too_small"],
+	])("a record with an empty field is refused: %s", (line, issue) => {
+		const dir = useHome("goblin-auth-empty-");
+		writeAuth(dir, line);
+		expect(() => loadAuth()).toThrow(issue);
 	});
 });

@@ -16,7 +16,7 @@ operator's yes, an extension to an installed skill writes directly and is
 attributed. No command, registry, cache, or tombstone — live at the next
 conversation boundary (a DM roll or compaction; the system prompt is
 frozen per conversation, the SKILL.md read fresh on use), and no ssh: the
-operator asks in Telegram; goblin is already on the box. Hand-editing
+operator asks in chat; goblin is already on the box. Hand-editing
 `skills/` over ssh is the fallback, not the flow. Where to fetch *from* (the
 operator's skills repo, the host catalog) is deployment fact, not code,
 living in the workspace `AGENTS.md`. `skills-ref validate` is installed

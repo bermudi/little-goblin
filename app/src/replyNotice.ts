@@ -1,9 +1,6 @@
 import { androidPushBridge } from "./androidPush.ts";
 import { appSegment } from "./api.ts";
 
-// A finished turn pings the OS only when the window isn't looking —
-// the notification carries the answer's first line. Permission is
-// requested once, from the send path's user gesture.
 export function notifyDone(title: string, text: string, conversationId: string, sentHere: boolean) {
   if (androidPushBridge() !== undefined) return;
   if (document.visibilityState !== "hidden") return;

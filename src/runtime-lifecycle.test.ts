@@ -319,3 +319,49 @@ test("an app watching the reply still counts as watching when the turn ends", as
 		r.store.close();
 	}
 });
+
+describe("a message steered into a running turn", () => {
+	test("is reported as part of that run, so a wake is not sent a second time", async () => {
+		useHome("goblin-runtime-lifecycle-");
+		const store = openStore(tmpDb("goblin-runtime-lifecycle-"));
+		const conv = store.resolve(appAddress("steered"), "/w");
+		const script = sdkScript();
+		const runtime = new Runtime({
+			store,
+			engines: script.engines,
+			buildStep: () => script.step(),
+			turnJournal: openTurnJournal(store.db),
+		});
+		const joined: { runId: string; seqs: number[] }[] = [];
+		let started = "";
+		runtime.mount({
+			makeTools: () => ({}),
+			runOwnership: {
+				begin: (run) => {
+					started ||= run.runId;
+				},
+				members: (runId, _conversationId, seqs) => joined.push({ runId, seqs }),
+				end() {},
+			},
+		});
+		try {
+			const entered = deferred<void>();
+			const gate = deferred<void>();
+			script.script(
+				{ kind: "hold", parts: [{ type: "tool-call", toolName: "absent", input: {} }], gate: gate.promise, entered: () => entered.resolve() },
+				{ kind: "reply", parts: [{ type: "text", text: "both" }] },
+			);
+			runtime.submit(conv, say("first"), new RecordingSink());
+			await entered.promise;
+			const second = new RecordingSink();
+			runtime.submit(conv, say("second"), second);
+			gate.resolve();
+			await second.done;
+			const steered = store.historyDetail(conv.id).filter((entry) => entry.message.role === "user")[1]!;
+			expect(joined).toEqual([{ runId: started, seqs: [steered.seq] }]);
+		} finally {
+			await runtime.shutdown();
+			store.close();
+		}
+	});
+});

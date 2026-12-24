@@ -33,12 +33,14 @@ import { TurnState } from "./state.ts";
 import { openStepRules, type StepRulesInit } from "./step-rules.ts";
 import {
 	claimMembers,
+	claimSteerBatch,
 	driveStream,
 	emitChunk,
 	endLive,
 	joinMember,
 	type MemberSettlement,
 	openLive,
+	returnSteers,
 	stubSupersededFrames,
 	type StreamDeps,
 	type WireMember,
@@ -1492,5 +1494,42 @@ describe("stubSupersededFrames — issue #606 within-turn frame stubbing", () =>
 			},
 		] as never[];
 		expect(stubSupersededFrames(textOnly as never)).toBe(textOnly);
+	});
+});
+
+describe("steers that arrive as the turn changes", () => {
+	test("steers handed back after a stop are settled, so no sender is left waiting", () => {
+		const r = rig([]);
+		const late = member("late", true, 7);
+		returnSteers({ ...r.deps, holdsAuthority: () => false }, { members: [late], messages: [] }, "never acked");
+		expect(r.settlements).toEqual([{ m: late, done: { kind: "fenced" } }]);
+		expect(r.unrequeued).toEqual([]);
+	});
+
+	test("a steer whose conversion fails after a stop reads as stopped, not as a broken message", async () => {
+		const r = rig([]);
+		const broken = member("broken", true, 8);
+		broken.message.parts.push({ type: "file", mediaType: "image/png", filename: "x.png", url: "not a url" });
+		let checks = 0;
+		const batch = await claimSteerBatch({
+			...r.deps,
+			claimSteers: () => [broken],
+			holdsAuthority: () => ++checks === 1,
+		});
+		expect(batch?.members).toEqual([]);
+		expect(r.settlements).toEqual([{ m: broken, done: { kind: "fenced" } }]);
+	});
+
+	test("a steer at the forced last step does not switch the tools back on", async () => {
+		const r = rig([toolCallStep("c1", 900), textReply("wrapped up")]);
+		r.deps.step = { ...r.deps.step, contextWindow: 1000 };
+		r.deps.tools = { probe: probeTool() };
+		const late = member("one more thing");
+		let claims = 0;
+		r.deps.claimSteers = () => (++claims === 2 ? [late] : []);
+		const outcome = await driveStream(r.deps);
+		expect(outcome.kind).toBe("ok");
+		expect(r.prompts[1]).toContain("one more thing");
+		expect(r.toolChoices[1]).toContain("none");
 	});
 });

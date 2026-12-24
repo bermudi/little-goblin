@@ -115,3 +115,15 @@ describe("bare URLs", () => {
 		);
 	});
 });
+
+describe("chunk tails", () => {
+	test("a closer that alone spills past the limit does not become an empty message", () => {
+		const windows = chunkWindows("```\n" + "y".repeat(3795) + "\n```");
+		expect(windows).toHaveLength(1);
+		expect(windows.map((w) => renderTelegramHtml(w).replace(/<[^>]*>/g, "").trim()).filter((v) => v === "")).toEqual([]);
+	});
+
+	test("blank lines past the limit do not become an empty message", () => {
+		expect(chunkWindows("y".repeat(3800) + "\n\n\n")).toHaveLength(1);
+	});
+});

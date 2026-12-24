@@ -307,3 +307,92 @@ describe("program alert destination", () => {
 		expect(r.emitted).toEqual([roll.id]);
 	});
 });
+
+describe("notices that must not be lost, doubled or say too much", () => {
+	function telegramProgram(r: ReturnType<typeof rig>, name = "telegram") {
+		return r.programs.create(
+			{ name, cron: "* * * * *", charter: "c", address: { chatId: 1, threadId: null } },
+			new Date(Date.now() - 5 * 60_000),
+		);
+	}
+	function failedRun(r: ReturnType<typeof rig>, programId: number) {
+		const at = new Date();
+		const id = r.programs.runs.start(programId, at, at);
+		r.programs.runs.finish(id, "turn_failed", at);
+		return id;
+	}
+
+	test("a Telegram program's notice goes to the app, not into the Telegram history nobody sees there", () => {
+		const r = rig();
+		const roll = r.store.rollApp(config);
+		const telegram = r.store.resolve({ kind: "dm", chatId: 1 }, "/w");
+		failedRun(r, telegramProgram(r).id);
+		r.deliver();
+		expect(r.texts(roll.id)).toEqual([expect.stringContaining("failed during execution")]);
+		expect(r.texts(telegram.id)).toEqual([]);
+	});
+
+	test("an off-the-record Telegram chat keeps the program's name out after its history rolls", () => {
+		const r = rig();
+		const roll = r.store.rollApp(config);
+		r.store.resolve({ kind: "dm", chatId: 1 }, "/w");
+		const rolled = r.store.resolve({ kind: "rolling", chatId: 1, ordinal: 1 }, "/w");
+		r.store.setMeta(rolled.id, { memoryExcluded: true });
+		failedRun(r, telegramProgram(r, "secret errand").id);
+		r.deliver();
+		expect(r.texts(roll.id)).toHaveLength(1);
+		expect(r.texts(roll.id)[0]).not.toContain("secret errand");
+	});
+
+	test("a run cut by a restart raises one notice", () => {
+		const r = rig();
+		const side = r.sideChat("side");
+		const program = r.createProgram(side.id);
+		const at = new Date();
+		const id = r.programs.runs.start(program.id, at, at);
+		r.programs.runs.finish(id, "submitted", at);
+		expect(r.programs.runs.interruptPending(new Date())).toBe(1);
+		r.deliver();
+		r.deliver();
+		expect(r.texts(side.id)).toEqual([expect.stringContaining("was interrupted")]);
+	});
+
+	test("a request for help from a run carries its reason", () => {
+		const r = rig();
+		const side = r.sideChat("side");
+		const program = r.createProgram(side.id);
+		const { runChat } = r.freshRun(program.id, { outcome: "needs_operator", reason: "the site asks for a code" });
+		r.store.db.run("UPDATE conversations SET sources_tracked = 1 WHERE id = ?", [runChat.id]);
+		r.deliver();
+		expect(r.texts(side.id)).toEqual([expect.stringContaining("needs your help: the site asks for a code")]);
+	});
+
+	test("a notice that cannot be read is told once, not on every scan", () => {
+		const r = rig();
+		const roll = r.store.rollApp(config);
+		const id = failedRun(r, r.program.id);
+		r.store.db.run("UPDATE program_run_alerts SET scheduled_for = 'junk' WHERE run_id = ?", [id]);
+		r.deliver();
+		r.deliver();
+		expect(r.texts(roll.id)).toEqual([expect.stringContaining("unreadable result")]);
+	});
+
+	test("direction and control characters in a program name do not reach the notice", () => {
+		const r = rig();
+		const roll = r.store.rollApp(config);
+		r.store.resolve({ kind: "dm", chatId: 1 }, "/w");
+		failedRun(r, telegramProgram(r, "pay\u202Erent\u0007now").id);
+		r.deliver();
+		expect(r.texts(roll.id)[0]).toContain('"pay rent now"');
+	});
+
+	test("a report that opens a long code fence with inner backticks is closed with the same fence", () => {
+		const r = rig();
+		const roll = r.store.rollApp(config);
+		r.finishRun("````\n```\ncode");
+		r.finishRun("```inline``` words", new Date(Date.now() + 60_000));
+		r.deliver();
+		expect(r.texts(roll.id)[0]).toEndWith("````\n```\ncode\n````");
+		expect(r.texts(roll.id)[1]).toEndWith("```inline``` words");
+	});
+});

@@ -143,7 +143,7 @@ the confirmation. Verify the warning, draft and one POST. For an empty
 Rolling chat, let the new chat appear before dropping the confirmation.
 The warning should stay with the chat until the next accepted send.
 
-Hold a history response across **save & resend**. Release it after the
+Hold a history response across **Save and resend**. Release it after the
 edited reply appears. Only the corrected exchange should be visible.
 
 To fail only the first send of a new chat, use
@@ -152,7 +152,7 @@ opens with the text back in its composer. Reload: the text stays. Run
 `network unroute` and send: one chat, one user event.
 
 Editing a message that has later messages asks first; press **Edit anyway**.
-Edit a sent message, use `set offline on` and press **save & resend**. The
+Edit a sent message, use `set offline on` and press **Save and resend**. The
 edit box stays open with the new text. Use `set offline off` and save again:
 the message is replaced once. Open the same chat in a second browser
 session and retry the answer there. Check that the first session shows

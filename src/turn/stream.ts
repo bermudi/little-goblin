@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { ProviderOptions } from "@ai-sdk/provider-utils";
 import { isLoopFinished, streamText, toUIMessageStream } from 'ai';
-import type { CallWarning, LanguageModel, ToolSet } from 'ai';
+import type { CallWarning, LanguageModel, TextStreamPart, ToolSet } from 'ai';
 import type {
 	Message,
 	MessageChunk,
@@ -41,6 +41,12 @@ import { stepModelRef } from "./model-ref.ts";
 import { compactTriggerTokens } from "./compact-trigger.ts";
 import { PreemptSignal, transportFailureText } from "./overflow.ts";
 import type { StepRules } from "./step-rules.ts";
+import {
+	dropReplacedParts,
+	isRetryMark,
+	RETRIED_CALL,
+	startsOutput,
+} from "./retried-call.ts";
 import type { ForcedKind, TurnState } from './state.ts';
 import { convertSteeredMessage } from './view.ts';
 import type { ViewContext } from './view.ts';
@@ -417,6 +423,34 @@ function withInserts(
 	};
 }
 
+function markRetriedCalls(): () => TransformStream<TextStreamPart<ToolSet>, TextStreamPart<ToolSet>> {
+	let attempts = 0;
+	return () => {
+		const retried = attempts++ > 0;
+		return new TransformStream<TextStreamPart<ToolSet>, TextStreamPart<ToolSet>>({
+			start(controller) {
+				if (retried) controller.enqueue({ type: "raw", rawValue: RETRIED_CALL });
+			},
+		});
+	};
+}
+
+function showRetryMarks(
+	stream: ReadableStream<TextStreamPart<ToolSet>>,
+): ReadableStream<TextStreamPart<ToolSet>> {
+	return stream.pipeThrough(
+		new TransformStream<TextStreamPart<ToolSet>, TextStreamPart<ToolSet>>({
+			transform(part, controller) {
+				controller.enqueue(
+					part.type === "raw" && part.rawValue === RETRIED_CALL
+						? { type: "custom", kind: RETRIED_CALL }
+						: part,
+				);
+			},
+		}),
+	);
+}
+
 export async function driveStream<M extends WireMember>(
 	deps: StreamDeps<M>,
 ): Promise<StreamOutcome> {
@@ -591,6 +625,7 @@ export async function driveStream<M extends WireMember>(
 		stopWhen: [isLoopFinished(), () => state.isLandingIssued()],
 		abortSignal: deps.signal,
 		streamRetries: 0,
+		experimental_transform: markRetriedCalls(),
 		onError: async ({ error }) => {
 			const failure = fromSdkError(error);
 			const retry = await rules.callFailed(failure, {
@@ -636,7 +671,7 @@ export async function driveStream<M extends WireMember>(
 		});
 
 	const uiStream = toUIMessageStream<ToolSet, Message>({
-		stream: result.stream,
+		stream: showRetryMarks(result.stream),
 		sendReasoning: true,
 		...(deps.partial ? { originalMessages: [deps.partial] } : {}),
 		generateMessageId: randomUUID,
@@ -695,9 +730,27 @@ export async function driveStream<M extends WireMember>(
 	});
 
 	const providerExecutedIds = new Set<string>();
+	let retried = false;
+	let outputInCall = false;
 	try {
 		for await (const chunk of uiStream) {
 			deps.assertAuthority();
+			if (isRetryMark(chunk)) {
+				retried = true;
+				continue;
+			}
+			if (chunk.type === "start-step" || chunk.type === "finish-step") {
+				retried = false;
+				outputInCall = false;
+			}
+			if (startsOutput(chunk)) {
+				if (retried && outputInCall) {
+					recorder.emit({ type: "reset-step" });
+					recorder.callReplaced();
+				}
+				retried = false;
+				outputInCall = true;
+			}
 			if (chunk.type === "error") {
 				attempt.sawErrorPart = true;
 				const overflow = isContextOverflow(chunk.errorText) || isContextOverflow(attempt.rawError);
@@ -814,7 +867,7 @@ export async function driveStream<M extends WireMember>(
 			errorText: attempt.streamError,
 			rawError: attempt.rawError,
 			partial: withInserts(
-				attempt.partialResponse,
+				dropReplacedParts(attempt.partialResponse),
 				attempt.inserts,
 				priorStarts + attempt.preparedStep,
 				attempt.regeneratedItems,
@@ -838,7 +891,7 @@ export async function driveStream<M extends WireMember>(
 	});
 	deps.assertAuthority();
 	return recorder.ok({
-		responseMessage: attempt.responseMessage,
+		responseMessage: dropReplacedParts(attempt.responseMessage),
 		usage,
 		finishReason,
 		window: windowCapture(),

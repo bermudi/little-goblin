@@ -143,6 +143,7 @@ export function makeDeliverySink(
 		throw new Error(`telegram delivery sink requested for app conversation ${conv.id}`);
 	}
 	let text = "";
+	let retracted = false;
 	const toolStatus: string[] = [];
 	const chunks: Chunk[] = [];
 	let lastEdit = 0;
@@ -537,6 +538,16 @@ export function makeDeliverySink(
 		}
 	}
 
+	function dropReplacedWindows(): void {
+		for (const c of chunks.splice(windowTexts(rendered()).length)) {
+			const mid = c.id;
+			if (mid <= 0) continue;
+			enqueue(async () => {
+				await withTimeout(api.deleteMessage(conv.chatId, mid), "deleteMessage");
+			});
+		}
+	}
+
 	let droppedAcked = false;
 	// A fenced turn whose sink never landed a bubble would otherwise
 	// vanish silently — one ack, threaded to the dropped message, tells
@@ -693,6 +704,12 @@ export function makeDeliverySink(
 			if (!richDelivery.onReasoningDelta(delta)) return;
 			if (!voice?.voiceMode) maybeFlush();
 		},
+		onRetract(lost) {
+			retracted = true;
+			text = text.slice(0, text.length - lost.text);
+			richDelivery.retractReasoning(lost.reasoning);
+			for (const c of chunks) c.end = Math.min(c.end, text.length);
+		},
 		onToolCall(toolName, input) {
 			const hint =
 				toolName === "bash"
@@ -755,6 +772,8 @@ export function makeDeliverySink(
 				}
 				if (richMode && (await richDelivery.finalize(done))) return;
 			}
+			await chain;
+			if (retracted && !uncertain && mayDeliver()) dropReplacedWindows();
 			let prevPending = Number.POSITIVE_INFINITY;
 			let stagnant = 0;
 			let gaveUp = false;

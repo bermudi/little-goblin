@@ -2642,6 +2642,23 @@ describe("bot reports", () => {
 		expect(flush(h).map((n) => n.text)[0]).toStartWith("**Gardener · watering:**\n\nFinal words.");
 	});
 
+	test("text a retry replaced is left out of the run's report", async () => {
+		const h = harness();
+		const { program } = botProgram(h);
+		fireScheduled(h.deps, program, new Date());
+		const sink = h.submitted.at(-1)!.sink;
+		const runId = h.deps.programs.runs.latest(program.id)!.id;
+		sink.onTextDelta("BROKEN half");
+		sink.onRetract?.({ text: "BROKEN half".length, reasoning: 0 });
+		sink.onTextDelta("The basil needs water.");
+		sink.onToolCall("program", { action: "report", runId, outcome: "done" });
+		expect(h.deps.programs.runs.report(runId, "done", null, new Date())).toBe(true);
+		sink.onTextDelta("\n\nBROKEN tail");
+		sink.onRetract?.({ text: "\n\nBROKEN tail".length, reasoning: 0 });
+		await sink.onDone({ kind: "completed" });
+		expect(flush(h, null).map((n) => n.text)).toEqual(["**Gardener · watering:**\n\nThe basil needs water."]);
+	});
+
 	test("words written before the run marks itself done stay in the report, earlier working notes do not", async () => {
 		const h = harness();
 		const { program } = botProgram(h);

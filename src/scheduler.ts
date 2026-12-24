@@ -676,6 +676,11 @@ function scheduleRetrySink(
 				sawModelOutput = true;
 				base.onReasoningDelta(delta);
 			},
+			onRetract: (lost: { text: number; reasoning: number }) => {
+				if (afterReport === null) finalText = finalText.slice(0, finalText.length - lost.text);
+				else afterReport = afterReport.slice(0, Math.max(0, afterReport.length - lost.text));
+				base.onRetract?.(lost);
+			},
 			onToolCall: (toolName: string, input: unknown) => {
 				sawModelOutput = true;
 				const keep = isRunReport(toolName, input) && finalText.trim() !== "";

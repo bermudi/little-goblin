@@ -33,6 +33,23 @@ describe("pinEvent", () => {
 		expect(pinEvent(msg)).toBeNull();
 	});
 
+	test("the stop of a stream the CLI gave up on is marked", () => {
+		const frame = {
+			type: "stream_event",
+			event: { type: "message_stop" },
+			parent_tool_use_id: null,
+			session_id: "s",
+			uuid: "u",
+		};
+		expect(pinEvent(frame as unknown as SDKMessage)).toEqual({ type: "stream", event: { type: "message_stop" } });
+		expect(
+			pinEvent({
+				...frame,
+				abandoned_blocks: { api_message_id: "m", from_block_index: 0 },
+			} as unknown as SDKMessage),
+		).toEqual({ type: "stream", event: { type: "message_stop" }, abandoned: true });
+	});
+
 	test("frames with parent_tool_use_id are subagent sidechains and drop", () => {
 		const base = { session_id: "s", uuid: "u" };
 		expect(

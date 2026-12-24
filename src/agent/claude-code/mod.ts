@@ -183,7 +183,11 @@ export function pinEvent(msg: SDKMessage): ClaudeEvent | null {
 			return null;
 		case "stream_event":
 			if (msg.parent_tool_use_id !== null) return null;
-			return { type: "stream", event: msg.event };
+			return {
+				type: "stream",
+				event: msg.event,
+				...("abandoned_blocks" in msg && msg.abandoned_blocks !== undefined ? { abandoned: true as const } : {}),
+			};
 		case "assistant": {
 			if (msg.parent_tool_use_id !== null) return null;
 			return {

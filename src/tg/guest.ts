@@ -184,6 +184,10 @@ export class GuestSink implements HeadlessSink {
 
 	onReasoningDelta(): void {}
 
+	onRetract(lost: { text: number; reasoning: number }): void {
+		this.text = this.text.slice(0, this.text.length - lost.text);
+	}
+
 	onToolCall(toolName: string): void {
 		log.debug("guest tool call", { tool: toolName });
 	}

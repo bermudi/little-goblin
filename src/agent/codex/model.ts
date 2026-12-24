@@ -30,6 +30,7 @@ import type {
 import { wrapLanguageModel } from 'ai';
 import type { LanguageModelMiddleware } from 'ai';
 import { z } from "zod";
+import { ENDED_EARLY } from "../filter-stream.ts";
 import { log } from "../../log.ts";
 import { ownedReader } from "../../dispose.ts";
 import { codexCredentials, resolveCodexAuthFile } from './auth.ts';
@@ -503,6 +504,7 @@ async function collectGenerate(result: LanguageModelV4StreamResult): Promise<Lan
 				break;
 		}
 	}
+	if (finishReason.unified === "interrupted") throw new Error(ENDED_EARLY);
 	return {
 		// An opened text block that never received a delta emits nothing —
 		// reasoning blocks stay either way (their replay state is the

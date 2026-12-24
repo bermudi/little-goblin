@@ -51,6 +51,7 @@ interface Collected {
 	// credits; Brave search's observed 402 "Usage limit exceeded.").
 	quotaWall: boolean;
 	transientVerdict: boolean;
+	timedOut: boolean;
 	statuses: number[];
 	quotaResetsAt: number | undefined;
 }
@@ -66,6 +67,7 @@ function collect(value: unknown, depth: number, seen: Set<object>, out: Collecte
 	seen.add(value);
 	if (value instanceof ProviderContentFilterError) out.contentFiltered = true;
 	out.texts.push(value.message);
+	if (value.name === "TimeoutError") out.timedOut = true;
 	if (value instanceof ProviderError) {
 		if (value.status !== undefined) out.statuses.push(value.status);
 		if (value.status === 429) out.rateLimited = true;
@@ -87,6 +89,7 @@ function collectAll(err: unknown): Collected {
 		contentFiltered: false,
 		quotaWall: false,
 		transientVerdict: false,
+		timedOut: false,
 		statuses: [],
 		quotaResetsAt: undefined,
 	};
@@ -199,6 +202,7 @@ const TRANSIENT_PHRASES = [
 	"other side closed",
 	"premature close",
 	"network connection lost",
+	"ended without a finish reason",
 	// Codex reports overload in-stream (HTTP 200, then `response.failed`),
 	// so no 5xx status reaches the status check below. Observed body
 	// (goblin.log 2026-10-26T01:52:51Z): {"type":"service_unavailable_error",
@@ -273,7 +277,7 @@ export function isTransientTurnFailure(err: unknown): boolean {
 	for (const status of collected.statuses) {
 		if (status === 408 || status === 425 || status === 429 || status >= 500) return true;
 	}
-	if (collected.transientVerdict) return true;
+	if (collected.transientVerdict || collected.timedOut) return true;
 	for (const phrase of TRANSIENT_PHRASES) {
 		if (text.includes(phrase)) return true;
 	}

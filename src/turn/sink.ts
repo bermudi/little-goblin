@@ -13,6 +13,7 @@ interface SinkCore {
 	withdrawn?(): string | null;
 	onTextDelta(delta: string): void;
 	onReasoningDelta(delta: string): void;
+	onRetract?(lost: { text: number; reasoning: number }): void;
 	onToolCall(toolName: string, input: unknown): void;
 	onVoiceNote?: (audio: Uint8Array, toolCallId?: string) => Promise<void>;
 	onFile?: (file: OutgoingFile, toolCallId?: string) => Promise<void>;

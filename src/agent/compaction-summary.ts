@@ -6,6 +6,7 @@
 import { z } from "zod";
 import type { Message } from "../message.ts";
 import { isMachineryMessage } from "../tags.ts";
+import { headOf } from "../text-head.ts";
 
 export const REQUIRED_HEADINGS = [
 	"## Decisions",
@@ -108,7 +109,7 @@ function withinBudget(items: readonly string[], tokenBudget: number): string[] {
 		if (chars + line > tokenBudget * 4) {
 			// One oversized newest item still rides, cut — never an empty list
 			// because the latest operator message was long.
-			if (out.length === 0) out.push(`${item.slice(0, tokenBudget * 4 - 40)}… [truncated]`);
+			if (out.length === 0) out.push(`${headOf(item, tokenBudget * 4 - 40)}… [truncated]`);
 			break;
 		}
 		out.push(item);

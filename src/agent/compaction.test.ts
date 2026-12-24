@@ -2198,6 +2198,14 @@ describe("what a fold carries forward by code", () => {
 		expect(merged.quotes.join("").length).toBeLessThanOrEqual(16_000);
 	});
 
+	test("one huge message is kept cut short, never through the middle of an emoji", () => {
+		const huge = `${"a".repeat(15_959)}😀${"b".repeat(5_000)}`;
+		const [kept] = mergeCodeMade({ quotes: [huge], identifiers: [] }, none).quotes;
+		expect(kept).toEndWith("… [truncated]");
+		expect(kept?.isWellFormed()).toBe(true);
+		expect(kept?.length).toBeLessThan(huge.length);
+	});
+
 	test("quoted words and identifiers come back unchanged from a stored summary", () => {
 		const parts = { quotes: ['say "hi"\nto them', "plain"], identifiers: ["/tmp/a b", "#7"] };
 		const stored = composeSummary("the summary", parts);

@@ -333,7 +333,7 @@ the latter matched by its `.composer-pick` class since its state lives
 in the gauge — while any dialog is open, and on phone widths,
 where focus() pops the on-screen keyboard over a thread the operator
 just opened to read. The conversation-less composers keep their
-explicit paths (the focusSignal of the sidebar's "New chat"), and the
+explicit paths (the focusSignal of the sidebar's "New side chat"), and the
 Rolling chat's "New conversation" takes that path once for the roll it
 lands in (below) — stealing is a thread-view property, opt-in per
 mount.
@@ -982,9 +982,7 @@ channel addresses.
 > **Amended (operator, 2026-11-27):** the left list holds only
 > Little Goblin and the bots, with side chats under the open bot. Projects
 > and the Chats section go. The right panel shows the open bot
-> ([decision](decisions/bots-and-side-chats.md)). Built so far (#978): the
-> Chats section is gone and loose chats show under Little Goblin. Bots, the
-> per-bot right panel and the removal of Projects are not built.
+> ([decision](decisions/bots-and-side-chats.md)). Built.
 
 Goblin is someone you message. The chat is the main surface, and one panel
 shows Goblin itself. This replaces the glyph gutter and thumb bar of
@@ -1000,9 +998,10 @@ chats screen or of New chat stays there: its history entry already carries the
 app's tag.
 
 **Desktop.** No glyph gutter. Three columns:
-- Left list: search and New side chat on top; then Little Goblin,
+- Left list: search on top; then Little Goblin,
   [Active](../GLOSSARY.md) and Bots (see [Home
-  screen](#home-screen-rulings-2026-11-23-919)). A **You** control at the
+  screen](#home-screen-rulings-2026-11-23-919)). New side chat sits under
+  Little Goblin's side chats. A **You** control at the
   bottom opens a menu with Settings and Archive. The sidebar toggle still
   hides the whole list.
 - Centre: the chat, unchanged.
@@ -1103,7 +1102,7 @@ is now the home screen, and the avatar means only the agent.
   unfinished reply is not "new", and an unread one is not hidden by work
   behind it.
 - **The list item carries `busy` and `newReply` together**, from one read, so
-  a chat does not fall out of Active between "working" and "new reply".
+  a chat does not drop its mark between "working" and "new reply".
 - **A row you open stays where it is until you leave it.** The client holds
   the place the row had when it was opened. Pinning and archiving still
   act at once.
@@ -1545,8 +1544,8 @@ Missing delivery evidence is not permission to try again. See the
 ## Pinning (ruling 2026-10-10)
 
 Pin is the rail's anchor action, archive's complement: a pinned conversation
-floats above the activity stream in Chats (while it has a mark it is in
-[Active](../GLOSSARY.md) instead, #919), so a slow thread the operator always
+floats above the other side chats, below the ones with a mark (#978), so a
+slow thread the operator always
 wants reachable stops sinking. Pinning changes a row's group, never its
 position inside it; **pins survive activity** (the exact opposite of
 archive's auto-unarchive), and **archiving clears the pin** — a row hidden

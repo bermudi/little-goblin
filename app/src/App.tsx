@@ -482,6 +482,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	// operator's own navigation is never overridden later.
 	const deepApplied = useRef(false);
 	const [fetchedConversation, setFetchedConversation] = useState<AppConversationItem | null>(null);
+	const [deletedChat, setDeletedChat] = useState<string | null>(null);
 	const [skillFocus, setSkillFocus] = useState<{ name: string } | null>(null);
 	const [route, setRoute] = useState<Route>(() =>
 		openingRoute(window.location.pathname, window.history.state)
@@ -707,18 +708,19 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		if (current === null || conversations === null) return;
 		if (conversations.some((c) => c.id === current)) return;
 		if (rollingChain.some((c) => c.id === current)) return;
-		if (fetchedConversation?.id === current) return;
 		let live = true;
 		void getConversation(token, current).then(
 			(conv) => {
 				if (live) setFetchedConversation(conv);
 			},
-			() => {},
+			(err: unknown) => {
+				if (live && err instanceof ApiError && err.status === 404) setDeletedChat(current);
+			},
 		);
 		return () => {
 			live = false;
 		};
-	}, [current, conversations, rollingChain, fetchedConversation, token]);
+	}, [current, conversations, rollingChain, token]);
 
 	useEffect(() => {
 		const applyPop = (next: Route, nextPosition: { index: number; segment: string } | null) => {
@@ -1931,6 +1933,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 								key={current}
 								token={token}
 								conversationId={current}
+								deleted={deletedChat === current}
 								jumpTo={jump?.conversationId === current ? jump : undefined}
 								onJumped={() => setJump(null)}
 								shared={sharedFor({ kind: "conversation", id: current })}

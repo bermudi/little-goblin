@@ -2,6 +2,7 @@ import { isObject } from "../../../src/narrow.ts";
 import { z } from "zod";
 import type { UIMessage } from "ai";
 import { quoteBlock } from "./QuoteFab.tsx";
+import { isInlineImage } from "./inlineImage.ts";
 
 const refSchema = z
 	.object({
@@ -137,7 +138,7 @@ export function chipKey(chip: Chip): string {
 export function isImageChip(chip: Chip): boolean {
 	if (chip.kind !== "file") return false;
 	const mediaType = chip.state === "ready" ? chip.ref.mediaType : chip.mediaType;
-	return mediaType.startsWith("image/");
+	return isInlineImage(mediaType);
 }
 
 function sameRef(

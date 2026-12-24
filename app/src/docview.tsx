@@ -16,6 +16,7 @@ import { beforeFirst } from "../../src/before-first.ts";
 import type { ReactNode } from 'react';
 import type { Artifact } from "../../src/agent/tools/artifact-schema.ts";
 import { fetchAttachment, fetchConversationFile } from "./api.ts";
+import { isInlineImage } from "./chat/inlineImage.ts";
 import { downloadInApp } from "./download.ts";
 import { openPhoto } from "./photoViewer.tsx";
 import { Markdown } from "./markdown.tsx";
@@ -184,7 +185,6 @@ export function tabPage(title: string, doc: string): string {
 
 type DocRender = "markdown" | "html" | "image" | "audio" | "video" | "pdf" | "text" | "download";
 
-const INLINE_IMAGE = /^image\/(png|jpe?g|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon)$/;
 // Extensions the mime sniff won't know but a reader should show as text.
 const TEXT_EXTS = new Set([
 	"txt",
@@ -238,7 +238,7 @@ function renderKind(mediaType: string, name: string): DocRender {
 	if (t === "text/markdown" || ext === "md" || ext === "markdown") return "markdown";
 	if (t === "text/html" || ext === "html" || ext === "htm") return "html";
 	if (t === "application/pdf" || ext === "pdf") return "pdf";
-	if (INLINE_IMAGE.test(t)) return "image";
+	if (isInlineImage(t)) return "image";
 	if (t.startsWith("audio/")) return "audio";
 	if (t.startsWith("video/")) return "video";
 	if (t.startsWith("text/") || t === "application/json" || TEXT_EXTS.has(ext)) return "text";

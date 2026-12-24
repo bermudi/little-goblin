@@ -113,6 +113,26 @@ function PhotoPane({ photo }: { photo: Photo }) {
 	const { name, src } = photo;
 	const [loaded, setLoaded] = useState<Loaded>(typeof src === "string" ? { url: src } : null);
 	const [attempt, setAttempt] = useState(0);
+	const [kept, setKept] = useState<string | null>(null);
+	useEffect(() => {
+		if (typeof src !== "string") return;
+		let live = true;
+		let url: string | null = null;
+		fetch(src)
+			.then((res) => res.blob())
+			.then(
+				(blob) => {
+					if (!live) return;
+					url = URL.createObjectURL(blob);
+					setKept(url);
+				},
+				(error: unknown) => console.warn("photo copy failed", error),
+			);
+		return () => {
+			live = false;
+			if (url !== null) URL.revokeObjectURL(url);
+		};
+	}, [src]);
 	useEffect(() => {
 		if (typeof src === "string") return;
 		let live = true;
@@ -146,9 +166,9 @@ function PhotoPane({ photo }: { photo: Photo }) {
 				{loaded !== null && "url" in loaded && (
 					<a
 						className="photo-download"
-						href={loaded.url}
+						href={kept ?? loaded.url}
 						download={name}
-						onClick={(event) => download(event, loaded.url)}
+						onClick={(event) => download(event, kept ?? loaded.url)}
 					>
 						Download
 					</a>

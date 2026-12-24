@@ -115,6 +115,37 @@ describe("Photos open inside the app", () => {
 		expect(photoTookPop()).toBe(false);
 	});
 
+	test("Download still works after the chat drops the message under the open photo", async () => {
+		const revoked = new Set<string>();
+		const revoke = URL.revokeObjectURL;
+		URL.revokeObjectURL = (url) => {
+			revoked.add(url);
+			revoke(url);
+		};
+		try {
+			await mount(transcript);
+			await openFromTranscript();
+			await act(async () =>
+				root?.render(
+					<>
+						{null}
+						<PhotoViewer />
+						<NoticeRegion />
+					</>,
+				),
+			);
+			await settle();
+			const href = find(".photo-download").getAttribute("href");
+			expect(href).not.toBeNull();
+			expect(revoked.has(href ?? "")).toBe(false);
+			await act(async () => root?.unmount());
+			root = null;
+			expect(revoked.has(href ?? "")).toBe(true);
+		} finally {
+			URL.revokeObjectURL = revoke;
+		}
+	});
+
 	test("Escape closes it", async () => {
 		await mount(transcript);
 		await openFromTranscript();

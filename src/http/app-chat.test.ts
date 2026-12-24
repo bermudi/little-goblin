@@ -9,6 +9,7 @@ import { speakTool } from "../agent/tools/speak.ts";
 import { CHAT_NOTE_NOTICE_PART } from "../chat-note-pins.ts";
 import { appAddress } from "../conversation-address.ts";
 import { setLogFile } from "../log.ts";
+import { readSkillUsage } from "../skill-usage.ts";
 import type { TurnDone } from "../turn/sink.ts";
 import { sdkScript } from "../testkit/turn-script-sdk.ts";
 import { claudeScript } from "../testkit/turn-script-claude.ts";
@@ -2447,6 +2448,215 @@ describe("sends racing a delete", () => {
 			http.stop();
 			await runtime.shutdown();
 			store.close();
+		}
+	});
+});
+
+describe("app chat keeps what it was given", () => {
+	const json = (body: unknown, method = "POST") => ({
+		method,
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(body),
+	});
+	const text = (id: string, value: string) => ({ id, role: "user", parts: [{ type: "text", text: value }] });
+
+	const uploadSpeech = async (call: ReturnType<typeof setup>["call"]) => {
+		const form = new FormData();
+		form.append("file", new Blob([new Uint8Array([1, 2, 3])], { type: "audio/ogg" }), "note.ogg");
+		const { ref } = (await (await call("/api/app/attachments", { method: "POST", body: form })).json()) as {
+			ref: Record<string, unknown>;
+		};
+		return { type: "data-attachment", data: { ...ref, speech: true } };
+	};
+
+	test("retry and edit during a restart are refused and the reply stays", async () => {
+		const { http, call, store, runtime } = setup({ token: APP_TOKEN_NAME });
+		try {
+			await createAndChat(call, "hello");
+			const before = store.history("app/chat-01");
+			await runtime.shutdown();
+			const retry = await call("/api/app/chat", json({ conversationId: "app/chat-01", retry: true }));
+			expect(retry.status).toBe(503);
+			const edit = await call("/api/app/chat", json({
+				conversationId: "app/chat-01", editMessageId: "m1", message: text("m1b", "rewritten"),
+			}));
+			expect(edit.status).toBe(503);
+			expect(store.history("app/chat-01")).toEqual(before);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("a turn that starts while an edit is being transcribed is not cut by the edit", async () => {
+		const entered = deferred<void>();
+		const release = deferred<void>();
+		const turnEntered = deferred<void>();
+		const turnGate = deferred<void>();
+		const model = sdkScript();
+		model.script(
+			{ kind: "reply", parts: [{ type: "text", text: "one" }] },
+			{ kind: "hold", parts: [{ type: "text", text: "two" }], gate: turnGate.promise, entered: () => turnEntered.resolve() },
+		);
+		const { http, call, store, runtime } = setup({
+			token: APP_TOKEN_NAME,
+			scriptedModel: model,
+			transcribe: async () => {
+				entered.resolve();
+				await release.promise;
+				return "spoken words here";
+			},
+		});
+		try {
+			await createAndChat(call, "first");
+			await waitUntil(() => !runtime.busy("app/chat-01"), "first turn settles");
+			const speech = await uploadSpeech(call);
+			const edit = call("/api/app/chat", json({
+				conversationId: "app/chat-01", editMessageId: "m1",
+				message: { id: "m1b", role: "user", parts: [speech] },
+			}));
+			await entered.promise;
+			expect((await call("/api/app/chat", json({ conversationId: "app/chat-01", message: text("m2", "second") }))).status).toBe(202);
+			await turnEntered.promise;
+			release.resolve();
+			expect((await edit).status).toBe(409);
+			turnGate.resolve();
+			await waitUntil(() => !runtime.busy("app/chat-01"), "second turn settles");
+			expect(store.history("app/chat-01").filter((m) => m.role === "user").map((m) => m.id)).toEqual(["m1", "m2"]);
+		} finally {
+			release.resolve();
+			turnGate.resolve();
+			http.stop();
+		}
+	});
+
+	test("editing a voice message keeps its transcript without transcribing again", async () => {
+		let heard = 0;
+		const { http, call, store, runtime } = setup({
+			token: APP_TOKEN_NAME,
+			transcribe: async () => `take ${++heard}`,
+		});
+		try {
+			await call("/api/app/conversations", json({ id: "chat-01" }));
+			const speech = await uploadSpeech(call);
+			await call("/api/app/chat", json({ conversationId: "app/chat-01", message: { id: "m1", role: "user", parts: [speech] } }));
+			await waitUntil(() => !runtime.busy("app/chat-01") && store.history("app/chat-01").length === 2, "voice turn settles");
+			const stored = store.history("app/chat-01")[0]!.parts.find((part) => part.type === "data-attachment")!;
+			const edit = await call("/api/app/chat", json({
+				conversationId: "app/chat-01", editMessageId: "m1",
+				message: { id: "m1b", role: "user", parts: [stored, { type: "text", text: "also this" }] },
+			}));
+			expect(edit.status).toBe(202);
+			await waitUntil(() => !runtime.busy("app/chat-01") && store.history("app/chat-01").length === 2, "edit settles");
+			expect(store.history("app/chat-01")[0]!.parts).toContainEqual(stored);
+			expect(heard).toBe(1);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("an archived note cannot be attached", async () => {
+		const { http, call, store, notes } = setup({ token: APP_TOKEN_NAME });
+		try {
+			await call("/api/app/conversations", json({ id: "chat-01" }));
+			const note = notes.create({ title: "Old list" });
+			notes.patch(note.id, { archived: true }, "app", {});
+			const res = await call("/api/app/chat", json({
+				conversationId: "app/chat-01",
+				message: { id: "m1", role: "user", parts: [{ type: "data-note", data: { id: note.id } }] },
+			}));
+			expect(res.status).toBe(422);
+			expect(await res.json()).toEqual({ error: "note is archived: Old list" });
+			expect(store.history("app/chat-01")).toEqual([]);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("/learn in the app sends the skill-writing request, not the bare command", async () => {
+		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
+		try {
+			await createAndChat(call, "/learn how I file receipts");
+			const sent = JSON.stringify(store.history("app/chat-01")[0]!.parts);
+			expect(sent).toContain("[/learn]");
+			expect(sent).toContain("how I file receipts");
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("a title the operator sets while the auto title is being made stays", async () => {
+		const asked = deferred<void>();
+		const answer = deferred<string>();
+		const { http, call, store } = setup({
+			token: APP_TOKEN_NAME,
+			titleFor: () => {
+				asked.resolve();
+				return answer.promise;
+			},
+		});
+		try {
+			await createAndChat(call, "hello");
+			await asked.promise;
+			expect((await call("/api/app/conversations/chat-01", json({ title: "Mine" }, "PATCH"))).status).toBe(200);
+			answer.resolve("Auto title");
+			await answer.promise;
+			await sleep(0);
+			expect(store.get("app/chat-01")?.title).toBe("Mine");
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("a message sent while a turn runs steers it unless the sender says otherwise", async () => {
+		const entered = deferred<void>();
+		const gate = deferred<void>();
+		const model = sdkScript();
+		model.script(
+			{ kind: "hold", parts: [{ type: "text", text: "working" }], gate: gate.promise, entered: () => entered.resolve() },
+			{ kind: "reply", parts: [{ type: "text", text: "done" }] },
+			{ kind: "reply", parts: [{ type: "text", text: "done" }] },
+		);
+		const { http, call, runtime } = setup({ token: APP_TOKEN_NAME, scriptedModel: model });
+		try {
+			await call("/api/app/conversations", json({ id: "chat-01" }));
+			await call("/api/app/chat", json({ conversationId: "app/chat-01", message: text("m1", "start") }));
+			await entered.promise;
+			await call("/api/app/chat", json({ conversationId: "app/chat-01", message: text("m2", "also") }));
+			await call("/api/app/chat", json({ conversationId: "app/chat-01", whenBusy: "followUp", message: text("m3", "after") }));
+			expect(runtime.listPending("app/chat-01").map((input) => input.mode)).toEqual(["steer", "followUp"]);
+			gate.resolve();
+			await waitUntil(() => !runtime.busy("app/chat-01"), "turns settle");
+		} finally {
+			gate.resolve();
+			http.stop();
+		}
+	});
+
+	test("retrying or editing a message with a skill counts as using that skill", async () => {
+		const { http, call, home, store, runtime } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const { mkdirSync, writeFileSync } = await import("node:fs");
+			mkdirSync(join(home, "workspace", "skills", "valid"), { recursive: true });
+			mkdirSync(join(home, "state"), { recursive: true });
+			writeFileSync(join(home, "workspace", "skills", "valid", "SKILL.md"), "---\nname: valid\ndescription: valid skill\n---\nbody");
+			const uses = () => readSkillUsage(join(home, "state", "skill-usage.json")).skills.valid?.useCount ?? 0;
+			const skill = { type: "data-skill", data: { name: "valid" } };
+			const settled = () => waitUntil(() => !runtime.busy("app/chat-01") && store.history("app/chat-01").length === 2, "turn settles");
+			await call("/api/app/conversations", json({ id: "chat-01" }));
+			await call("/api/app/chat", json({ conversationId: "app/chat-01", message: { id: "m1", role: "user", parts: [skill] } }));
+			await settled();
+			expect(uses()).toBe(1);
+			expect((await call("/api/app/chat", json({ conversationId: "app/chat-01", retry: true }))).status).toBe(202);
+			await settled();
+			expect(uses()).toBe(2);
+			const edit = await call("/api/app/chat", json({
+				conversationId: "app/chat-01", editMessageId: "m1", message: { id: "m1b", role: "user", parts: [skill] },
+			}));
+			expect(edit.status).toBe(202);
+			await settled();
+			expect(uses()).toBe(3);
+		} finally {
+			http.stop();
 		}
 	});
 });

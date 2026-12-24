@@ -113,6 +113,17 @@ test("an HTML-only mail reads as lines of text, past a large style sheet", () =>
 	`);
 }));
 
+test("a long plain mail is cut between characters and says it was cut", () => withMailbox(async (fixture, home) => {
+	await fixture.fetch(new Request("http://localhost/fixture-mailbox?wide=1", { method: "POST" })).text();
+	await runWithFixtureCa(home, `
+		import { makeImapMailbox } from "./src/mailbox-imap.ts";
+		const inbox = await makeImapMailbox(config, password).open();
+		const message = await inbox.read(2);
+		inbox.close();
+		assert.equal(message.text, "a" + "é".repeat(7999) + "\\n[body truncated]");
+	`);
+}));
+
 test("switching the same IMAP account to STARTTLS keeps its watch and message refs", () => withMailbox(async (fixture, home) => {
 	const watching = runWithFixtureCa(home, `
 		import { writeFileSync } from "node:fs";

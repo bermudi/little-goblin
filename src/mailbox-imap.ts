@@ -70,9 +70,9 @@ function inlineText(type: string, body: string) {
 	const text = html ? htmlText(body) : body;
 	const bytes = Buffer.from(text);
 	const cut = html && bytes.length > MAX_TEXT_BYTES;
-	const kept = cut ? bytes.subarray(0, MAX_TEXT_BYTES).toString().replace(/\uFFFD$/, "") : text;
+	const kept = cut ? bytes.subarray(0, MAX_TEXT_BYTES).toString() : text;
 	const truncated = cut || Buffer.byteLength(body) >= (html ? MAX_HTML_BYTES : MAX_TEXT_BYTES);
-	return truncated ? `${kept}\n[body truncated]` : kept;
+	return truncated ? `${kept.replace(/\uFFFD+$/, "")}\n[body truncated]` : kept;
 }
 
 async function attempt<T>(stage: string, work: () => Promise<T>): Promise<T> {

@@ -412,3 +412,204 @@ test("a card's age counts minutes and uses the singular", async () => {
 		"1 hour",
 	]);
 });
+
+test("an exchange that fails again at once can be retried again", async () => {
+	const seen = stubFetch({
+		"/api/app/attention": {
+			items: [memoryItem("HTTP 401", 3)],
+			unavailable: [],
+		} satisfies AppAttentionResponse,
+		"/api/app/skills": noSkills,
+		"/api/app/approvals": noApprovals,
+		"/api/app/memory/status": { retry: null },
+	});
+	await mount();
+	const retry = () =>
+		[...container.querySelectorAll("button")].find((b) => b.textContent === "Try again" || b.textContent === "Requeueing…")!;
+	await act(async () => retry().click());
+	await act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+	expect(retry().textContent).toBe("Try again");
+	expect(retry().disabled).toBe(false);
+	await act(async () => retry().click());
+	expect(seen.filter((r) => r.method === "POST")).toHaveLength(2);
+});
+
+const button = (label: string) =>
+	[...container.querySelectorAll("button")].find((b) => b.textContent === label)!;
+const press = (label: string) => act(async () => {
+	button(label).click();
+	await new Promise<void>((resolve) => setTimeout(resolve, 0));
+});
+
+function serve(handle: (path: string, method: string) => Response | Promise<Response> | null) {
+	const seen = stubFetch({
+		"/api/app/skills": noSkills,
+		"/api/app/approvals": noApprovals,
+	});
+	const base = globalThis.fetch;
+	globalThis.fetch = Object.assign(
+		async (input: string | URL | Request, init?: RequestInit) => {
+			const handled = handle(String(input), init?.method ?? "GET");
+			if (handled === null) return base(input, init);
+			seen.push({ method: init?.method ?? "GET", path: String(input), body: undefined });
+			return handled;
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	return seen;
+}
+
+const blocked = () => Response.json({ items: [memoryItem("HTTP 401", 3)], unavailable: [] } satisfies AppAttentionResponse);
+
+test("a retry is followed until it settles, and a second retry is followed again", async () => {
+	const status = { retry: { startedAt: "2026-11-18T00:00:00Z", done: 3, queued: 0, failed: 0, conversations: [] } };
+	const seen = serve((path, method) => {
+		if (path === "/api/app/attention") return blocked();
+		if (path === "/api/app/memory/status") return Response.json(status);
+		if (method === "POST") return Response.json({ ok: true, action: "retry", affected: 3 });
+		return null;
+	});
+	const reads = (path: string) => seen.filter((r) => r.path === path).length;
+	const realSetInterval = globalThis.setInterval;
+	const realClearInterval = globalThis.clearInterval;
+	const running = new Set<number>();
+	let started = 0;
+	globalThis.setInterval = ((_handler: TimerHandler, delay?: number) => {
+		const id = ++started;
+		if (delay === 2_000) running.add(id);
+		return id as unknown as ReturnType<typeof setInterval>;
+	}) as unknown as typeof setInterval;
+	globalThis.clearInterval = ((id: number) => { running.delete(id); }) as unknown as typeof clearInterval;
+	try {
+		await mount();
+		const before = reads("/api/app/attention");
+		await press("Try again");
+		expect(reads("/api/app/memory/status")).toBe(1);
+		expect(reads("/api/app/attention")).toBeGreaterThan(before + 1);
+		expect(running.size).toBe(0);
+		await press("Try again");
+		expect(reads("/api/app/memory/status")).toBe(2);
+	} finally {
+		await act(async () => root?.unmount());
+		root = null;
+		globalThis.setInterval = realSetInterval;
+		globalThis.clearInterval = realClearInterval;
+	}
+});
+
+test("a blocked card takes one retry at a time and shows why it failed until the next try", async () => {
+	let answer: ((response: Response) => void) | undefined;
+	const seen = serve((path, method) => {
+		if (path === "/api/app/attention") return blocked();
+		if (method === "POST") return new Promise<Response>((resolve) => { answer = resolve; });
+		return null;
+	});
+	await mount();
+	await press("Try again");
+	expect(button("Requeueing…").disabled).toBe(true);
+	expect(button("Drop them").disabled).toBe(true);
+	await act(async () => {
+		answer?.(Response.json({ error: "memory is not running" }, { status: 503 }));
+		await new Promise<void>((resolve) => setTimeout(resolve, 0));
+	});
+	const alert = () => container.querySelector('article [role="alert"]');
+	expect(alert()?.textContent).toContain("memory is not running");
+	await press("Try again");
+	expect(alert()).toBeNull();
+	expect(seen.filter((r) => r.method === "POST")).toHaveLength(2);
+});
+
+test("dropped exchanges stay reported after their card is gone", async () => {
+	let dropped = false;
+	serve((path, method) => {
+		if (path === "/api/app/attention") return dropped ? Response.json({ items: [], unavailable: [] }) : blocked();
+		if (method !== "POST") return null;
+		dropped = true;
+		return Response.json({ ok: true, action: "dismiss", affected: 3 });
+	});
+	await mount();
+	await press("Drop them");
+	await press("Drop 3 exchanges");
+	expect(container.querySelector("article.attn-problem")).toBeNull();
+	expect(container.textContent).toContain("Dropped 3 exchanges. They are not in memory.");
+});
+
+test("a page that could not load offers to try again", async () => {
+	let up = false;
+	serve((path) => {
+		if (path !== "/api/app/attention") return null;
+		return up ? blocked() : Response.json({ error: "server restarting" }, { status: 503 });
+	});
+	await mount();
+	expect(container.textContent).toContain("Server restarting");
+	up = true;
+	await press("Try again");
+	expect(container.querySelector("article.attn-problem")).not.toBeNull();
+});
+
+test("a later refresh that fails keeps the cards and says they could not be read again", async () => {
+	let up = true;
+	serve((path, method) => {
+		if (method === "POST") { up = false; return Response.json({ ok: true, action: "dismiss", affected: 3 }); }
+		if (path !== "/api/app/attention") return null;
+		return up ? blocked() : Response.json({ error: "server restarting" }, { status: 503 });
+	});
+	await mount();
+	await press("Drop them");
+	await press("Drop 3 exchanges");
+	expect(container.querySelector("article.attn-problem")).not.toBeNull();
+	expect(container.textContent).toContain("Server restarting");
+});
+
+test("a card opens the chat or the page it is about", async () => {
+	const item = (id: string, target: AppAttentionResponse["items"][number]["target"]) => ({
+		id: `delegation-input:${id}`,
+		kind: "delegation-input" as const,
+		title: id,
+		detail: id,
+		createdAt: null,
+		conversationId: null,
+		target,
+	});
+	serve((path) => path === "/api/app/attention"
+		? Response.json({
+			items: [item("chat", { kind: "conversation", conversationId: "app/chat-01" }), item("page", { kind: "page", page: "programs" })],
+			unavailable: [],
+		} satisfies AppAttentionResponse)
+		: null);
+	const opened: string[] = [];
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(
+		<AttentionView token={null} onPage={(page) => opened.push(page)} onConversation={(id) => opened.push(id)} />,
+	)));
+	await press("Open conversation");
+	await press("Open");
+	expect(opened).toEqual(["app/chat-01", "programs"]);
+});
+
+test("a decision made on the page reads the approvals again", async () => {
+	const proposal = {
+		id: 4,
+		name: "Garden",
+		job: "Watch the frost",
+		state: "pending",
+		createdAt: "2026-11-05T00:00:00.000Z",
+		decidedAt: null,
+		decidedBy: null,
+		activatedId: null,
+	};
+	const seen = serve((path, method) => {
+		if (path === "/api/app/attention") return Response.json({
+			items: [{ id: "bot-approval:4", kind: "bot-approval", title: "Bot proposal", detail: "Garden", createdAt: null, conversationId: null, target: { kind: "page", page: "programs" } }],
+			unavailable: [],
+		} satisfies AppAttentionResponse);
+		if (path === "/api/app/approvals") return Response.json({ ...noApprovals, bots: [proposal] });
+		if (method === "POST") return Response.json({ status: "activated", message: "ok" });
+		return null;
+	});
+	const reads = () => seen.filter((r) => r.path === "/api/app/approvals").length;
+	await mount();
+	const before = reads();
+	await press("Approve");
+	expect(reads()).toBeGreaterThan(before);
+});

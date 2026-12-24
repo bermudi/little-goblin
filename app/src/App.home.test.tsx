@@ -692,6 +692,20 @@ describe("home screen", () => {
 		expect(container.querySelector(".chatlist-screen .empty")).toBeNull();
 	});
 
+	test("the bot request box stays open when you choose to keep your unsaved bot settings", async () => {
+		conversations = [conv("workshop")];
+		bots = [workshopBot()];
+		await open("/app/b/bot-1");
+		await typeInto("#bot-instructions", win.HTMLTextAreaElement.prototype, "Unsaved instructions");
+		await click('.rail-bots-label [aria-label="New bot"]');
+		await typeInto(".bot-ask-box input", win.HTMLInputElement.prototype, "Keep stock");
+		await click('.bot-ask-box button[type="submit"]');
+		await click(".confirm-actions .confirm-cancel");
+		expect(botRequests).toEqual([]);
+		expect(container.querySelector<HTMLInputElement>(".bot-ask-box input")?.value).toBe("Keep stock");
+		expect(container.querySelector<HTMLTextAreaElement>("#bot-instructions")?.value).toBe("Unsaved instructions");
+	});
+
 	test("the phone list is empty only before its first bot appears", async () => {
 		phone = true;
 		await open("/app/");

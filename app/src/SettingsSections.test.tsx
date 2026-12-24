@@ -409,6 +409,33 @@ describe("Accounts & keys", () => {
 		});
 	});
 
+	for (const [name, said] of [
+		["lab/box", "Service names can't contain a slash."],
+		["claude", "Duplicate provider name: claude"],
+	] as const) {
+		test(`a custom endpoint named ${name} is refused, and the form keeps what was typed`, async () => {
+			settings = parseConfig({ ...BASE, providers: { ...BASE.providers, claude: { kind: "claude-code" } } });
+			await mountSettings();
+			await openSection("Accounts & keys");
+			await click([...container.querySelectorAll("button")].find((b) => b.textContent === "+ Add model service"));
+			const select = container.querySelector('select[aria-label="add a service"]')!;
+			await act(async () => {
+				(select as HTMLSelectElement).value = "__custom";
+				select.dispatchEvent(new win.Event("change", { bubbles: true }) as unknown as Event);
+			});
+			await settle();
+			const cards = () => container.querySelectorAll(".chain-card").length;
+			const before = cards();
+			await typeInto(container.querySelector('input[aria-label="service name"]')!, name);
+			await typeInto(container.querySelector('input[aria-label="custom base url"]')!, "https://custom.test/v1");
+			await click([...container.querySelectorAll("button")].find((b) => b.textContent === "Add service"));
+			expect(cards()).toBe(before);
+			expect(container.textContent).toContain(said);
+			expect((container.querySelector('input[aria-label="service name"]') as HTMLInputElement).value).toBe(name);
+			expect(savedBodies).toEqual([]);
+		});
+	}
+
 	test("service keys card lists the records chains and voice point at", async () => {
 		settings = parseConfig({
 			...BASE,

@@ -98,11 +98,11 @@ export interface SettingsCtx {
 	renameProvider: (id: number, v: string) => string | null;
 	providerRefs: (name: string) => string[];
 	removeProvider: (p: ProvDraft) => void;
-	addProv: (p: Omit<ProvDraft, "id">) => void;
+	addProv: (p: Omit<ProvDraft, "id">) => string | null;
 	reportNameDirty: (id: number, dirty: boolean) => void;
 	rememberAuthName: (name: string) => void;
 	keyStored: (apply: (name: string) => void) => (name: string) => void;
-	addId: (list: "operators" | "allowedUsers", v: string) => void;
+	addId: (list: "operators" | "allowedUsers", v: string) => boolean;
 	setSheet: (m: SheetMode | null) => void;
 	setNotice: (n: { text: string; kind: "err" | "ok" } | null) => void;
 	reload: () => void;
@@ -273,7 +273,7 @@ export function ChipsEditor({
 	cap,
 }: {
 	values: string[];
-	onAdd: (v: string) => void;
+	onAdd: (v: string) => boolean | void;
 	onRemove: (i: number) => void;
 	placeholder: string;
 	ariaLabel: string;
@@ -285,8 +285,7 @@ export function ChipsEditor({
 	const listId = useRef(`dl-${Math.random().toString(36).slice(2, 9)}`).current;
 	const add = () => {
 		const t = v.trim();
-		if (t === "") return;
-		onAdd(t);
+		if (t === "" || onAdd(t) === false) return;
 		setV("");
 	};
 	return (

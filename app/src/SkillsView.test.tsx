@@ -568,3 +568,43 @@ test("a proposal missing from the cached list is scrolled to when it loads, unle
 		spy.restore();
 	}
 });
+
+test("an open installed skill shows the new text once the skill changes", async () => {
+	const skills = join(home, "skills");
+	const proposed = join(home, "proposed");
+	writeSkill(skills, "weather", "Look up the forecast.", "first body");
+	diskServer(skills, proposed);
+	const live = new LiveStore(null);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<SkillsView token={null} />, live)));
+	await act(async () => (container.querySelector(".dt-row") as HTMLElement).click());
+	expect(container.querySelector("pre")?.textContent).toContain("first body");
+	writeSkill(skills, "weather", "Look up the forecast.", "second body, longer than the first");
+	await act(async () => live.refresh("skills"));
+	await act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+	expect(container.querySelector("pre")?.textContent).toContain("second body");
+});
+
+test("a new draft under the name just installed can be decided at once", async () => {
+	const skills = join(home, "skills");
+	const proposed = join(home, "proposed");
+	mkdirSync(skills, { recursive: true });
+	writeSkill(proposed, "tide", "Read tide tables.", "first draft");
+	diskServer(skills, proposed);
+	const served = globalThis.fetch;
+	globalThis.fetch = Object.assign(
+		async (input: string | URL | Request, init?: RequestInit) => {
+			const answer = await served(input, init);
+			if (init?.method === "POST") writeSkill(proposed, "tide", "Read tide tables.", "second draft");
+			return answer;
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<SkillsView token={null} />)));
+	await act(async () => button(container, "Install")?.click());
+	await act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+	const card = container.querySelector(".skill-proposal")!;
+	expect(card.textContent).toContain("second draft");
+	expect((button(card, "Install update") as HTMLButtonElement).disabled).toBe(false);
+});

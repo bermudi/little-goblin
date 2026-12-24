@@ -101,7 +101,10 @@ function MemoryCauseCard({
 		setBusy(action);
 		setErr(null);
 		decideBlockedMemory(token, action, cause.error).then(
-			(res) => onActed(action, res.affected),
+			(res) => {
+				setBusy(null);
+				onActed(action, res.affected);
+			},
 			(e: unknown) => {
 				setBusy(null);
 				setErr(describe(e));

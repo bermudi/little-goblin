@@ -628,7 +628,7 @@ function MessagePartsView({
   conversationId?: string | undefined;
   // ui block actions (choices, form submits) post through the
   // caller's sendMessage; busy disables them while a turn runs.
-  onAction?: ((text: string) => void) | undefined;
+  onAction?: ((text: string) => void | Promise<boolean>) | undefined;
   // Note chips and the fenced note card navigate in-app when wired.
   onOpenNote?: ((id: string) => void) | undefined;
   // Operator messages: long pasted fences clip to a preview. Model
@@ -748,7 +748,7 @@ function MessagePartsView({
         <UiPart
           key={p.toolCallId === "" ? i : p.toolCallId}
           part={p}
-          onAction={onAction}
+          onAction={onAction === undefined ? undefined : (text) => void onAction(text)}
           busy={busy}
           token={token}
           onOpenNote={onOpenNote}

@@ -125,6 +125,15 @@ describe("outlineTitle", () => {
 	});
 });
 
+test("a message that is only an uploaded file is titled as an attachment", () => {
+	const sent = {
+		id: "a",
+		role: "user",
+		parts: [{ type: "data-attachment", data: { path: "u/photo.png", mediaType: "image/png", filename: "photo.png", size: 3 } }],
+	} as UIMessage;
+	expect(outlineTitle(sent)).toBe("attachment");
+});
+
 describe("outlinePreview", () => {
 	test("squashes whitespace from the last reply, none without one", () => {
 		expect(outlinePreview([])).toBeNull();

@@ -141,6 +141,7 @@ export function SettingsView({
 		text: string;
 		kind: "err" | "ok";
 		retryable?: boolean;
+		forDraft?: string;
 	} | null>(null);
 	const [saving, setSaving] = useState(false);
 	const [loadErr, setLoadErr] = useState<string | null>(null);
@@ -357,10 +358,16 @@ export function SettingsView({
 		// provsSig is the provs projection this effect actually keys on.
 	}, [draft.model, draft.telegramModel, provsSig, token, kinds]);
 
-	const renameProvider = (id: number, v: string): string | null => {
+	const providerNameError = (v: string, id?: number): string | null => {
 		if (v === "") return "Every provider needs a name.";
 		if (v.includes("/")) return "Service names can't contain a slash.";
 		if (provs.some((q) => q.id !== id && q.name === v)) return `Duplicate provider name: ${v}`;
+		return null;
+	};
+
+	const renameProvider = (id: number, v: string): string | null => {
+		const refused = providerNameError(v, id);
+		if (refused !== null) return refused;
 		const oldName = provs.find((q) => q.id === id)?.name ?? "";
 		setProvs((ps) => ps.map((q) => (q.id === id ? { ...q, name: v } : q)));
 		if (oldName !== "" && oldName !== v) {
@@ -426,8 +433,12 @@ export function SettingsView({
 		});
 	};
 
-	const addProv = (p: Omit<ProvDraft, "id">) =>
+	const addProv = (p: Omit<ProvDraft, "id">): string | null => {
+		const refused = providerNameError(p.name);
+		if (refused !== null) return refused;
 		setProvs((ps) => [...ps, { id: Math.max(0, ...ps.map((q) => q.id), ...savedNames.current.keys()) + 1, ...p }]);
+		return null;
+	};
 
 	const pickModel = (ref: string) => {
 		if (sheet === "title") {
@@ -485,13 +496,14 @@ export function SettingsView({
 		const n = Number(v);
 		if (!Number.isInteger(n) || n <= 0) {
 			setNotice({ text: "Telegram user ids are positive integers.", kind: "err" });
-			return;
+			return false;
 		}
 		if (draft[list].includes(n)) {
 			setNotice({ text: `${n} is already on that list.`, kind: "err" });
-			return;
+			return false;
 		}
 		patchDraft({ [list]: [...draft[list], n] });
+		return true;
 	};
 
 	const save = async () => {
@@ -578,7 +590,12 @@ export function SettingsView({
 		} catch (e) {
 			// UI save boundary: surface HTTP/network/decoding failures and
 			// retain the dirty draft; saveFailure marks safe retries.
-			setNotice({ kind: "err", ...saveFailure(e) });
+			const failure = saveFailure(e);
+			setNotice({
+				kind: "err",
+				...failure,
+				...(failure.retryable ? { forDraft: serialize(draft, provs) } : {}),
+			});
 		} finally {
 			setSaving(false);
 		}
@@ -601,6 +618,9 @@ export function SettingsView({
 		}, 800);
 		return () => clearTimeout(t);
 	}, [dirty, namePending, invalidReason, saving, leave, draft, provs]);
+
+	const shown =
+		notice?.forDraft === undefined || notice.forDraft === serialize(draft, provs) ? notice : null;
 
 	if (loadErr !== null) {
 		return (
@@ -843,18 +863,18 @@ export function SettingsView({
 			)}
 
 			<div className="savebar">
-				<span className={notice?.kind === "err" ? "savebar-msg err" : "savebar-msg"}>
+				<span className={shown?.kind === "err" ? "savebar-msg err" : "savebar-msg"}>
 					{(() => {
 						if (saving) return "Saving…";
-						if (notice?.kind === "err") return notice.text;
+						if (shown?.kind === "err") return shown.text;
 						if (invalidReason !== null) return invalidReason;
 						const fields = dirtyFields.slice();
 						if (namePending) fields.unshift("provider name (still editing)");
 						if (fields.length > 0) return `Unsaved: ${fields.join(", ")}`;
-						return notice?.text ?? "";
+						return shown?.text ?? "";
 					})()}
 				</span>
-				{notice?.kind === "err" && notice.retryable === true && !saving && dirty && (
+				{shown?.kind === "err" && shown.retryable === true && !saving && dirty && (
 					<button
 						type="button"
 						className="ghost-inline"

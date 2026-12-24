@@ -372,6 +372,7 @@ function ProgramDetail({
 	const run = async (action: () => Promise<AppProgramMutationResponse>) => {
 		setBusy(true);
 		setErr(null);
+		setResult(null);
 		try {
 			const out = await action();
 			setResult(out);
@@ -390,6 +391,7 @@ function ProgramDetail({
 		const text = maxLateness.trim();
 		const parsed = text === "" ? null : Number(text);
 		if (parsed !== null && (!Number.isInteger(parsed) || parsed <= 0)) {
+			setResult(null);
 			setErr("max lateness must be a positive whole number of minutes");
 			return;
 		}

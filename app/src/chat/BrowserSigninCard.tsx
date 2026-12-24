@@ -22,7 +22,7 @@ export function BrowserSigninCard({
 	const [password, setPassword] = useState("");
 	const [saveToPass, setSaveToPass] = useState(false);
 	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState<string | null>(null);
+	const [unconfirmedId, setUnconfirmedId] = useState<string | null>(null);
 	const [loadError, setLoadError] = useState<string | null>(null);
 	const usernameInput = useRef<HTMLInputElement>(null);
 	const passwordInput = useRef<HTMLInputElement>(null);
@@ -68,7 +68,7 @@ export function BrowserSigninCard({
 	) => {
 		if (busy || card === null || parentConversationId === null || childConversationId === null) return;
 		setBusy(true);
-		setError(null);
+		setUnconfirmedId(null);
 		setUsername("");
 		setPassword("");
 		setSaveToPass(false);
@@ -78,7 +78,7 @@ export function BrowserSigninCard({
 			const updated = await decideBrowserSignin(token, parentConversationId, childConversationId, card.id, body);
 			setCard(updated);
 		} catch {
-			setError("Couldn't confirm the sign-in result. Do not retry if the page may have submitted.");
+			setUnconfirmedId(card.id);
 		} finally {
 			setBusy(false);
 		}
@@ -167,7 +167,9 @@ export function BrowserSigninCard({
 			{card.state === "handover" && <p className="ask-error" role="status">Sign-in stopped: {card.reason ?? "it needs you to take a look"}.</p>}
 			{card.state === "uncertain" && <p className="ask-error" role="status">The sign-in result is uncertain. Do not retry.</p>}
 			{card.state === "dismissed" && <p className="ask-closed" role="status">Sign-in request dismissed.</p>}
-			{error !== null && <p className="ask-error" role="alert">{error}</p>}
+			{unconfirmedId === card.id && (card.state === "open" || card.state === "filling") && (
+				<p className="ask-error" role="alert">Couldn't confirm the sign-in result. Do not retry if the page may have submitted.</p>
+			)}
 		</section>
 	);
 }

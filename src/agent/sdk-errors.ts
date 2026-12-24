@@ -4,7 +4,7 @@
 // sorts without knowing the SDK's field names. Values this edge does not
 // own (goblin errors, platform errors like a fetch TypeError) pass through.
 
-import { AISDKError, APICallError, RetryError } from "ai";
+import { AISDKError, APICallError, JSONParseError, RetryError, TypeValidationError } from "ai";
 import { z } from "zod";
 import {
 	ProviderContentFilterError,
@@ -55,6 +55,12 @@ function parsedBody(body: string | undefined): unknown {
 function keepStack(original: Error, converted: ProviderError): ProviderError {
 	if (original.stack !== undefined) converted.stack = original.stack;
 	return converted;
+}
+
+export function unreadableReplyText(err: unknown): string | null {
+	return JSONParseError.isInstance(err) || TypeValidationError.isInstance(err)
+		? "The provider sent a reply that could not be read. Send again."
+		: null;
 }
 
 export function fromSdkError(err: unknown, depth = 0): unknown {

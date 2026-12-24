@@ -26,7 +26,7 @@ import {
 	isContextOverflow,
 	providerFailureMessage,
 } from "../agent/provider-errors.ts";
-import { fromSdkError } from "../agent/sdk-errors.ts";
+import { fromSdkError, unreadableReplyText } from "../agent/sdk-errors.ts";
 import { makeToolCallRepair } from "../agent/tool-repair.ts";
 import { log } from "../log.ts";
 import type { EvidenceLimits, ToolCallDigest } from "../reviewer-evidence.ts";
@@ -715,6 +715,7 @@ export async function driveStream<M extends WireMember>(
 			return (
 				transportFailureText(error) ??
 				providerFailureMessage(converted) ??
+				unreadableReplyText(error) ??
 				(error instanceof Error ? error.message : String(error))
 			);
 		},

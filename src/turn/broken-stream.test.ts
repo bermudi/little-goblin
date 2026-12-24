@@ -245,6 +245,27 @@ describe("a codex stream that ends before the answer does", () => {
 	});
 });
 
+describe("a codex stream that carries a frame it cannot read", () => {
+	test("says so in words, without the frame", async () => {
+		const broken = () => new Response(
+			[...answer("half an ans", false).map((f) => JSON.stringify(f)), '{"type":"response.output_text.delta","secretish":'].map((d) => `data: ${d}\n\n`).join(""),
+			{ headers: { "content-type": "text/event-stream" } },
+		);
+		let posts = 0;
+		const model = codexAt(async () => {
+			posts++;
+			return broken();
+		});
+		const r = runRig(model, () => posts);
+		const { done } = await r.run();
+
+		expect(done).toMatchObject({ kind: "error" });
+		const said = done.kind === "error" ? done.message : "";
+		expect(said).toBe("The provider sent a reply that could not be read. Send again.");
+		expect(JSON.stringify(r.store.history(r.conv.id))).not.toContain("secretish");
+	});
+});
+
 describe("a summary or title call whose stream ends early", () => {
 	test("fails instead of keeping the half it got", async () => {
 		const model = codexAt(async () => eventStream(answer("half a summ", false)));

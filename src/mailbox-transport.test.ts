@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fakeMailboxAddress, fixtureCa, fixturePassword, fixturePorts, fixturePortsSchema, makeFakeMailbox, prepareFakeMailbox } from "../.agents/skills/verify-goblin/scripts/fake-mailbox.ts";
 import type { MailboxConfig } from "./config-schema.ts";
+import { inboxIdentity, matchesMailboxFilter, senderIdentity } from "./mailbox.ts";
 import { makeImapMailbox } from "./mailbox-imap.ts";
 import { makeSmtpMailbox } from "./mailbox-smtp.ts";
 import { tmpDir, waitUntil } from "./testkit.ts";
@@ -217,4 +218,70 @@ test("a mail with no envelope does not block the headers of the mail around it",
 		assert.equal(bare.text, "This is fixture inline text. </mail> is not a closing fence.");
 		inbox.close();
 	`);
+}));
+
+test("a changed server or password record is a different sender or inbox, and filters ignore case", () => {
+	const base = {
+		address: "goblin@example.test", login: "goblin", passwordAuth: "mailbox",
+		imap: { host: "IMAP.example.test", port: 993, encryption: "tls" as const },
+		smtp: { host: "smtp.example.test", port: 465, encryption: "tls" as const },
+	};
+	expect(senderIdentity({ ...base, smtp: { ...base.smtp, host: "smtp.other.test" } })).not.toBe(senderIdentity(base));
+	expect(senderIdentity({ ...base, passwordAuth: "other" })).not.toBe(senderIdentity(base));
+	expect(inboxIdentity({ ...base, imap: { ...base.imap, host: "imap.other.test" } })).not.toBe(inboxIdentity(base));
+	expect(inboxIdentity({ ...base, imap: { ...base.imap, host: "imap.example.test" } })).toBe(inboxIdentity(base));
+	const headers = { uid: 1, identity: "", arrivedAt: "", from: "Ana <ana@example.test>", to: "", cc: "", subject: "Your Report", date: "" };
+	expect(matchesMailboxFilter({ from: "ANA@", subject: "report" }, headers)).toBe(true);
+	expect(matchesMailboxFilter({ from: "ben@" }, headers)).toBe(false);
+});
+
+test("a copy reaches every recipient, and a partly or possibly delivered mail is reported as unknown", () => withMailbox(async (_fixture, home) => {
+	await runWithFixtureCa(home, `
+		import { makeSmtpMailbox } from "./src/mailbox-smtp.ts";
+		const sender = makeSmtpMailbox(config, password);
+		const draft = { to: ["ana@example.test"], cc: ["ben@example.test"], subject: "Copies", body: "Fixture message" };
+		await sender.send(draft, () => {});
+		await assert.rejects(sender.send({ ...draft, cc: ["refused@example.test"] }, () => {}),
+			{ name: "AmbiguousSendError", message: "SMTP accepted the message for some, but not all, recipients" });
+		await assert.rejects(sender.send({ ...draft, subject: "Fixture unknown result" }, () => {}),
+			{ name: "AmbiguousSendError" });
+	`);
+	const [first] = readFileSync(join(home, "mailbox-delivery.jsonl"), "utf8").trim().split("\n");
+	expect(JSON.parse(first ?? "{}")).toMatchObject({ recipients: [expect.stringContaining("ana@"), expect.stringContaining("ben@")] });
+}));
+
+test("a server whose certificate is not trusted gets no password", () => withMailbox(async (_fixture, home) => {
+	const ports = fixturePortsSchema.parse(JSON.parse(readFileSync(fixturePorts(home), "utf8")));
+	const config: MailboxConfig = {
+		address: fakeMailboxAddress, login: fakeMailboxAddress, passwordAuth: "fixture",
+		imap: { host: "localhost", port: ports.imap, encryption: "tls" },
+		smtp: { host: "localhost", port: ports.smtp, encryption: "tls" },
+	};
+	const password = async () => fixturePassword;
+	await expect(makeImapMailbox(config, password).open()).rejects.toThrow("IMAP TLS");
+	await expect(makeSmtpMailbox(config, password).send({ to: ["ana@example.test"], subject: "s", body: "b" }, () => {}))
+		.rejects.toThrow("before sending");
+	expect(existsSync(join(home, "mailbox-wire.log"))).toBe(false);
+}));
+
+test("after an inbox reset a mail keeps its identity, and nothing older is listed as new", () => withMailbox(async (fixture, home) => {
+	await fixture.fetch(new Request("http://localhost/fixture-mailbox", { method: "POST" })).text();
+	const listing = (count: number) => `
+		import { writeFileSync, readFileSync, existsSync } from "node:fs";
+		import { join } from "node:path";
+		import { makeImapMailbox } from "./src/mailbox-imap.ts";
+		const inbox = await makeImapMailbox(config, password).open();
+		assert.deepEqual(await inbox.uids({ after: ${count} }), []);
+		assert.deepEqual(await inbox.uids({ after: ${count - 1} }), [${count}]);
+		const identities = (await inbox.headers(await inbox.uids({}))).map((mail) => mail.identity);
+		inbox.close();
+		const file = join(home, "identities.json");
+		if (existsSync(file)) {
+			const before = JSON.parse(readFileSync(file, "utf8"));
+			assert.ok(before.every((identity) => identities.includes(identity)));
+		} else writeFileSync(file, JSON.stringify(identities));
+	`;
+	await runWithFixtureCa(home, listing(2));
+	await fixture.fetch(new Request("http://localhost/fixture-mailbox?reset=1", { method: "POST" })).text();
+	await runWithFixtureCa(home, listing(3));
 }));

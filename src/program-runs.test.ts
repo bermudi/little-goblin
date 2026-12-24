@@ -158,6 +158,19 @@ describe("program runs", () => {
 		}
 	});
 
+	test("a finished run is final: a late completion cannot turn an interrupted run into a success", () => {
+		const db = new Database(":memory:");
+		try {
+			const runs = createProgramRuns(db);
+			const id = runs.start(7, SCHEDULED, STARTED);
+			runs.finish(id, "interrupted", STARTED);
+			runs.finish(id, "turn_completed", new Date(STARTED.getTime() + 1_000));
+			expect(runs.latest(7)?.status).toBe("interrupted");
+		} finally {
+			db.close();
+		}
+	});
+
 	test("history is bounded per program without touching other programs", () => {
 		const db = new Database(":memory:");
 		try {

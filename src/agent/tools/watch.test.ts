@@ -178,3 +178,40 @@ test("a watch on a finished pull request is refused, unless checks are still run
 	expect(watches.active()).toHaveLength(1);
 	store.close();
 });
+
+test("an add that cannot work is refused in plain words and stores nothing", async () => {
+	const r = cronRig();
+	const run = r.toolFor(r.app.id);
+	await expect(run({ action: "add", at: "2026-12-22T09:00:00Z" })).rejects.toThrow("add needs a reason");
+	await expect(run({ action: "cancel" })).rejects.toThrow("cancel needs an id");
+	expect(await run({ action: "add", at: now().toISOString(), reason: "x" })).toEqual({ error: "watch time must be in the future" });
+	expect(await run({ action: "add", thread: "thread-9", reason: "x" })).toEqual({ error: "T3 thread thread-9 is gone" });
+	expect(await run({ action: "add", pr: { repository: "o/r", number: 7 }, reason: "x" })).toEqual({ error: "offline" });
+	expect(r.watches.active()).toEqual([]);
+	r.store.close();
+});
+
+test("every third day is kept on the reminder", async () => {
+	const r = cronRig();
+	const added = await r.toolFor(r.app.id)({ action: "add", cron: "0 8 * * *", everyDays: 3, reason: "Water the plants" });
+	expect(added).toMatchObject({ target: { everyDays: 3 } });
+	r.store.close();
+});
+
+test("a watch keeps the handover it came from", async () => {
+	const store = openStore(tmpDb("goblin-watch-roots-"));
+	const app = store.resolve(appAddress("main"), "/tmp");
+	const watches = makeWatches(store.db, now);
+	const tool = watchTool({
+		watches,
+		reminders: makeReminders(store.db, watches, now),
+		conversationId: app.id,
+		showThread: async () => null,
+		readPr: async () => { throw new Error("offline"); },
+		now,
+		handoverRoots: () => ["watch:1"],
+	});
+	await (tool as unknown as { execute: (value: unknown) => Promise<unknown> }).execute({ action: "add", at: "2026-12-22T09:00:00Z", reason: "report back" });
+	expect(store.db.query("SELECT handover_roots_json AS roots FROM watches").get()).toEqual({ roots: '["watch:1"]' });
+	store.close();
+});

@@ -179,6 +179,11 @@ export function nextFire(cron: string, from: Date): Date {
 			if (scanner.includesDate(new Date(at)) && !(skipsRepeat && isRepeatedWallClock(at))) return new Date(at);
 		}
 		if (hint !== null) {
+			const change = clockChangeBetween(windowEnd, hint.getTime());
+			if (change !== null) {
+				cursor = new Date(Math.max(windowEnd - 1, change - STEPPED_OVER_LEAD_MS));
+				continue;
+			}
 			if (!skipsRepeat || !isRepeatedWallClock(hint.getTime())) return hint;
 			cursor = lastRepeatedMinute(hint);
 			continue;
@@ -200,6 +205,25 @@ function beforeNextClockChange(cursor: Date): number {
 		}
 	}
 	return cursor.getTime();
+}
+
+const STEPPED_OVER_LEAD_MS = 2 * 60 * 60_000;
+
+function clockChangeBetween(from: number, to: number): number | null {
+	const offsetAt = (ms: number): number => new Date(ms).getTimezoneOffset();
+	for (let start = from; start < to; start += DAY_MS) {
+		let low = start;
+		let high = Math.min(start + DAY_MS, to);
+		const offset = offsetAt(low);
+		if (offsetAt(high) === offset) continue;
+		while (high - low > 60_000) {
+			const middle = Math.floor((low + high) / 2);
+			if (offsetAt(middle) === offset) low = middle;
+			else high = middle;
+		}
+		return high;
+	}
+	return null;
 }
 
 const CLOCK_REPEAT_MINUTES = [15, 30, 45, 60, 90, 120];

@@ -56,23 +56,22 @@ test.each([
 		probe: defineTool({ description, input: z.object({}), execute: () => "ok" }),
 	});
 	let textFolds = 0;
+	const forking: ClaudeEngine = {
+		...engine,
+		forkSummarize: async (input) => {
+			forked.push(Object.keys(input.tools));
+			return foldSummary("forked summary", input.prompt);
+		},
+	};
 	const runtime = new Runtime({
 		store,
-		engines: [
-			{
-				...engine,
-				forkSummarize: async (input) => {
-					forked.push(Object.keys(input.tools));
-					return foldSummary("forked summary", input.prompt);
-				},
-			} satisfies ClaudeEngine,
-		],
+		engines: [forking],
 		buildStep: () => script.step(),
 		compaction: {
 			...seam,
 			claudePrefixStep: () => {
 				const step = script.step();
-				return "label" in step ? step : null;
+				return "modelId" in step ? step : null;
 			},
 			summarize: async (_conv, _system, prompt) => {
 				textFolds++;
@@ -159,8 +158,9 @@ test("a queued message withdrawn before its turn tells the open app to reload", 
 	const events: ConversationEvent["type"][] = [];
 	runtime.subscribeConversation(conv.id, (event) => events.push(event.type));
 	try {
-		const sink = new RecordingSink();
-		sink.withdrawn = () => "The program was paused, so this run did not start.";
+		const sink = Object.assign(new RecordingSink(), {
+			withdrawn: () => "The program was paused, so this run did not start.",
+		});
 		runtime.submit(conv, userMessage([{ type: "text", text: "scheduled work" }]), sink);
 		expect(await sink.done).toEqual({ kind: "fenced", withdrawn: true });
 		await waitUntil(() => !runtime.busy(conv.id), "lane drains");

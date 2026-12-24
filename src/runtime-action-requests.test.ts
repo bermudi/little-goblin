@@ -1084,7 +1084,7 @@ describe("runtime action requests", () => {
 				return {
 					artifact: {
 						...real,
-						approvalSnapshot: async (input: unknown) => {
+						approvalSnapshot: async (input: Parameters<typeof snapshot>[0]) => {
 							const checked = await snapshot(input);
 							if (approving) writeFileSync(path, "swapped bytes");
 							return checked;

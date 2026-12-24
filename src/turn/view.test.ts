@@ -1547,8 +1547,21 @@ describe("content the operator did not type", () => {
 
 	test("a compaction summary reports where it came from", async () => {
 		const seen: string[] = [];
-		await build(entries([summaryMessage("earlier talk", 1)]), [], null, null, 1, {
-			summarySource: { id: summaryMessage("earlier talk", 1).id, key: "summary-1", bytes: "earlier talk" },
+		const summary = summaryMessage(
+			{
+				boundarySeq: 1,
+				summary: "earlier talk",
+				summaryEligible: true,
+				split: null,
+				tokensBefore: 0,
+				model: "m",
+				createdAt: "",
+				tailEvents: null,
+			},
+			"c1",
+		);
+		await build(entries([summary]), [], null, null, 1, {
+			summarySource: { id: summary.id, key: "summary-1", bytes: "earlier talk" },
 			onSource: (_kind, key) => seen.push(key),
 		});
 		expect(seen).toEqual(["summary-1"]);

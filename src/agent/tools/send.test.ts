@@ -8,7 +8,7 @@ import { sendFileInputSchema, sendFileTool, DeliveryUncertainError, MAX_SEND_BYT
 import type { OutgoingFile } from "./send.ts";
 
 const dirs: string[] = [];
-const opts = { toolCallId: "t1", messages: [], context: {} };
+const opts = { toolCallId: "t1" };
 
 afterEach(() => {
 	for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
@@ -121,7 +121,7 @@ test.each([
 	const tool = sendFileTool(dir, async () => {
 		delivered++;
 	});
-	const out = await tool.execute!({ path: "thing.bin" }, { toolCallId: "t1", messages: [], context: {} });
+	const out = await tool.execute!({ path: "thing.bin" }, { toolCallId: "t1" });
 	expect(out).toMatchObject({ error: expect.stringContaining(message) });
 	expect(delivered).toBe(0);
 	rmSync(dir, { recursive: true, force: true });
@@ -134,7 +134,7 @@ test("a name typed composed finds a file saved decomposed", async () => {
 	const tool = sendFileTool(dir, async (file) => {
 		sent.push(file.filename);
 	});
-	await tool.execute!({ path: "caf\u00e9.txt" }, { toolCallId: "t1", messages: [], context: {} });
+	await tool.execute!({ path: "caf\u00e9.txt" }, { toolCallId: "t1" });
 	expect(sent).toEqual(["cafe\u0301.txt"]);
 	rmSync(dir, { recursive: true, force: true });
 });

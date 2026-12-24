@@ -396,7 +396,7 @@ describe("which model lane does what", () => {
 		const { store } = openTestStore("goblin-step-lane-");
 		const cfg: Config = {
 			providers: {
-				claude: { kind: "claude-code" },
+				claude: { kind: "claude-code", auth: "claude" },
 				openrouter: { kind: "openrouter", auth: "openrouter" },
 			},
 			model: "claude/claude-haiku-5-5",
@@ -490,7 +490,7 @@ describe("which model lane does what", () => {
 		try {
 			relay.auth.put("relay", "fixture-key");
 			const thin = await relay.buildStep(relay.conv, {});
-			expect(thin.carries("image/png", "user")).toBe(false);
+			expect(thin.carries?.("image/png", "user")).toBe(false);
 			const step = await codex.buildStep(codex.conv, {});
 			expect("keepProviderExecuted" in step && step.keepProviderExecuted).toBe(true);
 			codex.store.savePromptSnapshot(codex.conv.id, "frozen", ["test"], null);

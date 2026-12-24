@@ -6,7 +6,7 @@ const artifact = {
 	name: "a.pdf",
 	mediaType: "application/pdf",
 	size: 3,
-	source: { target: "workspace", path: "a.pdf" },
+	source: { target: "workspace" as const, path: "a.pdf" },
 };
 
 describe("reading a tool result as a file card", () => {

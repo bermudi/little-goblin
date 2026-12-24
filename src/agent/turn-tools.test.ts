@@ -819,7 +819,7 @@ describe("hosted web_search remains unmounted", () => {
 					taskSecrets: { open: () => { throw new Error("unused"); } },
 					handovers: { rootsOf: () => [], ownerOf: () => null } as unknown as NonNullable<TurnToolsDeps["handovers"]>,
 					mailbox: { reader: () => null, addWatch: async () => { throw new Error("unused"); } },
-				})(chat, () => {}, undefined, undefined, { contextFill: () => null } as never),
+				})(chat, async () => {}, undefined, undefined, { contextFill: () => null } as never),
 			);
 		const appOnly = ["ask", "handover", "request_secret", "bot", "ui", "artifact"];
 		for (const name of [...appOnly, "mail", "speak"]) expect(names(app), name).toContain(name);
@@ -832,7 +832,7 @@ describe("hosted web_search remains unmounted", () => {
 			expect(names(guest), name).not.toContain(name);
 		}
 		expect(names(botChat)).not.toContain("bot");
-		const silent = rigTools(config, app, null, undefined, { ttsDown: true })(app, () => {});
+		const silent = rigTools(config, app, null, undefined, { ttsDown: true })(app, async () => {});
 		expect(Object.keys(silent)).not.toContain("speak");
 		expect(names(app, { ...config, taskSecretVaultShareId: undefined } as Config)).not.toContain("request_secret");
 	});

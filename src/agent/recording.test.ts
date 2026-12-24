@@ -171,7 +171,7 @@ describe("normalizeRecordedAudio", () => {
 		writeFileSync(f, gen.stdout);
 		expect(declaredDuration(f)).toBeNull();
 		expect(await normalizeRecordedAudio(f, "audio/flac")).toEqual({ fixed: false, mediaType: "audio/flac" });
-		expect(readFileSync(f)).toEqual(gen.stdout);
+		expect(readFileSync(f)).toEqual(Buffer.from(gen.stdout));
 	});
 
 	test("an unparseable upload throws so the caller can keep it verbatim", async () => {

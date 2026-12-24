@@ -67,7 +67,7 @@ describe("tool declarations", () => {
 
 	test("a tool mounted without being declared is not announced to the model", () => {
 		const shown = defineTool({ description: "Shown", input: z.object({}), execute: () => "" });
-		const hidden = { ...shown, declared: false };
+		const hidden = { ...shown, declared: false as const };
 		expect(declarationsOf({ shown, hidden }).map((declaration) => declaration.name)).toEqual(["shown"]);
 	});
 

@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { steerChannel } from "./steers.ts";
+import type { ClaudeSteer } from "./translate.ts";
 
-const steer = (uuid: string) => ({ uuid, prompt: uuid });
+const steer = (uuid: string): ClaudeSteer => ({ uuid, prompt: { blocks: [{ kind: "text", text: uuid }] } });
 
 describe("messages sent into a running Claude Code turn", () => {
 	test("a reader gets each one in order, including those queued before the turn closed", async () => {

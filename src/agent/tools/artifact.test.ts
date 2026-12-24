@@ -160,7 +160,7 @@ describe("artifact — failures and approval", () => {
 	test("the model is told a filed approval is pending", async () => {
 		const tool = artifactTool({ conversation: "app/x", workspace });
 		const pending = { pending: 3, note: "Filed for approval." };
-		expect(await tool.toModelOutput!({ output: pending, toolCallId: "t", input: {} })).toEqual({ type: "json", value: pending });
+		expect(await tool.toModelOutput!({ output: pending, toolCallId: "t", input: { source: { target: "workspace", path: "a.txt" } } })).toEqual({ type: "json", value: pending });
 	});
 });
 

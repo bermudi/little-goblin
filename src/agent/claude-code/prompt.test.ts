@@ -202,7 +202,7 @@ describe("attachments in the replayed transcript", () => {
 		expect(replayed(userFile("image/png", remote))).toEqual([
 			{ kind: "text", text: "[operator]\n[attachment: image/png]" },
 		]);
-		const image = { role: "user", content: [{ type: "image", image: remote }] } as PromptMessage;
+		const image = { role: "user", content: [{ type: "image", image: remote }] } as unknown as PromptMessage;
 		expect(replayed(image)).toEqual([{ kind: "text", text: "[operator]\n[image]" }]);
 	});
 

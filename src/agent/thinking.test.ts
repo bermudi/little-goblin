@@ -719,7 +719,7 @@ describe("routes and names that must not be guessed wrong", () => {
 	});
 
 	test("off really switches Claude Code's thinking off", () => {
-		const claude: Config = { ...cfg, providers: { claude: { kind: "claude-code" } } };
+		const claude: Config = { ...cfg, providers: { claude: { kind: "claude-code", auth: "claude" } } };
 		expect(thinkingOptions(claude, "claude/claude-haiku-5-5", "off")).toEqual({
 			"claude-code": { disabled: true },
 		});

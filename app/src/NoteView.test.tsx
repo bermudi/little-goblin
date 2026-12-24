@@ -9,6 +9,7 @@ import { ts } from "./opsShared.tsx";
 import { LiveStore } from "./live.ts";
 import { NotesIndex } from "./NotesIndex.tsx";
 import { rawNoteDraft, writeNoteDraft } from "./noteDraft.ts";
+import { sdkDomGlobals } from "./sdkDom.ts";
 import type { AppNote, AppNoteSummary } from "../../src/http/app-wire.ts";
 import { emitLiveVersions, goblinFeedResponse, goblinLive, withLive } from "./testkit.ts";
 
@@ -89,6 +90,9 @@ describe("main branch regressions", () => {
 		] as const) {
 			const value = Reflect.get(win as unknown as Record<string, unknown>, name);
 			if (value !== undefined) installGlobal(name, value);
+		}
+		for (const [name, value] of sdkDomGlobals(win)) {
+			if (!(name in globalThis)) installGlobal(name, value);
 		}
 		installGlobal("dispatchEvent", win.dispatchEvent.bind(win));
 		installGlobal("addEventListener", win.addEventListener.bind(win));
@@ -205,6 +209,234 @@ describe("main branch regressions", () => {
 		await click([...container.querySelectorAll("button")].find((b) => b.textContent === "Try again")!);
 		for (let i = 0; i < 30 && container.querySelector(".ProseMirror") === null; i++) await settle();
 		expect(container.querySelector(".ProseMirror")).not.toBeNull();
+	});
+
+	const typeTitle = async (value: string) => {
+		const title = container.querySelector<HTMLInputElement>("input.note-title")!;
+		await act(async () => {
+			title.focus();
+			Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!.call(title, value);
+			title.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+			title.dispatchEvent(new win.KeyboardEvent("keyup", { bubbles: true, key: "e" }) as unknown as Event);
+		});
+		return title;
+	};
+	const commitTitle = async (title: HTMLInputElement) => {
+		await act(async () => {
+			title.dispatchEvent(new win.KeyboardEvent("keydown", { bubbles: true, key: "Enter" }) as unknown as Event);
+		});
+		await settle();
+	};
+	const holdPatches = () => {
+		const pageFetch = globalThis.fetch;
+		const held: (() => void)[] = [];
+		globalThis.fetch = Object.assign(
+			(input: RequestInfo | URL, init?: RequestInit) => {
+				if (init?.method !== "PATCH") return pageFetch(input, init);
+				const gate = Promise.withResolvers<void>();
+				held.push(gate.resolve);
+				return gate.promise.then(() => pageFetch(input, init));
+			},
+			{ preconnect: realFetch.preconnect },
+		);
+		return held;
+	};
+	const refocus = async () => {
+		await act(async () => win.dispatchEvent(new win.Event("focus")));
+		await settle();
+	};
+
+	test("an emptied title goes back to the old one and sends nothing", async () => {
+		await mount(async () => {});
+		const title = await typeTitle("   ");
+		await commitTitle(title);
+		expect(title.value).toBe("Shopping");
+		expect(patches).toHaveLength(0);
+	});
+
+	test("a second rename typed while the first is saving is saved too", async () => {
+		const held = holdPatches();
+		await mount(async () => {});
+		await commitTitle(await typeTitle("First"));
+		await commitTitle(await typeTitle("Second"));
+		for (let i = 0; i < 2; i++) {
+			await act(async () => held[i]?.());
+			await settle();
+		}
+		expect(patches.map((p) => p.body.title)).toEqual(["First", "Second"]);
+	});
+
+	test("a chat started during a rename waits for the new name", async () => {
+		const held = holdPatches();
+		const started: string[] = [];
+		await mount(async (n) => void started.push(n.title));
+		await commitTitle(await typeTitle("Renamed"));
+		await click(chatButton());
+		expect(started).toEqual([]);
+		await act(async () => held[0]?.());
+		await settle();
+		expect(started).toEqual(["Renamed"]);
+	});
+
+	test("a rename made elsewhere keeps the title being typed, and leaving the field sends nothing", async () => {
+		await mount(async () => {});
+		const title = await typeTitle("My own name");
+		remoteRename();
+		await refocus();
+		expect(container.querySelector(".note-conflict")).not.toBeNull();
+		expect(title.value).toBe("My own name");
+		await commitTitle(title);
+		expect(patches).toHaveLength(0);
+	});
+
+	test("a failed rename says so and keeps what was typed", async () => {
+		const pageFetch = globalThis.fetch;
+		globalThis.fetch = Object.assign(
+			(input: RequestInfo | URL, init?: RequestInit) =>
+				init?.method === "PATCH" ? Promise.resolve(jsonResponse({ error: "title refused" }, 422)) : pageFetch(input, init),
+			{ preconnect: realFetch.preconnect },
+		);
+		await mount(async () => {});
+		const title = await typeTitle("Refused");
+		await commitTitle(title);
+		expect(alertText()).toContain("Couldn't save the title");
+		expect(title.value).toBe("Refused");
+	});
+
+	test("unsaved words that cannot be saved stop both the chat and the archive", async () => {
+		const pageFetch = globalThis.fetch;
+		const sent: unknown[] = [];
+		globalThis.fetch = Object.assign(
+			(input: RequestInfo | URL, init?: RequestInit) => {
+				if (init?.method !== "PATCH") return pageFetch(input, init);
+				sent.push(JSON.parse(String(init.body)));
+				return Promise.resolve(jsonResponse({ error: "body refused" }, 422));
+			},
+			{ preconnect: realFetch.preconnect },
+		);
+		let chats = 0;
+		await mount(async () => void chats++);
+		await editBody("cannot be saved");
+		await click(chatButton());
+		expect(chats).toBe(0);
+		await click([...container.querySelectorAll("button")].find((b) => b.textContent === "Archive")!);
+		expect(sent.some((body) => (body as { archived?: boolean }).archived === true)).toBe(false);
+		expect(container.textContent).toContain("before archiving");
+	});
+
+	const press = async (label: string, within: ParentNode = container) => {
+		await click([...within.querySelectorAll("button")].find((b) => b.textContent === label)!);
+	};
+
+	const open = async (props: { onDeleted?: () => void; onChanged?: () => void } = {}) => {
+		root = createRoot(container);
+		await act(async () => {
+			root!.render(
+				withLive(
+					<NoteView token={null} noteId={note.id} onChat={async () => {}} onDeleted={() => {}} {...props} />,
+				),
+			);
+		});
+		await settle();
+		await settle();
+	};
+
+	test("Delete can be cancelled, says why when refused, and then leaves the page", async () => {
+		stored = { ...stored, archivedAt: "2026-10-10T00:00:00.000Z" };
+		const pageFetch = globalThis.fetch;
+		let deletes = 0;
+		globalThis.fetch = Object.assign(
+			(input: RequestInfo | URL, init?: RequestInit) => {
+				if (init?.method !== "DELETE") return pageFetch(input, init);
+				deletes += 1;
+				return Promise.resolve(
+					deletes === 1 ? jsonResponse({ error: "database busy" }, 500) : jsonResponse({ ok: true }),
+				);
+			},
+			{ preconnect: realFetch.preconnect },
+		);
+		let left = 0;
+		await open({ onDeleted: () => void left++ });
+		await press("Delete");
+		await press("Cancel");
+		expect(deletes).toBe(0);
+		await press("Delete");
+		await press("Delete", container.querySelector('[role="alertdialog"]')!);
+		expect(alertText()).toContain("Couldn't delete");
+		expect(left).toBe(0);
+		await press("Delete");
+		await press("Delete", container.querySelector('[role="alertdialog"]')!);
+		expect(left).toBe(1);
+	});
+
+	test("a slow refresh from before your rename does not put the old name back", async () => {
+		await mount(async () => {});
+		const before = { ...stored };
+		const pageFetch = globalThis.fetch;
+		const gate = Promise.withResolvers<void>();
+		let holding = true;
+		globalThis.fetch = Object.assign(
+			(input: RequestInfo | URL, init?: RequestInit) => {
+				if (!holding || init?.method === "PATCH" || !String(input).includes(note.id)) return pageFetch(input, init);
+				holding = false;
+				return gate.promise.then(() => jsonResponse(before));
+			},
+			{ preconnect: realFetch.preconnect },
+		);
+		await refocus();
+		const title = await typeTitle("Renamed");
+		await commitTitle(title);
+		await act(async () => gate.resolve());
+		await settle();
+		expect(title.value).toBe("Renamed");
+		expect(container.querySelector(".note-conflict")).toBeNull();
+	});
+
+	test("an archive made elsewhere while you type raises the conflict bar", async () => {
+		await mount(async () => {});
+		await editBody("still typing");
+		stored = { ...stored, archivedAt: "2026-10-10T00:00:00.000Z", stateRev: 2 };
+		await refocus();
+		expect(container.querySelector(".note-conflict")).not.toBeNull();
+		expect(container.querySelector(".ProseMirror")?.textContent).toContain("still typing");
+	});
+
+	test("closing a note with a typed title releases the leave guard", async () => {
+		const reports: boolean[] = [];
+		root = createRoot(container);
+		await act(async () => {
+			root!.render(
+				withLive(
+					<NoteView
+						token={null}
+						noteId={note.id}
+						onChat={async () => {}}
+						onDeleted={() => {}}
+						onDirtyChange={(dirty) => void reports.push(dirty)}
+					/>,
+				),
+			);
+		});
+		for (let i = 0; i < 30 && container.querySelector(".ProseMirror") === null; i++) await settle();
+		await typeTitle("half typed");
+		expect(reports.at(-1)).toBe(true);
+		await act(async () => root!.unmount());
+		root = null;
+		expect(reports.at(-1)).toBe(false);
+	});
+
+	test("pinning tells the list it changed", async () => {
+		let changes = 0;
+		await open({ onChanged: () => void changes++ });
+		await press("Pin");
+		expect(changes).toBe(1);
+	});
+
+	test("an archived note says when its stored draft cannot be read", async () => {
+		stored = { ...stored, archivedAt: "2026-10-10T00:00:00.000Z" };
+		win.localStorage.setItem("goblin.note-draft.v1:n-shopping", "{");
+		await open();
+		expect(container.querySelector(".note-draft-error")?.textContent).toContain("couldn't be read");
 	});
 
 	test("Archive right after typing saves the words first and raises no conflict", async () => {

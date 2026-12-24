@@ -21,6 +21,7 @@ import type {
 } from "../../src/http/app-wire.ts";
 import type { ConfigPostBody } from "../../src/http/operator-wire.ts";
 import { App } from "./App.tsx";
+import { keepNote } from "./chat/keptNotes.ts";
 import { textDraft } from "./chat/draft.ts";
 import { loadComposerDraft, loadStagedPins, saveComposerDraft, saveStagedPins } from "./composerDraft.ts";
 import { boxView } from "./chat/MessageBox.tsx";
@@ -5281,6 +5282,24 @@ describe("app notes and chat navigation", () => {
 		const transcript = container.querySelector(".transcript")?.textContent ?? "";
 		expect(transcript).toContain("new roll message");
 		expect(transcript).not.toContain("old roll message");
+	});
+
+	test("a voice note that failed to upload stays in the box when a new roll begins", async () => {
+		rollingRows = [convRow("roll one", { id: "app/roll-1" })];
+		stored = [textMessage("old-u", "user", "old roll message")];
+		win.history.replaceState(null, "", "/app/rolling");
+		await mount();
+		await act(async () => keepNote("app/roll-1", new File(["voice"], "voice-note.ogg"), "offline"));
+		expect(container.textContent).toContain("The voice note failed to upload: offline");
+
+		rollingRows = [convRow("roll two", { id: "app/roll-2" }), ...rollingRows];
+		stored = [textMessage("new-u", "user", "new roll message")];
+		await resume();
+		expect(container.textContent).toContain("new roll message");
+		expect(container.textContent).toContain("The voice note failed to upload: offline");
+		await act(async () => {
+			[...container.querySelectorAll("button")].find((button) => button.textContent === "Discard")?.click();
+		});
 	});
 
 	test("returning to the app re-reads the roll on screen and reopens its events", async () => {

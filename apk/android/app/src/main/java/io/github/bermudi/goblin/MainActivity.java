@@ -12,7 +12,6 @@ import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.text.TextUtils;
 import android.util.Log;
-import android.util.Base64;
 import android.webkit.WebView;
 import android.widget.Toast;
 import androidx.activity.OnBackPressedCallback;
@@ -22,7 +21,6 @@ import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.CapConfig;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
@@ -184,10 +182,11 @@ public class MainActivity extends BridgeActivity {
                 JSObject item = new JSObject();
                 item.put("name", file.name);
                 item.put("mediaType", file.mediaType);
-                item.put("base64", Base64.encodeToString(file.bytes, Base64.NO_WRAP));
+                item.put("id", file.stored.id);
+                item.put("size", file.stored.size);
                 files.put(item);
                 accepted++;
-                totalBytes += file.bytes.length;
+                totalBytes += file.stored.size;
             } catch (IOException | SecurityException ex) {
                 Log.w(TAG, "Share file dropped: could not read shared content", ex);
             }
@@ -233,28 +232,22 @@ public class MainActivity extends BridgeActivity {
             }
         }
         ContentResolver resolver = getContentResolver();
-        byte[] bytes;
+        SharedCache.Entry stored;
         try (InputStream input = resolver.openInputStream(uri)) {
             if (input == null) {
                 throw new IOException("No input stream for shared URI");
             }
-            ByteArrayOutputStream output = new ByteArrayOutputStream();
-            byte[] buffer = new byte[8192];
-            int count;
-            while ((count = input.read(buffer)) != -1) {
-                if (output.size() + count > MAX_SHARED_IMAGE_BYTES) {
-                    return null;
-                }
-                output.write(buffer, 0, count);
-            }
-            bytes = output.toByteArray();
+            stored = sharePlugin.cache().save(input, MAX_SHARED_IMAGE_BYTES);
+        }
+        if (stored == null) {
+            return null;
         }
         String name = displayName(uri);
         String mediaType = resolver.getType(uri);
         if (mediaType == null) {
             mediaType = "application/octet-stream";
         }
-        return new SharedFile(name, mediaType, bytes);
+        return new SharedFile(name, mediaType, stored);
     }
 
     private String displayName(Uri uri) {
@@ -314,12 +307,12 @@ public class MainActivity extends BridgeActivity {
     private static final class SharedFile {
         final String name;
         final String mediaType;
-        final byte[] bytes;
+        final SharedCache.Entry stored;
 
-        SharedFile(String name, String mediaType, byte[] bytes) {
+        SharedFile(String name, String mediaType, SharedCache.Entry stored) {
             this.name = name;
             this.mediaType = mediaType;
-            this.bytes = bytes;
+            this.stored = stored;
         }
     }
 

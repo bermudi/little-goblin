@@ -942,6 +942,90 @@ describe("MessageBox", () => {
 		expect(presses).toBe(1);
 	});
 
+	const typeComment = async (value: string) => {
+		const textarea = container.querySelector<HTMLTextAreaElement>('[aria-label="Quote comment"]')!;
+		await act(async () => {
+			Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")?.set?.call(textarea, value);
+			textarea.dispatchEvent(new win.InputEvent("input", { bubbles: true, inputType: "insertText", data: value }) as unknown as Event);
+		});
+		return textarea;
+	};
+	const press = async (label: string) => {
+		await act(async () => {
+			Array.from(container.querySelectorAll("button")).find((button) => button.textContent === label)?.click();
+		});
+	};
+
+	test("a quote comment is trimmed, emptying it removes it, and Enter in it never sends", async () => {
+		const quote = { kind: "quote", id: "quote-2", text: "words", speaker: "user" } as const;
+		const sends: string[] = [];
+		const box = await mount({
+			initial: { items: [{ type: "chip", chip: { ...quote, comment: "old" } }], shelf: [] },
+			onEnter: (mode) => sends.push(mode),
+		});
+		const pencil = () => container.querySelector<HTMLButtonElement>(".quote-comment-pencil")!;
+		await act(async () => pencil().click());
+		const textarea = await typeComment("  new  ");
+		await act(async () => {
+			textarea.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }) as unknown as Event);
+		});
+		expect(sends).toEqual([]);
+		await press("Save");
+		expect(box.getDraft().items).toEqual([{ type: "chip", chip: { ...quote, comment: "new" } }]);
+		await act(async () => pencil().click());
+		await typeComment("   ");
+		await press("Save");
+		expect(box.getDraft().items).toEqual([{ type: "chip", chip: { ...quote } }]);
+	});
+
+	test("going to a quoted message that is on screen closes the popover", async () => {
+		await mount({
+			initial: { items: [{ type: "chip", chip: { kind: "quote", id: "q-3", text: "words", speaker: "user", messageId: "m-1" } }], shelf: [] },
+			onGoToQuote: () => true,
+		});
+		await act(async () => {
+			container.querySelector(".goblin-chip")?.dispatchEvent(new win.MouseEvent("click", { bubbles: true }) as unknown as Event);
+		});
+		await press("Go to message");
+		expect(container.querySelector('[role="dialog"]')).toBeNull();
+	});
+
+	test("a chip added to a box that was never focused goes after what is written there", async () => {
+		const box = await mount({ initial: { items: [{ type: "text", text: "hello" }], shelf: [] } });
+		await act(async () => {
+			box.insertChips([{ ...noteChip }]);
+		});
+		expect(docText()).toBe("hello ☒ ");
+	});
+
+	test("a chip replaces the selected words, and focusing at the end types after everything", async () => {
+		const box = await mount();
+		await act(async () => {
+			box.setDraft({ items: [{ type: "text", text: "see this now" }], shelf: [] });
+		});
+		await edit((v) => v.dispatch(v.state.tr.insertText("!")));
+		expect(docText()).toBe("see this now!");
+		await act(async () => box.focus());
+		await edit((v) => v.dispatch(v.state.tr.setSelection(TextSelection.create(v.state.doc, 5, 9))));
+		await act(async () => {
+			box.insertChips([{ ...noteChip }]);
+		});
+		expect(docText()).toBe("see ☒ now!");
+		await act(async () => box.focus("end"));
+		await edit((v) => v.dispatch(v.state.tr.insertText("?")));
+		expect(docText()).toBe("see ☒ now!?");
+	});
+
+	test("putting a message back keeps its pictures once each", async () => {
+		const second = { ...imageChip, ref: { ...imageChip.ref, path: "attachments/b.png", filename: "b.png" } };
+		const box = await mount({ initial: { items: [], shelf: [{ ...imageChip }] } });
+		await act(async () => {
+			box.prepend({ items: [{ type: "text", text: "back" }], shelf: [{ ...imageChip }, second] });
+		});
+		expect(box.getDraft().shelf).toEqual([{ ...imageChip }, second]);
+		expect(container.querySelectorAll(".box-shelf-thumb")).toHaveLength(2);
+	});
+
 	test("onChange fires with the normalized draft on every edit", async () => {
 		const seen: Draft[] = [];
 		const box = await mount({ onChange: (draft) => seen.push(draft) });

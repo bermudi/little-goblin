@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { Window } from "happy-dom";
 import type { UIMessage } from "ai";
 import { LiveStore } from "../live.ts";
+import { sdkDomGlobals } from "../sdkDom.ts";
 import { LiveProvider } from "../useLive.tsx";
 import { copyInlineSelection, MessageParts } from "./MessageParts.tsx";
 
@@ -21,9 +22,8 @@ beforeEach(() => {
 	for (const [name, value] of [
 		["window", win],
 		["document", win.document],
-		["HTMLElement", win.HTMLElement],
-		["Node", win.Node],
 		["IS_REACT_ACT_ENVIRONMENT", true],
+		...sdkDomGlobals(win),
 	] as const) {
 		installed.push([name, Object.getOwnPropertyDescriptor(globalThis, name)]);
 		Reflect.set(globalThis, name, value);
@@ -220,4 +220,15 @@ test("a question's answers wait while a turn is running", async () => {
 	expect(answer()?.disabled).toBe(true);
 	await act(async () => root?.render(view(false)));
 	expect(answer()?.disabled).toBe(false);
+});
+
+test("a chip in a sent message opens its details with nothing to remove", async () => {
+	await mount(<MessageParts parts={parts([
+		{ type: "text", text: "see " },
+		{ type: "data-note", data: { id: "n-1", title: "Budget", inline: true } },
+	])} />);
+	await act(async () => container.querySelector<HTMLElement>(".goblin-chip")!.click());
+	const pop = () => win.document.querySelector(".chip-pop");
+	expect(pop()?.textContent).toContain("Open note");
+	expect(pop()?.textContent).not.toContain("Remove");
 });

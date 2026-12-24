@@ -325,7 +325,7 @@ export function titleDigest(history: readonly Message[]): string {
 		.filter((t) => t !== "");
 	const [first] = users;
 	if (first === undefined) return "";
-	const clip = (t: string) => t.slice(0, TITLE_DIGEST_PART_CHARS);
+	const clip = (t: string) => headOf(t, TITLE_DIGEST_PART_CHARS);
 	const recent = users.slice(1).slice(-TITLE_DIGEST_RECENT);
 	return [`Opening message: ${clip(first)}`, ...recent.map((t) => `Later: ${clip(t)}`)].join("\n\n");
 }

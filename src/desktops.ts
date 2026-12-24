@@ -522,6 +522,10 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 				opts?.abortSignal?.throwIfAborted();
 				const ready = await ensureLocked(name, opts?.abortSignal);
 				opts?.abortSignal?.throwIfAborted();
+				if (!enabled) {
+					ready.row.network = false;
+					store.put(ready.row);
+				}
 				await applyNetwork(name, enabled, opts?.abortSignal);
 				// Dispatched and verified — the row write is its
 				// reconciliation; never abort between them.

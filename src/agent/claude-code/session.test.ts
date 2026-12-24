@@ -323,6 +323,38 @@ describe("claude nativeCompact (#418)", () => {
 		}
 	});
 
+	test("a stop that lands before compaction starts makes no model call", async () => {
+		const { store, sessions, fake, engine } = compactFixture();
+		try {
+			sessions.put({
+				conversationId: "c-1",
+				modelRef: "claude/claude-sonnet-4-5",
+				sessionId: "sess-9",
+				headUuid: "head-9",
+				seenSeq: 41,
+				replySeq: 40,
+			});
+			fake.script([{ kind: "text", text: "summary" }]);
+			const stopped = AbortSignal.abort();
+			await expect(engine.compact({
+				modelId: "claude-sonnet-4-5",
+				auth: "claude-code",
+				system: "s",
+				prompt: "p",
+				signal: stopped,
+			})).rejects.toThrow("aborted");
+			await expect(engine.nativeCompact({
+				conversationId: "c-1",
+				modelRef: "claude/claude-sonnet-4-5",
+				signal: stopped,
+			})).rejects.toThrow("aborted");
+			expect(fake.calls).toHaveLength(0);
+			expect(sessions.get("c-1", "claude/claude-sonnet-4-5")?.headUuid).toBe("head-9");
+		} finally {
+			store.close();
+		}
+	});
+
 	test("resumes the record at its head, sends /compact verbatim-off, and advances the head", async () => {
 		const { store, sessions, fake, engine } = compactFixture();
 		try {

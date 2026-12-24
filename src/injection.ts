@@ -7,6 +7,7 @@
 import { System1Error } from './system1.ts';
 import type { System1Client, System1Question } from './system1.ts';
 import { log } from "./log.ts";
+import { headOf } from "./text-head.ts";
 
 export const INJECTION_QUESTIONS: Record<string, System1Question> = {
 	injection: {
@@ -58,7 +59,7 @@ export async function checkInjection(
 	const thresholds = opts?.thresholds ?? DEFAULT_INJECTION_THRESHOLDS;
 	const maxChars = opts?.maxChars ?? DEFAULT_MAX_CHARS;
 	// Head-cut: mail bodies lead with content, tails are quotes/signatures.
-	const state = text.slice(0, maxChars);
+	const state = headOf(text, maxChars);
 	try {
 		const decision = await gate.decide(state, INJECTION_QUESTIONS);
 		const injection = decision.answers["injection"] ?? 0;

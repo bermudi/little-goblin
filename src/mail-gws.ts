@@ -5,6 +5,7 @@
 import { z } from "zod";
 import { BoundaryError } from './boundary-error.ts';
 import type { BoundaryKind } from './boundary-error.ts';
+import { decodeHtmlEntities } from './html-entities.ts';
 import { compareHistoryIds, decodeRfc2047, HistoryExpiredError, readMailCheckpoint } from './mail.ts';
 import type { MailHistory, MailHit, MailPoller } from './mail.ts';
 import { log } from "./log.ts";
@@ -175,33 +176,38 @@ export class GwsApiError extends BoundaryError {
 	constructor(
 		message: string,
 		public readonly apiCode: string,
+		reason = "",
 	) {
-		super("gws", gwsKind(apiCode), message);
+		super("gws", gwsKind(apiCode, reason), message);
 		this.name = "GwsApiError";
 	}
 }
 
-function gwsKind(code: string): BoundaryKind {
+const RATE_REASONS = new Set(["rateLimitExceeded", "userRateLimitExceeded", "dailyLimitExceeded"]);
+
+function gwsKind(code: string, reason: string): BoundaryKind {
 	const n = Number(code);
 	if (n === 404) return "missing";
-	if (n === 429 || n >= 500) return "transient";
+	if (n === 429 || n >= 500 || (n === 403 && RATE_REASONS.has(reason))) return "transient";
 	return "fatal";
 }
 
 const errorEnvelopeSchema = z.object({
 	error: z.object({
 		code: z.union([z.number(), z.string().trim().min(1)]),
+		reason: z.string().optional().catch(undefined),
 	}),
 });
 
-function apiCode(stdout: string): string {
-	if (stdout.trim() === "") return "";
+function apiError(stdout: string): { code: string; reason?: string | undefined } {
+	const none = { code: "" };
+	if (stdout.trim() === "") return none;
 	let raw: unknown;
 	try {
 		raw = JSON.parse(stdout);
 	} catch (err) {
 		log.warn("gws failure output is not JSON — no API code", { boundary: "gws", error: String(err) });
-		return "";
+		return none;
 	}
 	const parsed = errorEnvelopeSchema.safeParse(raw);
 	if (!parsed.success) {
@@ -209,9 +215,9 @@ function apiCode(stdout: string): string {
 			boundary: "gws",
 			problem: z.prettifyError(parsed.error).slice(0, 200),
 		});
-		return "";
+		return none;
 	}
-	return String(parsed.data.error.code);
+	return { code: String(parsed.data.error.code), reason: parsed.data.error.reason };
 }
 
 export function makeGwsReader(run: GwsRunner = defaultRunner): GwsMailReader {
@@ -242,9 +248,9 @@ export function makeGwsReader(run: GwsRunner = defaultRunner): GwsMailReader {
 		if (r.outputCapped) throw cutOff("fatal", "gws printed more than 1 MiB and was stopped");
 		if (r.timedOut) throw cutOff("transient", `gws timed out after ${GWS_TIMEOUT_MS}ms`);
 		if (r.code !== 0) {
-			const code = apiCode(r.stdout);
+			const { code, reason } = apiError(r.stdout);
 			const detail = (r.stderr || "").replace(/\s+/g, " ").trim().slice(0, 300);
-			const kind = gwsKind(code);
+			const kind = gwsKind(code, reason ?? "");
 			log[kind === "fatal" ? "error" : "warn"]("gws mail call failed", {
 				action, ...fields, status: r.code, ms, boundary: "gws", kind,
 			});
@@ -253,6 +259,7 @@ export function makeGwsReader(run: GwsRunner = defaultRunner): GwsMailReader {
 					? `${action} failed — HTTP ${code}${detail ? ` — ${detail}` : ""}`
 					: `${action} failed — exit ${r.code}${detail ? ` — ${detail}` : ""}`,
 				code,
+				reason,
 			);
 		}
 		let data: unknown;
@@ -296,7 +303,7 @@ export function makeGwsReader(run: GwsRunner = defaultRunner): GwsMailReader {
 			from: header(body.payload, "From"),
 			subject: header(body.payload, "Subject"),
 			date: header(body.payload, "Date"),
-			snippet: str(body.snippet),
+			snippet: decodeHtmlEntities(str(body.snippet)),
 		};
 	}
 

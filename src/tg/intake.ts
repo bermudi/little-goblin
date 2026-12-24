@@ -47,6 +47,7 @@ import { sendRefusal } from "./refusals.ts";
 import { messageText } from "./rich-text.ts";
 import { titleMetaFromService } from "./titles.ts";
 import { navigateDm } from "./navigation.ts";
+import { headOf } from "../text-head.ts";
 
 export const QUIET_WINDOW_MS = 500;
 export const COALESCE_MAX_WAIT_MS = 10_000;
@@ -595,7 +596,7 @@ function enqueuePersisted(env: IntakeEnv, { updateId, payload }: InboxEntry): Pr
 						? `[replying to a ${quoted.mediaKind !== undefined ? `${quoted.mediaKind} ` : ""}message]`
 						: `[replying to${quoted.excerpt === true ? " selected excerpt" : ""}: "${
 								quoted.text.length > QUOTED_TEXT_LIMIT
-									? `${quoted.text.slice(0, QUOTED_TEXT_LIMIT)}…[truncated ${quoted.text.length - QUOTED_TEXT_LIMIT} chars]`
+									? `${headOf(quoted.text, QUOTED_TEXT_LIMIT)}…[truncated ${quoted.text.length - headOf(quoted.text, QUOTED_TEXT_LIMIT).length} chars]`
 									: quoted.text
 							}"]`,
 			});

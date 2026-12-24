@@ -367,6 +367,24 @@ describe("rich delivery", () => {
 		}
 	});
 
+	test("long reasoning is cut between characters", async () => {
+		const done = silenceLogs();
+		try {
+			const { api, drafts, richSends } = fakeApi();
+			const sink = makeDeliverySink(api, conv, { editIntervalMs: 0, rich: { enabled: true, reasoning: true } });
+			sink.onReasoningDelta(`${"😀".repeat(5_000)}a`);
+			sink.onTextDelta("answer");
+			await sink.onDone({ kind: "completed" });
+			const think = drafts.find((d) => d.kind === "rich" && d.blocks !== undefined);
+			const block: unknown = think?.blocks?.[0];
+			expect(block).toMatchObject({ type: "thinking" });
+			expect(JSON.stringify(block)).not.toContain("\\ud");
+			expect(richSends[0]!.markdown.isWellFormed()).toBe(true);
+		} finally {
+			done();
+		}
+	});
+
 	test("no reasoning delta, no reasoning bubble — just the answer's placeholder", async () => {
 		const done = silenceLogs();
 		try {

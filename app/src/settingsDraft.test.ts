@@ -1211,4 +1211,11 @@ describe("what a save must not change by itself", () => {
 		expect(validateDraft(draft, [...providers, { id: 99, name: "r", kind: "responses", baseUrl: "", auth: "" }])).toContain("needs a base url");
 		expect(validateDraft({ ...draft, modelFallbacks: ["gone/model"] }, providers)).toContain("Model fallbacks still uses");
 	});
+
+	test("a save keeps a memory setting that the page does not show", () => {
+		const c = baseConfig();
+		c.memory = memoryConfigSchema.parse({ baseUrl: "http://127.0.0.1:8888", bankId: "goblin", recallRelevance: "filter" });
+		const { draft: d, providers } = draftFromConfig(c);
+		expect(bodyFromDraft(d, providers, authDefaults).memory).toMatchObject({ recallRelevance: "filter" });
+	});
 });

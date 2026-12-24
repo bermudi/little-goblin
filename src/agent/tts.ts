@@ -35,7 +35,7 @@ function edgeTimeoutMs(chars: number): number {
 	return Math.min(EDGE_TIMEOUT_BASE_MS + chars * EDGE_TIMEOUT_PER_CHAR_MS, EDGE_TIMEOUT_MAX_MS);
 }
 const LONG_URL = /https?:\/\/\S{61,}/g;
-const CODE_BLOCK = /(`{3,})(?:[^\n`]*\n)?([\s\S]*?)\1/g;
+const CODE_BLOCK = /(`{3,}|~{3,})(?:[^\n`]*\n)?([\s\S]*?)\1/g;
 
 // ---------- voice cast ----------
 
@@ -384,6 +384,7 @@ function withoutStatusTail(text: string): string {
 function stripMarkdown(text: string): string {
 	return (
 		text
+			.replace(/[ \t]{32,}/g, " ")
 			.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
 			.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
 			// Table separator rows (`| --- | :-: |`) vanish before data rows
@@ -424,7 +425,7 @@ function stripMarkdown(text: string): string {
 			// snake_case reads as two words, not one blended one; `_ital_`
 			// keeps dying in the symbol strip (underscores at word edges).
 			.replace(/(?<=\w)_(?=\w)/g, " ")
-			.replace(/((?<=\d)\*{1,2}(?=\d)|(?<=\d )\*(?= \d))|[*_~`]/g, (_symbol, times?: string) => times ?? "")
+			.replace(/((?<=\d)\*{1,2}(?=\d)|(?<=\d )\*(?= \d))|~{2,}|[*_`]/g, (_symbol, times?: string) => times ?? "")
 			.replace(/[ \t]+\n/g, "\n")
 			.replace(/\n{3,}/g, "\n\n")
 			.trim()

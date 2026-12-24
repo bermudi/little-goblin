@@ -403,6 +403,19 @@ export function capabilityFlags(on?: readonly string[]): Record<CapabilityName, 
 
 let provSeq = 0;
 
+function memoryPolicy(memory: MemoryConfig): NonNullable<MemDraft["policy"]> {
+	const {
+		baseUrl: _baseUrl,
+		bankId: _bankId,
+		auth: _auth,
+		budget: _budget,
+		maxTokens: _maxTokens,
+		recallTimeoutMs: _recallTimeoutMs,
+		...policy
+	} = memory;
+	return policy;
+}
+
 // Optional blocks arrive as their config arm or absent; draft nulls are
 // "off". `caps` is the GET's capability states — absent (tests) infers
 // on/off from the config's own blocks.
@@ -470,19 +483,7 @@ export function draftFromConfig(
 					budget: c.memory.budget || "mid",
 					tokens: c.memory.maxTokens !== undefined ? String(c.memory.maxTokens) : "",
 					timeout: c.memory.recallTimeoutMs !== undefined ? String(c.memory.recallTimeoutMs) : "",
-					policy: {
-						preferObservations: c.memory.preferObservations,
-						limitGoblinFoundFacts: c.memory.limitGoblinFoundFacts,
-						maxGoblinFoundFacts: c.memory.maxGoblinFoundFacts,
-						minScores: c.memory.minScores,
-						searchMaxTokens: c.memory.searchMaxTokens,
-						searchBudget: c.memory.searchBudget,
-						searchTimeoutMs: c.memory.searchTimeoutMs,
-						searchMinScores: c.memory.searchMinScores,
-						reflectMaxTokens: c.memory.reflectMaxTokens,
-						reflectBudget: c.memory.reflectBudget,
-						reflectTimeoutMs: c.memory.reflectTimeoutMs,
-					},
+					policy: memoryPolicy(c.memory),
 				}
 			: null,
 		delegation: c.delegation

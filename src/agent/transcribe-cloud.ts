@@ -473,6 +473,9 @@ export function mimoEngine(cfg: CloudCfg, auth: AuthStore, deps: EngineDeps = {}
 			if (choice === undefined) throw new Error("mimo: unexpected response shape — no choices");
 			logUsage(`mimo/${cfg.model}`, parsed.usage);
 			const transcript = choice.message.content.trim();
+			if (transcript === "" && choice.finish_reason !== undefined && choice.finish_reason !== "stop") {
+				throw new Error(`mimo: no transcript — finish_reason ${choice.finish_reason}`);
+			}
 			if (choice.finish_reason === "length") {
 				log.warn("transcription hit the chat output cap — transcript is truncated", {
 					engine: `mimo/${cfg.model}`,

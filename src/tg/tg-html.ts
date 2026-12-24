@@ -270,7 +270,7 @@ export function renderTelegramHtml(src: string): string {
 		closeQuote();
 		const heading = /^#{1,6}[ \t]+(.*)$/.exec(line);
 		if (heading !== null) {
-			out.push(`<b>${renderInline(matchGroup(heading, 1))}</b>`);
+			out.push(`<b>${renderInline(matchGroup(heading, 1).trimEnd().replace(/(?<![ \t])[ \t]+#+$/, ""))}</b>`);
 			continue;
 		}
 		out.push(renderInline(line));

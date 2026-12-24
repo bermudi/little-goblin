@@ -7,6 +7,7 @@ import { abortedError, clampChars, fetchOk, fenceUntrusted, postJson, readJson, 
 import type { SearchHit, WebToolDeps, WebControl } from './web.ts';
 import { errorMessage, isObject } from "../../narrow.ts";
 import { parseHtmlDocument } from "../../linkedom.ts";
+import { decodeHtmlEntities } from "../../html-entities.ts";
 
 const TIMEOUT_MS = 15_000;
 const DDG_HTML_CAP = 8 * 1024 * 1024;
@@ -288,18 +289,8 @@ function unwrapDdgHref(href: string): string {
 	return href.startsWith("http") ? href : "";
 }
 
-const NAMED_ENTITIES = new Map([["amp", "&"], ["lt", "<"], ["gt", ">"], ["quot", '"'], ["apos", "'"], ["nbsp", " "]]);
-
-function decodeEntity(whole: string, name: string): string {
-	if (!name.startsWith("#")) return NAMED_ENTITIES.get(name) ?? whole;
-	const code = /^#x/i.test(name) ? parseInt(name.slice(2), 16) : Number(name.slice(1));
-	return code <= 0x10ffff && (code < 0xd800 || code > 0xdfff) ? String.fromCodePoint(code) : whole;
-}
-
 function stripTags(html: string): string {
-	return html
-		.replace(/<[^>]*>/g, "")
-		.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, decodeEntity)
+	return decodeHtmlEntities(html.replace(/<[^>]*>/g, ""))
 		.replace(/\s+/g, " ")
 		.trim();
 }

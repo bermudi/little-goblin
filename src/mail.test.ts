@@ -44,6 +44,15 @@ describe("decodeRfc2047", () => {
 		expect(decodeRfc2047("=?UTF-8?B?SsO8cmdlbg==?= <j@example.com>")).toBe("Jürgen <j@example.com>");
 	});
 
+	test("a letter split across two adjacent words is put back together", () => {
+		const bytes = Buffer.from("né");
+		const words = `=?UTF-8?B?${bytes.subarray(0, 2).toString("base64")}?= =?utf-8?B?${bytes.subarray(2).toString("base64")}?=`;
+		expect(decodeRfc2047(words)).toBe("né");
+		expect(decodeRfc2047("=?UTF-8?Q?n=C3?=\r\n =?UTF-8?Q?=A9?=")).toBe("né");
+		expect(decodeRfc2047("=?UTF-8?Q?=C3=A9?= =?ISO-8859-1?Q?=E9?=")).toBe("éé");
+		expect(decodeRfc2047("=?ISO-2022-JP?B?GyRCJDMbKEI=?= =?ISO-2022-JP?B?GyRCJHMbKEI=?=")).toBe("こん");
+	});
+
 	test("an undecodable word survives verbatim", () => {
 		expect(decodeRfc2047("=?X?B?!!!?=")).toBe("=?X?B?!!!?=");
 	});

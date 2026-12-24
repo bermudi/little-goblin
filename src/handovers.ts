@@ -16,6 +16,7 @@ import {
 import { log } from "./log.ts";
 import type { WakeStore } from "./wake-store.ts";
 import { fenceUntrusted } from "./agent/tools/web.ts";
+import { headOf } from "./text-head.ts";
 
 interface HandoverSource {
 	source: Conversation;
@@ -137,7 +138,7 @@ export function makeHandovers({ store, wakes, asks, config, pump, changed }: Han
 			let askId = capped.find((row) => row.askId !== null)?.askId ?? null;
 			const opened = askId === null;
 			if (askId === null) {
-				const excerpt = request.length > 240 ? `${request.slice(0, 239).trimEnd()}…` : request;
+				const excerpt = request.length > 240 ? `${headOf(request, 239).trimEnd()}…` : request;
 				const question = `Bots have passed this work ${HANDOVER_LIMIT} times. ${sender.name} did not send this request to ${recipient.name}: “${excerpt}”\n\nWhat should ${sender.name} do next?`;
 				const ask = asks.openRequired({ conversationId: source.id, question });
 				askId = ask.id;

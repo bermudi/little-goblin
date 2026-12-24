@@ -69,6 +69,20 @@ describe("gws mail reader", () => {
 		await expect(poll(slow, "from:test", "100")).rejects.toMatchObject({ boundary: "gws", kind: "transient" });
 		expect((await poll(run, "from:test", "100")).hits.map((hit) => hit.id)).toEqual(["m1"]);
 	});
+	test("a metadata read refused for rate keeps the cursor, so the mail is read again", async () => {
+		const { run } = fakeGws({
+			history: () => ({ history: [{ id: "110", messagesAdded: [{ message: { id: "m1" } }] }], historyId: "120" }),
+			list: () => ({ messages: [{ id: "m1" }] }),
+			get: (p) => msgGet(String(p.id)),
+		});
+		for (const reason of ["rateLimitExceeded", "userRateLimitExceeded", "dailyLimitExceeded"]) {
+			const limited: GwsRunner = async (args) => args[3] === "get"
+				? { code: 1, stdout: JSON.stringify({ error: { code: 403, message: "Rate Limit Exceeded", reason } }), stderr: "error[api]: Rate Limit Exceeded" }
+				: run(args);
+			await expect(poll(limited, "from:test", "100")).rejects.toMatchObject({ boundary: "gws", kind: "transient" });
+		}
+		expect((await poll(run, "from:test", "100")).hits.map((hit) => hit.id)).toEqual(["m1"]);
+	});
 	test("a fired mail or a late one never moves the position past mail still to fire", async () => {
 		const ids = Array.from({ length: 11 }, (_, i) => `m${i}`);
 		const { run } = fakeGws({
@@ -673,6 +687,22 @@ describe("gws mail reader", () => {
 		await expect(makeGwsReader(noHistoryId).history("1")).rejects.toThrow(
 			"poll.history returned an unexpected shape",
 		);
+	});
+
+	test("a snippet reads as written, not HTML-escaped as Gmail sends it", async () => {
+		const { run } = fakeGws({
+			history: () => ({ history: [{ id: "110", messagesAdded: [{ message: { id: "m1" } }] }], historyId: "120" }),
+			list: () => ({ messages: [{ id: "m1" }] }),
+			get: () => ({
+				id: "m1",
+				threadId: "t",
+				snippet: "We&#39;re &quot;open&quot; &amp; ready &lt;now&gt;. &amp;lt; stays",
+				payload: { headers: [] },
+			}),
+		});
+		expect((await poll(run, "from:test", "100")).hits.map((hit) => hit.snippet)).toEqual([
+			`We're "open" & ready <now>. &lt; stays`,
+		]);
 	});
 
 	test("profileHistoryId returns the baseline checkpoint", async () => {

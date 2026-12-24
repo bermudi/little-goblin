@@ -3,6 +3,7 @@ import type { Conversation } from "../conversation-read.ts";
 import type { TurnDone } from "../turn/sink.ts";
 import { STATUS_TAIL_MARK } from "../agent/tts.ts";
 import { log } from "../log.ts";
+import { tailOf } from "../text-head.ts";
 import { TelegramTimeoutError, withTimeout } from "./deadline.ts";
 import { isNotModifiedError, isPremiumGateError } from "./delivery-errors.ts";
 import { embedsRemoteMedia } from "./rich-text.ts";
@@ -94,7 +95,7 @@ export function makeRichDelivery(
 			reasoningSentAt = Date.now();
 			ctx.enqueue(async () => {
 				if (!ctx.mayDeliver() || !ctx.richMode()) return;
-				const tail = snap.length > 4000 ? `…${snap.slice(-4000)}` : snap;
+				const tail = snap.length > 4000 ? `…${tailOf(snap, 4000)}` : snap;
 				try {
 					await withTimeout(
 						api.sendRichMessageDraft(conv.chatId, reasonDraftId, {
@@ -141,7 +142,7 @@ export function makeRichDelivery(
 		if (escaped.length <= room) {
 			return `<details><summary>Thinking</summary>\n<pre>${escaped}</pre>\n</details>\n\n`;
 		}
-		let tail = escaped.slice(-room);
+		let tail = tailOf(escaped, room);
 		const semi = tail.indexOf(";");
 		const amp = tail.indexOf("&");
 		if (semi !== -1 && (amp === -1 || semi < amp)) tail = tail.slice(semi + 1);

@@ -151,6 +151,7 @@ function fakeEngine(opts?: {
 		failInspectFrom: undefined as number | undefined,
 		failRm: false,
 		failDisconnect: false,
+		hangDisconnect: false,
 		// Readback integrity faults — a capped or drain-cut read still
 		// exits 0 with nonempty bytes.
 		truncatedRead: false,
@@ -208,6 +209,10 @@ function fakeEngine(opts?: {
 			return { code: 0, stdout: "", stderr: "" };
 		}
 		if (cmd === "network" && sub === "disconnect") {
+			if (flags.hangDisconnect) {
+				containers.get(args[3]!)?.networks.delete(args[2]!);
+				return await new Promise<never>(() => {});
+			}
 			if (flags.failDisconnect) {
 				return { code: 1, stdout: "", stderr: "Error: disconnect refused" };
 			}
@@ -1910,6 +1915,34 @@ describe("fail-closed desktop network", () => {
 		expect((err as Error).message).toMatch(/container was removed$/);
 		expect(store.get("d1")).toBeNull();
 		expect(engine.containers.has(containerNameForDesktop("d1"))).toBe(false);
+	});
+});
+
+describe("network off survives a restart", () => {
+	test("a restart between the disconnect and its record does not put the desktop back online", async () => {
+		const engine = fakeEngine();
+		const dbPath = tmpdb();
+		const root = mkdtempSync(join(tmpdir(), "goblin-desk-shots-"));
+		const mk = () =>
+			makeDesktops({
+				podman: engine.podman,
+				store: openDesktops(dbPath),
+				config: () => ({ ...desktopsConfigSchema.parse({}), image: IMAGE }),
+				shotsRoot: root,
+				networkName: NETWORK,
+			});
+		const d1 = mk();
+		await d1.allocate("a");
+		await d1.setNetwork("a", true);
+		engine.flags.hangDisconnect = true;
+		void d1.setNetwork("a", false);
+		const guest = engine.containers.get(containerNameForDesktop("a"))!;
+		await waitFor("the disconnect landed", () => !guest.networks.has(NETWORK));
+		engine.flags.hangDisconnect = false;
+
+		await mk().claim("a", RUN_A);
+
+		expect(guest.networks.has(NETWORK)).toBe(false);
 	});
 });
 

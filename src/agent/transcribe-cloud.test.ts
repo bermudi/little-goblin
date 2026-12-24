@@ -533,6 +533,12 @@ describe("mimoEngine", () => {
 		expect(engine.limits.maxSeconds).toBe(180);
 	});
 
+	test("a blocked reply is not read as silence", async () => {
+		const { fn } = fakeFetch(200, JSON.stringify({ choices: [{ finish_reason: "content_filter", message: { content: "" } }] }));
+		const engine = mimoEngine({ kind: "mimo", model: "mimo-v2.5-asr", auth: "mimo" }, auth, { fetchFn: fn });
+		await expect(engine.transcribe(wavFile())).rejects.toThrow("mimo: no transcript — finish_reason content_filter");
+	});
+
 	test("a transcript cut at the output limit says so", async () => {
 		const { fn } = fakeFetch(200, JSON.stringify({ choices: [{ finish_reason: "length", message: { content: "and then we" } }] }));
 		const engine = mimoEngine({ kind: "mimo", model: "mimo-v2.5-asr", auth: "mimo" }, auth, { fetchFn: fn });

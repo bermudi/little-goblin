@@ -504,6 +504,7 @@ async function compactText(
 		signal: AbortSignal;
 	},
 ): Promise<string> {
+	input.signal.throwIfAborted();
 	const abortController = new AbortController();
 	const onAbort = (): void => {
 		abortController.abort();
@@ -586,6 +587,7 @@ async function nativeCompactSession(
 	const record = sessions.get(input.conversationId, input.modelRef);
 	if (record === null) return null;
 
+	input.signal.throwIfAborted();
 	const abortController = new AbortController();
 	const onAbort = (): void => {
 		abortController.abort();

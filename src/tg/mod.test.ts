@@ -10,7 +10,7 @@ import { COMMANDS, type CommandMemoryDeps, DM_COMMANDS } from "./commands.ts";
 import { guestRefusalText, openGuestStore } from "./guest.ts";
 import { accessGate } from "./access-gate.ts";
 import { applyCommands, applyMenuButton } from "./bot.ts";
-import { conversationAddress } from "./intake.ts";
+import { conversationAddress, QUOTED_TEXT_LIMIT } from "./intake.ts";
 import { SHARED_CHAT_NOTE } from "./turn-input.ts";
 import { type Bump, runFence } from "../fence.ts";
 
@@ -1014,6 +1014,24 @@ describe("rich messages", () => {
 			{ type: "text", text: '[replying to: "Two trains\n1. 07:10\n2. at 09:40"]' },
 			{ type: "text", text: "the second one" },
 		]);
+		h.store.close();
+	});
+
+	test("a very long quoted message is cut between characters", async () => {
+		const h = routerHarness();
+		handleTestMessage(
+			h.env,
+			tgMsg({
+				message_id: 5,
+				chat: { id: 1, type: "private" },
+				from: { id: 1 },
+				text: "this one",
+				reply_to_message: { message_id: 4, text: `${"a".repeat(QUOTED_TEXT_LIMIT - 1)}\u{1f600}tail` },
+			}),
+		);
+		await h.env.intake.get("dm:1");
+		const [quote] = h.pushed[0]!.parts;
+		expect(quote?.type === "text" && quote.text.isWellFormed()).toBe(true);
 		h.store.close();
 	});
 

@@ -46,6 +46,7 @@ import type { DraftManifest } from './reviewer-staging.ts';
 import type { System1Client} from "./system1.ts";
 import { System1Error } from "./system1.ts";
 import { log } from "./log.ts";
+import { headOf, tailOf } from "./text-head.ts";
 
 export type Trigger = "correction" | "procedure";
 
@@ -404,12 +405,11 @@ export function reviewPrompt(
 ): string {
 	// Tail-first operator, head-first reply — when space is tight the
 	// latest operator message and the current answer always survive.
-	const operator = turn.operatorTexts.join("\n---\n").slice(-MAX_OPERATOR_CHARS);
-	const transcript =
-		`operator:\n${operator}\n\nassistant reply:\n${turn.replyText.slice(0, MAX_REPLY_CHARS)}`.slice(
-			0,
-			MAX_REVIEW_TRANSCRIPT_CHARS,
-		);
+	const operator = tailOf(turn.operatorTexts.join("\n---\n"), MAX_OPERATOR_CHARS);
+	const transcript = headOf(
+		`operator:\n${operator}\n\nassistant reply:\n${headOf(turn.replyText, MAX_REPLY_CHARS)}`,
+		MAX_REVIEW_TRANSCRIPT_CHARS,
+	);
 	return [
 		"The turn:",
 		"",
@@ -430,9 +430,9 @@ export function reviewPrompt(
 					"",
 					"The turn this correction refers back to:",
 					"",
-					`operator:\n${prior.operatorTexts.join("\n---\n").slice(-PRIOR_MAX_OPERATOR_CHARS)}`,
+					`operator:\n${tailOf(prior.operatorTexts.join("\n---\n"), PRIOR_MAX_OPERATOR_CHARS)}`,
 					"",
-					`assistant reply:\n${prior.replyText.slice(0, PRIOR_MAX_REPLY_CHARS)}`,
+					`assistant reply:\n${headOf(prior.replyText, PRIOR_MAX_REPLY_CHARS)}`,
 					"",
 					"its tool calls (truncated):",
 					...digestLines(prior.toolDigest),

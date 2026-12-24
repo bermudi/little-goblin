@@ -350,6 +350,7 @@ export function Composer({
 	// The star writes immediately — one POST, the response's list is
 	// truth. A failure surfaces like every other knob error.
 	const starModel = (ref: string, on: boolean) => {
+		setConfigError(null);
 		void toggleFavorite(token, ref, on).then(
 			(res) => setCfg((c) => (c === null ? c : { ...c, favorites: res.favorites })),
 			(err: unknown) => setConfigError(String(err)),

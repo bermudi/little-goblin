@@ -140,6 +140,23 @@ describe("tts", () => {
 		expect(speakable("**Total**: *5* files, ~~old~~ 2 **new** 3")).toBe("Total: 5 files, old 2 new 3");
 	});
 
+	test("a tilde that is not strikethrough stays in the words", () => {
+		expect(speakable("Edit ~/notes.txt, it costs about ~$5, ~~not~~ ten.")).toBe(
+			"Edit ~/notes.txt, it costs about ~$5, not ten.",
+		);
+		expect(speechContent("Run:\n\n~~~sh\nls -la\n~~~\n\nDone.")).toEqual({
+			spoken: "Run:\n\nDone.",
+			supplemental: "```\nls -la\n```",
+		});
+	});
+
+	test("a very long blank run does not stall a spoken reply", () => {
+		const started = performance.now();
+		expect(speakable(`${" ".repeat(40_000)}x`)).toBe("x");
+		expect(speakable(`a${" \t".repeat(20_000)}b`)).toBe("a b");
+		expect(performance.now() - started).toBeLessThan(500);
+	});
+
 	test("synthesizes every internal chunk as ogg/opus", async () => {
 		const calls: Array<{ text: string; outputFormat: string; voice: string; lang: string }> = [];
 		const synth = async (

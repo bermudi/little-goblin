@@ -49,3 +49,14 @@ test("focus moves to the next row when the focused row leaves the archive, and s
 	await render([]);
 	expect(document.activeElement === container.querySelector(".ops")).toBe(true);
 });
+
+test("each row's buttons name their chat for a screen reader", async () => {
+	root = createRoot(container);
+	const rows = ["Taxes", "Garden"].map((label) => ({ id: `app/${label}`, label, preview: null, archivedAt: "2026-12-01T10:00:00.000Z", updatedAt: "2026-12-01T10:00:00.000Z" }));
+	await act(async () =>
+		root?.render(<ArchiveView rows={rows} error={null} loaded loadFailed={false} onRetry={() => {}} onOpen={() => {}} onUnarchive={() => {}} onDelete={() => {}} />),
+	);
+	expect([...container.querySelectorAll(".dt-actions button")].map((button) => button.getAttribute("aria-label"))).toEqual([
+		"Unarchive Taxes", "Delete Taxes", "Unarchive Garden", "Delete Garden",
+	]);
+});

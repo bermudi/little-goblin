@@ -5,6 +5,7 @@
 
 import type { CompletedTurn } from "./reviewer-evidence.ts";
 import type { System1Question } from "./system1.ts";
+import { headOf, tailOf } from "./text-head.ts";
 
 export const GATE_QUESTIONS: Record<string, System1Question> = {
 	correction: {
@@ -57,10 +58,10 @@ export function buildGateState(
 		.join(", ");
 	return [
 		"operator:",
-		turn.operatorTexts.join("\n---\n").slice(-MAX_OPERATOR_CHARS),
+		tailOf(turn.operatorTexts.join("\n---\n"), MAX_OPERATOR_CHARS),
 		"",
 		"assistant reply:",
-		turn.replyText.slice(0, MAX_REPLY_CHARS),
+		headOf(turn.replyText, MAX_REPLY_CHARS),
 		"",
 		`tools: ${tools === "" ? "(none)" : tools} (${turn.toolNames.length} total)`,
 	].join("\n");

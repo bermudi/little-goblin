@@ -1679,7 +1679,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 								{renderHomeList(phoneFlipRef)}
 								{archivedRows}
 								{conversations !== null && home.list.active.length === 0 && home.list.side.length === 0 &&
-									home.list.bots.length === 0 && archived.length === 0 && (
+									home.list.bots.length === 0 && archived.length === 0 && rollingChain.every((chat) => chat.preview === null) && (
 									<p className="empty">Nothing here yet — start a conversation.</p>
 								)}
 								{listError !== null && <LoadFailed what="the chat list" reason={convError === null ? null : describe(convError)} onRetry={conversationsLive.refresh} />}

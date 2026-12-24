@@ -142,7 +142,7 @@ export function ArchiveView({
 									{dayOf(r.updatedAt)}
 								</span>
 								<span className="dt-cell dt-status dt-actions">
-									<button type="button" className="ghost" onClick={() => onUnarchive(r.id)}>
+									<button type="button" className="ghost" aria-label={`Unarchive ${r.label}`} onClick={() => onUnarchive(r.id)}>
 										Unarchive
 									</button>
 									<button

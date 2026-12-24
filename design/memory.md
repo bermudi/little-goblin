@@ -75,8 +75,10 @@ floors are enforced server-side and re-checked client-side.
    not notices (#483). Retry mints a
    fresh operation id — Hindsight holds the old op terminally failed
    server-side, so replaying it reads a dead op; dismiss keeps the row
-   for audit. The mini app's Memories tab renders status read-only and
-   never mutates the queue.
+   for audit. A save whose chat is excluded or deleted, or whose
+   message is edited away, is dismissed as soon as it is blocked, so
+   Retry cannot send withdrawn text. The mini app's Memories tab renders
+   status read-only and never mutates the queue.
 
 6. **Bank/mission: operator step, no auto-creation.** Goblin never
    creates banks or sets missions; the missions live in code in the

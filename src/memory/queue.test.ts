@@ -695,3 +695,91 @@ test("a database from before settled_at and retried_at gains the columns", () =>
 	expect(store.memoryQueue.lastSaveAt(target)).toBeNull();
 	expect(store.memoryQueue.retryProgress(target)).toBeNull();
 });
+
+function refusing(): { client: HindsightClient; sent: string[]; accept(): void } {
+	const sent: string[] = [];
+	let refuse = true;
+	const client = service(async (request) => {
+		if (request.method !== "POST") return Response.json({ operation_id: "?", status: "failed" });
+		const body = (await request.json()) as { operation_id: string; items: { content: string }[] };
+		if (refuse) return new Response("bad key", { status: 401 });
+		sent.push(body.items[0]?.content ?? "");
+		return Response.json({
+			success: true,
+			bank_id: "g",
+			items_count: 1,
+			async: true,
+			operation_id: body.operation_id,
+		});
+	});
+	return {
+		client,
+		sent,
+		accept: () => {
+			refuse = false;
+		},
+	};
+}
+
+test("retry never sends an exchange withdrawn after it was blocked", async () => {
+	for (const withdraw of [
+		(store: ConversationStore) => store.memoryQueue.cancelConversation("dm:1"),
+		(store: ConversationStore) => store.memoryQueue.cancelAnchoredFrom("dm:1", 1),
+	]) {
+		const bank = refusing();
+		const store = storeAt(database());
+		const id = "exchange/dm:1/1/assistant-1";
+		store.memoryQueue.enqueue(bank.client.target, { ...doc, id });
+		const worker = new MemoryQueueWorker(store.memoryQueue, bank.client);
+		await worker.tick();
+		expect(store.memoryQueue.counts(bank.client.target).blocked).toBe(1);
+		expect(withdraw(store)).toBe(1);
+		expect(store.memoryQueue.counts(bank.client.target).blocked).toBe(0);
+		bank.accept();
+		expect(store.memoryQueue.retryBlocked(bank.client.target)).toBe(0);
+		expect(await worker.tick()).toBe(false);
+		expect(bank.sent).toEqual([]);
+		expect(store.memoryQueue.documentDestinations(id)).toHaveLength(1);
+	}
+});
+
+test("an exchange withdrawn in flight that is then refused is not left for retry", async () => {
+	const gate = Promise.withResolvers<void>();
+	const wired = Promise.withResolvers<void>();
+	const client = service(async () => {
+		wired.resolve();
+		await gate.promise;
+		return new Response("bad key", { status: 401 });
+	});
+	const store = storeAt(database());
+	enqueue(store, client);
+	const outcomes: boolean[] = [];
+	const worker = new MemoryQueueWorker(store.memoryQueue, client, Date.now, (outcome) =>
+		outcomes.push(outcome.ok),
+	);
+	const tick = worker.tick();
+	await wired.promise;
+	store.memoryQueue.cancelConversation("dm:1");
+	gate.resolve();
+	await tick;
+	expect(store.memoryQueue.counts(client.target).blocked).toBe(0);
+	expect(store.memoryQueue.retryBlocked(client.target)).toBe(0);
+	expect(outcomes).toEqual([]);
+});
+
+test("an accepted exchange withdrawn later that fails remotely is not left for retry", async () => {
+	const bank = refusing();
+	bank.accept();
+	const store = storeAt(database());
+	store.memoryQueue.enqueue(bank.client.target, doc);
+	let now = 1_000;
+	const worker = new MemoryQueueWorker(store.memoryQueue, bank.client, () => now);
+	await worker.tick();
+	expect(store.memoryQueue.counts(bank.client.target).submitted).toBe(1);
+	store.memoryQueue.cancelConversation("dm:1");
+	now += 600_000;
+	await worker.tick();
+	expect(store.memoryQueue.counts(bank.client.target).blocked).toBe(0);
+	expect(store.memoryQueue.retryBlocked(bank.client.target)).toBe(0);
+	expect(bank.sent).toHaveLength(1);
+});

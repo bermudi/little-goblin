@@ -269,4 +269,37 @@ describe("ChatGptAccount", () => {
 			"signed-out state",
 		);
 	});
+
+	test("one missed poll stops being reported once the next one answers", async () => {
+		statusQueue = [
+			st({
+				state: "pending",
+				pending: {
+					userCode: "MISS-0001",
+					verificationUrl: "https://auth.openai.com/codex/device",
+					expiresAt: new Date(Date.now() + 600_000).toISOString(),
+				},
+			}),
+		];
+		const realInterval = globalThis.setInterval;
+		let tick = () => {};
+		globalThis.setInterval = ((run: () => void) => {
+			tick = run;
+			return 0;
+		}) as unknown as typeof setInterval;
+		try {
+			await mountCard();
+		} finally {
+			globalThis.setInterval = realInterval;
+		}
+		const answering = globalThis.fetch;
+		globalThis.fetch = (() => Promise.reject(new TypeError("network down"))) as unknown as typeof fetch;
+		await act(async () => tick());
+		await waitFor(() => container.textContent?.includes("Can't reach goblin") === true, "the missed poll");
+		globalThis.fetch = answering;
+		await act(async () => tick());
+		await settle();
+		expect(container.textContent).not.toContain("Can't reach goblin");
+		expect(container.textContent).toContain("MISS-0001");
+	});
 });

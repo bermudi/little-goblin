@@ -37,6 +37,7 @@ export function ChatGptAccount({
 }) {
 	const [status, setStatus] = useState<ChatGptStatus | null>(null);
 	const [err, setErr] = useState<string | null>(null);
+	const [readErr, setReadErr] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [nowMs, setNowMs] = useState(() => Date.now());
 	const { copy, copied } = useCopy();
@@ -67,12 +68,13 @@ export function ChatGptAccount({
 			getChatGptStatus(token)
 				.then((s) => {
 					if (dead) return;
+					setReadErr(null);
 					applyStatus(s);
 				})
 				.catch((e: unknown) => {
 					// UI boundary: report HTTP/network/decoding failures on the
 					// card; never present a failed read as signed-out.
-					if (!dead) setErr(e instanceof ApiError ? e.message : "Couldn't reach goblin.");
+					if (!dead) setReadErr(e instanceof ApiError ? e.message : "Couldn't reach goblin.");
 				});
 		void load();
 		// Only a live pairing is polled — quiet otherwise.
@@ -105,10 +107,10 @@ export function ChatGptAccount({
 			<>
 				<h2 className="ops-h2">ChatGPT</h2>
 				<div className="card">
-					{err === null
+					{readErr === null
 						? <div className="cap">Loading…</div>
-						: <LoadFailed what="the ChatGPT account" reason={err} onRetry={() => {
-							setErr(null);
+						: <LoadFailed what="the ChatGPT account" reason={readErr} onRetry={() => {
+							setReadErr(null);
 							setAttempt((n) => n + 1);
 						}} />}
 				</div>
@@ -214,7 +216,7 @@ export function ChatGptAccount({
 					</Row>
 				)}
 				{status.error !== null && <div className="cap err-inline">{status.error}</div>}
-				{err !== null && <div className="cap err-inline">{err}</div>}
+				{(err ?? readErr) !== null && <div className="cap err-inline">{err ?? readErr}</div>}
 			</div>
 			{confirm.view}
 		</>

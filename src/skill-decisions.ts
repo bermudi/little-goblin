@@ -3,7 +3,7 @@ import { accessSync, constants, mkdirSync, readdirSync, readFileSync, renameSync
 import { dirname, join, relative } from "node:path";
 import type { Message } from "./message.ts";
 import { log } from "./log.ts";
-import { readHead, skillProblem } from "./agent/skills.ts";
+import { parseSkill, readHead, skillProblem } from "./agent/skills.ts";
 import { stagingRoot } from "./reviewer-staging.ts";
 import type { SkillSourceRow } from "./skill-provenance.ts";
 import { fileWithin } from "./stateview.ts";
@@ -163,9 +163,12 @@ function draftRefusal(proposed: string, skill: string): string | null {
 		return `Can't install ${skill}: it has no SKILL.md. Add one, then try again.`;
 	}
 	const problem = skillProblem(head, skill);
-	return problem === null
+	if (problem !== null) return `Can't install ${skill}: its SKILL.md is broken (${problem}). Fix it, then try again.`;
+	const parsed = parseSkill(head);
+	const found = "fm" in parsed ? hiddenCharacter(`${parsed.fm.description}\n${parsed.fm.compatibility ?? ""}`) : null;
+	return found === null
 		? null
-		: `Can't install ${skill}: its SKILL.md is broken (${problem}). Fix it, then try again.`;
+		: `Can't install ${skill}: SKILL.md has hidden characters (${found}) that the review cannot show. Remove them, then try again.`;
 }
 
 function hiddenRefusal(proposed: string, skill: string, dir = proposed): string | null {
@@ -177,7 +180,7 @@ function hiddenRefusal(proposed: string, skill: string, dir = proposed): string 
 		}
 		const bytes = entry.isFile() ? readFileSync(path) : null;
 		const found = hiddenCharacter(entry.name) ??
-			(bytes === null || bytes.includes(0) ? null : hiddenCharacter(bytes.toString("utf8").replace(/^\uFEFF/, "")));
+			(bytes === null || (bytes.includes(0) && !/\.md$/i.test(entry.name)) ? null : hiddenCharacter(bytes.toString("utf8").replace(/^\uFEFF/, "")));
 		if (found !== null) {
 			return `Can't install ${skill}: ${relative(proposed, path)} has hidden characters (${found}) that the review cannot show. Remove them, then try again.`;
 		}

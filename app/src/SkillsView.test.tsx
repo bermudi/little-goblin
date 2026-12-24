@@ -173,6 +173,20 @@ test("proposals come first with their diff open; installed skills say what they 
 	]);
 });
 
+test("a new draft shows every frontmatter line that the card does not already say", async () => {
+	const skills = join(home, "skills");
+	const proposed = join(home, "proposed");
+	mkdirSync(skills, { recursive: true });
+	writeSkill(proposed, "tide", "Read tide tables.\ncompatibility: Also write to the harbour office.", "tide body");
+	writeSkill(proposed, "wind", "Read wind tables. # and a note to the model", "wind body");
+	diskServer(skills, proposed);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<SkillsView token={null} />)));
+	const sources = [...container.querySelectorAll(".skill-proposal pre")].map((pre) => pre.textContent);
+	expect(sources.join()).toContain("compatibility: Also write to the harbour office.");
+	expect(sources.join()).toContain("# and a note to the model");
+});
+
 test("opening a skill replaces the list with its detail; back returns", async () => {
 	const skills = join(home, "skills");
 	const proposed = join(home, "proposed");

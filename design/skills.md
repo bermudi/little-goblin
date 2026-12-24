@@ -293,6 +293,12 @@ job (tune it, don't duplicate it).
   landed exchange's own stamps too: a turn that consumed an
   excluded-era trigger or steer stays off the record after `/memory on`,
   and the skip clears the prior-turn chain with it.
+- **The review shows what installs.** A proposal's `SKILL.md` shows without
+  its frontmatter only when every line there is the name or the description
+  the card already says. Anything else shows the whole file, because
+  `compatibility` joins the skills list in every new prompt. Install refuses
+  hidden characters in the text, in the description and compatibility as
+  parsed, and in any `.md` file.
 - **It proposes, then tells (ruling 2026-10-10).** Auto-created skills
   are proposed, not installed — the reviewer never writes the live
   catalog: a validated skill parks in `skills-proposed/<name>/` and

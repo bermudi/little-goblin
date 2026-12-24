@@ -103,20 +103,28 @@ function FileList({
 	);
 }
 
-// SKILL.md's frontmatter is metadata the card and table already show —
-// the source view skips it. An unterminated block strips nothing.
-const FRONTMATTER = /^---[^\n]*\n[\s\S]*?\n---[ \t]*\n/;
+const FRONTMATTER = /^---[ \t]*\n([\s\S]*?)\n---[ \t]*\n/;
+
+function unsaid(content: string, { name, description }: OperatorSkillItem): string {
+	const block = FRONTMATTER.exec(content);
+	const said = new Set([`name: ${name}`, `description: ${description ?? ""}`, ""]);
+	return block?.[1]?.split("\n").every((line) => said.has(line)) === true
+		? content.slice(block[0].length)
+		: content;
+}
 
 function FileSource({
+	skill,
 	file,
 	content,
 	err,
 }: {
+	skill: OperatorSkillItem;
 	file: string | null;
 	content: string | null;
 	err: string | null;
 }) {
-	const shown = file === "SKILL.md" && content !== null ? content.replace(FRONTMATTER, "") : content;
+	const shown = file === "SKILL.md" && content !== null ? unsaid(content, skill) : content;
 	return (
 		<>
 			{err !== null && <p className="error" role="alert">{err}</p>}
@@ -254,7 +262,7 @@ export function ProposalCard({
 					{proposal.truncated && <p className="empty">file list truncated — the diff is incomplete</p>}
 					<SkillDiffPanel diff={proposal.diff} />
 					<FileList files={proposal.files} current={reader.file} onOpen={reader.open} />
-					<FileSource file={reader.file} content={reader.content} err={reader.err} />
+					<FileSource skill={proposal} file={reader.file} content={reader.content} err={reader.err} />
 					{children}
 					<div className="approval-actions skill-decide">
 						<button type="button" disabled={deciding} onClick={() => decide("install")}>
@@ -370,7 +378,7 @@ function SkillDetail({
 			{skill.truncated && <p className="empty">file list truncated — size is a floor</p>}
 			<h2 className="ops-h2">Files</h2>
 			<FileList files={skill.files} current={reader.file} onOpen={reader.open} />
-			<FileSource file={reader.file} content={reader.content} err={reader.err} />
+			<FileSource skill={skill} file={reader.file} content={reader.content} err={reader.err} />
 		</div>
 	);
 }

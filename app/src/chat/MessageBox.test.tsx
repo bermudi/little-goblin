@@ -835,6 +835,16 @@ describe("MessageBox", () => {
 		]);
 	});
 
+	test("putting back a message that was only pictures adds no blank lines above the typed words", async () => {
+		const box = await mount();
+		await edit((v) => v.dispatch(v.state.tr.insertText("hello")));
+		await act(async () => {
+			box.prepend({ items: [], shelf: [{ ...imageChip }] });
+		});
+		expect(box.getDraft()).toEqual({ items: [{ type: "text", text: "hello" }], shelf: [{ ...imageChip }] });
+		expect(docText()).toBe("hello");
+	});
+
 	test("onChange fires with the normalized draft on every edit", async () => {
 		const seen: Draft[] = [];
 		const box = await mount({ onChange: (draft) => seen.push(draft) });

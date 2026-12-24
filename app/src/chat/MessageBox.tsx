@@ -674,10 +674,10 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 				const currentEmpty =
 					current.childCount === 1 && current.child(0).content.size === 0;
 				const blocks: PMNode[] = [];
-				incoming.forEach((child) => blocks.push(child));
+				if (resolved.items.length > 0) incoming.forEach((child) => blocks.push(child));
 				if (blocks.length > 0 && !currentEmpty && current.content.size > 0)
 					blocks.push(boxSchema.nodes.paragraph.create());
-				if (!currentEmpty) current.forEach((child) => blocks.push(child));
+				if (!currentEmpty || blocks.length === 0) current.forEach((child) => blocks.push(child));
 				view.dispatch(view.state.tr.replaceWith(0, current.content.size, Fragment.fromArray(blocks)));
 				if (resolved.shelf.length > 0) {
 					const keys = new Set(shelfRef.current.map(chipKey));

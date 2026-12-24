@@ -3,12 +3,15 @@ import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Window } from "happy-dom";
 import type { UIMessage } from "ai";
+import { LiveStore } from "../live.ts";
+import { LiveProvider } from "../useLive.tsx";
 import { copyInlineSelection, MessageParts } from "./MessageParts.tsx";
 
 let win: Window;
 let container: HTMLElement;
 let root: Root | null = null;
 let installed: [string, PropertyDescriptor | undefined][] = [];
+const realFetch = globalThis.fetch;
 
 beforeEach(() => {
 	win = new Window({ url: "http://goblin.test/app/" });
@@ -31,6 +34,7 @@ afterEach(async () => {
 	if (root !== null) await act(async () => root?.unmount());
 	root = null;
 	await win.happyDOM.close();
+	globalThis.fetch = realFetch;
 	for (const [name, descriptor] of installed) {
 		if (descriptor === undefined) Reflect.deleteProperty(globalThis, name);
 		else Object.defineProperty(globalThis, name, descriptor);
@@ -130,4 +134,90 @@ test("copying words that hold no chip is left to the browser", async () => {
 		selectAll(text);
 	});
 	expect(copied).toEqual({ text: undefined, prevented: false });
+});
+
+const call = (toolCallId: string, output: unknown = {}) =>
+	({ type: "tool-bash", toolCallId, state: "output-available", input: { command: "ls" }, output });
+
+const file = (name: string) => ({
+	path: `art/${name}`,
+	name,
+	mediaType: "text/markdown",
+	size: 3,
+	source: { target: "workspace", path: name },
+});
+
+test("published files show as their own cards, from a direct call and from a script", async () => {
+	await mount(<MessageParts parts={parts([
+		{ type: "tool-artifact", toolCallId: "a", state: "output-available", input: {}, output: { artifact: file("report.md") } },
+		{ type: "tool-script", toolCallId: "s", state: "output-available", input: {}, output: { presentations: [{ call: "s/1", artifact: file("totals.md") }] } },
+	])} />);
+	expect([...container.querySelectorAll(".doccard-title")].map((card) => card.textContent)).toEqual(["report.md", "totals.md"]);
+});
+
+test("a file sent between two tool calls is not swallowed by the work fold", async () => {
+	await mount(<MessageParts parts={parts([
+		call("one"),
+		{ type: "data-attachment", data: { path: "", mediaType: "text/plain", filename: "notes.txt", size: 3 } },
+		call("two"),
+	])} />);
+	expect(container.querySelector(".attachment-name")?.textContent).toBe("notes.txt");
+});
+
+test("empty text between tool calls does not split the work fold", async () => {
+	await mount(<MessageParts parts={parts([call("one"), { type: "text", text: "" }, call("two")])} />);
+	expect(container.querySelectorAll("details.worked")).toHaveLength(1);
+});
+
+test("a browser that failed to start gets no browser card", async () => {
+	await mount(<MessageParts parts={parts([{
+		type: "tool-agent",
+		toolCallId: "b",
+		state: "output-error",
+		errorText: "no free desktop",
+		input: { action: "spawn", type: "computer", desktop: "shop" },
+	}])} />);
+	expect(container.querySelector(".desktop-card")).toBeNull();
+});
+
+test("a message with an inline note still shows its other parts", async () => {
+	await mount(<MessageParts parts={parts([
+		{ type: "text", text: "see " },
+		{ type: "data-note", data: { id: "n-1", title: "Budget", inline: true } },
+		call("one"),
+	])} />);
+	expect(container.querySelector(".goblin-chip-name")?.textContent).toBe("Budget");
+	expect(container.querySelector("details.worked")).not.toBeNull();
+});
+
+test("every kind of approval asks in the chat", async () => {
+	globalThis.fetch = (() => new Promise<Response>(() => {})) as unknown as typeof fetch;
+	await mount(
+		<LiveProvider store={new LiveStore(null)}>
+			<MessageParts parts={parts(["program", "mail", "bot", "action"].map((kind, id) => ({ type: "data-approval", data: { kind, id } })))} />
+		</LiveProvider>,
+	);
+	expect(container.querySelectorAll(".approval-card")).toHaveLength(4);
+});
+
+test("a question's answers wait while a turn is running", async () => {
+	globalThis.fetch = (async () => Response.json({
+		items: [{ id: "ask:4", kind: "ask", title: "Question", detail: "", createdAt: null, conversationId: "app/c", target: { kind: "conversation", conversationId: "app/c" } }],
+		unavailable: [],
+	})) as unknown as typeof fetch;
+	const ask = parts([{ type: "tool-ask", toolCallId: "q", state: "output-available", input: { action: "open", question: "Book it?", options: ["Yes"] }, output: { id: 4 } }]);
+	const store = new LiveStore(null);
+	const view = (busy: boolean) => (
+		<LiveProvider store={store}>
+			<MessageParts parts={ask} busy={busy} onAction={() => {}} />
+		</LiveProvider>
+	);
+	await mount(view(true));
+	const answer = () => container.querySelector<HTMLButtonElement>(".ask-card button.ui-choice");
+	for (let i = 0; i < 50 && answer() === null; i++) {
+		await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+	}
+	expect(answer()?.disabled).toBe(true);
+	await act(async () => root?.render(view(false)));
+	expect(answer()?.disabled).toBe(false);
 });

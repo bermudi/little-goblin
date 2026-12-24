@@ -406,10 +406,11 @@ describe("attachments", () => {
 	});
 
 	test("a non-ok fetch raises ApiError with the status", async () => {
-		fakeFetch(() => new Response("gone", { status: 404 }));
+		fakeFetch(() => Response.json({ error: "that file was removed" }, { status: 404 }));
 		const err = await fetchAttachment("tok", "missing.png").catch((e: unknown) => e);
 		expect(err).toBeInstanceOf(ApiError);
 		expect((err as ApiError).status).toBe(404);
+		expect((err as ApiError).message).toBe("that file was removed");
 	});
 });
 

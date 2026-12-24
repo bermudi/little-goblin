@@ -9,9 +9,8 @@ not to keep). Source: `GET /api/app/memory/{status,documents,saves}`,
 `POST /api/app/memory/blocked`, `DELETE /api/app/memory/documents/<id>`,
 `POST /api/app/memory/forget-thread`.
 
-Labels come from `app/src/MemoryView.tsx`. The API recipes were run on a throwaway
-instance against the fake upstream below; the page itself was not run in a browser
-for this file.
+Labels come from `app/src/MemoryView.tsx`. The API recipes and the page were run on
+a throwaway instance against the fake upstream below.
 
 ## How to get to it (user POV)
 
@@ -61,14 +60,15 @@ Stop the fake with `kill`, never `pkill -f`. `try down` does not stop it.
   `blockedCauses` names `Hindsight http failure (HTTP 401)`. The page shows
   **Memory can't save**, with **Try again** and **Drop them**; Attention shows the same
   card. With `status=500` the save is not blocked: `state` is `pending`, `queued` is 1, it keeps
-  retrying, and Attention shows `memory-outage`.
+  retrying, Attention shows `memory-outage`, and the page reads **Memory can't reach its
+  service**.
 - Heal and retry: `curl -sS -X POST "localhost:$HP/fixture/ok"`, then **Try again**
   (`POST /api/app/memory/blocked` with `{"action":"retry"}`). `blocked` returns to 0.
   `{"action":"dismiss"}` is **Drop them**.
 - Outage and recall failure: `kill "$(cat "$HOME_DIR/hindsight.pid")"` and send a
   message. Attention then has `memory-recall` ("Memory can't recall") and
-  `memory-outage` ("Memory can't reach its service"). They clear on their own once
-  an upstream answers again.
+  `memory-outage` ("Memory can't reach its service"). The page reads **Memory can't
+  recall**. They clear on their own once an upstream answers again.
 
 ## Gotchas
 

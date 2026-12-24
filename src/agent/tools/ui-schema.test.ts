@@ -4,7 +4,7 @@
 // container membership) is what these tests pin.
 
 import { describe, expect, test } from "bun:test";
-import { uiElementSchema, uiInputSchema } from "./ui-schema.ts";
+import { normalizeUiInput, uiElementSchema, uiInputSchema } from "./ui-schema.ts";
 
 const text = (md = "x") => ({ type: "text", props: { md } });
 const tab = (label: string, children: string[]) => ({
@@ -239,5 +239,60 @@ describe("element-level validation", () => {
 				props: { fields: [{ name: "t", label: "T", kind: "select" }], submit: "go" },
 			}).success,
 		).toBe(false);
+	});
+});
+
+describe("what a drawn interface may not contain", () => {
+	const one = (element: unknown) => uiInputSchema.safeParse({ root: "a", elements: { a: element } }).success;
+
+	test("a chart whose series does not match its labels is refused", () => {
+		const chart = (values: number[]) => ({
+			type: "chart",
+			props: { kind: "bar", x: ["mon", "tue"], series: [{ name: "km", values }] },
+		});
+		expect(one(chart([1, 2]))).toBe(true);
+		expect(one(chart([1]))).toBe(false);
+		expect(one(chart([1, 2, 3]))).toBe(false);
+	});
+
+	test("an oversized table or HTML body is refused", () => {
+		const table = (rows: number) => ({
+			type: "table",
+			props: { columns: ["a"], rows: Array.from({ length: rows }, () => ["x"]) },
+		});
+		const frame = (size: number) => ({ type: "html", props: { title: "t", html: "x".repeat(size) } });
+		expect(one(table(50))).toBe(true);
+		expect(one(table(51))).toBe(false);
+		expect(one(frame(100_000))).toBe(true);
+		expect(one(frame(100_001))).toBe(false);
+	});
+
+	test("columns hold only column elements", () => {
+		expect(
+			issues({
+				root: "c",
+				elements: { c: { type: "columns", children: ["a", "b"] }, a: text(), b: column(["d"]), d: text() },
+			}),
+		).toEqual([expect.stringContaining("columns children must be column elements")]);
+	});
+
+	test("an element that happens to be called elements is not unwrapped", () => {
+		const { value, report } = normalizeUiInput({
+			elements: { elements: { type: "stack", children: ["b"] }, b: text() },
+		});
+		expect(report.unwrapped).toBe(false);
+		expect(value).toMatchObject({ root: "elements" });
+	});
+
+	test("a loop under the top element is reported, not walked forever", () => {
+		const { value } = normalizeUiInput({
+			root: "a",
+			elements: {
+				a: { type: "stack", children: ["b"] },
+				b: { type: "stack", children: ["c"] },
+				c: { type: "stack", children: ["b"] },
+			},
+		});
+		expect(issues(value)).toContainEqual(expect.stringContaining("two parents"));
 	});
 });

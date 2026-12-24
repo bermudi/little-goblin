@@ -409,9 +409,10 @@ describe("Accounts & keys", () => {
 		});
 	});
 
-	for (const [name, said] of [
-		["lab/box", "Service names can't contain a slash."],
-		["claude", "Duplicate provider name: claude"],
+	for (const [name, said, url] of [
+		["lab/box", "Service names can't contain a slash.", "https://custom.test/v1"],
+		["claude", "Duplicate provider name: claude", "https://custom.test/v1"],
+		["typo", 'Provider "typo" needs a full base url, like https://host/v1.', "not a url"],
 	] as const) {
 		test(`a custom endpoint named ${name} is refused, and the form keeps what was typed`, async () => {
 			settings = parseConfig({ ...BASE, providers: { ...BASE.providers, claude: { kind: "claude-code" } } });
@@ -427,7 +428,7 @@ describe("Accounts & keys", () => {
 			const cards = () => container.querySelectorAll(".chain-card").length;
 			const before = cards();
 			await typeInto(container.querySelector('input[aria-label="service name"]')!, name);
-			await typeInto(container.querySelector('input[aria-label="custom base url"]')!, "https://custom.test/v1");
+			await typeInto(container.querySelector('input[aria-label="custom base url"]')!, url);
 			await click([...container.querySelectorAll("button")].find((b) => b.textContent === "Add service"));
 			expect(cards()).toBe(before);
 			expect(container.textContent).toContain(said);

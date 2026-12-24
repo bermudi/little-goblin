@@ -534,6 +534,10 @@ export function displayLevel(
 	);
 }
 
+export function baseUrlError(name: string, url: string): string | null {
+	return URL.canParse(url.trim()) ? null : `Provider "${name}" needs a full base url, like https://host/v1.`;
+}
+
 // Catches what the form can express badly; the server's schema is
 // still the gate. No own-id check — the schema's conditional floor on
 // operators covers lockout while Telegram is enabled.
@@ -544,6 +548,8 @@ export function validateDraft(draft: SettingsDraft, provs: ProvDraft[]): string 
 	for (const p of provs) {
 		if (p.kind === "openai-compatible" || p.kind === "responses") {
 			if (!p.baseUrl.trim()) return `Provider "${p.name}" needs a base url.`;
+			const bad = baseUrlError(p.name, p.baseUrl);
+			if (bad !== null) return bad;
 		}
 	}
 	// No secret-name checks anywhere: a blank provider auth means the

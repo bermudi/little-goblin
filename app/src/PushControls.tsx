@@ -64,6 +64,22 @@ async function currentSubscription(): Promise<{
 	};
 }
 
+async function subscribeWith(
+	registration: ServiceWorkerRegistration,
+	applicationServerKey: Uint8Array<ArrayBuffer>,
+): Promise<PushSubscription> {
+	const options = { userVisibleOnly: true, applicationServerKey };
+	try {
+		return await registration.pushManager.subscribe(options);
+	} catch (error) {
+		if (!(error instanceof DOMException) || error.name !== "InvalidStateError") throw error;
+		const stale = await registration.pushManager.getSubscription();
+		if (stale === null) throw error;
+		await stale.unsubscribe();
+		return registration.pushManager.subscribe(options);
+	}
+}
+
 async function loadPushState(token: string | null): Promise<PushState> {
 	const supported =
 		typeof navigator !== "undefined" &&
@@ -175,10 +191,7 @@ function WebPushControls({ token }: { token: string | null }) {
 			await navigator.serviceWorker.register("/app/sw.js", { scope: "/app/" });
 			const registration = await navigator.serviceWorker.ready;
 			const { publicKey } = await getPushPublicKey(token);
-			const subscription = await registration.pushManager.subscribe({
-				userVisibleOnly: true,
-				applicationServerKey: vapidBytes(publicKey),
-			});
+			const subscription = await subscribeWith(registration, vapidBytes(publicKey));
 			await registerPushSubscription(token, subscriptionBody(subscription));
 			reload();
 		} catch (e) {

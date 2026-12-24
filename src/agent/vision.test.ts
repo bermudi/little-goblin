@@ -13,6 +13,7 @@ import type {
 	LanguageModelV4StreamPart,
 } from "@ai-sdk/provider";
 import { setLogFile } from "../log.ts";
+import { _primeModelsDevForTest, _resetModelsDevForTest } from "./models-dev.ts";
 import { generateResultParts, scriptedModel, type StreamAttempt } from "../testkit/fake-model.ts";
 import type { ConfigRef } from "../config.ts";
 import type { Config } from "../config-schema.ts";
@@ -21,6 +22,8 @@ import {
 	askVision,
 	buildVisionMessages,
 	createVisionThreads,
+	makeVisionDepsFor,
+	visionDestinationIsLocal,
 	VISION_SYSTEM_PROMPT,
 	type VisionTurn,
 } from "./vision.ts";
@@ -597,7 +600,7 @@ describe("askVision — provider edge", () => {
 
 	test("reasoning deltas count as output — a long think before text stays alive", async () => {
 		_resetVisionThreadsForTest();
-		const thinking = ["hmm", "…", "aha"].map(
+		const thinking = ["hmm", "…", "so", "if", "then", "wait", "aha"].map(
 			(delta): LanguageModelV4StreamPart => ({ type: "reasoning-delta", id: "r1", delta }),
 		);
 		const parts: LanguageModelV4StreamPart[] = [
@@ -742,5 +745,64 @@ describe("askVision — provider edge", () => {
 			),
 		).rejects.toThrow(/overall timeout/i);
 		expect(calls).toHaveLength(2);
+	});
+});
+
+describe("when vision remembers, registers and counts as local", () => {
+	test("a question that is not a follow-up starts clean", async () => {
+		_resetVisionThreadsForTest();
+		await askVision(query(), deps({ model: "zai/glm-5.3-flash" }, []));
+		const calls: LanguageModelV4CallOptions[] = [];
+		const next = await askVision(query({ prompt: "new one" }), deps({ model: "zai/glm-5.3-flash" }, calls));
+		expect(next.followUps).toBe(0);
+		expect(JSON.stringify(calls[0]?.prompt)).not.toContain("what is this?");
+	});
+
+	test("an address that only looks like this machine is not local", () => {
+		const local = (baseUrl: string): boolean => {
+			const config = _testConfig({ model: "zai/glm-5.3-flash" });
+			config.providers.zai = { kind: "openai-compatible", baseUrl, auth: "zai" };
+			return visionDestinationIsLocal(config, "zai/glm-5.3-flash");
+		};
+		expect(local("http://127.evil.example/v1")).toBe(false);
+		expect(local("http://localhost.evil.example/v1")).toBe(false);
+		expect(local("http://notlocalhost/v1")).toBe(false);
+		expect(local("http://api.localhost:8080/v1")).toBe(true);
+		expect(local("http://[::1]:8080/v1")).toBe(true);
+	});
+
+	test("the tool is left out only when the chat model can really see the image", () => {
+		const registered = (baseUrl: string, mode: "auto" | "always", images: boolean | null): boolean => {
+			_resetModelsDevForTest();
+			const config = _testConfig({ model: "zai/glm-5.3-flash" });
+			config.providers.chat = { kind: "openai-compatible", baseUrl, auth: "zai" };
+			config.vision = { ...config.vision!, mode };
+			if (images !== null) {
+				_primeModelsDevForTest({
+					chat: { models: { seer: { modalities: { input: images ? ["text", "image"] : ["text"] } } } },
+				});
+			}
+			const make = makeVisionDepsFor({
+				configRef: { current: config, ttsDown: false },
+				auth: {} as never,
+				observation: {} as never,
+			});
+			return make({ id: "c1", model: "chat/seer" } as never) !== undefined;
+		};
+		const plain = "https://example.com/v1";
+		const offline = globalThis.fetch;
+		globalThis.fetch = (async () => {
+			throw new Error("offline");
+		}) as unknown as typeof fetch;
+		try {
+			expect(registered(plain, "auto", true)).toBe(false);
+			expect(registered(plain, "auto", false)).toBe(true);
+			expect(registered(plain, "auto", null)).toBe(true);
+			expect(registered(plain, "always", true)).toBe(true);
+			expect(registered("https://api.1min.ai/openai/v1", "auto", true)).toBe(true);
+		} finally {
+			globalThis.fetch = offline;
+			_resetModelsDevForTest();
+		}
 	});
 });

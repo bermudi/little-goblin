@@ -174,8 +174,18 @@ export class MemoryQueue {
 		});
 	}
 
+	private trackUnsettledWithdrawn(target: string): void {
+		const changed = this.db.run(
+			`UPDATE memory_outbox SET state = 'submitted'
+			 WHERE target = ? AND state = 'pending' AND withdrawn = 1 AND operation_id IS NOT ?`,
+			[target, this.inflight?.operationId ?? null],
+		).changes;
+		if (changed > 0) log.info("memory retention withdrawn mid-send — checking it, not sending again", { rows: Number(changed) });
+	}
+
 	next(target: string, now: number): MemoryQueueItem | null {
 		targetSchema.parse(target);
+		this.trackUnsettledWithdrawn(target);
 		const query = this.db.query(
 			`SELECT rowid, * FROM memory_outbox WHERE target = ? AND state IN ('pending', 'submitted')
 			 AND next_attempt <= ? ORDER BY CASE WHEN state = 'pending' THEN 0 ELSE 1 END, rowid LIMIT 1`,

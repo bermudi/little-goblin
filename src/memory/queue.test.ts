@@ -250,6 +250,29 @@ test("excluding a topic purges only its pending rows", async () => {
 	expect(store.memoryQueue.next(client.target, Date.now())?.document.id).toBe("exchange-2");
 });
 
+test("a save withdrawn while it was being sent is not sent again after a crash", async () => {
+	let posts = 0;
+	const client = service((request) => {
+		if (request.method === "POST") posts += 1;
+		return Response.json({ operation_id: id, status: "not_found" });
+	});
+	const path = database();
+	let store = storeAt(path);
+	const id = enqueue(store, client);
+	store.memoryQueue.beginInflight(id);
+	expect(store.memoryQueue.cancelConversation("dm:1")).toBe(0);
+	store.close();
+	stores.splice(stores.indexOf(store), 1);
+	store = storeAt(path);
+	let now = Date.now();
+	const worker = new MemoryQueueWorker(store.memoryQueue, client, () => now);
+	await worker.tick();
+	now += 60_000;
+	await worker.tick();
+	expect(posts).toBe(0);
+	expect(store.memoryQueue.get(id)?.state).toBe("dismissed");
+});
+
 test("an edit's purge drops only this conversation's exchanges at or after its cut", () => {
 	const store = storeAt(database());
 	const target = "f".repeat(64);

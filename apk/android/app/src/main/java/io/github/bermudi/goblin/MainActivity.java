@@ -164,11 +164,18 @@ public class MainActivity extends BridgeActivity {
         long totalBytes = 0;
         int accepted = 0;
         int tooLarge = 0;
+        String noun = "photo";
         for (Uri uri : uris) {
             try {
+                String type = getContentResolver().getType(uri);
+                if ("file".equals(ShareIntent.noun(type))) {
+                    noun = "file";
+                }
                 SharedFile file = readSharedFile(uri);
                 if (file == null) {
-                    Toast.makeText(this, "Photo too large to share (over 32 MB)", Toast.LENGTH_LONG).show();
+                    String dropped = ShareIntent.noun(type).equals("photo") ? "Photo" : "File";
+                    Log.i(TAG, "Share file dropped: over the 32 MB limit, type=" + type);
+                    Toast.makeText(this, dropped + " too large to share (over 32 MB)", Toast.LENGTH_LONG).show();
                     tooLarge++;
                     continue;
                 }
@@ -188,7 +195,7 @@ public class MainActivity extends BridgeActivity {
         share.put("text", text);
         share.put("subject", subject);
         share.put("files", files);
-        String kind = uris.isEmpty() ? "text" : (text == null ? "photo" : "text and photo");
+        String kind = uris.isEmpty() ? "text" : (text == null ? noun : "text and " + noun);
         Log.i(TAG, "Share received: kind=" + kind + ", files=" + accepted + ", bytes=" + totalBytes);
         if ((text == null || text.trim().isEmpty()) && (subject == null || subject.trim().isEmpty()) && accepted == 0) {
             Log.i(TAG, "Share dropped: no text or readable files");

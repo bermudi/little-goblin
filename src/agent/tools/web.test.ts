@@ -3,8 +3,10 @@
 // Response/fake-server edge — readJson and fetchOk never see a real
 // vendor.
 
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { setLogFile, setLogWriter } from "../../log.ts";
 import {
+	clampChars,
 	fenceUntrusted,
 	fetchOk,
 	postJson,
@@ -12,6 +14,8 @@ import {
 	readCapped,
 	readJson,
 	readTextCapped,
+	looksBinary,
+	resMeta,
 } from "./web.ts";
 
 let servers: ReturnType<typeof Bun.serve>[] = [];
@@ -193,5 +197,88 @@ describe("fetchOk error body", () => {
 		// a few MB past any small cap; cancel-on-trip is pinned by the
 		// readTextCapped test above, at the seam where it is exact.)
 		expect(produced).toBeGreaterThan(0);
+	});
+});
+
+const serveOnce = (handler: () => Response | Promise<Response>): string => {
+	const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: handler });
+	servers.push(server);
+	return server.url.toString();
+};
+
+describe("what a web request promises", () => {
+	test("a provider that never answers times out even while the turn runs on", async () => {
+		const url = serveOnce(() => new Promise<Response>(() => {}));
+		const turn = new AbortController();
+		const control = { signal: turn.signal };
+		await expect(fetchOk("fake", url, {}, 30, control)).rejects.toThrow("request failed");
+	});
+
+	test("a caller that forbids redirects is not sent somewhere else", async () => {
+		let followed = 0;
+		const target = serveOnce(() => {
+			followed++;
+			return new Response("secret place");
+		});
+		const url = serveOnce(() => new Response(null, { status: 302, headers: { location: target } }));
+		await expect(
+			fetchOk("fake", url, {}, 5_000, { redirect: "error" }),
+		).rejects.toBeInstanceOf(ProviderError);
+		expect(followed).toBe(0);
+	});
+
+	test("an error body that breaks off still reports the status", async () => {
+		const broken = new ReadableStream<Uint8Array>({
+			pull(controller) {
+				controller.error(new Error("cut off"));
+			},
+		});
+		const spy = spyOn(globalThis, "fetch").mockResolvedValue(new Response(broken, { status: 503 }));
+		try {
+			await expect(fetchOk("fake", "https://vendor.invalid", {}, 5_000)).rejects.toMatchObject({
+				httpStatus: 503,
+			});
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
+	test("a reply body that is not JSON stays out of the log unless the caller allows it", async () => {
+		const lines: string[] = [];
+		setLogFile("/dev/null");
+		setLogWriter((_path, line) => lines.push(line));
+		try {
+			await expect(readJson("mailbox", new Response("private words"))).rejects.toThrow("non-JSON");
+			expect(lines.join("")).not.toContain("private words");
+			await expect(
+				readJson("search", new Response("public words"), { logBody: true }),
+			).rejects.toThrow("non-JSON");
+			expect(lines.join("")).toContain("public words");
+		} finally {
+			setLogFile(null);
+			setLogWriter(null);
+		}
+	});
+
+	test("a body exactly at the cap is whole, not cut", async () => {
+		const read = await readCapped(new Response("abcd").body, 4);
+		expect(read).toMatchObject({ tooLarge: false, seen: 4 });
+	});
+
+	test("the content type and size describe what arrived", async () => {
+		const res = new Response("é", { headers: { "content-type": "Text/HTML ; charset=utf-8" } });
+		expect(resMeta(res).contentType).toBe("text/html");
+		expect((await readJson("fake", new Response('"é"'))).bytes).toBe(4);
+	});
+
+	test("shortening a title never cuts an emoji in half", () => {
+		expect(clampChars("🎉🎉🎉🎉", 3)).toBe("🎉🎉…");
+	});
+
+	test("a tab-separated file reads as text and one with a zero byte does not", () => {
+		const table = "a\tb\tc\n\t\t\t\t\t\t\n";
+		expect(looksBinary(new TextEncoder().encode(table), table)).toBe(false);
+		const mixed = `${"readable words ".repeat(20)}\0`;
+		expect(looksBinary(new TextEncoder().encode(mixed), mixed)).toBe(true);
 	});
 });

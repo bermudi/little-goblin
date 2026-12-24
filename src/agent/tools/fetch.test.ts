@@ -668,7 +668,10 @@ describe("fetch tool — thin results fall through", () => {
 		});
 		try {
 			const tool = fetchTool(depsWith([{ kind: "local" }, { kind: "parallel", auth: "parallel" }]));
-			await expect(exec(tool, { url: `${page}/app` }, controller.signal)).rejects.toThrow("fetch aborted");
+			await expect(exec(tool, { url: `${page}/app` }, controller.signal)).rejects.toMatchObject({
+				name: "AbortError",
+				message: "fetch aborted",
+			});
 			expect(asked).toBe(0);
 		} finally {
 			restore();

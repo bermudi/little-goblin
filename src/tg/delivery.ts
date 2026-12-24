@@ -11,6 +11,7 @@ import { isNotModifiedError, isParseEntitiesError } from "./delivery-errors.ts";
 import { makeFileDelivery } from "./delivery-files.ts";
 import { makeRichDelivery } from "./delivery-rich.ts";
 import { makeVoiceDelivery } from "./delivery-voice.ts";
+import { rollMarkerInFlight } from "./notify.ts";
 import { escapeHtml, renderTelegramHtml, renderWindow } from './tg-html.ts';
 import type { WindowText } from './tg-html.ts';
 import { CHUNK_LIMIT, forcedNotice, isPrivateDmAddress, RICH_LIMIT, TG_MESSAGE_LIMIT, TYPING_INTERVAL_MS, fenceReopen, fenceStateAfter, windowEnd } from './delivery-text.ts';
@@ -143,7 +144,7 @@ export function makeDeliverySink(
 	const toolStatus: string[] = [];
 	const chunks: Chunk[] = [];
 	let lastEdit = 0;
-	let chain: Promise<void> = Promise.resolve();
+	let chain: Promise<void> = rollMarkerInFlight(api, conv.chatId) ?? Promise.resolve();
 	let replyTo = replyToMessageId;
 	let authoritative = () => true;
 	let cancelled = false;

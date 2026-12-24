@@ -25,7 +25,7 @@ import { TelegramTimeoutError, withTimeout } from "./deadline.ts";
 import type { BotDeps } from "./deps.ts";
 import { claimRefusalOnce, ensurePersonaClass, guestRefusalText } from './guest.ts';
 import type { GuestStore } from './guest.ts';
-import { sendRollMarker } from "./notify.ts";
+import { afterRollMarker, sendRollMarker } from "./notify.ts";
 import { handleSkillCommand, skillCommandDeps } from "./skill-command.ts";
 import { handleLearnCommand } from "./learn-command.ts";
 import { handleCuratorCommand } from "./curator-command.ts";
@@ -194,12 +194,14 @@ export function rollDepsOf(deps: BotDeps): RollDeps {
 
 function replyNavigation(env: IntakeEnv, msg: Message, text: string): void {
 	const addr = conversationAddress(msg);
-	void withTimeout(
-		env.api.sendMessage(msg.chat.id, text, {
-			disable_notification: true,
-			...(addr.kind === "topic" ? { message_thread_id: addr.threadId } : {}),
-		}),
-		"sendMessage (navigation reply)",
+	void afterRollMarker(env.api, msg.chat.id, () =>
+		withTimeout(
+			env.api.sendMessage(msg.chat.id, text, {
+				disable_notification: true,
+				...(addr.kind === "topic" ? { message_thread_id: addr.threadId } : {}),
+			}),
+			"sendMessage (navigation reply)",
+		),
 	)
 		.then((sent) => {
 			const messageId = z

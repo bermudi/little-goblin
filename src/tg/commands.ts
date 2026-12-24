@@ -18,6 +18,7 @@ import { ForgetListings, renderNumberedListing } from './forget-listings.ts';
 import type { ForgetItem } from './forget-listings.ts';
 import { matchGroup } from "../match-group.ts";
 import { headCut } from "./bell.ts";
+import { afterRollMarker } from "./notify.ts";
 
 export interface CommandMemoryDeps {
 	client: HindsightClient;
@@ -72,9 +73,8 @@ function clockHM(iso: string): string {
 }
 
 function send(deps: CommandDeps, conv: Conversation, text: string) {
-	return withTimeout(
-		deps.api.sendMessage(conv.chatId, text, target(conv)),
-		"sendMessage (command reply)",
+	return afterRollMarker(deps.api, conv.chatId, () =>
+		withTimeout(deps.api.sendMessage(conv.chatId, text, target(conv)), "sendMessage (command reply)"),
 	);
 }
 

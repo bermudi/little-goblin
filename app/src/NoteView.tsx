@@ -337,6 +337,13 @@ export function NoteView({
 		return standing !== null && theirs.stateRev < standing.stateRev;
 	};
 
+	const takeUneditedTitle = (theirs: AppNote): void => {
+		const draft = titleDraftRef.current;
+		if (draft !== noteRef.current?.title && draft !== conflictRef.current?.title) return;
+		titleDraftRef.current = theirs.title;
+		setTitleDraft(theirs.title);
+	};
+
 	// Raise the conflict bar: the editor's own conflict() keeps its
 	// autosave blocked and echoes through onConflict — which mirrors
 	// conflict state/ref without re-entering the handle.
@@ -388,6 +395,7 @@ export function NoteView({
 				data.archivedAt !== cur.archivedAt ||
 				(titleDirty && data.title !== cur.title && draft.trim() !== data.title));
 		if (!own && diverged && (bodyDirty || titleDirty)) {
+			takeUneditedTitle(data);
 			noteRef.current = data;
 			setNote(data);
 			raiseConflict(data);
@@ -820,6 +828,7 @@ export function NoteView({
 							// Same fence as raiseConflict — a late 409 must
 							// not roll a newer bar (or accepted state) back.
 							if (staleConflict(theirs)) return;
+							takeUneditedTitle(theirs);
 							conflictRef.current = theirs;
 							setConflict(theirs);
 						}}

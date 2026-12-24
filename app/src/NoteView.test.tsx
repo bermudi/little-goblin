@@ -239,6 +239,60 @@ describe("main branch regressions", () => {
 		expect(rawNoteDraft(note.id)).toBeNull();
 	});
 
+	const remoteRename = () => {
+		stored = { ...stored, title: "Groceries", body: "bread", rev: 2, stateRev: 2 };
+	};
+
+	const keepMine = async () => {
+		const button = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+			(b) => b.textContent === "Keep mine",
+		)!;
+		await click(button);
+	};
+
+	const titleField = () => container.querySelector<HTMLInputElement>(".note-title")!;
+
+	test("Keep mine keeps a rename made elsewhere when only the body was edited", async () => {
+		await mount(async () => {});
+		await editBody("milk and eggs");
+		remoteRename();
+		await act(async () => {
+			win.dispatchEvent(new win.Event("focus"));
+		});
+		await settle();
+		expect(titleField().value).toBe("Groceries");
+		await keepMine();
+		expect(stored.title).toBe("Groceries");
+		expect(stored.body.trim()).toBe("milk and eggs");
+	});
+
+	test("Keep mine keeps a rename made elsewhere after a save was refused", async () => {
+		await mount(async () => {});
+		const pageFetch = globalThis.fetch;
+		let refused = false;
+		globalThis.fetch = Object.assign(
+			(input: RequestInfo | URL, init?: RequestInit) => {
+				if (!refused && init?.method === "PATCH") {
+					refused = true;
+					remoteRename();
+					return Promise.resolve(jsonResponse({ error: "conflict", note: stored }, 409));
+				}
+				return pageFetch(input, init);
+			},
+			{ preconnect: realFetch.preconnect },
+		);
+		await editBody("milk and eggs");
+		await act(async () => {
+			win.document.dispatchEvent(new win.Event("pagehide"));
+			win.dispatchEvent(new win.Event("pagehide"));
+		});
+		await settle();
+		expect(titleField().value).toBe("Groceries");
+		await keepMine();
+		expect(stored.title).toBe("Groceries");
+		expect(stored.body.trim()).toBe("milk and eggs");
+	});
+
 	test("an edit and immediate retype of discarded text re-arms durable capture and save", async () => {
 		const discard = createRef<(() => void) | null>();
 		await mount(async () => {}, discard);

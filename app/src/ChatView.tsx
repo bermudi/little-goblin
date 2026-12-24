@@ -1192,6 +1192,8 @@ function Chat({
     });
     if (response.status !== 202) {
       const detail: unknown = await response.json().catch(() => null);
+      if (response.status === 404)
+        throw new Error("This chat was deleted, so nothing was sent. Copy your text to another chat.");
       throw new Error(
         isObject(detail) && typeof detail.error === "string"
           ? detail.error

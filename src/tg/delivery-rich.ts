@@ -43,6 +43,7 @@ export function makeRichDelivery(
 	refreshRichDrafts: () => void;
 	/** False when reasoning is ignored, so the sink must not flush. */
 	onReasoningDelta(delta: string): boolean;
+	retractReasoning(length: number): void;
 	finalize(done: TurnDone): Promise<boolean>;
 	stampSuperseded(): Promise<boolean>;
 } {
@@ -71,6 +72,10 @@ export function makeRichDelivery(
 		if (!ctx.richMode() || !reasoningOn) return false;
 		reasoningText += delta;
 		return true;
+	}
+
+	function retractReasoning(length: number): void {
+		reasoningText = reasoningText.slice(0, Math.max(0, reasoningText.length - length));
 	}
 
 	function refreshRichDrafts(): void {
@@ -264,5 +269,5 @@ export function makeRichDelivery(
 		return true;
 	}
 
-	return { pushDrafts, refreshRichDrafts, onReasoningDelta, finalize, stampSuperseded };
+	return { pushDrafts, refreshRichDrafts, onReasoningDelta, retractReasoning, finalize, stampSuperseded };
 }

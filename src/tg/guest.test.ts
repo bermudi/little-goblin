@@ -368,6 +368,17 @@ describe("GuestSink", () => {
 		expect(api.edits.length).toBeGreaterThanOrEqual(1);
 		expect(api.edits[api.edits.length - 1]).toBe("hello world");
 	});
+	test("text a retry replaced is edited out of the reply", async () => {
+		const api = fakeApi();
+		const sink = new GuestSink(api as never, "im-1", 3500, 1);
+		sink.onTextDelta("BROKEN half");
+		await new Promise((r) => setTimeout(r, 10));
+		sink.onRetract?.({ text: "BROKEN half".length, reasoning: 0 });
+		sink.onTextDelta("whole answer");
+		await sink.onDone({ kind: "completed" });
+		expect(api.edits[0]).toBe("BROKEN half");
+		expect(api.edits.at(-1)).toBe("whole answer");
+	});
 	test("output past the cap truncates with a pointer", async () => {
 		const api = fakeApi();
 		const sink = new GuestSink(api as never, "im-1", 10, 1);

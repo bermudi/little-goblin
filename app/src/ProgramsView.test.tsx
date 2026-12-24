@@ -781,3 +781,38 @@ test("saving an edit sends only what you changed, over the program as it is now"
 	await act(async () => button("Save changes").click());
 	expect(patches).toEqual([{ id: 1, body: { name: "Renamed" } }]);
 });
+
+test("a second save after a change that waits for approval asks for it again", async () => {
+	const patches: Array<Record<string, unknown>> = [];
+	const items = [program({ id: 1, name: "Sweep", charter: "first instructions", target: "app/chat-01" })];
+	globalThis.fetch = Object.assign(
+		async (input: string | URL | Request, init?: RequestInit) => {
+			const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
+			if (url.pathname === "/api/app/programs") return Response.json({ programs: items, serverTimeZone: "UTC" });
+			if (url.pathname === "/api/app/approvals")
+				return Response.json({ programs: [], bots: [], mail: [], actions: [], serverTimeZone: "UTC" });
+			if (init?.method === "PATCH") {
+				patches.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+				return Response.json({ status: "proposal", message: "proposal #4 is pending approval", proposalId: 4 });
+			}
+			throw new Error(`unexpected request: ${url.pathname}`);
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<ProgramsView token={null} now={NOW} />)));
+	await act(async () => (container.querySelector(".dtable .dt-row") as HTMLElement).click());
+	const button = (label: string) =>
+		[...container.querySelectorAll("button")].find((b) => b.textContent === label) as HTMLElement;
+	await act(async () => button("Edit").click());
+	const area = container.querySelector(".program-editor textarea") as HTMLTextAreaElement;
+	await act(async () => {
+		area.focus();
+		Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")!.set!.call(area, "new instructions");
+		area.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+		area.dispatchEvent(new win.KeyboardEvent("keyup", { bubbles: true, key: "s" }) as unknown as Event);
+	});
+	await act(async () => button("Save changes").click());
+	await act(async () => button("Save changes").click());
+	expect(patches).toEqual([{ charter: "new instructions" }, { charter: "new instructions" }]);
+});

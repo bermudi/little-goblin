@@ -127,7 +127,9 @@ See [`unlanded-progress.test.ts`](../src/turn/unlanded-progress.test.ts) and
 A turn that ends normally with no text, no card, no file and no tool result
 the operator can see adds one line to the chat: the model returned nothing
 (operator, 2026-12-23, #1235). The line is for the operator. The model view
-skips it, so the next request is byte-identical without it. A fresh program
+skips it, so the next request is byte-identical without it. A mail draft or a
+program request counts as seen: Telegram posts its card without a history
+entry, and "send again" would draft it twice. A fresh program
 run started by its program, a child agent and a guest chat stay silent. The
 rule is in [`empty-answer.ts`](../src/turn/empty-answer.ts).
 

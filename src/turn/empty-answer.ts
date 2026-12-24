@@ -11,6 +11,16 @@ const noticeSchema = z.object({ goblinNotice: z.literal("empty-answer") });
 const programSchema = z.object({ goblinOrigin: z.literal("program") });
 const failedSchema = z.object({ error: z.unknown().refine((error) => error !== undefined) });
 const openSchema = z.object({ action: z.literal("open") });
+const reachedOperatorSchemas = new Map<string, z.ZodType>([
+	["mail", z.object({ queued: z.number() })],
+	[
+		"program",
+		z.union([
+			z.object({ proposal: z.object({ state: z.literal("pending") }) }),
+			z.object({ url_sent: z.literal(true) }),
+		]),
+	],
+]);
 
 const CARD_PARTS = new Set<string>(["file", "data-attachment", "data-approval", HANDOVER_PART]);
 const SPEAKING_TOOLS = new Set(["generate_image", "post", "request_secret", "send_file", "speak", "ui"]);
@@ -25,6 +35,7 @@ function toolAnswers(part: MessagePart): boolean {
 	const name = part.type === "dynamic-tool" ? part.toolName : part.type.slice("tool-".length);
 	if (SPEAKING_TOOLS.has(name)) return true;
 	if (name === "ask") return openSchema.safeParse(part.input).success;
+	if (reachedOperatorSchemas.get(name)?.safeParse(part.output).success === true) return true;
 	return artifactOf(part.output) !== null || presentationsOf(part.output).length > 0;
 }
 

@@ -85,7 +85,8 @@ export function startMailboxWatcher(
 		if (stale.length === 0) return;
 		const ids = stale.map(({ id }) => `#${id}`).join(", ");
 		const addresses = [...new Set(stale.map(({ address }) => address))].join(", ");
-		deps.notice(`Goblin is cancelling mailbox watches ${ids} for ${addresses} because the configured inbox changed to ${source.address}. Set them again if needed.`);
+		const one = stale.length === 1;
+		deps.notice(`Goblin is cancelling mailbox ${one ? "watch" : "watches"} ${ids} for ${addresses} because the configured inbox changed to ${source.address}. Set ${one ? "it" : "them"} again if needed.`);
 		for (const { id, conversationId } of stale) deps.watches.cancel(id, conversationId);
 	}
 

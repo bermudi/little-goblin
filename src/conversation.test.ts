@@ -2922,6 +2922,16 @@ describe("settings and rows the store keeps", () => {
 		store.close();
 	});
 
+	test("a chat with a model but no thinking level keeps the level it first got", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = store.resolve(appAddress("half-set"), "/w");
+		store.setMeta(conv.id, { model: "zai/picked" });
+		const first = store.initializeAppSettings(conv.id, { model: "zai/m", thinking: "high" });
+		expect(first).toEqual({ model: "zai/picked", thinking: "high" });
+		expect(store.initializeAppSettings(conv.id, { model: "zai/m", thinking: "low" })).toEqual(first);
+		store.close();
+	});
+
 	test("a subagent chat starts with its parent, its type, its settings and no memory", () => {
 		const store = openStore(tmpDb("goblin-test-"));
 		const parent = store.resolve(appAddress("parent"), "/w");

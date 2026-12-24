@@ -1817,6 +1817,29 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		expect(active()).toBe(box());
 	});
 
+	test("a star that failed stops saying so once the next one works", async () => {
+		const base = globalThis.fetch;
+		let failing = true;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			if (String(input) !== "/api/app/favorites") return base(input, init);
+			if (failing) return jsonResponse({ error: "disk full" }, 500);
+			return jsonResponse({ favorites: ["prov/chat-only", "prov/model"] });
+		}) as typeof fetch;
+		await mount();
+		await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Model for this chat"]')!.click());
+		await act(async () => [...container.querySelectorAll<HTMLButtonElement>('.model-pop [role="menuitem"]')].at(-1)!.click());
+		const star = async () => act(async () => {
+			document.querySelector<HTMLButtonElement>('[aria-label="favorite prov/model"]')!.click();
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		});
+		await star();
+		expect(alerts().join()).toContain("disk full");
+		failing = false;
+		await star();
+		expect(document.querySelector('[aria-label="unfavorite prov/model"]')).not.toBeNull();
+		expect(alerts()).toEqual([]);
+	});
+
 	test("an unreadable stored draft says why, starts empty, and waits for typing", async () => {
 		const KEY = "goblin.composer-draft.v1:test";
 		const raw = "{not json";

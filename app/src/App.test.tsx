@@ -2480,6 +2480,51 @@ describe("browser back/forward and the unsaved settings editor", () => {
 		expect(container.querySelector(".share-error")).toBeNull();
 	});
 
+	test("a shared item goes into the picked chat once: no other chat gets it, and coming back adds nothing", async () => {
+		installDrawerGlobals();
+		const chat = (id: string, title: string) => ({
+			id,
+			title,
+			preview: title,
+			createdAt: "2026-10-10T00:00:00Z",
+			updatedAt: "2026-10-10T00:00:00Z",
+			archivedAt: null,
+			pinnedAt: null,
+			projectId: null,
+			parentId: null,
+			newReply: null,
+			busy: false,
+		});
+		conversations = [chat("app/side", "Groceries")];
+		rollingChain = [chat("app/roll", "Little Goblin")];
+		Reflect.set(win, "Capacitor", {
+			Plugins: {
+				GoblinShare: {
+					async addListener() {
+						return { async remove() {} };
+					},
+					async take() {
+						return { share: { text: "shared text", subject: null, files: [] } };
+					},
+				},
+			},
+		});
+		await mount();
+		await waitFor(() => container.querySelector(".send-to-sheet") !== null, "share sheet");
+		await click([...container.querySelectorAll(".send-to-actions button")].find((button) =>
+			button.textContent === "Little Goblin",
+		));
+		await waitFor(() => composerText() === "shared text", "shared composer draft");
+		await click(container.querySelector('a[href="/app/c/side"]'));
+		await waitFor(() => win.location.pathname === "/app/c/side", "side chat");
+		await settle();
+		expect(composerText()).toBe("");
+		await click(container.querySelector('a[href="/app/rolling"]'));
+		await waitFor(() => win.location.pathname === "/app/rolling", "rolling chat");
+		await settle();
+		expect(composerText()).toBe("shared text");
+	});
+
 	test("the share sheet lists side chats, not bot chats", async () => {
 		installDrawerGlobals();
 		const chat = (id: string, title: string) => ({

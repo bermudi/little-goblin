@@ -83,6 +83,34 @@ describe("SendToSheet", () => {
 		));
 	};
 
+	test("an archived chat is not offered", async () => {
+		const [older, newer] = conversations;
+		await mount([], [], undefined, [older!, { ...newer!, archivedAt: "2026-03-01T00:00:00Z" }]);
+		expect([...container.querySelectorAll(".send-to-recent button")].map((button) => button.textContent))
+			.toEqual(["Older chat"]);
+	});
+
+	test("shared photo previews are freed when the sheet goes away", async () => {
+		const realCreate = URL.createObjectURL;
+		const realRevoke = URL.revokeObjectURL;
+		const freed: string[] = [];
+		URL.createObjectURL = () => "blob:preview";
+		URL.revokeObjectURL = (url: string) => {
+			freed.push(url);
+		};
+		try {
+			await mount([], [], { text: null, subject: null, files: [new File(["a"], "a.png", { type: "image/png" })] });
+			expect(container.querySelector(".send-to-photos img")?.getAttribute("src")).toBe("blob:preview");
+			expect(freed).toEqual([]);
+			await act(async () => root?.unmount());
+			root = null;
+			expect(freed).toEqual(["blob:preview"]);
+		} finally {
+			URL.createObjectURL = realCreate;
+			URL.revokeObjectURL = realRevoke;
+		}
+	});
+
 	test("shows the shared item, rolling and new chat, switch, then newest side chats", async () => {
 		await mount([], []);
 		expect(container.querySelector(".send-to-preview")?.textContent).toContain("shared note");

@@ -2277,6 +2277,17 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		expect(taken).toEqual([1]);
 	});
 
+	test("a cancelled message is not restored over a shared item added since", async () => {
+		root = createRoot(container);
+		await act(async () => root?.render(<ComposerHarness onSend={() => {}} />));
+		const shared = { text: "shared words", subject: null, files: [], n: 1 };
+		await act(async () => root?.render(<ComposerHarness shared={shared} onSend={() => {}} />));
+		await act(async () => root?.render(
+			<ComposerHarness shared={shared} onSend={() => {}} draftRestore={{ messages: [[{ type: "text", text: "cancelled words" }]] }} />,
+		));
+		expect(textareaValue()).toBe("shared words");
+	});
+
 	test("a cancelled message is not restored over words typed since", async () => {
 		root = createRoot(container);
 		await act(async () => root?.render(<ComposerHarness onSend={() => {}} />));

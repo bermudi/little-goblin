@@ -168,6 +168,37 @@ describe("Goblin share adapter", () => {
 		return seen;
 	}
 
+	test("an older share that fails to read does not take away the newer one", async () => {
+		const released = Promise.withResolvers<void>();
+		let announce = () => {};
+		let takes = 0;
+		install({
+			addListener(_event, listener) {
+				announce = listener;
+				return { async remove() {} };
+			},
+			async take() {
+				takes++;
+				return takes === 1
+					? { share: { files: [{ name: "old.jpg", mediaType: "image/jpeg", id: "old", size: 1 }] } }
+					: { share: { text: "newer", files: [] } };
+			},
+			async readChunk() {
+				await released.promise;
+				throw new Error("the old file is gone");
+			},
+		});
+		const seen = await mountProbe();
+		await act(async () => {
+			announce();
+			for (let i = 0; i < 20; i++) await Promise.resolve();
+			released.resolve();
+			for (let i = 0; i < 20; i++) await Promise.resolve();
+		});
+		expect(seen.share?.text).toBe("newer");
+		expect(seen.unreadable).toBe(false);
+	});
+
 	test("missing native plugin leaves the hook empty", async () => {
 		const observed: { current: PendingShare | null } = { current: null };
 		function Probe() {

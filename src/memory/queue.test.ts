@@ -783,3 +783,143 @@ test("an accepted exchange withdrawn later that fails remotely is not left for r
 	expect(store.memoryQueue.retryBlocked(bank.client.target)).toBe(0);
 	expect(bank.sent).toHaveLength(1);
 });
+
+const unreachable = "http://127.0.0.1:1";
+
+function queueOn(baseUrl = unreachable, bankId = "g") {
+	const client = new HindsightClient({ baseUrl, bankId });
+	const store = storeAt(database());
+	const queue = store.memoryQueue;
+	const block = (id: string, error: string, target = client.target): string => {
+		const operation = queue.enqueue(target, { ...doc, id });
+		const item = queue.get(operation);
+		if (!item) throw new Error("expected queued memory");
+		queue.update(item, "blocked", 0, error);
+		return operation;
+	};
+	return { client, store, queue, block };
+}
+
+test("queuing the same exchange again is the same operation", () => {
+	const { client, queue } = queueOn();
+	const first = queue.enqueue(client.target, doc);
+	expect(queue.enqueue(client.target, doc)).toBe(first);
+	expect(queue.counts(client.target).pending).toBe(1);
+});
+
+test("a row whose payload names another document is never sent", () => {
+	const { client, store, queue } = queueOn();
+	queue.enqueue(client.target, doc);
+	store.db.run("UPDATE memory_outbox SET document_id = 'exchange-other'");
+	expect(queue.next(client.target, Date.now())).toBeNull();
+	expect(queue.counts(client.target).blocked).toBe(1);
+});
+
+test("a row parked for deletion mid-send stays parked", async () => {
+	const gate = Promise.withResolvers<void>();
+	const wired = Promise.withResolvers<void>();
+	const client = service(async () => {
+		wired.resolve();
+		await gate.promise;
+		return new Response("unavailable", { status: 503 });
+	});
+	const store = storeAt(database());
+	const id = enqueue(store, client);
+	const failure = new MemoryQueueWorker(store.memoryQueue, client).tick().catch(String);
+	await wired.promise;
+	store.memoryQueue.markDocumentDeleting(doc.id);
+	gate.resolve();
+	expect(await failure).toContain("changed during processing");
+	expect(store.memoryQueue.get(id)?.state).toBe("deleting");
+});
+
+test("retry, review and progress stay on the current bank and on blocked rows", () => {
+	const { client, queue, block } = queueOn();
+	const other = new HindsightClient({ baseUrl: unreachable, bankId: "previous" });
+	for (let i = 0; i < 11; i++) block(`exchange-${i}`, `${"x".repeat(120)} request ${i}`);
+	block("exchange-old", `${"x".repeat(120)} old bank`, other.target);
+	queue.enqueue(client.target, { ...doc, id: "exchange-waiting" });
+	expect(queue.blockedDetail(client.target)).toHaveLength(10);
+	const summary = queue.blockedSummary(client.target);
+	expect(summary.total).toBe(11);
+	expect(summary.byCause.map((cause) => cause.count)).toEqual([11]);
+	expect(queue.retryBlocked(client.target, { error: summary.byCause[0]?.error ?? null })).toBe(11);
+	expect(queue.counts(other.target).blocked).toBe(1);
+});
+
+test("retry progress reports only the newest retry, and nothing once it was dismissed", () => {
+	const { client, store, queue, block } = queueOn();
+	block("exchange-first", "bad key");
+	queue.retryBlocked(client.target);
+	store.db.run("UPDATE memory_outbox SET retried_at = retried_at - 1000");
+	const second = block("exchange-second", "bad key");
+	queue.retryBlocked(client.target, { error: "bad key" });
+	expect(queue.retryProgress(client.target)).toMatchObject({ done: 0, queued: 1, failed: 0 });
+	expect(queue.get(second)).toBeNull();
+	store.db.run(
+		"UPDATE memory_outbox SET state = 'dismissed' WHERE document_id = 'exchange-second'",
+	);
+	expect(queue.retryProgress(client.target)).toBeNull();
+});
+
+test("the wait between attempts stops growing at five minutes", async () => {
+	const client = service(() => new Response("unavailable", { status: 503 }));
+	const store = storeAt(database());
+	const id = enqueue(store, client);
+	store.db.run("UPDATE memory_outbox SET attempts = 40");
+	let now = 1_000_000;
+	await new MemoryQueueWorker(store.memoryQueue, client, () => now).tick();
+	expect(store.memoryQueue.get(id)?.next_attempt).toBe(now + 300_000);
+});
+
+test("an operation the service cancelled is blocked, not polled forever", async () => {
+	const client = service(async (request) => {
+		if (request.method !== "POST") {
+			const operation = new URL(request.url).pathname.split("/").pop() ?? "";
+			return Response.json({ operation_id: operation, status: "cancelled" });
+		}
+		const body = (await request.json()) as { operation_id: string };
+		return Response.json({
+			success: true,
+			bank_id: "g",
+			items_count: 1,
+			async: true,
+			operation_id: body.operation_id,
+		});
+	});
+	const store = storeAt(database());
+	const id = enqueue(store, client);
+	let now = 1_000_000;
+	const worker = new MemoryQueueWorker(store.memoryQueue, client, () => now);
+	await worker.tick();
+	now += 600_000;
+	await worker.tick();
+	expect(store.memoryQueue.get(id)?.state).toBe("blocked");
+});
+
+test("a withdrawn send that fails still counts for the outage, and a stop drops it", async () => {
+	for (const stop of [false, true]) {
+		const gate = Promise.withResolvers<void>();
+		const wired = Promise.withResolvers<void>();
+		const client = service(async () => {
+			wired.resolve();
+			await gate.promise;
+			return new Response("unavailable", { status: 503 });
+		});
+		const store = storeAt(database());
+		const id = enqueue(store, client);
+		const seen: unknown[] = [];
+		const abort = new AbortController();
+		const tick = new MemoryQueueWorker(store.memoryQueue, client, Date.now, (outcome) =>
+			seen.push(outcome),
+		).tick(abort.signal);
+		await wired.promise;
+		store.memoryQueue.cancelConversation("dm:1");
+		if (stop) abort.abort();
+		else gate.resolve();
+		await tick;
+		gate.resolve();
+		expect(store.memoryQueue.get(id)).toBeNull();
+		expect(seen).toEqual(stop ? [] : [{ ok: false, transport: true, conversationId: "dm:1" }]);
+	}
+});

@@ -365,7 +365,7 @@ export function NoteView({
 	// keeps its text behind the conflict bar, and a dirty draft that
 	// trim-matches the acked title syncs — leftover whitespace isn't
 	// an unsaved edit.
-	const adoptRemote = (data: AppNote, own = false): void => {
+	const adoptRemote = (data: AppNote, own = false, keepTitle = false): void => {
 		const cur = noteRef.current;
 		if (cur !== null && data.id === cur.id) {
 			if (data.stateRev < cur.stateRev) return;
@@ -395,7 +395,7 @@ export function NoteView({
 				data.archivedAt !== cur.archivedAt ||
 				(titleDirty && data.title !== cur.title && draft.trim() !== data.title));
 		if (!own && diverged && (bodyDirty || titleDirty)) {
-			takeUneditedTitle(data);
+			if (!keepTitle) takeUneditedTitle(data);
 			noteRef.current = data;
 			setNote(data);
 			raiseConflict(data);
@@ -787,7 +787,7 @@ export function NoteView({
 							// focus refresh — a delayed or already-adopted ack is
 							// ignored, edits that landed mid-flight get the bar.
 							onRestored={(n) => {
-								adoptRemote(n);
+								adoptRemote(n, false, true);
 								onChanged?.();
 							}}
 							// The restore 409 carries the live note — the same

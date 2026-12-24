@@ -146,8 +146,9 @@ apply next turn without interrupting the current answer.
   redirects to `/app/` with a *relative* Location — the #105 rule: never
   bounce off a Host the backend guessed.
 - **Commands** are few on purpose; `/model` and `/think` are retired — the
-  mini app owns model/thinking. No conversation-lifecycle commands — group
-  topics and the DM's gap rule own that. `/start` gets a canned greeting,
+  mini app owns model/thinking. Group topics have no conversation-lifecycle
+  commands; the DM's gap rule rolls it, and `/new` and `/back` steer that
+  by hand ([Rolling DM](#rolling-dm-ruling-2026-10-03)). `/start` gets a canned greeting,
   consumed before intake, never a model turn, hidden from the menu.
 - **Large files**: self-hosted `telegram-bot-api` on the prod box —
   designed, **not deployed**; nothing runs it and goblin polls the cloud Bot

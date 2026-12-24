@@ -37,14 +37,15 @@ survive, and a config with unknown keys (or malformed JSON5) is refused
 rather than overwritten. The mini app sends the version it loaded
 (`If-Match`); a stale page's save is refused, never merged over newer bytes.
 
-Telegram attaches *after* the app channel and core services stand: one
-bounded init attempt (token resolve, `getMe`, seam attach, inbox replay,
-polling). If it fails — bad token, unreachable Bot API — the service
-stays up with the Telegram channel **degraded**: `/app` and `/api/app/*`
-keep serving, every Telegram seam answers unavailable, and the mini-app
-door refuses. A `getUpdates` dying mid-run detaches the same way. There
-is no retry loop: repair the credential or config, then do an approved
-restart to reattach.
+Telegram attaches *after* the app channel and core services stand (token
+resolve, `getMe`, seam attach, inbox replay, polling). If an attempt fails
+— bad token, unreachable Bot API — the service stays up with the Telegram
+channel **degraded**: `/app` and `/api/app/*` keep serving, every Telegram
+seam answers unavailable, and the mini-app door refuses. The attach retries
+with backoff (up to every 5 minutes) until it lands, so a locked wallet
+that opens later needs no restart. A `getUpdates` dying mid-run is
+different: the channel detaches and does not retry. Repair the credential
+or config, then do an approved restart to reattach.
 
 Before deploying a revision with stricter validation, run Doctor from that
 revision against the existing home: unknown fields must be corrected

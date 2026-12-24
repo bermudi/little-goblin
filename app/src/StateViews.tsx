@@ -25,6 +25,7 @@ import {
 } from "./api.ts";
 import { DiffView } from "./DiffView.tsx";
 import { downloadInApp } from "./download.ts";
+import { openPhoto } from "./photoViewer.tsx";
 import { bytes, describe, KV, LoadFailed, ts, useLoad, useReturnTo } from "./opsShared.tsx";
 
 function OpsError({ err, onRetry }: { err: string; onRetry: () => void }) {
@@ -142,7 +143,14 @@ function AttachmentDetail({ file, token }: { file: OperatorAttachmentItem; token
 				</>
 			)}
 			{url !== null && kind === "image" && (
-				<img className="attach-preview" src={url} alt={shownName(file.name)} />
+				<button
+					type="button"
+					className="attach-photo"
+					aria-label={`View ${shownName(file.name)}`}
+					onClick={(event) => openPhoto({ name: shownName(file.name), src: url }, event.currentTarget)}
+				>
+					<img className="attach-preview" src={url} alt={shownName(file.name)} />
+				</button>
 			)}
 			{url !== null && kind === "audio" && <audio className="attach-preview" src={url} controls />}
 			{url !== null && kind === "video" && <video className="attach-preview" src={url} controls />}

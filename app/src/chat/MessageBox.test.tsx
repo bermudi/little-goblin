@@ -684,7 +684,7 @@ describe("MessageBox", () => {
 		expect(last).toEqual({ items: [{ type: "text", text: "see " }], shelf: [] });
 	});
 
-	test("Open renders as a prefetched anchor for a ready image chip", async () => {
+	test("Open is a button for a ready image chip, not a new tab", async () => {
 		const draft: Draft = {
 			items: [{ type: "text", text: "see " }, { type: "chip", chip: { ...imageChip } }],
 			shelf: [{ ...imageChip }],
@@ -699,12 +699,9 @@ describe("MessageBox", () => {
 			key("Enter");
 		});
 		await act(async () => {});
-		const link = container.querySelector('[role="dialog"] a');
-		expect(link).not.toBeNull();
-		expect(link?.getAttribute("href")).toMatch(/^blob:/);
-		expect(link?.getAttribute("target")).toBe("_blank");
-		expect(link?.getAttribute("rel")).toBe("noreferrer");
-		expect(link?.textContent).toBe("Open");
+		const open = [...container.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent === "Open");
+		expect(open).toBeDefined();
+		expect(container.querySelector('[role="dialog"] a')).toBeNull();
 	});
 
 	test("a restored chip whose upload is gone is removed on mount and reported", async () => {

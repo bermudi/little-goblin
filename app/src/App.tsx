@@ -28,6 +28,7 @@ import { syncWebPush } from "./webPush.ts";
 import { ActivityView } from "./ActivityView.tsx";
 import { startAndroidBack } from "./androidBack.ts";
 import { NoticeRegion } from "./notice.tsx";
+import { PhotoViewer, photoTookPop } from "./photoViewer.tsx";
 import { AttentionView } from "./AttentionView.tsx";
 import { BotConversionDialog } from "./BotConversionDialog.tsx";
 import { BotPage, LittleGoblinSettings } from "./BotPage.tsx";
@@ -110,6 +111,7 @@ export function App() {
 			{telegramDoor() ? <TelegramDoor /> : <AppShell />}
 			<HookUrlReveals />
 			<NoticeRegion />
+			<PhotoViewer />
 		</>
 	);
 }
@@ -755,6 +757,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 			}
 		};
 		const onPop = () => {
+			if (photoTookPop()) return;
 			const next = routeFromPath(window.location.pathname);
 			const nextPosition = historyPosition(window.history.state);
 			// Only a pop that actually leaves the dirty page asks — the

@@ -29,6 +29,7 @@ import type { AttachmentRef } from "../../../src/agent/attachments.ts";
 import { hasInlineParts, inlineChipLabel, isInlinePart } from "../../../src/inline-parts.ts";
 import { fetchAttachment, fetchAttachmentUrl } from "./attachmentUrl.ts";
 import { downloadInApp } from "../download.ts";
+import { openPhoto } from "../photoViewer.tsx";
 import { isObject } from "../../../src/narrow.ts";
 import { isElement } from "../domTarget.ts";
 import { ChipDetails } from "./MessageBox.tsx";
@@ -276,6 +277,11 @@ function AttachmentRefChip({
         href={inlineUrl}
         target="_blank"
         rel="noreferrer"
+        onClick={(event) => {
+          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          openPhoto({ name: ref.filename, src: inlineUrl }, event.currentTarget);
+        }}
       >
         <img src={inlineUrl} alt={ref.filename} />
         <span className="attachment-name">{ref.filename}</span>
@@ -531,6 +537,10 @@ function SentChip({
               chip={chip}
               token={token}
               onOpenNote={(id) => onOpenNote?.(id)}
+              onViewPhoto={(photo) => {
+                setOpen(false);
+                openPhoto(photo, anchor.current);
+              }}
               onRemove={() => {}}
               readOnly
             />

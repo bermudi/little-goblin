@@ -7,6 +7,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { listSkills, readSkillFile } from "../../src/stateview.ts";
 import { FilesView } from "./StateViews.tsx";
+import { PhotoViewer } from "./photoViewer.tsx";
+import { sdkDomGlobals } from "./sdkDom.ts";
 
 let home: string;
 let win: Window;
@@ -25,6 +27,7 @@ beforeEach(() => {
 		["window", win],
 		["document", win.document],
 		["navigator", win.navigator],
+		...sdkDomGlobals(win),
 		["IS_REACT_ACT_ENVIRONMENT", true],
 	] as const) {
 		globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
@@ -216,7 +219,14 @@ test("opening an image fetches it once and shows the preview", async () => {
 		{ name: "pic.png", bytes: new TextEncoder().encode("PNG") },
 	]);
 	root = createRoot(container);
-	await act(async () => root?.render(<FilesView token={null} />));
+	await act(async () =>
+		root?.render(
+			<>
+				<FilesView token={null} />
+				<PhotoViewer />
+			</>,
+		),
+	);
 	const card = await openRow("pic.png");
 	// Media previews load on open; nothing to click, no second request.
 	expect(cardButton(card, "Fetch file")).toBeUndefined();
@@ -226,6 +236,9 @@ test("opening an image fetches it once and shows the preview", async () => {
 		pending.get("pic.png")!(blobResponse(new TextEncoder().encode("PNG")));
 	});
 	expect(card.querySelector("img")?.getAttribute("src")?.startsWith("blob:")).toBe(true);
+	const view = card.querySelector<HTMLButtonElement>('button[aria-label="View pic.png"]');
+	await act(async () => view?.click());
+	expect(document.querySelector(".photo-viewer img")).not.toBeNull();
 });
 
 test("a failed fetch reports the error and the retry refetches", async () => {

@@ -17,6 +17,7 @@ import type { ReactNode } from 'react';
 import type { Artifact } from "../../src/agent/tools/artifact-schema.ts";
 import { fetchAttachment, fetchConversationFile } from "./api.ts";
 import { downloadInApp } from "./download.ts";
+import { openPhoto } from "./photoViewer.tsx";
 import { Markdown } from "./markdown.tsx";
 import { bytes, takeFocus } from "./opsShared.tsx";
 import { srcdoc } from "./ui/HtmlFrame.tsx";
@@ -302,7 +303,7 @@ function DocModal({
 				>
 					{expanded ? "⤡" : "⤢"}
 				</button>
-				{tab !== null && (
+				{tab !== null && !(window.Capacitor !== undefined && tab.type.startsWith("image/")) && (
 					<button
 						type="button"
 						className="doc-tab"
@@ -445,7 +446,16 @@ function DocBody({
 				/>
 			);
 		case "image":
-			return <img className="doc-media" src={url ?? undefined} alt={name} />;
+			return (
+				<button
+					type="button"
+					className="doc-photo"
+					aria-label={`View ${name}`}
+					onClick={(event) => openPhoto({ name, src: () => Promise.resolve(blob) }, event.currentTarget)}
+				>
+					<img className="doc-media" src={url ?? undefined} alt={name} />
+				</button>
+			);
 		case "audio":
 			return <audio className="doc-media" controls src={url ?? undefined} />;
 		case "video":

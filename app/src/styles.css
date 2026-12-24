@@ -4941,6 +4941,83 @@ button.pathchip:hover svg {
 	}
 }
 
+.photo-viewer {
+	position: fixed;
+	inset: 0;
+	width: 100%;
+	height: 100dvh;
+	max-width: none;
+	max-height: none;
+	margin: 0;
+	padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+	border: 0;
+	overflow: hidden;
+	display: flex;
+	flex-direction: column;
+	background: #000;
+	color: #fff;
+}
+.photo-bar {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	padding: 0.25rem 0.5rem 0.25rem 0.9rem;
+}
+.photo-bar .photo-name {
+	flex: 1;
+	min-width: 0;
+	margin: 0;
+	font-size: 13px;
+	font-weight: 600;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.photo-download,
+.photo-close,
+.photo-retry {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	min-width: 2.75rem;
+	min-height: 2.75rem;
+	padding: 0 0.5rem;
+	color: #fff;
+	font-size: 13px;
+	text-decoration: none;
+}
+.photo-close {
+	font-size: 22px;
+}
+.photo-note {
+	margin: auto;
+	padding: 1.5rem;
+	text-align: center;
+	font-size: 13.5px;
+}
+.photo-zoom {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	justify-content: center;
+	min-height: 0;
+	width: 100%;
+	padding: 0;
+	overflow: hidden;
+	touch-action: none;
+	cursor: zoom-in;
+}
+.photo-zoom[aria-label="Zoom out"] {
+	cursor: zoom-out;
+}
+.photo-zoom img {
+	max-width: 100%;
+	max-height: 100%;
+	pointer-events: none;
+	user-select: none;
+}
+
 /* ---------- confirm sheet (confirm.tsx) ----------
    window.confirm's replacement — a question in the app's own chrome. It
    opens in the top layer, so it stands over every sheet and the undo
@@ -7869,6 +7946,14 @@ button.link:hover {
 	max-width: min(100%, 48rem);
 	margin: 0.25rem 0 0.6rem;
 }
+.attach-photo {
+	align-self: flex-start;
+	max-width: min(100%, 48rem);
+	cursor: zoom-in;
+}
+.file-detail .attach-photo .attach-preview {
+	max-width: 100%;
+}
 .file-meta .kv-k {
 	width: auto;
 }
@@ -8227,6 +8312,21 @@ button.link:hover {
 	max-width: 100%;
 	max-height: 100%;
 	padding: 1rem;
+}
+.doc-photo,
+.attach-photo,
+.photo-zoom {
+	background: none;
+}
+.photo-zoom:where(:active) {
+	filter: none;
+}
+.doc-photo {
+	display: flex;
+	flex: 1;
+	min-height: 0;
+	width: 100%;
+	cursor: zoom-in;
 }
 .doc-note {
 	padding: 1.5rem 1.1rem;

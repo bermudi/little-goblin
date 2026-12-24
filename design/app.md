@@ -124,6 +124,16 @@ takes only a file name from the page, makes it safe, and never writes outside
 Downloads. Two files of one name are both kept. A failed save removes the
 half file. Browsers keep their own downloads.
 
+**Photos open inside the app (ruling 2026-12-24).** A tap on a photo (in
+the chat, on a composer or sent chip, in the document reader, on the Files
+page) opens one viewer on top of the page. Nothing under it unmounts, so
+typed text, a recording and an upload carry on. Close, Escape and Back close
+it and focus returns to what opened it. The viewer holds one history entry
+so a browser's Back closes it instead of leaving the chat. A tap or a pinch
+zooms; its Download button is the same one as everywhere else. A modified
+click on a chat photo still opens a browser tab. The Android app hides the
+reader's new-tab button for images, because a new tab there replaces the app.
+
 **Android Back.** Back closes an open sheet, menu or dialog first. Then it
 goes to the previous page. With no earlier page it goes to the chats screen,
 and only from there does it leave the app. The WebView does not send Back to

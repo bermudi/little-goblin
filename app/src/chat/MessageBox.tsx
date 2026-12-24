@@ -22,6 +22,8 @@ import { useConfirm } from "../confirm.tsx";
 import { bytes } from "../opsShared.tsx";
 import { fetchAttachment, fetchAttachmentUrl } from "./attachmentUrl.ts";
 import { downloadInApp } from "../download.ts";
+import { openPhoto } from "../photoViewer.tsx";
+import type { Photo } from "../photoViewer.tsx";
 import { isButtonElement, isElement, matchesOf } from "../domTarget.ts";
 import { resolveChip, resolveDraft, subscribe, thumbFor, uploadFailure } from "./uploads.ts";
 import { chipKey, normalizeDraft, parseChip, sameDraft } from './draft.ts';
@@ -778,6 +780,10 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 										: undefined
 								}
 								onOpenNote={(id) => onOpenNoteRef.current?.(id)}
+								onViewPhoto={(photo) => {
+									setPop(null);
+									openPhoto(photo, viewRef.current?.dom ?? null);
+								}}
 								{...(onGoToQuoteRef.current === undefined
 									? {}
 									: {
@@ -934,6 +940,7 @@ export function ChipDetails({
 	thumbUrl,
 	onOpenNote,
 	onGoToQuote,
+	onViewPhoto,
 	onRemove,
 	readOnly = false,
 }: {
@@ -942,61 +949,34 @@ export function ChipDetails({
 	thumbUrl?: string | undefined;
 	onOpenNote: (id: string) => void;
 	onGoToQuote?: (id: string) => boolean;
+	onViewPhoto: (photo: Photo) => void;
 	onRemove: () => void;
 	readOnly?: boolean | undefined;
 }) {
 	const [openError, setOpenError] = useState<string | null>(null);
 	const [quoteError, setQuoteError] = useState<string | null>(null);
-	const [href, setHref] = useState<string | null>(thumbUrl ?? null);
-	const navigated = useRef(false);
 	const readyFile = chip.kind === "file" && chip.state === "ready";
 	const messageId = chip.kind === "quote" ? chip.messageId : undefined;
 	const openImage = readyFile && chip.ref.mediaType.startsWith("image/");
 	const downloadFile = readyFile && !chip.ref.mediaType.startsWith("image/");
-	useEffect(() => {
-		navigated.current = false;
-		setHref(null);
-		if (!openImage) return;
-		if (thumbUrl !== undefined) {
-			setHref(thumbUrl);
-			return;
-		}
+	const viewPhoto = () => {
 		if (chip.kind !== "file" || chip.state !== "ready") return;
-		let live = true;
-		let url: string | null = null;
-		void fetchAttachmentUrl(token, chip.ref.path).then(
-			(u) => {
-				if (live) {
-					url = u;
-					setHref(u);
-				} else {
-					URL.revokeObjectURL(u);
-				}
-			},
-			(e: unknown) => {
-				if (live) setOpenError(e instanceof Error ? e.message : "download failed");
-			},
-		);
-		return () => {
-			live = false;
-			if (url !== null && !navigated.current) URL.revokeObjectURL(url);
-		};
-	}, [openImage, chip, token, thumbUrl]);
+		const { path, filename } = chip.ref;
+		onViewPhoto({
+			name: filename,
+			src: thumbUrl ?? (async () => (await fetchAttachment(token, path)).blob()),
+		});
+	};
 	const open = () => {
 		if (chip.kind !== "file" || chip.state !== "ready") return;
 		const { path, filename } = chip.ref;
 		setOpenError(null);
-		if (!openImage && downloadInApp(filename, () => fetchAttachment(token, path))) return;
+		if (downloadInApp(filename, () => fetchAttachment(token, path))) return;
 		void fetchAttachmentUrl(token, path).then(
 			(u) => {
 				const a = document.createElement("a");
 				a.href = u;
-				if (openImage) {
-					a.target = "_blank";
-					a.rel = "noopener";
-				} else {
-					a.download = filename;
-				}
+				a.download = filename;
 				a.click();
 				setTimeout(() => URL.revokeObjectURL(u), 60000);
 			},
@@ -1034,18 +1014,10 @@ export function ChipDetails({
 					{quoteError !== null && <p role="status">{quoteError}</p>}
 				</>
 			)}
-			{openImage && href !== null && (
-				<a
-					href={href}
-					target="_blank"
-					rel="noreferrer"
-					onClick={() => {
-						navigated.current = true;
-						setTimeout(() => URL.revokeObjectURL(href), 60000);
-					}}
-				>
+			{openImage && (
+				<button type="button" onClick={viewPhoto}>
 					Open
-				</a>
+				</button>
 			)}
 			{downloadFile && (
 				<button type="button" onClick={open}>

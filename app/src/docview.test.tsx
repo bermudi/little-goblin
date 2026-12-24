@@ -11,6 +11,7 @@ import { MessageParts } from "./chat/MessageParts.tsx";
 import { ArtifactCard, DocViewerProvider, tabPage } from "./docview.tsx";
 import { Markdown, inline } from "./markdown.tsx";
 import { PathChip } from "./tools/bits.tsx";
+import { PhotoViewer } from "./photoViewer.tsx";
 import { sdkDomGlobals } from "./sdkDom.ts";
 
 const artifact: Artifact = {
@@ -522,6 +523,36 @@ describe("doc viewer journey (happy-dom)", () => {
 		expect(dom.container.querySelector(".doc-frame")).toBeNull();
 		expect(dom.container.querySelector(".doc-download")?.textContent).toContain("doc.pdf");
 		expect(dom.container.querySelector(".doc-copy")).toBeNull();
+	});
+
+	test("an image doc opens in the photo viewer, and the Android app has no new-tab button for it", async () => {
+		Object.assign(dom.win, { Capacitor: { Plugins: {} } });
+		globalThis.fetch = (async (_input: RequestInfo | URL) =>
+			new Response(new Uint8Array([137, 80, 78, 71]), {
+				status: 200,
+				headers: { "content-type": "image/png" },
+			})) as typeof fetch;
+		dom.root = createRoot(dom.container);
+		await act(async () => {
+			dom.root?.render(
+				<>
+					<DocViewerProvider token={null} conversationId="app/x">
+						<PathChip path="pic.png" />
+					</DocViewerProvider>
+					<PhotoViewer />
+				</>,
+			);
+		});
+		await act(async () => {
+			click(dom, dom.container.querySelector("button.pathchip-link")!);
+		});
+		await settle();
+		expect(document.querySelector('[aria-label="Open in new tab"]')).toBeNull();
+		await act(async () => {
+			click(dom, document.querySelector('button[aria-label="View pic.png"]')!);
+		});
+		await settle();
+		expect(document.querySelector(".photo-viewer img")?.getAttribute("src")).toStartWith("blob:");
 	});
 
 	for (const [path, type, selector] of [

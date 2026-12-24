@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
+import { generateText } from "ai";
 import { z } from "zod";
+import { codexModel } from "../agent/codex/model.ts";
 import { type ConversationStore, openStore } from "../conversation.ts";
 import type { Message } from "../message.ts";
 import { Runtime, userMessage, type TurnStep } from "../runtime.ts";
@@ -8,6 +13,7 @@ import type { ScriptCall, ScriptedModel } from "../testkit/turn-script.ts";
 import { policyForTestTools, RecordingSink, tmpDb, useHome, waitUntil } from "../testkit.ts";
 import { defineTool, type Tools } from "../tool.ts";
 import { openTurnJournal } from "../turn-journal.ts";
+import { aiSdkEngine } from "./ai-sdk-engine.ts";
 import { replyFromWire } from "./unlanded-progress.ts";
 
 const RESET = "read ECONNRESET";
@@ -162,5 +168,129 @@ describe("a model stream that breaks and is retried", () => {
 
 		await send(r, "again");
 		expect(r.model.requests().at(-1)).not.toContain("FIRST try");
+	});
+});
+
+type Frame = Record<string, unknown>;
+
+const created: Frame = { type: "response.created", response: { id: "r", created_at: 1, model: "gpt-6-luna" } };
+const completed: Frame = {
+	type: "response.completed",
+	response: { usage: { input_tokens: 5, output_tokens: 3 } },
+};
+const answer = (text: string, done: boolean): Frame[] => [
+	created,
+	{ type: "response.output_item.added", output_index: 0, item: { type: "message", id: "m", phase: "final_answer" } },
+	{ type: "response.output_text.delta", item_id: "m", output_index: 0, delta: text },
+	...(done
+		? [{ type: "response.output_item.done", output_index: 0, item: { type: "message", id: "m", phase: "final_answer" } }, completed]
+		: []),
+];
+
+function codexAt(fetchImpl: () => Promise<Response>) {
+	const home = useHome("goblin-codex-short-");
+	const authFile = join(home, "auth.json");
+	const access = `${Buffer.from('{"alg":"none"}').toString("base64url")}.${Buffer.from(
+		JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }),
+	).toString("base64url")}.sig`;
+	writeFileSync(authFile, JSON.stringify({ tokens: { access_token: access, account_id: "a" } }));
+	return codexModel("gpt-6-luna", authFile, fetchImpl);
+}
+
+const eventStream = (frames: Frame[]): Response =>
+	new Response(frames.map((f) => `data: ${JSON.stringify(f)}\n\n`).join(""), {
+		headers: { "content-type": "text/event-stream" },
+	});
+
+function codexRig(...bodies: Frame[][]) {
+	let posts = 0;
+	const model = codexAt(async () => eventStream(bodies[posts++] ?? []));
+	return runRig(model, () => posts);
+}
+
+function runRig(model: ReturnType<typeof codexAt>, posts: () => number) {
+	const store = openStore(tmpDb("goblin-codex-short-"));
+	const conv = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+	const runtime = new Runtime({
+		engines: [aiSdkEngine],
+		store,
+		buildStep: (): TurnStep => ({
+			engine: "ai-sdk",
+			model,
+			system: "test",
+			label: "codex/gpt-6-luna",
+			maxRetries: 2,
+			transientRetryDelayMs: 0,
+		}),
+		turnJournal: openTurnJournal(store.db),
+		policyOf: policyForTestTools([]),
+	});
+	runtime.mount({ makeTools: () => ({}) });
+	const run = async () => {
+		const sink = new ScreenSink();
+		runtime.submit(conv, userMessage([{ type: "text", text: "go" }]), sink);
+		const done = await sink.done;
+		await waitUntil(() => !runtime.busy(conv.id), "lane drains");
+		return { done, sink };
+	};
+	return { store, conv, run, posts };
+}
+
+describe("a codex stream that ends before the answer does", () => {
+	test("is asked again, and only the whole answer stays", async () => {
+		const r = codexRig(answer("half an ans", false), answer("the whole answer", true));
+		const { done, sink } = await r.run();
+
+		expect(done).toEqual({ kind: "completed" });
+		expect(r.posts()).toBe(2);
+		expect(sink.text).toBe("the whole answer");
+		expect(partsOf(r.store.history(r.conv.id).at(-1), "text")).toEqual(["the whole answer"]);
+	});
+
+	test("twice in a row is an error, not a finished answer", async () => {
+		const r = codexRig(answer("half one", false), answer("half two", false));
+		const { done, sink } = await r.run();
+
+		expect(done).toMatchObject({ kind: "error", transient: true });
+		expect(sink.text).toBe("half two");
+		expect(r.store.history(r.conv.id).map((m) => m.role)).toEqual(["user", "system"]);
+		expect(JSON.stringify(r.store.history(r.conv.id))).toContain("half two");
+	});
+});
+
+describe("a summary or title call whose stream ends early", () => {
+	test("fails instead of keeping the half it got", async () => {
+		const model = codexAt(async () => eventStream(answer("half a summ", false)));
+		await expect(generateText({ model, prompt: "summarise", maxRetries: 0 })).rejects.toThrow("Premature close");
+	});
+});
+
+describe("an openai-compatible stream that closes before its finish reason", () => {
+	const chunk = (delta: Record<string, unknown>, finish: string | null = null): Frame => ({
+		id: "c",
+		created: 1,
+		model: "m",
+		choices: [{ index: 0, delta, finish_reason: finish }],
+	});
+
+	test("is asked again, like a dropped connection", async () => {
+		useHome("goblin-compatible-short-");
+		const bodies = [
+			[chunk({ role: "assistant", content: "half an ans" })],
+			[chunk({ role: "assistant", content: "the whole answer" }), chunk({}, "stop")],
+		];
+		let posts = 0;
+		const provider = createOpenAICompatible({
+			name: "relay",
+			baseURL: "http://relay.invalid/v1",
+			apiKey: "unused",
+			fetch: Object.assign(async () => eventStream(bodies[posts++] ?? []), { preconnect: () => {} }),
+		});
+		const r = runRig(provider("m"), () => posts);
+		const { done, sink } = await r.run();
+
+		expect(done).toEqual({ kind: "completed" });
+		expect(r.posts()).toBe(2);
+		expect(sink.text).toBe("the whole answer");
 	});
 });

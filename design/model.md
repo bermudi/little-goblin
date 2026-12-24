@@ -375,6 +375,12 @@
     same parts leave the stored reply. A retry that writes nothing takes
     nothing back, so the operator keeps the words they saw. Rejected:
     holding the text until the call ends (no live typing).
+    **A stream that closes early is a dropped connection** (2026-12-24),
+    even when it closes cleanly. The Responses parser (codex) ends such a
+    stream with the finish reason `interrupted` and no error, so half an
+    answer was saved as a whole one. The turn and codex's collected
+    generate calls now fail it. An openai-compatible stream that closes
+    without a finish reason already failed; it is now retried too.
   - **Before first byte** — `doStream`/`doGenerate` rejects (raw
     `TypeError`, `ECONNREFUSED`). `resolveModel` wraps every model in
     a transport-retry middleware: the SDK ladder's twin (same envelope

@@ -199,6 +199,7 @@ const TRANSIENT_PHRASES = [
 	"other side closed",
 	"premature close",
 	"network connection lost",
+	"ended without a finish reason",
 	// Codex reports overload in-stream (HTTP 200, then `response.failed`),
 	// so no 5xx status reaches the status check below. Observed body
 	// (goblin.log 2026-10-26T01:52:51Z): {"type":"service_unavailable_error",

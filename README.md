@@ -43,20 +43,18 @@ Full walkthrough: [`docs/setup.md`](docs/setup.md).
 - **The app owns the workflow:** chat, approvals, programs, settings, memory,
   notifications, and recovery are all available under `/app/`, even when
   Telegram is disabled.
-- **Telegram topics are conversations.** No `/new`, no `/resume` there —
-  Telegram does that job when the channel is on.
-- **Six commands:** `/voice` (voice-note replies on/off), `/stop`
-  (interrupt), `/memory` (memory status, per-topic inclusion), `/forget`
-  (delete remembered content), `/compact` (summarize older history), and
-  `/start` (a canned hello). The settings ones are per-topic; model and
-  thinking effort live in the Settings view.
+- **Telegram topics are conversations.** In a DM, a long quiet gap starts a
+  fresh one, and `/new` and `/back` switch by hand.
+- **Telegram commands:** `/voice`, `/stop`, `/memory`, `/forget`, `/compact`,
+  `/skill`, `/learn` and `/curator`; see [`docs/usage.md`](docs/usage.md).
+  Model and thinking effort live in the Settings view.
 - **Send anything:** photos, files, voice notes, videos. Voice gets
   transcribed so even text-only models can "hear" it.
 - **Memory is automatic (when enabled):** exchanges are remembered and
   recalled on their own — no "remember this". `/forget` removes; see
   [`docs/memory.md`](docs/memory.md).
-- **Settings:** the app Settings view owns the common settings; delegation,
-  Gmail, and the skill reviewer remain hand-configured.
+- **Settings:** the app Settings view owns the common settings; Gmail remains
+  hand-configured.
 - **Telegram:** `<publicUrl>/t/` is the channel-specific mini app when
   `telegram.enabled` is true; it disappears with a clear 503 when the channel
   is off. Bearer token or tailnet trust protects the app door —

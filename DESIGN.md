@@ -1,6 +1,7 @@
 # Goblin design notes
 
 **Code defines shipped behavior.** Tests pin what must not change.
+These notes explain choices and trade-offs within
 [the scope set in AGENTS.md](AGENTS.md#goblin-is-a-loop-with-tools-and-connectors-thats-it).
 [Docs](docs/) are for operating Goblin.
 
@@ -18,13 +19,14 @@ histories.
 ## The authority rule
 
 The operator's direction for separating untrusted reads from actions is in
-[the Rule of Two decision](design/decisions/rule-of-two.md) (#1012; not shipped).
+[the Rule of Two decision](design/decisions/rule-of-two.md). Its gate and
+action requests have shipped, with an off switch; #1012 tracks the rest.
 
 ### Epochs move only by cancellation
 
 A turn captures its conversation's epoch at admission; a later epoch fences
-it. Only a cancellation bumps the epoch — `/stop`, `/new` and navigation, a
-guest persona change — and it ends the live
+it. Only a cancellation bumps the epoch — stop, `/new` and navigation,
+deletion, shutdown, a guest persona change — and it ends the live
 turn in the same call ([`Runtime.fence`](src/runtime.ts),
 [`Runtime.stop`](src/runtime.ts)), on both engines. Settings such as
 `/voice` and `/memory on|off` are flag writes: they apply to the next reply,
@@ -72,7 +74,7 @@ Goblin records mid-turn inserts on the landed reply and replays them at the
 same step in the next view; history saved before this change keeps its old
 rendering (#968, #969).
 
-[Frozen tools](GLOSSARY.md#frozen-tools) are owned by
+[Frozen tools](GLOSSARY.md) are owned by
 [`frozen-tools.ts`](src/agent/frozen-tools.ts): it stamps a chat's first
 prompt and answers, each turn, which tools and wording that chat keeps
 (#1072).

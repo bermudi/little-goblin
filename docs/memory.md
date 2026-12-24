@@ -45,10 +45,10 @@ not auto-deleted.
 - `/memory` — status (`disabled|healthy|degraded|pending` with outbox
   counts, last recall time/outcome, and blocked detail) and whether this
   topic is included.
-- Settings mini app → Memory tab — the same status as a live read-only
-  card above the config fields (state, queue line, last recall, blocked
-  list with the `/memory retry` · `/memory dismiss` hint). Polled while
-  the tab is open; the verbs themselves stay in Telegram.
+- The app's Memory page (the Telegram mini app has it too) — the same
+  status, polled while the page is open, with buttons to try blocked
+  exchanges again or drop them. It also lists what memory kept, and can
+  forget an exchange.
 - `/memory retry` — requeue blocked retention under fresh operation ids.
   A stale operation id is a dead remote op server-side; replaying it can
   never succeed.

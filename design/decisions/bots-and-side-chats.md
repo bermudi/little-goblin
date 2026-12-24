@@ -15,11 +15,11 @@ main bot, bots with one job each, and no projects.
 
 **Decision.**
 
-- **[Little Goblin](../../GLOSSARY.md#little-goblin) is the main bot.** The
-  Rolling chat becomes its [main chat](../../GLOSSARY.md#main-chat). The app
+- **[Little Goblin](../../GLOSSARY.md) is the main bot.** The
+  Rolling chat becomes its [main chat](../../GLOSSARY.md). The app
   shows the name in the list row, the right panel and the chat header.
   SOUL.md stays the operator's file.
-- **Every bot has one shape:** a main chat, [side chats](../../GLOSSARY.md#side-chat),
+- **Every bot has one shape:** a main chat, [side chats](../../GLOSSARY.md),
   a bot page and the right panel. Little Goblin has this shape too.
 - **No projects.** The Projects section, New project and the project page
   go. A bot page holds the bot's settings, such as its default model and
@@ -37,7 +37,7 @@ main bot, bots with one job each, and no projects.
   The centre holds the chat or the bot page. The right panel shows the open
   bot: its avatar, status, activity, schedule and memory. Needs you still
   shows every item.
-- **Bots may message each other.** A [handover](../../GLOSSARY.md#handover)
+- **Bots may message each other.** A [handover](../../GLOSSARY.md)
   is one bot asking another to do work. Its rules:
   1. Only Little Goblin reads every bot's chat and memory. Other bots
      message; they do not read.
@@ -66,7 +66,7 @@ main bot, bots with one job each, and no projects.
   runs and watches start their own chains. A watch set during a turn keeps
   the chain of the work that set it, even if it fires after other work.
 - **Group chats stay out.**
-- **[Goals](../../GLOSSARY.md#goal) come after the first bot.** Bots are
+- **[Goals](../../GLOSSARY.md) come after the first bot.** Bots are
   designed so they can update a goal's status line.
 - **Moving existing chats.** Loose chats become side chats of Little
   Goblin. Project chats become ordinary chats, so they also become side

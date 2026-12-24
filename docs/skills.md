@@ -11,7 +11,7 @@ You never touch the machinery. Everything happens in chat.
 
 Just ask. The bot sees the list of installed skills in its system prompt and reads
 the instructions when one matches. The list is part of the prompt snapshot:
-it changes at the next new conversation or DM roll, compaction, or spin-off,
+it changes at the next new conversation or roll, compaction, or spin-off,
 not on the next message (see [Usage](usage.md#the-bots-identity-files)).
 A skill's own files are read when used, so edits to them are live next turn.
 
@@ -108,9 +108,8 @@ The self-authoring above is the live turn doing the saving. The optional
 `reviewer` block in the config adds a second author: a background model
 that reviews finished turns — corrections, repeatable procedures — and
 may draft what it learned into a skill even when the live turn didn't
-stop to save one. Both paths land in the same place:
-Drafts never install themselves: they park in `workspace/skills-proposed/`
-and the bot says so in the topic (*"proposed skill: X — approve to
+stop to save one. It never changes the installed catalog: its drafts
+park in `workspace/skills-proposed/` and the bot says so in the topic (*"proposed skill: X — approve to
 install"*). Approve and it moves the draft into the catalog; say discard
 and it sets the draft aside in `workspace/skills-discarded/`, where
 nothing loads it. The bot sees pending proposals in its skills list, so

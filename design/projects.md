@@ -2,7 +2,7 @@
 
 > Projects are retired. The project passages below describe legacy data,
 > not a current feature. For where conversations, notes and files go, see
-> the [decision](decisions/bots-and-side-chats.md#decision) and the
+> the [decision](decisions/bots-and-side-chats.md) and the
 > [project retirement runbook](../docs/operations.md#retiring-projects).
 
 ## Projects & Notes (ruling 2026-10-10)

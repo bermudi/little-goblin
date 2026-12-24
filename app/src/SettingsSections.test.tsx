@@ -656,6 +656,13 @@ describe("Capabilities + memory", () => {
 		expect(savedBodies.at(-1)?.capabilities).toEqual({ sandbox: true });
 	});
 
+	test("the skill learning switch says a new skill waits for approval", async () => {
+		await mountSettings();
+		await openSection("Capabilities");
+		expect(container.textContent).toContain("proposes new skills for you to approve.");
+		expect(container.textContent).not.toContain("installs new skills on its own");
+	});
+
 	test("a needs-setup capability without an in-app form renders disabled with the hint", async () => {
 		caps = CAPS({
 			delegation: {

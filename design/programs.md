@@ -60,12 +60,13 @@ Rulings:
 - **Webhooks: one secret address per program.** Served on the loopback
   HTTP server, reachable only through whatever door the configured
   `publicUrl` fronts — `tailscale serve` keeps it tailnet-only, `funnel`
-  makes it public. **The token never enters model context**: the hook
-  tool DMs the full URL to each operator's private chat — never the
+  makes it public. **The token never enters model context**: the app's
+  approval and Programs page show the URL once; the `program` tool and
+  Telegram approvals DM it to each operator's private chat — never the
   program's topic (group readers aren't implicitly authorized) —
   outside conversation history, and the model learns only that delivery
   happened. Zero DMs delivered = tool error (hook stays set; rotate
-  resends). Unknown and disabled tokens read identically — no existence
+  resends). With Telegram off the tool refuses and points at the app. Unknown and disabled tokens read identically — no existence
   oracle, no body echo. **No log line carries the token** — the route's
   pathname *is* the credential, so a throw anywhere inside it (sender
   dropped mid-body, store read failure) logs `program hook failed` with
@@ -93,7 +94,7 @@ Rulings:
   the follow-up check — a fire is self-contained, never a follow-up. A
   program born in the app's Rolling chat fires into the newest roll and
   never starts one ([wakes](app.md#rolling-chat-ruling-2026-11-21-840)).
-- **Deleting a [roll](../GLOSSARY.md#roll) of the Rolling chat keeps what the
+- **Deleting a [roll](../GLOSSARY.md) of the Rolling chat keeps what the
   operator set** (operator, 2026-12-23, #1235). Only the messages go. In the
   delete transaction, the roll's programs, repeating reminders, one-time
   reminders, watches, waiting program and bot requests, and fired watches

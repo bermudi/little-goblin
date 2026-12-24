@@ -29,6 +29,8 @@ In rough order of blast radius.
 | `gmail-read` / gws read auth | `auth.jsonl` + gws's own auth | Reads the entire mailbox |
 | `brave`, `tavily`, `parallel` | `auth.jsonl` | Search-API spend |
 | `gmail-client-secret` | `auth.jsonl` | OAuth client secret (not the mailbox itself) |
+| Model subscription tokens | `state/codex-auth.json`; the `claude-code` record | Someone else spends your subscription |
+| Goblin's mailbox password | `auth.jsonl` | Reads and sends as Goblin's own address |
 | Conversation history | `state/goblin.sqlite` | Everything said, in every topic, plus memory |
 | Workspace files | `workspace/` | Files, attachments, skills, `SOUL.md`/`AGENTS.md` |
 | The operator's machine | same uid, no sandbox | `bash` is a first-class tool; `~/` is one command away |
@@ -55,13 +57,14 @@ allowed to act.
 
 | Class | Examples | May it steer? |
 |---|---|---|
-| **Operator** | Telegram messages from an `operators` id | Yes — but still "ask first" for standing authority |
+| **Operator** | Telegram messages from an `operators` id; requests through the app (§4) | Yes — but still "ask first" for standing authority |
 | **Goblin itself** | its own skills, `SOUL.md`, `AGENTS.md`, memory it wrote | Yes |
 | **Untrusted content** | fetched pages, search results, mail bodies, delegated reports, terminal screens | **Never** — data to evaluate |
 | **Machine/config** | `goblin.json5`, `auth.jsonl`, program rows | High-integrity, operator-owned |
 | **Third-party model** | whatever the configured provider returns | Data, but note it *does* drive tool calls |
 
-The operator's Telegram account is the root of authority. A message from an
+The operator's Telegram account and the app door (§4) are the roots of
+authority. A message from an
 `operators` id is a request from the operator, no matter which topic it
 lands in — the gate is per-user, not per-chat
 (`src/tg/access-gate.ts` `accessGate`). Only operators reach ordinary intake; an
@@ -79,16 +82,21 @@ because the three sources fail differently:
 
 - **Fetched pages, search results, delegated reports, terminal screens** ride
   inside an explicit `<web>` fence with a closing instruction line
-  (`src/agent/tools/web.ts` `fenceUntrusted`; used by `fetch.ts`, `search.ts`,
-  `delegate.ts`). The fence escapes its own delimiters so a page can't close
-  it early.
+  (`src/agent/tools/web.ts` `fenceUntrusted`; used by the fetch, search,
+  vision, history, script, delegate and mailbox paths, among others). The
+  fence escapes its own delimiters so a page can't close it early.
 - **The reviewer's skills staging** refuses any symlink whose resolved target
   leaves the skills tree, so a crafted link can't pull host files into the
-  model-readable staging copy (`src/reviewer.ts` staging walk).
+  model-readable staging copy (`src/reviewer-staging.ts`).
 - **Inbound mail** is gated at the sender, then *scored* for injection by the
   System One checker on the read path (`src/injection.ts`,
   `src/mail-watcher.ts`). The mail path is the one place untrusted text is
   fetched and could be read before any human sees it.
+
+A fence only advises the model. Code also gates actions: once a chat has
+read outside content, an action waits for your tap
+([Rule of Two](../design/decisions/rule-of-two.md)). Setting
+`ruleOfTwo: { enforce: false }` turns that gate off.
 
 The model provider is the weak seam in this table. It is "data" in the sense
 that its prose is not authority — but it is the component that *chooses tool
@@ -124,8 +132,10 @@ These are the ways text gets into a turn. Ordered by reach.
 5. **Program cron** — a 5-field cron fires the program's charter.
 6. **Delegated harnesses** — a spawned coding agent can write a report that
    wakes the runtime (`src/delegation-notices.ts`).
+7. **Watches, reminders and handovers** — a watched page or mailbox, a due
+   reminder, or one bot handing work to another also wakes a turn.
 
-Entries 3–6 all convert to the same thing: `runtime.submit` of a user message
+Entries 3–7 all convert to the same thing: `runtime.submit` of a user message
 into a pinned conversation. None of them grants new authority; what the
 resulting turn may do is bounded by its charter and the operator's standing
 rules, exactly like a typed message. Entry 2 differs only in who knocks:
@@ -353,13 +363,13 @@ worst case is "Goblin read a scary email."
   risk you accepted when you gave it `bash`.
 - **A compromised model provider.** If a provider returns malicious tool calls,
   Goblin will run them subject to the authority rule and the operator's
-  standing rules. No defense is attempted beyond the fence and the authority
-  check.
+  standing rules. No defense is attempted beyond the fence, the Rule of Two
+  gate and the authority check.
 - **Malicious skills.** Skills are agent-authored and read into the prompt.
-  The reviewer validates and gates them, but the reviewer is itself a model
-  call (fail-open, §5).
-- **Physical/account compromise of the operator.** The Telegram account is the
-  root of authority. Whoever holds it is the operator.
+  A new skill the agent drafts on its own waits for your approval. Edits to an
+  installed skill, and installs you ask for, apply at once.
+- **Physical/account compromise of the operator.** Whoever holds the Telegram
+  account, or can open the app, is the operator.
 - **Denial of service on this box.** A runaway tool call is capped (timeouts,
   output ceilings) but the machine is shared with everything else here.
 
@@ -373,11 +383,11 @@ ss -tulpn                                   # listeners ONLY — never add -K, i
 tailscale serve status                      # what the tailnet door fronts (funnel: same command)
 
 # the loopback-only check, through the real door and locally
-curl -s -o /dev/null -w '%{http_code}\n' https://<publicUrl>/api/check-injection   # expect 403
-curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:<port>/api/config        # expect 401
+curl -s -o /dev/null -w '%{http_code}\n' <publicUrl>/api/check-injection           # expect 403
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:<port>/api/settings      # expect 401 (503 with Telegram off)
 
 # the app channel's auth mode, through the front it actually uses
-curl -s -o /dev/null -w '%{http_code}\n' https://<publicUrl>/api/app/conversations # 401 = bearer enforced; 200 = trust mode — funnel + 200 means stop and set appToken
+curl -s -o /dev/null -w '%{http_code}\n' <publicUrl>/api/app/conversations         # 401 = bearer enforced; 200 = trust mode — funnel + 200 means stop and set appToken
 grep 'app channel' ~/goblin/state/goblin.log | tail -3                             # the boot-mode lines
 
 # secrets that exist (structure only — never print values)

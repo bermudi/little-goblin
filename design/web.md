@@ -145,7 +145,7 @@ not a native tool. MCP stays out, with its return conditions on record
 
 ## Public lookups (#1160)
 
-A [public lookup](../GLOSSARY.md#public-lookup) lets a chat that read
+A [public lookup](../GLOSSARY.md) lets a chat that read
 outside content ask for public web work without loosening the normal
 tools. The parent model writes a short brief and calls `public_lookup`.
 Approval is always required, even in an unmarked chat: the call files
@@ -194,7 +194,7 @@ Egress uses the guarded transport only, at each hop:
   connected address is checked against the pinned one.
 
 The tool is declared only in chats whose first prompt came after this
-change: the [frozen tools](../GLOSSARY.md#frozen-tools) rule keeps an
+change: the [frozen tools](../GLOSSARY.md) rule keeps an
 open chat's tool list (#1137). When `fetch`, `search` or an `agent`
 spawn is refused, the refusal names the real reason: `public_lookup`
 is mounted, the chat predates it, or it is unavailable on this

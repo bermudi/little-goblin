@@ -227,6 +227,7 @@ export function SettingsAccounts({ ctx }: { ctx: SettingsCtx }) {
 	const [addOpen, setAddOpen] = useState(false);
 	const [customOpen, setCustomOpen] = useState(false);
 	const [custom, setCustom] = useState({ name: "", protocol: "openai-compatible", baseUrl: "" });
+	const [customErr, setCustomErr] = useState<string | null>(null);
 	const missingPresets = providerPresets.filter((pr) => !provs.some((p) => p.name === pr.id));
 	const keys = serviceKeys(ctx);
 	return (
@@ -278,6 +279,7 @@ export function SettingsAccounts({ ctx }: { ctx: SettingsCtx }) {
 							onClick={() => {
 								setAddOpen(false);
 								setCustomOpen(false);
+								setCustomErr(null);
 							}}
 						>
 							Cancel
@@ -292,7 +294,10 @@ export function SettingsAccounts({ ctx }: { ctx: SettingsCtx }) {
 							<input
 								className="mono"
 								value={custom.name}
-								onChange={(e) => setCustom({ ...custom, name: e.target.value })}
+								onChange={(e) => {
+									setCustom({ ...custom, name: e.target.value });
+									setCustomErr(null);
+								}}
 								placeholder="my-endpoint"
 								autoComplete="off"
 								aria-label="service name"
@@ -324,12 +329,14 @@ export function SettingsAccounts({ ctx }: { ctx: SettingsCtx }) {
 							type="button"
 							disabled={custom.name.trim() === "" || custom.baseUrl.trim() === ""}
 							onClick={() => {
-								addProv({
+								const refused = addProv({
 									name: custom.name.trim(),
 									kind: custom.protocol,
 									baseUrl: custom.baseUrl.trim(),
 									auth: "",
 								});
+								setCustomErr(refused);
+								if (refused !== null) return;
 								setCustom({ name: "", protocol: "openai-compatible", baseUrl: "" });
 								setAddOpen(false);
 								setCustomOpen(false);
@@ -337,6 +344,7 @@ export function SettingsAccounts({ ctx }: { ctx: SettingsCtx }) {
 						>
 							Add service
 						</button>
+						{customErr !== null && <div className="cap err-inline">{customErr}</div>}
 					</>
 				)}
 			</div>

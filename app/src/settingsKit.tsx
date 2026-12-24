@@ -98,7 +98,7 @@ export interface SettingsCtx {
 	renameProvider: (id: number, v: string) => string | null;
 	providerRefs: (name: string) => string[];
 	removeProvider: (p: ProvDraft) => void;
-	addProv: (p: Omit<ProvDraft, "id">) => void;
+	addProv: (p: Omit<ProvDraft, "id">) => string | null;
 	reportNameDirty: (id: number, dirty: boolean) => void;
 	rememberAuthName: (name: string) => void;
 	keyStored: (apply: (name: string) => void) => (name: string) => void;

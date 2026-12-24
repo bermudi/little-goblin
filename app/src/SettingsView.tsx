@@ -357,10 +357,16 @@ export function SettingsView({
 		// provsSig is the provs projection this effect actually keys on.
 	}, [draft.model, draft.telegramModel, provsSig, token, kinds]);
 
-	const renameProvider = (id: number, v: string): string | null => {
+	const providerNameError = (v: string, id?: number): string | null => {
 		if (v === "") return "Every provider needs a name.";
 		if (v.includes("/")) return "Service names can't contain a slash.";
 		if (provs.some((q) => q.id !== id && q.name === v)) return `Duplicate provider name: ${v}`;
+		return null;
+	};
+
+	const renameProvider = (id: number, v: string): string | null => {
+		const refused = providerNameError(v, id);
+		if (refused !== null) return refused;
 		const oldName = provs.find((q) => q.id === id)?.name ?? "";
 		setProvs((ps) => ps.map((q) => (q.id === id ? { ...q, name: v } : q)));
 		if (oldName !== "" && oldName !== v) {
@@ -426,8 +432,12 @@ export function SettingsView({
 		});
 	};
 
-	const addProv = (p: Omit<ProvDraft, "id">) =>
+	const addProv = (p: Omit<ProvDraft, "id">): string | null => {
+		const refused = providerNameError(p.name);
+		if (refused !== null) return refused;
 		setProvs((ps) => [...ps, { id: Math.max(0, ...ps.map((q) => q.id), ...savedNames.current.keys()) + 1, ...p }]);
+		return null;
+	};
 
 	const pickModel = (ref: string) => {
 		if (sheet === "title") {

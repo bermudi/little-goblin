@@ -384,7 +384,7 @@ tailscale serve status                      # what the tailnet door fronts (funn
 
 # the loopback-only check, through the real door and locally
 curl -s -o /dev/null -w '%{http_code}\n' <publicUrl>/api/check-injection           # expect 403
-curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:<port>/api/config        # expect 401
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:<port>/api/settings      # expect 401 (503 with Telegram off)
 
 # the app channel's auth mode, through the front it actually uses
 curl -s -o /dev/null -w '%{http_code}\n' <publicUrl>/api/app/conversations         # 401 = bearer enforced; 200 = trust mode — funnel + 200 means stop and set appToken

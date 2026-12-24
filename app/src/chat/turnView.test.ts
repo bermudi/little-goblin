@@ -253,3 +253,59 @@ describe("reduceTurn work timer", () => {
     expect(isBusy(view)).toBe(true);
   });
 });
+
+describe("what one turn leaves for the next", () => {
+  const user = message("u1", "user", [{ type: "text", text: "go" }]);
+  const worked = message("a1", "assistant", [toolPart, { type: "text", text: "done" }]);
+  const stream = (status: "submitted" | "streaming" | "ready"): TurnEvent => ({ type: "stream", status });
+
+  test("a turn the client has only just submitted is already busy", () => {
+    expect(isBusy(replay([[stream("submitted"), 1]]))).toBe(true);
+  });
+
+  test("the previous reply is not the answer to a newer message", () => {
+    expect(replyStarted([worked, user])).toBe(false);
+  });
+
+  test("only a reply that used tools keeps a time worked", () => {
+    const talked = message("a2", "assistant", [{ type: "text", text: "hi" }]);
+    const view = replay([[stream("streaming"), 100], [{ type: "turn-end", messages: [user, talked] }, 400]]);
+    expect(view.finishedWork).toBeNull();
+    expect(replay([[stream("streaming"), 100], [{ type: "turn-end", messages: [user, worked] }, 400]]).finishedWork)
+      .toEqual({ id: "a1", durationMs: 300 });
+  });
+
+  test("a turn started elsewhere drops the last turn's time worked", () => {
+    const view = replay([
+      [stream("streaming"), 100],
+      [{ type: "turn-end", messages: [user, worked] }, 400],
+      [{ type: "turn-start", messages: [user, worked] }, 900],
+    ]);
+    expect(view.finishedWork).toBeNull();
+  });
+
+  test("the next turn's clock starts when it starts", () => {
+    const view = replay([
+      [stream("streaming"), 100],
+      [stream("ready"), 400],
+      [stream("streaming"), 9000],
+    ]);
+    expect(view.workStartedAt).toBe(9000);
+  });
+
+  test("a message put back in the queue no longer holds the chat busy", () => {
+    expect(isBusy(replay([[{ type: "send", sendId: 1 }, 100], [{ type: "pending" }, 200]]))).toBe(false);
+  });
+
+  test("a late Stop answer leaves the next turn alone", () => {
+    const running = replay([
+      [stream("streaming"), 100],
+      [{ type: "stop-sent", stopId: 1 }, 150],
+      [{ type: "turn-end", messages: [] }, 200],
+      [{ type: "turn-start", messages: [] }, 300],
+    ]);
+    const after = reduceTurn(running, { type: "stop-ok", stopId: 1 }, 400);
+    expect(after.busyEpoch).toBe(running.busyEpoch);
+    expect(after.stopsInFlight).toEqual({});
+  });
+});

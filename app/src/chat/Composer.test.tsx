@@ -1735,6 +1735,88 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		expect(uploads).toHaveLength(0);
 	});
 
+	const box = () => boxView(container.querySelector(".message-box-wrap")!)!.dom as unknown;
+	const active = () => win.document.activeElement as unknown;
+	const thread = (props: { busy?: boolean; focusSignal?: number; stealFocus?: boolean } = {}) =>
+		<Composer token={null} draftScope="focus" busy={props.busy ?? false} onSend={() => true}
+			stealFocus={props.stealFocus ?? true} {...(props.focusSignal === undefined ? {} : { focusSignal: props.focusSignal })} />;
+	const elsewhere = (tag: string, attrs: Record<string, string> = {}) => {
+		const el = document.createElement(tag);
+		for (const [name, value] of Object.entries(attrs)) el.setAttribute(name, value);
+		document.body.appendChild(el);
+		return el;
+	};
+	const windowFocus = () => act(async () => { win.dispatchEvent(new win.Event("focus")); });
+
+	test("an open chat takes the keyboard, and takes it again when you come back to the window", async () => {
+		await show(thread());
+		expect(active()).toBe(box());
+		const button = elsewhere("button");
+		button.focus();
+		await windowFocus();
+		expect(active()).toBe(box());
+	});
+
+	test("the box does not take the keyboard from a field, a dialog or an open picker", async () => {
+		const field = elsewhere("input");
+		field.focus();
+		await show(thread());
+		expect(active()).toBe(field as unknown);
+		await windowFocus();
+		expect(active()).toBe(field as unknown);
+		field.remove();
+		for (const attrs of [{ role: "dialog" }, { class: "composer-pick" }]) {
+			const open = elsewhere("div", attrs);
+			const button = elsewhere("button");
+			button.focus();
+			await windowFocus();
+			expect(active()).toBe(button as unknown);
+			open.remove();
+			button.remove();
+		}
+		const area = elsewhere("textarea");
+		area.focus();
+		await windowFocus();
+		expect(active()).toBe(area as unknown);
+	});
+
+	test("the box does not take the keyboard while its own model menu is open", async () => {
+		await show(thread());
+		await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Model for this chat"]')!.click());
+		const inMenu = active();
+		expect(inMenu).not.toBe(box());
+		await windowFocus();
+		expect(active()).toBe(inMenu);
+	});
+
+	test("the box waits for the turn to end before taking the keyboard", async () => {
+		const button = elsewhere("button");
+		button.focus();
+		await show(thread({ busy: true }));
+		expect(active()).toBe(button as unknown);
+		await show(thread({ busy: false }));
+		expect(active()).toBe(box());
+	});
+
+	test("on a phone the box never takes the keyboard by itself", async () => {
+		phoneWidth = true;
+		const button = elsewhere("button");
+		button.focus();
+		await show(thread());
+		expect(active()).toBe(button as unknown);
+		await windowFocus();
+		expect(active()).toBe(button as unknown);
+	});
+
+	test("asking for the box puts the keyboard there, even from another field", async () => {
+		const field = elsewhere("input");
+		field.focus();
+		await show(thread({ stealFocus: false, focusSignal: 0 }));
+		expect(active()).toBe(field as unknown);
+		await show(thread({ stealFocus: false, focusSignal: 1 }));
+		expect(active()).toBe(box());
+	});
+
 	test("an unreadable stored draft says why, starts empty, and waits for typing", async () => {
 		const KEY = "goblin.composer-draft.v1:test";
 		const raw = "{not json";

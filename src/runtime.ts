@@ -956,12 +956,18 @@ export class Runtime {
 					this.lanes.emitConversation(convId, { type: "history" });
 					continue;
 				}
-				const turns = this.lanes.claim(
-					convId,
-					this.lanes.headStreams(convId),
-					true,
-					(claimed) => this.materializeClaimed(convId, claimed),
-				);
+				let turns: ClaimedTurn[];
+				try {
+					turns = this.lanes.claim(
+						convId,
+						this.lanes.headStreams(convId),
+						true,
+						(claimed) => this.materializeClaimed(convId, claimed),
+					);
+				} catch (err) {
+					await this.strandPending(convId, err);
+					continue;
+				}
 				if (turns.length > 0) {
 					if (turns.length > 1) {
 						log.info("queued submits coalesced", {
@@ -1017,6 +1023,20 @@ export class Runtime {
 		} finally {
 			this.lanes.endDrain(convId);
 		}
+	}
+
+	private async strandPending(convId: string, err: unknown): Promise<void> {
+		const stranded = [...this.lanes.pendingIds(convId)].flatMap(
+			(id) => this.lanes.removePending(convId, id)?.turn ?? [],
+		);
+		if (stranded.length === 0) throw err;
+		log.error("queued input could not be written — left unsent", err, {
+			conversation: convId,
+			pendingIds: stranded.map((turn) => turn.pending!.id),
+		});
+		this.lanes.emitConversation(convId, { type: "pending" });
+		const message = `that message was not sent: ${err instanceof Error ? err.message : String(err)}`;
+		for (const turn of stranded) await this.notifyDone(turn, { kind: "error", message });
 	}
 
 	private keepFailure(convId: string, turns: ClaimedTurn[], failure: string): void {

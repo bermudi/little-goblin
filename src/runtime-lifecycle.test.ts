@@ -133,6 +133,42 @@ describe("queued app input", () => {
 		}
 	});
 
+	test("shows as not sent when writing it into the chat fails at the start of its turn", async () => {
+		useHome("goblin-runtime-lifecycle-");
+		const store = openStore(tmpDb("goblin-runtime-lifecycle-"));
+		const conv = store.resolve(appAddress("claim-fails-first"), "/w");
+		const script = sdkScript();
+		const full = new Proxy(store, {
+			get(target, key) {
+				if (key === "append") {
+					return (...args: Parameters<typeof store.append>) => {
+						const text = args[1].flatMap((m) => m.parts).some((part) => part.type === "text" && part.text === "second");
+						if (text) throw new Error("disk full");
+						return target.append(...args);
+					};
+				}
+				const value: unknown = Reflect.get(target, key);
+				return typeof value === "function" ? (value.bind(target) as unknown) : value;
+			},
+		});
+		const runtime = new Runtime({ store: full, engines: script.engines, buildStep: () => script.step() });
+		runtime.mount({ makeTools: () => ({}) });
+		try {
+			const first = hold(script, "one");
+			runtime.submit(conv, say("first"), new RecordingSink());
+			await first.entered;
+			const second = new RecordingSink();
+			runtime.submitPending(conv, say("second"), "followUp", second);
+			first.release();
+			expect(await second.done).toEqual({ kind: "error", message: "that message was not sent: disk full" });
+			await waitUntil(() => !runtime.busy(conv.id), "lane drains");
+			expect(runtime.listPending(conv.id).map((input) => input.status)).toEqual(["notSent"]);
+		} finally {
+			await runtime.shutdown();
+			store.close();
+		}
+	});
+
 	test("stays queued when removing it fails", async () => {
 		const r = rig();
 		try {

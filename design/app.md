@@ -668,8 +668,9 @@ a finished-looking chat whose next send steered a ghost turn (#43).
   `apps/p2/plugins/chat/web.tsx`.
 - **Stop gives waiting input back (ruling 2026-11-25, #941).** Stop used to
   move unclaimed input to history without running it: it looked sent, and
-  nothing answered it. Now Stop, shutdown and a crash all leave the row
-  where it is. A row with no turn in the lane is **Not sent**. The status
+  nothing answered it. Now Stop, shutdown, a crash and a claim that cannot
+  be written all leave the row where it is. A row with no turn in the lane
+  is **Not sent**. The status
   is derived, never stored, so no restart can make it wrong, and no later
   turn claims it. The client that pressed Stop puts every returned message
   in its input box, in send order and ahead of newer text, and deletes the

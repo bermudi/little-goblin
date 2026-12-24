@@ -865,6 +865,42 @@ describe("NoteEditor save loop", () => {
 		expect(patches).toHaveLength(1);
 	});
 
+	test("Load theirs unblocks saving: the next edit goes out", async () => {
+		root = createRoot(container);
+		const ref = await mount();
+		await until(() => ref.current?.editor() !== null, "the editor");
+		const other = theirs();
+		await act(async () => ref.current?.conflict(other));
+		await act(async () => ref.current?.resolve("theirs", other));
+		await edit(ref, "after theirs");
+		await until(() => patches.length === 1, "the save after loading theirs");
+		expect(patches[0]!.body.body).toBe("after theirs\n");
+	});
+
+	test("discarding drops the recovery draft, so the text does not come back on the next visit", async () => {
+		root = createRoot(container);
+		const ref = await mount(note.body, 5_000);
+		await until(() => ref.current?.editor() !== null, "the editor");
+		await edit(ref, "thrown away");
+		await notice();
+		expect(storedDraft()?.body).toBe("thrown away\n");
+		await act(async () => ref.current?.discard());
+		expect(storedDraft()).toBeNull();
+	});
+
+	test("a closed editor whose last save cannot get through stops after one try", async () => {
+		root = createRoot(container);
+		const ref = await mount(note.body, 5_000);
+		await until(() => ref.current?.editor() !== null, "the editor");
+		await edit(ref, "last words");
+		rejectPatchOnce = true;
+		await act(async () => root!.unmount());
+		root = null;
+		await settle();
+		expect(patches).toHaveLength(1);
+		expect(storedDraft()?.body).toBe("last words\n");
+	});
+
 	test("adoptRev refuses a moved server body while dirty, adopts while clean", async () => {
 		root = createRoot(container);
 		const ref = await mount();

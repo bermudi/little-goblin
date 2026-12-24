@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { AuthStore } from "../auth.ts";
 import { synthesizeSpeech } from "./tts.ts";
-import { logfareSpeech, mimoSpeech, openrouterSpeech } from "./tts-cloud.ts";
+import { logfareSpeech, mimoSpeech, openrouterSpeech, timeoutMs } from "./tts-cloud.ts";
 
 const auth: AuthStore = {
 	resolve: async (name) => {
@@ -289,5 +289,40 @@ describe("synthesizeSpeech logfare dispatch", () => {
 		);
 		expect(audio).toEqual([MP3]);
 		expect(last().url).toBe("https://logfare.ai/v1/audio/speech");
+	});
+});
+
+describe("cloud speech when the provider misbehaves", () => {
+	test("a long reply is given longer to synthesize, up to five minutes", () => {
+		expect(timeoutMs(4_000)).toBeGreaterThan(timeoutMs(100) + 60_000);
+		expect(timeoutMs(1_000_000)).toBe(300_000);
+	});
+
+	test("a dead connection names the provider", async () => {
+		const fetchFn = (async () => {
+			throw new Error("socket closed");
+		}) as unknown as typeof fetch;
+		await expect(openrouterSpeech(cfg, auth, { fetchFn })("hi", options)).rejects.toThrow(
+			"openrouter: request failed",
+		);
+		await expect(
+			mimoSpeech({ ...cfg, kind: "mimo" }, auth, { fetchFn })("hi", options),
+		).rejects.toThrow("mimo: request failed");
+	});
+
+	test("a runaway or empty answer never becomes a voice note", async () => {
+		const huge = new Uint8Array(33 * 1024 * 1024);
+		await expect(
+			openrouterSpeech(cfg, auth, { fetchFn: fakeFetch(200, huge).fn })("hi", options),
+		).rejects.toThrow("openrouter: response over");
+		const mimo = (body: Uint8Array | string) =>
+			mimoSpeech({ ...cfg, kind: "mimo" }, auth, { fetchFn: fakeFetch(200, body).fn })(
+				"hi",
+				options,
+			);
+		await expect(mimo(huge)).rejects.toThrow("mimo: response over");
+		await expect(
+			mimo(JSON.stringify({ choices: [{ message: { audio: { data: "" } } }] })),
+		).rejects.toThrow("mimo: empty audio response");
 	});
 });

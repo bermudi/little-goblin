@@ -818,6 +818,53 @@ describe("NoteEditor save loop", () => {
 		expect(patches[0]!.body.body).toBe("* a\n* b\n");
 	});
 
+	test("a Keep mine save that fails is retried with your title, not the body alone", async () => {
+		root = createRoot(container);
+		const ref = await mount();
+		await until(() => ref.current?.editor() !== null, "the editor");
+		await edit(ref, "mine body");
+		const other = theirs();
+		await act(async () => ref.current?.conflict(other));
+		failPatchOnce = { status: 503, body: { error: "down" } };
+		await act(async () => ref.current?.resolve("mine", other, "My Title"));
+		await until(() => patches.length === 2, "the retried save");
+		await settle();
+		expect(patches[1]!.body.title).toBe("My Title");
+		expect(patches[1]!.body.body).toBe("mine body\n");
+	});
+
+	test("a Keep mine save that fails on an unedited body is still retried, and your body stays", async () => {
+		root = createRoot(container);
+		const ref = await mount();
+		await until(() => ref.current?.editor() !== null, "the editor");
+		const other = theirs();
+		await act(async () => ref.current?.conflict(other));
+		rejectPatchOnce = true;
+		await act(async () => ref.current?.resolve("mine", other, "My Title"));
+		expect(ref.current?.dirty()).toBe(true);
+		await until(() => patches.length === 2, "the retried save");
+		await settle();
+		expect(patches[1]!.body.title).toBe("My Title");
+		expect(patches[1]!.body.body).toBe("* a\n* b\n");
+		expect(ref.current?.dirty()).toBe(false);
+		await tick(DELAY * 6);
+		expect(patches).toHaveLength(2);
+	});
+
+	test("Load theirs after a failed Keep mine drops the pending forced save", async () => {
+		root = createRoot(container);
+		const ref = await mount("- a\n- b", 200);
+		await until(() => ref.current?.editor() !== null, "the editor");
+		const other = theirs();
+		await act(async () => ref.current?.conflict(other));
+		rejectPatchOnce = true;
+		await act(async () => ref.current?.resolve("mine", other, "My Title"));
+		await act(async () => ref.current?.resolve("theirs", other));
+		expect(ref.current?.dirty()).toBe(false);
+		await tick(500);
+		expect(patches).toHaveLength(1);
+	});
+
 	test("adoptRev refuses a moved server body while dirty, adopts while clean", async () => {
 		root = createRoot(container);
 		const ref = await mount();

@@ -100,7 +100,7 @@ export function mentionsBot(msg: Message, botUsername: string, botUserId: number
 }
 
 function summonParts(msg: Message): { type: "text"; text: string }[] {
-	const text = messageText(msg).replace(/^@\S+\s*/, "").trim();
+	const text = messageText(msg).replace(/^@\w*bot\b[,:]?\s*/i, "").trim();
 	const quoted = msg.reply_to_message;
 	const quotedText = quoted === undefined ? "" : messageText(quoted);
 	const parts: { type: "text"; text: string }[] = [];
